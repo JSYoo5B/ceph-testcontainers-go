@@ -5,6 +5,7 @@ package cephfs_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -43,6 +44,23 @@ func testCephFSQuiesceCheckpoints(t *testing.T, host bool) {
 	if err := harness.ObserveCluster(cluster).WaitForClean(ctx); err != nil {
 		t.Fatal(err)
 	}
+	if !harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityCephFSQuiesce) {
+		q, err := quiesce.Start(ctx, fs, volumes[:2], quiesce.Config{Timeout: 20 * time.Second, Expiration: 60 * time.Second})
+		if refusal := harness.RequireCapabilityRefused(t, err, cluster, harness.CapabilityCephFSQuiesce, "fs quiesce"); refusal.Target != "cluster" {
+			t.Fatal("unexpected refusal target", refusal.Target)
+		}
+		if q != nil {
+			t.Fatal("expected missing fs quiesce", err)
+		}
+		for _, v := range volumes {
+			data, err := cluster.Ceph(ctx, "fs", "subvolume", "snapshot", "ls", filesystem, v.Name, "--format", "json")
+			var snapshots []json.RawMessage
+			if err != nil || json.Unmarshal(data, &snapshots) != nil || snapshots == nil || len(snapshots) != 0 {
+				t.Fatal("unexpected checkpoint after refusal", err)
+			}
+		}
+		return
+	}
 	if err := client.CopyToContainer(ctx, []byte(cephFSQuiesceIOScript), "/tmp/tc-quiesce.py", 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -63,12 +81,6 @@ func testCephFSQuiesceCheckpoints(t *testing.T, host bool) {
 	blocked := quiesceWait(t, ctx, client, "paused")
 	if blocked.Completed != 0 || !blocked.OutsideOK {
 		t.Fatalf("writes not paused or unrelated volume blocked: %+v", blocked)
-	}
-	if harness.CephFSSnapshotPathRefused(t, ctx, cluster, volumes[0]) {
-		if err := q.Release(ctx); err != nil {
-			t.Fatal(err)
-		}
-		return
 	}
 	snapshots := make([]*subvolume.Snapshot, 2)
 	for i, volume := range volumes[:2] {
@@ -129,8 +141,8 @@ func testCephFSQuiesceCheckpoints(t *testing.T, host bool) {
 		t.Fatalf("the quiesce watch did not end on the expiry: %+v", expiry)
 	}
 	t.Logf("CEPHFS_QUIESCE_WATCH expiry observed after %d events: %s", len(expiry), quiesceWatchTrace(expiry))
-	if err := expires.Release(ctx); err == nil {
-		t.Fatal("expired checkpoint reported consistent release")
+	if err := expires.Release(ctx); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("expired checkpoint reported consistent release (want invalid request, got %v)", err)
 	}
 	// A readonly query never adopts a new version. Preserve an outside edit,
 	// then use an explicit raw command with its fresh version for cleanup.

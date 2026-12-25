@@ -23,7 +23,7 @@ type ColdExpectation struct {
 // command. It refuses up:oneshot-replay.
 func DecodeCold(data []byte, want ColdExpectation) error {
 	native, decodeErr := DecodeGlobal(data)
-	if decodeErr != nil {
+	if decodeErr != nil || want.Native == nil || (want.Native.SingleFSOnly && len(*native.Filesystems) != 1) {
 		return errors.New("decode cold MDS map")
 	}
 	s := newSeen()
@@ -44,7 +44,7 @@ func DecodeCold(data []byte, want ColdExpectation) error {
 			return errors.New("original cold filesystem policy or identity changed")
 		}
 		if m.Up == nil || m.In == nil || m.Failed == nil || m.Damaged == nil || m.Stopped == nil || len(*m.Info) != 0 || len(*m.Up) != 0 || len(*m.In) != 0 || len(*m.Failed) != 0 || len(*m.Damaged) != 0 || len(*m.Stopped) != 0 {
-			return errors.New("cold filesystem already has MDS rank or worker state")
+			return errColdRank
 		}
 	}
 	if found != 1 {
@@ -55,8 +55,22 @@ func DecodeCold(data []byte, want ColdExpectation) error {
 			return errors.New("native standby map is incomplete or conflicting")
 		}
 		if foreignStandbyCanJoin(s, row, want.Native.ID) {
-			return errors.New("foreign standby can join the cold filesystem")
+			return errColdStandby
 		}
 	}
 	return nil
+}
+
+var (
+	errColdRank    = errors.New("cold filesystem already has MDS rank or worker state")
+	errColdStandby = errors.New("foreign standby can join the cold filesystem")
+)
+
+// IsRefusal distinguishes a valid map that precludes admission from a failed decode.
+func IsRefusal(err error) bool {
+	switch err {
+	case errColdRank, errColdStandby, errReplacementRank, errReservedName, errReplacementStandby:
+		return true
+	}
+	return false
 }

@@ -53,13 +53,7 @@ func TestRBDAutomaticSnapshotSchedule(t *testing.T) {
 			runtimeImage := harness.StaticFacts(source).Images.RBDAux
 			mirror, err := rbdmirror.Run(ctx, harness.NativeMirrorImage(t, "rbd-aux", runtimeImage), rbdmirror.WithConfig(rbdmirror.Config{Source: source, Destination: destination, Pool: pool}))
 			if mirror != nil {
-				t.Cleanup(func() {
-					cleanup, cancel := context.WithTimeout(context.Background(), time.Minute)
-					defer cancel()
-					if err := mirror.Terminate(cleanup); err != nil {
-						t.Error(err)
-					}
-				})
+				cleanupRBDMirror(t, mirror, time.Minute)
 			}
 			if err != nil {
 				t.Fatal(err)

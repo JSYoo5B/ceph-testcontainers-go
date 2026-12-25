@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/containerd/errdefs"
@@ -38,6 +39,21 @@ func TestOSDRemovalDrainsExactIdentityAndCleansOwnedContainer(t *testing.T) {
 	// a single preflight identity snapshot cannot guard the later phases.
 	if control.dumps < 7 {
 		t.Fatalf("removal reused an early identity snapshot: %d reads", control.dumps)
+	}
+}
+
+func TestOSDRemovalWithoutCRUSHEntry(t *testing.T) {
+	for _, errno := range []string{"ENOENT", "EPERM"} {
+		cluster, control, _ := newOSDLifecycleFixture()
+		control.reweightErr = &NativeFailure{Program: "ceph", Errno: errno}
+		err := osdHandle(t, t.Context(), cluster, 3).Remove(t.Context())
+		if errno == "ENOENT" {
+			if err != nil || control.purges != 1 {
+				t.Fatalf("missing CRUSH entry: %v %v", control.actions, err)
+			}
+		} else if err == nil || len(control.actions) != 1 {
+			t.Fatalf("unexpected continuation: %v %v", control.actions, err)
+		}
 	}
 }
 
@@ -74,13 +90,16 @@ func TestOSDRemovalRejectsMissingMalformedAndForeignIdentity(t *testing.T) {
 
 func TestOSDRemovalRejectsMalformedNativeSnapshotBeforeMutation(t *testing.T) {
 	for _, raw := range []string{
-		`null`, `{}`, `{"flags":"","osds":null}`,
-		`{"flags":"","osds":[{"osd":3,"uuid":"36cb0de3-1526-4d8a-8e0b-519610e0b2db","up":1,"in":1}]}`,
-		`{"flags":"","osds":[{"osd":3,"uuid":"36cb0de3-1526-4d8a-8e0b-519610e0b2db","up":2,"in":1,"weight":1}]}`,
+		`null`, `{}`, `{"epoch":1,"flags":"","osds":null}`,
+		`{"epoch":1,"flags":"","osds":[{"osd":3,"uuid":"36cb0de3-1526-4d8a-8e0b-519610e0b2db","up":1,"in":1}]}`,
+		`{"epoch":1,"flags":"","osds":[{"osd":3,"uuid":"36cb0de3-1526-4d8a-8e0b-519610e0b2db","up":2,"in":1,"weight":1}]}`,
 	} {
 		t.Run(raw, func(t *testing.T) {
 			cluster, control, daemon := newOSDLifecycleFixture()
 			control.raw = raw
+			if _, err := decodeOSDPolicyDump([]byte(raw)); err == nil {
+				t.Fatal("accepted malformed policy dump")
+			}
 			// Even a pending own purge cannot infer absence from malformed data.
 			cluster.fleet.osdHandles.get(3).purgeIssued = true
 			if err := osdHandle(t, t.Context(), cluster, 3).Remove(t.Context()); err == nil {
@@ -220,6 +239,7 @@ func TestOSDRemovalCompletedPurgeRetriesOnlyDockerCleanup(t *testing.T) {
 
 func TestOSDRemovalAcceptsAlreadyMissingOwnedDockerContainer(t *testing.T) {
 	cluster, control, daemon := newOSDLifecycleFixture()
+	daemon.stopErr = errdefs.ErrNotFound
 	daemon.terminateErr = errdefs.ErrNotFound
 	if err := osdHandle(t, t.Context(), cluster, 3).Remove(t.Context()); err != nil || cluster.fleet.osdHandles.get(3) != nil || control.purges != 1 {
 		t.Fatalf("missing acknowledged-purge Docker container prevented cleanup: %v", err)
@@ -275,41 +295,46 @@ func TestOSDRemovalProtectsLastNativeOwnedRegistration(t *testing.T) {
 func TestOSDRemovalDeadlineRetainsPartialOwnershipAndOriginalFailure(t *testing.T) {
 	for _, phase := range []string{"drain", "down"} {
 		t.Run(phase, func(t *testing.T) {
-			cluster, control, daemon := newOSDLifecycleFixture()
-			cluster.settings.startupTimeout = 20 * time.Millisecond
-			busy := errors.New("not yet safe to destroy")
-			if phase == "drain" {
-				control.safeErr = busy
-			} else {
-				daemon.keepUp = true
-			}
-			err := osdHandle(t, t.Context(), cluster, 3).Remove(t.Context())
-			if !errors.Is(err, context.DeadlineExceeded) || (phase == "drain" && !errors.Is(err, busy)) {
-				t.Fatalf("partial removal lost deadline or native failure: %v", err)
-			}
-			if cluster.fleet.osdHandles.get(3) == nil || cluster.fleet.osdHandles.get(3).purged || cluster.fleet.osdHandles.get(3).purgeIssued || control.purges != 0 || daemon.terminations != 0 {
-				t.Fatal("deadline discarded ownership or reached purge")
-			}
-			if phase == "drain" && daemon.stops != 0 {
-				t.Fatal("undrained OSD was stopped")
-			}
-			beforeDumps, beforeActions := control.dumps, len(control.actions)
-			if err := osdHandle(t, t.Context(), cluster, 3).SetIn(t.Context(), true); !errors.Is(err, ErrInvalidRequest) ||
-				control.dumps != beforeDumps || len(control.actions) != beforeActions || control.native[3].In {
-				t.Fatalf("SetIn during partial %s removal: err=%v, dumps=%d, actions=%v, OSD=%+v", phase, err, control.dumps, control.actions, control.native[3])
-			}
-			survivor := osdHandle(t, t.Context(), cluster, 4)
-			if err := survivor.Remove(t.Context()); !errors.Is(err, ErrInvalidRequest) || !strings.Contains(err.Error(), "last OSD") {
-				t.Fatalf("removing the survivor during %s: %v", phase, err)
-			}
-			if survivor.removing || !control.native[4].In || len(control.actions) != beforeActions {
-				t.Fatalf("removal changed the survivor: removing=%t, actions=%v, state=%+v", survivor.removing, control.actions, control.native[4])
-			}
-			cluster.settings.startupTimeout = time.Second
-			control.safeErr, daemon.keepUp = nil, false
-			if err := osdHandle(t, t.Context(), cluster, 3).Remove(t.Context()); err != nil || cluster.fleet.osdHandles.get(3) != nil {
-				t.Fatalf("fresh-context partial removal retry failed: %v", err)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				cluster, control, daemon := newOSDLifecycleFixture()
+				cluster.settings.startupTimeout = 20 * time.Millisecond
+				busy := errors.New("not yet safe to destroy")
+				if phase == "drain" {
+					control.safeErr = busy
+				} else {
+					daemon.keepUp = true
+				}
+				err := osdHandle(t, t.Context(), cluster, 3).Remove(t.Context())
+				if !errors.Is(err, context.DeadlineExceeded) || (phase == "drain" && !errors.Is(err, busy)) {
+					t.Fatalf("partial removal lost deadline or native failure: %v", err)
+				}
+				if cluster.fleet.osdHandles.get(3) == nil || cluster.fleet.osdHandles.get(3).purged || cluster.fleet.osdHandles.get(3).purgeIssued || control.purges != 0 || daemon.terminations != 0 {
+					t.Fatal("deadline discarded ownership or reached purge")
+				}
+				if phase == "drain" && daemon.stops != 0 {
+					t.Fatal("undrained OSD was stopped")
+				}
+				if phase == "down" && daemon.stops != 1 {
+					t.Fatalf("expected to wait for the stopped OSD to go down, got %d stop calls", daemon.stops)
+				}
+				beforeDumps, beforeActions := control.dumps, len(control.actions)
+				if err := osdHandle(t, t.Context(), cluster, 3).SetIn(t.Context(), true); !errors.Is(err, ErrInvalidRequest) ||
+					control.dumps != beforeDumps || len(control.actions) != beforeActions || control.native[3].In {
+					t.Fatalf("SetIn during partial %s removal: err=%v, dumps=%d, actions=%v, OSD=%+v", phase, err, control.dumps, control.actions, control.native[3])
+				}
+				survivor := osdHandle(t, t.Context(), cluster, 4)
+				if err := survivor.Remove(t.Context()); !errors.Is(err, ErrInvalidRequest) || !strings.Contains(err.Error(), "last OSD") {
+					t.Fatalf("removing the survivor during %s: %v", phase, err)
+				}
+				if survivor.removing || !control.native[4].In || len(control.actions) != beforeActions {
+					t.Fatalf("removal changed the survivor: removing=%t, actions=%v, state=%+v", survivor.removing, control.actions, control.native[4])
+				}
+				cluster.settings.startupTimeout = time.Second
+				control.safeErr, daemon.keepUp = nil, false
+				if err := osdHandle(t, t.Context(), cluster, 3).Remove(t.Context()); err != nil || cluster.fleet.osdHandles.get(3) != nil {
+					t.Fatalf("fresh-context partial removal retry failed: %v", err)
+				}
+			})
 		})
 	}
 }
@@ -357,15 +382,15 @@ func TestOSDAdditionRefusesPendingPurgeBeforeReusingNativeID(t *testing.T) {
 
 type osdLifecycleControl struct {
 	testcontainers.Container
-	native            map[int]OSDState
-	actions           []string
-	dumps, purges     int
-	raw               string
-	dumpErr, safeErr  error
-	purgeErr          error
-	applyPurgeOnError bool
-	afterAction       func(string)
-	afterDump         func()
+	native                        map[int]OSDState
+	actions                       []string
+	dumps, purges                 int
+	raw                           string
+	dumpErr, safeErr, reweightErr error
+	purgeErr                      error
+	applyPurgeOnError             bool
+	afterAction                   func(string)
+	afterDump                     func()
 }
 
 func (control *osdLifecycleControl) Exec(ctx context.Context, args []string, _ ...tcexec.ProcessOption) (int, io.Reader, error) {
@@ -404,6 +429,9 @@ func (control *osdLifecycleControl) Exec(ctx context.Context, args []string, _ .
 		control.actions = append(control.actions, action)
 		switch action {
 		case "osd crush reweight osd.3 0":
+			if control.reweightErr != nil {
+				return 0, nil, control.reweightErr
+			}
 		case "osd out 3":
 			state := control.native[3]
 			state.In, state.Weight = false, 0
@@ -438,12 +466,12 @@ func (control *osdLifecycleControl) Exec(ctx context.Context, args []string, _ .
 
 type osdLifecycleDaemon struct {
 	testcontainers.Container
-	id                  int
-	control             *osdLifecycleControl
-	stops, terminations int
-	terminateErr        error
-	keepUp              bool
-	afterStop           func()
+	id                    int
+	control               *osdLifecycleControl
+	stops, terminations   int
+	stopErr, terminateErr error
+	keepUp                bool
+	afterStop             func()
 }
 
 func (daemon *osdLifecycleDaemon) GetContainerID() string {
@@ -463,7 +491,7 @@ func (daemon *osdLifecycleDaemon) Stop(ctx context.Context, _ *time.Duration) er
 	if daemon.afterStop != nil {
 		daemon.afterStop()
 	}
-	return nil
+	return daemon.stopErr
 }
 
 func (daemon *osdLifecycleDaemon) Terminate(ctx context.Context, _ ...testcontainers.TerminateOption) error {
@@ -503,5 +531,17 @@ func TestOSDSetInQueuedBehindTopologyHonoursTheContext(t *testing.T) {
 	cluster.mu.Unlock()
 	if !errors.Is(err, context.DeadlineExceeded) || len(control.actions) != 0 {
 		t.Fatalf("SetIn behind a held topology lock: %v, actions %v", err, control.actions)
+	}
+}
+
+func TestBlockDeviceRefusalsPrecedeOSDRegistration(t *testing.T) {
+	for _, settings := range []options{{zones: zoneSettings{names: []string{"one", "two"}}}, {osdVolumeStorage: true}, {osdMemorySize: 1 << 30}, {osdCapacity: 1 << 30}, {osdObjectStore: OSDMemStore}} {
+		c := &Container{settings: settings}
+		if err := (faultHooks{}).CheckBlockDeviceOSD(c); !errors.Is(err, ErrInvalidRequest) {
+			t.Fatal(err)
+		}
+		if osd, err := c.addBlockDeviceOSD(t.Context(), osdBlockDevice{}, ""); osd != nil || !errors.Is(err, ErrInvalidRequest) {
+			t.Fatal(osd, err)
+		}
 	}
 }

@@ -131,7 +131,7 @@ func (m *Container) WatchImage(ctx context.Context, cfg ceph.WatchConfig, imageN
 		return nil, err
 	}
 	if m == nil {
-		return nil, rbdImageGuardError("RBD mirror fixture is unavailable")
+		return nil, rbdImageRefusal("RBD mirror fixture is unavailable")
 	}
 	settings, err := servicehook.WatchSettings(imageWatchOperation, cfg, imageWatchDefaultInterval)
 	if err != nil {
@@ -157,7 +157,7 @@ func (v *Namespace) WatchImage(ctx context.Context, cfg ceph.WatchConfig, imageN
 		return nil, scopedRBDImageError(ctx, err)
 	}
 	if v == nil || v.owner == nil || v.scope.binding == nil {
-		return nil, rbdImageGuardError("RBD namespace binding is unavailable")
+		return nil, rbdImageRefusal("RBD namespace binding is unavailable")
 	}
 	settings, err := servicehook.WatchSettings(imageWatchOperation, cfg, imageWatchDefaultInterval)
 	if err != nil {

@@ -12,6 +12,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/cephconf"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/google/uuid"
 	"github.com/testcontainers/testcontainers-go"
 )
@@ -39,6 +40,10 @@ func (e *rbdReceiverObservationError) Is(target error) bool {
 }
 func rbdReceiverGuard(message string) error {
 	return &rbdReceiverObservationError{message: message, permanent: true}
+}
+
+func rbdReceiverRefusal(message string) error {
+	return &rbdReceiverObservationError{message: message, cause: servicehook.Invalid(errors.New(message)), permanent: true}
 }
 
 // Arbitrary transport/native stderr is never retained by this observation.

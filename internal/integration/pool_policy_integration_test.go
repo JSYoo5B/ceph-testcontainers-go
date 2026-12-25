@@ -106,7 +106,7 @@ subprocess.run([sys.executable,"-c",sys.argv[1],sys.argv[2]],timeout=20,check=Tr
 				t.Logf("pool %d size=%d min_size=%d rule=%d", state.ID, state.Size, state.MinSize, state.CRUSHRuleID)
 				probe("verify")
 			}
-			for _, size := range []struct{ size, min int }{{3, 2}, {2, 1}} {
+			for _, size := range []struct{ size, min int }{{3, 2}, {2, 2}, {2, 1}} {
 				if err := harness.PoolHandle(t, ctx, cluster, "tc-policy").SetReplication(ctx, size.size, size.min); err != nil {
 					t.Fatal(err)
 				}

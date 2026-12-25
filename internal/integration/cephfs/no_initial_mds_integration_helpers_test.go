@@ -43,6 +43,10 @@ func testNoInitialMDS(t *testing.T, host bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityCephFSStandbyIsolation) {
+		testSingleFilesystemMDS(t, ctx, cluster)
+		return
+	}
 	q, err := harness.ObserveCluster(cluster).QuorumStatus(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -759,3 +763,47 @@ elif killed and prepared and not mounted and not failures:
     classification = 'outer-deadline'
 print(json.dumps({'filesystem':filesystem, 'operation':'mount', 'classification':classification, 'errno':number, 'prepared':prepared, 'mounted':mounted, 'killed':killed, 'error_class':error_class, 'return_code':return_code}))
 `
+
+// Exercise cold activation and scale without a sibling.
+// The later Start must not even enable multiple filesystems or register pools.
+func testSingleFilesystemMDS(t *testing.T, ctx context.Context, c *ceph.Container) {
+	fs, err := cephfs.Start(ctx, c, cephfs.Config{Name: "sole", NoInitialMDS: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fs.MDSs()) != 0 {
+		t.Fatal("unexpected cold daemon")
+	}
+	if err := fs.ScaleMDS(ctx, 1, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := fs.ScaleMDS(ctx, 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	read := func(args ...string) string {
+		data, err := c.Ceph(ctx, append(args, "--format", "json")...)
+		if err != nil || len(data) == 0 {
+			t.Fatal("read native inventory", err)
+		}
+		return string(data)
+	}
+	before, err := fs.MDSStatus(ctx)
+	if err != nil || len(before.Standby) != 1 || before.Standby[0].GID == 0 || len(before.Active) != 1 || before.Active[0].Name != fs.MDSs()[0].DaemonName {
+		t.Fatal("original rank and standby", err)
+	}
+	pools, dump := read("osd", "pool", "ls"), read("fs", "dump")
+	other, err := cephfs.Start(ctx, c, cephfs.Config{Name: "sibling"})
+	if refusal := harness.RequireCapabilityRefused(t, err, c, harness.CapabilityCephFSStandbyIsolation, "isolate standbys"); refusal.Target != "cluster" {
+		t.Fatal("unexpected refusal target", refusal.Target)
+	}
+	if other != nil {
+		t.Fatal("expected cross-filesystem refusal", err)
+	}
+	if pools != read("osd", "pool", "ls") || dump != read("fs", "dump") || !slices.Equal(cephfs.Filesystems(c), []*cephfs.Filesystem{fs}) {
+		t.Fatal("second Start changed inventory")
+	}
+	after, err := fs.MDSStatus(ctx)
+	if err != nil || !slices.Equal(before.Active, after.Active) || !slices.Equal(before.Standby, after.Standby) {
+		t.Fatal("second Start changed MDS ownership", err)
+	}
+}

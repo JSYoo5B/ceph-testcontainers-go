@@ -13,6 +13,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/naming"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/google/uuid"
@@ -24,7 +25,7 @@ import (
 // keyrings are retained. It does not restart processes, update remote peer
 // bootstrap metadata or change directory assignments. Successful copies remain
 // on partial failure; retry with a fresh context. External file writers must
-// not race this operation.
+// not race this operation. The operation has a two-minute limit.
 //
 //purpose:condition
 func (mirror *Container) RefreshMonitorConfig(ctx context.Context) error {
@@ -86,7 +87,7 @@ func (mirror *Container) refreshMonitorConfig(ctx context.Context, refresh func(
 // This method does not mutate process state, auth, peer membership or snapshots.
 // A failed write can have applied: successful changes remain and retries skip
 // a config-key already holding the current addresses. External config-key writers
-// must not race this operation; Ceph provides no value compare-and-swap here.
+// must not race this operation. The operation has a two-minute limit.
 //
 //purpose:condition
 func (mirror *Container) RefreshPeerMonitorConfig(ctx context.Context) error {
@@ -182,7 +183,7 @@ func writeCephFSOwnedPeerConfig(ctx context.Context, source *ceph.Container, key
 		}
 	}()
 	if err := control.CopyToContainer(ctx, data, file, 0o600); err != nil {
-		return cephFSObserveQuery("copy CephFS peer bootstrap temporary file", err)
+		return cephFSObserveQuery("copy CephFS peer bootstrap temporary file", servicehook.ClassifyExec(ctx, err))
 	}
 	if _, err := source.Ceph(ctx, "config-key", "set", key, "-i", file); err != nil {
 		return cephFSObserveQuery("write owned CephFS peer bootstrap configuration", err)

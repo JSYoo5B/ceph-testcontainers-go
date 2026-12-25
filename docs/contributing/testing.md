@@ -35,6 +35,12 @@ failure; see [CI](ci.md). A plain
 fails instead of passing. An `Example...` that starts a cluster has no
 `// Output:` comment, so it is compiled but not run.
 
+For unit tests of `ceph.Run` admission, use `admit` and `wantRefused` in
+the `ceph` test package. `Run` checks options before it checks cancellation.
+An already canceled context stops valid input before Docker and exposes a
+missing validation as `context.Canceled`. Require `ErrInvalidRequest` for
+invalid input and check the specific reason if another rule could refuse it.
+
 ## Prerequisites
 
 The checks without Docker need:
@@ -399,7 +405,7 @@ the batch declares. A missing selected role never falls back to essential.
 
 Without role variables a local run uses the internal test aggregate for every role, or
 the aggregate image in `CEPH_TEST_IMAGE`. The internal default is
-`ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.5-all`, a release
+`ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.6-all`, a release
 tag: an engine that already has it keeps its local image, so run
 `docker pull` on it to pick up a republished build. Every image variable
 takes whatever reference you give it (a tag, a local image, a digest
@@ -414,7 +420,7 @@ CEPH_TEST_CLIENT_IMAGE=registry.example.com/ceph:client \
 ```
 
 Tentacle 20.2.x is the default. For Squid, set
-`CEPH_TEST_IMAGE=quay.io/ceph/ceph:v19.2.7`, the patch CI runs; other patches
+`CEPH_TEST_IMAGE=quay.io/ceph/ceph:v19.2.8`, the patch CI runs; other patches
 are covered only as far as
 [Supported releases](../guides/releases-and-images.md#supported-releases)
 says. For RGW multisite on 19.2.6 use `-tags=all,ceph_bug_74579,ceph_bug_79803`
@@ -435,10 +441,10 @@ running a test:
 
 ```sh
 python3 .github/scripts/run_image_matrix.py --variant official --layout roles \
-  --release 20.2.5 --prepare-only --output-dir artifacts/role-preparation
+  --release 20.2.6 --prepare-only --output-dir artifacts/role-preparation
 ```
 
-Use `--release 21.2.1` for Umbrella or `--release 19.2.7` for Squid, and `--roles essential` (or another list) to
+Use `--release 21.2.2` for Umbrella or `--release 19.2.8` for Squid, and `--roles essential` (or another list) to
 prepare only some roles. The script pulls only missing images, never builds,
 and refuses an existing `--output-dir`. An engine that already has a role
 tag keeps that image: `docker pull` the tag first to run what the registry
@@ -465,7 +471,7 @@ make image-matrix IMAGE_VARIANT=debian IMAGE_LAYOUT=roles IMAGE_PLATFORM=linux/a
 
 `IMAGE_VARIANT` is `official`, `debian` or `ubuntu`; `IMAGE_LAYOUT` is `all`
 or `roles`; `IMAGE_PLATFORM` must be the engine's native architecture. Call
-`run_image_matrix.py` directly with `--release 19.2.7` for Squid. Whether an
+`run_image_matrix.py` directly with `--release 19.2.8` for Squid. Whether an
 image satisfies the role contract is checked by ceph-testcontainers-images,
 not by this suite.
 
@@ -528,8 +534,8 @@ with the `integration,goceph` test binary. The harness never builds or pulls
 them and needs host networking:
 
 ```sh
-CEPH_TEST_GOCEPH_CLIENT_IMAGE=ceph-testcontainers-goceph:20.2.5-client \
-CEPH_TEST_GOCEPH_RUNNER_IMAGE=ceph-testcontainers-goceph:20.2.5-runner \
+CEPH_TEST_GOCEPH_CLIENT_IMAGE=ceph-testcontainers-goceph:20.2.6-client \
+CEPH_TEST_GOCEPH_RUNNER_IMAGE=ceph-testcontainers-goceph:20.2.6-runner \
 make goceph-linux
 ```
 
@@ -545,8 +551,9 @@ even when Docker exits zero and container cleanup succeeds.
 The harness compares the probe's linked go-ceph version with the probe
 module's `go.mod`, so rebuild the client image after a go-ceph update.
 
-`TestRGWS3KeyRotation`, `TestRGWOwnedRole`, `TestRGWPublicSDKConsumer` and
-`TestRGWStableEndpoint` (`internal/integration/rgw`) play the S3 and STS SUT
+`TestRGWS3KeyRotation`, `TestRGWOwnedRole`, `TestRGWWebIdentity`,
+`TestRGWPublicSDKConsumer` and `TestRGWStableEndpoint`
+(`internal/integration/rgw`) play the S3 and STS SUT
 with the AWS SDK probe in `internal/integration/awssdk/probe`, a separate
 pure-Go module. The test builds it with the `go` command that runs the test,
 outside the workspace, so the runner needs that toolchain and access to the
@@ -898,7 +905,7 @@ any prerequisite of its own.
   ```sh
   name=rgw_empty_sse_header   # the case directory
   go test -tags=all,native_regression -count=1 -v -timeout=20m \
-    -ldflags "-X github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/experiments/${name}_test.image=quay.io/ceph/ceph:v20.2.5" \
+    -ldflags "-X github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/experiments/${name}_test.image=quay.io/ceph/ceph:v20.2.6" \
     "./internal/integration/experiments/${name}"
   ```
 
@@ -929,7 +936,7 @@ any prerequisite of its own.
   Every result line must be `REPRODUCED` on the default image. With a fixed
   image the case then runs again with it injected, and every result the
   default run reproduced must be printed again as `NOT_REPRODUCED`.
-  `gh workflow run "Native regressions" -f batch=<batch>` and `/ci run` run
+  `gh workflow run "Native regressions" --ref develop -f batch=<batch>` and `/ci run` run
   the batch and take only its pass or failure.
 
 ##### Experiment result lines

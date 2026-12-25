@@ -293,16 +293,31 @@ full pattern.
 ### Oracle recipe: stat2, read and ceph-dencoder
 
 Run oracle commands in a `WithClient` container so the test process needs
-neither Ceph libraries nor cgo. For values that the CLIs and the Python
-binding do not expose, such as the nanosecond modification time of
-`rados_stat2`, call `librados.so.2` through Python `ctypes` and print one JSON
-document. `rados_create` with `None` connects as `client.admin`; pass the
-`User()` of a `ClientConfig.WithIdentity` identity instead. Call `rados_shutdown` in
-`finally`: a client left to interpreter exit sometimes aborts after its work
-is done and turns the result into a nonzero exit.
+neither Ceph libraries nor cgo. Call `librados.so.2` through Python `ctypes`.
+For the default admin identity, pass `None` to `rados_create`. For a client
+configured with `ClientConfig.WithIdentity`, pass its `User()` instead.
+Call `rados_shutdown` in `finally` because a client left to interpreter exit
+can abort after its work is done.
 
-`ceph-dencoder`, part of the official images, decodes a native structure from
-a file:
+Look up `rados_stat2` with `getattr(lib, "rados_stat2", None)`. When available,
+it returns the object size and a `timespec` with seconds and nanoseconds.
+Only if the symbol is absent, as on Quincy 17.2.8, use `rados_stat` with a
+`time_t` output (`ctypes.c_long` on 64-bit Linux). Report the modification
+time as `[seconds, 0]` in that case. The zero indicates second precision.
+Treat a negative return from either call as an error.
+
+Read the object with `rados_read` and print one JSON document with the stat
+API name, size, modification time and base64-encoded bytes. Check the size
+and decoded bytes against the original write and require a nonzero
+modification time.
+
+Use `ceph-dencoder` to decode the binary OSDMap. The example assumes the
+executable is on `PATH`. If it is missing, Quincy 17.2.8 ships
+`/usr/bin/ceph-dencoder.gz`. Decompress it into a private temporary directory
+in the client, set mode `0700` and use its absolute path for both `version`
+and the decode command. Remove the directory afterwards. Check that the
+version matches the cluster and the decoded map has the cluster FSID, a
+nonzero epoch and the pool you wrote to.
 
 ```golang
 var decoded []byte
@@ -500,6 +515,14 @@ that `perf dump` omits. The methods select one group locally and match
 schema and dump by the entire label set. A group can appear only after
 the corresponding service, peer or image starts.
 
+On Quincy, RBD mirror `ImageCounters` matches the exact destination
+`pool/[namespace/]image` in both `perf schema` and `perf dump`. For
+`rbd_mirror_image_` it reads replay as entries, and for
+`rbd_mirror_snapshot_image_` it reads snapshots_time and replay_bytes as
+sync time and bytes. It rejects pointer-suffixed duplicates even if the
+exact name is present. Only this image-specific read derives labels.
+Generic per-image groups still return `ceph.ErrNotImplemented`.
+
 | Handle | Access path | Example group and interpretation |
 | --- | --- | --- |
 | MonitorContainer, ManagerContainer, OSDContainer | Counters via the shared admin socket | `cct.total_workers` is a worker count gauge |
@@ -545,20 +568,28 @@ these distributions.
 
 ## Daemon admin sockets
 
-For MON, MGR and OSD daemons, use the `AdminSocket` method of
-`MonitorContainer`, `ManagerContainer` and `OSDContainer` (see
-AdminSocket). It reaches the socket of any
-owned daemon whatever its image, without the Messenger or Cephx:
+Use `AdminSocket` on an owned `MonitorContainer`, `ManagerContainer`,
+`OSDContainer` or `cephfs.MDS` to reach its local socket without the
+Messenger or Cephx:
 
 ```golang
 status, err := osd.AdminSocket(ctx, "status") // osd is the *ceph.OSDContainer of osd.0
 ```
 
-The handle keeps topology admission until the admin command returns.
+MON, MGR and OSD commands run in the control container over a shared run
+directory. An MDS command runs in the MDS container, whose image must
+include `ceph` and `python3`. The `cephfs` role image includes both.
+A paused MON, MGR or OSD can leave the CLI waiting until its deadline.
+A paused or stopped MDS is refused before dispatch. If it pauses or stops
+during a command, cleanup may need the container to resume or be removed.
+
+The cluster registers each command before releasing the topology lock.
 A command whose termination cannot be confirmed remains registered against
 the daemon instance. Its error contains `*ceph.NativeCommandUnstoppedError`;
-call `Stop` with a fresh context to retry cleanup. Removal, MON replacement
-and cluster termination also settle registered commands before proceeding.
+call `Stop` with a fresh context to retry cleanup. MON replacement, daemon
+removal (including MDS removal) and cluster termination also settle
+registered commands. Removal fences the instance against new commands,
+including `RunNativeCommand`, even if a later removal step fails.
 
 `ceph tell` from the control container works for MON, MGR, OSD and MDS
 daemons, but travels over the Messenger like any client request:
@@ -574,15 +605,15 @@ that is the daemon's image. The project's role images include the CLI:
 essential for MON, MGR and OSD, cephfs for MDS and `cephfs-mirror`, rbd-aux
 for `rbd-mirror`, and rgw for gateways (see
 [Role images](releases-and-images.md#role-images)). A custom daemon image may
-lack it. `AdminSocket` does not depend on the daemon's image, because it runs
-the CLI in the control container.
+lack it. Only the MON, MGR and OSD `AdminSocket` methods are independent of
+the daemon image.
 
 | Daemon | Socket inside its container | Handle |
 | --- | --- | --- |
 | MON | `/var/run/ceph/ceph-mon.<name>.asok` | `cluster.Monitors(ctx)[i]`, `DaemonName` |
 | MGR | `/var/run/ceph/ceph-mgr.<name>.asok` | `cluster.Managers(ctx)[i]`, `DaemonName` |
 | OSD | `/var/run/ceph/ceph-osd.<id>.asok` | `cluster.OSDs(ctx)[i]`, `ID` |
-| MDS | `/var/run/ceph/ceph-mds.<id>.asok` | `fs.MDSs()[i]`, `ID` |
+| MDS | `/var/run/ceph/ceph-mds.<id>.asok` | `fs.MDSs()[i]`, `DaemonName` |
 | `rbd-mirror` | `/tmp/rbd-mirror.asok` | `rbdMirror.Daemons()[i]` |
 | `cephfs-mirror` | `/var/run/ceph/cephfs-mirror.asok` | `cephfsMirror.Daemons()[i]` |
 
@@ -713,7 +744,7 @@ out, err = cluster.Ceph(ctx, "tell", "mds."+fs.FilesystemName+":0", "dump_ops_in
 _, err = cluster.Ceph(ctx, "mds", "fail", strconv.FormatUint(gid, 10)) // GID from MDSStatus
 ```
 
-- Each MDS has its admin socket at `/var/run/ceph/ceph-mds.<ID>.asok`. It runs
+- Use `mds.AdminSocket(ctx, "session", "ls")` for local sessions. The MDS runs
   with `--mds-cache-memory-limit 134217728` (128 MiB) on its command line, so
   central configuration cannot change that option.
 - CephFS mirror policy and assignment are `fs snapshot mirror ls`, `dirmap`,
@@ -838,7 +869,7 @@ _, err = gateway.Admin(ctx, "role-policy", "put", "--role-name", role.Name(), "-
   Tentacle but also prints one ENOENT log line.
 
 In multisite fixtures, `ZoneAdmin(ctx, name, ...)` addresses any owned zone by
-name, including those of a `multisite.WithTopology` fixture. It passes the
+name, including those of a `multisite.WithTopologyConfig` fixture. It passes the
 zone's scope but does not add `--format json`. Like `Gateway.Admin`, it
 refuses flags that change the scope or connection, redacts a failure's
 output and runs `radosgw-admin` supervised, in the zone's setup client: a

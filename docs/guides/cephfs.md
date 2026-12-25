@@ -46,7 +46,7 @@ go get github.com/JSYoo5B/ceph-testcontainers-go/cephfs
    mid-test.
 
 ```golang
-const image = "quay.io/ceph/ceph:v20.2.5"
+const image = "quay.io/ceph/ceph:v20.2.6"
 cluster, err := cephfs.Run(ctx, image)
 testcontainers.CleanupContainer(t, cluster)
 if err != nil {
@@ -75,12 +75,11 @@ if err != nil {
   clone identity checks and scheduled snapshot listings run libcephfs in the
   client container; MDSs use
   `ceph.ImageOptions.WithCephFSImage` or the `Run` image; mirror daemons take
-  their own image. The example's Tentacle 20.2.5 image contains every role.
-  Keep every role on the same release. Squid 19.2.7 is supported with no
-  visible CephFS difference. On Squid 19.2.0 to 19.2.3, subvolume snapshots
-  and the mirror's directory policy operations return `ceph.ErrUnsupported`
-  (see the [subvolume](cephfs-subvolume.md) and [mirror](cephfs-mirror.md)
-  limits). See
+  their own image. The example's Tentacle 20.2.6 image contains every role.
+  Keep every role on the same release. CI runs Squid 19.2.8.
+  On Squid 19.2.0 to 19.2.3 the
+  [snapshot path reader](cephfs-subvolume.md) needs a libcephfs session.
+  See
   [Releases and images](releases-and-images.md).
 - Handles are owned by the cluster and bound to the native resource they
   created; a handle of another filesystem, or of a replaced resource, is
@@ -91,9 +90,9 @@ if err != nil {
   A kernel mount is the opt-in [`cephfs/kernelmount`](cephfs-kernelmount.md).
   The fixture's own libcephfs probes appear briefly in `session.List`.
 - Encrypted (fscrypt) directories: the SUT sets the policy and holds the key;
-  the fixture adds no encryption API. The kernel client decodes only AES CephX
-  keys, so a cluster for it needs `ceph.WithAuth(ceph.AuthConfig{KeyType:
-  ceph.CipherAES})` on 20.2.4 and later. `ceph-fuse` supports fscrypt only from
+  the fixture adds no encryption API. CephX key support depends on the client kernel.
+  For kernels without `aes256k` support, select `ceph.WithAuthConfig(ceph.AuthConfig{KeyType: ceph.CipherAES})` when the image defaults to `aes256k`.
+  `ceph-fuse` supports fscrypt only from
   21.2.0, where the MDS also requires MDS caps `allow *`. See the
   fscrypt experiment case (`internal/integration/experiments/cephfs_fscrypt/README.md`).
 - MDS: names, keys, entrypoint and networking are fixed; each MDS has a
@@ -106,7 +105,8 @@ if err != nil {
   unless failed with `ceph mds fail`; an unresponsive client is evicted after
   `session_timeout` (60 s) when another client wants its capabilities, otherwise
   after `session_autoclose` (300 s), and its address stays blocklisted for an
-  hour; a mount against a silent MDS fails after `client_mount_timeout` (300 s).
+  hour. Against a silent MDS, libcephfs starts closing the session after `client_mount_timeout` (300 s by default).
+  Allow up to 30 s more for session close, plus execution overhead.
   Shorten what a test waits for with `session.OverrideTimeouts` and client
   options.
 
@@ -147,7 +147,7 @@ when space becomes available.
 ### Hold a small deletion backlog
 
 Use a dedicated cluster because the volumes purge queue serves multiple filesystems.
-The `volumes` module declares `mgr/volumes/pause_purging` from Squid 19.2.5 on, and in Tentacle and Umbrella.
+The `volumes` module declares `mgr/volumes/pause_purging` in Reef 18.2.8, Squid from 19.2.5, Tentacle and Umbrella.
 Squid 19.2.4 and earlier do not have the option, so `override.SetConfig` returns an error there and no backlog can be held this way.
 Start with a populated disposable subvolume, a known running purge worker and zero pending deletions on each participating filesystem.
 Use `Observer.Configuration` to check for an existing `mgr/volumes/pause_purging` entry.
@@ -201,6 +201,8 @@ The handle binds the filesystem's FSMap ID and the captured previous value.
 that is neither the applied nor the captured one, and a filesystem recreated
 under the same name. One override per filesystem may be active. Keep a non-nil
 handle returned with an error, since a lost reply can leave the value changed.
+`Restore` waits for the earlier write before reading the limit. If the
+transport loses the terminal reply, the override stays active until disposal.
 
 ```golang
 limit, err := fs.OverrideMaxFileSize(ctx, cephfs.MinMaxFileSize)
@@ -237,7 +239,7 @@ the process itself. Keep a fault returned with an error: the command may have
 reached the daemon.
 
 ```golang
-// active is the *cephfs.MDS from fs.MDSs() whose ID MDSStatus reports on rank 0.
+// active is the *cephfs.MDS from fs.MDSs() whose DaemonName MDSStatus reports on rank 0.
 fault, err := active.ForceReadOnly(ctx)
 if err != nil {
 	t.Fatal(err)
@@ -278,10 +280,10 @@ For a fixture that prepares several directory-pin handoffs on two or more
 active MDS ranks, opt in with
 `fs.OverrideTiming(ctx, cephfs.TimingProfile{DirectoryPins: true})`. The ordinary
 fixture keeps Ceph's default timing. The profile is qualified for MDS releases
-19.2.5, 19.2.7, 20.2.4 and 20.2.5 with an effective five-second
+19.2.5, 19.2.7, 20.2.4, 20.2.5 and 21.2.1 with an effective five-second
 `mds_tick_interval`; it checks each target's native version and value before
 changing anything. An unqualified release returns an error matching
-`ceph.ErrUnsupported`. Inspect `Target` and `Version` on the
+`ceph.ErrNotImplemented`. Inspect `Target` and `Version` on the
 `*ceph.OperationError` for the MDS and its observed release. It applies a
 one-second interval to the current healthy owned active MDSs and verifies their
 effective readback. Other filesystems and future scaled or replaced daemons are

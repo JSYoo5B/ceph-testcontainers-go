@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 )
 
 // The storage layers of issue 63 beyond the underlying filesystem. Each judge
@@ -161,6 +163,22 @@ const (
 // dbSpillSlack is how close to its size the DB device must be before slow use
 // counts as spillover: BlueFS allocates in large units and keeps a reserve.
 const dbSpillSlack = int64(16 << 20)
+
+// The dedicated file layout on these two builds excludes the label
+// and (on DB only) the BlueFS superblock from perf totals.
+func dbPerfTotals(version string, rawDB, rawWAL, wantDB, wantWAL int64) (int64, int64, error) {
+	if rawDB != wantDB || rawWAL != wantWAL {
+		return 0, 0, fmt.Errorf("raw DB/WAL sizes %d/%d, want %d/%d", rawDB, rawWAL, wantDB, wantWAL)
+	}
+	reserved, err := harness.ClassifyRelease(harness.ReleaseCapabilities[harness.CapabilityBlueFSReservedLabels], version)
+	if err != nil {
+		return 0, 0, err
+	}
+	if reserved {
+		return rawDB - 8192, rawWAL - 4096, nil
+	}
+	return rawDB, rawWAL, nil
+}
 
 // judgeDBCapacity compares BlueFS usage before and after the metadata
 // workload. Spillover needs the DB and WAL devices that the run configured,

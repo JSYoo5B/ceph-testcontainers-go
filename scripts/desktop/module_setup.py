@@ -45,7 +45,7 @@ def run(command, capture=True, timeout=120):
 
 
 def select(system):
-    """Pin every later command to the engine the tests use."""
+    """Pin every later command to the engine selected by the Desktop setup script."""
     selection, client, engine = desktop_setup.inspect_engine(system)
     if not engine["reachable"]:
         raise ValueError("the selected Docker engine is unreachable")

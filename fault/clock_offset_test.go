@@ -143,6 +143,20 @@ func TestClockOffsetAppliesReportsAndRestores(t *testing.T) {
 	if held := testhelper.TestFaults(c, faulthook.ClockOffset); held["mon-a"] != lease {
 		t.Fatalf("lease is not held for Terminate: %v", held)
 	}
+	lease.ContainerID, lease.Daemon = "edited", "mon.edited"
+	run := lease.engine.run
+	lease.engine.run = func(ctx context.Context, ctr testcontainers.Container, args ...string) ([]byte, error) {
+		if args[0] == "measure" && args[1] != "/var/run/ceph/ceph-mon.a.asok" {
+			t.Fatalf("used edited daemon selector %q", args[1])
+		}
+		return run(ctx, ctr, args...)
+	}
+	lease.engine.status = func(_ context.Context, id string) (clockContainerState, error) {
+		if id != "mon-a" {
+			t.Fatalf("used edited clock selector %q", id)
+		}
+		return d.state, nil
+	}
 	status, err := lease.Status(t.Context())
 	if err != nil || status.State != ClockOffsetApplied || status.Replaced ||
 		status.MeasuredMin > 2*time.Second || status.MeasuredMax < 2*time.Second {
@@ -219,7 +233,7 @@ func TestClockOffsetNotTakenReturnsTheLease(t *testing.T) {
 	d := newFakeClockDaemon()
 	d.pickUp = false
 	lease, err := applyClockOffsetInCluster(t.Context(), c, mon, -2*time.Second, d.engine())
-	if !errors.Is(err, ceph.ErrNativeFailure) || lease == nil {
+	if err == nil || errors.Is(err, ceph.ErrNativeFailure) || errors.Is(err, ceph.ErrInvalidRequest) || errors.Is(err, ceph.ErrEnvironmentUnavailable) || lease == nil {
 		t.Fatalf("an offset the daemon never showed: lease=%v err=%v", lease, err)
 	}
 	if testhelper.TestFaults(c, faulthook.ClockOffset)["mon-a"] != lease {
@@ -306,7 +320,7 @@ func TestClockOffsetRestoreOfStoppedRemovedPausedAndRestarted(t *testing.T) {
 	t.Run("not restored", func(t *testing.T) {
 		lease, d := apply(t)
 		d.pickUp = false
-		if err := lease.Restore(t.Context()); !errors.Is(err, ceph.ErrNativeFailure) {
+		if err := lease.Restore(t.Context()); err == nil || errors.Is(err, ceph.ErrNativeFailure) || errors.Is(err, ceph.ErrInvalidRequest) || errors.Is(err, ceph.ErrEnvironmentUnavailable) {
 			t.Fatalf("a daemon still at the offset was taken as restored: %v", err)
 		}
 		d.pickUp = true

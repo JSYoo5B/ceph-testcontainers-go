@@ -101,7 +101,7 @@ func (f osdFleet) terminateOSDs(ctx context.Context, opts []testcontainers.Termi
 	for id, osd := range f.osdHandles.each() {
 		if osd.Container != nil {
 			if err := osd.Terminate(ctx, opts...); !onlyMissingHostResource(err) {
-				errs = append(errs, err)
+				errs = append(errs, classifyDispatched(ctx, err))
 				continue
 			}
 		}
@@ -159,6 +159,9 @@ func (c *Container) AddOSD(ctx context.Context, configs ...OSDOptions) (*OSDCont
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
 	defer cancel()
+	if err := c.settings.checkOSDFileCapacity(image, c.staticFacts().CephVersion); err != nil {
+		return nil, err
+	}
 	launch, err := c.osdFleet().registerOSD(ctx, config, image, nil)
 	if err != nil {
 		return launch.osd, err
@@ -205,7 +208,7 @@ func (f osdFleet) newOSDIdentity(ctx context.Context, control testcontainers.Con
 	}()
 	if err := control.CopyToContainer(ctx, keys, keyPath, 0o600); err != nil {
 		f.addStray(keyPath, true)
-		return nil, fmt.Errorf("copy osd registration key: %w", err)
+		return nil, fmt.Errorf("copy osd registration key: %w", classifyDispatched(ctx, err))
 	}
 	return f.conn.ceph(ctx, "osd", "new", osdUUID, "-i", keyPath)
 }
@@ -406,7 +409,7 @@ func (f osdFleet) retireOSD(ctx context.Context, osd *OSDContainer) error {
 	}
 	if osd.Container != nil {
 		if err := osd.Terminate(ctx); !onlyMissingHostResource(err) {
-			return fmt.Errorf("terminate osd.%d: %w", osd.ID, err)
+			return fmt.Errorf("terminate osd.%d: %w", osd.ID, classifyDispatched(ctx, err))
 		}
 	}
 	if err := f.stores.discard(ctx, osd.ID); err != nil {
@@ -469,8 +472,15 @@ func (f osdFleet) drainAndPurgeOSD(ctx context.Context, osd *OSDContainer) error
 		return nil
 	}
 	// Reweight avoids the small-cluster active+remapped case documented by Ceph.
-	if err := f.removalOSDMutation(ctx, id, "osd", "crush", "reweight", name, "0"); err != nil {
+	if _, err := f.removalOSDState(ctx, id); err != nil {
 		return err
+	}
+	// An OSD registered by osd new may never have booted into CRUSH.
+	if _, err := f.conn.ceph(ctx, "osd", "crush", "reweight", name, "0"); err != nil {
+		var failure *NativeFailure
+		if !errors.As(err, &failure) || failure.Errno != "ENOENT" {
+			return err
+		}
 	}
 	if err := f.removalOSDMutation(ctx, id, "osd", "out", strconv.Itoa(id)); err != nil {
 		return err
@@ -483,8 +493,8 @@ func (f osdFleet) drainAndPurgeOSD(ctx context.Context, osd *OSDContainer) error
 	}
 	if osd.Container != nil {
 		stopTimeout := 10 * time.Second
-		if err := osd.Stop(ctx, &stopTimeout); err != nil {
-			return fmt.Errorf("stop %s: %w", name, err)
+		if err := osd.Stop(ctx, &stopTimeout); !onlyMissingHostResource(err) {
+			return fmt.Errorf("stop %s: %w", name, classifyDispatched(ctx, err))
 		}
 	}
 	if err := f.waitOSDRemoval(ctx, id, false); err != nil {
@@ -676,4 +686,25 @@ func (f osdFleet) startOSDs(ctx context.Context, launches []osdLaunch) error {
 		return fmt.Errorf("start ceph osd.%d: %w", skipped.osd.ID, context.Cause(ctx))
 	}
 	return errors.Join(errs...)
+}
+
+// With the fixture annex, native mClock calibration exhausted a 426 MiB
+// file and completed at 427 MiB. The probe used whole MiB. It does not
+// predict capacity under caller tuning or a different OSD binary.
+func (o options) checkOSDFileCapacity(image, version string) error {
+	if version != "17.2.8" || image != o.essentialImage || o.objectStore() != OSDBlueStore || o.osdStorageSet&osdStorageBlockSize == 0 || o.osdBenchmark != OSDBenchmarkNative || o.blockSize > 426<<20 {
+		return nil
+	}
+	// The numeric ID is assigned only after admission. An instance-specific
+	// override can therefore put the OSD outside the measured configuration.
+	for _, section := range o.userConfig {
+		if section.name == "global" || section.name == "osd" || strings.HasPrefix(section.name, "osd.") {
+			for _, entry := range section.entries {
+				if entry.key == "bluestore_rocksdb_options" || entry.key == "bluestore_rocksdb_options_annex" {
+					return nil
+				}
+			}
+		}
+	}
+	return &OperationError{Kind: ErrUnsupported, Op: "prepare OSD", Target: "BlueStore block file", Version: version, Capability: fmt.Sprintf("native mClock startup benchmark on %d bytes (426 MiB failed, 427 MiB started)", o.blockSize)}
 }

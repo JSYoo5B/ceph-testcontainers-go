@@ -16,6 +16,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/fsbase"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/session"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	probe "github.com/JSYoo5B/ceph-testcontainers-go/internal/kernelclient"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/kernelowner"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
@@ -198,11 +199,13 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 	helperOpts := append(append(slices.Clone(opts), config.Client.WithIdentity()), kernelowner.HelperOptions(record)...)
 	helper, err := testcontainers.Run(ctx, img, helperOpts...)
 	if helper == nil {
-		return nil, environment(err)
+		return nil, kernelowner.StartError(ctx, operation, "kernel CephFS helper", err)
 	}
-	c := &Container{Container: helper, RecordID: record, config: config, fs: config.Filesystem}
+	// Until lease acquisition succeeds no map or mount can have been
+	// requested. Terminate only needs to remove the helper on early failure.
+	c := &Container{Container: helper, released: true, RecordID: record, config: config, fs: config.Filesystem}
 	if err != nil {
-		return c, environment(err)
+		return c, kernelowner.StartError(ctx, operation, "kernel CephFS helper", err)
 	}
 	leaseCtx, cancel := context.WithTimeout(ctx, time.Minute)
 	err = kernelowner.Leased(leaseCtx, helper, record)
@@ -210,6 +213,7 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 	if err != nil {
 		return c, kernelowner.Classify(ctx, operation, err)
 	}
+	c.released = false
 	if err := probe.CephFS.Admit(ctx, operation, helper); err != nil {
 		return c, err
 	}
@@ -255,14 +259,6 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 
 func invalid(format string, args ...any) error {
 	return &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: operation, Err: fmt.Errorf(format, args...)}
-}
-
-func environment(err error) error {
-	var classified *ceph.OperationError
-	if errors.As(err, &classified) || errors.Is(err, ceph.ErrInvalidRequest) {
-		return err
-	}
-	return &ceph.OperationError{Kind: ceph.ErrEnvironmentUnavailable, Op: operation, Target: "kernel CephFS helper", Err: err}
 }
 
 func validate(img string, config Config) (Config, error) {
@@ -374,7 +370,9 @@ func (c *Container) locateSession(ctx context.Context) error {
 //
 //purpose:observation,native
 func (c *Container) Observe(ctx context.Context) (*kernelclient.CephFSMount, []kernelclient.Holder, error) {
-	c.mu.Lock()
+	if err := clusterutil.LockMutex(ctx, &c.mu); err != nil {
+		return nil, nil, err
+	}
 	defer c.mu.Unlock()
 	const op = "observe kernel CephFS mount"
 	if !c.confirmed || c.released || c.helperOff {
@@ -447,7 +445,9 @@ func (c *Container) Terminate(ctx context.Context, opts ...testcontainers.Termin
 	if c == nil {
 		return nil
 	}
-	c.mu.Lock()
+	if err := clusterutil.LockMutex(ctx, &c.mu); err != nil {
+		return err
+	}
 	defer c.mu.Unlock()
 	if c.helperOff {
 		return c.terminal

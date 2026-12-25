@@ -8,16 +8,17 @@ import (
 
 // MonitorOfflineTool is an exclusive temporary attachment to a detached MON's
 // store. The supplied image must contain python3, sleep and the native tools
-// requested by Run. It receives only this MON's volume, mounted at StorePath,
+// requested by Run. It receives this MON's volume, mounted at StorePath,
 // and has no network or separately supplied admin credentials. The retained
 // store includes its MON keyring. Close it before Reopen. Updated project
 // essential/all images provide ceph-kvstore-tool and ceph-objectstore-tool; a
 // compatible official or custom toolkit may also be supplied. Its tools must
 // match the retained store version.
 type MonitorOfflineTool struct {
-	detached *DetachedMonitor
-	tool     *offlineStoreTool
-	closed   bool
+	detached   *DetachedMonitor
+	tool       *offlineStoreTool
+	closed     bool
+	inspection bool // owned by coordinated Reopen
 }
 
 // OpenOfflineTool attaches image to this offline MON's store. At most one tool
@@ -31,6 +32,21 @@ type MonitorOfflineTool struct {
 //
 //purpose:native,lifetime
 func (d *DetachedMonitor) OpenOfflineTool(ctx context.Context, image string) (*MonitorOfflineTool, error) {
+	return d.openOfflineTool(ctx, image, "")
+}
+
+// OpenOfflineToolWithWorkspace also mounts the named OSD offline workspace at
+// /work. It requires volume-backed OSD storage. Serialize writers across tools.
+//
+//purpose:condition,native
+func (d *DetachedMonitor) OpenOfflineToolWithWorkspace(ctx context.Context, image, name string) (*MonitorOfflineTool, error) {
+	if strings.TrimSpace(name) == "" {
+		return nil, invalidRequest("offline workspace name must not be blank")
+	}
+	return d.openOfflineTool(ctx, image, offlineWorkspaceName(name))
+}
+
+func (d *DetachedMonitor) openOfflineTool(ctx context.Context, image, workspace string) (*MonitorOfflineTool, error) {
 	if d == nil || d.cluster == nil {
 		return nil, invalidRequest("DetachedMonitor.OpenOfflineTool needs an owned handle")
 	}
@@ -50,14 +66,32 @@ func (d *DetachedMonitor) OpenOfflineTool(ctx context.Context, image string) (*M
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
 	defer cancel()
-	if err := c.checkDetachedMonitorMembership(ctx, d); err != nil {
+	if d.group != nil {
+		if err := d.group.checkGroup(c, false); err != nil {
+			return nil, err
+		}
+	} else if err := c.checkDetachedMonitorMembership(ctx, d); err != nil {
 		return nil, err
 	}
+	if workspace != "" {
+		if err := checkOSDToolMount(ctx); err != nil {
+			return nil, classifyDocker(ctx, err)
+		}
+	}
+	work, err := c.prepareOfflineWorkspace(ctx, workspace)
+	if err != nil {
+		return nil, err
+	}
+	return d.attachTool(ctx, image, work)
+}
+func (d *DetachedMonitor) attachTool(ctx context.Context, image string, workspace offlineWorkspace) (*MonitorOfflineTool, error) {
+	c := d.cluster
 	volume, err := d.store.AcquireOffline(ctx)
 	if err != nil {
 		return nil, err
 	}
 	tool := &MonitorOfflineTool{detached: d, tool: newOfflineStoreTool()}
+	tool.tool.workspace = workspace
 	d.tool = tool
 	return tool, tool.tool.start(ctx, c, image, volume, "", "/store")
 }
@@ -95,6 +129,8 @@ func (t *MonitorOfflineTool) Run(ctx context.Context, command NativeCommand) (Na
 // writes the store. It is idempotent after success and retryable after failure,
 // including after cluster teardown. It preserves the MON store itself.
 //
+// Close the original handle. A copy cannot remove an attachment.
+//
 //purpose:lifetime
 func (t *MonitorOfflineTool) Close(ctx context.Context) error {
 	if t == nil || t.detached == nil || t.detached.cluster == nil {
@@ -110,18 +146,35 @@ func (t *MonitorOfflineTool) Close(ctx context.Context) error {
 
 // closeLocked keeps the reservation until the bounded removal is confirmed.
 func (t *MonitorOfflineTool) closeLocked(ctx context.Context) error {
+	return t.closeWith(ctx, t.tool.close)
+}
+
+// closeWith keeps the reservation until removal succeeds under the topology lock.
+func (t *MonitorOfflineTool) closeWith(ctx context.Context, remove func(context.Context) error) error {
 	if t.closed {
 		return nil
 	}
+	if t.detached.tool != t {
+		return invalidRequest("offline tool is stale")
+	}
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	if err := t.tool.close(ctx); err != nil {
+	if err := remove(ctx); err != nil {
 		return err
 	}
 	t.closed = true
 	t.detached.store.ReleaseOffline()
-	if t.detached.tool == t {
-		t.detached.tool = nil
-	}
+	t.detached.tool = nil
 	return nil
+}
+
+// ReleaseWorkspace removes this generation's shared files after all OSD
+// and MON attachments close. Retry as for OSDOfflineTool.ReleaseWorkspace.
+//
+//purpose:lifetime
+func (t *MonitorOfflineTool) ReleaseWorkspace(ctx context.Context) error {
+	if t == nil {
+		return invalidRequest("missing offline tool")
+	}
+	return t.tool.releaseWorkspace(ctx)
 }

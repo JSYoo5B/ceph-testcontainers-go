@@ -89,7 +89,7 @@ type MemoryLimitLease struct {
 //
 //purpose:condition
 func ApplyMemoryLimit(ctx context.Context, c *ceph.Container, ctr testcontainers.Container, limit MemoryLimit) (*MemoryLimitLease, error) {
-	return applyMemoryLimitInCluster(ctx, c, ctr, limit, nativeMemoryLimitEngine())
+	return applyMemoryLimitInCluster(ctx, c, ctr, limit, nativeMemoryLimitEngine(c))
 }
 
 func applyMemoryLimitInCluster(ctx context.Context, c *ceph.Container, ctr testcontainers.Container, limit MemoryLimit, engine memoryLimitEngine) (lease *MemoryLimitLease, err error) {
@@ -143,8 +143,10 @@ type memoryLimitEngine struct {
 	cancel  func(context.Context, testcontainers.Container, string, string) error
 }
 
-func nativeMemoryLimitEngine() memoryLimitEngine {
-	return memoryLimitEngine{inspect: inspectMemoryTarget, run: memorylimit.Run, cancel: supervised.Cancel, start: memorylimit.Start}
+func nativeMemoryLimitEngine(c *ceph.Container) memoryLimitEngine {
+	return memoryLimitEngine{inspect: inspectMemoryTarget, run: memorylimit.Run, cancel: supervised.Cancel, start: func(ctx context.Context, image string) (testcontainers.Container, error) {
+		return memorylimit.Start(ctx, image, faulthook.OwnedLabel(c))
+	}}
 }
 
 func inspectMemoryTarget(ctx context.Context, id string) (mobycl.ContainerInspectResult, error) {
@@ -160,7 +162,10 @@ func applyMemoryLimit(ctx context.Context, target testcontainers.Container, limi
 	// The lease fences the ID admitted here, never the handle's current one.
 	id := target.GetContainerID()
 	lease := &MemoryLimitLease{engine: engine, id: id, cgroup: cgroupHelper{name: "memory", limit: "a memory limit", cancel: engine.cancel,
-		inspect: func(ctx context.Context) (mobycl.ContainerInspectResult, error) { return engine.inspect(ctx, id) }}}
+		inspect: func(ctx context.Context) (mobycl.ContainerInspectResult, error) {
+			info, err := engine.inspect(ctx, id)
+			return info, faulthook.ClassifyDocker(ctx, err)
+		}}}
 	before, err := lease.cgroup.admit(ctx)
 	if err != nil {
 		return nil, err

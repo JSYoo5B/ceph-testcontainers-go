@@ -438,3 +438,16 @@ func TestRBDMirrorMonitorRefreshSupportsZeroDaemonOutage(t *testing.T) {
 		}
 	}
 }
+
+func TestRefreshSkipsTerminatedReceiver(t *testing.T) {
+	f := newRBDConnectionRefreshFixture(t, "", "")
+	f.link.roster.daemons[1].terminated = true
+	if err := f.link.refreshRBDMirrorMonitorConfig(t.Context(), f.refresh); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []int{1, 1, 1, 0} {
+		if got := f.clients[i].copies; got != want {
+			t.Fatalf("client %d copies %d, want %d", i, got, want)
+		}
+	}
+}

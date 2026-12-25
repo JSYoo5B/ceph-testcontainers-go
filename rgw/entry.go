@@ -165,3 +165,13 @@ func (r *gatewayRegistry) ConfigTargets() map[string]testcontainers.Container {
 	}
 	return targets
 }
+
+// AdminTarget resolves an intact gateway while the cluster topology is locked.
+func (r *gatewayRegistry) AdminTarget(name string) testcontainers.Container {
+	for id, g := range r.byName {
+		if name == "rgw."+id && g != nil && g.base() != nil && g.base().Name() == id && g.base().ValidateAdmin() == nil {
+			return g.base().Container()
+		}
+	}
+	return nil
+}

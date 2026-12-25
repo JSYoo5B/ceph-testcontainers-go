@@ -1,0 +1,11 @@
+//go:build all || (integration && multicluster && (!ci || (ci_topology && (!ci_batch || ci_batch_topology_extensions_rgw_initial_bridge))))
+
+//ci: timeout=40m job-timeout=50 image-roles=essential,client,rgw
+
+package rgw_test
+
+import (
+	"testing"
+)
+
+func TestMultiClusterRGWRealmDocument(t *testing.T) { testRealmDocument(t) }

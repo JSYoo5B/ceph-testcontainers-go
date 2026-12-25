@@ -810,7 +810,7 @@ func targetedCancellation(t *testing.T, ctx context.Context, cluster *ceph.Conta
 			return outcome{err: err}
 		}
 		if !result.Complete() {
-			return outcome{err: fmt.Errorf("targeted probe incomplete")}
+			return outcome{err: fmt.Errorf("targeted probe incomplete: exit %d, timed out=%t, stderr: %.4000s", result.ExitCode, result.TimedOut, result.Stderr)}
 		}
 		decoded, err := decodeBinaryProbe(result.ExitCode, append(result.Stderr, result.Stdout...))
 		return outcome{decoded, err}
@@ -818,12 +818,16 @@ func targetedCancellation(t *testing.T, ctx context.Context, cluster *ceph.Conta
 	resume := func(context.Context) error { return nil }
 	restoreFlag := func(context.Context) error { return nil }
 	defer func() {
+		// A missing marker may be the first sign that the probe already
+		// exited. Keep its exit code and traceback alongside that failure.
 		actor.cancel()
 		cleanupCtx, stop := context.WithTimeout(context.Background(), time.Minute)
 		defer stop()
 		out, joinErr := actor.wait(cleanupCtx)
 		if joinErr != nil {
 			t.Errorf("targeted probe reader join incomplete: %v", joinErr)
+		} else if out.err != nil && !errors.Is(out.err, context.Canceled) {
+			t.Errorf("targeted probe: %v", out.err)
 		}
 		var unstopped *ceph.NativeCommandUnstoppedError
 		if errors.As(out.err, &unstopped) {

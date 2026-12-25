@@ -220,7 +220,7 @@ func (t *debugTarget) generationLocked(ctx context.Context) (hookreg.DebugGenera
 	ctr := t.container()
 	state, err := ctr.State(ctx)
 	if err != nil {
-		return hookreg.DebugGeneration{}, err
+		return hookreg.DebugGeneration{}, classifyDocker(ctx, err)
 	}
 	gen := hookreg.DebugGeneration{Owned: true, Identity: daemonIdentity(ctr, state), Running: state.Running, Paused: state.Paused}
 	if t.kind == "osd" || gen.Identity == "" || !gen.Running || gen.Paused {

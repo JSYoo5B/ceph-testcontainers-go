@@ -47,10 +47,10 @@ func testNativeCommands(t *testing.T, opts ...testcontainers.ContainerCustomizer
 	t.Run("paused_mgr_read", func(t *testing.T) {
 		harness.MustCeph(t, ctx, cluster, "tell", "mgr.a", "version")
 		pause, err := fault.Pause(ctx, cluster, clusteraccess.InitialManager(t, cluster))
+		if pause != nil {
+			defer resumeManagerOnExit(t, pause.Resume)
+		}
 		if err != nil {
-			if pause != nil {
-				_ = pause.Resume(ctx)
-			}
 			t.Fatal(err)
 		}
 		before := scanNative(t, ctx, control).Markers
@@ -243,15 +243,15 @@ func testNativeCommands(t *testing.T, opts ...testcontainers.ContainerCustomizer
 			if !errors.Is(err, context.Canceled) || errors.As(err, &unstopped) {
 				t.Fatalf("launch canceled after %v returned %v", delay, err)
 			}
-			if left := scanNative(t, ctx, client, token); len(left.Processes) != 0 {
-				t.Fatalf("launch canceled after %v left %+v", delay, left.Processes)
-			}
-			// A start that Docker delivers late must find its cancellation.
+			immediate := scanNative(t, ctx, client, token)
 			time.Sleep(time.Second)
-			if left := scanNative(t, ctx, client, token); len(left.Processes) != 0 {
-				t.Fatalf("launch canceled after %v started later: %+v", delay, left.Processes)
+			delayed := scanNative(t, ctx, client, token)
+			t.Logf("cancel after %v: immediate PID/PGID %s started=%t, after 1s %s started=%t",
+				delay, nativePIDs(immediate.Processes), immediate.TreeStarted, nativePIDs(delayed.Processes), delayed.TreeStarted)
+			if !nativeLaunchStopped(immediate, delayed) {
+				t.Fatalf("launch canceled after %v left work or a persistent supervisor", delay)
 			}
-			if nativeStarted(t, ctx, client, token) {
+			if delayed.TreeStarted {
 				started++
 			}
 		}
@@ -421,7 +421,7 @@ func testNativeCommands(t *testing.T, opts ...testcontainers.ContainerCustomizer
 		}
 	})
 
-	// The recipe of docs/guides/ceph-operations.md: a bounded rados_stat2 and read through
+	// The recipe in docs/guides/native-commands.md: a bounded stat and read through
 	// librados, and ceph-dencoder on the current OSDMap.
 	t.Run("oracle_recipe", func(t *testing.T) {
 		const pool, object = "tc-native", "oracle"
@@ -437,18 +437,23 @@ func testNativeCommands(t *testing.T, opts ...testcontainers.ContainerCustomizer
 		}
 		read, err := cluster.RunNativeCommand(ctx, client, ceph.NativeCommand{Argv: []string{"python3", "-c", nativeStatReadScript, pool, object},
 			Timeout: time.Minute, MaxStdout: 1 << 20, MaxStderr: 64 << 10, Label: "stat and read object"})
-		var stat struct {
-			Size  int     `json:"size"`
-			MTime [2]int  `json:"mtime"`
-			Data  []byte  `json:"data"`
-			Error *string `json:"error"`
+		if err := nativeSucceeded("stat and read object", read, err); err != nil {
+			t.Fatal(err)
 		}
-		if err != nil || read.ExitCode != 0 || json.Unmarshal(read.Stdout, &stat) != nil || stat.Size != len(data) || !bytes.Equal(stat.Data, data) || stat.MTime[0] == 0 {
-			t.Fatalf("stat and read: exit %d, %d bytes, size %d, %v", read.ExitCode, len(stat.Data), stat.Size, err)
+		var stat struct {
+			API   string `json:"api"`
+			Size  int    `json:"size"`
+			MTime [2]int `json:"mtime"`
+			Data  []byte `json:"data"`
+		}
+		if err := json.Unmarshal(read.Stdout, &stat); err != nil {
+			t.Fatalf("decode stat and read: %v", err)
+		}
+		if stat.Size != len(data) || !bytes.Equal(stat.Data, data) || stat.MTime[0] == 0 {
+			t.Fatalf("%s and read: %d bytes, size %d, mtime %v", stat.API, len(stat.Data), stat.Size, stat.MTime)
 		}
 
-		// The official images, and so the recipe, have ceph-dencoder.
-		dencoder, err := cluster.RunNativeCommand(ctx, client, ceph.NativeCommand{Argv: []string{"ceph-dencoder", "version"},
+		dencoder, err := cluster.RunNativeCommand(ctx, client, ceph.NativeCommand{Argv: nativeDencoderArgs("version"),
 			Timeout: time.Minute, MaxStdout: 4096, MaxStderr: 4096})
 		if err := nativeSucceeded("ceph-dencoder version", dencoder, err); err != nil {
 			t.Fatal(err)
@@ -462,7 +467,7 @@ func testNativeCommands(t *testing.T, opts ...testcontainers.ContainerCustomizer
 			t.Fatal(err)
 		}
 		decoded, err := cluster.RunNativeCommand(ctx, client, ceph.NativeCommand{
-			Argv:    []string{"ceph-dencoder", "type", "OSDMap", "import", "/tmp/tc-osdmap", "decode", "dump_json"},
+			Argv:    nativeDencoderArgs("type", "OSDMap", "import", "/tmp/tc-osdmap", "decode", "dump_json"),
 			Timeout: time.Minute, MaxStdout: 4 << 20, MaxStderr: 64 << 10, Label: "decode OSDMap"})
 		type decodedPool struct {
 			Name string `json:"pool_name"`
@@ -477,7 +482,7 @@ func testNativeCommands(t *testing.T, opts ...testcontainers.ContainerCustomizer
 			!slices.ContainsFunc(osdmap.Pools, func(p decodedPool) bool { return p.Name == pool }) {
 			t.Fatalf("decoded OSDMap epoch %d fsid %q: exit %d, %v", osdmap.Epoch, osdmap.FSID, decoded.ExitCode, err)
 		}
-		t.Logf("rados_stat2 and read returned %d bytes; ceph-dencoder decoded OSDMap epoch %d (%d bytes of JSON)", stat.Size, osdmap.Epoch, len(decoded.Stdout))
+		t.Logf("%s and read returned %d bytes; ceph-dencoder decoded OSDMap epoch %d (%d bytes of JSON)", stat.API, stat.Size, osdmap.Epoch, len(decoded.Stdout))
 	})
 
 	// Terminate cancels a running command, also in a caller's container
@@ -678,7 +683,22 @@ with rados.Rados(conffile="/etc/ceph/ceph.conf") as cluster:
         ioctx.write_full(sys.argv[2],base64.b64decode(sys.argv[3]))
 `
 
-// nativeStatReadScript is the stat2 and read recipe of docs/guides/ceph-operations.md.
+// Quincy ships the decoder compressed. Run the image's own binary in both cases.
+func nativeDencoderArgs(args ...string) []string {
+	const script = `import gzip,os,shutil,subprocess,sys,tempfile
+if shutil.which("ceph-dencoder"):
+    os.execvp("ceph-dencoder",["ceph-dencoder",*sys.argv[1:]])
+with tempfile.TemporaryDirectory() as directory:
+    path=os.path.join(directory,"ceph-dencoder")
+    with gzip.open("/usr/bin/ceph-dencoder.gz","rb") as src, open(path,"wb") as dst:
+        shutil.copyfileobj(src,dst)
+    os.chmod(path,0o700)
+    subprocess.run([path,*sys.argv[1:]],check=True)
+`
+	return append([]string{"python3", "-c", script}, args...)
+}
+
+// nativeStatReadScript is the stat and read recipe in docs/guides/native-commands.md.
 const nativeStatReadScript = `import base64,ctypes,json,sys
 pool,name=sys.argv[1].encode(),sys.argv[2].encode()
 lib=ctypes.CDLL("librados.so.2")
@@ -693,12 +713,22 @@ try:
     check(lib.rados_conf_read_file(cluster,b"/etc/ceph/ceph.conf"),"rados_conf_read_file")
     check(lib.rados_connect(cluster),"rados_connect")
     check(lib.rados_ioctx_create(cluster,pool,ctypes.byref(ioctx)),"rados_ioctx_create")
-    size,mtime=ctypes.c_uint64(),timespec()
-    check(lib.rados_stat2(ioctx,name,ctypes.byref(size),ctypes.byref(mtime)),"rados_stat2")
+    size=ctypes.c_uint64()
+    stat2=getattr(lib,"rados_stat2",None)
+    if stat2 is not None:
+        api="rados_stat2"
+        ts=timespec()
+        check(stat2(ioctx,name,ctypes.byref(size),ctypes.byref(ts)),api)
+        mtime=[ts.tv_sec,ts.tv_nsec]
+    else:
+        api="rados_stat"
+        seconds=ctypes.c_long()  # time_t on 64-bit Linux
+        check(lib.rados_stat(ioctx,name,ctypes.byref(size),ctypes.byref(seconds)),api)
+        mtime=[seconds.value,0]
     buf=ctypes.create_string_buffer(max(size.value,1))
     read=lib.rados_read(ioctx,name,buf,ctypes.c_size_t(size.value),ctypes.c_uint64(0))
     check(read,"rados_read")
-    print(json.dumps({"size":size.value,"mtime":[mtime.tv_sec,mtime.tv_nsec],"data":base64.b64encode(buf.raw[:read]).decode()}))
+    print(json.dumps({"api":api,"size":size.value,"mtime":mtime,"data":base64.b64encode(buf.raw[:read]).decode()}))
 finally:
     if ioctx.value:
         lib.rados_ioctx_destroy(ioctx)
@@ -711,7 +741,27 @@ type nativeProcess struct {
 	Argv []string `json:"argv"`
 }
 
+// A late supervisor can still be starting Python when Cancel has already
+// claimed its marker. It must exit without launching the tree. A command
+// or descendant seen even once is a failure, even if gone a second later.
+func nativeLaunchStopped(immediate, delayed nativeScan) bool {
+	if len(delayed.Processes) != 0 || immediate.TreeStarted != delayed.TreeStarted {
+		return false
+	}
+	switch len(immediate.Processes) {
+	case 0:
+		return true
+	case 1:
+		argv := immediate.Processes[0].Argv
+		return len(argv) >= 3 && slices.Equal(argv[:3], []string{"python3", "-c", supervised.Script})
+	default:
+		return false
+	}
+}
+
 type nativeScan struct {
+	// TreeStarted samples the single-token tree sentinel before walking /proc.
+	TreeStarted bool `json:"started"`
 	// Processes are the live processes whose arguments include every token.
 	Processes []nativeProcess `json:"processes"`
 	// Markers are the supervisor's marker files.
@@ -720,6 +770,7 @@ type nativeScan struct {
 
 const nativeScanScript = `import json,os,sys
 tokens=[t.encode() for t in json.loads(sys.argv[1])]; kill=sys.argv[2]=="kill"
+started=len(tokens)==1 and os.path.exists(b"/tmp/tc-native-"+tokens[0])
 found=[]
 for name in os.listdir("/proc"):
  if not name.isdigit() or int(name)==os.getpid(): continue
@@ -733,7 +784,7 @@ for name in os.listdir("/proc"):
  found.append({"pid":pid,"pgid":pgid,"argv":[a.decode(errors="replace") for a in argv if a]})
  if kill: os.kill(pid,9)
 d="/tmp/tc-supervised"
-print(json.dumps({"processes":found,"markers":sorted(os.listdir(d)) if os.path.isdir(d) else []}))
+print(json.dumps({"started":started,"processes":found,"markers":sorted(os.listdir(d)) if os.path.isdir(d) else []}))
 `
 
 func runNativeScan(t *testing.T, ctx context.Context, ctr testcontainers.Container, action string, tokens ...string) nativeScan {
@@ -830,4 +881,13 @@ func (f *nativeReceiptLoss) Exec(ctx context.Context, argv []string, opts ...tce
 		return 0, nil, fmt.Errorf("lost final exec receipt: %w", f.cause)
 	}
 	return code, reader, err
+}
+
+func resumeManagerOnExit(t *testing.T, undo func(context.Context) error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	if err := undo(ctx); err != nil {
+		t.Errorf("cleanup pause: %v", err)
+	}
 }

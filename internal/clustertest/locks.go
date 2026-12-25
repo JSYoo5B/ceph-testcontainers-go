@@ -41,6 +41,22 @@ func (runtime *NativeCallCounter) Terminate(ctx context.Context, _ ...testcontai
 	return nil
 }
 
+// GateRelease returns an idempotent check and release for a gate the test
+// holds exclusively. If the probe succeeds, only its acquisition remains.
+// Report the lost gate without interrupting worker cleanup.
+//
+//testdouble:shared-assertion
+func GateRelease(t testing.TB, unlock func(), try func() bool, releaseProbe func()) func() {
+	return sync.OnceFunc(func() {
+		if try() {
+			releaseProbe()
+			t.Error("waiter released the busy fixture gate")
+			return
+		}
+		unlock()
+	})
+}
+
 // AssertContextLockQueued holds mutex and checks that operation returns its
 // own short deadline without taking or releasing the busy gate, and that no
 // goroutine it started still waits to take the gate once it is free.
@@ -49,12 +65,8 @@ func (runtime *NativeCallCounter) Terminate(ctx context.Context, _ ...testcontai
 func AssertContextLockQueued(t testing.TB, mutex *sync.Mutex, operation func(context.Context) error) {
 	t.Helper()
 	mutex.Lock()
-	locked := true
-	defer func() {
-		if locked {
-			mutex.Unlock()
-		}
-	}()
+	release := GateRelease(t, mutex.Unlock, mutex.TryLock, mutex.Unlock)
+	defer release()
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
 	result := make(chan error, 1)
@@ -65,8 +77,7 @@ func AssertContextLockQueued(t testing.TB, mutex *sync.Mutex, operation func(con
 			t.Fatalf("queued operation returned %v; want caller deadline", err)
 		}
 	case <-time.After(500 * time.Millisecond):
-		mutex.Unlock()
-		locked = false
+		release()
 		// Join the released operation before failing; its result is not
 		// the subject of this failure.
 		select {
@@ -75,13 +86,7 @@ func AssertContextLockQueued(t testing.TB, mutex *sync.Mutex, operation func(con
 		}
 		t.Fatal("queued operation ignored its short caller deadline")
 	}
-	if mutex.TryLock() {
-		mutex.Unlock()
-		locked = false
-		t.Fatal("caller stole or unlocked the busy fixture gate")
-	}
-	mutex.Unlock()
-	locked = false
+	release()
 	// A waiter left behind would take the free gate within a poll or two.
 	for deadline := time.Now().Add(50 * time.Millisecond); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
 		if !mutex.TryLock() {

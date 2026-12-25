@@ -1,6 +1,9 @@
-# Grouped dependency updates, following the Testcontainers for Go guide
-# (https://golang.testcontainers.org/dependabot/): the core library and its
-# modules update together. The Code checks workflow scans every update.
+# Grouped version updates. One pull request can carry go.mod and go.sum
+# changes across several directories. Related bumps (for example the AWS SDK core, service
+# clients and Smithy, or the Testcontainers core library and its modules) are
+# reviewed together. Groups without applies-to cover version updates only, so
+# security updates keep their default behaviour. The Code checks workflow
+# scans every update.
 version: 2
 updates:
   - package-ecosystem: gomod
@@ -12,10 +15,9 @@ updates:
     schedule:
       interval: daily
     groups:
-      testcontainers-go:
+      go-modules:
         patterns:
-          - "github.com/testcontainers/testcontainers-go"
-          - "github.com/testcontainers/testcontainers-go/modules/*"
+          - "*"
   - package-ecosystem: github-actions
     directory: "/"
     target-branch: develop

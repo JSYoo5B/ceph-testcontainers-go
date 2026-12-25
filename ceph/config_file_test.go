@@ -89,6 +89,8 @@ func TestWithConfigFileRejectsUnsafeInput(t *testing.T) {
 		"mon host":         {"[global]\nmon host = 10.0.0.1\n", "mon_host is managed"},
 		"pool size":        {"[global]\nosd pool default size = 3\n", "use ClusterConfig.WithPoolDefaults"},
 		"crush rule":       {"[global]\nosd_pool_default_crush_rule = 1\n", "use ClusterConfig.WithDefaultCRUSHRoot"},
+		"memstore osd":     {"[osd]\nmemstore_device_bytes = 1\n", "use OSDStorage.WithBlockSize"},
+		"memstore global":  {"[global]\nmemstore_device_bytes = 1\n", "use OSDStorage.WithBlockSize"},
 		"block size":       {"[osd]\nbluestore_block_size = 1\n", "use OSDStorage.WithBlockSize"},
 		"auth":             {"[global]\nauth_client_required = none\n", "Cephx setup"},
 		"messenger mode":   {"[global]\nms_mon_client_mode = secure\n", "use NetworkConfig.WithMessengerMode, NetworkConfig.WithMessengerPolicy or ClientContainerOptions.WithMessengerPolicy"},

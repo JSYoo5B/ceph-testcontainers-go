@@ -11,6 +11,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/fsbase"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/override"
 )
 
@@ -18,7 +19,7 @@ import (
 // nothing. It does not speed up clocks, I/O, failure detection or lease expiry.
 type TimingProfile struct {
 	// DirectoryPins reduces MDS upkeep ticks from five seconds to one for
-	// directory-pin setup on Ceph 19.2.5, 19.2.7, 20.2.4 and 20.2.5. At least
+	// directory-pin setup on Ceph 19.2.5, 19.2.7, 20.2.4, 20.2.5 and 21.2.1. At least
 	// two healthy, owned active ranks are required. Other MDS upkeep also runs
 	// more often; do not use it to qualify session expiry, reconnect or
 	// failover behavior.
@@ -26,7 +27,7 @@ type TimingProfile struct {
 }
 
 // OverrideTiming applies profile to this filesystem's current owned active
-// MDSs. An unqualified release returns ceph.ErrUnsupported with the MDS
+// MDSs. An unqualified release returns ceph.ErrNotImplemented with the MDS
 // target and observed Version in a *ceph.OperationError.
 // DirectoryPins requires their effective mds_tick_interval to be five
 // seconds and sets a separate central entry for each selected daemon to one.
@@ -82,7 +83,7 @@ func (fs *Filesystem) OverrideTiming(ctx context.Context, profile TimingProfile)
 		return nil, err
 	}
 	if status.FilesystemID != core.Native().ID || status.MaxMDS < 2 || len(status.Active) != status.MaxMDS {
-		return nil, errors.New("directory-pin timing requires at least two healthy owned active ranks")
+		return nil, servicehook.Invalid(errors.New("directory-pin timing requires at least two healthy owned active ranks"))
 	}
 	owned := make(map[string]bool, len(daemons))
 	for _, daemon := range daemons {
@@ -91,7 +92,7 @@ func (fs *Filesystem) OverrideTiming(ctx context.Context, profile TimingProfile)
 	targets := make([]string, 0, len(status.Active))
 	for rank, active := range status.Active {
 		if active.Rank != rank || !active.Owned || !owned[active.Name] || active.State != "up:active" || active.GID == 0 {
-			return nil, errors.New("directory-pin timing requires healthy original owned MDSs for every active rank")
+			return nil, servicehook.Invalid(errors.New("directory-pin timing requires healthy original owned MDSs for every active rank"))
 		}
 		target := "mds." + active.Name
 		if err := checkTimingDaemon(ctx, core.Cluster(), target); err != nil {
@@ -130,7 +131,7 @@ func (f mdsFleet) timingSnapshot() ([]*MDS, error) {
 	daemons := f.mds.roster.snapshot()
 	for _, daemon := range daemons {
 		if daemon == nil || daemon.identity == nil {
-			return nil, errors.New("CephFS timing requires confirmed original MDS ownership")
+			return nil, servicehook.Invalid(errors.New("CephFS timing requires confirmed original MDS ownership"))
 		}
 		if err := f.checkOwnedMDS(daemon, daemon.identity); err != nil {
 			return nil, err
@@ -151,14 +152,14 @@ func checkTimingDaemon(ctx context.Context, cluster *ceph.Container, target stri
 		return fmt.Errorf("could not identify the native version of %s", target)
 	}
 	if !directoryPinTimingRelease(version.Version) {
-		return &ceph.OperationError{Kind: ceph.ErrUnsupported, Target: target, Version: version.Version, Op: "qualify directory-pin timing"}
+		return &ceph.OperationError{Kind: ceph.ErrNotImplemented, Target: target, Version: version.Version, Op: "qualify directory-pin timing", Capability: "directory-pin timing qualification"}
 	}
 	value, err := readTimingInterval(ctx, cluster, target)
 	if err != nil {
 		return err
 	}
 	if value != 5 {
-		return fmt.Errorf("directory-pin timing requires %s's effective mds_tick_interval to be five seconds", target)
+		return servicehook.Invalid(fmt.Errorf("directory-pin timing requires %s's effective mds_tick_interval to be five seconds", target))
 	}
 	return nil
 }
@@ -167,7 +168,7 @@ func checkTimingDaemon(ctx context.Context, cluster *ceph.Container, target stri
 // qualified for an MDS of release.
 func directoryPinTimingRelease(release string) bool {
 	switch release {
-	case "19.2.5", "19.2.7", "20.2.4", "20.2.5":
+	case "19.2.5", "19.2.7", "20.2.4", "20.2.5", "21.2.1":
 		return true
 	}
 	return false

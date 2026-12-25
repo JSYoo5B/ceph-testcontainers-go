@@ -1,0 +1,297 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "RGWMultisite",
+  "description": "Settings for RGWMultisite.",
+  "type": "object",
+  "properties": {
+    "cephtestcontainers": {
+      "type": "string",
+      "enum": [
+        "v1"
+      ],
+      "description": "Fixture file format version. Use v1 regardless of the Ceph release."
+    },
+    "RGWMultisite": {
+      "description": "RGWMultisite settings. Omitted settings retain fixture defaults or caller options.",
+      "type": "object",
+      "properties": {
+        "Config": {
+          "description": "Two storage clusters. Source is metadata master.",
+          "type": "object",
+          "properties": {
+            "Destination": {
+              "description": "Distinct destination cluster binding.",
+              "type": "string",
+              "minLength": 1
+            },
+            "DestinationZone": {
+              "description": "Destination zone name. Omit to generate one.",
+              "type": "string"
+            },
+            "Source": {
+              "description": "Source cluster binding.",
+              "type": "string",
+              "minLength": 1
+            },
+            "SourceZone": {
+              "description": "Source zone name. Omit to generate one.",
+              "type": "string"
+            },
+            "Realm": {
+              "description": "Name of the new realm. Omit to generate one.",
+              "type": "string"
+            },
+            "SetupImage": {
+              "description": "Optional RGW administration image for all zones.",
+              "type": "string"
+            },
+            "Timing": {
+              "description": "Timing for RGWMultisite.",
+              "type": "object",
+              "properties": {
+                "IncrementalSync": {
+                  "description": "Use incremental synchronization timing on supported releases.",
+                  "type": "boolean"
+                },
+                "SyncLeasePeriod": {
+                  "description": "Go duration. Zero selects the default. Run requires 30 to 238609294 whole seconds otherwise.",
+                  "type": "string",
+                  "examples": [
+                    "45s"
+                  ]
+                }
+              },
+              "additionalProperties": false
+            },
+            "Zonegroup": {
+              "description": "Common zonegroup for a pair or one group of zones.",
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "Source",
+            "Destination"
+          ]
+        },
+        "TopologyConfig": {
+          "description": "Describe two or more zones on distinct clusters.",
+          "type": "object",
+          "properties": {
+            "MasterZonegroup": {
+              "description": "Group containing the metadata master. Defaults to first group.",
+              "type": "string"
+            },
+            "MetadataMaster": {
+              "description": "Name of the master zone. Defaults to first zone.",
+              "type": "string"
+            },
+            "Realm": {
+              "description": "Name of the new realm. Omit to generate one.",
+              "type": "string"
+            },
+            "SetupImage": {
+              "description": "Optional RGW administration image for all zones.",
+              "type": "string"
+            },
+            "Timing": {
+              "description": "Timing for RGWMultisite.",
+              "type": "object",
+              "properties": {
+                "IncrementalSync": {
+                  "description": "Use incremental synchronization timing on supported releases.",
+                  "type": "boolean"
+                },
+                "SyncLeasePeriod": {
+                  "description": "Go duration. Zero selects the default. Run requires 30 to 238609294 whole seconds otherwise.",
+                  "type": "string",
+                  "examples": [
+                    "45s"
+                  ]
+                }
+              },
+              "additionalProperties": false
+            },
+            "Zonegroup": {
+              "description": "Common zonegroup for a pair or one group of zones.",
+              "type": "string"
+            },
+            "Zonegroups": {
+              "description": "Named groups with at least two member zones in total.",
+              "type": "array",
+              "items": {
+                "description": "Named groups with at least two member zones in total.",
+                "type": "object",
+                "properties": {
+                  "MasterZone": {
+                    "description": "Defaults to first zone in this group.",
+                    "type": "string"
+                  },
+                  "Name": {
+                    "description": "Name for Zonegroups.",
+                    "type": "string"
+                  },
+                  "Zones": {
+                    "description": "Storage cluster bindings for realm zones.",
+                    "type": "array",
+                    "items": {
+                      "description": "Zone on a distinct storage cluster.",
+                      "type": "object",
+                      "properties": {
+                        "Cluster": {
+                          "description": "Distinct caller-owned cluster binding.",
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "Name": {
+                          "description": "Name for Zones.",
+                          "type": "string"
+                        },
+                        "Zonegroup": {
+                          "description": "Zonegroup for Zones.",
+                          "type": "string"
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "Cluster"
+                      ]
+                    },
+                    "minItems": 1
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "Zones"
+                ]
+              },
+              "minItems": 1
+            },
+            "Zones": {
+              "description": "Storage cluster bindings for realm zones.",
+              "type": "array",
+              "items": {
+                "description": "Zone on a distinct storage cluster.",
+                "type": "object",
+                "properties": {
+                  "Cluster": {
+                    "description": "Distinct caller-owned cluster binding.",
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "Name": {
+                    "description": "Name for Zones.",
+                    "type": "string"
+                  },
+                  "Zonegroup": {
+                    "description": "Zonegroup for Zones.",
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "Cluster"
+                ]
+              },
+              "minItems": 2
+            }
+          },
+          "additionalProperties": false,
+          "oneOf": [
+            {
+              "required": [
+                "Zones"
+              ],
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "Zonegroups"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "MasterZonegroup"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "required": [
+                "Zonegroups"
+              ],
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "Zones"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "MetadataMaster"
+                    ]
+                  }
+                ]
+              },
+              "properties": {
+                "Zonegroup": {
+                  "const": ""
+                }
+              }
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "examples": [
+        {
+          "TopologyConfig": {
+            "Realm": "example",
+            "MasterZonegroup": "us",
+            "Zonegroups": [
+              {
+                "Name": "eu",
+                "MasterZone": "c",
+                "Zones": [
+                  {
+                    "Name": "c",
+                    "Cluster": "europe"
+                  }
+                ]
+              },
+              {
+                "Name": "us",
+                "MasterZone": "a",
+                "Zones": [
+                  {
+                    "Name": "a",
+                    "Cluster": "america"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "oneOf": [
+        {
+          "required": [
+            "Config"
+          ]
+        },
+        {
+          "required": [
+            "TopologyConfig"
+          ]
+        }
+      ]
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "cephtestcontainers",
+    "RGWMultisite"
+  ]
+}

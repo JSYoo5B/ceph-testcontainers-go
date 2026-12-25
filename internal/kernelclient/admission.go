@@ -9,6 +9,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/kernelclient"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/kernelowner"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/naming"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/strictjson"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 	"github.com/testcontainers/testcontainers-go"
@@ -45,7 +46,7 @@ func (client Client) Admit(ctx context.Context, operation string, helper testcon
 	if err != nil {
 		return kernelowner.Classify(ctx, operation, err)
 	}
-	raw, err := result.HelperLine("the kernel client probe")
+	raw, err := result.HelperLine("the kernel client probe", servicehook.NativeFailure)
 	if err != nil {
 		return fmt.Errorf("%s: %w", operation, err)
 	}

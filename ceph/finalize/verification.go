@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"regexp"
 	"slices"
 	"strconv"
@@ -416,6 +417,7 @@ type VerificationGap struct {
 // Verification is one activated post-test verification of a dedicated
 // cluster. It keeps the baseline that its activation recorded.
 type Verification struct {
+	verificationLabel
 	name    string
 	config  VerificationConfig
 	logs    []*verificationRule
@@ -440,6 +442,12 @@ type Verification struct {
 	// evaluation's own timeout and context.
 	evaluating chan struct{}
 }
+
+// Promote Format to both values and pointers without copying the handle.
+type verificationLabel struct{}
+
+// Format prints only the handle type to keep redaction secrets out of logs.
+func (verificationLabel) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, "Verification") }
 
 const (
 	defaultVerificationName = "post-test"
@@ -957,7 +965,7 @@ func evaluateVerificationCheck(events []verificationEvent, rules []*verification
 
 var verificationNotes = []string{
 	"The log window uses Docker engine timestamps: its start is sampled after the activation crash-directory reads, and its end before evaluation evidence reads. Finalization cleanups and termination follow evaluation.",
-	"Log coverage is the Docker log stream of each container generation selected at activation, read only with the json-file driver without rotation; lines that a daemon did not write to its output, such as those below its log level, are not covered. A cluster log entry is an event by the severity of its log envelope, and only the daemon log and cluster log forms of the pinned Tentacle source are recognized, with a MON's cluster log entries restored when its daemon lines split their header; a line with a severity marker in another form is a gap.",
+	"Log coverage is the Docker log stream of each container generation selected at activation, read only with the json-file driver without rotation and with blocking delivery (mode=non-blocking can drop lines); lines that a daemon did not write to its output, such as those below its log level, are not covered. A cluster log entry is an event by the severity of its log envelope, and only the daemon log and cluster log forms of the pinned Tentacle source are recognized, with a MON's cluster log entries restored when its daemon lines split their header; a line with a severity marker in another form is a gap.",
 	"Crash selection compares identities visible in the activation and evaluation directory reads, not metadata timestamps. Records becoming visible between the baseline reads and the start sample, or after the end sample but before evaluation reads, can count. A required crash proves new observed metadata, not occurrence during the log interval. Delayed visibility and removed or added containers can leave gaps.",
 	"Sources identify the activation generations. Evidence reads are bracketed by generation checks; a change leaves a coverage gap. Positive observations are retained with that gap and are not proof that each event belongs to the activation generation.",
 	"Clean is evidence for these sources and this window, not proof that no daemon failed. Scrub results and recovery waits are not verified.",

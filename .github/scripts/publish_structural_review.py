@@ -317,7 +317,8 @@ def publish(repository, run_id, attempt, dry_run=False):
         # example after a retarget or a target push between the event and this
         # read. Neither report can be bound to the other base, so nothing is
         # published and an earlier run's report is withdrawn as for an
-        # unmeasured head. A rerun of the evidence workflow measures afresh.
+        # unmeasured head. A rerun keeps the original event base. A new push
+        # or reopening the pull request measures the current base.
         return withdraw(root, number, run, linked, repository, dry_run, "target base moved (%s)" % moved)
     comparison = api(root+"/compare/"+linked["base"]["sha"]+"..."+linked["head"]["sha"])
     if comparison["merge_base_commit"]["sha"] != receipt["base"]:

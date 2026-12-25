@@ -54,7 +54,10 @@ func (as authStore) readRecord(ctx context.Context, entity string) (clientRecord
 		Key    string            `json:"key"`
 		Caps   map[string]string `json:"caps"`
 	}
-	if result.ExitCode != 0 || json.Unmarshal(result.Stdout, &entries) != nil || len(entries) != 1 || entries[0].Entity != entity || entries[0].Key == "" {
+	if result.ExitCode != 0 {
+		return clientRecord{}, fmt.Errorf("read the auth entry of %s: %w", entity, nativeFailure("ceph", result.ExitCode, nil, nil))
+	}
+	if json.Unmarshal(result.Stdout, &entries) != nil || len(entries) != 1 || entries[0].Entity != entity || entries[0].Key == "" {
 		return clientRecord{}, fmt.Errorf("read the auth entry of %s: unexpected result (exit %d)", entity, result.ExitCode)
 	}
 	keyring, err := as.conn.rotationCommand(ctx, "ceph", "--connect-timeout", "5", "auth", "get", entity)
@@ -281,7 +284,7 @@ func (l authLedger) restoreClient(ctx context.Context, state *clientRevocationSt
 	}
 	// Settling may have confirmed a permanent removal.
 	if state.deleted {
-		return fmt.Errorf("cephx client %s was deleted for good", state.client.name)
+		return invalid(fmt.Errorf("cephx client %s was deleted for good", state.client.name))
 	}
 	current, err := authStore{l.conn}.readRecord(ctx, state.client.name)
 	if err != nil {

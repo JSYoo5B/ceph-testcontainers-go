@@ -74,9 +74,17 @@ var requiredSessionFeatures = []sessionFeature{
 }
 
 // missingSessionFeatures names the required features a session lacks.
-func missingSessionFeatures(features uint64) []string {
+// Use the cluster version independently of the peer's advertised features:
+// a missing generation bit can lower the release inferred from the mask.
+func missingSessionFeatures(features uint64, reef, squid bool) []string {
 	var missing []string
 	for _, feature := range requiredSessionFeatures {
+		if feature.name == "SERVER_SQUID" && !squid {
+			continue
+		}
+		if feature.name == "SERVER_REEF" && !reef {
+			continue
+		}
 		if features&feature.mask() != feature.mask() {
 			missing = append(missing, feature.name)
 		}

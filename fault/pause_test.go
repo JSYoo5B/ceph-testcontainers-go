@@ -177,7 +177,7 @@ func TestClusterPauseTracksCancelledApplyAndRetriesTeardown(t *testing.T) {
 	}
 	// Overlap returns the same uncertain handle without making another request.
 	again, err := pauseWithDocker(t.Context(), c, d)
-	if err == nil || again != pause || d.pauses != 1 {
+	if !errors.Is(err, ErrPreviousFault) || again != pause || d.pauses != 1 {
 		t.Fatalf("overlap replaced the live handle: %v", err)
 	}
 	pause.ContainerID = "unrelated-container"
@@ -194,6 +194,26 @@ func TestClusterPauseTracksCancelledApplyAndRetriesTeardown(t *testing.T) {
 	}
 	if !slices.Equal(d.inspectIDs, []string{"osd", "osd", "osd"}) || !slices.Equal(d.thawIDs, []string{"osd", "osd"}) {
 		t.Fatalf("edited descriptor redirected cluster teardown: inspect=%v thaw=%v", d.inspectIDs, d.thawIDs)
+	}
+}
+
+func TestPauseRefusesGroupFaultWithoutPreviousHandle(t *testing.T) {
+	c := pauseCluster()
+	ctx := t.Context()
+	p := &zoneProcess{id: "osd", crash: true}
+	err := faulthook.WithTopology(ctx, c, func() error {
+		token, _, err := faulthook.Reserve(ctx, c, faulthook.ContainerPause, p.id)
+		if err != nil {
+			return err
+		}
+		_, err = faulthook.Settle(c, token, faulthook.Held{Handle: p, Complete: p.complete, Undo: p.terminate})
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lease, err := Pause(ctx, c, pauseTestContainer{id: p.id}); lease != nil || !errors.Is(err, ceph.ErrInvalidRequest) || errors.Is(err, ErrPreviousFault) {
+		t.Fatalf("group overlap: %v %v", lease, err)
 	}
 }
 
@@ -302,6 +322,17 @@ func TestResumeUsesOriginalPausedContainer(t *testing.T) {
 		if err := lease.Resume(t.Context()); err != nil || !lease.complete ||
 			!slices.Equal(docker.inspectIDs, []string{"paused-container", "paused-container"}) || !slices.Equal(docker.thawIDs, wantThaws) {
 			t.Fatalf("missing=%t inspect=%v thaw=%v err=%v", missing, docker.inspectIDs, docker.thawIDs, err)
+		}
+	}
+}
+
+func TestPauseClassifiesEngineFailureWithoutRefusingUncertainDispatch(t *testing.T) {
+	engine := errors.New("engine offline")
+	for _, cause := range []error{engine, errdefs.ErrNotFound, errdefs.ErrConflict, context.Canceled} {
+		d := &fakePauseDocker{state: &container.State{Running: true}, pauseErr: cause}
+		lease, err := pauseContainer(t.Context(), d, "target")
+		if lease == nil || !errors.Is(err, cause) || errors.Is(err, ceph.ErrInvalidRequest) || errors.Is(err, ceph.ErrEnvironmentUnavailable) != (cause == engine) {
+			t.Fatalf("dispatched %v: %v", cause, err)
 		}
 	}
 }

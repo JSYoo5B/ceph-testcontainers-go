@@ -29,7 +29,7 @@ type PoolConfig struct {
 	MinSize     int
 	Application string
 	// FailureDomain selects distinct osd, host, rack or zone buckets. Empty
-	// uses osd.
+	// uses host in stretch mode and osd otherwise.
 	FailureDomain string
 	// CRUSHRoot selects the hierarchy root; empty uses the cluster's default
 	// root, which is default unless ClusterConfig.WithDefaultCRUSHRoot selects another.
@@ -96,18 +96,23 @@ type poolIdentity struct {
 // any Ceph command. Eligible OSDs completed startup and class assignment and
 // have not entered removal or detach. A stopped daemon retains its placement.
 // This local preflight does not observe external CRUSH changes.
-// Existing pools, profiles and rules are rejected rather than
-// changed. A non-nil Pool returned with an error identifies resources whose
+// Existing pools, profiles and dedicated rules are rejected.
+// A non-nil Pool returned with an error identifies resources whose
 // creation was attempted; inspect them or terminate the disposable cluster.
 // That Pool may not know the native ID of its pool yet: it then binds to the
 // pool of its name at its first successful operation, so use it only to clean
-// up. A Pool returned without an error is always bound to its native pool.
+// up. In stretch mode only that handle or a copy can bind a pending
+// creation. Do not reuse the name before cleanup. A Pool returned without
+// an error is always bound to its native pool.
 // It never deletes data after a partial command failure. Use WaitForClean before
 // application I/O. For RBD, create images in a replicated metadata pool and pass
 // the EC pool as data_pool in the native client (or --data-pool to the RBD CLI).
 //
-// The pool uses a dedicated CRUSH rule tc-<name>-replicated (or tc-<name>-ec
-// with an EC profile of the same name) and is created with the autoscaler off.
+// In stretch mode, replicated pools share tc-stretch with size 4 and normal
+// min_size 2. Degraded or recovering mode returns ErrInvalidRequest.
+// Outside stretch mode the pool uses a
+// dedicated CRUSH rule tc-<name>-replicated (or tc-<name>-ec with an EC
+// profile of the same name). The autoscaler starts off in either case.
 // The returned Pool embeds the resolved PoolConfig and adds CRUSHRule and
 // ErasureCodeProfile; it describes the requested settings at creation, while
 // Pool.Status reports the current state. The handle identifies its native pool
@@ -118,6 +123,9 @@ type poolIdentity struct {
 //purpose:construction
 func (c *Container) CreatePool(ctx context.Context, config PoolConfig) (*Pool, error) {
 	config = resolvePoolDefaults(c.settings, config)
+	if err := checkStretchPool(c.settings, config); err != nil {
+		return nil, err
+	}
 	config, err := normalizePoolConfig(config)
 	if err != nil {
 		return nil, fmt.Errorf("configure pool: %w", err)
@@ -129,16 +137,25 @@ func (c *Container) CreatePool(ctx context.Context, config PoolConfig) (*Pool, e
 	if err := c.poolPolicyReady(); err != nil {
 		return nil, err
 	}
+	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
+	defer cancel()
+	if c.settings.zones.stretch() {
+		status, err := c.stretchModeStatus(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if !status.Enabled || status.Degraded || status.Recovering {
+			return nil, invalidRequest("creating pool %q requires healthy stretch mode", config.Name)
+		}
+	}
 	domains := c.fleet.osdHandles.placementDomains(config)
 	needed := config.Replicas
 	if config.ErasureCode != nil {
 		needed = config.ErasureCode.K + config.ErasureCode.M
 	}
 	if domains < needed {
-		return nil, fmt.Errorf("pool %q needs %d distinct %s domains in root %q with device class %q; cluster owns %d", config.Name, needed, config.FailureDomain, config.CRUSHRoot, config.DeviceClass, domains)
+		return nil, invalid(fmt.Errorf("pool %q needs %d distinct %s domains in root %q with device class %q; cluster owns %d", config.Name, needed, config.FailureDomain, config.CRUSHRoot, config.DeviceClass, domains))
 	}
-	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
-	defer cancel()
 	pool := &Pool{PoolConfig: config, CRUSHRule: "tc-" + config.Name + "-replicated", owner: c, ident: &poolIdentity{}}
 	if config.ErasureCode != nil {
 		pool.CRUSHRule = "tc-" + config.Name + "-ec"
@@ -150,6 +167,10 @@ func (c *Container) CreatePool(ctx context.Context, config PoolConfig) (*Pool, e
 	}{
 		{pool.Name, []string{"osd", "pool", "ls", "--format", "json"}},
 		{pool.CRUSHRule, []string{"osd", "crush", "rule", "ls", "--format", "json"}},
+	}
+	if c.settings.zones.stretch() {
+		pool.CRUSHRule = stretchRuleName
+		checks = checks[:1]
 	}
 	if pool.ErasureCodeProfile != "" {
 		checks = append(checks, struct {
@@ -187,6 +208,10 @@ func (c *Container) CreatePool(ctx context.Context, config PoolConfig) (*Pool, e
 		if ec.AllowOverwrites {
 			commands = append(commands, []string{"osd", "pool", "set", pool.Name, "allow_ec_overwrites", "true"})
 		}
+	} else if c.settings.zones.stretch() {
+		if err := c.createStretchPool(ctx, pool, pg); err != nil {
+			return pool, err
+		}
 	} else {
 		rule := replicatedCRUSHRuleCommand(config.placement(), pool.CRUSHRule)
 		commands = append(commands,
@@ -200,7 +225,9 @@ func (c *Container) CreatePool(ctx context.Context, config PoolConfig) (*Pool, e
 		}
 		commands = append(commands, size)
 	}
-	commands = append(commands, []string{"osd", "pool", "set", pool.Name, "min_size", strconv.Itoa(config.MinSize)})
+	if !c.settings.zones.stretch() {
+		commands = append(commands, []string{"osd", "pool", "set", pool.Name, "min_size", strconv.Itoa(config.MinSize)})
+	}
 	if config.NoHashPSPool {
 		commands = append(commands, []string{"osd", "pool", "set", pool.Name, "hashpspool", "false", "--yes-i-really-mean-it"})
 	}
@@ -212,15 +239,51 @@ func (c *Container) CreatePool(ctx context.Context, config PoolConfig) (*Pool, e
 			return pool, fmt.Errorf("create pool %q: %w", pool.Name, err)
 		}
 	}
-	// A successful result always identifies its native pool. If the ID cannot
-	// be read, the pool exists but no handle may claim it by name later, so
-	// the result is an error that still carries the handle for cleanup.
+	if pool.ident.bound {
+		return pool, nil
+	}
+	return pool, c.bindCreatedPool(ctx, pool)
+}
+
+// Share the creation handle's identity before dispatch. A lost reply or a
+// failed ID read can then be settled by the handle's first successful use.
+// The caller holds c.mu and has checked that the name is free.
+func (c *Container) createStretchPool(ctx context.Context, pool *Pool, pg string) error {
+	if c.stretchPools == nil {
+		c.stretchPools = make(stretchPoolOwners)
+	}
+	c.stretchPools[pool.Name] = pool.ident
+	_, err := c.conn().ceph(ctx, "osd", "pool", "create", pool.Name, pg, pg, "replicated", pool.CRUSHRule, "--autoscale-mode=off")
+	if err != nil {
+		var failure *NativeFailure
+		if errors.As(err, &failure) || errors.Is(err, ErrImageCapability) || errors.Is(err, ErrInvalidRequest) {
+			delete(c.stretchPools, pool.Name)
+		} else if ctx.Err() == nil {
+			// Never replay a create with an uncertain result. Pin its ID
+			// if visible, or retire the attempt on confirmed absence.
+			states, readErr := (poolCatalog{c.conn()}).states(ctx)
+			if readErr == nil {
+				index := slices.IndexFunc(states, func(state PoolState) bool { return state.Name == pool.Name })
+				if index < 0 {
+					delete(c.stretchPools, pool.Name)
+				} else {
+					pool.ident.bound, pool.ident.id = true, states[index].ID
+				}
+			}
+		}
+		return fmt.Errorf("create pool %q: %w", pool.Name, err)
+	}
+	return c.bindCreatedPool(ctx, pool)
+}
+
+func (c *Container) bindCreatedPool(ctx context.Context, pool *Pool) error {
+	// If the read fails, return the unbound handle for cleanup.
 	state, err := poolCatalog{c.conn()}.state(ctx, pool.Name)
 	if err != nil {
-		return pool, fmt.Errorf("pool %q was created but its native ID could not be read; the handle is not bound to the pool and binds to the pool of that name at its first successful operation: %w", pool.Name, err)
+		return fmt.Errorf("pool %q was created but its native ID could not be read; the handle is not bound to the pool and binds to the pool of that name at its first successful operation: %w", pool.Name, err)
 	}
 	pool.ident.bound, pool.ident.id = true, state.ID
-	return pool, nil
+	return nil
 }
 
 func replicatedCRUSHRuleCommand(config PoolPlacement, rule string) []string {

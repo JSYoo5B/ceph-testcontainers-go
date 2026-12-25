@@ -14,6 +14,17 @@ import (
 type ImageContract string
 
 const (
+	// ImageContractObjectstoreTool checks the supervisor and ceph-objectstore-tool.
+	ImageContractObjectstoreTool ImageContract = "ceph-objectstore-tool"
+	// ImageContractBluestoreTool checks the supervisor and ceph-bluestore-tool.
+	ImageContractBluestoreTool ImageContract = "ceph-bluestore-tool"
+	// ImageContractKVStoreTool checks the supervisor and ceph-kvstore-tool.
+	ImageContractKVStoreTool ImageContract = "ceph-kvstore-tool"
+	// ImageContractMonstoreTool checks the supervisor and ceph-monstore-tool.
+	ImageContractMonstoreTool ImageContract = "ceph-monstore-tool"
+	// ImageContractMonitorValidation checks the retained MON image used to
+	// validate stores before coordinated reopen.
+	ImageContractMonitorValidation ImageContract = "monitor-validation"
 	// ImageContractBlockIO checks the tools used by the block I/O keeper.
 	ImageContractBlockIO ImageContract = "blockio"
 	// ImageContractNetem checks the network helper's image tools.
@@ -40,6 +51,18 @@ const (
 )
 
 const (
+	// CheckKeyImageObjectstoreTool checks executable lookup for ceph-objectstore-tool.
+	CheckKeyImageObjectstoreTool CheckKey = "image.ceph-objectstore-tool"
+	// CheckKeyImageBluestoreTool checks executable lookup for ceph-bluestore-tool.
+	CheckKeyImageBluestoreTool CheckKey = "image.ceph-bluestore-tool"
+	// CheckKeyImageKVStoreTool checks executable lookup for ceph-kvstore-tool.
+	CheckKeyImageKVStoreTool CheckKey = "image.ceph-kvstore-tool"
+	// CheckKeyImageMonstoreTool checks executable lookup for ceph-monstore-tool.
+	CheckKeyImageMonstoreTool CheckKey = "image.ceph-monstore-tool"
+	// CheckKeyImageShell checks sh for MON store validation.
+	CheckKeyImageShell CheckKey = "image.sh"
+	// CheckKeyImageCat checks cat for MON store validation.
+	CheckKeyImageCat CheckKey = "image.cat"
 	// CheckKeyImageNetemTools is the netem helper's image prerequisites.
 	CheckKeyImageNetemTools CheckKey = "image.netem-tools"
 	// CheckKeyImageZoneTools is the zone router and route agent executable lookup.
@@ -116,9 +139,15 @@ type ImageReport struct {
 	Helpers       []HelperRun   `json:"helpers,omitempty"`
 }
 
-// imageContracts is the library's operation requirement list. Each probe is
-// shared with the operation; requirements are not inferred from a role tag.
+// imageContracts lists requirements by operation, independent of role tags.
+// Offline checks share the native supervisor. Keep their executable lists
+// in sync with offline tool callers and validateRecoveryStore in ceph/mon_recovery.go.
 var imageContracts = map[ImageContract][]CheckKey{
+	ImageContractObjectstoreTool:      {CheckKeyImagePython, CheckKeyImageObjectstoreTool},
+	ImageContractBluestoreTool:        {CheckKeyImagePython, CheckKeyImageBluestoreTool},
+	ImageContractKVStoreTool:          {CheckKeyImagePython, CheckKeyImageKVStoreTool},
+	ImageContractMonstoreTool:         {CheckKeyImagePython, CheckKeyImageMonstoreTool},
+	ImageContractMonitorValidation:    {CheckKeyImagePython, CheckKeyImageKVStoreTool, CheckKeyImageMonstoreTool, CheckKeyImageShell, CheckKeyImageCat},
 	ImageContractBlockIO:              {CheckKeyBlockIOImageTools},
 	ImageContractNetem:                {CheckKeyImageNetemTools},
 	ImageContractZoneBoundary:         {CheckKeyImageZoneTools},
@@ -132,8 +161,9 @@ var imageContracts = map[ImageContract][]CheckKey{
 }
 
 // ObserveImages checks the given image contracts on the engine selected by
-// testcontainers. It uses each operation's user, entrypoint and image probe,
-// and removes every temporary resource with an independent cleanup budget.
+// testcontainers. It uses each operation's user and entrypoint and removes
+// temporary resources with an independent cleanup budget. Offline contracts
+// run a supervised no-op and look up executables without running store tools.
 // Dashboard starts a minimal MON/MGR fixture to read actual native module
 // metadata. Other checks start no Ceph daemon; clock never starts its container.
 // A missing image prerequisite is unavailable with KindImage; an interrupted

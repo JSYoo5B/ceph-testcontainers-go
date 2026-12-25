@@ -675,6 +675,13 @@ def network_matrix(profiles, scope):
     return entries
 
 
+def dispatch_order(entries, category, slots, workflow):
+    """Use declared job budgets as a duration proxy for bounded Short."""
+    if workflow == "Short" and category == "short" and 0 < slots < len(entries):
+        return sorted(entries, key=lambda entry: entry["job_timeout"], reverse=True)
+    return entries
+
+
 def dispatch_inventory(report, runtime, networks, repetitions, environment=None):
     """The expanded matrix that is sent to GitHub, as a versioned document.
 
@@ -717,8 +724,8 @@ def partition_runtime_batches(report, available, include, exclude):
 def select_representative_plan(plan):
     """The batches that declare a representative theme, across categories.
 
-    The periodic campaign repeats only these; full coverage stays with the
-    category workflows and the periodic matrix."""
+    The representative campaign repeats only these. Scheduled Periodic
+    samples batches. A manual full matrix covers all required batches."""
     selected = [profile for profile in plan["include"] if profile.get("representative")]
     missing = sorted(set(REPRESENTATIVE_THEMES) - {profile["representative"] for profile in selected})
     if missing:
@@ -806,9 +813,8 @@ REHEARSAL_CATEGORY = "multicluster"
 # and periodic_runner_budget adds the groups up.
 #
 # A pull request has no reserved share. Its runtime caller of each category
-# runs at most PULL_REQUEST_MAX_PARALLEL jobs at once, so that one pull
-# request does not hold the account: PULL_REQUESTS_AT_ONCE pull requests that
-# each run every category fit beside the other repositories' runners.
+# runs at most PULL_REQUEST_MAX_PARALLEL jobs at once. The category budget
+# excludes the separate Required Short job, which can use one more runner.
 RUNNER_LIMIT = 40
 OTHER_REPOSITORY_RUNNERS = 8
 RELEASE_CALLER_RUNNER_MINUTES = {"short": 325, "topology": 335, "multicluster": 195, "recovery": 230}
@@ -835,7 +841,7 @@ def release_max_parallel(releases=None, share=None, minutes=None):
     part between its callers in proportion to minutes, the runner time of
     one caller per category. Whole runners go by largest remainder, ties in
     category order, and every caller keeps at least one."""
-    releases = len(images.SUPPORTED_RELEASES) if releases is None else releases
+    releases = len(images.qualifying_versions()) if releases is None else releases
     share = RUNNER_LIMIT - OTHER_REPOSITORY_RUNNERS if share is None else share
     minutes = RELEASE_CALLER_RUNNER_MINUTES if minutes is None else minutes
     categories = [category for category in RUNTIME_CATEGORIES if category != "environment"]
@@ -861,32 +867,29 @@ def release_max_parallel(releases=None, share=None, minutes=None):
     return caps
 
 
-def release_matrix(scope, check_prefix, current=None, allocation="release"):
-    """The release callers of a release-matrix workflow, one per supported
-    release and release-bound category.
-
-    The supported releases are run_image_matrix.SUPPORTED_RELEASES, so a new
-    release is one row there. Scope all covers both the release candidate and periodic matrices.
-    Scope others omits the current release. Scope rehearsal is one caller,
-    REHEARSAL_CATEGORY on the current release, with every release runner.
-    The environment category needs no Ceph release and stays a separate job.
-    Allocation release bounds each caller by release_max_parallel, and
-    allocation periodic by PERIODIC_MAX_PARALLEL.
-    """
+def selected_releases(scope, allocation, current=None):
+    """Select independently of the generated callers so a lost line fails coverage."""
     if scope not in RELEASE_SCOPES:
         raise ValueError("unknown release scope")
     if allocation not in ALLOCATIONS:
         raise ValueError("unknown runner allocation")
     current = images.RELEASE if current is None else current
-    if current not in images.RELEASES:
+    if current not in images.qualifying_versions():
         raise ValueError("current release " + current + " is not a supported release")
+    rows = images.release_rows(qualification=allocation == "release")
+    return {release: codename for release, codename, _ in rows
+            if scope == "all" or (scope == "others" and release != current)
+            or (scope == "rehearsal" and release == current)}
+
+
+def release_matrix(scope, check_prefix, current=None, allocation="release"):
+    """One caller per selected line and category, plus a separate environment job."""
+    selected = selected_releases(scope, allocation, current)
     caps = release_max_parallel() if allocation == "release" else None
     if scope == "rehearsal" and caps:
         caps = dict.fromkeys(caps, RUNNER_LIMIT - OTHER_REPOSITORY_RUNNERS - ENVIRONMENT_MAX_PARALLEL)
     entries = []
-    for release, codename, _ in images.SUPPORTED_RELEASES:
-        if scope == "others" and release == current or scope == "rehearsal" and release != current:
-            continue
+    for release, codename in selected.items():
         for category in RUNTIME_CATEGORIES:
             if category != "environment" and (scope != "rehearsal" or category == REHEARSAL_CATEGORY):
                 entries.append({"release": release, "codename": codename, "category": category,
@@ -933,9 +936,9 @@ def periodic_runner_budget(entries, campaign=None, groups=None, storage=None, ca
 
 
 def pull_request_budget(limits=None):
-    """The runners that one pull request holds at most at once, a runtime
-    caller of every category together, against an equal part of what the
-    other repositories leave for PULL_REQUESTS_AT_ONCE pull requests."""
+    """Check the combined category limits against each PR's share of runners.
+
+    Required Short runs outside these category limits."""
     limits = PULL_REQUEST_MAX_PARALLEL if limits is None else limits
     used = sum(limits.values())
     available = (RUNNER_LIMIT - OTHER_REPOSITORY_RUNNERS) // PULL_REQUESTS_AT_ONCE
@@ -946,18 +949,19 @@ def pull_request_budget(limits=None):
 def releases_report(plan, scope, check_prefix, allocation="release"):
     """The release matrix of scope with proof that it keeps every required
     cell and stays within its allocation's runners: with the environment
-    job, scope all must run each required profile on every supported release
+    job, scope all must run each required profile on every selected release
     exactly once."""
     entries = release_matrix(scope, check_prefix, allocation=allocation)
-    listed = {entry["release"] for entry in entries}
-    releases = [release for release, _, _ in images.SUPPORTED_RELEASES if release in listed]
+    releases = list(selected_releases(scope, allocation))
     callers = [(entry["release"], entry["category"]) for entry in entries]
     environment = [(None, "environment")] if scope != "others" else []
     if scope == "rehearsal":
         # A rehearsal claims no release coverage: it covers what it runs.
-        expected = runtime_cells(plan, callers + environment)
+        expected = runtime_cells(plan, [(images.RELEASE, REHEARSAL_CATEGORY)] + environment)
     else:
         expected = required_cells(plan, releases)
+    # A duplicated source profile cannot justify duplicate execution.
+    expected = Counter({cell: 1 for cell in expected})
     if scope == "others":
         expected = expected - runtime_cells(plan, [(None, "environment")])
     difference = coverage_difference(expected, runtime_cells(plan, callers + environment))
@@ -973,7 +977,7 @@ def releases_report(plan, scope, check_prefix, allocation="release"):
 def release_images(releases):
     """The image references that the matrix of releases pulls: each
     release's official image and its published role images."""
-    return {release: {"official": images.RELEASES[release],
+    return {release: {"official": images.ROLE_IMAGES[release],
                       "roles": images.image_references("official", "roles", release)}
             for release in releases}
 
@@ -982,8 +986,8 @@ def coverage_digest(cells, references):
     """One digest of what a release matrix covers: every required cell
     (release, profile ID) with its multiplicity and every image reference.
     Two matrices with the same digest ran the same profiles on the same
-    releases with the same image references. A profile ID carries the hash
-    of its batch declaration, so a changed batch changes the digest."""
+    releases with the same image references. A profile ID hashes the category,
+    batch name and package only. Tests and budgets can change independently."""
     canonical = {"cells": sorted([release or "", profile, count] for (release, profile), count in cells.items()),
                  "images": references}
     return hashlib.sha256(json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
@@ -997,7 +1001,7 @@ def runtime_cells(plan, callers):
     """
     cells = Counter()
     for release, category in callers:
-        if category != "environment" and release not in images.RELEASES:
+        if category != "environment" and release not in images.ROLE_IMAGES:
             raise ValueError("caller release " + str(release) + " is not a supported release")
         for profile in select_required_plan(plan, category)["include"]:
             cells[(None if category == "environment" else release, profile["id"])] += 1
@@ -1036,8 +1040,8 @@ def select_changed_plan(plan, changed):
 
     This is the pull request scope of the categories that do not gate every
     merge. A change to a shared helper, a public package or anything else
-    selects nothing here; the periodic matrix runs those batches on main. An
-    experiment case is selected by any change inside its directory.
+    selects nothing here. Scheduled Periodic can sample these batches.
+    Any change inside an experiment case directory selects that case.
     """
     changed = {path.strip() for path in changed if path.strip()}
 
@@ -1267,8 +1271,8 @@ def declaration_selection(profiles, base, root=ROOT, runner=None, goarch=DEFAULT
 
 def apply_declaration_selection(plan, selection):
     """Keep only the profiles that the declaration selection selected: the
-    pull request scope of a gating category. Pushes to main run the
-    full plan, so a miss surfaces at the next merge."""
+    pull request scope of a gating category. Short runs its full plan on
+    pushes to develop. The scoped categories skip pushes."""
     selected = [profile for profile in plan["include"] if profile["id"] in selection["selected"]]
     return {**plan, "include": selected, "selected_scope": "declarations", "selected_profiles": len(selected),
             "declaration_selection": {**selection, "advisory": False}}
@@ -1722,6 +1726,38 @@ def matrix_tags(profile, tags):
                          + tags + " != " + profile["tags"])
 
 
+# Local upstream aggregate diagnostics only. These versions do not belong
+# to the release matrix. Keep exclusions at parent granularity: other tests
+# in the same binary can still exercise the selected release.
+DIAGNOSTIC_EXCLUSIONS = {
+    "TestAuthCiphersWithoutKeyTypeOption": "pins Tentacle 20.2.3",
+    "TestMessengerClientProfileWithoutKeyTypes": "pins Tentacle 20.2.3",
+    "TestCephFSAuthorizationIsolation": "pins Squid 19.2.2",
+    "TestRGWSinglePartMultipartNumberedRead": "pins 19.1.0",
+    "TestDashboardEssentialMGRRefused": "requires a minimal essential image without Dashboard",
+}
+
+
+def diagnostic_selection(tests, environ, profile):
+    """Apply the same filter after network or explicit selection in both phases."""
+    release = environ.get("CEPH_TEST_DIAGNOSTIC_RELEASE")
+    if not release:
+        return tests, None
+    if release not in ("17.2.8", "18.2.8"):
+        raise ValueError("unknown aggregate diagnostic release")
+    aggregate = "quay.io/ceph/ceph:v" + release
+    for role in images.parse_roles(profile["image_roles"]):
+        if environ.get(images.DECLARABLE_ROLE_ENV[role]) != aggregate:
+            raise ValueError("diagnostic requires " + aggregate + " for " + role)
+    excluded = {name: DIAGNOSTIC_EXCLUSIONS[name] for name in tests if name in DIAGNOSTIC_EXCLUSIONS}
+    eligible = sorted(name for name in tests if name not in excluded)
+    if not eligible:
+        raise ValueError("no eligible diagnostic parents: " + json.dumps(excluded))
+    if profile["checker"] != "none" and excluded:
+        raise ValueError("diagnostics must preserve complete checker contracts")
+    return eligible, {"release": release, "aggregate": aggregate, "excluded": excluded}
+
+
 def run_profile(catalog, plan, category, batch, package, directory, root=ROOT, tests="", binary=None,
                 profile_tags=None, selected_tests_text="", timeout_seconds=None):
     """Run one profile, or with tests only those of its tests that declare
@@ -1749,6 +1785,9 @@ def run_profile(catalog, plan, category, batch, package, directory, root=ROOT, t
         if (len(selection) != len(set(selection)) or not set(selection) <= set(expected)
                 or (profile["checker"] != "none" and set(selection) != set(expected))):
             raise ValueError("explicit selection must name compiled tests and preserve complete checker contracts")
+    eligible, diagnostic = diagnostic_selection(selection or expected, os.environ, profile)
+    if diagnostic:
+        selection = eligible
     if timeout_seconds is not None and (not isinstance(timeout_seconds, int) or timeout_seconds <= 0
                                         or timeout_seconds > duration_seconds(profile["timeout"])):
         raise ValueError("native timeout must be positive and no larger than the source timeout")
@@ -1838,6 +1877,8 @@ def run_profile(catalog, plan, category, batch, package, directory, root=ROOT, t
               "classification": failure_kind(exit_code, completed, strict, transport),
               "registry_transport": transport["tests"],
               "source": [{"path": file["path"], "sha256": file["sha256"]} for file in catalog]}
+    if diagnostic:
+        result.update(selection_scope="aggregate_diagnostic", diagnostic=diagnostic)
     result["test_artifacts"] = test_artifacts(artifacts)
     if receipt is not None:
         result["binary"] = {"directory": str(binary), "binary": receipt["binary"], "sha256": receipt["sha256"],
@@ -2392,6 +2433,9 @@ def main(argv=None):
                 runtime = network_matrix([profile for profile in report["include"] if profile["category"] != "code"],
                                          args.networks)
                 runtime = target_matrix(repeat_matrix(runtime, args.repetitions), args.goarch)
+                # GitHub exposes the caller workflow name inside reusable workflows.
+                runtime = dispatch_order(runtime, args.category, int(os.environ.get("SCENARIO_MAX_PARALLEL", "256")),
+                                         os.environ.get("GITHUB_WORKFLOW"))
                 if args.dispatch_output is not None:
                     args.dispatch_output.parent.mkdir(parents=True, exist_ok=True)
                     args.dispatch_output.write_text(json.dumps(

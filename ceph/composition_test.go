@@ -1,7 +1,6 @@
 package ceph
 
 import (
-	"context"
 	"testing"
 
 	"github.com/testcontainers/testcontainers-go"
@@ -16,7 +15,7 @@ func TestInvalidInitialCompositionDoesNotCreateResources(t *testing.T) {
 		{"EC exceeds initial OSDs", []testcontainers.ContainerCustomizer{WithClusterConfig(ClusterConfig{}.WithPools(PoolConfig{Name: "data", ErasureCode: &ErasureCodeConfig{K: 2, M: 1}}))}},
 		{"duplicate initial pools", []testcontainers.ContainerCustomizer{WithClusterConfig(ClusterConfig{}.WithPools(PoolConfig{Name: "data"}, PoolConfig{Name: "data"}))}},
 		{"too few CRUSH domains", []testcontainers.ContainerCustomizer{WithClusterConfig(ClusterConfig{}.WithInitialOSDs(OSDConfig{Host: "same"}, OSDConfig{Host: "same"}).WithPools(PoolConfig{Name: "data", FailureDomain: "host"}))}},
-		{"late default invalidates pool", []testcontainers.ContainerCustomizer{WithClusterConfig(ClusterConfig{}.WithPools(PoolConfig{Name: "data", Replicas: 1}).WithPoolDefaults(3, 2))}},
+		{"late default invalidates pool", []testcontainers.ContainerCustomizer{WithClusterConfig(ClusterConfig{}.WithOSDCount(3).WithPools(PoolConfig{Name: "data", Replicas: 1}).WithPoolDefaults(3, 2))}},
 		{"empty default root", []testcontainers.ContainerCustomizer{WithClusterConfig(ClusterConfig{}.WithDefaultCRUSHRoot(""))}},
 		{"unsafe default root", []testcontainers.ContainerCustomizer{WithClusterConfig(ClusterConfig{}.WithDefaultCRUSHRoot("bad root"))}},
 		{"unpopulated default root", []testcontainers.ContainerCustomizer{WithClusterConfig(ClusterConfig{}.WithInitialOSDs(OSDConfig{Root: "storage"}, OSDConfig{Root: "storage"}))}},
@@ -25,10 +24,8 @@ func TestInvalidInitialCompositionDoesNotCreateResources(t *testing.T) {
 		{"invalid captured pool", []testcontainers.ContainerCustomizer{WithClusterConfig(ClusterConfig{}.WithPools(PoolConfig{Name: "bad name"}))}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			cluster, err := Run(context.Background(), testImage, test.opts...)
-			if err == nil || cluster != nil {
-				t.Fatalf("invalid initial composition allocated resources: cluster=%v error=%v", cluster, err)
-			}
+			_, err := admit(t, testImage, test.opts...)
+			wantRefused(t, err)
 		})
 	}
 }

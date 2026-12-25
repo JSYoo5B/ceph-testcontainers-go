@@ -172,7 +172,7 @@ func overridePin(ctx context.Context, fs *fsbase.Core, target pinTarget, setting
 	key := base + "\x00" + string(setting.Type)
 	pins := pinOverridesOf(fs)
 	if pins.tracked(key) != nil {
-		return nil, errors.New("restore the existing directory pin override for this field first")
+		return nil, servicehook.Invalid(errors.New("restore the existing directory pin override for this field first"))
 	}
 	prior, err := readPinPolicy(ctx, fs.Volumes(), base)
 	if err != nil {
@@ -184,14 +184,14 @@ func overridePin(ctx context.Context, fs *fsbase.Core, target pinTarget, setting
 			return nil, err
 		}
 		if status.FilesystemID != fsID || int(setting.Value) >= status.MaxMDS {
-			return nil, errors.New("export pin rank is outside the current filesystem topology")
+			return nil, servicehook.Invalid(errors.New("export pin rank is outside the current filesystem topology"))
 		}
 		owned := false
 		for _, active := range status.Active {
 			owned = owned || active.Rank == int(setting.Value) && active.Owned && active.State == "up:active"
 		}
 		if !owned {
-			return nil, errors.New("export pin requires a currently active MDS rank owned by this filesystem")
+			return nil, servicehook.Invalid(errors.New("export pin requires a currently active MDS rank owned by this filesystem"))
 		}
 	}
 	change := &PinOverrideHandle{filesystem: fs, target: target, setting: setting, state: &pinOverrideState{
@@ -242,7 +242,7 @@ func (change *PinOverrideHandle) Restore(ctx context.Context) error {
 	key := change.state.path + "\x00" + string(change.setting.Type)
 	pins := pinOverridesOf(fs)
 	if tracked := pins.tracked(key); tracked == nil || tracked.state != change.state {
-		return errors.New("directory pin override is not tracked by this filesystem")
+		return servicehook.Invalid(errors.New("directory pin override is not tracked by this filesystem"))
 	}
 	current, err := readAndCheckPinTarget(ctx, fs, fsID, change.target, change.state.path, change.state.inode)
 	if err != nil {
@@ -338,11 +338,14 @@ func checkPinTarget(ctx context.Context, fs *fsbase.Core, fsID int64, target pin
 		return "", servicehook.Invalid(errors.New("CephFS cluster is terminated"))
 	}
 	if err := validateVolumeHandle(fs, target.identity); err != nil || target.identity.Removed {
-		return "", errors.New("directory pin target must remain a confirmed owned resource")
+		return "", servicehook.Invalid(errors.New("directory pin target must remain a confirmed owned resource"))
 	}
 	state, err := fs.ReadNativePools(ctx)
-	if err != nil || state.ID != fsID {
-		return "", errors.Join(err, errors.New("filesystem identity changed during directory pin operation"))
+	if err != nil {
+		return "", err
+	}
+	if state.ID != fsID {
+		return "", fsbase.IdentityRefusal("filesystem identity changed during directory pin operation")
 	}
 	identity := target.identity
 	if target.group {
@@ -383,14 +386,14 @@ func readAndCheckPinTarget(ctx context.Context, fs *fsbase.Core, fsID int64, tar
 		return nil, err
 	}
 	if currentBase != base {
-		return nil, errors.New("directory pin base path changed")
+		return nil, servicehook.Invalid(errors.New("directory pin base path changed"))
 	}
 	policy, err := readPinPolicy(ctx, fs.Volumes(), base)
 	if err != nil {
 		return nil, err
 	}
 	if policy.Inode != inode {
-		return nil, errors.New("directory pin inode was replaced; refusing mutation")
+		return nil, servicehook.Invalid(errors.New("directory pin inode was replaced; refusing mutation"))
 	}
 	_, err = checkPinTarget(ctx, fs, fsID, target)
 	return policy, err

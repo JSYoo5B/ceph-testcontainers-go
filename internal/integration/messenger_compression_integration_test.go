@@ -170,6 +170,8 @@ func observeCompressionPhase(t *testing.T, ctx context.Context, cluster *ceph.Co
 	pool string, dump bool, offsets []int) compressionPhaseReceipt {
 	t.Helper()
 	osds := clusteraccess.OSDs(t, cluster)
+	reef := harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityServerReef)
+	squid := harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityServerSquid)
 	receipt := compressionPhaseReceipt{Phase: phase.name, Mode: phase.mode, Compressed: phase.compressed}
 	var problems []string
 	for deadline := time.Now().Add(2 * time.Minute); ; {
@@ -195,7 +197,7 @@ func observeCompressionPhase(t *testing.T, ctx context.Context, cluster *ceph.Co
 		}
 
 		// The MON's sessions: every daemon and the client negotiated the
-		// features that both supported releases require.
+		// features required for the running release.
 		sessions, err := parseFeatureSessions(probe.Sessions)
 		if err != nil {
 			t.Fatal(err)
@@ -209,8 +211,8 @@ func observeCompressionPhase(t *testing.T, ctx context.Context, cluster *ceph.Co
 				continue
 			}
 			receipt.Features[entity] = fmt.Sprintf("%#x %s", session.Features, session.Release)
-			if missing := missingSessionFeatures(session.Features); len(missing) != 0 {
-				problems = append(problems, fmt.Sprintf("MON session %s lacks %v", entity, missing))
+			if missing := missingSessionFeatures(session.Features, reef, squid); len(missing) != 0 {
+				problems = append(problems, fmt.Sprintf("MON session %s (%#x) lacks %v", entity, session.Features, missing))
 			}
 		}
 		for _, entity := range []string{"osd.0", "osd.1", "probe-client"} {

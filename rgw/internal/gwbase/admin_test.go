@@ -271,3 +271,24 @@ func TestStopReport(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateAdminArgsManifestValues(t *testing.T) {
+	for _, prefix := range []string{"-c", "-m", "-n", "-k"} {
+		version := prefix + strings.Repeat("A", 29)
+		args := []string{"object", "manifest", "--bucket", "bucket", "--bucket-id", "id", "--object", "alpha", "--object-version", version}
+		if err := ValidateAdminArgs(args); err != nil {
+			t.Errorf("version %q: %v", version, err)
+		}
+		for _, override := range []string{prefix, prefix + "=other", "--rgw_zone=other", "--conf", version + "\n"} {
+			args[len(args)-1] = override
+			if !errors.Is(ValidateAdminArgs(args), ceph.ErrInvalidRequest) {
+				t.Errorf("accepted %q after --object-version", override)
+			}
+		}
+		for _, previous := range []string{"--object-version=abc", "--sync-stats", "alpha"} {
+			if !errors.Is(ValidateAdminArgs([]string{"object", "manifest", previous, version}), ceph.ErrInvalidRequest) {
+				t.Errorf("accepted %q after %q", version, previous)
+			}
+		}
+	}
+}

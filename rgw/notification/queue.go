@@ -109,12 +109,18 @@ type QueueSnapshot struct {
 var topicNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,256}$`)
 
 // Queue reads the persistent queue of the selected topic through gateway g:
-// radosgw-admin topic get, topic stats, optionally topic dump bounded by
+// radosgw-admin topic get, statistics, optionally topic dump bounded by
 // sample, and topic get again, in the gateway's scope. It refuses the result
 // when the topic's tenant, name, owner, ARN or queue name differs between the
 // two reads or from the selection. The statistics and the sample are separate
 // native reads, not one atomic view; the queue is the one of the gateway's
 // zone.
+//
+// Ceph 19 and later provide topic stats. Earlier gateways use python3-rados
+// to count committed entries across pages with unchanged queue markers and
+// compute SizeBytes from the head. Reservations are read separately.
+// Equal topic names in different tenants share that legacy queue. Retry and
+// lifetime fields are empty. Ceph 18 samples omit CreationTime.
 //
 // The snapshot is point-in-time RGW evidence. An empty queue does not prove
 // that the SUT received or processed a notification, and a shrinking queue
@@ -126,8 +132,9 @@ var topicNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,256}$`)
 // another tenant or topic is ceph.ErrInvalidRequest after that command; a
 // missing topic matches fs.ErrNotExist and a refused read fs.ErrPermission
 // (ceph.ErrNativeFailure either way); a topic without a persistent queue is
-// ErrNotPersistent; a cluster before Ceph 19 is ceph.ErrUnsupported; any
-// other unexpected native reply is an unclassified error. Errors never contain native output. Queue never
+// ErrNotPersistent. Before Ceph 18 a nonzero MaxEntries returns
+// ceph.ErrNotImplemented before any command. Other unexpected native replies
+// are unclassified errors. Errors never contain native output. Queue never
 // creates, changes, purges or removes a topic, its policy or its queue, and
 // the result is plain data, not a handle: observing a SUT-created topic does
 // not adopt its lifetime. The call is bounded by ctx and the cluster's startup
@@ -186,8 +193,9 @@ func readQueue(ctx context.Context, g *gwbase.Core, topic Topic, sample Sample, 
 	}
 	defer admission.Done()
 	ctx, target := admission.Ctx, g.Container()
-	if servicehook.CephBefore(cluster, 19) {
-		return QueueSnapshot{}, unsupported(cluster)
+	legacy := servicehook.CephBefore(cluster, 19)
+	if sample.MaxEntries > 0 && servicehook.CephBefore(cluster, 18) {
+		return QueueSnapshot{}, pendingReaderGap(cluster)
 	}
 	selector := []string{"--topic", topic.Name}
 	if topic.Tenant != "" {
@@ -207,7 +215,7 @@ func readQueue(ctx context.Context, g *gwbase.Core, topic Topic, sample Sample, 
 	if err != nil {
 		return QueueSnapshot{}, err
 	}
-	before, err := decodeTopic(data, topic)
+	before, err := decodeTopic(data, topic, legacy)
 	if err != nil {
 		return QueueSnapshot{}, err
 	}
@@ -215,7 +223,12 @@ func readQueue(ctx context.Context, g *gwbase.Core, topic Topic, sample Sample, 
 		return QueueSnapshot{}, errIdentityChanged
 	}
 	var snapshot QueueSnapshot
-	if data, err = read("stats", "topic", "stats"); err != nil {
+	if legacy {
+		data, err = readLegacyStats(ctx, g, target, before.Queue)
+	} else {
+		data, err = read("stats", "topic", "stats")
+	}
+	if err != nil {
 		return QueueSnapshot{}, err
 	}
 	if snapshot.Stats, err = decodeStats(data); err != nil {
@@ -241,7 +254,7 @@ func readQueue(ctx context.Context, g *gwbase.Core, topic Topic, sample Sample, 
 	if data, err = read("get", "topic", "get"); err != nil {
 		return QueueSnapshot{}, err
 	}
-	after, err := decodeTopic(data, topic)
+	after, err := decodeTopic(data, topic, legacy)
 	if err != nil {
 		return QueueSnapshot{}, err
 	}
@@ -252,27 +265,28 @@ func readQueue(ctx context.Context, g *gwbase.Core, topic Topic, sample Sample, 
 	return snapshot, nil
 }
 
-func unsupported(cluster *ceph.Container) error {
+func pendingReaderGap(cluster *ceph.Container) error {
 	facts, err := ceph.FactsOf(cluster)
 	if err != nil {
 		return err
 	}
-	return &ceph.OperationError{Kind: ceph.ErrUnsupported, Target: "cluster", Version: facts.CephVersion,
-		Capability: "radosgw-admin topic stats and topic dump",
-		Err:        errors.New("RGW persistent topic queue observation needs Ceph 19 or later")}
+	return &ceph.OperationError{Kind: ceph.ErrNotImplemented, Target: "cluster", Version: facts.CephVersion,
+		Capability: "persistent topic pending entries before Ceph 18",
+		Err:        errors.New("fixture lacks a pending entry reader without topic dump")}
 }
 
 var errMalformedTopic = errors.New("decode RGW topic metadata; native output is redacted")
 
 // decodeTopic decodes radosgw-admin topic get, either the topic object or an
-// object whose only member topic holds it, and checks it against the
+// object wrapping it (with subs on Quincy), and checks it against the
 // selection. A topic without a persistent queue is ErrNotPersistent.
-func decodeTopic(data []byte, selected Topic) (Metadata, error) {
+func decodeTopic(data []byte, selected Topic, legacy bool) (Metadata, error) {
 	var root map[string]any
 	if strictjson.Decode(data, &root, strictjson.Options{UseNumber: true}) != nil || root == nil {
 		return Metadata{}, errMalformedTopic
 	}
-	if inner, ok := root["topic"].(map[string]any); ok && len(root) == 1 {
+	_, hasSubs := root["subs"]
+	if inner, ok := root["topic"].(map[string]any); ok && (len(root) == 1 || (legacy && len(root) == 2 && hasSubs)) {
 		root = inner
 	}
 	name, nameOK := root["name"].(string)
@@ -282,6 +296,22 @@ func decodeTopic(data []byte, selected Topic) (Metadata, error) {
 		return Metadata{}, errMalformedTopic
 	}
 	persistent, ok := dest["persistent"].(bool)
+	if legacy {
+		// Quincy encodes booleans as strings and wraps the topic with subs.
+		if value, text := dest["persistent"].(string); text {
+			persistent, ok = value == "true", value == "true" || value == "false"
+		}
+		if _, present := root["owner"]; !present {
+			if user, found := root["user"]; found {
+				root["owner"] = user
+			}
+		}
+		if _, present := dest["persistent_queue"]; !present {
+			if queue, found := dest["push_endpoint_topic"]; found {
+				dest["persistent_queue"] = queue
+			}
+		}
+	}
 	if !ok {
 		return Metadata{}, errMalformedTopic
 	}
@@ -317,6 +347,9 @@ func decodeTopic(data []byte, selected Topic) (Metadata, error) {
 	}
 	if !persistent {
 		return Metadata{}, servicehook.Invalid(ErrNotPersistent)
+	}
+	if legacy && meta.Queue != selected.Name {
+		return Metadata{}, errMalformedTopic
 	}
 	return meta, nil
 }

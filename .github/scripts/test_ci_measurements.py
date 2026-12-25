@@ -237,6 +237,16 @@ class ExecutionTests(unittest.TestCase):
 
 
 class ProfileTests(unittest.TestCase):
+    def test_required_short_contributes_to_execution_and_batch_profiles(self):
+        runs = [run(1, "Short", "h", at(0)), run(2, "Required Short", "h", at(0))]
+        jobs = {"1": [plan_job(at(0), at(1), at(2))],
+                "2": [runtime_job("Required scenarios / daemon_basics", at(0), at(1), 2)]}
+        [execution], skipped = measure.executions(runs, jobs, {"h": {}}, [])
+        self.assertFalse(skipped)
+        self.assertEqual(measure.execution_metrics(execution)["runtime_jobs"], 1)
+        [profile] = measure.profile_distributions(measure.runtime_jobs(runs, jobs, [], {"h": {}}), "baseline")
+        self.assertEqual(profile["batch"], "daemon_basics")
+
     def test_profile_distributions_use_successful_first_attempts_of_uncancelled_runs(self):
         runs = [run(1, "Short", "h", at(0)), run(2, "Short", "h", at(0), conclusion="cancelled")]
         jobs = {"1": [runtime_job("Scenarios / a", at(0), at(1), 2),
@@ -407,7 +417,15 @@ class CacheTests(unittest.TestCase):
             calls.clear()
             second = measure.fetch(directory, "o/r", day, day, MARKERS, today=date(2026, 10, 18), api=api,
                                    compare=compare)
-            self.assertEqual((second, calls), ({}, []))
+            self.assertEqual(second, {"run lists": 1})
+            self.assertEqual(len(calls), 1)
+            path = Path(directory) / "runs" / (day.isoformat() + ".json")
+            path.write_text("[]")
+            import os
+            os.utime(path, (0, 0))
+            options = dict(today=date(2026, 10, 18), api=lambda *_: [run(11, "Short", "h", at(0))], compare=compare)
+            self.assertEqual(measure.fetch(directory, "o/r", day, day, MARKERS, **options), {"run lists": 1})
+            self.assertEqual(measure.fetch(directory, "o/r", day, day, MARKERS, **options), {})
             self.assertEqual(json.loads((Path(directory) / "contains" / "h.json").read_text()),
                              {"a" * 40: True, "b" * 40: False})
             result = measure.report(directory, MARKERS)

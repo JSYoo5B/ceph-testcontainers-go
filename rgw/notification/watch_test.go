@@ -12,6 +12,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 )
 
 const watchedTopic = "tc-persistent"
@@ -169,6 +170,41 @@ func TestWatchQueueLifecycle(t *testing.T) {
 				}
 				if _, ok := <-w.Events(); ok {
 					t.Fatal("unexpected event")
+				}
+			})
+		})
+	}
+}
+
+func TestLegacyWatchDoesNotSample(t *testing.T) {
+	for version, doc := range map[string]string{"17.2.8": quincyTopic(), "18.2.8": legacyTopic} {
+		t.Run(version, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				r := legacyReplies(doc)
+				r["get"] = append(r["get"], reply{data: doc})
+				r["zone"] = append(r["zone"], r["zone"][0])
+				r["python3"] = append(r["python3"], reply{code: 1, data: "PRIVATE (2) No such file or directory"})
+				g, f := newFixture(r)
+				testhelper.TestSetCephVersion(g.Cluster, version)
+				w, err := watchQueue(t.Context(), g.Core, Topic{Name: watchedTopic}, ceph.WatchConfig{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = w.Stop() }()
+				e := <-w.Events()
+				if e.Kind != ceph.WatchBaseline || e.Payload == nil || e.Payload.Stats != (Stats{1, 2, 2048}) || e.Payload.Sampled {
+					t.Fatalf("legacy baseline: %+v", e)
+				}
+				if _, ok := <-w.Events(); ok {
+					t.Fatal("missing legacy queue did not end the watch")
+				}
+				if err := w.Stop(); !errors.Is(err, fs.ErrNotExist) {
+					t.Fatalf("missing queue: %v", err)
+				} else {
+					assertNoPrivate(t, err)
+				}
+				if !slices.Equal(subcommands(f.calls), []string{"get", "zone", "python3", "get", "get", "zone", "python3"}) {
+					t.Fatalf("legacy watch reads: %v", subcommands(f.calls))
 				}
 			})
 		})

@@ -86,18 +86,16 @@ func testNoInitialManager(t *testing.T, host, noStorage bool) {
 		originalOSDCIDs = append(originalOSDCIDs, osd.GetContainerID())
 	}
 	noInitialManagerResources(t, ctx, oracle, cluster, nil, "cold")
-	noInitialManagerHealth(t, ctx, cluster, "cold", false)
+	noInitialManagerHealth(t, ctx, cluster, "cold")
 	integrationHealthDetails(t, ctx, cluster, fsid, "cold-manager")
 	var restoreHealthCondition, restoreHealthMute func()
 	if !noStorage {
 		restoreHealthCondition, restoreHealthMute = noInitialManagerHealthMutes(t, ctx, cluster, fsid)
 	}
 	t.Logf("NO_INITIAL_MGR_ZERO fsid=%s owned_managers=0 native_managers=0 osds=%d mon_cid=%s", fsid, wantOSDs, cluster.GetContainerID())
-	short, stop := context.WithTimeout(ctx, 200*time.Millisecond)
-	err = harness.ObserveCluster(cluster).WaitForClean(short)
-	stop()
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatal("cold constructor implied manager-backed clean statistics", err)
+	status, err := harness.ObserveCluster(cluster).Status(ctx)
+	if err != nil || status.MgrMap.Available {
+		t.Fatalf("unexpected initial cluster status: mgr=%+v pg=%+v err=%v", status.MgrMap, status.PGMap, err)
 	}
 	canceled, stop := context.WithCancel(ctx)
 	stop()
@@ -157,7 +155,7 @@ func testNoInitialManager(t *testing.T, host, noStorage bool) {
 			t.Fatal("first manager implicitly provisioned storage")
 		}
 		noInitialManagerResources(t, ctx, oracle, cluster, client, "manager-before-storage")
-		noInitialManagerHealth(t, ctx, cluster, "manager-before-storage", false)
+		noInitialManagerHealth(t, ctx, cluster, "manager-before-storage")
 		for range 2 {
 			osd, err := cluster.AddOSD(ctx)
 			if err != nil || osd == nil || osd.Container == nil {
@@ -194,8 +192,15 @@ func testNoInitialManager(t *testing.T, host, noStorage bool) {
 		})
 		restoreHealthMute()
 	}
-	topologyWait(t, healthCtx, func() bool { return noInitialManagerHealth(t, healthCtx, cluster, "after-provision", true) })
+	var app managerApplicationWait
+	topologyWaitLast(t, healthCtx, func(probe context.Context) (bool, error) {
+		ok, warning := noInitialManagerHealth(t, probe, cluster, "after-provision")
+		return ok, app.observe(t, probe, cluster, warning)
+	})
 	health := integrationHealthDetails(t, healthCtx, cluster, fsid, "recovered-manager")
+	if len(health.Mutes) != 0 {
+		t.Fatalf("health mutes after restoration: %+v", health.Mutes)
+	}
 	if result, err := (expect.Health{Status: "HEALTH_OK", Exact: true}).Evaluate(health); err != nil || !result.Matched {
 		t.Fatal("recovered health did not retain strict closure and mute restoration:", result, err)
 	}
@@ -328,16 +333,52 @@ func noInitialManagerHealthMutes(t *testing.T, ctx context.Context, cluster *cep
 	return restoreCondition, restore
 }
 
+const managerApplicationWarning = "application not enabled on pool '.mgr'"
+
+// Reef can report .mgr between pool creation and application enable.
+// Once seen, require both the mgr tag and a fresh health digest, in either order.
+type managerApplicationWait struct {
+	missing bool
+}
+
+func (w *managerApplicationWait) observe(t *testing.T, ctx context.Context, cluster *ceph.Container, warning bool) error {
+	t.Helper()
+	if !warning && !w.missing {
+		return nil
+	}
+	data, err := cluster.Ceph(ctx, "osd", "pool", "application", "get", ".mgr", "--format", "json")
+	if err != nil {
+		t.Fatal("read .mgr applications", err)
+	}
+	var apps map[string]json.RawMessage
+	if err := json.Unmarshal(data, &apps); err != nil || apps == nil {
+		t.Fatalf("decode .mgr applications %q: %v", data, err)
+	}
+	_, tagged := apps["mgr"]
+	w.missing = !tagged
+	if warning || w.missing {
+		return fmt.Errorf(".mgr POOL_APP_NOT_ENABLED=%t applications=%s", warning, data)
+	}
+	return nil
+}
+
 func noInitialManagerAwaitHealth(t *testing.T, ctx context.Context, cluster *ceph.Container, fsid, phase string, ready func(ceph.HealthSnapshot) bool) {
 	t.Helper()
-	topologyWait(t, ctx, func() bool {
-		snapshot := integrationHealthDetails(t, ctx, cluster, fsid, phase)
-		for code := range snapshot.Checks {
+	var app managerApplicationWait
+	topologyWaitLast(t, ctx, func(probe context.Context) (bool, error) {
+		snapshot := integrationHealthDetails(t, probe, cluster, fsid, phase)
+		warning := false
+		for code, check := range snapshot.Checks {
+			if phase == "recovered-sticky" && code == "POOL_APP_NOT_ENABLED" && check.Count == 1 &&
+				slices.Contains(check.Details, managerApplicationWarning) {
+				warning = true
+				continue
+			}
 			if code != "OSDMAP_FLAGS" && code != "MGR_DOWN" && code != "TOO_FEW_OSDS" && code != "PG_AVAILABILITY" && code != "PG_DEGRADED" && code != "POOL_NO_REDUNDANCY" {
 				t.Fatal("unexpected native health check during mute fixture", code)
 			}
 		}
-		return ready(snapshot)
+		return ready(snapshot), app.observe(t, probe, cluster, warning)
 	})
 }
 
@@ -401,7 +442,7 @@ func noInitialManagerAuth(t *testing.T, parent context.Context, cluster *ceph.Co
 	}
 }
 
-func noInitialManagerHealth(t *testing.T, ctx context.Context, cluster *ceph.Container, phase string, wantOK bool) bool {
+func noInitialManagerHealth(t *testing.T, ctx context.Context, cluster *ceph.Container, phase string) (ok, managerWarning bool) {
 	t.Helper()
 	data := harness.TopologyExecOutput(t, ctx, clusteraccess.ControlContainer(t, cluster), "ceph", "--connect-timeout", "5", "health", "detail", "--format", "json")
 	t.Logf("NO_INITIAL_MGR_HEALTH phase=%s detail=%s", phase, data)
@@ -413,7 +454,12 @@ func noInitialManagerHealth(t *testing.T, ctx context.Context, cluster *ceph.Con
 		t.Fatalf("native health schema/severity unavailable: %v", err)
 	}
 	for code, check := range health.Checks {
-		if code == "POOL_APP_NOT_ENABLED" && poolApplicationHealthLags(t, ctx, cluster, check) {
+		if code == "POOL_APP_NOT_ENABLED" {
+			if phase == "after-provision" && onlyManagerApplicationWarning(t, check) {
+				managerWarning = true
+				continue
+			}
+			poolApplicationHealthLags(t, ctx, cluster, check)
 			continue
 		}
 		if code != "MGR_DOWN" && code != "TOO_FEW_OSDS" && code != "PG_AVAILABILITY" && code != "PG_DEGRADED" && code != "POOL_NO_REDUNDANCY" {
@@ -432,7 +478,24 @@ func noInitialManagerHealth(t *testing.T, ctx context.Context, cluster *ceph.Con
 	if health.Status == "HEALTH_OK" && len(health.Checks) != 0 || health.Status != "HEALTH_OK" && len(health.Checks) == 0 {
 		t.Fatal("native health summary/checks contradict")
 	}
-	return !wantOK || health.Status == "HEALTH_OK"
+	return health.Status == "HEALTH_OK", managerWarning
+}
+
+func onlyManagerApplicationWarning(t *testing.T, check json.RawMessage) bool {
+	t.Helper()
+	var detail struct {
+		Summary struct{ Count int64 }
+		Detail  []struct{ Message string }
+	}
+	if err := json.Unmarshal(check, &detail); err != nil {
+		t.Fatal("decode pool application warning", err)
+	}
+	for _, item := range detail.Detail {
+		if item.Message == managerApplicationWarning {
+			return detail.Summary.Count == 1
+		}
+	}
+	return false
 }
 
 func noInitialManagerBytes(t *testing.T, ctx context.Context, client testcontainers.Container, fsid, pool, nonce, phase, stage string, poolID int64) {

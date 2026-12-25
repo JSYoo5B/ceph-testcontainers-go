@@ -26,15 +26,17 @@ var secrets = []string{"secret-host.example.internal", "/home/secret-user", "s3c
 // testEngine returns fixed engine information: a substitute whose behavior
 // is the Info reply below, read where each test sets it.
 type testEngine struct {
+	apiErr error
 	info   system.Info
 	err    error
 	host   string
 	closed bool
 }
 
-func (e *testEngine) Info(context.Context) (system.Info, error) { return e.info, e.err }
-func (e *testEngine) DaemonHost() string                        { return e.host }
-func (e *testEngine) Close() error                              { e.closed = true; return nil }
+func (e *testEngine) EffectiveAPI(context.Context) (string, error) { return "1.45", e.apiErr }
+func (e *testEngine) Info(context.Context) (system.Info, error)    { return e.info, e.err }
+func (e *testEngine) DaemonHost() string                           { return e.host }
+func (e *testEngine) Close() error                                 { e.closed = true; return nil }
 
 func linuxEngine() *testEngine {
 	return &testEngine{host: "tcp://secret-host.example.internal:2376", info: system.Info{
@@ -223,8 +225,8 @@ func TestHelperVerdicts(t *testing.T) {
 			delay: StateUnavailable, eio: StateUnavailable, checks: map[CheckKey]State{CheckKeyBlockIOHelperStart: StateUnavailable, CheckKeyBlockIOImageTools: StateNotRun, CheckKeyBlockIOTargetDelay: StateNotRun}, kind: KindEnvironment, wantReleased: true},
 		{name: "registry refused pull", helper: testHelper{startErr: &pullError{errdefs.ErrNotFound.WithMessage("pull access denied")}},
 			delay: StateUnknown, eio: StateUnknown, checks: map[CheckKey]State{CheckKeyBlockIOHelperStart: StateUnknown}, wantErr: ceph.ErrImageCapability, wantReleased: true},
-		{name: "helper image not found", helper: testHelper{startErr: fmt.Errorf("create: %w", errdefs.ErrNotFound.WithMessage("secret-host.example.internal/helper"))},
-			delay: StateUnavailable, eio: StateUnavailable, checks: map[CheckKey]State{CheckKeyBlockIOHelperStart: StateUnavailable, CheckKeyBlockIOImageTools: StateNotRun}, kind: KindImage, wantReleased: true},
+		{name: "unclassified create not found", helper: testHelper{startErr: fmt.Errorf("create: %w", errdefs.ErrNotFound.WithMessage("secret-host.example.internal/helper"))},
+			delay: StateUnknown, eio: StateUnknown, checks: map[CheckKey]State{CheckKeyBlockIOHelperStart: StateUnknown, CheckKeyBlockIOImageTools: StateNotRun}, wantErr: ceph.ErrEnvironmentUnavailable, wantReleased: true},
 		{name: "helper start inconclusive", helper: testHelper{startErr: errors.New("start: exec failed on 10.9.8.7")}, delay: StateUnknown, eio: StateUnknown,
 			checks: map[CheckKey]State{CheckKeyBlockIOHelperStart: StateUnknown, CheckKeyBlockIOImageTools: StateNotRun}, wantErr: ceph.ErrEnvironmentUnavailable, wantReleased: true},
 		{name: "probe inconclusive", helper: testHelper{probeErr: errors.New("exec: s3cr3t-token")}, delay: StateUnknown, eio: StateUnknown,
@@ -245,6 +247,15 @@ func TestHelperVerdicts(t *testing.T) {
 			}
 			if got := report.Verdict(CapabilityBlockIOEIO); got != tc.eio {
 				t.Errorf("EIO verdict %s, want %s\n%s", got, tc.eio, report)
+			}
+			if check, ok := report.Lookup(CheckKeyBlockIOHelperStart); ok && check.State == StateUnknown {
+				want := ""
+				if errors.Is(err, ceph.ErrImageCapability) {
+					want = blockPullGuidance
+				}
+				if check.Guidance != want {
+					t.Fatalf("start guidance %q, want %q", check.Guidance, want)
+				}
 			}
 			got := states(report)
 			for key, want := range tc.checks {
@@ -316,6 +327,11 @@ func TestUnreachableEngineIsUnavailable(t *testing.T) {
 	check, _ := report.Lookup(CheckKeyEngineInfo)
 	if check.State != StateUnavailable || check.Kind != KindEnvironment || report.Verdict(CapabilityBlockIODelay) != StateUnavailable || report.Engine.Transport != "unix" {
 		t.Fatalf("%+v\n%s", check, report)
+	}
+	for _, want := range []string{"tc.host", "DOCKER_HOST", "Changing the Docker CLI context alone does not select"} {
+		if !strings.Contains(check.Guidance, want) {
+			t.Errorf("engine guidance %q lacks %q", check.Guidance, want)
+		}
 	}
 	if got := states(report); got[CheckKeyEngineOS] != StateNotRun || got[CheckKeyBlockIOTargetDelay] != StateNotRun {
 		t.Fatalf("checks after an unreachable engine ran: %v", got)
@@ -502,8 +518,7 @@ func TestOnlyConnectionFailures(t *testing.T) {
 	}
 }
 
-// Every key that a report of all capabilities at the helper level holds is
-// one of the exported check keys, and each of them is reported.
+// A block I/O helper report lists the expected engine and helper keys in order.
 func TestReportedKeysAreExported(t *testing.T) {
 	exported := []CheckKey{CheckKeyEngineInfo, CheckKeyEngineOS, CheckKeyBlockIOHelperStart, CheckKeyBlockIOImageTools,
 		CheckKeyBlockIODrivers, CheckKeyBlockIOControlAccess, CheckKeyBlockIOTargetLinear, CheckKeyBlockIOTargetDelay, CheckKeyBlockIOTargetError}
@@ -585,5 +600,15 @@ func TestHelperRequestIsTheKeeperConfiguration(t *testing.T) {
 	shared.HostConfigModifier(&want)
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("helper host configuration %+v, keeper %+v", got, want)
+	}
+}
+
+func TestVolumeSubpathNegotiationFailure(t *testing.T) {
+	engine := linuxEngine()
+	engine.apiErr = errors.New(secrets[0])
+	report, err := helperChecker(engine, nil).check(t.Context(), Request{Capabilities: []Capability{CapabilityVolumeSubpath}, Level: LevelHelper})
+	requireShareable(t, report, err)
+	if !errors.Is(err, ceph.ErrEnvironmentUnavailable) || report.Verdict(CapabilityEngine) != StateObserved || report.Verdict(CapabilityVolumeSubpath) != StateUnknown || report.Engine.ClientAPI != "" || !engine.closed || len(report.Helpers) != 0 {
+		t.Fatalf("inconclusive negotiation: %s %v", report, err)
 	}
 }

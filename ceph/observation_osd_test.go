@@ -102,7 +102,7 @@ func TestOwnedOSDStatesDumpFailuresAreNotEvidence(t *testing.T) {
 	for name, reply := range map[string]string{
 		"empty":         ``,
 		"null":          `null`,
-		"missing flags": `{"osds":[]}`,
+		"missing flags": `{"epoch":1,"osds":[` + osdEntry("0", osdUUID0, 1, 1) + `]}`,
 		"missing osds":  `{"epoch":1,"flags":""}`,
 	} {
 		cli := &fakeCLI{replies: map[string][]byte{osdDumpCmd: []byte(reply)}}

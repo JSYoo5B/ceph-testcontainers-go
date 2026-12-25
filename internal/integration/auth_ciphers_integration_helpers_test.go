@@ -129,7 +129,7 @@ func runningOption(t *testing.T, ctx context.Context, cluster *ceph.Container, d
 }
 
 // keyTypeOption reports whether the cluster's essential image has
-// ceph-authtool --key-type, which Squid and Tentacle before 20.2.4 lack.
+// ceph-authtool --key-type, available from Squid 19.2.6 and Tentacle 20.2.4.
 func keyTypeOption(t *testing.T, ctx context.Context, cluster *ceph.Container) bool {
 	t.Helper()
 	_, reader, err := clusteraccess.ControlContainer(t, cluster).Exec(ctx, []string{"ceph-authtool", "--help"}, tcexec.Multiplexed())
@@ -151,7 +151,7 @@ func runAuthCiphers(t *testing.T, image string, imageOpts []testcontainers.Conta
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
 	defer cancel()
 	base := append(slices.Clone(imageOpts), ceph.WithOSDStorage(ceph.OSDStorage{}.WithStartupBenchmark(ceph.OSDBenchmarkSkip)), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1).WithPoolDefaults(1, 1)))
-	cluster, _ := harness.NewServiceClusterWithOptions(t, image, append(slices.Clone(base), ceph.WithAuth(ceph.AuthConfig{
+	cluster, _ := harness.NewServiceClusterWithOptions(t, image, append(slices.Clone(base), ceph.WithAuthConfig(ceph.AuthConfig{
 		KeyType: ceph.CipherAES, MonTicketTTL: 10500 * time.Millisecond, ServiceTicketTTL: 120 * time.Second,
 	}))...)
 	keyTypes := keyTypeOption(t, ctx, cluster)
@@ -198,7 +198,7 @@ func runAuthCiphers(t *testing.T, image string, imageOpts []testcontainers.Conta
 		_, absentErr := cluster.Ceph(ctx, "auth", "get", "client.aes256k-reader")
 		requireAuthAbsent(t, absentErr)
 		started := time.Now()
-		refused, err := ceph.Run(ctx, image, append(slices.Clone(base), ceph.WithAuth(ceph.AuthConfig{KeyType: ceph.CipherAES256K}))...)
+		refused, err := ceph.Run(ctx, image, append(slices.Clone(base), ceph.WithAuthConfig(ceph.AuthConfig{KeyType: ceph.CipherAES256K}))...)
 		testcontainers.CleanupContainer(t, refused)
 		if !errors.Is(err, ceph.ErrUnsupported) || !strings.Contains(err.Error(), "ceph-authtool --key-type") || time.Since(started) > 2*time.Minute {
 			t.Fatalf("bootstrap with AES256K keys without --key-type: %v after %s", err, time.Since(started))
@@ -232,7 +232,7 @@ func runAuthCiphers(t *testing.T, image string, imageOpts []testcontainers.Conta
 	}
 
 	// A service cipher other than the key type allows both types.
-	mixed, _ := harness.NewServiceClusterWithOptions(t, image, append(slices.Clone(base), ceph.WithAuth(ceph.AuthConfig{
+	mixed, _ := harness.NewServiceClusterWithOptions(t, image, append(slices.Clone(base), ceph.WithAuthConfig(ceph.AuthConfig{
 		KeyType: ceph.CipherAES256K, ServiceCipher: ceph.CipherAES,
 	}))...)
 	service, allowed, preferred = readMonMapCiphers(t, ctx, mixed)
@@ -251,5 +251,5 @@ func runAuthCiphers(t *testing.T, image string, imageOpts []testcontainers.Conta
 		}
 	}
 	t.Logf(`{"parent":%q,"capability":"ceph-authtool --key-type","supported":true}`, t.Name())
-	t.Logf("Ceph %s with --key-type: AES-only cluster refuses AES256K clients until mon set allows them; AES256K keys with an AES service cipher accept both key types", harness.StaticFacts(cluster).CephVersion)
+	t.Logf("Ceph %s with --key-type (available from Squid 19.2.6 and Tentacle 20.2.4): AES-only cluster refuses AES256K clients until mon set allows them; AES256K keys with an AES service cipher accept both key types", harness.StaticFacts(cluster).CephVersion)
 }

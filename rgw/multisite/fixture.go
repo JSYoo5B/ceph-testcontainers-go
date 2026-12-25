@@ -74,7 +74,7 @@ func (s realmSpec) zones() []ZoneConfig {
 }
 
 // Fixture owns one gateway and CLI client per zone: two from Run, and one more
-// for each WithTopology zone, AddZone or AddZonegroup. Bridge mode adds a
+// for each WithTopologyConfig zone, AddZone or AddZonegroup. Bridge mode adds a
 // private HTTP network; host mode uses allocated gateway ports on the Docker
 // host. Source and Destination expose matching ordinary S3 test credentials.
 // Pair fields keep describing the original pair after removal. Use Zones
@@ -94,6 +94,7 @@ type Fixture struct {
 	owned       multicluster.Resources
 	topologyMu  sync.Mutex
 	httpNetwork *testcontainers.DockerNetwork
+	gatewayIDs  map[string]string
 	closed      bool
 	syncWrites  mutation.Fence
 }
@@ -173,7 +174,7 @@ type rgwZoneTopology struct {
 }
 
 // Option carries the realm configuration of a fixture to Run: a two-zone
-// Config (WithConfig) or any TopologyConfig (WithTopology). Both build the
+// Config (WithConfig) or any TopologyConfig (WithTopologyConfig). Both build the
 // realm the same way; they differ in their defaults and in how they name the
 // zones. It is not a container customization: its Customize does nothing, so
 // it never reaches a gateway.
@@ -190,7 +191,7 @@ func (o Option) spec() (realmSpec, error) {
 	case o.config != nil:
 		return pairSpec(*o.config, generatedSuffix())
 	}
-	return realmSpec{}, servicehook.Invalid(errors.New("RGW multisite Option must come from WithConfig or WithTopology"))
+	return realmSpec{}, servicehook.Invalid(errors.New("RGW multisite Option must come from WithConfig or WithTopologyConfig"))
 }
 
 // generatedSuffix makes the generated names of one fixture unique.
@@ -205,12 +206,19 @@ func (Option) Customize(*testcontainers.GenericContainerRequest) error { return 
 //purpose:construction
 func WithConfig(config Config) Option { return Option{config: &config} }
 
-// WithTopology carries a realm of at least two named zones, in one or several
+// WithTopology passes the same settings to Run as WithTopologyConfig.
+//
+// Deprecated: As of v1.4.0, use WithTopologyConfig.
+//
+//purpose:construction
+func WithTopology(config TopologyConfig) Option { return WithTopologyConfig(config) }
+
+// WithTopologyConfig carries a realm of at least two named zones, in one or several
 // zonegroups, to Run. It fits any topology, including a pair whose zones the
 // test names. The zone lists are copied.
 //
 //purpose:construction
-func WithTopology(config TopologyConfig) Option {
+func WithTopologyConfig(config TopologyConfig) Option {
 	config.Zones = slices.Clone(config.Zones)
 	config.Zonegroups = slices.Clone(config.Zonegroups)
 	for i := range config.Zonegroups {
@@ -220,7 +228,7 @@ func WithTopology(config TopologyConfig) Option {
 }
 
 // Run configures native RGW multisite on existing clusters. Exactly one
-// WithConfig or WithTopology among opts selects the realm; the other
+// WithConfig or WithTopologyConfig among opts selects the realm; the other
 // customizers apply to every gateway, last. Do not replace required
 // networking or commands. A non-nil result returned with an error must still
 // be terminated. The clusters must not already serve standalone RGW traffic.
@@ -229,7 +237,7 @@ func WithTopology(config TopologyConfig) Option {
 // img is the gateway image and is required; setup clients use each cluster's
 // RGW image unless SetupImage explicitly overrides it.
 //
-// With WithTopology the initial master becomes Source and the first remaining
+// With WithTopologyConfig the initial master becomes Source and the first remaining
 // zone becomes Destination; Zones returns all sites.
 //
 // Use fresh clusters from ceph.Run, without gateways or RGW configuration.
@@ -239,19 +247,19 @@ func WithTopology(config TopologyConfig) Option {
 // them on a secondary, call WaitSyncReady(ctx, secondaryZone) to wait for
 // user metadata to replicate there.
 //
-// The two-zone setup, and each further WithTopology zone, is bounded by
+// The two-zone setup, and each further WithTopologyConfig zone, is bounded by
 // six minutes in addition to ctx. On Ceph 19.2.6 the master gateway refuses
 // the realm pull of a secondary zone unless the test binary is built with the
 // ceph_bug_79803 tag.
 //
 // Timing.IncrementalSync fixes qualified idle polling for each owned gateway
 // from startup, including subsequently added zones. It is qualified only for
-// Ceph 20.2.4 and 20.2.5 and preserves the fixture's sync lease duration.
+// Ceph 19.2.7, 20.2.4, 20.2.5 and 21.2.1 and preserves the fixture's sync lease duration.
 // Timing.SyncLeasePeriod replaces that duration on every release.
 //
 //purpose:construction
 func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustomizer) (*Fixture, error) {
-	carrier, opts, err := multicluster.SplitConfig[Option]("RGW multisite", "WithConfig or WithTopology", opts)
+	carrier, opts, err := multicluster.SplitConfig[Option]("RGW multisite", "WithConfig or WithTopologyConfig", opts)
 	if err != nil {
 		return nil, err
 	}
@@ -262,7 +270,7 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 	return buildRealm(ctx, img, spec, opts...)
 }
 
-// buildRealm is the one realm builder behind WithConfig and WithTopology: it
+// buildRealm is the one realm builder behind WithConfig and WithTopologyConfig: it
 // configures the pair of spec, then joins its further zones. A non-nil result
 // on error owns partial resources and needs cleanup.
 func buildRealm(ctx context.Context, image string, spec realmSpec, opts ...testcontainers.ContainerCustomizer) (*Fixture, error) {
@@ -632,11 +640,24 @@ type zoneJoin struct {
 }
 
 func (r *rgwRealmAccess) joinZone(ctx context.Context, join zoneJoin) error {
-	commands := [][]string{
+	if err := r.runZoneCommands(ctx, join.client, join.zone, [][]string{
 		{"realm", "pull", "--url", join.masterURL, "--access-key", r.systemAccess(), "--secret", r.systemSecret()},
 		{"realm", "default"},
+	}); err != nil {
+		return err
 	}
-	create := []string{"zone", "create", "--access-key", r.systemAccess(), "--secret", r.systemSecret()}
+	// Quincy 17.2.8 skips zonegroup realm inheritance when a realm name
+	// is supplied, but zone create stores only the explicit realm ID.
+	// Bind the new zone to the realm we just pulled before committing it.
+	realmID, err := r.nativeID(ctx, join.client, join.zone, "realm")
+	if err != nil {
+		return err
+	}
+	if realmID == "" {
+		return fmt.Errorf("pulled RGW realm has no readable ID")
+	}
+	var commands [][]string
+	create := []string{"zone", "create", "--realm-id", realmID, "--access-key", r.systemAccess(), "--secret", r.systemSecret()}
 	if join.newGroup != "" {
 		commands = append(commands, rgwEndpointArgs([]string{"zonegroup", "create", "--api-name", join.newGroup}, join.endpoint))
 		create = append(create, "--master")
@@ -678,7 +699,7 @@ func rgwSetupImage(override, clusterRGWImage string) (string, error) {
 		image = clusterRGWImage
 	}
 	if strings.TrimSpace(image) == "" {
-		return "", fmt.Errorf("RGW setup image must not be empty")
+		return "", servicehook.Invalid(fmt.Errorf("RGW setup image must not be empty"))
 	}
 	return image, nil
 }
@@ -743,6 +764,12 @@ func (f *Fixture) runGateway(ctx context.Context, image string, cluster *ceph.Co
 	if err := f.realm.config.Timing.verifyGateway(ctx, gateway); err != nil {
 		return gateway, fmt.Errorf("verify RGW zone %s timing: %w", zone, err)
 	}
+	if bridge != nil && cluster != nil {
+		if f.gatewayIDs == nil {
+			f.gatewayIDs = make(map[string]string)
+		}
+		f.gatewayIDs[zone] = gateway.GetContainerID()
+	}
 	return gateway, nil
 }
 
@@ -788,7 +815,7 @@ func ensureFreshRGWCluster(ctx context.Context, cluster *ceph.Container) error {
 		return fmt.Errorf("inspect RGW storage gateways: %w", err)
 	}
 	if len(gateways) != 0 {
-		return fmt.Errorf("RGW topology requires fresh storage clusters without existing gateways")
+		return servicehook.Invalid(fmt.Errorf("RGW topology requires fresh storage clusters without existing gateways"))
 	}
 	data, err := cluster.Ceph(ctx, "osd", "pool", "ls", "--format", "json")
 	if err != nil {
@@ -799,7 +826,7 @@ func ensureFreshRGWCluster(ctx context.Context, cluster *ceph.Container) error {
 		return fmt.Errorf("invalid RGW storage pool list: %w", err)
 	}
 	if slices.Contains(pools, ".rgw.root") {
-		return fmt.Errorf("RGW topology requires fresh storage clusters without existing RGW configuration")
+		return servicehook.Invalid(fmt.Errorf("RGW topology requires fresh storage clusters without existing RGW configuration"))
 	}
 	return nil
 }
@@ -837,7 +864,7 @@ func (f *Fixture) PullDestinationPeriod(ctx context.Context) error {
 // zone fromZone into the owned zone zone, through zone's CLI client and
 // fromZone's peer endpoint, using private system-user credentials, as
 // PullSourcePeriod and PullDestinationPeriod do for the two zones of Run. It
-// reaches every zone of a topology, including those that WithTopology,
+// reaches every zone of a topology, including those that WithTopologyConfig,
 // AddZone and AddZonegroup added. Native realm pull updates the realm's
 // current-period pointer and reflects its zonegroups. Fencing a former
 // metadata master, promotion and gateway restart remain caller decisions.
@@ -864,7 +891,7 @@ func (f *Fixture) PullPeriod(ctx context.Context, zone, fromZone string) error {
 			return nil, "", "", servicehook.Invalid(fmt.Errorf("RGW zones %s and %s must both be attached owned zones", zone, fromZone))
 		}
 		if into.client == nil {
-			return nil, "", "", fmt.Errorf("RGW zone %s has no running owned CLI client", zone)
+			return nil, "", "", servicehook.Invalid(fmt.Errorf("RGW zone %s has no running owned CLI client", zone))
 		}
 		return into.client, into.Name, from.PeerEndpoint, nil
 	})

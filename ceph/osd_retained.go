@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 	"time"
@@ -20,6 +21,7 @@ import (
 // container on it once. The cluster owns the store: Terminate discards it
 // with the owned volume, and the MONs keep the registration down meanwhile.
 type DetachedOSD struct {
+	detachedOSDLabel
 	cluster     *Container
 	id          int
 	osdUUID     string
@@ -36,6 +38,12 @@ type DetachedOSD struct {
 	// the cluster's topology lock.
 	staleCleanups []rotationRun
 }
+
+// Promote Format to both values and pointers without copying the handle.
+type detachedOSDLabel struct{}
+
+// Format prints only the handle type to keep keyrings out of logs.
+func (detachedOSDLabel) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, "DetachedOSD") }
 
 // ID returns the retained numeric OSD ID.
 //
@@ -192,7 +200,7 @@ func (c *Container) detachOSD(ctx context.Context, handle *OSDContainer) (*Detac
 			return nil, err
 		}
 		if osd.Container == nil {
-			return nil, fmt.Errorf("%s has no container to detach", name)
+			return nil, invalid(fmt.Errorf("%s has no container to detach", name))
 		}
 		containerID := osd.GetContainerID()
 		if err := c.faults.refuseInstanceFaults(ctx, id, containerID); err != nil {
@@ -204,7 +212,7 @@ func (c *Container) detachOSD(ctx context.Context, handle *OSDContainer) (*Detac
 		}
 		stopTimeout := 10 * time.Second
 		if err := osd.Stop(ctx, &stopTimeout); !onlyMissingHostResource(err) {
-			return nil, fmt.Errorf("stop %s: %w", name, err)
+			return nil, fmt.Errorf("stop %s: %w", name, classifyDispatched(ctx, err))
 		}
 		if err := c.osdFleet().waitOSDRemoval(ctx, id, false); err != nil {
 			return nil, fmt.Errorf("wait for %s down: %w", name, err)
@@ -215,7 +223,7 @@ func (c *Container) detachOSD(ctx context.Context, handle *OSDContainer) (*Detac
 		// A stopped container could still be started through a raw handle;
 		// the store is released only after the container is gone.
 		if err := osd.Terminate(ctx); !onlyMissingHostResource(err) {
-			return nil, fmt.Errorf("remove %s container: %w", name, err)
+			return nil, fmt.Errorf("remove %s container: %w", name, classifyDispatched(ctx, err))
 		}
 		osd.detachRemoved = true
 	}
@@ -296,7 +304,7 @@ func (f osdFleet) checkOfflineHandle(detached *DetachedOSD) error {
 		return invalid(fmt.Errorf("osd.%d was already reopened", id))
 	}
 	if f.osdHandles.get(id) != nil {
-		return fmt.Errorf("osd.%d is owned by another handle", id)
+		return invalid(fmt.Errorf("osd.%d is owned by another handle", id))
 	}
 	if !f.stores.hasVolume() {
 		return errors.New("OSD volume storage is unavailable")
@@ -384,7 +392,7 @@ func (f osdFleet) reopenPreflight(ctx context.Context, detached *DetachedOSD) er
 		return err
 	}
 	if store != detached.store {
-		return fmt.Errorf("retained osd.%d store changed since it was detached", id)
+		return invalid(fmt.Errorf("retained osd.%d store changed since it was detached", id))
 	}
 	fsid, err := osdMap{f.conn}.fsid(ctx)
 	if err != nil {
@@ -399,13 +407,13 @@ func (f osdFleet) reopenPreflight(ctx context.Context, detached *DetachedOSD) er
 	}
 	state, exists := dump.osds[id]
 	if !exists {
-		return fmt.Errorf("retained osd.%d is no longer registered", id)
+		return invalid(fmt.Errorf("retained osd.%d is no longer registered", id))
 	}
 	if actual, ok := naming.ParseUUID(state.UUID, naming.UUIDRule{AnySpelling: true, AdmitNil: true}); !ok || detached.osdUUID != actual.String() {
-		return fmt.Errorf("native osd.%d UUID no longer matches its retained registration", id)
+		return invalid(fmt.Errorf("native osd.%d UUID no longer matches its retained registration", id))
 	}
 	if state.Up {
-		return fmt.Errorf("retained osd.%d is up; another instance uses its registration", id)
+		return invalid(fmt.Errorf("retained osd.%d is up; another instance uses its registration", id))
 	}
 	key, err := f.conn.ceph(ctx, "auth", "get-key", fmt.Sprintf("osd.%d", id))
 	if err != nil {
@@ -416,7 +424,7 @@ func (f osdFleet) reopenPreflight(ctx context.Context, detached *DetachedOSD) er
 		return err
 	}
 	if strings.TrimSpace(string(key)) != stored {
-		return fmt.Errorf("the MON key of osd.%d differs from its retained keyring", id)
+		return invalid(fmt.Errorf("the MON key of osd.%d differs from its retained keyring", id))
 	}
 	return nil
 }

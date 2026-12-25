@@ -4,7 +4,7 @@ Small functional fixtures can explicitly skip mClock's automatic capacity
 benchmark without switching schedulers:
 
 ```golang
-const image = "quay.io/ceph/ceph:v20.2.5"
+const image = "quay.io/ceph/ceph:v20.2.6"
 storage := ceph.OSDStorage{}.
     WithBlockSize(256 << 20).
     WithStartupBenchmark(ceph.OSDBenchmarkSkip)
@@ -24,6 +24,28 @@ switch: a non-default configured capacity can avoid another calibration, and
 MemStore or a different scheduler does not enter this mClock path. A benchmark
 that rejects its measured capacity can leave compiled defaults in effect and
 run again on a later restart.
+
+## Quincy file size checks
+
+`WithBlockSize` rejects sizes below 64 MiB. On Ceph 17.2.8 the fixture
+sets `bluestore_rocksdb_options_annex = write_buffer_size=16777216` for
+every file-backed BlueStore OSD. This reduces the native 256 MiB buffer
+to 16 MiB for formatting, startup and offline tools. The reported version
+selects the behavior independently of the registry and tag. A physical
+block device and MemStore do not use this setting.
+
+On upstream 17.2.8 with this annex, native mClock calibration exhausted
+a 426 MiB file and completed at 427 MiB, twice at each size. The probe
+used whole MiB. For an explicit `OSDBenchmarkNative` and explicit size,
+`Run` and `AddOSD` return `ErrUnsupported` before registration at or below
+426 MiB. The check does not predict the result for an overridden OSD image
+or caller tuning. An omitted policy leaves calibration to Ceph. Allow
+extra space for workload data even when startup succeeds.
+
+Set `bluestore_rocksdb_options` or `bluestore_rocksdb_options_annex` in
+`WithConfigFile` to take control. The fixture preserves those values and
+copies only the applicable RocksDB settings to the offline tool. Larger
+buffers can exhaust a small file even when calibration is skipped.
 
 ## Resource and scheduling semantics
 

@@ -14,7 +14,7 @@ its one option function (`WithClusterConfig`, `WithOSDStorage`,
 `WithNetworkConfig`, `WithImageOptions`, `WithZoneConfig`, `WithClockConfig`,
 `WithMonitorStorage`). Docker and
 container execution policy (`WithHostNetwork`, `WithStartupTimeout`) and the
-testcontainers-style `WithConfigFile` stay option functions, as do `WithAuth`
+testcontainers-style `WithConfigFile` stay option functions, as do `WithAuthConfig`
 and the service options of the `rbd`, `cephfs` and `rgw` packages.
 
 A grouped value records which fields were set, so an explicit setting differs
@@ -39,10 +39,10 @@ calibration, see [OSD startup calibration](osd-startup-benchmark.md).
 | --- | --- |
 | `fsid`, `mon_host`, `mon_initial_members`, `mon_addr` | Generated MON topology. Select the count with `ClusterConfig.WithMonitorCount`. |
 | `public_network`, `cluster_network`, `public_addr`, `cluster_addr`, `public_bind_addr`, `cluster_bind_addr` | Select host mode with `WithHostNetwork`. Configure the address, cluster network or family with `NetworkConfig.WithHostAddress`, `NetworkConfig.WithSeparateClusterNetwork` or `NetworkConfig.WithAddressFamily`. |
-| `auth_*`, `keyring`, `key`, `keyfile` | Use `WithAuth` for fixture authentication. |
+| `auth_*`, `keyring`, `key`, `keyfile` | Use `WithAuthConfig` for fixture authentication. |
 | Messenger cluster, service and client mode keys (including MON variants), `ms_bind_*` | Use the network or client Messenger policy, Messenger mode or address family. Dual-stack permits [per-daemon address order](#dual-stack-clusters) with `ms_bind_prefer_ipv4`. |
 | `osd_pool_default_size`, `osd_pool_default_min_size`, `osd_pool_default_crush_rule` | Use `ClusterConfig.WithPoolDefaults` or `ClusterConfig.WithDefaultCRUSHRoot`. |
-| `bluestore_block_size`, `osd_objectstore`, `bluestore_block_path`, `bluestore_block_create` | Use `OSDStorage.WithBlockSize` for size. The fixture owns the storage layout. |
+| `bluestore_block_size`, `memstore_device_bytes`, `osd_objectstore`, `bluestore_block_path`, `bluestore_block_create` | Use `OSDStorage.WithBlockSize` for size. The fixture owns the storage layout. |
 | `log_file`, `log_to_file`, `log_to_stderr`, `err_to_stderr`, `mon_cluster_log_to_file`, `mon_cluster_log_to_stderr` | Daemon logs go to container output. |
 | `admin_socket`, `run_dir`, `mon_data`, `osd_data`, `mgr_data`, `mds_data`, `crash_dir` | Fixed container paths. |
 | `mds_join_fs`, `mds_cache_memory_limit` | MDS command-line settings. |
@@ -55,7 +55,7 @@ Their options are `ceph.Option` values that `ceph.Run` accepts, so one cluster c
 serve RBD, CephFS and S3 clients together:
 
 ```golang
-const image = "quay.io/ceph/ceph:v20.2.5"
+const image = "quay.io/ceph/ceph:v20.2.6"
 var cluster *ceph.Container
 var filesystems []*cephfs.Filesystem
 var gateways []*rgw.Gateway
@@ -117,7 +117,7 @@ then has one entry of each family for each enabled Messenger protocol: v2,
 and v1 unless NetworkConfig.WithMessengerMode removes it.
 
 ```golang
-const image = "quay.io/ceph/ceph:v20.2.5"
+const image = "quay.io/ceph/ceph:v20.2.6"
 cluster, err := ceph.Run(ctx, image,
 	ceph.WithNetworkConfig(ceph.NetworkConfig{}.WithAddressFamily(ceph.AddressDualStack)))
 if cluster != nil {
@@ -327,8 +327,8 @@ a helper applies or restores it.
 
 ### Ceph releases
 
-- Repository tests select Tentacle 20.2.5 by default and run it on every change.
-- Umbrella 21.2.1 and Squid 19.2.7 are supported. A full Periodic run
+- Repository tests select Tentacle 20.2.6 by default and run it on every change.
+- Umbrella 21.2.2 and Squid 19.2.8 are supported. A full Periodic run
   covers every runtime category on their role images, and the release matrix
   runs them on PRs and pushes to production and support branches.
   Ordinary development checks use Tentacle (see
@@ -336,10 +336,10 @@ a helper applies or restores it.
 - Most release-specific behaviour is in the [rbd](rbd.md),
   [cephfs](cephfs.md) and [rgw](rgw.md) packages,
   but two `ceph` operations differ too.
-  `WithAuth`
-  accepts only AES keys and ciphers on an image without key type support
-  (Squid, and Tentacle before 20.2.4) and refuses another requested key type
-  with `ErrUnsupported`. A revoked client
+  `WithAuthConfig` accepts `aes256k` from Squid 19.2.6 and Tentacle 20.2.4.
+  It checks the image's `ceph-authtool --key-type` and `monmaptool` cipher
+  options. Earlier patches support only `aes` and return `ErrUnsupported`
+  for `aes256k`. A revoked client
   (`ClientConfig.Revoke`)
   that authenticated before loses its open MON session on Tentacle 20.2.4,
   while Squid 19.2.5 keeps it answering. The open MON session behavior on
@@ -361,11 +361,13 @@ See [Releases and images](releases-and-images.md) for details.
   size already follows `min(2, OSD count)`; `CreatePool` refuses an explicit
   `Replicas: 2` there, and a size-2 pool created through the CLI never becomes
   clean.
-- Small `OSDStorage.WithBlockSize` values with initial OSDs can make `Run` time
-  out while native mClock startup calibration runs, because the benchmark
-  writes to the small file. Select `WithStartupBenchmark(OSDBenchmarkSkip)` for
-  such functional fixtures (see
-  OSDStorage.WithBlockSize).
+- Native mClock calibration can fill a small BlueStore file and cause a
+  startup timeout. For small functional fixtures, select
+  `WithStartupBenchmark(OSDBenchmarkSkip)`. On Ceph 17.2.8 file OSDs the fixture
+  adds `bluestore_rocksdb_options_annex = write_buffer_size=16777216`
+  unless `WithConfigFile` provides that key or `bluestore_rocksdb_options`.
+  The setting also reaches offline tools. See the
+  [Quincy file size checks](osd-startup-benchmark.md#quincy-file-size-checks).
 - A daemon keeps a `WithConfigFile` value even after `override.SetConfig`
   stores and reads back another entry. `Observer.Configuration` reports the
   stored entry. `ceph config show <daemon> <key>` shows the daemon's report.

@@ -406,7 +406,7 @@ func testMessengerV2OnlyCRC(t *testing.T) {
 		keyType = ceph.CipherAES256K
 	}
 	cluster, _ := harness.NewServiceClusterWithOptions(t, image, append(roles, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1).WithPoolDefaults(1, 1)),
-		ceph.WithNetworkConfig(ceph.NetworkConfig{}.WithMessengerMode(ceph.MessengerV2Only)), ceph.WithAuth(ceph.AuthConfig{KeyType: keyType}),
+		ceph.WithNetworkConfig(ceph.NetworkConfig{}.WithMessengerMode(ceph.MessengerV2Only)), ceph.WithAuthConfig(ceph.AuthConfig{KeyType: keyType}),
 		ceph.WithNetworkConfig(ceph.NetworkConfig{}.WithMessengerPolicy(ceph.MessengerPolicy{Monitors: modeCRC, Managers: modeCRC, OSDs: modeCRC})))...)
 	if harness.StaticFacts(cluster).MessengerMode != ceph.MessengerV2Only {
 		t.Fatal("the cluster reports another Messenger mode")

@@ -518,7 +518,7 @@ func requireStoreCall(name string) string {
 func requireStoreMutations(name string) []requireStoreMutation {
 	mkfs, dataPath := "exec_daemon ceph-mon -f -i a", "/var/lib/ceph/mon/ceph-a"
 	if name == "mon-join" {
-		mkfs, dataPath = "exec_daemon ceph-mon -f -i \"$id\"", "\"/var/lib/ceph/mon/ceph-$id\""
+		mkfs, dataPath = `exec_daemon "$@"`, "\"/var/lib/ceph/mon/ceph-$id\""
 	}
 	return []requireStoreMutation{
 		{"mode ignored", scenarioRequireMissingStoreRefusedBeforeWrite, replaceOnce(requireStoreCall(name), ":\n")},

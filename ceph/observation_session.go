@@ -2,6 +2,8 @@ package ceph
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -65,7 +67,24 @@ func (s observationSession) query(ctx context.Context, args ...string) ([]byte, 
 	}
 	data, err := controlCLI(ctx, s.control, args...)
 	if err != nil || ctx.Err() != nil {
-		return nil, clientOperationError(ctx, "observe "+s.subject+": native query failed", err)
+		subject := s.subject
+		if subject == "pool PGs" && len(args) > 0 {
+			// Use only fixed command names. Neither the pool argument nor
+			// the native reason belongs in an observation error.
+			switch args[0] {
+			case "fsid":
+				subject += " (fsid)"
+			case "osd":
+				subject += " (osd dump)"
+			case "pg":
+				subject += " (pg ls-by-pool)"
+			}
+			var failure *NativeFailure
+			if errors.As(err, &failure) {
+				subject += fmt.Sprintf(" exit %d", failure.ExitCode)
+			}
+		}
+		return nil, clientOperationError(ctx, "observe "+subject+": native query failed", err)
 	}
 	return data, nil
 }

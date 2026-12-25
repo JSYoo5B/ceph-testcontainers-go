@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/imageexec"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/nshelper"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
@@ -47,7 +48,7 @@ func RunScript(ctx context.Context, run Runner, label string, args ...string) (R
 		return Report{}, fmt.Errorf("%w: it cannot run python3", ErrImageUnsupported)
 	}
 	if result.ExitCode != 0 {
-		return Report{}, fmt.Errorf("%s: helper probe exited with status %d", label, result.ExitCode)
+		return Report{}, fmt.Errorf("%s: helper probe: %w", label, faulthook.NativeFailure("python3", result.ExitCode, nil, nil))
 	}
 	var report Report
 	if err := json.Unmarshal(result.Stdout, &report); err != nil {

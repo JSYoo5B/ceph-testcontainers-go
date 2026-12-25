@@ -98,7 +98,7 @@ func ApplyIOLimit(ctx context.Context, c *ceph.Container, osd *ceph.OSDContainer
 			lease, _ = previous.(*IOLimitLease)
 			return overlapError(previous, err)
 		}
-		lease, err = applyIOLimit(ctx, osd.Container, path, limit, nativeIOLimitEngine())
+		lease, err = applyIOLimit(ctx, osd.Container, path, limit, nativeIOLimitEngine(c))
 		held := faulthook.Held{}
 		if lease != nil {
 			held = faulthook.Held{Handle: lease, Undo: lease.Restore, Complete: lease.cgroup.isComplete}
@@ -120,8 +120,10 @@ type ioLimitEngine struct {
 	cancel  func(context.Context, testcontainers.Container, string, string) error
 }
 
-func nativeIOLimitEngine() ioLimitEngine {
-	return ioLimitEngine{inspect: inspectIOTarget, device: iolimit.Device, run: iolimit.Run, cancel: supervised.Cancel, start: iolimit.Start}
+func nativeIOLimitEngine(c *ceph.Container) ioLimitEngine {
+	return ioLimitEngine{inspect: inspectIOTarget, device: iolimit.Device, run: iolimit.Run, cancel: supervised.Cancel, start: func(ctx context.Context, image string) (testcontainers.Container, error) {
+		return iolimit.Start(ctx, image, faulthook.OwnedLabel(c))
+	}}
 }
 
 func inspectIOTarget(ctx context.Context, target testcontainers.Container) (mobycl.ContainerInspectResult, error) {
@@ -135,7 +137,10 @@ func inspectIOTarget(ctx context.Context, target testcontainers.Container) (moby
 
 func applyIOLimit(ctx context.Context, target testcontainers.Container, path string, limit IOLimit, engine ioLimitEngine) (*IOLimitLease, error) {
 	lease := &IOLimitLease{engine: engine, target: target, cgroup: cgroupHelper{name: "I/O", limit: "an I/O limit", cancel: engine.cancel,
-		inspect: func(ctx context.Context) (mobycl.ContainerInspectResult, error) { return engine.inspect(ctx, target) }}}
+		inspect: func(ctx context.Context) (mobycl.ContainerInspectResult, error) {
+			info, err := engine.inspect(ctx, target)
+			return info, faulthook.ClassifyDocker(ctx, err)
+		}}}
 	before, err := lease.cgroup.admit(ctx)
 	if err != nil {
 		return nil, err

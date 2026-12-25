@@ -170,3 +170,10 @@ func (r *bootstrapRecord) publishConfig(config []byte) {
 // mutex is the lock identity that UnitState publishes for the lock queueing
 // tests of the service packages. Nothing else calls it.
 func (r *bootstrapRecord) mutex() *sync.RWMutex { return &r.mu }
+
+// publishKeyring takes ownership of a verified, private client.admin entry.
+func (r *bootstrapRecord) publishKeyring(entry []byte) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.keyring = entry
+}

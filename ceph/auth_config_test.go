@@ -118,7 +118,7 @@ func TestAuthConfigEnvironment(t *testing.T) {
 	}
 }
 
-// Tentacle before 20.2.4 has no --key-type, like Squid: AES keys are its
+// Tentacle before 20.2.4 has no --key-type, like Squid before 19.2.6: AES keys are its
 // default and only type. Generation follows the detected option, not the
 // release number.
 func TestGenerateKeyArgsFollowsKeyTypeOption(t *testing.T) {
@@ -136,6 +136,7 @@ func TestGenerateKeyArgsFollowsKeyTypeOption(t *testing.T) {
 		{"20.2.3", false, CipherAES256K, nil},
 		{"19.2.5", false, CipherAES, []string{"ceph-authtool", "--gen-print-key"}},
 		{"19.2.5", false, CipherAES256K, nil},
+		{"19.2.6", true, CipherAES256K, []string{"ceph-authtool", "--gen-print-key", "--key-type", "aes256k"}},
 	} {
 		c := &Container{bootstrap: bootstrapRecord{cephVersion: test.version}, startup: startupIdentity{keyTypeOption: test.option}}
 		got, err := c.generateKeyArgs(test.keyType)

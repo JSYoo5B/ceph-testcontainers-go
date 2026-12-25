@@ -40,14 +40,14 @@ func TestBootstrapOptionCombinations(t *testing.T) {
 		{
 			name:  "host-memory-storage",
 			run:   ceph.Run,
-			opts:  []testcontainers.ContainerCustomizer{ceph.WithHostNetwork(), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithNoInitialOSDs()), ceph.WithOSDStorage(ceph.OSDStorage{}.WithStartupBenchmark(ceph.OSDBenchmarkSkip).WithBlockSize(256 << 20).WithInMemory(1 << 30))},
+			opts:  []testcontainers.ContainerCustomizer{ceph.WithHostNetwork(), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithNoInitialOSDs()), ceph.WithOSDStorage(ceph.OSDStorage{}.WithStartupBenchmark(ceph.OSDBenchmarkSkip).WithBlockSize(int64(256 << 20)).WithInMemory(1 << 30))},
 			pool:  "tc-combo",
 			small: true,
 		},
 		{
 			name:  "host-small-blocks",
 			run:   ceph.Run,
-			opts:  []testcontainers.ContainerCustomizer{ceph.WithHostNetwork(), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithNoInitialOSDs()), ceph.WithOSDStorage(ceph.OSDStorage{}.WithStartupBenchmark(ceph.OSDBenchmarkSkip).WithBlockSize(128 << 20))},
+			opts:  []testcontainers.ContainerCustomizer{ceph.WithHostNetwork(), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithNoInitialOSDs()), ceph.WithOSDStorage(ceph.OSDStorage{}.WithStartupBenchmark(ceph.OSDBenchmarkSkip).WithBlockSize(int64(128 << 20)))},
 			pool:  "tc-combo",
 			small: true,
 		},

@@ -30,7 +30,7 @@ func TestRADOSMutationContracts(t *testing.T) {
 		ceph.WithOSDStorage(ceph.OSDStorage{}.WithObjectStore(ceph.OSDMemStore).WithBlockSize(256<<20)), legacyPoolFlags(t),
 		ceph.WithNetworkConfig(ceph.NetworkConfig{}.WithMessengerMode(ceph.MessengerV2Only).WithMessengerPolicy(ceph.MessengerPolicy{Monitors: modeCRC, Managers: modeCRC, OSDs: modeCRC})))
 	auth := profileAuth(t, ctx, image, base, ceph.AuthConfig{KeyType: ceph.CipherAES256K})
-	cluster, client := harness.NewServiceClusterWithOptions(t, image, append(base, ceph.WithAuth(auth))...)
+	cluster, client := harness.NewServiceClusterWithOptions(t, image, append(base, ceph.WithAuthConfig(auth))...)
 	installCRUSHMap(t, ctx, cluster, legacyCRUSHMap)
 	const pool, namespace = "tc-contracts", "suite"
 	if _, err := cluster.CreatePool(ctx, ceph.PoolConfig{Name: pool, PGNum: 1, Replicas: 1, MinSize: 1, NoHashPSPool: true, Application: "rados"}); err != nil {
@@ -43,6 +43,7 @@ func TestRADOSMutationContracts(t *testing.T) {
 	// preLate is the cluster as it stood just before the dispatch delay was
 	// held; the late phase's failure record is compared with it.
 	var preLate *radosLateClusterState
+	var restore func()
 	phase := func(out any, args ...string) {
 		t.Helper()
 		path, token := "", ""
@@ -54,16 +55,47 @@ func TestRADOSMutationContracts(t *testing.T) {
 			}
 			args = append(slices.Clone(args), path, token)
 		}
-		result, err := cluster.RunNativeCommand(ctx, client, ceph.NativeCommand{
+		command := ceph.NativeCommand{
 			Argv: append([]string{"python3", "-c", radosMutationContractScript}, args...), Timeout: 3 * time.Minute,
 			MaxStdout: 1 << 20, MaxStderr: 64 << 10, Label: "mutation contract " + args[0],
-		})
+		}
+		var result ceph.NativeCommandResult
+		var err error
+		if args[0] == "late" {
+			// Keep the writer connected, but stop delaying the reader once
+			// all three calls have returned. The checkpoint is atomically
+			// replaced and bound to this invocation by path and token.
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				result, err = cluster.RunNativeCommand(ctx, client, command)
+			}()
+			tick := time.NewTicker(250 * time.Millisecond)
+			defer tick.Stop()
+		waitForObserver:
+			for {
+				select {
+				case <-done:
+					break waitForObserver
+				case <-tick.C:
+					probe, cancelProbe := context.WithTimeout(ctx, 2*time.Second)
+					trace, probeErr := captureRadosMutationCheckpoint(probe, client, "late", pool, namespace, path, token)
+					cancelProbe()
+					if probeErr == nil && trace.Stage == "observing" && len(trace.Mutations) == 3 {
+						restore()
+						<-done
+						break waitForObserver
+					}
+				}
+			}
+		} else {
+			result, err = cluster.RunNativeCommand(ctx, client, command)
+		}
 		if err != nil || result.ExitCode != 0 || !result.Complete() || json.Unmarshal(result.Stdout, out) != nil {
 			t.Logf("RADOS_MUTATION_PHASE phase=%s exit=%d complete=%t timed_out=%t stdout_truncated=%t stderr_truncated=%t", args[0], result.ExitCode, result.Complete(), result.TimedOut, result.StdoutTruncated, result.StderrTruncated)
 			if args[0] == "late" {
 				captureRadosMutationFailure(t, ctx, client, pool, namespace, path, token)
-				// The dispatch delay is still held here: read the OSD's queue and
-				// the OSDMap epochs before anything is restored.
+				// Capture the queue and OSDMap even if observation has already begun.
 				logRadosLateClusterState(t, collectRadosLateClusterState(context.WithoutCancel(ctx), radosLateCluster{cluster}, "failure", pool, 0, preLate))
 			}
 			t.Fatalf("%s: %v, exit %d: %s %s", args[0], err, result.ExitCode, result.Stdout, result.Stderr)
@@ -134,7 +166,7 @@ func TestRADOSMutationContracts(t *testing.T) {
 	phase(&before, "prepare", pool, namespace)
 	preLate = collectRadosLateClusterState(ctx, radosLateCluster{cluster}, "pre-late", pool, 0, nil)
 	logRadosLateClusterState(t, preLate)
-	restore := holdDispatchDelay(t, ctx, cluster, "osd.0", 2*time.Second)
+	restore = holdDispatchDelay(t, ctx, cluster, "osd.0", 2*time.Second)
 	var late struct {
 		Client    string    `json:"client"`
 		Completed []float64 `json:"completed"`

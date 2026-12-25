@@ -8,6 +8,9 @@ owns. Gateways, ordinary users and their credentials stay in the
 [rgw package](rgw.md); the package starts no container. See
 [API purpose and purpose tags](api-purpose.md).
 
+RGW accounts require Ceph 19 or later. On older releases, `account.Create`
+returns `ceph.ErrUnsupported` before running any native command.
+
 ## Order of use
 
 1. **Start a gateway** with `rgw.Run`, `rgw.Start` or `rgw.WithGateways`, and
@@ -26,7 +29,7 @@ owns. Gateways, ordinary users and their credentials stay in the
    and data. Use `Account.Remove` and `User.Remove` only to test those steps.
 
 ```golang
-const image = "quay.io/ceph/ceph:v20.2.5"
+const image = "quay.io/ceph/ceph:v20.2.6"
 cluster, err := rgw.Run(ctx, image)
 testcontainers.CleanupContainer(t, cluster)
 if err != nil {

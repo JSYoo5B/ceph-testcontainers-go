@@ -5,7 +5,7 @@ package rbd_test
 import "github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 
 // rbdClientFeatureScript holds the native client recipes whose fixture needs
-// the rbd README lists.
+// docs/guides/rbd.md lists.
 var rbdClientFeatureScript = harness.RBDClientFeaturePrelude + `if phase == "layering-flatten":
     with session() as (_, io):
         parent_id = create(io, "parent")
@@ -186,8 +186,13 @@ elif phase in ["encryption-format-load", "encryption-rekey"]:
     cryptsetup = shutil.which("cryptsetup")
     if phase == "encryption-rekey" and cryptsetup is None:
         raise RuntimeError("cryptsetup executable required by the client role contract: repair the selected image or optionally supply a compatible CEPH_TEST_RBD_CLIENT_IMAGE; rekey is an external LUKS passphrase change, not a native RBD API")
+    # Quincy exposes only the two explicit selectors. Keep testing
+    # auto-detection whenever the binding exports the generic selector.
+    generic = getattr(rbd, "RBD_ENCRYPTION_FORMAT_LUKS", None)
+    proof["load_selector"] = "explicit" if generic is None else "auto"
     encrypted_ids = {}
     for label, fmt in [("luks1", rbd.RBD_ENCRYPTION_FORMAT_LUKS1), ("luks2", rbd.RBD_ENCRYPTION_FORMAT_LUKS2)]:
+        selector = fmt if generic is None else generic
         name = phase + "-" + label
         old_pass, new_pass = "temporary-fixture-old-key", "temporary-fixture-new-key"
         raw_size = 64 << 20
@@ -207,8 +212,7 @@ elif phase in ["encryption-format-load", "encryption-rekey"]:
             with rbd.Image(io, name) as image:
                 require_passphrase_denied(image, fmt, "wrong-fixture-key", label, "wrong-passphrase")
             with rbd.Image(io, name) as image:
-                # Generic LUKS auto-detection must identify both header versions.
-                image.encryption_load(rbd.RBD_ENCRYPTION_FORMAT_LUKS, old_pass)
+                image.encryption_load(selector, old_pass)
                 assert image.id() == image_id
                 assert image.read(0, len(payload)) == payload
             with rbd.Image(io, name) as raw:
@@ -260,7 +264,7 @@ elif phase in ["encryption-format-load", "encryption-rekey"]:
                     assert image.id() == image_id
                     require_passphrase_denied(image, fmt, old_pass, label, "old-passphrase-after-change")
                 with rbd.Image(io, name) as image:
-                    image.encryption_load(rbd.RBD_ENCRYPTION_FORMAT_LUKS, new_pass)
+                    image.encryption_load(selector, new_pass)
                     assert image.id() == image_id and image.size() == raw_size - header_size
                     assert image.read(0, len(payload)) == payload, "rekey lost encrypted data"
         with session() as (_, io):

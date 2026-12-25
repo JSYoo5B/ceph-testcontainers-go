@@ -187,3 +187,11 @@ func (t *cpuWitnessTarget) fence(state cpuEngineState) error {
 func (t *cpuWitnessTarget) Receipt() string {
 	return fmt.Sprintf("CPU_WITNESS_BINDING container=%s started=%s pid=%d process_start=%s source=%s", t.Generation.ID, t.Generation.StartedAt, t.PID, t.ProcessStart, cpuWitnessSource)
 }
+
+// containerGeneration is the frozen identity a sample must belong to.
+type containerGeneration struct {
+	ID        string
+	StartedAt string
+}
+
+func (g containerGeneration) Valid() bool { return g.ID != "" && g.StartedAt != "" }

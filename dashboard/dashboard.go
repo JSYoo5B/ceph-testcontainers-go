@@ -20,6 +20,8 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/mgrimage"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/strictjson"
@@ -76,7 +78,7 @@ type Dashboard struct {
 
 // state is the shared state of a Dashboard.
 type state struct {
-	mu       sync.RWMutex
+	mu       lifetimeLock
 	cluster  *ceph.Container
 	registry *registry
 	username string
@@ -194,7 +196,9 @@ func Start(ctx context.Context, c *ceph.Container, cfg Config) (*Dashboard, erro
 	reg := registryOf(c)
 	s := &state{cluster: c, registry: reg, username: cfg.Username, role: cfg.Role, leaf: leaf,
 		cert: slices.Clone(cfg.TLS.CertificatePEM), key: slices.Clone(cfg.TLS.PrivateKeyPEM)}
-	reg.mu.Lock()
+	if err := clusterutil.LockMutex(ctx, &reg.mu); err != nil {
+		return nil, err
+	}
 	if reg.active != nil {
 		reg.mu.Unlock()
 		return nil, &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: op, Err: errors.New("the cluster already has an active fixture Dashboard")}
@@ -319,7 +323,9 @@ func (s *state) hostListeners(ctx context.Context, observer *ceph.Observer, addr
 	// process can take a port in between; the listener then fails to bind and
 	// the readiness check of Start fails.
 	defer func() {
-		if releaseErr := release(context.WithoutCancel(ctx)); releaseErr != nil {
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		if releaseErr := release(cleanup); releaseErr != nil {
 			err = errors.Join(err, fmt.Errorf("release dashboard host ports: %w", releaseErr))
 		}
 	}()
@@ -455,9 +461,9 @@ func (d *Dashboard) Credentials() (username, password string) {
 // sends nothing more after a mismatch. A standby answers with a redirect to
 // the active manager, which the check refuses, so the call waits, within the
 // cluster's startup timeout, until a failover settles. That timeout starts
-// after admission. The initial state check can wait behind AddGateway or
-// Restore even after the caller's context expires. Concurrent observations
-// can proceed together; Restore and link removal wait for admitted
+// after admission. The initial state check waits behind AddGateway or
+// Restore only while the caller's context is live. Concurrent observations
+// can proceed together. Restore and link removal wait for admitted
 // observations to finish.
 //
 // The URL is the one the MGR map advertises: in bridge mode the active
@@ -469,11 +475,13 @@ func (d *Dashboard) Credentials() (username, password string) {
 //purpose:observation,handoff
 func (d *Dashboard) Endpoint(ctx context.Context) (string, error) {
 	if d == nil || d.state == nil {
-		return "", errors.New("dashboard is unavailable")
+		return "", servicehook.Invalid(errors.New("dashboard is unavailable"))
 	}
-	d.mu.RLock()
+	if err := d.mu.read(ctx); err != nil {
+		return "", err
+	}
 	defer d.mu.RUnlock()
-	if err := d.ready(); err != nil {
+	if err := d.ready(ctx); err != nil {
 		return "", err
 	}
 	ctx, cancel := context.WithTimeout(ctx, servicehook.StartupTimeout(d.cluster))
@@ -482,11 +490,13 @@ func (d *Dashboard) Endpoint(ctx context.Context) (string, error) {
 }
 
 // ready requires the Dashboard lifetime lock.
-func (s *state) ready() error {
+func (s *state) ready(ctx context.Context) error {
 	if s.restored {
 		return &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: "dashboard", Err: errors.New("the dashboard was restored")}
 	}
-	s.probesMu.Lock()
+	if err := clusterutil.LockMutex(ctx, &s.probesMu); err != nil {
+		return err
+	}
 	defer s.probesMu.Unlock()
 	if s.loginUncertain {
 		return errLoginUnsettled
@@ -511,7 +521,7 @@ func (s *state) endpoint(ctx context.Context, report *probeReport, paths ...stri
 			url = listener.url
 			return false, nil
 		}
-		return s.stopUnlessReady(err)
+		return s.stopUnlessReady(ctx, err)
 	})
 	if err != nil {
 		return "", err
@@ -521,8 +531,8 @@ func (s *state) endpoint(ctx context.Context, report *probeReport, paths ...stri
 
 // stopUnlessReady keeps a failed readiness attempt retryable while the
 // dashboard is still usable, and stops with both errors once it is not.
-func (s *state) stopUnlessReady(err error) (bool, error) {
-	if readyErr := s.ready(); readyErr != nil {
+func (s *state) stopUnlessReady(ctx context.Context, err error) (bool, error) {
+	if readyErr := s.ready(ctx); readyErr != nil {
 		return true, errors.Join(err, readyErr)
 	}
 	return false, err
@@ -593,7 +603,7 @@ func sameActive(ctx context.Context, observer *ceph.Observer, listener activeLis
 // connects from the calling process to the returned URL and requires the
 // listener to present the installed certificate; that connection sends no
 // request. As with Endpoint, the initial state check waits for admission
-// before starting the probe timeout and can outlast the caller's deadline.
+// under the caller's context before starting the probe timeout.
 //
 // In bridge mode the URL is the Docker host and the host port that Docker
 // mapped to the advertised port of the active manager's container, so the
@@ -610,11 +620,13 @@ func sameActive(ctx context.Context, observer *ceph.Observer, listener activeLis
 //purpose:observation,handoff
 func (d *Dashboard) HostEndpoint(ctx context.Context) (string, error) {
 	if d == nil || d.state == nil {
-		return "", errors.New("dashboard is unavailable")
+		return "", servicehook.Invalid(errors.New("dashboard is unavailable"))
 	}
-	d.mu.RLock()
+	if err := d.mu.read(ctx); err != nil {
+		return "", err
+	}
 	defer d.mu.RUnlock()
-	if err := d.ready(); err != nil {
+	if err := d.ready(ctx); err != nil {
 		return "", err
 	}
 	ctx, cancel := context.WithTimeout(ctx, servicehook.StartupTimeout(d.cluster))
@@ -634,7 +646,7 @@ func (d *Dashboard) HostEndpoint(ctx context.Context) (string, error) {
 		if err == nil || errors.Is(err, ceph.ErrInvalidRequest) {
 			return true, err
 		}
-		return d.stopUnlessReady(err)
+		return d.stopUnlessReady(ctx, err)
 	})
 	return target, err
 }
@@ -675,11 +687,11 @@ func (s *state) publishedURL(ctx context.Context, listener activeListener) (stri
 		}
 		inspect, err := manager.Inspect(ctx)
 		if err != nil {
-			return "", fmt.Errorf("inspect mgr.%s: %w", manager.DaemonName, err)
+			return "", fmt.Errorf("inspect mgr.%s: %w", manager.DaemonName, faulthook.ClassifyDocker(ctx, err))
 		}
 		host, err := manager.Host(ctx)
 		if err != nil {
-			return "", err
+			return "", faulthook.ClassifyDocker(ctx, err)
 		}
 		var ports network.PortMap
 		if inspect.NetworkSettings != nil {
@@ -776,13 +788,15 @@ func presentsCertificate(ctx context.Context, target, want string) error {
 //purpose:construction,handoff,lifetime
 func (d *Dashboard) Restore(ctx context.Context) error {
 	if d == nil || d.state == nil {
-		return errors.New("dashboard is unavailable")
+		return servicehook.Invalid(errors.New("dashboard is unavailable"))
 	}
 	return d.restore(ctx)
 }
 
 func (s *state) restore(ctx context.Context) error {
-	s.mu.Lock()
+	if err := s.mu.write(ctx); err != nil {
+		return err
+	}
 	defer s.mu.Unlock()
 	if s.restored {
 		return nil
@@ -1083,4 +1097,43 @@ func generatePassword() (string, error) {
 		password = append(password, alphabet[int(b)%len(alphabet)])
 	}
 	return string(password), nil
+}
+
+// lifetimeLock queues admission, not the observations themselves. A writer
+// waiting for readers to drain must not be starved by new observations.
+type lifetimeLock struct {
+	sync.RWMutex
+	queue sync.Mutex
+}
+
+func (mu *lifetimeLock) read(ctx context.Context) error {
+	if err := clusterutil.LockMutex(ctx, &mu.queue); err != nil {
+		return err
+	}
+	defer mu.queue.Unlock()
+	return clusterutil.RLockMutex(ctx, &mu.RWMutex)
+}
+
+func (mu *lifetimeLock) write(ctx context.Context) error {
+	if err := clusterutil.LockMutex(ctx, &mu.queue); err != nil {
+		return err
+	}
+	defer mu.queue.Unlock()
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if mu.TryLock() {
+			if err := ctx.Err(); err != nil {
+				mu.Unlock()
+				return err
+			}
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
 }

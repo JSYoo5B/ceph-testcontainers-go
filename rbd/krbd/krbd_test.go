@@ -6,8 +6,12 @@ import (
 	"errors"
 	"io"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
+
+	"testing/synctest"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/kernelclient"
@@ -154,7 +158,8 @@ func TestMapFailure(t *testing.T) {
 		t.Errorf("unsupported features: %v", err)
 	}
 	other := kernelowner.Reply{Status: kernelowner.StatusFailed, Raw: []byte(`{"code": 1, "error": "rbd: map failed: (1) Operation not permitted"}`)}
-	if err := mapFailure(other); !errors.Is(err, ceph.ErrNativeFailure) || !strings.Contains(err.Error(), "nothing was mapped") {
+	var exit *ceph.NativeFailure
+	if err := mapFailure(other); !errors.As(err, &exit) || exit.Program != "rbd" || exit.ExitCode != 1 || !errors.Is(err, ceph.ErrNativeFailure) || !strings.Contains(err.Error(), "nothing was mapped") {
 		t.Errorf("other failure: %v", err)
 	}
 	// rbd device map exits with the low byte of ENOTSUPP (524) and prints it
@@ -413,6 +418,29 @@ func TestTerminateKeepsUnknownTrashMove(t *testing.T) {
 	}
 }
 
+func TestTerminateMissingFilesystemScope(t *testing.T) {
+	for message, absent := range map[string]bool{
+		"rbd: error opening pool 'krbd': (2) No such file or directory":                                                            true,
+		"rbd: error opening default pool 'krbd'\nEnsure that the default pool has been created or specify an alternate pool name.": true,
+		"rbd: namespace 'ns' does not exist.":                                                                                      true,
+		"rbd: namespace 'other' does not exist.":                                                                                   false,
+		"unable to find a keyring: (2) No such file or directory":                                                                  false,
+		"monclient: get_monmap_and_config cannot identify monitors to contact":                                                     false,
+	} {
+		for _, uncertain := range []bool{true, false} {
+			c := &Container{Container: &failingHelper{}, released: true, owned: ownedImage{started: true, uncertain: uncertain, reserved: "ctg-fs-x"},
+				Prepared: PreparedImage{Pool: "krbd", Namespace: "ns", ID: "c1"},
+				runRBD: func(args []string) (supervised.Result, error) {
+					return supervised.Result{ExitCode: 2, Stderr: []byte(message)}, nil
+				}}
+			err := c.Terminate(t.Context())
+			if (err == nil) != absent || c.helperOff != absent || c.owned.removed != absent || (!absent && !errors.Is(err, ceph.ErrNativeFailure)) {
+				t.Fatalf("%q uncertain=%t: removed=%t helperOff=%t err=%v", message, uncertain, c.owned.removed, c.helperOff, err)
+			}
+		}
+	}
+}
+
 func TestFilesystemCarrier(t *testing.T) {
 	type wrapped struct{ Filesystem }
 	for _, value := range []Filesystem{(*Ext4)(nil), wrapped{Ext4{SizeMiB: 64, FormatImage: "formatter"}}} {
@@ -518,4 +546,55 @@ func TestBtrfsPlan(t *testing.T) {
 			t.Fatalf("accepted %+v", fs)
 		}
 	}
+}
+
+func TestCanceledFixtureQueueKeepsTerminationRetryable(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := &probeHelper{}
+		c := &Container{Container: h, released: true}
+		c.mu.Lock()
+		var ctx context.Context
+		for _, call := range []func() error{
+			func() error { _, err := c.Observe(ctx); return err },
+			func() error { return c.Remount(ctx) }, func() error { _, _, err := c.ObserveMount(ctx); return err }, func() error { _, _, err := c.recordedMapping(ctx); return err },
+			func() error { return c.Terminate(ctx) },
+		} {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(t.Context(), time.Second)
+			err := call()
+			cancel()
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("queued call: %v", err)
+			}
+		}
+		c.mu.Unlock()
+		if c.helperOff {
+			t.Fatal("canceled termination consumed the helper")
+		}
+		if err := c.Terminate(t.Context()); err != nil || !slices.Equal(h.calls, []string{"terminate"}) {
+			t.Fatalf("retry: %v", err)
+		}
+	})
+}
+
+func TestRecordedMappingDuringRemount(t *testing.T) {
+	c := &Container{}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := range 1000 {
+			id := strconv.Itoa(i)
+			c.mu.Lock()
+			c.Device.Device = id
+			c.Mount.MountID = id
+			c.mu.Unlock()
+		}
+	}()
+	for range 1000 {
+		d, m, err := c.recordedMapping(t.Context())
+		if err != nil || d.Device != m.MountID {
+			t.Fatalf("inconsistent snapshot: %q %q %v", d.Device, m.MountID, err)
+		}
+	}
+	<-done
 }

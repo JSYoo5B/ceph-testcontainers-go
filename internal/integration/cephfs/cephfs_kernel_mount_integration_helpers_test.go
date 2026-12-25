@@ -36,7 +36,7 @@ const kernelMountConsumerImage = "busybox:1.37.0"
 func kernelFilesystemCluster(t *testing.T, ctx context.Context, auth ceph.AuthConfig, config cephfs.Config, opts ...testcontainers.ContainerCustomizer) (*ceph.Container, testcontainers.Container, *cephfs.Filesystem) {
 	t.Helper()
 	image, base := harness.IntegrationImages(t)
-	options := append(base, ceph.WithAuth(auth), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)), cephfs.WithFilesystems(config))
+	options := append(base, ceph.WithAuthConfig(auth), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)), cephfs.WithFilesystems(config))
 	cluster, admin := harness.NewServiceClusterRun(t, harness.CEPHFSRun, image, append(options, opts...)...)
 	fs := cephfs.Filesystems(cluster)[0]
 	if err := fs.WaitReady(ctx); err != nil {

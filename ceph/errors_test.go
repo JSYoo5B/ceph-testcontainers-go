@@ -27,6 +27,9 @@ func TestNativeFailureReadsTheReportedErrno(t *testing.T) {
 		errno, reason  string
 		is             []error
 	}{
+		"ceph ENOTSUP":    {program: "ceph", code: 95, stderr: "Error ENOTSUP: unsupported", errno: "EOPNOTSUPP", reason: "Error ENOTSUP: unsupported"},
+		"ceph EOPNOTSUPP": {program: "ceph", code: 95, stderr: "Error EOPNOTSUPP: unsupported", errno: "EOPNOTSUPP", reason: "Error EOPNOTSUPP: unsupported"},
+		"ceph ENOSYS":     {program: "ceph", code: 38, stderr: "Error ENOSYS: Function not implemented", errno: "ENOSYS", reason: "Error ENOSYS: Function not implemented"},
 		"ceph ENOENT": {program: "ceph", code: 2, stderr: "Error ENOENT: unrecognized pool 'missing'\n",
 			errno: "ENOENT", reason: "Error ENOENT: unrecognized pool 'missing'", is: []error{fs.ErrNotExist}},
 		"ceph EACCES": {program: "ceph", code: 13, stderr: "Error EACCES: access denied\n",
@@ -60,7 +63,7 @@ func TestNativeFailureReadsTheReportedErrno(t *testing.T) {
 				t.Fatalf("failure = %+v", *failure)
 			}
 			err := fmt.Errorf("operation: %w", failure)
-			if !errors.Is(err, ErrNativeFailure) || errors.Is(err, ErrInvalidRequest) || errors.Is(err, ErrUnsupported) {
+			if !errors.Is(err, ErrNativeFailure) || errors.Is(err, ErrInvalidRequest) || errors.Is(err, ErrUnsupported) || errors.Is(err, ErrNotImplemented) {
 				t.Fatalf("%v is not only a native failure", err)
 			}
 			for _, target := range []error{fs.ErrNotExist, fs.ErrPermission, fs.ErrExist} {
@@ -158,7 +161,7 @@ type commandTarget struct {
 	cancel         context.CancelFunc
 }
 
-func (f *commandTarget) Exec(context.Context, []string, ...tcexec.ProcessOption) (int, io.Reader, error) {
+func (f *commandTarget) Exec(_ context.Context, _ []string, opts ...tcexec.ProcessOption) (int, io.Reader, error) {
 	if f.cancel != nil {
 		f.cancel()
 	}
@@ -179,7 +182,11 @@ func (f *commandTarget) Exec(context.Context, []string, ...tcexec.ProcessOption)
 		stream.Write(header)
 		stream.WriteString(frame.data)
 	}
-	return f.code, &stream, nil
+	process := &tcexec.ProcessOptions{Reader: &stream}
+	for _, opt := range opts {
+		opt.Apply(process)
+	}
+	return f.code, process.Reader, nil
 }
 
 func TestCommandClassifiesHowItFailed(t *testing.T) {
@@ -400,5 +407,60 @@ func TestKeyTypeSupportFollowsTheFirstMonitorImage(t *testing.T) {
 	}
 	if _, err := resolveClientOptions("", []ClientOptions{ClientOptions{}.WithKeyType("des")}); !errors.Is(err, ErrInvalidRequest) {
 		t.Fatalf("an unknown cipher returned %v", err)
+	}
+}
+
+func TestNotImplementedClassification(t *testing.T) {
+	want := OperationError{
+		Kind: ErrNotImplemented, Op: "read counters", Target: "mon.a",
+		Version: "17.2.8", Capability: "legacy counter schema decoder",
+	}
+	cause := errors.New("private output")
+	gap := want
+	gap.Err = cause
+	wrapped := fmt.Errorf("sample: %w", &gap)
+	if !errors.Is(wrapped, cause) {
+		t.Fatal("lost the original cause")
+	}
+	redacted := quiet(errors.New("sample failed"), wrapped)
+	if redacted.Error() != "sample failed" || errors.Is(redacted, cause) {
+		t.Fatal("redaction retained private output")
+	}
+	for _, err := range []error{wrapped, redacted} {
+		var op *OperationError
+		if !classified(err) || !errors.Is(err, ErrNotImplemented) || !errors.As(err, &op) ||
+			op.Kind != want.Kind || op.Op != want.Op || op.Target != want.Target ||
+			op.Version != want.Version || op.Capability != want.Capability {
+			t.Fatalf("lost fixture gap details: %+v", op)
+		}
+		for _, other := range []error{ErrUnsupported, ErrInvalidRequest, ErrImageCapability, ErrEnvironmentUnavailable, ErrNativeFailure} {
+			if errors.Is(err, other) || errors.Is(other, ErrNotImplemented) {
+				t.Fatalf("fixture gap overlaps %v", other)
+			}
+		}
+	}
+	if !errors.Is(quiet(nil, fmt.Errorf("wrapped: %w", ErrNotImplemented)), ErrNotImplemented) {
+		t.Fatal("lost bare sentinel during redaction")
+	}
+	for _, err := range []error{context.DeadlineExceeded, errors.New("unknown outcome"), errors.New("missing release expectation")} {
+		if classified(err) || classificationOf(err) != nil {
+			t.Fatalf("unexpected classification for %v", err)
+		}
+	}
+}
+
+func TestKeyTypeProbeRequiresUsage(t *testing.T) {
+	const usage = "usage: ceph-authtool keyringfile [OPTIONS]..."
+	for _, tc := range []struct {
+		code         int
+		text         string
+		want, failed bool
+	}{
+		{1, usage, false, false}, {1, usage + " --key-type", true, false}, {0, usage, false, false}, {137, "", false, true}, {137, usage, false, true}, {1, "error: --key-type", false, true}, {0, "", false, true},
+	} {
+		got, err := detectKeyTypeOption(t.Context(), &commandTarget{code: tc.code, stdout: tc.text})
+		if got != tc.want || (err != nil) != tc.failed {
+			t.Fatalf("help %d %q: %t %v", tc.code, tc.text, got, err)
+		}
 	}
 }

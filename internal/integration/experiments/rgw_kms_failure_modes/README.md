@@ -4,7 +4,7 @@ Owner: RGW. Kind: cross-build characterization of native RGW behaviour.
 Test: `TestRGWKMSFailureModes` (bridge), batch `recovery/rgw_kms_failure_modes`.
 The recipe itself (options, per-gateway token and CA files, verified HTTPS on
 both legs, a gateway with an unrelated CA) stays in `internal/integration/rgw`
-as `TestRGWExternalKMS`, because the `rgw` README documents it for consumers.
+as `TestRGWExternalKMS`, following the [external KMS guide](../../../../docs/guides/rgw.md#server-side-encryption-with-an-external-kms).
 
 ## Use case and native contract
 
@@ -51,7 +51,7 @@ batch `code/pure`) runs in Code checks on every change.
 - Pull request: only when a file of this directory changes, or with the
   `ci:full` label.
 - Comment: `/ci run rgw_kms_failure_modes [on squid|umbrella]`.
-- Periodic: `rotate` can draw it on the supported releases; `targeted` runs
+- Periodic: `sample` can draw it on the supported releases; `targeted` runs
   it on a chosen patch.
 
 The shared triggers and the tag runner are described in

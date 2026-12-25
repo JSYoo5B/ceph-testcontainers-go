@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"net/http"
 	"os"
 	"reflect"
@@ -190,6 +191,10 @@ func TestRGWPlacementRealmStorageClasses(t *testing.T) {
 	checkpoint("after destination Reload")
 	for _, option := range []string{"rgw_sync_lease_period", "rgw_meta_sync_poll_interval", "rgw_data_sync_poll_interval"} {
 		value, err := clusters[1].Ceph(ctx, "config", "get", "client.admin", option)
+		if placementPollOptionAbsent(option, err) {
+			t.Logf("native destination central config %s is unavailable", option)
+			continue
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -228,4 +233,13 @@ func TestRGWPlacementRealmStorageClasses(t *testing.T) {
 	clients[0].Request(t, ctx, http.MethodDelete, bucket+"/replicated", nil, http.StatusNoContent)
 	clients[0].Request(t, ctx, http.MethodDelete, bucket, nil, http.StatusNoContent)
 	t.Log("matching zone-local placement mappings published through metadata-master guarded period commit; secondary publication refused, named bucket STANDARD_IA object replicated across native zones")
+}
+
+// Quincy lacks the poll options. Only the MON's unknown-key response for
+// the requested diagnostic is optional, even among ENOENT failures.
+func placementPollOptionAbsent(option string, err error) bool {
+	var failure *ceph.NativeFailure
+	return (option == "rgw_meta_sync_poll_interval" || option == "rgw_data_sync_poll_interval") &&
+		errors.As(err, &failure) && failure.Program == "ceph" && failure.ExitCode == 2 && failure.Errno == "ENOENT" &&
+		failure.Reason == "Error ENOENT: unrecognized key '"+option+"'"
 }

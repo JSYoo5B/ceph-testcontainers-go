@@ -335,10 +335,6 @@ func TestMonClockBlockPreloadsOnlyTheDaemon(t *testing.T) {
 	}
 }
 
-// TestAddMonitorArmsOnlyAnOwnedMonitor fails AddMonitor before it owns the
-// MON, with a quorum reply it cannot read, and requires the name to stay
-// unarmed, so that a later AddMonitor of that name without
-// WithClockInstrumentation gets no interposer.
 // TestInitialMonitorsAreArmedByAddMonitor checks that Run pre-arms only MON
 // a, and that an initial MON whose AddMonitor fails before the cluster owns
 // it is not recorded as armed.
@@ -375,6 +371,7 @@ func TestInitialMonitorsAreArmedByAddMonitor(t *testing.T) {
 	}
 }
 
+// A failed quorum read before registration must leave the name unarmed.
 func TestAddMonitorArmsOnlyAnOwnedMonitor(t *testing.T) {
 	c, control := newMonitorConfigFixture()
 	c.clock = clockState{interposer: []byte("interposer"), armed: map[string]bool{}}

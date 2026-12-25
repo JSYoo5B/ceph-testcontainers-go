@@ -6,10 +6,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"path"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/mgrcommand"
 
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
@@ -69,14 +72,37 @@ func testCephFSRetainedSnapshotAndMetadataRecipe(t *testing.T, host bool) {
 	t.Run("file-quota", func(t *testing.T) {
 		exerciseOwnedFileQuota(t, ctx, fs, client, source)
 	})
-	if harness.CephFSSnapshotPathRefused(t, ctx, cluster, source) {
-		return
-	}
 	exerciseOwnedRetention(t, ctx, fs, client, groupName)
 	snapshot, err := source.CreateSnapshot(ctx, "checkpoint")
 	if err != nil {
 		t.Fatal(err)
 	}
+	frozenPath := func() string {
+		t.Helper()
+		words := []string{"fs", "subvolume", "snapshot", "getpath"}
+		listed, err := mgrcommand.Listed(ctx, cluster, words...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if listed {
+			defer mgrcommand.Hide(cluster, words...)()
+		}
+		info, err := subvolume.SnapshotInfo(ctx, fs, source.Name, groupName, snapshot.Name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if listed {
+			raw := command("fs", "subvolume", "snapshot", "getpath", filesystem, source.Name, snapshot.Name, "--group_name", groupName)
+			if strings.TrimSpace(string(raw)) != info.Path {
+				t.Fatalf("getpath %q differs from readdir %q", raw, info.Path)
+			}
+		}
+		if info.Path != snapshot.Path {
+			t.Fatalf("frozen path changed from %q to %q", snapshot.Path, info.Path)
+		}
+		return info.Path
+	}
+	frozenPath()
 	data := command("fs", "subvolume", "snapshot", "metadata", "ls", filesystem, source.Name, snapshot.Name, "--group_name", groupName)
 	var initialSnapshotMetadata map[string]string
 	if err := json.Unmarshal(data, &initialSnapshotMetadata); err != nil || len(initialSnapshotMetadata) != 0 {
@@ -92,16 +118,17 @@ func testCephFSRetainedSnapshotAndMetadataRecipe(t *testing.T, host bool) {
 	if err != nil || retained.State != "snapshot-retained" || retained.Path != "" {
 		t.Fatalf("native retained descriptor=%+v error=%v", retained, err)
 	}
-	if _, err := cluster.Ceph(ctx, "fs", "subvolume", "getpath", filesystem, source.Name, "--group_name", groupName); err == nil {
-		t.Fatal("retained subvolume exposed a live incarnation path")
+	var nativeFailure *ceph.NativeFailure
+	if _, err := cluster.Ceph(ctx, "fs", "subvolume", "getpath", filesystem, source.Name, "--group_name", groupName); !errors.As(err, &nativeFailure) {
+		t.Fatalf("retained subvolume exposed a live incarnation path (want native failure, got %v)", err)
 	}
 	// Native v2 does not allow custom metadata operations in retained state;
 	// snapshot list/info/getpath and clone-source operations remain available.
-	if _, err := cluster.Ceph(ctx, "fs", "subvolume", "metadata", "ls", filesystem, source.Name, "--group_name", groupName); err == nil {
-		t.Fatal("retained native state unexpectedly allowed subvolume metadata")
+	if _, err := cluster.Ceph(ctx, "fs", "subvolume", "metadata", "ls", filesystem, source.Name, "--group_name", groupName); !errors.As(err, &nativeFailure) {
+		t.Fatalf("retained native state unexpectedly allowed subvolume metadata (want native failure, got %v)", err)
 	}
-	if _, err := cluster.Ceph(ctx, "fs", "subvolume", "snapshot", "metadata", "get", filesystem, source.Name, snapshot.Name, "checkpointlabel", "--group_name", groupName); err == nil {
-		t.Fatal("retained native state unexpectedly allowed snapshot metadata access")
+	if _, err := cluster.Ceph(ctx, "fs", "subvolume", "snapshot", "metadata", "get", filesystem, source.Name, snapshot.Name, "checkpointlabel", "--group_name", groupName); !errors.As(err, &nativeFailure) {
+		t.Fatalf("retained native state unexpectedly allowed snapshot metadata access (want native failure, got %v)", err)
 	}
 	if err := source.Resize(ctx, 16<<20); err == nil {
 		t.Fatal("typed old handle resized a retained incarnation")
@@ -109,7 +136,7 @@ func testCephFSRetainedSnapshotAndMetadataRecipe(t *testing.T, host bool) {
 	if clone, err := snapshot.Clone(ctx, subvolume.CloneConfig{Name: "unsafe-adoption", GroupName: groupName}); err == nil || clone != nil {
 		t.Fatal("typed old snapshot handle adopted raw retained state")
 	}
-	retainedSnapshotPath := strings.TrimSpace(string(command("fs", "subvolume", "snapshot", "getpath", filesystem, source.Name, snapshot.Name, "--group_name", groupName)))
+	retainedSnapshotPath := frozenPath()
 	command("fs", "subvolume", "snapshot", "clone", filesystem, source.Name, snapshot.Name, "restored", "--group_name", groupName, "--target_group_name", groupName)
 	for {
 		data := command("fs", "clone", "status", filesystem, "restored", "--group_name", groupName, "--format", "json")
@@ -169,6 +196,9 @@ func testCephFSRetainedSnapshotAndMetadataRecipe(t *testing.T, host bool) {
 	}
 	if len(metadata(source.Name)) != 0 {
 		t.Fatal("old source custom metadata survived live-incarnation retention")
+	}
+	if path.Base(frozenPath()) == path.Base(recreated.Path) {
+		t.Fatal("snapshot resolved to the new incarnation")
 	}
 	label := command("fs", "subvolume", "snapshot", "metadata", "get", filesystem, source.Name, snapshot.Name, "CHECKPOINTLABEL", "--group_name", groupName)
 	if strings.TrimSpace(string(label)) != "frozen-label" {

@@ -119,6 +119,16 @@ func (d *rbdImageStatusDaemon) Exec(ctx context.Context, args []string, opts ...
 	if clustertest.Supervised(args) {
 		return clustertest.Supervise(ctx, args, opts, d.Exec)
 	}
+	if n := len(args); n > 1 && d.counters["perf schema"] != "" {
+		if args[n-2] == "counter" {
+			raw, _ := io.ReadAll(rbdImageStatusStream("no valid command found"))
+			raw[0] = byte(stdcopy.Stderr)
+			return 22, bytes.NewReader(raw), nil
+		}
+		if args[n-2] == "perf" {
+			return 0, rbdImageStatusStream(d.counters["perf "+args[n-1]]), nil
+		}
+	}
 	if n := len(args); d.counters != nil && n > 1 && args[n-2] == "counter" {
 		return 0, rbdImageStatusStream(d.counters[args[n-1]]), nil
 	}
@@ -437,6 +447,9 @@ func TestRBDMirrorImageStatusRejectsUnavailableFixtureBeforeImageReads(t *testin
 				link.pair.config.Mode = "future-mode"
 			}
 			status, err := link.ImageStatus(t.Context(), "volume")
+			if (fault == "nil" || fault == "closed") && (!IsObservationGuard(err) || !errors.Is(err, ceph.ErrInvalidRequest)) {
+				t.Fatalf("expected a classified observation refusal: %v", err)
+			}
 			var observation *rbdImageObservationError
 			if err == nil || status.ReplayReady || !errors.As(err, &observation) || !observation.permanent || len(source.imageCalls)+len(destination.imageCalls) != 0 {
 				t.Fatalf("unavailable %s reached image reads or passed readiness: %+v %v", fault, status, err)
@@ -510,6 +523,9 @@ func TestRBDMirrorImageStatusRechecksNativePoliciesAfterImageStatus(t *testing.T
 				destination.infoHook = func(*rbdImageStatusFixture) { mutate() }
 			}
 			status, err := link.ImageStatus(t.Context(), "volume")
+			if (fault == "nil" || fault == "closed") && (!IsObservationGuard(err) || !errors.Is(err, ceph.ErrInvalidRequest)) {
+				t.Fatalf("expected a classified observation refusal: %v", err)
+			}
 			var observation *rbdImageObservationError
 			if err == nil || status.ReplayReady || !errors.As(err, &observation) || !observation.permanent || status.SourceImageID != "source-local" {
 				t.Fatalf("post-read drift %s adopted or partial report lost: %+v %v", fault, status, err)

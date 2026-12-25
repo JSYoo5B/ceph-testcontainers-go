@@ -427,6 +427,9 @@ func (g *graph) link(pkgs []*types.Package, info *types.Info, resolve func(types
 		}
 	}
 	for i, n := range g.nodes {
+		if n.repeats.IsValid() {
+			add(i, g.at(order, n.repeats))
+		}
 		if n.recv == "" {
 			continue
 		}

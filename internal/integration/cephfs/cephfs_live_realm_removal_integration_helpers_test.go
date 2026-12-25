@@ -64,8 +64,13 @@ func testCephFSLiveSnapRealmRemoval(t *testing.T) {
 		t.Fatalf("baseline receipt = %+v", baseline)
 	}
 
-	// The snapshot is removed on every exit; an absent one counts as removed.
+	// Arm cleanup before creation in case the administrator loses its reply.
+	// Once removal succeeds, avoid mounting another client during teardown.
+	snapshotRemoved := false
 	t.Cleanup(func() {
+		if snapshotRemoved {
+			return
+		}
 		cleanCtx, stop := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer stop()
 		if _, err := runCephFSRealmAdmin(cleanCtx, m.Cluster, toolkit, "rmsnap", fsName, directory, snapName, leaf); err != nil {
@@ -118,6 +123,7 @@ func testCephFSLiveSnapRealmRemoval(t *testing.T) {
 	if !removed.Removed || removed.Client == 0 || removed.Client == baseline.Client {
 		t.Fatalf("removal administrator = %+v for actor %+v", removed, baseline)
 	}
+	snapshotRemoved = true
 
 	// The MDS pushes the destroy to clients with caps in the realm
 	// (Client::handle_snap with CEPH_SNAP_OP_DESTROY); nothing orders that

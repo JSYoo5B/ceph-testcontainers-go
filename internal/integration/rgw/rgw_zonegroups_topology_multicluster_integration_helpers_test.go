@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/multisite"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/placement"
 
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusteraccess"
@@ -151,7 +152,7 @@ func testRGWInitialZonegroupsTopology(t *testing.T, host bool) {
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Minute)
 	defer cancel()
 	_, rgwGateway, clusters := rgwTopologyClusters(t, ctx, 2, host)
-	fixture, err := multisite.Run(ctx, rgwGateway, multisite.WithTopology(multisite.TopologyConfig{MasterZonegroup: "us", Zonegroups: []multisite.ZonegroupConfig{
+	fixture, err := multisite.Run(ctx, rgwGateway, multisite.WithTopologyConfig(multisite.TopologyConfig{MasterZonegroup: "us", Zonegroups: []multisite.ZonegroupConfig{
 		{Name: "eu", MasterZone: "c", Zones: []multisite.ZoneConfig{{Name: "c", Cluster: clusters[1]}}},
 		{Name: "us", MasterZone: "a", Zones: []multisite.ZoneConfig{{Name: "a", Cluster: clusters[0]}}},
 	}}))
@@ -169,6 +170,26 @@ func testRGWInitialZonegroupsTopology(t *testing.T, host bool) {
 			t.Fatalf("last/master zone removed: %s", zone.Name)
 		}
 	}
+	// A realm-wide placement update must retain the other region on Quincy.
+	for _, name := range []string{"tc-region-index", "tc-region-extra", "tc-region-data"} {
+		if _, err := clusters[0].CreatePool(ctx, ceph.PoolConfig{Name: name, PGNum: 1, Application: "rgw"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	target, err := placement.Create(ctx, fixture.Source, placement.Config{
+		Name: "tc-regional", IndexPool: "tc-region-index", DataExtraPool: "tc-region-extra",
+		StorageClasses: []placement.StorageClass{{Name: "STANDARD", DataPool: "tc-region-data"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := target.Apply(ctx, fixture.Source); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.PullPeriod(ctx, "c", "a"); err != nil {
+		t.Fatal(err)
+	}
+	rgwAssertZonegroupPeriod(t, ctx, fixture, host)
 	t.Log("initial two-region realm: named master zonegroup declared last, one local master per independent storage cluster, exact periods and removal guards passed")
 }
 
@@ -177,7 +198,7 @@ func testRGWZonegroupsAndRemovalTopology(t *testing.T, host bool) {
 	ctx, cancel := context.WithTimeout(t.Context(), 18*time.Minute)
 	defer cancel()
 	_, rgwGateway, clusters := rgwTopologyClusters(t, ctx, 3, host)
-	fixture, err := multisite.Run(ctx, rgwGateway, multisite.WithTopology(multisite.TopologyConfig{Zonegroup: "us", MetadataMaster: "a", Zones: []multisite.ZoneConfig{{Name: "a", Cluster: clusters[0]}, {Name: "b", Cluster: clusters[1]}}}))
+	fixture, err := multisite.Run(ctx, rgwGateway, multisite.WithTopologyConfig(multisite.TopologyConfig{Zonegroup: "us", MetadataMaster: "a", Zones: []multisite.ZoneConfig{{Name: "a", Cluster: clusters[0]}, {Name: "b", Cluster: clusters[1]}}}))
 	rgwTopologyCleanup(t, fixture)
 	if err != nil {
 		t.Fatal(err)

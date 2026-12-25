@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
@@ -43,15 +44,20 @@ func TestCephFSDataPoolFinalRADOSReadHonorsBusyControl(t *testing.T) {
 		defer close(exited)
 		result <- fs.checkUnusedDataPool(ctx, "extra")
 	}()
-	t.Cleanup(func() {
-		cancel()
+	gate := testhelper.TestState(fs.base().Cluster()).ControlMutex
+	releaseGate := clustertest.GateRelease(t, gate.Unlock, gate.TryRLock, gate.RUnlock)
+	release := func() {
 		publicationMu.Lock()
+		defer publicationMu.Unlock()
 		disabled = true
 		if held {
-			testhelper.TestState(fs.base().Cluster()).ControlMutex.Unlock()
 			held = false
+			releaseGate()
 		}
-		publicationMu.Unlock()
+	}
+	t.Cleanup(func() {
+		cancel()
+		release()
 		select {
 		case <-exited:
 		case <-time.After(time.Second):
@@ -77,15 +83,7 @@ func TestCephFSDataPoolFinalRADOSReadHonorsBusyControl(t *testing.T) {
 	if slices.Contains(native.calls, "rados -p extra --all ls") {
 		t.Fatal("busy final control sent RADOS command")
 	}
-	if testhelper.TestState(fs.base().Cluster()).ControlMutex.TryLock() {
-		testhelper.TestState(fs.base().Cluster()).ControlMutex.Unlock()
-		t.Fatal("operation stole or unlocked held control gate")
-	}
-	publicationMu.Lock()
-	disabled = true
-	testhelper.TestState(fs.base().Cluster()).ControlMutex.Unlock()
-	held = false
-	publicationMu.Unlock()
+	release()
 	if err := fs.checkUnusedDataPool(t.Context(), "extra"); err != nil || !slices.Contains(native.calls, "rados -p extra --all ls") {
 		t.Fatalf("fresh context could not finish original pool emptiness check: %v", err)
 	}

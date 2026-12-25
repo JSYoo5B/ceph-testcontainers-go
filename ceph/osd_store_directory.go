@@ -28,7 +28,7 @@ func (d osdStoreDirectories) path(id int) string {
 // helper are usable; helper is read after it.
 func (d osdStoreDirectories) requireFresh(ctx context.Context, discard *osdStoreDiscard, check func(context.Context) error, helper func() testcontainers.Container, id int) error {
 	if discard.marker != "" {
-		return errors.New("an earlier OSD store discard is unconfirmed; retry removal before reusing storage")
+		return invalid(errors.New("an earlier OSD store discard is unconfirmed; retry removal before reusing storage"))
 	}
 	if id < 0 {
 		return fmt.Errorf("OSD %s directory ID must be nonnegative", d.backend)

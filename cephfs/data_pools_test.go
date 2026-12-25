@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
+
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
@@ -161,16 +163,14 @@ func TestCephFSDataPoolCanceledWhileWaitingForSetupNeverStartsOperation(t *testi
 	base, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	ctx := &cephFSDataPoolWaitingContext{Context: base, firstCheck: make(chan struct{})}
-	filesystems(fs.base().Cluster()).setupMu.Lock()
-	locked := true
+	gate := &filesystems(fs.base().Cluster()).setupMu
+	gate.Lock()
+	release := clustertest.GateRelease(t, gate.Unlock, gate.TryLock, gate.Unlock)
 	result := make(chan error, 1)
 	exited := make(chan struct{})
 	t.Cleanup(func() {
 		cancel()
-		if locked {
-			filesystems(fs.base().Cluster()).setupMu.Unlock()
-			locked = false
-		}
+		release()
 		select {
 		case <-exited:
 		case <-time.After(time.Second):
@@ -196,20 +196,14 @@ func TestCephFSDataPoolCanceledWhileWaitingForSetupNeverStartsOperation(t *testi
 		}
 	case <-time.After(500 * time.Millisecond):
 		// Release and join a regression before failing this assertion.
-		filesystems(fs.base().Cluster()).setupMu.Unlock()
-		locked = false
+		release()
 		select {
 		case _ = <-result:
 		case <-time.After(time.Second):
 		}
 		t.Fatal("canceled waiter did not return while setup remained busy")
 	}
-	if filesystems(fs.base().Cluster()).setupMu.TryLock() {
-		filesystems(fs.base().Cluster()).setupMu.Unlock()
-		t.Fatal("canceled waiter stole or unlocked the held setup gate")
-	}
-	filesystems(fs.base().Cluster()).setupMu.Unlock()
-	locked = false
+	release()
 	if len(ctr.calls) != 0 {
 		t.Fatal("canceled setup waiter sent native commands", ctr.calls)
 	}

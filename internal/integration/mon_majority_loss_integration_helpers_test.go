@@ -8,11 +8,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+
+	tcexec "github.com/testcontainers/testcontainers-go/exec"
 
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 )
@@ -51,13 +54,14 @@ const majorityUptimeUncertaintyMS = 6000
 
 // majorityMember is one MON as captured before any interruption.
 type majorityMember struct {
-	Name        string `json:"name"`
-	ContainerID string `json:"container_id"`
-	StartedAt   string `json:"started_at"`
-	Address     string `json:"address"`
-	UptimeMS    int64  `json:"uptime_ms"`
+	ProcessStart uint64 `json:"process_start_ticks,omitempty"`
+	Name         string `json:"name"`
+	ContainerID  string `json:"container_id"`
+	StartedAt    string `json:"started_at"`
+	Address      string `json:"address"`
+	UptimeMS     int64  `json:"uptime_ms"`
 	// UptimeStart and UptimeEnd bracket the query whose response reported
-	// UptimeMS; the MON sampled it at an unknown instant in between.
+	// UptimeMS; the uptime was sampled at an unknown instant in between.
 	UptimeStart time.Time `json:"uptime_query_started"`
 	UptimeEnd   time.Time `json:"uptime_query_ended"`
 }
@@ -76,6 +80,7 @@ type majorityBaseline struct {
 
 // majoritySample is one MON's classified local mon_status.
 type majoritySample struct {
+	ProcessStart  uint64    `json:"process_start_ticks,omitempty"`
 	Name          string    `json:"name"`
 	Verdict       string    `json:"verdict"`
 	Reason        string    `json:"reason,omitempty"`
@@ -128,6 +133,73 @@ func parseMonStatusUptime(local monLocalStatus) (int64, bool) {
 	return int64(*reported.Uptime), true
 }
 
+// Quincy omits uptime. Both MON launchers exec ceph-mon as PID 1.
+// Read its kernel start ticks and boot-relative age locally, even without
+// quorum. Quorum age resets on elections and cannot establish continuity.
+const majorityProcessScript = `
+import json, os, sys
+with open('/proc/1/cmdline', 'rb') as f:
+    args = f.read().split(b'\0')
+if os.path.basename(args[0]) != b'ceph-mon' or args[1:4] != [b'-f', b'-i', sys.argv[1].encode()]:
+    sys.exit(1)
+with open('/proc/1/stat') as f:
+    ticks = int(f.read().rsplit(')', 1)[1].split()[19])
+with open('/proc/uptime') as f:
+    boot_ms = int(float(f.read().split()[0]) * 1000)
+print(json.dumps([ticks, boot_ms - ticks * 1000 // os.sysconf('SC_CLK_TCK')]))
+`
+
+type majorityProcess struct {
+	start      uint64
+	age        int64
+	observedBy time.Time
+}
+
+func readMajorityProcess(ctx context.Context, mon *ceph.MonitorContainer) (majorityProcess, error) {
+	if mon.Container == nil {
+		return majorityProcess{}, errors.New("no MON container")
+	}
+	code, reader, err := mon.Exec(ctx, []string{"python3", "-c", majorityProcessScript, mon.DaemonName}, tcexec.Multiplexed())
+	if err != nil {
+		return majorityProcess{}, err
+	}
+	if code != 0 {
+		return majorityProcess{}, fmt.Errorf("ceph-mon process probe exited %d", code)
+	}
+	data, err := io.ReadAll(io.LimitReader(reader, 256))
+	if err != nil {
+		return majorityProcess{}, err
+	}
+	var values []*int64
+	if json.Unmarshal(data, &values) != nil || len(values) != 2 ||
+		values[0] == nil || *values[0] <= 0 || values[1] == nil || *values[1] < 0 {
+		return majorityProcess{}, errors.New("invalid ceph-mon process observation")
+	}
+	return majorityProcess{start: uint64(*values[0]), age: *values[1], observedBy: time.Now()}, nil
+}
+
+// Bracket mon_status so a restart during attribution cannot supply a
+// different process's age. Keep the original payload and its digest intact.
+func majorityStatus(ctx context.Context, rec *monReplacementRecorder, mon *ceph.MonitorContainer, fsid, source string, proc bool) (monLocalStatus, []string, majorityProcess) {
+	if !proc {
+		local, problems := rec.monStatus(ctx, mon, fsid, source)
+		return local, problems, majorityProcess{}
+	}
+	ctx, cancel := context.WithTimeout(ctx, rec.bounds.Query)
+	defer cancel()
+	before, err := readMajorityProcess(ctx, mon)
+	if err != nil {
+		return monLocalStatus{Name: mon.DaemonName, Error: err.Error()}, []string{err.Error()}, majorityProcess{}
+	}
+	local, problems := rec.monStatus(ctx, mon, fsid, source)
+	after, err := readMajorityProcess(ctx, mon)
+	if err != nil || before.start != after.start || after.age < before.age {
+		local.Error = fmt.Sprintf("ceph-mon process not stable across mon_status (%d to %d, error %v)", before.start, after.start, err)
+		return local, append(problems, local.Error), majorityProcess{}
+	}
+	return local, problems, after
+}
+
 // monStatusQuorumShape says why a retained mon_status response does not report
 // its quorum as an explicit JSON array, or returns "" when it does. The shared
 // parser decodes a missing field and null into the same empty slice as [], so
@@ -164,7 +236,7 @@ func sortedClone(names []string) []string {
 // the control quorum query supplies the FSID, the monmap and each MON's public
 // address, and every owned MON must then report itself, attributed and in a
 // stable container generation, as part of one full quorum.
-func captureMajorityBaseline(ctx context.Context, rec *monReplacementRecorder, cluster monReplacementCluster, count int) (*majorityBaseline, error) {
+func captureMajorityBaseline(ctx context.Context, rec *monReplacementRecorder, cluster monReplacementCluster, count int, useProcessAge bool) (*majorityBaseline, error) {
 	queryCtx, cancel := context.WithTimeout(ctx, rec.bounds.Query)
 	status, err := cluster.QuorumStatus(queryCtx)
 	cancel()
@@ -202,7 +274,7 @@ func captureMajorityBaseline(ctx context.Context, rec *monReplacementRecorder, c
 		if !slices.Contains(b.Members, mon.DaemonName) {
 			return nil, fmt.Errorf("owned monitor %s is not in the monmap %v", mon.DaemonName, b.Members)
 		}
-		local, problems := rec.monStatus(ctx, mon, b.FSID, "quorum")
+		local, problems, process := majorityStatus(ctx, rec, mon, b.FSID, "quorum", useProcessAge)
 		switch {
 		case len(problems) > 0:
 			return nil, fmt.Errorf("baseline mon.%s: %s", mon.DaemonName, strings.Join(problems, "; "))
@@ -213,7 +285,12 @@ func captureMajorityBaseline(ctx context.Context, rec *monReplacementRecorder, c
 		case !slices.Equal(sortedClone(local.Quorum), b.Members) || !slices.Equal(sortedClone(local.Members), b.Members):
 			return nil, fmt.Errorf("baseline mon.%s lists quorum %v of monmap %v, want %v", mon.DaemonName, local.Quorum, local.Members, b.Members)
 		}
+		uptimeEnd := local.Payload.QueryEnded
 		uptime, ok := parseMonStatusUptime(local)
+		if process.start != 0 {
+			uptimeEnd = process.observedBy
+			uptime, ok = process.age, monStatusQuorumShape(local) == ""
+		}
 		if !ok {
 			return nil, fmt.Errorf("baseline mon.%s reports no complete uptime", mon.DaemonName)
 		}
@@ -226,7 +303,7 @@ func captureMajorityBaseline(ctx context.Context, rec *monReplacementRecorder, c
 		}
 		b.MonMapEpoch, b.ElectionEpoch = local.MonMapEpoch, local.ElectionEpoch
 		b.Mons[mon.DaemonName] = majorityMember{Name: mon.DaemonName, ContainerID: local.Identity.ContainerID, StartedAt: local.Identity.StartedAfter,
-			Address: addresses[mon.DaemonName], UptimeMS: uptime, UptimeStart: local.Payload.QueryStarted, UptimeEnd: local.Payload.QueryEnded}
+			ProcessStart: process.start, Address: addresses[mon.DaemonName], UptimeMS: uptime, UptimeStart: local.Payload.QueryStarted, UptimeEnd: uptimeEnd}
 	}
 	return b, nil
 }
@@ -300,8 +377,13 @@ func observeMajorityRound(parent context.Context, rec *monReplacementRecorder, c
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			local, problems := rec.monStatus(ctx, monitors[index], b.FSID, "baseline quorum")
+			local, problems, process := majorityStatus(ctx, rec, monitors[index], b.FSID, "baseline quorum", b.Mons[name].ProcessStart != 0)
 			round.Samples[i] = classifyMajoritySample(b, local, problems)
+			if process.start != 0 {
+				round.Samples[i].QueryEnded = process.observedBy
+				round.Samples[i].ProcessStart = process.start
+				round.Samples[i].UptimeMS = process.age
+			}
 		}()
 	}
 	wg.Wait()
@@ -387,7 +469,7 @@ func waitMajorityState(parent context.Context, rec *monReplacementRecorder, clus
 // checkMajorityContinuity compares each MON's reported uptime with the time
 // between its baseline and this round. A restarted ceph-mon reports an uptime
 // that restarts, which the container's unchanged start time alone would not
-// show. The MON sampled its uptime at an unknown instant inside each query, so
+// show. The uptime was sampled at an unknown instant inside each query, so
 // the elapsed time between the two samples is only known to lie between the
 // current query's start minus the baseline query's end and the current query's
 // end minus the baseline query's start; a process continued if the uptime
@@ -398,6 +480,10 @@ func waitMajorityState(parent context.Context, rec *monReplacementRecorder, clus
 func checkMajorityContinuity(b *majorityBaseline, round majorityRound) (problems, undecided []string) {
 	for _, s := range round.Samples {
 		base := b.Mons[s.Name]
+		if s.ProcessStart != base.ProcessStart {
+			problems = append(problems, fmt.Sprintf("mon.%s process start changed from %d to %d", s.Name, base.ProcessStart, s.ProcessStart))
+			continue
+		}
 		if s.UptimeMS < 0 || s.QueryStarted.IsZero() || s.QueryEnded.IsZero() || base.UptimeStart.IsZero() || base.UptimeEnd.IsZero() {
 			problems = append(problems, fmt.Sprintf("mon.%s reports no complete uptime", s.Name))
 			continue
@@ -453,9 +539,9 @@ type majorityManagement struct {
 }
 
 func probeMajorityManagement(parent context.Context, cluster monReplacementCluster, bound time.Duration) majorityManagement {
-	ctx, cancel := context.WithTimeout(parent, bound)
-	defer cancel()
 	probe := majorityManagement{Started: time.Now()}
+	ctx, cancel := context.WithDeadline(parent, probe.Started.Add(bound))
+	defer cancel()
 	status, err := cluster.QuorumStatus(ctx)
 	probe.Duration = time.Since(probe.Started)
 	if err != nil {

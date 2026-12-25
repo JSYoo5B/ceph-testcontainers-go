@@ -43,7 +43,7 @@ func ValidateAdminArgs(args []string) error {
 	if len(args) == 0 {
 		return servicehook.Invalid(errors.New("radosgw-admin operation is required"))
 	}
-	for _, arg := range args {
+	for i, arg := range args {
 		if strings.IndexFunc(arg, unicode.IsControl) != -1 {
 			return servicehook.Invalid(errors.New("radosgw-admin arguments must not contain control characters"))
 		}
@@ -56,9 +56,18 @@ func ValidateAdminArgs(args []string) error {
 			return servicehook.Invalid(errors.New("radosgw-admin cannot override the gateway scope or Ceph connection"))
 		}
 		for _, short := range []string{"-c", "-m", "-n", "-k"} {
-			if strings.HasPrefix(arg, short) && !strings.HasPrefix(arg, "--") {
-				return servicehook.Invalid(errors.New("radosgw-admin cannot override the gateway Ceph connection"))
+			if !strings.HasPrefix(arg, short) {
+				continue
 			}
+			// Ceph parses global options before RGW consumes its selectors.
+			// It recognizes -k and -k=ABC, but leaves -kABC for RGW.
+			if i > 0 && len(arg) > len(short) && arg[len(short)] != '=' {
+				switch args[i-1] {
+				case "--object-version", "--object_version", "--object", "-o", "--metadata-key", "--metadata_key":
+					continue
+				}
+			}
+			return servicehook.Invalid(errors.New("radosgw-admin cannot override the gateway Ceph connection"))
 		}
 	}
 	return nil
@@ -374,10 +383,17 @@ func (c *Core) supervised(ctx context.Context, target testcontainers.Container, 
 	return data, err
 }
 
+func validateCommandTarget(target testcontainers.Container) error {
+	if servicehook.DiagnosticHandle(target) == nil {
+		return servicehook.Invalid(errors.New("RGW gateway is no longer owned by this cluster"))
+	}
+	return nil
+}
+
 // supervisedPrefix preserves supervisor tracking while retaining a bounded stdout prefix.
 func (c *Core) supervisedPrefix(ctx context.Context, target testcontainers.Container, maxBytes int, argv []string) ([]byte, bool, error) {
-	if servicehook.DiagnosticHandle(target) == nil {
-		return nil, false, servicehook.Invalid(errors.New("RGW gateway is no longer owned by this cluster"))
+	if err := validateCommandTarget(target); err != nil {
+		return nil, false, err
 	}
 	return AdminPrefix(ctx, c.cluster, target, maxBytes, argv)
 }
@@ -472,4 +488,31 @@ func StagingPeriod(ctx context.Context, owner *ceph.Container, target testcontai
 		return nil, errors.New("RGW staging period identity differs from the owned realm")
 	}
 	return period, nil
+}
+
+// PythonIn runs a fixture script in the admitted gateway under the same
+// command ownership and deadline as AdminCommandIn.
+func (c *Core) PythonIn(ctx context.Context, target testcontainers.Container, script string, args ...string) ([]byte, error) {
+	if err := validateCommandTarget(target); err != nil {
+		return nil, err
+	}
+	report, err := multicluster.Run(ctx, multicluster.Command{
+		Owner: c.Cluster(), Target: target, Label: "python3", Limit: multicluster.Limit(ctx),
+		Argv: append([]string{"python3", "-c", script}, args...),
+	})
+	if err != nil {
+		return nil, err
+	}
+	if report.TimedOut {
+		return nil, &ceph.OperationError{Kind: ceph.ErrNativeFailure, Op: "python3", Err: errors.New("gateway script timed out")}
+	}
+	if report.ExitCode != 0 {
+		err = servicehook.NativeFailure("python3", report.ExitCode, nil, report.Stderr)
+		var failure *ceph.NativeFailure
+		if errors.As(err, &failure) {
+			return nil, &ceph.NativeFailure{Program: failure.Program, ExitCode: failure.ExitCode, Errno: failure.Errno}
+		}
+		return nil, clusterutil.Quiet(errors.New("gateway script failed; native output is redacted"), err)
+	}
+	return report.Stdout, ctx.Err()
 }

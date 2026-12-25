@@ -20,7 +20,7 @@ fits.
 
    | Step | Method |
    | --- | --- |
-   | A post-test check | `Check` |
+   | A post-test check | `Check`, for example [deep-scrubbing one pool](../best-practices/verification-and-diagnostics.md#deep-scrub-one-pool-at-cleanup) |
    | Log and crash expectations for the test window | `Verify` |
    | A packet capture to settle (metadata, or with its raw file) | `Capture`, `CaptureWithFile` |
    | An `override.SetDebugLevel` window to record in the manifest | `TrackDebugLevel` |
@@ -30,7 +30,7 @@ fits.
 4. **Run the SUT.** The registered cleanup does the rest.
 
 ```golang
-const image = "quay.io/ceph/ceph:v20.2.5"
+const image = "quay.io/ceph/ceph:v20.2.6"
 cluster, err := ceph.Run(ctx, image)
 finalization, ferr := finalize.TerminateOnCleanup(t, cluster, finalize.Config{Archive: true})
 if err != nil { // a partially started cluster is still finalized

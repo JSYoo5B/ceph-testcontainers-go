@@ -201,10 +201,10 @@ The files are read with `cat` inside the target, so that read counts against
 the limit and the image must provide `cat`. This also works on desktop
 engines, whose cgroups live in a VM the test process cannot read.
 
-`Restore` refuses, and stays retryable, for a paused container (resume it
-first), a container that was restarted while limited, and settings changed
-outside the lease, which it does not overwrite. A stopped container only gets
-its settings back. Restore before stopping, restarting or pausing the target.
+Retry `Restore` after resuming a paused container or undoing outside changes
+to its settings. A stopped container only gets its settings back. After a
+restart under the limit, only removal or replacement of the container
+completes the lease. Restore before stopping, restarting or pausing the target.
 
 ## Limiting a container's memory
 
@@ -252,7 +252,7 @@ never selected implicitly; `ceph.DaemonOptions.WithClockInstrumentation` arms
 one MON that `AddMonitor` adds:
 
 ```golang
-const image = "quay.io/ceph/ceph:v20.2.5"
+const image = "quay.io/ceph/ceph:v20.2.6"
 clock := ceph.ClockConfig{}.WithHelperImage(fault.ClockHelperImage).WithMonitors("a", "b", "c")
 cluster, err := ceph.Run(ctx, image,
 	ceph.WithClusterConfig(ceph.ClusterConfig{}.WithMonitorCount(3)),
@@ -436,7 +436,8 @@ without a network. Missing support wraps `fault.ErrNetemImageUnsupported`
 no fallback. The full table is in the
 `fault` reference, and the
 classification in [Classified errors](errors.md#image-capabilities-and-optional-extensions).
-Rootless engines, Podman and Docker Desktop's Enhanced Container Isolation may
+[Rootful and rootless Podman](remote-docker-and-podman.md#network-fault-injection) lack the bridge sandbox identity required for network faults.
+Other rootless engines and Docker Desktop's Enhanced Container Isolation may
 refuse `NET_ADMIN` or the namespace join.
 
 What to expect:
@@ -680,6 +681,12 @@ starts the routers with their forwarding sysctls and grants the route agents
 [`ceph/preflight`](ceph-preflight.md) and
 `CapabilityZoneBoundary`.
 
+For a whole zone, `fault.IsolateZone` cuts both directions on all local
+planes while the other zones can still communicate. `fault.PauseZone`
+freezes the resident daemons and `fault.CrashZone` kills them. Each returns
+one `ZoneLease`. Restore any non-nil lease even on error, as in the
+[distributed example](regional-zones.md#distributed-control-daemons-and-whole-zone-faults).
+
 The zones share each bridge's subnet. Docker 28 and later drop, in the
 default `nat` gateway mode, a packet that reaches a bridge other than its
 destination's, so a router between one bridge per zone would not carry
@@ -820,8 +827,10 @@ without them. Read the object with another client as well; see
 ### An MDS that ignores clients
 
 `ms_blackhole_client` on the active MDS makes it ignore clients while it keeps
-sending beacons, so no failover happens. New mounts fail with ETIMEDOUT after
-`client_mount_timeout`. Use `"mds." + status.Active[0].Name` from
+sending beacons, so no failover happens. New libcephfs mounts fail with ETIMEDOUT.
+After `client_mount_timeout`, session close can wait another 30 seconds for the silent MDS.
+A five-second timeout took 36 seconds in CI.
+Use `"mds." + status.Active[0].Name` from
 `fs.MDSStatus` as the `Section`. Pausing the MDS container produces a failover
 instead.
 
@@ -875,10 +884,9 @@ the OSD logs `.handle_message blackhole osd_op(` at `debug_ms` 10; a lowered
 fails `rados cp`.
 The integration test in `osd_runtime_fault_composition_integration_test.go` verifies both sequences and checks that restoration leaves a restarted OSD alone.
 
-An MDS has no `AdminSocket` method: run `ceph --admin-daemon
-/var/run/ceph/ceph-mds.<name>.asok` in the MDS container through
-`Container.RunNativeCommand`, and pin its incarnation with the `id` (GID) of
-its admin socket `status`, which changes when it respawns.
+Use `mds.AdminSocket(ctx, "status")` on the owned MDS. Pin its incarnation
+with the returned `id` (GID), which changes when the daemon respawns.
+Check it again before restoring an option so a new process keeps its own settings.
 
 ### Warnings
 
@@ -931,7 +939,7 @@ if err != nil {
 | A frozen OSD stays up so clients hit their own timeouts | `nodown` with `fault.Pause` |
 | A stopped OSD stays in so no data moves | `noout` with `Stop` |
 | Placement change or recovery stays incomplete | `nobackfill` and `norecover` together (`nobackfill` alone does not stop log-based recovery of small PGs) |
-| No background scrub interferes | `noscrub`, `nodeep-scrub` (they also keep `DeepScrubPG` from finishing) |
+| No background scrub interferes | `noscrub`, `nodeep-scrub` (explicit `DeepScrubPG` requests still run) |
 
 `noout` suppresses only automatic out marking. `OSDContainer.SetIn(ctx, false)`
 still marks the OSD out. To protect one owned OSD, call
@@ -994,6 +1002,13 @@ itself with `bluefs enospc`. Both were observed on Tentacle 20.2.4.
 Lengthening the block file is not enough. `ceph-bluestore-tool
 bluefs-bdev-expand` must then run on the stopped store before the OSD boots
 and serves its acknowledged data again.
+
+For a named-volume rehearsal, verify the allocator failure and daemon
+exit before detaching. If a singleton has no peer to report its failure,
+mark the stopped OSD down in the map first. Follow the
+[offline growth sequence](offline-stores.md#extend-a-stopped-osd).
+Use separate fixtures to compare growth alone with explicit expansion,
+since starting a daemon consumes the detached handle.
 
 So test a client's reaction to a full cluster with `SetFullRatios`, as above.
 Do not fill a device and expect `OSD_FULL` first.
@@ -1105,9 +1120,9 @@ Traps:
   keeps every object in one PG.
 - The injection lives in OSD memory until repair or an OSD restart. Nothing
   undoes it at `Terminate`, and there is no handle.
-- With `noscrub` or `nodeep-scrub` set, or no PG primary, `DeepScrubPG` and
-  `RepairPG` wait until the startup timeout or your deadline. `RepairPG` fails
-  when no authoritative copy exists.
+- Without a PG primary, `DeepScrubPG` and `RepairPG` can wait until the
+  startup timeout or your deadline. `RepairPG` fails when no authoritative
+  copy exists.
 - `PGInconsistencies` reads the last deep scrub; it does not start one.
 
 ## Removing an OSD or marking it out
@@ -1237,7 +1252,7 @@ if err != nil {
   once `Timeout` passes, and the other client sees only data the frozen client
   had flushed.
 - Eviction also blocklists the address. Ceph created that entry, so `Restore`
-  does not remove it; it expires after `mds_blocklist_interval` (1 hour).
+  does not remove it. It expires after `mon_osd_blocklist_default_expire` (one hour by default).
 - After `Resume`, the old session fails with ESHUTDOWN (errno 108). A new mount
   gets a new nonce and works.
 - `session.List` lists the client once per rank and includes the fixture's own

@@ -61,14 +61,14 @@ func (v *runVolume) client(ctx context.Context) (dockerVolumeClient, error) {
 func (v *runVolume) create(ctx context.Context) (err error) {
 	docker, err := v.client(ctx)
 	if err != nil {
-		return err
+		return classifyDocker(ctx, err)
 	}
-	defer func() { err = errors.Join(err, docker.Close()) }()
+	defer func() { err = errors.Join(err, classifyDocker(ctx, docker.Close())) }()
 	labels := testcontainers.GenericLabels()
 	labels[runVolumeOwnerLabel] = v.owner
 	created, err := docker.VolumeCreate(ctx, mobycl.VolumeCreateOptions{Name: v.name, Driver: "local", Labels: labels})
 	if err != nil {
-		return fmt.Errorf("create Ceph run volume: %w", err)
+		return fmt.Errorf("create Ceph run volume: %w", classifyDispatched(ctx, err))
 	}
 	return v.validate(created.Volume)
 }
@@ -124,6 +124,17 @@ func (v *runVolume) remove(ctx context.Context) (err error) {
 func (c *Container) adminSocket(ctx context.Context, handle daemonHandle, args ...string) ([]byte, error) {
 	kind, id := handle.daemonRef()
 	daemon := kind + "." + id
+	return c.adminSocketWith(ctx, daemon, adminSocketTarget{handle: handle}, args...)
+}
+
+// adminSocketTarget selects a shared socket by handle or a local executor
+// by a service ownership check. Both are resolved under c.mu.
+type adminSocketTarget struct {
+	handle daemonHandle
+	local  func(context.Context) (testcontainers.Container, error)
+}
+
+func (c *Container) adminSocketWith(ctx context.Context, daemon string, target adminSocketTarget, args ...string) ([]byte, error) {
 	if len(args) == 0 {
 		return nil, invalidRequest("admin socket command is empty")
 	}
@@ -136,7 +147,7 @@ func (c *Container) adminSocket(ctx context.Context, handle daemonHandle, args .
 	defer cancel()
 	runCtx, cancelCommand := context.WithCancelCause(ctx)
 	defer cancelCommand(nil)
-	inv, err := c.admitAdminSocket(runCtx, handle, daemon, cancelCommand)
+	inv, err := c.admitAdminSocket(runCtx, daemon, target, cancelCommand)
 	if err != nil {
 		return nil, err
 	}
@@ -168,12 +179,22 @@ func (c *Container) runAdminSocketInvocation(ctx context.Context, inv *nativeInv
 // topology lock. Removal drains the registered invocation before it can reuse
 // the daemon name. Running the command outside this lock permits concurrent
 // commands and topology queries while a daemon is unresponsive.
-func (c *Container) admitAdminSocket(ctx context.Context, handle daemonHandle, daemon string, cancelCommand context.CancelCauseFunc) (*nativeInvocation, error) {
+func (c *Container) admitAdminSocket(ctx context.Context, daemon string, target adminSocketTarget, cancelCommand context.CancelCauseFunc) (*nativeInvocation, error) {
 	if err := c.lockTopology(ctx); err != nil {
 		return nil, err
 	}
 	defer c.mu.Unlock()
-	return c.admitAdminSocketLocked(ctx, handle, daemon, cancelCommand)
+	if c.closed {
+		return nil, errClusterTerminated
+	}
+	if target.local == nil {
+		return c.admitAdminSocketLocked(ctx, target.handle, daemon, cancelCommand)
+	}
+	ctr, err := target.local(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return c.registerAdminSocket(ctr, ctr.GetContainerID(), daemon, cancelCommand)
 }
 
 // admitAdminSocketLocked registers the command while the caller holds c.mu.
@@ -191,7 +212,11 @@ func (c *Container) admitAdminSocketLocked(ctx context.Context, handle daemonHan
 	if err != nil {
 		return nil, fmt.Errorf("select admin socket control: %w", err)
 	}
-	inv := newNativeInvocation(c, control, handle.GetContainerID(), "admin socket", cancelCommand)
+	return c.registerAdminSocket(control, handle.GetContainerID(), daemon, cancelCommand)
+}
+
+func (c *Container) registerAdminSocket(control testcontainers.Container, id, daemon string, cancelCommand context.CancelCauseFunc) (*nativeInvocation, error) {
+	inv := newNativeInvocation(c, control, id, "admin socket", cancelCommand)
 	if err := c.admitAdminSocketInvocation(inv, daemon); err != nil {
 		return nil, err
 	}

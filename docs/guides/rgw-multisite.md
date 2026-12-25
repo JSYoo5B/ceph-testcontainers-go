@@ -16,7 +16,7 @@ quotas) stays in [`rgw`](rgw.md), accounts in
    configuration, all in the same network mode.
 2. **Build the realm** with `multisite.Run(ctx, img,
    multisite.WithConfig(cfg))` for two zones (`Source` is the metadata master;
-   both accept writes) or `multisite.WithTopology(topology)` for more zones and
+   both accept writes) or `multisite.WithTopologyConfig(topology)` for more zones and
    zonegroups. `img` is the gateway image. `AddZone`, `AddZonegroup` and
    `RemoveZone` change the topology later.
 3. **Wait for the test user's metadata on each secondary** before handing
@@ -47,7 +47,7 @@ quotas) stays in [`rgw`](rgw.md), accounts in
    `*Fixture` returned with an error must still be terminated.
 
 ```golang
-const image = "quay.io/ceph/ceph:v20.2.5"
+const image = "quay.io/ceph/ceph:v20.2.6"
 ms, err := multisite.Run(ctx, image, multisite.WithConfig(multisite.Config{
 	Source: source, Destination: destination,
 	SourceZone: "east", DestinationZone: "west",
@@ -137,7 +137,7 @@ overflow and `Stop`) is in
 
 ## Incremental sync timing
 
-On qualified Ceph 20.2.4 and 20.2.5 gateways, opt in before the realm starts:
+On qualified Ceph 19.2.7, 20.2.4, 20.2.5 and 21.2.1 gateways, opt in before the realm starts:
 
 ```golang
 multisite.WithConfig(multisite.Config{
@@ -153,6 +153,8 @@ gateways, including later zones. Native notifications can wake these loops
 earlier, so the saving per operation is not fixed. Default fixtures keep native timing. The command-line values take
 precedence over central and local configuration; the gateway lifetime owns the
 condition, so termination ends it without a persistent configuration override.
+Other gateway releases return `ceph.ErrNotImplemented`, except before Ceph 18
+where the options are missing (`ceph.ErrUnsupported`).
 A partial fixture returned with an error still needs termination.
 
 This targets already-caught-up incremental polling. Keep metadata readiness and
@@ -179,7 +181,7 @@ than twice that time, counted until the gateway's connections work again
 (TCP retransmits after a cut can take as long again as the cut):
 
 ```golang
-multisite.WithTopology(multisite.TopologyConfig{
+multisite.WithTopologyConfig(multisite.TopologyConfig{
     Zones:  zones,
     Timing: multisite.TimingProfile{SyncLeasePeriod: 5 * time.Minute},
 })
@@ -220,7 +222,8 @@ period. `IncrementalSync` and `SyncLeasePeriod` are independent.
   realm. If a placement update or commit is uncertain, retry the original
   placement handle successfully before publishing through this fixture.
 - Sync policy: the fixture creates fresh groups only and checks every mutation
-  against the native policy.
+  against the native policy. A command refusal followed by an unchanged
+  policy returns the error and leaves the group available for other changes.
   A zonegroup `Apply` publishes all confirmed pending groups together.
   The fixture tracks its own commits and refuses unrelated edits with
   `ceph.ErrInvalidRequest`.
@@ -234,18 +237,29 @@ period. `IncrementalSync` and `SyncLeasePeriod` are independent.
   reliable effect, and S3 `PutBucketReplication` rejects account-owned requests
   with `NotImplemented`. IAM non-root principals and cross-account or
   cross-tenant principal translation are refused by the helpers.
-- Releases: Tentacle 20.2.5 is the default. On Squid use 19.2.7; 19.2.6
+  When a selected destination runs Ceph before 19, `CreatePipe` refuses
+  `DestinationOwner` with `ceph.ErrUnsupported` before creating the pipe.
+  Those gateways change the replica owner but retain the source ACL grants.
+  Omitting `DestinationOwner` preserves the source ACL and owner.
+- Releases: Tentacle 20.2.6 is the default. On Squid use 19.2.8; 19.2.6
   starts a secondary zone only in a test binary built with the
   `ceph_bug_79803` tag (see
   [Known release issues](known-release-issues.md#a-secondary-zone-cannot-pull-the-realm-on-squid-1926)).
   For forwarded bucket creates also select
   [`ceph_bug_74579`](bug-compatibility.md#ceph_bug_74579).
-  Squid replicates nothing for a user-mode pipe with an
-  account root user, which `CreatePipe` refuses with `ceph.ErrUnsupported`.
+  Squid checks ACL grants by user ID only. Grants to the account ID leave
+  each source fetch failing with EPERM, so `CreatePipe` refuses a user-mode
+  pipe for an account root user with `ceph.ErrUnsupported`.
 - Out of scope: automatic failover, request routing between zones, recovery
   point guarantees and realistic WAN models. A zone link can still be delayed
   or made lossy in one direction with `ApplyZoneLinkProfile`, or cut with
   `InterruptZoneLink`.
+
+Pass the path returned by `Fixture.ZonePath` unchanged to `fault.ApplySiteLinkProfile`.
+The fixture checks both live gateways and their private HTTP bridge before any
+path in the request is shaped. Obtain a new path after replacing a gateway.
+A multisite zone selects neither an AZ nor a site.
+See [replication and site faults](regional-zones.md#replication-and-site-faults) for placement and recovery.
 
 ## Related guides
 

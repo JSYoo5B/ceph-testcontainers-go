@@ -98,6 +98,14 @@ func testSmallOSDBlockSize(t *testing.T, size int64, ram, skipBenchmark bool) {
 	if len(initial) != 2 {
 		t.Fatal("two original OSDs unavailable")
 	}
+	if harness.StaticFacts(cluster).CephVersion == "17.2.8" {
+		for _, osd := range initial {
+			annex, err := osd.EffectiveConfig(ctx, "bluestore_rocksdb_options_annex")
+			if err != nil || annex.Value() != "write_buffer_size=16777216" {
+				t.Fatalf("unexpected Quincy file OSD annex: %q %v", annex.Value(), err)
+			}
+		}
+	}
 	owned[cluster.GetContainerID()] = true
 	for _, mgr := range clusteraccess.Managers(t, cluster) {
 		owned[mgr.GetContainerID()] = true

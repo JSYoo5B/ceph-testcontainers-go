@@ -94,7 +94,7 @@ func monitorAddressHooks(t *testing.T, model *monitorEndpointModel) (record, pin
 	newMonitorAddressDocker = func(context.Context) (networkLinkClient, error) { return model, nil }
 	t.Cleanup(func() { newMonitorAddressDocker = previous })
 	var req testcontainers.GenericContainerRequest
-	if err := keepMonitorAddress("public").Customize(&req); err != nil {
+	if err := new(networkState).keepMonitorAddress("public", "a").Customize(&req); err != nil {
 		t.Fatal(err)
 	}
 	hooks := req.LifecycleHooks[len(req.LifecycleHooks)-1]

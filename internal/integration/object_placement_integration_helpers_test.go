@@ -231,7 +231,7 @@ with rados.Rados(conffile="/etc/ceph/ceph.conf") as cluster:
 		t.Fatal("missing detached host")
 	}
 	original := weights(before)
-	initial := populatedPGs(t, ctx, pool, before)
+	initial := populatedPGs(t, ctx, c, pool, before)
 	var target int
 	for _, pg := range initial {
 		target = pg.Acting[0]
@@ -250,7 +250,7 @@ with rados.Rados(conffile="/etc/ceph/ceph.conf") as cluster:
 			t.Fatalf("unrelated weight changed for %d", id)
 		}
 	}
-	final := populatedPGs(t, ctx, pool, after)
+	final := populatedPGs(t, ctx, c, pool, after)
 	moved := 0
 	for id, old := range initial {
 		pg, ok := final[id]
@@ -277,7 +277,7 @@ with rados.Rados(conffile="/etc/ceph/ceph.conf") as cluster:
 	}
 }
 
-func populatedPGs(t *testing.T, ctx context.Context, pool *ceph.Pool, h ceph.CRUSHHierarchy) map[ceph.PGID]ceph.PGState {
+func populatedPGs(t *testing.T, ctx context.Context, c *ceph.Container, pool *ceph.Pool, h ceph.CRUSHHierarchy) map[ceph.PGID]ceph.PGState {
 	t.Helper()
 	var rule ceph.CRUSHPool
 	for _, p := range h.Pools {
@@ -319,7 +319,10 @@ func populatedPGs(t *testing.T, ctx context.Context, pool *ceph.Pool, h ceph.CRU
 		result := map[ceph.PGID]ceph.PGState{}
 		var total int64
 		for _, pg := range s.PGs {
-			if pg.StatsInvalid || pg.Stats.Objects <= 0 || pg.State != "active+clean" || pg.ReportedEpoch < h.Epoch || len(pg.Acting) != 2 || !slices.Equal(pg.Up, pg.Acting) {
+			if pg.StatsInvalid || pg.Stats.Objects <= 0 || pg.State != "active+clean" || len(pg.Acting) != 2 || !slices.Equal(pg.Up, pg.Acting) {
+				continue
+			}
+			if pg.ReportedEpoch < h.Epoch && !confirmPlacementPG(t, ctx, c, pg, h.Epoch) {
 				continue
 			}
 			a, b := pg.Acting[0], pg.Acting[1]
@@ -338,4 +341,36 @@ func populatedPGs(t *testing.T, ctx context.Context, pool *ceph.Pool, h ceph.CRU
 		case <-time.After(time.Second):
 		}
 	}
+}
+
+// Quincy can keep the previous MGR report for an unchanged PG after a
+// CRUSH edit. Require the serving OSD to corroborate that report at the
+// new epoch before counting its objects.
+func confirmPlacementPG(t *testing.T, ctx context.Context, c *ceph.Container, pg ceph.PGState, epoch uint32) bool {
+	t.Helper()
+	data, err := c.Ceph(ctx, "pg", string(pg.PGID), "query", "--format", "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var live struct {
+		Epoch      uint32
+		State      string
+		Up, Acting []int
+		Info       struct {
+			PGID  ceph.PGID
+			Stats struct {
+				Reported uint32 `json:"reported_epoch"`
+				Invalid  *bool  `json:"stats_invalid"`
+				Sum      struct {
+					Objects int64 `json:"num_objects"`
+				} `json:"stat_sum"`
+			}
+		}
+	}
+	if err := json.Unmarshal(data, &live); err != nil || live.Info.PGID != pg.PGID || live.Info.Stats.Invalid == nil {
+		t.Fatalf("invalid live query for PG %s: %v", pg.PGID, err)
+	}
+	stats := live.Info.Stats
+	return live.Epoch >= epoch && stats.Reported >= epoch && !*stats.Invalid && stats.Sum.Objects == pg.Stats.Objects &&
+		live.State == pg.State && slices.Equal(live.Up, pg.Up) && slices.Equal(live.Acting, pg.Acting)
 }

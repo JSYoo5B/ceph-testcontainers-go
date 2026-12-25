@@ -99,6 +99,7 @@ func TestManagerRefusalsSourceStatus(t *testing.T) {
 	}{
 		"complete":            {refusalManager(), monitor(many...), 1 << 20, LogComplete, LogComplete, 1},
 		"MON window too long": {refusalManager(), monitor(many...), 800, LogComplete, LogTruncated, 0},
+		"non-blocking MON":    {refusalManager(), &fakeLogContainer{started: []time.Duration{0}, options: map[string]string{"mode": "non-blocking"}, entries: many}, 1 << 20, LogComplete, LogStartNotFound, 1},
 		"rotating MON log": {refusalManager(), &fakeLogContainer{started: []time.Duration{0}, driver: "json-file",
 			options: map[string]string{"max-size": "10m"}, entries: many}, 1 << 20, LogComplete, LogStartNotFound, 1},
 		"local MON log":           {refusalManager(), &fakeLogContainer{started: []time.Duration{0}, driver: "local", entries: many}, 1 << 20, LogComplete, LogStartNotFound, 1},

@@ -113,7 +113,7 @@ func setUserDefault(ctx context.Context, p *Placement, user *gwbase.User, config
 		return servicehook.Invalid(errors.New("RGW user must be an active identity created in this cluster"))
 	}
 	if user.State.NativeScope != nil && *user.State.NativeScope != p.scope {
-		return errors.New("RGW user and placement have different native runtime scopes")
+		return servicehook.Invalid(errors.New("RGW user and placement have different native runtime scopes"))
 	}
 	ctx = admission.Ctx
 	if err := ctx.Err(); err != nil {
@@ -130,7 +130,7 @@ func setUserDefault(ctx context.Context, p *Placement, user *gwbase.User, config
 		return err
 	}
 	if !slices.ContainsFunc(p.config.StorageClasses, func(class StorageClass) bool { return class.Name == config.StorageClass }) {
-		return errors.New("RGW user storage class is absent from the owned placement")
+		return servicehook.Invalid(errors.New("RGW user storage class is absent from the owned placement"))
 	}
 	before, err := g.OwnedUserIn(ctx, user, p.scope)
 	if err != nil {

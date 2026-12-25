@@ -41,7 +41,7 @@ type monitorTopology struct {
 	client         func(context.Context) (testcontainers.Container, error)
 	serviceTargets func() []map[string]testcontainers.Container
 	adminClient    func(...ClientContainerOptions) testcontainers.CustomizeRequestOption
-	// quorumMember places a MGR in the quorum zone of a cluster with zones.
+	// quorumMember places a MGR by name or in the default zone.
 	quorumMember   func(name string) testcontainers.CustomizeRequestOption
 	runDaemon      func(context.Context, string, ...testcontainers.ContainerCustomizer) (testcontainers.Container, error)
 	checkAddresses func(context.Context) error
@@ -59,6 +59,8 @@ type membershipState struct {
 	// monitorTerminated records that the embedded first MON was terminated.
 	// It is read or written only through monitorTopology's accessors.
 	monitorTerminated bool
+	// removedMonitors tracks confirmed deletions awaiting refresh or store retirement.
+	removedMonitors map[string]bool
 	// detachedMonitors retains offline store handles until a new generation starts.
 	detachedMonitors map[string]*DetachedMonitor
 }

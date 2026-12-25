@@ -21,9 +21,10 @@ try:
     assert io.read('compound',len(payload),0)==payload
     assert io.get_xattr('compound','tc-fixture')==b'original'
     with rados.ReadOpCtx() as op:
-        items,_=io.get_omap_vals(op,'','',10,bytes)
-        io.operate_read_op(op,'compound',0)
-        assert dict(items)=={b'meta':b'value'}
+        # Quincy accepts only the default text key decoder. Values stay binary.
+        items,_=other.get_omap_vals(op,'','',10)
+        other.operate_read_op(op,'compound',0)
+        assert list(items)==[('meta',b'value')]
     rejected=False
     try:
         with rados.WriteOpCtx() as op:

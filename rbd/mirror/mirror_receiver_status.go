@@ -104,7 +104,7 @@ func (m *Container) ReceiverStatus(ctx context.Context, expectedDaemons ...strin
 //purpose:observation
 func (m *Container) WaitReceiverReady(ctx context.Context, expectedDaemons ...string) (ReceiverStatus, error) {
 	if m == nil {
-		return ReceiverStatus{}, rbdReceiverGuard("RBD receiver fixture is unavailable")
+		return ReceiverStatus{}, rbdReceiverRefusal("RBD receiver fixture is unavailable")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()
@@ -154,7 +154,7 @@ func waitRBDReceiverReady(ctx context.Context, interval time.Duration, observe f
 
 func (m *Container) receiverWitness(scope *rbdReceiverScope, names []string, previous *rbdReceiverWitness) (*rbdReceiverWitness, error) {
 	if m.closed || !m.receiver.setupConfirmed || m.pair.sourceClient == nil || m.pair.destinationClient == nil || m.pair.config.Source == nil || m.pair.config.Destination == nil || m.receiver.clusters == nil || m.receiver.peer == nil || m.pair.poolIdentities == nil || m.pair.policyIdentities == nil {
-		return nil, rbdReceiverGuard("RBD receiver bootstrap capability is unavailable or unconfirmed")
+		return nil, rbdReceiverRefusal("RBD receiver bootstrap capability is unavailable or unconfirmed")
 	}
 	if err := scope.guard(m); err != nil {
 		return nil, err
@@ -177,7 +177,7 @@ func (m *Container) receiverWitness(scope *rbdReceiverScope, names []string, pre
 	slices.Sort(names)
 	for i, name := range names {
 		if validateRBDMirrorDaemonName(name) != nil || i > 0 && names[i-1] == name || owned[name] == nil {
-			return nil, rbdReceiverGuard("RBD expected receiver names must be distinct owned daemons")
+			return nil, rbdReceiverRefusal("RBD expected receiver names must be distinct owned daemons")
 		}
 	}
 	w := &rbdReceiverWitness{peer: m.receiver.peer, clusters: m.receiver.clusters, pools: m.pair.poolIdentities, policies: scope.policies, names: names, members: make(map[string]rbdReceiverMemberWitness), allOwned: all, scope: scope.selection, binding: scope.binding}

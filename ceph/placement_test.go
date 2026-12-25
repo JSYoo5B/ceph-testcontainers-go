@@ -51,11 +51,16 @@ func TestCustomDefaultRootConfiguresNumericRuleAndCopiesClientConfig(t *testing.
 }
 
 func TestDefaultCRUSHRootRejectsMissingRuleIdentityBeforeSettingConfig(t *testing.T) {
-	for _, output := range []string{`{}`, `{"rule_id":-1,"rule_name":"tc-default-placement"}`, `{"rule_id":4,"rule_name":"other"}`, `[]`} {
-		ctr := &defaultRootFixtureContainer{poolFixtureContainer: poolFixtureContainer{Output: map[string]string{"osd crush rule dump tc-default-placement --format json": output}}}
+	for _, tc := range []struct{ output, want string }{
+		{`[{"rule_name":"tc-default-placement"}]`, "incomplete native CRUSH rule"},
+		{`[{"rule_id":-1,"rule_name":"tc-default-placement"}]`, "incomplete native CRUSH rule"},
+		{`[{"rule_id":4,"rule_name":"other"}]`, "missing from the CRUSH rule dump"},
+		{`[]`, "missing from the CRUSH rule dump"},
+	} {
+		ctr := &defaultRootFixtureContainer{poolFixtureContainer: poolFixtureContainer{Output: map[string]string{"osd crush rule dump --format json": tc.output}}}
 		cluster := &Container{Container: ctr, bootstrap: bootstrapRecord{config: []byte("[global]\n")}, settings: options{defaultCRUSHRoot: "storage"}}
-		if err := cluster.configureDefaultCRUSHRoot(t.Context()); err == nil {
-			t.Fatal("malformed rule identity became the default")
+		if err := cluster.configureDefaultCRUSHRoot(t.Context()); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("rule dump %s: got %v, want %s", tc.output, err, tc.want)
 		}
 		for _, call := range ctr.Calls {
 			if len(call) != 0 && call[0] == "config" {

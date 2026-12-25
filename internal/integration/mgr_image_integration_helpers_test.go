@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -378,7 +379,15 @@ func testMGRImageOfficialSlot(t *testing.T) {
 		t.Fatalf("facts images %+v", facts.Images)
 	}
 	officialID, essentialID := localImageID(t, ctx, docker, official), localImageID(t, ctx, docker, essential)
-	if officialID == essentialID {
+	// A local upstream aggregate can verify the running images and MGR
+	// lifecycle, but cannot distinguish the override from the default.
+	if release := os.Getenv("CEPH_TEST_DIAGNOSTIC_RELEASE"); release != "" {
+		if (release != "17.2.8" && release != "18.2.8") || essential != official ||
+			official != "quay.io/ceph/ceph:v"+release || officialID != essentialID {
+			t.Fatal("diagnostic requires the same upstream aggregate for both slots")
+		}
+		t.Log("aggregate diagnostic: distinct MGR override routing is untested")
+	} else if officialID == essentialID {
 		t.Fatal("the official and essential images are the same image; the test cannot tell them apart")
 	}
 	if got := containerImageID(t, ctx, docker, cluster); got != essentialID {

@@ -11,6 +11,7 @@ import (
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
 	mobycl "github.com/moby/moby/client"
+	"github.com/moby/moby/client/pkg/versions"
 	"github.com/testcontainers/testcontainers-go"
 )
 
@@ -21,6 +22,8 @@ const offlineToolOwnerLabel = "org.testcontainers.ceph.offline-tool"
 // Creation never starts the container: a lost create reply cannot leave an
 // untracked tool writer. Only a returned handle is ever started.
 type offlineStoreTool struct {
+	workspace                    offlineWorkspace
+	rocksDB                      []byte
 	cluster                      *Container
 	invocation                   *nativeInvocation
 	container                    testcontainers.Container
@@ -33,15 +36,47 @@ func newOfflineStoreTool() *offlineStoreTool {
 	return &offlineStoreTool{name: "tc-ceph-offline-" + owner, owner: owner}
 }
 
+func checkOSDToolMount(ctx context.Context) error {
+	docker, err := testcontainers.NewDockerClientWithOpts(ctx)
+	if err != nil {
+		return fmt.Errorf("connect to Docker for offline OSD mount: %w", err)
+	}
+	defer func() { _ = docker.Close() }()
+	return checkVolumeSubpath(ctx, docker.Client)
+}
+
+func checkVolumeSubpath(ctx context.Context, docker *mobycl.Client) error {
+	// Testcontainers may serve Info from its cache. Negotiate on this client
+	// without overriding a fixed DOCKER_API_VERSION.
+	if _, err := docker.Ping(ctx, mobycl.PingOptions{NegotiateAPIVersion: true}); err != nil {
+		return fmt.Errorf("negotiate Docker API for offline OSD mount: %w", err)
+	}
+	if v := docker.ClientVersion(); versions.LessThan(v, "1.45") {
+		return fmt.Errorf("offline OSD VolumeOptions.Subpath requires Docker API 1.45 or newer; effective client API is %s (check DOCKER_API_VERSION)", v)
+	}
+	return nil
+}
+
+// start runs while the caller holds c.mu.
 func (t *offlineStoreTool) start(ctx context.Context, c *Container, image, volume, subpath, mountPath string) error {
 	t.cluster = c
-	ctr, err := runContainer(ctx, image, WithIdleEntrypoint(), testcontainers.WithNoStart(),
+	if w := t.workspace.generation; w != nil {
+		w.users[t] = true
+	}
+	var files []testcontainers.ContainerFile
+	if len(t.rocksDB) > 0 {
+		files = append(files, textFile("/etc/ceph/ceph.conf", t.rocksDB, 0o600))
+	}
+	ctr, err := runContainer(ctx, image, testcontainers.WithFiles(files...), WithIdleEntrypoint(), testcontainers.WithNoStart(),
 		testcontainers.WithName(t.name), c.startup.ownedLabel(),
 		testcontainers.WithLabels(map[string]string{offlineToolOwnerLabel: t.owner}),
 		testcontainers.WithHostConfigModifier(func(h *container.HostConfig) {
 			h.NetworkMode = "none"
 			h.Mounts = append(h.Mounts, mount.Mount{Type: mount.TypeVolume, Source: volume, Target: mountPath,
 				VolumeOptions: &mount.VolumeOptions{NoCopy: true, Subpath: subpath}})
+			if t.workspace.dir != "" {
+				h.Mounts = append(h.Mounts, mount.Mount{Type: mount.TypeVolume, Source: t.workspace.volume, Target: "/work", VolumeOptions: &mount.VolumeOptions{NoCopy: true, Subpath: t.workspace.dir}})
+			}
 		}))
 	t.container = ctr
 	if err != nil {
@@ -51,11 +86,11 @@ func (t *offlineStoreTool) start(ctx context.Context, c *Container, image, volum
 		return errors.New("offline store tool was not returned")
 	}
 	if err := ctr.Start(ctx); err != nil {
-		return fmt.Errorf("start offline store tool: %w", err)
+		return fmt.Errorf("start offline store tool: %w", classifyDispatched(ctx, err))
 	}
 	state, err := ctr.State(ctx)
 	if err != nil {
-		return fmt.Errorf("inspect offline store tool: %w", err)
+		return fmt.Errorf("inspect offline store tool: %w", classifyDispatched(ctx, err))
 	}
 	if state == nil || !state.Running || state.StartedAt == "" {
 		return errors.New("offline store tool has no running identity")
@@ -70,7 +105,7 @@ func (t *offlineStoreTool) check(ctx context.Context) error {
 	}
 	state, err := t.container.State(ctx)
 	if err != nil {
-		return err
+		return classifyDocker(ctx, err)
 	}
 	if state == nil || !state.Running || state.Paused || state.StartedAt != t.started {
 		return invalidRequest("offline store tool stopped, paused or changed; close it before retrying")
@@ -126,7 +161,7 @@ func (t *offlineStoreTool) run(ctx context.Context, command NativeCommand) (Nati
 func (t *offlineStoreTool) close(ctx context.Context) error {
 	docker, err := testcontainers.NewDockerClientWithOpts(ctx)
 	if err != nil {
-		return err
+		return classifyDocker(ctx, err)
 	}
 	defer func() { _ = docker.Close() }()
 	id := t.name
@@ -140,20 +175,20 @@ func (t *offlineStoreTool) close(ctx context.Context) error {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("inspect owned offline tool before removal: %w", err)
+		return fmt.Errorf("inspect owned offline tool before removal: %w", classifyDocker(ctx, err))
 	}
 	ctr := inspection.Container
 	if ctr.Config == nil || ctr.Config.Labels[offlineToolOwnerLabel] != t.owner {
 		return errors.New("offline tool container ownership changed; refusing removal")
 	}
 	if _, err := docker.ContainerRemove(ctx, ctr.ID, mobycl.ContainerRemoveOptions{Force: true, RemoveVolumes: true}); !onlyMissingHostResource(err) {
-		return fmt.Errorf("remove owned offline tool: %w", err)
+		return fmt.Errorf("remove owned offline tool: %w", classifyDispatched(ctx, err))
 	}
 	if _, err := docker.ContainerInspect(ctx, ctr.ID, mobycl.ContainerInspectOptions{}); !errdefs.IsNotFound(err) {
 		if err == nil {
-			err = errors.New("offline tool container still exists")
+			return errors.New("offline tool container still exists")
 		}
-		return err
+		return classifyDispatched(ctx, err)
 	}
 	t.ready = false
 	t.forgetInvocation()
@@ -161,6 +196,9 @@ func (t *offlineStoreTool) close(ctx context.Context) error {
 }
 
 func (t *offlineStoreTool) forgetInvocation() {
+	if w := t.workspace.generation; w != nil {
+		delete(w.users, t)
+	}
 	if t.invocation != nil {
 		t.cluster.native.calls.forget(t.invocation)
 		t.invocation = nil

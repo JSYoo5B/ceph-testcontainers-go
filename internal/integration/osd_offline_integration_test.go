@@ -15,6 +15,7 @@ import (
 	"time"
 
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/preflight"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/JSYoo5B/ceph-testcontainers-go/override"
 	mobycl "github.com/moby/moby/client"
@@ -80,9 +81,38 @@ func TestOSDOfflineTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = flag.Restore(context.WithoutCancel(ctx)) }()
+
+	if !t.Run("pinned-preflight", func(t *testing.T) {
+		t.Setenv("DOCKER_API_VERSION", "1.44")
+		report, err := preflight.Observe(ctx, preflight.Request{Capabilities: []preflight.Capability{preflight.CapabilityVolumeSubpath}})
+		if err != nil || report.Engine.ClientAPI != "1.44" || report.Verdict(preflight.CapabilityVolumeSubpath) != preflight.StateUnavailable || len(report.Helpers) != 0 {
+			t.Fatalf("expected subpath refusal before detach: %s %v", report, err)
+		}
+	}) {
+		return
+	}
+	toolImage := harness.OfflineToolImage(t, c)
+	harness.RequireOfflineSubpath(t, ctx,
+		preflight.ImageRequest{Image: toolImage, Contract: preflight.ImageContractObjectstoreTool},
+		preflight.ImageRequest{Image: toolImage, Contract: preflight.ImageContractBluestoreTool},
+	)
 	d, err := osd.Detach(ctx)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !t.Run("pinned-client", func(t *testing.T) {
+		t.Setenv("DOCKER_API_VERSION", "1.43")
+		tool, err := d.OpenOfflineTool(ctx, harness.OfflineToolImage(t, c))
+		if tool != nil || !errors.Is(err, ceph.ErrEnvironmentUnavailable) ||
+			!strings.Contains(err.Error(), "1.43") || !strings.Contains(err.Error(), "1.45") ||
+			!strings.Contains(err.Error(), "DOCKER_API_VERSION") {
+			t.Fatalf("expected API refusal before tool setup, got %v, %v", tool, err)
+		}
+		if !slices.Equal(before, toolIDs()) {
+			t.Fatal("API refusal changed offline attachments")
+		}
+	}) {
+		return
 	}
 	missingCtx, missingDone := context.WithTimeout(ctx, 3*time.Second)
 	// Reserved test hosts are excluded from CI image discovery: this image
@@ -98,12 +128,13 @@ func TestOSDOfflineTools(t *testing.T) {
 	if err := failed.Close(ctx); err != nil {
 		t.Fatal("close failed image setup", err)
 	}
-	// Reuse the selected essential/aggregate image unless an explicit toolkit
-	// override is supplied. OpenOfflineTool still receives the chosen image.
-	toolImage := harness.OfflineToolImage(t, c)
 	tool, err := d.OpenOfflineTool(ctx, toolImage)
 	if err != nil {
 		t.Fatal(err)
+	}
+	stale := *tool
+	if err := stale.Close(ctx); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("copied tool close: %v", err)
 	}
 	run := func(args ...string) ceph.NativeCommandResult {
 		t.Helper()
@@ -123,6 +154,7 @@ func TestOSDOfflineTools(t *testing.T) {
 	run("python3", "-c", `import os; assert sorted(os.listdir('/store')).count('whoami')==1; assert not os.path.exists('/store/../ceph-1'); assert not os.path.exists('/tc/osd-volume')`)
 	osdVolumeData(t, ctx, c, pool.Name, "sibling")
 	base := []string{"ceph-objectstore-tool", "--data-path", tool.StorePath(), "--no-mon-config"}
+	pgs := run(append(slices.Clone(base), "--op", "list-pgs")...)
 	listed := run(append(slices.Clone(base), "--op", "list")...).Stdout
 	var pgid, object string
 	for _, line := range strings.Split(string(listed), "\n") {
@@ -144,6 +176,9 @@ func TestOSDOfflineTools(t *testing.T) {
 	if pgid == "" || object == "" {
 		t.Fatalf("native list did not locate seeded object: %s", listed)
 	}
+	if !pgs.Complete() || !slices.Contains(strings.Fields(string(pgs.Stdout)), pgid) {
+		t.Fatalf("list-pgs missing seeded PG %s: %s", pgid, pgs.Stdout)
+	}
 	readArgs := append(slices.Clone(base), "--pgid", pgid, object, "get-bytes", "-")
 	payload := run(readArgs...).Stdout
 	if len(payload) != 1048583 {
@@ -162,6 +197,22 @@ func TestOSDOfflineTools(t *testing.T) {
 	}
 	run("ceph-bluestore-tool", "fsck", "--path", tool.StorePath())
 	if err := tool.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	nextTool, err := d.OpenOfflineTool(ctx, toolImage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stale.Close(ctx); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("stale close: %v", err)
+	}
+	if err := tool.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Reopen(ctx); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("new reservation lost: %v", err)
+	}
+	if err := nextTool.Close(ctx); err != nil {
 		t.Fatal(err)
 	}
 	reopened, err := d.Reopen(ctx)

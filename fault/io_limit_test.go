@@ -182,6 +182,17 @@ func TestIOLimitRetainsHelperRemovalFailure(t *testing.T) {
 	}
 }
 
+func TestIOLimitFailedCreationHasNoLease(t *testing.T) {
+	e := newIOTestEngine()
+	b := e.backend()
+	failed := errors.New("creation refused")
+	b.start = func(context.Context, string) (testcontainers.Container, error) { return nil, failed }
+	lease, err := applyIOLimit(t.Context(), &e.helper, "store", IOLimit{WriteIOPS: 10}, b)
+	if lease != nil || !errors.Is(err, failed) {
+		t.Fatalf("lease %v, err %v", lease, err)
+	}
+}
+
 func TestIOLimitPartialStartupOwnsOnlyTheHelper(t *testing.T) {
 	e := newIOTestEngine()
 	failed := errors.New("helper did not confirm startup")

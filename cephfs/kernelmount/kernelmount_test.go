@@ -6,6 +6,9 @@ import (
 	"errors"
 	"io"
 	"testing"
+	"time"
+
+	"testing/synctest"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/kernelclient"
@@ -116,4 +119,33 @@ func TestTerminateKeepsAmbiguousOutcome(t *testing.T) {
 	if !errors.Is(first, kernelclient.ErrUnresolved) || second != first || h.umounts != 1 || h.terminated != 1 {
 		t.Fatalf("first %v, second %v, %d unmounts, %d removals", first, second, h.umounts, h.terminated)
 	}
+}
+
+func TestCanceledFixtureQueueKeepsTerminationRetryable(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := &ambiguousHelper{}
+		c := &Container{Container: h, released: true}
+		c.mu.Lock()
+		var ctx context.Context
+		for _, call := range []func() error{
+			func() error { _, _, err := c.Observe(ctx); return err },
+
+			func() error { return c.Terminate(ctx) },
+		} {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(t.Context(), time.Second)
+			err := call()
+			cancel()
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("queued call: %v", err)
+			}
+		}
+		c.mu.Unlock()
+		if c.helperOff {
+			t.Fatal("canceled termination consumed the helper")
+		}
+		if err := c.Terminate(t.Context()); err != nil || h.terminated != 1 {
+			t.Fatalf("retry: %v", err)
+		}
+	})
 }

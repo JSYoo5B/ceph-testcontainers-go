@@ -36,8 +36,12 @@ features wait during qualification. No candidate-only branch is registered.
 
 1. Review the intended develop tip and main tip as full SHAs. Open the promotion
    PR with `gh pr create --base main --head develop --title '<version> candidate'
-   --body-file <prepared-description>`. Prepare the template body first. Use the
-   maintainer's authenticated CLI or a normally authorized App token, not a
+   --body-file <prepared-description>`. Compose the body from the template.
+   Editing the title or body starts no CI run and preserves the candidate gate's result.
+   Changing the base also starts no run.
+   Close and reopen the PR or push a commit to qualify the new target.
+   Verify the Code checks and Release matrix results for the new base and test merge before merging.
+   Use the maintainer's authenticated CLI or a normally authorized App token, not a
    workflow's `GITHUB_TOKEN`. GitHub's [event/token rules](https://docs.github.com/en/actions/concepts/security/github_token)
    can suppress push runs or require approval for PR events from that token.
 2. Record the PR's head, base and test-merge SHAs. Its `opened` event runs the
@@ -54,6 +58,11 @@ features wait during qualification. No candidate-only branch is registered.
    unexpected develop update is a changed candidate, never permission to reuse
    the old run. Review that update and qualify again. A conflicting merge must
    be resolved through a reviewed develop PR before qualification can start.
+   An unwanted run on an unchanged, qualified head (a reopened PR, for
+   example) is not a new candidate: delete it as
+   [CI](ci.md#edits-re-runs-and-duplicate-runs) describes, rather than
+   cancelling it. Re-running jobs of the qualifying run keeps its
+   qualification as long as every re-run job passes.
 5. Review the final exact head again and merge with
    `gh pr merge <promotion> --merge --match-head-commit <reviewed-head-sha>`.
    Freeze the actual main merge SHA and collect its publication evidence below.

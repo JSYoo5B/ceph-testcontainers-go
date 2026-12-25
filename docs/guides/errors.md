@@ -2,19 +2,17 @@
 
 ## Introduction
 
-A fixture call can fail for different reasons, and a test usually needs to
-react differently to each:
+A test can respond differently to each reason a fixture call fails.
 
-- the request was wrong, or the state of the fixture forbids it;
-- the Ceph release on the target does not have the feature;
-- the image does not have a tool that the operation needs, or an optional
-  extension was not selected;
-- the Docker engine, host or kernel cannot provide what the operation needs;
-- the native command ran and Ceph refused it or failed.
+- The request is invalid or the fixture's state forbids it.
+- The target's Ceph release lacks the feature.
+- The fixture leaves a compatibility path unimplemented.
+- The image lacks a required tool or the caller omitted an optional extension.
+- The Docker engine, host or kernel cannot provide what the operation needs.
+- The native command ran and failed.
 
-Every package of the module reports these cases with five error categories,
-which you match with `errors.Is`, and with typed details, which you read with
-`errors.As`. For classified failures, match these rather than error text.
+Use `errors.Is` to match the six categories and `errors.As` to read typed
+details. Avoid matching error text.
 This guide explains the categories, the details they carry and how to write
 tests that hold on every supported release. Parse/readback failures and
 unknown outcomes can still be unclassified; the categories do not cover every
@@ -26,6 +24,7 @@ error.
 | --- | --- | --- |
 | `ceph.ErrInvalidRequest` | Refused: malformed arguments, or an operation that the state of the cluster or of the selected resource forbids | an empty pool name, a terminated cluster, a container that the cluster neither owns nor has attached, a resource that was replaced outside the fixture |
 | `ceph.ErrUnsupported` | The Ceph of the relevant target lacks the feature | an `aes256k` key on an essential image whose `ceph-authtool` has no `--key-type`, RBD namespace mapping to a Squid cluster |
+| `ceph.ErrNotImplemented` | The fixture deliberately leaves a path unimplemented | Sampling pending RGW notifications before Ceph 18 |
 | `ceph.ErrImageCapability` | The image lacks an executable or runtime, or an optional extension was not selected or does not meet its contract | `RunNativeCommand` on a container without `python3`, a netem helper image without `tc` |
 | `ceph.ErrEnvironmentUnavailable` | The engine, host, kernel or container permissions cannot provide what the operation needs; the image may be valid | host networking disabled on Docker Desktop, a helper without `NET_ADMIN`, a kernel without netem, an engine that cannot be reached |
 | `ceph.ErrNativeFailure` | A native command ran and failed | `ceph osd pool get missing size` exits with `ENOENT` |
@@ -40,7 +39,7 @@ with `errors.Is`.
 
 `ErrInvalidRequest` names the reason for a refusal, not when it happened. A
 refusal by argument validation or by a documented preflight comes before any
-change: `WithAuth` key-type validation and `rbdmirror.Run` namespace mapping
+change: `WithAuthConfig` key-type validation and `rbdmirror.Run` namespace mapping
 checks refuse unsupported features before changes, and extension capability
 checks run before the fault is applied. A refusal found in a later step can
 follow changes of earlier steps: `dashboard.Start` installs the certificate
@@ -59,14 +58,15 @@ category for a container that disappeared or stopped; neither says that the
 command did not run.
 
 The narrower errors of the module belong to a category:
-`ceph.ErrHostNetworkUnavailable`, `fault.ErrNetemPermissionDenied`,
-`fault.ErrNetemKernelUnsupported` and `capture.ErrPermissionDenied` to
-`ErrEnvironmentUnavailable`, `fault.ErrNetemImageUnsupported` and
-`capture.ErrImageUnsupported` to `ErrImageCapability`, and
-`capture.ErrFailed` to `ErrNativeFailure`. Both forms match:
+- `ceph.ErrInvalidRequest` includes `krbd.ErrMappingLost` and refusals matching `kernelclient.ErrUnresolved`.
+- `ceph.ErrEnvironmentUnavailable` includes `ceph.ErrHostNetworkUnavailable`, `fault.ErrNetemPermissionDenied`, `fault.ErrNetemKernelUnsupported`, `capture.ErrPermissionDenied` and engine lock failures matching `kernelclient.ErrBusy`.
+- `ceph.ErrImageCapability` includes `fault.ErrNetemImageUnsupported` and `capture.ErrImageUnsupported`.
+- `ceph.ErrNativeFailure` includes `capture.ErrFailed`.
+
+Both forms match:
 
 ```golang
-const image = "quay.io/ceph/ceph:v20.2.5"
+const image = "quay.io/ceph/ceph:v20.2.6"
 cluster, err := ceph.Run(ctx, image, ceph.WithHostNetwork())
 testcontainers.CleanupContainer(t, cluster)
 switch {
@@ -88,7 +88,7 @@ failure:
 | `Target` | The container or cluster, such as `control` (the control container), `destination cluster`, `source setup client` or `zone destination` |
 | `Version` | The Ceph release observed on `Target`, when it matters |
 | `Image` | The immutable ID of `Target`'s image, when the fixture read it |
-| `Capability` | The missing feature or tool, such as `ceph-authtool --key-type` or `python3` |
+| `Capability` | The missing fixture path, native feature or tool, such as `ceph-authtool --key-type` or `python3` |
 | `Err` | The cause, which `errors.Unwrap` returns |
 
 ```golang
@@ -103,6 +103,29 @@ if errors.As(err, &failure) && failure.Kind == ceph.ErrUnsupported {
 Unset fields were not known or do not apply. The error's text contains the
 operation, the cause and the target, version and image, but never command
 arguments, raw native output or credentials.
+
+## Fixture implementation gaps
+
+For a single refusal, distinguish a missing fixture path from an established
+limit of the target. For example, a caller can report which side needs work:
+
+```golang
+var op *ceph.OperationError
+if errors.As(err, &op) {
+	switch {
+	case errors.Is(err, ceph.ErrNotImplemented):
+		t.Logf("%s on %s (Ceph %s) needs fixture support for %s",
+			op.Op, op.Target, op.Version, op.Capability)
+	case errors.Is(err, ceph.ErrUnsupported):
+		t.Logf("%s (Ceph %s) lacks %s", op.Target, op.Version, op.Capability)
+	}
+}
+```
+
+A timeout, missing test expectation or unknown outcome cannot establish a
+fixture gap. A command that exits with `ENOSYS` remains a native failure.
+When a fixture can identify a deferred path before mutation, it should
+refuse before changing state. Check the operation's contract for cleanup.
 
 ## Native failures
 
@@ -169,21 +192,33 @@ decides what an exit means. Its errors are about running the command:
 | A container that disappeared or stopped after the command was sent | none: the command may have run |
 | A timeout or truncated output (`ErrNativeCommandIncomplete`), a canceled call, a command that could not be confirmed as stopped | none; see below |
 
+## Missing fixture paths
+
+`ErrNotImplemented` names a missing fixture path in `OperationError.Capability`.
+Examples include reading generic RBD mirror per-image groups without
+`counter schema`, sampling pending RGW notifications without `topic dump`,
+and resolving a frozen snapshot without a unique UUID directory.
+Unqualified daemon timing profiles also return `ErrNotImplemented`. Before
+Ceph 18, RGW lacks both incremental sync poll options (`ErrUnsupported`).
+The [Quincy file benchmark](osd-startup-benchmark.md#quincy-file-size-checks)
+returns `ErrUnsupported` up to 426 MiB with fixture tuning.
+
 ## Unsupported features
 
 `ErrUnsupported` means the target lacks a capability the request needs.
 Preflight can establish this from the following evidence:
 
 - **The target's own tools**, when they reveal the feature. The control
-  image's `ceph-authtool` decides whether `WithAuth` and `CreateClient` can
+  image's `ceph-authtool` decides whether `WithAuthConfig` and `CreateClient` can
   generate `aes256k` keys, whatever its release number says: a patched older
   image with `--key-type` works, and a stripped newer one without it is
   refused. For RBD namespace mapping, `rbd` must list `--remote-namespace`
   both in each setup client and in each cluster's client toolkit, whose
-  release the cluster's daemons run; a backported Squid image maps
-  namespaces.
+  release the cluster's daemons run. Stock Squid lacks mapping in
+  `rbd-mirror`, `cls_rbd` and `librbd`.
 - **A documented limit of the release** that no tool reveals. Squid RGW
-  resolves no source for a user-mode sync pipe of an account principal.
+  matches ACL grants by user ID only. In a user-mode pipe for an account
+  principal, grants to the account ID leave each source fetch failing with EPERM.
 
 Some checks require a running target. Dual-stack admission checks the
 addresses published after daemons start, during initial cluster startup and
@@ -209,15 +244,24 @@ program in `Capability`.
 
 Optional extensions, such as the netem helper of `ApplyNetworkProfile` and
 the packet-capture helper of `capture.Start`, are selected explicitly and
-checked before anything changes. Their errors separate the four cases that
-matter:
+checked before anything changes. The category identifies which prerequisite or operation failed.
 
 | Case | Category | Narrower error |
 | --- | --- | --- |
 | The extension is not selected (`NetworkProfile.HelperImage` or `capture.Request.HelperImage` is empty) | `ErrImageCapability` | |
 | The selected image does not meet the extension's contract | `ErrImageCapability` | `fault.ErrNetemImageUnsupported`, `capture.ErrImageUnsupported` |
+| A running bridge target has no `NetworkSettings.SandboxID` for tracking its namespace | `ErrEnvironmentUnavailable` | |
+| The target uses host, none or another container’s network namespace | `ErrInvalidRequest` | |
 | The tools work, but the engine denies a permission or the kernel lacks a module | `ErrEnvironmentUnavailable` | `fault.ErrNetemPermissionDenied`, `fault.ErrNetemKernelUnsupported`, `capture.ErrPermissionDenied` |
 | The extension's native command ran and failed | `ErrNativeFailure` | `*NativeFailure` of `tc`, `capture.ErrFailed` |
+
+For kernel RBD and CephFS, a lease helper that exits during acquisition
+reports its exit status and available output. A permission error creating
+the lease calls for a writable state directory on the engine host and
+privileges in the initial user namespace. Changing directory permissions
+alone cannot give a rootless engine those privileges. Terminate the
+returned helper even when acquisition failed. No unmap or unmount is
+needed before a lease was acquired.
 
 Nothing installs a missing tool or falls back to another mechanism.
 
@@ -228,6 +272,8 @@ rows, `ceph.ErrSampleChanged` when the source or row set changes, and
 `ceph.ErrCounterMalformed` for inconsistent data or schema.
 A restart or stop of the sampled daemon during the read is a change of the source.
 `OSDContainer.EffectiveConfig` reports a process change with `ceph.ErrSampleChanged` too, and `Observer.CRUSHHierarchy` reports an OSDMap epoch or OSD identity change with it.
+`MonitorContainer.LocalStatus` reports a monitor generation change with the same error.
+`cephfs.Filesystem.SubtreeAuthority` reports it when the directory or active MDS membership changes.
 A daemon that is not running when a counter read or `OSDContainer.EffectiveConfig` starts is refused with `ceph.ErrInvalidRequest` and does not match `ceph.ErrSampleChanged`.
 `ceph.ErrCounterUnsupported` means the requested group has no distribution.
 On Ceph 19.2.7, 20.2.5 and 21.2.0, the MON's `mon` group appeared in
@@ -346,6 +392,8 @@ mutation replay. As a rule:
 - `ErrInvalidRequest`, `ErrUnsupported` and `ErrImageCapability` do not
   resolve merely by repeating an unchanged request. Correct the arguments,
   restore a blocking override or resource state, or select a capable image.
+- `ErrNotImplemented` requires fixture work or a different path. Retrying
+  the same call cannot supply the missing implementation.
 - `ErrEnvironmentUnavailable` does not change until the environment does.
 - `ErrNativeFailure` depends on the native status. `EAGAIN` and `EBUSY`
   often pass, while `ENOENT` and `EINVAL` do not. Retry only an idempotent

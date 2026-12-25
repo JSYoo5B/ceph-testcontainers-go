@@ -131,6 +131,7 @@ func TestNilFilesystemAndMDSMethodsAreInvalidRequests(t *testing.T) {
 			_, err := fs.OverrideTiming(ctx, cephfs.TimingProfile{DirectoryPins: true})
 			return err
 		},
+		"MDS.AdminSocket":    func() error { _, err := mds.AdminSocket(ctx, "status"); return err },
 		"MDS.AddReplacement": func() error { _, err := mds.AddReplacement(ctx); return err },
 		"MDS.ForceReadOnly":  func() error { _, err := mds.ForceReadOnly(ctx); return err },
 		"MDS.RemoveStopped":  func() error { return mds.RemoveStopped(ctx) },

@@ -8,11 +8,17 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+
+	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 )
 
 func TestPollTimingProfileOutcomeFollowsTheGatewayBinary(t *testing.T) {
 	refusal := func(observed string) error {
-		return fmt.Errorf("verify RGW zone source timing: incremental RGW timing is qualified only for Ceph 20.2.4 and 20.2.5 (observed %s)", observed)
+		kind := ceph.ErrNotImplemented
+		if observed == "17.2.8" {
+			kind = ceph.ErrUnsupported
+		}
+		return fmt.Errorf("verify RGW zone timing: %w", &ceph.OperationError{Kind: kind, Target: "rgw.west", Version: observed})
 	}
 	for name, test := range map[string]struct {
 		gateway string
@@ -20,10 +26,14 @@ func TestPollTimingProfileOutcomeFollowsTheGatewayBinary(t *testing.T) {
 		refused bool
 		problem bool
 	}{
+		"Quincy":                                    {gateway: "17.2.8", err: refusal("17.2.8"), refused: true},
+		"wrong kind":                                {gateway: "17.2.8", err: &ceph.OperationError{Kind: ceph.ErrNotImplemented, Target: "rgw.west", Version: "17.2.8"}, problem: true},
 		"qualified gateway accepted":                {gateway: "20.2.4"},
 		"qualified gateway refused":                 {gateway: "20.2.4", err: refusal("20.2.4"), problem: true},
 		"qualified gateway, other error":            {gateway: "20.2.4", err: errors.New("run RGW zone source: boom"), problem: true},
 		"later qualified patch accepted":            {gateway: "20.2.5"},
+		"19.2.7":                                    {gateway: "19.2.7"},
+		"21.2.1":                                    {gateway: "21.2.1"},
 		"later qualified patch refused":             {gateway: "20.2.5", err: refusal("20.2.5"), problem: true},
 		"earlier unqualified patch refused":         {gateway: "20.2.3", err: refusal("20.2.3"), refused: true},
 		"unqualified gateway refused":               {gateway: "19.2.5", err: refusal("19.2.5"), refused: true},

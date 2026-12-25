@@ -14,6 +14,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/rbdobservation"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/testcontainers/testcontainers-go"
 )
 
@@ -63,7 +64,7 @@ func (m *Container) ImageStatus(ctx context.Context, imageName string) (ImageSta
 		return result, err
 	}
 	if m == nil {
-		return result, rbdImageGuardError("RBD mirror fixture is unavailable")
+		return result, rbdImageRefusal("RBD mirror fixture is unavailable")
 	}
 	observation := rbdobservation.Begin(ctx, "owner-image")
 	var observationErr error
@@ -83,7 +84,7 @@ func (m *Container) ImageStatus(ctx context.Context, imageName string) (ImageSta
 	observation.Acquired("validate-fixture")
 	ctx, cancel = rbdGateContext(ctx)
 	if m.closed || m.pair.sourceClient == nil || m.pair.destinationClient == nil || m.pair.config.Source == nil || m.pair.config.Destination == nil {
-		observationErr = rbdImageGuardError("RBD mirror fixture is unavailable or terminated")
+		observationErr = rbdImageRefusal("RBD mirror fixture is unavailable or terminated")
 		return result, observationErr
 	}
 	// Do not allow a hand-constructed or partially bootstrapped public handle
@@ -353,7 +354,7 @@ func (m *Container) WaitReplayReady(ctx context.Context, imageName string) (Imag
 		return ImageStatus{}, err
 	}
 	if m == nil {
-		return ImageStatus{}, rbdImageGuardError("RBD mirror fixture is unavailable")
+		return ImageStatus{}, rbdImageRefusal("RBD mirror fixture is unavailable")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()
@@ -463,6 +464,10 @@ func rbdImageGuardError(message string) error {
 	return &rbdImageObservationError{message: message, permanent: true}
 }
 
+func rbdImageRefusal(message string) error {
+	return &rbdImageObservationError{message: message, cause: servicehook.Invalid(errors.New(message)), permanent: true}
+}
+
 // rbdImagePendingError reports a native state that a wait passes through.
 func rbdImagePendingError(message string) error {
 	return &rbdImageObservationError{message: message, pending: true}
@@ -490,7 +495,7 @@ func rbdImageQueryError(operation string, cause error) error {
 // resourcename.Name, the rule of EnableImage and expect.MirrorImage too.
 func validateRBDMirrorObservedImage(name string) error {
 	if !resourcename.Valid(name, resourcename.Name) {
-		return rbdImageGuardError("RBD image must be a name without pool, namespace, snapshot or option syntax")
+		return rbdImageRefusal("RBD image must be a name without pool, namespace, snapshot or option syntax")
 	}
 	return nil
 }

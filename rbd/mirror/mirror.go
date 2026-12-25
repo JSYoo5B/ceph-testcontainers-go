@@ -212,7 +212,7 @@ type PoolReplayerStatus struct {
 //purpose:observation
 func (d *Daemon) Status(ctx context.Context) (*DaemonStatus, error) {
 	if d == nil || d.Container == nil {
-		return nil, errors.New("RBD mirror daemon is unavailable")
+		return nil, servicehook.Invalid(errors.New("RBD mirror daemon is unavailable"))
 	}
 	status, err := rbdSetupRead.daemonStatus(ctx, d.Container, "read status")
 	if err != nil {
@@ -241,8 +241,8 @@ func (d *Daemon) Terminate(ctx context.Context, opts ...testcontainers.Terminate
 // reverse link preserves the transmission already used by the first link.
 // img is the mirror daemon image and is required: it must meet the rbd-aux (or
 // all) role requirements, including rbd-mirror, the rbd and ceph CLIs and the
-// common utilities, and is refused when it is known to be another role of a
-// cluster (for example its essential image). Use the destination's RBDAux image
+// common utilities, and is refused when it is selected for another role and
+// neither cluster selects it for RBDAux (for example its essential image). Use the destination's RBDAux image
 // for the mirror daemons. Setup clients use their own cluster's Client image.
 // ceph.FactsOf returns the snapshot containing each cluster's ImageSet. Pass the Config
 // through exactly one WithConfig among opts. Enable each intended source
@@ -291,7 +291,8 @@ func (d *Daemon) Terminate(ctx context.Context, opts ...testcontainers.Terminate
 // ceph.ErrInvalidRequest before setup changes either cluster.
 //
 // On Ceph 19 (Squid) a different SourceNamespace and DestinationNamespace
-// cannot be mapped, because its rbd has no --remote-namespace: Run fails before
+// cannot be mapped. Its rbd-mirror, cls_rbd and librbd lack remote namespace
+// mapping and rbd has no --remote-namespace. Run fails before
 // any change with ceph.ErrUnsupported, and the *ceph.OperationError names the
 // side whose rbd lacks the option (a cluster, with its version and client
 // toolkit, or a setup client). A backported image that has the option maps
@@ -343,12 +344,12 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 		return nil, fmt.Errorf("preflight RBD mirror pools/namespaces: %w", err)
 	}
 	mirror := &Container{pair: rbdMirrorPair{config: config, poolIdentities: identities}, roster: rbdDaemonRoster{image: image, opts: slices.Clone(opts)}, receiver: rbdReceiverPeer{clusters: receiverClusters}}
-	sourceClient, err := multicluster.RunClient(ctx, sourceImage, config.Source, destinationFacts.NetworkName, &mirror.owned)
+	sourceClient, err := multicluster.RunClient(ctx, sourceImage, config.Source, destinationFacts.NetworkName, &mirror.owned, config.Destination)
 	if err != nil {
 		return mirror, fmt.Errorf("run source RBD setup client: %w", err)
 	}
 	mirror.pair.sourceClient = sourceClient
-	destinationClient, err := multicluster.RunClient(ctx, destinationImage, config.Destination, sourceFacts.NetworkName, &mirror.owned)
+	destinationClient, err := multicluster.RunClient(ctx, destinationImage, config.Destination, sourceFacts.NetworkName, &mirror.owned, config.Source)
 	if err != nil {
 		return mirror, fmt.Errorf("run destination RBD setup client: %w", err)
 	}
@@ -403,7 +404,7 @@ func (m *Container) Daemons() []*Daemon {
 //purpose:construction,condition
 func (m *Container) AddDaemon(ctx context.Context, name string, opts ...testcontainers.ContainerCustomizer) (*Daemon, error) {
 	if m == nil {
-		return nil, errors.New("RBD mirror fixture is unavailable")
+		return nil, servicehook.Invalid(errors.New("RBD mirror fixture is unavailable"))
 	}
 	if err := validateRBDMirrorDaemonName(name); err != nil {
 		return nil, err
@@ -432,7 +433,7 @@ func (m *Container) AddDaemon(ctx context.Context, name string, opts ...testcont
 		return nil, err
 	}
 	daemonOpts := []testcontainers.ContainerCustomizer{
-		m.pair.config.Destination.WithClient(),
+		m.pair.config.Destination.WithClient(), servicehook.Replication(m.pair.config.Destination, m.pair.config.Source, true),
 		testcontainers.WithFiles(testcontainers.ContainerFile{
 			Reader: bytes.NewReader(keyring), ContainerFilePath: "/etc/ceph/rbd-mirror.keyring", FileMode: 0o600,
 		}),
@@ -745,7 +746,7 @@ func matchingRBDMirrorPeer(peers json.RawMessage, site, fsid, mirrorUUID string)
 //purpose:native
 func (m *Container) SourceRBD(ctx context.Context, args ...string) ([]byte, error) {
 	if m == nil {
-		return nil, errors.New("RBD mirror source setup client is unavailable")
+		return nil, servicehook.Invalid(errors.New("RBD mirror source setup client is unavailable"))
 	}
 	return m.pair.sourceRBD(ctx, args...)
 }
@@ -758,21 +759,21 @@ func (m *Container) SourceRBD(ctx context.Context, args ...string) ([]byte, erro
 //purpose:native
 func (m *Container) DestinationRBD(ctx context.Context, args ...string) ([]byte, error) {
 	if m == nil {
-		return nil, errors.New("RBD mirror destination setup client is unavailable")
+		return nil, servicehook.Invalid(errors.New("RBD mirror destination setup client is unavailable"))
 	}
 	return m.pair.destinationRBD(ctx, args...)
 }
 
 func (p *rbdMirrorPair) sourceRBD(ctx context.Context, args ...string) ([]byte, error) {
 	if p.sourceClient == nil {
-		return nil, errors.New("RBD mirror source setup client is unavailable")
+		return nil, servicehook.Invalid(errors.New("RBD mirror source setup client is unavailable"))
 	}
 	return multicluster.Exec(ctx, p.sourceClient, append([]string{"rbd"}, args...)...)
 }
 
 func (p *rbdMirrorPair) destinationRBD(ctx context.Context, args ...string) ([]byte, error) {
 	if p.destinationClient == nil {
-		return nil, errors.New("RBD mirror destination setup client is unavailable")
+		return nil, servicehook.Invalid(errors.New("RBD mirror destination setup client is unavailable"))
 	}
 	return multicluster.Exec(ctx, p.destinationClient, append([]string{"rbd"}, args...)...)
 }
@@ -798,7 +799,7 @@ func (p *rbdMirrorPair) createBootstrapToken(ctx context.Context) ([]byte, rbdBo
 // imports it as an rx-only peer. The caller removes the file.
 func (p *rbdMirrorPair) importBootstrapToken(ctx context.Context, token []byte, tokenPath string) error {
 	if err := p.destinationClient.CopyToContainer(ctx, token, tokenPath, 0o600); err != nil {
-		return fmt.Errorf("copy RBD mirror peer token: %w", err)
+		return fmt.Errorf("copy RBD mirror peer token: %w", servicehook.ClassifyExec(ctx, err))
 	}
 	if err := p.checkPolicyIdentities(ctx); err != nil {
 		return err

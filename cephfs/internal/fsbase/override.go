@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/mutation"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 )
 
@@ -17,6 +18,13 @@ type OverrideRecord struct {
 	FSID      int64
 	Restored  bool
 	displaced error
+	writes    mutation.Fence
+}
+
+// Write keeps a dispatched CLI owned across cancellation. A transport
+// failure leaves the fence closed even when the local call has returned.
+func (r *OverrideRecord) Write(ctx context.Context, v VolumeCommands, args ...string) error {
+	return r.writes.Record(servicehook.OverrideCommand(ctx, v.Cluster(), args...))
 }
 
 // Displace records a confirmed outside edit while the setup gate is held.
@@ -93,6 +101,9 @@ func (c *Core) RestoreOverride(ctx context.Context, o Override) error {
 	if fsID != o.Record.FSID {
 		return servicehook.Invalid(errors.New("CephFS filesystem identity changed since the " + o.Subject))
 	}
+	if err := o.Record.writes.Wait(ctx); err != nil {
+		return err
+	}
 	if err := o.Restore(ctx, fsID); err != nil {
 		if o.Record.displaced != nil {
 			o.Forget()
@@ -128,7 +139,7 @@ func DecodeMDSMap(data []byte, fsID int64, what string, mdsmap any) error {
 		return errors.New("decode CephFS " + what)
 	}
 	if *native.ID != fsID {
-		return fmt.Errorf("CephFS filesystem ID is %d, want %d", *native.ID, fsID)
+		return servicehook.Invalid(fmt.Errorf("CephFS filesystem ID is %d, want %d", *native.ID, fsID))
 	}
 	if err := json.Unmarshal(native.MDSMap, mdsmap); err != nil {
 		return errors.New("decode CephFS " + what)

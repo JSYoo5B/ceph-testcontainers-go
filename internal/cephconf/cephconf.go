@@ -7,12 +7,9 @@ package cephconf
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"strings"
 	"unicode/utf8"
-
-	"github.com/testcontainers/testcontainers-go"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/naming"
@@ -393,42 +390,4 @@ func AppendSection(config []byte, section string, lines ...string) []byte {
 		out = append(out, l+"\n"...)
 	}
 	return out
-}
-
-// CopyMonitorHost rewrites the global mon_host of ctr's configuration to
-// addresses through Docker's archive API, which also works on a stopped
-// container. With a non-empty expectedFSID the file must belong to that
-// cluster. An unchanged file is not written back.
-func CopyMonitorHost(ctx context.Context, ctr testcontainers.Container, addresses, expectedFSID string) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	reader, err := ctr.CopyFileFromContainer(ctx, Path)
-	if err != nil {
-		return err
-	}
-	config, readErr := clusterutil.ReadLimited(reader, MaxBytes)
-	if err := errors.Join(readErr, reader.Close()); err != nil {
-		return err
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if expectedFSID != "" {
-		fsid, err := ClusterFSID(config)
-		if err != nil {
-			return err
-		}
-		if fsid != expectedFSID {
-			return errors.New("client configuration belongs to another Ceph cluster")
-		}
-	}
-	updated, err := ReplaceGlobalMonitorHost(config, addresses)
-	if err != nil {
-		return err
-	}
-	if bytes.Equal(config, updated) {
-		return nil
-	}
-	return ctr.CopyToContainer(ctx, updated, Path, 0o644)
 }

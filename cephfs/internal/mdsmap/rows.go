@@ -12,9 +12,11 @@ import (
 )
 
 // Native is the identity captured when the filesystem was created: its
-// native ID and metadata pool.
+// native ID and metadata pool. SingleFSOnly requires a sole filesystem
+// in each observed map on builds without the MON isolation flag.
 type Native struct {
 	ID, MetadataPool int64
+	SingleFSOnly     bool
 }
 
 // Pools is the native pool identity read for one decode: the attached data
@@ -76,9 +78,9 @@ type mapFields struct {
 	Damaged  *[]int             `json:"damaged"`
 	Stopped  *[]int             `json:"stopped"`
 	Flags    *struct {
-		Joinable *bool `json:"joinable"`
-		Replay   *bool `json:"allow_standby_replay"`
-		Refuse   *bool `json:"refuse_standby_for_another_fs"`
+		Joinable *bool           `json:"joinable"`
+		Replay   *bool           `json:"allow_standby_replay"`
+		Refuse   json.RawMessage `json:"refuse_standby_for_another_fs"`
 	} `json:"flags_state"`
 }
 
@@ -179,11 +181,12 @@ func admitRanks(s seen, m *mapFields, forbidden string) fault {
 // checkPolicy reports whether the owned filesystem entry keeps the identity
 // captured at creation, the attached data pools and the given max_mds,
 // standby_count_wanted and standby-replay policy, with the filesystem
-// joinable and refusing standbys of another filesystem.
+// joinable and protected by either the MON flag or a verified sole FS.
 func checkPolicy(id int64, m *mapFields, native *Native, dataPools []int64, active, standby int, replay bool) bool {
 	return id == native.ID && m.Metadata != nil && *m.Metadata == native.MetadataPool && m.Data != nil && slices.Equal(*m.Data, dataPools) &&
 		m.Max != nil && *m.Max == active && m.Wanted != nil && *m.Wanted == standby && m.Flags != nil &&
-		m.Flags.Joinable != nil && *m.Flags.Joinable && m.Flags.Replay != nil && *m.Flags.Replay == replay && m.Flags.Refuse != nil && *m.Flags.Refuse
+		m.Flags.Joinable != nil && *m.Flags.Joinable && m.Flags.Replay != nil && *m.Flags.Replay == replay &&
+		((native.SingleFSOnly && m.Flags.Refuse == nil) || (!native.SingleFSOnly && string(m.Flags.Refuse) == "true"))
 }
 
 // foreignStandbyCanJoin reports whether an admitted standby that is not the

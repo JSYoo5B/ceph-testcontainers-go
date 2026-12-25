@@ -46,7 +46,7 @@ type reply struct {
 }
 
 // topicContainer answers radosgw-admin topic get, stats and dump with the
-// queued replies of each subcommand, in order, and records every command
+// queued replies of each subcommand and legacy zone and script reads, in order, and records every command
 // line. Any other command fails the call.
 type topicContainer struct {
 	testcontainers.Container
@@ -76,10 +76,18 @@ func (f *topicContainer) Exec(_ context.Context, args []string, _ ...tcexec.Proc
 		f.onExec(args)
 	}
 	index := slices.Index(args, "topic")
-	if args[0] != "radosgw-admin" || index < 0 || index+1 >= len(args) || len(f.replies[args[index+1]]) == 0 {
+	var sub string
+	switch {
+	case args[0] == "python3" && slices.Equal(args[1:], []string{"-c", legacyStatsScript, "default.rgw.log", "notif", "tc-persistent"}):
+		sub = "python3"
+	case args[0] == "radosgw-admin" && slices.Equal(args[len(args)-2:], []string{"zone", "get"}):
+		sub = "zone"
+	case args[0] == "radosgw-admin" && index >= 0 && index+1 < len(args):
+		sub = args[index+1]
+	}
+	if len(f.replies[sub]) == 0 {
 		return 1, nil, fmt.Errorf("unexpected command %v", args)
 	}
-	sub := args[index+1]
 	answer := f.replies[sub][0]
 	f.replies[sub] = f.replies[sub][1:]
 	return gwtest.Reply(original, answer.code, gwtest.Stream(answer.code != 0, []byte(answer.data+"\n")))
@@ -102,7 +110,11 @@ func persistentReplies(tenant string, dump ...string) map[string][]reply {
 func subcommands(calls [][]string) []string {
 	var subs []string
 	for _, args := range calls {
-		if i := slices.Index(args, "topic"); i >= 0 && i+1 < len(args) {
+		if args[0] == "python3" {
+			subs = append(subs, "python3")
+		} else if slices.Contains(args, "zone") {
+			subs = append(subs, "zone")
+		} else if i := slices.Index(args, "topic"); i >= 0 && i+1 < len(args) {
 			subs = append(subs, args[i+1])
 		}
 	}
@@ -363,12 +375,13 @@ func TestQueueSamplesTheFirstEntriesOfAPagedDump(t *testing.T) {
 	}
 }
 
-func TestQueueRefusesClustersBeforeSquid(t *testing.T) {
+func TestQueueRefusesQuincySample(t *testing.T) {
 	g, f := newFixture(persistentReplies(""))
-	testhelper.TestSetCephVersion(g.Cluster, "18.2.4")
+	testhelper.TestSetCephVersion(g.Cluster, "17.2.8")
 	var failure *ceph.OperationError
-	if _, err := queue(t.Context(), g.Core, Topic{Name: "tc-persistent"}, Sample{}); !errors.Is(err, ceph.ErrUnsupported) || !errors.As(err, &failure) || failure.Version != "18.2.4" || len(f.calls) != 0 {
-		t.Fatalf("pre-Squid cluster: %v after %d commands", err, len(f.calls))
+	if _, err := queue(t.Context(), g.Core, Topic{Name: "tc-persistent"}, Sample{MaxEntries: 1}); errors.Is(err, ceph.ErrUnsupported) || !errors.Is(err, ceph.ErrNotImplemented) || !errors.As(err, &failure) ||
+		failure.Kind != ceph.ErrNotImplemented || failure.Target != "cluster" || failure.Capability != "persistent topic pending entries before Ceph 18" || failure.Version != "17.2.8" || len(f.calls) != 0 {
+		t.Fatalf("Quincy sample: %v after %d commands", err, len(f.calls))
 	}
 }
 
@@ -470,4 +483,83 @@ func TestQueueStartsItsAdminBudgetAfterTheLock(t *testing.T) {
 			t.Fatalf("the first command had %v of its %v admin budget after a %v lock wait", recorder.first, budget, held)
 		}
 	})
+}
+
+const legacyTopic = `{"user":"tc-notify","name":"tc-persistent","dest":{"push_endpoint":"PRIVATE","persistent":true,"push_endpoint_topic":"tc-persistent"},"arn":"arn:aws:sns:default::tc-persistent"}`
+
+func quincyTopic() string {
+	return `{"topic":` + strings.Replace(legacyTopic, `"persistent":true`, `"persistent":"true"`, 1) + `,"subs":[]}`
+}
+
+func TestDecodeLegacyTopic(t *testing.T) {
+	selected := Topic{Name: "tc-persistent"}
+	for _, doc := range []string{legacyTopic, quincyTopic()} {
+		meta, err := decodeTopic([]byte(doc), selected, true)
+		if err != nil || meta.Owner != "tc-notify" || meta.Queue != selected.Name || meta.TimeToLive != "" {
+			t.Fatalf("legacy topic: %+v %v", meta, err)
+		}
+		assertNoPrivate(t, meta)
+	}
+	for _, doc := range []string{quincyTopic(), strings.Replace(legacyTopic, "true", `"true"`, 1)} {
+		if _, err := decodeTopic([]byte(doc), selected, false); !errors.Is(err, errMalformedTopic) {
+			t.Fatalf("modern decoder accepted legacy encoding: %v", err)
+		}
+	}
+	for _, doc := range []string{strings.Replace(quincyTopic(), "subs", "unknown", 1), strings.Replace(quincyTopic(), "true", "TRUE", 1), strings.Replace(legacyTopic, `"push_endpoint_topic":"tc-persistent"`, `"push_endpoint_topic":"PRIVATE"`, 1)} {
+		_, err := decodeTopic([]byte(doc), selected, true)
+		if !errors.Is(err, errMalformedTopic) {
+			t.Fatalf("unexpected legacy topic result: %v", err)
+		}
+		assertNoPrivate(t, err)
+	}
+}
+
+func legacyReplies(doc string) map[string][]reply {
+	return map[string][]reply{"get": {{data: doc}, {data: doc}}, "zone": {{data: `{"notif_pool":"default.rgw.log:notif","system_key":"PRIVATE"}`}}, "python3": {{data: statsDocument}}}
+}
+
+func TestQueueReadsLegacyStatistics(t *testing.T) {
+	for version, doc := range map[string]string{"17.2.8": quincyTopic(), "18.2.8": legacyTopic} {
+		r := legacyReplies(doc)
+		sample := Sample{}
+		want := []string{"get", "zone", "python3"}
+		if version == "18.2.8" {
+			sample.MaxEntries = 1
+			r["dump"] = []reply{{data: `[{"entry":` + strings.Replace(entry("c"), `"creationTime":"2026-11-03T01:02:03.000000Z",`, "", 1) + `}]`}}
+			want = append(want, "dump")
+		}
+		g, f := newFixture(r)
+		testhelper.TestSetCephVersion(g.Cluster, version)
+		snapshot, err := queue(t.Context(), g.Core, Topic{Name: "tc-persistent"}, sample)
+		if err != nil || snapshot.Stats != (Stats{1, 2, 2048}) || !slices.Equal(subcommands(f.calls), append(want, "get")) || snapshot.Sampled != (sample.MaxEntries > 0) {
+			t.Fatalf("%s: %+v %v %v", version, snapshot, err, subcommands(f.calls))
+		}
+		if snapshot.Sampled && (len(snapshot.Pending) != 1 || snapshot.Pending[0].CreationTime != "" || snapshot.Pending[0].Key != "queued/c") {
+			t.Fatalf("Reef sample: %+v", snapshot)
+		}
+		assertNoPrivate(t, snapshot)
+	}
+}
+
+func TestLegacyQueueReadErrors(t *testing.T) {
+	for _, tc := range []struct {
+		step   string
+		result reply
+		want   error
+	}{
+		{"zone", reply{data: `{"invalid":"PRIVATE"}`}, nil},
+		{"python3", reply{2, "PRIVATE (2) No such file or directory"}, fs.ErrNotExist},
+		{"python3", reply{1, "PRIVATE (13) Permission denied"}, fs.ErrPermission},
+		{"python3", reply{data: "PRIVATE"}, errMalformedStats},
+	} {
+		r := legacyReplies(legacyTopic)
+		r[tc.step] = []reply{tc.result}
+		g, _ := newFixture(r)
+		testhelper.TestSetCephVersion(g.Cluster, "18.2.8")
+		snapshot, err := queue(t.Context(), g.Core, Topic{Name: "tc-persistent"}, Sample{})
+		if err == nil || !reflectZero(snapshot) || (tc.want != nil && !errors.Is(err, tc.want)) {
+			t.Fatalf("%s: %+v %v", tc.step, snapshot, err)
+		}
+		assertNoPrivate(t, snapshot, err)
+	}
 }

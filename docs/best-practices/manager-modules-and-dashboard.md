@@ -69,11 +69,11 @@ import (
 
 // Role images of one release. Pick the release your SUT supports.
 const (
-	essentialRef  = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-essential"
-	clientRef     = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-client"
-	rgwRef        = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-rgw"
-	mgrModulesRef = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-mgr-modules"
-	officialRef   = "quay.io/ceph/ceph:v20.2.4"
+	essentialRef  = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.6-essential"
+	clientRef     = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.6-client"
+	rgwRef        = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.6-rgw"
+	mgrModulesRef = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.6-mgr-modules"
+	officialRef   = "quay.io/ceph/ceph:v20.2.6"
 )
 
 func startCluster(t *testing.T, ctx context.Context, mgrImage string, config ceph.ClusterConfig, opts ...testcontainers.ContainerCustomizer) *ceph.Container {
@@ -472,10 +472,11 @@ _ = sink // read the receiver's records with run(ctx, sink, ...)
 ```
 
 Ceph 20 and later split a comma-separated `smtp_destination` into one
-envelope recipient per address. Ceph 19 sends the whole value as one
-recipient, so the receiver gets a single address that contains the commas;
-configure one destination there. Both write the value unchanged to the `To`
-header.
+envelope recipient per address. Quincy 17.2.8, Reef 18.2.8 and Ceph 19 send the
+entire list as one envelope recipient, including the comma. Use a single
+destination on those builds for delivery to a mailbox. To test list
+handling, compare the receiver's `RCPT TO` records with the expected
+recipients below. The `To` header contains the original list in both cases.
 
 ```go
 facts, err := ceph.FactsOf(cluster)
@@ -483,14 +484,15 @@ if err != nil {
 	t.Fatal(err)
 }
 recipients := []string{"sut-a@fixture.test", "sut-b@fixture.test"}
-if strings.HasPrefix(facts.CephVersion, "19.") {
+if facts.CephVersion == "17.2.8" || facts.CephVersion == "18.2.8" || strings.HasPrefix(facts.CephVersion, "19.") {
 	recipients = []string{"sut-a@fixture.test,sut-b@fixture.test"}
 }
 t.Logf("expected envelope recipients: %v", recipients)
 ```
 
-Condition: make an independent health change with an override handle, then
-take the receiver away.
+Have the receiver expose a test helper `received(section, code string) bool` that checks messages recorded since this test began.
+Match the code in the named section of the parsed body so that a detail line cannot satisfy the check.
+Bound `ctx` with a deadline for the polls.
 
 ```go
 noout, err := override.SetOSDFlag(ctx, cluster, ceph.OSDFlagNoOut, true)
@@ -498,15 +500,24 @@ restoreOnCleanup(t, "noout", noout.Restore)
 if err != nil {
 	t.Fatal(err)
 }
-// Verify that the receiver got a message whose New list has OSDMAP_FLAGS,
-// then restore the flag and expect the Cleared message.
+poll(ctx, t, "new flag mail", func() bool {
+	return received("New", "OSDMAP_FLAGS")
+})
 if err := noout.Restore(ctx); err != nil {
 	t.Fatal(err)
 }
 
-// Receiver down: the module retries nothing, and its health check is the
-// only native signal.
+poll(ctx, t, "cleared flag mail", func() bool {
+	return received("Cleared", "OSDMAP_FLAGS")
+})
+
+// Trigger another delivery while the receiver is down.
 if err := sink.Stop(ctx, nil); err != nil {
+	t.Fatal(err)
+}
+outage, err := override.SetOSDFlag(ctx, cluster, ceph.OSDFlagNoOut, true)
+restoreOnCleanup(t, "outage noout", outage.Restore)
+if err != nil {
 	t.Fatal(err)
 }
 poll(ctx, t, "ALERTS_SMTP_ERROR", func() bool {

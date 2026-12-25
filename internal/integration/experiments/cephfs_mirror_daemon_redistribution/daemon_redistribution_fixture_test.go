@@ -59,6 +59,9 @@ func TestRedistributionRequiresCompleteCurrentEvidence(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			after := redistributionMembership{services: admitted.services, watchers: tc.after}
 			got, err := judgeRedistribution([]byte(tc.raw), admitted, admitted, after, "2", "3", 4)
+			if (err == errRedistributionInFlight) != (tc.name == "incomplete tally") {
+				t.Fatalf("unexpected retry classification: %v", err)
+			}
 			if got != tc.spread || (err != nil) != tc.invalid {
 				t.Fatalf("spread=%t error=%v, want spread=%t invalid=%t", got, err, tc.spread, tc.invalid)
 			}

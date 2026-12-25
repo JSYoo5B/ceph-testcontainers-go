@@ -20,7 +20,7 @@ import (
 //purpose:handoff,native
 func (c *Container) ClientContainer(ctx context.Context) (testcontainers.Container, error) {
 	if c == nil {
-		return nil, fmt.Errorf("ceph cluster is unavailable")
+		return nil, invalid(fmt.Errorf("ceph cluster is unavailable"))
 	}
 
 	// Initial attachment must observe one MON configuration: a concurrent

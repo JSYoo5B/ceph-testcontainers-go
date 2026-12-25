@@ -115,13 +115,7 @@ func testRBDMirrorWatch(t *testing.T, host bool) {
 	}
 	link, err := rbdmirror.Run(ctx, harness.NativeMirrorImage(t, "rbd-aux", harness.StaticFacts(source).Images.RBDAux), rbdmirror.WithConfig(rbdmirror.Config{Source: source, Destination: destination, Pool: rbdMirrorWatchPool, DaemonCount: 2}))
 	if link != nil {
-		t.Cleanup(func() {
-			cleanup, done := context.WithTimeout(context.Background(), 2*time.Minute)
-			defer done()
-			if err := link.Terminate(cleanup); err != nil {
-				t.Error(err)
-			}
-		})
+		cleanupRBDMirror(t, link, 2*time.Minute)
 	}
 	if err != nil {
 		t.Fatal(err)

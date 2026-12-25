@@ -14,10 +14,10 @@ import (
 
 // ZoneLayout is the zone topology of a cluster from WithZoneConfig, as the
 // fixture holds it: the zones with their routers and members, the routes the
-// boundary recorded for cleanup, the MON quorum's zone, Ceph's down-reporter policy and
+// boundary recorded for cleanup, the configured default zone, Ceph's down-reporter policy and
 // the containers on the cluster's bridges that belong to no zone.
 type ZoneLayout struct {
-	// QuorumZone holds every MON, MGR and the control CLI.
+	// QuorumZone is the configured default, independent of live quorum.
 	QuorumZone string
 	// Zones are sorted by name.
 	Zones []Zone
@@ -115,9 +115,31 @@ func (c *Container) zoneMember(zone, name string) testcontainers.CustomizeReques
 	}
 }
 
-// quorumMember is zoneMember in the quorum zone.
+// quorumMember resolves control daemon overrides before enrollment.
 func (c *Container) quorumMember(name string) testcontainers.CustomizeRequestOption {
-	return c.zoneMember(c.settings.zones.quorum, name)
+	placement := c.controlPlacement(name)
+	if !strings.HasPrefix(name, "mgr.") {
+		return placement
+	}
+	return func(req *testcontainers.GenericContainerRequest) error {
+		if err := placement(req); err != nil {
+			return err
+		}
+		return managerPeerHooks(c)(req)
+	}
+}
+
+func (c *Container) controlPlacement(name string) testcontainers.CustomizeRequestOption {
+	z := c.settings.zones
+	if mon, ok := strings.CutPrefix(name, "mon."); ok {
+		return c.zoneMember(z.monitorZone(mon), name)
+	}
+	for _, p := range z.managers {
+		if name == "mgr."+p.Name {
+			return c.zoneMember(p.Zone, name)
+		}
+	}
+	return c.zoneMember(z.quorum, name)
 }
 
 // zoneAttachment enrolls a caller's client container on every start, whose
@@ -222,7 +244,9 @@ func reporterSubtrees(zone, level string, osds []osdZonePlacement) int {
 
 // layout returns the zones, members and routes without the Ceph settings.
 func (b *zoneBoundary) layout(ctx context.Context) (ZoneLayout, error) {
-	b.mu.Lock()
+	if err := lockTopologyMutex(ctx, &b.mu); err != nil {
+		return ZoneLayout{}, err
+	}
 	defer b.mu.Unlock()
 	if b.closed {
 		return ZoneLayout{}, errClusterTerminated

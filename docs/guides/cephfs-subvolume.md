@@ -38,7 +38,7 @@ package starts no container. See
    After `Clone.Cancel`, check the terminal status before removing a partial clone.
 
 ```golang
-const image = "quay.io/ceph/ceph:v20.2.5"
+const image = "quay.io/ceph/ceph:v20.2.6"
 cluster, err := cephfs.Run(ctx, image)
 testcontainers.CleanupContainer(t, cluster)
 if err != nil {
@@ -91,15 +91,20 @@ Watch shares (baseline, gaps, overflow and `Stop`) is in
   holds the setup gate and can exhaust another caller's deadline.
 - `Authorize` needs a namespace-isolated subvolume and creates a fresh
   principal; it never adopts an existing one. Deauthorize a grant before
-  removing its subvolume.
+  removing its subvolume. If you already removed the client, call
+  `Deauthorize` to clear the remaining grant metadata. After `ReplaceKey`,
+  the grant follows the replacement for cleanup. Use the returned client
+  descriptor for subsequent client operations.
 - Snapshots do not pause writers: use [`cephfs/quiesce`](cephfs-quiesce.md)
   or application synchronisation. Quota enforcement and usage accounting are
   native and can lag writes; removal moves data to Ceph's trash and purges
   asynchronously.
-- A snapshot's identity includes its frozen data path, which only the MGR
-  command `fs subvolume snapshot getpath` reports. Squid 19.2.0 to 19.2.3
-  lack it, so on an active MGR that does not list it `CreateSnapshot` and
-  `SnapshotInfo` return `ceph.ErrUnsupported` before any change.
+- The fixture reads the frozen path with `fs subvolume snapshot getpath`.
+  Without it, the client image needs Python 3 and the CephFS module to
+  mount a new session. An active `session.OverrideRefusal` prevents that
+  mount. Creation checks access before writing. The reader requires exactly
+  one canonical UUID directory under the snapshot, even after retention
+  and recreation. Zero or multiple matches return `ceph.ErrNotImplemented`.
 - Live grants, file quota overrides and pin overrides block removal.
   Deauthorize grants and restore overrides before removing the resource.
   A live override blocks removal with `ceph.ErrInvalidRequest`. If Restore

@@ -1,7 +1,8 @@
 package gwbase
 
 import (
-	"reflect"
+	"encoding/json"
+	"slices"
 	"sync"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
@@ -27,15 +28,23 @@ func RecordPlacementCommit(c *ceph.Container, before, after map[string]any) {
 	h.changes = append(h.changes, [2]map[string]any{before, after})
 }
 
-// AfterPlacementCommits advances a captured period through matching commits.
-func AfterPlacementCommits(c *ceph.Container, base map[string]any) map[string]any {
+// PlacementCommits returns a snapshot of the cluster's verified placement
+// transitions in publication order. The period documents are immutable.
+func PlacementCommits(c *ceph.Container) [][2]map[string]any {
 	h := placementHistory(c)
 	h.Lock()
 	defer h.Unlock()
-	for _, change := range h.changes {
-		if reflect.DeepEqual(change[0], base) {
-			base = change[1]
-		}
+	return slices.Clone(h.changes)
+}
+
+// AlignPromotionMarkers updates the local staging snapshot for comparison.
+// The fork that promoted this master predates the commit's metadata markers.
+// Only that fork can still carry the previous master's markers.
+func AlignPromotionMarkers(staging, current map[string]any) {
+	predecessor, _ := current["predecessor_uuid"].(string)
+	epoch, _ := current["realm_epoch"].(json.Number)
+	if staging != nil && predecessor != "" && epoch != "" &&
+		staging["predecessor_uuid"] == predecessor && staging["realm_epoch"] == epoch {
+		staging["sync_status"] = current["sync_status"]
 	}
-	return base
 }

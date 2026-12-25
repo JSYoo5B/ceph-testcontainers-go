@@ -12,7 +12,7 @@ on:
       - 'internal/integration/goceph/**'
   pull_request:
     branches: [develop]
-    types: [opened, synchronize, reopened, edited, labeled]
+    types: [opened, synchronize, reopened, labeled]
     paths-ignore:
       - 'docs/**'
       - '*.md'

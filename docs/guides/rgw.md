@@ -53,8 +53,7 @@ go get github.com/JSYoo5B/ceph-testcontainers-go/rgw
    To pin both overrides to a previously observed instance, pass
    `stats.Identity` from `BucketStats` to `OverrideBucketRateLimit` and
    `OverrideBucketQuota`. The name form binds at the time of the call.
-   The user scope needs Ceph 20: on
-   Squid it returns `ceph.ErrUnsupported`, because a Squid gateway never
+   On Squid the user scope returns `ceph.ErrUnsupported`, because a Squid gateway never
    applies a user's policy to requests its S3 keys sign. A user that stored
    no policy is restored to the stored native default, every budget zero and
    disabled, because `radosgw-admin` cannot delete a policy; on Umbrella,
@@ -76,7 +75,7 @@ go get github.com/JSYoo5B/ceph-testcontainers-go/rgw
 The smallest S3 fixture keeps one daemon of each kind and single-copy pools:
 
 ```golang
-const image = "quay.io/ceph/ceph:v20.2.5"
+const image = "quay.io/ceph/ceph:v20.2.6"
 cluster, err := rgw.Run(ctx, image,
 	ceph.WithClusterConfig(ceph.ClusterConfig{}.WithMonitorCount(1).WithManagerCount(1).WithOSDCount(1).WithPoolDefaults(1, 1)),
 )
@@ -112,8 +111,8 @@ recovery need the default two OSDs or more.
   `ceph.ImageOptions.WithRGWImage` replaces either. The gateway image must
   contain `radosgw`, python3 with Linux process-group support and `radosgw-admin` (`Gateway.Admin` runs inside the
   gateway). Keep every role on the same Ceph
-  release and architecture. The examples select Tentacle 20.2.5; Squid
-  19.2.7 is supported. See
+  release and architecture. The examples select Tentacle 20.2.6; Squid
+  19.2.8 is supported. See
   [Releases and images](releases-and-images.md#supported-releases).
 - Identities belong to the cluster and scope that created them, not to one
   gateway: user handles, and the account and placement handles of the feature
@@ -235,7 +234,7 @@ has: `override.SetConfig` for the RGW options and
 `testcontainers.WithFiles` on `rgw.Start` for the token and CA files.
 
 ```golang
-const image = "quay.io/ceph/ceph:v20.2.5"
+const image = "quay.io/ceph/ceph:v20.2.6"
 cluster, err := ceph.Run(ctx, image)
 testcontainers.CleanupContainer(t, cluster)
 if err != nil {

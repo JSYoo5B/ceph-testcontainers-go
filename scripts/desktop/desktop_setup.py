@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Plan, apply, verify and undo Docker Desktop resource settings for a test workload.
 
-The default command, plan, only reads: it resolves the engine that
-Testcontainers would use, compares it with a workload profile and prints what
-differs. apply writes the one configuration that has a supported write route,
+The default command, plan, reads the selected engine's resources,
+compares them with a workload profile and prints what differs.
+The script can select a different engine from Testcontainers Go.
+apply writes the one configuration that has a supported write route,
 the [wsl2] keys of the Windows user's .wslconfig; every other backend gets
 exact manual steps. apply-kernel loads kernel modules that the engine VM has
 and raises kernel parameters in it, through a helper container, until that VM
@@ -124,12 +125,13 @@ def parse_properties(text):
 
 
 def select_engine(system):
-    """Resolve the Docker host in the order testcontainers-go uses.
+    """Select the engine for this Desktop check.
 
-    That order starts with tc.host of ~/.testcontainers.properties, then
-    DOCKER_HOST, then the current Docker context. Its later fallbacks (the
-    default socket, docker.host, the rootless socket) apply only when a
-    context names no host, and are reported as unknown here.
+    Like Testcontainers Go, prefer tc.host in ~/.testcontainers.properties
+    over DOCKER_HOST. This script then inspects the Docker CLI context.
+    Testcontainers Go checks a host supplied through the Go context and
+    then the default socket before later fallbacks, so tests can use a
+    different engine.
     """
     location = os.path.join(system.home(), ".testcontainers.properties")
     text = system.read_text(location)
@@ -245,7 +247,7 @@ def wslconfig_route(system, client, engine):
     """(path, None) when this run may edit .wslconfig, else (None, reason)."""
     backend = engine["backend"]
     if backend == "unreachable":
-        return None, "the engine Testcontainers would use did not answer, so the local backend cannot be established"
+        return None, "the selected engine did not answer, so the local backend cannot be established"
     if backend == "remote":
         return None, ("the selected daemon is remote: its resources belong to the machine that runs it, "
                       "and no file on this machine changes them")
@@ -461,13 +463,14 @@ def manual_steps(report, arguments):
                      "%s. %s." % (lines, WSL_SCOPE[0].upper() + WSL_SCOPE[1:], WSL_RESTART))
     elif open_limits and backend == "remote":
         steps.append("Size the machine or VM that runs the selected daemon; nothing on this machine changes it. "
-                     "The engine values above still describe what the tests will get.")
+                     "Check that the tests use this daemon before changing its resources.")
     elif open_limits and backend != "unreachable":
         steps.append("Give the engine at least the requested resources with the tool that manages it. This script "
                      "does not recognize the backend and changes nothing on it.")
     if backend == "unreachable":
-        steps.append("Start the engine, or point DOCKER_HOST or the Docker context at the engine the tests use, "
-                     "and run the script again.")
+        steps.append("Start the selected engine or correct its endpoint. In ~/.testcontainers.properties, "
+                     "tc.host takes precedence over DOCKER_HOST for both this script and Testcontainers Go. "
+                     "If tc.host is unset, set DOCKER_HOST to the intended endpoint. Run the script again.")
     if any(item["name"] == "disk-free" and item["outcome"] == "manual" for item in settings):
         steps.append("Free space is below the request. Raise the disk usage limit of the Docker Desktop VM "
                      "(Settings > Resources > Advanced; on the WSL 2 backend the virtual disk grows on demand) or "

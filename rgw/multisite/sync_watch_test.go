@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
@@ -310,7 +311,7 @@ func TestRGWWatchBucketSyncEndsOnAPeriodThatDropsThePipe(t *testing.T) {
 func TestRGWWatchBucketPolicyReportsStagesUntilImported(t *testing.T) {
 	f, cli, g := newRGWPolicyImportFixture(t)
 	cli.localPeriod = syncJSONClone(cli.current)
-	cli.localPeriod["epoch"] = json.Number("0")
+	cli.current["epoch"] = json.Number("2")
 	before := len(cli.calls)
 	w, err := g.WatchBucketPolicy(t.Context(), syncWatchTestConfig, "destination")
 	if err != nil {
@@ -579,5 +580,76 @@ func TestCommittedPeriodEpochRequiresPositiveNativeEvidence(t *testing.T) {
 	}
 	if epoch, err := syncCommittedPeriodEpoch(map[string]any{"epoch": json.Number("7")}); epoch != 7 || err != nil {
 		t.Fatalf("valid epoch: %d %v", epoch, err)
+	}
+}
+
+func TestDirectSyncObservationsWithMissedLagAndBufferedReady(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f, cli, _, _ := newRGWSyncTestFixture()
+		cli.metadataOutput, cli.humanOutput = rgwReadyMetadata, rgwReadyText
+		// Leave the ready baseline queued. The whole outage fits between polls.
+		w, err := f.WatchSync(t.Context(), ceph.WatchConfig{Interval: time.Minute}, "destination", "source")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if err := w.Stop(); err != nil {
+				t.Error(err)
+			}
+		}()
+		underTopology(f, func() {
+			cli.humanOutput = strings.Replace(rgwReadyText, "data is caught up with source", "data is behind on 3 shards", 1)
+		})
+		lag, err := f.SyncStatus(t.Context(), "destination")
+		if err != nil || len(lag.DataSources) != 1 || lag.DataSources[0].BehindShards != 3 {
+			t.Fatalf("direct lag: %+v %v", lag, err)
+		}
+		// Restore returned, but the backlog has not drained yet.
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		if _, err := f.WaitSyncReady(ctx, "destination", "source"); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("buffered ready hid outstanding lag: %v", err)
+		}
+		if event := nextSyncEvent(t, w.Events()); !event.Ready || event.Kind != ceph.WatchBaseline {
+			t.Fatalf("expected stale ready event, got %+v", event)
+		}
+		underTopology(f, func() { cli.humanOutput = rgwReadyText })
+		if _, err := f.WaitSyncReady(t.Context(), "destination", "source"); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if err := w.Stop(); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := <-w.Events(); ok {
+			t.Fatal("unexpected watch transition for an unsampled outage")
+		}
+	})
+}
+
+func TestBucketWatchEndsBeforeReadingDetachedZone(t *testing.T) {
+	for _, name := range []string{"source", "destination"} {
+		f, cli, g := newRGWSyncBucketStatusFixture(t)
+		w, err := g.WatchBucketSync(t.Context(), syncWatchTestConfig, "selected", "source", "destination")
+		if err != nil {
+			t.Fatal(err)
+		}
+		nextSyncEvent(t, w.Events())
+		underTopology(f, func() {
+			f.topology.removed = map[string]*rgwZoneRemoval{name: {detached: true}}
+			cli.calls = nil
+		})
+		select {
+		case e, ok := <-w.Events():
+			if ok {
+				t.Fatalf("event after detachment: %+v", e)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("watch continued after detachment")
+		}
+		if err := w.Stop(); err == nil || !strings.Contains(err.Error(), "no longer attached") || len(cli.calls) != 0 {
+			t.Fatalf("detached %s: %v, %d native commands", name, err, len(cli.calls))
+		}
 	}
 }

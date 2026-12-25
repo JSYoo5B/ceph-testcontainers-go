@@ -202,3 +202,70 @@ func TestMemberRemovalStopsBeforeUnsettledAdminCommands(t *testing.T) {
 		}
 	})
 }
+
+func TestServiceAdminSocketRegistersTheDaemonContainer(t *testing.T) {
+	c, _ := adminSocketCluster()
+	daemon := &adminLifetimeModel{id: "mds-instance"}
+	daemon.during = func() {
+		if !c.mu.TryLock() {
+			t.Fatal("cluster lock held during Exec")
+		}
+		defer c.mu.Unlock()
+		if registered(c) != 1 {
+			t.Fatal("command not registered")
+		}
+		for inv := range c.native.calls.invocations {
+			if inv.target != daemon || inv.targetID != daemon.id {
+				t.Fatal("wrong executor or fence identity")
+			}
+		}
+	}
+	target := func(context.Context) (testcontainers.Container, error) { return daemon, nil }
+	if _, err := (serviceHooks{}).AdminSocket(t.Context(), c, "mds.a", target, "status"); err != nil || registered(c) != 0 {
+		t.Fatalf("settlement: %v", err)
+	}
+}
+
+func TestServiceAdminSocketRefusalRunsNothing(t *testing.T) {
+	for _, reason := range []string{"closed", "fenced", "target", "empty", "word", "nul"} {
+		t.Run(reason, func(t *testing.T) {
+			c, _ := adminSocketCluster()
+			daemon := &adminLifetimeModel{id: "mds-instance", during: func() { t.Fatal("unexpected command") }}
+			args := []string{"status"}
+			switch reason {
+			case "closed":
+				c.closed = true
+			case "fenced":
+				if err := c.native.fence(t.Context(), daemon.id); err != nil {
+					t.Fatal(err)
+				}
+			case "empty":
+				args = nil
+			case "word":
+				args = []string{""}
+			case "nul":
+				args = []string{"a\x00b"}
+			}
+			target := func(context.Context) (testcontainers.Container, error) {
+				if reason == "target" {
+					return nil, invalidRequest("stale")
+				}
+				return daemon, nil
+			}
+			if _, err := (serviceHooks{}).AdminSocket(t.Context(), c, "mds.a", target, args...); !errors.Is(err, ErrInvalidRequest) || registered(c) != 0 {
+				t.Fatalf("refusal: %v", err)
+			}
+		})
+	}
+}
+
+func TestServiceAdminSocketClassifiesAnIncapableImage(t *testing.T) {
+	for _, code := range []int{127, supervised.LaunchFailedExit} {
+		c, _ := adminSocketCluster()
+		daemon := &roleExitTarget{Container: &adminLifetimeModel{id: "mds-instance"}, code: code}
+		target := func(context.Context) (testcontainers.Container, error) { return daemon, nil }
+		if _, err := (serviceHooks{}).AdminSocket(t.Context(), c, "mds.a", target, "status"); !errors.Is(err, ErrImageCapability) || registered(c) != 0 {
+			t.Fatalf("exit %d: %v", code, err)
+		}
+	}
+}

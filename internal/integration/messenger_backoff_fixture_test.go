@@ -76,7 +76,7 @@ func bindBackoffSample(client, primary []string) (backoffChain, error) {
 	if err != nil {
 		return chain, err
 	}
-	return chain, bindBackoffRelease(&chain, clientEvents, backoffSampleTarget)
+	return chain, bindBackoffRelease(&chain, clientEvents, backoffSampleTarget, backoffSampleTarget.Primary, 0)
 }
 
 func TestParseBackoffLog(t *testing.T) {
@@ -250,5 +250,26 @@ func TestBackoffTargetCovers(t *testing.T) {
 	target.Op = "writefull"
 	if _, err := bindBackoffBlock(parseBackoffLog(backoffClientSample), parseBackoffLog(backoffPrimarySample), target); err == nil || !strings.Contains(err.Error(), "no writefull") {
 		t.Fatalf("a read bound a write chain: %v", err)
+	}
+}
+
+func TestBackoffReplyAfterFailoverOrDelete(t *testing.T) {
+	events := parseBackoffLog(backoffClientSample)
+	chain, err := bindBackoffBlock(events, parseBackoffLog(backoffPrimarySample), backoffSampleTarget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply := &events[len(events)-1]
+	for _, tc := range []struct {
+		peer   string
+		result int
+	}{{"osd.0", 0}, {"osd.1", -2}} {
+		reply.Peer, reply.Result = tc.peer, tc.result
+		if err := bindBackoffRelease(&chain, events, backoffSampleTarget, tc.peer, tc.result); err != nil {
+			t.Fatal(err)
+		}
+		if bindBackoffRelease(&chain, events, backoffSampleTarget, "osd.1", 0) == nil {
+			t.Fatalf("accepted unexpected reply %+v", reply)
+		}
 	}
 }

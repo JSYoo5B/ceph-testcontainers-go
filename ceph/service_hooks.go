@@ -3,6 +3,7 @@ package ceph
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/internal/evidence"
@@ -21,6 +22,18 @@ type serviceHooks struct{}
 func init() {
 	hookreg.Service = serviceHooks{}
 	clusterutil.Quiet = quiet
+}
+
+// AdminSocket runs in the daemon container selected by target under the cluster lock.
+func (serviceHooks) AdminSocket(ctx context.Context, c *Container, daemon string, target func(context.Context) (testcontainers.Container, error), args ...string) ([]byte, error) {
+	out, err := c.adminSocketWith(ctx, daemon, adminSocketTarget{local: target}, args...)
+	var unstopped *NativeCommandUnstoppedError
+	if err != nil && !errors.As(err, &unstopped) {
+		if launch := nativeLaunchError("admin socket", daemon+" container", err); launch != nil {
+			return out, launch
+		}
+	}
+	return out, err
 }
 
 // AuthCommand runs a Cephx command with the admin identity and reports a
@@ -66,6 +79,9 @@ func (serviceHooks) ClientKeyring(client *ClientConfig) []byte { return client.k
 // ClientRemoved reports a client identity known to be deleted.
 func (serviceHooks) ClientRemoved(client *ClientConfig) bool { return client.removed }
 
+// ClientSuccessor returns the confirmed replacement, if any, under the cluster mutex.
+func (serviceHooks) ClientSuccessor(client *ClientConfig) *ClientConfig { return client.replacedBy }
+
 // ClonePool returns a copy of config that shares no storage with it.
 func (serviceHooks) ClonePool(config PoolConfig) PoolConfig { return clonePoolConfig(config) }
 
@@ -107,6 +123,11 @@ func (serviceHooks) Extension(c *Container, kind string, create func() any) any 
 	return c.extensions.getOrCreate(kind, create)
 }
 
+// FenceNative drains one instance with the cluster lock held.
+func (serviceHooks) FenceNative(ctx context.Context, c *Container, containerID string) error {
+	return c.native.fence(ctx, containerID)
+}
+
 // HostPortAttempts bounds retries after a host port conflict.
 func (serviceHooks) HostPortAttempts() int { return hostPortAttempts }
 
@@ -144,6 +165,17 @@ func (serviceHooks) NormalizePool(config PoolConfig) (PoolConfig, error) {
 // OnlyMissingHostResource reports an error that only says a container or
 // network is already gone.
 func (serviceHooks) OnlyMissingHostResource(err error) bool { return onlyMissingHostResource(err) }
+
+// OverrideCommand runs a reversible Ceph write under its own completion
+// bound. The caller records the result in the resource's mutation fence.
+func (serviceHooks) OverrideCommand(ctx context.Context, c *Container, args ...string) error {
+	return c.overrideCommand(ctx, args...)
+}
+
+// PerfCollection reads one exact named perf collection on the receiver.
+func (serviceHooks) PerfCollection(ctx context.Context, ctr testcontainers.Container, daemon, group string, run func(context.Context, ...string) ([]byte, error)) (CounterSnapshot, error) {
+	return collectCounterFormat(ctx, ctr, daemon, group, namedCounters, run)
+}
 
 // PoolMissing reports a RemovePool error for a name with nothing to remove.
 func (serviceHooks) PoolMissing(err error) bool { return errors.Is(err, errPoolMissing) }
@@ -260,4 +292,32 @@ func (serviceHooks) StartupContext(ctx context.Context, target string, ctr testc
 // StartupTimeout bounds one fixture operation.
 func (serviceHooks) StartupTimeout(c *Container) time.Duration { return c.settings.startupTimeout }
 
+// Topology preserves the origin of otherwise replaceable options during
+// resolution. Only the internal document reader supplies these options.
+func (serviceHooks) Topology(root string, opts []Option, raw []testcontainers.ContainerCustomizer) (testcontainers.ContainerCustomizer, error) {
+	// Only top-level settings reach resolveOptions. Nesting these carriers
+	// would run their Customize methods without applying their settings.
+	for i, c := range raw {
+		switch c.(type) {
+		case Option, topologyOption:
+			return nil, fmt.Errorf("%s.Customizers[%d]: expected a container customizer", root, i)
+		}
+	}
+	return topologyOption{raw: raw, settings: func(o *options) error {
+		o.readingTopology = true
+		defer func() { o.readingTopology = false }()
+		for _, opt := range opts {
+			if err := opt(o); err != nil {
+				return fmt.Errorf("cluster configuration: %w", err)
+			}
+		}
+		return nil
+	}}, nil
+}
+
 func (serviceHooks) Unlock(c *Container) { c.mu.Unlock() }
+
+// UserConfig applies embedded ceph.conf text with the normal file checks.
+func (serviceHooks) UserConfig(text string) Option {
+	return func(o *options) error { return o.applyUserConfig([]byte(text)) }
+}

@@ -270,8 +270,8 @@ writes fail with `ENOSPC` instead.
 ### Cephx key types before Tentacle 20.2.4
 
 `ceph-authtool` has no `--key-type` and `monmaptool` no cipher options in
-20.2.0 to 20.2.3, so these releases generate only `aes` keys, as Squid does.
-`ceph.WithAuth` and `CreateClient` detect the options in the essential image:
+20.2.0 to 20.2.3, so these releases generate only `aes` keys, as Squid does before 19.2.6.
+`ceph.WithAuthConfig` and `CreateClient` detect the options in the essential image:
 they accept `aes` and refuse `aes256k` before any change with
 `ceph.ErrUnsupported`, naming `ceph-authtool --key-type` as the capability.
 
@@ -759,7 +759,7 @@ the current-version `Expiration` (or no header).
 
 ## RGW multisite
 
-### A bucket create forwarded to the metadata master on Squid 19.2.0 to 19.2.2
+### A bucket create forwarded to the metadata master before Squid 19.2.3
 
 A gateway that is not the realm's metadata master forwards an S3 bucket
 create to the master without the request body. It keeps the client's
@@ -769,19 +769,22 @@ the client receives `503 ServiceUnavailable`. A create that sets a
 `LocationConstraint` for the zonegroup of the zone it was sent to, which
 needs a body, cannot succeed.
 
-- Affected: Squid 19.2.1 and 19.2.2. Squid 19.2.0 forwards the create through
-  the same code.
+- Affected: Quincy 17.2.8, Reef 18.2.8 and Squid 19.2.1 and 19.2.2.
+  Squid 19.2.0 forwards the create through the same code.
 - Not affected: Squid 19.2.3 and 19.2.7.
-- Guidance: a test that creates a bucket in a non-master zonegroup of an
-  [`rgw/multisite`](rgw-multisite.md) realm, through that
-  zonegroup's gateway, needs a release that is not affected. On an affected
-  release there is no request that makes such a bucket.
+- Guidance: if a test sets `LocationConstraint` to create a bucket through
+  the gateway of a non-master zonegroup in an [`rgw/multisite`](rgw-multisite.md)
+  realm, use an unaffected release.
+  On Squid 19.2.0 to 19.2.2 there is no request that makes such a bucket.
 - Evidence: `TestMultiClusterRGWZonegroupsAndRemovalTopology` fails at the
   `eu` bucket create on 19.2.1 and 19.2.2 and passes on 19.2.3 and 19.2.7.
   With `debug_rgw` 20 the 19.2.2 master logs `empty payload checksum mismatch`
   for the forwarded `PUT`; on 19.2.1 the master answers the forwarded `PUT`
   with the same `400`. The release tags show the empty forwarded body in
   19.2.0 to 19.2.2 and the body kept from 19.2.3 on. 19.2.0 has not been run.
+  On 17.2.8 and 18.2.8 the test and its host-network variant fail at the same
+  request: the master answers the forwarded `PUT` with `400`, and the release
+  tags show the same empty forwarded body.
 
 ### A bucket's object lock rule in other zones
 
@@ -821,20 +824,16 @@ of its own `radosgw-admin` commands differently instead.
 
 - Affected: Squid 19.2.6.
 - Not affected: Squid 19.2.5, whose RGW accepts the unsigned header; Squid
-  19.2.7, the Squid release CI runs, whose `radosgw-admin` signs it; Tentacle
+  19.2.7, whose `radosgw-admin` signs it; Tentacle
   20.2.4, which starts a secondary zone although its RGW has the same check.
-- Guidance: for an image of the affected release, build the test binary with
-  the [`ceph_bug_79803`](bug-compatibility.md#ceph_bug_79803) tag, for
-  example `go test -tags=all,ceph_bug_79803`. `multisite.Run` then starts a
-  secondary zone there, and the gateways verify every request, the SUT's
-  included, as the release does. Without the tag `multisite.Run` fails on
-  19.2.6 with the error above. Leave the tag out for every other release.
-- Evidence: `TestMultiClusterRGWMultisite` and `TestHostNetworkRGWMultisite`
-  (`internal/integration/rgw`), in builds with and without the tag; a
-  Periodic sample runs the first on 19.2.5, 19.2.6 and 19.2.7, and builds
-  the 19.2.6 cell with the tag (see
-  [Periodic runs](../contributing/ci.md#selection-evidence-and-failure-routing));
-  no case manual.
+- Guidance: for official 19.2.6 images use `go test -tags=all,ceph_bug_74579,ceph_bug_79803`.
+  [ceph_bug_79803](bug-compatibility.md#ceph_bug_79803) changes CLI signing for realm bootstrap.
+  With that tag alone a bucket PUT through the secondary can still return 403.
+  [ceph_bug_74579](bug-compatibility.md#ceph_bug_74579) changes outbound signing on secondary gateways.
+  Incoming request verification stays enabled. Select only the workarounds needed by a custom build.
+- Evidence: `TestMultiClusterRGWMultisite` (bridge) and `TestHostNetworkRGWMultisite` (host) exercised bootstrap with and without the CLI workaround.
+  `TestHostNetworkRGWZonegroupsAndRemovalTopology` exercised forwarding on 19.2.6 with both tags.
+  [Periodic](../contributing/ci.md#selection-evidence-and-failure-routing) selects both for 19.2.6 and samples the bridge test alongside 19.2.5, 19.2.7 and 19.2.8.
 
 ### Data sync after a source that did not answer for longer than the sync lease period
 

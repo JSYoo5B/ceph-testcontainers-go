@@ -8,12 +8,13 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/testcontainers/testcontainers-go"
 )
 
 // RefreshMonitorConfig refreshes the local bootstrap monitor addresses of this
 // link's source/destination setup clients and every owned destination-side
-// daemon, including stopped daemons. Only the global mon_host entry changes.
+// daemon, including stopped daemons but excluding terminated ones. Only the global mon_host entry changes.
 // It preserves their private configuration, credentials, identities and process
 // state. It never starts or restarts them.
 // Original pool and default/selected namespace policies must still match.
@@ -44,7 +45,7 @@ type rbdMonitorConfigTarget struct {
 // strict original/native/target FSID and stopped-container archive checks.
 func (m *Container) refreshRBDMirrorMonitorConfig(ctx context.Context, refresh func(context.Context, *ceph.Container, testcontainers.Container) error) error {
 	if m == nil {
-		return errors.New("RBD mirror fixture is unavailable")
+		return servicehook.Invalid(errors.New("RBD mirror fixture is unavailable"))
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
@@ -53,15 +54,25 @@ func (m *Container) refreshRBDMirrorMonitorConfig(ctx context.Context, refresh f
 	}
 	defer m.mu.Unlock()
 	if m.closed || m.pair.config.Source == nil || m.pair.config.Destination == nil || m.pair.sourceClient == nil || m.pair.destinationClient == nil || m.pair.poolIdentities == nil || m.pair.policyIdentities == nil {
-		return errors.New("RBD mirror bootstrap pool and policy identities are not confirmed")
+		return servicehook.Invalid(errors.New("RBD mirror bootstrap pool and policy identities are not confirmed"))
 	}
 	targets := []rbdMonitorConfigTarget{
 		{"source setup client", m.pair.config.Source, m.pair.sourceClient},
 		{"destination setup client", m.pair.config.Destination, m.pair.destinationClient},
 	}
 	for _, daemon := range m.roster.daemons {
-		if daemon == nil || daemon.Container == nil {
-			return errors.New("owned RBD mirror daemon container is unavailable")
+		if daemon == nil {
+			return servicehook.Invalid(errors.New("owned RBD mirror daemon is unavailable"))
+		}
+		if err := clusterutil.LockMutex(ctx, &daemon.mu); err != nil {
+			return err
+		}
+		defer daemon.mu.Unlock()
+		if daemon.terminated {
+			continue
+		}
+		if daemon.Container == nil {
+			return servicehook.Invalid(errors.New("owned RBD mirror daemon container is unavailable"))
 		}
 		targets = append(targets, rbdMonitorConfigTarget{"daemon " + daemon.DaemonName, m.pair.config.Destination, daemon.Container})
 	}

@@ -162,7 +162,7 @@ func completeRadosMutationCheckpoint(got *radosMutationCheckpoint) error {
 		if err := json.Unmarshal(raw, &client); err != nil {
 			return err
 		}
-		if index >= 3 || client.Label != []string{"writer", "reader", "late-writer"}[index] || client.ID == 0 || ids[client.ID] || client.MonTimeout != "10" || client.Timeout != []string{"10", "10", "2"}[index] {
+		if index >= 3 || client.Label != []string{"writer", "reader", "late-writer"}[index] || client.ID == 0 || ids[client.ID] || client.MonTimeout != "10" || client.Timeout != []string{"10", "30", "2"}[index] {
 			return fmt.Errorf("late client identity/config incomplete")
 		}
 		ids[client.ID] = true

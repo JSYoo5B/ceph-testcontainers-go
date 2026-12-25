@@ -77,7 +77,8 @@ def refused_leaf_log(log, case, marker, kind_markers, version="19.2.3"):
             initial += 1
             if initial == 2:
                 kept.append("    helpers.go:1: " + original_checker.REFUSAL_MARKER + json.dumps(
-                    {"case": leaf, "kind": "directory", "capability": "fs snapshot mirror ls", "version": version}))
+                    {"case": leaf, "kind": "directory", "capability": original_checker.REFUSAL_CAPABILITY,
+                     "version": version}))
     return "\n".join(kept) + "\n"
 
 
@@ -235,12 +236,12 @@ class QuiescenceCoverageTests(unittest.TestCase):
         self.assertTrue(checker.valid_started_at("0001-01-01T00:00:00.000000001Z"))
         self.assertTrue(checker.valid_started_at("2026-10-08T11:41:03.123456789+23:59"))
 
-    def test_a_directory_release_refusal_is_the_whole_leaf_only_after_the_initial_bytes(self):
+    def test_a_directory_release_refusal_cannot_replace_the_history(self):
         markers = (checker.BYTES_MARKER, checker.ABSENCE_MARKER, checker.EVIDENCE_MARKER)
         case = "process-quiescence-bridge-directory"
         refused = refused_leaf_log(native_leaf_log(case), case, None, markers)
         result = checker.validate(refused, case)
-        self.assertTrue(result["passed"], result)
+        self.assertFalse(result["passed"], result)
         self.assertEqual(len(result["release_refusals"]), 1)
         # A peer receipt is never refused, and the refusal never replaces
         # proofs once the original history has started or before the bytes.
@@ -253,7 +254,8 @@ class QuiescenceCoverageTests(unittest.TestCase):
                     full.replace(evidence, evidence + "\n" + line),
                     line + "\n" + refused.replace(line + "\n", ""),
                     refused.replace(line, line + "\n" + line),
-                    refused.replace('"fs snapshot mirror ls"', '"fs subvolume snapshot getpath"'),
+                    refused.replace(original_checker.REFUSAL_CAPABILITY, "fs snapshot mirror ls"),
+                    refused.replace(original_checker.REFUSAL_CAPABILITY, "snapshot path lookup without fs subvolume snapshot getpath"),
                     refused.replace('"19.2.3"', '"squid"'),
                     refused.replace('"kind": "directory"', '"kind": "peer"')):
             self.assertFalse(checker.validate(log, case)["passed"])
@@ -262,7 +264,7 @@ class QuiescenceCoverageTests(unittest.TestCase):
         markers = (checker.BYTES_MARKER, checker.ABSENCE_MARKER, checker.EVIDENCE_MARKER)
         case = "process-quiescence-bridge-directory"
         for version in ("19.2.0", "19.2.1", "19.2.2"):
-            self.assertTrue(checker.validate(refused_leaf_log(native_leaf_log(case), case, None, markers, version), case)["passed"])
+            self.assertFalse(checker.validate(refused_leaf_log(native_leaf_log(case), case, None, markers, version), case)["passed"])
         for version in ("19.2.4", "19.2.7", "20.2.5", "21.2.0", "19.2.30", "18.2.3"):
             self.assertFalse(checker.validate(refused_leaf_log(native_leaf_log(case), case, None, markers, version), case)["passed"], version)
 

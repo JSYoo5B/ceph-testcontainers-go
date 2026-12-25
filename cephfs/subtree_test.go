@@ -61,15 +61,15 @@ func TestSubtreePartition(t *testing.T) {
 func TestSubtreeScope(t *testing.T) {
 	original := FilesystemStatus{FilesystemID: 4, MaxMDS: 1, Active: []MDSDaemonStatus{{Rank: 0, GID: 41}}}
 	chain := map[string]uint64{"/a": 10}
-	if !sameSubtreeScope(&original, &original, chain, chain) {
+	if err := checkSubtreeScope(&original, &original, chain, chain); err != nil {
 		t.Fatal("rejected stable scope")
 	}
 	next := original
 	next.Active = []MDSDaemonStatus{{Rank: 0, GID: 42}}
-	if sameSubtreeScope(&original, &next, chain, chain) {
+	if err := checkSubtreeScope(&original, &next, chain, chain); !errors.Is(err, ceph.ErrSampleChanged) {
 		t.Fatal("accepted replacement daemon")
 	}
-	if sameSubtreeScope(&original, &original, chain, map[string]uint64{"/a": 11}) {
+	if err := checkSubtreeScope(&original, &original, chain, map[string]uint64{"/a": 11}); !errors.Is(err, ceph.ErrSampleChanged) {
 		t.Fatal("accepted recreated directory")
 	}
 }

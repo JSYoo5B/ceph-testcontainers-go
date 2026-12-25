@@ -12,29 +12,36 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	control "github.com/JSYoo5B/ceph-testcontainers-go/internal/blockio"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 )
 
-var errPending = failure(ceph.ErrNativeFailure, "owned kernel operation has not settled; backend retained")
+var errPending = failure(nil, "owned kernel operation has not settled; backend retained")
 
 func (b *Container) command(ctx context.Context, args ...string) ([]byte, error) {
 	if b.nativeCommand != nil {
 		raw, err := b.nativeCommand(ctx, args...)
-		return raw, commandError(err)
+		return raw, commandError(ctx, err)
 	}
 	result, err := supervised.Command(ctx, b.Container, "block I/O keeper", 5*time.Second, 64<<10, 8<<10, args...)
 	if err != nil {
-		return nil, commandError(err)
+		return nil, commandError(ctx, err)
 	}
 	if result.ExitCode != 0 {
-		return nil, failure(ceph.ErrNativeFailure, "keeper exited %d: %s", result.ExitCode, result.Stderr)
+		return nil, fmt.Errorf("block I/O keeper: %w", faulthook.NativeFailure(args[0], result.ExitCode, nil, result.Stderr))
 	}
 	return result.Stdout, nil
 }
 
-func commandError(err error) error {
+func commandError(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return errors.Join(ctx.Err(), err)
+	}
 	if supervised.MissingPython(err) {
-		return failure(ceph.ErrImageCapability, "keeper cannot execute the Python supervisor: %v", err)
+		return failure(ceph.ErrImageCapability, "keeper cannot execute the Python supervisor: %w", err)
+	}
+	if errors.As(err, new(*supervised.BackendError)) {
+		return servicehook.ClassifyExec(ctx, err)
 	}
 	return err
 }
@@ -52,7 +59,7 @@ func (b *Container) control(ctx context.Context, action string, args ...string) 
 	}
 	view, err := control.Parse(raw, action)
 	if err == nil && view.Name != b.name {
-		err = failure(ceph.ErrNativeFailure, "keeper observation belongs to another mapping")
+		err = failure(nil, "keeper observation belongs to another mapping")
 	}
 	return view, err
 }
@@ -71,7 +78,7 @@ func (b *Container) settle(ctx context.Context) error {
 		return err
 	}
 	if view.ID != id {
-		return failure(ceph.ErrNativeFailure, "step completion belongs to another invocation")
+		return failure(nil, "step completion belongs to another invocation")
 	}
 	b.record.Settle(view)
 	if !view.Done {
@@ -114,7 +121,7 @@ func (b *Container) step(ctx context.Context, op, table string) error {
 		return err
 	}
 	if view.ID != id || view.Op != op {
-		return failure(ceph.ErrNativeFailure, "step reply does not identify the dispatched operation")
+		return failure(nil, "step reply does not identify the dispatched operation")
 	}
 	b.record.Settle(view)
 	if view.Done {
@@ -162,7 +169,7 @@ func (b *Container) transition(ctx context.Context, want string) error {
 		}
 		op := control.Forward(state)
 		if op == "" {
-			return failure(ceph.ErrNativeFailure, "mapping is %s; no mutation dispatched", state)
+			return failure(ceph.ErrInvalidRequest, "mapping is %s; no mutation dispatched", state)
 		}
 		if op == "load" {
 			probe, err := b.owner(ctx, "probe")
@@ -177,7 +184,7 @@ func (b *Container) transition(ctx context.Context, want string) error {
 			return err
 		}
 	}
-	return failure(ceph.ErrNativeFailure, "mapping did not reach the requested active table")
+	return failure(nil, "mapping did not reach the requested active table")
 }
 
 func (b *Container) prepare(ctx context.Context) (bool, error) {
@@ -202,7 +209,7 @@ func (b *Container) prepare(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	if !b.adoptLinear(view) {
-		return false, failure(ceph.ErrNativeFailure, "created mapping identity or linear table was not confirmed")
+		return false, failure(nil, "created mapping identity or linear table was not confirmed")
 	}
 	return true, nil
 }

@@ -302,7 +302,7 @@ func ownerLossCluster(t *testing.T, ctx context.Context) (*ceph.Container, testc
 	t.Helper()
 	image, base := harness.IntegrationImages(t)
 	cluster, admin := harness.NewServiceClusterRun(t, harness.CEPHFSRun, image, append(base,
-		ceph.WithAuth(ceph.AuthConfig{KeyType: ceph.CipherAES}), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)),
+		ceph.WithAuthConfig(ceph.AuthConfig{KeyType: ceph.CipherAES}), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)),
 		cephfs.WithFilesystems(cephfs.Config{Name: ownerLossFS}))...)
 	fs := cephfs.Filesystems(cluster)[0]
 	if err := fs.WaitReady(ctx); err != nil {

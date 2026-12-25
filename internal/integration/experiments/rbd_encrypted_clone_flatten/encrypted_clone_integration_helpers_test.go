@@ -16,7 +16,17 @@ var rbdEncryptedCloneScript = harness.RBDClientFeaturePrelude + `if phase in ["e
     fmt, raw_size = rbd.RBD_ENCRYPTION_FORMAT_LUKS2, 64 << 20
     parent_pass, child_pass = b"temporary-fixture-parent-key", b"temporary-fixture-child-key"
     expected = patch + payload[len(patch):]
-    if phase == "encryption-clone-flatten":
+
+    def verify_and_remove_parent(io):
+        with rbd.Image(io, "encrypted-parent") as parent:
+            parent.encryption_load(fmt, parent_pass)
+            assert parent.read(0, len(payload)) == payload, "clone writes reached the parent"
+        with rbd.Image(io, "encrypted-parent") as parent:
+            parent.unprotect_snap("baseline")
+            parent.remove_snap("baseline")
+        api.remove(io, "encrypted-parent")
+
+    def flatten_clone():
         with session() as (_, io):
             parent_id = create(io, "encrypted-parent", data=None, size=raw_size)
             with rbd.Image(io, "encrypted-parent") as parent:
@@ -42,7 +52,20 @@ var rbdEncryptedCloneScript = harness.RBDClientFeaturePrelude + `if phase in ["e
             api.clone(io, "encrypted-parent", "baseline", io, "encrypted-child", features=features, order=20)
             with rbd.Image(io, "encrypted-child") as child:
                 child_id = child.id()
-                child.encryption_format(fmt, child_pass, rbd.RBD_ENCRYPTION_ALGORITHM_AES256)
+                try:
+                    child.encryption_format(fmt, child_pass, rbd.RBD_ENCRYPTION_ALGORITHM_AES256)
+                except rbd.OperationNotSupported as error:
+                    if error.errno != errno.EOPNOTSUPP:
+                        raise
+                    version = subprocess.check_output(["rbd", "--version"]).split()
+                    if version[:3] != [b"ceph", b"version", b"17.2.8"]:
+                        raise
+                    proof.update(unsupported="Quincy 17.2.8 child LUKS2 format", errno=error.errno,
+                                 inherited_clone=True, flatten_executed=False)
+            if "unsupported" in proof:
+                api.remove(io, "encrypted-child")
+                verify_and_remove_parent(io)
+                return
             with rbd.Image(io, "encrypted-child") as child:
                 require_passphrase_denied(child, fmt, child_pass, "luks2", "child-secret-only-before-flatten")
             with rbd.Image(io, "encrypted-child") as child:
@@ -65,13 +88,7 @@ var rbdEncryptedCloneScript = harness.RBDClientFeaturePrelude + `if phase in ["e
             with rbd.Image(io, "encrypted-child") as child:
                 child.encryption_load(fmt, child_pass)
                 assert child.read(0, len(expected)) == expected, "flattened clone bytes changed"
-            with rbd.Image(io, "encrypted-parent") as parent:
-                parent.encryption_load(fmt, parent_pass)
-                assert parent.read(0, len(payload)) == payload, "clone writes reached the parent"
-            with rbd.Image(io, "encrypted-parent") as parent:
-                parent.unprotect_snap("baseline")
-                parent.remove_snap("baseline")
-            api.remove(io, "encrypted-parent")
+            verify_and_remove_parent(io)
         with session() as (_, io):
             absent(io, "encrypted-parent")
             with rbd.Image(io, "encrypted-child") as child:
@@ -79,8 +96,11 @@ var rbdEncryptedCloneScript = harness.RBDClientFeaturePrelude + `if phase in ["e
                 child.encryption_load(fmt, child_pass)
                 assert child.read(0, len(expected)) == expected, "parent removal changed the flattened clone"
         # encrypted-child stays for the fixture's ExportBackup/RestoreBackup.
-        retained = ["encrypted-child"]
-        proof.update(parent_id=parent_id, child_id=child_id, inherited_clone=True, flattened_loaded=True, parent_removed=True)
+        retained.append("encrypted-child")
+        proof.update(parent_id=parent_id, child_id=child_id, inherited_clone=True, flattened_loaded=True, flatten_executed=True, parent_removed=True)
+
+    if phase == "encryption-clone-flatten":
+        flatten_clone()
     else:
         restored_id = verify_restored_encryption("encrypted-restored", child_pass, parent_pass, expected, raw_size)
         with session() as (_, io):

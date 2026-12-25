@@ -43,5 +43,5 @@ func (daemon *Daemon) InterruptPeerLink(ctx context.Context) (*fault.NetworkInte
 	if !m.roster.has(daemon) || daemon.Container == nil {
 		return nil, servicehook.Invalid(fmt.Errorf("CephFS mirror daemon %s is not owned", daemon.DaemonName))
 	}
-	return multicluster.InterruptOwnedPeerLink(ctx, &m.owned, daemon, facts.NetworkName)
+	return multicluster.InterruptOwnedPeerLink(ctx, &m.owned, daemon, facts.NetworkName, m.pair.source, m.pair.destination)
 }

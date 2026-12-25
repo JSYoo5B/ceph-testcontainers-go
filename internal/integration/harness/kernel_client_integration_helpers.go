@@ -39,11 +39,29 @@ func KernelClientWatcher(t *testing.T, ctx context.Context, cluster *ceph.Contai
 // longer full.
 func FillPool(t *testing.T, ctx context.Context, admin testcontainers.Container, pool string) func() {
 	t.Helper()
-	ExecOutput(t, ctx, admin, "sh", "-c", `ceph osd pool set-quota `+pool+` max_objects 1 >/dev/null 2>&1 &&
-for i in $(seq 120); do ceph osd pool ls detail | grep "'`+pool+`'" | grep -q full && exit 0; sleep 1; done; exit 1`)
+	setQuota := func(limit string) {
+		t.Helper()
+		ExecOutput(t, ctx, admin, "sh", "-c", poolQuotaScript, "quota", pool, limit)
+	}
+	setQuota("1")
 	return func() {
 		t.Helper()
-		ExecOutput(t, ctx, admin, "sh", "-c", `ceph osd pool set-quota `+pool+` max_objects 0 >/dev/null 2>&1 &&
-for i in $(seq 120); do ceph osd pool ls detail | grep "'`+pool+`'" | grep -q full || exit 0; sleep 1; done; exit 1`)
+		setQuota("0")
 	}
 }
+
+// Read the command status before selecting the pool. Missing evidence is
+// an error in either direction, especially when waiting for full to clear.
+const poolQuotaScript = `set -e
+ceph osd pool set-quota "$1" max_objects "$2"
+for i in $(seq 120); do
+    detail=$(ceph osd pool ls detail)
+    row=$(printf '%s\n' "$detail" | grep -F "'$1'")
+    case " $row " in
+        *" full "*|*" full,"*|*",full "*|*",full,"*) full=1 ;;
+        *) full=0 ;;
+    esac
+    if [ "$full" = "$2" ]; then exit 0; fi
+    sleep 1
+done
+exit 1`

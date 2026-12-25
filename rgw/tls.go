@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/internal/gwbase"
 	"github.com/google/uuid"
@@ -277,9 +278,18 @@ func (g *Gateway) OverrideTLS(ctx context.Context, config TLSConfig) (*TLSOverri
 		if err := l.reconcile(ctx); err != nil {
 			return err
 		}
-		l.override = &tlsOverride{gateway: *owned, prior: l.material(), next: next}
+		prior := l.material()
+		err := replaceTLS(ctx, c, owned.Container, l, next)
+		// A pending install may still replace the file. Once settled, the
+		// listener retains the original config pointer if nothing changed.
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if err != nil && l.pending == nil && l.config == prior {
+			return err
+		}
+		l.override = &tlsOverride{gateway: *owned, prior: prior, next: next}
 		h = &TLSOverrideHandle{state: l.override}
-		return replaceTLS(ctx, c, owned.Container, l, next)
+		return err
 	})
 	return h, err
 }
@@ -354,7 +364,7 @@ func replaceTLS(ctx context.Context, cluster *ceph.Container, ctr testcontainers
 	}
 	state, err := ctr.State(ctx)
 	if err != nil {
-		return fmt.Errorf("inspect RGW before replacing its TLS certificate: %w", err)
+		return fmt.Errorf("inspect RGW before replacing its TLS certificate: %w", faulthook.ClassifyDocker(ctx, err))
 	}
 	if state == nil || !state.Running || state.Paused || state.Restarting {
 		return servicehook.Invalid(errors.New("RGW gateway is not running; its TLS certificate is replaced only in a running gateway"))
@@ -378,7 +388,7 @@ func replaceTLS(ctx context.Context, cluster *ceph.Container, ctr testcontainers
 func installTLSFile(ctx context.Context, ctr testcontainers.Container, listener *tlsListener, config *TLSConfig) error {
 	staged := rgwTLSFile + "." + uuid.NewString()
 	if err := ctr.CopyToContainer(ctx, rgwTLSFileContent(config), staged, 0o600); err != nil {
-		return fmt.Errorf("copy the RGW TLS certificate: %w", err)
+		return fmt.Errorf("copy the RGW TLS certificate: %w", servicehook.ClassifyExec(ctx, err))
 	}
 	pending := &tlsInstallation{container: ctr, previous: listener.material(), next: config, receipt: staged + ".done"}
 	listener.mu.Lock()
@@ -403,12 +413,13 @@ func installTLSFile(ctx context.Context, ctr testcontainers.Container, listener 
 //purpose:handoff
 func (g *Gateway) S3SecureEndpoint(ctx context.Context) (string, error) {
 	if g == nil || g.Container == nil || g.tlsPort == 0 {
-		return "", errors.New("RGW native TLS listener is not configured")
+		return "", servicehook.Invalid(errors.New("RGW native TLS listener is not configured"))
 	}
 	if g.publicAddress != "" && g.publicAddress != "127.0.0.1" {
 		return "https://" + net.JoinHostPort(g.publicAddress, strconv.Itoa(g.tlsPort)), nil
 	}
-	return g.PortEndpoint(ctx, strconv.Itoa(g.tlsPort)+"/tcp", "https")
+	endpoint, err := g.PortEndpoint(ctx, strconv.Itoa(g.tlsPort)+"/tcp", "https")
+	return endpoint, faulthook.ClassifyDocker(ctx, err)
 }
 
 // The startup probe verifies private socket ownership and the exact configured
@@ -498,7 +509,7 @@ func (p rgwTLSProbe) attempt(ctx context.Context, target wait.StrategyTarget, ad
 	if code != 0 {
 		return errors.New("RGW does not yet own its TLS listener"), nil
 	}
-	if _, err := servicehook.Command(ctx, servicehook.CLI(p.cluster), "python3", "-c", rgwTLSReady, address, p.port, p.fingerprint); err != nil {
+	if _, err := servicehook.Command(ctx, servicehook.CLI(p.cluster), "python3", "-I", "-c", rgwTLSReady, address, p.port, p.fingerprint); err != nil {
 		return err, nil
 	}
 	return nil, nil

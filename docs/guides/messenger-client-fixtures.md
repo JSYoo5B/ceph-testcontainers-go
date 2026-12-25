@@ -16,9 +16,27 @@ readiness, not a client's protocol implementation.
 
 ## Profiles
 
+Run `TestTentacleHeldSessionRecovery` locally with the 20.2.5 essential,
+client, cephfs and rgw images. See the [local command](../../internal/integration/messenger_tentacle_recovery_test.go).
+The regression stops all MONs for 15 s, uses 48 s MON and service tickets
+and keeps one librados handle idle for 98 s before and after the outage.
+The longer lifetime leaves time to reconnect. The held client limits
+`mon_client_hunt_interval_max_multiple` to 3.375 so that a pending hunt
+timer delays the next check by at most 10.125 s at the 3 s base interval.
+
+For the timing diagnostic, prefix the same command with
+`CEPH_TEST_TENTACLE_RECOVERY=short-tickets`. It keeps the 15 s outage,
+12 s tickets, 26 s idle intervals and native hunt defaults. A refusal on
+reconnect or a delayed refresh can strand the held session even when
+fresh commands work. Both modes fail on a lost or replaced session.
+
+The supported releases accepted by `/ci run messenger_tentacle_recovery`
+exclude 20.2.5. On those releases the fixture skips and the runner reports
+`incomplete-skipped-fixture` before testing recovery.
+
 | Profile input | Values | Fixture options | Proven by |
 | --- | --- | --- | --- |
-| Image | Tentacle 20.2.4, Tentacle 20.2.3 | `ceph.Run(ctx, image, ...)` | every test below; `TestMessengerClientProfileWithoutKeyTypes` runs 20.2.3 |
+| Image | Tentacle 20.2.6, 20.2.5 and 20.2.3 | `ceph.Run(ctx, image, ...)` | 20.2.6 by default. The held-session comparison requires 20.2.5. `TestMessengerClientProfileWithoutKeyTypes` runs 20.2.3 |
 | Messenger v1 | never bound or advertised | `NetworkConfig.WithMessengerMode(MessengerV2Only)`, or `MessengerV2Secure` | every profile |
 | Monitors | three | `ClusterConfig.WithMonitorCount(3)` | every profile |
 | Managers | two | `ClusterConfig.WithManagerCount(2)` | every profile but the next |
@@ -26,7 +44,7 @@ readiness, not a client's protocol implementation.
 | OSD | none | `ClusterConfig.WithNoInitialOSDs` | `TestMessengerClientProfileSecure` |
 | | one MemStore OSD | `ClusterConfig.WithOSDCount(1).WithPoolDefaults(1, 1)`, `OSDStorage.WithObjectStore(OSDMemStore)` | `TestMessengerClientProfileCRC` |
 | CRUSH and pool | legacy tunables, a straw root, a rule that chooses OSDs; a pool with one PG and size 1; no pool with `hashpspool`, `.mgr` included | compile the map with `crushtool` and install it with `osd setcrushmap`; `osd_pool_default_flag_hashpspool = false` in a `WithConfigFile` `[global]` section; `CreatePool(ceph.PoolConfig{PGNum: 1, Replicas: 1, MinSize: 1, NoHashPSPool: true})` | `TestMessengerClientProfileCRC`, `TestOSDMemStoreLegacyPlacement`, `TestRADOSMutationContracts` |
-| Key type / service cipher | `aes256k`/`aes256k` | `WithAuth(ceph.AuthConfig{KeyType: ceph.CipherAES256K})` | `TestMessengerClientProfileSecure` |
+| Key type / service cipher | `aes256k`/`aes256k` | `WithAuthConfig(ceph.AuthConfig{KeyType: ceph.CipherAES256K})` | `TestMessengerClientProfileSecure` |
 | | `aes`/`aes` | `AuthConfig{KeyType: ceph.CipherAES}` | `TestMessengerClientProfileModeRejection/managers` |
 | | `aes`/`aes256k` | `AuthConfig{KeyType: ceph.CipherAES, ServiceCipher: ceph.CipherAES256K}` | `TestMessengerClientProfileCRC/bridge` |
 | | `aes256k`/`aes` | `AuthConfig{KeyType: ceph.CipherAES256K, ServiceCipher: ceph.CipherAES}` | `TestAuthCiphersAndTicketLifetimes` |
@@ -57,7 +75,8 @@ clears the flag only on the pool that `CreatePool` creates, and Ceph creates
 `osd_pool_default_flag_hashpspool = false`. Check every pool's flags with
 `Observer.Pools` and `Pool.Status`.
 
-An image without `ceph-authtool --key-type`, such as Tentacle 20.2.3 or Squid,
+Squid from 19.2.6 and Tentacle from 20.2.4 default to `aes256k`. An image
+without `ceph-authtool --key-type`, such as Tentacle 20.2.3 or Squid 19.2.5,
 makes only AES keys. `Run` refuses a profile that needs `aes256k` with
 `ceph.ErrUnsupported` before any daemon starts; it does not fall back to AES.
 
@@ -103,9 +122,9 @@ drops out of the MgrMap. Compare global IDs, not entity names.
 that each owned MON logged for its entity since that process started (the
 three refused reclaims with their global ID, and `unexpected key`, which
 names none). Each source has a status; only `complete` shows that a refusal it
-does not list was not logged. A MGR on Squid logs its MonClient refusal only at
-debug level 10, so its own side stays empty at the default level; the MON side
-still names the global IDs. A MGR that respawns, after `mgr fail` for
+does not list was not logged. Squid 19.2.7 logs the MonClient refusal at the
+default level. The collector reads the MGR first, so the MON refusal can
+appear one collection before the corresponding MGR line. A MGR that respawns, after `mgr fail` for
 example, can be refused before its new process logs its start line, so the
 process starts at the `respawn  exe_path` line of the one it replaced; a
 scan for the last `ceph version` line attributes that refusal to the
@@ -800,6 +819,51 @@ alone, so a PG-wide BLOCK never stands in for an object backoff.
 `messenger_backoff_fixture_test.go` tests the parsing and both scopes without
 Docker.
 
+## Read an unfound object
+
+**Use a separate disposable cluster for each outcome.** `osd lost` and
+`mark_unfound_lost` discard data and cannot be undone. The first marks an
+entire OSD lost. The second resolves every unfound object in the PG. Never
+bring a lost OSD back into this test.
+
+`TestOSDUnfoundObjectReceipt` starts with one replicated PG, two replicas
+and `min_size` 1. Call the replica A and the original primary B.
+
+1. Write version 1 and wait for both copies to be clean. Hold `noout`,
+   `norecover` and `nobackfill` with `override.SetOSDFlag`.
+2. Stop A, wait for B to be active alone and write version 2. Restart A.
+   Wait for an **active**, degraded PG with both OSDs acting and B still
+   primary. Skipping this interval can leave the PG down when B stops.
+3. Enable Messenger logging on A and start a python-rados client. Let it
+   stat the object before stopping B. Leave `osd_backoff_on_unfound` at
+   its default.
+4. Stop B. Require an active PG on A with `ObjectsUnfound` equal to one
+   in `Pool.PGs`. Check the name with `ceph pg <pgid> list_unfound`.
+   Restore the recovery and backfill flags.
+5. Submit one asynchronous read on the retained client. Check that it is
+   still pending when A receives the ACK_BLOCK for the object's BLOCK.
+   Match the session, request, PG, backoff ID, range and epoch as above.
+
+For the return path, restart B and restore `noout`. For either loss path,
+keep B stopped, use `Container.Ceph` to run
+`ceph osd lost <B> --yes-i-really-mean-it`, then run
+`ceph pg <pgid> mark_unfound_lost revert` or
+`ceph pg <pgid> mark_unfound_lost delete` once A has the lost mark.
+
+Each `OSD_UNFOUND_OBJECT_RECEIPT` records the fresh read separately from
+the read that was already pending. The payload hashes distinguish the two
+writes even when recovery changes the object's internal version.
+
+| Resolution | Fresh read | Retained read |
+| --- | --- | --- |
+| B returns | Version 2 | A sends UNBLOCK, B replies with version 2 and the PG becomes clean |
+| `revert` | Version 1 | Still pending without UNBLOCK for 30 seconds after the fresh read |
+| `delete` | No such object | A sends UNBLOCK and replies with ENOENT (−2) |
+
+The revert observation ends after 30 seconds. It does not establish when
+the retained read will finish. Open a fresh session to check the reverted
+data independently of that backoff.
+
 ## Held replies
 
 A backoff holds an operation inside the protocol. A consumer that stops
@@ -852,6 +916,66 @@ point. `/proc/net/tcp` is Linux's, so the containers must run on a Linux
 kernel; Docker Desktop's VM provides one. `messenger_held_reply_fixture_test.go`
 tests the socket table parser, the pairing of both ends and the delivery
 judgement, including a write that has not run yet, without Docker.
+
+## Catch up after OSDMap trimming
+
+Run this on a dedicated cluster. Trimming changes the history available
+to every client. Restoring the settings cannot recover discarded epochs.
+`TestPausedClientOSDMapCatchUp` uses one OSD and a clean one-PG pool.
+It runs the same pause twice, first at the defaults and then with these
+`override.SetConfig` values.
+
+| Section | Setting | Default | Trim run |
+| --- | --- | ---: | ---: |
+| `mon` | `mon_min_osdmap_epochs` | 500 | 10 |
+| `mon` | `paxos_service_trim_min` | 250 | 10 |
+| `osd` | `osd_beacon_report_interval` (seconds) | 300 | 5 |
+
+At the defaults, a fresh cluster needs roughly 750 epochs before it can
+discard the first batch. The MON also needs the last clean epoch of every
+PG, including those in `.mgr`. Shortening the beacon interval lets the OSD
+report progress during the test. Register each handle's `Restore` with
+`t.Cleanup` immediately, even when the change returns an error. Give each
+cleanup a fresh bounded context.
+
+1. Start a separate `WithClient` container for each round. `fault.Pause`
+   refuses the container running the control CLI. Run a single librados
+   process with `RunNativeCommand`, an admin socket and a `NativeInput`
+   for step commands. Keep the librados handle and IO context open. Write
+   a known object and record the PID.
+2. Change the pool's `max_objects` quota once and call
+   `wait_for_latest_osdmap()` in the client. The first map alone can leave
+   the epoch gauge at zero. Read `map_epoch` (E), `map_full` and `map_inc`
+   from `ceph --admin-daemon <socket> perf dump objecter`. Require E > 0.
+3. Call `fault.Pause(ctx, cluster, client)`. Register `Resume` for any
+   returned lease before checking the error. It must run before stopping
+   the process, removing the container or restoring settings on failure.
+   From the control CLI, run `ceph osd pool set-quota <pool> max_objects <n>`
+   60 times, changing the value each time well above the object count.
+   This exceeds the 40 epochs an OSD can share by default
+   (`osd_map_share_max_epochs`). A smaller gap can close with incrementals
+   even after the MON trims.
+4. Read `osdmap_first_committed` and `osdmap_last_committed` from
+   `ceph report`. Require last ≥ E + 60. For the control, require first ≤ E + 1.
+   For the trim run, wait up to two minutes for first > E + 2 before
+   resuming. E + 1 might already be queued in the socket. If the wait
+   expires, fail the test and inspect PG cleanliness and the live settings.
+5. Resume and have the same PID read and compare the original bytes,
+   write a round-specific value and wait for the latest map. Read the
+   counters again. A second client in another container must read back
+   the new value with `rados get`.
+
+In `PAUSED_OSDMAP_RECEIPT`, `after` must reach at least `last`. The
+`full` and `inc` fields are deltas. The control requires zero full maps
+and one incremental per epoch advanced. After trimming, require at least
+one full map and fewer incrementals than the epoch difference. These
+counters distinguish a full map from successful I/O alone. They do not
+identify which daemon delivered it.
+
+A pause can also trigger a reconnect. The client can reopen its MON
+session after `mon_client_ping_timeout` (30 seconds by default). Beyond
+`mon_session_timeout` (300 seconds by default), the MON itself can expire
+the session. Keep the process alive across any such reconnect.
 
 ## Authentication refusal causes
 
@@ -918,7 +1042,7 @@ described in
   it with `ceph mon dump`.
 - **MonMap ciphers.** With `KeyType` set, the fixture writes all three MonMap
   ciphers; `auth_allowed_ciphers` defaults to the distinct types of `KeyType`,
-  `ServiceCipher` and `PreferredCipher`. Without `WithAuth` the release
+  `ServiceCipher` and `PreferredCipher`. Without `WithAuthConfig` the release
   defaults apply.
 - **Connections between daemons.** `ms_cluster_mode` and
   `ms_mon_cluster_mode` keep Ceph's defaults (both modes) except under
@@ -926,10 +1050,10 @@ described in
   `override.SetConfig` can change them.
 - **Ticket lifetimes.** `AuthConfig.MonTicketTTL` and `ServiceTicketTTL` write
   them into `ceph.conf` at bootstrap, which takes precedence over a central
-  `override.SetConfig` entry; set them with `WithAuth`.
+  `override.SetConfig` entry; set them with `WithAuthConfig`.
 - **Short MON tickets.** Under ten seconds, a MON client that renews late is
   refused with `EACCES` and does not authenticate again (see
-  WithAuth); this is Ceph's MON client
+  WithAuthConfig); this is Ceph's MON client
   behaviour. A MGR busy loading modules can lose its session this way and
   abort, which is why the 1.5 s profile is optional. With 1.5 s MON tickets on
   Tentacle with AES256K keys, native librados sessions and MGR commands stop

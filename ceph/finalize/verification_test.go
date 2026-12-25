@@ -36,6 +36,7 @@ type fakeVerifyContainer struct {
 	inspectErr error
 	driver     string
 	maxSize    string
+	logMode    string
 	tty        bool
 	// lines are the log lines, each with its engine timestamp.
 	lines []fakeLogLine
@@ -93,7 +94,7 @@ func (d *fakeVerifyDocker) ContainerInspect(ctx context.Context, id string, _ mo
 	if driver == "" {
 		driver = "json-file"
 	}
-	options := map[string]string{}
+	options := map[string]string{"mode": ctr.logMode}
 	if ctr.maxSize != "" {
 		options["max-size"] = ctr.maxSize
 	}
@@ -321,7 +322,7 @@ func TestVerificationOrdinaryRunIsClean(t *testing.T) {
 	if _, ok := fx.docker.logOptions["cli"]; ok {
 		t.Fatal("the control container was read as a source")
 	}
-	if len(report.Notes) == 0 || report.Images.Essential == "" || report.Cluster != "cluster-id" {
+	if !strings.Contains(strings.Join(report.Notes, " "), "mode=non-blocking") || report.Images.Essential == "" || report.Cluster != "cluster-id" {
 		t.Fatalf("report %+v", report)
 	}
 }
@@ -346,9 +347,10 @@ func TestVerificationNewCrashesByIdentity(t *testing.T) {
 	})
 	t.Run("pre-existing crash in a new directory listing", func(t *testing.T) {
 		fx := newVerifyFixture()
+		osd := fx.docker.containers["osd0"]
+		osd.crashes = append(osd.crashes, "2026-10-23T00:54:00Z_older")
 		v := fx.activate(t)
-		// The same crash ID is still there, now listed after another file.
-		fx.docker.containers["osd0"].crashes = []string{"2026-10-23T00:55:00Z_pre"}
+		slices.Reverse(osd.crashes)
 		if report := fx.evaluate(t, v); report.Outcome != VerificationClean {
 			t.Fatalf("pre-existing crash counted: %+v", report.Crashes)
 		}
@@ -528,8 +530,6 @@ func TestVerificationLogExpectations(t *testing.T) {
 	})
 }
 
-// A required expectation that nothing matched fails, as does one matched
-// fewer than MinCount times; an unmatched permission does not.
 // Expectations match the whole redacted line, not the bounded text a
 // finding keeps.
 func TestVerificationMatchesBeyondTheFindingText(t *testing.T) {
@@ -579,6 +579,7 @@ func TestVerificationEvaluationWaitIsBounded(t *testing.T) {
 	}
 }
 
+// Required expectations must reach MinCount. Permissions may go unmatched.
 func TestVerificationRequiredExpectations(t *testing.T) {
 	fx := newVerifyFixture()
 	fx.config.Logs = []LogExpectation{{Name: "may-warn", Pattern: `OSD_DOWN`}}
@@ -616,6 +617,7 @@ func TestVerificationGapsAreIncomplete(t *testing.T) {
 			logs: "osd.1: restarted since the activation", crash: "osd.1: restarted since the activation"},
 		{name: "inaccessible container", mutate: func(fx *verifyFixture) { fx.docker.containers["mon"].inspectErr = errors.New("permission denied") },
 			logs: "mon.a: permission denied", crash: "mon.a: permission denied"},
+		{name: "non-blocking log delivery", mutate: func(fx *verifyFixture) { fx.docker.containers["mon"].logMode = "non-blocking" }, logs: "mon.a: non-blocking log delivery can drop lines"},
 		{name: "rotating log driver", mutate: func(fx *verifyFixture) { fx.docker.containers["mon"].maxSize = "10m" },
 			logs: "mon.a: the json-file driver rotates at max-size 10m"},
 		{name: "unsupported log driver", mutate: func(fx *verifyFixture) { fx.docker.containers["mon"].driver = "local" },

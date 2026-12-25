@@ -3,7 +3,7 @@ name: Required Short
 on:
   pull_request:
     branches: [develop]
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened]
 
 permissions:
   contents: read

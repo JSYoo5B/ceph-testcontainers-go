@@ -81,7 +81,7 @@ func (p *Placement) resumeRestart(ctx context.Context, g *gwbase.Core, wanted re
 		return false, nil
 	}
 	if resumed.Replaced {
-		return false, errors.New("the RGW generation awaiting placement verification was replaced; request a fresh activation for the current gateway")
+		return false, servicehook.Invalid(errors.New("the RGW generation awaiting placement verification was replaced; request a fresh activation for the current gateway"))
 	}
 	wanted.exact = wanted.exact || owner.policy.exact
 	wanted.published = wanted.published || owner.policy.published

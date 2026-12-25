@@ -25,6 +25,7 @@ type Snapshot struct {
 	Current     uint64               `json:"current"`
 	Events      map[string]uint64    `json:"events"`
 	Pressure    string               `json:"pressure"`
+	Refused     string               `json:"refused"`
 	Unavailable string               `json:"unavailable"`
 	Error       string               `json:"error"`
 }
@@ -48,8 +49,8 @@ func HelperOptions() []testcontainers.ContainerCustomizer {
 }
 
 // Start provisions the controller outside the target cgroup.
-func Start(ctx context.Context, image string) (testcontainers.Container, error) {
-	return cgrouplimit.Start(ctx, image, "memory-limit-helper", "memory")
+func Start(ctx context.Context, image string, opts ...testcontainers.ContainerCustomizer) (testcontainers.Container, error) {
+	return cgrouplimit.Start(ctx, image, "memory-limit-helper", "memory", opts...)
 }
 
 // Command builds the shared helper command, also used by preflight probes.
@@ -88,7 +89,7 @@ func Parse(data []byte) (Snapshot, error) {
 	if err := json.Unmarshal(data, &snapshot); err != nil {
 		return snapshot, err
 	}
-	if err := cgrouplimit.Failure(snapshot.Unavailable, snapshot.Error); err != nil {
+	if err := cgrouplimit.Failure(snapshot.Unavailable, snapshot.Refused, snapshot.Error); err != nil {
 		return snapshot, err
 	}
 	var fields map[string]json.RawMessage

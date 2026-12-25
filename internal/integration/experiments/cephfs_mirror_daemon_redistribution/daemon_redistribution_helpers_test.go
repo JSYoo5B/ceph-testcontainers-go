@@ -4,6 +4,7 @@ package cephfs_mirror_daemon_redistribution_test
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"strconv"
@@ -129,6 +130,8 @@ func redistributionCandidate(prior, current map[string]bool, survivor string) st
 	return ""
 }
 
+var errRedistributionInFlight = errors.New("directory reassignment in progress")
+
 // judgeRedistribution requires matching peer membership on both sides of
 // the distribution read. A complete 4/0 map differs from unreadable or stale
 // evidence. Only keeping all directories on the survivor is the target
@@ -164,6 +167,9 @@ func judgeRedistribution(raw []byte, expected, before, after redistributionMembe
 	moved, err := count(replacement)
 	if err != nil {
 		return false, err
+	}
+	if kept+moved < total {
+		return false, errRedistributionInFlight
 	}
 	if kept+moved != total {
 		return false, fmt.Errorf("distribution accounts for %d directories, want %d", kept+moved, total)

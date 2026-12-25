@@ -11,7 +11,7 @@ import (
 // OSD directly and disclose only the option the test needs.
 func ExampleOSDContainer_EffectiveConfig() {
 	ctx := context.Background()
-	cluster, err := ceph.Run(ctx, "quay.io/ceph/ceph:v20.2.5")
+	cluster, err := ceph.Run(ctx, "quay.io/ceph/ceph:v20.2.6")
 	if cluster != nil {
 		defer func() { _ = cluster.Terminate(context.Background()) }()
 	}

@@ -604,3 +604,23 @@ func TestMonitorRemovalRetiresTheStoreOfTheRemovedMonitor(t *testing.T) {
 		t.Fatalf("a re-added b must get a new store: %v", err)
 	}
 }
+
+func TestMonitorRemovalRetriesSkipOtherDeletedMonitors(t *testing.T) {
+	control := &monitorLifecycleControl{members: []string{"a", "b", "c", "d", "e"}, quorum: []string{"a", "b", "c", "d", "e"}, copyErr: errors.New("copy unavailable")}
+	c := monitorLifecycleFixture(control)
+	for _, name := range []string{"b", "c"} {
+		c.members.roster.addMonitor(name, &MonitorContainer{Container: &monitorLifecycleDaemon{}, DaemonName: name})
+		if err := monitorHandle(t, t.Context(), c, name).Remove(t.Context()); !errors.Is(err, control.copyErr) {
+			t.Fatal(err)
+		}
+	}
+	control.copyErr = nil
+	for _, name := range []string{"b", "c"} {
+		if err := monitorHandle(t, t.Context(), c, name).Remove(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if control.removals != 2 || len(c.members.removedMonitors) != 0 {
+		t.Fatal("replayed or unfinished removal")
+	}
+}

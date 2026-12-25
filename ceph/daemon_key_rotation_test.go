@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
@@ -58,6 +59,8 @@ func TestRotateKeyRefusesBeforeRunningCommands(t *testing.T) {
 // commands that may still apply. Faults change one occurrence of an
 // operation, counted per operation.
 type rotationWorld struct {
+	commitDelay            time.Duration
+	failReadback           bool
 	current, pending, live string
 	// daemonFiles holds the daemon container's files, keyring files and
 	// staged copies alike.
@@ -596,6 +599,9 @@ func (w *rotationWorld) mutation(path, command, session, input string) rotationR
 	if op == "" {
 		return rotationReply{code: 1, stderr: "unexpected MON command " + command}
 	}
+	if op == "commit" {
+		time.Sleep(w.commitDelay)
+	}
 	if effect, faulted := w.fault("connect"); faulted && effect == failsBefore {
 		return rotationReply{code: 1, stderr: "injected connect failure"}
 	}
@@ -681,6 +687,9 @@ func (w *rotationWorld) run(args []string, session string) rotationReply {
 	case command == "quorum_status --format json":
 		return rotationReply{stdout: w.quorumStatus()}
 	case command == "auth get osd.0 --format json":
+		if w.failReadback && w.counts["commit"] > 0 {
+			return rotationReply{code: 1}
+		}
 		return rotationReply{stdout: w.entry()}
 	case len(fields) >= 3 && fields[0] == "auth" && (fields[1] == "get" || fields[1] == "del") && strings.HasPrefix(fields[2], "client."):
 		client, ok := w.clients[fields[2]]
@@ -1418,4 +1427,18 @@ func TestRotateDaemonKeyWaitsForKeyringWrites(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRotateDaemonKeyReadbackAfterSlowCommit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for _, fail := range []bool{false, true} {
+			w := newRotationWorld()
+			w.commitDelay = 31 * time.Second
+			w.failReadback = fail
+			err := osdHandle(t, t.Context(), rotationCluster(w), 0).RotateKey(t.Context())
+			if !fail && err != nil || fail && (err == nil || !strings.Contains(err.Error(), "outcome is unknown") || strings.Contains(err.Error(), "without applying")) {
+				t.Fatalf("read failure %t: %v", fail, err)
+			}
+		}
+	})
 }

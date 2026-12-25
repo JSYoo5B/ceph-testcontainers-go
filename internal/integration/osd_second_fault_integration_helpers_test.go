@@ -432,19 +432,20 @@ func testOSDSecondFaultPool(t *testing.T, erasure bool) {
 			}
 		})
 	}
+	options := targetedJSON[[]string](t, ctx, cluster, "config", "ls")
+	settings, err := secondFaultSettings(options)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var sleeps []*override.ConfigHandle
-	for _, setting := range []ceph.ConfigSetting{
-		{Section: "osd", Name: "osd_op_queue", Value: "wpq"},
-		{Section: "osd", Name: "osd_recovery_sleep", Value: "0.5"},
-		{Section: "osd", Name: "osd_recovery_sleep_degraded", Value: "0.5"},
-	} {
+	for _, setting := range settings {
 		handle, err := override.SetConfig(ctx, cluster, setting)
 		restore(setting.Name, handle.Restore)
 		if setting.Name != "osd_op_queue" {
 			sleeps = append(sleeps, handle)
 		}
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("set %s: %v", setting.Name, err)
 		}
 	}
 	// A short, always-trimmed PG log keeps a spare that has no copy of the PG
@@ -463,11 +464,13 @@ func testOSDSecondFaultPool(t *testing.T, erasure bool) {
 		}
 	}
 	for _, osd := range clusteraccess.OSDs(t, cluster) {
-		for name, want := range map[string]string{"osd_op_queue": "wpq", "osd_recovery_sleep": "0.5"} {
+		for _, setting := range settings {
+			name, want := setting.Name, setting.Value
 			out, err := cluster.Ceph(ctx, "tell", "osd."+strconv.Itoa(osd.ID), "config", "get", name)
 			var effective map[string]string
-			if err != nil || json.Unmarshal(out, &effective) != nil || (name == "osd_op_queue" && effective[name] != want) || (name != "osd_op_queue" && !abruptSameNumber(effective[name], want)) {
-				t.Fatalf("osd.%d effective %s: %s: %v, want %s", osd.ID, name, out, err, want)
+			decodeErr := json.Unmarshal(out, &effective)
+			if err != nil || decodeErr != nil || (name == "osd_op_queue" && effective[name] != want) || (name != "osd_op_queue" && !abruptSameNumber(effective[name], want)) {
+				t.Fatalf("osd.%d effective %s=%q, want %q (command=%v decode=%v output=%s)", osd.ID, name, effective[name], want, err, decodeErr, out)
 			}
 		}
 	}
@@ -782,4 +785,22 @@ func testOSDSecondFaultPool(t *testing.T, erasure bool) {
 	if erasure {
 		t.Logf("EC_RECONSTRUCTION_RECEIPT %s", receipt)
 	}
+}
+
+// Quincy uses the general recovery sleep even for degraded PGs. Where a
+// separate sleep exists it must also be set and verified on every OSD.
+func secondFaultSettings(names []string) ([]ceph.ConfigSetting, error) {
+	settings := []ceph.ConfigSetting{
+		{Section: "osd", Name: "osd_op_queue", Value: "wpq"},
+		{Section: "osd", Name: "osd_recovery_sleep", Value: "0.5"},
+	}
+	for _, setting := range settings {
+		if !slices.Contains(names, setting.Name) {
+			return nil, fmt.Errorf("missing required option %s", setting.Name)
+		}
+	}
+	if slices.Contains(names, "osd_recovery_sleep_degraded") {
+		settings = append(settings, ceph.ConfigSetting{Section: "osd", Name: "osd_recovery_sleep_degraded", Value: "0.5"})
+	}
+	return settings, nil
 }

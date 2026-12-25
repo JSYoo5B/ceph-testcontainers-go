@@ -82,7 +82,7 @@ func (dm daemonMaps) quorum(ctx context.Context) (QuorumStatus, error) {
 func (c *Container) waitForQuorum(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
 	defer cancel()
-	return clusterutil.Poll(ctx, func() (bool, error) {
+	return c.pollCluster(ctx, func() (bool, error) {
 		status, err := daemonMaps{c.conn()}.quorum(ctx)
 		return status.hasMajority(), err
 	})
@@ -98,6 +98,8 @@ func (c *Container) waitForQuorum(ctx context.Context) error {
 // essential image. Options are validated before the topology lock is taken or
 // anything is created.
 //
+// In stretch mode, declare a data zone for each additional MON with
+// ZoneConfig.WithMonitorZones. Other placements return ErrInvalidRequest.
 // Names already in the monmap are refused, and a can never be reused. The
 // first call also starts the independent control container. After joining, it
 // copies the new quorum's addresses into the mon_host of every owned daemon's
@@ -108,6 +110,17 @@ func (c *Container) waitForQuorum(ctx context.Context) error {
 //
 //purpose:construction,condition
 func (c *Container) AddMonitor(ctx context.Context, name string, opts ...DaemonOptions) (*MonitorContainer, error) {
+	if z := c.settings.zones; z.stretch() {
+		declared := slices.ContainsFunc(z.monitors, func(p DaemonZone) bool { return p.Name == name })
+		if !declared || z.monitorZone(name) == z.monitorZone(z.tiebreaker) {
+			return nil, invalidRequest("stretch mode requires a data zone for monitor %q in WithMonitorZones", name)
+		}
+	}
+	return c.addMonitor(ctx, name, opts...)
+}
+
+// Run has already validated the initial MONs, including the tiebreaker.
+func (c *Container) addMonitor(ctx context.Context, name string, opts ...DaemonOptions) (*MonitorContainer, error) {
 	if err := validateDaemonName("monitor", name); err != nil {
 		return nil, err
 	}
@@ -133,7 +146,7 @@ func (c *Container) AddMonitor(ctx context.Context, name string, opts ...DaemonO
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
 	defer cancel()
-	key, monmap, err := c.monitorJoinMaterial(ctx, name)
+	join, err := c.monitorJoinMaterial(ctx, name)
 	if err != nil {
 		return nil, err
 	}
@@ -147,7 +160,7 @@ func (c *Container) AddMonitor(ctx context.Context, name string, opts ...DaemonO
 	if daemon.clock {
 		c.recordClockArming(name)
 	}
-	join := monitorJoin{name: name, config: config, key: key, monmap: monmap}
+	join.config = config
 	if err := c.startJoiningMonitor(ctx, mon, join); err != nil {
 		return mon, withStartupContext(ctx, "", err, startupTarget{"mon." + name, mon.Container})
 	}
@@ -173,6 +186,7 @@ func monitorJoinConfig(bootstrap []byte) ([]byte, error) {
 // monitorJoin is what a joining MON starts from: the cluster configuration
 // without the initial-members line, the shared mon. key and the live monmap.
 type monitorJoin struct {
+	endpoint            testcontainers.ContainerCustomizer
 	name                string
 	config, key, monmap []byte
 	// clock asks for clock instrumentation of this container even when the
@@ -184,15 +198,20 @@ type monitorJoin struct {
 // monitorJoinMaterial refuses a name the live monmap already has, starts the
 // independent CLI control and reads the shared mon. key and the live monmap.
 // The caller holds c.mu.
-func (c *Container) monitorJoinMaterial(ctx context.Context, name string) (key, monmap []byte, err error) {
+func (c *Container) monitorJoinMaterial(ctx context.Context, name string) (monitorJoin, error) {
+	join := monitorJoin{name: name}
 	status, err := daemonMaps{c.conn()}.quorum(ctx)
 	if err != nil {
-		return nil, nil, fmt.Errorf("inspect monitor membership: %w", err)
+		return join, fmt.Errorf("inspect monitor membership: %w", err)
 	}
 	if status.hasMonitor(name) {
-		return nil, nil, invalidRequest("monitor %s is already registered", name)
+		return join, invalidRequest("monitor %s is already registered", name)
 	}
-	return c.monitorReplacementMaterial(ctx)
+	join.key, join.monmap, err = c.monitorReplacementMaterial(ctx)
+	if err == nil && !c.settings.hostNetwork {
+		join.endpoint, err = c.joinBridgeEndpoint(ctx, status)
+	}
+	return join, err
 }
 
 // startJoiningMonitor starts mon's container. On the host network it reserves
@@ -200,9 +219,6 @@ func (c *Container) monitorJoinMaterial(ctx context.Context, name string) (key, 
 // any other failure, or the last attempt's, returns with mon still owned. The
 // caller holds c.mu.
 func (c *Container) startJoiningMonitor(ctx context.Context, mon *MonitorContainer, join monitorJoin) error {
-	if err := c.prepareMonitorCapacity(ctx, join.name); err != nil {
-		return err
-	}
 	if c.settings.monitorVolume {
 		// The first generation of the MON's own store volume. The admin
 		// socket is cleared before every creation, so that a socket a MON
@@ -228,11 +244,16 @@ func (c *Container) startJoiningMonitor(ctx context.Context, mon *MonitorContain
 	ctr, err := c.startMonitorRetryingPorts(ctx, monitorPortStart{
 		host: c.settings.hostNetwork,
 		attempt: func(ctx context.Context) (testcontainers.Container, bool, error) {
+			// A failed bootstrap can persist its lost port in store.db.
+			if err := c.prepareMonitorCapacity(ctx, join.name); err != nil {
+				return nil, false, err
+			}
+
 			if !c.settings.hostNetwork {
 				ctr, err := create(ctx, nil)
 				return ctr, false, err
 			}
-			ctr, _, started, err := c.startOnLeasedPorts(ctx, c.settings.essentialImage, c.staticFacts().PublicAddress, create)
+			ctr, _, started, err := c.startOnLeasedPorts(ctx, false, c.settings.essentialImage, c.staticFacts().PublicAddress, create)
 			return ctr, started, err
 		},
 		discard: terminateLostPortsMonitor,
@@ -264,7 +285,10 @@ func (c *Container) monitorJoinOptions(join monitorJoin, ports []int) []testcont
 		portEnv["CEPH_PUBLIC_ADDRESS"] = c.staticFacts().PublicAddress
 		opts = append(opts, testcontainers.WithNoStart(), testcontainers.WithEnv(portEnv))
 	} else {
-		opts = append(opts, keepMonitorAddress(c.staticFacts().NetworkName))
+		opts = append(opts, c.nets.keepMonitorAddress(c.staticFacts().NetworkName, join.name))
+		if join.endpoint != nil {
+			opts = append(opts, join.endpoint)
+		}
 	}
 	opts = append(opts, c.boundedStores.mount("mon."+join.name, "/var/lib/ceph/mon/ceph-"+join.name)...)
 	opts = append(opts, c.runDir.mounts()...)
@@ -317,6 +341,15 @@ func (t monitorTopology) retireMonitor(ctx context.Context, handle *MonitorConta
 	}
 	member := status.hasMonitor(name)
 	if member {
+		if t.settings.zones.stretch() {
+			membership, err := readStretchMonMap(ctx, t.conn)
+			if err != nil {
+				return err
+			}
+			if err := membership.checkRemoval(name); err != nil {
+				return err
+			}
+		}
 		if _, safe := status.quorumWithout(name); !safe {
 			return invalidRequest("removing this monitor would lose quorum; add a replacement first")
 		}
@@ -357,9 +390,13 @@ func (t monitorTopology) retireMonitor(ctx context.Context, handle *MonitorConta
 	// succeeded but Docker cleanup failed. Neither case changes quorum.
 	if mon.Container != nil {
 		if err := mon.Terminate(ctx); !onlyMissingHostResource(err) {
-			return fmt.Errorf("terminate removed monitor %s container: %w", name, err)
+			return fmt.Errorf("terminate removed monitor %s container: %w", name, classifyDispatched(ctx, err))
 		}
 	}
+	if t.removedMonitors == nil {
+		t.removedMonitors = make(map[string]bool)
+	}
+	t.removedMonitors[name] = true
 	// Removing a MON can elect a new leader after the membership command has
 	// committed. Keep cleanup ownership until a fresh native view confirms the
 	// remaining quorum and the control client's bootstrap addresses are copied.
@@ -372,6 +409,7 @@ func (t monitorTopology) retireMonitor(ctx context.Context, handle *MonitorConta
 	if err := t.monStores.Retire(ctx, name); err != nil {
 		return fmt.Errorf("release the store of removed monitor %s: %w", name, err)
 	}
+	delete(t.removedMonitors, name)
 	// MON a is the embedded first container until a replacement moved it
 	// into the roster (replaceMonitor).
 	if t.roster.monitor(name) == mon {
@@ -403,7 +441,7 @@ func (t monitorTopology) refreshMonitorConfig(ctx context.Context) error {
 //purpose:condition,handoff
 func (c *Container) RefreshMonitorConfig(ctx context.Context) error {
 	if c == nil {
-		return errors.New("ceph cluster is unavailable")
+		return invalid(errors.New("ceph cluster is unavailable"))
 	}
 	if err := c.lockTopologyStep(ctx); err != nil {
 		return err

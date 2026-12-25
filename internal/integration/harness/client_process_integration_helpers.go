@@ -104,7 +104,7 @@ func checkedExec(ctx context.Context, ctr testcontainers.Container, combined boo
 
 func mustExec(t *testing.T, ctx context.Context, ctr testcontainers.Container, bound time.Duration, args ...string) []byte {
 	t.Helper()
-	code, data, err := execContainer(ctx, ctr, bound, true, args...)
+	code, data, err := execContainer(ctx, ctr, bound, false, args...)
 	if err != nil {
 		t.Fatal(err)
 	}

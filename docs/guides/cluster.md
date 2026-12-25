@@ -5,6 +5,8 @@ network. Each OSD uses a sparse BlueStore file. The daemons need neither
 systemd nor LVM. The application uses its own client, while the test can
 independently inspect the state left in Ceph.
 
+For [remote Docker Engine or Podman](remote-docker-and-podman.md), check client reachability and helper prerequisites before choosing a network.
+
 ## Usual order of use
 
 1. Choose an [image](releases-and-images.md#choosing-an-image) and the
@@ -25,7 +27,7 @@ independently inspect the state left in Ceph.
 
 ```golang
 func TestClientSetup(t *testing.T) {
-	const image = "quay.io/ceph/ceph:v20.2.5"
+	const image = "quay.io/ceph/ceph:v20.2.6"
 	ctx := t.Context()
 	cluster, err := ceph.Run(ctx, image,
 		ceph.WithClusterConfig(ceph.ClusterConfig{}.WithPools(ceph.PoolConfig{Name: "app-data", Application: "rados"})),
@@ -101,7 +103,124 @@ To direct a fault at a serving OSD, see [placement and faults](fault-injection.m
   [configuration guide](ceph-configuration.md#fixture-defaults-that-differ-from-a-stock-cluster)
   lists them.
 - **Errors** carry categories (`ErrInvalidRequest`, `ErrUnsupported`,
-  `ErrImageCapability`, `ErrEnvironmentUnavailable`, `ErrNativeFailure`) and
+  `ErrNotImplemented`, `ErrImageCapability`, `ErrEnvironmentUnavailable`, `ErrNativeFailure`) and
   `OperationError` / `NativeFailure` details. A failed daemon start carries a
   `StartupFailure` with the daemon's state and a redacted log tail; see
   [Errors](errors.md).
+
+## Fixture configuration files
+
+Import `github.com/JSYoo5B/ceph-testcontainers-go/config` to decode YAML or JSON.
+See [Editing fixture files](fixture-files.md) for syntax and schema selection.
+Copy a file from `config/examples` at your module's Git tag into your test package.
+The module cache does not populate your working directory.
+
+| File | Expected cluster with ceph.Run |
+| --- | --- |
+| [minimal.json](../../config/examples/minimal.json) | One MON, one MGR, two OSDs and no requested service |
+| [quorum.json](../../config/examples/quorum.json) | One MON only. Use WaitForQuorum because WaitForClean needs a manager. |
+| [hosts.json](../../config/examples/hosts.json) | Three MONs, one MGR and three OSDs on logical CRUSH hosts h1 through h3, with app-data replicated 3/2 across hosts on one Docker engine |
+| [regions.fixture.json](../../config/examples/regions.fixture.json) | Three MONs, two managers and three OSDs spread across east, west and central with separate public and cluster networks, zone replication 3/2 and a routing helper. Includes tc-cephfs with standby replay and two RGW gateways (default and edge). Supply CephFS and RGW role images alongside essential and client. |
+| [volumes.json](../../config/examples/volumes.json) | Ordinary daemon counts and an initialized RBD pool named volumes |
+
+Use a reachable Docker engine and a supported [aggregate image or role set](releases-and-images.md#choosing-an-image).
+Supply Essential for the daemons and Client for client commands when using separate roles.
+Add CephFS or RGW for those services.
+Images, helper images, credentials and network access stay with the caller.
+Use bridge mode for regional zones.
+
+In a Go test with context ctx and caller image img, load volumes.fixture.yaml like this.
+
+```go
+data, err := os.ReadFile("volumes.fixture.yaml")
+if err != nil {
+    t.Fatal(err)
+}
+opt, err := config.Decode(data)
+if err != nil {
+    t.Fatal(err)
+}
+cluster, err := ceph.Run(ctx, img, opt)
+if cluster != nil {
+    testcontainers.CleanupContainer(t, cluster)
+}
+if err != nil {
+    t.Fatal(err)
+}
+observer, err := ceph.Observe(cluster)
+if err != nil {
+    t.Fatal(err)
+}
+if err := observer.WaitForClean(ctx); err != nil {
+    t.Fatal(err)
+}
+if _, err := rbd.ListNamespaces(ctx, cluster, "volumes"); err != nil {
+    t.Fatal(err)
+}
+```
+
+Rename volumes to images in both the file and the client call to test a different pool.
+A generic pool with application rbd alone does not initialize its metadata.
+Pass `ceph.WithConfigFile(path)` alongside opt for [native settings](ceph-configuration.md#reserved-bootstrap-keys).
+Reserved keys still fail before startup.
+Use disjoint Go options for omitted fields.
+An explicit selection owns its setting even when equal to the default.
+For example, adding `"Count":3` beside Layout in hosts.json fails Decode with `$.OSDs: choose positive Count, None true or nonempty Layout`.
+
+### Multiple zones
+
+For one regional cluster, use regions.fixture.yaml with the same Decode and ceph.Run sequence.
+Its Zones object declares the network boundaries, quorum zone and per-daemon placements.
+Each OSD's Zone selects both its network and CRUSH bucket.
+Use IPv4 bridge networking with the declared netem helper and NET_ADMIN support.
+Attach each client with both `cluster.WithClient()` and `cluster.WithZone("east")` or another declared zone.
+The regional pool can then serve a write from east and a read from west.
+
+For RGW multisite, start independent fresh storage clusters without gateways, using minimal.json once per site.
+Register their cleanup first.
+Read [realm.fixture.yaml](../../config/examples/realm.fixture.yaml) and bind its logical references to those handles.
+This example creates two zonegroups, each with its own master, and makes us the metadata master group even though eu is declared first.
+
+```go
+data, err := os.ReadFile("realm.fixture.yaml")
+if err != nil {
+    t.Fatal(err)
+}
+opt, err := config.DecodeMultisite(data, config.MultisiteBindings{Clusters: map[string]*ceph.Container{
+    "america": america,
+    "europe": europe,
+}})
+if err != nil {
+    t.Fatal(err)
+}
+fixture, err := multisite.Run(ctx, gatewayImage, opt)
+if fixture != nil {
+    t.Cleanup(func() {
+        cleanup, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+        defer cancel()
+        if err := fixture.Terminate(cleanup); err != nil {
+            t.Error(err)
+        }
+    })
+}
+if err != nil {
+    t.Fatal(err)
+}
+if len(fixture.Zones()) != 2 {
+    t.Fatal("expected two zones")
+}
+```
+
+For two zones sharing object data, put both in one zonegroup instead.
+
+```json
+{
+  "Version": 1,
+  "Zonegroup": "global",
+  "MetadataMaster": "east",
+  "Zones": [
+    {"Name":"east", "Cluster":"america"},
+    {"Name":"west", "Cluster":"europe"}
+  ]
+}
+```

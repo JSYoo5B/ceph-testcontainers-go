@@ -124,7 +124,7 @@ func testMessengerClientUnreachableMonitor(t *testing.T) {
 		ceph.WithNetworkConfig(ceph.NetworkConfig{}.WithMessengerMode(ceph.MessengerV2Only).WithMessengerPolicy(ceph.MessengerPolicy{Monitors: modeSecure, Managers: modeSecure})))
 	auth := profileAuth(t, ctx, image, base, ceph.AuthConfig{KeyType: ceph.CipherAES256K, ServiceCipher: ceph.CipherAES256K,
 		MonTicketTTL: 12 * time.Second, ServiceTicketTTL: 12 * time.Second})
-	cluster, client := harness.NewServiceClusterWithOptions(t, image, append(base, ceph.WithAuth(auth))...)
+	cluster, client := harness.NewServiceClusterWithOptions(t, image, append(base, ceph.WithAuthConfig(auth))...)
 	waitProfileTopology(t, ctx, cluster, 3, 1)
 	running := []string{"a", "b", "c"}
 	before, _ := waitMonitorMembership(t, ctx, cluster, running, running)

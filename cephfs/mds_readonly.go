@@ -46,10 +46,11 @@ type MDSReadOnlyFault struct {
 	state *mdsReadOnlyState
 }
 
-// mdsReadOnlyState is the identity one fault captured before the command:
-// the filesystem's native identity and the target process. It does not
-// change after ForceReadOnly records it.
+// mdsReadOnlyState retains the filesystem and target process identities
+// captured before the command. ForceReadOnly sets confirmed later when
+// it observes the read-only state.
 type mdsReadOnlyState struct {
+	confirmed                       bool
 	fsID, metadataPool, defaultPool int64
 	target                          MDSDaemonStatus
 }
@@ -113,6 +114,9 @@ func (daemon *MDS) ForceReadOnly(ctx context.Context) (*MDSReadOnlyFault, error)
 	registry := filesystems(f.core.Cluster())
 	key := mdsReadOnlyKey{filesystem: f.core, gid: target.GID}
 	if state := registry.readOnlyFaults[key]; state != nil {
+		if !state.confirmed {
+			return &MDSReadOnlyFault{fleet: f, state: state}, mdsReadOnlyInvalid("read-only mode was requested but not confirmed for mds.%s (GID %d)", target.Name, target.GID)
+		}
 		return &MDSReadOnlyFault{fleet: f, state: state}, mdsReadOnlyInvalid("mds.%s (GID %d) is already read-only through this fixture; only a process replacement ends it", target.Name, target.GID)
 	}
 	if err := checkMDSProcess(ctx, f.core.Volumes(), target); err != nil {
@@ -134,7 +138,9 @@ func (daemon *MDS) ForceReadOnly(ctx context.Context) (*MDSReadOnlyFault, error)
 	if _, err := f.core.Cluster().Ceph(ctx, "tell", "mds."+gid, mdsReadOnlyCommand); err != nil {
 		return fault, fmt.Errorf("force mds.%s (GID %d) read-only: %w", target.Name, target.GID, err)
 	}
-	return fault, f.confirmMDSReadOnly(ctx, state)
+	err = f.confirmMDSReadOnly(ctx, state)
+	state.confirmed = err == nil
+	return fault, err
 }
 
 // WaitReplaced waits until the process this fault made read-only no longer

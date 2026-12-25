@@ -104,7 +104,7 @@ func TestMultiClusterRGWZonegroupRedirectEndpoint(t *testing.T) {
 	first, _ := harness.NewSingleImageCluster(t, ceph.Run, image, harness.FunctionalOSDConfig(t), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)))
 	second, _ := harness.NewSingleImageCluster(t, ceph.Run, image, harness.FunctionalOSDConfig(t), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)))
 	t.Logf("RGW_REDIRECT ceph=%s,%s", harness.StaticFacts(first).CephVersion, harness.StaticFacts(second).CephVersion)
-	fixture, err := multisite.Run(ctx, image, multisite.WithTopology(multisite.TopologyConfig{
+	fixture, err := multisite.Run(ctx, image, multisite.WithTopologyConfig(multisite.TopologyConfig{
 		MasterZonegroup: firstGroup,
 		Zonegroups: []multisite.ZonegroupConfig{
 			{Name: firstGroup, Zones: []multisite.ZoneConfig{{Name: firstZone, Cluster: first}}},

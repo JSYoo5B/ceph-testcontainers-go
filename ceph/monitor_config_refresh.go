@@ -94,7 +94,7 @@ func (t monitorTopology) refreshMonitorConfigAfterRemoval(ctx context.Context, r
 	if control == nil {
 		return errors.New("ceph control container is unavailable")
 	}
-	if err := cephconf.CopyMonitorHost(ctx, control, addresses, ""); err != nil {
+	if err := copyMonitorHost(ctx, control, addresses, ""); err != nil {
 		return fmt.Errorf("refresh control configuration: %w", err)
 	}
 	// Publish after the control's current file confirms the new addresses. A
@@ -110,7 +110,7 @@ func (t monitorTopology) refreshMonitorConfigAfterRemoval(ctx context.Context, r
 			errs = append(errs, err)
 			break
 		}
-		if err := cephconf.CopyMonitorHost(ctx, target.container, addresses, ""); err != nil {
+		if err := copyMonitorHost(ctx, target.container, addresses, ""); err != nil {
 			errs = append(errs, fmt.Errorf("refresh %s configuration: %w", target.name, err))
 		}
 	}
@@ -182,11 +182,11 @@ func (t monitorTopology) monitorConfigTargets(ctx context.Context, control testc
 		}
 	}
 	add("client", client)
-	if t.firstMonitorStands() && removedName != "a" {
+	if t.firstMonitorStands() && removedName != "a" && !t.removedMonitors["a"] {
 		add("mon.a", t.first)
 	}
 	for name, mon := range t.roster.eachMonitor() {
-		if mon != nil && name != removedName {
+		if mon != nil && name != removedName && !t.removedMonitors[name] {
 			add("mon."+name, mon.Container)
 		}
 	}

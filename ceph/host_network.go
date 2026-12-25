@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/containerd/errdefs"
+	"github.com/google/uuid"
 	"github.com/moby/moby/api/types/container"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
@@ -47,7 +49,8 @@ const (
 // previous listener in TIME_WAIT, which SO_REUSEADDR admits; a listening socket
 // on it still makes the bind fail. An optional third argument is a banner
 // that the first socket sends to each connection it accepts, as a listener
-// whose reachability ceph/preflight probes with probeBanner.
+// used by preflight and the first MON reservation. Let the probe close
+// first so TIME_WAIT does not prevent an immediate bind on the leased port.
 const hostPortAllocatorScript = `import ipaddress, json, signal, socket, sys, time
 signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
 address, spec = sys.argv[1], json.loads(sys.argv[2])
@@ -71,6 +74,8 @@ while True:
     conn, _ = sockets[0].accept()
     try:
         conn.sendall(banner)
+        conn.settimeout(2)
+        conn.recv(1)
     except OSError:
         pass
     conn.close()
@@ -135,6 +140,36 @@ func reserveHostPorts(ctx context.Context, image, address string, count int, tim
 	return reserveHostPortSpec(ctx, image, address, strconv.Itoa(count), "", count, nil, timeout, opts...)
 }
 
+// reserveMonitorPorts handles kernel-selected ports only. Replacements
+// reserve exact ports separately. Probe the first MON's lease before either
+// storage mode creates a container, then still verify the live MON at startup.
+func reserveMonitorPorts(ctx context.Context, probeLease bool, image, address string, count int, timeout time.Duration, opts ...testcontainers.ContainerCustomizer) (*hostPortLease, error) {
+	if !probeLease {
+		return reserveHostPorts(ctx, image, address, count, timeout, opts...)
+	}
+	banner := uuid.NewString()
+	lease, err := reserveHostPortSpec(ctx, image, address, strconv.Itoa(count), banner, count, nil, timeout, opts...)
+	if err != nil {
+		return lease, err
+	}
+	lease, err = verifyMonitorLease(ctx, lease, address, banner)
+	if errors.Is(err, ErrHostNetworkUnavailable) {
+		err = fmt.Errorf("%w; %s", err, hostNetworkHint(ctx, address))
+	}
+	return lease, err
+}
+
+func verifyMonitorLease(ctx context.Context, lease *hostPortLease, address, banner string) (*hostPortLease, error) {
+	endpoint := net.JoinHostPort(address, strconv.Itoa(lease.Ports[0]))
+	if err := probeBanner(ctx, endpoint, banner, hostProbeWindow); err != nil {
+		if ctx.Err() != nil {
+			return cleanupFailedHostPortLease(lease, ctx.Err())
+		}
+		return cleanupFailedHostPortLease(lease, fmt.Errorf("%w: first MON port reservation %s: %w", ErrHostNetworkUnavailable, endpoint, err))
+	}
+	return lease, nil
+}
+
 // reserveExactHostPorts takes exactly ports on address, in that order, and
 // fails when any of them is in use. It is the hold on the ports a replaced MON
 // listened on (ceph/internal/monstore/address.go).
@@ -183,15 +218,17 @@ func reserveHostPortSpec(ctx context.Context, image, address, spec, banner strin
 		if ctr != nil {
 			started = ctr
 		}
-		return cleanupFailedHostPortLease(lease, allocatorFailure(started, address, err))
+		return cleanupFailedHostPortLease(lease, allocatorFailure(ctx, started, address, err))
 	}
 	logs, err := ctr.Logs(ctx)
 	if err != nil {
-		return cleanupFailedHostPortLease(lease, fmt.Errorf("read host port reservations: %w", err))
+		return cleanupFailedHostPortLease(lease, fmt.Errorf("read host port reservations: %w", classifyDocker(ctx, err)))
 	}
 	output, err := io.ReadAll(logs)
 	_ = logs.Close()
-	if err == nil {
+	if err != nil {
+		err = classifyDocker(ctx, err)
+	} else {
 		lease.Ports, err = parseHostPortLease(output, count)
 	}
 	if err == nil && exact != nil && !slices.Equal(lease.Ports, exact) {
@@ -205,7 +242,12 @@ func reserveHostPortSpec(ctx context.Context, image, address, spec, banner strin
 
 // The allocator exits before readiness when the address is not assigned on the
 // Docker host. Report that as an environment mismatch, not a generic exit.
-func allocatorFailure(ctr testcontainers.Container, address string, cause error) error {
+func allocatorFailure(runCtx context.Context, ctr testcontainers.Container, address string, cause error) error {
+	// Run includes customizers and the log wait. A plain exit from the
+	// allocator says nothing about engine availability.
+	if runCtx.Err() != nil || mobycl.IsErrConnectionFailed(cause) || errdefs.Resolve(cause) != errdefs.ErrUnknown || errors.As(cause, new(*net.OpError)) {
+		cause = classifyDispatched(runCtx, cause)
+	}
 	err := fmt.Errorf("reserve host ports on %s: %w", address, cause)
 	if ctr == nil {
 		return err
@@ -394,7 +436,7 @@ func hostNetworkHint(ctx context.Context, address string) string {
 	// the caller's deadline cannot learn engine state and must not cache that
 	// ended context as the failure of a future healthy operation.
 	if ctx.Err() != nil {
-		return describeHostNetworkFailure("", "", address)
+		return describeHostNetworkFailure("", "", address, "")
 	}
 	var operatingSystem, daemonHost string
 	if docker, err := testcontainers.NewDockerClientWithOpts(ctx); err == nil {
@@ -404,10 +446,10 @@ func hostNetworkHint(ctx context.Context, address string) string {
 		daemonHost = docker.DaemonHost()
 		_ = docker.Close()
 	}
-	return describeHostNetworkFailure(operatingSystem, daemonHost, address)
+	return describeHostNetworkFailure(operatingSystem, daemonHost, address, os.Getenv("TESTCONTAINERS_HOST_OVERRIDE"))
 }
 
-func describeHostNetworkFailure(operatingSystem, daemonHost, address string) string {
+func describeHostNetworkFailure(operatingSystem, daemonHost, address, override string) string {
 	local := strings.HasPrefix(daemonHost, "unix://") || strings.HasPrefix(daemonHost, "npipe://")
 	loopback := net.ParseIP(address).IsLoopback()
 	switch {
@@ -415,6 +457,8 @@ func describeHostNetworkFailure(operatingSystem, daemonHost, address string) str
 		return "Docker Desktop forwards host-mode ports only with host networking enabled (Settings > Resources > Network)"
 	case strings.Contains(operatingSystem, "Docker Desktop"):
 		return "Docker Desktop forwards host-mode ports only to this machine's loopback; omit NetworkConfig.WithHostAddress to use 127.0.0.1"
+	case strings.HasPrefix(daemonHost, "unix://") && loopback && override != "" && !strings.EqualFold(override, "localhost") && !net.ParseIP(strings.Trim(override, "[]")).IsLoopback():
+		return "the Unix socket may be forwarded to a remote engine; select an engine address reachable from this process with NetworkConfig.WithHostAddress"
 	case daemonHost != "" && !local && loopback:
 		return fmt.Sprintf("Docker daemon %s is remote; select its address reachable from this process with NetworkConfig.WithHostAddress", daemonHost)
 	default:

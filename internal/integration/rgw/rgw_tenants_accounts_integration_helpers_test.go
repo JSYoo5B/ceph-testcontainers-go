@@ -137,11 +137,14 @@ func testRGWTenantsAndAccounts(t *testing.T, options ...testcontainers.Container
 	t.Log("legacy plus two tenants reused identical local UID/bucket/object names with distinct native full IDs and bytes; explicit cross-tenant access denied; quota/suspend/removal affected only the selected identity")
 
 	owned, err := account.Create(ctx, gateway, account.Config{Name: "Fixture Account", Tenant: "account_tenant"})
+	if accountCreationRefused(t, ctx, cluster, owned, err) {
+		return
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := account.Create(ctx, gateway, account.Config{ID: owned.ID(), Name: "overwrite"}); err == nil {
-		t.Fatal("fresh account API adopted existing ID")
+	if _, err := account.Create(ctx, gateway, account.Config{ID: owned.ID(), Name: "overwrite"}); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("fresh account API adopted existing ID (want invalid request, got %v)", err)
 	}
 	roots := make([]*rgw.User, 2)
 	rootClients := make([]harness.S3HTTPClient, 2)
@@ -166,8 +169,8 @@ func testRGWTenantsAndAccounts(t *testing.T, options ...testcontainers.Container
 		info, readErr := owned.Info(ctx)
 		t.Fatalf("set account bucket quota failed: %v; readback_error=%v actual_account_quota=%+v actual_bucket_quota=%+v requested=%+v", err, readErr, info.AccountQuota, info.BucketQuota, accountBucketQuota)
 	}
-	if err := (roots[0]).SetQuota(ctx, accountQuota); err == nil {
-		t.Fatal("account fixture accepted ineffective per-user quota")
+	if err := (roots[0]).SetQuota(ctx, accountQuota); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("account fixture accepted ineffective per-user quota (want invalid request, got %v)", err)
 	}
 	info, err := owned.Info(ctx)
 	if err != nil || info.AccountQuota != accountQuota || info.BucketQuota != accountBucketQuota {
@@ -230,10 +233,22 @@ func testRGWTenantsAndAccounts(t *testing.T, options ...testcontainers.Container
 	if err := (&copyAccount).Remove(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := owned.Info(ctx); err == nil {
-		t.Fatal("removed account handle remained active")
+	if _, err := owned.Info(ctx); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("removed account handle remained active (want invalid request, got %v)", err)
 	}
 	t.Log("fresh tenanted account and two non-admin/non-system roots shared account-owned bytes/ACL owner; aggregate one-object quota denied another root's write to another bucket; bucket policy read back; nonpurge removal refused while resources remained, and final cleanup was idempotent")
+}
+
+func accountCreationRefused(t *testing.T, ctx context.Context, cluster *ceph.Container, a *account.Account, err error) bool {
+	t.Helper()
+	if harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityRGWAccounts) {
+		return false
+	}
+	refusal := harness.RequireCapabilityRefused(t, err, cluster, harness.CapabilityRGWAccounts, "RGW accounts")
+	if a != nil || refusal.Target != "cluster" {
+		t.Fatalf("account refusal returned handle=%t target=%q", a != nil, refusal.Target)
+	}
+	return true
 }
 
 func rgwTenantRequest(t *testing.T, ctx context.Context, client harness.S3HTTPClient, method, path string, body []byte, wantStatus int) []byte {

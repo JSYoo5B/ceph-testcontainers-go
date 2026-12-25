@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -88,8 +89,9 @@ func testRGWUserPlacementPolicy(t *testing.T, options ...testcontainers.Containe
 	location, targetName := target.LocationConstraint, target.Name
 	createBody := []byte(`<CreateBucketConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><LocationConstraint>` + location + `</LocationConstraint></CreateBucketConfiguration>`)
 	harness.RequireRGWUserPlacementDenied(t, client.Request(t, ctx, http.MethodPut, "/tc-user-no-tag", createBody, http.StatusForbidden))
-	if _, err := gateway.Admin(ctx, "bucket", "stats", "--bucket", "tc-user-no-tag"); err == nil {
-		t.Fatal("denied creation left a native bucket")
+	var nativeFailure *ceph.NativeFailure
+	if _, err := gateway.Admin(ctx, "bucket", "stats", "--bucket", "tc-user-no-tag"); !errors.As(err, &nativeFailure) {
+		t.Fatalf("denied creation left a native bucket (want native failure, got %v)", err)
 	}
 	// Public descriptor fields cannot redirect this owned native operation.
 	target.Name, target.ZoneID = "caller-mutated", "caller-mutated"

@@ -30,15 +30,19 @@ restart removes what it loaded.
 Three things are easy to confuse:
 
 - the **client machine**, where `go test` runs;
-- the **selected Docker daemon**, which testcontainers-go resolves from, in
+- the **selected Docker daemon**, which the setup script looks up using, in
   this order, `tc.host` in `~/.testcontainers.properties`, the `DOCKER_HOST`
   environment variable and the current Docker context;
 - the **engine kernel**, which is the kernel of the VM or host that daemon runs
   on. Containers see that kernel, never the macOS or Windows one.
 
-A Mac whose `DOCKER_HOST` points at a Linux server is not a Docker Desktop
-case, and a setting changed in the local Docker Desktop does nothing for it.
-The script resolves the daemon in the same order and prints what it found:
+Testcontainers Go reads `tc.host` and `DOCKER_HOST` in that order, but it does not read the Docker CLI context.
+If you select a remote daemon only with `docker context use`, the script can report that daemon while `go test` uses a local socket.
+Set `tc.host` or `DOCKER_HOST` explicitly so both use the [same remote engine](remote-docker-and-podman.md#remote-docker-engine).
+Changing local Docker Desktop settings on a Mac has no effect on a remote Linux daemon.
+
+Check the script's selection before changing settings.
+For example, this run selected the local Desktop engine.
 
 ```text
 Client: darwin/arm64
@@ -63,8 +67,7 @@ endpoint and what the engine reports about itself:
 | `unreachable` | the selected daemon did not answer | start it or fix the selection first |
 
 For a remote or unrecognized daemon the script still reports the engine's CPU
-count, memory and kernel, and still compares them with the profile. Those
-observations describe what the tests will get. Only the instructions for
+count, memory and kernel, and still compares them with the profile. Only the instructions for
 changing them are out of its reach, and it refuses to write any local
 configuration, because a local file would not change that engine. A TCP
 endpoint on `127.0.0.1` counts as remote too: the script cannot tell a
@@ -89,31 +92,72 @@ OSD stores decide most of the difference between workloads:
 - `OSDStorage.WithInMemory(maxBytes)` puts them on a tmpfs volume. Every allocated
   byte of every store is VM memory, in addition to the daemons' own memory,
   and the tmpfs ceiling is a filesystem limit, not a reservation
-  ([OSD startup](osd-startup-benchmark.md)). Add the stores' full size to the
-  memory you give the VM. Swap can absorb tmpfs pages, at the price above.
-- `WithObjectStore(OSDMemStore)` keeps objects in the OSD process, again in VM
-  memory.
+  ([OSD startup](osd-startup-benchmark.md)). Budget the shared limit once per
+  cluster. Swap can absorb tmpfs pages, at the price above.
+- `OSDStorage.WithFilesystemLimit(maxBytes)` gives each OSD its own tmpfs.
+  Multiply the limit by the OSD count. Likewise, count a tmpfs monitor store
+  once per MON. Include the keeper containers that preserve those mounts.
+- `WithObjectStore(OSDMemStore)` keeps objects in the OSD heap. Allow for heap
+  overhead and for disk space when the OSD saves data on shutdown. A burst
+  wrote 80 MiB per OSD with a 64 MiB MemStore setting on Tentacle 20.2.5.
+  Bound the writes separately.
 
 ### Example workloads
 
-The script ships these profiles in `scripts/desktop/profiles.json`. A value is
-the least the workload needs: an engine that has more passes.
+The script ships these profiles in `scripts/desktop/profiles.json`. The script
+checks engine settings against these starting points. A passing comparison
+does not establish that a workload will fit.
 
 | Profile | CPUs | Memory | Free disk | Workload | Where the numbers come from |
 | --- | --- | --- | --- | --- | --- |
 | `single-cluster` | 4 | 4 GiB | 12 GiB | one cluster at a time on the default store, tests sequential | memory: the VM size the suite is sized for ([Testing](../contributing/testing.md#prerequisites)); CPUs: the hosted CI runner; disk: the 8 GiB image-preparation and 4 GiB runtime allowances of the smallest CI storage profile ([CI](../contributing/ci.md)) |
-| `in-memory-osds` | 4 | 8 GiB | 12 GiB | one cluster of up to three 1 GiB `WithInMemory` OSDs | `single-cluster` plus 3 GiB for three fully allocated stores, rounded up; an arithmetic bound, not a measured peak |
+| `in-memory-osds` | 4 | 8 GiB | 12 GiB | one cluster with two or three 1 GiB OSDs sharing a 3 GiB tmpfs | [Measured daemon costs and the shared store limit](#sizing-the-in-memory-profile), with VM and disk headroom |
 | `ci-parity` | 4 | 16 GiB | 16 GiB | a CI batch as CI runs it: `CEPH_TEST_PARALLEL=2`, multicluster fixtures included | the hosted CI runner and the largest CI storage profile (8 GiB image preparation, 8 GiB runtime) |
 
 The other shipped profiles have the resources of `single-cluster` and add the
 kernel features of one kind of test; [Prepare the engine kernel](#prepare-the-engine-kernel)
 lists them.
 
-None of the profiles requests swap. They are starting points taken from the
-sizes the suite already runs at on Linux CI runners, not Docker Desktop
-measurements: no profile was qualified by running the suite on a Desktop VM
-set to exactly its limits. [What was tested](#what-was-tested) lists what was.
-Fewer than 4 CPUs were not measured either.
+None of the profiles requests swap. We did not run the suite on a Desktop
+VM at the exact profile limits or measure it with fewer than four CPUs.
+See [What was tested](#what-was-tested).
+
+#### Sizing the in-memory profile
+
+Use this example for one MON on disk, one active MGR, a toolkit and a shared
+`WithInMemory(3 << 30)` volume. The test made eight 4 MiB writes to four
+keys in an eight-PG pool with two replicas. That is 32 MiB written and
+16 MiB live. Overwrites can leave tmpfs pages allocated.
+
+In two Docker Desktop linux/arm64 runs with Tentacle 20.2.5, three OSDs and
+native startup calibration, the largest sampled total was 1.71 GiB.
+Peak anonymous memory rounded up to 52 MiB for the MON, 68 for the MGR,
+156 per OSD, 26 for the toolkit, 5 for the keeper and 15 for the reaper.
+Each OSD used about 416 MiB of store space at startup. Stopping at that observed
+peak would leave too little room for the stores to fill.
+
+For three OSDs, budget in MiB as follows. These allowances round up measured
+costs and include headroom for variation.
+
+- Reserve 128 for the MON, 160 for the MGR, 3 × 256 for OSD processes,
+  64 for the toolkit, 32 for the keeper and 64 for the reaper. Add 512 for
+  cache and kernel charges. Add the shared store limit of 3072 once. The result
+  is 4800 MiB. The 8 GiB profile leaves 3392 MiB for the VM and other use.
+- Keep the [CI image preparation allowance](../contributing/ci.md) of 8 GiB.
+  Within the remaining 4 GiB of free disk, allow 128 MiB for the MON store
+  and 512 MiB for writable layers, logs and scratch. The two warm runs lost
+  about 60 MiB of free space each. Check missing layers and unpack space
+  separately before a cold pull.
+
+The [measurement record](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1542)
+also covers Linux amd64 with Squid 19.2.7 and Tentacle 20.2.5. On Squid,
+the active MGR alone reached 259 MiB of anonymous memory in a two-OSD
+trial. Budget another 256 MiB per MGR for Squid, bringing the example to
+5056 MiB. We did not measure Squid on Desktop arm64. Treat fit as
+unknown for other daemon mixes, longer workloads, recovery traffic or
+unknown competing use. Measure those on the selected engine.
+
+#### Adjust a profile
 
 Edit the values for your workload on the command line, or keep your own
 profile file:
@@ -136,11 +180,10 @@ inside the VM, and files reach containers through the Docker API. Docker
 Desktop's file sharing settings therefore do not affect a fixture; they matter
 only for bind mounts your own test adds. Prefer a named volume or a copy
 through the Testcontainers API over a bind mount of a host folder: a shared
-folder crosses the host/VM boundary on every file operation. The module binds
-only `/dev`, in two helpers: the
-[block fault keeper](fault-injection.md#delaying-or-failing-an-osds-device)
-and the block I/O probe of [`ceph/preflight`](ceph-preflight.md).
-That `/dev` is the VM's, not the host's.
+folder crosses the host/VM boundary on every file operation.
+The [block fault keeper](fault-injection.md#delaying-or-failing-an-osds-device) and the block I/O probe of [preflight](ceph-preflight.md) bind the VM's `/dev`.
+[Kernel clients](ceph-kernelclient.md) also use engine-side paths for records and mounts under `/run/ctg-kernel-clients`.
+These paths belong to the Linux VM.
 
 **Client location.** A native Ceph client connects to every daemon at the
 address the cluster maps advertise. A client in a container next to the
@@ -208,7 +251,7 @@ report can be attached to an issue as it is.
 
 | Outcome | Meaning |
 | --- | --- |
-| `applied` | the engine the tests use has at least the requested value |
+| `applied` | the selected engine has at least the requested value |
 | `planned` | `apply` would write the value to `.wslconfig`, or `apply-kernel` would load the module or raise the parameter |
 | `pending-restart` | the config has the value and the running engine does not yet |
 | `manual` | the value is too low and only the printed manual step changes it |
@@ -289,8 +332,7 @@ shows `pending-restart` and `Restart pending: yes`:
 2. Run `wsl --shutdown`. It stops every running WSL 2 distribution, not only
    Docker Desktop's.
 3. Start Docker Desktop.
-4. Run `verify` with the same profile. It exits 0 once the engine the tests
-   use reports the values.
+4. Run `verify` with the same profile. It exits 0 once the selected engine reports the values.
 
 ```text
 > python scripts\desktop\desktop_setup.py verify --profile in-memory-osds --probe-image busybox:1.37.0
@@ -505,12 +547,12 @@ instead of changing this one:
 
 - a Linux VM you manage (any hypervisor or cloud instance) with Docker Engine
   and a distribution kernel that has the module, selected through
-  `DOCKER_HOST` or a Docker context;
+  `DOCKER_HOST` or `tc.host`;
 - a remote Linux engine, such as a CI runner.
 
-The script then reports that engine as `remote` and verifies it the same way.
-With a remote engine the test process is not on the Docker host, so
-[host mode](host-network.md) needs the engine's address, not `127.0.0.1`.
+The script classifies the endpoint by transport, so a forwarded Unix socket can look local.
+For [remote Docker Engine or Podman](remote-docker-and-podman.md), check the selected socket, client routes and engine-side prerequisites separately.
+In remote [host mode](host-network.md), advertise a reachable engine address instead of `127.0.0.1`.
 
 ## What was tested
 

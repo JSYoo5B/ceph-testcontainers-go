@@ -30,7 +30,7 @@ Both cases use the sync-policy model of the Ceph multisite documentation
 
 On Tentacle 20.2.4 neither holds reliably: pipe priority between overlapping
 pipes and source-side denial in user mode have no reliable effect (see the
-`rgw/multisite` README). No upstream issue or fix is recorded for either.
+[multisite guide](../../../../docs/guides/rgw-multisite.md)). No upstream issue or fix is recorded for either.
 The case exists to verify a patched RGW image.
 
 ## Requirements

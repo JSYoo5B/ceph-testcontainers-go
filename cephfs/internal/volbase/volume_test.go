@@ -2,6 +2,7 @@ package volbase
 
 import (
 	"context"
+	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/fsbase"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/fstest"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
@@ -85,7 +87,7 @@ func TestOfReturnsTheSharedVolumeAndCheckIdentityRefusesReplacement(t *testing.T
 	}
 	for _, replaced := range [][3]any{{int64(42), v.Path, v.CreatedAt}, {int64(41), "/other", v.CreatedAt}, {int64(41), v.Path, "u"}} {
 		err := v.CheckIdentity(replaced[0].(int64), replaced[1].(string), replaced[2].(string))
-		if err == nil || err.Error() != "CephFS resource was replaced outside this fixture; refusing mutation" {
+		if !errors.Is(err, ceph.ErrInvalidRequest) || err.Error() != "CephFS resource was replaced outside this fixture; refusing mutation" {
 			t.Fatalf("replacement %v accepted or refused with another text: %v", replaced, err)
 		}
 	}

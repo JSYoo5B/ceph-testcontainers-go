@@ -2,6 +2,7 @@ package ceph
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -9,10 +10,9 @@ import (
 	"strings"
 	"time"
 
-	tcexec "github.com/testcontainers/testcontainers-go/exec"
-
 	"github.com/google/uuid"
 	"github.com/testcontainers/testcontainers-go"
+	tcexec "github.com/testcontainers/testcontainers-go/exec"
 	"github.com/testcontainers/testcontainers-go/network"
 	"github.com/testcontainers/testcontainers-go/wait"
 )
@@ -60,14 +60,12 @@ func (c *Container) runMonitor(ctx context.Context, image, fsid string, opts ...
 		return nil, err
 	}
 	defer c.mu.Unlock()
-	if err := c.prepareMonitorCapacity(ctx, "a"); err != nil {
-		return nil, err
-	}
 	if c.settings.monitorVolume {
 		// The first generation of the store starts the MON.
 		gens := c.monitorGenerations("a", func(ports []int) []testcontainers.ContainerCustomizer {
 			return c.firstMonitorOptions(fsid, ports, opts)
 		}, firstMonitorReady)
+		gens.probeLease = true
 		mon, err := c.startMonitorStore(ctx, "a", image, gens)
 		if err != nil {
 			_, err = withBootstrapRefusal(ctx, mon, err)
@@ -85,6 +83,11 @@ func (c *Container) runMonitor(ctx context.Context, image, fsid string, opts ...
 	return c.startMonitorRetryingPorts(ctx, monitorPortStart{
 		host: c.settings.hostNetwork,
 		attempt: func(ctx context.Context) (testcontainers.Container, bool, error) {
+			// A failed bootstrap can persist its lost port in store.db.
+			if err := c.prepareMonitorCapacity(ctx, "a"); err != nil {
+				return nil, false, err
+			}
+
 			if !c.settings.hostNetwork {
 				mon, err := create(ctx, nil)
 				if err != nil {
@@ -92,7 +95,7 @@ func (c *Container) runMonitor(ctx context.Context, image, fsid string, opts ...
 				}
 				return mon, false, err
 			}
-			mon, ports, started, err := c.startOnLeasedPorts(ctx, image, c.settings.publicAddress, create)
+			mon, ports, started, err := c.startOnLeasedPorts(ctx, true, image, c.settings.publicAddress, create)
 			if !started {
 				return mon, false, err
 			}
@@ -129,7 +132,7 @@ func (c *Container) firstMonitorOptions(fsid string, ports []int, opts []testcon
 	moduleOpts = append(moduleOpts, c.runDir.mounts()...)
 	if ports == nil {
 		moduleOpts = append(moduleOpts, testcontainers.WithExposedPorts(c.settings.monitorExposedPorts()...), network.WithNetwork([]string{"ceph-mon"}, c.nets.public),
-			keepMonitorAddress(c.nets.public.Name))
+			c.nets.keepMonitorAddress(c.nets.public.Name, "a"))
 	} else {
 		monEnv := c.settings.monitorPortEnvironment(ports)
 		monEnv["CEPH_PUBLIC_ADDRESS"] = c.settings.publicAddress
@@ -168,7 +171,7 @@ func (c *Container) monitorEnvironment(fsid string) map[string]string {
 // detectKeyTypeOption reports whether ctr's ceph-authtool accepts --key-type.
 // Its usage text lists the option when it does.
 func detectKeyTypeOption(ctx context.Context, ctr testcontainers.Container) (bool, error) {
-	_, reader, err := ctr.Exec(ctx, []string{"ceph-authtool", "--help"}, tcexec.Multiplexed())
+	code, reader, err := ctr.Exec(ctx, []string{"ceph-authtool", "--help"}, tcexec.Multiplexed())
 	if err != nil {
 		return false, fmt.Errorf("inspect ceph-authtool options: %w", err)
 	}
@@ -176,7 +179,17 @@ func detectKeyTypeOption(ctx context.Context, ctr testcontainers.Container) (boo
 	if err != nil {
 		return false, fmt.Errorf("inspect ceph-authtool options: %w", err)
 	}
-	return strings.Contains(string(usage), "--key-type"), nil
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	text := strings.TrimSpace(string(usage))
+	if code != 0 && code != 1 || !strings.HasPrefix(text, "usage: ceph-authtool ") {
+		if code != 0 {
+			return false, fmt.Errorf("inspect ceph-authtool options: %w", nativeFailure("ceph-authtool", code, nil, nil))
+		}
+		return false, errors.New("inspect ceph-authtool options: missing usage text")
+	}
+	return strings.Contains(text, "--key-type"), nil
 }
 
 // containerImageID returns the ID of the image that ctr runs, or "" when it

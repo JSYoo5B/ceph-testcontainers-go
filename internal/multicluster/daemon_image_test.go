@@ -52,3 +52,16 @@ func TestRequireRoleImageAcceptsTheRoleAggregatesAndCustomImages(t *testing.T) {
 		t.Fatal("the retired daemon-named role was accepted")
 	}
 }
+
+func TestRequireRoleImageChecksBothClusters(t *testing.T) {
+	split := splitCluster()
+	all := testhelper.TestCluster(nil, testhelper.TestConfig{Images: &ceph.ImageSet{
+		Essential: "essential:1", Client: "essential:1", RBDAux: "essential:1", CephFS: "essential:1", RGW: "essential:1"}})
+	for _, role := range []string{RoleRBDAux, RoleCephFS, RoleRGW} {
+		for _, pair := range [][]*ceph.Container{{split, all}, {all, split}} {
+			if err := RequireRoleImage("essential:1", role, pair...); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}

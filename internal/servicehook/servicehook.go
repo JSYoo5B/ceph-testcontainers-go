@@ -31,6 +31,7 @@ type Bootstrap = interface {
 }
 
 type hooks interface {
+	AdminSocket(ctx context.Context, c *ceph.Container, daemon string, target func(context.Context) (testcontainers.Container, error), args ...string) ([]byte, error)
 	AuthCommand(ctx context.Context, c *ceph.Container, operation string, args ...string) ([]byte, error)
 	CLI(c *ceph.Container) testcontainers.Container
 	CephBefore(c *ceph.Container, major int) bool
@@ -40,6 +41,7 @@ type hooks interface {
 	ClientDeleted(client *ceph.ClientConfig)
 	ClientKeyring(client *ceph.ClientConfig) []byte
 	ClientRemoved(client *ceph.ClientConfig) bool
+	ClientSuccessor(client *ceph.ClientConfig) *ceph.ClientConfig
 	ClonePool(config ceph.PoolConfig) ceph.PoolConfig
 	Closed(c *ceph.Container) bool
 	ClusterIdentity(ctx context.Context, c *ceph.Container) (string, bool, error)
@@ -48,21 +50,26 @@ type hooks interface {
 	DeleteService(c *ceph.Container, name string)
 	DiagnosticHandle(ctr testcontainers.Container) testcontainers.Container
 	Extension(c *ceph.Container, kind string, create func() any) any
+	FenceNative(ctx context.Context, c *ceph.Container, containerID string) error
 	HostPortAttempts() int
 	Invalid(error) error
 	IsPortConflict(ctx context.Context, ctr testcontainers.Container) bool
 	Lock(c *ceph.Container)
 	LockTopology(ctx context.Context, c *ceph.Container) error
+	ManagerPeer(context.Context, *ceph.Container, *ceph.Container, string, bool) error
 	MonitorAddresses(status ceph.QuorumStatus) (string, error)
 	NativeFailure(program string, code int, stdout, stderr []byte) error
 	NativeInputClaimed(input *ceph.NativeInput) bool
 	NormalizePool(config ceph.PoolConfig) (ceph.PoolConfig, error)
 	OnlyMissingHostResource(err error) bool
+	OverrideCommand(ctx context.Context, c *ceph.Container, args ...string) error
+	PerfCollection(ctx context.Context, ctr testcontainers.Container, daemon, group string, run func(context.Context, ...string) ([]byte, error)) (ceph.CounterSnapshot, error)
 	PoolMissing(err error) bool
 	PoolPlacementDomains(c *ceph.Container, config ceph.PoolConfig) int
 	PoolPolicyReady(c *ceph.Container) error
 	PoolStates(ctx context.Context, c *ceph.Container) ([]ceph.PoolState, error)
 	RemovePool(ctx context.Context, c *ceph.Container, pool *ceph.Pool) error
+	Replication(*ceph.Container, *ceph.Container, bool) testcontainers.CustomizeRequestOption
 	ReserveHostPorts(ctx context.Context, c *ceph.Container, count int) ([]int, func(context.Context) error, error)
 	ResolvePool(c *ceph.Container, config ceph.PoolConfig) ceph.PoolConfig
 	RunOwnedRoleCommand(ctx context.Context, c *ceph.Container, target testcontainers.Container, label string, limit, stdoutLimit int, argv ...string) (supervised.Report, error)
@@ -74,7 +81,9 @@ type hooks interface {
 	StartService(ctx context.Context, c *ceph.Container, name, image string, opts ...testcontainers.ContainerCustomizer) (testcontainers.Container, error)
 	StartupContext(ctx context.Context, target string, ctr testcontainers.Container, err error) error
 	StartupTimeout(c *ceph.Container) time.Duration
+	Topology(string, []ceph.Option, []testcontainers.ContainerCustomizer) (testcontainers.ContainerCustomizer, error)
 	Unlock(c *ceph.Container)
+	UserConfig(string) ceph.Option
 }
 
 func get() hooks {
@@ -83,6 +92,11 @@ func get() hooks {
 		panic("servicehook: package ceph did not register its hooks")
 	}
 	return h
+}
+
+// AdminSocket runs in the daemon container selected by target under the cluster lock.
+func AdminSocket(ctx context.Context, c *ceph.Container, daemon string, target func(context.Context) (testcontainers.Container, error), args ...string) ([]byte, error) {
+	return get().AdminSocket(ctx, c, daemon, target, args...)
 }
 
 // AuthCommand runs a Cephx command with the admin identity and reports a
@@ -123,6 +137,11 @@ func ClientKeyring(client *ceph.ClientConfig) []byte { return get().ClientKeyrin
 // ClientRemoved reports a client identity known to be deleted.
 func ClientRemoved(client *ceph.ClientConfig) bool { return get().ClientRemoved(client) }
 
+// ClientSuccessor returns the confirmed replacement, if any, under the cluster mutex.
+func ClientSuccessor(client *ceph.ClientConfig) *ceph.ClientConfig {
+	return get().ClientSuccessor(client)
+}
+
 // ClonePool returns a copy of config that shares no storage with it, so a
 // service never aliases a pool configuration that ceph clones.
 func ClonePool(config ceph.PoolConfig) ceph.PoolConfig { return get().ClonePool(config) }
@@ -161,6 +180,11 @@ func Extension(c *ceph.Container, kind string, create func() any) any {
 	return get().Extension(c, kind, create)
 }
 
+// FenceNative drains one instance with the cluster lock held.
+func FenceNative(ctx context.Context, c *ceph.Container, containerID string) error {
+	return get().FenceNative(ctx, c, containerID)
+}
+
 // HostPortAttempts bounds retries after a host port conflict.
 func HostPortAttempts() int { return get().HostPortAttempts() }
 
@@ -177,6 +201,11 @@ func Lock(c *ceph.Container) { get().Lock(c) }
 
 // LockTopology holds the cluster mutex unless ctx ends first.
 func LockTopology(ctx context.Context, c *ceph.Container) error { return get().LockTopology(ctx, c) }
+
+// ManagerPeer tracks the extra validation endpoint of a CephFS manager.
+func ManagerPeer(ctx context.Context, home, peer *ceph.Container, id string, attach bool) error {
+	return get().ManagerPeer(ctx, home, peer, id, attach)
+}
 
 // MonitorAddresses returns the bootstrap addresses of the monitors in quorum.
 func MonitorAddresses(status ceph.QuorumStatus) (string, error) {
@@ -203,6 +232,17 @@ func NormalizePool(config ceph.PoolConfig) (ceph.PoolConfig, error) {
 // network is already gone.
 func OnlyMissingHostResource(err error) bool { return get().OnlyMissingHostResource(err) }
 
+// OverrideCommand runs a reversible Ceph write under its own completion
+// bound. The caller records the result in the resource's mutation fence.
+func OverrideCommand(ctx context.Context, c *ceph.Container, args ...string) error {
+	return get().OverrideCommand(ctx, c, args...)
+}
+
+// PerfCollection reads one exact named perf collection on the receiver.
+func PerfCollection(ctx context.Context, ctr testcontainers.Container, daemon, group string, run func(context.Context, ...string) ([]byte, error)) (ceph.CounterSnapshot, error) {
+	return get().PerfCollection(ctx, ctr, daemon, group, run)
+}
+
 // PoolMissing reports a RemovePool error for a name with nothing to remove.
 func PoolMissing(err error) bool { return get().PoolMissing(err) }
 
@@ -224,6 +264,11 @@ func PoolStates(ctx context.Context, c *ceph.Container) ([]ceph.PoolState, error
 // RemovePool removes the resources of a CreatePool result under the cluster mutex.
 func RemovePool(ctx context.Context, c *ceph.Container, pool *ceph.Pool) error {
 	return get().RemovePool(ctx, c, pool)
+}
+
+// Replication places an internal client or a resident mirror daemon.
+func Replication(home, peer *ceph.Container, daemon bool) testcontainers.CustomizeRequestOption {
+	return get().Replication(home, peer, daemon)
 }
 
 // ReserveHostPorts reserves count host ports that the cluster tracks until
@@ -284,8 +329,16 @@ func StartupContext(ctx context.Context, target string, ctr testcontainers.Conta
 // StartupTimeout bounds one fixture operation.
 func StartupTimeout(c *ceph.Container) time.Duration { return get().StartupTimeout(c) }
 
+// Topology marks a sequence of ordinary options as document settings.
+func Topology(root string, opts []ceph.Option, raw []testcontainers.ContainerCustomizer) (testcontainers.ContainerCustomizer, error) {
+	return get().Topology(root, opts, raw)
+}
+
 // Unlock releases the cluster mutex.
 func Unlock(c *ceph.Container) { get().Unlock(c) }
+
+// UserConfig carries native configuration supplied as text.
+func UserConfig(text string) ceph.Option { return get().UserConfig(text) }
 
 // WithBootstrap returns the Run option that records the bootstrap build
 // returns. A fallback applies only when no bootstrap of its kind was given.

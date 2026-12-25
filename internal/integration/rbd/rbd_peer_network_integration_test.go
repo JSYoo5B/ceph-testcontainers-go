@@ -29,6 +29,15 @@ func TestMultiClusterRBDPeerNetworkInterruption(t *testing.T) {
 	mirror, err := rbdmirror.Run(ctx, harness.NativeMirrorImage(t, "rbd-aux", image), rbdmirror.WithConfig(rbdmirror.Config{Source: source, Destination: destination, Pool: pool}))
 	if mirror != nil {
 		testcontainers.CleanupContainer(t, mirror)
+		t.Cleanup(func() {
+			if t.Failed() {
+				ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+				defer cancel()
+				for _, daemon := range mirror.Daemons() {
+					harness.MultiClusterLogContainer(t, ctx, daemon.Container)
+				}
+			}
+		})
 	}
 	if err != nil {
 		t.Fatal(err)

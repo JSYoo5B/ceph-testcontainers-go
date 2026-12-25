@@ -4,6 +4,7 @@ package cephfs_test
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -51,9 +52,6 @@ func testCephFSSubvolumeSnapshotsAndClones(t *testing.T, host bool) {
 		t.Fatal(err)
 	}
 	cephFSSnapshotIO(t, ctx, client, filesystem, source.Path, "", "seed", sourceInfo.DataPool, sourceInfo.PoolNamespace, 8<<20)
-	if harness.CephFSSnapshotPathRefused(t, ctx, cluster, source) {
-		return
-	}
 	snapshot, err := source.CreateSnapshot(ctx, "checkpoint")
 	if err != nil {
 		t.Fatal(err)
@@ -136,9 +134,9 @@ func testCephFSSubvolumeSnapshotsAndClones(t *testing.T, host bool) {
 		t.Fatal("native snapshot removal accepted pending clone")
 	}
 	waitCtx, waitCancel := context.WithTimeout(ctx, 150*time.Millisecond)
-	if target, err := clone.Wait(waitCtx); err == nil || target != nil {
+	if target, err := clone.Wait(waitCtx); !errors.Is(err, context.DeadlineExceeded) || target != nil {
 		waitCancel()
-		t.Fatal("delayed clone was adopted or wait ignored caller deadline")
+		t.Fatalf("delayed clone was adopted or wait ignored caller deadline (want deadline, got %v)", err)
 	}
 	waitCancel()
 	if duplicate, err := snapshot.Clone(ctx, subvolume.CloneConfig{Name: clone.Name, GroupName: clone.GroupName}); err == nil || duplicate != nil {

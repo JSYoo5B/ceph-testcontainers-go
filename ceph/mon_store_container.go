@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/netip"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/internal/monstore"
@@ -38,6 +39,8 @@ type monitorGenerations struct {
 	created map[string]testcontainers.Container
 	ports   map[string][]int
 	docker  func(context.Context) (monitorGenerationDocker, error)
+
+	probeLease bool // set only for the bootstrap MON
 	// reserve takes host ports: count chosen ports for a first generation
 	// (exact nil), or exactly the recorded ones. Tests replace it.
 	//
@@ -86,7 +89,7 @@ func (c *Container) monitorGenerations(name string, recipe func(ports []int) []t
 		if exact != nil {
 			return reserveExactHostPorts(ctx, c.settings.essentialImage, address, exact, c.settings.startupTimeout, c.startup.ownedLabel())
 		}
-		return reserveHostPorts(ctx, c.settings.essentialImage, address, count, c.settings.startupTimeout, c.startup.ownedLabel())
+		return reserveMonitorPorts(ctx, g.probeLease, c.settings.essentialImage, address, count, c.settings.startupTimeout, c.startup.ownedLabel())
 	}
 	return g
 }
@@ -167,6 +170,112 @@ func (g *monitorGenerations) Create(ctx context.Context, launch monstore.Launch,
 	return id, err
 }
 
+// Docker can recycle a stopped or detached MON's address. Reserve the
+// complete endpoint whenever an address is absent from the live endpoints.
+func (c *Container) joinBridgeEndpoint(ctx context.Context, status QuorumStatus) (testcontainers.ContainerCustomizer, error) {
+	docker, err := testcontainers.NewDockerClientWithOpts(ctx)
+	if err != nil {
+		return nil, classifyDocker(ctx, err)
+	}
+	defer func() { _ = docker.Close() }()
+	name := c.nets.public.Name
+	inspection, err := docker.NetworkInspect(ctx, name, mobycl.NetworkInspectOptions{})
+	if err != nil {
+		return nil, classifyDocker(ctx, err)
+	}
+	ipam, err := c.nets.monitorPins.monitorJoinIPAM(inspection.Network, status)
+	if err != nil || ipam == nil {
+		return nil, err
+	}
+	return testcontainers.WithEndpointSettingsModifier(func(settings map[string]*dockernetwork.EndpointSettings) {
+		if settings[name] == nil {
+			settings[name] = &dockernetwork.EndpointSettings{}
+		}
+		settings[name].IPAMConfig = ipam
+	}), nil
+}
+
+func (pins monitorPins) monitorJoinIPAM(network dockernetwork.Inspect, status QuorumStatus) (*dockernetwork.EndpointIPAMConfig, error) {
+	used := make(map[netip.Addr]bool)
+	for _, endpoint := range network.Containers {
+		used[endpoint.IPv4Address.Addr()] = true
+		used[endpoint.IPv6Address.Addr()] = true
+	}
+	pin := false
+	reserve := func(ip netip.Addr) {
+		if ip.IsValid() && !used[ip] {
+			used[ip] = true
+			pin = true
+		}
+	}
+	for _, member := range status.MonMap.Mons {
+		if len(member.PublicAddrs.Addrvec) == 0 {
+			return nil, fmt.Errorf("MON %s has no public address", member.Name)
+		}
+		for _, addr := range member.PublicAddrs.Addrvec {
+			endpoint, _, _ := strings.Cut(addr.Addr, "/")
+			ap, err := netip.ParseAddrPort(endpoint)
+			if err != nil {
+				return nil, err
+			}
+			reserve(ap.Addr().Unmap())
+		}
+		if slot := pins[member.Name]; slot != nil {
+			if recorded := slot.Load(); recorded != nil {
+				reserve(recorded.IPv4Address)
+				reserve(recorded.IPv6Address)
+			}
+		}
+	}
+	if !pin {
+		return nil, nil
+	}
+	// The restart hook compares both families of an explicit request.
+	pin4, pin6 := false, false
+	for _, cfg := range network.IPAM.Config {
+		pin4 = pin4 || cfg.Subnet.Addr().Is4()
+		pin6 = pin6 || cfg.Subnet.Addr().Is6()
+	}
+	if !pin4 && !pin6 {
+		return nil, errors.New("no MON bridge subnet")
+	}
+	var ipam dockernetwork.EndpointIPAMConfig
+	var err error
+	if pin4 {
+		ipam.IPv4Address, err = freeMonitorAddress(network, used, AddressIPv4)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if pin6 {
+		ipam.IPv6Address, err = freeMonitorAddress(network, used, AddressIPv6)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return &ipam, nil
+}
+
+func freeMonitorAddress(network dockernetwork.Inspect, used map[netip.Addr]bool, family AddressFamily) (netip.Addr, error) {
+	subnet, err := familySubnet(network.IPAM.Config, family)
+	if err != nil {
+		return netip.Addr{}, err
+	}
+	for _, config := range network.IPAM.Config {
+		used[config.Gateway] = true
+		for _, addr := range config.AuxAddress {
+			used[addr] = true
+		}
+	}
+	// Skip the network and broadcast addresses.
+	for ip := subnet.Addr().Next(); subnet.Contains(ip.Next()); ip = ip.Next() {
+		if !used[ip] {
+			return ip, nil
+		}
+	}
+	return netip.Addr{}, fmt.Errorf("no free MON address on %s", subnet)
+}
+
 // hostEndpoint checks that a recorded endpoint is one this cluster's host
 // network can give a MON: its public address and the MON's number of ports.
 func (g *monitorGenerations) hostEndpoint(endpoint monstore.Endpoint) error {
@@ -213,12 +322,12 @@ func (g *monitorGenerations) Observe(ctx context.Context, id string) (monstore.E
 	}
 	docker, err := g.docker(ctx)
 	if err != nil {
-		return monstore.Endpoint{}, err
+		return monstore.Endpoint{}, classifyDocker(ctx, err)
 	}
 	defer func() { _ = docker.Close() }()
 	inspect, err := docker.ContainerInspect(ctx, id, mobycl.ContainerInspectOptions{})
 	if err != nil {
-		return monstore.Endpoint{}, err
+		return monstore.Endpoint{}, classifyDocker(ctx, err)
 	}
 	if inspect.Container.NetworkSettings == nil || inspect.Container.NetworkSettings.Networks[g.network()] == nil {
 		return monstore.Endpoint{}, fmt.Errorf("MON %s container is not attached to %s", g.name, g.network())
@@ -251,12 +360,12 @@ func (g *monitorGenerations) Hold(ctx context.Context, address monstore.Endpoint
 	}
 	docker, err := g.docker(ctx)
 	if err != nil {
-		return nil, err
+		return nil, classifyDocker(ctx, err)
 	}
 	defer func() { _ = docker.Close() }()
 	network, err := docker.NetworkInspect(ctx, address.Network, mobycl.NetworkInspectOptions{})
 	if err != nil {
-		return nil, err
+		return nil, classifyDocker(ctx, err)
 	}
 	for id, endpoint := range network.Network.Containers {
 		if endpoint.IPv4Address.Addr().String() == address.IP {
@@ -276,11 +385,11 @@ func (monitorAddressCheck) Release(context.Context) error { return nil }
 func (g *monitorGenerations) Remove(ctx context.Context, id string) error {
 	docker, err := g.docker(ctx)
 	if err != nil {
-		return err
+		return classifyDocker(ctx, err)
 	}
 	defer func() { _ = docker.Close() }()
 	if _, err := docker.ContainerRemove(ctx, id, mobycl.ContainerRemoveOptions{Force: true}); err != nil && !errdefs.IsNotFound(err) {
-		return err
+		return classifyDispatched(ctx, err)
 	}
 	return nil
 }
@@ -303,6 +412,7 @@ func (c *Container) startMonitorStore(ctx context.Context, name, image string, g
 			if err != nil {
 				return nil, false, err
 			}
+			store.ClassifyConfirmation = classifyDispatched
 			if err := store.Create(ctx); err != nil {
 				return nil, false, err
 			}

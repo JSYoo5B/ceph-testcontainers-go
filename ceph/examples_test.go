@@ -11,7 +11,7 @@ import (
 // A failed startup may still return a cluster. Register cleanup before
 // checking err so a partially started cluster cannot escape the test.
 func ExampleRun() {
-	const image = "quay.io/ceph/ceph:v20.2.5"
+	const image = "quay.io/ceph/ceph:v20.2.6"
 	ctx := context.Background()
 	cluster, err := ceph.Run(ctx, image, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(2)))
 	defer func() {
@@ -35,7 +35,7 @@ func ExampleRun() {
 // images. Leave that argument empty and supply your own registry references.
 func ExampleWithImageOptions() {
 	ctx := context.Background()
-	images := ceph.ImageSet{Essential: "registry.example.com/ceph-core:20.2.4", Client: "registry.example.com/ceph-client:20.2.4"}
+	images := ceph.ImageSet{Essential: "registry.example.com/ceph-core:20.2.6", Client: "registry.example.com/ceph-client:20.2.6"}
 	cluster, err := ceph.Run(ctx, "", ceph.WithImageOptions(ceph.ImageOptions{}.WithImageSet(images)), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)))
 	defer func() {
 		if err := testcontainers.TerminateContainer(cluster); err != nil {
@@ -50,7 +50,7 @@ func ExampleWithImageOptions() {
 // Repeating a storage field across options is rejected. Build the storage
 // value first and pass it to WithOSDStorage once.
 func ExampleWithOSDStorage() {
-	const image = "quay.io/ceph/ceph:v20.2.5"
+	const image = "quay.io/ceph/ceph:v20.2.6"
 	ctx := context.Background()
 	storage := ceph.OSDStorage{}.WithBlockSize(256 << 20).WithObjectStore(ceph.OSDMemStore)
 	cluster, err := ceph.Run(ctx, image, ceph.WithOSDStorage(storage), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)))
@@ -67,7 +67,7 @@ func ExampleWithOSDStorage() {
 // NetworkConfig methods return a copy. Discarding the result would leave
 // the original network settings in place.
 func ExampleWithNetworkConfig() {
-	const image = "quay.io/ceph/ceph:v20.2.5"
+	const image = "quay.io/ceph/ceph:v20.2.6"
 	ctx := context.Background()
 	network := ceph.NetworkConfig{}.WithAddressFamily(ceph.AddressDualStack).WithSeparateClusterNetwork()
 	cluster, err := ceph.Run(ctx, image, ceph.WithNetworkConfig(network), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)))
@@ -84,7 +84,7 @@ func ExampleWithNetworkConfig() {
 // Pool defaults must fit the initial OSD count. Provision all three OSDs
 // at startup when requesting three replicas.
 func ExampleWithClusterConfig() {
-	const image = "quay.io/ceph/ceph:v20.2.5"
+	const image = "quay.io/ceph/ceph:v20.2.6"
 	ctx := context.Background()
 	topology := ceph.ClusterConfig{}.WithMonitorCount(3).WithOSDCount(3).WithPoolDefaults(3, 2)
 	cluster, err := ceph.Run(ctx, image, ceph.WithClusterConfig(topology))
@@ -101,7 +101,7 @@ func ExampleWithClusterConfig() {
 // A clean cluster can still have a stopped service. Use the inventory to
 // locate a service and check readiness separately.
 func ExampleObserver() {
-	const image = "quay.io/ceph/ceph:v20.2.5"
+	const image = "quay.io/ceph/ceph:v20.2.6"
 	ctx := context.Background()
 	cluster, err := ceph.Run(ctx, image,
 		ceph.WithClusterConfig(ceph.ClusterConfig{}.WithPools(ceph.PoolConfig{Name: "app"})),

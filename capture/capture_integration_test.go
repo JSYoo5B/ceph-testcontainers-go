@@ -20,6 +20,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/capture"
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/preflight"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/dockerbridge"
 	"github.com/moby/moby/api/types/container"
 	mobycl "github.com/moby/moby/client"
@@ -210,6 +211,16 @@ func TestCaptureTargetTraffic(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Minute)
 	defer cancel()
 	helper := captureHelper(t)
+	report, err := preflight.Observe(ctx, preflight.Request{
+		Capabilities: []preflight.Capability{preflight.CapabilityPacketCapture},
+		Level:        preflight.LevelHelper, Images: preflight.Images{Capture: helper},
+	})
+	if err != nil || report.Verdict(preflight.CapabilityPacketCapture) != preflight.StateObserved {
+		t.Fatalf("capture preflight: %v, %v", report, err)
+	}
+	if sandbox, ok := report.Lookup(preflight.CheckKeyCaptureSandbox); !ok || sandbox.State != preflight.StateObserved {
+		t.Fatalf("bridge identity: %+v", sandbox)
+	}
 	bridge, err := dockerbridge.New(ctx)
 	if bridge != nil {
 		t.Cleanup(func() {

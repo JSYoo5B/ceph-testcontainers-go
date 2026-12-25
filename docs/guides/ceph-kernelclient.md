@@ -32,7 +32,7 @@ kernel.
   A record left in `intent` says that the owner died while the kernel was
   creating the resource.
 - **Filesystems on mappings.** The record of a mapping that the filesystem
-  mode of `rbd/krbd` made also holds the ext4 mount of its device, at
+  mode of `rbd/krbd` made also holds the ext4, XFS or Btrfs mount of its device, at
   `/run/ctg-kernel-clients/mounts/<record ID>`, with its own intent and
   confirmed phases. While that mount exists it decides the record's
   verdict, with the CephFS mount rules below (a consumer's bind keeps it

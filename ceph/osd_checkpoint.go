@@ -192,7 +192,7 @@ func (d *DetachedOSD) checkpointTarget(ctx context.Context, restoring bool) erro
 		return err
 	}
 	if !checkpointSameIdentity(store, d.store) {
-		return errors.New("retained OSD identity changed since detach")
+		return invalid(errors.New("retained OSD identity changed since detach"))
 	}
 	candidate := *d
 	candidate.store = store
@@ -206,7 +206,7 @@ func (d *DetachedOSD) checkpointRegistration(ctx context.Context) error {
 		return err
 	}
 	if fsid != d.fsid {
-		return errors.New("checkpoint cluster FSID changed")
+		return invalid(errors.New("checkpoint cluster FSID changed"))
 	}
 	dump, err := (osdMap{f.conn}).removalDump(ctx)
 	if err != nil {
@@ -214,7 +214,7 @@ func (d *DetachedOSD) checkpointRegistration(ctx context.Context) error {
 	}
 	state, ok := dump.osds[d.id]
 	if !ok || state.Up || state.UUID != d.osdUUID {
-		return errors.New("checkpoint OSD registration is absent, up or replaced")
+		return invalid(errors.New("checkpoint OSD registration is absent, up or replaced"))
 	}
 	key, err := f.conn.ceph(ctx, "auth", "get-key", fmt.Sprintf("osd.%d", d.id))
 	if err != nil {
@@ -225,7 +225,7 @@ func (d *DetachedOSD) checkpointRegistration(ctx context.Context) error {
 		return err
 	}
 	if strings.TrimSpace(string(key)) != stored {
-		return errors.New("checkpoint OSD MON key changed")
+		return invalid(errors.New("checkpoint OSD MON key changed"))
 	}
 	return nil
 }

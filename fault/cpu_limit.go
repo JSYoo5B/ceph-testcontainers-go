@@ -13,6 +13,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/cpulimit"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/nshelper"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/moby/moby/api/types/container"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
@@ -166,12 +167,12 @@ func applyCPULimitInCluster(ctx context.Context, c *ceph.Container, ctr testcont
 func applyCPULimit(ctx context.Context, engine cpuLimitEngine, ctr testcontainers.Container, limit CPULimit) (*CPULimitLease, error) {
 	docker, err := engine.connect(ctx)
 	if err != nil {
-		return nil, err
+		return nil, faulthook.ClassifyDocker(ctx, err)
 	}
 	defer func() { _ = docker.Close() }()
 	info, err := docker.Info(ctx, mobycl.InfoOptions{})
 	if err != nil {
-		return nil, fmt.Errorf("read the engine's cgroup support: %w", err)
+		return nil, fmt.Errorf("read the engine's cgroup support: %w", faulthook.ClassifyDocker(ctx, err))
 	}
 	if err := errors.Join(cpulimit.CgroupRefusal(info.Info.CgroupVersion), cpulimit.QuotaRefusal(info.Info.CPUCfsQuota)); err != nil {
 		return nil, err
@@ -202,20 +203,20 @@ func applyCPULimit(ctx context.Context, engine cpuLimitEngine, ctr testcontainer
 	// returned with any error.
 	after, err := lease.observe(ctx, docker)
 	if err != nil {
-		return lease, errors.Join(updateFailure("apply", updateErr, result.Warnings), fmt.Errorf("verify the CPU limit: %w", err))
+		return lease, errors.Join(updateFailure(ctx, "apply", updateErr, result.Warnings), fmt.Errorf("verify the CPU limit: %w", err))
 	}
 	if err := lease.shows(after, lease.plan.applied, lease.plan.appliedMax); err != nil {
-		return lease, errors.Join(updateFailure("apply", updateErr, result.Warnings), err)
+		return lease, errors.Join(updateFailure(ctx, "apply", updateErr, result.Warnings), err)
 	}
 	return lease, nil
 }
 
 // updateFailure describes the reply of an update whose evidence did not
 // settle it.
-func updateFailure(step string, err error, warnings []string) error {
+func updateFailure(ctx context.Context, step string, err error, warnings []string) error {
 	switch {
 	case err != nil:
-		return fmt.Errorf("%s CPU limit: %w", step, err)
+		return fmt.Errorf("%s CPU limit: %w", step, servicehook.ClassifyExec(ctx, err))
 	case len(warnings) > 0:
 		return fmt.Errorf("%s CPU limit: the engine warned: %s", step, strings.Join(warnings, "; "))
 	}
@@ -228,11 +229,11 @@ func updateFailure(step string, err error, warnings []string) error {
 func (lease *CPULimitLease) sameGeneration(now cpuObservation) error {
 	switch {
 	case now.missing:
-		return errors.New("the CPU limited container was removed")
+		return nshelper.InvalidRequest("the CPU limited container was removed")
 	case now.restarting || now.generation.StartedAt != lease.generation.StartedAt || now.generation.RestartCount != lease.generation.RestartCount:
-		return errors.New("the CPU limited container was restarted; its configuration may still hold the limit")
+		return nshelper.InvalidRequest("the CPU limited container was restarted; its configuration may still hold the limit")
 	case now.up && now.generation.PID != lease.generation.PID:
-		return errors.New("the CPU limited container runs another init process")
+		return nshelper.InvalidRequest("the CPU limited container runs another init process")
 	}
 	return nil
 }
@@ -274,9 +275,9 @@ func (lease *CPULimitLease) isComplete(ctx context.Context) (bool, error) {
 // Docker's unlimited quota, -1, since Docker cannot clear a setting to zero;
 // the kernel then reads "max" again. A removed container needs nothing. A
 // stopped container whose limited run ended only gets its settings back,
-// which it runs with when started. Restore refuses, and stays retryable, for
-// a paused container, one that was restarted under the limit, and settings
-// that were changed outside the lease, which it does not overwrite. An
+// which it runs with when started. Retry after resuming a paused container
+// or undoing outside changes to its settings. After a restart under the
+// limit, only removal or replacement of the container completes the lease. An
 // earlier Restore whose update reached the engine but not the kernel is
 // retried, not taken for an outside change. A nil lease has nothing to
 // restore.
@@ -295,7 +296,7 @@ func (lease *CPULimitLease) Restore(ctx context.Context) error {
 	}
 	docker, err := lease.engine.connect(ctx)
 	if err != nil {
-		return err
+		return faulthook.ClassifyDocker(ctx, err)
 	}
 	defer func() { _ = docker.Close() }()
 	now, err := lease.observe(ctx, docker)
@@ -322,23 +323,23 @@ func (lease *CPULimitLease) Restore(ctx context.Context) error {
 	// kernel. Any other state is foreign.
 	partial := lease.restoring && (now.matches(plan.restored, plan.appliedMax) || now.matches(plan.baseline, plan.appliedMax))
 	if !partial && !now.matches(plan.applied, plan.appliedMax) && !now.matches(plan.applied, plan.restoredMax) {
-		return fmt.Errorf("the container's CPU settings changed outside the lease and are not overwritten: engine %s, kernel %s", now.settings, now.kernel)
+		return servicehook.Invalid(fmt.Errorf("the container's CPU settings changed outside the lease and are not overwritten: engine %s, kernel %s", now.settings, now.kernel))
 	}
 	lease.restoring = true
 	result, updateErr := docker.ContainerUpdate(ctx, lease.id, mobycl.ContainerUpdateOptions{Resources: plan.restore.resources()})
 	after, err := lease.observe(ctx, docker)
 	switch {
 	case err != nil:
-		return errors.Join(updateFailure("restore", updateErr, result.Warnings), fmt.Errorf("verify the restored CPU settings: %w", err))
+		return errors.Join(updateFailure(ctx, "restore", updateErr, result.Warnings), fmt.Errorf("verify the restored CPU settings: %w", err))
 	case after.missing:
 		lease.complete = true
 		return nil
 	}
 	if err := lease.sameGeneration(after); err != nil {
-		return errors.Join(updateFailure("restore", updateErr, result.Warnings), err)
+		return errors.Join(updateFailure(ctx, "restore", updateErr, result.Warnings), err)
 	}
 	if !after.matches(plan.restored, plan.restoredMax) {
-		return errors.Join(updateFailure("restore", updateErr, result.Warnings),
+		return errors.Join(updateFailure(ctx, "restore", updateErr, result.Warnings),
 			fmt.Errorf("the restored CPU settings are not in effect: engine %s, kernel %s", after.settings, after.kernel))
 	}
 	lease.complete = true
@@ -362,7 +363,7 @@ func (lease *CPULimitLease) Status(ctx context.Context) (CPULimitStatus, error) 
 	defer lease.mu.Unlock()
 	docker, err := lease.engine.connect(ctx)
 	if err != nil {
-		return CPULimitStatus{}, err
+		return CPULimitStatus{}, faulthook.ClassifyDocker(ctx, err)
 	}
 	defer func() { _ = docker.Close() }()
 	now, err := lease.observe(ctx, docker)
@@ -422,7 +423,7 @@ func (lease *CPULimitLease) inspect(ctx context.Context, docker cpuLimitClient) 
 		if faulthook.OnlyMissingHostResource(err) {
 			return cpuObservation{missing: true}, nil
 		}
-		return cpuObservation{}, fmt.Errorf("inspect the container: %w", err)
+		return cpuObservation{}, fmt.Errorf("inspect the container: %w", faulthook.ClassifyDocker(ctx, err))
 	}
 	c := result.Container
 	if c.State == nil || c.HostConfig == nil || c.State.StartedAt == "" {

@@ -71,8 +71,9 @@ const (
 	// on the Docker host that a host-network container binds and that this
 	// process reaches.
 	CapabilityHostNetwork Capability = "host-network"
-	// CapabilityPacketCapture is capture.Start: a helper that opens a capture
-	// with NET_RAW as the image's non-root user.
+	// CapabilityPacketCapture is capture.Start: a bridge sandbox
+	// identity and a helper that opens a capture with NET_RAW as the
+	// image's non-root user.
 	CapabilityPacketCapture Capability = "capture"
 	// CapabilityIPv6 is ceph.AddressIPv6 and ceph.AddressDualStack: a
 	// dual-stack bridge whose containers get a global IPv6 address.
@@ -82,6 +83,10 @@ const (
 	// default paths: an atomic RENAME_NOREPLACE on the container filesystem
 	// at the cache path and at the socket directory.
 	CapabilityImmutableObjectCache Capability = "immutable-object-cache"
+	// CapabilityVolumeSubpath checks the Linux Docker API prerequisite for
+	// offline OSD attachments and shared MON workspaces. A whole MON volume
+	// needs no subpath. This does not mount a volume or inspect an image.
+	CapabilityVolumeSubpath Capability = "volume.subpath"
 	// CapabilityKernelRBD is a kernel RBD mapping (rbd device map with the
 	// noudev option) from a privileged client container that binds the
 	// engine's /dev: the engine kernel's registered rbd driver and its
@@ -104,7 +109,7 @@ var capabilities = []Capability{
 	CapabilityBlockIODelay, CapabilityBlockIOEIO,
 	CapabilityNetworkNetem, CapabilityNetworkRate, CapabilityNetworkPacketFaults, CapabilityNetworkPeers,
 	CapabilityZoneBoundary, CapabilityCPULimit, CapabilityIOLimit, CapabilityMemoryLimit, CapabilityHostNetwork, CapabilityPacketCapture,
-	CapabilityIPv6, CapabilityImmutableObjectCache, CapabilityKernelRBD, CapabilityKernelCephFS,
+	CapabilityIPv6, CapabilityImmutableObjectCache, CapabilityVolumeSubpath, CapabilityKernelRBD, CapabilityKernelCephFS,
 }
 
 // Level selects how far Observe looks.
@@ -275,8 +280,8 @@ const (
 	// CheckKeyNetworkNetAdmin is NET_ADMIN in the helper, of every network
 	// capability.
 	CheckKeyNetworkNetAdmin CheckKey = "network.net-admin"
-	// CheckKeyNetworkNetem is a netem qdisc that tc adds, shows and removes
-	// on the helper's loopback, of every network capability.
+	// CheckKeyNetworkNetem checks the bridge helper's sandbox identity and
+	// a netem qdisc on its loopback for every network capability.
 	CheckKeyNetworkNetem CheckKey = "network.netem"
 	// CheckKeyNetworkRate is netem's rate and limit, of
 	// CapabilityNetworkRate.
@@ -295,6 +300,8 @@ const (
 	// ip and changes a route in the router's namespace.
 	CheckKeyZoneRouteAgent CheckKey = "zone.route-agent"
 
+	// CheckKeyVolumeSubpath checks the effective Docker API against 1.45.
+	CheckKeyVolumeSubpath CheckKey = "volume.subpath"
 	// CheckKeyCPUCgroupV2 is the engine's cgroup v2.
 	CheckKeyCPUCgroupV2 CheckKey = "cpu.cgroup-v2"
 	// CheckKeyCPUCFSQuota is the engine's CFS bandwidth control.
@@ -318,6 +325,9 @@ const (
 	// CheckKeyCaptureHelperStart is the start of the capture helper in a
 	// network namespace of its own, as the image's user with NET_RAW only.
 	CheckKeyCaptureHelperStart CheckKey = "capture.helper-start"
+	// CheckKeyCaptureSandbox checks whether the engine reports a sandbox
+	// identity for the running capture helper on a bridge.
+	CheckKeyCaptureSandbox CheckKey = "capture.sandbox"
 	// CheckKeyCaptureNetRaw is a capture that tcpdump opens on the helper's
 	// loopback with NET_RAW.
 	CheckKeyCaptureNetRaw CheckKey = "capture.net-raw"
@@ -419,6 +429,8 @@ type Platform struct {
 // security options. CPUCFSQuota is whether the engine reports CFS bandwidth
 // control, and StorageDriver the name of its storage driver.
 type EngineFacts struct {
+	// ClientAPI is the effective Docker API for a requested subpath check.
+	ClientAPI       string `json:"client_api,omitempty"`
 	Transport       string `json:"transport,omitempty"`
 	ServerVersion   string `json:"server_version,omitempty"`
 	OSType          string `json:"os_type,omitempty"`
@@ -668,7 +680,7 @@ func (r *Report) state(key CheckKey) State {
 }
 
 // inspectKeys are the checks that LevelInspect observes.
-var inspectKeys = []CheckKey{CheckKeyEngineInfo, CheckKeyEngineOS, CheckKeyCPUCgroupV2, CheckKeyCPUCFSQuota, CheckKeyHostNetworkReach}
+var inspectKeys = []CheckKey{CheckKeyEngineInfo, CheckKeyEngineOS, CheckKeyVolumeSubpath, CheckKeyCPUCgroupV2, CheckKeyCPUCFSQuota, CheckKeyHostNetworkReach}
 
 // notRun gives every check that no observation reached its reason.
 func notRun(r *Report) {

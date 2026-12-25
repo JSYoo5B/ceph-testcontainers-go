@@ -89,9 +89,15 @@ func (f mdsFleet) removeStoppedMDS(parent context.Context, daemon *MDS) error {
 	if err != nil {
 		return err
 	}
-	if !i.removed && !missing {
+	if missing && !i.removed {
+		// A previous attempt may have removed the container but failed to
+		// confirm its outstanding commands. Retry without another Terminate.
+		if err := servicehook.FenceNative(ctx, c, i.cid); err != nil {
+			return err
+		}
+	} else if !i.removed {
 		i.scope, i.removalAttempted = scope, true
-		if err := i.container.Terminate(ctx); err != nil && !servicehook.OnlyMissingHostResource(err) {
+		if err := f.terminateMDSContainer(ctx, i.container); err != nil {
 			return clusterutil.OperationError(ctx, "terminate original stopped MDS", err)
 		}
 	}
@@ -195,7 +201,7 @@ func (f mdsFleet) confirmStoppedMDSRemoved(ctx context.Context, daemon *MDS, sco
 // survivor reads.
 func (f mdsFleet) checkOwnedMDS(handle *MDS, i *cephFSMDSIdentity) error {
 	if !f.descriptorIntact() || !i.consistent(f) || !i.handleUnedited(handle, f) {
-		return errors.New("owned MDS ownership changed or its startup is unconfirmed")
+		return servicehook.Invalid(errors.New("owned MDS ownership changed or its startup is unconfirmed"))
 	}
 	if !i.handleUnedited(i.descriptor, f) {
 		return servicehook.Invalid(errors.New("owned MDS descriptor was edited"))
@@ -204,7 +210,7 @@ func (f mdsFleet) checkOwnedMDS(handle *MDS, i *cephFSMDSIdentity) error {
 		return servicehook.Invalid(errors.New("filesystem compatibility container is not an original owned MDS"))
 	}
 	if !f.registryHolds(i) {
-		return errors.New("owned MDS registry ownership changed")
+		return servicehook.Invalid(errors.New("owned MDS registry ownership changed"))
 	}
 	return nil
 }
@@ -315,7 +321,7 @@ func inspectStoppedMDS(ctx context.Context, i *cephFSMDSIdentity, requireMissing
 		return false, clusterutil.OperationError(ctx, "inspect original stopped MDS", err)
 	}
 	if !containerExited(info, i.cid) || requireMissing {
-		return false, errors.New("original MDS must be positively stopped or confirmed removed")
+		return false, servicehook.Invalid(errors.New("original MDS must be positively stopped or confirmed removed"))
 	}
 	return false, ctx.Err()
 }
@@ -338,7 +344,7 @@ func (f mdsFleet) decodeStoppedMDSScope(ctx context.Context, target *cephFSMDSId
 	state, err := mdsmap.DecodeStopped(data, mdsmap.StoppedExpectation{
 		TargetName:    target.name,
 		Filesystem:    f.core.Name(),
-		Native:        mdsMapNative(target.native),
+		Native:        f.nativePolicy(target.native),
 		Pools:         mdsMapPools(pools),
 		ActiveMDS:     f.config.ActiveMDS,
 		StandbyMDS:    f.config.StandbyMDS,
@@ -367,7 +373,7 @@ func (f mdsFleet) verifyStoppedMDSSurvivors(ctx context.Context, target *cephFSM
 		}
 		i := daemon.identity
 		if f.checkOwnedMDS(daemon, i) != nil || completedMDSReplacementAuthority(i) != nil || i.removed || i.fsid != target.fsid || !registered[i.name] || seenNames[i.name] || seenCIDs[i.cid] {
-			return nil, errors.New("stopped MDS has an unconfirmed or foreign survivor")
+			return nil, servicehook.Invalid(errors.New("stopped MDS has an unconfirmed or foreign survivor"))
 		}
 		info, err := i.container.Inspect(ctx)
 		if err != nil {

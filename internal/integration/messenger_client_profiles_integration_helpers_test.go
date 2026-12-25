@@ -56,7 +56,7 @@ func profileAuth(t *testing.T, ctx context.Context, image string, base []testcon
 		return want
 	}
 	started := time.Now()
-	refused, err := ceph.Run(ctx, image, append(slices.Clone(base), ceph.WithAuth(want))...)
+	refused, err := ceph.Run(ctx, image, append(slices.Clone(base), ceph.WithAuthConfig(want))...)
 	testcontainers.CleanupContainer(t, refused)
 	if !errors.Is(err, ceph.ErrUnsupported) || !strings.Contains(err.Error(), "ceph-authtool --key-type") || time.Since(started) > 2*time.Minute {
 		t.Fatalf("an image without --key-type: Run with %+v returned %v after %s", want, err, time.Since(started))
@@ -365,11 +365,11 @@ func profileMonitorAddress(t *testing.T, ctx context.Context, cluster *ceph.Cont
 //   - the active MGR paused, then failed over to the standby;
 //   - one MGR stopped and started again;
 //   - one MON restarted;
-//   - all MONs stopped for longer than a MON ticket lives, then started;
+//   - all MONs stopped for 15 seconds, then started;
 //   - a paused MON keeps its TCP port open, leaves the quorum and rejoins on
 //     resume;
 //   - MON a stopped for good, with the quorum and clients carrying on.
-func exerciseProfileControls(t *testing.T, ctx context.Context, cluster *ceph.Container, identities map[string]*ceph.ClientConfig, monTTL time.Duration) {
+func exerciseProfileControls(t *testing.T, ctx context.Context, cluster *ceph.Container, identities map[string]*ceph.ClientConfig, monTTL time.Duration, probe string) {
 	t.Helper()
 	monitors := map[string]*ceph.MonitorContainer{}
 	for _, mon := range clusteraccess.Monitors(t, cluster) {
@@ -479,7 +479,48 @@ func exerciseProfileControls(t *testing.T, ctx context.Context, cluster *ceph.Co
 	waitQuorumNames(t, ctx, cluster, "a", "b", "c")
 	expectClient("mon.c restarted")
 
-	// Stop every MON for longer than a MON ticket lives. MON a's container
+	// Only Quincy runs the held client by default. The Tentacle comparison
+	// supplies its own probe when explicitly selected.
+	beforeStages := []string{"before"}
+	after := []string{"mon", "mgr", "renewed"}
+	log := "/tmp/reconnect.log"
+	comparison := probe != ""
+	if comparison {
+		// Bound each wait independently. A pair of 60-second commands
+		// plus the idle interval can exceed a single marker deadline.
+		beforeStages = []string{"initial-mon", "initial-mgr", "idle-done", "idle-mon", "before"}
+		after = []string{"mon", "mgr", "recovered-idle-done", "renewed-mon", "renewed"}
+		log = "/tmp/recovery.events"
+	} else if harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityHeldReconnect) {
+		probe = profileReconnectClient
+	}
+	var id string
+	waitStages := func(stages []string) {
+		t.Helper()
+		for _, stage := range stages {
+			got := harness.WaitClientFile(t, ctx, client.ctr, "/tmp/"+stage, log)
+			if strings.HasPrefix(got, "failed ") {
+				t.Fatal(got)
+			}
+			if got == "" || (id != "" && id != got) {
+				t.Fatalf("%s: missing or changed librados instance", stage)
+			}
+			id = got
+			t.Logf("librados instance %s at %s", id, stage)
+		}
+	}
+	if comparison {
+		harness.ExecCommand(t, ctx, client.ctr, "sh", "-c", tentacleLaunch, "sh", probe, client.identity.User(), log, tentacleFilter)
+	} else if probe != "" {
+		harness.ExecCommand(t, ctx, client.ctr, "sh", "-c",
+			`timeout 480 python3 -u -c "$1" "$2" > "$3" 2>&1 </dev/null &`,
+			"sh", probe, client.identity.User(), log)
+	}
+	if probe != "" {
+		waitStages(beforeStages)
+	}
+
+	// Keep the outage independent of the ticket lifetime. MON a's container
 	// waits for the quorum when it starts, so b and c start first, and each
 	// MON must come back at the address in the monmap.
 	addresses := map[string]string{}
@@ -492,11 +533,22 @@ func exerciseProfileControls(t *testing.T, ctx context.Context, cluster *ceph.Co
 		}
 	}
 	stopped := time.Now()
-	time.Sleep(monTTL + 3*time.Second)
+	time.Sleep(15 * time.Second)
+	if comparison {
+		harness.ExecCommand(t, ctx, client.ctr, "touch", "/tmp/restarting")
+	}
+	down := time.Since(stopped)
 	for _, name := range []string{"b", "c", "a"} {
 		if err := monitors[name].Start(ctx); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if comparison {
+		defer func() {
+			if t.Failed() {
+				reportRecoveryEvents(t, cluster, client.ctr)
+			}
+		}()
 	}
 	waitQuorumNames(t, ctx, cluster, "a", "b", "c")
 	for name, address := range addresses {
@@ -510,8 +562,13 @@ func exerciseProfileControls(t *testing.T, ctx context.Context, cluster *ceph.Co
 		}
 	}
 	waitProfileTopology(t, ctx, cluster, 3, 1)
+	t.Logf("all MONs back in quorum after %s offline, active and standby MGRs present", down)
+	if probe != "" {
+		harness.ExecCommand(t, ctx, client.ctr, "touch", "/tmp/resume")
+		waitStages(after)
+	}
 	expectClient("every MON restarted")
-	t.Logf("every MON was down for %s, longer than the %s MON ticket lifetime; the quorum, both MGRs and the client came back", time.Since(stopped).Round(time.Second), monTTL)
+	t.Logf("every MON was down for %s with a %s MON ticket lifetime; the quorum, both MGRs and the client came back", down.Round(time.Second), monTTL)
 
 	// Pause MON b: its socket stays open, and the other two form the quorum.
 	// This runs after the MGR controls and is followed only by MON checks: a
@@ -545,6 +602,38 @@ func exerciseProfileControls(t *testing.T, ctx context.Context, cluster *ceph.Co
 	expectMON("mon.a stopped for good")
 	t.Log("controls: paused MON and MGR kept their sockets open; MGR failover, standby stop and start, MON restart, all MONs restarted, and MON a stopped for good")
 }
+
+// profileReconnectClient records each completed step atomically. Allow the
+// first commands to wait for service recovery, then exercise both tickets
+// again after another two 12-second lifetimes.
+const profileReconnectClient = `import json,os,rados,sys,time
+c=rados.Rados(rados_id=sys.argv[1],conffile='/etc/ceph/ceph.conf',
+              conf={'rados_mon_op_timeout':'60','rados_osd_op_timeout':'60'})
+def publish(stage):
+    with open('/tmp/instance.new','w') as f:
+        f.write(str(c.get_instance_id()))
+    os.replace('/tmp/instance.new','/tmp/'+stage)
+def command(fn,prefix):
+    r,_,err=fn(json.dumps({'prefix':prefix,'format':'json'}),b'')
+    assert r==0,(prefix,r,err)
+c.connect()
+try:
+    command(c.mon_command,'fsid')
+    command(c.mgr_command,'pg stat')
+    publish('before')
+    while not os.path.exists('/tmp/resume'):
+        time.sleep(0.2)
+    command(c.mon_command,'fsid')
+    publish('mon')
+    command(c.mgr_command,'pg stat')
+    publish('mgr')
+    time.sleep(26)
+    command(c.mon_command,'fsid')
+    command(c.mgr_command,'pg stat')
+    publish('renewed')
+finally:
+    c.shutdown()
+`
 
 // profileRenewalClient keeps one librados session for seconds while it sends
 // a MON command and a MGR command every half second, so that the session
@@ -593,17 +682,24 @@ func checkProfileRenewal(t *testing.T, ctx context.Context, cluster *ceph.Contai
 // AES256K keys and 12-second tickets. It checks the native result, creates
 // the suite's identities and runs the daemon controls.
 func testMessengerClientSecureProfile(t *testing.T) {
+	runMessengerClientSecureProfile(t, 12*time.Second, "")
+}
+
+func runMessengerClientSecureProfile(t *testing.T, ttl time.Duration, probe string) {
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Minute)
 	defer cancel()
 	image, roles := harness.IntegrationImages(t)
 	base := append(slices.Clone(roles), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithMonitorCount(3).WithManagerCount(2).WithNoInitialOSDs()),
 		ceph.WithNetworkConfig(ceph.NetworkConfig{}.WithMessengerMode(ceph.MessengerV2Secure)))
-	auth := profileAuth(t, ctx, image, base, ceph.AuthConfig{KeyType: ceph.CipherAES256K, MonTicketTTL: 12 * time.Second, ServiceTicketTTL: 12 * time.Second})
-	cluster, admin := harness.NewServiceClusterWithOptions(t, image, append(base, ceph.WithAuth(auth))...)
+	auth := profileAuth(t, ctx, image, base, ceph.AuthConfig{KeyType: ceph.CipherAES256K, MonTicketTTL: ttl, ServiceTicketTTL: ttl})
+	cluster, admin := harness.NewServiceClusterWithOptions(t, image, append(base, ceph.WithAuthConfig(auth))...)
+	if version := harness.StaticFacts(cluster).CephVersion; probe != "" && version != "20.2.5" {
+		t.Skipf("held-session comparison requires Tentacle 20.2.5, got %s", version)
+	}
 	waitProfileTopology(t, ctx, cluster, 3, 1)
 	checkMessengerV2Only(t, ctx, cluster)
 	checkProfileCiphers(t, ctx, cluster, auth)
-	checkProfileTickets(t, ctx, cluster, 12, 12)
+	checkProfileTickets(t, ctx, cluster, ttl.Seconds(), ttl.Seconds())
 	if osds, err := harness.ObserveCluster(cluster).DaemonAddresses(ctx); err != nil || len(osds.OSDs) != 0 || len(clusteraccess.OSDs(t, cluster)) != 0 {
 		t.Fatalf("the profile has OSDs: %+v, %v", osds.OSDs, err)
 	}
@@ -614,8 +710,8 @@ func testMessengerClientSecureProfile(t *testing.T) {
 	identities := createProfileIdentities(t, ctx, cluster, auth.KeyType)
 	checkProfileClientModes(t, ctx, cluster, "mon.a", "secure")
 	// One session outlives two lifetimes of each ticket.
-	checkProfileRenewal(t, ctx, cluster, admin, 30)
-	exerciseProfileControls(t, ctx, cluster, identities, 12*time.Second)
+	checkProfileRenewal(t, ctx, cluster, admin, 2*int(ttl/time.Second)+6)
+	exerciseProfileControls(t, ctx, cluster, identities, ttl, probe)
 }
 
 // testMessengerClientModeRejection starts three MONs and two MGRs on
@@ -630,7 +726,7 @@ func testMessengerClientModeRejection(t *testing.T, monitors, managers []ceph.Me
 	base := append(slices.Clone(roles), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithMonitorCount(3).WithManagerCount(2).WithNoInitialOSDs()),
 		ceph.WithNetworkConfig(ceph.NetworkConfig{}.WithMessengerMode(ceph.MessengerV2Only).WithMessengerPolicy(ceph.MessengerPolicy{Monitors: monitors, Managers: managers})))
 	auth := profileAuth(t, ctx, image, base, ceph.AuthConfig{KeyType: keyType, MonTicketTTL: 12 * time.Second, ServiceTicketTTL: 12 * time.Second})
-	cluster, _ := harness.NewServiceClusterWithOptions(t, image, append(base, ceph.WithAuth(auth))...)
+	cluster, _ := harness.NewServiceClusterWithOptions(t, image, append(base, ceph.WithAuthConfig(auth))...)
 	waitProfileTopology(t, ctx, cluster, 3, 1)
 	checkMessengerV2Only(t, ctx, cluster)
 	checkProfileCiphers(t, ctx, cluster, auth)
@@ -726,7 +822,7 @@ func testMessengerClientTicketProfile(t *testing.T, monTTL, serviceTTL time.Dura
 	base := append(slices.Clone(roles), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithMonitorCount(3).WithManagerCount(2).WithNoInitialOSDs()),
 		ceph.WithNetworkConfig(ceph.NetworkConfig{}.WithMessengerMode(ceph.MessengerV2Secure)), ceph.WithConfigFile(profileConfigFile(t, file)))
 	auth := profileAuth(t, ctx, image, base, ceph.AuthConfig{KeyType: ceph.CipherAES256K, MonTicketTTL: monTTL, ServiceTicketTTL: serviceTTL})
-	cluster, client := harness.NewServiceClusterWithOptions(t, image, append(base, ceph.WithAuth(auth))...)
+	cluster, client := harness.NewServiceClusterWithOptions(t, image, append(base, ceph.WithAuthConfig(auth))...)
 	waitProfileTopology(t, ctx, cluster, 3, 1)
 	checkMessengerV2Only(t, ctx, cluster)
 	checkProfileTickets(t, ctx, cluster, monTTL.Seconds(), serviceTTL.Seconds())
@@ -754,7 +850,7 @@ func testMessengerClientDelayedManagers(t *testing.T) {
 	base := append(slices.Clone(roles), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithMonitorCount(3).WithNoInitialManagers().WithNoInitialOSDs()),
 		ceph.WithNetworkConfig(ceph.NetworkConfig{}.WithMessengerMode(ceph.MessengerV2Secure)))
 	auth := profileAuth(t, ctx, image, base, ceph.AuthConfig{KeyType: ceph.CipherAES256K, MonTicketTTL: 12 * time.Second, ServiceTicketTTL: 12 * time.Second})
-	cluster, _ := harness.NewServiceClusterWithOptions(t, image, append(base, ceph.WithAuth(auth))...)
+	cluster, _ := harness.NewServiceClusterWithOptions(t, image, append(base, ceph.WithAuthConfig(auth))...)
 	waitProfileTopology(t, ctx, cluster, 3, -1)
 	status, err := harness.ObserveCluster(cluster).ManagerStatus(ctx)
 	if err != nil || status.Available || status.ActiveGID != 0 || len(status.Standbys) != 0 || len(clusteraccess.Managers(t, cluster)) != 0 {
@@ -789,7 +885,7 @@ func testMessengerClientCRCProfile(t *testing.T, auth ceph.AuthConfig, extra ...
 		ceph.WithNetworkConfig(ceph.NetworkConfig{}.WithMessengerMode(ceph.MessengerV2Only).WithMessengerPolicy(ceph.MessengerPolicy{Monitors: modeCRC, Managers: modeCRC, OSDs: modeCRC})))
 	base = append(base, extra...)
 	auth = profileAuth(t, ctx, image, base, auth)
-	cluster, _ := harness.NewServiceClusterWithOptions(t, image, append(base, ceph.WithAuth(auth))...)
+	cluster, _ := harness.NewServiceClusterWithOptions(t, image, append(base, ceph.WithAuthConfig(auth))...)
 	waitProfileTopology(t, ctx, cluster, 3, 1)
 	checkMessengerV2Only(t, ctx, cluster)
 	checkProfileCiphers(t, ctx, cluster, auth)
@@ -838,7 +934,7 @@ func testMessengerClientAddressProfile(t *testing.T, family ceph.AddressFamily) 
 	base := append(slices.Clone(roles), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithMonitorCount(3).WithManagerCount(2).WithNoInitialOSDs()),
 		ceph.WithNetworkConfig(ceph.NetworkConfig{}.WithMessengerMode(ceph.MessengerV2Secure).WithAddressFamily(family)))
 	auth := profileAuth(t, ctx, image, base, ceph.AuthConfig{KeyType: ceph.CipherAES256K, MonTicketTTL: 12 * time.Second, ServiceTicketTTL: 12 * time.Second})
-	cluster, client := harness.NewServiceClusterWithOptions(t, image, append(base, ceph.WithAuth(auth))...)
+	cluster, client := harness.NewServiceClusterWithOptions(t, image, append(base, ceph.WithAuthConfig(auth))...)
 	waitProfileTopology(t, ctx, cluster, 3, 1)
 	checkMessengerV2Only(t, ctx, cluster)
 	checkProfileAddressFamily(t, ctx, cluster, family)
@@ -858,7 +954,7 @@ func testMessengerClientWithoutKeyTypes(t *testing.T, image string) {
 		t.Fatalf("negative control lost its property: ceph-authtool of %s has --key-type", image)
 	}
 	auth := profileAuth(t, ctx, image, base, ceph.AuthConfig{KeyType: ceph.CipherAES256K, MonTicketTTL: 12 * time.Second, ServiceTicketTTL: 12 * time.Second})
-	cluster, _ := harness.NewServiceClusterWithOptions(t, image, append(base, ceph.WithAuth(auth))...)
+	cluster, _ := harness.NewServiceClusterWithOptions(t, image, append(base, ceph.WithAuthConfig(auth))...)
 	waitProfileTopology(t, ctx, cluster, 3, 1)
 	checkMessengerV2Only(t, ctx, cluster)
 	checkProfileCiphers(t, ctx, cluster, auth)

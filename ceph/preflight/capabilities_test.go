@@ -62,6 +62,8 @@ func (p *testProbes) Bridge(context.Context) (probeBridge, error) {
 // testContainer answers the probe commands with run, exec and cpu, and
 // records its removal.
 type testContainer struct {
+	missingSandbox   bool
+	inspectErr       error
 	id               string
 	run, exec        func(ctx context.Context, argv []string) (supervised.Report, error)
 	cpu              []byte
@@ -69,6 +71,10 @@ type testContainer struct {
 	terminateErr     error
 	terminated       int
 	terminateCtxLive bool
+}
+
+func (c *testContainer) HasSandbox(context.Context) (bool, error) {
+	return !c.missingSandbox, c.inspectErr
 }
 
 func (c *testContainer) ID() string { return c.id }
@@ -265,6 +271,9 @@ func TestNetworkHelperLifecycle(t *testing.T) {
 		released   bool
 		startState State
 	}{
+		"missing init":       {testStart{err: errors.New(`lookup init binary: exec: "catatonit": executable file not found in $PATH`)}, StateUnavailable, nil, true, StateUnavailable},
+		"no sandbox":         {testStart{ctr: &testContainer{missingSandbox: true}}, StateUnavailable, nil, true, StateObserved},
+		"inspect failure":    {testStart{ctr: &testContainer{inspectErr: errors.New("inspect failed")}}, StateUnknown, ceph.ErrEnvironmentUnavailable, true, StateObserved},
 		"supported":          {testStart{ctr: &testContainer{id: "c1", run: ok}}, StateObserved, nil, true, StateObserved},
 		"capability refused": {testStart{err: errdefs.ErrPermissionDenied.WithMessage("NET_ADMIN refused for /home/secret-user")}, StateUnavailable, nil, true, StateUnavailable},
 		"image not pulled":   {testStart{err: errdefs.ErrNotFound.WithMessage("secret-host.example.internal/netem")}, StateUnknown, ceph.ErrEnvironmentUnavailable, true, StateUnknown},
@@ -289,6 +298,12 @@ func TestNetworkHelperLifecycle(t *testing.T) {
 			}
 			if check, _ := report.Lookup(CheckKeyNetworkHelperStart); check.State != tc.startState {
 				t.Errorf("helper start %+v", check)
+			}
+			if check, _ := report.Lookup(CheckKeyNetworkNetem); name == "no sandbox" && !strings.Contains(check.Guidance, "SandboxID") {
+				t.Errorf("missing sandbox guidance: %+v", check)
+			}
+			if check, _ := report.Lookup(CheckKeyNetworkHelperStart); name == "missing init" && !strings.Contains(check.Guidance, "catatonit") {
+				t.Errorf("missing prerequisite guidance: %+v", check)
 			}
 			if len(report.Helpers) != 1 || report.Helpers[0].Name != "network.helper" || report.Helpers[0].Released != tc.released {
 				t.Fatalf("helpers %+v", report.Helpers)
@@ -605,6 +620,52 @@ func TestPacketCapture(t *testing.T) {
 	}
 }
 
+func TestCaptureBridgeIdentity(t *testing.T) {
+	for name, tc := range map[string]struct {
+		inspectErr error
+		want       State
+		wantErr    error
+	}{
+		"absent": {nil, StateUnavailable, nil},
+		"failed": {errors.New("private inspect detail"), StateUnknown, ceph.ErrEnvironmentUnavailable},
+	} {
+		for _, mode := range []string{"alone", "with netem"} {
+			t.Run(name+"/"+mode, func(t *testing.T) {
+				request := Request{Capabilities: []Capability{CapabilityPacketCapture}, Level: LevelHelper, Images: Images{Capture: "capture:v1"}}
+				ctr := &testContainer{id: "capture", missingSandbox: true, inspectErr: tc.inspectErr, run: reply(captureReport(nil), 0, "")}
+				network := &testContainer{id: "network", run: reply(netemReport(nil), 0, "")}
+				p := &testProbes{}
+				if mode == "with netem" {
+					request.Capabilities = append(request.Capabilities, CapabilityNetworkNetem)
+					request.Images.Netem = "netem:v1"
+					p.starts = append(p.starts, testStart{ctr: network})
+				}
+				p.starts = append(p.starts, testStart{ctr: ctr})
+				report, err := probeChecker(linuxEngine(), p, cephRun()).check(t.Context(), request)
+				requireShareable(t, report, err)
+				check, ok := report.Lookup(CheckKeyCaptureSandbox)
+				if !errors.Is(err, tc.wantErr) || !ok || check.State != tc.want || report.Verdict(CapabilityPacketCapture) != tc.want {
+					t.Fatalf("capture identity: %+v, err %v", report, err)
+				}
+				if tc.want == StateUnavailable && (check.Kind != KindEnvironment || !strings.Contains(check.Guidance, "SandboxID")) {
+					t.Errorf("missing sandbox diagnosis: %+v", check)
+				}
+				if report.state(CheckKeyCaptureNetRaw) != StateObserved || report.state(CheckKeyCaptureHelperStart) != StateObserved {
+					t.Errorf("lost independent observations: %+v", report.Checks)
+				}
+				if mode == "with netem" && report.Verdict(CapabilityNetworkNetem) != StateObserved {
+					t.Errorf("capture changed netem verdict: %+v", report.Checks)
+				}
+				for i, start := range p.starts {
+					if start.ctr.terminated != 1 || !report.Helpers[i].Released {
+						t.Errorf("cleanup: %+v", report.Helpers)
+					}
+				}
+			})
+		}
+	}
+}
+
 // The IPv6 checks create a dual-stack bridge, run the MON bootstrap's
 // address rule on it and remove the container before the bridge.
 func TestIPv6(t *testing.T) {
@@ -732,7 +793,11 @@ func TestInspectEveryCapability(t *testing.T) {
 		}
 	}
 	for _, capability := range capabilities {
-		if got := report.Verdict(capability); got != StateUnknown {
+		want := StateUnknown
+		if capability == CapabilityVolumeSubpath {
+			want = StateObserved
+		}
+		if got := report.Verdict(capability); got != want {
 			t.Errorf("%s: %s", capability, got)
 		}
 	}
@@ -849,7 +914,26 @@ func (i *testImages) PullImage(context.Context, string) error {
 	return nil
 }
 
+func TestInspectionDenialPrecedesHelperConfiguration(t *testing.T) {
+	denied := errdefs.ErrPermissionDenied.WithMessage("inspect denied")
+	err := pullImage(t.Context(), &testImages{inspectErr: denied}, "helper")
+	if !errors.Is(err, denied) {
+		t.Fatalf("inspection cause: %v", err)
+	}
+	key := CheckKeyNetworkHelperStart
+	report := &Report{Checks: []Check{{Key: key}}}
+	got := startFailed(t.Context(), err, report, key, refused, netAdminGuidance, netemImageGuidance)
+	check, _ := report.Lookup(key)
+	if !errors.Is(got, ceph.ErrEnvironmentUnavailable) || errors.Is(got, ceph.ErrImageCapability) || check.State != StateUnknown || check.Guidance == netAdminGuidance {
+		t.Fatalf("inspection: %+v, %v", check, got)
+	}
+}
+
 func TestPullImage(t *testing.T) {
+	offline := errors.New("engine unavailable")
+	if err := pullImage(t.Context(), &testImages{inspectErr: offline}, "helper"); !errors.Is(err, offline) || errors.As(err, new(*pullError)) {
+		t.Fatalf("engine inspection: %v", err)
+	}
 	for name, tc := range map[string]struct {
 		images *testImages
 		pull   bool
@@ -858,7 +942,6 @@ func TestPullImage(t *testing.T) {
 		"pulled":            {&testImages{presentAfter: true}, false},
 		"pull refused":      {&testImages{pullErr: errdefs.ErrUnauthenticated.WithMessage("pull access denied")}, true},
 		"absent after pull": {&testImages{}, true},
-		"inspect failed":    {&testImages{inspectErr: errors.New("daemon error")}, true},
 	} {
 		err := pullImage(t.Context(), tc.images, "registry.example/helper:v1")
 		var pull *pullError

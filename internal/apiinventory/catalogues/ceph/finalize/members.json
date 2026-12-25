@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "ceph/finalize",
-  "count": 89,
+  "count": 91,
   "types": {
     "ceph/finalize.CaptureFileSource": [
       "CaptureFileSource embed CaptureSettler",
@@ -43,6 +43,9 @@
       "ExpectationResult.Required field bool `json:\"required\"`",
       "ExpectationResult.Satisfied field bool `json:\"satisfied\"`"
     ],
+    "ceph/finalize.Finalization": [
+      "Finalization embed finalizationLabel"
+    ],
     "ceph/finalize.LogExpectation": [
       "LogExpectation.Daemon field string",
       "LogExpectation.Event field LogEvent",
@@ -51,6 +54,9 @@
       "LogExpectation.Name field string",
       "LogExpectation.Pattern field string",
       "LogExpectation.Required field bool"
+    ],
+    "ceph/finalize.Verification": [
+      "Verification embed verificationLabel"
     ],
     "ceph/finalize.VerificationCheck": [
       "VerificationCheck.Expectations field []ExpectationResult `json:\"expectations\"`",

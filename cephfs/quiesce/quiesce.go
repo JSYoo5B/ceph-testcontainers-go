@@ -11,10 +11,12 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/fsbase"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/volbase"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/subvolume"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/mgrcommand"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 )
 
@@ -82,7 +84,8 @@ func (q *Set) ID() string {
 // A create or readback error can return a Set. Use Status to inspect it. If
 // Start could not confirm the native identity, settings and version, the handle
 // cannot issue a release. A pause then ends through the native timers or
-// when the fixture is terminated.
+// when the fixture is terminated. If the active MGR lacks fs quiesce,
+// Start returns ceph.ErrUnsupported before attempting to create a set.
 //
 //purpose:condition
 func Start(ctx context.Context, fs *cephfs.Filesystem, volumes []*subvolume.Subvolume, config Config) (*Set, error) {
@@ -117,7 +120,7 @@ func start(ctx context.Context, fs *fsbase.Core, volumes []*volbase.Volume, conf
 	names := make([]string, 0, len(volumes))
 	for _, identity := range volumes {
 		if !identity.Ready || identity.Removed {
-			return nil, errors.New("quiesce member is not live and confirmed")
+			return nil, servicehook.Invalid(errors.New("quiesce member is not live and confirmed"))
 		}
 		info, err := fs.Volumes().SubvolumeInfo(ctx, identity.Name, identity.Group)
 		if err != nil {
@@ -136,6 +139,14 @@ func start(ctx context.Context, fs *fsbase.Core, volumes []*volbase.Volume, conf
 			name = identity.Group + "/" + name
 		}
 		names = append(names, name)
+	}
+	listed, err := mgrcommand.Listed(ctx, fs.Cluster(), "fs", "quiesce")
+	if err != nil {
+		return nil, err
+	}
+	if !listed {
+		facts, _ := ceph.FactsOf(fs.Cluster())
+		return nil, &ceph.OperationError{Kind: ceph.ErrUnsupported, Op: "start CephFS quiesce", Target: "cluster", Capability: "fs quiesce", Version: facts.CephVersion, Err: errors.New("active MGR does not list fs quiesce")}
 	}
 	slices.Sort(members)
 	q := &Set{filesystem: fs, state: &setRecord{
@@ -203,7 +214,7 @@ func (q *Set) admit(ctx context.Context, begin func(context.Context, *fsbase.Cor
 	}
 	if fsID != q.state.filesystemID {
 		done()
-		return ctx, nil, ownershipError("quiesce filesystem was replaced")
+		return ctx, nil, servicehook.Invalid(ownershipError("quiesce filesystem was replaced"))
 	}
 	return ctx, done, nil
 }
@@ -239,7 +250,7 @@ func (q *Set) Release(ctx context.Context) error {
 		return nil
 	}
 	if !q.state.confirmed {
-		return errors.New("quiesce creation was not confirmed; inspect native state or await expiration")
+		return servicehook.Invalid(errors.New("quiesce creation was not confirmed; inspect native state or await expiration"))
 	}
 	current, err := q.read(ctx)
 	if err != nil {
@@ -248,7 +259,7 @@ func (q *Set) Release(ctx context.Context) error {
 	if q.state.releaseAttempted {
 		switch current.State {
 		case "RELEASING":
-			return errors.New("native release is still in progress; retry Release")
+			return servicehook.Invalid(errors.New("native release is still in progress; retry Release"))
 		case "RELEASED":
 			q.state.released = true
 			return nil

@@ -103,3 +103,27 @@ cfg, err = cluster.ConnectionConfig(ctx)
 ## Related packages
 
 [`ceph/preflight`](preflight/README.md) · [`ceph/expect`](expect/README.md) · [`ceph/diagnostics`](diagnostics/README.md) · [`ceph/finalize`](finalize/README.md) · [`ceph/kernelclient`](kernelclient/README.md)
+
+## Refreshing existing services after an admin rotation
+
+Choose MDS and RGW images that can authenticate with the new key before
+starting those services. Quiesce commands and clients during rotation.
+After [upgrading the daemons](../docs/guides/releases-and-images.md),
+finish `cluster.AdoptAdminKeyring(ctx, entry, images)` and reacquire the
+control and toolkit handles. Existing services still have the old file.
+Call `cluster.RefreshServiceAdminKeyring(ctx, "mds."+mds.DaemonName)` for each selected
+MDS and `cluster.RefreshServiceAdminKeyring(ctx, "rgw."+gateway.DaemonName)`
+for each selected gateway. Check each error before proceeding.
+
+The target must be registered and running. Refresh authenticates a staged
+file with the service image's Ceph CLI before replacing the fixture's
+admin file. A removed service, custom file or incompatible CLI prevents
+refresh. A failed or canceled call can be retried on the same service,
+even after a lost rename acknowledgement. If cleanup fails, check the
+reported staging path before resuming clients. A later successful adoption
+selects a new key for subsequent calls.
+
+Restart the gateway to reload its client.admin identity and reacquire its
+S3 endpoint. The S3 user credentials and the separate MDS daemon key stay
+unchanged. Caller-owned clients require their own credential update.
+Startup facts and image defaults still describe the original cluster.

@@ -10,6 +10,7 @@ import (
 	"unicode"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/strictjson"
@@ -79,7 +80,7 @@ type rgwZoneState struct {
 	client  testcontainers.Container
 }
 
-// topologySpec translates a WithTopology realm: the zones in order with the
+// topologySpec translates a WithTopologyConfig realm: the zones in order with the
 // metadata master first, each assigned its zonegroup, and the realm name,
 // generated when the configuration leaves it empty. Every name is validated
 // before any command.
@@ -312,7 +313,7 @@ func (f *Fixture) ZoneAdmin(ctx context.Context, name string, args ...string) ([
 	}
 	f.topologyMu.Unlock()
 	if client == nil {
-		return nil, fmt.Errorf("RGW zone %s has no running owned CLI client", name)
+		return nil, servicehook.Invalid(fmt.Errorf("RGW zone %s has no running owned CLI client", name))
 	}
 	return f.realm.admin(ctx, client, name, args...)
 }
@@ -337,8 +338,11 @@ func (f *Fixture) ZoneAdmin(ctx context.Context, name string, args ...string) ([
 // Refresh S3Endpoint afterwards because bridge-mode published ports may change.
 // A non-nil partial result remains owned on error; terminate the fixture if
 // initialization fails rather than adopting an external zone.
+// Apply zonegroup sync policy changes first. Unapplied changes cause
+// ceph.ErrInvalidRequest before any zone or zonegroup is created.
 // image selects the new gateway. Its setup client uses the new cluster's rgw
 // image unless the fixture was configured with SetupImage.
+// After admission, adding the zone has a six-minute limit.
 //
 //purpose:construction,condition
 func (f *Fixture) AddZone(ctx context.Context, image string, config ZoneConfig, opts ...testcontainers.ContainerCustomizer) (*Zone, error) {
@@ -354,6 +358,9 @@ func (f *Fixture) AddZone(ctx context.Context, image string, config ZoneConfig, 
 
 func (f *Fixture) addZone(ctx context.Context, image string, config ZoneConfig, createGroup bool, opts ...testcontainers.ContainerCustomizer) (*Zone, error) {
 	if err := f.settleSyncWrite(ctx); err != nil {
+		return nil, err
+	}
+	if err := f.requireAppliedPolicy(); err != nil {
 		return nil, err
 	}
 	addition, err := f.admitZoneAddition(ctx, image, config, createGroup)
@@ -462,7 +469,7 @@ func (f *Fixture) admitZoneAddition(ctx context.Context, image string, config Zo
 			return zoneAddition{}, err
 		}
 		if zone.ID == "" || zone.client == nil || zone.Gateway == nil {
-			return zoneAddition{}, errors.New("finish initializing existing RGW zones before adding another")
+			return zoneAddition{}, servicehook.Invalid(errors.New("finish initializing existing RGW zones before adding another"))
 		}
 	}
 	facts, err := ceph.FactsOf(config.Cluster)
@@ -483,16 +490,19 @@ func (f *Fixture) admitZoneAddition(ctx context.Context, image string, config Zo
 // and returns the current metadata master. It refuses a zone name that the
 // period already contains.
 func (f *Fixture) additionMaster(ctx context.Context, name string) (*rgwZoneState, error) {
-	states := f.zoneStates()
-	period, err := f.realm.committedPeriod(ctx, states[0])
+	master, current, err := f.latestPeriod(ctx)
 	if err != nil {
 		return nil, err
 	}
-	master := rgwPeriodMaster(period, states)
-	if master == nil {
-		return nil, errors.New("current RGW metadata master is not an owned zone")
+	period := current.topology
+	if err := f.checkZonePeriod(period, master, f.zoneStates()); err != nil {
+		return nil, err
 	}
-	if err := f.checkZonePeriod(period, master, states); err != nil {
+	if f.syncBase != nil && !syncPeriodPolicyEqual(f.policyBaseline(current.native), current.native) {
+		return nil, servicehook.Invalid(errors.New("RGW current period changed outside this fixture"))
+	}
+	// A lost creation reply can leave a stored change without an owned handle.
+	if err := f.checkStoredZonegroups(ctx, master, current.native); err != nil {
 		return nil, err
 	}
 	for _, group := range period.PeriodMap.Zonegroups {
@@ -598,7 +608,7 @@ func (t *rgwZoneTopology) reloadZoneGateway(ctx context.Context, zone *rgwZoneSt
 	}
 	status, err := target.Container.State(ctx)
 	if err != nil {
-		return fmt.Errorf("inspect zone %s before period reload: %w", zone.Name, err)
+		return fmt.Errorf("inspect zone %s before period reload: %w", zone.Name, faulthook.ClassifyDocker(ctx, err))
 	}
 	if status == nil || status.Paused || status.Restarting {
 		return fmt.Errorf("inspect zone %s before period reload: unusable gateway state", zone.Name)
@@ -813,7 +823,7 @@ func (f *Fixture) waitZonePeriods(ctx context.Context, master *rgwZoneState, sta
 		}
 		select {
 		case <-ctx.Done():
-			return last
+			return errors.Join(ctx.Err(), last)
 		case <-time.After(500 * time.Millisecond):
 		}
 	}
@@ -876,7 +886,7 @@ func (r *rgwRealmAccess) waitZoneMetadataBootstrap(ctx context.Context, master *
 		}
 		status, err := zone.Gateway.State(ctx)
 		if err != nil {
-			return fmt.Errorf("inspect zone %s before metadata bootstrap: %w", zone.Name, err)
+			return fmt.Errorf("inspect zone %s before metadata bootstrap: %w", zone.Name, faulthook.ClassifyDocker(ctx, err))
 		}
 		if status == nil {
 			return fmt.Errorf("inspect zone %s before metadata bootstrap: no gateway state", zone.Name)
@@ -896,7 +906,7 @@ func (r *rgwRealmAccess) waitZoneMetadataBootstrap(ctx context.Context, master *
 			last = err
 			select {
 			case <-ctx.Done():
-				return fmt.Errorf("RGW zone %s metadata bootstrap did not complete: %w", zone.Name, last)
+				return fmt.Errorf("RGW zone %s metadata bootstrap did not complete: %w", zone.Name, errors.Join(ctx.Err(), last))
 			case <-time.After(time.Second):
 			}
 		}

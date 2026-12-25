@@ -67,9 +67,8 @@ type DirectoryAdditionStatus struct {
 // absent policy cannot prove that the native add was never accepted, so the
 // pending receipt remains and no duplicate is dispatched.
 //
-// The native directory policy is read with the MGR command fs snapshot mirror
-// ls (Squid 19.2.4 and later); when the source cluster's active MGR does not
-// list it, BeginDirectoryAddition returns ceph.ErrUnsupported before any change.
+// Without fs snapshot mirror ls, the client needs rados to read the
+// metadata pool. Missing known paths are checked with dirmap.
 //
 //purpose:construction,condition
 func (mirror *Container) BeginDirectoryAddition(ctx context.Context, directory string) (*DirectoryAddition, error) {
@@ -104,9 +103,6 @@ func (mirror *Container) beginDirectoryAddition(ctx context.Context, directory s
 	}
 	if mirror.directories.hasIntent(directory) {
 		return nil, cephFSObserveGuard("CephFS directory addition path already has owned intent")
-	}
-	if err := mirror.requireDirectoryList(ctx, "begin CephFS directory addition"); err != nil {
-		return nil, err
 	}
 	scope, err := mirror.captureOriginalScope(ctx, "CephFS directory addition", mirror.peer.id, readClusters)
 	if err != nil {
@@ -197,7 +193,7 @@ func (r *DirectoryAddition) observe(ctx context.Context, retained bool) (bool, e
 }
 
 func (r *DirectoryAddition) pathPolicy(ctx context.Context) (bool, error) {
-	paths, err := r.scope.directoryPolicy(ctx, "directory addition")
+	paths, err := r.scope.directoryPolicy(ctx, "directory addition", r.directory)
 	if err != nil {
 		return false, err
 	}

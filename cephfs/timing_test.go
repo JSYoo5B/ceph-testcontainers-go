@@ -189,9 +189,12 @@ func TestOverrideTimingRefusesUnqualifiedOrUnownedTargetsBeforeWrites(t *testing
 				testhelper.TestSetClosed(fs.base().Cluster(), true)
 			}
 			handles, err := fs.OverrideTiming(t.Context(), TimingProfile{DirectoryPins: true})
+			if reason == "foreign" && (err == nil || !strings.Contains(err.Error(), "healthy original owned MDSs")) {
+				t.Fatalf("foreign rank: %v", err)
+			}
 			if reason == "version" {
 				var op *ceph.OperationError
-				if !errors.Is(err, ceph.ErrUnsupported) || !errors.As(err, &op) || op.Target != "mds.fixture-1" || op.Version != "20.2.3" {
+				if !errors.Is(err, ceph.ErrNotImplemented) || !errors.As(err, &op) || op.Target != "mds.fixture-1" || op.Version != "20.2.3" {
 					t.Fatalf("qualification: %v", err)
 				}
 			}
@@ -258,7 +261,7 @@ func TestOverrideTimingZeroCancellationAndAdmissionLocks(t *testing.T) {
 
 func TestDirectoryPinTimingQualifiedReleases(t *testing.T) {
 	for release, want := range map[string]bool{
-		"19.2.5": true, "19.2.7": true, "20.2.4": true, "20.2.5": true,
+		"19.2.5": true, "19.2.7": true, "20.2.4": true, "20.2.5": true, "21.2.1": true,
 		"19.2.6": false, "20.2.3": false, "20.2.50": false, "21.2.0": false, "v20.2.5": false, "": false,
 	} {
 		if got := directoryPinTimingRelease(release); got != want {

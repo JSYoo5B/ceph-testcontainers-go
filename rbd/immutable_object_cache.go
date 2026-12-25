@@ -366,7 +366,7 @@ func (l *ImmutableObjectCacheLease) stop(ctx context.Context) error {
 		return err
 	}
 	if !stopped {
-		return &ceph.OperationError{Kind: ceph.ErrNativeFailure, Op: "stop the immutable object cache",
+		return &ceph.OperationError{Op: "stop the immutable object cache",
 			Err: errors.New("could not confirm daemon startup has settled and the owned process has stopped")}
 	}
 	return nil
@@ -517,8 +517,11 @@ func (l *ImmutableObjectCacheLease) cleanupOp(ctx context.Context, op string, ar
 	if report.TimedOut {
 		return immutableObjectCacheOutput{}, context.DeadlineExceeded
 	}
-	if report.ExitCode != 0 || report.StdoutTruncated {
-		return immutableObjectCacheOutput{}, fmt.Errorf("immutable cache %s command failed with exit %d", op, report.ExitCode)
+	if report.ExitCode != 0 {
+		return immutableObjectCacheOutput{}, fmt.Errorf("immutable cache %s: %w", op, servicehook.NativeFailure("sh", report.ExitCode, nil, nil))
+	}
+	if report.StdoutTruncated {
+		return immutableObjectCacheOutput{}, fmt.Errorf("immutable cache %s output was truncated", op)
 	}
 	return immutableObjectCacheOutput{op: op, out: report.Stdout}, nil
 }

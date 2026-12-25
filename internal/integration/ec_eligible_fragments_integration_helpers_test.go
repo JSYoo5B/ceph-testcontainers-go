@@ -5,6 +5,7 @@ package integration_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/preflight"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusteraccess"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/JSYoo5B/ceph-testcontainers-go/override"
@@ -133,9 +135,9 @@ func ecPGCommand(t *testing.T, ctx context.Context, cluster *ceph.Container, pgi
 	return out
 }
 
-// ecObserve reads the PG report before and after the log and the unfound
+// ecObserve reads the PG report before and after any live log and the unfound
 // list, and retries while the epoch moves between the two reports.
-func ecObserve(t *testing.T, ctx context.Context, cluster *ceph.Container, pool string, label string) ecObservation {
+func ecObserve(t *testing.T, ctx context.Context, cluster *ceph.Container, online bool, pool string, label string) ecObservation {
 	t.Helper()
 	var last ecObservation
 	for attempt := 1; attempt <= 5; attempt++ {
@@ -145,13 +147,18 @@ func ecObserve(t *testing.T, ctx context.Context, cluster *ceph.Container, pool 
 		}
 		pg := snapshot.PGs[0]
 		before := ecPGCommand(t, ctx, cluster, pg.PGID.String(), "query")
-		logRaw := ecPGCommand(t, ctx, cluster, pg.PGID.String(), "log")
+		var logRaw []byte
+		if online {
+			logRaw = ecPGCommand(t, ctx, cluster, pg.PGID.String(), "log")
+		}
 		unfoundRaw := ecPGCommand(t, ctx, cluster, pg.PGID.String(), "list_unfound")
 		after := ecPGCommand(t, ctx, cluster, pg.PGID.String(), "query")
 		obs := ecObservation{Primary: pg.ActingPrimary}
 		var errs [4]error
 		obs.Before, errs[0] = parseECPGReport(before)
-		obs.Log, errs[1] = parseECPGLog(logRaw)
+		if online {
+			obs.Log, errs[1] = parseECPGLog(logRaw)
+		}
 		obs.Unfound, errs[2] = parseECUnfound(unfoundRaw)
 		obs.After, errs[3] = parseECPGReport(after)
 		for _, err := range errs {
@@ -160,7 +167,9 @@ func ecObserve(t *testing.T, ctx context.Context, cluster *ceph.Container, pool 
 			}
 		}
 		t.Logf("EC_ELIGIBLE_RAW %s attempt %d pg %s: query %.16384s", label, attempt, pg.PGID, before)
-		t.Logf("EC_ELIGIBLE_RAW %s attempt %d pg %s: log %.16384s", label, attempt, pg.PGID, logRaw)
+		if online {
+			t.Logf("EC_ELIGIBLE_RAW %s attempt %d pg %s: log %.16384s", label, attempt, pg.PGID, logRaw)
+		}
 		t.Logf("EC_ELIGIBLE_RAW %s attempt %d pg %s: list_unfound %.16384s", label, attempt, pg.PGID, unfoundRaw)
 		last = obs
 		if obs.Before.Epoch == obs.After.Epoch && obs.Before.State == obs.After.State && slices.Equal(obs.Before.Acting, obs.After.Acting) {
@@ -276,7 +285,7 @@ func ecPoolFacts(t *testing.T, ctx context.Context, cluster *ceph.Container, poo
 func testECEligibleFragments(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
 	defer cancel()
-	cluster, client := harness.NewServiceCluster(t, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(3)))
+	cluster, client := harness.NewServiceCluster(t, ceph.WithOSDStorage(ceph.OSDStorage{}.WithVolume()), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(3)))
 	pool, err := cluster.CreatePool(ctx, ceph.PoolConfig{
 		Name: "tc-ec-eligible", Application: "rados", PGNum: 1, MinSize: 2,
 		ErasureCode: &ceph.ErasureCodeConfig{K: 2, M: 1, AllowOverwrites: true},
@@ -292,6 +301,8 @@ func testECEligibleFragments(t *testing.T) {
 	clean := ecWaitPG(t, ctx, cluster, name, "clean on three OSDs", func(pg ceph.PGState) bool {
 		return pg.State == "active+clean" && len(pg.Acting) == 3 && !slices.Contains(pg.Acting, ecFragmentNone)
 	})
+	online := ecHasPGLog(t, ctx, cluster, clean)
+	var pending ecPendingChecks
 	var victim *ceph.OSDContainer
 	victimIndex := -1
 	for index, id := range clean.Acting {
@@ -312,9 +323,11 @@ func testECEligibleFragments(t *testing.T) {
 		clean.PGID, clean.Acting, clean.ActingPrimary, primaryIndex, victim.ID, victimIndex)
 
 	written := ecEligiblePhase(t, ctx, cluster, client, name, "write", nil)
-	baseline := ecObserve(t, ctx, cluster, name, "clean")
-	head, _ := ecClassify(t, baseline, written.Writer, written.Snap, false)
-	ecExpect(t, "clean", head, ecSufficient, ecEligible, []int{0, 1, 2})
+	baseline := ecObserve(t, ctx, cluster, online, name, "clean")
+	pending.judge(online, baseline, func(baseline ecObservation) {
+		head, _ := ecClassify(t, baseline, written.Writer, written.Snap, false)
+		ecExpect(t, "clean", head, ecSufficient, ecEligible, []int{0, 1, 2})
+	})
 
 	noout, err := override.SetOSDFlag(ctx, cluster, ceph.OSDFlagNoOut, true)
 	t.Cleanup(func() {
@@ -347,11 +360,13 @@ func testECEligibleFragments(t *testing.T) {
 		}
 	}
 
-	degraded := ecObserve(t, ctx, cluster, name, "degraded")
-	head, clone := ecClassify(t, degraded, overwritten.Writer, overwritten.Snap, true)
-	ecExpect(t, "degraded", head, ecSufficient, ecEligible, others)
-	ecExpect(t, "degraded", clone, ecSufficient, ecEligible, others)
-	ecExpect(t, "degraded", head, ecSufficient, ecAbsent, []int{victimIndex})
+	degraded := ecObserve(t, ctx, cluster, online, name, "degraded")
+	pending.judge(online, degraded, func(degraded ecObservation) {
+		head, clone := ecClassify(t, degraded, overwritten.Writer, overwritten.Snap, true)
+		ecExpect(t, "degraded", head, ecSufficient, ecEligible, others)
+		ecExpect(t, "degraded", clone, ecSufficient, ecEligible, others)
+		ecExpect(t, "degraded", head, ecSufficient, ecAbsent, []int{victimIndex})
+	})
 	if degraded.Unfound.NumUnfound != 0 || len(degraded.Unfound.Objects) != 0 {
 		t.Fatalf("degraded list_unfound: %+v", degraded.Unfound)
 	}
@@ -373,12 +388,14 @@ func testECEligibleFragments(t *testing.T) {
 	ecWaitPG(t, ctx, cluster, name, "held in recovery with the fragment holder back", func(pg ceph.PGState) bool {
 		return slices.Equal(pg.Acting, clean.Acting) && strings.Contains(pg.State, "recover")
 	})
-	held := ecObserve(t, ctx, cluster, name, "held")
-	head, clone = ecClassify(t, held, overwritten.Writer, overwritten.Snap, true)
-	for _, c := range []ecClassification{head, clone} {
-		ecExpect(t, "held", c, ecSufficient, ecEligible, others)
-		ecExpect(t, "held", c, ecSufficient, ecBehind, []int{victimIndex})
-	}
+	held := ecObserve(t, ctx, cluster, online, name, "held")
+	pending.judge(online, held, func(held ecObservation) {
+		head, clone := ecClassify(t, held, overwritten.Writer, overwritten.Snap, true)
+		for _, c := range []ecClassification{head, clone} {
+			ecExpect(t, "held", c, ecSufficient, ecEligible, others)
+			ecExpect(t, "held", c, ecSufficient, ecBehind, []int{victimIndex})
+		}
+	})
 	// The recovery map lists the objects that the returned fragment misses.
 	// The list of unfound objects is empty and complete: it does not name the
 	// recoverable objects, and its absence says nothing about their fragments.
@@ -391,21 +408,52 @@ func testECEligibleFragments(t *testing.T) {
 	if err := hold.Restore(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := noout.Restore(ctx); err != nil {
-		t.Fatal(err)
-	}
+
 	if err := harness.ObserveCluster(cluster).WaitForClean(ctx); err != nil {
 		t.Fatal(err)
 	}
 	restored := ecWaitPG(t, ctx, cluster, name, "clean on three OSDs again", func(pg ceph.PGState) bool {
 		return pg.State == "active+clean" && slices.Equal(pg.Acting, clean.Acting)
 	})
-	final := ecObserve(t, ctx, cluster, name, "recovered")
-	head, clone = ecClassify(t, final, overwritten.Writer, overwritten.Snap, true)
-	ecExpect(t, "recovered", head, ecSufficient, ecEligible, []int{0, 1, 2})
-	ecExpect(t, "recovered", clone, ecSufficient, ecEligible, []int{0, 1, 2})
+	final := ecObserve(t, ctx, cluster, online, name, "recovered")
+	var head, clone ecClassification
+	pending.judge(online, final, func(final ecObservation) {
+		head, clone = ecClassify(t, final, overwritten.Writer, overwritten.Snap, true)
+		ecExpect(t, "recovered", head, ecSufficient, ecEligible, []int{0, 1, 2})
+		ecExpect(t, "recovered", clone, ecSufficient, ecEligible, []int{0, 1, 2})
+	})
 	if delta := final.After.Info.Stats.StatSum.Recovered - heldRecovered; delta < 1 {
 		t.Fatalf("num_objects_recovered went from %d to %d across the release", heldRecovered, final.After.Info.Stats.StatSum.Recovered)
+	}
+	if !online {
+		plan, err := planECExactK(clean.Acting, clean.ActingPrimary, victimIndex, 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var holder *ceph.OSDContainer
+		for _, osd := range clusteraccess.OSDs(t, cluster) {
+			if osd.ID == plan.SecondOSD {
+				holder = osd
+			}
+		}
+		if holder == nil {
+			t.Fatalf("missing shard holder osd.%d", plan.SecondOSD)
+		}
+		detached, err := holder.Detach(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pending.readShard(t, ctx, cluster, detached, clean, plan.SecondIndex)
+		if _, err := detached.Reopen(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := harness.ObserveCluster(cluster).WaitForClean(ctx); err != nil {
+			t.Fatal(err)
+		}
+		ecWaitPG(t, ctx, cluster, name, "clean after offline log", func(pg ceph.PGState) bool { return pg.State == "active+clean" && slices.Equal(pg.Acting, clean.Acting) })
+	}
+	if err := noout.Restore(ctx); err != nil {
+		t.Fatal(err)
 	}
 	ecEligiblePhase(t, ctx, cluster, client, name, "verify", &overwritten)
 
@@ -419,4 +467,89 @@ func testECEligibleFragments(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("EC_ELIGIBLE_RECEIPT %s", receipt)
+}
+
+// ecHasPGLog checks the read-only command on a clean PG before creating
+// objects, snapshots or faults. A query's log_size cannot identify a writer.
+func ecHasPGLog(t *testing.T, ctx context.Context, cluster *ceph.Container, pg ceph.PGState) bool {
+	t.Helper()
+	if harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityPGLog) {
+		return true
+	}
+	id := pg.PGID.String()
+	primary := fmt.Sprintf("osd.%d", pg.ActingPrimary)
+	_, direct := cluster.Ceph(ctx, "pg", id, "log", "--format", "json")
+	_, osd := cluster.Ceph(ctx, "tell", primary, "pg", id, "log", "--format", "json")
+	_, tell := cluster.Ceph(ctx, "tell", id, "log", "--format", "json")
+	err := ecPGLogRefusal(id, harness.StaticFacts(cluster).CephVersion, direct, osd, tell)
+	refusal := harness.RequireCapabilityRefused(t, err, cluster, harness.CapabilityPGLog, "pg log")
+	if refusal.Target != id || refusal.Op != "read pg log" {
+		t.Fatalf("unexpected PG log refusal for %s: %v", id, refusal)
+	}
+	harness.RequireOfflineSubpath(t, ctx, preflight.ImageRequest{Image: harness.OfflineToolImage(t, cluster), Contract: preflight.ImageContractObjectstoreTool})
+	return false
+}
+
+// Quincy supplies only a later shard log. Preserve each primary observation
+// and limit the writer lookup to its last_update, especially before overwrite.
+type ecPendingChecks []func(*testing.T, ecPGLog)
+
+func (p *ecPendingChecks) judge(online bool, obs ecObservation, check func(ecObservation)) {
+	if online {
+		check(obs)
+		return
+	}
+	*p = append(*p, func(t *testing.T, log ecPGLog) {
+		var err error
+		obs.Log, err = ecLogAt(log, obs.After.Info.LastUpdate)
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(obs)
+	})
+}
+
+func (p ecPendingChecks) readShard(t *testing.T, ctx context.Context, cluster *ceph.Container, detached *ceph.DetachedOSD, pg ceph.PGState, shard int) {
+	t.Helper()
+	tool, err := detached.OpenOfflineTool(ctx, harness.OfflineToolImage(t, cluster))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := fmt.Sprintf("%ss%d", pg.PGID, shard)
+	result, err := tool.Run(ctx, ceph.NativeCommand{
+		Argv: []string{"ceph-objectstore-tool", "--data-path", tool.StorePath(), "--no-mon-config",
+			"--op", "log", "--pgid", id, "--format", "json"},
+		Timeout: 2 * time.Minute, MaxStdout: 4 << 20, MaxStderr: 1 << 20,
+	})
+	if err != nil || !result.Complete() || result.ExitCode != 0 {
+		t.Fatalf("offline pg log %s: exit %d complete %t: %v: %s", id, result.ExitCode, result.Complete(), err, result.Stderr)
+	}
+	if err := tool.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("EC_ELIGIBLE_RAW offline pg %s: log %.16384s", id, result.Stdout)
+	log, err := parseECPGLog(result.Stdout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, check := range p {
+		check(t, log)
+	}
+}
+
+func ecPGLogRefusal(id, version string, direct, osd, tell error) error {
+	for i, err := range []error{direct, osd, tell} {
+		var failure *ceph.NativeFailure
+		reason := "Invalid command: log not in deep_scrub;"
+		if i == 2 {
+			reason = "no valid command found;"
+		}
+		if !errors.As(err, &failure) || failure.Errno != "EINVAL" || !strings.HasPrefix(failure.Reason, reason) {
+			if err == nil {
+				return fmt.Errorf("PG log probe %d unexpectedly succeeded", i)
+			}
+			return err
+		}
+	}
+	return &ceph.OperationError{Op: "read pg log", Target: id, Version: version, Kind: ceph.ErrUnsupported, Capability: string(harness.CapabilityPGLog), Err: errors.New("native commands do not expose PG log entries")}
 }

@@ -191,8 +191,8 @@ func TestRBDNamespaceMappingRefusalNamesTheSideThatLacksIt(t *testing.T) {
 			}
 			var refusal *ceph.OperationError
 			if !errors.As(err, &refusal) || refusal.Kind != ceph.ErrUnsupported || !errors.Is(err, ceph.ErrUnsupported) || refusal.Target != tc.target ||
-				refusal.Version != tc.version || refusal.Capability != "rbd mirror pool enable --remote-namespace" || refusal.Image != tc.image ||
-				!strings.Contains(err.Error(), `mirroring RBD namespace "ns-`) {
+				refusal.Version != tc.version || refusal.Capability != "RBD remote namespace mapping" || refusal.Image != tc.image ||
+				!strings.Contains(err.Error(), `mirroring RBD namespace "ns-`) || !strings.Contains(err.Error(), "rbd-mirror, cls_rbd and librbd") {
 				t.Fatalf("refusal = %v (%+v)", err, refusal)
 			}
 			if len(source.mutations) != 0 || len(destination.mutations) != 0 {
@@ -295,14 +295,17 @@ func TestRBDMirrorNamespaceImageEnrollmentAndPoolIdentity(t *testing.T) {
 	}
 	client.calls = nil
 	link.pair.config.Scope = ScopePool
-	if err := link.EnableImage(t.Context(), "volume"); err == nil || len(client.calls) != 0 {
+	link.pair.config.Mode = ModeJournal
+	if err := link.EnableImage(t.Context(), "volume"); err == nil || !strings.Contains(err.Error(), "pool-scope") || len(client.calls) != 0 {
 		t.Fatal("pool enrollment should require journal features, without per-image enable")
 	}
+	link.pair.config.Scope = ScopeImage
+	link.pair.destinationClient = &rbdEnableFixture{}
 	link.closed = true
-	if err := link.EnableImage(t.Context(), "volume"); err == nil || len(client.calls) != 0 {
+	if err := link.EnableImage(t.Context(), "volume"); err == nil || !strings.Contains(err.Error(), "terminated") || len(client.calls) != 0 {
 		t.Fatal("terminated fixture performed enrollment")
 	}
-	if _, err := link.PolicyStatus(t.Context()); err == nil {
+	if _, err := link.PolicyStatus(t.Context()); err == nil || !strings.Contains(err.Error(), "fixture is unavailable or terminated") {
 		t.Fatal("terminated fixture reported policy")
 	}
 	source, destination := newRBDNamespacePolicyFixture(), newRBDNamespacePolicyFixture()

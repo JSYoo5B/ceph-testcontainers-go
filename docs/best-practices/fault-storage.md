@@ -6,12 +6,12 @@ Use the [shared setup and helpers](fault-and-condition-reproduction.md) for thes
 
 `fault/blockio` owns a disposable OSD main device: a sparse backing file, a
 loop device and a device-mapper mapping held by a privileged keeper container
-from an explicitly built helper image. `Apply` installs a bounded delay or an
+from a helper image. `Apply` installs a bounded delay or an
 EIO table; `Restore` puts the linear table back.
 
 ```go
-// The helper image is built locally from the blockio extension source.
-backend, err := blockio.Run(ctx, os.Getenv("CEPH_TEST_BLOCKIO_HELPER_IMAGE"),
+// Use the published helper image.
+backend, err := blockio.Run(ctx, blockio.HelperImage,
 	blockio.WithConfig(blockio.Config{Size: 1 << 30}))
 if backend != nil {
 	// Registered first, so it runs after the cluster's cleanup.
@@ -152,6 +152,6 @@ inconsistency.
 - The pool must be replicated and use BlueStore OSDs.
 - The injection lives in OSD memory until repair or an OSD restart. There is
   no handle, and `Terminate` does not undo it.
-- With `noscrub` or `nodeep-scrub` held, `DeepScrubPG` and `RepairPG` wait
-  until their deadline. `PGInconsistencies` reads the last deep scrub; it does
-  not start one.
+- `noscrub` and `nodeep-scrub` restrict scheduled scrubs. `DeepScrubPG`
+  still requests a deep scrub with both set. `PGInconsistencies` only reads
+  the last result.

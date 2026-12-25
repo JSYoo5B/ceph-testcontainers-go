@@ -129,7 +129,7 @@ variadic is the only place for configuration.
 ### Topology and placement group
 
 ```go
-const image = "quay.io/ceph/ceph:v20.2.5"
+const image = "quay.io/ceph/ceph:v20.2.6"
 cluster := ceph.ClusterConfig{}.WithMonitorCount(3).WithOSDCount(3).WithPoolDefaults(3, 2)
 c, err := ceph.Run(ctx, image, ceph.WithClusterConfig(cluster))
 ```
@@ -164,7 +164,7 @@ a blank image is refused.
 ### OSD storage group
 
 ```go
-const image = "quay.io/ceph/ceph:v20.2.5"
+const image = "quay.io/ceph/ceph:v20.2.6"
 storage := ceph.OSDStorage{}.WithBlockSize(256 << 20).WithObjectStore(ceph.OSDMemStore)
 cluster, err := ceph.Run(ctx, image, ceph.WithOSDStorage(storage))
 ```
@@ -195,7 +195,7 @@ cluster, err := ceph.Run(ctx, image, ceph.WithOSDStorage(storage))
 ### Network and messenger group
 
 ```go
-const image = "quay.io/ceph/ceph:v20.2.5"
+const image = "quay.io/ceph/ceph:v20.2.6"
 network := ceph.NetworkConfig{}.WithAddressFamily(ceph.AddressDualStack).WithSeparateClusterNetwork()
 cluster, err := ceph.Run(ctx, image, ceph.WithNetworkConfig(network))
 ```
@@ -227,17 +227,21 @@ before any resource is created.
 ### Zone group
 
 ```go
-const image = "quay.io/ceph/ceph:v20.2.5"
+const image = "quay.io/ceph/ceph:v20.2.6"
 zones := ceph.ZoneConfig{}.WithZones("a", "b").WithQuorumZone("a").WithHelperImage(fault.NetemHelperImage)
 cluster, err := ceph.Run(ctx, image, ceph.WithZoneConfig(zones),
 	ceph.WithClusterConfig(ceph.ClusterConfig{}.WithInitialOSDs(ceph.OSDConfig{Zone: "a"}, ceph.OSDConfig{Zone: "b"})))
 ```
 
-The group holds the zones, the quorum zone and the boundary's helper image;
-the three are required together. An OSD's zone stays in `OSDConfig`, beside its
+The group requires the zones, the default quorum zone and the boundary helper image.
+Optional `WithMonitorZones`, `WithManagerZones`, `WithMDSZones` and `WithGatewayZones` lists place daemons by name.
+`WithStretchMode` names the initial tiebreaker MON. It requires two data
+zones and a third zone for that MON, and fixes the replicated pool policy
+described in [Regional zones](../guides/regional-zones.md#stretch-mode).
+An OSD's zone stays in `OSDConfig`, beside its
 other CRUSH placement. The combination rules live in `Run`: zones need bridge
 mode, IPv4, an explicit initial layout and a declared zone for every OSD, and
-an OSD zone needs zones. A container's zone is not a `Run` setting:
+an OSD zone needs zones. For external clients and service overrides,
 `Container.WithZone` is a customizer of that container, like `WithClient`.
 
 - **Rules applied.** The zero value changes nothing; two `WithZoneConfig`
@@ -247,7 +251,7 @@ an OSD zone needs zones. A container's zone is not a `Run` setting:
 ### Clock group
 
 ```go
-const image = "quay.io/ceph/ceph:v20.2.5"
+const image = "quay.io/ceph/ceph:v20.2.6"
 clock := ceph.ClockConfig{}.WithHelperImage(fault.ClockHelperImage).WithMonitors("a", "b", "c")
 cluster, err := ceph.Run(ctx, image,
 	ceph.WithClusterConfig(ceph.ClusterConfig{}.WithMonitorCount(3)), ceph.WithClockConfig(clock))
@@ -271,7 +275,7 @@ operation, not of `Run`.
 ### MON storage group
 
 ```go
-const image = "quay.io/ceph/ceph:v20.2.5"
+const image = "quay.io/ceph/ceph:v20.2.6"
 storage := ceph.MonitorStorage{}.WithVolume()
 cluster, err := ceph.Run(ctx, image, ceph.WithMonitorStorage(storage))
 ```
@@ -289,8 +293,9 @@ IPv4 addresses, because a replacement MON binds the address the monmap pins.
 Docker and container execution policy (`WithHostNetwork`, `WithManagerPorts`,
 `WithIdleEntrypoint`, `WithStartupTimeout`) stays a testcontainers-style `WithX`. `WithConfigFile`
 follows the `WithConfigFile` convention of testcontainers-go modules, and
-`WithAuth` already carries one `AuthConfig` value. Each value group has exactly
-one carrier, so no setting has two spellings.
+`WithAuthConfig` already carries one `AuthConfig` value. Each value group has one preferred carrier.
+The deprecated WithAuth and multisite.WithTopology forward to WithAuthConfig
+and multisite.WithTopologyConfig respectively.
 
 ## Cross-cluster fixture `Run`
 
@@ -307,7 +312,7 @@ point as every module, `Run(ctx, img string, opts ...testcontainers.ContainerCus
 - `rgw/multisite` is a released exception to the one-carrier rule, kept
   under the [compatibility policy](releasing.md#stable-versions-and-public-apis):
   `WithConfig` carries a two-zone `Config` with generated realm and zone
-  names, and `WithTopology` carries a `TopologyConfig` of any shape with named
+  names, and `WithTopologyConfig` carries a `TopologyConfig` of any shape with named
   zones. Both translate their carrier into one internal input of one realm
   builder, each with its own defaults and zone mapping. It is not a pattern
   for new fixtures, which have one carrier.

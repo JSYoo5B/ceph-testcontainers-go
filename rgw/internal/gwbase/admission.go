@@ -99,7 +99,7 @@ func (g *Core) RequireScope(ctx context.Context, want NativeScope, changed strin
 		return NativeScope{}, err
 	}
 	if scope != want {
-		return NativeScope{}, errors.New(changed)
+		return NativeScope{}, servicehook.Invalid(errors.New(changed))
 	}
 	return scope, nil
 }

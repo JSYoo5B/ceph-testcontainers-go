@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"testing"
@@ -255,16 +256,16 @@ func TestRGWBucketMaintenance(t *testing.T) {
 			if err != nil || !replacement.Stable || replacement.Before.Identity != recreated.Identity || replacement.Before.Identity.ID == completed.After.Identity.ID {
 				t.Fatal("reshard read did not follow the recreated instance", err)
 			}
-			if _, err := user.OverrideBucketQuota(ctx, sample.Identity, *sample.Quota); err == nil {
-				t.Fatal("accepted stale identity")
+			if _, err := user.OverrideBucketQuota(ctx, sample.Identity, *sample.Quota); !errors.Is(err, ceph.ErrInvalidRequest) {
+				t.Fatalf("accepted stale identity (want invalid request, got %v)", err)
 			}
 			checkTenantBucketQuota(t, ctx, gateway, client, limited, user, recreated)
 			other, err := gateway.CreateUser(ctx, rgw.UserConfig{ID: "tc-other-owner"})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := other.BucketStats(ctx, limited); err == nil {
-				t.Fatal("accepted unrelated owner")
+			if _, err := other.BucketStats(ctx, limited); !errors.Is(err, ceph.ErrInvalidRequest) {
+				t.Fatalf("accepted unrelated owner (want invalid request, got %v)", err)
 			}
 			if err := other.Remove(ctx); err != nil {
 				t.Fatal(err)

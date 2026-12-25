@@ -379,6 +379,8 @@ func TestCrashMetadataCanceledContext(t *testing.T) {
 }
 
 func TestCrashMetadataRefusesInvalidLimits(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
 	for name, config := range map[string]CrashMetadataConfig{
 		"negative timeout":  {Timeout: -1},
 		"long operation":    {OperationTimeout: 2 * time.Minute},
@@ -389,8 +391,8 @@ func TestCrashMetadataRefusesInvalidLimits(t *testing.T) {
 		"bad container":     {AdditionalContainers: []Target{{Role: "x\ny"}}},
 		"long redact value": {RedactValues: []string{strings.Repeat("s", 4097)}},
 	} {
-		if _, err := CollectCrashMetadata(t.Context(), &ceph.Container{}, config); err == nil {
-			t.Fatalf("%s: accepted", name)
+		if report, err := CollectCrashMetadata(ctx, &ceph.Container{}, config); report != nil || !errors.Is(err, ceph.ErrInvalidRequest) {
+			t.Fatalf("%s: expected invalid limits, got %v", name, err)
 		}
 	}
 }
