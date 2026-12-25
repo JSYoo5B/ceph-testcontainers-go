@@ -27,8 +27,9 @@ var errMDSUnavailable = servicehook.Invalid(errors.New("original owned MDS creat
 // OSD placement is validated before mutations. Existing filesystems are
 // rejected instead of modified. Creating a second filesystem enables Ceph's
 // global enable_multiple flag; the existing filesystem and its configuration
-// are preserved. On Quincy 17.2.8 a second filesystem returns
-// ceph.ErrUnsupported before pool creation because the MON cannot isolate standbys.
+// are preserved. On Quincy 17.2.8 and Reef 18.2.0 to 18.2.2 a second filesystem
+// returns ceph.ErrUnsupported before pool creation because the MON cannot
+// isolate standbys.
 //
 // Customizers apply to each MDS and must preserve its identity, config, keyring,
 // entrypoint and networking. A non-nil result with an error identifies attempted
@@ -100,8 +101,8 @@ func (fs *Filesystem) Remove(ctx context.Context) error {
 // WithFilesystems creates named filesystems and their MDS topologies during
 // Run. No arguments selects the default filesystem. Repeated options replace
 // the list; Start can add further filesystems after Run returns.
-// On Quincy 17.2.8, Run refuses a list of multiple filesystems with
-// ceph.ErrUnsupported before creating any of their pools.
+// On Quincy 17.2.8 and Reef 18.2.0 to 18.2.2, Run refuses a list of multiple
+// filesystems with ceph.ErrUnsupported before creating any of their pools.
 //
 //purpose:construction
 func WithFilesystems(configs ...Config) ceph.Option {

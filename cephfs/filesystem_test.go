@@ -23,13 +23,23 @@ import (
 
 var _ testcontainers.Container = (*MDS)(nil)
 
-func TestQuincyRefusesMultipleFilesystemsBeforeSetup(t *testing.T) {
-	ctr := &poolFixtureContainer{}
-	c := poolFixtureCluster(ctr, 2)
-	testhelper.TestSetCephVersion(c, "17.2.8")
-	b := newCephFSBootstrap([]Config{{Name: "one"}, {Name: "two"}})
-	if err := b.Start(t.Context(), c); !errors.Is(err, ceph.ErrUnsupported) || len(ctr.Calls) != 0 || len(Filesystems(c)) != 0 {
-		t.Fatalf("initial refusal: %v, commands %v", err, ctr.Calls)
+func TestMultipleFilesystemsRefusedWithoutStandbyIsolation(t *testing.T) {
+	for _, version := range []string{"17.2.8", "18.2.0", "18.2.2"} {
+		ctr := &poolFixtureContainer{}
+		c := poolFixtureCluster(ctr, 2)
+		testhelper.TestSetCephVersion(c, version)
+		b := newCephFSBootstrap([]Config{{Name: "one"}, {Name: "two"}})
+		var refusal *ceph.OperationError
+		if err := b.Start(t.Context(), c); !errors.Is(err, ceph.ErrUnsupported) || !errors.As(err, &refusal) || refusal.Version != version || len(ctr.Calls) != 0 || len(Filesystems(c)) != 0 {
+			t.Fatalf("%s: initial refusal: %v, commands %v", version, err, ctr.Calls)
+		}
+	}
+	for version, want := range map[string]bool{"18.2.2": true, "18.2.4": false, "18.2.8": false, "19.2.0": false} {
+		c := poolFixtureCluster(&poolFixtureContainer{}, 2)
+		testhelper.TestSetCephVersion(c, version)
+		if singleFSOnly(c) != want {
+			t.Fatalf("%s: single filesystem only = %v, want %v", version, !want, want)
+		}
 	}
 }
 
