@@ -285,23 +285,12 @@ func buildRealm(ctx context.Context, image string, spec realmSpec, opts ...testc
 	if err != nil {
 		return f, err
 	}
-	if len(spec.more) > 0 {
-		// The outer constructor still owns fresh initialization and has not
-		// exposed f. Additional remote commits need a final master-local
-		// staging snapshot of the complete graph before returning it.
-		f.topology.bootstrapStagingPending = true
-	}
 	for _, zone := range spec.more {
 		f.topologyMu.Lock()
 		_, exists := f.topology.groupIDs[zone.Zonegroup]
 		_, err := f.addZone(ctx, image, zone, !exists, opts...)
 		f.topologyMu.Unlock()
 		if err != nil {
-			return f, err
-		}
-	}
-	if len(spec.more) > 0 {
-		if err := f.canonicalizeBootstrapStaging(ctx); err != nil {
 			return f, err
 		}
 	}

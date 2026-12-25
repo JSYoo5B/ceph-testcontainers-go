@@ -2,9 +2,13 @@ package multisite
 
 import (
 	"encoding/json"
+	"errors"
 	"reflect"
 	"slices"
 	"testing"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
 )
 
 func TestRGWFreshBootstrapCanonicalizesRemoteCommitStagingWithoutCommit(t *testing.T) {
@@ -71,24 +75,75 @@ func TestRGWBootstrapStagingPreflightPreservesForeignStoredPolicy(t *testing.T) 
 	}
 }
 
-func TestRGWOuterFreshTopologyCanonicalizesAllOwnedZonesBeforeClosingAdmission(t *testing.T) {
-	f, cli, _, _ := newRGWSyncTestFixture()
-	// The two-zone constructor has completed; only the still-private outer
-	// constructor reopens bootstrap admission while assembling its fresh graph.
-	f.topology.bootstrapStagingPending = true
-	if err := f.canonicalizeBootstrapStaging(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	cli.addedZoneID = "third-id"
-	f.topology.additional = map[string]*rgwZoneState{"third": {Zone: Zone{Name: "third", ID: "third-id", Zonegroup: "group", PeerEndpoint: "http://third:7480"}, client: cli}}
-	zones := cli.group["zones"].([]any)
-	cli.group["zones"] = append(zones, map[string]any{"id": "third-id", "name": "third", "endpoints": []any{"http://third:7480"}})
+// joinThirdZone models the period that a joined zone commits. The master's
+// staging period stays as it was, because the joining zone stages its own.
+func joinThirdZone(f *Fixture, cli *rgwSyncCLI) {
+	state := &rgwZoneState{Zone: Zone{Name: "third", ID: "third-id", Zonegroup: "group", PeerEndpoint: "http://third:7480", Gateway: &rgw.Gateway{Container: &rgwLifecycleContainer{running: true}}}, cluster: zoneCluster(), client: cli}
+	cli.addedZoneID = state.ID
+	f.topology.additional = map[string]*rgwZoneState{state.Name: state}
+	cli.group["zones"] = append(cli.group["zones"].([]any), map[string]any{"name": state.Name, "id": state.ID, "endpoints": []any{state.PeerEndpoint}})
+	nextPeriod(cli)
 	cli.current["period_map"].(map[string]any)["zonegroups"] = []any{syncJSONClone(cli.group)}
-	f.topology.bootstrapStagingPending = true
-	if err := f.canonicalizeBootstrapStaging(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if f.topology.bootstrapStagingPending || len(syncPeriodGroups(cli.staging)[0]["zones"].([]any)) != 3 || !syncPeriodPolicyEqual(cli.staging, cli.current) {
-		t.Fatal("outer fresh topology left earlier pair-only staging or later overwrite admission")
+}
+
+func TestZoneAdditionRefreshesOnlyOwnedStaging(t *testing.T) {
+	edit := func(cli *rgwSyncCLI) { cli.staging["period_config"] = map[string]any{"foreign": true} }
+	for name, test := range map[string]struct {
+		before, during func(*rgwSyncCLI)
+		refused        bool
+	}{
+		"owned":                       {},
+		"no staging period":           {before: func(cli *rgwSyncCLI) { cli.staging = nil }},
+		"foreign before the addition": {before: edit, refused: true},
+		"foreign during the addition": {during: edit, refused: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, cli, _, _ := newRGWSyncTestFixture()
+			g, err := f.CreateSyncGroup(t.Context(), SyncPolicyScope{}, SyncGroupConfig{ID: "owned", Status: SyncAllowed})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := g.Apply(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if test.before != nil {
+				test.before(cli)
+			}
+			staging, err := f.ownedStaging(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			joinThirdZone(f, cli)
+			if test.during != nil {
+				test.during(cli)
+			}
+			if err := f.recordTopologyCommit(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			kept, committed := syncJSONClone(cli.staging), syncJSONClone(cli.current)
+			if err := f.refreshOwnedStaging(t.Context(), staging); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(syncJSONClone(cli.current), committed) {
+				t.Fatal("the refresh changed the committed period")
+			}
+			// Without an owned staging period there is nothing to refresh.
+			if name != "owned" && !reflect.DeepEqual(syncJSONClone(cli.staging), kept) {
+				t.Fatal("the refresh replaced a staging period it does not own")
+			}
+			if err := g.SetStatus(t.Context(), SyncEnabled); err != nil {
+				t.Fatal(err)
+			}
+			err = g.Apply(t.Context())
+			if test.refused {
+				if !errors.Is(err, ceph.ErrInvalidRequest) || !reflect.DeepEqual(syncJSONClone(cli.staging), kept) || !reflect.DeepEqual(syncJSONClone(cli.current), committed) {
+					t.Fatalf("foreign staging edit was not kept and refused: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("publication after the addition: %v", err)
+			}
+		})
 	}
 }

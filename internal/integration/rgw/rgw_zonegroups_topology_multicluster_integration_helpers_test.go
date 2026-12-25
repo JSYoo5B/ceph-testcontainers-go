@@ -9,11 +9,13 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/multisite"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/placement"
 
@@ -194,29 +196,76 @@ func testRGWInitialZonegroupsTopology(t *testing.T, host bool) {
 	t.Log("initial two-region realm: named master zonegroup declared last, one local master per independent storage cluster, exact periods and removal guards passed")
 }
 
+// rgwTopologyPlacement creates, without applying it, a placement with pools of
+// its own on the metadata master.
+func rgwTopologyPlacement(t *testing.T, ctx context.Context, cluster *ceph.Container, master *rgw.Gateway, name string) *placement.Placement {
+	t.Helper()
+	for _, pool := range []string{name + "-index", name + "-extra", name + "-data"} {
+		if _, err := cluster.CreatePool(ctx, ceph.PoolConfig{Name: pool, PGNum: 1, Application: "rgw"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	target, err := placement.Create(ctx, master, placement.Config{
+		Name: name, IndexPool: name + "-index", DataExtraPool: name + "-extra",
+		StorageClasses: []placement.StorageClass{{Name: "STANDARD", DataPool: name + "-data"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return target
+}
+
+// rgwPublishAfterAddition publishes a new placement and a new sync group right
+// after an addition of the given kind. Either publication would itself leave a
+// current staging period for the other, so the staging period that the addition
+// left on the master "a" is compared with the committed one first.
+func rgwPublishAfterAddition(t *testing.T, ctx context.Context, fixture *multisite.Fixture, cluster *ceph.Container, kind string) {
+	t.Helper()
+	zonegroups := func(args ...string) any {
+		t.Helper()
+		data, err := fixture.ZoneAdmin(ctx, "a", append([]string{"period", "get"}, args...)...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var period struct {
+			PeriodMap struct {
+				Zonegroups []any `json:"zonegroups"`
+			} `json:"period_map"`
+		}
+		if err := json.Unmarshal(data, &period); err != nil || len(period.PeriodMap.Zonegroups) == 0 {
+			t.Fatalf("native period has no zonegroups: %v %s", err, data)
+		}
+		return period.PeriodMap.Zonegroups
+	}
+	if committed, staging := zonegroups(), zonegroups("--period", fixture.RealmID+":staging", "--epoch", "1"); !reflect.DeepEqual(staging, committed) {
+		t.Fatalf("staging period after the %s addition differs from the committed one:\n%v\n%v", kind, staging, committed)
+	}
+	target := rgwTopologyPlacement(t, ctx, cluster, fixture.Source, "tc-added-"+kind)
+	if err := target.Apply(ctx, fixture.Source); err != nil {
+		t.Fatalf("placement after the %s addition: %v", kind, err)
+	}
+	group, err := fixture.CreateSyncGroup(ctx, multisite.SyncPolicyScope{}, multisite.SyncGroupConfig{ID: "tc-added-" + kind, Status: multisite.SyncAllowed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// This also imports the placement's period into the other zones.
+	if err := group.Apply(ctx); err != nil {
+		t.Fatalf("sync group after the %s addition: %v", kind, err)
+	}
+}
+
 func testRGWZonegroupsAndRemovalTopology(t *testing.T, host bool) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 18*time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), 24*time.Minute)
 	defer cancel()
-	_, rgwGateway, clusters := rgwTopologyClusters(t, ctx, 3, host)
+	_, rgwGateway, clusters := rgwTopologyClusters(t, ctx, 4, host)
 	fixture, err := multisite.Run(ctx, rgwGateway, multisite.WithTopologyConfig(multisite.TopologyConfig{Zonegroup: "us", MetadataMaster: "a", Zones: []multisite.ZoneConfig{{Name: "a", Cluster: clusters[0]}, {Name: "b", Cluster: clusters[1]}}}))
 	rgwTopologyCleanup(t, fixture)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// The removal would publish a placement that was only created.
-	for _, name := range []string{"tc-removal-index", "tc-removal-extra", "tc-removal-data"} {
-		if _, err := clusters[0].CreatePool(ctx, ceph.PoolConfig{Name: name, PGNum: 1, Application: "rgw"}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	target, err := placement.Create(ctx, fixture.Source, placement.Config{
-		Name: "tc-removal", IndexPool: "tc-removal-index", DataExtraPool: "tc-removal-extra",
-		StorageClasses: []placement.StorageClass{{Name: "STANDARD", DataPool: "tc-removal-data"}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	target := rgwTopologyPlacement(t, ctx, clusters[0], fixture.Source, "tc-removal")
 	if err := fixture.RemoveZone(ctx, "b"); !errors.Is(err, ceph.ErrInvalidRequest) {
 		t.Fatalf("zone removal with an unapplied placement: %v", err)
 	}
@@ -295,6 +344,14 @@ func testRGWZonegroupsAndRemovalTopology(t *testing.T, host bool) {
 	if !bytes.Equal(before, seed) {
 		t.Fatal("native stored payload differs from S3 data")
 	}
+	// The joining zone commits the period of an addition. New changes made on
+	// the master must still publish after it.
+	rgwPublishAfterAddition(t, ctx, fixture, clusters[0], "zonegroup")
+	if _, err := fixture.AddZone(ctx, rgwGateway, multisite.ZoneConfig{Name: "d", Zonegroup: "eu", Cluster: clusters[3]}); err != nil {
+		t.Fatal(err)
+	}
+	rgwPublishAfterAddition(t, ctx, fixture, clusters[0], "zone")
+	rgwAssertZonegroupPeriod(t, ctx, fixture, host)
 	for _, name := range []string{"a", "c", "foreign"} {
 		if err := fixture.RemoveZone(ctx, name); err == nil {
 			t.Fatalf("unsafe region/master removal accepted: %s", name)
@@ -306,7 +363,7 @@ func testRGWZonegroupsAndRemovalTopology(t *testing.T, host bool) {
 	if err := fixture.RemoveZone(ctx, "b"); err != nil {
 		t.Fatalf("completed zone detach not idempotent: %v", err)
 	}
-	if len(fixture.Zones()) != 2 || len(clusteraccess.Gateways(t, clusters[1])) != 0 {
+	if len(fixture.Zones()) != 3 || len(clusteraccess.Gateways(t, clusters[1])) != 0 {
 		t.Fatal("leaving zone/gateway remained attached")
 	}
 	if _, err := fixture.ZoneAdmin(ctx, "b", "period", "get"); err == nil {
@@ -334,5 +391,5 @@ func testRGWZonegroupsAndRemovalTopology(t *testing.T, host bool) {
 			t.Fatalf("fixture mutation terminated storage cluster: %v", err)
 		}
 	}
-	t.Log("one realm/two zonegroups on three independent clusters: dynamic group creation, local region data replication/redirect, master guards, non-master detach, exact period propagation, idempotent cleanup and retained native object bytes passed")
+	t.Log("one realm/two zonegroups on four independent clusters: dynamic group and zone creation, placement and sync policy publication after each, local region data replication/redirect, master guards, non-master detach, exact period propagation, idempotent cleanup and retained native object bytes passed")
 }
