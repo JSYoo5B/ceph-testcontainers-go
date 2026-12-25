@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run the nine supplied-image compatibility tests without building images.
 
-The images are the published <variant>-<release>-<role> tags of
+The images are the published <variant>-<release> tags of the role repositories of
 ceph-testcontainers-images, and the tests run them by those tags. An absent
 image is explicitly pulled for the Docker engine's native platform; an image
 that the engine already has under its tag is used as it is, so a persistent
@@ -79,16 +79,22 @@ OPTIONAL_ROLE_VARIANTS = {"mgr-modules": ("official",)}
 # Every declarable role in contract order: the five dependency roles, then the
 # optional ones.
 DECLARABLE_ROLE_ENV = {**ROLE_ENV, **OPTIONAL_ROLE_ENV}
-REGISTRY = "ghcr.io/jsyoo5b/ceph-testcontainers-images"
+# Each role, and the aggregate, has its own repository under this prefix.
+REGISTRY = "ghcr.io/jsyoo5b/ceph-testcontainers-"
 VARIANTS = ("official", "debian", "ubuntu")
 AGGREGATE = "all"
+
+
+def role_repository(role):
+    """The repository of one role image, or of the aggregate."""
+    return REGISTRY + role
 
 
 def role_tag(variant, release, role):
     """The tag under which ceph-testcontainers-images publishes one role
     image, or the aggregate, of a release: a compatible rebuild replaces the
     image under the same tag."""
-    return REGISTRY + ":" + variant + "-" + release + "-" + role
+    return role_repository(role) + ":" + variant + "-" + release
 
 
 DEFAULT_IMAGE = role_tag("official", RELEASE, AGGREGATE)

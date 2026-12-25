@@ -60,7 +60,7 @@ class Runtime:
             image = {"Id": "sha256:" + hashlib.sha256(reference.encode()).hexdigest(),
                      "Os": "linux", "Architecture": platform.split("/")[1],
                      # Docker records the repository and the manifest digest, never the tag.
-                     "RepoDigests": [runner.REGISTRY + "@sha256:" + "a" * 64]}
+                     "RepoDigests": [runner.role_repository("all") + "@sha256:" + "a" * 64]}
             image.update(self.inspect_overrides.get(reference, {}))
             return subprocess.CompletedProcess(command, 0, json.dumps([image]), "")
         raise AssertionError("unexpected command (no builds, prune, or Docker run permitted): " + repr(command))
@@ -123,7 +123,7 @@ class MatrixTests(unittest.TestCase):
         report = self.summary()
         self.assertEqual(report["images"]["all"]["reference"], runner.DEFAULT_IMAGE)
         self.assertEqual(report["images"]["all"]["repo_digests"],
-                         [runner.REGISTRY + "@sha256:" + "a" * 64])
+                         [runner.role_repository("all") + "@sha256:" + "a" * 64])
         self.assertEqual(report["platform"], "linux/arm64")
         # The index digest and the platform child that Docker selected are
         # recorded apart.
@@ -166,11 +166,11 @@ class MatrixTests(unittest.TestCase):
                     refs = runner.image_references(variant, layout, "20.2.6")
                     if layout == "all":
                         self.assertEqual(set(refs), {"all"})
-                        self.assertEqual(refs["all"], runner.REGISTRY + ":" + variant + "-20.2.6-all")
+                        self.assertEqual(refs["all"], runner.REGISTRY + "all:" + variant + "-20.2.6")
                     else:
                         self.assertEqual(set(refs), set(runner.ROLE_ENV))
                         for role, reference in refs.items():
-                            self.assertEqual(reference, runner.REGISTRY + ":" + variant + "-20.2.6-" + role)
+                            self.assertEqual(reference, runner.REGISTRY + role + ":" + variant + "-20.2.6")
 
     def test_roles_run_the_five_role_tags(self):
         self.assertEqual(self.invoke(["--variant", "official", "--layout", "roles", "--platform", "linux/arm64"],
@@ -691,14 +691,14 @@ class MatrixTests(unittest.TestCase):
             self.assertEqual(error.exception.code, 2)
 
     def test_each_release_selects_its_own_published_images(self):
-        self.assertEqual(runner.DEFAULT_IMAGE, runner.REGISTRY + ":official-" + runner.RELEASE + "-all")
+        self.assertEqual(runner.DEFAULT_IMAGE, runner.REGISTRY + "all:official-" + runner.RELEASE)
         for release, official in runner.RELEASES.items():
             with self.subTest(release=release):
                 self.assertEqual(official, "quay.io/ceph/ceph:v" + release)
                 self.assertEqual(runner.image_references("official", "all", release),
-                                 {"all": runner.REGISTRY + ":official-" + release + "-all"})
+                                 {"all": runner.REGISTRY + "all:official-" + release})
                 self.assertEqual(runner.image_references("ubuntu", "roles", release)["essential"],
-                                 runner.REGISTRY + ":ubuntu-" + release + "-essential")
+                                 runner.REGISTRY + "essential:ubuntu-" + release)
                 self.assertEqual(runner.parse_arguments(("--release", release)).release, release)
 
 
@@ -706,7 +706,7 @@ class RoleSelectionTests(unittest.TestCase):
     def test_internal_default_and_all_variants_are_release_role_tags(self):
         source = (SCRIPT.parents[2] / "internal/integration/harness/services_integration.go").read_text()
         self.assertIn('const defaultImage = "' + runner.DEFAULT_IMAGE + '"', source)
-        tag = re.compile(re.escape(runner.REGISTRY) + r":(official|debian|ubuntu)-[0-9]+\.[0-9]+\.[0-9]+-[a-z-]+\Z")
+        tag = re.compile(re.escape(runner.REGISTRY) + r"[a-z-]+:(official|debian|ubuntu)-[0-9]+\.[0-9]+\.[0-9]+\Z")
         self.assertRegex(runner.DEFAULT_IMAGE, tag)
         for release in runner.RELEASES:
             for variant in runner.VARIANTS:

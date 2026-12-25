@@ -17,16 +17,16 @@ RYUK_TOKEN = ('create ceph network: allocate bridge subnet: reaper: new reaper: 
 RYUK_MANIFEST = ('create ceph network: allocate bridge subnet: reaper: new reaper: run container: Error response from '
                  'daemon: Get "https://registry-1.docker.io/v2/testcontainers/ryuk/manifests/sha256:' + "7" * 64 +
                  '": net/http: TLS handshake timeout: failed to create network')
-GHCR_EOF = ('Error response from daemon: Head "https://ghcr.io/v2/jsyoo5b/ceph-testcontainers-images/manifests/sha256:'
+GHCR_EOF = ('Error response from daemon: Head "https://ghcr.io/v2/jsyoo5b/ceph-testcontainers-essential/manifests/sha256:'
             + "8" * 64 + '": Get "https://ghcr.io/token?scope=repository%3Ajsyoo5b%3Apull&service=ghcr.io": EOF')
 GHCR_DNS = ('Error response from daemon: Get "https://ghcr.io/v2/": dial tcp: lookup ghcr.io on 127.0.0.53:53: '
             'read udp 127.0.0.1:40000->127.0.0.53:53: i/o timeout')
 
 # What a role image pull printed when the registry answered 500 (issue 917).
 BARE_500 = "Error response from daemon: received unexpected HTTP status: 500 Internal Server Error"
-MANIFEST = "https://ghcr.io/v2/jsyoo5b/ceph-testcontainers-images/manifests/official-19.2.5-essential"
-BLOB = "https://ghcr.io/v2/jsyoo5b/ceph-testcontainers-images/blobs/sha256:" + "5" * 64
-TOKEN = "https://ghcr.io/token?scope=repository%3Ajsyoo5b%2Fceph-testcontainers-images%3Apull&service=ghcr.io"
+MANIFEST = "https://ghcr.io/v2/jsyoo5b/ceph-testcontainers-essential/manifests/official-19.2.5"
+BLOB = "https://ghcr.io/v2/jsyoo5b/ceph-testcontainers-essential/blobs/sha256:" + "5" * 64
+TOKEN = "https://ghcr.io/token?scope=repository%3Ajsyoo5b%2Fceph-testcontainers-essential%3Apull&service=ghcr.io"
 # Every wording of a registry status, with {status} for the status line and
 # the phase and endpoint that it names.
 STATUS_FORMS = (
@@ -44,7 +44,7 @@ STATUS_FORMS = (
     ("Error response from daemon: login attempt to https://ghcr.io/v2/ failed with status: {status}",
      "registry", "https://ghcr.io/v2/"),
     # containerd's resolver, fetcher and token fetcher.
-    ('Error response from daemon: failed to resolve reference "ghcr.io/jsyoo5b/ceph-testcontainers-images:x": '
+    ('Error response from daemon: failed to resolve reference "ghcr.io/jsyoo5b/ceph-testcontainers-essential:x": '
      "unexpected status from HEAD request to " + MANIFEST + ": {status}", "manifest", MANIFEST),
     ("failed to copy: httpReadSeeker: failed open: unexpected status from GET request to " + BLOB + ": {status}",
      "blob", BLOB),
@@ -105,7 +105,7 @@ class TransportTests(unittest.TestCase):
                         self.assertEqual(failure["reason"], reason)
 
     def test_the_recorded_bare_500_is_transport(self):
-        self.assertEqual(registry.transport_failure("official-19.2.5-essential: Pulling from x\n" + BARE_500 + "\n"),
+        self.assertEqual(registry.transport_failure("official-19.2.5: Pulling from x\n" + BARE_500 + "\n"),
                          {"reason": "server-error", "phase": "unknown", "endpoint": "unknown"})
 
     def test_unparsable_5xx_body_is_transport_and_its_text_names_no_endpoint(self):

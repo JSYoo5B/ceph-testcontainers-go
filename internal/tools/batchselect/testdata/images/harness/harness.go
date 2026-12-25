@@ -11,7 +11,7 @@ const Old = "quay.io/ceph/ceph:v20.2.3"
 func Official(version string) string { return "quay.io/ceph/ceph:v" + version }
 
 // Squid is a published role tag of another release than the batch's own.
-const Squid = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.5-essential"
+const Squid = "ghcr.io/jsyoo5b/ceph-testcontainers-essential:official-19.2.5"
 
 // Netem names an image of another package.
 func Netem() string { return lib.Helper }

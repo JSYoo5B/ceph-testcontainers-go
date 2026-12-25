@@ -56,9 +56,6 @@ REAPER_SOURCE = "internal/config/config.go"
 REAPER_CONSTANT = re.compile(r'^\s*const\s+ReaperDefaultImage\s*=\s*"([a-z0-9][a-z0-9./_-]*:[A-Za-z0-9._-]+)"',
                              re.MULTILINE)
 ANALYSIS_SCHEMA = "ceph-test-images/v1"
-# ceph-testcontainers-images publishes helpers, which hold no Ceph daemon or
-# client, under extension-<name>-v<N> tags beside its role and aggregate tags.
-EXTENSION_TAG = "extension-"
 ANALYSIS_SECONDS = 600
 COMMAND_SECONDS = 60
 
@@ -143,11 +140,13 @@ def repository_and_tag(reference):
 
 def ceph_dependency(reference):
     """Whether reference names a Ceph daemon or client image: the upstream
-    repository of the supported releases' official images, or any image of
-    ceph-testcontainers-images except an extension helper."""
-    repository, tag = repository_and_tag(reference)
+    repository of the supported releases' official images, or a role or
+    aggregate repository of ceph-testcontainers-images. Its helpers, which
+    hold no Ceph daemon or client, have repositories of their own."""
+    repository = repository_and_tag(reference)[0]
     upstream = {repository_and_tag(image)[0] for image in matrix.ROLE_IMAGES.values()}
-    return repository in upstream or (repository == matrix.REGISTRY and not tag.startswith(EXTENSION_TAG))
+    published = {matrix.role_repository(role) for role in (*matrix.DECLARABLE_ROLE_ENV, matrix.AGGREGATE)}
+    return repository in upstream | published
 
 
 def sample_reference(use, release):

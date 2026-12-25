@@ -8,7 +8,7 @@
       "sources": {
         "pruned": {
           "eligibility": "available",
-          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-18.2.0-all"
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-18.2.0"
         },
         "upstream": {
           "eligibility": "available",
@@ -22,7 +22,7 @@
       "sources": {
         "pruned": {
           "eligibility": "available",
-          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-18.2.1-all"
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-18.2.1"
         },
         "upstream": {
           "eligibility": "available",
@@ -36,7 +36,7 @@
       "sources": {
         "pruned": {
           "eligibility": "available",
-          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-18.2.2-all"
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-18.2.2"
         },
         "upstream": {
           "eligibility": "available",
@@ -50,7 +50,7 @@
       "sources": {
         "pruned": {
           "eligibility": "available",
-          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-18.2.4-all"
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-18.2.4"
         },
         "upstream": {
           "eligibility": "available",
@@ -64,7 +64,7 @@
       "sources": {
         "pruned": {
           "eligibility": "available",
-          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-18.2.5-all"
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-18.2.5"
         },
         "upstream": {
           "eligibility": "available",
@@ -78,7 +78,7 @@
       "sources": {
         "pruned": {
           "eligibility": "available",
-          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-18.2.6-all"
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-18.2.6"
         },
         "upstream": {
           "eligibility": "available",
@@ -92,7 +92,7 @@
       "sources": {
         "pruned": {
           "eligibility": "available",
-          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-18.2.7-all"
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-18.2.7"
         },
         "upstream": {
           "eligibility": "available",
@@ -106,7 +106,7 @@
       "sources": {
         "pruned": {
           "eligibility": "available",
-          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-18.2.8-all"
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-18.2.8"
         },
         "upstream": {
           "eligibility": "available",
@@ -120,7 +120,7 @@
       "sources": {
         "pruned": {
           "eligibility": "available",
-          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.0-all"
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-19.2.0"
         },
         "upstream": {
           "eligibility": "available",
@@ -134,7 +134,7 @@
       "sources": {
         "pruned": {
           "eligibility": "available",
-          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.1-all"
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-19.2.1"
         },
         "upstream": {
           "eligibility": "available",
@@ -148,7 +148,7 @@
       "sources": {
         "pruned": {
           "eligibility": "available",
-          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.2-all"
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-19.2.2"
         },
         "upstream": {
           "eligibility": "available",
@@ -162,7 +162,7 @@
       "sources": {
         "pruned": {
           "eligibility": "available",
-          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.3-all"
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-19.2.3"
         },
         "upstream": {
           "eligibility": "available",
@@ -176,7 +176,7 @@
       "sources": {
         "pruned": {
           "eligibility": "available",
-          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.4-all"
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-19.2.4"
         },
         "upstream": {
           "eligibility": "available",
@@ -190,7 +190,7 @@
       "sources": {
         "pruned": {
           "eligibility": "available",
-          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.5-all"
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-19.2.5"
         },
         "upstream": {
           "eligibility": "available",
@@ -204,7 +204,7 @@
       "sources": {
         "pruned": {
           "eligibility": "available",
-          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.6-all"
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-19.2.6"
         },
         "upstream": {
           "eligibility": "available",
@@ -218,7 +218,7 @@
       "sources": {
         "pruned": {
           "eligibility": "available",
-          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.7-all"
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-19.2.7"
         },
         "upstream": {
           "eligibility": "available",
@@ -232,7 +232,7 @@
       "sources": {
         "pruned": {
           "eligibility": "available",
-          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.0-all"
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-20.2.0"
         },
         "upstream": {
           "eligibility": "available",
@@ -246,7 +246,7 @@
       "sources": {
         "pruned": {
           "eligibility": "available",
-          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.1-all"
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-20.2.1"
         },
         "upstream": {
           "eligibility": "available",
@@ -260,7 +260,7 @@
       "sources": {
         "pruned": {
           "eligibility": "available",
-          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.2-all"
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-20.2.2"
         },
         "upstream": {
           "eligibility": "available",
@@ -274,7 +274,7 @@
       "sources": {
         "pruned": {
           "eligibility": "available",
-          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.3-all"
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-20.2.3"
         },
         "upstream": {
           "eligibility": "available",
@@ -288,7 +288,7 @@
       "sources": {
         "pruned": {
           "eligibility": "available",
-          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-20.2.4"
         },
         "upstream": {
           "eligibility": "available",
@@ -304,7 +304,7 @@
       "sources": {
         "pruned": {
           "eligibility": "available",
-          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-21.2.1-all"
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-21.2.1"
         },
         "upstream": {
           "eligibility": "available",
@@ -320,7 +320,7 @@
       "sources": {
         "pruned": {
           "eligibility": "available",
-          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-21.2.0-all"
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-21.2.0"
         },
         "upstream": {
           "eligibility": "available",
@@ -334,7 +334,7 @@
       "sources": {
         "pruned": {
           "eligibility": "available",
-          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.5-all"
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-20.2.5"
         },
         "upstream": {
           "eligibility": "available",
@@ -349,7 +349,7 @@
       "sources": {
         "pruned": {
           "eligibility": "available",
-          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.6-all"
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-20.2.6"
         },
         "upstream": {
           "eligibility": "available",
@@ -363,7 +363,7 @@
       "sources": {
         "pruned": {
           "eligibility": "available",
-          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.8-all"
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-19.2.8"
         },
         "upstream": {
           "eligibility": "available",
@@ -379,7 +379,7 @@
       "sources": {
         "pruned": {
           "eligibility": "available",
-          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-21.2.2-all"
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-21.2.2"
         },
         "upstream": {
           "eligibility": "available",
