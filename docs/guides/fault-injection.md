@@ -289,6 +289,14 @@ and map tools before the daemon and every command executed in the container
 later run with the real clock. A cluster without `ClockConfig` copies nothing
 and starts every MON unchanged.
 
+The MON image's C library must be able to load the interposer.
+`fault.ClockHelperImage` needs glibc 2.34, so clock offsets are not supported
+on Reef 18.2.0 to 18.2.2, whose images have an older one. An armed MON checks
+this before it starts its daemon: `Run`, `AddMonitor` or
+`MonitorContainer.Replace` then fails with an error that matches
+`ceph.ErrImageCapability` and names the missing glibc version. An unarmed MON
+is not affected.
+
 `ApplyClockOffset` first admits the daemon: its own environment preloads the
 cluster's interposer with the owned file and an unfaked monotonic clock,
 has no `FAKETIME`, the interposer is mapped, the file holds `+0`, and a

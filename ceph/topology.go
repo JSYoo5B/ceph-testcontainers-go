@@ -231,7 +231,7 @@ func (c *Container) startJoiningMonitor(ctx context.Context, mon *MonitorContain
 		if ctr != nil {
 			mon.Container = ctr
 		}
-		return err
+		return joinRefusal(ctx, join.name, ctr, err)
 	}
 	// The admin socket is cleared before every creation, so that a socket a
 	// MON that lost its host ports left cannot pass the next one's ready check.
@@ -260,6 +260,16 @@ func (c *Container) startJoiningMonitor(ctx context.Context, mon *MonitorContain
 	})
 	if ctr != nil {
 		mon.Container = ctr
+	}
+	return joinRefusal(ctx, join.name, ctr, err)
+}
+
+// joinRefusal returns the failed start err of joining MON name with the
+// refusal that its script printed; without a failure or a refusal err is
+// unchanged.
+func joinRefusal(ctx context.Context, name string, ctr testcontainers.Container, err error) error {
+	if err != nil {
+		_, err = withBootstrapRefusal(ctx, name, ctr, err)
 	}
 	return err
 }
