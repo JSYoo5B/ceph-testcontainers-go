@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -137,30 +136,48 @@ func TestOSDAbruptSingleCopyWitness(t *testing.T) {
 // fakeRados stands in for the rados module with scheduled completions, so that
 // the writer's ledger can be checked without a cluster. It tests the writer's
 // bookkeeping only, not librados or Ceph behavior.
-const fakeRados = `import os, threading, time
+//
+// The writer's own calls drive every schedule, and the fake sends SIGTERM at
+// the step under test, so a slow scheduler cannot turn one case into another.
+const fakeRados = `import os, signal, time
 
 SCHEDULE = os.environ["FAKE_SCHEDULE"]
+late = []
 
 class ObjectNotFound(Exception): pass
 
+# The writer is the only thread, so its handler has run before it continues.
+def stop(): os.kill(os.getpid(), signal.SIGTERM)
+
+# A delayed callback arrives on the third sleep after the stop. The first may
+# still belong to the polling loop, so the writer is by then in its bounded wait.
+delayed = []; real_sleep = time.sleep
+def sleep(seconds):
+    real_sleep(seconds)
+    for entry in delayed:
+        entry[0] += 1
+        if entry[0] == 3: entry[1].oncomplete(entry[1])
+time.sleep = sleep
+
 class Completion:
     def __init__(self, oncomplete):
-        self.done = False; self.born = time.monotonic()
-        if SCHEDULE == "immediate":
-            self.done = True
-            if oncomplete: oncomplete(self)
-        elif SCHEDULE == "between":
-            # The request completes after the writer's last poll: the callback
-            # delivers the outcome, and the writer is stopped before it polls again.
-            self.done = True
-            if oncomplete: oncomplete(self)
-        elif SCHEDULE in ("delayed", "late"):
-            def finish():
-                self.done = True
-                time.sleep(0.5 if SCHEDULE == "delayed" else 5)
-                if oncomplete: oncomplete(self)
-            timer = threading.Timer(0.2, finish); timer.daemon = True; timer.start()
-    def is_complete(self): return self.done and SCHEDULE != "between" 
+        self.oncomplete = oncomplete; self.polls = 0
+        if SCHEDULE in ("immediate", "between"): oncomplete(self)
+        # The callback has delivered the outcome, and the writer is stopped
+        # before its first poll.
+        if SCHEDULE == "between": stop()
+    def is_complete(self):
+        self.polls += 1
+        if SCHEDULE == "immediate": return True
+        if SCHEDULE == "never" and self.polls == 1: stop()
+        if SCHEDULE not in ("delayed", "late") or self.polls < 2: return False
+        if self.polls == 2:
+            # The writer sees the completion and is stopped with the callback
+            # still to come.
+            stop()
+            if SCHEDULE == "delayed": delayed.append([0, self])
+            else: late.append(self)
+        return True
     def get_return_value(self): return 0
 
 class Ioctx:
@@ -175,7 +192,9 @@ class Rados:
     def connect(self): pass
     def get_instance_id(self): return 4123
     def open_ioctx(self, pool): return Ioctx()
-    def shutdown(self): pass
+    def shutdown(self):
+        # The writer has already reported its channel.
+        for completion in late: completion.oncomplete(completion)
 `
 
 func TestOSDAbruptWriterLedgerSchedules(t *testing.T) {
@@ -184,26 +203,27 @@ func TestOSDAbruptWriterLedgerSchedules(t *testing.T) {
 	}
 	for name, tc := range map[string]struct {
 		schedule string
-		// terminate is how long the writer runs before SIGTERM.
-		terminate time.Duration
-		want      []string
-		channel   string
+		want     []string
+		channel  string
+		// stopped is whether SIGTERM reached the writer before its last record.
+		stopped bool
 	}{
 		// The callback runs before the post-return record, yet the ledger keeps
 		// intent, return, completion and callback as separate facts.
-		"immediate callback": {"immediate", 700 * time.Millisecond, []string{"intent", "api_return", "intent", "api_return", "completed", "completed", "callback", "callback", "channel", "channel"}, "complete"},
-		// The requests complete after the last poll and the writer stops before
-		// it polls again: their outcome is kept, not only their callback.
-		"stopped between polls": {"between", 300 * time.Millisecond, []string{"intent", "api_return", "intent", "api_return", "completed", "completed", "callback", "callback", "channel", "channel"}, "complete"},
+		"immediate callback": {"immediate", []string{"intent", "api_return", "intent", "api_return", "completed", "completed", "callback", "callback", "channel", "channel"}, "complete", false},
+		// The writer stops before it polls requests that already completed: their
+		// outcome is kept, not only their callback.
+		"stopped between polls": {"between", []string{"intent", "api_return", "intent", "api_return", "completed", "completed", "callback", "callback", "channel", "channel"}, "complete", true},
 		// The callback arrives within the writer's bounded wait after the stop.
-		"delayed callback": {"delayed", 450 * time.Millisecond, []string{"intent", "api_return", "intent", "api_return", "completed", "completed", "callback", "callback", "channel", "channel"}, "complete"},
-		// The completion is observable, but its callback never arrives in time:
-		// the outcome is recorded and the channel is reported incomplete.
-		"late callback": {"late", 450 * time.Millisecond, []string{"intent", "api_return", "intent", "api_return", "completed", "completed", "channel", "channel"}, "incomplete"},
+		"delayed callback": {"delayed", []string{"intent", "api_return", "intent", "api_return", "completed", "completed", "callback", "callback", "channel", "channel"}, "complete", true},
+		// The completion is observable, but its callback arrives only after the
+		// bounded wait: the outcome is recorded and the channel is reported
+		// incomplete.
+		"late callback": {"late", []string{"intent", "api_return", "intent", "api_return", "completed", "completed", "channel", "channel"}, "incomplete", true},
 		// Nothing completes: the stop is acknowledged with both requests pending.
-		"never completes": {"never", 300 * time.Millisecond, []string{"intent", "api_return", "intent", "api_return", "channel", "channel"}, "incomplete"},
+		"never completes": {"never", []string{"intent", "api_return", "intent", "api_return", "channel", "channel"}, "incomplete", true},
 		// A rejected API call is its own record and is not retried.
-		"api error": {"raises", 300 * time.Millisecond, []string{"intent", "api_return", "intent", "api_return", "channel", "channel"}, "incomplete"},
+		"api error": {"raises", []string{"intent", "api_return", "intent", "api_return", "channel", "channel"}, "incomplete", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -213,31 +233,23 @@ func TestOSDAbruptWriterLedgerSchedules(t *testing.T) {
 			ledger := filepath.Join(dir, "ledger.jsonl")
 			// Both writers share one ledger, as in the scenario.
 			type writer struct {
-				cmd    *exec.Cmd
 				actor  *integrationActor[error]
 				stderr *bytes.Buffer
 			}
 			var writers []writer
 			for _, phase := range []string{"actor-fresh", "actor-replacement"} {
-				cmd := exec.Command("python3", "-I", "-c", "import sys; sys.path.insert(0, sys.argv.pop(1)); exec(sys.argv.pop(1))", dir, strings.Replace(abruptWriteScript, "signal.signal(signal.SIGTERM,lambda *_: stopping.__setitem__(0,True))", "signal.signal(signal.SIGTERM,lambda *_: stopping.__setitem__(0,True)); open(os.environ['FIXTURE_READY'], 'w').close()", 1), phase, "pool", ledger)
-				ready := filepath.Join(dir, phase+".ready")
-				cmd.Env = append(os.Environ(), "FAKE_SCHEDULE="+tc.schedule, "FIXTURE_READY="+ready)
+				cmd := exec.Command("python3", "-I", "-c", "import sys; sys.path.insert(0, sys.argv.pop(1)); exec(sys.argv.pop(1))", dir, abruptWriteScript, phase, "pool", ledger)
+				cmd.Env = append(os.Environ(), "FAKE_SCHEDULE="+tc.schedule)
 				stderr := new(bytes.Buffer)
 				cmd.Stderr = stderr
-				actor := startFixtureProcess(t, cmd)
-				writers = append(writers, writer{cmd, actor, stderr})
-				waitFixtureReady(t, actor, ready)
-			}
-			time.Sleep(tc.terminate)
-			for _, w := range writers {
-				_ = w.cmd.Process.Signal(syscall.SIGTERM)
+				writers = append(writers, writer{startFixtureProcess(t, cmd), stderr})
 			}
 			for _, w := range writers {
-				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 				err, joinErr := w.actor.wait(ctx)
 				cancel()
 				if joinErr != nil {
-					t.Fatal("writer did not acknowledge SIGTERM:", joinErr)
+					t.Fatal("writer did not end:", joinErr)
 				}
 				if err != nil {
 					t.Fatalf("writer: %v %s", err, w.stderr.String())
@@ -256,6 +268,9 @@ func TestOSDAbruptWriterLedgerSchedules(t *testing.T) {
 				}
 				events = append(events, event)
 				kinds = append(kinds, event.Event)
+				if event.Event == "channel" && event.Stopped != tc.stopped {
+					t.Fatalf("stopped = %t in %+v, want %t", event.Stopped, event, tc.stopped)
+				}
 			}
 			if tc.schedule == "raises" {
 				// The error is recorded for each submission, which is never retried.

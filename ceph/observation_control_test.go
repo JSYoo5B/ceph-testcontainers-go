@@ -134,6 +134,9 @@ func TestManagerMetricsScriptBoundsResponseRead(t *testing.T) {
 	if err != nil {
 		t.Skip("python3 is unavailable")
 	}
+	// The limit is an argument of the script. A body of managerMetricsLimit can
+	// exhaust the socket buffers of macOS, which fails the server's write.
+	const smallLimit = 64 << 10
 	for _, tc := range []struct {
 		name          string
 		limit         int
@@ -142,14 +145,16 @@ func TestManagerMetricsScriptBoundsResponseRead(t *testing.T) {
 		wantExit      int
 	}{
 		{name: "exact limit", limit: 4, contentLength: 4, body: "up 1"},
-		{name: "oversized", limit: managerMetricsLimit, contentLength: managerMetricsLimit + 2, body: strings.Repeat("x", managerMetricsLimit+1), wantExit: managerMetricsTooLargeExit},
+		{name: "oversized", limit: smallLimit, contentLength: smallLimit + 2, body: strings.Repeat("x", smallLimit+1), wantExit: managerMetricsTooLargeExit},
 		{name: "short response", limit: 4, contentLength: 4, body: "up", wantExit: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			release := make(chan struct{})
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Content-Length", strconv.Itoa(tc.contentLength))
-				_, _ = w.Write([]byte(tc.body))
+				if _, err := w.Write([]byte(tc.body)); err != nil {
+					t.Errorf("serve the body: %v", err)
+				}
 				if tc.wantExit == managerMetricsTooLargeExit {
 					// Hold the last byte to prove the helper exits before the end
 					// of the advertised body.
