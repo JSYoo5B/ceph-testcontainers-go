@@ -31,3 +31,5 @@ func TestRegionalZoneFailover(t *testing.T) { testRegionalZoneFailover(t) }
 func TestRegionalZoneLeaseOwnership(t *testing.T) { testRegionalZoneLeaseOwnership(t) }
 
 func TestRegionalZoneMonitorAddress(t *testing.T) { testRegionalZoneMonitorAddress(t) }
+
+func TestRegionalZoneMonitorStartFailure(t *testing.T) { testRegionalZoneMonitorStartFailure(t) }
