@@ -6,6 +6,7 @@ import json
 import os
 import random
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -474,6 +475,57 @@ class SelectionTests(unittest.TestCase):
                 self.assertEqual(environment['CEPH_TEST_ESSENTIAL_IMAGE'], references.get('essential', references.get('all')))
                 self.assertEqual(result['native_build'], 'ceph version ' + plan['release'] + ' (0000) test (stable)')
                 self.assertEqual(json.loads((Path(directory) / 'images/summary.json').read_text()), result)
+
+    def test_aggregate_probe_runs_on_python_3_6(self):
+        # The probe runs for real against stand-in modules and tools. The
+        # wrapper refuses the Popen arguments that Python 3.6 does not have.
+        plan = self.historical_plan('upstream')
+        python36 = ('import subprocess\n'
+                    'class Popen(subprocess.Popen):\n'
+                    ' def __init__(self,*args,**kwargs):\n'
+                    '  if {"text","capture_output"} & set(kwargs): raise TypeError("not in Python 3.6")\n'
+                    '  super().__init__(*args,**kwargs)\n'
+                    'subprocess.Popen=Popen\n')
+        version = 'ceph version ' + plan['release'] + ' (0000) test (stable)'
+        tools = ('ceph', 'ceph-mon', 'ceph-mgr', 'ceph-osd', 'rados', 'rbd', 'radosgw', 'radosgw-admin')
+        read = mock.Mock(returncode=0, stderr='', stdout=json.dumps({'OSType': 'linux', 'Architecture': 'x86_64'}))
+        cases = {
+            'success': (tools, ('rados', 'cephfs'), 'echo "' + version + '"', None),
+            'missing tool': (tools[:-1], ('rados', 'cephfs'), 'echo "' + version + '"', 'contract_inapplicable'),
+            'missing module': (tools, ('rados',), 'echo "' + version + '"', 'contract_inapplicable'),
+            'failed query': (tools, ('rados', 'cephfs'), 'exit 1', 'artifact_preflight_failure'),
+            'other release': (tools, ('rados', 'cephfs'), 'echo "ceph version 1.2.3 (0000)"', 'artifact_version_mismatch'),
+        }
+        for name, (present, modules, body, refusal) in cases.items():
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                for tool in present:
+                    (root / tool).write_text('#!/bin/sh\n' + body + '\n')
+                    (root / tool).chmod(0o755)
+                for module in modules:
+                    (root / (module + '.py')).write_text('')
+
+                def run(argv, log, seconds, env=None):
+                    program = argv[argv.index('-c') + 1]
+                    # Only the stand-ins may be importable: -c searches the
+                    # working directory, and the repository has a cephfs one.
+                    done = subprocess.run([sys.executable, '-S', '-c', python36 + program], stdout=subprocess.PIPE,
+                                          stderr=subprocess.STDOUT, timeout=seconds, check=False, cwd=directory,
+                                          env={'PATH': directory, 'PYTHONPATH': directory})
+                    Path(log).write_bytes(done.stdout)
+                    return {'exit_code': done.returncode, 'timed_out': False, 'passed': done.returncode == 0}
+
+                with mock.patch.object(executor, 'read_command', return_value=read), \
+                        mock.patch.object(executor, 'command', side_effect=run), \
+                        mock.patch.object(executor, 'cpu_eligible', return_value=True), \
+                        mock.patch.object(executor.registry_pull, 'resolve', return_value={
+                            'reference': plan['images']['reference']}):
+                    if refusal is None:
+                        result = executor.prepare_images(plan, root / 'images')
+                        self.assertEqual(result['native_build'], version)
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, refusal):
+                            executor.prepare_images(plan, root / 'images')
 
     def test_the_discovery_inventory_holds_release_tags_only(self):
         inventory = sample.patch_inventory()
