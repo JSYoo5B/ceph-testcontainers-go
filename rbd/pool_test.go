@@ -2,6 +2,7 @@ package rbd
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -85,12 +86,12 @@ func TestRBDPoolInitVerifiesActualNativeInitialization(t *testing.T) {
 			case "missing native object":
 				control.skipTrash = true
 			case "no trash object": // Reef 18.2.0 to 18.2.4
-				control.skipTrash, control.info = true, "overwrite validated"
+				control.version, control.skipTrash, control.info = "18.2.2", true, "overwrite validated"
 			case "unfinished validation":
-				control.skipTrash, control.info = true, "validate"
+				control.version, control.skipTrash, control.info = "18.2.2", true, "validate"
 			case "unreadable trash object":
 				// Only a missing object leads to the other proof.
-				control.info, control.fail = "overwrite validated", "rados --pool images stat rbd_trash"
+				control.version, control.info, control.fail = "18.2.2", "overwrite validated", "rados --pool images stat rbd_trash"
 			}
 			cluster := rbdTestCluster(control)
 			err := initPool(t.Context(), cluster, "images")
@@ -245,6 +246,22 @@ func TestRBDNamespaceRejectsUninitializedAndMalformedListing(t *testing.T) {
 	}
 }
 
+// TestRBDPoolValidationProvesInitializationOnlyWithoutTrash reads one pool, tagged
+// and validated but without rbd_trash, through clients of several releases. An
+// image that only places its data in the pool leaves it in this state.
+func TestRBDPoolValidationProvesInitializationOnlyWithoutTrash(t *testing.T) {
+	for version, accepted := range map[string]bool{
+		"18.2.0": true, "18.2.2": true, "18.2.4": true,
+		"18.2.5": false, "18.2.40": false, "19.2.0": false, "20.2.6": false, "118.2.2": false,
+	} {
+		control := newRBDTestControl()
+		control.version, control.trash, control.info = version, false, "overwrite validated"
+		if _, err := listNamespaces(t.Context(), rbdTestCluster(control), "images"); (err == nil) != accepted {
+			t.Errorf("client %s: accepted=%v, want %v: %v", version, err == nil, accepted, err)
+		}
+	}
+}
+
 func TestRBDNamespaceStoppedClusterAndMissingControl(t *testing.T) {
 	for _, cluster := range []*ceph.Container{testhelper.TestCluster(nil, testhelper.TestConfig{Closed: true}), testhelper.TestCluster(nil, testhelper.TestConfig{})} {
 		if err := initPool(t.Context(), cluster, "images"); err == nil {
@@ -277,6 +294,7 @@ type rbdTestControl struct {
 	trash                     bool
 	ignoreInit, skipTrash     bool
 	info                      string // content of rbd_info; "" means no object
+	version                   string // Ceph release of the rbd client; "" means 20.2.6
 	fail                      string
 	mapOverride, listOverride string
 	// watchers is the listwatchers output of the image's header.
@@ -323,6 +341,8 @@ func (control *rbdTestControl) Exec(_ context.Context, args []string, _ ...tcexe
 			if !control.trash {
 				output, code = "error stat-ing images/rbd_trash: (2) No such file or directory", 1
 			}
+		case "rbd --version":
+			output = "ceph version " + cmp.Or(control.version, "20.2.6") + " (0123456789abcdef) release (stable)\n"
 		case "rados --pool images get rbd_info -":
 			if output = control.info; output == "" {
 				output, code = "error getting images/rbd_info: (2) No such file or directory", 1

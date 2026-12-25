@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"regexp"
 	"slices"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
@@ -246,12 +247,25 @@ func admitPool(ctx context.Context, c *ceph.Container, poolName string, initiali
 // validated that the pool supports snapshots and overwrites.
 const poolValidated = "overwrite validated"
 
-// verifyInitObject requires what rbd pool init leaves in the pool. Reef
-// 18.2.0 to 18.2.4 do not create rbd_trash; there the completed pool
-// validation, the last step of the initialization, is the proof.
+// initWithoutTrash matches the version of an rbd client whose pool init does
+// not create rbd_trash.
+var initWithoutTrash = regexp.MustCompile(`^ceph version 18\.2\.[0-4]\b`)
+
+// verifyInitObject requires what rbd pool init leaves in the pool: rbd_trash
+// or, from a client that does not create it, the completed pool validation,
+// the last step of its initialization. The validation proves nothing for any
+// other client, because creating an image also validates its data pool, which
+// needs no initialization.
 func verifyInitObject(ctx context.Context, c *ceph.Container, poolName string) error {
 	_, err := servicehook.ClientCommand(ctx, c, "rados", "--pool", poolName, "stat", "rbd_trash")
 	if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	version, versionErr := servicehook.ClientCommand(ctx, c, "rbd", "--version")
+	if versionErr != nil {
+		return errors.Join(err, versionErr)
+	}
+	if !initWithoutTrash.Match(version) {
 		return err
 	}
 	info, infoErr := servicehook.ClientCommand(ctx, c, "rados", "--pool", poolName, "get", "rbd_info", "-")
