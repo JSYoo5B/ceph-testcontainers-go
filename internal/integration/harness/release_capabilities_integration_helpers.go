@@ -61,7 +61,8 @@ const (
 	CapabilityRGWOwnerTranslation capabilityID = "RGW sync destination owner translation"
 	// CapabilityRGWQueue selects the persistent queue reader.
 	CapabilityRGWQueue capabilityID = "persistent topic queue statistics"
-	// CapabilityRGWPending selects topic dump for pending notification samples.
+	// CapabilityRGWPending selects topic dump for pending notification samples,
+	// which Reef has from 18.2.5 on.
 	CapabilityRGWPending capabilityID = "persistent topic pending entries before Reef 18.2.5"
 	// CapabilityRGWAccountUserModePipe is an RGW account principal in a
 	// user-mode sync pipe. Ceph 19 matches ACL grants by user ID only, so
@@ -73,7 +74,7 @@ const (
 	CapabilityRGWUserRateLimit capabilityID = "RGW user-scope rate limits"
 	// CapabilityAlertsRecipientList is a comma-separated
 	// mgr/alerts/smtp_destination delivered as one SMTP envelope recipient
-	// per address. Quincy 17.2.8, Reef 18.2.8 and Ceph 19 pass the whole
+	// per address. Quincy 17.2.8, Reef and Ceph 19 pass the whole
 	// value to smtplib as one recipient.
 	CapabilityAlertsRecipientList capabilityID = "mgr/alerts/smtp_destination recipient lists"
 	// CapabilityCephFSStandbyIsolation prevents cross-filesystem standby takeover.
@@ -104,7 +105,7 @@ type releaseCapability struct {
 	// explicit failure of the test configuration, not a guess.
 	Releases map[int]bool
 	// Observed lists individual builds without inferring a release threshold.
-	Observed map[string]bool
+	Observed observedBuilds
 	// FirstPatch narrows a supported major release of Releases to its
 	// stable patches from FirstPatch[major] on (major.2.FirstPatch[major]).
 	FirstPatch map[int]int
@@ -115,6 +116,33 @@ type releaseCapability struct {
 	refusalKind error // Defaults to ceph.ErrUnsupported.
 }
 
+// observedBuilds holds the expectation of individual builds. A build that is
+// not listed has none.
+type observedBuilds map[string]bool
+
+// reefRange lists every stable Reef patch and expects the capability on first
+// to last. 18.2.3 was retagged as 18.2.4 before release. Some capabilities
+// arrived or left within the series, so a row takes its range from the source
+// or a native run of those patches.
+func reefRange(first, last int) observedBuilds {
+	builds := observedBuilds{}
+	for _, patch := range []int{0, 1, 2, 4, 5, 6, 7, 8} {
+		builds["18.2."+strconv.Itoa(patch)] = first <= patch && patch <= last
+	}
+	return builds
+}
+
+func reefAll() observedBuilds           { return reefRange(0, 8) }
+func reefNone() observedBuilds          { return reefRange(9, 8) }
+func reefFrom(first int) observedBuilds { return reefRange(first, 8) }
+func reefUntil(last int) observedBuilds { return reefRange(0, last) }
+
+// quincy adds the expectation of the observed Quincy build.
+func (b observedBuilds) quincy(supported bool) observedBuilds {
+	b["17.2.8"] = supported
+	return b
+}
+
 // ReleaseCapabilities is the inventory of release differences that the
 // integration contracts select expectations for. Product code keeps its own
 // command-form choices (see docs/contributing/testing.md); this table owns
@@ -123,49 +151,49 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 	CapabilityBlueFSReservedLabels: {
 		ID:       CapabilityBlueFSReservedLabels,
 		Releases: map[int]bool{19: false, 20: false, 21: false},
-		Observed: map[string]bool{"17.2.8": true, "18.2.8": true},
+		Observed: reefAll().quincy(true),
 	},
 	CapabilityLargeWAL: {
 		ID:       CapabilityLargeWAL,
 		Releases: map[int]bool{19: false, 20: false, 21: false},
-		Observed: map[string]bool{"17.2.8": true, "18.2.8": false},
+		Observed: reefNone().quincy(true),
 	},
 	CapabilityBlueFSHexExpansion: {
 		ID:       CapabilityBlueFSHexExpansion,
 		Releases: map[int]bool{19: false, 20: false, 21: false},
-		Observed: map[string]bool{"17.2.8": true, "18.2.8": false},
+		Observed: reefUntil(7).quincy(true),
 	},
 	CapabilityMONProcessAge: {
 		ID:       CapabilityMONProcessAge,
 		Releases: map[int]bool{19: false, 20: false, 21: false},
-		Observed: map[string]bool{"17.2.8": true, "18.2.8": false},
+		Observed: reefUntil(4).quincy(true),
 	},
 	CapabilityHeldReconnect: {
 		ID:       CapabilityHeldReconnect,
 		Releases: map[int]bool{19: false, 20: false, 21: false},
-		Observed: map[string]bool{"17.2.8": true, "18.2.8": false},
+		Observed: reefNone().quincy(true),
 	},
 	CapabilityServerReef: {
 		ID:       CapabilityServerReef,
 		Releases: map[int]bool{19: true, 20: true, 21: true},
-		Observed: map[string]bool{"17.2.8": false, "18.2.8": true},
+		Observed: reefAll().quincy(false),
 	},
 	CapabilityServerSquid: {
 		ID:       CapabilityServerSquid,
 		Releases: map[int]bool{19: true, 20: true, 21: true},
-		Observed: map[string]bool{"17.2.8": false, "18.2.8": false},
+		Observed: reefNone().quincy(false),
 	},
 	CapabilityPGUpmapPrimary: {
 		ID:       CapabilityPGUpmapPrimary,
 		Releases: map[int]bool{19: true, 20: true, 21: true},
-		Observed: map[string]bool{"17.2.8": false, "18.2.8": true},
+		Observed: reefAll().quincy(false),
 		refusal:  "unsupported by the target's Ceph",
 	},
 	// Only the online command is classified here. Quincy uses offline evidence.
 	CapabilityPGLog: {
 		ID:       CapabilityPGLog,
 		Releases: map[int]bool{19: true, 20: true, 21: true},
-		Observed: map[string]bool{"17.2.8": false, "18.2.8": true},
+		Observed: reefAll().quincy(false),
 	},
 	CapabilityRBDNamespaceMapping: {
 		ID:      CapabilityRBDNamespaceMapping,
@@ -179,49 +207,49 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 	CapabilityRGWDecimalTransactionID: {
 		ID:       CapabilityRGWDecimalTransactionID,
 		Releases: map[int]bool{19: true, 20: true, 21: true},
-		Observed: map[string]bool{"17.2.8": false, "18.2.8": false},
+		Observed: reefNone().quincy(false),
 	},
 	CapabilityRGWObjectManifest: {
 		ID:       CapabilityRGWObjectManifest,
 		Releases: map[int]bool{19: true, 20: true, 21: true},
-		Observed: map[string]bool{"17.2.8": false, "18.2.8": false},
+		Observed: reefNone().quincy(false),
 	},
 	CapabilityRGWPolicyDeleteNoContent: {
 		ID:       CapabilityRGWPolicyDeleteNoContent,
 		Releases: map[int]bool{19: true, 20: true, 21: true},
-		Observed: map[string]bool{"17.2.8": false, "18.2.8": true},
+		Observed: reefFrom(5).quincy(false),
 	},
 	CapabilityRGWUpdateThumbprint: {
 		ID:       CapabilityRGWUpdateThumbprint,
 		Releases: map[int]bool{19: false, 20: true, 21: true},
-		Observed: map[string]bool{"17.2.8": false, "18.2.8": false},
+		Observed: reefNone().quincy(false),
 	},
 	CapabilityManagerDenialWithMethods: {
 		ID:       CapabilityManagerDenialWithMethods,
 		Releases: map[int]bool{19: false, 20: false, 21: false},
-		Observed: map[string]bool{"17.2.8": true, "18.2.8": true},
+		Observed: reefAll().quincy(true),
 	},
 	CapabilityRGWAccounts: {
 		ID:       CapabilityRGWAccounts,
 		Releases: map[int]bool{19: true, 20: true, 21: true},
-		Observed: map[string]bool{"17.2.8": false, "18.2.8": false},
+		Observed: reefNone().quincy(false),
 		refusal:  "RGW accounts require Ceph 19 or later",
 	},
 	CapabilityRGWOwnerTranslation: {
 		ID:       CapabilityRGWOwnerTranslation,
 		Releases: map[int]bool{19: true, 20: true, 21: true},
-		Observed: map[string]bool{"17.2.8": false, "18.2.8": false},
+		Observed: reefNone().quincy(false),
 		refusal:  "retain source ACL grants",
 	},
 	CapabilityRGWQueue: {
 		ID:       CapabilityRGWQueue,
 		Releases: map[int]bool{19: true, 20: true, 21: true},
-		Observed: map[string]bool{"17.2.8": true, "18.2.8": true},
+		Observed: reefAll().quincy(true),
 	},
 	CapabilityRGWPending: {
 		ID:          CapabilityRGWPending,
 		Releases:    map[int]bool{19: true, 20: true, 21: true},
-		Observed:    map[string]bool{"17.2.8": false, "18.2.8": true},
+		Observed:    reefFrom(5).quincy(false),
 		refusalKind: ceph.ErrNotImplemented,
 		refusal:     "fixture lacks a pending entry reader",
 	},
@@ -233,7 +261,7 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 	},
 	CapabilityRGWUserRateLimit: {
 		ID:       CapabilityRGWUserRateLimit,
-		Observed: map[string]bool{"17.2.8": true, "18.2.8": true},
+		Observed: reefAll().quincy(true),
 		// No tool reveals it: the policy is stored and read back, and
 		// requests the user signs are still admitted.
 		Releases: map[int]bool{19: false, 20: true, 21: true},
@@ -242,24 +270,24 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 	CapabilityCephFSStandbyIsolation: {
 		ID:       CapabilityCephFSStandbyIsolation,
 		Releases: map[int]bool{19: true, 20: true, 21: true},
-		Observed: map[string]bool{"17.2.8": false, "18.2.8": true},
+		Observed: reefFrom(4).quincy(false),
 		refusal:  "MON cannot isolate standbys",
 	},
 	CapabilityCephFSQuiesce: {
 		ID:       CapabilityCephFSQuiesce,
 		Releases: map[int]bool{19: true, 20: true, 21: true},
-		Observed: map[string]bool{"18.2.8": false},
+		Observed: reefNone(),
 		refusal:  "active MGR does not list fs quiesce",
 	},
 	CapabilityCephFSMkdirNotDir: {
 		ID:         CapabilityCephFSMkdirNotDir,
 		FirstPatch: map[int]int{19: 4, 20: 1},
 		Releases:   map[int]bool{19: true, 20: true, 21: true},
-		Observed:   map[string]bool{"18.2.8": false},
+		Observed:   reefNone(),
 	},
 	CapabilityCephFSPausePurging: {
 		ID:       CapabilityCephFSPausePurging,
-		Observed: map[string]bool{"18.2.8": true},
+		Observed: reefFrom(8),
 		// Only setting the option reveals it. The expectation comes from
 		// the release, so a refusal on a release that has it fails instead
 		// of passing as a missing capability.
@@ -270,7 +298,7 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 		ID: CapabilityAlertsRecipientList,
 		// The To header preserves the list on every release. Only the SMTP
 		// envelope reveals whether the module sent separate RCPT TO commands.
-		Observed: map[string]bool{"17.2.8": false, "18.2.8": false},
+		Observed: reefNone().quincy(false),
 		Releases: map[int]bool{19: false, 20: true, 21: true},
 	},
 }

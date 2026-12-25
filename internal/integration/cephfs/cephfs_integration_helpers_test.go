@@ -45,9 +45,16 @@ func testCephFSFilesystem(t *testing.T, opts ...testcontainers.ContainerCustomiz
 
 // checkCephFSRemoval adds a second filesystem, removes it and proves that
 // its MDS daemons, keys and pools are gone while the first one stays active.
+// A release whose MON cannot isolate standbys refuses the second filesystem.
 func checkCephFSRemoval(t *testing.T, ctx context.Context, cluster *ceph.Container, kept string) {
 	t.Helper()
 	removable, err := cephfs.Start(ctx, cluster, cephfs.Config{Name: "tc-removable"})
+	if !harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityCephFSStandbyIsolation) {
+		if refusal := harness.RequireCapabilityRefused(t, err, cluster, harness.CapabilityCephFSStandbyIsolation, "isolate standbys"); refusal.Target != "cluster" || removable != nil {
+			t.Fatalf("refused filesystem: target %q, handle %v", refusal.Target, removable)
+		}
+		return
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
