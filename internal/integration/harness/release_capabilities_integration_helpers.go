@@ -62,7 +62,7 @@ const (
 	// CapabilityRGWQueue selects the persistent queue reader.
 	CapabilityRGWQueue capabilityID = "persistent topic queue statistics"
 	// CapabilityRGWPending selects topic dump for pending notification samples.
-	CapabilityRGWPending capabilityID = "persistent topic pending entries before Ceph 18"
+	CapabilityRGWPending capabilityID = "persistent topic pending entries before Reef 18.2.5"
 	// CapabilityRGWAccountUserModePipe is an RGW account principal in a
 	// user-mode sync pipe. Ceph 19 matches ACL grants by user ID only, so
 	// fetching an account-owned object fails with EPERM.

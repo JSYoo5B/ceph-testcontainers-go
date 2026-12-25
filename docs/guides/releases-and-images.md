@@ -166,7 +166,7 @@ backports without changing the reported release. The
 Runtime adaptations below follow the release.
 
 When a fixture path is missing, check for `ceph.ErrNotImplemented`.
-This covers persistent RGW pending samples before Ceph 18 and generic
+This covers persistent RGW pending samples before Reef 18.2.5 and generic
 per-image RBD mirror groups without `counter schema`. RBD mirror
 `ImageCounters` reads named perf collections on Quincy.
 

@@ -229,7 +229,7 @@ eventually(t, 2*time.Minute, func() bool {
   `MaxSampleEntries` entries; one that does not fit in `MaxBytes` is refused,
   not shortened.
 - A topic without a persistent queue returns `notification.ErrNotPersistent`,
-  and a missing topic matches `fs.ErrNotExist`. Before Ceph 18, requesting a sample
+  and a missing topic matches `fs.ErrNotExist`. Before Reef 18.2.5, requesting a sample
   returns `ceph.ErrNotImplemented` before any command. Statistics and the
   watch still work. Before Ceph 19, use distinct topic names across tenants
   because the native queue name omits the tenant.
