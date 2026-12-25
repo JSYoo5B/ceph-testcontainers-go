@@ -70,7 +70,7 @@ so the example names Umbrella 21.2.0, which reproduces it too:
 
 ```sh
 CGO_ENABLED=0 go test -tags all,native_regression -count=1 -v -timeout=20m \
-  -ldflags "-X github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/experiments/rbd_group_snap_late_complete_test.image=ghcr.io/jsyoo5b/ceph-testcontainers-images:official-21.2.0-all" \
+  -ldflags "-X github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/experiments/rbd_group_snap_late_complete_test.image=ghcr.io/jsyoo5b/ceph-testcontainers-all:official-21.2.0" \
   -run '^TestRBDGroupSnapshotLateCompleteAfterRemoval$' \
   ./internal/integration/experiments/rbd_group_snap_late_complete
 ```

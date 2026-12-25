@@ -95,7 +95,7 @@ On a fixed image, the 19.2.0 aggregate:
 
 ```sh
 CGO_ENABLED=0 go test -tags all -count=1 -v -timeout=20m \
-  -ldflags "-X github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/experiments/rgw_single_part_multipart_read_test.image=ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.0-all" \
+  -ldflags "-X github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/experiments/rgw_single_part_multipart_read_test.image=ghcr.io/jsyoo5b/ceph-testcontainers-all:official-19.2.0" \
   -run '^TestRGWSinglePartMultipartNumberedRead$' \
   ./internal/integration/experiments/rgw_single_part_multipart_read
 ```

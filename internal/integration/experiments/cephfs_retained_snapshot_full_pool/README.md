@@ -62,7 +62,7 @@ Known-defect reproducer, optional batch `cephfs_retained_snapshot_full_pool`
 with a 20-minute budget; no automatic run includes it. On its default image,
 Tentacle 20.2.0, it prints `REPRODUCED`; Tentacle 20.2.1 is fixed and prints
 `NOT_REPRODUCED`, so it is the fixed image of its `Experiments` dispatch
-(`-f image=ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.1-all`).
+(`-f image=ghcr.io/jsyoo5b/ceph-testcontainers-all:official-20.2.1`).
 The measured times are under [Reading the result](#reading-the-result). A
 comment run is `/ci run cephfs_retained_snapshot_full_pool`; it runs the
 default image whatever release the batch names. The judgement tests
@@ -83,7 +83,7 @@ A fixed image, Tentacle 20.2.1 (or Squid 19.2.7), prints `NOT_REPRODUCED`:
 
 ```sh
 CGO_ENABLED=0 go test -tags all,native_regression -count=1 -v -timeout=20m \
-  -ldflags "-X github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/experiments/cephfs_retained_snapshot_full_pool_test.image=ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.1-all" \
+  -ldflags "-X github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/experiments/cephfs_retained_snapshot_full_pool_test.image=ghcr.io/jsyoo5b/ceph-testcontainers-all:official-20.2.1" \
   -run '^TestCephFSRetainedSnapshotRemovalOnAFullPool$' \
   ./internal/integration/experiments/cephfs_retained_snapshot_full_pool
 ```

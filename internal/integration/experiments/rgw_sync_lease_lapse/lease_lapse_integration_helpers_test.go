@@ -30,7 +30,7 @@ import (
 //
 // No release fixes it: Squid 19.2.5 and Umbrella 21.2.0 have the same
 // coroutine window and lease check.
-var image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+var image = "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-20.2.4"
 
 const (
 	// leaseLapsePeriod is the sync lease period of a fixture gateway

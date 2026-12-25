@@ -67,7 +67,7 @@ below. It prints the
 [result line](../../../../docs/contributing/testing.md#experiment-result-lines)
 `case=rbd_mirror_demote_restart/demotion-resume`, and, only when a verified interruption was followed by a completed copy, `case=rbd_mirror_demote_restart/resumed-bytes`. It is an
 `Experiments` case; with the fixed image
-`ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.4-all` the dispatch
+`ghcr.io/jsyoo5b/ceph-testcontainers-all:official-19.2.4` the dispatch
 requires `demotion-resume` to be `NOT_REPRODUCED` and can print `resumed-bytes`
 without judging it, since only that run reaches it. `/ci run rbd_demote_restart`
 runs the default image. The triggers, the result checks and the image injection
@@ -92,7 +92,7 @@ defect 2:
 
 ```sh
 CGO_ENABLED=0 go test -tags all,native_regression -count=1 -v -timeout=30m \
-  -ldflags "-X github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/experiments/rbd_mirror_demote_restart_test.image=ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.4-all" \
+  -ldflags "-X github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/experiments/rbd_mirror_demote_restart_test.image=ghcr.io/jsyoo5b/ceph-testcontainers-all:official-19.2.4" \
   -run '^TestRBDMirrorDemotionResumesAfterReceiverRestart$' \
   ./internal/integration/experiments/rbd_mirror_demote_restart
 ```
@@ -165,7 +165,7 @@ about defect 2:
 
 ```sh
 gh workflow run Experiments -f case=rbd_mirror_demote_restart \
-  -f image=ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.4-all
+  -f image=ghcr.io/jsyoo5b/ceph-testcontainers-all:official-19.2.4
 ```
 
 The table above is from separate `go test` runs. The scripted pair (19.2.3,

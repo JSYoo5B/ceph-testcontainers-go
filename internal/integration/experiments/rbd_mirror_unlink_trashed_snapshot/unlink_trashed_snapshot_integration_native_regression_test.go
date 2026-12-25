@@ -30,7 +30,7 @@ import (
 //
 // Tentacle 20.2.2 and Squid 19.2.4 skip a trashed snapshot like a missing
 // one.
-var image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.1-all"
+var image = "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-20.2.1"
 
 const (
 	unlinkPool      = "tc-rbd-unlink"

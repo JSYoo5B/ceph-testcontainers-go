@@ -74,7 +74,7 @@ On the fixed Tentacle 20.2.4, which must print `result=NOT_REPRODUCED`:
 
 ```sh
 CGO_ENABLED=0 go test -tags all,native_regression -count=1 -v -timeout=30m \
-  -ldflags "-X github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/experiments/cephfs_mirror_blockdiff_empty_versions_test.image=ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all" \
+  -ldflags "-X github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/experiments/cephfs_mirror_blockdiff_empty_versions_test.image=ghcr.io/jsyoo5b/ceph-testcontainers-all:official-20.2.4" \
   -run '^TestCephFSMirrorBlockdiffAcrossEmptyObjectVersions$' \
   ./internal/integration/experiments/cephfs_mirror_blockdiff_empty_versions
 ```

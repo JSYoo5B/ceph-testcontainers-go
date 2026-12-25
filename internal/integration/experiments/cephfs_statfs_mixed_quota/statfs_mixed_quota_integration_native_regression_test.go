@@ -24,7 +24,7 @@ import (
 //
 // Tentacle 20.2.5 is fixed; neither it nor Squid 19.2.5 or Umbrella 21.2.0
 // reproduces it.
-var image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+var image = "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-20.2.4"
 
 // statfsRoot is the directory of the filesystem that holds the layout.
 const statfsRoot = "/statfs-mixed-quota"

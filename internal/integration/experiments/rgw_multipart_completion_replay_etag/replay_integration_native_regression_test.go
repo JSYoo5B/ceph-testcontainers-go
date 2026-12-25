@@ -22,7 +22,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
 )
 
-var image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.5-all"
+var image = "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-19.2.5"
 
 func TestMultipartCompletionReplayETag(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Minute)

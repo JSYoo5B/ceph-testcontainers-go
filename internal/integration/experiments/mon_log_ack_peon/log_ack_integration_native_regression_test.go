@@ -27,7 +27,7 @@ import (
 //
 // No release fixes it yet (Umbrella 21.2.0 reproduces it too); Squid 19.2.2,
 // which predates the introducing change, does not reproduce it.
-var image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+var image = "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-20.2.4"
 
 // TestMONLogAckThroughPeon reports whether a peon loses the MLogAck of a
 // cluster log entry that it forwarded to the leader (issue 389).

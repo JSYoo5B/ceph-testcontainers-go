@@ -73,15 +73,15 @@ On a fixed image, such as Tentacle 20.2.4, every line says `NOT_REPRODUCED`:
 
 ```sh
 CGO_ENABLED=0 go test -tags all -count=1 -v -timeout=30m \
-  -ldflags "-X github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/experiments/cephfs_authorization_isolation_test.image=ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all" \
+  -ldflags "-X github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/experiments/cephfs_authorization_isolation_test.image=ghcr.io/jsyoo5b/ceph-testcontainers-all:official-20.2.4" \
   -run '^TestCephFSAuthorizationIsolation$' \
   ./internal/integration/experiments/cephfs_authorization_isolation
 ```
 
 Based on the fixes, two unmeasured releases should separate the defects.
 Squid 19.2.3 (fixed snapshot read) and 19.2.4 (also fixed subvolume
-namespaces) use the aggregate tags
-`official-19.2.3-all` and `official-19.2.4-all`. Every probe line
+namespaces) use the
+`ceph-testcontainers-all` tags `official-19.2.3` and `official-19.2.4`. Every probe line
 (`native probe: {...}`) is logged.
 
 ## Observations and controls

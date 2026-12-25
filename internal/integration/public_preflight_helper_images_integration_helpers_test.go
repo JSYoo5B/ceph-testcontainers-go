@@ -77,7 +77,7 @@ func testPreflightHelperImageContracts(t *testing.T) {
 	}{
 		{preflight.ImageContractBlockIO, blockIOHelperImage(t), []string{"sh", "sleep", "python3", "dmsetup", "losetup", "blockdev"}},
 		{preflight.ImageContractNetem, harness.NetemImage(t), []string{"sh", "sleep", "python3", "tc", "ip"}},
-		{preflight.ImageContractCapture, "ghcr.io/jsyoo5b/ceph-testcontainers-images:extension-capture-v1", []string{"sh", "sleep", "python3", "tcpdump"}},
+		{preflight.ImageContractCapture, "ghcr.io/jsyoo5b/ceph-testcontainers-capture:v1", []string{"sh", "sleep", "python3", "tcpdump"}},
 		{preflight.ImageContractClock, fault.ClockHelperImage, []string{"manifest", "interposer"}},
 	}
 	for _, test := range cases {

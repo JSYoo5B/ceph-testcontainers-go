@@ -76,7 +76,7 @@ tests that Code checks runs on every change.
 ## Running it
 
 The default image is the Tentacle 20.2.4 aggregate
-(`ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all`), which reproduces the defect:
+(`ghcr.io/jsyoo5b/ceph-testcontainers-all:official-20.2.4`), which reproduces the defect:
 
 ```sh
 CGO_ENABLED=0 go test -tags all,native_regression -count=1 -v -timeout=20m \

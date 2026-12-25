@@ -15,7 +15,7 @@ The case prints one [result line](../../../../docs/contributing/testing.md#exper
 Known-defect reproducer, optional batch `rgw_legacy_replication_destination`
 with a 20-minute budget; no automatic run includes it. It is an
 `Experiments` case, and its fixed image there is the 20.2.4 aggregate
-(`ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all`). A 20.2.2
+(`ghcr.io/jsyoo5b/ceph-testcontainers-all:official-20.2.4`). A 20.2.2
 reader REPRODUCED and a 20.2.4 reader NOT_REPRODUCED. The triggers, the
 result checks and the image injection are the shared ones of
 [Running an experiment case](../../../../docs/contributing/testing.md#running-an-experiment-case).
@@ -30,7 +30,7 @@ pkg=github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/experiments/r
 go test -tags=all,native_regression -count=1 -v -timeout=20m \
   -run '^TestLegacyReplicationDestination$' "$pkg"
 go test -tags=all,native_regression -count=1 -v -timeout=20m \
-  -ldflags "-X ${pkg}_test.image=ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all" \
+  -ldflags "-X ${pkg}_test.image=ghcr.io/jsyoo5b/ceph-testcontainers-all:official-20.2.4" \
   -run '^TestLegacyReplicationDestination$' "$pkg"
 ```
 
