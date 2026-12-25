@@ -65,21 +65,51 @@ func TestStretchJoinPlacement(t *testing.T) {
 }
 
 func TestStretchRemovalBeforeFence(t *testing.T) {
-	ctl := &poolFixtureContainer{Output: map[string]string{
-		"quorum_status --format json": `{"quorum_names":["a","b","c"],"monmap":{"mons":[{"name":"a"},{"name":"b"},{"name":"c"}]}}`,
-		"mon dump --format json":      stretchMonReply,
-	}}
-	c := &Container{Container: ctl, settings: stretchChangeOptions(t)}
-	topology := c.monitorTopology()
-	topology.fenceNative = func(context.Context, string) error { t.Fatal("fenced a protected MON"); return nil }
-	topology.killMonitor = func(context.Context, testcontainers.Container) error { t.Fatal("killed a protected MON"); return nil }
-	for _, name := range []string{"b", "c"} {
-		m := &MonitorContainer{Container: &monitorLifecycleDaemon{}, DaemonName: name, owner: c}
-		c.members.roster.addMonitor(name, m)
-		expectStretchRefusal(t, topology.retireMonitor(t.Context(), m))
-		if c.members.roster.monitor(name) != m {
-			t.Fatal("lost owned MON")
-		}
+	for form, reply := range map[string]string{"array": stretchMonReply, "string": stretchMonTextReply} {
+		t.Run(form, func(t *testing.T) {
+			ctl := &poolFixtureContainer{Output: map[string]string{
+				"quorum_status --format json": `{"quorum_names":["a","b","c"],"monmap":{"mons":[{"name":"a"},{"name":"b"},{"name":"c"}]}}`,
+				"mon dump --format json":      reply,
+			}}
+			c := &Container{Container: ctl, settings: stretchChangeOptions(t)}
+			topology := c.monitorTopology()
+			topology.fenceNative = func(context.Context, string) error { t.Fatal("fenced a protected MON"); return nil }
+			topology.killMonitor = func(context.Context, testcontainers.Container) error { t.Fatal("killed a protected MON"); return nil }
+			for _, name := range []string{"b", "c"} {
+				m := &MonitorContainer{Container: &monitorLifecycleDaemon{}, DaemonName: name, owner: c}
+				c.members.roster.addMonitor(name, m)
+				expectStretchRefusal(t, topology.retireMonitor(t.Context(), m))
+				if c.members.roster.monitor(name) != m {
+					t.Fatal("lost owned MON")
+				}
+			}
+		})
+	}
+}
+
+// A successor in the same zone must pass the membership check and reach the
+// fence. The fence fails here so that nothing after it runs.
+func TestStretchRemovalWithSuccessorReachesFence(t *testing.T) {
+	for form, successor := range map[string]string{"array": `[{"key":"zone","val":"a"}]`, "string": `"{zone=a}"`} {
+		t.Run(form, func(t *testing.T) {
+			reply := stretchMonReply
+			if form == "string" {
+				reply = stretchMonTextReply
+			}
+			ctl := &poolFixtureContainer{Output: map[string]string{
+				"quorum_status --format json": `{"quorum_names":["a","b","c","d"],"monmap":{"mons":[{"name":"a"},{"name":"b"},{"name":"c"},{"name":"d"}]}}`,
+				"mon dump --format json":      strings.Replace(reply, `"mons":[`, `"mons":[{"name":"d","crush_location":`+successor+`},`, 1),
+			}}
+			c := &Container{Container: ctl, settings: stretchChangeOptions(t)}
+			topology := c.monitorTopology()
+			fenced := errors.New("fenced")
+			topology.fenceNative = func(context.Context, string) error { return fenced }
+			m := &MonitorContainer{Container: &monitorLifecycleDaemon{}, DaemonName: "a", owner: c}
+			c.members.roster.addMonitor("a", m)
+			if err := topology.retireMonitor(t.Context(), m); !errors.Is(err, fenced) {
+				t.Fatalf("removal with a successor: %v", err)
+			}
+		})
 	}
 }
 

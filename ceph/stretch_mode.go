@@ -2,8 +2,10 @@ package ceph
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // StretchModeStatus reports the OSDMap flags and the monmap tiebreaker.
@@ -66,12 +68,46 @@ type stretchMonMap struct {
 	Tiebreaker string `json:"tiebreaker_mon"`
 	Strategy   int    `json:"election_strategy"`
 	Mons       []struct {
-		Name     string `json:"name"`
-		Location []struct {
-			Key   string `json:"key"`
-			Value string `json:"val"`
-		} `json:"crush_location"`
+		Name     string           `json:"name"`
+		Location monCRUSHLocation `json:"crush_location"`
 	} `json:"mons"`
+}
+
+type monCRUSHLevel struct {
+	Key   string `json:"key"`
+	Value string `json:"val"`
+}
+
+// monCRUSHLocation reads both forms of a MON's crush_location. Reef, Squid
+// before 19.2.4 and Tentacle before 20.2.3 print a string such as
+// "{zone=a}". Later patches print an array of key and val objects.
+type monCRUSHLocation []monCRUSHLevel
+
+func (l *monCRUSHLocation) UnmarshalJSON(data []byte) error {
+	if len(data) == 0 || data[0] != '"' {
+		return json.Unmarshal(data, (*[]monCRUSHLevel)(l))
+	}
+	var text string
+	if err := json.Unmarshal(data, &text); err != nil {
+		return err
+	}
+	body, opened := strings.CutPrefix(text, "{")
+	body, closed := strings.CutSuffix(body, "}")
+	if !opened || !closed {
+		return errors.New("malformed MON CRUSH location")
+	}
+	*l = nil
+	if body == "" {
+		return nil
+	}
+	for _, level := range strings.Split(body, ",") {
+		key, value, ok := strings.Cut(level, "=")
+		if !ok || key == "" || value == "" {
+			return errors.New("malformed MON CRUSH location")
+		}
+		*l = append(*l, monCRUSHLevel{key, value})
+	}
+	return nil
 }
 
 func readStretchMonMap(ctx context.Context, conn cephConn) (stretchMonMap, error) {
