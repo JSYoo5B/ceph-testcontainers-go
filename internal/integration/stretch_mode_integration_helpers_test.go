@@ -297,7 +297,10 @@ func waitStretchWeightWarning(t *testing.T, parent context.Context, o *ceph.Obse
 		if err != nil {
 			t.Fatalf("waiting for imbalance warning %v: %v", want, err)
 		}
-		if _, ok := health.Checks["STRETCH_MODE_BUCKET_WEIGHT_IMBALANCE"]; ok == want {
+		// Squid before 19.2.7 and Tentacle before 20.2.2 use the older name.
+		_, current := health.Checks["STRETCH_MODE_BUCKET_WEIGHT_IMBALANCE"]
+		_, older := health.Checks["UNEVEN_WEIGHTS_STRETCH_MODE"]
+		if (current || older) == want {
 			return
 		}
 		time.Sleep(time.Second)
