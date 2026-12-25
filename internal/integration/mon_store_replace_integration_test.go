@@ -20,25 +20,6 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 )
 
-// monStoreMount is the volume a MON container mounts at its data directory.
-func monStoreMount(t *testing.T, ctx context.Context, docker *mobycl.Client, mon *ceph.MonitorContainer) string {
-	t.Helper()
-	inspect, err := docker.ContainerInspect(ctx, mon.GetContainerID(), mobycl.ContainerInspectOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, m := range inspect.Container.Mounts {
-		if m.Destination == "/var/lib/ceph/mon/ceph-"+mon.DaemonName {
-			if string(m.Type) != "volume" || m.Name == "" || !m.RW {
-				t.Fatalf("mon.%s store mount %+v", mon.DaemonName, m)
-			}
-			return m.Name
-		}
-	}
-	t.Fatalf("mon.%s has no store mount", mon.DaemonName)
-	return ""
-}
-
 // TestMonitorStoreReplace replaces every MON of a three-MON cluster, MON a
 // included, on its retained store with the same image. Each replacement must
 // keep the monmap exactly (epoch, members, address vectors), mount the same
