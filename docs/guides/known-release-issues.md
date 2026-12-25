@@ -492,6 +492,27 @@ are too small, while GET returns every byte.
   20.2.4.
 - Evidence: `rgw_compressed_copy_accounting`.
 
+### Direct AMQP writes while the broker is unreachable
+
+An S3 write that notifies a direct AMQP topic waits while the gateway tries to
+reconnect to a broker that no longer answers. One gateway thread serves all
+AMQP connections, and its connection attempt has no timeout. The write
+completes with 200 once Linux gives up on the attempt, and its event is lost.
+A broker that refuses the connection causes no such wait.
+
+With a stopped broker container on a bridge network, the wait depends on when
+the gateway's ARP entry for the broker expires. Runs measured 14 seconds to
+2 minutes 16 seconds with the default Linux limit of six SYN retries. A client
+that times out earlier sees a failed request.
+
+- Affected: Squid 19.2.8, Tentacle 20.2.6 and Umbrella 21.2.2.
+- Guidance: give the client at least three minutes, or use a persistent topic,
+  whose writes do not wait for the broker. See
+  [Stop and recover the broker](../best-practices/rgw-events.md#stop-and-recover-the-broker).
+- Evidence: native research in
+  [#1811](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1811); no
+  case manual.
+
 ### Empty `x-amz-server-side-encryption`
 
 A PUT whose header is present with an empty value is treated as if the header
