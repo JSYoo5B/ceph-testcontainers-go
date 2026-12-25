@@ -110,6 +110,21 @@ def command(argv, log, seconds, env=None):
             'elapsed_seconds': round(time.monotonic() - started, 3), 'passed': code == 0 and not timed_out}
 
 
+# An aggregate must satisfy this compact core's tools; manifest availability
+# alone is not artifact eligibility. The program runs on the python3 of the
+# selected image, which is 3.6 on Reef 18.2.0 to 18.2.2: subprocess has no
+# text or capture_output argument there.
+AGGREGATE_PROBE = '''import shutil,subprocess,sys
+try:
+ import rados,cephfs
+except ImportError:
+ sys.exit(17)
+tools=("ceph","ceph-mon","ceph-mgr","ceph-osd","rados","rbd","radosgw","radosgw-admin")
+if not all(shutil.which(t) for t in tools): sys.exit(17)
+print(subprocess.check_output(["ceph","--version"],universal_newlines=True).strip())
+'''
+
+
 def read_command(argv, seconds=60):
     return subprocess.run(argv, cwd=ROOT, capture_output=True, text=True, timeout=seconds, check=False)
 
@@ -183,15 +198,7 @@ def prepare_images(plan, directory, deadline=None):
     try:
         probe = ['ceph', '--version']
         if plan['images']['layout'] == 'aggregate':
-            # An aggregate must satisfy this compact core's tools;
-            # manifest availability alone is not artifact eligibility.
-            probe = ['python3', '-c',
-                     'import shutil,subprocess,sys\n'
-                     'try:\n import rados,cephfs\n'
-                     'except ImportError:\n sys.exit(17)\n'
-                     'tools=("ceph","ceph-mon","ceph-mgr","ceph-osd","rados","rbd","radosgw","radosgw-admin")\n'
-                     'if not all(shutil.which(t) for t in tools): sys.exit(17)\n'
-                     'print(subprocess.check_output(["ceph","--version"],text=True).strip())']
+            probe = ['python3', '-c', AGGREGATE_PROBE]
         check = command(['docker', 'run', '--rm', '--name', name, '--network', 'none', '--entrypoint', probe[0],
                          environment['CEPH_TEST_ESSENTIAL_IMAGE'], *probe[1:]], directory / 'version.log', remaining(30))
         version = (directory / 'version.log').read_text().strip()
