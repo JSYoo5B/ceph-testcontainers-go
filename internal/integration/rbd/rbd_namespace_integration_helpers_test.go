@@ -57,9 +57,9 @@ with rados.Rados(conffile="/etc/ceph/ceph.conf", name=entity,
                     ["rbd", "create", "--size", "8M", pool + "/denied-default"],
                     ["rbd", "namespace", "create", "--pool", pool, "--namespace", "denied-namespace"],
                     ["ceph", "osd", "blocklist", "add", "192.0.2.1:0/1", "60"]):
-        result = subprocess.run([command[0], "--id", entity.removeprefix("client."),
+        result = subprocess.run([command[0], "--id", entity.split(".", 1)[1],
                                  "--keyring", keyring, *command[1:]],
-                                capture_output=True, text=True, timeout=10)
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=10)
         output = result.stdout + result.stderr
         assert result.returncode != 0 and any(denial in output for denial in
             ("Operation not permitted", "EACCES", "EPERM", "access denied", "Permission denied")), output

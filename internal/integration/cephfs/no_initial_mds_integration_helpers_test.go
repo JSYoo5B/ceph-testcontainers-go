@@ -737,7 +737,7 @@ finally:
 killed = False
 return_code = None
 try:
-    result = subprocess.run([sys.executable, '-c', child, filesystem], capture_output=True, text=True, timeout=20)
+    result = subprocess.run([sys.executable, '-c', child, filesystem], stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=20)
     text = result.stdout
     return_code = result.returncode
 except subprocess.TimeoutExpired as error:

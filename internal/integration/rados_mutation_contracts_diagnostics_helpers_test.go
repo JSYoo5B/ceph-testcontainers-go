@@ -71,7 +71,7 @@ def diag_opened(client,io):
 def diag_event(io,name,operation,state,extra=None):
     if _diag is None: return None
     actor=_diag_io.get(id(io),{})
-    event={'seq':_diag['seq']+1,'wall':time.time(),'monotonic_ns':time.monotonic_ns(),
+    event={'seq':_diag['seq']+1,'wall':time.time(),'monotonic_ns':int(time.monotonic()*1e9),
            'object':name,'operation':operation,'state':state,'ioctx_seq':actor.get('ioctx_seq'),
            'client_id':actor.get('client',{}).get('client_id')}
     _diag['seq']=event['seq']
@@ -90,13 +90,13 @@ def diag_call(io,name,operation,call):
     try: result=call()
     except Exception as error:
         diag_event(io,name,operation,'error',{'errno':getattr(error,'errno',None),'error_type':type(error).__name__,
-                   'elapsed_ns':time.monotonic_ns()-started if started is not None else None})
+                   'elapsed_ns':int(time.monotonic()*1e9)-started if started is not None else None})
         raise
     meta={}
     if operation=='stat': meta['size']=result[0]
     elif operation in ('read','get_xattr'): meta['bytes']=len(result)
     elif operation=='get_last_version': meta['version']=result
-    if started is not None: meta['elapsed_ns']=time.monotonic_ns()-started
+    if started is not None: meta['elapsed_ns']=int(time.monotonic()*1e9)-started
     diag_event(io,name,operation,'returned',meta)
     return result
 def diag_mutation(io,name,key,errno,completed):

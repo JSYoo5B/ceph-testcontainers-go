@@ -60,7 +60,7 @@ work = "/tc-blk"
 out = {"action": action, "name": name}
 node = "/dev/mapper/" + name
 def run(*argv):
-    r = subprocess.run(argv, capture_output=True, text=True, timeout=20)
+    r = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=20)
     return r.returncode, r.stdout.strip(), r.stderr.strip()[-400:]
 def creation_path(token):
     return "%s/ctl-create-%s-%s.json" % (work, name, token)
@@ -176,7 +176,7 @@ elif action == "written":
     out.update(settled("write", 0))
 elif action == "read":
     offset, blocks = int(sys.argv[3]), int(sys.argv[4])
-    r = subprocess.run(["dd", "if=" + node, "bs=65536", "skip=%d" % offset, "count=%d" % blocks, "iflag=direct", "status=none"], capture_output=True, timeout=20)
+    r = subprocess.run(["dd", "if=" + node, "bs=65536", "skip=%d" % offset, "count=%d" % blocks, "iflag=direct", "status=none"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20)
     out["rc"] = r.returncode
     out["sha256"] = hashlib.sha256(r.stdout).hexdigest() if r.returncode == 0 else ""
 elif action == "hold":

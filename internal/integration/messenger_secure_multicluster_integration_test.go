@@ -305,15 +305,15 @@ func mixedMessengerCatalog(t *testing.T, ctx context.Context, cluster *ceph.Cont
 // Default-side CRC is allowed; every ready owned secure-side peer must use AES.
 // A reused READY connection may dump a cleared auth mode while retaining its
 // session handlers. Accept that diagnostic only with both native AES handlers.
-const mixedMessengerPeerProbe = `import json,subprocess,sys,time
+const mixedMessengerPeerProbe = `import json,re,subprocess,sys,time
 expected_fsid,mode,daemon,entity,encoded_addresses,dump=sys.argv[1:]
 expected_addresses=set(json.loads(encoded_addresses))
 def native(*args):
-    result=subprocess.run(['ceph','--connect-timeout','5',*args],capture_output=True,text=True,timeout=8)
+    result=subprocess.run(['ceph','--connect-timeout','5',*args],stdout=subprocess.PIPE,stderr=subprocess.PIPE,universal_newlines=True,timeout=8)
     assert result.returncode==0,('native command failed',daemon,args,result.returncode,result.stderr[-500:])
     return json.loads(result.stdout)
 def native_addresses(record):
-    return {entry['addr'].removeprefix('v2:').removeprefix('v1:').split('/')[0].rsplit(':',1)[0]
+    return {re.sub('^v[12]:','',entry['addr']).split('/')[0].rsplit(':',1)[0]
             for entry in record['addrvec']}
 assert native('fsid','--format','json')['fsid']==expected_fsid
 deadline=time.monotonic()+40

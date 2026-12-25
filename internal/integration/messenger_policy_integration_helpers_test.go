@@ -349,10 +349,10 @@ finally:
 const messengerClientModes = `import json,subprocess,sys
 daemon=sys.argv[1]
 def tell(*args):
-    result=subprocess.run(['ceph','--connect-timeout','10','tell',daemon,'messenger','dump',*args,'--format','json'],capture_output=True,text=True,timeout=30)
+    result=subprocess.run(['ceph','--connect-timeout','10','tell',daemon,'messenger','dump',*args,'--format','json'],stdout=subprocess.PIPE,stderr=subprocess.PIPE,universal_newlines=True,timeout=30)
     return result.returncode,result.stdout,result.stderr
 # Ceph 19 has no messenger dump; the daemon's own command list decides.
-listing=subprocess.run(['ceph','--connect-timeout','10','tell',daemon,'help'],capture_output=True,text=True,timeout=30)
+listing=subprocess.run(['ceph','--connect-timeout','10','tell',daemon,'help'],stdout=subprocess.PIPE,stderr=subprocess.PIPE,universal_newlines=True,timeout=30)
 assert listing.returncode==0,listing.stderr[-300:]
 if 'messenger dump' not in listing.stdout+listing.stderr:
     print(json.dumps(None)); sys.exit(0)

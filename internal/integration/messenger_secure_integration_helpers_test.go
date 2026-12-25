@@ -117,7 +117,7 @@ def ready_log_connections(path):
 const secureMessengerDaemonProbe = `import subprocess,json,sys
 daemon,expected_fsid,socket,dump=sys.argv[1:]
 def native(*args):
-    result=subprocess.run(['ceph','--connect-timeout','5',*args],capture_output=True,text=True,timeout=12)
+    result=subprocess.run(['ceph','--connect-timeout','5',*args],stdout=subprocess.PIPE,stderr=subprocess.PIPE,universal_newlines=True,timeout=12)
     assert result.returncode==0,('native command failed',args,result.returncode,result.stderr[-500:])
     return json.loads(result.stdout)
 assert native('fsid','--format','json')['fsid']==expected_fsid
@@ -160,7 +160,7 @@ with tempfile.TemporaryDirectory() as directory:
             assert io.read('retained',len(payload)+1)==payload
             io.write_full('fresh-'+phase,payload[::-1]); assert io.read('fresh-'+phase,len(payload)+1)==payload[::-1]
             def local(*args):
-                result=subprocess.run(['ceph','--admin-daemon',socket,'messenger','dump',*args],capture_output=True,text=True,timeout=8)
+                result=subprocess.run(['ceph','--admin-daemon',socket,'messenger','dump',*args],stdout=subprocess.PIPE,stderr=subprocess.PIPE,universal_newlines=True,timeout=8)
                 assert result.returncode==0,('client dump failed',result.returncode,result.stderr[-500:])
                 return json.loads(result.stdout)
             if dump=='1':
@@ -219,7 +219,7 @@ with tempfile.TemporaryDirectory() as directory:
             assert fs.read(fd,0,len(payload)+1)==payload
         finally: fs.close(fd)
         def local(*args):
-            result=subprocess.run(['ceph','--admin-daemon',socket,'messenger','dump',*args],capture_output=True,text=True,timeout=8)
+            result=subprocess.run(['ceph','--admin-daemon',socket,'messenger','dump',*args],stdout=subprocess.PIPE,stderr=subprocess.PIPE,universal_newlines=True,timeout=8)
             assert result.returncode==0,('CephFS client dump failed',result.returncode)
             return json.loads(result.stdout)
         if dump=='1':
@@ -237,7 +237,7 @@ const secureMessengerRGWProbe = `import subprocess,sys,json,time,urllib.parse
 hostname,frontend,dump=sys.argv[1:]; endpoint=urllib.parse.urlsplit(frontend)
 ` + secureMessengerDumpPython + `
 def native(*args):
-    result=subprocess.run(['ceph','--connect-timeout','5',*args],capture_output=True,text=True,timeout=8)
+    result=subprocess.run(['ceph','--connect-timeout','5',*args],stdout=subprocess.PIPE,stderr=subprocess.PIPE,universal_newlines=True,timeout=8)
     assert result.returncode==0,('native RGW connection query failed',args,result.returncode)
     return json.loads(result.stdout)
 deadline=time.monotonic()+35
@@ -269,6 +269,6 @@ for osd in osds:
     for name in catalog['messengers']:
         for peer in ready_connections(native('tell',target,'messenger','dump',name,'--format','json')):
             if peer['peer_type']=='client' and peer['global_id']==gid: peers.append({'osd':osd['osd'],**peer})
-assert peers,('no RGW→OSD secure connection for registered native GID',gid)
+assert peers,('no RGW to OSD secure connection for registered native GID',gid)
 print(json.dumps({'rgw_gid':gid,'hostname':hostname,'ready_osd_peers':peers,'payload_verified':True}))
 `

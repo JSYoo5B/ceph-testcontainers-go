@@ -443,7 +443,7 @@ def call(label,channel,cmd,inbuf=b'',target=None,decode=True):
     calls.append(rec)
     return ret,out,status
 def run(*argv):
-    r=subprocess.run(argv,capture_output=True,timeout=120)
+    r=subprocess.run(argv,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=120)
     if r.returncode:
         raise RuntimeError('%s: %s'%(argv,r.stderr.decode(errors='replace')))
     return r.stdout.decode()

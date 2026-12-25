@@ -6,7 +6,7 @@ const mgrModuleRBDProbe = `import json,subprocess,sys,time
 pool=sys.argv[1]
 def run(*args):
     command=["ceph","rbd",*args] if args[0]=="task" else ["rbd",*args]
-    result=subprocess.run(command,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,timeout=35)
+    result=subprocess.run(command,stdout=subprocess.PIPE,stderr=subprocess.PIPE,universal_newlines=True,timeout=35)
     assert result.returncode==0, (command,result.returncode,result.stderr)
     return result.stdout
 run("mirror","pool","enable",pool,"image")

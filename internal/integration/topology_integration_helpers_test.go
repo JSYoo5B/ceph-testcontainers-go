@@ -289,7 +289,7 @@ else:
     connection.shutdown()
 '''
 try:
-    result = subprocess.run([sys.executable, '-u', '-c', worker], capture_output=True, text=True, timeout=25)
+    result = subprocess.run([sys.executable, '-u', '-c', worker], stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=25)
 except subprocess.TimeoutExpired as error:
     output = error.stdout.decode() if isinstance(error.stdout, bytes) else error.stdout
     events = [json.loads(line) for line in (output or '').splitlines()]

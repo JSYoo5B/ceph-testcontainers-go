@@ -67,7 +67,7 @@ import (
 const encKeeperScript = `import errno, fcntl, hashlib, json, os, stat, struct, subprocess, sys, time
 
 def run(*argv, data=None):
-    r = subprocess.run(argv, input=data, capture_output=True, timeout=120)
+    r = subprocess.run(argv, input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
     return r.returncode, r.stdout.decode(errors="replace").strip(), r.stderr.decode(errors="replace").strip()[-400:]
 
 def number(path):

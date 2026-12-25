@@ -36,7 +36,7 @@ phase=sys.argv[1]
 def payload(seq): return ('live=%d;'%seq).encode()+bytes((i*7+seq)%251 for i in range(4096+seq*13))
 def emit(path,event,**kw):
     with open(path,'a') as f:
-        f.write(json.dumps(dict(event=event,ns=time.monotonic_ns(),**kw))+'\n'); f.flush(); os.fsync(f.fileno())
+        f.write(json.dumps(dict(event=event,ns=int(time.monotonic()*1e9),**kw))+'\n'); f.flush(); os.fsync(f.fileno())
 if phase=='ledger':
     path=sys.argv[2]
     print(json.dumps([json.loads(line) for line in open(path)] if os.path.exists(path) else [])); sys.exit(0)
