@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -85,7 +86,13 @@ type monCRUSHLocation []monCRUSHLevel
 
 func (l *monCRUSHLocation) UnmarshalJSON(data []byte) error {
 	if len(data) == 0 || data[0] != '"' {
-		return json.Unmarshal(data, (*[]monCRUSHLevel)(l))
+		if err := json.Unmarshal(data, (*[]monCRUSHLevel)(l)); err != nil {
+			return err
+		}
+		if slices.ContainsFunc(*l, func(level monCRUSHLevel) bool { return level.Key == "" || level.Value == "" }) {
+			return errors.New("malformed MON CRUSH location")
+		}
+		return nil
 	}
 	var text string
 	if err := json.Unmarshal(data, &text); err != nil {
