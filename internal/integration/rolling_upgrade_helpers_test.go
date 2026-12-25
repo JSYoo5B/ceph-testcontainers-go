@@ -13,6 +13,7 @@ import (
 
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 )
 
@@ -195,6 +196,25 @@ func monmapParts(t *testing.T, ctx context.Context, cluster *ceph.Container) (in
 		parts = append(parts, m.Name+"="+string(m.PublicAddrs))
 	}
 	return dump.Epoch, strings.Join(parts, " ")
+}
+
+// monStoreMount is the volume a MON container mounts at its data directory.
+func monStoreMount(t *testing.T, ctx context.Context, docker *mobycl.Client, mon *ceph.MonitorContainer) string {
+	t.Helper()
+	inspect, err := docker.ContainerInspect(ctx, mon.GetContainerID(), mobycl.ContainerInspectOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range inspect.Container.Mounts {
+		if m.Destination == "/var/lib/ceph/mon/ceph-"+mon.DaemonName {
+			if string(m.Type) != "volume" || m.Name == "" || !m.RW {
+				t.Fatalf("mon.%s store mount %+v", mon.DaemonName, m)
+			}
+			return m.Name
+		}
+	}
+	t.Fatalf("mon.%s has no store mount", mon.DaemonName)
+	return ""
 }
 
 func slicesMax(values []float64) float64 {

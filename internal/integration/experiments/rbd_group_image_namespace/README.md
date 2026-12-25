@@ -22,7 +22,7 @@ budget. Each `harness.ExecOutput` call, including the entire Python probe,
 has a three-minute limit within the remaining time. The outer `go test`
 timeout is 20 minutes including cleanup.
 
-The cluster and client run one aggregate image (essential and client roles); the default is `ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.0-all`. The case prints a separate [result line](../../../../docs/contributing/testing.md#experiment-result-lines) for add and for remove: `REPRODUCED` when the operation changes the default namespace's group, `NOT_REPRODUCED` when it changes only the named group. 19.2.0 printed `REPRODUCED`, 19.2.1 `NOT_REPRODUCED`. A missing prerequisite or an unclassified result fails the test.
+The cluster and client run one aggregate image (essential and client roles); the default is `ghcr.io/jsyoo5b/ceph-testcontainers-all:official-19.2.0`. The case prints a separate [result line](../../../../docs/contributing/testing.md#experiment-result-lines) for add and for remove: `REPRODUCED` when the operation changes the default namespace's group, `NOT_REPRODUCED` when it changes only the named group. 19.2.0 printed `REPRODUCED`, 19.2.1 `NOT_REPRODUCED`. A missing prerequisite or an unclassified result fails the test.
 
 ```sh
 pkg=github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/experiments/rbd_group_image_namespace

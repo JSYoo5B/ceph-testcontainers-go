@@ -83,13 +83,15 @@ func resolveDemand(image string, opts []testcontainers.ContainerCustomizer) (fix
 
 func splitRelease(images ImageSet) string {
 	for _, release := range []string{"19.2.7", "20.2.5"} {
-		prefix := "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-" + release + "-"
-		if images.Essential != prefix+"essential" || images.MGR != images.Essential {
+		ref := func(role string) string {
+			return "ghcr.io/jsyoo5b/ceph-testcontainers-" + role + ":official-" + release
+		}
+		if images.Essential != ref("essential") || images.MGR != images.Essential {
 			continue
 		}
 		match := true
 		for role, img := range map[string]string{"client": images.Client, "cephfs": images.CephFS, "rgw": images.RGW, "rbd-aux": images.RBDAux} {
-			if img != "" && img != prefix+role {
+			if img != "" && img != ref(role) {
 				match = false
 			}
 		}
@@ -104,7 +106,7 @@ func splitRelease(images ImageSet) string {
 // at quorum, with the remaining OSDs across the boundary.
 func measuredBoundary(o options) bool {
 	z := o.zones
-	if len(z.names) != 2 || len(z.monitors)+len(z.managers) != 0 || z.helperImage != "ghcr.io/jsyoo5b/ceph-testcontainers-images:extension-netem-v1" {
+	if len(z.names) != 2 || len(z.monitors)+len(z.managers) != 0 || z.helperImage != "ghcr.io/jsyoo5b/ceph-testcontainers-netem:v1" {
 		return false
 	}
 	local := 0

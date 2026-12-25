@@ -81,7 +81,7 @@ class PublicBlockIOQualificationTests(unittest.TestCase):
         self.assertNotIn('Fatal', selection)
         self.assertIn('blockio.Run(ctx, blockIOHelperImage(t),', helpers)
         library = (ROOT / 'fault/blockio/blockio.go').read_text()
-        self.assertIn('const HelperImage = "ghcr.io/jsyoo5b/ceph-testcontainers-images:extension-blockio-v1"\n',
+        self.assertIn('const HelperImage = "ghcr.io/jsyoo5b/ceph-testcontainers-blockio:v1"\n',
                       library)
 
     def test_no_workflow_action_or_script_builds_the_helper(self):

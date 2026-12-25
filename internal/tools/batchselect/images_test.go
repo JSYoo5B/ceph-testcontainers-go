@@ -39,7 +39,7 @@ func TestImagesFollowTheTestsDeclarations(t *testing.T) {
 		"constant": {tests: []string{"TestOld"}, want: []string{old}},
 		// A prefix completed at run time, and a published role tag.
 		"run time": {tests: []string{"TestRelease"}, want: []string{"prefix quay.io/ceph/ceph:v",
-			"image ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.5-essential"}},
+			"image ghcr.io/jsyoo5b/ceph-testcontainers-essential:official-19.2.5"}},
 		// A constant of a library imported from export data, and a function
 		// of the package itself that its external tests import; no
 		// placeholder counts.

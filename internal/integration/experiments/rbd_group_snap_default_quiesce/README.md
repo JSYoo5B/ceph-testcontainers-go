@@ -24,7 +24,7 @@ budget. Each `harness.ExecOutput` call, including the entire Python probe,
 has a three-minute limit within the remaining time. The outer `go test`
 timeout is 20 minutes including cleanup.
 
-The cluster and client run one aggregate image (essential and client roles); the default is `ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.2-all`. The case prints one [result line](../../../../docs/contributing/testing.md#experiment-result-lines): `REPRODUCED` when the group snapshot in skip mode delivers quiesce notifications, `NOT_REPRODUCED` when it delivers none. 19.2.2 printed `REPRODUCED`, 19.2.3 `NOT_REPRODUCED`. A missing prerequisite or an unclassified result fails the test.
+The cluster and client run one aggregate image (essential and client roles); the default is `ghcr.io/jsyoo5b/ceph-testcontainers-all:official-19.2.2`. The case prints one [result line](../../../../docs/contributing/testing.md#experiment-result-lines): `REPRODUCED` when the group snapshot in skip mode delivers quiesce notifications, `NOT_REPRODUCED` when it delivers none. 19.2.2 printed `REPRODUCED`, 19.2.3 `NOT_REPRODUCED`. A missing prerequisite or an unclassified result fails the test.
 
 ```sh
 pkg=github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/experiments/rbd_group_snap_default_quiesce

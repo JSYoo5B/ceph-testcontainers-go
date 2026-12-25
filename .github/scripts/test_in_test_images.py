@@ -17,7 +17,7 @@ import tag_scenarios
 OLD = "quay.io/ceph/ceph:v20.2.3"
 REAPER = "testcontainers/ryuk:0.14.0"
 VAULT = "hashicorp/vault:1.21.4"
-NETEM = matrix.REGISTRY + ":extension-netem-v1"
+NETEM = matrix.REGISTRY + "netem:v1"
 FALLBACK = "harness/services_integration.go:36"
 TIMEOUT = 'Error response from daemon: Get "https://registry-1.docker.io/v2/": net/http: TLS handshake timeout\n'
 
@@ -266,9 +266,9 @@ class PreparationTests(unittest.TestCase):
     def test_only_a_published_tag_is_replaced_as_the_role_fallback(self):
         # A fallback that is no published role tag, such as a digest of one
         # build or an image of another registry, is prepared as named.
-        for index, reference in enumerate((matrix.REGISTRY + "@sha256:" + "b" * 64,
-                                           matrix.REGISTRY + ":official-20.2.6-unknown",
-                                           "ghcr.io/other/images:official-20.2.6-all")):
+        for index, reference in enumerate((matrix.role_repository("all") + "@sha256:" + "b" * 64,
+                                           matrix.REGISTRY + "unknown:official-20.2.6",
+                                           "ghcr.io/other/all:official-20.2.6")):
             with self.subTest(reference=reference):
                 self.engine.analysis = []
                 self.use("image", reference, role_fallback=True)
@@ -338,7 +338,7 @@ class PreparationTests(unittest.TestCase):
         refused = {"upstream tag": "quay.io/ceph/ceph:v19.2.2",
                    "role tag": matrix.role_tag("official", "19.2.5", "essential"),
                    "aggregate tag": matrix.DEFAULT_IMAGE,
-                   "registry digest": matrix.REGISTRY + "@sha256:" + "c" * 64}
+                   "registry digest": matrix.role_repository("all") + "@sha256:" + "c" * 64}
         for name, reference in refused.items():
             for fallback in (None, False):
                 with self.subTest(use=name, role_fallback=fallback):
@@ -386,10 +386,11 @@ class PreparationTests(unittest.TestCase):
 
     def test_ceph_dependency_names_the_ceph_repositories_only(self):
         for reference in ("quay.io/ceph/ceph:v20.2.4", "quay.io/ceph/ceph@sha256:" + "d" * 64,
-                          matrix.role_tag("debian", "21.2.0", "rgw"), matrix.REGISTRY):
+                          matrix.role_tag("debian", "21.2.0", "rgw"), matrix.role_repository("mgr-modules"),
+                          matrix.role_repository("all") + "@sha256:" + "d" * 64):
             self.assertTrue(prepare.ceph_dependency(reference), reference)
-        for reference in (VAULT, NETEM, matrix.REGISTRY + ":extension-clock-v1", "busybox:1.37.0",
-                          "localhost:5000/ceph", "ghcr.io/other/images:official-20.2.4-all"):
+        for reference in (VAULT, NETEM, matrix.REGISTRY + "clock:v1", "busybox:1.37.0",
+                          "localhost:5000/ceph", "ghcr.io/other/all:official-20.2.4"):
             self.assertFalse(prepare.ceph_dependency(reference), reference)
 
     def test_receipts_and_analysis_are_validated(self):

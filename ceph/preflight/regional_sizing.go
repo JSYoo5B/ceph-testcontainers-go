@@ -55,7 +55,7 @@ func EstimateRBDResources(p RBDPlan, b ResourceBudget) RBDSizingReport {
 		resident, setup = 192, 272
 	}
 	if p.Destination != nil || p.MirrorImage != "" {
-		if !src.Regional || p.MirrorImage != "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.5-rbd-aux" {
+		if !src.Regional || p.MirrorImage != "ghcr.io/jsyoo5b/ceph-testcontainers-rbd-aux:official-20.2.5" {
 			return RBDSizingReport{Unsupported: "requires two regional clusters and Tentacle split rbd-aux"}
 		}
 		dst, reason := rbdSample(p.Destination, 3)

@@ -51,7 +51,7 @@ const (
 //
 // and a fixed one (Tentacle 20.2.2 and later, Squid 19.2.7) does not
 // reproduce it.
-var image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.1-all"
+var image = "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-20.2.1"
 
 // The objects of the case. The lifecycle rule selects the prefix move/.
 const (

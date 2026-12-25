@@ -40,7 +40,7 @@ const (
 //
 // No release is known to fix it: Squid 19.2.5, Tentacle 20.2.5 and Umbrella
 // 21.2.0 reproduce it too, so a run on them reports REPRODUCED.
-var image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+var image = "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-20.2.4"
 
 type mpCase struct {
 	ctx     context.Context

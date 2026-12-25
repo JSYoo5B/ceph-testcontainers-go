@@ -186,7 +186,7 @@ two replicas, minimum size one, IPv4 and one bridge plane. The control
 has two OSDs. The regional source has one OSD with the MON and MGR in
 the quorum zone and one in the other zone. The destination has a second
 OSD in that other zone. Use the default MON and MGR placements and
-`extension-netem-v1`. Only the pair adds a default snapshot receiver on
+`fault.NetemHelperImage`. Only the pair adds a default snapshot receiver on
 the destination. Leave images unenrolled and services idle.
 
 One router per zone attaches to every plane. Each routed member namespace
@@ -389,7 +389,8 @@ takes: `BlockIO` is `blockio.Run`'s image (`blockio.HelperImage`), `Netem` is
 `NetworkProfile.HelperImage` (`fault.NetemHelperImage`), `Zone` is the image
 of `ZoneConfig.WithHelperImage` (`fault.NetemHelperImage` qualifies),
 `Capture` is `capture.Request.HelperImage` (an image of contract 1 of the
-packet-capture extension, such as `extension-capture-v1`), and `Ceph` is the
+packet-capture extension, such as
+`ghcr.io/jsyoo5b/ceph-testcontainers-capture:v1`), and `Ceph` is the
 Ceph image of the fixture, such as your aggregate or a role image with
 `python3`; for the kernel clients, the client image that maps or mounts. A helper level call needs the field of every requested capability
 and refuses a field that no requested capability uses; an inspect call

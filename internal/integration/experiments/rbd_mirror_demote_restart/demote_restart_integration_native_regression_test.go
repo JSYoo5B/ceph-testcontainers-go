@@ -41,7 +41,7 @@ const (
 // evaluated only on an image that resumes the copy, and every such image
 // qualified so far (19.2.4, 19.2.5, 20.2.4, 21.2.0) reproduces it; no image
 // reproduces both.
-var image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.3-all"
+var image = "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-19.2.3"
 
 func rbdMirrorSnapshots(ctx context.Context, client testcontainers.Container, image string) ([]rbdMirrorSnapshot, string, error) {
 	code, out, err := harness.RBDMultiClusterExec(ctx, client, "rbd", "snap", "ls", "--all", "--format", "json", image)

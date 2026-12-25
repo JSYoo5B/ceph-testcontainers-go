@@ -40,7 +40,7 @@ const (
 // for contract 1 of its blockio extension, for linux/amd64 and linux/arm64.
 // Run never selects it by itself: pass it, or another image that meets the
 // contract, as Run's img.
-const HelperImage = "ghcr.io/jsyoo5b/ceph-testcontainers-images:extension-blockio-v1"
+const HelperImage = "ghcr.io/jsyoo5b/ceph-testcontainers-blockio:v1"
 
 const operationTimeout = 2 * time.Minute
 

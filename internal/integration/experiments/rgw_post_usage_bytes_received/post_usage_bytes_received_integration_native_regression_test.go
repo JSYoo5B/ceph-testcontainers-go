@@ -30,7 +30,7 @@ import (
 //	go test -ldflags "-X github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/experiments/rgw_post_usage_bytes_received_test.image=<image>"
 //
 // and a fixed one (Tentacle 20.2.5, Umbrella 21.2.0) does not reproduce it.
-var image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+var image = "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-20.2.4"
 
 const (
 	// Each upload has its own user and bucket, so the usage log keeps the

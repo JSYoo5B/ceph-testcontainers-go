@@ -13,7 +13,7 @@ The case prints one [result line](../../../../docs/contributing/testing.md#exper
 Known-defect reproducer, optional batch `rgw_multipart_completion_replay_etag`
 with a 20-minute budget; no automatic run includes it. It is an `Experiments`
 case, and its fixed image there is the 20.2.4 aggregate
-(`ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all`): 19.2.5
+(`ghcr.io/jsyoo5b/ceph-testcontainers-all:official-20.2.4`): 19.2.5
 REPRODUCED and 20.2.4 NOT_REPRODUCED. Its Docker-free header and XML verdict
 tests (`TestReplayETagVerdict`, batch `code/pure`, under 1 s) run in Code
 checks on every change. The triggers, the result checks and the image
@@ -30,7 +30,7 @@ pkg=github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/experiments/r
 go test -tags=all,native_regression -count=1 -v -timeout=20m \
   -run '^TestMultipartCompletionReplayETag$' "$pkg"
 go test -tags=all,native_regression -count=1 -v -timeout=20m \
-  -ldflags "-X ${pkg}_test.image=ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all" \
+  -ldflags "-X ${pkg}_test.image=ghcr.io/jsyoo5b/ceph-testcontainers-all:official-20.2.4" \
   -run '^TestMultipartCompletionReplayETag$' "$pkg"
 ```
 

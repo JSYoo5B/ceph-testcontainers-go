@@ -78,7 +78,7 @@ resulting state afterwards.
 The consumer chooses an image reference and owns exact-build selection and
 replay. This repository is one consumer of the Ceph images, and it names them
 by release or role tag (`quay.io/ceph/ceph:v20.2.6`,
-`ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.6-all`) or takes
+`ghcr.io/jsyoo5b/ceph-testcontainers-all:official-20.2.6`) or takes
 the reference its caller supplies. The rule covers the library, experiment
 case defaults and manuals, examples, ordinary and periodic CI, release
 tooling and every later addition to them.

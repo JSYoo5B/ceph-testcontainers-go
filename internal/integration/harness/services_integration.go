@@ -22,7 +22,7 @@ import (
 	"github.com/testcontainers/testcontainers-go/wait"
 )
 
-const defaultImage = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.6-all"
+const defaultImage = "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-20.2.6"
 
 func roleLayout(getenv func(string) string) bool {
 	return getenv("CEPH_TEST_ESSENTIAL_IMAGE") != "" || getenv("SCENARIO_IMAGE_LAYOUT") == "roles"

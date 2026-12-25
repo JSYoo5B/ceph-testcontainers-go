@@ -493,8 +493,9 @@ func imageDefaults(name string, src []byte) ([]imageDefault, error) {
 }
 
 // releaseTag is the tag of a Ceph release image: the upstream v<release>,
-// or the <variant>-<release>-<role> of a published role image.
-var releaseTag = regexp.MustCompile(`^(?:v[0-9]+\.[0-9]+\.[0-9]+|[a-z]+-[0-9]+\.[0-9]+\.[0-9]+-[a-z]+(?:-[a-z]+)*)$`)
+// or the <variant>-<release> of a published role image, whose repository
+// names the role.
+var releaseTag = regexp.MustCompile(`^(?:v[0-9]+\.[0-9]+\.[0-9]+|[a-z]+-[0-9]+\.[0-9]+\.[0-9]+)$`)
 
 // releaseTagProblem says why reference is not an image named by a release
 // tag, or returns "" when it is.
@@ -517,7 +518,7 @@ func releaseTagProblem(reference string) string {
 		return strconv.Quote(reference) + " has no tag"
 	}
 	if !releaseTag.MatchString(tag) {
-		return strconv.Quote(reference) + " has the tag " + strconv.Quote(tag) + ", which is not a release tag (v<release> or <variant>-<release>-<role>)"
+		return strconv.Quote(reference) + " has the tag " + strconv.Quote(tag) + ", which is not a release tag (v<release> or <variant>-<release>)"
 	}
 	return ""
 }
@@ -569,7 +570,7 @@ func TestImageDigestProblems(t *testing.T) {
 		"digest in an image column":    {"README.md", "| Image | Result |\n| --- | --- |\n| 20.2.4 aggregate `sha256:" + real[:12] + "…`, the default | ok |\n| 21.2.0 official `@sha256:" + real[4:16] + "…` | ok |\n", 2},
 		"image ID without an ellipsis": {"README.md", "| Tentacle 20.2.4, `r:official-20.2.4-all`, image ID `" + real[:12] + "` | `REPRODUCED` |", 1},
 		// What stays.
-		"release tag":                {"case_test.go", "package p\n\nvar image = \"ghcr.io/o/r:official-20.2.4-all\"\n", 0},
+		"release tag":                {"case_test.go", "package p\n\nvar image = \"ghcr.io/o/r:official-20.2.4\"\n", 0},
 		"bare content hash":          {"runner-storage.json", `{"sources_sha256": "` + real + `"}`, 0},
 		"checksum input":             {"action.yml", "sha256: " + real, 0},
 		"payload checksum":           {"notes.md", "payload checksum: sha256:" + real, 0},
@@ -724,9 +725,10 @@ func TestImageDefaults(t *testing.T) {
 		decl string
 		want string // a part of the problem; "" for an accepted default
 	}{
-		"published aggregate":  {`var image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"`, ""},
+		"published aggregate":  {`var image = "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-20.2.4"`, ""},
 		"upstream release":     {`var image = "quay.io/ceph/ceph:v19.1.0"`, ""},
-		"role with a hyphen":   {`var image = "ghcr.io/o/r:official-20.2.4-rbd-aux"`, ""},
+		"role with a hyphen":   {`var image = "ghcr.io/o/r-rbd-aux:official-20.2.4"`, ""},
+		"role in the tag":      {`var image = "ghcr.io/o/r:official-20.2.4-all"`, "not a release tag"},
 		"registry with a port": {`var image = "registry.example:5000/ceph/ceph:v20.2.4"`, ""},
 		"concatenated tag":     {`var image = "quay.io/ceph/ceph:" + "v20.2.5"`, ""},
 		"grouped declaration":  {"var (\n\tother = 1\n\timage = \"quay.io/ceph/ceph:v20.2.5\"\n)", ""},

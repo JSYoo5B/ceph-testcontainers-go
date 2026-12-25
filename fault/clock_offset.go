@@ -26,7 +26,7 @@ import (
 // publishes for contract 1 of its clock extension: the libfaketime default
 // build and its build manifest, for both linux/amd64 and linux/arm64. Pass it,
 // or another image that meets the contract, to ceph.ClockConfig.WithHelperImage.
-const ClockHelperImage = "ghcr.io/jsyoo5b/ceph-testcontainers-images:extension-clock-v1"
+const ClockHelperImage = "ghcr.io/jsyoo5b/ceph-testcontainers-clock:v1"
 
 // ClockOffset is the wall-clock offset that ApplyClockOffset gives one MON.
 type ClockOffset struct {

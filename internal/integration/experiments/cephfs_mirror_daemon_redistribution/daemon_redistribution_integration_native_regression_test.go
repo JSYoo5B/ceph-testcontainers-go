@@ -31,7 +31,7 @@ import (
 //
 // Tentacle 20.2.5 and Umbrella 21.2.0 reproduce it too. The case README
 // records the historical Pacific control and its setup adjustments.
-var image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+var image = "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-20.2.4"
 
 // Tentacle describes multiple mirror instances but still labels that deployment
 // untested. This PoC checks native MGR assignment and userspace CephFS snapshot

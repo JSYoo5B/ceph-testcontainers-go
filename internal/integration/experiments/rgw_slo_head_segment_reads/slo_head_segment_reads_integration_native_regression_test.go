@@ -31,7 +31,7 @@ import (
 //
 // No release fixes it: Squid 19.2.5 and Umbrella 21.2.0 read the segments
 // too.
-var image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+var image = "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-20.2.4"
 
 const (
 	// sloDataPool is the data pool of the default zone's default placement.

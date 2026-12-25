@@ -52,7 +52,7 @@ lack it).
 Known-defect reproducer, optional batch `rgw_encrypted_multipart_transition`
 with a 20-minute budget; it edits the zone and restarts the gateway. No
 automatic run includes it. It is an `Experiments` case: dispatch
-`gh workflow run Experiments -f case=rgw_encrypted_multipart_transition -f image=ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.2-all`
+`gh workflow run Experiments -f case=rgw_encrypted_multipart_transition -f image=ghcr.io/jsyoo5b/ceph-testcontainers-all:official-20.2.2`
 to check that the default image reproduces and the fixed one does not. On a
 pull request's head, `/ci run rgw_encrypted_multipart_transition` runs the
 batch and takes only its pass or failure. Its Docker-free judgement tests
@@ -63,7 +63,7 @@ result checks and the image injection are the shared ones of
 ## Running it
 
 On the default image, the Tentacle 20.2.1 aggregate
-(`ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.1-all`), which
+(`ghcr.io/jsyoo5b/ceph-testcontainers-all:official-20.2.1`), which
 reproduces the defect:
 
 ```sh
@@ -76,7 +76,7 @@ On the fixed Tentacle 20.2.2 aggregate, or any other image:
 
 ```sh
 CGO_ENABLED=0 go test -tags all,native_regression -count=1 -v -timeout=20m \
-  -ldflags "-X github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/experiments/rgw_encrypted_multipart_transition_test.image=ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.2-all" \
+  -ldflags "-X github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/experiments/rgw_encrypted_multipart_transition_test.image=ghcr.io/jsyoo5b/ceph-testcontainers-all:official-20.2.2" \
   -run '^TestRGWEncryptedMultipartTransition$' \
   ./internal/integration/experiments/rgw_encrypted_multipart_transition
 ```

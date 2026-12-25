@@ -21,10 +21,10 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 )
 
-const writerImage = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.5-all"
+const writerImage = "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-19.2.5"
 
 // image selects the reader of the legacy writer's persisted policy.
-var image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.2-all"
+var image = "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-20.2.2"
 
 func TestLegacyReplicationDestination(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Minute)

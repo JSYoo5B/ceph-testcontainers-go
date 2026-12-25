@@ -21,9 +21,11 @@ func sizingImages() ceph.Option {
 }
 
 func sizingRelease(release string) ceph.Option {
-	prefix := "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-" + release + "-"
+	ref := func(role string) string {
+		return "ghcr.io/jsyoo5b/ceph-testcontainers-" + role + ":official-" + release
+	}
 	return ceph.WithImageOptions(ceph.ImageOptions{}.WithImageSet(ceph.ImageSet{
-		Essential: prefix + "essential", Client: prefix + "client", RGW: prefix + "rgw", CephFS: prefix + "cephfs", RBDAux: prefix + "rbd-aux",
+		Essential: ref("essential"), Client: ref("client"), RGW: ref("rgw"), CephFS: ref("cephfs"), RBDAux: ref("rbd-aux"),
 	}))
 }
 

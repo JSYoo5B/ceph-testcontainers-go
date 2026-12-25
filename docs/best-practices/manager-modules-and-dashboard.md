@@ -24,9 +24,9 @@ prometheus, alerts and telegraf modules and the Dashboard are not baseline
 modules, so the managers of these tests run another image through
 `ceph.ImageSet.MGR`, while the other daemons keep their role images:
 
-- the `mgr-modules` role image of the release (`official-<release>-mgr-modules`
-  in `ghcr.io/jsyoo5b/ceph-testcontainers-images`), which ships prometheus,
-  alerts and telegraf;
+- the `mgr-modules` role image of the release 
+  (`ghcr.io/jsyoo5b/ceph-testcontainers-mgr-modules:official-<release>`), which ships
+  prometheus, alerts and telegraf;
 - the official image of the same release, which also ships the Dashboard;
 - a consumer image built from either with additional modules.
 
@@ -69,10 +69,10 @@ import (
 
 // Role images of one release. Pick the release your SUT supports.
 const (
-	essentialRef  = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.6-essential"
-	clientRef     = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.6-client"
-	rgwRef        = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.6-rgw"
-	mgrModulesRef = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.6-mgr-modules"
+	essentialRef  = "ghcr.io/jsyoo5b/ceph-testcontainers-essential:official-20.2.6"
+	clientRef     = "ghcr.io/jsyoo5b/ceph-testcontainers-client:official-20.2.6"
+	rgwRef        = "ghcr.io/jsyoo5b/ceph-testcontainers-rgw:official-20.2.6"
+	mgrModulesRef = "ghcr.io/jsyoo5b/ceph-testcontainers-mgr-modules:official-20.2.6"
 	officialRef   = "quay.io/ceph/ceph:v20.2.6"
 )
 

@@ -6,7 +6,7 @@
   "Zones": {
     "Names": ["east", "west", "central"],
     "QuorumZone": "central",
-    "HelperImage": "ghcr.io/jsyoo5b/ceph-testcontainers-images:extension-netem-v1",
+    "HelperImage": "ghcr.io/jsyoo5b/ceph-testcontainers-netem:v1",
     "Monitors": [{"Name":"a","Zone":"east"}, {"Name":"b","Zone":"west"}, {"Name":"c","Zone":"central"}],
     "Managers": [{"Name":"a","Zone":"east"}, {"Name":"b","Zone":"west"}],
     "MDS": [{"Name": "a", "Zone": "east"}, {"Name": "tc-cephfs-1", "Zone": "west"}],

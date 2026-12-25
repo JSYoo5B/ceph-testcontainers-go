@@ -15,7 +15,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 )
 
-var image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.5-all"
+var image = "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-19.2.5"
 
 func TestRBDPerfDataPool(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Minute)

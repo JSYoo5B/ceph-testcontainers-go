@@ -420,7 +420,7 @@ class SelectionTests(unittest.TestCase):
                     self.assertTrue(references)
                     for reference in references:
                         self.assertNotIn('@', reference)
-                        self.assertRegex(reference, r':(?:official-\d+\.\d+\.\d+-[a-z-]+|v\d+\.\d+\.\d+)\Z')
+                        self.assertRegex(reference, r':(?:official-|v)\d+\.\d+\.\d+\Z')
                     self.assertNotIn('sha256:', json.dumps(plan['images']))
                     sample.validate_plan(plan, self.catalog)
 
@@ -505,7 +505,7 @@ class SelectionTests(unittest.TestCase):
         upstream = lambda rows, release='19.2.2': rows[release]['sources']['upstream']
         for name, change in {
                 'older line': lambda rows: rows.update({'17.2.8': rows['18.2.8']}),
-                'digest reference': lambda rows: pruned(rows).update(reference=sample.images.REGISTRY + '@' + digest),
+                'digest reference': lambda rows: pruned(rows).update(reference=sample.images.role_repository('all') + '@' + digest),
                 'tag with digest': lambda rows: pruned(rows).update(reference=pruned(rows)['reference'] + '@' + digest),
                 'upstream digest': lambda rows: upstream(rows).update(reference='quay.io/ceph/ceph@' + digest),
                 'upstream of another patch': lambda rows: upstream(rows).update(reference='quay.io/ceph/ceph:v19.2.3'),

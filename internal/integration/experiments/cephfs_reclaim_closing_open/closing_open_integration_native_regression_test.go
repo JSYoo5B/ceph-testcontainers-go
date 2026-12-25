@@ -26,7 +26,7 @@ import (
 //
 // Tentacle 20.2.3 and Umbrella 21.2.0 carry the correction and do not
 // reproduce it; no Squid release does.
-var image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.2-all"
+var image = "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-20.2.2"
 
 // The reclaim UUIDs of the two flows. Each target session carries its
 // flow's UUID, and the flow's reclaimer adopts it after the RESET.

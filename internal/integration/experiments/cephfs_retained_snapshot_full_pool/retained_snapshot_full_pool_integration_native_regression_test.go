@@ -33,7 +33,7 @@ import (
 //	go test -ldflags "-X github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/experiments/cephfs_retained_snapshot_full_pool_test.image=<image>"
 //
 // Tentacle 20.2.1 and Squid 19.2.7 are fixed; Squid 19.2.6 reproduces it.
-var image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.0-all"
+var image = "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-20.2.0"
 
 // fullRatios are the thresholds that make the cluster's few written bytes
 // exceed the full ratio.

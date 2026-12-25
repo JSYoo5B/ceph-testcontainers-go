@@ -21,11 +21,11 @@ quay.io/ceph/ceph:v20.2.6
 This repository's own tests use a different source to save pull time and
 disk space. [ceph-testcontainers-images](https://github.com/JSYoo5B/ceph-testcontainers-images#published-images)
 builds smaller [role images](#role-images) from the official packages and
-publishes them as `ghcr.io/jsyoo5b/ceph-testcontainers-images:<variant>-<release>-<role>`,
-such as `official-<release>-essential` or the `official-<release>-all`
-aggregate. An `official-*` tag names the package source; it is not the
-upstream Quay image. Those tags are multi-architecture manifests for
-`linux/amd64` and `linux/arm64`, and a rebuild replaces the image under the
+publishes them as `ghcr.io/jsyoo5b/ceph-testcontainers-<role>:<variant>-<release>`,
+such as `ceph-testcontainers-essential:official-<release>` or the
+`ceph-testcontainers-all:official-<release>` aggregate. An `official-*` tag
+names the package source; it is not the upstream Quay image. Those tags are
+multi-architecture manifests for `linux/amd64` and `linux/arm64`, and a rebuild replaces the image under the
 same tag, for example after a packaging correction or when a role gains a
 binary the module needs. Use them only when the smaller pulls matter to you;
 the module does not depend on them.
@@ -36,7 +36,7 @@ Which build a host runs is the caller's choice, as for any image reference:
   has the tag keeps its local image until you pull the tag again
   (`docker pull`), so refreshing and caching follow your own pull policy.
 - For one exact build, pass its digest reference
-  (`ghcr.io/jsyoo5b/ceph-testcontainers-images@sha256:...`) or a local image
+  (`ghcr.io/jsyoo5b/ceph-testcontainers-all@sha256:...`) or a local image
   ID to `Run`. Tags, digests and local image IDs are
   all accepted, for `Run` and for every `ImageSet` role.
 - The module neither resolves a tag to a digest nor checks that an image is
@@ -65,9 +65,9 @@ cluster, err := ceph.Run(ctx, image)
 
 | Release | Status | Tested image |
 | --- | --- | --- |
-| Tentacle 20.2.x | Repository test default on 20.2.6. 20.2.0 to 20.2.3 have no `aes256k` keys | Published `official-20.2.6-all` aggregate and the `official-20.2.6-<role>` role tags |
-| Umbrella 21.2.x | Periodic CI on 21.2.2, with [known issues](known-release-issues.md) recorded by patch; repository tests default to Tentacle | Published official role images, the `official-21.2.2-<role>` tags; official amd64 requires x86-64-v3 |
-| Squid 19.2.x | Supported on 19.2.8, with the [differences](#behaviour-that-differs-on-squid) listed below | Published official role images, the `official-19.2.8-<role>` tags; the upstream image is `quay.io/ceph/ceph:v19.2.8` |
+| Tentacle 20.2.x | Repository test default on 20.2.6. 20.2.0 to 20.2.3 have no `aes256k` keys | Published `ceph-testcontainers-all:official-20.2.6` aggregate and the `ceph-testcontainers-<role>:official-20.2.6` role tags |
+| Umbrella 21.2.x | Periodic CI on 21.2.2, with [known issues](known-release-issues.md) recorded by patch; repository tests default to Tentacle | Published official role images, the `ceph-testcontainers-<role>:official-21.2.2` tags; official amd64 requires x86-64-v3 |
+| Squid 19.2.x | Supported on 19.2.8, with the [differences](#behaviour-that-differs-on-squid) listed below | Published official role images, the `ceph-testcontainers-<role>:official-19.2.8` tags; the upstream image is `quay.io/ceph/ceph:v19.2.8` |
 
 The [sizing models](ceph-preflight.md) and [daemon timing profiles](daemon-timing.md)
 require separate measurements for each patch. None of 19.2.8, 20.2.6 or
@@ -108,8 +108,8 @@ only what has been run on it is known:
   aggregate or the upstream image (see
   [Periodic runs](../contributing/ci.md#periodic-runs)). On 19.2.5 it also
   runs `TestMultiClusterRGWMultisite`, which starts a secondary zone there. A
-  sample is not support. The rolling upgrade test keeps its own pair,
-  [19.2.5 to 20.2.4](#rolling-upgrade-from-squid-to-tentacle).
+  sample is not support. The rolling upgrade tests keep
+  [their own pairs](#other-release-pairs).
 
 Native defects of particular releases, and limits shared across releases
 such as a daemon stranded without a MON session after its ticket expired, are
@@ -240,11 +240,11 @@ if err != nil { t.Fatal(err) }
 ```
 
 Use matching Ceph releases. The published role images are the
-`<variant>-<release>-<role>` tags of
-`ghcr.io/jsyoo5b/ceph-testcontainers-images`, for example
-`official-20.2.6-essential`; this repository keeps no digest list of them.
-The deprecated `ceph.DefaultImage` names the official-derived aggregate
-`official-20.2.4-all`.
+`<variant>-<release>` tags of the `ghcr.io/jsyoo5b/ceph-testcontainers-<role>`
+repositories, for example `ceph-testcontainers-essential:official-20.2.6`;
+this repository keeps no digest list of them. The deprecated
+`ceph.DefaultImage` names the official-derived aggregate
+`ceph-testcontainers-all:official-20.2.4`.
 
 Cluster administration remains on MON/the stable multi-MON CLI. Ordinary
 RBD/CephFS and native userspace oracles use the owned lazy client toolkit;
@@ -278,7 +278,7 @@ adds later. It replaces the whole MGR container, not a sidecar. Empty, it is
 Essential (with `All`, the All image); no other role has a default. Use it to run an image that ships
 modules the essential role image omits, together with the role images of the
 other daemons: the `mgr-modules` role image of the release, which the official
-variant publishes (`official-<release>-mgr-modules`), the official image, or a
+variant publishes (`ceph-testcontainers-mgr-modules:official-<release>`), the official image, or a
 consumer image built from either with additional modules:
 
 ```go
@@ -504,7 +504,7 @@ Read this scope before relying on it:
 `TestRollingUpgradeSquidToTentacle` (optional batch `rolling_upgrade`) moves a
 running 19.2.5 cluster to 20.2.4 one daemon at a time, in the upstream order,
 with the published official role images of both releases (the
-`official-19.2.5-<role>` and `official-20.2.4-<role>` tags), on the host network and
+`ceph-testcontainers-<role>` tags `official-19.2.5` and `official-20.2.4`), on the host network and
 on a bridge:
 
 1. `osd set noout`.
@@ -543,6 +543,22 @@ The daemon upgrade leaves the control CLI and toolkit on Squid until
 release even after adoption. Operations that select command forms from
 startup facts continue to use Squid forms. The test covers only this
 release pair in the forward direction.
+
+### Other release pairs
+
+The same batch upgrades two more pairs in the order above, with the same
+checks after every step, and attempts one that Ceph refuses. These run on a
+bridge network only, without the retained librados client, interruptions or
+key rotation.
+
+| Test | Pair | What it establishes |
+| --- | --- | --- |
+| `TestRollingUpgradeSquidToUmbrella` | 19.2.8 to 21.2.2 | An upgrade across two releases, the widest gap Ceph accepts, without running Tentacle in between. `min_mon_release` and `require_osd_release` end at `umbrella` |
+| `TestRollingUpgradeTentaclePatch` | 20.2.3 to 20.2.6 | An upgrade within one release line, across 20.2.4, the first Tentacle patch with `aes256k` keys. Both release names stay `tentacle`, so the evidence is the patch version each daemon reports |
+| `TestRollingUpgradeRefusesThreeReleases` | One MON of three from 18.2.8 to 21.2.2 | `Replace` returns an error and a handle, and the new MON exits with status 1 and logs `you can only upgrade 2 releases at a time`. The other two MONs keep quorum on the unchanged monmap and writes are acknowledged. `Replace` on the returned handle with 20.2.6 rejoins the MON on the same store volume and address |
+
+Reef appears only as the source of the refused upgrade; it is not a supported
+release.
 
 ### Migrate Cephx keys after the upgrade
 
@@ -639,12 +655,13 @@ the retained store and the returned handle are enough to continue.
 
 ## Mixed-release runs
 
-The module supports clusters whose roles all run one release. Three runs
+The module supports clusters whose roles all run one release. Four runs
 have mixed releases, and each establishes only what it observed:
 
 | Run | Roles and releases | What it established |
 | --- | --- | --- |
 | [Rolling upgrade from Squid to Tentacle](#rolling-upgrade-from-squid-to-tentacle) (`TestRollingUpgradeSquidToTentacle`, `TestRollingUpgradeResumesAfterInterruptions`) | MONs, MGR and OSDs moved one at a time from 19.2.5 to 20.2.4; the fixture's CLI and client toolkit stay on 19.2.5 | Acknowledged writes read back and new writes are acknowledged after every step, and an interrupted upgrade resumes forward |
+| [Other release pairs](#other-release-pairs) (`TestRollingUpgradeSquidToUmbrella`, `TestRollingUpgradeTentaclePatch`, `TestRollingUpgradeRefusesThreeReleases`) | MONs, MGR and OSDs moved one at a time from 19.2.8 to 21.2.2 and from 20.2.3 to 20.2.6; one MON of an 18.2.8 cluster refused on 21.2.2 and moved to 20.2.6 | The checks of the previous row for the two completed upgrades, and recovery of a MON after a refused version gap |
 | RGW incremental sync timing profile (`TestRGWTopologyStartupTimingEffectiveValues`, `TestRGWStartupPollTimingProfile`) | 19.2.5 essential and client role images with a 20.2.4 rgw image | `TimingProfile.IncrementalSync` is accepted because the gateway's `radosgw` is 20.2.4, although the cluster reports 19.2.5, and its effective values reach the gateways. In the same run the workload of `TestRGWStartupPollTimingProfile` failed afterwards: a second PUT of an object answered 403 `AccessDenied` on this pair |
 | Legacy replication destination readback (`internal/integration/experiments/rgw_legacy_replication_destination/README.md`) (`TestLegacyReplicationDestination`, an experiment case) | A 19.2.5 cluster and writer RGW, with a second RGW reader on that same cluster from the selected image | Only the readback of a replication destination stored by the 19.2.5 writer: a 20.2.2 reader doubled the ARN prefix (`REPRODUCED`) and a 20.2.4 reader returned the original destination (`NOT_REPRODUCED`). It does not exercise inter-zone object transfer |
 
