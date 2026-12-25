@@ -280,15 +280,26 @@ func testBrokerNotifications(t *testing.T, host bool) {
 	}
 }
 
+// brokerOutageWriteTimeout exceeds one full TCP connection attempt. After the
+// broker's container stops, its address can stop answering without a refusal.
+// The gateway connects to an AMQP broker without a timeout, so a direct write
+// waits until Linux gives up on the SYN, about 130 seconds by default.
+const brokerOutageWriteTimeout = 4 * time.Minute
+
 func (b eventBroker) outage(t *testing.T, ctx context.Context, g *rgw.Gateway, s harness.S3HTTPClient) {
 	direct, persistent := b.kind+"-direct", b.kind+"-persistent"
 	if err := b.Stop(ctx, nil); err != nil {
 		t.Fatalf("stop broker: %s", serviceDiagnostic(err.Error(), b.password))
 	}
+	patient := *s.HTTP
+	patient.Timeout = brokerOutageWriteTimeout
+	s.HTTP = &patient
 	payload := []byte("stored during outage")
 	for _, name := range []string{direct, persistent} {
 		path := "/" + name + "/in/outage"
+		started := time.Now()
 		s.Request(t, ctx, "PUT", path, payload, 200)
+		t.Logf("%s: PUT during the outage took %s", name, time.Since(started).Round(time.Millisecond))
 		if !bytes.Equal(s.Request(t, ctx, "GET", path, nil, 200), payload) {
 			t.Fatal("wrong object contents during outage")
 		}
