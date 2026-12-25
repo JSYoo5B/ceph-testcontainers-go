@@ -33,7 +33,6 @@ func validateSites(sites ...Site) error {
 // daemon refuses the operation and is never resumed by this lease.
 type SiteLease struct {
 	ContainerIDs []string
-	monitors     ZoneLease
 	effects      ZoneLease
 }
 
@@ -45,11 +44,8 @@ func (l *SiteLease) Restore(ctx context.Context) error {
 	if l == nil {
 		return nil
 	}
-	// A peer attachment can claim an address on another selected cluster.
-	// Recover all monmap addresses before starting any such daemon.
-	if err := l.monitors.Restore(ctx); err != nil {
-		return err
-	}
+	// A peer attachment can claim an address on another selected cluster,
+	// so effects holds the MONs of the whole site as one group.
 	return l.effects.Restore(ctx)
 }
 
@@ -89,12 +85,9 @@ func affectSite(ctx context.Context, site Site, crash bool) (*SiteLease, error) 
 			}
 			for _, process := range part.processes {
 				lease.ContainerIDs = append(lease.ContainerIDs, process.id)
-				group := &lease.effects
-				if process.pin != nil {
-					group = &lease.monitors
-				}
-				group.undo = append(group.undo, process.restore)
 			}
+			lease.effects.monitors = append(lease.effects.monitors, part.monitors...)
+			lease.effects.undo = append(lease.effects.undo, part.undo...)
 		}
 		if err != nil {
 			return lease, err
