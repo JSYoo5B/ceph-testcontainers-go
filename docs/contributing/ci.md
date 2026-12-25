@@ -1080,6 +1080,9 @@ aggregate cell never counts as that check passing.
 The `clock_offset` batch is excluded on Reef 18.2.0 to 18.2.2 as
 `release_unsupported`: the clock helper's interposer does not load there
 (see [Offsetting a MON's wall clock](../guides/fault-injection.md#offsetting-a-mons-wall-clock)).
+Tests that need two filesystems in one cluster are excluded there for the same
+reason code: the MON has no `refuse_standby_for_another_fs` flag, so the
+fixture refuses the second filesystem.
 `.github/ceph-discovery-images.json` lists every catalogued patch with both
 sources, each named by its release tag or marked `artifact_unavailable`;
 the inventory refuses any other reference. A cell never falls back to the other source: a missing

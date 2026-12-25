@@ -25,6 +25,12 @@ ESSENTIAL_ROLE_PARENTS = {'TestDashboardEssentialMGRRefused'}
 RELEASE_LIMITED_BATCHES = {
     'clock_offset': (('18.2.0', '18.2.1', '18.2.2'), 'an image with glibc 2.34'),
 }
+# Parents that need two filesystems in one cluster. The MON of these patches
+# has no refuse_standby_for_another_fs flag, so the fixture refuses the second.
+RELEASE_LIMITED_PARENTS = {
+    parent: (('18.2.0', '18.2.1', '18.2.2'), 'a MON that isolates standbys between filesystems')
+    for parent in ('TestCephFSMultiActiveStandbyFailoverAndFilesystems', 'TestCephFSRemovalKeepsSurvivorAffinity')
+}
 # The client and control images must both report the observed build. The
 # empty-policy removals are the only varying cases in this experiment.
 SCHEDULE_BUILDS = {
@@ -70,11 +76,13 @@ def exclusions(plan, item):
         for parent in sorted(ESSENTIAL_ROLE_PARENTS.intersection(item['tests']) - conflicting):
             result.append({'parent': parent, 'reason': 'role_image_required', 'selected': selected,
                            'required': 'the essential role image'})
-    releases, required = RELEASE_LIMITED_BATCHES.get(profile['batch'], ((), ''))
-    if plan['release'] in releases:
-        conflicting = {row['parent'] for row in result}
-        result += [{'parent': parent, 'reason': 'release_unsupported', 'selected': selected, 'required': required}
-                   for parent in sorted(set(item['tests']) - conflicting)]
+    limited = RELEASE_LIMITED_BATCHES.get(profile['batch'], ((), ''))
+    conflicting = {row['parent'] for row in result}
+    for parent in sorted(set(item['tests']) - conflicting):
+        releases, required = RELEASE_LIMITED_PARENTS.get(parent, limited)
+        if plan['release'] in releases:
+            result.append({'parent': parent, 'reason': 'release_unsupported', 'selected': selected,
+                           'required': required})
     return result
 
 
