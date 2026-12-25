@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"slices"
@@ -201,6 +202,32 @@ func testRGWZonegroupsAndRemovalTopology(t *testing.T, host bool) {
 	fixture, err := multisite.Run(ctx, rgwGateway, multisite.WithTopologyConfig(multisite.TopologyConfig{Zonegroup: "us", MetadataMaster: "a", Zones: []multisite.ZoneConfig{{Name: "a", Cluster: clusters[0]}, {Name: "b", Cluster: clusters[1]}}}))
 	rgwTopologyCleanup(t, fixture)
 	if err != nil {
+		t.Fatal(err)
+	}
+	// The removal would publish a placement that was only created.
+	for _, name := range []string{"tc-removal-index", "tc-removal-extra", "tc-removal-data"} {
+		if _, err := clusters[0].CreatePool(ctx, ceph.PoolConfig{Name: name, PGNum: 1, Application: "rgw"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	target, err := placement.Create(ctx, fixture.Source, placement.Config{
+		Name: "tc-removal", IndexPool: "tc-removal-index", DataExtraPool: "tc-removal-extra",
+		StorageClasses: []placement.StorageClass{{Name: "STANDARD", DataPool: "tc-removal-data"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.RemoveZone(ctx, "b"); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("zone removal with an unapplied placement: %v", err)
+	}
+	if state, err := fixture.Destination.State(ctx); err != nil || !state.Running {
+		t.Fatalf("refused removal stopped the leaving gateway: %+v %v", state, err)
+	}
+	rgwAssertZonegroupPeriod(t, ctx, fixture, host)
+	if err := target.Apply(ctx, fixture.Source); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.PullPeriod(ctx, "b", "a"); err != nil {
 		t.Fatal(err)
 	}
 	group, err := fixture.AddZonegroup(ctx, rgwGateway, multisite.ZonegroupConfig{Name: "eu", MasterZone: "c", Zones: []multisite.ZoneConfig{{Name: "c", Cluster: clusters[2]}}})
