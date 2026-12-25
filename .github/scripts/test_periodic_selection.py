@@ -507,8 +507,10 @@ class SelectionTests(unittest.TestCase):
 
                 def run(argv, log, seconds, env=None):
                     program = argv[argv.index('-c') + 1]
-                    done = subprocess.run([sys.executable, '-c', python36 + program], stdout=subprocess.PIPE,
-                                          stderr=subprocess.STDOUT, timeout=seconds, check=False,
+                    # Only the stand-ins may be importable: -c searches the
+                    # working directory, and the repository has a cephfs one.
+                    done = subprocess.run([sys.executable, '-S', '-c', python36 + program], stdout=subprocess.PIPE,
+                                          stderr=subprocess.STDOUT, timeout=seconds, check=False, cwd=directory,
                                           env={'PATH': directory, 'PYTHONPATH': directory})
                     Path(log).write_bytes(done.stdout)
                     return {'exit_code': done.returncode, 'timed_out': False, 'passed': done.returncode == 0}
