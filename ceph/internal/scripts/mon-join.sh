@@ -130,6 +130,14 @@ exec_daemon() {
             echo "tc-ceph: clock: the interposer or its owned timestamp file is missing" >&2
             exit 2
         fi
+        # An interposer built for a newer C library than this image's ends
+        # every process that preloads it. Try it on a tool first, so that
+        # the refusal names the reason.
+        if ! refusal=$(LD_PRELOAD=/tc/clock/libfaketime.so.1 cat /dev/null 2>&1); then
+            # shellcheck disable=SC2086
+            echo "tc-ceph: image: this image cannot load the clock helper's interposer:" $refusal >&2
+            exit 2
+        fi
         # FAKETIME, even empty, would disable the timestamp file.
         unset FAKETIME
         export LD_PRELOAD=/tc/clock/libfaketime.so.1 FAKETIME_TIMESTAMP_FILE=/tc/clock/offset

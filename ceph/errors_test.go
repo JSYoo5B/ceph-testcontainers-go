@@ -354,6 +354,7 @@ func TestBootstrapRefusalKeepsTheScriptsKind(t *testing.T) {
 			kind: ErrUnsupported, reasons: "Cephx cipher aes256k needs ceph-authtool --key-type"},
 		"address family": {log: "tc-ceph: environment: this container has no ipv6 address\n", kind: ErrEnvironmentUnavailable, reasons: "this container has no ipv6 address"},
 		"missing tool":   {log: "tc-ceph: image: this image has no monmaptool\n", kind: ErrImageCapability, reasons: "this image has no monmaptool"},
+		"interposer":     {log: "tc-ceph: image: this image cannot load the clock helper's interposer: cat: version `GLIBC_2.34' not found\n", kind: ErrImageCapability, reasons: "GLIBC_2.34"},
 		"untagged":       {log: "tc-ceph: something else\n", reasons: "something else"},
 		"mixed kinds":    {log: "tc-ceph: environment: no address\ntc-ceph: unsupported: no cipher\n", reasons: "no address; no cipher"},
 	} {
@@ -362,10 +363,10 @@ func TestBootstrapRefusalKeepsTheScriptsKind(t *testing.T) {
 			cause := errors.New("container exited with code 2")
 			canceled, cancel := context.WithCancel(t.Context())
 			cancel()
-			if err := refused.with(canceled, cause); classified(err) || !strings.Contains(err.Error(), tc.reasons) {
+			if err := refused.with(canceled, "a", cause); classified(err) || !strings.Contains(err.Error(), tc.reasons) {
 				t.Fatalf("a start that ctx ended returned %v", err)
 			}
-			err := refused.with(t.Context(), cause)
+			err := refused.with(t.Context(), "a", cause)
 			if !strings.Contains(err.Error(), tc.reasons) || !errors.Is(err, cause) || strings.Contains(err.Error(), "unsupported:") {
 				t.Fatalf("refusal %q", err)
 			}

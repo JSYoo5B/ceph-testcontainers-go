@@ -108,6 +108,7 @@ func (c *Container) replaceMonitor(ctx context.Context, handle *MonitorContainer
 	if daemon.clock && gens.created[id] != nil {
 		c.recordClockArming(name)
 	}
+	err = joinRefusal(ctx, name, gens.created[id], err)
 	next, err := t.recordMonitorReplacement(cur, store.Attachment, gens.created[id], image, err)
 	if err != nil {
 		return next, err

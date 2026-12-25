@@ -360,5 +360,5 @@ func (d *DetachedMonitor) startRetained(ctx context.Context, join monitorJoin, i
 	if join.clock {
 		c.recordClockArming(d.name)
 	}
-	return next, startErr
+	return next, joinRefusal(ctx, d.name, ctr, startErr)
 }

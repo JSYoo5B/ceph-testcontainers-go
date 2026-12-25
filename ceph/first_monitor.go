@@ -68,7 +68,7 @@ func (c *Container) runMonitor(ctx context.Context, image, fsid string, opts ...
 		gens.probeLease = true
 		mon, err := c.startMonitorStore(ctx, "a", image, gens)
 		if err != nil {
-			_, err = withBootstrapRefusal(ctx, mon, err)
+			_, err = withBootstrapRefusal(ctx, "a", mon, err)
 			return mon, err
 		}
 		if c.settings.hostNetwork {
@@ -91,7 +91,7 @@ func (c *Container) runMonitor(ctx context.Context, image, fsid string, opts ...
 			if !c.settings.hostNetwork {
 				mon, err := create(ctx, nil)
 				if err != nil {
-					_, err = withBootstrapRefusal(ctx, mon, err)
+					_, err = withBootstrapRefusal(ctx, "a", mon, err)
 				}
 				return mon, false, err
 			}
@@ -105,7 +105,7 @@ func (c *Container) runMonitor(ctx context.Context, image, fsid string, opts ...
 				return mon, false, verifyHostMonitor(ctx, c.settings.publicAddress, ports[0])
 			}
 			// A refused bootstrap is not a lost port race and is not retried.
-			refused, err := withBootstrapRefusal(ctx, mon, err)
+			refused, err := withBootstrapRefusal(ctx, "a", mon, err)
 			return mon, !refused, err
 		},
 		discard: terminateLostPortsMonitor,
@@ -205,28 +205,29 @@ func containerImageID(ctx context.Context, ctr testcontainers.Container) string 
 // bootstrapRefused is what a bootstrap script printed before it refused to
 // start, in lines "tc-ceph: KIND: REASON": an "unsupported" Cephx cipher that
 // the image's tools cannot generate, an "image" without a tool that the
-// bootstrap needs, or an "environment" without an address of the requested
-// family.
+// bootstrap needs or that cannot load the clock interposer, or an
+// "environment" without an address of the requested family.
 type bootstrapRefused struct {
 	kind    error
 	reasons []string
 }
 
-// with returns the refusal of the first MON with the error of its start. A
+// with returns the refusal of MON name with the error of its start. A
 // start that ctx ended keeps the reasons but no category.
-func (r *bootstrapRefused) with(ctx context.Context, err error) error {
+func (r *bootstrapRefused) with(ctx context.Context, name string, err error) error {
 	text := fmt.Errorf("%s: %w", strings.Join(r.reasons, "; "), err)
 	if r.kind == nil || ctx.Err() != nil {
 		return text
 	}
-	return &OperationError{Kind: r.kind, Target: "mon." + daemonName(0), Err: text}
+	return &OperationError{Kind: r.kind, Target: "mon." + name, Err: text}
 }
 
-// withBootstrapRefusal returns err with the refusal that mon's bootstrap
-// script printed and whether it printed one; without one err is unchanged.
-func withBootstrapRefusal(ctx context.Context, mon testcontainers.Container, err error) (bool, error) {
+// withBootstrapRefusal returns err with the refusal that the bootstrap script
+// of mon, the container of MON name, printed and whether it printed one;
+// without one err is unchanged.
+func withBootstrapRefusal(ctx context.Context, name string, mon testcontainers.Container, err error) (bool, error) {
 	if refusal := bootstrapRefusal(ctx, mon); refusal != nil {
-		return true, refusal.with(ctx, err)
+		return true, refusal.with(ctx, name, err)
 	}
 	return false, err
 }
