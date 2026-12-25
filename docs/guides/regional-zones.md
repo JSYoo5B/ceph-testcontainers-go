@@ -415,6 +415,8 @@ can still form a majority.
 A single new OSD can trigger `STRETCH_MODE_BUCKET_WEIGHT_IMBALANCE` even
 with healthy stretch flags and clean PGs. Add a matching OSD on a new host
 in the other data zone to balance the weights and clear the warning.
+Squid before 19.2.7 and Tentacle before 20.2.2 name this warning
+`UNEVEN_WEIGHTS_STRETCH_MODE`.
 The first session of new OSDs was observed at the tiebreaker on all three
 releases. Registration without it was not tested.
 

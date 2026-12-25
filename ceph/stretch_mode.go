@@ -2,8 +2,11 @@ package ceph
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 )
 
 // StretchModeStatus reports the OSDMap flags and the monmap tiebreaker.
@@ -66,12 +69,52 @@ type stretchMonMap struct {
 	Tiebreaker string `json:"tiebreaker_mon"`
 	Strategy   int    `json:"election_strategy"`
 	Mons       []struct {
-		Name     string `json:"name"`
-		Location []struct {
-			Key   string `json:"key"`
-			Value string `json:"val"`
-		} `json:"crush_location"`
+		Name     string           `json:"name"`
+		Location monCRUSHLocation `json:"crush_location"`
 	} `json:"mons"`
+}
+
+type monCRUSHLevel struct {
+	Key   string `json:"key"`
+	Value string `json:"val"`
+}
+
+// monCRUSHLocation reads both forms of a MON's crush_location. Reef, Squid
+// before 19.2.4 and Tentacle before 20.2.3 print a string such as
+// "{zone=a}". Later patches print an array of key and val objects.
+type monCRUSHLocation []monCRUSHLevel
+
+func (l *monCRUSHLocation) UnmarshalJSON(data []byte) error {
+	if len(data) == 0 || data[0] != '"' {
+		if err := json.Unmarshal(data, (*[]monCRUSHLevel)(l)); err != nil {
+			return err
+		}
+		if slices.ContainsFunc(*l, func(level monCRUSHLevel) bool { return level.Key == "" || level.Value == "" }) {
+			return errors.New("malformed MON CRUSH location")
+		}
+		return nil
+	}
+	var text string
+	if err := json.Unmarshal(data, &text); err != nil {
+		return err
+	}
+	body, opened := strings.CutPrefix(text, "{")
+	body, closed := strings.CutSuffix(body, "}")
+	if !opened || !closed {
+		return errors.New("malformed MON CRUSH location")
+	}
+	*l = nil
+	if body == "" {
+		return nil
+	}
+	for _, level := range strings.Split(body, ",") {
+		key, value, ok := strings.Cut(level, "=")
+		if !ok || key == "" || value == "" {
+			return errors.New("malformed MON CRUSH location")
+		}
+		*l = append(*l, monCRUSHLevel{key, value})
+	}
+	return nil
 }
 
 func readStretchMonMap(ctx context.Context, conn cephConn) (stretchMonMap, error) {
@@ -93,12 +136,19 @@ func (mon stretchMonMap) checkRemoval(name string) error {
 	if name == mon.Tiebreaker {
 		return invalidRequest("stretch mode requires tiebreaker monitor %q", name)
 	}
+	// A location may repeat a key. A MON with conflicting zones gets the empty
+	// zone, which matches no other MON.
 	zones := make(map[string]string)
 	for _, member := range mon.Mons {
 		for _, location := range member.Location {
-			if location.Key == "zone" {
-				zones[member.Name] = location.Value
+			if location.Key != "zone" {
+				continue
 			}
+			zone := location.Value
+			if known, ok := zones[member.Name]; ok && known != zone {
+				zone = ""
+			}
+			zones[member.Name] = zone
 		}
 	}
 	for other, zone := range zones {

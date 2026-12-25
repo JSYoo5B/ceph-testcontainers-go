@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -199,7 +200,7 @@ func checkStretchQuorum(t *testing.T, ctx context.Context, c *ceph.Container, o 
 	var dump struct {
 		Mons []struct {
 			Name     string
-			Location []struct{ Key, Val string } `json:"crush_location"`
+			Location any `json:"crush_location"`
 		}
 	}
 	if err := json.Unmarshal(stretchInventory(t, ctx, c, "mon", "dump"), &dump); err != nil {
@@ -210,7 +211,9 @@ func checkStretchQuorum(t *testing.T, ctx context.Context, c *ceph.Container, o 
 		t.Fatal(dump)
 	}
 	for _, m := range dump.Mons {
-		if !slices.Contains(q.QuorumNames, m.Name) || len(m.Location) != 1 || m.Location[0].Key != "zone" || m.Location[0].Val != want[m.Name] {
+		// Older patches print the location as a string, later ones as an array.
+		text, array := "{zone="+want[m.Name]+"}", []any{map[string]any{"key": "zone", "val": want[m.Name]}}
+		if !slices.Contains(q.QuorumNames, m.Name) || m.Location != any(text) && !reflect.DeepEqual(m.Location, any(array)) {
 			t.Fatalf("unexpected MON location %+v", m)
 		}
 	}
@@ -294,7 +297,10 @@ func waitStretchWeightWarning(t *testing.T, parent context.Context, o *ceph.Obse
 		if err != nil {
 			t.Fatalf("waiting for imbalance warning %v: %v", want, err)
 		}
-		if _, ok := health.Checks["STRETCH_MODE_BUCKET_WEIGHT_IMBALANCE"]; ok == want {
+		// Squid before 19.2.7 and Tentacle before 20.2.2 use the older name.
+		_, current := health.Checks["STRETCH_MODE_BUCKET_WEIGHT_IMBALANCE"]
+		_, older := health.Checks["UNEVEN_WEIGHTS_STRETCH_MODE"]
+		if (current || older) == want {
 			return
 		}
 		time.Sleep(time.Second)

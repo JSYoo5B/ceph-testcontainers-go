@@ -3,6 +3,7 @@ package ceph
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -13,9 +14,11 @@ import (
 
 const (
 	stretchMonReply = `{"stretch_mode":true,"tiebreaker_mon":"c","election_strategy":3,"mons":[{"name":"a","crush_location":[{"key":"zone","val":"a"}]},{"name":"b","crush_location":[{"key":"zone","val":"b"}]},{"name":"c","crush_location":[{"key":"zone","val":"c"}]}]}`
-	stretchOSDReply = `{"epoch":2,"stretch_mode":{"stretch_mode_enabled":true,"stretch_bucket_count":2,"degraded_stretch_mode":0,"recovering_stretch_mode":0},"pools":[{"pool_name":".mgr","size":4,"min_size":2,"crush_rule":1,"is_stretch_pool":true,"peering_crush_bucket_count":2}]}`
-	stretchEnable   = "mon enable_stretch_mode c tc-stretch zone"
-	engagedReply    = "Error EINVAL: stretch mode is already engaged"
+	// stretchMonTextReply is the same map as older patches print it.
+	stretchMonTextReply = `{"stretch_mode":true,"tiebreaker_mon":"c","election_strategy":3,"mons":[{"name":"a","crush_location":"{zone=a}"},{"name":"b","crush_location":"{zone=b}"},{"name":"c","crush_location":"{zone=c}"}]}`
+	stretchOSDReply     = `{"epoch":2,"stretch_mode":{"stretch_mode_enabled":true,"stretch_bucket_count":2,"degraded_stretch_mode":0,"recovering_stretch_mode":0},"pools":[{"pool_name":".mgr","size":4,"min_size":2,"crush_rule":1,"is_stretch_pool":true,"peering_crush_bucket_count":2}]}`
+	stretchEnable       = "mon enable_stretch_mode c tc-stretch zone"
+	engagedReply        = "Error EINVAL: stretch mode is already engaged"
 )
 
 func TestStretchObservation(t *testing.T) {
@@ -54,6 +57,60 @@ func TestStretchObservation(t *testing.T) {
 	for _, wait := range []func(context.Context) error{o.WaitForStretchHealthy, o.WaitForStretchDegraded} {
 		if err := wait(ctx); !errors.Is(err, ErrInvalidRequest) {
 			t.Fatalf("disabled: %v", err)
+		}
+	}
+}
+
+func TestStretchMonLocationForms(t *testing.T) {
+	ctx := t.Context()
+	read := func(reply string) (stretchMonMap, error) {
+		ctl := &poolFixtureContainer{Output: map[string]string{"mon dump --format json": reply}}
+		return readStretchMonMap(ctx, (&Container{Container: ctl}).conn())
+	}
+	array, err := read(stretchMonReply)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := read(stretchMonTextReply)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(array, text) {
+		t.Fatalf("string form %+v, array form %+v", text, array)
+	}
+	ctl := &poolFixtureContainer{Output: map[string]string{"mon dump --format json": stretchMonTextReply, "osd dump --format json": stretchOSDReply}}
+	o := observeWaitCluster(poolFixtureCluster(ctl, 4))
+	if got, err := o.StretchModeStatus(ctx); err != nil || got != (StretchModeStatus{Enabled: true, Tiebreaker: "c"}) {
+		t.Fatalf("%+v %v", got, err)
+	}
+	for location, want := range map[string]monCRUSHLocation{
+		`"{}"`:                          nil,
+		`"{host=h,zone=a}"`:             {{"host", "h"}, {"zone", "a"}},
+		`""`:                            nil,
+		`"zone=a"`:                      nil,
+		`"{zone=a"`:                     nil,
+		`"{zone}"`:                      nil,
+		`"{=a}"`:                        nil,
+		`"{zone=}"`:                     nil,
+		`"{zone=a,}"`:                   nil,
+		`{"zone":"a"}`:                  nil,
+		`1`:                             nil,
+		`null`:                          nil,
+		`["zone=a"]`:                    nil,
+		`[{"key":1,"val":"a"}]`:         nil,
+		`[]`:                            {},
+		`[{}]`:                          nil,
+		`[{"key":"zone"}]`:              nil,
+		`[{"val":"a"}]`:                 nil,
+		`[{"key":"zone","val":""}]`:     nil,
+		`[{"key":"","val":"a"}]`:        nil,
+		`[{"key":"zone","val":"a"},{}]`: nil,
+	} {
+		mon, err := read(strings.Replace(stretchMonTextReply, `"{zone=a}"`, location, 1))
+		if valid := want != nil || location == `"{}"`; valid != (err == nil) {
+			t.Errorf("%s: %v", location, err)
+		} else if valid && !slices.Equal(mon.Mons[0].Location, want) {
+			t.Errorf("%s: %+v", location, mon.Mons[0].Location)
 		}
 	}
 }
