@@ -1625,7 +1625,12 @@ treats a PR to it and a push to it as it treats `main`, with the gate
 `Release candidate validated (rehearsal/promotion)`, and
 `promotion_reuse.py` applies the same checks. A receipt names its target, so a
 rehearsal never qualifies a push to `main`, nor the reverse. Nothing is tagged
-or published from the branch, and no other workflow runs for it.
+or published from the branch, and no other workflow runs for a push to it.
+A PR to it also starts `Structural review evidence`, which runs for every PR
+and is followed by `Structural review comment`, and it starts `ARM64` when it
+changes a path that `arm64.yml` lists. None of them is part of the
+qualification: the gate and the reuse decision read only the `Release matrix`
+run.
 
 A rehearsal tries the candidate record and the reuse decision, not the
 coverage of a release, so its matrix is small: `tag_scenarios.py releases
