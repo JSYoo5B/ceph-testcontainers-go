@@ -30,7 +30,7 @@ import (
 // helperImage is the published reference helper of packet-capture contract
 // 1, which the test uses without CEPH_TEST_CAPTURE_IMAGE; the SDK chooses no
 // default image.
-const helperImage = "ghcr.io/jsyoo5b/ceph-testcontainers-images:extension-capture-v1"
+const helperImage = "ghcr.io/jsyoo5b/ceph-testcontainers-capture:v1"
 
 func captureHelper(t *testing.T) string {
 	t.Helper()

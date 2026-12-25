@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	captureImageGuidance = "use a helper image that meets contract 1 of the packet-capture extension, such as the extension-capture-v1 image of ceph-testcontainers-images, which runs as its own non-root user"
+	captureImageGuidance = "use a helper image that meets contract 1 of the packet-capture extension, such as ghcr.io/jsyoo5b/ceph-testcontainers-capture:v1, which runs as its own non-root user"
 	netRawGuidance       = "allow NET_RAW in containers on this engine; rootless engines, user-namespace remapping and runtime policies can drop it"
 )
 

@@ -32,7 +32,7 @@ import (
 //
 // Deprecated: As of v1.2.1, supply your own Ceph image to Run or select
 // role images through ImageOptions.WithImageSet.
-const DefaultImage = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+const DefaultImage = "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-20.2.4"
 
 //go:embed internal/scripts/*.sh internal/scripts/capacity.py
 var scripts embed.FS

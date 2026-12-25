@@ -26,7 +26,7 @@ func ExampleDecodeRBDMirror() {
 		if err != nil {
 			panic(err)
 		}
-		link, err := rbdmirror.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.6-rbd-aux", opt)
+		link, err := rbdmirror.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-rbd-aux:official-20.2.6", opt)
 		if link != nil {
 			defer func() {
 				cleanup, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -67,7 +67,7 @@ func ExampleDecodeCephFSMirror() {
 		if err != nil {
 			panic(err)
 		}
-		link, err := fsmirror.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.6-cephfs", opt)
+		link, err := fsmirror.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-cephfs:official-20.2.6", opt)
 		if link != nil {
 			defer func() {
 				cleanup, cancel := context.WithTimeout(context.Background(), 2*time.Minute)

@@ -30,7 +30,7 @@ import (
 // publishes for contract 1 of its netem extension, for linux/amd64 and
 // linux/arm64. ApplyNetworkProfile never selects it by itself: pass it, or
 // another image that meets the contract, as NetworkProfile.HelperImage.
-const NetemHelperImage = "ghcr.io/jsyoo5b/ceph-testcontainers-images:extension-netem-v1"
+const NetemHelperImage = "ghcr.io/jsyoo5b/ceph-testcontainers-netem:v1"
 
 // MaxNetworkDelay bounds NetworkProfile.Delay.
 const MaxNetworkDelay = 10 * time.Second
