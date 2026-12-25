@@ -454,9 +454,10 @@ zonegroups. **Fixture:** `multisite.WithTopologyConfig`. The initial metadata ma
 becomes `Source` and the first remaining zone `Destination`; `Zones()` and
 `Zonegroups()` list every site.
 
-Apply zonegroup sync changes before calling `AddZone` or `AddZonegroup`.
-Both return `ceph.ErrInvalidRequest` while changes are unpublished because
-a joining zone builds its period from the last commit.
+Apply zonegroup sync changes and created placements before calling `AddZone`,
+`AddZonegroup` or `RemoveZone`. They return `ceph.ErrInvalidRequest` while
+changes are unpublished: a joining zone builds its period from the last commit,
+and a removal would publish the changes with its own commit.
 
 ```go
 // One zonegroup, three zones, "a" is the metadata master.

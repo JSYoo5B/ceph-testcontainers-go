@@ -57,6 +57,19 @@ type rgwSyncCLI struct {
 	cancelOnBucketStatus                             context.CancelFunc
 	// onExec, when set, sees each command and the context it was issued with.
 	onExec func(context.Context, []string)
+	// loseRemovalReply fails the next zonegroup remove after it is stored.
+	loseRemovalReply bool
+}
+
+func (*rgwSyncCLI) Terminate(context.Context, ...testcontainers.TerminateOption) error { return nil }
+
+// commitStaging makes the staging period the next epoch of the current one.
+func (c *rgwSyncCLI) commitStaging() {
+	previous := c.current
+	epoch, _ := previous["epoch"].(json.Number).Int64()
+	c.current = syncJSONClone(c.staging)
+	c.current["id"], c.current["realm_epoch"] = previous["id"], previous["realm_epoch"]
+	c.current["epoch"] = json.Number(fmt.Sprint(epoch + 1))
 }
 
 // expireAfterDestinationObservation returns an Exec hook that expires
@@ -102,7 +115,9 @@ func (c *rgwSyncCLI) Exec(ctx context.Context, args []string, opts ...tcexec.Pro
 		c.onExec(ctx, args)
 	}
 	c.calls = append(c.calls, slices.Clone(args))
-	if syncTestFlag(args, "--realm-id") != "realm" || syncTestFlag(args, "--zonegroup-id") != "group-id" || !slices.Contains([]string{"source-id", "dest-id"}, syncTestFlag(args, "--zone-id")) && (c.addedZoneID == "" || syncTestFlag(args, "--zone-id") != c.addedZoneID) {
+	// Topology commands select their scope by names, policy commands by IDs.
+	named := syncTestFlag(args, "--rgw-zonegroup") == "group" && slices.Contains([]string{"source", "destination"}, syncTestFlag(args, "--rgw-zone"))
+	if !named && (syncTestFlag(args, "--realm-id") != "realm" || syncTestFlag(args, "--zonegroup-id") != "group-id" || !slices.Contains([]string{"source-id", "dest-id"}, syncTestFlag(args, "--zone-id")) && (c.addedZoneID == "" || syncTestFlag(args, "--zone-id") != c.addedZoneID)) {
 		return 0, nil, errors.New("secret native scope error")
 	}
 	var result any
@@ -144,17 +159,26 @@ func (c *rgwSyncCLI) Exec(ctx context.Context, args []string, opts ...tcexec.Pro
 		c.staging["predecessor_uuid"] = c.current["id"]
 		c.staging["period_map"].(map[string]any)["zonegroups"] = []any{syncJSONClone(c.group)}
 		result = c.staging
+		if slices.Contains(args, "--commit") {
+			c.commitStaging()
+			result = c.current
+		}
 	case syncTestCommand(args, "period", "commit"):
-		previousRealmEpoch := c.current["realm_epoch"]
-		previousID := c.current["id"]
-		previousEpoch, _ := c.current["epoch"].(json.Number).Int64()
-		c.current = syncJSONClone(c.staging)
-		c.current["id"] = previousID
-		c.current["epoch"] = json.Number(fmt.Sprint(previousEpoch + 1))
-		c.current["realm_epoch"] = previousRealmEpoch
+		c.commitStaging()
 		result = c.current
 	case syncTestCommand(args, "realm", "pull"):
 		result = map[string]any{"id": "realm"}
+	case syncTestCommand(args, "zonegroup", "remove"):
+		zones := slices.DeleteFunc(c.group["zones"].([]any), func(zone any) bool { return zone.(map[string]any)["id"] == args[len(args)-1] })
+		for _, zone := range zones {
+			zone.(map[string]any)["log_data"] = len(zones) > 1 // Native removal recomputes it.
+		}
+		c.group["zones"] = zones
+		if c.loseRemovalReply {
+			c.loseRemovalReply = false
+			return 0, nil, errors.New("removal reply lost")
+		}
+		result = c.group
 	case syncTestCommand(args, "zonegroup", "get"):
 		if c.remainingReadFailures > 0 {
 			c.remainingReadFailures--
@@ -786,6 +810,114 @@ func TestAdditionRefusesUnconfirmedStoredPolicy(t *testing.T) {
 	}
 	if _, err := f.additionMaster(t.Context(), "third"); !errors.Is(err, ceph.ErrInvalidRequest) {
 		t.Fatalf("accepted stored group absent from committed period: %v", err)
+	}
+}
+
+// storePlacement stores a placement target in the zonegroup without
+// publishing it, as placement.Create does.
+func storePlacement(cli *rgwSyncCLI) {
+	cli.group["placement_targets"] = []any{map[string]any{"name": "unapplied"}}
+}
+
+// publishStoredZonegroup commits the stored zonegroup as Placement.Apply does
+// for the placement of storePlacement.
+func publishStoredZonegroup(f *Fixture, cli *rgwSyncCLI) {
+	before := syncJSONClone(cli.current)
+	nextPeriod(cli)
+	cli.current["period_map"].(map[string]any)["zonegroups"] = []any{syncJSONClone(cli.group)}
+	gwbase.RecordPlacementCommit(f.realm.config.Source, before, syncJSONClone(cli.current))
+}
+
+func TestZoneRemovalRequiresAppliedZonegroupChanges(t *testing.T) {
+	createGroup := func(t *testing.T, f *Fixture) *SyncGroup {
+		t.Helper()
+		g, err := f.CreateSyncGroup(t.Context(), SyncPolicyScope{}, SyncGroupConfig{ID: "owned", Status: SyncAllowed})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return g
+	}
+	apply := func(t *testing.T, g *SyncGroup) {
+		t.Helper()
+		if err := g.Apply(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Each case leaves a stored change and returns the call that publishes it.
+	for name, change := range map[string]func(*testing.T, *Fixture, *rgwSyncCLI) func(){
+		"placement": func(_ *testing.T, f *Fixture, cli *rgwSyncCLI) func() {
+			storePlacement(cli)
+			return func() { publishStoredZonegroup(f, cli) }
+		},
+		"placement with a sync group": func(t *testing.T, f *Fixture, cli *rgwSyncCLI) func() {
+			apply(t, createGroup(t, f))
+			storePlacement(cli)
+			return func() { publishStoredZonegroup(f, cli) }
+		},
+		"sync group": func(t *testing.T, f *Fixture, _ *rgwSyncCLI) func() {
+			g := createGroup(t, f)
+			return func() { apply(t, g) }
+		},
+		"sync group with a lost creation reply": func(t *testing.T, f *Fixture, cli *rgwSyncCLI) func() {
+			cli.readFailuresAfterMutation = 1
+			g, err := f.CreateSyncGroup(t.Context(), SyncPolicyScope{}, SyncGroupConfig{ID: "lost", Status: SyncAllowed})
+			if err == nil || g == nil {
+				t.Fatalf("expected an unconfirmed creation: %v", err)
+			}
+			return nil // Only disposal of the fixture resolves it.
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, cli, _, leaving := newRGWSyncTestFixture()
+			publish := change(t, f, cli)
+			stored, committed := syncJSONClone(cli.group), syncJSONClone(cli.current)
+			stops := leaving.stops
+			for range 2 {
+				if err := f.RemoveZone(t.Context(), "destination"); !errors.Is(err, ceph.ErrInvalidRequest) {
+					t.Fatalf("removal accepted an unapplied change: %v", err)
+				}
+			}
+			if leaving.stops != stops || len(f.topology.removed) != 0 || !reflect.DeepEqual(syncJSONClone(cli.group), stored) || !reflect.DeepEqual(syncJSONClone(cli.current), committed) {
+				t.Fatal("a refused removal changed the topology")
+			}
+			if publish == nil {
+				return
+			}
+			publish()
+			f.realm.config.Destination = nil // Without a cluster the gateway is terminated directly.
+			if err := f.RemoveZone(t.Context(), "destination"); err != nil {
+				t.Fatalf("removal after publication: %v", err)
+			}
+			if len(f.Zones()) != 1 {
+				t.Fatalf("zones after removal: %+v", f.Zones())
+			}
+		})
+	}
+}
+
+func TestZoneRemovalRetriesAfterALostReply(t *testing.T) {
+	f, cli, _, _ := newRGWSyncTestFixture()
+	f.realm.config.Destination = nil // Without a cluster the gateway is terminated directly.
+	for _, zone := range cli.group["zones"].([]any) {
+		zone.(map[string]any)["log_data"] = true
+	}
+	cli.current["period_map"].(map[string]any)["zonegroups"] = []any{syncJSONClone(cli.group)}
+	cli.loseRemovalReply = true
+	if err := f.RemoveZone(t.Context(), "destination"); err == nil || len(cli.group["zones"].([]any)) != 1 {
+		t.Fatalf("expected a stored removal without a reply: %v", err)
+	}
+	committed := syncJSONClone(cli.current)
+	// Only the zone's own absence is accepted, not another stored change.
+	storePlacement(cli)
+	if err := f.RemoveZone(t.Context(), "destination"); !errors.Is(err, ceph.ErrInvalidRequest) || !reflect.DeepEqual(syncJSONClone(cli.current), committed) {
+		t.Fatalf("retry published an unapplied placement: %v", err)
+	}
+	delete(cli.group, "placement_targets")
+	if err := f.RemoveZone(t.Context(), "destination"); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.Zones()) != 1 {
+		t.Fatalf("zones after removal: %+v", f.Zones())
 	}
 }
 

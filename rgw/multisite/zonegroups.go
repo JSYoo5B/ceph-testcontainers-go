@@ -46,8 +46,8 @@ func (f *Fixture) Zonegroups() []Zonegroup {
 // unchanged. Metadata is shared across regions; object data replicates within
 // each region. Existing S3 endpoint mappings must be refreshed after reload.
 // On error, any newly created groups/zones/containers remain owned for Terminate.
-// Apply zonegroup sync policy changes first. Unapplied changes cause
-// ceph.ErrInvalidRequest before any zone or zonegroup is created.
+// Apply zonegroup sync policy changes and created placements first. Unapplied
+// changes cause ceph.ErrInvalidRequest before any zone or zonegroup is created.
 // image selects the new gateways. Setup clients use each new cluster's rgw
 // image unless the fixture was configured with SetupImage.
 // Each zone addition has its own six-minute limit after admission.
@@ -118,6 +118,9 @@ func (f *Fixture) AddZonegroup(ctx context.Context, image string, config Zonegro
 // Every attached zone, including the leaving zone, must be able to read
 // its committed period. If its storage cluster is unavailable, removal
 // stops before detachment because that zone may hold a newer promotion.
+// Apply zonegroup sync policy changes and created placements first. Unapplied
+// changes cause ceph.ErrInvalidRequest before the gateway stops or the
+// zonegroup changes, because the removal would publish them.
 // The realm, zone configuration, users, pools and stored objects remain in its
 // storage cluster; this is not a destructive zone/pool purge. Detached names and
 // clusters cannot be adopted through AddZone. The final zone of a group and any
@@ -156,6 +159,17 @@ func (f *Fixture) RemoveZone(ctx context.Context, name string) error {
 	master, current, err := f.latestPeriod(ctx)
 	if err != nil {
 		return err
+	}
+	// The commit of a detachment publishes every stored zonegroup.
+	if recorded := f.topology.removed[name]; recorded == nil || !recorded.detached {
+		leaving := ""
+		if recorded != nil {
+			// An earlier attempt can have stored the change and lost its reply.
+			leaving = recorded.state.ID
+		}
+		if err := f.checkStoredZonegroups(ctx, master, current.native, leaving); err != nil {
+			return err
+		}
 	}
 	removal, err := f.zoneRemoval(current.topology, master, states, name)
 	if err != nil {

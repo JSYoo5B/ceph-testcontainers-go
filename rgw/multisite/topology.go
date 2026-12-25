@@ -338,8 +338,8 @@ func (f *Fixture) ZoneAdmin(ctx context.Context, name string, args ...string) ([
 // Refresh S3Endpoint afterwards because bridge-mode published ports may change.
 // A non-nil partial result remains owned on error; terminate the fixture if
 // initialization fails rather than adopting an external zone.
-// Apply zonegroup sync policy changes first. Unapplied changes cause
-// ceph.ErrInvalidRequest before any zone or zonegroup is created.
+// Apply zonegroup sync policy changes and created placements first. Unapplied
+// changes cause ceph.ErrInvalidRequest before any zone or zonegroup is created.
 // image selects the new gateway. Its setup client uses the new cluster's rgw
 // image unless the fixture was configured with SetupImage.
 // After admission, adding the zone has a six-minute limit.
@@ -502,7 +502,7 @@ func (f *Fixture) additionMaster(ctx context.Context, name string) (*rgwZoneStat
 		return nil, servicehook.Invalid(errors.New("RGW current period changed outside this fixture"))
 	}
 	// A lost creation reply can leave a stored change without an owned handle.
-	if err := f.checkStoredZonegroups(ctx, master, current.native); err != nil {
+	if err := f.checkStoredZonegroups(ctx, master, current.native, ""); err != nil {
 		return nil, err
 	}
 	for _, group := range period.PeriodMap.Zonegroups {
