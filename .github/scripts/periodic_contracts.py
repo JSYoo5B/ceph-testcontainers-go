@@ -31,6 +31,12 @@ RELEASE_LIMITED_PARENTS = {
     parent: (('18.2.0', '18.2.1', '18.2.2'), 'a MON that isolates standbys between filesystems')
     for parent in ('TestCephFSMultiActiveStandbyFailoverAndFilesystems', 'TestCephFSRemovalKeepsSurvivorAffinity')
 }
+# RGW before 18.2.8 verifies a web identity token only with the first key the
+# provider publishes and accepts any certificate, whatever thumbprint is
+# registered. The test's provider publishes two keys and rotates them.
+RELEASE_LIMITED_PARENTS['TestRGWWebIdentity'] = (
+    ('18.2.0', '18.2.1', '18.2.2', '18.2.4', '18.2.5', '18.2.6', '18.2.7'),
+    'an RGW that finds the signing key by its registered thumbprint')
 # The client and control images must both report the observed build. The
 # empty-policy removals are the only varying cases in this experiment.
 SCHEDULE_BUILDS = {

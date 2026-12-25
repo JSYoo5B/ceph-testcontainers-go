@@ -1057,10 +1057,13 @@ class ExecutionControls(unittest.TestCase):
             plan = self.frozen('clock_offset', release)
             self.assertEqual(len(list(contracts.eligible(plan))), 1)
 
-    def test_two_filesystem_parents_are_not_run_without_standby_isolation(self):
-        for parent in ('TestCephFSMultiActiveStandbyFailoverAndFilesystems', 'TestCephFSRemovalKeepsSurvivorAffinity'):
+    def test_a_parent_is_not_run_on_patches_that_cannot_meet_its_premise(self):
+        for parent, last, first in (
+                ('TestCephFSMultiActiveStandbyFailoverAndFilesystems', '18.2.2', '18.2.4'),
+                ('TestCephFSRemovalKeepsSurvivorAffinity', '18.2.2', '18.2.4'),
+                ('TestRGWWebIdentity', '18.2.7', '18.2.8')):
             batch = next(e['profile']['batch'] for e in sample.candidates(self.catalog).values() if parent in e['tests'])
-            for release, limited in (('18.2.0', True), ('18.2.2', True), ('18.2.4', False)):
+            for release, limited in (('18.2.0', True), (last, True), (first, False)):
                 with self.subTest(parent=parent, release=release):
                     plan = self.frozen(batch, release, parent=parent)
                     excluded = [e for rule in plan['contracts'].values() for e in rule['excluded']
