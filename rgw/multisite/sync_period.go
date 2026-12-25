@@ -70,7 +70,7 @@ func (g *SyncGroup) Apply(ctx context.Context) error {
 	if !syncPeriodPolicyOwned(current, base, want) {
 		return servicehook.Invalid(errors.New("RGW current period changed outside this fixture"))
 	}
-	if err := f.checkStoredZonegroups(ctx, master, want); err != nil {
+	if err := f.checkStoredZonegroups(ctx, master, want, ""); err != nil {
 		return err
 	}
 	if !syncPeriodPolicyEqual(current, want) {
@@ -89,8 +89,10 @@ func (g *SyncGroup) Apply(ctx context.Context) error {
 // checkStoredZonegroups requires every zonegroup of want to be stored exactly
 // as want has it: period update reflects every stored zonegroup, not only the
 // selected one, so each native config is checked before the master is asked
-// to construct the staging map.
-func (f *Fixture) checkStoredZonegroups(ctx context.Context, master *rgwZoneState, want map[string]any) error {
+// to construct the staging map. A zonegroup that has already lost the zone
+// with the ID leaving, and nothing else, is accepted too; an empty leaving
+// accepts no difference.
+func (f *Fixture) checkStoredZonegroups(ctx context.Context, master *rgwZoneState, want map[string]any, leaving string) error {
 	for _, stored := range syncPeriodGroups(want) {
 		name, _ := stored["name"].(string)
 		data, err := f.syncPolicyAdmin(ctx, master, name, "zonegroup", "get")
@@ -101,11 +103,36 @@ func (f *Fixture) checkStoredZonegroups(ctx context.Context, master *rgwZoneStat
 		if err != nil {
 			return err
 		}
-		if !reflect.DeepEqual(actual, stored) {
+		if !reflect.DeepEqual(actual, stored) && (leaving == "" || !sameZonegroupWithoutZone(stored, actual, leaving)) {
 			return servicehook.Invalid(errors.New("RGW stored zonegroup has unrelated pending policy or topology"))
 		}
 	}
 	return nil
+}
+
+// sameZonegroupWithoutZone reports whether after is before without the zone
+// with the ID leaving. `zonegroup remove` also recomputes log_data of the
+// remaining zones from their number, so that member is not compared.
+func sameZonegroupWithoutZone(before, after map[string]any, leaving string) bool {
+	before, after = syncJSONClone(before), syncJSONClone(after)
+	zones, _ := before["zones"].([]any)
+	remaining := slices.DeleteFunc(slices.Clone(zones), func(zone any) bool {
+		object, _ := zone.(map[string]any)
+		return object["id"] == leaving
+	})
+	if len(remaining) == len(zones) {
+		return false
+	}
+	before["zones"] = remaining
+	for _, group := range []map[string]any{before, after} {
+		zones, _ := group["zones"].([]any)
+		for _, zone := range zones {
+			if object, ok := zone.(map[string]any); ok {
+				delete(object, "log_data")
+			}
+		}
+	}
+	return reflect.DeepEqual(before, after)
 }
 
 // publishSyncPeriod stages and commits want on the master and returns the
