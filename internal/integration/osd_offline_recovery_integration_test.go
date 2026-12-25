@@ -348,6 +348,20 @@ assert not os.path.exists("/tc/osd-volume")`)
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The PG can have moved from this OSD to the source when the second OSD
+	// joined. Clean PGs do not show that the OSD has deleted its old copy,
+	// and a store that still holds the PG refuses the import.
+	storePGs := func() []string {
+		return strings.Fields(offlineRecoveryRun(t, ctx, tool, binary, "--data-path", "/store", "--no-mon-config", "--op", "list-pgs"))
+	}
+	held := storePGs()
+	t.Logf("destination %d PGs before import: %v", dst.ID(), held)
+	if slices.Contains(held, mapping.PGID) {
+		offlineRecoveryRun(t, ctx, tool, binary, "--data-path", "/store", "--no-mon-config", "--pgid", mapping.PGID, "--op", "remove", "--force")
+		if held = storePGs(); slices.Contains(held, mapping.PGID) {
+			t.Fatalf("destination still holds %s: %v", mapping.PGID, held)
+		}
+	}
 	offlineRecoveryRun(t, ctx, tool, binary, "--data-path", "/store", "--no-mon-config", "--op", "import", "--file", file)
 	offlineRecoveryRun(t, ctx, tool, "python3", "-c", `import json,subprocess,sys
 cmd=["ceph-objectstore-tool","--data-path","/store","--no-mon-config","--pgid",sys.argv[1]]
