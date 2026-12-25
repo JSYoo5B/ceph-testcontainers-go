@@ -19,20 +19,33 @@ import (
 // ZoneLease owns a snapshot of one zone fault. Keep membership and attachments
 // stable until Restore. Always restore a non-nil lease, even after an error.
 type ZoneLease struct {
+	// monitors restarts killed MONs, which must regain their monmap addresses.
+	monitors  []func(context.Context) error
 	undo      []func(context.Context) error
 	processes []*zoneProcess
 }
 
 // Restore retries all outstanding effects, including uncertain applications.
+// After a crash it starts no other daemon until every killed MON is
+// recovered, because Docker could give that daemon a MON's address.
 // Repeated calls are safe. Wait separately for Ceph convergence.
 //
 //purpose:condition,lifetime
 func (l *ZoneLease) Restore(ctx context.Context) error {
+	if l == nil {
+		return nil
+	}
+	if err := undoAll(ctx, l.monitors); err != nil {
+		return err
+	}
+	return undoAll(ctx, l.undo)
+}
+
+// undoAll runs every undo in reverse order and goes on after an error.
+func undoAll(ctx context.Context, undo []func(context.Context) error) error {
 	var errs []error
-	if l != nil {
-		for i := len(l.undo) - 1; i >= 0; i-- {
-			errs = append(errs, l.undo[i](ctx))
-		}
+	for _, restore := range slices.Backward(undo) {
+		errs = append(errs, restore(ctx))
 	}
 	return errors.Join(errs...)
 }
@@ -128,6 +141,7 @@ func PauseZone(ctx context.Context, c *ceph.Container, zone string) (*ZoneLease,
 // membership. Restore restarts the original containers and enrolls their
 // new network namespaces. A MON must regain its recorded bridge address.
 // If another endpoint holds it, release that endpoint and retry Restore.
+// The other daemons stay stopped until every killed MON is recovered.
 // Restore any returned lease even on error.
 //
 //purpose:condition
@@ -231,7 +245,11 @@ func applyProcesses(ctx context.Context, docker *testcontainers.DockerClient, cl
 		if site {
 			lease.processes = append(lease.processes, effect)
 		}
-		lease.undo = append(lease.undo, effect.restore)
+		if effect.pin != nil {
+			lease.monitors = append(lease.monitors, effect.restore)
+		} else {
+			lease.undo = append(lease.undo, effect.restore)
+		}
 		if crash {
 			_, err = docker.ContainerKill(ctx, effect.id, mobycl.ContainerKillOptions{Signal: "KILL"})
 		} else {

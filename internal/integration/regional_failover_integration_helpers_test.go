@@ -493,3 +493,89 @@ func testRegionalZoneMonitorAddress(t *testing.T) {
 		}
 	}
 }
+
+// A MON that cannot start leaves its address free. Restore must not start the
+// zone's manager then, because Docker can give the manager that address.
+func testRegionalZoneMonitorStartFailure(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Minute)
+	defer cancel()
+	zones := harness.RegionalZoneConfig(t).WithZones("a", "b", "c").
+		WithMonitorZones(ceph.DaemonZone{Name: "b", Zone: "b"}, ceph.DaemonZone{Name: "c", Zone: "c"}).
+		WithManagerZones(ceph.DaemonZone{Name: "a", Zone: "b"})
+	c := harness.NewRegionalCluster(t, ceph.Run, ceph.WithZoneConfig(zones), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithMonitorCount(3).WithNoInitialOSDs()))
+	layout, err := c.Zones(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, _ := harness.ZoneMember(t, layout, "mon.b")
+	monitors, err := c.Monitors(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(monitors, func(m *ceph.MonitorContainer) bool { return m.GetContainerID() == want.ContainerID })
+	managers, err := c.Managers(ctx)
+	if err != nil || len(managers) != 1 || i < 0 {
+		t.Fatalf("monitors %v, managers %v: %v", monitors, managers, err)
+	}
+	mon, mgr := monitors[i], managers[0]
+	lease, err := fault.CrashZone(ctx, c, "b")
+	if lease != nil {
+		t.Cleanup(func() {
+			cleanup, stop := context.WithTimeout(context.Background(), time.Minute)
+			defer stop()
+			if err := lease.Restore(cleanup); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Docker refuses to start a container whose entrypoint is not executable.
+	const shell = "/usr/bin/sh"
+	if err := mon.CopyToContainer(ctx, nil, shell, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := lease.Restore(ctx); err == nil {
+		t.Fatal("restored a MON without an executable entrypoint")
+	} else {
+		t.Logf("failed MON start: %v", err)
+	}
+	state, err := mgr.State(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Running {
+		addr, err := mgr.ContainerIP(ctx)
+		t.Errorf("manager started at %q while mon.b at %s was down: %v", addr, want.PublicAddress, err)
+	}
+	if err := mon.CopyToContainer(ctx, []byte("#!/usr/bin/bash\nexec /usr/bin/bash --posix \"$@\"\n"), shell, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := lease.Restore(ctx); err != nil {
+		t.Fatalf("retry after repairing mon.b: %v", err)
+	}
+	observer := harness.ObserveCluster(c)
+	for {
+		status, err := observer.QuorumStatus(ctx)
+		if err == nil && len(status.QuorumNames) == 3 {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("quorum %v: %v", status.QuorumNames, err)
+		case <-time.After(time.Second):
+		}
+	}
+	layout, err = c.Zones(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, where := harness.ZoneMember(t, layout, "mon.b")
+	if where != "b" || got != want || len(layout.Unzoned) != 0 {
+		t.Fatalf("restored %+v in %s, want %+v in b, unzoned %v", got, where, want, layout.Unzoned)
+	}
+	if state, err := mgr.State(ctx); err != nil || !state.Running {
+		t.Fatalf("restored manager %+v: %v", state, err)
+	}
+}

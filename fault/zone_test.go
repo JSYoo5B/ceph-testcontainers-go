@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -30,6 +31,28 @@ func TestZoneLeaseRetriesPartialRecovery(t *testing.T) {
 	}
 	if err := lease.Restore(t.Context()); err != nil || second != 2 {
 		t.Fatalf("retry %d: %v", second, err)
+	}
+}
+
+func TestZoneLeaseRecoversMonitorsFirst(t *testing.T) {
+	failed := errors.New("MON start failed")
+	monErr := failed
+	var calls []string
+	lease := &ZoneLease{
+		monitors: []func(context.Context) error{
+			func(context.Context) error { calls = append(calls, "mon.a"); return nil },
+			func(context.Context) error { calls = append(calls, "mon.b"); return monErr },
+		},
+		undo: []func(context.Context) error{
+			func(context.Context) error { calls = append(calls, "mgr"); return nil },
+		},
+	}
+	if err := lease.Restore(t.Context()); !errors.Is(err, failed) || !slices.Equal(calls, []string{"mon.b", "mon.a"}) {
+		t.Fatalf("restore with a failed MON %v: %v", calls, err)
+	}
+	monErr, calls = nil, nil
+	if err := lease.Restore(t.Context()); err != nil || !slices.Equal(calls, []string{"mon.b", "mon.a", "mgr"}) {
+		t.Fatalf("retry %v: %v", calls, err)
 	}
 }
 
