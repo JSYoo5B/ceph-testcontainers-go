@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"slices"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
@@ -234,11 +235,33 @@ func admitPool(ctx context.Context, c *ceph.Container, poolName string, initiali
 		return 0, refuse(err)
 	}
 	if initialized {
-		if _, err := servicehook.ClientCommand(ctx, c, "rados", "--pool", poolName, "stat", "rbd_trash"); err != nil {
+		if err := verifyInitObject(ctx, c, poolName); err != nil {
 			return 0, fmt.Errorf("verify RBD initialization object in pool %q: %w", poolName, err)
 		}
 	}
 	return id, nil
+}
+
+// poolValidated is the content librbd leaves in rbd_info once it has
+// validated that the pool supports snapshots and overwrites.
+const poolValidated = "overwrite validated"
+
+// verifyInitObject requires what rbd pool init leaves in the pool. Reef
+// 18.2.0 to 18.2.4 do not create rbd_trash; there the completed pool
+// validation, the last step of the initialization, is the proof.
+func verifyInitObject(ctx context.Context, c *ceph.Container, poolName string) error {
+	_, err := servicehook.ClientCommand(ctx, c, "rados", "--pool", poolName, "stat", "rbd_trash")
+	if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	info, infoErr := servicehook.ClientCommand(ctx, c, "rados", "--pool", poolName, "get", "rbd_info", "-")
+	if infoErr != nil {
+		return errors.Join(err, infoErr)
+	}
+	if string(info) != poolValidated {
+		return fmt.Errorf("%w; rbd_info holds %q, not a completed pool validation", err, info)
+	}
+	return nil
 }
 
 type metadataPool struct {
@@ -296,10 +319,11 @@ func nativeNamespaces(ctx context.Context, c *ceph.Container, poolName string) (
 // existing RBD initialization is safe to repeat. EC pools may supply image data
 // but cannot hold RBD metadata. Create the pool first, then wait for clean PGs
 // before client I/O. Partial initialization never deletes pool data.
-// Success is verified natively, by the pool's application tag and its
-// rbd_trash object, not only by the CLI exit code. Pool names may contain
-// letters, digits, _, . and -, must not start with . or -, and are at most
-// 128 characters.
+// Success is verified natively, not only by the CLI exit code: by the pool's
+// application tag and its rbd_trash object or, where the release creates none
+// (Reef 18.2.0 to 18.2.4), the completed pool validation that librbd records
+// in the rbd_info object. Pool names may contain letters, digits, _, . and -,
+// must not start with . or -, and are at most 128 characters.
 //
 //purpose:construction
 func InitPool(ctx context.Context, c *ceph.Container, pool string) error {

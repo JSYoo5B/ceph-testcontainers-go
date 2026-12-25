@@ -72,7 +72,7 @@ func TestRBDPoolPreflightRejectsUnsafeMetadata(t *testing.T) {
 }
 
 func TestRBDPoolInitVerifiesActualNativeInitialization(t *testing.T) {
-	for _, scenario := range []string{"success", "CLI failure", "false CLI success", "missing native object"} {
+	for _, scenario := range []string{"success", "no trash object", "CLI failure", "false CLI success", "missing native object", "unfinished validation", "unreadable trash object"} {
 		t.Run(scenario, func(t *testing.T) {
 			control := newRBDTestControl()
 			control.apps = map[string]json.RawMessage{}
@@ -84,10 +84,17 @@ func TestRBDPoolInitVerifiesActualNativeInitialization(t *testing.T) {
 				control.ignoreInit = true
 			case "missing native object":
 				control.skipTrash = true
+			case "no trash object": // Reef 18.2.0 to 18.2.4
+				control.skipTrash, control.info = true, "overwrite validated"
+			case "unfinished validation":
+				control.skipTrash, control.info = true, "validate"
+			case "unreadable trash object":
+				// Only a missing object leads to the other proof.
+				control.info, control.fail = "overwrite validated", "rados --pool images stat rbd_trash"
 			}
 			cluster := rbdTestCluster(control)
 			err := initPool(t.Context(), cluster, "images")
-			if (err == nil) != (scenario == "success") {
+			if (err == nil) != (scenario == "success" || scenario == "no trash object") {
 				t.Fatalf("native init verification incorrect: %v", err)
 			}
 			// A pool left untagged after rbd pool init reported success is a
@@ -269,6 +276,7 @@ type rbdTestControl struct {
 	namespaces                map[string]bool // true means native nonempty guard.
 	trash                     bool
 	ignoreInit, skipTrash     bool
+	info                      string // content of rbd_info; "" means no object
 	fail                      string
 	mapOverride, listOverride string
 	// watchers is the listwatchers output of the image's header.
@@ -313,7 +321,11 @@ func (control *rbdTestControl) Exec(_ context.Context, args []string, _ ...tcexe
 			}
 		case "rados --pool images stat rbd_trash":
 			if !control.trash {
-				output, code = "No such file or directory", 2
+				output, code = "error stat-ing images/rbd_trash: (2) No such file or directory", 1
+			}
+		case "rados --pool images get rbd_info -":
+			if output = control.info; output == "" {
+				output, code = "error getting images/rbd_info: (2) No such file or directory", 1
 			}
 		case "rbd namespace list --pool images --format json":
 			if control.listOverride != "" {
