@@ -61,8 +61,8 @@ The checks without Docker need:
 Integration tests also need:
 
 - A Docker engine for Linux containers that testcontainers-go can reach, with
-  pull access to `ghcr.io/jsyoo5b/ceph-testcontainers-images` (the default
-  image and the role images), `quay.io/ceph/ceph` for official or Squid
+  pull access to the `ghcr.io/jsyoo5b/ceph-testcontainers-<role>` repositories
+  (the default image is their `all` aggregate), `quay.io/ceph/ceph` for official or Squid
   images, and the Ryuk image.
 - The suite is sized for a 4 GiB Docker VM. Tests run one at a time unless
   `CEPH_TEST_PARALLEL` is set (see
@@ -405,7 +405,7 @@ the batch declares. A missing selected role never falls back to essential.
 
 Without role variables a local run uses the internal test aggregate for every role, or
 the aggregate image in `CEPH_TEST_IMAGE`. The internal default is
-`ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.6-all`, a release
+`ghcr.io/jsyoo5b/ceph-testcontainers-all:official-20.2.6`, a release
 tag: an engine that already has it keeps its local image, so run
 `docker pull` on it to pick up a republished build. Every image variable
 takes whatever reference you give it (a tag, a local image, a digest
@@ -434,10 +434,9 @@ exported. To use your own images, set all five role variables and
 
 ### Reproducing CI's role images
 
-CI uses the published `official-<release>-<role>` tags of
-`ghcr.io/jsyoo5b/ceph-testcontainers-images` and runs the tests by those
-tags (see [CI](ci.md#role-images-of-a-run)). Pull them locally without
-running a test:
+CI uses the published `ghcr.io/jsyoo5b/ceph-testcontainers-<role>:official-<release>`
+tags and runs the tests by those tags (see
+[CI](ci.md#role-images-of-a-run)). Pull them locally without running a test:
 
 ```sh
 python3 .github/scripts/run_image_matrix.py --variant official --layout roles \
@@ -845,7 +844,7 @@ Each case has a tier that decides where it runs (see
   - The image is the only input that changes the given step's premise. It is
     a package-level string variable, `image`, whose default is the release
     tag of an image that reproduces the defect: the published aggregate
-    (`ghcr.io/jsyoo5b/ceph-testcontainers-images:official-<release>-all`),
+    (`ghcr.io/jsyoo5b/ceph-testcontainers-all:official-<release>`),
     or the upstream tag (`quay.io/ceph/ceph:v<release>`) of a release that
     has no published aggregate. The default never names a digest
     ([image references](module-contracts.md#image-references)); the manual and

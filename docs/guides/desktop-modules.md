@@ -29,7 +29,7 @@ defines the input, checks, outcomes and journal that this guide relies on, and
 the [Desktop module loading contract](../internals/desktop-module-loading.md)
 defines what this tool owns when it runs the helper.
 The published reference is
-`ghcr.io/jsyoo5b/ceph-testcontainers-images:extension-insmoder-v1`. The tool
+`ghcr.io/jsyoo5b/ceph-testcontainers-insmoder:v1`. The tool
 passes the reference you give to Docker unchanged and pulls it on the
 selected engine only if that engine does not have it.
 
@@ -88,7 +88,7 @@ kernel RBD and CephFS clients need the `krb5enc` crypto template, which the
 kernel loads on demand. A `--provenance` JSON file is optional.
 
 ```sh
-image=ghcr.io/jsyoo5b/ceph-testcontainers-images:extension-insmoder-v1
+image=ghcr.io/jsyoo5b/ceph-testcontainers-insmoder:v1
 python3 scripts/desktop/module_setup.py check --image "$image" \
   --module dm_delay=/path/to/dm_delay.ko
 python3 scripts/desktop/module_setup.py load --image "$image" \

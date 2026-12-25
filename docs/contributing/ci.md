@@ -807,8 +807,8 @@ architecture, because it warms the build cache that the jobs restore.
 | Compile selected tagged suite | Compilation | `tag_scenarios.py compile` first refuses a runner whose Go toolchain is not natively the matrix entry's `goarch` (host and target), then runs `go test -c` within 180 seconds with `GOPROXY=off`, writes `compile/<package>.test`, and records in `compile-report.json` the binary's sha256, its build key (package, tags, Go environment, version, `GOOS`, `GOARCH`), the sha256 of every source file read, and the listed tests. It first refuses a recomputed profile whose tags differ from the matrix entry's. |
 | Prepare runner storage | Runner storage preparation | Ceph batches only. `runner_storage.py prepare` in auto mode skips cleanup on verified Linux amd64 storage when all devices meet the measured or conservative allowances. Otherwise it removes the unused runner toolchains. Writes `runner-storage/storage-prepare.json` and, when reclamation ran, `storage-free.json`. Cleanup remains GitHub-hosted-only and never removes Docker resources. |
 | Docker baseline and engine identity | Docker baseline | Records the engine identity and every resource labelled `org.testcontainers=true`. |
-| Resolve native published Ceph roles | Published image preparation | Ceph batches only. Pulls the declared role images from `ghcr.io/jsyoo5b/ceph-testcontainers-images` by their `official-<release>-<role>` tags (see [Role images of a run](#role-images-of-a-run)), for the entry's `linux/<goarch>`, refusing a Docker engine of another platform, records the image ID and the platform child that Docker selected from each index and exports the selected `CEPH_TEST_*_IMAGE` variables, which name the tags. A pull that fails on a registry transport error (TLS handshake or DNS timeout, reset, EOF, any 5xx answer to a manifest, blob or token request) is retried twice, after 10 and 30 seconds; a registry refusal (unknown manifest, denied, unauthorized, rate limit, any 4xx answer) is never retried. Never builds. |
-| Prepare Ryuk and the test images | Ryuk and test image preparation | Every batch, Docker-only ones included. `in_test_images.py` pulls, with the same bounded retries, the Ryuk image of the `go.mod` version of testcontainers-go (its `ReaperDefaultImage`) and every image that the batch's compiled tests name besides their roles, so that no test pulls an image itself. `batchselect -images` finds those in the source, for the GOOS and GOARCH that the compile receipt records, and the step refuses a Docker engine of another platform: each image reference among the constants of the declarations that the tests reach (constants of other packages included), and a reference prefix that a test completes with the Ceph version at run time (the release's official image, pulled by tag). A published role tag that a test names itself, such as both releases of the rolling upgrade, is one of those constants and is pulled by its tag. With prepared role images, the harness fallback to a published role tag (the internal harness default) is skipped. On a periodic aggregate cell (`--discovery`) the step refuses, as `contract_inapplicable`, a Ceph image that a test names itself or completes at run time (an image of the upstream Ceph repository, or a role or aggregate tag of ceph-testcontainers-images), because the cell keeps one release and source; helper and service images that hold no Ceph, such as the `extension-*` tags and Vault, are pulled as in any other job. Writes `test-images/summary.json` and `test-images/pull-<name>[-<attempt>].log`. |
+| Resolve native published Ceph roles | Published image preparation | Ceph batches only. Pulls the declared role images by their `ghcr.io/jsyoo5b/ceph-testcontainers-<role>:official-<release>` tags (see [Role images of a run](#role-images-of-a-run)), for the entry's `linux/<goarch>`, refusing a Docker engine of another platform, records the image ID and the platform child that Docker selected from each index and exports the selected `CEPH_TEST_*_IMAGE` variables, which name the tags. A pull that fails on a registry transport error (TLS handshake or DNS timeout, reset, EOF, any 5xx answer to a manifest, blob or token request) is retried twice, after 10 and 30 seconds; a registry refusal (unknown manifest, denied, unauthorized, rate limit, any 4xx answer) is never retried. Never builds. |
+| Prepare Ryuk and the test images | Ryuk and test image preparation | Every batch, Docker-only ones included. `in_test_images.py` pulls, with the same bounded retries, the Ryuk image of the `go.mod` version of testcontainers-go (its `ReaperDefaultImage`) and every image that the batch's compiled tests name besides their roles, so that no test pulls an image itself. `batchselect -images` finds those in the source, for the GOOS and GOARCH that the compile receipt records, and the step refuses a Docker engine of another platform: each image reference among the constants of the declarations that the tests reach (constants of other packages included), and a reference prefix that a test completes with the Ceph version at run time (the release's official image, pulled by tag). A published role tag that a test names itself, such as both releases of the rolling upgrade, is one of those constants and is pulled by its tag. With prepared role images, the harness fallback to a published role tag (the internal harness default) is skipped. On a periodic aggregate cell (`--discovery`) the step refuses, as `contract_inapplicable`, a Ceph image that a test names itself or completes at run time (an image of the upstream Ceph repository, or a role or aggregate tag of ceph-testcontainers-images), because the cell keeps one release and source; helper and service images that hold no Ceph, such as the `ceph-testcontainers-netem` helper and Vault, are pulled as in any other job. Writes `test-images/summary.json` and `test-images/pull-<name>[-<attempt>].log`. |
 | Record runner storage with the images | n/a | Ceph batches only. Writes `runner-storage/storage-images.json`. Its failure never changes the job result. |
 | Verify post-image runner headroom | Post-image runner headroom | Ceph batches only. `runner_storage.py ready` refuses the job before the tests when the pulled images left too little headroom for the workload. Writes `runner-storage/storage-ready.json`. |
 | Native assertions and completion proof | Native assertions and completion | `tag_scenarios.py run` (or `optional`) with `--binary` runs the compiled binary and applies the pass rules below. |
@@ -1063,7 +1063,7 @@ declare it, as in the Release matrix.
 
 | Source | Supported release | Other catalogued patch |
 | --- | --- | --- |
-| `pruned` | The ceph-testcontainers-images role tags the drawn profiles declare | `official-<release>-all` |
+| `pruned` | The ceph-testcontainers-images role tags the drawn profiles declare | `ceph-testcontainers-all:official-<release>` |
 | `upstream` | `quay.io/ceph/ceph:v<release>` | `quay.io/ceph/ceph:v<release>` |
 
 The first cell of a draw is a supported release from either source; the
@@ -1430,8 +1430,9 @@ that ceph-testcontainers-images publishes under the same tag needs no change
 here. The next job that pulls the tag uses it.
 
 - `image_references` in `.github/scripts/run_image_matrix.py` names the
-  images: `ghcr.io/jsyoo5b/ceph-testcontainers-images:<variant>-<release>-<role>`,
-  with `all` for the aggregate. The internal test aggregate uses `official-20.2.6-all`.
+  images: `ghcr.io/jsyoo5b/ceph-testcontainers-<role>:<variant>-<release>`,
+  with `all` for the aggregate. The internal test aggregate uses
+  `ceph-testcontainers-all:official-20.2.6`.
 - Each runtime job pulls the tags of the roles that its batch declares
   (`image_roles`) and runs the tests by those tags. A role that no selected
   batch uses, such as the optional `mgr-modules` when its tag is
@@ -1899,7 +1900,14 @@ It needs Ryuk and the essential and client images.
 A Periodic sample can draw it on one cell.
 
 `rolling_upgrade` performs a [daemon-by-daemon upgrade](../guides/releases-and-images.md#rolling-upgrade-from-squid-to-tentacle).
-It pulls the published official role tags for both 19.2.5 and 20.2.4 regardless of the profile release.
+It pulls the published official role tags of its own releases regardless of the profile release:
+
+- 19.2.5 to 20.2.4: the upgrade itself, interruptions, key rotation and running services.
+- 19.2.8 to 21.2.2: an upgrade across two releases.
+- 20.2.3 to 20.2.6: an upgrade within one release line.
+- 18.2.8 to 21.2.2, one MON: the refused three-release gap, and recovery of that MON on 20.2.6.
+
+See [Other release pairs](../guides/releases-and-images.md#other-release-pairs) for what each one establishes.
 
 `zone_boundary` tests the routing assumptions behind [regional zones](../guides/regional-zones.md#faults-at-the-boundary).
 Caller-owned routers split one cluster across two logical zones on public and cluster bridges.
