@@ -19,6 +19,12 @@ KEY_TYPE = 'ceph-authtool --key-type'
 # optional MGR modules. An aggregate serves the essential role with every
 # module, so the premise cannot hold there and a run would check nothing.
 ESSENTIAL_ROLE_PARENTS = {'TestDashboardEssentialMGRRefused'}
+# Batches whose premise an old patch's images cannot meet. The published clock
+# helper's interposer needs glibc 2.34; these patches ship CentOS Stream 8
+# with glibc 2.28, so an armed MON refuses to start on them.
+RELEASE_LIMITED_BATCHES = {
+    'clock_offset': (('18.2.0', '18.2.1', '18.2.2'), 'an image with glibc 2.34'),
+}
 # The client and control images must both report the observed build. The
 # empty-policy removals are the only varying cases in this experiment.
 SCHEDULE_BUILDS = {
@@ -64,6 +70,11 @@ def exclusions(plan, item):
         for parent in sorted(ESSENTIAL_ROLE_PARENTS.intersection(item['tests']) - conflicting):
             result.append({'parent': parent, 'reason': 'role_image_required', 'selected': selected,
                            'required': 'the essential role image'})
+    releases, required = RELEASE_LIMITED_BATCHES.get(profile['batch'], ((), ''))
+    if plan['release'] in releases:
+        conflicting = {row['parent'] for row in result}
+        result += [{'parent': parent, 'reason': 'release_unsupported', 'selected': selected, 'required': required}
+                   for parent in sorted(set(item['tests']) - conflicting)]
     return result
 
 

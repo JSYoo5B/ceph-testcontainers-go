@@ -1077,6 +1077,9 @@ aggregate cell as `role_image_required`, and its siblings still run.
 the dashboard module, and an aggregate ships every module. Its refusal is
 checked only where the essential role image serves the manager, so an
 aggregate cell never counts as that check passing.
+The `clock_offset` batch is excluded on Reef 18.2.0 to 18.2.2 as
+`release_unsupported`: the clock helper's interposer does not load there
+(see [Offsetting a MON's wall clock](../guides/fault-injection.md#offsetting-a-mons-wall-clock)).
 `.github/ceph-discovery-images.json` lists every catalogued patch with both
 sources, each named by its release tag or marked `artifact_unavailable`;
 the inventory refuses any other reference. A cell never falls back to the other source: a missing
