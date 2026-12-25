@@ -136,12 +136,19 @@ func (mon stretchMonMap) checkRemoval(name string) error {
 	if name == mon.Tiebreaker {
 		return invalidRequest("stretch mode requires tiebreaker monitor %q", name)
 	}
+	// A location may repeat a key. A MON with conflicting zones gets the empty
+	// zone, which matches no other MON.
 	zones := make(map[string]string)
 	for _, member := range mon.Mons {
 		for _, location := range member.Location {
-			if location.Key == "zone" {
-				zones[member.Name] = location.Value
+			if location.Key != "zone" {
+				continue
 			}
+			zone := location.Value
+			if known, ok := zones[member.Name]; ok && known != zone {
+				zone = ""
+			}
+			zones[member.Name] = zone
 		}
 	}
 	for other, zone := range zones {

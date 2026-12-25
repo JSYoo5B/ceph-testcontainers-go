@@ -87,6 +87,37 @@ func TestStretchRemovalBeforeFence(t *testing.T) {
 	}
 }
 
+// Neither the target nor its successor may count with conflicting zones,
+// whatever their order.
+func TestStretchRemovalConflictingZones(t *testing.T) {
+	array := func(zones ...string) string {
+		levels := make([]string, len(zones))
+		for i, zone := range zones {
+			levels[i] = `{"key":"zone","val":"` + zone + `"}`
+		}
+		return "[" + strings.Join(levels, ",") + "]"
+	}
+	text := func(zones ...string) string { return `"{zone=` + strings.Join(zones, ",zone=") + `}"` }
+	for form, location := range map[string]func(...string) string{"array": array, "string": text} {
+		for _, conflict := range [][]string{{"b", "a"}, {"a", "b"}, {"a", "b", "a"}} {
+			for _, zones := range [][2]string{{location("a"), location(conflict...)}, {location(conflict...), location("a")}} {
+				t.Run(form+"/"+zones[0]+zones[1], func(t *testing.T) {
+					ctl := &poolFixtureContainer{Output: map[string]string{
+						"quorum_status --format json": `{"quorum_names":["a","b","c"],"monmap":{"mons":[{"name":"a"},{"name":"b"},{"name":"c"}]}}`,
+						"mon dump --format json":      `{"stretch_mode":true,"tiebreaker_mon":"c","election_strategy":3,"mons":[{"name":"a","crush_location":` + zones[0] + `},{"name":"b","crush_location":` + zones[1] + `},{"name":"c","crush_location":` + location("c") + `}]}`,
+					}}
+					c := &Container{Container: ctl, settings: stretchChangeOptions(t)}
+					topology := c.monitorTopology()
+					topology.fenceNative = func(context.Context, string) error { t.Fatal("fenced a protected MON"); return nil }
+					m := &MonitorContainer{Container: &monitorLifecycleDaemon{}, DaemonName: "a", owner: c}
+					c.members.roster.addMonitor("a", m)
+					expectStretchRefusal(t, topology.retireMonitor(t.Context(), m))
+				})
+			}
+		}
+	}
+}
+
 // A successor in the same zone must pass the membership check and reach the
 // fence. The fence fails here so that nothing after it runs.
 func TestStretchRemovalWithSuccessorReachesFence(t *testing.T) {
