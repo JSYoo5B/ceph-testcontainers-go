@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import tempfile
 import threading
+import time
 import unittest
 
 import runner_stall as stall
@@ -80,16 +81,63 @@ class ProbeTests(unittest.TestCase):
         states, done, writes = iter([False, True, True, False]), threading.Event(), []
 
         def limited():
+            if threading.current_thread() is not probe.thread:
+                return False
             state = next(states, None)
             if state is None:
                 done.set()
             return bool(state)
-        probe = self.probe(writes.append, limited=limited).start()
+        probe = self.probe(writes.append, limited=limited)
+        probe.start()
         self.assertTrue(done.wait(10))
         report = probe.stop()
         self.assertEqual(report["skipped_while_limited"], 2)
         # The allocating write is no sample.
         self.assertEqual(report["samples"], len(writes) - 1)
+
+    def test_a_slow_write_that_meets_an_io_limit_is_no_stall(self):
+        # The limit is absent before the write and starts during it. It is
+        # still there when the write completes, or its end completes the write.
+        for limit in ("stays", "ends", "never"):
+            with self.subTest(limit=limit):
+                clock, active, seen, done, writes = [0.0], threading.Event(), threading.Event(), threading.Event(), []
+
+                def limited():
+                    if active.is_set():
+                        seen.set()
+                    return active.is_set()
+
+                def write(descriptor):
+                    writes.append(descriptor)
+                    if len(writes) == 3:
+                        if limit != "never":
+                            active.set()
+                            self.assertTrue(seen.wait(10))
+                            # A second look starts only after the first one was recorded.
+                            seen.clear()
+                            self.assertTrue(seen.wait(10))
+                        if limit == "ends":
+                            active.clear()
+                        clock[0] += 8.0
+                    elif len(writes) == 5:
+                        done.set()
+                    clock[0] += 0.002
+
+                probe = self.probe(write, limited=limited)
+                probe.now = lambda: clock[0]
+                probe.start()
+                if limit == "stays":
+                    # The probe skips its next write once it judged this one.
+                    deadline = time.monotonic() + 10
+                    while not probe.skipped and time.monotonic() < deadline:
+                        time.sleep(0.001)
+                    active.clear()
+                self.assertTrue(done.wait(10))
+                report = probe.stop()
+                self.assertTrue(report["complete"], report)
+                self.assertEqual(report["discarded_while_limited"], int(limit != "never"))
+                found = stall.verdict(report, {"TestA": (0, 100)}, ["TestA"])
+                self.assertEqual(found["stalled"], limit == "never")
 
     def test_another_filesystem_than_dockers_is_never_measured(self):
         devices = {"/docker": 1, "/work": 2, "/tmp": 1}

@@ -8,10 +8,11 @@ verdict compares its slow samples with the run times of the failed tests.
 The write replaces one block that is already allocated and calls fdatasync,
 so it waits for the device and forces no commit of the filesystem journal,
 which can include the data of other files. A write can still wait behind a
-commit that another process started and that waits for a container whose I/O a test limits. The probe
-therefore writes nothing while a container has an I/O limit: such a delay is
-the test's own. A record that is missing, failed or did not cover the whole run
-never counts as a stall.
+commit that another process started and that waits for a container whose I/O a
+test limits. Such a delay is the test's own. The probe therefore writes
+nothing while a container has an I/O limit, and drops a slow write during
+which one had a limit. A record that is missing, failed or did not cover the
+whole run never counts as a stall.
 """
 
 import datetime
@@ -86,7 +87,9 @@ class WriteProbe:
                  stop_seconds=STOP_SECONDS, limited=io_limited):
         self.candidates, self.root, self.write = candidates, root, write
         self.interval, self.stop_seconds = interval, stop_seconds
-        self.limited, self.skipped = limited, 0
+        self.limited, self.skipped, self.discarded = limited, 0, 0
+        # Whether a write is in flight, and whether watch saw a limit during it.
+        self.writing, self.exposed, self.finished = False, False, threading.Event()
         self.samples, self.error, self.cpu_seconds = [], None, 0.0
         self.stopping, self.thread = threading.Event(), None
         self.started_at, self.origin = time.time(), time.monotonic()
@@ -104,7 +107,30 @@ class WriteProbe:
             return self
         self.thread = threading.Thread(target=self.sample, args=(file,), daemon=True)
         self.thread.start()
+        threading.Thread(target=self.watch, daemon=True).start()
         return self
+
+    def watch(self):
+        """Look for an I/O limit while a write is in flight.
+
+        A limit can start after the check before the write, and the write can
+        complete because the limit ended, so checks around it are not enough.
+        A limit that falls between two looks is shorter than the interval and
+        cannot explain a stall."""
+        while not self.finished.wait(self.interval):
+            if self.writing and self.limited():
+                self.exposed = True
+
+    def timed_write(self, descriptor):
+        self.exposed, self.writing = False, True
+        began = self.now()
+        self.write(descriptor)
+        duration = self.now() - began
+        self.writing = False
+        if duration >= SLOW_SECONDS and (self.exposed or self.limited()):
+            self.discarded += 1
+        else:
+            self.samples.append((began, duration))
 
     def sample(self, file):
         try:
@@ -116,14 +142,14 @@ class WriteProbe:
                     if self.limited():
                         self.skipped += 1
                     else:
-                        began = self.now()
-                        self.write(file.fileno())
-                        self.samples.append((began, self.now() - began))
+                        self.timed_write(file.fileno())
                     self.cpu_seconds = time.thread_time()
                     if self.stopping.wait(max(0.0, self.interval - (self.now() - began))):
                         return
         except OSError as error:
             self.error = str(error)[:200]
+        finally:
+            self.finished.set()
 
     def stop(self):
         """End sampling and return the record. A write in flight belongs to
@@ -139,7 +165,7 @@ class WriteProbe:
         record = {"started_at": timestamp(self.started_at), "seconds": round(ended, 3),
                   "interval_seconds": self.interval, "write_bytes": BLOCK_BYTES, "stall_seconds": STALL_SECONDS,
                   "complete": self.error is None and bool(samples), "error": self.error, "samples": len(samples),
-                  "skipped_while_limited": self.skipped,
+                  "skipped_while_limited": self.skipped, "discarded_while_limited": self.discarded,
                   "cpu_seconds": round(self.cpu_seconds, 3),
                   "slow": [{"at": timestamp(self.started_at + began), "offset": round(began, 3),
                             "seconds": round(duration, 3)} for began, duration in samples if duration >= SLOW_SECONDS]}
