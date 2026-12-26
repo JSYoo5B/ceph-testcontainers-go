@@ -26,7 +26,7 @@ phase,pool,path=sys.argv[1:4]
 def payload(seq): return ('sequence=%d;'%seq).encode()+bytes((i*13+seq)%251 for i in range(65539+seq*4096))
 def emit(event,**kw):
     with open(path,'a') as f:
-        f.write(json.dumps(dict(event=event,ns=time.monotonic_ns(),**kw))+'\n'); f.flush(); os.fsync(f.fileno())
+        f.write(json.dumps(dict(event=event,ns=int(time.monotonic()*1e9),**kw))+'\n'); f.flush(); os.fsync(f.fileno())
 def connect():
     c=rados.Rados(conffile='/etc/ceph/ceph.conf',conf={'keyring':'/etc/ceph/ceph.client.admin.keyring','rados_osd_op_timeout':'0','rados_mon_op_timeout':'10'})
     c.connect(); return c
@@ -35,7 +35,7 @@ def view(io,name):
         size,mtime=io.stat(name); data=io.read(name,size+1,0); version=io.get_last_version()
         return dict(present=True,size=size,sha256=hashlib.sha256(data).hexdigest(),version=version,mtime=str(mtime),data_len=len(data))
     except rados.ObjectNotFound: return dict(present=False)
-if phase=='clock': print(time.monotonic_ns()); sys.exit(0)
+if phase=='clock': print(int(time.monotonic()*1e9)); sys.exit(0)
 if phase=='ledger':
     print(json.dumps([json.loads(line) for line in open(path)] if os.path.exists(path) else [])); sys.exit(0)
 if phase=='presubmit':
@@ -54,9 +54,9 @@ try:
             # The callback only enqueues. This one writer serializes every record,
             # so a delayed or missing callback never changes what the ledger says
             # about the request itself.
-            callbacks=queue.SimpleQueue(); stopping=[False]
+            callbacks=queue.Queue(); stopping=[False]
             signal.signal(signal.SIGTERM,lambda *_: stopping.__setitem__(0,True))
-            def delivered(name): return lambda completion: callbacks.put((name,time.monotonic_ns()))
+            def delivered(name): return lambda completion: callbacks.put((name,int(time.monotonic()*1e9)))
             pending={}; called=set(); outstanding={}; recorded=set()
             def record(name,via):
                 # One terminal outcome per request, whichever path sees it first:

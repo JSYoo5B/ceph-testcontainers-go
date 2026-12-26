@@ -132,9 +132,9 @@ var topicNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,256}$`)
 // another tenant or topic is ceph.ErrInvalidRequest after that command; a
 // missing topic matches fs.ErrNotExist and a refused read fs.ErrPermission
 // (ceph.ErrNativeFailure either way); a topic without a persistent queue is
-// ErrNotPersistent. Before Ceph 18 a nonzero MaxEntries returns
-// ceph.ErrNotImplemented before any command. Other unexpected native replies
-// are unclassified errors. Errors never contain native output. Queue never
+// ErrNotPersistent. Before Reef 18.2.5, which has no topic dump, a nonzero
+// MaxEntries returns ceph.ErrNotImplemented before any command. Other
+// unexpected native replies are unclassified errors. Errors never contain native output. Queue never
 // creates, changes, purges or removes a topic, its policy or its queue, and
 // the result is plain data, not a handle: observing a SUT-created topic does
 // not adopt its lifetime. The call is bounded by ctx and the cluster's startup
@@ -194,8 +194,10 @@ func readQueue(ctx context.Context, g *gwbase.Core, topic Topic, sample Sample, 
 	defer admission.Done()
 	ctx, target := admission.Ctx, g.Container()
 	legacy := servicehook.CephBefore(cluster, 19)
-	if sample.MaxEntries > 0 && servicehook.CephBefore(cluster, 18) {
-		return QueueSnapshot{}, pendingReaderGap(cluster)
+	if sample.MaxEntries > 0 {
+		if err := pendingReaderGap(cluster); err != nil {
+			return QueueSnapshot{}, err
+		}
 	}
 	selector := []string{"--topic", topic.Name}
 	if topic.Tenant != "" {
@@ -265,13 +267,21 @@ func readQueue(ctx context.Context, g *gwbase.Core, topic Topic, sample Sample, 
 	return snapshot, nil
 }
 
+// reefWithoutTopicDump matches the Reef patches whose radosgw-admin has no
+// topic dump.
+var reefWithoutTopicDump = regexp.MustCompile(`^18\.2\.[0-4]$`)
+
+// pendingReaderGap refuses a sample on a release without topic dump.
 func pendingReaderGap(cluster *ceph.Container) error {
 	facts, err := ceph.FactsOf(cluster)
 	if err != nil {
 		return err
 	}
+	if !servicehook.CephBefore(cluster, 18) && !reefWithoutTopicDump.MatchString(facts.CephVersion) {
+		return nil
+	}
 	return &ceph.OperationError{Kind: ceph.ErrNotImplemented, Target: "cluster", Version: facts.CephVersion,
-		Capability: "persistent topic pending entries before Ceph 18",
+		Capability: "persistent topic pending entries before Reef 18.2.5",
 		Err:        errors.New("fixture lacks a pending entry reader without topic dump")}
 }
 

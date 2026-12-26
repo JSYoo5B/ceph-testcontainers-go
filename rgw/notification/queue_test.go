@@ -375,13 +375,15 @@ func TestQueueSamplesTheFirstEntriesOfAPagedDump(t *testing.T) {
 	}
 }
 
-func TestQueueRefusesQuincySample(t *testing.T) {
-	g, f := newFixture(persistentReplies(""))
-	testhelper.TestSetCephVersion(g.Cluster, "17.2.8")
-	var failure *ceph.OperationError
-	if _, err := queue(t.Context(), g.Core, Topic{Name: "tc-persistent"}, Sample{MaxEntries: 1}); errors.Is(err, ceph.ErrUnsupported) || !errors.Is(err, ceph.ErrNotImplemented) || !errors.As(err, &failure) ||
-		failure.Kind != ceph.ErrNotImplemented || failure.Target != "cluster" || failure.Capability != "persistent topic pending entries before Ceph 18" || failure.Version != "17.2.8" || len(f.calls) != 0 {
-		t.Fatalf("Quincy sample: %v after %d commands", err, len(f.calls))
+func TestQueueRefusesSampleWithoutTopicDump(t *testing.T) {
+	for _, version := range []string{"17.2.8", "18.2.0", "18.2.4"} {
+		g, f := newFixture(persistentReplies(""))
+		testhelper.TestSetCephVersion(g.Cluster, version)
+		var failure *ceph.OperationError
+		if _, err := queue(t.Context(), g.Core, Topic{Name: "tc-persistent"}, Sample{MaxEntries: 1}); errors.Is(err, ceph.ErrUnsupported) || !errors.Is(err, ceph.ErrNotImplemented) || !errors.As(err, &failure) ||
+			failure.Kind != ceph.ErrNotImplemented || failure.Target != "cluster" || failure.Capability != "persistent topic pending entries before Reef 18.2.5" || failure.Version != version || len(f.calls) != 0 {
+			t.Fatalf("%s sample: %v after %d commands", version, err, len(f.calls))
+		}
 	}
 }
 
@@ -519,11 +521,11 @@ func legacyReplies(doc string) map[string][]reply {
 }
 
 func TestQueueReadsLegacyStatistics(t *testing.T) {
-	for version, doc := range map[string]string{"17.2.8": quincyTopic(), "18.2.8": legacyTopic} {
+	for version, doc := range map[string]string{"17.2.8": quincyTopic(), "18.2.4": legacyTopic, "18.2.5": legacyTopic, "18.2.8": legacyTopic} {
 		r := legacyReplies(doc)
 		sample := Sample{}
 		want := []string{"get", "zone", "python3"}
-		if version == "18.2.8" {
+		if version == "18.2.5" || version == "18.2.8" {
 			sample.MaxEntries = 1
 			r["dump"] = []reply{{data: `[{"entry":` + strings.Replace(entry("c"), `"creationTime":"2026-11-03T01:02:03.000000Z",`, "", 1) + `}]`}}
 			want = append(want, "dump")

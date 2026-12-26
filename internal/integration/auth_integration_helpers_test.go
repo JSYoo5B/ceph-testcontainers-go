@@ -28,7 +28,7 @@ for options, sentinels in ((["-N", "red"], ("red-only",)),
                            (["-N", ""], ("default-only",)),
                            (["--all"], ("red-only", "default-only"))):
     result = subprocess.run(["rados", "-p", "tc-auth", *options, "ls"],
-                            capture_output=True, text=True, timeout=10, check=True)
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=10, check=True)
     assert all(sentinel in result.stdout for sentinel in sentinels), result.stdout
 print("admin confirmed nonempty foreign/default/all namespace exposure and exact sentinel bytes")
 `
@@ -61,7 +61,7 @@ def denied(operation):
     raise AssertionError("unauthorized object operation succeeded")
 def denied_cli(command):
     result = subprocess.run([command[0], "--name", entity, "--keyring", keyring,
-                             *command[1:]], capture_output=True, text=True, timeout=10)
+                             *command[1:]], stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=10)
     output = result.stdout + result.stderr
     assert result.returncode != 0 and any(denial in output for denial in
         ("Operation not permitted", "EACCES", "EPERM", "access denied", "Permission denied")), output

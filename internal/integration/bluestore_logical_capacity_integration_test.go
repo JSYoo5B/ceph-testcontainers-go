@@ -225,11 +225,13 @@ const (
 
 const logicalSettle = 20 * time.Second
 
-// logicalBlueFSMountMarkers are the two aborts of a store that cannot give
-// BlueFS space at mount, both observed natively on Tentacle 20.2.4: RocksDB
+// logicalBlueFSMountMarkers are the aborts of a store that cannot give BlueFS
+// space at mount. Two were observed natively on Tentacle 20.2.4: RocksDB
 // through BlueRocksEnv ("unrecognized error code"), and BlueFS itself
-// (BlueFS.cc, "bluefs enospc").
-var logicalBlueFSMountMarkers = []string{"BlueRocksEnv", "bluefs enospc"}
+// (BlueFS.cc, "bluefs enospc"). The third was observed on Reef 18.2.5: with no
+// 64 KiB unit left BlueFS falls back to 4 KiB units, and closing such a file
+// fails the alignment assertion of BlueFS::truncate.
+var logicalBlueFSMountMarkers = []string{"BlueRocksEnv", "bluefs enospc", "ceph_assert(cut_off == p->length)"}
 
 // upFrom is the OSDMap epoch from which the OSD is up, or 0 while it is down.
 func (e *logicalEnv) upFrom(t *testing.T, ctx context.Context) int {

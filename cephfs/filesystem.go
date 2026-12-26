@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"time"
@@ -220,16 +221,21 @@ func startFilesystem(ctx context.Context, c *ceph.Container, config Config, opts
 	return fs, nil
 }
 
-// Quincy 17.2.8 has no MON standby isolation flag. A single filesystem
+// withoutStandbyIsolation matches the releases whose MON has no
+// refuse_standby_for_another_fs flag.
+var withoutStandbyIsolation = regexp.MustCompile(`^(17\.2\.8|18\.2\.[0-2])$`)
+
+// singleFSOnly reports a MON without standby isolation. A single filesystem
 // has no other ranks to steal its standbys. Check again on every Start.
 func singleFSOnly(c *ceph.Container) bool {
 	facts, _ := ceph.FactsOf(c)
-	return facts.CephVersion == "17.2.8"
+	return withoutStandbyIsolation.MatchString(facts.CephVersion)
 }
 
 func checkStandbyIsolation(c *ceph.Container, count int) error {
 	if count > 1 && singleFSOnly(c) {
-		return &ceph.OperationError{Kind: ceph.ErrUnsupported, Op: "create multiple CephFS filesystems", Target: "cluster", Version: "17.2.8", Capability: "refuse_standby_for_another_fs", Err: errors.New("MON cannot isolate standbys across filesystems")}
+		facts, _ := ceph.FactsOf(c)
+		return &ceph.OperationError{Kind: ceph.ErrUnsupported, Op: "create multiple CephFS filesystems", Target: "cluster", Version: facts.CephVersion, Capability: "refuse_standby_for_another_fs", Err: errors.New("MON cannot isolate standbys across filesystems")}
 	}
 	return nil
 }

@@ -344,7 +344,7 @@ finally:
 print(json.dumps(result),flush=True)
 '''
 try:
-    done=subprocess.run([sys.executable,'-c',child,filesystem,phase],capture_output=True,text=True,timeout=40)
+    done=subprocess.run([sys.executable,'-c',child,filesystem,phase],stdout=subprocess.PIPE,stderr=subprocess.PIPE,universal_newlines=True,timeout=40)
     lines=[line for line in done.stdout.splitlines() if line.startswith('{')]
     print(lines[-1] if lines else json.dumps({'phase':phase,'errno':-1,'stderr':done.stderr[-500:]}))
 except subprocess.TimeoutExpired:

@@ -100,7 +100,7 @@ func missingSessionFeatures(features uint64, reef, squid bool) []string {
 const messengerCompressionProbe = `import json,subprocess,sys,rados
 pool,name,dump=sys.argv[1],sys.argv[2],sys.argv[3]=='1'
 def ceph(*args):
-    r=subprocess.run(['ceph','--connect-timeout','10',*args,'--format','json'],capture_output=True,text=True,timeout=60)
+    r=subprocess.run(['ceph','--connect-timeout','10',*args,'--format','json'],stdout=subprocess.PIPE,stderr=subprocess.PIPE,universal_newlines=True,timeout=60)
     assert r.returncode==0,(args,r.returncode,r.stderr[-400:])
     return json.loads(r.stdout)
 payload=b'compressible messenger payload '*4096

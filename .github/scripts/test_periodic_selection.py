@@ -940,9 +940,9 @@ class ExecutionControls(unittest.TestCase):
             with self.assertRaises(ValueError):
                 executor.characterization(path)
 
-    def frozen(self, batch, release='19.2.8', source='upstream', network=None):
+    def frozen(self, batch, release='19.2.8', source='upstream', network=None, parent=None):
         item = next(e for e in sample.candidates(self.catalog).values()
-                    if e['profile']['batch'] == batch and
+                    if e['profile']['batch'] == batch and (parent is None or parent in e['tests']) and
                     (e['network'] == network if network is not None else e['network'] != 'bridge'))
         plan = sample.sample_plan(self.catalog, SHA, 'targeted', NOW, release=release, source=source,
                                   profiles=item['profile']['id'])['runs'][0]
@@ -1043,19 +1043,39 @@ class ExecutionControls(unittest.TestCase):
         self.assertNotIn(parent, result['entries'][0]['tests'])
         self.assertFalse(sample.counter_projection([result])['counters'])
 
-    def test_the_clock_profile_is_not_run_on_patches_without_glibc_2_34(self):
-        for release in ('18.2.0', '18.2.1', '18.2.2'):
-            for source in sample.SOURCES:
-                with self.subTest(release=release, source=source):
-                    plan = self.frozen('clock_offset', release, source)
-                    rule, = plan['contracts'].values()
-                    self.assertEqual({e['reason'] for e in rule['excluded']}, {'release_unsupported'})
-                    self.assertEqual([e['parent'] for e in rule['excluded']], plan['entries'][0]['tests'])
-                    self.assertEqual(list(contracts.eligible(plan)), [])
+    def test_a_batch_is_not_run_on_patches_that_cannot_meet_its_premise(self):
+        for batch, network in (('clock_offset', None), ('multicluster_topology_cephfs_backup', None),
+                               ('cephfs_mirror_path_fault', 'bridge')):
+            for release in ('18.2.0', '18.2.1', '18.2.2'):
+                for source in sample.SOURCES:
+                    with self.subTest(batch=batch, release=release, source=source):
+                        plan = self.frozen(batch, release, source, network)
+                        rule, = plan['contracts'].values()
+                        self.assertEqual({e['reason'] for e in rule['excluded']}, {'release_unsupported'})
+                        self.assertEqual([e['parent'] for e in rule['excluded']], plan['entries'][0]['tests'])
+                        self.assertEqual(list(contracts.eligible(plan)), [])
+                        contracts.verify_exclusions(plan)
+            for release in ('18.2.4', '19.2.0'):
+                with self.subTest(batch=batch, release=release):
+                    plan = self.frozen(batch, release, network=network)
+                    self.assertEqual(len(list(contracts.eligible(plan))), 1)
+
+    def test_a_parent_is_not_run_on_patches_that_cannot_meet_its_premise(self):
+        for parent, last, first in (
+                ('TestCephFSMultiActiveStandbyFailoverAndFilesystems', '18.2.2', '18.2.4'),
+                ('TestCephFSRemovalKeepsSurvivorAffinity', '18.2.2', '18.2.4'),
+                ('TestCephFSClientMetrics', '18.2.2', '18.2.4'),
+                ('TestRGWWebIdentity', '18.2.7', '18.2.8')):
+            batch = next(e['profile']['batch'] for e in sample.candidates(self.catalog).values() if parent in e['tests'])
+            for release, limited in (('18.2.0', True), (last, True), (first, False)):
+                with self.subTest(parent=parent, release=release):
+                    plan = self.frozen(batch, release, parent=parent)
+                    excluded = [e for rule in plan['contracts'].values() for e in rule['excluded']
+                                if e['reason'] == 'release_unsupported']
+                    self.assertEqual([e['parent'] for e in excluded], [parent] if limited else [])
                     contracts.verify_exclusions(plan)
-        for release in ('18.2.4', '19.2.0'):
-            plan = self.frozen('clock_offset', release)
-            self.assertEqual(len(list(contracts.eligible(plan))), 1)
+                    # The siblings in its batch still run.
+                    self.assertEqual(len(list(contracts.eligible(plan))), 1)
 
     def test_no_eligible_work_has_no_native_credit_and_no_pulls(self):
         plan = self.frozen('cephfs_authorization_isolation', '19.2.3', 'pruned')

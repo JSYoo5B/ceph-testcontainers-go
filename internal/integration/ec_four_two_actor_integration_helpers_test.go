@@ -32,9 +32,9 @@ def emit(seq,phase,**fields):
  with open(temporary,'w') as f:json.dump(out,f);f.flush();os.fsync(f.fileno())
  os.replace(temporary,path+'/'+str(seq)+'.json')
 def attempt(fn):
- started=time.monotonic_ns()
- try:fn();return dict(outcome='acknowledged',errno=0,elapsed_ns=time.monotonic_ns()-started)
- except rados.Error as e:return dict(outcome='unknown',errno=getattr(e,'errno',None),error=type(e).__name__,elapsed_ns=time.monotonic_ns()-started)
+ started=int(time.monotonic()*1e9)
+ try:fn();return dict(outcome='acknowledged',errno=0,elapsed_ns=int(time.monotonic()*1e9)-started)
+ except rados.Error as e:return dict(outcome='unknown',errno=getattr(e,'errno',None),error=type(e).__name__,elapsed_ns=int(time.monotonic()*1e9)-started)
 seq=0
 try:
  with writer.open_ioctx(pool) as a,reader.open_ioctx(pool) as b:

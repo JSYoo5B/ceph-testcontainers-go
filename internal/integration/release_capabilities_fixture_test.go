@@ -82,7 +82,7 @@ func TestReleaseCapabilityTable(t *testing.T) {
 					t.Fatalf("%s on %s: got %v, %v, want %v", id, version, got, err, want)
 				}
 			}
-			for _, version := range []string{"17.2.7", "17.2.9", "18.2.7", "18.2.9"} {
+			for _, version := range []string{"17.2.7", "17.2.9", "18.2.9"} {
 				if _, err := harness.ClassifyRelease(row, version); err == nil {
 					t.Fatalf("%s inferred %s", id, version)
 				}
@@ -93,7 +93,7 @@ func TestReleaseCapabilityTable(t *testing.T) {
 					t.Fatalf("%s on %s: got %v, %v, want %v", id, version, got, err, want)
 				}
 			}
-			for _, version := range []string{"17.2.7", "17.2.9", "18.2.7", "18.2.9"} {
+			for _, version := range []string{"17.2.7", "17.2.9", "18.2.9"} {
 				if _, err := harness.ClassifyRelease(row, version); err == nil {
 					t.Fatalf("%s inferred %s", id, version)
 				}
@@ -108,7 +108,7 @@ func TestReleaseCapabilityTable(t *testing.T) {
 					t.Fatalf("%s Quincy: got %v, %v", id, got, err)
 				}
 			}
-			for _, version := range []string{"17.2.7", "17.2.9", "18.2.7", "18.2.9"} {
+			for _, version := range []string{"17.2.7", "17.2.9", "18.2.9"} {
 				if _, err := harness.ClassifyRelease(row, version); err == nil {
 					t.Fatalf("%s inferred %s", id, version)
 				}
@@ -124,9 +124,25 @@ func TestReleaseCapabilityTable(t *testing.T) {
 				t.Fatalf("%s: classifyRelease(%q) = %v, %v; want %v", id, version, got, err, want)
 			}
 		}
-		for _, version := range []string{"19.1.0", "18.2.7", "22.2.0", "19.2", ""} {
+		for _, version := range []string{"19.1.0", "18.2.9", "22.2.0", "19.2", ""} {
 			if got, err := harness.ClassifyRelease(row, version); err == nil {
 				t.Fatalf("%s: classifyRelease(%q) = %v without an error", id, version, got)
+			}
+		}
+	}
+	// Capabilities that arrived or left within the Reef series.
+	reef := map[string]map[string]bool{
+		string(harness.CapabilityBlueFSHexExpansion):       {"18.2.0": true, "18.2.7": true, "18.2.8": false},
+		string(harness.CapabilityMONProcessAge):            {"18.2.0": true, "18.2.4": true, "18.2.5": false},
+		string(harness.CapabilityCephFSStandbyIsolation):   {"18.2.0": false, "18.2.2": false, "18.2.4": true},
+		string(harness.CapabilityRGWPolicyDeleteNoContent): {"18.2.0": false, "18.2.4": false, "18.2.5": true},
+		string(harness.CapabilityRGWPending):               {"18.2.0": false, "18.2.4": false, "18.2.5": true},
+		string(harness.CapabilityCephFSPausePurging):       {"18.2.0": false, "18.2.7": false, "18.2.8": true},
+	}
+	for id, row := range rows {
+		for version, want := range reef[string(id)] {
+			if got, err := harness.ClassifyRelease(row, version); err != nil || got != want {
+				t.Fatalf("%s on %s: got %v, %v, want %v", id, version, got, err, want)
 			}
 		}
 	}

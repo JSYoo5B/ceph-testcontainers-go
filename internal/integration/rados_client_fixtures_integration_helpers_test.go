@@ -70,7 +70,7 @@ try:
         source=directory+'/source'; target=directory+'/target'
         open(source,'wb').write(striped)
         def strip(*args):
-            result=subprocess.run(['rados','--striper','-p',pool,'--namespace',namespace,*args],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,timeout=25)
+            result=subprocess.run(['rados','--striper','-p',pool,'--namespace',namespace,*args],stdout=subprocess.PIPE,stderr=subprocess.PIPE,universal_newlines=True,timeout=25)
             assert result.returncode==0,(args,result.returncode,result.stderr)
             return result.stdout
         strip('put','striped',source); strip('get','striped',target)

@@ -44,7 +44,7 @@ print(json.dumps({"size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
 // observation jeObserve reads. Argument: rank, path.
 const journalExport = `import hashlib, json, os, subprocess, sys
 rank, path = sys.argv[1], sys.argv[2]
-r = subprocess.run(["cephfs-journal-tool", "--rank=" + rank, "journal", "export", path], capture_output=True, text=True, timeout=120)
+r = subprocess.run(["cephfs-journal-tool", "--rank=" + rank, "journal", "export", path], stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=120)
 out = {"exit_code": r.returncode, "stdout": r.stdout[-2000:], "stderr": r.stderr[-2000:]}
 if os.path.exists(path):
     with open(path, "rb") as f:

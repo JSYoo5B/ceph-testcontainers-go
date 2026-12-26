@@ -62,7 +62,7 @@ func (w *QueueWatch) Stop() error {
 // WatchTopicQueue reads a baseline synchronously and polls every two seconds
 // by default. A failed baseline starts nothing. Each read uses Queue's
 // gateway admission and topic checks without a topic dump. Use Queue
-// separately for a bounded event sample on Ceph 18 and later.
+// separately for a bounded event sample on Reef 18.2.5 and later.
 // Each poll before Ceph 19 reads the full queue through python3-rados
 // for Entries and SizeBytes and reads Reservations separately. Topics
 // with the same name across tenants share these statistics. Ceph 19

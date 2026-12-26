@@ -161,19 +161,19 @@ lat=[]
 errs=[0]
 sub=[0]
 payload=bytes((i*31+7)%251 for i in range(size))
-t0=time.monotonic_ns()
+t0=int(time.monotonic()*1e9)
 end=t0+secs*1000000000
 def work(k):
     with c.open_ioctx(pool) as io:
         n=0
-        while time.monotonic_ns()<end:
+        while int(time.monotonic()*1e9)<end:
             name='cpuload-%s-%d-%d'%(tag,k,n%32)
             n+=1
             with lock: sub[0]+=1
-            s=time.monotonic_ns()
+            s=int(time.monotonic()*1e9)
             try:
                 io.write_full(name,payload)
-                d=time.monotonic_ns()-s
+                d=int(time.monotonic()*1e9)-s
                 with lock: lat.append(d)
             except Exception:
                 with lock: errs[0]+=1
@@ -182,7 +182,7 @@ for x in ths: x.start()
 for x in ths: x.join()
 c.shutdown()
 lat.sort()
-print(json.dumps({"completed":True,"wall_ns":time.monotonic_ns()-t0,"submitted":sub[0],"acked":len(lat),"errors":errs[0],"p50_ns":lat[len(lat)//2] if lat else 0,"max_ns":lat[-1] if lat else 0}))
+print(json.dumps({"completed":True,"wall_ns":int(time.monotonic()*1e9)-t0,"submitted":sub[0],"acked":len(lat),"errors":errs[0],"p50_ns":lat[len(lat)//2] if lat else 0,"max_ns":lat[-1] if lat else 0}))
 `
 
 type cpuLimitLoadReport struct {

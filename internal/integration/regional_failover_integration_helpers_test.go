@@ -398,7 +398,7 @@ func testRegionalZoneServices(t *testing.T) {
 func regionalMonitorCommand(t *testing.T, ctx context.Context, client testcontainers.Container, cut bool) {
 	const probe = `import subprocess
 try:
-    result = subprocess.run(["ceph", "quorum_status", "-f", "json"], timeout=15, capture_output=True)
+    result = subprocess.run(["ceph", "quorum_status", "-f", "json"], timeout=15, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 except subprocess.TimeoutExpired:
     print("quorum timeout")
 else:
