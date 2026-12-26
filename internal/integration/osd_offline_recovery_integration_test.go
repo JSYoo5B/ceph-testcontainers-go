@@ -183,7 +183,10 @@ else:
 					t.Fatal("exhausted store mounted without expansion")
 				}
 				log := recoveryAbort(t, ctx, next)
-				if !strings.Contains(log, "BlueRocksEnv") && !strings.Contains(log, "bluefs enospc") {
+				// BlueFS on Reef 18.2.5 can also fail its alignment assertion
+				// once only 4 KiB units are left.
+				if !strings.Contains(log, "BlueRocksEnv") && !strings.Contains(log, "bluefs enospc") &&
+					!strings.Contains(log, "ceph_assert(cut_off == p->length)") {
 					t.Fatalf("missing BlueFS abort: %s", log)
 				}
 				t.Log("growth admitted; native BlueFS mount aborted")
