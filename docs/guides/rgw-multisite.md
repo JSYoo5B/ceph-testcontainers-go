@@ -150,16 +150,27 @@ the three calls also return `ceph.ErrInvalidRequest` while the committed period
 holds a policy change that the fixture did not record, such as one from an
 unfinished `Apply` or from another client.
 
-`RemoveZone` also needs access to the storage cluster of every attached zone,
-including the zone that leaves. It reads the committed period of each of them
-before it detaches anything, because any of them may hold a newer promotion.
-If one of these clusters is unavailable, the removal fails, and a retry fails
-the same way until access is restored. Remove a zone before you terminate its
-cluster.
+These three calls, `CreateSyncGroup`, and every change, `Remove` and `Apply` of
+a `SyncGroup` also need the storage cluster of every attached zone, including
+a zone that leaves. The same is true for a bucket's sync group. Each call
+first reads the committed period of every attached zone, because any of them
+may hold a newer promotion. While one of these clusters is unavailable, for
+example under `fault.PauseSite` or `fault.CrashSite`, the call fails, and a
+retry fails the same way until access is restored. Make these changes before
+the outage or after access is restored, and remove a zone before you terminate
+its cluster. A stopped gateway does not prevent this read.
 
-After a partial removal, retry with the same name. A partial zone or zonegroup
-returned with an error stays owned by the fixture, so terminate the fixture
-instead of adding the same name again.
+After a `RemoveZone` that returned an error, retry it with the same name until
+it succeeds, before any other period change in the realm. The failed call can
+already have committed the period without the leaving zone. If the realm has
+had an applied zonegroup sync group and `placement.Placement.Apply` publishes
+another period before the retry, the fixture cannot tell the two changes
+apart. Every later `RemoveZone` then fails, `AddZone` and `AddZonegroup` stay
+blocked by the unfinished removal, and the leaving zone's gateway container
+stays until `Terminate`.
+
+A partial zone or zonegroup returned with an error stays owned by the fixture,
+so terminate the fixture instead of adding the same name again.
 [More zones and zonegroups](../best-practices/rgw-multisite.md#more-zones-and-zonegroups)
 shows these calls in a test.
 
