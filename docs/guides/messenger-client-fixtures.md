@@ -546,7 +546,7 @@ incarnation of a bit means something else. It logs
 
 With `debug_ms = 1` a daemon logs one `s=READY` line each time a msgr2
 session becomes ready, on the first connection and on every reconnect, on
-both supported releases. Set it for the daemons only, with
+both Squid and Tentacle. Set it for the daemons only, with
 `ceph.WithConfigFile` and `[mon]`, `[mgr]`, `[osd]` and `[mds]` sections;
 a `[client]` section would also change the fixture's own CLI. The line names
 the peer address and entity, the policy (`l=1` lossy, `l=0` lossless),
