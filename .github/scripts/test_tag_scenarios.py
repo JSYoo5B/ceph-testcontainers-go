@@ -17,6 +17,15 @@ import runner_stall
 import tag_scenarios as engine
 
 
+def setUpModule():
+    # A hosted runner sets this for the CI job that runs these tests. It would
+    # start the real write probe beside their fake processes.
+    environment = patch.dict(os.environ)
+    environment.start()
+    unittest.addModuleCleanup(environment.stop)
+    os.environ.pop("RUNNER_ENVIRONMENT", None)
+
+
 def tag(name):
     return {"op": "tag", "tag": name}
 

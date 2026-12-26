@@ -12,6 +12,15 @@ from unittest import mock
 import scenario_history as history
 
 
+def setUpModule():
+    # A hosted runner sets this for the CI job that runs these tests. It would
+    # start the real write probe beside their fake processes.
+    environment = mock.patch.dict(os.environ)
+    environment.start()
+    unittest.addModuleCleanup(environment.stop)
+    os.environ.pop("RUNNER_ENVIRONMENT", None)
+
+
 PROFILE = {"id": "recovery-rbd-12345678", "profile": "recovery/rbd/internal-integration", "category": "recovery",
            "batch": "rbd", "package": "./internal/integration", "tags": "ci,ci_recovery,ci_batch_rbd",
            "checker": "none", "case": "", "requires_ceph": True, "networks": []}
