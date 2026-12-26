@@ -26,6 +26,7 @@ import time
 import go_test_log
 import registry_pull
 import run_image_matrix as images
+import runner_stall
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -1831,6 +1832,10 @@ def run_profile(catalog, plan, category, batch, package, directory, root=ROOT, t
             command[-1:-1] = ["-run", pattern]
         else:
             command.append("-test.run=" + pattern)
+    # Only a hosted runner's stall is told apart; Docker-free tests need none.
+    probe, times = None, runner_stall.TestTimes()
+    if os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted" and category != "code":
+        probe = runner_stall.WriteProbe((directory, tempfile.gettempdir())).start()
     started = time.time()
     with (directory / "native.log").open("w", encoding="utf-8") as log:
         environment = go_environment()
@@ -1852,10 +1857,13 @@ def run_profile(catalog, plan, category, batch, package, directory, root=ROOT, t
             raise
         with child.stdout:
             for line in child.stdout:
+                if probe is not None:
+                    times.line(line, probe.now())
                 log.write(line)
                 log.flush()
                 print(line, end="", flush=True)
         exit_code = child.wait()
+    latency = probe.stop() if probe is not None else None
     text = (directory / "native.log").read_text(encoding="utf-8")
     module = re.search(r"^module\s+(\S+)\s*$", (root / "go.mod").read_text(), re.MULTILINE)
     if module is None:
@@ -1875,7 +1883,7 @@ def run_profile(catalog, plan, category, batch, package, directory, root=ROOT, t
               "source_tests": selected_tests(catalog, profile["package"], profile["tags"]),
               "compiled_tests": expected, "completion": completed, "strict_completion": strict,
               "classification": failure_kind(exit_code, completed, strict, transport),
-              "registry_transport": transport["tests"],
+              "registry_transport": transport["tests"], "write_latency": latency,
               "source": [{"path": file["path"], "sha256": file["sha256"]} for file in catalog]}
     if diagnostic:
         result.update(selection_scope="aggregate_diagnostic", diagnostic=diagnostic)

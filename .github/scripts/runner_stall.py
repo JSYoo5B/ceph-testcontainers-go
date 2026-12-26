@@ -1,0 +1,176 @@
+"""Record write latency on Docker's filesystem while native tests run.
+
+A hosted runner's storage can stop completing writes for several seconds. A
+test that fails meanwhile did nothing wrong, but its log does not say so.
+WriteProbe times one small synchronous write a second beside the tests, and
+verdict compares its slow samples with the run times of the failed tests.
+
+The write replaces one block that is already allocated and calls fdatasync,
+so it waits for the device and not for a commit of the filesystem journal,
+which can include the data of other files. A record that is missing, failed
+or did not cover the whole run never counts as a stall.
+"""
+
+import datetime
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import threading
+import time
+
+import go_test_log
+
+
+INTERVAL_SECONDS = 1.0
+BLOCK_BYTES = 4096
+# Samples at least this slow are kept one by one; the others only count in
+# the percentiles.
+SLOW_SECONDS = 0.5
+# A sample at least this slow is a runner storage stall.
+STALL_SECONDS = 5.0
+# How long stop waits for a write that is still in flight.
+STOP_SECONDS = 25.0
+
+
+def docker_root():
+    result = subprocess.run(["docker", "info", "--format", "{{.DockerRootDir}}"], capture_output=True, text=True,
+                            timeout=30)
+    root = result.stdout.strip()
+    if result.returncode or not root.startswith("/"):
+        raise OSError("Docker data root is unavailable")
+    return root
+
+
+def probe_directory(candidates, root=docker_root, stat=os.stat):
+    """The first candidate on the filesystem of Docker's data root."""
+    device = stat(root()).st_dev
+    for candidate in candidates:
+        if stat(candidate).st_dev == device:
+            return Path(candidate)
+    raise OSError("no writable directory is on Docker's filesystem")
+
+
+def synchronous_write(descriptor):
+    os.pwrite(descriptor, os.urandom(BLOCK_BYTES), 0)
+    # macOS has no fdatasync; CI runs on Linux.
+    getattr(os, "fdatasync", os.fsync)(descriptor)
+
+
+class WriteProbe:
+    """Times synchronous writes from start to stop on its own thread."""
+
+    def __init__(self, candidates, root=docker_root, write=synchronous_write, interval=INTERVAL_SECONDS,
+                 stop_seconds=STOP_SECONDS):
+        self.candidates, self.root, self.write = candidates, root, write
+        self.interval, self.stop_seconds = interval, stop_seconds
+        self.samples, self.error, self.cpu_seconds = [], None, 0.0
+        self.stopping, self.thread = threading.Event(), None
+        self.started_at, self.origin = time.time(), time.monotonic()
+
+    def now(self):
+        """Seconds since the probe was made, the clock of every record."""
+        return time.monotonic() - self.origin
+
+    def start(self):
+        try:
+            directory = probe_directory(self.candidates, self.root)
+            file = tempfile.TemporaryFile(dir=directory, buffering=0)
+        except (OSError, subprocess.SubprocessError) as error:
+            self.error = str(error)[:200]
+            return self
+        self.thread = threading.Thread(target=self.sample, args=(file,), daemon=True)
+        self.thread.start()
+        return self
+
+    def sample(self, file):
+        try:
+            with file:
+                # The first write allocates the block, so it is not a sample.
+                self.write(file.fileno())
+                while True:
+                    began = self.now()
+                    self.write(file.fileno())
+                    self.samples.append((began, self.now() - began))
+                    self.cpu_seconds = time.thread_time()
+                    if self.stopping.wait(max(0.0, self.interval - self.samples[-1][1])):
+                        return
+        except OSError as error:
+            self.error = str(error)[:200]
+
+    def stop(self):
+        """End sampling and return the record. A write in flight belongs to
+        it, so stop waits for that write within its bound."""
+        ended = self.now()
+        self.stopping.set()
+        if self.thread is not None:
+            self.thread.join(self.stop_seconds)
+            if self.thread.is_alive():
+                self.error = "a write did not complete within %g s after the tests" % self.stop_seconds
+        samples = list(self.samples)
+        seconds = sorted(duration for _, duration in samples)
+        record = {"started_at": timestamp(self.started_at), "seconds": round(ended, 3),
+                  "interval_seconds": self.interval, "write_bytes": BLOCK_BYTES, "stall_seconds": STALL_SECONDS,
+                  "complete": self.error is None and bool(samples), "error": self.error, "samples": len(samples),
+                  "cpu_seconds": round(self.cpu_seconds, 3),
+                  "slow": [{"at": timestamp(self.started_at + began), "offset": round(began, 3),
+                            "seconds": round(duration, 3)} for began, duration in samples if duration >= SLOW_SECONDS]}
+        if seconds:
+            record["latency_seconds"] = {name: round(seconds[min(len(seconds) - 1, int(len(seconds) * share))], 6)
+                                         for name, share in (("p50", 0.5), ("p99", 0.99), ("max", 1.0))}
+        return record
+
+
+def timestamp(seconds):
+    return datetime.datetime.fromtimestamp(seconds, datetime.timezone.utc).isoformat(timespec="milliseconds")
+
+
+class TestTimes:
+    """When each test of a verbose Go log ran, from the arrival of its lines.
+
+    A subtest's result line is printed only when its parent ends, so the end
+    is the start plus the time that the result line reports. A parallel test
+    starts again at its CONT line, and Go does not count its pause."""
+
+    def __init__(self):
+        self.began, self.windows = {}, {}
+
+    def line(self, line, now):
+        line = line.rstrip("\r\n")
+        if run := go_test_log.RUN_LINE.fullmatch(line):
+            self.began[run[1]] = now
+        elif line.startswith("=== CONT"):
+            name = line[len("=== CONT"):].strip()
+            if name in self.began:
+                self.began[name] = now
+        elif result := go_test_log.RESULT_LINE.fullmatch(line):
+            began = self.began.get(result[2])
+            if began is not None:
+                self.windows[result[2]] = (began, began + float(result[3]))
+
+
+def verdict(record, windows, failed_tests):
+    """Whether a stall overlaps the run time of every failed test.
+
+    A failed test with a failed subtest is judged by its subtests. One failed
+    test without a stall makes the whole failure an ordinary one."""
+    failed = [name for name in failed_tests if name != "package failure"]
+    leaves = [name for name in failed if not any(other.startswith(name + "/") for other in failed)]
+    if not record or not record.get("complete"):
+        return {"stalled": False, "reason": "no complete write latency record", "tests": {}}
+    stalls = [sample for sample in record["slow"] if sample["seconds"] >= record["stall_seconds"]]
+    tests = {}
+    for name in leaves:
+        if name in windows:
+            began, ended = windows[name]
+            found = [sample for sample in stalls
+                     if sample["offset"] <= ended and began <= sample["offset"] + sample["seconds"]]
+            if found:
+                tests[name] = found
+    if not leaves:
+        reason = "no failed test is named"
+    elif len(tests) < len(leaves):
+        reason = "no stall during " + ", ".join(name for name in leaves if name not in tests)
+    else:
+        reason = None
+    return {"stalled": reason is None, "reason": reason, "tests": tests}
