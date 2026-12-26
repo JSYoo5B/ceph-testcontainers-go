@@ -442,7 +442,9 @@ baseline feature and no default uses it.
   A tag name is not trusted, nothing is installed at run time, and there is
   no fallback.
 - The Ceph containers keep their images. An extension's tools run in a helper
-  container that the module starts and removes.
+  container that the module starts and removes. The clock helper is the
+  exception: the module copies its library into the armed MONs and never
+  starts it.
 - [ceph-testcontainers-images](https://github.com/JSYoo5B/ceph-testcontainers-images/blob/main/docs/EXTENSIONS.md)
   defines each contract, checks images against it and publishes one image per
   extension. Any image that meets the contract works, including one from a
@@ -452,6 +454,8 @@ baseline feature and no default uses it.
 | --- | --- | --- | --- |
 | netem packet delay and loss | `ApplyNetworkProfile` (see [Fault injection](fault-injection.md#delaying-packets-below-ceph)) | `fault.NetemHelperImage` | netem contract 1 with its selector profiles: `sh`, `sleep`, `tc` and `ip` with JSON output, netem, `prio` and u32, `python3`; the engine grants `NET_ADMIN` to the helper and has the netem qdisc, and for peers the `prio` qdisc and the u32 classifier |
 | OSD main-device delay and EIO | `blockio.Run` (see [Fault injection](fault-injection.md#delaying-or-failing-an-osds-device)) | `blockio.HelperImage` | blockio contract 1: `python3`, `sh`, `sleep`, `dmsetup`, `losetup` and `blockdev`; the engine runs the helper privileged with its `/dev`, and its kernel has loop devices and device-mapper with the `linear` target, and `error` or `delay` for the fault applied |
+| MON wall clock offset | `fault.ApplyClockOffset` on a MON armed with `ceph.ClockConfig` (see [Fault injection](fault-injection.md#offsetting-a-mons-wall-clock)) | `fault.ClockHelperImage` | clock contract 1: the libfaketime `default` build and its build manifest; the MON image needs glibc 2.34 or later |
+| Packet capture | `capture.Start` (see [Packet capture](capture.md)) | No default. Set `capture.Request.HelperImage`. | packet-capture contract 1: `sh`, `sleep`, `tcpdump` with the `cap_net_raw` file capability and `python3`, run as a non-root user; the engine grants `NET_RAW` to the helper |
 
 `NET_ADMIN` is granted only to the opt-in netem helper, not to the Ceph
 daemons. The netem extension does not require Docker's privileged mode. It delays, drops,
