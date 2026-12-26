@@ -6,9 +6,9 @@ WriteProbe times one small synchronous write a second beside the tests, and
 verdict compares its slow samples with the run times of the failed tests.
 
 The write replaces one block that is already allocated and calls fdatasync,
-so it waits for the device and not for a commit of the filesystem journal,
-which can include the data of other files. Even so, a write can wait behind a
-journal commit that waits for a container whose I/O a test limits. The probe
+so it waits for the device and forces no commit of the filesystem journal,
+which can include the data of other files. A write can still wait behind a
+commit that another process started and that waits for a container whose I/O a test limits. The probe
 therefore writes nothing while a container has an I/O limit: such a delay is
 the test's own. A record that is missing, failed or did not cover the whole run
 never counts as a stall.
@@ -32,7 +32,8 @@ BLOCK_BYTES = 4096
 # Samples at least this slow are kept one by one; the others only count in
 # the percentiles.
 SLOW_SECONDS = 0.5
-# A sample at least this slow is a runner storage stall.
+# A sample at least this slow is a runner storage stall. Ordinary hosted runs
+# stay below 0.3 s (docs/contributing/ci.md, "Runner storage stalls").
 STALL_SECONDS = 5.0
 # How long stop waits for a write that is still in flight.
 STOP_SECONDS = 25.0
