@@ -150,6 +150,37 @@ func TestWaitContextPollRetainsLatestCauseAndTransientSuccess(t *testing.T) {
 			t.Fatalf("deadline lost prior observation: %v calls=%d", err, calls)
 		}
 	})
+	t.Run("interrupted", func(t *testing.T) {
+		// The deadline passes inside the second check, as when a check starts
+		// at the deadline and ends before it observes anything.
+		ctx := clustertest.NewSignalDeadline(t.Context())
+		cause, interrupted := errors.New("native observation before timeout"), errors.New("interrupted check")
+		calls := 0
+		err := clusterutil.Poll(ctx, func() (bool, error) {
+			calls++
+			if calls == 1 {
+				return false, cause
+			}
+			ctx.Expire()
+			return false, errors.Join(interrupted, ctx.Err())
+		})
+		if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, cause) || errors.Is(err, interrupted) || calls != 2 {
+			t.Fatalf("interrupted check replaced the earlier failure: %v calls=%d", err, calls)
+		}
+	})
+	t.Run("only check interrupted", func(t *testing.T) {
+		ctx := clustertest.NewSignalDeadline(t.Context())
+		interrupted := errors.New("interrupted check")
+		calls := 0
+		err := clusterutil.Poll(ctx, func() (bool, error) {
+			calls++
+			ctx.Expire()
+			return false, errors.Join(interrupted, ctx.Err())
+		})
+		if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, interrupted) || calls != 1 {
+			t.Fatalf("the error of the only check was lost: %v calls=%d", err, calls)
+		}
+	})
 	t.Run("transient", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 		defer cancel()

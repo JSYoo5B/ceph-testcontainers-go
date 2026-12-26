@@ -140,7 +140,8 @@ func RLockMutex(ctx context.Context, mutex *sync.RWMutex) error {
 }
 
 // Poll calls check every half second until it reports success without an
-// error or ctx ends. The last error joins the context's error.
+// error or ctx ends. The last error joins the context's error. A check that
+// the end of ctx interrupted does not replace the failure of an earlier one.
 func Poll(ctx context.Context, check func() (bool, error)) error {
 	ticker := time.NewTicker(500 * time.Millisecond)
 	defer ticker.Stop()
@@ -150,7 +151,7 @@ func Poll(ctx context.Context, check func() (bool, error)) error {
 			return errors.Join(err, last)
 		}
 		ok, err := check()
-		if err != nil {
+		if err != nil && (last == nil || ctx.Err() == nil || !errors.Is(err, ctx.Err())) {
 			last = err
 		}
 		if err := ctx.Err(); err != nil {
