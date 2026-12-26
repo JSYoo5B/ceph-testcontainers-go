@@ -59,9 +59,8 @@ func (t monitorTopology) currentMonitor(handle *MonitorContainer) (*MonitorConta
 }
 
 // retainableMonitor is currentMonitor for an operation that keeps the MON's
-// membership and store. It refuses a MON whose removal has passed the point of
-// return: it left the monmap and its container is gone, so only
-// MonitorContainer.Remove or Terminate can finish.
+// membership and store. It refuses a MON that Remove confirmed out of the
+// monmap, which only MonitorContainer.Remove or Terminate can finish.
 // The caller holds c.mu.
 func (t monitorTopology) retainableMonitor(handle *MonitorContainer) (*MonitorContainer, error) {
 	cur, err := t.currentMonitor(handle)
