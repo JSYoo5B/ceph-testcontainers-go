@@ -118,8 +118,8 @@ The test logs the image and the clusters' Ceph versions.
    still lists the `removed` image.
 5. `resumed-bytes`, only when the snapshot completed after interruption at a positive checkpoint within the image, compares a successful
    destination export with the source's exact bytes.
-6. Only when neither unit reproduced: non-forced promotion succeeds, and the
-   next write and snapshot replicate back through the reverse link. A
+6. Only when both units were evaluated and neither reproduced: non-forced
+   promotion succeeds, and the next write and snapshot replicate back through the reverse link. A
    failure here fails the test.
 
 On a byte mismatch the `resumed-bytes` symptom classifies every 256 KiB
@@ -153,14 +153,17 @@ Native results (Linux amd64 host, Docker, aggregate images, one run each):
 | Squid 19.2.4, `ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.4-all` | `NOT_REPRODUCED` | `REPRODUCED`: object 37 old, 63 new | 426 s |
 | Tentacle 20.2.4, `ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all` | `NOT_REPRODUCED` | `REPRODUCED`: object 44 old, 63 new | 430 s |
 
-So the default image reproduces `demotion-resume` only, and a run on a
-release that fixes it still prints `resumed-bytes result=REPRODUCED`.
+So the default image reproduces `demotion-resume` only. A run on a release
+that fixes it prints a `resumed-bytes` result only after an interruption at a
+positive checkpoint; both such runs in the table printed
+`resumed-bytes result=REPRODUCED`. Without that interruption the run ends
+after the `demotion-resume` result and skips the promotion.
 
 The Experiments workflow compares a fixed image with the default run by
 result name. The default run reproduces `demotion-resume` alone, so that is
 the comparison target: a fixed image passes when it prints
 `demotion-resume result=NOT_REPRODUCED`. `resumed-bytes`, which only the
-fixed run reaches, is printed and not judged, so the dispatch says nothing
+fixed run can reach, is not judged when printed, so the dispatch says nothing
 about defect 2:
 
 ```sh
