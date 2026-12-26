@@ -156,10 +156,11 @@ func TestCPULimitRestoresAdmittedBaselines(t *testing.T) {
 // Writes wait for every replica to commit, so they alone can leave the OSD
 // below its CPU quota. As many reader threads therefore read one object each
 // in a loop: the OSD answers from its cache and the next read follows the
-// reply, so the OSD's CPU is what bounds them. A reader that fails, reads other
-// bytes or completes no read ends, and the report names it: without every
-// reader the window did not have its load. It prints one JSON object after
-// every thread returned.
+// reply, so the OSD's CPU is what bounds them. It prints one JSON
+// object after every thread returned. "finished" counts the threads that ran
+// to the end of the window: a thread that raised anywhere, or a reader that
+// got other bytes or completed no read, is missing from it, and "failure"
+// names the first one.
 const cpuLimitLoadScript = `import json,sys,threading,time,rados
 pool,secs,nthreads,size,tag=sys.argv[1],int(sys.argv[2]),int(sys.argv[3]),int(sys.argv[4]),sys.argv[5]
 c=rados.Rados(conffile='/etc/ceph/ceph.conf',conf={'rados_osd_op_timeout':'30','rados_mon_op_timeout':'30'})
@@ -169,7 +170,8 @@ lat=[]
 errs=[0]
 sub=[0]
 reads=[0]
-rfail=['']
+finished=[0]
+failure=['']
 payload=bytes((i*31+7)%251 for i in range(size))
 t0=int(time.monotonic()*1e9)
 end=t0+secs*1000000000
@@ -188,40 +190,46 @@ def work(k):
             except Exception:
                 with lock: errs[0]+=1
 def read(k):
+    n=0
     with c.open_ioctx(pool) as io:
         name='cpuload-%s-read-%d'%(tag,k)
-        n=0
-        fail=''
-        try:
-            io.write_full(name,payload)
-            while int(time.monotonic()*1e9)<end:
-                if io.read(name,size)!=payload: raise ValueError('read back other bytes')
-                n+=1
-            if n==0: raise ValueError('no read fit in the window')
-        except Exception as e:
-            fail='reader %d after %d reads: %r'%(k,n,e)
-        with lock:
-            reads[0]+=n
-            rfail[0]=rfail[0] or fail[:512]
-ths=[threading.Thread(target=f,args=(k,)) for f in (work,read) for k in range(nthreads)]
+        io.write_full(name,payload)
+        while int(time.monotonic()*1e9)<end:
+            if io.read(name,size)!=payload: raise ValueError('other bytes after %d reads'%n)
+            n+=1
+    if n==0: raise ValueError('no read fit in the window')
+    with lock: reads[0]+=n
+def run(f,k):
+    try:
+        f(k)
+    except Exception as e:
+        with lock: failure[0]=failure[0] or ('%s %d: %r'%(f.__name__,k,e))[:512]
+        return
+    with lock: finished[0]+=1
+ths=[threading.Thread(target=run,args=(f,k)) for f in (work,read) for k in range(nthreads)]
 for x in ths: x.start()
 for x in ths: x.join()
 c.shutdown()
 lat.sort()
-print(json.dumps({"completed":True,"wall_ns":int(time.monotonic()*1e9)-t0,"submitted":sub[0],"acked":len(lat),"errors":errs[0],"reads":reads[0],"read_failure":rfail[0],"p50_ns":lat[len(lat)//2] if lat else 0,"max_ns":lat[-1] if lat else 0}))
+print(json.dumps({"completed":True,"wall_ns":int(time.monotonic()*1e9)-t0,"submitted":sub[0],"acked":len(lat),"errors":errs[0],"reads":reads[0],"finished":finished[0],"failure":failure[0],"p50_ns":lat[len(lat)//2] if lat else 0,"max_ns":lat[-1] if lat else 0}))
 `
 
 type cpuLimitLoadReport struct {
-	Completed   bool   `json:"completed"`
-	WallNanos   int64  `json:"wall_ns"`
-	Submitted   int64  `json:"submitted"`
-	Acked       int64  `json:"acked"`
-	Errors      int64  `json:"errors"`
-	Reads       int64  `json:"reads"`
-	ReadFailure string `json:"read_failure"`
-	P50Nanos    int64  `json:"p50_ns"`
-	MaxNanos    int64  `json:"max_ns"`
+	Completed bool   `json:"completed"`
+	WallNanos int64  `json:"wall_ns"`
+	Submitted int64  `json:"submitted"`
+	Acked     int64  `json:"acked"`
+	Errors    int64  `json:"errors"`
+	Reads     int64  `json:"reads"`
+	Finished  int    `json:"finished"`
+	Failure   string `json:"failure"`
+	P50Nanos  int64  `json:"p50_ns"`
+	MaxNanos  int64  `json:"max_ns"`
 }
+
+// cpuLimitThreads is the number of writer threads of the workload, and of its
+// reader threads.
+const cpuLimitThreads = 8
 
 const cpuLimitPool = "tc-cpu"
 
@@ -344,7 +352,7 @@ func TestCPULimitThrottlesALiveOSD(t *testing.T) {
 		}
 		used := readCPULimitUsage(t, ctx, osd)
 		result, err := cluster.RunNativeCommand(ctx, client, ceph.NativeCommand{
-			Argv:    []string{"python3", "-c", cpuLimitLoadScript, cpuLimitPool, "10", "8", "65536", label},
+			Argv:    []string{"python3", "-c", cpuLimitLoadScript, cpuLimitPool, "10", strconv.Itoa(cpuLimitThreads), "65536", label},
 			Timeout: 3 * time.Minute, MaxStdout: 4 << 10, MaxStderr: 4 << 10, Label: "cpu limit load " + label,
 		})
 		if err != nil || result.ExitCode != 0 || !result.Complete() {
@@ -354,8 +362,8 @@ func TestCPULimitThrottlesALiveOSD(t *testing.T) {
 		if err := json.Unmarshal([]byte(harness.LastJSONLine(string(result.Stdout))), &report); err != nil || !report.Completed || report.Acked+report.Errors != report.Submitted {
 			t.Fatalf("%s window: workload report %.512s: %v", label, result.Stdout, err)
 		}
-		if report.Reads == 0 || report.ReadFailure != "" {
-			t.Fatalf("%s window: the read load was incomplete: %d reads: %s", label, report.Reads, report.ReadFailure)
+		if report.Finished != 2*cpuLimitThreads {
+			t.Fatalf("%s window: %d of %d load threads finished: %s", label, report.Finished, 2*cpuLimitThreads, report.Failure)
 		}
 		after, err := lease.Status(ctx)
 		if err != nil {
