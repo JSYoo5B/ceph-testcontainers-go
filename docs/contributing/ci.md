@@ -1724,15 +1724,20 @@ latency beside the tests. Each run handles a failure by that record:
 | Periodic | Fails | Fails as an infrastructure stall, without a retry |
 | Push to `develop`, other manual or scheduled runs | Fails | Fails, with the stall in the job summary |
 
-Periodic looks for flaky tests, and a retry would hide them. A sample entry
-with a stall is classified `runner_storage_stall`. It is not a pass, and its
-sample stays incomplete.
+Periodic looks for flaky tests, and a retry would hide them. A stall there is
+classified `runner_storage_stall` and is not a pass. In a sample, the entry's
+sample stays incomplete. In a full or representative run, the job fails, and
+the [durable history](#durable-history-and-classification) keeps the first
+failure but leaves the attempt out of the scenario outcomes.
 
 **The record.** `runner_stall.py` overwrites one 4 KiB block with `fdatasync`
 once a second, on the filesystem of Docker's data root. The block is already
-allocated, so the write itself forces no journal commit, which would include other files. While a container has an `io.max` limit, the probe skips
-its write and counts it in `skipped_while_limited`: a journal commit can wait
-for the throttled data of that container, and the probe would wait with it.
+allocated, so the write itself forces no journal commit, which would include
+other files. While a container has an `io.max` limit, a journal commit can
+wait for the throttled data of that container, and the probe would wait with
+it. The probe therefore skips its write then and counts it in
+`skipped_while_limited`. It also looks for a limit once a second during a slow
+write, and drops the write if it finds one (`discarded_while_limited`).
 `native/report.json` keeps the number of samples, their
 median, 99th percentile and maximum, and every sample of at least 0.5 s with
 its time, under `write_latency`. The probe writes 4 KiB
@@ -2345,8 +2350,10 @@ attempts by kind, the first failure, per-test `failed`/`ran` counts (only
 attempts whose log has the test's result) and a classification.
 
 `passed`, `assertion_failure`, `timeout` and `cleanup_failure` are scenario
-outcomes. `runner_failure`, `image_failure`, `cancelled` and `incomplete` are
-excluded.
+outcomes. `runner_failure`, `runner_storage_stall`, `image_failure`,
+`cancelled` and `incomplete` are excluded. An attempt is a
+`runner_storage_stall` only if native is its one failed phase and a
+[stall](#runner-storage-stalls) overlapped every failed test.
 
 | Classification | Scenario outcomes of the configuration |
 | --- | --- |
