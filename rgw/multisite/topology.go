@@ -340,6 +340,9 @@ func (f *Fixture) ZoneAdmin(ctx context.Context, name string, args ...string) ([
 // initialization fails rather than adopting an external zone.
 // Apply zonegroup sync policy changes and created placements first. Unapplied
 // changes cause ceph.ErrInvalidRequest before any zone or zonegroup is created.
+// The storage cluster of every attached zone must be available, because the
+// call first reads the committed period of each. A stopped gateway does not
+// prevent this read.
 // The metadata master's staging period follows the addition. One that already
 // held another edit is left as it is, and SyncGroup.Apply and Placement.Apply
 // keep refusing it.

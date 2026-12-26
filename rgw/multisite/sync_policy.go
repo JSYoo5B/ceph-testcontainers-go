@@ -181,9 +181,13 @@ func validRGWSyncStatus(status SyncGroupStatus) bool {
 
 // CreateSyncGroup stores a fresh empty group on the current owned metadata
 // master. Zonegroup changes require SyncGroup.Apply; bucket changes are dynamic
-// native metadata updates and need no period commit. A partial unconfirmed
-// handle cannot remove uncertain native configuration. Use Admin inspection or
-// terminate the disposable cluster after an ambiguous creation failure.
+// native metadata updates and need no period commit. For both scopes the
+// storage cluster of every attached zone must be available, because the call
+// first reads the committed period of each. Every change, Remove and Apply of
+// the group needs the same. A stopped gateway does not prevent this read.
+// A partial unconfirmed handle cannot remove uncertain native configuration.
+// Use Admin inspection or terminate the disposable cluster after an ambiguous
+// creation failure.
 //
 //purpose:construction,condition
 func (f *Fixture) CreateSyncGroup(ctx context.Context, scope SyncPolicyScope, config SyncGroupConfig) (*SyncGroup, error) {

@@ -129,7 +129,13 @@ func (f *Fixture) AddZonegroup(ctx context.Context, image string, config Zonegro
 // clusters cannot be adopted through AddZone. The final zone of a group and any
 // current realm/group master must first be replaced or promoted explicitly.
 // Partial period propagation/container cleanup can be retried with the same
-// name. Terminate also removes any remaining owned containers. Remaining gateway
+// name. Unlike a refusal for an unapplied change, which needs its Apply first,
+// a failed command, a lost reply or an ended context needs the retry before any
+// other period change in the realm. The failed call can have committed the
+// detachment and ended before the fixture recorded it. If a zonegroup sync group
+// has been applied and Placement.Apply publishes a new period before that retry,
+// every later RemoveZone fails and additions stay refused until Terminate.
+// Terminate also removes any remaining owned containers. Remaining gateway
 // application endpoints may change on bridge-mode reload.
 // After admission, removal has a six-minute limit.
 //
