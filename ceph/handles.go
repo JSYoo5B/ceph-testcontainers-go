@@ -58,6 +58,21 @@ func (t monitorTopology) currentMonitor(handle *MonitorContainer) (*MonitorConta
 	return nil, invalid(fmt.Errorf("monitor %s is not owned by this cluster, or this handle is stale", name))
 }
 
+// retainableMonitor is currentMonitor for an operation that keeps the MON's
+// membership and store. It refuses a MON that Remove confirmed out of the
+// monmap, which only MonitorContainer.Remove or Terminate can finish.
+// The caller holds c.mu.
+func (t monitorTopology) retainableMonitor(handle *MonitorContainer) (*MonitorContainer, error) {
+	cur, err := t.currentMonitor(handle)
+	if err != nil {
+		return nil, err
+	}
+	if t.removedMonitors[cur.DaemonName] {
+		return nil, invalidRequest("monitor %s is partly removed; retry MonitorContainer.Remove or terminate the cluster", cur.DaemonName)
+	}
+	return cur, nil
+}
+
 // currentManager checks, with Container.mu held, that handle is the MGR that the
 // cluster owns under its name now.
 func (r *memberRoster) currentManager(handle *ManagerContainer) (*ManagerContainer, error) {

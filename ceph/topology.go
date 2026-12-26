@@ -395,6 +395,12 @@ func (t monitorTopology) retireMonitor(ctx context.Context, handle *MonitorConta
 			return fmt.Errorf("remove monitor %s from native membership: %w", name, err)
 		}
 	}
+	// The MON is out of the monmap: from here only a retry of Remove or
+	// Terminate can finish, also when the container's deletion fails.
+	if t.removedMonitors == nil {
+		t.removedMonitors = make(map[string]bool)
+	}
+	t.removedMonitors[name] = true
 	// A failed AddMonitor can own a descriptor before any container or map
 	// member exists. Membership can also be gone after a previous removal
 	// succeeded but Docker cleanup failed. Neither case changes quorum.
@@ -403,10 +409,6 @@ func (t monitorTopology) retireMonitor(ctx context.Context, handle *MonitorConta
 			return fmt.Errorf("terminate removed monitor %s container: %w", name, classifyDispatched(ctx, err))
 		}
 	}
-	if t.removedMonitors == nil {
-		t.removedMonitors = make(map[string]bool)
-	}
-	t.removedMonitors[name] = true
 	// Removing a MON can elect a new leader after the membership command has
 	// committed. Keep cleanup ownership until a fresh native view confirms the
 	// remaining quorum and the control client's bootstrap addresses are copied.

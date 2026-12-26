@@ -14,6 +14,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/internal/monstore"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
@@ -622,5 +623,65 @@ func TestMonitorRemovalRetriesSkipOtherDeletedMonitors(t *testing.T) {
 	}
 	if control.removals != 2 || len(c.members.removedMonitors) != 0 {
 		t.Fatal("replayed or unfinished removal")
+	}
+}
+
+// A MON that a failed Remove took out of the monmap cannot keep its
+// membership, so Detach and Replace refuse it and leave the retry of Remove
+// usable.
+func TestMonitorPartlyRemovedRefusesDetachAndReplace(t *testing.T) {
+	failed := errors.New("synthetic failure after mon remove")
+	for name, fail := range map[string]func(*monitorLifecycleControl, *monitorLifecycleDaemon, error){
+		"container deletion":    func(_ *monitorLifecycleControl, d *monitorLifecycleDaemon, err error) { d.terminateErr = err },
+		"configuration refresh": func(c *monitorLifecycleControl, _ *monitorLifecycleDaemon, err error) { c.copyErr = err },
+	} {
+		t.Run(name, func(t *testing.T) {
+			control := &monitorLifecycleControl{members: []string{"a", "b", "c"}, quorum: []string{"a", "b", "c"}}
+			c := monitorLifecycleFixture(control)
+			c.settings.monitorVolume = true
+			daemon := &monitorLifecycleDaemon{}
+			b := &MonitorContainer{Container: daemon, DaemonName: "b", owner: c}
+			fail(control, daemon, failed)
+			c.members.roster.addMonitor("b", b)
+			store, err := c.monStores.Begin("b")
+			if err != nil {
+				t.Fatal(err)
+			}
+			attachment := &monstore.Attachment{ID: b.GetContainerID()}
+			store.Phase, store.Endpoint, store.Attachment = monstore.Bound, &monstore.Endpoint{}, attachment
+			if err := b.Remove(t.Context()); !errors.Is(err, failed) || slices.Contains(control.members, "b") {
+				t.Fatal(err)
+			}
+			calls, copies := len(control.calls), control.copies
+			detached, detachErr := b.Detach(t.Context())
+			replaced, replaceErr := b.Replace(t.Context())
+			if detached != nil || replaced != nil {
+				t.Fatalf("a partly removed monitor was detached (%v) or replaced (%v)", detached, replaced)
+			}
+			for _, err := range []error{detachErr, replaceErr} {
+				if !errors.Is(err, ErrInvalidRequest) || !strings.Contains(err.Error(), "retry MonitorContainer.Remove") {
+					t.Fatalf("refusal = %v, want ErrInvalidRequest that names the retry", err)
+				}
+			}
+			if len(control.calls) != calls || control.copies != copies || store.Attachment != attachment || c.members.roster.monitor("b") != b || c.monitorTopology().detachedMonitor("b") != nil {
+				t.Fatal("a refused call changed the monitor")
+			}
+			// A planned record settles without Docker; the release of a bound store is
+			// tested in package monstore.
+			store.Phase, store.Endpoint, store.Attachment = monstore.Planned, nil, nil
+			control.copyErr, daemon.terminateErr = nil, nil
+			if err := b.Remove(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			// The first native read of AddMonitor comes after its check of the name.
+			admitted := errors.New("name admitted")
+			control.quorumHook = func(context.Context, int) error { return admitted }
+			if _, err := c.AddMonitor(t.Context(), "b"); !errors.Is(err, admitted) {
+				t.Fatalf("AddMonitor of the removed name = %v", err)
+			}
+			if again, err := c.monStores.Begin("b"); err != nil || again == store {
+				t.Fatalf("a re-added b must get a new store: %v", err)
+			}
+		})
 	}
 }
