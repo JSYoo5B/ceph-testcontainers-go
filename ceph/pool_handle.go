@@ -514,8 +514,9 @@ func (p *Pool) WaitForPGCount(ctx context.Context, pgNum int) error {
 // eligible domains in the native CRUSH map. It reuses the pool's CreatePool
 // rule or an earlier rule from this method when its native steps match;
 // otherwise it creates tc-<pool>-placement-<hash>. Rules are not deleted, so
-// a pool can move back. Success means the pool references the rule; data
-// moves asynchronously. Until PG reports reflect the new map, WaitForClean
+// a pool can move back to one of these rules. A pool that leaves the shared
+// stretch mode rule cannot return to it.
+// Success means the pool references the rule; data moves asynchronously. Until PG reports reflect the new map, WaitForClean
 // can pass on the previous placement, so poll PGs for the expected up/acting
 // sets. Holding both nobackfill and norecover with override.SetOSDFlag keeps the
 // move incomplete; nobackfill alone does not stop log-based recovery of small

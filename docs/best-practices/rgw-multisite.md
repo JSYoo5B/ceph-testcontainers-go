@@ -423,10 +423,20 @@ and [Fault and Condition Reproduction](fault-and-condition-reproduction.md)).
 **Fixture:** opt in before the realm starts:
 
 ```go
-source := startCluster(t)
-destination := startCluster(t)
-ms, err := multisite.Run(ctx, cephImage, multisite.WithConfig(multisite.Config{
-	Source: source, Destination: destination,
+// IncrementalSync accepts only the releases listed below.
+const timingImage = "quay.io/ceph/ceph:v20.2.5"
+
+var clusters []*ceph.Container
+for range 2 {
+	cluster, err := ceph.Run(ctx, timingImage)
+	testcontainers.CleanupContainer(t, cluster)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clusters = append(clusters, cluster)
+}
+ms, err := multisite.Run(ctx, timingImage, multisite.WithConfig(multisite.Config{
+	Source: clusters[0], Destination: clusters[1],
 	Timing: multisite.TimingProfile{IncrementalSync: true},
 }))
 if ms != nil {
@@ -440,9 +450,9 @@ if err != nil {
 `IncrementalSync` sets `rgw_meta_sync_poll_interval` and
 `rgw_data_sync_poll_interval` to one second, instead of the twenty-second
 caught-up default, as arguments of the owned gateways, including zones added
-later. It is qualified for Ceph 19.2.7, 20.2.4, 20.2.5 and 21.2.1. Other releases return a
-qualification error after startup, and the partial fixture still needs
-termination. It does not accelerate initial full sync, new-bucket initial
+later. It is qualified for Ceph 19.2.7, 20.2.4, 20.2.5 and 21.2.1. Other releases
+return `ceph.ErrNotImplemented` after startup, and the partial fixture still
+needs termination. It does not accelerate initial full sync, new-bucket initial
 sync, lease ownership, failure backoff or retries, and sets no persistent
 configuration. The same `Timing` field exists in `TopologyConfig`, and
 `IncrementalSync` and `SyncLeasePeriod` are independent.
@@ -525,7 +535,10 @@ may change; a non-nil partial result returned with an error stays owned by
 the fixture. `RemoveZone` detaches a non-master zone and removes its gateway,
 but leaves the realm, users, pools and objects in that zone's cluster; the
 last zone of a zonegroup and the current masters must be replaced or promoted
-first. Do not edit periods or zones with `ZoneAdmin` while these calls run.
+first. It reads the committed period of every attached zone, including the
+leaving one, before it detaches anything. If the storage cluster of one of
+them is unavailable, restore access before you retry. Do not edit periods or
+zones with `ZoneAdmin` while these calls run.
 
 On Squid 19.2.5 and Tentacle 20.2.4 a gateway asked for a bucket held by
 another zonegroup answers `301` with a `Location` that names the gateway just

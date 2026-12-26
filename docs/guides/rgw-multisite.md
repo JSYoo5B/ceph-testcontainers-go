@@ -18,7 +18,7 @@ quotas) stays in [`rgw`](rgw.md), accounts in
    multisite.WithConfig(cfg))` for two zones (`Source` is the metadata master;
    both accept writes) or `multisite.WithTopologyConfig(topology)` for more zones and
    zonegroups. `img` is the gateway image. `AddZone`, `AddZonegroup` and
-   `RemoveZone` change the topology later.
+   `RemoveZone` [change the topology](#changing-the-topology) later.
 3. **Wait for the test user's metadata on each secondary** before handing
    its endpoint and credentials to a SUT that sends signed requests. `Run`
    creates the user on the master and exposes its keys on the gateways. Call
@@ -134,6 +134,28 @@ watch proves that a particular object arrived: compare the objects through
 the other zone. The lifecycle that every Watch shares (baseline, gaps,
 overflow and `Stop`) is in
 [watching state](contexts-and-cleanup.md#watching-state).
+
+## Changing the topology
+
+`AddZone`, `AddZonegroup` and `RemoveZone` commit a new period. Before you call
+one of them, apply every zonegroup sync change with `SyncGroup.Apply` and every
+created placement with `placement.Placement.Apply`. While one of them is not
+applied, the call returns `ceph.ErrInvalidRequest`. An addition is refused
+before it creates a zone or zonegroup, and a removal before it stops the
+gateway or changes the zonegroup.
+
+`RemoveZone` also needs access to the storage cluster of every attached zone,
+including the zone that leaves. It reads the committed period of each of them
+before it detaches anything, because any of them may hold a newer promotion.
+If one of these clusters is unavailable, the removal fails, and a retry fails
+the same way until access is restored. Remove a zone before you terminate its
+cluster.
+
+After a partial removal, retry with the same name. A partial zone or zonegroup
+returned with an error stays owned by the fixture, so terminate the fixture
+instead of adding the same name again.
+[More zones and zonegroups](../best-practices/rgw-multisite.md#more-zones-and-zonegroups)
+shows these calls in a test.
 
 ## Incremental sync timing
 

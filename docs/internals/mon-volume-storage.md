@@ -157,6 +157,10 @@ Implemented in `ceph/internal/monstore/generation.go`, tested Docker-free in
 `ceph/internal/monstore/generation_test.go` against a small fake of the container side
 (`monstore.Generations`). `startMonitorStore` calls `StartGeneration` for the
 first generation of a store, and `replaceMonitor` calls `ReplaceGeneration`.
+If an earlier replacement removed the old container without creating the next
+one, `replaceMonitor` calls `StartGeneration` directly. Detach calls
+`StopGeneration` and reopen calls `StartGeneration`, so a detached store has no
+container in between.
 
 - `StartGeneration`: the first generation formats a new store, a later one
   requires it. The pending attachment is published before the container is
@@ -220,9 +224,11 @@ the start of the new one.
 - Container side (`monstore.Generations`): `Create` makes the container without
   starting it, `Start`, `Observe` and `Hold` complete the port.
 - Guards: the generation and address symbols are used in production only by
-  the pinned callers (`StartGeneration`, and `StopGeneration` for a first
+  these callers: `StartGeneration`, and `StopGeneration` for a first
   generation that lost its host ports, from `ceph/mon_store_container.go`;
-  `ReplaceGeneration` from `ceph/mon_store_replace.go`) and
+  `ReplaceGeneration`, and `StartGeneration` for a retry without an old
+  container, from `ceph/mon_store_replace.go`; `StopGeneration` for detach and
+  `StartGeneration` for reopen from `ceph/mon_offline.go`; and
   `releaseAddressHold` from `monstore.Volume.release`, the files import no `sync`,
   the container side is called only from its pinned methods, a hold is released
   only by `releaseAddressHold`, `StartGeneration` holds, dispatches, creates,
@@ -239,6 +245,9 @@ the start of the new one.
 | `Run` (`runMonitor`, MON a) | `State.Begin`, `Volume.Create`, `StartGeneration` (format) | `mon.sh` recipe of `firstMonitorOptions` |
 | `AddMonitor` and the initial MONs (`startJoiningMonitor`) | `State.Begin`, `Volume.Create`, `StartGeneration` (format) | `mon-join.sh` recipe of `monitorJoinOptions` |
 | `MonitorContainer.Replace` (`replaceMonitor`) | `ReplaceGeneration`: checks, `StopGeneration`, `StartGeneration` (require) | `mon-join.sh` recipe with fresh join material, for MON a too |
+| `MonitorContainer.Replace` retried after the old container was removed (`replaceMonitor`) | `StartGeneration` (require) | the same recipe |
+| `MonitorContainer.Detach`, `Container.DetachMonitors` and `DetachMonitorsForRecovery` (`stopRetainedMonitor`) | `StopGeneration` | none |
+| `DetachedMonitor.Reopen` and `DetachedMonitors.Reopen` (`startRetained`) | `StartGeneration` (require) | `mon-join.sh` recipe, on the retained store and address |
 | `MonitorContainer.Remove` (`retireMonitor`) | `State.Retire`: release once nothing mounts the volume, then forget the record | none |
 | `Terminate` | `ReleaseStores`, `RetryStores` | none |
 

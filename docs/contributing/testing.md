@@ -27,7 +27,7 @@ exist only report a missing environment prerequisite of a local run, for
 example an undeclared `CEPH_TEST_NETWORK` mode (`harness.NetworkModes`), an
 engine without NBD (`TestDesktopRBDOverNBD`) or without the kernel RBD or
 CephFS client (`krbd_fixture`, `krbd_filesystem`, `cephfs_kernel_mount`,
-`kernel_client_recovery`), or the cgroup controls, memory or
+`kernel_client_diagnostics`, `kernel_client_recovery`), or the cgroup controls, memory or
 filesystem headroom of a resource scenario, or a host without `python3` for a
 pure fixture that compiles a script. CI counts every skip as a
 failure; see [CI](ci.md). A plain
@@ -97,7 +97,7 @@ external module preparation:
 | device-mapper `delay` and `flakey` | not built | the delay window of `TestBlockDeviceFault` is recorded as not eligible; it runs on GitHub-hosted runners |
 | FUSE | built in | `TestCephFSFuseMount` runs |
 | NBD | built in | `TestDesktopRBDOverNBD` (optional batch `desktop_capabilities`) maps an RBD image through `rbd-nbd` |
-| kernel RBD and kernel CephFS clients | not built | `rbd/krbd` and `cephfs/kernelmount` work after you load your own modules; their optional batches `krbd_fixture`, `krbd_filesystem`, `cephfs_kernel_mount` and `kernel_client_recovery` run then |
+| kernel RBD and kernel CephFS clients | not built | `rbd/krbd` and `cephfs/kernelmount` work after you load your own modules; their optional batches `krbd_fixture`, `krbd_filesystem`, `cephfs_kernel_mount`, `kernel_client_diagnostics` and `kernel_client_recovery` run then |
 
 No test or fixture operation loads a kernel module or changes a Desktop
 setting. To load modules that you build and supply, use the explicit
@@ -478,7 +478,8 @@ not by this suite.
 
 Features may rely only on what the official `quay.io/ceph/ceph` image ships,
 split into the roles that ceph-testcontainers-images defines (its
-`docs/ROLES.md` is the authority): `essential` (MON, MGR, OSD, `ceph` CLI),
+[role contract](https://github.com/JSYoo5B/ceph-testcontainers-images/blob/main/docs/IMAGE_REQUIREMENTS.md#roles)
+is the authority): `essential` (MON, MGR, OSD, `ceph` CLI),
 `client` (`rados`, `rbd`, Python bindings), `cephfs` (MDS, `cephfs-mirror`),
 `rbd-aux` (`rbd-mirror`, caches) and `rgw` (`radosgw`, `radosgw-admin`). The
 control container runs the `ceph` CLI from the essential image; `rados` and

@@ -163,8 +163,8 @@ if err != nil {
   same bucket admit up to twice the budget. A policy is not a cluster-wide
   request budget.
 - A bucket scope throttles every request to that bucket, whoever signs it.
-  The zero `RateLimitScope` throttles every request the user signs; it needs
-  Ceph 20 and returns `ceph.ErrUnsupported` on Squid, whose gateway never
+  The zero `RateLimitScope` throttles every request the user signs. Only
+  Squid refuses it, with `ceph.ErrUnsupported`, because its gateway never
   applies a user's policy.
 - `Restore` puts the prior policy back. For a user that stored no policy it
   stores the native default (every budget zero, disabled), because

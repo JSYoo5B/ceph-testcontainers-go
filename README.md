@@ -60,7 +60,7 @@ connections and state observations shared across services.
 Each package guide includes examples and links to related features.
 You can start each service on its own or combine several on one cluster.
 
-Additional packages: [`capture`](capture/README.md) · [`dashboard`](dashboard/README.md) · [`fault`](fault/README.md) · [`override`](override/README.md)
+Additional packages: [`capture`](capture/README.md) · [`config`](config/README.md) · [`dashboard`](dashboard/README.md) · [`fault`](fault/README.md) · [`override`](override/README.md)
 
 ## Documentation
 

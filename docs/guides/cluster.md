@@ -112,6 +112,7 @@ To direct a fault at a serving OSD, see [placement and faults](fault-injection.m
 
 Import `github.com/JSYoo5B/ceph-testcontainers-go/config` to decode YAML or JSON.
 See [Editing fixture files](fixture-files.md) for syntax and schema selection.
+A document can also [name values that the test supplies in Go](fixture-files.md#supply-go-values-by-name) or [describe a mirror between two clusters](fixture-files.md#decode-a-mirror-document).
 Copy a file from `config/examples` at your module's Git tag into your test package.
 The module cache does not populate your working directory.
 

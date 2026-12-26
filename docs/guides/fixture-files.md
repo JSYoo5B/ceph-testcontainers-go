@@ -34,6 +34,111 @@ Only legacy documents with integer Version accept an inline JSON schema hint. Fo
 
 Decode never fetches the schema.
 Keep credentials, TLS material, live clusters and callbacks in Go.
+The document [refers to them by name](#supply-go-values-by-name).
+
+## Supply Go values by name
+
+A Cluster document can name a configuration file, a TLS configuration or a container customizer that the test supplies in `config.Bindings`.
+
+| Document field | Binding | Effect |
+| --- | --- | --- |
+| `ConfigFile: [{Ref: site}]` | `ConfigFiles["site"]`, a path | Run reads the file as with `ceph.WithConfigFile`. Use `Text` instead of `Ref` to keep the settings in the document. |
+| `RGW.Gateways[].TLS: listener` | `TLS["listener"]`, an `rgw.TLSConfig` | The gateway serves HTTPS with that certificate and key. |
+| `Customizers: [labels]` | `Customizers["labels"]`, a testcontainers customizer | Run applies it to the first MON only. |
+
+```yaml
+cephtestcontainers: v1
+Cluster:
+  ConfigFile:
+    - Ref: site
+  RGW:
+    Gateways:
+      - Name: objects
+        TLS: listener
+  Customizers: [labels]
+```
+
+```go
+opt, err := config.Decode(data, config.Bindings{
+    ConfigFiles: map[string]string{"site": configPath},
+    TLS:         map[string]rgw.TLSConfig{"listener": tlsConfig},
+    Customizers: map[string]testcontainers.ContainerCustomizer{
+        "labels": testcontainers.WithLabels(map[string]string{"suite": "objects"}),
+    },
+})
+```
+
+Pass opt to `ceph.Run` or a service wrapper as usual.
+A name without a binding fails Decode with `ceph.ErrInvalidRequest`, before any file is read.
+Keep the bound files in place until Run returns, because Run reads them.
+`Customizers` accepts raw container customizers only.
+Pass fixture options such as `ceph.WithClusterConfig` and other decoded documents directly to their Run call.
+
+## Decode a mirror document
+
+An RBDMirror or CephFSMirror document describes a mirror between two live clusters.
+Start both clusters first and create the pool or the filesystems that the document names.
+Then bind the cluster names in `config.MirrorBindings` and pass the decoded option to the `Run` of `rbd/mirror` or `cephfs/mirror`.
+
+| Kind | Decoder | Daemon image for Run |
+| --- | --- | --- |
+| RBDMirror | `config.DecodeRBDMirror` | rbd-aux role or aggregate |
+| CephFSMirror | `config.DecodeCephFSMirror` | cephfs role or aggregate |
+
+For [rbd-mirror.fixture.yaml](../../config/examples/rbd-mirror.fixture.yaml), bind east and west to different clusters with the same network mode.
+
+```go
+opt, err := config.DecodeRBDMirror(data, config.MirrorBindings{
+    Clusters: map[string]*ceph.Container{"east": east, "west": west},
+})
+if err != nil {
+    t.Fatal(err)
+}
+link, err := rbdmirror.Run(ctx, mirrorImage, opt)
+if link != nil {
+    t.Cleanup(func() {
+        cleanup, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+        defer cancel()
+        if err := link.Terminate(cleanup); err != nil {
+            t.Error(err)
+        }
+    })
+}
+if err != nil {
+    t.Fatal(err)
+}
+```
+
+Register the cleanup of both clusters before this code.
+Test cleanups run in reverse order, so the mirror terminates while its clusters are still live.
+Terminate a partial mirror returned with an error in the same way.
+
+The decoded option is the complete `WithConfig` of the mirror, so do not add another one.
+Mirror documents accept neither `ImageOptions` nor `Customizers`.
+Pass the image and any daemon customizers to Run.
+
+[cephfs-mirror.fixture.yaml](../../config/examples/cephfs-mirror.fixture.yaml) also sets `OriginalProcessClientFactory: observer`.
+This optional field names a function that returns a Docker client.
+The mirror uses the client to observe the original daemon process when a removal is interrupted, and closes it.
+Omit the field to run without the observer, or bind the function.
+
+```go
+opt, err := config.DecodeCephFSMirror(data, config.MirrorBindings{
+    Clusters: map[string]*ceph.Container{"east": east, "west": west},
+    OriginalProcessClientFactories: map[string]func(context.Context) (*mobycl.Client, error){
+        "observer": func(ctx context.Context) (*mobycl.Client, error) {
+            docker, err := testcontainers.NewDockerClientWithOpts(ctx)
+            if err != nil {
+                return nil, err
+            }
+            return docker.Client, nil
+        },
+    },
+})
+```
+
+Here `mobycl` is `github.com/moby/moby/client`.
+See [RBD mirroring](rbd-mirror.md) and [CephFS mirroring](cephfs-mirror.md) for what to do with the running mirror.
 
 ## Select a snapshot
 
@@ -108,7 +213,7 @@ Remove the version or the kind to check required-field diagnostics.
 
 - Under Cluster, hover over OSDCount. Choose at most one of OSDCount, NoInitialOSDs and InitialOSDs. Try combining two to see a diagnostic. NetworkConfig.AddressFamily offers ipv4, ipv6, mapped and dual.
 - Under RGWMultisite, use Config with Source and Destination or TopologyConfig with either Zones or Zonegroups. Combining layouts is invalid. The [realm example](../../config/examples/realm.fixture.yaml) needs distinct live clusters named america and europe.
-- For either mirror bind east and west. The CephFS example also needs the observer process client factory. See [the binding requirements](../../config/README.md#mirror-setup).
+- For either mirror bind east and west. The CephFS example also needs the observer process client factory. See [Decode a mirror document](#decode-a-mirror-document).
 
 ### Editor checks
 

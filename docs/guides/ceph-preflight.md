@@ -59,7 +59,7 @@ The configured MemStore capacity cannot bound writes.
 
 ### Estimate the same options you launch
 
-Decode a document with [config.Decode](../../config/README.md) if needed.
+Decode a document with [config.Decode](cluster.md#fixture-configuration-files) if needed.
 Combine it with Go options once. Pass the same image, option slice and
 wrapper choice to the estimator and to startup. For example, with a
 Tentacle 20.2.5 official split image set containing essential and client:

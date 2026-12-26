@@ -88,6 +88,9 @@ points that take them: the `Run` groups (`ceph.ClusterConfig`, `ceph.ImageOption
 `rbd`, `cephfs` and `rgw` `Run` functions keep the testcontainers signature:
 `Run` is the testcontainers-compatible entry point and its single trailing
 variadic is the only place for configuration.
+When you add an option, also decide how fixture files express it, as
+[Reviewing a new Run option](../../config/README.md#reviewing-a-new-run-option)
+describes.
 
 - **The grouped-carrier pattern (used by every Ceph configuration group).** A
   group is a plain value type with unexported fields and chainable,
@@ -285,7 +288,10 @@ keeps its store. The combination rule lives in `Run`: a volume store needs
 IPv4 addresses, because a replacement MON binds the address the monmap pins.
 
 - **Rules applied.** The zero value changes nothing. Two `WithMonitorStorage`
-  options that both set the volume are refused.
+  options that both set the volume are refused. `WithFilesystemLimit` takes a
+  positive size, and two options that both set it are refused even when equal.
+  Within one value a later call replaces the earlier one. `Run` refuses the
+  limit together with `WithVolume`, also when they come from two options.
 - **No slice or map member**, so a struct copy is independent.
 
 ### What stays a function

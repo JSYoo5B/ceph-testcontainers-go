@@ -202,7 +202,7 @@ container, and the owned volume is discarded like that of any other OSD.
 
 1. Admit the native registration with the captured UUID.
 2. Refuse an instance that a network profile, network interruption, container
-   pause, or CPU, I/O or memory limit lease still holds. Their undo needs the
+   pause or crash fault, or CPU, I/O or memory limit lease still holds. Their undo needs the
    container that detach removes, so the caller restores them first. A lease
    that has completed does not count.
 3. Fence the Docker instance against new native commands and drain its tracked
@@ -228,6 +228,8 @@ The preflight only reads. It requires the store identity, keyring and block
 inode and size to equal what detach recorded, the served FSID to match, the
 MON registration to hold the same UUID and be down, and `auth get-key` for the
 OSD to equal the stored key. Any refusal leaves the OSD detached.
+A completed `OSDOfflineTool.GrowBlock` updates the recorded block size, so
+reopen then compares the grown size.
 
 After the preflight the `DetachedOSD` is consumed before the container is
 requested. A new descriptor is published, the ordinary launch recipe is built

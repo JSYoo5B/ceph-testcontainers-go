@@ -2121,8 +2121,8 @@ a republished tag grew, left less than the runtime allowance.
 With no matching budget, `auto` skips cleanup only on verified Linux amd64
 storage with 100,000 free inodes and 30% plus 16 GiB available on each
 filesystem. The 8 GiB image and 8 GiB runtime allowances each exceed three
-times the largest observed net use (2.2 GiB across pulls and tests in the
-Short, Topology and Release sample in #1782). Endpoints miss transient
+times the largest observed net use (2.2 GiB across pulls and tests in a
+[sample of Short, Topology and Release jobs](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1782)). Endpoints miss transient
 peaks, so these are conservative limits, not measured peaks. The same
 limits gate cleanup and supplemental cleanup. After pulls, 8 GiB above
 the MON floor must remain. A skip records `conservative-headroom` and

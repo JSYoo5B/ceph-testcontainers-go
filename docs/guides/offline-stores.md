@@ -20,6 +20,8 @@ Docker API **1.45 or newer** on both the engine and the effective client.
 Even a newer engine can receive requests pinned to 1.43. Remove an obsolete
 pin with `unset DOCKER_API_VERSION` and restart the test process to allow
 negotiation. If the engine itself is too old, use a newer engine.
+[Before detaching a store](ceph-preflight.md#before-detaching-a-store) shows
+how a test checks this and the tools of the chosen image.
 
 `OpenOfflineTool` checks the client API before creating the tool. An
 incompatible version returns `ceph.ErrEnvironmentUnavailable` and leaves
@@ -316,6 +318,8 @@ This deliberately interrupts the whole cluster. Keep the cluster's
    sh, cat, sleep, ceph-kvstore-tool and ceph-monstore-tool for isolated inspection.
    Reopen checks the captured map, key and RocksDB metadata before starting
    the retained stores at their pinned addresses. It waits for full quorum.
+   If it fails because an internal inspection tool did not close, call it
+   again with a fresh context to finish that cleanup.
    On partial detach or startup failure, terminate the cluster. Check
    `cluster.Ceph(ctx, "status")`, membership, addresses, FSID, auth and OSD
    IDs and UUIDs before resuming the test.
