@@ -59,6 +59,8 @@ type rgwSyncCLI struct {
 	onExec func(context.Context, []string)
 	// loseRemovalReply fails the next zonegroup remove after it is stored.
 	loseRemovalReply bool
+	// loseCommitReply fails the next period update --commit after it is stored.
+	loseCommitReply bool
 }
 
 func (*rgwSyncCLI) Terminate(context.Context, ...testcontainers.TerminateOption) error { return nil }
@@ -162,6 +164,10 @@ func (c *rgwSyncCLI) Exec(ctx context.Context, args []string, opts ...tcexec.Pro
 		if slices.Contains(args, "--commit") {
 			c.commitStaging()
 			result = c.current
+			if c.loseCommitReply {
+				c.loseCommitReply = false
+				return 0, nil, errors.New("commit reply lost")
+			}
 		}
 	case syncTestCommand(args, "period", "commit"):
 		c.commitStaging()
@@ -819,13 +825,28 @@ func storePlacement(cli *rgwSyncCLI) {
 	cli.group["placement_targets"] = []any{map[string]any{"name": "unapplied"}}
 }
 
-// publishStoredZonegroup commits the stored zonegroup as Placement.Apply does
-// for the placement of storePlacement.
-func publishStoredZonegroup(f *Fixture, cli *rgwSyncCLI) {
+// commitStoredZonegroup commits the stored zonegroup and returns the call that
+// records the commit. Placement.Apply does both for the placement of
+// storePlacement; when its readback fails, only its retry records.
+func commitStoredZonegroup(f *Fixture, cli *rgwSyncCLI) (record func()) {
 	before := syncJSONClone(cli.current)
 	nextPeriod(cli)
 	cli.current["period_map"].(map[string]any)["zonegroups"] = []any{syncJSONClone(cli.group)}
-	gwbase.RecordPlacementCommit(f.realm.config.Source, before, syncJSONClone(cli.current))
+	after := syncJSONClone(cli.current)
+	return func() { gwbase.RecordPlacementCommit(f.realm.config.Source, before, after) }
+}
+
+// applySyncGroup applies a new zonegroup sync group, which gives the fixture a
+// policy baseline.
+func applySyncGroup(t *testing.T, f *Fixture) {
+	t.Helper()
+	g, err := f.CreateSyncGroup(t.Context(), SyncPolicyScope{}, SyncGroupConfig{ID: "owned", Status: SyncAllowed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Apply(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestZoneRemovalRequiresAppliedZonegroupChanges(t *testing.T) {
@@ -847,12 +868,12 @@ func TestZoneRemovalRequiresAppliedZonegroupChanges(t *testing.T) {
 	for name, change := range map[string]func(*testing.T, *Fixture, *rgwSyncCLI) func(){
 		"placement": func(_ *testing.T, f *Fixture, cli *rgwSyncCLI) func() {
 			storePlacement(cli)
-			return func() { publishStoredZonegroup(f, cli) }
+			return func() { commitStoredZonegroup(f, cli)() }
 		},
 		"placement with a sync group": func(t *testing.T, f *Fixture, cli *rgwSyncCLI) func() {
-			apply(t, createGroup(t, f))
+			applySyncGroup(t, f)
 			storePlacement(cli)
-			return func() { publishStoredZonegroup(f, cli) }
+			return func() { commitStoredZonegroup(f, cli)() }
 		},
 		"sync group": func(t *testing.T, f *Fixture, _ *rgwSyncCLI) func() {
 			g := createGroup(t, f)
@@ -918,6 +939,84 @@ func TestZoneRemovalRetriesAfterALostReply(t *testing.T) {
 	}
 	if len(f.Zones()) != 1 {
 		t.Fatalf("zones after removal: %+v", f.Zones())
+	}
+}
+
+// A removal started from an unrecorded committed change could never finish,
+// because recordTopologyCommit refuses the change after the detachment.
+func TestZoneRemovalRequiresRecordedCommittedChanges(t *testing.T) {
+	f, cli, _, leaving := newRGWSyncTestFixture()
+	applySyncGroup(t, f)
+	f.realm.config.Destination = nil // Without a cluster the gateway is terminated directly.
+	leaving.running = true
+	storePlacement(cli)
+	record := commitStoredZonegroup(f, cli)
+	stored, committed := syncJSONClone(cli.group), syncJSONClone(cli.current)
+	stops := leaving.stops
+	for range 2 {
+		if err := f.RemoveZone(t.Context(), "destination"); !errors.Is(err, ceph.ErrInvalidRequest) {
+			t.Fatalf("removal accepted an unrecorded committed change: %v", err)
+		}
+	}
+	if !leaving.running || leaving.stops != stops || len(f.topology.removed) != 0 || !reflect.DeepEqual(syncJSONClone(cli.group), stored) || !reflect.DeepEqual(syncJSONClone(cli.current), committed) {
+		t.Fatal("a refused removal changed the topology")
+	}
+	record()
+	if err := f.RemoveZone(t.Context(), "destination"); err != nil {
+		t.Fatalf("removal after the change was recorded: %v", err)
+	}
+	if len(f.Zones()) != 1 {
+		t.Fatalf("zones after removal: %+v", f.Zones())
+	}
+}
+
+func TestZoneRemovalWithSyncGroupRetriesAfterALostReply(t *testing.T) {
+	for name, lose := range map[string]func(*rgwSyncCLI){
+		"zonegroup remove": func(cli *rgwSyncCLI) { cli.loseRemovalReply = true },
+		"period commit":    func(cli *rgwSyncCLI) { cli.loseCommitReply = true },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, cli, _, _ := newRGWSyncTestFixture()
+			shortIDs := []any{map[string]any{"key": "source-id", "val": json.Number("1")}, map[string]any{"key": "dest-id", "val": json.Number("2")}}
+			cli.current["period_map"].(map[string]any)["short_zone_ids"] = shortIDs
+			applySyncGroup(t, f)
+			f.realm.config.Destination = nil // Without a cluster the gateway is terminated directly.
+			base := f.syncBase
+			lose(cli)
+			if err := f.RemoveZone(t.Context(), "destination"); err == nil || len(cli.group["zones"].([]any)) != 1 {
+				t.Fatalf("expected a stored removal without a reply: %v", err)
+			}
+			committed := syncPeriodGroups(cli.current)[0]
+			if len(committed["zones"].([]any)) == 1 {
+				// A native period update drops the short ID of the absent zone.
+				cli.current["period_map"].(map[string]any)["short_zone_ids"] = shortIDs[:1]
+			}
+			// Only the leaving zone may be absent; no other committed change is accepted.
+			refused := func(change string) {
+				t.Helper()
+				if err := f.RemoveZone(t.Context(), "destination"); !errors.Is(err, ceph.ErrInvalidRequest) || !reflect.DeepEqual(f.syncBase, base) {
+					t.Fatalf("retry accepted an unrecorded committed %s change: %v", change, err)
+				}
+			}
+			cli.current["period_config"] = map[string]any{"foreign": true}
+			refused("period config")
+			cli.current["period_config"] = map[string]any{}
+			// The change of a remaining zone is stored and committed.
+			remaining := []map[string]any{committed["zones"].([]any)[0].(map[string]any), cli.group["zones"].([]any)[0].(map[string]any)}
+			for _, zone := range remaining {
+				zone["sync_from_all"] = false
+			}
+			refused("remaining zone")
+			for _, zone := range remaining {
+				delete(zone, "sync_from_all")
+			}
+			if err := f.RemoveZone(t.Context(), "destination"); err != nil {
+				t.Fatal(err)
+			}
+			if len(f.Zones()) != 1 {
+				t.Fatalf("zones after removal: %+v", f.Zones())
+			}
+		})
 	}
 }
 
