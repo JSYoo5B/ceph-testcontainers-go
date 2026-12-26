@@ -775,6 +775,12 @@ class ClassifyTest(unittest.TestCase):
         if result == "failed":
             job.phases(native="failure")
             job.native(FAILING_LOG, "native-test-failure", 40.0)
+        elif result in ("stall", "no-stall", "stall-and-cleanup"):
+            job.phases(native="failure", **({"cleanup": "failure"} if result == "stall-and-cleanup" else {}))
+            job.native(FAILING_LOG, "native-test-failure", 40.0)
+            report = json.loads((job.scenario / "native/report.json").read_text())
+            report["runner_stall"] = {"stalled": result != "no-stall", "reason": None, "tests": {}}
+            write(job.scenario / "native/report.json", report)
         elif result == "other-failure":
             job.phases(native="failure")
             job.native(PASSING_LOG.replace("--- PASS: TestRBDSnapshot", "--- FAIL: TestRBDSnapshot"), "native-test-failure")
@@ -852,6 +858,28 @@ class ClassifyTest(unittest.TestCase):
         self.assertEqual((config["attempts"], config["failed"]), (1, 0))
         self.assertEqual(config["excluded"], {"image_failure": 1})
         self.assertEqual(history.attempt_kind(self.attempt("failed", "3")), "assertion_failure")
+
+    def test_a_runner_storage_stall_is_apart_from_an_ordinary_failure(self):
+        rows = [self.attempt("passed", "1"), self.attempt("stall", "2"), self.attempt("passed", "3")]
+        self.assertEqual(history.attempt_kind(rows[1]), "runner_storage_stall")
+        # The first failure stays as it was, and the attempt did not pass.
+        self.assertEqual(rows[1]["outcome"]["status"], "failed")
+        self.assertEqual((rows[1]["first_failure"]["classification"], rows[1]["first_failure"]["test"],
+                          rows[1]["first_failure"]["runner_stall"]), ("native-test-failure", "TestRBDRecovery", True))
+        config = self.only_config(rows)
+        self.assertEqual((config["attempts"], config["passed"], config["failed"]), (2, 2, 0))
+        self.assertEqual(config["excluded"], {"runner_storage_stall": 1})
+        self.assertEqual(config["classification"], "confirmed_pass")
+        self.assertEqual(config["tests"]["TestRBDRecovery"], {"failed": 0, "ran": 2})
+        summary = history.summarize(rows)["profiles"][PROFILE["id"] + "@20.2.5"]
+        self.assertEqual(summary["failures_by_classification"], {"native:runner_storage_stall": 1})
+
+        ordinary = [rows[0], self.attempt("no-stall", "4")]
+        self.assertEqual(history.attempt_kind(ordinary[1]), "assertion_failure")
+        self.assertNotIn("runner_stall", ordinary[1]["first_failure"])
+        self.assertEqual(self.only_config(ordinary)["classification"], "suspected_intermittent")
+        # A stall does not excuse another failed phase.
+        self.assertEqual(history.attempt_kind(self.attempt("stall-and-cleanup", "5")), "assertion_failure")
 
     def test_test_image_preparation_failure_is_an_image_failure_with_its_classification(self):
         job = Job(self.root / "test-images").passing()
