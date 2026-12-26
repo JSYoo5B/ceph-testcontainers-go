@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -107,6 +108,20 @@ func adminExitFailure(report supervised.Report, errnoStdout []byte) error {
 	return redactAdminFailure(err, failure, crash, output, events)
 }
 
+// AdminDiagnosis is what the error of a radosgw-admin run says about where the
+// command was when it ended, in this package's words and without native
+// output. A caller that replaces such an error with a redacted one of its own
+// can repeat it.
+type AdminDiagnosis struct {
+	text string
+	// Report is the fatal signal report of a command that died of a signal,
+	// or the whole description of one that the supervisor stopped. It is
+	// empty for an ordinary exit.
+	Report string
+}
+
+func (d *AdminDiagnosis) Error() string { return d.text }
+
 func redactAdminFailure(err error, failure *ceph.NativeFailure, details ...string) error {
 	// A command that died of a signal reported no errno: an "(N) text" in
 	// its output is of an event in its dump, such as the reply to a read of
@@ -115,13 +130,12 @@ func redactAdminFailure(err error, failure *ceph.NativeFailure, details ...strin
 		failure.Errno = ""
 	}
 	exit := ceph.NativeFailure{Program: "radosgw-admin", ExitCode: failure.ExitCode, Errno: failure.Errno}
+	report := strings.Join(slices.DeleteFunc(slices.Clone(details), func(detail string) bool { return detail == "" }), "; ")
 	text := exit.Error()
-	for _, detail := range details {
-		if detail != "" {
-			text += "; " + detail
-		}
+	if report != "" {
+		text += "; " + report
 	}
-	return clusterutil.Quiet(fmt.Errorf("%s; native output is redacted", text), err)
+	return clusterutil.Quiet(&AdminDiagnosis{text: text + "; native output is redacted", Report: report}, err)
 }
 
 // The fatal signal report that Ceph's signal handler writes to standard error
@@ -455,7 +469,7 @@ func adminReportFailure(report supervised.Report, limit int, errnoStdout []byte)
 				text += "; " + detail
 			}
 		}
-		return &ceph.OperationError{Kind: ceph.ErrNativeFailure, Op: "radosgw-admin", Err: errors.New(text)}
+		return &ceph.OperationError{Kind: ceph.ErrNativeFailure, Op: "radosgw-admin", Err: &AdminDiagnosis{text: text, Report: text}}
 	case report.ExitCode != 0:
 		return adminExitFailure(report, errnoStdout)
 	}

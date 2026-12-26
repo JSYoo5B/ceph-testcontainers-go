@@ -325,3 +325,49 @@ func TestBucketGatewayAdmission(t *testing.T) {
 		t.Fatalf("unsafe user read: %v", err)
 	}
 }
+
+// A bucket stats that died of a signal, or that was stopped at its deadline,
+// left no other evidence than its report: the public error keeps the signal
+// and the backtrace, without native output.
+func TestBucketStatsFailureKeepsTheSignalReport(t *testing.T) {
+	const report = "ERROR: secret PRIVATE\n*** Caught signal (%s) **\n in thread 7f0e5c0d5980 thread_name:io_context_pool\n" +
+		" 1: /lib64/libc.so.6(+0x8b3ba) [0x7f0e5d08b3ba]\n 2: (librados::Rados::shutdown()+0x2e1) [0x5560f1d07e41]\n 3: main()\n"
+	const frames = "libc.so.6(+0x8b3ba) < librados::Rados::shutdown+0x2e1 < main"
+	for _, tc := range []struct {
+		name     string
+		response rgwAdminResponse
+		want     []string
+		exitCode int
+	}{
+		{"crashed", rgwAdminResponse{code: 139, data: fmt.Sprintf(report, "Segmentation fault")}, []string{
+			"read RGW bucket identity (bucket stats): radosgw-admin exited 139; ",
+			"radosgw-admin reported fatal signal Segmentation fault in thread io_context_pool, backtrace " + frames,
+			"; native output is redacted",
+		}, 139},
+		{"stopped", rgwAdminResponse{code: 134, stopped: true, data: fmt.Sprintf(report, "Aborted")}, []string{
+			"read RGW bucket identity (bucket stats); radosgw-admin still ran after ",
+			"when it was stopped, thread io_context_pool was in " + frames,
+		}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gateway, _ := newRGWAdminTestGateway(Config{}, tc.response)
+			_, native := gateway.Admin(t.Context(), "bucket", "stats", "--bucket", "b")
+			err := bucketReadError(t.Context(), native)
+			requireNoSecret(t, err)
+			for _, want := range tc.want {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error lacks %q: %v", want, err)
+				}
+			}
+			for _, leaked := range []string{"0x7f0e5d08b3ba", "/lib64"} {
+				if strings.Contains(err.Error(), leaked) {
+					t.Errorf("error exposes %q: %v", leaked, err)
+				}
+			}
+			var failure *ceph.NativeFailure
+			if !errors.Is(err, ceph.ErrNativeFailure) || errors.As(err, &failure) != (tc.exitCode != 0) || failure != nil && failure.ExitCode != tc.exitCode {
+				t.Errorf("classification of %v: %#v", err, failure)
+			}
+		})
+	}
+}
