@@ -311,6 +311,22 @@ func (f *Fixture) requireAppliedPolicy() error {
 	return nil
 }
 
+// requireRecordedPolicy refuses a committed period that holds a policy change
+// the fixture did not record, because recordTopologyCommit would refuse it
+// after the topology has changed. retry marks a removal that an earlier attempt
+// began: it can have committed the detachment and lost the reply, so zone
+// membership may differ as recordTopologyCommit permits.
+func (f *Fixture) requireRecordedPolicy(current map[string]any, retry bool) error {
+	if f.syncBase == nil {
+		return nil
+	}
+	base := f.policyBaseline(current)
+	if syncPeriodPolicyEqual(base, current) || retry && samePoliciesAfterTopology(base, current) {
+		return nil
+	}
+	return servicehook.Invalid(errors.New("RGW current period changed outside this fixture"))
+}
+
 // A placement is recorded on the cluster that was master at publication.
 // Merge the histories by realm epoch, keeping publication order within a
 // single master term. Include a just-detached writer until its topology

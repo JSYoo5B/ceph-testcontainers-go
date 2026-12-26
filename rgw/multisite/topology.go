@@ -508,8 +508,8 @@ func (f *Fixture) additionMaster(ctx context.Context, name string) (*rgwZoneStat
 	if err := f.checkZonePeriod(period, master, f.zoneStates()); err != nil {
 		return nil, err
 	}
-	if f.syncBase != nil && !syncPeriodPolicyEqual(f.policyBaseline(current.native), current.native) {
-		return nil, servicehook.Invalid(errors.New("RGW current period changed outside this fixture"))
+	if err := f.requireRecordedPolicy(current.native, false); err != nil {
+		return nil, err
 	}
 	// A lost creation reply can leave a stored change without an owned handle.
 	if err := f.checkStoredZonegroups(ctx, master, current.native, ""); err != nil {

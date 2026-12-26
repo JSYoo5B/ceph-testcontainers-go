@@ -144,6 +144,12 @@ applied, the call returns `ceph.ErrInvalidRequest`. An addition is refused
 before it creates a zone or zonegroup, and a removal before it stops the
 gateway or changes the zonegroup.
 
+An `Apply` that returns an error can still have committed its period. Retry it
+on the same handle until it succeeds. Once a zonegroup sync group is applied,
+the three calls also return `ceph.ErrInvalidRequest` while the committed period
+holds a policy change that the fixture did not record, such as one from an
+unfinished `Apply` or from another client.
+
 `RemoveZone` also needs access to the storage cluster of every attached zone,
 including the zone that leaves. It reads the committed period of each of them
 before it detaches anything, because any of them may hold a newer promotion.

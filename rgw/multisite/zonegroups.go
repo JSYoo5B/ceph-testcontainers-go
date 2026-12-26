@@ -121,6 +121,9 @@ func (f *Fixture) AddZonegroup(ctx context.Context, image string, config Zonegro
 // Apply zonegroup sync policy changes and created placements first. Unapplied
 // changes cause ceph.ErrInvalidRequest before the gateway stops or the
 // zonegroup changes, because the removal would publish them.
+// Once a zonegroup sync group is applied, a policy change that the committed
+// period holds but the fixture did not record is refused the same way. Retry an
+// Apply that failed after its commit until it succeeds, then remove the zone.
 // The realm, zone configuration, users, pools and stored objects remain in its
 // storage cluster; this is not a destructive zone/pool purge. Detached names and
 // clusters cannot be adopted through AddZone. The final zone of a group and any
@@ -166,6 +169,9 @@ func (f *Fixture) RemoveZone(ctx context.Context, name string) error {
 		if recorded != nil {
 			// An earlier attempt can have stored the change and lost its reply.
 			leaving = recorded.state.ID
+		}
+		if err := f.requireRecordedPolicy(current.native, recorded != nil); err != nil {
+			return err
 		}
 		if err := f.checkStoredZonegroups(ctx, master, current.native, leaving); err != nil {
 			return err
