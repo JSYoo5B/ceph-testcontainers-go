@@ -98,7 +98,7 @@ func (h *cgroupHelper) track(err error) {
 // settled refuses an observation while a command is unsettled.
 func (h *cgroupHelper) settled() error {
 	if h.pending != nil {
-		return fmt.Errorf("restore the unsettled %s operation before reading status", h.name)
+		return nshelper.InvalidRequest("restore the unsettled %s operation before reading status", h.name)
 	}
 	return nil
 }
@@ -123,9 +123,11 @@ func (h *cgroupHelper) isComplete(ctx context.Context) (bool, error) {
 
 // release settles the lease in order: it cancels an unsettled command,
 // restores a sent change with restore while the admitted generation still
-// runs, and removes the helper. A stopped or removed target has no runtime
-// value to restore; a restarted one is refused. Each confirmed step is kept,
-// so a retry resumes after it, and a completed lease releases nothing.
+// runs, and removes the helper. A missing helper counts as cancelled: the
+// command ended with its container. A stopped or removed target has no
+// runtime value to restore; a restarted one is refused. Each confirmed step
+// is kept, so a retry resumes after it, and a completed lease releases
+// nothing.
 func (h *cgroupHelper) release(ctx context.Context, restore func(context.Context) error) error {
 	if err := lockMutex(ctx, &h.mu); err != nil {
 		return err
@@ -135,7 +137,7 @@ func (h *cgroupHelper) release(ctx context.Context, restore func(context.Context
 		return nil
 	}
 	if h.pending != nil {
-		if err := h.cancel(ctx, h.helper, h.name+" controller", h.pending.Marker); err != nil {
+		if err := h.cancel(ctx, h.helper, h.name+" controller", h.pending.Marker); err != nil && !errdefs.IsNotFound(err) {
 			return err
 		}
 		h.pending = nil

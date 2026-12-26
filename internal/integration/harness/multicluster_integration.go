@@ -132,3 +132,23 @@ func StopMultiClusterSource(t *testing.T, ctx context.Context, source *ceph.Cont
 	}
 	t.Log("source MON/OSDs and optional MDS/RGW stopped; destination reads must use its own data")
 }
+
+// SiteCluster starts an independent single-OSD site member with an external
+// client. Regional clusters use the same names, with quorum opposite the OSD.
+func SiteCluster(t *testing.T, zoned bool) (*ceph.Container, testcontainers.Container) {
+	t.Helper()
+	if zoned {
+		c := NewRegionalCluster(t, ceph.Run, ceph.WithZoneConfig(RegionalZoneConfig(t)), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithInitialOSDs(ceph.OSDConfig{Zone: "b"})))
+		return c, RegionalClient(t, t.Context(), c, "a")
+	}
+	c := NewRegionalCluster(t, ceph.Run, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)))
+	image, _ := IntegrationImages(t)
+	client, err := testcontainers.Run(t.Context(), NativeClientImage(t, image), c.WithClient(), ceph.WithIdleEntrypoint())
+	if client != nil {
+		CleanupMultiClusterContainer(t, client)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c, client
+}

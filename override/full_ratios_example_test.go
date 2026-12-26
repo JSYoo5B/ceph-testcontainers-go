@@ -8,7 +8,7 @@ import (
 )
 
 func ExampleSetFullRatios() {
-	const image = "quay.io/ceph/ceph:v20.2.5"
+	const image = "quay.io/ceph/ceph:v20.2.6"
 	ctx := context.Background()
 	cluster, err := ceph.Run(ctx, image)
 	if cluster != nil {

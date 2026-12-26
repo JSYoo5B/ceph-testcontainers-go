@@ -12,7 +12,7 @@ on:
       - 'internal/integration/goceph/**'
   pull_request:
     branches: [develop]
-    types: [opened, synchronize, reopened, edited, labeled]
+    types: [opened, synchronize, reopened, labeled]
     paths-ignore:
       - 'docs/**'
       - '*.md'
@@ -42,6 +42,7 @@ jobs:
       # hold the account's runners.
       max_parallel: 2
       check_name: Multicluster
+      retry_stalls: ${{ github.event_name == 'pull_request' }}
       changed_since: >-
         ${{ github.event_name == 'pull_request' &&
         !contains(github.event.pull_request.labels.*.name, 'ci:full') &&

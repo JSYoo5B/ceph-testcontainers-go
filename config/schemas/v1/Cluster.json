@@ -1,0 +1,1195 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Cluster",
+  "description": "Settings for Cluster.",
+  "type": "object",
+  "properties": {
+    "cephtestcontainers": {
+      "type": "string",
+      "enum": [
+        "v1"
+      ],
+      "description": "Fixture file format version. Use v1 regardless of the Ceph release."
+    },
+    "Cluster": {
+      "description": "Cluster settings. Omitted settings retain fixture defaults or caller options.",
+      "type": "object",
+      "properties": {
+        "AuthConfig": {
+          "description": "CephX cipher and ticket settings. Omit to retain native defaults.",
+          "type": "object",
+          "properties": {
+            "AllowedCiphers": {
+              "description": "Empty or absent selects the distinct configured cipher types.",
+              "type": "array",
+              "items": {
+                "description": "Item for AllowedCiphers.",
+                "type": "string",
+                "enum": [
+                  "aes",
+                  "aes256k"
+                ]
+              }
+            },
+            "KeyType": {
+              "description": "Key type supported by the chosen image. Required when selecting ciphers.",
+              "type": "string",
+              "enum": [
+                "",
+                "aes",
+                "aes256k"
+              ]
+            },
+            "MonTicketTTL": {
+              "description": "Nonnegative Go duration. Zero retains the native default.",
+              "type": "string",
+              "examples": [
+                "45s"
+              ]
+            },
+            "PreferredCipher": {
+              "description": "Defaults to KeyType.",
+              "type": "string",
+              "enum": [
+                "",
+                "aes",
+                "aes256k"
+              ]
+            },
+            "ServiceCipher": {
+              "description": "Defaults to KeyType.",
+              "type": "string",
+              "enum": [
+                "",
+                "aes",
+                "aes256k"
+              ]
+            },
+            "ServiceTicketTTL": {
+              "description": "Nonnegative Go duration. Zero retains the native default.",
+              "type": "string",
+              "examples": [
+                "45s"
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        "CephFS": {
+          "description": "Filesystems to start. cephfs.Run supplies one when omitted.",
+          "type": "object",
+          "properties": {
+            "Filesystems": {
+              "description": "Filesystems to start. cephfs.Run supplies one when omitted.",
+              "type": "array",
+              "items": {
+                "description": "Filesystems to start. cephfs.Run supplies one when omitted.",
+                "type": "object",
+                "properties": {
+                  "ActiveMDS": {
+                    "description": "Zero selects one unless NoInitialMDS is true.",
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 256
+                  },
+                  "AdditionalDataPools": {
+                    "description": "Additional pools to attach to this filesystem in order.",
+                    "type": "array",
+                    "items": {
+                      "description": "Additional pools to attach to this filesystem in order.",
+                      "type": "object",
+                      "properties": {
+                        "Application": {
+                          "description": "Ceph application tag assigned to the pool.",
+                          "type": "string"
+                        },
+                        "CRUSHRoot": {
+                          "description": "Restrict eligible devices to this CRUSH root.",
+                          "type": "string"
+                        },
+                        "DeviceClass": {
+                          "description": "CRUSH device class for placement.",
+                          "type": "string"
+                        },
+                        "ErasureCode": {
+                          "description": "Use erasure coding instead of replication. Leave Replicas at zero.",
+                          "type": "object",
+                          "properties": {
+                            "AllowOverwrites": {
+                              "description": "Enable partial writes to the erasure-coded data pool.",
+                              "type": "boolean"
+                            },
+                            "K": {
+                              "description": "Data shards per stripe. K + M must fit the available failure domains and be at most 128.",
+                              "type": "integer",
+                              "minimum": 2,
+                              "maximum": 127
+                            },
+                            "M": {
+                              "description": "Parity shards per stripe. MinSize defaults to K + 1.",
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 126
+                            }
+                          },
+                          "additionalProperties": false,
+                          "required": [
+                            "K",
+                            "M"
+                          ]
+                        },
+                        "FailureDomain": {
+                          "description": "Distinct CRUSH bucket type for placement. Defaults to osd.",
+                          "type": "string",
+                          "enum": [
+                            "",
+                            "osd",
+                            "host",
+                            "rack",
+                            "zone"
+                          ]
+                        },
+                        "MinSize": {
+                          "description": "Minimum available replicas or shards for I/O.",
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9223372036854775807
+                        },
+                        "Name": {
+                          "description": "Name for AdditionalDataPools.",
+                          "type": "string"
+                        },
+                        "NoHashPSPool": {
+                          "description": "Disable hashpspool for the new pool.",
+                          "type": "boolean"
+                        },
+                        "PGNum": {
+                          "description": "Placement groups. Zero selects 8.",
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 4294967295
+                        },
+                        "Replicas": {
+                          "description": "Replication factor. Pool value zero inherits the cluster setting.",
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9223372036854775807
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "DataPool": {
+                    "description": "Replicated first data pool. Name defaults to the filesystem name plus -data.",
+                    "type": "object",
+                    "properties": {
+                      "Application": {
+                        "description": "Ceph application tag assigned to the pool.",
+                        "type": "string"
+                      },
+                      "CRUSHRoot": {
+                        "description": "Restrict eligible devices to this CRUSH root.",
+                        "type": "string"
+                      },
+                      "DeviceClass": {
+                        "description": "CRUSH device class for placement.",
+                        "type": "string"
+                      },
+                      "ErasureCode": {
+                        "description": "Use erasure coding instead of replication. Leave Replicas at zero.",
+                        "type": "object",
+                        "properties": {
+                          "AllowOverwrites": {
+                            "description": "Enable partial writes to the erasure-coded data pool.",
+                            "type": "boolean"
+                          },
+                          "K": {
+                            "description": "Data shards per stripe. K + M must fit the available failure domains and be at most 128.",
+                            "type": "integer",
+                            "minimum": 2,
+                            "maximum": 127
+                          },
+                          "M": {
+                            "description": "Parity shards per stripe. MinSize defaults to K + 1.",
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 126
+                          }
+                        },
+                        "additionalProperties": false,
+                        "required": [
+                          "K",
+                          "M"
+                        ]
+                      },
+                      "FailureDomain": {
+                        "description": "Distinct CRUSH bucket type for placement. Defaults to osd.",
+                        "type": "string",
+                        "enum": [
+                          "",
+                          "osd",
+                          "host",
+                          "rack",
+                          "zone"
+                        ]
+                      },
+                      "MinSize": {
+                        "description": "Minimum available replicas or shards for I/O.",
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9223372036854775807
+                      },
+                      "Name": {
+                        "description": "Name for DataPool.",
+                        "type": "string"
+                      },
+                      "NoHashPSPool": {
+                        "description": "Disable hashpspool for the new pool.",
+                        "type": "boolean"
+                      },
+                      "PGNum": {
+                        "description": "Placement groups. Zero selects 8.",
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 4294967295
+                      },
+                      "Replicas": {
+                        "description": "Replication factor. Pool value zero inherits the cluster setting.",
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9223372036854775807
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "MetadataPool": {
+                    "description": "Replicated metadata pool. Name defaults to the filesystem name plus -metadata.",
+                    "type": "object",
+                    "properties": {
+                      "Application": {
+                        "description": "Ceph application tag assigned to the pool.",
+                        "type": "string"
+                      },
+                      "CRUSHRoot": {
+                        "description": "Restrict eligible devices to this CRUSH root.",
+                        "type": "string"
+                      },
+                      "DeviceClass": {
+                        "description": "CRUSH device class for placement.",
+                        "type": "string"
+                      },
+                      "ErasureCode": {
+                        "description": "Use erasure coding instead of replication. Leave Replicas at zero.",
+                        "type": "object",
+                        "properties": {
+                          "AllowOverwrites": {
+                            "description": "Enable partial writes to the erasure-coded data pool.",
+                            "type": "boolean"
+                          },
+                          "K": {
+                            "description": "Data shards per stripe. K + M must fit the available failure domains and be at most 128.",
+                            "type": "integer",
+                            "minimum": 2,
+                            "maximum": 127
+                          },
+                          "M": {
+                            "description": "Parity shards per stripe. MinSize defaults to K + 1.",
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 126
+                          }
+                        },
+                        "additionalProperties": false,
+                        "required": [
+                          "K",
+                          "M"
+                        ]
+                      },
+                      "FailureDomain": {
+                        "description": "Distinct CRUSH bucket type for placement. Defaults to osd.",
+                        "type": "string",
+                        "enum": [
+                          "",
+                          "osd",
+                          "host",
+                          "rack",
+                          "zone"
+                        ]
+                      },
+                      "MinSize": {
+                        "description": "Minimum available replicas or shards for I/O.",
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9223372036854775807
+                      },
+                      "Name": {
+                        "description": "Name for MetadataPool.",
+                        "type": "string"
+                      },
+                      "NoHashPSPool": {
+                        "description": "Disable hashpspool for the new pool.",
+                        "type": "boolean"
+                      },
+                      "PGNum": {
+                        "description": "Placement groups. Zero selects 8.",
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 4294967295
+                      },
+                      "Replicas": {
+                        "description": "Replication factor. Pool value zero inherits the cluster setting.",
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9223372036854775807
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "Name": {
+                    "description": "Filesystem name. Defaults to tc-cephfs.",
+                    "type": "string"
+                  },
+                  "NoInitialMDS": {
+                    "description": "Skip MDS startup. Requires zero counts and no standby replay.",
+                    "type": "boolean"
+                  },
+                  "StandbyMDS": {
+                    "description": "Standby daemon count. Defaults to zero.",
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2147483647
+                  },
+                  "StandbyReplay": {
+                    "description": "Enable standby replay for this filesystem.",
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "minItems": 1
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "Filesystems"
+          ]
+        },
+        "ClockConfig": {
+          "description": "Monitor clock instrumentation.",
+          "type": "object",
+          "properties": {
+            "HelperImage": {
+              "description": "Image for monitor clock instrumentation.",
+              "type": "string"
+            },
+            "Monitors": {
+              "description": "Initial monitor names to instrument. Supply the clock helper here or in Go.",
+              "type": "array",
+              "items": {
+                "description": "Initial monitor names to instrument. Supply the clock helper here or in Go.",
+                "type": "string"
+              },
+              "minItems": 1
+            }
+          },
+          "additionalProperties": false
+        },
+        "ConfigFile": {
+          "description": "Ordered ceph.conf sources. Choose Text or Ref for each.",
+          "type": "array",
+          "items": {
+            "description": "Ordered ceph.conf sources. Choose Text or Ref for each.",
+            "type": "object",
+            "properties": {
+              "Ref": {
+                "description": "Key in Bindings.ConfigFiles, resolved before Run.",
+                "type": "string",
+                "minLength": 1
+              },
+              "Text": {
+                "description": "Inline ceph.conf contents. Later entries override earlier keys.",
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "oneOf": [
+              {
+                "required": [
+                  "Text"
+                ]
+              },
+              {
+                "required": [
+                  "Ref"
+                ]
+              }
+            ]
+          }
+        },
+        "Customizers": {
+          "description": "Names in Bindings.Customizers, invoked in order on the first MON.",
+          "type": "array",
+          "items": {
+            "description": "Binding name for a raw customizer.",
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "DefaultCRUSHRoot": {
+          "description": "Fallback CRUSH root for OSDs. Defaults to default.",
+          "type": "string"
+        },
+        "HostNetwork": {
+          "description": "Use host networking. Requires IPv4 and excludes regional and separate cluster networks.",
+          "type": "boolean",
+          "const": true
+        },
+        "ImageOptions": {
+          "description": "Select startup images by role or supply an aggregate image.",
+          "type": "object",
+          "properties": {
+            "CephFSImage": {
+              "description": "Override the filesystem image in the selected set.",
+              "type": "string"
+            },
+            "RGWImage": {
+              "description": "Override the gateway image in the selected set.",
+              "type": "string"
+            },
+            "ImageSet": {
+              "description": "Supply Essential for role images or All for an aggregate image.",
+              "type": "object",
+              "properties": {
+                "All": {
+                  "description": "Single image for every role. Only MGR can override it here.",
+                  "type": "string"
+                },
+                "CephFS": {
+                  "description": "CephFS role image reference. No default role image.",
+                  "type": "string"
+                },
+                "Client": {
+                  "description": "Client for ImageSet.",
+                  "type": "string"
+                },
+                "Essential": {
+                  "description": "Essential for ImageSet.",
+                  "type": "string"
+                },
+                "MGR": {
+                  "description": "Manager image. Defaults to the essential image.",
+                  "type": "string"
+                },
+                "RBDAux": {
+                  "description": "RBDAux for ImageSet.",
+                  "type": "string"
+                },
+                "RGW": {
+                  "description": "RGW role image reference. No default role image.",
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        },
+        "InitialOSDs": {
+          "description": "One CRUSH placement per OSD in startup order.",
+          "type": "array",
+          "items": {
+            "description": "One CRUSH placement per OSD in startup order.",
+            "type": "object",
+            "properties": {
+              "DeviceClass": {
+                "description": "CRUSH device class for placement.",
+                "type": "string"
+              },
+              "Host": {
+                "description": "Logical CRUSH host. Defaults to osd-ID.",
+                "type": "string"
+              },
+              "Rack": {
+                "description": "Optional CRUSH rack containing this host.",
+                "type": "string"
+              },
+              "Root": {
+                "description": "CRUSH root. Inherits DefaultCRUSHRoot.",
+                "type": "string"
+              },
+              "Zone": {
+                "description": "Regional network and CRUSH zone for this OSD.",
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          "minItems": 1
+        },
+        "ManagerCount": {
+          "description": "Positive initial daemon count.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "ManagerPorts": {
+          "description": "Published manager TCP ports in bridge mode.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535,
+            "description": "TCP port number."
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "MonitorCount": {
+          "description": "Initial monitor count. Defaults to one after composition.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "MonitorStorage": {
+          "description": "Monitor data backing. Omit for ordinary container storage.",
+          "type": "object",
+          "properties": {
+            "FilesystemLimit": {
+              "description": "Per-daemon filesystem limit in bytes.",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9223372036854775807
+            },
+            "Volume": {
+              "description": "Persist daemon data in a Docker volume.",
+              "type": "boolean",
+              "const": true
+            }
+          },
+          "additionalProperties": false
+        },
+        "NetworkConfig": {
+          "description": "Cluster connectivity and messenger settings. Defaults to an IPv4 bridge.",
+          "type": "object",
+          "properties": {
+            "AddressFamily": {
+              "description": "Bridge address family. Defaults to ipv4.",
+              "type": "string",
+              "enum": [
+                "ipv4",
+                "ipv6",
+                "mapped",
+                "dual"
+              ]
+            },
+            "HostAddress": {
+              "description": "Address advertised in host mode. Defaults to loopback.",
+              "type": "string"
+            },
+            "MessengerMode": {
+              "description": "Protocol selection. v2Secure requires secure connections throughout.",
+              "type": "string",
+              "enum": [
+                "default",
+                "v2Only",
+                "v2Secure"
+              ]
+            },
+            "MessengerPolicy": {
+              "description": "Ordered connection modes by daemon role. Unspecified lists inherit.",
+              "type": "object",
+              "properties": {
+                "Managers": {
+                  "description": "Ordered connection modes. Omission inherits the policy.",
+                  "type": "array",
+                  "items": {
+                    "description": "Item for Managers.",
+                    "type": "string",
+                    "enum": [
+                      "crc",
+                      "secure"
+                    ]
+                  },
+                  "minItems": 1
+                },
+                "Monitors": {
+                  "description": "Ordered connection modes. Omission inherits the policy.",
+                  "type": "array",
+                  "items": {
+                    "description": "Item for Monitors.",
+                    "type": "string",
+                    "enum": [
+                      "crc",
+                      "secure"
+                    ]
+                  },
+                  "minItems": 1
+                },
+                "OSDs": {
+                  "description": "Ordered connection modes. Omission inherits the policy.",
+                  "type": "array",
+                  "items": {
+                    "description": "Item for OSDs.",
+                    "type": "string",
+                    "enum": [
+                      "crc",
+                      "secure"
+                    ]
+                  },
+                  "minItems": 1
+                }
+              },
+              "additionalProperties": false
+            },
+            "SeparateClusterNetwork": {
+              "description": "Use a second bridge for cluster traffic.",
+              "type": "boolean",
+              "const": true
+            }
+          },
+          "additionalProperties": false
+        },
+        "NoInitialManagers": {
+          "description": "Set true to start without these daemons.",
+          "type": "boolean",
+          "const": true
+        },
+        "NoInitialOSDs": {
+          "description": "Set true to start without these daemons.",
+          "type": "boolean",
+          "const": true
+        },
+        "OSDCount": {
+          "description": "Positive initial daemon count.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
+        },
+        "OSDStorage": {
+          "description": "Select one backing store for the initial OSDs.",
+          "type": "object",
+          "properties": {
+            "BlockSize": {
+              "description": "Sparse BlueStore block size or MemStore capacity per OSD in bytes. Defaults to 1 GiB.",
+              "type": "integer",
+              "minimum": 67108864,
+              "maximum": 9223372036854775807
+            },
+            "FilesystemLimit": {
+              "description": "Per-daemon filesystem limit in bytes.",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9223372036854775807
+            },
+            "InMemory": {
+              "description": "Shared tmpfs size in bytes.",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9223372036854775807
+            },
+            "ObjectStore": {
+              "description": "OSD backend. Defaults to bluestore. MemStore conflicts with InMemory, FilesystemLimit and Volume.",
+              "type": "string",
+              "enum": [
+                "bluestore",
+                "memstore"
+              ]
+            },
+            "StartupBenchmark": {
+              "description": "Omit to leave the native startup flag untouched.",
+              "type": "string",
+              "enum": [
+                "native",
+                "skip"
+              ]
+            },
+            "Volume": {
+              "description": "Persist daemon data in a Docker volume.",
+              "type": "boolean",
+              "const": true
+            }
+          },
+          "additionalProperties": false
+        },
+        "PoolDefaults": {
+          "description": "Set both replicated pool defaults. MinSize must be at most Replicas.",
+          "type": "object",
+          "properties": {
+            "MinSize": {
+              "description": "Minimum available replicas or shards for I/O.",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "Replicas": {
+              "description": "Default replica count, between one and ten.",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "Replicas",
+            "MinSize"
+          ]
+        },
+        "Pools": {
+          "description": "Generic pools in creation order. Empty reserves this setting without creating pools.",
+          "type": "array",
+          "items": {
+            "description": "Generic pools in creation order. Empty reserves this setting without creating pools.",
+            "type": "object",
+            "properties": {
+              "Application": {
+                "description": "Ceph application tag assigned to the pool.",
+                "type": "string"
+              },
+              "CRUSHRoot": {
+                "description": "Restrict eligible devices to this CRUSH root.",
+                "type": "string"
+              },
+              "DeviceClass": {
+                "description": "CRUSH device class for placement.",
+                "type": "string"
+              },
+              "ErasureCode": {
+                "description": "Use erasure coding instead of replication. Leave Replicas at zero.",
+                "type": "object",
+                "properties": {
+                  "AllowOverwrites": {
+                    "description": "Enable partial writes to the erasure-coded data pool.",
+                    "type": "boolean"
+                  },
+                  "K": {
+                    "description": "Data shards per stripe. K + M must fit the available failure domains and be at most 128.",
+                    "type": "integer",
+                    "minimum": 2,
+                    "maximum": 127
+                  },
+                  "M": {
+                    "description": "Parity shards per stripe. MinSize defaults to K + 1.",
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 126
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "K",
+                  "M"
+                ]
+              },
+              "FailureDomain": {
+                "description": "Distinct CRUSH bucket type for placement. Defaults to osd.",
+                "type": "string",
+                "enum": [
+                  "",
+                  "osd",
+                  "host",
+                  "rack",
+                  "zone"
+                ]
+              },
+              "MinSize": {
+                "description": "Minimum available replicas or shards for I/O.",
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9223372036854775807
+              },
+              "Name": {
+                "description": "Name for Pools.",
+                "type": "string"
+              },
+              "NoHashPSPool": {
+                "description": "Disable hashpspool for the new pool.",
+                "type": "boolean"
+              },
+              "PGNum": {
+                "description": "Placement groups. Zero selects 8.",
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4294967295
+              },
+              "Replicas": {
+                "description": "Replication factor. Pool value zero inherits the cluster setting.",
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9223372036854775807
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "RBD": {
+          "description": "Replicated pools initialized for RBD. Empty suppresses the rbd.Run default pool.",
+          "type": "object",
+          "properties": {
+            "Pools": {
+              "description": "Replicated pools initialized for RBD. Empty suppresses the rbd.Run default pool.",
+              "type": "array",
+              "items": {
+                "description": "Replicated pools initialized for RBD. Empty suppresses the rbd.Run default pool.",
+                "type": "object",
+                "properties": {
+                  "Application": {
+                    "description": "Ceph application tag assigned to the pool.",
+                    "type": "string"
+                  },
+                  "CRUSHRoot": {
+                    "description": "Restrict eligible devices to this CRUSH root.",
+                    "type": "string"
+                  },
+                  "DeviceClass": {
+                    "description": "CRUSH device class for placement.",
+                    "type": "string"
+                  },
+                  "ErasureCode": {
+                    "description": "Use erasure coding instead of replication. Leave Replicas at zero.",
+                    "type": "object",
+                    "properties": {
+                      "AllowOverwrites": {
+                        "description": "Enable partial writes to the erasure-coded data pool.",
+                        "type": "boolean"
+                      },
+                      "K": {
+                        "description": "Data shards per stripe. K + M must fit the available failure domains and be at most 128.",
+                        "type": "integer",
+                        "minimum": 2,
+                        "maximum": 127
+                      },
+                      "M": {
+                        "description": "Parity shards per stripe. MinSize defaults to K + 1.",
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 126
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "K",
+                      "M"
+                    ]
+                  },
+                  "FailureDomain": {
+                    "description": "Distinct CRUSH bucket type for placement. Defaults to osd.",
+                    "type": "string",
+                    "enum": [
+                      "",
+                      "osd",
+                      "host",
+                      "rack",
+                      "zone"
+                    ]
+                  },
+                  "MinSize": {
+                    "description": "Minimum available replicas or shards for I/O.",
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9223372036854775807
+                  },
+                  "Name": {
+                    "description": "Name for RBD.",
+                    "type": "string"
+                  },
+                  "NoHashPSPool": {
+                    "description": "Disable hashpspool for the new pool.",
+                    "type": "boolean"
+                  },
+                  "PGNum": {
+                    "description": "Placement groups. Zero selects 8.",
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4294967295
+                  },
+                  "Replicas": {
+                    "description": "Replication factor. Pool value zero inherits the cluster setting.",
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9223372036854775807
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "Pools"
+          ]
+        },
+        "RGW": {
+          "description": "Gateways to start. rgw.Run supplies one when omitted.",
+          "type": "object",
+          "properties": {
+            "Gateways": {
+              "description": "Gateways to start. rgw.Run supplies one when omitted.",
+              "type": "array",
+              "items": {
+                "description": "Gateways to start. rgw.Run supplies one when omitted.",
+                "type": "object",
+                "properties": {
+                  "Name": {
+                    "description": "Gateway name. Defaults to default.",
+                    "type": "string"
+                  },
+                  "Realm": {
+                    "description": "Existing realm for this gateway.",
+                    "type": "string"
+                  },
+                  "Region": {
+                    "description": "Gateway region. Defaults to us-east-1.",
+                    "type": "string"
+                  },
+                  "SkipUserCreation": {
+                    "description": "Skip provisioning the gateway test user.",
+                    "type": "boolean"
+                  },
+                  "TLS": {
+                    "description": "Key in Bindings.TLS. Omit for plain HTTP.",
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "Zone": {
+                    "description": "Zone for RGW.",
+                    "type": "string"
+                  },
+                  "Zonegroup": {
+                    "description": "Zonegroup for RGW.",
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "minItems": 1
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "Gateways"
+          ]
+        },
+        "StartupTimeout": {
+          "description": "Positive Go duration. Defaults to 3m.",
+          "type": "string",
+          "examples": [
+            "45s"
+          ]
+        },
+        "ZoneConfig": {
+          "description": "Regional placement within one storage cluster.",
+          "type": "object",
+          "properties": {
+            "HelperImage": {
+              "description": "Routing helper image with network administration support. May also come from Go.",
+              "type": "string"
+            },
+            "GatewayZones": {
+              "description": "Initial gateway names and availability zones, independent of RGW realm zones.",
+              "type": "array",
+              "items": {
+                "description": "Assign the named daemon to a declared zone.",
+                "type": "object",
+                "properties": {
+                  "Name": {
+                    "description": "Name for Gateways.",
+                    "type": "string"
+                  },
+                  "Zone": {
+                    "description": "Zone for Gateways.",
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "MDSZones": {
+              "description": "Initial MDS IDs and availability zones, independent of rank.",
+              "type": "array",
+              "items": {
+                "description": "Assign the named daemon to a declared zone.",
+                "type": "object",
+                "properties": {
+                  "Name": {
+                    "description": "Name for MDS.",
+                    "type": "string"
+                  },
+                  "Zone": {
+                    "description": "Zone for MDS.",
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "ManagerZones": {
+              "description": "Named daemon placement overrides.",
+              "type": "array",
+              "items": {
+                "description": "Assign the named daemon to a declared zone.",
+                "type": "object",
+                "properties": {
+                  "Name": {
+                    "description": "Name for Managers.",
+                    "type": "string"
+                  },
+                  "Zone": {
+                    "description": "Zone for Managers.",
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "MonitorZones": {
+              "description": "Named daemon placement overrides.",
+              "type": "array",
+              "items": {
+                "description": "Assign the named daemon to a declared zone.",
+                "type": "object",
+                "properties": {
+                  "Name": {
+                    "description": "Name for Monitors.",
+                    "type": "string"
+                  },
+                  "Zone": {
+                    "description": "Zone for Monitors.",
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "Zones": {
+              "description": "Unique regional zone names. Supply at least two when configuring regional placement.",
+              "type": "array",
+              "items": {
+                "description": "Unique regional zone names. Supply at least two when configuring regional placement.",
+                "type": "string"
+              }
+            },
+            "QuorumZone": {
+              "description": "Declared zone for unassigned monitors and managers.",
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false,
+      "examples": [
+        {
+          "StartupTimeout": "6m",
+          "MonitorCount": 3,
+          "ManagerCount": 2,
+          "ZoneConfig": {
+            "Zones": [
+              "east",
+              "west",
+              "central"
+            ],
+            "QuorumZone": "central",
+            "HelperImage": "ghcr.io/jsyoo5b/ceph-testcontainers-netem:v1",
+            "MonitorZones": [
+              {
+                "Name": "a",
+                "Zone": "east"
+              },
+              {
+                "Name": "b",
+                "Zone": "west"
+              },
+              {
+                "Name": "c",
+                "Zone": "central"
+              }
+            ],
+            "ManagerZones": [
+              {
+                "Name": "a",
+                "Zone": "east"
+              },
+              {
+                "Name": "b",
+                "Zone": "west"
+              }
+            ]
+          },
+          "NetworkConfig": {
+            "AddressFamily": "ipv4",
+            "SeparateClusterNetwork": true
+          },
+          "InitialOSDs": [
+            {
+              "Host": "east-1",
+              "Zone": "east"
+            },
+            {
+              "Host": "west-1",
+              "Zone": "west"
+            },
+            {
+              "Host": "central-1",
+              "Zone": "central"
+            }
+          ],
+          "PoolDefaults": {
+            "Replicas": 3,
+            "MinSize": 2
+          },
+          "Pools": [
+            {
+              "Name": "regional",
+              "Application": "rados",
+              "FailureDomain": "zone"
+            }
+          ],
+          "ConfigFile": [
+            {
+              "Text": "[osd]\nosd_max_pg_per_osd_hard_ratio = 7\n"
+            }
+          ]
+        }
+      ],
+      "allOf": [
+        {
+          "not": {
+            "required": [
+              "ManagerCount",
+              "NoInitialManagers"
+            ]
+          }
+        },
+        {
+          "not": {
+            "required": [
+              "OSDCount",
+              "NoInitialOSDs"
+            ]
+          }
+        },
+        {
+          "not": {
+            "required": [
+              "OSDCount",
+              "InitialOSDs"
+            ]
+          }
+        },
+        {
+          "not": {
+            "required": [
+              "NoInitialOSDs",
+              "InitialOSDs"
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "cephtestcontainers",
+    "Cluster"
+  ]
+}

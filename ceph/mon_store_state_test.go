@@ -24,6 +24,8 @@ var monStoreCallers = map[string]stateCaller{
 	"runMonitor":             {"init", []string{"Store"}},
 	"startJoiningMonitor":    {"holds", nil},
 	"replaceMonitor":         {"takes", []string{"Store"}},
+	"checkGroup":             {"holds", nil},
+	"detachMonitors":         {"takes", []string{"Store"}},
 	"detachMonitor":          {"holds", []string{"Store"}},
 	"currentDetachedMonitor": {"holds", []string{"Store"}},
 	// A permanent MON removal retires the removed MON's record.
@@ -43,10 +45,7 @@ func TestMonStoreStateFieldsAreOnlyTouchedByItsMethods(t *testing.T) {
 		bound: monitorTopologyBinding}.check(t)
 }
 
-// TestMonStoreStateCallersHoldTheTopologyLock is the caller table guard: the
-// set of production functions that use the component is exactly monStoreCallers,
-// they call only the release stages, and each calls lockTopology before its
-// first use. A later slice that adds a caller updates the table in its own diff.
+// Check the caller list, permitted methods and lock discipline in monStoreCallers.
 func TestMonStoreStateCallersHoldTheTopologyLock(t *testing.T) {
 	callerAudit{label: "the MON store state", use: monStoreUse, own: isMonStoreReceiver, callers: monStoreCallers}.check(t)
 }

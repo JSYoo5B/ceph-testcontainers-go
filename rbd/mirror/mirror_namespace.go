@@ -201,7 +201,7 @@ func (p *rbdMirrorPair) checkPools(ctx context.Context) error {
 			return err
 		}
 		if pool.ID != site.id || pool.Type != "replicated" {
-			return errors.New("RBD mirror pool identity/type changed; refusing policy or peer mutation")
+			return servicehook.Invalid(errors.New("RBD mirror pool identity/type changed; refusing policy or peer mutation"))
 		}
 	}
 	return nil
@@ -500,8 +500,8 @@ func rbdNamespaceMappingOption(ctx context.Context, client testcontainers.Contai
 // client.
 func (p *rbdMirrorPair) namespaceMappingUnsupported(ctx context.Context, client testcontainers.Container, cluster *ceph.Container, site, namespace, remote string) error {
 	refusal := &ceph.OperationError{Kind: ceph.ErrUnsupported, Target: site + " setup client",
-		Capability: "rbd mirror pool enable --remote-namespace",
-		Err:        fmt.Errorf("mirroring RBD namespace %q to %q needs Ceph 20 or later; Ceph 19 pairs only namespaces with the same name", namespace, remote)}
+		Capability: "RBD remote namespace mapping",
+		Err:        fmt.Errorf("mirroring RBD namespace %q to %q needs Ceph 20 or later; Ceph 19 lacks remote namespace mapping in rbd-mirror, cls_rbd and librbd", namespace, remote)}
 	image := client
 	if p.legacyCluster(cluster) {
 		refusal.Target, refusal.Version = site+" cluster", ""
@@ -657,14 +657,14 @@ func (p *rbdMirrorPair) applyPolicyStep(ctx context.Context, step rbdMirrorPolic
 		return err
 	}
 	if configuredSite != configuredSites[step.site] {
-		return errors.New("cluster-wide RBD mirror site name changed during setup; refusing mutation")
+		return servicehook.Invalid(errors.New("cluster-wide RBD mirror site name changed during setup; refusing mutation"))
 	}
 	current, _, err := rbdSetupRead.policy(ctx, step.client, p.config.Pool, step.namespace, step.legacy)
 	if err != nil {
 		return err
 	}
 	if !sameRBDMirrorPolicy(current, step.previous) {
-		return errors.New("RBD mirror namespace policy changed during setup; refusing mutation")
+		return servicehook.Invalid(errors.New("RBD mirror namespace policy changed during setup; refusing mutation"))
 	}
 	args := []string{"rbd", "mirror", "pool", "enable", "--site-name", step.site, rbdMirrorNamespaceSpec(p.config.Pool, step.namespace), step.mode}
 	if step.mode != "init-only" && !step.legacy {
@@ -744,7 +744,7 @@ func (p *rbdMirrorPair) readPolicyIdentities(ctx context.Context) (*rbdMirrorPol
 func (p *rbdMirrorPair) checkPolicyIdentities(ctx context.Context) error {
 	if p.policyIdentities == nil {
 		if p.poolIdentities != nil {
-			return errors.New("RBD mirror policies were not confirmed during setup")
+			return servicehook.Invalid(errors.New("RBD mirror policies were not confirmed during setup"))
 		}
 		return nil // Hand-constructed internal tests have no setup identity.
 	}
@@ -753,7 +753,7 @@ func (p *rbdMirrorPair) checkPolicyIdentities(ctx context.Context) error {
 		return err
 	}
 	if !sameRBDMirrorPolicy(current.source.base, p.policyIdentities.source.base) || !sameRBDMirrorPolicy(current.source.selected, p.policyIdentities.source.selected) || !sameRBDMirrorPolicy(current.destination.base, p.policyIdentities.destination.base) || !sameRBDMirrorPolicy(current.destination.selected, p.policyIdentities.destination.selected) {
-		return errors.New("RBD mirror UUID, scope, remote mapping or site identity changed; refusing mutation")
+		return servicehook.Invalid(errors.New("RBD mirror UUID, scope, remote mapping or site identity changed; refusing mutation"))
 	}
 	return nil
 }

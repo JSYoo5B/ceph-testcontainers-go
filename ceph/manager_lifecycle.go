@@ -200,7 +200,7 @@ func (t monitorTopology) probeManagerRelease(ctx context.Context, launch manager
 	}
 	inspect, err := probe.Inspect(ctx)
 	if err != nil {
-		return "", fmt.Errorf("read MGR image release probe image ID: %w", err)
+		return "", fmt.Errorf("read MGR image release probe image ID: %w", classifyDocker(ctx, err))
 	}
 	if inspect == nil || inspect.Image == "" {
 		return "", errors.New("read MGR image release probe image ID: Docker reported none")
@@ -277,7 +277,7 @@ func (t monitorTopology) retireManager(ctx context.Context, handle *ManagerConta
 		return invalid(fmt.Errorf("manager %s is not owned", name))
 	}
 	if t.roster.managerCount() <= 1 {
-		return errors.New("cannot remove the last manager candidate; add a replacement first")
+		return invalid(errors.New("cannot remove the last manager candidate; add a replacement first"))
 	}
 	ctx, cancel := context.WithTimeout(ctx, t.settings.startupTimeout)
 	defer cancel()
@@ -299,14 +299,14 @@ func (t monitorTopology) retireManager(ctx context.Context, handle *ManagerConta
 		}
 		state, err := other.State(ctx)
 		if err != nil {
-			return fmt.Errorf("inspect replacement manager %s: %w", otherName, err)
+			return fmt.Errorf("inspect replacement manager %s: %w", otherName, classifyDocker(ctx, err))
 		}
 		if state != nil && state.Running && !state.Paused && !state.Restarting {
 			candidates[otherName] = true
 		}
 	}
 	if len(candidates) == 0 {
-		return errors.New("no other running, registered owned manager; add or restart a replacement first")
+		return invalid(errors.New("no other running, registered owned manager; add or restart a replacement first"))
 	}
 	if t.fenceNative != nil && mgr.Container != nil {
 		if err := t.fenceNative(ctx, mgr.GetContainerID()); err != nil {
@@ -317,7 +317,7 @@ func (t monitorTopology) retireManager(ctx context.Context, handle *ManagerConta
 	// the map. Delete its container first, then remove any remaining map entry.
 	if mgr.Container != nil && !mgr.terminated {
 		if err := mgr.Terminate(ctx); !onlyMissingHostResource(err) {
-			return fmt.Errorf("terminate manager %s: %w", name, err)
+			return fmt.Errorf("terminate manager %s: %w", name, classifyDispatched(ctx, err))
 		}
 	}
 	mgr.terminated = true

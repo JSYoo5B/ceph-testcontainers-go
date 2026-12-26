@@ -99,7 +99,7 @@ var faultKinds = map[faultKind]faultKindSpec{
 		return invalidRequest("restore the existing endpoint interruption first")
 	}},
 	faultContainerPause: {phase: faultFreeze, undone: "resume paused container", refuse: func(bool) error {
-		return invalidRequest("resume the existing container pause first")
+		return invalidRequest("restore the existing pause or crash fault first")
 	}},
 	faultCPULimit: {phase: faultThrottle, undone: "restore CPU limit", refuse: func(bool) error {
 		return invalidRequest("restore the existing CPU limit of this container first")
@@ -160,7 +160,7 @@ type faultEntry struct {
 
 // faultRegistry holds the faults of one cluster. It is guarded by Container.mu: it has no mutex and takes none. The
 // one lock operation it performs is the release of the caller's lock around
-// a network-shaping undo, through the sync.Locker that undo receives. It
+// a network-shaping or storage undo, through the sync.Locker that undo receives. It
 // calls into no Container method and reads no Container field; the callers,
 // which hold the lock, read the closed flag themselves. The guards in fault_registry_state_test.go enforce this.
 type faultRegistry struct {
@@ -329,14 +329,14 @@ func (r *faultRegistry) undo(ctx context.Context, mu sync.Locker) ([]error, map[
 // instanceFaultNames are the fault kinds keyed by a container ID, alone or
 // after its network name, by the name a detach refusal gives them.
 var instanceFaultNames = map[faultKind]string{
-	faultNetworkProfile: "network profile", faultNetworkInterruption: "network interruption", faultContainerPause: "container pause",
+	faultNetworkProfile: "network profile", faultNetworkInterruption: "network interruption", faultContainerPause: "container pause or crash fault",
 	faultCPULimit:    "CPU limit",
 	faultIOLimit:     "I/O limit",
 	faultMemoryLimit: "memory limit",
 }
 
 // refuseInstanceFaults refuses an OSD container that an open fault of a kind in
-// instanceFaultNames (network profile, network interruption, container pause,
+// instanceFaultNames (network profile, network interruption, container pause or crash fault,
 // or CPU, I/O or memory limit) still targets: its undo needs the container
 // OSDContainer.Detach removes, so the caller restores it first. A completed
 // lease does not count. The caller holds c.mu.

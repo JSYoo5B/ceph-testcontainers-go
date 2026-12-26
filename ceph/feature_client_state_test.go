@@ -243,7 +243,7 @@ func isTopologyAcquire(call *ast.CallExpr) bool {
 // TestFeatureClientStateCallersHoldTheStartupLockInOrder guards the callers:
 // a function that uses a "mu held" method has taken toolkit.lock before and
 // releases it after, never takes Container.mu once it holds it, and Terminate
-// takes the topology lock before the startup lock. Only terminate,
+// takes the topology lock before the startup lock. Only terminate, AdoptAdminKeyring,
 // featureClient.startedContainer and the unit seam's UnitSwapFeatureClient
 // may hold it.
 func TestFeatureClientStateCallersHoldTheStartupLockInOrder(t *testing.T) {
@@ -309,12 +309,12 @@ func TestFeatureClientStateCallersHoldTheStartupLockInOrder(t *testing.T) {
 					problems = append(problems, fn.Name.Name+" takes Container.mu after toolkit.lock: the order is Container.mu, then the startup lock")
 				}
 			}
-			if fn.Name.Name == "terminate" && (topologyAt == token.NoPos || topologyAt > lockAt) {
-				problems = append(problems, "terminate must hold the topology lock before it takes toolkit.lock")
+			if (fn.Name.Name == "terminate" || fn.Name.Name == "AdoptAdminKeyring") && (topologyAt == token.NoPos || topologyAt > lockAt) {
+				problems = append(problems, fn.Name.Name+" must hold the topology lock before it takes toolkit.lock")
 			}
 		}
 	}
-	if len(holders) != 3 || !holders["terminate"] || !holders["startedContainer"] || !holders["UnitSwapFeatureClient"] {
+	if len(holders) != 4 || !holders["AdoptAdminKeyring"] || !holders["terminate"] || !holders["startedContainer"] || !holders["UnitSwapFeatureClient"] {
 		problems = append(problems, "the holders of the startup lock changed: "+join(slices.Sorted(maps.Keys(holders))))
 	}
 	if len(problems) != 0 {

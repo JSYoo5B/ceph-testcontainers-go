@@ -47,7 +47,7 @@ func TestSelectionChild(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	report, err := Observe(t.Context(), Request{Capabilities: append(slices.Clone(both), kernelClients...)})
+	report, err := Observe(t.Context(), Request{Capabilities: append(append(slices.Clone(both), kernelClients...), CapabilityVolumeSubpath)})
 	data, marshalErr := json.Marshal(report)
 	if marshalErr != nil {
 		t.Fatal(marshalErr)
@@ -232,5 +232,20 @@ func TestEngineSelectionKeepsAnsweredFailureUnknown(t *testing.T) {
 	}
 	if !slices.Contains(failing.recorded(), "GET /info") {
 		t.Fatalf("the failing engine was not read: %v", failing.recorded())
+	}
+}
+
+func TestVolumeSubpathSelectedAPI(t *testing.T) {
+	engine := startFakeEngine(t, http.StatusOK)
+	for _, tc := range []struct {
+		pin, version string
+		want         State
+	}{
+		{"", "1.47", StateObserved}, {"1.44", "1.44", StateUnavailable}, {"1.45", "1.45", StateObserved},
+	} {
+		report, category, _ := runSelectionChild(t, "DOCKER_HOST=unix://"+engine.socket, "DOCKER_API_VERSION="+tc.pin)
+		if category != "none" || report.Engine.ClientAPI != tc.version || report.Verdict(CapabilityVolumeSubpath) != tc.want || report.Verdict(CapabilityEngine) != StateObserved || len(report.Helpers) != 0 {
+			t.Fatalf("pin %q: %s %s", tc.pin, category, report.String())
+		}
 	}
 }

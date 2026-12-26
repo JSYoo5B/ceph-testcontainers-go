@@ -35,7 +35,7 @@ Gateways, users and pools stay in the [rgw](rgw.md) and
    rolled back by this package.
 
 ```golang
-const image = "quay.io/ceph/ceph:v20.2.5"
+const image = "quay.io/ceph/ceph:v20.2.6"
 cluster, err := rgw.Run(ctx, image)
 testcontainers.CleanupContainer(t, cluster)
 if err != nil {

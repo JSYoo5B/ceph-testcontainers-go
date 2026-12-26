@@ -32,11 +32,11 @@ a,b=connect(),connect()
 out=dict(phase=phase,writer=a.get_instance_id(),reader=b.get_instance_id())
 assert out['writer']!=out['reader']
 def attempt(fn):
-    start=time.monotonic_ns()
+    start=int(time.monotonic()*1e9)
     try:
-        fn(); return dict(outcome='acknowledged',errno=0,elapsed_ns=time.monotonic_ns()-start)
+        fn(); return dict(outcome='acknowledged',errno=0,elapsed_ns=int(time.monotonic()*1e9)-start)
     except rados.Error as e:
-        return dict(outcome='unknown',errno=getattr(e,'errno',None),error=type(e).__name__,elapsed_ns=time.monotonic_ns()-start)
+        return dict(outcome='unknown',errno=getattr(e,'errno',None),error=type(e).__name__,elapsed_ns=int(time.monotonic()*1e9)-start)
 try:
     with a.open_ioctx(pool) as writer, b.open_ioctx(pool) as reader:
         if phase=='blocked':

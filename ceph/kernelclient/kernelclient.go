@@ -424,7 +424,7 @@ func run(ctx context.Context, op, img string, opts []testcontainers.ContainerCus
 		}()
 	}
 	if err != nil {
-		return nil, &ceph.OperationError{Kind: ceph.ErrEnvironmentUnavailable, Op: op, Target: "kernel client helper", Err: err}
+		return nil, kernelowner.StartError(ctx, op, "kernel client helper", err)
 	}
 	reply, err := kernelowner.Run(ctx, helper, op, limit, args...)
 	if err != nil {

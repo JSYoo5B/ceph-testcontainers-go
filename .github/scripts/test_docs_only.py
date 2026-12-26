@@ -343,8 +343,14 @@ class ReaderInventoryTests(unittest.TestCase):
         }, "review each new broad reader before skipping any job")
         workflow = (ROOT / ".github/workflows/code.yml").read_text()
         unit = workflow.split("\n  unit:", 1)[1].split("\n  race:", 1)[0]
-        self.assertNotIn("docs_only", unit)
-        self.assertIn("run: make test", unit)
+        host, helpers = unit.split("      - name: Run code-only tagged helpers", 1)
+        self.assertNotIn("docs_only", host)
+        self.assertIn("run: make test", host)
+        helper, upload = helpers.split("      - name: Save code-only results", 1)
+        self.assertIn("if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}", helper)
+        self.assertIn("tag_scenarios.py code", helper)
+        self.assertIn("if: ${{ always() && needs.changes.outputs.docs_only != 'true' }}", upload)
+        self.assertIn("path: artifacts/tag-code/", upload)
 
     def test_every_file_a_source_names_runs_the_checks(self):
         found = {}
@@ -412,11 +418,12 @@ class WorkflowWiringTests(unittest.TestCase):
         self.assertIn("BASE: ${{ github.base_ref == 'develop' && github.event.pull_request.base.sha || '' }}", changes)
         self.assertIn('docs_only.py --event "$EVENT" --base "$BASE"', changes)
 
-    def test_required_check_names_are_unchanged(self):
-        names = re.findall(r"(?m)^    name: (.*)$", self.text)
-        for required in ("Unit tests", "Race detector", "Vet, compile and CI tooling",
-                         "Compiled tag coverage and helpers"):
-            self.assertIn(required, names)
+    def test_docs_only_skips_report_literal_required_names(self):
+        # GitHub can report a skipped job's name without expanding expressions.
+        for job, required in (("race", "Race detector"), ("static", "Vet, compile and CI tooling"),
+                              ("tag-coverage", "Compiled tag coverage and helpers")):
+            with self.subTest(job=job):
+                self.assertEqual(re.search(r"(?m)^    name: (.*)$", self.job(job))[1], required)
 
     def test_every_vulncheck_step_is_gated(self):
         steps = re.split(r"(?m)^      - ", self.job("vulncheck").split("    steps:\n", 1)[1])[1:]

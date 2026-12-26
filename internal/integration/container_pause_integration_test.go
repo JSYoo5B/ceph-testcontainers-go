@@ -88,11 +88,18 @@ func TestPausedOSDFaults(t *testing.T) {
 				if err != nil {
 					t.Fatal("pause OSD", err)
 				}
+				started := time.Now()
 				if again, err := fault.Pause(ctx, cluster, target.Container); err == nil || again != pause {
 					t.Fatal("overlapping pause was admitted", err)
 				}
 				probe(t, "blocked", blocked...)
 				waitHealthCode(t, ctx, cluster, fsid, "SLOW_OPS", true)
+				// Allow for heartbeat grace and the MON reporting interval.
+				select {
+				case <-ctx.Done():
+					t.Fatal(ctx.Err())
+				case <-time.After(40*time.Second - time.Since(started)):
+				}
 				status, err := harness.ObserveCluster(cluster).Status(ctx)
 				if err != nil || status.OSDMap.NumUpOSDs != 2 {
 					t.Fatalf("nodown did not keep the frozen OSD up: %+v %v", status.OSDMap, err)

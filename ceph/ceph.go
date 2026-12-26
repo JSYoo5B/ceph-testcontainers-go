@@ -32,7 +32,7 @@ import (
 //
 // Deprecated: As of v1.2.1, supply your own Ceph image to Run or select
 // role images through ImageOptions.WithImageSet.
-const DefaultImage = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+const DefaultImage = "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-20.2.4"
 
 //go:embed internal/scripts/*.sh internal/scripts/capacity.py
 var scripts embed.FS
@@ -71,6 +71,8 @@ type Container struct {
 	// members is the MON and MGR membership, owned by monitorTopology; see
 	// membershipState.
 	members membershipState
+	// stretchPools records ownership under mu because the rule is shared.
+	stretchPools stretchPoolOwners
 	// fleet is the OSD registry, storage and device claims, owned by
 	// osdFleet; see osdFleetState.
 	fleet osdFleetState
@@ -170,6 +172,9 @@ func resolveOptions(img string, opts []testcontainers.ContainerCustomizer) (opti
 		essentialImage: img, publicAddress: "127.0.0.1",
 	}
 	for _, opt := range opts {
+		if doc, ok := opt.(topologyOption); ok {
+			opt = doc.settings
+		}
 		if opt, ok := opt.(Option); ok {
 			if err := opt(&settings); err != nil {
 				return options{}, classify(ErrInvalidRequest, fmt.Errorf("configure ceph: %w", err))
@@ -223,6 +228,9 @@ func resolveOptions(img string, opts []testcontainers.ContainerCustomizer) (opti
 	}
 	if !settings.poolDefaultsSet {
 		settings.poolReplicas, settings.poolMinSize = min(2, settings.osds), 1
+		if settings.zones.stretch() {
+			settings.poolReplicas, settings.poolMinSize = 4, 2
+		}
 	}
 	if err := prepareInitialComposition(&settings); err != nil {
 		return options{}, classify(ErrInvalidRequest, fmt.Errorf("configure initial ceph topology: %w", err))
@@ -254,8 +262,9 @@ func resolveOptions(img string, opts []testcontainers.ContainerCustomizer) (opti
 // remaining MGRs (the first stays active), waits for an available active MGR (or, with
 // ClusterConfig.WithNoInitialManagers, for quorum and the OSDs), and finally
 // creates the ClusterConfig.WithPools pools and the resources of the service
-// options. Run does not wait for clean placement groups; call
-// Observer.WaitForClean before client I/O.
+// options. With ZoneConfig.WithStretchMode, Run enables stretch mode before
+// creating requested pools and waits for clean placement groups before
+// returning. Otherwise call Observer.WaitForClean before client I/O.
 //
 // Contradictory options fail before any Docker resource exists, regardless of
 // their order. In host mode Run
@@ -373,7 +382,7 @@ func newCluster(ctx context.Context, settings options, owner string) (*Container
 // A failure leaves what started owned for Terminate.
 func (c *Container) startInitialTopology(ctx context.Context) error {
 	for i := 1; i < c.settings.monitors; i++ {
-		if _, err := c.AddMonitor(ctx, daemonName(i), c.settings.clockDaemonOption(daemonName(i))...); err != nil {
+		if _, err := c.addMonitor(ctx, daemonName(i), c.settings.clockDaemonOption(daemonName(i))...); err != nil {
 			return err
 		}
 	}
@@ -392,6 +401,11 @@ func (c *Container) startInitialTopology(ctx context.Context) error {
 	if err := c.checkDualStackAddresses(ctx); err != nil {
 		return err
 	}
+	if c.settings.zones.stretch() {
+		if err := c.enableStretchMode(ctx); err != nil {
+			return fmt.Errorf("enable stretch mode: %w", err)
+		}
+	}
 	for _, pool := range c.settings.pools {
 		if _, err := c.CreatePool(ctx, pool); err != nil {
 			return err
@@ -401,6 +415,9 @@ func (c *Container) startInitialTopology(ctx context.Context) error {
 		if err := service.Start(ctx, c); err != nil {
 			return err
 		}
+	}
+	if c.settings.zones.stretch() {
+		return c.waitForPGClean(ctx)
 	}
 	return nil
 }
@@ -460,6 +477,9 @@ func runContainer(ctx context.Context, image string, opts ...testcontainers.Cont
 func (o options) monitorJoinEnvironment(name string) map[string]string {
 	env := map[string]string{"CEPH_MON_ID": name, addressFamilyEnvironment: o.addressFamily.String()}
 	maps.Copy(env, o.messengerEnvironment())
+	if o.zones.stretch() {
+		env["CEPH_MON_LOCATION"] = "zone=" + o.zones.monitorZone(name)
+	}
 	return env
 }
 
@@ -561,10 +581,10 @@ func (c *Container) startServiceLocked(ctx context.Context, name, image string, 
 		return nil, false, invalidRequest("image is required for service %s", name)
 	}
 	if c.members.roster.hasService(name) {
-		return nil, false, fmt.Errorf("ceph service %s already started", name)
+		return nil, false, invalid(fmt.Errorf("ceph service %s already started", name))
 	}
 	if !c.bootstrap.isComplete() {
-		return nil, false, errors.New("ceph cluster bootstrap is incomplete")
+		return nil, false, invalid(errors.New("ceph cluster bootstrap is incomplete"))
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
 	defer cancel()
@@ -592,7 +612,7 @@ func (c *Container) startServiceLocked(ctx context.Context, name, image string, 
 //
 // It first undoes the faults the cluster tracks, in this order: network
 // shaping (delays, loss and rate limits), owned block I/O faults, network
-// interruptions, container pauses, clock offsets and CPU limits. It then
+// interruptions, container pauses, clock offsets and CPU, memory and I/O limits. It then
 // releases host port reservations, stops services (RGW, MDS) before OSDs,
 // removes every owned daemon and helper container, the OSD storage volumes and
 // the shared admin-socket run volume, and finally the owned networks. Every
@@ -628,8 +648,8 @@ func (c *Container) terminate(ctx context.Context, opts ...testcontainers.Termin
 	// caller-owned clients and owned daemons before any network is removed;
 	// then pauses, because a frozen process cannot handle the stop signal
 	// until it is thawed; then clock offsets, whose restoration measures the
-	// thawed daemon; then CPU limits, whose restoration reads the thawed
-	// target's cgroup. A failed undo remains retryable through its handle.
+	// thawed daemon. CPU, memory and I/O limits are restored last.
+	// A failed undo remains retryable through its handle.
 	errs, blockedNetworks := c.faults.undo(ctx, &c.mu)
 	// Stop native commands while their containers still run. Those that
 	// stay unconfirmed are retried after the teardown, which ends the ones in
@@ -716,7 +736,7 @@ func textFile(path string, data []byte, mode int64) testcontainers.ContainerFile
 func readFile(ctx context.Context, ctr testcontainers.Container, path string) ([]byte, error) {
 	r, err := ctr.CopyFileFromContainer(ctx, path)
 	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", path, err)
+		return nil, fmt.Errorf("read %s: %w", path, classifyDocker(ctx, err))
 	}
 	defer func() { _ = r.Close() }()
 	return io.ReadAll(r)

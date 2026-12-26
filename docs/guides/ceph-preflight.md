@@ -17,6 +17,222 @@ additionally checks your module files against the selected engine's kernel
 and reports the loading prerequisites. That host tool never inserts a module
 during `check`; loading is a separate setup action.
 
+## Estimate memory and disk
+
+Run `go test ./ceph/preflight -run '^ExampleEstimateResources$' -v` from the
+repository root. The [compiled example](../../ceph/preflight/sizing_example_test.go)
+holds the workload and storage per cluster fixed while changing the number
+resident on one engine. A negative margin is a shortfall.
+
+```go
+p := preflight.FixturePlan{
+	Release: "20.2.5", Architecture: "amd64", ShortWorkload: true,
+	Monitors: 1, Managers: 1, OSDs: 3, TotalPGs: 17,
+	Store: ceph.OSDBlueStore, Benchmark: ceph.OSDBenchmarkSkip,
+	BlockMiB: 768, SharedTmpfsMiB: 3072, CumulativeWriteMiB: new(48),
+}
+b := preflight.ResourceBudget{
+	FreeMemoryMiB: new(int64(10000)), MemoryLimitMiB: new(int64(8192)),
+	FreeDiskMiB: new(int64(4096)), DiskLimitMiB: new(int64(4096)),
+	MissingImagesMiB: new(int64(0)),
+}
+for _, count := range []int{1, 2} {
+	p.Clusters = count
+	r := preflight.EstimateResources(p, b)
+	if r.Unsupported != "" || r.Memory.MarginMiB == nil || r.Disk.MarginMiB == nil {
+		fmt.Println(r.Unsupported, r.Memory.Unknown, r.Disk.Unknown)
+		continue
+	}
+	fmt.Printf("clusters=%d: memory %+d MiB, disk %+d MiB\n", p.Clusters, *r.Memory.MarginMiB, *r.Disk.MarginMiB)
+}
+```
+
+One cluster leaves 3392 MiB memory and 3456 MiB disk. Two fall short by
+1344 MiB memory and leave 2816 MiB disk. Inspect `Memory.PartsMiB` and
+`Disk.PartsMiB` for the contributions in MiB. One reaper serves the engine.
+Each cluster gets its own toolkit, cache and kernel allowance, daemon costs,
+storage helpers and writable layers. Shared tmpfs counts once per cluster.
+Limited filesystems count once per daemon. Disk BlueStore uses each full
+block size. MemStore adds twice the cumulative writes per OSD for heap
+and once per OSD for shutdown disk. Count overwrites even after deletion.
+The configured MemStore capacity cannot bound writes.
+
+### Estimate the same options you launch
+
+Decode a document with [config.Decode](cluster.md#fixture-configuration-files) if needed.
+Combine it with Go options once. Pass the same image, option slice and
+wrapper choice to the estimator and to startup. For example, with a
+Tentacle 20.2.5 official split image set containing essential and client:
+
+```go
+doc, err := config.Decode([]byte(`{"Version":1,"OSDs":{"Count":3},
+  "OSDStorage":{"InMemory":3221225472,"BlockSize":805306368,"StartupBenchmark":"skip"},
+  "RBD":[{"Name":"data","PGNum":16}]}`))
+if err != nil {
+    return err
+}
+opts := []testcontainers.ContainerCustomizer{
+    ceph.WithImageOptions(ceph.ImageOptions{}.WithImageSet(images)), doc,
+}
+input := preflight.StartupPlan{
+    Package: "rbd", Architecture: "amd64", ShortWorkload: true,
+}
+report := preflight.EstimateStartup(input, b, "", opts...)
+// Inspect report.Unsupported, both Unknown fields and margins first.
+// If you choose to proceed, use rbd.Run(ctx, "", opts...).
+```
+
+The RBD selection replaces the wrapper default. The 16 requested PGs
+plus one for `.mgr` give the 4800/640 MiB example above. An empty RBD
+list suppresses the default pool. Empty CephFS and RGW lists fail decoding.
+Go's zero-argument WithFilesystems and WithGateways select their defaults.
+Use Package "ceph" for no wrapper defaults, "cephfs" for one filesystem,
+or "rgw" for one gateway. Count normalized filesystem pools and the four
+default gateway pools once. The latter assume ordinary user creation.
+
+EstimateStartup uses Run's local option resolution, including file reads,
+service replacement, duplicate checks and pool normalization. Keep files
+and options unchanged through startup. Raw container customizers (including
+bound callbacks), custom tuning, unmatched role tags and unmeasured network
+layouts return a fixed explanation without echoing input values. It never
+runs callbacks or connects to Docker. It cannot verify the actual image
+behind a tag. Supply the engine architecture, resident copies, workload,
+writes and budget yourself. Check the actual engine separately and retain
+normal error handling and cleanup even with a positive margin.
+
+### Use the selected engine
+
+Call `sample, err := preflight.ObserveResources(ctx, essentialImage, "amd64", b)`
+before any of the three estimators. Use "arm64" for Docker Desktop.
+Handle the error before passing sample as the budget. The probe has a
+two-minute deadline. Cancellation matches the context error. A failed pull
+or missing python3 matches ceph.ErrImageCapability.
+The call can pull the helper image and starts and removes a temporary
+container. It replaces both free values with Linux MemAvailable and space
+available on the helper's root filesystem, rounded down to MiB. These are
+point samples with competing use already reflected, including the probe.
+The reaper allowance stays in demand even if a reaper is already running.
+No client-host capacity or engine total substitutes for an unavailable sample.
+
+Supply remaining headroom under effective limits, including VM, parent
+cgroup and quota constraints. For an explicitly unconstrained resource
+use `math.MaxInt64` as the limit. Use disk comparisons
+only for a common backing filesystem. For separate stores, leave the
+disk limit nil and compare the parts against each filesystem separately.
+Subtract only outstanding reservations via `ReservedMemoryMiB` and
+`ReservedDiskMiB`. Set `MissingImagesMiB` to the measured space for missing
+layers plus unpack scratch once across all clusters, after helper startup.
+Use zero for warm images. Leave unknown inputs nil. The corresponding
+margin stays nil with an explanation in `Unknown`, even when demand is known.
+
+### Measurement limits
+
+Set `ShortWorkload` only for the combinations below. EstimateResources
+and EstimateStartup use the same rows. Zero clusters means one. The
+ceph, cephfs and rgw defaults fall outside these rows. Use the default
+Messenger mode and policy. Sizes are MiB per OSD for blocks and per
+cluster for shared tmpfs. Both volumes means MON and OSD volumes.
+Separate tmpfs means 128 per MON and 1280 per OSD. All rows support
+Linux amd64. The last column lists the Desktop subset.
+
+| Clusters | MON/MGR/OSD | PGs | Store and backing | Block | Benchmark | Services | Desktop |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 1/1/2 | 9 | BlueStore local, both volumes or separate tmpfs | 1024 | native or skip | none | no |
+| 1 | 1/1/2 | 9 | BlueStore shared 3072 | 1024 | native or skip | none | skip only |
+| 1 | 1/1/3 | 9 | BlueStore shared 3072 | 1024 | native | none | yes |
+| 1 | 1/1/2 | 9 | MemStore local | 128 | native or skip | none | no |
+| 1 | 1/1/3 | 17 | MemStore local | 192 | skip | none | no |
+| 1 or 2 | 1/1/3 | 17 | BlueStore shared 3072 | 768 | skip | none | one only |
+| 1 | 1/2/3 | 17 | BlueStore both volumes | 768 | skip | none | no |
+| 1 | 3/1/3 | 17 | BlueStore separate tmpfs | 768 | skip | none | no |
+| 1 | 1/1/4 | 9 or 33 | BlueStore local | 1024 | skip | none | no |
+| 1 | 3/2/3 | 65 | BlueStore local | 768 | skip | active and replay MDS, one RGW | no |
+| 1 | 3/2/4 | 81 | BlueStore local | 1024 | skip | active, replay and standby MDS, one RGW | yes |
+
+For plain Tentacle RBD with skipped calibration, the same options can
+yield 1440 MiB for a short workload and 192 MiB resident with a 448 MiB
+setup peak for idle RBD. Choose EstimateStartup for the former, including
+cache, kernel and toolkit allowances. Choose EstimateRBDResources for
+the idle joint measurements described below. The peak includes residency.
+
+These used official split role images, default bridge, two replicas,
+minimum size one, short administrative work and 4 MiB puts cycling four
+keys (up to 48 MiB for 17 or 65 PGs, otherwise 32 MiB). Include
+system and service PGs. Count active, replay and idle standby MDS separately.
+Services were idle after bootstrap. Use `CumulativeWriteMiB` for MemStore.
+The model covers Linux amd64 Squid 19.2.7 and Tentacle 20.2.5, with a
+smaller Tentacle Docker Desktop linux/arm64 sample. Squid adds 256 MiB per
+manager. See the [shared tmpfs example](desktop-setup.md) for the 4800 MiB
+Tentacle plan.
+
+Check `Unsupported` first. Unmeasured combinations have no demand estimate.
+Do not extrapolate to sustained traffic, snapshots, recovery, custom tuning
+or unbounded object counts and log growth. Check store room for startup,
+replication and churn separately. Estimates give no guaranteed maximum,
+CPU or deadline prediction. They neither modify nor gate fixture startup.
+
+### Idle RBD clusters and regional replication
+
+Use [ExampleEstimateRBDResources](../../ceph/preflight/regional_sizing_test.go)
+for the narrower idle profile. Pass each set of options to `rbd.Run(ctx, "", opts...)`
+with an explicit image set. For a pair start the source first, wait for clean,
+repeat on the destination and use `mirror.Run` with the selected rbd-aux image,
+the two containers and pool `rbd`. Wait for receiver readiness. Terminate
+the mirror, destination and source in that order, including partial results.
+
+Each cluster has one MON, one MGR and a replicated 8-PG RBD pool plus
+one system PG. Use local 1 GiB BlueStore blocks, skipped calibration,
+two replicas, minimum size one, IPv4 and one bridge plane. The control
+has two OSDs. The regional source has one OSD with the MON and MGR in
+the quorum zone and one in the other zone. The destination has a second
+OSD in that other zone. Use the default MON and MGR placements and
+`fault.NetemHelperImage`. Only the pair adds a default snapshot receiver on
+the destination. Leave images unenrolled and services idle.
+
+One router per zone attaches to every plane. Each routed member namespace
+needs a route agent. A second plane adds bridge attachments and routes.
+Setup clients and their agents can overlap daemon startup. The pair keeps
+the first cluster running throughout setup and adds replication networking
+and the receiver. These are joint samples. Common reaper memory (16 MiB)
+and missing layers count once per engine. Other placements, planes,
+services, release tags, active replication and data I/O need separate
+measurements. Keep Idle false when the mirror configuration or workload
+does not match. The estimator cannot inspect a later mirror.Run call.
+
+The example gives 252 MiB resident headroom under a 700 MiB memory budget
+but a 132 MiB setup shortfall. Disk leaves 1500 MiB after 100 MiB of
+image preparation. Check Peak as well as Resident. Neither is a guarantee.
+
+#### Measurement record
+
+Linux amd64, Docker 29.9.1, cgroup v2, warm official Tentacle 20.2.5
+split essential/client and rbd-aux for replication. Sample summed Docker
+scope memory.current every 250 ms on an otherwise empty engine, including
+the reaper. Record maxima through readiness and for 12 seconds afterwards.
+Values are resident / setup MiB, truncated to whole MiB for observations.
+Separate fresh starts supplied the calibration and repeat columns.
+
+| Shape | Calibration | Allowance | Repeat |
+| --- | ---: | ---: | ---: |
+| Plain | 174 / 416 | 192 / 448 | 174 / 434 |
+| Regional | 177 / 419 | 208 / 480 | 178 / 446 |
+| Pair | 411 / 764 | 448 / 832 | 412 / 750 |
+
+The repeat had 18–36 MiB resident and 14–82 MiB setup headroom.
+A third run estimated each decoded configuration before launch with
+700 MiB of advisory headroom. Observations were 173 / 439, 178 / 446
+and 413 / 747 MiB respectively. The observed pair exceeded that budget
+by 47 MiB. Over both validation runs the allowances exceeded observed
+resident peaks by 18–36 MiB and setup peaks by 9–85 MiB. These are sample
+errors, not statistical bounds. Sampling
+can miss short peaks and warm caches can shift charges between containers.
+Disk reserves full blocks plus 128 MiB per monitor and 512 MiB per cluster
+for layers and scratch (2688 or 6400 MiB). Sparse allocation at idle is
+much smaller. In the third run, engine filesystem free-space losses
+peaked at 59, 60 and 127 MiB (reservation minus observed loss of 2629,
+2628 and 6273 MiB). After termination they were 0, 1 and 0 MiB. The
+shared reaper remained until process exit. No cold pulls, forced OOM or storage exhaustion were tested.
+
 ## Image requirements
 
 `ObserveImages` checks an explicitly selected operation contract against an
@@ -41,7 +257,7 @@ return an error with fixed text. Reports contain no raw probe output or
 registry credentials. `ImageReport.Helpers` records confirmed removal and
 retains unconfirmed cleanup as a failure.
 
-| Contract | Image requirements and shared operation |
+| Contract | Image requirements and probe behavior |
 | --- | --- |
 | `ImageContractBlockIO` | The keeper's tool gate, using its root/privileged helper configuration; retains `blockio.image-tools`. No loop device or dm table is allocated by the image probe. |
 | `ImageContractNetem` | The network helper's tools, root user and command behavior. No qdisc or route is changed by the image probe. |
@@ -52,6 +268,11 @@ retains unconfirmed cleanup as a failure.
 | `ImageContractBootstrap` | The first MON bootstrap's executable lookup, without bootstrapping a MON. |
 | `ImageContractRGWMetadata` | The supervised curl lookup used for multisite metadata comparison. Other multisite observations can still use their existing fallback when curl is absent. |
 | `ImageContractImmutableObjectCache` | The native-command Python supervisor, Python ctypes/renameat2 binding, flock, cache executable and parent_cache plugin, reported separately. Engine filesystem rename support remains an engine check. |
+| `ImageContractObjectstoreTool` | Native-command supervisor and `ceph-objectstore-tool` for OSD store operations such as collecting MON records. |
+| `ImageContractBluestoreTool` | Native-command supervisor and `ceph-bluestore-tool` for BlueStore checks. |
+| `ImageContractKVStoreTool` | Native-command supervisor and `ceph-kvstore-tool` for key-value store access. |
+| `ImageContractMonstoreTool` | Native-command supervisor and `ceph-monstore-tool` for MON store rebuild. |
+| `ImageContractMonitorValidation` | Native-command supervisor, `sh`, `cat`, `ceph-kvstore-tool` and `ceph-monstore-tool` in the retained MON daemon image. |
 | `ImageContractDashboard` | Native module metadata from a minimal temporary MON/MGR fixture, through the same lookup and refusal as Dashboard startup. No OSD or service is started. |
 
 Dashboard needs `BootstrapImage`, an explicitly supplied matching essential
@@ -75,6 +296,29 @@ Operation contracts select only the requirements the named operation uses;
 they do not certify the entire role image or predict a successful fixture,
 fault or recovery. The [requirement source and cross-repository comparison](../internals/image-requirements.md)
 describe how these contracts correspond to the images repository.
+
+### Before detaching a store
+
+For an offline OSD attachment or a shared MON workspace, request
+`CapabilityVolumeSubpath` with `Observe`. Both levels report the selected
+client’s negotiated Docker API in `Engine.ClientAPI`, respecting
+`DOCKER_API_VERSION`. The check requires Linux and API 1.45 or later.
+It does not create a mount or test the volume driver. Ordinary MON
+`OpenOfflineTool` mounts the whole volume. Omit the subpath capability for
+that operation, even when using the same toolkit.
+
+Separately, pass one `ImageRequest` to `ObserveImages` for each tool you
+will use in the chosen toolkit. For coordinated MON recovery, also request
+`ImageContractMonitorValidation` on the retained MON image. Reopen uses
+that image to read the keyring and extract the monmap from an existing or
+rebuilt store, even when the rebuild used another image.
+
+Each probe runs a supervised no-op and looks up executables on PATH in a
+temporary container. It never runs the store tools or attaches the data.
+A missing executable is `unavailable`. An incomplete lookup is `unknown`
+with an error. Check the error and helper cleanup before detaching.
+Executable presence cannot establish tool version, store compatibility,
+successful reopen or client I/O.
 
 ## Order of use
 
@@ -112,6 +356,7 @@ a network profile with a `Rate` requests `CapabilityNetworkRate` alone.
 | `capture` | `CapabilityPacketCapture` | `capture.Start`. | `Capture` |
 | `ipv6` | `CapabilityIPv6` | `ceph.AddressIPv6` and `ceph.AddressDualStack`; `AddressIPv4MappedIPv6` keeps an IPv4 bridge and needs nothing. | `Ceph` |
 | `immutable-object-cache` | `CapabilityImmutableObjectCache` | `rbd.StartImmutableObjectCache` with its default paths. | `Ceph` |
+| `volume.subpath` | `CapabilityVolumeSubpath` | Offline OSD attachments and shared MON workspaces. | none |
 | `kernel.rbd` | `CapabilityKernelRBD` | A kernel RBD mapping (`rbd device map -o noudev`) from a privileged client container that binds the engine's `/dev`. | `Ceph` |
 | `kernel.cephfs` | `CapabilityKernelCephFS` | A CephFS kernel mount (mount(2) of type `ceph`) from a privileged client container. | `Ceph` |
 
@@ -120,14 +365,13 @@ a network profile with a `Rate` requests `CapabilityNetworkRate` alone.
 Pass the same `krbd.Config.Filesystem` value to `Request.Filesystem` with
 `CapabilityKernelRBD`. A nil interface selects a raw mapping. For a fresh
 volume, use e.g. `krbd.Ext4{SizeMiB: 64, FormatImage: "debian:bookworm-slim"}`.
-For a clone, set only `Source` on `krbd.Ext4`. A typed nil, unsupported
-configuration or conflicting preparation inputs fail before helper startup.
+For a clone, set only `Source` on the chosen type (`krbd.Ext4`, `krbd.XFS` or `krbd.Btrfs`).
+A typed nil, unsupported configuration or conflicting preparation inputs fail before helper startup.
 
-At helper level both modes check for ext4 in `/proc/filesystems` in addition
-to the raw mapping checks. Only a fresh volume starts a second helper from
-`FormatImage`, without devices or network access, to look up `mkfs.ext4`.
-A missing tool affects only this preparation. A failed registration read
-leaves the check unknown even when its output includes ext4.
+Both modes check kernel registration for the selected filesystem in addition to the raw mapping checks.
+Btrfs clones also need temporary FSIDs. An incomplete probe leaves registration unknown.
+Only a fresh volume starts a second helper from `FormatImage`, without devices or network access.
+It checks for `mkfs.ext4`, `mkfs.xfs` with GNU `dd`, or `mkfs.btrfs` as appropriate.
 
 [krbd.Run](rbd-krbd.md) repeats admission. Preflight never creates an
 image or checks the actual size, on-disk features, source identity or
@@ -137,7 +381,7 @@ snapshot consistency. The test still owns quiescing the source.
 
 | Level | What it does | What stays unknown |
 | --- | --- | --- |
-| `LevelInspect` (the default) | Reads the engine's information. Starts no container, pulls no image and changes nothing. | Every check that needs a helper is `not-run`, so most verdicts are at most `unknown`. The engine information concludes a non-Linux engine for every capability but the CPU limit, and the cgroup version and CFS bandwidth control of the CPU limit. |
+| `LevelInspect` (the default) | Reads the engine's information. Starts no container, pulls no image and changes nothing. | Every check that needs a helper is `not-run`, so most verdicts are at most `unknown`. The engine information concludes a non-Linux engine for every capability but the CPU limit, the effective API for volume subpaths, and the cgroup version and CFS bandwidth control of the CPU limit. |
 | `LevelHelper` | Also starts owned temporary containers, and for `ipv6` a bridge, from `Request.Images`, pulling the images when the engine lacks them. Each runs with the configuration of the operation it checks and runs that operation's probe. | Whatever a probe could not read. |
 
 `Request.Images` names, per field, the image that the checked operation itself
@@ -145,25 +389,30 @@ takes: `BlockIO` is `blockio.Run`'s image (`blockio.HelperImage`), `Netem` is
 `NetworkProfile.HelperImage` (`fault.NetemHelperImage`), `Zone` is the image
 of `ZoneConfig.WithHelperImage` (`fault.NetemHelperImage` qualifies),
 `Capture` is `capture.Request.HelperImage` (an image of contract 1 of the
-packet-capture extension, such as `extension-capture-v1`), and `Ceph` is the
+packet-capture extension, such as
+`ghcr.io/jsyoo5b/ceph-testcontainers-capture:v1`), and `Ceph` is the
 Ceph image of the fixture, such as your aggregate or a role image with
 `python3`; for the kernel clients, the client image that maps or mounts. A helper level call needs the field of every requested capability
 and refuses a field that no requested capability uses; an inspect call
 refuses every field. One call can therefore observe block I/O and network
 faults together, each with its own image.
 
+If the engine reports a missing container init binary at helper startup,
+the check is unavailable. Install the runtime's init binary on the engine
+host (for example, `catatonit` for Podman) and repeat the check.
+
 What each capability's helper does:
 
 | Capability | Helper | Probe |
 | --- | --- | --- |
 | block I/O | The keeper's privileges: root, privileged, the engine host's `/dev`, no network. | The keeper's probe: image tools, the loop and device-mapper drivers, their control devices and the targets `dmsetup targets` lists. |
-| network | The netem helper of the operations: root, `NET_ADMIN` as its only capability, a network namespace of its own. | The operations' netem preflight on the helper's loopback: `NET_ADMIN`, a netem qdisc, and as requested netem's rate, its packet faults, and the `prio` qdisc with a `u32` filter. |
+| network | The netem helper of the operations: root, `NET_ADMIN` as its only capability, its own bridge network namespace. | The engine must expose `NetworkSettings.SandboxID` for this running helper so a fault can track its target. A missing identity makes every requested network fault unavailable. The operations' netem preflight on the helper's loopback: `NET_ADMIN`, a netem qdisc, and as requested netem's rate, its packet faults, and the `prio` qdisc with a `u32` filter. |
 | `zone.boundary` | A router-shaped container with the router's sysctls (`net.ipv4.ip_forward=1`, `send_redirects=0`) and no capability, and a route agent with `NET_ADMIN` only in the router's namespace. | The agent runs `ip` and adds and removes a route on the router's loopback. |
 | `cpu.limit` | An idle container of the Ceph image with a limit of half a CPU. | `fault.ApplyCPULimit`'s read of `/proc/1/cgroup`, `cpu.max` and `cpu.stat`, which must show a cgroup namespace of its own and the limit. |
 | `io.limit` | A root privileged helper with host PID/cgroup namespaces and no network. | The operation's backing-device resolver and guarded `io.max` apply/read/restore path, on the disposable helper's own cgroup. Removal also clears an interrupted probe. This checks access and settings, not a workload's attribution. |
 | `memory.limit` | A root privileged helper with host PID/cgroup namespaces and no network. | The operation's guarded `memory.high` and `memory.max` apply/read/restore path, on the disposable helper's own cgroup. It establishes access and settings, not reclaim, OOM or recovery under a workload. |
 | `host-network` | A host-network container of the Ceph image that binds the host address on a port the kernel chooses: `ceph.Run`'s host port reservation, answering each connection with a fixed banner. | This process connects to it with `ceph.Run`'s banner probe and its five-second window. |
-| `capture` | The capture helper of `capture.Start`: the image's own user, `NET_RAW` as its only capability, a network namespace of its own. | `capture.Start`'s probe on the helper's loopback, then a capture opened there for up to two seconds that writes no packets. |
+| `capture` | The capture helper of `capture.Start`: the image's own user, `NET_RAW` as its only capability, its own bridge network namespace. | The engine must report a sandbox identity for the running helper. Independently, the helper runs `capture.Start`'s probe on the helper's loopback, then a capture opened there for up to two seconds that writes no packets. |
 | `ipv6` | A dual-stack bridge created as `ceph.Run` creates it, and an idle container of the Ceph image on it. | The MON bootstrap's address rule: a global IPv6 address of the container. |
 | `immutable-object-cache` | An idle container of the Ceph image without extra mounts, which is the engine's container filesystem. | `rbd.StartImmutableObjectCache`'s reservation of the directories for the default cache path and socket, with its atomic `RENAME_NOREPLACE` probe. |
 | `kernel.rbd` | An idle container of the Ceph image as root, privileged, with the engine host's `/dev` and no network: the configuration of a mapping's client container. | Reads only: the RBD bus in sysfs, write access to its control file (`add_single_major`, or `add`), the filesystem type at `/dev` and the helper's effective `CAP_SYS_ADMIN` and user namespace. |
@@ -189,6 +438,13 @@ along with the report.
 
 ## Reading a report
 
+At helper level, a missing bridge identity makes packet capture `unavailable`
+(environment). Failed inspection leaves `capture.sandbox` `unknown` and returns
+an observation error. Both cases retain the independent loopback result in
+`capture.net-raw`. The image-only check never inspects a bridge.
+Schema 1 adds `capture.sandbox` without changing existing keys. Older reports
+without this key provide no evidence of bridge identity.
+
 Each check has a stable key, a state, the source that observed it, and for an
 unavailable one its kind and guidance. `Report.Lookup` takes the key as a
 `CheckKey` constant:
@@ -196,6 +452,7 @@ unavailable one its kind and guidance. `Report.Lookup` takes the key as a
 | Key | Capabilities | Prerequisite |
 | --- | --- | --- |
 | `engine.info` | all | The selected engine answered with its information. |
+| `volume.subpath` | `volume.subpath` | Effective client API supports `VolumeOptions.Subpath`. |
 | `engine.os` | all but `engine` and `cpu.limit` | A Linux engine. |
 | `blockio.helper-start` | block I/O | The helper started with the keeper's privileged configuration. |
 | `blockio.image-tools` | block I/O | The helper image has the probe's tools. |
@@ -204,9 +461,9 @@ unavailable one its kind and guidance. `Report.Lookup` takes the key as a
 | `blockio.target.linear` | block I/O | `dmsetup targets` lists `linear`. |
 | `blockio.target.delay` | `blockio.delay` | `dmsetup targets` lists `delay`. |
 | `blockio.target.error` | `blockio.eio` | `dmsetup targets` lists `error`. |
-| `network.helper-start` | network | The netem helper started with `NET_ADMIN`. |
+| `network.helper-start` | network | The netem helper started with `NET_ADMIN` on a bridge. |
 | `network.net-admin` | network | The helper holds `NET_ADMIN` and tc may use it. |
-| `network.netem` | network | tc adds, shows and removes a netem qdisc. |
+| `network.netem` | network | The engine reports the running helper’s sandbox identity, then tc adds, shows and removes a netem qdisc. |
 | `network.rate` | `network.rate` | netem keeps a rate and a queue limit. |
 | `network.packet-faults` | `network.packet-faults` | netem keeps reorder, duplicate and corrupt with their correlations. |
 | `network.peers` | `network.peers` | The kernel has the `prio` qdisc and the `u32` classifier. |
@@ -220,6 +477,7 @@ unavailable one its kind and guidance. `Report.Lookup` takes the key as a
 | `host-network.address` | `host-network` | A host-network container binds the host address on the Docker host. |
 | `host-network.reach` | `host-network` | This process reaches that listener and reads its banner. |
 | `capture.helper-start` | `capture` | The capture helper started with `NET_RAW`. |
+| `capture.sandbox` | `capture` | The engine exposes `NetworkSettings.SandboxID` so capture can track a bridge target's namespace. |
 | `capture.net-raw` | `capture` | tcpdump opens a capture with `NET_RAW`. |
 | `ipv6.bridge` | `ipv6` | The engine creates a dual-stack bridge. |
 | `ipv6.address` | `ipv6` | A container on it has a global IPv6 address. |
@@ -319,7 +577,8 @@ each feature prove those effects.
 
 `Report.Process` is the platform of the Go test process and
 `Report.Engine` that of the engine, which differ for Docker Desktop and for
-a remote engine. The engine facts are an allowlist: server version, OS type,
+a remote engine. A requested subpath check records the effective Docker client API version in `client_api`.
+The engine facts are an allowlist: server version, OS type,
 architecture, kernel version, operating system, cgroup version, CFS bandwidth
 control, the storage driver's name, whether it is Docker Desktop, a WSL 2
 backend when the engine reports one, rootless and user namespace security
@@ -332,9 +591,12 @@ address, a namespace identifier, a credential, the environment or a raw
 engine or probe response, and `Observe`'s errors carry fixed texts and the
 context error only. `Request.HostAddress` stays with the caller.
 
-The engine is the one testcontainers selects for this process, through the
-testcontainers configuration, `DOCKER_HOST` or the Docker context.
-testcontainers caches that selection for the process, so a fixture started
+Preflight uses the engine Testcontainers Go selects for this process.
+It checks `tc.host` in `~/.testcontainers.properties`, then `DOCKER_HOST`,
+then a host supplied through the Go context before trying the default socket.
+Changing the Docker CLI context alone does not select the engine for tests.
+
+Testcontainers Go caches that selection for the process, so a fixture started
 next uses the same engine, and an engine it found unreachable stays
 unreachable for the process. The engine is `unavailable` only when every
 candidate endpoint failed to connect. An endpoint that answered with an

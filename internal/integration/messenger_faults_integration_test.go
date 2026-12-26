@@ -93,11 +93,18 @@ func TestMessengerFaultInjection(t *testing.T) {
 
 			t.Run("client-blackhole", func(t *testing.T) {
 				hold := messengerFaultConfig(t, ctx, cluster, ceph.ConfigSetting{Section: fmt.Sprintf("osd.%d", target.ID), Name: "ms_blackhole_client", Value: "true"})
+				started := time.Now()
 				for _, result := range probe(t, "blocked", "5").Results {
 					blocked := primaries[result.Name] == target.ID
 					if blocked && result.Errno != 110 || !blocked && (result.Errno != 0 || !result.Verified) {
 						t.Fatalf("object %s with primary osd.%d: %+v", result.Name, primaries[result.Name], result)
 					}
+				}
+				// Allow for heartbeat grace and the MON reporting interval.
+				select {
+				case <-ctx.Done():
+					t.Fatal(ctx.Err())
+				case <-time.After(40*time.Second - time.Since(started)):
 				}
 				requireOSDs(t, ctx, cluster, "OSDs stay in the map while dropping client messages", expect.OSDs{Select: osdSelection(osds), Up: true, In: true, Exact: true})
 				hold()
@@ -161,7 +168,7 @@ func TestMessengerFaultInjection(t *testing.T) {
 			})
 
 			t.Run("mds-client-blackhole", func(t *testing.T) {
-				fs, err := cephfs.Start(ctx, cluster, cephfs.Config{})
+				fs, err := cephfs.Start(ctx, cluster, cephfs.Config{StandbyMDS: 1})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -181,8 +188,8 @@ func TestMessengerFaultInjection(t *testing.T) {
 				active := func(t *testing.T) cephfs.MDSDaemonStatus {
 					t.Helper()
 					status, err := fs.MDSStatus(ctx)
-					if err != nil || len(status.Active) != 1 {
-						t.Fatalf("one active MDS expected: %+v %v", status, err)
+					if err != nil || len(status.Active) != 1 || len(status.Standby) != 1 {
+						t.Fatalf("one active and one standby MDS expected: %+v %v", status, err)
 					}
 					return status.Active[0]
 				}
@@ -337,7 +344,7 @@ finally:
 print(json.dumps(result),flush=True)
 '''
 try:
-    done=subprocess.run([sys.executable,'-c',child,filesystem,phase],capture_output=True,text=True,timeout=40)
+    done=subprocess.run([sys.executable,'-c',child,filesystem,phase],stdout=subprocess.PIPE,stderr=subprocess.PIPE,universal_newlines=True,timeout=40)
     lines=[line for line in done.stdout.splitlines() if line.startswith('{')]
     print(lines[-1] if lines else json.dumps({'phase':phase,'errno':-1,'stderr':done.stderr[-500:]}))
 except subprocess.TimeoutExpired:

@@ -17,7 +17,7 @@ import (
 // own: the removal does not say why the session went away. This example is
 // compiled, not run.
 func ExampleWatch() {
-	const image = "quay.io/ceph/ceph:v20.2.5"
+	const image = "quay.io/ceph/ceph:v20.2.6"
 	ctx := context.Background()
 	cluster, err := cephfs.Run(ctx, image)
 	if cluster != nil {

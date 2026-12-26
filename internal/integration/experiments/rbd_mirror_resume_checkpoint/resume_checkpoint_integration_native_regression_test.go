@@ -48,7 +48,7 @@ const (
 //	go test -ldflags "-X github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/experiments/rbd_mirror_resume_checkpoint_test.image=<image>"
 //
 // No published release resumes the copy at the checkpoint object.
-var image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+var image = "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-20.2.4"
 
 // mirrorSnapshot is one entry of rbd snap ls --all with the mirror snapshot
 // namespace fields of a copy and its progress.

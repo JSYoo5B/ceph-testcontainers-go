@@ -128,15 +128,15 @@ func (fs *Filesystem) AddDataPool(ctx context.Context, name string) (*DataPool, 
 	}
 	pool, err := state.PoolByName(name)
 	if err != nil {
-		return nil, err
+		return nil, servicehook.Invalid(err)
 	}
 	previous := fs.base().Native().Attachments[name]
 	if previous != nil && !previous.Removed {
 		if pool.ID != previous.ID {
-			return nil, errors.New("previously attempted data pool was replaced")
+			return nil, servicehook.Invalid(errors.New("previously attempted data pool was replaced"))
 		}
 		if previous.Confirmed {
-			return nil, errors.New("data pool attachment was already confirmed")
+			return nil, servicehook.Invalid(errors.New("data pool attachment was already confirmed"))
 		}
 		if slices.Contains(state.DataPools, pool.ID) {
 			if err := fs.confirmDataPoolAttachment(ctx, previous); err != nil {
@@ -147,11 +147,11 @@ func (fs *Filesystem) AddDataPool(ctx context.Context, name string) (*DataPool, 
 	}
 	for _, native := range state.Map.Filesystems {
 		if native.MDSMap.MetadataPool == pool.ID || slices.Contains(native.MDSMap.DataPools, pool.ID) {
-			return nil, errors.New("pool is already a filesystem metadata or data pool")
+			return nil, servicehook.Invalid(errors.New("pool is already a filesystem metadata or data pool"))
 		}
 	}
 	if pool.Type != "replicated" && (pool.Type != "erasure" || !slices.Contains(strings.Split(pool.Flags, ","), "ec_overwrites")) {
-		return nil, errors.New("CephFS EC data pools require allow_ec_overwrites")
+		return nil, servicehook.Invalid(errors.New("CephFS EC data pools require allow_ec_overwrites"))
 	}
 	apps, err := poolApplications(ctx, fs.base().Volumes(), name)
 	if err != nil {
@@ -159,7 +159,7 @@ func (fs *Filesystem) AddDataPool(ctx context.Context, name string) (*DataPool, 
 	}
 	metadata, ok := apps["cephfs"]
 	if !ok || len(apps) != 1 || metadata["data"] != "" || metadata["metadata"] != "" {
-		return nil, errors.New("pool must have only application=cephfs and no filesystem role; detached native tags require explicit inspection/cleanup")
+		return nil, servicehook.Invalid(errors.New("pool must have only application=cephfs and no filesystem role; detached native tags require explicit inspection/cleanup"))
 	}
 	identity := previous
 	if identity == nil || identity.Removed {
@@ -223,7 +223,7 @@ func (attachment *DataPool) RemoveUnused(ctx context.Context) error {
 		return nil
 	}
 	if fs.base().Native().Attachments[identity.Name] != identity || identity.ID == fs.base().Native().DefaultPool || identity.Used {
-		return errors.New("only an unused additional pool attachment may be removed")
+		return servicehook.Invalid(errors.New("only an unused additional pool attachment may be removed"))
 	}
 	state, err := fs.base().ReadNativePools(ctx)
 	if err != nil {
@@ -231,7 +231,7 @@ func (attachment *DataPool) RemoveUnused(ctx context.Context) error {
 	}
 	pool, err := state.PoolByName(identity.Name)
 	if err != nil || pool.ID != identity.ID {
-		return errors.New("attached pool was replaced or renamed")
+		return servicehook.Invalid(errors.New("attached pool was replaced or renamed"))
 	}
 	if !slices.Contains(state.DataPools, identity.ID) {
 		if identity.RemovalAttempted {
@@ -241,7 +241,7 @@ func (attachment *DataPool) RemoveUnused(ctx context.Context) error {
 		return servicehook.Invalid(errors.New("data pool was detached externally; refusing removal"))
 	}
 	if !identity.Confirmed {
-		return errors.New("attachment must be confirmed before removal; retry AddDataPool first")
+		return servicehook.Invalid(errors.New("attachment must be confirmed before removal; retry AddDataPool first"))
 	}
 	if err := fs.confirmDataPoolAttachment(ctx, identity); err != nil {
 		return err
@@ -278,7 +278,7 @@ func (fs *Filesystem) checkUnusedDataPool(ctx context.Context, name string) erro
 			return fmt.Errorf("cannot prove group pool is unused: %w", err)
 		}
 		if info.DataPool == name {
-			return errors.New("native subvolume group still selects this pool")
+			return servicehook.Invalid(errors.New("native subvolume group still selects this pool"))
 		}
 	}
 	for _, group := range append([]string{""}, groups...) {
@@ -295,7 +295,7 @@ func (fs *Filesystem) checkUnusedDataPool(ctx context.Context, name string) erro
 				return errors.New("cannot prove retained snapshot or incomplete subvolume pool is unused")
 			}
 			if info.DataPool == name {
-				return errors.New("native subvolume or clone still selects this pool")
+				return servicehook.Invalid(errors.New("native subvolume or clone still selects this pool"))
 			}
 		}
 	}
@@ -308,7 +308,7 @@ func (fs *Filesystem) checkUnusedDataPool(ctx context.Context, name string) erro
 		return fmt.Errorf("inspect all data pool namespaces: %w", err)
 	}
 	if strings.TrimSpace(string(data)) != "" {
-		return errors.New("data pool still contains RADOS objects")
+		return servicehook.Invalid(errors.New("data pool still contains RADOS objects"))
 	}
 	return nil
 }

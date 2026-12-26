@@ -342,11 +342,23 @@ func TestRadosMutationCheckpointCompleteAndBounded(t *testing.T) {
 			}
 		})
 	}
-	for _, change := range []string{"client changed", "identity unavailable", "loss count", "mutation missing"} {
+	for _, change := range []string{"client changed", "identity unavailable", "loss count", "mutation missing", "short reader", "long late writer"} {
 		t.Run(change, func(t *testing.T) {
 			copy := *run.checkpoint
 			copy.Events = append([]json.RawMessage(nil), copy.Events...)
 			switch change {
+			case "short reader", "long late writer":
+				copy.Clients = append([]json.RawMessage(nil), copy.Clients...)
+				index, timeout := 1, "10"
+				if change == "long late writer" {
+					index, timeout = 2, "30"
+				}
+				var client map[string]any
+				if err := json.Unmarshal(copy.Clients[index], &client); err != nil {
+					t.Fatal(err)
+				}
+				client["osd_timeout"] = timeout
+				copy.Clients[index], _ = json.Marshal(client)
 			case "loss count":
 				copy.Dropped++
 			case "mutation missing":

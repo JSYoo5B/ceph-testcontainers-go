@@ -14,6 +14,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/fstest"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/moby/moby/api/pkg/stdcopy"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
@@ -40,7 +41,16 @@ func (ctr *cephFSAuthFixtureContainer) CopyToContainer(_ context.Context, conten
 }
 
 func (ctr *cephFSAuthFixtureContainer) Exec(ctx context.Context, argv []string, opts ...tcexec.ProcessOption) (int, io.Reader, error) {
+	if clustertest.Supervised(argv) {
+		return clustertest.Supervise(ctx, argv, opts, ctr.Exec)
+	}
 	args := argv
+	if len(argv) >= 5 && argv[0] == "python3" {
+		var command struct{ Prefix, Entity string }
+		if json.Unmarshal([]byte(argv[4]), &command) == nil && command.Prefix == "auth rm" {
+			args = []string{"auth", "del", command.Entity}
+		}
+	}
 	if argv[0] == "ceph" {
 		args = argv[3:]
 	}
@@ -130,6 +140,9 @@ func (ctr *cephFSAuthFixtureContainer) Exec(ctx context.Context, argv []string, 
 	var header [8]byte
 	header[0] = byte(stdcopy.Stdout)
 	code := 0
+	if args[0] == "auth" && args[1] == "get" && ctr.auth[args[2]] == nil {
+		header[0], code, output = byte(stdcopy.Stderr), 2, "ENOENT"
+	}
 	if key == ctr.Fail {
 		header[0], code, output = byte(stdcopy.Stderr), 1, "PRIVATE-KEY injected failure"
 	}
@@ -441,5 +454,62 @@ func TestCephFSSubvolumeEvictionRetryAndReplacementKeyRefusal(t *testing.T) {
 		if slices.Contains(call, "evict") {
 			t.Fatal("replacement principal reached eviction")
 		}
+	}
+}
+
+func TestReusedAuthorizationDoesNotRevokeTheSuccessor(t *testing.T) {
+	_, ctr, volume := cephFSAuthorizationFixture(t)
+	authorize := func() *Authorization {
+		g, err := volume.Authorize(t.Context(), AuthorizationConfig{ClientID: "writer", Access: "rw"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return g
+	}
+	first := authorize()
+	if err := first.Client.Remove(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	next := authorize()
+	if err := first.Deauthorize(t.Context()); err == nil || ctr.grants["writer"] != "rw" || first.identity.deauthorized {
+		t.Fatalf("old handle adopted successor: %v", err)
+	}
+	if err := next.Deauthorize(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := next.Client.Remove(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	ctr.Calls = nil
+	if err := first.Deauthorize(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range ctr.Calls {
+		if slices.Contains(args, "deauthorize") {
+			t.Fatalf("sent duplicate deauthorization: %q", args)
+		}
+	}
+	if err := volume.Remove(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPartialAuthorizationStillCleansNativeMetadata(t *testing.T) {
+	_, ctr, volume := cephFSAuthorizationFixture(t)
+	ctr.Fail = "fs subvolume authorize fixture volume writer --group_name group --access_level rw --allow_existing_id"
+	g, err := volume.Authorize(t.Context(), AuthorizationConfig{ClientID: "writer", Access: "rw"})
+	if err == nil || g == nil || g.identity.authorized {
+		t.Fatal("expected a partial grant")
+	}
+	ctr.Fail = ""
+	if err := g.Client.Remove(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	ctr.Calls = nil
+	if err := g.Deauthorize(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(ctr.Calls, func(a []string) bool { return slices.Contains(a, "deauthorize") }) {
+		t.Fatal("skipped native cleanup")
 	}
 }

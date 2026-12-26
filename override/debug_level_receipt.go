@@ -4,7 +4,7 @@ import "time"
 
 // DebugLevelSetting selects one runtime debug level of one running daemon.
 // Daemon is an owned OSD, MGR or MDS such as "osd.0", "mgr.a" or the
-// "mds."+MDS.ID of a cephfs.MDS. Name is "debug_ms" or the role's own
+// "mds."+MDS.DaemonName of a cephfs.MDS. Name is "debug_ms" or the role's own
 // subsystem: "debug_osd", "debug_mgr" or "debug_mds". Level is "N" or "N/M",
 // each from 0 to 99, as Ceph's config set accepts it. Other roles and options
 // are not supported: fault settings such as ms_blackhole_client are not debug

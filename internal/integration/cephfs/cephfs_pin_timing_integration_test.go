@@ -6,6 +6,8 @@ package cephfs_test
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"path"
 	"strconv"
@@ -42,6 +44,28 @@ func TestCephFSPinTimingQualification(t *testing.T) {
 			facts, err := ceph.FactsOf(cluster)
 			if err != nil {
 				t.Fatal(err)
+			}
+			status, err := fs.MDSStatus(ctx)
+			if err != nil || len(status.Active) != 2 {
+				t.Fatalf("MDS status: %+v %v", status, err)
+			}
+			for _, active := range status.Active {
+				target := "mds." + active.Name
+				data, err := cluster.Ceph(ctx, "tell", target, "version")
+				var observed struct{ Version string }
+				if err != nil || json.Unmarshal(data, &observed) != nil || observed.Version == "" {
+					t.Fatalf("MDS version: %s %v", data, err)
+				}
+				switch observed.Version {
+				case "19.2.5", "19.2.7", "20.2.4", "20.2.5", "21.2.1":
+					continue
+				}
+				handles, err := fs.OverrideTiming(ctx, cephfs.TimingProfile{DirectoryPins: true})
+				var op *ceph.OperationError
+				if len(handles) != 0 || !errors.As(err, &op) || op.Kind != ceph.ErrNotImplemented || op.Version != observed.Version || !strings.HasPrefix(op.Target, "mds.") {
+					t.Fatalf("unqualified MDS %s: handles=%d, %v", observed.Version, len(handles), err)
+				}
+				return
 			}
 			group, err := subvolume.CreateGroup(ctx, fs, subvolume.GroupConfig{Name: "handoff"})
 			if err != nil {

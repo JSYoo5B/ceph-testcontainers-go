@@ -9,6 +9,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/network"
@@ -168,7 +169,7 @@ func ValidatePair(ctx context.Context, image string, source, destination *ceph.C
 func inspectControlRunning(ctx context.Context, name string, control testcontainers.Container) error {
 	inspection, err := control.Inspect(ctx)
 	if err != nil {
-		return fmt.Errorf("inspect %s Ceph control container: %w", name, err)
+		return fmt.Errorf("inspect %s Ceph control container: %w", name, faulthook.ClassifyDocker(ctx, err))
 	}
 	if inspection == nil || inspection.State == nil || !inspection.State.Running {
 		return invalid(fmt.Errorf("multicluster requires a running %s Ceph control container", name))
@@ -181,12 +182,16 @@ func invalid(err error) error { return &ceph.OperationError{Kind: ceph.ErrInvali
 
 // RunClient starts an idle CLI client attached to cluster and, on bridge
 // networks, to peerNetwork. owned records it for cleanup.
-func RunClient(ctx context.Context, image string, cluster *ceph.Container, peerNetwork string, owned *Resources) (testcontainers.Container, error) {
+func RunClient(ctx context.Context, image string, cluster *ceph.Container, peerNetwork string, owned *Resources, peers ...*ceph.Container) (testcontainers.Container, error) {
 	facts, err := ceph.FactsOf(cluster)
 	if err != nil {
 		return nil, err
 	}
-	opts := []testcontainers.ContainerCustomizer{cluster.WithClient(), ceph.WithIdleEntrypoint()}
+	var peer *ceph.Container
+	if len(peers) > 0 {
+		peer = peers[0]
+	}
+	opts := []testcontainers.ContainerCustomizer{cluster.WithClient(), servicehook.Replication(cluster, peer, false), ceph.WithIdleEntrypoint()}
 	if peerNetwork != "" && !facts.UsesHostNetwork {
 		opts = append(opts, network.WithNetworkName(nil, peerNetwork))
 	}

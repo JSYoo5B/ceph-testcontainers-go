@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/internal/gwbase"
 )
 
 // The functions in this file are the sync policy document component: they
@@ -177,18 +178,8 @@ func syncPeriodWithGroup(previous map[string]any, groupID, id string, group map[
 	return want, nil
 }
 
-func syncPeriodPolicy(period map[string]any) map[string]any {
-	policy := syncJSONClone(period)
-	for _, key := range []string{"id", "epoch", "realm_epoch", "predecessor_uuid"} {
-		delete(policy, key)
-	}
-	if periodMap, ok := policy["period_map"].(map[string]any); ok {
-		delete(periodMap, "id")
-	}
-	return policy
-}
 func syncPeriodPolicyEqual(a, b map[string]any) bool {
-	return reflect.DeepEqual(syncPeriodPolicy(a), syncPeriodPolicy(b))
+	return reflect.DeepEqual(gwbase.PeriodPolicy(a), gwbase.PeriodPolicy(b))
 }
 
 // syncFreshGroup returns the group id of after when it is a fresh empty group

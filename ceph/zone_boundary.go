@@ -200,7 +200,7 @@ func (b *zoneBoundary) addRouter(ctx context.Context, zone string) error {
 	}
 	for _, plane := range b.sortedPlanes() {
 		if _, err := b.docker.NetworkConnect(ctx, b.planes[plane], mobycl.NetworkConnectOptions{Container: ctr.GetContainerID()}); err != nil {
-			return fmt.Errorf("attach the router of zone %s to the %s plane: %w", zone, plane, err)
+			return fmt.Errorf("attach the router of zone %s to the %s plane: %w", zone, plane, classifyDispatched(ctx, err))
 		}
 	}
 	addrs, _, err := b.inspectEndpoint(ctx, ctr.GetContainerID())
@@ -275,7 +275,7 @@ func zoneAgentConfinement(networkMode container.NetworkMode) testcontainers.Cust
 func (b *zoneBoundary) inspectEndpoint(ctx context.Context, id string) (map[NetworkPlane]netip.Addr, zoneInspection, error) {
 	inspection, err := b.docker.ContainerInspect(ctx, id, mobycl.ContainerInspectOptions{})
 	if err != nil {
-		return nil, zoneInspection{}, fmt.Errorf("inspect zone endpoint %.12s: %w", id, err)
+		return nil, zoneInspection{}, fmt.Errorf("inspect zone endpoint %.12s: %w", id, classifyDocker(ctx, err))
 	}
 	info := zoneInspection{name: strings.TrimPrefix(inspection.Container.Name, "/"), endpointIDs: make(map[NetworkPlane]string)}
 	if inspection.Container.Config != nil {
@@ -283,6 +283,7 @@ func (b *zoneBoundary) inspectEndpoint(ctx context.Context, id string) (map[Netw
 	}
 	if state := inspection.Container.State; state != nil {
 		info.running, info.startedAt = state.Running, state.StartedAt
+		info.stopped = !state.Running && !state.Restarting
 	}
 	addrs := map[NetworkPlane]netip.Addr{}
 	if settings := inspection.Container.NetworkSettings; settings != nil {
@@ -299,10 +300,10 @@ func (b *zoneBoundary) inspectEndpoint(ctx context.Context, id string) (map[Netw
 // zoneInspection is what enrollment reads from a container besides its
 // addresses.
 type zoneInspection struct {
-	name, startedAt string
-	running         bool
-	labels          map[string]string
-	endpointIDs     map[NetworkPlane]string
+	name, startedAt  string
+	running, stopped bool
+	labels           map[string]string
+	endpointIDs      map[NetworkPlane]string
 }
 
 // trackMember records the inspected container's identity before creating its
@@ -332,18 +333,31 @@ func (info zoneInspection) trackMember(id, owner string, addrs map[NetworkPlane]
 // attachments. A failed step leaves the member tracked but not admitted
 // (see unzonedLocked); a retry with the same attachments resumes it.
 func (b *zoneBoundary) enroll(ctx context.Context, ctr testcontainers.Container) error {
+	return b.enrollID(ctx, ctr.GetContainerID(), false)
+}
+
+func (b *zoneBoundary) enrollID(ctx context.Context, id string, peer bool) error {
 	if b == nil {
 		return nil
 	}
-	b.mu.Lock()
+	if err := lockTopologyMutex(ctx, &b.mu); err != nil {
+		return err
+	}
 	defer b.mu.Unlock()
 	if b.closed {
 		return errClusterTerminated
 	}
-	id := ctr.GetContainerID()
 	addrs, info, err := b.inspectEndpoint(ctx, id)
 	if err != nil {
 		return err
+	}
+	if peer && info.stopped {
+		// ManagerPeer recorded the attachment for both PostStarts and
+		// Docker-level crash recovery. No live interface exists to route yet.
+		return nil
+	}
+	if peer {
+		info.labels = map[string]string{zoneLabel: b.settings.quorum, zoneMemberLabel: "peer." + info.name, clusterOwnerLabel: info.labels[clusterOwnerLabel]}
 	}
 	zone := info.labels[zoneLabel]
 	if zone == "" {
@@ -355,26 +369,17 @@ func (b *zoneBoundary) enroll(ctx context.Context, ctr testcontainers.Container)
 	if len(addrs) == 0 {
 		return invalidRequest("zone member %s has no IPv4 address on the cluster's bridges", info.name)
 	}
+	if old := b.enrolled[id]; old != nil && old.startedAt == info.startedAt && !old.matchesAttachments(info, addrs) {
+		return invalidRequest("zone member %s changed its network attachments since enrollment: stop and start it to enroll again", old.endpoint.name)
+	}
+	if err := b.retireNamespacesLocked(ctx); err != nil {
+		return err
+	}
 	member := b.enrolled[id]
-	switch {
-	case member != nil && member.startedAt == info.startedAt && !member.matchesAttachments(info, addrs):
-		return invalidRequest("zone member %s changed its network attachments since enrollment: stop and start it to enroll again", member.endpoint.name)
-	case member.enrolledFor(info.startedAt):
+	if member.enrolledFor(info.startedAt) {
 		return nil
-	case member != nil && member.startedAt == info.startedAt:
-		// A retry of a partial enrollment of this start: the namespace keeps
-		// the agent and the routes already installed, and installing them
-		// again is a no-op.
-	default:
-		if member != nil {
-			// The previous start's namespace and its routes are gone.
-			if err := b.dropMember(ctx, id); err != nil {
-				return err
-			}
-		}
-		if err := b.dropStaleMembers(ctx, id, addrs); err != nil {
-			return err
-		}
+	}
+	if member == nil {
 		member = info.trackMember(id, b.owner, addrs)
 		b.enrolled[id] = member
 	}
@@ -443,29 +448,40 @@ func (b *zoneBoundary) routerAddrs() map[string]map[NetworkPlane]netip.Addr {
 	return out
 }
 
-// dropStaleMembers removes the records of members that share an address with
-// a joining container: Docker gives a stopped or removed container's address
-// to the next one, so such a member no longer has it.
-func (b *zoneBoundary) dropStaleMembers(ctx context.Context, joining string, addrs map[NetworkPlane]netip.Addr) error {
-	for _, id := range slices.Sorted(maps.Keys(b.enrolled)) {
-		if id == joining {
-			continue
-		}
-		member := b.enrolled[id]
-		shares := false
-		for _, addr := range member.endpoint.addrs {
-			shares = shares || slices.Contains(slices.Collect(maps.Values(addrs)), addr)
-		}
-		if !shares {
-			continue
-		}
-		_, info, err := b.inspectEndpoint(ctx, id)
+// retireNamespacesLocked invalidates the entire set before withdrawing any
+// route. A stopped container's agent may still run without its interfaces.
+// A disconnected plane loses its routes, but another plane can survive.
+func (b *zoneBoundary) retireNamespacesLocked(ctx context.Context) error {
+	var stale []string
+	for id, m := range b.enrolled {
+		addrs, info, err := b.inspectEndpoint(ctx, id)
 		if !onlyMissingHostResource(err) {
 			return err
 		}
-		if err == nil && info.running && info.startedAt == member.startedAt {
-			return fmt.Errorf("zone member %s is still running with an enrollment for an address of the joining container", member.endpoint.name)
+		if err == nil && info.running && info.startedAt == m.startedAt {
+			if m.matchesAttachments(info, addrs) {
+				continue
+			}
+			// Drain only routes on interfaces that still exist.
+			maps.DeleteFunc(m.routes, func(_ netip.Addr, r zoneRouteRecord) bool {
+				return addrs[r.plane] != m.endpoint.addrs[r.plane] || info.endpointIDs[r.plane] != m.endpointIDs[r.plane]
+			})
+			m.routeCheckPending = len(m.routes) > 0
+		} else {
+			clear(m.routes)
+			m.routeCheckPending = false
 		}
+		m.complete = false
+		clear(m.ifaces)
+		stale = append(stale, id)
+	}
+	slices.Sort(stale)
+	for _, id := range stale {
+		if err := b.drainMemberRoutesLocked(ctx, id, b.enrolled[id]); err != nil {
+			return err
+		}
+	}
+	for _, id := range stale {
 		if err := b.dropMember(ctx, id); err != nil {
 			return err
 		}
@@ -510,7 +526,9 @@ func (b *zoneBoundary) withdraw(ctx context.Context, ctr testcontainers.Containe
 	if b == nil {
 		return
 	}
-	b.mu.Lock()
+	if err := lockTopologyMutex(ctx, &b.mu); err != nil {
+		return
+	}
 	defer b.mu.Unlock()
 	if !b.closed {
 		_ = b.dropMember(ctx, ctr.GetContainerID())
@@ -726,7 +744,9 @@ func (b *zoneBoundary) router(ctx context.Context, zone string, plane NetworkPla
 	if b == nil {
 		return nil, "", invalidRequest("the cluster has no zones: use WithZoneConfig")
 	}
-	b.mu.Lock()
+	if err := lockTopologyMutex(ctx, &b.mu); err != nil {
+		return nil, "", err
+	}
 	defer b.mu.Unlock()
 	if b.closed {
 		return nil, "", errClusterTerminated
@@ -766,7 +786,7 @@ func (b *zoneBoundary) unzonedLocked(ctx context.Context) ([]string, error) {
 	for _, plane := range b.sortedPlanes() {
 		inspection, err := b.docker.NetworkInspect(ctx, b.planes[plane], mobycl.NetworkInspectOptions{})
 		if err != nil {
-			return nil, fmt.Errorf("inspect the %s plane: %w", plane, err)
+			return nil, fmt.Errorf("inspect the %s plane: %w", plane, classifyDocker(ctx, err))
 		}
 		for id, resource := range inspection.Network.Containers {
 			if known[id] {
@@ -816,7 +836,9 @@ func (b *zoneBoundary) close(ctx context.Context) ([]error, map[string]bool) {
 	if b == nil {
 		return nil, nil
 	}
-	b.mu.Lock()
+	if err := lockTopologyMutex(ctx, &b.mu); err != nil {
+		return []error{err}, nil
+	}
 	defer b.mu.Unlock()
 	b.closed = true
 	if b.docker == nil {

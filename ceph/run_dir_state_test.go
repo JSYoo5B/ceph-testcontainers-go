@@ -79,6 +79,7 @@ var runDirCallers = map[string]stateCaller{
 	"newCluster":             {"init", []string{"create"}},
 	"firstMonitorOptions":    {"free", []string{"mounts"}},
 	"startedContainer":       {"free", []string{"mounts"}},
+	"startAdminCLI":          {"free", []string{"mounts"}},
 	"ensureControlPlane":     {"free", []string{"mounts"}},
 	"monitorJoinOptions":     {"free", []string{"mounts"}},
 	"startManager":           {"free", []string{"mounts"}},

@@ -167,6 +167,7 @@ func testManagerAlertsDelivery(t *testing.T) {
 	// The cluster's fsid is not in the module's message; the SUT gets it
 	// only from an identity the test chooses, here the From name.
 	fromName := "Ceph " + baseline.FSID
+	const list = "sut-a@fixture.test,sut-b@fixture.test"
 	recipients := []string{"<sut-a@fixture.test>", "<sut-b@fixture.test>"}
 	if !harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityAlertsRecipientList) {
 		recipients = []string{"<sut-a@fixture.test,sut-b@fixture.test>"}
@@ -176,12 +177,12 @@ func testManagerAlertsDelivery(t *testing.T) {
 		{"smtp_port", port},
 		{"smtp_ssl", "false"},
 		{"smtp_sender", "ceph-alerts@fixture.test"},
-		{"smtp_destination", "sut-a@fixture.test,sut-b@fixture.test"},
 		{"smtp_from_name", fromName},
 		{"interval", "5"},
 	} {
 		set(setting[0], setting[1])
 	}
+	destinationList := set("smtp_destination", list)
 	enabled := time.Now()
 	module, err := override.SetMGRModule(ctx, cluster, "alerts", true)
 	restores = append(restores, module.Restore)
@@ -218,11 +219,27 @@ func testManagerAlertsDelivery(t *testing.T) {
 	}
 	// The envelope is checked here too, since a cluster without baseline
 	// checks sends no enable-time message.
-	if !slices.Equal(records[forced].To, recipients) {
-		t.Fatalf("forced send envelope -> %v, want %v", records[forced].To, recipients)
+	checkDelivery := func(i int, destination string, envelope []string) {
+		t.Helper()
+		got, header := records[i].To, parsed[i].Headers["To"]
+		t.Logf("MGR_ALERTS smtp_destination %q: envelope recipients %v, To header %q", destination, got, header)
+		if !slices.Equal(got, envelope) || header != destination {
+			t.Fatalf("envelope recipients %v, To header %q, want %v and %q", got, header, envelope, destination)
+		}
 	}
-	t.Logf("MGR_ALERTS smtp_destination %q: envelope recipients %v, To header %q", "sut-a@fixture.test,sut-b@fixture.test", records[forced].To, parsed[forced].Headers["To"])
-	seen = forced + 1
+	checkDelivery(forced, list, recipients)
+
+	// A single destination must work independently of list splitting.
+	const single = "sut-a@fixture.test"
+	if err := destinationList.Restore(ctx); err != nil {
+		t.Fatal(err)
+	}
+	set("smtp_destination", single)
+	harness.MustCeph(t, ctx, cluster, "alerts", "send")
+	one := awaitMessage("single destination", forced+1, 30*time.Second, func(_ smtpRecord, m alertMessage) bool { return !m.Change() })
+	records, parsed = messages()
+	checkDelivery(one, single, []string{"<sut-a@fixture.test>"})
+	seen = one + 1
 
 	// An independent health change and its clearance.
 	noout := flag()

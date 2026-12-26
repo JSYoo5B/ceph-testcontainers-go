@@ -63,7 +63,7 @@ func (fs *Filesystem) OverrideMaxFileSize(ctx context.Context, bytes int64) (*Ma
 	}
 	state := &maxFileSizeState{OverrideRecord: fsbase.OverrideRecord{FSID: fsID}, previous: previous, applied: bytes}
 	registry.maxFileSizes[fs] = state
-	return &MaxFileSizeOverrideHandle{filesystem: fs, state: state}, writeMaxFileSize(ctx, v, fsID, previous, bytes)
+	return &MaxFileSizeOverrideHandle{filesystem: fs, state: state}, writeMaxFileSize(ctx, &state.OverrideRecord, v, fsID, previous, bytes)
 }
 
 // Restore returns max_file_size to the value captured before the change. It
@@ -94,7 +94,7 @@ func (change *MaxFileSizeOverrideHandle) Restore(ctx context.Context) error {
 			if current != state.previous && current != state.applied {
 				return state.Displace(fmt.Errorf("CephFS max_file_size changed outside this override: %d", current))
 			}
-			return writeMaxFileSize(ctx, v, fsID, current, state.previous)
+			return writeMaxFileSize(ctx, &state.OverrideRecord, v, fsID, current, state.previous)
 		},
 		Forget: func() { delete(filesystems(core.Cluster()).maxFileSizes, fs) },
 	})
@@ -130,9 +130,9 @@ func checkMaxFileSize(native nativeMaxFileSize) (int64, error) {
 
 // writeMaxFileSize changes a differing value and confirms the result with a
 // readback that survives cancellation of the caller's context.
-func writeMaxFileSize(ctx context.Context, v fsbase.VolumeCommands, fsID, current, target int64) error {
+func writeMaxFileSize(ctx context.Context, record *fsbase.OverrideRecord, v fsbase.VolumeCommands, fsID, current, target int64) error {
 	if current != target {
-		if _, err := v.Cluster().Ceph(ctx, "fs", "set", v.Name(), "max_file_size", strconv.FormatInt(target, 10)); err != nil {
+		if err := record.Write(ctx, v, "fs", "set", v.Name(), "max_file_size", strconv.FormatInt(target, 10)); err != nil {
 			return fmt.Errorf("set CephFS %q max_file_size: %w", v.Name(), err)
 		}
 	}

@@ -3,30 +3,48 @@ package fault
 import (
 	"context"
 	"errors"
+	"io"
 	"maps"
 	"testing"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/cgrouplimit"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/iolimit"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
+	"github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
+	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
 
-// ioTestContainer replaces only helper removal; no Docker work runs here.
+// ioTestContainer replaces only helper removal and the canceler's exec; no
+// Docker work runs here. A gone container answers both as Docker does.
 type ioTestContainer struct {
 	testcontainers.Container
 	removed int
+	gone    bool
 	err     error
 }
 
 func (c *ioTestContainer) GetContainerID() string { return "io-target" }
 func (c *ioTestContainer) Terminate(context.Context, ...testcontainers.TerminateOption) error {
 	c.removed++
+	if c.gone {
+		return errdefs.ErrNotFound
+	}
 	return c.err
+}
+
+// Exec answers the canceler: the process is still there (exit 3) until the
+// container is gone.
+func (c *ioTestContainer) Exec(context.Context, []string, ...tcexec.ProcessOption) (int, io.Reader, error) {
+	if c.gone {
+		return 0, nil, errdefs.ErrNotFound
+	}
+	return 3, nil, nil
 }
 
 // ioTestEngine scripts native observations rather than emulating cgroups.
@@ -165,6 +183,64 @@ func TestIOLimitSettlesPendingCommandBeforeRestoration(t *testing.T) {
 	}
 }
 
+// applyIOLimitForTeardown registers the lease with the cluster as ApplyIOLimit
+// does, but with the scripted engine and without a real OSD.
+func applyIOLimitForTeardown(t *testing.T, c *ceph.Container, limit IOLimit, engine ioLimitEngine) (lease *IOLimitLease, err error) {
+	t.Helper()
+	target := pauseTestContainer{id: "osd"}
+	err = faulthook.WithTopology(t.Context(), c, func() error {
+		token, _, err := faulthook.Reserve(t.Context(), c, faulthook.IOLimit, target.id)
+		if err != nil {
+			return err
+		}
+		lease, err = applyIOLimit(t.Context(), target, "store", limit, engine)
+		_, settleErr := faulthook.Settle(c, token, faulthook.Held{Handle: lease, Undo: lease.Restore, Complete: lease.cgroup.isComplete})
+		return errors.Join(err, settleErr)
+	})
+	return lease, err
+}
+
+// A Terminate that cannot confirm the pending write still removes the helper and
+// the target by the owner label; the removal is set by hand here. The canceler
+// is the real one, so the test covers the error that a missing helper gives it.
+func TestIOLimitFinishesAfterItsHelperWasRemovedWithAPendingCommand(t *testing.T) {
+	for _, retry := range []string{"Restore", "Terminate"} {
+		t.Run(retry, func(t *testing.T) {
+			c, e := cpuCluster(), newIOTestEngine()
+			e.run = func(r iolimit.Request) (iolimit.Snapshot, error) {
+				if len(r.Change) > 0 {
+					return iolimit.Snapshot{}, &supervised.NotStoppedError{Marker: "owned", Err: context.Canceled}
+				}
+				return ioTestSnapshot(), nil
+			}
+			backend := e.backend()
+			backend.cancel = supervised.Cancel
+			inspect := backend.inspect
+			backend.inspect = func(ctx context.Context, target testcontainers.Container) (mobycl.ContainerInspectResult, error) {
+				if e.helper.gone {
+					return mobycl.ContainerInspectResult{}, errdefs.ErrNotFound
+				}
+				return inspect(ctx, target)
+			}
+			lease, err := applyIOLimitForTeardown(t, c, IOLimit{ReadIOPS: 10}, backend)
+			if lease == nil || !errors.Is(err, context.Canceled) {
+				t.Fatal("missing partial lease", err)
+			}
+			if err := c.Terminate(t.Context()); err == nil || lease.cgroup.complete || lease.cgroup.pending == nil {
+				t.Fatal("an unconfirmed cancellation settled the command", err)
+			}
+			e.helper.gone = true
+			undo := lease.Restore
+			if retry == "Terminate" {
+				undo = func(ctx context.Context) error { return c.Terminate(ctx) }
+			}
+			if err := undo(t.Context()); err != nil || !lease.cgroup.complete {
+				t.Fatal("cleanup after the helper was removed", err)
+			}
+		})
+	}
+}
+
 func TestIOLimitRetainsHelperRemovalFailure(t *testing.T) {
 	e := newIOTestEngine()
 	lease, err := applyIOLimit(t.Context(), &e.helper, "store", IOLimit{ReadIOPS: 10}, e.backend())
@@ -179,6 +255,17 @@ func TestIOLimitRetainsHelperRemovalFailure(t *testing.T) {
 	e.helper.err = nil
 	if err := lease.Restore(t.Context()); err != nil || len(e.requests) != calls {
 		t.Fatal("replayed restoration during cleanup retry", err)
+	}
+}
+
+func TestIOLimitFailedCreationHasNoLease(t *testing.T) {
+	e := newIOTestEngine()
+	b := e.backend()
+	failed := errors.New("creation refused")
+	b.start = func(context.Context, string) (testcontainers.Container, error) { return nil, failed }
+	lease, err := applyIOLimit(t.Context(), &e.helper, "store", IOLimit{WriteIOPS: 10}, b)
+	if lease != nil || !errors.Is(err, failed) {
+		t.Fatalf("lease %v, err %v", lease, err)
 	}
 }
 

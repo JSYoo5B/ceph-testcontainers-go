@@ -29,9 +29,9 @@ import (
 
 // RGW pushes bucket notifications to an HTTP endpoint that the test owns. The
 // receiver runs in the WithClient container so it shares the cluster network,
-// or the host network in host mode. While the receiver is down, the persistent
-// topic's queue, read with notification.Queue, retains the known events across
-// a gateway restart. The receiver log independently confirms delivery.
+// or the host network in host mode. The receiver log confirms delivery across a
+// gateway restart. Where available, notification.Queue also shows the
+// pending events while the receiver is down and the drain after delivery.
 func TestRGWBucketNotifications(t *testing.T) {
 	for _, mode := range harness.NetworkModes(t, "bridge", "host") {
 		host, name := mode.Host, mode.Name
@@ -133,27 +133,73 @@ func testRGWBucketNotifications(t *testing.T, host bool) {
 		sample := notification.Sample{MaxEntries: 10}
 		queued := []string{"queued/c", "queued/d"}
 		received := []string{"ObjectCreated:Put queued/c", "ObjectCreated:Put queued/d"}
+		writeWhileStopped := func() {
+			t.Helper()
+			stopNotificationReceiver(t, ctx, client)
+			receiverActive = false
+			started := time.Now()
+			for _, key := range queued {
+				harness.S3FeatureRequest(t, ctx, s3, http.MethodPut, bucket+"/"+key, []byte("queued while down"), nil, http.StatusOK)
+			}
+			if elapsed := time.Since(started); elapsed > 10*time.Second {
+				t.Fatalf("persistent notification blocked the S3 write for %s", elapsed)
+			}
+		}
+		writeAfterRestart := func() {
+			t.Helper()
+			const key = "queued/e"
+			harness.S3FeatureRequest(t, ctx, s3, http.MethodPut, bucket+"/"+key, []byte("after restart"), nil, http.StatusOK)
+			queued = append(queued, key)
+			received = append(received, "ObjectCreated:Put "+key)
+		}
+		receive := func() {
+			t.Helper()
+			if events, err := harness.ReadNotificationEvents(ctx, client); err != nil {
+				t.Fatal(err)
+			} else if err := notificationLogWhileStopped(directEvents, events, received); err != nil {
+				t.Fatal(err)
+			}
+
+			receiverActive = true
+			startNotificationReceiver(t, ctx, client, port)
+			waitNotificationEvents(t, ctx, client, received)
+		}
+		checkDelivery := func() {
+			t.Helper()
+			events, err := harness.ReadNotificationEvents(ctx, client)
+			if err != nil {
+				t.Fatal(err)
+			}
+			counts, err := notificationDeliveryCounts(received, events)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Logf("RGW_NOTIFY observed deliveries=%v", counts)
+		}
+		if !harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityRGWQueue) {
+			t.Fatal("expected persistent queue statistics")
+		}
+		samples := harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityRGWPending)
+		if !samples {
+			_, err := notification.Queue(ctx, gateway, selected, sample)
+			if refusal := harness.RequireCapabilityRefused(t, err, cluster, harness.CapabilityRGWPending, "topic dump"); refusal.Target != "cluster" {
+				t.Fatalf("sample refusal target = %q", refusal.Target)
+			}
+			sample = notification.Sample{}
+		}
 		native := map[string][]byte{}
 		for _, name := range []string{"tc-persistent", "tc-unrelated", "tc-direct"} {
 			native[name] = nativeTopic(t, ctx, gateway, name)
 		}
-		if empty := observeQueue(t, ctx, gateway, selected, sample); empty.Stats.Entries != 0 || !empty.Sampled || len(empty.Pending) != 0 || empty.Topic.ARN != topics["tc-persistent"] {
+		if empty := observeQueue(t, ctx, gateway, selected, sample); empty.Stats.Entries != 0 || empty.Sampled != samples || len(empty.Pending) != 0 || empty.Topic.ARN != topics["tc-persistent"] {
 			t.Fatalf("persistent queue is not empty before its events: %+v", empty)
 		}
 
 		watch := startQueueWatch(t, ctx, gateway, selected, topics["tc-persistent"], 0)
-		stopNotificationReceiver(t, ctx, client)
-		receiverActive = false
-		started := time.Now()
-		for _, key := range queued {
-			harness.S3FeatureRequest(t, ctx, s3, http.MethodPut, bucket+"/"+key, []byte("queued while down"), nil, http.StatusOK)
-		}
-		if elapsed := time.Since(started); elapsed > 10*time.Second {
-			t.Fatalf("persistent notification blocked the S3 write for %s", elapsed)
-		}
+		writeWhileStopped()
 		waitQueueEntries(t, ctx, watch, uint64(len(queued)))
 		pending := observeQueue(t, ctx, gateway, selected, sample)
-		if pending.Stats.Entries < uint64(len(queued)) || len(missingPending(pending, queued)) != 0 {
+		if pending.Stats.Entries != uint64(len(queued)) || pending.Sampled != samples || (samples && len(missingPending(pending, queued)) != 0) {
 			t.Fatalf("missing pending events: %+v", pending)
 		}
 		for _, entry := range pending.Pending {
@@ -171,17 +217,19 @@ func testRGWBucketNotifications(t *testing.T, host bool) {
 		}
 		// Observing neither drains nor delivers: the entries stay pending.
 		again := observeQueue(t, ctx, gateway, selected, sample)
-		if again.Stats.Entries < uint64(len(queued)) || len(missingPending(again, queued)) != 0 {
+		if again.Stats.Entries != uint64(len(queued)) || again.Sampled != samples || (samples && len(missingPending(again, queued)) != 0) {
 			t.Fatalf("queue observation changed the pending entries: %+v", again)
 		}
-		// topic dump writes every queued entry; the sample is the first one.
-		if one := observeQueue(t, ctx, gateway, selected, notification.Sample{MaxEntries: 1}); len(one.Pending) != 1 || one.Pending[0] != again.Pending[0] || one.Stats.Entries < uint64(len(queued)) {
-			t.Fatalf("sample is not the first entry of the queue: %+v", one)
-		}
-		if snapshot, err := notification.Queue(ctx, gateway, selected, notification.Sample{MaxEntries: len(queued), MaxBytes: 64}); err == nil || !strings.Contains(err.Error(), "topic dump reply reached the sample's byte limit") || snapshot.Sampled {
-			t.Fatal("oversized sample did not produce the byte-limit refusal")
-		} else if strings.Contains(err.Error(), pushEndpoint) {
-			t.Fatal("refused sample error exposes the push endpoint")
+		if samples {
+			// topic dump writes every queued entry; the sample is the first one.
+			if one := observeQueue(t, ctx, gateway, selected, notification.Sample{MaxEntries: 1}); len(one.Pending) != 1 || one.Pending[0] != again.Pending[0] || one.Stats.Entries < uint64(len(queued)) {
+				t.Fatalf("sample is not the first entry of the queue: %+v", one)
+			}
+			if snapshot, err := notification.Queue(ctx, gateway, selected, notification.Sample{MaxEntries: len(queued), MaxBytes: 64}); err == nil || !strings.Contains(err.Error(), "topic dump reply reached the sample's byte limit") || snapshot.Sampled {
+				t.Fatal("oversized sample did not produce the byte-limit refusal")
+			} else if strings.Contains(err.Error(), pushEndpoint) {
+				t.Fatal("refused sample error exposes the push endpoint")
+			}
 		}
 		t.Logf("RGW_NOTIFY pending stats=%+v sampled=%d", pending.Stats, len(pending.Pending))
 
@@ -189,9 +237,7 @@ func testRGWBucketNotifications(t *testing.T, host bool) {
 		if unrelated.Stats.Entries != 0 || len(unrelated.Pending) != 0 || unrelated.Topic.ARN != topics["tc-unrelated"] {
 			t.Fatalf("unrelated topic shares the selected queue: %+v", unrelated)
 		}
-		// A refused or denied radosgw-admin read and a release without the
-		// topic commands cannot be produced on the supported images; the unit
-		// tests of rgw/notification cover them.
+		// Unit tests also exercise denied reads and malformed native output.
 		for name, c := range map[string]struct {
 			topic notification.Topic
 			is    error
@@ -228,7 +274,7 @@ func testRGWBucketNotifications(t *testing.T, host bool) {
 		}
 		restartNotificationGateway(t, ctx, gateway, &s3)
 		retained := observeQueue(t, ctx, gateway, selected, sample)
-		if retained.Topic != pending.Topic || retained.Stats.Entries != pending.Stats.Entries || len(retained.Pending) != len(pending.Pending) {
+		if retained.Sampled != samples || retained.Topic != pending.Topic || retained.Stats.Entries != pending.Stats.Entries || len(retained.Pending) != len(pending.Pending) {
 			t.Fatalf("pending notifications changed across gateway restart: before=%+v after=%+v", pending, retained)
 		}
 		for _, entry := range pending.Pending {
@@ -239,47 +285,34 @@ func testRGWBucketNotifications(t *testing.T, host bool) {
 		t.Logf("RGW_NOTIFY retained arn=%s owner=%s queue=%s keys=%v", retained.Topic.ARN, retained.Topic.Owner, retained.Topic.Queue, queued)
 
 		replay := startQueueWatch(t, ctx, gateway, selected, retained.Topic.ARN, retained.Stats.Entries)
-		const key = "queued/e"
-		harness.S3FeatureRequest(t, ctx, s3, http.MethodPut, bucket+"/"+key, []byte("after restart"), nil, http.StatusOK)
-		queued = append(queued, key)
-		received = append(received, "ObjectCreated:Put "+key)
+		writeAfterRestart()
 		waitQueueEntries(t, ctx, replay, uint64(len(queued)))
 		after := observeQueue(t, ctx, gateway, selected, sample)
-		if after.Topic != pending.Topic || after.Stats.Entries != uint64(len(queued)) || len(missingPending(after, queued)) != 0 {
+		if after.Topic != pending.Topic || after.Stats.Entries != uint64(len(queued)) || after.Sampled != samples || (samples && len(missingPending(after, queued)) != 0) {
 			t.Fatalf("incorrect post-restart backlog: %+v", after)
 		}
 		control := observeQueue(t, ctx, gateway, notification.Topic{Name: "tc-unrelated"}, sample)
 		if control.Topic != unrelated.Topic || control.Stats.Entries != 0 || len(control.Pending) != 0 {
 			t.Fatalf("unrelated queue changed after restart: %+v", control)
 		}
-		if events, err := harness.ReadNotificationEvents(ctx, client); err != nil {
-			t.Fatal(err)
-		} else if err := notificationLogWhileStopped(directEvents, events, received); err != nil {
-			t.Fatal(err)
-		}
-
-		receiverActive = true
-		startNotificationReceiver(t, ctx, client, port)
-		waitNotificationEvents(t, ctx, client, received)
+		receive()
 		// The receiver has logged the events; only now must they leave the
 		// queue. An empty queue alone would not prove the receipt.
 		waitQueueEntries(t, ctx, replay, 0)
 		drained := observeQueue(t, ctx, gateway, selected, sample)
-		if drained.Stats.Entries != 0 || len(drained.Pending) != 0 {
+		if drained.Sampled != samples || drained.Stats.Entries != 0 || len(drained.Pending) != 0 {
 			t.Fatalf("queue still pending: %+v", drained)
 		}
-		events, err := harness.ReadNotificationEvents(ctx, client)
-		if err != nil {
-			t.Fatal(err)
-		}
-		counts, err := notificationDeliveryCounts(received, events)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Logf("RGW_NOTIFY drained stats=%+v observed deliveries=%v", drained.Stats, counts)
+		t.Logf("RGW_NOTIFY drained stats=%+v", drained.Stats)
+		checkDelivery()
 	})
 
-	harness.S3FeatureRequest(t, ctx, s3, http.MethodDelete, bucket+"?notification", nil, nil, http.StatusOK)
+	// After restart Reef can wait on an unresponsive cache watcher for
+	// the initial notification and up to ten 10-second invalidations.
+	// Give this single DELETE that budget without replaying the mutation.
+	removal := s3
+	removal.HTTP = &http.Client{Timeout: 2 * time.Minute}
+	harness.S3FeatureRequest(t, ctx, removal, http.MethodDelete, bucket+"?notification", nil, nil, http.StatusOK)
 	if stored, _ := harness.S3FeatureRequest(t, ctx, s3, http.MethodGet, bucket+"?notification", nil, nil, http.StatusOK); strings.Contains(string(stored), "<TopicConfiguration>") {
 		t.Fatalf("notification configuration remained: %s", stored)
 	}
@@ -312,44 +345,6 @@ func observeQueue(t *testing.T, ctx context.Context, gateway *rgw.Gateway, topic
 		t.Fatalf("queue of topic %s: %v", topic.Name, err)
 	}
 	return snapshot
-}
-
-func restartNotificationGateway(t *testing.T, ctx context.Context, g *rgw.Gateway, s3 *harness.S3HTTPClient) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	defer cancel()
-	before, err := g.State(ctx)
-	if err != nil || before == nil || !before.Running || before.StartedAt == "" {
-		t.Fatalf("gateway before stop: %+v %v", before, err)
-	}
-	grace := 10 * time.Second
-	if err := g.Stop(ctx, &grace); err != nil {
-		t.Fatal(err)
-	}
-	stopped, err := g.State(ctx)
-	if err != nil || stopped == nil || stopped.Running || stopped.StartedAt != before.StartedAt {
-		t.Fatalf("gateway after stop: %+v %v", stopped, err)
-	}
-	if err := g.Start(ctx); err != nil {
-		t.Fatal(err)
-	}
-	after, err := g.State(ctx)
-	if err != nil || after == nil || !after.Running || after.StartedAt == "" || after.StartedAt == before.StartedAt {
-		t.Fatalf("gateway after start: %+v %v", after, err)
-	}
-	t.Logf("RGW_NOTIFY gateway stopped and restarted %s -> %s", before.StartedAt, after.StartedAt)
-	endpoint, err := g.S3Endpoint(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s3.Endpoint = endpoint
-	seen, err := harness.Observe(ctx, time.Minute, 10*time.Second, time.Second, func(probe context.Context) (int, bool, error) {
-		status, _, err := harness.RGWScenarioRequest(probe, *s3, http.MethodGet, "/")
-		return status, err == nil && status == http.StatusOK, err
-	})
-	if err != nil {
-		t.Fatalf("restarted gateway not ready: last HTTP status %d: %v", seen.Value, err)
-	}
 }
 
 func startQueueWatch(t *testing.T, ctx context.Context, gateway *rgw.Gateway, selected notification.Topic, arn string, entries uint64) *notification.QueueWatch {
@@ -401,12 +396,6 @@ func missingPending(snapshot notification.QueueSnapshot, want []string) []string
 			return entry.Key == key && entry.EventName == "ObjectCreated:Put"
 		})
 	})
-}
-
-func notificationRule(id, topic, prefix string) string {
-	return `<TopicConfiguration><Id>` + id + `</Id><Topic>` + topic + `</Topic>` +
-		`<Event>s3:ObjectCreated:*</Event><Event>s3:ObjectRemoved:*</Event>` +
-		`<Filter><S3Key><FilterRule><Name>prefix</Name><Value>` + prefix + `</Value></FilterRule></S3Key></Filter></TopicConfiguration>`
 }
 
 func createNotificationTopic(t *testing.T, ctx context.Context, client harness.S3HTTPClient, name string, attributes [][2]string) string {

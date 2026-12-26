@@ -34,7 +34,7 @@ const (
 // value arms nothing and starts every daemon unchanged.
 //
 //	clock := ceph.ClockConfig{}.WithHelperImage(fault.ClockHelperImage).WithMonitors("a", "b", "c")
-//	const image = "quay.io/ceph/ceph:v20.2.5"
+//	const image = "quay.io/ceph/ceph:v20.2.6"
 //	c, err := ceph.Run(ctx, image,
 //		ceph.WithClusterConfig(ceph.ClusterConfig{}.WithMonitorCount(3)), ceph.WithClockConfig(clock))
 //
@@ -49,6 +49,10 @@ const (
 // interposer covers the public clock_gettime and related libc calls only; a
 // clock read through the libc syscall() function, the vDSO symbol or a raw
 // system call bypasses it, and the host clock is never changed.
+//
+// The MON image's C library must load the interposer. fault.ClockHelperImage
+// needs glibc 2.34, which Reef 18.2.0 to 18.2.2 do not have: there an armed
+// MON refuses to start its daemon with an error matching ErrImageCapability.
 type ClockConfig struct {
 	helperImage string
 	monitors    []string

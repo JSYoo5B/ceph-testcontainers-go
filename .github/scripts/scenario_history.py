@@ -411,6 +411,8 @@ def normalize(scenario, cleanup=None, images=None, metadata=None):
                 if "image_preparation_seconds" in report:
                     phase["elapsed_seconds"] = report["image_preparation_seconds"]
             if name == "native":
+                if (report.get("runner_stall") or {}).get("stalled") is True:
+                    phase["runner_stall"] = True
                 strict = report.get("strict_completion")
                 phase["completion"] = "passed" if (report.get("completion") or {}).get("passed") is True else "failed"
                 phase["strict_completion"] = ("not_applicable" if strict is None
@@ -438,7 +440,8 @@ def normalize(scenario, cleanup=None, images=None, metadata=None):
     first = next((phase for phase in rows if phase["status"] == "failed"), None)
     first_failure = None
     if first is not None:
-        first_failure = {field: first[field] for field in ("phase", "workflow", "evidence", "classification", "error")
+        first_failure = {field: first[field] for field in ("phase", "workflow", "evidence", "classification", "error",
+                                                    "runner_stall")
                          if field in first}
         if first["phase"] == "native" and isinstance(tests, list):
             failed = next((test for test in tests if test["result"] == "FAIL"), None)
@@ -572,7 +575,8 @@ def summarize(rows):
         if status == "failed":
             first = row["first_failure"] or {}
             phase = first.get("phase", MISSING)
-            label = phase + ":" + str(first.get("classification") or "workflow-" + str(first.get("workflow")))
+            label = phase + ":" + (RUNNER_STALL if attempt_kind(row) == RUNNER_STALL else
+                                   str(first.get("classification") or "workflow-" + str(first.get("workflow"))))
             group["failures_by_phase"][phase] = group["failures_by_phase"].get(phase, 0) + 1
             group["failures_by_classification"][label] = group["failures_by_classification"].get(label, 0) + 1
         native = next(phase for phase in row["phases"] if phase["phase"] == "native")
@@ -600,6 +604,7 @@ CLASSIFICATION_SCHEMA = SCHEMA + "/classification"
 INFRASTRUCTURE_PHASES = ("modules", "compile", "storage", "docker", "storage_ready")
 DECIDED = ("passed", "assertion_failure", "timeout", "cleanup_failure")
 SCENARIO_FAILURES = DECIDED[1:]
+RUNNER_STALL = "runner_storage_stall"
 CLASSIFICATIONS = ("insufficient_samples", "confirmed_pass", "deterministic_failure", "confirmed_fail",
                    "suspected_intermittent")
 # Rows of one profile and release that the recent window covers, and the
@@ -633,6 +638,9 @@ def attempt_kind(row):
     if failed_phase in ("images", "test_images") or (failed_phase == "native"
                                                      and first.get("classification") == "native-registry-transport"):
         return "image_failure"
+    # The stall explains the failed tests, not another failed phase.
+    if first.get("runner_stall") is True and row["outcome"]["failed_phases"] == ["native"]:
+        return RUNNER_STALL
     if failed_phase == "cleanup":
         return "cleanup_failure"
     native = next((item for item in row["phases"] if item["phase"] == "native"), {})

@@ -366,6 +366,18 @@ func TestRGWBucketSyncCeph19TextMatchesJSONDecoder(t *testing.T) {
 	if err != nil || !status.CaughtUp || status.State != "incremental" || status.Shards != 11 || status.BehindShards != 0 {
 		t.Fatalf("Ceph 19 caught-up text rejected: %+v %v", status, err)
 	}
+	// Quincy 17.2.8 compared all 11 shards with only three in incremental sync.
+	quincy := strings.Replace(rgwCeph19CaughtUpBucketStatus, "incremental sync on 11 shards", "full sync: 0/11 shards\n                incremental sync: 3/11 shards", 1)
+	if status, err := decode(quincy); err != nil || !status.CaughtUp || status.Shards != 11 {
+		t.Fatalf("Quincy marker comparison rejected: %+v %v", status, err)
+	}
+	for _, change := range []struct{ from, to string }{
+		{"0/11", "1/11"}, {"0/11", "0/10"}, {"3/11", "12/11"}, {"3/11", "x/11"}, {"bucket is caught up with source", ""}, {"bucket is caught up with source", "bucket is behind on 1 shards\n behind shards: [4]"},
+	} {
+		if status, err := decode(strings.Replace(quincy, change.from, change.to, 1)); err == nil && status.CaughtUp {
+			t.Fatalf("Quincy accepted %q", change.to)
+		}
+	}
 	behind := strings.Replace(rgwCeph19CaughtUpBucketStatus, "bucket is caught up with source", "bucket is behind on 2 shards\n                behind shards: [3,7]", 1)
 	if status, err := decode(behind); err != nil || status.CaughtUp || status.BehindShards != 2 {
 		t.Fatalf("Ceph 19 lag ignored: %+v %v", status, err)

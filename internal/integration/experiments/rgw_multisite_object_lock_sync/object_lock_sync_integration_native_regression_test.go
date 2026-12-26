@@ -40,7 +40,7 @@ const (
 //	go test -ldflags "-X github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/experiments/rgw_multisite_object_lock_sync_test.image=<image>"
 //
 // and a fixed one (Tentacle 20.2.5, Umbrella 21.2.0) does not reproduce it.
-var image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+var image = "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-20.2.4"
 
 type lockCase struct {
 	t       *testing.T
@@ -241,7 +241,7 @@ func TestMultiClusterRGWBucketObjectLockSync(t *testing.T) {
 	source, _ := harness.NewSingleImageCluster(t, ceph.Run, image, harness.FunctionalOSDConfig(t), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)))
 	destination, _ := harness.NewSingleImageCluster(t, ceph.Run, image, harness.FunctionalOSDConfig(t), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)))
 	t.Logf("RGW_LOCK ceph=%s,%s", harness.StaticFacts(source).CephVersion, harness.StaticFacts(destination).CephVersion)
-	fixture, err := multisite.Run(ctx, image, multisite.WithTopology(multisite.TopologyConfig{
+	fixture, err := multisite.Run(ctx, image, multisite.WithTopologyConfig(multisite.TopologyConfig{
 		Zonegroup: "us", MetadataMaster: "a",
 		Zones: []multisite.ZoneConfig{{Name: "a", Cluster: source}, {Name: "b", Cluster: destination}},
 	}))

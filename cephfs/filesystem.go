@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/fsbase"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/naming"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/testcontainers/testcontainers-go"
@@ -179,6 +181,9 @@ func startFilesystem(ctx context.Context, c *ceph.Container, config Config, opts
 	if err != nil {
 		return nil, err
 	}
+	if err := checkStandbyIsolation(c, len(existing.Filesystems)+1); err != nil {
+		return nil, err
+	}
 	fs := newFilesystem(c, config, opts)
 	var coldFSID string
 	if config.NoInitialMDS {
@@ -214,6 +219,25 @@ func startFilesystem(ctx context.Context, c *ceph.Container, config Config, opts
 		return fs, err
 	}
 	return fs, nil
+}
+
+// withoutStandbyIsolation matches the releases whose MON has no
+// refuse_standby_for_another_fs flag.
+var withoutStandbyIsolation = regexp.MustCompile(`^(17\.2\.8|18\.2\.[0-2])$`)
+
+// singleFSOnly reports a MON without standby isolation. A single filesystem
+// has no other ranks to steal its standbys. Check again on every Start.
+func singleFSOnly(c *ceph.Container) bool {
+	facts, _ := ceph.FactsOf(c)
+	return withoutStandbyIsolation.MatchString(facts.CephVersion)
+}
+
+func checkStandbyIsolation(c *ceph.Container, count int) error {
+	if count > 1 && singleFSOnly(c) {
+		facts, _ := ceph.FactsOf(c)
+		return &ceph.OperationError{Kind: ceph.ErrUnsupported, Op: "create multiple CephFS filesystems", Target: "cluster", Version: facts.CephVersion, Capability: "refuse_standby_for_another_fs", Err: errors.New("MON cannot isolate standbys across filesystems")}
+	}
+	return nil
 }
 
 // readExistingFilesystems reads the FSMap before setup and refuses a
@@ -266,7 +290,9 @@ func (fs *Filesystem) createNative(ctx context.Context, config Config, existing 
 	// still before any MDS starts.
 	settings := [][2]string{
 		{"allow_standby_replay", strconv.FormatBool(config.StandbyReplay)},
-		{"refuse_standby_for_another_fs", "true"},
+	}
+	if !singleFSOnly(fs.base().Cluster()) {
+		settings = append(settings, [2]string{"refuse_standby_for_another_fs", "true"})
 	}
 	create := []string{"fs", "new", config.Name, fs.MetadataPool, fs.DataPool}
 	counts := [][2]string{{"max_mds", strconv.Itoa(config.ActiveMDS)}, {"standby_count_wanted", strconv.Itoa(config.StandbyMDS)}}
@@ -461,7 +487,7 @@ func (f mdsFleet) scale(ctx context.Context, active, standby int) (returnErr err
 // is incomplete. Owner held: the caller holds the cluster mutex.
 func (f mdsFleet) checkScaleOwner() error {
 	if !f.core.Registered() || *f.first == nil || f.core.Native() == nil {
-		return errors.New("cephfs must be an initialized filesystem owned by a running cluster")
+		return servicehook.Invalid(errors.New("cephfs must be an initialized filesystem owned by a running cluster"))
 	}
 	return f.completedMDSReplacementCohort()
 }
@@ -494,15 +520,15 @@ func (f mdsFleet) checkScalable(ctx context.Context) (*FilesystemStatus, error) 
 		return nil, err
 	}
 	if !cephFSMDSSettled(status, status.MaxMDS, len(daemons)) {
-		return nil, errors.New("cephfs owned MDSs must be active or registered standbys before scaling")
+		return nil, servicehook.Invalid(errors.New("cephfs owned MDSs must be active or registered standbys before scaling"))
 	}
 	for _, daemon := range daemons {
 		state, err := daemon.State(ctx)
 		if err != nil {
-			return nil, fmt.Errorf("inspect mds.%s before scaling: %w", daemon.ID, err)
+			return nil, fmt.Errorf("inspect mds.%s before scaling: %w", daemon.ID, faulthook.ClassifyDocker(ctx, err))
 		}
 		if state == nil || !state.Running {
-			return nil, fmt.Errorf("mds.%s is not running; restore it before scaling", daemon.ID)
+			return nil, servicehook.Invalid(fmt.Errorf("mds.%s is not running; restore it before scaling", daemon.ID))
 		}
 	}
 	return status, nil
@@ -811,9 +837,17 @@ func (f mdsFleet) retireMDS(ctx context.Context, candidate MDSDaemonStatus) erro
 	if daemon == nil || !candidate.Owned || candidate.GID == 0 || (candidate.State != "up:standby" && candidate.State != "up:standby-replay") {
 		return servicehook.Invalid(errors.New("refuse to retire an unowned or non-standby MDS"))
 	}
+	if err := servicehook.LockTopology(ctx, c); err != nil {
+		return err
+	}
+	err = servicehook.FenceNative(ctx, c, daemon.GetContainerID())
+	servicehook.Unlock(c)
+	if err != nil {
+		return fmt.Errorf("fence surplus mds.%s: %w", daemon.ID, err)
+	}
 	grace := 5 * time.Second
 	if err := daemon.Stop(ctx, &grace); err != nil {
-		return fmt.Errorf("stop surplus mds.%s: %w", daemon.ID, err)
+		return fmt.Errorf("stop surplus mds.%s: %w", daemon.ID, servicehook.ClassifyExec(ctx, err))
 	}
 	if _, err := c.Ceph(ctx, "mds", "fail", strconv.FormatUint(candidate.GID, 10)); err != nil {
 		return fmt.Errorf("remove surplus mds.%s generation %d: %w", daemon.ID, candidate.GID, err)
@@ -828,7 +862,7 @@ func (f mdsFleet) retireMDS(ctx context.Context, candidate MDSDaemonStatus) erro
 		return fmt.Errorf("wait for surplus mds.%s to leave FSMap: %w", daemon.ID, err)
 	}
 	if err := daemon.Terminate(ctx); !servicehook.OnlyMissingHostResource(err) {
-		return fmt.Errorf("terminate surplus mds.%s: %w", daemon.ID, err)
+		return fmt.Errorf("terminate surplus mds.%s: %w", daemon.ID, servicehook.ClassifyExec(ctx, err))
 	}
 	servicehook.Lock(c)
 	f.unpublishMDS(daemon)
@@ -1137,7 +1171,7 @@ func validatePoolPlacement(ctx context.Context, c *ceph.Container, config Config
 			needed = ec.K + ec.M
 		}
 		if count < needed {
-			return fmt.Errorf("cephfs pool %q needs %d distinct %s domains in root %q with device class %q; cluster owns %d", pool.Name, needed, pool.FailureDomain, pool.CRUSHRoot, pool.DeviceClass, count)
+			return servicehook.Invalid(fmt.Errorf("cephfs pool %q needs %d distinct %s domains in root %q with device class %q; cluster owns %d", pool.Name, needed, pool.FailureDomain, pool.CRUSHRoot, pool.DeviceClass, count))
 		}
 	}
 	return nil

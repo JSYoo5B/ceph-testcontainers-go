@@ -46,6 +46,7 @@ func TestImageProbesShareOperationCommands(t *testing.T) {
 	}{
 		{ImageContractBlockIO, []string{"python3", "-I", "-c", control.ImageProbeScript}, `{"key":"tools","state":"observed"}`, 0, StateObserved},
 		{ImageContractBlockIO, []string{"python3", "-I", "-c", control.ImageProbeScript}, `{"key":"tools","state":"unavailable","kind":"image","missing":["dmsetup"]}`, 0, StateUnavailable},
+		{ImageContractCapture, captureprobe.ImageArgv(), `{"uid":1000,"euid":1000,"missing":[],"version":[0,"tcpdump version 4.99.5",""],"filter":[0,"compiled",""]}`, 0, StateObserved},
 		{ImageContractCapture, captureprobe.ImageArgv(), `{"uid":1000,"euid":1000,"missing":["tcpdump"]}`, 0, StateUnavailable},
 		{ImageContractNativeCommand, []string{"python3", "-I", "-c", "pass"}, "", 0, StateObserved},
 		{ImageContractNativeCommand, []string{"python3", "-I", "-c", "pass"}, "", 127, StateUnavailable},
@@ -71,7 +72,7 @@ func TestImageProbesShareOperationCommands(t *testing.T) {
 					return supervised.Report{}, nil
 				}
 			}
-			ctr := &testContainer{id: "owned", exec: command, run: run}
+			ctr := &testContainer{id: "owned", exec: command, run: run, missingSandbox: true}
 			p := &testProbes{starts: []testStart{{ctr: ctr}}}
 			report, err := (checker{probes: func() prober { return p }}).checkImages(t.Context(), []ImageRequest{{Image: "caller/image:tag", Contract: tc.contract}})
 			if err != nil || report.Images[0].Verdict() != tc.want {
@@ -119,6 +120,7 @@ func TestImageStartRequiresConclusiveEntrypointEvidence(t *testing.T) {
 	}{
 		{"missing entrypoint", missing, StateUnavailable},
 		{"registry text", &pullError{err: missing}, StateUnknown},
+		{"inspection text", &imageEngineError{err: missing}, StateUnknown},
 		{"registry denied", errors.New("registry denied the pull"), StateUnknown},
 		{"engine denied", errors.New("authorization denied a privileged container"), StateUnknown},
 		{"unrelated missing path", errors.New("mount source: no such file or directory"), StateUnknown},
@@ -310,5 +312,80 @@ func TestImageCacheRawCancellationKeepsSupervisorResult(t *testing.T) {
 	}
 	if ctr.terminated != 1 || !ctr.terminateCtxLive || !report.Helpers[0].Released {
 		t.Fatal("canceled lookup lost cleanup")
+	}
+}
+
+func TestOfflineImageRequirements(t *testing.T) {
+	for _, tc := range []struct {
+		contract ImageContract
+		tools    []string
+	}{
+		{ImageContractMonitorValidation, []string{"ceph-kvstore-tool", "ceph-monstore-tool", "sh", "cat"}},
+		{ImageContractObjectstoreTool, []string{"ceph-objectstore-tool"}},
+		{ImageContractBluestoreTool, []string{"ceph-bluestore-tool"}},
+		{ImageContractMonstoreTool, []string{"ceph-monstore-tool"}},
+		{ImageContractKVStoreTool, []string{"ceph-kvstore-tool"}},
+	} {
+		for output, want := range map[string]State{"found\n": StateObserved, "missing\n": StateUnavailable, "": StateUnknown} {
+			t.Run(string(tc.contract)+"/"+string(want), func(t *testing.T) {
+				var seen []string
+				ctr := &testContainer{id: "owned", exec: func(_ context.Context, argv []string) (supervised.Report, error) {
+					if len(argv) != 5 || !slices.Equal(argv[:4], []string{"python3", "-I", "-c", offlineLookup}) {
+						t.Fatalf("unexpected lookup %v", argv)
+					}
+					seen = append(seen, argv[4])
+					return supervised.Report{Stdout: []byte(output)}, nil
+				}, run: func(_ context.Context, argv []string) (supervised.Report, error) {
+					if !slices.Equal(argv, []string{"python3", "-I", "-c", "pass"}) {
+						t.Fatal(argv)
+					}
+					return supervised.Report{}, nil
+				}}
+				p := &testProbes{starts: []testStart{{ctr: ctr}}}
+				report, err := (checker{probes: func() prober { return p }}).checkImages(t.Context(), []ImageRequest{{Image: "caller/toolkit", Contract: tc.contract}})
+				result := report.Images[0]
+				if !slices.Equal(seen, tc.tools) || result.Verdict() != want || result.Checks[0].State != StateObserved || (err != nil) != (want == StateUnknown) || ctr.terminated != 1 || !report.Helpers[0].Released {
+					t.Fatalf("tools %v report %+v error %v", seen, report, err)
+				}
+				for _, check := range result.Checks[1:] {
+					if check.State != want || want == StateUnavailable && check.Kind != KindImage {
+						t.Fatal(check)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestOfflineLookupNeedsPython(t *testing.T) {
+	ctr := &testContainer{id: "owned", run: reply("", 127, ""), exec: func(context.Context, []string) (supervised.Report, error) {
+		t.Fatal("ran lookup without Python")
+		return supervised.Report{}, nil
+	}}
+	p := &testProbes{starts: []testStart{{ctr: ctr}}}
+	report, err := (checker{probes: func() prober { return p }}).checkImages(t.Context(), []ImageRequest{{Image: "toolkit", Contract: ImageContractMonitorValidation}})
+	if err != nil || report.Images[0].Verdict() != StateUnavailable || ctr.terminated != 1 {
+		t.Fatalf("%+v %v", report, err)
+	}
+	for _, check := range report.Images[0].Checks {
+		if check.Key != CheckKeyImagePython && (check.State != StateNotRun || check.Source != SourceHelperProbe || !strings.Contains(check.Reason, "python3") || check.Guidance == "") {
+			t.Fatalf("dependent check: %+v", check)
+		}
+	}
+}
+
+func TestImageStartCategories(t *testing.T) {
+	for _, contract := range []ImageContract{ImageContractBlockIO, ImageContractZoneBoundary} {
+		for _, tc := range []struct{ failure, want, other error }{
+			{&pullError{errors.New("registry denied")}, ceph.ErrImageCapability, ceph.ErrEnvironmentUnavailable},
+			{errors.New("start failed"), ceph.ErrEnvironmentUnavailable, ceph.ErrImageCapability},
+			{&imageEngineError{errors.New("inspect failed")}, ceph.ErrEnvironmentUnavailable, ceph.ErrImageCapability},
+		} {
+			p := &testProbes{starts: []testStart{{err: tc.failure}, {err: tc.failure}}}
+			_, err := (checker{probes: func() prober { return p }}).checkImages(t.Context(), []ImageRequest{{Image: "probe", Contract: contract}})
+			if !errors.Is(err, tc.want) || errors.Is(err, tc.other) || errors.Is(err, ceph.ErrNativeFailure) {
+				t.Errorf("%s %v: %v", contract, tc.failure, err)
+			}
+		}
 	}
 }

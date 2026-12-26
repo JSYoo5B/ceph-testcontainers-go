@@ -263,7 +263,7 @@ func (h *MGRModuleHandle) snapshot(ctx context.Context, c *ceph.Container) (ceph
 	}
 	module, ok := findMGRModule(modules, h.name)
 	if !ok || module.AlwaysOn != h.state.alwaysOn || module.ForceDisabled {
-		return ceph.MGRModuleState{}, 0, errors.New("MGR module availability or always-on policy changed outside this override")
+		return ceph.MGRModuleState{}, 0, overridehook.Invalid(errors.New("MGR module availability or always-on policy changed outside this override"))
 	}
 	return module, activeGID, nil
 }

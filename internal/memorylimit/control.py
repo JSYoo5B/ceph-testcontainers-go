@@ -46,9 +46,9 @@ def operate(request):
             baseline, applied = request['baseline'], request['applied']
             allowed = restore_allowed(current, baseline, applied) if request.get('restore') else all(current[k] == baseline[k] for k in change)
             if not allowed:
-                raise ValueError('memory controls changed outside the lease')
+                return dict(refused='memory controls changed outside the lease')
             if swap != request['swap']:
-                raise ValueError('memory swap setting changed outside the lease')
+                return dict(refused='memory swap setting changed outside the lease')
             # Restore max before high: remove the hard ceiling before releasing
             # reclaim pressure. Only selected keys are ever written.
             for key in reversed(KEYS):

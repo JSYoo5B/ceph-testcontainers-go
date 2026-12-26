@@ -1,9 +1,9 @@
 {
   "schema": "ceph-api-naming-review/v2",
   "package": "rgw/multisite",
-  "declarations_sha256": "ba8dc245df08b9ad7b472eafdfb3fbf65b7b65966646b1285c1a2652475f1d27",
+  "declarations_sha256": "6b5d48da6d774037ce46319ffc7f87d737200d2ae9cf10d04a1dd6f64e2a583d",
   "members_sha256": "2f8b0837b5a2abc0a3611c9c224e1601b499db9d45d9dbbd6803375ad04f9783",
-  "declarations": 77,
+  "declarations": 79,
   "members": 139,
   "review": "api-naming.md",
   "page": "rgw/multisite/README.md"

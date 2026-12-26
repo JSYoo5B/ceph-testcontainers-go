@@ -128,7 +128,7 @@ func rgwPlacementBindSource(t *testing.T, parent context.Context, gateway *rgw.G
 func rgwPlacementWaitReplica(t *testing.T, parent context.Context, client harness.S3HTTPClient, source rgwReplicaSource, path string, payload []byte) {
 	t.Helper()
 	// A shutdown/reload can abort native lease coroutines without unlocking.
-	// v20.2.4's unchanged 120s lease, 30s backoff and 20s metadata/data polls
+	// The fixture's 30s lease, 30s backoff and 20s metadata/data polls
 	// therefore need more time than the ordinary one-minute S3 policy fixture.
 	seen, err := rgwReplicaConverged(parent, client, source, path, payload, rgwPlacementReplicaBounds)
 	if err != nil {
@@ -350,8 +350,8 @@ func testRGWPlacementStorageClasses(t *testing.T, options ...testcontainers.Cont
 	if err != nil || state.DefaultPlacement != "default-placement" || target.ZoneID == "" || target.ZonegroupID == "" || state.LocationConstraint == "" {
 		t.Fatalf("native placement policy: %+v %v", state, err)
 	}
-	if _, err := placement.Create(ctx, gateway, config); err == nil {
-		t.Fatal("existing placement could be overwritten")
+	if _, err := placement.Create(ctx, gateway, config); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("existing placement could be overwritten (want invalid request, got %v)", err)
 	}
 	// The stopped gateway cannot run radosgw-admin. Leave a peer serving the
 	// same scope so recovery can verify the startup defaults before Start.

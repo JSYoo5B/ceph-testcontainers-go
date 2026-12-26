@@ -49,7 +49,7 @@ func startFscryptCluster(t *testing.T, ctx context.Context) *fscryptCluster {
 	image, opts := harness.IntegrationImages(t)
 	// The kernel client decodes only AES Cephx keys and tickets; Tentacle
 	// 20.2.4 and later default to aes256k.
-	opts = append(opts, ceph.WithAuth(ceph.AuthConfig{KeyType: ceph.CipherAES}))
+	opts = append(opts, ceph.WithAuthConfig(ceph.AuthConfig{KeyType: ceph.CipherAES}))
 	cluster, admin := harness.NewServiceClusterRun(t, harness.CEPHFSRun, image, opts...)
 	fs := cephfs.Filesystems(cluster)[0]
 	if err := fs.WaitReady(ctx); err != nil {

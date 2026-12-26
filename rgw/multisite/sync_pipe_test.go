@@ -129,7 +129,7 @@ func TestRGWSyncPrincipalRequiresExactSourceDestinationTenants(t *testing.T) {
 	}
 }
 
-// Ceph 19 resolves no source for a user-mode pipe of an account principal,
+// Ceph 19 denies source fetches for an account principal with EPERM,
 // and no tool reveals that, so the release of every zone decides; the
 // refusal names the zone that runs it.
 func TestRGWAccountPipeRefusalNamesTheSquidZone(t *testing.T) {
@@ -141,7 +141,7 @@ func TestRGWAccountPipeRefusalNamesTheSquidZone(t *testing.T) {
 	f := &Fixture{realm: rgwRealmAccess{config: realmSpec{SourceZone: "source", DestinationZone: "destination", Source: cluster("20.2.4"), Destination: cluster("19.2.5")}}}
 	var refusal *ceph.OperationError
 	if err := accountPipeUnsupported(f.zoneBefore(20)); !errors.As(err, &refusal) || !errors.Is(err, ceph.ErrUnsupported) ||
-		refusal.Target != "zone destination" || refusal.Version != "19.2.5" || !strings.Contains(err.Error(), "needs Ceph 20 or later") {
+		refusal.Target != "zone destination" || refusal.Version != "19.2.5" || !strings.Contains(err.Error(), "needs Ceph 20 or later") || !strings.Contains(err.Error(), "EPERM") {
 		t.Fatalf("a Squid destination zone returned %v", err)
 	}
 	f.realm.config.Destination = cluster("20.2.4")
@@ -177,6 +177,67 @@ func TestRGWSyncPipeRefusesForeignPlacementWithMatchingNativeIDs(t *testing.T) {
 	for _, args := range cli.calls {
 		if syncTestCommand(args, "pipe", "create") {
 			t.Fatal("a foreign placement reached native pipe creation")
+		}
+	}
+}
+
+func TestRGWBucketSystemPipeRequiresExactNativeUser(t *testing.T) {
+	for _, tc := range []struct {
+		version string
+		user    any
+	}{
+		{"17.2.8", "legacy-owner"}, {"18.2.8", "legacy-owner"}, {"19.2.3", ""}, {"20.2.5", nil},
+	} {
+		t.Run(tc.version, func(t *testing.T) {
+			f, _, _, _ := newRGWSyncTestFixture()
+			testhelper.TestSetCephVersion(f.realm.config.Source, tc.version)
+			g, err := f.CreateSyncGroup(t.Context(), SyncPolicyScope{Bucket: "bucket"}, SyncGroupConfig{ID: "selected", Status: SyncEnabled})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, pipe, err := g.pipeConfig(t.Context(), f.zoneStates()[0], SyncPipeConfig{ID: "p"}, []string{"source-id"}, []string{"dest-id"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			params := nativeDoc(pipe).object("params")
+			if user, present := params["user"]; user != tc.user || present != (tc.user != nil) || params["mode"] != "system" {
+				t.Fatal("wrong system pipe user representation")
+			}
+			before := g.state.group
+			after := syncJSONClone(before)
+			actual := syncJSONClone(pipe)
+			after["pipes"] = []any{actual}
+			for _, user := range []any{nil, "", "foreign"} {
+				if user == tc.user {
+					continue
+				}
+				got := nativeDoc(actual).object("params")
+				if user == nil {
+					delete(got, "user")
+				} else {
+					got["user"] = user
+				}
+				if syncPipeAdded(before, after, "p", pipe) {
+					t.Fatal("accepted a different system pipe user")
+				}
+			}
+		})
+	}
+}
+
+func TestOwnerTranslationRequiresACLReplacementAtEachDestination(t *testing.T) {
+	f, _, _, _ := newRGWSyncTestFixture()
+	g := &SyncGroup{owner: f, scope: SyncPolicyScope{Zonegroup: "group"}}
+	testhelper.TestSetCephVersion(f.realm.config.Source, "17.2.8")
+	testhelper.TestSetCephVersion(f.realm.config.Destination, "19.2.7")
+	if err := g.checkOwnerDestinations([]string{"destination"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, names := range [][]string{{"*"}, {"destination", "source"}, {"source"}} {
+		err := g.checkOwnerDestinations(names)
+		var refusal *ceph.OperationError
+		if !errors.Is(err, ceph.ErrUnsupported) || !errors.As(err, &refusal) || refusal.Target != "zone source" || refusal.Version != "17.2.8" {
+			t.Fatalf("destinations %v: %v", names, err)
 		}
 	}
 }

@@ -401,3 +401,23 @@ func TestMonStoreReleaseClosesTheClientOnEveryPath(t *testing.T) {
 		t.Fatal("no client was closed")
 	}
 }
+
+func TestConfirmationClassifiesOnlyDockerCalls(t *testing.T) {
+	_, r, d := monStoreBoundFixture(t)
+	engine := errors.New("engine unavailable")
+	r.ClassifyConfirmation = func(_ context.Context, err error) error {
+		if err == nil {
+			return nil
+		}
+		return errors.Join(err, engine)
+	}
+	d.existing = nil
+	d.users = []string{"other"}
+	if err := r.confirmGone(t.Context(), false); err == nil || errors.Is(err, engine) {
+		t.Fatalf("live user: %v", err)
+	}
+	d.listErr = errors.New("list failed")
+	if err := r.confirmGone(t.Context(), false); !errors.Is(err, engine) || !errors.Is(err, d.listErr) {
+		t.Fatalf("engine failure: %v", err)
+	}
+}

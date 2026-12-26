@@ -76,6 +76,9 @@ func testRGWAccountRootSync(t *testing.T, opts ...testcontainers.ContainerCustom
 		t.Fatal(err)
 	}
 	owned, err := account.Create(ctx, link.Source, account.Config{Name: "tc-sync-account"})
+	if accountCreationRefused(t, ctx, source, owned, err) {
+		return
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,9 +102,9 @@ func testRGWAccountRootSync(t *testing.T, opts ...testcontainers.ContainerCustom
 	}
 	pipe := multisite.SyncPipeConfig{ID: "same-account-user", SourceZones: []string{"source"}, DestinationZones: []string{"destination"}, SourceBucket: &multisite.SyncBucketSelector{Name: strings.TrimPrefix(input, "/")}, DestinationBucket: &multisite.SyncBucketSelector{Name: strings.TrimPrefix(output, "/")}, Prefix: "replica/", User: root}
 	err = selected.CreatePipe(ctx, pipe)
-	// Ceph 19 drops this pipe from the destination's resolved sources and
-	// replicates nothing, so the fixture refuses it before any change. Any
-	// zone without the capability refuses it.
+	// Ceph 19 checks grants by user ID only. Grants to the account ID
+	// leave each source fetch failing with EPERM, so the fixture refuses
+	// the pipe before any change if either zone lacks the capability.
 	var lacking *ceph.Container
 	for _, cluster := range []*ceph.Container{source, destination} {
 		if !harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityRGWAccountUserModePipe) && lacking == nil {
@@ -109,7 +112,7 @@ func testRGWAccountRootSync(t *testing.T, opts ...testcontainers.ContainerCustom
 		}
 	}
 	if lacking != nil {
-		refusal := harness.RequireCapabilityRefused(t, err, lacking, harness.CapabilityRGWAccountUserModePipe, "")
+		refusal := harness.RequireCapabilityRefused(t, err, lacking, harness.CapabilityRGWAccountUserModePipe, "EPERM")
 		if !strings.HasPrefix(refusal.Target, "zone ") {
 			t.Fatalf("account user-mode pipe refusal names %q, want a zone", refusal.Target)
 		}

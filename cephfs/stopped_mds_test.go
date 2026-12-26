@@ -45,6 +45,7 @@ func (n *stoppedMDSControl) Exec(ctx context.Context, args []string, _ ...tcexec
 	n.calls = append(n.calls, call)
 	var output string
 	switch {
+	case call == "mds fail 11", strings.HasPrefix(call, "auth del mds.target-"):
 	case call == "quorum_status --format json":
 		output = coldMDSTestJSON(n.quorum)
 	case call == "fs dump --format json":

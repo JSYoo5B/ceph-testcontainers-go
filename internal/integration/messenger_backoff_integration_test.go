@@ -30,3 +30,12 @@ func TestOSDObjectBackoffReceipt(t *testing.T) {
 	harness.ParallelWhenEnabled(t)
 	testOSDObjectBackoffReceipt(t)
 }
+
+// Each resolution owns a disposable cluster because marking an OSD lost
+// affects its whole store and resolving unfound objects affects the whole PG.
+func TestOSDUnfoundObjectReceipt(t *testing.T) {
+	harness.ParallelWhenEnabled(t)
+	for _, outcome := range []string{"osd-returns", "revert", "delete"} {
+		t.Run(outcome, func(t *testing.T) { testOSDUnfoundObject(t, outcome) })
+	}
+}

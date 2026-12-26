@@ -20,13 +20,14 @@ import (
 // gateways. The zero value preserves native default polling.
 type TimingProfile struct {
 	// IncrementalSync selects one-second metadata and data incremental sync
-	// polling on Ceph 20.2.4 and 20.2.5. It preserves sync leases and
+	// polling on Ceph 19.2.7, 20.2.4, 20.2.5 and 21.2.1. It preserves sync leases and
 	// notifications, and does not accelerate initial full synchronization or
 	// guarantee an elapsed bound. It is fixed for the lifetime of each owned
 	// gateway, including added zones: terminating the fixture ends the
 	// condition. It sets no persistent configuration entry and changes no
 	// gateway outside the fixture. A native version outside the qualified
-	// releases returns ceph.ErrUnsupported after startup. Retain the partial
+	// releases returns ceph.ErrNotImplemented after startup. Before Ceph 18
+	// the options are absent (ceph.ErrUnsupported). Retain the partial
 	// Fixture for termination even on that error.
 	IncrementalSync bool
 	// SyncLeasePeriod replaces the 30 seconds of rgw_sync_lease_period that
@@ -137,9 +138,10 @@ func (p TimingProfile) verifyGateway(ctx context.Context, gateway *rgw.Gateway) 
 		if len(words) < 3 || words[0] != "ceph" || words[1] != "version" || !timingVersionPattern.MatchString(words[2]) {
 			return errors.New("could not identify the RGW timing binary version")
 		}
-		if words[2] != "20.2.4" && words[2] != "20.2.5" {
-			return &ceph.OperationError{Kind: ceph.ErrUnsupported, Target: "rgw." + gateway.DaemonName, Version: words[2], Err: fmt.Errorf("incremental RGW timing is qualified only for Ceph 20.2.4 and 20.2.5 (observed %s)", words[2])}
+		if err := incrementalTimingRelease("rgw."+gateway.DaemonName, words[2]); err != nil {
+			return err
 		}
+
 	}
 	data, err := servicehook.Command(ctx, gateway.Container, "cat", "/proc/1/cmdline")
 	if err != nil {
@@ -217,4 +219,19 @@ func timingArguments(args []string, want map[string]string) bool {
 		}
 	}
 	return true
+}
+
+func incrementalTimingRelease(target, release string) error {
+	switch release {
+	case "19.2.7", "20.2.4", "20.2.5", "21.2.1":
+		return nil
+	}
+	refusal := &ceph.OperationError{Kind: ceph.ErrNotImplemented, Target: target, Version: release, Capability: "incremental sync timing qualification", Err: fmt.Errorf("incremental RGW timing is not qualified for %s", release)}
+	major, _, _ := strings.Cut(release, ".")
+	if n, err := strconv.Atoi(major); err == nil && n < 18 {
+		refusal.Kind = ceph.ErrUnsupported
+		refusal.Capability = "rgw_meta_sync_poll_interval and rgw_data_sync_poll_interval"
+		refusal.Err = fmt.Errorf("radosgw %s lacks the incremental sync poll options", release)
+	}
+	return refusal
 }

@@ -22,6 +22,9 @@ after the cluster.
 1. **Start a cluster** with `ceph.Run` (and any service fixture the SUT needs).
 2. **Inject the fault** that the scenario needs:
    - `fault.Pause`: freeze every process of a daemon or client container.
+   - `fault.PauseSite`, `fault.CrashSite` and `fault.ApplySiteLinkProfile`:
+     [freeze or kill resident daemons or shape replication traffic](regional-zones.md#replication-and-site-faults).
+     These operations also work without zones.
    - `fault.ApplyCPULimit`: lower the CPU bandwidth of a running daemon or
      client container, so it answers late instead of not at all.
    - `fault.ApplyIOLimit`: lower read/write IOPS or bandwidth of a running
@@ -38,6 +41,8 @@ after the cluster.
      peers (opt-in netem helper, `fault.NetemHelperImage`).
    - `fault.ApplyZoneProfile`: the same profile at the boundary of a cluster
      with zones (`ceph.WithZoneConfig`), on what leaves one zone.
+   - `fault.IsolateZone`, `fault.PauseZone` and `fault.CrashZone` cut a
+     [regional zone](regional-zones.md) off or freeze or kill its daemons.
    - `fault.InjectObjectDataError`: make one replica of an object return a
      read error to scrub and recovery.
    - `fault.InterruptLink` / `fault.ApplyLinkProfile`: the same on a bridge the
@@ -129,6 +134,12 @@ if err != nil {
 - Policy and admission changes (full ratios, OSD flags, the session blocklist)
   live in [`override`](override.md), even when a test uses them to
   provoke failures.
+
+## Multiple clusters
+
+Use [replication and site faults](regional-zones.md#replication-and-site-faults)
+to group clusters explicitly. A site link selects traffic, while a site
+pause or crash selects resident daemons across all zones.
 
 ## Limiting OSD throughput
 

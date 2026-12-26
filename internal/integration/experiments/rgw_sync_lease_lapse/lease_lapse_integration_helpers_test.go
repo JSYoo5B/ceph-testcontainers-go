@@ -30,7 +30,7 @@ import (
 //
 // No release fixes it: Squid 19.2.5 and Umbrella 21.2.0 have the same
 // coroutine window and lease check.
-var image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+var image = "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-20.2.4"
 
 const (
 	// leaseLapsePeriod is the sync lease period of a fixture gateway
@@ -102,7 +102,7 @@ func newLeaseLapse(t *testing.T, ctx context.Context) *leaseLapse {
 	t.Logf("image: %s", image)
 	source, _ := harness.NewSingleImageCluster(t, ceph.Run, image, harness.FunctionalOSDConfig(t), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)))
 	destination, _ := harness.NewSingleImageCluster(t, ceph.Run, image, harness.FunctionalOSDConfig(t), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)))
-	fixture, err := multisite.Run(ctx, image, multisite.WithTopology(multisite.TopologyConfig{
+	fixture, err := multisite.Run(ctx, image, multisite.WithTopologyConfig(multisite.TopologyConfig{
 		Zonegroup: "us", MetadataMaster: "a",
 		Zones: []multisite.ZoneConfig{{Name: "a", Cluster: source}, {Name: "b", Cluster: destination}},
 	}))

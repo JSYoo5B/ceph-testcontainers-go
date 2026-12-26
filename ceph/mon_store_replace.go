@@ -37,6 +37,11 @@ import (
 // store and its volume stay owned and nothing is formatted.
 // A creation whose reply was lost is never replayed; only Terminate settles it.
 //
+// A MON that a failed Remove confirmed out of the monmap is refused with
+// ErrInvalidRequest. If Remove failed without knowing whether the MON left the
+// monmap, for example on a lost reply, this call may not refuse it. After any
+// failed Remove, retry Remove or terminate the cluster.
+//
 //purpose:condition,lifetime
 func (m *MonitorContainer) Replace(ctx context.Context, opts ...DaemonOptions) (*MonitorContainer, error) {
 	c, err := m.cluster("MonitorContainer.Replace")
@@ -62,7 +67,7 @@ func (c *Container) replaceMonitor(ctx context.Context, handle *MonitorContainer
 	}
 	defer c.mu.Unlock()
 	t := c.monitorTopology()
-	cur, err := t.currentMonitor(handle)
+	cur, err := t.retainableMonitor(handle)
 	if err != nil {
 		return nil, err
 	}
@@ -108,6 +113,7 @@ func (c *Container) replaceMonitor(ctx context.Context, handle *MonitorContainer
 	if daemon.clock && gens.created[id] != nil {
 		c.recordClockArming(name)
 	}
+	err = joinRefusal(ctx, name, gens.created[id], err)
 	next, err := t.recordMonitorReplacement(cur, store.Attachment, gens.created[id], image, err)
 	if err != nil {
 		return next, err

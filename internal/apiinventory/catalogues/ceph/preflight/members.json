@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "ceph/preflight",
-  "count": 55,
+  "count": 108,
   "types": {
     "ceph/preflight.Check": [
       "Check.Capabilities field []Capability `json:\"capabilities\"`",
@@ -18,6 +18,7 @@
       "EngineFacts.Backend field string `json:\"backend,omitempty\"`",
       "EngineFacts.CPUCFSQuota field *bool `json:\"cpu_cfs_quota,omitempty\"`",
       "EngineFacts.CgroupVersion field string `json:\"cgroup_version,omitempty\"`",
+      "EngineFacts.ClientAPI field string `json:\"client_api,omitempty\"`",
       "EngineFacts.Desktop field *bool `json:\"desktop,omitempty\"`",
       "EngineFacts.KernelVersion field string `json:\"kernel_version,omitempty\"`",
       "EngineFacts.OSType field string `json:\"os_type,omitempty\"`",
@@ -27,6 +28,29 @@
       "EngineFacts.StorageDriver field string `json:\"storage_driver,omitempty\"`",
       "EngineFacts.Transport field string `json:\"transport,omitempty\"`",
       "EngineFacts.UserNamespaces field *bool `json:\"user_namespaces,omitempty\"`"
+    ],
+    "ceph/preflight.FixturePlan": [
+      "FixturePlan.ActiveMDS field int",
+      "FixturePlan.Architecture field string",
+      "FixturePlan.Benchmark field ceph.OSDBenchmarkPolicy",
+      "FixturePlan.BlockMiB field int",
+      "FixturePlan.Clusters field int",
+      "FixturePlan.CumulativeWriteMiB field *int",
+      "FixturePlan.Gateways field int",
+      "FixturePlan.Managers field int",
+      "FixturePlan.MonitorVolumes field bool",
+      "FixturePlan.Monitors field int",
+      "FixturePlan.OSDVolume field bool",
+      "FixturePlan.OSDs field int",
+      "FixturePlan.PerMonitorMiB field int",
+      "FixturePlan.PerOSDMiB field int",
+      "FixturePlan.Release field string",
+      "FixturePlan.ReplayMDS field int",
+      "FixturePlan.SharedTmpfsMiB field int",
+      "FixturePlan.ShortWorkload field bool",
+      "FixturePlan.StandbyMDS field int",
+      "FixturePlan.Store field ceph.OSDObjectStore",
+      "FixturePlan.TotalPGs field int"
     ],
     "ceph/preflight.HelperRun": [
       "HelperRun.Cleanup field string `json:\"cleanup,omitempty\"`",
@@ -63,6 +87,19 @@
       "Platform.Architecture field string `json:\"architecture\"`",
       "Platform.OS field string `json:\"os\"`"
     ],
+    "ceph/preflight.RBDPlan": [
+      "RBDPlan.Architecture field string",
+      "RBDPlan.Destination field []testcontainers.ContainerCustomizer",
+      "RBDPlan.Idle field bool",
+      "RBDPlan.MirrorImage field string",
+      "RBDPlan.Source field []testcontainers.ContainerCustomizer"
+    ],
+    "ceph/preflight.RBDSizingReport": [
+      "RBDSizingReport.Disk field ResourceEstimate",
+      "RBDSizingReport.Peak field ResourceEstimate",
+      "RBDSizingReport.Resident field ResourceEstimate",
+      "RBDSizingReport.Unsupported field string"
+    ],
     "ceph/preflight.Report": [
       "Report.Capabilities field []Capability `json:\"capabilities\"`",
       "Report.Checks field []Check `json:\"checks\"`",
@@ -78,6 +115,36 @@
       "Request.HostAddress field string",
       "Request.Images field Images",
       "Request.Level field Level"
+    ],
+    "ceph/preflight.ResourceBudget": [
+      "ResourceBudget.DiskLimitMiB field *int64",
+      "ResourceBudget.FreeDiskMiB field *int64",
+      "ResourceBudget.FreeMemoryMiB field *int64",
+      "ResourceBudget.MemoryLimitMiB field *int64",
+      "ResourceBudget.MissingImagesMiB field *int64",
+      "ResourceBudget.ReservedDiskMiB field int64",
+      "ResourceBudget.ReservedMemoryMiB field int64"
+    ],
+    "ceph/preflight.ResourceEstimate": [
+      "ResourceEstimate.DemandMiB field int64",
+      "ResourceEstimate.MarginMiB field *int64",
+      "ResourceEstimate.PartsMiB field map[string]int64",
+      "ResourceEstimate.Unknown field string",
+      "ResourceEstimate.UsableMiB field *int64"
+    ],
+    "ceph/preflight.SizingReport": [
+      "SizingReport.Budget field ResourceBudget",
+      "SizingReport.Disk field ResourceEstimate",
+      "SizingReport.Memory field ResourceEstimate",
+      "SizingReport.Plan field FixturePlan",
+      "SizingReport.Unsupported field string"
+    ],
+    "ceph/preflight.StartupPlan": [
+      "StartupPlan.Architecture field string",
+      "StartupPlan.Clusters field int",
+      "StartupPlan.CumulativeWriteMiB field *int",
+      "StartupPlan.Package field string",
+      "StartupPlan.ShortWorkload field bool"
     ]
   }
 }

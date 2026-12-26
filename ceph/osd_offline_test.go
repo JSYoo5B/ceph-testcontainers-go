@@ -3,8 +3,16 @@ package ceph
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
+	mobycl "github.com/moby/moby/client"
 )
 
 func TestOSDOfflineAdmissionRejectsStaleAndCompetingAttachments(t *testing.T) {
@@ -42,6 +50,10 @@ func TestOfflineToolRetainsUnconfirmedWriter(t *testing.T) {
 	}
 	c := &Container{}
 	tool := &offlineStoreTool{cluster: c, container: target, started: state.StartedAt, ready: true}
+	v := newOSDVolumeStorage()
+	w := &workspaceGeneration{storage: v, name: "shared", users: map[*offlineStoreTool]bool{tool: true}}
+	v.workspaces = map[string]*workspaceGeneration{w.name: w}
+	tool.workspace.generation = w
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan error, 1)
@@ -54,6 +66,9 @@ func TestOfflineToolRetainsUnconfirmedWriter(t *testing.T) {
 	}
 	if tool.marker == "" || tool.invocation == nil || c.native.calls.registered() != 1 {
 		t.Fatal("the uncertain writer lost its ownership")
+	}
+	if err := tool.releaseWorkspace(t.Context()); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("release with uncertain writer: %v", err)
 	}
 	target.set(func(f *nativeTarget) { f.refuseCancel = false })
 	if _, err := tool.run(t.Context(), NativeCommand{Argv: []string{"true"}, Timeout: time.Second, MaxStdout: 1024, MaxStderr: 1024}); !errors.Is(err, ErrInvalidRequest) {
@@ -100,4 +115,66 @@ func TestOfflineToolNativeInvocationCancelsBeforeTopologyCleanup(t *testing.T) {
 	if c.native.calls.registered() != 0 {
 		t.Fatal("confirmed offline cancellation remained owned")
 	}
+}
+
+func TestOSDOfflineVolumeSubpathAPI(t *testing.T) {
+	for _, tc := range []struct {
+		server, pin, effective string
+		supported              bool
+	}{
+		{"1.56", "1.43", "1.43", false},
+		{"1.56", "1.45", "1.45", true},
+		{"1.44", "", "1.44", false},
+		{"1.45", "", "1.45", true},
+	} {
+		t.Run("server-"+tc.server+"-pin-"+tc.pin, func(t *testing.T) {
+			t.Setenv("DOCKER_API_VERSION", tc.pin)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/_ping" {
+					t.Errorf("unexpected Docker request: %s", r.URL.Path)
+				}
+				w.Header().Set("API-Version", tc.server)
+			}))
+			defer server.Close()
+			docker, err := mobycl.New(mobycl.WithHost("tcp://"+server.Listener.Addr().String()), mobycl.WithAPIVersionFromEnv())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = docker.Close() }()
+			err = checkVolumeSubpath(t.Context(), docker)
+			if docker.ClientVersion() != tc.effective || (err == nil) != tc.supported {
+				t.Fatalf("client API %s, mount check: %v", docker.ClientVersion(), err)
+			}
+			if err != nil && !strings.Contains(err.Error(), tc.effective) {
+				t.Fatalf("missing effective API: %v", err)
+			}
+		})
+	}
+}
+
+// Replay the helper after a lost success reply, including after name reuse.
+func TestWorkspaceReleaseReplay(t *testing.T) {
+	root := t.TempDir()
+	run := func(path, id, action string) string {
+		t.Helper()
+		out, err := exec.CommandContext(t.Context(), "python3", "-c", workspaceScript, root, path, id, action).CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s: %s: %v", action, out, err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	old := run("work/old", "", "open")
+	sibling := run("work/sibling", "", "open")
+	if err := os.Symlink("../sibling", filepath.Join(root, "work/old/link")); err != nil {
+		t.Fatal(err)
+	}
+	run("work/old", old, "release")
+	if _, err := os.Stat(filepath.Join(root, "work/old")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("old directory remains", err)
+	}
+	run("work/old", old, "release")
+	fresh := run("work/fresh", "", "open")
+	run("work/old", old, "release")
+	run("work/fresh", fresh, "open")
+	run("work/sibling", sibling, "open")
 }

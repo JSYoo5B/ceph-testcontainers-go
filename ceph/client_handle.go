@@ -198,7 +198,7 @@ func (client *ClientConfig) ReplaceKey(ctx context.Context, opts ...ClientOption
 	}
 	if len(current.caps) == 0 {
 		// auth import refuses an entry without capabilities.
-		return nil, fmt.Errorf("cephx identity %s has no capabilities, which a key replacement needs", client.name)
+		return nil, invalid(fmt.Errorf("cephx identity %s has no capabilities, which a key replacement needs", client.name))
 	}
 	if keyType == "" {
 		if keyType, err = keyCipher(current.key); err != nil {

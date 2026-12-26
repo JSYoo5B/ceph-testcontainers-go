@@ -7,7 +7,7 @@ cleanup. Replace illustrative command-line clients with your own code.
 For examples that use `cephImage`, select an image once in the test package.
 
 ```go
-const cephImage = "quay.io/ceph/ceph:v20.2.5"
+const cephImage = "quay.io/ceph/ceph:v20.2.6"
 ```
 
 Keep release-specific observations tied to the version stated in the scenario.

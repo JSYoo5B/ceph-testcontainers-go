@@ -81,7 +81,7 @@ No release is fixed. Squid 19.2.2, which predates the defect, shows what an unaf
 
 ```sh
 CGO_ENABLED=0 go test -tags all,native_regression -count=1 -v -timeout=20m \
-  -ldflags "-X github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/experiments/cephfs_dangling_symlink_create_test.image=ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.2-all" \
+  -ldflags "-X github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/experiments/cephfs_dangling_symlink_create_test.image=ghcr.io/jsyoo5b/ceph-testcontainers-all:official-19.2.2" \
   -run '^TestCephFSCreateAtADanglingSymlink$' \
   ./internal/integration/experiments/cephfs_dangling_symlink_create
 ```

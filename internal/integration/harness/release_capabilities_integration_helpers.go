@@ -17,20 +17,56 @@ import (
 )
 
 // capabilityID names one behaviour that differs between Ceph releases. It is
-// also the Capability of the classified ceph.ErrUnsupported the fixture
+// also the Capability of the classified refusal the fixture
 // returns where the behaviour is missing.
 type capabilityID string
 
 const (
+	// CapabilityRGWUpdateThumbprint permits rotation without recreating the provider.
+	CapabilityRGWUpdateThumbprint capabilityID = "RGW UpdateOpenIDConnectProviderThumbprint"
+	// CapabilityManagerDenialWithMethods selects the debug_monc format with an allowed_methods suffix.
+	CapabilityManagerDenialWithMethods capabilityID = "MonClient denial lists allowed methods"
+
+	CapabilityBlueFSReservedLabels capabilityID = "BlueFS perf totals exclude device labels"
+	CapabilityLargeWAL             capabilityID = "BlueStore large default WAL allocation"
+	CapabilityBlueFSHexExpansion   capabilityID = "BlueFS hexadecimal expansion report"
+	CapabilityMONProcessAge        capabilityID = "MON uptime requires process age"
+	CapabilityHeldReconnect        capabilityID = "default held reconnect probe"
+	CapabilityServerReef           capabilityID = "SERVER_REEF"
+	CapabilityServerSquid          capabilityID = "SERVER_SQUID"
+
+	// CapabilityPGUpmapPrimary selects a PG primary through the MON.
+	CapabilityPGUpmapPrimary capabilityID = "osd pg-upmap-primary"
+
+	// CapabilityPGLog exposes individual operations in the live primary PG log.
+	// EC tests read a detached shard on Quincy after proving online refusal.
+	CapabilityPGLog capabilityID = "pg log"
+
 	// CapabilityRBDNamespaceMapping maps a mirrored RBD namespace to another
-	// name (Ceph 20 and later, or a patched image that has the option).
-	CapabilityRBDNamespaceMapping capabilityID = "rbd mirror pool enable --remote-namespace"
+	// name. Ceph 19 lacks this in rbd-mirror, cls_rbd and librbd.
+	CapabilityRBDNamespaceMapping capabilityID = "RBD remote namespace mapping"
 	// CapabilityMessengerDump is the daemon command "messenger dump" (Ceph
 	// 20). Without it the native probes prove encryption from secure-only
 	// service modes and client debug_ms READY lines instead.
 	CapabilityMessengerDump capabilityID = "messenger dump"
+	// CapabilityRGWDecimalTransactionID identifies releases with RGW transaction instance in decimal.
+	CapabilityRGWDecimalTransactionID capabilityID = "RGW transaction instance in decimal"
+	// CapabilityRGWObjectManifest identifies releases with radosgw-admin object manifest.
+	CapabilityRGWObjectManifest capabilityID = "radosgw-admin object manifest"
+	// CapabilityRGWPolicyDeleteNoContent identifies releases where RGW DeleteBucketPolicy returns 204.
+	CapabilityRGWPolicyDeleteNoContent capabilityID = "RGW DeleteBucketPolicy returns 204"
+	// CapabilityRGWAccounts selects native account creation.
+	CapabilityRGWAccounts capabilityID = "RGW accounts"
+	// CapabilityRGWOwnerTranslation selects replacement of the source ACL.
+	CapabilityRGWOwnerTranslation capabilityID = "RGW sync destination owner translation"
+	// CapabilityRGWQueue selects the persistent queue reader.
+	CapabilityRGWQueue capabilityID = "persistent topic queue statistics"
+	// CapabilityRGWPending selects topic dump for pending notification samples,
+	// which Reef has from 18.2.5 on.
+	CapabilityRGWPending capabilityID = "persistent topic pending entries before Reef 18.2.5"
 	// CapabilityRGWAccountUserModePipe is an RGW account principal in a
-	// user-mode sync pipe. Ceph 19 resolves no source for such a pipe.
+	// user-mode sync pipe. Ceph 19 matches ACL grants by user ID only, so
+	// fetching an account-owned object fails with EPERM.
 	CapabilityRGWAccountUserModePipe capabilityID = "RGW account principals in user-mode sync pipes"
 	// CapabilityRGWUserRateLimit is a user-scope RGW rate-limit policy that
 	// the gateway applies to requests the user's S3 keys sign. Ceph 19
@@ -38,21 +74,18 @@ const (
 	CapabilityRGWUserRateLimit capabilityID = "RGW user-scope rate limits"
 	// CapabilityAlertsRecipientList is a comma-separated
 	// mgr/alerts/smtp_destination delivered as one SMTP envelope recipient
-	// per address. Ceph 19 hands the whole value to smtplib as one
-	// recipient.
+	// per address. Quincy 17.2.8, Reef and Ceph 19 pass the whole
+	// value to smtplib as one recipient.
 	CapabilityAlertsRecipientList capabilityID = "mgr/alerts/smtp_destination recipient lists"
-	// CapabilityCephFSSnapshotPath is the MGR command that reads a
-	// subvolume snapshot's frozen data path (Squid 19.2.4 and later).
-	// Without it subvolume.CreateSnapshot and SnapshotInfo are refused.
-	CapabilityCephFSSnapshotPath capabilityID = "fs subvolume snapshot getpath"
-	// CapabilityCephFSMirrorDirectoryList is the MGR command that lists a
-	// filesystem's native mirroring policy (Squid 19.2.4 and later).
-	// Without it the mirror fixture refuses the directory operations that
-	// read the policy.
-	CapabilityCephFSMirrorDirectoryList capabilityID = "fs snapshot mirror ls"
+	// CapabilityCephFSStandbyIsolation prevents cross-filesystem standby takeover.
+	CapabilityCephFSStandbyIsolation capabilityID = "refuse_standby_for_another_fs"
+	// CapabilityCephFSQuiesce coordinates a native writer barrier.
+	CapabilityCephFSQuiesce capabilityID = "fs quiesce"
+	// CapabilityCephFSMkdirNotDir is the errno for mkdir below the recipe's non-executable file.
+	CapabilityCephFSMkdirNotDir capabilityID = "CephFS mkdir under mode 0640 file returns ENOTDIR"
 	// CapabilityCephFSPausePurging is the volumes module option
 	// mgr/volumes/pause_purging, which holds the subvolume purge queue
-	// (Squid 19.2.5 and later). Without it, setting the option is refused.
+	// (Reef 18.2.8 and Squid 19.2.5 or later). Without it, setting the option is refused.
 	CapabilityCephFSPausePurging capabilityID = "mgr/volumes/pause_purging"
 )
 
@@ -71,13 +104,43 @@ type releaseCapability struct {
 	// Every supported release is listed; a release that is not is an
 	// explicit failure of the test configuration, not a guess.
 	Releases map[int]bool
+	// Observed lists individual builds without inferring a release threshold.
+	Observed observedBuilds
 	// FirstPatch narrows a supported major release of Releases to its
 	// stable patches from FirstPatch[major] on (major.2.FirstPatch[major]).
 	FirstPatch map[int]int
 	// refusal is the text of the classified error the fixture returns where
 	// the capability is missing. Empty when the fixture does not refuse and
 	// the contract proves the behaviour another way.
-	refusal string
+	refusal     string
+	refusalKind error // Defaults to ceph.ErrUnsupported.
+}
+
+// observedBuilds holds the expectation of individual builds. A build that is
+// not listed has none.
+type observedBuilds map[string]bool
+
+// reefRange lists every stable Reef patch and expects the capability on first
+// to last. 18.2.3 was retagged as 18.2.4 before release. Some capabilities
+// arrived or left within the series, so a row takes its range from the source
+// or a native run of those patches.
+func reefRange(first, last int) observedBuilds {
+	builds := observedBuilds{}
+	for _, patch := range []int{0, 1, 2, 4, 5, 6, 7, 8} {
+		builds["18.2."+strconv.Itoa(patch)] = first <= patch && patch <= last
+	}
+	return builds
+}
+
+func reefAll() observedBuilds           { return reefRange(0, 8) }
+func reefNone() observedBuilds          { return reefRange(9, 8) }
+func reefFrom(first int) observedBuilds { return reefRange(first, 8) }
+func reefUntil(last int) observedBuilds { return reefRange(0, last) }
+
+// quincy adds the expectation of the observed Quincy build.
+func (b observedBuilds) quincy(supported bool) observedBuilds {
+	b["17.2.8"] = supported
+	return b
 }
 
 // ReleaseCapabilities is the inventory of release differences that the
@@ -85,6 +148,53 @@ type releaseCapability struct {
 // command-form choices (see docs/contributing/testing.md); this table owns
 // the test expectations.
 var ReleaseCapabilities = map[capabilityID]releaseCapability{
+	CapabilityBlueFSReservedLabels: {
+		ID:       CapabilityBlueFSReservedLabels,
+		Releases: map[int]bool{19: false, 20: false, 21: false},
+		Observed: reefAll().quincy(true),
+	},
+	CapabilityLargeWAL: {
+		ID:       CapabilityLargeWAL,
+		Releases: map[int]bool{19: false, 20: false, 21: false},
+		Observed: reefNone().quincy(true),
+	},
+	CapabilityBlueFSHexExpansion: {
+		ID:       CapabilityBlueFSHexExpansion,
+		Releases: map[int]bool{19: false, 20: false, 21: false},
+		Observed: reefUntil(7).quincy(true),
+	},
+	CapabilityMONProcessAge: {
+		ID:       CapabilityMONProcessAge,
+		Releases: map[int]bool{19: false, 20: false, 21: false},
+		Observed: reefUntil(4).quincy(true),
+	},
+	CapabilityHeldReconnect: {
+		ID:       CapabilityHeldReconnect,
+		Releases: map[int]bool{19: false, 20: false, 21: false},
+		Observed: reefNone().quincy(true),
+	},
+	CapabilityServerReef: {
+		ID:       CapabilityServerReef,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: reefAll().quincy(false),
+	},
+	CapabilityServerSquid: {
+		ID:       CapabilityServerSquid,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: reefNone().quincy(false),
+	},
+	CapabilityPGUpmapPrimary: {
+		ID:       CapabilityPGUpmapPrimary,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: reefAll().quincy(false),
+		refusal:  "unsupported by the target's Ceph",
+	},
+	// Only the online command is classified here. Quincy uses offline evidence.
+	CapabilityPGLog: {
+		ID:       CapabilityPGLog,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: reefAll().quincy(false),
+	},
 	CapabilityRBDNamespaceMapping: {
 		ID:      CapabilityRBDNamespaceMapping,
 		Detect:  detectRBDNamespaceMapping,
@@ -94,6 +204,55 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 		ID:     CapabilityMessengerDump,
 		Detect: detectMessengerDump,
 	},
+	CapabilityRGWDecimalTransactionID: {
+		ID:       CapabilityRGWDecimalTransactionID,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: reefNone().quincy(false),
+	},
+	CapabilityRGWObjectManifest: {
+		ID:       CapabilityRGWObjectManifest,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: reefNone().quincy(false),
+	},
+	CapabilityRGWPolicyDeleteNoContent: {
+		ID:       CapabilityRGWPolicyDeleteNoContent,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: reefFrom(5).quincy(false),
+	},
+	CapabilityRGWUpdateThumbprint: {
+		ID:       CapabilityRGWUpdateThumbprint,
+		Releases: map[int]bool{19: false, 20: true, 21: true},
+		Observed: reefNone().quincy(false),
+	},
+	CapabilityManagerDenialWithMethods: {
+		ID:       CapabilityManagerDenialWithMethods,
+		Releases: map[int]bool{19: false, 20: false, 21: false},
+		Observed: reefAll().quincy(true),
+	},
+	CapabilityRGWAccounts: {
+		ID:       CapabilityRGWAccounts,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: reefNone().quincy(false),
+		refusal:  "RGW accounts require Ceph 19 or later",
+	},
+	CapabilityRGWOwnerTranslation: {
+		ID:       CapabilityRGWOwnerTranslation,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: reefNone().quincy(false),
+		refusal:  "retain source ACL grants",
+	},
+	CapabilityRGWQueue: {
+		ID:       CapabilityRGWQueue,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: reefAll().quincy(true),
+	},
+	CapabilityRGWPending: {
+		ID:          CapabilityRGWPending,
+		Releases:    map[int]bool{19: true, 20: true, 21: true},
+		Observed:    reefFrom(5).quincy(false),
+		refusalKind: ceph.ErrNotImplemented,
+		refusal:     "fixture lacks a pending entry reader",
+	},
 	CapabilityRGWAccountUserModePipe: {
 		ID: CapabilityRGWAccountUserModePipe,
 		// No tool reveals it: the pipe is accepted and replicates nothing.
@@ -101,29 +260,34 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 		refusal:  "RGW user-mode sync with an account principal needs Ceph 20 or later",
 	},
 	CapabilityRGWUserRateLimit: {
-		ID: CapabilityRGWUserRateLimit,
+		ID:       CapabilityRGWUserRateLimit,
+		Observed: reefAll().quincy(true),
 		// No tool reveals it: the policy is stored and read back, and
 		// requests the user signs are still admitted.
 		Releases: map[int]bool{19: false, 20: true, 21: true},
-		refusal:  "RGW user-scope rate limits need Ceph 20 or later",
+		refusal:  "Squid (Ceph 19)",
 	},
-	CapabilityCephFSSnapshotPath: {
-		ID: CapabilityCephFSSnapshotPath,
-		// The fixture detects the MGR command; the expectation comes from
-		// the release, so a broken detection fails instead of passing as a
-		// refusal.
-		Releases:   map[int]bool{19: true, 20: true, 21: true},
-		FirstPatch: map[int]int{19: 4},
-		refusal:    "(Squid 19.2.4 and later)",
+	CapabilityCephFSStandbyIsolation: {
+		ID:       CapabilityCephFSStandbyIsolation,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: reefFrom(4).quincy(false),
+		refusal:  "MON cannot isolate standbys",
 	},
-	CapabilityCephFSMirrorDirectoryList: {
-		ID:         CapabilityCephFSMirrorDirectoryList,
+	CapabilityCephFSQuiesce: {
+		ID:       CapabilityCephFSQuiesce,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: reefNone(),
+		refusal:  "active MGR does not list fs quiesce",
+	},
+	CapabilityCephFSMkdirNotDir: {
+		ID:         CapabilityCephFSMkdirNotDir,
+		FirstPatch: map[int]int{19: 4, 20: 1},
 		Releases:   map[int]bool{19: true, 20: true, 21: true},
-		FirstPatch: map[int]int{19: 4},
-		refusal:    "(Squid 19.2.4 and later)",
+		Observed:   reefNone(),
 	},
 	CapabilityCephFSPausePurging: {
-		ID: CapabilityCephFSPausePurging,
+		ID:       CapabilityCephFSPausePurging,
+		Observed: reefFrom(8),
 		// Only setting the option reveals it. The expectation comes from
 		// the release, so a refusal on a release that has it fails instead
 		// of passing as a missing capability.
@@ -132,8 +296,9 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 	},
 	CapabilityAlertsRecipientList: {
 		ID: CapabilityAlertsRecipientList,
-		// No tool reveals it: the module accepts the list, writes it to the
-		// To header and sends one RCPT TO with the whole value.
+		// The To header preserves the list on every release. Only the SMTP
+		// envelope reveals whether the module sent separate RCPT TO commands.
+		Observed: reefNone().quincy(false),
 		Releases: map[int]bool{19: false, 20: true, 21: true},
 	},
 }
@@ -172,6 +337,9 @@ func ClassifyRelease(row releaseCapability, version string) (bool, error) {
 	if err != nil {
 		return false, errors.New("capability " + string(row.ID) + ": " + err.Error())
 	}
+	if supported, ok := row.Observed[version]; ok {
+		return supported, nil
+	}
 	supported, listed := row.Releases[major]
 	if !listed {
 		return false, errors.New("capability " + string(row.ID) + " has no expectation for Ceph " + version +
@@ -205,18 +373,22 @@ func cephMajor(version string) (int, error) {
 }
 
 // RequireCapabilityRefused proves that the fixture refused an operation that
-// needs id as unsupported by cluster, before any change. That refusal is the
+// needs id with the expected kind, before any change. That refusal is the
 // whole contract of the case on such a cluster, so callers return afterwards
 // instead of skipping.
 func RequireCapabilityRefused(t *testing.T, err error, cluster *ceph.Container, id capabilityID, detail string) *ceph.OperationError {
 	t.Helper()
 	row := ReleaseCapabilities[id]
+	kind := row.refusalKind
+	if kind == nil {
+		kind = ceph.ErrUnsupported
+	}
 	var refusal *ceph.OperationError
-	if !errors.As(err, &refusal) || !errors.Is(err, ceph.ErrUnsupported) || refusal.Kind != ceph.ErrUnsupported ||
+	if !errors.As(err, &refusal) || !errors.Is(err, kind) || refusal.Kind != kind || (kind == ceph.ErrNotImplemented && errors.Is(err, ceph.ErrUnsupported)) ||
 		refusal.Capability != string(id) || refusal.Version != StaticFacts(cluster).CephVersion ||
 		!strings.Contains(err.Error(), row.refusal) || !strings.Contains(err.Error(), detail) {
-		t.Fatalf("%s error = %v, want ErrUnsupported %q for capability %q from Ceph %s",
-			detail, err, row.refusal, id, StaticFacts(cluster).CephVersion)
+		t.Fatalf("%s error = %v, want %v %q for capability %q from Ceph %s",
+			detail, err, kind, row.refusal, id, StaticFacts(cluster).CephVersion)
 	}
 	t.Logf("%s (Ceph %s) refused %s before any change", refusal.Target, refusal.Version, detail)
 	return refusal

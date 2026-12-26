@@ -19,6 +19,7 @@ import (
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/network"
 	"github.com/testcontainers/testcontainers-go"
+	"github.com/testcontainers/testcontainers-go/wait"
 )
 
 func TestHostContainerCustomizerRejectsUnusablePublicAddresses(t *testing.T) {
@@ -157,6 +158,12 @@ func TestHostPortLeaseRejectsInvalidAllocatorOutput(t *testing.T) {
 }
 
 func TestHostPortAllocatorHoldsAllSocketsUntilProcessEnds(t *testing.T) {
+	for _, banner := range []string{"", "bootstrap"} {
+		t.Run("banner="+banner, func(t *testing.T) { testHostPortAllocator(t, banner) })
+	}
+}
+
+func testHostPortAllocator(t *testing.T, banner string) {
 	python, err := exec.LookPath("python3")
 	if err != nil {
 		t.Skip("Python 3 is required to exercise the container allocator script")
@@ -164,6 +171,9 @@ func TestHostPortAllocatorHoldsAllSocketsUntilProcessEnds(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, python, "-u", "-c", hostPortAllocatorScript, "127.0.0.1", "3")
+	if banner != "" {
+		cmd.Args = append(cmd.Args, banner)
+	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -190,6 +200,12 @@ func TestHostPortAllocatorHoldsAllSocketsUntilProcessEnds(t *testing.T) {
 	ports, err := parseHostPortLease(scanner.Bytes(), 3)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if banner != "" {
+		lease := &hostPortLease{Ports: ports}
+		if got, err := verifyMonitorLease(ctx, lease, "127.0.0.1", banner); err != nil || got != lease {
+			t.Fatalf("lease probe = %v, %v", got, err)
+		}
 	}
 	for _, port := range ports {
 		address := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
@@ -404,24 +420,56 @@ func TestDescribeHostNetworkFailureNamesTheLikelyCause(t *testing.T) {
 		{"unknown engine", "", "", "127.0.0.1", "bridge container"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if got := describeHostNetworkFailure(test.os, test.daemon, test.address); !strings.Contains(got, test.want) {
+			if got := describeHostNetworkFailure(test.os, test.daemon, test.address, ""); !strings.Contains(got, test.want) {
 				t.Fatalf("hint %q does not mention %q", got, test.want)
 			}
 		})
 	}
 }
 
+func TestForwardedSocketHint(t *testing.T) {
+	for _, host := range []string{"engine.example", "192.0.2.2", "localhost", "127.0.0.1", "::1"} {
+		got := describeHostNetworkFailure("Linux", "unix:///run/docker.sock", "127.0.0.1", host)
+		remote := host == "engine.example" || host == "192.0.2.2"
+		if strings.Contains(got, "NetworkConfig.WithHostAddress") != remote {
+			t.Errorf("override %q: %s", host, got)
+		}
+	}
+}
+
+func TestAllocatorReadinessExit(t *testing.T) {
+	ctr := &hostNetworkFixtureContainer{state: &container.State{Status: container.StateExited, ExitCode: 1}, logs: "Address already in use"}
+	exit := wait.ForLog(hostPortLeasePrefix).WithPollInterval(time.Millisecond).WaitUntilReady(t.Context(), ctr)
+	if exit == nil || !strings.Contains(exit.Error(), "exited with code 1") {
+		t.Fatalf("allocator exit: %v", exit)
+	}
+	err := allocatorFailure(t.Context(), ctr, "127.0.0.1", exit)
+	if !errors.Is(err, exit) || classified(err) {
+		t.Fatalf("allocator exit classified: %v", err)
+	}
+}
+
+func TestAllocatorEngineFailure(t *testing.T) {
+	for _, cause := range []error{errdefs.ErrUnavailable, errdefs.ErrPermissionDenied, errdefs.ErrConflict, context.DeadlineExceeded} {
+		err := allocatorFailure(t.Context(), nil, "127.0.0.1", fmt.Errorf("run: %w", cause))
+		engine := cause == errdefs.ErrUnavailable || cause == errdefs.ErrPermissionDenied
+		if !errors.Is(err, cause) || errors.Is(err, ErrEnvironmentUnavailable) != engine || errors.Is(err, ErrInvalidRequest) {
+			t.Errorf("%v: %v", cause, err)
+		}
+	}
+}
+
 func TestAllocatorFailureReportsUnassignedAddress(t *testing.T) {
 	cause := errors.New("container exited with code 1")
 	unassigned := &hostNetworkFixtureContainer{logs: "OSError: [Errno 99] Cannot assign requested address\n"}
-	if err := allocatorFailure(unassigned, "192.0.2.10", cause); !errors.Is(err, ErrHostNetworkUnavailable) || !errors.Is(err, cause) || !strings.Contains(err.Error(), "192.0.2.10") {
+	if err := allocatorFailure(t.Context(), unassigned, "192.0.2.10", cause); !errors.Is(err, ErrHostNetworkUnavailable) || !errors.Is(err, cause) || !strings.Contains(err.Error(), "192.0.2.10") {
 		t.Fatalf("unassigned host address was not reported as unavailable: %v", err)
 	}
 	for name, ctr := range map[string]testcontainers.Container{
 		"other failure": &hostNetworkFixtureContainer{logs: "ModuleNotFoundError: No module named 'ipaddress'\n"},
 		"no container":  nil,
 	} {
-		if err := allocatorFailure(ctr, "127.0.0.1", cause); errors.Is(err, ErrHostNetworkUnavailable) || !errors.Is(err, cause) {
+		if err := allocatorFailure(t.Context(), ctr, "127.0.0.1", cause); errors.Is(err, ErrHostNetworkUnavailable) || !errors.Is(err, cause) {
 			t.Fatalf("%s was misclassified: %v", name, err)
 		}
 	}
@@ -446,7 +494,7 @@ func TestHostNetworkHintEndedContextUsesUnknownEngineFallback(t *testing.T) {
 				t.Fatal("fixture context has not ended")
 			}
 			const address = "127.0.0.1"
-			if got, want := hostNetworkHint(ctx, address), describeHostNetworkFailure("", "", address); got != want {
+			if got, want := hostNetworkHint(ctx, address), describeHostNetworkFailure("", "", address, ""); got != want {
 				t.Fatalf("ended diagnostic changed fallback: got=%q want=%q", got, want)
 			}
 		})
@@ -519,10 +567,57 @@ func TestHostPortAllocatorTakesExactPortsOrFails(t *testing.T) {
 	if !slices.Equal(ports, []int{port}) {
 		t.Fatalf("a released port was not taken exactly: %v %s", ports, diagnostics)
 	}
-	if _, err := reserveExactHostPorts(t.Context(), "img", "127.0.0.1", []int{port, port}, time.Second); err == nil {
-		t.Fatal("a repeated exact port was accepted")
+}
+
+func TestExactHostPortValidationBeforeAllocation(t *testing.T) {
+	const port = 7480
+	// An empty image stops the allocator before Docker even if port validation regresses.
+	for _, tc := range []struct {
+		ports []int
+		want  string
+	}{{[]int{port, port}, "distinct ports"}, {nil, "at least one port"}} {
+		if lease, err := reserveExactHostPorts(t.Context(), "", "127.0.0.1", tc.ports, time.Second); lease != nil || err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("ports %v: lease %v, error %v", tc.ports, lease, err)
+		}
 	}
-	if _, err := reserveExactHostPorts(t.Context(), "img", "127.0.0.1", nil, time.Second); err == nil {
-		t.Fatal("an empty exact reservation was accepted")
+}
+
+func TestMonitorLeaseRejectsAnotherListenerAndRetainsFailedCleanup(t *testing.T) {
+	endpoint := bannerListener(t, func(conn net.Conn) { _, _ = io.WriteString(conn, monitorBanner) })
+	addr, err := net.ResolveTCPAddr("tcp", endpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fail := range []bool{false, true} {
+		allocator := &hostNetworkFixtureContainer{failTerminationOnce: fail}
+		lease := &hostPortLease{Ports: []int{addr.Port}, ctr: allocator}
+		got, err := verifyMonitorLease(t.Context(), lease, "127.0.0.1", "bootstrap")
+		if !errors.Is(err, ErrHostNetworkUnavailable) || !errors.Is(err, ErrEnvironmentUnavailable) || !errors.Is(err, errForeignResponder) {
+			t.Fatalf("wrong lease response: %v", err)
+		}
+		if allocator.terminations != 1 || (got != nil) != fail {
+			t.Fatalf("release attempts %d, retained %v on failure=%v", allocator.terminations, got, fail)
+		}
+		if fail && (got != lease || got.Release(t.Context()) != nil || allocator.terminations != 2) {
+			t.Fatal("failed release was not retryable")
+		}
+	}
+}
+
+func TestHostAddressWithoutHostModeIsInvalidBeforeReservation(t *testing.T) {
+	_, err := admit(t, testImage, WithNetworkConfig(NetworkConfig{}.WithHostAddress("127.0.0.1")))
+	wantRefused(t, err)
+	if errors.Is(err, ErrEnvironmentUnavailable) {
+		t.Fatal(err)
+	}
+}
+
+func TestCanceledMonitorLeaseProbeReleasesWithoutEnvironmentFailure(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	allocator := &hostNetworkFixtureContainer{}
+	got, err := verifyMonitorLease(ctx, &hostPortLease{Ports: []int{3300}, ctr: allocator}, "127.0.0.1", "bootstrap")
+	if got != nil || !errors.Is(err, context.Canceled) || errors.Is(err, ErrEnvironmentUnavailable) || allocator.terminations != 1 {
+		t.Fatalf("canceled probe returned %v, %v after %d releases", got, err, allocator.terminations)
 	}
 }

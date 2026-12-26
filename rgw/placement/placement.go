@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/naming"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
@@ -241,14 +242,14 @@ func placementPoolIDs(ctx context.Context, g *gwbase.Core, config Config) (map[s
 	for _, name := range []string{config.IndexPool, config.DataExtraPool} {
 		state, exists := pools[name]
 		if !exists || state.Type != "replicated" {
-			return nil, fmt.Errorf("RGW index and multipart metadata pool %q must exist and be replicated", name)
+			return nil, servicehook.Invalid(fmt.Errorf("RGW index and multipart metadata pool %q must exist and be replicated", name))
 		}
 		poolIDs[name] = state.ID
 	}
 	for _, class := range config.StorageClasses {
 		state, exists := pools[class.DataPool]
 		if !exists {
-			return nil, fmt.Errorf("RGW data pool %q does not exist", class.DataPool)
+			return nil, servicehook.Invalid(fmt.Errorf("RGW data pool %q does not exist", class.DataPool))
 		}
 		poolIDs[class.DataPool] = state.ID
 	}
@@ -391,6 +392,10 @@ func apply(ctx context.Context, g *gwbase.Core, p *Placement) error {
 type periodWriters map[string]*ceph.NativeCommandUnstoppedError
 
 func (w periodWriters) run(ctx context.Context, g *gwbase.Core, scope gwbase.NativeScope, operation string) ([]byte, error) {
+	// Quincy resolves every listed zonegroup to the pinned ID during update.
+	if operation == "update" && multicluster.CephBefore(g.Cluster(), 18) {
+		scope.GroupID = ""
+	}
 	data, err := g.Command(ctx, scope, "period", operation)
 	var pending *ceph.NativeCommandUnstoppedError
 	if errors.As(err, &pending) {
@@ -426,7 +431,7 @@ func publishPeriod(ctx context.Context, g *gwbase.Core, p *Placement, target map
 		return servicehook.Invalid(errors.New("RGW current period changed since placement creation; refusing publication"))
 	}
 	if current["master_zone"] != p.scope.ZoneID {
-		return errors.New("RGW placement period publication requires its realm metadata master")
+		return servicehook.Invalid(errors.New("RGW placement period publication requires its realm metadata master"))
 	}
 	if err := checkStagingPeriod(ctx, g, p.scope, current, target); err != nil {
 		return err
@@ -505,7 +510,8 @@ func checkStagingPeriod(ctx context.Context, g *gwbase.Core, scope gwbase.Native
 	if pending == nil {
 		return nil
 	}
-	if !reflect.DeepEqual(periodPolicy(current), periodPolicy(pending)) {
+	gwbase.AlignPromotionMarkers(pending, current)
+	if !reflect.DeepEqual(gwbase.PeriodPolicy(current), gwbase.PeriodPolicy(pending)) {
 		if err := periodChange(current, pending, scope.GroupID, target); err != nil {
 			return servicehook.Invalid(errors.New("RGW existing staging period contains unrelated policy; refusing to overwrite it"))
 		}
@@ -648,7 +654,7 @@ func (p *Placement) checkPools(ctx context.Context, g *gwbase.Core) error {
 	}
 	for name, id := range p.poolIDs {
 		if !slices.ContainsFunc(states, func(state ceph.PoolState) bool { return state.Name == name && state.ID == id }) {
-			return fmt.Errorf("RGW placement pool %q disappeared or was replaced", name)
+			return servicehook.Invalid(fmt.Errorf("RGW placement pool %q disappeared or was replaced", name))
 		}
 	}
 	return nil
@@ -676,7 +682,7 @@ func nativeScopeIn(ctx context.Context, g *gwbase.Core, target testcontainers.Co
 		return nil, nil, err
 	}
 	if group["id"] != scope.GroupID || zone["id"] != scope.ZoneID || group["realm_id"] != scope.RealmID || zone["realm_id"] != scope.RealmID {
-		return nil, nil, errors.New("RGW native zone/zonegroup identities changed")
+		return nil, nil, servicehook.Invalid(errors.New("RGW native zone/zonegroup identities changed"))
 	}
 	for _, list := range []struct {
 		values any
@@ -707,7 +713,7 @@ func nativeScopeIn(ctx context.Context, g *gwbase.Core, target testcontainers.Co
 	}
 	zones, ok := group["zones"].([]any)
 	if !ok || !slices.ContainsFunc(zones, func(value any) bool { item, ok := value.(map[string]any); return ok && item["id"] == scope.ZoneID }) {
-		return nil, nil, errors.New("RGW native zonegroup no longer contains the gateway zone")
+		return nil, nil, servicehook.Invalid(errors.New("RGW native zonegroup no longer contains the gateway zone"))
 	}
 	return group, zone, nil
 }
@@ -759,7 +765,8 @@ func snapshot(p *Placement, group, zone map[string]any) (State, error) {
 	if p.config.InlineData != nil {
 		inline = *p.config.InlineData
 	}
-	if mapping["inline_data"] != inline {
+	// Quincy writes the boolean as a lowercase string.
+	if got := mapping["inline_data"]; got != inline && got != strconv.FormatBool(inline) {
 		return State{}, errors.New("RGW placement inline data policy changed")
 	}
 	for _, class := range p.config.StorageClasses {
@@ -780,28 +787,13 @@ func snapshot(p *Placement, group, zone map[string]any) (State, error) {
 	return State{Config: config, RealmID: p.scope.RealmID, ZonegroupID: p.scope.GroupID, ZoneID: p.scope.ZoneID, LocationConstraint: apiName + ":" + p.config.Name, DefaultPlacement: defaultName, Confirmed: p.confirmed}, nil
 }
 
-// Period changes are compared structurally after inserting only the new target
-// into the previous map. Staging/committed period identifiers naturally differ.
-func periodPolicy(period map[string]any) map[string]any {
-	data, _ := json.Marshal(period)
-	policy, _ := gwbase.DecodeObject(data)
-	// These fields describe a native fork/commit's lineage rather than policy.
-	for _, key := range []string{"id", "epoch", "realm_epoch", "predecessor_uuid"} {
-		delete(policy, key)
-	}
-	if periodMap, ok := policy["period_map"].(map[string]any); ok {
-		delete(periodMap, "id")
-	}
-	return policy
-}
-
 func periodChange(previous, next map[string]any, groupID string, target map[string]any) error {
 	for _, key := range []string{"realm_id", "master_zone", "master_zonegroup", "period_config"} {
 		if !reflect.DeepEqual(previous[key], next[key]) {
 			return errors.New("RGW staging period changes unrelated realm policy or metadata master")
 		}
 	}
-	expectedPolicy, actualPolicy := periodPolicy(previous), periodPolicy(next)
+	expectedPolicy, actualPolicy := gwbase.PeriodPolicy(previous), gwbase.PeriodPolicy(next)
 	expected, expectedOK := expectedPolicy["period_map"].(map[string]any)
 	_, actualOK := actualPolicy["period_map"].(map[string]any)
 	if !expectedOK || !actualOK || target == nil {

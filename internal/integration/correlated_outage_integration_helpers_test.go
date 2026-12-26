@@ -49,7 +49,7 @@ ledger=os.path.join(path,'ledger.jsonl'); token=os.path.join(path,'phase')
 def emit(event,**kw):
     fd=os.open(ledger,os.O_WRONLY|os.O_APPEND|os.O_CREAT,0o600)
     try:
-        os.write(fd,(json.dumps(dict(event=event,ns=time.monotonic_ns(),pid=os.getpid(),run=run,**kw),sort_keys=True)+'\n').encode()); os.fsync(fd)
+        os.write(fd,(json.dumps(dict(event=event,ns=int(time.monotonic()*1e9),pid=os.getpid(),run=run,**kw),sort_keys=True)+'\n').encode()); os.fsync(fd)
     finally: os.close(fd)
 def phase():
     try: return open(token).read().strip()

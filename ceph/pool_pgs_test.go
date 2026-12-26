@@ -301,6 +301,12 @@ func TestPoolPGsRedactsEveryNativeFailureAndRetainsCanonicalContext(t *testing.T
 					}
 				}
 				err := assertPoolPGFailure(t, cluster, t.Context())
+				if mode == "exit" {
+					stage := []string{"fsid", "osd dump", "pg ls-by-pool", "osd dump", "fsid"}[call-1]
+					if !strings.Contains(err.Error(), "("+stage+") exit 1") {
+						t.Fatalf("missing query stage or status: %v", err)
+					}
+				}
 				if strings.Contains(fmt.Sprintf("%+v", err), secret) || errors.Is(err, cause) || len(ctr.calls) != call || canonical != nil && !errors.Is(err, canonical) {
 					t.Fatalf("native cause exposed, context lost or queries continued: %v calls=%v", err, ctr.calls)
 				}

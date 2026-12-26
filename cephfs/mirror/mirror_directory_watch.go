@@ -211,7 +211,7 @@ func (p *directoryObservationPin) running(ctx context.Context) error {
 func (p *directoryObservationPin) admit(context.Context) error {
 	m := p.mirror
 	if !m.directories.owns(p.directory) {
-		return cephFSObserveGuard("CephFS mirror does not own the observed directory policy")
+		return cephFSRefusal("CephFS mirror does not own the observed directory policy")
 	}
 	directoryGeneration, peerGeneration := m.directories.generation(p.directory), m.ops.peerGeneration
 	if !p.pinned {

@@ -210,11 +210,22 @@ def retire(record):
 
 def lease(rid):
     os.makedirs(LEASES, exist_ok=True)
-    fd = os.open(os.path.join(LEASES, rid), os.O_RDWR | os.O_CREAT, 0o600)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        sys.exit(3)
+    path = os.path.join(LEASES, rid)
+    # A liveness probe briefly takes the same lock. A concurrent prune
+    # can also unlink the file between opening it and taking the lock.
+    deadline = time.monotonic() + 1
+    while True:
+        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if os.path.samestat(os.fstat(fd), os.stat(path)):
+                break
+        except (BlockingIOError, FileNotFoundError):
+            pass
+        os.close(fd)
+        if time.monotonic() >= deadline:
+            sys.exit(3)
+        time.sleep(0.01)
 
     def stop(*_):
         # A lease without a record (the owner refused before it wrote one,
@@ -239,11 +250,18 @@ def prune_leases():
     except FileNotFoundError:
         return
     for name in names:
-        if ID.match(name) and not os.path.exists(record_path(name)) and not owner_live(name):
-            try:
-                os.unlink(os.path.join(LEASES, name))
-            except FileNotFoundError:
-                pass
+        if not ID.match(name) or os.path.exists(record_path(name)):
+            continue
+        # Hold the lock through unlink so a new owner cannot validate
+        # the path and then lose it to this prune.
+        path = os.path.join(LEASES, name)
+        try:
+            with open(path, "r+b") as lease_file:
+                fcntl.flock(lease_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                if os.path.samestat(os.fstat(lease_file.fileno()), os.stat(path)):
+                    os.unlink(path)
+        except (BlockingIOError, FileNotFoundError):
+            pass
 
 
 def idle():

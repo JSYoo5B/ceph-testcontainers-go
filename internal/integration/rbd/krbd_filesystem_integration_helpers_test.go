@@ -43,7 +43,7 @@ const (
 // may create, clone, map and remove images in it.
 func fsCluster(t *testing.T, ctx context.Context, opts ...testcontainers.ContainerCustomizer) (*ceph.Container, testcontainers.Container, *ceph.ClientConfig) {
 	t.Helper()
-	cluster, admin := harness.NewServiceCluster(t, append([]testcontainers.ContainerCustomizer{ceph.WithAuth(ceph.AuthConfig{KeyType: ceph.CipherAES})}, opts...)...)
+	cluster, admin := harness.NewServiceCluster(t, append([]testcontainers.ContainerCustomizer{ceph.WithAuthConfig(ceph.AuthConfig{KeyType: ceph.CipherAES})}, opts...)...)
 	if _, err := cluster.CreatePool(ctx, ceph.PoolConfig{Name: fsPool, Application: "rbd", Replicas: 1, MinSize: 1, PGNum: 8}); err != nil {
 		t.Fatal(err)
 	}
@@ -182,8 +182,11 @@ func rbdInfo(t *testing.T, ctx context.Context, admin testcontainers.Container, 
 	if id != "" {
 		script = "rbd info --format json --pool " + fsPool + " --image-id " + id
 	}
-	code, out := runScript(t, ctx, admin, script+" 2>/dev/null")
+	code, out := runScript(t, ctx, admin, script+" 2>&1")
 	if code != 0 {
+		if code != 2 || !strings.Contains(out, "(2) No such file or directory") {
+			t.Fatalf("%s exited %d: %s", script, code, out)
+		}
 		return nil, false
 	}
 	var info map[string]any
@@ -228,7 +231,7 @@ func requireNoReserved(t *testing.T, ctx context.Context, admin testcontainers.C
 // exportDigest is the sha256 of the whole image or snapshot through librbd.
 func exportDigest(t *testing.T, ctx context.Context, admin testcontainers.Container, spec string) string {
 	t.Helper()
-	return fsMust(t, ctx, admin, "rbd export "+fsPool+"/"+spec+" - 2>/dev/null | sha256sum | cut -d' ' -f1")
+	return harness.ExecOutput(t, ctx, admin, "bash", "-o", "pipefail", "-c", `rbd export --no-progress "$1" - | sha256sum | cut -d' ' -f1`, "bash", fsPool+"/"+spec)
 }
 
 // engineKernel is the engine kernel's own view, read from the host PID
@@ -804,6 +807,16 @@ func testKRBDFilesystemRefusals(t *testing.T, opts ...testcontainers.ContainerCu
 		config krbd.Config
 		kind   error
 	}{
+		"missing pool": {ctx, func() krbd.Config {
+			c := fsConfig(cluster, identity, "fresh", freshFilesystem())
+			c.Pool = "missing-pool"
+			return c
+		}(), ceph.ErrInvalidRequest},
+		"missing namespace": {ctx, func() krbd.Config {
+			c := fsConfig(cluster, identity, "fresh", freshFilesystem())
+			c.Namespace = "missing-namespace"
+			return c
+		}(), ceph.ErrInvalidRequest},
 		"existing image": {ctx, fsConfig(cluster, identity, "existing", freshFilesystem()), ceph.ErrInvalidRequest},
 		"formatter without mkfs": {ctx, fsConfig(cluster, identity, "fresh", &krbd.Ext4{SizeMiB: 64, FormatImage: fsConsumerImage}),
 			ceph.ErrImageCapability},

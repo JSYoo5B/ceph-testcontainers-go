@@ -53,7 +53,7 @@ type Inventory struct {
 	HostNetwork, Closed   bool
 	PublicAddress         string
 	// Secrets are the values a report masks: keyring keys, service
-	// credentials and every client key the cluster generated.
+	// credentials and recorded client keys.
 	Secrets []string
 }
 

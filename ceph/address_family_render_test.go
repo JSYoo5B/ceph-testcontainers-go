@@ -12,7 +12,7 @@ import (
 	"testing"
 )
 
-const testImage = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.5-all"
+const testImage = "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-20.2.6"
 
 // temporaryRoot matches the test directory that runEmbeddedScript redirects
 // container paths into.

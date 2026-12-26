@@ -150,6 +150,37 @@ func TestWaitContextPollRetainsLatestCauseAndTransientSuccess(t *testing.T) {
 			t.Fatalf("deadline lost prior observation: %v calls=%d", err, calls)
 		}
 	})
+	t.Run("interrupted", func(t *testing.T) {
+		// The deadline passes inside the second check, as when a check starts
+		// at the deadline and ends before it observes anything.
+		ctx := clustertest.NewSignalDeadline(t.Context())
+		cause, interrupted := errors.New("native observation before timeout"), errors.New("interrupted check")
+		calls := 0
+		err := clusterutil.Poll(ctx, func() (bool, error) {
+			calls++
+			if calls == 1 {
+				return false, cause
+			}
+			ctx.Expire()
+			return false, errors.Join(interrupted, ctx.Err())
+		})
+		if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, cause) || errors.Is(err, interrupted) || calls != 2 {
+			t.Fatalf("interrupted check replaced the earlier failure: %v calls=%d", err, calls)
+		}
+	})
+	t.Run("only check interrupted", func(t *testing.T) {
+		ctx := clustertest.NewSignalDeadline(t.Context())
+		interrupted := errors.New("interrupted check")
+		calls := 0
+		err := clusterutil.Poll(ctx, func() (bool, error) {
+			calls++
+			ctx.Expire()
+			return false, errors.Join(interrupted, ctx.Err())
+		})
+		if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, interrupted) || calls != 1 {
+			t.Fatalf("the error of the only check was lost: %v calls=%d", err, calls)
+		}
+	})
 	t.Run("transient", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 		defer cancel()
@@ -196,7 +227,7 @@ func TestWaitContextAlreadyCanceledOrExpiredDoesNotQuery(t *testing.T) {
 }
 
 func TestWaitContextHeldOwnerAdmissionDoesNotQuery(t *testing.T) {
-	for _, name := range []string{"Clean", "PGClean", "Module"} {
+	for _, name := range []string{"Clean", "Quorum", "PGClean", "Module"} {
 		t.Run(name, func(t *testing.T) {
 			f := newWaitContextFixture(t, name)
 			waitContextHeldGate(t, f.cluster.mu.Lock, f.cluster.mu.Unlock, f.cluster.mu.TryLock, f.wait)
@@ -230,8 +261,11 @@ func TestWaitContextHeldControlAdmissionDoesNotQuery(t *testing.T) {
 func waitContextHeldGate(t *testing.T, lock, unlock func(), tryLock func() bool, wait func(context.Context) error, readUnlock ...func()) {
 	t.Helper()
 	lock()
-	var release sync.Once
-	releaseGate := func() { release.Do(unlock) }
+	releaseProbe := unlock
+	if len(readUnlock) != 0 {
+		releaseProbe = readUnlock[0]
+	}
+	releaseGate := clustertest.GateRelease(t, unlock, tryLock, releaseProbe)
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Millisecond)
 	result, exited := make(chan error, 1), make(chan struct{})
 	join := func() {
@@ -253,14 +287,6 @@ func waitContextHeldGate(t *testing.T, lock, unlock func(), tryLock func() bool,
 		releaseGate()
 		join()
 		t.Fatal("wait blocked beyond caller deadline while gate remained held")
-	}
-	if tryLock() {
-		if len(readUnlock) != 0 {
-			readUnlock[0]()
-		} else {
-			unlock()
-		}
-		t.Fatal("waiter released or stole original held gate")
 	}
 	releaseGate()
 	join()
@@ -440,5 +466,41 @@ func TestWaitForCleanPinsOwnedCountAtEntry(t *testing.T) {
 	f.control.after = nil
 	if err := f.wait(t.Context()); err != nil {
 		t.Fatalf("wait started after membership change: %v", err)
+	}
+}
+
+func TestWaitStopsOnClusterTermination(t *testing.T) {
+	for _, name := range []string{"Clean", "Quorum"} {
+		t.Run(name, func(t *testing.T) {
+			f := newWaitContextFixture(t, name)
+			f.control.failureQuery = f.finalQuery
+			f.control.failure = errors.New("transient query failure")
+			queries := 0
+			f.control.after = func(args []string) {
+				if strings.Join(monitorQuorumTestModuleArgs(args), " ") != f.finalQuery {
+					return
+				}
+				queries++
+				f.cluster.mu.Lock()
+				f.cluster.closed = true
+				f.cluster.mu.Unlock()
+			}
+			for range 2 {
+				err := f.wait(t.Context())
+				if !errors.Is(err, errClusterTerminated) || !errors.Is(err, ErrInvalidRequest) || queries != 1 {
+					t.Fatalf("termination: %v, queries=%d", err, queries)
+				}
+			}
+		})
+	}
+}
+
+func TestWaitRejectsReadyReplyDuringTermination(t *testing.T) {
+	for _, name := range []string{"Clean", "Quorum"} {
+		f := newWaitContextFixture(t, name)
+		f.control.after = func([]string) { f.cluster.native.cancelAll() }
+		if err := f.wait(t.Context()); !errors.Is(err, errClusterTerminated) {
+			t.Fatalf("%s late reply: %v", name, err)
+		}
 	}
 }

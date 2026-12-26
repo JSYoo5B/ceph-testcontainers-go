@@ -32,6 +32,7 @@ var residualFieldVerdicts = map[string]string{
 	"settings":                 "options",
 	"ledger":                   "owner",
 	"members":                  "owner",
+	"stretchPools":             "owner",
 	"fleet":                    "owner",
 	"extensions":               "owner",
 	"nets":                     "owner",
@@ -273,8 +274,8 @@ func lifecycleAccesses(files map[string]*ast.File) (accesses []lifecycleAccess, 
 // recordMonitorReplacement when the first MON's store moves to a new container.
 var lifecycleWriters = []string{
 	"closed:Container.terminate",
-	"monitorTerminated:Container.detachMonitor",
 	"monitorTerminated:Container.monitorTopology",
+	"monitorTerminated:Container.stopRetainedMonitor",
 	"monitorTerminated:monitorTopology.markFirstMonitorTerminated",
 	"monitorTerminated:monitorTopology.recordMonitorReplacement",
 	"monitorTerminated:monitorTopology.retireMonitor",
@@ -286,7 +287,7 @@ var lifecycleWriters = []string{
 // review of whether it holds mu. retireMonitor only writes the flag, so it is
 // in lifecycleWriters and not here.
 var monitorTerminatedReaders = []string{
-	"Container.AddMonitor",
+	"Container.addMonitor",
 	"monitorTopology.currentMonitor",
 	"monitorTopology.diagnosticDaemons",
 	"monitorTopology.firstMonitorStands",

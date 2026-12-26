@@ -94,8 +94,9 @@ func (p PGID) String() string { return string(p) }
 
 // DeepScrubPG requests a native deep scrub of one PG and waits until the PG
 // reports a deep-scrub stamp newer than before the request. Inconsistencies
-// are reported, not repaired. The noscrub and nodeep-scrub flags or an
-// unavailable primary can keep the wait from finishing before its deadline.
+// are reported, not repaired. An unavailable primary can delay completion
+// until the deadline. The noscrub and nodeep-scrub flags restrict scheduled
+// scrubs but allow this explicit request.
 //
 // fault.InjectObjectDataError creates a damaged replica to observe with
 // DeepScrubPG, Observer.PGInconsistencies and RepairPG; ceph osd map <pool>
@@ -152,7 +153,8 @@ func (c *Container) scrubPG(ctx context.Context, pgid PGID, operation string) (s
 		}
 		state = current
 		// Repair reports its deep scrub stamp before clearing the state.
-		return stamp.After(before) && !strings.Contains(current, "repair") && !strings.Contains(current, "scrubbing"), nil
+		states := strings.Split(current, "+")
+		return stamp.After(before) && !slices.Contains(states, "repair") && !slices.Contains(states, "scrubbing"), nil
 	})
 	return state, err
 }
@@ -177,7 +179,7 @@ func (c *Container) pgScrubReport(ctx context.Context, pgid PGID) (time.Time, st
 		}
 	}
 	if name == "" {
-		return time.Time{}, "", fmt.Errorf("pool of PG %s does not exist", pgid)
+		return time.Time{}, "", invalid(fmt.Errorf("pool of PG %s does not exist", pgid))
 	}
 	data, err := c.conn().ceph(ctx, "pg", "ls-by-pool", name, "--format", "json")
 	if err != nil {
@@ -198,7 +200,7 @@ func (c *Container) pgScrubReport(ctx context.Context, pgid PGID) (time.Time, st
 		}
 		return stamp, pg.State, nil
 	}
-	return time.Time{}, "", fmt.Errorf("PG %s is not reported", pgid)
+	return time.Time{}, "", invalid(fmt.Errorf("PG %s is not reported", pgid))
 }
 
 func decodeInconsistentObjects(data []byte) ([]InconsistentObject, error) {

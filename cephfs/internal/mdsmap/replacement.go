@@ -37,7 +37,7 @@ type ReplacementState struct {
 // policy and rank, then the standbys.
 func DecodeReplacement(data []byte, want ReplacementExpectation) (*ReplacementState, error) {
 	native, decodeErr := DecodeGlobal(data)
-	if decodeErr != nil {
+	if decodeErr != nil || want.Native == nil || (want.Native.SingleFSOnly && len(*native.Filesystems) != 1) {
 		return nil, errors.New("MDS replacement map is incomplete or malformed")
 	}
 	s := newSeen()
@@ -109,7 +109,7 @@ func replacementMDSScope(id int64, m *mapFields, want ReplacementExpectation) (*
 	if !checkPolicy(id, m, want.Native, want.Pools.DataPools, 1, 0, false) || m.In == nil || !slices.Equal(*m.In, []int{0}) || m.Failed == nil || m.Damaged == nil || m.Stopped == nil || len(*m.Damaged)+len(*m.Stopped) != 0 {
 		return nil, errors.New("original MDS replacement filesystem policy changed")
 	}
-	scope := &Scope{Active: 1, Standby: 0, Joinable: true, Protected: true, DataPools: slices.Clone(want.Pools.DataPools)}
+	scope := &Scope{Active: 1, Standby: 0, Joinable: true, Protected: !want.Native.SingleFSOnly, DataPools: slices.Clone(want.Pools.DataPools)}
 	names, f := scopePoolNames(want.Pools.DataPools, want.Pools.Names)
 	switch f {
 	case poolNone:
@@ -129,7 +129,7 @@ func replacementMDSScope(id int64, m *mapFields, want ReplacementExpectation) (*
 func replacementMDSRankReady(m *mapFields, want ReplacementExpectation) (bool, error) {
 	if !want.WorkerExists {
 		if len(*m.Info) != 0 || len(*m.Up) != 0 || !slices.Equal(*m.Failed, []int{0}) {
-			return false, errors.New("original MDS replacement requires failed rank zero without a worker")
+			return false, errReplacementRank
 		}
 		return false, nil
 	}
@@ -165,12 +165,18 @@ func checkReplacementMDSStandbys(s seen, standbys []Row, want ReplacementExpecta
 		}
 		if *row.Name == want.ReservedName {
 			if !want.WorkerExists || *row.Join != want.Native.ID || len(row.Laggy) != 0 {
-				return false, errors.New("reserved MDS replacement name is already registered")
+				return false, errReservedName
 			}
 			reserved = true
 		} else if foreignStandbyCanJoin(s, row, want.Native.ID) {
-			return false, errors.New("foreign standby can replace the failed original MDS rank")
+			return false, errReplacementStandby
 		}
 	}
 	return reserved, nil
 }
+
+var (
+	errReplacementRank    = errors.New("original MDS replacement requires failed rank zero without a worker")
+	errReservedName       = errors.New("reserved MDS replacement name is already registered")
+	errReplacementStandby = errors.New("foreign standby can replace the failed original MDS rank")
+)

@@ -6,6 +6,7 @@ package rbd_test
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"strings"
 	"testing"
@@ -41,20 +42,15 @@ func TestRBDJournalTimingProfile(t *testing.T) {
 	}
 	link, err := rbdmirror.Run(ctx, harness.NativeMirrorImage(t, "rbd-aux", harness.StaticFacts(source).Images.RBDAux), rbdmirror.WithConfig(rbdmirror.Config{Source: source, Destination: destination, Pool: pool, Mode: rbdmirror.ModeJournal, Timing: rbdmirror.TimingProfile{JournalPolling: true}}))
 	if link != nil {
-		t.Cleanup(func() {
-			cleanup, stop := context.WithTimeout(context.Background(), 2*time.Minute)
-			defer stop()
-			if err := link.Terminate(cleanup); err != nil {
-				t.Error(err)
-			}
-		})
+		cleanupRBDMirror(t, link, 2*time.Minute)
 	}
 	// The qualification judges the rbd-aux binary, not the cluster release.
 	if link == nil || len(link.Daemons()) == 0 {
 		t.Fatalf("journal timing fixture retained no owned daemon: fixture=%v err=%v", link != nil, err)
 	}
-	if version := harness.NativeBinaryRelease(t, ctx, link.Daemons()[0].Container, "rbd-mirror"); version != "20.2.4" && version != "20.2.5" {
-		if err == nil || !strings.Contains(err.Error(), "qualified only") || !strings.Contains(err.Error(), "(observed "+version+")") {
+	if version := harness.NativeBinaryRelease(t, ctx, link.Daemons()[0].Container, "rbd-mirror"); version != "19.2.7" && version != "20.2.4" && version != "20.2.5" && version != "21.2.1" {
+		var op *ceph.OperationError
+		if !errors.As(err, &op) || op.Kind != ceph.ErrNotImplemented || op.Version != version || op.Target != "rbd-mirror."+link.Daemons()[0].DaemonName {
 			t.Fatalf("unqualified release did not return a qualification refusal with owned partial fixture: rbd-mirror=%s err=%v", version, err)
 		}
 		if err := link.Terminate(ctx); err != nil {

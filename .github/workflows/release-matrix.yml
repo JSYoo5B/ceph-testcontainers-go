@@ -7,12 +7,14 @@ name: Release matrix
 # rehearsal/promotion is not a line: it exists only while the promotion
 # path is rehearsed end to end (docs/contributing/ci.md, "Rehearsing a
 # promotion").
+#
+# After retargeting, reopen the PR or push a commit to qualify the new base.
 on:
   push:
     branches: [main, 'support/**', rehearsal/promotion]
   pull_request:
     branches: [main, 'support/**', rehearsal/promotion]
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened]
   workflow_dispatch:
 
 permissions:
@@ -141,7 +143,7 @@ jobs:
       # tag_scenarios.ENVIRONMENT_MAX_PARALLEL
       max_parallel: 1
   validated:
-    name: ${{ github.event_name == 'workflow_dispatch' && 'Manual release matrix' || 'Release candidate validated' }} (${{ github.base_ref || github.ref_name }})
+    name: ${{ format('{0} ({1})', github.event_name == 'workflow_dispatch' && 'Manual release matrix' || 'Release candidate validated', github.base_ref || github.ref_name) }}
     if: always()
     needs: [releases, reuse, runtime, environment]
     runs-on: ubuntu-24.04

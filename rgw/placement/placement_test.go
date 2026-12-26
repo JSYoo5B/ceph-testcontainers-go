@@ -54,6 +54,45 @@ func TestRGWPlacementValidatesNamesClassesAndCopiesConfig(t *testing.T) {
 	}
 }
 
+func TestRGWPlacementInlineDataReadback(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		request *bool
+		want    bool
+	}{
+		{"default", nil, true},
+		{"enabled", new(true), true},
+		{"disabled", new(false), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g, _ := newRGWPlacementFixture()
+			config := testConfig()
+			config.InlineData = tc.request
+			p, err := create(t.Context(), g.Core, config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			mapping := zonePlacement(p.zone, config.Name)
+			for _, value := range []any{tc.want, fmt.Sprint(tc.want)} {
+				mapping["inline_data"] = value
+				if _, err := snapshot(p, p.group, p.zone); err != nil {
+					t.Errorf("inline_data=%#v: %v", value, err)
+				}
+			}
+			for _, value := range []any{!tc.want, fmt.Sprint(!tc.want), nil, "TRUE", "False", " true", "false ", "1", "0", "", json.Number("1"), []any{}, map[string]any{}} {
+				mapping["inline_data"] = value
+				if _, err := snapshot(p, p.group, p.zone); err == nil {
+					t.Errorf("accepted inline_data=%#v", value)
+				}
+			}
+			delete(mapping, "inline_data")
+			if _, err := snapshot(p, p.group, p.zone); err == nil {
+				t.Error("accepted missing inline_data")
+			}
+		})
+	}
+}
+
 func TestRGWPlacementUsesRuntimeIDsAndRetainsDefault(t *testing.T) {
 	g, f := newRGWPlacementFixture()
 	p, err := create(t.Context(), g.Core, testConfig())
@@ -203,6 +242,17 @@ func TestRGWPlacementExistingStagingIsCheckedBeforeOverwrite(t *testing.T) {
 			data, _ := json.Marshal(f.CurrentPeriod)
 			f.StagingPeriod, _ = gwbase.DecodeObject(data)
 			f.StagingPeriod["id"] = "realm-id:staging"
+		}},
+		{name: "promotion fork", edit: func(f *gwtest.PlacementContainer) {
+			f.StagingPeriod = gwtest.Clone(f.CurrentPeriod)
+			f.StagingPeriod["id"] = "realm-id:staging"
+			f.StagingPeriod["sync_status"] = []any{"old-marker"}
+		}},
+		{name: "different predecessor", wantFail: true, edit: func(f *gwtest.PlacementContainer) {
+			f.StagingPeriod = gwtest.Clone(f.CurrentPeriod)
+			f.StagingPeriod["id"] = "realm-id:staging"
+			f.StagingPeriod["sync_status"] = []any{"old-marker"}
+			f.StagingPeriod["predecessor_uuid"] = "another"
 		}},
 		{name: "unrelated pending policy", wantFail: true, edit: func(f *gwtest.PlacementContainer) {
 			data, _ := json.Marshal(f.CurrentPeriod)
@@ -372,5 +422,30 @@ func TestRGWPlacementUnconfirmedCreationIsRefusedBeforeNativeCommands(t *testing
 				t.Fatalf("unconfirmed placement returned %v after %d native commands", err, len(f.Calls))
 			}
 		})
+	}
+}
+
+func TestRGWPlacementRejectsMismatchedNativeIdentities(t *testing.T) {
+	scope := gwbase.NativeScope{GroupID: "group-id", ZoneID: "zone-id", RealmID: "realm-id"}
+	for _, tc := range []struct{ resource, field, value string }{
+		{"zonegroup", "id", "other-group"},
+		{"zone", "id", "other-zone"},
+		{"zonegroup", "realm_id", "other-realm"},
+		{"zone", "realm_id", "other-realm"},
+		{"zone", "realm_id", ""},
+	} {
+		g, f := newRGWPlacementFixture()
+		f.Group["realm_id"], f.Zone["realm_id"] = scope.RealmID, scope.RealmID
+		if _, _, err := nativeScope(t.Context(), g.Core, scope); err != nil {
+			t.Fatal(err)
+		}
+		document := f.Zone
+		if tc.resource == "zonegroup" {
+			document = f.Group
+		}
+		document[tc.field] = tc.value
+		if _, _, err := nativeScope(t.Context(), g.Core, scope); err == nil {
+			t.Errorf("accepted %s %s = %q", tc.resource, tc.field, tc.value)
+		}
 	}
 }

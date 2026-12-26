@@ -10,6 +10,8 @@ import (
 )
 
 type options struct {
+	readingTopology   bool
+	replacementOwners map[string]bool
 	// monitorVolume keeps every MON store in its own cluster-owned volume
 	// (WithMonitorStorage).
 	monitorCapacity   int64
@@ -94,6 +96,9 @@ func (Option) Customize(*testcontainers.GenericContainerRequest) error { return 
 //purpose:construction
 func WithHostNetwork() Option {
 	return func(o *options) error {
+		if err := o.claimReplacement("host network"); err != nil {
+			return err
+		}
 		o.hostNetwork = true
 		return nil
 	}
@@ -184,6 +189,9 @@ func WithStartupTimeout(timeout time.Duration) Option {
 	return func(o *options) error {
 		if timeout <= 0 {
 			return fmt.Errorf("startup timeout must be positive")
+		}
+		if err := o.claimReplacement("startup timeout"); err != nil {
+			return err
 		}
 		o.startupTimeout = timeout
 		return nil

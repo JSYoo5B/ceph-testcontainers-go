@@ -40,7 +40,7 @@ func (b *Container) owner(ctx context.Context, action string) (ownerReply, error
 	detachAction := action == "start-detach" || action == "detached" || action == "detach-started"
 	if detachAction {
 		if b.detachID == "" {
-			return ownerReply{}, failure(ceph.ErrNativeFailure, "detach invocation identity is missing")
+			return ownerReply{}, failure(nil, "detach invocation identity is missing")
 		}
 		argv = append(argv, b.detachID)
 	}
@@ -50,16 +50,16 @@ func (b *Container) owner(ctx context.Context, action string) (ownerReply, error
 	}
 	var reply ownerReply
 	if err := json.Unmarshal(raw, &reply); err != nil {
-		return reply, failure(ceph.ErrNativeFailure, "invalid owner receipt: %v", err)
+		return reply, failure(nil, "invalid owner receipt: %w", err)
 	}
 	if reply.Lease != b.name || reply.Instance == "" || b.instance != "" && reply.Instance != b.instance {
-		return reply, failure(ceph.ErrNativeFailure, "keeper generation or lease identity changed; resources retained")
+		return reply, failure(nil, "keeper generation or lease identity changed; resources retained")
 	}
 	if detachAction && reply.Attempt != b.detachID {
-		return reply, failure(ceph.ErrNativeFailure, "detach receipt belongs to another invocation; resources retained")
+		return reply, failure(nil, "detach receipt belongs to another invocation; resources retained")
 	}
 	if (action == "build-started" || action == "detach-started") && reply.Started == nil {
-		return reply, failure(ceph.ErrNativeFailure, "owner %s receipt lacks explicit started evidence; resources retained", action)
+		return reply, failure(nil, "owner %s receipt lacks explicit started evidence; resources retained", action)
 	}
 	if reply.ErrorKind != "" {
 		kind := ceph.ErrNativeFailure
@@ -108,7 +108,7 @@ func (b *Container) withdrawUnstarted(ctx context.Context) error {
 
 func (b *Container) acceptOwner(r ownerReply) error {
 	if r.File != "/tc-blk/data-"+b.name || r.Inode == 0 || r.FileDev == 0 || r.Loop == "" || r.LoopMajor == 0 || r.Bytes != b.size {
-		return failure(ceph.ErrNativeFailure, "owned file/loop identity or device size is incomplete")
+		return failure(nil, "owned file/loop identity or device size is incomplete")
 	}
 	b.loop = control.LoopIdentity{Loop: r.Loop, File: r.File, Inode: r.Inode, Dev: fmt.Sprintf("%d:%d", r.LoopMajor, r.LoopMinor)}
 	b.fileDev = r.FileDev
@@ -265,14 +265,14 @@ func (b *Container) chainEvidence(ctx context.Context) (faulthook.ChainEvidence,
 		return ev, err
 	}
 	if !view.Exists || view.UUID != b.record.UUID || view.Major != b.record.Major || view.Minor != b.record.Minor || control.Classify(b.record, b.linear, view) != control.Applied {
-		return ev, failure(ceph.ErrNativeFailure, "owned mapping identity/table is not established")
+		return ev, failure(nil, "owned mapping identity/table is not established")
 	}
 	file, err := b.owner(ctx, "file")
 	if err != nil {
 		return ev, err
 	}
 	if file.Loop != b.loop.Loop || file.Inode != b.loop.Inode || file.FileDev != b.fileDev || file.Detached {
-		return ev, failure(ceph.ErrNativeFailure, "owned loop or backing identity changed")
+		return ev, failure(nil, "owned loop or backing identity changed")
 	}
 	ev.Device = faulthook.BlockDevice{HostPath: "/dev/mapper/" + b.name, Major: view.Major, Minor: view.Minor, SizeBytes: file.Bytes}
 	ev.ScanComplete, ev.Openers = faulthook.FactYes, view.Open

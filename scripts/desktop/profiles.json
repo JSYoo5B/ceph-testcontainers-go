@@ -11,13 +11,13 @@
       "kernel_parameters": {}
     },
     "in-memory-osds": {
-      "description": "One cluster of up to three 1 GiB WithInMemory (tmpfs) BlueStore OSDs",
+      "description": "One MON, one MGR and two or three 1 GiB BlueStore OSDs sharing WithInMemory(3 << 30)",
       "cpus": 4,
       "memory_gib": 8,
       "swap_gib": 0,
       "disk_free_gib": 12,
       "kernel_features": [],
-      "basis": "single-cluster plus 3 GiB for three fully allocated 1 GiB tmpfs stores, rounded up to the next common VM size. An arithmetic bound, not a measured peak.",
+      "basis": "Tentacle 20.2.5 on Desktop arm64 peaked at 1.71 GiB sampled with three OSDs. Budget 1216 MiB for daemons and helpers, 512 MiB for cache and kernel, and 3072 MiB for shared tmpfs, leaving 3392 MiB of VM headroom. Add 256 MiB per MGR for Squid 19.2.7 on Linux amd64. Disk allows 8 GiB for image preparation and 4 GiB for runtime including a 640 MiB warm allowance (about 60 MiB observed). See docs/guides/desktop-setup.md for scope and Linux amd64 measurements.",
       "kernel_parameters": {}
     },
     "ci-parity": {

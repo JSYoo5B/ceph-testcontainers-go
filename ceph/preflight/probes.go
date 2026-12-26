@@ -61,6 +61,7 @@ type prober interface {
 //
 //testdouble:dependency-port
 type probeContainer interface {
+	HasSandbox(context.Context) (bool, error)
 	ID() string
 	// Run runs argv under the supervisor of internal/supervised, as the
 	// operations run their commands; it needs python3 in the image.
@@ -94,8 +95,7 @@ const probeTimeout = 30 * time.Second
 
 type dockerProber struct{}
 
-// Start provides the image first, so that a failure of the pull is a
-// *pullError and any other failure is the container's create or start.
+// Start separates image provisioning from container creation and startup.
 func (dockerProber) Start(ctx context.Context, image string, opts ...testcontainers.ContainerCustomizer) (probeContainer, error) {
 	if err := provide(ctx, image); err != nil {
 		return nil, err
@@ -116,6 +116,17 @@ func (dockerProber) Bridge(ctx context.Context) (probeBridge, error) {
 }
 
 type dockerContainer struct{ ctr testcontainers.Container }
+
+func (d dockerContainer) HasSandbox(ctx context.Context) (bool, error) {
+	info, err := d.ctr.Inspect(ctx)
+	if err != nil {
+		return false, err
+	}
+	if info.State == nil || !info.State.Running || info.State.Restarting {
+		return false, errors.New("network helper is not running")
+	}
+	return info.NetworkSettings != nil && info.NetworkSettings.SandboxID != "", nil
+}
 
 func (d dockerContainer) ID() string { return d.ctr.GetContainerID() }
 
@@ -160,7 +171,7 @@ func (d dockerBridge) Remove(ctx context.Context) error { return d.bridge.Remove
 func provide(ctx context.Context, image string) error {
 	provider, err := testcontainers.NewDockerProvider()
 	if err != nil {
-		return &pullError{err}
+		return &imageEngineError{err}
 	}
 	defer func() { _ = provider.Close() }()
 	return pullImage(ctx, providerImages{provider}, image)
@@ -249,6 +260,16 @@ func refused(err error) bool {
 	return errdefs.IsPermissionDenied(err) || errdefs.IsUnauthorized(err)
 }
 
+// missingInit recognizes an engine-side init lookup, distinct from a
+// missing image entrypoint or an init process that failed after launch.
+func missingInit(err error) bool {
+	msg := strings.ToLower(err.Error())
+	return (strings.Contains(msg, "init binary") || strings.Contains(msg, "catatonit")) &&
+		(strings.Contains(msg, "not found") || strings.Contains(msg, "no such file or directory"))
+}
+
+const initGuidance = "install the engine's container init binary (such as catatonit for Podman) on the engine host"
+
 // startFailed records the helper of key that did not start. A refusal of its
 // configuration, which the operation's helper would meet too, is unavailable;
 // anything else, an image that the engine could not provide or run included,
@@ -263,9 +284,19 @@ func startFailed(ctx context.Context, err error, report *Report, key CheckKey, i
 	case errors.As(err, &pull):
 		report.set(key, StateUnknown, "", SourceHelperStart, "the engine could not provide the helper image", imageGuidance)
 		return failure(ceph.ErrImageCapability, "provide the helper image of %s: the engine could not provide it", key)
+	case errors.As(err, new(*imageEngineError)):
+		report.set(key, StateUnknown, "", SourceHelperStart, "the engine could not access the helper image", "check access to the engine and its image store")
+		return failure(ceph.ErrEnvironmentUnavailable, "access the helper image of %s", key)
+	case missingInit(err):
+		report.set(key, StateUnavailable, KindEnvironment, SourceHelperStart, "the engine could not find its container init binary", initGuidance)
+		return nil
 	case isRefusal(err):
 		report.set(key, StateUnavailable, KindEnvironment, SourceHelperStart, "the engine refused the helper's configuration", refusedGuidance)
 		return nil
+	}
+	// Block IO recommends changing the image only for a failed pull.
+	if key == CheckKeyBlockIOHelperStart {
+		imageGuidance = ""
 	}
 	report.set(key, StateUnknown, "", SourceHelperStart, "the helper did not start", imageGuidance)
 	return failure(ceph.ErrEnvironmentUnavailable, "start the helper of %s: the helper did not start", key)

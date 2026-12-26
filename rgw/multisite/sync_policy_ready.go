@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/internal/gwbase"
 )
 
@@ -76,11 +77,16 @@ func (g *SyncGroup) WaitBucketPolicyReady(ctx context.Context, destinationZone s
 		last, fatal, readErr := target.lockedSample(attempt)
 		stop()
 		if errors.Is(readErr, errSampleLock) {
+			if ctx.Err() == nil {
+				continue
+			}
 			return status, fmt.Errorf("wait RGW bucket policy import: %w", readErr)
 		}
-		status = last
+		if readErr == nil || fatal {
+			status = last
+		}
 		if err := ctx.Err(); err != nil {
-			return last, fmt.Errorf("wait RGW bucket policy import: %w", err)
+			return status, fmt.Errorf("wait RGW bucket policy import: %w", err)
 		}
 		if fatal {
 			return last, readErr
@@ -90,7 +96,7 @@ func (g *SyncGroup) WaitBucketPolicyReady(ctx context.Context, destinationZone s
 		}
 		select {
 		case <-ctx.Done():
-			return last, fmt.Errorf("wait RGW bucket policy import: %w; period_imported=%t policy_imported=%t buckets_imported=%t", ctx.Err(), last.PeriodImported, last.PolicyImported, last.BucketsImported)
+			return status, fmt.Errorf("wait RGW bucket policy import: %w; period_imported=%t policy_imported=%t buckets_imported=%t", ctx.Err(), status.PeriodImported, status.PolicyImported, status.BucketsImported)
 		case <-time.After(time.Second):
 		}
 	}
@@ -122,11 +128,11 @@ func (g *SyncGroup) admitPolicyImport(ctx context.Context, destinationZone strin
 		return nil, BucketSyncPolicyStatus{}, err
 	}
 	if g.scope.Bucket == "" || g.bucketID == "" || g.state.pending != nil {
-		return nil, BucketSyncPolicyStatus{}, errors.New("RGW policy import requires an owned bucket-scoped group without pending mutations")
+		return nil, BucketSyncPolicyStatus{}, servicehook.Invalid(errors.New("RGW policy import requires an owned bucket-scoped group without pending mutations"))
 	}
 	destination := f.policyImportDestination(g, destinationZone)
 	if destination == nil {
-		return nil, BucketSyncPolicyStatus{}, errors.New("RGW policy import requires an explicit attached destination in the owned zonegroup")
+		return nil, BucketSyncPolicyStatus{}, servicehook.Invalid(errors.New("RGW policy import requires an explicit attached destination in the owned zonegroup"))
 	}
 	buckets, err := syncPolicyReadyBuckets(g, destination.ID)
 	if err != nil {
@@ -367,7 +373,7 @@ func (g *SyncGroup) policyReadyBucket(ctx context.Context, zone *rgwZoneState, b
 		return false, true, errors.New("RGW destination bucket namespace or zonegroup identity differs")
 	}
 	if stats.ID != bucket.ID {
-		return false, true, errors.New("RGW destination bucket was recreated; refusing another native instance")
+		return false, true, servicehook.Invalid(errors.New("RGW destination bucket was recreated; refusing another native instance"))
 	}
 	return true, false, nil
 }

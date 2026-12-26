@@ -40,7 +40,7 @@ const (
 // for contract 1 of its blockio extension, for linux/amd64 and linux/arm64.
 // Run never selects it by itself: pass it, or another image that meets the
 // contract, as Run's img.
-const HelperImage = "ghcr.io/jsyoo5b/ceph-testcontainers-images:extension-blockio-v1"
+const HelperImage = "ghcr.io/jsyoo5b/ceph-testcontainers-blockio:v1"
 
 const operationTimeout = 2 * time.Minute
 
@@ -280,6 +280,8 @@ func (b *Container) GetContainerID() string {
 
 // AttachOSD creates and starts one OSD on this backend. It accepts only a ready
 // linear backend and allows one attachment attempt, including partial startup.
+// A zone configuration, MemStore or volume-backed OSD storage (including
+// tmpfs and bounded filesystems) is refused without spending the attempt.
 // The two-minute operation deadline also covers OSD startup. Increasing the
 // cluster startup timeout cannot extend that deadline.
 // The cluster restores its registered block fault before stopping daemons;
@@ -306,6 +308,9 @@ func (b *Container) AttachOSD(ctx context.Context, cluster *ceph.Container) (*ce
 	err = faulthook.WithTopology(ctx, cluster, func() error {
 		if faulthook.Closed(cluster) || !faulthook.BlueStore(cluster) {
 			return failure(ceph.ErrInvalidRequest, "a live BlueStore cluster is required")
+		}
+		if err := faulthook.CheckBlockDeviceOSD(cluster); err != nil {
+			return err
 		}
 		token, _, err := faulthook.Reserve(ctx, cluster, faulthook.BlockIO, b.name)
 		if err != nil {
@@ -419,7 +424,7 @@ func (b *Container) restore(ctx context.Context) error {
 	}
 	if view.Inactive != nil {
 		if view.UUID != b.record.UUID || view.Major != b.record.Major || view.Minor != b.record.Minor || control.Normalize(*view.Inactive) != control.Normalize(b.record.Loaded) || view.Live == nil || control.Normalize(*view.Live) != control.Normalize(b.record.Live) {
-			return failure(ceph.ErrNativeFailure, "foreign inactive table or device identity; backend retained")
+			return failure(ceph.ErrInvalidRequest, "foreign inactive table or device identity; backend retained")
 		}
 		if err := b.step(ctx, "clear", ""); err != nil {
 			return err
@@ -481,13 +486,13 @@ func (b *Container) Status(ctx context.Context) (Status, error) {
 		return status, err
 	}
 	if !view.Exists {
-		return status, failure(ceph.ErrNativeFailure, "owned mapping is absent")
+		return status, failure(nil, "owned mapping is absent")
 	}
 	if view.UUID != b.record.UUID || view.Major != b.record.Major || view.Minor != b.record.Minor {
-		return status, failure(ceph.ErrNativeFailure, "mapping identity changed; no action taken")
+		return status, failure(ceph.ErrInvalidRequest, "mapping identity changed; no action taken")
 	}
 	if view.State != "ACTIVE" && view.State != "SUSPENDED" {
-		return status, failure(ceph.ErrNativeFailure, "mapping activity state is unavailable")
+		return status, failure(nil, "mapping activity state is unavailable")
 	}
 	status.Identity = &Identity{Path: b.device.HostPath, UUID: view.UUID, Major: view.Major, Minor: view.Minor, Size: b.size}
 	status.Tables = &Tables{Suspended: view.State == "SUSPENDED", Openers: view.Open, ReadsInFlight: view.InFlight[0], WritesInFlight: view.InFlight[1]}

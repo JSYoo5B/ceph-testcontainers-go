@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/nshelper"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 	"github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
@@ -46,31 +48,43 @@ func HelperOptions(role string) []testcontainers.ContainerCustomizer {
 
 // Start separates image provisioning from a positively denied helper
 // configuration, so a registry refusal never proves an engine refusal.
-func Start(ctx context.Context, image, role, name string) (testcontainers.Container, error) {
+func Start(ctx context.Context, image, role, name string, opts ...testcontainers.ContainerCustomizer) (testcontainers.Container, error) {
 	docker, err := testcontainers.NewDockerClientWithOpts(ctx)
 	if err != nil {
-		return nil, err
+		return nil, faulthook.ClassifyDocker(ctx, err)
 	}
 	_, inspectErr := docker.ImageInspect(ctx, image)
 	_ = docker.Close()
 	if inspectErr != nil {
 		if !errdefs.IsNotFound(inspectErr) {
-			return nil, inspectErr
+			return nil, faulthook.ClassifyDocker(ctx, inspectErr)
 		}
 		provider, err := testcontainers.NewDockerProvider()
 		if err != nil {
-			return nil, err
+			return nil, faulthook.ClassifyDocker(ctx, err)
 		}
 		defer func() { _ = provider.Close() }()
 		if err := provider.PullImage(ctx, image); err != nil {
-			return nil, fmt.Errorf("provide %s helper image: %w", name, err)
+			return nil, fmt.Errorf("provide %s helper image: %w", name, faulthook.ClassifyDocker(ctx, err))
 		}
 	}
-	helper, err := testcontainers.Run(ctx, image, HelperOptions(role)...)
+	created, err := testcontainers.Run(ctx, image, append(HelperOptions(role), opts...)...)
+	return startResult(ctx, name, created, err)
+}
+
+func startResult(ctx context.Context, name string, created *testcontainers.DockerContainer, err error) (testcontainers.Container, error) {
+	// A typed nil would reserve the fault even though there is nothing to undo.
+	var helper testcontainers.Container
+	if created != nil {
+		helper = created
+	}
+	if ctx.Err() != nil && err != nil {
+		return helper, ctx.Err()
+	}
 	if errdefs.IsPermissionDenied(err) || errdefs.IsUnauthorized(err) {
 		err = errors.Join(nshelper.Category("the engine refused the "+name+" helper configuration", ceph.ErrEnvironmentUnavailable), err)
 	}
-	return helper, err
+	return helper, servicehook.ClassifyExec(ctx, err)
 }
 
 // Command passes a single JSON request to the isolated controller.
@@ -80,7 +94,10 @@ func Command(script string, request any) ([]string, error) {
 }
 
 // Failure distinguishes an observed refusal from a failed observation.
-func Failure(unavailable, message string) error {
+func Failure(unavailable, refused, message string) error {
+	if refused != "" {
+		return servicehook.Invalid(errors.New(refused))
+	}
 	if unavailable != "" {
 		return nshelper.Category(unavailable, ceph.ErrEnvironmentUnavailable)
 	}
@@ -97,7 +114,7 @@ func Run[T any](ctx context.Context, helper testcontainers.Container, name strin
 	if err != nil {
 		return zero, err
 	}
-	raw, err := result.HelperLine(name + " helper")
+	raw, err := result.HelperLine(name+" helper", servicehook.NativeFailure)
 	if err != nil {
 		return zero, err
 	}

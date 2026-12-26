@@ -1,0 +1,12 @@
+{
+  "cephtestcontainers": "v1",
+  "Cluster": {
+    "RBD": {
+      "Pools": [
+        {
+          "Name": "volumes"
+        }
+      ]
+    }
+  }
+}

@@ -16,7 +16,7 @@ import (
 // snapshots and pruned one, whatever the number of events that took. This
 // example is compiled, not run.
 func ExampleLease_Watch() {
-	const image = "quay.io/ceph/ceph:v20.2.5"
+	const image = "quay.io/ceph/ceph:v20.2.6"
 	ctx := context.Background()
 	cluster, err := cephfs.Run(ctx, image)
 	if cluster != nil {

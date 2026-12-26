@@ -99,7 +99,7 @@ var trashPurgeZones = []struct {
 //
 // No release fixes it: Squid 19.2.5 and Umbrella 21.2.0 have the same
 // conversion.
-var image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+var image = "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-20.2.4"
 
 // TestRBDTrashPurgeCutoffAcrossClientTimezones reports whether the Python
 // binding's trash_purge reads a timezone-aware cutoff in the timezone of the

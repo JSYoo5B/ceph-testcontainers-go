@@ -85,7 +85,7 @@ Watch shares (baseline, gaps, overflow and `Stop`) is in
 
 ## Journal polling timing
 
-On qualified Ceph 20.2.4 and 20.2.5 journal receivers, opt in at construction:
+On qualified Ceph 19.2.7, 20.2.4, 20.2.5 and 21.2.1 journal receivers, opt in at construction:
 
 ```golang
 rbdmirror.WithConfig(rbdmirror.Config{
@@ -95,7 +95,7 @@ rbdmirror.WithConfig(rbdmirror.Config{
 })
 ```
 
-An unqualified daemon release returns an error matching `ceph.ErrUnsupported`.
+An unqualified daemon release returns an error matching `ceph.ErrNotImplemented`.
 The `*ceph.OperationError` identifies the daemon in `Target` and the observed
 release in `Version`. An unreadable version does not establish that the release
 is unsupported.
@@ -127,20 +127,27 @@ timing profile shares.
   namespace or site name is an error. Site names are cluster-wide. Typed
   methods check the policies captured at setup; do not race them with native
   changes from other clients.
+- Without `counter schema`, `ImageCounters` uses the receiver's named
+  perf collection. Generic `Daemon.Counters` still returns
+  `ceph.ErrNotImplemented` for per-image groups.
 - Replication is asynchronous and there is no automatic failover; split-brain
   recovery discards the losing side. Pool scope supports journal mode only.
 - Both clusters must use the same network mode; `InterruptPeerLink` needs
   bridge mode. Two clusters plus daemons need noticeably more memory; in a small
   Docker VM run multi-cluster tests one at a time.
-- Ceph 19 (Squid) cannot map different source and destination namespaces:
+- Ceph 19 (Squid) lacks remote namespace mapping in `rbd-mirror`, `cls_rbd`
+  and `librbd`. For different source and destination namespaces,
   `Run` fails with `ceph.ErrUnsupported`, which is the contract to assert there.
   Squid's `rbd mirror pool info` prints no `mirror_uuid` or `remote_namespace`,
   and its Python `rbd` binding has no `Group.id()` or `get_snap_info()`.
-  The examples select Tentacle 20.2.5 explicitly.
+  The examples select Tentacle 20.2.6 explicitly.
 - Common pitfalls: wait until the source lists the destination as a transmit
   peer before taking snapshot checkpoints you rely on; retry a non-forced
   `promote` until a demotion has propagated; name the survivors when waiting
   for receivers while one is stopped.
+
+The receiver belongs to the destination even when it joins the source bridge.
+See [replication and site faults](regional-zones.md#replication-and-site-faults) for placement and recovery.
 
 ## Related guides
 

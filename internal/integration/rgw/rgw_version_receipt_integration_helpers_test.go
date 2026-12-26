@@ -26,12 +26,13 @@ import (
 const receiptBucket = "tc-versioned"
 
 type versionFixture struct {
-	cluster     *ceph.Container
-	gateway     *rgw.Gateway
-	client      harness.S3HTTPClient
-	control     testcontainers.Container
-	bucket      rgwBucketStats
-	data, index string
+	cluster        *ceph.Container
+	gateway        *rgw.Gateway
+	client         harness.S3HTTPClient
+	control        testcontainers.Container
+	bucket         rgwBucketStats
+	data, index    string
+	nativeManifest bool
 }
 
 func testRGWVersionReceipt(t *testing.T) {
@@ -72,7 +73,8 @@ func testRGWVersionReceipt(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := versionFixture{
-		cluster: cluster, gateway: g, control: control,
+		nativeManifest: harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityRGWObjectManifest),
+		cluster:        cluster, gateway: g, control: control,
 		client: harness.S3HTTPClient{Endpoint: endpoint, Region: g.Region,
 			AccessKey: g.AccessKey, SecretKey: g.SecretKey, HTTP: &http.Client{Timeout: time.Minute}},
 	}
@@ -117,6 +119,10 @@ func testRGWVersionReceipt(t *testing.T) {
 			t.Fatalf("wrong manifest selector: expected ENOENT, got %v", err)
 		}
 	}
+	// A short-option prefix in a missing version must reach RGW.
+	if _, err := f.manifest(ctx, f.bucket.ID, "alpha", "-k"+strings.Repeat("A", 29)); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("missing version with short-option prefix: expected ENOENT, got %v", err)
+	}
 	f.naturalGC(t, ctx, unrelated)
 }
 
@@ -145,7 +151,11 @@ func (f versionFixture) stats(t *testing.T, ctx context.Context, name string) rg
 }
 
 func (f versionFixture) manifest(ctx context.Context, id, key, version string) ([]byte, error) {
-	return f.gateway.Admin(ctx, "object", "manifest", "--bucket", receiptBucket, "--bucket-id", id, "--object", key, "--object-version", version)
+	verb := "manifest"
+	if !f.nativeManifest {
+		verb = "stat"
+	}
+	return f.gateway.Admin(ctx, "object", verb, "--bucket", receiptBucket, "--bucket-id", id, "--object", key, "--object-version", version)
 }
 
 func (r versionReceipt) path() string {
@@ -196,9 +206,19 @@ func (f versionFixture) capture(t *testing.T, ctx context.Context, key, version 
 	f.verify(t, ctx, r, data)
 	out, err := f.manifest(ctx, r.Bucket.ID, key, version)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("read version metadata for %s (native manifest %t): %v", key, f.nativeManifest, err)
 	}
-	r.Objects, err = parseVersionManifest(out, f.data, int64(len(data)))
+	if f.nativeManifest {
+		r.Objects, err = parseVersionManifest(out, f.data, int64(len(data)))
+	} else {
+		list, listErr := f.gateway.Admin(ctx, "bucket", "radoslist", "--bucket", receiptBucket, "--rgw-obj-fs", "|")
+		if listErr != nil {
+			t.Fatalf("bucket radoslist: %v", listErr)
+		}
+		r.Objects, err = parseLegacyVersion(out, list, r, f.data, int64(len(data)), func(oid string) (int64, error) {
+			return parseRADOSStatSize(strings.Join(f.list(t, ctx, f.data, "stat", oid), "\n"))
+		})
+	}
 	if err != nil {
 		t.Fatalf("%s: %v", key, err)
 	}

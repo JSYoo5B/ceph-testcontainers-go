@@ -114,3 +114,159 @@ func TestCounterSchemaAndFailures(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestCounterGroupIsolation(t *testing.T) {
+	const schema = `{"client":[{"labels":{},"counters":{"rdops":{"type":2},"rdops":{"type":2}}}],"cct" : [{"labels":{},"counters":{"total_workers":{"type":2}}}]}`
+	const dump = `{"cct":[{"labels":{},"counters":{"total_workers":3}}],"client":[{"labels":{},"counters":{"rdops":0,"rdops":0}}]}`
+	rows, err := decodeCounters([]byte(schema), []byte(dump), "cct", false)
+	if err != nil || len(rows) != 1 || *rows[0].Values["total_workers"].Integer != 3 {
+		t.Fatalf("cct: %+v %v", rows, err)
+	}
+	if _, err := decodeCounters([]byte(schema), []byte(dump), "client", false); !errors.Is(err, ErrCounterMalformed) {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{
+		strings.Replace(dump, `"total_workers":3`, `"total_workers":3,"total_workers":4`, 1),
+		strings.Replace(dump, `"labels":{}`, `"labels":null`, 1),
+		strings.Replace(dump, `"cct":`, `"c\u0063t":[],"cct":`, 1),
+		strings.Replace(dump, `"client":`, `"client":{},"client":`, 1),
+		strings.Replace(dump, `"rdops":0`, `"rdops":`, 1),
+		strings.Replace(dump, `"rdops":0`, `"rdops":`+strings.Repeat("[", 64)+"0"+strings.Repeat("]", 64), 1),
+		dump + " {}", dump[:len(dump)-1],
+	} {
+		if _, err := decodeCounters([]byte(schema), []byte(bad), "cct", false); !errors.Is(err, ErrCounterMalformed) {
+			t.Errorf("%s: %v", bad, err)
+		}
+	}
+}
+
+func TestFlatCounterGroupIsolation(t *testing.T) {
+	const schema = `{"client":{"rdops":{"type":2},"rdops":{"type":2}},"cct":{"total_workers":{"type":2}}}`
+	const dump = `{"client":{"rdops":0,"rdops":0},"cct":{"total_workers":3}}`
+	rows, err := decodeCounterPair([]byte(schema), []byte(dump), "cct", flatCounters)
+	if err != nil || len(rows) != 1 || *rows[0].Values["total_workers"].Integer != 3 {
+		t.Fatalf("cct: %+v %v", rows, err)
+	}
+	if _, err := decodeCounterPair([]byte(schema), []byte(dump), "client", flatCounters); !errors.Is(err, ErrCounterMalformed) {
+		t.Fatal(err)
+	}
+	bad := strings.Replace(schema, `"total_workers":`, `"total_workers":{},"total_workers":`, 1)
+	if _, err := decodeCounterPair([]byte(bad), []byte(dump), "cct", flatCounters); !errors.Is(err, ErrCounterMalformed) {
+		t.Fatal(err)
+	}
+}
+
+func TestLegacyCounterPair(t *testing.T) {
+	missing := nativeFailure("ceph", 22, nil, []byte("no valid command found"))
+	for _, tc := range []struct{ daemon, group string }{
+		{"mon.a", "cct"}, {"mgr.a", "cct"}, {"osd.0", "cct"}, {"rgw.a", "rgw"}, {"rbd-mirror.a", "rbd_mirror"}, {"rbd-mirror.a", "rbd_mirror_snapshot"},
+	} {
+		t.Run(tc.daemon+"/"+tc.group, func(t *testing.T) {
+			ctr := &debugLevelOSD{id: "first", state: container.State{Running: true, StartedAt: "a"}}
+			var calls []string
+			run := func(_ context.Context, args ...string) ([]byte, error) {
+				cmd := strings.Join(args, " ")
+				calls = append(calls, cmd)
+				switch cmd {
+				case "counter schema":
+					return nil, missing
+				case "perf schema":
+					return []byte(`{"` + tc.group + `":{"n":{"type":2}}}`), nil
+				case "perf dump":
+					return []byte(`{"` + tc.group + `":{"n":9007199254740993}}`), nil
+				default:
+					t.Fatalf("unexpected command %s", cmd)
+					return nil, nil
+				}
+			}
+			got, err := collectCounters(t.Context(), ctr, tc.daemon, tc.group, false, run)
+			if err != nil || strings.Join(calls, ",") != "counter schema,perf schema,perf dump" ||
+				got.ContainerID != "first" || got.StartedAt != "a" || got.Group != tc.group || len(got.Rows) != 1 ||
+				got.Rows[0].Labels == nil || len(got.Rows[0].Labels) != 0 || *got.Rows[0].Values["n"].Integer != 9007199254740993 {
+				t.Fatalf("%v: %+v %v", calls, got, err)
+			}
+			for _, change := range []func(){func() { ctr.state.StartedAt = "b" }, func() { ctr.id = "second" }} {
+				_, err = collectCounters(t.Context(), ctr, tc.daemon, tc.group, false, func(ctx context.Context, args ...string) ([]byte, error) {
+					if strings.Join(args, " ") == "perf schema" {
+						change()
+					}
+					return run(ctx, args...)
+				})
+				if !errors.Is(err, ErrSampleChanged) {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func TestLegacyCounterRefusals(t *testing.T) {
+	ctr := &debugLevelOSD{id: "first", state: container.State{Running: true, StartedAt: "a"}}
+	missing := nativeFailure("ceph", 22, nil, []byte("no valid command found"))
+	for _, tc := range []struct {
+		group   string
+		failure error
+		want    error
+	}{
+		{"rbd_mirror_snapshot_image", missing, ErrNotImplemented},
+		{"rbd_mirror_journal_image", missing, ErrNotImplemented},
+		{"rgw", missing, missing},
+		{"rbd_mirror", nativeFailure("ceph", 22, nil, []byte("invalid argument")), ErrNativeFailure},
+		{"rbd_mirror", nativeFailure("ceph", 1, nil, []byte("no valid command found")), ErrNativeFailure},
+	} {
+		calls := 0
+		_, err := collectCounters(t.Context(), ctr, "rbd-mirror.a", tc.group, false, func(_ context.Context, args ...string) ([]byte, error) {
+			calls++
+			if strings.Join(args, " ") != "counter schema" {
+				t.Fatalf("unexpected fallback: %v", args)
+			}
+			return nil, tc.failure
+		})
+		var op *OperationError
+		if tc.want == ErrNotImplemented && (calls != 1 || errors.Is(err, ErrUnsupported) || !errors.As(err, &op) || op.Kind != tc.want ||
+			op.Target != "rbd-mirror.a" || op.Version != "" || op.Op != "read counters" || op.Capability != "legacy per-image counter lookup for "+tc.group) {
+			t.Fatal(err)
+		}
+		if !errors.Is(err, tc.want) {
+			t.Errorf("%s: %v", tc.group, err)
+		}
+	}
+	for _, bad := range []string{`{"g":{}}`, `{"g":{"n":null}}`, `{"g":{"n":1,"n":2}}`, `{"g":{"m":1}}`, `{"g":[{"labels":{},"counters":{"n":1}}]}`} {
+		if _, err := decodeCounterPair([]byte(`{"g":{"n":{"type":2}}}`), []byte(bad), "g", flatCounters); !errors.Is(err, ErrCounterMalformed) {
+			t.Errorf("%s: %v", bad, err)
+		}
+	}
+}
+
+func TestPerfCollectionSelection(t *testing.T) {
+	const schema = `{"image":{"n":{"type":10}},"other":{}}`
+	const dump = `{"image":{"n":7},"other":{}}`
+	for _, tc := range []struct {
+		schema, dump string
+		change       func(*debugLevelOSD)
+		want         error
+	}{
+		{schema, dump, nil, nil},
+		{"{}", "{}", nil, ErrCounterMissing},
+		{schema, "{}", nil, ErrSampleChanged},
+		{schema, `{"image-0x1":{}}`, nil, ErrCounterMalformed},
+		{`{"image-0xab-0x1":{}}`, dump, nil, ErrCounterMalformed},
+		{schema, `{"image":{"n":7},"image-0xf":{}}`, nil, ErrCounterMalformed},
+		{schema, dump, func(c *debugLevelOSD) { c.id = "new" }, ErrSampleChanged},
+		{schema, dump, func(c *debugLevelOSD) { c.state.StartedAt = "b" }, ErrSampleChanged},
+	} {
+		ctr := &debugLevelOSD{id: "first", state: container.State{Running: true, StartedAt: "a"}}
+		got, err := collectCounterFormat(t.Context(), ctr, "rbd-mirror.a", "image", namedCounters, func(_ context.Context, args ...string) ([]byte, error) {
+			if strings.Join(args, " ") == "perf schema" {
+				return []byte(tc.schema), nil
+			}
+			if tc.change != nil {
+				tc.change(ctr)
+			}
+			return []byte(tc.dump), nil
+		})
+		if !errors.Is(err, tc.want) || err == nil && *got.Rows[0].Values["n"].Integer != 7 {
+			t.Fatalf("%+v %v want %v", got, err, tc.want)
+		}
+	}
+}

@@ -231,10 +231,10 @@ func (l authLedger) rotateDaemon(ctx context.Context, daemon string, ctr testcon
 	}
 	state, err := ctr.State(ctx)
 	if err != nil {
-		return fmt.Errorf("inspect %s: %w", daemon, err)
+		return fmt.Errorf("inspect %s: %w", daemon, classifyDocker(ctx, err))
 	}
 	if !state.Running || state.Paused {
-		return fmt.Errorf("daemon %s must be running to receive a new key", daemon)
+		return invalid(fmt.Errorf("daemon %s must be running to receive a new key", daemon))
 	}
 	if err := l.settleEarlierRotation(ctx, daemon, daemonIdentity(ctr, state)); err != nil {
 		return err
@@ -351,7 +351,7 @@ func (r daemonRotation) stageKeyFile(ctx context.Context, next string) (control 
 	keyPath = "/tmp/tc-rotate-" + uuid.NewString() + ".key"
 	if err := control.CopyToContainer(ctx, []byte(next), keyPath, 0o600); err != nil {
 		r.l.authRecords.addStray(keyPath, true)
-		return nil, "", fmt.Errorf("copy the new key of %s: %w", r.daemon, err)
+		return nil, "", fmt.Errorf("copy the new key of %s: %w", r.daemon, classifyDispatched(ctx, err))
 	}
 	return control, keyPath, nil
 }
@@ -395,16 +395,19 @@ func (r daemonRotation) handOff(ctx context.Context, control testcontainers.Cont
 // result.
 func (r daemonRotation) commit(ctx context.Context, current, next string, removeErr error) error {
 	daemon := r.daemon
+	_, commitErr := r.call.mutate(ctx, "commit-pending")
 	cleanupCtx, cleanupCancel := context.WithTimeout(context.WithoutCancel(ctx), keyRotationCleanupTimeout)
 	defer cleanupCancel()
-	_, commitErr := r.call.mutate(ctx, "commit-pending")
 	if commitErr != nil {
 		if settleErr := r.call.settle(cleanupCtx); settleErr != nil {
 			return errors.Join(fmt.Errorf("commit the new key of %s, which the daemon holds: %w; the commit may still apply, and the MONs accept the new key either way", daemon, commitErr), settleErr, removeErr)
 		}
 	}
 	after, readErr := authStore{r.l.conn}.keys(cleanupCtx, "get", daemon)
-	if readErr == nil && after.Key == next && after.PendingKey == "" {
+	if readErr != nil {
+		return errors.Join(fmt.Errorf("read back the commit of the new key of %s: %w; the outcome is unknown, inspect ceph auth get %s", daemon, readErr, daemon), commitErr, removeErr)
+	}
+	if after.Key == next && after.PendingKey == "" {
 		if fence := r.l.authRecords.fence(daemon); fence != nil && fence.handedKey == next {
 			fence.handedDone = true
 		}
@@ -413,10 +416,10 @@ func (r daemonRotation) commit(ctx context.Context, current, next string, remove
 	if commitErr == nil {
 		commitErr = errors.New("the MONs answered without applying it")
 	}
-	if readErr == nil && after.Key == current && after.PendingKey == next {
+	if after.Key == current && after.PendingKey == next {
 		return errors.Join(fmt.Errorf("commit the new key of %s, which the daemon holds: %w; the commit did not apply and no longer can, and the MONs accept both keys. Call RotateKey again or run ceph auth commit-pending %s", daemon, commitErr, daemon), removeErr)
 	}
-	return errors.Join(fmt.Errorf("commit the new key of %s: %w; the keys changed in an unexpected way, inspect ceph auth get %s", daemon, commitErr, daemon), readErr, removeErr)
+	return errors.Join(fmt.Errorf("commit the new key of %s: %w; the keys changed in an unexpected way, inspect ceph auth get %s", daemon, commitErr, daemon), removeErr)
 }
 
 // recordUnstopped records the supervised invocation of err in the fence when
@@ -515,10 +518,11 @@ func (l authLedger) stopRotationRun(ctx context.Context, run rotationRun) error 
 	if err == nil {
 		return nil
 	}
-	if _, stateErr := run.ctr.State(ctx); errdefs.IsNotFound(stateErr) {
+	_, stateErr := run.ctr.State(ctx)
+	if errdefs.IsNotFound(stateErr) {
 		return nil
 	}
-	return err
+	return errors.Join(err, classifyDispatched(ctx, stateErr))
 }
 
 // keys runs ceph auth <verb> daemon, which must not change anything, and
@@ -567,17 +571,31 @@ func (l authLedger) writeDaemonKeyrings(ctx context.Context, ctr testcontainers.
 // content goes to a new file first, which only a Docker exec of mv, whose end
 // RotateKey can confirm, renames into place. An exec that may still run
 // is recorded in the daemon's fence.
-func (l authLedger) placeDaemonKeyring(ctx context.Context, ctr testcontainers.Container, daemon, key, path string) error {
+func (l authLedger) placeDaemonKeyring(ctx context.Context, ctr testcontainers.Container, daemon, key, path string) (result error) {
 	staged := path + ".tc-" + uuid.NewString()
+	// An interrupted admin adoption may be retried on these same containers.
+	// Remove only this attempt's staging path, even after a lost copy reply.
+	if daemon == "client.admin" {
+		defer func() {
+			if result == nil {
+				return
+			}
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), keyRotationCleanupTimeout)
+			defer cancel()
+			if err := serviceAdminExec(cleanup, ctr, "rm", "-f", staged); err != nil {
+				result = errors.Join(result, fmt.Errorf("remove staged admin keyring: %w", err))
+			}
+		}()
+	}
 	if err := ctr.CopyToContainer(ctx, keyringEntry(daemon, key), staged, 0o600); err != nil {
-		return fmt.Errorf("write %s keyring %s: %w", daemon, path, err)
+		return fmt.Errorf("write %s keyring %s: %w", daemon, path, classifyDispatched(ctx, err))
 	}
 	code, err := l.daemonExec(ctx, ctr, daemon, "mv", "-f", staged, path)
 	if err != nil {
 		return fmt.Errorf("write %s keyring %s: %w", daemon, path, err)
 	}
 	if code != 0 {
-		return fmt.Errorf("write %s keyring %s: mv exited %d", daemon, path, code)
+		return fmt.Errorf("write %s keyring %s: %w", daemon, path, nativeFailure("mv", code, nil, nil))
 	}
 	return nil
 }

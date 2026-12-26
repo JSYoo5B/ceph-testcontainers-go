@@ -79,9 +79,6 @@ func (volume *Subvolume) RemoveRetainingSnapshots(ctx context.Context) error {
 		if err := checkSnapshotSubvolume(ctx, fs, id, v); err != nil {
 			return err
 		}
-		if err := requireSnapshotPath(ctx, fs.Cluster()); err != nil {
-			return err
-		}
 		set, err := v.frozenSet(ctx)
 		if err != nil {
 			return err
@@ -108,14 +105,14 @@ func (v *volumeRecord) verifyLiveRetry(ctx context.Context, id int64) error {
 		return err
 	}
 	if !maps.Equal(set, v.retention.snapshots) {
-		return errors.New("snapshot identities changed before retention retry")
+		return servicehook.Invalid(errors.New("snapshot identities changed before retention retry"))
 	}
 	info, err := v.Core.Volumes().SubvolumeInfo(ctx, v.Name, v.Group)
 	if err != nil {
 		return err
 	}
 	if info.State != "complete" || (info.Type != "subvolume" && info.Type != "clone") {
-		return errors.New("original live source unavailable for retention retry")
+		return servicehook.Invalid(errors.New("original live source unavailable for retention retry"))
 	}
 	return v.CheckIdentity(id, info.Path, info.CreatedAt)
 }
@@ -184,7 +181,7 @@ func (v *volumeRecord) frozenSet(ctx context.Context) (map[string]frozenIdentity
 // discards live-only fields on retained descriptors.
 func (v *volumeRecord) checkRetained(ctx context.Context, id int64) error {
 	if id != v.FilesystemID {
-		return errors.New("retained filesystem replaced")
+		return servicehook.Invalid(errors.New("retained filesystem replaced"))
 	}
 	args := fsbase.AppendGroup([]string{"fs", "subvolume", "info", v.Core.Name(), v.Name}, v.Group)
 	data, err := v.Core.Cluster().Ceph(ctx, append(args, "--format", "json")...)
@@ -204,11 +201,11 @@ func (s *snapshotRecord) checkSource(ctx context.Context, id int64) error {
 		return checkSnapshotSubvolume(ctx, v.Core, id, v)
 	}
 	if v.retention.pending != nil {
-		return errors.New("reconcile the outstanding retained snapshot removal first")
+		return servicehook.Invalid(errors.New("reconcile the outstanding retained snapshot removal first"))
 	}
 	saved := v.retention.snapshots[s.name]
 	if !v.retention.confirmed || v.ownedSnapshots[s.name] != s || saved.path != s.path || saved.createdAt != s.createdAt || saved.pool != s.dataPool {
-		return errors.New("snapshot identity not confirmed through retention")
+		return servicehook.Invalid(errors.New("snapshot identity not confirmed through retention"))
 	}
 	return v.checkRetained(ctx, id)
 }
@@ -237,7 +234,7 @@ func (s *snapshotRecord) removeRetained(ctx context.Context, id int64) error {
 func (s *snapshotRecord) reconcileRetained(ctx context.Context, id int64) error {
 	v := s.subvolume
 	if v.FilesystemID != id {
-		return errors.New("retained filesystem replaced")
+		return servicehook.Invalid(errors.New("retained filesystem replaced"))
 	}
 	names, err := v.Core.Volumes().SubvolumeNames(ctx, v.Group)
 	if err != nil {

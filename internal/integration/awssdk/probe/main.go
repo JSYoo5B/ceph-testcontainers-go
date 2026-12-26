@@ -8,8 +8,8 @@
 // AWS_SECRET_ACCESS_KEY, so no key appears on a command line. It performs one
 // operation (create-bucket, put or get) and prints one JSON line: whether RGW
 // accepted the credentials, the SHA-256 of the object it read or wrote, and
-// the version of the S3 SDK module it was built with. It exits nonzero when
-// the operation failed for another reason than refused credentials or an
+// the version of the S3 SDK module it was built with. In key-pair mode it exits
+// nonzero when the operation failed for another reason than refused credentials or an
 // untrusted certificate. With the temporary credentials of -role-arn, only
 // AccessDenied counts as refused, so an invalid temporary key or signature
 // also exits nonzero. Its messages never include the keys.
@@ -26,9 +26,16 @@
 // operation with the temporary credentials and their session token, which it
 // never prints.
 //
+// With TC_WEB_TOKEN and -role-arn, AssumeRoleWithWebIdentity replaces
+// AssumeRole and requires no AWS key pair. A decoded STS API error with an
+// HTTP response (including 5xx) exits zero and reports status and code.
+// Check these fields before interpreting the S3 outcome. Transport errors,
+// missing credentials and response encoding failures exit nonzero.
+//
 // With -hold, the probe performs a GET for each line it reads from its
 // standard input, with the same client and session, and prints one JSON line
-// for each; the reported operation is get whatever -operation names.
+// for each. TC_WEB_TOKEN makes each line the object key. Otherwise the
+// probe reads the fixed -object. The reported operation is get.
 package main
 
 import (
@@ -54,9 +61,14 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
 	"github.com/aws/smithy-go"
+	smithyhttp "github.com/aws/smithy-go/transport/http"
 )
 
 type result struct {
+	// Status reports HTTP failures for WebIdentity and refused S3 requests.
+	Status int `json:"status,omitempty"`
+	// Code identifies the STS API error for a failed web exchange.
+	Code      string `json:"code,omitempty"`
 	Operation string `json:"operation"`
 	// Role, with -role-arn, is assumed when STS issued temporary credentials
 	// for the role and refused when it refused the AssumeRole request;
@@ -94,9 +106,10 @@ func main() {
 	flag.StringVar(&caFile, "ca-file", "", "PEM certificates that alone verify an https endpoint")
 	hold := flag.Bool("hold", false, "read one line per GET using the initial session")
 	flag.Parse()
+	web := os.Getenv("TC_WEB_TOKEN")
 	access, secret := os.Getenv("AWS_ACCESS_KEY_ID"), os.Getenv("AWS_SECRET_ACCESS_KEY")
-	if endpoint == "" || region == "" || bucket == "" || (object == "" && operation != "create-bucket") || access == "" || secret == "" || (operation != "get" && operation != "put" && operation != "create-bucket") {
-		fmt.Fprintln(os.Stderr, "s3 probe: -endpoint, -region, -bucket, -object, -operation create-bucket|get|put and the AWS key environment are required")
+	if endpoint == "" || region == "" || bucket == "" || (object == "" && operation != "create-bucket") || (web != "" && roleARN == "") || (web == "" && (access == "" || secret == "")) || (operation != "get" && operation != "put" && operation != "create-bucket") {
+		fmt.Fprintln(os.Stderr, "s3 probe: -endpoint, -region, -bucket, -object, -operation create-bucket|get|put and either an AWS key pair or TC_WEB_TOKEN with -role-arn are required")
 		os.Exit(2)
 	}
 	transport, err := newHTTPClient(caFile)
@@ -104,11 +117,50 @@ func main() {
 		fmt.Fprintf(os.Stderr, "s3 probe: %v\n", err)
 		os.Exit(2)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	limit := time.Minute
+	if web != "" {
+		limit = 5 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
 	out := result{Operation: operation, SDK: sdkVersion()}
 	token := ""
-	if roleARN != "" {
+	if web != "" {
+		session, err := sts.New(sts.Options{BaseEndpoint: aws.String(endpoint), Region: region, RetryMaxAttempts: 1, HTTPClient: transport}).AssumeRoleWithWebIdentity(ctx, &sts.AssumeRoleWithWebIdentityInput{RoleArn: &roleARN, RoleSessionName: aws.String("service"), WebIdentityToken: &web})
+		if err != nil {
+			var response *smithyhttp.ResponseError
+			var api smithy.APIError
+			// The SDK may wrap a failed connection in a response with status zero.
+			if !errors.As(err, &response) || response.HTTPStatusCode() == 0 || !errors.As(err, &api) {
+				switch {
+				case errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded):
+					fmt.Fprintln(os.Stderr, "s3 probe: AssumeRoleWithWebIdentity timed out")
+				case response == nil || response.HTTPStatusCode() == 0:
+					fmt.Fprintln(os.Stderr, "s3 probe: AssumeRoleWithWebIdentity failed without an HTTP response")
+				default:
+					fmt.Fprintf(os.Stderr, "s3 probe: AssumeRoleWithWebIdentity could not decode HTTP %d\n", response.HTTPStatusCode())
+				}
+				os.Exit(1)
+			}
+			out.Status, out.Code = response.HTTPStatusCode(), api.ErrorCode()
+			if json.NewEncoder(os.Stdout).Encode(out) != nil {
+				fmt.Fprintln(os.Stderr, "s3 probe: could not write WebIdentity error result")
+				os.Exit(1)
+			}
+			return
+		}
+		c := session.Credentials
+		if c == nil {
+			fmt.Fprintln(os.Stderr, "s3 probe: AssumeRoleWithWebIdentity returned no credentials")
+			os.Exit(1)
+		}
+		access, secret, token = aws.ToString(c.AccessKeyId), aws.ToString(c.SecretAccessKey), aws.ToString(c.SessionToken)
+		if access == "" || secret == "" || token == "" {
+			fmt.Fprintln(os.Stderr, "s3 probe: AssumeRoleWithWebIdentity returned incomplete credentials")
+			os.Exit(1)
+		}
+		out.Role = "assumed"
+	} else if roleARN != "" {
 		assumed, err := sts.New(sts.Options{
 			BaseEndpoint:     aws.String(endpoint),
 			Region:           region,
@@ -163,7 +215,15 @@ func main() {
 		out.Operation = "get"
 		scanner := bufio.NewScanner(os.Stdin)
 		for scanner.Scan() {
-			request(ctx, client, out, "get", bucket, object, data)
+			key := object
+			if web != "" {
+				key = scanner.Text()
+			}
+			request(ctx, client, out, "get", bucket, key, data)
+		}
+		if scanner.Err() != nil {
+			fmt.Fprintln(os.Stderr, "s3 probe: read held session input failed")
+			os.Exit(1)
 		}
 		return
 	}
@@ -196,6 +256,10 @@ func request(ctx context.Context, client *s3.Client, out result, operation, buck
 		out.SHA256 = hex.EncodeToString(sum[:])
 	case errors.As(err, &apiErr) && refusedCodes[apiErr.ErrorCode()] && (out.Role != "assumed" || apiErr.ErrorCode() == "AccessDenied"):
 		out.Outcome = "refused"
+		var response *smithyhttp.ResponseError
+		if errors.As(err, &response) {
+			out.Status = response.HTTPStatusCode()
+		}
 	case untrusted(err):
 		out.Outcome = "untrusted"
 	default:
@@ -207,6 +271,7 @@ func request(ctx context.Context, client *s3.Client, out result, operation, buck
 		os.Exit(1)
 	}
 	if err := json.NewEncoder(os.Stdout).Encode(out); err != nil {
+		fmt.Fprintln(os.Stderr, "s3 probe: could not write S3 result")
 		os.Exit(1)
 	}
 }

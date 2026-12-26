@@ -333,7 +333,7 @@ func (r *Role) Name() string {
 //purpose:handoff
 func (r *Role) ARN() (string, error) {
 	if r == nil || r.state == nil || r.state.handoff == "" {
-		return "", errors.New("RGW role creation was not confirmed; its ARN is unavailable")
+		return "", servicehook.Invalid(errors.New("RGW role creation was not confirmed; its ARN is unavailable"))
 	}
 	return r.state.handoff, nil
 }

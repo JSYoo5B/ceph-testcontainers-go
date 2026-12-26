@@ -24,6 +24,7 @@ import periodic_contracts as contracts
 import periodic_selection as selection
 import registry_pull
 import run_image_matrix as images
+import runner_stall
 import runner_storage
 import tag_scenarios as tags
 
@@ -110,6 +111,21 @@ def command(argv, log, seconds, env=None):
             'elapsed_seconds': round(time.monotonic() - started, 3), 'passed': code == 0 and not timed_out}
 
 
+# An aggregate must satisfy this compact core's tools; manifest availability
+# alone is not artifact eligibility. The program runs on the python3 of the
+# selected image, which is 3.6 on Reef 18.2.0 to 18.2.2: subprocess has no
+# text or capture_output argument there.
+AGGREGATE_PROBE = '''import shutil,subprocess,sys
+try:
+ import rados,cephfs
+except ImportError:
+ sys.exit(17)
+tools=("ceph","ceph-mon","ceph-mgr","ceph-osd","rados","rbd","radosgw","radosgw-admin")
+if not all(shutil.which(t) for t in tools): sys.exit(17)
+print(subprocess.check_output(["ceph","--version"],universal_newlines=True).strip())
+'''
+
+
 def read_command(argv, seconds=60):
     return subprocess.run(argv, cwd=ROOT, capture_output=True, text=True, timeout=seconds, check=False)
 
@@ -183,15 +199,7 @@ def prepare_images(plan, directory, deadline=None):
     try:
         probe = ['ceph', '--version']
         if plan['images']['layout'] == 'aggregate':
-            # An aggregate must satisfy this compact core's tools;
-            # manifest availability alone is not artifact eligibility.
-            probe = ['python3', '-c',
-                     'import shutil,subprocess,sys\n'
-                     'try:\n import rados,cephfs\n'
-                     'except ImportError:\n sys.exit(17)\n'
-                     'tools=("ceph","ceph-mon","ceph-mgr","ceph-osd","rados","rbd","radosgw","radosgw-admin")\n'
-                     'if not all(shutil.which(t) for t in tools): sys.exit(17)\n'
-                     'print(subprocess.check_output(["ceph","--version"],text=True).strip())']
+            probe = ['python3', '-c', AGGREGATE_PROBE]
         check = command(['docker', 'run', '--rm', '--name', name, '--network', 'none', '--entrypoint', probe[0],
                          environment['CEPH_TEST_ESSENTIAL_IMAGE'], *probe[1:]], directory / 'version.log', remaining(30))
         version = (directory / 'version.log').read_text().strip()
@@ -375,6 +383,11 @@ def execute(plan_path, directory, trial=False, runner=command, deadline=None, bi
                         record['classification'] == 'passed' and
                         (not record['phases']['native']['passed'] or report.get('passed') is not True)):
                     record['classification'] = 'native_failure'
+                # A stall of the runner is no result of the test. It neither
+                # passes nor runs again: a sample looks for flaky tests.
+                if (record['classification'] in tags.RETRYABLE
+                        and (report.get('runner_stall') or {}).get('stalled') is True):
+                    record['classification'] = 'runner_storage_stall'
                 if record['classification'] == 'passed':
                     observations(plan, item, record, work / 'native/native.log', prepared)
             except InterruptedError:
@@ -443,6 +456,9 @@ def execute(plan_path, directory, trial=False, runner=command, deadline=None, bi
                 for row in receipt.get('exclusions', []):
                     out.write(f"- Excluded {row['parent']} (requires {row['required']})\n")
                 for record in receipt['entries']:
+                    if record['classification'] == 'runner_storage_stall':
+                        out.write('\nInfrastructure stall, not a test result: `' + record['id'] + '`\n\n'
+                                  + runner_stall.summary(record['native']))
                     for parent, verdict in record.get('observations', {}).items():
                         out.write(f"- {parent} — {verdict}\n")
     return 0 if receipt['complete'] else 1

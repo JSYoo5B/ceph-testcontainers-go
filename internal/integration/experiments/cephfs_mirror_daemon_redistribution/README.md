@@ -26,7 +26,7 @@ corrects the state access and schedules redistribution after the 300-second
 throttle expires. The tested supported-series release images still reproduce
 the defect. [Squid 19.2.5 source](https://github.com/ceph/ceph/blob/v19.2.5/src/pybind/mgr/mirroring/fs/dir_map/policy.py)
 also contains the faulty access. The native results below cover Tentacle and
-Umbrella. The `cephfs/mirror` README documents the fixture's workaround.
+Umbrella. The [CephFS mirror guide](../../../../docs/guides/cephfs-mirror.md) documents the workaround.
 
 ## Requirements
 
@@ -90,8 +90,8 @@ distribution after the replacement joined.
    with the peer alongside the survivor in `fs snapshot mirror daemon
    status`. Each owned daemon's admin-socket `rados_inst` must also match
    a watcher on the filesystem's metadata pool. The distribution window
-   begins once both sets are established. Each distribution read must
-   account for all four directories across the watcher IDs. The service
+   begins once both sets are established. If the counts total fewer than four
+   directories, the test samples again until the window ends. The
    registrations and watcher membership must both survive the reads that
    bracket the distribution sample.
 
@@ -113,8 +113,8 @@ step 3.
   replacement never registers with the peer. Step 3 then says nothing about
   redistribution.
 - **Failure, unavailable observation:** the registered pair disappears or
-  changes, or the distribution omits an instance, fails to account for all
-  directories or contains an unreadable count.
+  changes, an instance is missing, a count is unreadable, the total exceeds
+  four or the directory count is still short at the end of the window.
 - **Failure, another fault:** the replacement gains every directory, the
   native map disagrees with the mirror's status, or the next snapshots do
   not arrive.

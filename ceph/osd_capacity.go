@@ -80,7 +80,7 @@ func (o *OSDContainer) checkCapacityIdentity(ctx context.Context, s observationS
 		return s.decodeFailed(ctx, err)
 	}
 	if identity.FSID == nil || *identity.FSID != s.fsid {
-		return errors.New("capacity OSDMap does not identify the original cluster")
+		return invalid(errors.New("capacity OSDMap does not identify the original cluster"))
 	}
 	dump, err := identity.policy()
 	if err != nil {
@@ -91,7 +91,7 @@ func (o *OSDContainer) checkCapacityIdentity(ctx context.Context, s observationS
 		return err
 	}
 	if !state.In {
-		return errors.New("capacity unavailable for an out OSD")
+		return invalid(errors.New("capacity unavailable for an out OSD"))
 	}
 	return nil
 }

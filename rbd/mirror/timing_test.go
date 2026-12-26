@@ -79,6 +79,9 @@ func TestTimingProfileRequiresActualQualifiedVersionAndEffectiveReadback(t *test
 	}{
 		{"qualified", "ceph version 20.2.4 (abcdef) tentacle (stable)", `{"rbd_mirror_journal_poll_age":"1"}`, true, true},
 		{"qualified later patch", "ceph version 20.2.5 (abcdef) tentacle (stable)", `{"rbd_mirror_journal_poll_age":"1"}`, true, true},
+		{"19.2.7", "ceph version 19.2.7 (abcdef) tentacle (stable)", `{"rbd_mirror_journal_poll_age":"1"}`, true, true},
+		{"21.2.1", "ceph version 21.2.1 (abcdef) tentacle (stable)", `{"rbd_mirror_journal_poll_age":"1"}`, true, true},
+		{"Quincy", "ceph version 17.2.8 (abcdef) quincy (stable)", `{"rbd_mirror_journal_poll_age":"1"}`, false, false},
 		{"unqualified", "ceph version 19.2.5 (abcdef) squid (stable)", `{"rbd_mirror_journal_poll_age":"1"}`, false, false},
 		{"unqualified earlier patch", "ceph version 20.2.3 (abcdef) tentacle (stable)", `{"rbd_mirror_journal_poll_age":"1"}`, false, false},
 		{"prefix", "ceph version 20.2.40 (abcdef) tentacle (stable)", `{"rbd_mirror_journal_poll_age":"1"}`, false, false},
@@ -97,12 +100,10 @@ func TestTimingProfileRequiresActualQualifiedVersionAndEffectiveReadback(t *test
 					t.Fatal("unqualified version reached config readback", d.calls)
 				}
 				var op *ceph.OperationError
-				if !errors.Is(err, ceph.ErrUnsupported) || !errors.As(err, &op) || op.Kind != ceph.ErrUnsupported ||
-					op.Target != "rbd-mirror.west" || op.Version != strings.Fields(test.version)[2] ||
-					!strings.Contains(err.Error(), "(observed "+op.Version+")") || !strings.Contains(err.Error(), "qualified only") {
+				if !errors.Is(err, ceph.ErrNotImplemented) || errors.Is(err, ceph.ErrUnsupported) || !errors.As(err, &op) || op.Kind != ceph.ErrNotImplemented || op.Target != "rbd-mirror.west" || op.Version != strings.Fields(test.version)[2] || op.Capability == "" {
 					t.Fatalf("unexpected timing refusal: %v", err)
 				}
-			} else if errors.Is(err, ceph.ErrUnsupported) {
+			} else if errors.Is(err, ceph.ErrUnsupported) || errors.Is(err, ceph.ErrNotImplemented) {
 				t.Fatalf("qualified version classified as unsupported: %v", err)
 			}
 		})

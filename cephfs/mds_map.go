@@ -18,6 +18,14 @@ func mdsMapNative(native *fsbase.NativeIdentity) *mdsmap.Native {
 	return &mdsmap.Native{ID: native.ID, MetadataPool: native.MetadataPool}
 }
 
+func (f mdsFleet) nativePolicy(identity *fsbase.NativeIdentity) *mdsmap.Native {
+	n := mdsMapNative(identity)
+	if n != nil {
+		n.SingleFSOnly = singleFSOnly(f.core.Cluster())
+	}
+	return n
+}
+
 // mdsMapPools is the plain form of a pool identity read; nil stays nil.
 func mdsMapPools(pools *fsbase.NativePools) *mdsmap.Pools {
 	if pools == nil {

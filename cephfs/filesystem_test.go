@@ -23,6 +23,26 @@ import (
 
 var _ testcontainers.Container = (*MDS)(nil)
 
+func TestMultipleFilesystemsRefusedWithoutStandbyIsolation(t *testing.T) {
+	for _, version := range []string{"17.2.8", "18.2.0", "18.2.2"} {
+		ctr := &poolFixtureContainer{}
+		c := poolFixtureCluster(ctr, 2)
+		testhelper.TestSetCephVersion(c, version)
+		b := newCephFSBootstrap([]Config{{Name: "one"}, {Name: "two"}})
+		var refusal *ceph.OperationError
+		if err := b.Start(t.Context(), c); !errors.Is(err, ceph.ErrUnsupported) || !errors.As(err, &refusal) || refusal.Version != version || len(ctr.Calls) != 0 || len(Filesystems(c)) != 0 {
+			t.Fatalf("%s: initial refusal: %v, commands %v", version, err, ctr.Calls)
+		}
+	}
+	for version, want := range map[string]bool{"18.2.2": true, "18.2.4": false, "18.2.8": false, "19.2.0": false} {
+		c := poolFixtureCluster(&poolFixtureContainer{}, 2)
+		testhelper.TestSetCephVersion(c, version)
+		if singleFSOnly(c) != want {
+			t.Fatalf("%s: single filesystem only = %v, want %v", version, !want, want)
+		}
+	}
+}
+
 func TestCephFSConfigDefaultsAndIndependentPools(t *testing.T) {
 	config, err := normalizeCephFSConfig(Config{})
 	if err != nil || config.Name != "tc-cephfs" || config.MetadataPool.Name != "tc-cephfs-metadata" || config.DataPool.Name != "tc-cephfs-data" || config.ActiveMDS != 1 || config.StandbyMDS != 0 || config.StandbyReplay {
@@ -246,7 +266,7 @@ func TestCephFSScaleRejectsCountsBeforeNativeCommands(t *testing.T) {
 	for _, counts := range [][2]int{{0, 0}, {-1, 0}, {257, 0}, {1, -1}, {1, int(^uint(0) >> 1)}} {
 		control := &poolFixtureContainer{}
 		fs := newFilesystem(poolFixtureCluster(control, 2), Config{}, nil)
-		if err := fs.ScaleMDS(t.Context(), counts[0], counts[1]); err == nil || len(control.Calls) != 0 {
+		if err := fs.ScaleMDS(t.Context(), counts[0], counts[1]); err == nil || !strings.Contains(err.Error(), "active MDS count") || len(control.Calls) != 0 {
 			t.Fatalf("invalid count executed native commands: counts=%v error=%v calls=%v", counts, err, control.Calls)
 		}
 	}

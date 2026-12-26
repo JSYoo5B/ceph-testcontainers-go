@@ -31,7 +31,7 @@ func TestDiscoveryTrashScheduleBoundary(t *testing.T) {
 	script := `import subprocess,json
 
 def run(label,args):
- p=subprocess.run(args,capture_output=True,text=True,timeout=30)
+ p=subprocess.run(args,stdout=subprocess.PIPE,stderr=subprocess.PIPE,universal_newlines=True,timeout=30)
  print(json.dumps(dict(case=label,argv=args,code=p.returncode,out=p.stdout.strip(),err=p.stderr.strip())),flush=True)
  return p
 run('version',['ceph','--version'])

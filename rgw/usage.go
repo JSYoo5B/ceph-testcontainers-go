@@ -48,7 +48,7 @@ type UserUsage struct {
 //
 // Poll until the expected values appear. For an explicit synchronisation step
 // run gateway.Admin(ctx, "user", "stats", "--uid", user.ID(), "--sync-stats")
-// as separate setup. Redacted identity reads preserve ceph.ErrNativeFailure,
+// as separate setup. Redacted identity reads preserve ceph.ErrInvalidRequest, ceph.ErrNativeFailure,
 // ceph.ErrImageCapability and *ceph.NativeCommandUnstoppedError for Stop.
 //
 //purpose:observation
@@ -114,21 +114,29 @@ func rgwUserUsageReadError(ctx context.Context, err error) error {
 }
 
 // Keep the supervisor handle and canonical categories without forwarding
-// arbitrary service-map text or a native failure's diagnostic output.
+// arbitrary service-map text or a native failure's diagnostic output. What
+// gwbase says about a command that died of a signal or was stopped holds no
+// native output and is the only evidence of that run, so it is kept.
 func rgwReadError(ctx context.Context, err error, message string) error {
 	causes := []error{errors.New(message)}
 	var stop *ceph.NativeCommandUnstoppedError
 	if errors.As(err, &stop) {
 		causes = append(causes, stop)
 	}
+	report := ""
+	var diagnosis *gwbase.AdminDiagnosis
+	if errors.As(err, &diagnosis) && diagnosis.Report != "" {
+		report = "; " + diagnosis.Report
+	}
 	var failure *ceph.NativeFailure
 	if errors.As(err, &failure) {
 		safe := &ceph.NativeFailure{Program: "radosgw-admin", ExitCode: failure.ExitCode, Errno: failure.Errno}
-		causes[0] = fmt.Errorf("%s: %w; native output is redacted", message, safe)
+		causes[0] = fmt.Errorf("%s: %w%s; native output is redacted", message, safe, report)
 	} else if errors.Is(err, ceph.ErrNativeFailure) {
+		causes[0] = errors.New(message + report)
 		causes = append(causes, ceph.ErrNativeFailure)
 	}
-	for _, kind := range []error{ceph.ErrImageCapability, ceph.ErrEnvironmentUnavailable, context.Canceled, context.DeadlineExceeded} {
+	for _, kind := range []error{ceph.ErrInvalidRequest, ceph.ErrImageCapability, ceph.ErrEnvironmentUnavailable, context.Canceled, context.DeadlineExceeded} {
 		if errors.Is(err, kind) || ctx.Err() == kind {
 			causes = append(causes, kind)
 		}

@@ -1,9 +1,11 @@
 package multisite
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
@@ -60,7 +62,7 @@ func (g *SyncGroup) Apply(ctx context.Context) error {
 	if g.scope.Bucket != "" {
 		return nil
 	}
-	base := gwbase.AfterPlacementCommits(master.cluster, f.syncBase)
+	base := f.policyBaseline(current)
 	want, err := f.ownedPeriod(base)
 	if err != nil {
 		return err
@@ -68,7 +70,7 @@ func (g *SyncGroup) Apply(ctx context.Context) error {
 	if !syncPeriodPolicyOwned(current, base, want) {
 		return servicehook.Invalid(errors.New("RGW current period changed outside this fixture"))
 	}
-	if err := f.checkStoredZonegroups(ctx, master, want); err != nil {
+	if err := f.checkStoredZonegroups(ctx, master, want, ""); err != nil {
 		return err
 	}
 	if !syncPeriodPolicyEqual(current, want) {
@@ -87,8 +89,10 @@ func (g *SyncGroup) Apply(ctx context.Context) error {
 // checkStoredZonegroups requires every zonegroup of want to be stored exactly
 // as want has it: period update reflects every stored zonegroup, not only the
 // selected one, so each native config is checked before the master is asked
-// to construct the staging map.
-func (f *Fixture) checkStoredZonegroups(ctx context.Context, master *rgwZoneState, want map[string]any) error {
+// to construct the staging map. A zonegroup that has already lost the zone
+// with the ID leaving, and nothing else, is accepted too; an empty leaving
+// accepts no difference.
+func (f *Fixture) checkStoredZonegroups(ctx context.Context, master *rgwZoneState, want map[string]any, leaving string) error {
 	for _, stored := range syncPeriodGroups(want) {
 		name, _ := stored["name"].(string)
 		data, err := f.syncPolicyAdmin(ctx, master, name, "zonegroup", "get")
@@ -99,11 +103,36 @@ func (f *Fixture) checkStoredZonegroups(ctx context.Context, master *rgwZoneStat
 		if err != nil {
 			return err
 		}
-		if !reflect.DeepEqual(actual, stored) {
+		if !reflect.DeepEqual(actual, stored) && (leaving == "" || !sameZonegroupWithoutZone(stored, actual, leaving)) {
 			return servicehook.Invalid(errors.New("RGW stored zonegroup has unrelated pending policy or topology"))
 		}
 	}
 	return nil
+}
+
+// sameZonegroupWithoutZone reports whether after is before without the zone
+// with the ID leaving. `zonegroup remove` also recomputes log_data of the
+// remaining zones from their number, so that member is not compared.
+func sameZonegroupWithoutZone(before, after map[string]any, leaving string) bool {
+	before, after = syncJSONClone(before), syncJSONClone(after)
+	zones, _ := before["zones"].([]any)
+	remaining := slices.DeleteFunc(slices.Clone(zones), func(zone any) bool {
+		object, _ := zone.(map[string]any)
+		return object["id"] == leaving
+	})
+	if len(remaining) == len(zones) {
+		return false
+	}
+	before["zones"] = remaining
+	for _, group := range []map[string]any{before, after} {
+		zones, _ := group["zones"].([]any)
+		for _, zone := range zones {
+			if object, ok := zone.(map[string]any); ok {
+				delete(object, "log_data")
+			}
+		}
+	}
+	return reflect.DeepEqual(before, after)
 }
 
 // publishSyncPeriod stages and commits want on the master and returns the
@@ -115,6 +144,7 @@ func (f *Fixture) publishSyncPeriod(ctx context.Context, master *rgwZoneState, c
 	if err != nil {
 		return nil, err
 	}
+	gwbase.AlignPromotionMarkers(staging, current)
 	if staging != nil && !syncPeriodPolicyOwned(staging, current, want) {
 		return nil, servicehook.Invalid(errors.New("RGW existing staging period contains unrelated policy; refusing overwrite"))
 	}
@@ -217,24 +247,24 @@ func (f *Fixture) recordTopologyCommit(ctx context.Context) error {
 	if f.syncBase == nil {
 		return nil
 	}
-	master, current, err := f.syncPolicyMaster(ctx)
+	_, current, err := f.syncPolicyMaster(ctx)
 	if err != nil {
 		return err
 	}
-	base := gwbase.AfterPlacementCommits(master.cluster, f.syncBase)
+	base := f.policyBaseline(current)
 	want, err := f.ownedPeriod(base)
 	if err != nil {
 		return err
 	}
 	if !samePoliciesAfterTopology(base, current) && !samePoliciesAfterTopology(want, current) {
-		return servicehook.Invalid(errors.New("RGW topology commit changed unrelated policy"))
+		return errors.New("RGW topology commit changed unrelated policy")
 	}
 	f.syncBase = current
 	return nil
 }
 
 func samePoliciesAfterTopology(before, after map[string]any) bool {
-	old, next := syncPeriodPolicy(before), syncPeriodPolicy(after)
+	old, next := gwbase.PeriodPolicy(before), gwbase.PeriodPolicy(after)
 	previous := syncPeriodGroups(old)
 	actual := syncPeriodGroups(next)
 	for _, group := range previous {
@@ -259,4 +289,134 @@ func samePoliciesAfterTopology(before, after map[string]any) bool {
 		delete(pm, "short_zone_ids")
 	}
 	return reflect.DeepEqual(old, next)
+}
+
+// Joining zones publish from the committed period and overwrite local edits.
+// Compare confirmed intent (including removals) to the last publication.
+func (f *Fixture) requireAppliedPolicy() error {
+	for _, state := range f.syncOwned {
+		if state.pending != nil {
+			return servicehook.Invalid(errors.New("resolve pending RGW sync policy before adding zones"))
+		}
+	}
+	if f.syncBase != nil {
+		want, err := f.ownedPeriod(f.syncBase)
+		if err != nil {
+			return err
+		}
+		if !syncPeriodPolicyEqual(want, f.syncBase) {
+			return servicehook.Invalid(errors.New("apply RGW sync policy before adding zones"))
+		}
+	}
+	return nil
+}
+
+// requireRecordedPolicy refuses a committed period that holds a policy change
+// the fixture did not record, because recordTopologyCommit would refuse it
+// after the topology has changed. leaving is the ID of the zone whose removal
+// an earlier attempt began, or empty: that attempt can have committed the
+// detachment and lost the reply, so the absence of this zone is accepted.
+func (f *Fixture) requireRecordedPolicy(current map[string]any, leaving string) error {
+	if f.syncBase == nil {
+		return nil
+	}
+	base := f.policyBaseline(current)
+	if syncPeriodPolicyEqual(base, current) || leaving != "" && samePolicyWithoutZone(base, current, leaving) {
+		return nil
+	}
+	return servicehook.Invalid(errors.New("RGW current period changed outside this fixture"))
+}
+
+// samePolicyWithoutZone reports whether after has the policy of before except
+// that one zonegroup has lost the zone with the ID leaving. A period update
+// also rebuilds short_zone_ids from the zones, so that member is not compared.
+func samePolicyWithoutZone(before, after map[string]any, leaving string) bool {
+	old, next := gwbase.PeriodPolicy(before), gwbase.PeriodPolicy(after)
+	previous, actual := syncPeriodGroups(old), syncPeriodGroups(next)
+	if !slices.EqualFunc(previous, actual, func(a, b map[string]any) bool {
+		return reflect.DeepEqual(a, b) || sameZonegroupWithoutZone(a, b, leaving)
+	}) {
+		return false
+	}
+	for _, doc := range []map[string]any{old, next} {
+		pm := doc["period_map"].(map[string]any)
+		delete(pm, "zonegroups")
+		delete(pm, "short_zone_ids")
+	}
+	return reflect.DeepEqual(old, next)
+}
+
+// A placement is recorded on the cluster that was master at publication.
+// Merge the histories by realm epoch, keeping publication order within a
+// single master term. Include a just-detached writer until its topology
+// commit has advanced syncBase.
+func (f *Fixture) policyBaseline(current map[string]any) map[string]any {
+	zones := f.zoneStates()
+	for _, removal := range f.topology.removed {
+		if removal.detached && !removal.converged {
+			zones = append(zones, removal.state)
+		}
+	}
+	var changes [][2]map[string]any
+	for _, zone := range zones {
+		if zone != nil && zone.cluster != nil {
+			changes = append(changes, gwbase.PlacementCommits(zone.cluster)...)
+		}
+	}
+	slices.SortStableFunc(changes, func(a, b [2]map[string]any) int {
+		_, left, _ := syncCommittedPeriodIdentity(a[0])
+		_, right, _ := syncCommittedPeriodIdentity(b[0])
+		return cmp.Compare(left, right)
+	})
+	base := f.syncBase
+	currentID, currentRealm, _ := syncCommittedPeriodIdentity(current)
+	currentEpoch, _ := syncCommittedPeriodEpoch(current)
+	for _, change := range changes {
+		before, after := change[0], change[1]
+		id, realm, err := syncCommittedPeriodIdentity(after)
+		epoch, epochErr := syncCommittedPeriodEpoch(after)
+		if err != nil || epochErr != nil || realm > currentRealm ||
+			realm == currentRealm && (id != currentID || epoch > currentEpoch) {
+			continue
+		}
+		// Never adopt unrelated edits that preceded a verified placement.
+		projected, promoted := promotedBaseline(base, before)
+		if reflect.DeepEqual(base, before) || promoted && syncPeriodPolicyEqual(projected, before) {
+			base = after
+		}
+	}
+	result, _ := promotedBaseline(base, current)
+	return result
+}
+
+// A promotion forks a new period and records metadata log markers, even
+// when the next promotion returns to the original master. Borrow only the
+// validated master fields. Keep all other fields from the owned baseline.
+func promotedBaseline(base, current map[string]any) (map[string]any, bool) {
+	oldID, oldEpoch, oldErr := syncCommittedPeriodIdentity(base)
+	id, epoch, err := syncCommittedPeriodIdentity(current)
+	if oldErr != nil || err != nil || epoch <= oldEpoch || id == oldID {
+		return base, false
+	}
+	result := syncJSONClone(base)
+	copyFields := func(dst, src map[string]any, fields ...string) {
+		for _, key := range fields {
+			if value, ok := src[key]; ok {
+				dst[key] = value
+			} else {
+				delete(dst, key)
+			}
+		}
+	}
+	copyFields(result, current, "master_zone", "master_zonegroup", "sync_status")
+	actualGroups := syncPeriodGroups(current)
+	for _, group := range syncPeriodGroups(result) {
+		for _, actual := range actualGroups {
+			if group["id"] == actual["id"] {
+				copyFields(group, actual, "master_zone", "endpoints", "is_master")
+				break
+			}
+		}
+	}
+	return result, true
 }

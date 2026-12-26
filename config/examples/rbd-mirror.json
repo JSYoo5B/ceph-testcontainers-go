@@ -1,0 +1,9 @@
+{
+  "Version": 1,
+  "Source": "east",
+  "Destination": "west",
+  "Pool": "tc-rbd-mirror",
+  "Scope": "image",
+  "Mode": "snapshot",
+  "DaemonCount": 1
+}

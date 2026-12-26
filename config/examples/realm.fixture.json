@@ -1,0 +1,31 @@
+{
+  "cephtestcontainers": "v1",
+  "RGWMultisite": {
+    "TopologyConfig": {
+      "Realm": "example",
+      "MasterZonegroup": "us",
+      "Zonegroups": [
+        {
+          "Name": "eu",
+          "MasterZone": "c",
+          "Zones": [
+            {
+              "Name": "c",
+              "Cluster": "europe"
+            }
+          ]
+        },
+        {
+          "Name": "us",
+          "MasterZone": "a",
+          "Zones": [
+            {
+              "Name": "a",
+              "Cluster": "america"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

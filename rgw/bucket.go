@@ -51,7 +51,8 @@ type BucketStats struct {
 // access refusals on the bucket read match fs.ErrNotExist and fs.ErrPermission
 // respectively. An unclassified failure cannot establish absence.
 // Redacted failures retain ceph.ErrImageCapability, ceph.ErrNativeFailure
-// and *ceph.NativeCommandUnstoppedError for Stop.
+// and *ceph.NativeCommandUnstoppedError for Stop, and their text keeps what
+// Gateway.Admin reports of a command that died of a signal or was stopped.
 //
 //purpose:observation
 func (u *User) BucketStats(ctx context.Context, name string) (BucketStats, error) {
@@ -82,19 +83,23 @@ func (u *User) withBucket(ctx context.Context, name string, fn func(bucketReader
 	if !gwbase.RateLimitBucket.Valid(name) {
 		return servicehook.Invalid(errors.New("invalid RGW bucket name"))
 	}
-	var admitted bool
-	err := u.withGateway(ctx, func(ctx context.Context, g *gwbase.Core, user *gwbase.User, native *gwbase.NativeUser) error {
-		b, err := newBucketReader(ctx, g, user, native, name)
-		if err != nil {
+	user, a, err := u.admitGateway(ctx)
+	if err != nil {
+		return err
+	}
+	defer a.Done()
+	native, err := a.Gateway.OwnedUser(a.Ctx, user)
+	var b bucketReader
+	if err == nil {
+		b, err = newBucketReader(a.Ctx, a.Gateway, user, native, name)
+	}
+	if err != nil {
+		if errors.Is(err, ceph.ErrInvalidRequest) {
 			return err
 		}
-		admitted = true
-		return fn(b)
-	})
-	if !admitted && err != nil && !errors.Is(err, ceph.ErrInvalidRequest) {
-		return rgwUserUsageReadError(ctx, err)
+		return rgwUserUsageReadError(a.Ctx, err)
 	}
-	return err
+	return fn(b)
 }
 
 func newBucketReader(ctx context.Context, g *gwbase.Core, user *gwbase.User, native *gwbase.NativeUser, name string) (bucketReader, error) {

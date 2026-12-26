@@ -5,6 +5,12 @@ import "errors"
 // nativeOSDMap is the shared wire shape for osd dump. Projections check the
 // sections they consume so an unrelated optional section can be absent.
 type nativeOSDMap struct {
+	Stretch *struct {
+		Enabled    *bool `json:"stretch_mode_enabled"`
+		Buckets    *int  `json:"stretch_bucket_count"`
+		Degraded   *int  `json:"degraded_stretch_mode"`
+		Recovering *int  `json:"recovering_stretch_mode"`
+	} `json:"stretch_mode"`
 	FSID  *string `json:"fsid"`
 	Epoch *uint32 `json:"epoch"`
 	Pools *[]struct {
@@ -57,6 +63,8 @@ func decodeOSDMap(data []byte) (nativeOSDMap, error) {
 // nativePoolFields is shared by osd dump and osd pool ls detail. Those
 // commands use different keys for the numeric pool ID.
 type nativePoolFields struct {
+	Stretch            *bool   `json:"is_stretch_pool"`
+	PeeringBuckets     *int    `json:"peering_crush_bucket_count"`
 	Name               *string `json:"pool_name"`
 	Type               *uint8  `json:"type"`
 	Size               *uint8  `json:"size"`
@@ -74,15 +82,19 @@ type nativePoolFields struct {
 	MaxObjects         *uint64 `json:"quota_max_objects"`
 }
 
-func (pool nativePoolFields) state(id int64) (PoolState, error) {
-	if pool.Type == nil || pool.Size == nil || *pool.Size == 0 || pool.MinSize == nil || *pool.MinSize == 0 || pool.PGNum == nil || int(*pool.PGNum) < 1 || pool.CRUSHRule == nil || pool.AutoscaleMode == nil || pool.ErasureCodeProfile == nil || pool.Flags == nil || pool.MaxBytes == nil || pool.MaxObjects == nil {
+func (pool nativePoolFields) validIdentity(id *int64) bool {
+	return pool.Name != nil && *pool.Name != "" && id != nil && *id >= 0
+}
+
+func (pool nativePoolFields) state(id *int64) (PoolState, error) {
+	if !pool.validIdentity(id) || pool.Type == nil || pool.Size == nil || *pool.Size == 0 || pool.MinSize == nil || *pool.MinSize == 0 || pool.PGNum == nil || int(*pool.PGNum) < 1 || pool.CRUSHRule == nil || pool.AutoscaleMode == nil || pool.ErasureCodeProfile == nil || pool.Flags == nil || pool.MaxBytes == nil || pool.MaxObjects == nil {
 		return PoolState{}, errors.New("incomplete native pool policy")
 	}
 	kind, err := poolKind(int(*pool.Type))
 	if err != nil {
 		return PoolState{}, errors.New("incomplete native pool policy")
 	}
-	result := PoolState{ID: id, Name: *pool.Name, Type: kind, Size: int(*pool.Size), MinSize: int(*pool.MinSize), PGNum: int(*pool.PGNum),
+	result := PoolState{ID: *id, Name: *pool.Name, Type: kind, Size: int(*pool.Size), MinSize: int(*pool.MinSize), PGNum: int(*pool.PGNum),
 		CRUSHRuleID: int(*pool.CRUSHRule), CRUSHRule: int(*pool.CRUSHRule), AutoscaleMode: *pool.AutoscaleMode, ErasureCodeProfile: *pool.ErasureCodeProfile,
 		Flags: *pool.Flags, Quota: PoolQuota{MaxBytes: *pool.MaxBytes, MaxObjects: *pool.MaxObjects}}
 	// Progress fields are optional; an omitted value remains zero.

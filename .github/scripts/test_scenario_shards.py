@@ -21,17 +21,20 @@ import periodic_selection
 import report_test_failures as failure_reporter
 import required_ci as command_gate
 import run_image_matrix as runner
+import runner_stall
 import tag_scenarios as engine
 
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
-# The runtime job's budget: a release candidate keeps a second one for its
-# retry of failed tests.
-RUNTIME_TIMEOUT = "${{ inputs.require_profiles && matrix.retry_job_timeout || matrix.job_timeout }}"
-# The release candidate runs whose first native failure a retry judges.
-RELEASE_RETRY = "${{ inputs.require_profiles && matrix.category != 'optional' }}"
+# The runtime job's budget: a run that can retry failed tests keeps a second
+# one for it.
+RUNTIME_TIMEOUT = "${{ (inputs.require_profiles || inputs.retry_stalls) && matrix.retry_job_timeout || matrix.job_timeout }}"
+# The runs whose first native failure a retry judges: a release candidate's,
+# and one during a recorded runner storage stall where the caller retries it.
+RETRIED = ("inputs.require_profiles && matrix.category != 'optional' || inputs.retry_stalls && "
+           "hashFiles('artifacts/scenario/native/" + runner_stall.VERDICT_FILE + "') != ''")
 # The failure reports run for a failed job and for a retried first failure.
 FAILED_NATIVE = "failure() || steps.native.outcome == 'failure'"
 
@@ -81,7 +84,7 @@ class PublicBlockIOQualificationTests(unittest.TestCase):
         self.assertNotIn('Fatal', selection)
         self.assertIn('blockio.Run(ctx, blockIOHelperImage(t),', helpers)
         library = (ROOT / 'fault/blockio/blockio.go').read_text()
-        self.assertIn('const HelperImage = "ghcr.io/jsyoo5b/ceph-testcontainers-images:extension-blockio-v1"\n',
+        self.assertIn('const HelperImage = "ghcr.io/jsyoo5b/ceph-testcontainers-blockio:v1"\n',
                       library)
 
     def test_no_workflow_action_or_script_builds_the_helper(self):
@@ -218,7 +221,7 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
     # The release lines, at their current supported patch, and check names
     # that the per-release caller jobs had before SUPPORTED_RELEASES
     # generated them. They must stay covered.
-    HISTORICAL_RELEASES = {"20.2.5": "tentacle", "19.2.7": "squid"}
+    HISTORICAL_RELEASES = {"20.2.6": "tentacle", "19.2.8": "squid"}
     PERIODIC, RELEASE_MATRIX = "periodic.yml", "release-matrix.yml"
     # The pull request comment command: issue_comment only.
     COMMAND = "ci-command.yml"
@@ -287,7 +290,7 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         return jobs
 
     def assert_release_caller(self, jobs, scope, prefix):
-        """A release-matrix workflow expands SUPPORTED_RELEASES in its
+        """A release-matrix workflow expands its selected lines in its
         releases job and calls tagged-runtime once per entry of that matrix."""
         releases, runtime = jobs["releases"], jobs["runtime"]
         command = shlex.split(run_command(engine_step(steps(releases), "releases")))
@@ -313,7 +316,7 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         self.assertEqual(scalar(runtime, "networks"), "all")
         self.assertNotIn("changed_since", runtime)
         # The generated callers keep each historical job's check name.
-        entries = engine.release_matrix(scope, prefix)
+        entries = engine.release_matrix(scope, prefix, allocation=self.ALLOCATION[prefix])
         expected = {value[2]: (value[0], value[1]) for value in self.matrix_jobs(prefix).values()
                     if scope == "all" or value[1] != runner.RELEASE}
         names = {entry["check_name"]: (entry["category"], entry["release"]) for entry in entries}
@@ -328,14 +331,14 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         bound = [category for category in engine.RUNTIME_CATEGORIES if category != "environment"]
         before = engine.runtime_cells(self.plan, [(release, category) for release in self.HISTORICAL_RELEASES
                                                   for category in bound] + [(None, "environment")])
-        callers = [(entry["release"], entry["category"]) for entry in engine.release_matrix("all", "Periodic")]
+        callers = [(entry["release"], entry["category"]) for entry in engine.release_matrix("all", "Release matrix")]
         after = engine.runtime_cells(self.plan, callers + [(None, "environment")])
         self.assertEqual(engine.coverage_difference(before, after)["missing"], [])
         self.assertEqual(after, engine.required_cells(self.plan, runner.RELEASES))
         self.assertEqual(max(after.values()), 1)
         for scope in engine.RELEASE_SCOPES:
             with self.subTest(scope=scope):
-                report = engine.releases_report(self.plan, scope, "Periodic")
+                report = engine.releases_report(self.plan, scope, "Release matrix")
                 self.assertTrue(report["passed"], report)
                 self.assertEqual((report["missing"], report["extra"]), ([], []))
         others = {entry["release"] for entry in engine.release_matrix("others", "Release matrix")}
@@ -347,16 +350,63 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         self.assertEqual(current, engine.required_cells(self.plan, [runner.RELEASE]))
 
     def test_umbrella_runs_every_release_bound_category_in_both_scopes(self):
-        self.assertEqual(runner.CODENAMES, {"20.2.5": "tentacle", "21.2.1": "umbrella", "19.2.7": "squid"})
-        self.assertEqual(runner.RELEASES["21.2.1"], "quay.io/ceph/ceph:v21.2.1")
-        self.assertEqual(runner.RELEASE, "20.2.5")
+        self.assertEqual(runner.CODENAMES, {"20.2.6": "tentacle", "21.2.2": "umbrella", "19.2.8": "squid"})
+        for release in runner.CODENAMES:
+            self.assertEqual(runner.RELEASES[release], "quay.io/ceph/ceph:v" + release)
+        self.assertEqual(runner.RELEASE, "20.2.6")
         categories = set(engine.RUNTIME_CATEGORIES) - {"environment"}
         for scope in ("all", "others"):
-            entries = [entry for entry in engine.release_matrix(scope, "Periodic")
-                       if entry["release"] == "21.2.1"]
+            entries = [entry for entry in engine.release_matrix(scope, "Release matrix")
+                       if entry["release"] == "21.2.2"]
             self.assertEqual({entry["category"] for entry in entries}, categories)
             self.assertEqual(len(entries), len(categories))
             self.assertTrue(all(entry["codename"] == "umbrella" for entry in entries))
+
+    def test_full_plans_follow_qualification_without_losing_compatibility(self):
+        active = ["20.2.6", "21.2.2", "19.2.8"]
+        representatives = active + ["18.2.8"]
+
+        def check(allocation, releases, limits):
+            report = engine.releases_report(self.plan, "all", allocation, allocation)
+            self.assertTrue(report["passed"], report)
+            self.assertEqual(report["releases"], releases)
+            self.assertEqual(set(report["images"]), set(releases))
+            self.assertEqual(report["coverage"]["callers"], 4 * len(releases) + 1)
+            expected = engine.required_cells(self.plan, releases)
+            self.assertEqual(report["cells"], len(expected))
+            self.assertEqual(max(expected.values()), 1)
+            for version in releases:
+                callers = [e for e in report["include"] if e["release"] == version]
+                self.assertEqual([e["max_parallel"] for e in callers], limits)
+            return report["coverage"]["digest"]
+
+        today = check("release", active, [3, 3, 2, 2])
+        periodic = check("periodic", representatives, [1] * 4)
+        future = tuple(line._replace(qualifies=False) if line.codename == "squid" else line
+                       for line in runner.LINES)
+        with mock.patch.object(runner, "LINES", future):
+            self.assertNotEqual(check("release", active[:2], [4, 5, 3, 3]), today)
+            self.assertEqual(check("periodic", representatives, [1] * 4), periodic)
+            supported, historical = periodic_selection.cell_pools()
+            for source in periodic_selection.SOURCES:
+                self.assertNotIn(("19.2.8", source), supported)
+                self.assertIn(("19.2.8", source), historical)
+
+    def test_missing_line_duplicate_caller_and_extra_line_fail_full_coverage(self):
+        for allocation in engine.ALLOCATIONS:
+            entries = engine.release_matrix("all", allocation, allocation=allocation)
+            for changed, difference in ((entries[:-4], "missing"), (entries + entries[:1], "extra")):
+                with mock.patch.object(engine, "release_matrix", return_value=changed):
+                    report = engine.releases_report(self.plan, "all", allocation, allocation)
+                    self.assertFalse(report["passed"])
+                    self.assertTrue(report[difference])
+        with mock.patch.object(engine, "release_matrix", return_value=entries):
+            report = engine.releases_report(self.plan, "all", "Release matrix")
+            self.assertFalse(report["passed"])
+            self.assertEqual({release for release, _ in report["extra"]}, {"18.2.8"})
+        for version in ("17.2.8", "16.2.15", "15.2.17"):
+            with self.assertRaises(ValueError):
+                engine.runtime_cells(self.plan, [(version, "short")])
 
     def test_a_rehearsal_runs_one_category_of_the_current_release(self):
         """A promotion rehearsal tries the candidate record and the reuse
@@ -392,24 +442,24 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
 
     def test_coverage_difference_names_missing_duplicate_and_unknown_release_cells(self):
         required = engine.required_cells(self.plan, runner.RELEASES)
-        callers = [(entry["release"], entry["category"]) for entry in engine.release_matrix("all", "Periodic")]
+        callers = [(entry["release"], entry["category"]) for entry in engine.release_matrix("all", "Release matrix")]
         environment = [(None, "environment")]
         short = [profile["id"] for profile in engine.select_required_plan(self.plan, "short")["include"]]
         dropped = engine.coverage_difference(required, engine.runtime_cells(
-            self.plan, [caller for caller in callers if caller != ("19.2.7", "short")] + environment))
+            self.plan, [caller for caller in callers if caller != ("19.2.8", "short")] + environment))
         self.assertEqual(sorted(cell[1] for cell in dropped["missing"]), sorted(short))
-        self.assertEqual({cell[0] for cell in dropped["missing"]}, {"19.2.7"})
+        self.assertEqual({cell[0] for cell in dropped["missing"]}, {"19.2.8"})
         self.assertEqual(dropped["extra"], [])
         duplicated = engine.coverage_difference(required, engine.runtime_cells(
-            self.plan, callers + [("20.2.5", "recovery")] + environment))
+            self.plan, callers + [("20.2.6", "recovery")] + environment))
         self.assertEqual(duplicated["missing"], [])
         self.assertEqual(len(duplicated["extra"]), len(engine.select_required_plan(self.plan, "recovery")["include"]))
         moved = engine.coverage_difference(required, engine.runtime_cells(
-            self.plan, [("20.2.5" if caller == ("19.2.7", "topology") else caller[0], caller[1]) for caller in callers]
+            self.plan, [("20.2.6" if caller == ("19.2.8", "topology") else caller[0], caller[1]) for caller in callers]
             + environment))
         self.assertTrue(moved["missing"] and moved["extra"])
         # An unlisted patch or release is refused, never mapped to a row.
-        for release in ("20.2.4", "21.2.0", "21.2.2", ""):
+        for release in ("20.2.4", "20.2.5", "19.2.7", "21.2.0", "21.2.1", "21.2.3", ""):
             with self.subTest(release=release), self.assertRaises(ValueError):
                 engine.runtime_cells(self.plan, [(release, "short")])
         with self.assertRaises(ValueError):
@@ -461,9 +511,9 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
             with self.subTest(workflow=filename):
                 workflow = self.workflows[filename]
                 self.assertRegex(workflow, r"(?m)^name: " + re.escape(name) + r"$")
-                types = ("    types: [opened, synchronize, reopened, edited, labeled]\n" if filename in self.SCOPED
-                         else "    types: [opened, synchronize, reopened, edited, labeled, unlabeled]\n" if filename in self.OPT_IN
-                         else "    types: [opened, synchronize, reopened, edited]\n")
+                types = ("    types: [opened, synchronize, reopened, labeled]\n" if filename in self.SCOPED
+                         else "    types: [opened, synchronize, reopened, labeled, unlabeled]\n" if filename in self.OPT_IN
+                         else "    types: [opened, synchronize, reopened]\n")
                 self.assertIn("\non:\n  push:\n    branches: [develop]\n    paths-ignore:\n" + ignored +
                               "  pull_request:\n    branches: [develop]\n" + types + "    paths-ignore:\n" + ignored + "  workflow_dispatch:\n", workflow)
                 group = "${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}"
@@ -503,7 +553,7 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
                     self.assertNotIn("changed_head", callers[0])
                     self.assertIn("select_declarations", callers[0])
                 else:
-                    self.assertNotRegex(callers[0], r"(?m)^    if:")
+                    self.assertNotIn("    if:", callers[0])
                     self.assertNotIn("changed_since", callers[0])
                     self.assertNotIn("changed_head", callers[0])
                     self.assertNotIn("select_declarations", callers[0])
@@ -637,6 +687,93 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
             self.assert_release_caller(jobs, "all", "Periodic")
             self.assertNotRegex(workflow, r"\bTest[A-Z][A-Za-z0-9_]*")
 
+    def workflow_event(self, event_name, action=None, ref="refs/pull/7/merge",
+                       filename=None, docs_only="false"):
+        """What one event does in a workflow, by the workflow's own
+        expressions: each job's result (every job that runs succeeds), each
+        job's name and the run's concurrency group."""
+        filename = filename or self.RELEASE_MATRIX
+        workflow = self.workflows[filename]
+        target = "main" if filename == self.RELEASE_MATRIX else "develop"
+        github = {"workflow": workflow.splitlines()[0].removeprefix("name: "), "event_name": event_name,
+                  "ref": ref, "run_id": "99",
+                  "ref_name": "7/merge" if event_name == "pull_request" else ref.rsplit("/", 1)[-1],
+                  "base_ref": target if event_name == "pull_request" else "", "event": {}}
+        if event_name == "pull_request":
+            github["event"] = {"action": action, "pull_request": {"number": 7}}
+        outputs = {"releases": {"count": "3", "matrix": "{}"}, "reuse": {"reused": "false"}}
+        outputs["changes"] = {"docs_only": docs_only}
+        results, names = {}, {}
+        for job, text in self.jobs[filename].items():
+            header = text.split("    steps:", 1)[0].split("    strategy:", 1)[0].split("    with:", 1)[0]
+            needs = re.search(r"(?m)^    needs:\s*(.*)$", header)
+            needs = {need: {"result": results[need], "outputs": outputs.get(need, {}) if results[need] == "success"
+                            else {}} for need in (re.findall(r"[a-z_-]+", needs[1]) if needs else [])}
+            context = {"github": github, "needs": needs, "matrix": {"go": "1.26.x"}}
+            succeeded = all(need["result"] == "success" for need in needs.values())
+            condition = re.search(r"(?m)^    if:\s*(.*)$", header)
+            condition = re.sub(r"^\$\{\{(.*)\}\}$", r"\1", folded(header, "if")) if condition else "success()"
+            if not re.search(r"\b(always|cancelled|success|failure)\(\)", condition):
+                # GitHub's implicit status check.
+                condition = "success() && (" + condition + ")"
+            runs = Expression.truthy(Expression(condition, context, succeeded).evaluate())
+            results[job] = "success" if runs else "skipped"
+            name = re.search(r"(?m)^    name:\s*(.*)$", header)[1]
+            # A docs-only skip can expose the raw job name on GitHub.
+            names[job] = name if not runs and filename == "code.yml" else interpolate(name, context)
+        group = re.search(r"(?m)^  group:\s*(.*)$", workflow.split("\nconcurrency:\n", 1)[1])[1]
+        return results, names, interpolate(group, {"github": github})
+
+    def test_code_checks_on_docs_only_pull_requests(self):
+        for action in ("opened", "synchronize", "reopened"):
+            with self.subTest(action=action):
+                results, names, _ = self.workflow_event("pull_request", action, filename="code.yml", docs_only="true")
+                self.assertEqual({job: names[job] for job, result in results.items() if result == "skipped"},
+                                 {"race": "Race detector", "static": "Vet, compile and CI tooling",
+                                  "tag-coverage": "Compiled tag coverage and helpers"})
+                full, _, _ = self.workflow_event("pull_request", action, filename="code.yml")
+                self.assertEqual(set(full.values()), {"success"})
+
+    def test_pull_request_edits_never_start_a_run(self):
+        # A job condition is too late. Even an all-skipped run can hide
+        # required checks on the same head.
+        for filename in ("code.yml", *self.ENTRY_POINTS, "required-short.yml", self.RELEASE_MATRIX):
+            with self.subTest(workflow=filename):
+                workflow = self.workflows[filename]
+                self.assertNotRegex(workflow, r"(?m)^[^#\n]*\bedited\b")
+                self.assertNotIn("github.event.changes.base", workflow)
+                self.assertNotIn("(text edit)", workflow)
+
+    def test_development_pull_request_jobs(self):
+        for filename in (*self.ENTRY_POINTS, "required-short.yml"):
+            for action in ("opened", "synchronize", "reopened"):
+                with self.subTest(workflow=filename, action=action):
+                    results, names, group = self.workflow_event("pull_request", action, filename=filename)
+                    self.assertEqual({job for job, result in results.items() if result == "skipped"},
+                                     {"selected-scenarios"} if filename == "short.yml" else set())
+                    if filename == "required-short.yml":
+                        self.assertEqual(names["required"], "Required Short checks")
+                        self.assertEqual(group, "required-short-7")
+
+    def test_release_matrix_qualifies_pull_requests_and_pushes(self):
+        qualified = {"releases": "success", "reuse": "skipped", "runtime": "success", "environment": "success",
+                     "validated": "success", "receipt": "success"}
+        for action in ("opened", "synchronize", "reopened"):
+            with self.subTest(action=action):
+                results, names, group = self.workflow_event("pull_request", action)
+                self.assertEqual(results, qualified)
+                self.assertEqual(names["validated"], "Release candidate validated (main)")
+                # It replaces the PR's run in progress.
+                self.assertEqual(group, "Release matrix-pull_request-7")
+        results, names, group = self.workflow_event("push", ref="refs/heads/main")
+        self.assertEqual(results, dict(qualified, reuse="success", receipt="skipped"))
+        self.assertEqual(names["validated"], "Release candidate validated (main)")
+        self.assertEqual(group, "Release matrix-push-refs/heads/main")
+        results, names, group = self.workflow_event("workflow_dispatch", ref="refs/heads/main")
+        self.assertEqual(results, dict(qualified, receipt="skipped"))
+        self.assertEqual(names["validated"], "Manual release matrix (main)")
+        self.assertEqual(group, "Release matrix-workflow_dispatch-99")
+
     def test_release_matrix_entry_point_and_promotion_evidence(self):
         with self.subTest(workflow=self.RELEASE_MATRIX):
             workflow = self.workflows[self.RELEASE_MATRIX]
@@ -645,7 +782,7 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
             # Only publication targets run release qualification.
             pushed = "    branches: [main, 'support/**', rehearsal/promotion]\n"
             self.assertIn("\non:\n  push:\n" + pushed + "  pull_request:\n" + branches +
-                          "    types: [opened, synchronize, reopened, edited]\n  workflow_dispatch:\n", workflow)
+                          "    types: [opened, synchronize, reopened]\n  workflow_dispatch:\n", workflow)
             self.assertNotIn("paths", workflow)
             self.assertEqual(scalar(workflow, "cancel-in-progress"), "true")
             jobs = self.jobs[self.RELEASE_MATRIX]
@@ -659,14 +796,18 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
             self.assert_release_caller(jobs, "all", "Release matrix")
             gate = jobs["validated"]
             self.assertEqual(scalar(gate, "needs"), "[releases, reuse, runtime, environment]")
-            self.assertEqual(scalar(gate.split("    steps:", 1)[0], "if"), "always()")
+            self.assertEqual(scalar(gate.split("    steps:", 1)[0], "if"),
+                             "always()")
             name = scalar(gate.split("    steps:", 1)[0], "name")
             for event, base, ref, want in (
+                ("pull_request", "rehearsal/promotion", "7/merge", "Release candidate validated (rehearsal/promotion)"),
                 ("pull_request", "support/1.0", "7/merge", "Release candidate validated (support/1.0)"),
+                ("pull_request", "main", "7/merge", "Release candidate validated (main)"),
                 ("push", "", "main", "Release candidate validated (main)"),
                 ("workflow_dispatch", "", "main", "Manual release matrix (main)"),
             ):
-                self.assertEqual(interpolate(name, {"github": {"event_name": event, "base_ref": base, "ref_name": ref}}), want)
+                github = {"event_name": event, "base_ref": base, "ref_name": ref}
+                self.assertEqual(interpolate(name, {"github": github}), want)
             check = run_command(steps(gate)[0])
             success = dict(PLANNER="success", RUNTIME="success", ENVIRONMENT="success", COUNT="1",
                            REUSE="skipped", REUSED="")
@@ -809,13 +950,17 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         self.assertEqual(scalar(compiled, "SCENARIO_GOARCH"), "${{ matrix.goarch }}")
         prepared = next(step for step in runtime_steps if "uses: ./.github/actions/scenario-images" in step)
         self.assertEqual(scalar(prepared, "platform"), "linux/${{ matrix.goarch }}")
-        # The amd64 build cache key stays the one Code checks shares; another
-        # architecture's objects get their own key.
+        # Plan and runtime share a key per architecture. Scans never populate it.
         workflow = self.workflows["tagged-runtime.yml"]
         keys = re.findall(r"key: (go-build-.*)$", workflow, re.M)
         self.assertEqual(len(keys), 3)
-        self.assertEqual(set(keys), {"go-build-${{ runner.os }}${{ runner.arch != 'X64' && format('-{0}', runner.arch) "
+        self.assertEqual(set(keys), {"go-build-runtime-${{ runner.os }}${{ runner.arch != 'X64' && format('-{0}', runner.arch) "
                                      "|| '' }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}"})
+
+        suffix = "${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}"
+        self.assertIn("key: go-build-runtime-" + suffix, self.jobs["periodic.yml"]["sample"])
+        scan = re.findall(r"key: (go-build-.*)$", self.jobs["code.yml"]["vulncheck"], re.M)
+        self.assertEqual(scan, ["go-build-vuln-" + suffix] * 2)
 
     def test_short_storage_control_only_changes_explicit_dispatches(self):
         caller, selected = self.jobs["short.yml"]["scenarios"], self.jobs["short.yml"]["selected-scenarios"]
@@ -937,12 +1082,11 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         self.assertIn("\non:\n  workflow_run:\n    workflows: [Code checks]\n    types: [requested]\n"
                       "  workflow_dispatch:\n\npermissions: {}\n", workflow)
         self.assertNotRegex(workflow, r"(?m)^  (?:push|pull_request|pull_request_target|issue_comment):")
-        # Code checks is the workflow that starts for every pull request
-        # event of every maintained branch, documentation-only ones included.
+        # Code checks starts even for documentation-only pull requests.
         code = self.workflows["code.yml"]
         self.assertRegex(code, r"(?m)^name: Code checks$")
         self.assertIn("  pull_request:\n    branches: [develop, main, 'support/**']\n"
-                      "    types: [opened, synchronize, reopened, edited]\n", code)
+                      "    types: [opened, synchronize, reopened]\n", code)
         self.assertNotIn("paths", code.split("\njobs:\n", 1)[0])
         self.assertEqual(set(jobs), {"evaluate"})
         job = jobs["evaluate"]
@@ -1199,6 +1343,29 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
             self.assertNotRegex(workflow, r"(?:^|\s)-run(?:=|\s)")
             self.assertNotRegex(workflow, r"(?:^|\s)-short(?:=|\s)")
 
+    def test_only_slot_limited_short_dispatch_changes_order(self):
+        entries = engine.network_matrix([p for p in self.plan["include"] if p["category"] == "short"], "default")
+        expected = sorted(entries, key=lambda entry: -entry["job_timeout"])
+        self.assertNotEqual(entries, expected)
+        self.assertEqual(self.workflows["short.yml"].splitlines()[0], "name: Short")
+        self.assertEqual(engine.dispatch_order(entries, "short", 8, "Short"), expected)
+        self.assertEqual(engine.dispatch_order(entries, "short", 256, "Short"), entries)
+        self.assertEqual(engine.dispatch_order(entries, "topology", 3, "Short"), entries)
+        plan = self.jobs["tagged-runtime.yml"]["plan"]
+        self.assertEqual(scalar(plan, "SCENARIO_MAX_PARALLEL"), "${{ inputs.max_parallel }}")
+
+    def test_full_matrix_callers_keep_short_network_order(self):
+        profiles = [p for p in self.plan["include"] if p["category"] == "short"]
+        entries = engine.network_matrix(profiles, "all")
+        for workflow, allocation in self.ALLOCATION.items():
+            callers = engine.release_matrix("all", workflow, allocation=allocation)
+            short = [row for row in callers if row["category"] == "short"]
+            self.assertTrue(short)
+            for row in short:
+                with self.subTest(workflow=workflow, release=row["release"]):
+                    self.assertLess(row["max_parallel"], len(entries))
+                    self.assertEqual(engine.dispatch_order(entries, "short", row["max_parallel"], workflow), entries)
+
     def test_reusable_plan_filters_category_and_keeps_source_owned_job_budgets(self):
         plan, runtime = self.jobs["tagged-runtime.yml"]["plan"], self.jobs["tagged-runtime.yml"]["runtime"]
         command = engine_command(steps(plan), "plan", "--changed-since")
@@ -1292,19 +1459,38 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         self.assertIn("${{ matrix.id }}", scalar(cleanup, "artifact_name"))
         for step in (compiled, baseline):
             self.assertNotRegex(step, r"(?m)^\s+(?:if|continue-on-error):")
-        # Only a release candidate's first native run may fail without
-        # failing the job, and then only for the retry that follows it.
+        # Only a first native run that the next step retries may fail
+        # without failing the job.
         self.assertNotRegex(native, r"(?m)^\s+if:")
-        self.assertEqual(scalar(native, "continue-on-error"), RELEASE_RETRY)
+        self.assertEqual(scalar(native, "continue-on-error"), "${{ " + RETRIED + " }}")
         retry = engine_step(runtime_steps, "retry")
         self.assertEqual(runtime_steps.index(native) + 1, runtime_steps.index(retry))
-        self.assertEqual(scalar(retry, "if"), "always() && steps.native.outcome == 'failure' && " + RELEASE_RETRY[4:-3])
+        self.assertEqual(scalar(retry, "if"), "always() && steps.native.outcome == 'failure' && (" + RETRIED + ")")
         self.assertNotRegex(retry, r"(?m)^\s+continue-on-error:")
         command = engine_command(runtime_steps, "retry")
         self.assertEqual(command[command.index("--first") + 1], engine_command(runtime_steps, "run")[-1])
+        self.assertEqual(command[command.index("--first") + 1], "artifacts/scenario/native")
         self.assertLess(runtime_steps.index(retry), runtime_steps.index(cleanup))
         self.assertNotRegex(runtime, r"(?m)^    continue-on-error:")
         self.assertNotIn("actions/download-artifact", runtime)
+
+    def test_only_pull_requests_and_the_ci_command_retry_after_a_stall(self):
+        pull_request = "${{ github.event_name == 'pull_request' }}"
+        expected = {"docker.yml": pull_request, "short.yml": pull_request, "topology.yml": pull_request, "multicluster.yml": pull_request,
+                    "recovery.yml": pull_request, "arm64.yml": pull_request, "required-short.yml": "true",
+                    "ci-command.yml": "true"}
+        found = {}
+        for path in (ROOT / ".github/workflows").glob("*.yml"):
+            if path.name != "tagged-runtime.yml":
+                for value in re.findall(r"(?m)^      retry_stalls: (.+)$", path.read_text()):
+                    self.assertNotIn(path.name, found)
+                    found[path.name] = value
+        self.assertEqual(found, expected)
+        # No caller that a pull request starts is left out.
+        callers = {path.name for path in (ROOT / ".github/workflows").glob("*.yml")
+                   if "uses: ./.github/workflows/tagged-runtime.yml" in path.read_text()
+                   and re.search(r"(?m)^  pull_request:", path.read_text())}
+        self.assertEqual(callers - {"release-matrix.yml"}, set(expected) - {"ci-command.yml"})
 
     def test_selected_source_profile_is_recomputed_and_no_name_selector_reaches_native(self):
         runtime_steps = steps(self.jobs["tagged-runtime.yml"]["runtime"])
@@ -1415,7 +1601,9 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
                           "Compiled tag coverage and helpers", "Vulnerability check (Go ${{ matrix.go }})"})
         for event in ("push", "pull_request", "workflow_dispatch"):
             self.assertRegex(workflow, r"(?m)^  " + event + r":")
-        self.assertIn("  push:\n    branches: [develop, main, 'support/**']\n  pull_request:\n    branches: [develop, main, 'support/**']\n    types: [opened, synchronize, reopened, edited]\n  workflow_dispatch:", workflow)
+        # Even a skipped job with a literal required name can supersede a
+        # pending or failed result. Text edits must not start this workflow.
+        self.assertIn("  push:\n    branches: [develop, main, 'support/**']\n  pull_request:\n    branches: [develop, main, 'support/**']\n    types: [opened, synchronize, reopened]\n  workflow_dispatch:", workflow)
         self.assertEqual(scalar(workflow, "group"),
                          "${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}")
         self.assertEqual(scalar(workflow, "cancel-in-progress"), "true")
@@ -1429,11 +1617,11 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
             self.assertIn("    needs: changes\n", jobs[name])
         # The weekly schedule runs only the vulnerability check.
         self.assertRegex(workflow, r"(?m)^  schedule:\n    - cron: '[^']+'$")
-        self.assertEqual(scalar(jobs["unit"], "if"), "${{ github.event_name != 'schedule' && !cancelled() }}")
+        self.assertEqual(scalar(jobs["unit"].split("    steps:", 1)[0], "if"), "${{ github.event_name != 'schedule' && !cancelled() }}")
         for name in ("race", "static", "tag-coverage"):
             self.assertIn("    if: ${{ github.event_name != 'schedule' && !cancelled() && "
                           "needs.changes.outputs.docs_only != 'true' }}\n", jobs[name])
-        # The matrix job always runs (so its expanded check name is always reported)
+        # The matrix job runs on every event (so its expanded check name is always reported)
         # and skips its steps instead.
         self.assertIn("    if: ${{ !cancelled() }}\n", jobs["vulncheck"].split("    steps:", 1)[0])
         self.assertIn("make vulncheck", jobs["vulncheck"])
@@ -1448,7 +1636,12 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         coverage = shlex.split(run_command(engine_step(coverage_steps, "plan")))
         self.assertIn("--verify", coverage)
         self.assertNotIn("--category", coverage)
-        code_step = engine_step(coverage_steps, "code")
+        code_step = engine_step(steps(jobs["unit"]), "code")
+        self.assertIn("needs.changes.outputs.docs_only != 'true'", scalar(code_step, "if"))
+        self.assertEqual(scalar(code_step, "CGO_ENABLED"), "'0'")
+        self.assertNotIn("continue-on-error", code_step)
+        self.assertIn("name: code-tag-helpers", jobs["unit"])
+        self.assertIn("name: code-tag-coverage", jobs["tag-coverage"])
         self.assertNotIn("--batch", run_command(code_step))
         self.assertNotIn("--category", run_command(code_step))
 
@@ -1569,7 +1762,7 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
                 for upload in uploads:
                     with self.subTest(workflow=filename, job=name):
                         expected = ("${{ always() && needs.changes.outputs.docs_only != 'true' }}"
-                                    if (filename, name) == ("code.yml", "vulncheck") else "always()")
+                                    if filename == "code.yml" and name in ("unit", "vulncheck") else "always()")
                         if (filename, name) == ("structural-collect.yml", "collect"):
                             # Report-only evidence: nothing to upload when the
                             # change was not eligible and collection was skipped.
@@ -1662,9 +1855,9 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         for release, references in report["images"].items():
             self.assertEqual(references["official"], runner.RELEASES[release])
             self.assertEqual(references["roles"], runner.image_references("official", "roles", release))
-        # The allocation bounds jobs and is no part of what was covered.
-        self.assertEqual(engine.releases_report(self.plan, "all", "Periodic", "periodic")["coverage"],
-                         report["coverage"])
+        # A broader Periodic result cannot stand in for qualification.
+        periodic = engine.releases_report(self.plan, "all", "Periodic", "periodic")
+        self.assertNotEqual(periodic["coverage"]["digest"], report["coverage"]["digest"])
         releases = [release for release, _, _ in runner.SUPPORTED_RELEASES]
         cells, references = engine.required_cells(self.plan, releases), engine.release_images(releases)
         digest = engine.coverage_digest(cells, references)
@@ -1820,7 +2013,7 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         self.assertEqual(unbounded["modes"]["full"], len(entries) + engine.ENVIRONMENT_MAX_PARALLEL)
         self.assertFalse(unbounded["passed"])
         # The release allocation is not Periodic's.
-        self.assertFalse(engine.periodic_runner_budget(engine.release_matrix("all", "Periodic"))["passed"])
+        self.assertFalse(engine.periodic_runner_budget(engine.release_matrix("all", "Release matrix"))["passed"])
         with mock.patch.object(engine, "PERIODIC_MAX_PARALLEL", engine.PERIODIC_MAX_PARALLEL + 1):
             crowded = engine.releases_report(self.plan, "all", "Periodic", "periodic")
         self.assertFalse(crowded["passed"])
@@ -1944,16 +2137,18 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
 
 
 class Expression:
-    """The subset of the GitHub Actions expression language that the opt-in
-    selection uses: literals, property paths with the * filter, !, ==, !=,
-    && and || with their value-returning semantics, contains() and
-    format(). A missing property is null."""
+    """The subset of the GitHub Actions expression language that the
+    workflows' selections and job conditions use: literals, property paths
+    with the * filter, !, ==, !=, && and || with their value-returning
+    semantics, contains(), startsWith(), format() and the status functions.
+    A missing property is null. succeeded is what success() reports: whether
+    every job that the evaluated job needs succeeded; cancelled() is false."""
 
     TOKEN = re.compile(r"\s*(?:(?P<string>'(?:[^']|'')*')|(?P<number>\d+)|(?P<name>[A-Za-z_][\w-]*)"
                        r"|(?P<op>&&|\|\||==|!=|[!().,*]))")
 
-    def __init__(self, text, context):
-        self.tokens, self.context, position = [], context, 0
+    def __init__(self, text, context, succeeded=True):
+        self.tokens, self.context, self.succeeded, position = [], context, succeeded, 0
         text = text.strip()
         while position < len(text):
             match = self.TOKEN.match(text, position)
@@ -2035,11 +2230,16 @@ class Expression:
             return {"true": True, "false": False, "null": None}[value]
         if self.peek()[1] == "(":
             self.take("(")
-            arguments = [self.disjunction()]
+            arguments = [] if self.peek()[1] == ")" else [self.disjunction()]
             while self.peek()[1] == ",":
                 self.take()
                 arguments.append(self.disjunction())
             self.take(")")
+            status = {"always": True, "cancelled": False, "success": self.succeeded, "failure": not self.succeeded}
+            if value in status and not arguments:
+                return status[value]
+            if value == "startsWith":
+                return self.text(arguments[0]).lower().startswith(self.text(arguments[1]).lower())
             if value == "contains":
                 haystack, needle = arguments
                 if isinstance(haystack, list):
@@ -2169,10 +2369,12 @@ class RequiredShortTests(unittest.TestCase):
     def test_only_successful_required_native_work_or_confirmed_docs_passes(self):
         workflow = (ROOT / ".github/workflows/required-short.yml").read_text()
         jobs = dict(blocks(workflow.split("\njobs:\n", 1)[1], r"^  ([\w-]+):$"))
+        self.assertIn("  pull_request:\n    branches: [develop]\n    types: [opened, synchronize, reopened]\n", workflow)
         self.assertNotIn("paths", workflow.split("\njobs:", 1)[0])
         self.assertEqual(scalar(jobs["scenarios"], "if"), "needs.changes.outputs.docs_only != 'true'")
         self.assertIn("    needs: [changes, scenarios]\n", jobs["required"])
-        self.assertEqual(scalar(jobs["required"].split("    steps:", 1)[0], "if"), "always()")
+        self.assertEqual(scalar(jobs["required"].split("    steps:", 1)[0], "if"),
+                         "always()")
         command = run_command(steps(jobs["required"])[0])
         for changes, docs, native, expected in (
                 ("success", "false", "success", 0),

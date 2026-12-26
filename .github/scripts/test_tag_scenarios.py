@@ -1,5 +1,6 @@
 """Test source-owned tag planning and execution gates without Docker."""
 
+import functools
 import io
 import json
 import os
@@ -8,10 +9,21 @@ from pathlib import Path
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import call, patch
 
+import runner_stall
 import tag_scenarios as engine
+
+
+def setUpModule():
+    # A hosted runner sets this for the CI job that runs these tests. It would
+    # start the real write probe beside their fake processes.
+    environment = patch.dict(os.environ)
+    environment.start()
+    unittest.addModuleCleanup(environment.stop)
+    os.environ.pop("RUNNER_ENVIRONMENT", None)
 
 
 def tag(name):
@@ -554,6 +566,39 @@ class TagPlannerTests(unittest.TestCase):
             self.assertEqual([entry["network"] for entry in matrix["include"]], networks, scope)
             self.assertEqual(outputs["count"], str(len(networks)))
 
+    def test_diagnostic_run_keeps_positive_dashboard_checks_and_full_binary_inventory(self):
+        eligible = ["TestDashboardOwnedHTTPS", "TestDashboardRGWGateway"]
+        negative = "TestDashboardEssentialMGRRefused"
+        compiled = sorted([negative, *eligible])
+        file = fixture(tests=compiled)
+        file["metadata"][0] += " image-roles=essential"
+        plan = engine.discover([file])
+        env = {"CEPH_TEST_DIAGNOSTIC_RELEASE": "18.2.8", "CEPH_TEST_ESSENTIAL_IMAGE": "quay.io/ceph/ceph:v18.2.8"}
+        profile = plan["include"][0]
+        self.assertEqual(engine.diagnostic_selection(compiled, {}, profile), (compiled, None))
+        with self.assertRaisesRegex(ValueError, "complete checker"):
+            engine.diagnostic_selection(compiled, env, profile | {"checker": "strict"})
+        with self.assertRaisesRegex(ValueError, "requires .* for essential"):
+            engine.diagnostic_selection(compiled, env | {"CEPH_TEST_ESSENTIAL_IMAGE": "other"}, profile)
+        with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ, env), \
+                patch.object(engine, "compile_inventory", return_value=compiled), \
+                patch.object(engine.subprocess, "Popen") as child, patch("sys.stdout", new=io.StringIO()):
+            root = Path(temporary)
+            (root / "go.mod").write_text("module example\n")
+            child.return_value.stdout = io.StringIO(native_log(eligible))
+            child.return_value.wait.return_value = 0
+            with self.assertRaisesRegex(ValueError, negative):
+                engine.run_profile([file], plan, "short", "basic", None, root / "empty", root,
+                                   selected_tests_text=negative)
+            child.assert_not_called()
+            report = engine.run_profile([file], plan, "short", "basic", None, root / "native", root)
+            self.assertTrue(report["passed"], report)
+            self.assertEqual(report["source_tests"], compiled)
+            self.assertEqual(report["compiled_tests"], eligible)
+            self.assertIn("^(" + "|".join(eligible) + ")$", report["command"])
+            self.assertEqual(report["selection_scope"], "aggregate_diagnostic")
+            self.assertIn(negative, report["diagnostic"]["excluded"])
+
     def test_run_selects_only_tests_that_declare_network_modes(self):
         file = fixture(tests=("TestNetworked", "TestModeless"))
         file["networks"], file["network_tests"] = ["host", "bridge"], ["TestNetworked"]
@@ -799,7 +844,7 @@ class TagPlannerTests(unittest.TestCase):
                 ("internal/integration/one_more_test.go",): ["one"],
                 ("internal/integration/one_test.go", "internal/integration/two_test.go"): ["one", "two"],
                 # A shared helper, a public package or docs select nothing:
-                # the periodic matrix runs those batches on main.
+                # scheduled Periodic may sample those batches.
                 ("internal/integration/one_integration_helpers_test.go", "ceph/ceph.go", "docs/ceph.md"): [],
                 (): []}.items():
             with self.subTest(changed=changed):
@@ -1664,6 +1709,67 @@ func TestOriginal(t *testing.T) { ''' + body + " }\n")
                     self.assertIn("original assertion executed", (directory / (kind + "-native") / "native.log").read_text())
                     self.assertEqual(report["go_environment"], {"CGO_ENABLED": "0", "GOFLAGS": "-mod=readonly", "GOWORK": "off"})
                     self.assertNotIn("GOENV", report["go_environment"])
+
+    def stalled_run(self, directory, body, write, environment=None):
+        """One failing native run of a real Go test beside a substituted
+        write, and its retry when the run left a stall verdict."""
+        root = directory / "source"
+        source = self.source(root, body, '"os"; "testing"; "time"')
+        source.write_text(source.read_text().replace("job-timeout=1", "job-timeout=10"))
+        summary = directory / "summary.md"
+        environment = self.offline_environment() | {
+            "RUNNER_ENVIRONMENT": "github-hosted", "GITHUB_STEP_SUMMARY": str(summary)} | (environment or {})
+        probe = functools.partial(runner_stall.WriteProbe, root=lambda: str(directory), write=write, interval=0.01)
+        with patch.dict(os.environ, environment, clear=True), patch("sys.stdout", new=io.StringIO()), \
+                patch.object(runner_stall, "SLOW_SECONDS", 0.1), patch.object(runner_stall, "STALL_SECONDS", 0.2), \
+                patch.object(engine.runner_stall, "WriteProbe", probe):
+            catalog = engine.load_catalog(root)
+            plan = engine.discover(catalog)
+            first = engine.run_profile(catalog, plan, "short", "basic", ".", directory / "native", root)
+            engine.report_stall(first)
+            retried = None
+            if (directory / "native" / runner_stall.VERDICT_FILE).exists():
+                retried = engine.retry_profile(catalog, plan, "short", "basic", ".", directory / "native",
+                                               directory / "native-retry", root=root, settle=lambda: None)
+        self.assertEqual(json.loads((directory / "native" / "report.json").read_text()), first)
+        return first, retried, summary.read_text() if summary.exists() else ""
+
+    # Fails on its first run and passes on the next one.
+    ONCE = ('time.Sleep(300 * time.Millisecond); if _, err := os.Stat("ran"); err != nil '
+            '{ os.WriteFile("ran", nil, 0o600); t.Fatal("first run") }')
+
+    def test_only_a_failure_during_a_stall_leaves_a_verdict_for_a_retry(self):
+        slow, fast = lambda descriptor: time.sleep(0.25), lambda descriptor: None
+
+        def broken(descriptor):
+            raise OSError("Input/output error")
+        cases = {
+            "stall, passing retry": (self.ONCE, slow, True, True),
+            "stall, failing retry": ("_ = os.Args; time.Sleep(300 * time.Millisecond); t.Fatal()", slow, True, False),
+            "no stall": (self.ONCE, fast, False, None),
+            "no record": (self.ONCE, broken, False, None),
+            "stall and a panic": ("_ = os.Args; time.Sleep(300 * time.Millisecond); panic(1)", slow, False, None),
+        }
+        for name, (body, write, stalled, passed) in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as temporary:
+                first, retried, summary = self.stalled_run(Path(temporary).resolve(), body, write)
+                # The first failure stays one, whatever the retry says.
+                self.assertFalse(first["passed"])
+                self.assertEqual(first["classification"], "native-test-failure")
+                self.assertEqual(first["runner_stall"]["stalled"], stalled, first["runner_stall"])
+                self.assertEqual("Infrastructure stall" in summary, stalled)
+                self.assertEqual(None if retried is None else retried["passed"], passed)
+                if stalled:
+                    self.assertIn("TestOriginal", summary)
+                    self.assertEqual(retried["first_runner_stall"], first["runner_stall"])
+
+    def test_a_run_outside_a_hosted_runner_records_nothing(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            first, retried, summary = self.stalled_run(
+                Path(temporary).resolve(), self.ONCE, lambda descriptor: self.fail("a write was timed"),
+                {"RUNNER_ENVIRONMENT": "self-hosted"})
+            self.assertIsNone(first["write_latency"])
+            self.assertEqual((first.get("runner_stall"), retried, summary), (None, None, ""))
 
     def test_catalog_and_compiled_inventory_ignore_source_replacement(self):
         with tempfile.TemporaryDirectory() as temporary:

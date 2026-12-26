@@ -2,12 +2,14 @@ package subvolume
 
 import (
 	"context"
-	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
+	"errors"
 	"io"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/fstest"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
@@ -159,8 +161,8 @@ func TestCephFSCloneReplacedTargetAndSourceRefuseMutation(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			_, c, clone := cloneLifecycleFixture(t)
 			test.edit(c, clone)
-			if err := clone.Cancel(t.Context()); err == nil {
-				t.Fatal("unsafe cancellation accepted")
+			if err := clone.Cancel(t.Context()); err == nil || errors.Is(err, ceph.ErrInvalidRequest) != (test.name != "unknown metadata version") {
+				t.Fatalf("unsafe cancellation accepted or misclassified: %v", err)
 			}
 			c.Output["fs clone status fixture copy --group_name restores --format json"] = cloneLifecycleStatus("failed")
 			if err := clone.RemovePartial(t.Context()); err == nil {
@@ -180,8 +182,12 @@ func TestCephFSClonePartialCleanupRejectsProtectionAndCompletedTarget(t *testing
 		t.Run(state, func(t *testing.T) {
 			_, c, clone := cloneLifecycleFixture(t)
 			c.Output["fs clone status fixture copy --group_name restores --format json"] = cloneLifecycleStatus(state)
-			if err := clone.RemovePartial(t.Context()); err == nil {
+			err := clone.RemovePartial(t.Context())
+			if err == nil {
 				t.Fatal("running/completed or source-protected clone removed")
+			}
+			if state != "failed" && state != "canceled" && !strings.Contains(err.Error(), "clone is "+state) {
+				t.Fatal(err)
 			}
 			for _, call := range c.Calls {
 				if slices.Contains(call, "--force") {

@@ -7,29 +7,41 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/fault"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/multisite"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/dockerbridge"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
+	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 )
 
 func testMultiClusterRGWMultisite(t *testing.T, options ...testcontainers.ContainerCustomizer) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Minute)
-	defer cancel()
 	source, destination, _, _ := harness.NewMultiClusterPair(t, options...)
+	runMultisitePair(t, source, destination, false)
+}
+
+func runMultisitePair(t *testing.T, source, destination *ceph.Container, regional bool) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
+	defer cancel()
 	essentialImage, _ := harness.IntegrationImages(t)
 	rgwImage := os.Getenv("CEPH_TEST_RGW_IMAGE")
 	if rgwImage == "" {
@@ -43,7 +55,7 @@ func testMultiClusterRGWMultisite(t *testing.T, options ...testcontainers.Contai
 	if multisite != nil {
 		t.Cleanup(func() {
 			if t.Failed() {
-				logMultisiteReplicationState(t, multisite)
+				logMultisiteReplicationState(t, multisite, multisiteDiagnosticBucket)
 			}
 			cleanupCtx, cancel := context.WithTimeout(context.Background(), time.Minute)
 			defer cancel()
@@ -105,7 +117,101 @@ func testMultiClusterRGWMultisite(t *testing.T, options ...testcontainers.Contai
 	t.Log("primary -> secondary: ordinary S3 user, bucket, listing and three object payloads replicated through native RGW multisite")
 
 	replacement := bytes.Repeat([]byte("overwritten RGW replication payload\n"), 2048)
+	var cut *fault.SiteLinkLease
+	var link fault.SiteLink
+	if regional {
+		path, pathErr := multisite.ZonePath(ctx, zones[0].Name, zones[1].Name)
+		if pathErr != nil {
+			t.Fatal(pathErr)
+		}
+		link = fault.SiteLink{From: fault.Site{source}, To: fault.Site{destination}, Paths: []fault.ReplicationPath{path}}
+		checkSitePaths(t, ctx, multisite, link, zones[1].PeerEndpoint)
+		interrupted, err := multisite.InterruptZoneLink(ctx, zones[0].Name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := interrupted.Restore(ctx); err != nil {
+			t.Fatal(err)
+		}
+		pause, err := fault.PauseSite(ctx, link.From)
+		if pause != nil {
+			t.Cleanup(func() {
+				cleanup, done := context.WithTimeout(context.Background(), time.Minute)
+				defer done()
+				if err := pause.Restore(cleanup); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Contains(pause.ContainerIDs, sourceRGW.GetContainerID()) || slices.Contains(pause.ContainerIDs, multisite.Destination.GetContainerID()) {
+			t.Fatal("incorrect gateway ownership")
+		}
+		if !bytes.Equal(destinationS3.Request(t, ctx, http.MethodGet, bucket+"/keep", nil, http.StatusOK), payload) {
+			t.Fatal("remote checkpoint changed while paused")
+		}
+		if err := pause.Restore(ctx); err != nil {
+			t.Fatal(err)
+		}
+		helper := harness.NetemImage(t)
+		az, applyErr := fault.ApplyZoneProfile(ctx, source, "b", fault.NetworkProfile{HelperImage: helper, Plane: ceph.PublicNetworkPlane, Delay: 5 * time.Millisecond})
+		if az != nil {
+			t.Cleanup(func() {
+				cleanup, done := context.WithTimeout(context.Background(), time.Minute)
+				defer done()
+				if err := az.Restore(cleanup); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		if applyErr != nil {
+			t.Fatal(applyErr)
+		}
+		cut, err = fault.ApplySiteLinkProfile(ctx, link, fault.NetworkProfile{HelperImage: helper, Direction: fault.BothDirections, Loss: 100})
+		if cut != nil {
+			t.Cleanup(func() {
+				cleanup, done := context.WithTimeout(context.Background(), time.Minute)
+				defer done()
+				if err := cut.Restore(cleanup); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := az.Restore(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
 	sourceS3.Request(t, ctx, http.MethodPut, bucket+"/keep", replacement, http.StatusOK)
+	if cut != nil {
+		if len(cut.Profiles) != 2 {
+			t.Fatal("missing gateway coverage")
+		}
+		_, err := harness.Observe(ctx, time.Minute, 10*time.Second, time.Second, func(probe context.Context) (uint64, bool, error) {
+			var drops uint64
+			for _, p := range cut.Profiles {
+				s, e := p.Status(probe)
+				if e != nil || !s.Applied {
+					return drops, false, e
+				}
+				drops += s.Drops
+			}
+			return drops, drops > 0, nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(destinationS3.Request(t, ctx, http.MethodGet, bucket+"/keep", nil, http.StatusOK), payload) {
+			t.Fatal("checkpoint changed under cut")
+		}
+		if err := cut.Restore(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
 	waitMultisiteObject(t, ctx, destinationS3, bucket+"/keep", http.StatusOK, replacement)
 	sourceS3.Request(t, ctx, http.MethodDelete, bucket+"/remove", nil, http.StatusNoContent)
 	waitMultisiteObject(t, ctx, destinationS3, bucket+"/remove", http.StatusNotFound, nil)
@@ -147,6 +253,15 @@ func testMultiClusterRGWMultisite(t *testing.T, options ...testcontainers.Contai
 	}
 	waitMultisiteObject(t, ctx, sourceS3, bucket+"/during-primary-outage", http.StatusOK, outagePayload)
 	t.Log("primary gateway restart caught up the object written during its outage")
+	if regional {
+		// Take a fresh endpoint snapshot after restart. Leave the lease to
+		// cluster termination as the fixture removes its HTTP bridge first.
+		live, err := fault.ApplySiteLinkProfile(ctx, link, fault.NetworkProfile{HelperImage: harness.NetemImage(t), Delay: 10 * time.Millisecond, Direction: fault.BothDirections})
+		if err != nil || live == nil {
+			t.Fatalf("reapply after restart: %v", err)
+		}
+		return
+	}
 	if err := sourceRGW.Stop(ctx, &stopTimeout); err != nil {
 		t.Fatal(err)
 	}
@@ -222,9 +337,9 @@ func createMultisiteBucket(t *testing.T, ctx context.Context, multisite *multisi
 // report caught up while an object is missing. The bucket and data logs, the
 // sync markers, the zone endpoints and the gateways' sync warnings show which
 // of these happened.
-func logMultisiteReplicationState(t *testing.T, multisite *multisite.Fixture) {
+func logMultisiteReplicationState(t *testing.T, multisite *multisite.Fixture, bucket string) {
 	t.Helper()
-	bucket := strings.TrimPrefix(multisiteDiagnosticBucket, "/")
+	bucket = strings.TrimPrefix(bucket, "/")
 	zones := multisite.Zones()
 	for _, zone := range zones {
 		inspect, stop := context.WithTimeout(context.Background(), 35*time.Second)
@@ -319,4 +434,117 @@ func compactDiagnostic(out []byte) string {
 		return string(out)
 	}
 	return string(compact)
+}
+
+// Give both managers and both gateways valid IPv4 attachments on a second
+// private bridge. Generic residency and Docker attachment checks all pass.
+func checkSitePaths(t *testing.T, ctx context.Context, fixture *multisite.Fixture, link fault.SiteLink, peerURL string) {
+	t.Helper()
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	docker, err := testcontainers.NewDockerClientWithOpts(ctx)
+	check(err)
+	defer func() {
+		if err := docker.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	bridge, err := dockerbridge.NewInternal(ctx)
+	check(err)
+	defer func() {
+		if err := bridge.Remove(ctx); err != nil {
+			t.Error(err)
+		}
+	}()
+	path := link.Paths[0]
+	a, b := harness.ManagerHandle(t, ctx, path.Home, "a"), harness.ManagerHandle(t, ctx, path.Peer, "a")
+	var probes []*harness.ZoneProbe
+	for _, ctr := range []testcontainers.Container{path.Daemon, path.PeerGateway, a, b} {
+		id := ctr.GetContainerID()
+		_, err := docker.NetworkConnect(ctx, bridge.ID, mobycl.NetworkConnectOptions{Container: id})
+		check(err)
+		defer func() {
+			if _, err := docker.NetworkDisconnect(ctx, bridge.ID, mobycl.NetworkDisconnectOptions{Container: id}); err != nil {
+				t.Error(err)
+			}
+		}()
+		probes = append(probes, harness.NewZoneProbe(t, ctx, "site endpoint", id))
+	}
+	qdiscs := func() []string {
+		var out []string
+		for _, p := range probes {
+			v, err := p.Exec(ctx, "tc", "qdisc", "show")
+			check(err)
+			out = append(out, v)
+		}
+		return out
+	}
+	before := qdiscs()
+	unchanged := func() {
+		if after := qdiscs(); !slices.Equal(before, after) {
+			t.Fatalf("changed qdiscs: %v -> %v", before, after)
+		}
+	}
+	profile := fault.NetworkProfile{HelperImage: harness.NetemImage(t), Direction: fault.BothDirections, Delay: 30 * time.Millisecond}
+	wrong := path
+	wrong.HTTPNetwork = bridge.Name
+	managers := wrong
+	managers.Daemon, managers.PeerGateway = a, b
+	reject := func(paths ...fault.ReplicationPath) {
+		t.Helper()
+		request := link
+		request.Paths = paths
+		lease, err := fault.ApplySiteLinkProfile(ctx, request, profile)
+		if lease != nil {
+			check(lease.Restore(ctx))
+		}
+		if lease != nil || !errors.Is(err, ceph.ErrInvalidRequest) {
+			t.Fatalf("invalid site path returned lease=%t err=%v", lease != nil, err)
+		}
+		unchanged()
+	}
+	for _, bad := range []fault.ReplicationPath{wrong, managers} {
+		reject(bad)
+		reject(path, bad)
+	}
+	// Replace the public gateway handle while leaving both original
+	// containers resident and attached. Only live fixture membership changed.
+	func() {
+		original := fixture.Destination
+		fixture.Destination = fixture.Source
+		defer func() { fixture.Destination = original }()
+		reject(path)
+	}()
+	peer, err := path.PeerGateway.Inspect(ctx)
+	check(err)
+	u, err := url.Parse(peerURL)
+	check(err)
+	port, err := strconv.ParseUint(u.Port(), 10, 16)
+	check(err)
+	measure := func(network string) harness.ZoneRTT {
+		target := netip.AddrPortFrom(peer.NetworkSettings.Networks[network].IPAddress, uint16(port))
+		sample, err := probes[0].ConnectRTT(ctx, target, 12, time.Second)
+		check(err)
+		check(harness.ZoneComplete(sample))
+		return sample
+	}
+	base, control := measure(path.HTTPNetwork), measure(bridge.Name)
+	lease, err := fault.ApplySiteLinkProfile(ctx, link, profile)
+	if lease != nil {
+		defer func() { check(lease.Restore(ctx)) }()
+	}
+	check(err)
+	shaped := measure(path.HTTPNetwork)
+	check(harness.CheckZoneShaped(base, shaped, 2*profile.Delay))
+	unselected := measure(bridge.Name)
+	check(harness.CheckZoneControl(control, unselected))
+	check(lease.Restore(ctx))
+	unchanged()
+	restored := measure(path.HTTPNetwork)
+	check(harness.CheckZoneControl(base, restored))
+	t.Logf("site RTT median in ms: baseline %.2f, bidirectional %.2f, restored %.2f; control %.2f -> %.2f", base.Median, shaped.Median, restored.Median, control.Median, unselected.Median)
 }

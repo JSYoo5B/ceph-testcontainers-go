@@ -175,6 +175,7 @@ func TestProcessLogStatus(t *testing.T) {
 		lines   int
 		started bool
 	}{
+		"non-blocking with start": {&fakeLogContainer{started: []time.Duration{10 * time.Second}, entries: lines, options: map[string]string{"mode": "non-blocking"}}, 1 << 20, LogTruncated, 3, true},
 		"complete":                {&fakeLogContainer{started: []time.Duration{10 * time.Second}, entries: lines}, 1 << 20, LogComplete, 3, true},
 		"truncated":               {&fakeLogContainer{started: []time.Duration{10 * time.Second}, entries: lines}, len(start.text) + 50, LogTruncated, 2, true},
 		"bound at the start":      {&fakeLogContainer{started: []time.Duration{10 * time.Second}, entries: lines}, 1, LogTruncated, 1, true},

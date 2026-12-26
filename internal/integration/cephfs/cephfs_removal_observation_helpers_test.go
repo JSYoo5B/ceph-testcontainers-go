@@ -173,7 +173,7 @@ func cephFSMutationKind(args []string) string {
 		}
 		return "ceph unrecognized command"
 	case "rados":
-		if len(words) == 2 && words[0] == "listwatchers" {
+		if len(words) == 2 && (words[0] == "listwatchers" || words[0] == "listomapkeys") {
 			return ""
 		}
 		if len(words) > 0 && slices.Contains(cephFSRadosMutations, words[0]) {

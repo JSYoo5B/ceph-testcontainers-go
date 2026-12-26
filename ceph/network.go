@@ -31,13 +31,13 @@ const (
 func inspectNetworkSubnets(ctx context.Context, public, cluster string, family AddressFamily) (string, string, error) {
 	docker, err := testcontainers.NewDockerClientWithOpts(ctx)
 	if err != nil {
-		return "", "", err
+		return "", "", classifyDocker(ctx, err)
 	}
 	subnets := make([][]netip.Prefix, 2)
 	for i, name := range []string{public, cluster} {
 		inspection, inspectErr := docker.NetworkInspect(ctx, name, mobycl.NetworkInspectOptions{})
 		if inspectErr != nil {
-			err = fmt.Errorf("inspect Ceph network %s: %w", name, inspectErr)
+			err = fmt.Errorf("inspect Ceph network %s: %w", name, classifyDocker(ctx, inspectErr))
 			break
 		}
 		if subnets[i], err = familySubnets(inspection.Network.IPAM.Config, family); err != nil {
@@ -48,7 +48,7 @@ func inspectNetworkSubnets(ctx context.Context, public, cluster string, family A
 	if err == nil && public != cluster && subnetsOverlap(subnets[0], subnets[1]) {
 		err = errors.New("Ceph public and cluster subnets overlap")
 	}
-	err = errors.Join(err, docker.Close())
+	err = errors.Join(err, classifyDocker(ctx, docker.Close()))
 	if err != nil {
 		return "", "", err
 	}

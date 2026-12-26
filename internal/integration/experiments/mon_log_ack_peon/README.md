@@ -70,7 +70,7 @@ Use Squid 19.2.2, which predates the introducing change, as a comparison:
 
 ```sh
 CGO_ENABLED=0 go test -tags all,native_regression -count=1 -v -timeout=20m \
-  -ldflags "-X github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/experiments/mon_log_ack_peon_test.image=ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.2-all" \
+  -ldflags "-X github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/experiments/mon_log_ack_peon_test.image=ghcr.io/jsyoo5b/ceph-testcontainers-all:official-19.2.2" \
   -run '^TestMONLogAckThroughPeon$' ./internal/integration/experiments/mon_log_ack_peon
 ```
 

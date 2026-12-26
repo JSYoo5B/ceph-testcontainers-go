@@ -30,9 +30,8 @@ const (
 	ingressTimeout = 3 * time.Second
 )
 
-// ingressGateway is one RGW endpoint of the regional S3 service: its zone,
-// its address on the public bridge and the RADOS instance ID that the
-// transaction IDs it issues end with.
+// ingressGateway binds a zone and public bridge address to the RADOS
+// client that names transactions for this gateway.
 type ingressGateway struct {
 	Name, Zone string
 	Container  string
@@ -90,8 +89,8 @@ func (r ingressRTTs) check(base ingressRTTs, added time.Duration) error {
 // routing policy prefers its zone's gateway, reaches the same object through
 // zone b's gateway when the local path fails, within one regional cluster and
 // one RGW zone. Gateways in zones a and b serve the same storage. The serving
-// gateway of every attempt is identified by the transaction ID it put in its
-// response, whose instance part each gateway proved in a setup request.
+// gateway is identified by a setup transaction and checked against its
+// control watcher before and after the faults.
 func testRGWZoneIngress(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Minute)
 	defer cancel()
@@ -174,7 +173,7 @@ func testRGWZoneIngress(t *testing.T) {
 		instances[all[i].Instance] = all[i].Name
 		t.Logf("setup GET through %s: 200, sha256 %s, request ID %s (instance %s)", all[i].Name, attempt.SHA256, attempt.RequestID, all[i].Instance)
 	}
-	ingressServiceMap(t, ctx, cluster, all)
+	ingressWatchers(t, ctx, cluster, all)
 	fromA := ingressPolicy{Client: clientA, Order: []ingressGateway{all[0], all[1]}, Timeout: ingressTimeout, Signer: signer, Instances: instances}
 	fromB := ingressPolicy{Client: clientB, Order: []ingressGateway{all[1], all[0]}, Timeout: ingressTimeout, Signer: signer, Instances: instances}
 	probe := harness.NewZoneProbe(t, ctx, clientAMember.Name, clientA.GetContainerID())
@@ -290,6 +289,7 @@ func testRGWZoneIngress(t *testing.T) {
 	if err := rtt("restored").check(baseline, 0); err != nil {
 		t.Fatalf("ingress RTT after restoration: %v", err)
 	}
+	ingressWatchers(t, ctx, cluster, all)
 }
 
 // get runs the policy once: each gateway in order until one answers 200.
@@ -361,9 +361,10 @@ printf '{"code":"%s","exit":%d,"id":"%s","sha":"%s"}\n' "$code" "$exit" "$id" "$
 	return attempt
 }
 
-// ingressInstance returns the instance part of an RGW transaction ID
-// tx<counter>-<time>-<instance>-<zone>: the RADOS instance of the gateway
-// process that issued it.
+// ingressInstance returns the instance field of tx<counter>-<time>-<instance>-<zone>.
+// It identifies the RADOS client that names transactions in the gateway
+// process that issued the ID. Before Squid, a different client registers
+// the gateway in the service map.
 func ingressInstance(id string) string {
 	parts := strings.Split(id, "-")
 	if len(parts) < 4 {
@@ -372,39 +373,43 @@ func ingressInstance(id string) string {
 	return parts[2]
 }
 
-// ingressServiceMap checks that each gateway's transaction instance is the
-// global ID under which a daemon on the gateway's own container registered
-// in the service map, an identity that does not depend on the request.
-func ingressServiceMap(t *testing.T, ctx context.Context, cluster *ceph.Container, gateways []ingressGateway) {
+// ingressWatcherInstance returns the transaction instance of the one gateway
+// process at addr, from the watchers of the zone's control object.
+func ingressWatcherInstance(watchers []ceph.ObjectWatcher, addr netip.Addr, decimal bool) (string, error) {
+	var found []uint64
+	for _, w := range watchers {
+		endpoint, _, _ := strings.Cut(w.Address, "/")
+		if a, err := netip.ParseAddrPort(endpoint); err == nil && a.Addr() == addr {
+			found = append(found, w.ClientID)
+		}
+	}
+	if len(found) != 1 {
+		return "", fmt.Errorf("%d control watchers at %s, want 1", len(found), addr)
+	}
+	base := 16
+	if decimal {
+		base = 10
+	}
+	return strconv.FormatUint(found[0], base), nil
+}
+
+// Before Squid the service map uses a different RADOS client. The client
+// watching notify.0 names transactions on every release.
+func ingressWatchers(t *testing.T, ctx context.Context, cluster *ceph.Container, gateways []ingressGateway) {
 	t.Helper()
-	out, err := cluster.Ceph(ctx, "service", "dump", "--format", "json")
+	decimal := harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityRGWDecimalTransactionID)
+	watchers, err := harness.ObserveCluster(cluster).ObjectWatchers(ctx, "default.rgw.control", "", "notify.0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var dump struct {
-		Services map[string]struct {
-			Daemons map[string]json.RawMessage `json:"daemons"`
-		} `json:"services"`
-	}
-	if err := json.Unmarshal(out, &dump); err != nil {
-		t.Fatal(err)
-	}
-	hosts := map[string]string{}
-	for _, raw := range dump.Services["rgw"].Daemons {
-		var daemon struct {
-			GID      uint64            `json:"gid"`
-			Metadata map[string]string `json:"metadata"`
-		}
-		if json.Unmarshal(raw, &daemon) != nil || daemon.GID == 0 {
-			continue
-		}
-		hosts[strconv.FormatUint(daemon.GID, 10)] = daemon.Metadata["hostname"]
-	}
 	for _, gw := range gateways {
-		host, found := hosts[gw.Instance]
-		t.Logf("gateway %s (container %.12s): transaction instance %s, service map daemon gid %s on host %q", gw.Name, gw.Container, gw.Instance, gw.Instance, host)
-		if !found || host == "" || !strings.HasPrefix(gw.Container, host) {
-			t.Fatalf("gateway %s's instance %s is not the service map daemon of its container: %v", gw.Name, gw.Instance, hosts)
+		id, err := ingressWatcherInstance(watchers, gw.Addr.Addr(), decimal)
+		if err != nil {
+			t.Fatalf("%s: %v (watchers %v)", gw.Name, err, watchers)
+		}
+		t.Logf("gateway %s (container %.12s): transaction instance %s, control watcher %s", gw.Name, gw.Container, gw.Instance, id)
+		if id != gw.Instance {
+			t.Fatalf("gateway %s at %s issued instance %s, want %s", gw.Name, gw.Addr, gw.Instance, id)
 		}
 	}
 }

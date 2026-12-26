@@ -38,7 +38,7 @@ def connected():
     c.connect(); return c
 def digest(data): return hashlib.sha256(data).hexdigest()
 def listsnaps(name):
-    r=subprocess.run(['rados','-p',pool,'--namespace',namespace,'listsnaps',name,'--format','json'],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,timeout=20)
+    r=subprocess.run(['rados','-p',pool,'--namespace',namespace,'listsnaps',name,'--format','json'],stdout=subprocess.PIPE,stderr=subprocess.PIPE,universal_newlines=True,timeout=20)
     assert r.returncode==0,(name,r.returncode,r.stderr[-300:])
     return [[str(c['id']),sorted(s['id'] for s in c['snapshots']),c['size']] for c in json.loads(r.stdout)['clones']]
 def read(ioctx,name,snap):

@@ -29,7 +29,7 @@ func (d runInspector) ContainerInspect(context.Context, string, mobycl.Container
 }
 
 // The log-coverage rule that both the diagnostics log reads and the
-// finalize verification apply: only json-file without max-size keeps
+// finalize verification apply: only blocking json-file without max-size keeps
 // every line.
 func TestContainerRunLogLoss(t *testing.T) {
 	for name, test := range map[string]struct {
@@ -39,6 +39,8 @@ func TestContainerRunLogLoss(t *testing.T) {
 		loses    bool
 	}{
 		"json-file":               {driver: "json-file"},
+		"explicit blocking":       {driver: "json-file", options: map[string]string{"mode": "blocking"}},
+		"non-blocking":            {driver: "json-file", options: map[string]string{"mode": "non-blocking"}, loses: true},
 		"json-file with max-size": {driver: "json-file", options: map[string]string{"max-size": "10m"}, rotation: "10m", loses: true},
 		"json-file with -1":       {driver: "json-file", options: map[string]string{"max-size": "-1"}},
 		"json-file with max-file": {driver: "json-file", options: map[string]string{"max-file": "3"}},

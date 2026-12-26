@@ -12,14 +12,15 @@ import (
 )
 
 // This file is the observation model of the erasure-coded "eligible fragment"
-// witness. It reads three primary-side reports of one PG and joins them with
+// witness. It reads three reports of one PG and joins them with
 // the client's own receipt:
 //
 //   - "pg query": the PG state, the up and acting vectors (a position is a
 //     fragment index, CRUSH_ITEM_NONE marks a hole), the primary's own info
 //     and one info per peer, named "osd(shard)".
-//   - "pg log": the primary's log. Its entries name the object, the version a
-//     shard must have reached and, for a client write, the writer's identity.
+//   - "pg log": the live primary log, or on Quincy one surviving shard's
+//     later disk log through the observed last_update. Entries identify the
+//     object, required version and client writer.
 //   - "pg list_unfound": the recovery map's size and the objects whose
 //     sources cannot reconstruct them.
 //
@@ -98,7 +99,7 @@ func parseECPGReport(data []byte) (ecPGReport, error) {
 	return report, nil
 }
 
-// ecLogEntry is one entry of the primary's PG log.
+// ecLogEntry is one entry of a PG log.
 type ecLogEntry struct {
 	Op      string `json:"op"`
 	Object  string `json:"object"`
@@ -309,8 +310,8 @@ func ecRequiredVersion(log ecPGLog, target ecTarget, writer uint64) (eversion, e
 	return version, nil
 }
 
-// ecObservation is one consistent look at a PG: the PG query before and after
-// the log and unfound reads, so that a change of epoch is visible.
+// Before and After bracket list_unfound and any live log read. On Quincy
+// Log comes from a later offline read and cannot establish a shared epoch.
 type ecObservation struct {
 	Before, After ecPGReport
 	Log           ecPGLog
@@ -509,4 +510,16 @@ func valueAt(values []int, index int) int {
 		return -1
 	}
 	return values[index]
+}
+
+// ecLogAt returns the prefix ending at the observed primary position.
+func ecLogAt(log ecPGLog, lastUpdate string) (ecPGLog, error) {
+	for i, e := range log.Entries {
+		if e.Version == lastUpdate {
+			log.Head = lastUpdate
+			log.Entries = log.Entries[:i+1]
+			return log, nil
+		}
+	}
+	return ecPGLog{}, fmt.Errorf("offline shard log %s to %s lacks last_update %s", log.Tail, log.Head, lastUpdate)
 }

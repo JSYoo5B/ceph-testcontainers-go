@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/cgrouplimit"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 	"github.com/testcontainers/testcontainers-go"
 )
@@ -28,6 +29,7 @@ type Snapshot struct {
 	Limits      map[string]string    `json:"limits"`
 	Stat        string               `json:"stat"`
 	Pressure    string               `json:"pressure"`
+	Refused     string               `json:"refused"`
 	Unavailable string               `json:"unavailable"`
 	Error       string               `json:"error"`
 }
@@ -53,8 +55,8 @@ func HelperOptions() []testcontainers.ContainerCustomizer {
 }
 
 // Start provisions the controller outside the target cgroup.
-func Start(ctx context.Context, image string) (testcontainers.Container, error) {
-	return cgrouplimit.Start(ctx, image, "io-limit-helper", "I/O")
+func Start(ctx context.Context, image string, opts ...testcontainers.ContainerCustomizer) (testcontainers.Container, error) {
+	return cgrouplimit.Start(ctx, image, "io-limit-helper", "I/O", opts...)
 }
 
 // Device resolves the target's store using the target's mount namespace.
@@ -63,7 +65,7 @@ func Device(ctx context.Context, target testcontainers.Container, path string) (
 	if err != nil {
 		return Request{}, err
 	}
-	raw, err := result.HelperLine("resolve I/O backing device")
+	raw, err := result.HelperLine("resolve I/O backing device", servicehook.NativeFailure)
 	if err != nil {
 		return Request{}, err
 	}
@@ -118,7 +120,7 @@ func Parse(data []byte) (Snapshot, error) {
 	if err := json.Unmarshal(data, &snapshot); err != nil {
 		return snapshot, err
 	}
-	if err := cgrouplimit.Failure(snapshot.Unavailable, snapshot.Error); err != nil {
+	if err := cgrouplimit.Failure(snapshot.Unavailable, snapshot.Refused, snapshot.Error); err != nil {
 		return snapshot, err
 	}
 	if snapshot.Identity.PID <= 0 || snapshot.Identity.Inode == 0 || snapshot.Device == "" || len(snapshot.Limits) != 4 {

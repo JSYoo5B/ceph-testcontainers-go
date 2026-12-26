@@ -269,9 +269,9 @@ func (c backoffChain) released(client []backoffEvent) bool {
 
 // bindBackoffRelease completes a chain from bindBackoffBlock: the primary
 // sent an UNBLOCK with the BLOCK's PG, ID and range on the same connection,
-// at the BLOCK's epoch or a later one, and only then answered the request,
-// with result 0. A reconnect between BLOCK and UNBLOCK leaves the chain unjoined.
-func bindBackoffRelease(chain *backoffChain, client []backoffEvent, target backoffTarget) error {
+// at the BLOCK's epoch or a later one, before the expected OSD answered
+// with the expected result. A reconnect between BLOCK and UNBLOCK leaves the chain unjoined.
+func bindBackoffRelease(chain *backoffChain, client []backoffEvent, target backoffTarget, replyPeer string, result int) error {
 	var others []uint64
 	unblock := slices.IndexFunc(client, func(e backoffEvent) bool {
 		if e.Line <= chain.Block.Line || e.Kind != "backoff" || e.Dir != "in" || e.Op != "unblock" || e.Peer != target.Primary {
@@ -304,7 +304,7 @@ func bindBackoffRelease(chain *backoffChain, client []backoffEvent, target backo
 	if r.Line < e.Line {
 		return fmt.Errorf("%s tid %d was answered before the UNBLOCK", target.Op, chain.Request.Tid)
 	}
-	if r.Peer != target.Primary || r.Result != 0 {
+	if r.Peer != replyPeer || r.Result != result {
 		return fmt.Errorf("%s tid %d answered by %s with result %d", target.Op, chain.Request.Tid, r.Peer, r.Result)
 	}
 	chain.Reply = &r
@@ -348,7 +348,11 @@ with rados.Rados(conffile="/etc/ceph/ceph.conf") as cluster:
 const backoffVerifier = `import hashlib, json, sys, rados
 with rados.Rados(conffile="/etc/ceph/ceph.conf") as cluster:
     with cluster.open_ioctx(sys.argv[1]) as io:
-        data = io.read(sys.argv[2], (16 << 10) + 1, 0)
+        try:
+            data = io.read(sys.argv[2], (16 << 10) + 1, 0)
+        except rados.ObjectNotFound:
+            print(json.dumps({"missing": True}))
+            sys.exit(0)
         print(json.dumps({"size": len(data), "sha256": hashlib.sha256(data).hexdigest(), "version": io.get_last_version()}))`
 
 // backoffReader is the retained client. It stats the object, which opens
@@ -626,23 +630,7 @@ func testOSDBackoffReceipt(t *testing.T) {
 		time.Sleep(time.Second)
 	}
 
-	reader := &backoffRead{input: ceph.NewNativeInput(), done: make(chan struct{})}
-	readCtx, stopReader := context.WithCancel(ctx)
-	go func() {
-		defer close(reader.done)
-		reader.result, reader.err = cluster.RunNativeCommand(readCtx, client, ceph.NativeCommand{
-			Argv: []string{"python3", "-c", backoffReader, backoffPool, backoffObject, backoffWorkdir, "read"}, Timeout: 12 * time.Minute,
-			MaxStdout: 64 << 10, MaxStderr: 64 << 10, Label: "retained backoff reader", Input: reader.input, MaxInput: 64,
-		})
-	}()
-	t.Cleanup(func() {
-		stopReader()
-		<-reader.done
-		var unstopped *ceph.NativeCommandUnstoppedError
-		if errors.As(reader.err, &unstopped) {
-			restore("retained reader", unstopped.Stop)
-		}
-	})
+	reader := startBackoffReader(t, ctx, cluster, client, backoffPool, backoffObject, restore)
 	ready := backoffMark(t, ctx, client, "ready", reader)
 	receipt.Target.Client, _ = ready["client"].(string)
 	if size, _ := ready["size"].(float64); receipt.Target.Client == "" || int(size) != len(payload) {
@@ -728,7 +716,7 @@ func testOSDBackoffReceipt(t *testing.T) {
 	if err != nil || final.Block.Line != chain.Block.Line || final.AckReceived.Line != chain.AckReceived.Line {
 		t.Fatalf("the chain moved after the replica returned: %v: %+v, was %+v", err, final, chain)
 	}
-	if err := bindBackoffRelease(&final, clientEvents, receipt.Target); err != nil {
+	if err := bindBackoffRelease(&final, clientEvents, receipt.Target, receipt.Target.Primary, 0); err != nil {
 		t.Fatal(err)
 	}
 	receipt.Chain = final
@@ -815,6 +803,127 @@ func waitDaemonConfig(t *testing.T, ctx context.Context, cluster *ceph.Container
 func testOSDObjectBackoffReceipt(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
 	defer cancel()
+	d := prepareDegradedObject(t, ctx)
+	cluster, client, primary := d.cluster, d.client, d.primary
+	flags, restore, receipt := d.flags, d.restore, d.receipt
+
+	for _, setting := range []ceph.ConfigSetting{
+		{Section: receipt.Target.Primary, Name: "debug_ms", Value: "1"},
+		{Section: receipt.Target.Primary, Name: "osd_backoff_on_degraded", Value: "true"},
+	} {
+		set, err := override.SetConfig(ctx, cluster, setting)
+		t.Cleanup(func() { restore(setting.Name+" of "+receipt.Target.Primary, set.Restore) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitDaemonConfig(t, ctx, cluster, receipt.Target.Primary, setting.Name, setting.Value)
+	}
+
+	writer := &backoffRead{input: ceph.NewNativeInput(), done: make(chan struct{})}
+	writeCtx, stopWriter := context.WithCancel(ctx)
+	go func() {
+		defer close(writer.done)
+		writer.result, writer.err = cluster.RunNativeCommand(writeCtx, client, ceph.NativeCommand{
+			Argv: []string{"python3", "-c", backoffReader, objectBackoffPool, objectBackoffObject, backoffWorkdir, "write"}, Timeout: 10 * time.Minute,
+			MaxStdout: 64 << 10, MaxStderr: 64 << 10, Label: "retained backoff writer", Input: writer.input, MaxInput: 64,
+		})
+	}()
+	t.Cleanup(func() {
+		stopWriter()
+		<-writer.done
+		var unstopped *ceph.NativeCommandUnstoppedError
+		if errors.As(writer.err, &unstopped) {
+			restore("retained writer", unstopped.Stop)
+		}
+	})
+	ready := backoffMark(t, ctx, client, "ready", writer)
+	receipt.Target.Client, _ = ready["client"].(string)
+	if receipt.Target.Client == "" {
+		t.Fatalf("writer ready mark %v", ready)
+	}
+	still, _ := waitBackoffPG(t, ctx, cluster, objectBackoffPool, "still degraded", func(pg ceph.PGState) bool { return true })
+	receipt.DegradedObjects = still.Stats.ObjectsDegraded
+	if still.Stats.ObjectsDegraded == 0 || still.ActingPrimary != primary.ID {
+		t.Fatalf("the object was recovered before the write: %s, %d degraded, primary %d", still.State, still.Stats.ObjectsDegraded, still.ActingPrimary)
+	}
+	if err := writer.input.Write(ctx, []byte("write\n")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-writer.done:
+	case <-time.After(5 * time.Minute):
+		t.Fatal("the held write did not complete")
+	}
+	if writer.err != nil || writer.result.ExitCode != 0 || !writer.result.Complete() {
+		t.Fatalf("writer: exit %d, complete %t: %v: %.2048s", writer.result.ExitCode, writer.result.Complete(), writer.err, writer.result.Stderr)
+	}
+	var written struct {
+		RC      int     `json:"rc"`
+		Size    int     `json:"size"`
+		SHA256  string  `json:"sha256"`
+		Seconds float64 `json:"seconds"`
+	}
+	if err := json.Unmarshal([]byte(harness.LastJSONLine(string(writer.result.Stdout))), &written); err != nil {
+		t.Fatalf("writer output: %v: %.512s", err, writer.result.Stdout)
+	}
+	payload := backoffPayload(2)
+	sum := sha256.Sum256(payload)
+	want := hex.EncodeToString(sum[:])
+	receipt.ReaderReadback = heldReadback{Client: receipt.Target.Client, Size: written.Size, SHA256: written.SHA256}
+	receipt.WriteSeconds = written.Seconds
+	if written.RC != 0 || written.Size != len(payload) || written.SHA256 != want {
+		t.Fatalf("held write returned %+v, want rc 0 and %d bytes with SHA-256 %s", written, len(payload), want)
+	}
+
+	clientEvents := parseBackoffLog(backoffClientLog(t, ctx, client))
+	chain, err := bindBackoffBlock(clientEvents, parseBackoffLog(backoffDaemonLog(t, ctx, primary)), receipt.Target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := bindBackoffRelease(&chain, clientEvents, receipt.Target, receipt.Target.Primary, 0); err != nil {
+		t.Fatal(err)
+	}
+	receipt.Chain = chain
+	t.Logf("OSD_OBJECT_BACKOFF_RAW block: %s", chain.Block.Text)
+	t.Logf("OSD_OBJECT_BACKOFF_RAW ack at %s: %s", receipt.Target.Primary, chain.AckReceived.Text)
+	t.Logf("OSD_OBJECT_BACKOFF_RAW unblock: %s", chain.Unblock.Text)
+	t.Logf("OSD_OBJECT_BACKOFF_RAW reply: %s", chain.Reply.Text)
+
+	read, err := cluster.RunNativeCommand(ctx, client, ceph.NativeCommand{
+		Argv: []string{"python3", "-c", backoffVerifier, objectBackoffPool, objectBackoffObject}, Timeout: 2 * time.Minute,
+		MaxStdout: 64 << 10, MaxStderr: 64 << 10, Label: "object backoff readback",
+	})
+	if err != nil || read.ExitCode != 0 || !read.Complete() {
+		t.Fatalf("readback: exit %d: %v: %.2048s", read.ExitCode, err, read.Stderr)
+	}
+	if err := json.Unmarshal([]byte(harness.LastJSONLine(string(read.Stdout))), &receipt.Readback); err != nil || receipt.Readback.SHA256 != want || receipt.Readback.Size != len(payload) || receipt.Readback.Version <= receipt.DownVersion {
+		t.Fatalf("readback %+v: %v, want %d bytes with SHA-256 %s after version %d", receipt.Readback, err, len(payload), want, receipt.DownVersion)
+	}
+	for flag, set := range flags {
+		restore(string(flag), set.Restore)
+	}
+	after, epoch := waitBackoffPG(t, ctx, cluster, objectBackoffPool, "clean again on two OSDs", func(pg ceph.PGState) bool {
+		return pg.State == "active+clean" && len(pg.Acting) == 2 && pg.Stats.ObjectsDegraded == 0
+	})
+	receipt.After = placementOf(after, epoch)
+	data, err := json.Marshal(receipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("OSD_OBJECT_BACKOFF_RECEIPT %s", data)
+}
+
+type degradedObject struct {
+	cluster          *ceph.Container
+	client           testcontainers.Container
+	primary, replica *ceph.OSDContainer
+	flags            map[ceph.OSDFlag]*override.OSDFlagHandle
+	restore          func(string, func(context.Context) error)
+	receipt          *osdObjectBackoffReceipt
+}
+
+func prepareDegradedObject(t *testing.T, ctx context.Context) degradedObject {
+	t.Helper()
 	cluster, client := harness.NewServiceCluster(t, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(2)))
 	if _, err := cluster.CreatePool(ctx, ceph.PoolConfig{Name: objectBackoffPool, PGNum: 1, Replicas: 2, MinSize: 1, Application: "rados"}); err != nil {
 		t.Fatal(err)
@@ -908,108 +1017,210 @@ func testOSDObjectBackoffReceipt(t *testing.T) {
 	})
 	receipt.Degraded = placementOf(degraded, epoch)
 
-	for _, setting := range []ceph.ConfigSetting{
-		{Section: receipt.Target.Primary, Name: "debug_ms", Value: "1"},
-		{Section: receipt.Target.Primary, Name: "osd_backoff_on_degraded", Value: "true"},
-	} {
-		set, err := override.SetConfig(ctx, cluster, setting)
-		t.Cleanup(func() { restore(setting.Name+" of "+receipt.Target.Primary, set.Restore) })
-		if err != nil {
-			t.Fatal(err)
-		}
-		waitDaemonConfig(t, ctx, cluster, receipt.Target.Primary, setting.Name, setting.Value)
-	}
+	return degradedObject{cluster, client, primary, replica, flags, restore, &receipt}
+}
 
-	writer := &backoffRead{input: ceph.NewNativeInput(), done: make(chan struct{})}
-	writeCtx, stopWriter := context.WithCancel(ctx)
+func startBackoffReader(t *testing.T, ctx context.Context, cluster *ceph.Container, client testcontainers.Container, pool, object string, restore func(string, func(context.Context) error)) *backoffRead {
+	t.Helper()
+	reader := &backoffRead{input: ceph.NewNativeInput(), done: make(chan struct{})}
+	readCtx, stopReader := context.WithCancel(ctx)
 	go func() {
-		defer close(writer.done)
-		writer.result, writer.err = cluster.RunNativeCommand(writeCtx, client, ceph.NativeCommand{
-			Argv: []string{"python3", "-c", backoffReader, objectBackoffPool, objectBackoffObject, backoffWorkdir, "write"}, Timeout: 10 * time.Minute,
-			MaxStdout: 64 << 10, MaxStderr: 64 << 10, Label: "retained backoff writer", Input: writer.input, MaxInput: 64,
+		defer close(reader.done)
+		reader.result, reader.err = cluster.RunNativeCommand(readCtx, client, ceph.NativeCommand{
+			Argv: []string{"python3", "-c", backoffReader, pool, object, backoffWorkdir, "read"}, Timeout: 12 * time.Minute,
+			MaxStdout: 64 << 10, MaxStderr: 64 << 10, Label: "retained backoff reader", Input: reader.input, MaxInput: 64,
 		})
 	}()
 	t.Cleanup(func() {
-		stopWriter()
-		<-writer.done
+		stopReader()
+		<-reader.done
 		var unstopped *ceph.NativeCommandUnstoppedError
-		if errors.As(writer.err, &unstopped) {
-			restore("retained writer", unstopped.Stop)
+		if errors.As(reader.err, &unstopped) {
+			restore("retained reader", unstopped.Stop)
 		}
 	})
-	ready := backoffMark(t, ctx, client, "ready", writer)
-	receipt.Target.Client, _ = ready["client"].(string)
-	if receipt.Target.Client == "" {
-		t.Fatalf("writer ready mark %v", ready)
-	}
-	still, _ := waitBackoffPG(t, ctx, cluster, objectBackoffPool, "still degraded", func(pg ceph.PGState) bool { return true })
-	receipt.DegradedObjects = still.Stats.ObjectsDegraded
-	if still.Stats.ObjectsDegraded == 0 || still.ActingPrimary != primary.ID {
-		t.Fatalf("the object was recovered before the write: %s, %d degraded, primary %d", still.State, still.Stats.ObjectsDegraded, still.ActingPrimary)
-	}
-	if err := writer.input.Write(ctx, []byte("write\n")); err != nil {
+
+	return reader
+}
+
+// testOSDUnfoundObject owns both stores. A misses the rewrite, then peers
+// before B stops so A knows which version is missing.
+func testOSDUnfoundObject(t *testing.T, outcome string) {
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Minute)
+	defer cancel()
+	d := prepareDegradedObject(t, ctx)
+	cluster, client := d.cluster, d.client
+	a, b := d.replica, d.primary
+	target := backoffTarget{Primary: d.receipt.Replica, PGID: d.receipt.Target.PGID, Object: objectBackoffObject, Op: "read", Scope: "object"}
+	debug, err := override.SetConfig(ctx, cluster, ceph.ConfigSetting{Section: target.Primary, Name: "debug_ms", Value: "1"})
+	t.Cleanup(func() { d.restore("debug_ms", debug.Restore) })
+	if err != nil {
 		t.Fatal(err)
 	}
+	waitDaemonConfig(t, ctx, cluster, target.Primary, "debug_ms", "1")
+	const option = "osd_backoff_on_unfound"
+	setting := targetedJSON[map[string]string](t, ctx, cluster, "tell", target.Primary, "config", "get", option)[option]
+	if setting == "" {
+		t.Fatal("missing " + option)
+	}
+	restart := false
+	t.Cleanup(func() {
+		if restart {
+			d.restore("original primary", b.Start)
+		}
+	})
+	// The retained session must finish stat before B becomes unavailable.
+	reader := startBackoffReader(t, ctx, cluster, client, objectBackoffPool, target.Object, d.restore)
+	ready := backoffMark(t, ctx, client, "ready", reader)
+	target.Client, _ = ready["client"].(string)
+	if target.Client == "" {
+		t.Fatalf("reader ready: %v", ready)
+	}
+	stop := 10 * time.Second
+	if err := b.Stop(ctx, &stop); err != nil {
+		t.Fatal(err)
+	}
+	restart = true
+	held, list := d.waitUnfound(t, ctx, target)
+	if err := reader.input.Write(ctx, []byte("read\n")); err != nil {
+		t.Fatal(err)
+	}
+	backoffMark(t, ctx, client, "submitted", reader)
+	var chain backoffChain
+	for deadline := time.Now().Add(time.Minute); ; {
+		events := parseBackoffLog(backoffClientLog(t, ctx, client))
+		chain, err = bindBackoffBlock(events, parseBackoffLog(backoffDaemonLog(t, ctx, a)), target)
+		if reader.finished() || chain.released(events) {
+			t.Fatalf("read released while unfound: %+v", chain)
+		}
+		if err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s=%s, object BLOCK=%t: %v", option, setting, chain.Block.Kind != "", err)
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	t.Logf("unfound %s=%s: %s, %s", option, setting, chain.Block.Text, chain.AckReceived.Text)
+	peer, rc, generation := target.Primary, 0, 0
+	if outcome == "osd-returns" {
+		if err := b.Start(ctx); err != nil {
+			t.Fatal(err)
+		}
+		restart = false
+		peer, generation = d.receipt.Target.Primary, 1
+		if err := d.flags[ceph.OSDFlagNoOut].Restore(ctx); err != nil {
+			t.Fatal(err)
+		}
+		waitBackoffPG(t, ctx, cluster, objectBackoffPool, "clean after return", func(pg ceph.PGState) bool {
+			return pg.State == "active+clean" && len(pg.Acting) == 2 && pg.Stats.ObjectsUnfound == 0 && pg.Stats.ObjectsDegraded == 0
+		})
+	} else {
+		// Never restart B once the irreversible command may have reached the MON.
+		restart = false
+		harness.MustCeph(t, ctx, cluster, "osd", "lost", strconv.Itoa(b.ID), "--yes-i-really-mean-it")
+		for deadline := time.Now().Add(time.Minute); ; {
+			_, err := cluster.Ceph(ctx, "pg", target.PGID, "mark_unfound_lost", outcome)
+			if err == nil {
+				break
+			}
+			if !strings.Contains(err.Error(), "haven't probed all sources") || time.Now().After(deadline) {
+				t.Fatal(err)
+			}
+			time.Sleep(500 * time.Millisecond)
+		}
+		waitBackoffPG(t, ctx, cluster, objectBackoffPool, "resolved on "+target.Primary, func(pg ceph.PGState) bool {
+			return strings.HasPrefix(pg.State, "active") && pg.ActingPrimary == a.ID && pg.Stats.ObjectsUnfound == 0
+		})
+		if outcome == "delete" {
+			rc = -2
+		}
+	}
+	payload := backoffPayload(generation)
+	want := fmt.Sprintf("%x", sha256.Sum256(payload))
+	fresh, err := cluster.RunNativeCommand(ctx, client, ceph.NativeCommand{
+		Argv:    []string{"python3", "-c", backoffVerifier, objectBackoffPool, target.Object},
+		Timeout: time.Minute, MaxStdout: 64 << 10, MaxStderr: 64 << 10,
+	})
+	var got struct {
+		Missing bool
+		SHA256  string
+		Size    int
+	}
+	if err != nil || !fresh.Complete() || fresh.ExitCode != 0 ||
+		json.Unmarshal([]byte(harness.LastJSONLine(string(fresh.Stdout))), &got) != nil ||
+		got.Missing != (rc == -2) || (!got.Missing && (got.SHA256 != want || got.Size != len(payload))) {
+		t.Fatalf("fresh read after %s: %v %s %s", outcome, err, fresh.Stdout, fresh.Stderr)
+	}
+	window := 2 * time.Minute
+	if outcome == "revert" {
+		window = 30 * time.Second
+	}
+	var result struct {
+		RC     *int
+		Size   int
+		SHA256 string
+	}
+	pending := 0
 	select {
-	case <-writer.done:
-	case <-time.After(5 * time.Minute):
-		t.Fatal("the held write did not complete")
+	case <-reader.done:
+		if outcome == "revert" {
+			t.Fatalf("retained read completed after revert, want pending for %s: %v %s %s", window, reader.err, reader.result.Stdout, reader.result.Stderr)
+		}
+		if reader.err != nil || !reader.result.Complete() || reader.result.ExitCode != 0 ||
+			json.Unmarshal([]byte(harness.LastJSONLine(string(reader.result.Stdout))), &result) != nil || result.RC == nil {
+			t.Fatalf("retained read: %v %s %s", reader.err, reader.result.Stdout, reader.result.Stderr)
+		}
+		if rc == -2 && *result.RC != -2 || rc == 0 && (*result.RC != len(payload) || result.Size != len(payload) || result.SHA256 != want) {
+			t.Fatalf("retained read after %s: %s", outcome, reader.result.Stdout)
+		}
+		events := parseBackoffLog(backoffClientLog(t, ctx, client))
+		if err := bindBackoffRelease(&chain, events, target, peer, rc); err != nil {
+			t.Fatalf("%v: %+v", err, events)
+		}
+	case <-time.After(window):
+		if outcome != "revert" || chain.released(parseBackoffLog(backoffClientLog(t, ctx, client))) || reader.finished() {
+			t.Fatalf("no stable pending read after %s", outcome)
+		}
+		pending = int(window.Seconds())
 	}
-	if writer.err != nil || writer.result.ExitCode != 0 || !writer.result.Complete() {
-		t.Fatalf("writer: exit %d, complete %t: %v: %.2048s", writer.result.ExitCode, writer.result.Complete(), writer.err, writer.result.Stderr)
-	}
-	var written struct {
-		RC      int     `json:"rc"`
-		Size    int     `json:"size"`
-		SHA256  string  `json:"sha256"`
-		Seconds float64 `json:"seconds"`
-	}
-	if err := json.Unmarshal([]byte(harness.LastJSONLine(string(writer.result.Stdout))), &written); err != nil {
-		t.Fatalf("writer output: %v: %.512s", err, writer.result.Stdout)
-	}
-	payload := backoffPayload(2)
-	sum := sha256.Sum256(payload)
-	want := hex.EncodeToString(sum[:])
-	receipt.ReaderReadback = heldReadback{Client: receipt.Target.Client, Size: written.Size, SHA256: written.SHA256}
-	receipt.WriteSeconds = written.Seconds
-	if written.RC != 0 || written.Size != len(payload) || written.SHA256 != want {
-		t.Fatalf("held write returned %+v, want rc 0 and %d bytes with SHA-256 %s", written, len(payload), want)
-	}
-
-	clientEvents := parseBackoffLog(backoffClientLog(t, ctx, client))
-	chain, err := bindBackoffBlock(clientEvents, parseBackoffLog(backoffDaemonLog(t, ctx, primary)), receipt.Target)
+	data, err := json.Marshal(map[string]any{
+		"outcome": outcome, "release": d.receipt.Release, "target": target,
+		"clean": d.receipt.Clean, "degraded": d.receipt.Degraded, "held": held,
+		"list_unfound": list, option: setting, "chain": chain,
+		"fresh": got, "retained": result, "pending_after_seconds": pending,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := bindBackoffRelease(&chain, clientEvents, receipt.Target); err != nil {
-		t.Fatal(err)
-	}
-	receipt.Chain = chain
-	t.Logf("OSD_OBJECT_BACKOFF_RAW block: %s", chain.Block.Text)
-	t.Logf("OSD_OBJECT_BACKOFF_RAW ack at %s: %s", receipt.Target.Primary, chain.AckReceived.Text)
-	t.Logf("OSD_OBJECT_BACKOFF_RAW unblock: %s", chain.Unblock.Text)
-	t.Logf("OSD_OBJECT_BACKOFF_RAW reply: %s", chain.Reply.Text)
+	t.Logf("OSD_UNFOUND_OBJECT_RECEIPT %s", data)
+}
 
-	read, err := cluster.RunNativeCommand(ctx, client, ceph.NativeCommand{
-		Argv: []string{"python3", "-c", backoffVerifier, objectBackoffPool, objectBackoffObject}, Timeout: 2 * time.Minute,
-		MaxStdout: 64 << 10, MaxStderr: 64 << 10, Label: "object backoff readback",
-	})
-	if err != nil || read.ExitCode != 0 || !read.Complete() {
-		t.Fatalf("readback: exit %d: %v: %.2048s", read.ExitCode, err, read.Stderr)
+func (d degradedObject) waitUnfound(t *testing.T, ctx context.Context, target backoffTarget) (backoffPlacement, ecUnfoundReport) {
+	t.Helper()
+	cluster, replica := d.cluster, d.replica.ID
+	unfound := func(pg ceph.PGState) bool {
+		return strings.HasPrefix(pg.State, "active") && pg.ActingPrimary == replica && slices.Equal(pg.Acting, []int{replica}) && pg.Stats.ObjectsUnfound == 1
 	}
-	if err := json.Unmarshal([]byte(harness.LastJSONLine(string(read.Stdout))), &receipt.Readback); err != nil || receipt.Readback.SHA256 != want || receipt.Readback.Size != len(payload) || receipt.Readback.Version <= receipt.DownVersion {
-		t.Fatalf("readback %+v: %v, want %d bytes with SHA-256 %s after version %d", receipt.Readback, err, len(payload), want, receipt.DownVersion)
+	defer func() {
+		if t.Failed() {
+			diagnostic, stop := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+			defer stop()
+			query, err := cluster.Ceph(diagnostic, "pg", target.PGID, "query", "--format", "json")
+			t.Logf("unfound setup pg query: %.8192s %v", query, err)
+		}
+	}()
+	waitBackoffPG(t, ctx, cluster, objectBackoffPool, "active with one unfound object on "+target.Primary, unfound)
+	list, err := parseECUnfound(ecPGCommand(t, ctx, cluster, target.PGID, "list_unfound"))
+	if err != nil || list.NumUnfound != 1 || len(list.Objects) != 1 || list.More || list.Objects[0].Oid.Oid != target.Object {
+		t.Fatalf("unfound setup: %+v: %v", list, err)
 	}
-	for flag, set := range flags {
-		restore(string(flag), set.Restore)
+	for _, flag := range []ceph.OSDFlag{ceph.OSDFlagNoRecover, ceph.OSDFlagNoBackfill} {
+		if err := d.flags[flag].Restore(ctx); err != nil {
+			t.Fatal(err)
+		}
 	}
-	after, epoch := waitBackoffPG(t, ctx, cluster, objectBackoffPool, "clean again on two OSDs", func(pg ceph.PGState) bool {
-		return pg.State == "active+clean" && len(pg.Acting) == 2 && pg.Stats.ObjectsDegraded == 0
-	})
-	receipt.After = placementOf(after, epoch)
-	data, err := json.Marshal(receipt)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Logf("OSD_OBJECT_BACKOFF_RECEIPT %s", data)
+	held, epoch := waitBackoffPG(t, ctx, cluster, objectBackoffPool, "recovery_unfound", func(pg ceph.PGState) bool { return unfound(pg) && strings.Contains(pg.State, "recovery_unfound") })
+
+	return placementOf(held, epoch), list
 }

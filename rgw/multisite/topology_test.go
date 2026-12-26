@@ -124,18 +124,19 @@ func TestRGWTopologyPeriodRefusesMalformedMembers(t *testing.T) {
 }
 
 func TestRGWZonePreflightAndTerminationRetainOwnership(t *testing.T) {
-	fixture := &Fixture{realm: rgwRealmAccess{config: realmSpec{SourceZone: "a", DestinationZone: "b"}}, topology: rgwZoneTopology{additional: map[string]*rgwZoneState{"c": {Zone: Zone{Name: "c", ID: "id-c"}}}}}
-	if zone, err := fixture.AddZone(t.Context(), "image", ZoneConfig{Name: "--invalid"}); err == nil || zone != nil {
+	fixture, _, _, _, _ := rgwRemovalFixture()
+	fixture.realm.system = func() (string, string) { return "access", "secret" }
+	if zone, err := fixture.AddZone(t.Context(), "image", ZoneConfig{Name: "--invalid"}); err == nil || !strings.Contains(err.Error(), "invalid RGW fixture or zone name") || zone != nil {
 		t.Fatal("unsafe zone name was accepted")
 	}
 	if err := fixture.Terminate(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if zone, err := fixture.AddZone(t.Context(), "image", ZoneConfig{Name: "d"}); err == nil || zone != nil {
+	if zone, err := fixture.AddZone(t.Context(), "image", ZoneConfig{Name: "d"}); err == nil || !strings.Contains(err.Error(), "initialized and running") || zone != nil {
 		t.Fatal("terminated fixture accepted a new zone")
 	}
 	zones := fixture.Zones()
-	if !slices.Equal([]string{zones[0].Name, zones[1].Name, zones[2].Name}, []string{"a", "b", "c"}) || zones[2].ID != "id-c" {
+	if !slices.Equal([]string{zones[0].Name, zones[1].Name, zones[2].Name}, []string{"a", "b", "c"}) || zones[2].ID != "c-id" {
 		t.Fatal("partial zone descriptors were lost or unordered")
 	}
 	if _, err := fixture.ZoneAdmin(t.Context(), "c", "zone", "get"); err == nil {

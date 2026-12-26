@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Prepare and record actual Docker storage on disposable CI runners.
 
-Only an exact workload on its qualified release, roles and platform with
-independently sufficient filesystem headroom may skip the existing allowlist
-cleanup. Unknown work/layout keeps cleanup. The role images are the release's
+Only verified local layouts with independent headroom on every device
+can skip cleanup. Unmeasured workloads use fixed conservative allowances. The role images are the release's
 published tags, so a qualification names no image digest: its image allowance
 is a bound that both paths recheck in bytes and inodes, and a post-image check
 of the images actually pulled gates native assertions before Ceph's 30% MON
@@ -258,11 +257,11 @@ def headroom(snapshot, budget, before_images):
     Reserve 30% on every candidate store filesystem after the image and
     workload allowance. Writable snapshots can hold the MON store on a
     different device from Docker's metadata root, so no candidate loses the
-    floor based on a guessed MON location. Unknown work retains cleanup and a
-    post-cleanup minimum guard, not a claim that its peak has been measured.
+    floor based on a guessed MON location. For unknown work, reserve 8 GiB
+    each for pulls and runtime (see the hosted observations in ci.md).
     """
-    runtime = budget["runtime_bytes"] if budget else 2 * GIB
-    images = budget["image_prepare_bytes"] if budget and before_images else 0
+    runtime = budget["runtime_bytes"] if budget else 8 * GIB
+    images = (budget["image_prepare_bytes"] if budget else 8 * GIB) if before_images else 0
     inodes = budget["minimum_free_inodes"] if budget else 100000
     requirements = []
     for fs in snapshot["filesystems"]:
@@ -299,7 +298,7 @@ def pressure_size(observed, budget, supplemental=False):
 
 
 def prepare(directory, budget, policy="auto", run=run_command, snapshot=None, reclaim=None, reclaim_supplemental=None):
-    """Skip only a qualified sufficient-space workload; retain the fixed cleanup otherwise."""
+    """Skip cleanup only on a verified platform and layout with sufficient space."""
     if policy not in POLICIES:
         raise ValueError("unknown storage policy: %s" % policy)
     snapshot = snapshot or (lambda: storage_snapshot(run))
@@ -346,10 +345,17 @@ def prepare(directory, budget, policy="auto", run=run_command, snapshot=None, re
         report["before_headroom"] = headroom(report["before"], budget, True)
         if policy in PRESSURE_POLICIES and report["before_headroom"]["passed"]:
             raise RuntimeError("qualification pressure did not cross the headroom boundary")
-        reason = ("comparison-always" if policy == "always" else "unknown-workload" if budget is None
-                  else "unknown-storage-layout" if not report["before"]["layout"]["verified"]
-                  else "insufficient-headroom" if not report["before_headroom"]["passed"] else "sufficient-headroom")
-        report["decision"] = "skip" if reason == "sufficient-headroom" else "reclaim"
+        if policy == "always":
+            reason = "comparison-always"
+        elif report["before"]["engine"]["platform"] not in QUALIFIED_STORAGE_PLATFORMS:
+            reason = "unqualified-platform"
+        elif not report["before"]["layout"]["verified"]:
+            reason = "unknown-storage-layout"
+        elif not report["before_headroom"]["passed"]:
+            reason = "insufficient-headroom"
+        else:
+            reason = "sufficient-headroom" if budget else "conservative-headroom"
+        report["decision"] = "skip" if reason in ("sufficient-headroom", "conservative-headroom") else "reclaim"
         report["reason"] = reason
         report["reclamation_seconds"] = 0
         if report["decision"] == "reclaim":

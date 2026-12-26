@@ -17,11 +17,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 	"github.com/moby/moby/api/types/container"
 	"github.com/testcontainers/testcontainers-go"
@@ -117,7 +120,7 @@ func Run(ctx context.Context, helper testcontainers.Container, label string, lim
 	if err != nil {
 		return Reply{}, err
 	}
-	raw, err := result.HelperLine(label)
+	raw, err := result.HelperLine(label, servicehook.NativeFailure)
 	if err != nil {
 		return Reply{}, err
 	}
@@ -134,7 +137,7 @@ func Leased(ctx context.Context, helper testcontainers.Container, record string)
 	for {
 		reply, err := Run(ctx, helper, "kernel client lease", 10*time.Second, "leased", record)
 		if err != nil {
-			return err
+			return leaseFailure(ctx, helper, err)
 		}
 		var leased struct {
 			Live bool `json:"live"`
@@ -151,6 +154,26 @@ func Leased(ctx context.Context, helper testcontainers.Container, record string)
 		case <-time.After(200 * time.Millisecond):
 		}
 	}
+}
+
+// A failed exec can be a consequence of the lease process exiting before
+// the probe. Prefer its own diagnostic only after confirming the exit.
+func leaseFailure(ctx context.Context, helper testcontainers.Container, probeErr error) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	state, err := helper.State(ctx)
+	if err != nil || state == nil || state.Status != "exited" {
+		return probeErr
+	}
+	output := state.Error
+	if logs, err := helper.Logs(ctx); err == nil {
+		data, _ := io.ReadAll(io.LimitReader(logs, 8192))
+		_ = logs.Close()
+		if msg := strings.TrimSpace(string(data)); msg != "" {
+			output = msg
+		}
+	}
+	return &ceph.OperationError{Kind: ceph.ErrEnvironmentUnavailable, Op: "kernel client lease", Err: fmt.Errorf("helper exited with status %d: %s; the engine-side state directory must be writable and the helper needs privileges in the initial user namespace", state.ExitCode, output)}
 }
 
 // refusal builds the error of a refused command. ceph/kernelclient sets it
@@ -175,6 +198,30 @@ func Classify(ctx context.Context, op string, err error) error {
 		return fmt.Errorf("%s: %w", op, errors.Join(ctx.Err(), err))
 	case supervised.MissingPython(err):
 		return &ceph.OperationError{Kind: ceph.ErrImageCapability, Op: op, Capability: "python3", Err: err}
+	case errors.As(err, new(*supervised.BackendError)):
+		err = servicehook.ClassifyExec(ctx, err)
 	}
 	return fmt.Errorf("%s: %w", op, err)
+}
+
+// StartError keeps a canceled helper launch distinct from a host limitation.
+func StartError(ctx context.Context, op, target string, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	for _, cause := range []error{context.Canceled, context.DeadlineExceeded} {
+		if errors.Is(err, cause) {
+			// Preserve the launch diagnostic without forwarding a helper's
+			// environment classification for a timeout.
+			if errors.Is(err, ceph.ErrEnvironmentUnavailable) {
+				err = fmt.Errorf("%s: %w", err, cause)
+			}
+			return &ceph.OperationError{Op: op, Target: target, Err: err}
+		}
+	}
+	var classified *ceph.OperationError
+	if errors.As(err, &classified) || errors.Is(err, ceph.ErrInvalidRequest) {
+		return err
+	}
+	return &ceph.OperationError{Kind: ceph.ErrEnvironmentUnavailable, Op: op, Target: target, Err: err}
 }

@@ -102,11 +102,11 @@ func (r *cephFSDaemonRoster) sorted() []*Daemon {
 // requireRunning refuses an empty membership and a stopped member.
 func (r *cephFSDaemonRoster) requireRunning(operation string) error {
 	if len(r.daemons) == 0 {
-		return fmt.Errorf("%s requires a running mirror daemon", operation)
+		return servicehook.Invalid(fmt.Errorf("%s requires a running mirror daemon", operation))
 	}
 	for _, daemon := range r.daemons {
 		if !daemon.IsRunning() {
-			return fmt.Errorf("%s requires daemon %q to be running; remove stopped members first", operation, daemon.DaemonName)
+			return servicehook.Invalid(fmt.Errorf("%s requires daemon %q to be running; remove stopped members first", operation, daemon.DaemonName))
 		}
 	}
 	return nil

@@ -99,7 +99,8 @@ func NewRBDClientFeatures(t *testing.T, ctx context.Context, opts ...testcontain
 // it may leave owned partial images or trash, so the caller stops there and
 // lets the cluster cleanup remove them instead of cascading failures.
 func (f *RBDClientFeatures) Phase(t *testing.T, ctx context.Context, script, phase string, after ...func(t *testing.T)) bool {
-	return t.Run(phase, func(t *testing.T) {
+	var unsupported string
+	passed := t.Run(phase, func(t *testing.T) {
 		args := []string{"python3", "-c", `import subprocess, sys
 phase = sys.argv[2]
 try:
@@ -124,18 +125,28 @@ sys.exit(result.returncode)`,
 			t.Fatalf("native %s exit=%d error=%v:\n%s", phase, code, err, output)
 		}
 		var result struct {
-			Phase  string `json:"phase"`
-			FSID   string `json:"fsid"`
-			PoolID int64  `json:"pool_id"`
+			Phase       string `json:"phase"`
+			Unsupported string `json:"unsupported"`
+			FSID        string `json:"fsid"`
+			PoolID      int64  `json:"pool_id"`
 		}
 		if err := json.Unmarshal(output, &result); err != nil || result.Phase != phase || result.FSID != f.FSID || result.PoolID != f.PoolID {
 			t.Fatalf("unexpected native proof: %s error=%v", output, err)
 		}
 		t.Logf("native proof: %s", output)
+		if phase == "encryption-clone-flatten" && result.Unsupported != "" {
+			unsupported = result.Unsupported
+			t.Skipf("%s unsupported, flatten not executed", unsupported)
+		}
 		for _, step := range after {
 			step(t)
 		}
 	})
+	if unsupported != "" {
+		f.Finish(t, ctx)
+		t.Skipf("%s unsupported, flatten not executed", unsupported)
+	}
+	return passed
 }
 
 // Backup archives source with the fixture's own credentials and restores it

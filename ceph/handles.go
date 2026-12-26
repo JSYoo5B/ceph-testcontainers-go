@@ -58,6 +58,21 @@ func (t monitorTopology) currentMonitor(handle *MonitorContainer) (*MonitorConta
 	return nil, invalid(fmt.Errorf("monitor %s is not owned by this cluster, or this handle is stale", name))
 }
 
+// retainableMonitor is currentMonitor for an operation that keeps the MON's
+// membership and store. It refuses a MON that Remove confirmed out of the
+// monmap, which only MonitorContainer.Remove or Terminate can finish.
+// The caller holds c.mu.
+func (t monitorTopology) retainableMonitor(handle *MonitorContainer) (*MonitorContainer, error) {
+	cur, err := t.currentMonitor(handle)
+	if err != nil {
+		return nil, err
+	}
+	if t.removedMonitors[cur.DaemonName] {
+		return nil, invalidRequest("monitor %s is partly removed; retry MonitorContainer.Remove or terminate the cluster", cur.DaemonName)
+	}
+	return cur, nil
+}
+
 // currentManager checks, with Container.mu held, that handle is the MGR that the
 // cluster owns under its name now.
 func (r *memberRoster) currentManager(handle *ManagerContainer) (*ManagerContainer, error) {
@@ -128,6 +143,7 @@ func (m *ManagerContainer) cluster(op string) (*Container, error) {
 // native commands and drains its tracked commands before native mutations. A
 // failed drain retains ownership and its fence for retry; other targets remain
 // admitted. This is permanent removal, not retained-store detach or reopen.
+// WithFilesystemLimit leaves the store and its keeper until cluster termination.
 // Every removal phase verifies the captured registration UUID. External OSD
 // replacement must not race removal: Ceph has no UUID compare-and-swap purge.
 // An uncertain purge response remains tracked; a retry reconciles fresh native
@@ -223,7 +239,7 @@ func (o *OSDContainer) SetIn(ctx context.Context, in bool) error {
 // mon_osd_down_out_interval; hold noout to keep it in.
 //
 // Detach admits the native identity and refuses an OSD that a network
-// profile, network interruption, container pause, or CPU, I/O or memory limit
+// profile, network interruption, container pause or crash fault, or CPU, I/O or memory limit
 // lease still holds, because the lease's undo needs the container Detach
 // removes; restore such leases first. A lease that has completed does not
 // count. Detach then fences the instance against new native commands, drains
@@ -387,6 +403,8 @@ func (m *ManagerContainer) RotateKey(ctx context.Context) error {
 // Remove deletes this owned monitor. A handle of a removed monitor returns an
 // error.
 //
+// In stretch mode, removing the tiebreaker or the last MON of a data zone
+// returns ErrInvalidRequest before the MON is stopped.
 // It refuses a removal that would leave fewer than a majority of the current
 // map running; add a replacement first. As in Ceph's manual procedure, the
 // MON's process is killed before the mon remove, so that no warm daemon or

@@ -5,9 +5,13 @@
 package integration_test
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 )
 
 // These are Docker-free controls of the eligible-fragment model. Every report
@@ -427,6 +431,72 @@ func TestECReportParsing(t *testing.T) {
 	} {
 		if report, err := parseECUnfound([]byte(text)); err != nil || report.NumMissing != 3 {
 			t.Errorf("%s: %+v, %v", text, report, err)
+		}
+	}
+}
+
+func TestECPrimaryLogRefusal(t *testing.T) {
+	row := harness.ReleaseCapabilities[harness.CapabilityPGLog]
+	for _, version := range []string{"17.2.7", "17.2.9", "18.2.9"} {
+		if _, err := harness.ClassifyRelease(row, version); err == nil {
+			t.Errorf("inferred %s", version)
+		}
+	}
+	for version, want := range map[string]bool{"17.2.8": false, "18.2.0": true, "18.2.8": true, "19.2.5": true, "20.2.5": true, "21.2.0": true} {
+		if got, err := harness.ClassifyRelease(row, version); err != nil || got != want {
+			t.Errorf("%s: %v, %v", version, got, err)
+		}
+	}
+	direct := &ceph.NativeFailure{Errno: "EINVAL", Reason: "Invalid command: log not in deep_scrub; pg"}
+	tell := &ceph.NativeFailure{Errno: "EINVAL", Reason: "no valid command found; 3 closest matches"}
+	err := ecPGLogRefusal("2.0", "17.2.8", direct, direct, tell)
+	var op *ceph.OperationError
+	if !errors.Is(err, ceph.ErrUnsupported) || errors.Is(err, ceph.ErrNotImplemented) || !errors.As(err, &op) || op.Version != "17.2.8" || op.Target != "2.0" || op.Capability != "pg log" {
+		t.Fatalf("refusal: %v", err)
+	}
+	for i := range 3 {
+		for _, bad := range []error{nil, errors.New("timeout"), &ceph.NativeFailure{Errno: "EINVAL", Reason: "invalid PG"}} {
+			probes := []error{direct, direct, tell}
+			probes[i] = bad
+			if err := ecPGLogRefusal("2.0", "17.2.8", probes[0], probes[1], probes[2]); err == nil || errors.Is(err, ceph.ErrUnsupported) {
+				t.Errorf("probe %d: %v", i, err)
+			}
+		}
+	}
+}
+
+// Trimmed from a Quincy 17.2.8 non-primary shard after recovery.
+func TestECOfflineLogAtObservation(t *testing.T) {
+	log, err := parseECPGLog([]byte(`{"pg_log_t":{"head":"22'3","tail":"0'0","log":[
+{"op":"modify","object":"2:aec4779d:::eligible:head","version":"18'1","prior_version":"0'0","reqid":"client.4230.0:1"},
+{"op":"clone","object":"2:aec4779d:::eligible:2","version":"22'2","prior_version":"18'1","reqid":"unknown.0.0:0"},
+{"op":"modify","object":"2:aec4779d:::eligible:head","version":"22'3","prior_version":"18'1","reqid":"client.4282.0:1"}
+],"dups":[]},"pg_missing_t":{"missing":[],"may_include_deletes":true}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ecLogAt(log, "20'1"); err == nil {
+		t.Fatal("accepted an absent last_update")
+	}
+	for _, tc := range []struct {
+		update       string
+		writer, snap uint64
+		want         eversion
+	}{
+		{"18'1", 4230, 0, eversion{18, 1}},
+		{"22'3", 4282, 0, eversion{22, 3}},
+		{"22'3", 4282, 2, eversion{22, 2}},
+	} {
+		at, err := ecLogAt(log, tc.update)
+		if err != nil {
+			t.Fatal(err)
+		}
+		target := ecTarget{Name: "eligible", Snap: tc.snap}
+		if got, err := ecRequiredVersion(at, target, tc.writer); err != nil || got != tc.want {
+			t.Errorf("%v at %s: %v %v, want %v", target, tc.update, got, err, tc.want)
+		}
+		if _, err := ecRequiredVersion(at, target, tc.writer+1); err == nil {
+			t.Errorf("accepted wrong writer at %s", tc.update)
 		}
 	}
 }

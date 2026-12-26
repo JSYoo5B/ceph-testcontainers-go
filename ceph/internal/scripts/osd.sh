@@ -82,6 +82,14 @@ if [ -n "${CEPH_OSD_BLOCK_DEVICE:-}" ]; then
     # of 0 keeps BlueStore from creating or resizing a file at the path.
     block_args="--bluestore_block_path=$dev --no-bluestore_block_create --bluestore_block_size=0"
 fi
+# An explicit OSD image can differ from the bootstrap image.
+annex_arg=
+if [ -n "${CEPH_OSD_QUINCY_ANNEX:-}" ] && [ -z "$block_args" ]; then
+    version=$(ceph-osd --version) || fail 'cannot determine OSD release'
+    case "$version" in
+        'ceph version 17.2.8 '*) annex_arg="--bluestore-rocksdb-options-annex=$CEPH_OSD_QUINCY_ANNEX" ;;
+    esac
+fi
 osd_dir=/var/lib/ceph/osd/ceph-${CEPH_OSD_ID}
 [ ! -L "$osd_dir" ] || fail 'OSD data directory is a symbolic link'
 if [ -e "$osd_dir" ] && [ ! -d "$osd_dir" ]; then
@@ -117,7 +125,7 @@ else
     mkdir -p "$osd_dir"
     cp /etc/ceph/osd.keyring "$osd_dir/keyring"
     # shellcheck disable=SC2086
-    ceph-osd --mkfs -i "$CEPH_OSD_ID" --osd-uuid "$CEPH_OSD_UUID" $block_args
+    ceph-osd --mkfs -i "$CEPH_OSD_ID" --osd-uuid "$CEPH_OSD_UUID" $block_args $annex_arg
 fi
 mkdir -p /var/run/ceph
 location="root=${CEPH_OSD_ROOT:-default} host=${CEPH_OSD_HOST}"
@@ -128,6 +136,9 @@ if [ -n "${CEPH_OSD_RACK:-}" ]; then
     location="${location} rack=${CEPH_OSD_RACK}"
 fi
 set -- ceph-osd -f -i "$CEPH_OSD_ID" --crush-location "$location"
+if [ -n "$annex_arg" ]; then
+    set -- "$@" "$annex_arg"
+fi
 if [ -n "$benchmark_arg" ]; then
     set -- "$@" "$benchmark_arg"
 fi

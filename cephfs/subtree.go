@@ -12,6 +12,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/fsbase"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 )
@@ -81,8 +82,8 @@ func (fs *Filesystem) SubtreeAuthority(ctx context.Context, directory string) (*
 	if err != nil {
 		return nil, err
 	}
-	if !sameSubtreeScope(before, after, chain, again) {
-		return nil, errors.New("directory or active MDS membership changed during subtree observation")
+	if err := checkSubtreeScope(before, after, chain, again); err != nil {
+		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -108,9 +109,11 @@ func subtreeRanks(status *FilesystemStatus) ([]MDSDaemonStatus, error) {
 	return daemons, nil
 }
 
-func sameSubtreeScope(before, after *FilesystemStatus, chain, again map[string]uint64) bool {
-	return maps.Equal(chain, again) && before.FilesystemID == after.FilesystemID &&
-		before.FilesystemName == after.FilesystemName && before.MaxMDS == after.MaxMDS && slices.Equal(before.Active, after.Active)
+func checkSubtreeScope(before, after *FilesystemStatus, chain, again map[string]uint64) error {
+	if !maps.Equal(chain, again) || before.FilesystemID != after.FilesystemID || before.FilesystemName != after.FilesystemName || before.MaxMDS != after.MaxMDS || !slices.Equal(before.Active, after.Active) {
+		return fmt.Errorf("directory or active MDS membership changed during subtree observation: %w", ceph.ErrSampleChanged)
+	}
+	return nil
 }
 
 var directoryScript = fsbase.LibCephFSScript(`import json, stat

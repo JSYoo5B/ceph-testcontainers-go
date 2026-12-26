@@ -103,7 +103,10 @@ clients=[]; ioctxs=[]
 def opened(c):
     i=c.open_ioctx(pool); i.set_namespace(namespace);ioctxs.append(i);diag_opened(c,i);return i
 try:
-    writer,reader=connected('10','writer'),connected('10','reader');clients+=[writer,reader]
+    # A diagnostic stat can queue behind all three delayed writes. Give
+    # only the late observer extra time within the 90s observation window.
+    read_timeout='30' if phase=='late' else '10'
+    writer,reader=connected('10','writer'),connected(read_timeout,'reader');clients+=[writer,reader]
     a,b=opened(writer),opened(reader)
     receipt={}
     if phase=='contracts':

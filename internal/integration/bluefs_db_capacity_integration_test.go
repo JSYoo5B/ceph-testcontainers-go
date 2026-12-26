@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -77,6 +78,7 @@ print(json.dumps({"intact": intact}))`
 // dbSpillSlack of its size and BLUEFS_SPILLOVER, with every write
 // acknowledged, the OSD up and every omap value read back.
 func TestBlueFSDBCapacity(t *testing.T) {
+	const db, wal = dbDeviceSize, walDeviceSize
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Minute)
 	defer cancel()
 	image, opts := harness.IntegrationImages(t)
@@ -99,10 +101,10 @@ func TestBlueFSDBCapacity(t *testing.T) {
 	// links those names to the configured paths.
 	for _, s := range []ceph.ConfigSetting{
 		{Section: "osd", Name: "bluestore_block_db_path", Value: "/var/lib/ceph/osd/ceph-$id/db.file"},
-		{Section: "osd", Name: "bluestore_block_db_size", Value: strconv.FormatInt(dbDeviceSize, 10)},
+		{Section: "osd", Name: "bluestore_block_db_size", Value: strconv.FormatInt(db, 10)},
 		{Section: "osd", Name: "bluestore_block_db_create", Value: "true"},
 		{Section: "osd", Name: "bluestore_block_wal_path", Value: "/var/lib/ceph/osd/ceph-$id/wal.file"},
-		{Section: "osd", Name: "bluestore_block_wal_size", Value: strconv.FormatInt(walDeviceSize, 10)},
+		{Section: "osd", Name: "bluestore_block_wal_size", Value: strconv.FormatInt(wal, 10)},
 		{Section: "osd", Name: "bluestore_block_wal_create", Value: "true"},
 		{Section: "osd", Name: "bluestore_volume_selection_policy", Value: "fit_to_fast"},
 	} {
@@ -110,10 +112,49 @@ func TestBlueFSDBCapacity(t *testing.T) {
 			t.Fatal(s.Name, err)
 		}
 	}
+	// Quincy's 256 MiB write buffer reserves a WAL larger than either
+	// fast device before the workload and again on rotation. Keep its
+	// other RocksDB defaults and flush within the six write rounds.
+	if harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityLargeWAL) {
+		const key = "bluestore_rocksdb_options"
+		defaults := strings.TrimSpace(string(harness.MustCeph(t, ctx, cluster, "config", "get", "osd", key)))
+		tuned := strings.Replace(defaults, "write_buffer_size=268435456", "write_buffer_size=8388608", 1)
+		if tuned == defaults {
+			t.Fatal("unexpected Quincy write buffer")
+		}
+		if _, err := override.SetConfig(ctx, cluster, ceph.ConfigSetting{Section: "osd", Name: key, Value: tuned}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	osd, err := cluster.AddOSD(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
+	version, err := osd.Version(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectedDB, expectedWAL := int64(0), int64(0)
+	checkDevices := func() {
+		t.Helper()
+		out := harness.ExecOutput(t, ctx, osd.Container, "python3", "-c", `import os,sys,json
+os.chdir("/var/lib/ceph/osd/ceph-"+sys.argv[1])
+paths=["block","block.db","block.wal"]
+assert all(os.path.samefile("block."+role,role+".file") for role in ("db","wal"))
+files=[os.stat(p) for p in paths]
+assert len({f.st_dev for f in files})==1 and len({f.st_ino for f in files})==3
+print(json.dumps([f.st_size for f in files]))`, strconv.Itoa(osd.ID))
+		var sizes []int64
+		if err := json.Unmarshal([]byte(out), &sizes); err != nil || len(sizes) != 3 || sizes[0] != 512<<20 {
+			t.Fatalf("block layout %v: %v", sizes, err)
+		}
+		expectedDB, expectedWAL, err = dbPerfTotals(version, sizes[1], sizes[2], db, wal)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkDevices()
+
 	client := harness.ToolkitContainer(t, cluster)
 	usage := func() bluefsUsage {
 		t.Helper()
@@ -124,6 +165,9 @@ func TestBlueFSDBCapacity(t *testing.T) {
 		u, err := parseBlueFSUsage(data)
 		if err != nil {
 			t.Fatalf("%v: %s", err, data)
+		}
+		if u.DBTotal != expectedDB || u.WALTotal != expectedWAL {
+			t.Fatalf("perf totals %d/%d, want %d/%d", u.DBTotal, u.WALTotal, expectedDB, expectedWAL)
 		}
 		return u
 	}
@@ -164,13 +208,14 @@ func TestBlueFSDBCapacity(t *testing.T) {
 		}
 		time.Sleep(3 * time.Second)
 	}
+	checkDevices()
 	after := usage()
 	state, err := osd.State(ctx)
 	if err != nil || state == nil {
 		t.Fatal("OSD state", err)
 	}
 	receipt["after"], receipt["checks"], receipt["acked"] = after, checks, acked
-	verdict, err := judgeDBCapacity(dbDeviceSize, walDeviceSize, before, after, checks, acked, dbRounds*dbObjects, state.Running)
+	verdict, err := judgeDBCapacity(expectedDB, expectedWAL, before, after, checks, acked, dbRounds*dbObjects, state.Running)
 	receipt["verdict"] = verdict
 	if err != nil {
 		t.Fatal("db capacity judge:", err)

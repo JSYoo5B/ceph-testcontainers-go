@@ -156,11 +156,9 @@ func runNoInitialOSDStorage(t *testing.T, host bool) {
 	if osd, err := cluster.AddOSD(canceled); osd != nil || !errors.Is(err, context.Canceled) || len(noInitialOSDNativeDump(t, ctx, cluster)) != 0 {
 		t.Fatal("canceled first Add registered storage")
 	}
-	short, stop := context.WithTimeout(ctx, 150*time.Millisecond)
-	err = harness.ObserveCluster(cluster).WaitForClean(short)
-	stop()
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatal("zero-storage constructor implied PG clean", err)
+	status, err := harness.ObserveCluster(cluster).Status(ctx)
+	if err != nil || status.PGMap.NumPGs != 0 {
+		t.Fatalf("unexpected initial cluster status: mgr=%+v pg=%+v err=%v", status.MgrMap, status.PGMap, err)
 	}
 	client, err := testcontainers.Run(ctx, harness.NativeClientImage(t, image), cluster.WithClient(), ceph.WithIdleEntrypoint(), testcontainers.WithWaitStrategy(wait.ForExec([]string{"python3", "-c", "import rados"})))
 	clientRemoved := false

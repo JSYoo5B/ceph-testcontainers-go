@@ -95,15 +95,22 @@ func (c *rolePolicyChange) put(ctx context.Context, g *gwbase.Core, restore bool
 	if err != nil || s.unstopped != nil {
 		return errors.Join(cmdErr, err, errors.New("RGW role policy outcome uncertain; call Restore"))
 	}
-	original := c.verify(native, false) == nil
-	if original {
+	if c.verify(native, false) == nil {
 		s.override = nil
-	}
-	if err := c.verify(native, !restore); err != nil {
-		if original {
+		if !restore {
 			return errors.Join(cmdErr, errors.New("RGW role policy replacement did not apply"))
 		}
+		return cmdErr
+	}
+	if err := c.verify(native, true); err != nil {
+		if restore {
+			c.displaced.Store(&err)
+			s.override = nil
+		}
 		return errors.Join(cmdErr, err)
+	}
+	if restore {
+		return errors.Join(cmdErr, errors.New("RGW role policy restoration did not apply"))
 	}
 	return cmdErr
 }

@@ -240,10 +240,7 @@ def validate(log, case, pass_order="preorder", execution="go-test"):
             errors.append("recovery tests did not finish after RUN and before package completion")
         if positions and (min(positions) <= run_positions[leaf] or max(positions) >= min(pass_positions.values())):
             errors.append("recovery native proof is outside the selected running fixture")
-    if proofs[REFUSAL_MARKER]:
-        if events != expected_events()[:2] + [(REFUSAL_MARKER,)]:
-            errors.append("recovery release refusal is not the whole selected fixture")
-    elif events != expected_events():
+    if events != expected_events():
         errors.append("recovery lacks the complete ordered byte/absence/ACK/replacement history")
     return {"schema": "ceph-cephfs-recovery-coverage/v1", "parent": PARENT, "case": case,
             "network": network, "receipt_kind": kind, "selector": SELECTORS[case],

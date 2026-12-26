@@ -27,6 +27,32 @@ func RunCephFSMirrorDaemonTopology(t *testing.T, host bool, explicitRebalance ..
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
 	defer cancel()
+
+	f, daemons, initial := newMirrorTopology(t, ctx, host)
+	owners := f.assignments(t, ctx, 2)
+	f.waitCheckpoints(t, ctx, initial, owners, "")
+	CephFSWaitForDaemonSnapshots(t, ctx, f.destinationClient, f.destinationName, "initial")
+
+	stoppedID := f.stopOwner(t, ctx, daemons[0], owners)
+	rebalance := len(explicitRebalance) != 0 && explicitRebalance[0]
+	replacement, retired := f.replaceOwner(t, ctx, daemons[0], stoppedID, rebalance)
+	resumed := f.zeroDaemonOutage(t, ctx, daemons[1], replacement, retired)
+	if rebalance && !host {
+		f.isolatePeer(t, ctx, resumed)
+	}
+}
+
+type mirrorTopology struct {
+	source, destination             *ceph.Container
+	sourceClient, destinationClient testcontainers.Container
+	sourceName, destinationName     string
+	directories                     []string
+	expected                        cephfsmirror.DirectoryStatus
+	mirror                          *cephfsmirror.Container
+}
+
+func newMirrorTopology(t *testing.T, ctx context.Context, host bool) (*mirrorTopology, []*cephfsmirror.Daemon, map[string]cephfsmirror.Snapshot) {
+	t.Helper()
 	opts := []testcontainers.ContainerCustomizer{ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1))}
 	if host {
 		opts = append(opts, ceph.WithHostNetwork())
@@ -52,16 +78,14 @@ func RunCephFSMirrorDaemonTopology(t *testing.T, host bool, explicitRebalance ..
 		}
 	}
 	directories := []string{"/daemon-a", "/daemon-b", "/daemon-c", "/daemon-d"}
-	checkpoint := func(name string) map[string]cephfsmirror.Snapshot {
-		t.Helper()
-		MultiClusterExecOutput(t, ctx, sourceClient, "python3", "/tmp/cephfs-mirror-daemons.py", sourceFS.FilesystemName, "checkpoint", name)
-		checkpoints := make(map[string]cephfsmirror.Snapshot, len(directories))
-		for _, directory := range directories {
-			checkpoints[directory] = CephFSReadSourceSnapshot(t, ctx, sourceClient, sourceFS.FilesystemName, "/tmp/cephfs-mirror-daemons.py", directory, name)
-		}
-		return checkpoints
+
+	f := &mirrorTopology{
+		source: source, destination: destination,
+		sourceClient: sourceClient, destinationClient: destinationClient,
+		sourceName: sourceFS.FilesystemName, destinationName: destinationFS.FilesystemName,
+		directories: directories, expected: expected,
 	}
-	initial := checkpoint("initial")
+	initial := f.checkpoint(t, ctx, "initial")
 	image := StaticFacts(source).Images.CephFS
 	mirror, err := cephfsmirror.Run(ctx, NativeMirrorImage(t, "cephfs", image), cephfsmirror.WithConfig(cephfsmirror.Config{
 		Source: source, Destination: destination,
@@ -107,196 +131,242 @@ func RunCephFSMirrorDaemonTopology(t *testing.T, host bool, explicitRebalance ..
 	if err != nil || len(peers) != 1 {
 		t.Fatalf("shared mirror peer policy: peers=%v error=%v", peers, err)
 	}
-	peerID := peers[0]
-	expected.PeerID = peerID
-	waitCheckpoints := func(checkpoints map[string]cephfsmirror.Snapshot, owners map[string]string, stoppedMember string) {
-		t.Helper()
-		for _, directory := range directories {
-			status := CephFSWaitObservedSnapshot(t, ctx, mirror, sourceClient, "/tmp/cephfs-mirror-daemons.py", expected, directory, checkpoints[directory])
-			if status.InstanceID != owners[directory] {
-				t.Fatalf("public CephFS directory owner disagrees with independent native dirmap: directory=%s status=%+v owners=%v", directory, status, owners)
+
+	f.expected.PeerID = peers[0]
+	f.mirror = mirror
+	return f, daemons, initial
+}
+
+func (f *mirrorTopology) assignments(t *testing.T, ctx context.Context, count int, retired ...string) map[string]string {
+	t.Helper()
+	return CephFSWaitForMirrorDaemonAssignments(t, ctx, f.source, f.sourceName, f.expected.PeerID, f.directories, count, retired...)
+}
+
+func (f *mirrorTopology) checkpoint(t *testing.T, ctx context.Context, name string) map[string]cephfsmirror.Snapshot {
+	t.Helper()
+	MultiClusterExecOutput(t, ctx, f.sourceClient, "python3", "/tmp/cephfs-mirror-daemons.py", f.sourceName, "checkpoint", name)
+	checkpoints := make(map[string]cephfsmirror.Snapshot, len(f.directories))
+	for _, directory := range f.directories {
+		checkpoints[directory] = CephFSReadSourceSnapshot(t, ctx, f.sourceClient, f.sourceName, "/tmp/cephfs-mirror-daemons.py", directory, name)
+	}
+	return checkpoints
+}
+
+func (f *mirrorTopology) waitCheckpoints(t *testing.T, ctx context.Context, checkpoints map[string]cephfsmirror.Snapshot, owners map[string]string, stoppedMember string) {
+	t.Helper()
+	for _, directory := range f.directories {
+		status := CephFSWaitObservedSnapshot(t, ctx, f.mirror, f.sourceClient, "/tmp/cephfs-mirror-daemons.py", f.expected, directory, checkpoints[directory])
+		if status.InstanceID != owners[directory] {
+			t.Fatalf("public CephFS directory owner disagrees with independent native dirmap: directory=%s status=%+v owners=%v", directory, status, owners)
+		}
+		if stoppedMember != "" {
+			if status.DaemonName == stoppedMember || status.DaemonProblems[stoppedMember] == "" {
+				t.Fatalf("public CephFS checkpoint lost unrelated stopped member: directory=%s status=%+v", directory, status)
 			}
-			if stoppedMember != "" {
-				if status.DaemonName == stoppedMember || status.DaemonProblems[stoppedMember] == "" {
-					t.Fatalf("public CephFS checkpoint lost unrelated stopped member: directory=%s status=%+v", directory, status)
-				}
-				observed, observationErr := mirror.DirectoryStatus(ctx, directory)
-				if observationErr == nil || !observed.Ready || observed.DaemonProblems[stoppedMember] == "" || observed.DaemonName == stoppedMember || observed.InstanceID != owners[directory] {
-					t.Fatalf("CephFS partial member status did not retain live selected owner and stopped member problem: status=%+v error=%v", observed, observationErr)
-				}
-				CephFSAssertObservedIdentity(t, observed, expected, directory)
+			observed, observationErr := f.mirror.DirectoryStatus(ctx, directory)
+			if observationErr == nil || !observed.Ready || observed.DaemonProblems[stoppedMember] == "" || observed.DaemonName == stoppedMember || observed.InstanceID != owners[directory] {
+				t.Fatalf("CephFS partial member status did not retain live selected owner and stopped member problem: status=%+v error=%v", observed, observationErr)
 			}
+			CephFSAssertObservedIdentity(t, observed, f.expected, directory)
 		}
 	}
-	owners := CephFSWaitForMirrorDaemonAssignments(t, ctx, source, sourceFS.FilesystemName, peerID, directories, 2)
-	waitCheckpoints(initial, owners, "")
-	CephFSWaitForDaemonSnapshots(t, ctx, destinationClient, destinationFS.FilesystemName, "initial")
+}
 
+func (f *mirrorTopology) stopOwner(t *testing.T, ctx context.Context, first *cephfsmirror.Daemon, before map[string]string) string {
+	t.Helper()
 	// Cross-check admin peer status against the native directory map. The
 	// process selected for outage must own real directories before it is stopped.
-	fsDescription := MultiClusterExecOutput(t, ctx, clusteraccess.ControlContainer(t, source), "ceph", "fs", "get", sourceFS.FilesystemName, "--format", "json")
+	fsDescription := MultiClusterExecOutput(t, ctx, clusteraccess.ControlContainer(t, f.source), "ceph", "fs", "get", f.sourceName, "--format", "json")
 	var filesystem struct {
 		ID int `json:"id"`
 	}
 	if err := json.Unmarshal(fsDescription, &filesystem); err != nil || filesystem.ID <= 0 {
 		t.Fatalf("source filesystem ID: data=%s error=%v", fsDescription, err)
 	}
-	admin := MultiClusterExecOutput(t, ctx, daemons[0], "ceph", "--admin-daemon", "/var/run/ceph/cephfs-mirror.asok", "fs", "mirror", "peer", "status", fmt.Sprintf("%s@%d", sourceFS.FilesystemName, filesystem.ID), peerID)
-	ownedDirectories, err := CephFSPeerStatusDirectories(admin, peerID)
+	admin := MultiClusterExecOutput(t, ctx, first, "ceph", "--admin-daemon", "/var/run/ceph/cephfs-mirror.asok", "fs", "mirror", "peer", "status", fmt.Sprintf("%s@%d", f.sourceName, filesystem.ID), f.expected.PeerID)
+	ownedDirectories, err := CephFSPeerStatusDirectories(admin, f.expected.PeerID)
 	if err != nil || len(ownedDirectories) == 0 {
 		t.Fatalf("first daemon owns no native directories: data=%s error=%v", admin, err)
 	}
 	stoppedID := ""
 	for directory := range ownedDirectories {
-		owner := owners[directory]
+		owner := before[directory]
 		if owner == "" || (stoppedID != "" && owner != stoppedID) {
-			t.Fatalf("admin directory assignments disagree with native MGR map: admin=%s owners=%v", admin, owners)
+			t.Fatalf("admin directory assignments disagree with native MGR map: admin=%s owners=%v", admin, before)
 		}
 		stoppedID = owner
 	}
 	stopTimeout := 5 * time.Second
-	if err := daemons[0].Stop(ctx, &stopTimeout); err != nil {
+	if err := first.Stop(ctx, &stopTimeout); err != nil {
 		t.Fatal(err)
 	}
-	owners = CephFSWaitForMirrorDaemonAssignments(t, ctx, source, sourceFS.FilesystemName, peerID, directories, 1)
+	owners := f.assignments(t, ctx, 1)
 	for directory, owner := range owners {
 		if owner == stoppedID {
 			t.Fatalf("directory %s still belongs to stopped native daemon %s", directory, stoppedID)
 		}
 	}
-	ownerStopped := checkpoint("owner-stopped")
-	waitCheckpoints(ownerStopped, owners, "a")
-	CephFSWaitForDaemonSnapshots(t, ctx, destinationClient, destinationFS.FilesystemName, "owner-stopped")
+	ownerStopped := f.checkpoint(t, ctx, "owner-stopped")
+	// Collect extra observations only after failure. Probing before the
+	// checkpoint would change the timing of the outage under investigation.
+	defer func() {
+		if !t.Failed() {
+			return
+		}
+		probe, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		for _, dir := range f.directories {
+			status, err := f.mirror.DirectoryStatus(probe, dir)
+			t.Logf("owner-stopped directory=%s source=%d assigned=%s observed=%s last_synced=%+v error=%v", dir, ownerStopped[dir].ID, owners[dir], status.InstanceID, status.LastSyncedSnapshot, err)
+		}
+		code, r, err := f.destinationClient.Exec(probe, []string{"python3", "/tmp/cephfs-mirror-daemons.py", f.destinationName, "verify", "owner-stopped"}, tcexec.Multiplexed())
+		if err != nil {
+			t.Logf("destination probe: %v", err)
+			return
+		}
+		data, readErr := io.ReadAll(r)
+		t.Logf("destination probe exit=%d read=%v: %s", code, readErr, data)
+	}()
+	f.waitCheckpoints(t, ctx, ownerStopped, owners, "a")
+	CephFSWaitForDaemonSnapshots(t, ctx, f.destinationClient, f.destinationName, "owner-stopped")
 	t.Logf("native CephFS mirror owner %s stopped: four directories reassigned to the surviving instance; new snapshots and exact bytes arrived", stoppedID)
+	return stoppedID
+}
 
-	if err := daemons[0].Remove(ctx); err != nil {
+func (f *mirrorTopology) replaceOwner(t *testing.T, ctx context.Context, first *cephfsmirror.Daemon, stoppedID string, rebalance bool) (*cephfsmirror.Daemon, []string) {
+	t.Helper()
+	if err := first.Remove(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if mirror.Container != nil || len(mirror.Daemons()) != 1 {
+	if f.mirror.Container != nil || len(f.mirror.Daemons()) != 1 {
 		t.Fatal("removing initial daemon did not clear its compatibility handle")
 	}
-	replacement, err := mirror.AddDaemon(ctx, "a")
+	replacement, err := f.mirror.AddDaemon(ctx, "a")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if replacement.GetContainerID() == daemons[0].GetContainerID() || mirror.Container != nil {
+	if replacement.GetContainerID() == first.GetContainerID() || f.mirror.Container != nil {
 		t.Fatal("replacement reused the removed process or reassigned the legacy handle")
 	}
-	if len(explicitRebalance) != 0 && explicitRebalance[0] {
-		if CephFSMirrorDirectoryListRefused(t, ctx, source, mirror, "rebalance CephFS mirror directories", mirror.RebalanceDirectories) {
-			return
-		}
-		if err := mirror.RebalanceDirectories(ctx); err != nil {
+	if rebalance {
+		if err := f.mirror.RebalanceDirectories(ctx); err != nil {
 			t.Fatal(err)
 		}
 		t.Log("fixture-controlled CephFS directory rebalance after adding replacement: unregister/release/re-register owned policies while retaining peer and snapshot data")
 	}
-	owners = CephFSWaitForMirrorDaemonAssignments(t, ctx, source, sourceFS.FilesystemName, peerID, directories, 2)
-	replacementSnapshots := checkpoint("replacement")
-	waitCheckpoints(replacementSnapshots, owners, "")
-	CephFSWaitForDaemonSnapshots(t, ctx, destinationClient, destinationFS.FilesystemName, "replacement")
+	owners := f.assignments(t, ctx, 2, stoppedID)
+	replacementSnapshots := f.checkpoint(t, ctx, "replacement")
+	f.waitCheckpoints(t, ctx, replacementSnapshots, owners, "")
+	CephFSWaitForDaemonSnapshots(t, ctx, f.destinationClient, f.destinationName, "replacement")
+	return replacement, slices.Collect(maps.Values(owners))
+}
 
+func (f *mirrorTopology) zeroDaemonOutage(t *testing.T, ctx context.Context, survivor, replacement *cephfsmirror.Daemon, retired []string) *cephfsmirror.Daemon {
+	t.Helper()
 	// Deliberately remove every process without removing its peer or directory
 	// configuration. A later AddDaemon resumes the same link and catches up.
-	if err := daemons[1].Remove(ctx); err != nil {
+	if err := survivor.Remove(ctx); err != nil {
 		t.Fatal(err)
 	}
-	CephFSWaitForMirrorDaemonAssignments(t, ctx, source, sourceFS.FilesystemName, peerID, directories, 1)
+	f.assignments(t, ctx, 1)
 	if err := replacement.Remove(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if len(mirror.Daemons()) != 0 {
+	if len(f.mirror.Daemons()) != 0 {
 		t.Fatal("zero-daemon outage retained a process in the inventory")
 	}
-	allRemoved := checkpoint("all-removed")
-	CephFSAssertDaemonSnapshotsAbsent(t, ctx, destinationClient, destinationFS.FilesystemName, "all-removed", 10*time.Second)
-	currentPeers, err := mirror.PeerIDs(ctx)
-	if err != nil || !slices.Equal(currentPeers, peers) {
+	allRemoved := f.checkpoint(t, ctx, "all-removed")
+	CephFSAssertDaemonSnapshotsAbsent(t, ctx, f.destinationClient, f.destinationName, "all-removed", 10*time.Second)
+	currentPeers, err := f.mirror.PeerIDs(ctx)
+	if err != nil || !slices.Equal(currentPeers, []string{f.expected.PeerID}) {
 		t.Fatalf("daemon replacement changed owned peer: peers=%v error=%v", currentPeers, err)
 	}
-	resumed, err := mirror.AddDaemon(ctx, "c")
+	resumed, err := f.mirror.AddDaemon(ctx, "c")
 	if err != nil {
 		t.Fatal(err)
 	}
-	owners = CephFSWaitForMirrorDaemonAssignments(t, ctx, source, sourceFS.FilesystemName, peerID, directories, 1, slices.Collect(maps.Values(owners))...)
-	waitCheckpoints(allRemoved, owners, "")
-	CephFSWaitForDaemonSnapshots(t, ctx, destinationClient, destinationFS.FilesystemName, "all-removed")
-	CephFSWaitForDaemonSnapshots(t, ctx, destinationClient, destinationFS.FilesystemName, "initial")
+	owners := f.assignments(t, ctx, 1, retired...)
+	f.waitCheckpoints(t, ctx, allRemoved, owners, "")
+	CephFSWaitForDaemonSnapshots(t, ctx, f.destinationClient, f.destinationName, "all-removed")
+	CephFSWaitForDaemonSnapshots(t, ctx, f.destinationClient, f.destinationName, "initial")
 	t.Log("CephFS mirror daemon topology 2→1→2→1→0→1: shared auth/peer retained, native assignments converged, zero-instance backlog caught up, initial snapshot bytes preserved")
-	if len(explicitRebalance) != 0 && explicitRebalance[0] && !host {
-		docker, err := testcontainers.NewDockerClientWithOpts(ctx)
-		if err != nil {
-			t.Fatal(err)
+	return resumed
+}
+
+func (f *mirrorTopology) isolatePeer(t *testing.T, ctx context.Context, resumed *cephfsmirror.Daemon) {
+	t.Helper()
+	docker, err := testcontainers.NewDockerClientWithOpts(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := docker.Close(); err != nil {
+			t.Error(err)
 		}
+	})
+	before, err := docker.ContainerInspect(ctx, resumed.GetContainerID(), mobycl.ContainerInspectOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := before.Container.NetworkSettings.Networks[StaticFacts(f.source).NetworkName]
+	peer := before.Container.NetworkSettings.Networks[StaticFacts(f.destination).NetworkName]
+	if local == nil || peer == nil || !local.IPAddress.IsValid() || !peer.IPAddress.IsValid() || !before.Container.State.Running || before.Container.State.Pid <= 0 {
+		t.Fatal("resumed mirror process and both source/destination endpoints are not live")
+	}
+	beforeOwners := f.assignments(t, ctx, 1)
+	link, err := resumed.InterruptPeerLink(ctx)
+	if link != nil {
 		t.Cleanup(func() {
-			if err := docker.Close(); err != nil {
-				t.Error(err)
+			cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cleanupCancel()
+			if err := link.Restore(cleanupCtx); err != nil {
+				t.Errorf("restore CephFS destination endpoint: %v", err)
 			}
 		})
-		before, err := docker.ContainerInspect(ctx, resumed.GetContainerID(), mobycl.ContainerInspectOptions{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		local := before.Container.NetworkSettings.Networks[StaticFacts(source).NetworkName]
-		peer := before.Container.NetworkSettings.Networks[StaticFacts(destination).NetworkName]
-		if local == nil || peer == nil || !local.IPAddress.IsValid() || !peer.IPAddress.IsValid() || !before.Container.State.Running || before.Container.State.Pid <= 0 {
-			t.Fatal("resumed mirror process and both source/destination endpoints are not live")
-		}
-		beforeOwners := CephFSWaitForMirrorDaemonAssignments(t, ctx, source, sourceFS.FilesystemName, peerID, directories, 1)
-		link, err := resumed.InterruptPeerLink(ctx)
-		if link != nil {
-			t.Cleanup(func() {
-				cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), time.Minute)
-				defer cleanupCancel()
-				if err := link.Restore(cleanupCtx); err != nil {
-					t.Errorf("restore CephFS destination endpoint: %v", err)
-				}
-			})
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		if link.NetworkName != StaticFacts(destination).NetworkName || link.OriginalAddress != peer.IPAddress {
-			t.Fatal("interruption did not identify the original destination-only endpoint")
-		}
-		isolated, err := docker.ContainerInspect(ctx, resumed.GetContainerID(), mobycl.ContainerInspectOptions{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		kept := isolated.Container.NetworkSettings.Networks[StaticFacts(source).NetworkName]
-		if isolated.Container.NetworkSettings.Networks[StaticFacts(destination).NetworkName] != nil || kept == nil || kept.IPAddress != local.IPAddress || !slices.Equal(kept.Aliases, local.Aliases) || !isolated.Container.State.Running || isolated.Container.State.Pid != before.Container.State.Pid {
-			t.Fatal("peer cut did not preserve the original source endpoint and same running process")
-		}
-		peerIsolated := checkpoint("peer-isolated")
-		CephFSAssertDaemonSnapshotsAbsent(t, ctx, destinationClient, destinationFS.FilesystemName, "peer-isolated", 10*time.Second)
-		if current, err := mirror.PeerIDs(ctx); err != nil || !slices.Equal(current, peers) {
-			t.Fatalf("peer-only isolation changed filesystem policy: peers=%v error=%v", current, err)
-		}
-		afterOwners := CephFSWaitForMirrorDaemonAssignments(t, ctx, source, sourceFS.FilesystemName, peerID, directories, 1)
-		for directory, owner := range beforeOwners {
-			if afterOwners[directory] != owner {
-				t.Fatalf("peer-only cut changed native assignment for %s: before=%s after=%s", directory, owner, afterOwners[directory])
-			}
-		}
-		if err := link.Restore(ctx); err != nil {
-			t.Fatal(err)
-		}
-		if err := link.Restore(ctx); err != nil {
-			t.Fatalf("CephFS endpoint restore was not idempotent: %v", err)
-		}
-		restored, err := docker.ContainerInspect(ctx, resumed.GetContainerID(), mobycl.ContainerInspectOptions{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		restoredPeer := restored.Container.NetworkSettings.Networks[StaticFacts(destination).NetworkName]
-		restoredSource := restored.Container.NetworkSettings.Networks[StaticFacts(source).NetworkName]
-		if restoredPeer == nil || restoredPeer.IPAddress != peer.IPAddress || !slices.Equal(restoredPeer.Aliases, peer.Aliases) || restoredPeer.GwPriority != peer.GwPriority || restoredSource == nil || restoredSource.IPAddress != local.IPAddress || !restored.Container.State.Running || restored.Container.State.Pid != before.Container.State.Pid {
-			t.Fatal("peer restoration changed endpoint IP/aliases/priority, source endpoint, or mirror PID")
-		}
-		waitCheckpoints(peerIsolated, beforeOwners, "")
-		CephFSWaitForDaemonSnapshots(t, ctx, destinationClient, destinationFS.FilesystemName, "peer-isolated")
-		t.Log("CephFS peer bridge interruption: process, source assignment and shared peer remained; remote snapshots stayed absent during isolation and exact bytes caught up after restoring the same endpoint")
 	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if link.NetworkName != StaticFacts(f.destination).NetworkName || link.OriginalAddress != peer.IPAddress {
+		t.Fatal("interruption did not identify the original destination-only endpoint")
+	}
+	isolated, err := docker.ContainerInspect(ctx, resumed.GetContainerID(), mobycl.ContainerInspectOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept := isolated.Container.NetworkSettings.Networks[StaticFacts(f.source).NetworkName]
+	if isolated.Container.NetworkSettings.Networks[StaticFacts(f.destination).NetworkName] != nil || kept == nil || kept.IPAddress != local.IPAddress || !slices.Equal(kept.Aliases, local.Aliases) || !isolated.Container.State.Running || isolated.Container.State.Pid != before.Container.State.Pid {
+		t.Fatal("peer cut did not preserve the original source endpoint and same running process")
+	}
+	peerIsolated := f.checkpoint(t, ctx, "peer-isolated")
+	CephFSAssertDaemonSnapshotsAbsent(t, ctx, f.destinationClient, f.destinationName, "peer-isolated", 10*time.Second)
+	if current, err := f.mirror.PeerIDs(ctx); err != nil || !slices.Equal(current, []string{f.expected.PeerID}) {
+		t.Fatalf("peer-only isolation changed filesystem policy: peers=%v error=%v", current, err)
+	}
+	afterOwners := f.assignments(t, ctx, 1)
+	for directory, owner := range beforeOwners {
+		if afterOwners[directory] != owner {
+			t.Fatalf("peer-only cut changed native assignment for %s: before=%s after=%s", directory, owner, afterOwners[directory])
+		}
+	}
+	if err := link.Restore(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := link.Restore(ctx); err != nil {
+		t.Fatalf("CephFS endpoint restore was not idempotent: %v", err)
+	}
+	restored, err := docker.ContainerInspect(ctx, resumed.GetContainerID(), mobycl.ContainerInspectOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	restoredPeer := restored.Container.NetworkSettings.Networks[StaticFacts(f.destination).NetworkName]
+	restoredSource := restored.Container.NetworkSettings.Networks[StaticFacts(f.source).NetworkName]
+	if restoredPeer == nil || restoredPeer.IPAddress != peer.IPAddress || !slices.Equal(restoredPeer.Aliases, peer.Aliases) || restoredPeer.GwPriority != peer.GwPriority || restoredSource == nil || restoredSource.IPAddress != local.IPAddress || !restored.Container.State.Running || restored.Container.State.Pid != before.Container.State.Pid {
+		t.Fatal("peer restoration changed endpoint IP/aliases/priority, source endpoint, or mirror PID")
+	}
+	f.waitCheckpoints(t, ctx, peerIsolated, beforeOwners, "")
+	CephFSWaitForDaemonSnapshots(t, ctx, f.destinationClient, f.destinationName, "peer-isolated")
+	t.Log("CephFS peer bridge interruption: process, source assignment and shared peer remained; remote snapshots stayed absent during isolation and exact bytes caught up after restoring the same endpoint")
 }
 
 // Retired lists instance IDs of processes that have already been removed or
@@ -470,6 +540,7 @@ try:
         print(json.dumps({'id': snapshot_id, 'name': name}, sort_keys=True))
     else:
         snapshot, = args
+        failures = []
         for directory in directories:
             root = directory.encode()
             path = root + b'/.snap/' + snapshot.encode()
@@ -488,13 +559,19 @@ try:
                 fs.sync_fs()
                 fs.mkdir(path, 0o755)
             elif phase == 'verify':
-                fd = fs.open(path + b'/payload', os.O_RDONLY)
                 try:
-                    expected = payload(directory)
-                    actual = fs.read(fd, 0, len(expected) + 1)
-                    assert actual == expected, 'snapshot byte mismatch: ' + directory
-                finally:
-                    fs.close(fd)
+                    fd = fs.open(path + b'/payload', os.O_RDONLY)
+                    try:
+                        expected = payload(directory)
+                        actual = fs.read(fd, 0, len(expected) + 1)
+                    finally:
+                        fs.close(fd)
+                    result = 'matched' if actual == expected else 'byte mismatch'
+                except cephfs.Error as error:
+                    result = "read failed: " + str(error)
+                print(directory, result, flush=True)
+                if result != 'matched':
+                    failures.append(directory)
             elif phase == 'absent':
                 try:
                     fs.stat(path)
@@ -503,6 +580,8 @@ try:
                 raise AssertionError('unexpected snapshot while every mirror process removed: ' + directory)
             else:
                 raise AssertionError('unknown phase: ' + phase)
+        if failures:
+            raise AssertionError('missing or wrong payloads: ' + repr(failures))
         print(phase + ' ' + snapshot + ': four directory snapshots checked')
 finally:
     fs.shutdown()

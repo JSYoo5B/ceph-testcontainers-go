@@ -1,0 +1,107 @@
+{
+  "cephtestcontainers": "v1",
+  "Cluster": {
+    "StartupTimeout": "6m",
+    "MonitorCount": 3,
+    "ManagerCount": 2,
+    "ZoneConfig": {
+      "Zones": [
+        "east",
+        "west",
+        "central"
+      ],
+      "QuorumZone": "central",
+      "HelperImage": "ghcr.io/jsyoo5b/ceph-testcontainers-netem:v1",
+      "MonitorZones": [
+        {
+          "Name": "a",
+          "Zone": "east"
+        },
+        {
+          "Name": "b",
+          "Zone": "west"
+        },
+        {
+          "Name": "c",
+          "Zone": "central"
+        }
+      ],
+      "ManagerZones": [
+        {
+          "Name": "a",
+          "Zone": "east"
+        },
+        {
+          "Name": "b",
+          "Zone": "west"
+        }
+      ],
+      "MDSZones": [
+        {
+          "Name": "a",
+          "Zone": "east"
+        },
+        {
+          "Name": "tc-cephfs-1",
+          "Zone": "west"
+        }
+      ],
+      "GatewayZones": [
+        {
+          "Name": "edge",
+          "Zone": "west"
+        }
+      ]
+    },
+    "NetworkConfig": {
+      "AddressFamily": "ipv4",
+      "SeparateClusterNetwork": true
+    },
+    "InitialOSDs": [
+      {
+        "Host": "east-1",
+        "Zone": "east"
+      },
+      {
+        "Host": "west-1",
+        "Zone": "west"
+      },
+      {
+        "Host": "central-1",
+        "Zone": "central"
+      }
+    ],
+    "PoolDefaults": {
+      "Replicas": 3,
+      "MinSize": 2
+    },
+    "Pools": [
+      {
+        "Name": "regional",
+        "Application": "rados",
+        "FailureDomain": "zone"
+      }
+    ],
+    "ConfigFile": [
+      {
+        "Text": "[osd]\nosd_max_pg_per_osd_hard_ratio = 7\n"
+      }
+    ],
+    "CephFS": {
+      "Filesystems": [
+        {
+          "StandbyMDS": 1,
+          "StandbyReplay": true
+        }
+      ]
+    },
+    "RGW": {
+      "Gateways": [
+        {},
+        {
+          "Name": "edge"
+        }
+      ]
+    }
+  }
+}

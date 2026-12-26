@@ -108,22 +108,23 @@ func TestRGWTopologySpecKeepsNamedZonesAndMapsTheFirstTwoToThePair(t *testing.T)
 func TestRGWMultisiteRefusesMisreadNamesBeforeAnyCommand(t *testing.T) {
 	cli := &rgwScriptCLI{}
 	cluster := testhelper.TestCluster(cli, testhelper.TestConfig{})
+	other := testhelper.TestCluster(cli, testhelper.TestConfig{})
 	for _, name := range []string{"a\tb", "a\x01b", "-a", " a", "a "} {
 		configs := map[string]Option{
-			"Realm":           WithConfig(Config{Source: cluster, Destination: cluster, Realm: name}),
-			"Zonegroup":       WithConfig(Config{Source: cluster, Destination: cluster, Zonegroup: name}),
-			"SourceZone":      WithConfig(Config{Source: cluster, Destination: cluster, SourceZone: name}),
-			"DestinationZone": WithConfig(Config{Source: cluster, Destination: cluster, DestinationZone: name}),
+			"Realm":           WithConfig(Config{Source: cluster, Destination: other, Realm: name}),
+			"Zonegroup":       WithConfig(Config{Source: cluster, Destination: other, Zonegroup: name}),
+			"SourceZone":      WithConfig(Config{Source: cluster, Destination: other, SourceZone: name}),
+			"DestinationZone": WithConfig(Config{Source: cluster, Destination: other, DestinationZone: name}),
 		}
 		two := func(first string) []ZoneConfig {
-			return []ZoneConfig{{Name: first, Cluster: cluster}, {Name: "b", Cluster: cluster}}
+			return []ZoneConfig{{Name: first, Cluster: cluster}, {Name: "b", Cluster: other}}
 		}
 		for field, config := range map[string]TopologyConfig{
 			"Realm":                {Zones: two("a"), Realm: name},
 			"Zonegroup":            {Zones: two("a"), Zonegroup: name},
 			"MetadataMaster":       {Zones: two("a"), MetadataMaster: name},
 			"ZoneConfig.Name":      {Zones: two(name)},
-			"ZoneConfig.Zonegroup": {Zones: []ZoneConfig{{Name: "a", Zonegroup: name, Cluster: cluster}, {Name: "b", Cluster: cluster}}},
+			"ZoneConfig.Zonegroup": {Zones: []ZoneConfig{{Name: "a", Zonegroup: name, Cluster: cluster}, {Name: "b", Cluster: other}}},
 			"ZonegroupConfig.Name": {Zonegroups: []ZonegroupConfig{{Name: name, Zones: two("a")}}},
 			"MasterZone":           {Zonegroups: []ZonegroupConfig{{Name: "us", MasterZone: name, Zones: two("a")}}},
 			"MasterZonegroup":      {Zonegroups: []ZonegroupConfig{{Name: "us", Zones: two("a")}}, MasterZonegroup: name},
@@ -131,8 +132,22 @@ func TestRGWMultisiteRefusesMisreadNamesBeforeAnyCommand(t *testing.T) {
 			configs["TopologyConfig."+field] = WithTopology(config)
 		}
 		for field, option := range configs {
-			f, err := Run(t.Context(), "image", option)
-			if f != nil || !errors.Is(err, ceph.ErrInvalidRequest) {
+			// An empty image stops pair setup before inspection if name validation is lost.
+			f, err := Run(t.Context(), "", option)
+			want := "invalid RGW realm/zone name"
+			if strings.HasPrefix(field, "TopologyConfig.") {
+				want = map[string]string{
+					"TopologyConfig.Realm":                "invalid RGW realm name",
+					"TopologyConfig.Zonegroup":            "invalid RGW zonegroup name",
+					"TopologyConfig.MetadataMaster":       "metadata master must name",
+					"TopologyConfig.ZoneConfig.Name":      "invalid RGW zone name",
+					"TopologyConfig.ZoneConfig.Zonegroup": "flat RGW topology uses one zonegroup",
+					"TopologyConfig.ZonegroupConfig.Name": "unique valid names",
+					"TopologyConfig.MasterZone":           "zonegroup master must name",
+					"TopologyConfig.MasterZonegroup":      "master zonegroup must name",
+				}[field]
+			}
+			if f != nil || want == "" || err == nil || !strings.Contains(err.Error(), want) || !errors.Is(err, ceph.ErrInvalidRequest) {
 				t.Errorf("%s %q: fixture %v, error %v", field, name, f, err)
 			}
 		}
@@ -154,7 +169,7 @@ func TestRGWPairFixtureRecordsEachZonegroupMaster(t *testing.T) {
 }
 
 func TestRGWJoinZoneCreatesAGroupOnlyForANewGroup(t *testing.T) {
-	cli := &rgwScriptCLI{}
+	cli := &rgwScriptCLI{replies: map[string]string{"realm get": `{"id":"pulled-id"}`}}
 	f := newPhaseFixture(cli, cli)
 	if err := f.realm.joinZone(t.Context(), zoneJoin{client: cli, zone: "b", masterURL: "http://a:7480", endpoint: "http://b:7480"}); err != nil {
 		t.Fatal(err)
@@ -162,7 +177,8 @@ func TestRGWJoinZoneCreatesAGroupOnlyForANewGroup(t *testing.T) {
 	want := []string{
 		"realm pull --url http://a:7480 --access-key ACCESS --secret SECRET",
 		"realm default",
-		"zone create --access-key ACCESS --secret SECRET --endpoints http://b:7480",
+		"realm get",
+		"zone create --realm-id pulled-id --access-key ACCESS --secret SECRET --endpoints http://b:7480",
 		"period update --commit",
 	}
 	if !slices.Equal(cli.ops, want) {
@@ -176,8 +192,9 @@ func TestRGWJoinZoneCreatesAGroupOnlyForANewGroup(t *testing.T) {
 	want = []string{
 		"realm pull --url http://a:7480 --access-key ACCESS --secret SECRET",
 		"realm default",
+		"realm get",
 		"zonegroup create --api-name eu",
-		"zone create --access-key ACCESS --secret SECRET --master",
+		"zone create --realm-id pulled-id --access-key ACCESS --secret SECRET --master",
 		"period update --commit",
 	}
 	if !slices.Equal(cli.ops, want) {
@@ -349,7 +366,7 @@ func TestRGWAdditionMasterRefusesANameInTheCommittedPeriod(t *testing.T) {
 	}
 	f.topology.removed = nil
 	f.SourceZoneID = "renamed"
-	if _, err := f.additionMaster(t.Context(), "d"); err == nil || !strings.Contains(err.Error(), "not an owned zone") {
+	if _, err := f.additionMaster(t.Context(), "d"); err == nil || !strings.Contains(err.Error(), "not attached and owned") {
 		t.Fatalf("an unowned metadata master was accepted: %v", err)
 	}
 }
@@ -518,7 +535,7 @@ func TestRGWMetadataBootstrapWaitsOnlyForRunningSecondaries(t *testing.T) {
 	ready.replies["metadata sync status --format json"] = `{"sync_status":{"info":{"status":"building-full-sync-maps","num_shards":1}}}`
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if err := f.realm.waitZoneMetadataBootstrap(ctx, states[0], states); err == nil || !strings.Contains(err.Error(), "did not complete") {
+	if err := f.realm.waitZoneMetadataBootstrap(ctx, states[0], states); !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "did not complete") {
 		t.Fatalf("an unfinished bootstrap was accepted after cancellation: %v", err)
 	}
 }
@@ -530,15 +547,15 @@ func TestRGWZoneLinkInterruptionRequiresAnOwnedBridgeZone(t *testing.T) {
 		t.Fatalf("a host-mode fixture interrupted a zone link: %v", err)
 	}
 	f.httpNetwork = &testcontainers.DockerNetwork{Name: "bridge"}
-	if _, err := f.InterruptZoneLink(t.Context(), "z"); !errors.Is(err, ceph.ErrInvalidRequest) {
+	if _, err := f.InterruptZoneLink(t.Context(), "z"); !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "zone z is not owned") {
 		t.Fatalf("an unknown zone link was interrupted: %v", err)
 	}
 	// Zone a has no gateway yet, so it has no link either.
-	if _, err := f.InterruptZoneLink(t.Context(), "a"); !errors.Is(err, ceph.ErrInvalidRequest) {
+	if _, err := f.InterruptZoneLink(t.Context(), "a"); !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "zone a is not owned") {
 		t.Fatalf("a zone without a gateway was interrupted: %v", err)
 	}
 	loss := fault.NetworkProfile{HelperImage: "netem-helper:test", Loss: 100}
-	if _, err := f.ApplyZoneLinkProfile(t.Context(), "a", "b", loss); !errors.Is(err, ceph.ErrInvalidRequest) {
+	if _, err := f.ApplyZoneLinkProfile(t.Context(), "a", "b", loss); !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "not both owned with a gateway") {
 		t.Fatalf("zones without gateways were shaped: %v", err)
 	}
 	f.Source = &rgw.Gateway{Container: &rgwLifecycleContainer{running: true}}
@@ -548,7 +565,8 @@ func TestRGWZoneLinkInterruptionRequiresAnOwnedBridgeZone(t *testing.T) {
 		t.Fatalf("a peer endpoint without a port was accepted: %v", err)
 	}
 	f.closed = true
-	if _, err := f.InterruptZoneLink(t.Context(), "a"); err == nil {
+	f.Source = nil // Keep the test away from Docker if the closed check is lost.
+	if _, err := f.InterruptZoneLink(t.Context(), "a"); err == nil || !strings.Contains(err.Error(), "live bridge") {
 		t.Fatal("a terminated fixture interrupted a zone link")
 	}
 	if probe.Execs.Load() != 0 {
@@ -821,5 +839,16 @@ func TestRGWPullPeriodReachesEveryZoneOnThePairsPath(t *testing.T) {
 	}
 	if len(third.ops) != 2 {
 		t.Fatalf("refused pulls ran commands: %q", third.ops)
+	}
+}
+
+func TestRGWJoinRequiresPulledRealmIDBeforeCreatingResources(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		cli := &rgwScriptCLI{fail: map[string]bool{"realm get": fail}, replies: map[string]string{"realm get": "{}"}}
+		f := newPhaseFixture(cli, cli)
+		err := f.realm.joinZone(t.Context(), zoneJoin{client: cli, zone: "b", masterURL: "http://a:7480", newGroup: "eu"})
+		if err == nil || len(cli.ops) != 3 || cli.ops[2] != "realm get" {
+			t.Fatalf("join without realm ID: commands %q, error %v", cli.ops, err)
+		}
 	}
 }

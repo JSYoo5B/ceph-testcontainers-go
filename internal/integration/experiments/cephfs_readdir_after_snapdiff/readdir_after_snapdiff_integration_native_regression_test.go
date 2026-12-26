@@ -24,7 +24,7 @@ import (
 //
 // No release is fixed: Squid 19.2.5, Tentacle 20.2.5 and Umbrella 21.2.0
 // reproduce it too.
-var image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+var image = "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-20.2.4"
 
 // snapdiffRoot is the directory of the filesystem that holds the case.
 const snapdiffRoot = "/readdir-after-snapdiff"

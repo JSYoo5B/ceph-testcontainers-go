@@ -74,7 +74,8 @@ When restoration is safe, write the original value without rounding and verify i
 ### After the application purges an OSD
 
 Use `OSDContainer.Release(ctx)` after the application completes `ceph osd purge`. It observes fresh OSDMap absence, removes the owned container and
-store, and releases the numeric ID for `AddOSD`. It issues no drain, out,
+store, and releases the numeric ID for `AddOSD`. With `WithFilesystemLimit`
+the store stays. It issues no drain, out,
 reweight or purge commands. In contrast, `Remove` performs the drain and purge;
 `Detach` keeps the store and registration for `DetachedOSD.Reopen`.
 
@@ -93,7 +94,10 @@ _ = replacement
 
 Container-local BlueStore, MemStore, tmpfs (`WithInMemory`) and ordinary
 named-volume (`WithVolume`) stores are supported. Shared-volume cleanup
-removes only the selected OSD directory. Device-backed OSDs are refused before
+removes only the selected OSD directory. `WithFilesystemLimit` storage is
+supported too, but `Release` leaves the OSD's store and the keeper container
+that holds it until the cluster is terminated, so the engine memory the store
+uses is not freed before then. Device-backed OSDs are refused before
 mutation; their backing storage belongs to a separate lease. A launch without
 a confirmed container requires cluster teardown to settle partial startup.
 
@@ -154,12 +158,18 @@ the old container until right before the new one starts; a process that takes
 one of them in that window makes the new MON fail to start, and the store stays
 retained for another `Replace` on the returned handle.
 
-A `Replace` that fails after the old container is gone returns the new handle
-with the error when the new container exists; a creation whose reply was lost
-returns no handle, and only `Terminate` settles it. The MON is then down, its store is neither formatted nor
-released, and `Replace` on that handle, for example with another image,
-continues the step. `MonitorContainer.Remove` releases the removed MON's
-volume, so a MON added again under that name starts on a new store.
+A `Replace` that fails after the old container is gone returns one of these
+results with the error:
+
+| Failure | Returned handle | Recovery |
+| --- | --- | --- |
+| Before the creation step begins, for example while the MON's address is acquired | a new handle without a container | `Replace` on that handle retries with the same store and address |
+| After the new container exists | the new handle with its container | `Replace` on that handle, for example with another image, continues the step |
+| The creation step fails without identifying a container, for example because the reply was lost | none | only `Terminate` settles it |
+
+In each case the store is neither formatted nor released.
+
+`MonitorContainer.Remove` releases the removed MON's volume, so a MON added again under that name starts on a new store.
 `Terminate` removes the volumes after the MON containers. See [MON data volumes](../internals/mon-volume-storage.md) for the
 store records and their release order.
 
@@ -208,7 +218,7 @@ The old key behaves as follows on the official images:
 
 - A fresh connection with the old key fails at once with `EACCES`.
 - A client that authenticated before keeps its session until it renews its
-  tickets, within `auth_mon_ticket_ttl` (WithAuth
+  tickets, within `auth_mon_ticket_ttl` (WithAuthConfig
   `MonTicketTTL`). The MONs then reject the renewal (`_finish_auth -13` in its
   `debug_monc` log).
 - What follows the rejection differs. On Tentacle 20.2.4 the client loses its
@@ -279,7 +289,7 @@ The client behaves as follows on the official images:
 
 - A fresh connection fails at once with `EACCES`.
 - A client that authenticated before keeps its sessions until it renews its
-  tickets, within `auth_mon_ticket_ttl` (WithAuth
+  tickets, within `auth_mon_ticket_ttl` (WithAuthConfig
   `MonTicketTTL`). The MONs then reject the renewal, and the client keeps the
   MGR and OSD sessions it already holds.
 - On Tentacle 20.2.4 the client also loses its MON session, and librados does
@@ -662,8 +672,8 @@ of the two:
 
 An observation that cannot be completed is a gap, never clean: a container
 that was not created, removed, restarted or inaccessible at activation or
-since; a log driver other than `json-file`, or `json-file` with `max-size`
-rotation; a log stream that fails, is cut inside a frame, has a line without
+since; `mode=non-blocking` with any driver, a driver other than `json-file`,
+or `json-file` with `max-size` rotation; a log stream that fails, is cut inside a frame, has a line without
 a valid timestamp or exceeds `MaxLogBytes`; a crash directory that is
 missing, unreadable, cut off or holds rejected metadata; a new crash without
 its done marker; a container added after the activation; more than 128
@@ -703,7 +713,7 @@ Limits:
 - Clean is evidence for the reported sources and window, not proof that no
   daemon failed. Native evidence currently includes one Ceph 20.2.4 / Linux
   amd64 cohort with unchanged generations and a non-rotating `json-file`
-  driver: early and late warnings stay in the verification window after the
+  driver. The coverage rule also excludes `mode=non-blocking`. In that run, early and late warnings stay in the verification window after the
   early event has left the 24-line diagnostic tail, the selected generation
   and its configuration are unchanged, no log gap, omitted finding or
   truncated finding is reported, and cleanup passes. The same run checks that

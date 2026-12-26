@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 )
 
 // A call meant to succeed fails at its own stage on a nonzero exit, also
@@ -30,5 +31,31 @@ func TestNativeSucceededRequiresExitZero(t *testing.T) {
 	err = nativeSucceeded("write object", ceph.NativeCommandResult{TimedOut: true}, ceph.ErrNativeCommandIncomplete)
 	if !errors.Is(err, ceph.ErrNativeCommandIncomplete) || !strings.HasPrefix(err.Error(), "write object: ") {
 		t.Fatalf("a failed call returned %v", err)
+	}
+}
+
+func TestNativeLaunchStopped(t *testing.T) {
+	supervisor := nativeProcess{Argv: []string{"python3", "-c", supervised.Script, "4096", "4096", "60", "python3", "-c", nativeTreeScript, "token"}}
+	child := nativeProcess{Argv: supervisor.Argv[6:]}
+	late := nativeScan{Processes: []nativeProcess{supervisor}}
+	empty := nativeScan{}
+	started := nativeScan{TreeStarted: true}
+	for _, tc := range []struct {
+		name               string
+		immediate, delayed nativeScan
+		stopped            bool
+	}{
+		{"never started", empty, empty, true},
+		{"already reaped", started, started, true},
+		{"transient supervisor", late, empty, true},
+		{"persistent supervisor", late, late, false},
+		{"child gone by follow-up", nativeScan{Processes: []nativeProcess{child}}, empty, false},
+		{"child beside supervisor", nativeScan{Processes: []nativeProcess{supervisor, child}}, empty, false},
+		{"late child", empty, nativeScan{Processes: []nativeProcess{child}}, false},
+		{"late start and exit", late, started, false},
+	} {
+		if got := nativeLaunchStopped(tc.immediate, tc.delayed); got != tc.stopped {
+			t.Errorf("%s: stopped = %t, want %t", tc.name, got, tc.stopped)
+		}
 	}
 }

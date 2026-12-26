@@ -9,11 +9,13 @@ See [API purpose tags](api-purpose.md) for how to read the purpose of a public o
 
 - [Choose a release and image](releases-and-images.md#choosing-an-image) and check [known issues](known-release-issues.md).
 - [Check the engine and images](ceph-preflight.md) before starting a fixture.
+- [Choose a network for remote Docker Engine or Podman](remote-docker-and-podman.md).
 - [Configure Docker Desktop](desktop-setup.md) and [load kernel modules](desktop-modules.md) when needed.
 
 ## Connect the application
 
 - [Configure the cluster](ceph-configuration.md) and [combine services](ceph-configuration.md#service-packages).
+- [Describe a fixture in YAML or JSON](fixture-files.md) and [decode it](cluster.md#fixture-configuration-files).
 - Choose [a container on the bridge](host-network.md#bridge-mode-clients-in-containers) or [a native client in the test process](host-network.md#connecting-from-the-test-process).
 - [Expose the Dashboard](dashboard.md) or [run native commands](native-commands.md).
 - [Choose fixtures for a Messenger client](messenger-client-fixtures.md).

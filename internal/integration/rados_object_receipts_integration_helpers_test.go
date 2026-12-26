@@ -59,9 +59,47 @@ def absent(io,name,snap=HEAD):
     return False
 def xattrs(io,name): return dict(io.get_xattrs(name))
 def hexed(d): return {k:(v.hex() if v is not None else None) for k,v in d.items()}
+def native_key_page(name,after,limit):
+    # Quincy assigns cstr(start_after) back to a unicode variable. Use
+    # the same keys-only operation on an independent librados connection.
+    import ctypes as ct
+    lib=ct.CDLL('librados.so.2')
+    lib.rados_create_read_op.restype=ct.c_void_p
+    cluster,io,it=ct.c_void_p(),ct.c_void_p(),ct.c_void_p()
+    op=None
+    assert lib.rados_create2(ct.byref(cluster),b'ceph',b'client.admin',ct.c_uint64(0))==0
+    try:
+        assert lib.rados_conf_read_file(cluster,b'/etc/ceph/ceph.conf')==0
+        assert lib.rados_conf_set(cluster,b'rados_osd_op_timeout',b'20')==0
+        assert lib.rados_conf_set(cluster,b'rados_mon_op_timeout',b'20')==0
+        assert lib.rados_connect(cluster)==0
+        assert lib.rados_ioctx_create(cluster,pool.encode(),ct.byref(io))==0
+        lib.rados_ioctx_set_namespace(io,namespace.encode())
+        op=ct.c_void_p(lib.rados_create_read_op())
+        assert op.value
+        result=ct.c_int(-1)
+        lib.rados_read_op_omap_get_keys2(op,after.encode(),ct.c_uint64(limit),ct.byref(it),None,ct.byref(result))
+        assert lib.rados_read_op_operate(op,io,name.encode(),0)==0
+        assert result.value==0 and it.value
+        page=[]
+        while True:
+            key,value,length=ct.c_char_p(),ct.c_void_p(),ct.c_size_t()
+            assert lib.rados_omap_get_next(it,ct.byref(key),ct.byref(value),ct.byref(length))==0
+            if key.value is None: return page
+            assert value.value is None and length.value==0
+            page.append((key.value.decode(),None))
+    finally:
+        if it.value: lib.rados_omap_get_end(it)
+        if op: lib.rados_release_read_op(op)
+        if io.value: lib.rados_ioctx_destroy(io)
+        lib.rados_shutdown(cluster)
 def omap_keys(io,name,after,limit):
     with rados.ReadOpCtx() as op:
-        it,_=io.get_omap_keys(op,after,limit); io.operate_read_op(op,name)
+        try: it,_=io.get_omap_keys(op,after,limit)
+        except TypeError as err:
+            if not after or not isinstance(after,str) or str(err)!='Expected unicode, got bytes': raise
+            return native_key_page(name,after,limit)
+        io.operate_read_op(op,name)
         return list(it)
 def omap_vals(io,name,after,limit,prefix=''):
     with rados.ReadOpCtx() as op:

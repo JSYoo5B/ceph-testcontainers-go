@@ -15,17 +15,17 @@ then passes that reference to `Run` or supplies role images through
 supplies every role and every tool the module runs, and the examples use it:
 
 ```text
-quay.io/ceph/ceph:v20.2.5
+quay.io/ceph/ceph:v20.2.6
 ```
 
 This repository's own tests use a different source to save pull time and
 disk space. [ceph-testcontainers-images](https://github.com/JSYoo5B/ceph-testcontainers-images#published-images)
 builds smaller [role images](#role-images) from the official packages and
-publishes them as `ghcr.io/jsyoo5b/ceph-testcontainers-images:<variant>-<release>-<role>`,
-such as `official-<release>-essential` or the `official-<release>-all`
-aggregate. An `official-*` tag names the package source; it is not the
-upstream Quay image. Those tags are multi-architecture manifests for
-`linux/amd64` and `linux/arm64`, and a rebuild replaces the image under the
+publishes them as `ghcr.io/jsyoo5b/ceph-testcontainers-<role>:<variant>-<release>`,
+such as `ceph-testcontainers-essential:official-<release>` or the
+`ceph-testcontainers-all:official-<release>` aggregate. An `official-*` tag
+names the package source; it is not the upstream Quay image. Those tags are
+multi-architecture manifests for `linux/amd64` and `linux/arm64`, and a rebuild replaces the image under the
 same tag, for example after a packaging correction or when a role gains a
 binary the module needs. Use them only when the smaller pulls matter to you;
 the module does not depend on them.
@@ -36,7 +36,7 @@ Which build a host runs is the caller's choice, as for any image reference:
   has the tag keeps its local image until you pull the tag again
   (`docker pull`), so refreshing and caching follow your own pull policy.
 - For one exact build, pass its digest reference
-  (`ghcr.io/jsyoo5b/ceph-testcontainers-images@sha256:...`) or a local image
+  (`ghcr.io/jsyoo5b/ceph-testcontainers-all@sha256:...`) or a local image
   ID to `Run`. Tags, digests and local image IDs are
   all accepted, for `Run` and for every `ImageSet` role.
 - The module neither resolves a tag to a digest nor checks that an image is
@@ -57,7 +57,7 @@ it starts each container, so any image that meets the
 [requirements](#role-images) can be selected.
 
 ```golang
-const image = "quay.io/ceph/ceph:v20.2.5"
+const image = "quay.io/ceph/ceph:v20.2.6"
 cluster, err := ceph.Run(ctx, image)
 ```
 
@@ -65,37 +65,40 @@ cluster, err := ceph.Run(ctx, image)
 
 | Release | Status | Tested image |
 | --- | --- | --- |
-| Tentacle 20.2.x | Repository test default; every feature on 20.2.5. 20.2.0 to 20.2.3 have no `aes256k` keys | Published `official-20.2.5-all` aggregate and the `official-20.2.5-<role>` role tags |
-| Umbrella 21.2.x | Periodic CI on 21.2.1, with [known issues](known-release-issues.md) recorded by patch; repository tests default to Tentacle | Published official role images, the `official-21.2.1-<role>` tags; official amd64 requires x86-64-v3 |
-| Squid 19.2.x | Supported on 19.2.7, with the [differences](#behaviour-that-differs-on-squid) listed below | Published official role images, the `official-19.2.7-<role>` tags; the upstream image is `quay.io/ceph/ceph:v19.2.7` |
+| Tentacle 20.2.x | Repository test default on 20.2.6. 20.2.0 to 20.2.3 have no `aes256k` keys | Published `ceph-testcontainers-all:official-20.2.6` aggregate and the `ceph-testcontainers-<role>:official-20.2.6` role tags |
+| Umbrella 21.2.x | Periodic CI on 21.2.2, with [known issues](known-release-issues.md) recorded by patch; repository tests default to Tentacle | Published official role images, the `ceph-testcontainers-<role>:official-21.2.2` tags; official amd64 requires x86-64-v3 |
+| Squid 19.2.x | Supported on 19.2.8, with the [differences](#behaviour-that-differs-on-squid) listed below | Published official role images, the `ceph-testcontainers-<role>:official-19.2.8` tags; the upstream image is `quay.io/ceph/ceph:v19.2.8` |
+
+The [sizing models](ceph-preflight.md) and [daemon timing profiles](daemon-timing.md)
+require separate measurements for each patch. None of 19.2.8, 20.2.6 or
+21.2.2 qualifies for sizing, CephFS directory pins, RBD journal polling or
+RGW incremental sync timing. Use the releases listed in those guides for
+these options.
+
+Periodic full also plans Reef 18.2.8 for compatibility checks. Targeted runs
+and discovery cover the eight stable Reef patches from 18.2.0 to 18.2.8
+(18.2.3 was retagged as 18.2.4). Reef stays outside release qualification.
+The [non-master zonegroup bucket creation failure](known-release-issues.md#a-bucket-create-forwarded-to-the-metadata-master-before-squid-1923)
+on 18.2.8 remains a known issue. Quincy 17.2.8 appears only in historical
+observations and separate experiments.
 
 Support is established on the patch each row names: the repository's
-continuous integration runs its test suites on 20.2.5, 21.2.1 and 19.2.7 (see
+continuous integration runs its test suites on 20.2.6, 21.2.2 and 19.2.8 (see
 [Supported releases](../contributing/ci.md#supported-releases) in the CI
 guide). Another patch of the same release is expected to behave the same, but
 only what has been run on it is known:
 
-- Squid 19.2.6: RGW multisite starts only in a test binary built with the
-  `ceph_bug_79803` tag, because the master gateway refuses a secondary zone's
-  `realm pull` otherwise; see
-  [Known release issues](known-release-issues.md#a-secondary-zone-cannot-pull-the-realm-on-squid-1926),
-  which holds the guidance. When a Periodic sample draws 19.2.6, it builds
-  that cell with the tag and runs `TestMultiClusterRGWMultisite` there next
-  to its sampled tests. The CephFS entries of the known issues that name 19.2.6
-  were run on it and behaved as on 19.2.5. Nothing else of the fixture has
-  been run on 19.2.6, so its other behaviour is untested.
+- On official Squid 19.2.6 images, use `go test -tags=all,ceph_bug_74579,ceph_bug_79803`.
+  The CLI needs `ceph_bug_79803` to pull the realm and the secondary gateway needs `ceph_bug_74579` to forward bucket creation.
+  [Known release issues](known-release-issues.md#a-secondary-zone-cannot-pull-the-realm-on-squid-1926) describes the bridge and host multisite runs and the host topology test.
+  Periodic selects both tags for 19.2.6 cells, including the multisite sample.
+  The CephFS cases recorded there for 19.2.6 behaved as on 19.2.5.
 - Squid 19.2.0 to 19.2.3 have neither the MGR command
   `fs subvolume snapshot getpath` nor `fs snapshot mirror ls`; both appear in
-  19.2.4. Without the first, `subvolume.Subvolume.CreateSnapshot` and
-  `subvolume.SnapshotInfo` cannot confirm a snapshot's frozen data path, and
-  without the second, `cephfsmirror.Container.RemoveDirectory`,
-  `RebalanceDirectories`, `BeginDirectoryAddition` and `BeginDirectoryRemoval`
-  cannot read the directory policy. Each of them returns `ceph.ErrUnsupported`
-  before any change when the active MGR does not list its command. A Periodic
-  sample that draws one of these patches asserts that refusal in the tests
-  that need the commands, and returns there. The tests expect the refusal
-  from the release number, not from the fixture's own detection, so on any
-  other release a refusal fails them.
+  19.2.4. Without the first, the fixture looks up the frozen UUID
+  in the [snapshot directory](cephfs-subvolume.md) through libcephfs.
+  Without the second, it reads [mirror policy](cephfs-mirror.md) from
+  the metadata pool and confirms missing known paths with `dirmap`.
 - Tentacle 20.2.0 to 20.2.3 have no `aes256k` Cephx keys; see
   [Known release issues](known-release-issues.md#cephx-key-types-before-tentacle-2024).
   The key-type tests run the official 20.2.3 image.
@@ -105,8 +108,8 @@ only what has been run on it is known:
   aggregate or the upstream image (see
   [Periodic runs](../contributing/ci.md#periodic-runs)). On 19.2.5 it also
   runs `TestMultiClusterRGWMultisite`, which starts a secondary zone there. A
-  sample is not support. The rolling upgrade test keeps its own pair,
-  [19.2.5 to 20.2.4](#rolling-upgrade-from-squid-to-tentacle).
+  sample is not support. The rolling upgrade tests keep
+  [their own pairs](#other-release-pairs).
 
 Native defects of particular releases, and limits shared across releases
 such as a daemon stranded without a MON session after its ticket expired, are
@@ -115,25 +118,29 @@ listed by service in [Known release issues](known-release-issues.md).
 To run against Squid, pass a Squid image to `Run`:
 
 ```golang
-cluster, err := ceph.Run(ctx, "quay.io/ceph/ceph:v19.2.7")
+cluster, err := ceph.Run(ctx, "quay.io/ceph/ceph:v19.2.8")
 ```
 
 ## Detecting the release at run time
 
 Right after the first MON starts, `Run` executes `ceph --version` in the
 first MON's essential image. The snapshot returned by `ceph.FactsOf(cluster)`
-includes that release in `CephVersion` (for example, `"20.2.5"`). The fixture
+includes that release in `CephVersion` (for example, `"20.2.6"`). The fixture
 uses it to choose commands that differ between releases.
 
-Where a tool reveals a feature, the fixture checks the tool instead of the
-release number, so that patched and stripped images behave as they are: the
-essential image's `ceph-authtool` decides Cephx key types, the `rbd` of each
-RBD mirror setup client and each cluster's client toolkit decides namespace
-mapping, and the command list of the active MGR decides CephFS snapshot paths
-and the mirror's directory policy reads. A feature that the relevant
-target lacks fails before any change with `ceph.ErrUnsupported`, whose
-`*ceph.OperationError` names the target, its version and the feature. Assert
-that outcome instead of skipping on the version string; see
+Where tools reveal a feature, the fixture checks them directly so that
+patched and stripped images are classified by their capabilities.
+
+- For Cephx key types the fixture checks the essential image's
+  `ceph-authtool`. For RBD namespace mapping it checks `rbd` in both setup
+  clients and each cluster's client toolkit. Missing native support returns
+  `ceph.ErrUnsupported` before any change.
+- The CephFS snapshot path reader selects its source from the active
+  MGR's command list. A client image without Python 3 cannot run the
+  fallback (`ceph.ErrImageCapability`).
+
+Inspect `Target`, `Version` and `Capability` on `*ceph.OperationError`.
+Assert the expected refusal instead of skipping on the version string. See
 [Classified errors](errors.md#tests-across-releases).
 
 - The version describes the image of the first MON and of the fixture's Ceph
@@ -155,9 +162,17 @@ are separate compatibility questions. The
 bug-specific path by an explicit bug-ID build tag, never by inferring a fix
 from a release or image-tag suffix, because custom images can contain
 backports without changing the reported release. The
-[registered tags](bug-compatibility.md#registered-tags) list is empty, so no
-build selects such a path; the runtime adaptations described below follow
-the release.
+[registered tags](bug-compatibility.md#registered-tags) are `ceph_bug_74579` and `ceph_bug_79803`.
+Runtime adaptations below follow the release.
+
+When a fixture path is missing, check for `ceph.ErrNotImplemented`.
+This covers persistent RGW pending samples before Reef 18.2.5 and generic
+per-image RBD mirror groups without `counter schema`. RBD mirror
+`ImageCounters` reads named perf collections on Quincy.
+
+On 17.2.8 file-backed BlueStore uses a 16 MiB RocksDB write buffer unless
+the caller supplies RocksDB options or an annex. Explicit native calibration
+[refuses sizes up to 426 MiB](osd-startup-benchmark.md#quincy-file-size-checks).
 
 ## Behaviour that differs on Squid
 
@@ -166,14 +181,14 @@ lists every known difference and what you can observe.
 
 | Area | Tentacle 20.2.x | Squid 19.2.x | Effect on your test |
 | --- | --- | --- | --- |
-| Cephx key types and MonMap ciphers | 20.2.4 and later support `aes` and `aes256k`; earlier patches support only `aes`. | Only `aes`. | `WithAuth` and `CreateClient` check the target tools and return `ceph.ErrUnsupported` for an unavailable key type; no silent fallback. |
+| Cephx key types and MonMap ciphers | 20.2.4 and later support `aes` and `aes256k`; earlier patches support only `aes`. | From 19.2.6, `aes256k` is the default and `aes` remains available. Earlier patches have only `aes`. | `WithAuthConfig` and `CreateClient` check the target tools and return `ceph.ErrUnsupported` for an unavailable key type; no silent fallback. |
 | CephFS filesystem creation | `fs new` sets `max_mds` and `standby_count_wanted` inline. | Squid does not accept the inline settings, so the fixture runs `fs set` right after `fs new`. | None. Both forms complete before any MDS starts. |
 | RBD mirroring of named namespaces only | The default namespace is put in `init-only` mode. | Squid has no `init-only` mode, so the default namespace is put in `image` mode. | On Squid nothing in the default namespace replicates unless you enable an image explicitly. |
-| RBD namespace mapping | `Config.SourceNamespace` and `DestinationNamespace` may differ. | Squid has no remote namespaces and its `rbd` no `--remote-namespace`, so only namespaces with the same name can be mirrored. | `rbdmirror.Run` returns `ceph.ErrUnsupported`, naming the side whose `rbd` lacks the option, before changing anything when the names differ. |
+| RBD namespace mapping | `Config.SourceNamespace` and `DestinationNamespace` may differ. | Squid lacks remote namespace mapping in `rbd-mirror`, `cls_rbd` and `librbd`, and its `rbd` has no `--remote-namespace`, so only namespaces with the same name can be mirrored. | `rbdmirror.Run` returns `ceph.ErrUnsupported`, naming the side whose `rbd` lacks the option, before changing anything when the names differ. |
 | RBD mirror UUID | `rbd mirror pool info` prints `mirror_uuid` and `remote_namespace`. | Neither field is printed. The fixture reads the UUID from the pool's `rbd_mirroring` object and uses the same namespace name as the remote namespace. | None for the typed API. Your own parsing of `rbd mirror pool info` must tolerate the missing fields. |
 | RBD receiver status | The rbd-mirror admin socket's `rbd mirror status` reports `namespace_replayers` with local and remote namespace names. | The default namespace's `image_replayers` sit in the pool entry and named namespaces appear by name only under `namespaces`. | None. `rbdmirror.Container.ReceiverStatus` and `WaitReceiverReady` normalize both forms. |
 | RGW sync pipe records | A system-mode pipe has no `user` in its `params`. | Squid records `"user": ""`. | None. Pipe readback accepts the empty value on Squid. |
-| RGW account root as user-mode pipe principal | Objects replicate between buckets owned by the same account. | Squid resolves no source for such a pipe and replicates nothing. Ordinary-user user-mode pipes work. | `multisite.SyncGroup.CreatePipe` returns `ceph.ErrUnsupported`, naming the Squid zone, before changing anything when any zone runs Ceph 19. |
+| RGW account root as user-mode pipe principal | Objects replicate between buckets owned by the same account. | Squid checks ACL grants by user ID only. Grants to the account ID leave each source fetch failing with EPERM. Ordinary-user user-mode pipes work. | `multisite.SyncGroup.CreatePipe` returns `ceph.ErrUnsupported`, naming the Squid zone, before changing anything when any zone runs Ceph 19. |
 | RGW user-scope rate limit | A user's policy throttles every request that the user's S3 keys sign. | The gateway stores and reports the policy but never applies it to a request signed with the user's S3 key: the authenticated request user carries no stored user attributes, where the policy lives. A bucket's policy is applied. | `rgw.User.OverrideRateLimit` with `rgw.RateLimitScope{}` returns `ceph.ErrUnsupported`, naming the release, before changing anything when the cluster runs Ceph 19. The bucket scope works on both. |
 | RGW bucket sync status | `radosgw-admin bucket sync status --format json` prints JSON. | Squid ignores `--format json` and prints text. | None for `BucketSyncStatus` and `WaitBucketSyncReady`, which parse the text into the same structure and fail on unknown lines. Your own calls get text. |
 
@@ -225,11 +240,11 @@ if err != nil { t.Fatal(err) }
 ```
 
 Use matching Ceph releases. The published role images are the
-`<variant>-<release>-<role>` tags of
-`ghcr.io/jsyoo5b/ceph-testcontainers-images`, for example
-`official-20.2.5-essential`; this repository keeps no digest list of them.
-The deprecated `ceph.DefaultImage` names the official-derived aggregate
-`official-20.2.4-all`.
+`<variant>-<release>` tags of the `ghcr.io/jsyoo5b/ceph-testcontainers-<role>`
+repositories, for example `ceph-testcontainers-essential:official-20.2.6`;
+this repository keeps no digest list of them. The deprecated
+`ceph.DefaultImage` names the official-derived aggregate
+`ceph-testcontainers-all:official-20.2.4`.
 
 Cluster administration remains on MON/the stable multi-MON CLI. Ordinary
 RBD/CephFS and native userspace oracles use the owned lazy client toolkit;
@@ -263,7 +278,7 @@ adds later. It replaces the whole MGR container, not a sidecar. Empty, it is
 Essential (with `All`, the All image); no other role has a default. Use it to run an image that ships
 modules the essential role image omits, together with the role images of the
 other daemons: the `mgr-modules` role image of the release, which the official
-variant publishes (`official-<release>-mgr-modules`), the official image, or a
+variant publishes (`ceph-testcontainers-mgr-modules:official-<release>`), the official image, or a
 consumer image built from either with additional modules:
 
 ```go
@@ -369,10 +384,10 @@ slot needs the `mgr-modules` role or another image that ships them.
   put an identity the SUT can match into `smtp_from_name` or
   `smtp_sender`. `smtp_ssl` is implicit TLS against the MGR image's system
   trust store, with no STARTTLS. Ceph 20 and later split a comma-separated
-  `smtp_destination` into one envelope recipient per address. Ceph 19 sends
-  the whole value as one recipient, so a receiver gets a single address
-  that contains the commas; configure one destination there. Both write the
-  value unchanged to the `To` header.
+  `smtp_destination` into one envelope recipient per address.
+  Quincy 17.2.8, Reef 18.2.8 and Ceph 19 send the whole list in one
+  `RCPT TO` command. Configure a single address on those builds. The
+  `To` header preserves the configured value in both cases.
 - telegraf (`TestManagerTelegrafDelivery`): the module reads `address` and
   `interval` once when it starts, so set them before enabling it and change
   the address only while it is disabled. Its first pass comes about ten
@@ -386,8 +401,8 @@ slot needs the `mgr-modules` role or another image that ships them.
 
 `RunNativeCommand` requires Python in the actual target container, and keeps
 explicit capability checks. Selecting a toolkit does not add utilities to a
-daemon. The complete [image requirements](https://github.com/JSYoo5B/ceph-testcontainers-images/blob/main/docs/IMAGE_REQUIREMENTS.md)
-and [role contract](https://github.com/JSYoo5B/ceph-testcontainers-images/blob/main/docs/ROLES.md)
+daemon. The [image requirements](https://github.com/JSYoo5B/ceph-testcontainers-images/blob/main/docs/IMAGE_REQUIREMENTS.md),
+which include the [role contract](https://github.com/JSYoo5B/ceph-testcontainers-images/blob/main/docs/IMAGE_REQUIREMENTS.md#roles),
 define the supported runtime dependencies.
 
 ### Only what the official image ships
@@ -427,7 +442,9 @@ baseline feature and no default uses it.
   A tag name is not trusted, nothing is installed at run time, and there is
   no fallback.
 - The Ceph containers keep their images. An extension's tools run in a helper
-  container that the module starts and removes.
+  container that the module starts and removes. The clock helper is the
+  exception: the module copies its library into the armed MONs and never
+  starts it.
 - [ceph-testcontainers-images](https://github.com/JSYoo5B/ceph-testcontainers-images/blob/main/docs/EXTENSIONS.md)
   defines each contract, checks images against it and publishes one image per
   extension. Any image that meets the contract works, including one from a
@@ -437,6 +454,8 @@ baseline feature and no default uses it.
 | --- | --- | --- | --- |
 | netem packet delay and loss | `ApplyNetworkProfile` (see [Fault injection](fault-injection.md#delaying-packets-below-ceph)) | `fault.NetemHelperImage` | netem contract 1 with its selector profiles: `sh`, `sleep`, `tc` and `ip` with JSON output, netem, `prio` and u32, `python3`; the engine grants `NET_ADMIN` to the helper and has the netem qdisc, and for peers the `prio` qdisc and the u32 classifier |
 | OSD main-device delay and EIO | `blockio.Run` (see [Fault injection](fault-injection.md#delaying-or-failing-an-osds-device)) | `blockio.HelperImage` | blockio contract 1: `python3`, `sh`, `sleep`, `dmsetup`, `losetup` and `blockdev`; the engine runs the helper privileged with its `/dev`, and its kernel has loop devices and device-mapper with the `linear` target, and `error` or `delay` for the fault applied |
+| MON wall clock offset | `fault.ApplyClockOffset` on a MON armed with `ceph.ClockConfig` (see [Fault injection](fault-injection.md#offsetting-a-mons-wall-clock)) | `fault.ClockHelperImage` | clock contract 1: the libfaketime `default` build and its build manifest; the MON image needs glibc 2.34 or later |
+| Packet capture | `capture.Start` (see [Packet capture](capture.md)) | No default. Set `capture.Request.HelperImage`. | packet-capture contract 1: `sh`, `sleep`, `tcpdump` with the `cap_net_raw` file capability and `python3`, run as a non-root user; the engine grants `NET_RAW` to the helper |
 
 `NET_ADMIN` is granted only to the opt-in netem helper, not to the Ceph
 daemons. The netem extension does not require Docker's privileged mode. It delays, drops,
@@ -451,8 +470,7 @@ is the separate [`capture`](capture.md) package.
 
 `DaemonOptions.WithImage` starts one new MON or MGR, and `OSDOptions.WithImage` one new
 OSD, from an image other than the cluster's essential image. They are options of
-`AddMonitor`, `AddManager` and `AddOSD`; see
-Per-daemon images for the full contract.
+`AddMonitor`, `AddManager` and `AddOSD` respectively.
 
 ```golang
 osd, err := cluster.AddOSD(ctx, ceph.OSDOptions{}.WithImage("registry.example/ceph:other"))
@@ -460,7 +478,7 @@ if err != nil {
 	t.Fatal(err)
 }
 // osd.Image() is "registry.example/ceph:other"; the cluster's default essential image is unchanged.
-release, err := osd.Version(ctx) // what the running daemon reports, such as "20.2.5"
+release, err := osd.Version(ctx) // what the running daemon reports, such as "20.2.6"
 ```
 
 Read this scope before relying on it:
@@ -490,7 +508,7 @@ Read this scope before relying on it:
 `TestRollingUpgradeSquidToTentacle` (optional batch `rolling_upgrade`) moves a
 running 19.2.5 cluster to 20.2.4 one daemon at a time, in the upstream order,
 with the published official role images of both releases (the
-`official-19.2.5-<role>` and `official-20.2.4-<role>` tags), on the host network and
+`ceph-testcontainers-<role>` tags `official-19.2.5` and `official-20.2.4`), on the host network and
 on a bridge:
 
 1. `osd set noout`.
@@ -523,11 +541,89 @@ These ten checkpoints allow librados to reconnect internally. They do not
 establish continuous availability during a replacement. A worker failure
 ends the test without reopening the client.
 
-What stays on the source release: `ClusterFacts.CephVersion`, the fixture's
-Ceph CLI in the control container and the client toolkit. Command forms are
-chosen from them, so the fixture keeps using Squid command forms against the
-upgraded daemons. Mixing releases is therefore still not a general contract:
-this upgrade is one pair, run forward only. Downgrade is not attempted.
+The daemon upgrade leaves the control CLI and toolkit on Squid until
+`AdoptAdminKeyring` replaces them with the supplied images.
+`ClusterFacts.CephVersion` and default images still describe the source
+release even after adoption. Operations that select command forms from
+startup facts continue to use Squid forms. The test covers only this
+release pair in the forward direction.
+
+### Other release pairs
+
+The same batch upgrades two more pairs in the order above, with the same
+checks after every step, and attempts one that Ceph refuses. These run on a
+bridge network only, without the retained librados client, interruptions or
+key rotation.
+
+| Test | Pair | What it establishes |
+| --- | --- | --- |
+| `TestRollingUpgradeSquidToUmbrella` | 19.2.8 to 21.2.2 | An upgrade across two releases, the widest gap Ceph accepts, without running Tentacle in between. `min_mon_release` and `require_osd_release` end at `umbrella` |
+| `TestRollingUpgradeTentaclePatch` | 20.2.3 to 20.2.6 | An upgrade within one release line, across 20.2.4, the first Tentacle patch with `aes256k` keys. Both release names stay `tentacle`, so the evidence is the patch version each daemon reports |
+| `TestRollingUpgradeRefusesThreeReleases` | One MON of three from 18.2.8 to 21.2.2 | `Replace` returns an error and a handle, and the new MON exits with status 1 and logs `you can only upgrade 2 releases at a time`. The other two MONs keep quorum on the unchanged monmap and writes are acknowledged. `Replace` on the returned handle with 20.2.6 rejoins the MON on the same store volume and address |
+
+Reef appears only as the source of the refused upgrade; it is not a supported
+release.
+
+### Migrate Cephx keys after the upgrade
+
+`TestRollingUpgradeAdminKeyring` continues from the last checkpoint on
+19.2.5 → 20.2.4. Leave both ciphers allowed during the migration. Quiesce
+clients and other fixture operations and keep the core daemons running.
+
+On this pair, both `ManagerContainer.RotateKey(ctx)` and
+`OSDContainer.RotateKey(ctx)` produce **aes** with the upgraded cluster's
+defaults. To select **aes256k**, finish any pending rotation first. In each
+upgraded daemon container, run the following with `entity` and `keyring`
+set for that daemon. Keep shell tracing off and the rotation output private.
+
+- For `mgr.NAME`, use `/etc/ceph/mgr.keyring`. Every start copies that
+  file over `/var/lib/ceph/mgr/ceph-NAME/keyring`.
+- For a volume-backed `osd.ID`, use `/var/lib/ceph/osd/ceph-ID/keyring`.
+
+```sh
+set -eu
+umask 077
+tmp=$(mktemp)
+ceph auth rotate --key-type=aes256k "$entity" >"$tmp"
+ceph-authtool "$keyring" --import-keyring "$tmp"
+rm -f "$tmp"
+```
+
+After a failed import, keep the private file and retry the import before
+restarting. Stop and start the same handle. Wait for the active MGR to
+return with a new GID or the OSD to return up and the cluster to become
+clean before proceeding. Other legacy service identities can keep
+`AUTH_INSECURE_SERVICE_KEY_TYPE` active.
+
+Finally run `ceph auth rotate --key-type=aes256k client.admin` in an
+upgraded MON and capture stdout privately as the byte slice `entry`.
+Do not log the output. Before issuing any further fixture commands, call
+
+```go
+err := cluster.AdoptAdminKeyring(ctx, entry, ceph.ImageSet{
+    Essential: tentacleEssential,
+    Client:    tentacleClient,
+})
+```
+
+Use `ceph.ImageSet{All: tentacleAll}` for an aggregate image. Keep the entry
+and images for retry on the same cluster. Verification rejects a stale
+key before changing the bootstrap record. Once verification succeeds,
+a failed call can leave a new connection snapshot, partially replaced
+CLIs or a mix of old and new daemon files. Keep clients quiescent until
+the retry succeeds, or terminate the cluster without retrying.
+
+The 19.2.5 CLI cannot read this key, so adoption
+replaces the control and toolkit containers. Reacquire their handles.
+The same cluster now uses the new key for MON, MGR and OSD admin files,
+connection snapshots and future launches. Existing service containers such
+as RGW and MDS retain the old admin file. Commands that use it, including
+`Gateway.Admin`, can fail after rotation.
+Quiesce service operations, call `RefreshServiceAdminKeyring` for each running RGW and MDS and restart RGW to reload the key.
+Refresh caller-owned copies separately. New services need images that understand
+aes256k. Startup facts and image defaults stay on Squid 19.2.5 in this example, so explicitly
+select Tentacle with `WithImage` for new OSDs and MON replacements.
+Other credentials, service tickets and cipher policy are outside this step.
 
 ### Identify the daemon that upgraded
 
@@ -563,21 +659,22 @@ the retained store and the returned handle are enough to continue.
 
 ## Mixed-release runs
 
-The module supports clusters whose roles all run one release. Three runs
+The module supports clusters whose roles all run one release. Four runs
 have mixed releases, and each establishes only what it observed:
 
 | Run | Roles and releases | What it established |
 | --- | --- | --- |
 | [Rolling upgrade from Squid to Tentacle](#rolling-upgrade-from-squid-to-tentacle) (`TestRollingUpgradeSquidToTentacle`, `TestRollingUpgradeResumesAfterInterruptions`) | MONs, MGR and OSDs moved one at a time from 19.2.5 to 20.2.4; the fixture's CLI and client toolkit stay on 19.2.5 | Acknowledged writes read back and new writes are acknowledged after every step, and an interrupted upgrade resumes forward |
+| [Other release pairs](#other-release-pairs) (`TestRollingUpgradeSquidToUmbrella`, `TestRollingUpgradeTentaclePatch`, `TestRollingUpgradeRefusesThreeReleases`) | MONs, MGR and OSDs moved one at a time from 19.2.8 to 21.2.2 and from 20.2.3 to 20.2.6; one MON of an 18.2.8 cluster refused on 21.2.2 and moved to 20.2.6 | The checks of the previous row for the two completed upgrades, and recovery of a MON after a refused version gap |
 | RGW incremental sync timing profile (`TestRGWTopologyStartupTimingEffectiveValues`, `TestRGWStartupPollTimingProfile`) | 19.2.5 essential and client role images with a 20.2.4 rgw image | `TimingProfile.IncrementalSync` is accepted because the gateway's `radosgw` is 20.2.4, although the cluster reports 19.2.5, and its effective values reach the gateways. In the same run the workload of `TestRGWStartupPollTimingProfile` failed afterwards: a second PUT of an object answered 403 `AccessDenied` on this pair |
 | Legacy replication destination readback (`internal/integration/experiments/rgw_legacy_replication_destination/README.md`) (`TestLegacyReplicationDestination`, an experiment case) | A 19.2.5 cluster and writer RGW, with a second RGW reader on that same cluster from the selected image | Only the readback of a replication destination stored by the 19.2.5 writer: a 20.2.2 reader doubled the ARN prefix (`REPRODUCED`) and a 20.2.4 reader returned the original destination (`NOT_REPRODUCED`). It does not exercise inter-zone object transfer |
 
 The reverse pairing, a 20.2.4 cluster with a 19.2.5 rgw image, does not
 start: `multisite.Run` fails before any gateway starts, because the 19.2.5
 `radosgw-admin` cannot fetch the MON configuration of the 20.2.4 cluster. So
-the refusal of the timing profile for a gateway outside its qualified
-releases was not reached natively. It is checked only by the Docker-free
-`TestPollTimingProfileOutcomeFollowsTheGatewayBinary`, which judges the
+the expected `ceph.ErrNotImplemented` for an unqualified 19.2.5 gateway
+was not reached on that pair. The Docker-free
+`TestPollTimingProfileOutcomeFollowsTheGatewayBinary` judges the
 outcome from the release the gateway's `radosgw` reports.
 
 None of these runs makes another pairing, another role or a downgrade supported.
@@ -588,5 +685,5 @@ None of these runs makes another pairing, another role or a downgrade supported.
 - [`cephfs/mirror`](cephfs-mirror.md): `Run`, `Container.RebalanceDirectories`.
 - [Classified errors](errors.md): `ErrUnsupported`, `ErrImageCapability` and how to write tests that hold on every release.
 - [`rbd/mirror`](rbd-mirror.md): `Run`, namespace mapping.
-- [`rgw/multisite`](rgw-multisite.md): `Run`, `WithTopology`, `Config.SetupImage`.
+- [`rgw/multisite`](rgw-multisite.md): `Run`, `WithTopologyConfig`, `Config.SetupImage`.
 - [Testing this repository](../contributing/testing.md): running the module's own suites against another image or release.

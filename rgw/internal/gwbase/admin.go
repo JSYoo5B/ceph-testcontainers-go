@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -43,7 +44,7 @@ func ValidateAdminArgs(args []string) error {
 	if len(args) == 0 {
 		return servicehook.Invalid(errors.New("radosgw-admin operation is required"))
 	}
-	for _, arg := range args {
+	for i, arg := range args {
 		if strings.IndexFunc(arg, unicode.IsControl) != -1 {
 			return servicehook.Invalid(errors.New("radosgw-admin arguments must not contain control characters"))
 		}
@@ -56,9 +57,18 @@ func ValidateAdminArgs(args []string) error {
 			return servicehook.Invalid(errors.New("radosgw-admin cannot override the gateway scope or Ceph connection"))
 		}
 		for _, short := range []string{"-c", "-m", "-n", "-k"} {
-			if strings.HasPrefix(arg, short) && !strings.HasPrefix(arg, "--") {
-				return servicehook.Invalid(errors.New("radosgw-admin cannot override the gateway Ceph connection"))
+			if !strings.HasPrefix(arg, short) {
+				continue
 			}
+			// Ceph parses global options before RGW consumes its selectors.
+			// It recognizes -k and -k=ABC, but leaves -kABC for RGW.
+			if i > 0 && len(arg) > len(short) && arg[len(short)] != '=' {
+				switch args[i-1] {
+				case "--object-version", "--object_version", "--object", "-o", "--metadata-key", "--metadata_key":
+					continue
+				}
+			}
+			return servicehook.Invalid(errors.New("radosgw-admin cannot override the gateway Ceph connection"))
 		}
 	}
 	return nil
@@ -98,6 +108,20 @@ func adminExitFailure(report supervised.Report, errnoStdout []byte) error {
 	return redactAdminFailure(err, failure, crash, output, events)
 }
 
+// AdminDiagnosis is what the error of a radosgw-admin run says about where the
+// command was when it ended, in this package's words and without native
+// output. A caller that replaces such an error with a redacted one of its own
+// can repeat it.
+type AdminDiagnosis struct {
+	text string
+	// Report is the fatal signal report of a command that died of a signal,
+	// or the whole description of one that the supervisor stopped. It is
+	// empty for an ordinary exit.
+	Report string
+}
+
+func (d *AdminDiagnosis) Error() string { return d.text }
+
 func redactAdminFailure(err error, failure *ceph.NativeFailure, details ...string) error {
 	// A command that died of a signal reported no errno: an "(N) text" in
 	// its output is of an event in its dump, such as the reply to a read of
@@ -106,13 +130,12 @@ func redactAdminFailure(err error, failure *ceph.NativeFailure, details ...strin
 		failure.Errno = ""
 	}
 	exit := ceph.NativeFailure{Program: "radosgw-admin", ExitCode: failure.ExitCode, Errno: failure.Errno}
+	report := strings.Join(slices.DeleteFunc(slices.Clone(details), func(detail string) bool { return detail == "" }), "; ")
 	text := exit.Error()
-	for _, detail := range details {
-		if detail != "" {
-			text += "; " + detail
-		}
+	if report != "" {
+		text += "; " + report
 	}
-	return clusterutil.Quiet(fmt.Errorf("%s; native output is redacted", text), err)
+	return clusterutil.Quiet(&AdminDiagnosis{text: text + "; native output is redacted", Report: report}, err)
 }
 
 // The fatal signal report that Ceph's signal handler writes to standard error
@@ -374,10 +397,17 @@ func (c *Core) supervised(ctx context.Context, target testcontainers.Container, 
 	return data, err
 }
 
+func validateCommandTarget(target testcontainers.Container) error {
+	if servicehook.DiagnosticHandle(target) == nil {
+		return servicehook.Invalid(errors.New("RGW gateway is no longer owned by this cluster"))
+	}
+	return nil
+}
+
 // supervisedPrefix preserves supervisor tracking while retaining a bounded stdout prefix.
 func (c *Core) supervisedPrefix(ctx context.Context, target testcontainers.Container, maxBytes int, argv []string) ([]byte, bool, error) {
-	if servicehook.DiagnosticHandle(target) == nil {
-		return nil, false, servicehook.Invalid(errors.New("RGW gateway is no longer owned by this cluster"))
+	if err := validateCommandTarget(target); err != nil {
+		return nil, false, err
 	}
 	return AdminPrefix(ctx, c.cluster, target, maxBytes, argv)
 }
@@ -439,7 +469,7 @@ func adminReportFailure(report supervised.Report, limit int, errnoStdout []byte)
 				text += "; " + detail
 			}
 		}
-		return &ceph.OperationError{Kind: ceph.ErrNativeFailure, Op: "radosgw-admin", Err: errors.New(text)}
+		return &ceph.OperationError{Kind: ceph.ErrNativeFailure, Op: "radosgw-admin", Err: &AdminDiagnosis{text: text, Report: text}}
 	case report.ExitCode != 0:
 		return adminExitFailure(report, errnoStdout)
 	}
@@ -472,4 +502,31 @@ func StagingPeriod(ctx context.Context, owner *ceph.Container, target testcontai
 		return nil, errors.New("RGW staging period identity differs from the owned realm")
 	}
 	return period, nil
+}
+
+// PythonIn runs a fixture script in the admitted gateway under the same
+// command ownership and deadline as AdminCommandIn.
+func (c *Core) PythonIn(ctx context.Context, target testcontainers.Container, script string, args ...string) ([]byte, error) {
+	if err := validateCommandTarget(target); err != nil {
+		return nil, err
+	}
+	report, err := multicluster.Run(ctx, multicluster.Command{
+		Owner: c.Cluster(), Target: target, Label: "python3", Limit: multicluster.Limit(ctx),
+		Argv: append([]string{"python3", "-c", script}, args...),
+	})
+	if err != nil {
+		return nil, err
+	}
+	if report.TimedOut {
+		return nil, &ceph.OperationError{Kind: ceph.ErrNativeFailure, Op: "python3", Err: errors.New("gateway script timed out")}
+	}
+	if report.ExitCode != 0 {
+		err = servicehook.NativeFailure("python3", report.ExitCode, nil, report.Stderr)
+		var failure *ceph.NativeFailure
+		if errors.As(err, &failure) {
+			return nil, &ceph.NativeFailure{Program: failure.Program, ExitCode: failure.ExitCode, Errno: failure.Errno}
+		}
+		return nil, clusterutil.Quiet(errors.New("gateway script failed; native output is redacted"), err)
+	}
+	return report.Stdout, ctx.Err()
 }

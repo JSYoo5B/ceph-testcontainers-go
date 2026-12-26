@@ -15,7 +15,7 @@ Both Tentacle 20.2.2 and 20.2.4 removed the eligible marker in this RADOS-backed
 Healthy-behaviour characterization in the required `topology` batch
 `rgw_lifecycle_delete_marker` with a 15-minute budget. A pull request runs it
 only when a file of this directory changes, or with `ci:full`; Periodic
-`rotate` can draw it and `targeted` runs it on a chosen patch; on a pull
+`sample` can draw it and `targeted` runs it on a chosen patch; on a pull
 request's head, `/ci run rgw_lifecycle_delete_marker [on <release>]`. It
 prints no result line. See [Running an experiment case](../../../../docs/contributing/testing.md#running-an-experiment-case).
 

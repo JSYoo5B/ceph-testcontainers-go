@@ -392,6 +392,11 @@ func (p *bucketSyncWatchPins) read(ctx context.Context, f *Fixture, pipeID, sour
 	if p.group.state.pending != nil || !reflect.DeepEqual(p.group.state.group, p.policy) {
 		return BucketSyncStatus{}, fatal(errors.New("the owned sync group changed since the baseline"))
 	}
+	for _, zone := range []*rgwZoneState{p.checkpoint.source, p.checkpoint.destination} {
+		if !f.stillAttached(zone.Name, zone.ID, zone.client) {
+			return BucketSyncStatus{}, fatal(errors.New("bucket checkpoint zone is no longer attached"))
+		}
+	}
 	for _, side := range []struct {
 		zone   *rgwZoneState
 		bucket SyncBucketIdentity

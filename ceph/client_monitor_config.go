@@ -1,6 +1,7 @@
 package ceph
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/cephconf"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 )
 
 // RefreshClientMonitorConfig updates only the explicit client's global mon_host
@@ -25,7 +27,7 @@ import (
 //purpose:condition,handoff
 func (c *Container) RefreshClientMonitorConfig(ctx context.Context, client testcontainers.Container) error {
 	if c == nil || client == nil || client.GetContainerID() == "" {
-		return errors.New("ceph cluster and explicit client container are required")
+		return invalid(errors.New("ceph cluster and explicit client container are required"))
 	}
 	ctx, cancel := c.monitorClientRefreshContext(ctx)
 	defer cancel()
@@ -37,7 +39,7 @@ func (c *Container) RefreshClientMonitorConfig(ctx context.Context, client testc
 	if err != nil {
 		return err
 	}
-	if err := cephconf.CopyMonitorHost(ctx, client, addresses, fsid); err != nil {
+	if err := copyMonitorHost(ctx, client, addresses, fsid); err != nil {
 		return fmt.Errorf("refresh explicit client monitor configuration: %w", err)
 	}
 	// The fixture mutex excludes its own topology mutations. Reject native
@@ -58,4 +60,42 @@ func (c *Container) monitorClientRefreshContext(ctx context.Context) (context.Co
 		limit = c.settings.startupTimeout
 	}
 	return context.WithTimeout(ctx, limit)
+}
+
+// copyMonitorHost rewrites the global mon_host of ctr's configuration to
+// addresses through Docker's archive API, which also works on a stopped
+// container. With a non-empty expectedFSID the file must belong to that
+// cluster. An unchanged file is not written back.
+func copyMonitorHost(ctx context.Context, ctr testcontainers.Container, addresses, expectedFSID string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	reader, err := ctr.CopyFileFromContainer(ctx, cephconf.Path)
+	if err != nil {
+		return classifyDocker(ctx, err)
+	}
+	config, readErr := clusterutil.ReadLimited(reader, cephconf.MaxBytes)
+	if err := errors.Join(readErr, reader.Close()); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if expectedFSID != "" {
+		fsid, err := cephconf.ClusterFSID(config)
+		if err != nil {
+			return err
+		}
+		if fsid != expectedFSID {
+			return errors.New("client configuration belongs to another Ceph cluster")
+		}
+	}
+	updated, err := cephconf.ReplaceGlobalMonitorHost(config, addresses)
+	if err != nil {
+		return err
+	}
+	if bytes.Equal(config, updated) {
+		return nil
+	}
+	return classifyDispatched(ctx, ctr.CopyToContainer(ctx, updated, cephconf.Path, 0o644))
 }

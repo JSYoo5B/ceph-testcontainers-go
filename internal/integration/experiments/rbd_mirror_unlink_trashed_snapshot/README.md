@@ -68,7 +68,7 @@ Known-defect reproducer, optional batch `rbd_unlink_trashed_snapshot` with a
 20-minute budget; no automatic run includes it. The default image is
 Tentacle 20.2.1, which prints `REPRODUCED`. It is an `Experiments` case; its
 fixed image is
-`ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.2-all`, which
+`ghcr.io/jsyoo5b/ceph-testcontainers-all:official-20.2.2`, which
 prints `NOT_REPRODUCED`. A comment run can name a release, for example
 `/ci run rbd_unlink_trashed_snapshot on squid`, but it runs the default
 image whatever release the batch names. The judgement tests run in
@@ -90,7 +90,7 @@ On a fixed image, which must print `result=NOT_REPRODUCED`:
 
 ```sh
 CGO_ENABLED=0 go test -tags all,native_regression -count=1 -v -timeout=20m \
-  -ldflags "-X github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/experiments/rbd_mirror_unlink_trashed_snapshot_test.image=ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.2-all" \
+  -ldflags "-X github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/experiments/rbd_mirror_unlink_trashed_snapshot_test.image=ghcr.io/jsyoo5b/ceph-testcontainers-all:official-20.2.2" \
   -run '^TestRBDMirrorUnlinkFromTrashedSnapshot$' \
   ./internal/integration/experiments/rbd_mirror_unlink_trashed_snapshot
 ```

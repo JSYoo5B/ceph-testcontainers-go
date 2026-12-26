@@ -80,6 +80,28 @@ func TestParseHealthChecks(t *testing.T) {
 	}
 }
 
+func TestDBPerfTotals(t *testing.T) {
+	const db, wal = 96 << 20, 64 << 20
+	if _, _, err := dbPerfTotals("", db, wal, db, wal); err == nil {
+		t.Fatal("accepted unknown device release")
+	}
+	for _, version := range []string{"17.2.8", "18.2.8", "19.2.4", "20.2.5"} {
+		d, w, err := dbPerfTotals(version, db, wal, db, wal)
+		if version == "17.2.8" || version == "18.2.8" {
+			if d != 100655104 || w != 67104768 || err != nil {
+				t.Fatalf("%s: %d/%d %v", version, d, w, err)
+			}
+		} else if d != db || w != wal || err != nil {
+			t.Fatalf("%s: unexpected reservation", version)
+		}
+		for _, raw := range [][2]int64{{db - 4096, wal}, {db, wal - 4096}, {db + 4096, wal}} {
+			if _, _, err := dbPerfTotals(version, raw[0], raw[1], db, wal); err == nil {
+				t.Fatalf("%s accepted %v", version, raw)
+			}
+		}
+	}
+}
+
 func TestJudgeDBCapacity(t *testing.T) {
 	const db, wal = int64(96 << 20), int64(64 << 20)
 	before := bluefsUsage{DBTotal: db, DBUsed: 30 << 20, WALTotal: wal, WALUsed: 10 << 20}
@@ -95,6 +117,9 @@ func TestJudgeDBCapacity(t *testing.T) {
 		failed        bool
 	}{
 		{"spillover", before, spilled, spill, 10, true, dbSpilled, false},
+		{"baseline slow use only", bluefsUsage{DBTotal: db, WALTotal: wal, SlowUsed: spilled.SlowUsed}, spilled, spill, 10, true, "", true},
+		{"short before DB", bluefsUsage{DBTotal: db - 4096, WALTotal: wal}, spilled, spill, 10, true, "", true},
+		{"short after WAL", before, bluefsUsage{DBTotal: db, DBUsed: db, WALTotal: wal - 4096, SlowUsed: 1}, spill, 10, true, "", true},
 		{"room left", before, bluefsUsage{DBTotal: db, DBUsed: 50 << 20, WALTotal: wal}, nil, 10, true, dbNotFilled, false},
 		{"slow use with room on the DB", before, bluefsUsage{DBTotal: db, DBUsed: 40 << 20, WALTotal: wal, SlowUsed: 8 << 20}, nil, 10, true, dbUnexplained, false},
 		{"full DB without the check", before, spilled, nil, 10, true, "", true},

@@ -16,6 +16,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/nshelper"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/moby/moby/api/pkg/stdcopy"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
@@ -25,7 +26,7 @@ import (
 // publishes for contract 1 of its clock extension: the libfaketime default
 // build and its build manifest, for both linux/amd64 and linux/arm64. Pass it,
 // or another image that meets the contract, to ceph.ClockConfig.WithHelperImage.
-const ClockHelperImage = "ghcr.io/jsyoo5b/ceph-testcontainers-images:extension-clock-v1"
+const ClockHelperImage = "ghcr.io/jsyoo5b/ceph-testcontainers-clock:v1"
 
 // ClockOffset is the wall-clock offset that ApplyClockOffset gives one MON.
 type ClockOffset struct {
@@ -78,12 +79,13 @@ type ClockOffsetLease struct {
 	// Offset is the offset that ApplyClockOffset wrote.
 	Offset time.Duration
 
-	mu       sync.Mutex
-	engine   clockEngine
-	target   testcontainers.Container
-	ledger   clockOffsetLedger
-	step     clockOffsetStep
-	complete bool
+	id, daemon string
+	mu         sync.Mutex
+	engine     clockEngine
+	target     testcontainers.Container
+	ledger     clockOffsetLedger
+	step       clockOffsetStep
+	complete   bool
 }
 
 // clockOffsetLimit bounds an offset to what the fixture purpose needs.
@@ -212,7 +214,7 @@ func applyClockOffset(ctx context.Context, engine clockEngine, ctr testcontainer
 	if r := admitClockBaseline(target, baseline.Target(id), baseline.Offset); r.Verdict != clockProvenanceValid {
 		return nil, nshelper.InvalidRequest("%s is not at the reference clock before the offset: measured %s", daemon, baseline.Offset)
 	}
-	lease := &ClockOffsetLease{ContainerID: id, Daemon: daemon, Offset: offset, engine: engine, target: ctr, ledger: ledger}
+	lease := &ClockOffsetLease{ContainerID: id, Daemon: daemon, Offset: offset, id: id, daemon: daemon, engine: engine, target: ctr, ledger: ledger}
 	lease.step = clockOffsetStep{IntendedNs: int64(offset), Write: clockWriteFailed}
 	file, err := engine.write(ctx, ctr, path, text)
 	if err != nil {
@@ -226,7 +228,7 @@ func applyClockOffset(ctx context.Context, engine clockEngine, ctr testcontainer
 		return lease, err
 	}
 	if state != clockStepAdmitted {
-		return lease, nshelper.Category(fmt.Sprintf("%s did not take the clock offset %s: %s", daemon, text, reason), ceph.ErrNativeFailure)
+		return lease, fmt.Errorf("%s did not take the clock offset %s: %s", daemon, text, reason)
 	}
 	return lease, nil
 }
@@ -244,11 +246,11 @@ func (lease *ClockOffsetLease) measureStep(ctx context.Context, record bool) (cl
 				return "", "", err
 			}
 		}
-		sample, err := lease.engine.measure(ctx, lease.target, lease.Daemon)
+		sample, err := lease.engine.measure(ctx, lease.target, lease.daemon)
 		if err != nil {
-			return "", "", fmt.Errorf("measure %s: %w", lease.Daemon, err)
+			return "", "", fmt.Errorf("measure %s: %w", lease.daemon, err)
 		}
-		step.Target, step.Measured, step.SampleKnown, step.SampleLoMono, step.TargetSampleOK = sample.Target(lease.ContainerID), sample.Offset, true, sample.LoMono, true
+		step.Target, step.Measured, step.SampleKnown, step.SampleLoMono, step.TargetSampleOK = sample.Target(lease.id), sample.Offset, true, sample.LoMono, true
 		state, reason := judgeClockStep(lease.ledger, step)
 		if record {
 			lease.step = step
@@ -284,24 +286,24 @@ func (lease *ClockOffsetLease) Status(ctx context.Context) (ClockOffsetStatus, e
 	}
 	defer lease.mu.Unlock()
 	if lease.complete {
-		return ClockOffsetStatus{}, nshelper.InvalidRequest("the clock offset of %s was restored", lease.Daemon)
+		return ClockOffsetStatus{}, nshelper.InvalidRequest("the clock offset of %s was restored", lease.daemon)
 	}
-	running, err := lease.engine.state(ctx, lease.ContainerID)
+	running, err := lease.engine.state(ctx, lease.id)
 	if err != nil {
 		return ClockOffsetStatus{}, err
 	}
 	if running != clockContainerRunning {
-		return ClockOffsetStatus{}, nshelper.InvalidRequest("the container of %s is %s; only a running daemon can be measured", lease.Daemon, running)
+		return ClockOffsetStatus{}, nshelper.InvalidRequest("the container of %s is %s; only a running daemon can be measured", lease.daemon, running)
 	}
 	if !lease.step.AckKnown {
-		return ClockOffsetStatus{}, errors.New("the offset write was not acknowledged; restore the lease")
+		return ClockOffsetStatus{}, nshelper.InvalidRequest("the offset write was not acknowledged; restore the lease")
 	}
 	step := lease.step
-	sample, err := lease.engine.measure(ctx, lease.target, lease.Daemon)
+	sample, err := lease.engine.measure(ctx, lease.target, lease.daemon)
 	if err != nil {
-		return ClockOffsetStatus{}, fmt.Errorf("measure %s: %w", lease.Daemon, err)
+		return ClockOffsetStatus{}, fmt.Errorf("measure %s: %w", lease.daemon, err)
 	}
-	step.Target, step.Measured, step.SampleKnown, step.SampleLoMono, step.TargetSampleOK = sample.Target(lease.ContainerID), sample.Offset, true, sample.LoMono, true
+	step.Target, step.Measured, step.SampleKnown, step.SampleLoMono, step.TargetSampleOK = sample.Target(lease.id), sample.Offset, true, sample.LoMono, true
 	file, err := lease.engine.inspect(ctx, lease.target, "", lease.ledger.Owned.Path)
 	if err != nil {
 		return ClockOffsetStatus{}, err
@@ -349,7 +351,7 @@ func (lease *ClockOffsetLease) Restore(ctx context.Context) error {
 	if lease.complete {
 		return nil
 	}
-	state, err := lease.engine.state(ctx, lease.ContainerID)
+	state, err := lease.engine.state(ctx, lease.id)
 	if err != nil {
 		return err
 	}
@@ -362,14 +364,14 @@ func (lease *ClockOffsetLease) Restore(ctx context.Context) error {
 		return nshelper.InvalidRequest("resume the paused container before restoring its clock offset")
 	case clockContainerStopped:
 		if err := lease.engine.replace(ctx, lease.target, lease.ledger.Owned.Path, "+0"); err != nil {
-			return fmt.Errorf("rewrite the clock offset of stopped %s: %w", lease.Daemon, err)
+			return fmt.Errorf("rewrite the clock offset of stopped %s: %w", lease.daemon, err)
 		}
 		lease.complete = true
 		return nil
 	}
 	file, err := lease.engine.write(ctx, lease.target, lease.ledger.Owned.Path, "+0")
 	if err != nil {
-		return fmt.Errorf("restore the clock offset of %s: %w", lease.Daemon, err)
+		return fmt.Errorf("restore the clock offset of %s: %w", lease.daemon, err)
 	}
 	restore := clockOffsetStep{Write: clockWriteAcked, AckKnown: true, AckedMono: lease.engine.now(), File: file}
 	window, _ := settleWindowNs(lease.ledger.CacheSec)
@@ -378,14 +380,14 @@ func (lease *ClockOffsetLease) Restore(ctx context.Context) error {
 			return err
 		}
 	}
-	sample, err := lease.engine.measure(ctx, lease.target, lease.Daemon)
+	sample, err := lease.engine.measure(ctx, lease.target, lease.daemon)
 	if err != nil {
-		return fmt.Errorf("measure restored %s: %w", lease.Daemon, err)
+		return fmt.Errorf("measure restored %s: %w", lease.daemon, err)
 	}
-	restore.Target, restore.Measured, restore.SampleKnown, restore.SampleLoMono, restore.TargetSampleOK = sample.Target(lease.ContainerID), sample.Offset, true, sample.LoMono, true
+	restore.Target, restore.Measured, restore.SampleKnown, restore.SampleLoMono, restore.TargetSampleOK = sample.Target(lease.id), sample.Offset, true, sample.LoMono, true
 	verdict, reason := lease.judgeRestore(restore)
 	if verdict != clockRestoreVerified {
-		return nshelper.Category(fmt.Sprintf("%s was not restored to the reference clock: %s", lease.Daemon, reason), ceph.ErrNativeFailure)
+		return fmt.Errorf("%s was not restored to the reference clock: %s", lease.daemon, reason)
 	}
 	lease.complete = true
 	return nil
@@ -810,7 +812,7 @@ const clockScriptLimit = 1 << 20
 func runClockScript(ctx context.Context, ctr testcontainers.Container, args ...string) ([]byte, error) {
 	code, reader, err := ctr.Exec(ctx, append([]string{"python3", "-I", "-c", clockScript}, args...))
 	if err != nil {
-		return nil, fmt.Errorf("run the clock helper script: %w", err)
+		return nil, fmt.Errorf("run the clock helper script: %w", servicehook.ClassifyExec(ctx, err))
 	}
 	var stdout, stderr bytes.Buffer
 	if _, err := stdcopy.StdCopy(&stdout, &stderr, io.LimitReader(reader, clockScriptLimit)); err != nil {

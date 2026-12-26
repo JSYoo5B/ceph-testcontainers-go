@@ -229,11 +229,80 @@ eventually(t, 2*time.Minute, func() bool {
   `MaxSampleEntries` entries; one that does not fit in `MaxBytes` is refused,
   not shortened.
 - A topic without a persistent queue returns `notification.ErrNotPersistent`,
-  a missing topic matches `fs.ErrNotExist`, and a cluster before Ceph 19
-  matches `ceph.ErrUnsupported`.
+  and a missing topic matches `fs.ErrNotExist`. Before Reef 18.2.5, requesting a sample
+  returns `ceph.ErrNotImplemented` before any command. Statistics and the
+  watch still work. Before Ceph 19, use distinct topic names across tenants
+  because the native queue name omits the tenant.
 - `PendingEntry` keeps the event, configuration, bucket, key and version
   identity. Push endpoints and their arguments, user identities and object
   metadata are never returned.
 - `Queue` only reads: it never changes or removes the topic, which stays the
   SUT's. Account-owned topics are not selected by a tenant; read them with
   `Gateway.Admin`.
+
+## Deliver notifications to a broker
+
+[Broker notification test](../../internal/integration/rgw/rgw_brokers_integration_helpers_test.go)
+runs a single Kafka broker and RabbitMQ on isolated test networks. For
+each broker create a direct topic (`persistent=false`) and a persistent
+one (`persistent=true`, `retry_sleep_duration=1`). Register one bucket
+rule per topic for creates and deletes under `in/`. Put `in/a`, put
+`out/b`, then delete `in/a`. Read the broker independently and match
+the bucket, key and event names. Use the delete as a later matching
+event before concluding that the filter excluded `out/b`. For a
+persistent topic also check that `notification.Queue` drains.
+
+### Kafka
+
+Start `apache/kafka:4.4.0` with one partition per topic. Set
+`KAFKA_ADVERTISED_LISTENERS` to advertise the address RGW can use,
+such as `PLAINTEXT://kafka:9092` on the bridge or the published
+loopback port for host RGW. Give the in-container console consumer
+a separate local listener. Create a Kafka topic with exactly the RGW
+topic name. Set `push-endpoint` to `kafka://` followed by the gateway's
+broker address. Read partition zero from the earliest offset.
+
+Even a nonexistent broker can yield HTTP 200 from `CreateTopic`. Check
+actual delivery. The first direct publish can take a few seconds,
+while later ones can take milliseconds.
+
+### RabbitMQ
+
+Start `rabbitmq:4.4.2-management-alpine` with a dedicated random password.
+RabbitMQ normally limits `guest` to local connections. Use an AMQP URL
+with the test user's credentials and keep it out of logs. Omit the URL
+path for the default vhost. A trailing slash selects an empty vhost
+and causes login to fail. Set
+`amqp-exchange` to an existing exchange such as `amq.direct`. Before
+publishing, bind a durable queue to that exchange with the RGW topic
+name as the routing key. Read the queue through the management API.
+
+By default RGW refuses credentials in a topic submitted over plain HTTP
+with HTTP 400. Use a gateway with `Config.TLS` for a secure request.
+The isolated test first checks the refusal, then sets
+`rgw_allow_notification_secrets_in_cleartext=true` with
+`override.SetConfig` and restarts the gateway before repeating the
+request. Keep that exception confined to the test.
+
+### Stop and recover the broker
+
+Stop the broker after checking normal delivery. Write one matching object
+per topic and read both back. Both PUTs succeed even though a direct
+topic silently loses its event. Look for one pending entry on the persistent
+topic. Allow generous request deadlines, especially for direct delivery.
+
+A direct AMQP write can block for more than two minutes. When the broker's
+container stops, its address may stop answering instead of refusing the
+connection, and RGW sets no timeout on that attempt. Give the client of a
+direct write a deadline of at least three minutes with the default Linux TCP
+settings, or test a shorter client timeout as its own case. See
+[Direct AMQP writes while the broker is unreachable](../guides/known-release-issues.md#direct-amqp-writes-while-the-broker-is-unreachable).
+Persistent topics do not make the S3 write wait for the broker.
+
+Start the same broker with its data intact. Read the persistent event
+and check that the pending count returns to zero. Accept duplicates
+because delivery is at least once. Publish another matching object on
+the direct topic without restarting RGW. Read through that new event
+and check that the outage event never appeared. Only the consumer's
+own record establishes end-to-end delivery. An empty RGW queue alone
+cannot establish it.

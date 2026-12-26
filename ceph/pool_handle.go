@@ -169,6 +169,9 @@ func (p *Pool) matchLocked(name string, id int64) error {
 	switch {
 	case id < 0:
 	case !p.ident.bound:
+		if p.owner.settings.zones.stretch() && p.owner.stretchPools[name] != p.ident {
+			return invalid(fmt.Errorf("%w: stretch mode creation of pool %q is no longer pending", errStalePool, name))
+		}
 		p.ident.bound, p.ident.id = true, id
 	case p.ident.id != id:
 		return invalid(fmt.Errorf("%w: pool %q was replaced by another pool (native ID %d, this handle identifies %d)", errStalePool, name, id, p.ident.id))
@@ -283,7 +286,7 @@ func (p *Pool) observeUsage(ctx context.Context, c *Container) (PoolUsageSnapsho
 		return PoolUsageSnapshot{}, err
 	}
 	if afterID != id {
-		return PoolUsageSnapshot{}, fmt.Errorf("pool %q was replaced during usage observation", name)
+		return PoolUsageSnapshot{}, invalid(fmt.Errorf("pool %q was replaced during usage observation", name))
 	}
 	if err := session.checkFSID(ctx); err != nil {
 		return PoolUsageSnapshot{}, err
@@ -439,7 +442,7 @@ func (p *Pool) SetPGCount(ctx context.Context, pgNum int) error {
 func (admitted admittedPool) setPGCount(pgNum int) error {
 	c, ctx, pool, name := admitted.c, admitted.ctx, admitted.state, admitted.state.Name
 	if pool.AutoscaleMode == "on" {
-		return fmt.Errorf("pool %q has PG autoscaling on; it would replace the requested PG count", name)
+		return invalid(fmt.Errorf("pool %q has PG autoscaling on; it would replace the requested PG count", name))
 	}
 	// pg_num first: native pgp_num targets cannot exceed the pg_num target.
 	for i, setting := range []string{"pg_num", "pgp_num"} {
@@ -481,7 +484,7 @@ func (p *Pool) WaitForPGCount(ctx context.Context, pgNum int) error {
 			return false, nil, err
 		}
 		if err == nil && poolID >= 0 && pool.ID != poolID {
-			return false, nil, fmt.Errorf("pool %q was replaced while waiting for its PG count", name)
+			return false, nil, invalid(fmt.Errorf("pool %q was replaced while waiting for its PG count", name))
 		}
 		reported := 0
 		if err == nil && poolPGCountReached(pool, pgNum) {
@@ -511,8 +514,9 @@ func (p *Pool) WaitForPGCount(ctx context.Context, pgNum int) error {
 // eligible domains in the native CRUSH map. It reuses the pool's CreatePool
 // rule or an earlier rule from this method when its native steps match;
 // otherwise it creates tc-<pool>-placement-<hash>. Rules are not deleted, so
-// a pool can move back. Success means the pool references the rule; data
-// moves asynchronously. Until PG reports reflect the new map, WaitForClean
+// a pool can move back to one of these rules. A pool that leaves the shared
+// stretch mode rule cannot return to it.
+// Success means the pool references the rule; data moves asynchronously. Until PG reports reflect the new map, WaitForClean
 // can pass on the previous placement, so poll PGs for the expected up/acting
 // sets. Holding both nobackfill and norecover with override.SetOSDFlag keeps the
 // move incomplete; nobackfill alone does not stop log-based recovery of small
@@ -557,7 +561,7 @@ type placementPlan struct {
 func (admitted admittedPool) planPlacement(desired PoolPlacement) (placementPlan, error) {
 	c, ctx, pool, name := admitted.c, admitted.ctx, admitted.state, admitted.state.Name
 	if pool.Type != "replicated" {
-		return placementPlan{}, errors.New("placement changes require a replicated pool")
+		return placementPlan{}, invalid(errors.New("placement changes require a replicated pool"))
 	}
 	if current, err := (poolCatalog{c.conn()}).rulePlacement(ctx, pool.CRUSHRuleID); err == nil && current == desired {
 		return placementPlan{desired: desired}, nil
@@ -567,7 +571,7 @@ func (admitted admittedPool) planPlacement(desired PoolPlacement) (placementPlan
 		return placementPlan{}, err
 	}
 	if domains < pool.Size {
-		return placementPlan{}, fmt.Errorf("pool %q needs %d owned %s domains; native CRUSH placement has %d eligible owned domains", name, pool.Size, desired.FailureDomain, domains)
+		return placementPlan{}, invalid(fmt.Errorf("pool %q needs %d owned %s domains; native CRUSH placement has %d eligible owned domains", name, pool.Size, desired.FailureDomain, domains))
 	}
 	rule, exists, err := poolCatalog{c.conn()}.placementRule(ctx, name, desired)
 	if err != nil {
@@ -660,7 +664,7 @@ func (p *Pool) SetReplication(ctx context.Context, replicas, minSize int) error 
 	admitted, err := p.lockOperation(ctx, poolAdmission{op: "Pool.SetReplication", state: true,
 		check: func(*Container) error {
 			if replicas < 1 || replicas > 10 || minSize < 1 || minSize > replicas {
-				return errors.New("pool replicas must be 1..10 and min size must be 1..replicas")
+				return invalid(errors.New("pool replicas must be 1..10 and min size must be 1..replicas"))
 			}
 			return nil
 		}})
@@ -676,21 +680,21 @@ func (admitted admittedPool) setReplication(replicas, minSize int) error {
 	if err := admitted.checkReplicationDomains(replicas); err != nil {
 		return err
 	}
-	return admitted.writeReplication(replicas, minSize)
+	return admitted.writeReplication(replicas, minSize, nil)
 }
 
 // checkReplicationDomains counts eligible domains under the current rule.
 // The caller holds Container.mu.
 func (admitted admittedPool) checkReplicationDomains(replicas int) error {
 	if admitted.state.Type != "replicated" {
-		return errors.New("replication policy requires a replicated pool")
+		return invalid(errors.New("replication policy requires a replicated pool"))
 	}
 	placement, domains, err := admitted.replicationDomains()
 	if err != nil {
 		return err
 	}
 	if domains < replicas {
-		return fmt.Errorf("pool %q needs %d owned %s domains; native CRUSH rule has %d eligible owned domains", admitted.state.Name, replicas, placement.FailureDomain, domains)
+		return invalid(fmt.Errorf("pool %q needs %d owned %s domains; native CRUSH rule has %d eligible owned domains", admitted.state.Name, replicas, placement.FailureDomain, domains))
 	}
 	return nil
 }
@@ -711,21 +715,19 @@ func (admitted admittedPool) replicationDomains() (PoolPlacement, int, error) {
 }
 
 // writeReplication applies a policy checked under the same topology lock.
-func (admitted admittedPool) writeReplication(replicas, minSize int) error {
+func (admitted admittedPool) writeReplication(replicas, minSize int, pending map[replicationReset]bool) error {
 	c, ctx, pool, name := admitted.c, admitted.ctx, admitted.state, admitted.state.Name
-	// Lower min_size before lowering size; raise size before raising min_size.
+	// Setting size resets min_size on the MON, even when the requested
+	// minimum is unchanged. Always write it last after a size change.
 	settings := []struct {
 		name             string
 		current, desired int
 	}{
 		{"size", pool.Size, replicas}, {"min_size", pool.MinSize, minSize},
 	}
-	if minSize < pool.MinSize {
-		settings[0], settings[1] = settings[1], settings[0]
-	}
 	wrote := false
 	for _, setting := range settings {
-		if setting.current == setting.desired {
+		if !wrote && setting.current == setting.desired {
 			continue
 		}
 		if err := (poolCatalog{c.conn()}).checkID(ctx, pool); err != nil {
@@ -736,10 +738,20 @@ func (admitted admittedPool) writeReplication(replicas, minSize int) error {
 		if setting.name == "size" && setting.desired == 1 {
 			args = append(args, "--yes-i-really-mean-it")
 		}
-		if _, err := c.conn().ceph(ctx, args...); err != nil {
+		_, err := c.conn().ceph(ctx, args...)
+		if pending != nil && setting.name == "size" {
+			// Until the write is confirmed, either the previous reset or
+			// the new one can be visible on the next Restore.
+			if err == nil {
+				clear(pending)
+			}
+			pending[replicationReset{replicas, min(replicas, max(1, c.settings.poolMinSize))}] = true
+		}
+		if err != nil {
 			return fmt.Errorf("set pool %q %s (earlier settings may have changed): %w", name, setting.name, err)
 		}
 	}
+	clear(pending)
 	return nil
 }
 
@@ -751,7 +763,9 @@ func (admitted admittedPool) writeReplication(replicas, minSize int) error {
 // pool is destroyed, including RBD images and namespaces; stop clients and
 // mirroring that use it first. mon_allow_pool_delete is enabled in the
 // central database only while the pool is removed and then restored; a local
-// config file that sets it to false blocks removal. Ownership is recognized by
+// config file that sets it to false blocks removal. In stretch mode the
+// fixture checks the native ID bound to the creation handle and keeps the shared
+// rule. Otherwise ownership is recognized by
 // the pool's tc-<name>-replicated or tc-<name>-ec CRUSH rule, so a pool that
 // SetPlacement moved to another rule is refused until it moves back;
 // placement rules are not removed. A retry after an error finishes removing

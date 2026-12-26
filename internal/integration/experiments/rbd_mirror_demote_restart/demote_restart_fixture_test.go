@@ -141,3 +141,17 @@ func TestObserveResumedBytesDistinguishesExportFailureFromMismatch(t *testing.T)
 		}
 	})
 }
+
+func TestInterruptedCheckpoint(t *testing.T) {
+	const size = demotionObjectBytes
+	old := make([]byte, 3*size)
+	fresh := bytes.Repeat([]byte{1}, len(old))
+	head := append([]byte(nil), old...)
+	copy(head, fresh[:size])
+	if !interruptedCheckpoint(1, head, old, fresh) {
+		t.Fatal("missed interrupted object")
+	}
+	if interruptedCheckpoint(0, head, old, fresh) || interruptedCheckpoint(3, head, old, fresh) || interruptedCheckpoint(1, fresh, old, fresh) || interruptedCheckpoint(1, old, old, fresh) {
+		t.Fatal("accepted an interruption without evidence")
+	}
+}

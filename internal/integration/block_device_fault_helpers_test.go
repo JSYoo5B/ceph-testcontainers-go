@@ -27,7 +27,7 @@ import (
 const blockDeviceKeeperScript = `import json, os, subprocess, sys
 
 def run(*argv):
-    r = subprocess.run(argv, capture_output=True, text=True, timeout=60)
+    r = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=60)
     return r.returncode, r.stdout.strip(), r.stderr.strip()[-400:]
 
 def number(path):

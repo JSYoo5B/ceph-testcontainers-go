@@ -16,7 +16,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/mgrcommand"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/naming"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
@@ -198,8 +198,8 @@ type cephFSPeerIdentity struct {
 // container. NoInitialDaemons retains setup without launching a daemon. img is
 // the mirror daemon image and is required: it must meet the cephfs (or all)
 // role requirements, including cephfs-mirror and the ceph CLI used to query its
-// local admin socket, and is refused when it is known to be another role of a
-// cluster. The source cluster's CephFS image is the usual choice: it is the
+// local admin socket, and is refused when it is selected for another role and
+// neither cluster selects it for CephFS. The source cluster's CephFS image is the usual choice: it is the
 // Images.CephFS field of the ClusterFacts that ceph.FactsOf returns for the
 // source's *ceph.Container, once its error is checked. The Config comes
 // from exactly one WithConfig among opts; the other customizers apply to the
@@ -212,7 +212,8 @@ type cephFSPeerIdentity struct {
 // daemon or manager attachment; bridge mode joins the peer cluster network.
 // Initial daemon names are a through z, then node-27 and onward.
 //
-// Run enables the MGR mirroring module on both clusters, in bridge mode
+// Run checks both filesystems before changing either cluster. It enables
+// the MGR mirroring module on both clusters, in bridge mode
 // connects every source MGR candidate to the destination network (the source
 // MGR checks the destination filesystem when the peer is imported), creates
 // the source principal client.tc-cephfs-mirror-<suffix> and
@@ -242,6 +243,13 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 	}
 	if _, err := cephFSManagerCandidates(ctx, config.Source); err != nil {
 		return nil, err
+	}
+	// Refuse missing filesystems before enabling modules or creating credentials.
+	if _, err := readFilesystemIdentity(ctx, config.Source, config.SourceFilesystem, "check source filesystem"); err != nil {
+		return nil, fmt.Errorf("check SourceFilesystem: %w", err)
+	}
+	if _, err := readFilesystemIdentity(ctx, config.Destination, config.DestinationFilesystem, "check destination filesystem"); err != nil {
+		return nil, fmt.Errorf("check DestinationFilesystem: %w", err)
 	}
 	suffix := strings.ReplaceAll(uuid.NewString(), "-", "")
 	sourceID, destinationID := "tc-cephfs-mirror-"+suffix, "tc-cephfs-peer-"+suffix
@@ -583,9 +591,10 @@ func (mirror *Container) Daemons() []*Daemon {
 // daemonName is 1 to 63 ASCII letters, digits, dots, underscores or hyphens,
 // in any position, and unique within the fixture.
 // Native peer discovery and assignment are asynchronous. Redistributing existing
-// directories depends on the native MGR; Ceph 20.2.4 raises a DirectoryState
-// error during live expansion. Use RebalanceDirectories to explicitly reconcile
-// this fixture's directory assignments after adding a process.
+// directories depends on the native MGR. On affected releases the MGR raises
+// a DirectoryState error during live expansion (see CephFS mirror daemons
+// joining in docs/guides/known-release-issues.md). Use RebalanceDirectories
+// to reconcile assignments after adding a process.
 // Ceph's Tentacle documentation describes native assignment and failover but
 // also notes that deploying multiple CephFS mirror daemons is untested upstream.
 //
@@ -599,7 +608,7 @@ func (mirror *Container) AddDaemon(ctx context.Context, daemonName string, opts 
 		return nil, err
 	}
 	if mirror.pair.source == nil || mirror.pair.destination == nil || !mirror.roster.configured() {
-		return nil, errors.New("CephFS mirror is not initialized")
+		return nil, servicehook.Invalid(errors.New("CephFS mirror is not initialized"))
 	}
 	if err := mirror.roster.admit(daemonName); err != nil {
 		return nil, err
@@ -616,7 +625,7 @@ func (mirror *Container) AddDaemon(ctx context.Context, daemonName string, opts 
 	if !sourceFacts.UsesHostNetwork {
 		peerNetwork = destinationFacts.NetworkName
 	}
-	container, err := testcontainers.Run(ctx, mirror.roster.image, mirror.roster.customizers(mirror.pair.source, peerNetwork, opts)...)
+	container, err := testcontainers.Run(ctx, mirror.roster.image, append(mirror.roster.customizers(mirror.pair.source, peerNetwork, opts), servicehook.Replication(mirror.pair.source, mirror.pair.destination, true))...)
 	var daemon *Daemon
 	if container != nil {
 		daemon = mirror.registerDaemonContainer(container, daemonName)
@@ -728,7 +737,7 @@ func (mirror *Container) AttachManagers(ctx context.Context) error {
 // cannot close while a topology reconciliation is using it.
 func (mirror *Container) attachManagers(ctx context.Context) error {
 	if mirror.pair.source == nil || mirror.pair.destination == nil {
-		return errors.New("CephFS mirror is not initialized")
+		return servicehook.Invalid(errors.New("CephFS mirror is not initialized"))
 	}
 	sourceFacts, err := ceph.FactsOf(mirror.pair.source)
 	if err != nil {
@@ -748,14 +757,26 @@ func (mirror *Container) attachManagers(ctx context.Context) error {
 	if mirror.managerNetworking == nil {
 		docker, err := testcontainers.NewDockerClientWithOpts(ctx)
 		if err != nil {
-			return fmt.Errorf("create Docker client for CephFS manager networking: %w", err)
+			return fmt.Errorf("create Docker client for CephFS manager networking: %w", faulthook.ClassifyDocker(ctx, err))
 		}
 		mirror.managerNetworking = &cephFSManagerNetworking{
 			docker: docker, network: destinationFacts.NetworkName, owned: make(map[string]bool),
 		}
 		mirror.owned.AddCleanup("disconnect CephFS managers and close Docker client", mirror.managerNetworking.cleanup)
 	}
-	return mirror.managerNetworking.attach(ctx, ids)
+	n := mirror.managerNetworking
+	n.home, n.peer = mirror.pair.source, mirror.pair.destination
+	if err := n.attach(ctx, ids); err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if n.owned[id] {
+			if err := servicehook.ManagerPeer(ctx, n.home, n.peer, id, true); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func cephFSManagerCandidates(ctx context.Context, cluster *ceph.Container) ([]string, error) {
@@ -844,16 +865,17 @@ type cephFSManagerDocker interface {
 // One Docker client survives partial connect/disconnect failures so cleanup can
 // be retried. Only an attachment observed absent before our connect is owned.
 type cephFSManagerNetworking struct {
-	docker  cephFSManagerDocker
-	network string
-	owned   map[string]bool
-	closed  bool
+	home, peer *ceph.Container
+	docker     cephFSManagerDocker
+	network    string
+	owned      map[string]bool
+	closed     bool
 }
 
 func (networking *cephFSManagerNetworking) attached(ctx context.Context, id string) (bool, error) {
 	inspection, err := networking.docker.ContainerInspect(ctx, id, mobycl.ContainerInspectOptions{})
 	if err != nil {
-		return false, err
+		return false, faulthook.ClassifyDocker(ctx, err)
 	}
 	if inspection.Container.NetworkSettings == nil {
 		return false, errors.New("source CephFS manager has no Docker network settings")
@@ -878,7 +900,7 @@ func (networking *cephFSManagerNetworking) attach(ctx context.Context, ids []str
 		// the endpoint. Retain this previously absent attachment for cleanup.
 		networking.owned[id] = true
 		if _, err := networking.docker.NetworkConnect(ctx, networking.network, mobycl.NetworkConnectOptions{Container: id}); err != nil {
-			return fmt.Errorf("connect source CephFS manager %s to destination network: %w", id, err)
+			return fmt.Errorf("connect source CephFS manager %s to destination network: %w", id, servicehook.ClassifyExec(ctx, err))
 		}
 	}
 	return nil
@@ -895,6 +917,12 @@ func (networking *cephFSManagerNetworking) cleanup(ctx context.Context) error {
 	slices.Sort(ids)
 	var errs []error
 	for _, id := range ids {
+		if networking.peer != nil {
+			if err := servicehook.ManagerPeer(ctx, networking.home, networking.peer, id, false); err != nil {
+				errs = append(errs, err)
+				continue
+			}
+		}
 		attached, err := networking.attached(ctx, id)
 		if err != nil {
 			if multicluster.IgnoreMissing(err) == nil {
@@ -906,7 +934,7 @@ func (networking *cephFSManagerNetworking) cleanup(ctx context.Context) error {
 		}
 		if attached {
 			if _, err := networking.docker.NetworkDisconnect(ctx, networking.network, mobycl.NetworkDisconnectOptions{Container: id}); multicluster.IgnoreMissing(err) != nil {
-				errs = append(errs, fmt.Errorf("disconnect source CephFS manager %s: %w", id, err))
+				errs = append(errs, fmt.Errorf("disconnect source CephFS manager %s: %w", id, servicehook.ClassifyExec(ctx, err)))
 				continue
 			}
 		}
@@ -982,9 +1010,8 @@ func (mirror *Container) AddDirectory(ctx context.Context, directory string) err
 // retryable error naming the native state while the policy still tracks the
 // path, even mapped, and succeeds once the path has left it.
 //
-// The native directory policy is read with the MGR command fs snapshot mirror
-// ls (Squid 19.2.4 and later); when the source cluster's active MGR does not
-// list it, RemoveDirectory returns ceph.ErrUnsupported before any change.
+// Without fs snapshot mirror ls, the client needs rados to read the
+// metadata pool. Missing known paths are checked with dirmap.
 //
 //purpose:condition,lifetime
 func (mirror *Container) RemoveDirectory(ctx context.Context, directory string) error {
@@ -1005,19 +1032,14 @@ func (mirror *Container) RemoveDirectory(ctx context.Context, directory string) 
 				return r.confirmAcknowledgedProcessPolicy(ctx)
 			}
 		} else {
-			if err := r.checkHandle(); err != nil {
-				return err
-			}
-			return r.resume(ctx)
+			_, err := r.result(r.resumeRetained(ctx))
+			return err
 		}
 	}
 	if err := mirror.ops.guardAnyPending(); err != nil {
 		return err
 	}
 	if err := mirror.confirmDirectoryFilesystems(ctx); err != nil {
-		return err
-	}
-	if err := mirror.requireDirectoryList(ctx, fmt.Sprintf("remove CephFS mirror directory %q", directory)); err != nil {
 		return err
 	}
 	if mirror.directories.releasePending(directory) {
@@ -1052,7 +1074,7 @@ func (mirror *Container) RemoveDirectory(ctx context.Context, directory string) 
 // the same paths again. Files, snapshots, peer and auth entities are preserved.
 // Replication of these paths pauses during reconciliation; this is a fixture
 // operation, distinct from native daemon failure recovery. It can be used after
-// AddDaemon; Ceph 20.2.4's native MGR fails to reshuffle already-assigned paths
+// AddDaemon because affected MGRs fail to reshuffle already-assigned paths
 // when another live daemon joins. Paths are removed one at a time while the
 // native policy is idle, because removals sent back to back can deadlock the
 // MGR's mirroring module.
@@ -1077,9 +1099,8 @@ func (mirror *Container) RemoveDirectory(ctx context.Context, directory string) 
 // directories meanwhile. Failover from a dead daemon to a survivor works
 // without it.
 //
-// The native directory policy is read with the MGR command fs snapshot mirror
-// ls (Squid 19.2.4 and later); when the source cluster's active MGR does not
-// list it, RebalanceDirectories returns ceph.ErrUnsupported before any change.
+// Without fs snapshot mirror ls, the client needs rados to read the
+// metadata pool. Missing known paths are checked with dirmap.
 //
 //purpose:condition
 func (mirror *Container) RebalanceDirectories(ctx context.Context) error {
@@ -1091,12 +1112,9 @@ func (mirror *Container) RebalanceDirectories(ctx context.Context) error {
 		return err
 	}
 	if mirror.peer.id == "" {
-		return errors.New("CephFS mirror is not initialized")
+		return servicehook.Invalid(errors.New("CephFS mirror is not initialized"))
 	}
 	if err := mirror.confirmDirectoryFilesystems(ctx); err != nil {
-		return err
-	}
-	if err := mirror.requireDirectoryList(ctx, "rebalance CephFS mirror directories"); err != nil {
 		return err
 	}
 	if len(mirror.directories.pendingRelease) != 0 {
@@ -1161,50 +1179,26 @@ func (mirror *Container) confirmDirectoryFilesystems(ctx context.Context) error 
 // confirmDirectoryAbsent checks the outcome of a previously dispatched remove
 // before another explicit mutation of the same path.
 func (mirror *Container) confirmDirectoryAbsent(ctx context.Context, directory string) error {
-	tracked, err := mirror.nativePolicyDirectories(ctx)
+	tracked, err := readDirectoryPolicy(ctx, mirror.pair, "confirm directory absence", mirror.directories.known(directory))
 	if err != nil {
 		return err
 	}
-	if slices.Contains(tracked, directory) {
+	if tracked[directory] {
 		return uncertainRemoval(ctx, mirror, directory)
 	}
 	return mirror.confirmDirectoryFilesystems(ctx)
 }
 
 // directoryListCommand lists the directories of a filesystem's native
-// mirroring policy. The mirroring module has it from Squid 19.2.4; no other
+// mirroring policy. Reef 18.2.8 and Squid from 19.2.4 have it. No other
 // command of the module reports the whole policy, including a removed
 // directory that it still tracks until a daemon acknowledges the release.
 var directoryListCommand = []string{"fs", "snapshot", "mirror", "ls"}
 
-// requireDirectoryList refuses operation with ceph.ErrUnsupported, before
-// any change, when the source cluster's active MGR does not list
-// directoryListCommand. The source cluster's command list is read once
-// and reused (see mgrcommand.Listed).
-func (mirror *Container) requireDirectoryList(ctx context.Context, operation string) error {
-	listed, err := mgrcommand.Listed(ctx, mirror.pair.source, directoryListCommand...)
-	if err != nil {
-		return fmt.Errorf("%s: source cluster: %w", operation, err)
-	}
-	if listed {
-		return nil
-	}
-	unsupported := &ceph.OperationError{Kind: ceph.ErrUnsupported, Op: operation, Target: "source cluster", Capability: strings.Join(directoryListCommand, " "),
-		Err: errors.New("it reads the native directory policy with the MGR command fs snapshot mirror ls (Squid 19.2.4 and later), which the active MGR does not list")}
-	if facts, err := ceph.FactsOf(mirror.pair.source); err == nil {
-		unsupported.Version = facts.CephVersion
-	}
-	return unsupported
-}
-
 // nativePolicyDirectories lists the directories that the source filesystem's
 // native mirroring policy tracks.
 func (mirror *Container) nativePolicyDirectories(ctx context.Context) ([]string, error) {
-	data, err := mirror.pair.source.Ceph(ctx, "fs", "snapshot", "mirror", "ls", mirror.pair.sourceFilesystem)
-	if err != nil {
-		return nil, fmt.Errorf("list CephFS mirror directories: %w", err)
-	}
-	tracked, err := decodeCephFSDirectoryPolicy(data)
+	tracked, err := readDirectoryPolicy(ctx, mirror.pair, "list CephFS mirror directories", mirror.directories.known())
 	if err != nil {
 		return nil, err
 	}
@@ -1364,7 +1358,7 @@ func (mirror *Container) PeerIDs(ctx context.Context) ([]string, error) {
 
 func (mirror *Container) peerRecords(ctx context.Context) (map[string]cephFSPeerIdentity, error) {
 	if mirror.pair.source == nil {
-		return nil, errors.New("CephFS mirror is not initialized")
+		return nil, servicehook.Invalid(errors.New("CephFS mirror is not initialized"))
 	}
 	return readPeerList(ctx, mirror.pair, "list CephFS mirror peers")
 }
@@ -1422,6 +1416,7 @@ func (mirror *Container) RemovePeer(ctx context.Context, id string) error {
 // this mirror attempted to bootstrap, using the server-assigned peer UUID.
 // Current source MGR candidates receive peer-network access before import,
 // including replacements added after the mirror was constructed.
+// The operation has a two-minute limit, subject to an earlier caller deadline.
 //
 //purpose:condition
 func (mirror *Container) RebootstrapPeer(ctx context.Context) (string, error) {
@@ -1449,7 +1444,7 @@ func (mirror *Container) RebootstrapPeer(ctx context.Context) (string, error) {
 	}
 	if len(peers) != 0 {
 		if mirror.peer.pendingImport == nil {
-			return "", errors.New("remove the existing CephFS mirror peer before bootstrapping")
+			return "", servicehook.Invalid(errors.New("remove the existing CephFS mirror peer before bootstrapping"))
 		}
 		return mirror.reconcilePendingPeer(peers)
 	}
@@ -1563,7 +1558,7 @@ func normalizeMirrorDirectory(directory string) (string, error) {
 func normalizeCephFSMirrorConfig(config Config) (Config, error) {
 	count, err := multicluster.NormalizeInitialMirrorDaemonCount(config.DaemonCount, config.NoInitialDaemons)
 	if err != nil {
-		return config, fmt.Errorf("CephFS %w", err)
+		return config, servicehook.Invalid(fmt.Errorf("CephFS %w", err))
 	}
 	config.DaemonCount = count
 	for _, name := range []string{config.SourceFilesystem, config.DestinationFilesystem} {

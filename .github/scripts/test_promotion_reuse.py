@@ -42,6 +42,8 @@ class Facts:
             REPO, 7, "main", HEAD, 40, 2, {"sha": TEST, "tree": TREE, "parents": [BASE, HEAD]},
             {"cells": 3, "callers": 2, "digest": DIGEST}, {"20.2.4": {"official": "image"}}, self.jobs[40],
             reuse.evidence_summary(self.evidence[40]))}
+        # The jobs of a run's attempts before its latest one, by (run, attempt).
+        self.earlier = {}
         self.artifacts = {40: [{"id": 400, "name": reuse.artifact_name(reuse.CANDIDATE, 2), "expired": False},
                                # The jobs' own artifacts are gone long before the receipt.
                                {"id": 401, "name": "tag-scenario-short-rbd_fixtures_locks-1-20.2.4", "expired": True},
@@ -111,10 +113,57 @@ class Facts:
             return self.runs
         parts = path.split("/")
         if parts[:2] == ["actions", "runs"] and parts[-1] == "jobs":
-            return self.jobs[int(parts[2])]
+            run, attempt = int(parts[2]), int(parts[4])
+            latest = [candidate["run_attempt"] for candidate in self.runs if candidate["id"] == run]
+            if attempt in latest or not latest:
+                return self.jobs[run]
+            return self.earlier.get((run, attempt), [])
         if parts[:2] == ["actions", "runs"] and parts[-1] == "artifacts":
             return self.artifacts.get(int(parts[2]), [])
         raise AssertionError("unexpected request " + path)
+
+    def rerun(self, again=(), conclusion="success", row=None):
+        """Make run 40 a run whose first attempt executed every job and passed,
+        and whose second attempt re-ran the gate and the receipt, the jobs
+        named in again (with conclusion) and nothing else. The other jobs
+        are carried over: copies with new IDs and the attempt's number, and
+        the same execution. The first attempt's rows stay; row(job) gives
+        the evidence entry of a re-run job, or None for none."""
+        first = deepcopy(self.jobs[40])
+        for job in first:
+            job.update(run_attempt=1, started_at="2026-12-18T16:%02d:00Z" % job["id"],
+                       completed_at="2026-12-18T17:%02d:00Z" % job["id"], runner_id=900 + job["id"],
+                       runner_name="GitHub Actions %d" % (900 + job["id"]))
+        second = []
+        for job in first:
+            copy = dict(deepcopy(job), id=job["id"] + 10, run_attempt=2)
+            if job["name"] in again or job["name"] == reuse.gate("main"):
+                copy.update(started_at="2026-12-18T23:%02d:00Z" % job["id"],
+                            completed_at="2026-12-18T23:%02d:30Z" % job["id"], runner_id=950 + job["id"],
+                            runner_name="GitHub Actions %d" % (950 + job["id"]))
+                if job["name"] in again:
+                    # A re-run job reports its own steps: no retry ran.
+                    copy.update(conclusion=conclusion, steps=[
+                        {"name": "Run the native tests", "conclusion": conclusion},
+                        {"name": reuse.RETRY_STEP, "conclusion": "skipped"}])
+            second.append(copy)
+        self.earlier[(40, 1)], self.jobs[40] = first, second
+        entries = []
+        for entry in self.entries:
+            entry = deepcopy(entry)
+            entry["row"]["execution_key"]["run_attempt"] = "1"
+            entry["row"]["row_sha256"] = reuse.row_digest(entry["row"])
+            entries.append(entry)
+        for job in second:
+            if job["name"] in again and row is not None and row(job) is not None:
+                entries.append(row(job))
+        executed, _ = reuse.executions([first, second])
+        self.receipts[40] = reuse.candidate_receipt(
+            REPO, 7, "main", HEAD, 40, 2, {"sha": TEST, "tree": TREE, "parents": [BASE, HEAD]},
+            {"cells": 3, "callers": 2, "digest": DIGEST}, {"20.2.4": {"official": "image"}}, executed,
+            reuse.evidence_summary(b""))
+        self.keep(entries)
+        return self
 
     def download(self, artifact):
         if artifact["id"] % 10:
@@ -221,6 +270,16 @@ class QualifyTests(unittest.TestCase):
         self.assertEqual(dependants, ["environment", "receipt", "runtime", "validated"])
         for name in dependants:
             self.assertRegex(jobs[name][1], r"always\(\)|!cancelled\(\)", name)
+
+    def test_push_refuses_a_different_selection_even_with_a_copied_digest(self):
+        facts = Facts()
+        report = deepcopy(facts.receipts[40])
+        for field, value in (("images", {}), ("coverage", dict(report["coverage"], cells=1))):
+            changed = dict(report, **{field: value})
+            receipt, reasons, evidence = reuse.decide(facts.api, facts.download, REPO, "main", MERGE,
+                                                      DIGEST, report=changed)
+            self.assertIn("the candidate receipt disagrees with the push coverage or image selection", reasons)
+            self.assertIsNone(evidence)
 
     def test_identical_tree_and_parents_reuse_the_promotion_run(self):
         receipt, reasons = Facts().decide()
@@ -614,6 +673,136 @@ class QualifyTests(unittest.TestCase):
                                                {"id": 3, "name": "c", "retry": "failure"}])
 
 
+class RerunTests(unittest.TestCase):
+    """A re-run attempt of a promotion run carries the jobs that it does not
+    re-run over from the attempt before, under new job IDs."""
+
+    NAME = "Tentacle short / rbd_fixtures_locks"
+    FAILED = {"status": "failed", "failed_phases": ["native"], "cancelled_phases": [], "missing_phases": [],
+              "skipped_phases": []}
+
+    def assert_refused(self, facts, *patterns):
+        receipt, reasons = facts.decide()
+        self.assertEqual(receipt["disposition"], "full-matrix")
+        for pattern in patterns:
+            self.assertTrue(any(pattern in reason for reason in reasons), (pattern, reasons))
+
+    def test_a_gate_rerun_keeps_the_qualification_of_the_carried_over_jobs(self):
+        facts = Facts().rerun()
+        # Every runtime job of the second attempt is a copy with an ID that
+        # no history row carries.
+        rows = {entry["row"]["execution_key"]["job_id"] for entry in facts.entries}
+        self.assertFalse(rows & {str(job["id"]) for job in reuse.runtime_jobs(facts.jobs[40])})
+        tested = {"sha": TEST, "tree": {"sha": TREE}}
+        self.assertIn("Environment / docker: no preserved evidence", reuse.evidence_problems(
+            REPO, facts.runs[0], facts.jobs[40], facts.receipts[40], tested, facts.evidence[40]))
+        receipt, reasons = facts.decide()
+        self.assertEqual(reasons, [])
+        self.assertEqual(receipt["disposition"], "reused")
+        self.assertEqual(receipt["source"]["run_attempt"], 2)
+        self.assertEqual(receipt["retried"], [{"id": 4, "name": self.NAME, "retry": "success"}])
+
+    def test_a_rerun_job_qualifies_by_its_own_passing_record_only(self):
+        facts = Facts().rerun(again=[self.NAME], row=lambda job: Facts.entry(job["id"]))
+        # The first attempt's row of the job is set aside, not counted.
+        self.assertEqual(len(facts.entries), 3)
+        self.assertEqual(facts.decide()[1], [])
+        # Without a record of the re-run, the first attempt's row of the same
+        # job does not stand in.
+        self.assert_refused(Facts().rerun(again=[self.NAME]), self.NAME + ": no preserved evidence")
+
+    def test_an_attempt_whose_rerun_job_failed_is_refused(self):
+        facts = Facts().rerun(again=[self.NAME], conclusion="failure",
+                              row=lambda job: Facts.entry(job["id"], outcome=self.FAILED))
+        facts.runs[0]["conclusion"] = "failure"
+        self.assert_refused(facts, "has not passed", "did not succeed: " + self.NAME,
+                            self.NAME + ": it neither passed nor passed its one retry")
+        # The record decides even where the run's conclusion would not.
+        facts = Facts().rerun(again=[self.NAME], row=lambda job: Facts.entry(job["id"], outcome=self.FAILED))
+        self.assert_refused(facts, self.NAME + ": it neither passed nor passed its one retry")
+
+    def test_a_job_is_carried_over_only_from_one_matching_execution(self):
+        def job(number, name, attempt, started="2026-12-18T16:00:00Z", runner=1):
+            return {"id": number, "name": name, "run_attempt": attempt, "conclusion": "success",
+                    "started_at": started, "completed_at": "2026-12-18T17:00:00Z", "runner_id": runner,
+                    "runner_name": "GitHub Actions %d" % runner, "steps": [{"name": "Run", "conclusion": "success"}]}
+
+        first = [job(1, "A / x", 1), job(2, "A / y", 1, runner=2), job(3, "A / z", 1, runner=3),
+                 job(4, "A / x", 1, runner=4), job(5, "A / w", 1, runner=5), job(6, "A / w", 1, runner=5),
+                 job(7, "A / never", 1, started=None)]
+        # 2 is re-run in the second attempt; 5 and 6 are indistinguishable, so
+        # 15 counts as its own execution, which no row can show, and 16 is a
+        # re-run: together they replace both.
+        second = [job(11, "A / x", 2), job(12, "A / y", 2, started="2026-12-18T20:00:00Z", runner=8),
+                  job(13, "A / z", 2, runner=3), job(14, "A / x", 2, runner=4), job(15, "A / w", 2, runner=5),
+                  job(16, "A / w", 2, started="2026-12-18T20:00:00Z", runner=9), job(17, "A / never", 2, started=None)]
+        # The third attempt re-runs nothing but its own gate.
+        third = [dict(entry, id=entry["id"] + 10, run_attempt=3) for entry in second]
+        jobs, superseded = reuse.executions([first, second, third])
+        self.assertEqual([entry["id"] for entry in jobs], [1, 12, 3, 4, 15, 16, 27])
+        # A job that never started wrote no row and replaced nothing.
+        self.assertEqual(superseded, {2, 5, 6})
+        # A re-run of a carried-over job replaces the job that executed it.
+        again = [dict(entry, started_at="2026-12-18T22:00:00Z") if entry["id"] == 23 else entry for entry in third]
+        jobs, superseded = reuse.executions([first, second, again])
+        self.assertEqual([entry["id"] for entry in jobs], [1, 12, 23, 4, 15, 16, 27])
+        self.assertEqual(superseded, {2, 3, 5, 6})
+        self.assertEqual(reuse.executions([second]), (second, set()))
+        self.assertEqual(reuse.executions([]), ([], set()))
+
+    def test_a_job_that_an_attempt_lost_replaces_nothing(self):
+        """An execution is set aside only for a job of the same name that the
+        next attempt ran instead, one for each: a job missing from the next
+        attempt keeps its row, which then belongs to no job."""
+        def job(number, name, started="2026-12-18T16:00:00Z", runner=1):
+            return {"id": number, "name": name, "conclusion": "success", "started_at": started,
+                    "completed_at": "2026-12-18T17:00:00Z", "runner_id": runner,
+                    "runner_name": "GitHub Actions %d" % runner, "steps": []}
+
+        first = [job(1, "A / x"), job(2, "A / w", runner=2), job(3, "A / w", runner=3)]
+        later = "2026-12-18T20:00:00Z"
+        # 1 disappears and nothing named A / x runs instead.
+        self.assertEqual(reuse.executions([first, [job(12, "A / w", runner=2), job(13, "A / w", runner=3)]]),
+                         ([first[1], first[2]], set()))
+        # Both A / w are re-run, but only one comes back.
+        jobs, superseded = reuse.executions([first, [job(11, "A / x"), job(12, "A / w", later, runner=8)]])
+        self.assertEqual(([entry["id"] for entry in jobs], len(superseded)), ([1, 12], 1))
+        self.assertLess(superseded, {2, 3})
+        # A job of another name replaces nothing either.
+        self.assertEqual(reuse.executions([first, [job(11, "A / x"), job(12, "A / w", runner=2),
+                                                   job(14, "A / v", later, runner=8)]])[1], set())
+
+    def test_a_job_that_the_latest_attempt_lost_refuses_the_run(self):
+        """A latest attempt that lacks a job, as an incomplete job list would,
+        leaves the row of the job's execution unexplained."""
+        for again, row in (((), None), ([self.NAME], lambda job: Facts.entry(job["id"]))):
+            with self.subTest(again=again):
+                facts = Facts().rerun(again=again, row=row)
+                facts.jobs[40] = [job for job in facts.jobs[40] if job["name"] != "Environment / docker"]
+                self.assert_refused(facts, "1 evidence entries belong to no runtime job of the run")
+
+    def test_a_run_of_an_edit_does_not_stand_for_the_promotion_run(self):
+        """Older workflows skipped all jobs on a title or body edit. Whatever
+        its conclusion, the run that validated the head stays the evidence."""
+        for conclusion in ("success", "skipped"):
+            with self.subTest(conclusion=conclusion):
+                facts = Facts()
+                facts.runs = [facts.run(41, 10, 1, conclusion=conclusion), facts.run(40, 9, 2)]
+                facts.jobs[41] = [facts.job(name=name, number=410 + number, conclusion="skipped") for number, name in
+                                  enumerate(("Releases", "Promotion reuse",
+                                             "Release matrix not run for a title or body edit", "Candidate receipt"))]
+                receipt, reasons = facts.decide()
+                self.assertEqual(reasons, [])
+                self.assertEqual(receipt["source"]["run_id"], 40)
+        # A passed run without the target's gate is never the evidence.
+        facts = Facts()
+        facts.runs = [facts.run(41, 10, 1)]
+        facts.jobs[41], facts.artifacts[41] = [facts.job(410, "Releases", "skipped")], []
+        receipt, reasons = facts.decide()
+        self.assertEqual(receipt["disposition"], "full-matrix")
+        self.assertTrue(any("is missing or unsuccessful" in reason for reason in reasons), reasons)
+
+
 class CoverageTests(unittest.TestCase):
     """A receipt job reads the coverage that this run's Releases job
     uploaded, also when a re-run of failed jobs kept that job from an
@@ -700,7 +889,7 @@ class CoverageTests(unittest.TestCase):
         self.assert_rejected("does not hold exactly release-coverage.json",
                              self.artifact(1, files={reuse.COVERAGE_FILE: b"{}", "other.json": b"{}"}))
 
-    def main(self, command, artifacts, facts=None, attempt=3, producer=1, digest=DIGEST):
+    def main(self, command, artifacts, facts=None, attempt=3, producer=1, digest=DIGEST, rows=None):
         """Run promotion_reuse.py command as attempt of run 60 of a push of
         MERGE or of the promotion PR, against facts and this run's
         artifacts. Returns (exit code, output directory contents, stdout)."""
@@ -729,7 +918,7 @@ class CoverageTests(unittest.TestCase):
             with patch.dict(os.environ, environment), patch.object(flow, "api", side_effect=any_api), \
                     patch.object(reuse, "download_files", side_effect=any_download), redirect_stdout(printed):
                 code = reuse.main([command, "--coverage-attempt", str(producer), "--coverage-digest", digest,
-                                   "--output", str(output)])
+                                   "--output", str(output), *(["--rows", rows] if rows else [])])
             written = {path.name: path.read_text() for path in output.iterdir()} if output.exists() else {}
             if (Path(temporary) / "output").exists():
                 written["GITHUB_OUTPUT"] = (Path(temporary) / "output").read_text()
@@ -771,6 +960,58 @@ class CoverageTests(unittest.TestCase):
         self.assertEqual(written["GITHUB_OUTPUT"], "reused=false\n")
         self.assertIn("the coverage could not be read",
                       json.loads(written[reuse.RECEIPT_FILE[reuse.REUSE]])["reasons"][0])
+
+
+    def record_rerun(self, facts):
+        """Record run 60 as attempt 2, with the attempts and evidence that
+        facts gives run 40, from downloaded job artifacts."""
+        facts.runs.append(facts.run(self.RUN, 11, 2))
+        facts.jobs[self.RUN], facts.earlier[(self.RUN, 1)] = facts.jobs[40], facts.earlier[(40, 1)]
+        with tempfile.TemporaryDirectory() as rows:
+            for number, entry in enumerate(facts.entries):
+                row = deepcopy(entry["row"])
+                row["execution_key"]["run_id"] = str(self.RUN)
+                row["row_sha256"] = reuse.row_digest(row)
+                directory = Path(rows) / str(number)
+                (directory / "native-retry").mkdir(parents=True)
+                (directory / reuse.ROW_FILE).write_text(json.dumps(row))
+                if entry["retry"] is not None:
+                    (directory / reuse.RETRY_FILE).write_text(json.dumps(entry["retry"]))
+            with patch.object(reuse, "checked_out", return_value={"sha": TEST, "tree": TREE, "parents": [BASE, HEAD]}):
+                return self.main("record", [self.artifact(1)], facts=facts, attempt=2, rows=rows)
+
+    def test_a_record_in_a_rerun_attempt_accounts_for_the_carried_over_jobs(self):
+        """A re-run of the gate carries every runtime job over under a new
+        ID; the receipt of the re-run still accounts for them."""
+        code, written, printed = self.record_rerun(Facts().rerun())
+        self.assertEqual(code, 0, printed)
+        receipt = json.loads(written[reuse.RECEIPT_FILE[reuse.CANDIDATE]])
+        self.assertEqual((receipt["run_id"], receipt["run_attempt"]), (self.RUN, 2))
+        self.assertEqual(receipt["evidence"]["entries"], 2)
+        # The first failure that its retry passed keeps the ID of its row.
+        self.assertEqual(receipt["retried"], [{"id": 4, "name": "Tentacle short / rbd_fixtures_locks",
+                                               "retry": "success"}])
+        self.assertNotIn("::error::", printed)
+
+    def test_a_record_in_a_rerun_attempt_refuses_a_rerun_job_without_a_passing_record(self):
+        name = "Tentacle short / rbd_fixtures_locks"
+        code, _, printed = self.record_rerun(Facts().rerun(again=[name]))
+        self.assertEqual(code, 1)
+        self.assertIn("::error::The candidate record will not qualify a reuse: " + name + ": no preserved evidence",
+                      printed)
+        failed = {"status": "failed", "failed_phases": ["native"], "cancelled_phases": [], "missing_phases": [],
+                  "skipped_phases": []}
+        code, _, printed = self.record_rerun(Facts().rerun(
+            again=[name], conclusion="failure", row=lambda job: Facts.entry(job["id"], outcome=failed)))
+        self.assertEqual(code, 1)
+        self.assertIn(name + ": it neither passed nor passed its one retry", printed)
+
+    def test_a_record_in_a_rerun_attempt_refuses_a_job_that_the_attempt_lost(self):
+        facts = Facts().rerun()
+        facts.jobs[40] = [job for job in facts.jobs[40] if job["name"] != "Environment / docker"]
+        code, _, printed = self.record_rerun(facts)
+        self.assertEqual(code, 1)
+        self.assertIn("1 evidence entries belong to no runtime job of the run", printed)
 
 
 class EvidenceTests(unittest.TestCase):

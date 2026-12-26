@@ -1,0 +1,9 @@
+cephtestcontainers: v1
+CephFSMirror:
+  Source: "east"
+  Destination: "west"
+  SourceFilesystem: "tc-cephfs"
+  DestinationFilesystem: "tc-cephfs"
+  OriginalProcessClientFactory: "observer"
+  Directories: ["/federation"]
+  DaemonCount: 1

@@ -95,10 +95,15 @@ func TestScrubPGWaitsForANewerNativeStamp(t *testing.T) {
 		t.Fatalf("repair failed: %v", err)
 	}
 	ctr = &scrubbingFixture{poolFixtureContainer: scrubFixture(), reports: []string{
-		scrubReport("active+clean+inconsistent", "10"), scrubReport("active+clean+inconsistent", "27"),
+		scrubReport("active+clean+inconsistent", "10"), scrubReport("active+clean+inconsistent+failed_repair", "27"),
+		scrubReport("active+clean+inconsistent+failed_repair", "27"), scrubReport("active+clean+inconsistent+failed_repair", "30"),
 	}}
-	if err := poolFixtureCluster(ctr, 2).RepairPG(t.Context(), "7.0"); err == nil || !strings.Contains(err.Error(), "still") {
+	cluster = poolFixtureCluster(ctr, 2)
+	if err := cluster.RepairPG(t.Context(), "7.0"); err == nil || !strings.Contains(err.Error(), "still") {
 		t.Fatalf("unrepaired PG passed: %v", err)
+	}
+	if err := cluster.DeepScrubPG(t.Context(), "7.0"); err != nil || ctr.reads != 4 {
+		t.Fatalf("scrub after failed repair: reads=%d %v", ctr.reads, err)
 	}
 	ctr = &scrubbingFixture{poolFixtureContainer: scrubFixture(), reports: []string{scrubReport("active+clean", "03")}}
 	if err := poolFixtureCluster(ctr, 2).DeepScrubPG(t.Context(), "7.0"); err == nil {

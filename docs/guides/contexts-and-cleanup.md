@@ -49,10 +49,13 @@ caller context controls that wait.
   and `LocalStatus`, OSD `Release`, `SetIn`, `EffectiveConfig`, `Capacity`,
   `DetachedOSD.Checkpoint` and checkpoint `Restore` and `Close`. The cap also
   applies to daemon `AdminSocket` commands and manager and OSD `RotateKey`.
+- `Container.DetachMonitors`, `DetachMonitorsForRecovery`,
+  `DetachedMonitors.Reopen`, `OSDOfflineTool.GrowBlock`, `AdoptAdminKeyring`
+  and `RefreshServiceAdminKeyring`.
 - `CreateClient`, client `UpdateCaps`, `ReplaceKey`, `Revoke`, `Remove` and
   `Delete`, and revocation handle `Restore`.
 - `WaitForClean`, `WaitForPGClean`, `WaitForQuorum`, `WaitMGRModuleReady`,
-  `Pool.WaitForPGCount`, `DeepScrubPG` and `RepairPG`.
+  `WaitForStretchDegraded`, `WaitForStretchHealthy`, `Pool.WaitForPGCount`, `DeepScrubPG` and `RepairPG`.
 - `CreatePool`, `Container.Pool`, pool `Remove`, `SetPGCount`, `SetPlacement`,
   `SetQuota`, `SetReplication`, the corresponding pool policy overrides,
   `OverridePGPrimary` and the handles' `Restore` operations. The read-only
@@ -60,7 +63,7 @@ caller context controls that wait.
 - Observer reads through the topology gate with the cluster budget are
   `Pools`, `Configuration`, `BlocklistEntries`, `MGRModules`, `OSDFlags`,
   `OSDStates`, `ManagerServices`, `PGInconsistencies`, `ObjectWatchers`
-  and `CRUSHHierarchy`.
+  `StretchModeStatus` and `CRUSHHierarchy`.
 - CephFS setup and removal, `Filesystem.WaitReady`, `Filesystem.ScaleMDS`
   (including first daemon admission), `MDS.AddReplacement`, `MDS.RemoveStopped`, `MDSReadOnlyFault.WaitReplaced` and filesystem operations
   admitted through the shared setup gate (including subvolume, snapshot
@@ -94,7 +97,9 @@ shorten:
 | RBD mirror daemon readiness | 1 minute |
 | CephFS mirror daemon readiness | 2 minutes |
 | Both mirror `Daemon.Counters` calls | 30 seconds for the read after waiting for the fixture gate under the caller context |
-| `rbdmirror.Container.WaitReplayReady`, `WaitReceiverReady` | 4 minutes |
+| `rbdmirror.Container` and `rbdmirror.Namespace` waits `WaitReplayReady` and `WaitReceiverReady` | 4 minutes |
+| `multisite.Run`, `AddZone`, `RemoveZone` and each zone added by `AddZonegroup` | 6 minutes after admission, separately for each zone addition |
+| `cephfsmirror.Container.RebootstrapPeer`, `RefreshMonitorConfig` and `RefreshPeerMonitorConfig` | 2 minutes |
 | `multisite.Fixture.WaitSyncReady`, `SyncGroup.WaitBucketSyncReady`, `SyncGroup.WaitBucketPolicyReady` | 4 minutes |
 | `cephfsmirror.Container.WaitDirectoryReady`, `WaitSnapshotSynced` | 4 minutes |
 | `cephfsmirror.DirectoryRemoval.WaitReleased`, `cephfsmirror.PeerRemoval.WaitDrained` | 2 minutes |
@@ -394,7 +399,7 @@ call it before checking the error: a non-nil cluster returned with an error
 still needs to be terminated.
 
 ```golang
-const image = "quay.io/ceph/ceph:v20.2.5"
+const image = "quay.io/ceph/ceph:v20.2.6"
 source, err := ceph.Run(ctx, image, rbd.WithPools(ceph.PoolConfig{Name: "images"}))
 testcontainers.CleanupContainer(t, source)
 if err != nil {
@@ -428,7 +433,7 @@ if err != nil {
 it up with `t.Cleanup`:
 
 ```golang
-const image = "quay.io/ceph/ceph:v20.2.5"
+const image = "quay.io/ceph/ceph:v20.2.6"
 site, err := multisite.Run(ctx, image, multisite.WithConfig(multisite.Config{
 	Source: source, Destination: destination,
 }))
@@ -603,6 +608,8 @@ result:
 | `RunNativeCommand`, `AdminSocket`, `rgw.Gateway.Admin`, `multisite.Fixture.ZoneAdmin`, `rbdmirror.Container.SourceRBD` and `DestinationRBD`, the `rbd` backup functions | `*ceph.NativeCommandUnstoppedError` (found with `errors.As`) | `Stop`, after resuming a paused container |
 | `InterruptNetwork`, `InterruptPeerLink`, `InterruptZoneLink` | Interruption handle | `Restore` |
 | `ApplyNetworkProfile`, `ApplyLinkProfile`, `ApplyZoneLinkProfile` | Delay lease (the change may have reached the kernel) | `Restore` |
+| `fault.IsolateZone`, `PauseZone`, `CrashZone`, `PauseSite`, `CrashSite`, `ApplySiteLinkProfile` | Lease on the effects that were attempted | `Restore`. If it fails, retry the same lease with a fresh context. After a crash, the other daemons stay stopped until every killed MON is recovered. |
+| `Container.DetachMonitors`, `DetachMonitorsForRecovery` | Group of MONs that may be partly detached | `Terminate` the cluster. There is no other recovery. |
 | `rbdmirror.Run`, `cephfsmirror.Run`, `multisite.Run` | Partial fixture | `Terminate` it |
 | `dashboard.Start` | Dashboard, after a failure that follows its first change | `Restore` undoes what `Start` changed |
 | `blockio.Run` | Partial block I/O container (keeper and backing) | `Terminate` it, registered before the cluster's cleanup |
@@ -677,7 +684,7 @@ Handle-specific details:
 - `override.SetConfig` records the value as Ceph normalized it, which can differ
   from the string you passed. A daemon can still use a higher-priority local file setting.
   Compare the MON entry in `Observer.Configuration` with the daemon’s
-  effective value from `ceph config show <daemon> <key>`. Ticket lifetimes written by `WithAuth` also take precedence over
+  effective value from `ceph config show <daemon> <key>`. Ticket lifetimes written by `WithAuthConfig` also take precedence over
   later central overrides. `MessengerV2Only` reserves `ms_bind_msgr1` and
   `ms_bind_msgr2`; `MessengerV2Secure` reserves those and its six mode
   settings. Refusals of these Messenger settings match `ErrInvalidRequest`.
@@ -743,7 +750,8 @@ remains before retrying or cleaning up:
 | --- | --- |
 | `OSDContainer.Remove` | Retry with a fresh context or terminate the cluster. If a drain timed out because data could not move, add capacity or adjust replication before retrying. Once purge is issued, `AddOSD` refuses new registrations until removal finishes. A retry can confirm a lost purge reply from the OSD's absence, then finish Docker cleanup. |
 | `OSDContainer.Release` | After external purge, retry with a fresh context or terminate the cluster. Every retry requires fresh OSDMap absence; container or store-delete uncertainty retains ownership and blocks new registrations. Completed calls are no-ops even after ID reuse. |
-| `MonitorContainer.Remove`, `ManagerContainer.Remove` | The member stays owned; retry or terminate. |
+| `AddOSD` whose registration reply was lost | A returned OSD is registered and owned but has no container: `Remove` it or terminate the cluster. `Remove` needs another owned OSD with a container; without one, for example after `WithNoInitialOSDs`, add an OSD first. A nil OSD with an error that calls the registration unconfirmed means that the OSDMap may still list it. Look for the UUID in the error in `ceph osd dump`, or discard the cluster: `WaitForClean` cannot succeed while the OSDMap has an OSD that the cluster does not own. |
+| `MonitorContainer.Remove`, `ManagerContainer.Remove` | The member stays owned; retry or terminate. `Detach` and `Replace` refuse a MON that `Remove` confirmed out of the monmap, but may not refuse one whose native removal has an unknown outcome, so retry `Remove` first. |
 | `AddMonitor` that joined but could not update every daemon's `ceph.conf` | `RefreshMonitorConfig(ctx)`; do not add the same name again. |
 | `Pool.Remove` | Retry; it finishes removing whichever owned resources remain. |
 | `Pool.SetQuota`, `Pool.SetReplication`, `Pool.SetPGCount` | Inspect `Pool.Status`; commands may have partly succeeded. |
@@ -752,7 +760,7 @@ remains before retrying or cleaning up:
 | `Filesystem.Remove` | Retry; it continues with whatever remains. |
 | `cephfs.Filesystem.ScaleMDS` | Desired counts and partial daemons are kept for cleanup; the filesystem and its data are never deleted. |
 | `RefreshMonitorConfig`, `RefreshClientMonitorConfig`, mirror `RefreshMonitorConfig` | Successful copies are kept; retry with a fresh context and up-to-date files are skipped. |
-| `multisite.Fixture.RemoveZone` | Retry with the same name. |
+| `multisite.Fixture.RemoveZone` | Retry with the same name. First apply any zonegroup sync change or created placement that is not applied, and restore access to the storage cluster of every attached zone, including the leaving one (see [Changing the topology](rgw-multisite.md#changing-the-topology)). |
 | `Daemon.Remove` on a mirror | Membership is kept; retry. |
 | Mirror and multisite `Terminate` | Retry; successful removals are not repeated. |
 
@@ -814,7 +822,7 @@ var shared *ceph.Container
 
 func TestMain(m *testing.M) {
 
-	const image = "quay.io/ceph/ceph:v20.2.5"
+	const image = "quay.io/ceph/ceph:v20.2.6"
 	ctx := context.Background()
 	cluster, err := ceph.Run(ctx, image)
 	if err != nil {

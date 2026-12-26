@@ -129,8 +129,8 @@ func TestCephFSScheduleCreationTimestampResolution(t *testing.T) {
 	if before == after {
 		t.Fatalf("distinct-time control collided: %s", before)
 	}
-	if _, err := lease.Status(ctx); err == nil {
-		t.Fatal("different creation timestamp accepted")
+	if _, err := lease.Status(ctx); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("different creation timestamp accepted (want invalid request, got %v)", err)
 	}
 	if w, err := lease.Watch(ctx, ceph.WatchConfig{}); err == nil {
 		_ = w.Stop()

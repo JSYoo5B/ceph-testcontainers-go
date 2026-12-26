@@ -5,6 +5,7 @@ package cephfs_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -17,7 +18,9 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/containerd/errdefs"
+	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
+	"github.com/testcontainers/testcontainers-go/wait"
 )
 
 func testCephFSMDSScaleTopology(t *testing.T, replay bool) {
@@ -27,9 +30,52 @@ func testCephFSMDSScaleTopology(t *testing.T, replay bool) {
 	if replay {
 		config.StandbyMDS, config.StandbyReplay = 1, true
 	}
-	cluster, client := harness.NewServiceCluster(t, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)), cephfs.WithFilesystems(
-		config, cephfs.Config{Name: "other"},
-	))
+	image, opts := harness.IntegrationImages(t)
+	cluster, err := ceph.Run(ctx, image, append(opts, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)), cephfs.WithFilesystems(config, cephfs.Config{Name: "other"}))...)
+	harness.NoInitialOSDCleanup(t, cluster)
+	if cluster == nil || (err != nil && !errors.Is(err, ceph.ErrUnsupported)) {
+		t.Fatal("start scale cluster", err)
+	}
+	if !harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityCephFSStandbyIsolation) {
+		if refusal := harness.RequireCapabilityRefused(t, err, cluster, harness.CapabilityCephFSStandbyIsolation, "isolate standbys"); refusal.Target != "cluster" {
+			t.Fatal("unexpected refusal target", refusal.Target)
+		}
+		dump, err := cluster.Ceph(ctx, "fs", "dump", "--format", "json")
+		var state struct {
+			// Quincy starts at epoch 1 with enable_multiple already set.
+			// An unchanged initial epoch rules out even a transient FSMap edit.
+			Epoch       uint64            `json:"epoch"`
+			Standbys    []json.RawMessage `json:"standbys"`
+			Filesystems []json.RawMessage `json:"filesystems"`
+			Flags       struct {
+				Multiple *bool `json:"enable_multiple"`
+			} `json:"feature_flags"`
+		}
+		if err != nil || json.Unmarshal(dump, &state) != nil || state.Filesystems == nil || len(state.Filesystems) != 0 || state.Epoch != 1 || state.Standbys == nil || len(state.Standbys) != 0 || state.Flags.Multiple == nil || !*state.Flags.Multiple || len(cephfs.Filesystems(cluster)) != 0 {
+			t.Fatalf("unexpected initial FSMap after refusal: epoch=%d filesystems=%d standbys=%d error=%v", state.Epoch, len(state.Filesystems), len(state.Standbys), err)
+		}
+		data, err := cluster.Ceph(ctx, "osd", "pool", "ls", "--format", "json")
+		var pools []string
+		if err != nil || json.Unmarshal(data, &pools) != nil || pools == nil {
+			t.Fatal("pool inventory", err)
+		}
+		for _, name := range []string{"scale-metadata", "scale-data", "other-metadata", "other-data"} {
+			if slices.Contains(pools, name) {
+				t.Fatal("initial refusal left pool", name)
+			}
+		}
+		return
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := testcontainers.Run(ctx, harness.NativeClientImage(t, image), cluster.WithClient(), ceph.WithIdleEntrypoint(), testcontainers.WithWaitStrategy(wait.ForExec([]string{"ceph", "--connect-timeout", "5", "status"})))
+	if client != nil {
+		testcontainers.CleanupContainer(t, client)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
 	fs, other := cephFSOwnedFilesystem(t, cluster, "scale"), cephFSOwnedFilesystem(t, cluster, "other")
 	initial, otherBefore := cephFSTopologyStatus(t, ctx, fs), cephFSTopologyStatus(t, ctx, other)
 	cephFSMDSScaleCounts(t, ctx, fs, 1, config.StandbyMDS)

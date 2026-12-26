@@ -80,7 +80,7 @@ func (s *osdMemoryStorage) createVolume(ctx context.Context) (err error) {
 		Name: s.name, Driver: "local", DriverOpts: s.driverOptions(), Labels: labels,
 	})
 	if err != nil {
-		return fmt.Errorf("create OSD memory volume: %w", err)
+		return fmt.Errorf("create OSD memory volume: %w", classifyDispatched(ctx, err))
 	}
 	return s.validateVolume(created.Volume)
 }
@@ -122,7 +122,7 @@ func (f osdFleet) ensureOSDMemory(ctx context.Context) error {
 	}
 	state, err := keeper.State(ctx)
 	if err != nil {
-		return fmt.Errorf("inspect new OSD memory keeper: %w", err)
+		return fmt.Errorf("inspect new OSD memory keeper: %w", classifyDocker(ctx, err))
 	}
 	if state == nil || !state.Running || state.StartedAt == "" {
 		return errors.New("new OSD memory keeper has no running process identity")
@@ -138,13 +138,13 @@ func (s *osdMemoryStorage) checkKeeper(ctx context.Context) error {
 	}
 	state, err := s.keeper.State(ctx)
 	if err != nil {
-		return fmt.Errorf("inspect OSD memory keeper: %w", err)
+		return fmt.Errorf("inspect OSD memory keeper: %w", classifyDocker(ctx, err))
 	}
 	if state == nil || !state.Running {
-		return errors.New("OSD memory keeper is not running; stored data may be lost")
+		return invalid(errors.New("OSD memory keeper is not running; stored data may be lost"))
 	}
 	if state.StartedAt != s.keeperStarted {
-		return errors.New("OSD memory keeper restarted; stored data may be lost")
+		return invalid(errors.New("OSD memory keeper restarted; stored data may be lost"))
 	}
 	return ctx.Err()
 }

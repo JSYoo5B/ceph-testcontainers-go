@@ -239,10 +239,10 @@ func runNetworkDelay(t *testing.T) {
 		defer delayExec(t, context.WithoutCancel(ctx), client, "touch", "/tmp/delay.stop")
 		harness.WaitClientFile(t, ctx, client, "/tmp/delay.ready", "/tmp/delay.err")
 		lease, err := fault.ApplyNetworkProfile(ctx, cluster, delayed.Container, request)
+		if lease != nil {
+			defer restoreDelayOnExit(t, lease.Restore)
+		}
 		if err != nil {
-			if lease != nil {
-				_ = lease.Restore(context.WithoutCancel(ctx))
-			}
 			t.Fatal(err)
 		}
 		applied := containerTime(t, ctx, client)
@@ -646,10 +646,21 @@ func runNetworkDelay(t *testing.T) {
 	t.Run("external changes", func(t *testing.T) {
 		// A root qdisc that replaced the lease's is refused by Restore.
 		lease, err := fault.ApplyNetworkProfile(ctx, cluster, delayed.Container, request)
+		if lease != nil {
+			defer restoreDelayOnExit(t, lease.Restore)
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
 		editor := startNetemObserver(t, ctx, image, delayed.Container, true)
+		foreignRoot := true
+		defer func() {
+			cleanup, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			if foreignRoot && rootQdisc(t, cleanup, image, delayed.Container, lease.Interface) == "tbf 8002:" {
+				delayExec(t, cleanup, editor, "tc", "qdisc", "del", "dev", lease.Interface, "root", "handle", "8002:")
+			}
+		}()
 		delayExec(t, ctx, editor, "tc", "qdisc", "replace", "dev", lease.Interface, "root", "handle", "8002:", "tbf", "rate", "1gbit", "burst", "64kb", "latency", "50ms")
 		if err := lease.Restore(ctx); err == nil || !strings.Contains(err.Error(), "tbf") {
 			t.Fatalf("Restore over a replaced root: %v", err)
@@ -658,11 +669,15 @@ func runNetworkDelay(t *testing.T) {
 			t.Fatalf("Restore changed a foreign root: %s", root)
 		}
 		delayExec(t, ctx, editor, "tc", "qdisc", "del", "dev", lease.Interface, "root", "handle", "8002:")
+		foreignRoot = false
 		if err := lease.Restore(ctx); err != nil {
 			t.Fatalf("Restore after the foreign root left: %v", err)
 		}
 		// A removed helper is replaced, and the qdisc it left is removed.
 		lease, err = fault.ApplyNetworkProfile(ctx, cluster, delayed.Container, request)
+		if lease != nil {
+			defer restoreDelayOnExit(t, lease.Restore)
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -941,4 +956,13 @@ func timedRead(t *testing.T, ctx context.Context, ctr testcontainers.Container, 
 		t.Fatalf("parse timed read %q: %v", out, err)
 	}
 	return result
+}
+
+func restoreDelayOnExit(t *testing.T, undo func(context.Context) error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	if err := undo(ctx); err != nil {
+		t.Errorf("cleanup lease: %v", err)
+	}
 }

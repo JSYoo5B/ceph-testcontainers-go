@@ -10,6 +10,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/fault"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 )
@@ -22,14 +23,14 @@ import (
 //purpose:condition
 func (f *Fixture) InterruptZoneLink(ctx context.Context, zoneName string) (*fault.NetworkInterruption, error) {
 	if f == nil {
-		return nil, errors.New("RGW multisite is unavailable")
+		return nil, servicehook.Invalid(errors.New("RGW multisite is unavailable"))
 	}
 	if err := clusterutil.LockMutex(ctx, &f.topologyMu); err != nil {
 		return nil, err
 	}
 	defer f.topologyMu.Unlock()
 	if f.closed || f.httpNetwork == nil {
-		return nil, errors.New("zone link interruption requires a live bridge RGW topology")
+		return nil, servicehook.Invalid(errors.New("zone link interruption requires a live bridge RGW topology"))
 	}
 	for _, zone := range f.zoneStates() {
 		if zone.Name == zoneName && zone.Gateway != nil {
@@ -56,7 +57,7 @@ func (f *Fixture) InterruptZoneLink(ctx context.Context, zoneName string) (*faul
 //purpose:condition
 func (f *Fixture) ApplyZoneLinkProfile(ctx context.Context, zoneName, peerZone string, delay fault.NetworkProfile) (*fault.NetworkProfileLease, error) {
 	if f == nil {
-		return nil, errors.New("RGW multisite is unavailable")
+		return nil, servicehook.Invalid(errors.New("RGW multisite is unavailable"))
 	}
 	if delay.Direction != fault.Outbound {
 		return nil, servicehook.Invalid(errors.New("RGW zone link profiles shape only the named zone's outbound traffic; Direction must be Outbound"))
@@ -72,7 +73,7 @@ func (f *Fixture) ApplyZoneLinkProfile(ctx context.Context, zoneName, peerZone s
 	}
 	defer f.topologyMu.Unlock()
 	if f.closed || f.httpNetwork == nil {
-		return nil, errors.New("a zone link delay requires a live bridge RGW topology")
+		return nil, servicehook.Invalid(errors.New("a zone link delay requires a live bridge RGW topology"))
 	}
 	var zone, peer *rgwZoneState
 	for _, state := range f.zoneStates() {
@@ -97,7 +98,7 @@ func (f *Fixture) ApplyZoneLinkProfile(ctx context.Context, zoneName, peerZone s
 	}
 	inspection, err := peer.Gateway.Inspect(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("inspect the gateway of RGW zone %s: %w", peerZone, err)
+		return nil, fmt.Errorf("inspect the gateway of RGW zone %s: %w", peerZone, faulthook.ClassifyDocker(ctx, err))
 	}
 	var address netip.Addr
 	if inspection.NetworkSettings != nil {
@@ -114,4 +115,93 @@ func (f *Fixture) ApplyZoneLinkProfile(ctx context.Context, zoneName, peerZone s
 		f.owned.AddCleanup("restore RGW zone link delay", lease.Restore)
 	}
 	return lease, err
+}
+
+// ZonePath selects both gateways on the private HTTP bridge for a site
+// link. The two zone names identify endpoints, independent of site membership.
+//
+//purpose:handoff
+func (f *Fixture) ZonePath(ctx context.Context, home, peer string) (fault.ReplicationPath, error) {
+	var path fault.ReplicationPath
+	if f == nil || home == peer {
+		return path, servicehook.Invalid(errors.New("expected distinct multisite zones"))
+	}
+	if err := clusterutil.LockMutex(ctx, &f.topologyMu); err != nil {
+		return path, err
+	}
+	defer f.topologyMu.Unlock()
+	if f.closed || f.httpNetwork == nil {
+		return path, servicehook.Invalid(errors.New("expected live multisite HTTP bridge"))
+	}
+	for _, z := range f.zoneStates() {
+		if z.Gateway == nil {
+			continue
+		}
+		switch z.Name {
+		case home:
+			path.Home = z.cluster
+			path.Daemon = z.Gateway.Container
+		case peer:
+			path.Peer = z.cluster
+			path.PeerGateway = z.Gateway.Container
+		}
+	}
+	if path.Home == nil || path.Peer == nil || path.Daemon == nil || path.PeerGateway == nil {
+		return fault.ReplicationPath{}, servicehook.Invalid(errors.New("missing multisite gateway"))
+	}
+	path.HTTPNetwork = f.httpNetwork.Name
+	selected := faulthook.MultisiteLink{
+		Home: path.Home, Peer: path.Peer, Network: path.HTTPNetwork,
+		Sender: path.Daemon.GetContainerID(), Receiver: path.PeerGateway.GetContainerID(),
+	}
+	path.Daemon = faulthook.BindMultisite(path.Daemon, func(ctx context.Context, requested faulthook.MultisiteLink) error {
+		if requested != selected {
+			return servicehook.Invalid(errors.New("modified RGW zone path"))
+		}
+		return f.checkZonePath(ctx, home, peer, selected)
+	})
+	return path, nil
+}
+
+// Check both the original enrollment and the current Docker attachments.
+// Zone names and bridge names can outlive a particular container or network.
+func (f *Fixture) checkZonePath(ctx context.Context, home, peer string, link faulthook.MultisiteLink) error {
+	if err := clusterutil.LockMutex(ctx, &f.topologyMu); err != nil {
+		return err
+	}
+	defer f.topologyMu.Unlock()
+	invalid := servicehook.Invalid(errors.New("stale RGW zone path"))
+	if f.closed || f.httpNetwork == nil || f.httpNetwork.Name != link.Network || f.httpNetwork.ID == "" {
+		return invalid
+	}
+	found := 0
+	for _, z := range f.zoneStates() {
+		cluster, id := link.Home, link.Sender
+		switch z.Name {
+		case home:
+		case peer:
+			cluster, id = link.Peer, link.Receiver
+		default:
+			continue
+		}
+		if z.cluster != cluster || id == "" || f.gatewayIDs[z.Name] != id || z.Gateway == nil || z.Gateway.Container == nil || z.Gateway.GetContainerID() != id {
+			return invalid
+		}
+		info, err := z.Gateway.Inspect(ctx)
+		if err != nil {
+			return faulthook.ClassifyDocker(ctx, err)
+		}
+		if info == nil || info.NetworkSettings == nil {
+			return invalid
+		}
+		endpoint := info.NetworkSettings.Networks[link.Network]
+		if endpoint == nil || endpoint.NetworkID != f.httpNetwork.ID {
+			return invalid
+		}
+		found++
+	}
+	if found != 2 {
+		return invalid
+	}
+	return nil
 }

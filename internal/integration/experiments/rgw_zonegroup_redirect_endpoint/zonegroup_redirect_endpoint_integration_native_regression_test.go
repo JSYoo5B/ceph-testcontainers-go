@@ -25,7 +25,7 @@ import (
 //	go test -ldflags "-X github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/experiments/rgw_zonegroup_redirect_endpoint_test.image=<image>"
 //
 // and a fixed one (Tentacle 20.2.5, Umbrella 21.2.0) does not reproduce it.
-var image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+var image = "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-20.2.4"
 
 const (
 	// The two zonegroups, each with one zone on its own cluster. The first
@@ -104,7 +104,7 @@ func TestMultiClusterRGWZonegroupRedirectEndpoint(t *testing.T) {
 	first, _ := harness.NewSingleImageCluster(t, ceph.Run, image, harness.FunctionalOSDConfig(t), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)))
 	second, _ := harness.NewSingleImageCluster(t, ceph.Run, image, harness.FunctionalOSDConfig(t), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)))
 	t.Logf("RGW_REDIRECT ceph=%s,%s", harness.StaticFacts(first).CephVersion, harness.StaticFacts(second).CephVersion)
-	fixture, err := multisite.Run(ctx, image, multisite.WithTopology(multisite.TopologyConfig{
+	fixture, err := multisite.Run(ctx, image, multisite.WithTopologyConfig(multisite.TopologyConfig{
 		MasterZonegroup: firstGroup,
 		Zonegroups: []multisite.ZonegroupConfig{
 			{Name: firstGroup, Zones: []multisite.ZoneConfig{{Name: firstZone, Cluster: first}}},

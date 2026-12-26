@@ -145,7 +145,8 @@ const (
 //   - target: the refusal of a target that selects nothing or several
 //     resources, has an invalid name or record ID, or names a record that
 //     another target selected. A refused target has no other observation
-//     but a gap note.
+//     but a gap note. For a valid mapping, target can also report that the
+//     fixture identity could not be read. Independent observations continue.
 //   - helper: the Docker state of the fixture's helper, only for a target
 //     with a fixture handle.
 //   - owner-record: the owner record and the engine kernel's view of it,

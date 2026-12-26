@@ -65,11 +65,10 @@ budget; no automatic run includes it. The default image is Squid 19.2.3,
 which reproduces `demotion-resume`. Its given and when steps are steps 1 to 3
 below. It prints the
 [result line](../../../../docs/contributing/testing.md#experiment-result-lines)
-`case=rbd_mirror_demote_restart/demotion-resume`, and, only when the copy
-resumed, `case=rbd_mirror_demote_restart/resumed-bytes`. It is an
+`case=rbd_mirror_demote_restart/demotion-resume`, and, only when a verified interruption was followed by a completed copy, `case=rbd_mirror_demote_restart/resumed-bytes`. It is an
 `Experiments` case; with the fixed image
-`ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.4-all` the dispatch
-requires `demotion-resume` to be `NOT_REPRODUCED` and prints `resumed-bytes`
+`ghcr.io/jsyoo5b/ceph-testcontainers-all:official-19.2.4` the dispatch
+requires `demotion-resume` to be `NOT_REPRODUCED` and can print `resumed-bytes`
 without judging it, since only that run reaches it. `/ci run rbd_demote_restart`
 runs the default image. The triggers, the result checks and the image injection
 are the shared ones
@@ -87,13 +86,13 @@ CGO_ENABLED=0 go test -tags all,native_regression -count=1 -v -timeout=30m \
 ```
 
 On another image. A release that fixes defect 1 (Squid 19.2.4 here; Tentacle 20.2.1 and later too) must
-print `demotion-resume result=NOT_REPRODUCED`; every such release qualified
-so far prints `resumed-bytes result=REPRODUCED`, because no release fixes
+print `demotion-resume result=NOT_REPRODUCED`; with an interrupted checkpoint, every such release qualified
+so far has printed `resumed-bytes result=REPRODUCED`, because no release fixes
 defect 2:
 
 ```sh
 CGO_ENABLED=0 go test -tags all,native_regression -count=1 -v -timeout=30m \
-  -ldflags "-X github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/experiments/rbd_mirror_demote_restart_test.image=ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.4-all" \
+  -ldflags "-X github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/experiments/rbd_mirror_demote_restart_test.image=ghcr.io/jsyoo5b/ceph-testcontainers-all:official-19.2.4" \
   -run '^TestRBDMirrorDemotionResumesAfterReceiverRestart$' \
   ./internal/integration/experiments/rbd_mirror_demote_restart
 ```
@@ -110,15 +109,17 @@ The test logs the image and the clusters' Ceph versions.
    `type=mirror state=demoted complete=false` with a `primary_mirror_uuid`,
    observed before and again after the SIGKILL of the same receiver
    container. Without this the trigger is not established.
-3. While the receiver is down the demoted `removed` primary is force-disabled
+3. An export while the receiver is down checks that every object below the
+   positive checkpoint has the new bytes and the checkpoint object still has
+   the old bytes. While the receiver is down the demoted `removed` primary is force-disabled
    and deleted, the rate limit is lifted and the same container is started.
 4. `demotion-resume` observes the original local snapshot ID and the source
    snapshot identity it copies, and separately checks whether the destination
    still lists the `removed` image.
-5. `resumed-bytes`, only when the snapshot completed, compares a successful
+5. `resumed-bytes`, only when the snapshot completed after interruption at a positive checkpoint within the image, compares a successful
    destination export with the source's exact bytes.
-6. Only when neither unit reproduced: non-forced promotion succeeds, and the
-   next write and snapshot replicate back through the reverse link. A
+6. Only when both units were evaluated and neither reproduced: non-forced
+   promotion succeeds, and the next write and snapshot replicate back through the reverse link. A
    failure here fails the test.
 
 On a byte mismatch the `resumed-bytes` symptom classifies every 256 KiB
@@ -135,6 +136,8 @@ object as new, old or neither, so the skipped object number is in the log.
 - **`resumed-bytes` REPRODUCED:** the copy completed and a successful
   export after four minutes still differs from the demotion snapshot's
   bytes. The symptom reports the export length or its object classes.
+- **`resumed-bytes` not evaluated:** the checkpoint was absent, zero, outside the
+  image, or the export at the kill did not prove an interrupted object.
 - **`resumed-bytes` NOT_REPRODUCED:** the destination holds the exact bytes.
   No published image does this today.
 - **Test failure before the affected result:** a setup, control or trigger
@@ -150,19 +153,22 @@ Native results (Linux amd64 host, Docker, aggregate images, one run each):
 | Squid 19.2.4, `ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.4-all` | `NOT_REPRODUCED` | `REPRODUCED`: object 37 old, 63 new | 426 s |
 | Tentacle 20.2.4, `ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all` | `NOT_REPRODUCED` | `REPRODUCED`: object 44 old, 63 new | 430 s |
 
-So the default image reproduces `demotion-resume` only, and a run on a
-release that fixes it still prints `resumed-bytes result=REPRODUCED`.
+So the default image reproduces `demotion-resume` only. A run on a release
+that fixes it prints a `resumed-bytes` result only after an interruption at a
+positive checkpoint; both such runs in the table printed
+`resumed-bytes result=REPRODUCED`. Without that interruption the run ends
+after the `demotion-resume` result and skips the promotion.
 
 The Experiments workflow compares a fixed image with the default run by
 result name. The default run reproduces `demotion-resume` alone, so that is
 the comparison target: a fixed image passes when it prints
 `demotion-resume result=NOT_REPRODUCED`. `resumed-bytes`, which only the
-fixed run reaches, is printed and not judged, so the dispatch says nothing
+fixed run can reach, is not judged when printed, so the dispatch says nothing
 about defect 2:
 
 ```sh
 gh workflow run Experiments -f case=rbd_mirror_demote_restart \
-  -f image=ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.4-all
+  -f image=ghcr.io/jsyoo5b/ceph-testcontainers-all:official-19.2.4
 ```
 
 The table above is from separate `go test` runs. The scripted pair (19.2.3,

@@ -12,7 +12,7 @@ on:
       - 'internal/integration/goceph/**'
   pull_request:
     branches: [develop]
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened]
     paths-ignore:
       - 'docs/**'
       - '*.md'
@@ -36,4 +36,5 @@ jobs:
       # tag_scenarios.PULL_REQUEST_MAX_PARALLEL: one pull request does not
       # hold the account's runners.
       max_parallel: 1
+      retry_stalls: ${{ github.event_name == 'pull_request' }}
       check_name: Docker checks

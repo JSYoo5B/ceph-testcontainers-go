@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
@@ -240,17 +241,12 @@ func TestRGWBucketSyncPolicyReadyWaitsForPolicyPeriodAndReferencedBucketImports(
 				cli.localPolicy = map[string]any{"groups": []any{}}
 			case "period":
 				cli.localPeriod = syncJSONClone(cli.current)
-				cli.localPeriod["epoch"] = json.Number("0")
+				cli.current["epoch"] = json.Number("2")
 			case "destination-bucket":
 				cli.missingBuckets = map[string]bool{"output": true}
 			}
 			before := len(cli.calls)
-			// The deadline passes once the first observation of the
-			// destination ended, rather than after a wall-clock interval
-			// that a slow (race-instrumented) run can end mid-observation.
-			ctx := clustertest.NewSignalDeadline(t.Context())
-			cli.onExec = expireAfterDestinationObservation(ctx)
-			state, err := g.WaitBucketPolicyReady(ctx, "destination")
+			state, err := onePolicySample(t, g)
 			if !errors.Is(err, context.DeadlineExceeded) || state.Imported || len(state.Buckets) != 2 || strings.Contains(err.Error(), "secret-marker") {
 				t.Fatalf("partial local imports became ready or leaked native text: %+v %v", state, err)
 			}
@@ -270,40 +266,42 @@ func TestRGWBucketSyncPolicyReadyWaitsForPolicyPeriodAndReferencedBucketImports(
 func TestRGWBucketSyncPolicyReadyRefusesRecreatedForeignAndMalformedMetadata(t *testing.T) {
 	for _, scenario := range []string{"recreated-bucket", "missing-id", "foreign-group", "foreign-period", "staging-period", "metadata-id", "malformed-stats", "repeated-tenant-null", "case-alias-bucket"} {
 		t.Run(scenario, func(t *testing.T) {
-			_, cli, g := newRGWPolicyImportFixture(t)
-			switch scenario {
-			case "recreated-bucket":
-				cli.localBuckets = map[string]string{"bucket": "replacement"}
-			case "missing-id":
-				cli.localBuckets = map[string]string{"bucket": ""}
-			case "foreign-group":
-				cli.localBuckets = map[string]string{"bucket": "bucket-original"}
-				cli.localGroupID = "foreign"
-			case "foreign-period":
-				cli.localPeriod = syncJSONClone(cli.current)
-				cli.localPeriod["realm_id"] = "foreign"
-			case "staging-period":
-				cli.localPeriod = syncJSONClone(cli.current)
-				cli.localPeriod["id"] = "realm:staging"
-			case "metadata-id":
-				cli.localMetadataID = "replacement"
-			case "malformed-stats":
-				cli.malformedStats = true
-			case "repeated-tenant-null":
-				// The later null wins; the earlier valid tenant must not.
-				cli.rawStats = `{"bucket":"bucket","tenant":"","tenant":null,"id":"bucket-original","zonegroup":"group-id"}`
-			case "case-alias-bucket":
-				// Only the exact native key names the bucket.
-				cli.rawStats = `{"bucket":"other","BUCKET":"bucket","tenant":"","id":"bucket-original","zonegroup":"group-id"}`
-			}
-			before := len(cli.calls)
-			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-			defer cancel()
-			state, err := g.WaitBucketPolicyReady(ctx, "destination")
-			if err == nil || errors.Is(err, context.DeadlineExceeded) || state.Imported || strings.Contains(err.Error(), "secret-marker") {
-				t.Fatalf("invalid metadata was adopted or treated as ordinary lag: %+v %v", state, err)
-			}
-			requirePolicyImportReadOnly(t, cli.calls[before:])
+			synctest.Test(t, func(t *testing.T) {
+				_, cli, g := newRGWPolicyImportFixture(t)
+				switch scenario {
+				case "recreated-bucket":
+					cli.localBuckets = map[string]string{"bucket": "replacement"}
+				case "missing-id":
+					cli.localBuckets = map[string]string{"bucket": ""}
+				case "foreign-group":
+					cli.localBuckets = map[string]string{"bucket": "bucket-original"}
+					cli.localGroupID = "foreign"
+				case "foreign-period":
+					cli.localPeriod = syncJSONClone(cli.current)
+					cli.localPeriod["realm_id"] = "foreign"
+				case "staging-period":
+					cli.localPeriod = syncJSONClone(cli.current)
+					cli.localPeriod["id"] = "realm:staging"
+				case "metadata-id":
+					cli.localMetadataID = "replacement"
+				case "malformed-stats":
+					cli.malformedStats = true
+				case "repeated-tenant-null":
+					// The later null wins; the earlier valid tenant must not.
+					cli.rawStats = `{"bucket":"bucket","tenant":"","tenant":null,"id":"bucket-original","zonegroup":"group-id"}`
+				case "case-alias-bucket":
+					// Only the exact native key names the bucket.
+					cli.rawStats = `{"bucket":"other","BUCKET":"bucket","tenant":"","id":"bucket-original","zonegroup":"group-id"}`
+				}
+				before := len(cli.calls)
+				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+				defer cancel()
+				state, err := g.WaitBucketPolicyReady(ctx, "destination")
+				if err == nil || errors.Is(err, context.DeadlineExceeded) || state.Imported || strings.Contains(err.Error(), "secret-marker") {
+					t.Fatalf("invalid metadata was adopted or treated as ordinary lag: %+v %v", state, err)
+				}
+				requirePolicyImportReadOnly(t, cli.calls[before:])
+			})
 		})
 	}
 }
@@ -362,14 +360,12 @@ func TestRGWBucketSyncPolicyReadyObservesARemoval(t *testing.T) {
 	}
 	cli.localPolicy, cli.missingBuckets = stale, map[string]bool{"output": true}
 	before := len(cli.calls)
-	ctx := clustertest.NewSignalDeadline(t.Context())
-	cli.onExec = expireAfterDestinationObservation(ctx)
-	state, err := g.WaitBucketPolicyReady(ctx, "destination")
+	state, err := onePolicySample(t, g)
 	scope := SyncBucketIdentity{Name: "bucket", ID: "bucket-original"}
 	if !errors.Is(err, context.DeadlineExceeded) || state.Imported || !state.PeriodImported || state.PolicyImported || !state.BucketsImported || !slices.Equal(state.Buckets, []SyncBucketIdentity{scope}) {
 		t.Fatalf("a destination that still carries the removed group read as its removal: %+v %v", state, err)
 	}
-	cli.onExec, cli.localPolicy = nil, map[string]any{"groups": []any{}}
+	cli.localPolicy = map[string]any{"groups": []any{}}
 	state, err = copy.WaitBucketPolicyReady(t.Context(), "destination")
 	if err != nil || !state.Imported || !state.PolicyImported || state.Bucket != scope || !slices.Equal(state.Buckets, []SyncBucketIdentity{scope}) {
 		t.Fatalf("the imported removal was not observed through a copy of the handle: %+v %v", state, err)
@@ -388,12 +384,9 @@ func TestRGWBucketSyncPolicyReadyObservesARemoval(t *testing.T) {
 // taken before the group existed has no group, as a removal does. Only the
 // instance's object version orders the snapshot after the change.
 func TestRGWBucketSyncPolicyReadyOrdersTheDestinationAfterTheChange(t *testing.T) {
-	expectLag := func(t *testing.T, cli *rgwPolicyImportCLI, g *SyncGroup, what string) {
+	expectLag := func(t *testing.T, g *SyncGroup, what string) {
 		t.Helper()
-		ctx := clustertest.NewSignalDeadline(t.Context())
-		cli.onExec = expireAfterDestinationObservation(ctx)
-		defer func() { cli.onExec = nil }()
-		state, err := g.WaitBucketPolicyReady(ctx, "destination")
+		state, err := onePolicySample(t, g)
 		if !errors.Is(err, context.DeadlineExceeded) || state.Imported || state.PolicyImported || !state.PeriodImported || !state.BucketsImported {
 			t.Fatalf("%s read as imported: %+v %v", what, state, err)
 		}
@@ -408,7 +401,7 @@ func TestRGWBucketSyncPolicyReadyOrdersTheDestinationAfterTheChange(t *testing.T
 			t.Fatal(err)
 		}
 		cli.versionLag = cli.bucketVersion
-		expectLag(t, cli, g, "a destination snapshot from before the group's creation")
+		expectLag(t, g, "a destination snapshot from before the group's creation")
 		cli.versionLag = 0
 		before := len(cli.calls)
 		state, err := copy.WaitBucketPolicyReady(t.Context(), "destination")
@@ -420,18 +413,18 @@ func TestRGWBucketSyncPolicyReadyOrdersTheDestinationAfterTheChange(t *testing.T
 	t.Run("same group at an older write", func(t *testing.T) {
 		_, cli, g := newRGWPolicyImportFixture(t)
 		cli.versionLag = 1
-		expectLag(t, cli, g, "an identical group at an earlier write of the instance")
+		expectLag(t, g, "an identical group at an earlier write of the instance")
 	})
 	t.Run("another version line", func(t *testing.T) {
 		_, cli, g := newRGWPolicyImportFixture(t)
 		cli.versionTag, cli.versionLag = "other-tag", -5
-		expectLag(t, cli, g, "a newer write of another version line")
+		expectLag(t, g, "a newer write of another version line")
 	})
 	for name, raw := range map[string]any{"missing": map[string]any{}, "numeric tag": map[string]any{"tag": 7, "ver": json.Number("9")}, "empty tag": map[string]any{"tag": "", "ver": json.Number("9")}, "string ver": map[string]any{"tag": "instance-tag", "ver": "9"}, "negative ver": map[string]any{"tag": "instance-tag", "ver": json.Number("-1")}, "fractional ver": map[string]any{"tag": "instance-tag", "ver": json.Number("9.5")}, "not an object": "instance-tag:9"} {
 		t.Run("malformed destination "+name, func(t *testing.T) {
 			_, cli, g := newRGWPolicyImportFixture(t)
 			cli.rawVersion = raw
-			expectLag(t, cli, g, "a destination instance without a usable version")
+			expectLag(t, g, "a destination instance without a usable version")
 		})
 	}
 	t.Run("newer write of the same line", func(t *testing.T) {
@@ -450,8 +443,8 @@ func TestRGWBucketSyncPolicyReadyOrdersTheDestinationAfterTheChange(t *testing.T
 			t.Fatalf("admission accepted a master instance without an object version: %+v %v", state, err)
 		}
 		for _, args := range cli.calls[before:] {
-			if syncTestFlag(args, "--zone-id") == "dest-id" {
-				t.Fatalf("admission read the destination before refusing: %v", args)
+			if syncTestFlag(args, "--zone-id") == "dest-id" && !syncTestCommand(args, "period", "get") {
+				t.Fatalf("admission read destination bucket data before refusing: %v", args)
 			}
 		}
 	})
@@ -508,8 +501,8 @@ func TestRGWBucketSyncPolicyReadyRetriesAFailedMasterRead(t *testing.T) {
 	_, cli, g := newRGWPolicyImportFixture(t)
 	cli.policyLagReads = 1
 	failed := false
-	cli.onExec = func(_ context.Context, args []string) {
-		if !failed && syncTestFlag(args, "--zone-id") == "dest-id" && syncTestCommand(args, "period", "get") {
+	cli.onLocalPolicyRead = func() {
+		if !failed {
 			failed, cli.remainingReadFailures = true, 1
 		}
 	}
@@ -535,6 +528,9 @@ func TestRGWNoSuchBucketAnswerRecognizesOnlyThatAnswer(t *testing.T) {
 		"ENOENT of another entry":  {2, "", "ERROR: can't get key: (2) No such file or directory\n", false},
 		"extra diagnostic":         {2, "", "warning\nfailure: (2002) Unknown error 2002: \n", false},
 		"output":                   {2, "{}", "failure: (2002) Unknown error 2002: \n", false},
+		"Quincy no such bucket":    {210, "", "failure: (2002) Unknown error 2002: \n", true},
+		"Quincy with output":       {210, "{}", "failure: (2002) Unknown error 2002: \n", false},
+		"Quincy other reason":      {210, "", "failure: (210) Unknown error 210: \n", false},
 		"other status":             {1, "", "failure: (2002) Unknown error 2002: \n", false},
 	} {
 		if got := rgwNoSuchBucketAnswer(test.code, []byte(test.stdout), []byte(test.stderr)); got != test.absent {
@@ -588,4 +584,15 @@ func TestRGWNativeFailureKeepsNoOutput(t *testing.T) {
 			}
 		}
 	}
+}
+
+// Let admission and one full read complete before the retry timer fires.
+func onePolicySample(t *testing.T, g *SyncGroup) (state BucketSyncPolicyStatus, err error) {
+	t.Helper()
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+		defer cancel()
+		state, err = g.WaitBucketPolicyReady(ctx, "destination")
+	})
+	return state, err
 }

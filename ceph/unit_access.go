@@ -65,6 +65,11 @@ func (unitAccess) UnitState(c *Container) (mu *sync.Mutex, control, config *sync
 	return &c.mu, c.controlPlane.mutex(), c.bootstrap.mutex(), c.portLeases.count()
 }
 
+// UnitNativeCount reports commands still registered for cleanup.
+//
+//testdouble:unit-seam
+func (unitAccess) UnitNativeCount(c *Container) int { return c.native.calls.registered() }
+
 // UnitSetClosed sets or clears the closed flag. The caller holds Mutex or the
 // cluster value is not shared.
 func (unitAccess) UnitSetClosed(c *Container, closed bool) { c.closed = closed }

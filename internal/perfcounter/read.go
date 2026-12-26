@@ -16,3 +16,10 @@ func Read(ctx context.Context, ctr testcontainers.Container, daemon, socket, gro
 		return multicluster.Exec(ctx, ctr, append([]string{"ceph", "--admin-daemon", socket}, args...)...)
 	})
 }
+
+// ReadCollection reads one exact named perf collection on the receiver.
+func ReadCollection(ctx context.Context, ctr testcontainers.Container, daemon, socket, group string) (ceph.CounterSnapshot, error) {
+	return servicehook.PerfCollection(ctx, ctr, daemon, group, func(ctx context.Context, args ...string) ([]byte, error) {
+		return multicluster.Exec(ctx, ctr, append([]string{"ceph", "--admin-daemon", socket}, args...)...)
+	})
+}

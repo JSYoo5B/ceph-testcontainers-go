@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run the nine supplied-image compatibility tests without building images.
 
-The images are the published <variant>-<release>-<role> tags of
+The images are the published <variant>-<release> tags of the role repositories of
 ceph-testcontainers-images, and the tests run them by those tags. An absent
 image is explicitly pulled for the Docker engine's native platform; an image
 that the engine already has under its tag is used as it is, so a persistent
@@ -28,6 +28,7 @@ import stat
 import subprocess
 import sys
 import time
+from typing import NamedTuple
 import uuid
 
 import go_test_log
@@ -35,25 +36,39 @@ import registry_pull
 
 
 ROOT = Path(__file__).resolve().parents[2]
-# Releases that ceph-testcontainers-images checks and publishes, with their
-# codenames and unmodified official images. This table is the supported
-# release set of CI: manual full periodic and Release matrix run every
-# category on each row (tag_scenarios.py releases), so a new release is one row here
-# once ceph-testcontainers-images publishes its role images. A release or
-# patch that is not a row is refused, never mapped to a neighbouring one.
-# RELEASE is the default Ceph version; DEFAULT_IMAGE, its official aggregate
-# tag, matches the internal test aggregate.
-SUPPORTED_RELEASES = (
-    ("20.2.5", "tentacle",
-     "quay.io/ceph/ceph:v20.2.5"),
-    ("21.2.1", "umbrella",
-     "quay.io/ceph/ceph:v21.2.1"),
-    ("19.2.7", "squid",
-     "quay.io/ceph/ceph:v19.2.7"),
+
+
+class ReleaseLine(NamedTuple):
+    representative: str
+    codename: str
+    qualifies: bool
+
+
+# One published role set per Periodic full line. Qualification changes
+# only by explicit decision. Historical aggregates never imply role sets.
+LINES = (
+    ReleaseLine("20.2.6", "tentacle", True),
+    ReleaseLine("21.2.2", "umbrella", True),
+    ReleaseLine("19.2.8", "squid", True),
+    ReleaseLine("18.2.8", "reef", False),
 )
+
+
+def release_rows(*, qualification):
+    return tuple((line.representative, line.codename, "quay.io/ceph/ceph:v" + line.representative)
+                 for line in LINES if not qualification or line.qualifies)
+
+
+def qualifying_versions():
+    return tuple(release for release, _, _ in release_rows(qualification=True))
+
+
+SUPPORTED_RELEASES = release_rows(qualification=True)
+PERIODIC_RELEASES = release_rows(qualification=False)
+ROLE_IMAGES = {release: image for release, _, image in PERIODIC_RELEASES}
 RELEASES = {release: image for release, _, image in SUPPORTED_RELEASES}
 CODENAMES = {release: codename for release, codename, _ in SUPPORTED_RELEASES}
-RELEASE = "20.2.5"
+RELEASE = SUPPORTED_RELEASES[0][0]
 OFFICIAL_IMAGE = RELEASES[RELEASE]
 ROLE_ENV = {"essential":"CEPH_TEST_ESSENTIAL_IMAGE", "client":"CEPH_TEST_CLIENT_IMAGE", "cephfs":"CEPH_TEST_CEPHFS_IMAGE", "rbd-aux":"CEPH_TEST_RBD_AUX_IMAGE", "rgw":"CEPH_TEST_RGW_IMAGE"}
 # Optional roles: a batch gets one only by declaring it, and only the listed
@@ -64,16 +79,22 @@ OPTIONAL_ROLE_VARIANTS = {"mgr-modules": ("official",)}
 # Every declarable role in contract order: the five dependency roles, then the
 # optional ones.
 DECLARABLE_ROLE_ENV = {**ROLE_ENV, **OPTIONAL_ROLE_ENV}
-REGISTRY = "ghcr.io/jsyoo5b/ceph-testcontainers-images"
+# Each role, and the aggregate, has its own repository under this prefix.
+REGISTRY = "ghcr.io/jsyoo5b/ceph-testcontainers-"
 VARIANTS = ("official", "debian", "ubuntu")
 AGGREGATE = "all"
+
+
+def role_repository(role):
+    """The repository of one role image, or of the aggregate."""
+    return REGISTRY + role
 
 
 def role_tag(variant, release, role):
     """The tag under which ceph-testcontainers-images publishes one role
     image, or the aggregate, of a release: a compatible rebuild replaces the
     image under the same tag."""
-    return REGISTRY + ":" + variant + "-" + release + "-" + role
+    return role_repository(role) + ":" + variant + "-" + release
 
 
 DEFAULT_IMAGE = role_tag("official", RELEASE, AGGREGATE)
@@ -104,7 +125,7 @@ def parse_arguments(argv=None):
     parser.add_argument("--layout", choices=("all", "roles"), default="all")
     parser.add_argument("--platform", choices=("linux/amd64", "linux/arm64"),
                         help="Must match the Docker engine; omitted means its native platform")
-    parser.add_argument("--release", choices=tuple(RELEASES), default=RELEASE)
+    parser.add_argument("--release", choices=tuple(ROLE_IMAGES), default=RELEASE)
     parser.add_argument("--output-dir", type=Path,
                         help="New directory only; default artifacts/image-matrix-<cell>-<UTC>-<id>")
     parser.add_argument("--prepare-only", action="store_true",
@@ -147,15 +168,15 @@ def published_roles(variant):
 
 
 def published_references():
-    """Every role and aggregate tag of the supported releases, in every
+    """Every role and aggregate tag of the representative releases, in every
     variant that publishes the role."""
-    return {role_tag(variant, release, role) for release in RELEASES for variant in VARIANTS
+    return {role_tag(variant, release, role) for release in ROLE_IMAGES for variant in VARIANTS
             for role in published_roles(variant) + (AGGREGATE,)}
 
 
 def image_references(variant, layout, release, roles=None):
     roles = tuple(ROLE_ENV) if roles is None else tuple(roles)
-    if release not in RELEASES or variant not in VARIANTS or layout not in ("all", "roles"):
+    if release not in ROLE_IMAGES or variant not in VARIANTS or layout not in ("all", "roles"):
         raise ValueError("unsupported image matrix cell")
     if layout == "all" and roles != tuple(ROLE_ENV):
         raise ValueError("the all layout serves every role")
@@ -183,8 +204,15 @@ def source_manifest(root):
              root / ".github/scripts/run_image_matrix.py",
              root / ".github/scripts/go_test_log.py",
              root / ".github/scripts/registry_pull.py"}
-    for directory in ("ceph", "cephfs", "rgw", "rbd", "internal"):
-        paths.update((root / directory).rglob("*.go"))
+    # Walk the filesystem so new packages and untracked embedded scripts
+    # are included even when the checkout has no Git metadata.
+    for directory, children, names in os.walk(root):
+        base = Path(directory)
+        if base == root:
+            children[:] = [name for name in children if name not in (
+                ".git", "artifacts", "block-io-workflow-source", "kernel-client-workflow-source")]
+        paths.update(base / name for name in names
+                     if name.endswith((".go", ".py", ".sh", ".bash")) or name in ("go.mod", "go.sum"))
     paths.update(path for path in (root / "ceph/internal/scripts").rglob("*") if path.is_file())
     files = []
     for path in sorted(paths, key=lambda value: value.relative_to(root).as_posix()):

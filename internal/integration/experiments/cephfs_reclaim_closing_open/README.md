@@ -79,7 +79,7 @@ prints `NOT_REPRODUCED` (64 s), which is the fixed image of its
 
 ```sh
 gh workflow run Experiments -f case=cephfs_reclaim_closing_open \
-  -f image=ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.3-all
+  -f image=ghcr.io/jsyoo5b/ceph-testcontainers-all:official-20.2.3
 ```
 
 The judgement tests run in `code/pure` with every change (under 1 s). The
@@ -100,7 +100,7 @@ On the corrected Tentacle release:
 
 ```sh
 CGO_ENABLED=0 go test -tags all,native_regression -count=1 -v -timeout=20m \
-  -ldflags "-X github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/experiments/cephfs_reclaim_closing_open_test.image=ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.3-all" \
+  -ldflags "-X github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/experiments/cephfs_reclaim_closing_open_test.image=ghcr.io/jsyoo5b/ceph-testcontainers-all:official-20.2.3" \
   -run '^TestCephFSReclaimOpenOnClosingSession$' \
   ./internal/integration/experiments/cephfs_reclaim_closing_open
 ```

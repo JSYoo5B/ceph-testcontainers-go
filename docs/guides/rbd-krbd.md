@@ -20,7 +20,7 @@ The [rbd package](rbd.md) itself never maps through the kernel. See
    identity's key type. Support for `aes256k` depends on the kernel build,
    not only on its version: of two Ubuntu 6.8 builds, 6.8.0-155 maps with an
    `aes256k` key and 6.8.0-117 refuses it. A cluster for a kernel without it
-   uses `ceph.WithAuth(ceph.AuthConfig{KeyType: ceph.CipherAES})`.
+   uses `ceph.WithAuthConfig(ceph.AuthConfig{KeyType: ceph.CipherAES})`.
 3. **Map** with `krbd.Run(ctx, clientImage, krbd.WithConfig(krbd.Config{...}))`.
 4. **Hand off** the device with `mapping.WithDevice("/dev/xvdb")` as an option
    of the consumer's container.
@@ -332,7 +332,9 @@ after owner loss.
 
 `Remount` unmounts and mounts the same device again without formatting it,
 and refuses a device whose filesystem UUID changed. Use it to detach and
-reattach the SUT's data; it is refused while a consumer holds the mount.
+reattach the SUT's data. A consumer holding the mount prevents the unmount.
+If the unmount succeeds but the mount step fails, only `Terminate` remains.
+The fixture has no confirmed mount from which to retry `Remount`.
 
 ### Clone of a snapshot
 

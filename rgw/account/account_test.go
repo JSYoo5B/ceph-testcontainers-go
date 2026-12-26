@@ -10,6 +10,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/internal/gwbase"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/internal/gwtest"
@@ -241,6 +242,18 @@ func TestAccountTextRulesKeepTheirVerdicts(t *testing.T) {
 			if _, err := normalizeConfig(config); (err == nil) != valid || err != nil && !errors.Is(err, ceph.ErrInvalidRequest) {
 				t.Errorf("account text %q: %v, want valid %v", value, err, valid)
 			}
+		}
+	}
+}
+
+func TestCreateRefusesPreSquidBeforeAdminCommands(t *testing.T) {
+	for _, version := range []string{"17.2.8", "18.2.8"} {
+		g, f := newAccountTestGateway()
+		testhelper.TestSetCephVersion(g.Cluster, version)
+		a, err := create(t.Context(), g.Core, Config{Name: "fixture"})
+		var refusal *ceph.OperationError
+		if a != nil || !errors.Is(err, ceph.ErrUnsupported) || !errors.As(err, &refusal) || refusal.Version != version || refusal.Target != "cluster" || refusal.Capability != "RGW accounts" || len(f.Calls) != 0 {
+			t.Fatalf("Ceph %s: account=%v error=%v commands=%v", version, a, err, f.Calls)
 		}
 	}
 }

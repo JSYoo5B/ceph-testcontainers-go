@@ -77,6 +77,10 @@ type Held struct {
 }
 
 type hooks interface {
+	CheckZoneCrash(context.Context, *ceph.Container, string) (func(ctx context.Context, verify bool) error, error)
+	MirrorPeer(*ceph.Container, *ceph.Container, string) bool
+	ZoneTargets(context.Context, *ceph.Container, string, bool, bool) (ceph.ZoneLayout, string, []testcontainers.Container, error)
+	EnrollZone(context.Context, *ceph.Container, testcontainers.Container) error
 	Reserve(ctx context.Context, c *ceph.Container, kind, key string) (any, any, error)
 	Settle(c *ceph.Container, token any, network string, handle any, undo func(context.Context) error, complete func(context.Context) (bool, error)) (bool, error)
 	Release(c *ceph.Container, token any) bool
@@ -94,6 +98,7 @@ type hooks interface {
 	CheckPoolID(ctx context.Context, c *ceph.Container, expected ceph.PoolState) error
 	OwnedOSD(c *ceph.Container, id int) bool
 	BlueStore(c *ceph.Container) bool
+	CheckBlockDeviceOSD(c *ceph.Container) error
 	OSDIOStore(c *ceph.Container, osd *ceph.OSDContainer) (string, error)
 	StartupTimeout(c *ceph.Container) time.Duration
 	Terminated() (native, cluster error)
@@ -116,8 +121,8 @@ func get() hooks {
 
 // Reserve reserves key for a fault of kind. The caller holds the mutex and
 // has refused a closed cluster with its own error. A refusal of
-// NetworkInterruption, ContainerPause, CPULimit or ClockOffset may return the
-// previous handle, which still needs its undo.
+// NetworkInterruption, ContainerPause, CPULimit, MemoryLimit, IOLimit or
+// ClockOffset may return the previous handle, which still needs its undo.
 func Reserve(ctx context.Context, c *ceph.Container, kind Kind, key string) (Token, any, error) {
 	token, previous, err := get().Reserve(ctx, c, string(kind), key)
 	if err != nil {
@@ -246,6 +251,9 @@ type BlockDevice struct {
 	SizeBytes    int64
 }
 
+// CheckBlockDeviceOSD checks the default placement and storage before reservation.
+func CheckBlockDeviceOSD(c *ceph.Container) error { return get().CheckBlockDeviceOSD(c) }
+
 // AddBlockDeviceOSD adds one OSD whose BlueStore main device is device, in the
 // cluster's default placement, and waits for it to be up and in. The cluster
 // must use the default OSD storage. The caller owns the file, loop and
@@ -295,4 +303,22 @@ func JudgeDeviceChain(ctx context.Context, c *ceph.Container, device BlockDevice
 		}
 	}
 	return get().JudgeDeviceChain(ctx, c, device.HostPath, device.Major, device.Minor, device.SizeBytes, lease, raw)
+}
+
+// MirrorPeer checks the owner and configured peer of a mirror daemon.
+func MirrorPeer(home, peer *ceph.Container, id string) bool { return get().MirrorPeer(home, peer, id) }
+
+// ZoneTargets returns the layout, helper image and resident daemons under the topology lock.
+func ZoneTargets(ctx context.Context, c *ceph.Container, zone string, site, mirrorTargets bool) (ceph.ZoneLayout, string, []testcontainers.Container, error) {
+	return get().ZoneTargets(ctx, c, zone, site, mirrorTargets)
+}
+
+// EnrollZone enrolls a restarted daemon.
+func EnrollZone(ctx context.Context, c *ceph.Container, ctr testcontainers.Container) error {
+	return get().EnrollZone(ctx, c, ctr)
+}
+
+// CheckZoneCrash checks instance faults and returns a MON endpoint pin under the topology lock.
+func CheckZoneCrash(ctx context.Context, c *ceph.Container, id string) (func(ctx context.Context, verify bool) error, error) {
+	return get().CheckZoneCrash(ctx, c, id)
 }

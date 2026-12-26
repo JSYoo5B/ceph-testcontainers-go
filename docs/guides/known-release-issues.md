@@ -270,8 +270,8 @@ writes fail with `ENOSPC` instead.
 ### Cephx key types before Tentacle 20.2.4
 
 `ceph-authtool` has no `--key-type` and `monmaptool` no cipher options in
-20.2.0 to 20.2.3, so these releases generate only `aes` keys, as Squid does.
-`ceph.WithAuth` and `CreateClient` detect the options in the essential image:
+20.2.0 to 20.2.3, so these releases generate only `aes` keys, as Squid does before 19.2.6.
+`ceph.WithAuthConfig` and `CreateClient` detect the options in the essential image:
 they accept `aes` and refuse `aes256k` before any change with
 `ceph.ErrUnsupported`, naming `ceph-authtool --key-type` as the capability.
 
@@ -492,6 +492,27 @@ are too small, while GET returns every byte.
   20.2.4.
 - Evidence: `rgw_compressed_copy_accounting`.
 
+### Direct AMQP writes while the broker is unreachable
+
+An S3 write that notifies a direct AMQP topic waits while the gateway tries to
+reconnect to a broker that no longer answers. One gateway thread serves all
+AMQP connections, and its connection attempt has no timeout. The write
+completes with 200 once Linux gives up on the attempt, and its event is lost.
+A broker that refuses the connection causes no such wait.
+
+With a stopped broker container on a bridge network, the wait depends on when
+the gateway's ARP entry for the broker expires. Runs measured 14 seconds to
+2 minutes 16 seconds with the default Linux limit of six SYN retries. A client
+that times out earlier sees a failed request.
+
+- Affected: Squid 19.2.8, Tentacle 20.2.6 and Umbrella 21.2.2.
+- Guidance: give the client at least three minutes, or use a persistent topic,
+  whose writes do not wait for the broker. See
+  [Stop and recover the broker](../best-practices/rgw-events.md#stop-and-recover-the-broker).
+- Evidence: native research in
+  [#1811](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1811); no
+  case manual.
+
 ### Empty `x-amz-server-side-encryption`
 
 A PUT whose header is present with an empty value is treated as if the header
@@ -579,6 +600,10 @@ reply that the command's recent events retained had succeeded. Whether the
 arm64 signals, which have no resolved frame, are the same defect is not
 established.
 
+A `bucket stats` of a bucket with the default 11 shards also exited 139 once on
+Tentacle 20.2.6 on amd64 in CI. Its signal report was not recorded, so whether
+it is the same defect is not established.
+
 The Ceph source of these releases has a race that could explain the waits and the 20.2.5 amd64 signal.
 The recorded failures do not show which outcome occurred: the signal's stack gives the fault site but not whether the shard was freed before that reply, and the waiting commands recorded neither the list's element count nor the state of their wakeup.
 Without a coroutine of the caller, as in `radosgw-admin`, `cls_bucket_head` delivers the replies on a strand but sends the reads from the calling thread outside that strand.
@@ -595,6 +620,7 @@ not contain. The module does not repeat the command.
 
 - Affected: Tentacle 20.2.4 and Umbrella 21.2.0. The fatal signal was also
   recorded on Tentacle 20.2.5 on amd64; the wait was not looked for there.
+  Tentacle 20.2.6 on amd64 has one exit 139 without a signal report.
 - Not affected: Squid 19.2.5 in 23,014 commands on arm64; it was not run on
   amd64.
 - Guidance: give each `Gateway.Admin` call a context with its own deadline,
@@ -613,7 +639,9 @@ not contain. The module does not repeat the command.
   [#909](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/909) and
   [#469](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/469), and
   the 20.2.5 signal in
-  [#1493](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1493); no
+  [#1493](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1493) and
+  the 20.2.6 exit in
+  [#1838](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1838); no
   case manual.
 
 ### `radosgw-admin role list` beyond 100 roles
@@ -759,7 +787,7 @@ the current-version `Expiration` (or no header).
 
 ## RGW multisite
 
-### A bucket create forwarded to the metadata master on Squid 19.2.0 to 19.2.2
+### A bucket create forwarded to the metadata master before Squid 19.2.3
 
 A gateway that is not the realm's metadata master forwards an S3 bucket
 create to the master without the request body. It keeps the client's
@@ -769,19 +797,22 @@ the client receives `503 ServiceUnavailable`. A create that sets a
 `LocationConstraint` for the zonegroup of the zone it was sent to, which
 needs a body, cannot succeed.
 
-- Affected: Squid 19.2.1 and 19.2.2. Squid 19.2.0 forwards the create through
-  the same code.
+- Affected: Quincy 17.2.8, Reef 18.2.8 and Squid 19.2.1 and 19.2.2.
+  Squid 19.2.0 forwards the create through the same code.
 - Not affected: Squid 19.2.3 and 19.2.7.
-- Guidance: a test that creates a bucket in a non-master zonegroup of an
-  [`rgw/multisite`](rgw-multisite.md) realm, through that
-  zonegroup's gateway, needs a release that is not affected. On an affected
-  release there is no request that makes such a bucket.
+- Guidance: if a test sets `LocationConstraint` to create a bucket through
+  the gateway of a non-master zonegroup in an [`rgw/multisite`](rgw-multisite.md)
+  realm, use an unaffected release.
+  On Squid 19.2.0 to 19.2.2 there is no request that makes such a bucket.
 - Evidence: `TestMultiClusterRGWZonegroupsAndRemovalTopology` fails at the
   `eu` bucket create on 19.2.1 and 19.2.2 and passes on 19.2.3 and 19.2.7.
   With `debug_rgw` 20 the 19.2.2 master logs `empty payload checksum mismatch`
   for the forwarded `PUT`; on 19.2.1 the master answers the forwarded `PUT`
   with the same `400`. The release tags show the empty forwarded body in
   19.2.0 to 19.2.2 and the body kept from 19.2.3 on. 19.2.0 has not been run.
+  On 17.2.8 and 18.2.8 the test and its host-network variant fail at the same
+  request: the master answers the forwarded `PUT` with `400`, and the release
+  tags show the same empty forwarded body.
 
 ### A bucket's object lock rule in other zones
 
@@ -821,20 +852,16 @@ of its own `radosgw-admin` commands differently instead.
 
 - Affected: Squid 19.2.6.
 - Not affected: Squid 19.2.5, whose RGW accepts the unsigned header; Squid
-  19.2.7, the Squid release CI runs, whose `radosgw-admin` signs it; Tentacle
+  19.2.7, whose `radosgw-admin` signs it; Tentacle
   20.2.4, which starts a secondary zone although its RGW has the same check.
-- Guidance: for an image of the affected release, build the test binary with
-  the [`ceph_bug_79803`](bug-compatibility.md#ceph_bug_79803) tag, for
-  example `go test -tags=all,ceph_bug_79803`. `multisite.Run` then starts a
-  secondary zone there, and the gateways verify every request, the SUT's
-  included, as the release does. Without the tag `multisite.Run` fails on
-  19.2.6 with the error above. Leave the tag out for every other release.
-- Evidence: `TestMultiClusterRGWMultisite` and `TestHostNetworkRGWMultisite`
-  (`internal/integration/rgw`), in builds with and without the tag; a
-  Periodic sample runs the first on 19.2.5, 19.2.6 and 19.2.7, and builds
-  the 19.2.6 cell with the tag (see
-  [Periodic runs](../contributing/ci.md#selection-evidence-and-failure-routing));
-  no case manual.
+- Guidance: for official 19.2.6 images use `go test -tags=all,ceph_bug_74579,ceph_bug_79803`.
+  [ceph_bug_79803](bug-compatibility.md#ceph_bug_79803) changes CLI signing for realm bootstrap.
+  With that tag alone a bucket PUT through the secondary can still return 403.
+  [ceph_bug_74579](bug-compatibility.md#ceph_bug_74579) changes outbound signing on secondary gateways.
+  Incoming request verification stays enabled. Select only the workarounds needed by a custom build.
+- Evidence: `TestMultiClusterRGWMultisite` (bridge) and `TestHostNetworkRGWMultisite` (host) exercised bootstrap with and without the CLI workaround.
+  `TestHostNetworkRGWZonegroupsAndRemovalTopology` exercised forwarding on 19.2.6 with both tags.
+  [Periodic](../contributing/ci.md#selection-evidence-and-failure-routing) selects both for 19.2.6 and samples the bridge test alongside 19.2.5, 19.2.7 and 19.2.8.
 
 ### Data sync after a source that did not answer for longer than the sync lease period
 

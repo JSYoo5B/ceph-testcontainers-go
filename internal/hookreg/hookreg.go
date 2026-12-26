@@ -1,8 +1,9 @@
 // Package hookreg holds the hooks that package ceph registers for the rbd,
 // cephfs and rgw packages, for the fault and override operations, for the
 // diagnostics and finalize packages and for ceph/preflight, the hooks that
-// package rgw registers for rgw/multisite, and the values that cross a hook
-// in both directions. It imports nothing, so ceph
+// package rgw registers for rgw/multisite, the snapshot hook that rbd/krbd
+// registers for diagnostics and the values that cross a hook in both
+// directions. It imports nothing, so ceph
 // can register its hooks without importing internal/servicehook,
 // internal/faulthook, internal/overridehook, ceph/internal/evidencehook or
 // ceph/preflight, which import ceph and give the hooks their typed form.
@@ -63,3 +64,6 @@ type DebugGeneration struct {
 	// Running and Paused are the container states that Docker reports.
 	Running, Paused bool
 }
+
+// KRBD is the fixture snapshot function registered by krbd for diagnostics.
+var KRBD any

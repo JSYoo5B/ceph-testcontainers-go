@@ -15,7 +15,7 @@ import (
 // advances the test while the SUT keeps writing checkpoints. The destination
 // bytes are still compared separately. This example is compiled, not run.
 func ExampleContainer_WatchDirectory() {
-	const image = "quay.io/ceph/ceph:v20.2.5"
+	const image = "quay.io/ceph/ceph:v20.2.6"
 	ctx := context.Background()
 	var clusters [2]*cephfs.Container
 	for i := range clusters {

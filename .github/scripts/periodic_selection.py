@@ -41,6 +41,9 @@ ENTRY_OVERHEAD_SECONDS = 40  # compilation, test images and cleanup
 # Measured mean native seconds of a started periodic entry, for a draw
 # without any observed cost (no counters, or counters that cannot be read).
 FALLBACK_NATIVE_SECONDS = 185
+# Share of the observed means that the charge of a candidate without its own
+# timing observation is at least: 9 of 10, the upper decile.
+UNOBSERVED_QUANTILE = (9, 10)
 # Cells (release and image source) a draw takes: one supported-release
 # cell, the others from every cell, supported or historical.
 CELLS = 3
@@ -108,9 +111,12 @@ def patch_inventory():
     data = json.loads((ROOT / '.github/ceph-discovery-images.json').read_text())
     if data.get('schema') != 2 or data.get('scope') != 'patch_discovery_not_support':
         raise ValueError('invalid discovery image inventory')
+    lines = {line.representative.rsplit('.', 1)[0]: line.codename for line in images.LINES}
     for release, row in data['releases'].items():
         if not re.fullmatch(r'\d+\.\d+\.\d+', release):
             raise ValueError('invalid discovery release')
+        if not row.get('codename') or lines.get(release.rsplit('.', 1)[0]) != row['codename']:
+            raise ValueError('release outside discovery policy')
         if not isinstance(row.get('cpu_baseline'), dict) or set(row.get('sources') or ()) != set(SOURCES):
             raise ValueError('a discovery row needs a CPU baseline and both image sources')
         for source, chosen in row['sources'].items():
@@ -131,7 +137,7 @@ def bug_compatibility(release):
 def aggregate_plan(release, source):
     """Whether a plan runs one aggregate for every role: the upstream source
     and a release without published role images."""
-    return source == 'upstream' or release not in images.RELEASES
+    return source == 'upstream' or release not in images.qualifying_versions()
 
 def optional_roles(item):
     return sorted(set(images.parse_roles(item['profile']['image_roles'] or 'essential')) & set(images.OPTIONAL_ROLE_ENV))
@@ -305,12 +311,22 @@ def split(size):
 
 def expected_seconds(candidates, rows):
     """Expected native seconds of each candidate: its observed mean, else the
-    median observed mean of the other candidates, else
-    FALLBACK_NATIVE_SECONDS; never more than its native bound."""
+    UNOBSERVED_QUANTILE of the observed means of the other candidates, else
+    FALLBACK_NATIVE_SECONDS; never more than its native bound.
+
+    An unobserved candidate's cost is unknown, not typical. Charging it the
+    median let first fit decreasing pack every unobserved candidate, all at
+    one equal cost, into groups of their own, so their errors added up on
+    each of the three cells. The upper quantile of the observed means bounds
+    the charge so that most measured candidates cost no more."""
     observed = {key: rows[key]['native_seconds'] / rows[key]['timed_attempts']
                 for key in candidates if key in rows and rows[key]['timed_attempts']}
     means = sorted(observed.values())
-    fallback = means[len(means) // 2] if means else FALLBACK_NATIVE_SECONDS
+    numerator, denominator = UNOBSERVED_QUANTILE
+    # Nearest rank: the smallest observed mean that at least this share of
+    # the observed means does not exceed.
+    fallback = (means[-(-len(means) * numerator // denominator) - 1] if means
+                else FALLBACK_NATIVE_SECONDS)
     return {key: round(min(item['native_seconds'], observed.get(key, fallback)), 3)
             for key, item in candidates.items()}
 
@@ -447,12 +463,13 @@ def cell_pools():
     either aggregate it has, or its unavailable row when it has none, which
     then stays a visible outcome."""
     inventory = patch_inventory()
-    supported = [(release, 'pruned') for release in images.RELEASES]
-    supported += [(release, 'upstream') for release in images.RELEASES if release in inventory
+    current = images.qualifying_versions()
+    supported = [(release, 'pruned') for release in current]
+    supported += [(release, 'upstream') for release in current if release in inventory
                   and inventory[release]['sources']['upstream']['eligibility'] == 'available']
     historical = []
     for release, row in inventory.items():
-        if release in images.RELEASES:
+        if release in current:
             continue
         available = [s for s in SOURCES if row['sources'][s]['eligibility'] == 'available']
         historical += [(release, source) for source in available or ['pruned']]
@@ -474,7 +491,7 @@ def directed_entries(catalog, version):
     if version in ('19.2.2', '19.2.3'):
         profile = next(p for p in required if p['batch'] == 'discovery_schedule')
         return [selected_entry(catalog, profile, ['TestDiscoveryTrashScheduleBoundary'])]
-    if version in ('19.2.5', '19.2.6', '19.2.7'):
+    if version in ('19.2.5', '19.2.6', '19.2.7', '19.2.8'):
         name = 'TestMultiClusterRGWMultisite'
         profile = next(p for p in required if name in tags.selected_tests(catalog, p['package'], p['tags']))
         return [selected_entry(catalog, profile, [name])]

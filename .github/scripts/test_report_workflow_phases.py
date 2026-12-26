@@ -54,7 +54,7 @@ class WorkflowPhaseTests(unittest.TestCase):
         # The first run's failure is kept for the history row.
         self.assertEqual(result["failed_phases"], ["native"])
         self.assertEqual(result["native_retry"], "success")
-        self.assertIn("| Release retry of the failed tests | success |", reporter.summary(result))
+        self.assertIn("| Retry of the failed tests | success |", reporter.summary(result))
         for retry, level in (("success", "::warning "), ("failure", "::error "), ("", "::error ")):
             with self.subTest(retry=retry), temporary_working_directory(), \
                     patch.dict(os.environ, environment(SCENARIO_NATIVE_OUTCOME="failure",

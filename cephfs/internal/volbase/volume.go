@@ -16,6 +16,7 @@ import (
 	"errors"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/fsbase"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 )
 
 // Volume is the private identity of one owned subvolume or group, captured
@@ -89,7 +90,7 @@ func admit(ctx context.Context, core *fsbase.Core) (context.Context, int64, func
 // fixture.
 func (v *Volume) CheckIdentity(fsID int64, currentPath, createdAt string) error {
 	if v.FilesystemID != fsID || v.Path != currentPath || v.CreatedAt != createdAt {
-		return errors.New("CephFS resource was replaced outside this fixture; refusing mutation")
+		return servicehook.Invalid(errors.New("CephFS resource was replaced outside this fixture; refusing mutation"))
 	}
 	return nil
 }

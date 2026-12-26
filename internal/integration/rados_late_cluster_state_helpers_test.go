@@ -24,11 +24,11 @@ import (
 )
 
 // The late phase of TestRADOSMutationContracts holds an OSD dispatch delay
-// (probability 1) while an independent reader polls with a ten second
-// operation timeout. When one of the reader's calls times out, the client
+// through the three writer calls, then releases it while an independent
+// reader observes with a 30 second operation timeout. When one of the reader's calls times out, the client
 // checkpoint records the call but nothing about the cluster at that moment.
 // The helpers below add a bounded, read-only record of the cluster before the
-// delay is held and again, before it is released, when the late phase fails.
+// delay is held and again when the late phase fails.
 // They read the MON's OSDMap and status and osd.0's admin socket. They never
 // mutate anything, never retry a client operation and never turn a missing,
 // null or mistyped field into a value that counts as evidence.

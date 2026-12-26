@@ -7,6 +7,7 @@ package integration_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"slices"
 	"strconv"
@@ -22,11 +23,10 @@ import (
 )
 
 const (
-	// The owned tmpfs is four times the OSD's logical block length, so the
+	// The owned tmpfs is at least twice the OSD's logical block length, so the
 	// filesystem keeps room when BlueStore runs out.
-	logicalCeiling   = int64(1 << 30)
-	logicalBlockSize = int64(256 << 20)
-	logicalPool      = "logical-capacity"
+	logicalCeiling = int64(1 << 30)
+	logicalPool    = "logical-capacity"
 )
 
 // logicalWrites writes up to COUNT objects of SIZE bytes named PREFIX-N, sleeps
@@ -98,13 +98,15 @@ print(json.dumps({"total": v.f_blocks * v.f_frsize, "avail": v.f_bavail * v.f_fr
 // cluster's owned tmpfs. The block-device fault test reuses its write,
 // readback and restart steps with its own OSD and pool.
 type logicalEnv struct {
-	cluster *ceph.Container
-	pool    string
-	osd     *ceph.OSDContainer
-	docker  *mobycl.Client
-	keeper  string
-	client  testcontainers.Container
-	acked   []attachMutation
+	largeWAL     bool
+	hexExpansion bool
+	cluster      *ceph.Container
+	pool         string
+	osd          *ceph.OSDContainer
+	docker       *mobycl.Client
+	keeper       string
+	client       testcontainers.Container
+	acked        []attachMutation
 }
 
 func newLogicalEnv(t *testing.T, ctx context.Context) *logicalEnv {
@@ -116,7 +118,7 @@ func newLogicalEnv(t *testing.T, ctx context.Context) *logicalEnv {
 	t.Cleanup(func() { _ = docker.Close() })
 	image, opts := harness.IntegrationImages(t)
 	opts = append(opts, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithNoInitialOSDs().WithPoolDefaults(1, 1)),
-		ceph.WithOSDStorage(ceph.OSDStorage{}.WithStartupBenchmark(ceph.OSDBenchmarkSkip).WithInMemory(logicalCeiling).WithBlockSize(logicalBlockSize)))
+		ceph.WithOSDStorage(ceph.OSDStorage{}.WithStartupBenchmark(ceph.OSDBenchmarkSkip).WithInMemory(logicalCeiling).WithBlockSize(int64(256<<20))))
 	cluster, err := ceph.Run(ctx, image, opts...)
 	if cluster != nil {
 		t.Cleanup(func() {
@@ -134,7 +136,12 @@ func newLogicalEnv(t *testing.T, ctx context.Context) *logicalEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env := &logicalEnv{cluster: cluster, pool: logicalPool, osd: osd, docker: docker.Client, keeper: attachedKeeper(t, ctx, docker.Client, osd), client: harness.ToolkitContainer(t, cluster)}
+	env := &logicalEnv{
+		largeWAL:     harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityLargeWAL),
+		hexExpansion: harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityBlueFSHexExpansion),
+		cluster:      cluster, pool: logicalPool, osd: osd, docker: docker.Client,
+		keeper: attachedKeeper(t, ctx, docker.Client, osd), client: harness.ToolkitContainer(t, cluster),
+	}
 	if _, err := cluster.CreatePool(ctx, ceph.PoolConfig{Name: logicalPool, Application: "rados", Replicas: 1, MinSize: 1, PGNum: 8}); err != nil {
 		t.Fatal(err)
 	}
@@ -218,11 +225,13 @@ const (
 
 const logicalSettle = 20 * time.Second
 
-// logicalBlueFSMountMarkers are the two aborts of a store that cannot give
-// BlueFS space at mount, both observed natively on Tentacle 20.2.4: RocksDB
+// logicalBlueFSMountMarkers are the aborts of a store that cannot give BlueFS
+// space at mount. Two were observed natively on Tentacle 20.2.4: RocksDB
 // through BlueRocksEnv ("unrecognized error code"), and BlueFS itself
-// (BlueFS.cc, "bluefs enospc").
-var logicalBlueFSMountMarkers = []string{"BlueRocksEnv", "bluefs enospc"}
+// (BlueFS.cc, "bluefs enospc"). The third was observed on Reef 18.2.5: with no
+// 64 KiB unit left BlueFS falls back to 4 KiB units, and closing such a file
+// fails the alignment assertion of BlueFS::truncate.
+var logicalBlueFSMountMarkers = []string{"BlueRocksEnv", "bluefs enospc", "ceph_assert(cut_off == p->length)"}
 
 // upFrom is the OSDMap epoch from which the OSD is up, or 0 while it is down.
 func (e *logicalEnv) upFrom(t *testing.T, ctx context.Context) int {
@@ -295,17 +304,22 @@ func (e *logicalEnv) restart(t *testing.T, parent context.Context) (string, []st
 // store, which lets BlueFS and the allocator take a grown block file. It runs
 // in the keeper, which holds the owned volume and runs the essential image;
 // the essential role ships the tool.
-func (e *logicalEnv) expand(t *testing.T, ctx context.Context) map[string]any {
+func (e *logicalEnv) expand(t *testing.T, ctx context.Context, before, after int64) map[string]any {
 	t.Helper()
 	dir := attachedKeeperDir + "/ceph-" + strconv.Itoa(e.osd.ID)
 	data := attachedDockerExec(t, ctx, e.docker, e.keeper, "ceph-bluestore-tool", "bluefs-bdev-expand", "--path", dir)
 	var kept []string
 	for _, line := range strings.Split(string(data), "\n") {
-		if strings.Contains(line, "size") || strings.Contains(line, "Expanding") {
+		if strings.Contains(line, "size") || strings.Contains(line, "Expanding") || strings.Contains(line, "expanding  from") {
 			kept = append(kept, strings.TrimSpace(line))
 		}
 	}
-	if !slices.ContainsFunc(kept, func(line string) bool { return strings.Contains(line, "size updated to") }) {
+	updated := slices.ContainsFunc(kept, func(line string) bool { return strings.Contains(line, "size updated to") })
+	if e.hexExpansion {
+		// The older tool reports the old and new byte counts in hex.
+		updated = slices.Contains(kept, fmt.Sprintf("1 : expanding  from %#x to %#x", before, after))
+	}
+	if !updated {
 		t.Fatalf("ceph-bluestore-tool did not expand the store: %s", data)
 	}
 	return map[string]any{"output": kept}
@@ -327,13 +341,21 @@ func (e *logicalEnv) recover(t *testing.T, ctx context.Context) map[string]any {
 			t.Fatalf("the restarted OSD aborted for another reason: %v", log)
 		}
 		dir := attachedKeeperDir + "/ceph-" + strconv.Itoa(e.osd.ID)
-		out := attachedDockerExec(t, ctx, e.docker, e.keeper, "python3", "-I", "-c", logicalGrow, dir, strconv.FormatInt(logicalBlockSize/2, 10))
-		var grow struct{ RC int }
-		if err := json.Unmarshal([]byte(harness.LastJSONLine(string(out))), &grow); err != nil || grow.RC != 0 {
+		extra := int64(128 << 20)
+		if e.largeWAL {
+			// Leave room for another 282 MiB WAL allocation at mount.
+			extra = 384 << 20
+		}
+		out := attachedDockerExec(t, ctx, e.docker, e.keeper, "python3", "-I", "-c", logicalGrow, dir, strconv.FormatInt(extra, 10))
+		var grow struct {
+			RC            int
+			Before, After int64
+		}
+		if err := json.Unmarshal([]byte(harness.LastJSONLine(string(out))), &grow); err != nil || grow.RC != 0 || grow.Before != int64(256<<20) || grow.After != grow.Before+extra {
 			t.Fatalf("grow the block: %v: %s", err, out)
 		}
 		record["grow"] = json.RawMessage(harness.LastJSONLine(string(out)))
-		record["expand"] = e.expand(t, ctx)
+		record["expand"] = e.expand(t, ctx, grow.Before, grow.After)
 		if outcome, log = e.restart(t, ctx); outcome != restartBooted {
 			record["expanded_restart_log"] = log
 			t.Fatalf("the OSD did not boot after the expansion: %v", log)
@@ -433,7 +455,7 @@ func logicalDFSummary(df []byte) any {
 	return parsed.Nodes
 }
 
-// The BlueStore logical-capacity runs of issue 63. One OSD's sparse 256 MiB
+// The BlueStore logical-capacity runs of issue 63. One OSD's sparse
 // block file stands on the cluster's owned 1 GiB tmpfs, so the filesystem
 // keeps room and the refusal must come from a policy or from BlueStore's own
 // allocator. Each phase's receipt goes through judgeLogicalPhase.
@@ -453,7 +475,7 @@ func logicalDFSummary(df []byte) any {
 // file is grown and expanded with ceph-bluestore-tool, the OSD boots, and
 // every acknowledged write reads back.
 func TestBlueStoreLogicalCapacity(t *testing.T) {
-	receipt := map[string]any{"ceiling": logicalCeiling, "block_size": logicalBlockSize}
+	receipt := map[string]any{"ceiling": logicalCeiling, "block_size": int64(256 << 20)}
 	defer func() {
 		data, _ := json.Marshal(receipt)
 		t.Logf("BLUESTORE_LOGICAL_CAPACITY_RECEIPT %s", data)

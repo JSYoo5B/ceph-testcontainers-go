@@ -6,6 +6,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
 )
 
 func TestSerializedTopologyMutationQueuedDeadline(t *testing.T) {
@@ -70,12 +72,8 @@ func TestSerializedAuxiliaryCleanupQueuedDeadline(t *testing.T) {
 func assertContextLockQueued(t *testing.T, mutex *sync.Mutex, operation func(context.Context) error) {
 	t.Helper()
 	mutex.Lock()
-	locked := true
-	defer func() {
-		if locked {
-			mutex.Unlock()
-		}
-	}()
+	release := clustertest.GateRelease(t, mutex.Unlock, mutex.TryLock, mutex.Unlock)
+	defer release()
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
 	result := make(chan error, 1)
@@ -87,18 +85,26 @@ func assertContextLockQueued(t *testing.T, mutex *sync.Mutex, operation func(con
 		}
 	case <-time.After(500 * time.Millisecond):
 		// Release before failing so a regression leaves no abandoned worker.
-		mutex.Unlock()
-		locked = false
+		release()
 		select {
 		case _ = <-result:
 		case <-time.After(time.Second):
 		}
 		t.Fatal("queued operation did not honor its short caller deadline")
 	}
-	if mutex.TryLock() {
-		mutex.Unlock()
-		t.Fatal("operation stole or unlocked the busy fixture gate")
+	release()
+}
+
+func TestZoneAndReplicationQueuesHonorCancellation(t *testing.T) {
+	b := &zoneBoundary{}
+	home, peer := &Container{}, &Container{boundary: b}
+	r := residents(home)
+	assertContextLockQueued(t, &r.Mutex, func(ctx context.Context) error { return (serviceHooks{}).ManagerPeer(ctx, home, peer, "daemon", true) })
+	assertContextLockQueued(t, &b.mu, func(ctx context.Context) error { _, err := b.layout(ctx); return err })
+	assertContextLockQueued(t, &b.mu, func(ctx context.Context) error { return b.enrollID(ctx, "daemon", false) })
+	assertContextLockQueued(t, &b.mu, func(ctx context.Context) error { _, _, err := b.router(ctx, "zone", ""); return err })
+	assertContextLockQueued(t, &b.mu, func(ctx context.Context) error { errs, _ := b.close(ctx); return errors.Join(errs...) })
+	if b.closed || len(r.peers) != 0 {
+		t.Fatal("canceled queue changed boundary or peer state")
 	}
-	mutex.Unlock()
-	locked = false
 }

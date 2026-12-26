@@ -64,14 +64,8 @@ func (s *cephFSOriginalScope) sameFixture(allowClearedPeer bool) bool {
 	return peer && m.pair == s.pair
 }
 
-// directoryPolicy reads the source filesystem's native directory policy with
-// the strict ls decoder. operation names the receipt in a query error.
-func (s *cephFSOriginalScope) directoryPolicy(ctx context.Context, operation string) (map[string]bool, error) {
-	data, err := s.pair.source.Ceph(ctx, "fs", "snapshot", "mirror", "ls", s.pair.sourceFilesystem)
-	if err != nil {
-		return nil, cephFSObserveQuery("read original CephFS "+operation+" policy", err)
-	}
-	return decodeCephFSDirectoryPolicy(data)
+func (s *cephFSOriginalScope) directoryPolicy(ctx context.Context, operation, directory string) (map[string]bool, error) {
+	return readDirectoryPolicy(ctx, s.pair, "read original CephFS "+operation+" policy", s.mirror.directories.known(directory))
 }
 
 // cephFSDaemonSession is one daemon's filesystem session as its admin socket

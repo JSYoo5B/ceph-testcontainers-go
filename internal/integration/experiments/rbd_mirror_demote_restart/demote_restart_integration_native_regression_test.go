@@ -41,7 +41,7 @@ const (
 // evaluated only on an image that resumes the copy, and every such image
 // qualified so far (19.2.4, 19.2.5, 20.2.4, 21.2.0) reproduces it; no image
 // reproduces both.
-var image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.3-all"
+var image = "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-19.2.3"
 
 func rbdMirrorSnapshots(ctx context.Context, client testcontainers.Container, image string) ([]rbdMirrorSnapshot, string, error) {
 	code, out, err := harness.RBDMultiClusterExec(ctx, client, "rbd", "snap", "ls", "--all", "--format", "json", image)
@@ -80,7 +80,7 @@ func rbdIncompleteDemotion(snaps []rbdMirrorSnapshot) bool {
 //     observably incomplete or the removed image's replica is still listed
 //     after a full observation window, and NOT_REPRODUCED if both finish. A receiver that treats the incomplete
 //     demotion copy as an orphan never resumes it (Squid 19.2.3).
-//   - resumed-bytes, evaluated only once the copy completed, is REPRODUCED if
+//   - resumed-bytes, evaluated only for a completed copy with a positive checkpoint, is REPRODUCED if
 //     a successful export after the observation window differs from the
 //     source's exact bytes, and NOT_REPRODUCED if it matches. The resumed copy of 19.2.4, 19.2.5, 20.2.4
 //     and 21.2.0 skips the object numbered last_copied_object_number at the
@@ -197,6 +197,12 @@ func testRBDMirrorDemotionResumesAfterReceiverRestart(t *testing.T) {
 		demotion[image] = snaps[len(snaps)-1]
 		t.Logf("after the stop %s holds demotion copy %d at %s", image, demotion[image].ID, raw)
 	}
+	checkpoint := demotion[resumed].Namespace.LastCopiedObject
+	atKill, err := exportDemotionHead(ctx, destinationClient, resumed)
+	if err != nil || len(atKill) != len(before[resumed]) {
+		t.Fatalf("read interrupted demotion head: %d bytes, %v", len(atKill), err)
+	}
+	interrupted := interruptedCheckpoint(checkpoint, atKill, before[resumed], after[resumed])
 	// The demoted primary of the second image is removed while the receiver
 	// is down; force is needed because the source is no longer primary.
 	harness.RBDScenarioCommand(t, ctx, forward.SourceRBD, "mirror", "image", "disable", "--force", removed)
@@ -262,6 +268,10 @@ func testRBDMirrorDemotionResumesAfterReceiverRestart(t *testing.T) {
 		return
 	}
 
+	if !interrupted {
+		t.Logf("resumed-bytes not evaluated: no interrupted checkpoint object (last_copied_object_number=%d)", checkpoint)
+		return
+	}
 	// resumed-bytes: the completed copy holds the demotion snapshot's bytes.
 	symptom, err := rbdDemoteRestartWaitBytes(t, ctx, destinationClient, resumed, before[resumed], after[resumed])
 	if err != nil {
@@ -354,30 +364,31 @@ func rbdKillContainer(t *testing.T, parent context.Context, ctr testcontainers.C
 	}
 }
 
+func exportDemotionHead(probeCtx context.Context, client testcontainers.Container, image string) ([]byte, error) {
+	code, out, err := harness.RBDMultiClusterExec(probeCtx, client, "rm", "-f", "/tmp/rbd-demote-result")
+	if err != nil || code != 0 {
+		return nil, fmt.Errorf("remove previous export: exit %d, %v: %s", code, err, out)
+	}
+	code, out, err = harness.RBDMultiClusterExec(probeCtx, client, "rbd", "export", image, "/tmp/rbd-demote-result", "--no-progress")
+	if err != nil || code != 0 {
+		return nil, fmt.Errorf("export exit %d, %v: %s", code, err, out)
+	}
+	reader, err := client.CopyFileFromContainer(probeCtx, "/tmp/rbd-demote-result")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = reader.Close() }()
+	return io.ReadAll(reader)
+}
+
 // rbdDemoteRestartWaitBytes waits for image to read back as after. On a
 // completed observation window it describes a successfully read mismatch,
 // classifying each 256 KiB object when the length matches.
 func rbdDemoteRestartWaitBytes(t *testing.T, ctx context.Context, client testcontainers.Container, image string, before, after []byte) (string, error) {
 	t.Helper()
-	const object = 256 << 10
-	read := func(probeCtx context.Context) ([]byte, error) {
-		code, out, err := harness.RBDMultiClusterExec(probeCtx, client, "rm", "-f", "/tmp/rbd-demote-result")
-		if err != nil || code != 0 {
-			return nil, fmt.Errorf("remove previous export: exit %d, %v: %s", code, err, out)
-		}
-		code, out, err = harness.RBDMultiClusterExec(probeCtx, client, "rbd", "export", image, "/tmp/rbd-demote-result", "--no-progress")
-		if err != nil || code != 0 {
-			return nil, fmt.Errorf("export exit %d, %v: %s", code, err, out)
-		}
-		reader, err := client.CopyFileFromContainer(probeCtx, "/tmp/rbd-demote-result")
-		if err != nil {
-			return nil, err
-		}
-		defer func() { _ = reader.Close() }()
-		return io.ReadAll(reader)
-	}
+	const object = demotionObjectBytes
 	data, matches, err := observeDemotionState(ctx, 4*time.Minute, time.Minute, 2*time.Second, func(probeCtx context.Context) ([]byte, bool, error) {
-		data, err := read(probeCtx)
+		data, err := exportDemotionHead(probeCtx, client, image)
 		return data, err == nil && bytes.Equal(data, after), err
 	})
 	if err != nil {

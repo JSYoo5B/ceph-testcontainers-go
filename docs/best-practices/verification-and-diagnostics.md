@@ -16,6 +16,7 @@ that do not show their own `Run` use the fixture named in the scenario
 (`cluster`, `observer`, `final`).
 
 Set `cephImage` to the [official image for the release under test](../guides/releases-and-images.md#choosing-an-image).
+For the verification example, set `clientImage` to the client role image or reuse the aggregate image.
 Use a package-level constant when a helper also starts containers.
 
 ## Fail the test on unexpected daemon events and keep an archive
@@ -51,12 +52,13 @@ func TestWithVerification(t *testing.T) {
 	// The window starts here. Expected events are listed; anything else
 	// fails the test after it ran.
 	if _, err := final.Verify(ctx, finalize.VerificationConfig{
-		// The MON, not the stopped OSD, reports health checks.
+		// Require evidence that the MON reported the flag.
 		Logs: []finalize.LogExpectation{{
-			Name:    "planned OSD stop",
-			Daemon:  "mon.a",
-			Event:   finalize.LogClusterWarning,
-			Pattern: `\(OSD_DOWN\)`,
+			Name:     "planned noout",
+			Daemon:   "mon.a",
+			Event:    finalize.LogClusterWarning,
+			Pattern:  `\(OSDMAP_FLAGS\)`,
+			Required: true, MinCount: 1,
 		}},
 	}); err != nil {
 		t.Fatal(err)
@@ -64,7 +66,7 @@ func TestWithVerification(t *testing.T) {
 
 	// Caller-owned containers the archive should still see are removed
 	// through the finalization, after the archive is written.
-	client, err := testcontainers.Run(ctx, cephImage,
+	client, err := testcontainers.Run(ctx, clientImage,
 		cluster.WithClient(), ceph.WithIdleEntrypoint())
 	final.Cleanup("client", func(ctx context.Context) error {
 		if client == nil {
@@ -83,9 +85,23 @@ func TestWithVerification(t *testing.T) {
 	}
 	final.Check("cluster clean", observer.WaitForClean)
 
+	noout, err := override.SetOSDFlag(ctx, cluster, ceph.OSDFlagNoOut, true)
+	if err != nil {
+		t.Fatal(err)
+	}
 	// ... run the SUT ...
+	if err := noout.Restore(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := observer.WaitForClean(ctx); err != nil {
+		t.Fatal(err)
+	}
 }
 ```
+
+Keep the daemons running and clear the flag before verification ends.
+Stopping an OSD can raise both OSD_DOWN and OSD_HOST_DOWN and prevent the clean check from passing.
+Restarting it leaves a gap in the log window even after health recovers.
 
 How the verification decides:
 
@@ -106,8 +122,9 @@ How the verification decides:
 - The outcome is `VerificationUnexpected`, `VerificationIncomplete` or
   `VerificationClean`. Unexpected and incomplete fail the test. An observation
   that could not be completed is a gap, never clean: a restarted or removed
-  container, a log driver other than a non-rotating `json-file`, a log stream
-  over `MaxLogBytes`, a crash without its done marker, and more.
+  container, `mode=non-blocking` with any driver, a driver other than
+  non-rotating `json-file`, a log stream over `MaxLogBytes`, a crash without
+  its done marker, and more.
 - Clean is evidence for the reported sources and window only, not proof that
   no daemon failed. Bootstrap before the activation and the cleanups after the
   check are outside the window, and only the daemons' output is observed.
@@ -133,6 +150,98 @@ Record an `override.SetDebugLevel` window in the manifest with
 `TrackDebugLevel`. Adding a step after finalization has started fails the
 test. The archive layout and the manifest fields are in
 [Ceph operations](../guides/ceph-operations.md#failure-archive-and-post-test-verification).
+
+## Deep-scrub one pool at cleanup
+
+A successful read can hide a bad replica. Log and crash verification alone
+cannot detect that difference. To check only `app-data`, opt in with a
+`Check` on the same finalization. In the example above, set `PGNum: 8`
+on the pool and replace the registration block with this one.
+
+```go
+final, finalErr := finalize.TerminateOnCleanup(t, cluster, finalize.Config{
+	Archive:      true,
+	CheckTimeout: 3 * time.Minute,
+})
+if err != nil {
+	t.Fatal(err)
+}
+if finalErr != nil {
+	t.Fatal(finalErr)
+}
+final.Check("deep scrub app-data", func(ctx context.Context) error {
+	return deepScrubPool(ctx, cluster, "app-data")
+})
+```
+
+Restore faults and let recovery finish before the checks start. Use
+`WaitForClean` after restoring availability in the test body. A later
+`t.Cleanup` also runs before finalization, whereas `final.Cleanup` runs
+after checks. Register the scrub before any general clean-state check.
+If a background scrub has already found damage, waiting for exactly
+`active+clean` can exhaust the budget before the check reports the object.
+The helper accepts `active+clean+inconsistent`. Keep the pool layout stable
+while it runs.
+
+```go
+// deepScrubPool deep-scrubs every PG of one pool in turn and returns an error
+// that names each inconsistent object. It repairs nothing.
+func deepScrubPool(ctx context.Context, cluster *ceph.Container, name string) error {
+	pool, err := cluster.Pool(ctx, name)
+	if err != nil {
+		return err
+	}
+	observer, err := ceph.Observe(cluster)
+	if err != nil {
+		return err
+	}
+	snapshot, err := pool.PGs(ctx)
+	if err != nil {
+		return err
+	}
+	if !snapshot.PGReady || len(snapshot.PGs) == 0 ||
+		len(snapshot.PGs) != snapshot.PoolBefore.PGNum || len(snapshot.PGs) != snapshot.PoolAfter.PGNum {
+		return fmt.Errorf("pool %s: no complete PG report", name)
+	}
+	for _, pg := range snapshot.PGs {
+		if pg.StatsInvalid || !strings.HasPrefix(pg.State, "active+clean") {
+			return fmt.Errorf("PG %s is %s: restore faults and wait for a clean pool first", pg.PGID, pg.State)
+		}
+	}
+	var found []error
+	for _, pg := range snapshot.PGs {
+		if err := cluster.DeepScrubPG(ctx, pg.PGID); err != nil {
+			return errors.Join(append(found, fmt.Errorf("deep scrub PG %s: %w", pg.PGID, err))...)
+		}
+		objects, err := observer.PGInconsistencies(ctx, pg.PGID)
+		if err != nil {
+			return errors.Join(append(found, fmt.Errorf("read inconsistencies of PG %s: %w", pg.PGID, err))...)
+		}
+		for _, object := range objects {
+			found = append(found, fmt.Errorf("PG %s object %q namespace %q: object errors %v, shard errors %v, shards %+v",
+				pg.PGID, object.Name, object.Namespace, object.Errors, object.UnionShardErrors, object.Shards))
+		}
+	}
+	return errors.Join(found...)
+}
+```
+
+A failed scrub or observation fails the check. Each inconsistency names
+the PG, object and shard errors, including the OSD that reported them.
+The check never calls `RepairPG`. To exercise it, inject a data error with
+`fault.InjectObjectDataError` on a non-primary replica of a replicated
+object. A read can repair a primary error before the scrub sees it.
+
+All checks share one `Config.CheckTimeout` (default 2 minutes, maximum
+10 minutes). They run in order, and this helper scrubs one PG at a time.
+Allow 15 seconds per small PG as a starting budget for the scrub, MGR
+report and read. Eight PGs then leave one minute for other checks in this
+example. Measure with your data and keep the PG count small. Each
+`DeepScrubPG` also respects the startup timeout (default 3 minutes) and
+the remaining check deadline. An unavailable primary or ongoing recovery
+can prevent progress. `noscrub` and `nodeep-scrub` restrict scheduled
+scrubs. An explicit deep scrub completed with both flags set on Squid,
+Tentacle and Umbrella.
 
 ## Collect diagnostics without a finalization
 
@@ -352,11 +461,12 @@ Goal: see a fault's health check appear while the SUT runs, without a sleep.
 `Observer.WatchHealth` polls the health checks and sends an event for each
 appearance, clearing, severity, count or mute change. Its first read is the
 baseline, buffered before `WatchHealth` returns, so receive it before
-triggering the change. This fragment uses `cluster` and `observer` from the
-scenarios above.
+triggering the change. Use a separate cluster and observer for this fault so the stopped daemon stays outside the verification window above.
 
 ```go
-watch, err := observer.WatchHealth(ctx, ceph.WatchConfig{Interval: 2 * time.Second})
+watchCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+defer cancel()
+watch, err := observer.WatchHealth(watchCtx, ceph.WatchConfig{Interval: 2 * time.Second})
 if err != nil {
 	t.Fatal(err)
 }
@@ -372,13 +482,18 @@ grace := 10 * time.Second
 if err := osds[0].Stop(ctx, &grace); err != nil {
 	t.Fatal(err)
 }
+seen := false
 for event := range watch.Events() {
 	if event.Kind == ceph.WatchGap {
 		continue // a failed read, never a healthy observation
 	}
 	if check, ok := event.Payload.Checks["OSD_DOWN"]; ok && !check.Muted {
+		seen = true
 		break
 	}
+}
+if !seen {
+	t.Fatalf("watch ended before OSD_DOWN: %v", watch.Stop())
 }
 ```
 
@@ -507,18 +622,18 @@ failover and the other MGR modules are on [Manager Modules and Dashboard](manage
 Goal: a test reacts to why a fixture call failed, the same way on every
 supported release.
 
-Every package reports classified failures with five categories, matched with
-`errors.Is`:
+Use `errors.Is` to match the six error categories.
 
 | Category | Meaning |
 | --- | --- |
 | `ceph.ErrInvalidRequest` | Malformed arguments, or an operation that the state of the cluster or of the resource forbids |
-| `ceph.ErrUnsupported` | The Ceph of the target lacks the feature, decided before any change |
+| `ceph.ErrUnsupported` | The target's Ceph lacks the feature |
+| `ceph.ErrNotImplemented` | The fixture deliberately leaves an [operation or compatibility path](../guides/errors.md#fixture-implementation-gaps) unimplemented. The target may support it. |
 | `ceph.ErrImageCapability` | The image lacks an executable, or an optional extension was not selected or does not meet its contract |
 | `ceph.ErrEnvironmentUnavailable` | The engine, host, kernel or container permissions cannot provide what the operation needs |
 | `ceph.ErrNativeFailure` | A native command ran and failed |
 
-`*ceph.OperationError` carries the category in `Kind`, with `Target`,
+`*ceph.OperationError` carries the category in `Kind`, with `Op`, `Target`,
 `Version`, `Image` and `Capability`. `*ceph.NativeFailure` carries `Program`,
 `ExitCode`, the printed `Errno` and the tool's redacted `Reason`; `ENOENT`
 also matches `fs.ErrNotExist`, `EACCES` and `EPERM` match `fs.ErrPermission`,

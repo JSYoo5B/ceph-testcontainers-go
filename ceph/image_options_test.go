@@ -95,7 +95,7 @@ func TestImageOptionsRefuseRepeatedImageSetSelection(t *testing.T) {
 	for name, opts := range map[string][]testcontainers.ContainerCustomizer{
 		"different sets": {WithImageOptions(ImageOptions{}.WithImageSet(a)), WithImageOptions(ImageOptions{}.WithImageSet(b))},
 		"equal sets":     {WithImageOptions(ImageOptions{}.WithImageSet(a)), WithImageOptions(ImageOptions{}.WithImageSet(a))},
-		"gap between":    {WithImageOptions(ImageOptions{}.WithImageSet(a)), WithImageOptions(ImageOptions{}.WithImageSet(a))},
+		"gap between":    {WithImageOptions(ImageOptions{}.WithImageSet(a)), WithHostNetwork(), WithImageOptions(ImageOptions{}.WithImageSet(a))},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := admit(t, "", opts...)

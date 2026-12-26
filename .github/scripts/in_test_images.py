@@ -18,6 +18,13 @@ constants and is pulled by its tag. Ryuk is the ReaperDefaultImage of the
 testcontainers-go version in go.mod. Nothing here creates a container or
 removes an image.
 
+For a local diagnostic, set CEPH_TEST_DIAGNOSTIC_RELEASE to 17.2.8 or
+18.2.8 for both preparation and tag_scenarios.py run. Use the matching
+--release, SCENARIO_IMAGE_LAYOUT=roles and the upstream aggregate
+quay.io/ceph/ceph:v<release> for every role declared by the profile.
+Pass the same parent subset to both steps. A wholly excluded selection
+is inapplicable and must not be launched.
+
 A discovery cell (--discovery) runs every role from one aggregate of a
 single release and image source. Random samples allow explicit references
 only when the selected cell already prepared them. Targeted discovery
@@ -49,9 +56,6 @@ REAPER_SOURCE = "internal/config/config.go"
 REAPER_CONSTANT = re.compile(r'^\s*const\s+ReaperDefaultImage\s*=\s*"([a-z0-9][a-z0-9./_-]*:[A-Za-z0-9._-]+)"',
                              re.MULTILINE)
 ANALYSIS_SCHEMA = "ceph-test-images/v1"
-# ceph-testcontainers-images publishes helpers, which hold no Ceph daemon or
-# client, under extension-<name>-v<N> tags beside its role and aggregate tags.
-EXTENSION_TAG = "extension-"
 ANALYSIS_SECONDS = 600
 COMMAND_SECONDS = 60
 
@@ -81,7 +85,7 @@ def reaper_reference(listed):
 
 
 def compiled_profile(directory, selection):
-    """Package, tags, the tests that this job runs and the binary's GOOS and
+    """Profile, the tests that this job runs and the binary's GOOS and
     GOARCH, from the compile receipt; selection, when not empty, is the
     matrix entry's subset."""
     report = json.loads((Path(directory) / "compile-report.json").read_text(encoding="utf-8"))
@@ -99,7 +103,7 @@ def compiled_profile(directory, selection):
         if not set(chosen) <= set(tests):
             raise ValueError("the test selection names tests that were not compiled")
         tests = chosen
-    return profile["package"], profile["tags"], sorted(tests), key["goos"] + "/" + key["goarch"]
+    return profile, sorted(tests), key["goos"] + "/" + key["goarch"]
 
 
 def analysis_command(package, tags, tests, platform):
@@ -136,11 +140,13 @@ def repository_and_tag(reference):
 
 def ceph_dependency(reference):
     """Whether reference names a Ceph daemon or client image: the upstream
-    repository of the supported releases' official images, or any image of
-    ceph-testcontainers-images except an extension helper."""
-    repository, tag = repository_and_tag(reference)
-    upstream = {repository_and_tag(image)[0] for image in matrix.RELEASES.values()}
-    return repository in upstream or (repository == matrix.REGISTRY and not tag.startswith(EXTENSION_TAG))
+    repository of the supported releases' official images, or a role or
+    aggregate repository of ceph-testcontainers-images. Its helpers, which
+    hold no Ceph daemon or client, have repositories of their own."""
+    repository = repository_and_tag(reference)[0]
+    upstream = {repository_and_tag(image)[0] for image in matrix.ROLE_IMAGES.values()}
+    published = {matrix.role_repository(role) for role in (*matrix.DECLARABLE_ROLE_ENV, matrix.AGGREGATE)}
+    return repository in upstream | published
 
 
 def sample_reference(use, release):
@@ -155,7 +161,7 @@ def sample_reference(use, release):
     return ref
 
 
-def plan_images(uses, release, roles_prepared, discovery=False, sample_images=()):
+def plan_images(uses, release, roles_prepared, discovery=False, sample_images=(), diagnostic=None):
     """(planned, skipped): the references to prepare, each with the
     analysis entries that named it, and the entries that need none."""
     planned, skipped = {}, []
@@ -191,9 +197,11 @@ def plan_images(uses, release, roles_prepared, discovery=False, sample_images=()
                 skipped.append({"reference": reference, "position": use.get("position"),
                                 "reason": "published role image; the job's role images replace it"})
                 continue
+            if diagnostic and ceph_dependency(reference) and reference != diagnostic["aggregate"]:
+                raise ValueError("foreign diagnostic Ceph image: " + reference)
             add(reference, use)
         elif use["kind"] == "prefix":
-            official = matrix.RELEASES[release]
+            official = diagnostic["aggregate"] if diagnostic else matrix.ROLE_IMAGES[release]
             if reference + release != official:
                 raise ValueError("a test completes the image prefix %r at run time (%s), which this preparation "
                                  "cannot name" % (reference, use.get("position")))
@@ -218,14 +226,24 @@ def prepare(arguments, environ=os.environ, runner=run, sleep=None):
     code = 1
     try:
         discovery = getattr(arguments, "discovery", False)
-        if discovery:
+        target = environ.get("CEPH_TEST_DIAGNOSTIC_RELEASE")
+        if target:
+            if discovery or getattr(arguments, "sample", False) or target != arguments.release:
+                raise ValueError("diagnostic requires a matching standalone release")
+        elif discovery:
             from periodic_selection import patch_inventory
             if arguments.release not in patch_inventory():
                 raise ValueError("unknown discovery patch")
-        elif arguments.release not in matrix.RELEASES:
+        elif arguments.release not in matrix.ROLE_IMAGES:
             raise ValueError("unsupported release " + arguments.release)
         roles_prepared = environ.get("SCENARIO_IMAGE_LAYOUT") == "roles"
-        package, tags, tests, build_platform = compiled_profile(arguments.compile, arguments.tests)
+        profile, tests, build_platform = compiled_profile(arguments.compile, arguments.tests)
+        package, tags = profile["package"], profile["tags"]
+        tests, diagnostic = tag_scenarios.diagnostic_selection(tests, environ, profile)
+        if diagnostic:
+            if not roles_prepared:
+                raise ValueError("diagnostic requires prepared roles")
+            summary["diagnostic"] = diagnostic
         summary |= {"package": package, "tags": tags, "tests": tests, "roles_prepared": roles_prepared,
                     "build_platform": build_platform}
         analysed = capture(analysis_command(package, tags, tests, build_platform), ANALYSIS_SECONDS)
@@ -239,7 +257,7 @@ def prepare(arguments, environ=os.environ, runner=run, sleep=None):
                              for role in matrix.parse_roles(environ["SCENARIO_IMAGE_ROLES"]))
             if not roles_prepared or not selected:
                 raise ValueError("missing prepared sample images")
-        planned, summary["skipped"] = plan_images(uses, arguments.release, roles_prepared, discovery, selected)
+        planned, summary["skipped"] = plan_images(uses, arguments.release, roles_prepared, discovery, selected, diagnostic)
         listed = capture(["go", "list", "-m", "-f", "{{.Dir}}", TESTCONTAINERS])
         if listed.returncode:
             raise ValueError("go list cannot locate " + TESTCONTAINERS)
@@ -279,7 +297,7 @@ def prepare(arguments, environ=os.environ, runner=run, sleep=None):
             summary["registry_failure"] = error.failure
     except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
         summary["error"] = str(error)
-        if isinstance(error, ValueError) and str(error).startswith("discovery contract needs"):
+        if isinstance(error, ValueError) and str(error).startswith(("discovery contract needs", "no eligible diagnostic parents")):
             summary["classification"] = "contract_inapplicable"
     finally:
         summary["finished_at"] = timestamp()

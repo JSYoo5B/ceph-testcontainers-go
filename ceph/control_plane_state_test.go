@@ -265,6 +265,7 @@ var controlPlaneMethods = map[string][]string{
 //	"identity" returns the lock identity for the test state view
 var controlPlaneCallers = map[string]stateCaller{
 	"terminate":                  {"takes", []string{"terminate"}},
+	"AdoptAdminKeyring":          {"takes", []string{"terminate", "ensure"}},
 	"ensureControlPlane":         {"holds", []string{"ensure"}},
 	"monitorReplacementMaterial": {"holds", nil},
 	"detachMonitor":              {"holds", nil},

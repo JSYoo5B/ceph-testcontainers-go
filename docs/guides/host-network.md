@@ -112,7 +112,7 @@ Daemons advertise an address of the Docker host, so a process on that host can
 reach all of them.
 
 ```golang
-const image = "quay.io/ceph/ceph:v20.2.5"
+const image = "quay.io/ceph/ceph:v20.2.6"
 cluster, err := ceph.Run(ctx, image,
 	ceph.WithHostNetwork(),
 	// ceph.WithNetworkConfig(ceph.NetworkConfig{}.WithHostAddress("192.0.2.10")), // a remote Linux Docker host
@@ -148,6 +148,9 @@ The default `127.0.0.1` suits a test process on the same machine as the Docker
 engine (a local Linux engine, or Docker Desktop with host networking). With a
 remote Docker engine, pass an address of that host which your test process can
 reach.
+A [test in a separate Linux network namespace](remote-docker-and-podman.md#connecting-a-native-client) completed authenticated RADOS I/O using the engine host's bridge gateway address.
+That result covers the acting OSD for the test object.
+Check the routes again for other placements and for clients on separate machines.
 
 ### Requirements
 
@@ -166,13 +169,15 @@ reach.
 2. It checks that the `NetworkConfig.WithHostAddress` address can be bound on the Docker
    host. An address that does not exist there fails before the first MON is
    created.
-3. After the first MON starts, it connects from the test process to the MON's
-   advertised v2 endpoint. A messenger v2 listener sends the banner
-   `ceph v2\n` before reading anything, so receiving that banner proves that
-   the test process reached this MON. Any other response means another process
-   owns the port, and `Run` fails at once. Refused or timed-out connections are
-   retried for up to five seconds, to allow for Docker Desktop's port
-   forwarding.
+3. Before creating `mon.a`, the test process connects to the helper on the reserved v2 port and checks a banner unique to that reservation.
+   This applies to both ordinary and volume-backed MON stores.
+   If the probe fails, `Run` attempts to release the reservation and stops before creating the MON.
+4. After `mon.a` starts, the test process connects to its advertised v2 endpoint and checks for the messenger banner `ceph v2\n`.
+   This identifies a live messenger v2 listener.
+   To verify cluster identity, authenticate and compare the FSID.
+
+Each probe retries refused connections, timeouts and missing banners within a five-second window, subject to the caller's context.
+A conflicting banner fails immediately.
 
 On failure the error wraps `ceph.ErrHostNetworkUnavailable`, which belongs to
 `ceph.ErrEnvironmentUnavailable`; test it with `errors.Is`. The message
@@ -182,7 +187,10 @@ Common causes:
 - Docker Desktop host networking is disabled.
 - `NetworkConfig.WithHostAddress` names an address inside the Docker Desktop VM (such as the
   VM's `eth0` address), which the host cannot reach. Use `127.0.0.1`.
-- A remote Docker engine is used with the default `127.0.0.1`.
+- A remote Docker engine is used with the default `127.0.0.1`. This includes
+  a Unix socket forwarded over SSH. A non-loopback `TESTCONTAINERS_HOST_OVERRIDE`
+  can help identify this setup, but does not set the advertised MON address.
+  Pass a reachable engine address with `NetworkConfig.WithHostAddress`.
 - The test process runs in a bridge container.
 
 Docker Desktop does not expose its host networking setting through the engine
@@ -196,9 +204,9 @@ with `Run`'s reservation, makes it answer with a fixed banner and connects to
 it with `Run`'s probe and window, so it judges the address and the path as
 `Run` does without starting a MON. `Run`'s own checks stay authoritative.
 
-Only the first MON's v2 endpoint is probed. MONs and gateways added later, and
-the ports Ceph picks for MGR, OSD and MDS daemons, are not probed. Later MON
-and RGW port reservations can also return `ErrHostNetworkUnavailable`.
+These test-process probes cover only the first MON's v2 endpoint.
+They leave the routes to later MONs, gateways and dynamically assigned MGR, OSD and MDS ports unchecked.
+Later MON and RGW port reservations can also return `ErrHostNetworkUnavailable`.
 
 ### Port allocation
 
@@ -330,7 +338,7 @@ Linux processes. When the setting is off, `Run` fails with
 replication, recovery and heartbeat traffic. Docker selects both subnets.
 
 ```golang
-const image = "quay.io/ceph/ceph:v20.2.5"
+const image = "quay.io/ceph/ceph:v20.2.6"
 cluster, err := ceph.Run(ctx, image, ceph.WithNetworkConfig(ceph.NetworkConfig{}.WithSeparateClusterNetwork()))
 if cluster != nil {
 	testcontainers.CleanupContainer(t, cluster)

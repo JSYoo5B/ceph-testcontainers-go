@@ -16,7 +16,7 @@ on:
         options: [sample, targeted, full, representative, storage]
         default: sample
       storage_policy:
-        description: Storage qualification only; no current budgets, auto reclaims and pressure modes refuse
+        description: Storage qualification only; no current budgets, auto checks headroom and pressure modes refuse
         type: choice
         options: [auto, always, pressure, pressure-supplemental]
         default: auto
@@ -31,10 +31,10 @@ on:
       release:
         description: Ceph release of the role images (representative and storage only)
         type: choice
-        options: ['20.2.5', '21.2.1', '19.2.7']
-        default: '20.2.5'
+        options: ['20.2.6', '21.2.2', '19.2.8']
+        default: '20.2.6'
       ref:
-        description: Source ref for sampled, representative and storage runs; full uses the dispatched commit; empty uses the dispatched commit
+        description: Source ref for sampled, targeted, representative and storage runs; full uses the dispatched commit; empty uses the dispatched commit
         type: string
         default: ''
       patch:
@@ -148,7 +148,7 @@ jobs:
         id: plan
         env:
           SAMPLE_MODE: ${{ github.event_name == 'schedule' && 'sample' || inputs.mode }}
-          SAMPLE_RELEASE: ${{ inputs.patch || inputs.release }}
+          SAMPLE_RELEASE: ${{ inputs.patch }}
           SAMPLE_SOURCE: ${{ inputs.source || 'pruned' }}
           SAMPLE_PROFILES: ${{ inputs.profiles }}
           SAMPLE_TESTS: ${{ inputs.tests }}
@@ -222,7 +222,7 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ~/.cache/go-build
-          key: go-build-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
+          key: go-build-runtime-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
       - uses: actions/download-artifact@v8
         if: steps.yield.outputs.clear == 'true'
         with:
@@ -292,8 +292,8 @@ jobs:
           check-latest: true
           cache: false
       # Fails unless the callers run every required profile on every
-      # supported release exactly once.
-      - name: Expand supported releases and prove required coverage
+      # Periodic representative exactly once.
+      - name: Expand Periodic representatives and prove required coverage
         id: releases
         run: python3 .github/scripts/tag_scenarios.py releases --scope all --allocation periodic --check-prefix 'Periodic' --github-output "$GITHUB_OUTPUT"
   runtime:
@@ -357,7 +357,7 @@ jobs:
       max_parallel: 3
       category: representative
       check_name: Periodic representative
-      release: ${{ inputs.release || '20.2.5' }}
+      release: ${{ inputs.release || '20.2.6' }}
       # The dispatch input reaches the call as a string; the reusable
       # workflow's number input refuses it unless converted.
       repetitions: ${{ fromJSON(inputs.repetitions || 1) }}
@@ -373,7 +373,7 @@ jobs:
       max_parallel: 3
       category: representative
       check_name: Periodic representative
-      release: ${{ inputs.release || '20.2.5' }}
+      release: ${{ inputs.release || '20.2.6' }}
       repetitions: ${{ fromJSON(inputs.repetitions || 1) }}
       ref: ${{ needs.pin.outputs.sha }}
       save_caches: false

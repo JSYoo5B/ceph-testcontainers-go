@@ -108,8 +108,8 @@ func TestCephFSPausedClientEviction(t *testing.T) {
 			if current, err := cephfssession.Timeouts(ctx, fs); err != nil || current != defaults {
 				t.Fatalf("default session timeouts = %+v, %v", current, err)
 			}
-			if change, err := cephfssession.OverrideTimeouts(ctx, fs, cephfssession.Limits{Timeout: 29 * time.Second, Autoclose: time.Minute}); change != nil || err == nil {
-				t.Fatal("timeout below the native minimum was accepted")
+			if change, err := cephfssession.OverrideTimeouts(ctx, fs, cephfssession.Limits{Timeout: 29 * time.Second, Autoclose: time.Minute}); change != nil || !errors.Is(err, ceph.ErrInvalidRequest) {
+				t.Fatalf("timeout below the native minimum was accepted (want invalid request, got %v)", err)
 			}
 			short := cephfssession.Limits{Timeout: 30 * time.Second, Autoclose: time.Minute}
 			change, err := cephfssession.OverrideTimeouts(ctx, fs, short)
@@ -123,8 +123,8 @@ func TestCephFSPausedClientEviction(t *testing.T) {
 			if current, err := cephfssession.Timeouts(ctx, fs); err != nil || current != short {
 				t.Fatalf("shortened session timeouts = %+v, %v", current, err)
 			}
-			if again, err := cephfssession.OverrideTimeouts(ctx, fs, defaults); again != nil || err == nil {
-				t.Fatal("overlapping session timeouts override was admitted")
+			if again, err := cephfssession.OverrideTimeouts(ctx, fs, defaults); again != nil || !errors.Is(err, ceph.ErrInvalidRequest) {
+				t.Fatalf("overlapping session timeouts override was admitted (want invalid request, got %v)", err)
 			}
 			// An outside edit is refused instead of overwritten, and releases the slot.
 			harness.MustCeph(t, ctx, cluster, "fs", "set", fs.FilesystemName, "session_autoclose", "90")

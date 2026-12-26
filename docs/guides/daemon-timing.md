@@ -12,7 +12,7 @@ delays, even without a timing profile.
 | --- | --- | --- |
 | Repeated directory-pin handoffs | `fs.OverrideTiming(ctx, cephfs.TimingProfile{DirectoryPins: true})` | Current owned active MDSs; restore the returned configuration handles |
 | Incremental RGW multisite sync | `multisite.Config{Timing: multisite.TimingProfile{IncrementalSync: true}}` through `WithConfig` | Gateways started by this fixture, including its added zones |
-| A zone that does not answer for longer than half the gateways' 30-second sync lease period | `multisite.TopologyConfig{Timing: multisite.TimingProfile{SyncLeasePeriod: 5 * time.Minute}}` through `WithTopology`, or the same field of `multisite.Config` | Gateways started by this fixture, including its added zones |
+| A zone that does not answer for longer than half the gateways' 30-second sync lease period | `multisite.TopologyConfig{Timing: multisite.TimingProfile{SyncLeasePeriod: 5 * time.Minute}}` through `WithTopologyConfig`, or the same field of `multisite.Config` | Gateways started by this fixture, including its added zones |
 | RBD journal replay polling | `rbdmirror.Config{Timing: rbdmirror.TimingProfile{JournalPolling: true}}` through `WithConfig` | Journal receiver daemons started by this mirror |
 
 The startup profiles apply native arguments only to their owned daemons. They
@@ -48,7 +48,7 @@ window. There is no default clone wait to remove and no filesystem-scoped
 acceleration profile for this global setting.
 
 Authentication ticket lifetimes and renewal windows are also part of the
-assertion. `ceph.WithAuth(ceph.AuthConfig{...})` already groups startup MON and
+assertion. `ceph.WithAuthConfig(ceph.AuthConfig{...})` already groups startup MON and
 service TTLs. This fixture writes them into local configuration, which takes
 precedence over a central override. Already issued tickets retain their encoded
 validity; a server setting cannot retroactively shorten their expiry. Preserve
@@ -56,6 +56,11 @@ observation across the required number of lifetimes and outages beyond expiry.
 See [Messenger client fixtures](messenger-client-fixtures.md).
 
 ## Rechecking a profile
+
+The incremental sync and journal polling profiles accept daemon releases
+19.2.7, 20.2.4, 20.2.5 and 21.2.1. Directory pins also accept 19.2.5.
+Other patches return `ceph.ErrNotImplemented`, except that RGW before
+Ceph 18 lacks the poll options and returns `ceph.ErrUnsupported`.
 
 The opt-in native tests keep the image, topology, data, concurrency and success
 polling fixed. They report phase and complete scenario wall time, actual daemon
@@ -69,6 +74,10 @@ settings or worker consumption receipts, byte-level outcomes and cleanup:
   poll age, initial enrollment separated from incremental replay.
 - `TestCephFSCloneTimingQualification`: deliberately injected pending windows,
   captured worker delay, cancellation, native collision failure and source data.
+
+The startup checks `TestRGWStartupPollTimingProfile`,
+`TestRGWTopologyStartupTimingEffectiveValues` and `TestRBDJournalTimingProfile`
+exercise the public profiles separately from the central configuration trials.
 
 Run the selected test with `-tags=all,native_regression` on Linux. These are
 qualification scenarios rather than the default CI workload. A configured value

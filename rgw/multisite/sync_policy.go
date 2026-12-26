@@ -78,9 +78,13 @@ type SyncFlowConfig struct {
 //
 // ID is unique in the group and required. In system mode (no User) concrete
 // source and destination buckets may belong to different tenants when no owner
-// or user translation is requested. RGW preserves source object ACLs, so the
-// destination bucket owner may not be the principal that can read the
-// replicated objects.
+// or user translation is requested. Without DestinationOwner, RGW preserves
+// source object ACLs, so the destination bucket owner may lack read access.
+//
+// With DestinationOwner, Ceph 19 and later replace the source ACL with the
+// new owner's default ACL. If any selected destination runs an earlier
+// release, CreatePipe returns ceph.ErrUnsupported before creating the pipe.
+// The *ceph.OperationError identifies the destination zone and its version.
 //
 // On the default image (Ceph 20.2.4) two stored parameters have no reliable
 // effect, so a stored policy and a caught-up checkpoint are no evidence that
@@ -177,9 +181,13 @@ func validRGWSyncStatus(status SyncGroupStatus) bool {
 
 // CreateSyncGroup stores a fresh empty group on the current owned metadata
 // master. Zonegroup changes require SyncGroup.Apply; bucket changes are dynamic
-// native metadata updates and need no period commit. A partial unconfirmed
-// handle cannot remove uncertain native configuration. Use Admin inspection or
-// terminate the disposable cluster after an ambiguous creation failure.
+// native metadata updates and need no period commit. For both scopes the
+// storage cluster of every attached zone must be available, because the call
+// first reads the committed period of each. Every change, Remove and Apply of
+// the group needs the same. A stopped gateway does not prevent this read.
+// A partial unconfirmed handle cannot remove uncertain native configuration.
+// Use Admin inspection or terminate the disposable cluster after an ambiguous
+// creation failure.
 //
 //purpose:construction,condition
 func (f *Fixture) CreateSyncGroup(ctx context.Context, scope SyncPolicyScope, config SyncGroupConfig) (*SyncGroup, error) {
@@ -495,7 +503,7 @@ func (f *Fixture) validateSyncGroup(g *SyncGroup, allowRemoved bool) error {
 		return servicehook.Invalid(errors.New("RGW sync group must be active and confirmed as created by this fixture"))
 	}
 	if g.realmID != f.RealmID || g.groupID != f.topology.groupIDs[g.scope.Zonegroup] {
-		return errors.New("RGW sync group realm/zonegroup identity changed")
+		return servicehook.Invalid(errors.New("RGW sync group realm/zonegroup identity changed"))
 	}
 	return nil
 }
@@ -530,12 +538,6 @@ func (g *SyncGroup) change(ctx context.Context, change rgwSyncMutation) error {
 		if completed && same {
 			return nil
 		}
-		if !completed {
-			if !same {
-				return errors.New("RGW sync group has an unconfirmed pending mutation; retry the same request")
-			}
-			return g.executePending(ctx, master)
-		}
 	}
 	before, _, err := g.policyDocument(ctx, master)
 	if err != nil {
@@ -543,7 +545,7 @@ func (g *SyncGroup) change(ctx context.Context, change rgwSyncMutation) error {
 	}
 	actual := syncNativeGroup(before, g.ID())
 	if !reflect.DeepEqual(actual, g.state.group) {
-		return errors.New("RGW owned sync group was externally changed")
+		return servicehook.Invalid(errors.New("RGW owned sync group was externally changed"))
 	}
 	args, check, err := change(ctx, master, actual)
 	if err != nil {
@@ -582,11 +584,14 @@ func (g *SyncGroup) executePending(ctx context.Context, master *rgwZoneState) er
 		}
 	}
 	if commandErr == nil && readErr == nil {
-		commandErr = errors.New("RGW native mutation is not yet confirmed; retry the same request")
+		commandErr = errors.New("RGW native mutation left the policy unchanged")
 	}
 	return errors.Join(commandErr, readErr)
 }
 
+// reconcile reports whether the intent was applied. A successful read of
+// the unchanged policy clears the intent too, but returns false so a retry
+// still issues the requested change.
 func (g *SyncGroup) reconcile(ctx context.Context, master *rgwZoneState) (bool, error) {
 	pending := g.state.pending
 	if pending == nil {
@@ -597,63 +602,22 @@ func (g *SyncGroup) reconcile(ctx context.Context, master *rgwZoneState) (bool, 
 		return false, err
 	}
 	group, err := syncPendingOutcome(actual, pending.beforePolicy, g.ID(), pending.check)
-	if err != nil || group == nil {
+	if err != nil {
 		return false, err
+	}
+	if group == nil {
+		// Policy reads wait for the writer's terminal reply. The exact
+		// before-state therefore settles the request as unapplied.
+		g.state.pending = nil
+		return false, nil
 	}
 	g.state.group, g.state.pending = group, nil
 	return true, nil
 }
 
 func (g *SyncGroup) finishPending(ctx context.Context, master *rgwZoneState) error {
-	completed, err := g.reconcile(ctx, master)
-	if err != nil {
-		return err
-	}
-	if !completed {
-		return errors.New("RGW sync group has an unconfirmed pending mutation; retry the same request")
-	}
-	return nil
-}
-
-func (f *Fixture) syncPolicyMaster(ctx context.Context) (*rgwZoneState, map[string]any, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, nil, err
-	}
-	if f.closed {
-		return nil, nil, servicehook.Invalid(errors.New("RGW multisite is terminated"))
-	}
-	states := f.zoneStates()
-	if len(states) == 0 || states[0].client == nil {
-		return nil, nil, errors.New("RGW fixture has no initialized owned zones")
-	}
-	data, err := f.syncPolicyAdmin(ctx, states[0], states[0].Zonegroup, "period", "get")
-	if err != nil {
-		return nil, nil, err
-	}
-	period, err := decodeRGWTopologyPeriod(data)
-	if err != nil {
-		return nil, nil, err
-	}
-	master := rgwPeriodMaster(period, states)
-	if master == nil {
-		return nil, nil, errors.New("RGW metadata master is not attached and owned")
-	}
-	// The first attached zone can still expose an older imported version.
-	// Read the selected master's own committed pointer before claiming it is
-	// current, and verify that it still names that master and this topology.
-	data, err = f.syncPolicyAdmin(ctx, master, master.Zonegroup, "period", "get")
-	if err != nil {
-		return nil, nil, err
-	}
-	period, err = decodeRGWTopologyPeriod(data)
-	if err != nil {
-		return nil, nil, err
-	}
-	if err := f.checkZonePeriod(period, master, states); err != nil {
-		return nil, nil, err
-	}
-	native, err := syncJSON(data)
-	return master, native, err
+	_, err := g.reconcile(ctx, master)
+	return err
 }
 
 func (f *Fixture) syncPolicyAdmin(ctx context.Context, zone *rgwZoneState, group string, args ...string) ([]byte, error) {
@@ -685,15 +649,15 @@ func nativeCommandName(args []string) string {
 
 // rgwNoSuchBucket is the whole stderr of radosgw-admin for a bucket the zone
 // does not know: RGW's ERR_NO_SUCH_BUCKET (2002), which libc does not name,
-// with exit status 2 and no stdout. Squid 19.2.5, Tentacle 20.2.4 and
-// Umbrella 21.2.0 print exactly this line for `bucket stats`.
+// with no stdout. Quincy 17.2.8 exits with the low byte of 2002 (210).
+// Reef through Umbrella return 2 for the same bucket stats diagnostic.
 var rgwNoSuchBucket = regexp.MustCompile(`\Afailure: \(2002\) Unknown error 2002: ?\n?\z`)
 
 // rgwNoSuchBucketAnswer reports whether a failed command's exit status and
 // output are that answer. Any other failure, including exit 2 with another
 // diagnostic such as a missing keyring or configuration, is not.
 func rgwNoSuchBucketAnswer(code int, stdout, stderr []byte) bool {
-	return code == 2 && len(stdout) == 0 && rgwNoSuchBucket.Match(stderr)
+	return (code == 2 || code == 210) && len(stdout) == 0 && rgwNoSuchBucket.Match(stderr)
 }
 
 // noSuchBucketError is the redacted failure of a command that answered
@@ -785,7 +749,7 @@ func (g *SyncGroup) policyDocument(ctx context.Context, master *rgwZoneState) (m
 		return nil, nil, err
 	}
 	if group["id"] != g.groupID || group["realm_id"] != g.realmID {
-		return nil, nil, errors.New("RGW sync policy native zonegroup identity changed")
+		return nil, nil, servicehook.Invalid(errors.New("RGW sync policy native zonegroup identity changed"))
 	}
 	if g.scope.Bucket == "" {
 		policy, err := syncPolicyFromDocument(group)
@@ -796,7 +760,7 @@ func (g *SyncGroup) policyDocument(ctx context.Context, master *rgwZoneState) (m
 		return nil, nil, err
 	}
 	if id != g.bucketID {
-		return nil, nil, errors.New("RGW bucket name was recreated; refusing sync policy operation")
+		return nil, nil, servicehook.Invalid(errors.New("RGW bucket name was recreated; refusing sync policy operation"))
 	}
 	key := syncScopedBucketName(g.scope) + ":" + g.bucketID
 	data, err = f.syncPolicyAdmin(ctx, master, g.scope.Zonegroup, "metadata", "get", "bucket.instance:"+key)

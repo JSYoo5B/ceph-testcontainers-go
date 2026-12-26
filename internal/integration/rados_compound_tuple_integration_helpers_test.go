@@ -53,7 +53,7 @@ def tuple_of(tag):
 def describe(t): return dict(bytes=len(t['data']),sha256=hashlib.sha256(t['data']).hexdigest(),xattr=t['xattr'].hex(),omap=t['omap'].hex())
 def emit(event,**kw):
     with open(path,'a') as f:
-        f.write(json.dumps(dict(event=event,ns=time.monotonic_ns(),**kw))+'\n'); f.flush(); os.fsync(f.fileno())
+        f.write(json.dumps(dict(event=event,ns=int(time.monotonic()*1e9),**kw))+'\n'); f.flush(); os.fsync(f.fileno())
 def sha(data): return hashlib.sha256(data).hexdigest()
 def observe():
     P,VP=ctypes.POINTER,ctypes.c_void_p
@@ -142,7 +142,7 @@ def observe():
         finally: lib.rados_ioctx_destroy(io)
     finally: lib.rados_shutdown(cluster)
     return obs
-if phase=='clock': print(time.monotonic_ns()); sys.exit(0)
+if phase=='clock': print(int(time.monotonic()*1e9)); sys.exit(0)
 if phase=='ledger':
     print(json.dumps([json.loads(line) for line in open(path)] if os.path.exists(path) else [])); sys.exit(0)
 if phase=='read':
@@ -168,7 +168,7 @@ try:
             emit('seed',object=OBJECT,ret=0,actions=ACTIONS,client=client,**describe(t))
         elif phase=='submit':
             # The callback only enqueues; this one writer serializes the ledger.
-            t=tuple_of('B'); callbacks=queue.SimpleQueue(); stopping=[False]
+            t=tuple_of('B'); callbacks=queue.Queue(); stopping=[False]
             signal.signal(signal.SIGTERM,lambda *_: stopping.__setitem__(0,True))
             comp=[None]; recorded=[False]; called=[False]
             def record(via):
@@ -188,7 +188,7 @@ try:
                 # Intent precedes the API call. The operation is submitted once
                 # and never retried or replayed.
                 emit('intent',object=OBJECT,actions=ACTIONS,client=client,**describe(t))
-                try: comp[0]=io.operate_aio_write_op(op,OBJECT,oncomplete=lambda _: callbacks.put(time.monotonic_ns()))
+                try: comp[0]=io.operate_aio_write_op(op,OBJECT,oncomplete=lambda _: callbacks.put(int(time.monotonic()*1e9)))
                 except Exception as e: emit('api_return',object=OBJECT,error=repr(e))
                 else:
                     emit('api_return',object=OBJECT,error='')

@@ -40,13 +40,20 @@ type OSDStorage struct {
 	benchmark   OSDBenchmarkPolicy
 }
 
-// WithBlockSize sets each sparse BlueStore file's logical size in bytes. The
-// minimum is 64 MiB and the default remains 1 GiB. These are disposable files,
-// not real disks. It is also the capacity of a MemStore OSD. Small functional
-// fixtures can select WithStartupBenchmark(OSDBenchmarkSkip) before the initial
-// OSDs or later AddOSD calls; native mClock calibration can exhaust a small
-// file even without client data. A size below the minimum, including zero, is an
-// explicit invalid setting, not an unspecified one.
+// WithBlockSize sets the logical size of each disposable BlueStore sparse
+// file or the capacity of each MemStore OSD in bytes. The default is 1 GiB.
+// An explicit size below 64 MiB, including zero, is invalid.
+//
+// On Ceph 17.2.8 the fixture sets a 16 MiB RocksDB write buffer for
+// file-backed BlueStore unless WithConfigFile supplies RocksDB options
+// or an annex. With this tuning and explicit [OSDBenchmarkNative], [Run]
+// and [Container.AddOSD] refuse files up to 426 MiB with [ErrUnsupported]
+// before registration. The measured startup succeeded at 427 MiB.
+// The fixture never increases the requested size.
+//
+// Native mClock calibration can exhaust a small file even without client
+// data. WithStartupBenchmark(OSDBenchmarkSkip) skips calibration for small
+// functional fixtures. It does not reduce the space needed for formatting.
 //
 //purpose:construction
 func (o OSDStorage) WithBlockSize(size int64) OSDStorage {

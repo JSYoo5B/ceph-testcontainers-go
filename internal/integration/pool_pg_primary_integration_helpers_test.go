@@ -75,7 +75,8 @@ func pgPrimaryAwait(t *testing.T, ctx context.Context, client testcontainers.Con
 
 // pgPrimaryMap is the stored OSDMap state that the override owns.
 type pgPrimaryMap struct {
-	Require string `json:"require_min_compat_client"`
+	Temp    json.RawMessage `json:"primary_temp"`
+	Require string          `json:"require_min_compat_client"`
 	Entries []struct {
 		PGID string `json:"pgid"`
 		OSD  int    `json:"primary_osd"`

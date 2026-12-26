@@ -3,6 +3,7 @@ package ceph
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 )
 
@@ -57,6 +58,9 @@ func (m *MonitorContainer) LocalStatus(ctx context.Context) (MonitorLocalStatus,
 		return MonitorLocalStatus{}, err
 	}
 	after, err := c.runningDaemonIdentity(ctx, m)
+	if errors.Is(err, errDaemonNotRunning) {
+		return MonitorLocalStatus{}, fmt.Errorf("monitor stopped during mon_status: %w", ErrSampleChanged)
+	}
 	if err != nil {
 		return MonitorLocalStatus{}, err
 	}
@@ -64,7 +68,7 @@ func (m *MonitorContainer) LocalStatus(ctx context.Context) (MonitorLocalStatus,
 		return MonitorLocalStatus{}, err
 	}
 	if before == "" || before != after {
-		return MonitorLocalStatus{}, errors.New("monitor generation changed during mon_status")
+		return MonitorLocalStatus{}, fmt.Errorf("monitor generation changed during mon_status: %w", ErrSampleChanged)
 	}
 	status.Generation = before
 	return status, nil

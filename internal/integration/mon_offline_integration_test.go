@@ -15,6 +15,7 @@ import (
 	"time"
 
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/preflight"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 )
 
@@ -73,6 +74,8 @@ func testMonitorOfflineTools(t *testing.T, host bool) {
 		t.Fatalf("monitors %v %v", mons, err)
 	}
 	toolImage := harness.OfflineToolImage(t, cluster)
+	// Ordinary MON attachments mount the whole volume and need no subpath.
+	assertRoleImageVerdict(t, ctx, preflight.ImageRequest{Image: toolImage, Contract: preflight.ImageContractKVStoreTool}, "", preflight.StateObserved)
 	for _, mon := range mons {
 		detached, err := mon.Detach(ctx)
 		if err != nil {
@@ -87,6 +90,10 @@ func testMonitorOfflineTools(t *testing.T, host bool) {
 		tool, err := detached.OpenOfflineTool(ctx, toolImage)
 		if err != nil {
 			t.Fatal(err)
+		}
+		stale := *tool
+		if err := stale.Close(ctx); !errors.Is(err, ceph.ErrInvalidRequest) {
+			t.Fatalf("copied tool close: %v", err)
 		}
 		run := func(args ...string) ceph.NativeCommandResult {
 			t.Helper()
@@ -138,6 +145,22 @@ func testMonitorOfflineTools(t *testing.T, host bool) {
 		if err := tool.Close(ctx); err != nil {
 			t.Fatal(err)
 		}
+		nextTool, err := detached.OpenOfflineTool(ctx, toolImage)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := stale.Close(ctx); !errors.Is(err, ceph.ErrInvalidRequest) {
+			t.Fatalf("stale close: %v", err)
+		}
+		if err := tool.Close(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := detached.Reopen(ctx); !errors.Is(err, ceph.ErrInvalidRequest) {
+			t.Fatalf("new reservation lost: %v", err)
+		}
+		if err := nextTool.Close(ctx); err != nil {
+			t.Fatal(err)
+		}
 		reopened, err := detached.Reopen(ctx)
 		if err != nil {
 			t.Fatal(err)
@@ -172,4 +195,64 @@ func testMonitorOfflineTools(t *testing.T, host bool) {
 		}
 	}
 	t.Logf("MON_OFFLINE_RECOVERY tool=%s host=%v fsid=%s monitors=3", toolImage, host, before.MonMap.FSID)
+	if !host {
+		testJoinWhileDetached(t, ctx, cluster)
+	}
+}
+
+func testJoinWhileDetached(t *testing.T, ctx context.Context, cluster *ceph.Container) {
+	t.Helper()
+	mons, err := cluster.Monitors(ctx)
+	if err != nil || len(mons) != 3 || mons[0].DaemonName != "a" {
+		t.Fatalf("expected three monitors starting with a: %v %v", mons, err)
+	}
+	old := mons[0].GetContainerID()
+	detached, err := mons[0].Detach(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wait := func(names ...string) {
+		t.Helper()
+		topologyWaitLast(t, ctx, func(ctx context.Context) (bool, error) {
+			status, err := harness.ObserveCluster(cluster).QuorumStatus(ctx)
+			if err != nil {
+				return false, err
+			}
+			got := slices.Clone(status.QuorumNames)
+			slices.Sort(got)
+			if !slices.Equal(got, names) {
+				return false, fmt.Errorf("quorum %v, want %v", got, names)
+			}
+			return true, nil
+		})
+	}
+	wait("b", "c")
+	if _, err := cluster.AddMonitor(ctx, "d"); err != nil {
+		t.Fatal(err)
+	}
+	wait("b", "c", "d")
+	if again, err := mons[0].Detach(ctx); err != nil || again != detached {
+		t.Fatalf("repeat detach after join: %v", err)
+	}
+	next, err := detached.Reopen(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next.DaemonName != "a" || next.GetContainerID() == old {
+		t.Fatal("expected a new generation of mon.a")
+	}
+	wait("a", "b", "c", "d")
+	// A stopped member still owns its monmap address without a Detach.
+	if err := next.Stop(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	wait("b", "c", "d")
+	if _, err := cluster.AddMonitor(ctx, "e"); err != nil {
+		t.Fatal(err)
+	}
+	wait("b", "c", "d", "e")
+	if err := next.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	wait("a", "b", "c", "d", "e")
 }

@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/containerd/errdefs"
+
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	control "github.com/JSYoo5B/ceph-testcontainers-go/internal/blockio"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
@@ -394,8 +396,8 @@ func TestUnconfirmedStopOfUnstartedStepStaysPending(t *testing.T) {
 func TestKeeperGenerationErrorPreventsAnyControlMutation(t *testing.T) {
 	b, m := newControlFixture(t)
 	m.instance = "replacement-keeper"
-	if err := b.Apply(context.Background(), Profile{EIO: true}); err == nil {
-		t.Fatal("replacement keeper accepted")
+	if err := b.Apply(context.Background(), Profile{EIO: true}); err == nil || errors.Is(err, ceph.ErrNativeFailure) {
+		t.Fatalf("replacement keeper: %v", err)
 	}
 	if !reflect.DeepEqual(m.reads, []string{"probe"}) || len(m.steps) != 0 {
 		t.Fatalf("generation error dispatched control: %v %v", m.reads, m.steps)
@@ -403,12 +405,21 @@ func TestKeeperGenerationErrorPreventsAnyControlMutation(t *testing.T) {
 }
 
 func TestCommandCapabilityClassification(t *testing.T) {
+	for _, tc := range []struct {
+		cause  error
+		engine bool
+	}{{errors.New("engine unreachable"), true}, {errdefs.ErrNotFound, false}, {errdefs.ErrConflict, false}, {context.Canceled, false}} {
+		err := commandError(t.Context(), &supervised.BackendError{Op: "exec", Err: tc.cause})
+		if !errors.Is(err, tc.cause) || errors.Is(err, ceph.ErrEnvironmentUnavailable) != tc.engine || errors.Is(err, ceph.ErrInvalidRequest) || errors.Is(err, ceph.ErrNativeFailure) {
+			t.Fatalf("backend %v: %v", tc.cause, err)
+		}
+	}
 	for _, code := range []int{126, 127, 1, 137} {
 		b := &Container{nativeCommand: func(context.Context, ...string) ([]byte, error) {
 			return nil, &supervised.ExitError{Code: code}
 		}}
 		_, err := b.command(t.Context(), "python3", "-I")
-		if errors.Is(err, ceph.ErrImageCapability) != (code == 126 || code == 127) {
+		if _, ok := errors.AsType[*supervised.ExitError](err); !ok || errors.Is(err, ceph.ErrImageCapability) != (code == 126 || code == 127) {
 			t.Fatalf("supervisor exit %d misclassified: %v", code, err)
 		}
 	}
@@ -448,5 +459,13 @@ func TestStoppedStepWithdrawalRequiresStartedEvidence(t *testing.T) {
 				t.Fatalf("receipt changed removal state: pending=%q sent=%t err=%v", b.record.UnsettledID, b.removeSent, err)
 			}
 		})
+	}
+}
+
+func TestMalformedOwnerReceiptPreservesDecodeError(t *testing.T) {
+	b := &Container{nativeCommand: func(context.Context, ...string) ([]byte, error) { return []byte("{"), nil }}
+	_, err := b.owner(t.Context(), "probe")
+	if _, ok := errors.AsType[*json.SyntaxError](err); !ok || errors.Is(err, ceph.ErrNativeFailure) {
+		t.Fatalf("owner: %v", err)
 	}
 }

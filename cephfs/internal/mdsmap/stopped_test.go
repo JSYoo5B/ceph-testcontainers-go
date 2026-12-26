@@ -31,3 +31,21 @@ func TestDecodeStoppedRefusesADuplicateDataPoolID(t *testing.T) {
 		t.Fatalf("duplicate data pool ID: %v", err)
 	}
 }
+
+func TestSingleFilesystemStandbyPolicy(t *testing.T) {
+	const flag = `,"refuse_standby_for_another_fs":true`
+	doc := strings.Replace(string(stoppedTestMap("[1]")), flag, "", 1)
+	want := StoppedExpectation{TargetName: "owned-gone", Filesystem: "owned", Native: &Native{ID: 1, MetadataPool: 2, SingleFSOnly: true}, Pools: &Pools{DataPools: []int64{1}, Names: map[int64]string{1: "owned-data"}}, ActiveMDS: 1}
+	if _, err := DecodeStopped([]byte(doc), want); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{strings.Replace(doc, `"filesystems":[`, `"filesystems":[{"id":2,"mdsmap":{"fs_name":"other","in":[],"up":{},"info":{}}},`, 1), strings.Replace(doc, `"joinable":true`, `"joinable":true,"refuse_standby_for_another_fs":null`, 1)} {
+		if _, err := DecodeStopped([]byte(bad), want); err == nil {
+			t.Fatal("accepted sibling or null policy")
+		}
+	}
+	want.Native.SingleFSOnly = false
+	if _, err := DecodeStopped([]byte(doc), want); err == nil {
+		t.Fatal("accepted absent isolation on protected release")
+	}
+}

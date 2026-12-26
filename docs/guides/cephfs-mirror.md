@@ -86,6 +86,13 @@ destination bytes: compare them separately. The lifecycle that every Watch
 shares (baseline, gaps, overflow and `Stop`) is in
 [watching state](contexts-and-cleanup.md#watching-state).
 
+## Update the mirror after topology changes
+
+After `AddManager` on the source, call `AttachManagers(ctx)` before failover so the new candidate can reach the peer network.
+After changing source MON addresses, use `RefreshMonitorConfig(ctx)` to update the owned daemons' local configuration.
+After changing destination MON addresses, use `RefreshPeerMonitorConfig(ctx)` to update the peer's `mon_host`.
+Neither call restarts daemons. Stop and cold-start them to reload peer bootstrap data.
+
 ## Concepts and limits
 
 - The mirror owns only its daemon containers and the network attachments it
@@ -97,8 +104,8 @@ shares (baseline, gaps, overflow and `Stop`) is in
   do not fan out. Active-active writes and automatic site failover are not
   provided. Both clusters must use the same network mode;
   `Daemon.InterruptPeerLink` needs bridge networking.
-- Ceph's MGR assigns directories to daemons. On Ceph 20.2.4 it does not move
-  assigned directories when a daemon joins: call `RebalanceDirectories`. It
+- On [affected releases](known-release-issues.md#cephfs-mirror-daemons-joining), the MGR leaves existing assignments in place when a daemon joins.
+  Call `RebalanceDirectories` after `AddDaemon`. It
   re-registers the owned paths, ending their existing directory watches. If an
   explicit removal lost its reply, rebalance skips that path, redistributes
   the other owned paths when the native policy is idle, and forgets the
@@ -111,10 +118,11 @@ shares (baseline, gaps, overflow and `Stop`) is in
   recovers a hung MGR.
 - `RemoveDirectory`, `RebalanceDirectories`, `BeginDirectoryAddition` and
   `BeginDirectoryRemoval` read the whole native directory policy with the MGR
-  command `fs snapshot mirror ls`. Squid 19.2.0 to 19.2.3 lack it, so on a
-  source MGR that does not list it these calls return `ceph.ErrUnsupported`
-  before any change. `Run`, `AddDirectory` and the peer operations do not
-  need it.
+  command `fs snapshot mirror ls`. On older releases without it the fixture
+  needs `rados` in the client image to read the mirroring module's internal
+  omap keys in the metadata pool. It checks missing known paths with
+  `dirmap`. A foreign path is invisible between key deletion and the MGR
+  forgetting it. The daemon has already acknowledged release at that point.
 - Plain calls only change Ceph's policy; tracked calls return receipts whose
   `Released` or `Drained` proves the daemons' side. Neither proves remote
   unlock, checkpoint completion or unchanged destination metadata.
@@ -138,6 +146,9 @@ If the original daemons stop before a tracked peer or directory removal finishes
    This checks the original containers' absence and watcher retirement again.
 5. Use `RebootstrapPeer` for a removed peer or `AddDirectory` for a removed path, then start replacement daemons with `AddDaemon`.
    Acknowledgement neither repeats the removal nor sets `Drained` or `Released`.
+
+The mirror daemon and validating managers remain source residents on the destination bridge.
+See [replication and site faults](regional-zones.md#replication-and-site-faults) for placement and recovery.
 
 ## Related guides
 

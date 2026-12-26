@@ -678,7 +678,7 @@ func (n *nativeCommands) stopAll(ctx context.Context) []error {
 }
 
 // fence closes admission and drains exactly one Docker instance before an OSD,
-// MON or MGR removal or a MON replacement. It never closes native admission:
+// MON, MGR or MDS removal or a MON replacement. It never closes native admission:
 // unrelated targets and later distinct instances remain usable. An
 // unconfirmed stop stays tracked and the fence remains for retry. The caller
 // serializes the step under the cluster topology lock.

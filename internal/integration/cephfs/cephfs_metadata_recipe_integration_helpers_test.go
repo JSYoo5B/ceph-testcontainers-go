@@ -157,7 +157,27 @@ stat("stat-missing", child(b"missing"))
 record("rmdir-nonempty", many, fs.rmdir, many)
 record("open-dir-write", many, fs.open, many, os.O_WRONLY, 0)
 record("unlink-dir", many, fs.unlink, many)
+control = child(b"control")
+record("mkdir-sibling", control, fs.mkdir, control, 0o755)
+record("rmdir-sibling", control, fs.rmdir, control)
+# Keep the original two-link inode and its timestamps intact. The independent
+# reader compares both links and all bytes against the pre-mkdir state.
+stat("before-mkdir", path)
 record("mkdir-under-file", path + b"/sub", fs.mkdir, path + b"/sub", 0o755)
+stat("after-mkdir", path)
+# On Reef 18.2.8, unlinking this inode after ENOTDIR stalls unmount.
+# Keep it outside the checked namespace until fixture teardown.
+control = root + b"-executable"
+fd = fs.open(control, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o755)
+try:
+    assert fs.write(fd, data[:600], 0) == 600
+finally:
+    fs.close(fd)
+fs.chown(control, 4242, 4343)
+fs.chmod(control, 0o755)
+stat("executable-control", control)
+record("mkdir-under-executable", control + b"/sub", fs.mkdir, control + b"/sub", 0o755)
+stat("executable-after", control)
 record("rmdir-file", path, fs.rmdir, path)
 
 first = fs.open(path, os.O_RDWR, 0)
@@ -424,7 +444,7 @@ func testCephFSMetadataRecipe(t *testing.T) {
 		t.Fatalf("created %d of %d entries", populated.Count, entries)
 	}
 	rootDir := setup.get(t, "stat-root", 0)
-	if rootDir.Inode == 0 || rootDir.Mode != 0o40755 {
+	if rootDir.Inode == 0 || rootDir.Mode != 0o40755 || rootDir.UID != 0 || rootDir.GID != 0 {
 		t.Fatalf("root after mkdir: %s", rootDir)
 	}
 
@@ -479,7 +499,11 @@ func testCephFSMetadataRecipe(t *testing.T) {
 
 	actor.Open(t, ctx, "recipe")
 	recipe := cephFSRecipeRows(t, actor.Receipt(t, ctx, 3))
-	file := checkCephFSRecipe(t, recipe, data, source, victim, value)
+	mkdirErrno := 20
+	if !harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityCephFSMkdirNotDir) {
+		mkdirErrno = 13
+	}
+	file := checkCephFSRecipe(t, recipe, data, source, victim, value, mkdirErrno)
 
 	// The MDS holds one inode with two links. The rename unlinked the old
 	// victim: the MDS keeps it with no links in a stray directory until it
@@ -524,26 +548,41 @@ func testCephFSMetadataRecipe(t *testing.T) {
 	if methods := recipe.get(t, "posix-lock-api", 0).Names; len(methods) == 0 {
 		t.Log("fcntl (POSIX record) locks: cephfs.LibCephFS exposes no method for them; only flock is covered")
 	}
-	t.Logf("CEPHFS_METADATA_RECIPE client.%d %d ops on mds.%s: readdir of %d entries in %d fragments (mds_bal_split_size=%s split_bits=%s merge_size=%s) took %d MDS readdir requests, every name once; file ino=%d nlink=2 size=600 mode=%o uid=4242 gid=4343 (MDS dump inode nlink=%d size=%d); rename-over replaced ino=%d with %d (old: %s); symlink -> file; xattr user.recipe=%x; errnos EEXIST=%d ENOENT=%d ENOTEMPTY=%d EISDIR=%d ENOTDIR=%d ENODATA=%d flock EWOULDBLOCK=%d; reader client.%d agreed",
+	t.Logf("CEPHFS_METADATA_RECIPE client.%d %d ops on mds.%s: readdir of %d entries in %d fragments (mds_bal_split_size=%s split_bits=%s merge_size=%s) took %d MDS readdir requests, every name once; file ino=%d nlink=2 size=600 mode=%o uid=4242 gid=4343 (MDS dump inode nlink=%d size=%d); rename-over replaced ino=%d with %d (old: %s); symlink -> file; xattr user.recipe=%x; errnos EEXIST=%d ENOENT=%d ENOTEMPTY=%d EISDIR=%d mkdir-under-file=%d ENODATA=%d flock EWOULDBLOCK=%d; reader client.%d agreed",
 		created.Client, len(setup.rows)+len(listing.rows)+len(recipe.rows), mds, entries, len(frags), splitSize, splitBits, mergeSize, requests,
 		file.Inode, file.Mode, *links.Nlink, *links.Size, oldVictim, recipe.get(t, "stat-renamed", 0).Inode, gone.Value, value,
 		recipe.get(t, "mkdir-existing", 17).Errno, recipe.get(t, "stat-missing", 2).Errno, recipe.get(t, "rmdir-nonempty", 39).Errno,
-		recipe.get(t, "open-dir-write", 21).Errno, recipe.get(t, "mkdir-under-file", 20).Errno, recipe.get(t, "getxattr-missing", 61).Errno,
+		recipe.get(t, "open-dir-write", 21).Errno, recipe.get(t, "mkdir-under-file", mkdirErrno).Errno, recipe.get(t, "getxattr-missing", 61).Errno,
 		recipe.get(t, "flock-contended", 11).Errno, reader)
 }
 
 // checkCephFSRecipe checks receipt 3 and returns the file's final stat.
-func checkCephFSRecipe(t *testing.T, recipe cephFSRecipeTable, data, source, victim, value []byte) cephFSRecipeOp {
+func checkCephFSRecipe(t *testing.T, recipe cephFSRecipeTable, data, source, victim, value []byte, mkdirErrno int) cephFSRecipeOp {
 	t.Helper()
 	for _, label := range []string{"open-create", "fsync", "close", "open-read", "close-read", "chmod", "chown", "truncate", "utime",
 		"link", "create-victim", "close-create-victim", "create-source", "close-create-source", "rename-over", "symlink",
 		"setxattr", "setxattr-temp", "removexattr", "flock-exclusive", "flock-unlock", "flock-after-unlock", "flock-unlock-second"} {
 		recipe.get(t, label, 0)
 	}
+	control := recipe.get(t, "executable-control", 0)
+	if control.Nlink != 1 || control.Mode != 0o100755 || control.UID != 4242 || control.GID != 4343 || control.Size != 600 {
+		t.Fatalf("invalid executable control: %s", control)
+	}
+	after := recipe.get(t, "executable-after", 0)
+	if after.Inode != control.Inode || after.Mode != control.Mode || after.UID != control.UID || after.GID != control.GID || after.Size != control.Size || after.Nlink != control.Nlink {
+		t.Fatal("mkdir changed executable control")
+	}
+	original := recipe.get(t, "stat-link-source", 0)
+	for _, label := range []string{"before-mkdir", "after-mkdir"} {
+		row := recipe.get(t, label, 0)
+		if row.Inode != original.Inode || row.Mode != 0o100640 || row.Nlink != 2 || row.UID != 4242 || row.GID != 4343 || row.Size != 600 {
+			t.Fatalf("%s: %s", label, row)
+		}
+	}
 	// Expected errors, as the binding reports them.
 	for label, errno := range map[string]int{
 		"mkdir-existing": 17, "stat-missing": 2, "stat-source-gone": 2, "rmdir-nonempty": 39, "open-dir-write": 21,
-		"unlink-dir": 21, "mkdir-under-file": 20, "rmdir-file": 20, "getxattr-removed": 61, "getxattr-missing": 61,
+		"unlink-dir": 21, "mkdir-sibling": 0, "rmdir-sibling": 0, "mkdir-under-executable": 20, "mkdir-under-file": mkdirErrno, "rmdir-file": 20, "getxattr-removed": 61, "getxattr-missing": 61,
 		"flock-contended": 11, "flock-shared-contended": 11,
 	} {
 		recipe.get(t, label, errno)

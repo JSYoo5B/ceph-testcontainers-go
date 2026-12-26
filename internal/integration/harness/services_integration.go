@@ -4,10 +4,12 @@ package harness
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -20,7 +22,7 @@ import (
 	"github.com/testcontainers/testcontainers-go/wait"
 )
 
-const defaultImage = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.5-all"
+const defaultImage = "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-20.2.6"
 
 func roleLayout(getenv func(string) string) bool {
 	return getenv("CEPH_TEST_ESSENTIAL_IMAGE") != "" || getenv("SCENARIO_IMAGE_LAYOUT") == "roles"
@@ -279,14 +281,68 @@ func MultiClusterLogContainer(t *testing.T, ctx context.Context, ctr testcontain
 	if state, err := ctr.State(ctx); err == nil && state != nil {
 		t.Logf("container %s state: status=%s exit=%d oom=%t started=%s finished=%s", ctr.GetContainerID(), state.Status, state.ExitCode, state.OOMKilled, state.StartedAt, state.FinishedAt)
 	}
+	LogContainerTail(t, ctx, ctr, nil)
+}
+
+// LogContainerTail keeps only the last 16 KB. For sensitive logs,
+// omit clipped lines before redacting the remaining excerpt.
+func LogContainerTail(t *testing.T, ctx context.Context, ctr testcontainers.Container, redact func(string) string) {
+	t.Helper()
+	report := func(kind string, err error) {
+		message := err.Error()
+		if redact != nil {
+			message = redact(message)
+		}
+		t.Logf("container %s logs %s: %s", ctr.GetContainerID(), kind, message)
+	}
 	logs, err := ctr.Logs(ctx)
 	if err != nil {
+		report("unavailable", err)
 		return
 	}
-	data, _ := io.ReadAll(logs)
-	_ = logs.Close()
-	if len(data) > 16000 {
-		data = data[len(data)-16000:]
+	tail, err := readLogTail(ctx, logs, redact)
+	if err != nil {
+		report("incomplete", err)
 	}
-	t.Logf("container %s logs:\n%s", ctr.GetContainerID(), data)
+	if tail != "" {
+		t.Logf("container %s log excerpt:\n%s", ctr.GetContainerID(), tail)
+	}
+}
+
+const logTailLimit = 16000
+
+type logTail []byte
+
+func (tail *logTail) Write(p []byte) (int, error) {
+	n := len(p)
+	if n >= logTailLimit {
+		*tail = append((*tail)[:0], p[n-logTailLimit:]...)
+	} else {
+		if excess := len(*tail) + n - logTailLimit; excess > 0 {
+			*tail = (*tail)[excess:]
+		}
+		*tail = append(*tail, p...)
+	}
+	return n, nil
+}
+
+func readLogTail(ctx context.Context, logs io.ReadCloser, redact func(string) string) (string, error) {
+	var tail logTail
+	n, err := io.Copy(&tail, logs)
+	err = errors.Join(err, ctx.Err(), logs.Close())
+	data := string(tail)
+	if redact != nil {
+		// Neither end of a partial line is safe to redact by exact match.
+		if err != nil {
+			return "", err
+		}
+		if n > logTailLimit {
+			_, data, _ = strings.Cut(data, "\n")
+		}
+		data = redact(data)
+	}
+	if len(data) > logTailLimit {
+		data = data[len(data)-logTailLimit:]
+	}
+	return data, err
 }

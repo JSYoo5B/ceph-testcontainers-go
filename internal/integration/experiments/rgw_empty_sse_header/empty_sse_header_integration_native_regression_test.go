@@ -30,7 +30,7 @@ const sseHeader = "X-Amz-Server-Side-Encryption"
 //	go test -ldflags "-X github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/experiments/rgw_empty_sse_header_test.image=<image>"
 //
 // and a fixed one (Tentacle 20.2.5, Umbrella 21.2.0) does not reproduce it.
-var image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all"
+var image = "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-20.2.4"
 
 type sseCase struct {
 	ctx    context.Context

@@ -146,7 +146,7 @@ func overrideTimeouts(ctx context.Context, fs *fsbase.Core, requested Limits) (*
 	state := &timeoutsState{OverrideRecord: fsbase.OverrideRecord{FSID: fsID}, previous: previous, applied: requested}
 	overrides.timeouts[fs] = state
 	change := &TimeoutsOverrideHandle{filesystem: fs, state: state}
-	return change, writeLimits(ctx, fs.Volumes(), fsID, previous, requested)
+	return change, writeLimits(ctx, &state.OverrideRecord, fs.Volumes(), fsID, previous, requested)
 }
 
 // Restore returns both limits to the values captured before the change. It is
@@ -176,7 +176,7 @@ func (change *TimeoutsOverrideHandle) Restore(ctx context.Context) error {
 			}
 			if ownedSessionValue(current.Timeout, state.previous.Timeout, state.applied.Timeout) &&
 				ownedSessionValue(current.Autoclose, state.previous.Autoclose, state.applied.Autoclose) {
-				return writeLimits(ctx, fs.Volumes(), fsID, current, state.previous)
+				return writeLimits(ctx, &state.OverrideRecord, fs.Volumes(), fsID, current, state.previous)
 			}
 			back := current
 			if current.Timeout == state.applied.Timeout {
@@ -186,7 +186,7 @@ func (change *TimeoutsOverrideHandle) Restore(ctx context.Context) error {
 				back.Autoclose = state.previous.Autoclose
 			}
 			if back != current {
-				if err := writeLimits(ctx, fs.Volumes(), fsID, current, back); err != nil {
+				if err := writeLimits(ctx, &state.OverrideRecord, fs.Volumes(), fsID, current, back); err != nil {
 					return err
 				}
 			}
@@ -227,7 +227,7 @@ func list(ctx context.Context, fs *fsbase.Core) ([]Session, error) {
 		return nil, err
 	}
 	if ranks.FilesystemID != fsID {
-		return nil, fmt.Errorf("the FSMap reports FSMap ID %d for CephFS %q instead of %d: the filesystem was recreated under the same name", ranks.FilesystemID, fs.Name(), fsID)
+		return nil, servicehook.Invalid(fmt.Errorf("the FSMap reports FSMap ID %d for CephFS %q instead of %d: the filesystem was recreated under the same name", ranks.FilesystemID, fs.Name(), fsID))
 	}
 	var sessions []Session
 	for _, mds := range ranks.Active {
@@ -322,7 +322,7 @@ func checkLimits(limits nativeLimits) (Limits, error) {
 
 // writeLimits changes only differing values and confirms the result with a
 // readback that survives cancellation of the caller's context.
-func writeLimits(ctx context.Context, v fsbase.VolumeCommands, fsID int64, current, target Limits) error {
+func writeLimits(ctx context.Context, record *fsbase.OverrideRecord, v fsbase.VolumeCommands, fsID int64, current, target Limits) error {
 	for _, field := range []struct {
 		name          string
 		current, want time.Duration
@@ -330,7 +330,7 @@ func writeLimits(ctx context.Context, v fsbase.VolumeCommands, fsID int64, curre
 		if field.current == field.want {
 			continue
 		}
-		if _, err := v.Cluster().Ceph(ctx, "fs", "set", v.Name(), field.name, strconv.FormatInt(int64(field.want/time.Second), 10)); err != nil {
+		if err := record.Write(ctx, v, "fs", "set", v.Name(), field.name, strconv.FormatInt(int64(field.want/time.Second), 10)); err != nil {
 			return fmt.Errorf("set CephFS %q %s: %w", v.Name(), field.name, err)
 		}
 	}

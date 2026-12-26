@@ -30,7 +30,7 @@ casepkg=github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/experimen
 go test -v -count=1 -timeout=20m -tags=all,native_regression \
   -run '^TestCephFSConcurrentMDSRequestsJSON$' "$casepkg"
 go test -v -count=1 -timeout=20m -tags=all,native_regression \
-  -ldflags="-X ${casepkg}_test.image=ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-all" \
+  -ldflags="-X ${casepkg}_test.image=ghcr.io/jsyoo5b/ceph-testcontainers-all:official-20.2.4" \
   -run '^TestCephFSConcurrentMDSRequestsJSON$' "$casepkg"
 ```
 

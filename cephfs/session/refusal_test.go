@@ -168,9 +168,11 @@ func TestOverrideRefusalKeepsOwnershipAfterAnUncertainApplyOrCancellation(t *tes
 
 	fs, ctr = refusalFilesystem(t)
 	ctx, cancel := context.WithCancel(t.Context())
-	ctr.afterSet = cancel
+	reply := make(chan struct{})
+	ctr.afterSet = func() { cancel(); <-reply }
 	change, err = overrideRefusal(ctx, fs.Core)
-	if change == nil || err != nil || !*ctr.refused {
+	close(reply)
+	if change == nil || !errors.Is(err, context.Canceled) || !*ctr.refused {
 		t.Fatalf("canceled after the write: handle=%v error=%v", change, err)
 	}
 	ctr.afterSet = nil

@@ -14,7 +14,7 @@ See [pull request scope](#pull-request-scope) for path filters and labels.
 | --- | --- | --- | --- |
 | [ARM64](#native-arm64-cohort) | `arm64.yml` | Wednesday 05:37 UTC, selected PR paths, manual | No |
 | [Block I/O qualification](#block-io-qualification) | `block-io.yml` | Manual | No |
-| [CI command](#running-chosen-batches-from-a-comment) | `ci-command.yml` | PR comment | Via requested CI |
+| [CI command](#running-chosen-batches-from-a-comment) | `ci-command.yml` | PR comment or manual dispatch | Via requested CI |
 | [Code checks](#code-checks) | `code.yml` | Maintained branch push or PR, manual, Monday 05:17 UTC | Yes |
 | [Docker checks](#docker-checks) | `docker.yml` | Develop push or PR, manual | No |
 | [Experiments](#experiment-case-tiers) | `experiments.yml` | Manual | No |
@@ -43,7 +43,7 @@ The `short` category exercises the current release.
 
 ### Required Short
 
-This independent workflow classifies the diff and checks the critical `daemon_basics` batch.
+Short excludes `daemon_basics` on PRs. This independent workflow classifies the diff and checks the critical `daemon_basics` batch.
 Its gate requires successful classification and either a skipped batch for a documentation-only diff or a successful batch for other changes.
 
 ### Topology
@@ -75,7 +75,7 @@ Each runtime workflow also has a `Plan` job.
 
 ### Pull request scope
 
-A feature pull request to `develop` runs, on Tentacle 20.2.5 role images and in each batch's
+A feature pull request to `develop` runs, on Tentacle 20.2.6 role images and in each batch's
 default [network mode](#network-modes):
 - Code checks, for every change;
 - Docker checks and every `short` batch. With the `ci:selected-batches`
@@ -85,7 +85,8 @@ default [network mode](#network-modes):
   batches whose own test files the pull request changes, and the batches of an
   [experiment case](testing.md#experiment-cases) any of whose files (helpers
   and manual included) it changes. A change to a shared helper or a public
-  package selects none of them; Periodic runs them on the default branch.
+  package selects none of them. Scheduled Periodic samples batches. Dispatch
+  a full Periodic matrix for complete coverage.
 
 The `ci:full` label (adding it starts a run) selects every
 batch of those categories instead. Each `Plan` job's `tag-plan.json` artifact
@@ -133,7 +134,7 @@ instead.
 The workflows set `GOPROXY=https://proxy.golang.org|direct`, so a failed
 proxy request falls back to the module's origin. The Go jobs share one module
 cache keyed by `go.sum`, and the runtime jobs share one build cache keyed by
-the installed Go version and `go.sum`. Each runtime `Plan` job fills a missing
+OS, architecture, the installed Go version and `go.sum` under `go-build-runtime-`. Each runtime `Plan` job fills a missing
 module cache with `tag_scenarios.py modules` and a missing build cache with
 `tag_scenarios.py buildcache` (one batch per package); runtime jobs and Code
 checks only restore them. A run of another commit than the workflow's own
@@ -177,7 +178,7 @@ which is why the choice is made by the job condition.
 | Event and path | Checked-out commit | Cache scope | Cache token |
 | --- | --- | --- | --- |
 | `pull_request` (Short, Docker checks, the scoped categories, ARM64, Required Short, Code checks) | The pull request's test merge | The pull request's merge ref, which the base branch never restores | `write` (trigger default); `Plan` saves, runtime jobs `read` |
-| `push` to `develop`, `main` or `support/*`; `schedule` | The pushed or scheduled commit (the workflow revision) | The branch | `write` (trigger default): `Plan` saves a missing module or build cache; the vulnerability check saves a missing build cache on the default branch; runtime jobs `read` |
+| `push` to `develop`, `main` or `support/*`; `schedule` | The pushed or scheduled commit (the workflow revision) | The branch | `write` (trigger default): `Plan` saves a missing module or build cache; the vulnerability check saves only its own `go-build-vuln-` cache on the default branch; runtime jobs `read` |
 | `workflow_dispatch` that runs the dispatched commit (Code checks, Docker checks, the scoped categories, Native regressions, Block I/O qualification, Kernel client qualification, Periodic `full`) | The dispatched commit | The dispatched branch | `write` (trigger default); runtime jobs `read` |
 | Short or ARM64 `workflow_dispatch` with an empty `ref` or the dispatched commit | The dispatched commit | The dispatched branch | `write` in `Scenarios` (the `scenarios` job); runtime jobs `read` |
 | Short or ARM64 `workflow_dispatch` with another `ref` | That `ref` | The dispatched branch | `read` for the whole call (the `selected-scenarios` job); `save_caches: false` |
@@ -264,7 +265,7 @@ lists renames as a deletion and an addition.
 | Short | as above, plus the run ID for a label other than `ci:selected-batches` | Adding or removing `ci:selected-batches` replaces the run in progress. |
 | CI command | per caller job: PR number, head commit, selected profiles and release | An identical command waits for the one in progress; a third identical command replaces the waiting one, which ends cancelled. Different selections run independently. |
 | CI command (`Register`, `Gate`), Requested CI gate | the fixed name `required-requested-ci`, per job | Every job that publishes `Required requested CI` waits its turn and none is cancelled while it runs. A waiting job is replaced by a newer one (see [How the status is kept](#how-the-status-is-kept)). |
-| Required Short | `required-short-<PR number>` | A new run cancels the previous run for that PR. |
+| Required Short | `required-short-<PR number>` | Only a new run in the same group cancels the previous run. |
 | Structural review comment | `structural-report-<head SHA>` | An executing run is never cancelled by another report for that commit. |
 | Structural review evidence | workflow name and PR number | A new commit on a PR cancels that PR's previous run. |
 | Native regressions | none | Runs are independent. |
@@ -275,12 +276,14 @@ lists renames as a deletion and an addition.
 Consequences:
 - Different PRs never cancel each other. In a stack, base each PR on the head
   branch of the previous one.
-- Retargeting a PR requires checks for the new target. Topology,
-  Multicluster and Recovery select from a test merge proven for the new base
-  (see [Pull request scope](#pull-request-scope)); for other runs, confirm that the run
-  identifies the intended base and commit before using its evidence. GitHub
-  also emits `edited` for title and body changes. Those edits rerun candidate
-  validation, so prepare the description before opening the promotion PR.
+- Editing a PR title or body starts no CI run and leaves required checks intact.
+  GitHub sends the same `edited` event for a base change, so retargeting also starts no run.
+- After changing the base, close and reopen the PR or push a new commit.
+  Disregard results for the previous base even if the head SHA is unchanged.
+  Verify the new run's base, head and test merge before relying on its checks.
+  Topology, Multicluster and Recovery select from a test merge proven for the new base
+  (see [Pull request scope](#pull-request-scope)).
+  For publication targets, check the [new target's gate](#edits-re-runs-and-duplicate-runs).
 - Push runs are scoped to their own branch. A change on `develop` cannot
   cancel a support candidate on another branch. A develop merge does update
   its open promotion PR and replaces that PR's candidate run.
@@ -292,10 +295,10 @@ The local commands for these jobs are in
 
 | Job | Timeout | Runs |
 | --- | --- | --- |
-| Unit tests | 15 min | `make test` |
+| Unit tests | 15 min | `make test`; except on documentation-only changes, `tag_scenarios.py code` (Docker-free) and upload of `code-tag-helpers` |
 | Race detector | 15 min | `make race` |
 | Vet, compile and CI tooling | 25 min | `make vet`, golangci-lint, `make tag-compile`, the Python tests in `.github/scripts` and `scripts/desktop` (`test_*.py`), actionlint (which ignores its unknown-key report for `cache-mode`; see [Cache access](#cache-access)) and the go-ceph harness test |
-| Compiled tag coverage and helpers | 25 min | `tag_scenarios.py plan --verify`, then `tag_scenarios.py code` (the Docker-free `code` batch); uploads `code-tag-coverage` |
+| Compiled tag coverage and helpers | 25 min | `tag_scenarios.py plan --verify`; uploads `code-tag-coverage` |
 | Vulnerability check (Go 1.26.x and 1.27.x) | 20 min | `make vulncheck`; uploads `vulncheck-go-<version>` |
 
 golangci-lint is the release that `code.yml` pins by version and archive
@@ -328,7 +331,7 @@ listed and pass, and a malformed or incomplete stream fails as a broken scan.
 
 The job runs with the module's minimum Go (`1.26.x`) and the current release
 (`1.27.x`), because standard-library findings depend on the toolchain. It
-restores the shared module cache and the build cache for its Go version; a
+restores the shared module cache and its separate scan build cache for that Go version; a
 successful default-branch scan saves a missing build cache. Caches never skip
 a scan or retain the vulnerability database. Every `setup-go` step sets
 `check-latest: true`, and `go.mod` names a `toolchain` line, so an older
@@ -336,8 +339,9 @@ patch release with known standard-library vulnerabilities is not used. The
 weekly scheduled run catches new advisories; the other Code checks jobs skip
 it. Dependabot targets `develop` for version updates. Its security alerts on
 the default branch also need the [maintained-line patch procedure](releasing.md#maintained-line-and-patches).
-`.github/dependabot.yml` proposes Go module updates daily and GitHub
-Actions updates weekly.
+`.github/dependabot.yml` groups daily Go module updates. One pull request
+can update several `go.mod` directories. GitHub Actions updates form a
+separate weekly group.
 
 ## How batches are planned
 
@@ -385,12 +389,9 @@ kind, and RBD receiver readiness) declare `checker=` and `case=` in `//ci:`.
 They run in one network mode per entry, and afterwards
 `check_scenario_quiescence.py`, `check_scenario_recovery.py` or
 `check_scenario_receivers.py` verifies that mode's evidence in the log. The
-planner requires the batches of a checker to cover every mode and kind. Where
-the source MGR lacks `fs snapshot mirror ls` (Squid before 19.2.4), the CephFS
-directory case refuses its receipt before any change, and its checker
-accepts the initial byte proofs followed by that one refusal record only when
-the record names Squid 19.2.0 to 19.2.3; on any other release it requires the
-full history.
+planner requires the batches of a checker to cover every mode and kind. The CephFS
+directory cases require the full history on every release, including
+those without the MGR directory list command.
 
 ### Bug compatibility selection
 
@@ -501,14 +502,14 @@ A collaborator can run chosen runtime batches on a pull request by commenting:
 ```
 
 For example, `/ci run rbd_mirror_bandwidth network_faults on squid` runs two
-batches on Squid 19.2.7 role images. The run is added beside the usual checks.
+batches on Squid 19.2.8 role images. The run is added beside the usual checks.
 
 - **Names.** A batch (`network_faults`), category and batch
   (`short/network_faults`), profile name
   (`short/network_faults/internal-integration`) or profile ID, separated by
   blanks or commas. Any runtime category and the optional batches are
   allowed; `code` batches are refused. Duplicates run once.
-- **Releases.** After `on`: a release (`20.2.5`), a codename (`tentacle`,
+- **Releases.** After `on`: a release (`20.2.6`), a codename (`tentacle`,
   `squid`) or `all`. Without `on`, the current release. Each batch runs in its
   default network mode.
 - **Validation.** Names are checked against the head commit's planner
@@ -676,8 +677,9 @@ timeline.
 This is separate from the release gate. A release candidate's own retry
 rule (see [Release candidate validation](#release-candidate-validation))
 decides what a candidate may contain; a required selection is a check of one
-reviewed commit and of exactly the coverage the reviewer asked for, and it
-has no automatic retry.
+reviewed commit and of exactly the coverage the reviewer asked for. It has no
+automatic retry except after a recorded
+[runner storage stall](#runner-storage-stalls).
 
 #### How the status is kept
 
@@ -697,10 +699,11 @@ branch, and none checks out a pull request:
 | `Gate` of `ci-command.yml` | after `Report` recorded the result of a required selection's run | Evaluates. |
 | `Evaluate` of `requested-ci-gate.yml` | every pull request run of Code checks, when it is requested; manual dispatch | Evaluates. |
 
-Code checks starts for every opened, pushed, reopened or retargeted pull
-request of a maintained branch, documentation-only ones included, so each
-new head gets its status without a command. An evaluation covers every open
-pull request and sets a status only where it changed.
+Code checks runs when a PR to a maintained branch opens, receives a push or reopens, including for documentation-only changes.
+Each new head therefore gets its status without a command.
+Editing the title, body or base triggers neither Code checks nor its Requested CI gate evaluation.
+After retargeting, close and reopen the PR or push a commit to check the new base.
+An evaluation covers every open pull request and sets a status only where it changed.
 
 The three jobs share the concurrency group `required-requested-ci`, so no
 evaluation publishes from a ledger that another job is changing. GitHub
@@ -725,10 +728,12 @@ cannot establish into `error` and never leave a head as it was:
 - a summary comment is not written for a head whose status could not be
   set, so it never says more than the status.
 
-`error` is cleared by the next evaluation that succeeds: any pull request
-event, any requirement command, or
-`gh workflow run "Requested CI gate"`. A manual dispatch has no commit of
-its own, so a failed one withdraws nothing.
+The next successful evaluation clears `error`.
+Opening, pushing to or reopening a pull request against a maintained branch triggers an evaluation through Code checks.
+Editing the pull request or changing its labels does not.
+An accepted `require`, `retry` or `drop` command also triggers an evaluation.
+To request one directly, run `gh workflow run "Requested CI gate"`.
+A manual dispatch has no commit of its own, so a failed one withdraws nothing.
 
 One case is outside what these jobs can do. When the job cannot reach the
 API to list the pull requests or to set a status, or never starts, every
@@ -801,13 +806,14 @@ architecture, because it warms the build cache that the jobs restore.
 | Restore the Go module and build caches | n/a | Restores what a `Plan` job saved. A build-cache miss only slows compilation. |
 | Prepare Go modules | Go module preparation | `tag_scenarios.py modules` runs `go mod download` within 300 seconds. |
 | Compile selected tagged suite | Compilation | `tag_scenarios.py compile` first refuses a runner whose Go toolchain is not natively the matrix entry's `goarch` (host and target), then runs `go test -c` within 180 seconds with `GOPROXY=off`, writes `compile/<package>.test`, and records in `compile-report.json` the binary's sha256, its build key (package, tags, Go environment, version, `GOOS`, `GOARCH`), the sha256 of every source file read, and the listed tests. It first refuses a recomputed profile whose tags differ from the matrix entry's. |
-| Prepare runner storage | Runner storage preparation | Ceph batches only. `runner_storage.py prepare` skips the existing fixed-directory cleanup only when the exact workload, on its qualified release, roles and platform, and the actual storage layout have a qualification and sufficient headroom. Otherwise it removes the unused runner toolchains. Writes `runner-storage/storage-prepare.json` and, when reclamation ran, `storage-free.json`. Cleanup remains GitHub-hosted-only and never removes Docker resources. |
+| Prepare runner storage | Runner storage preparation | Ceph batches only. `runner_storage.py prepare` in auto mode skips cleanup on verified Linux amd64 storage when all devices meet the measured or conservative allowances. Otherwise it removes the unused runner toolchains. Writes `runner-storage/storage-prepare.json` and, when reclamation ran, `storage-free.json`. Cleanup remains GitHub-hosted-only and never removes Docker resources. |
 | Docker baseline and engine identity | Docker baseline | Records the engine identity and every resource labelled `org.testcontainers=true`. |
-| Resolve native published Ceph roles | Published image preparation | Ceph batches only. Pulls the declared role images from `ghcr.io/jsyoo5b/ceph-testcontainers-images` by their `official-<release>-<role>` tags (see [Role images of a run](#role-images-of-a-run)), for the entry's `linux/<goarch>`, refusing a Docker engine of another platform, records the image ID and the platform child that Docker selected from each index and exports the selected `CEPH_TEST_*_IMAGE` variables, which name the tags. A pull that fails on a registry transport error (TLS handshake or DNS timeout, reset, EOF, any 5xx answer to a manifest, blob or token request) is retried twice, after 10 and 30 seconds; a registry refusal (unknown manifest, denied, unauthorized, rate limit, any 4xx answer) is never retried. Never builds. |
-| Prepare Ryuk and the test images | Ryuk and test image preparation | Every batch, Docker-only ones included. `in_test_images.py` pulls, with the same bounded retries, the Ryuk image of the `go.mod` version of testcontainers-go (its `ReaperDefaultImage`) and every image that the batch's compiled tests name besides their roles, so that no test pulls an image itself. `batchselect -images` finds those in the source, for the GOOS and GOARCH that the compile receipt records, and the step refuses a Docker engine of another platform: each image reference among the constants of the declarations that the tests reach (constants of other packages included), and a reference prefix that a test completes with the Ceph version at run time (the release's official image, pulled by tag). A published role tag that a test names itself, such as both releases of the rolling upgrade, is one of those constants and is pulled by its tag. With prepared role images, the harness fallback to a published role tag (the internal harness default) is skipped. On a periodic aggregate cell (`--discovery`) the step refuses, as `contract_inapplicable`, a Ceph image that a test names itself or completes at run time (an image of the upstream Ceph repository, or a role or aggregate tag of ceph-testcontainers-images), because the cell keeps one release and source; helper and service images that hold no Ceph, such as the `extension-*` tags and Vault, are pulled as in any other job. Writes `test-images/summary.json` and `test-images/pull-<name>[-<attempt>].log`. |
+| Resolve native published Ceph roles | Published image preparation | Ceph batches only. Pulls the declared role images by their `ghcr.io/jsyoo5b/ceph-testcontainers-<role>:official-<release>` tags (see [Role images of a run](#role-images-of-a-run)), for the entry's `linux/<goarch>`, refusing a Docker engine of another platform, records the image ID and the platform child that Docker selected from each index and exports the selected `CEPH_TEST_*_IMAGE` variables, which name the tags. A pull that fails on a registry transport error (TLS handshake or DNS timeout, reset, EOF, any 5xx answer to a manifest, blob or token request) is retried twice, after 10 and 30 seconds; a registry refusal (unknown manifest, denied, unauthorized, rate limit, any 4xx answer) is never retried. Never builds. |
+| Prepare Ryuk and the test images | Ryuk and test image preparation | Every batch, Docker-only ones included. `in_test_images.py` pulls, with the same bounded retries, the Ryuk image of the `go.mod` version of testcontainers-go (its `ReaperDefaultImage`) and every image that the batch's compiled tests name besides their roles, so that no test pulls an image itself. `batchselect -images` finds those in the source, for the GOOS and GOARCH that the compile receipt records, and the step refuses a Docker engine of another platform: each image reference among the constants of the declarations that the tests reach (constants of other packages included), and a reference prefix that a test completes with the Ceph version at run time (the release's official image, pulled by tag). A published role tag that a test names itself, such as both releases of the rolling upgrade, is one of those constants and is pulled by its tag. With prepared role images, the harness fallback to a published role tag (the internal harness default) is skipped. On a periodic aggregate cell (`--discovery`) the step refuses, as `contract_inapplicable`, a Ceph image that a test names itself or completes at run time (an image of the upstream Ceph repository, or a role or aggregate tag of ceph-testcontainers-images), because the cell keeps one release and source; helper and service images that hold no Ceph, such as the `ceph-testcontainers-netem` helper and Vault, are pulled as in any other job. Writes `test-images/summary.json` and `test-images/pull-<name>[-<attempt>].log`. |
 | Record runner storage with the images | n/a | Ceph batches only. Writes `runner-storage/storage-images.json`. Its failure never changes the job result. |
 | Verify post-image runner headroom | Post-image runner headroom | Ceph batches only. `runner_storage.py ready` refuses the job before the tests when the pulled images left too little headroom for the workload. Writes `runner-storage/storage-ready.json`. |
-| Native assertions and completion proof | Native assertions and completion | `tag_scenarios.py run` (or `optional`) with `--binary` runs the compiled binary and applies the pass rules below. |
+| Native assertions and completion proof | Native assertions and completion | `tag_scenarios.py run` (or `optional`) with `--binary` runs the compiled binary and applies the pass rules below, while a probe times writes for [runner storage stalls](#runner-storage-stalls). |
+| Retry the failed tests once | Retry of the failed tests | Only after a failed native step, in a [release candidate](#release-retry) or after a recorded [runner storage stall](#runner-storage-stalls) of a pull request or `/ci` run. |
 | Record runner storage after the tests | n/a | Ceph batches only, also after a failure. Writes `runner-storage/storage-after.json`. |
 | Release the qualification pressure file | n/a | `pressure` storage policies only, also after a failure. Deletes the pressure file only when its device and inode match `storage-pressure.json`. |
 | Verify owned Docker resource cleanup | Docker resource cleanup | Runs whenever the baseline succeeded, also after a failure. Waits up to 30 seconds for Ryuk, then fails if new labelled resources remain. Never deletes anything. |
@@ -930,7 +936,7 @@ repositories, 40 jobs ran at once for 48 minutes in total and never more.
 | --- | --- | --- |
 | Release matrix | Every runner except `OTHER_REPOSITORY_RUNNERS` | It gates a release during a merge window, when no other work of this repository should be in flight. |
 | Periodic | At most `PERIODIC_RUNNERS`, and nothing while a Release matrix run is in progress | It searches for flaky tests: slow is fine, taking the account is not. |
-| Pull request | No reserved share; each runtime caller is bounded by `PULL_REQUEST_MAX_PARALLEL` | A pull request validates its own change, and several are open at once. |
+| Pull request | No reserved share. Category callers use `PULL_REQUEST_MAX_PARALLEL`. Required Short runs separately. | A pull request validates its own change, and several are open at once. |
 
 | Constant | Value | Meaning |
 | --- | --- | --- |
@@ -944,7 +950,7 @@ repositories, 40 jobs ran at once for 48 minutes in total and never more.
 | `CAMPAIGN_MAX_PARALLEL` | 3 | `max-parallel` of the representative campaign. |
 | `STORAGE_MAX_PARALLEL` | 5 | `max-parallel` of a storage qualification dispatch. |
 | `PULL_REQUEST_MAX_PARALLEL` | short 8, topology 3, multicluster 2, recovery 2, environment 1 | `max-parallel` of a pull request's runtime caller of each category. |
-| `PULL_REQUESTS_AT_ONCE` | 2 | Pull requests that can each run every category beside the other repositories' runners. |
+| `PULL_REQUESTS_AT_ONCE` | 2 | PRs sharing the category budget, excluding Required Short. |
 
 **Release matrix.** `release_max_parallel` takes the share of 32 runners less
 the environment caller, splits it evenly between the supported releases, and
@@ -981,9 +987,9 @@ chunk of a sample asks again before its native work, because a sample lasts
 hours. A Release matrix run that starts during a chunk, or during a full
 matrix, runs beside it.
 
-**Pull requests.** The entry points pass their category's bound, so a pull
-request that runs every category holds at most 16 runners, and two such pull
-requests fit beside the other repositories' eight.
+**Pull requests.** The category limits allow up to 16 concurrent runtime
+jobs per PR. Required Short can add one more for `daemon_basics`, for a
+total of 17. CI measurements include both Short workflows.
 
 `tag_scenarios.py releases --allocation release` fails when the Release
 matrix callers could exceed `RUNNER_LIMIT - OTHER_REPOSITORY_RUNNERS`, and
@@ -991,17 +997,16 @@ matrix callers could exceed `RUNNER_LIMIT - OTHER_REPOSITORY_RUNNERS`, and
 exceed `PERIODIC_RUNNERS`. A bound only delays jobs: every entry still runs
 with `fail-fast: false`. Batches are not packed into shared jobs.
 
-The order of matrix entries is not a start order. GitHub creates a matrix's
-jobs in an order of its own, and while every runner of the account is busy,
-queued jobs start roughly in that creation order, so reordering the planner's
-entries does not move a long batch forward. A release caller is bound by its
-summed runner time: replaying measured durations onto a caller's slots
-longest-first shortens the makespan by under 1% and delays the mean
-completion by several minutes. A pull request run ends with its longest batch
-or, when its callers' bounds hold jobs back, with a caller's summed runner time
-over its bound; the batch layout sets its length, not the dispatch order. A
-long batch whose tests are independent opts them into
-`harness.ParallelWhenEnabled` rather than adding a job.
+GitHub does not guarantee start order. When all jobs enter the queue
+together, changing matrix order did not reliably move long batches forward.
+With eight slots, Short jobs historically started in roughly matrix order.
+Only the Short workflow reorders jobs. Release matrix and full Periodic
+keep their original order even for the Short category. When the Short
+workflow has more jobs than slots, the planner dispatches larger declared
+job timeouts first, preserving ties and the original profile inventory.
+Compare actual start times and elapsed time with earlier runs before
+attributing savings to this order. Replaying release callers longest-first
+saved under 1% of wall time and delayed mean completion by several minutes.
 
 To measure runner use, fill a cache from the GitHub API and report offline:
 
@@ -1040,7 +1045,7 @@ No mode starts native work while a Release matrix run is queued or in progress
 | --- | --- | --- |
 | `sample` | A hybrid draw of release-matrix profiles on three release and image source cells | Every scheduled firing; manual default |
 | `targeted` | Explicit source ref, catalogued patch, image source, profile IDs and optional parent tests/network | Manual failure comparison |
-| `full` | Every required profile/network on every supported release, plus environment checks | Manual only |
+| `full` | Every required profile/network on each Periodic representative, plus environment checks | Manual only |
 | `representative` | Source-owned representative batches with explicit repetitions | Manual only; default one repetition |
 | `storage` | Existing runner-storage qualification | Manual only |
 
@@ -1060,7 +1065,7 @@ declare it, as in the Release matrix.
 
 | Source | Supported release | Other catalogued patch |
 | --- | --- | --- |
-| `pruned` | The ceph-testcontainers-images role tags the drawn profiles declare | `official-<release>-all` |
+| `pruned` | The ceph-testcontainers-images role tags the drawn profiles declare | `ceph-testcontainers-all:official-<release>` |
 | `upstream` | `quay.io/ceph/ceph:v<release>` | `quay.io/ceph/ceph:v<release>` |
 
 The first cell of a draw is a supported release from either source; the
@@ -1074,6 +1079,17 @@ aggregate cell as `role_image_required`, and its siblings still run.
 the dashboard module, and an aggregate ships every module. Its refusal is
 checked only where the essential role image serves the manager, so an
 aggregate cell never counts as that check passing.
+The `clock_offset` batch is excluded on Reef 18.2.0 to 18.2.2 as
+`release_unsupported`: the clock helper's interposer does not load there
+(see [Offsetting a MON's wall clock](../guides/fault-injection.md#offsetting-a-mons-wall-clock)).
+So are `multicluster_topology_cephfs_backup` and `cephfs_mirror_path_fault`,
+because `cephfs-mirror` has no `cephfs_mirror_peers` counters there, and
+`TestCephFSClientMetrics`, because the MDS has no `mds_client_metrics`
+counters. Tests that need two filesystems in one cluster are excluded there
+for the same reason code: the MON has no `refuse_standby_for_another_fs` flag,
+so the fixture refuses the second filesystem. `TestRGWWebIdentity` is excluded
+on Reef 18.2.0 to 18.2.7, whose RGW checks a token only against the first key
+of the provider and does not enforce the registered thumbprint.
 `.github/ceph-discovery-images.json` lists every catalogued patch with both
 sources, each named by its release tag or marked `artifact_unavailable`;
 the inventory refuses any other reference. A cell never falls back to the other source: a missing
@@ -1096,10 +1112,11 @@ Look up a key in `by_key` to find its zero-based index in `groups`.
 The file also records the native estimates and patch reserve.
 History estimates a key's native time from its five latest timed starts across
 cells (run and attempt, then chunk and cell name). Older projections use
-the cumulative mean. An unseen key uses the median of observed means or
-185 seconds without observations. A timed-out process can take longer than
-its limit to exit. Keep its elapsed time in the mean, then cap the estimate
-at the profile's native bound.
+the cumulative mean. An unseen key uses the nearest-rank 90th percentile of
+observed means (`UNOBSERVED_QUANTILE`), or 185 seconds when no key has
+observations. A timed-out process can take longer than its limit to exit.
+Keep its elapsed time in the mean. Every estimate, an unseen key's included,
+is capped at the profile's native bound.
 
 Grouping depends only on cost. Allow 120 seconds per cell for module and
 image preparation and 40 seconds per execution for compilation, test images
@@ -1245,8 +1262,8 @@ are separate. Full and repeated manual investigations keep their own bounds.
 
 A Go-process start checkpoint distinguishes an actual native attempt from a
 preparation failure or cancellation before execution. Native failures, timeouts,
-incomplete work, unavailable artifacts and ineligible environments remain
-separate outcomes. The first failure remains recorded; there is no automatic
+incomplete work, unavailable artifacts, ineligible environments and
+[runner storage stalls](#runner-storage-stalls) remain separate outcomes. The first failure remains recorded; there is no automatic
 retry until green. Dirty cleanup stops the remaining cells too.
 
 A random cell with no eligible parents reports `no_eligible_work` without
@@ -1283,11 +1300,13 @@ classifier. Every execution uses its selected source; an old SHA is not held
 while waiting for coverage. A sample is never proof that current main passed
 every release, source or profile.
 
-Historical patches are catalogued for discovery, not support: Squid
-19.2.0–19.2.7, Tentacle 20.2.0–20.2.5 and Umbrella 21.2.0–21.2.1. A draw does not
-add them to `SUPPORTED_RELEASES` or change support policy. Add a newly
-published patch to the inventory to make it eligible; use `targeted` for an
-immediate check. Each cell keeps one release for every role/client.
+Discovery and targeted runs cover stable Reef 18.2.0–18.2.8, Squid
+19.2.0–19.2.8, Tentacle 20.2.0–20.2.6 and Umbrella 21.2.0–21.2.2. A draw does not
+change support policy. Reef 18.2.3 was retagged as 18.2.4 before release,
+so the series has eight stable patches. All eight are eligible from both
+the upstream image and the published pruned aggregate.
+Quincy and older lines are outside both pools.
+Each cell keeps one release for every role/client.
 Only linux/amd64 executes by default; arm64 manifest availability is not native
 arm64 validation. Umbrella's official amd64 images require x86-64-v3; a failed
 CPU/platform preflight is an environment result, not a Ceph failure.
@@ -1297,8 +1316,9 @@ makes fail on a historical patch stays a failure of that patch's cell.
 Periodic neither excludes it nor turns it into a characterization by its
 release: a known refusal needs the preselected characterization described
 above. `TestMultiClusterRGWZonegroupsAndRemovalTopology` and its host-network
-variant fail at the `eu` bucket create with `503` on Squid 19.2.0 to 19.2.2
-([forwarded bucket create](../guides/known-release-issues.md#a-bucket-create-forwarded-to-the-metadata-master-on-squid-1920-to-1922)).
+variant fail at the `eu` bucket create through a non-master zonegroup on
+Reef 18.2.8. Squid 19.2.0 to 19.2.2 share the forwarding defect
+([forwarded bucket create](../guides/known-release-issues.md#a-bucket-create-forwarded-to-the-metadata-master-before-squid-1923)).
 Compare such a failure with the entry before opening an issue: a different
 step, response or release is a new difference.
 
@@ -1311,7 +1331,7 @@ malformed schedule removal with empty and populated schedules for both
 one removal path. It asserts the refusal with a schedule present and preserves
 native exit codes and unchanged-state controls in the durable receipt:
 characterizing an old success on invalid input is not claiming that behavior is
-correct. A cell on 19.2.5/19.2.6/19.2.7 also runs the RGW multisite bootstrap
+correct. A cell on 19.2.5/19.2.6/19.2.7/19.2.8 also runs the RGW multisite bootstrap
 contract (`TestMultiClusterRGWMultisite`).
 
 A patch whose official images carry a registered Ceph bug compiles every
@@ -1364,9 +1384,15 @@ a current receipt that fails validation stops the report.
 
 ### Supported releases
 
-`SUPPORTED_RELEASES` in `.github/scripts/run_image_matrix.py` lists each
-supported release with its codename and official image tag (Tentacle
-20.2.5, Umbrella 21.2.1 and Squid 19.2.7). The manual-full periodic and candidate `Releases` jobs generate the callers:
+`LINES` in `.github/scripts/run_image_matrix.py` gives each line one
+representative with published role images. The first qualifying row is the
+ordinary default. Candidate and manual Release matrix runs use only rows
+with `qualifies=True` (`SUPPORTED_RELEASES`), currently Tentacle 20.2.6,
+Umbrella 21.2.2 and Squid 19.2.8. Periodic full uses every row, including
+Reef 18.2.8. The separate representative campaign and storage dispatch
+still take a supported release. Targeted runs take an exact inventory patch.
+
+Compare the two full plans offline with these commands.
 
 ```sh
 python3 .github/scripts/tag_scenarios.py releases --scope all --allocation periodic --check-prefix 'Periodic'
@@ -1379,19 +1405,25 @@ job. The command fails unless every required profile runs on every
 release of the scope exactly once, and `test_scenario_shards.py` checks the
 same offline.
 
-Once ceph-testcontainers-images publishes the `<variant>-<release>-<role>`
-tags, add or update the release row and its official image tag. CI refuses
-releases outside the table. Copy the choices to the `release` options in
-`periodic.yml` and `arm64.yml`, which cannot read the table. For a new major
+For a patch update or new line, check the images repository's
+`image/releases.json` published roles or successful promotion indexes,
+including the official `mgr-modules` role. Build inputs alone do not prove
+publication. Update the representative or add a row in `LINES`. Keep prior
+patches in `.github/ceph-discovery-images.json`, recording each source by
+tag or as `artifact_unavailable`. Keep the `release` choices in `periodic.yml`
+and `arm64.yml` aligned with the qualifying rows. After confirmed EOL,
+set the line's `qualifies` flag to false and update those choices. Keep
+the row and inventory for Periodic full and historical sampling. An
+estimated date never changes the selection. For a new major
 release, also update every release-limited row of the test expectation table
 (see [Release differences](testing.md#release-differences)).
 
 Review a patch update in three groups.
 
-- **Defaults.** If the default changes, update `RELEASE`, both dispatch
+- **Defaults.** If the default changes, update the row order, both dispatch
   defaults and every `inputs.release` fallback, the `tagged-runtime.yml` and
   scenario-images defaults, and the harness aggregate (`defaultImage`).
-  Review the go-ceph probe's `SOURCE_IMAGE` and general examples in
+  Review the go-ceph probe's client and runner images and general examples in
   [Best practices](../best-practices/README.md) separately.
 - **Independent checks.** [Run `make pre-push`](testing.md#local-checks-without-docker).
   Its `test_scenario_shards.py` suite compares workflow choices and defaults
@@ -1411,8 +1443,9 @@ that ceph-testcontainers-images publishes under the same tag needs no change
 here. The next job that pulls the tag uses it.
 
 - `image_references` in `.github/scripts/run_image_matrix.py` names the
-  images: `ghcr.io/jsyoo5b/ceph-testcontainers-images:<variant>-<release>-<role>`,
-  with `all` for the aggregate. The internal test aggregate uses `official-20.2.5-all`.
+  images: `ghcr.io/jsyoo5b/ceph-testcontainers-<role>:<variant>-<release>`,
+  with `all` for the aggregate. The internal test aggregate uses
+  `ceph-testcontainers-all:official-20.2.6`.
 - Each runtime job pulls the tags of the roles that its batch declares
   (`image_roles`) and runs the tests by those tags. A role that no selected
   batch uses, such as the optional `mgr-modules` when its tag is
@@ -1510,7 +1543,9 @@ promotion run already qualifies the pushed commit:
    lists, and it fails when the record does not account for every runtime
    job or the checked-out commit is not a merge of two parents. The gate's
    result stays as it is; the failed job says before the merge that the
-   push will run the full matrix.
+   push will run the full matrix. In a re-run attempt it accounts for the
+   jobs carried over from earlier attempts
+   ([re-runs](#edits-re-runs-and-duplicate-runs)).
 3. On a push to `main` or `support/X.Y`, `Promotion reuse` runs
    `.github/scripts/promotion_reuse.py verify` and writes
    `promotion-reuse-receipt-<attempt>` with its decision and, on a reuse, its
@@ -1521,11 +1556,11 @@ The push reuses the promotion run only when all of this holds:
 | Check | Source |
 | --- | --- |
 | The pushed commit is a merge of two parents, the merge commit of exactly one merged PR that targeted this branch from a branch of this repository, and its second parent is that PR's head. | Repository and PR API |
-| A pull request run of `release-matrix.yml` for that head, of that head branch and repository, passed in its latest attempt, with the target's `Release candidate validated` job and every other job successful. | Actions API |
+| The newest pull request run of `release-matrix.yml` for that head whose latest attempt passed and ran the target's `Release candidate validated` job is of that head branch and repository, and every other job of that attempt succeeded. | Actions API |
 | That attempt's candidate receipt exists, is not expired, and names the same run, attempt, PR, target and head. | Artifact |
 | The receipt's tested commit, read from the repository, has the tree and parents that the receipt records, and they equal the pushed merge's tree and parents. | Repository API |
-| The receipt's coverage digest equals the digest that `Releases` computed for the pushed tree. | This run |
-| The evidence file is the one that the receipt records, and it has exactly one unaltered history row for every runtime job of the run. Each row is of this run and the tested commit, has complete records and a passed cleanup check, names the images it ran if it needed Ceph, and either passed or failed only its native phase and passed its one retry, by the retry's own report and the job's retry step. | Artifact and Actions API |
+| The receipt's coverage digest, cell and caller counts and image references match the pushed tree's `Releases` report. | This run |
+| The evidence file is the one that the receipt records, and it has exactly one unaltered history row for every runtime job that the latest attempt stands for: a job carried over from an earlier attempt by the row of the job that executed it. Each row is of this run and the tested commit, has complete records and a passed cleanup check, names the images it ran if it needed Ceph, and either passed or failed only its native phase and passed its one retry, by the retry's own report and the job's retry step. | Artifact and Actions API |
 
 A live receipt therefore never qualifies a run by itself. Without the
 evidence file, or with an entry that is missing, foreign, altered, failed or
@@ -1548,6 +1583,52 @@ the image IDs and digests it resolved to, and the Go toolchains. The full
 native logs are not kept beyond their own artifacts' retention; the evidence
 holds their hashes.
 
+#### Edits, re-runs and duplicate runs
+
+GitHub evaluates a required check by the newest check of that name on the
+head commit. A later run on a qualified head can therefore replace a passed
+`Release candidate validated (<target>)` result, even when the earlier run
+stays valid.
+
+Editing a promotion PR's title or body starts no Release matrix run.
+The existing gate and any qualification in progress stay in place.
+A base change also starts no run.
+After retargeting, close and reopen the PR or push a commit to qualify the new target.
+Require a fresh `Release candidate validated (<target>)` for the new base and test merge, even on an unchanged head.
+Promotion reuse selects the newest run of the head whose latest attempt passed and ran the target's gate.
+
+Re-running jobs of a promotion run, the gate alone included, creates a new
+attempt. The jobs that it does not re-run are carried over from the attempt
+before under new job IDs, while their history rows keep the IDs of the jobs
+that executed. `Candidate receipt` runs again with the gate and writes
+`release-candidate-receipt-<attempt>` for the new attempt. It follows each
+carried-over job back to the job that executed it, by name, conclusion,
+start and end times, runner and steps, and accounts for that job's row. A
+carried-over job that matches no single earlier execution counts as the new
+attempt's own, so its missing row refuses the record. The row of an
+earlier execution is set aside only for a job of the same name that the new
+attempt ran instead, one row for each such job: each re-run job needs its
+own row showing a qualifying execution, and a failed re-run job also fails
+the gate and the attempt. The row of a job that the new attempt neither
+carries over nor re-runs stays and refuses the record. Re-running the gate
+of a passed run therefore keeps its qualification, and the publication push
+reuses the new attempt.
+
+An unwanted run on a qualified head, such as one started by closing and
+reopening the PR, takes over the gate's result, and cancelling it makes the
+gate fail. Delete it instead: cancel it first if it is still in progress,
+then delete it.
+
+```sh
+gh run cancel <run-id>
+gh run delete <run-id>
+```
+
+Deleting a run removes its checks, so the gate shows the qualifying run's
+result again. Re-running only the gate of the qualifying run after the
+unwanted run has ended also restores it, with a new receipt. Promotion reuse
+itself needs neither: it skips failed and cancelled runs.
+
 #### Rehearsing a promotion
 
 The reuse path only runs for a protected merge, so it cannot be tried on a
@@ -1557,7 +1638,12 @@ treats a PR to it and a push to it as it treats `main`, with the gate
 `Release candidate validated (rehearsal/promotion)`, and
 `promotion_reuse.py` applies the same checks. A receipt names its target, so a
 rehearsal never qualifies a push to `main`, nor the reverse. Nothing is tagged
-or published from the branch, and no other workflow runs for it.
+or published from the branch, and no other workflow runs for a push to it.
+A PR to it also starts `Structural review evidence`, which runs for every PR
+and is followed by `Structural review comment`, and it starts `ARM64` when it
+changes a path that `arm64.yml` lists. None of them is part of the
+qualification: the gate and the reuse decision read only the `Release matrix`
+run.
 
 A rehearsal tries the candidate record and the reuse decision, not the
 coverage of a release, so its matrix is small: `tag_scenarios.py releases
@@ -1629,7 +1715,67 @@ result is that second run's:
 A first failure that its retry passed is still a failure of that test. It is
 recorded in an issue like any other (see
 [Releasing](releasing.md#candidate-failures)), and it does not block the
-candidate. Development workflows, Periodic and the CI command never retry.
+candidate. Pull request runs and the CI command retry only after a recorded
+[runner storage stall](#runner-storage-stalls). Periodic never retries.
+
+### Runner storage stalls
+
+The storage of a hosted runner can stop completing writes for several
+seconds. MONs then miss their leases and commands time out, although the test
+did nothing wrong. Every native run on a hosted runner therefore records write
+latency beside the tests. Each run handles a failure by that record:
+
+| Run | No recorded stall | A recorded stall during every failed test |
+| --- | --- | --- |
+| Release matrix | [Release retry](#release-retry) | The same retry, with the record in its evidence |
+| Pull request, `/ci` | Fails | Runs the failed tests once more, by the rules of the release retry |
+| Periodic | Fails | Fails as an infrastructure stall, without a retry |
+| Push to `develop`, other manual or scheduled runs | Fails | Fails, with the stall in the job summary |
+
+Periodic looks for flaky tests, and a retry would hide them. A stall there is
+classified `runner_storage_stall` and is not a pass. In a sample, the entry's
+sample stays incomplete. In a full or representative run, the job fails, and
+the [durable history](#durable-history-and-classification) keeps the first
+failure but leaves the attempt out of the scenario outcomes.
+
+**The record.** `runner_stall.py` overwrites one 4 KiB block with `fdatasync`
+once a second, on the filesystem of Docker's data root. The block is already
+allocated, so the write itself forces no journal commit, which would include
+other files. While a container has an `io.max` limit, a journal commit can
+wait for the throttled data of that container, and the probe would wait with
+it. The probe therefore skips its write then and counts it in
+`skipped_while_limited`. It also looks for a limit once a second during a slow
+write, and drops the write if it finds one (`discarded_while_limited`).
+`native/report.json` keeps the number of samples, their
+median, 99th percentile and maximum, and every sample of at least 0.5 s with
+its time, under `write_latency`. The probe writes 4 KiB
+and uses about 1 ms of CPU time a second.
+
+**The threshold.** A sample of at least 5 s (`STALL_SECONDS`) is a stall. On
+hosted runners, 22 batches other than `io_limit` gave 5585 samples with a median
+of 0.2 ms and a maximum of 0.24 s. They included OSD benchmarks, full
+filesystems, memory pressure and several clusters at once. `io_limit`, which
+throttles an OSD to 4 KiB/s, stayed below 0.02 s in six runs on three releases
+and passed. The known
+runner stalls of measured length lasted 11 to 17 s, and 5 s is also the MON
+lease and a common connect timeout. A failure during a shorter stall stays an
+ordinary failure.
+
+**The verdict.** `runner_stall` in the same report says whether a failure is a
+stall and why not. It is one only if:
+
+- the record is complete: no write failed, and the last one finished within
+  25 s after the tests. A missing or incomplete record means no stall;
+- a sample of at least the threshold overlaps the run time of every failed
+  test. A failed test with failed subtests is judged by those subtests. A stall
+  before the test, after it or in a passing sibling does not count;
+- the test process neither panicked nor timed out.
+
+A stall also writes `native/runner-stall.json`, which is what lets the workflow
+continue to the retry. The job summary lists the slow writes of each failed
+test, or says why the failure is not a stall. The first failure, its record and
+the history row stay as they are when the retry passes. A failed or refused
+retry fails the job.
 
 ### Representative campaign
 
@@ -1658,7 +1804,7 @@ not count as a matrix execution for the gate, and has its own concurrency
 group.
 
 ```sh
-gh workflow run "Periodic" -f mode=representative -f repetitions=5 -f release=19.2.7
+gh workflow run "Periodic" -f mode=representative -f repetitions=5 -f release=19.2.8
 gh workflow run "Periodic" -f mode=representative -f ref=<commit>
 ```
 
@@ -1682,7 +1828,7 @@ that runner.
 
 ```sh
 python3 .github/scripts/tag_scenarios.py plan --architecture-cohort --goarch arm64 --output plan.json
-gh workflow run "ARM64" [-f ref=<commit>] [-f release=21.2.1]
+gh workflow run "ARM64" [-f ref=<commit>] [-f release=21.2.2]
 ```
 
 The workflow calls the template with `category: architecture` and
@@ -1744,7 +1890,7 @@ python3 .github/scripts/tag_scenarios.py vocabulary
 sed -n '/^      batch:/,/^      rgw_image:/p' .github/workflows/native-regressions.yml
 # Inspect a particular case and dispatch it.
 python3 .github/scripts/tag_scenarios.py plan --optional --batch rgw_empty_sse_header
-gh workflow run "Native regressions" --ref main -f batch=rgw_empty_sse_header
+gh workflow run "Native regressions" --ref develop -f batch=rgw_empty_sse_header
 ```
 
 Most choices are [experiment cases](testing.md#experiment-cases).
@@ -1757,7 +1903,7 @@ The workflow never builds the image.
 See [running an experiment](testing.md#running-an-experiment-case).
 
 ```sh
-gh workflow run "Native regressions" --ref main -f batch=native_rgw_translation \
+gh workflow run "Native regressions" --ref develop -f batch=native_rgw_translation \
   -f rgw_image=ghcr.io/example/ceph-rgw:patched
 ```
 
@@ -1832,7 +1978,14 @@ It needs Ryuk and the essential and client images.
 A Periodic sample can draw it on one cell.
 
 `rolling_upgrade` performs a [daemon-by-daemon upgrade](../guides/releases-and-images.md#rolling-upgrade-from-squid-to-tentacle).
-It pulls the published official role tags for both 19.2.5 and 20.2.4 regardless of the profile release.
+It pulls the published official role tags of its own releases regardless of the profile release:
+
+- 19.2.5 to 20.2.4: the upgrade itself, interruptions, key rotation and running services.
+- 19.2.8 to 21.2.2: an upgrade across two releases.
+- 20.2.3 to 20.2.6: an upgrade within one release line.
+- 18.2.8 to 21.2.2, one MON: the refused three-release gap, and recovery of that MON on 20.2.6.
+
+See [Other release pairs](../guides/releases-and-images.md#other-release-pairs) for what each one establishes.
 
 `zone_boundary` tests the routing assumptions behind [regional zones](../guides/regional-zones.md#faults-at-the-boundary).
 Caller-owned routers split one cluster across two logical zones on public and cluster bridges.
@@ -1851,9 +2004,10 @@ here.
 
 - A cheap deterministic case is a required batch of a non-`short` category,
   so a pull request runs it only when it changes a file of the case's
-  directory (see [Pull request scope](#pull-request-scope)), and periodic runs
-  keep it covered on the default branch. A change to a public package or the harness
-  selects none of these batches; the fixture behaviour they use is covered
+  directory (see [Pull request scope](#pull-request-scope)). Scheduled
+  Periodic may sample it. A manual full matrix includes it. A change to a
+  public package or the harness selects none of these batches. The fixture
+  behaviour they use is covered
   by the ordinary batches of its package (`rbd_schedule_remove` calls no
   fixture API beyond starting the cluster).
 - A known-defect reproducer prints `REPRODUCED` or `NOT_REPRODUCED` and
@@ -1901,7 +2055,7 @@ here.
    ```
 
 `<id>` is the matrix entry's profile ID, `<release>` the Ceph release such as
-`20.2.5`, and a repeated campaign entry adds `-r<n>`.
+`20.2.6`, and a repeated campaign entry adds `-r<n>`.
 
 | Artifact | Contents |
 | --- | --- |
@@ -1910,7 +2064,8 @@ here.
 | `runtime-cleanup-<id>-<release>-baseline` | Only when the baseline itself failed |
 | `scenario-images-<id>-<release>` | `summary.json` with each role's tag and what the engine reported for it (image ID, any registry digests, platform), every pull attempt under `pulls`, and the `pull-<role>[-<attempt>].log` files |
 | `plan-<category>-<release>` | `tag-plan.json` (selected profiles) and `tag-dispatch.json` (the expanded matrix with network scope, repetitions, run, attempt, release and category) |
-| `code-tag-coverage` | `tag-plan.json` with compiled coverage and the `code` batch results |
+| `code-tag-coverage` | `tag-plan.json` with compiled coverage |
+| `code-tag-helpers` | Docker-free `code` batch results |
 
 Uploads are retained for 7 days, or 14 days when the job (or the uploading
 composite action) has already failed at upload time.
@@ -1932,6 +2087,9 @@ composite action) has already failed at upload time.
   5xx answer that the daemon reports without its request;
 - `compiled_tests`, `command`, `elapsed_seconds`, `exit_code`,
   `strict_completion`;
+- `write_latency` and, after a failure of named tests, `runner_stall`: the
+  record and verdict of [runner storage stalls](#runner-storage-stalls), only
+  on hosted runners;
 - `test_artifacts`: files left in `native/test-artifacts/` with sizes and the
   number of failure archive manifests.
 
@@ -1960,9 +2118,17 @@ image-preparation allowance bounds what their pull may take before it, and
 this post-image check is what refuses a job whose images, for example after
 a republished tag grew, left less than the runtime allowance.
 
-Storage cleanup skipping is disabled for all supported releases.
-`.github/runner-storage.json` registers no budget.
-Until a new hosted qualification is recorded, `auto` reclaims space and both pressure modes refuse before allocation.
+With no matching budget, `auto` skips cleanup only on verified Linux amd64
+storage with 100,000 free inodes and 30% plus 16 GiB available on each
+filesystem. The 8 GiB image and 8 GiB runtime allowances each exceed three
+times the largest observed net use (2.2 GiB across pulls and tests in a
+[sample of Short, Topology and Release jobs](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1782)). Endpoints miss transient
+peaks, so these are conservative limits, not measured peaks. The same
+limits gate cleanup and supplemental cleanup. After pulls, 8 GiB above
+the MON floor must remain. A skip records `conservative-headroom` and
+`qualified: false`; a matching budget records `sufficient-headroom`.
+`always` still reclaims. With no budgets in `.github/runner-storage.json`,
+both pressure modes refuse before allocation.
 Measure the exact profile on the default release before registering a budget.
 The catalogue test rejects unsupported releases, missing default coverage and source hashes that no longer match the profile, its listed helpers, go.mod and go.sum.
 At runtime the compiled profile, tests, tags, image roles, platform and release must match a single budget.
@@ -1984,7 +2150,7 @@ Android, .NET, Haskell, CodeQL and Boost. Only if its post-cleanup headroom
 still fails does a second fixed list remove unused Swift, PowerShell and vcpkg
 installations. `storage-free-supplemental.json` records that additional action;
 `storage-prepare.json` retains the standard-cleanup observation and both action
-durations. Qualified sufficient headroom skips all removal; sufficient standard cleanup
+durations. Sufficient verified headroom skips all removal; sufficient standard cleanup
 skips supplemental removal. Go, the system Python interpreter, runner files and
 Docker/containerd data are retained. A smaller hosted filesystem uses the same
 MON reserve and workload allowances: it must recover enough actual space from
@@ -2040,8 +2206,7 @@ A storage dispatch of `Periodic` shares the matrix's concurrency group (see
 | Native assertions and completion | `native/native.log`, `native/report.json` | An assertion failed, a Ceph wait or the batch timeout expired, or a test skipped. A `panic: test timed out` block lists the tests still running. A health wait that sees only `MON_DISK_LOW` points at runner storage: read `runner-storage/`. `native-registry-transport` points at a registry that a test's own pull could not reach: testcontainers-go does not retry the daemon's HTTP 500 for it, and no Ceph assertion of that test ran. |
 | Docker resource cleanup | `runtime-cleanup-<id>-<release>/after.json` | A test left a container, network or volume behind, for example by not registering cleanup when `Run` returned an error. |
 
-Failed integration tests print the last 16 KB (8 KB in the multicluster and
-host-network helpers) of every daemon's log into
+Failed integration tests print the last 16 KB of every daemon’s log into
 `native.log` before the cluster is removed; search for `container ... logs:`.
 
 ### Dispatch join
@@ -2193,8 +2358,10 @@ attempts by kind, the first failure, per-test `failed`/`ran` counts (only
 attempts whose log has the test's result) and a classification.
 
 `passed`, `assertion_failure`, `timeout` and `cleanup_failure` are scenario
-outcomes. `runner_failure`, `image_failure`, `cancelled` and `incomplete` are
-excluded.
+outcomes. `runner_failure`, `runner_storage_stall`, `image_failure`,
+`cancelled` and `incomplete` are excluded. An attempt is a
+`runner_storage_stall` only if native is its one failed phase and a
+[stall](#runner-storage-stalls) overlapped every failed test.
 
 | Classification | Scenario outcomes of the configuration |
 | --- | --- |
@@ -2219,7 +2386,8 @@ job's result.
 ### Reproducing and re-running
 
 A release matrix job already retries its failed tests once (see
-[Release retry](#release-retry)). Re-run only the failed jobs when the
+[Release retry](#release-retry)), and a pull request or `/ci` job does so after a
+[runner storage stall](#runner-storage-stalls). Re-run only the failed jobs when the
 failure looks unrelated to the change:
 
 ```sh

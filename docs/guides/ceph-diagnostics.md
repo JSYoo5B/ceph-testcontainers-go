@@ -158,9 +158,12 @@ failed read. `KernelObservation` lists every source.
   with an error that matches `ceph.ErrInvalidRequest`, without a report.
   Caller-owned clients and mirror daemons are added through
   `AdditionalContainers` (`Target`) and are never adopted.
-- Redaction is best effort: known admin and service credentials, every client
-  key the cluster generated, `RedactValues` and recognized secret patterns are
-  masked. Log contents and crash metadata can still hold host names, paths
+- Redaction masks known admin and service credentials, client keys recorded
+  by the cluster, `RedactValues` and recognized secret patterns. The RBD and
+  CephFS mirror client keys and the RGW multisite realm's system credentials
+  are not automatically registered for exact matching. A bare value can
+  survive pattern matching. Supply known values through `RedactValues` or
+  pass them to `Redact`. Logs and crash metadata can still hold host names, paths
   and application secrets; review a report before sharing it. An oracle
   compares the raw bytes, not the output of `Redact`.
 - No crash records is not proof that no daemon crashed: a container removed
@@ -169,9 +172,10 @@ failed read. `KernelObservation` lists every source.
   truncated window, a log without a process start (the log driver dropped it,
   or the daemon has not logged it yet) and a container that restarted during
   the read each say so, and a source that cannot be read is an error, never
-  an empty result. A MON window of `CollectManagerRefusals` is complete only
-  with the `json-file` log driver without `max-size`, since any other can drop
-  the lines it starts with.
+  an empty result. With `mode=non-blocking`, any driver can drop lines in
+  the middle of a process log even when the start line survives. A MON
+  window of `CollectManagerRefusals` requires blocking `json-file` delivery
+  without `max-size` rotation for complete coverage.
 
 ## Related guides
 

@@ -397,7 +397,7 @@ func (group *Group) Resize(ctx context.Context, sizeBytes int64) error {
 	}
 	defer done()
 	if group.identity.Removed {
-		return errors.New("subvolume group has been removed")
+		return servicehook.Invalid(errors.New("subvolume group has been removed"))
 	}
 	info, err := fs.Volumes().SubvolumeGroupInfo(ctx, group.identity.Name)
 	if err != nil {
@@ -429,7 +429,7 @@ func (subvolume *Subvolume) Resize(ctx context.Context, sizeBytes int64) error {
 	}
 	defer done()
 	if subvolume.identity.Removed {
-		return errors.New("subvolume has been removed")
+		return servicehook.Invalid(errors.New("subvolume has been removed"))
 	}
 	info, err := fs.Volumes().SubvolumeInfo(ctx, subvolume.identity.Name, subvolume.identity.Group)
 	if err != nil {
@@ -537,7 +537,7 @@ func (identity *volumeRecord) allowRemoval(fsID int64) error {
 	}
 	for authorization := range identity.authorizations {
 		if !authorization.deauthorized {
-			return errors.New("subvolume has an owned or partial authorization; deauthorize it before removing data")
+			return servicehook.Invalid(errors.New("subvolume has an owned or partial authorization; deauthorize it before removing data"))
 		}
 	}
 	if identity.FilesystemID != fsID {

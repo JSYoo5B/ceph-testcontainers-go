@@ -332,13 +332,29 @@ func TestMonClockBlockPreloadsOnlyTheDaemon(t *testing.T) {
 		if result := f.run(t, nil); result.exitCode != 2 || !strings.Contains(result.output, "tc-ceph: clock") {
 			t.Errorf("%s: half-armed MON started: exit %d %s", script, result.exitCode, result.output)
 		}
+		// The loader ends every process that preloads an interposer built for
+		// a newer C library; the daemon must not be the first to meet it.
+		if err := os.WriteFile(filepath.Join(f.root, "tc/clock/libfaketime.so.1"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		bin := strings.SplitN(f.env["PATH"], string(os.PathListSeparator), 2)[0]
+		const cat = "#!/bin/sh\n[ -z \"${LD_PRELOAD-}\" ] || { echo \"cat: version \\`GLIBC_2.34' not found\" >&2; exit 1; }\nexec /bin/cat \"$@\"\n"
+		if err := os.WriteFile(filepath.Join(bin, "cat"), []byte(cat), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		result := f.run(t, nil)
+		refusal := parseBootstrapRefusal([]byte(result.output))
+		if result.exitCode != 2 || refusal == nil || !errors.Is(refusal.kind, ErrImageCapability) || !strings.Contains(refusal.reasons[0], "GLIBC_2.34") {
+			t.Errorf("%s: unloadable interposer: exit %d %s", script, result.exitCode, result.output)
+		}
+		for _, call := range result.calls {
+			if strings.HasPrefix(call, "ceph-mon -f") {
+				t.Errorf("%s: the daemon started with an unloadable interposer: %q", script, call)
+			}
+		}
 	}
 }
 
-// TestAddMonitorArmsOnlyAnOwnedMonitor fails AddMonitor before it owns the
-// MON, with a quorum reply it cannot read, and requires the name to stay
-// unarmed, so that a later AddMonitor of that name without
-// WithClockInstrumentation gets no interposer.
 // TestInitialMonitorsAreArmedByAddMonitor checks that Run pre-arms only MON
 // a, and that an initial MON whose AddMonitor fails before the cluster owns
 // it is not recorded as armed.
@@ -375,6 +391,7 @@ func TestInitialMonitorsAreArmedByAddMonitor(t *testing.T) {
 	}
 }
 
+// A failed quorum read before registration must leave the name unarmed.
 func TestAddMonitorArmsOnlyAnOwnedMonitor(t *testing.T) {
 	c, control := newMonitorConfigFixture()
 	c.clock = clockState{interposer: []byte("interposer"), armed: map[string]bool{}}

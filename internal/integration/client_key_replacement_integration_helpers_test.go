@@ -179,7 +179,7 @@ func runClientKeyReplacement(t *testing.T) {
 	defer cancel()
 	image, opts := harness.IntegrationImages(t)
 	ciphers, auth := clientKeyCiphers(t, ctx, image)
-	cluster, _ := harness.NewServiceClusterWithOptions(t, image, append(slices.Clone(opts), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1).WithPoolDefaults(1, 1)), ceph.WithAuth(auth))...)
+	cluster, _ := harness.NewServiceClusterWithOptions(t, image, append(slices.Clone(opts), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1).WithPoolDefaults(1, 1)), ceph.WithAuthConfig(auth))...)
 	payload := prepareHeldObject(t, ctx, cluster)
 	bystander, err := cluster.CreateClient(ctx, "bystander", ceph.ClientCaps{Mon: "allow r"})
 	if err != nil {

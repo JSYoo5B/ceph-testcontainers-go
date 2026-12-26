@@ -14,7 +14,7 @@ import (
 // Check the baseline before copying and monitor the set between copy steps.
 // Release verifies consistency even when no change was observed.
 func ExampleSet_Watch() {
-	const image = "quay.io/ceph/ceph:v20.2.5"
+	const image = "quay.io/ceph/ceph:v20.2.6"
 	ctx := context.Background()
 	cluster, err := cephfs.Run(ctx, image)
 	if cluster != nil {

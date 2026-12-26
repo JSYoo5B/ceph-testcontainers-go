@@ -62,10 +62,15 @@ func (s rbdMirrorSyncStatus) String() string {
 	return out + " updated " + s.LastUpdate
 }
 
-func rbdMirrorSyncState(ctx context.Context, mirror *rbdmirror.Container, image string) (rbdMirrorSyncStatus, error) {
+func rbdMirrorSyncState(ctx context.Context, mirror *rbdmirror.Container, image string, initial bool) (rbdMirrorSyncStatus, error) {
 	status, err := mirror.ImageStatus(ctx, image)
 	if err != nil {
 		return rbdMirrorSyncStatus{}, fmt.Errorf("mirror status of %s: %w", image, err)
+	}
+	// Quincy can publish the first status after the destination bytes arrive.
+	// Only the bounded baseline observation may wait for that publication.
+	if initial && status.State == "down+unknown" && status.Description == "status not found" && status.LastUpdate == "" {
+		return rbdMirrorSyncStatus{State: status.State}, nil
 	}
 	_, detail, ok := strings.Cut(status.Description, ", ")
 	var sync rbdMirrorSyncStatus
@@ -124,13 +129,7 @@ func testRBDMirrorBandwidthCatchUp(t *testing.T) {
 	}
 	mirror, err := rbdmirror.Run(ctx, harness.NativeMirrorImage(t, "rbd-aux", harness.StaticFacts(source).Images.RBDAux), rbdmirror.WithConfig(rbdmirror.Config{Source: source, Destination: destination, Pool: pool}))
 	if mirror != nil {
-		t.Cleanup(func() {
-			cleanup, cancel := context.WithTimeout(context.Background(), time.Minute)
-			defer cancel()
-			if err := mirror.Terminate(cleanup); err != nil {
-				t.Error(err)
-			}
-		})
+		cleanupRBDMirror(t, mirror, time.Minute)
 	}
 	if err != nil {
 		t.Fatal(err)
@@ -148,7 +147,7 @@ func testRBDMirrorBandwidthCatchUp(t *testing.T) {
 	}
 	harness.RBDMultiClusterWaitMirror(t, ctx, destinationClient, image, before)
 	synced, err := harness.Observe(ctx, time.Minute, 30*time.Second, time.Second, func(probeCtx context.Context) (rbdMirrorSyncStatus, bool, error) {
-		status, err := rbdMirrorSyncState(probeCtx, mirror, "rate")
+		status, err := rbdMirrorSyncState(probeCtx, mirror, "rate", true)
 		return status, err == nil && status.Remote != 0 && status.Local == status.Remote, err
 	})
 	if err != nil {
@@ -222,7 +221,7 @@ func testRBDMirrorBandwidthCatchUp(t *testing.T) {
 	}
 	var samples []syncSample
 	progress, err := harness.Observe(ctx, 4*time.Minute, 30*time.Second, 5*time.Second, func(probeCtx context.Context) (rbdMirrorSyncStatus, bool, error) {
-		status, err := rbdMirrorSyncState(probeCtx, mirror, "rate")
+		status, err := rbdMirrorSyncState(probeCtx, mirror, "rate", false)
 		if err != nil {
 			return status, false, err
 		}
@@ -232,6 +231,8 @@ func testRBDMirrorBandwidthCatchUp(t *testing.T) {
 			return status, false, fmt.Errorf("the limited daemon is %s", status.State)
 		case status.Local != baseline.Local:
 			return status, false, fmt.Errorf("the new snapshot completed under the limit after %s: %v", elapsed.Round(time.Second), status)
+		case status.Remote < baseline.Remote || len(samples) > 0 && status.Remote != samples[0].status.Remote:
+			return status, false, fmt.Errorf("unexpected snapshot generation under the limit: %v", status)
 		case status.Remote == baseline.Remote || status.ReplayState != "syncing":
 			// The status update has not reported the new snapshot yet.
 			return status, false, nil
@@ -301,7 +302,7 @@ func testRBDMirrorBandwidthCatchUp(t *testing.T) {
 	catchUp := time.Since(restored)
 	harness.VerifyRBDBytes(t, ctx, destinationClient, image, after)
 	reported, err := harness.Observe(ctx, 2*time.Minute, 30*time.Second, 2*time.Second, func(probeCtx context.Context) (rbdMirrorSyncStatus, bool, error) {
-		status, err := rbdMirrorSyncState(probeCtx, mirror, "rate")
+		status, err := rbdMirrorSyncState(probeCtx, mirror, "rate", false)
 		return status, err == nil && status.Remote == last.status.Remote && status.Local == status.Remote, err
 	})
 	if err != nil {

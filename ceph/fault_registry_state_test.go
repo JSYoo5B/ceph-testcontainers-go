@@ -93,6 +93,7 @@ var faultRegistryCallers = map[string]stateCaller{
 	"Container.detachOSD":              {"takes", []string{"refuseInstanceFaults"}},
 	"Container.deletePool":             {"hook", []string{"poolDeleteOverride", "reserve", "settle"}},
 	"faultHooks.Reserve":               {"hook", []string{"reserve"}},
+	"faultHooks.CheckZoneCrash":        {"hook", []string{"openInstanceFault"}},
 	"faultHooks.Settle":                {"hook", []string{"settle"}},
 	"faultHooks.Release":               {"hook", []string{"release"}},
 	"unitAccess.UnitFaults":            {"hook", []string{"handles"}},

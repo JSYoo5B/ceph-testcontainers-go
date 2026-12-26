@@ -17,6 +17,7 @@ import (
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
 	cephfsmirror "github.com/JSYoo5B/ceph-testcontainers-go/cephfs/mirror"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/mgrcommand"
 	"github.com/testcontainers/testcontainers-go"
 )
 
@@ -60,11 +61,6 @@ type CephFSOriginalProcessPolicy struct {
 	Directory, Client, Site string
 	FSIDs                   [2]string
 	Pools                   [2]int64
-	// DirmapOnly checks the one Directory with fs snapshot mirror dirmap
-	// instead of the whole directory policy, on a source MGR that has no fs
-	// snapshot mirror ls (CapabilityCephFSMirrorDirectoryList). That proves
-	// whether Directory is tracked, not that no other directory is.
-	DirmapOnly bool
 }
 
 type originalFilesystem struct {
@@ -119,10 +115,8 @@ func (p CephFSOriginalProcessPolicy) Check(ctx context.Context, kind string) err
 		return err
 	}
 	wantDirectory := kind != "directory"
-	if p.DirmapOnly {
-		return p.checkDirmap(ctx, wantDirectory)
-	}
-	data, err := p.Source.Ceph(ctx, "fs", "snapshot", "mirror", "ls", p.SourceFS.FilesystemName)
+
+	data, err := CephFSDirectoryList(ctx, p.Source, p.SourceFS)
 	if err != nil {
 		return err
 	}
@@ -132,6 +126,13 @@ func (p CephFSOriginalProcessPolicy) Check(ctx context.Context, kind string) err
 	}
 	if len(directories) != map[bool]int{true: 1, false: 0}[wantDirectory] || (wantDirectory && directories[0] != p.Directory) {
 		return errors.New("independent original directory policy differs")
+	}
+	listed, err := mgrcommand.Listed(ctx, p.Source, "fs", "snapshot", "mirror", "ls")
+	if err != nil {
+		return err
+	}
+	if !listed {
+		return p.checkDirmap(ctx, wantDirectory)
 	}
 	return ctx.Err()
 }
@@ -196,23 +197,43 @@ func CephFSOriginalProcessExec(ctx context.Context, client testcontainers.Contai
 	return checkedExec(ctx, client, true, args...)
 }
 
-// CephFSLogOriginalProcessRefusal records that the source cluster's active
-// MGR refused the kind receipt of an original-process fixture before any
-// change, because it lacks CapabilityCephFSMirrorDirectoryList. The
-// quiescence and recovery checkers accept this record, after the initial
-// byte proofs, as the whole history of the selected leaf.
-func CephFSLogOriginalProcessRefusal(t *testing.T, source *ceph.Container, kind string) {
-	t.Helper()
-	log, err := json.Marshal(struct {
-		Case       string `json:"case"`
-		Kind       string `json:"kind"`
-		Capability string `json:"capability"`
-		Version    string `json:"version"`
-	}{t.Name(), kind, string(CapabilityCephFSMirrorDirectoryList), StaticFacts(source).CephVersion})
+// CephFSDirectoryList reads the native policy independently of the fixture.
+func CephFSDirectoryList(ctx context.Context, source *ceph.Container, filesystem *cephfs.Filesystem) ([]byte, error) {
+	listed, err := mgrcommand.Listed(ctx, source, "fs", "snapshot", "mirror", "ls")
 	if err != nil {
-		t.Fatal("encode original process release refusal", err)
+		return nil, err
 	}
-	t.Logf("CEPHFS_ORIGINAL_PROCESS_REFUSED %s", log)
+	if listed {
+		return source.Ceph(ctx, "fs", "snapshot", "mirror", "ls", filesystem.FilesystemName)
+	}
+	return CephFSDirectoryKeys(ctx, source, filesystem)
+}
+
+// CephFSDirectoryKeys returns the persisted path names in the ls JSON format.
+func CephFSDirectoryKeys(ctx context.Context, source *ceph.Container, filesystem *cephfs.Filesystem) ([]byte, error) {
+	client, err := source.ClientContainer(ctx)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := CephFSOriginalProcessExec(ctx, client, "rados", "--pool", filesystem.MetadataPool, "listomapkeys", "cephfs_mirror")
+	if err != nil {
+		return nil, err
+	}
+	paths := []string{}
+	for line := range strings.Lines(string(raw)) {
+		if strings.HasPrefix(line, "instance_") {
+			continue
+		}
+		// A peer's sync statistics do not register a directory.
+		if suffix, ok := strings.CutPrefix(strings.TrimSuffix(line, "\n"), "sync_stat/"); ok && suffix != "" {
+			continue
+		}
+		if !strings.HasPrefix(line, "dir_map_/") {
+			return nil, errors.New("unexpected mirror index key")
+		}
+		paths = append(paths, strings.TrimSuffix(line[len("dir_map_"):], "\n"))
+	}
+	return json.Marshal(paths)
 }
 
 func CephFSWaitOriginalProcessBytes(t *testing.T, ctx context.Context, client testcontainers.Container, filesystem, script, directory, snapshot, role, stage string) {

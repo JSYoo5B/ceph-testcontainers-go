@@ -121,7 +121,7 @@ finally:
 const targetedCLIProbe = `import json,subprocess,sys
 result=[]
 for argv in json.loads(sys.argv[1]):
-    r=subprocess.run(argv,capture_output=True,text=True,timeout=120)
+    r=subprocess.run(argv,stdout=subprocess.PIPE,stderr=subprocess.PIPE,universal_newlines=True,timeout=120)
     lines=[l for l in r.stderr.splitlines() if l.strip()]
     result.append({'argv':argv,'exit':r.returncode,'stderr':lines[-1][:300] if lines else ''})
 print(json.dumps(result))

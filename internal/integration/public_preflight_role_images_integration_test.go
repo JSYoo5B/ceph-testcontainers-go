@@ -36,6 +36,13 @@ func TestPreflightRoleImages(t *testing.T) {
 	for _, request := range requests {
 		assertRoleImageVerdict(t, ctx, request, "", preflight.StateObserved)
 	}
+	t.Run("offline", func(t *testing.T) {
+		// A toolkit can lack one command while still supporting another.
+		partial := buildMGRTestImage(t, ctx, docker, essential, `RUN rm -f "$(command -v ceph-objectstore-tool)" "$(command -v ceph-monstore-tool)"`+"\n", map[string]string{})
+		assertRoleImageVerdict(t, ctx, preflight.ImageRequest{Image: partial, Contract: preflight.ImageContractObjectstoreTool}, preflight.CheckKeyImageObjectstoreTool, preflight.StateUnavailable)
+		assertRoleImageVerdict(t, ctx, preflight.ImageRequest{Image: partial, Contract: preflight.ImageContractKVStoreTool}, "", preflight.StateObserved)
+		assertRoleImageVerdict(t, ctx, preflight.ImageRequest{Image: partial, Contract: preflight.ImageContractMonitorValidation}, preflight.CheckKeyImageMonstoreTool, preflight.StateUnavailable)
+	})
 	for _, tc := range []struct {
 		name, base, mutation string
 		contract             preflight.ImageContract
@@ -60,7 +67,7 @@ func TestPreflightRoleImages(t *testing.T) {
 			image := buildMGRTestImage(t, ctx, docker, tc.base, tc.mutation+"\n", map[string]string{})
 			assertRoleImageVerdict(t, ctx, preflight.ImageRequest{Image: image, Contract: tc.contract}, tc.key, preflight.StateUnavailable)
 			if tc.contract == preflight.ImageContractBootstrap {
-				cluster, err := ceph.Run(ctx, image, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)), ceph.WithAuth(ceph.AuthConfig{KeyType: ceph.CipherAES}))
+				cluster, err := ceph.Run(ctx, image, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)), ceph.WithAuthConfig(ceph.AuthConfig{KeyType: ceph.CipherAES}))
 				if cluster != nil {
 					cleanup, done := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 					defer done()

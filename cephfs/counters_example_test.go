@@ -15,7 +15,7 @@ import (
 func ExampleFilesystem_MDSCounters() {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	const image = "quay.io/ceph/ceph:v20.2.5"
+	const image = "quay.io/ceph/ceph:v20.2.6"
 	cluster, err := cephfs.Run(ctx, image)
 	if cluster != nil {
 		defer func() { _ = cluster.Terminate(context.Background()) }()

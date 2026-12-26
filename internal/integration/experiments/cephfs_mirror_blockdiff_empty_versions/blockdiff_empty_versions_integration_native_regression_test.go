@@ -117,7 +117,7 @@ const (
 //	go test -ldflags "-X github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/experiments/cephfs_mirror_blockdiff_empty_versions_test.image=<image>"
 //
 // Tentacle 20.2.4 and Umbrella 21.2.0 do not reproduce it.
-var image = "ghcr.io/jsyoo5b/ceph-testcontainers-images:official-19.2.5-all"
+var image = "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-19.2.5"
 
 // TestCephFSMirrorBlockdiffAcrossEmptyObjectVersions reports whether the
 // source MDS aborts when an incremental mirror synchronization asks for the

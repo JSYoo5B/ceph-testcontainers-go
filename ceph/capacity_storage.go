@@ -14,7 +14,8 @@ import (
 const capacityPath = "/tc/osd-memory"
 
 // Container.mu protects these stores, including the filler reservations. Old
-// records remain owned until termination when a daemon name is registered again.
+// records remain owned until termination even after OSD Remove or Release.
+// Reusing a daemon name does not release its old store or keeper.
 type capacityStores struct {
 	current map[string]*capacityStore
 	all     []*capacityStore
@@ -70,7 +71,7 @@ func (s *capacityStores) prepare(ctx context.Context, target string, maxBytes in
 	}
 	state, err := helper.State(ctx)
 	if err != nil {
-		return err
+		return classifyDocker(ctx, err)
 	}
 	if state == nil || !state.Running || state.StartedAt == "" {
 		return errors.New("bounded store keeper has no running identity")

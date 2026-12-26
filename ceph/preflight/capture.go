@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	captureImageGuidance = "use a helper image that meets contract 1 of the packet-capture extension, such as the extension-capture-v1 image of ceph-testcontainers-images, which runs as its own non-root user"
+	captureImageGuidance = "use a helper image that meets contract 1 of the packet-capture extension, such as ghcr.io/jsyoo5b/ceph-testcontainers-capture:v1, which runs as its own non-root user"
 	netRawGuidance       = "allow NET_RAW in containers on this engine; rootless engines, user-namespace remapping and runtime policies can drop it"
 )
 
@@ -56,11 +56,27 @@ func observeCapture(ctx context.Context, probes prober, image string, report *Re
 }
 
 func runCapture(ctx context.Context, probes prober, r *resources, image string, report *Report) []error {
-	helper, err := r.container(ctx, probes, "capture.helper", image, captureprobe.HelperOptions("none", []string{"sleep", "infinity"})...)
+	helper, err := r.container(ctx, probes, "capture.helper", image, captureprobe.HelperOptions("bridge", []string{"sleep", "infinity"})...)
 	if err != nil {
 		return []error{startFailed(ctx, err, report, CheckKeyCaptureHelperStart, refused, netRawGuidance, captureImageGuidance)}
 	}
 	report.set(CheckKeyCaptureHelperStart, StateObserved, "", SourceHelperStart, "", "")
+	// Namespace tracking and opening a socket are independent prerequisites.
+	var errs []error
+	present, err := helper.HasSandbox(ctx)
+	switch {
+	case err != nil:
+		report.set(CheckKeyCaptureSandbox, StateUnknown, "", SourceHelperProbe, "could not inspect the running capture helper", "")
+		errs = append(errs, cause(ctx, err, ceph.ErrEnvironmentUnavailable, "inspect the capture helper"))
+	case !present:
+		report.set(CheckKeyCaptureSandbox, StateUnavailable, KindEnvironment, SourceHelperProbe, "the engine exposes no network sandbox identity for a bridge container", "use an engine that reports NetworkSettings.SandboxID so capture can track the target namespace")
+	default:
+		report.set(CheckKeyCaptureSandbox, StateObserved, "", SourceHelperProbe, "", "")
+	}
+	return append(errs, probeCaptureLoopback(ctx, helper, report)...)
+}
+
+func probeCaptureLoopback(ctx context.Context, helper probeContainer, report *Report) []error {
 	run, err := helper.Run(ctx, "probe the capture helper", captureprobe.Argv("lo", "tcp", true)...)
 	if err != nil || commandFailed(run) {
 		return []error{probeFailed(ctx, errors.Join(err, errors.New("the capture probe did not complete")), report, CheckKeyCaptureNetRaw, captureImageGuidance)}

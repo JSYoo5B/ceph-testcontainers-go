@@ -101,7 +101,7 @@ func (f osdFleet) terminateOSDs(ctx context.Context, opts []testcontainers.Termi
 	for id, osd := range f.osdHandles.each() {
 		if osd.Container != nil {
 			if err := osd.Terminate(ctx, opts...); !onlyMissingHostResource(err) {
-				errs = append(errs, err)
+				errs = append(errs, classifyDispatched(ctx, err))
 				continue
 			}
 		}
@@ -126,6 +126,14 @@ func (f osdFleet) terminateOSDs(ctx context.Context, opts []testcontainers.Termi
 // serialized. An OSD returned with an error is tracked for cleanup and may be
 // inspected; no data is silently purged on failure. The image override is kept
 // in the OSD's recipe for DetachedOSD.Reopen.
+//
+// If the reply of the registration is lost, also because ctx ended, AddOSD
+// looks the new OSD up in the OSDMap for at most 10 seconds beyond ctx. An OSD
+// it finds is returned with the error and has no container; remove it with
+// OSDContainer.Remove, which needs another owned OSD with a container. Without
+// one, add an OSD first or terminate the cluster. If the lookup cannot settle
+// the outcome, the OSD is nil and the error says that the registration is
+// unconfirmed.
 //
 //purpose:construction,condition
 func (c *Container) AddOSD(ctx context.Context, configs ...OSDOptions) (*OSDContainer, error) {
@@ -159,6 +167,9 @@ func (c *Container) AddOSD(ctx context.Context, configs ...OSDOptions) (*OSDCont
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
 	defer cancel()
+	if err := c.settings.checkOSDFileCapacity(image, c.staticFacts().CephVersion); err != nil {
+		return nil, err
+	}
 	launch, err := c.osdFleet().registerOSD(ctx, config, image, nil)
 	if err != nil {
 		return launch.osd, err
@@ -190,11 +201,17 @@ type osdLaunch struct {
 	recipe *osdLaunchRecipe
 }
 
+// osdRegistrationLookupTimeout bounds the lookup of an OSD whose osd new
+// failed. It is independent of the caller's context, which may be the reason
+// for the failure.
+const osdRegistrationLookupTimeout = 10 * time.Second
+
 // newOSDIdentity registers osdUUID with osd new from a key file in control
-// that holds the cephx secret in keys, and returns what osd new printed. The
-// file is removed once osd new returns; one whose removal fails, or whose copy
+// that holds the cephx secret in keys, and returns the OSD's ID. registered is
+// true with an error when osd new failed but the OSDMap lists osdUUID. The
+// file is removed before the return; one whose removal fails, or whose copy
 // Docker may still complete, is left to the auth ledger's stray removal.
-func (f osdFleet) newOSDIdentity(ctx context.Context, control testcontainers.Container, osdUUID string, keys []byte) ([]byte, error) {
+func (f osdFleet) newOSDIdentity(ctx context.Context, control testcontainers.Container, osdUUID string, keys []byte) (id int, registered bool, err error) {
 	keyPath := "/tmp/osd-" + osdUUID + ".json"
 	defer func() {
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), keyRotationCleanupTimeout)
@@ -205,9 +222,53 @@ func (f osdFleet) newOSDIdentity(ctx context.Context, control testcontainers.Con
 	}()
 	if err := control.CopyToContainer(ctx, keys, keyPath, 0o600); err != nil {
 		f.addStray(keyPath, true)
-		return nil, fmt.Errorf("copy osd registration key: %w", err)
+		return 0, false, fmt.Errorf("copy osd registration key: %w", classifyDispatched(ctx, err))
 	}
-	return f.conn.ceph(ctx, "osd", "new", osdUUID, "-i", keyPath)
+	result, err := f.conn.ceph(ctx, "osd", "new", osdUUID, "-i", keyPath)
+	var failure *NativeFailure
+	exited := err == nil || errors.As(err, &failure)
+	if err == nil {
+		if id, err = strconv.Atoi(strings.TrimSpace(string(result))); err == nil {
+			return id, true, nil
+		}
+		err = fmt.Errorf("parse osd ID %q: %w", result, err)
+	}
+	id, registered, lookupErr := (osdMap{f.conn}).findRegistration(ctx, osdUUID, exited)
+	if lookupErr != nil {
+		// The lookup's own deadline must not read as the caller's.
+		err = fmt.Errorf("%w; the registration of OSD %s is unconfirmed: %v", err, osdUUID, lookupErr)
+	}
+	return id, registered, err
+}
+
+// findRegistration looks osdUUID up in the OSDMap after a failed osd new,
+// also when ctx has ended. If the command exited, the first dump settles the
+// outcome. Otherwise it can still run in the container, so an absent UUID is
+// read again until the lookup's limit and is then an error.
+func (om osdMap) findRegistration(ctx context.Context, osdUUID string, exited bool) (id int, found bool, err error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), osdRegistrationLookupTimeout)
+	defer cancel()
+	err = clusterutil.Poll(ctx, func() (bool, error) {
+		dump, err := om.policyDump(ctx)
+		if err != nil {
+			return false, err
+		}
+		for _, osd := range dump.osds {
+			if strings.EqualFold(osd.UUID, osdUUID) {
+				id, found = osd.ID, true
+				return true, nil
+			}
+		}
+		if !exited {
+			return false, errors.New("the OSDMap does not list it, but osd new may still run")
+		}
+		return true, nil
+	})
+	if found {
+		// The limit can pass while the settling dump returns.
+		return id, true, nil
+	}
+	return 0, false, err
 }
 
 // registerOSD allocates the next OSD ID with a new key and records the OSD in
@@ -216,7 +277,8 @@ func (f osdFleet) newOSDIdentity(ctx context.Context, control testcontainers.Con
 // set of CRUSH host buckets that the caller created; registerOSD then also
 // creates the OSD's host bucket in its location, so that the bucket IDs
 // follow the registration order although the daemons boot concurrently. The
-// returned launch.osd is nil when the error came before the registration.
+// returned launch.osd is nil when the error came before the registration or
+// says that the registration is unconfirmed.
 func (f osdFleet) registerOSD(ctx context.Context, config OSDConfig, image string, buckets map[string]bool) (osdLaunch, error) {
 	for _, osd := range f.osdHandles.each() {
 		if osd.purged || osd.purgeIssued {
@@ -250,13 +312,9 @@ func (f osdFleet) registerOSD(ctx context.Context, config OSDConfig, image strin
 	if err != nil {
 		return osdLaunch{}, err
 	}
-	result, err := f.newOSDIdentity(ctx, control, osdUUID, keys)
-	if err != nil {
-		return osdLaunch{}, err
-	}
-	id, err := strconv.Atoi(strings.TrimSpace(string(result)))
-	if err != nil {
-		return osdLaunch{}, fmt.Errorf("parse osd ID %q: %w", result, err)
+	id, registered, registerErr := f.newOSDIdentity(ctx, control, osdUUID, keys)
+	if !registered {
+		return osdLaunch{}, registerErr
 	}
 	if config.Host == "" {
 		config.Host = fmt.Sprintf("osd-%d", id)
@@ -264,6 +322,9 @@ func (f osdFleet) registerOSD(ctx context.Context, config OSDConfig, image strin
 	osd := &OSDContainer{ID: id, owner: f.owner, nativeUUID: osdUUID, placement: config, image: image}
 	f.osdHandles.register(id, osd)
 	launch := osdLaunch{osd: osd}
+	if registerErr != nil {
+		return launch, fmt.Errorf("register osd.%d: %w", id, registerErr)
+	}
 	// A generated host name is known only after registration. Preserve the
 	// partial OSD descriptor if it conflicts, without moving any CRUSH bucket.
 	if err := f.validateOSDPlacement(config); err != nil {
@@ -406,7 +467,7 @@ func (f osdFleet) retireOSD(ctx context.Context, osd *OSDContainer) error {
 	}
 	if osd.Container != nil {
 		if err := osd.Terminate(ctx); !onlyMissingHostResource(err) {
-			return fmt.Errorf("terminate osd.%d: %w", osd.ID, err)
+			return fmt.Errorf("terminate osd.%d: %w", osd.ID, classifyDispatched(ctx, err))
 		}
 	}
 	if err := f.stores.discard(ctx, osd.ID); err != nil {
@@ -469,8 +530,15 @@ func (f osdFleet) drainAndPurgeOSD(ctx context.Context, osd *OSDContainer) error
 		return nil
 	}
 	// Reweight avoids the small-cluster active+remapped case documented by Ceph.
-	if err := f.removalOSDMutation(ctx, id, "osd", "crush", "reweight", name, "0"); err != nil {
+	if _, err := f.removalOSDState(ctx, id); err != nil {
 		return err
+	}
+	// An OSD registered by osd new may never have booted into CRUSH.
+	if _, err := f.conn.ceph(ctx, "osd", "crush", "reweight", name, "0"); err != nil {
+		var failure *NativeFailure
+		if !errors.As(err, &failure) || failure.Errno != "ENOENT" {
+			return err
+		}
 	}
 	if err := f.removalOSDMutation(ctx, id, "osd", "out", strconv.Itoa(id)); err != nil {
 		return err
@@ -483,8 +551,8 @@ func (f osdFleet) drainAndPurgeOSD(ctx context.Context, osd *OSDContainer) error
 	}
 	if osd.Container != nil {
 		stopTimeout := 10 * time.Second
-		if err := osd.Stop(ctx, &stopTimeout); err != nil {
-			return fmt.Errorf("stop %s: %w", name, err)
+		if err := osd.Stop(ctx, &stopTimeout); !onlyMissingHostResource(err) {
+			return fmt.Errorf("stop %s: %w", name, classifyDispatched(ctx, err))
 		}
 	}
 	if err := f.waitOSDRemoval(ctx, id, false); err != nil {
@@ -676,4 +744,25 @@ func (f osdFleet) startOSDs(ctx context.Context, launches []osdLaunch) error {
 		return fmt.Errorf("start ceph osd.%d: %w", skipped.osd.ID, context.Cause(ctx))
 	}
 	return errors.Join(errs...)
+}
+
+// With the fixture annex, native mClock calibration exhausted a 426 MiB
+// file and completed at 427 MiB. The probe used whole MiB. It does not
+// predict capacity under caller tuning or a different OSD binary.
+func (o options) checkOSDFileCapacity(image, version string) error {
+	if version != "17.2.8" || image != o.essentialImage || o.objectStore() != OSDBlueStore || o.osdStorageSet&osdStorageBlockSize == 0 || o.osdBenchmark != OSDBenchmarkNative || o.blockSize > 426<<20 {
+		return nil
+	}
+	// The numeric ID is assigned only after admission. An instance-specific
+	// override can therefore put the OSD outside the measured configuration.
+	for _, section := range o.userConfig {
+		if section.name == "global" || section.name == "osd" || strings.HasPrefix(section.name, "osd.") {
+			for _, entry := range section.entries {
+				if entry.key == "bluestore_rocksdb_options" || entry.key == "bluestore_rocksdb_options_annex" {
+					return nil
+				}
+			}
+		}
+	}
+	return &OperationError{Kind: ErrUnsupported, Op: "prepare OSD", Target: "BlueStore block file", Version: version, Capability: fmt.Sprintf("native mClock startup benchmark on %d bytes (426 MiB failed, 427 MiB started)", o.blockSize)}
 }

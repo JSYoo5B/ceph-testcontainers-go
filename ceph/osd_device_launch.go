@@ -5,6 +5,24 @@ import (
 	"fmt"
 )
 
+// checkBlockDeviceOSD validates the default placement and storage before
+// either the backend attachment or a native registration is spent.
+func (o options) checkBlockDeviceOSD() error {
+	if err := o.zones.checkOSDZone(""); err != nil {
+		return err
+	}
+	if o.objectStore() != OSDBlueStore {
+		return invalidRequest("a block device needs the BlueStore object store")
+	}
+	if o.osdCapacity != 0 {
+		return invalidRequest("bounded filesystem storage cannot use an external block device")
+	}
+	if o.osdVolumeStorage || o.osdMemorySize != 0 {
+		return invalidRequest("a block device cannot be combined with OSD volume storage")
+	}
+	return nil
+}
+
 // addBlockDeviceOSD is the one production caller of registerBlockDeviceOSD. It
 // adds an OSD whose BlueStore main device is the caller's device-mapper node,
 // in the cluster's default placement and essential image, and waits for it as
@@ -19,8 +37,8 @@ import (
 // releases that chain: an OSD returned with an error is tracked for cleanup,
 // and its claim follows the claim table's rules (osd_device_claims.go).
 func (c *Container) addBlockDeviceOSD(ctx context.Context, device osdBlockDevice, lease string) (*OSDContainer, error) {
-	if c.settings.osdCapacity != 0 {
-		return nil, invalidRequest("bounded filesystem storage cannot use an external block device")
+	if err := c.settings.checkBlockDeviceOSD(); err != nil {
+		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
