@@ -156,7 +156,9 @@ func TestCPULimitRestoresAdmittedBaselines(t *testing.T) {
 // Writes wait for every replica to commit, so they alone can leave the OSD
 // below its CPU quota. As many reader threads therefore read one object each
 // in a loop: the OSD answers from its cache and the next read follows the
-// reply, so the OSD's CPU is what bounds them. It prints one JSON object after
+// reply, so the OSD's CPU is what bounds them. A reader that fails, reads other
+// bytes or completes no read ends, and the report names it: without every
+// reader the window did not have its load. It prints one JSON object after
 // every thread returned.
 const cpuLimitLoadScript = `import json,sys,threading,time,rados
 pool,secs,nthreads,size,tag=sys.argv[1],int(sys.argv[2]),int(sys.argv[3]),int(sys.argv[4]),sys.argv[5]
@@ -167,7 +169,7 @@ lat=[]
 errs=[0]
 sub=[0]
 reads=[0]
-rerrs=[0]
+rfail=['']
 payload=bytes((i*31+7)%251 for i in range(size))
 t0=int(time.monotonic()*1e9)
 end=t0+secs*1000000000
@@ -188,35 +190,37 @@ def work(k):
 def read(k):
     with c.open_ioctx(pool) as io:
         name='cpuload-%s-read-%d'%(tag,k)
-        n=bad=0
+        n=0
+        fail=''
         try:
             io.write_full(name,payload)
             while int(time.monotonic()*1e9)<end:
-                if io.read(name,size)!=payload: bad+=1
+                if io.read(name,size)!=payload: raise ValueError('read back other bytes')
                 n+=1
-        except Exception:
-            bad+=1
+            if n==0: raise ValueError('no read fit in the window')
+        except Exception as e:
+            fail='reader %d after %d reads: %r'%(k,n,e)
         with lock:
             reads[0]+=n
-            rerrs[0]+=bad
+            rfail[0]=rfail[0] or fail[:512]
 ths=[threading.Thread(target=f,args=(k,)) for f in (work,read) for k in range(nthreads)]
 for x in ths: x.start()
 for x in ths: x.join()
 c.shutdown()
 lat.sort()
-print(json.dumps({"completed":True,"wall_ns":int(time.monotonic()*1e9)-t0,"submitted":sub[0],"acked":len(lat),"errors":errs[0],"reads":reads[0],"read_errors":rerrs[0],"p50_ns":lat[len(lat)//2] if lat else 0,"max_ns":lat[-1] if lat else 0}))
+print(json.dumps({"completed":True,"wall_ns":int(time.monotonic()*1e9)-t0,"submitted":sub[0],"acked":len(lat),"errors":errs[0],"reads":reads[0],"read_failure":rfail[0],"p50_ns":lat[len(lat)//2] if lat else 0,"max_ns":lat[-1] if lat else 0}))
 `
 
 type cpuLimitLoadReport struct {
-	Completed  bool  `json:"completed"`
-	WallNanos  int64 `json:"wall_ns"`
-	Submitted  int64 `json:"submitted"`
-	Acked      int64 `json:"acked"`
-	Errors     int64 `json:"errors"`
-	Reads      int64 `json:"reads"`
-	ReadErrors int64 `json:"read_errors"`
-	P50Nanos   int64 `json:"p50_ns"`
-	MaxNanos   int64 `json:"max_ns"`
+	Completed   bool   `json:"completed"`
+	WallNanos   int64  `json:"wall_ns"`
+	Submitted   int64  `json:"submitted"`
+	Acked       int64  `json:"acked"`
+	Errors      int64  `json:"errors"`
+	Reads       int64  `json:"reads"`
+	ReadFailure string `json:"read_failure"`
+	P50Nanos    int64  `json:"p50_ns"`
+	MaxNanos    int64  `json:"max_ns"`
 }
 
 const cpuLimitPool = "tc-cpu"
@@ -350,6 +354,9 @@ func TestCPULimitThrottlesALiveOSD(t *testing.T) {
 		if err := json.Unmarshal([]byte(harness.LastJSONLine(string(result.Stdout))), &report); err != nil || !report.Completed || report.Acked+report.Errors != report.Submitted {
 			t.Fatalf("%s window: workload report %.512s: %v", label, result.Stdout, err)
 		}
+		if report.Reads == 0 || report.ReadFailure != "" {
+			t.Fatalf("%s window: the read load was incomplete: %d reads: %s", label, report.Reads, report.ReadFailure)
+		}
 		after, err := lease.Status(ctx)
 		if err != nil {
 			t.Fatalf("%s window: second reading: %v", label, err)
@@ -358,9 +365,9 @@ func TestCPULimitThrottlesALiveOSD(t *testing.T) {
 		if entry := mapEntry(); !entry.Up || !entry.In || entry.UpFrom != initialMap.UpFrom || entry.DownAt != initialMap.DownAt {
 			t.Fatalf("%s window: osd.%d left the map or flapped: %+v, initially %+v", label, osd.ID, entry, initialMap)
 		}
-		t.Logf("CPU_LIMIT_OSD_WINDOW label=%s quota=%s period=%s unlimited=%t d_periods=%d d_throttled=%d d_throttled_time=%s d_cpu=%s submitted=%d acked=%d errors=%d reads=%d read_errors=%d p50=%s max=%s wall=%s",
+		t.Logf("CPU_LIMIT_OSD_WINDOW label=%s quota=%s period=%s unlimited=%t d_periods=%d d_throttled=%d d_throttled_time=%s d_cpu=%s submitted=%d acked=%d errors=%d reads=%d p50=%s max=%s wall=%s",
 			label, after.Quota, after.Period, after.Unlimited, after.Periods-before.Periods, after.ThrottledPeriods-before.ThrottledPeriods, after.ThrottledTime-before.ThrottledTime, used,
-			report.Submitted, report.Acked, report.Errors, report.Reads, report.ReadErrors, time.Duration(report.P50Nanos), time.Duration(report.MaxNanos), time.Duration(report.WallNanos))
+			report.Submitted, report.Acked, report.Errors, report.Reads, time.Duration(report.P50Nanos), time.Duration(report.MaxNanos), time.Duration(report.WallNanos))
 		return before, after, report
 	}
 
