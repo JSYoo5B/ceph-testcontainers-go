@@ -37,7 +37,7 @@ without `ceph-mgr` fails with `ceph.ErrImageCapability`. Nothing in the
 module installs or names a module, and no module is enabled by the image.
 See [Releases and images](../guides/releases-and-images.md#the-mgr-image)
 and the images repository's
-[role contract](https://github.com/JSYoo5B/ceph-testcontainers-images/blob/main/docs/ROLES.md#the-mgr-modules-role).
+[role contract](https://github.com/JSYoo5B/ceph-testcontainers-images/blob/main/docs/IMAGE_REQUIREMENTS.md#the-mgr-modules-role).
 
 ## Helpers
 

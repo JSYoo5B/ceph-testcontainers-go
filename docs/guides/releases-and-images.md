@@ -401,8 +401,8 @@ slot needs the `mgr-modules` role or another image that ships them.
 
 `RunNativeCommand` requires Python in the actual target container, and keeps
 explicit capability checks. Selecting a toolkit does not add utilities to a
-daemon. The complete [image requirements](https://github.com/JSYoo5B/ceph-testcontainers-images/blob/main/docs/IMAGE_REQUIREMENTS.md)
-and [role contract](https://github.com/JSYoo5B/ceph-testcontainers-images/blob/main/docs/ROLES.md)
+daemon. The [image requirements](https://github.com/JSYoo5B/ceph-testcontainers-images/blob/main/docs/IMAGE_REQUIREMENTS.md),
+which include the [role contract](https://github.com/JSYoo5B/ceph-testcontainers-images/blob/main/docs/IMAGE_REQUIREMENTS.md#roles),
 define the supported runtime dependencies.
 
 ### Only what the official image ships

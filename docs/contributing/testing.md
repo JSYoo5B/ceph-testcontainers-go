@@ -478,7 +478,8 @@ not by this suite.
 
 Features may rely only on what the official `quay.io/ceph/ceph` image ships,
 split into the roles that ceph-testcontainers-images defines (its
-`docs/ROLES.md` is the authority): `essential` (MON, MGR, OSD, `ceph` CLI),
+[role contract](https://github.com/JSYoo5B/ceph-testcontainers-images/blob/main/docs/IMAGE_REQUIREMENTS.md#roles)
+is the authority): `essential` (MON, MGR, OSD, `ceph` CLI),
 `client` (`rados`, `rbd`, Python bindings), `cephfs` (MDS, `cephfs-mirror`),
 `rbd-aux` (`rbd-mirror`, caches) and `rgw` (`radosgw`, `radosgw-admin`). The
 control container runs the `ceph` CLI from the essential image; `rados` and
