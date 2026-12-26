@@ -22,11 +22,12 @@ ESSENTIAL_ROLE_PARENTS = {'TestDashboardEssentialMGRRefused'}
 # Batches whose premise an old patch's images cannot meet. The published clock
 # helper's interposer needs glibc 2.34; these patches ship CentOS Stream 8
 # with glibc 2.28, so an armed MON refuses to start on them. Their mirror
-# daemon has no cephfs_mirror_peers counters, which both backup tests read.
+# daemon has no cephfs_mirror_peers counters, which every test of the backup and
+# mirror path fault batches reads.
 RELEASE_LIMITED_BATCHES = {
     'clock_offset': (('18.2.0', '18.2.1', '18.2.2'), 'an image with glibc 2.34'),
-    'multicluster_topology_cephfs_backup': (
-        ('18.2.0', '18.2.1', '18.2.2'), 'a cephfs-mirror with per-peer counters'),
+    **{batch: (('18.2.0', '18.2.1', '18.2.2'), 'a cephfs-mirror with per-peer counters')
+       for batch in ('multicluster_topology_cephfs_backup', 'cephfs_mirror_path_fault')},
 }
 # Parents that need two filesystems in one cluster. The MON of these patches
 # has no refuse_standby_for_another_fs flag, so the fixture refuses the second.
@@ -34,6 +35,9 @@ RELEASE_LIMITED_PARENTS = {
     parent: (('18.2.0', '18.2.1', '18.2.2'), 'a MON that isolates standbys between filesystems')
     for parent in ('TestCephFSMultiActiveStandbyFailoverAndFilesystems', 'TestCephFSRemovalKeepsSurvivorAffinity')
 }
+# The MDS of the same patches has no mds_client_metrics counters.
+RELEASE_LIMITED_PARENTS['TestCephFSClientMetrics'] = (
+    ('18.2.0', '18.2.1', '18.2.2'), 'an MDS with per-client metric counters')
 # RGW before 18.2.8 verifies a web identity token only with the first key the
 # provider publishes and accepts any certificate, whatever thumbprint is
 # registered. The test's provider publishes two keys and rotates them.

@@ -1044,11 +1044,12 @@ class ExecutionControls(unittest.TestCase):
         self.assertFalse(sample.counter_projection([result])['counters'])
 
     def test_a_batch_is_not_run_on_patches_that_cannot_meet_its_premise(self):
-        for batch in ('clock_offset', 'multicluster_topology_cephfs_backup'):
+        for batch, network in (('clock_offset', None), ('multicluster_topology_cephfs_backup', None),
+                               ('cephfs_mirror_path_fault', 'bridge')):
             for release in ('18.2.0', '18.2.1', '18.2.2'):
                 for source in sample.SOURCES:
                     with self.subTest(batch=batch, release=release, source=source):
-                        plan = self.frozen(batch, release, source)
+                        plan = self.frozen(batch, release, source, network)
                         rule, = plan['contracts'].values()
                         self.assertEqual({e['reason'] for e in rule['excluded']}, {'release_unsupported'})
                         self.assertEqual([e['parent'] for e in rule['excluded']], plan['entries'][0]['tests'])
@@ -1056,13 +1057,14 @@ class ExecutionControls(unittest.TestCase):
                         contracts.verify_exclusions(plan)
             for release in ('18.2.4', '19.2.0'):
                 with self.subTest(batch=batch, release=release):
-                    plan = self.frozen(batch, release)
+                    plan = self.frozen(batch, release, network=network)
                     self.assertEqual(len(list(contracts.eligible(plan))), 1)
 
     def test_a_parent_is_not_run_on_patches_that_cannot_meet_its_premise(self):
         for parent, last, first in (
                 ('TestCephFSMultiActiveStandbyFailoverAndFilesystems', '18.2.2', '18.2.4'),
                 ('TestCephFSRemovalKeepsSurvivorAffinity', '18.2.2', '18.2.4'),
+                ('TestCephFSClientMetrics', '18.2.2', '18.2.4'),
                 ('TestRGWWebIdentity', '18.2.7', '18.2.8')):
             batch = next(e['profile']['batch'] for e in sample.candidates(self.catalog).values() if parent in e['tests'])
             for release, limited in (('18.2.0', True), (last, True), (first, False)):
