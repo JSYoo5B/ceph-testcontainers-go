@@ -1476,7 +1476,7 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
 
     def test_only_pull_requests_and_the_ci_command_retry_after_a_stall(self):
         pull_request = "${{ github.event_name == 'pull_request' }}"
-        expected = {"short.yml": pull_request, "topology.yml": pull_request, "multicluster.yml": pull_request,
+        expected = {"docker.yml": pull_request, "short.yml": pull_request, "topology.yml": pull_request, "multicluster.yml": pull_request,
                     "recovery.yml": pull_request, "arm64.yml": pull_request, "required-short.yml": "true",
                     "ci-command.yml": "true"}
         found = {}
@@ -1486,6 +1486,11 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
                     self.assertNotIn(path.name, found)
                     found[path.name] = value
         self.assertEqual(found, expected)
+        # No caller that a pull request starts is left out.
+        callers = {path.name for path in (ROOT / ".github/workflows").glob("*.yml")
+                   if "uses: ./.github/workflows/tagged-runtime.yml" in path.read_text()
+                   and re.search(r"(?m)^  pull_request:", path.read_text())}
+        self.assertEqual(callers - {"release-matrix.yml"}, set(expected) - {"ci-command.yml"})
 
     def test_selected_source_profile_is_recomputed_and_no_name_selector_reaches_native(self):
         runtime_steps = steps(self.jobs["tagged-runtime.yml"]["runtime"])
