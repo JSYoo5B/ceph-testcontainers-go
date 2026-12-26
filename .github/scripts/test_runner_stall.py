@@ -21,7 +21,8 @@ class ProbeTests(unittest.TestCase):
     def probe(self, write, **options):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        return stall.WriteProbe((directory.name,), root=lambda: directory.name, write=write, interval=0.001, **options)
+        return stall.WriteProbe((directory.name,), root=lambda: directory.name, write=write, interval=0.001,
+                                **{"limited": lambda: False} | options)
 
     def test_a_slow_write_is_kept_with_its_time_and_a_fast_one_only_counts(self):
         clock, done, writes = [0.0], threading.Event(), []
@@ -63,6 +64,32 @@ class ProbeTests(unittest.TestCase):
         report = self.probe(lambda descriptor: release.wait(30), stop_seconds=0.01).start().stop()
         self.assertFalse(report["complete"])
         self.assertIn("did not complete", report["error"])
+
+    def test_nothing_is_written_while_a_container_has_an_io_limit(self):
+        with tempfile.TemporaryDirectory() as root:
+            limit = Path(root) / "system.slice/docker-0123.scope/io.max"
+            other = Path(root) / "user.slice/io.max"
+            for path in (limit, other):
+                path.parent.mkdir(parents=True)
+                path.write_text("")
+            other.write_text("8:0 rbps=max wbps=4096 riops=max wiops=max\n")
+            self.assertFalse(stall.io_limited(root))
+            limit.write_text(other.read_text())
+            self.assertTrue(stall.io_limited(root))
+
+        states, done, writes = iter([False, True, True, False]), threading.Event(), []
+
+        def limited():
+            state = next(states, None)
+            if state is None:
+                done.set()
+            return bool(state)
+        probe = self.probe(writes.append, limited=limited).start()
+        self.assertTrue(done.wait(10))
+        report = probe.stop()
+        self.assertEqual(report["skipped_while_limited"], 2)
+        # The allocating write is no sample.
+        self.assertEqual(report["samples"], len(writes) - 1)
 
     def test_another_filesystem_than_dockers_is_never_measured(self):
         devices = {"/docker": 1, "/work": 2, "/tmp": 1}

@@ -7,11 +7,15 @@ verdict compares its slow samples with the run times of the failed tests.
 
 The write replaces one block that is already allocated and calls fdatasync,
 so it waits for the device and not for a commit of the filesystem journal,
-which can include the data of other files. A record that is missing, failed
-or did not cover the whole run never counts as a stall.
+which can include the data of other files. Even so, a write can wait behind a
+journal commit that waits for a container whose I/O a test limits. The probe
+therefore writes nothing while a container has an I/O limit: such a delay is
+the test's own. A record that is missing, failed or did not cover the whole run
+never counts as a stall.
 """
 
 import datetime
+import glob
 import json
 import os
 from pathlib import Path
@@ -32,6 +36,7 @@ SLOW_SECONDS = 0.5
 STALL_SECONDS = 5.0
 # How long stop waits for a write that is still in flight.
 STOP_SECONDS = 25.0
+CGROUP_ROOT = "/sys/fs/cgroup"
 VERDICT_FILE = "runner-stall.json"
 
 
@@ -53,6 +58,20 @@ def probe_directory(candidates, root=docker_root, stat=os.stat):
     raise OSError("no writable directory is on Docker's filesystem")
 
 
+def io_limited(root=CGROUP_ROOT):
+    """Whether a container's cgroup has a cgroup v2 I/O limit now. io.max
+    lists only devices with a limit."""
+    for pattern in ("system.slice/docker-*.scope/**/io.max", "docker/**/io.max"):
+        for path in glob.iglob(os.path.join(root, pattern), recursive=True):
+            try:
+                if Path(path).read_text().strip():
+                    return True
+            except OSError:
+                # The container ended meanwhile.
+                continue
+    return False
+
+
 def synchronous_write(descriptor):
     os.pwrite(descriptor, os.urandom(BLOCK_BYTES), 0)
     # macOS has no fdatasync; CI runs on Linux.
@@ -63,9 +82,10 @@ class WriteProbe:
     """Times synchronous writes from start to stop on its own thread."""
 
     def __init__(self, candidates, root=docker_root, write=synchronous_write, interval=INTERVAL_SECONDS,
-                 stop_seconds=STOP_SECONDS):
+                 stop_seconds=STOP_SECONDS, limited=io_limited):
         self.candidates, self.root, self.write = candidates, root, write
         self.interval, self.stop_seconds = interval, stop_seconds
+        self.limited, self.skipped = limited, 0
         self.samples, self.error, self.cpu_seconds = [], None, 0.0
         self.stopping, self.thread = threading.Event(), None
         self.started_at, self.origin = time.time(), time.monotonic()
@@ -92,10 +112,14 @@ class WriteProbe:
                 self.write(file.fileno())
                 while True:
                     began = self.now()
-                    self.write(file.fileno())
-                    self.samples.append((began, self.now() - began))
+                    if self.limited():
+                        self.skipped += 1
+                    else:
+                        began = self.now()
+                        self.write(file.fileno())
+                        self.samples.append((began, self.now() - began))
                     self.cpu_seconds = time.thread_time()
-                    if self.stopping.wait(max(0.0, self.interval - self.samples[-1][1])):
+                    if self.stopping.wait(max(0.0, self.interval - (self.now() - began))):
                         return
         except OSError as error:
             self.error = str(error)[:200]
@@ -114,6 +138,7 @@ class WriteProbe:
         record = {"started_at": timestamp(self.started_at), "seconds": round(ended, 3),
                   "interval_seconds": self.interval, "write_bytes": BLOCK_BYTES, "stall_seconds": STALL_SECONDS,
                   "complete": self.error is None and bool(samples), "error": self.error, "samples": len(samples),
+                  "skipped_while_limited": self.skipped,
                   "cpu_seconds": round(self.cpu_seconds, 3),
                   "slow": [{"at": timestamp(self.started_at + began), "offset": round(began, 3),
                             "seconds": round(duration, 3)} for began, duration in samples if duration >= SLOW_SECONDS]}
