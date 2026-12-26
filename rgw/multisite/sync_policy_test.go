@@ -977,18 +977,39 @@ func TestZoneRemovalWithSyncGroupRetriesAfterALostReply(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, cli, _, _ := newRGWSyncTestFixture()
+			shortIDs := []any{map[string]any{"key": "source-id", "val": json.Number("1")}, map[string]any{"key": "dest-id", "val": json.Number("2")}}
+			cli.current["period_map"].(map[string]any)["short_zone_ids"] = shortIDs
 			applySyncGroup(t, f)
 			f.realm.config.Destination = nil // Without a cluster the gateway is terminated directly.
+			base := f.syncBase
 			lose(cli)
 			if err := f.RemoveZone(t.Context(), "destination"); err == nil || len(cli.group["zones"].([]any)) != 1 {
 				t.Fatalf("expected a stored removal without a reply: %v", err)
 			}
-			// Only zone membership may differ, not another committed change.
-			cli.current["period_config"] = map[string]any{"foreign": true}
-			if err := f.RemoveZone(t.Context(), "destination"); !errors.Is(err, ceph.ErrInvalidRequest) {
-				t.Fatalf("retry accepted an unrecorded committed change: %v", err)
+			committed := syncPeriodGroups(cli.current)[0]
+			if len(committed["zones"].([]any)) == 1 {
+				// A native period update drops the short ID of the absent zone.
+				cli.current["period_map"].(map[string]any)["short_zone_ids"] = shortIDs[:1]
 			}
+			// Only the leaving zone may be absent; no other committed change is accepted.
+			refused := func(change string) {
+				t.Helper()
+				if err := f.RemoveZone(t.Context(), "destination"); !errors.Is(err, ceph.ErrInvalidRequest) || !reflect.DeepEqual(f.syncBase, base) {
+					t.Fatalf("retry accepted an unrecorded committed %s change: %v", change, err)
+				}
+			}
+			cli.current["period_config"] = map[string]any{"foreign": true}
+			refused("period config")
 			cli.current["period_config"] = map[string]any{}
+			// The change of a remaining zone is stored and committed.
+			remaining := []map[string]any{committed["zones"].([]any)[0].(map[string]any), cli.group["zones"].([]any)[0].(map[string]any)}
+			for _, zone := range remaining {
+				zone["sync_from_all"] = false
+			}
+			refused("remaining zone")
+			for _, zone := range remaining {
+				delete(zone, "sync_from_all")
+			}
 			if err := f.RemoveZone(t.Context(), "destination"); err != nil {
 				t.Fatal(err)
 			}

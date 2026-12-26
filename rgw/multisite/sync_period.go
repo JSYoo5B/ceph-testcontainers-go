@@ -313,18 +313,37 @@ func (f *Fixture) requireAppliedPolicy() error {
 
 // requireRecordedPolicy refuses a committed period that holds a policy change
 // the fixture did not record, because recordTopologyCommit would refuse it
-// after the topology has changed. retry marks a removal that an earlier attempt
-// began: it can have committed the detachment and lost the reply, so zone
-// membership may differ as recordTopologyCommit permits.
-func (f *Fixture) requireRecordedPolicy(current map[string]any, retry bool) error {
+// after the topology has changed. leaving is the ID of the zone whose removal
+// an earlier attempt began, or empty: that attempt can have committed the
+// detachment and lost the reply, so the absence of this zone is accepted.
+func (f *Fixture) requireRecordedPolicy(current map[string]any, leaving string) error {
 	if f.syncBase == nil {
 		return nil
 	}
 	base := f.policyBaseline(current)
-	if syncPeriodPolicyEqual(base, current) || retry && samePoliciesAfterTopology(base, current) {
+	if syncPeriodPolicyEqual(base, current) || leaving != "" && samePolicyWithoutZone(base, current, leaving) {
 		return nil
 	}
 	return servicehook.Invalid(errors.New("RGW current period changed outside this fixture"))
+}
+
+// samePolicyWithoutZone reports whether after has the policy of before except
+// that one zonegroup has lost the zone with the ID leaving. A period update
+// also rebuilds short_zone_ids from the zones, so that member is not compared.
+func samePolicyWithoutZone(before, after map[string]any, leaving string) bool {
+	old, next := gwbase.PeriodPolicy(before), gwbase.PeriodPolicy(after)
+	previous, actual := syncPeriodGroups(old), syncPeriodGroups(next)
+	if !slices.EqualFunc(previous, actual, func(a, b map[string]any) bool {
+		return reflect.DeepEqual(a, b) || sameZonegroupWithoutZone(a, b, leaving)
+	}) {
+		return false
+	}
+	for _, doc := range []map[string]any{old, next} {
+		pm := doc["period_map"].(map[string]any)
+		delete(pm, "zonegroups")
+		delete(pm, "short_zone_ids")
+	}
+	return reflect.DeepEqual(old, next)
 }
 
 // A placement is recorded on the cluster that was master at publication.

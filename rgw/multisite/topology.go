@@ -508,7 +508,7 @@ func (f *Fixture) additionMaster(ctx context.Context, name string) (*rgwZoneStat
 	if err := f.checkZonePeriod(period, master, f.zoneStates()); err != nil {
 		return nil, err
 	}
-	if err := f.requireRecordedPolicy(current.native, false); err != nil {
+	if err := f.requireRecordedPolicy(current.native, ""); err != nil {
 		return nil, err
 	}
 	// A lost creation reply can leave a stored change without an owned handle.

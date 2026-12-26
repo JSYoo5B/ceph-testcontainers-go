@@ -170,7 +170,7 @@ func (f *Fixture) RemoveZone(ctx context.Context, name string) error {
 			// An earlier attempt can have stored the change and lost its reply.
 			leaving = recorded.state.ID
 		}
-		if err := f.requireRecordedPolicy(current.native, recorded != nil); err != nil {
+		if err := f.requireRecordedPolicy(current.native, leaving); err != nil {
 			return err
 		}
 		if err := f.checkStoredZonegroups(ctx, master, current.native, leaving); err != nil {
