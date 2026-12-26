@@ -3,6 +3,7 @@ package fault
 import (
 	"context"
 	"errors"
+	"io"
 	"maps"
 	"testing"
 
@@ -11,15 +12,19 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/cgrouplimit"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/memorylimit"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
+	"github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
+	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
 
-// memoryTestContainer replaces only helper removal; no Docker work runs here.
+// memoryTestContainer replaces only helper removal and the canceler's exec; no
+// Docker work runs here. A gone container answers both as Docker does.
 type memoryTestContainer struct {
 	testcontainers.Container
 	removed int
+	gone    bool
 	id      string
 	err     error
 }
@@ -32,7 +37,19 @@ func (c *memoryTestContainer) GetContainerID() string {
 }
 func (c *memoryTestContainer) Terminate(context.Context, ...testcontainers.TerminateOption) error {
 	c.removed++
+	if c.gone {
+		return errdefs.ErrNotFound
+	}
 	return c.err
+}
+
+// Exec answers the canceler: the process is still there (exit 3) until the
+// container is gone.
+func (c *memoryTestContainer) Exec(context.Context, []string, ...tcexec.ProcessOption) (int, io.Reader, error) {
+	if c.gone {
+		return 0, nil, errdefs.ErrNotFound
+	}
+	return 3, nil, nil
 }
 
 // memoryTestEngine scripts native observations rather than emulating cgroups.
@@ -167,6 +184,47 @@ func TestMemoryLimitSettlesPendingCommandBeforeRestoration(t *testing.T) {
 	e.cancelErr = nil
 	if err := lease.Restore(t.Context()); err != nil || e.cancels != 2 {
 		t.Fatal("retry", err)
+	}
+}
+
+// A Terminate that cannot confirm the pending write still removes the helper and
+// the target by the owner label; the removal is set by hand here. The canceler
+// is the real one, so the test covers the error that a missing helper gives it.
+func TestMemoryLimitFinishesAfterItsHelperWasRemovedWithAPendingCommand(t *testing.T) {
+	for _, retry := range []string{"Restore", "Terminate"} {
+		t.Run(retry, func(t *testing.T) {
+			c, e := cpuCluster(), newMemoryTestEngine()
+			e.run = func(r memorylimit.Request) (memorylimit.Snapshot, error) {
+				if len(r.Change) > 0 {
+					return memorylimit.Snapshot{}, &supervised.NotStoppedError{Marker: "owned", Err: context.Canceled}
+				}
+				return memoryTestSnapshot(), nil
+			}
+			backend := e.backend()
+			backend.cancel = supervised.Cancel
+			inspect := backend.inspect
+			backend.inspect = func(ctx context.Context, target string) (mobycl.ContainerInspectResult, error) {
+				if e.helper.gone {
+					return mobycl.ContainerInspectResult{}, errdefs.ErrNotFound
+				}
+				return inspect(ctx, target)
+			}
+			lease, err := applyMemoryLimitInCluster(t.Context(), c, pauseTestContainer{id: "control"}, MemoryLimit{MaxBytes: 33554432}, backend)
+			if lease == nil || !errors.Is(err, context.Canceled) {
+				t.Fatal("missing partial lease", err)
+			}
+			if err := c.Terminate(t.Context()); err == nil || lease.cgroup.complete || lease.cgroup.pending == nil {
+				t.Fatal("an unconfirmed cancellation settled the command", err)
+			}
+			e.helper.gone = true
+			undo := lease.Restore
+			if retry == "Terminate" {
+				undo = func(ctx context.Context) error { return c.Terminate(ctx) }
+			}
+			if err := undo(t.Context()); err != nil || !lease.cgroup.complete {
+				t.Fatal("cleanup after the helper was removed", err)
+			}
+		})
 	}
 }
 
