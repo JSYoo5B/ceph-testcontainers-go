@@ -244,6 +244,7 @@ jobs:
       category: selected
       profiles: ${{ needs.validate.outputs.profiles }}
       check_name: CI command
+      retry_stalls: true
       release: ${{ matrix.release }}
       ref: ${{ needs.command.outputs.sha }}
       # The run belongs to the default branch, so a cache saved here from

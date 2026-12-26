@@ -12,6 +12,7 @@ or did not cover the whole run never counts as a stall.
 """
 
 import datetime
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -31,6 +32,7 @@ SLOW_SECONDS = 0.5
 STALL_SECONDS = 5.0
 # How long stop waits for a write that is still in flight.
 STOP_SECONDS = 25.0
+VERDICT_FILE = "runner-stall.json"
 
 
 def docker_root():
@@ -174,3 +176,34 @@ def verdict(record, windows, failed_tests):
     else:
         reason = None
     return {"stalled": reason is None, "reason": reason, "tests": tests}
+
+
+def record_verdict(directory, report):
+    """Write VERDICT_FILE beside a native report whose failure is a stall.
+
+    The runtime workflow allows its one retry only when this file exists, so
+    a head without this module, or a run that crashed, keeps its failure."""
+    if (report.get("runner_stall") or {}).get("stalled"):
+        (Path(directory) / VERDICT_FILE).write_text(
+            json.dumps(report["runner_stall"], indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def summary(report):
+    """Markdown for the job summary of a failed native run, or nothing."""
+    found, latency = report.get("runner_stall"), report.get("write_latency")
+    if not found:
+        return ""
+    lines = ["### Runner storage during the failed tests", ""]
+    if found["stalled"]:
+        lines += ["Infrastructure stall: the runner's storage did not complete a write during every failed test.", "",
+                  "| Failed test | Slow write (UTC) | Seconds |", "| --- | --- | ---: |"]
+        lines += ["| `%s` | %s | %.1f |" % (name, sample["at"], sample["seconds"])
+                  for name, samples in sorted(found["tests"].items()) for sample in samples]
+    else:
+        lines.append("Not a runner storage stall: " + found["reason"] + ".")
+    if latency:
+        lines += ["", "%d writes were timed, the slowest took %.3f s. A stall takes at least %g s."
+                  % (latency["samples"], (latency.get("latency_seconds") or {}).get("max", 0), latency["stall_seconds"])]
+        if latency["error"]:
+            lines.append("The record is incomplete: " + latency["error"] + ".")
+    return "\n".join(lines) + "\n\n"

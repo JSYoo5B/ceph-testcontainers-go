@@ -42,6 +42,7 @@ jobs:
       # hold the account's runners.
       max_parallel: 2
       check_name: Recovery
+      retry_stalls: ${{ github.event_name == 'pull_request' }}
       changed_since: >-
         ${{ github.event_name == 'pull_request' &&
         !contains(github.event.pull_request.labels.*.name, 'ci:full') &&

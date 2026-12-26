@@ -40,6 +40,7 @@ jobs:
     with:
       category: short
       check_name: Short
+      retry_stalls: true
       include_batches: daemon_basics
 
   required:

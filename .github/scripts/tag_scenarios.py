@@ -90,7 +90,8 @@ TEST_ARTIFACTS = "test-artifacts"
 MAX_JOB_TIMEOUT = 360
 # A release candidate runs the parent tests that failed in a native run once
 # more, in the same job, when the first run proves which tests failed and
-# that every other test passed (docs/contributing/ci.md, "Release retry").
+# that every other test passed (docs/contributing/ci.md, "Release retry" and
+# "Runner storage stalls").
 RETRY_SCHEMA = SCHEMA + "/retry"
 RETRYABLE = ("native-test-failure", "native-registry-transport")
 # The margin of the retry budget for the steps after the native phase.
@@ -1892,6 +1893,12 @@ def run_profile(catalog, plan, category, batch, package, directory, root=ROOT, t
         result["binary"] = {"directory": str(binary), "binary": receipt["binary"], "sha256": receipt["sha256"],
                             "build_key": receipt["build_key"]}
     result["passed"] = result["classification"] == "passed"
+    if probe is not None and result["classification"] in RETRYABLE:
+        if any(ABNORMAL_END.match(line) for line in text.splitlines()):
+            result["runner_stall"] = {"stalled": False, "reason": "the test process crashed or timed out", "tests": {}}
+        else:
+            result["runner_stall"] = runner_stall.verdict(latency, times.windows, completed["failed_tests"])
+        runner_stall.record_verdict(directory, result)
     (directory / "report.json").write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
     return result
 
@@ -2005,6 +2012,7 @@ def retry_profile(catalog, plan, category, batch, package, first, directory, bin
     directory.mkdir(parents=True, exist_ok=False)
     result = {"schema": RETRY_SCHEMA, "first_classification": report.get("classification"),
               "first_failed_tests": (report.get("completion") or {}).get("failed_tests") or [],
+              "first_runner_stall": report.get("runner_stall"),
               "retried_tests": tests if reason is None else [], "refused": reason, "passed": False}
     if reason is None:
         whole = sorted(tests) == sorted(compiled)
@@ -2165,6 +2173,17 @@ def warm_build_cache(plan, directory, root=ROOT):
     return report
 
 
+def report_stall(report):
+    """Name the runner's part in a failed native run on the job's page."""
+    text = runner_stall.summary(report)
+    if text and os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as output:
+            output.write(text)
+    if (report.get("runner_stall") or {}).get("stalled"):
+        print("::warning title=Runner storage stall::The runner's storage stalled during every failed test. Profile: "
+              + report["profile"]["id"] + ". See the job summary.")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -2239,7 +2258,7 @@ def main(argv=None):
             command.add_argument("--binary", type=Path,
                                  help="Compile directory; run its verified test binary instead of go test")
     command = commands.add_parser("retry", parents=[selection, entry])
-    command.add_argument("--category", required=True, choices=CATEGORIES)
+    command.add_argument("--category", required=True, choices=(*CATEGORIES, "optional"))
     command.add_argument("--batch", required=True)
     command.add_argument("--package")
     command.add_argument("--first", required=True, type=Path, help="Directory of the failed native run")
@@ -2370,7 +2389,8 @@ def main(argv=None):
             print(json.dumps(report, indent=2, sort_keys=True))
             return 0 if report["passed"] else 1
         if args.command == "retry":
-            report = retry_profile(catalog, plan, args.category, args.batch, args.package, args.first, args.directory,
+            selected_plan = discover_optional(catalog, bugs) if args.category == "optional" else plan
+            report = retry_profile(catalog, selected_plan, args.category, args.batch, args.package, args.first, args.directory,
                                    binary=args.binary, profile_tags=args.profile_tags)
         elif args.command == "run":
             report = run_profile(catalog, plan, args.category, args.batch, args.package, args.directory,
@@ -2453,6 +2473,8 @@ def main(argv=None):
                     output.write("matrix=" + json.dumps({"include": runtime}, separators=(",", ":")) + "\n")
                     output.write("count=" + str(len(runtime)) + "\n")
         print(json.dumps(report, indent=2, sort_keys=True))
+        if args.command in ("run", "optional"):
+            report_stall(report)
         return 0 if report.get("passed", True) else 1
     except (ValueError, OSError, subprocess.SubprocessError) as error:
         print(json.dumps({"schema": SCHEMA, "passed": False, "errors": [str(error)]}), file=sys.stderr)
