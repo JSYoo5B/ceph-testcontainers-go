@@ -49,6 +49,9 @@ caller context controls that wait.
   and `LocalStatus`, OSD `Release`, `SetIn`, `EffectiveConfig`, `Capacity`,
   `DetachedOSD.Checkpoint` and checkpoint `Restore` and `Close`. The cap also
   applies to daemon `AdminSocket` commands and manager and OSD `RotateKey`.
+- `Container.DetachMonitors`, `DetachMonitorsForRecovery`,
+  `DetachedMonitors.Reopen`, `OSDOfflineTool.GrowBlock`, `AdoptAdminKeyring`
+  and `RefreshServiceAdminKeyring`.
 - `CreateClient`, client `UpdateCaps`, `ReplaceKey`, `Revoke`, `Remove` and
   `Delete`, and revocation handle `Restore`.
 - `WaitForClean`, `WaitForPGClean`, `WaitForQuorum`, `WaitMGRModuleReady`,
@@ -605,6 +608,8 @@ result:
 | `RunNativeCommand`, `AdminSocket`, `rgw.Gateway.Admin`, `multisite.Fixture.ZoneAdmin`, `rbdmirror.Container.SourceRBD` and `DestinationRBD`, the `rbd` backup functions | `*ceph.NativeCommandUnstoppedError` (found with `errors.As`) | `Stop`, after resuming a paused container |
 | `InterruptNetwork`, `InterruptPeerLink`, `InterruptZoneLink` | Interruption handle | `Restore` |
 | `ApplyNetworkProfile`, `ApplyLinkProfile`, `ApplyZoneLinkProfile` | Delay lease (the change may have reached the kernel) | `Restore` |
+| `fault.IsolateZone`, `PauseZone`, `CrashZone`, `PauseSite`, `CrashSite`, `ApplySiteLinkProfile` | Lease on the effects that were attempted | `Restore`. If it fails, retry the same lease with a fresh context. After a crash, the other daemons stay stopped until every killed MON is recovered. |
+| `Container.DetachMonitors`, `DetachMonitorsForRecovery` | Group of MONs that may be partly detached | `Terminate` the cluster. There is no other recovery. |
 | `rbdmirror.Run`, `cephfsmirror.Run`, `multisite.Run` | Partial fixture | `Terminate` it |
 | `dashboard.Start` | Dashboard, after a failure that follows its first change | `Restore` undoes what `Start` changed |
 | `blockio.Run` | Partial block I/O container (keeper and backing) | `Terminate` it, registered before the cluster's cleanup |
@@ -754,7 +759,7 @@ remains before retrying or cleaning up:
 | `Filesystem.Remove` | Retry; it continues with whatever remains. |
 | `cephfs.Filesystem.ScaleMDS` | Desired counts and partial daemons are kept for cleanup; the filesystem and its data are never deleted. |
 | `RefreshMonitorConfig`, `RefreshClientMonitorConfig`, mirror `RefreshMonitorConfig` | Successful copies are kept; retry with a fresh context and up-to-date files are skipped. |
-| `multisite.Fixture.RemoveZone` | Retry with the same name. |
+| `multisite.Fixture.RemoveZone` | Retry with the same name. First apply any zonegroup sync change or created placement that is not applied, and restore access to the storage cluster of every attached zone, including the leaving one (see [Changing the topology](rgw-multisite.md#changing-the-topology)). |
 | `Daemon.Remove` on a mirror | Membership is kept; retry. |
 | Mirror and multisite `Terminate` | Retry; successful removals are not repeated. |
 
