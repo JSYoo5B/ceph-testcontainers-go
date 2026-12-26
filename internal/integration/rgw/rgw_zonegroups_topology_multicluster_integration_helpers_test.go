@@ -233,6 +233,14 @@ func rgwLoadPlacementPeriod(t *testing.T, ctx context.Context, fixture *multisit
 				t.Fatal(err)
 			}
 		}
+		// The restart would revive a gateway that had crashed and hide it.
+		state, err := zone.Gateway.State(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !state.Running {
+			t.Fatalf("gateway of zone %s stopped before its planned restart: status=%s exit=%d oom=%t finished=%s", zone.Name, state.Status, state.ExitCode, state.OOMKilled, state.FinishedAt)
+		}
 		client := rgwTopologyS3(t, ctx, zone)
 		restartRGWScenarioGateway(t, ctx, zone.Gateway, &client)
 	}
