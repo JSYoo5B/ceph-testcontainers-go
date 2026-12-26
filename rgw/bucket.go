@@ -51,7 +51,8 @@ type BucketStats struct {
 // access refusals on the bucket read match fs.ErrNotExist and fs.ErrPermission
 // respectively. An unclassified failure cannot establish absence.
 // Redacted failures retain ceph.ErrImageCapability, ceph.ErrNativeFailure
-// and *ceph.NativeCommandUnstoppedError for Stop.
+// and *ceph.NativeCommandUnstoppedError for Stop, and their text keeps what
+// Gateway.Admin reports of a command that died of a signal or was stopped.
 //
 //purpose:observation
 func (u *User) BucketStats(ctx context.Context, name string) (BucketStats, error) {

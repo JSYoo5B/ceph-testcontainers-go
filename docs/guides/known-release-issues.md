@@ -600,6 +600,10 @@ reply that the command's recent events retained had succeeded. Whether the
 arm64 signals, which have no resolved frame, are the same defect is not
 established.
 
+A `bucket stats` of a bucket with the default 11 shards also exited 139 once on
+Tentacle 20.2.6 on amd64 in CI. Its signal report was not recorded, so whether
+it is the same defect is not established.
+
 The Ceph source of these releases has a race that could explain the waits and the 20.2.5 amd64 signal.
 The recorded failures do not show which outcome occurred: the signal's stack gives the fault site but not whether the shard was freed before that reply, and the waiting commands recorded neither the list's element count nor the state of their wakeup.
 Without a coroutine of the caller, as in `radosgw-admin`, `cls_bucket_head` delivers the replies on a strand but sends the reads from the calling thread outside that strand.
@@ -616,6 +620,7 @@ not contain. The module does not repeat the command.
 
 - Affected: Tentacle 20.2.4 and Umbrella 21.2.0. The fatal signal was also
   recorded on Tentacle 20.2.5 on amd64; the wait was not looked for there.
+  Tentacle 20.2.6 on amd64 has one exit 139 without a signal report.
 - Not affected: Squid 19.2.5 in 23,014 commands on arm64; it was not run on
   amd64.
 - Guidance: give each `Gateway.Admin` call a context with its own deadline,
@@ -634,7 +639,9 @@ not contain. The module does not repeat the command.
   [#909](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/909) and
   [#469](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/469), and
   the 20.2.5 signal in
-  [#1493](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1493); no
+  [#1493](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1493) and
+  the 20.2.6 exit in
+  [#1838](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1838); no
   case manual.
 
 ### `radosgw-admin role list` beyond 100 roles
