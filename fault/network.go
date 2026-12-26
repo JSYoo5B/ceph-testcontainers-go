@@ -230,8 +230,8 @@ func (link *NetworkInterruption) Restore(ctx context.Context) error {
 		if current != nil {
 			ipv4, ipv6 := current.IPAddress, current.GlobalIPv6Address
 			// A reconnect with a lost reply can leave only IPAM settings
-			// until the stopped peer starts. Never substitute for live addresses.
-			if state := inspection.Container.State; link.enrollment != nil && state != nil && !state.Running && !state.Restarting && current.IPAMConfig != nil {
+			// until the stopped container starts. A running one needs live addresses.
+			if state := inspection.Container.State; state != nil && !state.Running && !state.Restarting && current.IPAMConfig != nil {
 				if !ipv4.IsValid() {
 					ipv4 = current.IPAMConfig.IPv4Address
 				}

@@ -245,25 +245,31 @@ func TestInterruptedEndpointRestoresOriginalTarget(t *testing.T) {
 	}
 }
 
-func TestStoppedPeerRestoreAfterLostConnectReply(t *testing.T) {
-	link, d := newDualStackLinkFake()
-	d.stopped = true
-	// Docker kept the requested endpoint without assigning live addresses.
-	d.endpoint = link.endpoint.Copy()
-	link.enrollment = func(context.Context, bool) error { return nil }
-	wrong := netip.MustParseAddr("172.22.0.9")
-	original := d.endpoint.IPAMConfig.IPv4Address
-	d.endpoint.IPAMConfig.IPv4Address = wrong
-	if err := link.Restore(t.Context()); err == nil {
-		t.Fatal("accepted foreign configured address")
-	}
-	d.endpoint.IPAMConfig.IPv4Address = original
-	d.stopped = false
-	if err := link.Restore(t.Context()); err == nil {
-		t.Fatal("accepted missing live addresses")
-	}
-	d.stopped = true
-	if err := link.Restore(t.Context()); err != nil || d.connects != 0 || d.closes != 1 {
-		t.Fatalf("restore stopped endpoint: %v connects=%d closes=%d", err, d.connects, d.closes)
+func TestStoppedRestoreAfterLostConnectReply(t *testing.T) {
+	for name, enrollment := range map[string]func(context.Context, bool) error{
+		"ordinary container": nil,
+		"enrolled peer":      func(context.Context, bool) error { return nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			link, d := newDualStackLinkFake()
+			link.enrollment = enrollment
+			d.stopped = true
+			// Docker kept the requested endpoint without assigning live addresses.
+			d.endpoint = link.endpoint.Copy()
+			original := d.endpoint.IPAMConfig.IPv4Address
+			d.endpoint.IPAMConfig.IPv4Address = netip.MustParseAddr("172.22.0.9")
+			if err := link.Restore(t.Context()); !errors.Is(err, ceph.ErrInvalidRequest) || link.complete || d.connects != 0 {
+				t.Fatalf("foreign configured address was not refused: %v", err)
+			}
+			d.endpoint.IPAMConfig.IPv4Address = original
+			d.stopped = false
+			if err := link.Restore(t.Context()); !errors.Is(err, ceph.ErrInvalidRequest) || link.complete || d.connects != 0 {
+				t.Fatalf("running container without live addresses was not refused: %v", err)
+			}
+			d.stopped = true
+			if err := link.Restore(t.Context()); err != nil || !link.complete || d.connects != 0 || d.closes != 1 {
+				t.Fatalf("restore stopped endpoint: %v connects=%d closes=%d", err, d.connects, d.closes)
+			}
+		})
 	}
 }
