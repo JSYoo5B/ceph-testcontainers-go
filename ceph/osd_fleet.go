@@ -127,6 +127,12 @@ func (f osdFleet) terminateOSDs(ctx context.Context, opts []testcontainers.Termi
 // inspected; no data is silently purged on failure. The image override is kept
 // in the OSD's recipe for DetachedOSD.Reopen.
 //
+// If the reply of the registration is lost, also because ctx ended, AddOSD
+// looks the new OSD up in the OSDMap for at most 10 seconds beyond ctx. An OSD
+// it finds is returned with the error and has no container; remove it with
+// OSDContainer.Remove. If the lookup cannot settle the outcome, the OSD is nil
+// and the error says that the registration is unconfirmed.
+//
 //purpose:construction,condition
 func (c *Container) AddOSD(ctx context.Context, configs ...OSDOptions) (*OSDContainer, error) {
 	if err := ctx.Err(); err != nil {
@@ -193,11 +199,17 @@ type osdLaunch struct {
 	recipe *osdLaunchRecipe
 }
 
+// osdRegistrationLookupTimeout bounds the lookup of an OSD whose osd new
+// failed. It is independent of the caller's context, which may be the reason
+// for the failure.
+const osdRegistrationLookupTimeout = 10 * time.Second
+
 // newOSDIdentity registers osdUUID with osd new from a key file in control
-// that holds the cephx secret in keys, and returns what osd new printed. The
-// file is removed once osd new returns; one whose removal fails, or whose copy
+// that holds the cephx secret in keys, and returns the OSD's ID. registered is
+// true with an error when osd new failed but the OSDMap lists osdUUID. The
+// file is removed before the return; one whose removal fails, or whose copy
 // Docker may still complete, is left to the auth ledger's stray removal.
-func (f osdFleet) newOSDIdentity(ctx context.Context, control testcontainers.Container, osdUUID string, keys []byte) ([]byte, error) {
+func (f osdFleet) newOSDIdentity(ctx context.Context, control testcontainers.Container, osdUUID string, keys []byte) (id int, registered bool, err error) {
 	keyPath := "/tmp/osd-" + osdUUID + ".json"
 	defer func() {
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), keyRotationCleanupTimeout)
@@ -208,9 +220,53 @@ func (f osdFleet) newOSDIdentity(ctx context.Context, control testcontainers.Con
 	}()
 	if err := control.CopyToContainer(ctx, keys, keyPath, 0o600); err != nil {
 		f.addStray(keyPath, true)
-		return nil, fmt.Errorf("copy osd registration key: %w", classifyDispatched(ctx, err))
+		return 0, false, fmt.Errorf("copy osd registration key: %w", classifyDispatched(ctx, err))
 	}
-	return f.conn.ceph(ctx, "osd", "new", osdUUID, "-i", keyPath)
+	result, err := f.conn.ceph(ctx, "osd", "new", osdUUID, "-i", keyPath)
+	var failure *NativeFailure
+	exited := err == nil || errors.As(err, &failure)
+	if err == nil {
+		if id, err = strconv.Atoi(strings.TrimSpace(string(result))); err == nil {
+			return id, true, nil
+		}
+		err = fmt.Errorf("parse osd ID %q: %w", result, err)
+	}
+	id, registered, lookupErr := (osdMap{f.conn}).findRegistration(ctx, osdUUID, exited)
+	if lookupErr != nil {
+		// The lookup's own deadline must not read as the caller's.
+		err = fmt.Errorf("%w; the registration of OSD %s is unconfirmed: %v", err, osdUUID, lookupErr)
+	}
+	return id, registered, err
+}
+
+// findRegistration looks osdUUID up in the OSDMap after a failed osd new,
+// also when ctx has ended. If the command exited, the first dump settles the
+// outcome. Otherwise it can still run in the container, so an absent UUID is
+// read again until the lookup's limit and is then an error.
+func (om osdMap) findRegistration(ctx context.Context, osdUUID string, exited bool) (id int, found bool, err error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), osdRegistrationLookupTimeout)
+	defer cancel()
+	err = clusterutil.Poll(ctx, func() (bool, error) {
+		dump, err := om.policyDump(ctx)
+		if err != nil {
+			return false, err
+		}
+		for _, osd := range dump.osds {
+			if strings.EqualFold(osd.UUID, osdUUID) {
+				id, found = osd.ID, true
+				return true, nil
+			}
+		}
+		if !exited {
+			return false, errors.New("the OSDMap does not list it, but osd new may still run")
+		}
+		return true, nil
+	})
+	if found {
+		// The limit can pass while the settling dump returns.
+		return id, true, nil
+	}
+	return 0, false, err
 }
 
 // registerOSD allocates the next OSD ID with a new key and records the OSD in
@@ -219,7 +275,8 @@ func (f osdFleet) newOSDIdentity(ctx context.Context, control testcontainers.Con
 // set of CRUSH host buckets that the caller created; registerOSD then also
 // creates the OSD's host bucket in its location, so that the bucket IDs
 // follow the registration order although the daemons boot concurrently. The
-// returned launch.osd is nil when the error came before the registration.
+// returned launch.osd is nil when the error came before the registration or
+// says that the registration is unconfirmed.
 func (f osdFleet) registerOSD(ctx context.Context, config OSDConfig, image string, buckets map[string]bool) (osdLaunch, error) {
 	for _, osd := range f.osdHandles.each() {
 		if osd.purged || osd.purgeIssued {
@@ -253,13 +310,9 @@ func (f osdFleet) registerOSD(ctx context.Context, config OSDConfig, image strin
 	if err != nil {
 		return osdLaunch{}, err
 	}
-	result, err := f.newOSDIdentity(ctx, control, osdUUID, keys)
-	if err != nil {
-		return osdLaunch{}, err
-	}
-	id, err := strconv.Atoi(strings.TrimSpace(string(result)))
-	if err != nil {
-		return osdLaunch{}, fmt.Errorf("parse osd ID %q: %w", result, err)
+	id, registered, registerErr := f.newOSDIdentity(ctx, control, osdUUID, keys)
+	if !registered {
+		return osdLaunch{}, registerErr
 	}
 	if config.Host == "" {
 		config.Host = fmt.Sprintf("osd-%d", id)
@@ -267,6 +320,9 @@ func (f osdFleet) registerOSD(ctx context.Context, config OSDConfig, image strin
 	osd := &OSDContainer{ID: id, owner: f.owner, nativeUUID: osdUUID, placement: config, image: image}
 	f.osdHandles.register(id, osd)
 	launch := osdLaunch{osd: osd}
+	if registerErr != nil {
+		return launch, fmt.Errorf("register osd.%d: %w", id, registerErr)
+	}
 	// A generated host name is known only after registration. Preserve the
 	// partial OSD descriptor if it conflicts, without moving any CRUSH bucket.
 	if err := f.validateOSDPlacement(config); err != nil {
