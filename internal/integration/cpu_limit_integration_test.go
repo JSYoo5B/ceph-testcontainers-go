@@ -8,6 +8,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -150,8 +152,12 @@ func TestCPULimitRestoresAdmittedBaselines(t *testing.T) {
 // cpuLimitLoadScript is a bounded client workload, run with python3 -c in
 // the client container, outside the limited OSD. argv: pool, seconds,
 // threads, object bytes, tag. Each thread overwrites a fixed ring of 32
-// names, so the space it occupies is bounded, and no operation is retried. It
-// prints one JSON object after every thread returned.
+// names, so the space it occupies is bounded, and no operation is retried.
+// Writes wait for every replica to commit, so they alone can leave the OSD
+// below its CPU quota. As many reader threads therefore read one object each
+// in a loop: the OSD answers from its cache and the next read follows the
+// reply, so the OSD's CPU is what bounds them. It prints one JSON object after
+// every thread returned.
 const cpuLimitLoadScript = `import json,sys,threading,time,rados
 pool,secs,nthreads,size,tag=sys.argv[1],int(sys.argv[2]),int(sys.argv[3]),int(sys.argv[4]),sys.argv[5]
 c=rados.Rados(conffile='/etc/ceph/ceph.conf',conf={'rados_osd_op_timeout':'30','rados_mon_op_timeout':'30'})
@@ -160,6 +166,8 @@ lock=threading.Lock()
 lat=[]
 errs=[0]
 sub=[0]
+reads=[0]
+rerrs=[0]
 payload=bytes((i*31+7)%251 for i in range(size))
 t0=int(time.monotonic()*1e9)
 end=t0+secs*1000000000
@@ -177,29 +185,61 @@ def work(k):
                 with lock: lat.append(d)
             except Exception:
                 with lock: errs[0]+=1
-ths=[threading.Thread(target=work,args=(k,)) for k in range(nthreads)]
+def read(k):
+    with c.open_ioctx(pool) as io:
+        name='cpuload-%s-read-%d'%(tag,k)
+        n=bad=0
+        try:
+            io.write_full(name,payload)
+            while int(time.monotonic()*1e9)<end:
+                if io.read(name,size)!=payload: bad+=1
+                n+=1
+        except Exception:
+            bad+=1
+        with lock:
+            reads[0]+=n
+            rerrs[0]+=bad
+ths=[threading.Thread(target=f,args=(k,)) for f in (work,read) for k in range(nthreads)]
 for x in ths: x.start()
 for x in ths: x.join()
 c.shutdown()
 lat.sort()
-print(json.dumps({"completed":True,"wall_ns":int(time.monotonic()*1e9)-t0,"submitted":sub[0],"acked":len(lat),"errors":errs[0],"p50_ns":lat[len(lat)//2] if lat else 0,"max_ns":lat[-1] if lat else 0}))
+print(json.dumps({"completed":True,"wall_ns":int(time.monotonic()*1e9)-t0,"submitted":sub[0],"acked":len(lat),"errors":errs[0],"reads":reads[0],"read_errors":rerrs[0],"p50_ns":lat[len(lat)//2] if lat else 0,"max_ns":lat[-1] if lat else 0}))
 `
 
 type cpuLimitLoadReport struct {
-	Completed bool  `json:"completed"`
-	WallNanos int64 `json:"wall_ns"`
-	Submitted int64 `json:"submitted"`
-	Acked     int64 `json:"acked"`
-	Errors    int64 `json:"errors"`
-	P50Nanos  int64 `json:"p50_ns"`
-	MaxNanos  int64 `json:"max_ns"`
+	Completed  bool  `json:"completed"`
+	WallNanos  int64 `json:"wall_ns"`
+	Submitted  int64 `json:"submitted"`
+	Acked      int64 `json:"acked"`
+	Errors     int64 `json:"errors"`
+	Reads      int64 `json:"reads"`
+	ReadErrors int64 `json:"read_errors"`
+	P50Nanos   int64 `json:"p50_ns"`
+	MaxNanos   int64 `json:"max_ns"`
 }
 
 const cpuLimitPool = "tc-cpu"
 
+// readCPULimitUsage returns the CPU time that the container's cgroup has used.
+func readCPULimitUsage(t *testing.T, ctx context.Context, target testcontainers.Container) time.Duration {
+	t.Helper()
+	for line := range strings.Lines(harness.ExecOutput(t, ctx, target, "cat", "/sys/fs/cgroup/cpu.stat")) {
+		if value, ok := strings.CutPrefix(line, "usage_usec "); ok {
+			micros, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
+			if err != nil {
+				t.Fatalf("cpu.stat usage: %v", err)
+			}
+			return time.Duration(micros) * time.Microsecond
+		}
+	}
+	t.Fatal("cpu.stat has no usage_usec")
+	return 0
+}
+
 // TestCPULimitThrottlesALiveOSD limits the acting primary of a single-PG
-// pool to a quarter of a CPU while a bounded client workload writes to it.
-// Under the limit the OSD's own cpu.stat throttling counters advance while it
+// pool to a quarter of a CPU while a bounded client workload writes to it and
+// reads from it. Under the limit the OSD's own cpu.stat throttling counters advance while it
 // stays the same running process, up in the OSD map, and keeps acknowledging
 // writes. After Restore the unlimited baseline is back, the same workload
 // throttles nothing, and a live writer that ran through every phase reads
@@ -298,6 +338,7 @@ func TestCPULimitThrottlesALiveOSD(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s window: first reading: %v", label, err)
 		}
+		used := readCPULimitUsage(t, ctx, osd)
 		result, err := cluster.RunNativeCommand(ctx, client, ceph.NativeCommand{
 			Argv:    []string{"python3", "-c", cpuLimitLoadScript, cpuLimitPool, "10", "8", "65536", label},
 			Timeout: 3 * time.Minute, MaxStdout: 4 << 10, MaxStderr: 4 << 10, Label: "cpu limit load " + label,
@@ -313,12 +354,13 @@ func TestCPULimitThrottlesALiveOSD(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s window: second reading: %v", label, err)
 		}
+		used = readCPULimitUsage(t, ctx, osd) - used
 		if entry := mapEntry(); !entry.Up || !entry.In || entry.UpFrom != initialMap.UpFrom || entry.DownAt != initialMap.DownAt {
 			t.Fatalf("%s window: osd.%d left the map or flapped: %+v, initially %+v", label, osd.ID, entry, initialMap)
 		}
-		t.Logf("CPU_LIMIT_OSD_WINDOW label=%s quota=%s period=%s unlimited=%t d_periods=%d d_throttled=%d d_throttled_time=%s submitted=%d acked=%d errors=%d p50=%s max=%s wall=%s",
-			label, after.Quota, after.Period, after.Unlimited, after.Periods-before.Periods, after.ThrottledPeriods-before.ThrottledPeriods, after.ThrottledTime-before.ThrottledTime,
-			report.Submitted, report.Acked, report.Errors, time.Duration(report.P50Nanos), time.Duration(report.MaxNanos), time.Duration(report.WallNanos))
+		t.Logf("CPU_LIMIT_OSD_WINDOW label=%s quota=%s period=%s unlimited=%t d_periods=%d d_throttled=%d d_throttled_time=%s d_cpu=%s submitted=%d acked=%d errors=%d reads=%d read_errors=%d p50=%s max=%s wall=%s",
+			label, after.Quota, after.Period, after.Unlimited, after.Periods-before.Periods, after.ThrottledPeriods-before.ThrottledPeriods, after.ThrottledTime-before.ThrottledTime, used,
+			report.Submitted, report.Acked, report.Errors, report.Reads, report.ReadErrors, time.Duration(report.P50Nanos), time.Duration(report.MaxNanos), time.Duration(report.WallNanos))
 		return before, after, report
 	}
 
