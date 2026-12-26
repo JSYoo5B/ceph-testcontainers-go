@@ -79,6 +79,10 @@ on:
         description: Native target architecture of the plan and of every runtime job's runner. Another architecture than amd64 runs only its source-owned cohort (category architecture)
         default: amd64
         type: string
+      retry_stalls:
+        description: Run the failed tests once more when a recorded runner storage stall overlaps each of them. Pull requests and the CI command set it; Periodic does not, because a retry would hide the flaky tests it looks for
+        default: false
+        type: boolean
       save_caches:
         description: Save a missing module or build cache from Plan. A caller whose checkout is not trusted at the cache scope it saves into, such as an issue_comment run of a pull request head, passes false and caps the call with cache-mode read
         default: true
@@ -253,8 +257,8 @@ jobs:
     # The Plan job gave every entry its native architecture; the compile
     # step refuses a runner of another one.
     runs-on: ${{ matrix.goarch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
-    # A release candidate keeps a second budget for its one retry.
-    timeout-minutes: ${{ inputs.require_profiles && matrix.retry_job_timeout || matrix.job_timeout }}
+    # A run that can retry keeps a second budget for its one retry.
+    timeout-minutes: ${{ (inputs.require_profiles || inputs.retry_stalls) && matrix.retry_job_timeout || matrix.job_timeout }}
     strategy:
       fail-fast: false
       # The caller's runner budget (docs/contributing/ci.md, "Runner
@@ -407,10 +411,13 @@ jobs:
       # verifying its sha256, build key, sources and inventory; it never
       # builds again.
       # A release candidate's first failure is kept, and judged by the
-      # retry below; any other run fails here.
+      # retry below. So is a failure during a runner storage stall when the
+      # caller retries those: the run writes runner-stall.json only for such
+      # a failure, and this expression is evaluated after the run. Any other
+      # failure fails here.
       - name: Native assertions and completion proof
         id: native
-        continue-on-error: ${{ inputs.require_profiles && matrix.category != 'optional' }}
+        continue-on-error: ${{ inputs.require_profiles && matrix.category != 'optional' || inputs.retry_stalls && hashFiles('artifacts/scenario/native/runner-stall.json') != '' }}
         env:
           SCENARIO_CATEGORY: ${{ matrix.category }}
           SCENARIO_BATCH: ${{ matrix.batch }}
@@ -428,13 +435,13 @@ jobs:
           else
             python3 .github/scripts/tag_scenarios.py run --category "$SCENARIO_CATEGORY" --batch "$SCENARIO_BATCH" --package "$SCENARIO_PACKAGE" --tests "$SCENARIO_TESTS" --bug-compatibility "$SCENARIO_BUG_COMPATIBILITY" --profile-tags "$SCENARIO_PROFILE_TAGS" --binary artifacts/scenario/compile --directory artifacts/scenario/native
           fi
-      # Release retry (docs/contributing/ci.md): the parent tests that failed
-      # run once more in the same job. The first run's receipts stay under
+      # Release retry and runner storage stalls (docs/contributing/ci.md): the
+      # parent tests that failed run once more in the same job. The first run's receipts stay under
       # native/ and its history row records the failure; this step decides
       # the job. A refused retry, such as after a panic, fails.
       - name: Retry the failed tests once
         id: native_retry
-        if: always() && steps.native.outcome == 'failure' && inputs.require_profiles && matrix.category != 'optional'
+        if: always() && steps.native.outcome == 'failure' && (inputs.require_profiles && matrix.category != 'optional' || inputs.retry_stalls && hashFiles('artifacts/scenario/native/runner-stall.json') != '')
         env:
           SCENARIO_CATEGORY: ${{ matrix.category }}
           SCENARIO_BATCH: ${{ matrix.batch }}
@@ -446,7 +453,7 @@ jobs:
           SCENARIO_PROFILE_TAGS: ${{ matrix.tags }}
         run: |
           python3 .github/scripts/tag_scenarios.py retry --category "$SCENARIO_CATEGORY" --batch "$SCENARIO_BATCH" --package "$SCENARIO_PACKAGE" --bug-compatibility "$SCENARIO_BUG_COMPATIBILITY" --profile-tags "$SCENARIO_PROFILE_TAGS" --binary artifacts/scenario/compile --first artifacts/scenario/native --directory artifacts/scenario/native-retry
-          echo "### Release retry" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Retry of the failed tests" >> "$GITHUB_STEP_SUMMARY"
           echo "The first native run failed and its failed tests passed when run once more; the first failure is kept in native/ and in the history row." >> "$GITHUB_STEP_SUMMARY"
       - name: Record runner storage after the tests
         if: always() && matrix.requires_ceph

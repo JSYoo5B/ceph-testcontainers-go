@@ -25,6 +25,7 @@ on:
       - '.github/scripts/run_image_matrix.py'
       - '.github/scripts/runner_storage.py'
       - '.github/scripts/runner_storage_layout.py'
+      - '.github/scripts/runner_stall.py'
       - '.github/scripts/check_runtime_cleanup.py'
       - 'internal/tools/batchselect/**'
       - 'ceph/internal/scripts/**'
@@ -67,6 +68,7 @@ jobs:
       category: architecture
       goarch: arm64
       check_name: ARM64
+      retry_stalls: ${{ github.event_name == 'pull_request' }}
       release: ${{ inputs.release || '20.2.6' }}
   # A dispatch that names another commit runs that commit's code with a
   # cache token that can restore but never save (docs/contributing/ci.md,

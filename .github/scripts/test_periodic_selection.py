@@ -762,10 +762,11 @@ class ExecutionControls(unittest.TestCase):
                              if plan['images']['layout'] == 'aggregate')
 
     def run_control(self, failure='', cleanup_pass=True, exhaust_after_images=False, plan=None, test_images=None,
-                    native_log=None, native_build=None):
+                    native_log=None, native_build=None, native_report=None):
         """Fake commands test admission/checkpoints only; they run no Ceph.
         test_images, when given, is the summary the fake preparation writes;
-        native_build, when given, is the build the fake preparation reports."""
+        native_build, when given, is the build the fake preparation reports;
+        native_report, when given, replaces the passing native report."""
         plan = self.plan if plan is None else plan
         calls, clock, arguments = [], [0.0], []
         commands = []
@@ -789,7 +790,7 @@ class ExecutionControls(unittest.TestCase):
                 item = next(e for e in plan['entries'] if e['id'] == argv[argv.index('--entry') + 1])
                 selected = plan.get('contracts', {}).get(item['id'], item)['tests']
                 sample.write(path/'started.json', {'tests': sorted(selected)})
-                sample.write(path/'report.json', {'passed': True, 'classification': 'passed'})
+                sample.write(path/'report.json', native_report or {'passed': True, 'classification': 'passed'})
                 if native_log is not None:
                     (path/'native.log').write_text(native_log)
             if failure == 'interrupt_' + phase:
@@ -918,6 +919,23 @@ class ExecutionControls(unittest.TestCase):
         _, result, _ = self.run_control('native')
         self.assertFalse(result['complete'])
         self.assertTrue(all(e['classification'] != 'passed' for e in result['entries']))
+
+    def test_a_failure_during_a_runner_stall_is_no_test_result_and_never_runs_again(self):
+        sample_row = {'at': '2026-12-25T12:54:59.000+00:00', 'offset': 5, 'seconds': 15.5}
+        for stalled, expected in ((True, 'runner_storage_stall'), (False, 'native-test-failure')):
+            with self.subTest(stalled=stalled), tempfile.TemporaryDirectory() as directory:
+                summary = Path(directory)/'summary.md'
+                report = {'passed': False, 'classification': 'native-test-failure', 'runner_stall': {
+                    'stalled': stalled, 'reason': None if stalled else 'no stall during TestA',
+                    'tests': {'TestA': [sample_row]} if stalled else {}}}
+                with mock.patch.dict(os.environ, {'GITHUB_STEP_SUMMARY': str(summary)}):
+                    code, result, calls = self.run_control('native', native_report=report)
+                self.assertEqual(code, 1)
+                self.assertFalse(result['complete'])
+                self.assertEqual({e['classification'] for e in result['entries']}, {expected})
+                self.assertEqual(calls.count('native'), len(result['entries']))
+                self.assertEqual('Infrastructure stall' in summary.read_text(), stalled)
+                self.assertEqual(result['entries'][0]['native']['runner_stall'], report['runner_stall'])
 
     def test_successful_control_keeps_its_sample_scope_and_all_started_entries(self):
         code, result, _ = self.run_control()

@@ -54,7 +54,7 @@ def summary(result):
             "| Phase | Actual step outcome |", "| --- | --- |"]
     rows.extend("| " + phase["label"] + " | " + phase["display"] + " |" for phase in result["phases"])
     if result.get("native_retry", "not run") != "not run":
-        rows.append("| Release retry of the failed tests | " + result["native_retry"] + " |")
+        rows.append("| Retry of the failed tests | " + result["native_retry"] + " |")
     rows += ["", "Step outcomes identify where execution failed; they do not establish its root cause.", ""]
     return "\n".join(rows)
 

@@ -24,6 +24,7 @@ import periodic_contracts as contracts
 import periodic_selection as selection
 import registry_pull
 import run_image_matrix as images
+import runner_stall
 import runner_storage
 import tag_scenarios as tags
 
@@ -382,6 +383,11 @@ def execute(plan_path, directory, trial=False, runner=command, deadline=None, bi
                         record['classification'] == 'passed' and
                         (not record['phases']['native']['passed'] or report.get('passed') is not True)):
                     record['classification'] = 'native_failure'
+                # A stall of the runner is no result of the test. It neither
+                # passes nor runs again: a sample looks for flaky tests.
+                if (record['classification'] in tags.RETRYABLE
+                        and (report.get('runner_stall') or {}).get('stalled') is True):
+                    record['classification'] = 'runner_storage_stall'
                 if record['classification'] == 'passed':
                     observations(plan, item, record, work / 'native/native.log', prepared)
             except InterruptedError:
@@ -450,6 +456,9 @@ def execute(plan_path, directory, trial=False, runner=command, deadline=None, bi
                 for row in receipt.get('exclusions', []):
                     out.write(f"- Excluded {row['parent']} (requires {row['required']})\n")
                 for record in receipt['entries']:
+                    if record['classification'] == 'runner_storage_stall':
+                        out.write('\nInfrastructure stall, not a test result: `' + record['id'] + '`\n\n'
+                                  + runner_stall.summary(record['native']))
                     for parent, verdict in record.get('observations', {}).items():
                         out.write(f"- {parent} — {verdict}\n")
     return 0 if receipt['complete'] else 1

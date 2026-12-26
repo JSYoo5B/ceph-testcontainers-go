@@ -677,8 +677,9 @@ timeline.
 This is separate from the release gate. A release candidate's own retry
 rule (see [Release candidate validation](#release-candidate-validation))
 decides what a candidate may contain; a required selection is a check of one
-reviewed commit and of exactly the coverage the reviewer asked for, and it
-has no automatic retry.
+reviewed commit and of exactly the coverage the reviewer asked for. It has no
+automatic retry except after a recorded
+[runner storage stall](#runner-storage-stalls).
 
 #### How the status is kept
 
@@ -811,7 +812,8 @@ architecture, because it warms the build cache that the jobs restore.
 | Prepare Ryuk and the test images | Ryuk and test image preparation | Every batch, Docker-only ones included. `in_test_images.py` pulls, with the same bounded retries, the Ryuk image of the `go.mod` version of testcontainers-go (its `ReaperDefaultImage`) and every image that the batch's compiled tests name besides their roles, so that no test pulls an image itself. `batchselect -images` finds those in the source, for the GOOS and GOARCH that the compile receipt records, and the step refuses a Docker engine of another platform: each image reference among the constants of the declarations that the tests reach (constants of other packages included), and a reference prefix that a test completes with the Ceph version at run time (the release's official image, pulled by tag). A published role tag that a test names itself, such as both releases of the rolling upgrade, is one of those constants and is pulled by its tag. With prepared role images, the harness fallback to a published role tag (the internal harness default) is skipped. On a periodic aggregate cell (`--discovery`) the step refuses, as `contract_inapplicable`, a Ceph image that a test names itself or completes at run time (an image of the upstream Ceph repository, or a role or aggregate tag of ceph-testcontainers-images), because the cell keeps one release and source; helper and service images that hold no Ceph, such as the `ceph-testcontainers-netem` helper and Vault, are pulled as in any other job. Writes `test-images/summary.json` and `test-images/pull-<name>[-<attempt>].log`. |
 | Record runner storage with the images | n/a | Ceph batches only. Writes `runner-storage/storage-images.json`. Its failure never changes the job result. |
 | Verify post-image runner headroom | Post-image runner headroom | Ceph batches only. `runner_storage.py ready` refuses the job before the tests when the pulled images left too little headroom for the workload. Writes `runner-storage/storage-ready.json`. |
-| Native assertions and completion proof | Native assertions and completion | `tag_scenarios.py run` (or `optional`) with `--binary` runs the compiled binary and applies the pass rules below. |
+| Native assertions and completion proof | Native assertions and completion | `tag_scenarios.py run` (or `optional`) with `--binary` runs the compiled binary and applies the pass rules below, while a probe times writes for [runner storage stalls](#runner-storage-stalls). |
+| Retry the failed tests once | Retry of the failed tests | Only after a failed native step, in a [release candidate](#release-retry) or after a recorded [runner storage stall](#runner-storage-stalls) of a pull request or `/ci` run. |
 | Record runner storage after the tests | n/a | Ceph batches only, also after a failure. Writes `runner-storage/storage-after.json`. |
 | Release the qualification pressure file | n/a | `pressure` storage policies only, also after a failure. Deletes the pressure file only when its device and inode match `storage-pressure.json`. |
 | Verify owned Docker resource cleanup | Docker resource cleanup | Runs whenever the baseline succeeded, also after a failure. Waits up to 30 seconds for Ryuk, then fails if new labelled resources remain. Never deletes anything. |
@@ -1260,8 +1262,8 @@ are separate. Full and repeated manual investigations keep their own bounds.
 
 A Go-process start checkpoint distinguishes an actual native attempt from a
 preparation failure or cancellation before execution. Native failures, timeouts,
-incomplete work, unavailable artifacts and ineligible environments remain
-separate outcomes. The first failure remains recorded; there is no automatic
+incomplete work, unavailable artifacts, ineligible environments and
+[runner storage stalls](#runner-storage-stalls) remain separate outcomes. The first failure remains recorded; there is no automatic
 retry until green. Dirty cleanup stops the remaining cells too.
 
 A random cell with no eligible parents reports `no_eligible_work` without
@@ -1713,7 +1715,67 @@ result is that second run's:
 A first failure that its retry passed is still a failure of that test. It is
 recorded in an issue like any other (see
 [Releasing](releasing.md#candidate-failures)), and it does not block the
-candidate. Development workflows, Periodic and the CI command never retry.
+candidate. Pull request runs and the CI command retry only after a recorded
+[runner storage stall](#runner-storage-stalls). Periodic never retries.
+
+### Runner storage stalls
+
+The storage of a hosted runner can stop completing writes for several
+seconds. MONs then miss their leases and commands time out, although the test
+did nothing wrong. Every native run on a hosted runner therefore records write
+latency beside the tests. Each run handles a failure by that record:
+
+| Run | No recorded stall | A recorded stall during every failed test |
+| --- | --- | --- |
+| Release matrix | [Release retry](#release-retry) | The same retry, with the record in its evidence |
+| Pull request, `/ci` | Fails | Runs the failed tests once more, by the rules of the release retry |
+| Periodic | Fails | Fails as an infrastructure stall, without a retry |
+| Push to `develop`, other manual or scheduled runs | Fails | Fails, with the stall in the job summary |
+
+Periodic looks for flaky tests, and a retry would hide them. A stall there is
+classified `runner_storage_stall` and is not a pass. In a sample, the entry's
+sample stays incomplete. In a full or representative run, the job fails, and
+the [durable history](#durable-history-and-classification) keeps the first
+failure but leaves the attempt out of the scenario outcomes.
+
+**The record.** `runner_stall.py` overwrites one 4 KiB block with `fdatasync`
+once a second, on the filesystem of Docker's data root. The block is already
+allocated, so the write itself forces no journal commit, which would include
+other files. While a container has an `io.max` limit, a journal commit can
+wait for the throttled data of that container, and the probe would wait with
+it. The probe therefore skips its write then and counts it in
+`skipped_while_limited`. It also looks for a limit once a second during a slow
+write, and drops the write if it finds one (`discarded_while_limited`).
+`native/report.json` keeps the number of samples, their
+median, 99th percentile and maximum, and every sample of at least 0.5 s with
+its time, under `write_latency`. The probe writes 4 KiB
+and uses about 1 ms of CPU time a second.
+
+**The threshold.** A sample of at least 5 s (`STALL_SECONDS`) is a stall. On
+hosted runners, 22 batches other than `io_limit` gave 5585 samples with a median
+of 0.2 ms and a maximum of 0.24 s. They included OSD benchmarks, full
+filesystems, memory pressure and several clusters at once. `io_limit`, which
+throttles an OSD to 4 KiB/s, stayed below 0.02 s in six runs on three releases
+and passed. The known
+runner stalls of measured length lasted 11 to 17 s, and 5 s is also the MON
+lease and a common connect timeout. A failure during a shorter stall stays an
+ordinary failure.
+
+**The verdict.** `runner_stall` in the same report says whether a failure is a
+stall and why not. It is one only if:
+
+- the record is complete: no write failed, and the last one finished within
+  25 s after the tests. A missing or incomplete record means no stall;
+- a sample of at least the threshold overlaps the run time of every failed
+  test. A failed test with failed subtests is judged by those subtests. A stall
+  before the test, after it or in a passing sibling does not count;
+- the test process neither panicked nor timed out.
+
+A stall also writes `native/runner-stall.json`, which is what lets the workflow
+continue to the retry. The job summary lists the slow writes of each failed
+test, or says why the failure is not a stall. The first failure, its record and
+the history row stay as they are when the retry passes. A failed or refused
+retry fails the job.
 
 ### Representative campaign
 
@@ -2025,6 +2087,9 @@ composite action) has already failed at upload time.
   5xx answer that the daemon reports without its request;
 - `compiled_tests`, `command`, `elapsed_seconds`, `exit_code`,
   `strict_completion`;
+- `write_latency` and, after a failure of named tests, `runner_stall`: the
+  record and verdict of [runner storage stalls](#runner-storage-stalls), only
+  on hosted runners;
 - `test_artifacts`: files left in `native/test-artifacts/` with sizes and the
   number of failure archive manifests.
 
@@ -2293,8 +2358,10 @@ attempts by kind, the first failure, per-test `failed`/`ran` counts (only
 attempts whose log has the test's result) and a classification.
 
 `passed`, `assertion_failure`, `timeout` and `cleanup_failure` are scenario
-outcomes. `runner_failure`, `image_failure`, `cancelled` and `incomplete` are
-excluded.
+outcomes. `runner_failure`, `runner_storage_stall`, `image_failure`,
+`cancelled` and `incomplete` are excluded. An attempt is a
+`runner_storage_stall` only if native is its one failed phase and a
+[stall](#runner-storage-stalls) overlapped every failed test.
 
 | Classification | Scenario outcomes of the configuration |
 | --- | --- |
@@ -2319,7 +2386,8 @@ job's result.
 ### Reproducing and re-running
 
 A release matrix job already retries its failed tests once (see
-[Release retry](#release-retry)). Re-run only the failed jobs when the
+[Release retry](#release-retry)), and a pull request or `/ci` job does so after a
+[runner storage stall](#runner-storage-stalls). Re-run only the failed jobs when the
 failure looks unrelated to the change:
 
 ```sh

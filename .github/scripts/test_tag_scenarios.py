@@ -1,5 +1,6 @@
 """Test source-owned tag planning and execution gates without Docker."""
 
+import functools
 import io
 import json
 import os
@@ -8,10 +9,21 @@ from pathlib import Path
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import call, patch
 
+import runner_stall
 import tag_scenarios as engine
+
+
+def setUpModule():
+    # A hosted runner sets this for the CI job that runs these tests. It would
+    # start the real write probe beside their fake processes.
+    environment = patch.dict(os.environ)
+    environment.start()
+    unittest.addModuleCleanup(environment.stop)
+    os.environ.pop("RUNNER_ENVIRONMENT", None)
 
 
 def tag(name):
@@ -1697,6 +1709,67 @@ func TestOriginal(t *testing.T) { ''' + body + " }\n")
                     self.assertIn("original assertion executed", (directory / (kind + "-native") / "native.log").read_text())
                     self.assertEqual(report["go_environment"], {"CGO_ENABLED": "0", "GOFLAGS": "-mod=readonly", "GOWORK": "off"})
                     self.assertNotIn("GOENV", report["go_environment"])
+
+    def stalled_run(self, directory, body, write, environment=None):
+        """One failing native run of a real Go test beside a substituted
+        write, and its retry when the run left a stall verdict."""
+        root = directory / "source"
+        source = self.source(root, body, '"os"; "testing"; "time"')
+        source.write_text(source.read_text().replace("job-timeout=1", "job-timeout=10"))
+        summary = directory / "summary.md"
+        environment = self.offline_environment() | {
+            "RUNNER_ENVIRONMENT": "github-hosted", "GITHUB_STEP_SUMMARY": str(summary)} | (environment or {})
+        probe = functools.partial(runner_stall.WriteProbe, root=lambda: str(directory), write=write, interval=0.01)
+        with patch.dict(os.environ, environment, clear=True), patch("sys.stdout", new=io.StringIO()), \
+                patch.object(runner_stall, "SLOW_SECONDS", 0.1), patch.object(runner_stall, "STALL_SECONDS", 0.2), \
+                patch.object(engine.runner_stall, "WriteProbe", probe):
+            catalog = engine.load_catalog(root)
+            plan = engine.discover(catalog)
+            first = engine.run_profile(catalog, plan, "short", "basic", ".", directory / "native", root)
+            engine.report_stall(first)
+            retried = None
+            if (directory / "native" / runner_stall.VERDICT_FILE).exists():
+                retried = engine.retry_profile(catalog, plan, "short", "basic", ".", directory / "native",
+                                               directory / "native-retry", root=root, settle=lambda: None)
+        self.assertEqual(json.loads((directory / "native" / "report.json").read_text()), first)
+        return first, retried, summary.read_text() if summary.exists() else ""
+
+    # Fails on its first run and passes on the next one.
+    ONCE = ('time.Sleep(300 * time.Millisecond); if _, err := os.Stat("ran"); err != nil '
+            '{ os.WriteFile("ran", nil, 0o600); t.Fatal("first run") }')
+
+    def test_only_a_failure_during_a_stall_leaves_a_verdict_for_a_retry(self):
+        slow, fast = lambda descriptor: time.sleep(0.25), lambda descriptor: None
+
+        def broken(descriptor):
+            raise OSError("Input/output error")
+        cases = {
+            "stall, passing retry": (self.ONCE, slow, True, True),
+            "stall, failing retry": ("_ = os.Args; time.Sleep(300 * time.Millisecond); t.Fatal()", slow, True, False),
+            "no stall": (self.ONCE, fast, False, None),
+            "no record": (self.ONCE, broken, False, None),
+            "stall and a panic": ("_ = os.Args; time.Sleep(300 * time.Millisecond); panic(1)", slow, False, None),
+        }
+        for name, (body, write, stalled, passed) in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as temporary:
+                first, retried, summary = self.stalled_run(Path(temporary).resolve(), body, write)
+                # The first failure stays one, whatever the retry says.
+                self.assertFalse(first["passed"])
+                self.assertEqual(first["classification"], "native-test-failure")
+                self.assertEqual(first["runner_stall"]["stalled"], stalled, first["runner_stall"])
+                self.assertEqual("Infrastructure stall" in summary, stalled)
+                self.assertEqual(None if retried is None else retried["passed"], passed)
+                if stalled:
+                    self.assertIn("TestOriginal", summary)
+                    self.assertEqual(retried["first_runner_stall"], first["runner_stall"])
+
+    def test_a_run_outside_a_hosted_runner_records_nothing(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            first, retried, summary = self.stalled_run(
+                Path(temporary).resolve(), self.ONCE, lambda descriptor: self.fail("a write was timed"),
+                {"RUNNER_ENVIRONMENT": "self-hosted"})
+            self.assertIsNone(first["write_latency"])
+            self.assertEqual((first.get("runner_stall"), retried, summary), (None, None, ""))
 
     def test_catalog_and_compiled_inventory_ignore_source_replacement(self):
         with tempfile.TemporaryDirectory() as temporary:

@@ -21,17 +21,20 @@ import periodic_selection
 import report_test_failures as failure_reporter
 import required_ci as command_gate
 import run_image_matrix as runner
+import runner_stall
 import tag_scenarios as engine
 
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
-# The runtime job's budget: a release candidate keeps a second one for its
-# retry of failed tests.
-RUNTIME_TIMEOUT = "${{ inputs.require_profiles && matrix.retry_job_timeout || matrix.job_timeout }}"
-# The release candidate runs whose first native failure a retry judges.
-RELEASE_RETRY = "${{ inputs.require_profiles && matrix.category != 'optional' }}"
+# The runtime job's budget: a run that can retry failed tests keeps a second
+# one for it.
+RUNTIME_TIMEOUT = "${{ (inputs.require_profiles || inputs.retry_stalls) && matrix.retry_job_timeout || matrix.job_timeout }}"
+# The runs whose first native failure a retry judges: a release candidate's,
+# and one during a recorded runner storage stall where the caller retries it.
+RETRIED = ("inputs.require_profiles && matrix.category != 'optional' || inputs.retry_stalls && "
+           "hashFiles('artifacts/scenario/native/" + runner_stall.VERDICT_FILE + "') != ''")
 # The failure reports run for a failed job and for a retried first failure.
 FAILED_NATIVE = "failure() || steps.native.outcome == 'failure'"
 
@@ -1456,19 +1459,38 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         self.assertIn("${{ matrix.id }}", scalar(cleanup, "artifact_name"))
         for step in (compiled, baseline):
             self.assertNotRegex(step, r"(?m)^\s+(?:if|continue-on-error):")
-        # Only a release candidate's first native run may fail without
-        # failing the job, and then only for the retry that follows it.
+        # Only a first native run that the next step retries may fail
+        # without failing the job.
         self.assertNotRegex(native, r"(?m)^\s+if:")
-        self.assertEqual(scalar(native, "continue-on-error"), RELEASE_RETRY)
+        self.assertEqual(scalar(native, "continue-on-error"), "${{ " + RETRIED + " }}")
         retry = engine_step(runtime_steps, "retry")
         self.assertEqual(runtime_steps.index(native) + 1, runtime_steps.index(retry))
-        self.assertEqual(scalar(retry, "if"), "always() && steps.native.outcome == 'failure' && " + RELEASE_RETRY[4:-3])
+        self.assertEqual(scalar(retry, "if"), "always() && steps.native.outcome == 'failure' && (" + RETRIED + ")")
         self.assertNotRegex(retry, r"(?m)^\s+continue-on-error:")
         command = engine_command(runtime_steps, "retry")
         self.assertEqual(command[command.index("--first") + 1], engine_command(runtime_steps, "run")[-1])
+        self.assertEqual(command[command.index("--first") + 1], "artifacts/scenario/native")
         self.assertLess(runtime_steps.index(retry), runtime_steps.index(cleanup))
         self.assertNotRegex(runtime, r"(?m)^    continue-on-error:")
         self.assertNotIn("actions/download-artifact", runtime)
+
+    def test_only_pull_requests_and_the_ci_command_retry_after_a_stall(self):
+        pull_request = "${{ github.event_name == 'pull_request' }}"
+        expected = {"docker.yml": pull_request, "short.yml": pull_request, "topology.yml": pull_request, "multicluster.yml": pull_request,
+                    "recovery.yml": pull_request, "arm64.yml": pull_request, "required-short.yml": "true",
+                    "ci-command.yml": "true"}
+        found = {}
+        for path in (ROOT / ".github/workflows").glob("*.yml"):
+            if path.name != "tagged-runtime.yml":
+                for value in re.findall(r"(?m)^      retry_stalls: (.+)$", path.read_text()):
+                    self.assertNotIn(path.name, found)
+                    found[path.name] = value
+        self.assertEqual(found, expected)
+        # No caller that a pull request starts is left out.
+        callers = {path.name for path in (ROOT / ".github/workflows").glob("*.yml")
+                   if "uses: ./.github/workflows/tagged-runtime.yml" in path.read_text()
+                   and re.search(r"(?m)^  pull_request:", path.read_text())}
+        self.assertEqual(callers - {"release-matrix.yml"}, set(expected) - {"ci-command.yml"})
 
     def test_selected_source_profile_is_recomputed_and_no_name_selector_reaches_native(self):
         runtime_steps = steps(self.jobs["tagged-runtime.yml"]["runtime"])
