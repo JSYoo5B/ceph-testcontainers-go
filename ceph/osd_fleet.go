@@ -130,8 +130,10 @@ func (f osdFleet) terminateOSDs(ctx context.Context, opts []testcontainers.Termi
 // If the reply of the registration is lost, also because ctx ended, AddOSD
 // looks the new OSD up in the OSDMap for at most 10 seconds beyond ctx. An OSD
 // it finds is returned with the error and has no container; remove it with
-// OSDContainer.Remove. If the lookup cannot settle the outcome, the OSD is nil
-// and the error says that the registration is unconfirmed.
+// OSDContainer.Remove, which needs another owned OSD with a container. Without
+// one, add an OSD first or terminate the cluster. If the lookup cannot settle
+// the outcome, the OSD is nil and the error says that the registration is
+// unconfirmed.
 //
 //purpose:construction,condition
 func (c *Container) AddOSD(ctx context.Context, configs ...OSDOptions) (*OSDContainer, error) {
