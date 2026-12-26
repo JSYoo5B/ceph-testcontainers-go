@@ -48,7 +48,7 @@ a listing with a query, as an ordinary user.
 ## Requirements
 
 - Two clusters with one OSD each and a realm of two zonegroups with one
-  zone each (`multisite.Run` with `WithTopology` and `Zonegroups`), one
+  zone each (`multisite.Run` with `WithTopologyConfig` and `Zonegroups`), one
   gateway per zone, plain HTTP. Both clusters and both gateways run the
   package's `image`, one aggregate image. Bridge networking.
 - Requests are signed by the test's own SigV4 client with each gateway's

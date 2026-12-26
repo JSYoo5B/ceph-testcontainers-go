@@ -43,7 +43,7 @@ zones (`metadata-has-obj_lock`).
 ## Requirements
 
 - Two clusters with one OSD each and a realm of two zones in one zonegroup
-  (`multisite.Run` with `WithTopology`), one gateway per zone, plain HTTP.
+  (`multisite.Run` with `WithTopologyConfig`), one gateway per zone, plain HTTP.
   Both clusters and both gateways run the package's `image`, one aggregate
   image. Bridge networking.
 - Requests are signed by the test's own SigV4 client with each gateway's
