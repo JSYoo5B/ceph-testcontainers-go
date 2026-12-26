@@ -74,7 +74,8 @@ When restoration is safe, write the original value without rounding and verify i
 ### After the application purges an OSD
 
 Use `OSDContainer.Release(ctx)` after the application completes `ceph osd purge`. It observes fresh OSDMap absence, removes the owned container and
-store, and releases the numeric ID for `AddOSD`. It issues no drain, out,
+store, and releases the numeric ID for `AddOSD`. With `WithFilesystemLimit`
+the store stays. It issues no drain, out,
 reweight or purge commands. In contrast, `Remove` performs the drain and purge;
 `Detach` keeps the store and registration for `DetachedOSD.Reopen`.
 
@@ -93,7 +94,10 @@ _ = replacement
 
 Container-local BlueStore, MemStore, tmpfs (`WithInMemory`) and ordinary
 named-volume (`WithVolume`) stores are supported. Shared-volume cleanup
-removes only the selected OSD directory. Device-backed OSDs are refused before
+removes only the selected OSD directory. `WithFilesystemLimit` storage is
+supported too, but `Release` leaves the OSD's store and the keeper container
+that holds it until the cluster is terminated, so the engine memory the store
+uses is not freed before then. Device-backed OSDs are refused before
 mutation; their backing storage belongs to a separate lease. A launch without
 a confirmed container requires cluster teardown to settle partial startup.
 
@@ -154,12 +158,18 @@ the old container until right before the new one starts; a process that takes
 one of them in that window makes the new MON fail to start, and the store stays
 retained for another `Replace` on the returned handle.
 
-A `Replace` that fails after the old container is gone returns the new handle
-with the error when the new container exists; a creation whose reply was lost
-returns no handle, and only `Terminate` settles it. The MON is then down, its store is neither formatted nor
-released, and `Replace` on that handle, for example with another image,
-continues the step. `MonitorContainer.Remove` releases the removed MON's
-volume, so a MON added again under that name starts on a new store.
+A `Replace` that fails after the old container is gone returns one of these
+results with the error:
+
+| Failure | Returned handle | Recovery |
+| --- | --- | --- |
+| Before the creation step begins, for example while the MON's address is acquired | a new handle without a container | `Replace` on that handle retries with the same store and address |
+| After the new container exists | the new handle with its container | `Replace` on that handle, for example with another image, continues the step |
+| The creation step fails without identifying a container, for example because the reply was lost | none | only `Terminate` settles it |
+
+In each case the store is neither formatted nor released.
+
+`MonitorContainer.Remove` releases the removed MON's volume, so a MON added again under that name starts on a new store.
 `Terminate` removes the volumes after the MON containers. See [MON data volumes](../internals/mon-volume-storage.md) for the
 store records and their release order.
 

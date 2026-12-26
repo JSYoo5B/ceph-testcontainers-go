@@ -171,7 +171,7 @@ For example, adding `"Count":3` beside Layout in hosts.json fails Decode with `$
 ### Multiple zones
 
 For one regional cluster, use regions.fixture.yaml with the same Decode and ceph.Run sequence.
-Its Zones object declares the network boundaries, quorum zone and per-daemon placements.
+Its `ZoneConfig` object declares the network boundaries, quorum zone and per-daemon placements.
 Each OSD's Zone selects both its network and CRUSH bucket.
 Use IPv4 bridge networking with the declared netem helper and NET_ADMIN support.
 Attach each client with both `cluster.WithClient()` and `cluster.WithZone("east")` or another declared zone.

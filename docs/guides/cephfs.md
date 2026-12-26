@@ -24,6 +24,10 @@ go get github.com/JSYoo5B/ceph-testcontainers-go/cephfs
    `cephfs.WithFilesystems(cephfs.Config{...})` selects others (also on
    `ceph.Run`, `rbd.Run` and `rgw.Run`), and `cephfs.Start` adds one to a
    running cluster. `cephfs.Filesystems(cluster.Container)` returns their handles.
+   On Ceph 17.2.8 and 18.2.0 to 18.2.2 a cluster can hold only one filesystem:
+   selecting several, or adding one with `cephfs.Start` while another exists,
+   returns `ceph.ErrUnsupported`, because the MONs of those releases cannot
+   keep one filesystem's standby MDS from taking over a rank of another.
 2. **Prepare the state** the scenario needs on a `*cephfs.Filesystem`:
    `ScaleMDS`, `AddDataPool`, `OverrideMaxFileSize`, `MDS.ForceReadOnly`;
    `snapschedule.Add`, `session.OverrideTimeouts`, `session.OverrideRefusal`,
