@@ -32,6 +32,12 @@
 //   - github.com/JSYoo5B/ceph-testcontainers-go/rgw/multisite: RGW multisite
 //     realms, zones and sync policies.
 //
+// Fixture configuration can also be kept in a file:
+//
+//   - github.com/JSYoo5B/ceph-testcontainers-go/config: decodes JSON and YAML
+//     fixture files into options for ceph.Run, RGW multisite and mirror
+//     fixtures.
+//
 // Optional features that act on a running cluster have their own packages,
 // so a cluster that uses none of them imports none:
 //
