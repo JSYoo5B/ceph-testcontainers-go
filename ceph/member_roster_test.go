@@ -293,6 +293,7 @@ var memberRosterCallers = map[string]stateCaller{
 
 	"startManager":                     {"holds", []string{"addManager", "manager", "recordInitialManager"}},
 	"currentMonitor":                   {"holds", []string{"monitor"}},
+	"retainableMonitor":                {"holds", nil},
 	"ownedBy":                          {"holds", []string{"manager"}},
 	"generationLocked":                 {"holds", nil},
 	"daemonKeyrings":                   {"holds", []string{"manager"}},

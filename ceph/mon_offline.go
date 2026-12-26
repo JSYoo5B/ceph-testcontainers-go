@@ -51,6 +51,9 @@ func (d *DetachedMonitor) ClusterFSID() string { return d.fsid }
 // owned, but tools and Reopen refuse it. Retry Detach on this original MON
 // handle to finish removal, or terminate the cluster.
 //
+// A MON that a failed Remove already took out of the monmap is refused with
+// ErrInvalidRequest; retry Remove.
+//
 //purpose:condition,lifetime
 func (m *MonitorContainer) Detach(ctx context.Context) (*DetachedMonitor, error) {
 	c, err := m.cluster("MonitorContainer.Detach")
@@ -95,7 +98,7 @@ func (c *Container) detachMonitor(ctx context.Context, handle *MonitorContainer)
 			return d, c.offlineMonitorControl(ctx, d)
 		}
 	} else {
-		cur, err := t.currentMonitor(handle)
+		cur, err := t.retainableMonitor(handle)
 		if err != nil {
 			return nil, err
 		}
