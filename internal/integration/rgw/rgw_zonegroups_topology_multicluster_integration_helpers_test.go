@@ -215,6 +215,29 @@ func rgwTopologyPlacement(t *testing.T, ctx context.Context, cluster *ceph.Conta
 	return target
 }
 
+// rgwLoadPlacementPeriod restarts every gateway on the period that
+// Placement.Apply committed, the metadata master "a" first. Apply returns while
+// the gateways still reload that period in place, and another commit then
+// reaches a secondary within milliseconds of the start of its metadata sync. A
+// gateway that reloads at that moment can die with SIGSEGV (seen with Squid
+// 19.2.8 and Tentacle 20.2.6).
+func rgwLoadPlacementPeriod(t *testing.T, ctx context.Context, fixture *multisite.Fixture) {
+	t.Helper()
+	zones := fixture.Zones()
+	if zones[0].Name != "a" {
+		t.Fatalf("first zone is %s, not the metadata master", zones[0].Name)
+	}
+	for _, zone := range zones {
+		if zone.Name != "a" {
+			if err := fixture.PullPeriod(ctx, zone.Name, "a"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		client := rgwTopologyS3(t, ctx, zone)
+		restartRGWScenarioGateway(t, ctx, zone.Gateway, &client)
+	}
+}
+
 // rgwPublishAfterAddition publishes a new placement and a new sync group right
 // after an addition of the given kind. Either publication would itself leave a
 // current staging period for the other, so the staging period that the addition
@@ -244,11 +267,11 @@ func rgwPublishAfterAddition(t *testing.T, ctx context.Context, fixture *multisi
 	if err := target.Apply(ctx, fixture.Source); err != nil {
 		t.Fatalf("placement after the %s addition: %v", kind, err)
 	}
+	rgwLoadPlacementPeriod(t, ctx, fixture)
 	group, err := fixture.CreateSyncGroup(ctx, multisite.SyncPolicyScope{}, multisite.SyncGroupConfig{ID: "tc-added-" + kind, Status: multisite.SyncAllowed})
 	if err != nil {
 		t.Fatal(err)
 	}
-	// This also imports the placement's period into the other zones.
 	if err := group.Apply(ctx); err != nil {
 		t.Fatalf("sync group after the %s addition: %v", kind, err)
 	}
