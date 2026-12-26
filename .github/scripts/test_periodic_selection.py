@@ -1043,19 +1043,21 @@ class ExecutionControls(unittest.TestCase):
         self.assertNotIn(parent, result['entries'][0]['tests'])
         self.assertFalse(sample.counter_projection([result])['counters'])
 
-    def test_the_clock_profile_is_not_run_on_patches_without_glibc_2_34(self):
-        for release in ('18.2.0', '18.2.1', '18.2.2'):
-            for source in sample.SOURCES:
-                with self.subTest(release=release, source=source):
-                    plan = self.frozen('clock_offset', release, source)
-                    rule, = plan['contracts'].values()
-                    self.assertEqual({e['reason'] for e in rule['excluded']}, {'release_unsupported'})
-                    self.assertEqual([e['parent'] for e in rule['excluded']], plan['entries'][0]['tests'])
-                    self.assertEqual(list(contracts.eligible(plan)), [])
-                    contracts.verify_exclusions(plan)
-        for release in ('18.2.4', '19.2.0'):
-            plan = self.frozen('clock_offset', release)
-            self.assertEqual(len(list(contracts.eligible(plan))), 1)
+    def test_a_batch_is_not_run_on_patches_that_cannot_meet_its_premise(self):
+        for batch in ('clock_offset', 'multicluster_topology_cephfs_backup'):
+            for release in ('18.2.0', '18.2.1', '18.2.2'):
+                for source in sample.SOURCES:
+                    with self.subTest(batch=batch, release=release, source=source):
+                        plan = self.frozen(batch, release, source)
+                        rule, = plan['contracts'].values()
+                        self.assertEqual({e['reason'] for e in rule['excluded']}, {'release_unsupported'})
+                        self.assertEqual([e['parent'] for e in rule['excluded']], plan['entries'][0]['tests'])
+                        self.assertEqual(list(contracts.eligible(plan)), [])
+                        contracts.verify_exclusions(plan)
+            for release in ('18.2.4', '19.2.0'):
+                with self.subTest(batch=batch, release=release):
+                    plan = self.frozen(batch, release)
+                    self.assertEqual(len(list(contracts.eligible(plan))), 1)
 
     def test_a_parent_is_not_run_on_patches_that_cannot_meet_its_premise(self):
         for parent, last, first in (

@@ -21,9 +21,12 @@ KEY_TYPE = 'ceph-authtool --key-type'
 ESSENTIAL_ROLE_PARENTS = {'TestDashboardEssentialMGRRefused'}
 # Batches whose premise an old patch's images cannot meet. The published clock
 # helper's interposer needs glibc 2.34; these patches ship CentOS Stream 8
-# with glibc 2.28, so an armed MON refuses to start on them.
+# with glibc 2.28, so an armed MON refuses to start on them. Their mirror
+# daemon has no cephfs_mirror_peers counters, which both backup tests read.
 RELEASE_LIMITED_BATCHES = {
     'clock_offset': (('18.2.0', '18.2.1', '18.2.2'), 'an image with glibc 2.34'),
+    'multicluster_topology_cephfs_backup': (
+        ('18.2.0', '18.2.1', '18.2.2'), 'a cephfs-mirror with per-peer counters'),
 }
 # Parents that need two filesystems in one cluster. The MON of these patches
 # has no refuse_standby_for_another_fs flag, so the fixture refuses the second.
