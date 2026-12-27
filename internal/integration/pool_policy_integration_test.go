@@ -37,27 +37,65 @@ func checkSettledPoolOverrides(t *testing.T, ctx context.Context, cluster *ceph.
 	if err := refused.Restore(ctx); err != nil {
 		t.Fatalf("restore after the native ERANGE refusal: %v", err)
 	}
-	interrupted, cancel := context.WithCancel(ctx)
-	defer cancel()
-	go func() {
-		// Wait for the native write itself, so that it outlives its caller.
-		for interrupted.Err() == nil {
-			if data, err := cluster.Ceph(ctx, "osd", "pool", "get-quota", pool.Name, "--format", "json"); err != nil || strings.Contains(string(data), `"quota_max_objects":20000`) {
-				cancel()
-			}
-		}
-	}()
-	quota, err := pool.OverrideQuota(interrupted, ceph.PoolQuota{MaxObjects: 20000, MaxBytes: 1 << 40})
-	if quota == nil {
-		t.Fatalf("interrupted quota override: %v", err)
+	// The override can finish before the observer sees its first write. Such an
+	// attempt shows an ordinary restoration only.
+	const attempts = 10
+	canceled := false
+	for attempt := 1; attempt <= attempts && !canceled; attempt++ {
+		canceled = cancelQuotaOverride(t, ctx, cluster, pool)
+		t.Logf("quota override attempt %d: canceled after its first write: %t", attempt, canceled)
 	}
-	t.Logf("quota override interrupted after its first write: %v", err)
-	if err := quota.Restore(ctx); err != nil {
-		t.Fatal(err)
+	if !canceled {
+		t.Fatalf("no quota override was canceled after its first write in %d attempts", attempts)
 	}
 	if current, err := pool.Status(ctx); err != nil || current.Quota != initial.Quota || current.PGNumTarget != initial.PGNumTarget {
 		t.Fatalf("settled overrides left %+v, want %+v: %v", current, initial, err)
 	}
+}
+
+// cancelQuotaOverride cancels a quota override once the MONs show its first
+// write, restores it and reports whether the call returned the cancellation.
+func cancelQuotaOverride(t *testing.T, ctx context.Context, cluster *ceph.Container, pool *ceph.Pool) bool {
+	t.Helper()
+	call, cancel := context.WithCancel(ctx)
+	defer cancel()
+	returned, observer := make(chan struct{}), make(chan error, 1)
+	go func() {
+		for {
+			select {
+			case <-returned:
+				observer <- nil
+				return
+			default:
+			}
+			data, err := cluster.Ceph(ctx, "osd", "pool", "get-quota", pool.Name, "--format", "json")
+			if err != nil {
+				observer <- err
+				return
+			}
+			if strings.Contains(string(data), `"quota_max_objects":20000`) {
+				cancel()
+				observer <- nil
+				return
+			}
+		}
+	}()
+	quota, err := pool.OverrideQuota(call, ceph.PoolQuota{MaxObjects: 20000, MaxBytes: 1 << 40})
+	close(returned)
+	observed := <-observer
+	if quota == nil {
+		t.Fatalf("quota override: %v", err)
+	}
+	if restoreErr := quota.Restore(ctx); restoreErr != nil {
+		t.Fatalf("restore after %v: %v", err, restoreErr)
+	}
+	if observed != nil {
+		t.Fatalf("observe the first quota write: %v", observed)
+	}
+	if err != nil && !errors.Is(err, context.Canceled) {
+		t.Fatalf("quota override failed without its cancellation: %v", err)
+	}
+	return err != nil
 }
 
 // checkRemovedPoolOverride restores an override after its pool was removed and
