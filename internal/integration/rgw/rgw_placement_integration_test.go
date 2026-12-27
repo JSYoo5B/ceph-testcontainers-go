@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -44,16 +45,35 @@ func TestRGWPlacementNonDefaultRealm(t *testing.T) {
 	harness.ParallelWhenEnabled(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Minute)
 	defer cancel()
-	cluster, control := harness.NewServiceCluster(t, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)))
+	cluster, _ := harness.NewServiceCluster(t, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)))
+	// Only the RGW role image has radosgw-admin, so a gateway of the default
+	// zone creates the realms.
+	setup, err := rgw.Start(ctx, cluster, rgw.Config{Name: "realm-setup", SkipUserCreation: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Gateway.Admin refuses a scope other than the gateway's own.
+	native := func(gateway *rgw.Gateway, args ...string) string {
+		t.Helper()
+		return harness.ExecOutput(t, ctx, gateway, append([]string{"radosgw-admin", "--conf", "/etc/ceph/ceph.conf", "--keyring", "/etc/ceph/ceph.client.admin.keyring"}, args...)...)
+	}
 	for _, realm := range []string{"tc-other", "tc-app"} {
-		create := []string{"radosgw-admin", "realm", "create", "--rgw-realm", realm}
+		create := []string{"realm", "create", "--rgw-realm", realm}
 		if realm == "tc-other" {
 			create = append(create, "--default")
 		}
-		harness.ExecCommand(t, ctx, control, create...)
-		harness.ExecCommand(t, ctx, control, "radosgw-admin", "zonegroup", "create", "--rgw-realm", realm, "--rgw-zonegroup", realm+"-group", "--master", "--default")
-		harness.ExecCommand(t, ctx, control, "radosgw-admin", "zone", "create", "--rgw-realm", realm, "--rgw-zonegroup", realm+"-group", "--rgw-zone", realm+"-zone", "--master", "--default")
-		harness.ExecCommand(t, ctx, control, "radosgw-admin", "period", "update", "--commit", "--rgw-realm", realm, "--rgw-zonegroup", realm+"-group", "--rgw-zone", realm+"-zone")
+		group, zone := []string{"--rgw-zonegroup", realm + "-group"}, []string{"--rgw-zone", realm + "-zone"}
+		for _, command := range [][]string{
+			create,
+			slices.Concat([]string{"zonegroup", "create", "--rgw-realm", realm, "--master", "--default"}, group),
+			slices.Concat([]string{"zone", "create", "--rgw-realm", realm, "--master", "--default"}, group, zone),
+			slices.Concat([]string{"period", "update", "--commit", "--rgw-realm", realm}, group, zone),
+		} {
+			native(setup, command...)
+		}
+	}
+	if err := setup.Remove(ctx); err != nil {
+		t.Fatal(err)
 	}
 	gateway, err := rgw.Start(ctx, cluster, rgw.Config{Realm: "tc-app"})
 	if err != nil {
@@ -75,15 +95,18 @@ func TestRGWPlacementNonDefaultRealm(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The zone is the realm's metadata master: one change at a time.
-	before, err := gateway.Admin(ctx, "zonegroup", "get", "--rgw-zonegroup", "tc-app-group")
-	if err != nil {
-		t.Fatal(err)
+	stored := func() string {
+		return native(gateway, "zonegroup", "get", "--rgw-realm", "tc-app", "--rgw-zonegroup", "tc-app-group")
+	}
+	before := stored()
+	if !strings.Contains(before, `"tc-first"`) {
+		t.Fatalf("the created placement is not in the gateway's zonegroup: %s", before)
 	}
 	if _, err := place("tc-second"); !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "apply the earlier") {
 		t.Fatalf("a second placement was created before the first was applied: %v", err)
 	}
-	if after, err := gateway.Admin(ctx, "zonegroup", "get", "--rgw-zonegroup", "tc-app-group"); err != nil || !bytes.Equal(before, after) {
-		t.Fatalf("the refused placement changed the zonegroup: %v", err)
+	if after := stored(); after != before {
+		t.Fatalf("the refused placement changed the zonegroup:\n%s\n%s", before, after)
 	}
 	if err := first.Apply(ctx, gateway); err != nil {
 		t.Fatal(err)
