@@ -137,9 +137,11 @@ func reefNone() observedBuilds          { return reefRange(9, 8) }
 func reefFrom(first int) observedBuilds { return reefRange(first, 8) }
 func reefUntil(last int) observedBuilds { return reefRange(0, last) }
 
-// quincy adds the expectation of the observed Quincy build.
+// quincy adds the expectation of each stable Quincy build.
 func (b observedBuilds) quincy(supported bool) observedBuilds {
-	b["17.2.8"] = supported
+	for patch := 0; patch <= 8; patch++ {
+		b["17.2."+strconv.Itoa(patch)] = supported
+	}
 	return b
 }
 
@@ -254,7 +256,8 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 		refusal:     "fixture lacks a pending entry reader",
 	},
 	CapabilityRGWAccountUserModePipe: {
-		ID: CapabilityRGWAccountUserModePipe,
+		ID:       CapabilityRGWAccountUserModePipe,
+		Observed: observedBuilds{}.quincy(false),
 		// No tool reveals it: the pipe is accepted and replicates nothing.
 		Releases: map[int]bool{19: false, 20: true, 21: true},
 		refusal:  "RGW user-mode sync with an account principal needs Ceph 20 or later",
@@ -276,18 +279,18 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 	CapabilityCephFSQuiesce: {
 		ID:       CapabilityCephFSQuiesce,
 		Releases: map[int]bool{19: true, 20: true, 21: true},
-		Observed: reefNone(),
+		Observed: reefNone().quincy(false),
 		refusal:  "active MGR does not list fs quiesce",
 	},
 	CapabilityCephFSMkdirNotDir: {
 		ID:         CapabilityCephFSMkdirNotDir,
 		FirstPatch: map[int]int{19: 4, 20: 1},
 		Releases:   map[int]bool{19: true, 20: true, 21: true},
-		Observed:   reefNone(),
+		Observed:   reefNone().quincy(false),
 	},
 	CapabilityCephFSPausePurging: {
 		ID:       CapabilityCephFSPausePurging,
-		Observed: reefFrom(8),
+		Observed: reefFrom(8).quincy(false),
 		// Only setting the option reveals it. The expectation comes from
 		// the release, so a refusal on a release that has it fails instead
 		// of passing as a missing capability.

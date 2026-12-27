@@ -4,6 +4,7 @@ package harness
 
 import (
 	"context"
+	"regexp"
 	"testing"
 	"time"
 
@@ -11,6 +12,37 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusteraccess"
 	"github.com/testcontainers/testcontainers-go"
 )
+
+// CheckQuincyPatch compares the selected tag with the bootstrap, live
+// daemon inventory and the binary in the client or service container.
+func CheckQuincyPatch(t *testing.T, ctx context.Context, cluster *ceph.Container, ctr testcontainers.Container, binary string) {
+	t.Helper()
+	image := IntegrationImageSet(t)
+	tag := image.All
+	if tag == "" {
+		tag = image.Essential
+	}
+	m := regexp.MustCompile(`:(?:v|official-)(17\.2\.[0-8])$`).FindStringSubmatch(tag)
+	if m == nil {
+		return
+	}
+	want := m[1]
+	if got := StaticFacts(cluster).CephVersion; got != want {
+		t.Fatalf("%s bootstrapped %s", tag, got)
+	}
+	data, err := cluster.Ceph(ctx, "versions", "--format", "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := UniformRelease(data, want); err != nil {
+		t.Fatal(err)
+	}
+	output := mustExec(t, ctx, ctr, time.Minute, binary, "--version")
+	if got := DaemonVersionPattern.FindSubmatch(output); len(got) != 2 || string(got[1]) != want {
+		t.Fatalf("%s --version = %q, want %s", binary, output, want)
+	}
+	t.Logf("%s: bootstrap, daemon inventory and %s agree on %s", tag, binary, want)
+}
 
 func LogStatus(t *testing.T, ctx context.Context, cluster *ceph.Container, stage string) {
 	t.Helper()

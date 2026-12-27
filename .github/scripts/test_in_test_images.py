@@ -111,12 +111,16 @@ class PreparationTests(unittest.TestCase):
         eligible = ["TestMessengerClientProfileAddressFamilies", "TestMessengerClientProfileCRC"]
         self.compile_report("./internal/integration", eligible + ["TestMessengerClientProfileWithoutKeyTypes"])
         self.use("prefix", "quay.io/ceph/ceph:v", tests=eligible)
-        code, summary = self.run_preparation(release="17.2.8", diagnostic=True)
-        self.assertEqual(code, 0, summary)
-        self.assertEqual(summary["tests"], eligible)
-        command = self.engine.commands[0]
-        self.assertEqual(command[command.index("-tests") + 1], ",".join(eligible))
-        self.assertIn("quay.io/ceph/ceph:v17.2.8", self.references(summary))
+        for patch in range(9):
+            release = f"17.2.{patch}"
+            self.output = self.root / release
+            self.engine.commands.clear()
+            code, summary = self.run_preparation(release=release, diagnostic=True)
+            self.assertEqual(code, 0, summary)
+            self.assertEqual(summary["tests"], eligible)
+            command = self.engine.commands[0]
+            self.assertEqual(command[command.index("-tests") + 1], ",".join(eligible))
+            self.assertIn("quay.io/ceph/ceph:v" + release, self.references(summary))
 
     def test_pinned_diagnostic_selection_never_launches_analysis(self):
         for name in ("TestCephFSAuthorizationIsolation", "TestRGWSinglePartMultipartNumberedRead",

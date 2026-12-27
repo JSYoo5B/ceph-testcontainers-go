@@ -51,6 +51,7 @@ LINES = (
     ReleaseLine("21.2.2", "umbrella", True),
     ReleaseLine("19.2.8", "squid", True),
     ReleaseLine("18.2.8", "reef", False),
+    ReleaseLine("17.2.8", "quincy", False),
 )
 
 
@@ -65,6 +66,7 @@ def qualifying_versions():
 
 SUPPORTED_RELEASES = release_rows(qualification=True)
 PERIODIC_RELEASES = release_rows(qualification=False)
+QUINCY = tuple(f"17.2.{patch}" for patch in range(9))
 ROLE_IMAGES = {release: image for release, _, image in PERIODIC_RELEASES}
 RELEASES = {release: image for release, _, image in SUPPORTED_RELEASES}
 CODENAMES = {release: codename for release, codename, _ in SUPPORTED_RELEASES}
@@ -171,11 +173,14 @@ def published_references():
     """Every role and aggregate tag of the representative releases, in every
     variant that publishes the role."""
     return {role_tag(variant, release, role) for release in ROLE_IMAGES for variant in VARIANTS
+            if release not in QUINCY or variant == "official"
             for role in published_roles(variant) + (AGGREGATE,)}
 
 
 def image_references(variant, layout, release, roles=None):
     roles = tuple(ROLE_ENV) if roles is None else tuple(roles)
+    if release in QUINCY and variant != "official":
+        raise ValueError("Quincy publishes only official images")
     if release not in ROLE_IMAGES or variant not in VARIANTS or layout not in ("all", "roles"):
         raise ValueError("unsupported image matrix cell")
     if layout == "all" and roles != tuple(ROLE_ENV):

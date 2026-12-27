@@ -91,6 +91,7 @@ func TestClusterLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	payload := bytes.Repeat([]byte("testcontainers-ceph-roundtrip\n"), 256)
+	harness.CheckQuincyPatch(t, ctx, cluster, client, "rados")
 	if err := client.CopyToContainer(ctx, payload, "/tmp/payload", 0o600); err != nil {
 		t.Fatal(err)
 	}

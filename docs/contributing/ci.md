@@ -1045,7 +1045,7 @@ No mode starts native work while a Release matrix run is queued or in progress
 | --- | --- | --- |
 | `sample` | A hybrid draw of release-matrix profiles on three release and image source cells | Every scheduled firing; manual default |
 | `targeted` | Explicit source ref, catalogued patch, image source, profile IDs and optional parent tests/network | Manual failure comparison |
-| `full` | Every required profile/network on each Periodic representative, plus environment checks | Manual only |
+| `full` | Every applicable parent on its declared networks on each Periodic representative, plus environment checks | Manual only |
 | `representative` | Source-owned representative batches with explicit repetitions | Manual only; default one repetition |
 | `storage` | Existing runner-storage qualification | Manual only |
 
@@ -1079,16 +1079,20 @@ aggregate cell as `role_image_required`, and its siblings still run.
 the dashboard module, and an aggregate ships every module. Its refusal is
 checked only where the essential role image serves the manager, so an
 aggregate cell never counts as that check passing.
-The `clock_offset` batch is excluded on Reef 18.2.0 to 18.2.2 as
+The following `release_unsupported` exclusions apply to both sampled draws
+and [Periodic full](#supported-releases). Targeted runs keep the requested selection.
+The `clock_offset` batch is excluded on Quincy 17.2.0 to 17.2.7 and Reef 18.2.0 to 18.2.2 as
 `release_unsupported`: the clock helper's interposer does not load there
 (see [Offsetting a MON's wall clock](../guides/fault-injection.md#offsetting-a-mons-wall-clock)).
-So are `multicluster_topology_cephfs_backup` and `cephfs_mirror_path_fault`,
+Quincy 17.2.8 has glibc 2.34. This does not qualify the clock helper.
+On all Quincy patches and Reef 18.2.0 to 18.2.2 the planner excludes
+`multicluster_topology_cephfs_backup` and `cephfs_mirror_path_fault`
 because `cephfs-mirror` has no `cephfs_mirror_peers` counters there, and
 `TestCephFSClientMetrics`, because the MDS has no `mds_client_metrics`
 counters. Tests that need two filesystems in one cluster are excluded there
 for the same reason code: the MON has no `refuse_standby_for_another_fs` flag,
 so the fixture refuses the second filesystem. `TestRGWWebIdentity` is excluded
-on Reef 18.2.0 to 18.2.7, whose RGW checks a token only against the first key
+on Quincy and Reef 18.2.0 to 18.2.7, whose RGW checks a token only against the first key
 of the provider and does not enforce the registered thumbprint.
 `.github/ceph-discovery-images.json` lists every catalogued patch with both
 sources, each named by its release tag or marked `artifact_unavailable`;
@@ -1300,12 +1304,12 @@ classifier. Every execution uses its selected source; an old SHA is not held
 while waiting for coverage. A sample is never proof that current main passed
 every release, source or profile.
 
-Discovery and targeted runs cover stable Reef 18.2.0–18.2.8, Squid
+Discovery and targeted runs cover Quincy 17.2.0–17.2.8, stable Reef 18.2.0–18.2.8, Squid
 19.2.0–19.2.8, Tentacle 20.2.0–20.2.6 and Umbrella 21.2.0–21.2.2. A draw does not
 change support policy. Reef 18.2.3 was retagged as 18.2.4 before release,
 so the series has eight stable patches. All eight are eligible from both
 the upstream image and the published pruned aggregate.
-Quincy and older lines are outside both pools.
+All nine Quincy patches have the same two sources. Pacific and older lines are outside both pools.
 Each cell keeps one release for every role/client.
 Only linux/amd64 executes by default; arm64 manifest availability is not native
 arm64 validation. Umbrella's official amd64 images require x86-64-v3; a failed
@@ -1337,7 +1341,10 @@ contract (`TestMultiClusterRGWMultisite`).
 A patch whose official images carry a registered Ceph bug compiles every
 binary of its cells with that bug's tag (`BUG_COMPATIBILITY` in
 `periodic_selection.py`); the cells of every other patch keep the ordinary
-build. Squid 19.2.6 selects
+build. Quincy 17.2.2 selects
+[`ceph_bug_55304`](../guides/bug-compatibility.md#ceph_bug_55304)
+to keep the MGR from opening the affected SQLite database.
+Squid 19.2.6 selects
 [`ceph_bug_79803`](../guides/bug-compatibility.md#ceph_bug_79803) for
 CLI bootstrap and
 [`ceph_bug_74579`](../guides/bug-compatibility.md#ceph_bug_74579)
@@ -1389,7 +1396,7 @@ representative with published role images. The first qualifying row is the
 ordinary default. Candidate and manual Release matrix runs use only rows
 with `qualifies=True` (`SUPPORTED_RELEASES`), currently Tentacle 20.2.6,
 Umbrella 21.2.2 and Squid 19.2.8. Periodic full uses every row, including
-Reef 18.2.8. The separate representative campaign and storage dispatch
+Quincy 17.2.8 and Reef 18.2.8. The separate representative campaign and storage dispatch
 still take a supported release. Targeted runs take an exact inventory patch.
 
 Compare the two full plans offline with these commands.
@@ -1401,9 +1408,20 @@ python3 .github/scripts/tag_scenarios.py releases --scope all --allocation relea
 
 Each release and category becomes a `<Codename> <category>` call of
 `tagged-runtime.yml`; `environment` needs no release and stays a separate
-job. The command fails unless every required profile runs on every
-release of the scope exactly once, and `test_scenario_shards.py` checks the
-same offline.
+job. Release matrix requires every profile on every qualifying release
+exactly once. Periodic full applies the same release limits as sampling
+after expanding network modes. The release report and each caller's
+`tag-plan.json` list `release_exclusions` by release, batch, network, parent
+and missing prerequisite. The coverage digest includes those exclusions.
+
+On 17.2.8 the two CephFS mirror batches have no runnable parents. They
+contribute no runtime cells. The two filesystem isolation tests, MDS
+client metrics test and RGW web identity test are omitted only where
+selected, including both networks for web identity. Each mixed batch
+keeps its other tests. An empty network entry is never dispatched.
+`tag-dispatch.json` records the dispatched selections, and the runtime
+job checks them again before execution. `test_scenario_shards.py` checks
+the generated selections offline.
 
 For a patch update or new line, check the images repository's
 `image/releases.json` published roles or successful promotion indexes,

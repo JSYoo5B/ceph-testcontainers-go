@@ -27,7 +27,7 @@ run again on a later restart.
 
 ## Quincy file size checks
 
-`WithBlockSize` rejects sizes below 64 MiB. On Ceph 17.2.8 the fixture
+`WithBlockSize` rejects sizes below 64 MiB. On Quincy 17.2.0 to 17.2.8 the fixture
 sets `bluestore_rocksdb_options_annex = write_buffer_size=16777216` for
 every file-backed BlueStore OSD. This reduces the native 256 MiB buffer
 to 16 MiB for formatting, startup and offline tools. The reported version
@@ -38,7 +38,8 @@ On upstream 17.2.8 with this annex, native mClock calibration exhausted
 a 426 MiB file and completed at 427 MiB, twice at each size. The probe
 used whole MiB. For an explicit `OSDBenchmarkNative` and explicit size,
 `Run` and `AddOSD` return `ErrUnsupported` before registration at or below
-426 MiB. The check does not predict the result for an overridden OSD image
+426 MiB on 17.2.8 only. Earlier patches have no measured guard.
+The check does not predict the result for an overridden OSD image
 or caller tuning. An omitted policy leaves calibration to Ceph. Allow
 extra space for workload data even when startup succeeds.
 

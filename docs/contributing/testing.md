@@ -173,8 +173,8 @@ because none of them sets `integration` together with a batch tag, and
 required and optional profile, which takes several minutes.
 
 The standard and calibration lint configurations cover the default compatibility branches.
-They exclude both tagged variants, `ceph_bug_79803` and `ceph_bug_74579`.
-The two tags are independent and compose.
+They exclude the [tagged variants](../guides/bug-compatibility.md#registered-tags).
+The tags are independent and compose.
 `make tag-compile` compiles each tagged variant separately and together and checks the test-support boundary for each.
 
 ## Build tags
@@ -423,7 +423,8 @@ Tentacle 20.2.x is the default. For Squid, set
 `CEPH_TEST_IMAGE=quay.io/ceph/ceph:v19.2.8`, the patch CI runs; other patches
 are covered only as far as
 [Supported releases](../guides/releases-and-images.md#supported-releases)
-says. For RGW multisite on 19.2.6 use `-tags=all,ceph_bug_74579,ceph_bug_79803`
+says. For upstream Quincy 17.2.2 use `-tags=all,ceph_bug_55304`.
+For RGW multisite on 19.2.6 use `-tags=all,ceph_bug_74579,ceph_bug_79803`
 for bootstrap and forwarded creates (see
 [Bug compatibility](../guides/bug-compatibility.md#registered-tags)).
 

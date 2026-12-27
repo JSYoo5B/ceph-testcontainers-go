@@ -109,7 +109,7 @@ var upmapPrimaryCompatRefusal = regexp.MustCompile(`min_compat_client ([a-z]+) <
 // raise is refused natively, without --yes-i-really-mean-it, while connected
 // clients look older. An OSD that already is the acting primary takes no
 // native write: the handle then owns the unchanged entry. Even this case
-// requires the entry inventory. On Quincy 17.2.8, when the inventory is
+// requires the entry inventory. On Quincy, when the inventory is
 // missing and MON help confirms the commands are absent, the call returns
 // ErrUnsupported without a handle or a write.
 //
@@ -166,7 +166,7 @@ func (p *Pool) applyPGPrimaryLocked(ctx context.Context, c *Container, name stri
 		return nil, err
 	}
 	dump, err := c.readPGPrimaryMap(ctx, fsid)
-	if errors.Is(err, errMissingPrimaryEntries) && c.staticFacts().CephVersion == "17.2.8" {
+	if errors.Is(err, errMissingPrimaryEntries) && isQuincy(c.staticFacts().CephVersion) {
 		return nil, c.checkQuincyPrimaryCommands(ctx)
 	}
 	if err != nil {

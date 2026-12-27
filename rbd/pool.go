@@ -249,7 +249,7 @@ const poolValidated = "overwrite validated"
 
 // initWithoutTrash matches the version of an rbd client whose pool init does
 // not create rbd_trash.
-var initWithoutTrash = regexp.MustCompile(`^ceph version 18\.2\.[0-4]\b`)
+var initWithoutTrash = regexp.MustCompile(`^ceph version (17\.2\.[0-7]|18\.2\.[0-4])\b`)
 
 // verifyInitObject requires what rbd pool init leaves in the pool: rbd_trash
 // or, from a client that does not create it, the completed pool validation,
@@ -335,9 +335,10 @@ func nativeNamespaces(ctx context.Context, c *ceph.Container, poolName string) (
 // before client I/O. Partial initialization never deletes pool data.
 // Success is verified natively, not only by the CLI exit code: by the pool's
 // application tag and its rbd_trash object or, where the release creates none
-// (Reef 18.2.0 to 18.2.4), the completed pool validation that librbd records
-// in the rbd_info object. Pool names may contain letters, digits, _, . and -,
-// must not start with . or -, and are at most 128 characters.
+// (Quincy 17.2.0 to 17.2.7 and Reef 18.2.0 to 18.2.4), the completed pool
+// validation that librbd records in the rbd_info object. Pool names may
+// contain letters, digits, _, . and -, must not start with . or -, and
+// are at most 128 characters.
 //
 //purpose:construction
 func InitPool(ctx context.Context, c *ceph.Container, pool string) error {

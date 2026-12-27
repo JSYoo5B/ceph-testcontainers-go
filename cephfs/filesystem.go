@@ -223,7 +223,7 @@ func startFilesystem(ctx context.Context, c *ceph.Container, config Config, opts
 
 // withoutStandbyIsolation matches the releases whose MON has no
 // refuse_standby_for_another_fs flag.
-var withoutStandbyIsolation = regexp.MustCompile(`^(17\.2\.8|18\.2\.[0-2])$`)
+var withoutStandbyIsolation = regexp.MustCompile(`^(17\.2\.[0-8]|18\.2\.[0-2])$`)
 
 // singleFSOnly reports a MON without standby isolation. A single filesystem
 // has no other ranks to steal its standbys. Check again on every Start.

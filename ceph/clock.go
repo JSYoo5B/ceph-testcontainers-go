@@ -51,8 +51,9 @@ const (
 // system call bypasses it, and the host clock is never changed.
 //
 // The MON image's C library must load the interposer. fault.ClockHelperImage
-// needs glibc 2.34, which Reef 18.2.0 to 18.2.2 do not have: there an armed
-// MON refuses to start its daemon with an error matching ErrImageCapability.
+// needs glibc 2.34, which Quincy 17.2.0 to 17.2.7 and Reef 18.2.0 to
+// 18.2.2 do not have. There an armed MON refuses to start its daemon
+// with an error matching ErrImageCapability.
 type ClockConfig struct {
 	helperImage string
 	monitors    []string

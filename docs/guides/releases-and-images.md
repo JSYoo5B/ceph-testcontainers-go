@@ -75,12 +75,41 @@ require separate measurements for each patch. None of 19.2.8, 20.2.6 or
 RGW incremental sync timing. Use the releases listed in those guides for
 these options.
 
-Periodic full also plans Reef 18.2.8 for compatibility checks. Targeted runs
-and discovery cover the eight stable Reef patches from 18.2.0 to 18.2.8
-(18.2.3 was retagged as 18.2.4). Reef stays outside release qualification.
+Periodic full also plans Quincy 17.2.8 and Reef 18.2.8 for compatibility checks. Targeted runs
+and discovery cover Quincy 17.2.0 to 17.2.8 and the eight stable Reef patches from 18.2.0 to 18.2.8
+(18.2.3 was retagged as 18.2.4). Both lines stay outside release qualification.
 The [non-master zonegroup bucket creation failure](known-release-issues.md#a-bucket-create-forwarded-to-the-metadata-master-before-squid-1923)
-on 18.2.8 remains a known issue. Quincy 17.2.8 appears only in historical
-observations and separate experiments.
+on 18.2.8 remains a known issue. The same failure was observed on Quincy
+17.2.8. Other Quincy patches need their own reproduction.
+
+To compare Quincy patches, pass the same upstream tag to every role. For
+example, use `ceph.Run(ctx, "quay.io/ceph/ceph:v17.2.0")`, or run the
+cluster check on Linux with no role overrides:
+
+```sh
+CEPH_TEST_IMAGE=quay.io/ceph/ceph:v17.2.0 go test -tags=all -count=1 -v \
+  -run '^TestClusterLifecycle$' ./internal/integration
+```
+
+For upstream 17.2.2 use `-tags=all,ceph_bug_55304`. Its MGR can abort
+when opening a module database. The [compatibility tag](bug-compatibility.md#ceph_bug_55304)
+disables that storage. Omit it for the other eight upstream patches
+and for fixed custom builds. Periodic selects it for 17.2.2.
+
+Periodic targeted runs take the exact patch (for example `17.2.0`) and source `upstream`
+or `pruned`. The latter uses the lightweight `official-17.2.0` aggregate.
+Periodic full uses split roles. Results from those images are separate
+from upstream compatibility. The netem, capture and clock helpers have
+no Quincy qualification.
+
+Quincy lacks PG primary overrides and standby isolation between CephFS
+filesystems. A second filesystem is refused. On 17.2.0 through 17.2.7
+`rbd pool init` leaves the completed validation in `rbd_info`. Starting
+with 17.2.8, the fixture requires `rbd_trash` as well as the RBD application
+tag. The encrypted RBD clone
+experiment distinguishes refusal to format a child from a flatten result.
+RGW policy deletion returns HTTP 200 and notification samples cannot use
+`topic dump`.
 
 Support is established on the patch each row names: the repository's
 continuous integration runs its test suites on 20.2.6, 21.2.2 and 19.2.8 (see
@@ -162,7 +191,7 @@ are separate compatibility questions. The
 bug-specific path by an explicit bug-ID build tag, never by inferring a fix
 from a release or image-tag suffix, because custom images can contain
 backports without changing the reported release. The
-[registered tags](bug-compatibility.md#registered-tags) are `ceph_bug_74579` and `ceph_bug_79803`.
+[registered tags](bug-compatibility.md#registered-tags) include `ceph_bug_55304`, `ceph_bug_74579` and `ceph_bug_79803`.
 Runtime adaptations below follow the release.
 
 When a fixture path is missing, check for `ceph.ErrNotImplemented`.
@@ -170,8 +199,8 @@ This covers persistent RGW pending samples before Reef 18.2.5 and generic
 per-image RBD mirror groups without `counter schema`. RBD mirror
 `ImageCounters` reads named perf collections on Quincy.
 
-On 17.2.8 file-backed BlueStore uses a 16 MiB RocksDB write buffer unless
-the caller supplies RocksDB options or an annex. Explicit native calibration
+On Quincy file-backed BlueStore uses a 16 MiB RocksDB write buffer unless
+the caller supplies RocksDB options or an annex. On 17.2.8 only, explicit native calibration
 [refuses sizes up to 426 MiB](osd-startup-benchmark.md#quincy-file-size-checks).
 
 ## Behaviour that differs on Squid

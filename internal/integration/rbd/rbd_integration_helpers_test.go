@@ -22,6 +22,7 @@ func runRBDLifecycle(t *testing.T, opts ...testcontainers.ContainerCustomizer) {
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Minute)
 	defer cancel()
 	cluster, client := harness.NewServiceCluster(t, opts...)
+	harness.CheckQuincyPatch(t, ctx, cluster, client, "rbd")
 	const pool = "tc-rbd"
 	harness.CephCommand(t, ctx, cluster, "osd", "pool", "create", pool, "8")
 	harness.CephCommand(t, ctx, cluster, "osd", "pool", "set", pool, "pg_autoscale_mode", "off")

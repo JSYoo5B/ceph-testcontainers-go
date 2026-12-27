@@ -2,6 +2,132 @@
   "schema": 2,
   "scope": "patch_discovery_not_support",
   "releases": {
+    "17.2.0": {
+      "codename": "quincy",
+      "cpu_baseline": {},
+      "sources": {
+        "pruned": {
+          "eligibility": "available",
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-17.2.0"
+        },
+        "upstream": {
+          "eligibility": "available",
+          "reference": "quay.io/ceph/ceph:v17.2.0"
+        }
+      }
+    },
+    "17.2.1": {
+      "codename": "quincy",
+      "cpu_baseline": {},
+      "sources": {
+        "pruned": {
+          "eligibility": "available",
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-17.2.1"
+        },
+        "upstream": {
+          "eligibility": "available",
+          "reference": "quay.io/ceph/ceph:v17.2.1"
+        }
+      }
+    },
+    "17.2.2": {
+      "codename": "quincy",
+      "cpu_baseline": {},
+      "sources": {
+        "pruned": {
+          "eligibility": "available",
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-17.2.2"
+        },
+        "upstream": {
+          "eligibility": "available",
+          "reference": "quay.io/ceph/ceph:v17.2.2"
+        }
+      }
+    },
+    "17.2.3": {
+      "codename": "quincy",
+      "cpu_baseline": {},
+      "sources": {
+        "pruned": {
+          "eligibility": "available",
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-17.2.3"
+        },
+        "upstream": {
+          "eligibility": "available",
+          "reference": "quay.io/ceph/ceph:v17.2.3"
+        }
+      }
+    },
+    "17.2.4": {
+      "codename": "quincy",
+      "cpu_baseline": {},
+      "sources": {
+        "pruned": {
+          "eligibility": "available",
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-17.2.4"
+        },
+        "upstream": {
+          "eligibility": "available",
+          "reference": "quay.io/ceph/ceph:v17.2.4"
+        }
+      }
+    },
+    "17.2.5": {
+      "codename": "quincy",
+      "cpu_baseline": {},
+      "sources": {
+        "pruned": {
+          "eligibility": "available",
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-17.2.5"
+        },
+        "upstream": {
+          "eligibility": "available",
+          "reference": "quay.io/ceph/ceph:v17.2.5"
+        }
+      }
+    },
+    "17.2.6": {
+      "codename": "quincy",
+      "cpu_baseline": {},
+      "sources": {
+        "pruned": {
+          "eligibility": "available",
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-17.2.6"
+        },
+        "upstream": {
+          "eligibility": "available",
+          "reference": "quay.io/ceph/ceph:v17.2.6"
+        }
+      }
+    },
+    "17.2.7": {
+      "codename": "quincy",
+      "cpu_baseline": {},
+      "sources": {
+        "pruned": {
+          "eligibility": "available",
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-17.2.7"
+        },
+        "upstream": {
+          "eligibility": "available",
+          "reference": "quay.io/ceph/ceph:v17.2.7"
+        }
+      }
+    },
+    "17.2.8": {
+      "codename": "quincy",
+      "cpu_baseline": {},
+      "sources": {
+        "pruned": {
+          "eligibility": "available",
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-17.2.8"
+        },
+        "upstream": {
+          "eligibility": "available",
+          "reference": "quay.io/ceph/ceph:v17.2.8"
+        }
+      }
+    },
     "18.2.0": {
       "codename": "reef",
       "cpu_baseline": {},

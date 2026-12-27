@@ -44,11 +44,12 @@ type OSDStorage struct {
 // file or the capacity of each MemStore OSD in bytes. The default is 1 GiB.
 // An explicit size below 64 MiB, including zero, is invalid.
 //
-// On Ceph 17.2.8 the fixture sets a 16 MiB RocksDB write buffer for
+// On Quincy 17.2.0 through 17.2.8 the fixture sets a 16 MiB RocksDB write buffer for
 // file-backed BlueStore unless WithConfigFile supplies RocksDB options
-// or an annex. With this tuning and explicit [OSDBenchmarkNative], [Run]
-// and [Container.AddOSD] refuse files up to 426 MiB with [ErrUnsupported]
-// before registration. The measured startup succeeded at 427 MiB.
+// or an annex. On 17.2.8 only, with this tuning and explicit
+// [OSDBenchmarkNative], [Run] and [Container.AddOSD] refuse files
+// up to 426 MiB with [ErrUnsupported] before registration.
+// The measured startup succeeded at 427 MiB.
 // The fixture never increases the requested size.
 //
 // Native mClock calibration can exhaust a small file even without client

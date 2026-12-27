@@ -18,7 +18,7 @@ constants and is pulled by its tag. Ryuk is the ReaperDefaultImage of the
 testcontainers-go version in go.mod. Nothing here creates a container or
 removes an image.
 
-For a local diagnostic, set CEPH_TEST_DIAGNOSTIC_RELEASE to 17.2.8 or
+For a local diagnostic, set CEPH_TEST_DIAGNOSTIC_RELEASE to 17.2.0–17.2.8 or
 18.2.8 for both preparation and tag_scenarios.py run. Use the matching
 --release, SCENARIO_IMAGE_LAYOUT=roles and the upstream aggregate
 quay.io/ceph/ceph:v<release> for every role declared by the profile.

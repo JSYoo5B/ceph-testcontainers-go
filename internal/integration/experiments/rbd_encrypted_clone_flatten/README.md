@@ -88,7 +88,7 @@ checked at the end, so nothing outside the client namespace changed.
 ## Reading the result
 
 - **Pass:** the loaded-chain flatten and restore checks passed. No phase attempts a raw flatten.
-- **Unsupported child format:** on the Quincy 17.2.8 client only,
+- **Unsupported child format:** on Quincy clients (17.2.0 through 17.2.8),
   `OperationNotSupported` with errno 95 from the child's LUKS2 format
   records `inherited_clone=true` and `flatten_executed=false`. The inherited
   clone must first read the parent bytes and preserve the patched bytes.

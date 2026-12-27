@@ -291,7 +291,8 @@ and starts every MON unchanged.
 
 The MON image's C library must be able to load the interposer.
 `fault.ClockHelperImage` needs glibc 2.34, so clock offsets are not supported
-on Reef 18.2.0 to 18.2.2, whose images have an older one. An armed MON checks
+on Quincy 17.2.0 to 17.2.7 or Reef 18.2.0 to 18.2.2, whose images have
+an older one. The helper is unverified on Quincy 17.2.8. An armed MON checks
 this before it starts its daemon: `Run`, `AddMonitor` or
 `MonitorContainer.Replace` then fails with an error that matches
 `ceph.ErrImageCapability` and names the missing glibc version. An unarmed MON
