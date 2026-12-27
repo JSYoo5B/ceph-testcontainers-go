@@ -61,6 +61,10 @@ type rgwSyncCLI struct {
 	loseRemovalReply bool
 	// loseCommitReply fails the next period update --commit after it is stored.
 	loseCommitReply bool
+	// loseCommitConfirmation fails the first period read after a period commit.
+	loseCommitConfirmation, confirmationLost bool
+	// refuseCommit fails the next period commit before it is stored.
+	refuseCommit bool
 }
 
 func (*rgwSyncCLI) Terminate(context.Context, ...testcontainers.TerminateOption) error { return nil }
@@ -148,6 +152,10 @@ func (c *rgwSyncCLI) Exec(ctx context.Context, args []string, opts ...tcexec.Pro
 				result = c.staging
 			}
 		} else {
+			if c.confirmationLost {
+				c.confirmationLost = false
+				return 0, nil, errors.New("confirming read lost")
+			}
 			result = c.current
 			if local := c.periodByZone[syncTestFlag(args, "--zone-id")]; local != nil {
 				result = local
@@ -170,7 +178,12 @@ func (c *rgwSyncCLI) Exec(ctx context.Context, args []string, opts ...tcexec.Pro
 			}
 		}
 	case syncTestCommand(args, "period", "commit"):
+		if c.refuseCommit {
+			c.refuseCommit = false
+			return 1, bytes.NewReader(nil), nil
+		}
 		c.commitStaging()
+		c.loseCommitConfirmation, c.confirmationLost = false, c.loseCommitConfirmation
 		result = c.current
 	case syncTestCommand(args, "realm", "pull"):
 		result = map[string]any{"id": "realm"}

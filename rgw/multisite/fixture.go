@@ -80,8 +80,12 @@ func (s realmSpec) zones() []ZoneConfig {
 // Pair fields keep describing the original pair after removal. Use Zones
 // for current membership.
 type Fixture struct {
-	syncBase                                 map[string]any
-	syncOwned                                map[[2]string]*rgwSyncGroupState
+	syncBase  map[string]any
+	syncOwned map[[2]string]*rgwSyncGroupState
+	// syncPublications are the periods that SyncGroup.Apply has asked the
+	// master to stage since the last publication it confirmed. Any of them can
+	// be the staging or current period although its Apply returned an error.
+	syncPublications                         []map[string]any
 	Source, Destination                      *rgw.Gateway
 	RealmID, SourceZoneID, DestinationZoneID string
 	// realm is how the fixture reaches the realm: the configuration, the
@@ -171,6 +175,9 @@ type rgwZoneTopology struct {
 	groupIDs                map[string]string
 	groupMasters            map[string]string
 	bootstrapStagingPending bool
+	// loading is the committed period that every zone holds and the next
+	// reload loads into the gateways.
+	loading periodVersion
 }
 
 // Option carries the realm configuration of a fixture to Run: a two-zone

@@ -18,7 +18,9 @@ import (
 // period update includes all stored groups. Verified fixture topology,
 // placement and sync commits advance the baseline. Foreign edits are refused
 // with ceph.ErrInvalidRequest. Apply pulls the
-// resulting period into every owned zone and reloads running gateways. Resolve
+// resulting period into every owned zone and reloads running gateways. A
+// period that an earlier Apply published without confirming it is recognized,
+// also after SetStatus, Remove or another change of the group. Resolve
 // their S3Endpoint again afterwards: a bridge gateway's mapped port can change.
 // Bucket policy is dynamic and this method only checks its owned native snapshot.
 // Unrelated current, locally pending or staging-period edits are refused before
@@ -63,6 +65,7 @@ func (g *SyncGroup) Apply(ctx context.Context) error {
 	if g.scope.Bucket != "" {
 		return nil
 	}
+	f.adoptPublication(current)
 	base := f.policyBaseline(current)
 	want, err := f.ownedPeriod(base)
 	if err != nil {
@@ -78,13 +81,50 @@ func (g *SyncGroup) Apply(ctx context.Context) error {
 		if current, err = f.publishSyncPeriod(ctx, master, current, want); err != nil {
 			return err
 		}
+	} else if err := f.replaceUnpublishedStaging(ctx, master, current); err != nil {
+		return err
 	}
-	f.syncBase = current
+	f.syncBase, f.syncPublications = current, nil
 	states := f.zoneStates()
 	if err := f.importSyncPeriod(ctx, master, states, current); err != nil {
 		return err
 	}
+	f.topology.loading = periodVersionOf(current)
 	return f.topology.reloadZoneGateways(ctx, states, nil)
+}
+
+// adoptPublication advances syncBase to a period that an earlier Apply
+// committed without confirming it. The group can have changed since, so the
+// owned period no longer describes that publication. A placement can also have
+// been published on top of it, which its recorded commit shows. A period that
+// equals none of the fixture's publications is left for the caller to refuse.
+func (f *Fixture) adoptPublication(current map[string]any) {
+	if len(f.syncPublications) == 0 || syncPeriodPolicyEqual(f.policyBaseline(current), current) {
+		return
+	}
+	committed := []map[string]any{current}
+	for _, zone := range f.zoneStates() {
+		if zone.cluster != nil {
+			for _, change := range gwbase.PlacementCommits(zone.cluster) {
+				committed = append(committed, change[0])
+			}
+		}
+	}
+	for _, period := range committed {
+		for _, published := range f.syncPublications {
+			// The master can have been promoted since that commit.
+			if projected, _ := promotedBaseline(published, period); syncPeriodPolicyEqual(projected, period) {
+				f.syncBase = period
+				return
+			}
+		}
+	}
+}
+
+// ownsPublication reports whether period has the policy of a publication that
+// no Apply has confirmed.
+func (f *Fixture) ownsPublication(period map[string]any) bool {
+	return slices.ContainsFunc(f.syncPublications, func(published map[string]any) bool { return syncPeriodPolicyEqual(period, published) })
 }
 
 // checkStoredZonegroups requires every zonegroup of want to be stored exactly
@@ -172,8 +212,13 @@ func (f *Fixture) publishSyncPeriod(ctx context.Context, master *rgwZoneState, c
 		return nil, err
 	}
 	gwbase.AlignPromotionMarkers(staging, current)
-	if staging != nil && !syncPeriodPolicyOwned(staging, current, want) {
+	if staging != nil && !syncPeriodPolicyOwned(staging, current, want) && !f.ownsPublication(staging) {
 		return nil, servicehook.Invalid(errors.New("RGW existing staging period contains unrelated policy; refusing overwrite"))
+	}
+	// From here the staging period, and after the commit the current one, can be
+	// this publication although a reply or the confirming read is lost.
+	if !f.ownsPublication(want) {
+		f.syncPublications = append(f.syncPublications, want)
 	}
 	data, err := f.syncPolicyWrite(ctx, master, master.Zonegroup, "period", "update")
 	if err != nil {
@@ -197,6 +242,28 @@ func (f *Fixture) publishSyncPeriod(ctx context.Context, master *rgwZoneState, c
 		return nil, errors.New("RGW committed sync policy differs from the owned change")
 	}
 	return committed, nil
+}
+
+// replaceUnpublishedStaging restores the staging period to current, which is
+// the owned policy already, when an earlier Apply staged a publication that the
+// group has since taken back. A placement would refuse that staging period. One
+// that the fixture did not stage is left alone.
+func (f *Fixture) replaceUnpublishedStaging(ctx context.Context, master *rgwZoneState, current map[string]any) error {
+	if len(f.syncPublications) == 0 {
+		return nil
+	}
+	staging, err := f.syncStagingPeriod(ctx, master)
+	if err != nil {
+		return err
+	}
+	if staging == nil || syncPeriodPolicyEqual(staging, current) || !f.ownsPublication(staging) {
+		return nil
+	}
+	id, epoch, err := syncCommittedPeriodIdentity(current)
+	if err != nil {
+		return err
+	}
+	return f.stageCommittedPeriod(ctx, master, current, id, epoch)
 }
 
 // importSyncPeriod pulls the realm into every secondary and requires every

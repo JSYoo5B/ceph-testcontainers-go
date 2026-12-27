@@ -2,6 +2,7 @@ package multisite
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -602,8 +603,9 @@ func (t *rgwZoneTopology) reloadZoneGateways(ctx context.Context, states []*rgwZ
 // the committed period, through the restart protocol that every RGW restart
 // of the container shares. It holds the topology mutex of the zone's cluster
 // while it does. A restart that an earlier reload of this fixture left
-// unfinished is settled first and needs no second restart; one that another
-// requester (a placement, a TLS replacement) left unfinished is settled and
+// unfinished is settled first and needs no second restart when it was made for
+// the period that is loaded now; one for an earlier period, or one that another
+// requester (a placement, a TLS replacement) left unfinished, is settled and
 // followed by this reload's own restart, unless settling it started the
 // gateway now. A stopped gateway stays stopped.
 func (t *rgwZoneTopology) reloadZoneGateway(ctx context.Context, zone *rgwZoneState) error {
@@ -612,11 +614,12 @@ func (t *rgwZoneTopology) reloadZoneGateway(ctx context.Context, zone *rgwZoneSt
 	}
 	defer servicehook.Unlock(zone.cluster)
 	target := gwbase.RestartTarget{Cluster: zone.cluster, Container: zone.Gateway.Container}
+	owner := zoneReload{topology: t, period: t.loading}
 	resumed, err := target.Resume(ctx)
 	if err != nil {
 		return fmt.Errorf("settle the pending restart of zone %s before its period reload: %w", zone.Name, err)
 	}
-	if resumed.Started || resumed.Running && resumed.Owner == t {
+	if resumed.Started || resumed.Running && resumed.Owner == owner {
 		return nil
 	}
 	status, err := target.Container.State(ctx)
@@ -629,16 +632,34 @@ func (t *rgwZoneTopology) reloadZoneGateway(ctx context.Context, zone *rgwZoneSt
 	if !status.Running {
 		return nil
 	}
-	if err := target.Restart(ctx, gwbase.Restart{Owner: t}); err != nil {
+	if err := target.Restart(ctx, gwbase.Restart{Owner: owner}); err != nil {
 		return fmt.Errorf("restart zone %s after period reload: %w", zone.Name, err)
 	}
 	return nil
 }
 
+// periodVersion identifies one committed version of a realm's period: a
+// same-master commit keeps the ID and advances the epoch, a promotion forks a
+// new ID.
+type periodVersion struct{ id, epoch string }
+
+// zoneReload owns a restart that loads period into the gateways of topology.
+type zoneReload struct {
+	topology *rgwZoneTopology
+	period   periodVersion
+}
+
+func periodVersionOf(period map[string]any) periodVersion {
+	id, _ := period["id"].(string)
+	epoch, _ := period["epoch"].(json.Number)
+	return periodVersion{id: id, epoch: epoch.String()}
+}
+
 // rgwTopologyPeriod is the part of a committed period that the topology
 // checks read: realm, master zone and zonegroup, and each zonegroup's zones
-// and endpoints.
+// and endpoints. version identifies it and is not validated.
 type rgwTopologyPeriod struct {
+	version                              periodVersion
 	RealmID, MasterZone, MasterZonegroup string
 	PeriodMap                            struct{ Zonegroups []rgwTopologyZonegroup }
 }
@@ -665,7 +686,7 @@ func decodeRGWTopologyPeriod(data []byte) (*rgwTopologyPeriod, error) {
 		return nil, errInvalidTopologyPeriod
 	}
 	doc := nativeDoc(document)
-	var period rgwTopologyPeriod
+	period := rgwTopologyPeriod{version: periodVersionOf(document)}
 	var ok [3]bool
 	period.RealmID, ok[0] = doc.text("realm_id")
 	period.MasterZone, ok[1] = doc.text("master_zone")
@@ -868,12 +889,13 @@ func (f *Fixture) zonePeriodsLag(ctx context.Context, master *rgwZoneState, stat
 }
 
 // recordGroupMasters records each zonegroup's master zone from the master's
-// committed period.
+// committed period, and that period as the one to load into the gateways.
 func (f *Fixture) recordGroupMasters(ctx context.Context, master *rgwZoneState, states []*rgwZoneState) error {
 	period, err := f.realm.committedPeriod(ctx, master)
 	if err != nil {
 		return err
 	}
+	f.topology.loading = period.version
 	if f.topology.groupMasters == nil {
 		f.topology.groupMasters = make(map[string]string)
 	}
