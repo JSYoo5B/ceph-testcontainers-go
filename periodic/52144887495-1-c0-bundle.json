@@ -1,0 +1,133 @@
+{
+  "chunk": 0,
+  "classification": "passed",
+  "complete": true,
+  "elapsed_seconds": 515.465,
+  "execution": "52144887495-1",
+  "plan": {
+    "budget_seconds": 6600,
+    "chunk": 0,
+    "maximum_runner_minutes": 755,
+    "mode": "targeted",
+    "plan_sha256": "d3ebead5a9ee9deed8f7ee6761e508a1a2219d32c4043600166ced2056875896",
+    "runs": [
+      {
+        "budget_seconds": 6600,
+        "bug_compatibility": [],
+        "catalogue_sha256": "9fc52ca254c5a6987a8af91c76cc80e15023a732cbec8362a6712ca00019f4c5",
+        "cell": "18.2.8/pruned/bf9e291dada6",
+        "entries": [
+          {
+            "core": false,
+            "id": "short-cluster_fixtures-6dcfeb1b-05f3575cf8",
+            "native_seconds": 1200,
+            "network": "",
+            "profile": {
+              "architecture": "",
+              "batch": "cluster_fixtures",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "short",
+              "checker": "none",
+              "id": "short-cluster_fixtures-6dcfeb1b",
+              "image_roles": "essential,client,cephfs,rgw",
+              "job_timeout": 50,
+              "network_tests": [],
+              "networks": [],
+              "package": "./internal/integration/rgw",
+              "profile": "short/cluster_fixtures/internal-integration-rgw",
+              "representative": "",
+              "requires_ceph": true,
+              "retry_job_timeout": 100,
+              "sources": [
+                "internal/integration/rgw/rgw_placement_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_short,ci_batch,ci_batch_cluster_fixtures",
+              "timeout": "40m"
+            },
+            "tests": [
+              "TestHostNetworkRGWPlacementStorageClasses",
+              "TestRGWPlacementNonDefaultRealm",
+              "TestRGWPlacementRealmStorageClasses",
+              "TestRGWPlacementStorageClasses"
+            ]
+          },
+          {
+            "core": false,
+            "id": "short-rgw_notifications-86874b7e-6c2d7c6f34",
+            "native_seconds": 1200,
+            "network": "bridge",
+            "profile": {
+              "architecture": "",
+              "batch": "rgw_notifications",
+              "bug_compatibility": [],
+              "case": "",
+              "category": "short",
+              "checker": "none",
+              "id": "short-rgw_notifications-86874b7e",
+              "image_roles": "essential,client,rgw",
+              "job_timeout": 30,
+              "network_tests": [
+                "TestRGWBucketNotifications"
+              ],
+              "networks": [
+                "bridge",
+                "host"
+              ],
+              "package": "./internal/integration/rgw",
+              "profile": "short/rgw_notifications/internal-integration-rgw",
+              "representative": "flaky",
+              "requires_ceph": true,
+              "retry_job_timeout": 60,
+              "sources": [
+                "internal/integration/rgw/rgw_notifications_integration_test.go"
+              ],
+              "tags": "auth,diagnostics,features,hostnetwork,integration,multicluster,topology,ci,ci_short,ci_batch,ci_batch_rgw_notifications",
+              "timeout": "20m"
+            },
+            "tests": [
+              "TestRGWBucketNotifications"
+            ]
+          }
+        ],
+        "images": {
+          "cpu_baseline": {},
+          "eligibility": "available",
+          "layout": "aggregate",
+          "reference": "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-18.2.8",
+          "source": "pruned"
+        },
+        "maximum_runner_minutes": 755,
+        "mode": "targeted",
+        "plan_sha256": "c12daf2d2c2b5b0bb9e2e4752269e84df7f4957bc87f9714857c16cc8c78bcad",
+        "platform": "linux/amd64",
+        "reason": "explicit_target",
+        "release": "18.2.8",
+        "schema": "ceph-periodic-sample/v2",
+        "scope": "flaky_discovery_sample_not_support",
+        "selected_at": "2026-12-27T17:26:54.473283+00:00",
+        "source": "pruned",
+        "source_sha": "8960f5f21dc1273a4af7f0f8c4c72ed634ea47c3"
+      }
+    ],
+    "schema": "ceph-periodic-sample/v2/bundle",
+    "scope": "flaky_discovery_sample_not_support",
+    "seed": "8960f5f21dc1273a4af7f0f8c4c72ed634ea47c3:52144887495:1",
+    "selected_at": "2026-12-27T17:26:54.473283+00:00",
+    "source_sha": "8960f5f21dc1273a4af7f0f8c4c72ed634ea47c3"
+  },
+  "receipt_sha256": "cb8794086babcfca81a064db3b3197d96d266ec45119a0fba2554f7a8b37c9f1",
+  "schema": "ceph-periodic-sample/v2/bundle",
+  "source_sha": "8960f5f21dc1273a4af7f0f8c4c72ed634ea47c3",
+  "unstarted_versions": [],
+  "versions": [
+    {
+      "bug_compatibility": [],
+      "cell": "18.2.8-pruned",
+      "classification": "passed",
+      "complete": true,
+      "release": "18.2.8",
+      "source": "pruned"
+    }
+  ]
+}
