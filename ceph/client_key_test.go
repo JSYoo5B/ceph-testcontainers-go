@@ -475,26 +475,30 @@ func TestClientKeyFilesDoNotOutliveLateCopies(t *testing.T) {
 // A change that stays uncertain across a switch of the control container is
 // settled by the next call, whether or not its container still exists.
 func TestClientChangeSettlesAfterControlSwitch(t *testing.T) {
-	drain := removedClientDrain
-	removedClientDrain = 10 * time.Millisecond
-	t.Cleanup(func() { removedClientDrain = drain })
 	for name, test := range map[string]struct {
 		effect      faultEffect
 		cancelFails int
 		remove      bool
+		// unread makes the nonce unreadable while the first container exists.
+		unread bool
 	}{
-		"stopped CLI":                       {hangsPrepared, 0, false},
-		"stopped CLI in flight":             {hangsInFlight, 0, false},
-		"running CLI":                       {hangsPrepared, 1, false},
-		"stopped CLI, container removed":    {hangsPrepared, 0, true},
-		"running CLI, container removed":    {hangsPrepared, 1, true},
-		"unsent command, container removed": {hangsUnsent, 1, true},
+		"stopped CLI":                       {hangsPrepared, 0, false, false},
+		"stopped CLI in flight":             {hangsInFlight, 0, false, false},
+		"running CLI":                       {hangsPrepared, 1, false, false},
+		"stopped CLI, container removed":    {hangsPrepared, 0, true, false},
+		"running CLI, container removed":    {hangsPrepared, 1, true, false},
+		"unsent command, container removed": {hangsUnsent, 1, true, false},
+		"CLI in flight, container removed":  {hangsInFlight, 1, true, false},
+		"stopped CLI, nonce lost":           {hangsPrepared, 1, true, true},
+		"CLI in flight, nonce lost":         {hangsInFlight, 1, true, true},
+		"unsent command, nonce lost":        {hangsUnsent, 1, true, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w, c, client := clientWorld()
 			w.route = "b"
 			w.faults["caps"] = rotationFault{occurrence: 1, effect: test.effect}
 			w.cancelFails = test.cancelFails
+			w.nonceUnreadable = test.unread
 			if test.cancelFails == 0 {
 				w.faults["barrier"] = rotationFault{occurrence: 1}
 			}
@@ -662,4 +666,41 @@ func TestDiagnosticsRedactOwnedClientKeys(t *testing.T) {
 		}
 		requireRedacted(t, c, "PRIVATE-KEY")
 	})
+}
+
+// A lost nonce keeps the change unsettled while any session that may be its
+// client's stays open, and the kept record lets a later call settle.
+func TestLostClientWaitsForEveryCandidateSession(t *testing.T) {
+	w, c, client := clientWorld()
+	w.route = "b"
+	w.faults["caps"] = rotationFault{occurrence: 1, effect: hangsInFlight}
+	w.cancelFails, w.nonceUnreadable = 1, true
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	w.onHang = cancel
+	if err := client.UpdateCaps(ctx, ClientCaps{Mon: "allow rw"}); err == nil {
+		t.Fatal("an unsettled change succeeded")
+	}
+	w.onHang = nil
+	w.sessions["c"] = map[string]bool{"900": true}
+	w.switchControl(c, true)
+	restored := ClientCaps{Mon: replacedCaps["mon"], OSD: replacedCaps["osd"]}
+	for range 2 {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		err := client.UpdateCaps(ctx, restored)
+		cancel()
+		if err == nil || !strings.Contains(err.Error(), "still has a session") {
+			t.Fatalf("a change with an open candidate session: %v", err)
+		}
+		if c.ledger.authRecords.fence("client.app") == nil || w.counts["caps"] != 1 {
+			t.Fatal("the unsettled change was forgotten")
+		}
+	}
+	delete(w.sessions["c"], "900")
+	w.sessions["c"]["901"] = true // opened after the removal, so not the client's
+	if err := client.UpdateCaps(t.Context(), restored); err != nil {
+		t.Fatal(err)
+	}
+	clear(w.controlFiles)
+	w.requireClient(t, clientKey(client.keyring, "client.app"))
 }

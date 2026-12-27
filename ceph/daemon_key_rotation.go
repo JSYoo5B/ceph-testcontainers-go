@@ -34,10 +34,9 @@ type authFence struct {
 	// runs. handedDone means that the rotation to handedKey has finished.
 	handedKey, handedTo string
 	handedDone          bool
-	// clients holds the files in which the clients of MON commands that may
-	// still apply stored their messenger nonces; the next call settles the
-	// MONs for them first.
-	clients []containerFile
+	// clients holds the clients of MON commands that may still apply; the next
+	// call settles the MONs for them first.
+	clients []mutationClient
 	// running holds the commands that were not confirmed to have ended.
 	running []rotationRun
 	// transition is a change of a client's auth entry whose outcome is not
@@ -50,6 +49,18 @@ type authFence struct {
 type containerFile struct {
 	ctr  testcontainers.Container
 	path string
+}
+
+// mutationClient is a MON client that sent an auth change, or may have.
+type mutationClient struct {
+	// containerFile is where the client stores its messenger nonce.
+	containerFile
+	// nonces holds the messenger nonces of the sessions that may be the
+	// client's, by which every MON lists them. It is nil while unknown, and
+	// empty for a client that never connected.
+	nonces map[uint64]bool
+	// lost means that the container was removed before the nonce was read.
+	lost bool
 }
 
 // containerRemoved reports whether Docker confirms that ctr no longer exists,
@@ -97,8 +108,8 @@ sys.exit(0 if ret==0 else 1)
 type authCall struct {
 	l      authLedger
 	entity string
-	// clients holds the nonce files of the call's mutations.
-	clients []containerFile
+	// clients holds the MON clients of the call's mutations.
+	clients []mutationClient
 	// unstopped means that the supervisor could not confirm that a mutation
 	// stopped; the next call stops it before settling.
 	unstopped bool
@@ -136,7 +147,7 @@ func (call *authCall) send(ctx context.Context, command map[string]any, input []
 		// nothing.
 		defer call.removeInput(ctx, control, path+".in")
 	}
-	call.clients = append(call.clients, containerFile{control, path + ".client"})
+	call.clients = append(call.clients, mutationClient{containerFile: containerFile{control, path + ".client"}})
 	out, err := rotationCommandIn(ctx, control, argv...)
 	if err != nil {
 		if _, unconfirmed := supervised.Unconfirmed(err); unconfirmed {
@@ -198,6 +209,7 @@ func (call *authCall) settle(ctx context.Context) error {
 	call.clients = nil
 	var err error
 	if call.unstopped {
+		call.l.monitorSettling().keepNonces(ctx, clients)
 		err = errors.New("a MON command of this call may still run; the next call stops it and settles the MONs first")
 	} else if err = call.l.settleClients(ctx, clients); err == nil {
 		return nil
@@ -562,9 +574,9 @@ func (l authLedger) settleEarlierRotation(ctx context.Context, daemon, identity 
 	return nil
 }
 
-// settleClients settles the MONs for the MON commands whose clients stored
-// their nonces in the files clients, then removes the files.
-func (l authLedger) settleClients(ctx context.Context, clients []containerFile) error {
+// settleClients settles the MONs for the MON commands of clients, then removes
+// their nonce files. On an error, clients keeps the nonces found so far.
+func (l authLedger) settleClients(ctx context.Context, clients []mutationClient) error {
 	if err := l.monitorSettling().settle(ctx, clients); err != nil {
 		return err
 	}
@@ -575,7 +587,7 @@ func (l authLedger) settleClients(ctx context.Context, clients []containerFile) 
 }
 
 // settleFenceClients settles what earlier calls on entity left in fence's
-// client files and clears them; an error keeps them for the next call.
+// clients and clears them; an error keeps them for the next call.
 func (l authLedger) settleFenceClients(ctx context.Context, entity string, fence *authFence) error {
 	if len(fence.clients) == 0 {
 		return nil

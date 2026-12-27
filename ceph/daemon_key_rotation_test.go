@@ -134,6 +134,9 @@ type rotationWorld struct {
 	// one.
 	lateCopies    map[string]lateCopy
 	lateCopyDelay int
+	// nonceUnreadable makes every read of a nonce file fail until
+	// switchControl.
+	nonceUnreadable bool
 }
 
 type lateCopy struct {
@@ -656,7 +659,7 @@ func (w *rotationWorld) monitorSessions(mon string) rotationReply {
 	var sessions []string
 	for _, nonce := range slices.Sorted(maps.Keys(w.sessions[mon])) {
 		w.listed[mon+"/"+nonce] = true
-		sessions = append(sessions, fmt.Sprintf(`{"entity_name":"client.admin","addrs":{"type":"any","addr":"10.0.0.9:0","nonce":%s}}`, nonce))
+		sessions = append(sessions, fmt.Sprintf(`{"entity_name":"client.admin","con_type":"client","global_id":%[1]s,"addrs":{"addrvec":[{"type":"any","addr":"10.0.0.9:0","nonce":%[1]s}]}}`, nonce))
 	}
 	return rotationReply{stdout: "[" + strings.Join(sessions, ",") + "]"}
 }
@@ -669,6 +672,9 @@ func (w *rotationWorld) run(args []string, session string) rotationReply {
 		return w.mutation(args[3], args[4], session, args[5])
 	}
 	if len(args) == 5 && strings.Join(args[:4], " ") == `sh -c test ! -e "$1" || cat "$1" sh` {
+		if w.nonceUnreadable {
+			return rotationReply{code: 1, stderr: "injected nonce read failure"}
+		}
 		return rotationReply{stdout: w.controlFiles[args[4]]}
 	}
 	words := strings.Join(args, " ")
@@ -774,6 +780,7 @@ type rotationControl struct {
 // container and its processes when remove is set.
 func (w *rotationWorld) switchControl(c *Container, remove bool) {
 	c.controlPlane.publish(&rotationControl{w: w, files: map[string]string{}}, nil)
+	w.nonceUnreadable = false
 	if remove {
 		c.Container.(*rotationControl).removed = true
 		for marker := range w.nonceOf {

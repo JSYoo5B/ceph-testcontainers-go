@@ -403,9 +403,12 @@ key, err := cluster.Ceph(ctx, "auth", "get-key", "osd.0") // the new key
     settle records its commands, and the next call settles them first.
     The record keeps the container in which the commands ran, so this also
     holds after the first `AddMonitor` moved the fixture commands to the
-    control container. When that container no longer exists, its commands have
-    ended and their nonces are lost: once every MON has answered, the call
-    waits 5 seconds instead of step 1 and continues with step 2.
+    control container. The record also keeps every nonce that was read, so
+    step 1 still applies when that container no longer exists. If the
+    container was removed before its nonce was read, step 1 waits for every
+    `client.admin` session that the MONs list right after the removal. While
+    one of them stays open, such as that of a test's own admin client, calls
+    on this identity return an error and keep the record.
 - How to observe keys and rotating service secrets from the daemon side is in
   [Running native commands](native-commands.md#observing-cephx-keys-from-the-daemon-side).
 
