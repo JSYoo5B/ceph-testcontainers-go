@@ -88,7 +88,9 @@ func (u *User) OverrideBucketQuota(ctx context.Context, id BucketIdentity, q Quo
 // instance is accepted, and every copy returns the same refusal.
 // An outside write identical to a possible result is indistinguishable.
 // Retry failures with a fresh context. A canceled write must finish first.
-// If its terminal reply was lost, ownership remains until cluster disposal.
+// A write that exited with an error has finished. If a transport failure, a
+// signal or a timeout lost the terminal reply, ownership remains until
+// cluster disposal.
 // After success or a refusal before mutation Restore is a no-op.
 //
 //purpose:condition,lifetime
