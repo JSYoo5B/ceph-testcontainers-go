@@ -71,30 +71,38 @@ func readPriorListener(ctx context.Context, c *ceph.Container, observer *ceph.Ob
 	return prior, nil
 }
 
-// serve installs the certificate and enables the module so that every
+// claim takes the lease on the module's membership before Start changes
+// anything that a listener loads, and fails while another handle holds it:
+// restoring that handle would make the listeners load the fixture's values.
+// A module that already waits for a certificate keeps running. Every other
+// module is held disabled until serve has replaced a stored pair.
+func (s *state) claim(ctx context.Context, prior priorListener) error {
+	if prior.enabled && !prior.stored {
+		return s.enable(ctx)
+	}
+	return s.suspend(ctx)
+}
+
+// serve installs the certificate and enables the claimed module so that every
 // listener presents the installed certificate. A stored pair is replaced
 // while the module is disabled, because a manager that loads the module
 // serves that pair at once. Without a stored pair the module's own commands
 // install the certificate, and the waiting module serves it without a restart.
 func (s *state) serve(ctx context.Context, prior priorListener, write inputCommand) error {
-	if prior.stored {
-		if prior.enabled {
-			if err := s.suspend(ctx); err != nil {
+	if s.suspended != nil {
+		if prior.stored {
+			if err := s.installCertificate(ctx, write, storeCommands); err != nil {
 				return err
 			}
 		}
-		if err := s.installCertificate(ctx, write, storeCommands); err != nil {
-			return err
-		}
-		s.reload = prior.enabled
+		// Until enable holds the module again, another handle can enable it.
+		s.reload = true
 		if err := s.resume(ctx); err != nil {
 			return err
 		}
-	}
-	module, err := override.SetMGRModule(ctx, s.cluster, "dashboard", true)
-	s.module = module
-	if err != nil {
-		return err
+		if err := s.enable(ctx); err != nil {
+			return err
+		}
 	}
 	if err := waitCommands(ctx, s.cluster); err != nil {
 		return err
@@ -102,35 +110,44 @@ func (s *state) serve(ctx context.Context, prior priorListener, write inputComma
 	if prior.stored {
 		return nil
 	}
-	s.reload = prior.enabled
+	s.reload = true
 	return s.installCertificate(ctx, write, moduleCommands)
 }
 
-// suspend disables the module that was enabled before Start.
+// enable holds the module enabled until Restore.
+func (s *state) enable(ctx context.Context) error {
+	module, err := override.SetMGRModule(ctx, s.cluster, "dashboard", true)
+	s.module = module
+	return err
+}
+
+// suspend holds the module disabled. A module that is already disabled is
+// held without a restart.
 func (s *state) suspend(ctx context.Context) error {
 	module, err := override.SetMGRModule(ctx, s.cluster, "dashboard", false)
 	s.suspended = module
 	if err != nil {
-		return fmt.Errorf("disable the dashboard module to restart its listeners: %w", err)
+		return fmt.Errorf("hold the dashboard module disabled: %w", err)
 	}
 	return nil
 }
 
-// resume enables the module again after suspend, also after a suspend whose
-// result is uncertain.
+// resume gives the module back the state it had before suspend, also after a
+// suspend whose result is uncertain.
 func (s *state) resume(ctx context.Context) error {
 	if s.suspended == nil {
 		return nil
 	}
 	if err := restoreModule(ctx, s.suspended); err != nil {
-		return fmt.Errorf("enable the dashboard module again: %w", err)
+		return fmt.Errorf("release the dashboard module: %w", err)
 	}
 	s.suspended = nil
 	return nil
 }
 
-// reloadPrior makes the listeners of a module that was enabled before Start
-// drop the fixture's certificate. The caller has restored the stored values.
+// reloadPrior makes the listeners of a module that is still enabled drop the
+// fixture's certificate. A disabled module has none and is not restarted. The
+// caller has restored the stored values.
 func (s *state) reloadPrior(ctx context.Context) error {
 	if err := s.resume(ctx); err != nil {
 		return err

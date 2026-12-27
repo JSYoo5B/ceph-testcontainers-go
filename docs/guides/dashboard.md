@@ -140,7 +140,8 @@ username, password := d.Credentials()
 - **Ownership.** The module's enabled state and the host-mode listener
   options are held through `override` handles, so a second `Start` or an
   `override.SetMGRModule` of the module is refused while a Dashboard is
-  active. The certificate and key are the module's cluster-wide config-keys;
+  active. In turn, `Start` fails while another handle holds the module, before
+  it changes a stored certificate, a key or a listener option. The certificate and key are the module's cluster-wide config-keys;
   `Restore` puts back what was stored before `Start` only when they still
   hold the installed certificate, and refuses an outside edit, as the
   override handles do for the module and options. An existing account of the

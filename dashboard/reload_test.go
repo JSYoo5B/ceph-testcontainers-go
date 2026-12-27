@@ -15,6 +15,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
+	"github.com/JSYoo5B/ceph-testcontainers-go/override"
 	"github.com/moby/moby/api/types/container"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
@@ -158,6 +159,9 @@ func serveDashboard(t *testing.T, s *state) error {
 	if err != nil {
 		return err
 	}
+	if err := s.claim(t.Context(), prior); err != nil {
+		return err
+	}
 	return s.serve(t.Context(), prior, runWithInput)
 }
 
@@ -212,7 +216,11 @@ func TestRestoreResumesModuleThatStartLeftDisabled(t *testing.T) {
 	f.failEnable = 1 << 20
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
-	if err := s.serve(ctx, priorListener{enabled: true, stored: true}, runWithInput); err == nil || f.enabled {
+	prior := priorListener{enabled: true, stored: true}
+	if err := s.claim(ctx, prior); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.serve(ctx, prior, runWithInput); err == nil || f.enabled {
 		t.Fatalf("serve with a failing enable: enabled=%t err=%v", f.enabled, err)
 	}
 	if err := s.restore(t.Context()); err == nil || s.registry.active != s {
@@ -225,6 +233,52 @@ func TestRestoreResumesModuleThatStartLeftDisabled(t *testing.T) {
 	}
 	if !f.enabled || f.served != "old-cert" || !maps.Equal(f.keys, pair) || s.registry.active != nil {
 		t.Fatalf("after Restore enabled=%t, the listener presents %q, active=%t", f.enabled, f.served, s.registry.active != nil)
+	}
+}
+
+// TestStartRefusesHeldModuleBeforeChanges holds the module disabled with
+// another handle. That handle restarts the listeners when it is restored, so
+// a refused Start must leave everything that they load untouched.
+func TestStartRefusesHeldModuleBeforeChanges(t *testing.T) {
+	pair := map[string]string{certificateKey: "old-cert", privateKeyKey: "old-key"}
+	for _, test := range []struct {
+		name string
+		host bool
+		keys map[string]string
+	}{
+		{name: "bridge, pair stored", keys: pair},
+		{name: "bridge, nothing stored", keys: map[string]string{}},
+		{name: "host, pair stored", host: true, keys: pair},
+		{name: "host, nothing stored", host: true, keys: map[string]string{}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f, s := newListenerState(true, test.keys)
+			if test.host {
+				s.cluster = testhelper.TestCluster(f, testhelper.TestConfig{StartupTimeout: 20 * time.Second, HostNetwork: true, PublicAddress: "127.0.0.1"})
+			}
+			before := f.served
+			held, err := override.SetMGRModule(t.Context(), s.cluster, "dashboard", false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = s.start(t.Context())
+			if err == nil || !strings.Contains(err.Error(), "restore the existing MGR module override first") {
+				t.Errorf("Start with a held module: %v", err)
+			}
+			if !maps.Equal(f.keys, test.keys) || len(s.settings) != 0 || f.restarts != 1 {
+				t.Errorf("the refused Start changed the cluster: stored entries unchanged=%t, %d listener options, %d restarts",
+					maps.Equal(f.keys, test.keys), len(s.settings), f.restarts)
+			}
+			if err := held.Restore(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.restore(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if f.served != before || !f.enabled || !maps.Equal(f.keys, test.keys) {
+				t.Errorf("after both restorations enabled=%t, the listener presents %q, want %q", f.enabled, f.served, before)
+			}
+		})
 	}
 }
 

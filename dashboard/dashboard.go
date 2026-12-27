@@ -102,8 +102,8 @@ type state struct {
 	module        *override.MGRModuleHandle
 	settings      []*override.ConfigHandle
 	// suspended holds the module disabled while the fixture replaces what a
-	// listener that already serves would keep. reload is set while such a
-	// listener can present the fixture's certificate after Restore.
+	// listener loads. reload is set once a listener can have loaded the
+	// fixture's certificate; Restore then restarts a module that stays enabled.
 	suspended *override.MGRModuleHandle
 	reload    bool
 	link      *GatewayLink
@@ -186,7 +186,9 @@ var namePattern = regexp.MustCompile(`^[a-z][a-z0-9_.-]{0,63}$`)
 // The module's enabled state and the listener options are held through
 // override handles, so a second Start on the same cluster, or an
 // override.SetMGRModule of the dashboard module, is refused while a Dashboard
-// is active. Start refuses a manager image without the dashboard module or
+// is active. A Start while another handle holds the dashboard module fails
+// before it changes a stored certificate, a key or a listener option; restore
+// that handle first. Start refuses a manager image without the dashboard module or
 // with a dashboard module that cannot run, with ceph.ErrImageCapability and
 // the module's native error, before any change.
 //
@@ -287,6 +289,9 @@ func (s *state) start(ctx context.Context) error {
 		return err
 	}
 	s.attempted = true
+	if err := s.claim(ctx, prior); err != nil {
+		return err
+	}
 	if facts.UsesHostNetwork {
 		if err := s.hostListeners(ctx, observer, facts.PublicAddress); err != nil {
 			return err
