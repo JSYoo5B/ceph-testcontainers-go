@@ -1045,7 +1045,7 @@ No mode starts native work while a Release matrix run is queued or in progress
 | --- | --- | --- |
 | `sample` | A hybrid draw of release-matrix profiles on three release and image source cells | Every scheduled firing; manual default |
 | `targeted` | Explicit source ref, catalogued patch, image source, profile IDs and optional parent tests/network | Manual failure comparison |
-| `full` | Every required profile/network on each Periodic representative, plus environment checks | Manual only |
+| `full` | Every applicable parent on its declared networks on each Periodic representative, plus environment checks | Manual only |
 | `representative` | Source-owned representative batches with explicit repetitions | Manual only; default one repetition |
 | `storage` | Existing runner-storage qualification | Manual only |
 
@@ -1079,6 +1079,8 @@ aggregate cell as `role_image_required`, and its siblings still run.
 the dashboard module, and an aggregate ships every module. Its refusal is
 checked only where the essential role image serves the manager, so an
 aggregate cell never counts as that check passing.
+The following `release_unsupported` exclusions apply to both sampled draws
+and [Periodic full](#supported-releases). Targeted runs keep the requested selection.
 The `clock_offset` batch is excluded on Quincy 17.2.0 to 17.2.7 and Reef 18.2.0 to 18.2.2 as
 `release_unsupported`: the clock helper's interposer does not load there
 (see [Offsetting a MON's wall clock](../guides/fault-injection.md#offsetting-a-mons-wall-clock)).
@@ -1406,9 +1408,20 @@ python3 .github/scripts/tag_scenarios.py releases --scope all --allocation relea
 
 Each release and category becomes a `<Codename> <category>` call of
 `tagged-runtime.yml`; `environment` needs no release and stays a separate
-job. The command fails unless every required profile runs on every
-release of the scope exactly once, and `test_scenario_shards.py` checks the
-same offline.
+job. Release matrix requires every profile on every qualifying release
+exactly once. Periodic full applies the same release limits as sampling
+after expanding network modes. The release report and each caller's
+`tag-plan.json` list `release_exclusions` by release, batch, network, parent
+and missing prerequisite. The coverage digest includes those exclusions.
+
+On 17.2.8 the two CephFS mirror batches have no runnable parents. They
+contribute no runtime cells. The two filesystem isolation tests, MDS
+client metrics test and RGW web identity test are omitted only where
+selected, including both networks for web identity. Each mixed batch
+keeps its other tests. An empty network entry is never dispatched.
+`tag-dispatch.json` records the dispatched selections, and the runtime
+job checks them again before execution. `test_scenario_shards.py` checks
+the generated selections offline.
 
 For a patch update or new line, check the images repository's
 `image/releases.json` published roles or successful promotion indexes,

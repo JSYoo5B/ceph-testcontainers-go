@@ -1,4 +1,4 @@
-"""Parent-level applicability and native observations for random discovery."""
+"""Parent-level applicability and native observations for Periodic runs."""
 from functools import cache
 import json
 import re
@@ -94,13 +94,25 @@ def exclusions(plan, item):
         for parent in sorted(ESSENTIAL_ROLE_PARENTS.intersection(item['tests']) - conflicting):
             result.append({'parent': parent, 'reason': 'role_image_required', 'selected': selected,
                            'required': 'the essential role image'})
-    limited = RELEASE_LIMITED_BATCHES.get(profile['batch'], ((), ''))
     conflicting = {row['parent'] for row in result}
-    for parent in sorted(set(item['tests']) - conflicting):
+    for row in release_exclusions(plan['release'], profile['batch'], set(item['tests']) - conflicting):
+        result.append({**row, 'selected': selected})
+    return result
+
+
+def has_release_limits(release):
+    return any(release in versions for versions, _ in
+               (*RELEASE_LIMITED_BATCHES.values(), *RELEASE_LIMITED_PARENTS.values()))
+
+
+def release_exclusions(release, batch, parents):
+    """Source-owned release limits shared by sample and full, after network selection."""
+    limited = RELEASE_LIMITED_BATCHES.get(batch, ((), ''))
+    result = []
+    for parent in sorted(parents):
         releases, required = RELEASE_LIMITED_PARENTS.get(parent, limited)
-        if plan['release'] in releases:
-            result.append({'parent': parent, 'reason': 'release_unsupported', 'selected': selected,
-                           'required': required})
+        if release in releases:
+            result.append({'parent': parent, 'reason': 'release_unsupported', 'required': required})
     return result
 
 

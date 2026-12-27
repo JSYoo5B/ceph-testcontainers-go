@@ -291,7 +291,7 @@ jobs:
           go-version: '1.26.x'
           check-latest: true
           cache: false
-      # Fails unless the callers run every required profile on every
+      # Fails unless the callers cover every applicable profile on every
       # Periodic representative exactly once.
       - name: Expand Periodic representatives and prove required coverage
         id: releases
@@ -308,6 +308,7 @@ jobs:
       matrix: ${{ fromJSON(needs.releases.outputs.matrix) }}
     uses: ./.github/workflows/tagged-runtime.yml
     with:
+      periodic_full: true
       networks: all
       category: ${{ matrix.category }}
       check_name: ${{ matrix.check_name }}

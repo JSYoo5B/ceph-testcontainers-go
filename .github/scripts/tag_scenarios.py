@@ -677,6 +677,33 @@ def network_matrix(profiles, scope):
     return entries
 
 
+def periodic_matrix(catalog, profiles, release):
+    """Partition each full-mode network entry into runnable and documented parents."""
+    import periodic_contracts
+
+    if release not in images.ROLE_IMAGES:
+        raise ValueError("unknown Periodic representative")
+    entries = network_matrix(profiles, "all")
+    if not periodic_contracts.has_release_limits(release):
+        return entries, []
+    runtime, excluded = [], []
+    for entry in entries:
+        parents = (entry["tests"].split(",") if entry["tests"] else
+                   selected_tests(catalog, entry["package"], entry["tags"]))
+        limits = periodic_contracts.release_exclusions(release, entry["batch"], parents)
+        if limits:
+            excluded.extend(dict(row, release=release, batch=entry["batch"], network=entry["network"],
+                                 id=entry["id"]) for row in limits)
+            remaining = sorted(set(parents) - {row["parent"] for row in limits})
+            if not remaining:
+                continue
+            if entry["checker"] != "none":
+                raise ValueError("Periodic cannot split a checker contract")
+            entry["tests"] = ",".join(remaining)
+        runtime.append(entry)
+    return runtime, excluded
+
+
 def dispatch_order(entries, category, slots, workflow):
     """Use declared job budgets as a duration proxy for bounded Short."""
     if workflow == "Short" and category == "short" and 0 < slots < len(entries):
@@ -948,11 +975,12 @@ def pull_request_budget(limits=None):
             "passed": sorted(limits) == sorted(RUNTIME_CATEGORIES) and min(limits.values()) >= 1 and used <= available}
 
 
-def releases_report(plan, scope, check_prefix, allocation="release"):
-    """The release matrix of scope with proof that it keeps every required
-    cell and stays within its allocation's runners: with the environment
-    job, scope all must run each required profile on every selected release
-    exactly once."""
+def releases_report(plan, scope, check_prefix, allocation="release", catalog=None):
+    """Prove coverage and runner bounds, accounting for Periodic exclusions.
+
+    The default network covers all parents. Only a reason for every one
+    of them can remove a profile from the expected cells.
+    """
     entries = release_matrix(scope, check_prefix, allocation=allocation)
     releases = list(selected_releases(scope, allocation))
     callers = [(entry["release"], entry["category"]) for entry in entries]
@@ -966,13 +994,30 @@ def releases_report(plan, scope, check_prefix, allocation="release"):
     expected = Counter({cell: 1 for cell in expected})
     if scope == "others":
         expected = expected - runtime_cells(plan, [(None, "environment")])
-    difference = coverage_difference(expected, runtime_cells(plan, callers + environment))
+    actual = runtime_cells(plan, callers + environment)
+    exclusions = []
+    if allocation == "periodic":
+        catalog = load_catalog() if catalog is None else catalog
+        for release in releases:
+            profiles = [p for p in plan["include"] if (release, p["id"]) in expected]
+            runtime, omitted = periodic_matrix(catalog, profiles, release)
+            exclusions.extend(omitted)
+            dispatched = {entry["profile"] for entry in runtime}
+            for profile in profiles:
+                cell = (release, profile["id"])
+                if profile["profile"] not in dispatched:
+                    del actual[cell]
+                excluded = {row["parent"] for row in omitted if row["id"] == profile["id"]}
+                if excluded and excluded == set(selected_tests(catalog, profile["package"], profile["tags"])):
+                    del expected[cell]
+    difference = coverage_difference(expected, actual)
     budget = periodic_runner_budget(entries) if allocation == "periodic" else runner_budget(entries)
     references = release_images(releases)
     return {"schema": SCHEMA, "scope": scope, "allocation": allocation, "include": entries, "releases": releases,
             "cells": sum(expected.values()), "runner_budget": budget, "images": references,
             "coverage": {"cells": sum(expected.values()), "callers": len(entries) + len(environment),
-                         "digest": coverage_digest(expected, references)},
+                         "digest": coverage_digest(expected, references, exclusions)},
+            **({"release_exclusions": exclusions} if allocation == "periodic" else {}),
             "passed": not difference["missing"] and not difference["extra"] and budget["passed"], **difference}
 
 
@@ -984,14 +1029,17 @@ def release_images(releases):
             for release in releases}
 
 
-def coverage_digest(cells, references):
+def coverage_digest(cells, references, exclusions=()):
     """One digest of what a release matrix covers: every required cell
     (release, profile ID) with its multiplicity and every image reference.
     Two matrices with the same digest ran the same profiles on the same
     releases with the same image references. A profile ID hashes the category,
-    batch name and package only. Tests and budgets can change independently."""
+    batch name and package only. Periodic also binds its excluded parents
+    and networks. Tests and budgets can otherwise change independently."""
     canonical = {"cells": sorted([release or "", profile, count] for (release, profile), count in cells.items()),
                  "images": references}
+    if exclusions:
+        canonical["release_exclusions"] = exclusions
     return hashlib.sha256(json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
@@ -1762,8 +1810,7 @@ def diagnostic_selection(tests, environ, profile):
 
 def run_profile(catalog, plan, category, batch, package, directory, root=ROOT, tests="", binary=None,
                 profile_tags=None, selected_tests_text="", timeout_seconds=None):
-    """Run one profile, or with tests only those of its tests that declare
-    network modes, as a matrix entry of a non-default mode does.
+    """Run a profile or the network and release subset selected by its matrix.
 
     With binary, a compile directory, run the test binary that the compile
     phase built there instead of building with go test again."""
@@ -1779,8 +1826,15 @@ def run_profile(catalog, plan, category, batch, package, directory, root=ROOT, t
     if tests and selected_tests_text:
         raise ValueError("network and explicit test selections cannot be combined")
     selection = tests.split(",") if tests else []
-    if selection and (len(selection) != len(set(selection)) or not set(selection) <= set(profile.get("network_tests", ()))
-                      or (profile["checker"] != "none" and set(selection) != set(expected))):
+    periodic = os.environ.get("SCENARIO_PERIODIC_RELEASE")
+    if periodic:
+        entries, _ = periodic_matrix(catalog, [profile], periodic)
+        network = os.environ.get("CEPH_TEST_NETWORK", "")
+        if selected_tests_text or not any(e["network"] == network and e["tests"] == tests for e in entries):
+            raise ValueError("test selection differs from Periodic full coverage")
+    elif selection and (len(selection) != len(set(selection))
+                        or not set(selection) <= set(profile.get("network_tests", ()))
+                        or (profile["checker"] != "none" and set(selection) != set(expected))):
         raise ValueError("a test selection names only tests of the profile that declare network modes")
     if selected_tests_text:
         selection = selected_tests_text.split(",")
@@ -2250,7 +2304,7 @@ def main(argv=None):
                                  help="The plan's native target architecture; refuse a runner of another one")
         if name == "run":
             command.add_argument("--tests", default="",
-                                 help="Comma-separated tests that declare network modes; run only these")
+                                 help="Comma-separated network or Periodic full matrix selection")
             command.add_argument("--selected-tests", default="",
                                  help="Explicit sampled parent inventory; never complete profile coverage")
             command.add_argument("--timeout-seconds", type=int,
@@ -2369,7 +2423,7 @@ def main(argv=None):
         catalog = load_catalog()
         plan = discover(catalog, bugs)
         if args.command == "releases":
-            report = releases_report(plan, args.scope, args.check_prefix, args.allocation)
+            report = releases_report(plan, args.scope, args.check_prefix, args.allocation, catalog)
             if args.github_output is not None:
                 with args.github_output.open("a", encoding="utf-8") as output:
                     output.write("matrix=" + json.dumps({"include": report["include"]}, separators=(",", ":")) + "\n")
@@ -2450,6 +2504,14 @@ def main(argv=None):
                         # verification always proves the whole required suite.
                         report["compiled_coverage"] = verify(catalog, plan, optional=discover_optional(catalog, bugs))
                 report["goos"], report["goarch"] = GOOS, args.goarch
+                profiles = [p for p in report["include"] if p["category"] != "code"]
+                periodic = os.environ.get("SCENARIO_PERIODIC_RELEASE")
+                if periodic:
+                    if args.networks != "all":
+                        raise ValueError("Periodic full requires all networks")
+                    runtime, report["release_exclusions"] = periodic_matrix(catalog, profiles, periodic)
+                else:
+                    runtime = network_matrix(profiles, args.networks)
             else:
                 report = verify(catalog, plan, optional=discover_optional(catalog, bugs))
             if args.output is not None:
@@ -2458,8 +2520,6 @@ def main(argv=None):
             if args.command == "plan" and args.dispatch_output is not None and args.github_output is None:
                 raise ValueError("plan --dispatch-output requires --github-output")
             if args.command == "plan" and args.github_output is not None:
-                runtime = network_matrix([profile for profile in report["include"] if profile["category"] != "code"],
-                                         args.networks)
                 runtime = target_matrix(repeat_matrix(runtime, args.repetitions), args.goarch)
                 # GitHub exposes the caller workflow name inside reusable workflows.
                 runtime = dispatch_order(runtime, args.category, int(os.environ.get("SCENARIO_MAX_PARALLEL", "256")),
