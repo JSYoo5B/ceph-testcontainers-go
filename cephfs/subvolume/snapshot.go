@@ -39,6 +39,8 @@ type SnapshotPendingClone struct {
 
 // SnapshotMetadata contains current native snapshot metadata. Path
 // identifies the frozen data directory, including Ceph's incarnation UUID.
+// Quincy 17.2.0 to 17.2.3 does not name pending clones: HasPendingClones is
+// then true with an empty PendingClones.
 type SnapshotMetadata struct {
 	Name, SubvolumeName, GroupName, Path, CreatedAt, DataPool string
 	HasPendingClones                                          bool
@@ -312,7 +314,9 @@ func decodeSnapshotInfo(data []byte) (*SnapshotMetadata, error) {
 	if raw.CreatedAt == "" || raw.DataPool == "" || (raw.HasPendingClones != "yes" && raw.HasPendingClones != "no") || raw.OrphanClonesCount < 0 {
 		return nil, errors.New("decode subvolume snapshot info: missing or invalid creation time, pool or clone state")
 	}
-	if (raw.HasPendingClones == "yes") != (len(raw.PendingClones) > 0) {
+	// Quincy before 17.2.4 reports pending clones without listing them.
+	unlisted := raw.HasPendingClones == "yes" && raw.PendingClones == nil
+	if !unlisted && (raw.HasPendingClones == "yes") != (len(raw.PendingClones) > 0) {
 		return nil, errors.New("decode subvolume snapshot info: contradictory pending clone state")
 	}
 	for i, clone := range raw.PendingClones {

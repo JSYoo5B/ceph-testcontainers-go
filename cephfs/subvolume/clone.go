@@ -136,10 +136,8 @@ func cloneSourceDetached(ctx context.Context, fs *fsbase.Core, fsID int64, ident
 			return false, nil
 		}
 	}
-	if info.HasPendingClones && len(info.PendingClones) == 0 {
-		return false, errors.New("source snapshot pending clone references are unavailable")
-	}
-	return true, nil
+	// Without names, a pending clone of this snapshot can be this one.
+	return !info.HasPendingClones || len(info.PendingClones) != 0, nil
 }
 
 // Cancel requests native cancellation of an owned pending or
@@ -147,7 +145,9 @@ func cloneSourceDetached(ctx context.Context, fs *fsbase.Core, fsID int64, ident
 // source snapshot protection. Its partial target is retained. A completed or
 // failed clone is never treated as successfully canceled. Copied handles share
 // identity; a retry after a lost reply first reconciles native canceled state.
-// The original source snapshot must still exist. Native external clone/source
+// The original source snapshot must still exist. Quincy 17.2.0 to 17.2.3 does
+// not name pending clones, so Cancel there waits until the snapshot has none.
+// Native external clone/source
 // edits must not race this operation; pending UUIDs are read from version-checked
 // native volumes metadata captured immediately after submission.
 //

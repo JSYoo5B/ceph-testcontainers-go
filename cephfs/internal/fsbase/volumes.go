@@ -11,6 +11,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/mgrcommand"
 )
 
 // VolumeCommands runs a filesystem's native commands: volume, subvolume,
@@ -170,8 +171,28 @@ func validateVolumeInfo(raw rawVolumeInfo) error {
 	return nil
 }
 
-// SubvolumeGroupInfo reads one group's native metadata and path.
+// RequireSubvolumeGroupInfo returns ceph.ErrUnsupported when the active MGR
+// lists no fs subvolumegroup info. The volumes module of Quincy 17.2.0 to
+// 17.2.3 has neither that command nor resize or a group size, and no other
+// command reports a group's data pool, quota and birth time.
+func (v VolumeCommands) RequireSubvolumeGroupInfo(ctx context.Context) error {
+	listed, err := mgrcommand.Listed(ctx, v.cluster, "fs", "subvolumegroup", "info")
+	if err != nil || listed {
+		return err
+	}
+	refusal := &ceph.OperationError{Kind: ceph.ErrUnsupported, Target: "cluster", Capability: "fs subvolumegroup info", Err: errors.New("active MGR does not list fs subvolumegroup info")}
+	if facts, err := ceph.FactsOf(v.cluster); err == nil {
+		refusal.Version = facts.CephVersion
+	}
+	return refusal
+}
+
+// SubvolumeGroupInfo reads one group's native metadata and path. An MGR
+// without the command is ceph.ErrUnsupported.
 func (v VolumeCommands) SubvolumeGroupInfo(ctx context.Context, name string) (*GroupInfo, error) {
+	if err := v.RequireSubvolumeGroupInfo(ctx); err != nil {
+		return nil, err
+	}
 	data, err := v.cluster.Ceph(ctx, "fs", "subvolumegroup", "info", v.name, name, "--format", "json")
 	if err != nil {
 		return nil, err

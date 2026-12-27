@@ -174,7 +174,9 @@ func appendLayout(args []string, size int64, pool string) []string {
 // CreateGroup creates a fresh group in fs. Native Ceph's create is idempotent
 // and can change an existing group's quota/layout; this helper rejects
 // duplicates before issuing create. Do not race external subvolume/group
-// commands with these operations. A non-nil handle on error records an
+// commands with these operations. Quincy 17.2.0 to 17.2.3 cannot report a
+// group's metadata: CreateGroup returns ceph.ErrUnsupported there before the
+// native create. A non-nil handle on error records an
 // attempted creation, but only a fully confirmed identity can be mutated.
 // Cluster termination cleans up the entire disposable filesystem even after
 // partial creation.
@@ -193,6 +195,9 @@ func createGroup(ctx context.Context, fs *fsbase.Core, config GroupConfig) (*Gro
 		return nil, err
 	}
 	defer done()
+	if err := fs.Volumes().RequireSubvolumeGroupInfo(ctx); err != nil {
+		return nil, err
+	}
 	names, err := fs.Volumes().SubvolumeGroupNames(ctx)
 	if err != nil {
 		return nil, err
@@ -223,7 +228,8 @@ func createGroup(ctx context.Context, fs *fsbase.Core, config GroupConfig) (*Gro
 
 // Create creates a fresh subvolume in the default or an existing named group
 // of fs. It rejects duplicates and unknown filesystem data pools before
-// create. A non-nil result on failure identifies an attempted resource; it
+// create. Without DataPool it reads the layout of a named group, which
+// returns ceph.ErrUnsupported on Quincy 17.2.0 to 17.2.3. A non-nil result on failure identifies an attempted resource; it
 // never removes partial data. Only successfully confirmed handles support
 // Resize/Remove.
 //
@@ -313,7 +319,8 @@ func names(ctx context.Context, fs *fsbase.Core, groupName string) ([]string, er
 }
 
 // GroupInfo queries the current native quota/layout and path of the group
-// name in fs.
+// name in fs. An MGR without fs subvolumegroup info (Quincy 17.2.0 to 17.2.3)
+// is ceph.ErrUnsupported.
 //
 //purpose:observation
 func GroupInfo(ctx context.Context, fs *cephfs.Filesystem, name string) (*GroupMetadata, error) {
