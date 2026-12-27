@@ -23,6 +23,7 @@ import report_test_failures as failure_reporter
 import required_ci as command_gate
 import run_image_matrix as runner
 import runner_stall
+import superseded_ci
 import tag_scenarios as engine
 
 
@@ -228,6 +229,8 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
     COMMAND = "ci-command.yml"
     # The fixed status of the requested CI that a reviewer required.
     GATE = "requested-ci-gate.yml"
+    # Cancels the comment command's runs of earlier pull request heads.
+    SUPERSEDED = "superseded-ci.yml"
     # Explicit public block I/O qualification on every supported release.
     BLOCK_IO = "block-io.yml"
     # Explicit qualification of the kernel client batches.
@@ -561,8 +564,8 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
 
     def test_workflow_inventory_and_runtime_categories(self):
         expected = {"code.yml", "tagged-runtime.yml", "native-regressions.yml", "experiments.yml", self.PERIODIC,
-                    self.RELEASE_MATRIX, self.COMMAND, self.GATE, self.BLOCK_IO, self.KERNEL_CLIENTS, self.ARM64,
-                    "structural-review.yml", "required-short.yml",
+                    self.RELEASE_MATRIX, self.COMMAND, self.GATE, self.SUPERSEDED, self.BLOCK_IO, self.KERNEL_CLIENTS,
+                    self.ARM64, "structural-review.yml", "required-short.yml",
                     "structural-collect.yml", *self.ENTRY_POINTS}
         self.assertEqual(set(self.workflows), expected)
         self.assertEqual(set(self.ENTRY_POINTS), self.GATING | self.SCOPED)
@@ -1185,7 +1188,7 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
             "command": {"contents": "read", "pull-requests": "read"},
             "validate": {"contents": "read"},
             "register": {"contents": "read", "pull-requests": "write", "statuses": "write"},
-            "acknowledge": {"statuses": "write"},
+            "acknowledge": {"contents": "read", "pull-requests": "read", "statuses": "write"},
             "runtime": {"contents": "read"},
             "report": {"contents": "read", "pull-requests": "write", "statuses": "write"},
             "gate": {"contents": "read", "pull-requests": "write", "statuses": "write"},
@@ -1196,7 +1199,7 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         # Only Validate checks out the head commit, beside the default
         # branch's scripts; no checkout keeps credentials.
         self.assertEqual(workflow.count("uses: actions/checkout@v7"), workflow.count("persist-credentials: false"))
-        for name in ("command", "register", "report", "gate"):
+        for name in ("command", "register", "acknowledge", "report", "gate"):
             self.assertNotIn("ref:", jobs[name])
             self.assertNotIn("head/", jobs[name])
         self.assertEqual(scalar(jobs["validate"], "ref"), "${{ needs.command.outputs.sha }}")
@@ -1207,12 +1210,18 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         self.assertEqual(scalar(runtime, "uses"), "./.github/workflows/tagged-runtime.yml")
         # An advisory run starts once its names resolve. A command that
         # changes the requirements starts only as the attempt that Register
-        # recorded, and Acknowledge marks exactly the commands that start.
+        # recorded. Acknowledge starts for exactly those commands, and the
+        # runtime jobs only when it finds that the commit is still the head.
         starts = ("    if: >-\n      !cancelled() && needs.validate.outputs.accepted == 'true'\n"
                   "      && (needs.command.outputs.verb == 'run' || needs.register.outputs.run == 'true')\n")
-        for name in ("acknowledge", "runtime"):
-            self.assertIn(starts, jobs[name])
-            self.assertIn("    needs: [command, validate, register]\n", jobs[name])
+        self.assertIn(starts, jobs["acknowledge"])
+        self.assertIn("    needs: [command, validate, register]\n", jobs["acknowledge"])
+        self.assertIn("      current: ${{ steps.head.outputs.current }}\n", jobs["acknowledge"])
+        self.assertIn("        if: steps.head.outputs.current == 'true'\n", jobs["acknowledge"])
+        self.assertIn("    needs: [command, validate, register, acknowledge]\n", runtime)
+        self.assertIn("    if: \"!cancelled() && needs.acknowledge.outputs.current == 'true'\"\n", runtime)
+        self.assertEqual(scalar(jobs["report"], "CURRENT"), "${{ needs.acknowledge.outputs.current }}")
+        self.assertIn('--current "$CURRENT"\n', jobs["report"])
         self.assertEqual(scalar(runtime, "category"), "selected")
         self.assertEqual(scalar(runtime, "profiles"), "${{ needs.validate.outputs.profiles }}")
         self.assertEqual(scalar(runtime, "ref"), "${{ needs.command.outputs.sha }}")
@@ -1264,6 +1273,44 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         self.assertEqual(command[command.index("--profiles") + 1], "$SCENARIO_PROFILES")
         self.assertEqual(scalar(engine_step(steps(plan), "plan"), "SCENARIO_PROFILES"), "${{ inputs.profiles }}")
         self.assertIn('elif [ "$SCENARIO_CATEGORY" = selected ]; then', plan)
+
+    def test_a_push_cancels_the_command_runs_of_earlier_heads_from_the_default_branch(self):
+        workflow, jobs = self.workflows[self.SUPERSEDED], self.jobs[self.SUPERSEDED]
+        self.assertIn("\non:\n  workflow_run:\n    workflows: [Structural review evidence]\n    types: [requested]\n\n"
+                      "permissions: {}\n", workflow)
+        # The signal starts for every pull request, whatever its base or files.
+        evidence = self.workflows["structural-collect.yml"]
+        self.assertRegex(evidence, r"(?m)^name: Structural review evidence$")
+        self.assertIn("\non:\n  pull_request:\n\n", evidence)
+        self.assertEqual(set(jobs), {"cancel"})
+        job = jobs["cancel"]
+        self.assertEqual(scalar(job.split("    steps:", 1)[0], "if"), "github.event.workflow_run.event == 'pull_request'")
+        self.assertIn("    permissions:\n      actions: write\n      contents: read\n      pull-requests: read\n"
+                      "    steps:\n", job)
+        self.assertEqual(re.findall(r"(?m)^ +(?:- )?uses: (.*)$", job), ["actions/checkout@v7"])
+        self.assertEqual(scalar(job, "ref"), "${{ github.event.repository.default_branch }}")
+        self.assertIn("persist-credentials: false", job)
+        self.assertIn('run: python3 .github/scripts/superseded_ci.py cancel --pushed "$PUSHED_SHA"\n', job)
+        # No other job can cancel a run, so none that executes pull request
+        # code can.
+        self.assertEqual({(filename, name) for filename, source in self.jobs.items() for name, text in source.items()
+                          if re.search(r"(?m)^      actions: write$", text)}, {(self.SUPERSEDED, "cancel")})
+        # The script finds a run by the names of these two jobs.
+        command = self.jobs[self.COMMAND]
+        name = scalar(command["acknowledge"].split("    steps:", 1)[0], "name").strip("'")
+        self.assertEqual(name, "Acknowledge #${{ github.event.issue.number }} ${{ needs.command.outputs.sha }}")
+        name = name.replace("${{ github.event.issue.number }}", "10").replace("${{ needs.command.outputs.sha }}", "a" * 40)
+        self.assertEqual(superseded_ci.target([{"name": name, "status": "queued"}]), (10, "a" * 40))
+        self.assertEqual(scalar(command["report"].split("    steps:", 1)[0], "name"), superseded_ci.REPORT)
+        self.assertEqual(superseded_ci.WORKFLOW, self.COMMAND)
+        # The named job checks the head. Everything that records before it
+        # has ended by then, and everything that records after it outlives a
+        # cancelled run.
+        self.assertIn('run: python3 .github/scripts/superseded_ci.py check --request "$COMMAND_REQUEST" '
+                      '--github-output "$GITHUB_OUTPUT"\n', command["acknowledge"])
+        self.assertIn("register", scalar(command["acknowledge"], "needs"))
+        for name in ("report", "gate"):
+            self.assertTrue(scalar(command[name].split("    steps:", 1)[0], "if").startswith("always() && "))
 
     def test_every_runtime_profile_is_a_comment_command_name(self):
         vocabulary = engine.vocabulary(self.plan, self.optional)

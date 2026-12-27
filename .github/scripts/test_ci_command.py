@@ -361,6 +361,20 @@ class ReportTests(unittest.TestCase):
             self.assertTrue(result["reply"].startswith("CI command passed on"))
             self.assertNotIn("required-requested-ci", result["reply"])
 
+    def test_a_run_that_a_push_overtook_did_not_start_and_never_passes(self):
+        for verb in ("run", "require", "retry"):
+            accepted, validated = self.accepted(verb=verb)
+            with self.subTest(verb=verb):
+                result = command.report(accepted, validated, "success", "skipped", self.RUN,
+                                        {} if verb == "run" else {"attempt": "true", "run": "true"},
+                                        "skipped" if verb == "run" else "success", "false")
+                self.assertEqual(result["state"], "error")
+                self.assertIn("CI command did not start on " + HEAD, result["reply"])
+                self.assertIn("already had a newer head", result["reply"])
+                self.assertEqual("with `/ci retry`" in result["reply"], verb != "run")
+                self.assertEqual('"outcome":"skipped"' in result["reply"], verb != "run")
+                no_command_line_starts_a_reply(self, result["reply"])
+
     def test_a_command_that_register_answered_gets_no_second_reply(self):
         for verb in command.REQUIREMENT_VERBS:
             accepted, validated = self.accepted(verb=verb)
