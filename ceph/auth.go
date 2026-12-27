@@ -237,13 +237,13 @@ func (l authLedger) addClient(ctx context.Context, client *ClientConfig, generat
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
 		if _, err := command(cleanupCtx, control, "rm", "-f", keyringPath); err != nil {
-			l.authRecords.addStray(keyringPath, false)
+			l.authRecords.addStray(control, keyringPath, false)
 		}
 	}
 	if err := control.CopyToContainer(ctx, client.keyring, keyringPath, 0o600); err != nil {
 		// Docker may complete the copy after its request failed, also after
 		// the removal below, so later calls remove it again.
-		l.authRecords.addStray(keyringPath, true)
+		l.authRecords.addStray(control, keyringPath, true)
 		removeKeyring()
 		return client, clientOperationError(ctx, "copy fresh Cephx keyring to control container failed", err)
 	}

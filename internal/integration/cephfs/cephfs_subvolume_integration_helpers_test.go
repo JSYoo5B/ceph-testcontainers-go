@@ -37,6 +37,11 @@ func testCephFSSubvolumes(t *testing.T, host bool) {
 	if err := harness.ObserveCluster(cluster).WaitForClean(ctx); err != nil {
 		t.Fatal(err)
 	}
+	// Before the group: these releases also lack its quota argument.
+	if !harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityFSVolumeInfo) {
+		_, err := fs.PendingSubvolumeDeletions(ctx)
+		_ = harness.RequireCapabilityRefused(t, err, cluster, harness.CapabilityFSVolumeInfo, "read pending subvolume deletions")
+	}
 	group, err := subvolume.CreateGroup(ctx, fs, subvolume.GroupConfig{Name: "tenant", SizeBytes: 32 << 20, DataPool: extraPool})
 	if err != nil {
 		t.Fatal(err)

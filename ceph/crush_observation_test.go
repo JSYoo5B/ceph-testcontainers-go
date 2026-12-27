@@ -44,6 +44,16 @@ func TestCRUSHHierarchyEpochChangeIsNotADecodeFailure(t *testing.T) {
 	if !errors.Is(err, ErrSampleChanged) || err.Error() == "inconsistent native CRUSH hierarchy" || h.Epoch != 0 || h.Buckets != nil {
 		t.Fatalf("epoch change: %+v %v", h, err)
 	}
+	// An OSD that joined before the tree was read is in the tree and in the
+	// second map only.
+	joined := []byte(strings.Replace(string(after), `"in":1}]`, `"in":1},{"osd":1,"uuid":"second","weight":1,"up":1,"in":1}]`, 1))
+	grown := []byte(strings.Replace(string(tree), `{"id":0,"name":"osd.0"}`, `{"id":0,"name":"osd.0"},{"id":1,"name":"osd.1"}`, 1))
+	if h, err := joinHierarchy(before, grown, joined, nil, "cluster", &Container{}); !errors.Is(err, ErrSampleChanged) || h.Devices != nil {
+		t.Fatalf("OSD added during the read: %+v %v", h, err)
+	}
+	if _, err := joinHierarchy(before, grown, before, nil, "cluster", &Container{}); err == nil || errors.Is(err, ErrSampleChanged) {
+		t.Fatalf("a tree with an unknown OSD in an unchanged epoch: %v", err)
+	}
 	if _, err := joinHierarchy(before, tree, []byte("{"), nil, "cluster", &Container{}); err == nil || errors.Is(err, ErrSampleChanged) {
 		t.Fatalf("undecodable OSDMap: %v", err)
 	}

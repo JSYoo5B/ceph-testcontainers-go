@@ -1,10 +1,13 @@
 package cephfs
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/mgrcommand"
 )
 
 const (
@@ -74,5 +77,32 @@ func TestPendingSubvolumeDeletionsRejectsReplacementDuringRead(t *testing.T) {
 	}}
 	if got, err := fs.PendingSubvolumeDeletions(t.Context()); err == nil || got != 0 || len(ctr.Calls) != 3 {
 		t.Fatalf("count=%d err=%v commands=%v", got, err, ctr.Calls)
+	}
+}
+
+func TestPendingSubvolumeDeletionsOnAnMGRWithoutVolumeInfo(t *testing.T) {
+	for name, tc := range map[string]struct {
+		commands    string
+		unsupported bool
+	}{
+		"missing":    {`{"cmd000":{"sig":["fs","volume","ls"],"help":""}}`, true},
+		"listed":     {`{"cmd000":{"sig":["fs","volume","info",{"name":"vol_name","type":"CephString"}],"help":""}}`, false},
+		"unreadable": {``, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fs, ctr := filesystemFixture()
+			ctr.Output[pendingGet] = pendingOriginal
+			ctr.Fail, ctr.FailReason, ctr.FailCode = pendingInfo, "no valid command found\nError EINVAL: invalid command\n", 22
+			ctr.Output[mgrcommand.DescriptionsCommand] = tc.commands
+			ctr.Output["tell mgr version"] = `{"version":"17.2.3","release":"quincy","release_type":"stable"}`
+			got, err := fs.PendingSubvolumeDeletions(t.Context())
+			if got != 0 || err == nil || errors.Is(err, ceph.ErrUnsupported) != tc.unsupported {
+				t.Fatalf("count=%d err=%v, want unsupported=%t", got, err, tc.unsupported)
+			}
+			var refusal *ceph.OperationError
+			if tc.unsupported && (!errors.As(err, &refusal) || refusal.Version != "17.2.3") {
+				t.Fatalf("the refusal does not name the MGR's release: %v", err)
+			}
+		})
 	}
 }

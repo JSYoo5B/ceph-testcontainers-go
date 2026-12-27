@@ -3,17 +3,225 @@ package ceph
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
 
+// refusedWrite is the output of a write that the MON refused.
+const refusedWrite = "Error EPERM: refused by the test\n"
+
+// heldWrite holds its command until finish, as a native write that outlives
+// its canceled caller.
+type heldWrite struct {
+	*poolFixtureContainer
+	command string
+	started chan struct{}
+	release chan struct{}
+}
+
+func (ctr *heldWrite) Exec(ctx context.Context, args []string, opts ...tcexec.ProcessOption) (int, io.Reader, error) {
+	command := clustertest.ModuleArgs(args)
+	if ctr.started == nil || strings.Join(command, " ") != ctr.command {
+		return ctr.poolFixtureContainer.Exec(ctx, args, opts...)
+	}
+	started := ctr.started
+	ctr.started = nil
+	ctr.Calls = append(ctr.Calls, command)
+	close(started)
+	select {
+	case <-ctr.release:
+	case <-ctx.Done():
+		return 0, nil, ctx.Err()
+	}
+	return clustertest.Reply(args, 0, nil)
+}
+
+// interrupt runs call and cancels its context while the command runs.
+func (ctr *heldWrite) interrupt(t *testing.T, call func(context.Context) error) error {
+	t.Helper()
+	started := make(chan struct{})
+	ctr.started, ctr.release = started, make(chan struct{})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() {
+		<-started
+		cancel()
+	}()
+	return call(ctx)
+}
+
+// finish applies the held command's change and lets its reply through.
+func (ctr *heldWrite) finish(apply func()) {
+	apply()
+	close(ctr.release)
+}
+
+// poolOverrideWrites is one override of each kind on relocationFixture with
+// its first native write, the pool listing after that write and the write of
+// the restoration.
+var poolOverrideWrites = map[string]struct {
+	override                func(context.Context, *Pool) (*PoolPolicyOverrideHandle, error)
+	write, changed, restore string
+}{
+	"quota": {
+		func(ctx context.Context, p *Pool) (*PoolPolicyOverrideHandle, error) {
+			return p.OverrideQuota(ctx, PoolQuota{MaxBytes: 100, MaxObjects: 10})
+		},
+		"osd pool set-quota fixture max_objects 10", `"quota_max_objects":10`, "osd pool set-quota fixture max_objects 4",
+	},
+	"replication": {
+		func(ctx context.Context, p *Pool) (*PoolPolicyOverrideHandle, error) {
+			return p.OverrideReplication(ctx, 2, 2)
+		},
+		"osd pool set fixture min_size 2", `"min_size":2`, "osd pool set fixture min_size 1",
+	},
+	"PG count": {
+		func(ctx context.Context, p *Pool) (*PoolPolicyOverrideHandle, error) {
+			return p.OverridePGCount(ctx, 16)
+		},
+		"osd pool set fixture pg_num 16", `"pg_num_target":16`, "osd pool set fixture pg_num 8",
+	},
+	"placement": {
+		func(ctx context.Context, p *Pool) (*PoolPolicyOverrideHandle, error) {
+			return p.OverridePlacement(ctx, PoolPlacement{DeviceClass: "ssd"})
+		},
+		"osd pool set fixture crush_rule " + ssdRule, `"crush_rule":4`, "osd pool set fixture crush_rule tc-fixture-replicated",
+	},
+}
+
+var ssdRule = poolPlacementRuleName("fixture", PoolPlacement{CRUSHRoot: "default", FailureDomain: "osd", DeviceClass: "ssd"})
+
+const poolDetail = "osd pool ls detail --format json"
+
+// overrideFixture is relocationFixture with PG targets and the SSD rule.
+func overrideFixture() *poolFixtureContainer {
+	ctr := relocationFixture()
+	ctr.Output[poolDetail] = strings.Replace(ctr.Output[poolDetail], `"pg_num":8`, `"pg_num":8,"pg_num_target":8,"pg_placement_num":8,"pg_placement_num_target":8,"pg_num_pending":8`, 1)
+	ctr.Output["osd crush rule dump --format json"] = strings.TrimSuffix(relocationRules, "]") + `,{"rule_id":4,"rule_name":"` + ssdRule + `","steps":[{"op":"take","item_name":"default~ssd"},{"op":"choose_firstn","type":"osd","num":0},{"op":"emit"}]}]`
+	return ctr
+}
+
+// applyPoolField replaces the field that changed names in the pool listing.
+func applyPoolField(t *testing.T, ctr *poolFixtureContainer, changed string) {
+	t.Helper()
+	field, _, _ := strings.Cut(changed, ":")
+	before := ctr.Output[poolDetail]
+	ctr.Output[poolDetail] = regexp.MustCompile(field+`:\d+`).ReplaceAllString(before, changed)
+	if ctr.Output[poolDetail] == before {
+		t.Fatalf("the listing has no %s", field)
+	}
+}
+
+func TestPoolOverrideRestoreSettlesInterruptedWrite(t *testing.T) {
+	for name, tc := range poolOverrideWrites {
+		t.Run(name, func(t *testing.T) {
+			held := &heldWrite{poolFixtureContainer: overrideFixture(), command: tc.write}
+			p := poolHandle(t, t.Context(), poolFixtureCluster(held, 3), "fixture")
+			var h *PoolPolicyOverrideHandle
+			err := held.interrupt(t, func(ctx context.Context) (err error) { h, err = tc.override(ctx, p); return err })
+			if h == nil || !errors.Is(err, context.Canceled) {
+				t.Fatalf("interrupted override: handle=%v err=%v", h, err)
+			}
+			waiting, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+			defer cancel()
+			if err := h.Restore(waiting); !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("Restore under a running write: %v", err)
+			}
+			held.finish(func() { applyPoolField(t, held.poolFixtureContainer, tc.changed) })
+			if err := h.Restore(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if got := policyMutations(held.poolFixtureContainer); len(got) < 2 || got[0] != tc.write || got[1] != tc.restore {
+				t.Fatalf("writes %v, want %q then %q", got, tc.write, tc.restore)
+			}
+		})
+	}
+}
+
+func TestPoolOverrideRestoreAfterRefusedWrite(t *testing.T) {
+	for _, refusal := range []string{"Error ERANGE: too many PGs\n", "Error EBUSY: creating PGs\n", "Error ENOTSUP: erasure\n", "timed out\n"} {
+		ctr := overrideFixture()
+		cluster := poolFixtureCluster(ctr, 3)
+		wait := cephConnectWait
+		cephConnectWait = 0
+		t.Cleanup(func() { cephConnectWait = wait })
+		p := poolHandle(t, t.Context(), cluster, "fixture")
+		ctr.Fail, ctr.FailReason = "osd pool set fixture pg_num 16", refusal
+		h, err := p.OverridePGCount(t.Context(), 16)
+		if h == nil || err == nil {
+			t.Fatalf("%q: handle=%v err=%v", refusal, h, err)
+		}
+		if err := h.Restore(t.Context()); err != nil {
+			t.Fatalf("%q blocks Restore: %v", refusal, err)
+		}
+	}
+}
+
+func TestPoolOverrideRestoreKeepsLostReply(t *testing.T) {
+	ctr := overrideFixture()
+	p := poolHandle(t, t.Context(), poolFixtureCluster(ctr, 3), "fixture")
+	ctr.Fail, ctr.FailReason = "osd pool set fixture pg_num 16", "Error ETIMEDOUT: no reply\n"
+	h, err := p.OverridePGCount(t.Context(), 16)
+	if h == nil || err == nil {
+		t.Fatalf("lost reply: handle=%v err=%v", h, err)
+	}
+	for range 2 {
+		if err := h.Restore(t.Context()); err == nil {
+			t.Fatal("Restore returned nil although the write can still land")
+		}
+	}
+}
+
+func TestPoolOverrideRestoreAfterPoolRemoval(t *testing.T) {
+	for name, tc := range poolOverrideWrites {
+		for _, reused := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s reused=%t", name, reused), func(t *testing.T) {
+				ctr := overrideFixture()
+				cluster := poolFixtureCluster(ctr, 3)
+				p := poolHandle(t, t.Context(), cluster, "fixture")
+				h, err := tc.override(t.Context(), p)
+				if err != nil {
+					t.Fatal(err)
+				}
+				applyPoolField(t, ctr, tc.changed)
+				p.ident.removed = true
+				present := ctr.Output[poolDetail]
+				// The pool still exists while its listing cannot be read.
+				ctr.Fail = poolDetail
+				if err := h.Restore(t.Context()); err == nil {
+					t.Fatal("an unread listing confirmed the removal")
+				}
+				ctr.Fail = ""
+				ctr.Output[poolDetail] = "[]"
+				if reused {
+					ctr.Output[poolDetail] = strings.Replace(present, `"pool_id":7`, `"pool_id":8`, 1)
+				}
+				writes := len(policyMutations(ctr))
+				if err := h.Restore(t.Context()); err != nil {
+					t.Fatalf("Restore after the removal: %v", err)
+				}
+				if got := policyMutations(ctr); len(got) != writes {
+					t.Fatalf("Restore wrote to another pool: %v", got[writes:])
+				}
+				if cluster.faults.tracks(h.state.token) {
+					t.Fatal("the slot stays held")
+				}
+			})
+		}
+	}
+}
+
 func TestPoolOverrideRestoresPartialReplication(t *testing.T) {
 	ctr := policyFixture("2", "1", "1")
+	ctr.FailReason = refusedWrite
 	p := poolHandle(t, t.Context(), poolFixtureCluster(ctr, 3), "fixture")
 	ctr.Fail = "osd pool set fixture min_size 2"
 	h, err := p.OverrideReplication(t.Context(), 3, 2)
@@ -35,6 +243,7 @@ func TestPoolOverrideRestoresPartialReplication(t *testing.T) {
 
 func TestPoolOverrideRetriesAfterMONMinimumReset(t *testing.T) {
 	ctr := policyFixture("3", "2", "1")
+	ctr.FailReason = refusedWrite
 	cluster := poolFixtureCluster(ctr, 3)
 	cluster.settings.poolMinSize = 1
 	p := poolHandle(t, t.Context(), cluster, "fixture")
@@ -98,6 +307,7 @@ func TestPoolOverridePGTargets(t *testing.T) {
 
 func TestPoolOverrideQuotaOutsideEditReleasesSlot(t *testing.T) {
 	ctr := policyFixture("2", "1", "1")
+	ctr.FailReason = refusedWrite
 	const detail = "osd pool ls detail --format json"
 	original := ctr.Output[detail]
 	p := poolHandle(t, t.Context(), poolFixtureCluster(ctr, 3), "fixture")
@@ -273,7 +483,9 @@ func TestPoolOverrideReplicationSkipsSizeWriteBackWithoutDomains(t *testing.T) {
 func TestPoolOverrideLostRestoreSizeReply(t *testing.T) {
 	for _, outside := range []bool{false, true} {
 		ctr := policyFixture("3", "2", "1")
-		cluster := poolFixtureCluster(ctr, 3)
+		ctr.FailReason = refusedWrite
+		held := &heldWrite{poolFixtureContainer: ctr, command: "osd pool set fixture size 3"}
+		cluster := poolFixtureCluster(held, 3)
 		cluster.settings.poolMinSize = 1
 		p := poolHandle(t, t.Context(), cluster, "fixture")
 		ctr.Fail = "osd pool set fixture min_size 2"
@@ -282,18 +494,17 @@ func TestPoolOverrideLostRestoreSizeReply(t *testing.T) {
 			t.Fatal("expected partial apply")
 		}
 		ctr.Output = policyFixture("2", "1", "1").Output
-		ctr.Fail = "osd pool set fixture size 3"
-		if err := h.Restore(t.Context()); err == nil || errors.Is(err, ErrInvalidRequest) {
+		ctr.Fail = ""
+		if err := held.interrupt(t, h.Restore); !errors.Is(err, context.Canceled) {
 			t.Fatal(err)
 		}
-		// The size change committed despite the error. Only the MON
+		// The size change commits after the caller gave up. Only the MON
 		// default should be accepted as a third minimum.
 		minimum := "1"
 		if outside {
 			minimum = "3"
 		}
-		ctr.Output = policyFixture("3", minimum, "1").Output
-		ctr.Fail = ""
+		held.finish(func() { ctr.Output = policyFixture("3", minimum, "1").Output })
 		err = h.Restore(t.Context())
 		got := policyMutations(ctr)
 		if outside {
@@ -308,6 +519,7 @@ func TestPoolOverrideLostRestoreSizeReply(t *testing.T) {
 
 func TestPoolOverridePreservesOutsideMinimumAcrossFailedWriteBack(t *testing.T) {
 	ctr := policyFixture("3", "1", "1")
+	ctr.FailReason = refusedWrite
 	cluster := poolFixtureCluster(ctr, 3)
 	cluster.settings.poolMinSize = 1
 	p := poolHandle(t, t.Context(), cluster, "fixture")

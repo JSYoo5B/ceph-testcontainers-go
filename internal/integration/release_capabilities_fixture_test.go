@@ -36,6 +36,8 @@ func TestReleaseCapabilityTable(t *testing.T) {
 			first := map[string]int{
 				string(harness.CapabilityCephFSGroupInfo):      4,
 				string(harness.CapabilityCephFSScheduleMonths): 8,
+				string(harness.CapabilityFSVolumeInfo):         4,
+				string(harness.CapabilityKeyRotation):          6,
 			}
 			arrived, within := first[string(id)]
 			for patch := 0; patch <= 8; patch++ {

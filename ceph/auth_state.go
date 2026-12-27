@@ -3,6 +3,8 @@ package ceph
 import (
 	"maps"
 	"slices"
+
+	"github.com/testcontainers/testcontainers-go"
 )
 
 // authState holds the records that the calls changing an auth entry keep
@@ -28,10 +30,12 @@ type authState struct {
 	// the module last confirmed for it. A descriptor with another key, or of a
 	// deleted identity, is stale, also when it is a copy.
 	keys map[string]string
-	// strays holds files with keys in the control container that earlier auth
+	// strays holds, per control container, files with keys that earlier auth
 	// calls could not remove for sure; later ones remove them. A file whose
 	// copy failed stays listed, as true, because Docker may still write it.
-	strays map[string]bool
+	// The container is part of the record, because the first AddMonitor gives
+	// the cluster another control container.
+	strays map[testcontainers.Container]map[string]bool
 	// revocations holds, per client entity, the state of the temporary
 	// revocation that has removed it until its Restore.
 	revocations map[string]*clientRevocationState
@@ -93,24 +97,41 @@ func (a *authState) addSecret(key string) {
 // secretValues returns every kept client key, sorted. mu held.
 func (a *authState) secretValues() []string { return slices.Sorted(maps.Keys(a.secrets)) }
 
-// addStray records a file with a key for later removal; copying means that
-// Docker may still write it. mu held.
-func (a *authState) addStray(path string, copying bool) {
+// addStray records a file with a key in ctr for later removal; copying means
+// that Docker may still write it. mu held.
+func (a *authState) addStray(ctr testcontainers.Container, path string, copying bool) {
 	if a.strays == nil {
-		a.strays = make(map[string]bool)
+		a.strays = make(map[testcontainers.Container]map[string]bool)
 	}
-	a.strays[path] = a.strays[path] || copying
+	if a.strays[ctr] == nil {
+		a.strays[ctr] = make(map[string]bool)
+	}
+	a.strays[ctr][path] = a.strays[ctr][path] || copying
 }
 
-// strayPaths returns the files that earlier calls could not remove, sorted.
-// mu held.
-func (a *authState) strayPaths() []string { return slices.Sorted(maps.Keys(a.strays)) }
-
-// forgetRemovedStrays forgets the files that a removal confirmed, which are
-// all but those whose copy may still complete. mu held.
-func (a *authState) forgetRemovedStrays() {
-	maps.DeleteFunc(a.strays, func(_ string, copying bool) bool { return !copying })
+// strayContainers returns the containers with files that earlier calls could
+// not remove. mu held.
+func (a *authState) strayContainers() []testcontainers.Container {
+	return slices.Collect(maps.Keys(a.strays))
 }
+
+// strayPaths returns the files in ctr that earlier calls could not remove,
+// sorted. mu held.
+func (a *authState) strayPaths(ctr testcontainers.Container) []string {
+	return slices.Sorted(maps.Keys(a.strays[ctr]))
+}
+
+// forgetRemovedStrays forgets the files in ctr that a removal confirmed, which
+// are all but those whose copy may still complete. mu held.
+func (a *authState) forgetRemovedStrays(ctr testcontainers.Container) {
+	maps.DeleteFunc(a.strays[ctr], func(_ string, copying bool) bool { return !copying })
+	if len(a.strays[ctr]) == 0 {
+		delete(a.strays, ctr)
+	}
+}
+
+// dropStrays forgets every file in ctr, which no longer exists. mu held.
+func (a *authState) dropStrays(ctr testcontainers.Container) { delete(a.strays, ctr) }
 
 // revocation returns the temporary revocation of entity, or nil. mu held.
 func (a *authState) revocation(entity string) *clientRevocationState {
@@ -165,11 +186,11 @@ type authLedgerState struct {
 	daemonExecs daemonExecutor
 }
 
-// addAuthStray records a control-container file with a key that a caller
+// addAuthStray records a file with a key in the container ctr that a caller
 // outside the ledger could not remove for sure, so that later auth calls
 // remove it; see authState.addStray. The caller holds c.mu.
-func (c *Container) addAuthStray(path string, copying bool) {
-	c.authLedger().authRecords.addStray(path, copying)
+func (c *Container) addAuthStray(ctr testcontainers.Container, path string, copying bool) {
+	c.authLedger().authRecords.addStray(ctr, path, copying)
 }
 
 // authLedger returns the ledger of the cluster's auth records. The caller
