@@ -437,7 +437,7 @@ func TestECReportParsing(t *testing.T) {
 
 func TestECPrimaryLogRefusal(t *testing.T) {
 	row := harness.ReleaseCapabilities[harness.CapabilityPGLog]
-	for _, version := range []string{"17.2.7", "17.2.9", "18.2.9"} {
+	for _, version := range []string{"17.2.10", "17.2.9", "18.2.9"} {
 		if _, err := harness.ClassifyRelease(row, version); err == nil {
 			t.Errorf("inferred %s", version)
 		}

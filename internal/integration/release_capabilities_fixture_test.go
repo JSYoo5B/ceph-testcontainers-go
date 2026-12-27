@@ -24,6 +24,21 @@ func TestReleaseCapabilityTable(t *testing.T) {
 		if (row.Detect == nil) == (row.Releases == nil) {
 			t.Fatalf("capability %q must be either detected or classified by release", id)
 		}
+		if row.Detect == nil {
+			want := false
+			switch id {
+			case harness.CapabilityBlueFSReservedLabels, harness.CapabilityLargeWAL, harness.CapabilityBlueFSHexExpansion,
+				harness.CapabilityMONProcessAge, harness.CapabilityHeldReconnect, harness.CapabilityManagerDenialWithMethods,
+				harness.CapabilityRGWQueue, harness.CapabilityRGWUserRateLimit:
+				want = true
+			}
+			for patch := 0; patch <= 8; patch++ {
+				version := "17.2." + strconv.Itoa(patch)
+				if got, err := harness.ClassifyRelease(row, version); err != nil || got != want {
+					t.Fatalf("%s on %s: got %v, %v, want %v", id, version, got, err, want)
+				}
+			}
+		}
 		for _, major := range []int{19, 20, 21} {
 			if _, listed := row.Releases[major]; row.Releases != nil && !listed {
 				t.Fatalf("capability %q has no expectation for supported Ceph %d", id, major)
@@ -82,7 +97,7 @@ func TestReleaseCapabilityTable(t *testing.T) {
 					t.Fatalf("%s on %s: got %v, %v, want %v", id, version, got, err, want)
 				}
 			}
-			for _, version := range []string{"17.2.7", "17.2.9", "18.2.9"} {
+			for _, version := range []string{"17.2.9", "17.2.10", "18.2.9"} {
 				if _, err := harness.ClassifyRelease(row, version); err == nil {
 					t.Fatalf("%s inferred %s", id, version)
 				}
@@ -93,7 +108,7 @@ func TestReleaseCapabilityTable(t *testing.T) {
 					t.Fatalf("%s on %s: got %v, %v, want %v", id, version, got, err, want)
 				}
 			}
-			for _, version := range []string{"17.2.7", "17.2.9", "18.2.9"} {
+			for _, version := range []string{"17.2.9", "17.2.10", "18.2.9"} {
 				if _, err := harness.ClassifyRelease(row, version); err == nil {
 					t.Fatalf("%s inferred %s", id, version)
 				}
@@ -108,7 +123,7 @@ func TestReleaseCapabilityTable(t *testing.T) {
 					t.Fatalf("%s Quincy: got %v, %v", id, got, err)
 				}
 			}
-			for _, version := range []string{"17.2.7", "17.2.9", "18.2.9"} {
+			for _, version := range []string{"17.2.9", "17.2.10", "18.2.9"} {
 				if _, err := harness.ClassifyRelease(row, version); err == nil {
 					t.Fatalf("%s inferred %s", id, version)
 				}
