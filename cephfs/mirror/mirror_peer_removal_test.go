@@ -735,3 +735,45 @@ func TestCephFSPeerRemovalProductionJoinedDaemonGuardOverridesEarlierQuery(t *te
 		t.Fatalf("later guard hidden behind earlier member query: %+v %v", st, err)
 	}
 }
+
+// A removal that fails before its first peer_remove leaves nothing to
+// reconcile, so it must not be retained: a retry checks the cohort again and
+// the fixture's other calls are not refused.
+func TestCephFSPeerRemovalUnsentRequestIsNotRetained(t *testing.T) {
+	m, s, _, a, b := newPeerRemovalFixture()
+	addition := &DirectoryAddition{scope: &cephFSOriginalScope{mirror: m, peerID: m.peer.id, generation: m.ops.peerGeneration}, directory: "/owned", registered: true}
+	m.ops.directoryAddition = addition
+	// The identity reads before the send are the scope capture, both policy
+	// reads of the preflight and the read that precedes the request.
+	reads := 0
+	failing := func(ctx context.Context) ([2]string, error) {
+		if reads++; reads == 4 {
+			return [2]string{}, errPeerRemovalTransport
+		}
+		return peerRemovalClusterReader(ctx)
+	}
+	r, err := m.beginPeerRemoval(t.Context(), cephFSObserverDraftPeer, failing)
+	if r != nil || !errors.Is(err, errPeerRemovalTransport) || reads != 4 || s.removals != 0 || m.ops.peerRemoval != nil {
+		t.Fatalf("unsent removal was retained: receipt=%v err=%v reads=%d removals=%d", r, err, reads, s.removals)
+	}
+	if addition.superseded {
+		t.Fatal("unsent removal superseded a completed directory addition")
+	}
+	if err := m.ops.guardAnyPending(); err != nil {
+		t.Fatalf("unsent removal blocks other mirror calls: %v", err)
+	}
+	a.state.Running = false
+	r, err = m.beginPeerRemoval(t.Context(), cephFSObserverDraftPeer, peerRemovalClusterReader)
+	if r != nil || !errors.Is(err, errCephFSObservationGuard) || s.removals != 0 || m.ops.guardAnyPending() != nil {
+		t.Fatalf("retry skipped the cohort check: receipt=%v err=%v removals=%d", r, err, s.removals)
+	}
+	a.state.Running = true
+	r, err = m.beginPeerRemoval(t.Context(), cephFSObserverDraftPeer, peerRemovalClusterReader)
+	if r == nil || err != nil || s.removals != 1 || m.ops.peerRemoval != r || !addition.superseded {
+		t.Fatalf("complete cohort was not removed: receipt=%v err=%v removals=%d", r, err, s.removals)
+	}
+	drainPeerRemovalDaemons(a, b)
+	if status, err := r.Status(t.Context()); err != nil || !status.Drained {
+		t.Fatalf("drain after retry: %+v %v", status, err)
+	}
+}

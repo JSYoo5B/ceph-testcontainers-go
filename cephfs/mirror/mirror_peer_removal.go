@@ -49,6 +49,9 @@ type PeerRemovalDaemonStatus struct {
 // remove a replacement peer.
 // Stopped/zero-daemon and partial cohorts are refused before mutation; RemovePeer
 // retains its existing policy-request contract for those topologies.
+// An error before the removal is sent, with the peer still registered, returns
+// a nil receipt and leaves nothing pending: other mirror calls stay available,
+// and a retry checks the whole cohort again.
 // The same UUID can be retried after an uncertain response. Rebootstrap and
 // expansion are refused while this explicit receipt lacks a drain proof.
 // External native policy and direct container lifecycle writers must not race
@@ -106,10 +109,27 @@ func (mirror *Container) beginPeerRemoval(ctx context.Context, id string, readCl
 	if err := r.preflight(ctx); err != nil {
 		return nil, err
 	}
-	// Register BEFORE mutation; a lost CLI response cannot erase the intent.
-	mirror.ops.supersedePeerDirectoryAddition(id)
-	mirror.ops.peerRemoval = r
-	return r, r.resume(ctx)
+	if err := r.resume(ctx); err != nil {
+		if mirror.ops.peerRemoval != r {
+			// Nothing was sent, so there is no request to reconcile.
+			return nil, err
+		}
+		return r, err
+	}
+	return r, nil
+}
+
+// retain registers the removal with its fixture. resume calls it before the
+// native request, so a lost CLI response cannot erase the intent, and not
+// earlier, so a removal that was never sent neither blocks the fixture nor
+// lets a retry skip the cohort check of preflight. Container.mu is held.
+func (r *PeerRemoval) retain() {
+	ops := &r.scope.mirror.ops
+	if ops.peerRemoval == r {
+		return
+	}
+	ops.supersedePeerDirectoryAddition(r.scope.peerID)
+	ops.peerRemoval = r
 }
 
 // resumeRetained continues the peer removal already registered for this peer:
@@ -178,6 +198,7 @@ func (r *PeerRemoval) resume(ctx context.Context) error {
 		return err
 	}
 	if !fsPresent {
+		r.retain()
 		r.scope.mirror.peer.id = ""
 		if present {
 			return cephFSObserveQuery("wait for CephFS manager peer policy convergence", nil)
@@ -190,6 +211,7 @@ func (r *PeerRemoval) resume(ctx context.Context) error {
 	if r.requestAcknowledged {
 		return cephFSObserveQuery("wait for acknowledged CephFS peer removal policy convergence", nil)
 	}
+	r.retain()
 	if _, err := r.scope.pair.source.Ceph(ctx, "fs", "snapshot", "mirror", "peer_remove", r.scope.pair.sourceFilesystem, r.scope.peerID); err != nil {
 		return cephFSObserveQuery("remove original CephFS mirror peer", err)
 	}
