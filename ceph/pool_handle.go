@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/mutation"
 )
 
 // errStalePool marks an operation through a Pool handle that no longer
@@ -91,6 +93,9 @@ type poolAdmission struct {
 	// state reads the native state; otherwise only that the handle did not
 	// remove its pool is checked.
 	state bool
+	// unidentified leaves the check of the pool's identity to the caller,
+	// for a restoration that accepts a removed pool.
+	unidentified bool
 }
 
 // admittedPool is an admitted operation: the cluster, the bounded context
@@ -102,6 +107,20 @@ type admittedPool struct {
 	state  PoolState
 	unlock func()
 	cancel context.CancelFunc
+	// fence owns the writes of a policy override until their reply; it is nil
+	// for a one-way setter.
+	fence *mutation.Fence
+}
+
+// write sends one native policy write. A write under a fence outlives a
+// canceled caller, and the fence keeps it until its reply. The caller holds
+// Container.mu.
+func (a admittedPool) write(args ...string) error {
+	if a.fence == nil {
+		_, err := a.c.conn().ceph(a.ctx, args...)
+		return err
+	}
+	return a.fence.Record(a.c.overrideCommand(a.ctx, args...))
 }
 
 func (a admittedPool) release() { a.unlock(); a.cancel() }
@@ -142,9 +161,11 @@ func (p *Pool) lockOperation(ctx context.Context, rule poolAdmission) (admittedP
 		ctx, admitted.cancel = context.WithTimeout(ctx, c.settings.startupTimeout)
 	}
 	admitted.ctx = ctx
-	if !rule.state {
+	switch {
+	case rule.unidentified:
+	case !rule.state:
 		err = p.matchLocked(name, -1)
-	} else {
+	default:
 		admitted.state, err = poolCatalog{c.conn()}.handleState(ctx, name, p)
 	}
 	if err != nil {
@@ -449,7 +470,7 @@ func (admitted admittedPool) setPGCount(pgNum int) error {
 		if err := (poolCatalog{c.conn()}).checkID(ctx, pool); err != nil {
 			return unwrittenIf(err, i > 0)
 		}
-		if _, err := c.conn().ceph(ctx, "osd", "pool", "set", name, setting, strconv.Itoa(pgNum)); err != nil {
+		if err := admitted.write("osd", "pool", "set", name, setting, strconv.Itoa(pgNum)); err != nil {
 			return fmt.Errorf("set pool %q %s target (earlier settings may have changed): %w", name, setting, err)
 		}
 	}
@@ -591,14 +612,14 @@ func (admitted admittedPool) writePlacement(plan placementPlan) error {
 		return unwrittenIf(err, false)
 	}
 	if !plan.exists {
-		if _, err := c.conn().ceph(ctx, replicatedCRUSHRuleCommand(plan.desired, plan.rule)...); err != nil {
+		if err := admitted.write(replicatedCRUSHRuleCommand(plan.desired, plan.rule)...); err != nil {
 			return fmt.Errorf("create placement rule for pool %q: %w", name, err)
 		}
 	}
 	if err := (poolCatalog{c.conn()}).checkID(ctx, pool); err != nil {
 		return unwrittenIf(err, !plan.exists)
 	}
-	if _, err := c.conn().ceph(ctx, "osd", "pool", "set", name, "crush_rule", plan.rule); err != nil {
+	if err := admitted.write("osd", "pool", "set", name, "crush_rule", plan.rule); err != nil {
 		return fmt.Errorf("set pool %q CRUSH rule %q: %w", name, plan.rule, err)
 	}
 	return nil
@@ -643,7 +664,7 @@ func (admitted admittedPool) setQuota(quota PoolQuota) error {
 			return unwrittenIf(err, wrote)
 		}
 		wrote = true
-		if _, err := c.conn().ceph(ctx, "osd", "pool", "set-quota", name, setting.name, strconv.FormatUint(setting.desired, 10)); err != nil {
+		if err := admitted.write("osd", "pool", "set-quota", name, setting.name, strconv.FormatUint(setting.desired, 10)); err != nil {
 			return fmt.Errorf("set pool %q %s quota (earlier settings may have changed): %w", name, setting.name, err)
 		}
 	}
@@ -738,7 +759,7 @@ func (admitted admittedPool) writeReplication(replicas, minSize int, pending map
 		if setting.name == "size" && setting.desired == 1 {
 			args = append(args, "--yes-i-really-mean-it")
 		}
-		_, err := c.conn().ceph(ctx, args...)
+		err := admitted.write(args...)
 		if pending != nil && setting.name == "size" {
 			// Until the write is confirmed, either the previous reset or
 			// the new one can be visible on the next Restore.

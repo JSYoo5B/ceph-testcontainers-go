@@ -19,6 +19,9 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 )
 
+// unpullableImage names a registry that no process serves.
+const unpullableImage = "localhost:1/missing/ceph:none"
+
 // TestMonitorOfflineTools edits and restores an acknowledged config-key value
 // in one offline MON store, then checks the retained monmap, quorum and value
 // after reopening. The CLI and tool use separate containers; the tool gets no
@@ -86,6 +89,11 @@ func testMonitorOfflineTools(t *testing.T, host bool) {
 		}
 		if _, err := mon.Replace(ctx); !errors.Is(err, ceph.ErrInvalidRequest) {
 			t.Fatalf("stale MON accepted Replace: %v", err)
+		}
+		// A failed image pull comes before the create request, so the handle
+		// stays usable for a tool and for the Reopen below.
+		if next, err := detached.Reopen(ctx, ceph.DaemonOptions{}.WithImage(unpullableImage)); next != nil || err == nil || !strings.Contains(err.Error(), "create MON") {
+			t.Fatalf("Reopen from an image that cannot be pulled: %v %v", next, err)
 		}
 		tool, err := detached.OpenOfflineTool(ctx, toolImage)
 		if err != nil {
@@ -193,6 +201,13 @@ func testMonitorOfflineTools(t *testing.T, host bool) {
 		if got := strings.TrimSpace(string(native("ceph", "config-key", "get", key).Stdout)); got != value {
 			t.Fatalf("recovered config-key %q", got)
 		}
+	}
+	failed, err := cluster.AddMonitor(ctx, "d", ceph.DaemonOptions{}.WithImage(unpullableImage))
+	if failed == nil || err == nil || !strings.Contains(err.Error(), "create MON") {
+		t.Fatalf("AddMonitor from an image that cannot be pulled: %v %v", failed, err)
+	}
+	if err := failed.Remove(ctx); err != nil {
+		t.Fatalf("remove the MON whose image could not be pulled: %v", err)
 	}
 	t.Logf("MON_OFFLINE_RECOVERY tool=%s host=%v fsid=%s monitors=3", toolImage, host, before.MonMap.FSID)
 	if !host {

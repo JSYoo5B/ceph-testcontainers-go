@@ -266,8 +266,10 @@ func (serviceHooks) ServiceImage(c *Container, role string) string {
 // SettleClient settles the client's identity and refuses a descriptor that is
 // not its current one. A descriptor of an identity that the service deleted
 // is only settled, for the service's own reconciliation. The caller holds the
-// cluster mutex.
+// cluster mutex, so the startup timeout bounds the call.
 func (serviceHooks) SettleClient(ctx context.Context, c *Container, client *ClientConfig) error {
+	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
+	defer cancel()
 	if err := c.authLedger().settleClient(ctx, client.name); err != nil {
 		return err
 	}

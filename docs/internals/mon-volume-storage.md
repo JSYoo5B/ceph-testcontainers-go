@@ -86,7 +86,7 @@ Rules:
 2. A store is `fresh` until its first generation passes the same readiness check
    the MON has (admin socket for an added MON, `ceph status` for the first).
    A `fresh` store holds no state anyone needs. After a failed first start with
-   a confirmed-gone container, it is discarded and the retry creates a new
+   a confirmed-gone container, or without a create request, it is discarded and the retry creates a new
    record and volume. This keeps the host-port retry loop of `AddMonitor` and
    `runMonitor` from reusing bytes an interrupted mkfs may have left behind.
 3. A `bound` store is never silently replaced. If a later start finds the
@@ -99,7 +99,9 @@ Rules:
 5. An unknown creation outcome (no container returned, or a reply lost) keeps
    the attachment pending-unknown. The store cannot be released, discarded or
    reopened until the label scan of `Terminate` settles it. Creation is never
-   replayed.
+   replayed. A failure before the create request, such as one of the admin
+   socket cleanup, the host port reservation or the image pull, is known to
+   have created nothing: it takes the attachment back.
 
 ## Lock position and release order
 
@@ -165,8 +167,12 @@ container in between.
 - `StartGeneration`: the first generation formats a new store, a later one
   requires it. The pending attachment is published before the container is
   created, and an ID returned with an error is recorded. An unknown outcome is
-  never replayed. A first generation that reaches its ready check marks the
-  store ready (`ready`).
+  never replayed. A failure that `Create` marks with `NotRequested` came before
+  the create request: the attachment is taken back (`withdraw`), and a first
+  generation's store is `created` again, which `discardFresh` accepts.
+  `monitorGenerations.Create` tells the two apart with a pre-create hook, which
+  testcontainers runs after the image pull and right before the request. A
+  first generation that reaches its ready check marks the store ready (`ready`).
 - `StopGeneration`: records the removal request on the attachment
   (`RemoveRequested`), removes the container and clears the attachment only
   after `confirmGone`. An attachment with an unknown creation outcome is left

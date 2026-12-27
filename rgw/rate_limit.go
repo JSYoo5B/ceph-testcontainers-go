@@ -234,8 +234,9 @@ func (u *User) overrideRateLimit(ctx context.Context, scope RateLimitScope, limi
 // with new requests before relying on unthrottled access.
 //
 // Restore waits for canceled writes to finish before reading the policy.
-// A transport failure or native execution timeout can lose the completion
-// reply. In that case restoration keeps ownership and returns an error, even
+// A write that exited with an error has finished, so Restore reads the policy
+// and continues from it. A transport failure, a signal or a native execution
+// or RADOS operation timeout can lose the completion reply. In that case restoration keeps ownership and returns an error, even
 // if the local process has stopped; terminate the disposable cluster.
 //
 //purpose:condition,lifetime

@@ -6,6 +6,7 @@ import (
 	"io"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -341,12 +342,10 @@ func TestPlacementUnstoppedUpdateCannotOverwriteSubsequentStaging(t *testing.T) 
 			t.Fatalf("lost staging update: %v", err)
 		}
 		if anotherHandle {
-			config := testConfig()
-			config.Name = "other"
-			p, err = create(t.Context(), g.Core, config)
-			if err != nil {
-				t.Fatal(err)
-			}
+			// The fence belongs to the cluster and realm, not to one handle.
+			other := *p
+			other.activation = &activationState{period: p.activation.period}
+			p = &other
 		}
 		f.Calls = nil
 		if err := apply(t.Context(), g.Core, p); err == nil {
@@ -399,5 +398,123 @@ func TestPlacementRejectsUnrelatedPeriodLineageAfterReadFailure(t *testing.T) {
 		if ctr.commits != 1 || !reflect.DeepEqual(before, gwtest.Clone(f.CurrentPeriod)) {
 			t.Fatal("foreign period was overwritten")
 		}
+	}
+}
+
+// mutations returns the commands of f that change zonegroups, zones or periods.
+func mutations(f *gwtest.PlacementContainer) (changes []string) {
+	for _, args := range f.Calls {
+		switch command := strings.Join(gwtest.Command(args), " "); command {
+		case "zonegroup placement add", "zone placement add", "period update", "period commit":
+			changes = append(changes, command)
+		}
+	}
+	return changes
+}
+
+func otherConfig(name string) Config {
+	config := testConfig()
+	config.Name = name
+	return config
+}
+
+func TestCreateRequiresTheEarlierRealmChangeToBeApplied(t *testing.T) {
+	g, f := realmPlacementFixture()
+	first, err := create(t.Context(), g.Core, testConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Calls = nil
+	second, err := create(t.Context(), g.Core, otherConfig("zoned"))
+	if !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "apply the earlier") || second != nil || len(mutations(f)) != 0 {
+		t.Fatalf("Create before the first Apply = %v, %v, changes %v", second, err, mutations(f))
+	}
+	if err := apply(t.Context(), g.Core, first); err != nil {
+		t.Fatalf("the refused Create kept the first placement from its publication: %v", err)
+	}
+	second, err = create(t.Context(), g.Core, otherConfig("zoned"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := apply(t.Context(), g.Core, second); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A failed Apply of a sync group can leave its staging period although the
+// group was removed, so that the stored zonegroup equals the committed one.
+func TestCreateRequiresAStagedRealmChangeToBeTakenBack(t *testing.T) {
+	g, f := realmPlacementFixture()
+	f.StagingPeriod = gwtest.Clone(f.CurrentPeriod)
+	f.StagingPeriod["id"] = "realm-id:staging"
+	group := f.StagingPeriod["period_map"].(map[string]any)["zonegroups"].([]any)[0].(map[string]any)
+	group["sync_policy"] = map[string]any{"groups": []any{map[string]any{"id": "removed", "status": "allowed"}}}
+	stored, mapping, staged := gwtest.Clone(f.Group), gwtest.Clone(f.Zone), gwtest.Clone(f.StagingPeriod)
+	p, err := create(t.Context(), g.Core, testConfig())
+	if !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "staging period") || p != nil || len(mutations(f)) != 0 {
+		t.Fatalf("Create over a staged change = %v, %v, changes %v", p, err, mutations(f))
+	}
+	if !reflect.DeepEqual(stored, gwtest.Clone(f.Group)) || !reflect.DeepEqual(mapping, gwtest.Clone(f.Zone)) || !reflect.DeepEqual(staged, gwtest.Clone(f.StagingPeriod)) {
+		t.Fatal("the refused Create changed the zonegroup, the zone or the staging period")
+	}
+	// The removed group's Apply restores the staging period to the current one.
+	f.StagingPeriod = gwtest.Clone(f.CurrentPeriod)
+	f.StagingPeriod["id"] = "realm-id:staging"
+	if p, err = create(t.Context(), g.Core, testConfig()); err != nil {
+		t.Fatal(err)
+	}
+	if err := apply(t.Context(), g.Core, p); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCreateRequiresEveryRealmZonegroupToBeApplied(t *testing.T) {
+	g, f := realmPlacementFixture()
+	f.OtherGroup = map[string]any{"id": "other-group", "realm_id": "realm-id", "placement_targets": []any{}}
+	periodMap := f.CurrentPeriod["period_map"].(map[string]any)
+	periodMap["zonegroups"] = append(periodMap["zonegroups"].([]any), gwtest.Clone(f.OtherGroup))
+	f.OtherGroup["api_name"] = "changed"
+	if p, err := create(t.Context(), g.Core, testConfig()); !errors.Is(err, ceph.ErrInvalidRequest) || p != nil || len(mutations(f)) != 0 {
+		t.Fatalf("Create beside another changed zonegroup = %v, %v, changes %v", p, err, mutations(f))
+	}
+	delete(f.OtherGroup, "api_name")
+	p, err := create(t.Context(), g.Core, testConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The other zonegroup changes after the creation: Apply has to notice
+	// before period update stores a staging period with both changes.
+	f.OtherGroup["api_name"], f.Calls = "changed", nil
+	if err := apply(t.Context(), g.Core, p); !errors.Is(err, ceph.ErrInvalidRequest) || f.StagingPeriod != nil || len(mutations(f)) != 0 {
+		t.Fatalf("Apply = %v, staging %v, changes %v", err, f.StagingPeriod, mutations(f))
+	}
+	delete(f.OtherGroup, "api_name")
+	if err := apply(t.Context(), g.Core, p); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDestinationHandlesPrecedeTheSourcePublication(t *testing.T) {
+	g, f := realmPlacementFixture()
+	f.CurrentPeriod["master_zone"] = "source-zone"
+	for _, name := range []string{"tiered", "zoned"} {
+		if _, err := create(t.Context(), g.Core, otherConfig(name)); err != nil {
+			t.Fatalf("destination handle %s: %v", name, err)
+		}
+	}
+}
+
+func TestStandaloneGatewayTakesSeveralPlacementsBeforeActivation(t *testing.T) {
+	g, _ := newRGWPlacementFixture()
+	var last *Placement
+	for _, name := range []string{"tiered", "zoned"} {
+		p, err := create(t.Context(), g.Core, otherConfig(name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		last = p
+	}
+	if err := apply(t.Context(), g.Core, last); err != nil {
+		t.Fatal(err)
 	}
 }

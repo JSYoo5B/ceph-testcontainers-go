@@ -210,14 +210,14 @@ class SelectTests(unittest.TestCase):
     def test_batches_category_batches_profiles_and_ids_resolve_to_runtime_profiles(self):
         selected = command.select(self.request([
             "network_delay", "multicluster/rbd_mirror_bandwidth",
-            "optional/native_rgw_translation/internal-integration", "environment-sdk_network-2956058c"]),
+            "optional/native_example/internal-integration", "environment-sdk_network-2956058c"]),
             self.vocabulary)
         self.assertTrue(selected["accepted"], selected)
         self.assertEqual(selected["profiles"].split(","), sorted([
             "short-network_delay-0a1b2c3d", "multicluster-rbd_mirror_bandwidth-4e5f6a7b",
-            "optional-native_rgw_translation-8c9d0e1f", "environment-sdk_network-2956058c"]))
+            "optional-native_example-8c9d0e1f", "environment-sdk_network-2956058c"]))
         self.assertEqual(selected["batches"], ["environment/sdk_network", "multicluster/rbd_mirror_bandwidth",
-                                               "optional/native_rgw_translation", "short/network_delay"])
+                                               "optional/native_example", "short/network_delay"])
         # Without "on", the default release runs.
         self.assertEqual(selected["releases"], ["20.2.4"])
 
@@ -274,7 +274,7 @@ class SelectTests(unittest.TestCase):
                          {key: value for key, value in second.items() if key != "context"})
 
     def test_a_long_selection_is_cut_within_the_bound_and_keeps_the_comment(self):
-        names = ["short/network_delay", "multicluster/rbd_mirror_bandwidth", "optional/native_rgw_translation",
+        names = ["short/network_delay", "multicluster/rbd_mirror_bandwidth", "optional/native_example",
                  "environment/sdk_network"]
         contexts = set()
         for comment in (COMMENT, 4000000002, 2**63 - 1):

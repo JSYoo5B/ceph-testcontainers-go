@@ -144,8 +144,17 @@ applied, the call returns `ceph.ErrInvalidRequest`. An addition is refused
 before it creates a zone or zonegroup, and a removal before it stops the
 gateway or changes the zonegroup.
 
+Apply one kind of change before you create the other. `CreateSyncGroup` for a
+zonegroup, and a later change of such a group, return `ceph.ErrInvalidRequest`
+while a created placement is not applied, and `placement.Create` on the
+metadata master does the same while a sync group is not applied. Several
+zonegroup sync groups can wait together, because one `Apply` publishes them all.
+
 An `Apply` that returns an error can still have committed its period. Retry it
-on the same handle until it succeeds. Once a zonegroup sync group is applied,
+on the same handle until it succeeds. If you change or remove the group in the
+meantime, the next zonegroup `Apply` still recognizes the period that the
+fixture published, and it restarts the gateways again for the period that it
+commits. Once a zonegroup sync group is applied,
 the three calls also return `ceph.ErrInvalidRequest` while the committed period
 holds a policy change that the fixture did not record, such as one from an
 unfinished `Apply` or from another client.

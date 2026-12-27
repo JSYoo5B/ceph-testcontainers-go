@@ -78,8 +78,59 @@ func rgwExternalKMS(t *testing.T) {
 		f.ReadExact(t, f.WrongCA, "same gateway restarted after replacing its Vault CA")
 		t.Logf("SSE-KMS over verified HTTPS on both legs; Vault audit allowed=%d denied=%d", counts["tc/data/allowed"], counts["tc/data/denied"])
 	})
+	t.Run("sse-s3", func(t *testing.T) { rgwExternalSSES3(t, ctx, f) })
 
 	f.Close(t)
+}
+
+// rgwExternalSSES3 runs the SSE-S3 half of the recipe: a bucket with default
+// encryption encrypts an object whose request names no encryption, reads its
+// exact bytes back and takes its own Transit key from Vault, named by the
+// bucket ID. What happens to the key when the bucket is deleted differs
+// between releases, so the bucket's removal checks only the control key.
+func rgwExternalSSES3(t *testing.T, ctx context.Context, f *harness.RGWExternalKMS) {
+	const bucket = "tc-sse-s3"
+	signed := func(method, path string, body []byte, want int) harness.RGWBackendResponse {
+		t.Helper()
+		response := harness.RGWBackendSigned(t, ctx, f.Trusted, "s3", method, "/"+bucket+path, body, nil)
+		harness.RGWBackendRequire(t, response, want)
+		return response
+	}
+	signed(http.MethodPut, "", nil, http.StatusOK)
+	signed(http.MethodPut, "?encryption", []byte(`<ServerSideEncryptionConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Rule><ApplyServerSideEncryptionByDefault><SSEAlgorithm>AES256</SSEAlgorithm></ApplyServerSideEncryptionByDefault></Rule></ServerSideEncryptionConfiguration>`), http.StatusOK)
+	data := bytes.Repeat([]byte("sse-s3-default-encryption\n"), 4096)
+	put := signed(http.MethodPut, "/object", data, http.StatusOK)
+	read := signed(http.MethodGet, "/object", nil, http.StatusOK)
+	for _, response := range []harness.RGWBackendResponse{put, read} {
+		if response.Headers.Get("X-Amz-Server-Side-Encryption") != "AES256" {
+			t.Fatal("bucket default encryption did not select SSE-S3")
+		}
+	}
+	if !bytes.Equal(read.Body, data) {
+		t.Fatal("SSE-S3 read changed bytes")
+	}
+	var stats harness.RGWBackendBucket
+	if err := json.Unmarshal(harness.RGWBackendAdmin(t, ctx, f.Gateways[0], "bucket", "stats", "--bucket", bucket), &stats); err != nil || stats.ID == "" {
+		t.Fatalf("SSE-S3 bucket native identity unavailable: %v", err)
+	}
+	var listed struct {
+		Data struct {
+			Keys []string `json:"keys"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(f.Vault.Call(t, ctx, "LIST", "/v1/tctransit/keys", nil, http.StatusOK), &listed); err != nil {
+		t.Fatalf("decode Transit key listing: %v", err)
+	}
+	want := []string{stats.ID, harness.RGWSSES3Control}
+	slices.Sort(want)
+	slices.Sort(listed.Data.Keys)
+	if !slices.Equal(listed.Data.Keys, want) {
+		t.Fatalf("Transit keys = %v, want the bucket ID and the control key %v", listed.Data.Keys, want)
+	}
+	signed(http.MethodDelete, "/object", nil, http.StatusNoContent)
+	signed(http.MethodDelete, "", nil, http.StatusNoContent)
+	f.Vault.Call(t, ctx, http.MethodGet, "/v1/tctransit/keys/"+harness.RGWSSES3Control, nil, http.StatusOK)
+	t.Log("SSE-S3 bucket default encryption: exact bytes, one Transit key named by the bucket ID")
 }
 
 // rgwKMSAuditSources rejects every selected-key read from the wrong-CA peer,

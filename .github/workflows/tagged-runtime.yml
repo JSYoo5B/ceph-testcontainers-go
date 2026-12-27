@@ -19,10 +19,6 @@ on:
         description: Comma-separated runtime profile IDs of any category or optional batch, from a pull request comment command (selected only)
         default: ''
         type: string
-      rgw_image:
-        description: Existing RGW role override for explicitly requested regressions
-        default: ''
-        type: string
       periodic_full:
         description: Apply the representative's release limits to each network
         type: boolean
@@ -427,7 +423,6 @@ jobs:
           SCENARIO_CATEGORY: ${{ matrix.category }}
           SCENARIO_BATCH: ${{ matrix.batch }}
           SCENARIO_PACKAGE: ${{ matrix.package }}
-          CEPH_TEST_RGW_IMAGE: ${{ inputs.rgw_image || env.CEPH_TEST_RGW_IMAGE }}
           # Empty for a batch whose tests declare no network modes. Another
           # mode than the batch's default runs only the tests that declare it.
           CEPH_TEST_NETWORK: ${{ matrix.network }}
@@ -451,7 +446,6 @@ jobs:
           SCENARIO_CATEGORY: ${{ matrix.category }}
           SCENARIO_BATCH: ${{ matrix.batch }}
           SCENARIO_PACKAGE: ${{ matrix.package }}
-          CEPH_TEST_RGW_IMAGE: ${{ inputs.rgw_image || env.CEPH_TEST_RGW_IMAGE }}
           CEPH_TEST_NETWORK: ${{ matrix.network }}
           SCENARIO_TESTS: ${{ matrix.tests }}
           SCENARIO_BUG_COMPATIBILITY: ${{ inputs.bug_compatibility }}

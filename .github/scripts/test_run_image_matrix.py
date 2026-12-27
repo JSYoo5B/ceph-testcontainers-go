@@ -616,8 +616,7 @@ class MatrixTests(unittest.TestCase):
                            + " (1.23s)\n" for i in indexes) + "PASS\nok\t" + MODULE + "/" + package + "\t2.34s\n"
 
         root, fs, rbd, rgw = runner.EXPECTED_PACKAGES
-        good = (block(root, [0, 4]) + block(fs, [2, 7]) + empty("experiments/cephfs_fscrypt")
-                + empty("harness") + block(rbd, [1, 5, 6]) + block(rgw, [3, 8]))
+        good = (block(root, [0, 4]) + block(fs, [2, 7]) + empty("harness") + block(rbd, [1, 5, 6]) + block(rgw, [3, 8]))
         path = self.write("recursive.log", good)
         result = runner.completed_tests(path, MODULE)
         self.assertTrue(result["passed"], result)

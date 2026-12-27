@@ -34,15 +34,43 @@ type authFence struct {
 	// runs. handedDone means that the rotation to handedKey has finished.
 	handedKey, handedTo string
 	handedDone          bool
-	// clients holds the files in the control container in which the clients
-	// of MON commands that may still apply stored their messenger nonces; the
-	// next call settles the MONs for them first.
-	clients []string
+	// clients holds the clients of MON commands that may still apply; the next
+	// call settles the MONs for them first.
+	clients []mutationClient
 	// running holds the commands that were not confirmed to have ended.
 	running []rotationRun
 	// transition is a change of a client's auth entry whose outcome is not
 	// known yet.
 	transition *clientTransition
+}
+
+// containerFile is a file in the container that it was written in. The cluster
+// may select another control container later, in which the file is missing.
+type containerFile struct {
+	ctr  testcontainers.Container
+	path string
+}
+
+// mutationClient is a MON client that sent an auth change, or may have.
+type mutationClient struct {
+	// containerFile is where the client stores its messenger nonce.
+	containerFile
+	// nonces holds the messenger nonces of the sessions that may be the
+	// client's, by which every MON lists them. It is nil while unknown, and
+	// empty for a client that never connected.
+	nonces map[uint64]bool
+	// lost means that the container was removed before the nonce was read.
+	lost bool
+}
+
+// containerRemoved reports whether Docker confirms that ctr no longer exists,
+// which also means that no process of it runs any more.
+func containerRemoved(ctx context.Context, ctr testcontainers.Container) (bool, error) {
+	_, err := ctr.State(ctx)
+	if errdefs.IsNotFound(err) {
+		return true, nil
+	}
+	return false, err
 }
 
 // monitorMutationScript sends one MON command through librados. Before it
@@ -80,8 +108,8 @@ sys.exit(0 if ret==0 else 1)
 type authCall struct {
 	l      authLedger
 	entity string
-	// clients holds the nonce files of the call's mutations.
-	clients []string
+	// clients holds the MON clients of the call's mutations.
+	clients []mutationClient
 	// unstopped means that the supervisor could not confirm that a mutation
 	// stopped; the next call stops it before settling.
 	unstopped bool
@@ -105,24 +133,25 @@ func (call *authCall) send(ctx context.Context, command map[string]any, input []
 		return nil, err
 	}
 	argv := []string{"python3", "-c", monitorMutationScript, path + ".client", string(encoded)}
+	control := call.l.conn.cliContainer()
 	if input != nil {
-		if err := call.l.conn.cliContainer().CopyToContainer(ctx, input, path+".in", 0o600); err != nil {
+		if err := control.CopyToContainer(ctx, input, path+".in", 0o600); err != nil {
 			// Docker may complete the copy after its request failed, also
 			// after the removal below, so later calls remove it again.
-			call.l.authRecords.addStray(path+".in", true)
-			call.removeInput(ctx, path+".in")
+			call.l.authRecords.addStray(control, path+".in", true)
+			call.removeInput(ctx, control, path+".in")
 			return nil, fmt.Errorf("%s %s: copy the input: %w", prefix, call.entity, err)
 		}
 		argv = append(argv, path+".in")
 		// A script that still runs fails to read a removed input and sends
 		// nothing.
-		defer call.removeInput(ctx, path+".in")
+		defer call.removeInput(ctx, control, path+".in")
 	}
-	call.clients = append(call.clients, path+".client")
-	out, err := call.l.conn.rotationCommand(ctx, argv...)
+	call.clients = append(call.clients, mutationClient{containerFile: containerFile{control, path + ".client"}})
+	out, err := rotationCommandIn(ctx, control, argv...)
 	if err != nil {
 		if _, unconfirmed := supervised.Unconfirmed(err); unconfirmed {
-			call.l.authRecords.fenceFor(call.entity).recordUnstopped(call.l.conn.cliContainer(), err)
+			call.l.authRecords.fenceFor(call.entity).recordUnstopped(control, err)
 			call.unstopped = true
 		}
 		return out, fmt.Errorf("%s %s: %w", prefix, call.entity, err)
@@ -130,29 +159,34 @@ func (call *authCall) send(ctx context.Context, command map[string]any, input []
 	return out, nil
 }
 
-// removeInput removes an input file, which may hold a key, or leaves it to
-// later calls when it cannot.
-func (call *authCall) removeInput(ctx context.Context, path string) {
+// removeInput removes an input file in control, which may hold a key, or
+// leaves it to later calls when it cannot.
+func (call *authCall) removeInput(ctx context.Context, control testcontainers.Container, path string) {
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), keyRotationCleanupTimeout)
 	defer cancel()
-	if _, err := call.l.conn.rotationCommand(cleanupCtx, "rm", "-f", path); err != nil {
-		call.l.authRecords.addStray(path, false)
+	if _, err := rotationCommandIn(cleanupCtx, control, "rm", "-f", path); err != nil {
+		call.l.authRecords.addStray(control, path, false)
 	}
 }
 
 // removeStrayAuthInputs removes the files with keys that earlier calls could
 // not remove for sure. A file whose copy failed is removed again by every
-// later call, since nothing tells when Docker gave up on it. The caller holds
-// c.mu.
+// later call, since nothing tells when Docker gave up on it. The files of a
+// container that no longer exists are gone with it. The caller holds c.mu.
 func (l authLedger) removeStrayAuthInputs(ctx context.Context) {
-	paths := l.authRecords.strayPaths()
-	if len(paths) == 0 {
+	containers := l.authRecords.strayContainers()
+	if len(containers) == 0 {
 		return
 	}
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), keyRotationCleanupTimeout)
 	defer cancel()
-	if _, err := l.conn.rotationCommand(cleanupCtx, append([]string{"rm", "-f"}, paths...)...); err == nil {
-		l.authRecords.forgetRemovedStrays()
+	for _, ctr := range containers {
+		paths := l.authRecords.strayPaths(ctr)
+		if _, err := rotationCommandIn(cleanupCtx, ctr, append([]string{"rm", "-f"}, paths...)...); err == nil {
+			l.authRecords.forgetRemovedStrays(ctr)
+		} else if removed, _ := containerRemoved(cleanupCtx, ctr); removed {
+			l.authRecords.dropStrays(ctr)
+		}
 	}
 }
 
@@ -175,6 +209,7 @@ func (call *authCall) settle(ctx context.Context) error {
 	call.clients = nil
 	var err error
 	if call.unstopped {
+		call.l.monitorSettling().keepNonces(ctx, clients)
 		err = errors.New("a MON command of this call may still run; the next call stops it and settles the MONs first")
 	} else if err = call.l.settleClients(ctx, clients); err == nil {
 		return nil
@@ -236,6 +271,9 @@ func (l authLedger) rotateDaemon(ctx context.Context, daemon string, ctr testcon
 	if !state.Running || state.Paused {
 		return invalid(fmt.Errorf("daemon %s must be running to receive a new key", daemon))
 	}
+	if err := l.checkRotationSupport(ctx, daemon); err != nil {
+		return err
+	}
 	if err := l.settleEarlierRotation(ctx, daemon, daemonIdentity(ctr, state)); err != nil {
 		return err
 	}
@@ -275,6 +313,59 @@ func (l authLedger) rotateDaemon(ctx context.Context, daemon string, ctr testcon
 		return err
 	}
 	return r.commit(ctx, current, next, removeErr)
+}
+
+// lacksKeyRotation reports a release without the commands of a key rotation:
+// auth get-or-create-pending and auth commit-pending of the MONs
+// (src/mon/MonCommands.h) and rotate-key of the daemons
+// (src/mon/MonClient.cc) are all new in 17.2.6. An unknown release is not one.
+func lacksKeyRotation(version string) bool {
+	return isQuincy(version) && version < "17.2.6"
+}
+
+// checkRotationSupport refuses a rotation with ErrUnsupported when a MON or
+// the daemon runs a release that lacks its commands. It reads the releases
+// that the MONs recorded, so a daemon that does not answer does not block it.
+// Every MON counts, because any of them can become the leader that commits the
+// key. A release that the MONs do not know is left to the native commands.
+func (l authLedger) checkRotationSupport(ctx context.Context, daemon string) error {
+	unsupported := func(target, version, capability string) error {
+		return &OperationError{Kind: ErrUnsupported, Op: "RotateKey", Target: target, Version: version, Capability: capability}
+	}
+	out, err := l.conn.rotationCommand(ctx, "ceph", "--connect-timeout", "5", "versions", "--format", "json")
+	if err != nil {
+		return fmt.Errorf("read the releases of the MONs: %w", err)
+	}
+	var releases struct {
+		MONs map[string]int `json:"mon"`
+	}
+	if err := json.Unmarshal(out, &releases); err != nil {
+		return errors.New("decode the releases of the MONs")
+	}
+	for text := range releases.MONs {
+		if version, err := parseCephVersion(text); err == nil && lacksKeyRotation(version) {
+			return unsupported("mon", version, "auth get-or-create-pending")
+		}
+	}
+	kind, id, _ := strings.Cut(daemon, ".")
+	out, err = l.conn.rotationCommand(ctx, "ceph", "--connect-timeout", "5", kind, "metadata", id, "--format", "json")
+	var failure *NativeFailure
+	if errors.As(err, &failure) && failure.Errno == "ENOENT" {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read the release of %s: %w", daemon, err)
+	}
+	var metadata struct {
+		Version string `json:"ceph_version"`
+	}
+	if err := json.Unmarshal(out, &metadata); err != nil {
+		return fmt.Errorf("decode the metadata of %s", daemon)
+	}
+	if version, err := parseCephVersion(metadata.Version); err == nil && lacksKeyRotation(version) {
+		return unsupported(daemon, version, "rotate-key")
+	}
+	return nil
 }
 
 // daemonRotation is one RotateKey call on an owned daemon after its admission:
@@ -350,7 +441,7 @@ func (r daemonRotation) stageKeyFile(ctx context.Context, next string) (control 
 	control = r.l.conn.cliContainer()
 	keyPath = "/tmp/tc-rotate-" + uuid.NewString() + ".key"
 	if err := control.CopyToContainer(ctx, []byte(next), keyPath, 0o600); err != nil {
-		r.l.authRecords.addStray(keyPath, true)
+		r.l.authRecords.addStray(control, keyPath, true)
 		return nil, "", fmt.Errorf("copy the new key of %s: %w", r.daemon, classifyDispatched(ctx, err))
 	}
 	return control, keyPath, nil
@@ -362,12 +453,12 @@ func (r daemonRotation) stageKeyFile(ctx context.Context, next string) (control 
 // daemon's fence that next may still reach the daemon.
 func (r daemonRotation) handOff(ctx context.Context, control testcontainers.Container, keyPath, next string) (removeErr, err error) {
 	l, daemon := r.l, r.daemon
-	_, tellErr := l.conn.rotationCommand(ctx, "ceph", "--connect-timeout", "5", "tell", daemon, "rotate-key", "-i", keyPath)
+	_, tellErr := rotationCommandIn(ctx, control, "ceph", "--connect-timeout", "5", "tell", daemon, "rotate-key", "-i", keyPath)
 	cleanupCtx, cleanupCancel := context.WithTimeout(context.WithoutCancel(ctx), keyRotationCleanupTimeout)
 	defer cleanupCancel()
-	_, removeErr = l.conn.rotationCommand(cleanupCtx, "rm", "-f", keyPath)
+	_, removeErr = rotationCommandIn(cleanupCtx, control, "rm", "-f", keyPath)
 	if removeErr != nil {
-		l.authRecords.addStray(keyPath, false)
+		l.authRecords.addStray(control, keyPath, false)
 	}
 	if tellErr == nil {
 		return removeErr, nil
@@ -483,18 +574,20 @@ func (l authLedger) settleEarlierRotation(ctx context.Context, daemon, identity 
 	return nil
 }
 
-// settleClients settles the MONs for the MON commands that the control
-// container's client files clients may still apply, then removes the files.
-func (l authLedger) settleClients(ctx context.Context, clients []string) error {
+// settleClients settles the MONs for the MON commands of clients, then removes
+// their nonce files. On an error, clients keeps the nonces found so far.
+func (l authLedger) settleClients(ctx context.Context, clients []mutationClient) error {
 	if err := l.monitorSettling().settle(ctx, clients); err != nil {
 		return err
 	}
-	_, _ = l.conn.rotationCommand(ctx, append([]string{"rm", "-f"}, clients...)...)
+	for _, file := range clients {
+		_, _ = rotationCommandIn(ctx, file.ctr, "rm", "-f", file.path)
+	}
 	return nil
 }
 
 // settleFenceClients settles what earlier calls on entity left in fence's
-// client files and clears them; an error keeps them for the next call.
+// clients and clears them; an error keeps them for the next call.
 func (l authLedger) settleFenceClients(ctx context.Context, entity string, fence *authFence) error {
 	if len(fence.clients) == 0 {
 		return nil
@@ -518,8 +611,8 @@ func (l authLedger) stopRotationRun(ctx context.Context, run rotationRun) error 
 	if err == nil {
 		return nil
 	}
-	_, stateErr := run.ctr.State(ctx)
-	if errdefs.IsNotFound(stateErr) {
+	removed, stateErr := containerRemoved(ctx, run.ctr)
+	if removed {
 		return nil
 	}
 	return errors.Join(err, classifyDispatched(ctx, stateErr))

@@ -157,7 +157,11 @@ func core(g *rgw.Gateway) *gwbase.Core {
 
 // Create creates a named target and all its storage classes in the actual
 // running zone/zonegroup of gateway g, even if global native defaults changed
-// after it started. Existing targets in either scope are rejected. Every pool
+// after it started. Existing targets in either scope are rejected. On the
+// metadata master of a realm, Create changes nothing and returns
+// ceph.ErrInvalidRequest while a stored zonegroup or the staging period differs
+// from the committed period: Apply the earlier placement or sync group first,
+// because a period publishes every stored change together. Every pool
 // must already exist; native IDs are rechecked before each mutation. Changes are
 // sequential and partial failure leaves inspectable configuration. On a realm,
 // all participating zones need compatible local mappings before publication.
@@ -198,11 +202,59 @@ func create(ctx context.Context, g *gwbase.Core, config Config) (*Placement, err
 		if p.activation.period["realm_id"] != scope.RealmID {
 			return nil, errors.New("RGW current period belongs to a different realm")
 		}
+		// Only the metadata master publishes. A handle on another cluster can
+		// wait for a publication that its cluster has yet to import.
+		if p.activation.period["master_zone"] == scope.ZoneID {
+			if err := requireStoredGroups(ctx, g, scope, p.activation.period, errUnappliedChange); err != nil {
+				return nil, err
+			}
+			// A change that was staged and then taken back is no longer
+			// stored, but Apply would still refuse its staging period.
+			if err := checkStagingPeriod(ctx, g, scope, p.activation.period, nil, errStagedChange); err != nil {
+				return nil, err
+			}
+		}
 	}
 	if err := addClasses(ctx, g, p); err != nil {
 		return p, err
 	}
 	return p, confirm(ctx, g, p, group)
+}
+
+var (
+	errUnappliedChange = errors.New("RGW zonegroup has a stored change that the committed period lacks; apply the earlier placement or sync group first")
+	errStagedChange    = errors.New("RGW staging period has a change that the committed period lacks; apply the placement or sync group that staged it first, even if it was removed")
+	errForeignStaging  = errors.New("RGW existing staging period contains unrelated policy; refusing to overwrite it")
+	errUnrelatedChange = errors.New("RGW stored zonegroup has a change other than this placement; refusing publication")
+)
+
+// requireStoredGroups refuses with ceph.ErrInvalidRequest and refusal unless
+// every zonegroup of period is stored exactly as period has it. period update
+// publishes all of them, not only the placement's own.
+func requireStoredGroups(ctx context.Context, g *gwbase.Core, scope gwbase.NativeScope, period map[string]any, refusal error) error {
+	periodMap, _ := period["period_map"].(map[string]any)
+	groups, ok := periodMap["zonegroups"].([]any)
+	if !ok {
+		return errors.New("RGW period has no zonegroups")
+	}
+	for _, value := range groups {
+		want, _ := value.(map[string]any)
+		if scope.GroupID, _ = want["id"].(string); scope.GroupID == "" {
+			return errors.New("RGW period has a malformed zonegroup")
+		}
+		data, err := g.Command(ctx, scope, "zonegroup", "get")
+		if err != nil {
+			return err
+		}
+		stored, err := gwbase.DecodeObject(data)
+		if err != nil {
+			return err
+		}
+		if !reflect.DeepEqual(stored, want) {
+			return servicehook.Invalid(refusal)
+		}
+	}
+	return nil
 }
 
 // admitCreation resolves the gateway's running scope and refuses a name that
@@ -396,7 +448,15 @@ func (w periodWriters) run(ctx context.Context, g *gwbase.Core, scope gwbase.Nat
 	if operation == "update" && multicluster.CephBefore(g.Cluster(), 18) {
 		scope.GroupID = ""
 	}
-	data, err := g.Command(ctx, scope, "period", operation)
+	args := []string{"period", operation}
+	if operation == "commit" && scope.Realm != "" {
+		// period commit compares the master zone with the zone that
+		// radosgw-admin itself starts in. Reef selects that zone by the IDs
+		// too, Squid and later only by the names: with the IDs alone it is the
+		// default realm's zone, and a commit in another realm fails.
+		args = append([]string{"--rgw-realm", scope.Realm, "--rgw-zonegroup", scope.Group, "--rgw-zone", scope.Zone}, args...)
+	}
+	data, err := g.Command(ctx, scope, args...)
 	var pending *ceph.NativeCommandUnstoppedError
 	if errors.As(err, &pending) {
 		w[scope.RealmID] = pending
@@ -433,11 +493,18 @@ func publishPeriod(ctx context.Context, g *gwbase.Core, p *Placement, target map
 	if current["master_zone"] != p.scope.ZoneID {
 		return servicehook.Invalid(errors.New("RGW placement period publication requires its realm metadata master"))
 	}
-	if err := checkStagingPeriod(ctx, g, p.scope, current, target); err != nil {
+	if err := checkStagingPeriod(ctx, g, p.scope, current, target, errForeignStaging); err != nil {
 		return err
 	}
 	if committedTarget(current, p) == nil {
 		return nil
+	}
+	want, err := periodPolicyWith(current, p.scope.GroupID, target)
+	if err != nil {
+		return err
+	}
+	if err := requireStoredGroups(ctx, g, p.scope, want, errUnrelatedChange); err != nil {
+		return err
 	}
 	data, err := writers.run(ctx, g, p.scope, "update")
 	if err != nil {
@@ -502,7 +569,7 @@ func (p *Placement) committedChange(current, target map[string]any) error {
 
 // checkStagingPeriod refuses to overwrite a staging period that holds policy
 // other than target. A missing staging period is an empty staging area.
-func checkStagingPeriod(ctx context.Context, g *gwbase.Core, scope gwbase.NativeScope, current, target map[string]any) error {
+func checkStagingPeriod(ctx context.Context, g *gwbase.Core, scope gwbase.NativeScope, current, target map[string]any, refusal error) error {
 	pending, err := gwbase.StagingPeriod(ctx, g.Cluster(), g.Container(), scope)
 	if err != nil {
 		return fmt.Errorf("read RGW staging period: %w", err)
@@ -513,7 +580,7 @@ func checkStagingPeriod(ctx context.Context, g *gwbase.Core, scope gwbase.Native
 	gwbase.AlignPromotionMarkers(pending, current)
 	if !reflect.DeepEqual(gwbase.PeriodPolicy(current), gwbase.PeriodPolicy(pending)) {
 		if err := periodChange(current, pending, scope.GroupID, target); err != nil {
-			return servicehook.Invalid(errors.New("RGW existing staging period contains unrelated policy; refusing to overwrite it"))
+			return servicehook.Invalid(refusal)
 		}
 	}
 	return nil
@@ -604,7 +671,16 @@ func committedTarget(period map[string]any, p *Placement) error {
 	return errors.New("RGW owned placement zonegroup is absent from the local committed period")
 }
 
+// errStartupScope refuses a restart that would load another scope than the one
+// the placement was created in.
+var errStartupScope = errors.New("RGW startup scope resolves to different native defaults; refusing gateway restart")
+
+// restartScope checks, in target, that the configured scope of g still selects
+// the realm, zonegroup and zone of scope, as a gateway start would.
 func restartScope(ctx context.Context, g *gwbase.Core, target testcontainers.Container, scope gwbase.NativeScope) error {
+	if configured := g.Scope(); configured.Realm != "" && (configured.Zonegroup == "" || configured.Zone == "") {
+		return realmStartupScope(ctx, g, target, scope)
+	}
 	for _, resource := range []struct {
 		kind, id string
 	}{{"zonegroup", scope.GroupID}, {"zone", scope.ZoneID}} {
@@ -617,8 +693,38 @@ func restartScope(ctx context.Context, g *gwbase.Core, target testcontainers.Con
 			return err
 		}
 		if native["id"] != resource.id || native["realm_id"] != scope.RealmID {
-			return servicehook.Invalid(errors.New("RGW startup scope resolves to different native defaults; refusing gateway restart"))
+			return servicehook.Invalid(errStartupScope)
 		}
+	}
+	return nil
+}
+
+// realmStartupScope is restartScope for a gateway that configures its realm and
+// leaves the zone or zonegroup to that realm's defaults. From Reef on, zone get
+// and zonegroup get fall back to the default realm instead. sync status starts
+// the RADOS driver, which resolves the scope as the daemon does, and prints it
+// before any sync state.
+func realmStartupScope(ctx context.Context, g *gwbase.Core, target testcontainers.Container, scope gwbase.NativeScope) error {
+	data, err := g.AdminCommandIn(ctx, target, "sync", "status")
+	if err != nil {
+		return err
+	}
+	started := make(map[string]string)
+	for line := range strings.Lines(string(data)) {
+		fields := strings.Fields(line)
+		if len(fields) < 2 || started[fields[0]] != "" {
+			continue
+		}
+		switch fields[0] {
+		case "realm", "zonegroup", "zone":
+			started[fields[0]] = fields[1]
+		}
+	}
+	if len(started) != 3 {
+		return errors.New("RGW sync status does not report the startup scope")
+	}
+	if started["realm"] != scope.RealmID || started["zonegroup"] != scope.GroupID || started["zone"] != scope.ZoneID {
+		return servicehook.Invalid(errStartupScope)
 	}
 	return nil
 }
@@ -793,15 +899,29 @@ func periodChange(previous, next map[string]any, groupID string, target map[stri
 			return errors.New("RGW staging period changes unrelated realm policy or metadata master")
 		}
 	}
-	expectedPolicy, actualPolicy := gwbase.PeriodPolicy(previous), gwbase.PeriodPolicy(next)
-	expected, expectedOK := expectedPolicy["period_map"].(map[string]any)
-	_, actualOK := actualPolicy["period_map"].(map[string]any)
-	if !expectedOK || !actualOK || target == nil {
-		return errors.New("RGW period map or owned placement target is missing")
+	expected, err := periodPolicyWith(previous, groupID, target)
+	if err != nil {
+		return err
 	}
-	groups, ok := expected["zonegroups"].([]any)
+	if !reflect.DeepEqual(expected, gwbase.PeriodPolicy(next)) {
+		return errUnrelatedStaging
+	}
+	return nil
+}
+
+var errUnrelatedStaging = errors.New("RGW staging period contains unrelated topology or placement changes; refusing publication")
+
+// periodPolicyWith is the policy of period with target added to the zonegroup
+// groupID, or replaced there.
+func periodPolicyWith(period map[string]any, groupID string, target map[string]any) (map[string]any, error) {
+	policy := gwbase.PeriodPolicy(period)
+	periodMap, ok := policy["period_map"].(map[string]any)
+	if !ok || target == nil {
+		return nil, errors.New("RGW period map or owned placement target is missing")
+	}
+	groups, ok := periodMap["zonegroups"].([]any)
 	if !ok {
-		return errors.New("RGW previous period has no zonegroups")
+		return nil, errors.New("RGW previous period has no zonegroups")
 	}
 	found := false
 	for _, value := range groups {
@@ -812,7 +932,7 @@ func periodChange(previous, next map[string]any, groupID string, target map[stri
 		found = true
 		targets, ok := group["placement_targets"].([]any)
 		if !ok {
-			return errors.New("RGW previous period zonegroup has no placements")
+			return nil, errors.New("RGW previous period zonegroup has no placements")
 		}
 		// Reapplying a committed policy can retain the identical target.
 		var replaced bool
@@ -833,10 +953,10 @@ func periodChange(previous, next map[string]any, groupID string, target map[stri
 		})
 		group["placement_targets"] = targets
 	}
-	if !found || !reflect.DeepEqual(expectedPolicy, actualPolicy) {
-		return errors.New("RGW staging period contains unrelated topology or placement changes; refusing publication")
+	if !found {
+		return nil, errUnrelatedStaging
 	}
-	return nil
+	return policy, nil
 }
 
 func validateExistingPool(name string) error {

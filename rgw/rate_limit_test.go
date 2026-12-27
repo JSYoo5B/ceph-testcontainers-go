@@ -51,7 +51,10 @@ type rateLimitGateway struct {
 	after        func(args []string) error
 	// errnoLine, when set, is the error output of a command that before
 	// answers.
-	errnoLine   string
+	errnoLine string
+	// stopped reports a command that before answers as stopped at the
+	// supervisor's limit.
+	stopped     bool
 	unsetENOENT bool
 	failCancel  bool
 }
@@ -91,7 +94,7 @@ func (f *rateLimitGateway) Exec(_ context.Context, args []string, _ ...tcexec.Pr
 			if f.errnoLine != "" {
 				output = f.errnoLine + "\n"
 			}
-			return gwtest.Reply(original, code, gwtest.Stream(true, []byte(output)))
+			return gwtest.Reply(original, code, gwtest.Stream(true, []byte(output)), f.stopped)
 		}
 	}
 	f.mu.Lock()
@@ -542,21 +545,20 @@ func TestRGWRateLimitRestoreRefusesReplacedTargetsAndOutsideEdits(t *testing.T) 
 	}
 }
 
-// A command whose reply is lost, whose context ends, or that fails natively
-// returns the real handle with the original error; Restore with a fresh
-// context reconciles either side of that command.
+// A command whose reply is lost, also after its context ended, returns the
+// real handle with the original error. Restore keeps the scope owned, since
+// neither side of that command is proven final. A command that exited with an
+// error did reply; TestRGWOverrideNativeExitSettlesOrKeepsOwnership covers it.
 func TestRGWRateLimitOverrideLostCompletionKeepsOwnership(t *testing.T) {
 	lost := errors.New("connection to the engine broke")
 	for _, tc := range []struct {
 		name    string
 		applied bool // the failed command reached native state
 		cancel  bool
-		code    int
 	}{
 		{name: "lost reply after enable", applied: true},
 		{name: "lost reply before enable"},
 		{name: "canceled during enable", applied: true, cancel: true},
-		{name: "native failure of enable", code: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			user, f := newRateLimitFixture(t)
@@ -578,9 +580,6 @@ func TestRGWRateLimitOverrideLostCompletionKeepsOwnership(t *testing.T) {
 					if !isEnable(args) {
 						return 0, nil, false
 					}
-					if tc.code != 0 {
-						return tc.code, nil, true
-					}
 					return 0, lost, true
 				}
 			}
@@ -591,12 +590,6 @@ func TestRGWRateLimitOverrideLostCompletionKeepsOwnership(t *testing.T) {
 			}
 			if tc.cancel && !errors.Is(err, context.Canceled) {
 				t.Fatalf("cancellation was not preserved: %v", err)
-			}
-			if tc.code != 0 {
-				var failure *ceph.NativeFailure
-				if !errors.As(err, &failure) || failure.ExitCode != tc.code {
-					t.Fatalf("native failure classification lost: %v", err)
-				}
 			}
 			f.before, f.after = nil, nil
 			if err := change.Restore(t.Context()); err == nil {
@@ -609,7 +602,6 @@ func TestRGWRateLimitOverrideLostCompletionKeepsOwnership(t *testing.T) {
 	}
 }
 
-// A failed restoration keeps the original error and the override; a retry
 // A native failure during Restore names the step that failed, the exit
 // code and the errno, without native output, and keeps its classification;
 // the override stays restorable.
@@ -621,7 +613,7 @@ func TestRGWRateLimitRestoreFailureNamesTheFailedStep(t *testing.T) {
 		{[]string{"user", "info"}, "confirm the owned RGW user (user info): radosgw-admin exited 5 (EIO); native output is redacted"},
 		{[]string{"bucket", "stats"}, "read RGW bucket identity (bucket stats): radosgw-admin exited 5 (EIO); native output is redacted"},
 		{[]string{"ratelimit", "get"}, "read RGW rate-limit policy (ratelimit get): radosgw-admin exited 5 (EIO); native output is redacted"},
-		{[]string{"ratelimit", "disable"}, "change RGW rate-limit policy (ratelimit disable): native mutation completion is uncertain; retain ownership or terminate the cluster"},
+		{[]string{"ratelimit", "disable"}, "change RGW rate-limit policy (ratelimit disable): radosgw-admin exited 5 (EIO); native output is redacted"},
 	} {
 		t.Run(strings.Join(tc.command, " "), func(t *testing.T) {
 			user, f := newRateLimitFixture(t)
@@ -642,13 +634,14 @@ func TestRGWRateLimitRestoreFailureNamesTheFailedStep(t *testing.T) {
 				t.Fatalf("Restore error = %v, want %q", err, tc.want)
 			}
 			f.before, f.errnoLine = nil, ""
-			if err := change.Restore(t.Context()); (err != nil) != slices.Equal(tc.command, []string{"ratelimit", "disable"}) {
+			if err := change.Restore(t.Context()); err != nil {
 				t.Fatal(err)
 			}
 		})
 	}
 }
 
+// A failed restoration keeps the original error and the override; a retry
 // with a fresh context finishes it.
 func TestRGWRateLimitRestoreFailureIsPreservedAndRetryable(t *testing.T) {
 	user, f := newRateLimitFixture(t)

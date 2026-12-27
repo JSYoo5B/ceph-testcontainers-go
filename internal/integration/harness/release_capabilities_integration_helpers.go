@@ -38,6 +38,13 @@ const (
 	// CapabilityPGUpmapPrimary selects a PG primary through the MON.
 	CapabilityPGUpmapPrimary capabilityID = "osd pg-upmap-primary"
 
+	// CapabilityKeyRotation creates a pending key that the MONs accept beside
+	// the current one, which Quincy has from 17.2.6 on.
+	CapabilityKeyRotation capabilityID = "auth get-or-create-pending"
+	// CapabilityFSVolumeInfo reports the pending subvolume deletions, which
+	// Quincy has from 17.2.4 on.
+	CapabilityFSVolumeInfo capabilityID = "fs volume info"
+
 	// CapabilityPGLog exposes individual operations in the live primary PG log.
 	// EC tests read a detached shard on Quincy after proving online refusal.
 	CapabilityPGLog capabilityID = "pg log"
@@ -207,6 +214,18 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 		Releases: map[int]bool{19: true, 20: true, 21: true},
 		Observed: reefAll().quincy(false),
 		refusal:  "unsupported by the target's Ceph",
+	},
+	CapabilityKeyRotation: {
+		ID:       CapabilityKeyRotation,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: reefAll().quincyFrom(6),
+		refusal:  "unsupported by the target's Ceph",
+	},
+	CapabilityFSVolumeInfo: {
+		ID:       CapabilityFSVolumeInfo,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: reefAll().quincyFrom(4),
+		refusal:  "active MGR does not list fs volume info",
 	},
 	// Only the online command is classified here. Quincy uses offline evidence.
 	CapabilityPGLog: {
