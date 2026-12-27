@@ -152,7 +152,7 @@ func runCephFSMirrorDirectoryWatch(t *testing.T) {
 	if err := w.Stop(); err != nil {
 		t.Fatalf("CephFS directory watch ended with: %v", err)
 	}
-	cephFSCheckClosedPolicyAdmission(t, ctx, mirror, source, destination, peers[0])
+	cephFSCheckClosedPolicyAdmission(t, ctx, mirror, source, destination, sourceFS, peers[0])
 }
 
 // cephFSAwaitDirectoryWatch receives events until a successful read matches
