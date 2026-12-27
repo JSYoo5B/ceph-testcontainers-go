@@ -84,8 +84,9 @@ testcontainers.CleanupContainer(t, sut)
   exit (see [Kernel client ownership](ceph-kernelclient.md#recovery)). The key is passed to mount(2) only; neither the record, the
   fixture nor an error carries it.
 - It confirms the mount at its point (mount ID, superblock device, source and
-  options, without the secret) in `Container.Mount`, and finds the one MDS
-  session that reports the mount's host name; its ID is `Mount.SessionID`.
+  options, without the secret) in `Container.Mount`, and finds the one client
+  whose MDS sessions report the mount's host name; its session ID, the same on
+  every MDS rank, is `Mount.SessionID`.
 
 A refused mount leaves nothing behind: a missing `Root` is
 `ceph.ErrInvalidRequest`, a key type the kernel client cannot decode
@@ -194,6 +195,10 @@ the cover is gone, `kernelclient.Recover` releases the mount. When the mount
 is gone and another mount took its point, `Observe` reports it `replaced`,
 and `Terminate` reports it released and leaves the other mount and the point
 alone.
+
+When the mount's owner record cannot be read, `Terminate` returns such an
+error with the outcome `inaccessible`, changes nothing and keeps the helper,
+so it can be called again.
 
 ## Compositions
 
@@ -332,6 +337,9 @@ clean mount must report `recover_session=clean` in `Mount.Options`.
 A kernel refusal or missing confirmation is an error. Clean recovery
 can retain the mount ID and numeric client ID while changing the endpoint
 nonce. Compare `CurrentSession(ctx)` with `Mount.SessionAddress`.
+A client with sessions on several MDS ranks has the same ID and address on
+each: `CurrentSession` returns the session of the lowest rank, and
+`session.List` returns all of them.
 `Observe` retains the original session fields. A peer can take the old
 lock and reads can fail even on a new descriptor for the same inode while
 the old one remains open. The application decides when to close, reopen,
