@@ -94,6 +94,14 @@ const (
 	// mgr/volumes/pause_purging, which holds the subvolume purge queue
 	// (Reef 18.2.8 and Squid 19.2.5 or later). Without it, setting the option is refused.
 	CapabilityCephFSPausePurging capabilityID = "mgr/volumes/pause_purging"
+	// CapabilityCephFSGroupInfo is the volumes module of Quincy 17.2.4 or
+	// later: it reports a subvolume group's metadata and names a snapshot's
+	// pending clones. One module change added both.
+	CapabilityCephFSGroupInfo capabilityID = "fs subvolumegroup info"
+	// CapabilityCephFSScheduleMonths is a snap_schedule module that reads m
+	// as minutes and M as months. An older one swaps them and has no repeat
+	// in months or years.
+	CapabilityCephFSScheduleMonths capabilityID = "snap-schedule repeat in months or years"
 )
 
 // releaseCapability is one row of the shared expectation table. A contract
@@ -146,17 +154,17 @@ func reefUntil(last int) observedBuilds { return reefRange(0, last) }
 
 // quincy adds the expectation of each stable Quincy build.
 func (b observedBuilds) quincy(supported bool) observedBuilds {
-	if supported {
-		return b.quincyFrom(0)
+	for patch := 0; patch <= 8; patch++ {
+		b["17.2."+strconv.Itoa(patch)] = supported
 	}
-	return b.quincyFrom(9)
+	return b
 }
 
-// quincyFrom lists every stable Quincy build and expects the capability from
-// patch first on.
+// quincyFrom is quincy for a capability that arrived in patch first.
 func (b observedBuilds) quincyFrom(first int) observedBuilds {
-	for patch := 0; patch <= 8; patch++ {
-		b["17.2."+strconv.Itoa(patch)] = patch >= first
+	b = b.quincy(true)
+	for patch := range first {
+		b["17.2."+strconv.Itoa(patch)] = false
 	}
 	return b
 }
@@ -324,6 +332,18 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 		// of passing as a missing capability.
 		Releases:   map[int]bool{19: true, 20: true, 21: true},
 		FirstPatch: map[int]int{19: 5},
+	},
+	CapabilityCephFSGroupInfo: {
+		ID:       CapabilityCephFSGroupInfo,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: reefAll().quincyFrom(4),
+		refusal:  "active MGR does not list fs subvolumegroup info",
+	},
+	CapabilityCephFSScheduleMonths: {
+		ID:       CapabilityCephFSScheduleMonths,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: reefFrom(4).quincyFrom(8),
+		refusal:  "the snap_schedule module of this release cannot repeat",
 	},
 	CapabilityAlertsRecipientList: {
 		ID: CapabilityAlertsRecipientList,

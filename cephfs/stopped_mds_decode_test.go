@@ -37,6 +37,17 @@ func stoppedMDSInfoRow(m map[string]any, key string) map[string]any {
 	return m["info"].(map[string]any)[key].(map[string]any)
 }
 
+// A reduction of max_mds leaves the retired ranks in the stopped list, where
+// the MON keeps them.
+func TestStoppedMDSDecodeAcceptsRetiredRanks(t *testing.T) {
+	for _, retired := range [][]int{{1}, {2, 1}} {
+		scope, err := stoppedMDSDecode(t, func(_ *stoppedMDSControl, m map[string]any, _ *stoppedMDSDaemon) { m["stopped"] = retired })
+		if err != nil || scope == nil || scope.Active != 1 {
+			t.Fatalf("retired ranks %v: %+v %v", retired, scope, err)
+		}
+	}
+}
+
 func TestStoppedMDSDecodeAcceptsTheSettledBaseline(t *testing.T) {
 	scope, err := stoppedMDSDecode(t, nil)
 	if err != nil || scope == nil || scope.Active != 1 || scope.Standby != 1 || !scope.Joinable || scope.Replay || !scope.Protected || !slices.Equal(scope.DataPools, []int64{1}) || !slices.Equal(scope.PoolNames, []string{"target-data"}) {
@@ -144,7 +155,14 @@ func TestStoppedMDSDecodeKeepsEveryGuardAndItsClassification(t *testing.T) {
 		{"policy-not-protected", setFlag("refuse_standby_for_another_fs", false), policy},
 		{"policy-failed-rank", setPolicy("failed", []int{0}), policy},
 		{"policy-damaged-rank", setPolicy("damaged", []int{0}), policy},
+		{"policy-stopped-null", setPolicy("stopped", nil), policy},
 		{"policy-stopped-rank", setPolicy("stopped", []int{0}), policy},
+		{"policy-stopped-rank-negative", setPolicy("stopped", []int{-1}), policy},
+		{"policy-stopped-rank-beside-a-retired-one", setPolicy("stopped", []int{1, 0}), policy},
+		{"policy-stopped-rank-duplicate", setPolicy("stopped", []int{1, 1}), policy},
+		{"policy-stopped-rank-still-in", func(_ *stoppedMDSControl, m map[string]any, _ *stoppedMDSDaemon) {
+			m["stopped"], m["in"] = []int{1}, []int{1}
+		}, policy},
 		{"policy-in-length", setPolicy("in", []int{}), policy},
 		{"policy-in-null", setPolicy("in", nil), policy},
 		{"policy-flags-null", setPolicy("flags_state", nil), policy},

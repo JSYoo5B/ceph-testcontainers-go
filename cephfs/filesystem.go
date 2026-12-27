@@ -12,6 +12,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/fsbase"
+	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/mdsmap"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/naming"
@@ -355,6 +356,9 @@ func (fs *Filesystem) MDSs() []*MDS {
 // or FSMap edits. An error retains desired counts and every partial resource for
 // cluster cleanup; it never deletes the filesystem, its pools or file data.
 // Scaling to zero standby leaves the filesystem's replay preference unchanged.
+// Growing the active ranks of a filesystem with standby replay turns
+// allow_standby_replay off meanwhile; a scale that fails turns it on again, and
+// the next one retries if that failed too.
 //
 //purpose:construction,condition
 func (fs *Filesystem) ScaleMDS(ctx context.Context, active, standby int) (returnErr error) {
@@ -449,17 +453,18 @@ func (f mdsFleet) scale(ctx context.Context, active, standby int) (returnErr err
 	servicehook.Unlock(c)
 	// A replay follower can replace only the rank it follows. Recycle followers
 	// into ordinary standbys while growing ranks, then restore the preference.
-	replayPaused := false
+	// The pause is recorded before its command, so that a lost reply restores
+	// the preference too. A restore that fails is retried by the next scale.
+	defer func() {
+		if f.mds.replayPaused {
+			returnErr = errors.Join(returnErr, f.restoreStandbyReplay(ctx))
+		}
+	}()
 	if desired.StandbyReplay && active > status.MaxMDS {
+		f.mds.replayPaused = true
 		if _, err := c.Ceph(ctx, "fs", "set", f.core.Name(), "allow_standby_replay", "false"); err != nil {
 			return fmt.Errorf("prepare replay followers for rank growth: %w", err)
 		}
-		replayPaused = true
-		defer func() {
-			if replayPaused {
-				returnErr = errors.Join(returnErr, f.restoreStandbyReplay(ctx))
-			}
-		}()
 		if err := f.waitReplayFollowersStandby(ctx, status.MaxMDS); err != nil {
 			return err
 		}
@@ -473,11 +478,11 @@ func (f mdsFleet) scale(ctx context.Context, active, standby int) (returnErr err
 	if err := f.retireSurplusMDSs(ctx, active, standby); err != nil {
 		return err
 	}
-	if replayPaused {
+	if f.mds.replayPaused {
 		if _, err := c.Ceph(ctx, "fs", "set", f.core.Name(), "allow_standby_replay", "true"); err != nil {
 			return fmt.Errorf("restore cephfs standby replay: %w", err)
 		}
-		replayPaused = false
+		f.mds.replayPaused = false
 	}
 	return f.waitReady(ctx)
 }
@@ -500,6 +505,7 @@ func (f mdsFleet) restoreStandbyReplay(ctx context.Context) error {
 	if _, err := f.core.Cluster().Ceph(restoreCtx, "fs", "set", f.core.Name(), "allow_standby_replay", "true"); err != nil {
 		return fmt.Errorf("restore cephfs standby replay: %w", err)
 	}
+	f.mds.replayPaused = false
 	return nil
 }
 
@@ -753,11 +759,16 @@ func (f mdsFleet) admitMDSStart(ctx context.Context, admit func(context.Context,
 // createMDSCredentials runs the auth command for the reserved daemon, without
 // any lock. A cold or replacement start sends it through the control container
 // selected during admission; an ordinary start uses the cluster CLI.
+// The key is recorded before the command that creates it, so removal deletes
+// it even when the reply is lost. A key that existed before belongs to the
+// caller: the daemon uses it, but it is not recorded and never deleted. Cold
+// and replacement starts refused such a key during admission.
 func (f mdsFleet) createMDSCredentials(ctx context.Context, a *mdsStartAdmission, replacement bool) ([]byte, error) {
 	args := []string{"auth", "get-or-create", "mds." + a.id,
 		"mon", "allow profile mds", "mgr", "allow profile mds",
 		"osd", "allow rw tag cephfs *=*", "mds", "allow"}
 	if a.cold || replacement {
+		f.recordMDSCredentials(a.id)
 		keyring, err := servicehook.Command(ctx, a.control, controlCeph(args...)...)
 		if err != nil {
 			if replacement {
@@ -765,19 +776,29 @@ func (f mdsFleet) createMDSCredentials(ctx context.Context, a *mdsStartAdmission
 			}
 			return nil, clusterutil.OperationError(ctx, "create initial MDS credentials", err)
 		}
-		f.recordMDSCredentials(a.id)
 		return keyring, nil
+	}
+	data, err := servicehook.AuthCommand(ctx, f.core.Cluster(), "inspect the MDS identities", "auth", "ls", "--format", "json")
+	if err != nil {
+		return nil, err
+	}
+	exists, err := mdsmap.IdentityPresent(data, "mds."+a.id)
+	if err != nil {
+		return nil, fmt.Errorf("inspect mds.%s credentials: %w", a.id, err)
+	}
+	if !exists {
+		f.recordMDSCredentials(a.id)
 	}
 	keyring, err := f.core.Cluster().Ceph(ctx, args...)
 	if err != nil {
 		return nil, fmt.Errorf("create mds.%s credentials: %w", a.id, err)
 	}
-	f.recordMDSCredentials(a.id)
 	return keyring, nil
 }
 
-// recordMDSCredentials retains a successful native auth mutation even when
-// the service starter never returns a container handle.
+// recordMDSCredentials records a key that this fleet is about to create, even
+// when the command's reply is lost or the service starter never returns a
+// container handle.
 func (f mdsFleet) recordMDSCredentials(id string) {
 	c := f.core.Cluster()
 	servicehook.Lock(c)
@@ -866,7 +887,11 @@ func (f mdsFleet) retireMDS(ctx context.Context, candidate MDSDaemonStatus) erro
 	}
 	servicehook.Lock(c)
 	f.unpublishMDS(daemon)
+	created := f.mds.credentials[daemon.ID]
 	servicehook.Unlock(c)
+	if !created {
+		return nil
+	}
 	if err := deleteMDSKey(ctx, c, daemon.ID); err != nil {
 		return fmt.Errorf("remove surplus mds.%s credentials: %w", daemon.ID, err)
 	}

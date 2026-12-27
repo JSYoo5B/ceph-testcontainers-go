@@ -189,6 +189,24 @@ func checkPolicy(id int64, m *mapFields, native *Native, dataPools []int64, acti
 		((native.SingleFSOnly && m.Flags.Refuse == nil) || (!native.SingleFSOnly && string(m.Flags.Refuse) == "true"))
 }
 
+// retiredRanksOnly reports whether every rank that a filesystem with a policy
+// checked by checkPolicy lists as stopped was retired by a reduction of
+// max_mds. The MON keeps such a rank in the list for good: it is at or above
+// max_mds, in neither the in set nor the up map, and listed once. A stopped
+// rank below max_mds is one that the filesystem should run.
+func retiredRanksOnly(m *mapFields) bool {
+	if m.Stopped == nil || m.In == nil || m.Up == nil {
+		return false
+	}
+	for i, rank := range *m.Stopped {
+		_, up := (*m.Up)["mds_"+strconv.Itoa(rank)]
+		if rank < *m.Max || up || slices.Contains(*m.In, rank) || slices.Contains((*m.Stopped)[:i], rank) {
+			return false
+		}
+	}
+	return true
+}
+
 // foreignStandbyCanJoin reports whether an admitted standby that is not the
 // owned filesystem's own could join it: it follows any filesystem, follows
 // the owned one, or follows a filesystem the map does not hold.
