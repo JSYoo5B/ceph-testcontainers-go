@@ -444,9 +444,9 @@ func (w periodWriters) run(ctx context.Context, g *gwbase.Core, scope gwbase.Nat
 	args := []string{"period", operation}
 	if operation == "commit" && scope.Realm != "" {
 		// period commit compares the master zone with the zone that
-		// radosgw-admin itself starts in, which only the names select. With
-		// the IDs alone that is the default realm's zone, and the commit
-		// fails in any other realm.
+		// radosgw-admin itself starts in. Reef selects that zone by the IDs
+		// too, Squid and later only by the names: with the IDs alone it is the
+		// default realm's zone, and a commit in another realm fails.
 		args = append([]string{"--rgw-realm", scope.Realm, "--rgw-zonegroup", scope.Group, "--rgw-zone", scope.Zone}, args...)
 	}
 	data, err := g.Command(ctx, scope, args...)
