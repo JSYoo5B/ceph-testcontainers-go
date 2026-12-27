@@ -103,6 +103,25 @@ func waitDashboardManagers(t *testing.T, ctx context.Context, cluster *ceph.Cont
 	}
 }
 
+// waitDashboardService waits until the MGR map advertises the dashboard
+// service, or no longer does. The active manager reports its services to the
+// map after its listener answers, so the listener alone does not show it.
+func waitDashboardService(t *testing.T, ctx context.Context, cluster *ceph.Container, want bool) {
+	t.Helper()
+	deadline := time.Now().Add(time.Minute)
+	for {
+		services, err := harness.ObserveCluster(cluster).ManagerServices(ctx)
+		_, found := services["dashboard"]
+		if err == nil && found == want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the MGR map advertises the dashboard service: %t, want %t (%v)", found, want, err)
+		}
+		time.Sleep(time.Second)
+	}
+}
+
 // testDashboardStoredCertificate starts and restores the Dashboard over each
 // combination of an enabled module and a stored certificate. It reads the
 // certificate of the active and the standby listener directly.
@@ -154,6 +173,7 @@ func testDashboardStoredCertificate(t *testing.T, opts ...testcontainers.Contain
 				}
 			}
 			waitPresented(t, ctx, client, priorListeners, want)
+			waitDashboardService(t, ctx, cluster, want != "")
 			before := readDashboardState(t, ctx, cluster)
 
 			startCtx, startCancel := context.WithTimeout(ctx, 2*time.Minute)
@@ -197,6 +217,7 @@ func testDashboardStoredCertificate(t *testing.T, opts ...testcontainers.Contain
 					}
 				}
 			}
+			waitDashboardService(t, ctx, cluster, want != "")
 			after := readDashboardState(t, ctx, cluster)
 			moduleRecord := func(key string) bool {
 				return key == "mgr/dashboard/accessdb_v2" || key == "mgr/dashboard/jwt_secret"
