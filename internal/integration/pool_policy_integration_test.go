@@ -7,6 +7,7 @@ package integration_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -19,6 +20,80 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/testcontainers/testcontainers-go"
 )
+
+// checkSettledPoolOverrides restores overrides whose write the MON refused with
+// ERANGE or whose caller gave up while the write ran.
+func checkSettledPoolOverrides(t *testing.T, ctx context.Context, cluster *ceph.Container, pool *ceph.Pool) {
+	t.Helper()
+	initial, err := pool.Status(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused, err := pool.OverridePGCount(ctx, 65536)
+	var native *ceph.NativeFailure
+	if refused == nil || !errors.As(err, &native) || native.Errno != "ERANGE" {
+		t.Fatalf("PG count above the native limit: handle=%v err=%v", refused, err)
+	}
+	if err := refused.Restore(ctx); err != nil {
+		t.Fatalf("restore after the native ERANGE refusal: %v", err)
+	}
+	interrupted, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		// Wait for the native write itself, so that it outlives its caller.
+		for interrupted.Err() == nil {
+			if data, err := cluster.Ceph(ctx, "osd", "pool", "get-quota", pool.Name, "--format", "json"); err != nil || strings.Contains(string(data), `"quota_max_objects":20000`) {
+				cancel()
+			}
+		}
+	}()
+	quota, err := pool.OverrideQuota(interrupted, ceph.PoolQuota{MaxObjects: 20000, MaxBytes: 1 << 40})
+	if quota == nil {
+		t.Fatalf("interrupted quota override: %v", err)
+	}
+	t.Logf("quota override interrupted after its first write: %v", err)
+	if err := quota.Restore(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if current, err := pool.Status(ctx); err != nil || current.Quota != initial.Quota || current.PGNumTarget != initial.PGNumTarget {
+		t.Fatalf("settled overrides left %+v, want %+v: %v", current, initial, err)
+	}
+}
+
+// checkRemovedPoolOverride restores an override after its pool was removed and
+// the name was used again.
+func checkRemovedPoolOverride(t *testing.T, ctx context.Context, cluster *ceph.Container) {
+	t.Helper()
+	config := ceph.PoolConfig{Name: "tc-removed", Application: "rados", Replicas: 2, MinSize: 1}
+	pool, err := cluster.CreatePool(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	quota, err := pool.OverrideQuota(ctx, ceph.PoolQuota{MaxObjects: 10000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.Remove(ctx); err != nil {
+		t.Fatal(err)
+	}
+	reused, err := cluster.CreatePool(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The value that the override applied is the new pool's own setting.
+	if err := reused.SetQuota(ctx, ceph.PoolQuota{MaxObjects: 10000}); err != nil {
+		t.Fatal(err)
+	}
+	if err := quota.Restore(ctx); err != nil {
+		t.Fatalf("restore after the pool removal: %v", err)
+	}
+	if state, err := reused.Status(ctx); err != nil || state.Quota.MaxObjects != 10000 {
+		t.Fatalf("restore changed the pool that reused the name: %+v %v", state, err)
+	}
+	if err := reused.Remove(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestPoolPolicies(t *testing.T) {
 	harness.ParallelWhenEnabled(t)
@@ -93,6 +168,8 @@ subprocess.run([sys.executable,"-c",sys.argv[1],sys.argv[2]],timeout=20,check=Tr
 			if current, err := policy.Status(ctx); err != nil || current.Quota != initial.Quota {
 				t.Fatalf("quota restore: %+v %v", current, err)
 			}
+			checkSettledPoolOverrides(t, ctx, cluster, policy)
+			checkRemovedPoolOverride(t, ctx, cluster)
 			checkReplication := func(size, minSize int) {
 				t.Helper()
 				if err := harness.ObserveCluster(cluster).WaitForClean(ctx); err != nil {

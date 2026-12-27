@@ -5,8 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strconv"
 	"sync/atomic"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/mutation"
 )
 
 // PoolPolicyOverrideHandle holds one pool setting until Restore. Copies
@@ -16,8 +19,15 @@ import (
 type PoolPolicyOverrideHandle struct{ state *poolPolicyOverride }
 
 type poolPolicyOverride struct {
-	pool     Pool
-	token    *faultEntry
+	pool Pool
+	// name and id identify the pool that the override changed. A pool that
+	// reuses the name has another id.
+	name  string
+	id    int64
+	token *faultEntry
+	// command is the last write of the override or its restoration.
+	// Container.mu guards it.
+	command  mutation.Fence
 	restored atomic.Bool
 	// displaced is the refusal of a confirmed outside edit, set once when
 	// Restore released the slot for it.
@@ -40,8 +50,9 @@ func (p *Pool) overridePolicyLocked(a admittedPool, key string, apply, undo func
 	if err != nil {
 		return nil, err
 	}
-	h := &PoolPolicyOverrideHandle{state: &poolPolicyOverride{pool: *p, token: token, undo: undo}}
+	h := &PoolPolicyOverrideHandle{state: &poolPolicyOverride{pool: *p, name: a.state.Name, id: a.state.ID, token: token, undo: undo}}
 	a.c.faults.settle(token, "", h, nil, nil)
+	a.fence = &h.state.command
 	err = apply(a)
 	var unwritten poolUnwritten
 	if errors.As(err, &unwritten) {
@@ -78,6 +89,13 @@ func unwrittenIf(err error, wrote bool) error {
 // is accepted. As with SetPGCount and SetPlacement, movement after target
 // changes is asynchronous.
 //
+// Restore first waits for a write that outlived its canceled caller, within
+// ctx and the cluster's startup timeout, and keeps the slot when the wait
+// ends first; retry it then. If the reply of a write was lost to a transport
+// failure, every Restore returns an error: terminate the disposable cluster.
+// A pool that was removed took the setting with it, which counts as restored;
+// a new pool that reuses its name is not touched.
+//
 //purpose:condition,lifetime
 func (h *PoolPolicyOverrideHandle) Restore(ctx context.Context) error {
 	if h == nil || h.state == nil {
@@ -87,7 +105,7 @@ func (h *PoolPolicyOverrideHandle) Restore(ctx context.Context) error {
 	if done, err := s.finished(); done {
 		return err
 	}
-	a, err := s.pool.lockOperation(ctx, poolAdmission{op: "PoolPolicyOverrideHandle.Restore", state: true})
+	a, err := s.pool.lockOperation(ctx, poolAdmission{op: "PoolPolicyOverrideHandle.Restore", unidentified: true})
 	if err != nil {
 		return err
 	}
@@ -97,6 +115,21 @@ func (h *PoolPolicyOverrideHandle) Restore(ctx context.Context) error {
 	}
 	if !a.c.faults.tracks(s.token) {
 		return invalidRequest("pool override is no longer tracked")
+	}
+	// An earlier write must end before the state is read: it could still land
+	// after a read that shows the captured value.
+	if err := s.command.Wait(a.ctx); err != nil {
+		return err
+	}
+	a.fence = &s.command
+	var exists bool
+	if a.state, exists, err = s.poolState(a); err != nil {
+		return err
+	}
+	if !exists {
+		s.restored.Store(true)
+		a.c.faults.release(s.token)
+		return nil
 	}
 	if err := s.undo(a); err != nil {
 		var displaced policyDisplaced
@@ -111,6 +144,23 @@ func (h *PoolPolicyOverrideHandle) Restore(ctx context.Context) error {
 	s.restored.Store(true)
 	a.c.faults.release(s.token)
 	return nil
+}
+
+// poolState reads the state of the pool that the override changed and reports
+// whether that pool still exists. The caller holds Container.mu.
+func (s *poolPolicyOverride) poolState(a admittedPool) (PoolState, bool, error) {
+	states, err := poolCatalog{a.c.conn()}.states(a.ctx)
+	if err != nil {
+		return PoolState{}, false, err
+	}
+	index := slices.IndexFunc(states, func(state PoolState) bool { return state.ID == s.id })
+	if index < 0 {
+		return PoolState{}, false, nil
+	}
+	if state := states[index]; state.Name != s.name {
+		return PoolState{}, true, invalidRequest("pool %q was renamed to %q", s.name, state.Name)
+	}
+	return states[index], true, nil
 }
 
 // finished reports whether a Restore already released the slot, and its
@@ -341,8 +391,7 @@ func (p *Pool) OverridePlacement(ctx context.Context, placement PoolPlacement) (
 		if err := pc.checkID(a.ctx, a.state); err != nil {
 			return err
 		}
-		_, err = pc.conn.ceph(a.ctx, "osd", "pool", "set", a.state.Name, "crush_rule", old.name)
-		return err
+		return a.write("osd", "pool", "set", a.state.Name, "crush_rule", old.name)
 	})
 }
 
@@ -365,7 +414,7 @@ func (a admittedPool) writeBackPGTarget(v PoolState, old, count int) error {
 	if err := (poolCatalog{a.c.conn()}).checkID(a.ctx, v); err != nil {
 		return err
 	}
-	if _, err := a.c.conn().ceph(a.ctx, "osd", "pool", "set", v.Name, setting, strconv.Itoa(value)); err != nil {
+	if err := a.write("osd", "pool", "set", v.Name, setting, strconv.Itoa(value)); err != nil {
 		return fmt.Errorf("set pool %q %s target: %w", v.Name, setting, err)
 	}
 	return nil
