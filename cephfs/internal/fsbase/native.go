@@ -118,6 +118,9 @@ type MDSInfo struct {
 	State     string `json:"state"`
 	Owned     bool   `json:"owned"`
 	JoinFSCID int64  `json:"join_fscid"`
+	// Laggy reports that the MON marked the daemon laggy after it missed its
+	// beacons. It is decoded from laggy_since, which the MON lists only then.
+	Laggy bool `json:"-"`
 }
 
 // NativePools is one native pool identity read: the FSMap it came from, the
@@ -312,5 +315,5 @@ func fieldValue[T any](v *T) (zero T) {
 	return zero
 }
 func daemonInfo(row mdsmap.Row) MDSInfo {
-	return MDSInfo{Name: fieldValue(row.Name), Rank: fieldValue(row.Rank), GID: fieldValue(row.GID), State: fieldValue(row.State), JoinFSCID: fieldValue(row.Join)}
+	return MDSInfo{Name: fieldValue(row.Name), Rank: fieldValue(row.Rank), GID: fieldValue(row.GID), State: fieldValue(row.State), JoinFSCID: fieldValue(row.Join), Laggy: len(row.Laggy) != 0}
 }

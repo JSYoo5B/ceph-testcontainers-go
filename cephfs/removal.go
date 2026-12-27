@@ -82,7 +82,10 @@ func removeFilesystem(ctx context.Context, c *ceph.Container, handle *Filesystem
 // next beacon of each daemon, which names its mds_join_fs, sets it back.
 // Until then a standby or standby-replay daemon of a survivor is not bound
 // to it, so MDSStatus and readiness would not count it. A daemon the FSMap
-// does not list (stopped by the test) is not waited for. survivors maps the
+// does not list (stopped by the test) is not waited for, and neither is one
+// that the MON marks laggy: a dead daemon with no replacement stays in the
+// FSMap, but sends no beacon that could restore its affinity. The MON marks it
+// mds_beacon_grace after its last beacon. survivors maps the
 // FSMap ID of each other owned filesystem to its owned daemon names.
 func waitSurvivorAffinity(ctx context.Context, c *ceph.Container, survivors map[int64][]string) error {
 	if len(survivors) == 0 {
@@ -112,7 +115,7 @@ func waitSurvivorAffinity(ctx context.Context, c *ceph.Container, survivors map[
 
 // survivorAffinityLost decodes one FSMap and returns, sorted, the owned
 // survivor daemons it lists whose join_fscid is not the FSMap ID of their own
-// filesystem. survivors maps a filesystem's FSMap ID to its owned daemon names.
+// filesystem, except laggy ones. survivors maps a filesystem's FSMap ID to its owned daemon names.
 func survivorAffinityLost(data []byte, survivors map[int64][]string) ([]string, error) {
 	fsmap, err := fsbase.DecodeFSMap(data)
 	if err != nil {
@@ -126,7 +129,7 @@ func survivorAffinityLost(data []byte, survivors map[int64][]string) ([]string, 
 	}
 	var lost []string
 	check := func(info fsbase.MDSInfo) {
-		if id, ok := want[info.Name]; ok && info.JoinFSCID != id {
+		if id, ok := want[info.Name]; ok && info.JoinFSCID != id && !info.Laggy {
 			lost = append(lost, fmt.Sprintf("%s join_fscid=%d want %d", info.Name, info.JoinFSCID, id))
 		}
 	}
