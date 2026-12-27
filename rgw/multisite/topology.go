@@ -253,6 +253,9 @@ func validRGWZoneName(name string) bool {
 //
 //purpose:observation
 func (f *Fixture) Zones() []Zone {
+	if f == nil {
+		return nil
+	}
 	f.topologyMu.Lock()
 	defer f.topologyMu.Unlock()
 	states := f.zoneStates()
@@ -297,6 +300,9 @@ func (f *Fixture) zoneStates() []*rgwZoneState {
 //
 //purpose:native
 func (f *Fixture) ZoneAdmin(ctx context.Context, name string, args ...string) ([]byte, error) {
+	if f == nil {
+		return nil, servicehook.Invalid(errors.New("RGW multisite fixture is required"))
+	}
 	if err := gwbase.ValidateAdminArgs(args); err != nil {
 		return nil, err
 	}

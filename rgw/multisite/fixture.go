@@ -840,6 +840,9 @@ func ensureFreshRGWCluster(ctx context.Context, cluster *ceph.Container) error {
 //
 //purpose:condition
 func (f *Fixture) PullSourcePeriod(ctx context.Context) error {
+	if f == nil {
+		return servicehook.Invalid(errors.New("RGW multisite fixture is required"))
+	}
 	return f.PullPeriod(ctx, f.realm.config.SourceZone, f.realm.config.DestinationZone)
 }
 
@@ -853,6 +856,9 @@ func (f *Fixture) PullSourcePeriod(ctx context.Context) error {
 //
 //purpose:condition
 func (f *Fixture) PullDestinationPeriod(ctx context.Context) error {
+	if f == nil {
+		return servicehook.Invalid(errors.New("RGW multisite fixture is required"))
+	}
 	return f.PullPeriod(ctx, f.realm.config.DestinationZone, f.realm.config.SourceZone)
 }
 
@@ -870,6 +876,9 @@ func (f *Fixture) PullDestinationPeriod(ctx context.Context) error {
 //
 //purpose:condition
 func (f *Fixture) PullPeriod(ctx context.Context, zone, fromZone string) error {
+	if f == nil {
+		return servicehook.Invalid(errors.New("RGW multisite fixture is required"))
+	}
 	return f.pullPeriod(ctx, func() (testcontainers.Container, string, string, error) {
 		if zone == fromZone {
 			return nil, "", "", servicehook.Invalid(errors.New("RGW period pull needs two different zones"))
@@ -920,10 +929,14 @@ func (f *Fixture) pullPeriod(ctx context.Context, target func() (client testcont
 }
 
 // Terminate removes owned gateways, CLI clients and the HTTP bridge. Realm,
-// zone configuration and data remain; neither Ceph cluster is terminated.
+// zone configuration and data remain; neither Ceph cluster is terminated. A nil
+// fixture, which a refused Run returns, has nothing to remove.
 //
 //purpose:lifetime
 func (f *Fixture) Terminate(ctx context.Context, opts ...testcontainers.TerminateOption) error {
+	if f == nil {
+		return nil
+	}
 	if err := clusterutil.LockMutex(ctx, &f.topologyMu); err != nil {
 		return err
 	}

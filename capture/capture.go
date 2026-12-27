@@ -18,6 +18,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -397,11 +398,21 @@ func start(ctx context.Context, b backend, target testcontainers.Container, req 
 	return s, err
 }
 
+// isNil reports whether target is nil or holds a nil pointer, such as a nil
+// *ceph.Container, whose methods cannot name a container.
+func isNil(target testcontainers.Container) bool {
+	if target == nil {
+		return true
+	}
+	value := reflect.ValueOf(target)
+	return value.Kind() == reflect.Pointer && value.IsNil()
+}
+
 func startSession(ctx context.Context, b backend, target testcontainers.Container, req Request) (*Session, error) {
 	if err := req.validate(); err != nil {
 		return nil, err
 	}
-	if target == nil || target.GetContainerID() == "" {
+	if isNil(target) || target.GetContainerID() == "" {
 		return nil, nshelper.InvalidRequest("capture requires a container")
 	}
 	id := target.GetContainerID()
@@ -667,6 +678,9 @@ func (s *Session) removeHelper(ctx context.Context) error {
 //
 //purpose:evidence,lifetime
 func (s *Session) Stop(ctx context.Context) (Report, error) {
+	if s == nil {
+		return Report{}, nshelper.InvalidRequest("capture session is required")
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.stopGrace()+finishTimeout)
@@ -983,6 +997,9 @@ func classifyStartError(ctx context.Context, label string, err error) error {
 //
 //purpose:evidence
 func (s *Session) SettlementAllowance() time.Duration {
+	if s == nil {
+		return 0
+	}
 	return s.stopGrace() + finishTimeout
 }
 

@@ -1061,3 +1061,29 @@ func TestReadyTimeoutDuringDockerCalls(t *testing.T) {
 		}
 	})
 }
+
+// A refused Start returns a nil session, and callers defer its calls.
+func TestNilSessionIsAnInvalidRequest(t *testing.T) {
+	var s *Session
+	if report, err := s.Stop(t.Context()); report != (Report{}) || !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Errorf("Stop = %+v, %v", report, err)
+	}
+	if report, err := s.SettleReport(t.Context()); report != (Report{}) || !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Errorf("SettleReport = %+v, %v", report, err)
+	}
+	if _, err := s.Settle(t.Context()); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Errorf("Settle error = %v", err)
+	}
+	if allowance := s.SettlementAllowance(); allowance != 0 {
+		t.Errorf("SettlementAllowance = %v", allowance)
+	}
+}
+
+func TestStartRefusesATypedNilTarget(t *testing.T) {
+	var cluster *ceph.Container
+	for name, target := range map[string]testcontainers.Container{"nil": nil, "typed nil": cluster} {
+		if session, err := start(t.Context(), &fakeBackend{}, target, request(t)); session != nil || !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "requires a container") {
+			t.Errorf("%s target: %v, %v", name, session, err)
+		}
+	}
+}

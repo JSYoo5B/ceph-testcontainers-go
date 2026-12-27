@@ -709,3 +709,10 @@ func capabilityOf(op *ceph.OperationError) string {
 	}
 	return op.Capability
 }
+
+func TestNilImmutableObjectCacheLeaseStopIsAnInvalidRequest(t *testing.T) {
+	var lease *ImmutableObjectCacheLease
+	if err := lease.Stop(t.Context()); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("Stop of a nil lease = %v", err)
+	}
+}
