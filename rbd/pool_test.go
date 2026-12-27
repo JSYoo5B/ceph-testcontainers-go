@@ -73,7 +73,7 @@ func TestRBDPoolPreflightRejectsUnsafeMetadata(t *testing.T) {
 }
 
 func TestRBDPoolInitVerifiesActualNativeInitialization(t *testing.T) {
-	for _, scenario := range []string{"success", "no trash object", "CLI failure", "false CLI success", "missing native object", "unfinished validation", "unreadable trash object"} {
+	for _, scenario := range []string{"success", "no trash object", "unfinished Quincy validation", "CLI failure", "false CLI success", "missing native object", "unfinished validation", "unreadable trash object"} {
 		t.Run(scenario, func(t *testing.T) {
 			control := newRBDTestControl()
 			control.apps = map[string]json.RawMessage{}
@@ -89,6 +89,8 @@ func TestRBDPoolInitVerifiesActualNativeInitialization(t *testing.T) {
 				control.version, control.skipTrash, control.info = "18.2.2", true, "overwrite validated"
 			case "unfinished validation":
 				control.version, control.skipTrash, control.info = "18.2.2", true, "validate"
+			case "unfinished Quincy validation":
+				control.version, control.skipTrash, control.info = "17.2.7", true, "validate"
 			case "unreadable trash object":
 				// Only a missing object leads to the other proof.
 				control.version, control.info, control.fail = "18.2.2", "overwrite validated", "rados --pool images stat rbd_trash"
@@ -251,6 +253,7 @@ func TestRBDNamespaceRejectsUninitializedAndMalformedListing(t *testing.T) {
 // image that only places its data in the pool leaves it in this state.
 func TestRBDPoolValidationProvesInitializationOnlyWithoutTrash(t *testing.T) {
 	for version, accepted := range map[string]bool{
+		"17.2.0": true, "17.2.7": true, "17.2.8": false, "17.2.70": false,
 		"18.2.0": true, "18.2.2": true, "18.2.4": true,
 		"18.2.5": false, "18.2.40": false, "19.2.0": false, "20.2.6": false, "118.2.2": false,
 	} {

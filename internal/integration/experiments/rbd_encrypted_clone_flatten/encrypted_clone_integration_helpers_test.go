@@ -58,9 +58,9 @@ var rbdEncryptedCloneScript = harness.RBDClientFeaturePrelude + `if phase in ["e
                     if error.errno != errno.EOPNOTSUPP:
                         raise
                     version = subprocess.check_output(["rbd", "--version"]).split()
-                    if version[:3] != [b"ceph", b"version", b"17.2.8"]:
+                    if version[:2] != [b"ceph", b"version"] or version[2] not in {b"17.2.%d" % p for p in range(9)}:
                         raise
-                    proof.update(unsupported="Quincy 17.2.8 child LUKS2 format", errno=error.errno,
+                    proof.update(unsupported="Quincy %s child LUKS2 format" % version[2].decode(), errno=error.errno,
                                  inherited_clone=True, flatten_executed=False)
             if "unsupported" in proof:
                 api.remove(io, "encrypted-child")

@@ -24,7 +24,7 @@ import (
 var _ testcontainers.Container = (*MDS)(nil)
 
 func TestMultipleFilesystemsRefusedWithoutStandbyIsolation(t *testing.T) {
-	for _, version := range []string{"17.2.8", "18.2.0", "18.2.2"} {
+	for _, version := range []string{"17.2.0", "17.2.7", "17.2.8", "18.2.0", "18.2.2"} {
 		ctr := &poolFixtureContainer{}
 		c := poolFixtureCluster(ctr, 2)
 		testhelper.TestSetCephVersion(c, version)
