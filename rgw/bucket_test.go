@@ -70,6 +70,9 @@ type bucketGateway struct {
 	policy    string
 	refuse    bool
 	write     func(string) error
+	// exit, when set, runs before write and may answer a quota command with
+	// an exit code or as stopped at the supervisor's limit.
+	exit func(string) (code int, stopped bool)
 	// stats, when set, runs after each bucket stats reply is built, with the
 	// number of reads so far.
 	stats func(int)
@@ -100,6 +103,11 @@ func (f *bucketGateway) Exec(ctx context.Context, args []string, opts ...tcexec.
 			}
 			if f.refuse {
 				return gwtest.Reply(args, 22, gwtest.Stream(true, []byte("(22) Invalid argument PRIVATE")))
+			}
+			if f.exit != nil {
+				if code, stopped := f.exit(cmd); code != 0 {
+					return gwtest.Reply(args, code, gwtest.Stream(true, []byte("PRIVATE native failure")), stopped)
+				}
 			}
 			if err := f.write(cmd); err != nil {
 				return 0, nil, err
