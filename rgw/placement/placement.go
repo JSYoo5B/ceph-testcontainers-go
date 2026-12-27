@@ -604,7 +604,16 @@ func committedTarget(period map[string]any, p *Placement) error {
 	return errors.New("RGW owned placement zonegroup is absent from the local committed period")
 }
 
+// errStartupScope refuses a restart that would load another scope than the one
+// the placement was created in.
+var errStartupScope = errors.New("RGW startup scope resolves to different native defaults; refusing gateway restart")
+
+// restartScope checks, in target, that the configured scope of g still selects
+// the realm, zonegroup and zone of scope, as a gateway start would.
 func restartScope(ctx context.Context, g *gwbase.Core, target testcontainers.Container, scope gwbase.NativeScope) error {
+	if configured := g.Scope(); configured.Realm != "" && (configured.Zonegroup == "" || configured.Zone == "") {
+		return realmStartupScope(ctx, g, target, scope)
+	}
 	for _, resource := range []struct {
 		kind, id string
 	}{{"zonegroup", scope.GroupID}, {"zone", scope.ZoneID}} {
@@ -617,8 +626,38 @@ func restartScope(ctx context.Context, g *gwbase.Core, target testcontainers.Con
 			return err
 		}
 		if native["id"] != resource.id || native["realm_id"] != scope.RealmID {
-			return servicehook.Invalid(errors.New("RGW startup scope resolves to different native defaults; refusing gateway restart"))
+			return servicehook.Invalid(errStartupScope)
 		}
+	}
+	return nil
+}
+
+// realmStartupScope is restartScope for a gateway that configures its realm and
+// leaves the zone or zonegroup to that realm's defaults. From Reef on, zone get
+// and zonegroup get fall back to the default realm instead. sync status starts
+// the RADOS driver, which resolves the scope as the daemon does, and prints it
+// before any sync state.
+func realmStartupScope(ctx context.Context, g *gwbase.Core, target testcontainers.Container, scope gwbase.NativeScope) error {
+	data, err := g.AdminCommandIn(ctx, target, "sync", "status")
+	if err != nil {
+		return err
+	}
+	started := make(map[string]string)
+	for line := range strings.Lines(string(data)) {
+		fields := strings.Fields(line)
+		if len(fields) < 2 || started[fields[0]] != "" {
+			continue
+		}
+		switch fields[0] {
+		case "realm", "zonegroup", "zone":
+			started[fields[0]] = fields[1]
+		}
+	}
+	if len(started) != 3 {
+		return errors.New("RGW sync status does not report the startup scope")
+	}
+	if started["realm"] != scope.RealmID || started["zonegroup"] != scope.GroupID || started["zone"] != scope.ZoneID {
+		return servicehook.Invalid(errStartupScope)
 	}
 	return nil
 }

@@ -1,6 +1,7 @@
 package gwtest
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -64,15 +65,18 @@ func Scope() gwbase.NativeScope {
 //testdouble:shared-double
 type PlacementContainer struct {
 	testcontainers.Container
-	identity              *AccountContainer
-	Calls                 [][]string
-	Group, Zone           map[string]any
-	CurrentPeriod         map[string]any
-	StagingPeriod         map[string]any
-	StagingExit           int
-	PoolType, PoolID      float64
-	FailClass             string
-	ForeignDefault        bool
+	identity         *AccountContainer
+	Calls            [][]string
+	Group, Zone      map[string]any
+	CurrentPeriod    map[string]any
+	StagingPeriod    map[string]any
+	StagingExit      int
+	PoolType, PoolID float64
+	FailClass        string
+	ForeignDefault   bool
+	// RealmDefaultZone is the zone that a start with only a configured realm
+	// selects; "" is the gateway's own zone-id.
+	RealmDefaultZone      string
 	PendingRegistrations  int
 	StopCount, StartCount int
 	stopped               bool
@@ -165,6 +169,14 @@ func (f *PlacementContainer) adminReply(original, args []string) (int, io.Reader
 	command := strings.Join(Command(args), " ")
 	if strings.HasPrefix(command, "metadata get account:") {
 		command = "metadata get account:<id>"
+	}
+	if command == "sync status" {
+		if flag("--rgw-realm") == "" || flag("--zonegroup-id") != "" || flag("--zone-id") != "" {
+			return 0, nil, errors.New("sync status needs the configured realm")
+		}
+		zone := cmp.Or(f.RealmDefaultZone, "zone-id")
+		text := fmt.Sprintf("          realm %v (realm)\n      zonegroup group-id (active-group)\n           zone %s (active-zone)\n   current time 2026-01-01T00:00:00Z\nzonegroup features enabled: resharding\n  metadata sync no sync (zone is master)\n", f.Group["realm_id"], zone)
+		return Reply(original, 0, Stream(false, []byte(text)))
 	}
 	if flag("--zonegroup-id") == "" && flag("--zone-id") == "" && (command == "zonegroup get" || command == "zone get") {
 		if f.ForeignDefault {
