@@ -276,7 +276,10 @@ func (b *Container) chainEvidence(ctx context.Context) (faulthook.ChainEvidence,
 	}
 	ev.Device = faulthook.BlockDevice{HostPath: "/dev/mapper/" + b.name, Major: view.Major, Minor: view.Minor, SizeBytes: file.Bytes}
 	ev.ScanComplete, ev.Openers = faulthook.FactYes, view.Open
-	if b.osd == nil {
+	if b.osd == nil || b.osd.Container == nil {
+		// AttachOSD returned no container. One whose create reply was lost
+		// can still exist: the cluster keeps its device claim until the
+		// removal is confirmed, and that claim retains the chain.
 		ev.DaemonStopped = faulthook.FactYes
 	} else {
 		result, err := b.docker.ContainerInspect(ctx, b.osd.GetContainerID(), mobycl.ContainerInspectOptions{})

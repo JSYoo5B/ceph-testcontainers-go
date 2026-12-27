@@ -659,6 +659,116 @@ func sessionOfHost(t *testing.T, ctx context.Context, fs *cephfs.Filesystem, hos
 	return found[0]
 }
 
+// testCephFSKernelMountTwoRanks mounts the root of a filesystem with two
+// active MDS ranks, writes below a directory of each rank until the client has
+// a session with both, and requires CurrentSession to return the session of
+// rank 0. It then makes the owner record unreadable: Terminate reports the
+// mount inaccessible and leaves the record, the mount and its I/O alone, and
+// releases the mount once the record is back.
+func testCephFSKernelMountTwoRanks(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
+	defer cancel()
+	cluster, _, fs := kernelFilesystemCluster(t, ctx, ceph.AuthConfig{KeyType: ceph.CipherAES}, cephfs.Config{Name: "kmount", ActiveMDS: 2})
+	var paths []string
+	for rank := range 2 {
+		volume, err := subvolume.Create(ctx, fs, subvolume.Config{Name: fmt.Sprintf("rank%d", rank)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		pin, err := volume.OverridePin(ctx, subvolume.PinSetting{Type: subvolume.PinExport, Value: float64(rank)})
+		if pin != nil {
+			t.Cleanup(func() {
+				cleanup, cancel := context.WithTimeout(context.Background(), time.Minute)
+				defer cancel()
+				if err := pin.Restore(cleanup); err != nil {
+					t.Errorf("restore the pin to rank %d: %v", rank, err)
+				}
+			})
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		paths = append(paths, volume.Path)
+	}
+	client, err := cluster.CreateClient(ctx, "kmount-ranks", ceph.ClientCaps{Mon: "allow r", MDS: "allow rw", OSD: "allow rw tag cephfs data=" + fs.FilesystemName})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := startKernelMount(t, ctx, cluster, kernelmount.Config{Filesystem: fs, Client: client, Root: "/"})
+	consumer := startMountConsumer(t, ctx, m)
+
+	var rows []cephfssession.Session
+	for attempt := 0; len(rows) != 2; attempt++ {
+		for _, path := range paths {
+			if code, out := mountConsumerRun(t, ctx, consumer, fmt.Sprintf("mkdir /data%s/d%d && echo x > /data%s/d%d/f", path, attempt, path, attempt)); code != 0 {
+				t.Fatalf("write below %s: exit %d: %s", path, code, out)
+			}
+		}
+		sessions, err := cephfssession.List(ctx, fs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows = slices.DeleteFunc(sessions, func(s cephfssession.Session) bool { return s.Hostname != m.Mount.Hostname })
+		if len(rows) != 2 {
+			select {
+			case <-ctx.Done():
+				t.Fatalf("the client's sessions never reached both ranks: %+v", rows)
+			case <-time.After(time.Second):
+			}
+		}
+	}
+	if rows[0].Rank == rows[1].Rank || rows[0].ID != rows[1].ID || rows[0].Address != rows[1].Address {
+		t.Fatalf("the sessions of one client: %+v", rows)
+	}
+	current, err := m.CurrentSession(ctx)
+	if err != nil || current.Rank != 0 || current.ID != m.Mount.SessionID || current.Address != m.Mount.SessionAddress {
+		t.Fatalf("CurrentSession returned %+v, %v; want rank 0 of session %d at %s", current, err, m.Mount.SessionID, m.Mount.SessionAddress)
+	}
+	t.Logf("CEPHFS_KERNEL_RANKS rows=%+v current=%+v", rows, current)
+
+	record := "/ctg/state/records/" + m.RecordID + ".json"
+	restoreRecord := func(ctx context.Context) error {
+		code, _, err := m.Exec(ctx, []string{"sh", "-c", `test ! -e /tmp/record || { cat /tmp/record > "$1" && rm /tmp/record; }`, "sh", record})
+		if err == nil && code != 0 {
+			err = fmt.Errorf("restore the owner record: exit %d", code)
+		}
+		return err
+	}
+	t.Cleanup(func() {
+		if t.Failed() {
+			cleanup, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			if err := restoreRecord(cleanup); err != nil {
+				t.Errorf("before the cleanup: %v", err)
+			}
+		}
+	})
+	harness.ExecOutput(t, ctx, m, "sh", "-c", `cp "$1" /tmp/record && printf '{"id"' > "$1"`, "sh", record)
+	var unresolved *kernelclient.UnresolvedError
+	if err := m.Terminate(ctx); !errors.As(err, &unresolved) || len(unresolved.Resources) != 1 || unresolved.Resources[0].Outcome != kernelclient.OutcomeInaccessible {
+		t.Fatalf("Terminate with an unreadable record returned %v, want an inaccessible outcome", err)
+	}
+	if kept := harness.ExecOutput(t, ctx, m, "cat", record); kept != `{"id"` {
+		t.Fatalf("Terminate changed the unreadable record to %q", kept)
+	}
+	if code, out := mountConsumerRun(t, ctx, consumer, "echo y > /data"+paths[1]+"/kept && cat /data"+paths[1]+"/kept"); code != 0 || out != "y" {
+		t.Fatalf("I/O after Terminate with an unreadable record: exit %d: %s", code, out)
+	}
+	if err := restoreRecord(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if observed, _, err := m.Observe(ctx); err != nil || observed.MountID != m.Mount.MountID || observed.SuperblockDevice != m.Mount.SuperblockDevice {
+		t.Fatalf("the mount changed: %+v, %v", observed, err)
+	}
+	if err := consumer.Terminate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := harness.TerminateCephFS(t, ctx, m); err != nil {
+		t.Fatal(err)
+	}
+	waitSessionClosed(t, ctx, fs, current.ID, time.Minute)
+}
+
 func sessionHost(t *testing.T, s cephfssession.Session) netip.Addr {
 	t.Helper()
 	addr, err := harness.EntityAddressHost(s.Address)

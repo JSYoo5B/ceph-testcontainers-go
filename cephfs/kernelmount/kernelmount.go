@@ -1,6 +1,7 @@
 package kernelmount
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -320,8 +321,44 @@ func mountFailure(reply kernelowner.Reply, config Config) error {
 
 func seconds(d time.Duration) string { return kernelowner.Seconds(d) }
 
-// locateSession records the ID of the one MDS session that reports the
-// mount's host name.
+// clients returns one session of each kernel client that reports hostname,
+// ordered by rank: a client keeps its ID and address on every rank it has a
+// session with, and its session with the lowest rank stands for it.
+func clients(sessions []session.Session, hostname string) []session.Session {
+	type identity struct {
+		id      uint64
+		address string
+	}
+	ordered := slices.SortedStableFunc(slices.Values(sessions), func(a, b session.Session) int { return cmp.Compare(a.Rank, b.Rank) })
+	seen := map[identity]bool{}
+	return slices.DeleteFunc(ordered, func(s session.Session) bool {
+		client := identity{s.ID, s.Address}
+		if s.Hostname != hostname || seen[client] {
+			return true
+		}
+		seen[client] = true
+		return false
+	})
+}
+
+// currentSession returns the open session of the one client that reports
+// hostname.
+func currentSession(sessions []session.Session, hostname string) (session.Session, error) {
+	var open []session.Session
+	for _, s := range sessions {
+		if s.State == "open" && s.Address != "" {
+			open = append(open, s)
+		}
+	}
+	found := clients(open, hostname)
+	if len(found) != 1 {
+		return session.Session{}, fmt.Errorf("found open sessions of %d clients for this mount, want one", len(found))
+	}
+	return found[0], nil
+}
+
+// locateSession records the ID and address of the one kernel client whose MDS
+// sessions report the mount's host name.
 func (c *Container) locateSession(ctx context.Context) error {
 	deadline := time.Now().Add(30 * time.Second)
 	for {
@@ -329,12 +366,7 @@ func (c *Container) locateSession(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("%s: locate the MDS session: %w", operation, err)
 		}
-		var found []session.Session
-		for _, s := range sessions {
-			if s.Hostname == c.Mount.Hostname {
-				found = append(found, s)
-			}
-		}
+		found := clients(sessions, c.Mount.Hostname)
 		if len(found) == 1 {
 			encoded, _ := json.Marshal(map[string]any{"session_id": found[0].ID, "session_address": found[0].Address})
 			reply, err := kernelowner.Run(ctx, c.Container, "annotate kernel CephFS mount", lockWait, "annotate", c.RecordID, string(encoded), seconds(lockWait))
@@ -351,7 +383,7 @@ func (c *Container) locateSession(ctx context.Context) error {
 			return nil
 		}
 		if len(found) > 1 || time.Now().After(deadline) {
-			return fmt.Errorf("%s: %d MDS sessions report host name %s, want 1", operation, len(found), c.Mount.Hostname)
+			return fmt.Errorf("%s: the MDS sessions of %d clients report host name %s, want 1", operation, len(found), c.Mount.Hostname)
 		}
 		select {
 		case <-ctx.Done():
@@ -516,9 +548,12 @@ func policyMatches(request, options string) bool {
 	return effective == "no" && (request == "" || request == "no") || effective == "clean" && request == "clean"
 }
 
-// CurrentSession reads the single open MDS session reporting this mount's
-// hostname. Compare Address (including nonce) with Mount.SessionAddress.
-// Observe and the owner record keep the original session identity.
+// CurrentSession reads the open MDS session of the one client that reports this
+// mount's hostname. A client has a session with every MDS rank it uses, all with
+// the same ID and Address; the one with the lowest rank is returned, and
+// session.List returns them all. Compare Address (including nonce) with
+// Mount.SessionAddress. Observe and the owner record keep the original session
+// identity.
 //
 //purpose:observation,native
 func (c *Container) CurrentSession(ctx context.Context) (session.Session, error) {
@@ -530,14 +565,5 @@ func (c *Container) CurrentSession(ctx context.Context) (session.Session, error)
 	if err != nil {
 		return session.Session{}, err
 	}
-	var found []session.Session
-	for _, s := range sessions {
-		if s.Hostname == mounted.Hostname && s.State == "open" && s.Address != "" {
-			found = append(found, s)
-		}
-	}
-	if len(found) != 1 {
-		return session.Session{}, fmt.Errorf("found %d open sessions for this mount, want one", len(found))
-	}
-	return found[0], nil
+	return currentSession(sessions, mounted.Hostname)
 }

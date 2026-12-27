@@ -255,6 +255,32 @@ func TestObserveRefusesUnreadableRecord(t *testing.T) {
 	}
 }
 
+// TestUmountKeepsUnreadableRecord reports an owner record that cannot be read
+// as inaccessible, and changes neither the record nor the mount.
+func TestUmountKeepsUnreadableRecord(t *testing.T) {
+	for name, content := range map[string]string{
+		"corrupt":      `{"id": "` + cephfsMounted,
+		"inconsistent": `{"version": 1, "id": "` + cephfsMounted + `", "kind": "cephfs", "phase": "confirmed", "fs": {}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEngine(t)
+			mounts := mountLine("50", "0:50", cephfsMounted, fsid)
+			table := e.dockerd(t)
+			write(t, table, mounts)
+			path := filepath.Join(e.root, "state/records", cephfsMounted+".json")
+			write(t, path, content)
+			if got := e.run(t, "umount", cephfsMounted, "5"); got["status"] != "ok" || got["outcome"] != "inaccessible" {
+				t.Fatalf("umount with an unreadable record: %v", got)
+			}
+			for file, want := range map[string]string{path: content, table: mounts} {
+				if got, err := os.ReadFile(file); err != nil || string(got) != want {
+					t.Errorf("%s changed to %q, %v", file, got, err)
+				}
+			}
+		})
+	}
+}
+
 // TestRefusesInvalidRecordID rejects a record ID that is not a UUID before
 // it names a path.
 func TestRefusesInvalidRecordID(t *testing.T) {

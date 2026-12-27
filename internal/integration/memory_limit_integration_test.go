@@ -221,3 +221,24 @@ func TestMemoryLimitLiveDaemons(t *testing.T) {
 	}
 	checkLimitHelperRemoval(t, ctx, cluster, client, osd, "memory-limit-helper")
 }
+
+func TestMemoryLimitRestoreAfterSupervisorDeath(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Minute)
+	defer cancel()
+	image, opts := harness.IntegrationImages(t)
+	cluster, _ := harness.NewServiceClusterWithOptions(t, image, append(opts, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithNoInitialOSDs()))...)
+	testLimitAfterSupervisorDeath(t, ctx, image, limitUnderSupervisorDeath{
+		target: cluster.Container,
+		read: func(ctx context.Context) string {
+			return harness.ExecOutput(t, ctx, cluster.Container, "cat", "/sys/fs/cgroup/memory.high")
+		},
+		applied: func(high string) bool { return high == "1073741824" },
+		apply: func(ctx context.Context) (restore, status func(context.Context) error, err error) {
+			lease, err := fault.ApplyMemoryLimit(ctx, cluster, cluster.Container, fault.MemoryLimit{HighBytes: 1 << 30})
+			if lease == nil {
+				return nil, nil, err
+			}
+			return lease.Restore, func(ctx context.Context) error { _, err := lease.Status(ctx); return err }, err
+		},
+	})
+}

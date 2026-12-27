@@ -233,6 +233,12 @@ context. `Restore` puts back exact finite or unlimited baselines and removes
 the helper; it refuses foreign selected values or a restarted generation.
 Restore before restarting the daemon. It does not restart the daemon or
 recover lost data. Cluster teardown also restores outstanding leases.
+
+When a helper command is not known to have ended, for example because its
+supervisor was killed, `Status` returns `ceph.ErrInvalidRequest` until
+`Restore`. `Restore` cancels the command or, when that is not possible,
+removes the helper to end it, starts a new helper from the same image and
+restores and reads back the controls there.
 See [Live memory pressure and hard ceilings](fault.md#live-memory-pressure-and-hard-ceilings)
 for the qualified engine configurations and their limits.
 
@@ -1359,6 +1365,8 @@ lost reply or failed helper removal. The cluster retains outstanding leases
 for teardown; restore before stopping, restarting or detaching the OSD.
 Restoration does not restart a daemon or undo application effects. Once
 Restore removes the helper, that lease's `Status` is no longer available.
+A helper command that is not known to have ended is settled as for
+[memory limits](#limiting-a-containers-memory).
 
 The operation needs a rootful Linux engine with cgroup v2 `io.max` and
 permission to start a privileged root helper in the host PID and cgroup

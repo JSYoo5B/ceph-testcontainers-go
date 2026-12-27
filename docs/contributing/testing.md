@@ -327,8 +327,8 @@ Both batches report the missing requirement and fail without loading modules or 
 
 #### Block I/O faults
 
-`block_io` (`TestBlockIOMainDeviceRecovery` and
-`TestBlockIORecoveryReadDeadline` in `internal/integration`) qualifies
+`block_io` (`TestBlockIOMainDeviceRecovery`, `TestBlockIOReleaseAfterFailedAttach`
+and `TestBlockIORecoveryReadDeadline` in `internal/integration`) qualifies
 `fault/blockio` through its public API. It runs `blockio.HelperImage`, pulled
 by tag like any other test image; `CEPH_TEST_BLOCKIO_HELPER_IMAGE` selects
 another contract-1 helper instead. The engine host must already have loop
