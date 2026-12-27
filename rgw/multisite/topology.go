@@ -850,8 +850,10 @@ func checkPeriodZones(group rgwTopologyZonegroup, expected []*rgwZoneState) erro
 func (f *Fixture) waitZonePeriods(ctx context.Context, master *rgwZoneState, states []*rgwZoneState) error {
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
+	var last error
 	for {
-		last := f.zonePeriodsLag(ctx, master, states)
+		// The deadline can cut the final attempt, which then names no cause.
+		last = multicluster.RetainWaitQueryCause(ctx, last, f.zonePeriodsLag(ctx, master, states))
 		if last == nil {
 			return f.recordGroupMasters(ctx, master, states)
 		}
@@ -938,7 +940,7 @@ func (r *rgwRealmAccess) waitZoneMetadataBootstrap(ctx context.Context, master *
 			if err == nil {
 				break
 			}
-			last = err
+			last = multicluster.RetainWaitQueryCause(ctx, last, err)
 			select {
 			case <-ctx.Done():
 				return fmt.Errorf("RGW zone %s metadata bootstrap did not complete: %w", zone.Name, errors.Join(ctx.Err(), last))

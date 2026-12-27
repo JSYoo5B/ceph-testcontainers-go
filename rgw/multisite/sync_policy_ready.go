@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/internal/gwbase"
 )
@@ -41,7 +42,9 @@ type BucketSyncPolicyStatus struct {
 // version no older than the master's at admission, and all referenced
 // source/destination bucket instances needed by that destination. Admission
 // reads the master once and returns any error immediately. After admission,
-// missing or older local metadata and transient read failures are retried. Recreated instances and changed
+// missing or older local metadata and transient read failures are retried. When
+// ctx or the limit ends the wait, the error also keeps the last read failure
+// unless a later read succeeded. Recreated instances and changed
 // master policy are refused. Allowed/forbidden policies can also be observed
 // as imported. WatchBucketPolicy reports the stages of the same read.
 //
@@ -72,6 +75,7 @@ func (g *SyncGroup) WaitBucketPolicyReady(ctx context.Context, destinationZone s
 	if err != nil {
 		return status, err
 	}
+	var lastErr error // Of the most recent completed read.
 	for {
 		attempt, stop := context.WithTimeout(ctx, 30*time.Second)
 		last, fatal, readErr := target.lockedSample(attempt)
@@ -80,13 +84,14 @@ func (g *SyncGroup) WaitBucketPolicyReady(ctx context.Context, destinationZone s
 			if ctx.Err() == nil {
 				continue
 			}
-			return status, fmt.Errorf("wait RGW bucket policy import: %w", readErr)
+			return status, fmt.Errorf("wait RGW bucket policy import: %w", errors.Join(readErr, lastErr))
 		}
 		if readErr == nil || fatal {
 			status = last
 		}
+		lastErr = multicluster.RetainWaitQueryCause(ctx, lastErr, readErr)
 		if err := ctx.Err(); err != nil {
-			return status, fmt.Errorf("wait RGW bucket policy import: %w", err)
+			return status, fmt.Errorf("wait RGW bucket policy import: %w", endedBy(err, lastErr))
 		}
 		if fatal {
 			return last, readErr
@@ -96,10 +101,22 @@ func (g *SyncGroup) WaitBucketPolicyReady(ctx context.Context, destinationZone s
 		}
 		select {
 		case <-ctx.Done():
-			return status, fmt.Errorf("wait RGW bucket policy import: %w; period_imported=%t policy_imported=%t buckets_imported=%t", ctx.Err(), status.PeriodImported, status.PolicyImported, status.BucketsImported)
+			return status, fmt.Errorf("wait RGW bucket policy import: %w; period_imported=%t policy_imported=%t buckets_imported=%t", endedBy(ctx.Err(), lastErr), status.PeriodImported, status.PolicyImported, status.BucketsImported)
 		case <-time.After(time.Second):
 		}
 	}
+}
+
+// endedBy is the error of a wait that ended with its context: ended, together
+// with cause, the last read failure, unless cause carries ended already.
+func endedBy(ended, cause error) error {
+	if cause == nil {
+		return ended
+	}
+	if errors.Is(cause, ended) {
+		return cause
+	}
+	return errors.Join(ended, cause)
 }
 
 // policyImportTarget is what one observation of a policy import keeps from
