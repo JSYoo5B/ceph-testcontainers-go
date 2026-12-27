@@ -109,9 +109,8 @@ type Container struct {
 	// Mount is the mount that Run confirmed. Its fields are a description.
 	Mount kernelclient.CephFSMount
 
-	config Config
-	// sessions lists the MDS sessions of the mounted filesystem.
-	sessions  func(context.Context) ([]session.Session, error)
+	config    Config
+	fs        *cephfs.Filesystem
 	mu        sync.Mutex
 	confirmed bool
 	released  bool
@@ -205,8 +204,7 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 	}
 	// Until lease acquisition succeeds no map or mount can have been
 	// requested. Terminate only needs to remove the helper on early failure.
-	c := &Container{Container: helper, released: true, RecordID: record, config: config,
-		sessions: func(ctx context.Context) ([]session.Session, error) { return session.List(ctx, config.Filesystem) }}
+	c := &Container{Container: helper, released: true, RecordID: record, config: config, fs: config.Filesystem}
 	if err != nil {
 		return c, kernelowner.StartError(ctx, operation, "kernel CephFS helper", err)
 	}
@@ -323,10 +321,10 @@ func mountFailure(reply kernelowner.Reply, config Config) error {
 
 func seconds(d time.Duration) string { return kernelowner.Seconds(d) }
 
-// clients returns one session of each kernel client among sessions, ordered by
-// rank: a client keeps its ID and address on every rank it has a session with,
-// and its session with the lowest rank stands for it.
-func clients(sessions []session.Session) []session.Session {
+// clients returns one session of each kernel client that reports hostname,
+// ordered by rank: a client keeps its ID and address on every rank it has a
+// session with, and its session with the lowest rank stands for it.
+func clients(sessions []session.Session, hostname string) []session.Session {
 	type identity struct {
 		id      uint64
 		address string
@@ -335,10 +333,28 @@ func clients(sessions []session.Session) []session.Session {
 	seen := map[identity]bool{}
 	return slices.DeleteFunc(ordered, func(s session.Session) bool {
 		client := identity{s.ID, s.Address}
-		known := seen[client]
+		if s.Hostname != hostname || seen[client] {
+			return true
+		}
 		seen[client] = true
-		return known
+		return false
 	})
+}
+
+// currentSession returns the open session of the one client that reports
+// hostname.
+func currentSession(sessions []session.Session, hostname string) (session.Session, error) {
+	var open []session.Session
+	for _, s := range sessions {
+		if s.State == "open" && s.Address != "" {
+			open = append(open, s)
+		}
+	}
+	found := clients(open, hostname)
+	if len(found) != 1 {
+		return session.Session{}, fmt.Errorf("found open sessions of %d clients for this mount, want one", len(found))
+	}
+	return found[0], nil
 }
 
 // locateSession records the ID and address of the one kernel client whose MDS
@@ -346,17 +362,11 @@ func clients(sessions []session.Session) []session.Session {
 func (c *Container) locateSession(ctx context.Context) error {
 	deadline := time.Now().Add(30 * time.Second)
 	for {
-		sessions, err := c.sessions(ctx)
+		sessions, err := session.List(ctx, c.fs)
 		if err != nil {
 			return fmt.Errorf("%s: locate the MDS session: %w", operation, err)
 		}
-		var found []session.Session
-		for _, s := range sessions {
-			if s.Hostname == c.Mount.Hostname {
-				found = append(found, s)
-			}
-		}
-		found = clients(found)
+		found := clients(sessions, c.Mount.Hostname)
 		if len(found) == 1 {
 			encoded, _ := json.Marshal(map[string]any{"session_id": found[0].ID, "session_address": found[0].Address})
 			reply, err := kernelowner.Run(ctx, c.Container, "annotate kernel CephFS mount", lockWait, "annotate", c.RecordID, string(encoded), seconds(lockWait))
@@ -551,19 +561,9 @@ func (c *Container) CurrentSession(ctx context.Context) (session.Session, error)
 	if err != nil {
 		return session.Session{}, err
 	}
-	sessions, err := c.sessions(ctx)
+	sessions, err := session.List(ctx, c.fs)
 	if err != nil {
 		return session.Session{}, err
 	}
-	var found []session.Session
-	for _, s := range sessions {
-		if s.Hostname == mounted.Hostname && s.State == "open" && s.Address != "" {
-			found = append(found, s)
-		}
-	}
-	found = clients(found)
-	if len(found) != 1 {
-		return session.Session{}, fmt.Errorf("found open sessions of %d clients for this mount, want one", len(found))
-	}
-	return found[0], nil
+	return currentSession(sessions, mounted.Hostname)
 }
