@@ -239,6 +239,43 @@ class GateTests(Case):
         self.flow.finish(request, "success")
         self.assertGate(B, "pending", "1 without a run on this head")
 
+    def test_a_run_cancelled_by_a_push_leaves_the_new_head_to_its_own_retry(self):
+        # Whenever the cancelled run reports, before or after the retry on
+        # the new head started or passed, only the retry decides.
+        for late in ("before", "running", "passed"):
+            with self.subTest(late=late):
+                self.setUp()
+                old, _ = self.flow.command(10, "require", ["network_delay"])
+                self.repository.push(10, B)
+                self.flow.evaluate()
+                self.assertGate(B, "pending", "1 without a run on this head")
+                if late == "before":
+                    self.flow.finish(old, "cancelled")
+                    self.assertGate(B, "pending", "1 without a run on this head")
+                retry, _ = self.flow.command(10, "retry", ["network_delay"])
+                if late == "running":
+                    self.flow.finish(old, "cancelled")
+                    self.assertGate(B, "pending", "1 running")
+                self.flow.finish(retry, "success")
+                if late == "passed":
+                    self.flow.finish(old, "cancelled")
+                self.assertGate(B, "success")
+                self.assertNotEqual(self.repository.state(A), "success")
+
+    def test_a_late_retry_of_an_earlier_head_does_not_replace_the_attempt_on_the_head(self):
+        for resolved in (True, False):
+            with self.subTest(resolved=resolved):
+                self.setUp()
+                self.flow.command(10, "require", ["network_delay"])
+                late = self.flow.request(10, "retry", ["network_delay"])
+                self.repository.push(10, B)
+                retry, _ = self.flow.command(10, "retry", ["network_delay"])
+                self.assertEqual(self.flow.register(late, resolved), {"attempt": False, "run": False})
+                self.assertIn("Nothing changed", self.repository.reply(10))
+                self.assertGate(B, "pending", "1 running")
+                self.flow.finish(retry, "success")
+                self.assertGate(B, "success")
+
     def test_pull_requests_that_share_a_head_share_the_worst_status(self):
         self.repository = Repository({10: A, 11: A, 12: B})
         self.flow = Flow(self.repository)

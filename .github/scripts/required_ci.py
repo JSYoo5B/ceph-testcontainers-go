@@ -439,6 +439,10 @@ def register(github, request, resolved, run_url, server, repository, log=print):
                                + ("Required: " + ", ".join(
                                    "`" + ci_command.selection_text(entry["names"], entry["selectors"]) + "`"
                                    for entry in required.values()) + "." if required else "It requires none."))
+    elif verb == "retry" and request["sha"] != head and required[key]["attempt"]["sha"] == head:
+        record, reply = None, ("Nothing changed: this command read " + request["sha"][:12] + ", and " + selection
+                               + " " + SENTENCES[requirement_state(required[key], head)] + " " + head[:12]
+                               + ", the head since then.")
     elif verb == "drop":
         record.update(op="drop")
         reply = ("No longer required: " + selection + ", removed by `" + request["by"] + "` in [this command]("
