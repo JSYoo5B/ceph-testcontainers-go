@@ -20,6 +20,9 @@ import (
 //
 //purpose:observation
 func (f *Fixture) Zonegroups() []Zonegroup {
+	if f == nil {
+		return nil
+	}
 	f.topologyMu.Lock()
 	defer f.topologyMu.Unlock()
 	groups := make(map[string]*Zonegroup)

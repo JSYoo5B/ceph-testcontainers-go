@@ -369,6 +369,49 @@ func TestMonStoreUnknownCreateOutcomeIsNotReplayedAndAPartialContainerIsRecorded
 	}
 }
 
+// A failure before the create request leaves no container to settle: the store
+// is back in its state before the start, and a retry, an offline tool or the
+// release of the store works.
+func TestMonStoreFailureBeforeTheCreateRequestLeavesNoAttachment(t *testing.T) {
+	failure := errors.New("pull failed")
+	r, _, g := monStoreRunningFixture(t)
+	generation := r.generation
+	g.createErr = errors.Join(NotRequested(failure), errors.New("port release failed"))
+	if id, err := r.ReplaceGeneration(t.Context(), g, "missing"); id != "" || !errors.Is(err, failure) {
+		t.Fatalf("replace: %q %v", id, err)
+	}
+	if r.Phase != Bound || r.Attachment != nil || r.generation != generation || len(g.held) != 0 {
+		t.Fatalf("after the failure: %s, attachment %+v, generation %d, held %v", r.Phase, r.Attachment, r.generation, g.held)
+	}
+	if _, err := r.AcquireOffline(t.Context()); err != nil {
+		t.Fatalf("offline tool: %v", err)
+	}
+	r.ReleaseOffline()
+	g.createErr = nil
+	if _, err := r.StartGeneration(t.Context(), g, "new"); err != nil || g.launches[len(g.launches)-1].Mode != Require {
+		t.Fatalf("retry: %v", err)
+	}
+
+	for name, settle := range map[string]func(*State) error{
+		"discard": func(s *State) error { return s.DiscardFresh(t.Context(), "a") },
+		"retire":  func(s *State) error { return s.Retire(t.Context(), "a") },
+	} {
+		t.Run("first generation, "+name, func(t *testing.T) {
+			s, r, d := newMonStoreFixture()
+			if err := r.Create(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			g := &monStoreGenerationsFake{docker: d, createErr: NotRequested(failure)}
+			if _, err := r.StartGeneration(t.Context(), g, "missing"); !errors.Is(err, failure) || r.Phase != Created || r.Attachment != nil {
+				t.Fatalf("start: %v, %s, attachment %+v", err, r.Phase, r.Attachment)
+			}
+			if err := settle(s); err != nil || s.Store("a") != nil || d.removals != 1 {
+				t.Fatalf("%v, removals %d", err, d.removals)
+			}
+		})
+	}
+}
+
 func TestMonStoreGenerationsRefuseABadImageAndANilContainerSide(t *testing.T) {
 	r, _, g := monStoreRunningFixture(t)
 	if _, err := r.ReplaceGeneration(t.Context(), g, ""); err == nil || g.removeCalls != 0 {

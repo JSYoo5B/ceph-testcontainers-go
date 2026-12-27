@@ -852,3 +852,27 @@ func TestRGWJoinRequiresPulledRealmIDBeforeCreatingResources(t *testing.T) {
 		}
 	}
 }
+
+// A refused Run returns a nil fixture, and callers defer its Terminate.
+func TestNilFixtureCallsDoNotPanic(t *testing.T) {
+	var f *Fixture
+	if err := f.Terminate(t.Context()); err != nil {
+		t.Errorf("Terminate = %v", err)
+	}
+	for name, call := range map[string]func() error{
+		"PullPeriod":            func() error { return f.PullPeriod(t.Context(), "b", "a") },
+		"PullSourcePeriod":      func() error { return f.PullSourcePeriod(t.Context()) },
+		"PullDestinationPeriod": func() error { return f.PullDestinationPeriod(t.Context()) },
+		"ZoneAdmin": func() error {
+			_, err := f.ZoneAdmin(t.Context(), "a", "zone", "get")
+			return err
+		},
+	} {
+		if err := call(); !errors.Is(err, ceph.ErrInvalidRequest) {
+			t.Errorf("%s = %v", name, err)
+		}
+	}
+	if zones, groups := f.Zones(), f.Zonegroups(); zones != nil || groups != nil {
+		t.Errorf("Zones = %v, Zonegroups = %v", zones, groups)
+	}
+}

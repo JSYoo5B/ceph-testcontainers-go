@@ -11,8 +11,10 @@ import (
 	"encoding/xml"
 	"errors"
 	"net/http"
+	"net/url"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -21,6 +23,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/multisite"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/notification"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/placement"
 	"github.com/testcontainers/testcontainers-go"
 )
@@ -33,6 +36,110 @@ func TestRGWPlacementStorageClasses(t *testing.T) {
 func TestHostNetworkRGWPlacementStorageClasses(t *testing.T) {
 	harness.ParallelWhenEnabled(t)
 	testRGWPlacementStorageClasses(t, ceph.WithHostNetwork())
+}
+
+// The gateway names a realm that is not the cluster's default and no zone, so
+// it runs in that realm's default zone. zone get and zonegroup get with only
+// the realm read the default realm's instead.
+func TestRGWPlacementNonDefaultRealm(t *testing.T) {
+	harness.ParallelWhenEnabled(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Minute)
+	defer cancel()
+	cluster, _ := harness.NewServiceCluster(t, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)))
+	// Only the RGW role image has radosgw-admin, so a gateway of the default
+	// zone creates the realms.
+	setup, err := rgw.Start(ctx, cluster, rgw.Config{Name: "realm-setup", SkipUserCreation: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Gateway.Admin refuses a scope other than the gateway's own.
+	native := func(gateway *rgw.Gateway, args ...string) string {
+		t.Helper()
+		return harness.ExecOutput(t, ctx, gateway, append([]string{"radosgw-admin", "--conf", "/etc/ceph/ceph.conf", "--keyring", "/etc/ceph/ceph.client.admin.keyring"}, args...)...)
+	}
+	for _, realm := range []string{"tc-other", "tc-app"} {
+		create := []string{"realm", "create", "--rgw-realm", realm}
+		if realm == "tc-other" {
+			create = append(create, "--default")
+		}
+		group, zone := []string{"--rgw-zonegroup", realm + "-group"}, []string{"--rgw-zone", realm + "-zone"}
+		for _, command := range [][]string{
+			create,
+			slices.Concat([]string{"zonegroup", "create", "--rgw-realm", realm, "--master", "--default"}, group),
+			slices.Concat([]string{"zone", "create", "--rgw-realm", realm, "--master", "--default"}, group, zone),
+			slices.Concat([]string{"period", "update", "--commit", "--rgw-realm", realm}, group, zone),
+		} {
+			native(setup, command...)
+		}
+	}
+	if err := setup.Remove(ctx); err != nil {
+		t.Fatal(err)
+	}
+	gateway, err := rgw.Start(ctx, cluster, rgw.Config{Realm: "tc-app"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	place := func(name string) (*placement.Placement, error) {
+		for _, pool := range []string{name + "-index", name + "-extra", name + "-data"} {
+			if _, err := cluster.CreatePool(ctx, ceph.PoolConfig{Name: pool, PGNum: 1, Application: "rgw"}); err != nil && !errors.Is(err, ceph.ErrInvalidRequest) {
+				t.Fatal(err)
+			}
+		}
+		return placement.Create(ctx, gateway, placement.Config{
+			Name: name, IndexPool: name + "-index", DataExtraPool: name + "-extra",
+			StorageClasses: []placement.StorageClass{{Name: "STANDARD", DataPool: name + "-data"}},
+		})
+	}
+	first, err := place("tc-first")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The zone is the realm's metadata master: one change at a time.
+	stored := func() string {
+		return native(gateway, "zonegroup", "get", "--rgw-realm", "tc-app", "--rgw-zonegroup", "tc-app-group")
+	}
+	before := stored()
+	if !strings.Contains(before, `"tc-first"`) {
+		t.Fatalf("the created placement is not in the gateway's zonegroup: %s", before)
+	}
+	if _, err := place("tc-second"); !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "apply the earlier") {
+		t.Fatalf("a second placement was created before the first was applied: %v", err)
+	}
+	if after := stored(); after != before {
+		t.Fatalf("the refused placement changed the zonegroup:\n%s\n%s", before, after)
+	}
+	if err := first.Apply(ctx, gateway); err != nil {
+		t.Fatal(err)
+	}
+	second, err := place("tc-second")
+	if err != nil {
+		t.Fatalf("a placement after the first was applied: %v", err)
+	}
+	if err := second.Apply(ctx, gateway); err != nil {
+		t.Fatal(err)
+	}
+	if err := second.Reload(ctx, gateway); err != nil {
+		t.Fatal(err)
+	}
+	endpoint, err := gateway.S3Endpoint(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := harness.S3HTTPClient{Endpoint: endpoint, AccessKey: gateway.AccessKey, SecretKey: gateway.SecretKey, Region: gateway.Region, HTTP: &http.Client{Timeout: 30 * time.Second}}
+	for _, target := range []*placement.Placement{first, second} {
+		body := []byte(`<CreateBucketConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><LocationConstraint>` + target.LocationConstraint + `</LocationConstraint></CreateBucketConfiguration>`)
+		rgwPlacementWaitCreateBucket(t, ctx, client, "/"+target.Name+"-bucket", body)
+	}
+	// Before Ceph 19 the statistics come from the notification pool of the
+	// gateway's zone. The default realm has no queue of this name.
+	form := url.Values{"Action": {"CreateTopic"}, "Name": {"tc-queue"},
+		"Attributes.entry.1.key": {"push-endpoint"}, "Attributes.entry.1.value": {"http://127.0.0.1:9"},
+		"Attributes.entry.2.key": {"persistent"}, "Attributes.entry.2.value": {"true"}}
+	harness.S3FeatureRequest(t, ctx, client, http.MethodPost, "/", []byte(form.Encode()), http.Header{"Content-Type": {"application/x-www-form-urlencoded"}}, http.StatusOK)
+	snapshot, err := notification.Queue(ctx, gateway, notification.Topic{Name: "tc-queue"}, notification.Sample{})
+	if err != nil || snapshot.Stats.Entries != 0 {
+		t.Fatalf("queue of the gateway's own zone: %+v %v", snapshot, err)
+	}
 }
 
 func TestRGWPlacementRealmStorageClasses(t *testing.T) {
@@ -110,6 +217,32 @@ func TestRGWPlacementRealmStorageClasses(t *testing.T) {
 		}
 	}
 	config := placement.Config{Name: "tc-realm-tiered", IndexPool: "tc-realm-index", DataExtraPool: "tc-realm-extra", StorageClasses: []placement.StorageClass{{Name: "STANDARD", DataPool: "tc-realm-standard"}, {Name: "STANDARD_IA", DataPool: "tc-realm-ia"}}}
+	// A removed sync group can remain in the staging period. Apply would refuse
+	// to overwrite it, so Create has to refuse before it stores the target.
+	staged, err := fixture.CreateSyncGroup(ctx, multisite.SyncPolicyScope{}, multisite.SyncGroupConfig{ID: "tc-staged", Status: multisite.SyncAllowed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.Source.Admin(ctx, "period", "update"); err != nil {
+		t.Fatal(err)
+	}
+	if err := staged.Remove(ctx); err != nil {
+		t.Fatal(err)
+	}
+	storedBefore, err := fixture.Source.Admin(ctx, "zonegroup", "get")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if refused, err := placement.Create(ctx, fixture.Source, config); !errors.Is(err, ceph.ErrInvalidRequest) || refused != nil {
+		t.Fatalf("a placement was created over a staged change: %v", err)
+	}
+	if storedAfter, err := fixture.Source.Admin(ctx, "zonegroup", "get"); err != nil || !bytes.Equal(storedBefore, storedAfter) {
+		t.Fatalf("the refused Create changed the zonegroup: %v", err)
+	}
+	// The group's own Apply did not stage this period, so the test restores it.
+	if _, err := fixture.Source.Admin(ctx, "period", "update"); err != nil {
+		t.Fatal(err)
+	}
 	sourcePlacement, err := placement.Create(ctx, fixture.Source, config)
 	if err != nil {
 		t.Fatal(err)
@@ -120,6 +253,10 @@ func TestRGWPlacementRealmStorageClasses(t *testing.T) {
 	}
 	if sourcePlacement.RealmID == "" || sourcePlacement.RealmID != destinationPlacement.RealmID || sourcePlacement.ZonegroupID != destinationPlacement.ZonegroupID || sourcePlacement.ZoneID == destinationPlacement.ZoneID {
 		t.Fatal("multisite placement scopes are not exact native identities")
+	}
+	// The master holds one unapplied change at a time, whichever kind it is.
+	if _, err := fixture.CreateSyncGroup(ctx, multisite.SyncPolicyScope{}, multisite.SyncGroupConfig{ID: "tc-early", Status: multisite.SyncAllowed}); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("a sync group was created over an unapplied placement: %v", err)
 	}
 	if err := destinationPlacement.Apply(ctx, fixture.Destination); err == nil {
 		t.Fatal("secondary zone published a realm placement")

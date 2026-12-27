@@ -234,6 +234,16 @@ func (s *Volume) dispatch(ctx context.Context) (Launch, error) {
 	return Launch{Volume: s.name, Mode: mode, Generation: s.generation}, nil
 }
 
+// withdraw takes back the dispatch of launch, for which no container was
+// requested: the store returns to its state before the dispatch.
+func (s *Volume) withdraw(launch Launch) {
+	s.Attachment = nil
+	s.generation--
+	if launch.Mode == Format {
+		s.Phase = Created
+	}
+}
+
 // recordContainer records the container ID that the creation request returned,
 // also when it returned an error with a partial container. Without an ID the
 // attachment stays pending: an unknown outcome.
@@ -347,10 +357,11 @@ func (s *Volume) release(ctx context.Context, afterScan bool) (err error) {
 
 // discardFresh removes the volume of a store whose first generation never
 // reached ready. It is the only discard before termination, and only for a
-// fresh store whose attachment is confirmed gone.
+// fresh store whose attachment is confirmed gone, or a created one that no
+// container was requested for.
 func (s *Volume) discardFresh(ctx context.Context) error {
-	if s.Phase != Fresh {
-		return fmt.Errorf("MON %s store is %s; only a fresh store is discarded", s.mon, s.Phase)
+	if s.Phase != Fresh && s.Phase != Created {
+		return fmt.Errorf("MON %s store is %s; only a store without a ready generation is discarded", s.mon, s.Phase)
 	}
 	return s.release(ctx, false)
 }

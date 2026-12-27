@@ -38,6 +38,8 @@ func TestReleaseCapabilityTable(t *testing.T) {
 				string(harness.CapabilityCephFSScheduleMonths):       8,
 				string(harness.CapabilityCephFSMirrorRootMode):       7,
 				string(harness.CapabilityRBDMirrorLastSnapshotBytes): 6,
+				string(harness.CapabilityFSVolumeInfo):               4,
+				string(harness.CapabilityKeyRotation):                6,
 			}
 			arrived, within := first[string(id)]
 			for patch := 0; patch <= 8; patch++ {

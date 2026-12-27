@@ -47,6 +47,16 @@ func Decode(data []byte) ([]Session, error) {
 // cannot be mutation CLI clients and need no client nonce. A missing vector
 // on any other row cannot establish that the stopped clients are absent.
 func Nonces(data []byte) ([]uint64, error) {
+	return nonces(data, func(Session) bool { return true })
+}
+
+// EntityNonces is Nonces for the sessions of entity, together with those that
+// have not named their entity yet. It requires the same complete list.
+func EntityNonces(data []byte, entity string) ([]uint64, error) {
+	return nonces(data, func(s Session) bool { return s.EntityName == entity || s.EntityName == "" })
+}
+
+func nonces(data []byte, selected func(Session) bool) ([]uint64, error) {
 	sessions, err := Decode(data)
 	if err != nil {
 		return nil, err
@@ -73,7 +83,9 @@ func Nonces(data []byte) ([]uint64, error) {
 			if addr.Nonce == nil {
 				return nil, fmt.Errorf("session %d lacks an address nonce", i)
 			}
-			result = append(result, uint64(*addr.Nonce))
+			if selected(sessions[i]) {
+				result = append(result, uint64(*addr.Nonce))
+			}
 		}
 	}
 	return result, nil

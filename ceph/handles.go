@@ -354,6 +354,8 @@ func (m *ManagerContainer) AdminSocket(ctx context.Context, args ...string) ([]b
 // settle outstanding commands and finish the rotation. If an earlier
 // handoff may still reach the OSD, a retry reuses that key until the
 // container restarts.
+// Quincy has the native commands from 17.2.6 on. When this OSD or a MON runs an
+// earlier patch, the call returns ErrUnsupported and changes nothing.
 // A handle of an OSD that Remove or Detach removed, or has begun to remove,
 // returns an error.
 //
@@ -389,6 +391,8 @@ func (o *OSDContainer) RotateKey(ctx context.Context) error {
 // anything, and fails while it cannot. After a handoff that may still reach
 // the daemon, a later call finishes the rotation with the same key and
 // generates another key only once the daemon's container has restarted.
+// Quincy has these commands from 17.2.6 on. When this MGR or a MON runs an
+// earlier patch, the call returns ErrUnsupported and changes nothing.
 // A handle of a removed MGR returns an error.
 //
 //purpose:condition

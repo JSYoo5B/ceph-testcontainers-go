@@ -88,8 +88,24 @@ func controlCLI(ctx context.Context, control testcontainers.Container, args ...s
 // standard output of a rotation can hold keys. A ceph CLI that no MON
 // answered connects again, as in command.
 func (n cephConn) rotationCommand(ctx context.Context, argv ...string) ([]byte, error) {
+	return rotationOutput(ctx, argv, func() (supervised.Result, error) {
+		return n.rotationResult(ctx, 1<<20, 64<<10, argv...)
+	})
+}
+
+// rotationCommandIn is rotationCommand in ctr, whichever control container
+// the cluster selects now.
+func rotationCommandIn(ctx context.Context, ctr testcontainers.Container, argv ...string) ([]byte, error) {
+	return rotationOutput(ctx, argv, func() (supervised.Result, error) {
+		return supervised.Command(ctx, ctr, "key rotation", keyRotationCommandTimeout, 1<<20, 64<<10, argv...)
+	})
+}
+
+// rotationOutput returns the standard output of argv, which run executes,
+// and reports a nonzero exit as rotationCommand describes.
+func rotationOutput(ctx context.Context, argv []string, run func() (supervised.Result, error)) ([]byte, error) {
 	return reconnectCeph(ctx, argv, func() ([]byte, error) {
-		result, err := n.rotationResult(ctx, 1<<20, 64<<10, argv...)
+		result, err := run()
 		if err != nil {
 			return nil, err
 		}

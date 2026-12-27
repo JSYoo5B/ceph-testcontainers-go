@@ -25,6 +25,8 @@ Gateways, users and pools stay in the [rgw](rgw.md) and
    `destinationPlacement.Reload(ctx, destinationGateway)`. A source handle
    cannot act on the destination cluster. Resolve `S3Endpoint` again after
    either, because a restarted gateway can get a new mapped port.
+   On the metadata master of a realm, apply each target before you create the
+   next one; see [One unapplied change in a realm](#one-unapplied-change-in-a-realm).
 4. **Hand it to the SUT**: pass `Placement.LocationConstraint` to S3
    `CreateBucket`, or make the target a user's default with
    `Placement.SetUserDefault(ctx, user, cfg)`, which also replaces the user's
@@ -71,6 +73,38 @@ if err != nil {
 // Create buckets with target.LocationConstraint and objects with STANDARD_IA.
 ```
 
+## One unapplied change in a realm
+
+A period publishes every stored zonegroup, so two unapplied changes cannot be
+published one by one. On the metadata master, complete one change before you
+start the next:
+
+```golang
+first, err := placement.Create(ctx, gateway, firstConfig)
+if err != nil {
+	t.Fatal(err)
+}
+if err := first.Apply(ctx, gateway); err != nil {
+	t.Fatal(err)
+}
+second, err := placement.Create(ctx, gateway, secondConfig) // only after first.Apply
+```
+
+- While a placement or a zonegroup sync group is not applied, `Create` returns
+  `ceph.ErrInvalidRequest` and changes nothing. Apply the earlier change with
+  its own handle, then create the target again.
+- An `Apply` that failed can leave its change in the staging period even after
+  the sync group is changed back or removed. `Create` refuses that too. Call
+  `Apply` on the same sync group again, also after `Remove`, and then create the
+  target.
+- `multisite.Fixture.CreateSyncGroup` for a zonegroup refuses an unapplied
+  placement in the same way.
+- `Apply` makes the same check before it writes a staging period, so a refusal
+  leaves none behind.
+- On another cluster of the realm, where a handle is only used with `Reload`,
+  several targets can be created before the source publishes any of them.
+- A standalone gateway has no period, and this rule does not apply to it.
+
 ## Concepts and limits
 
 - A handle records the exact native scope (realm, zonegroup and zone IDs),
@@ -92,9 +126,10 @@ if err != nil {
   `radosgw-admin`. Both the interrupted and requested operations must admit
   the live policy. `Apply` requires the exact creation documents; `Reload`
   checks the target, its local mapping and, in a realm, its publication.
-  A refusal leaves the gateway stopped. If creating another placement made
-  the original documents stale, inspect the intended policy, reconcile the
-  gateway generation explicitly, then use the handle for the desired policy.
+  A refusal leaves the gateway stopped. Creating another placement makes the
+  documents of the earlier handles stale. In that case start the stopped
+  gateway yourself, then call `Apply` on the handle created last: its restart
+  loads the earlier targets too.
 - Once Start succeeds, a failed confirmation can be retried on the same
   handle without cycling the gateway again. A different placement can
   request its own restart after fresh admission. A generation stopped

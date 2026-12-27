@@ -7,6 +7,7 @@ import (
 	"maps"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/internal/evidence"
 	"github.com/testcontainers/testcontainers-go"
@@ -471,6 +472,84 @@ func TestClientKeyFilesDoNotOutliveLateCopies(t *testing.T) {
 	}
 }
 
+// A change that stays uncertain across a switch of the control container is
+// settled by the next call, whether or not its container still exists.
+func TestClientChangeSettlesAfterControlSwitch(t *testing.T) {
+	for name, test := range map[string]struct {
+		effect      faultEffect
+		cancelFails int
+		remove      bool
+		// unread makes the nonce unreadable while the first container exists.
+		unread bool
+	}{
+		"stopped CLI":                       {hangsPrepared, 0, false, false},
+		"stopped CLI in flight":             {hangsInFlight, 0, false, false},
+		"running CLI":                       {hangsPrepared, 1, false, false},
+		"stopped CLI, container removed":    {hangsPrepared, 0, true, false},
+		"running CLI, container removed":    {hangsPrepared, 1, true, false},
+		"unsent command, container removed": {hangsUnsent, 1, true, false},
+		"CLI in flight, container removed":  {hangsInFlight, 1, true, false},
+		"stopped CLI, nonce lost":           {hangsPrepared, 1, true, true},
+		"CLI in flight, nonce lost":         {hangsInFlight, 1, true, true},
+		"unsent command, nonce lost":        {hangsUnsent, 1, true, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w, c, client := clientWorld()
+			w.route = "b"
+			w.faults["caps"] = rotationFault{occurrence: 1, effect: test.effect}
+			w.cancelFails = test.cancelFails
+			w.nonceUnreadable = test.unread
+			if test.cancelFails == 0 {
+				w.faults["barrier"] = rotationFault{occurrence: 1}
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			w.onHang = cancel
+			if err := client.UpdateCaps(ctx, ClientCaps{Mon: "allow rw"}); err == nil || !strings.Contains(err.Error(), "not known yet") {
+				t.Fatalf("an unsettled change returned %v", err)
+			}
+			w.onHang = nil
+			// The next command goes through another MON, so only settling orders it
+			// after the earlier one.
+			w.route = "a"
+			w.switchControl(c, test.remove)
+			if err := client.UpdateCaps(t.Context(), ClientCaps{Mon: replacedCaps["mon"], OSD: replacedCaps["osd"]}); err != nil {
+				t.Fatal(err)
+			}
+			if test.remove {
+				clear(w.controlFiles)
+			}
+			w.requireClient(t, clientKey(client.keyring, "client.app"))
+		})
+	}
+}
+
+// A key file is removed from the container that it was copied to, and one of a
+// container that no longer exists is forgotten.
+func TestClientKeyFilesAreRemovedFromTheirContainer(t *testing.T) {
+	for _, remove := range []bool{false, true} {
+		t.Run(fmt.Sprintf("container removed: %t", remove), func(t *testing.T) {
+			w, c, client := clientWorld()
+			w.faults["control-copy"] = rotationFault{occurrence: 1, effect: hangsPrepared}
+			if next, err := client.ReplaceKey(t.Context()); err == nil || next != nil {
+				t.Fatalf("returned %v, %v", next, err)
+			}
+			for len(w.controlFiles) == 0 {
+				if _, err := client.Capabilities(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			w.switchControl(c, remove)
+			if _, err := client.Capabilities(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if remove != (len(c.ledger.authRecords.strayContainers()) == 0) || remove == (len(w.controlFiles) == 0) {
+				t.Fatalf("files %v, records %v", w.controlFiles, c.ledger.authRecords.strays)
+			}
+		})
+	}
+}
+
 // Services that change a client's grants, such as CephFS subvolume
 // authorization, settle the identity first and refuse a replaced descriptor.
 func TestServicesSettleClientsFirst(t *testing.T) {
@@ -587,4 +666,57 @@ func TestDiagnosticsRedactOwnedClientKeys(t *testing.T) {
 		}
 		requireRedacted(t, c, "PRIVATE-KEY")
 	})
+}
+
+// A lost nonce keeps the change unsettled while any session that may be its
+// client's stays open, and the kept record lets a later call settle.
+func TestLostClientWaitsForEveryCandidateSession(t *testing.T) {
+	w, c, client := clientWorld()
+	w.route = "b"
+	w.faults["caps"] = rotationFault{occurrence: 1, effect: hangsInFlight}
+	w.cancelFails, w.nonceUnreadable = 1, true
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	w.onHang = cancel
+	if err := client.UpdateCaps(ctx, ClientCaps{Mon: "allow rw"}); err == nil {
+		t.Fatal("an unsettled change succeeded")
+	}
+	w.onHang = nil
+	w.sessions["c"] = map[string]bool{"900": true}
+	w.switchControl(c, true)
+	restored := ClientCaps{Mon: replacedCaps["mon"], OSD: replacedCaps["osd"]}
+	for range 2 {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		err := client.UpdateCaps(ctx, restored)
+		cancel()
+		if err == nil || !strings.Contains(err.Error(), "still has a session") {
+			t.Fatalf("a change with an open candidate session: %v", err)
+		}
+		if c.ledger.authRecords.fence("client.app") == nil || w.counts["caps"] != 1 {
+			t.Fatal("the unsettled change was forgotten")
+		}
+	}
+	// Without a deadline of the caller, the startup timeout ends the wait.
+	startupTimeout := c.settings.startupTimeout
+	c.settings.startupTimeout = 300 * time.Millisecond
+	for name, call := range map[string]func() error{
+		"Capabilities": func() error { _, err := client.Capabilities(context.Background()); return err },
+		"SettleClient": func() error {
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			return serviceHooks{}.SettleClient(context.Background(), c, client)
+		},
+	} {
+		if err := call(); err == nil || !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("%s with an open candidate session: %v", name, err)
+		}
+	}
+	c.settings.startupTimeout = startupTimeout
+	delete(w.sessions["c"], "900")
+	w.sessions["c"]["901"] = true // opened after the removal, so not the client's
+	if err := client.UpdateCaps(t.Context(), restored); err != nil {
+		t.Fatal(err)
+	}
+	clear(w.controlFiles)
+	w.requireClient(t, clientKey(client.keyring, "client.app"))
 }

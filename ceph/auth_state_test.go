@@ -59,23 +59,33 @@ func TestAuthStateKeysAndSecrets(t *testing.T) {
 
 func TestAuthStateStraysKeepFilesThatDockerMayStillWrite(t *testing.T) {
 	var a authState
-	if got := a.strayPaths(); len(got) != 0 {
+	ctr, other := &controlStateFake{id: "first"}, &controlStateFake{id: "other"}
+	if got := a.strayPaths(ctr); len(got) != 0 || len(a.strayContainers()) != 0 {
 		t.Fatalf("a new state lists %v", got)
 	}
-	a.addStray("/tmp/b", false)
-	a.addStray("/tmp/a", true)
-	a.addStray("/tmp/b", false)
-	a.addStray("/tmp/c", true)
-	a.addStray("/tmp/c", false) // A later non-copying record must not clear the copying flag.
-	if got, want := a.strayPaths(), []string{"/tmp/a", "/tmp/b", "/tmp/c"}; !slices.Equal(got, want) {
+	a.addStray(ctr, "/tmp/b", false)
+	a.addStray(ctr, "/tmp/a", true)
+	a.addStray(ctr, "/tmp/b", false)
+	a.addStray(ctr, "/tmp/c", true)
+	a.addStray(ctr, "/tmp/c", false) // A later non-copying record must not clear the copying flag.
+	a.addStray(other, "/tmp/b", false)
+	if got, want := a.strayPaths(ctr), []string{"/tmp/a", "/tmp/b", "/tmp/c"}; !slices.Equal(got, want) {
 		t.Fatalf("strayPaths = %v, want %v", got, want)
 	}
-	a.forgetRemovedStrays()
-	if got, want := a.strayPaths(), []string{"/tmp/a", "/tmp/c"}; !slices.Equal(got, want) {
+	a.forgetRemovedStrays(ctr)
+	if got, want := a.strayPaths(ctr), []string{"/tmp/a", "/tmp/c"}; !slices.Equal(got, want) {
 		t.Fatalf("after a confirmed removal strayPaths = %v, want %v: a file whose copy may still complete stays listed", got, want)
 	}
+	if got := a.strayPaths(other); !slices.Equal(got, []string{"/tmp/b"}) || len(a.strayContainers()) != 2 {
+		t.Fatalf("a removal in one container changed the files of another: %v", got)
+	}
+	a.dropStrays(ctr)
+	a.forgetRemovedStrays(other)
+	if got := a.strayContainers(); len(got) != 0 {
+		t.Fatalf("containers without files stay listed: %v", got)
+	}
 	var empty authState
-	empty.forgetRemovedStrays() // Forgetting in a state without files is not an error.
+	empty.forgetRemovedStrays(ctr) // Forgetting in a state without files is not an error.
 }
 
 func TestAuthStateRevocations(t *testing.T) {
@@ -114,9 +124,11 @@ var authStateMethods = map[string][]string{
 	"confirmKey":          {"delete(a.keys, entity)", "make(map[string]string)", "a.addSecret(key)"},
 	"addSecret":           {"make(map[string]bool)"},
 	"secretValues":        {"slices.Sorted(maps.Keys(a.secrets))", "maps.Keys(a.secrets)"},
-	"addStray":            {"make(map[string]bool)"},
-	"strayPaths":          {"slices.Sorted(maps.Keys(a.strays))", "maps.Keys(a.strays)"},
-	"forgetRemovedStrays": {"maps.DeleteFunc(a.strays, (func(_ string, copying bool) bool literal))"},
+	"addStray":            {"make(map[testcontainers.Container]map[string]bool)", "make(map[string]bool)"},
+	"strayContainers":     {"slices.Collect(maps.Keys(a.strays))", "maps.Keys(a.strays)"},
+	"strayPaths":          {"slices.Sorted(maps.Keys(a.strays[ctr]))", "maps.Keys(a.strays[ctr])"},
+	"forgetRemovedStrays": {"maps.DeleteFunc(a.strays[ctr], (func(_ string, copying bool) bool literal))", "len(a.strays[ctr])", "delete(a.strays, ctr)"},
+	"dropStrays":          {"delete(a.strays, ctr)"},
 	"revocation":          nil,
 	"setRevocation":       {"make(map[string]*clientRevocationState)"},
 	"dropRevocation":      {"delete(a.revocations, entity)"},

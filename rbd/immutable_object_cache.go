@@ -342,6 +342,9 @@ func (l *ImmutableObjectCacheLease) status(ctx context.Context) (ImmutableObject
 //
 //purpose:construction,condition,lifetime
 func (l *ImmutableObjectCacheLease) Stop(ctx context.Context) error {
+	if l == nil {
+		return servicehook.Invalid(errors.New("the immutable object cache lease is required"))
+	}
 	if err := clusterutil.LockMutex(ctx, &l.mu); err != nil {
 		return err
 	}

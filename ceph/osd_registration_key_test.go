@@ -56,7 +56,7 @@ func TestRegisterOSDRemovesItsKeyFile(t *testing.T) {
 	if !slices.Equal(files.removed, files.copied) {
 		t.Fatalf("removed %q, want the key file %q", files.removed, files.copied)
 	}
-	if strays := c.ledger.authRecords.strayPaths(); len(strays) != 0 {
+	if strays := c.ledger.authRecords.strayPaths(c.Container); len(strays) != 0 {
 		t.Fatalf("a removed key file stays recorded: %q", strays)
 	}
 }
@@ -76,7 +76,7 @@ func TestRegisterOSDRecordsAKeyFileItCouldNotRemove(t *testing.T) {
 			if len(files.removed) != 1 || files.removed[0] != files.copied[0] {
 				t.Fatalf("removed %q, want an attempt on %q", files.removed, files.copied)
 			}
-			if strays := c.ledger.authRecords.strayPaths(); !slices.Equal(strays, files.copied) {
+			if strays := c.ledger.authRecords.strayPaths(c.Container); !slices.Equal(strays, files.copied) {
 				t.Fatalf("stray key files %q, want %q", strays, files.copied)
 			}
 		})

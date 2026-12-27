@@ -2,9 +2,12 @@ package placement
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/internal/gwbase"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/internal/gwtest"
 )
 
@@ -195,5 +198,37 @@ func TestAcknowledgedStopPreservesExternallyStoppedGeneration(t *testing.T) {
 	}
 	if err := apply(t.Context(), g.Core, p); err == nil || !ctr.stopped || ctr.StartCount != 1 || ctr.StopCount != 2 {
 		t.Fatalf("Apply after external cycle: %v, stopped=%t starts=%d stops=%d", err, ctr.stopped, ctr.StartCount, ctr.StopCount)
+	}
+}
+
+func TestRestartFollowsConfiguredRealmDefaults(t *testing.T) {
+	for _, scope := range []gwbase.Scope{{Realm: "r"}, {Realm: "r", Zone: "active-zone"}, {Realm: "r", Zonegroup: "active-group"}} {
+		g, f := realmPlacementFixture()
+		// Another realm is the native default, so an unscoped zone get or
+		// zonegroup get answers with a zone of that realm.
+		f.ForeignDefault = true
+		realmGateway := gwbase.NewCore(gwbase.Params{Cluster: g.Cluster, Name: "default", Port: 7480, Container: &g.Container, Scope: scope,
+			Gateways: func() []*gwbase.Core { return g.Registered }})
+		g.Registered = []*gwbase.Core{realmGateway}
+		p, err := create(t.Context(), realmGateway, testConfig())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := apply(t.Context(), realmGateway, p); err != nil {
+			t.Fatal(err)
+		}
+		f.RealmDefaultZone = "another-zone"
+		if err := reload(t.Context(), realmGateway, p); !errors.Is(err, ceph.ErrInvalidRequest) || f.StopCount != 0 {
+			t.Fatalf("%+v: Reload after the realm's default zone changed = %v, stops=%d", scope, err, f.StopCount)
+		}
+		f.RealmDefaultZone = ""
+		if err := reload(t.Context(), realmGateway, p); err != nil || f.StopCount != 1 || f.StartCount != 1 {
+			t.Fatalf("%+v: Reload = %v, stops=%d starts=%d", scope, err, f.StopCount, f.StartCount)
+		}
+		// A gateway without a configured scope starts in the native defaults.
+		g.Registered = []*gwbase.Core{g.Core}
+		if err := reload(t.Context(), g.Core, p); !errors.Is(err, ceph.ErrInvalidRequest) || f.StopCount != 1 {
+			t.Fatalf("Reload without a configured scope = %v, stops=%d", err, f.StopCount)
+		}
 	}
 }

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -11,22 +13,29 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/monsession"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 	"github.com/google/uuid"
+	"github.com/testcontainers/testcontainers-go"
 )
 
 // monitorSettling is the MON side of settling an auth change: settle proves
 // that no command that stopped MON clients sent can apply any more. It runs
 // every native command through command and commandResult, which select the
-// control container, and holds no state and no lock of its own, so it adds
-// nothing to its caller's lock contract: an auth change settles with
-// Container.mu held.
+// control container, and reads the files of the clients through commandIn,
+// which runs in the container of the file. It holds no state and no lock of its
+// own, so it adds nothing to its caller's lock contract: an auth change settles
+// with Container.mu held.
 type monitorSettling struct {
 	command       func(ctx context.Context, argv ...string) ([]byte, error)
 	commandResult func(ctx context.Context, stdoutLimit, stderrLimit int, argv ...string) (supervised.Result, error)
+	commandIn     func(ctx context.Context, ctr testcontainers.Container, argv ...string) ([]byte, error)
 }
+
+// mutationEntity is the identity of monitorMutationScript's client, the
+// default of librados.
+const mutationEntity = "client.admin"
 
 // monitorSettling runs the settling protocol through the rotation commands.
 func (l authLedger) monitorSettling() monitorSettling {
-	return monitorSettling{command: l.conn.rotationCommand, commandResult: l.conn.rotationResult}
+	return monitorSettling{command: l.conn.rotationCommand, commandResult: l.conn.rotationResult, commandIn: rotationCommandIn}
 }
 
 // monitorView is the quorum and monmap that settling relies on.
@@ -87,15 +96,29 @@ func (m monitorSettling) view(ctx context.Context) (monitorView, error) {
 // alone, comes after every handled command. The quorum must stay the same
 // meanwhile, because an election can send a forwarded command on through
 // another MON.
-func (m monitorSettling) settle(ctx context.Context, clients []string) error {
-	nonces, err := m.clientNonces(ctx, clients)
-	if err != nil || len(nonces) == 0 {
-		// A client that stored no nonce has not sent its command.
+//
+// The nonce of a client whose container was removed before anyone read it is
+// lost. Its process ended with the container, so it opens no further session,
+// and every session of its identity that a MON lists after the removal may be
+// its own. Those sessions are kept in clients and must all close.
+func (m monitorSettling) settle(ctx context.Context, clients []mutationClient) error {
+	if err := m.readNonces(ctx, clients); err != nil {
 		return err
+	}
+	if !slices.ContainsFunc(clients, func(client mutationClient) bool { return client.lost || len(client.nonces) > 0 }) {
+		// A client that stored no nonce has not sent its command.
+		return nil
 	}
 	before, err := m.view(ctx)
 	if err != nil {
 		return fmt.Errorf("settle the MONs: %w", err)
+	}
+	if err := m.findLostSessions(ctx, before.mons, clients); err != nil {
+		return fmt.Errorf("settle the MONs: %w", err)
+	}
+	nonces := map[uint64]bool{}
+	for _, client := range clients {
+		maps.Copy(nonces, client.nonces)
 	}
 	for _, mon := range before.mons {
 		if err := m.waitSessionsClosed(ctx, mon, nonces); err != nil {
@@ -117,31 +140,100 @@ func (m monitorSettling) settle(ctx context.Context, clients []string) error {
 	return nil
 }
 
-// clientNonces reads the nonce files that monitorMutationScript writes; a
-// missing file means that its client never connected.
-func (m monitorSettling) clientNonces(ctx context.Context, clients []string) (map[uint64]bool, error) {
-	nonces := map[uint64]bool{}
-	for _, path := range clients {
-		out, err := m.command(ctx, "sh", "-c", `test ! -e "$1" || cat "$1"`, "sh", path)
-		if err != nil {
-			return nil, fmt.Errorf("read the nonce of a MON client: %w", err)
+// readNonces reads the nonce files that monitorMutationScript writes into
+// clients, which have stopped; a missing file means that its client never
+// connected. A nonce that was read once stays known, whatever happens to its
+// container. A file that went with its container marks its client as lost.
+func (m monitorSettling) readNonces(ctx context.Context, clients []mutationClient) error {
+	var failure error
+	for i := range clients {
+		client := &clients[i]
+		if client.nonces != nil || client.lost {
+			continue
 		}
-		if text := strings.TrimSpace(string(out)); text != "" {
-			nonce, err := strconv.ParseUint(text, 10, 64)
-			if err != nil {
-				return nil, fmt.Errorf("read the nonce of a MON client: %q", text)
-			}
-			nonces[nonce] = true
+		nonces, err := m.readNonce(ctx, client.containerFile)
+		if err == nil {
+			client.nonces = nonces
+			continue
+		}
+		removed, stateErr := containerRemoved(ctx, client.ctr)
+		if client.lost = removed; !removed {
+			failure = errors.Join(failure, fmt.Errorf("read the nonce of a MON client: %w", errors.Join(err, stateErr)))
 		}
 	}
+	return failure
+}
+
+// keepNonces reads the nonces that clients, which may still run, have stored so
+// far, so that they outlive their containers. A client without a nonce may
+// still connect, so it stays unknown, as does one whose file cannot be read.
+func (m monitorSettling) keepNonces(ctx context.Context, clients []mutationClient) {
+	for i := range clients {
+		if clients[i].nonces != nil {
+			continue
+		}
+		if nonces, err := m.readNonce(ctx, clients[i].containerFile); err == nil && len(nonces) > 0 {
+			clients[i].nonces = nonces
+		}
+	}
+}
+
+// readNonce returns the nonce in file, or an empty set when file is missing.
+func (m monitorSettling) readNonce(ctx context.Context, file containerFile) (map[uint64]bool, error) {
+	out, err := m.commandIn(ctx, file.ctr, "sh", "-c", `test ! -e "$1" || cat "$1"`, "sh", file.path)
+	if err != nil {
+		return nil, err
+	}
+	nonces := map[uint64]bool{}
+	if text := strings.TrimSpace(string(out)); text != "" {
+		nonce, err := strconv.ParseUint(text, 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("invalid nonce %q", text)
+		}
+		nonces[nonce] = true
+	}
 	return nonces, nil
+}
+
+// findLostSessions gives each lost client without nonces those of every open
+// session of the mutation identity. All MONs must answer, or none are kept.
+func (m monitorSettling) findLostSessions(ctx context.Context, mons []monitorRoute, clients []mutationClient) error {
+	unknown := func(client mutationClient) bool { return client.lost && client.nonces == nil }
+	if !slices.ContainsFunc(clients, unknown) {
+		return nil
+	}
+	open := map[uint64]bool{}
+	for _, mon := range mons {
+		out, err := m.sessions(ctx, mon)
+		if err != nil {
+			return fmt.Errorf("list the sessions of mon.%s for a client of a removed container: %w", mon.name, err)
+		}
+		nonces, err := monsession.EntityNonces(out, mutationEntity)
+		if err != nil {
+			return fmt.Errorf("list the sessions of mon.%s for a client of a removed container: %w", mon.name, err)
+		}
+		for _, nonce := range nonces {
+			open[nonce] = true
+		}
+	}
+	for i := range clients {
+		if unknown(clients[i]) {
+			clients[i].nonces = open
+		}
+	}
+	return nil
+}
+
+// sessions lists the sessions of mon.
+func (m monitorSettling) sessions(ctx context.Context, mon monitorRoute) ([]byte, error) {
+	return m.command(ctx, "ceph", "--connect-timeout", "5", "tell", "mon."+mon.name, "sessions", "--format", "json")
 }
 
 // waitSessionsClosed returns once mon lists no session of a client
 // with one of nonces.
 func (m monitorSettling) waitSessionsClosed(ctx context.Context, mon monitorRoute, nonces map[uint64]bool) error {
 	for {
-		out, err := m.command(ctx, "ceph", "--connect-timeout", "5", "tell", "mon."+mon.name, "sessions", "--format", "json")
+		out, err := m.sessions(ctx, mon)
 		var sessions []uint64
 		if err == nil {
 			if sessions, err = monsession.Nonces(out); err == nil {

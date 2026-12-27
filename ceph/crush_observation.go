@@ -133,9 +133,6 @@ func joinHierarchy(before, data, after []byte, rules []crushRule, fsid string, c
 			return zero, invalid
 		}
 		if i == 0 {
-			if err := result.decodeTree(data, dump); err != nil {
-				return zero, err
-			}
 			first = dump
 			continue
 		}
@@ -156,6 +153,11 @@ func joinHierarchy(before, data, after []byte, rules []crushRule, fsid string, c
 					return zero, errCRUSHOwnedOSD
 				}
 			}
+		}
+		// The tree belongs to these OSDs only once both maps agree: one that
+		// was read after a change can name an OSD that the first map lacks.
+		if err := result.decodeTree(data, dump); err != nil {
+			return zero, err
 		}
 		result.FSID, result.Epoch = fsid, uint32(dump.epoch)
 		seen := map[int64]bool{}
