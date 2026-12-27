@@ -38,7 +38,8 @@ RELEASE_LIMITED_BATCHES = {
 # has no refuse_standby_for_another_fs flag, so the fixture refuses the second.
 RELEASE_LIMITED_PARENTS = {
     parent: (LEGACY_CEPHFS, 'a MON that isolates standbys between filesystems')
-    for parent in ('TestCephFSMultiActiveStandbyFailoverAndFilesystems', 'TestCephFSRemovalKeepsSurvivorAffinity')
+    for parent in ('TestCephFSMultiActiveStandbyFailoverAndFilesystems', 'TestCephFSRemovalKeepsSurvivorAffinity',
+                   'TestCephFSRemovalWithDeadSurvivor')
 }
 # The MDS of the same patches has no mds_client_metrics counters.
 RELEASE_LIMITED_PARENTS['TestCephFSClientMetrics'] = (

@@ -1089,18 +1089,20 @@ class ExecutionControls(unittest.TestCase):
                     self.assertEqual(len(list(contracts.eligible(plan))), 1)
 
     def test_a_parent_is_not_run_on_patches_that_cannot_meet_its_premise(self):
-        for parent, last, first in (
-                ('TestCephFSMultiActiveStandbyFailoverAndFilesystems', '18.2.2', '18.2.4'),
-                ('TestCephFSRemovalKeepsSurvivorAffinity', '18.2.2', '18.2.4'),
-                ('TestCephFSClientMetrics', '18.2.2', '18.2.4'),
-                ('TestRGWWebIdentity', '18.2.7', '18.2.8')):
+        # The limited parents of one batch are excluded together.
+        for parents, last, first in (
+                (['TestCephFSMultiActiveStandbyFailoverAndFilesystems'], '18.2.2', '18.2.4'),
+                (['TestCephFSRemovalKeepsSurvivorAffinity', 'TestCephFSRemovalWithDeadSurvivor'], '18.2.2', '18.2.4'),
+                (['TestCephFSClientMetrics'], '18.2.2', '18.2.4'),
+                (['TestRGWWebIdentity'], '18.2.7', '18.2.8')):
+            parent = parents[0]
             batch = next(e['profile']['batch'] for e in sample.candidates(self.catalog).values() if parent in e['tests'])
             for release, limited in (('17.2.0', True), ('17.2.8', True), ('18.2.0', True), (last, True), (first, False)):
                 with self.subTest(parent=parent, release=release):
                     plan = self.frozen(batch, release, parent=parent)
                     excluded = [e for rule in plan['contracts'].values() for e in rule['excluded']
                                 if e['reason'] == 'release_unsupported']
-                    self.assertEqual([e['parent'] for e in excluded], [parent] if limited else [])
+                    self.assertEqual(sorted(e['parent'] for e in excluded), parents if limited else [])
                     contracts.verify_exclusions(plan)
                     # The siblings in its batch still run.
                     self.assertEqual(len(list(contracts.eligible(plan))), 1)

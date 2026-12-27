@@ -13,7 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/fstest"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/mgrcommand"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 
@@ -39,7 +41,7 @@ type cephFSDataPoolsFixture struct {
 func dataPoolsFixture(t *testing.T) (*Filesystem, *cephFSDataPoolsFixture) {
 	t.Helper()
 	ctr := &cephFSDataPoolsFixture{fsID: 41, metadataID: 1, defaultID: 2, targetID: 3, poolType: 1,
-		apps: map[string]map[string]string{"cephfs": {}}, output: make(map[string]string)}
+		apps: map[string]map[string]string{"cephfs": {}}, output: map[string]string{mgrcommand.DescriptionsCommand: fstest.ManagerCommands}}
 	c := testhelper.TestCluster(ctr, testhelper.TestConfig{StartupTimeout: time.Second})
 	fs := newFilesystem(c, Config{Name: "fixture", MetadataPool: ceph.PoolConfig{Name: "metadata"}, DataPool: ceph.PoolConfig{Name: "data"}}, nil)
 	filesystems(c).byName["fixture"] = fs
@@ -57,6 +59,8 @@ func (ctr *cephFSDataPoolsFixture) Exec(ctx context.Context, args []string, _ ..
 	key := strings.Join(args, " ")
 	if args[0] == "ceph" {
 		key = strings.Join(args[3:], " ")
+	} else if args[len(args)-1] == mgrcommand.DescriptionsCommand {
+		key = mgrcommand.DescriptionsCommand
 	}
 	ctr.calls = append(ctr.calls, key)
 	output, code := "", 0
@@ -378,6 +382,25 @@ func TestCephFSUnusedDataPoolRemovalRefusesReferencesAndExternalEdits(t *testing
 	dataPoolsFixture(t)
 	if err := (&DataPool{Name: "data", ID: 2}).RemoveUnused(t.Context()); err == nil {
 		t.Fatal("unowned default pool accepted")
+	}
+}
+
+// Without fs subvolumegroup info (Quincy before 17.2.4) the layout of a named
+// group is unknown, so the data pool stays attached.
+func TestCephFSUnusedDataPoolRemovalWithoutGroupInfo(t *testing.T) {
+	fs, c := dataPoolsFixture(t)
+	p, err := fs.AddDataPool(t.Context(), "extra")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(mgrcommand.Hide(fs.base().Cluster(), "fs", "subvolumegroup", "info"))
+	c.output["fs subvolumegroup ls fixture --format json"] = `[{"name":"group"}]`
+	if err := p.RemoveUnused(t.Context()); !errors.Is(err, ceph.ErrUnsupported) || !c.attached {
+		t.Fatalf("removal with an unreadable group: %v, attached %t", err, c.attached)
+	}
+	c.output["fs subvolumegroup ls fixture --format json"] = `[]`
+	if err := p.RemoveUnused(t.Context()); err != nil {
+		t.Fatal("removal without named groups", err)
 	}
 }
 
