@@ -17,6 +17,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/fsbase"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/fstest"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/volbase"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/mgrcommand"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 
 	"github.com/moby/moby/api/pkg/stdcopy"
@@ -246,6 +247,9 @@ func cephFSPinFixture() (*fstest.Filesystem, *cephFSPinTestControl, *Subvolume, 
 
 func (c *cephFSPinTestControl) Exec(ctx context.Context, args []string, opts ...tcexec.ProcessOption) (int, io.Reader, error) {
 	c.calls = append(c.calls, slices.Clone(args))
+	if args[len(args)-1] == mgrcommand.DescriptionsCommand {
+		return 0, cephFSPinTestStream([]byte(fstest.ManagerCommands)), nil
+	}
 	if args[0] == "python3" {
 		if c.failReadAfterMutation && len(c.mutations) > 0 {
 			return 0, nil, errors.New("native readback unavailable")

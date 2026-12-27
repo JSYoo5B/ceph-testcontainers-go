@@ -45,11 +45,13 @@ func Output() map[string]string {
 }
 
 // ManagerCommands is the get_command_descriptions reply of an active MGR
-// whose volumes module reads snapshot paths (including Reef 18.2.8 and Squid from 19.2.4).
+// whose volumes module reads snapshot paths (including Reef 18.2.8 and Squid
+// from 19.2.4) and group metadata (from Quincy 17.2.4).
 //
 //testdouble:shared-double
 const ManagerCommands = `{"cmd000":{"sig":["fs","subvolume","snapshot","info",{"name":"vol_name","type":"CephString"}],"help":""},` +
-	`"cmd001":{"sig":["fs","subvolume","snapshot","getpath",{"name":"vol_name","type":"CephString"}],"help":""}}`
+	`"cmd001":{"sig":["fs","subvolume","snapshot","getpath",{"name":"vol_name","type":"CephString"}],"help":""},` +
+	`"cmd002":{"sig":["fs","subvolumegroup","info",{"name":"vol_name","type":"CephString"}],"help":""}}`
 
 // Cluster returns a synthetic cluster with two owned OSDs whose control
 // container is ctr and whose startup timeout is one second.

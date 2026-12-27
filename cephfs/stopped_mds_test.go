@@ -55,6 +55,8 @@ func (n *stoppedMDSControl) Exec(ctx context.Context, args []string, _ ...tcexec
 		}
 	case call == "osd pool ls detail --format json":
 		output = coldMDSTestJSON(n.pools)
+	case call == "auth ls --format json":
+		output = `{"auth_dump":[]}`
 	case strings.HasPrefix(call, "auth get-or-create mds."):
 		output = "key = never-log-stopped-mds-auth\n"
 	case strings.HasPrefix(call, "fs set target standby_count_wanted "):

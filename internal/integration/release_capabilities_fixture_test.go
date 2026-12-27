@@ -32,7 +32,14 @@ func TestReleaseCapabilityTable(t *testing.T) {
 				harness.CapabilityRGWQueue, harness.CapabilityRGWUserRateLimit:
 				want = true
 			}
+			// Capabilities that arrived within the Quincy series.
+			first := map[string]int{
+				string(harness.CapabilityCephFSGroupInfo):      4,
+				string(harness.CapabilityCephFSScheduleMonths): 8,
+			}
+			arrived, within := first[string(id)]
 			for patch := 0; patch <= 8; patch++ {
+				want := want || within && patch >= arrived
 				version := "17.2." + strconv.Itoa(patch)
 				if got, err := harness.ClassifyRelease(row, version); err != nil || got != want {
 					t.Fatalf("%s on %s: got %v, %v, want %v", id, version, got, err, want)
@@ -145,17 +152,19 @@ func TestReleaseCapabilityTable(t *testing.T) {
 			}
 		}
 	}
-	// Capabilities that arrived or left within the Reef series.
-	reef := map[string]map[string]bool{
+	// Capabilities that arrived or left within the Quincy or Reef series.
+	patches := map[string]map[string]bool{
 		string(harness.CapabilityBlueFSHexExpansion):       {"18.2.0": true, "18.2.7": true, "18.2.8": false},
 		string(harness.CapabilityMONProcessAge):            {"18.2.0": true, "18.2.4": true, "18.2.5": false},
 		string(harness.CapabilityCephFSStandbyIsolation):   {"18.2.0": false, "18.2.2": false, "18.2.4": true},
 		string(harness.CapabilityRGWPolicyDeleteNoContent): {"18.2.0": false, "18.2.4": false, "18.2.5": true},
 		string(harness.CapabilityRGWPending):               {"18.2.0": false, "18.2.4": false, "18.2.5": true},
 		string(harness.CapabilityCephFSPausePurging):       {"18.2.0": false, "18.2.7": false, "18.2.8": true},
+		string(harness.CapabilityCephFSGroupInfo):          {"17.2.0": false, "17.2.3": false, "17.2.4": true, "18.2.0": true},
+		string(harness.CapabilityCephFSScheduleMonths):     {"17.2.0": false, "17.2.7": false, "17.2.8": true, "18.2.0": false, "18.2.2": false, "18.2.4": true},
 	}
 	for id, row := range rows {
-		for version, want := range reef[string(id)] {
+		for version, want := range patches[string(id)] {
 			if got, err := harness.ClassifyRelease(row, version); err != nil || got != want {
 				t.Fatalf("%s on %s: got %v, %v, want %v", id, version, got, err, want)
 			}

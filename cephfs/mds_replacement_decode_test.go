@@ -216,6 +216,9 @@ func TestMDSReplacementDecodeKeepsEveryGuardAndItsClassification(t *testing.T) {
 		{"policy-stopped-null", false, replacementDecodeMap("stopped", nil), policy},
 		{"policy-damaged-rank", false, replacementDecodeMap("damaged", []int{0}), policy},
 		{"policy-stopped-rank", false, replacementDecodeMap("stopped", []int{0}), policy},
+		{"policy-stopped-rank-negative", false, replacementDecodeMap("stopped", []int{-1}), policy},
+		{"policy-stopped-rank-beside-a-retired-one", false, replacementDecodeMap("stopped", []int{1, 0}), policy},
+		{"policy-stopped-rank-duplicate", false, replacementDecodeMap("stopped", []int{1, 1}), policy},
 
 		{"no-worker-failed-empty", false, replacementDecodeMap("failed", []int{}), noWorker},
 		{"no-worker-failed-other-rank", false, replacementDecodeMap("failed", []int{1}), noWorker},
@@ -279,6 +282,11 @@ func TestMDSReplacementDecodeAcceptsTheExactStates(t *testing.T) {
 		ready  bool
 	}{
 		{"no-worker-failed-rank", false, nil, false},
+		{"no-worker-retired-ranks", false, replacementDecodeMap("stopped", []int{2, 1}), false},
+		{"worker-active-retired-rank", true, func(n *replacementMDSControl, m map[string]any) {
+			replacementDecodeWorker("up:active", nil)(n, m)
+			m["stopped"] = []int{1}
+		}, true},
 		{"worker-not-yet-registered", true, nil, false},
 		{"worker-replay", true, replacementDecodeWorker("up:replay", nil), false},
 		{"worker-resolve", true, replacementDecodeWorker("up:resolve", nil), false},

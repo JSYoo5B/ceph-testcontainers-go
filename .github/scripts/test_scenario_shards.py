@@ -377,7 +377,8 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         self.assertEqual({row["parent"] for row in exclusions}, {
             "TestCephFSMirrorPeerPathCut", "TestHostNetworkCephFSSnapshotMirrorAndBackup",
             "TestMultiClusterCephFSSnapshotMirrorAndBackup", "TestCephFSClientMetrics",
-            "TestCephFSRemovalKeepsSurvivorAffinity", "TestCephFSMultiActiveStandbyFailoverAndFilesystems",
+            "TestCephFSRemovalKeepsSurvivorAffinity", "TestCephFSRemovalWithDeadSurvivor",
+            "TestCephFSMultiActiveStandbyFailoverAndFilesystems",
             "TestRGWWebIdentity"})
         for caller in report["include"]:
             release, category = caller["release"], caller["category"]

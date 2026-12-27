@@ -20,9 +20,14 @@ type fsHandle = fsbase.Handle
 // (Filesystem.fleet) is the only code that reaches it; its lock contract
 // is the roster's, documented on mdsRoster.
 type mdsState struct {
-	roster      mdsRoster
-	coldMDS     *cephFSColdMDS
+	roster  mdsRoster
+	coldMDS *cephFSColdMDS
+	// credentials are the daemon names whose key this fleet created or tried
+	// to create; a key that existed before is not among them.
 	credentials map[string]bool
+	// replayPaused reports that a scale turned allow_standby_replay off, or
+	// tried to, and has not confirmed it on again. The setup gate guards it.
+	replayPaused bool
 }
 
 // newFilesystem returns the unregistered descriptor of the filesystem that
