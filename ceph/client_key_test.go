@@ -696,6 +696,22 @@ func TestLostClientWaitsForEveryCandidateSession(t *testing.T) {
 			t.Fatal("the unsettled change was forgotten")
 		}
 	}
+	// Without a deadline of the caller, the startup timeout ends the wait.
+	startupTimeout := c.settings.startupTimeout
+	c.settings.startupTimeout = 300 * time.Millisecond
+	for name, call := range map[string]func() error{
+		"Capabilities": func() error { _, err := client.Capabilities(context.Background()); return err },
+		"SettleClient": func() error {
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			return serviceHooks{}.SettleClient(context.Background(), c, client)
+		},
+	} {
+		if err := call(); err == nil || !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("%s with an open candidate session: %v", name, err)
+		}
+	}
+	c.settings.startupTimeout = startupTimeout
 	delete(w.sessions["c"], "900")
 	w.sessions["c"]["901"] = true // opened after the removal, so not the client's
 	if err := client.UpdateCaps(t.Context(), restored); err != nil {

@@ -81,6 +81,8 @@ func (client *ClientConfig) Capabilities(ctx context.Context) (ClientCaps, error
 		return ClientCaps{}, err
 	}
 	defer c.mu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
+	defer cancel()
 	current, err := c.ownedClientRecord(ctx, client, "capability access")
 	if err != nil {
 		return ClientCaps{}, err
