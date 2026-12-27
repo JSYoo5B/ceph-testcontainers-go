@@ -441,7 +441,15 @@ func (w periodWriters) run(ctx context.Context, g *gwbase.Core, scope gwbase.Nat
 	if operation == "update" && multicluster.CephBefore(g.Cluster(), 18) {
 		scope.GroupID = ""
 	}
-	data, err := g.Command(ctx, scope, "period", operation)
+	args := []string{"period", operation}
+	if operation == "commit" && scope.Realm != "" {
+		// period commit compares the master zone with the zone that
+		// radosgw-admin itself starts in, which only the names select. With
+		// the IDs alone that is the default realm's zone, and the commit
+		// fails in any other realm.
+		args = append([]string{"--rgw-realm", scope.Realm, "--rgw-zonegroup", scope.Group, "--rgw-zone", scope.Zone}, args...)
+	}
+	data, err := g.Command(ctx, scope, args...)
 	var pending *ceph.NativeCommandUnstoppedError
 	if errors.As(err, &pending) {
 		w[scope.RealmID] = pending

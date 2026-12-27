@@ -146,7 +146,7 @@ func (f *PlacementContainer) Exec(_ context.Context, args []string, _ ...tcexec.
 			raw = `{"services":{}}`
 			break
 		}
-		result = map[string]any{"services": map[string]any{"rgw": map[string]any{"daemons": map[string]any{"summary": "", "10": map[string]any{"metadata": map[string]any{"hostname": "test-gateway", "pid": "1", "frontend_config#0": "beast port=7480", "zonegroup_id": "group-id", "zonegroup_name": "active-group", "zone_id": "zone-id", "zone_name": "active-zone", "realm_id": f.Group["realm_id"], "realm_name": ""}}}}}}
+		result = map[string]any{"services": map[string]any{"rgw": map[string]any{"daemons": map[string]any{"summary": "", "10": map[string]any{"metadata": map[string]any{"hostname": "test-gateway", "pid": "1", "frontend_config#0": "beast port=7480", "zonegroup_id": "group-id", "zonegroup_name": "active-group", "zone_id": "zone-id", "zone_name": "active-zone", "realm_id": f.Group["realm_id"], "realm_name": f.realmName()}}}}}}
 	case args[0] == "ceph" && slices.Equal(Command(args), []string{"osd", "pool", "ls", "detail"}):
 		result = []map[string]any{
 			{"pool_id": f.PoolID, "pool_name": "index", "type": f.PoolType, "size": 2, "min_size": 1, "pg_num": 1, "crush_rule": 0, "pg_autoscale_mode": "off", "erasure_code_profile": "", "flags_names": "", "quota_max_bytes": 0, "quota_max_objects": 0},
@@ -213,6 +213,14 @@ func nativeReply(original []string, code int, result any) (int, io.Reader, error
 	return Reply(original, code, Stream(code != 0, data))
 }
 
+// realmName is the name of the realm that holds the zonegroup, "" for none.
+func (f *PlacementContainer) realmName() string {
+	if id := f.Group["realm_id"]; id == nil || id == "" {
+		return ""
+	}
+	return "realm"
+}
+
 func (f *PlacementContainer) period(original []string, command string, flag func(string) string) (int, io.Reader, error) {
 	var result any
 	code := 0
@@ -240,6 +248,10 @@ func (f *PlacementContainer) period(original []string, command string, flag func
 			f.StagingPeriod["period_map"].(map[string]any)["zonegroups"] = []any{group, Clone(f.OtherGroup)}
 		}
 		result = f.StagingPeriod
+	case command == "period commit" && f.ForeignDefault && (flag("--rgw-realm") != f.realmName() || flag("--rgw-zone") != "active-zone"):
+		// The command runs in the default realm's zone, which is not the
+		// period's master zone, and has no key to send the period to it.
+		return nativeReply(original, 22, "Sending period to new master zone")
 	case command == "period commit":
 		f.CurrentPeriod = Clone(f.StagingPeriod)
 		f.CurrentPeriod["id"] = "period-id"
