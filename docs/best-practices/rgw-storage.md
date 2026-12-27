@@ -259,8 +259,10 @@ if err := destinationPlacement.Reload(ctx, ms.Destination); err != nil {
 // gateway restarts before checking replicated objects.
 ```
 
-`Apply` in a realm needs the current metadata master and refuses a staging
-period that holds unrelated changes. Serialize it with multisite topology and
+On the metadata master, apply one target before you create the next: `Create`
+returns `ceph.ErrInvalidRequest` while an earlier placement or zonegroup sync
+group is not applied. `Apply` in a realm needs the current metadata master and
+refuses a staging period that holds unrelated changes. Serialize it with multisite topology and
 sync-policy changes; after an uncertain update or commit, retry `Apply` on the
 same handle before another period writer runs. `Reload` never publishes or
 pulls a period. See [RGW Multisite](rgw-multisite.md) for the fixture and Ceph's
