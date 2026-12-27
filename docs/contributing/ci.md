@@ -17,7 +17,6 @@ See [pull request scope](#pull-request-scope) for path filters and labels.
 | [CI command](#running-chosen-batches-from-a-comment) | `ci-command.yml` | PR comment or manual dispatch | Via requested CI |
 | [Code checks](#code-checks) | `code.yml` | Maintained branch push or PR, manual, Monday 05:17 UTC | Yes |
 | [Docker checks](#docker-checks) | `docker.yml` | Develop push or PR, manual | No |
-| [Experiments](#experiment-case-tiers) | `experiments.yml` | Manual | No |
 | [Kernel client qualification](#kernel-client-qualification) | `kernel-clients.yml` | Manual | No |
 | [Multicluster](#multicluster) | `multicluster.yml` | Develop push or PR, manual | No |
 | [Native regressions](#native-regressions) | `native-regressions.yml` | Manual | No |
@@ -83,11 +82,9 @@ default [network mode](#network-modes):
   label, Short runs only the batches that declaration selection selects
   (see [Opting in to declaration selection](#opting-in-to-declaration-selection));
 - of the `topology`, `multicluster` and `recovery` categories, only the
-  batches whose own test files the pull request changes, and the batches of an
-  [experiment case](testing.md#experiment-cases) any of whose files (helpers
-  and manual included) it changes. A change to a shared helper or a public
-  package selects none of them. Scheduled Periodic samples batches. Dispatch
-  a full Periodic matrix for complete coverage.
+  batches whose own test files the pull request changes. A change to a shared
+  helper or a public package selects none of them. Scheduled Periodic samples
+  batches. Dispatch a full Periodic matrix for complete coverage.
 
 The `ci:full` label (adding it starts a run) selects every
 batch of those categories instead. Each `Plan` job's `tag-plan.json` artifact
@@ -1178,11 +1175,11 @@ is capped at the profile's native bound.
 Grouping depends only on cost. Allow 120 seconds per cell for module and
 image preparation and 40 seconds per execution for compilation, test images
 and cleanup. Count release-independent profiles once and others three times.
-History keeps the latest five timed starts of directed characterizations
+History keeps the latest five timed starts of directed entries
 separate from execution counters and ordinary estimates. Each directed
 execution uses the capped mean for its exact release, image source and entry
 ID, falling back to the profile estimate without observations. Reserve space
-for the most expensive patch characterization on each cell.
+for the most expensive directed entry on each cell.
 Place keys in decreasing cost order into the first group with room. A key
 larger than this conservative allowance gets its own group and can still
 run when the selected patches leave enough room.
@@ -1202,8 +1199,8 @@ When a key is excluded everywhere, the other members keep their own places
 in the draw order.
 
 **Chunk cost.** Check the group against the actual cells. Omit entries
-excluded from aggregate cells. When the draw already supplies a patch
-characterization, charge it once using the exact release, image source and
+excluded from aggregate cells. When the draw already supplies a directed
+entry, charge it once using the exact release, image source and
 entry ID estimate if available. The execution still counts toward the drawn
 key's counter. If the total exceeds the budget, try the next group. Leave
 unused time free once a group fits.
@@ -1224,7 +1221,7 @@ is one chunk.
 candidate, on any cell, in a `sample` draw: a start whose native checkpoint
 was reached counts whether it then passed, failed or timed out; a candidate
 that was planned but never started, failed preparation or was cancelled
-before native work does not. Directed characterizations and `targeted` runs
+before native work does not. Directed entries and `targeted` runs
 add nothing. Completed and passed results stay in the receipts. The
 `History` job recomputes `periodic/counters.json` on `scenario-history` from
 every stored cell receipt, each read once, so collecting the same receipt
@@ -1325,7 +1322,7 @@ retry until green. Dirty cleanup stops the remaining cells too.
 
 A random cell with no eligible parents reports `no_eligible_work` without
 pulling images or claiming a start. Eligible work that finishes with exclusions
-or native characterizations reports `completed_with_differences`. Both can
+or unsupported capabilities reports `completed_with_differences`. Both can
 complete a job. Read the exclusions and each entry's `observations` in the
 receipt for the remaining gaps. Partial profiles receive no whole-profile
 counter or timing credit.
@@ -1336,14 +1333,8 @@ that cannot use AES256K verify the refusal and exercise AES before recording
 the result. This also applies to the RADOS mutation profile. The plan requires
 evidence for each selected case, including both address families and the
 selected CRC network. Only a successful parent with complete, consistent
-evidence can report `unsupported_capability`. For the
-two directed schedule builds, the executor checks the client and control
-builds and every case exit code. Empty-policy malformed removals must return
-0 on the observed 19.2.2 build (`known_defect`) and 22 on the observed
-19.2.3 build (`matched_refusal`). Other builds have no rule: the entry's
-`observations` records `observed`, which compares nothing, and a passing entry
-stays `passed`. A changed build in a bound cell, unexpected outcome,
-missing evidence or failed control fails the sample.
+evidence can report `unsupported_capability`. Missing evidence or a failed
+control fails the sample.
 
 Frozen plans and packed receipts live under `periodic/` on the existing
 `scenario-history` branch, keyed by run, attempt, chunk, release and image
@@ -1370,26 +1361,17 @@ CPU/platform preflight is an environment result, not a Ceph failure.
 
 A parent that a [known release issue](../guides/known-release-issues.md)
 makes fail on a historical patch stays a failure of that patch's cell.
-Periodic neither excludes it nor turns it into a characterization by its
-release: a known refusal needs the preselected characterization described
-above. `TestMultiClusterRGWZonegroupsAndRemovalTopology` and its host-network
+Periodic neither excludes it nor accepts it as a known result of that
+release. `TestMultiClusterRGWZonegroupsAndRemovalTopology` and its host-network
 variant fail at the `eu` bucket create through a non-master zonegroup on
 Reef 18.2.8. Squid 19.2.0 to 19.2.2 share the forwarding defect
 ([forwarded bucket create](../guides/known-release-issues.md#a-bucket-create-forwarded-to-the-metadata-master-before-squid-1923)).
 Compare such a failure with the entry before opening an issue: a different
 step, response or release is a new difference.
 
-Two directed characterizations ride on their patches whenever a draw takes
-them, outside the counters. The `discovery_schedule` characterization on
-19.2.2/19.2.3
-(`rbd_schedule_remove`) records
-malformed schedule removal with empty and populated schedules for both
-`rbd_support` schedule handlers, trash purge and mirror snapshot, which share
-one removal path. It asserts the refusal with a schedule present and preserves
-native exit codes and unchanged-state controls in the durable receipt:
-characterizing an old success on invalid input is not claiming that behavior is
-correct. A cell on 19.2.5/19.2.6/19.2.7/19.2.8 also runs the RGW multisite bootstrap
-contract (`TestMultiClusterRGWMultisite`).
+One directed entry rides on its patches whenever a draw takes them, outside
+the counters: a cell on 19.2.5, 19.2.6, 19.2.7 or 19.2.8 also runs the RGW
+multisite bootstrap contract (`TestMultiClusterRGWMultisite`).
 
 A patch whose official images carry a registered Ceph bug compiles every
 binary of its cells with that bug's tag (`BUG_COMPATIBILITY` in
@@ -1953,30 +1935,19 @@ Optional batches run on request.
 Use `/ci run optional/<batch>` on a PR or [run one batch locally](testing.md#one-ci-batch-exactly-as-ci-runs-it).
 Use [requested CI](#requiring-requested-ci-before-a-merge) to make a selection mandatory for that PR.
 The **Native regressions** workflow accepts a subset and checks pass or failure.
-For a known-defect verdict, use [Experiments](#experiment-case-tiers).
+Reproducers of upstream Ceph defects run in [ceph-experiments](https://github.com/JSYoo5B/ceph-experiments).
 
 ```sh
 # Read membership from the source, then check which batches the manual workflow accepts.
 python3 .github/scripts/tag_scenarios.py vocabulary
-sed -n '/^      batch:/,/^      rgw_image:/p' .github/workflows/native-regressions.yml
-# Inspect a particular case and dispatch it.
-python3 .github/scripts/tag_scenarios.py plan --optional --batch rgw_empty_sse_header
-gh workflow run "Native regressions" --ref develop -f batch=rgw_empty_sse_header
+sed -n '/^      batch:/,/^permissions:/p' .github/workflows/native-regressions.yml
+# Inspect a particular batch and dispatch it.
+python3 .github/scripts/tag_scenarios.py plan --optional --batch failure_archive
+gh workflow run "Native regressions" --ref develop -f batch=failure_archive
 ```
 
-Most choices are [experiment cases](testing.md#experiment-cases).
-Each case manual describes its trigger, controls, command and outcomes.
 The workflow's `batch` options define its menu.
 `test_scenario_shards.py` checks the exact choices and verifies their optional profiles against the source.
-
-`native_rgw_translation` tests RGW sync policy translation with the published role image or an existing patched image.
-The workflow never builds the image.
-See [running an experiment](testing.md#running-an-experiment-case).
-
-```sh
-gh workflow run "Native regressions" --ref develop -f batch=native_rgw_translation \
-  -f rgw_image=ghcr.io/example/ceph-rgw:patched
-```
 
 `failure_archive` exercises [download and inspection of deliberately failed native runs](#controlled-failed-native-download-proof).
 
@@ -2027,10 +1998,6 @@ The bystander retains its identity, session and I/O, a replacement at the same d
 These are selected examples.
 Use the [source plan](testing.md#optional-tests) for membership and the same PR or local dispatch as above.
 
-`cephfs_fscrypt` runs an [encryption experiment](testing.md#cephfs-mount-prerequisites) with kernel and FUSE clients on published images.
-The host must already register the Ceph filesystem type for the kernel subtest.
-Outside the runner, build with `go test -tags all,cephfs_fscrypt`.
-
 `cephfs_fuse` exercises [mounts and file locks](../guides/messenger-client-fixtures.md#mds-sessions) on a rootful Linux engine with FUSE, including Docker Desktop with kernel 7.0.14-linuxkit.
 See [mount prerequisites](testing.md#cephfs-mount-prerequisites) or build with `go test -tags all,cephfs_fuse`.
 
@@ -2063,44 +2030,6 @@ Caller-owned routers split one cluster across two logical zones on public and cl
 Helpers and routers need `NET_ADMIN` and namespaced sysctls.
 The probe measures round trips with netem, partitions the boundary, reads back data after recovery and records whether the engine forwards between bridges through a container.
 Build test zones with `ceph.WithZoneConfig`.
-
-### Experiment case tiers
-
-An experiment case runs where its cost and determinism allow, through the
-existing triggers only. The tiers are listed in
-[Experiment cases](testing.md#experiment-cases). Each case's `README.md`
-records its tier, its batch and budget (the `//ci:` timeout), its measured
-runs and the triggers that apply to it, so adding a case changes nothing
-here.
-
-- A cheap deterministic case is a required batch of a non-`short` category,
-  so a pull request runs it only when it changes a file of the case's
-  directory (see [Pull request scope](#pull-request-scope)). Scheduled
-  Periodic may sample it. A manual full matrix includes it. A change to a
-  public package or the harness selects none of these batches. The fixture
-  behaviour they use is covered
-  by the ordinary batches of its package (`rbd_schedule_remove` calls no
-  fixture API beyond starting the cluster).
-- A known-defect reproducer prints `REPRODUCED` or `NOT_REPRODUCED` and
-  passes either way; only its given and when steps fail it. An expensive one
-  stays an optional `native_regression` batch that runs only on request.
-  `Experiments` runs one case with `go test`: on the case's default image
-  every result line must be `REPRODUCED`. When a fixed image is given, the
-  case then runs again with it injected and every result the default run
-  reproduced must be printed again, by the same name, as `NOT_REPRODUCED`.
-  The default run stays as the control, so a trigger that stopped eliciting
-  the defect on every image fails the dispatch, and so does a fixed run that
-  never evaluates the reproduced defect. A result only the fixed run reaches
-  (`rbd_mirror_demote_restart/resumed-bytes`, evaluated once the copy
-  resumes) is printed and not judged. A case
-  whose defect has no fixed release has only the default run. The cluster and
-  every client a case starts run its one image, whatever role images the
-  batch environment names. `Native regressions` and
-  `/ci run <batch> on <release>` still run the batch, but take only its pass
-  or failure.
-- An expensive case that passes on the published images would be scheduled
-  through the periodic sample (`periodic_selection.py`), not
-  through pull requests. No current case is in that tier.
 
 ## Reading a failing batch
 

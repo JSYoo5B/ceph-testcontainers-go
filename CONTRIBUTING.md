@@ -48,7 +48,8 @@ A compatibility experiment or a research question about native Ceph behavior
 does not fit a form. Choose "Blank issue" on the new issue page and describe
 its trigger, its controls and the releases it compares. A blank issue has no
 type; the maintainer gives it `Bug` when it investigates a suspected defect
-and `Task` otherwise.
+and `Task` otherwise. The code of an experiment goes to
+[ceph-experiments](https://github.com/JSYoo5B/ceph-experiments).
 
 Labels classify the area (`area:*`) and the kind of work (`documentation`,
 `testing`, `research`, ...). There is no bug label for issues: the `Bug` type
