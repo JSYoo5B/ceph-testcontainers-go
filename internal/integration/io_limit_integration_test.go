@@ -373,6 +373,7 @@ func TestIOLimitRestoreAfterSupervisorDeath(t *testing.T) {
 		read: func(ctx context.Context) string {
 			return harness.ExecOutput(t, ctx, osd.Container, "cat", "/sys/fs/cgroup/io.max")
 		},
+		applied: func(limits string) bool { return strings.Contains(limits, "wiops=512") },
 		apply: func(ctx context.Context) (restore, status func(context.Context) error, err error) {
 			lease, err := fault.ApplyIOLimit(ctx, cluster, osd, fault.IOLimit{WriteIOPS: 512})
 			if lease == nil {

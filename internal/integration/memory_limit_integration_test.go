@@ -232,6 +232,7 @@ func TestMemoryLimitRestoreAfterSupervisorDeath(t *testing.T) {
 		read: func(ctx context.Context) string {
 			return harness.ExecOutput(t, ctx, cluster.Container, "cat", "/sys/fs/cgroup/memory.high")
 		},
+		applied: func(high string) bool { return high == "1073741824" },
 		apply: func(ctx context.Context) (restore, status func(context.Context) error, err error) {
 			lease, err := fault.ApplyMemoryLimit(ctx, cluster, cluster.Container, fault.MemoryLimit{HighBytes: 1 << 30})
 			if lease == nil {
