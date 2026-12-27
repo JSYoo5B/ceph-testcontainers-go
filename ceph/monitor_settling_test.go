@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
+	"github.com/testcontainers/testcontainers-go"
 )
 
 // settlingFake answers the commands of monitorSettling for two MONs, a and b.
@@ -25,7 +26,10 @@ type settlingFake struct {
 var settlingFakeIPs = map[string]string{"a": "10.0.0.1", "b": "10.0.0.2"}
 
 func (f *settlingFake) settling() monitorSettling {
-	return monitorSettling{command: f.command, commandResult: f.commandResult}
+	return monitorSettling{command: f.command, commandResult: f.commandResult,
+		commandIn: func(ctx context.Context, _ testcontainers.Container, argv ...string) ([]byte, error) {
+			return f.command(ctx, argv...)
+		}}
 }
 
 func (f *settlingFake) command(_ context.Context, argv ...string) ([]byte, error) {
@@ -75,7 +79,7 @@ func (f *settlingFake) commandResult(_ context.Context, _, _ int, argv ...string
 
 func TestMonitorSettlingSkipsClientsThatNeverConnected(t *testing.T) {
 	f := &settlingFake{t: t}
-	if err := f.settling().settle(t.Context(), []string{"/tmp/a.nonce", "/tmp/b.nonce"}); err != nil {
+	if err := f.settling().settle(t.Context(), []containerFile{{path: "/tmp/a.nonce"}, {path: "/tmp/b.nonce"}}); err != nil {
 		t.Fatal(err)
 	}
 	if len(f.commands) != 2 {
@@ -85,7 +89,7 @@ func TestMonitorSettlingSkipsClientsThatNeverConnected(t *testing.T) {
 
 func TestMonitorSettlingPassesEveryMONAloneUnderOneQuorum(t *testing.T) {
 	f := &settlingFake{t: t, nonce: "7", elections: []int{5, 5}, barrierReaches: map[string][]string{"a": {"a"}, "b": {"b"}}}
-	if err := f.settling().settle(t.Context(), []string{"/tmp/a.nonce"}); err != nil {
+	if err := f.settling().settle(t.Context(), []containerFile{{path: "/tmp/a.nonce"}}); err != nil {
 		t.Fatal(err)
 	}
 	barriers := 0
@@ -101,7 +105,7 @@ func TestMonitorSettlingPassesEveryMONAloneUnderOneQuorum(t *testing.T) {
 
 func TestMonitorSettlingRefusesAQuorumChange(t *testing.T) {
 	f := &settlingFake{t: t, nonce: "7", elections: []int{5, 6}, barrierReaches: map[string][]string{"a": {"a"}, "b": {"b"}}}
-	err := f.settling().settle(t.Context(), []string{"/tmp/a.nonce"})
+	err := f.settling().settle(t.Context(), []containerFile{{path: "/tmp/a.nonce"}})
 	if err == nil || !strings.Contains(err.Error(), "the quorum changed while settling") {
 		t.Fatalf("an election during settling must refuse, got %v", err)
 	}
@@ -109,7 +113,7 @@ func TestMonitorSettlingRefusesAQuorumChange(t *testing.T) {
 
 func TestMonitorSettlingRefusesABarrierThatReachedAnotherMON(t *testing.T) {
 	f := &settlingFake{t: t, nonce: "7", elections: []int{5}, barrierReaches: map[string][]string{"a": {"a", "b"}, "b": {"b"}}}
-	err := f.settling().settle(t.Context(), []string{"/tmp/a.nonce"})
+	err := f.settling().settle(t.Context(), []containerFile{{path: "/tmp/a.nonce"}})
 	if err == nil || !strings.Contains(err.Error(), "did not reach mon.a alone") {
 		t.Fatalf("a barrier that reached a second MON proves nothing, got %v", err)
 	}
@@ -131,7 +135,7 @@ func TestMonitorSettlingRequiresCompleteSessionEvidence(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 			defer cancel()
-			if err := m.settle(ctx, []string{"nonce"}); !errors.Is(err, context.DeadlineExceeded) {
+			if err := m.settle(ctx, []containerFile{{path: "nonce"}}); !errors.Is(err, context.DeadlineExceeded) {
 				t.Fatalf("incomplete/live session settled: %v", err)
 			}
 			for _, cmd := range f.commands {
@@ -140,7 +144,7 @@ func TestMonitorSettlingRequiresCompleteSessionEvidence(t *testing.T) {
 				}
 			}
 			m.command = command
-			if err := m.settle(t.Context(), []string{"nonce"}); err != nil {
+			if err := m.settle(t.Context(), []containerFile{{path: "nonce"}}); err != nil {
 				t.Fatalf("valid empty observation did not recover: %v", err)
 			}
 		})

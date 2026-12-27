@@ -401,6 +401,11 @@ key, err := cluster.Ceph(ctx, "auth", "get-key", "osd.0") // the new key
 
     Settling needs every MON in the monmap to answer. A call that cannot
     settle records its commands, and the next call settles them first.
+    The record keeps the container in which the commands ran, so this also
+    holds after the first `AddMonitor` moved the fixture commands to the
+    control container. When that container no longer exists, its commands have
+    ended and their nonces are lost: once every MON has answered, the call
+    waits 5 seconds instead of step 1 and continues with step 2.
 - How to observe keys and rotating service secrets from the daemon side is in
   [Running native commands](native-commands.md#observing-cephx-keys-from-the-daemon-side).
 

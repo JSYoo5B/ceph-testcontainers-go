@@ -11,22 +11,30 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/monsession"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 	"github.com/google/uuid"
+	"github.com/testcontainers/testcontainers-go"
 )
 
 // monitorSettling is the MON side of settling an auth change: settle proves
 // that no command that stopped MON clients sent can apply any more. It runs
 // every native command through command and commandResult, which select the
-// control container, and holds no state and no lock of its own, so it adds
-// nothing to its caller's lock contract: an auth change settles with
-// Container.mu held.
+// control container, and reads the files of the clients through commandIn,
+// which runs in the container of the file. It holds no state and no lock of its
+// own, so it adds nothing to its caller's lock contract: an auth change settles
+// with Container.mu held.
 type monitorSettling struct {
 	command       func(ctx context.Context, argv ...string) ([]byte, error)
 	commandResult func(ctx context.Context, stdoutLimit, stderrLimit int, argv ...string) (supervised.Result, error)
+	commandIn     func(ctx context.Context, ctr testcontainers.Container, argv ...string) ([]byte, error)
 }
+
+// removedClientDrain is how long settling gives a running MON to handle what
+// it already received from a client whose container was removed together with
+// the client's nonce. Tests shorten it.
+var removedClientDrain = 5 * time.Second
 
 // monitorSettling runs the settling protocol through the rotation commands.
 func (l authLedger) monitorSettling() monitorSettling {
-	return monitorSettling{command: l.conn.rotationCommand, commandResult: l.conn.rotationResult}
+	return monitorSettling{command: l.conn.rotationCommand, commandResult: l.conn.rotationResult, commandIn: rotationCommandIn}
 }
 
 // monitorView is the quorum and monmap that settling relies on.
@@ -87,9 +95,15 @@ func (m monitorSettling) view(ctx context.Context) (monitorView, error) {
 // alone, comes after every handled command. The quorum must stay the same
 // meanwhile, because an election can send a forwarded command on through
 // another MON.
-func (m monitorSettling) settle(ctx context.Context, clients []string) error {
-	nonces, err := m.clientNonces(ctx, clients)
-	if err != nil || len(nonces) == 0 {
+//
+// The nonce of a client whose container was removed is lost, so its sessions
+// cannot be told from others. Its process ended with the container, so it
+// sends no further command. Once every MON has answered, and so runs, settle
+// waits removedClientDrain for the rest of its data to arrive and be handled,
+// before the same barriers.
+func (m monitorSettling) settle(ctx context.Context, clients []containerFile) error {
+	nonces, lost, err := m.clientNonces(ctx, clients)
+	if err != nil || (len(nonces) == 0 && !lost) {
 		// A client that stored no nonce has not sent its command.
 		return err
 	}
@@ -100,6 +114,13 @@ func (m monitorSettling) settle(ctx context.Context, clients []string) error {
 	for _, mon := range before.mons {
 		if err := m.waitSessionsClosed(ctx, mon, nonces); err != nil {
 			return fmt.Errorf("settle the MONs: %w", err)
+		}
+	}
+	if lost {
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("settle the MONs for a client of a removed container: %w", ctx.Err())
+		case <-time.After(removedClientDrain):
 		}
 	}
 	for _, mon := range before.mons {
@@ -118,23 +139,29 @@ func (m monitorSettling) settle(ctx context.Context, clients []string) error {
 }
 
 // clientNonces reads the nonce files that monitorMutationScript writes; a
-// missing file means that its client never connected.
-func (m monitorSettling) clientNonces(ctx context.Context, clients []string) (map[uint64]bool, error) {
-	nonces := map[uint64]bool{}
-	for _, path := range clients {
-		out, err := m.command(ctx, "sh", "-c", `test ! -e "$1" || cat "$1"`, "sh", path)
+// missing file means that its client never connected. lost reports a file that
+// went with its container, which says nothing about its client.
+func (m monitorSettling) clientNonces(ctx context.Context, clients []containerFile) (nonces map[uint64]bool, lost bool, err error) {
+	nonces = map[uint64]bool{}
+	for _, file := range clients {
+		out, err := m.commandIn(ctx, file.ctr, "sh", "-c", `test ! -e "$1" || cat "$1"`, "sh", file.path)
 		if err != nil {
-			return nil, fmt.Errorf("read the nonce of a MON client: %w", err)
+			removed, stateErr := containerRemoved(ctx, file.ctr)
+			if removed {
+				lost = true
+				continue
+			}
+			return nil, false, fmt.Errorf("read the nonce of a MON client: %w", errors.Join(err, stateErr))
 		}
 		if text := strings.TrimSpace(string(out)); text != "" {
 			nonce, err := strconv.ParseUint(text, 10, 64)
 			if err != nil {
-				return nil, fmt.Errorf("read the nonce of a MON client: %q", text)
+				return nil, false, fmt.Errorf("read the nonce of a MON client: %q", text)
 			}
 			nonces[nonce] = true
 		}
 	}
-	return nonces, nil
+	return nonces, lost, nil
 }
 
 // waitSessionsClosed returns once mon lists no session of a client

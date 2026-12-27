@@ -763,6 +763,23 @@ func (w *rotationWorld) run(args []string, session string) rotationReply {
 type rotationControl struct {
 	testcontainers.Container
 	w *rotationWorld
+	// files, when set, holds the files of this container instead of
+	// controlFiles, and removed makes Docker report that it is gone.
+	files   map[string]string
+	removed bool
+}
+
+// switchControl gives the cluster another control container without the files
+// of the first one, as the first AddMonitor does, and removes the first
+// container and its processes when remove is set.
+func (w *rotationWorld) switchControl(c *Container, remove bool) {
+	c.controlPlane.publish(&rotationControl{w: w, files: map[string]string{}}, nil)
+	if remove {
+		c.Container.(*rotationControl).removed = true
+		for marker := range w.nonceOf {
+			w.stop(marker)
+		}
+	}
 }
 
 // Exec runs the rotation's commands under the supervisor, or directly. The
@@ -772,6 +789,14 @@ func (ctr *rotationControl) Exec(ctx context.Context, args []string, opts ...tce
 		return 0, nil, err
 	}
 	w := ctr.w
+	if ctr.removed {
+		return 0, nil, fmt.Errorf("control container: %w", errdefs.ErrNotFound)
+	}
+	if ctr.files != nil {
+		first := w.controlFiles
+		w.controlFiles = ctr.files
+		defer func() { w.controlFiles = first }()
+	}
 	// A copy that Docker completes late lands right after a command.
 	arriving := map[string]string{}
 	for path, late := range w.lateCopies {
@@ -847,6 +872,9 @@ func supervisedMarker(opts []tcexec.ProcessOption) string {
 }
 
 func (ctr *rotationControl) State(context.Context) (*container.State, error) {
+	if ctr.removed {
+		return nil, fmt.Errorf("control container: %w", errdefs.ErrNotFound)
+	}
 	return &container.State{Running: true, StartedAt: "control-start"}, nil
 }
 
@@ -856,6 +884,10 @@ func (ctr *rotationControl) CopyToContainer(ctx context.Context, content []byte,
 	}
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if ctr.files != nil {
+		ctr.files[path] = string(content)
+		return nil
 	}
 	effect, faulted := ctr.w.fault("control-copy")
 	switch {

@@ -7,6 +7,7 @@ import (
 	"maps"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/internal/evidence"
 	"github.com/testcontainers/testcontainers-go"
@@ -466,6 +467,80 @@ func TestClientKeyFilesDoNotOutliveLateCopies(t *testing.T) {
 			}
 			if len(w.controlFiles) != 0 {
 				t.Fatalf("a key file stayed behind: %v", w.controlFiles)
+			}
+		})
+	}
+}
+
+// A change that stays uncertain across a switch of the control container is
+// settled by the next call, whether or not its container still exists.
+func TestClientChangeSettlesAfterControlSwitch(t *testing.T) {
+	drain := removedClientDrain
+	removedClientDrain = 10 * time.Millisecond
+	t.Cleanup(func() { removedClientDrain = drain })
+	for name, test := range map[string]struct {
+		effect      faultEffect
+		cancelFails int
+		remove      bool
+	}{
+		"stopped CLI":                       {hangsPrepared, 0, false},
+		"stopped CLI in flight":             {hangsInFlight, 0, false},
+		"running CLI":                       {hangsPrepared, 1, false},
+		"stopped CLI, container removed":    {hangsPrepared, 0, true},
+		"running CLI, container removed":    {hangsPrepared, 1, true},
+		"unsent command, container removed": {hangsUnsent, 1, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w, c, client := clientWorld()
+			w.route = "b"
+			w.faults["caps"] = rotationFault{occurrence: 1, effect: test.effect}
+			w.cancelFails = test.cancelFails
+			if test.cancelFails == 0 {
+				w.faults["barrier"] = rotationFault{occurrence: 1}
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			w.onHang = cancel
+			if err := client.UpdateCaps(ctx, ClientCaps{Mon: "allow rw"}); err == nil || !strings.Contains(err.Error(), "not known yet") {
+				t.Fatalf("an unsettled change returned %v", err)
+			}
+			w.onHang = nil
+			// The next command goes through another MON, so only settling orders it
+			// after the earlier one.
+			w.route = "a"
+			w.switchControl(c, test.remove)
+			if err := client.UpdateCaps(t.Context(), ClientCaps{Mon: replacedCaps["mon"], OSD: replacedCaps["osd"]}); err != nil {
+				t.Fatal(err)
+			}
+			if test.remove {
+				clear(w.controlFiles)
+			}
+			w.requireClient(t, clientKey(client.keyring, "client.app"))
+		})
+	}
+}
+
+// A key file is removed from the container that it was copied to, and one of a
+// container that no longer exists is forgotten.
+func TestClientKeyFilesAreRemovedFromTheirContainer(t *testing.T) {
+	for _, remove := range []bool{false, true} {
+		t.Run(fmt.Sprintf("container removed: %t", remove), func(t *testing.T) {
+			w, c, client := clientWorld()
+			w.faults["control-copy"] = rotationFault{occurrence: 1, effect: hangsPrepared}
+			if next, err := client.ReplaceKey(t.Context()); err == nil || next != nil {
+				t.Fatalf("returned %v, %v", next, err)
+			}
+			for len(w.controlFiles) == 0 {
+				if _, err := client.Capabilities(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			w.switchControl(c, remove)
+			if _, err := client.Capabilities(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if remove != (len(c.ledger.authRecords.strayContainers()) == 0) || remove == (len(w.controlFiles) == 0) {
+				t.Fatalf("files %v, records %v", w.controlFiles, c.ledger.authRecords.strays)
 			}
 		})
 	}

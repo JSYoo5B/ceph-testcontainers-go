@@ -34,15 +34,32 @@ type authFence struct {
 	// runs. handedDone means that the rotation to handedKey has finished.
 	handedKey, handedTo string
 	handedDone          bool
-	// clients holds the files in the control container in which the clients
-	// of MON commands that may still apply stored their messenger nonces; the
-	// next call settles the MONs for them first.
-	clients []string
+	// clients holds the files in which the clients of MON commands that may
+	// still apply stored their messenger nonces; the next call settles the
+	// MONs for them first.
+	clients []containerFile
 	// running holds the commands that were not confirmed to have ended.
 	running []rotationRun
 	// transition is a change of a client's auth entry whose outcome is not
 	// known yet.
 	transition *clientTransition
+}
+
+// containerFile is a file in the container that it was written in. The cluster
+// may select another control container later, in which the file is missing.
+type containerFile struct {
+	ctr  testcontainers.Container
+	path string
+}
+
+// containerRemoved reports whether Docker confirms that ctr no longer exists,
+// which also means that no process of it runs any more.
+func containerRemoved(ctx context.Context, ctr testcontainers.Container) (bool, error) {
+	_, err := ctr.State(ctx)
+	if errdefs.IsNotFound(err) {
+		return true, nil
+	}
+	return false, err
 }
 
 // monitorMutationScript sends one MON command through librados. Before it
@@ -81,7 +98,7 @@ type authCall struct {
 	l      authLedger
 	entity string
 	// clients holds the nonce files of the call's mutations.
-	clients []string
+	clients []containerFile
 	// unstopped means that the supervisor could not confirm that a mutation
 	// stopped; the next call stops it before settling.
 	unstopped bool
@@ -105,24 +122,25 @@ func (call *authCall) send(ctx context.Context, command map[string]any, input []
 		return nil, err
 	}
 	argv := []string{"python3", "-c", monitorMutationScript, path + ".client", string(encoded)}
+	control := call.l.conn.cliContainer()
 	if input != nil {
-		if err := call.l.conn.cliContainer().CopyToContainer(ctx, input, path+".in", 0o600); err != nil {
+		if err := control.CopyToContainer(ctx, input, path+".in", 0o600); err != nil {
 			// Docker may complete the copy after its request failed, also
 			// after the removal below, so later calls remove it again.
-			call.l.authRecords.addStray(path+".in", true)
-			call.removeInput(ctx, path+".in")
+			call.l.authRecords.addStray(control, path+".in", true)
+			call.removeInput(ctx, control, path+".in")
 			return nil, fmt.Errorf("%s %s: copy the input: %w", prefix, call.entity, err)
 		}
 		argv = append(argv, path+".in")
 		// A script that still runs fails to read a removed input and sends
 		// nothing.
-		defer call.removeInput(ctx, path+".in")
+		defer call.removeInput(ctx, control, path+".in")
 	}
-	call.clients = append(call.clients, path+".client")
-	out, err := call.l.conn.rotationCommand(ctx, argv...)
+	call.clients = append(call.clients, containerFile{control, path + ".client"})
+	out, err := rotationCommandIn(ctx, control, argv...)
 	if err != nil {
 		if _, unconfirmed := supervised.Unconfirmed(err); unconfirmed {
-			call.l.authRecords.fenceFor(call.entity).recordUnstopped(call.l.conn.cliContainer(), err)
+			call.l.authRecords.fenceFor(call.entity).recordUnstopped(control, err)
 			call.unstopped = true
 		}
 		return out, fmt.Errorf("%s %s: %w", prefix, call.entity, err)
@@ -130,29 +148,34 @@ func (call *authCall) send(ctx context.Context, command map[string]any, input []
 	return out, nil
 }
 
-// removeInput removes an input file, which may hold a key, or leaves it to
-// later calls when it cannot.
-func (call *authCall) removeInput(ctx context.Context, path string) {
+// removeInput removes an input file in control, which may hold a key, or
+// leaves it to later calls when it cannot.
+func (call *authCall) removeInput(ctx context.Context, control testcontainers.Container, path string) {
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), keyRotationCleanupTimeout)
 	defer cancel()
-	if _, err := call.l.conn.rotationCommand(cleanupCtx, "rm", "-f", path); err != nil {
-		call.l.authRecords.addStray(path, false)
+	if _, err := rotationCommandIn(cleanupCtx, control, "rm", "-f", path); err != nil {
+		call.l.authRecords.addStray(control, path, false)
 	}
 }
 
 // removeStrayAuthInputs removes the files with keys that earlier calls could
 // not remove for sure. A file whose copy failed is removed again by every
-// later call, since nothing tells when Docker gave up on it. The caller holds
-// c.mu.
+// later call, since nothing tells when Docker gave up on it. The files of a
+// container that no longer exists are gone with it. The caller holds c.mu.
 func (l authLedger) removeStrayAuthInputs(ctx context.Context) {
-	paths := l.authRecords.strayPaths()
-	if len(paths) == 0 {
+	containers := l.authRecords.strayContainers()
+	if len(containers) == 0 {
 		return
 	}
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), keyRotationCleanupTimeout)
 	defer cancel()
-	if _, err := l.conn.rotationCommand(cleanupCtx, append([]string{"rm", "-f"}, paths...)...); err == nil {
-		l.authRecords.forgetRemovedStrays()
+	for _, ctr := range containers {
+		paths := l.authRecords.strayPaths(ctr)
+		if _, err := rotationCommandIn(cleanupCtx, ctr, append([]string{"rm", "-f"}, paths...)...); err == nil {
+			l.authRecords.forgetRemovedStrays(ctr)
+		} else if removed, _ := containerRemoved(cleanupCtx, ctr); removed {
+			l.authRecords.dropStrays(ctr)
+		}
 	}
 }
 
@@ -406,7 +429,7 @@ func (r daemonRotation) stageKeyFile(ctx context.Context, next string) (control 
 	control = r.l.conn.cliContainer()
 	keyPath = "/tmp/tc-rotate-" + uuid.NewString() + ".key"
 	if err := control.CopyToContainer(ctx, []byte(next), keyPath, 0o600); err != nil {
-		r.l.authRecords.addStray(keyPath, true)
+		r.l.authRecords.addStray(control, keyPath, true)
 		return nil, "", fmt.Errorf("copy the new key of %s: %w", r.daemon, classifyDispatched(ctx, err))
 	}
 	return control, keyPath, nil
@@ -418,12 +441,12 @@ func (r daemonRotation) stageKeyFile(ctx context.Context, next string) (control 
 // daemon's fence that next may still reach the daemon.
 func (r daemonRotation) handOff(ctx context.Context, control testcontainers.Container, keyPath, next string) (removeErr, err error) {
 	l, daemon := r.l, r.daemon
-	_, tellErr := l.conn.rotationCommand(ctx, "ceph", "--connect-timeout", "5", "tell", daemon, "rotate-key", "-i", keyPath)
+	_, tellErr := rotationCommandIn(ctx, control, "ceph", "--connect-timeout", "5", "tell", daemon, "rotate-key", "-i", keyPath)
 	cleanupCtx, cleanupCancel := context.WithTimeout(context.WithoutCancel(ctx), keyRotationCleanupTimeout)
 	defer cleanupCancel()
-	_, removeErr = l.conn.rotationCommand(cleanupCtx, "rm", "-f", keyPath)
+	_, removeErr = rotationCommandIn(cleanupCtx, control, "rm", "-f", keyPath)
 	if removeErr != nil {
-		l.authRecords.addStray(keyPath, false)
+		l.authRecords.addStray(control, keyPath, false)
 	}
 	if tellErr == nil {
 		return removeErr, nil
@@ -539,13 +562,15 @@ func (l authLedger) settleEarlierRotation(ctx context.Context, daemon, identity 
 	return nil
 }
 
-// settleClients settles the MONs for the MON commands that the control
-// container's client files clients may still apply, then removes the files.
-func (l authLedger) settleClients(ctx context.Context, clients []string) error {
+// settleClients settles the MONs for the MON commands whose clients stored
+// their nonces in the files clients, then removes the files.
+func (l authLedger) settleClients(ctx context.Context, clients []containerFile) error {
 	if err := l.monitorSettling().settle(ctx, clients); err != nil {
 		return err
 	}
-	_, _ = l.conn.rotationCommand(ctx, append([]string{"rm", "-f"}, clients...)...)
+	for _, file := range clients {
+		_, _ = rotationCommandIn(ctx, file.ctr, "rm", "-f", file.path)
+	}
 	return nil
 }
 
@@ -574,8 +599,8 @@ func (l authLedger) stopRotationRun(ctx context.Context, run rotationRun) error 
 	if err == nil {
 		return nil
 	}
-	_, stateErr := run.ctr.State(ctx)
-	if errdefs.IsNotFound(stateErr) {
+	removed, stateErr := containerRemoved(ctx, run.ctr)
+	if removed {
 		return nil
 	}
 	return errors.Join(err, classifyDispatched(ctx, stateErr))
