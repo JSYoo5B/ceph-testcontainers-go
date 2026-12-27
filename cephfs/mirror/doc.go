@@ -29,6 +29,8 @@
 //   - BeginDirectoryRemoval returns (nil, err) on a permanent guard such as
 //     a changed owner before dispatch when no release is pending. It drops
 //     that receipt, including on retry. A retryable error keeps it.
+//   - BeginPeerRemoval returns (nil, err) on any error before it sends the
+//     removal of a registered peer. A retry checks the daemon cohort again.
 //   - When Begin* returns a receipt with an error, call the same Begin* again
 //     with the same path or peer UUID and a fresh context. The retry checks
 //     Ceph before sending another request. A directory remove that was

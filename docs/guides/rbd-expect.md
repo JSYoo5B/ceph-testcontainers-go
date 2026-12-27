@@ -71,6 +71,18 @@ every selected running receiver must report as leader, `Ready` requires the
 observation's own verdict and lists each daemon problem that prevents it, and
 `Exact` refuses unselected cohort members and foreign instances.
 
+A foreign instance is one that the observation could not attribute to a daemon
+of the fixture. It can belong to another fixture, but also to an owned daemon
+whose instance was never read, because the daemon stopped earlier or because
+its read failed or timed out. A foreign mismatch alone therefore does not prove
+that a second fixture is present.
+
+An observation of named daemons has only those in `ExpectedDaemons` and
+`Daemons`, while `Instances` lists every member that their leader reports, the
+fixture's other daemons included. `Exact` checks `ExpectedDaemons` and the
+foreign instances, not `Instances`, so pass it an observation without names to
+check the whole cohort.
+
 ```golang
 baseline, err := link.WaitReceiverReady(ctx)
 if err != nil {
