@@ -26,7 +26,9 @@ OSD; clients may observe bounded timeouts rather than an EIO response. Restart
 the OSD separately, wait for clean state, and verify old and new data with the
 client under test. A busy or unconfirmed consumer prevents `Terminate` from
 releasing the mapping and keeper. Terminate the cluster, retry backend cleanup,
-and use `Status.Released` to confirm release.
+and use `Status.Released` to confirm release. The same order applies after an
+`AttachOSD` that failed before its OSD had a container: the cluster's claim on
+the device ends with `cluster.Terminate`, and until then the backend is retained.
 
 `blockio.HelperImage` is the helper that ceph-testcontainers-images publishes
 for contract 1 of its blockio extension, for linux/amd64 and linux/arm64.

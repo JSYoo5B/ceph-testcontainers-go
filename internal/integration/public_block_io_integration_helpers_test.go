@@ -15,8 +15,11 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/fault/blockio"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 	"github.com/testcontainers/testcontainers-go"
+	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
 
 var errBlockIORecoveryRead = errors.New("recovery read did not return acknowledged bytes")
@@ -33,6 +36,101 @@ func blockIOHelperImage(t *testing.T) string {
 	return image
 }
 
+// blockIOClusterOptions selects the Ceph images and a cluster without initial
+// OSDs for an OSD on a blockio backend.
+func blockIOClusterOptions(t *testing.T) (image string, opts []testcontainers.ContainerCustomizer) {
+	t.Helper()
+	opts = []testcontainers.ContainerCustomizer{
+		ceph.WithClusterConfig(ceph.ClusterConfig{}.WithNoInitialOSDs().WithPoolDefaults(1, 1)),
+		ceph.WithOSDStorage(ceph.OSDStorage{}.WithStartupBenchmark(ceph.OSDBenchmarkSkip)),
+	}
+	essential, clientImage := os.Getenv("CEPH_TEST_ESSENTIAL_IMAGE"), os.Getenv("CEPH_TEST_CLIENT_IMAGE")
+	if essential != "" || clientImage != "" || os.Getenv("SCENARIO_IMAGE_LAYOUT") == "roles" {
+		if essential == "" || clientImage == "" {
+			t.Fatal("both essential and client role images are required")
+		}
+		image = essential
+		opts = append(opts, ceph.WithImageOptions(ceph.ImageOptions{}.WithImageSet(ceph.ImageSet{Essential: essential, Client: clientImage})))
+	} else if selected, err := harness.IntegrationImage(os.Getenv, "CEPH_TEST_IMAGE"); err != nil {
+		// CEPH_TEST_IMAGE or the default aggregate image; prepared role
+		// images replace that fallback in CI's image preparation.
+		t.Fatal(err)
+	} else {
+		image = selected
+	}
+	return image, opts
+}
+
+// attachInterrupter is the control container of a cluster whose caller gives
+// up once the next OSD is registered: it ends the caller's context after the
+// removal of the registration key file, the last command before the OSD's
+// container is created.
+type attachInterrupter struct {
+	testcontainers.Container
+	interrupt context.CancelFunc
+}
+
+func (c *attachInterrupter) Exec(ctx context.Context, argv []string, opts ...tcexec.ProcessOption) (int, io.Reader, error) {
+	code, output, err := c.Container.Exec(ctx, argv, opts...)
+	if len(argv) == 3 && argv[0] == "rm" && strings.HasPrefix(argv[2], "/tmp/osd-") {
+		c.interrupt()
+	}
+	return code, output, err
+}
+
+// testBlockIOReleaseAfterFailedAttach ends AttachOSD between the registration
+// of the OSD and the creation of its container.
+func testBlockIOReleaseAfterFailedAttach(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Minute)
+	defer cancel()
+	backend, err := blockio.Run(ctx, blockIOHelperImage(t), blockio.WithConfig(blockio.Config{Size: 1 << 30}))
+	if backend != nil {
+		testcontainers.CleanupContainer(t, backend)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	image, opts := blockIOClusterOptions(t)
+	cluster, err := ceph.Run(ctx, image, opts...)
+	if cluster != nil {
+		testcontainers.CleanupContainer(t, cluster)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	attachCtx, interrupt := context.WithCancel(ctx)
+	defer interrupt()
+	control, err := faulthook.Control(ctx, cluster)
+	if err != nil {
+		t.Fatal(err)
+	}
+	testhelper.TestSetControlPlane(cluster, &attachInterrupter{Container: control, interrupt: interrupt})
+	osd, err := backend.AttachOSD(attachCtx, cluster)
+	if control == cluster.Container {
+		// The first MON serves the CLI without a separate control container.
+		control = nil
+	}
+	testhelper.TestSetControlPlane(cluster, control)
+	if !errors.Is(err, context.Canceled) || osd == nil || osd.Container != nil {
+		t.Fatalf("AttachOSD returned %+v, %v; want a registered OSD without a container", osd, err)
+	}
+	if err := backend.Terminate(ctx); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("the live cluster's claim must retain the backend with ErrInvalidRequest: %v", err)
+	}
+	blockIOStatus(t, ctx, backend)
+	if err := cluster.Terminate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := backend.Terminate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	status, err := backend.Status(ctx)
+	if err != nil || !status.Released {
+		t.Fatalf("backend release was not confirmed: status=%+v err=%v", status, err)
+	}
+	t.Logf("BLOCKIO_FAILED_ATTACH osd=%d container=false claim_retained=true released=true", osd.ID)
+}
+
 func testBlockIOMainDeviceRecovery(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 18*time.Minute)
 	defer cancel()
@@ -47,23 +145,7 @@ func testBlockIOMainDeviceRecovery(t *testing.T) {
 		}
 		t.Fatal(err)
 	}
-	var image string
-	opts := []testcontainers.ContainerCustomizer{
-		ceph.WithClusterConfig(ceph.ClusterConfig{}.WithNoInitialOSDs().WithPoolDefaults(1, 1)),
-		ceph.WithOSDStorage(ceph.OSDStorage{}.WithStartupBenchmark(ceph.OSDBenchmarkSkip)),
-	}
-	essential, clientImage := os.Getenv("CEPH_TEST_ESSENTIAL_IMAGE"), os.Getenv("CEPH_TEST_CLIENT_IMAGE")
-	if essential != "" || clientImage != "" || os.Getenv("SCENARIO_IMAGE_LAYOUT") == "roles" {
-		if essential == "" || clientImage == "" {
-			t.Fatal("both essential and client role images are required")
-		}
-		image = essential
-		opts = append(opts, ceph.WithImageOptions(ceph.ImageOptions{}.WithImageSet(ceph.ImageSet{Essential: essential, Client: clientImage})))
-	} else if image, err = harness.IntegrationImage(os.Getenv, "CEPH_TEST_IMAGE"); err != nil {
-		// CEPH_TEST_IMAGE or the default aggregate image; prepared role
-		// images replace that fallback in CI's image preparation.
-		t.Fatal(err)
-	}
+	image, opts := blockIOClusterOptions(t)
 	cluster, err := ceph.Run(ctx, image, opts...)
 	if cluster != nil {
 		testcontainers.CleanupContainer(t, cluster)
