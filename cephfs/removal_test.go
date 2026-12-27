@@ -251,6 +251,14 @@ func TestSurvivorAffinityLost(t *testing.T) {
 	if lost, err := survivorAffinityLost([]byte(restored), survivors); err != nil || len(lost) != 0 {
 		t.Fatalf("restored survivors=%q err=%v", lost, err)
 	}
+	// A dead daemon that no other can replace keeps its rank, but sends no
+	// beacon. The MON marks it laggy, and it is not waited for.
+	dead := strings.Replace(cleared, `"up:active","join_fscid":-1},
+"gid_8"`, `"up:active","join_fscid":-1,"laggy_since":"2026-10-08T01:00:00.000000+0000"},
+"gid_8"`, 1)
+	if lost, err := survivorAffinityLost([]byte(dead), survivors); err != nil || len(lost) != 1 || !strings.HasPrefix(lost[0], "b-1 ") {
+		t.Fatalf("survivors with a dead daemon=%q err=%v", lost, err)
+	}
 	if _, err := survivorAffinityLost([]byte(`{"epoch":1}`), survivors); err == nil {
 		t.Fatal("an FSMap without filesystems was accepted")
 	}

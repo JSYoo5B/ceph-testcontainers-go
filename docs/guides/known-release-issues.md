@@ -230,6 +230,19 @@ schedules, with their counts, and receives scheduled snapshots.
   [#507](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/507); no
   case manual.
 
+### Subvolume groups and pending clones before Quincy 17.2.4
+
+The MGR `volumes` module has no `fs subvolumegroup info` and no
+`fs subvolumegroup resize`, and `fs subvolume snapshot info` reports
+`has_pending_clones: yes` without the `pending_clones` list.
+
+- Affected: Quincy 17.2.3.
+  The release tags show the same module in 17.2.0 to 17.2.2.
+- Guidance: use 17.2.4 or later for a test with named subvolume groups.
+  `subvolume.CreateGroup` returns `ceph.ErrUnsupported` before it creates anything.
+  See [CephFS subvolumes](cephfs-subvolume.md#concepts-and-limits).
+- Evidence: `TestCephFSGroupSupportAndPendingClone` on 17.2.3.
+
 ### Subvolume removal with retained snapshots on a full cluster
 
 `ceph fs subvolume rm --retain-snapshots` on a full cluster moves the live

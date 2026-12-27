@@ -6,8 +6,10 @@ package cephfs_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -202,6 +204,51 @@ func TestCephFSSnapshotSchedule(t *testing.T) {
 	t.Logf("CEPHFS_SNAP_SCHEDULE %s every 1m keeping 2: created %d, pruned %d, first %s, last %s; snapshots %v; after Restore no schedule and %d snapshots kept",
 		status.Path, status.Created, status.Pruned, status.First.Format(time.RFC3339), status.Last.Format(time.RFC3339), snapshots, len(after))
 	testSnapshotScheduleOwnership(t, ctx, cluster, fs)
+	testSnapshotScheduleLetters(t, ctx, cluster, fs)
+}
+
+// testSnapshotScheduleLetters checks that m is minutes and M is months in a
+// lease on every release. The module's own status shows the letters it got:
+// an older module swaps the two and has no repeat in months.
+func testSnapshotScheduleLetters(t *testing.T, ctx context.Context, cluster *ceph.Container, fs *cephfs.Filesystem) {
+	months := harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityCephFSScheduleMonths)
+	retention := map[string]int{"m": 5, "M": 7}
+	native := map[string]int{"m": 5, "M": 7}
+	if !months {
+		native = map[string]int{"m": 7, "M": 5}
+	}
+	lease, err := snapschedule.Add(ctx, fs, snapschedule.Config{Path: "/", Repeat: "7h", Start: time.Date(2030, 8, 1, 0, 0, 0, 0, time.UTC), Retention: retention})
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, err := lease.Status(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw struct {
+		Retention map[string]int `json:"retention"`
+	}
+	if err := json.Unmarshal(status.Raw, &raw); err != nil || !maps.Equal(raw.Retention, native) || !maps.Equal(status.Retention, retention) {
+		t.Fatalf("retention %v, native %s, want %v and %v: %v", status.Retention, status.Raw, retention, native, err)
+	}
+	if err := lease.Restore(ctx); err != nil {
+		t.Fatal(err)
+	}
+	monthly, err := snapschedule.Add(ctx, fs, snapschedule.Config{Path: "/", Repeat: "1M", Start: time.Date(2030, 9, 1, 0, 0, 0, 0, time.UTC)})
+	if !months {
+		_ = harness.RequireCapabilityRefused(t, err, cluster, harness.CapabilityCephFSScheduleMonths, "every 1M")
+		if monthly != nil {
+			t.Fatal("the refused schedule returned a lease")
+		}
+	} else if err != nil {
+		t.Fatal(err)
+	} else if err := monthly.Restore(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := cluster.Ceph(ctx, "fs", "snap-schedule", "status", "/", "--fs", fs.FilesystemName, "--format", "json"); err != nil || strings.TrimSpace(string(out)) != "[]" {
+		t.Fatalf("schedules left: %s, %v", out, err)
+	}
+	t.Logf("CEPHFS_SNAP_SCHEDULE_LETTERS requested %v, native %v, repeat in months supported %t", retention, raw.Retention, months)
 }
 
 // testSnapshotScheduleOwnership changes a lease's schedule and retention as

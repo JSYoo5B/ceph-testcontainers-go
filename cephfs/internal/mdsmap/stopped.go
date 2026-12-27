@@ -105,9 +105,10 @@ func checkStoppedMDSMembership(s seen, entry filesystemEntry, want StoppedExpect
 }
 
 // stoppedMDSScope checks that the owned filesystem keeps its creation identity,
-// configured policy and settled ranks, and returns the removal scope.
+// configured policy and settled ranks, and returns the removal scope. Ranks
+// that an earlier reduction of max_mds retired stay listed as stopped.
 func stoppedMDSScope(id int64, m *mapFields, want StoppedExpectation) (*Scope, error) {
-	if !checkPolicy(id, m, want.Native, want.Pools.DataPools, want.ActiveMDS, want.StandbyMDS, want.StandbyReplay) || m.In == nil || m.Failed == nil || m.Damaged == nil || m.Stopped == nil || len(*m.Failed) != 0 || len(*m.Damaged) != 0 || len(*m.Stopped) != 0 || len(*m.In) != *m.Max || len(*m.Up) != *m.Max {
+	if !checkPolicy(id, m, want.Native, want.Pools.DataPools, want.ActiveMDS, want.StandbyMDS, want.StandbyReplay) || m.In == nil || m.Failed == nil || m.Damaged == nil || len(*m.Failed) != 0 || len(*m.Damaged) != 0 || !retiredRanksOnly(m) || len(*m.In) != *m.Max || len(*m.Up) != *m.Max {
 		return nil, errors.New("original stopped MDS filesystem policy or settled ranks changed")
 	}
 	scope := &Scope{DataPools: slices.Clone(*m.Data), Active: *m.Max, Standby: *m.Wanted, Joinable: *m.Flags.Joinable, Replay: *m.Flags.Replay, Protected: !want.Native.SingleFSOnly}
