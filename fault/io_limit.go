@@ -136,7 +136,7 @@ func inspectIOTarget(ctx context.Context, target testcontainers.Container) (moby
 }
 
 func applyIOLimit(ctx context.Context, target testcontainers.Container, path string, limit IOLimit, engine ioLimitEngine) (*IOLimitLease, error) {
-	lease := &IOLimitLease{engine: engine, target: target, cgroup: cgroupHelper{name: "I/O", limit: "an I/O limit", cancel: engine.cancel,
+	lease := &IOLimitLease{engine: engine, target: target, cgroup: cgroupHelper{name: "I/O", limit: "an I/O limit", cancel: engine.cancel, start: engine.start,
 		inspect: func(ctx context.Context) (mobycl.ContainerInspectResult, error) {
 			info, err := engine.inspect(ctx, target)
 			return info, faulthook.ClassifyDocker(ctx, err)
@@ -150,8 +150,7 @@ func applyIOLimit(ctx context.Context, target testcontainers.Container, path str
 		return nil, err
 	}
 	lease.request.PID, lease.request.Container = lease.cgroup.generation.PID, target.GetContainerID()
-	lease.cgroup.helper, err = engine.start(ctx, before.Container.Config.Image)
-	if err != nil {
+	if err := lease.cgroup.begin(ctx, before.Container.Config.Image); err != nil {
 		if lease.cgroup.helper == nil {
 			return nil, err
 		}
@@ -193,6 +192,9 @@ func (lease *IOLimitLease) run(ctx context.Context, request iolimit.Request) (io
 // Restore returns the selected io.max keys to their exact baseline and
 // removes the helper. Other devices and keys remain untouched. A partial
 // apply or lost reply remains owned; retry settles the current kernel state.
+// A command that is not known to have ended is cancelled first; when that is
+// not possible, Restore removes the helper to end it and restores the keys
+// through a new one.
 // Foreign values and a restarted target are refused without overwriting
 // them. A removed target or stopped generation has no live cgroup limit to
 // restore. Restore never restarts a daemon. It is retryable and idempotent,
@@ -216,7 +218,8 @@ func (lease *IOLimitLease) Restore(ctx context.Context) error {
 }
 
 // Status reads io.max, the device's io.stat and cgroup io.pressure from the
-// admitted running generation. A restart returns ceph.ErrInvalidRequest.
+// admitted running generation. A restart, and a command that is not known to
+// have ended until Restore, returns ceph.ErrInvalidRequest.
 // Status is available while the lease owns its
 // helper; after successful Restore the helper is gone and Status refuses.
 // Counters are cumulative, and I/O pressure alone does not attribute a stall

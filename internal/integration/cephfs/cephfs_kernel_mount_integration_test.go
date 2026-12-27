@@ -26,3 +26,5 @@ func TestCephFSKernelMountKeyType(t *testing.T) { testCephFSKernelMountKeyType(t
 func TestCephFSKernelMountDisplaced(t *testing.T) { testCephFSKernelMountDisplaced(t) }
 
 func TestCephFSKernelMountHelperNetwork(t *testing.T) { testCephFSKernelMountHelperNetwork(t) }
+
+func TestCephFSKernelMountTwoRanks(t *testing.T) { testCephFSKernelMountTwoRanks(t) }
