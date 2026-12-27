@@ -129,7 +129,7 @@ func siteReplication(t *testing.T, zoned bool) {
 	}
 	verify := func(name string) {
 		t.Helper()
-		fsCommand(destinationClient, destinationFS.FilesystemName, "verify-mirror", "/federation/.snap/"+name, "/tmp/cephfs-path-"+name+".json")
+		fsCommand(destinationClient, destinationFS.FilesystemName, harness.CephFSVerifyMirror(t, ctx, source, name, "/tmp/cephfs-path-"+name+".json")...)
 	}
 
 	fsCommand(sourceClient, sourceFS.FilesystemName, "seed")

@@ -115,7 +115,7 @@ func TestMultiClusterMonitorBootstrapRefresh(t *testing.T) {
 				if err := destinationClient.CopyToContainer(ctx, archive, path, 0o600); err != nil {
 					t.Fatal(err)
 				}
-				fsCommand(destinationClient, destinationFS.FilesystemName, "verify-mirror", "/federation/.snap/"+name, path)
+				fsCommand(destinationClient, destinationFS.FilesystemName, harness.CephFSVerifyMirror(t, ctx, source, name, path)...)
 			}
 			verifySnapshot("backup-1")
 			peerBefore := monitorBootstrapPeerConfig(t, ctx, source, mirror.SourceFilesystem, expected.PeerID)

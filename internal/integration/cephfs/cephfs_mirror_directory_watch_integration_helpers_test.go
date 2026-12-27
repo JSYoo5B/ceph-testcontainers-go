@@ -65,7 +65,7 @@ func runCephFSMirrorDirectoryWatch(t *testing.T) {
 	verifyMirrored := func(name string) {
 		t.Helper()
 		cephFSWaitForRemoteSnapshot(t, ctx, destinationClient, destinationFS.FilesystemName, name, true)
-		fsCommand(destinationClient, destinationFS.FilesystemName, "verify-mirror", "/federation/.snap/"+name, "/tmp/cephfs-"+name+".json")
+		fsCommand(destinationClient, destinationFS.FilesystemName, harness.CephFSVerifyMirror(t, ctx, source, name, "/tmp/cephfs-"+name+".json")...)
 	}
 	fsCommand(sourceClient, sourceFS.FilesystemName, "seed")
 	seeded := harness.CephFSReadSourceSnapshot(t, ctx, sourceClient, sourceFS.FilesystemName, cephFSWatchScript, "/federation", "backup-1")
@@ -152,7 +152,7 @@ func runCephFSMirrorDirectoryWatch(t *testing.T) {
 	if err := w.Stop(); err != nil {
 		t.Fatalf("CephFS directory watch ended with: %v", err)
 	}
-	cephFSCheckClosedPolicyAdmission(t, ctx, mirror, source, destination, peers[0])
+	cephFSCheckClosedPolicyAdmission(t, ctx, mirror, source, destination, sourceFS, peers[0])
 }
 
 // cephFSAwaitDirectoryWatch receives events until a successful read matches

@@ -82,7 +82,7 @@ func testRBDMirrorPeerPathCut(t *testing.T) {
 		return progress, err == nil && progress.Remote != 0 && progress.Local == progress.Remote, err
 	})
 	if err != nil {
-		t.Fatalf("the first snapshot is not reported in sync: %+v, %v", synced.Value, err)
+		t.Fatalf("the first snapshot is not reported in sync: %v, %v", synced.Value, err)
 	}
 	baseline := synced.Value
 
@@ -114,7 +114,7 @@ func testRBDMirrorPeerPathCut(t *testing.T) {
 	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Second) {
 		progress := rbdMirrorSnapshotProgress(t, ctx, mirror, "cut")
 		if progress.State != "up+replaying" || progress.Remote != baseline.Remote || progress.Local != baseline.Local {
-			t.Fatalf("the cut daemon advanced: %+v, before %+v", progress, baseline)
+			t.Fatalf("the cut daemon advanced: %v, before %v", progress, baseline)
 		}
 		samples++
 	}
@@ -136,24 +136,29 @@ func testRBDMirrorPeerPathCut(t *testing.T) {
 		return progress, err == nil && progress.Remote > baseline.Remote && progress.Local == progress.Remote, err
 	})
 	if err != nil {
-		t.Fatalf("the new snapshot is not reported in sync: %+v, %v", reported.Value, err)
+		t.Fatalf("the new snapshot is not reported in sync: %v, %v", reported.Value, err)
 	}
 	final := reported.Value
-	if final.Remote <= baseline.Remote || final.Local != final.Remote || final.LastSnapshotBytes != int64(len(patch)) {
-		t.Fatalf("after the restore: %+v, before %+v; want the new snapshot in sync with %d bytes copied", final, baseline, len(patch))
+	copied, err := final.copied(baseline.rbdMirrorSnapshotBytes, int64(len(before)), harness.CapabilitySupported(t, ctx, source, harness.CapabilityRBDMirrorLastSnapshotBytes))
+	if err != nil || final.Remote <= baseline.Remote || final.Local != final.Remote || copied != int64(len(patch)) {
+		t.Fatalf("after the restore: %v, before %v, %d bytes copied, %v; want the new snapshot in sync with %d bytes copied", final, baseline, copied, err, len(patch))
 	}
 	t.Logf("RBD_MIRROR_PATH_RECEIPT osd.%d dropped %d packets to rbd-mirror %s (%s) on the source network; for %d samples over 30 s the daemon stayed %s at remote/local snapshot %d while the source client wrote and snapshotted through osd.%d; the destination kept the old bytes; %s after the restore the snapshot of %d arrived, %d bytes copied",
-		osd.ID, cut.Drops, daemon.DaemonName, peer, samples, final.State, baseline.Remote, osd.ID, took.Round(time.Second), final.Remote, final.LastSnapshotBytes)
+		osd.ID, cut.Drops, daemon.DaemonName, peer, samples, final.State, baseline.Remote, osd.ID, took.Round(time.Second), final.Remote, copied)
 }
 
 // rbdMirrorProgress is the snapshot progress that a destination image's
 // mirror status description carries.
 type rbdMirrorProgress struct {
-	State             string
-	Remote            int64  `json:"remote_snapshot_timestamp"`
-	Local             int64  `json:"local_snapshot_timestamp"`
-	LastSnapshotBytes int64  `json:"last_snapshot_bytes"`
-	ReplayState       string `json:"replay_state"`
+	rbdMirrorSnapshotBytes
+	State       string
+	Remote      int64  `json:"remote_snapshot_timestamp"`
+	Local       int64  `json:"local_snapshot_timestamp"`
+	ReplayState string `json:"replay_state"`
+}
+
+func (p rbdMirrorProgress) String() string {
+	return fmt.Sprintf("%s %s remote=%d local=%d %v", p.State, p.ReplayState, p.Remote, p.Local, p.rbdMirrorSnapshotBytes)
 }
 
 // rbdMirrorSnapshotProgress reads the destination's mirror status of image
