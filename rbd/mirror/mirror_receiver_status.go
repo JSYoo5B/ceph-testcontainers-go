@@ -24,7 +24,11 @@ import (
 // Daemons holds per-daemon detail keyed by daemon name. LeaderDaemonName and
 // LeaderInstanceID identify an owned daemon claiming leadership. Its report
 // can disagree with another receiver's view during election. Instances are the
-// native members and ForeignInstances those this fixture does not own.
+// native members and ForeignInstances those this fixture does not own. An
+// instance of an owned daemon that the caller did not request is not foreign,
+// but it keeps Ready false while it is a member. An instance that Ceph still
+// lists for a daemon that stopped before any observation read it cannot be
+// attributed and is reported as foreign.
 // DaemonProblems holds short reason codes per daemon, such as
 // receiver-scope-not-ready or receiver-leader-converging.
 type ReceiverStatus struct {
@@ -81,7 +85,9 @@ type rbdReceiverWitness struct {
 // owned daemon is leader with a member set equal to the expected set; and that
 // every member reports the same leader. Instances the fixture does not own
 // (ForeignInstances, such as another fixture's daemon for the same pool) make
-// Ready false. A fixture with no daemons is a successful, non-ready
+// Ready false. When a leader or member is not a requested daemon, the other
+// owned daemons are read, for at most five seconds each, only to tell whether
+// it is theirs; a failure of that read is not an error. A fixture with no daemons is a successful, non-ready
 // observation. Ready can be true while the destination has not yet learned the
 // remote mirror UUID: it is a discovery and election check only.
 //
@@ -182,11 +188,11 @@ func (m *Container) receiverWitness(scope *rbdReceiverScope, names []string, pre
 	}
 	w := &rbdReceiverWitness{peer: m.receiver.peer, clusters: m.receiver.clusters, pools: m.pair.poolIdentities, policies: scope.policies, names: names, members: make(map[string]rbdReceiverMemberWitness), allOwned: all, scope: scope.selection, binding: scope.binding}
 	for _, name := range names {
-		d := owned[name]
-		if d.Container == nil || d.receiverHandle == nil || !sameRBDReceiverHandle(d.Container, d.receiverHandle) || !rbdReceiverContainerID(d.receiverContainerID) || d.receiverDaemonName != name || d.Container.GetContainerID() != d.receiverContainerID || d.ClientName != d.receiverClientName {
+		member, ok := owned[name].receiverMember()
+		if !ok {
 			return nil, rbdReceiverGuard("RBD original owned receiver handle or identity is unavailable or substituted")
 		}
-		w.members[name] = rbdReceiverMemberWitness{d, d.receiverHandle, d.receiverContainerID, d.receiverClientName}
+		w.members[name] = member
 	}
 	if previous != nil {
 		if previous.peer != w.peer || previous.peer.generation != m.receiver.generation || previous.clusters != w.clusters || previous.pools != w.pools || previous.policies != w.policies || previous.binding != w.binding || previous.allOwned != w.allOwned || previous.scope != w.scope || !slices.Equal(previous.names, w.names) {
@@ -200,6 +206,62 @@ func (m *Container) receiverWitness(scope *rbdReceiverScope, names []string, pre
 		return previous, nil
 	}
 	return w, nil
+}
+
+// receiverMember returns the witness of the daemon's original container, or
+// false if its handle or identity is missing or was substituted.
+func (d *Daemon) receiverMember() (rbdReceiverMemberWitness, bool) {
+	if d.Container == nil || d.receiverHandle == nil || !sameRBDReceiverHandle(d.Container, d.receiverHandle) || !rbdReceiverContainerID(d.receiverContainerID) || d.receiverDaemonName != d.DaemonName || d.Container.GetContainerID() != d.receiverContainerID || d.ClientName != d.receiverClientName {
+		return rbdReceiverMemberWitness{}, false
+	}
+	return rbdReceiverMemberWitness{d, d.receiverHandle, d.receiverContainerID, d.receiverClientName}, true
+}
+
+// recordReceiverInstance remembers a native instance ID that was read from
+// the daemon. Container.mu is held.
+func (d *Daemon) recordReceiverInstance(id string) {
+	if !rbdReceiverInstance(id) {
+		return
+	}
+	if d.receiverInstances == nil {
+		d.receiverInstances = make(map[string]bool)
+	}
+	d.receiverInstances[id] = true
+}
+
+// rbdOwnedReceiverReadBound limits the read of one owned daemon that the
+// caller did not request, so that a frozen one cannot use up the observation.
+const rbdOwnedReceiverReadBound = 5 * time.Second
+
+// attributeOwnedReceivers removes from result.ForeignInstances the instances
+// of this fixture's daemons, requested or not. A daemon that was not requested
+// is read only while an instance is left that no earlier read attributes. Its
+// report, problem or failure is not part of the requested cohort's
+// observation. Container.mu is held.
+func (m *Container) attributeOwnedReceivers(ctx context.Context, scope *rbdReceiverScope, result *ReceiverStatus) {
+	attribute := func(d *Daemon) {
+		result.ForeignInstances = slices.DeleteFunc(result.ForeignInstances, func(id string) bool { return d.receiverInstances[id] })
+	}
+	for _, d := range m.roster.daemons {
+		attribute(d)
+	}
+	for _, d := range m.roster.daemons {
+		if len(result.ForeignInstances) == 0 {
+			break
+		}
+		member, ok := d.receiverMember()
+		if !ok || slices.Contains(result.ExpectedDaemons, d.DaemonName) {
+			continue
+		}
+		readCtx, cancel := context.WithTimeout(ctx, rbdOwnedReceiverReadBound)
+		observed, _ := m.readRBDReceiver(readCtx, scope, member, rbdReceiverRead)
+		cancel()
+		d.recordReceiverInstance(observed.report.InstanceID)
+		attribute(d)
+	}
+	if len(result.ForeignInstances) == 0 {
+		result.ForeignInstances = nil
+	}
 }
 
 func (m *Container) receiverStatus(ctx context.Context, names []string, previous *rbdReceiverWitness) (ReceiverStatus, *rbdReceiverWitness, error) {
@@ -252,6 +314,7 @@ func (m *Container) receiverStatusForScope(ctx context.Context, scope *rbdReceiv
 			member := w.members[name]
 			observation, err := m.readRBDReceiver(ctx, scope, member, rbdReceiverRead)
 			observations[name] = observation
+			member.daemon.recordReceiverInstance(observation.report.InstanceID)
 			result.Daemons[name] = observation.report
 			if observation.problem != "" {
 				result.DaemonProblems[name] = observation.problem
@@ -269,6 +332,7 @@ func (m *Container) receiverStatusForScope(ctx context.Context, scope *rbdReceiv
 		}
 	}
 	deriveRBDReceiverElection(&result, second)
+	m.attributeOwnedReceivers(ctx, scope, &result)
 	observation.Stage("confirm-original-identities")
 	if err := m.checkRBDReceiverScopeIdentities(ctx, scope); err != nil {
 		return result, w, errors.Join(append(failures, err)...)

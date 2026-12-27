@@ -70,6 +70,9 @@ names the daemon that must claim its own instance as leader and whose instance
 every selected running receiver must report as leader, `Ready` requires the
 observation's own verdict and lists each daemon problem that prevents it, and
 `Exact` refuses unselected cohort members and foreign instances.
+A foreign instance belongs to another fixture. An observation of named daemons
+does not list the fixture's other daemons, as members or as foreign, so pass
+`Exact` an observation without names to check the whole cohort.
 
 ```golang
 baseline, err := link.WaitReceiverReady(ctx)

@@ -178,6 +178,11 @@ type Daemon struct {
 	receiverHandle                                              testcontainers.Container
 	receiverContainerID, receiverClientName, receiverDaemonName string
 	receiverStartupConfirmed                                    bool
+	// receiverInstances holds every native instance ID that a receiver
+	// observation read from this daemon, for any scope and process run. Ceph
+	// does not reuse them, so each stays this daemon's while the native
+	// membership still lists a stopped or restarted run. Container.mu guards it.
+	receiverInstances map[string]bool
 }
 
 // DaemonStatus is the native daemon admin socket's pool membership and
