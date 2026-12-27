@@ -93,8 +93,9 @@ to it. The mirrored snapshot's root therefore reads `0755` whatever the
 source has. The entries below it keep the modes, owners and contents of the
 source.
 
-- Affected: Quincy 17.2.4.
-- Not affected: Quincy 17.2.8, Reef 18.2.4 and Squid 19.2.8.
+- Affected: Quincy 17.2.4 and 17.2.6, and Reef 18.2.0.
+- Not affected: Quincy 17.2.7 and 17.2.8, Reef 18.2.1 and 18.2.4, and Squid
+  19.2.8.
 - Guidance: on an affected release, do not compare the root's mode with the
   source, or set the mode of the destination directory in the test.
 - Evidence: `TestMultiClusterCephFSMirrorDirectoryWatch` compares the whole
@@ -417,8 +418,8 @@ decoder that ignores missing fields reads zero copied bytes after a complete
 synchronization. `bytes_per_snapshot`, the mean of the last two copies, is
 there on every release that was run.
 
-- Affected: Quincy 17.2.3.
-- Not affected: Quincy 17.2.8.
+- Affected: Quincy 17.2.3 and 17.2.5.
+- Not affected: Quincy 17.2.6 and 17.2.8.
 - Guidance: tell a missing field from a zero, and compare the destination's
   data to decide whether a synchronization was complete.
 - Evidence: `TestRBDMirrorBandwidthCatchUp` and `TestRBDMirrorPeerPathCut`.
