@@ -159,9 +159,9 @@ func core(g *rgw.Gateway) *gwbase.Core {
 // running zone/zonegroup of gateway g, even if global native defaults changed
 // after it started. Existing targets in either scope are rejected. On the
 // metadata master of a realm, Create changes nothing and returns
-// ceph.ErrInvalidRequest while a stored zonegroup differs from the committed
-// period: Apply the earlier placement or sync group first, because a period
-// publishes every stored change together. Every pool
+// ceph.ErrInvalidRequest while a stored zonegroup or the staging period differs
+// from the committed period: Apply the earlier placement or sync group first,
+// because a period publishes every stored change together. Every pool
 // must already exist; native IDs are rechecked before each mutation. Changes are
 // sequential and partial failure leaves inspectable configuration. On a realm,
 // all participating zones need compatible local mappings before publication.
@@ -208,6 +208,11 @@ func create(ctx context.Context, g *gwbase.Core, config Config) (*Placement, err
 			if err := requireStoredGroups(ctx, g, scope, p.activation.period, errUnappliedChange); err != nil {
 				return nil, err
 			}
+			// A change that was staged and then taken back is no longer
+			// stored, but Apply would still refuse its staging period.
+			if err := checkStagingPeriod(ctx, g, scope, p.activation.period, nil, errStagedChange); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if err := addClasses(ctx, g, p); err != nil {
@@ -218,6 +223,8 @@ func create(ctx context.Context, g *gwbase.Core, config Config) (*Placement, err
 
 var (
 	errUnappliedChange = errors.New("RGW zonegroup has a stored change that the committed period lacks; apply the earlier placement or sync group first")
+	errStagedChange    = errors.New("RGW staging period has a change that the committed period lacks; apply the placement or sync group that staged it first, even if it was removed")
+	errForeignStaging  = errors.New("RGW existing staging period contains unrelated policy; refusing to overwrite it")
 	errUnrelatedChange = errors.New("RGW stored zonegroup has a change other than this placement; refusing publication")
 )
 
@@ -486,7 +493,7 @@ func publishPeriod(ctx context.Context, g *gwbase.Core, p *Placement, target map
 	if current["master_zone"] != p.scope.ZoneID {
 		return servicehook.Invalid(errors.New("RGW placement period publication requires its realm metadata master"))
 	}
-	if err := checkStagingPeriod(ctx, g, p.scope, current, target); err != nil {
+	if err := checkStagingPeriod(ctx, g, p.scope, current, target, errForeignStaging); err != nil {
 		return err
 	}
 	if committedTarget(current, p) == nil {
@@ -562,7 +569,7 @@ func (p *Placement) committedChange(current, target map[string]any) error {
 
 // checkStagingPeriod refuses to overwrite a staging period that holds policy
 // other than target. A missing staging period is an empty staging area.
-func checkStagingPeriod(ctx context.Context, g *gwbase.Core, scope gwbase.NativeScope, current, target map[string]any) error {
+func checkStagingPeriod(ctx context.Context, g *gwbase.Core, scope gwbase.NativeScope, current, target map[string]any, refusal error) error {
 	pending, err := gwbase.StagingPeriod(ctx, g.Cluster(), g.Container(), scope)
 	if err != nil {
 		return fmt.Errorf("read RGW staging period: %w", err)
@@ -573,7 +580,7 @@ func checkStagingPeriod(ctx context.Context, g *gwbase.Core, scope gwbase.Native
 	gwbase.AlignPromotionMarkers(pending, current)
 	if !reflect.DeepEqual(gwbase.PeriodPolicy(current), gwbase.PeriodPolicy(pending)) {
 		if err := periodChange(current, pending, scope.GroupID, target); err != nil {
-			return servicehook.Invalid(errors.New("RGW existing staging period contains unrelated policy; refusing to overwrite it"))
+			return servicehook.Invalid(refusal)
 		}
 	}
 	return nil

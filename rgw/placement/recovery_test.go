@@ -441,6 +441,33 @@ func TestCreateRequiresTheEarlierRealmChangeToBeApplied(t *testing.T) {
 	}
 }
 
+// A failed Apply of a sync group can leave its staging period although the
+// group was removed, so that the stored zonegroup equals the committed one.
+func TestCreateRequiresAStagedRealmChangeToBeTakenBack(t *testing.T) {
+	g, f := realmPlacementFixture()
+	f.StagingPeriod = gwtest.Clone(f.CurrentPeriod)
+	f.StagingPeriod["id"] = "realm-id:staging"
+	group := f.StagingPeriod["period_map"].(map[string]any)["zonegroups"].([]any)[0].(map[string]any)
+	group["sync_policy"] = map[string]any{"groups": []any{map[string]any{"id": "removed", "status": "allowed"}}}
+	stored, mapping, staged := gwtest.Clone(f.Group), gwtest.Clone(f.Zone), gwtest.Clone(f.StagingPeriod)
+	p, err := create(t.Context(), g.Core, testConfig())
+	if !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "staging period") || p != nil || len(mutations(f)) != 0 {
+		t.Fatalf("Create over a staged change = %v, %v, changes %v", p, err, mutations(f))
+	}
+	if !reflect.DeepEqual(stored, gwtest.Clone(f.Group)) || !reflect.DeepEqual(mapping, gwtest.Clone(f.Zone)) || !reflect.DeepEqual(staged, gwtest.Clone(f.StagingPeriod)) {
+		t.Fatal("the refused Create changed the zonegroup, the zone or the staging period")
+	}
+	// The removed group's Apply restores the staging period to the current one.
+	f.StagingPeriod = gwtest.Clone(f.CurrentPeriod)
+	f.StagingPeriod["id"] = "realm-id:staging"
+	if p, err = create(t.Context(), g.Core, testConfig()); err != nil {
+		t.Fatal(err)
+	}
+	if err := apply(t.Context(), g.Core, p); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestCreateRequiresEveryRealmZonegroupToBeApplied(t *testing.T) {
 	g, f := realmPlacementFixture()
 	f.OtherGroup = map[string]any{"id": "other-group", "realm_id": "realm-id", "placement_targets": []any{}}

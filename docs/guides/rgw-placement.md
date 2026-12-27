@@ -93,6 +93,10 @@ second, err := placement.Create(ctx, gateway, secondConfig) // only after first.
 - While a placement or a zonegroup sync group is not applied, `Create` returns
   `ceph.ErrInvalidRequest` and changes nothing. Apply the earlier change with
   its own handle, then create the target again.
+- An `Apply` that failed can leave its change in the staging period even after
+  the sync group is changed back or removed. `Create` refuses that too. Call
+  `Apply` on the same sync group again, also after `Remove`, and then create the
+  target.
 - `multisite.Fixture.CreateSyncGroup` for a zonegroup refuses an unapplied
   placement in the same way.
 - `Apply` makes the same check before it writes a staging period, so a refusal

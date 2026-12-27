@@ -217,6 +217,32 @@ func TestRGWPlacementRealmStorageClasses(t *testing.T) {
 		}
 	}
 	config := placement.Config{Name: "tc-realm-tiered", IndexPool: "tc-realm-index", DataExtraPool: "tc-realm-extra", StorageClasses: []placement.StorageClass{{Name: "STANDARD", DataPool: "tc-realm-standard"}, {Name: "STANDARD_IA", DataPool: "tc-realm-ia"}}}
+	// A removed sync group can remain in the staging period. Apply would refuse
+	// to overwrite it, so Create has to refuse before it stores the target.
+	staged, err := fixture.CreateSyncGroup(ctx, multisite.SyncPolicyScope{}, multisite.SyncGroupConfig{ID: "tc-staged", Status: multisite.SyncAllowed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.Source.Admin(ctx, "period", "update"); err != nil {
+		t.Fatal(err)
+	}
+	if err := staged.Remove(ctx); err != nil {
+		t.Fatal(err)
+	}
+	storedBefore, err := fixture.Source.Admin(ctx, "zonegroup", "get")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if refused, err := placement.Create(ctx, fixture.Source, config); !errors.Is(err, ceph.ErrInvalidRequest) || refused != nil {
+		t.Fatalf("a placement was created over a staged change: %v", err)
+	}
+	if storedAfter, err := fixture.Source.Admin(ctx, "zonegroup", "get"); err != nil || !bytes.Equal(storedBefore, storedAfter) {
+		t.Fatalf("the refused Create changed the zonegroup: %v", err)
+	}
+	// The group's own Apply did not stage this period, so the test restores it.
+	if _, err := fixture.Source.Admin(ctx, "period", "update"); err != nil {
+		t.Fatal(err)
+	}
 	sourcePlacement, err := placement.Create(ctx, fixture.Source, config)
 	if err != nil {
 		t.Fatal(err)
