@@ -1,11 +1,13 @@
 package multisite
 
 import (
+	"context"
 	"errors"
 	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/placement"
@@ -239,5 +241,36 @@ func TestOwnerTranslationRequiresACLReplacementAtEachDestination(t *testing.T) {
 		if !errors.Is(err, ceph.ErrUnsupported) || !errors.As(err, &refusal) || refusal.Target != "zone source" || refusal.Version != "17.2.8" {
 			t.Fatalf("destinations %v: %v", names, err)
 		}
+	}
+}
+
+func TestSyncPrincipalKeepsTheCauseOfAFailedRead(t *testing.T) {
+	native := servicehook.NativeFailure("radosgw-admin", 2, nil, []byte("could not fetch user info: (2) No such file or directory"))
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, tc := range []struct {
+		ctx   context.Context
+		cause error
+		want  []error
+	}{
+		{t.Context(), native, []error{ceph.ErrNativeFailure}},
+		{t.Context(), ceph.ErrEnvironmentUnavailable, []error{ceph.ErrEnvironmentUnavailable}},
+		{ended, native, []error{ceph.ErrNativeFailure, context.Canceled}},
+	} {
+		err := principalReadError(tc.ctx, tc.cause)
+		for _, want := range tc.want {
+			if !errors.Is(err, want) {
+				t.Errorf("%v does not match %v", err, want)
+			}
+		}
+		if errors.Is(err, ceph.ErrInvalidRequest) {
+			t.Errorf("a failed read is an invalid request: %v", err)
+		}
+	}
+	// Only a user that no attached gateway created is an invalid request.
+	f, _, _, _ := newRGWSyncTestFixture()
+	g := ownedSyncGroup(t, f)
+	if _, err := g.ownedPrincipal(t.Context(), &rgw.User{}); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("a user of no gateway: %v", err)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -266,23 +267,28 @@ func (g *SyncGroup) ownedPrincipal(ctx context.Context, user *rgw.User) (rgw.Use
 	// A replicated user handle retains its creating cluster's ownership, so
 	// it must be served by an attached owned gateway rather than adopting a
 	// remote UID.
-	unconfirmed := servicehook.Invalid(errors.New("RGW sync principal was not confirmed as created through an attached owned gateway"))
 	if !slices.ContainsFunc(f.zoneStates(), func(zone *rgwZoneState) bool {
 		return zone.Zonegroup == g.scope.Zonegroup && zone.Gateway != nil && gwbase.UserOf(user).ServedBy(gwbase.Of(zone.Gateway))
 	}) {
-		return rgw.UserInfo{}, unconfirmed
+		return rgw.UserInfo{}, servicehook.Invalid(errors.New("RGW sync principal was not confirmed as created through an attached owned gateway"))
 	}
 	info, err := user.Info(ctx)
 	if err != nil {
-		if ctx.Err() != nil {
-			return rgw.UserInfo{}, ctx.Err()
-		}
-		return rgw.UserInfo{}, unconfirmed
+		return rgw.UserInfo{}, principalReadError(ctx, err)
 	}
 	if info.ID != user.ID() || info.Namespace != "" || info.Admin || info.System {
 		return rgw.UserInfo{}, servicehook.Invalid(errors.New("RGW sync principal requires a confirmed local user without global admin or system permissions"))
 	}
 	return info, nil
+}
+
+// principalReadError keeps the cause and category of a failed read of an owned
+// user: it says nothing about who created the user.
+func principalReadError(ctx context.Context, err error) error {
+	if ended := ctx.Err(); ended != nil {
+		err = endedBy(ended, err)
+	}
+	return fmt.Errorf("confirm the RGW sync principal: %w", err)
 }
 
 func checkSyncUserModePrincipal(scope SyncPolicyScope, config SyncPipeConfig, info rgw.UserInfo, source, destination *rgwBucketInstance) error {
