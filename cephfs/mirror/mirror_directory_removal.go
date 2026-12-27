@@ -351,7 +351,12 @@ func (r *DirectoryRemoval) resume(ctx context.Context) error {
 		return err
 	}
 	if err := r.scope.mirror.waitNativePolicyIdle(ctx); err != nil {
-		return cephFSObserveQuery("wait for an idle native CephFS mirror policy before removal", err)
+		operation := "wait for an idle native CephFS mirror policy before removal"
+		var busy *cephFSPolicyBusyError
+		if errors.As(err, &busy) {
+			operation += " (" + busy.last + ")"
+		}
+		return cephFSObserveQuery(operation, err)
 	}
 	if err := r.peerPolicy(ctx); err != nil {
 		return err
