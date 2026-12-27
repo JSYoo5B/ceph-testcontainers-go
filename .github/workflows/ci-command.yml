@@ -67,6 +67,7 @@ jobs:
         with:
           persist-credentials: false
       # The head commit is read once, here, and every later job uses it.
+      # superseded_ci.py takes the time of the read from this step's name.
       - name: Read the pull request and its head commit
         env:
           GH_TOKEN: ${{ github.token }}
@@ -193,7 +194,7 @@ jobs:
 
   # Decides whether the runtime jobs start: not when a push has replaced the
   # recorded commit. superseded_ci.py finds the runs of earlier heads by this
-  # job's name, so the job that checks the head must be the one that has it,
+  # job's name, so the job that makes the check must be the one that has it,
   # and every job that records something must come before it or use always().
   acknowledge:
     name: 'Acknowledge #${{ github.event.issue.number }} ${{ needs.command.outputs.sha }}'
@@ -213,7 +214,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Check that the commit is still the head
+      - name: Check that no push has replaced the commit
         id: head
         env:
           GH_TOKEN: ${{ github.token }}

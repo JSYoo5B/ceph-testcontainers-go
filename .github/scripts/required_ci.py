@@ -55,6 +55,7 @@ import re
 import subprocess
 import sys
 import time
+import urllib.parse
 
 import ci_command
 
@@ -185,6 +186,16 @@ def fold(records):
     return required
 
 
+def overtaken(pushes, sha):
+    """Whether the pushes of a branch, newest first, show that a commit was
+    its head and was replaced. A commit that they do not show may be newer
+    than all of them."""
+    for index, push in enumerate(pushes):
+        if push["after"] == sha:
+            return index > 0
+    return any(push["before"] == sha for push in pushes)
+
+
 def requirement_state(requirement, head):
     """What one requirement says of a head commit. Evidence of another
     commit is no evidence, and neither is a run without a recorded result."""
@@ -304,6 +315,11 @@ class GitHub:
     def pull(self, number):
         return self.api("pulls/" + str(number))
 
+    def pushes(self, branch):
+        """The latest changes of a branch, newest first, each with its commit
+        before and after and its time."""
+        return self.api("activity?ref=" + urllib.parse.quote("refs/heads/" + branch, safe="") + "&per_page=100")
+
     def comments(self, number):
         return self.pages("issues/" + str(number) + "/comments")
 
@@ -422,7 +438,7 @@ def register(github, request, resolved, run_url, server, repository, log=print):
     number, verb, key = request["pull"], request["verb"], request["id"]
     selection = "`" + ci_command.selection_text(request["names"], request["selectors"]) + "`"
     command = comment_url(server, repository, number, request["comment_id"])
-    head = github.pull(number)["head"]["sha"]
+    branch, head = (github.pull(number)["head"][key] for key in ("ref", "sha"))
     records, _ = ledger(github.comments(number), number)
     required = fold(records)
     record = {"v": 1, "pull": number, "id": key, "comment": request["comment_id"], "sha": request["sha"],
@@ -439,7 +455,10 @@ def register(github, request, resolved, run_url, server, repository, log=print):
                                + ("Required: " + ", ".join(
                                    "`" + ci_command.selection_text(entry["names"], entry["selectors"]) + "`"
                                    for entry in required.values()) + "." if required else "It requires none."))
-    elif verb == "retry" and request["sha"] != head and required[key]["attempt"]["sha"] == head:
+    elif (verb == "retry" and request["sha"] != head and required[key]["attempt"]["sha"] == head
+          and overtaken(github.pushes(branch), request["sha"])):
+        # Both commits were the head. The pushes say which came first; the
+        # head alone does not, because its answer can be the older one.
         record, reply = None, ("Nothing changed: this command read " + request["sha"][:12] + ", and " + selection
                                + " " + SENTENCES[requirement_state(required[key], head)] + " " + head[:12]
                                + ", the head since then.")

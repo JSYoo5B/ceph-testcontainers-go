@@ -17,8 +17,20 @@ import superseded_ci as superseded
 A, B, C = "a" * 40, "b" * 40, "c" * 40
 
 
+def at(second):
+    return "2026-01-01T00:00:%02dZ" % second
+
+
 def job(name, status="completed"):
     return {"name": name, "status": status}
+
+
+def command(read):
+    """The Command job of a run that finished reading its head at read."""
+    return {**job("Command"), "steps": [
+        {"name": "Run actions/checkout@v7", "completed_at": at(0)},
+        {"name": superseded.READ_HEAD, "completed_at": None if read is None else at(read)},
+        {"name": "Authorize and parse the command", "completed_at": at(59)}]}
 
 
 def acknowledge(number, sha, status="completed"):
@@ -26,12 +38,24 @@ def acknowledge(number, sha, status="completed"):
 
 
 class Service:
-    def __init__(self, heads):
-        self.heads, self.runs, self.requests = dict(heads), {}, []
-        self.failing, self.after_jobs = set(), lambda: None
+    """Each head is what the API answers, which may be old; pushes are what
+    the activity of the branch shows, newest first."""
 
-    def start(self, run, *jobs, status="in_progress"):
-        self.runs[run] = {"status": status, "jobs": list(jobs)}
+    def __init__(self, heads, pushes=()):
+        self.heads, self.runs, self.requests = dict(heads), {}, []
+        self.activity, self.failing = list(pushes), set()
+
+    def start(self, run, *jobs, read=1, status="in_progress"):
+        self.runs[run] = {"status": status, "jobs": [command(read), *jobs]}
+
+    def push(self, before, after, second):
+        self.activity.insert(0, {"before": before, "after": after, "timestamp": at(second)})
+
+    def pushes(self, branch):
+        assert branch == "topic", branch
+        if "pushes" in self.failing:
+            raise subprocess.CalledProcessError(1, ["gh"])
+        return list(self.activity)
 
     def active_runs(self):
         return [run for run, state in self.runs.items() if state["status"] != "completed"]
@@ -42,10 +66,9 @@ class Service:
         return self.runs[run]["jobs"]
 
     def pull(self, number):
-        self.after_jobs()
         if ("pull", number) in self.failing:
             raise subprocess.CalledProcessError(1, ["gh"])
-        return {"number": number, "head": {"sha": self.heads[number]}}
+        return {"number": number, "head": {"ref": "topic", "sha": self.heads[number]}}
 
     def finished(self, run):
         return self.runs[run]["status"] == "completed"
@@ -58,8 +81,12 @@ class Service:
 
 
 class CancelTests(unittest.TestCase):
+    """B is pushed to pull request 10 at second 10, over A."""
+
     def setUp(self):
         self.service = Service({10: B, 11: A})
+        self.service.push("0" * 40, A, 0)
+        self.service.push(A, B, 10)
 
     def cancel(self, pushed=B, numbers=(10,), after_pause=lambda pauses: None):
         """after_pause stands for what happens on GitHub during a pause."""
@@ -69,144 +96,193 @@ class CancelTests(unittest.TestCase):
             self.pauses.append(seconds)
             after_pause(self.pauses)
 
-        return superseded.cancel_superseded(self.service, list(numbers), pushed, log=lambda line: None, sleep=sleep)
+        return superseded.cancel_superseded(self.service, list(numbers), "topic", pushed, log=lambda line: None,
+                                            sleep=sleep)
+
+    def assertCancels(self, cancelled, failed=(), **options):
+        self.assertEqual(self.cancel(**options), {"cancelled": list(cancelled), "failed": list(failed), "found": True})
 
     def test_running_and_waiting_runs_of_an_earlier_head_are_cancelled(self):
         self.service.start(1, acknowledge(10, A), job("Scenarios 20.2.6 / short", "in_progress"))
         self.service.start(2, acknowledge(10, A), job("Scenarios 20.2.6", "pending"), status="pending")
         self.service.start(3, acknowledge(10, A, "queued"), status="queued")
-        self.assertEqual(self.cancel(), {"cancelled": [1, 2, 3], "failed": []})
+        self.assertCancels([1, 2, 3])
+        self.assertEqual(self.pauses, [])
 
     def test_runs_of_the_head_and_of_other_pull_requests_are_kept(self):
+        # Also a run that tested B before B was pushed again.
         self.service.start(1, acknowledge(10, B), job("Scenarios 20.2.6 / short", "in_progress"))
         self.service.start(2, acknowledge(11, A), job("Scenarios 20.2.6 / short", "in_progress"))
-        self.assertEqual(self.cancel(), {"cancelled": [], "failed": []})
+        self.assertCancels([])
         self.assertEqual(self.service.requests, [])
-        self.assertEqual(self.pauses, [])
 
     def test_a_superseded_run_of_another_pull_request_is_left_to_its_own_push(self):
         self.service.heads[11] = C
         self.service.start(1, acknowledge(10, A))
         self.service.start(2, acknowledge(11, A), job("Scenarios 20.2.6 / short", "in_progress"))
-        self.service.failing.add(("pull", 11))
-        self.assertEqual(self.cancel(), {"cancelled": [1], "failed": []})
-        self.service.failing.clear()
-        self.assertEqual(self.cancel(pushed=C, numbers=[11]), {"cancelled": [2], "failed": []})
+        self.assertCancels([1])
+        self.service.push(A, C, 20)
+        self.assertCancels([2], pushed=C, numbers=[11])
 
     def test_pull_requests_of_one_head_branch_are_pushed_together(self):
-        self.service.heads[11] = B
         self.service.start(1, acknowledge(10, A))
         self.service.start(2, acknowledge(11, A))
-        self.assertEqual(self.cancel(numbers=[10, 11]), {"cancelled": [1, 2], "failed": []})
+        self.assertCancels([1, 2], numbers=[10, 11])
+
+    def test_an_old_answer_for_the_head_changes_nothing(self):
+        # The head is not read: A is cancelled and B is kept whatever it says.
+        for head in (A, B, C):
+            with self.subTest(head=head[:1]):
+                self.setUp()
+                self.service.heads[10] = head
+                self.service.start(1, acknowledge(10, A))
+                self.service.start(2, acknowledge(10, B), read=12)
+                self.assertCancels([1])
+
+    def test_the_run_of_a_later_push_is_kept_at_every_moment(self):
+        # C is pushed while the job of B works. Its run is visible before or
+        # after the head and the activity show C.
+        for head, shown in ((A, False), (B, False), (B, True), (C, False), (C, True)):
+            with self.subTest(head=head[:1], shown=shown):
+                self.setUp()
+                self.service.start(1, acknowledge(10, A))
+                self.service.start(2, acknowledge(10, B), read=12)
+                self.service.start(4, acknowledge(10, C), read=22)
+                self.service.heads[10] = head
+                if shown:
+                    self.service.push(B, C, 20)
+                self.assertCancels([1])
+                if not shown:
+                    self.service.push(B, C, 20)
+                self.assertCancels([2], pushed=C)
+                self.assertEqual(self.service.requests, [1, 2])
+
+    def test_a_later_push_while_the_job_waits_for_its_own_keeps_its_run(self):
+        # The reviewed interleaving: the run of C appears during the pause,
+        # and what the API shows then advances only to B.
+        shown = self.service.activity.pop(0)
+        self.service.heads[10] = A
+        self.service.start(1, acknowledge(10, A))
+        self.service.start(2, acknowledge(10, B), read=12)
+
+        def advance(pauses):
+            self.service.start(4, acknowledge(10, C), read=22)
+            self.service.heads[10] = B
+            self.service.activity.insert(0, shown)
+
+        self.assertCancels([1], after_pause=advance)
+        self.assertEqual(self.pauses, [superseded.RETRY[0]])
+
+    def test_a_push_back_to_an_earlier_commit_keeps_only_its_new_run(self):
+        self.service.push(B, A, 20)
+        self.service.start(1, acknowledge(10, A), read=1)
+        self.service.start(2, acknowledge(10, B), read=12)
+        self.service.start(3, acknowledge(10, A), read=22)
+        self.assertCancels([1])
+        self.assertCancels([2], pushed=A)
+
+    def test_a_read_that_is_not_clearly_before_the_push_is_kept(self):
+        for read, cancelled in ((9, [1]), (10, []), (11, [])):
+            with self.subTest(read=read):
+                self.service.start(1, acknowledge(10, A), read=read)
+                self.assertCancels(cancelled)
+        self.service.start(1, acknowledge(10, A), read=None)
+        self.assertCancels([], [1])
+
+    def test_a_push_that_never_shows_cancels_nothing_and_is_no_success(self):
+        self.service.start(1, acknowledge(10, A))
+        for failing, activity in (({"pushes"}, self.service.activity), (set(), self.service.activity[1:])):
+            self.service.failing, self.service.activity = failing, activity
+            self.assertEqual(self.cancel(), {"cancelled": [], "failed": [], "found": False})
+            self.assertEqual(self.pauses, list(superseded.RETRY))
+        self.assertEqual(self.service.requests, [])
 
     def test_a_run_that_has_not_reached_acknowledge_can_still_record_its_requirement(self):
-        self.service.start(1, job("Command"), job("Validate", "in_progress"))
-        self.service.start(2, job("Command"), job("Validate"), job("Register", "in_progress"))
+        self.service.start(1, job("Validate", "in_progress"))
+        self.service.start(2, job("Validate"), job("Register", "in_progress"))
         self.service.start(3)
-        self.assertEqual(self.cancel(), {"cancelled": [], "failed": []})
+        self.assertCancels([])
 
     def test_a_run_that_is_reporting_is_not_interrupted(self):
         for status in ("in_progress", "completed"):
             self.service.start(1, acknowledge(10, A), job("Report", status), job("Gate", "pending"))
-            self.assertEqual(self.cancel(), {"cancelled": [], "failed": []})
+            self.assertCancels([])
         # A Report that only waits for the runtime jobs does not protect them.
         self.service.start(1, acknowledge(10, A), job("Report", "queued"))
-        self.assertEqual(self.cancel()["cancelled"], [1])
+        self.assertCancels([1])
 
     def test_a_name_that_a_plan_can_choose_is_not_an_identity(self):
         for name in ("Scenarios 20.2.6 / Acknowledge #10 " + A, "Acknowledge #10 " + A + " x", "Acknowledge #10",
                      "Acknowledge #010 " + A, "Acknowledge #10 " + A + "\n"):
             with self.subTest(name=name):
                 self.service.start(1, job(name))
-                self.assertEqual(self.cancel(), {"cancelled": [], "failed": []})
-
-    def test_a_command_for_a_head_pushed_meanwhile_is_kept(self):
-        # The run of C is visible when the runs are read, so the head that is
-        # read afterwards is C, not the B that started this job.
-        self.service.start(1, acknowledge(10, A))
-        self.service.start(2, acknowledge(10, C))
-        self.service.after_jobs = lambda: self.service.heads.update({10: C})
-        result = self.cancel()
-        self.assertEqual((result["cancelled"], self.service.requests), ([1], [1]))
-
-    def test_a_lagging_head_is_read_again_until_it_is_the_pushed_one(self):
-        self.service.heads[10] = A
-        self.service.start(1, acknowledge(10, A), job("Scenarios 20.2.6 / short", "in_progress"))
-        self.service.start(2, acknowledge(10, B), job("Scenarios 20.2.6 / short", "in_progress"))
-
-        def catch_up(pauses):
-            if len(pauses) == 2:
-                # Acknowledge of another command read the old head as well.
-                self.service.start(3, acknowledge(10, A))
-                self.service.heads[10] = B
-
-        self.assertEqual(self.cancel(after_pause=catch_up), {"cancelled": [1, 3], "failed": []})
-        self.assertEqual(self.service.requests, [1, 3])
-        self.assertEqual(self.pauses, list(superseded.RECONCILE[:2]))
-
-    def test_a_head_that_never_catches_up_is_not_a_success(self):
-        self.service.heads[10] = A
-        self.service.start(1, acknowledge(10, A))
-        self.service.start(2, acknowledge(10, B))
-        self.assertEqual(self.cancel(), {"cancelled": [], "failed": [1]})
-        self.assertEqual(self.pauses, list(superseded.RECONCILE))
-        # Without a run that it could concern, nothing was missed.
-        del self.service.runs[1]
-        self.assertEqual(self.cancel(), {"cancelled": [], "failed": []})
-
-    def test_a_later_push_during_the_reconciliation_keeps_its_own_run(self):
-        self.service.heads[10] = A
-        self.service.start(1, acknowledge(10, A))
-        self.service.start(2, acknowledge(10, B))
-
-        def push(pauses):
-            self.service.heads[10] = C
-            if 3 not in self.service.runs:
-                self.service.start(3, acknowledge(10, C))
-
-        self.assertEqual(self.cancel(after_pause=push)["cancelled"], [1])
-        self.assertEqual(self.service.requests, [1])
-        # The job of the later push finishes the work.
-        self.assertEqual(self.cancel(pushed=C), {"cancelled": [2], "failed": []})
+                self.assertCancels([])
+        # The same holds for the time at which the head was read.
+        chosen = {**command(1), "name": "Scenarios 20.2.6 / Command"}
+        self.service.runs[1] = {"status": "in_progress", "jobs": [chosen, acknowledge(10, A)]}
+        self.assertCancels([], [1])
 
     def test_a_run_that_finishes_first_is_no_failure_and_a_refused_one_is(self):
-        self.service.start(1, acknowledge(10, A))
-        self.service.start(2, acknowledge(10, A))
-        self.service.start(3, acknowledge(10, A))
-        self.service.after_jobs = lambda: self.service.runs[1].update(status="completed")
+        for run in (1, 2, 3):
+            self.service.start(run, acknowledge(10, A))
         self.service.failing.add(("cancel", 2))
-        self.assertEqual(self.cancel(), {"cancelled": [3], "failed": [2]})
+        jobs = self.service.jobs
 
-    def test_what_cannot_be_read_is_reported_and_does_not_stop_the_others(self):
-        self.service.heads[12] = B
-        for run, number in ((1, 10), (2, 10), (3, 12)):
-            self.service.start(run, acknowledge(number, A))
-        self.service.failing |= {("jobs", 1), ("pull", 12)}
-        self.assertEqual(self.cancel(numbers=[10, 12]), {"cancelled": [2], "failed": [1, 3]})
+        def finish_after_read(run):
+            if run == 1:
+                self.service.runs[1]["status"] = "completed"
+            return jobs(run)
 
-    def test_a_push_at_any_moment_of_a_command_stops_it_exactly_once_or_before_it_starts(self):
+        self.service.jobs = finish_after_read
+        self.assertCancels([3], [2])
+
+    def test_jobs_that_cannot_be_read_are_reported_and_do_not_stop_the_others(self):
+        for run in (1, 2):
+            self.service.start(run, acknowledge(10, A))
+        self.service.failing.add(("jobs", 1))
+        self.assertCancels([2], [1])
+
+    def test_a_push_at_any_moment_of_a_command_stops_it(self):
         # A command that read A goes through these moments; the push and the
         # cancellation happen at one of them. Either cancel finds the run or
-        # check, which reads the head later, does not start it.
-        for moment in ("validate", "named", "checked", "runtime"):
+        # check, which looks for the push later, does not start it.
+        moments = ("validate", "named", "checked", "runtime")
+        for moment in moments:
             with self.subTest(moment=moment):
                 service = Service({10: A})
-                started = None
-                for step in ("validate", "named", "checked", "runtime"):
+                service.push("0" * 40, A, 0)
+                started, cancelled = None, []
+                for step in moments:
                     if step == "validate":
                         service.start(1, job("Validate", "in_progress"))
                     elif step == "named":
                         service.start(1, acknowledge(10, A, "queued"))
                     elif step == "checked":
-                        started = service.pull(10)["head"]["sha"] == A
+                        started = superseded.is_current(service, {"pull": 10, "sha": A}, log=lambda line: None)
                     elif started:
                         service.runs[1]["jobs"].append(job("Scenarios 20.2.6", "in_progress"))
                     if step == moment:
                         service.heads[10] = B
-                        cancelled = superseded.cancel_superseded(service, [10], B, log=lambda line: None)["cancelled"]
+                        service.push(A, B, 10)
+                        cancelled = superseded.cancel_superseded(service, [10], "topic", B,
+                                                                 log=lambda line: None)["cancelled"]
                         if cancelled:
                             break
                 self.assertTrue(cancelled == [1] or started is False)
+
+
+class CheckTests(unittest.TestCase):
+    def test_only_a_recorded_later_push_stops_a_command(self):
+        first, second, third = ({"before": before, "after": after, "timestamp": at(0)}
+                                for before, after in (("0" * 40, A), (A, B), (B, C)))
+        for sha, head, pushes, current in (
+                (A, A, [first], True), (A, B, [second, first], False),
+                # The head is read late, before or after the activity shows C.
+                (C, B, [second, first], True), (C, B, [third, second, first], True),
+                (B, C, [third, second, first], False), (B, C, [second, first], True)):
+            with self.subTest(sha=sha[:1], head=head[:1], pushes=len(pushes)):
+                self.assertEqual(superseded.is_current(Service({10: head}, pushes), {"pull": 10, "sha": sha},
+                                                       log=lambda line: None), current)
 
 
 class GitHubTests(unittest.TestCase):
@@ -250,7 +326,9 @@ class MainTests(unittest.TestCase):
             with self.subTest(head=head), tempfile.TemporaryDirectory() as directory:
                 output = Path(directory) / "output"
                 request = json.dumps({"pull": 10, "sha": A})
-                self.assertEqual(self.run_main(Service({10: head}), "check", "--request", request,
+                service = Service({10: head})
+                service.push(A, B, 10)
+                self.assertEqual(self.run_main(service, "check", "--request", request,
                                                "--github-output", str(output)), 0)
                 self.assertEqual(output.read_text(), "current=" + expected + "\n")
 
@@ -266,17 +344,25 @@ class MainTests(unittest.TestCase):
 
     def test_cancel_fails_the_job_only_for_a_run_it_could_not_handle(self):
         service = Service({10: B})
+        service.push(A, B, 10)
         service.start(1, acknowledge(10, A))
-        self.assertEqual(self.run_main(service, "cancel", "--pulls", "[10]", "--pushed", B), 0)
+        self.assertEqual(self.run_main(service, "cancel", "--pulls", "[10]", "--branch", "topic", "--pushed", B), 0)
         self.assertEqual(service.requests, [1])
         service.start(2, acknowledge(10, A))
         service.failing.add(("cancel", 2))
-        self.assertEqual(self.run_main(service, "cancel", "--pulls", "[10]", "--pushed", B), 1)
+        self.assertEqual(self.run_main(service, "cancel", "--pulls", "[10]", "--branch", "topic", "--pushed", B), 1)
+
+    def test_cancel_fails_when_the_push_does_not_show(self):
+        service = Service({10: B})
+        service.start(1, acknowledge(10, A))
+        with mock.patch.object(superseded, "RETRY", ()):
+            self.assertEqual(self.run_main(service, "cancel", "--pulls", "[10]", "--branch", "topic", "--pushed", B), 1)
+        self.assertEqual(service.requests, [])
 
     def test_cancel_fails_without_a_pull_request_to_match(self):
         service = Service({10: B})
         service.start(1, acknowledge(10, A))
-        self.assertEqual(self.run_main(service, "cancel", "--pulls", "[]", "--pushed", B), 1)
+        self.assertEqual(self.run_main(service, "cancel", "--pulls", "[]", "--branch", "topic", "--pushed", B), 1)
         self.assertEqual(service.requests, [])
 
 

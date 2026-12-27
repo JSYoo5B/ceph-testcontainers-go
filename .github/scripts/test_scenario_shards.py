@@ -1287,19 +1287,23 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         self.assertIn("    if: >-\n      github.event.workflow_run.event == 'pull_request'\n"
                       "      && github.event.workflow_run.head_repository.full_name == github.repository\n", job)
         self.assertEqual(scalar(job, "PULLS"), "${{ toJSON(github.event.workflow_run.pull_requests.*.number) }}")
+        self.assertEqual(scalar(job, "BRANCH"), "${{ github.event.workflow_run.head_branch }}")
         self.assertEqual(scalar(job, "PUSHED_SHA"), "${{ github.event.workflow_run.head_sha }}")
         self.assertIn("    permissions:\n      actions: write\n      contents: read\n      pull-requests: read\n"
                       "    steps:\n", job)
         self.assertEqual(re.findall(r"(?m)^ +(?:- )?uses: (.*)$", job), ["actions/checkout@v7"])
         self.assertEqual(scalar(job, "ref"), "${{ github.event.repository.default_branch }}")
         self.assertIn("persist-credentials: false", job)
-        self.assertIn('run: python3 .github/scripts/superseded_ci.py cancel --pulls "$PULLS" --pushed "$PUSHED_SHA"\n', job)
+        self.assertIn('run: python3 .github/scripts/superseded_ci.py cancel --pulls "$PULLS" --branch "$BRANCH" --pushed "$PUSHED_SHA"\n', job)
         # No other job can cancel a run, so none that executes pull request
         # code can.
         self.assertEqual({(filename, name) for filename, source in self.jobs.items() for name, text in source.items()
                           if re.search(r"(?m)^      actions: write$", text)}, {(self.SUPERSEDED, "cancel")})
-        # The script finds a run by the names of these two jobs.
+        # The script finds a run by the names of these jobs, and the time at
+        # which it read its head by this step.
         command = self.jobs[self.COMMAND]
+        self.assertEqual(scalar(command["command"].split("    steps:", 1)[0], "name"), superseded_ci.COMMAND)
+        self.assertEqual(command["command"].count("      - name: " + superseded_ci.READ_HEAD + "\n"), 1)
         name = scalar(command["acknowledge"].split("    steps:", 1)[0], "name").strip("'")
         self.assertEqual(name, "Acknowledge #${{ github.event.issue.number }} ${{ needs.command.outputs.sha }}")
         name = name.replace("${{ github.event.issue.number }}", "10").replace("${{ needs.command.outputs.sha }}", "a" * 40)

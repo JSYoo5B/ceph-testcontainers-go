@@ -304,18 +304,22 @@ runs are not touched.
 - **Identity.** The `Acknowledge` job of `ci-command.yml` is named
   `Acknowledge #<PR> <commit>`. The script finds the pull request and commit of
   a run by that name, so keep the name and the pattern in the script together.
-- **A push during a command.** `Acknowledge` reads the head after GitHub shows
-  its name, and the runtime jobs start only if the commit is still the head. A
-  cancellation that looks too early to see the name therefore precedes that
-  check. `Report` then answers that the command did not start.
-- **A command after a push.** The script reads the runs before the heads. A run
-  that it sees never tests a commit newer than the head it compares with, so
-  the command for the new head is kept.
-- **A head other than the pushed commit.** This is an old answer of the API or a
-  later push. The script repeats the comparison for up to 35 seconds until it
-  reads the pushed commit. A run that it still cannot tell from a current one is
-  kept, and the job fails instead of reporting success. After a later push, the
-  job of that push cancels what is left.
+- **What is older.** A commit that differs from the head the API returns is not
+  taken for older, because that answer can itself be old. The script reads the
+  time of the push from the activity of the head branch, and the time at which
+  the command finished reading its head from the run's `Command` job. It cancels
+  a run only if the command read its head before the push.
+- **A command after a push.** Its head was read after the push, so the job of
+  that push keeps it. A later push has a job of its own. A run whose times do not
+  decide is kept.
+- **A push during a command.** `Acknowledge` looks for a push that replaced the
+  commit after GitHub shows its name, and the runtime jobs start only without
+  one. A cancellation that looks too early to see the name therefore precedes
+  that check. `Report` then answers that the command did not start. If the API
+  does not show the push to that check either, the run of the earlier head
+  finishes and its result does not count.
+- **A push that does not show.** The job waits up to 35 seconds for the activity
+  to show its push. Otherwise it cancels nothing and fails.
 - **Records.** A run is left alone until `Register` has finished and once
   `Report` has started. `Report` and `Gate` use `always()`, so they still record
   a cancelled run and publish the status. Requirements stay, and the new head is
@@ -585,7 +589,7 @@ workflow and scripts from the protected default branch:
 | `Command` | `contents: read`, `pull-requests: read` | Runs `ci_command.py authorize` on the default-branch checkout. No pull request code runs. |
 | `Validate` | `contents: read` | Checks out the default branch and the recorded head side by side without credentials; the head's planner lists batches and releases, the default branch's `ci_command.py select` resolves the names. |
 | `Register` | `contents: read`, `pull-requests: write`, `statuses: write` | Only for `/ci require`, `/ci retry` and `/ci drop`: runs `required_ci.py register` on the default-branch checkout (see [Requiring requested CI before a merge](#requiring-requested-ci-before-a-merge)). |
-| `Acknowledge` | `contents: read`, `pull-requests: read`, `statuses: write` | Runs `superseded_ci.py check` on the default-branch checkout. While the recorded commit is still the head, sets a pending commit status on it and lets `Scenarios` start. |
+| `Acknowledge` | `contents: read`, `pull-requests: read`, `statuses: write` | Runs `superseded_ci.py check` on the default-branch checkout. Unless a push has replaced the recorded commit, sets a pending commit status on it and lets `Scenarios` start. |
 | `Scenarios <release>` | `contents: read` | Calls `tagged-runtime.yml` with category `selected` and the resolved profile IDs, once per release. |
 | `Report` | `contents: read`, `pull-requests: write`, `statuses: write` | Sets the final status and replies with the result, run link or refusal. |
 | `Gate` | `contents: read`, `pull-requests: write`, `statuses: write` | Only after the run of a required selection: runs `required_ci.py evaluate` on the default-branch checkout. |
@@ -663,7 +667,7 @@ What satisfies a requirement is narrow on purpose:
   push the requirement stays and its evidence does not: the new head is
   `pending` until the selection is retried on it. The push cancels the run of
   the earlier head, and nothing starts the new one automatically. A late
-  result or a late `retry` that read the earlier head changes nothing for a
+  result, or a late `retry` whose commit a push has replaced, changes nothing for a
   selection that already has a run on the new head;
 - the run tests the head commit itself, not a merge with the base, so a
   change of the base branch or of the pull request's target neither
