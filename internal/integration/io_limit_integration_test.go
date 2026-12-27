@@ -358,6 +358,32 @@ func TestIOLimitNativeOwnership(t *testing.T) {
 	t.Logf("IO_LIMIT_OWNERSHIP device=%s finite_roundtrip=true foreign_refused=true unrelated_preserved=true teardown_restored=true", baseline.Device)
 }
 
+func TestIOLimitRestoreAfterSupervisorDeath(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Minute)
+	defer cancel()
+	image, opts := harness.IntegrationImages(t)
+	opts = append(opts, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithNoInitialOSDs()), ceph.WithOSDStorage(ceph.OSDStorage{}.WithVolume().WithStartupBenchmark(ceph.OSDBenchmarkSkip)))
+	cluster, _ := harness.NewServiceClusterWithOptions(t, image, opts...)
+	osd, err := cluster.AddOSD(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	testLimitAfterSupervisorDeath(t, ctx, image, limitUnderSupervisorDeath{
+		target: osd.Container,
+		read: func(ctx context.Context) string {
+			return harness.ExecOutput(t, ctx, osd.Container, "cat", "/sys/fs/cgroup/io.max")
+		},
+		applied: func(limits string) bool { return strings.Contains(limits, "wiops=512") },
+		apply: func(ctx context.Context) (restore, status func(context.Context) error, err error) {
+			lease, err := fault.ApplyIOLimit(ctx, cluster, osd, fault.IOLimit{WriteIOPS: 512})
+			if lease == nil {
+				return nil, nil, err
+			}
+			return lease.Restore, func(ctx context.Context) error { _, err := lease.Status(ctx); return err }, err
+		},
+	})
+}
+
 func TestPreflightIOLimit(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()

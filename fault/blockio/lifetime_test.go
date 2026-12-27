@@ -84,6 +84,8 @@ func (m *lifetimeReceipts) command(ctx context.Context, args ...string) ([]byte,
 		switch action {
 		case "inspect":
 			done = !m.building
+		case "file":
+			reply.Loop, reply.Inode, reply.FileDev, reply.Bytes = m.b.loop.Loop, m.b.loop.Inode, m.b.fileDev, m.b.size
 		case "start":
 			m.building = true
 			if m.neverStart {

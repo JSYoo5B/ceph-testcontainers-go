@@ -995,6 +995,8 @@ def umount_record(rid, lockfd):
     record = load(rid)
     if record is None:
         emit(status="ok", outcome="released", detail="no record")
+    if record.get("invalid"):
+        emit(status="ok", outcome="inaccessible", detail="the owner record cannot be read")
     engine = engine_pid()
     if record.get("phase") != "confirmed":
         state, entry = cephfs_candidate(record, engine, records())
