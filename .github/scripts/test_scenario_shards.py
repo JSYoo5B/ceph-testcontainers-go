@@ -1284,13 +1284,16 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         self.assertIn("\non:\n  pull_request:\n\n", evidence)
         self.assertEqual(set(jobs), {"cancel"})
         job = jobs["cancel"]
-        self.assertEqual(scalar(job.split("    steps:", 1)[0], "if"), "github.event.workflow_run.event == 'pull_request'")
+        self.assertIn("    if: >-\n      github.event.workflow_run.event == 'pull_request'\n"
+                      "      && github.event.workflow_run.head_repository.full_name == github.repository\n", job)
+        self.assertEqual(scalar(job, "PULLS"), "${{ toJSON(github.event.workflow_run.pull_requests.*.number) }}")
+        self.assertEqual(scalar(job, "PUSHED_SHA"), "${{ github.event.workflow_run.head_sha }}")
         self.assertIn("    permissions:\n      actions: write\n      contents: read\n      pull-requests: read\n"
                       "    steps:\n", job)
         self.assertEqual(re.findall(r"(?m)^ +(?:- )?uses: (.*)$", job), ["actions/checkout@v7"])
         self.assertEqual(scalar(job, "ref"), "${{ github.event.repository.default_branch }}")
         self.assertIn("persist-credentials: false", job)
-        self.assertIn('run: python3 .github/scripts/superseded_ci.py cancel --pushed "$PUSHED_SHA"\n', job)
+        self.assertIn('run: python3 .github/scripts/superseded_ci.py cancel --pulls "$PULLS" --pushed "$PUSHED_SHA"\n', job)
         # No other job can cancel a run, so none that executes pull request
         # code can.
         self.assertEqual({(filename, name) for filename, source in self.jobs.items() for name, text in source.items()

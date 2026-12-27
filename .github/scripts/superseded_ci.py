@@ -10,8 +10,8 @@ Two subcommands, both run only from the default branch:
 
 - check runs in the Acknowledge job of ci-command.yml, just before the
   runtime jobs. It says whether the commit of the command is still the head.
-- cancel runs in superseded-ci.yml after a push. It cancels every active run
-  of ci-command.yml whose commit is no longer the head of its pull request.
+- cancel runs in superseded-ci.yml after a push. It cancels the active runs
+  of ci-command.yml that test an earlier head of the pushed pull request.
 
 The name of the Acknowledge job holds the pull request and the commit, and
 GitHub shows it before check reads the head. So a push during a command is
@@ -32,6 +32,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 
 import ci_command
 import required_ci
@@ -46,6 +47,9 @@ REPORT = "Report"
 # concurrency group. queued is read again last, for a run that returned to it
 # after the first read.
 ACTIVE = ("queued", "pending", "waiting", "requested", "in_progress", "queued")
+# The pauses, in seconds, between the sweeps that wait for the API to answer
+# with the pushed commit.
+RECONCILE = (5, 10, 20)
 
 
 class GitHub(required_ci.GitHub):
@@ -83,28 +87,30 @@ def target(jobs):
     return None
 
 
-def cancel_superseded(github, pushed, log=print):
-    """Cancel the active runs of superseded heads.
+def sweep(github, numbers, pushed, cancelled, log):
+    """Cancel once what the pull requests' heads show as superseded.
 
-    pushed is the head commit of the push that started this job; its runs
-    are kept even if the API still answers with an older head. The runs are
-    read before the heads: a run that is visible tests a commit that already
-    was a head, so a head read afterwards is that commit or a later one, and
-    a command for a head pushed in the meantime is never cancelled.
+    The runs are read before the heads: a run that is visible tests a commit
+    that already was a head, so a head read afterwards is that commit or a
+    later one, and a command for a head pushed in the meantime is kept. The
+    pushed commit is kept whatever the API answers.
 
-    Returns the cancelled runs and those that could not be handled."""
-    targets, cancelled, failed = {}, [], []
+    Adds to cancelled. Returns the runs that could not be handled, those kept
+    only because a head other than the pushed one was read, and whether every
+    head is the pushed one."""
+    targets, heads, failed, kept = {}, {}, [], []
     for run in github.active_runs():
+        if run in cancelled:
+            continue
         try:
             found = target(github.jobs(run))
         except Exception as error:
             failed.append(run)
             log("Run " + str(run) + ": its jobs could not be read: " + repr(error))
             continue
-        if found:
+        if found and found[0] in numbers:
             targets[run] = found
-    heads = {}
-    for number in sorted({number for number, _ in targets.values()}):
+    for number in numbers:
         try:
             head = github.pull(number)["head"]["sha"]
             if not required_ci.SHA.match(head):
@@ -113,10 +119,13 @@ def cancel_superseded(github, pushed, log=print):
         except Exception as error:
             log("#" + str(number) + ": its head could not be read: " + repr(error))
     for run, (number, sha) in targets.items():
+        if sha == pushed:
+            continue
         if number not in heads:
             failed.append(run)
             continue
-        if sha in (heads[number], pushed):
+        if sha == heads[number]:
+            kept.append(run)
             continue
         try:
             github.cancel(run)
@@ -133,7 +142,32 @@ def cancel_superseded(github, pushed, log=print):
         cancelled.append(run)
         log("Run " + str(run) + ": cancelled; it tests " + sha[:12] + " and the head of #" + str(number) + " is "
             + heads[number][:12])
-    return {"cancelled": cancelled, "failed": failed}
+    return failed, kept, all(heads.get(number) == pushed for number in numbers)
+
+
+def cancel_superseded(github, numbers, pushed, log=print, sleep=time.sleep):
+    """Cancel the active runs of the earlier heads of the pushed pull requests.
+
+    numbers are the pull requests whose head branch was pushed, and pushed is
+    its new commit. Runs of any other pull request are left to its own push.
+
+    A head that is not the pushed commit is either an old answer of the API
+    or a later push. The two look alike, so the sweep is repeated within
+    bounds. An old answer catches up, and its run is then cancelled. After a
+    later push the head stays, its run is kept, and that push has a job of
+    its own. A run that is still kept at the end was not established as
+    current, so it is reported as a failure and not as a success.
+
+    Returns the cancelled runs and those that could not be handled."""
+    cancelled = []
+    for pause in (*RECONCILE, None):
+        failed, kept, settled = sweep(github, numbers, pushed, cancelled, log)
+        if settled or pause is None:
+            break
+        sleep(pause)
+    for run in kept:
+        log("Run " + str(run) + ": kept; its commit is still read as the head, which is not the pushed " + pushed[:12])
+    return {"cancelled": cancelled, "failed": failed + kept}
 
 
 def main(argv=None):
@@ -143,6 +177,8 @@ def main(argv=None):
     command.add_argument("--request", required=True, help="The request output of ci_command.py authorize, as JSON")
     command.add_argument("--github-output", type=Path)
     command = commands.add_parser("cancel")
+    command.add_argument("--pulls", required=True, type=json.loads,
+                         help="The numbers of the pull requests that were pushed, as a JSON list")
     command.add_argument("--pushed", required=True, help="The head commit of the push that started this job")
     args = parser.parse_args(argv)
     github = GitHub(os.environ["GITHUB_REPOSITORY"])
@@ -154,7 +190,10 @@ def main(argv=None):
         if args.github_output is not None:
             ci_command.write_outputs(args.github_output, {"current": str(current).lower()})
         return 0
-    result = cancel_superseded(github, args.pushed)
+    if not args.pulls:
+        print("The event names no pull request, so no run can be matched to the push.")
+        return 1
+    result = cancel_superseded(github, args.pulls, args.pushed)
     print(json.dumps(result, indent=2, sort_keys=True))
     return 1 if result["failed"] else 0
 

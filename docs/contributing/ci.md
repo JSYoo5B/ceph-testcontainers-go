@@ -266,7 +266,7 @@ lists renames as a deletion and an addition.
 | Short | as above, plus the run ID for a label other than `ci:selected-batches` | Adding or removing `ci:selected-batches` replaces the run in progress. |
 | CI command | per caller job: PR number, head commit, selected profiles and release | An identical command waits for the one in progress; a third identical command replaces the waiting one, which ends cancelled. Different selections on one head run independently. A new commit on a PR cancels that PR's runs for earlier heads through [Superseded requested CI](#cancelling-requested-runs-of-an-earlier-head), not through the group. |
 | CI command (`Register`, `Gate`), Requested CI gate | the fixed name `required-requested-ci`, per job | Every job that publishes `Required requested CI` waits its turn and none is cancelled while it runs. A waiting job is replaced by a newer one (see [How the status is kept](#how-the-status-is-kept)). |
-| Superseded requested CI | none | Each job compares every active CI command run with the current heads, so jobs can overlap. |
+| Superseded requested CI | none | A job only cancels runs for earlier heads of the PR that was pushed, so jobs can overlap. |
 | Required Short | `required-short-<PR number>` | Only a new run in the same group cancels the previous run. |
 | Structural review comment | `structural-report-<head SHA>` | An executing run is never cancelled by another report for that commit. |
 | Structural review evidence | workflow name and PR number | A new commit on a PR cancels that PR's previous run. |
@@ -295,10 +295,10 @@ Consequences:
 A CI command run belongs to the default branch, so a push to the pull request
 does not replace it through a concurrency group. `superseded-ci.yml` cancels it
 instead. The request of Structural review evidence, which starts for every pull
-request, triggers it from the default branch, and `superseded_ci.py cancel`
-compares every active `/ci run`, `/ci require` and `/ci retry` run with the
-current head of its pull request. It cancels a run only when the two differ.
-Runs of the current head, of other pull requests, manual runs and scheduled
+request, triggers it from the default branch. `superseded_ci.py cancel` takes
+the pull request and commit from that event and cancels the pull request's
+active `/ci run`, `/ci require` and `/ci retry` runs for earlier heads. Runs of
+the current head, all runs of other pull requests, manual runs and scheduled
 runs are not touched.
 
 - **Identity.** The `Acknowledge` job of `ci-command.yml` is named
@@ -311,6 +311,11 @@ runs are not touched.
 - **A command after a push.** The script reads the runs before the heads. A run
   that it sees never tests a commit newer than the head it compares with, so
   the command for the new head is kept.
+- **A head other than the pushed commit.** This is an old answer of the API or a
+  later push. The script repeats the comparison for up to 35 seconds until it
+  reads the pushed commit. A run that it still cannot tell from a current one is
+  kept, and the job fails instead of reporting success. After a later push, the
+  job of that push cancels what is left.
 - **Records.** A run is left alone until `Register` has finished and once
   `Report` has started. `Report` and `Gate` use `always()`, so they still record
   a cancelled run and publish the status. Requirements stay, and the new head is
@@ -319,7 +324,8 @@ runs are not touched.
   request.
 
 GitHub starts no pull request workflow for a push with a merge conflict, so
-that push cancels nothing by itself. The next push to any pull request does.
+that push cancels nothing by itself. The next push to the same pull request
+without a conflict does.
 Re-running only the failed jobs of an old command run repeats neither the head
 check nor the cancellation; comment again instead.
 

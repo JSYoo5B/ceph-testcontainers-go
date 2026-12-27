@@ -9,9 +9,8 @@ name: Superseded requested CI
 # branch or changed files, so its request is the signal of a push. The
 # workflow_run event runs this file and its script from the default branch.
 # The job can cancel runs, so it never checks out or executes pull request
-# code. It compares every active command run with the current head of its pull
-# request, so a push that GitHub starts no workflow for, such as one with a
-# merge conflict, is made up for by the next push of any pull request.
+# code. It touches only the runs of the pull request that was pushed. Pull
+# requests from forks have no command runs.
 on:
   workflow_run:
     workflows: [Structural review evidence]
@@ -22,7 +21,9 @@ permissions: {}
 jobs:
   cancel:
     name: Cancel superseded runs
-    if: github.event.workflow_run.event == 'pull_request'
+    if: >-
+      github.event.workflow_run.event == 'pull_request'
+      && github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -37,5 +38,6 @@ jobs:
       - name: Cancel the command runs of earlier heads
         env:
           GH_TOKEN: ${{ github.token }}
+          PULLS: ${{ toJSON(github.event.workflow_run.pull_requests.*.number) }}
           PUSHED_SHA: ${{ github.event.workflow_run.head_sha }}
-        run: python3 .github/scripts/superseded_ci.py cancel --pushed "$PUSHED_SHA"
+        run: python3 .github/scripts/superseded_ci.py cancel --pulls "$PULLS" --pushed "$PUSHED_SHA"
