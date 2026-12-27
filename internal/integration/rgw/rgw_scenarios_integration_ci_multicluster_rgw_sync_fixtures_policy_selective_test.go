@@ -7,12 +7,15 @@ package rgw_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"maps"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/multisite"
 )
 
@@ -97,4 +100,61 @@ func TestMultiClusterRGWSelectivePolicy(t *testing.T) {
 		t.Fatal("changing a policy unexpectedly changed the already replicated object")
 	}
 	t.Log("live prefix update selected the new reports/ write, excluded a new published/ write, propagated a selected deletion and retained the old copied object")
+
+	// Remove one of two pipes with disjoint prefixes. Only its prefix stops
+	// replicating. Priority is checked as stored policy, because it does not
+	// reliably choose between overlapping pipes.
+	if got := rgwNativePipePriorities(t, ctx, link.Source, bucket.ID(), selected); !maps.Equal(got, map[string]int{"prefix": 0}) {
+		t.Fatalf("native pipe priorities before the second pipe = %v", got)
+	}
+	if err := bucket.CreatePipe(ctx, multisite.SyncPipeConfig{ID: "drafts", SourceZones: []string{"source"}, DestinationZones: []string{"destination"}, Prefix: "drafts/", Priority: 7}); err != nil {
+		t.Fatal(err)
+	}
+	if got := rgwNativePipePriorities(t, ctx, link.Source, bucket.ID(), selected); !maps.Equal(got, map[string]int{"prefix": 0, "drafts": 7}) {
+		t.Fatalf("native pipe priorities with the second pipe = %v", got)
+	}
+	waitRGWScenarioBucketPolicyImport(t, ctx, link, bucket)
+	sourceS3.Request(t, ctx, http.MethodPut, selected+"/drafts/before-removal", payload, http.StatusOK)
+	waitMultisiteObject(t, ctx, destinationS3, selected+"/drafts/before-removal", http.StatusOK, payload)
+	if err := bucket.RemovePipe(ctx, "drafts"); err != nil {
+		t.Fatal(err)
+	}
+	if got := rgwNativePipePriorities(t, ctx, link.Source, bucket.ID(), selected); !maps.Equal(got, map[string]int{"prefix": 0}) {
+		t.Fatalf("native pipe priorities after the removal = %v", got)
+	}
+	waitRGWScenarioBucketPolicyImport(t, ctx, link, bucket)
+	sourceS3.Request(t, ctx, http.MethodPut, selected+"/drafts/after-removal", payload, http.StatusOK)
+	sourceS3.Request(t, ctx, http.MethodPut, selected+"/reports/after-removal", payload, http.StatusOK)
+	waitMultisiteObject(t, ctx, destinationS3, selected+"/reports/after-removal", http.StatusOK, payload)
+	harness.RequireRGWObjectsAbsent(t, ctx, 35*time.Second, harness.RGWAbsentObject{Client: destinationS3, Path: selected + "/drafts/after-removal"})
+	if got := destinationS3.Request(t, ctx, http.MethodGet, selected+"/drafts/before-removal", nil, http.StatusOK); !bytes.Equal(got, payload) {
+		t.Fatal("removing a pipe changed the object it had replicated")
+	}
+	t.Log("pipe removal excluded a new drafts/ write, kept the reports/ pipe replicating and retained the old copied object")
+}
+
+// rgwNativePipePriorities reads a bucket sync group with radosgw-admin and
+// returns the stored priority of each of its pipes by ID.
+func rgwNativePipePriorities(t *testing.T, ctx context.Context, gateway *rgw.Gateway, group, bucket string) map[string]int {
+	t.Helper()
+	var policy struct {
+		Pipes []struct {
+			ID     string `json:"id"`
+			Params struct {
+				Priority *int `json:"priority"`
+			} `json:"params"`
+		} `json:"pipes"`
+	}
+	raw := harness.RGWBackendAdmin(t, ctx, gateway, "sync", "group", "get", "--group-id", group, "--bucket", strings.TrimPrefix(bucket, "/"))
+	if err := json.Unmarshal(raw, &policy); err != nil {
+		t.Fatalf("decode sync group %s: %v", group, err)
+	}
+	priorities := map[string]int{}
+	for _, pipe := range policy.Pipes {
+		if pipe.Params.Priority == nil {
+			t.Fatalf("sync group %s pipe %s stores no priority", group, pipe.ID)
+		}
+		priorities[pipe.ID] = *pipe.Params.Priority
+	}
+	return priorities
 }
