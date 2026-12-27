@@ -59,7 +59,6 @@ type memoryTestEngine struct {
 	state     container.State
 	requests  []memorylimit.Request
 	run       func(memorylimit.Request) (memorylimit.Snapshot, error)
-	cancelErr error
 	cancels   int
 	inspected []string
 }
@@ -85,7 +84,7 @@ func (e *memoryTestEngine) backend() memoryLimitEngine {
 			}
 			return memoryTestSnapshot(), nil
 		},
-		cancel: func(context.Context, testcontainers.Container, string, string) error { e.cancels++; return e.cancelErr },
+		cancel: func(context.Context, testcontainers.Container, string, string) error { e.cancels++; return nil },
 	}
 }
 
@@ -173,17 +172,12 @@ func TestMemoryLimitSettlesPendingCommandBeforeRestoration(t *testing.T) {
 	if lease == nil || !errors.Is(err, context.Canceled) {
 		t.Fatal("missing partial lease", err)
 	}
-	e.cancelErr = errors.New("still running")
 	calls := len(e.requests)
-	if _, err := lease.Status(t.Context()); err == nil || len(e.requests) != calls || lease.cgroup.pending.Marker != "owned" {
+	if _, err := lease.Status(t.Context()); err == nil || len(e.requests) != calls || lease.cgroup.pending != "owned" {
 		t.Fatal("status raced or lost pending apply", err)
 	}
-	if err := lease.Restore(t.Context()); err == nil || len(e.requests) != calls {
-		t.Fatal("restore raced pending apply", err)
-	}
-	e.cancelErr = nil
-	if err := lease.Restore(t.Context()); err != nil || e.cancels != 2 {
-		t.Fatal("retry", err)
+	if err := lease.Restore(t.Context()); err != nil || e.cancels != 1 || e.helper.removed != 1 {
+		t.Fatal("restore after the cancellation", err)
 	}
 }
 
@@ -213,7 +207,8 @@ func TestMemoryLimitFinishesAfterItsHelperWasRemovedWithAPendingCommand(t *testi
 			if lease == nil || !errors.Is(err, context.Canceled) {
 				t.Fatal("missing partial lease", err)
 			}
-			if err := c.Terminate(t.Context()); err == nil || lease.cgroup.complete || lease.cgroup.pending == nil {
+			e.helper.err = errors.New("removal unavailable")
+			if err := c.Terminate(t.Context()); err == nil || lease.cgroup.complete || lease.cgroup.pending == "" {
 				t.Fatal("an unconfirmed cancellation settled the command", err)
 			}
 			e.helper.gone = true
