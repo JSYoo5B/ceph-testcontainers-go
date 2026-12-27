@@ -10,7 +10,7 @@ described in [Continuous integration](ci.md).
 | --- | --- | --- | --- |
 | Unit tests | Next to the code, no build tags | No | `go test ./...` |
 | [Go examples](documentation.md#go-example-tests) | `Example...` functions in package test files | No (Docker examples are only compiled) | `go test ./...` |
-| Ceph integration tests | `internal/integration`, its `rbd`, `cephfs` and `rgw` test packages and its `experiments/<case>` packages, plus `*_integration_test.go` in `ceph`, `rbd/mirror`, `internal/debugoverhead` and `internal/capturearchive` | Yes, plus Ceph images | Build tags |
+| Ceph integration tests | `internal/integration`, its `rbd`, `cephfs` and `rgw` test packages, plus `*_integration_test.go` in `ceph`, `rbd/mirror`, `internal/debugoverhead` and `internal/capturearchive` | Yes, plus Ceph images | Build tags |
 | Docker environment tests | `internal/dockerbridge` and `capture`, `*_integration_test.go` | Docker only | Build tags |
 | CI tooling tests | `.github/scripts/test_*.py` | No | `python3 -m unittest` |
 | Desktop setup tests | `scripts/desktop/test_*.py` | No | `python3 -m unittest` |
@@ -189,10 +189,9 @@ The tags are independent and compose.
 | `hostnetwork` | Host-network-only scenarios. |
 | `diagnostics` | Diagnostics collection. |
 | `all` | The whole normal suite, regardless of capability or CI tags. |
-| `native_regression` | Opt-in experiments for known upstream Ceph defects. Pair it with `all` to compile these cases. |
+| `native_regression` | Opt-in native regression and timing tests. Pair it with `all` to compile them. |
 | `goceph` | The Linux go-ceph consumer test. Not part of `all`. |
 | `cephfs_fuse` | The `ceph-fuse` mount and fcntl lock tests. Not part of `all`. |
-| `cephfs_fscrypt` | The CephFS fscrypt experiment case (kernel and `ceph-fuse` clients). Not part of `all`. |
 | `osd_encrypted_store` | The OSD on a test-owned LUKS2 dm-crypt backing store (`TestEncryptedBlockDeviceOSD`). Not part of `all`. |
 | `role_images` | Constrained role-image routing tests. Not part of `all`. |
 | `debug_overhead`, `debug_ms_window` | Debug-level overhead measurements in `internal/debugoverhead`. Not part of `all`. |
@@ -201,7 +200,7 @@ The tags are independent and compose.
 
 Most constraints begin with `all || (...)`, so `all` overrides capability and
 CI tags there: `-tags=all,ci,ci_short` filters nothing. The exceptions are
-optional and opt-in files (`native_regression`, `cephfs_fuse`, `cephfs_fscrypt`,
+optional and opt-in files (`native_regression`, `cephfs_fuse`,
 `osd_encrypted_store`, most `ci_optional` batches), which add their own tag and
 are not selected by `all`, and recovery tests split into a parent file and
 per-batch copies (for example `rbd_receiver_readiness`): the parent drops out
@@ -304,26 +303,20 @@ Optional batches use the `optional` subcommand:
 
 ```sh
 python3 .github/scripts/tag_scenarios.py optional \
-  --batch native_rgw_translation \
-  --package ./internal/integration/experiments/rgw_sync_policy_translation \
-  --directory artifacts/local-native-rgw
+  --batch cephfs_fuse \
+  --directory artifacts/local-cephfs-fuse
 ```
 
-Other optional batches include `native_shuffle`, `cephfs_fuse`,
-`cephfs_fscrypt` and `osd_encrypted_store`. Native experiments report
-`REPRODUCED` or `NOT_REPRODUCED` after their prerequisites and observations
-succeed. See [Experiment result lines](#experiment-result-lines) for how to
-interpret the result.
+[Optional tests](#optional-tests) explains where the other optional batches
+are declared.
 
 #### CephFS mount prerequisites
 
 `cephfs_fuse` needs `/dev/fuse`,
 `CAP_SYS_ADMIN` and `apparmor=unconfined`, which a rootful engine whose kernel
 has FUSE allows: a Linux Docker Engine, or Docker Desktop (see
-[Native regressions](ci.md#native-regressions)). `cephfs_fscrypt` needs the same
-privileges and, for its kernel subtest, a host kernel with the ceph filesystem
-type already registered.
-Both batches report the missing requirement and fail without loading modules or skipping.
+[Native regressions](ci.md#native-regressions)). The batch reports a missing
+requirement and fails without loading modules or skipping.
 
 #### Block I/O faults
 
@@ -578,8 +571,8 @@ A scenario lives in the test package of its area: `internal/integration/rbd`,
 that service, and `internal/integration` (package `integration_test`) for the
 cluster and everything else. Each package compiles and runs alone, so a change
 in one area does not edit or rebuild the others. Cross-build
-characterizations and upstream bug reproducers are the exception; see
-[Experiment cases](#experiment-cases).
+characterizations and upstream bug reproducers go to another repository; see
+[Experiments](#experiments).
 
 Code that tests of more than one of these packages call lives in
 `internal/integration/harness`. Go lets a test of another package see only
@@ -787,10 +780,9 @@ differs from the source. Code checks runs it for every pull request.
 
 ### Optional tests
 
-An optional known-defect experiment uses `native_regression` and
-`ci_optional`. Require successful setup and trigger controls, and report the
-observed defect outcome with an experiment result line. Declare an opt-in
-build constraint:
+A test that is too expensive for the ordinary suite, or that needs an explicit
+request, uses `native_regression` and `ci_optional`. Declare an opt-in build
+constraint:
 
 ```golang
 //go:build (all || (integration && multicluster)) && native_regression && (!ci || (ci_optional && (!ci_batch || ci_batch_my_regression)))
@@ -800,160 +792,20 @@ The source is the inventory of optional batches: each is the
 `ci_batch_<name>` of a file whose constraint names `ci_optional`, and no
 document lists all of them.
 
-### Experiment cases
+### Experiments
 
-A test whose assertion characterizes a native behaviour across Ceph builds,
-or reproduces a known upstream defect, is an experiment case: its pass means
-"the native behaviour was recorded" or "the defect is absent", not "the
-fixture works". Each case is its own test package in
-`internal/integration/experiments/<service>_<case>/` (package
-`<service>_<case>_test`), named for the service it belongs to, for example
-`rbd_schedule_remove` or `mon_log_ack_peon`. Ordinary fixture tests and
-established fixture regressions stay in their area's package even when they
-run on several releases; classify by what the assertion means, not by the
-releases it runs on. An assertion about native Ceph behaviour stays a
-characterization when it passes on every supported image, and a release
-guide entry that documents the behaviour does not change that. When one test
-mixes fixture coverage with native characterization, split it by subtest:
-`TestCephFSRemovalKeepsSurvivorAffinity` and `TestRGWExternalKMS` keep the
-fixture parts, and `cephfs_authorization_isolation` and
-`rgw_kms_failure_modes` hold the native ones.
+A test whose assertion characterizes a native behaviour across Ceph builds, or
+reproduces a known upstream defect, belongs in
+[ceph-experiments](https://github.com/JSYoo5B/ceph-experiments), whose
+[contributing guide](https://github.com/JSYoo5B/ceph-experiments/blob/main/CONTRIBUTING.md)
+describes how to add one. Classify by what the assertion means, not by the
+releases it runs on: when a pass means "the native behaviour was recorded" or
+"the defect is absent" rather than "the fixture works", it is an experiment.
+Ordinary fixture tests and fixture regressions stay here in their area's
+package, even when they run on several releases.
 
-Each case has a tier that decides where it runs (see
-[Experiment case tiers](ci.md#experiment-case-tiers)):
-
-| Tier | Build constraint | Runs |
-| --- | --- | --- |
-| Docker-free unit tests of a case (judgement, readers) | the `code` category, batch `pure` | Code checks, every change |
-| Cheap deterministic case, a characterization or a reproducer | a required batch of a non-`short` category | a pull request that changes a file of the case, `ci:full`, Periodic |
-| Known-defect reproducer reserved for explicitly requested runs | an optional `native_regression` batch | only on request |
-| Case with privileges or host prerequisites no required runner has | an optional batch with its own opt-in tag (`cephfs_fscrypt`) | only on request |
-
-- Its `_test.go` files keep the usual build constraints, `//ci:` lines and
-  batches. A case directory does not make a test manual-only, and moving a
-  case changes its package path, so run
-  [`plan --verify`](#verify-batch-profiles-before-pushing) and update every
-  `--package` that names it.
-- A case that reproduces a known defect is a standalone test written at
-  consumer-code level as given, when and then, with nothing shared between
-  cases:
-  - A failure in the given or when steps (setup, controls, preconditions,
-    the trigger) fails the test. That is a real problem with the case or the
-    fixture.
-  - The then step decides whether the documented symptom occurred and only
-    reports it, in one [result line](#experiment-result-lines) per
-    independently evaluated defect. The result never fails the test.
-  - The image is the only input that changes the given step's premise. It is
-    a package-level string variable, `image`, whose default is the release
-    tag of an image that reproduces the defect: the published aggregate
-    (`ghcr.io/jsyoo5b/ceph-testcontainers-all:official-<release>`),
-    or the upstream tag (`quay.io/ceph/ceph:v<release>`) of a release that
-    has no published aggregate. The default never names a digest
-    ([image references](module-contracts.md#image-references)); the manual and
-    its examples name images by tag too. An image that no longer reproduces
-    the defect is one where the defect is resolved. The result comes from the
-    symptom and the prerequisites observed on the image that ran, never from
-    which build it is. Every container the case starts from a Ceph image
-    (cluster, admin client, mirror daemon, gateway) runs that image: a case
-    starts its cluster with `harness.NewSingleImageCluster` or the package
-    `Run` functions, never with a helper that reads the batch's role images.
-- Helpers the case alone uses stay in its `_test.go` files. A helper that the
-  case shares with another package moves to `internal/integration/harness` as
-  usual. A case does not get a bug tag, a weakened ordinary contract or a
-  release-prefix branch because it exists.
-
-#### Experiment case manuals
-
-The case directory holds a `README.md` manual with what is specific to the
-case, and links to [Running an experiment case](#running-an-experiment-case)
-for the shared conventions instead of repeating them:
-
-- the use case, the native contract and the trigger, with the upstream issue
-  and fix links;
-- the topology, image roles and other prerequisites, and the resource and
-  time bounds;
-- the tier, the batch and its budget, the measured run times, and the
-  triggers that differ from the shared ones (for example the releases a
-  `/ci run` makes sense on, or no `Experiments` entry);
-- at least one directly runnable command, with the case's own `-run`,
-  timeout, environment and flags, and for a reproducer the fixed image to
-  inject, if any;
-- the observations and controls, what each result or failure means for this
-  case (observed bug, not reproduced, unavailable prerequisite, condition not
-  established), and the releases and images it ran on with their results;
-- cleanup and limits.
-
-It describes the current reproduction, not a diary; logs and full reports
-stay in issues and artifacts. Upstream Ceph issue and fix links go in this
-manual; code comments, test messages, commits and pull requests describe the
-mechanism instead.
-
-#### Running an experiment case
-
-Run a case from the module root. Its manual names the test, the batch and
-any prerequisite of its own.
-
-- **Build tags.** A case in a required batch needs `-tags=all`, one in an
-  optional `native_regression` batch `-tags=all,native_regression`, and an
-  opt-in case its own tag (`-tags=all,cephfs_fscrypt`). The Docker-free tests of a case
-  run with a plain `go test` of its package.
-- **Images.** A known-defect reproducer runs every Ceph container from its
-  package variable `image` and ignores the image variables of
-  [Choosing images](#choosing-images), including the role images that a CI
-  batch exports. Another image is injected at link time, with any reference
-  you choose:
-
-  ```sh
-  name=rgw_empty_sse_header   # the case directory
-  go test -tags=all,native_regression -count=1 -v -timeout=20m \
-    -ldflags "-X github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/experiments/${name}_test.image=quay.io/ceph/ceph:v20.2.6" \
-    "./internal/integration/experiments/${name}"
-  ```
-
-  A case without that variable reads the image variables like any other
-  integration test; its manual says so.
-- **The tag runner.** `tag_scenarios.py` runs a case's batch exactly as CI
-  does (see [One CI batch](#one-ci-batch-exactly-as-ci-runs-it)):
-  `optional --batch <batch>` for an optional batch, `run --category
-  <category> --batch <batch>` for a required one, each with
-  `--package ./internal/integration/experiments/<case>`. It refuses an
-  existing `--directory`, so give every run, such as each release of a
-  comparison, its own (for example with a timestamp).
-- **CI triggers.** A required case runs on a pull request only when a file of
-  its directory changes, or with `ci:full`, and a Periodic sample can draw
-  it. Any case's batch runs on a pull request's head with
-  `/ci run <batch> [on <release>]` (see
-  [Running chosen batches from a comment](ci.md#running-chosen-batches-from-a-comment)).
-  The release selector sets the batch environment. A reproducer with its own
-  `image` still runs its default image. The `image=` field in its result
-  line identifies the image used for the observation.
-  A known-defect reproducer that has an entry in `experiments.yml` runs
-  through `Experiments`, which checks its results:
-
-  ```sh
-  gh workflow run Experiments -f case=<case> [-f image=<fixed image>]
-  ```
-
-  Every result line must be `REPRODUCED` on the default image. With a fixed
-  image the case then runs again with it injected, and every result the
-  default run reproduced must be printed again as `NOT_REPRODUCED`.
-  `gh workflow run "Native regressions" --ref develop -f batch=<batch>` and `/ci run` run
-  the batch and take only its pass or failure.
-
-##### Experiment result lines
-
-A known-defect reproducer that passes its given and when steps prints one
-line per independently evaluated defect, and passes whatever it found:
-
-```text
-EXPERIMENT_RESULT case=<case>[/<subtest>] result=REPRODUCED|NOT_REPRODUCED image=<image> symptoms=[...]
-```
-
-`REPRODUCED` means the documented symptom occurred on the image that ran,
-`NOT_REPRODUCED` that it did not; `symptoms` names what was observed. A
-failure of a given or when step (a condition not established, an unavailable
-prerequisite, a failed control) fails the test, which then prints no result
-for that defect. The manual says what each result means for the case.
+An experiment is no coverage of this module. When one is the only native use
+of a fixture API, add an ordinary fixture test for that API here.
 
 ### Messenger coverage manifest
 

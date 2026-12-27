@@ -287,7 +287,7 @@ class SelectionTests(unittest.TestCase):
     def test_stable_quincy_and_reef_sources_in_targeted_and_sample_plans(self):
         supported, historical = sample.cell_pools()
         self.assertEqual((len(supported), len(historical)), (6, 66))
-        profile = next(p for p in sample.required_profiles(self.catalog) if p['batch'] == 'discovery_schedule')
+        profile = next(p for p in sample.required_profiles(self.catalog) if p['batch'] == 'network_faults')
         releases = ['17.2.' + str(p) for p in range(9)]
         releases.extend('18.2.' + str(p) for p in (0, 1, 2, 4, 5, 6, 7, 8))
         for release in releases:
@@ -319,7 +319,7 @@ class SelectionTests(unittest.TestCase):
             _, historical = sample.cell_pools()
             self.assertNotIn(('18.2.2', 'pruned'), historical)
             self.assertIn(('18.2.2', 'upstream'), historical)
-            profile = next(p for p in sample.required_profiles(self.catalog) if p['batch'] == 'discovery_schedule')
+            profile = next(p for p in sample.required_profiles(self.catalog) if p['batch'] == 'network_faults')
             plan = self.plan(release='18.2.2', source='pruned', profiles=profile['id'])
             self.assertEqual(plan['images']['eligibility'], 'artifact_unavailable')
             self.assertNotIn('reference', plan['images'])
@@ -703,7 +703,8 @@ class SelectionTests(unittest.TestCase):
                 self.assertEqual(selection['snapshot'][key], chunks[0]['selection']['snapshot'][key] + value)
             for plan in bundle['runs']:
                 for e in plan['entries']:
-                    if e['id'] not in plan.get('directed', []):
+                    # An entry with excluded parents earns no start.
+                    if e['id'] not in plan.get('directed', []) and not plan['contracts'][e['id']]['excluded']:
                         key = sample.selection_key(e)
                         earlier[key] = earlier.get(key, 0) + 1
         self.assertEqual(first['maximum_runner_minutes'], 5 + 15 + 120 * sample.CHUNKS + 15)
@@ -952,20 +953,6 @@ class ExecutionControls(unittest.TestCase):
         self.assertTrue(all(e['native_started'] for e in result['entries']))
         self.assertEqual(result['plan']['scope'], 'flaky_discovery_sample_not_support')
 
-    def test_characterization_preserves_first_observation_and_requires_all_controls(self):
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory)/'native.log'
-            cases = sorted(executor.SCHEDULE_CASES)
-            text = ''.join(json.dumps({'case':c,'code':0,'out':'[]'}) + '\n' for c in cases)
-            path.write_text(text)
-            self.assertEqual(set(executor.characterization(path)), set(cases))
-            path.write_text(text + json.dumps({'case':cases[0],'code':22,'out':'[]'}))
-            with self.assertRaises(ValueError):
-                executor.characterization(path)
-            path.write_text('\n'.join(text.splitlines()[1:]))
-            with self.assertRaises(ValueError):
-                executor.characterization(path)
-
     def frozen(self, batch, release='19.2.8', source='upstream', network=None, parent=None):
         item = next(e for e in sample.candidates(self.catalog).values()
                     if e['profile']['batch'] == batch and (parent is None or parent in e['tests']) and
@@ -1016,7 +1003,7 @@ class ExecutionControls(unittest.TestCase):
             'TestMessengerClientProfileUnreachableMonitor': [''],
             'TestMessengerClientProfileModeRejection': ['monitors'],
         })
-        cases = contracts.expectations({}, ['TestRADOSMutationContracts', 'TestMessengerClientProfileCRC'], 'bridge')
+        cases = contracts.expectations(['TestRADOSMutationContracts', 'TestMessengerClientProfileCRC'], 'bridge')
         self.assertEqual(cases['TestRADOSMutationContracts']['subtests'], [''])
         self.assertEqual(cases['TestMessengerClientProfileCRC']['subtests'], ['bridge'])
 
@@ -1108,12 +1095,12 @@ class ExecutionControls(unittest.TestCase):
                     self.assertEqual(len(list(contracts.eligible(plan))), 1)
 
     def test_no_eligible_work_has_no_native_credit_and_no_pulls(self):
-        plan = self.frozen('cephfs_authorization_isolation', '19.2.3', 'pruned')
+        plan = self.frozen('clock_offset', '18.2.2', 'pruned')
         code, result, calls = self.run_control(plan=plan)
         self.assertEqual((code, calls, result['classification']), (0, [], 'no_eligible_work'))
         self.assertFalse(result['advances'])
-        self.assertEqual(result['exclusions'][0]['parent'], 'TestCephFSAuthorizationIsolation')
-        matched = self.frozen('cephfs_authorization_isolation', '19.2.2', 'pruned')
+        self.assertEqual(result['exclusions'][0]['parent'], 'TestClockOffsetMonitors')
+        matched = self.frozen('clock_offset', '18.2.4', 'pruned')
         self.assertEqual(len(list(contracts.eligible(matched))), 1)
         plan['mode'] = 'targeted'
         with self.assertRaises(ValueError):
@@ -1130,42 +1117,6 @@ class ExecutionControls(unittest.TestCase):
         for log in ('unsupported', row + '\n' + row, row.replace('false', '0')):
             self.assertNotEqual(self.run_control(plan=plan, native_log=log)[0], 0)
         self.assertNotEqual(self.run_control('native', plan=plan, native_log=row)[0], 0)
-
-    def test_schedule_match_is_bound_to_build_and_all_controls(self):
-        for version, (build, empty) in contracts.SCHEDULE_BUILDS.items():
-            rule = contracts.expectations({'release': version}, [contracts.SCHEDULE])[contracts.SCHEDULE]
-            identity = 'ceph version ' + version + ' (' + build + ') squid (stable)'
-            cases = {name: {'exit_code': empty if 'empty-invalid' in name else
-                            22 if 'present-invalid' in name else 0} for name in executor.SCHEDULE_CASES}
-            self.assertEqual(contracts.schedule_verdict(rule, cases, identity, identity),
-                             'known_defect' if empty == 0 else 'matched_refusal')
-            self.assertEqual(contracts.schedule_verdict(rule, cases, identity, 'other'), 'build_mismatch')
-            for name in cases:
-                wrong = cases | {name: {'exit_code': 13}}
-                self.assertEqual(contracts.schedule_verdict(rule, wrong, identity, identity), 'unexpected_behavior')
-
-    def test_a_passing_schedule_entry_without_a_build_rule_stays_passed(self):
-        # observed records that no rule exists for the build; it compares
-        # nothing, so it is neither a characterization nor a difference.
-        plan = self.frozen('discovery_schedule', '20.2.5')
-        rule, = plan['contracts'].values()
-        self.assertEqual(rule['expectations'], {contracts.SCHEDULE: {'operation': 'rbd_schedule_remove'}})
-        identity = 'ceph version 20.2.5 (' + '0' * 40 + ') tentacle (stable)'
-        log = '\n'.join(json.dumps({'case': c, 'code': 22 if 'invalid' in c else 0,
-                                    'out': identity if c == 'version' else '[]'})
-                        for c in sorted(executor.SCHEDULE_CASES))
-        code, result, _ = self.run_control(plan=plan, native_log=log, native_build=identity)
-        record, = result['entries']
-        self.assertEqual((code, result['classification']), (0, 'passed'))
-        self.assertEqual(record['classification'], 'passed')
-        self.assertEqual(record['observations'], {contracts.SCHEDULE: 'observed'})
-        # A matched rule on its own build is still a characterization.
-        matched = self.frozen('discovery_schedule', '19.2.3')
-        identity = 'ceph version 19.2.3 (' + contracts.SCHEDULE_BUILDS['19.2.3'][0] + ') squid (stable)'
-        log = log.replace('20.2.5 (' + '0' * 40 + ') tentacle', '19.2.3 (' + contracts.SCHEDULE_BUILDS['19.2.3'][0] + ') squid')
-        code, result, _ = self.run_control(plan=matched, native_log=log, native_build=identity)
-        self.assertEqual((code, result['classification']), (0, 'completed_with_differences'))
-        self.assertEqual(result['entries'][0]['observations'], {contracts.SCHEDULE: 'matched_refusal'})
 
     def test_cpu_baseline_requires_actual_loader_evidence(self):
         for text, want in [('x86-64-v3 (supported, searched)', True), ('x86-64-v2 (supported, searched)', False)]:
@@ -1295,7 +1246,7 @@ class CounterTests(unittest.TestCase):
             self.receipt([a, b, c], [started(a, 30), started(b, None), started(c, native_started=False)]),
             # A failed or timed-out native attempt still started.
             self.receipt([a], [dict(started(a, 50), classification='native-test-failure')], execution='2-1'),
-            # A directed characterization, a targeted reproduction and a
+            # A directed draw, a targeted reproduction and a
             # parent-only discovery cell of the earlier schema add nothing.
             self.receipt([a], [started(a, 5)], execution='3-1', directed=[a['id']]),
             self.receipt([a], [started(a, 5)], mode='targeted', execution='4-1'),
@@ -1346,13 +1297,18 @@ class CounterTests(unittest.TestCase):
     def test_review_overlap_can_put_a_group_over_budget(self):
         cells = [('20.2.5', 'pruned'), ('19.2.7', 'upstream'), ('19.2.2', 'upstream')]
         rgw = sample.patch_entries(self.catalog, '19.2.7')[0]
-        discovery = sample.patch_entries(self.catalog, '19.2.2')[0]
         key = sample.selection_key(rgw)
+        # A directed entry outside the group adds its time to the third cell.
+        other = next(e for k, e in self.items.items() if k != key and not sample.optional_roles(e)
+                     and not sample.once_per_draw(e))
+        patch_entries = sample.patch_entries
         rows = {k: {'baseline': int(k != key), 'attempts': 1, 'timed_attempts': 1,
                     'native_seconds': 1150 if k == key else 60} for k in self.items}
-        exact = {'19.2.7/upstream/' + rgw['id']: 1180, '19.2.2/upstream/' + discovery['id']: 200}
+        exact = {'19.2.7/upstream/' + rgw['id']: 1180, '19.2.2/upstream/' + other['id']: 200}
         projection = {'counters': rows, 'directed_seconds': exact}
         with mock.patch.object(sample, 'read_counters', return_value=('read', projection)), \
+                mock.patch.object(sample, 'patch_entries', side_effect=lambda catalog, version: (
+                    [other] if version == '19.2.2' else patch_entries(catalog, version))), \
                 mock.patch.object(sample, 'draw_cells', return_value=cells):
             def draw():
                 return sample.sample_plan(self.catalog, SHA, 'sample', NOW, seed='boundary',

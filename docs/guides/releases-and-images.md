@@ -106,7 +106,8 @@ Quincy lacks PG primary overrides and standby isolation between CephFS
 filesystems. A second filesystem is refused. On 17.2.0 through 17.2.7
 `rbd pool init` leaves the completed validation in `rbd_info`. Starting
 with 17.2.8, the fixture requires `rbd_trash` as well as the RBD application
-tag. The encrypted RBD clone
+tag. The
+[`rbd_encrypted_clone_flatten`](https://github.com/JSYoo5B/ceph-experiments/tree/main/experiments/rbd_encrypted_clone_flatten)
 experiment distinguishes refusal to format a child from a flatten result.
 RGW policy deletion returns HTTP 200 and notification samples cannot use
 `topic dump`.
@@ -132,7 +133,7 @@ only what has been run on it is known:
   [Known release issues](known-release-issues.md#cephx-key-types-before-tentacle-2024).
   The key-type tests run the official 20.2.3 image.
 - Other patches, such as Tentacle 20.2.4 and Squid 19.2.5, appear as fixed or
-  affected releases in the known issues and the experiment cases, and
+  affected releases in the known issues and in [ceph-experiments](https://github.com/JSYoo5B/ceph-experiments), and
   a Periodic sample can draw release-matrix tests on them, from the pruned
   aggregate or the upstream image (see
   [Periodic runs](../contributing/ci.md#periodic-runs)). On 19.2.5 it also
@@ -696,7 +697,7 @@ have mixed releases, and each establishes only what it observed:
 | [Rolling upgrade from Squid to Tentacle](#rolling-upgrade-from-squid-to-tentacle) (`TestRollingUpgradeSquidToTentacle`, `TestRollingUpgradeResumesAfterInterruptions`) | MONs, MGR and OSDs moved one at a time from 19.2.5 to 20.2.4; the fixture's CLI and client toolkit stay on 19.2.5 | Acknowledged writes read back and new writes are acknowledged after every step, and an interrupted upgrade resumes forward |
 | [Other release pairs](#other-release-pairs) (`TestRollingUpgradeSquidToUmbrella`, `TestRollingUpgradeTentaclePatch`, `TestRollingUpgradeRefusesThreeReleases`) | MONs, MGR and OSDs moved one at a time from 19.2.8 to 21.2.2 and from 20.2.3 to 20.2.6; one MON of an 18.2.8 cluster refused on 21.2.2 and moved to 20.2.6 | The checks of the previous row for the two completed upgrades, and recovery of a MON after a refused version gap |
 | RGW incremental sync timing profile (`TestRGWTopologyStartupTimingEffectiveValues`, `TestRGWStartupPollTimingProfile`) | 19.2.5 essential and client role images with a 20.2.4 rgw image | `TimingProfile.IncrementalSync` is accepted because the gateway's `radosgw` is 20.2.4, although the cluster reports 19.2.5, and its effective values reach the gateways. In the same run the workload of `TestRGWStartupPollTimingProfile` failed afterwards: a second PUT of an object answered 403 `AccessDenied` on this pair |
-| Legacy replication destination readback (`internal/integration/experiments/rgw_legacy_replication_destination/README.md`) (`TestLegacyReplicationDestination`, an experiment case) | A 19.2.5 cluster and writer RGW, with a second RGW reader on that same cluster from the selected image | Only the readback of a replication destination stored by the 19.2.5 writer: a 20.2.2 reader doubled the ARN prefix (`REPRODUCED`) and a 20.2.4 reader returned the original destination (`NOT_REPRODUCED`). It does not exercise inter-zone object transfer |
+| Legacy replication destination readback (the [`rgw_legacy_replication_destination`](https://github.com/JSYoo5B/ceph-experiments/tree/main/experiments/rgw_legacy_replication_destination) experiment) | A 19.2.5 cluster and writer RGW, with a second RGW reader on that same cluster from the selected image | Only the readback of a replication destination stored by the 19.2.5 writer: a 20.2.2 reader doubled the ARN prefix (`REPRODUCED`) and a 20.2.4 reader returned the original destination (`NOT_REPRODUCED`). It does not exercise inter-zone object transfer |
 
 The reverse pairing, a 20.2.4 cluster with a 19.2.5 rgw image, does not
 start: `multisite.Run` fails before any gateway starts, because the 19.2.5

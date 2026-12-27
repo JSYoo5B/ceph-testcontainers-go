@@ -29,8 +29,8 @@ func rgwSyncTagOwnerClass(t *testing.T, f *harness.RGWSyncTranslationFixture) {
 	destB := f.DestB
 	body := f.Body
 	t.Run("tag_owner_class", func(t *testing.T) {
-		// A single pipe proves tag/owner/class provisioning independently of
-		// the overlapping native priority selection tested above.
+		// A single pipe proves tag/owner/class provisioning without relying on
+		// the priority between overlapping pipes.
 		const input, output, other = "/tc-sync-tags-input", "/tc-sync-tags-output", "/tc-sync-tags-other"
 		for _, bucket := range []string{input, other} {
 			a.Request(t, ctx, http.MethodPut, bucket, body, http.StatusOK)

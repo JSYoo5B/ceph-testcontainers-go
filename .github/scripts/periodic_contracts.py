@@ -1,12 +1,10 @@
 """Parent-level applicability and native observations for Periodic runs."""
 from functools import cache
 import json
-import re
 
 import in_test_images as images
 from run_image_matrix import QUINCY
 
-SCHEDULE = 'TestDiscoveryTrashScheduleBoundary'
 NEGATIVE_CONTROLS = {'TestAuthCiphersWithoutKeyTypeOption', 'TestMessengerClientProfileWithoutKeyTypes'}
 # Only profiles requesting AES256K probe the option. The managers case of
 # ModeRejection asks for AES directly and makes no capability observation.
@@ -50,12 +48,6 @@ RELEASE_LIMITED_PARENTS['TestCephFSClientMetrics'] = (
 RELEASE_LIMITED_PARENTS['TestRGWWebIdentity'] = (
     QUINCY + ('18.2.0', '18.2.1', '18.2.2', '18.2.4', '18.2.5', '18.2.6', '18.2.7'),
     'an RGW that finds the signing key by its registered thumbprint')
-# The client and control images must both report the observed build. The
-# empty-policy removals are the only varying cases in this experiment.
-SCHEDULE_BUILDS = {
-    '19.2.2': ('0eceb0defba60152a8182f7bd87d164b639885b8', 0),
-    '19.2.3': ('c92aebb279828e9c3c1f5d24613efca272649e62', 22),
-}
 
 
 @cache
@@ -117,20 +109,13 @@ def release_exclusions(release, batch, parents):
     return result
 
 
-def expectations(plan, tests, network=''):
+def expectations(tests, network=''):
     cases = {name: [''] for name in KEY_TYPE_PARENTS}
     cases.update(TestMessengerClientProfileAddressFamilies=['ipv6', 'ipv4-mapped'],
                  TestMessengerClientProfileModeRejection=['monitors'],
                  TestMessengerClientProfileCRC=[network] if network else ['host', 'bridge'])
-    rules = {name: {'capability': KEY_TYPE, 'subtests': cases[name]}
-             for name in sorted(set(tests).intersection(cases))}
-    if SCHEDULE in tests:
-        rule = {'operation': 'rbd_schedule_remove'}
-        if plan['release'] in SCHEDULE_BUILDS:
-            build, code = SCHEDULE_BUILDS[plan['release']]
-            rule.update(build=build, empty_invalid_exit=code)
-        rules[SCHEDULE] = rule
-    return rules
+    return {name: {'capability': KEY_TYPE, 'subtests': cases[name]}
+            for name in sorted(set(tests).intersection(cases))}
 
 
 def contract(plan, item):
@@ -139,7 +124,7 @@ def contract(plan, item):
     tests = sorted(set(item['tests']) - omitted)
     if omitted and tests and item['profile']['checker'] != 'none':
         raise ValueError('cannot split a checked suite')
-    return {'excluded': excluded, 'tests': tests, 'expectations': expectations(plan, tests, item['network'])}
+    return {'excluded': excluded, 'tests': tests, 'expectations': expectations(tests, item['network'])}
 
 
 def freeze(plan):
@@ -169,7 +154,7 @@ def validate(plan):
         omitted = {e['parent'] for e in rule['excluded']}
         tests = sorted(set(item['tests']) - omitted)
         if (not omitted <= set(item['tests']) or rule['tests'] != tests
-                or rule['expectations'] != expectations(plan, tests, item['network'])):
+                or rule['expectations'] != expectations(tests, item['network'])):
             raise ValueError('sample contract changed parent coverage or native expectations')
 
 
@@ -203,18 +188,3 @@ def capability(log, parent, rule):
     if parent in NEGATIVE_CONTROLS and supported:
         raise ValueError('negative control gained key type support')
     return 'supported' if supported else 'unsupported_capability'
-
-
-def schedule_verdict(rule, cases, native_build, client_version):
-    if not native_build or client_version != native_build:
-        return 'build_mismatch'
-    if 'build' not in rule:
-        return 'observed'
-    if not re.fullmatch(r'ceph version [^ ]+ \(' + rule['build'] + r'\).*', native_build):
-        return 'build_mismatch'
-    for name, case in cases.items():
-        expected = (rule['empty_invalid_exit'] if 'empty-invalid-' in name else
-                    22 if 'present-invalid-' in name else 0)
-        if case['exit_code'] != expected:
-            return 'unexpected_behavior'
-    return 'known_defect' if rule['empty_invalid_exit'] == 0 else 'matched_refusal'

@@ -105,9 +105,6 @@ RETRY_SETTLE_SECONDS = 120
 # compiles the export data of every dependency.
 INTEGRATION_ROOT = "./internal/integration"
 INTEGRATION_HARNESS = ("internal/integration/harness",)
-# Experiment case packages: cross-build characterizations and upstream bug
-# reproducers, one package per case directory.
-EXPERIMENTS_ROOT = INTEGRATION_ROOT + "/experiments"
 DECLARATION_TIMEOUT_SECONDS = 600
 
 
@@ -1074,32 +1071,15 @@ def coverage_difference(required, actual):
             "extra": sorted((actual - required).elements(), key=key)}
 
 
-def experiment_case_directory(package):
-    """The directory of an experiment case package, or None.
-
-    Each case under internal/integration/experiments is one package that owns
-    its test files, case-local helpers and manual, so any change inside it is
-    a change to the case."""
-    if package.startswith(EXPERIMENTS_ROOT + "/"):
-        return package[len("./"):] + "/"
-    return None
-
-
 def select_changed_plan(plan, changed):
     """Keep only the batches whose own test files a change touched.
 
     This is the pull request scope of the categories that do not gate every
     merge. A change to a shared helper, a public package or anything else
     selects nothing here. Scheduled Periodic can sample these batches.
-    Any change inside an experiment case directory selects that case.
     """
     changed = {path.strip() for path in changed if path.strip()}
-
-    def touched(profile):
-        case = experiment_case_directory(profile.get("package", ""))
-        return bool(changed & set(profile["sources"])) or (case is not None and any(path.startswith(case) for path in changed))
-
-    selected = [profile for profile in plan["include"] if touched(profile)]
+    selected = [profile for profile in plan["include"] if changed & set(profile["sources"])]
     return {**plan, "include": selected, "selected_scope": "changed",
             "changed_files": sorted(changed), "selected_profiles": len(selected)}
 
@@ -1782,8 +1762,6 @@ def matrix_tags(profile, tags):
 DIAGNOSTIC_EXCLUSIONS = {
     "TestAuthCiphersWithoutKeyTypeOption": "pins Tentacle 20.2.3",
     "TestMessengerClientProfileWithoutKeyTypes": "pins Tentacle 20.2.3",
-    "TestCephFSAuthorizationIsolation": "pins Squid 19.2.2",
-    "TestRGWSinglePartMultipartNumberedRead": "pins 19.1.0",
     "TestDashboardEssentialMGRRefused": "requires a minimal essential image without Dashboard",
 }
 

@@ -309,8 +309,9 @@ runs the recipe for both modes. What the recipe relies on:
   operator.
 
 What RGW answers when the token is revoked or the KMS is cut, and how key
-deletion differs between releases, is recorded by the experiment case
-`rgw_kms_failure_modes`.
+deletion differs between releases, is recorded by the
+[`rgw_kms_failure_modes`](https://github.com/JSYoo5B/ceph-experiments/tree/main/experiments/rgw_kms_failure_modes)
+experiment.
 
 ## Observe and limit one SUT-created bucket
 

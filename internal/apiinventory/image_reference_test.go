@@ -112,47 +112,6 @@ func trackedFiles(directory string) ([]string, error) {
 	return files, nil
 }
 
-// A known-defect experiment case runs on its package-level image variable.
-// Its default is the release tag of an image that reproduces the defect, so
-// that the case follows a rebuild of that release; a caller injects any
-// other reference at build time.
-func TestExperimentCaseDefaultsAreReleaseTags(t *testing.T) {
-	directory := filepath.Join(root, "internal", "integration", "experiments")
-	cases, err := os.ReadDir(directory)
-	if err != nil {
-		t.Fatal(err)
-	}
-	found := 0
-	for _, entry := range cases {
-		if !entry.IsDir() {
-			continue
-		}
-		files, err := filepath.Glob(filepath.Join(directory, entry.Name(), "*_test.go"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, file := range files {
-			src, err := os.ReadFile(file)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defaults, err := imageDefaults(file, src)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, d := range defaults {
-				found++
-				if d.problem != "" {
-					t.Errorf("%s:%d: the default of image %s", filepath.ToSlash(strings.TrimPrefix(file, root+string(filepath.Separator))), d.line, d.problem)
-				}
-			}
-		}
-	}
-	if found == 0 {
-		t.Fatal("no experiment case declares an image variable; the check found nothing to check")
-	}
-}
-
 // digestValue is a digest value wherever it stands: after an "@" in a
 // reference, alone as an image ID, or as a value of a list. A shortened one
 // (sha256:2e57651a…, from seven digits up) is matched too, since it names
@@ -450,79 +409,6 @@ func stringConstant(expr ast.Expr) (string, bool) {
 	return "", false
 }
 
-type imageDefault struct {
-	line    int
-	problem string
-}
-
-// imageDefaults returns the package-level image variables of one Go file,
-// each with what is wrong with its default, if anything.
-func imageDefaults(name string, src []byte) ([]imageDefault, error) {
-	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, name, src, parser.SkipObjectResolution)
-	if err != nil {
-		return nil, err
-	}
-	var defaults []imageDefault
-	for _, decl := range file.Decls {
-		gen, ok := decl.(*ast.GenDecl)
-		if !ok || gen.Tok != token.VAR {
-			continue
-		}
-		for _, spec := range gen.Specs {
-			vs := spec.(*ast.ValueSpec)
-			for i, ident := range vs.Names {
-				if ident.Name != "image" {
-					continue
-				}
-				d := imageDefault{line: fset.PositionFor(ident.Pos(), false).Line}
-				// One value per name; a missing value, or one call that
-				// initializes several names, is no string constant.
-				if len(vs.Values) != len(vs.Names) {
-					d.problem = "is not a string constant"
-				} else if value, ok := stringConstant(vs.Values[i]); !ok {
-					d.problem = "is not a string constant"
-				} else {
-					d.problem = releaseTagProblem(value)
-				}
-				defaults = append(defaults, d)
-			}
-		}
-	}
-	return defaults, nil
-}
-
-// releaseTag is the tag of a Ceph release image: the upstream v<release>,
-// or the <variant>-<release> of a published role image, whose repository
-// names the role.
-var releaseTag = regexp.MustCompile(`^(?:v[0-9]+\.[0-9]+\.[0-9]+|[a-z]+-[0-9]+\.[0-9]+\.[0-9]+)$`)
-
-// releaseTagProblem says why reference is not an image named by a release
-// tag, or returns "" when it is.
-func releaseTagProblem(reference string) string {
-	if reference == "" {
-		return "is empty"
-	}
-	if name, digest, ok := strings.Cut(reference, "@"); ok {
-		return strconv.Quote(reference) + " names the digest " + strconv.Quote(digest) + " of " + strconv.Quote(name) +
-			"; use the release tag (AGENTS.md, Image references)"
-	}
-	// The tag follows the last colon of the last path component; a colon
-	// before a slash belongs to a registry port.
-	slash := strings.LastIndexByte(reference, '/')
-	if slash < 0 {
-		return strconv.Quote(reference) + " is not an image of a registry: it is a local image or an image ID"
-	}
-	repository, tag, ok := strings.Cut(reference[slash+1:], ":")
-	if !ok || repository == "" {
-		return strconv.Quote(reference) + " has no tag"
-	}
-	if !releaseTag.MatchString(tag) {
-		return strconv.Quote(reference) + " has the tag " + strconv.Quote(tag) + ", which is not a release tag (v<release> or <variant>-<release>)"
-	}
-	return ""
-}
-
 func TestImageDigestProblems(t *testing.T) {
 	real := strings.Repeat("0123456789abcdef", 4)
 	long := strings.Repeat("0123456789abcdef", 8)
@@ -712,61 +598,5 @@ func TestProblemsNameThePhysicalLine(t *testing.T) {
 	got := imageDigestProblems("case_test.go", []byte(src))
 	if len(got) != 1 || !strings.HasPrefix(got[0], "case_test.go:4: builds the digest sha256:"+real) {
 		t.Errorf("problems = %q, want one on case_test.go:4", got)
-	}
-	defaults, err := imageDefaults("case_test.go", []byte(src))
-	if err != nil || len(defaults) != 1 || defaults[0].line != 4 || !strings.Contains(defaults[0].problem, "names the digest") {
-		t.Errorf("defaults = %+v, %v, want one refused default on line 4", defaults, err)
-	}
-}
-
-func TestImageDefaults(t *testing.T) {
-	real := strings.Repeat("0123456789abcdef", 4)
-	for name, tc := range map[string]struct {
-		decl string
-		want string // a part of the problem; "" for an accepted default
-	}{
-		"published aggregate":  {`var image = "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-20.2.4"`, ""},
-		"upstream release":     {`var image = "quay.io/ceph/ceph:v19.1.0"`, ""},
-		"role with a hyphen":   {`var image = "ghcr.io/o/r-rbd-aux:official-20.2.4"`, ""},
-		"role in the tag":      {`var image = "ghcr.io/o/r:official-20.2.4-all"`, "not a release tag"},
-		"registry with a port": {`var image = "registry.example:5000/ceph/ceph:v20.2.4"`, ""},
-		"concatenated tag":     {`var image = "quay.io/ceph/ceph:" + "v20.2.5"`, ""},
-		"grouped declaration":  {"var (\n\tother = 1\n\timage = \"quay.io/ceph/ceph:v20.2.5\"\n)", ""},
-		"digest":               {`var image = "ghcr.io/o/r@sha256:` + real + `"`, "names the digest"},
-		"tag and digest":       {`var image = "quay.io/ceph/ceph:v20.2.4@sha256:` + real + `"`, "names the digest"},
-		"split digest":         {`var image = "ghcr.io/o/r@sha256:" + "` + real + `"`, "names the digest"},
-		"synthetic digest":     {`var image = "ghcr.io/o/r@sha256:` + strings.Repeat("a", 64) + `"`, "names the digest"},
-		"truncated digest":     {`var image = "ghcr.io/o/r@sha256:` + real[:12] + `"`, "names the digest"},
-		"image ID":             {`var image = "sha256:` + real + `"`, "not an image of a registry"},
-		"short image ID":       {`var image = "2e57651a5aa7"`, "not an image of a registry"},
-		"no tag":               {`var image = "quay.io/ceph/ceph"`, "has no tag"},
-		"port but no tag":      {`var image = "registry.example:5000/ceph/ceph"`, "has no tag"},
-		"local image":          {`var image = "ceph:v20.2.4"`, "not an image of a registry"},
-		"moving tag":           {`var image = "quay.io/ceph/ceph:latest"`, "not a release tag"},
-		"major only":           {`var image = "quay.io/ceph/ceph:v20"`, "not a release tag"},
-		"empty tag":            {`var image = "quay.io/ceph/ceph:"`, "not a release tag"},
-		"empty":                {`var image = ""`, "is empty"},
-		"no default":           {`var image string`, "not a string constant"},
-		"computed":             {"var image = defaultImage()\n\nfunc defaultImage() string { return \"\" }", "not a string constant"},
-		"named constant":       {"const tag = \"quay.io/ceph/ceph:v20.2.5\"\n\nvar image = tag", "not a string constant"},
-		"two names, one call":  {"var image, other = pair()\n\nfunc pair() (string, string) { return \"\", \"\" }", "not a string constant"},
-	} {
-		defaults, err := imageDefaults("case_test.go", []byte("package p\n\n"+tc.decl+"\n"))
-		if err != nil {
-			t.Errorf("%s: %v", name, err)
-			continue
-		}
-		if len(defaults) != 1 {
-			t.Errorf("%s: %d image variables, want 1", name, len(defaults))
-			continue
-		}
-		if got := defaults[0].problem; tc.want == "" && got != "" || tc.want != "" && !strings.Contains(got, tc.want) {
-			t.Errorf("%s: problem %q, want %q", name, got, tc.want)
-		}
-	}
-	// Only the package-level variable is the case's input.
-	local := "package p\n\nfunc f() { var image = \"sha256:x\"; _ = image }\n\nconst image2 = \"r@sha256:x\"\n"
-	if defaults, err := imageDefaults("case_test.go", []byte(local)); err != nil || len(defaults) != 0 {
-		t.Errorf("a local variable and another name: %v, %v", defaults, err)
 	}
 }
