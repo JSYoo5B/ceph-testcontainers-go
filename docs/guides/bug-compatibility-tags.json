@@ -18,6 +18,15 @@
         "rgw/multisite/forward_signing.go",
         "rgw/multisite/forward_signing_ceph_bug_74579.go"
       ]
+    },
+    {
+      "tag": "ceph_bug_55304",
+      "tracker": "https://tracker.ceph.com/issues/55304",
+      "status": "supported",
+      "sources": [
+        "ceph/manager_pool.go",
+        "ceph/manager_pool_ceph_bug_55304.go"
+      ]
     }
   ],
   "conflicts": []

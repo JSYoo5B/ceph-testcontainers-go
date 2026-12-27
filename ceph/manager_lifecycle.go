@@ -156,7 +156,7 @@ func (t monitorTopology) startManager(ctx context.Context, name string, launch m
 		return mgr, err
 	}
 	mgr.Container, err = t.runDaemon(ctx, daemonImage, append([]testcontainers.ContainerCustomizer{t.adminClient(), t.quorumMember("mgr." + name), t.osds.startup.ownedLabel(),
-		testcontainers.WithEntrypoint("/bin/sh", "/tc/mgr.sh"), testcontainers.WithCmd(),
+		testcontainers.WithEntrypoint("/bin/sh", "/tc/mgr.sh"), testcontainers.WithCmd(t.settings.managerPoolArgs(name)...),
 		testcontainers.WithEnv(map[string]string{"CEPH_MGR_ID": name}),
 		testcontainers.WithFiles(scriptFile("mgr"), textFile("/etc/ceph/mgr.keyring", key, 0o600)),
 		testcontainers.WithWaitStrategy(wait.ForExec([]string{"test", "-S", adminSocketPath("mgr." + name)}).WithStartupTimeout(t.settings.startupTimeout)),
@@ -166,6 +166,19 @@ func (t monitorTopology) startManager(ctx context.Context, name string, launch m
 		t.roster.recordInitialManager(mgr.Container)
 	}
 	return mgr, withStartupContext(ctx, "", err, startupTarget{"mgr." + name, mgr.Container})
+}
+
+// Leave the native precedence of any caller setting intact.
+func (o options) managerPoolArgs(name string) []string {
+	if !disableManagerPool {
+		return nil
+	}
+	for _, section := range o.userConfig {
+		if (section.name == "global" || section.name == "mgr" || section.name == "mgr."+name) && userConfigSets([]userConfigSection{section}, "mgr_pool") {
+			return nil
+		}
+	}
+	return []string{"--mgr-pool=false"}
 }
 
 // managerProbeRemovalTimeout bounds the removal of a MGR image release probe.

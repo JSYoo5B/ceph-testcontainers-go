@@ -37,6 +37,30 @@ For example, if a custom 19.2.6 fixes CLI bootstrap but still corrupts the forwa
 | --- | --- | --- | --- |
 | [`ceph_bug_79803`](#ceph_bug_79803) | Ceph Tracker 79803 | Squid 19.2.6 | `rgw/multisite` signs its `radosgw-admin` requests with AWS signature version 2 |
 | [`ceph_bug_74579`](#ceph_bug_74579) | Ceph Tracker 74579 | Squid 19.2.6 | Secondary multisite gateways sign outbound S3 requests with AWS signature version 2 |
+| [`ceph_bug_55304`](#ceph_bug_55304) | Ceph Tracker 55304 | Quincy 17.2.2 | Start MGRs without module database storage |
+
+### `ceph_bug_55304`
+
+The MGR can abort with `std::regex_error` in `libcephsqlite` when
+`devicehealth` opens its module database. An OSD can already be up when
+this happens. Disabling device monitoring alone leaves the database open
+attempt in place. A probe would have to risk losing the active manager.
+
+Use `-tags=ceph_bug_55304` for a build with Ceph Tracker 55304. It starts
+each manager with `--mgr-pool=false` unless the caller sets `mgr_pool` in
+`[global]`, `[mgr]` or that manager's section. This leaves database-backed
+module operations unavailable. It does not change OSD configuration or
+the success criteria for cluster and service I/O. Omit the tag to keep
+Ceph's own policy. One binary makes this choice for every cluster, so
+use separate builds to compare ordinary and affected targets.
+
+On Linux amd64 the affected image is `quay.io/ceph/ceph:v17.2.2`
+(`b6e46b8939c67a6cc754abb4d0ece3c8918eccc3`). The source fixes the
+range in `src/libcephsqlite.cc` in 17.2.3
+(`dff484dfc9e19a9819f375586300b3b79d80034d`). The same cluster check
+on upstream 17.2.0 and 17.2.1 ran without the tag despite the older
+expression. The result depends on the build. Check custom builds and
+other architectures separately.
 
 ### `ceph_bug_79803`
 
