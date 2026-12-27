@@ -261,7 +261,7 @@ lists renames as a deletion and an addition.
 | Periodic | workflow name and ref; explicit representative investigations add `-campaign` | Sample, targeted, full and storage runs wait in one group. They never cancel an executing run. The representative group is separate and bounded; it has no schedule. GitHub retains only one waiting run per group, so a later queued request can replace an earlier queued request. |
 | Topology, Multicluster, Recovery | as above, plus the run ID for a label other than `ci:full` | An unrelated label starts a run that skips its jobs and cancels nothing. |
 | Short | as above, plus the run ID for a label other than `ci:selected-batches` | Adding or removing `ci:selected-batches` replaces the run in progress. |
-| CI command | per caller job: PR number, head commit, selected profiles and release | An identical command waits for the one in progress; a third identical command replaces the waiting one, which ends cancelled. Different selections on one head run independently. A new commit on a PR cancels that PR's runs for earlier heads through [Superseded requested CI](#cancelling-requested-runs-of-an-earlier-head), not through the group. |
+| CI command | per runtime job: PR number, head commit, selected profiles and release, and the profile for a historical patch | An identical command waits for the one in progress; a third identical command replaces the waiting one, which ends cancelled. Different selections on one head run independently. A new commit on a PR cancels that PR's runs for earlier heads through [Superseded requested CI](#cancelling-requested-runs-of-an-earlier-head), not through the group. |
 | CI command (`Register`, `Gate`), Requested CI gate | the fixed name `required-requested-ci`, per job | Every job that publishes `Required requested CI` waits its turn and none is cancelled while it runs. A waiting job is replaced by a newer one (see [How the status is kept](#how-the-status-is-kept)). |
 | Superseded requested CI | none | A job only cancels runs for earlier heads of the PR that was pushed, so jobs can overlap. |
 | Required Short | `required-short-<PR number>` | Only a new run in the same group cancels the previous run. |
@@ -545,7 +545,7 @@ integration test packages and the harness.
 A collaborator can run chosen runtime batches on a pull request by commenting:
 
 ```text
-/ci run <batch|profile>... [on <release|codename|all>...]
+/ci run <batch|profile>... [on <release|codename|patch|all>...]
 ```
 
 For example, `/ci run rbd_mirror_bandwidth network_faults on squid` runs two
@@ -557,8 +557,11 @@ batches on Squid 19.2.8 role images. The run is added beside the usual checks.
   blanks or commas. Any runtime category and the optional batches are
   allowed; `code` batches are refused. Duplicates run once.
 - **Releases.** After `on`: a release (`20.2.6`), a codename (`tentacle`,
-  `squid`) or `all`. Without `on`, the current release. Each batch runs in its
-  default network mode.
+  `squid`) or `all`, which means every supported release. Without `on`, the
+  current release. Each batch runs in its default network mode.
+- **Historical patches.** The exact version of a patch that is not a supported
+  release, such as `18.2.8`
+  (see [Running on a historical patch](#running-on-a-historical-patch)).
 - **Validation.** Names are checked against the head commit's planner
   (`tag_scenarios.py vocabulary`). One unknown name refuses the whole command,
   and the reply lists every unknown name.
@@ -593,6 +596,7 @@ workflow and scripts from the protected default branch:
 | `Register` | `contents: read`, `pull-requests: write`, `statuses: write` | Only for `/ci require`, `/ci retry` and `/ci drop`: runs `required_ci.py register` on the default-branch checkout (see [Requiring requested CI before a merge](#requiring-requested-ci-before-a-merge)). |
 | `Acknowledge` | `contents: read`, `pull-requests: read`, `statuses: write` | Runs `superseded_ci.py check` on the default-branch checkout. Unless a push has replaced the recorded commit, sets a pending commit status on it and lets `Scenarios` start. |
 | `Scenarios <release>` | `contents: read` | Calls `tagged-runtime.yml` with category `selected` and the resolved profile IDs, once per release. |
+| `Historical <patch> <profile>` | `contents: read` | Checks out the recorded head and runs one profile on one historical patch. At most four run at once. |
 | `Report` | `contents: read`, `pull-requests: write`, `statuses: write` | Sets the final status and replies with the result, run link or refusal. |
 | `Gate` | `contents: read`, `pull-requests: write`, `statuses: write` | Only after the run of a required selection: runs `required_ci.py evaluate` on the default-branch checkout. |
 
@@ -614,15 +618,45 @@ python3 .github/scripts/ci_command.py select \
   --vocabulary artifacts/vocabulary.json
 ```
 
+#### Running on a historical patch
+
+Some behavior exists only in patches that are no longer supported. To check it,
+name the exact patch after `on`:
+
+```text
+/ci require short/cluster_fixtures/internal-integration-rgw rgw_notifications on 18.2.8
+```
+
+- **Which patches.** Those of the
+  [discovery catalogue](../../.github/ceph-discovery-images.json) that
+  Periodic uses, as the head commit has it. The `historical` list of
+  `tag_scenarios.py vocabulary` shows them. A codename or `all` never selects
+  one, and running one does not make it supported.
+- **How it runs.** Each profile runs in a job of its own with the scripts of
+  Periodic's targeted mode: the patch's aggregate image (`pruned`, or
+  `upstream` when there is no pruned one), its bug compatibility selection, the
+  check that `ceph --version` reports the patch, and the cleanup check. The job
+  summary shows the build and the cleanup result. A profile has 20 minutes of
+  native time, or less if it declares less. A runner storage stall fails the
+  job and is not retried.
+- **What is refused.** An unknown patch, a patch without an available image,
+  and a profile that the catalogue knows cannot run there completely, such as
+  one with a test that needs a later release, an optional role image or a
+  prepared kernel. Any of them refuses the whole command, and the reply gives
+  the reasons. A test that names an image of another release is found only
+  after compiling, so it fails the run.
+- **Result.** A command can combine patches and supported releases. It passes
+  only if every job of both kinds passes.
+
 ### Requiring requested CI before a merge
 
 `/ci run` is advisory: no merge depends on its result. To make a selection
 part of the merge decision of one pull request, a reviewer requires it:
 
 ```text
-/ci require <batch|profile>... [on <release|codename|all>...]
-/ci retry <batch|profile>... [on <release|codename|all>...]
-/ci drop <batch|profile>... [on <release|codename|all>...]
+/ci require <batch|profile>... [on <release|codename|patch|all>...]
+/ci retry <batch|profile>... [on <release|codename|patch|all>...]
+/ci drop <batch|profile>... [on <release|codename|patch|all>...]
 ```
 
 The names, releases, format and authorization are those of `/ci run`, and so
@@ -797,8 +831,8 @@ for, and a summary that names another commit, or that is missing although
 selections were required, means that the status is not this pull request's.
 Run the gate again before merging.
 
-The jobs that compile and run the pull request (`Validate` and
-`Scenarios`, and every job of the pull request workflows) hold a read-only
+The jobs that compile and run the pull request (`Validate`, `Scenarios` and
+`Historical`, and every job of the pull request workflows) hold a read-only
 token and can write neither a status nor a comment. Pull requests from forks
 cannot be given requirements, and their heads get the `success` of a pull
 request without any. As for every check of this repository, someone with

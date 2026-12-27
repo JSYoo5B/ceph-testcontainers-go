@@ -476,6 +476,37 @@ def cell_pools():
         historical += [(release, source) for source in available or ['pruned']]
     return sorted(supported), sorted(historical)
 
+def comment_patches(catalog, profiles):
+    """The catalogued patches that are no supported release, for a pull request
+    comment command (tag_scenarios.py vocabulary), oldest first. Each has the
+    image source that a targeted run uses, empty when it has none, and refused:
+    the given profiles that cannot run there completely, each with the reason.
+    A test that needs an image of another release is not known without
+    compiling, so it fails the run instead."""
+    tests = {p['id']: tags.selected_tests(catalog, p['package'], p['tags']) for p in profiles}
+    fixed = {}
+    for p in profiles:
+        optional = optional_roles({'profile': p})
+        parents = sorted(contracts.ESSENTIAL_ROLE_PARENTS.intersection(tests[p['id']]))
+        if p.get('kernel_clients') or p['batch'] == 'block_io':
+            fixed[p['id']] = 'needs the kernel preparation of a supported release run'
+        elif optional:
+            fixed[p['id']] = 'no aggregate image supplies the ' + ', '.join(optional) + ' role'
+        elif parents:
+            fixed[p['id']] = ', '.join(parents) + ' needs the essential role image'
+    patches = []
+    for release, row in sorted(patch_inventory().items(), key=lambda item: tuple(map(int, item[0].split('.')))):
+        if release in images.qualifying_versions():
+            continue
+        source = next((s for s in SOURCES if row['sources'][s]['eligibility'] == 'available'), '')
+        refused = dict(fixed)
+        for p in profiles:
+            limits = contracts.release_exclusions(release, p['batch'], tests[p['id']])
+            if limits:
+                refused.setdefault(p['id'], ', '.join(limit['parent'] for limit in limits) + ' needs ' + limits[0]['required'])
+        patches.append({'release': release, 'codename': row['codename'], 'source': source, 'refused': refused})
+    return patches
+
 def draw_cells(rng):
     supported, historical = cell_pools()
     first = rng.choice(supported)

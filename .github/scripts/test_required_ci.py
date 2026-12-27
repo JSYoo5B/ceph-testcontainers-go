@@ -219,6 +219,29 @@ class GateTests(Case):
         self.flow.finish(second, "success")
         self.assertGate(A, "success", "3 of 3")
 
+    def test_a_historical_selection_is_retried_and_dropped_beside_another(self):
+        other, _ = self.flow.command(10, "require", ["network_delay"])
+        self.flow.finish(other, "success")
+        reef, _ = self.flow.command(10, "require", ["network_delay"], ["18.2.8"])
+        self.assertGate(A, "pending", "1 of 2")
+        for outcome in ("failure", "cancelled", "skipped"):
+            self.flow.finish(reef, outcome)
+            self.assertGate(A, "failure", "1 of 2")
+            reef, decision = self.flow.command(10, "retry", ["network_delay"], ["18.2.8"])
+            self.assertEqual(decision, {"attempt": True, "run": True})
+            self.assertGate(A, "pending", "1 of 2")
+        self.flow.finish(reef, "success")
+        self.assertGate(A, "success", "2 of 2")
+        self.assertIn("`/ci retry network_delay on 18.2.8`", self.repository.summary(10))
+        self.repository.push(10, B)
+        self.flow.evaluate()
+        self.assertGate(B, "pending", "2 without a run on this head")
+        self.flow.command(10, "drop", ["network_delay"], ["18.2.8"])
+        self.assertGate(B, "pending", "0 of 1")
+        other, _ = self.flow.command(10, "retry", ["network_delay"])
+        self.flow.finish(other, "success")
+        self.assertGate(B, "success", "1 of 1")
+
     def test_a_new_push_does_not_inherit_the_success_of_the_old_head(self):
         request, _ = self.flow.command(10, "require", ["network_delay"])
         self.flow.finish(request, "success")

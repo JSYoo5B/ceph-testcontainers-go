@@ -246,6 +246,56 @@ class SelectTests(unittest.TestCase):
             with self.subTest(selector=selector):
                 self.assertFalse(command.select(self.request(["network_delay"], [selector]), self.vocabulary)["accepted"])
 
+    HISTORICAL = [
+        {"release": "18.2.4", "codename": "reef", "source": "upstream",
+         "refused": {"short-network_delay-0a1b2c3d": "TestX needs a later RGW"}},
+        {"release": "18.2.7", "codename": "reef", "source": "", "refused": {}},
+        {"release": "18.2.8", "codename": "reef", "source": "pruned", "refused": {}}]
+
+    def test_a_historical_patch_runs_only_by_its_exact_version_and_beside_the_releases(self):
+        self.vocabulary["historical"] = self.HISTORICAL
+        ids = ["multicluster-rbd_mirror_bandwidth-4e5f6a7b", "short-network_delay-0a1b2c3d"]
+        cells = [{"release": "18.2.8", "source": "pruned", "profile": identifier} for identifier in ids]
+        for selectors, releases, historical in (
+                (["18.2.8"], [], cells), (["18.2.8", "squid"], ["19.2.5"], cells),
+                (["all"], ["20.2.4", "19.2.5"], []), ([], ["20.2.4"], [])):
+            with self.subTest(selectors=selectors):
+                selected = command.select(self.request(["network_delay", "rbd_mirror_bandwidth"], selectors), self.vocabulary)
+                self.assertEqual((selected["accepted"], selected["releases"], selected["historical"]),
+                                 (True, releases, historical))
+        selected = command.select(self.request(["network_delay"], ["18.2.8", "squid"]), self.vocabulary)
+        self.assertTrue(selected["context"].endswith(": network_delay on 19.2.5 18.2.8"), selected["context"])
+        # A selection with the patch never queues behind one without it.
+        self.assertNotEqual(selected["key"], command.select(self.request(["network_delay"], ["squid"]), self.vocabulary)["key"])
+
+    def test_an_unknown_or_unavailable_patch_refuses_the_whole_command(self):
+        self.vocabulary["historical"] = self.HISTORICAL
+        for selectors, expected in (
+                (["18.2.3"], "`18.2.3` (supported: 20.2.4 tentacle, 19.2.5 squid, all; historical patches: 18.2.4, 18.2.7, 18.2.8)"),
+                (["reef"], "`reef` (supported:"), (["18.2.7"], "`18.2.7` has no available image"),
+                (["18.2.4"], "`short/network_delay/internal-integration` on 18.2.4: TestX needs a later RGW")):
+            with self.subTest(selectors=selectors):
+                selected = command.select(self.request(["network_delay", "rbd_mirror_bandwidth"],
+                                                       ["squid", "18.2.8", *selectors]), self.vocabulary)
+                self.assertEqual(set(selected), {"accepted", "reply"})
+                self.assertFalse(selected["accepted"])
+                self.assertTrue(selected["reply"].startswith("Nothing runs."))
+                self.assertIn(expected, selected["reply"])
+        # Another profile of the same patch runs.
+        self.assertTrue(command.select(self.request(["rbd_mirror_bandwidth"], ["18.2.4"]), self.vocabulary)["accepted"])
+        # A head whose planner predates the list has no historical patch.
+        del self.vocabulary["historical"]
+        self.assertIn("historical patches: none at this commit",
+                      command.select(self.request(["network_delay"], ["18.2.8"]), self.vocabulary)["reply"])
+
+    def test_more_historical_jobs_than_one_matrix_holds_are_refused(self):
+        self.vocabulary["historical"] = [{"release": "18.2." + str(patch), "codename": "reef", "source": "pruned", "refused": {}}
+                                         for patch in range(command.MAX_MATRIX // 2 + 1)]
+        patches = [entry["release"] for entry in self.vocabulary["historical"]]
+        names = ["network_delay", "rbd_mirror_bandwidth"]
+        self.assertIn("more than the 256 jobs", command.select(self.request(names, patches), self.vocabulary)["reply"])
+        self.assertEqual(len(command.select(self.request(names, patches[1:]), self.vocabulary)["historical"]), command.MAX_MATRIX)
+
     def test_the_concurrency_key_names_the_head_and_the_selection_not_its_spelling(self):
         first = command.select(self.request(["network_delay", "rbd_mirror_bandwidth"], ["squid"]), self.vocabulary)
         second = command.select(self.request(["multicluster-rbd_mirror_bandwidth-4e5f6a7b", "short/network_delay"],
@@ -360,6 +410,33 @@ class ReportTests(unittest.TestCase):
             result = command.report(accepted, validated, "success", "success", self.RUN, register, "skipped")
             self.assertTrue(result["reply"].startswith("CI command passed on"))
             self.assertNotIn("required-requested-ci", result["reply"])
+
+    def test_historical_and_release_jobs_must_both_pass(self):
+        accepted, validated = self.accepted(verb="require")
+        cells = json.dumps([{"release": "18.2.8", "source": "pruned", "profile": "short-network_delay-0a1b2c3d"}])
+        both = {**validated, "historical": cells}
+        only = {**both, "releases": "[]"}
+        for outputs, runtime, historical, outcome in (
+                (only, "skipped", "success", "success"), (both, "success", "success", "success"),
+                (validated, "success", "skipped", "success"), ({**validated, "historical": "[]"}, "success", "skipped", "success"),
+                (both, "success", "failure", "failure"), (both, "failure", "success", "failure"),
+                (both, "cancelled", "failure", "failure"), (both, "success", "cancelled", "cancelled"),
+                (both, "success", "skipped", "skipped"), (both, "skipped", "success", "skipped"),
+                (both, "success", "", "unknown"), (only, "success", "skipped", "skipped"),
+                (only, "success", "cancelled", "cancelled"), (only, "success", "", "unknown"),
+                ({**only, "historical": "[]"}, "success", "success", "unknown")):
+            with self.subTest(releases=outputs["releases"], runtime=runtime, historical=historical):
+                result = command.report(accepted, outputs, "success", runtime, self.RUN,
+                                        {"attempt": "true", "run": "true"}, "success", "true", historical)
+                record = json.loads(command.LEDGER_LINE.fullmatch(result["reply"].splitlines()[0])[1])
+                self.assertEqual(record["outcome"], outcome)
+                self.assertEqual(result["state"] == "success", outcome == "success")
+        reply = command.report(accepted, only, "success", "skipped", self.RUN, {"attempt": "true", "run": "true"},
+                               "success", "true", "success")["reply"]
+        for text in ("- Historical patches: 18.2.8 (pruned aggregate image)", "- Profiles: `short-network_delay-0a1b2c3d`",
+                     HEAD, self.RUN):
+            self.assertIn(text, reply)
+        self.assertNotIn("- Releases:", reply)
 
     def test_a_run_that_a_push_overtook_did_not_start_and_never_passes(self):
         for verb in ("run", "require", "retry"):

@@ -414,6 +414,13 @@ def execute(plan_path, directory, trial=False, runner=command, deadline=None, bi
                           + (','.join(plan['bug_compatibility']) or 'none') + '`.\n\n'
                           + str(len(receipt['unstarted_entries'])) + ' planned entries never started native work. '
                           'Failed/interrupted attempts remain incomplete; later passes do not erase them.\n')
+                build = receipt.get('prepared_images', {}).get('native_build')
+                if build:
+                    out.write('- Native build: `' + build + '`\n')
+                for record in receipt['entries']:
+                    checked = record.get('cleanup')
+                    out.write('- `' + record['id'] + '`: ' + record['classification'] + '; cleanup '
+                              + ('not checked' if checked is None else 'passed' if checked['passed'] else '**failed**') + '\n')
                 for row in receipt.get('exclusions', []):
                     out.write(f"- Excluded {row['parent']} (requires {row['required']})\n")
                 for record in receipt['entries']:

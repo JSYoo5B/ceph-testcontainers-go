@@ -1,7 +1,8 @@
 name: CI command
 
 # A pull request comment line "/ci run <batch|profile>... [on <release|all>]"
-# runs the named runtime batches on the pull request's head commit.
+# runs the named runtime batches on the pull request's head commit. An exact
+# historical patch after "on" runs in Historical, everything else in Scenarios.
 # Default pull request CI, pushes to develop and the ci:full and
 # ci:selected-batches labels are unchanged by it.
 #
@@ -10,8 +11,8 @@ name: CI command
 # the pull request. Register records the change, Report records the result
 # of the run and Gate publishes the status; requested-ci-gate.yml publishes
 # it for every other pull request event. The three never check out the pull
-# request, and Scenarios, which runs it, has no token that can write a
-# comment or a status.
+# request, and Scenarios and Historical, which run it, have no token that can
+# write a comment or a status.
 #
 # issue_comment runs this file and its scripts from the default branch.
 # Native Command and Report check out only the default branch; Validate and the
@@ -97,6 +98,7 @@ jobs:
       reply: ${{ steps.select.outputs.reply }}
       profiles: ${{ steps.select.outputs.profiles }}
       releases: ${{ steps.select.outputs.releases }}
+      historical: ${{ steps.select.outputs.historical }}
       batches: ${{ steps.select.outputs.batches }}
       key: ${{ steps.select.outputs.key }}
       context: ${{ steps.select.outputs.context }}
@@ -244,7 +246,7 @@ jobs:
   runtime:
     name: Scenarios ${{ matrix.release }}
     needs: [command, validate, register, acknowledge]
-    if: "!cancelled() && needs.acknowledge.outputs.current == 'true'"
+    if: "!cancelled() && needs.acknowledge.outputs.current == 'true' && needs.validate.outputs.releases != '[]'"
     permissions:
       contents: read
     # The called workflow can never save, whatever its jobs declare: an
@@ -270,13 +272,84 @@ jobs:
       # request run.
       save_caches: false
 
+  # One job per historical patch and profile, with the scripts and the image
+  # catalogue of Periodic's targeted mode: the patch's aggregate image, its
+  # version check, its bug compatibility selection and the cleanup check.
+  # tagged-runtime.yml runs published role images, which most patches lack.
+  historical:
+    name: Historical ${{ matrix.cell.release }} ${{ matrix.cell.profile }}
+    needs: [command, validate, register, acknowledge]
+    if: "!cancelled() && needs.acknowledge.outputs.current == 'true' && needs.validate.outputs.historical != '[]'"
+    # Runs the head commit: restore only.
+    cache-mode: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        cell: ${{ fromJSON(needs.validate.outputs.historical) }}
+    concurrency:
+      group: ci-command-${{ needs.validate.outputs.key }}-${{ matrix.cell.release }}-${{ matrix.cell.profile }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          ref: ${{ needs.command.outputs.sha }}
+      - uses: actions/setup-go@v7
+        id: go
+        with:
+          go-version: '1.26.x'
+          check-latest: true
+          cache: false
+      - name: Restore the Go module cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/go/pkg/mod
+          key: go-modules-${{ runner.os }}-${{ hashFiles('go.sum') }}
+      - name: Restore the Go build cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/go-build
+          key: go-build-runtime-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
+      - name: Freeze the patch, its image and the profile
+        env:
+          HEAD_SHA: ${{ needs.command.outputs.sha }}
+          PATCH: ${{ matrix.cell.release }}
+          IMAGE_SOURCE: ${{ matrix.cell.source }}
+          PROFILE: ${{ matrix.cell.profile }}
+        run: >-
+          python3 .github/scripts/periodic_selection.py --mode targeted
+          --source "$HEAD_SHA" --release "$PATCH" --image-source "$IMAGE_SOURCE"
+          --profiles "$PROFILE" --output artifacts/historical-plan.json
+      - name: Run the profile on the patch
+        env:
+          CGO_ENABLED: '0'
+        run: >-
+          python3 .github/scripts/periodic_execute.py execute
+          --plan artifacts/historical-plan.json --chunk 0 --directory artifacts/historical
+      - name: Save the plan and the evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: historical-${{ matrix.cell.release }}-${{ matrix.cell.profile }}-${{ github.run_attempt }}
+          path: |
+            artifacts/historical-plan.json
+            artifacts/historical/
+            !artifacts/historical/**/compile/*.test
+          retention-days: 14
+          if-no-files-found: warn
+
   # Runs after a refusal, a validation failure, a finished run and a
   # cancelled one alike. It never re-runs anything. The reply to a run of a
   # required selection starts with the ledger record of its result, which
   # Gate then evaluates.
   report:
     name: Report
-    needs: [command, validate, register, acknowledge, runtime]
+    needs: [command, validate, register, acknowledge, runtime, historical]
     if: always() && needs.command.outputs.command == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -298,11 +371,13 @@ jobs:
           REGISTER_RESULT: ${{ needs.register.result }}
           CURRENT: ${{ needs.acknowledge.outputs.current }}
           RUNTIME_RESULT: ${{ needs.runtime.result }}
+          HISTORICAL_RESULT: ${{ needs.historical.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: >-
           python3 .github/scripts/ci_command.py report
           --command-outputs "$COMMAND_OUTPUTS" --validate-outputs "$VALIDATE_OUTPUTS"
           --validate-result "$VALIDATE_RESULT" --runtime-result "$RUNTIME_RESULT"
+          --historical-result "$HISTORICAL_RESULT"
           --register-outputs "$REGISTER_OUTPUTS" --register-result "$REGISTER_RESULT"
           --current "$CURRENT"
           --run-url "$RUN_URL" --body "$RUNNER_TEMP/reply.md" --github-output "$GITHUB_OUTPUT"
