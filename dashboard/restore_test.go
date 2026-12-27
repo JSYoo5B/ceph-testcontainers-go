@@ -212,7 +212,7 @@ func TestRestorePartialCertificateInstall(t *testing.T) {
 					t.Fatalf("unexpected write %v", args)
 				}
 				return failed
-			})
+			}, moduleCommands)
 			if !errors.Is(err, failed) {
 				t.Fatalf("install: %v", err)
 			}
@@ -326,7 +326,7 @@ func TestRestoreSettlesLateDashboardWrites(t *testing.T) {
 					}
 					f.keys["mgr/dashboard/crt"] = string(data)
 					return nil
-				})
+				}, moduleCommands)
 			}
 			var pending *ceph.NativeCommandUnstoppedError
 			if !errors.As(err, &pending) || f.delayed == nil {

@@ -101,9 +101,14 @@ type state struct {
 	multicluster  *multiclusterState
 	module        *override.MGRModuleHandle
 	settings      []*override.ConfigHandle
-	link          *GatewayLink
-	restored      bool
-	attempted     bool
+	// suspended holds the module disabled while the fixture replaces what a
+	// listener that already serves would keep. reload is set while such a
+	// listener can present the fixture's certificate after Restore.
+	suspended *override.MGRModuleHandle
+	reload    bool
+	link      *GatewayLink
+	restored  bool
+	attempted bool
 }
 
 // String names the Dashboard by its account without the password.
@@ -168,6 +173,15 @@ var namePattern = regexp.MustCompile(`^[a-z][a-z0-9_.-]{0,63}$`)
 // network with port 8443, which containers on that network reach; a process
 // on the Docker host reaches it through the host port that
 // ceph.WithManagerPorts(8443) publishes, at the URL of HostEndpoint.
+//
+// The module reads its certificate only when a manager loads it. On a cluster
+// that already stores a certificate and key, Start replaces them while the
+// module is disabled; when the module was enabled, Start disables and enables
+// it, which restarts every manager. A cluster without a stored pair gets no
+// such restart. Start refuses, with ceph.ErrInvalidRequest and before any
+// change, a certificate or key stored for one registered manager alone
+// (ceph dashboard set-ssl-certificate <manager>), which that manager would
+// prefer to the installed one.
 //
 // The module's enabled state and the listener options are held through
 // override handles, so a second Start on the same cluster, or an
@@ -268,6 +282,10 @@ func (s *state) start(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	prior, err := readPriorListener(ctx, s.cluster, observer)
+	if err != nil {
+		return err
+	}
 	s.attempted = true
 	if facts.UsesHostNetwork {
 		if err := s.hostListeners(ctx, observer, facts.PublicAddress); err != nil {
@@ -277,15 +295,7 @@ func (s *state) start(ctx context.Context) error {
 	if s.multicluster, err = readMulticluster(ctx, s.cluster); err != nil {
 		return err
 	}
-	module, err := override.SetMGRModule(ctx, s.cluster, "dashboard", true)
-	s.module = module
-	if err != nil {
-		return err
-	}
-	if err := waitCommands(ctx, s.cluster); err != nil {
-		return err
-	}
-	if err := s.installCertificate(ctx, runWithInput); err != nil {
+	if err := s.serve(ctx, prior, runWithInput); err != nil {
 		return err
 	}
 	if err := s.createAccount(ctx, runWithInput); err != nil {
@@ -364,22 +374,41 @@ func waitCommands(ctx context.Context, c *ceph.Container) error {
 //testdouble:dependency-port
 type inputCommand func(context.Context, *ceph.Container, string, []byte, ...string) error
 
+// certificateCommands are the commands that store the certificate and the key
+// from their standard input.
+type certificateCommands struct {
+	certificate, privateKey []string
+}
+
+var (
+	// moduleCommands need the loaded module.
+	moduleCommands = certificateCommands{
+		certificate: []string{"dashboard", "set-ssl-certificate", "-i", "-"},
+		privateKey:  []string{"dashboard", "set-ssl-certificate-key", "-i", "-"},
+	}
+	// storeCommands write the same entries while the module is disabled.
+	storeCommands = certificateCommands{
+		certificate: []string{"config-key", "set", certificateKey, "-i", "-"},
+		privateKey:  []string{"config-key", "set", privateKeyKey, "-i", "-"},
+	}
+)
+
 // installCertificate records the stored certificate and key and installs the
 // configured ones for every manager.
-func (s *state) installCertificate(ctx context.Context, write inputCommand) error {
+func (s *state) installCertificate(ctx context.Context, write inputCommand, commands certificateCommands) error {
 	var err error
-	if s.certificate, err = readConfigKey(ctx, s.cluster, "mgr/dashboard/crt"); err != nil {
+	if s.certificate, err = readConfigKey(ctx, s.cluster, certificateKey); err != nil {
 		return err
 	}
-	if s.privateKey, err = readConfigKey(ctx, s.cluster, "mgr/dashboard/key"); err != nil {
+	if s.privateKey, err = readConfigKey(ctx, s.cluster, privateKeyKey); err != nil {
 		return err
 	}
 	s.certificate.installed = s.cert
-	if err := write(ctx, s.cluster, "install dashboard certificate", s.cert, "dashboard", "set-ssl-certificate", "-i", "-"); err != nil {
+	if err := write(ctx, s.cluster, "install dashboard certificate", s.cert, commands.certificate...); err != nil {
 		return s.certificate.write.track(err)
 	}
 	s.privateKey.installed = s.key
-	return s.privateKey.write.track(write(ctx, s.cluster, "install dashboard private key", s.key, "dashboard", "set-ssl-certificate-key", "-i", "-"))
+	return s.privateKey.write.track(write(ctx, s.cluster, "install dashboard private key", s.key, commands.privateKey...))
 }
 
 // createAccount creates the owned account; an existing one is refused.
@@ -781,7 +810,11 @@ func presentsCertificate(ctx context.Context, target, want string) error {
 // It keeps the module enabled
 // until the preceding steps succeed, retains the fixture slot on error, and
 // retries unfinished steps on the next call. When it disables the module it
-// waits for the MGR map to withdraw the service. A deleted account is not an
+// waits for the MGR map to withdraw the service. A module that was enabled
+// before Start is disabled and enabled once more after the other steps, which
+// restarts every manager: its listeners then serve the certificate stored
+// before Start, or wait for one if none was stored. Restore does not wait for
+// those listeners to answer. A deleted account is not an
 // error. The module's own records, such as its access database and
 // session-token signing key, stay. Restore is idempotent.
 //
@@ -854,6 +887,12 @@ func (s *state) restore(ctx context.Context) error {
 			errs = append(errs, err)
 		} else {
 			s.settings = slices.Delete(s.settings, i, i+1)
+		}
+	}
+	// The listeners read the restored values, so they restart last.
+	if len(errs) == 0 {
+		if err := s.reloadPrior(ctx); err != nil {
+			errs = append(errs, err)
 		}
 	}
 	if len(errs) > 0 {
