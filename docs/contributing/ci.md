@@ -315,9 +315,14 @@ runs are not touched.
 - **A push during a command.** `Acknowledge` looks for a push that replaced the
   commit after GitHub shows its name, and the runtime jobs start only without
   one. A cancellation that looks too early to see the name therefore precedes
-  that check. `Report` then answers that the command did not start. If the API
-  does not show the push to that check either, the run of the earlier head
-  finishes and its result does not count.
+  that check. The check reads the head and the activity again for up to 35
+  seconds while they disagree about the commit. Then the activity decides, even
+  if the commit is still read as the head. `Report` answers that the command did
+  not start. If the activity does not show the push to that check, the run of
+  the earlier head finishes and its result does not count.
+- **A late `/ci retry`.** `Register` replaces an attempt on another commit only
+  if the activity shows that the new commit came later. Otherwise the recorded
+  attempt stays, and the reply asks to repeat the command.
 - **A push that does not show.** The job waits up to 35 seconds for the activity
   to show its push. Otherwise it cancels nothing and fails.
 - **Records.** A run is left alone until `Register` has finished and once
@@ -667,7 +672,7 @@ What satisfies a requirement is narrow on purpose:
   push the requirement stays and its evidence does not: the new head is
   `pending` until the selection is retried on it. The push cancels the run of
   the earlier head, and nothing starts the new one automatically. A late
-  result, or a late `retry` whose commit a push has replaced, changes nothing for a
+  result, or a late `retry` that is not shown to be newer, changes nothing for a
   selection that already has a run on the new head;
 - the run tests the head commit itself, not a merge with the base, so a
   change of the base branch or of the pull request's target neither

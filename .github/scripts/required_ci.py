@@ -63,6 +63,8 @@ CONTEXT = "Required requested CI"
 BOT = "github-actions[bot]"
 SUMMARY = "<!-- required-requested-ci summary -->"
 MAX_DESCRIPTION = 140
+# The most pushes of a branch that one answer holds.
+PUSHES = 100
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 ID = re.compile(r"[0-9a-f]{12}\Z")
 # The fields of each record besides v and op.
@@ -186,14 +188,33 @@ def fold(records):
     return required
 
 
-def overtaken(pushes, sha):
-    """Whether the pushes of a branch, newest first, show that a commit was
-    its head and was replaced. A commit that they do not show may be newer
-    than all of them."""
+def position(pushes, sha):
+    """How many recorded pushes followed the last time a commit was the head
+    of the branch, or None if the pushes, newest first, do not show it."""
     for index, push in enumerate(pushes):
         if push["after"] == sha:
-            return index > 0
-    return any(push["before"] == sha for push in pushes)
+            return index
+    return next((index + 1 for index, push in enumerate(pushes) if push["before"] == sha), None)
+
+
+def overtaken(pushes, sha):
+    """Whether the pushes show that a commit was the head and was replaced. A
+    commit that they do not show may be newer than all of them."""
+    return bool(position(pushes, sha))
+
+
+def follows(pushes, request, attempt):
+    """Whether the pushes show that the request's commit became the head after
+    the attempt's. An old answer lacks only the newest pushes, so a commit
+    that is missing while the other is shown is the newer one. If neither is
+    shown, the order is unknown and the answer is no.
+
+    A full answer can also lack an attempt because it is too long ago. Then
+    the later command is taken for the newer one."""
+    new, old = position(pushes, request["sha"]), position(pushes, attempt["sha"])
+    if old is None:
+        return new is not None and len(pushes) >= PUSHES and request["comment_id"] > attempt["comment"]
+    return new is None or new < old
 
 
 def requirement_state(requirement, head):
@@ -318,7 +339,7 @@ class GitHub:
     def pushes(self, branch):
         """The latest changes of a branch, newest first, each with its commit
         before and after and its time."""
-        return self.api("activity?ref=" + urllib.parse.quote("refs/heads/" + branch, safe="") + "&per_page=100")
+        return self.api("activity?ref=" + urllib.parse.quote("refs/heads/" + branch, safe="") + "&per_page=" + str(PUSHES))
 
     def comments(self, number):
         return self.pages("issues/" + str(number) + "/comments")
@@ -455,13 +476,15 @@ def register(github, request, resolved, run_url, server, repository, log=print):
                                + ("Required: " + ", ".join(
                                    "`" + ci_command.selection_text(entry["names"], entry["selectors"]) + "`"
                                    for entry in required.values()) + "." if required else "It requires none."))
-    elif (verb == "retry" and request["sha"] != head and required[key]["attempt"]["sha"] == head
-          and overtaken(github.pushes(branch), request["sha"])):
-        # Both commits were the head. The pushes say which came first; the
-        # head alone does not, because its answer can be the older one.
+    elif (verb == "retry" and request["sha"] != required[key]["attempt"]["sha"]
+          and not follows(github.pushes(branch), request, required[key]["attempt"])):
+        # The head is no evidence here: its answer can be older than either
+        # commit. An attempt that is not shown to be older stays.
+        tested = required[key]["attempt"]["sha"]
         record, reply = None, ("Nothing changed: this command read " + request["sha"][:12] + ", and " + selection
-                               + " " + SENTENCES[requirement_state(required[key], head)] + " " + head[:12]
-                               + ", the head since then.")
+                               + " already " + SENTENCES[requirement_state(required[key], tested)] + " " + tested[:12]
+                               + ", which is not known to be older. If " + request["sha"][:12] + " is the head, "
+                               "repeat the command.")
     elif verb == "drop":
         record.update(op="drop")
         reply = ("No longer required: " + selection + ", removed by `" + request["by"] + "` in [this command]("

@@ -5,6 +5,7 @@ superseded_ci.py reads. A hook after a read stands for what happens on GitHub
 between two calls.
 """
 
+import itertools
 import json
 from pathlib import Path
 import subprocess
@@ -272,17 +273,61 @@ class CancelTests(unittest.TestCase):
 
 
 class CheckTests(unittest.TestCase):
-    def test_only_a_recorded_later_push_stops_a_command(self):
-        first, second, third = ({"before": before, "after": after, "timestamp": at(0)}
-                                for before, after in (("0" * 40, A), (A, B), (B, C)))
-        for sha, head, pushes, current in (
-                (A, A, [first], True), (A, B, [second, first], False),
-                # The head is read late, before or after the activity shows C.
-                (C, B, [second, first], True), (C, B, [third, second, first], True),
-                (B, C, [third, second, first], False), (B, C, [second, first], True)):
-            with self.subTest(sha=sha[:1], head=head[:1], pushes=len(pushes)):
-                self.assertEqual(superseded.is_current(Service({10: head}, pushes), {"pull": 10, "sha": sha},
-                                                       log=lambda line: None), current)
+    def check(self, service, sha, after_pause=lambda pauses: None):
+        self.pauses = []
+
+        def sleep(seconds):
+            self.pauses.append(seconds)
+            after_pause(self.pauses)
+
+        return superseded.is_current(service, {"pull": 10, "sha": sha}, log=lambda line: None, sleep=sleep)
+
+    @staticmethod
+    def history(*commits):
+        """The pushes of the branch, oldest first."""
+        return [{"before": before, "after": after, "timestamp": at(10 * index)}
+                for index, (before, after) in enumerate(zip(("0" * 40,) + commits, commits))]
+
+    def test_every_pair_of_old_answers_stops_only_a_replaced_commit(self):
+        for commits in ((A,), (A, B), (A, B, C)):
+            history = self.history(*commits)
+            for tested, read, shown in itertools.product(range(len(commits)), range(len(commits)),
+                                                         range(len(commits) + 1)):
+                with self.subTest(commits=len(commits), tested=tested, read=read, shown=shown):
+                    service = Service({10: commits[read]}, history[:shown][::-1])
+                    current = self.check(service, commits[tested])
+                    # The newest commit always starts. An earlier one is
+                    # stopped exactly when the pushes show its replacement.
+                    self.assertEqual(current, shown <= tested + 1)
+                    self.assertEqual(self.pauses, [] if current == (read == tested) else list(superseded.RETRY))
+
+    def test_answers_that_disagree_are_read_until_they_agree(self):
+        history = self.history(A, B)
+        for sha, head, shown, current in ((A, A, 2, False), (A, B, 1, False), (B, A, 2, True), (B, B, 1, True)):
+            with self.subTest(sha=sha[:1], head=head[:1], shown=shown):
+                service = Service({10: head}, history[:shown][::-1])
+
+                def catch_up(pauses):
+                    service.heads[10], service.activity = B, history[::-1]
+
+                self.assertEqual(self.check(service, sha, catch_up), current)
+                self.assertLessEqual(len(self.pauses), 1)
+
+    def test_a_commit_that_was_pushed_back_starts_once_the_push_shows(self):
+        history = self.history(A, B, A)
+        service = Service({10: A}, history[:2][::-1])
+        self.assertTrue(self.check(service, A, lambda pauses: setattr(service, "activity", history[::-1])))
+        self.assertEqual(self.pauses, [superseded.RETRY[0]])
+        self.assertFalse(self.check(service, B))
+
+    def test_the_cancellation_hands_a_run_without_its_name_over_to_the_check(self):
+        # cancel saw the push of B before the run of A had its name, and check
+        # still reads A as the head.
+        service = Service({10: A}, self.history(A, B)[::-1])
+        service.start(1, job("Validate", "in_progress"))
+        self.assertEqual(superseded.cancel_superseded(service, [10], "topic", B, log=lambda line: None),
+                         {"cancelled": [], "failed": [], "found": True})
+        self.assertFalse(self.check(service, A))
 
 
 class GitHubTests(unittest.TestCase):
@@ -322,13 +367,12 @@ class MainTests(unittest.TestCase):
             return superseded.main(list(arguments))
 
     def test_check_says_whether_the_command_still_tests_the_head(self):
-        for head, expected in ((A, "true"), (B, "false")):
-            with self.subTest(head=head), tempfile.TemporaryDirectory() as directory:
+        for sha, expected in ((B, "true"), (A, "false")):
+            with self.subTest(sha=sha[:1]), tempfile.TemporaryDirectory() as directory:
                 output = Path(directory) / "output"
-                request = json.dumps({"pull": 10, "sha": A})
-                service = Service({10: head})
+                service = Service({10: B})
                 service.push(A, B, 10)
-                self.assertEqual(self.run_main(service, "check", "--request", request,
+                self.assertEqual(self.run_main(service, "check", "--request", json.dumps({"pull": 10, "sha": sha}),
                                                "--github-output", str(output)), 0)
                 self.assertEqual(output.read_text(), "current=" + expected + "\n")
 

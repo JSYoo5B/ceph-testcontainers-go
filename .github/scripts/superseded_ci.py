@@ -55,7 +55,7 @@ READ_HEAD = "Read the pull request and its head commit"
 # after the first read.
 ACTIVE = ("queued", "pending", "waiting", "requested", "in_progress", "queued")
 # The pauses, in seconds, while the activity of the branch does not show the
-# push yet.
+# push yet, or does not agree with the head of the pull request.
 RETRY = (5, 10, 20)
 
 
@@ -175,17 +175,23 @@ def cancel_superseded(github, numbers, branch, pushed, log=print, sleep=time.sle
     return {"cancelled": cancelled, "failed": failed, "found": True}
 
 
-def is_current(github, request, log=print):
-    """Whether the command's commit is still the head, as far as is known.
+def is_current(github, request, log=print, sleep=time.sleep):
+    """Whether no push is known to have replaced the command's commit.
 
-    A different answer for the head can be older than the commit. Only a push
-    that replaced the commit shows that the command was overtaken; without one
-    the command starts."""
-    head = github.pull(request["pull"])["head"]
-    current = head["sha"] == request["sha"] or not required_ci.overtaken(github.pushes(head["ref"]), request["sha"])
+    The head of the pull request and the pushes of its branch are answered
+    independently, and either can be old. While they disagree about the commit
+    they are read again within bounds. The pushes decide in the end: only a
+    recorded replacement stops a command, and it does so even if the commit
+    is still read as the head."""
+    for pause in (*RETRY, None):
+        head = github.pull(request["pull"])["head"]
+        replaced = required_ci.overtaken(github.pushes(head["ref"]), request["sha"])
+        if replaced != (head["sha"] == request["sha"]) or pause is None:
+            break
+        sleep(pause)
     log("The head of #" + str(request["pull"]) + " reads as " + head["sha"] + "; the command tests " + request["sha"]
-        + (" and starts" if current else ", which a later push replaced"))
-    return current
+        + (", which a later push replaced" if replaced else " and starts"))
+    return not replaced
 
 
 def main(argv=None):

@@ -7,6 +7,7 @@ required_ci.register, so a test reads like the comments of a review.
 """
 
 import copy
+import itertools
 import json
 import subprocess
 import tempfile
@@ -268,16 +269,26 @@ class GateTests(Case):
                 self.assertNotEqual(self.repository.state(A), "success")
 
     def test_a_late_retry_of_an_earlier_head_does_not_replace_the_attempt_on_the_head(self):
-        for resolved in (True, False):
-            with self.subTest(resolved=resolved):
+        # Register may still read A as the head, or the activity may still
+        # end at A, whether the retry on B runs or has passed.
+        for resolved, stale_head, stale_pushes, passed in itertools.product((True, False), repeat=4):
+            with self.subTest(resolved=resolved, head=stale_head, pushes=stale_pushes, passed=passed):
                 self.setUp()
                 self.flow.command(10, "require", ["network_delay"])
                 late = self.flow.request(10, "retry", ["network_delay"])
+                before = list(self.repository.activity[10])
                 self.repository.push(10, B)
                 retry, _ = self.flow.command(10, "retry", ["network_delay"])
+                if passed:
+                    self.flow.finish(retry, "success")
+                after = self.repository.activity[10]
+                self.repository.heads[10] = A if stale_head else B
+                self.repository.activity[10] = before if stale_pushes else after
                 self.assertEqual(self.flow.register(late, resolved), {"attempt": False, "run": False})
                 self.assertIn("Nothing changed", self.repository.reply(10))
-                self.assertGate(B, "pending", "1 running")
+                self.repository.heads[10], self.repository.activity[10] = B, after
+                self.flow.evaluate()
+                self.assertGate(B, *(("success",) if passed else ("pending", "1 running")))
                 self.flow.finish(retry, "success")
                 self.assertGate(B, "success")
 
@@ -300,6 +311,27 @@ class GateTests(Case):
                 self.repository.heads[10] = C
                 self.flow.finish(retry, "success")
                 self.assertGate(C, "success")
+
+    def test_the_order_of_two_commits_never_reverses_whatever_the_pushes_lack(self):
+        commits = [A, B, C, "d" * 40]
+        full = [{"before": before, "after": after} for before, after in zip(["0" * 40] + commits, commits)][::-1]
+        for new, old in itertools.permutations(range(4), 2):
+            for shown in range(5):
+                with self.subTest(new=new, old=old, shown=shown):
+                    # A request's comment says nothing about its commit.
+                    for comment in (1, 3):
+                        self.assertEqual(gate.follows(full[4 - shown:], {"sha": commits[new], "comment_id": comment},
+                                                      {"sha": commits[old], "comment": 2}),
+                                         new > old and shown > old)
+
+    def test_an_attempt_older_than_a_full_answer_is_replaced_by_a_later_command_only(self):
+        commits = [format(number, "040x") for number in range(gate.PUSHES + 1)]
+        full = [{"before": before, "after": after} for before, after in zip(commits, commits[1:])][::-1]
+        attempt = {"sha": A, "comment": 2}
+        for comment, expected in ((1, False), (3, True)):
+            self.assertEqual(gate.follows(full, {"sha": commits[-1], "comment_id": comment}, attempt), expected)
+        self.assertFalse(gate.follows(full[1:], {"sha": commits[-2], "comment_id": 3}, attempt))
+        self.assertFalse(gate.follows(full, {"sha": B, "comment_id": 3}, attempt))
 
     def test_only_a_recorded_later_push_overtakes_a_commit(self):
         push = lambda before, after: {"before": before, "after": after}
