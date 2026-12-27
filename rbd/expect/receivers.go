@@ -43,7 +43,8 @@ type ReceiverDaemon struct {
 // receiver must report that instance as leader. Ready requires the observation's own Ready verdict, and lists
 // each daemon problem and foreign instance that prevents it; Ready false
 // places no requirement on the verdict. Exact requires the observed cohort to
-// be exactly the selected daemons with no foreign native instance.
+// be exactly the selected daemons with no foreign native instance, which is
+// one that the observation could not attribute to the fixture's daemons.
 //
 // A match is a statement about the discovery and leader election that the
 // observation reported: it does not prove that an image replays, nor that a
@@ -84,7 +85,9 @@ const (
 	// ReceiverMismatchLeader: the agreed owned leader is not the expected one.
 	ReceiverMismatchLeader ReceiverMismatchReason = "leader"
 	// ReceiverMismatchForeign: a Ready or Exact expectation found a native
-	// instance that the fixture does not own.
+	// instance that the observation could not attribute to one of the
+	// fixture's daemons. It does not prove that another fixture is present;
+	// see mirror.ReceiverStatus.
 	ReceiverMismatchForeign ReceiverMismatchReason = "foreign"
 	// ReceiverMismatchReady: a Ready expectation found the observation not
 	// ready for no reason that another mismatch names.

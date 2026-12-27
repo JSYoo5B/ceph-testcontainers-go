@@ -397,6 +397,10 @@ func TestRBDReceiverElectionFalsePositives(t *testing.T) {
 	}
 }
 
+// Daemon is exported and comparable, so consumers may use it as a map key. A
+// slice, map or function field would break their build.
+var _ map[Daemon]struct{}
+
 // A selection of the owned daemons changes who is expected, not who is owned:
 // the fixture's other receivers are never foreign, while another fixture's
 // receiver still is, and a subset is still not the exact native membership.
@@ -432,8 +436,8 @@ func TestRBDReceiverSubsetKeepsOtherOwnedDaemonsOwned(t *testing.T) {
 			h.daemons[0].status = receiverPatchStatus(t, h.daemons[0].status, members("100", "101", "102"))
 			h.daemons[1].status = receiverTestStatus("", "", "102", "100", false, nil)
 		}},
-		// Nothing links an instance to a daemon that was never read, so it
-		// cannot be told from another fixture's.
+		// Nothing links an instance to a daemon that was never read, so it is
+		// reported as unattributed.
 		{name: "never readable", request: "a", foreign: []string{"101"}, arrange: func(_ *testing.T, h *receiverHarness) {
 			h.daemons[1].stateErr = errors.New("inspect unavailable")
 		}},
@@ -446,6 +450,10 @@ func TestRBDReceiverSubsetKeepsOtherOwnedDaemonsOwned(t *testing.T) {
 			status, err := h.m.ReceiverStatus(t.Context(), c.request)
 			if err != nil || !slices.Equal(status.ForeignInstances, c.foreign) {
 				t.Fatalf("foreign instances %v, want %v: %v", status.ForeignInstances, c.foreign, err)
+			}
+			// The leader's membership stays complete, whoever was requested.
+			if c.name == "leader only" && !slices.Equal(status.Instances, []string{"100", "101"}) {
+				t.Fatalf("native members %v", status.Instances)
 			}
 			if status.Ready || status.DaemonProblems[c.request] == "" || !slices.Equal(status.ExpectedDaemons, []string{c.request}) || len(status.Daemons) != 1 || len(status.DaemonProblems) != 1 {
 				t.Fatalf("a subset was reported as the exact cohort, or another daemon joined it: %+v", status)
