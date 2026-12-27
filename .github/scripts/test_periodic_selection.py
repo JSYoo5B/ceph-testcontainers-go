@@ -258,7 +258,7 @@ class SelectionTests(unittest.TestCase):
     def test_historical_cells_do_not_expand_ordinary_supported_releases(self):
         supported = tuple(sample.images.RELEASES)
         inventory = sample.patch_inventory()
-        self.assertEqual(len(inventory), 27)
+        self.assertEqual(len(inventory), 36)
         self.assertNotIn('19.2.2', supported)
         # An earlier patch of a supported line stays a discovery cell of both
         # sources once a later patch replaces it as the supported row.
@@ -284,24 +284,31 @@ class SelectionTests(unittest.TestCase):
         self.assertIn(('20.2.4', 'upstream'), historical)
         self.assertNotIn(('20.2.6', 'pruned'), historical)
 
-    def test_stable_reef_sources_in_targeted_and_sample_plans(self):
+    def test_stable_quincy_and_reef_sources_in_targeted_and_sample_plans(self):
         supported, historical = sample.cell_pools()
-        self.assertEqual((len(supported), len(historical)), (6, 48))
+        self.assertEqual((len(supported), len(historical)), (6, 66))
         profile = next(p for p in sample.required_profiles(self.catalog) if p['batch'] == 'discovery_schedule')
-        for patch in (0, 1, 2, 4, 5, 6, 7, 8):
-            release = '18.2.' + str(patch)
+        releases = ['17.2.' + str(p) for p in range(9)]
+        releases.extend('18.2.' + str(p) for p in (0, 1, 2, 4, 5, 6, 7, 8))
+        for release in releases:
             for source in sample.SOURCES:
                 self.assertIn((release, source), historical)
                 plan = self.plan(release=release, source=source, profiles=profile['id'])
                 sample.validate_plan(plan, self.catalog)
                 self.assertEqual(plan['images']['eligibility'], 'available')
-                self.assertEqual(plan['bug_compatibility'], [])
+                self.assertEqual(plan['bug_compatibility'], ['ceph_bug_55304'] if release == '17.2.2' else [])
+                ref = sample.source_reference(release, source)
+                env = executor.role_environment(plan, {'all': {'reference': ref}})
+                self.assertEqual({env[name] for name in executor.images.ROLE_ENV.values()}, {ref})
+                self.assertEqual(plan['images']['reference'], ref)
                 self.assertEqual(sample.patch_entries(self.catalog, release), [])
-        for release in ('18.2.3', '18.2.9', '17.2.8', '16.2.15', '15.2.17'):
+        for release in ('18.2.3', '18.2.9', '17.2.9', '16.2.15', '15.2.17'):
             with self.assertRaisesRegex(ValueError, 'catalogued patch'):
                 self.plan(release=release, profiles=profile['id'])
         drawn = {cell for seed in range(100) for cell in sample.draw_cells(random.Random(seed))}
         self.assertTrue(drawn <= set(supported + historical))
+        self.assertIn(('17.2.0', 'upstream'), drawn)
+        self.assertIn(('17.2.8', 'pruned'), drawn)
         self.assertIn(('18.2.1', 'pruned'), drawn)
         self.assertIn(('18.2.0', 'upstream'), drawn)
 
@@ -390,7 +397,8 @@ class SelectionTests(unittest.TestCase):
         # ordinary build.
         for number in range(40):
             for plan in self.bundle(seed='bugs-' + str(number))['runs']:
-                self.assertEqual(plan['bug_compatibility'], ['ceph_bug_74579', 'ceph_bug_79803'] if plan['release'] == '19.2.6' else [])
+                expected = {'17.2.2': ['ceph_bug_55304'], '19.2.6': ['ceph_bug_74579', 'ceph_bug_79803']}
+                self.assertEqual(plan['bug_compatibility'], expected.get(plan['release'], []))
         multisite = next(p for p in tags.discover(self.catalog)['include']
                          if 'TestMultiClusterRGWMultisite' in tags.selected_tests(self.catalog, p['package'], p['tags']))
         plan = self.plan('targeted', release='19.2.6', profiles=multisite['id'], tests='TestMultiClusterRGWMultisite')
@@ -556,7 +564,7 @@ class SelectionTests(unittest.TestCase):
         pruned = lambda rows, release='19.2.2': rows[release]['sources']['pruned']
         upstream = lambda rows, release='19.2.2': rows[release]['sources']['upstream']
         for name, change in {
-                'older line': lambda rows: rows.update({'17.2.8': rows['18.2.8']}),
+                'older line': lambda rows: rows.update({'16.2.8': rows['18.2.8']}),
                 'digest reference': lambda rows: pruned(rows).update(reference=sample.images.role_repository('all') + '@' + digest),
                 'tag with digest': lambda rows: pruned(rows).update(reference=pruned(rows)['reference'] + '@' + digest),
                 'upstream digest': lambda rows: upstream(rows).update(reference='quay.io/ceph/ceph@' + digest),
@@ -904,7 +912,7 @@ class ExecutionControls(unittest.TestCase):
     def test_an_affected_patch_compiles_and_records_its_bug_compatibility_selection(self):
         multisite = next(p for p in tags.discover(self.catalog)['include']
                          if 'TestMultiClusterRGWMultisite' in tags.selected_tests(self.catalog, p['package'], p['tags']))
-        for release, selected in (('19.2.6', ['ceph_bug_74579', 'ceph_bug_79803']), ('19.2.5', []), ('19.2.7', []), ('19.2.8', [])):
+        for release, selected in (('17.2.2', ['ceph_bug_55304']), ('19.2.6', ['ceph_bug_74579', 'ceph_bug_79803']), ('19.2.5', []), ('19.2.7', []), ('19.2.8', [])):
             with self.subTest(release=release):
                 bundle = sample.sample_plan(self.catalog, SHA, 'targeted', NOW, release=release,
                                             profiles=multisite['id'], tests='TestMultiClusterRGWMultisite')
@@ -1064,7 +1072,8 @@ class ExecutionControls(unittest.TestCase):
     def test_a_batch_is_not_run_on_patches_that_cannot_meet_its_premise(self):
         for batch, network in (('clock_offset', None), ('multicluster_topology_cephfs_backup', None),
                                ('cephfs_mirror_path_fault', 'bridge')):
-            for release in ('18.2.0', '18.2.1', '18.2.2'):
+            quincy = ('17.2.0', '17.2.7') if batch == 'clock_offset' else ('17.2.0', '17.2.8')
+            for release in quincy + ('18.2.0', '18.2.1', '18.2.2'):
                 for source in sample.SOURCES:
                     with self.subTest(batch=batch, release=release, source=source):
                         plan = self.frozen(batch, release, source, network)
@@ -1073,7 +1082,8 @@ class ExecutionControls(unittest.TestCase):
                         self.assertEqual([e['parent'] for e in rule['excluded']], plan['entries'][0]['tests'])
                         self.assertEqual(list(contracts.eligible(plan)), [])
                         contracts.verify_exclusions(plan)
-            for release in ('18.2.4', '19.2.0'):
+            eligible = ('17.2.8',) if batch == 'clock_offset' else ()
+            for release in eligible + ('18.2.4', '19.2.0'):
                 with self.subTest(batch=batch, release=release):
                     plan = self.frozen(batch, release, network=network)
                     self.assertEqual(len(list(contracts.eligible(plan))), 1)
@@ -1085,7 +1095,7 @@ class ExecutionControls(unittest.TestCase):
                 ('TestCephFSClientMetrics', '18.2.2', '18.2.4'),
                 ('TestRGWWebIdentity', '18.2.7', '18.2.8')):
             batch = next(e['profile']['batch'] for e in sample.candidates(self.catalog).values() if parent in e['tests'])
-            for release, limited in (('18.2.0', True), (last, True), (first, False)):
+            for release, limited in (('17.2.0', True), ('17.2.8', True), ('18.2.0', True), (last, True), (first, False)):
                 with self.subTest(parent=parent, release=release):
                     plan = self.frozen(batch, release, parent=parent)
                     excluded = [e for rule in plan['contracts'].values() for e in rule['excluded']

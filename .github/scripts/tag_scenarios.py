@@ -1745,7 +1745,7 @@ def diagnostic_selection(tests, environ, profile):
     release = environ.get("CEPH_TEST_DIAGNOSTIC_RELEASE")
     if not release:
         return tests, None
-    if release not in ("17.2.8", "18.2.8"):
+    if release not in images.QUINCY and release != "18.2.8":
         raise ValueError("unknown aggregate diagnostic release")
     aggregate = "quay.io/ceph/ceph:v" + release
     for role in images.parse_roles(profile["image_roles"]):

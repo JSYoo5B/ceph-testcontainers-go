@@ -364,7 +364,7 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
 
     def test_full_plans_follow_qualification_without_losing_compatibility(self):
         active = ["20.2.6", "21.2.2", "19.2.8"]
-        representatives = active + ["18.2.8"]
+        representatives = active + ["18.2.8", "17.2.8"]
 
         def check(allocation, releases, limits):
             report = engine.releases_report(self.plan, "all", allocation, allocation)
@@ -380,6 +380,9 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
                 self.assertEqual([e["max_parallel"] for e in callers], limits)
             return report["coverage"]["digest"]
 
+        for variant in ("debian", "ubuntu"):
+            with self.assertRaisesRegex(ValueError, "only official"):
+                runner.image_references(variant, "roles", "17.2.8")
         today = check("release", active, [3, 3, 2, 2])
         periodic = check("periodic", representatives, [1] * 4)
         future = tuple(line._replace(qualifies=False) if line.codename == "squid" else line
@@ -403,8 +406,8 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         with mock.patch.object(engine, "release_matrix", return_value=entries):
             report = engine.releases_report(self.plan, "all", "Release matrix")
             self.assertFalse(report["passed"])
-            self.assertEqual({release for release, _ in report["extra"]}, {"18.2.8"})
-        for version in ("17.2.8", "16.2.15", "15.2.17"):
+            self.assertEqual({release for release, _ in report["extra"]}, {"18.2.8", "17.2.8"})
+        for version in ("17.2.7", "16.2.15", "15.2.17"):
             with self.assertRaises(ValueError):
                 engine.runtime_cells(self.plan, [(version, "short")])
 
