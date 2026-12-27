@@ -231,7 +231,7 @@ func TestCephFSClonePartialSubmissionFailureAndSourceReplacement(t *testing.T) {
 }
 
 func TestCephFSSnapshotAndCloneDecodeRejectInvalidState(t *testing.T) {
-	for _, data := range []string{`null`, `{}`, `{"created_at":"t","data_pool":"data","has_pending_clones":"true"}`, `{"created_at":"t","data_pool":"data","has_pending_clones":"yes"}`, `{"created_at":"t","data_pool":"data","has_pending_clones":"no","pending_clones":[{"name":"copy"}]}`, `{"created_at":"t","data_pool":"data","has_pending_clones":"yes","pending_clones":[{"name":"copy"},{"name":"copy"}]}`} {
+	for _, data := range []string{`null`, `{}`, `{"created_at":"t","data_pool":"data","has_pending_clones":"true"}`, `{"created_at":"t","data_pool":"data","has_pending_clones":"yes","pending_clones":[]}`, `{"created_at":"t","data_pool":"data","has_pending_clones":"no","pending_clones":[{"name":"copy"}]}`, `{"created_at":"t","data_pool":"data","has_pending_clones":"yes","pending_clones":[{"name":"copy"},{"name":"copy"}]}`} {
 		if _, err := decodeSnapshotInfo([]byte(data)); err == nil {
 			t.Fatalf("invalid snapshot info accepted: %s", data)
 		}

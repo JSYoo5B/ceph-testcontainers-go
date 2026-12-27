@@ -104,9 +104,10 @@ func checkReplacementMDSMembership(s seen, entry filesystemEntry, want Replaceme
 }
 
 // replacementMDSScope checks that the owned filesystem keeps the policy and
-// pools it was created with and returns the removal scope it implies.
+// pools it was created with and returns the removal scope it implies. Ranks
+// that an earlier reduction of max_mds retired stay listed as stopped.
 func replacementMDSScope(id int64, m *mapFields, want ReplacementExpectation) (*Scope, error) {
-	if !checkPolicy(id, m, want.Native, want.Pools.DataPools, 1, 0, false) || m.In == nil || !slices.Equal(*m.In, []int{0}) || m.Failed == nil || m.Damaged == nil || m.Stopped == nil || len(*m.Damaged)+len(*m.Stopped) != 0 {
+	if !checkPolicy(id, m, want.Native, want.Pools.DataPools, 1, 0, false) || m.In == nil || !slices.Equal(*m.In, []int{0}) || m.Failed == nil || m.Damaged == nil || len(*m.Damaged) != 0 || !retiredRanksOnly(m) {
 		return nil, errors.New("original MDS replacement filesystem policy changed")
 	}
 	scope := &Scope{Active: 1, Standby: 0, Joinable: true, Protected: !want.Native.SingleFSOnly, DataPools: slices.Clone(want.Pools.DataPools)}
