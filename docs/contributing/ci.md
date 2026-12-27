@@ -317,9 +317,14 @@ runs are not touched.
   if the commit is still read as the head. `Report` answers that the command did
   not start. If the activity does not show the push to that check, the run of
   the earlier head finishes and its result does not count.
-- **A late `/ci retry`.** `Register` replaces an attempt on another commit only
-  if the activity shows that the new commit came later. Otherwise the recorded
-  attempt stays, and the reply asks to repeat the command.
+- **A late `/ci retry`.** `Register` keeps the attempt of the command whose
+  comment was written last, whatever commits the commands read. Comment IDs
+  give that order, so it also holds when the branch returns to an earlier
+  commit, and no answer about the head or the activity can change it. If the
+  earlier of two overlapping commands read the newer commit, its attempt is not
+  recorded either, and the reply asks to repeat it. If GitHub answered the later
+  one with an old head, that attempt is recorded for the old head. Both leave
+  the head `pending` until another `/ci retry`, never falsely passed.
 - **A push that does not show.** The job waits up to 35 seconds for the activity
   to show its push. Otherwise it cancels nothing and fails.
 - **Records.** A run is left alone until `Register` has finished and once
@@ -703,8 +708,8 @@ What satisfies a requirement is narrow on purpose:
   push the requirement stays and its evidence does not: the new head is
   `pending` until the selection is retried on it. The push cancels the run of
   the earlier head, and nothing starts the new one automatically. A late
-  result, or a late `retry` that is not shown to be newer, changes nothing for a
-  selection that already has a run on the new head;
+  result, or a `retry` that registers after a later one did, changes nothing for
+  a selection that already has a run on the new head;
 - the run tests the head commit itself, not a merge with the base, so a
   change of the base branch or of the pull request's target neither
   satisfies nor invalidates a requirement;
