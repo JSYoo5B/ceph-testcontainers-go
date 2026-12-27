@@ -629,7 +629,7 @@ new wait afterwards; an ongoing wait does not adopt new daemons.
 About the expectation:
 
 - A `Baseline` from an earlier observation pins the daemon's container, so a same-name replacement does not match. `NewInstance` requires a native instance other than the baseline's, as after a restart of the same container.
-- `Leader` names the running daemon that must claim its own instance as leader, and every selected running receiver must report that instance. `Ready` requires the observation's own `Ready` verdict and lists each daemon problem that prevents it; a stopped selection cannot be combined with `Ready`. `Exact` also refuses cohort members the selection does not name and foreign instances.
+- `Leader` names the running daemon that must claim its own instance as leader, and every selected running receiver must report that instance. `Ready` requires the observation's own `Ready` verdict and lists each daemon problem that prevents it; a stopped selection cannot be combined with `Ready`. `Exact` also refuses cohort members the selection does not name and foreign instances, which are those the observation could not attribute to the fixture's daemons.
 - Unlike `WaitReceiverReady`, which waits for one readiness verdict, an expectation also states non-ready conditions, such as the survivor leading while the stopped member is still in the cohort. A match is about discovery and leader election only: it does not prove that an image replays or that a write arrived.
 - `Evaluate` reads only its arguments. Polling, retries and assertion failures stay with the test.
 

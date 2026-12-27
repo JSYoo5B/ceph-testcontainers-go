@@ -3,6 +3,7 @@ package mirror
 import (
 	"context"
 	"errors"
+	"io"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -12,6 +13,8 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
+	"github.com/testcontainers/testcontainers-go"
+	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
 
 func TestMultiClusterWaitManagerRejectsLateReadyCancellation(t *testing.T) {
@@ -305,4 +308,88 @@ func TestMultiClusterWaitLegacyUsesLatestIndependentCause(t *testing.T) {
 			})
 		}
 	}
+}
+
+// The deadline of a wait can pass while a native query runs. The error must
+// still name what the wait observed before that query.
+func TestCephFSWaitsKeepLastObservationWhenDeadlineEndsAQuery(t *testing.T) {
+	for _, query := range []string{"list", "state"} {
+		t.Run("policy/"+query, func(t *testing.T) {
+			ctx := clustertest.NewSignalDeadline(t.Context())
+			lists, states := 0, 0
+			_, err := waitCephFSMirrorPolicyIdle(ctx, func(queryCtx context.Context) ([]string, error) {
+				if lists++; lists == 2 && query == "list" {
+					ctx.Expire()
+					return nil, queryCtx.Err()
+				}
+				return []string{"/owned"}, nil
+			}, func(queryCtx context.Context, _ string) (string, error) {
+				if states++; states == 2 {
+					ctx.Expire()
+					return "", queryCtx.Err()
+				}
+				return "mapping", nil
+			}, time.Millisecond)
+			if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "/owned is mapping") {
+				t.Fatalf("wait lost its last state: %v", err)
+			}
+		})
+	}
+	t.Run("registrations", func(t *testing.T) {
+		ctx := clustertest.NewSignalDeadline(t.Context())
+		m, s, _, _, _ := newDirectoryRemovalFixture()
+		m.pair.source.Container = &secondQueryExpires{Container: s, expire: ctx.Expire}
+		err := m.waitForDaemonRegistrations(ctx, 3)
+		if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "owned native registered daemons=2 want=3") {
+			t.Fatalf("wait lost its last state: %v", err)
+		}
+	})
+	t.Run("managers", func(t *testing.T) {
+		ctx := clustertest.NewSignalDeadline(t.Context())
+		calls := 0
+		_, err := waitForCephFSManagerCandidates(ctx, time.Millisecond, func(queryCtx context.Context) (ceph.ManagerStatus, []*ceph.ManagerContainer, error) {
+			if calls++; calls == 2 {
+				ctx.Expire()
+				return ceph.ManagerStatus{}, nil, queryCtx.Err()
+			}
+			return ceph.ManagerStatus{ActiveName: "b", ActiveGID: 77}, nil, nil
+		})
+		if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), `available=false active="b" gid=77`) {
+			t.Fatalf("wait lost its last state: %v", err)
+		}
+	})
+	t.Run("directory removal", func(t *testing.T) {
+		ctx := clustertest.NewSignalDeadline(t.Context())
+		m, s, _, _, _ := newDirectoryRemovalFixture()
+		s.directories = append(s.directories, "/other")
+		s.states = map[string]string{"/other": `{"state":"mapping"}`}
+		reads := 0
+		s.hook = func(_ *directoryRemovalControlFake, args []string) {
+			if args[len(args)-1] == "/other" {
+				if reads++; reads == 2 {
+					ctx.Expire()
+				}
+			}
+		}
+		_, err := m.beginDirectoryRemoval(ctx, "/owned", peerRemovalClusterReader)
+		if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "/other is mapping") || s.removals != 0 {
+			t.Fatalf("removal lost the state it waited for: %v", err)
+		}
+	})
+}
+
+// secondQueryExpires ends the caller's deadline inside its second native
+// query, which then fails with the context's error.
+type secondQueryExpires struct {
+	testcontainers.Container
+	expire func()
+	calls  int
+}
+
+func (c *secondQueryExpires) Exec(ctx context.Context, args []string, opts ...tcexec.ProcessOption) (int, io.Reader, error) {
+	if c.calls++; c.calls == 2 {
+		c.expire()
+		return 0, nil, ctx.Err()
+	}
+	return c.Container.Exec(ctx, args, opts...)
 }
