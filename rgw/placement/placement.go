@@ -157,7 +157,11 @@ func core(g *rgw.Gateway) *gwbase.Core {
 
 // Create creates a named target and all its storage classes in the actual
 // running zone/zonegroup of gateway g, even if global native defaults changed
-// after it started. Existing targets in either scope are rejected. Every pool
+// after it started. Existing targets in either scope are rejected. On the
+// metadata master of a realm, Create changes nothing and returns
+// ceph.ErrInvalidRequest while a stored zonegroup differs from the committed
+// period: Apply the earlier placement or sync group first, because a period
+// publishes every stored change together. Every pool
 // must already exist; native IDs are rechecked before each mutation. Changes are
 // sequential and partial failure leaves inspectable configuration. On a realm,
 // all participating zones need compatible local mappings before publication.
@@ -198,11 +202,52 @@ func create(ctx context.Context, g *gwbase.Core, config Config) (*Placement, err
 		if p.activation.period["realm_id"] != scope.RealmID {
 			return nil, errors.New("RGW current period belongs to a different realm")
 		}
+		// Only the metadata master publishes. A handle on another cluster can
+		// wait for a publication that its cluster has yet to import.
+		if p.activation.period["master_zone"] == scope.ZoneID {
+			if err := requireStoredGroups(ctx, g, scope, p.activation.period, errUnappliedChange); err != nil {
+				return nil, err
+			}
+		}
 	}
 	if err := addClasses(ctx, g, p); err != nil {
 		return p, err
 	}
 	return p, confirm(ctx, g, p, group)
+}
+
+var (
+	errUnappliedChange = errors.New("RGW zonegroup has a stored change that the committed period lacks; apply the earlier placement or sync group first")
+	errUnrelatedChange = errors.New("RGW stored zonegroup has a change other than this placement; refusing publication")
+)
+
+// requireStoredGroups refuses with ceph.ErrInvalidRequest and refusal unless
+// every zonegroup of period is stored exactly as period has it. period update
+// publishes all of them, not only the placement's own.
+func requireStoredGroups(ctx context.Context, g *gwbase.Core, scope gwbase.NativeScope, period map[string]any, refusal error) error {
+	periodMap, _ := period["period_map"].(map[string]any)
+	groups, ok := periodMap["zonegroups"].([]any)
+	if !ok {
+		return errors.New("RGW period has no zonegroups")
+	}
+	for _, value := range groups {
+		want, _ := value.(map[string]any)
+		if scope.GroupID, _ = want["id"].(string); scope.GroupID == "" {
+			return errors.New("RGW period has a malformed zonegroup")
+		}
+		data, err := g.Command(ctx, scope, "zonegroup", "get")
+		if err != nil {
+			return err
+		}
+		stored, err := gwbase.DecodeObject(data)
+		if err != nil {
+			return err
+		}
+		if !reflect.DeepEqual(stored, want) {
+			return servicehook.Invalid(refusal)
+		}
+	}
+	return nil
 }
 
 // admitCreation resolves the gateway's running scope and refuses a name that
@@ -438,6 +483,13 @@ func publishPeriod(ctx context.Context, g *gwbase.Core, p *Placement, target map
 	}
 	if committedTarget(current, p) == nil {
 		return nil
+	}
+	want, err := periodPolicyWith(current, p.scope.GroupID, target)
+	if err != nil {
+		return err
+	}
+	if err := requireStoredGroups(ctx, g, p.scope, want, errUnrelatedChange); err != nil {
+		return err
 	}
 	data, err := writers.run(ctx, g, p.scope, "update")
 	if err != nil {
@@ -832,15 +884,29 @@ func periodChange(previous, next map[string]any, groupID string, target map[stri
 			return errors.New("RGW staging period changes unrelated realm policy or metadata master")
 		}
 	}
-	expectedPolicy, actualPolicy := gwbase.PeriodPolicy(previous), gwbase.PeriodPolicy(next)
-	expected, expectedOK := expectedPolicy["period_map"].(map[string]any)
-	_, actualOK := actualPolicy["period_map"].(map[string]any)
-	if !expectedOK || !actualOK || target == nil {
-		return errors.New("RGW period map or owned placement target is missing")
+	expected, err := periodPolicyWith(previous, groupID, target)
+	if err != nil {
+		return err
 	}
-	groups, ok := expected["zonegroups"].([]any)
+	if !reflect.DeepEqual(expected, gwbase.PeriodPolicy(next)) {
+		return errUnrelatedStaging
+	}
+	return nil
+}
+
+var errUnrelatedStaging = errors.New("RGW staging period contains unrelated topology or placement changes; refusing publication")
+
+// periodPolicyWith is the policy of period with target added to the zonegroup
+// groupID, or replaced there.
+func periodPolicyWith(period map[string]any, groupID string, target map[string]any) (map[string]any, error) {
+	policy := gwbase.PeriodPolicy(period)
+	periodMap, ok := policy["period_map"].(map[string]any)
+	if !ok || target == nil {
+		return nil, errors.New("RGW period map or owned placement target is missing")
+	}
+	groups, ok := periodMap["zonegroups"].([]any)
 	if !ok {
-		return errors.New("RGW previous period has no zonegroups")
+		return nil, errors.New("RGW previous period has no zonegroups")
 	}
 	found := false
 	for _, value := range groups {
@@ -851,7 +917,7 @@ func periodChange(previous, next map[string]any, groupID string, target map[stri
 		found = true
 		targets, ok := group["placement_targets"].([]any)
 		if !ok {
-			return errors.New("RGW previous period zonegroup has no placements")
+			return nil, errors.New("RGW previous period zonegroup has no placements")
 		}
 		// Reapplying a committed policy can retain the identical target.
 		var replaced bool
@@ -872,10 +938,10 @@ func periodChange(previous, next map[string]any, groupID string, target map[stri
 		})
 		group["placement_targets"] = targets
 	}
-	if !found || !reflect.DeepEqual(expectedPolicy, actualPolicy) {
-		return errors.New("RGW staging period contains unrelated topology or placement changes; refusing publication")
+	if !found {
+		return nil, errUnrelatedStaging
 	}
-	return nil
+	return policy, nil
 }
 
 func validateExistingPool(name string) error {

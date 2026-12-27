@@ -181,7 +181,11 @@ func validRGWSyncStatus(status SyncGroupStatus) bool {
 
 // CreateSyncGroup stores a fresh empty group on the current owned metadata
 // master. Zonegroup changes require SyncGroup.Apply; bucket changes are dynamic
-// native metadata updates and need no period commit. For both scopes the
+// native metadata updates and need no period commit. A zonegroup change needs
+// every placement to be applied first: while a stored zonegroup differs from
+// the committed period in anything but its sync policy, creating, changing or
+// removing a zonegroup group changes nothing and returns
+// ceph.ErrInvalidRequest. For both scopes the
 // storage cluster of every attached zone must be available, because the call
 // first reads the committed period of each. Every change, Remove and Apply of
 // the group needs the same. A stopped gateway does not prevent this read.
@@ -230,6 +234,11 @@ func (f *Fixture) CreateSyncGroup(ctx context.Context, scope SyncPolicyScope, co
 	}
 	if syncNativeGroup(before, config.ID) != nil {
 		return nil, servicehook.Invalid(errors.New("RGW sync group ID already exists; refusing adoption"))
+	}
+	if scope.Bucket == "" {
+		if err := f.requirePublishableStore(ctx, master, period); err != nil {
+			return nil, err
+		}
 	}
 	if _, err := g.command(ctx, master, "sync", "group", "create", "--group-id", config.ID, "--status", string(config.Status)); err != nil {
 		return g, err
@@ -460,7 +469,7 @@ func (g *SyncGroup) Remove(ctx context.Context) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	master, _, err := f.syncPolicyMaster(ctx)
+	master, period, err := f.syncPolicyMaster(ctx)
 	if err != nil {
 		return err
 	}
@@ -480,6 +489,12 @@ func (g *SyncGroup) Remove(ctx context.Context) error {
 	if !reflect.DeepEqual(actual, g.state.group) {
 		return servicehook.Invalid(errors.New("RGW owned sync group was externally changed; refusing removal"))
 	}
+	// Removing a group that was never published leaves nothing to publish.
+	if g.scope.Bucket == "" && g.published(period) {
+		if err := f.requirePublishableStore(ctx, master, period); err != nil {
+			return err
+		}
+	}
 	if _, err := g.command(ctx, master, "sync", "group", "remove", "--group-id", g.ID()); err != nil {
 		return err
 	}
@@ -493,6 +508,17 @@ func (g *SyncGroup) Remove(ctx context.Context) error {
 	g.state.removedGroup, g.state.group = g.state.group, nil
 	g.state.removed = true
 	return nil
+}
+
+// published reports whether period holds the group.
+func (g *SyncGroup) published(period map[string]any) bool {
+	for _, group := range syncPeriodGroups(period) {
+		if group["id"] == g.groupID {
+			policy, err := syncPolicyFromDocument(group)
+			return err != nil || syncNativeGroup(policy, g.ID()) != nil
+		}
+	}
+	return false
 }
 
 func (f *Fixture) validateSyncGroup(g *SyncGroup, allowRemoved bool) error {
@@ -524,7 +550,7 @@ func (g *SyncGroup) change(ctx context.Context, change rgwSyncMutation) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	master, _, err := f.syncPolicyMaster(ctx)
+	master, period, err := f.syncPolicyMaster(ctx)
 	if err != nil {
 		return err
 	}
@@ -555,6 +581,11 @@ func (g *SyncGroup) change(ctx context.Context, change rgwSyncMutation) error {
 	// intended readback. Do not create an unresolved pending no-op.
 	if check(actual) == nil {
 		return nil
+	}
+	if g.scope.Bucket == "" {
+		if err := f.requirePublishableStore(ctx, master, period); err != nil {
+			return err
+		}
 	}
 	g.state.pending = &rgwSyncPending{beforePolicy: syncJSONClone(before), beforeGroup: syncJSONClone(actual), args: slices.Clone(args), check: check}
 	return g.executePending(ctx, master)

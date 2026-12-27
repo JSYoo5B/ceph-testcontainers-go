@@ -65,12 +65,14 @@ func Scope() gwbase.NativeScope {
 //testdouble:shared-double
 type PlacementContainer struct {
 	testcontainers.Container
-	identity         *AccountContainer
-	Calls            [][]string
-	Group, Zone      map[string]any
-	CurrentPeriod    map[string]any
-	StagingPeriod    map[string]any
-	StagingExit      int
+	identity      *AccountContainer
+	Calls         [][]string
+	Group, Zone   map[string]any
+	CurrentPeriod map[string]any
+	StagingPeriod map[string]any
+	StagingExit   int
+	// OtherGroup is a second zonegroup of the realm, with the ID other-group.
+	OtherGroup       map[string]any
 	PoolType, PoolID float64
 	FailClass        string
 	ForeignDefault   bool
@@ -178,6 +180,9 @@ func (f *PlacementContainer) adminReply(original, args []string) (int, io.Reader
 		text := fmt.Sprintf("          realm %v (realm)\n      zonegroup group-id (active-group)\n           zone %s (active-zone)\n   current time 2026-01-01T00:00:00Z\nzonegroup features enabled: resharding\n  metadata sync no sync (zone is master)\n", f.Group["realm_id"], zone)
 		return Reply(original, 0, Stream(false, []byte(text)))
 	}
+	if command == "zonegroup get" && f.OtherGroup != nil && flag("--zonegroup-id") == "other-group" {
+		return nativeReply(original, 0, f.OtherGroup)
+	}
 	if flag("--zonegroup-id") == "" && flag("--zone-id") == "" && (command == "zonegroup get" || command == "zone get") {
 		if f.ForeignDefault {
 			return nativeReply(original, 0, map[string]any{"id": "foreign-default", "realm_id": ""})
@@ -231,6 +236,9 @@ func (f *PlacementContainer) period(original []string, command string, flag func
 		var targets []any
 		_ = json.Unmarshal(data, &targets)
 		group["placement_targets"] = targets
+		if f.OtherGroup != nil {
+			f.StagingPeriod["period_map"].(map[string]any)["zonegroups"] = []any{group, Clone(f.OtherGroup)}
+		}
 		result = f.StagingPeriod
 	case command == "period commit":
 		f.CurrentPeriod = Clone(f.StagingPeriod)

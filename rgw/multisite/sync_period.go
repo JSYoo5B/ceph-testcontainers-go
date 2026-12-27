@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"maps"
 	"reflect"
 	"slices"
 	"time"
@@ -105,6 +106,32 @@ func (f *Fixture) checkStoredZonegroups(ctx context.Context, master *rgwZoneStat
 		}
 		if !reflect.DeepEqual(actual, stored) && (leaving == "" || !sameZonegroupWithoutZone(stored, actual, leaving)) {
 			return servicehook.Invalid(errors.New("RGW stored zonegroup has unrelated pending policy or topology"))
+		}
+	}
+	return nil
+}
+
+// requirePublishableStore refuses a sync policy change while a stored zonegroup
+// differs from period, the committed one, in anything but its sync policy. A
+// period update includes that difference, and neither its owner nor the sync
+// group could publish afterwards. Sync groups of this fixture are published
+// together, so their unapplied changes do not matter.
+func (f *Fixture) requirePublishableStore(ctx context.Context, master *rgwZoneState, period map[string]any) error {
+	for _, committed := range syncPeriodGroups(period) {
+		name, _ := committed["name"].(string)
+		data, err := f.syncPolicyAdmin(ctx, master, name, "zonegroup", "get")
+		if err != nil {
+			return err
+		}
+		stored, err := syncJSON(data)
+		if err != nil {
+			return err
+		}
+		committed = maps.Clone(committed)
+		delete(committed, "sync_policy")
+		delete(stored, "sync_policy")
+		if !reflect.DeepEqual(stored, committed) {
+			return servicehook.Invalid(errors.New("RGW zonegroup has a stored change that the committed period lacks; apply the earlier placement first"))
 		}
 	}
 	return nil

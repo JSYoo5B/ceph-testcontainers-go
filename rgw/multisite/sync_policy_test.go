@@ -833,6 +833,9 @@ func commitStoredZonegroup(f *Fixture, cli *rgwSyncCLI) (record func()) {
 	nextPeriod(cli)
 	cli.current["period_map"].(map[string]any)["zonegroups"] = []any{syncJSONClone(cli.group)}
 	after := syncJSONClone(cli.current)
+	cli.staging = syncJSONClone(cli.current) // The placement's own period update.
+	epoch, _ := cli.current["realm_epoch"].(json.Number).Int64()
+	cli.staging["id"], cli.staging["realm_epoch"] = "realm:staging", json.Number(fmt.Sprint(epoch+1))
 	return func() { gwbase.RecordPlacementCommit(f.realm.config.Source, before, after) }
 }
 
@@ -1082,4 +1085,82 @@ func TestPolicyBaselineAcrossPlacementAndPromotion(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSyncPolicyChangesRequireAppliedPlacements(t *testing.T) {
+	refused := func(t *testing.T, cli *rgwSyncCLI, change func() error) {
+		t.Helper()
+		before, calls := syncJSONClone(cli.group), len(cli.calls)
+		if err := change(); !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "apply the earlier placement first") {
+			t.Fatalf("change beside an unapplied placement: %v", err)
+		}
+		if !reflect.DeepEqual(before, cli.group) || slices.ContainsFunc(cli.calls[calls:], func(args []string) bool { return syncTestCommand(args, "sync", "group") }) {
+			t.Fatal("a refused change reached the stored policy")
+		}
+	}
+	t.Run("create", func(t *testing.T) {
+		f, cli, _, _ := newRGWSyncTestFixture()
+		storePlacement(cli)
+		refused(t, cli, func() error {
+			g, err := f.CreateSyncGroup(t.Context(), SyncPolicyScope{}, SyncGroupConfig{ID: "late", Status: SyncAllowed})
+			if g != nil {
+				t.Error("a refused creation returned a handle")
+			}
+			return err
+		})
+		// Bucket policy is outside the period.
+		if _, err := f.CreateSyncGroup(t.Context(), SyncPolicyScope{Bucket: "bucket"}, SyncGroupConfig{ID: "bucket-scope", Status: SyncAllowed}); err != nil {
+			t.Fatal(err)
+		}
+		// The placement can still be published, and then the group created.
+		commitStoredZonegroup(f, cli)()
+		applySyncGroup(t, f)
+	})
+	t.Run("change of an applied group", func(t *testing.T) {
+		f, cli, _, _ := newRGWSyncTestFixture()
+		g, err := f.CreateSyncGroup(t.Context(), SyncPolicyScope{}, SyncGroupConfig{ID: "owned", Status: SyncAllowed})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := g.Apply(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		storePlacement(cli)
+		refused(t, cli, func() error { return g.SetStatus(t.Context(), SyncEnabled) })
+		refused(t, cli, func() error { return g.Remove(t.Context()) })
+		commitStoredZonegroup(f, cli)()
+		if err := g.Remove(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if err := g.Apply(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("unapplied groups", func(t *testing.T) {
+		f, cli, _, _ := newRGWSyncTestFixture()
+		first, err := f.CreateSyncGroup(t.Context(), SyncPolicyScope{}, SyncGroupConfig{ID: "first", Status: SyncAllowed})
+		if err != nil {
+			t.Fatal(err)
+		}
+		second, err := f.CreateSyncGroup(t.Context(), SyncPolicyScope{}, SyncGroupConfig{ID: "second", Status: SyncAllowed})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := first.Apply(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		// A group that was never published can be taken back beside a placement.
+		third, err := f.CreateSyncGroup(t.Context(), SyncPolicyScope{}, SyncGroupConfig{ID: "third", Status: SyncAllowed})
+		if err != nil {
+			t.Fatal(err)
+		}
+		storePlacement(cli)
+		if err := third.Remove(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		commitStoredZonegroup(f, cli)()
+		if err := second.Apply(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	})
 }
