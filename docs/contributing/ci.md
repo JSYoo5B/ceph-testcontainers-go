@@ -29,6 +29,7 @@ See [pull request scope](#pull-request-scope) for path filters and labels.
 | [Short](#short) | `short.yml` | Develop push or PR, manual | No |
 | [Structural review comment](#structural-review-comment) | `structural-review.yml` | Evidence run completed | No |
 | [Structural review evidence](#structural-review-reports) | `structural-collect.yml` | PR | No |
+| [Superseded requested CI](#cancelling-requested-runs-of-an-earlier-head) | `superseded-ci.yml` | Structural review evidence requested | No |
 | [Tagged runtime template](#how-a-batch-runs) | `tagged-runtime.yml` | Workflow call | Through caller |
 | [Topology](#topology) | `topology.yml` | Develop push or PR, manual | No |
 
@@ -263,8 +264,9 @@ lists renames as a deletion and an addition.
 | Periodic | workflow name and ref; explicit representative investigations add `-campaign` | Sample, targeted, full and storage runs wait in one group. They never cancel an executing run. The representative group is separate and bounded; it has no schedule. GitHub retains only one waiting run per group, so a later queued request can replace an earlier queued request. |
 | Topology, Multicluster, Recovery | as above, plus the run ID for a label other than `ci:full` | An unrelated label starts a run that skips its jobs and cancels nothing. |
 | Short | as above, plus the run ID for a label other than `ci:selected-batches` | Adding or removing `ci:selected-batches` replaces the run in progress. |
-| CI command | per caller job: PR number, head commit, selected profiles and release | An identical command waits for the one in progress; a third identical command replaces the waiting one, which ends cancelled. Different selections run independently. |
+| CI command | per caller job: PR number, head commit, selected profiles and release | An identical command waits for the one in progress; a third identical command replaces the waiting one, which ends cancelled. Different selections on one head run independently. A new commit on a PR cancels that PR's runs for earlier heads through [Superseded requested CI](#cancelling-requested-runs-of-an-earlier-head), not through the group. |
 | CI command (`Register`, `Gate`), Requested CI gate | the fixed name `required-requested-ci`, per job | Every job that publishes `Required requested CI` waits its turn and none is cancelled while it runs. A waiting job is replaced by a newer one (see [How the status is kept](#how-the-status-is-kept)). |
+| Superseded requested CI | none | Each job compares every active CI command run with the current heads, so jobs can overlap. |
 | Required Short | `required-short-<PR number>` | Only a new run in the same group cancels the previous run. |
 | Structural review comment | `structural-report-<head SHA>` | An executing run is never cancelled by another report for that commit. |
 | Structural review evidence | workflow name and PR number | A new commit on a PR cancels that PR's previous run. |
@@ -287,6 +289,39 @@ Consequences:
 - Push runs are scoped to their own branch. A change on `develop` cannot
   cancel a support candidate on another branch. A develop merge does update
   its open promotion PR and replaces that PR's candidate run.
+
+### Cancelling requested runs of an earlier head
+
+A CI command run belongs to the default branch, so a push to the pull request
+does not replace it through a concurrency group. `superseded-ci.yml` cancels it
+instead. The request of Structural review evidence, which starts for every pull
+request, triggers it from the default branch, and `superseded_ci.py cancel`
+compares every active `/ci run`, `/ci require` and `/ci retry` run with the
+current head of its pull request. It cancels a run only when the two differ.
+Runs of the current head, of other pull requests, manual runs and scheduled
+runs are not touched.
+
+- **Identity.** The `Acknowledge` job of `ci-command.yml` is named
+  `Acknowledge #<PR> <commit>`. The script finds the pull request and commit of
+  a run by that name, so keep the name and the pattern in the script together.
+- **A push during a command.** `Acknowledge` reads the head after GitHub shows
+  its name, and the runtime jobs start only if the commit is still the head. A
+  cancellation that looks too early to see the name therefore precedes that
+  check. `Report` then answers that the command did not start.
+- **A command after a push.** The script reads the runs before the heads. A run
+  that it sees never tests a commit newer than the head it compares with, so
+  the command for the new head is kept.
+- **Records.** A run is left alone until `Register` has finished and once
+  `Report` has started. `Report` and `Gate` use `always()`, so they still record
+  a cancelled run and publish the status. Requirements stay, and the new head is
+  `pending` until each selection is retried on it.
+- **Permission.** Only this job has `actions: write`. It never checks out a pull
+  request.
+
+GitHub starts no pull request workflow for a push with a merge conflict, so
+that push cancels nothing by itself. The next push to any pull request does.
+Re-running only the failed jobs of an old command run repeats neither the head
+check nor the cancellation; comment again instead.
 
 ## Code checks
 
@@ -544,16 +579,17 @@ workflow and scripts from the protected default branch:
 | `Command` | `contents: read`, `pull-requests: read` | Runs `ci_command.py authorize` on the default-branch checkout. No pull request code runs. |
 | `Validate` | `contents: read` | Checks out the default branch and the recorded head side by side without credentials; the head's planner lists batches and releases, the default branch's `ci_command.py select` resolves the names. |
 | `Register` | `contents: read`, `pull-requests: write`, `statuses: write` | Only for `/ci require`, `/ci retry` and `/ci drop`: runs `required_ci.py register` on the default-branch checkout (see [Requiring requested CI before a merge](#requiring-requested-ci-before-a-merge)). |
-| `Acknowledge` | `statuses: write` | Sets a pending commit status on the head. |
+| `Acknowledge` | `contents: read`, `pull-requests: read`, `statuses: write` | Runs `superseded_ci.py check` on the default-branch checkout. While the recorded commit is still the head, sets a pending commit status on it and lets `Scenarios` start. |
 | `Scenarios <release>` | `contents: read` | Calls `tagged-runtime.yml` with category `selected` and the resolved profile IDs, once per release. |
 | `Report` | `contents: read`, `pull-requests: write`, `statuses: write` | Sets the final status and replies with the result, run link or refusal. |
 | `Gate` | `contents: read`, `pull-requests: write`, `statuses: write` | Only after the run of a required selection: runs `required_ci.py evaluate` on the default-branch checkout. |
 
 The result appears on the pull request as the commit status
 `CI command <comment-id>: <names> on <releases>` (`success`, `failure`, or
-`error` for a cancelled run). A context longer than 100 characters is cut and
+`error` for a cancelled run or one that a push overtook). A context longer than 100 characters is cut and
 ends with a 12-character digest of the selection. Refused commands set no
-status. A cancelled run is never re-run automatically; comment again or
+status. A push [cancels the runs of the earlier heads](#cancelling-requested-runs-of-an-earlier-head).
+A cancelled run is never re-run automatically; comment again or
 re-run the workflow run.
 
 To check a command locally on saved event and pull request JSON:
@@ -619,8 +655,10 @@ What satisfies a requirement is narrow on purpose:
   ignored whenever it arrives;
 - the run must have tested the pull request's current head commit. After a
   push the requirement stays and its evidence does not: the new head is
-  `pending` until the selection is retried on it. Nothing starts that run
-  automatically;
+  `pending` until the selection is retried on it. The push cancels the run of
+  the earlier head, and nothing starts the new one automatically. A late
+  result or a late `retry` that read the earlier head changes nothing for a
+  selection that already has a run on the new head;
 - the run tests the head commit itself, not a merge with the base, so a
   change of the base branch or of the pull request's target neither
   satisfies nor invalidates a requirement;
