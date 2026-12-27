@@ -126,6 +126,12 @@ func runRBDReceiverReadiness(t *testing.T, host bool) {
 				return status
 			}
 			initial := check("empty-two")
+			for _, daemon := range link.Daemons() {
+				status, err := link.ReceiverStatus(ctx, daemon.DaemonName)
+				if err != nil || status.Ready || len(status.ForeignInstances) != 0 || len(status.DaemonProblems) == 0 {
+					t.Fatalf("subset %s names the other owned receiver as foreign, or is ready: %+v %v", daemon.DaemonName, status, err)
+				}
+			}
 			for _, site := range []struct {
 				client testcontainers.Container
 				ns     string
