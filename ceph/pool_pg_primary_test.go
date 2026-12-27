@@ -828,17 +828,19 @@ func TestOverridePGPrimaryRequiresIndependentEvidenceBeforeRefusal(t *testing.T)
 		{"missing primary_temp", controls, false, true, false},
 		{"both inventories absent", controls, true, true, false},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			c, cli, current, target := newPGPrimaryCLI("luminous")
-			c.bootstrap.cephVersion = "17.2.8"
-			cli.help, cli.omitEntries, cli.omitTemp = tc.help, tc.omitEntries, tc.omitTemp
-			pool := poolHandle(t, t.Context(), c, "fixture")
-			for _, osd := range []*OSDContainer{current, target} {
-				handle, err := pool.OverridePGPrimary(t.Context(), PGPrimary{PG: "7.a", OSD: osd, RaiseMinCompatClient: true})
-				if err == nil || handle != nil || errors.Is(err, ErrUnsupported) != tc.unsupported || errors.Is(err, ErrNotImplemented) || len(cli.mutations()) != 0 {
-					t.Fatalf("handle=%v err=%v calls=%v", handle, err, cli.calls)
+		for _, version := range []string{"17.2.0", "17.2.8"} {
+			t.Run(version+"/"+tc.name, func(t *testing.T) {
+				c, cli, current, target := newPGPrimaryCLI("luminous")
+				c.bootstrap.cephVersion = version
+				cli.help, cli.omitEntries, cli.omitTemp = tc.help, tc.omitEntries, tc.omitTemp
+				pool := poolHandle(t, t.Context(), c, "fixture")
+				for _, osd := range []*OSDContainer{current, target} {
+					handle, err := pool.OverridePGPrimary(t.Context(), PGPrimary{PG: "7.a", OSD: osd, RaiseMinCompatClient: true})
+					if err == nil || handle != nil || errors.Is(err, ErrUnsupported) != tc.unsupported || errors.Is(err, ErrNotImplemented) || len(cli.mutations()) != 0 {
+						t.Fatalf("handle=%v err=%v calls=%v", handle, err, cli.calls)
+					}
 				}
-			}
-		})
+			})
+		}
 	}
 }

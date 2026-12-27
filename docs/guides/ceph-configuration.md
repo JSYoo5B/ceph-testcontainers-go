@@ -363,7 +363,7 @@ See [Releases and images](releases-and-images.md) for details.
   clean.
 - Native mClock calibration can fill a small BlueStore file and cause a
   startup timeout. For small functional fixtures, select
-  `WithStartupBenchmark(OSDBenchmarkSkip)`. On Ceph 17.2.8 file OSDs the fixture
+  `WithStartupBenchmark(OSDBenchmarkSkip)`. On Quincy file OSDs the fixture
   adds `bluestore_rocksdb_options_annex = write_buffer_size=16777216`
   unless `WithConfigFile` provides that key or `bluestore_rocksdb_options`.
   The setting also reaches offline tools. See the
