@@ -103,8 +103,16 @@ func (g *monitorGenerations) network() string { return g.c.nets.public.Name }
 // ports, which the caller holds (Hold); a first generation reserves ports
 // chosen by the kernel, keeps them while the container is created and releases
 // them before it returns, right before the caller starts it, as the first MON
-// without a volume does (runMonitor). The caller holds c.mu.
+// without a volume does (runMonitor). A failure before the create request,
+// such as one of the image pull, is marked monstore.NotRequested. The caller
+// holds c.mu.
 func (g *monitorGenerations) Create(ctx context.Context, launch monstore.Launch, image string) (id string, err error) {
+	requested := false
+	defer func() {
+		if err != nil && !requested {
+			err = monstore.NotRequested(err)
+		}
+	}()
 	if g.beforeCreate != nil {
 		if err := g.beforeCreate(ctx); err != nil {
 			return "", fmt.Errorf("prepare MON %s generation %d: %w", g.name, launch.Generation, err)
@@ -155,7 +163,14 @@ func (g *monitorGenerations) Create(ctx context.Context, launch monstore.Launch,
 			endpoint.IPAMConfig = &dockernetwork.EndpointIPAMConfig{IPv4Address: ip}
 		}))
 	}
-	opts = append(opts, testcontainers.WithNoStart(), g.c.startup.ownedLabel())
+	// testcontainers runs the pre-create hooks after the image pull, in order,
+	// and sends the create request right after the last one, which is this.
+	opts = append(opts, testcontainers.WithNoStart(), g.c.startup.ownedLabel(), testcontainers.WithAdditionalLifecycleHooks(testcontainers.ContainerLifecycleHooks{
+		PreCreates: []testcontainers.ContainerRequestHook{func(context.Context, testcontainers.ContainerRequest) error {
+			requested = true
+			return nil
+		}},
+	}))
 	ctr, err := g.c.runDaemon(ctx, image, opts...)
 	if ctr == nil {
 		return "", err
@@ -396,7 +411,7 @@ func (g *monitorGenerations) Remove(ctx context.Context, id string) error {
 
 // startMonitorStore publishes the store record of a new MON, creates its volume
 // and starts the first generation through gens. A first generation that failed
-// with its container confirmed gone discards the fresh store, so a retry never
+// before its container was requested, or with its container confirmed gone, discards the fresh store, so a retry never
 // mounts bytes an interrupted mkfs may have left. On the host network a first
 // generation that lost its chosen ports to another process between their
 // release and its start is removed, its fresh store discarded, and the MON

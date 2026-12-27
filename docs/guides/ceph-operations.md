@@ -163,9 +163,9 @@ results with the error:
 
 | Failure | Returned handle | Recovery |
 | --- | --- | --- |
-| Before the creation step begins, for example while the MON's address is acquired | a new handle without a container | `Replace` on that handle retries with the same store and address |
+| Before the container is requested, for example while the MON's address is acquired or the image is pulled | a new handle without a container | `Replace` on that handle retries with the same store and address |
 | After the new container exists | the new handle with its container | `Replace` on that handle, for example with another image, continues the step |
-| The creation step fails without identifying a container, for example because the reply was lost | none | only `Terminate` settles it |
+| The create request fails without identifying a container, for example because the reply was lost | none | only `Terminate` settles it |
 
 In each case the store is neither formatted nor released.
 

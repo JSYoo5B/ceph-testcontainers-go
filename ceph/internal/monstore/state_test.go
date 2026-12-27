@@ -185,11 +185,11 @@ func TestMonStoreStateSeamHasNoProductionWriter(t *testing.T) {
 // fields of the same names.
 func TestMonStoreVolumeFieldsAreAssignedOnlyByTheirTransitions(t *testing.T) {
 	allowed := map[string][]string{
-		"Phase":           {"Create", "dispatch", "ready", "release"},
+		"Phase":           {"Create", "dispatch", "withdraw", "ready", "release"},
 		"createRequested": {"Create"},
-		"generation":      {"dispatch"},
+		"generation":      {"dispatch", "withdraw"},
 		"offlineHeld":     {"AcquireOffline", "ReleaseOffline"},
-		"Attachment":      {"dispatch", "confirmGone"},
+		"Attachment":      {"dispatch", "withdraw", "confirmGone"},
 		"RemoveRequested": {"StopGeneration"},
 		"createdAt":       {"Create"},
 	}

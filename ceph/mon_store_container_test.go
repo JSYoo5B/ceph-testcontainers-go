@@ -129,6 +129,58 @@ func TestMonitorGenerationClearsBeforeCreating(t *testing.T) {
 	}
 }
 
+// Only a failure after the pre-create hooks, which testcontainers runs right
+// before the create request, can leave a container behind.
+func TestMonitorGenerationTellsAFailureBeforeTheCreateRequest(t *testing.T) {
+	failure := errors.New("synthetic failure")
+	runHooks := func(req testcontainers.GenericContainerRequest) {
+		for _, hooks := range req.LifecycleHooks {
+			for _, hook := range hooks.PreCreates {
+				if err := hook(t.Context(), req.ContainerRequest); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+	for name, test := range map[string]struct {
+		change    func(*monitorGenerations)
+		requested bool
+	}{
+		"admin socket":   {change: func(g *monitorGenerations) { g.beforeCreate = func(context.Context) error { return failure } }},
+		"image pull":     {},
+		"create request": {requested: true},
+		"port reservation": {change: func(g *monitorGenerations) {
+			g.host = true
+			g.reserve = func(context.Context, int, []int) (*hostPortLease, error) { return nil, failure }
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := &Container{}
+			c.nets.public = &testcontainers.DockerNetwork{Name: "tc-public"}
+			c.daemonRunner = func(_ context.Context, _ string, opts ...testcontainers.ContainerCustomizer) (testcontainers.Container, error) {
+				var req testcontainers.GenericContainerRequest
+				for _, opt := range opts {
+					if err := opt.Customize(&req); err != nil {
+						return nil, err
+					}
+				}
+				if test.requested {
+					runHooks(req)
+				}
+				return nil, failure
+			}
+			gens := c.monitorGenerations("b", noRecipe, []string{"true"})
+			if test.change != nil {
+				test.change(gens)
+			}
+			id, err := gens.Create(t.Context(), monstore.Launch{Volume: "v", Mode: monstore.Format, Generation: 1}, "img")
+			if id != "" || !errors.Is(err, failure) || monstore.IsNotRequested(err) == test.requested {
+				t.Fatalf("create: %q %v, marked as not requested: %t", id, err, monstore.IsNotRequested(err))
+			}
+		})
+	}
+}
+
 func TestReplaceMonitorRefusesBeforeTouchingAnything(t *testing.T) {
 	c := &Container{}
 	mon := &MonitorContainer{DaemonName: "b", owner: c}
