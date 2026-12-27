@@ -349,6 +349,10 @@ key, err := cluster.Ceph(ctx, "auth", "get-key", "osd.0") // the new key
 - The daemon keeps running and answering throughout.
 - Without step 2, a restarted daemon would read its old key and fail to start;
   `ceph tell <daemon> rotate-key` changes only the running process.
+- Quincy has the commands of steps 1, 3 and 4 from 17.2.6 on. If the daemon or
+  any MON runs 17.2.0 to 17.2.5, `RotateKey` returns `ceph.ErrUnsupported` and
+  changes nothing. The error names the MON or the daemon that lacks its command
+  and its release.
 - MONs share the `mon.` key, so their handle has no `RotateKey`. A stopped or
   paused daemon and the handle of a removed daemon are refused; nothing changes
   in these cases.

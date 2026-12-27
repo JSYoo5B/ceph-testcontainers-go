@@ -236,6 +236,9 @@ func (l authLedger) rotateDaemon(ctx context.Context, daemon string, ctr testcon
 	if !state.Running || state.Paused {
 		return invalid(fmt.Errorf("daemon %s must be running to receive a new key", daemon))
 	}
+	if err := l.checkRotationSupport(ctx, daemon); err != nil {
+		return err
+	}
 	if err := l.settleEarlierRotation(ctx, daemon, daemonIdentity(ctr, state)); err != nil {
 		return err
 	}
@@ -275,6 +278,59 @@ func (l authLedger) rotateDaemon(ctx context.Context, daemon string, ctr testcon
 		return err
 	}
 	return r.commit(ctx, current, next, removeErr)
+}
+
+// lacksKeyRotation reports a release without the commands of a key rotation:
+// auth get-or-create-pending and auth commit-pending of the MONs
+// (src/mon/MonCommands.h) and rotate-key of the daemons
+// (src/mon/MonClient.cc) are all new in 17.2.6. An unknown release is not one.
+func lacksKeyRotation(version string) bool {
+	return isQuincy(version) && version < "17.2.6"
+}
+
+// checkRotationSupport refuses a rotation with ErrUnsupported when a MON or
+// the daemon runs a release that lacks its commands. It reads the releases
+// that the MONs recorded, so a daemon that does not answer does not block it.
+// Every MON counts, because any of them can become the leader that commits the
+// key. A release that the MONs do not know is left to the native commands.
+func (l authLedger) checkRotationSupport(ctx context.Context, daemon string) error {
+	unsupported := func(target, version, capability string) error {
+		return &OperationError{Kind: ErrUnsupported, Op: "RotateKey", Target: target, Version: version, Capability: capability}
+	}
+	out, err := l.conn.rotationCommand(ctx, "ceph", "--connect-timeout", "5", "versions", "--format", "json")
+	if err != nil {
+		return fmt.Errorf("read the releases of the MONs: %w", err)
+	}
+	var releases struct {
+		MONs map[string]int `json:"mon"`
+	}
+	if err := json.Unmarshal(out, &releases); err != nil {
+		return errors.New("decode the releases of the MONs")
+	}
+	for text := range releases.MONs {
+		if version, err := parseCephVersion(text); err == nil && lacksKeyRotation(version) {
+			return unsupported("mon", version, "auth get-or-create-pending")
+		}
+	}
+	kind, id, _ := strings.Cut(daemon, ".")
+	out, err = l.conn.rotationCommand(ctx, "ceph", "--connect-timeout", "5", kind, "metadata", id, "--format", "json")
+	var failure *NativeFailure
+	if errors.As(err, &failure) && failure.Errno == "ENOENT" {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read the release of %s: %w", daemon, err)
+	}
+	var metadata struct {
+		Version string `json:"ceph_version"`
+	}
+	if err := json.Unmarshal(out, &metadata); err != nil {
+		return fmt.Errorf("decode the metadata of %s", daemon)
+	}
+	if version, err := parseCephVersion(metadata.Version); err == nil && lacksKeyRotation(version) {
+		return unsupported(daemon, version, "rotate-key")
+	}
+	return nil
 }
 
 // daemonRotation is one RotateKey call on an owned daemon after its admission:

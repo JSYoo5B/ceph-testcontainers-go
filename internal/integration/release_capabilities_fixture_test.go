@@ -25,15 +25,20 @@ func TestReleaseCapabilityTable(t *testing.T) {
 			t.Fatalf("capability %q must be either detected or classified by release", id)
 		}
 		if row.Detect == nil {
-			want := false
+			// The first Quincy patch with the capability; 9 is none.
+			first := 9
 			switch id {
 			case harness.CapabilityBlueFSReservedLabels, harness.CapabilityLargeWAL, harness.CapabilityBlueFSHexExpansion,
 				harness.CapabilityMONProcessAge, harness.CapabilityHeldReconnect, harness.CapabilityManagerDenialWithMethods,
 				harness.CapabilityRGWQueue, harness.CapabilityRGWUserRateLimit:
-				want = true
+				first = 0
+			case harness.CapabilityFSVolumeInfo:
+				first = 4
+			case harness.CapabilityKeyRotation:
+				first = 6
 			}
 			for patch := 0; patch <= 8; patch++ {
-				version := "17.2." + strconv.Itoa(patch)
+				version, want := "17.2."+strconv.Itoa(patch), patch >= first
 				if got, err := harness.ClassifyRelease(row, version); err != nil || got != want {
 					t.Fatalf("%s on %s: got %v, %v, want %v", id, version, got, err, want)
 				}

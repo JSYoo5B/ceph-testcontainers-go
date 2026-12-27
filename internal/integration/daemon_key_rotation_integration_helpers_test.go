@@ -39,6 +39,17 @@ func runDaemonKeyRotation(t *testing.T) {
 		ceph.WithAuthConfig(ceph.AuthConfig{ServiceTicketTTL: 10 * time.Second}), ceph.WithConfigFile(tick))
 	osd, mgr := clusteraccess.OSDs(t, cluster)[0], clusteraccess.InitialManager(t, cluster)
 
+	if !harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityKeyRotation) {
+		for _, name := range []string{"osd.0", "mgr.a"} {
+			before := authKey(t, ctx, cluster, name)
+			_ = harness.RequireCapabilityRefused(t, rotateKey(t, ctx, cluster, name), cluster, harness.CapabilityKeyRotation, "RotateKey")
+			if after := authKey(t, ctx, cluster, name); after != before {
+				t.Fatalf("the refused rotation changed the key of %s", name)
+			}
+		}
+		return
+	}
+
 	// A pending key left by an interrupted rotation is the one a later call
 	// finishes with: get-or-create-pending returns it instead of a new key.
 	if _, err := cluster.Ceph(ctx, "auth", "get-or-create-pending", "osd.0"); err != nil {

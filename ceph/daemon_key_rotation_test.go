@@ -59,7 +59,11 @@ func TestRotateKeyRefusesBeforeRunningCommands(t *testing.T) {
 // commands that may still apply. Faults change one occurrence of an
 // operation, counted per operation.
 type rotationWorld struct {
-	commitDelay            time.Duration
+	commitDelay time.Duration
+	// monVersions and daemonVersion are the releases that the MONs recorded.
+	// daemonVersion is "" for a daemon without metadata.
+	monVersions            []string
+	daemonVersion          string
 	failReadback           bool
 	current, pending, live string
 	// daemonFiles holds the daemon container's files, keyring files and
@@ -211,7 +215,8 @@ var (
 )
 
 func newRotationWorld() *rotationWorld {
-	w := &rotationWorld{current: "key-0", live: "key-0", route: "a", election: 10, monEpoch: 3, daemonID: "osd-0-ctr", started: "start-1",
+	w := &rotationWorld{monVersions: []string{"17.2.6", "20.2.4"}, daemonVersion: "17.2.6",
+		current: "key-0", live: "key-0", route: "a", election: 10, monEpoch: 3, daemonID: "osd-0-ctr", started: "start-1",
 		counts: map[string]int{}, faults: map[string]rotationFault{}, daemonFiles: map[string]string{}, controlFiles: map[string]string{},
 		identities: map[string]bool{}, stopped: map[string]bool{}, execs: map[string]fakeExec{}, releaseBefore: map[string]bool{},
 		sessions: map[string]map[string]bool{}, nonceOf: map[string]string{}, listed: map[string]bool{}, clients: map[string]fakeClient{}}
@@ -686,6 +691,18 @@ func (w *rotationWorld) run(args []string, session string) rotationReply {
 	switch {
 	case command == "quorum_status --format json":
 		return rotationReply{stdout: w.quorumStatus()}
+	case command == "versions --format json":
+		mons := map[string]int{}
+		for _, version := range w.monVersions {
+			mons["ceph version "+version+" (0123456789abcdef) name (stable)"]++
+		}
+		out, _ := json.Marshal(map[string]any{"mon": mons, "overall": mons})
+		return rotationReply{stdout: string(out)}
+	case command == "osd metadata 0 --format json":
+		if w.daemonVersion == "" {
+			return rotationReply{code: 2, stderr: "Error ENOENT: osd.0 does not exist"}
+		}
+		return rotationReply{stdout: `{"id":0,"ceph_version":"ceph version ` + w.daemonVersion + ` (0123456789abcdef) name (stable)"}`}
 	case command == "auth get osd.0 --format json":
 		if w.failReadback && w.counts["commit"] > 0 {
 			return rotationReply{code: 1}
@@ -977,6 +994,41 @@ func rotationCluster(w *rotationWorld) *Container {
 		settings:  options{startupTimeout: time.Minute},
 		fleet:     osdFleetState{osdHandles: osdRegistry{owned: map[int]*OSDContainer{0: {ID: 0, Container: &rotationDaemon{w: w}}}}},
 		ledger:    authLedgerState{daemonExecs: daemonExecutor{docker: func(context.Context) (keyRotationExecClient, error) { return rotationDocker{w}, nil }}},
+	}
+}
+
+func TestRotateDaemonKeyRefusesReleasesWithoutTheCommands(t *testing.T) {
+	for name, tc := range map[string]struct {
+		mons                    []string
+		daemon, target, version string
+	}{
+		"all before 17.2.6":   {[]string{"17.2.0"}, "17.2.0", "mon", "17.2.0"},
+		"one MON before":      {[]string{"17.2.8", "17.2.5"}, "17.2.8", "mon", "17.2.5"},
+		"only the OSD before": {[]string{"17.2.6"}, "17.2.5", "osd.0", "17.2.5"},
+		"OSD without release": {[]string{"17.2.6"}, "", "", ""},
+		"all with 17.2.6":     {[]string{"17.2.6"}, "17.2.6", "", ""},
+		"newer releases":      {[]string{"18.2.0", "21.2.2"}, "20.2.4", "", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newRotationWorld()
+			w.monVersions, w.daemonVersion = tc.mons, tc.daemon
+			files := maps.Clone(w.daemonFiles)
+			err := rotateKeyOf(t, rotationCluster(w), "osd.0")
+			if tc.target == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				w.requireRotated(t, "key-1")
+				return
+			}
+			var refusal *OperationError
+			if !errors.Is(err, ErrUnsupported) || !errors.As(err, &refusal) || refusal.Target != tc.target || refusal.Version != tc.version {
+				t.Fatalf("err = %v, want ErrUnsupported from %s %s", err, tc.target, tc.version)
+			}
+			if w.pending != "" || w.current != "key-0" || w.live != "key-0" || !maps.Equal(w.daemonFiles, files) || len(w.counts) != 0 {
+				t.Fatalf("a refused rotation changed something: %+v", w)
+			}
+		})
 	}
 }
 

@@ -140,6 +140,8 @@ why background work can continue after the old path disappears.
 - `fs.PendingSubvolumeDeletions(ctx)` counts trash entries across the
   filesystem. The volumes module can omit the count before the first
   subvolume exists. Handle the error before comparing the result with zero.
+  Quincy has the native command from 17.2.4 on; with an active MGR of an
+  earlier patch the call returns `ceph.ErrUnsupported`.
 - `fs.MDSPurgeQueue(ctx, rank)` samples one active MDS. Compare `Executed`
   across samples of the same filesystem, rank and daemon GID. A short burst
   can finish between reads of `Executing`. Start over after takeover or a
