@@ -703,7 +703,8 @@ class SelectionTests(unittest.TestCase):
                 self.assertEqual(selection['snapshot'][key], chunks[0]['selection']['snapshot'][key] + value)
             for plan in bundle['runs']:
                 for e in plan['entries']:
-                    if e['id'] not in plan.get('directed', []):
+                    # An entry with excluded parents earns no start.
+                    if e['id'] not in plan.get('directed', []) and not plan['contracts'][e['id']]['excluded']:
                         key = sample.selection_key(e)
                         earlier[key] = earlier.get(key, 0) + 1
         self.assertEqual(first['maximum_runner_minutes'], 5 + 15 + 120 * sample.CHUNKS + 15)
@@ -1002,7 +1003,7 @@ class ExecutionControls(unittest.TestCase):
             'TestMessengerClientProfileUnreachableMonitor': [''],
             'TestMessengerClientProfileModeRejection': ['monitors'],
         })
-        cases = contracts.expectations({}, ['TestRADOSMutationContracts', 'TestMessengerClientProfileCRC'], 'bridge')
+        cases = contracts.expectations(['TestRADOSMutationContracts', 'TestMessengerClientProfileCRC'], 'bridge')
         self.assertEqual(cases['TestRADOSMutationContracts']['subtests'], [''])
         self.assertEqual(cases['TestMessengerClientProfileCRC']['subtests'], ['bridge'])
 
