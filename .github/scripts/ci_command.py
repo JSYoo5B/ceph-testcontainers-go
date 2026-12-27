@@ -238,7 +238,8 @@ def status_context(comment, names, releases, digest):
     return context
 
 
-def report(command, validate, validate_result, runtime_result, run_url, register=None, register_result=""):
+def report(command, validate, validate_result, runtime_result, run_url, register=None, register_result="",
+           current=""):
     """The reply and the commit status of a finished command run.
 
     command, validate and register are the outputs of those jobs; a status is
@@ -246,7 +247,8 @@ def report(command, validate, validate_result, runtime_result, run_url, register
     posts nothing: Register has already answered.
 
     The reply to a run of a required selection starts with the ledger line of
-    its result, which names the command and the commit that the run tested."""
+    its result, which names the command and the commit that the run tested.
+    current is "false" when Acknowledge found a newer head and started nothing."""
     run = " ([run](" + run_url + "))"
     if command.get("accepted") != "true":
         return {"reply": json.loads(command.get("reply") or '""') + run, "state": ""}
@@ -272,13 +274,19 @@ def report(command, validate, validate_result, runtime_result, run_url, register
     state = STATES.get(runtime_result, "error")
     outcome = {"success": "passed", "failure": "failed", "cancelled": "was cancelled"}.get(
         runtime_result, "ended as " + (runtime_result or "unknown"))
+    superseded = current == "false"
+    if superseded:
+        outcome = "did not start"
     lines = ["CI command " + outcome + " on " + sha + run + ".", "",
              "- Releases: " + ", ".join(releases),
              "- Batches (" + str(len(batches)) + "): " + ", ".join("`" + batch + "`" for batch in batches)]
     if request.get("duplicates"):
         lines.append("- Given more than once, run once: " + ", ".join("`" + name + "`" for name in request["duplicates"]))
     if runtime_result == "cancelled":
-        lines.append("- A cancelled run is not re-run automatically.")
+        lines.append("- A cancelled run is not re-run automatically. A push cancels the runs of the earlier heads.")
+    if superseded:
+        lines.append("- The pull request already had a newer head. Comment again to test that one"
+                     + (", with `/ci retry`." if required else "."))
     if required:
         lines.append("- Required selection `" + selection_text(request["names"], request["selectors"])
                      + "`: this result counts only for " + sha[:12] + " and only while this command is the "
@@ -315,6 +323,7 @@ def main(argv=None):
     command.add_argument("--register-outputs", default="{}", help="toJSON(needs.register.outputs)")
     command.add_argument("--register-result", default="")
     command.add_argument("--runtime-result", default="")
+    command.add_argument("--current", default="", help="needs.acknowledge.outputs.current")
     command.add_argument("--run-url", required=True)
     command.add_argument("--body", required=True, type=Path)
     command.add_argument("--github-output", type=Path)
@@ -339,7 +348,7 @@ def main(argv=None):
     else:
         decision = report(json.loads(args.command_outputs), json.loads(args.validate_outputs),
                           args.validate_result, args.runtime_result, args.run_url,
-                          json.loads(args.register_outputs or "{}"), args.register_result)
+                          json.loads(args.register_outputs or "{}"), args.register_result, args.current)
         args.body.write_text(decision["reply"] + "\n")
         outputs = {"state": decision["state"], "description": decision.get("description", ""),
                    "post": str(bool(decision["reply"])).lower()}
