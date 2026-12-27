@@ -564,7 +564,7 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         self.assertEqual(scoped["rados_fixtures"], "essential,client,cephfs")
 
     def test_workflow_inventory_and_runtime_categories(self):
-        expected = {"code.yml", "tagged-runtime.yml", "native-regressions.yml", "experiments.yml", self.PERIODIC,
+        expected = {"code.yml", "tagged-runtime.yml", "native-regressions.yml", self.PERIODIC,
                     self.RELEASE_MATRIX, self.COMMAND, self.GATE, self.SUPERSEDED, self.BLOCK_IO, self.KERNEL_CLIENTS,
                     self.ARM64, "structural-review.yml", "required-short.yml",
                     "structural-collect.yml", *self.ENTRY_POINTS}
@@ -1817,55 +1817,15 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
 
     def test_native_regressions_choices_are_explicit_optional_batches(self):
         workflow = self.workflows["native-regressions.yml"]
-        self.assertIn("      batch:\n", workflow)
-        self.assertIn("        type: choice\n        default: native_rgw_translation\n", workflow)
+        self.assertIn("        type: choice\n        default: failure_archive\n", workflow)
         choices = re.findall(r"(?m)^          - ([a-z0-9_]+)$", workflow)
-        self.assertEqual(sorted(choices), ["cephfs_dangling_symlink_create",
-                                           "cephfs_mds_requests_json",
-                                           "cephfs_mirror_blockdiff_empty",
-                                           "cephfs_readdir_after_snapdiff",
-                                           "cephfs_reclaim_closing_open",
-                                           "cephfs_retained_snapshot_full_pool",
-                                           "cephfs_snapshot_readdir_eviction", "cephfs_statfs_mixed_quota",
-                                           "failure_archive", "mgr_pg_merge_primary_override",
-                                           "mon_log_ack", "native_rgw_translation",
-                                           "native_shuffle", "rbd_demote_restart",
-                                           "rbd_group_image_namespace",
-                                           "rbd_group_snap_default_quiesce",
-                                           "rbd_group_snap_late_complete",
-                                           "rbd_perf_data_pool",
-                                           "rbd_resume_checkpoint",
-                                           "rbd_trash_purge_timezone",
-                                           "rbd_unlink_trashed_snapshot",
-                                           "rgw_compressed_copy", "rgw_conditional_writes",
-                                           "rgw_empty_sse_header", "rgw_encrypted_multipart_transition",
-                                           "rgw_expiration_header",
-                                           "rgw_legacy_replication_destination",
-                                           "rgw_multipart_completion_replay_etag",
-                                           "rgw_multipart_part_class", "rgw_object_lock_sync",
-                                           "rgw_post_usage_bytes_received",
-                                           "rgw_slo_head_segment_reads", "rgw_ssec_completion",
-                                           "rgw_sync_lease_lapse", "rgw_zonegroup_redirect_endpoint"])
-        # Every choice is an optional profile that no required plan selects;
-        # the reproducers among them compile only with native_regression.
+        self.assertEqual(choices, ["failure_archive"])
+        # Every choice is an optional profile that no required plan selects.
         for choice in choices:
-            selected = engine.select_optional_plan(self.optional, choice)["include"]
-            self.assertTrue(selected, choice)
             self.assertFalse(any(profile["batch"] == choice for profile in self.plan["include"]), choice)
-            if choice != "failure_archive":
-                self.assertTrue(all("native_regression" in profile["tags"].split(",") for profile in selected), choice)
-        batch = "native_rgw_translation"
-        profiles = [profile for profile in self.optional["include"] if profile["batch"] == batch]
-        self.assertEqual(len(profiles), 1)
-        selected = engine.select_optional_plan(self.optional, batch)
-        self.assertEqual(selected["include"], profiles)
-        self.assertIn("ci_optional", profiles[0]["tags"].split(","))
-        self.assertIn("native_regression", profiles[0]["tags"].split(","))
-        self.assertFalse(any(profile["batch"] == batch for profile in self.plan["include"]))
         proof = engine.select_optional_plan(self.optional, "failure_archive")["include"]
         self.assertEqual(len(proof), 1)
         self.assertEqual(proof[0]["image_roles"], "essential")
-        self.assertFalse(any(profile["batch"] == "failure_archive" for profile in self.plan["include"]))
 
     def test_optional_runtime_uses_source_budget_and_requested_batch(self):
         runtime = self.jobs["tagged-runtime.yml"]["runtime"]
@@ -1873,7 +1833,6 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         optional = engine_command(steps(runtime), "optional")
         self.assertEqual(optional[optional.index("--batch") + 1], "$SCENARIO_BATCH")
         self.assertFalse(any(argument.startswith(("-run", "-short", "-failfast")) for argument in optional))
-        self.assertIn("CEPH_TEST_RGW_IMAGE: ${{ inputs.rgw_image || env.CEPH_TEST_RGW_IMAGE }}", runtime)
         self.assertNotRegex(runtime, r"(?m)^    continue-on-error:")
         plan = self.jobs["tagged-runtime.yml"]["plan"]
         plan_command = engine_command(steps(plan), "plan", "--optional")
@@ -2711,7 +2670,7 @@ class BugCompatibilityWorkflowTests(unittest.TestCase):
                                 "> \"$RECORD\"\n")
             recorder.chmod(0o755)
             environment = {"PATH": str(directory / "bin") + ":/usr/bin:/bin", "RECORD": str(directory / "record"),
-                           "SCENARIO_CATEGORY": category, "SCENARIO_OPTIONAL_BATCH": "native_rgw_translation",
+                           "SCENARIO_CATEGORY": category, "SCENARIO_OPTIONAL_BATCH": "native_example",
                            "SCENARIO_PROFILES": "x", "SCENARIO_CHANGED_SINCE": "",
                            "SCENARIO_SELECT_DECLARATIONS": "", "SCENARIO_NETWORKS": "default",
                            "SCENARIO_REPETITIONS": "1", "SCENARIO_BUG_COMPATIBILITY": selection,

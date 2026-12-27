@@ -489,9 +489,6 @@ def patch_entries(catalog, version):
 
 def directed_entries(catalog, version):
     required = required_profiles(catalog)
-    if version in ('19.2.2', '19.2.3'):
-        profile = next(p for p in required if p['batch'] == 'discovery_schedule')
-        return [selected_entry(catalog, profile, ['TestDiscoveryTrashScheduleBoundary'])]
     if version in ('19.2.5', '19.2.6', '19.2.7', '19.2.8'):
         name = 'TestMultiClusterRGWMultisite'
         profile = next(p for p in required if name in tags.selected_tests(catalog, p['package'], p['tags']))
@@ -552,7 +549,7 @@ def group_inputs(catalog, projection):
         rows = {k: {'timed_attempts': 1, 'native_seconds': v} for k, v in recent.items()
                 if valid_seconds(v)}
     costs = expected_seconds(items, rows)
-    # Any of the three cells can carry one patch characterization.
+    # Any of the three cells can carry one directed entry.
     observed = projection.get('directed_seconds')
     patch_costs = {}
     for version in patch_inventory():

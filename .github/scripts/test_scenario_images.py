@@ -376,7 +376,7 @@ class ScenarioImageTests(unittest.TestCase):
             self.assertIn("uses: ./.github/workflows/tagged-runtime.yml", self.workflows[filename])
             self.assertNotIn("uses: " + PREP, self.workflows[filename])
 
-    def test_optional_regressions_prepare_roles_and_override_only_the_rgw_role(self):
+    def test_optional_regressions_prepare_roles(self):
         block = self.optional
         job_steps = steps(block)
         prepare_index = next(i for i, step in enumerate(job_steps) if "uses: " + PREP in step)
@@ -394,12 +394,9 @@ class ScenarioImageTests(unittest.TestCase):
         self.assertEqual(scalar(self.optional_entry, "category"), "optional")
         self.assertEqual(scalar(self.optional_entry, "optional_batch"),
                          "${{ inputs.batch }}")
-        self.assertEqual(scalar(self.optional_entry, "rgw_image"), "${{ inputs.rgw_image }}")
-        self.assertEqual(scalar(run, "CEPH_TEST_RGW_IMAGE"),
-                         "${{ inputs.rgw_image || env.CEPH_TEST_RGW_IMAGE }}")
         # Role images come from the preparation step; the run step sets only
-        # the RGW override and the matrix entry's network mode.
-        self.assertEqual(re.findall(r"^          (CEPH_TEST_\w+):", run, re.M), ["CEPH_TEST_RGW_IMAGE", "CEPH_TEST_NETWORK"])
+        # the matrix entry's network mode.
+        self.assertEqual(re.findall(r"^          (CEPH_TEST_\w+):", run, re.M), ["CEPH_TEST_NETWORK"])
         self.assertEqual(scalar(run, "CEPH_TEST_NETWORK"), "${{ matrix.network }}")
         self.assertNotIn("run:", self.optional_entry)
         self.assertNotIn("quay.io/", block)

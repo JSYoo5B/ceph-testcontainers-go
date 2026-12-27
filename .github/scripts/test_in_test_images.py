@@ -123,8 +123,7 @@ class PreparationTests(unittest.TestCase):
             self.assertIn("quay.io/ceph/ceph:v" + release, self.references(summary))
 
     def test_pinned_diagnostic_selection_never_launches_analysis(self):
-        for name in ("TestCephFSAuthorizationIsolation", "TestRGWSinglePartMultipartNumberedRead",
-                     "TestMessengerClientProfileWithoutKeyTypes", "TestAuthCiphersWithoutKeyTypeOption"):
+        for name in ("TestMessengerClientProfileWithoutKeyTypes", "TestAuthCiphersWithoutKeyTypeOption"):
             with self.subTest(name=name):
                 self.output = self.root / name
                 self.compile_report("./internal/integration", [name, "TestOther"])

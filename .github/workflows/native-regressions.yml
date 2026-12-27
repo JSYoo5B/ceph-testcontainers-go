@@ -4,49 +4,11 @@ on:
   workflow_dispatch:
     inputs:
       batch:
-        description: 'Optional batch: a native experiment or the failure-archive proof; Experiments checks known-defect results'
+        description: Optional batch; failure_archive proves the evidence saved after a failure
         type: choice
-        default: native_rgw_translation
+        default: failure_archive
         options:
-          - native_rgw_translation
-          - native_shuffle
-          - cephfs_dangling_symlink_create
-          - cephfs_mds_requests_json
-          - cephfs_mirror_blockdiff_empty
-          - cephfs_readdir_after_snapdiff
-          - cephfs_reclaim_closing_open
-          - cephfs_retained_snapshot_full_pool
-          - cephfs_statfs_mixed_quota
-          - cephfs_snapshot_readdir_eviction
-          - mgr_pg_merge_primary_override
-          - mon_log_ack
-          - rbd_demote_restart
-          - rbd_group_image_namespace
-          - rbd_group_snap_default_quiesce
-          - rbd_group_snap_late_complete
-          - rbd_perf_data_pool
-          - rbd_resume_checkpoint
-          - rbd_trash_purge_timezone
-          - rbd_unlink_trashed_snapshot
-          - rgw_conditional_writes
-          - rgw_ssec_completion
-          - rgw_empty_sse_header
-          - rgw_encrypted_multipart_transition
-          - rgw_expiration_header
-          - rgw_compressed_copy
-          - rgw_legacy_replication_destination
-          - rgw_multipart_completion_replay_etag
-          - rgw_multipart_part_class
-          - rgw_object_lock_sync
-          - rgw_post_usage_bytes_received
-          - rgw_slo_head_segment_reads
-          - rgw_sync_lease_lapse
-          - rgw_zonegroup_redirect_endpoint
           - failure_archive
-      rgw_image:
-        description: Existing RGW role image for native_rgw_translation (empty uses published role; no build)
-        type: string
-        default: ''
 
 permissions:
   contents: read
@@ -59,4 +21,3 @@ jobs:
       category: optional
       check_name: Manual native checks
       optional_batch: ${{ inputs.batch }}
-      rgw_image: ${{ inputs.rgw_image }}

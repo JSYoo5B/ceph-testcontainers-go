@@ -12,8 +12,7 @@ import (
 
 // TestRGWExternalKMS runs the external-KMS recipe in docs/guides/rgw.md: SSE-KMS
 // and SSE-S3 configured against a caller-owned Vault over verified HTTPS on
-// both legs, with a per-gateway trust file. The native KMS failure modes are
-// the rgw_kms_failure_modes experiment case.
+// both legs, with a per-gateway trust file.
 func TestRGWExternalKMS(t *testing.T) {
 	harness.ParallelWhenEnabled(t)
 	for _, mode := range harness.NetworkModes(t, "bridge") {

@@ -6,7 +6,6 @@ remain different outcomes. A dirty cleanup stops admission of further cases.
 """
 import argparse
 import datetime as dt
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -31,52 +30,14 @@ import tag_scenarios as tags
 ROOT = selection.ROOT
 CLEANUP_RESERVE = 120
 MIN_FREE_BYTES = 12 * (1 << 30)
-SCHEDULE_HANDLER_CASES = ('empty-before', 'empty-invalid-interval', 'empty-invalid-start', 'empty-after',
-                          'add', 'present-before', 'present-invalid-interval', 'present-invalid-start',
-                          'present-after', 'cleanup', 'restored')
-# Trash purge cases keep their bare names; mirror snapshot cases are prefixed.
-SCHEDULE_CASES = {'version'} | set(SCHEDULE_HANDLER_CASES) | {'mirror-' + c for c in SCHEDULE_HANDLER_CASES}
 
 
-def characterization(log):
-    """Persist bounded native case outcomes, never source-derived instructions."""
-    result = {}
-    for line in Path(log).read_text().splitlines():
-        if '{' not in line:
-            continue
-        try:
-            row = json.loads(line[line.index('{'):])
-        except ValueError:
-            continue
-        if (isinstance(row, dict) and row.get('case') in SCHEDULE_CASES
-                and type(row.get('code')) is int and isinstance(row.get('out'), str)):
-            if row['case'] in result:
-                raise ValueError('duplicate characterization case cannot overwrite its first result')
-            result[row['case']] = {'exit_code': row['code'],
-                                  'stdout_sha256': hashlib.sha256(row['out'].encode()).hexdigest()}
-            if row['case'] == 'version':
-                result['version']['build'] = row['out'][:200]
-    if set(result) != SCHEDULE_CASES:
-        raise ValueError('characterization did not preserve every native control')
-    return result
-
-
-def observations(plan, item, record, log, prepared):
+def observations(plan, item, record, log):
     rules = plan.get('contracts', {}).get(item['id'], {}).get('expectations', {})
-    if contracts.SCHEDULE in item['tests']:
-        record['characterization'] = characterization(log)
     for parent, rule in rules.items():
-        if parent == contracts.SCHEDULE:
-            cases = record['characterization']
-            verdict = contracts.schedule_verdict(rule, cases, prepared.get('native_build'), cases['version']['build'])
-        else:
-            verdict = contracts.capability(log, parent, rule)
+        verdict = contracts.capability(log, parent, rule)
         record.setdefault('observations', {})[parent] = verdict
-        if verdict in ('build_mismatch', 'unexpected_behavior'):
-            record['classification'] = 'compatibility_difference'
-        elif verdict not in ('supported', 'observed') and record['classification'] == 'passed':
-            # observed means no rule exists for this build: nothing was
-            # compared, so a passing entry stays passed.
+        if verdict != 'supported':
             record['classification'] = 'characterized'
 
 
@@ -389,7 +350,7 @@ def execute(plan_path, directory, trial=False, runner=command, deadline=None, bi
                         and (report.get('runner_stall') or {}).get('stalled') is True):
                     record['classification'] = 'runner_storage_stall'
                 if record['classification'] == 'passed':
-                    observations(plan, item, record, work / 'native/native.log', prepared)
+                    observations(plan, item, record, work / 'native/native.log')
             except InterruptedError:
                 raise
             except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
