@@ -45,6 +45,10 @@ const (
 	// CapabilityRBDNamespaceMapping maps a mirrored RBD namespace to another
 	// name. Ceph 19 lacks this in rbd-mirror, cls_rbd and librbd.
 	CapabilityRBDNamespaceMapping capabilityID = "RBD remote namespace mapping"
+	// CapabilityRBDMirrorLastSnapshotBytes is the size of the last snapshot
+	// copy in an image's mirror status (Quincy 17.2.6). An older rbd-mirror
+	// reports only the mean of the last two copies, bytes_per_snapshot.
+	CapabilityRBDMirrorLastSnapshotBytes capabilityID = "rbd-mirror last_snapshot_bytes"
 	// CapabilityMessengerDump is the daemon command "messenger dump" (Ceph
 	// 20). Without it the native probes prove encryption from secure-only
 	// service modes and client debug_ms READY lines instead.
@@ -223,6 +227,11 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 		ID:      CapabilityRBDNamespaceMapping,
 		Detect:  detectRBDNamespaceMapping,
 		refusal: "needs Ceph 20 or later",
+	},
+	CapabilityRBDMirrorLastSnapshotBytes: {
+		ID:       CapabilityRBDMirrorLastSnapshotBytes,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: reefAll().quincyFrom(6),
 	},
 	CapabilityMessengerDump: {
 		ID:     CapabilityMessengerDump,

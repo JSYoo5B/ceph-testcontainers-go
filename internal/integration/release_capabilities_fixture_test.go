@@ -34,9 +34,10 @@ func TestReleaseCapabilityTable(t *testing.T) {
 			}
 			// Capabilities that arrived within the Quincy series.
 			first := map[string]int{
-				string(harness.CapabilityCephFSGroupInfo):      4,
-				string(harness.CapabilityCephFSScheduleMonths): 8,
-				string(harness.CapabilityCephFSMirrorRootMode): 7,
+				string(harness.CapabilityCephFSGroupInfo):            4,
+				string(harness.CapabilityCephFSScheduleMonths):       8,
+				string(harness.CapabilityCephFSMirrorRootMode):       7,
+				string(harness.CapabilityRBDMirrorLastSnapshotBytes): 6,
 			}
 			arrived, within := first[string(id)]
 			for patch := 0; patch <= 8; patch++ {
@@ -155,15 +156,16 @@ func TestReleaseCapabilityTable(t *testing.T) {
 	}
 	// Capabilities that arrived or left within the Quincy or Reef series.
 	patches := map[string]map[string]bool{
-		string(harness.CapabilityBlueFSHexExpansion):       {"18.2.0": true, "18.2.7": true, "18.2.8": false},
-		string(harness.CapabilityMONProcessAge):            {"18.2.0": true, "18.2.4": true, "18.2.5": false},
-		string(harness.CapabilityCephFSStandbyIsolation):   {"18.2.0": false, "18.2.2": false, "18.2.4": true},
-		string(harness.CapabilityRGWPolicyDeleteNoContent): {"18.2.0": false, "18.2.4": false, "18.2.5": true},
-		string(harness.CapabilityRGWPending):               {"18.2.0": false, "18.2.4": false, "18.2.5": true},
-		string(harness.CapabilityCephFSPausePurging):       {"18.2.0": false, "18.2.7": false, "18.2.8": true},
-		string(harness.CapabilityCephFSMirrorRootMode):     {"17.2.4": false, "17.2.6": false, "17.2.7": true, "18.2.0": false, "18.2.1": true},
-		string(harness.CapabilityCephFSGroupInfo):          {"17.2.0": false, "17.2.3": false, "17.2.4": true, "18.2.0": true},
-		string(harness.CapabilityCephFSScheduleMonths):     {"17.2.0": false, "17.2.7": false, "17.2.8": true, "18.2.0": false, "18.2.2": false, "18.2.4": true},
+		string(harness.CapabilityBlueFSHexExpansion):         {"18.2.0": true, "18.2.7": true, "18.2.8": false},
+		string(harness.CapabilityMONProcessAge):              {"18.2.0": true, "18.2.4": true, "18.2.5": false},
+		string(harness.CapabilityCephFSStandbyIsolation):     {"18.2.0": false, "18.2.2": false, "18.2.4": true},
+		string(harness.CapabilityRGWPolicyDeleteNoContent):   {"18.2.0": false, "18.2.4": false, "18.2.5": true},
+		string(harness.CapabilityRGWPending):                 {"18.2.0": false, "18.2.4": false, "18.2.5": true},
+		string(harness.CapabilityCephFSPausePurging):         {"18.2.0": false, "18.2.7": false, "18.2.8": true},
+		string(harness.CapabilityRBDMirrorLastSnapshotBytes): {"17.2.3": false, "17.2.5": false, "17.2.6": true, "18.2.0": true},
+		string(harness.CapabilityCephFSMirrorRootMode):       {"17.2.4": false, "17.2.6": false, "17.2.7": true, "18.2.0": false, "18.2.1": true},
+		string(harness.CapabilityCephFSGroupInfo):            {"17.2.0": false, "17.2.3": false, "17.2.4": true, "18.2.0": true},
+		string(harness.CapabilityCephFSScheduleMonths):       {"17.2.0": false, "17.2.7": false, "17.2.8": true, "18.2.0": false, "18.2.2": false, "18.2.4": true},
 	}
 	for id, row := range rows {
 		for version, want := range patches[string(id)] {

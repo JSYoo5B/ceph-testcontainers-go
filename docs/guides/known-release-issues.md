@@ -409,6 +409,20 @@ replayer again; a later mirror snapshot then replicates.
   replicate.
 - Evidence: `rbd_mirror_unlink_trashed_snapshot`.
 
+### Mirror image status without the last snapshot's size
+
+The description of a snapshot-mirrored image's status has no
+`last_snapshot_bytes` or `last_snapshot_sync_seconds` on older releases. A
+decoder that ignores missing fields reads zero copied bytes after a complete
+synchronization. `bytes_per_snapshot`, the mean of the last two copies, is
+there on every release that was run.
+
+- Affected: Quincy 17.2.3.
+- Not affected: Quincy 17.2.8.
+- Guidance: tell a missing field from a zero, and compare the destination's
+  data to decide whether a synchronization was complete.
+- Evidence: `TestRBDMirrorBandwidthCatchUp` and `TestRBDMirrorPeerPathCut`.
+
 ### Python `rbd` snapshot list of a missing group
 
 `rbd.Group(ioctx, name).list_snaps()` for a group that does not exist crashes
