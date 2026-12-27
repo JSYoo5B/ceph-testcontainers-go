@@ -36,6 +36,7 @@ func TestReleaseCapabilityTable(t *testing.T) {
 			first := map[string]int{
 				string(harness.CapabilityCephFSGroupInfo):      4,
 				string(harness.CapabilityCephFSScheduleMonths): 8,
+				string(harness.CapabilityCephFSMirrorRootMode): 7,
 			}
 			arrived, within := first[string(id)]
 			for patch := 0; patch <= 8; patch++ {
@@ -160,6 +161,7 @@ func TestReleaseCapabilityTable(t *testing.T) {
 		string(harness.CapabilityRGWPolicyDeleteNoContent): {"18.2.0": false, "18.2.4": false, "18.2.5": true},
 		string(harness.CapabilityRGWPending):               {"18.2.0": false, "18.2.4": false, "18.2.5": true},
 		string(harness.CapabilityCephFSPausePurging):       {"18.2.0": false, "18.2.7": false, "18.2.8": true},
+		string(harness.CapabilityCephFSMirrorRootMode):     {"17.2.4": false, "17.2.6": false, "17.2.7": true, "18.2.0": false, "18.2.1": true},
 		string(harness.CapabilityCephFSGroupInfo):          {"17.2.0": false, "17.2.3": false, "17.2.4": true, "18.2.0": true},
 		string(harness.CapabilityCephFSScheduleMonths):     {"17.2.0": false, "17.2.7": false, "17.2.8": true, "18.2.0": false, "18.2.2": false, "18.2.4": true},
 	}

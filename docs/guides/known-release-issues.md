@@ -85,6 +85,21 @@ correctly.
 - Guidance: check the MDS container when a snapshot does not arrive on Squid.
 - Evidence: `cephfs_mirror_blockdiff_empty_versions`.
 
+### CephFS mirror and the mode of the mirrored directory
+
+`cephfs-mirror` creates the destination of a mirrored directory with mode
+`0755` and, on older releases, never copies the source directory's own mode
+to it. The mirrored snapshot's root therefore reads `0755` whatever the
+source has. The entries below it keep the modes, owners and contents of the
+source.
+
+- Affected: Quincy 17.2.4.
+- Not affected: Quincy 17.2.8, Reef 18.2.4 and Squid 19.2.8.
+- Guidance: on an affected release, do not compare the root's mode with the
+  source, or set the mode of the destination directory in the test.
+- Evidence: `TestMultiClusterCephFSMirrorDirectoryWatch` compares the whole
+  tree and expects exactly `0755` on the releases without the copy.
+
 ### CephFS removal and the other filesystems' MDSs
 
 `ceph fs rm` clears the `join_fscid` of every daemon of every remaining

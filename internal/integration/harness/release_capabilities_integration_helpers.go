@@ -95,6 +95,11 @@ const (
 	// as minutes and M as months. An older one swaps them and has no repeat
 	// in months or years.
 	CapabilityCephFSScheduleMonths capabilityID = "snap-schedule repeat in months or years"
+	// CapabilityCephFSMirrorRootMode is a cephfs-mirror daemon that copies the
+	// mode of a mirrored directory itself (Quincy 17.2.7, Reef 18.2.1). An
+	// older one creates the destination directory with mode 0755 and only
+	// copies the modes of the entries below it.
+	CapabilityCephFSMirrorRootMode capabilityID = "cephfs-mirror copies the mirrored directory's mode"
 )
 
 // releaseCapability is one row of the shared expectation table. A contract
@@ -325,6 +330,11 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 		Releases: map[int]bool{19: true, 20: true, 21: true},
 		Observed: reefFrom(4).quincyFrom(8),
 		refusal:  "the snap_schedule module of this release cannot repeat",
+	},
+	CapabilityCephFSMirrorRootMode: {
+		ID:       CapabilityCephFSMirrorRootMode,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: reefFrom(1).quincyFrom(7),
 	},
 	CapabilityAlertsRecipientList: {
 		ID: CapabilityAlertsRecipientList,
