@@ -63,8 +63,8 @@ func blockIOClusterOptions(t *testing.T) (image string, opts []testcontainers.Co
 
 // attachInterrupter is the control container of a cluster whose caller gives
 // up once the next OSD is registered: it ends the caller's context after the
-// removal of the registration key file, the last command before the OSD's
-// container is created.
+// removal of the OSD's stale admin socket, the last command before the OSD
+// claims its device and its container is created.
 type attachInterrupter struct {
 	testcontainers.Container
 	interrupt context.CancelFunc
@@ -72,7 +72,14 @@ type attachInterrupter struct {
 
 func (c *attachInterrupter) Exec(ctx context.Context, argv []string, opts ...tcexec.ProcessOption) (int, io.Reader, error) {
 	code, output, err := c.Container.Exec(ctx, argv, opts...)
-	if len(argv) == 3 && argv[0] == "rm" && strings.HasPrefix(argv[2], "/tmp/osd-") {
+	if len(argv) == 3 && argv[0] == "rm" && strings.Contains(argv[2], "/ceph-osd.") {
+		// The removal must succeed, or the OSD never claims the device: read
+		// its output before the context that the exec stream depends on ends.
+		if err == nil {
+			var data []byte
+			data, err = io.ReadAll(output)
+			output = bytes.NewReader(data)
+		}
 		c.interrupt()
 	}
 	return code, output, err
