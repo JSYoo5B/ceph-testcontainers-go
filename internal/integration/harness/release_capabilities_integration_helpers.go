@@ -111,6 +111,10 @@ const (
 	// older one creates the destination directory with mode 0755 and only
 	// copies the modes of the entries below it.
 	CapabilityCephFSMirrorRootMode capabilityID = "cephfs-mirror copies the mirrored directory's mode"
+	// CapabilityCounterSchema is the admin socket command "counter schema"
+	// (Ceph 18). A daemon without it has no labeled counters. The Quincy
+	// cephfs-mirror keeps no mirror counters under another command.
+	CapabilityCounterSchema capabilityID = "counter schema"
 )
 
 // releaseCapability is one row of the shared expectation table. A contract
@@ -363,6 +367,11 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 		ID:       CapabilityCephFSMirrorRootMode,
 		Releases: map[int]bool{19: true, 20: true, 21: true},
 		Observed: reefFrom(1).quincyFrom(7),
+	},
+	CapabilityCounterSchema: {
+		ID:       CapabilityCounterSchema,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: reefAll().quincy(false),
 	},
 	CapabilityAlertsRecipientList: {
 		ID: CapabilityAlertsRecipientList,
