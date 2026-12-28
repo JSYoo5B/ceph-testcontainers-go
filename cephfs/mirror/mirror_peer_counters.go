@@ -18,6 +18,10 @@ const peerCounterGroup = "cephfs_mirror_peers"
 // socket read has at most 30 seconds. It preserves separate labeled rows. Use PeerCounters
 // to verify the binding to a particular peer UUID.
 //
+// The daemon of Quincy has no counter schema command and keeps no mirror
+// counters. A cephfs_mirror, cephfs_mirror_mirrored_filesystems or
+// cephfs_mirror_peers group is ceph.ErrUnsupported there.
+//
 //purpose:observation
 func (daemon *Daemon) Counters(ctx context.Context, group string) (ceph.CounterSnapshot, error) {
 	if err := daemon.lockCounterOwner(ctx); err != nil {
@@ -73,7 +77,8 @@ type PeerCounters struct {
 // and daemon session on both sides of a labeled counter read.
 // A missing row matches ceph.ErrCounterMissing. Ambiguous rows and invalid
 // fields match ceph.ErrCounterMalformed. A change of session address
-// during sampling matches ceph.ErrSampleChanged.
+// during sampling matches ceph.ErrSampleChanged. The daemon of Quincy keeps
+// no peer counters, which is ceph.ErrUnsupported.
 //
 // The fixture gate waits for ctx, then the session and counter reads have at
 // most 30 seconds together.
