@@ -255,6 +255,9 @@ Its security alerts on the default branch also need the
 `test_workflows.py` checks the rules that keep CI cheap and safe:
 
 - No workflow has a `push` trigger or starts when a pull request is merged.
+- No workflow uses `pull_request_target`, which GitHub blocks in public
+  repositories by default. `ci-command.yml` learns of a new commit from the
+  start of Code checks.
 - Only Periodic saves the Go module and build caches, from the default branch.
   Every other job restores them. A saved cache is replaced once a week.
 - `ci-command.yml` and `structural-review.yml` hold write permissions and run

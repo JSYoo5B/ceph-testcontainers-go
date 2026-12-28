@@ -24,6 +24,7 @@ import os
 import re
 import subprocess
 import sys
+from urllib.parse import quote
 
 import tests
 
@@ -276,11 +277,12 @@ def main(argv=None):
     commands = parser.add_subparsers(dest="command", required=True)
     child = commands.add_parser("accept", help="validate the comment and plan its runs")
     child.add_argument("--head-directory", required=True, help="checkout of the pull request, read as data")
-    for name in ("current", "finish", "push"):
+    child = commands.add_parser("push", help="give the pull requests of a branch their gate again")
+    child.add_argument("--head", required=True, help="owner:branch")
+    for name in ("current", "finish"):
         child = commands.add_parser(name)
         child.add_argument("--pull", type=int, required=True)
-        if name != "push":
-            child.add_argument("--sha", required=True)
+        child.add_argument("--sha", required=True)
         if name == "finish":
             child.add_argument("--statuses", required=True)
     args = parser.parse_args(argv)
@@ -293,8 +295,10 @@ def main(argv=None):
     elif args.command == "finish":
         finish(args.pull, args.sha, json.loads(args.statuses))
     else:
-        publish_gate(args.pull)
-        cancel_superseded(args.pull)
+        # The event names no pull request of a fork, so look them up by branch.
+        for pull in api("pulls?state=open&per_page=100&head=" + quote(args.head, safe="")):
+            publish_gate(pull["number"])
+            cancel_superseded(pull["number"])
     return 0
 
 

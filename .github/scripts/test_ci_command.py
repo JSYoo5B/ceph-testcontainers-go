@@ -28,9 +28,11 @@ class GitHub:
         comment["reactions"]["confused"] += 1
 
     def __call__(self, path, method="GET", **fields):
-        path = path.split("?")[0]
+        path, _, query = path.partition("?")
         parts = path.split("/")
         if method == "GET":
+            if path == "pulls":
+                return [{"number": 7}] if query.endswith("&head=o%3Atopic%2F%231") else []
             if parts[0] == "pulls":
                 return {"head": {"sha": self.sha, "repo": {"full_name": self.repository}}}
             if path == "issues/7/comments":
@@ -231,7 +233,7 @@ class Superseded(Case):
                             run(3, "#70", "Commit " + OLD), run(4, "#7", "Plan"),
                             run(5, "#7", "Commit ${{ needs.accept.outputs.sha }}")]
         self.github.sha = NEW
-        ci.main(["push", "--pull", "7"])
+        ci.main(["push", "--head", "o:topic/#1"])
         self.assertEqual(set(self.github.cancelled), {1})
 
     def test_a_push_while_the_runs_are_read_does_not_cancel_the_run_of_the_new_head(self):
@@ -245,8 +247,14 @@ class Superseded(Case):
                 self.github.sha = NEW
             return self.github.jobs[run]
         with mock.patch.object(ci, "all_jobs", jobs_of):
-            ci.main(["push", "--pull", "7"])
+            ci.main(["push", "--head", "o:topic/#1"])
         self.assertEqual(set(self.github.cancelled), {1})
+
+    def test_a_push_sets_the_gate_of_the_pull_requests_of_that_branch(self):
+        ci.main(["push", "--head", "o:other"])
+        self.assertIsNone(self.github.state())
+        ci.main(["push", "--head", "o:topic/#1"])
+        self.assertEqual(self.github.state(), "success")
 
     def test_the_run_checks_the_head_itself(self):
         self.github.sha = NEW
