@@ -24,6 +24,21 @@ func TestDiagnosticArgv(t *testing.T) {
 	}
 }
 
+// The caller may use its slice again, spare capacity included.
+func TestDiagnosticArgvKeepsCallerSlice(t *testing.T) {
+	backing := []string{"radosgw-admin", "--debug-objecter=5", "bucket", "stats", "spare", "spare"}
+	before := slices.Clone(backing)
+	got := diagnosticArgv(backing[:4])
+	want := []string{"radosgw-admin", "--debug-objecter=0/20", "--log-max-recent=10000", "--debug-objecter=5", "bucket", "stats"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("radosgw-admin command line: %q", got)
+	}
+	got[0], got[3] = "changed", "changed"
+	if !slices.Equal(backing, before) {
+		t.Fatalf("caller's slice was changed: %q", backing)
+	}
+}
+
 // eventsStderr is standard error of a radosgw-admin of the Umbrella 21.2.0
 // rgw role image that the supervisor stopped while its first read waited
 // for a paused OSD, shortened: the handler's report, then its dump of recent

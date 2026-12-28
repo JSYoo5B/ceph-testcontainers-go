@@ -27,14 +27,14 @@ import (
 const recentEvents = 10000
 
 // diagnosticArgv returns the radosgw-admin command line argv with the
-// options above. Options that the caller gave come later and win.
+// options above. Options that the caller gave come later and win. It does not
+// write to argv or its spare capacity.
 func diagnosticArgv(argv []string) []string {
 	if len(argv) == 0 || argv[0] != "radosgw-admin" {
 		return argv
 	}
-	out := make([]string, 0, len(argv)+2)
-	out = append(out, argv[0], "--debug-objecter=0/20", fmt.Sprintf("--log-max-recent=%d", recentEvents))
-	return append(out, argv[1:]...)
+	options := []string{"--debug-objecter=0/20", fmt.Sprintf("--log-max-recent=%d", recentEvents)}
+	return slices.Concat(argv[:1], options, argv[1:])
 }
 
 const (
