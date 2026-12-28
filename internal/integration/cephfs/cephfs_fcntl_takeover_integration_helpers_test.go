@@ -1,4 +1,4 @@
-//go:build (all || integration) && ((cephfs_fuse && !ci) || (ci_optional && (!ci_batch || ci_batch_cephfs_fuse)))
+//go:build (all || integration) && ((cephfs_fuse && !ci) || (ci_optional && (!ci_batch || ci_batch_cephfs_fuse || ci_batch_cephfs_mixed_takeover)))
 
 package cephfs_test
 

@@ -578,7 +578,7 @@ batches on Squid 19.2.8 role images. The run is added beside the usual checks.
   failure fails the selection. This applies to both advisory and required
   runs.
 - **Kernel clients.** Selecting `krbd_fixture`, `krbd_filesystem`,
-  `cephfs_kernel_mount`, `kernel_client_recovery` or
+  `cephfs_kernel_mount`, `cephfs_mixed_takeover`, `kernel_client_recovery` or
   `kernel_client_diagnostics` loads `rbd` and `ceph` on its disposable
   GitHub-hosted runner and requires the RBD bus and the ceph filesystem type
   before the native batch; a runner that cannot register them fails that
@@ -2015,6 +2015,11 @@ On Docker Desktop, [load the operator's modules](../guides/desktop-modules.md#th
 
 `cephfs_kernel_mount` checks [mount hand-off and compositions](../guides/cephfs-kernelmount.md#compositions).
 It exercises tenant isolation, read-only access, byte and file quotas, seeded clones, open descriptors and record locks across MDS takeover and client fencing.
+
+`cephfs_mixed_takeover` requires [both kernel and FUSE mounts](testing.md#cephfs-mount-prerequisites).
+Run `/ci run optional/cephfs_mixed_takeover` to check that a kernel client still sees the FUSE writer's record lock after a standby takes over rank 0.
+After the writer unlocks, the kernel client acquires the range and syncs new data.
+The original FUSE descriptor and an independent libcephfs reader must see the new bytes.
 
 `kernel_client_diagnostics` checks [scoped kernel client evidence](../guides/ceph-diagnostics.md#kernel-client-evidence) for selected mappings and mounts.
 

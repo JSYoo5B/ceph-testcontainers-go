@@ -245,6 +245,8 @@ consumer receives the device or a bind of that directory, so the
 consumer's network mode does not matter and the consumer needs no privilege. The
 optional batches `krbd_fixture`, `krbd_filesystem`, `cephfs_kernel_mount`
 and `kernel_client_recovery` skip on a kernel without the clients.
+`cephfs_mixed_takeover` also skips without kernel CephFS.
+It [requires FUSE](../contributing/testing.md#cephfs-mount-prerequisites) once the kernel mount succeeds.
 
 ### Cleanup of mappings and mounts
 

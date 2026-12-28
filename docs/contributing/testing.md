@@ -27,7 +27,7 @@ exist only report a missing environment prerequisite of a local run, for
 example an undeclared `CEPH_TEST_NETWORK` mode (`harness.NetworkModes`), an
 engine without NBD (`TestDesktopRBDOverNBD`) or without the kernel RBD or
 CephFS client (`krbd_fixture`, `krbd_filesystem`, `cephfs_kernel_mount`,
-`kernel_client_diagnostics`, `kernel_client_recovery`), or the cgroup controls, memory or
+`cephfs_mixed_takeover`, `kernel_client_diagnostics`, `kernel_client_recovery`), or the cgroup controls, memory or
 filesystem headroom of a resource scenario, or a host without `python3` for a
 pure fixture that compiles a script. CI counts every skip as a
 failure; see [CI](ci.md). A plain
@@ -97,7 +97,7 @@ external module preparation:
 | device-mapper `delay` and `flakey` | not built | the delay window of `TestBlockDeviceFault` is recorded as not eligible; it runs on GitHub-hosted runners |
 | FUSE | built in | `TestCephFSFuseMount` runs |
 | NBD | built in | `TestDesktopRBDOverNBD` (optional batch `desktop_capabilities`) maps an RBD image through `rbd-nbd` |
-| kernel RBD and kernel CephFS clients | not built | `rbd/krbd` and `cephfs/kernelmount` work after you load your own modules; their optional batches `krbd_fixture`, `krbd_filesystem`, `cephfs_kernel_mount`, `kernel_client_diagnostics` and `kernel_client_recovery` run then |
+| kernel RBD and kernel CephFS clients | not built | `rbd/krbd` and `cephfs/kernelmount` work after you load your own modules; their optional batches `krbd_fixture`, `krbd_filesystem`, `cephfs_kernel_mount`, `kernel_client_diagnostics` and `kernel_client_recovery` run then. `cephfs_mixed_takeover` needs [both kernel CephFS and FUSE](#cephfs-mount-prerequisites) |
 
 No test or fixture operation loads a kernel module or changes a Desktop
 setting. To load modules that you build and supply, use the explicit
@@ -317,6 +317,13 @@ are declared.
 has FUSE allows: a Linux Docker Engine, or Docker Desktop (see
 [Native regressions](ci.md#native-regressions)). The batch reports a missing
 requirement and fails without loading modules or skipping.
+
+`cephfs_mixed_takeover` needs the same FUSE permissions and device plus the kernel CephFS client on the same engine.
+The Go test skips locally if the kernel has no registered `ceph` filesystem type.
+The optional batch runner treats a skip as a failed batch.
+Once the kernel mount succeeds, a missing FUSE device or refused FUSE admission fails the test.
+[Hosted kernel client qualification](ci.md#kernel-client-qualification) fails during preparation if the kernel client is missing.
+Run the mixed batch locally with `python3 .github/scripts/tag_scenarios.py optional --batch cephfs_mixed_takeover --directory artifacts/local-mixed-takeover`.
 
 #### Block I/O faults
 

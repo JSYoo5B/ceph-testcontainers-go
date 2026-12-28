@@ -1339,7 +1339,7 @@ def load_catalog(root=ROOT):
 
 
 # Optional batches whose hosted runners need RBD and CephFS modules.
-KERNEL_CLIENT_BATCHES = ("cephfs_kernel_mount", "kernel_client_diagnostics", "kernel_client_recovery",
+KERNEL_CLIENT_BATCHES = ("cephfs_kernel_mount", "cephfs_mixed_takeover", "kernel_client_diagnostics", "kernel_client_recovery",
                          "krbd_filesystem", "krbd_fixture")
 
 
