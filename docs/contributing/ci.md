@@ -183,7 +183,7 @@ which is why the choice is made by the job condition.
 | Periodic `Representative` or `Storage qualification`, pinned commit equal to the dispatched one | The dispatched commit | The dispatched branch | `write` in `representative` and `storage`; runtime jobs `read` |
 | Periodic `Representative` or `Storage qualification` of another commit | The pinned or given `ref` | The dispatched branch | `read` for the whole call (`selected-representative`, `selected-storage`); `save_caches: false` |
 | Periodic `Sample plan` and `Sequential sample`, scheduled or dispatched | The `ref` input, or the run's commit | The branch of the run | `read` |
-| `/ci` on `issue_comment` | The pull request head recorded by `Command` | The default branch | `read` in `Validate` and on the `Scenarios <release>` call (explicit, although `read` is also the trigger's default); `save_caches: false` |
+| `/ci` on `issue_comment` | The pull request head recorded by `Command` | The default branch | `read` in `Validate`, in `Historical <patch> <profile>` and on the `Scenarios <release>` call (explicit, although `read` is also the trigger's default); `save_caches: false` on the call, restore-only actions in the other two |
 
 The `/ci` command runs only for comment authors whose association with the
 repository is `OWNER`, `MEMBER` or `COLLABORATOR`, as the comment event
