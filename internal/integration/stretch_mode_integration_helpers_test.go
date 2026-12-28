@@ -19,11 +19,11 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 )
 
-func newStretchCluster(t *testing.T) *ceph.Container {
+func newStretchCluster(t *testing.T, network ceph.NetworkConfig) *ceph.Container {
 	t.Helper()
 	zones := harness.RegionalZoneConfig(t).WithZones("a", "b", "c").WithQuorumZone("c").WithMonitorZones(
 		ceph.DaemonZone{Name: "a", Zone: "a"}, ceph.DaemonZone{Name: "b", Zone: "b"}, ceph.DaemonZone{Name: "d", Zone: "a"}, ceph.DaemonZone{Name: "e", Zone: "c"}).WithStretchMode("c")
-	return harness.NewRegionalCluster(t, ceph.Run, ceph.WithZoneConfig(zones),
+	return harness.NewRegionalCluster(t, ceph.Run, ceph.WithNetworkConfig(network), ceph.WithZoneConfig(zones),
 		ceph.WithMonitorStorage(ceph.MonitorStorage{}.WithVolume()),
 		ceph.WithClusterConfig(ceph.ClusterConfig{}.WithMonitorCount(3).WithManagerCount(2).WithInitialOSDs(
 			ceph.OSDConfig{Zone: "a", Host: "a-0"}, ceph.OSDConfig{Zone: "a", Host: "a-1"},
@@ -32,7 +32,8 @@ func newStretchCluster(t *testing.T) *ceph.Container {
 }
 
 func testStretchModeSiteOutage(t *testing.T) {
-	testStretchOutages(t, false)
+	t.Run("selective-split", testStretchSplit)
+	t.Run("whole-site", func(t *testing.T) { testStretchOutages(t, false) })
 }
 
 func testStretchModeTopologyChanges(t *testing.T) {
@@ -42,7 +43,7 @@ func testStretchModeTopologyChanges(t *testing.T) {
 func testStretchOutages(t *testing.T, changes bool) {
 	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Minute)
 	defer cancel()
-	cluster := newStretchCluster(t)
+	cluster := newStretchCluster(t, ceph.NetworkConfig{})
 	obs := harness.ObserveCluster(cluster)
 	checkStretchState(t, ctx, obs, false, false)
 	if changes {
