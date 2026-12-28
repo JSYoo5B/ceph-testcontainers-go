@@ -7,6 +7,7 @@ import (
 	"maps"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/internal/evidence"
@@ -671,52 +672,60 @@ func TestDiagnosticsRedactOwnedClientKeys(t *testing.T) {
 // A lost nonce keeps the change unsettled while any session that may be its
 // client's stays open, and the kept record lets a later call settle.
 func TestLostClientWaitsForEveryCandidateSession(t *testing.T) {
-	w, c, client := clientWorld()
-	w.route = "b"
-	w.faults["caps"] = rotationFault{occurrence: 1, effect: hangsInFlight}
-	w.cancelFails, w.nonceUnreadable = 1, true
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	w.onHang = cancel
-	if err := client.UpdateCaps(ctx, ClientCaps{Mon: "allow rw"}); err == nil {
-		t.Fatal("an unsettled change succeeded")
-	}
-	w.onHang = nil
-	w.sessions["c"] = map[string]bool{"900": true}
-	w.switchControl(c, true)
-	restored := ClientCaps{Mon: replacedCaps["mon"], OSD: replacedCaps["osd"]}
-	for range 2 {
-		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-		err := client.UpdateCaps(ctx, restored)
-		cancel()
-		if err == nil || !strings.Contains(err.Error(), "still has a session") {
-			t.Fatalf("a change with an open candidate session: %v", err)
+	synctest.Test(t, func(t *testing.T) {
+		w, c, client := clientWorld()
+		w.route = "b"
+		w.faults["caps"] = rotationFault{occurrence: 1, effect: hangsInFlight}
+		w.cancelFails, w.nonceUnreadable = 1, true
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		w.onHang = cancel
+		if err := client.UpdateCaps(ctx, ClientCaps{Mon: "allow rw"}); err == nil {
+			t.Fatal("an unsettled change succeeded")
 		}
-		if c.ledger.authRecords.fence("client.app") == nil || w.counts["caps"] != 1 {
-			t.Fatal("the unsettled change was forgotten")
+		w.onHang = nil
+		w.sessions["c"] = map[string]bool{"900": true}
+		w.switchControl(c, true)
+		restored := ClientCaps{Mon: replacedCaps["mon"], OSD: replacedCaps["osd"]}
+		// With listDelay, mon.c's second listing runs from 650 to 800 ms.
+		for _, end := range []struct{ deadline, listDelay time.Duration }{
+			{deadline: 900 * time.Millisecond},                                    // in the pause between two listings
+			{deadline: 700 * time.Millisecond, listDelay: 150 * time.Millisecond}, // in a listing
+		} {
+			w.listDelay = end.listDelay
+			ctx, cancel := context.WithTimeout(t.Context(), end.deadline)
+			err := client.UpdateCaps(ctx, restored)
+			cancel()
+			if err == nil || !strings.Contains(err.Error(), "still has a session") {
+				t.Fatalf("a change with an open candidate session, %+v: %v", end, err)
+			}
+			if c.ledger.authRecords.fence("client.app") == nil || w.counts["caps"] != 1 {
+				t.Fatal("the unsettled change was forgotten")
+			}
 		}
-	}
-	// Without a deadline of the caller, the startup timeout ends the wait.
-	startupTimeout := c.settings.startupTimeout
-	c.settings.startupTimeout = 300 * time.Millisecond
-	for name, call := range map[string]func() error{
-		"Capabilities": func() error { _, err := client.Capabilities(context.Background()); return err },
-		"SettleClient": func() error {
-			c.mu.Lock()
-			defer c.mu.Unlock()
-			return serviceHooks{}.SettleClient(context.Background(), c, client)
-		},
-	} {
-		if err := call(); err == nil || !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("%s with an open candidate session: %v", name, err)
+		w.listDelay = 0
+		// Without a deadline of the caller, the startup timeout ends the wait.
+		startupTimeout := c.settings.startupTimeout
+		c.settings.startupTimeout = 300 * time.Millisecond
+		for name, call := range map[string]func() error{
+			"Capabilities": func() error { _, err := client.Capabilities(context.Background()); return err },
+			"SettleClient": func() error {
+				c.mu.Lock()
+				defer c.mu.Unlock()
+				return serviceHooks{}.SettleClient(context.Background(), c, client)
+			},
+		} {
+			if err := call(); err == nil || !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("%s with an open candidate session: %v", name, err)
+			}
 		}
-	}
-	c.settings.startupTimeout = startupTimeout
-	delete(w.sessions["c"], "900")
-	w.sessions["c"]["901"] = true // opened after the removal, so not the client's
-	if err := client.UpdateCaps(t.Context(), restored); err != nil {
-		t.Fatal(err)
-	}
-	clear(w.controlFiles)
-	w.requireClient(t, clientKey(client.keyring, "client.app"))
+		c.settings.startupTimeout = startupTimeout
+		delete(w.sessions["c"], "900")
+		w.sessions["c"]["901"] = true // opened after the removal, so not the client's
+		if err := client.UpdateCaps(t.Context(), restored); err != nil {
+			t.Fatal(err)
+		}
+		clear(w.controlFiles)
+		w.requireClient(t, clientKey(client.keyring, "client.app"))
+	})
 }
