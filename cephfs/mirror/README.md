@@ -14,6 +14,7 @@ Choose a handle from `Daemons` and pass the owned UUID from `PeerIDs` to
 `daemon.PeerCounters(ctx, peerID)`.
 Squid, Tentacle and Umbrella expose `cephfs_mirror_peers` through
 `counter dump` and `counter schema` on the mirror admin socket.
+The Quincy daemon keeps no such counters: `PeerCounters` returns `ceph.ErrUnsupported`.
 The labels identify the source filesystem by ID and name and the remote
 site and filesystem by name. The UUID comes from the checked policy and
 daemon session. A missing or ambiguous match is an error.

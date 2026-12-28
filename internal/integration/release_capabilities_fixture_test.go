@@ -166,6 +166,7 @@ func TestReleaseCapabilityTable(t *testing.T) {
 		string(harness.CapabilityCephFSPausePurging):         {"18.2.0": false, "18.2.7": false, "18.2.8": true},
 		string(harness.CapabilityRBDMirrorLastSnapshotBytes): {"17.2.3": false, "17.2.5": false, "17.2.6": true, "18.2.0": true},
 		string(harness.CapabilityCephFSMirrorRootMode):       {"17.2.4": false, "17.2.6": false, "17.2.7": true, "18.2.0": false, "18.2.1": true},
+		string(harness.CapabilityCounterSchema):              {"17.2.0": false, "17.2.4": false, "17.2.8": false, "18.2.0": true},
 		string(harness.CapabilityCephFSGroupInfo):            {"17.2.0": false, "17.2.3": false, "17.2.4": true, "18.2.0": true},
 		string(harness.CapabilityCephFSScheduleMonths):       {"17.2.0": false, "17.2.7": false, "17.2.8": true, "18.2.0": false, "18.2.2": false, "18.2.4": true},
 	}

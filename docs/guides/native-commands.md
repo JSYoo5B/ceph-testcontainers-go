@@ -523,6 +523,10 @@ sync time and bytes. It rejects pointer-suffixed duplicates even if the
 exact name is present. Only this image-specific read derives labels.
 Generic per-image groups still return `ceph.ErrNotImplemented`.
 
+On Quincy, `cephfs-mirror` keeps no mirror counters, in `perf dump` either.
+`PeerCounters` and the `cephfs_mirror*` groups return `ceph.ErrUnsupported`.
+`DirectoryStatus` still reports the snapshots synced for one directory.
+
 | Handle | Access path | Example group and interpretation |
 | --- | --- | --- |
 | MonitorContainer, ManagerContainer, OSDContainer | Counters via the shared admin socket | `cct.total_workers` is a worker count gauge |

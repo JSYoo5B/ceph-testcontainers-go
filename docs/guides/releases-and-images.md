@@ -198,7 +198,9 @@ Runtime adaptations below follow the release.
 When a fixture path is missing, check for `ceph.ErrNotImplemented`.
 This covers persistent RGW pending samples before Reef 18.2.5 and generic
 per-image RBD mirror groups without `counter schema`. RBD mirror
-`ImageCounters` reads named perf collections on Quincy.
+`ImageCounters` reads named perf collections on Quincy. CephFS mirror
+`PeerCounters` returns `ceph.ErrUnsupported` there, because the daemon keeps
+no such counters.
 
 On Quincy file-backed BlueStore uses a 16 MiB RocksDB write buffer unless
 the caller supplies RocksDB options or an annex. On 17.2.8 only, explicit native calibration

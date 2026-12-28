@@ -238,6 +238,51 @@ func TestLegacyCounterRefusals(t *testing.T) {
 	}
 }
 
+func TestMirrorCountersWithoutCounterCommand(t *testing.T) {
+	ctr := &debugLevelOSD{id: "first", state: container.State{Running: true, StartedAt: "a"}}
+	missing := nativeFailure("ceph", 22, nil, []byte("no valid command found"))
+	groups := []string{"cephfs_mirror", "cephfs_mirror_mirrored_filesystems", "cephfs_mirror_peers"}
+	read := func(daemon, group, subcommand string, failure error) error {
+		_, err := collectCounters(t.Context(), ctr, daemon, group, false, func(_ context.Context, args ...string) ([]byte, error) {
+			switch got := strings.Join(args, " "); got {
+			case "counter " + subcommand:
+				return nil, failure
+			case "counter schema":
+				return []byte("{}"), nil
+			default:
+				t.Fatalf("unexpected command %s", got)
+				return nil, nil
+			}
+		})
+		return err
+	}
+	for _, group := range groups {
+		err := read("cephfs-mirror.a", group, "schema", missing)
+		var op *OperationError
+		if !errors.Is(err, ErrUnsupported) || errors.Is(err, ErrNotImplemented) || !errors.As(err, &op) ||
+			op.Op != "read counters" || op.Target != "cephfs-mirror.a" || op.Capability != "counter group "+group {
+			t.Errorf("%s: %v", group, err)
+		}
+	}
+	const peers = "cephfs_mirror_peers"
+	for _, tc := range []struct {
+		name, daemon, group, subcommand string
+		failure                         error
+	}{
+		{"another EINVAL", "cephfs-mirror.a", peers, "schema", nativeFailure("ceph", 22, nil, []byte("invalid command json"))},
+		{"another exit", "cephfs-mirror.a", peers, "schema", nativeFailure("ceph", 1, nil, []byte("no valid command found"))},
+		{"another program", "cephfs-mirror.a", peers, "schema", nativeFailure("rbd", 22, nil, []byte("no valid command found"))},
+		{"transport", "cephfs-mirror.a", peers, "schema", errors.New("no valid command found")},
+		{"dump after a schema", "cephfs-mirror.a", peers, "dump", missing},
+		{"group perf dump may have", "cephfs-mirror.a", "cct_other", "schema", missing},
+		{"another daemon", "rbd-mirror.a", peers, "schema", missing},
+	} {
+		if err := read(tc.daemon, tc.group, tc.subcommand, tc.failure); !errors.Is(err, tc.failure) || errors.Is(err, ErrUnsupported) || errors.Is(err, ErrNotImplemented) {
+			t.Errorf("%s: %v", tc.name, err)
+		}
+	}
+}
+
 func TestPerfCollectionSelection(t *testing.T) {
 	const schema = `{"image":{"n":{"type":10}},"other":{}}`
 	const dump = `{"image":{"n":7},"other":{}}`

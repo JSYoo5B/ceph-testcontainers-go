@@ -158,6 +158,11 @@ func collectCounterFormat(ctx context.Context, ctr testcontainers.Container, dae
 		switch {
 		case kind == "rbd-mirror" && (group == "rbd_mirror_snapshot_image" || group == "rbd_mirror_journal_image"):
 			return CounterSnapshot{}, &OperationError{Kind: ErrNotImplemented, Op: "read counters", Target: daemon, Capability: "legacy per-image counter lookup for " + group}
+		case kind == "cephfs-mirror" && (group == "cephfs_mirror" || group == "cephfs_mirror_mirrored_filesystems" || group == "cephfs_mirror_peers"):
+			// A cephfs-mirror without the command registers none of these
+			// counters, so perf dump has no values for them either.
+			return CounterSnapshot{}, &OperationError{Kind: ErrUnsupported, Op: "read counters", Target: daemon, Capability: "counter group " + group,
+				Err: errors.New("the daemon has no counter schema command and does not keep " + group + " counters")}
 		case (kind == "mon" || kind == "mgr" || kind == "osd") && group == "cct",
 			kind == "rgw" && group == "rgw",
 			kind == "rbd-mirror" && (group == "rbd_mirror" || group == "rbd_mirror_snapshot"):

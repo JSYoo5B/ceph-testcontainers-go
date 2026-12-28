@@ -230,6 +230,11 @@ and a Squid destination is refused with `Target` `destination cluster` and
 `Version` `19.2.5`, and a multisite pipe with the release of the zone that
 lacks the feature. The refused request changes nothing on either side.
 
+Some features are established by the refused read itself. When a
+`cephfs-mirror` daemon has no `counter schema` command, it keeps no mirror
+counters either, and `PeerCounters` returns `ErrUnsupported`. Another
+failure of the same command stays a `*NativeFailure`.
+
 An absent optional command is not an unsupported release. A command that
 Ceph rejects is a `*NativeFailure`, also when the reason is a known bug of a
 release: the module never turns a failed request into a version refusal by

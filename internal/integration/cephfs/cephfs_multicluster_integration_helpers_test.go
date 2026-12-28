@@ -103,7 +103,17 @@ func runMultiClusterCephFSSnapshotMirrorAndBackup(t *testing.T, opts ...testcont
 	t.Log("native cephfs-mirror: first snapshot reached the destination; content, names, symlink, modes and owners checked separately from user xattrs")
 
 	daemon := mirror.Daemons()[0]
-	initialCounters := readCephFSPeerCounters(t, ctx, daemon, expected)
+	countersKept := harness.CapabilitySupported(t, ctx, source, harness.CapabilityCounterSchema)
+	// readCounters returns zero counters on a release whose daemon keeps none.
+	readCounters := func() cephfsmirror.PeerCounters {
+		t.Helper()
+		if countersKept {
+			return readCephFSPeerCounters(t, ctx, daemon, expected)
+		}
+		requireNoCephFSPeerCounters(t, ctx, daemon, expected.PeerID)
+		return cephfsmirror.PeerCounters{}
+	}
+	initialCounters := readCounters()
 	stopTimeout := 5 * time.Second
 	if err := mirror.Stop(ctx, &stopTimeout); err != nil {
 		t.Fatal(err)
@@ -147,14 +157,14 @@ func runMultiClusterCephFSSnapshotMirrorAndBackup(t *testing.T, opts ...testcont
 	fsCommand(destinationClient, destinationFS.FilesystemName, harness.CephFSVerifyMirror(t, ctx, source, "backup-1", "/tmp/cephfs-backup-1.json")...)
 	fsCommand(destinationClient, destinationFS.FilesystemName, harness.CephFSVerifyMirror(t, ctx, source, "backup-2", "/tmp/cephfs-backup-2.json")...)
 	t.Log("native cephfs-mirror restart: caught up changed bytes, deleted file, renamed file and new file; old snapshot retained its original data; user xattr differences reported explicitly")
-	restarted := readCephFSPeerCounters(t, ctx, daemon, expected)
-	if restarted.StartedAt == initialCounters.StartedAt || restarted.SnapshotsSynced == 0 {
+	restarted := readCounters()
+	if countersKept && (restarted.StartedAt == initialCounters.StartedAt || restarted.SnapshotsSynced == 0) {
 		t.Fatalf("missing replay on new process: %+v", restarted)
 	}
 	fsCommand(sourceClient, sourceFS.FilesystemName, "remove-snapshot", "backup-1")
 	cephFSWaitForRemoteSnapshot(t, ctx, destinationClient, destinationFS.FilesystemName, "backup-1", false)
-	deleted := readCephFSPeerCounters(t, ctx, daemon, expected)
-	if deleted.StartedAt != restarted.StartedAt || deleted.SnapshotsDeleted != restarted.SnapshotsDeleted+1 {
+	deleted := readCounters()
+	if countersKept && (deleted.StartedAt != restarted.StartedAt || deleted.SnapshotsDeleted != restarted.SnapshotsDeleted+1) {
 		t.Fatalf("missing snapshot deletion: %+v", deleted)
 	}
 	t.Log("native CephFS snapshot deletion propagated to the destination")
@@ -230,8 +240,8 @@ func runMultiClusterCephFSSnapshotMirrorAndBackup(t *testing.T, opts ...testcont
 	if _, err := daemon.PeerCounters(ctx, removedPeer); err == nil {
 		t.Fatal("rebootstrap accepted stale peer UUID")
 	}
-	rebound := readCephFSPeerCounters(t, ctx, daemon, expected)
-	if rebound.PeerGeneration == restarted.PeerGeneration || rebound.SnapshotsSynced == 0 {
+	rebound := readCounters()
+	if countersKept && (rebound.PeerGeneration == restarted.PeerGeneration || rebound.SnapshotsSynced == 0) {
 		t.Fatalf("missing replay for new peer: %+v", rebound)
 	}
 	t.Logf("native CephFS peer membership: removed %s, new snapshot remained absent for 10s, retained destination snapshots readable; fresh bootstrap %s caught up new snapshot and bytes", removedPeer, newPeer)
