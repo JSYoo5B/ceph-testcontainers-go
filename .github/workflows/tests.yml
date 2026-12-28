@@ -61,7 +61,8 @@ jobs:
         env:
           PULL: ${{ github.event.number }}
           BASE: ${{ github.base_ref }}
-        run: echo "::notice title=Tested tree::$(git rev-parse 'HEAD^{tree}') for #$PULL into $BASE"
+        run: |
+          echo "::notice title=Tested tree::$(git rev-parse 'HEAD^{tree}') for #$PULL into $BASE"
       - name: Choose the tests
         id: plan
         env:

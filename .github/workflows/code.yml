@@ -115,7 +115,8 @@ jobs:
         env:
           PULL: ${{ github.event.number }}
           BASE: ${{ github.base_ref }}
-        run: echo "::notice title=Tested tree::$(git rev-parse 'HEAD^{tree}') for #$PULL into $BASE"
+        run: |
+          echo "::notice title=Tested tree::$(git rev-parse 'HEAD^{tree}') for #$PULL into $BASE"
       - uses: ./.github/actions/setup-go
       - run: make python
       - run: make actionlint

@@ -47,6 +47,12 @@ class Rules(unittest.TestCase):
             note = next(body for body in jobs(text).values() if "    name: %s\n" % noting in body)
             self.assertIn("title=Tested tree::$(git rev-parse 'HEAD^{tree}') for #$PULL into $BASE", note)
 
+    def test_no_command_is_cut_off_by_a_comment(self):
+        # In a value on the line of its key, YAML reads " #" as a comment.
+        for path in [*(ROOT / ".github").glob("workflows/*.yml"), *(ROOT / ".github").glob("actions/*/action.yml")]:
+            with self.subTest(path.name):
+                self.assertNotRegex(path.read_text(encoding="utf-8"), r"run: [^|>\n].* #")
+
     def test_a_release_check_has_its_own_name(self):
         # The same commit can be the head of a pull request to develop, whose
         # smaller run must not satisfy the rules of main and support/X.Y.
