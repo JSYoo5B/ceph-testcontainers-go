@@ -407,10 +407,17 @@ in one area does not edit or rebuild the others. Cross-build
 characterizations and upstream bug reproducers go to another repository; see
 [Experiments](#experiments).
 
-The first word of the file name is its topic, such as `osd`, `messenger` or
-`mirror`. CI runs the tests of a topic together and names the job after it, so
-use a topic that exists (`ls`) unless none fits. Name the file
-`<topic>_<subject>_integration_test.go` and start each test with its gate:
+Name the file `<topic>_<subject>_integration_test.go`. CI makes one job of each
+topic and names it after the topic:
+
+| File | Job |
+| --- | --- |
+| `internal/integration/rgw/sync_policy_integration_test.go` | `rgw sync` |
+| `internal/integration/osd_storage_volume_integration_test.go` | `osd storage` |
+
+In `rgw`, `rbd` and `cephfs` the topic is one word after the directory;
+elsewhere it is the first two words of the file name. Use a topic that exists
+unless none fits; `tests.py list all` shows them. Start each test with its gate:
 
 ```golang
 package integration_test
@@ -458,7 +465,7 @@ Every test starts and terminates its own cluster.
 A `testify/suite` may serve several cases from one cluster when they need the
 same topology, create and name their own resources, change no daemon and
 restore what they override. `TestRADOSPoolCases`
-(`client_rados_pool_suite_integration_test.go`) is the example: one single-OSD
+(`cluster_client_rados_pool_suite_integration_test.go`) is the example: one single-OSD
 cluster per network mode for the pool-level RADOS cases.
 
 - `SetupSuite` starts the cluster under the suite's test, so its cleanup ends

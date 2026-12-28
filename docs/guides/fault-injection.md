@@ -897,7 +897,7 @@ the OSD logs `.handle_message blackhole osd_op(` at `debug_ms` 10; a lowered
 `osd_copyfrom_max_chunk` shows as `copy-get max <chunk>` operations in
 `dump_historic_ops` and a byte-identical copy; `osd_debug_inject_copyfrom_error`
 fails `rados cp`.
-The integration test in `osd_runtime_fault_composition_integration_test.go` verifies both sequences and checks that restoration leaves a restarted OSD alone.
+The integration test in `osd_recovery_runtime_fault_composition_integration_test.go` verifies both sequences and checks that restoration leaves a restarted OSD alone.
 
 Use `mds.AdminSocket(ctx, "status")` on the owned MDS. Pin its incarnation
 with the returned `id` (GID), which changes when the daemon respawns.

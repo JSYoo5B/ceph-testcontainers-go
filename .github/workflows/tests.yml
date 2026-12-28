@@ -19,7 +19,7 @@ on:
   workflow_dispatch:
     inputs:
       tests:
-        description: smoke, all, an area (cluster, rgw, rbd, cephfs) or test name patterns
+        description: smoke, all, the first word of a topic (rgw, osd) or test name patterns
         default: smoke
       release:
         description: Ceph release, or all supported ones
@@ -48,7 +48,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
-      plans: ${{ steps.plan.outputs.plans }}
+      jobs: ${{ steps.plan.outputs.jobs }}
     steps:
       # A pull request is checked out as its merge with the base, HEAD^1.
       - uses: actions/checkout@v7
@@ -58,7 +58,6 @@ jobs:
       # git_flow.py evidence compares this note with the tree of the merge.
       - name: Note the tested tree
         run: echo "::notice title=Tested tree::$(git rev-parse 'HEAD^{tree}')"
-      - uses: ./.github/actions/test-times
       - name: Choose the tests
         id: plan
         env:
@@ -71,7 +70,7 @@ jobs:
           RUNNER_LABEL: ${{ inputs.runner }}
         run: |
           set -f  # test name patterns are not file names
-          plan() { python3 .github/scripts/tests.py plan --ledger periodic.json "$@"; }
+          plan() { python3 .github/scripts/tests.py plan "$@"; }
           case "$EVENT:$BASE" in
             pull_request:develop) plan --changed HEAD^1 --network default ;;
             pull_request:*)       plan all --release all ;;
@@ -80,16 +79,24 @@ jobs:
           esac
 
   run:
-    name: ${{ matrix.plan.name }}
+    name: ${{ matrix.job.title }}
     needs: plan
-    if: needs.plan.outputs.plans != '[]'
+    if: needs.plan.outputs.jobs != '[]'
+    runs-on: ${{ matrix.job.runner }}
+    timeout-minutes: 120
+    cache-mode: read
     strategy:
       fail-fast: false
+      max-parallel: 32
       matrix:
-        plan: ${{ fromJSON(needs.plan.outputs.plans) }}
-    uses: ./.github/workflows/run-tests.yml
-    with:
-      plan: ${{ toJSON(matrix.plan) }}
+        job: ${{ fromJSON(needs.plan.outputs.jobs) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/run-tests
+        with:
+          job: ${{ toJSON(matrix.job) }}
 
   # The one name that branch rules require, whatever Plan chose.
   result:
@@ -103,8 +110,8 @@ jobs:
         env:
           PLAN: ${{ needs.plan.result }}
           RUN: ${{ needs.run.result }}
-          PLANS: ${{ needs.plan.outputs.plans }}
+          JOBS: ${{ needs.plan.outputs.jobs }}
         run: |
           echo "plan: $PLAN, run: $RUN"
           test "$PLAN" = success
-          test "$RUN" = success || { test "$RUN" = skipped && test "$PLANS" = '[]'; }
+          test "$RUN" = success || { test "$RUN" = skipped && test "$JOBS" = '[]'; }

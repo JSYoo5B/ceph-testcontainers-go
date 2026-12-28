@@ -1,17 +1,24 @@
 #!/usr/bin/env python3
-"""Pick integration tests by name, split them over runners, run one share.
+"""Pick integration tests by name, make one job of each topic, run one job.
 
 File names say what a test needs (internal/testgate):
 
   *_integration_test.go  starts containers; CI runs it by itself
   *_manual_test.go       needs a prepared host or a long run; only by name
 
+The directory and the first word say what it is about, and so do the first two
+words outside the directories rgw, rbd and cephfs. Each topic is one job:
+
+  internal/integration/rgw/sync_policy_integration_test.go      rgw sync
+  internal/integration/osd_storage_volume_integration_test.go   osd storage
+
 A selection is a list of words. Each is one of
 
-  smoke          one short test per product
-  all            every *_integration_test.go test
-  rgw, rbd, ...  the tests of internal/integration/<area>; cluster is the rest
-  TestRGW*       a test name or a pattern of names, manual tests included
+  smoke           one short test per product
+  all             every *_integration_test.go test
+  rgw, osd, ...   the tests whose topic starts with this word
+  cluster         the tests outside the directories rgw, rbd and cephfs
+  TestRGW*        a test name or a pattern of names, manual tests included
 
 Try it locally:
 
@@ -24,7 +31,6 @@ import collections
 import fnmatch
 import functools
 import json
-import math
 import os
 from pathlib import Path
 import re
@@ -50,10 +56,8 @@ SMOKE = re.compile(r"Test(ClusterLifecycle|RBDLifecycle|CephFSFilesystem|RGWS3|M
 REPLICATION = re.compile(r"mirror|multisite|multicluster")
 
 RUNNER = "ubuntu-24.04"
-RUNNERS = 32              # at once; the account has 40, for every repository
-SHARE_MINUTES = 30        # test time per runner; two tests run at once
-UNKNOWN_SECONDS = 120     # a test that no recorded run has timed
-GO_TIMEOUT = "100m"       # below the job timeout of run-tests.yml
+MATRIX = 256              # the jobs that GitHub accepts in one matrix
+GO_TIMEOUT = "100m"       # below the job timeout in the workflows
 NOT_APPLICABLE = "not applicable: "  # the only reason to skip that CI accepts
 
 
@@ -65,7 +69,8 @@ class Test:
         self.package = "./" + str(Path(path).parent)
         self.manual = path.endswith("_manual_test.go")
         self.area = area_of(path)
-        self.topic = Path(path).name.split("_")[0]  # osd_fullness_integration_test.go is about osd
+        words = re.sub(r"_(integration|manual)_test\.go$", "", Path(path).name).split("_")
+        self.topic = " ".join(words[:2] if self.area == "cluster" else [self.area, words[0]])
 
 
 @functools.cache
@@ -100,10 +105,11 @@ def select(words, tests):
             found = [name for name in tests if SMOKE.fullmatch(name)]
         elif word == "all":
             found = [name for name, test in tests.items() if not test.manual]
-        elif word == "cluster" or word in areas():
-            found = [name for name, test in tests.items() if test.area == word and not test.manual]
-        else:
+        elif word.startswith("Test"):
             found = [name for name in tests if fnmatch.fnmatchcase(name, word)]
+        else:
+            found = [name for name, test in tests.items()
+                     if word in (test.area, test.topic.split()[0]) and not test.manual]
         if not found:
             raise ValueError("no test matches " + repr(word))
         for name in found:
@@ -147,61 +153,44 @@ def changed_paths(base):
                           check=True, capture_output=True, text=True).stdout.split("\n")[:-1]
 
 
-# --- How to split it -------------------------------------------------------
+# --- The jobs --------------------------------------------------------------
 
-def load_seconds(path):
-    """The longest recorded time of each test, from the ledger of periodic.py."""
-    seconds = {}
-    if path and Path(path).is_file():
-        for cell in json.loads(Path(path).read_text(encoding="utf-8")).values():
-            for name, record in cell.items():
-                seconds[name] = max(seconds.get(name, 0), record["seconds"])
-    return seconds
-
-
-def split(names, tests, seconds, release, network="", source="pruned", runner=RUNNER):
-    """One share for each topic, such as "rgw sync". A topic of more than
-    SHARE_MINUTES gets several: "rgw sync 1", "rgw sync 2"."""
-    topics = collections.defaultdict(list)
-    for name in sorted(names, key=lambda name: (tests[name].path, name)):
-        topics[tests[name].area + " " + tests[name].topic].append(name)
-    shares = []
-    for label, members in sorted(topics.items()):
-        cost = {name: seconds.get(name, UNKNOWN_SECONDS) for name in members}
-        count = max(1, math.ceil(sum(cost.values()) / 60 / SHARE_MINUTES))
-        parts = [[] for _ in range(count)]
-        for name in sorted(members, key=cost.get, reverse=True):  # the longest first, each to the shortest part
-            min(parts, key=lambda part: sum(cost[other] for other in part)).append(name)
-        parts = [part for part in parts if part]
-        for number, part in enumerate(parts, 1):
-            shares.append(share(part, label + (" %d" % number if len(parts) > 1 else ""), release, network, source,
-                                runner, manual=any(tests[name].manual for name in part)))
-    return shares
-
-
-def share(names, label, release, network="", source="pruned", runner=RUNNER, manual=False):
+def job(names, topic, release, network="", source="pruned", runner=RUNNER, manual=False):
     """One job. It prints this, so it holds all that a rerun needs."""
-    return {"name": label, "tests": " ".join(sorted(names)), "release": release,
+    return {"name": topic, "tests": " ".join(sorted(names)), "release": release,
             "source": source, "network": network, "runner": runner, "manual": manual}
 
 
-def ceph_name(release, source):
-    return "Ceph " + release + ("" if source == "pruned" else " " + source)
+def split(names, tests, release, network="", source="pruned", runner=RUNNER):
+    """One job for each topic. If a job takes too long, give some of its files a
+    topic of their own."""
+    topics = collections.defaultdict(list)
+    for name in names:
+        topics[tests[name].topic].append(name)
+    return [job(members, topic, release, network, source, runner, any(tests[name].manual for name in members))
+            for topic, members in sorted(topics.items())]
 
 
-def plans(groups):
-    """What run-tests.yml takes, one entry per (name, shares). Jobs appear on
-    GitHub as "workflow / plan name / share name". The plans divide RUNNERS."""
-    groups, saved = [(name, shares) for name, shares in groups if shares], collections.Counter()
-    for _, shares in groups:
-        for item in shares:
-            artifact = ceph_name(item["release"], item["source"]) + " " + item["name"]
+def release_name(release, source):
+    return release + ("" if source == "pruned" else " " + source)
+
+
+def matrix(groups):
+    """The matrix of a workflow, from (group, jobs) pairs. GitHub shows each job
+    as "workflow / group / topic", such as "Tests / 20.2.6 / rgw sync"."""
+    entries, saved = [], collections.Counter()
+    for group, jobs in groups:
+        for entry in jobs:
+            artifact = release_name(entry["release"], entry["source"]) + " " + entry["name"]
             saved[artifact] += 1
-            item["artifact"] = artifact + (" (%d)" % saved[artifact] if saved[artifact] > 1 else "")
-    return [{"name": name, "max_parallel": max(1, RUNNERS // len(groups)), "shares": shares} for name, shares in groups]
+            entries.append({**entry, "title": group + " / " + entry["name"],
+                            "artifact": artifact + (" (%d)" % saved[artifact] if saved[artifact] > 1 else "")})
+    if len(entries) > MATRIX:
+        raise ValueError("%d jobs are more than the %d of one run" % (len(entries), MATRIX))
+    return entries
 
 
-# --- Running one share -----------------------------------------------------
+# --- Running one job -------------------------------------------------------
 
 def image_environment(release, source="pruned"):
     """The image of each role, by the tag it is published under."""
@@ -299,7 +288,7 @@ def go_test(names, tests, tags, environment, evidence=None):
 
 
 def run(entry, tests, output=None):
-    """Run one share. Returns the problems, one line each."""
+    """Run one job. Returns the problems, one line each."""
     names, release = entry["tests"].split(), entry["release"]
     images = image_environment(release, entry["source"])
     for image in sorted(set(images.values())) + helper_images():
@@ -332,7 +321,7 @@ def run(entry, tests, output=None):
 
 def report(entry, records, problems):
     """Say what failed where a reader looks first: annotations and the summary."""
-    heading = ceph_name(entry["release"], entry["source"]) + " " + entry["name"]
+    heading = release_name(entry["release"], entry["source"]) + " " + entry["name"]
     lines = ["### %s: %s" % (heading, "failed" if problems else "passed"), ""]
     lines += ["- " + problem for problem in problems]
     lines += ["- skipped " + skip for record in records.values() for skip in record["skipped"] if NOT_APPLICABLE in skip]
@@ -370,13 +359,13 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
     for command, text in (("list", "print the chosen tests"), ("plan", "print the jobs of a CI run"),
-                          ("run", "run the chosen tests here"), ("share", "run one share of a plan")):
+                          ("run", "run the chosen tests here"), ("job", "run one job of a plan")):
         child = commands.add_parser(command, help=text)
-        if command == "share":
+        if command == "job":
             child.add_argument("json", help="one entry of the plan")
             child.add_argument("--output", help="write the results to this file, and what failed tests saved beside it")
             continue
-        child.add_argument("words", nargs="*", help="smoke, all, an area or a test name pattern")
+        child.add_argument("words", nargs="*", help="smoke, all, the first word of a topic, or a test name pattern")
         if command != "run":
             child.add_argument("--changed", metavar="BASE", help="what a pull request onto BASE runs")
         child.add_argument("--release", action="append", help="Ceph release, or all; default " + RELEASES[0])
@@ -385,10 +374,9 @@ def main(argv=None):
                            help="one network mode; without it a test runs in each of its modes")
         if command == "plan":
             child.add_argument("--runner", default=RUNNER)
-            child.add_argument("--ledger", help="recorded test times (periodic.json)")
     args = parser.parse_args(argv)
     tests = find_tests()
-    if args.command == "share":
+    if args.command == "job":
         return 1 if run(json.loads(args.json), tests, args.output) else 0
     try:
         chosen = choose(args, tests) if args.command != "run" else select(args.words, tests)
@@ -396,19 +384,18 @@ def main(argv=None):
         parser.error(str(error))
     releases = [r for value in args.release or RELEASES[:1] for r in (RELEASES if value == "all" else (value,))]
     if args.command == "list":
-        for name in sorted(chosen, key=lambda name: (tests[name].area, name)):
-            print("%-8s %-60s %s" % (tests[name].area, name, chosen[name]))
+        for name in sorted(chosen, key=lambda name: (tests[name].topic, name)):
+            print("%-20s %-60s %s" % (tests[name].topic, name, chosen[name]))
         print("%d tests" % len(chosen))
         return 0
     if args.command == "run":
         if not chosen:
             parser.error("name the tests to run")
-        failed = [run(share(chosen, "%d tests" % len(chosen), release, args.network, args.source), tests) for release in releases]
+        failed = [run(job(chosen, "%d tests" % len(chosen), release, args.network, args.source), tests) for release in releases]
         return 1 if any(failed) else 0
-    seconds = load_seconds(args.ledger)
-    write_output("plans", json.dumps(plans(
-        (ceph_name(release, args.source),
-         split(chosen, tests, seconds, release, args.network, args.source, args.runner)) for release in releases)))
+    write_output("jobs", json.dumps(matrix(
+        (release_name(release, args.source), split(chosen, tests, release, args.network, args.source, args.runner))
+        for release in releases)))
     return 0
 
 

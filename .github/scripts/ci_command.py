@@ -186,8 +186,8 @@ def accept(event, head_directory):
                 if release not in published:
                     raise ValueError("no image is published for Ceph " + release)
             chosen = tests.select([word], found)
-            groups.append((item, tests.split(chosen, found, tests.load_seconds("periodic.json"), release)))
-        plans = tests.plans(groups)
+            groups.append((item, tests.split(chosen, found, release)))
+        jobs = tests.matrix(groups)
     except ValueError as error:
         api("issues/comments/%d/reactions" % comment["id"], "POST", content="confused")
         api("issues/%d/comments" % number, "POST", body="`/ci` refused: %s." % error)
@@ -195,11 +195,12 @@ def accept(event, head_directory):
         print("refused:", error)
         return
     api("issues/comments/%d/reactions" % comment["id"], "POST", content="eyes")
-    for plan in plans:
-        set_status(sha, "ci: " + plan["name"], "pending", "Running")
+    for item, _ in groups:
+        set_status(sha, "ci: " + item, "pending", "Running")
     publish_gate(number)
     tests.write_output("sha", sha)
-    tests.write_output("plans", json.dumps(plans))
+    tests.write_output("items", json.dumps([item for item, _ in groups]))
+    tests.write_output("jobs", json.dumps(jobs))
 
 
 def checked_out(directory):
@@ -208,10 +209,10 @@ def checked_out(directory):
                           stdout=subprocess.PIPE).stdout.strip()
 
 
-def finish(number, sha, names):
+def finish(number, sha, items):
     """Publish each item's result from the jobs of this run, then the gate."""
     jobs = all_jobs(os.environ["GITHUB_RUN_ID"])
-    for name in names:
+    for name in items:
         results = [job["conclusion"] for job in jobs if job["name"].startswith(name + " / ")]
         passed = bool(results) and all(result == "success" for result in results)
         failed = "failure" in results
@@ -257,7 +258,7 @@ def main(argv=None):
         child.add_argument("--pull", type=int, required=True)
         child.add_argument("--sha", required=True)
         if name == "finish":
-            child.add_argument("--plans", required=True)
+            child.add_argument("--items", required=True)
     args = parser.parse_args(argv)
     if args.command == "accept":
         with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as event:
@@ -266,7 +267,7 @@ def main(argv=None):
         current = api("pulls/%d" % args.pull)["head"]["sha"] == args.sha
         tests.write_output("current", "true" if current else "false")
     elif args.command == "finish":
-        finish(args.pull, args.sha, [plan["name"] for plan in json.loads(args.plans)])
+        finish(args.pull, args.sha, json.loads(args.items))
     else:
         publish_gate(args.pull)
         cancel_superseded(args.pull, args.sha)

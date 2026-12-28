@@ -50,12 +50,12 @@ jobs:
       statuses: write
     outputs:
       sha: ${{ steps.accept.outputs.sha }}
-      plans: ${{ steps.accept.outputs.plans }}
+      items: ${{ steps.accept.outputs.items }}
+      jobs: ${{ steps.accept.outputs.jobs }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: ./.github/actions/test-times
       # Read as text to find test names. Nothing in it is executed here.
       - uses: actions/checkout@v7
         with:
@@ -72,7 +72,7 @@ jobs:
   commit:
     name: Commit ${{ needs.accept.outputs.sha }}
     needs: accept
-    if: needs.accept.outputs.plans != '' && needs.accept.outputs.plans != '[]'
+    if: needs.accept.outputs.jobs != '' && needs.accept.outputs.jobs != '[]'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -92,20 +92,27 @@ jobs:
         run: python3 .github/scripts/ci_command.py current --pull "$PULL" --sha "$HEAD_SHA"
 
   run:
-    name: ${{ matrix.plan.name }}
+    name: ${{ matrix.job.title }}
     needs: [accept, commit]
     if: needs.commit.outputs.current == 'true'
     permissions:
       contents: read
+    runs-on: ${{ matrix.job.runner }}
+    timeout-minutes: 120
     cache-mode: read
     strategy:
       fail-fast: false
+      max-parallel: 32
       matrix:
-        plan: ${{ fromJSON(needs.accept.outputs.plans) }}
-    uses: ./.github/workflows/run-tests.yml
-    with:
-      plan: ${{ toJSON(matrix.plan) }}
-      ref: ${{ needs.accept.outputs.sha }}
+        job: ${{ fromJSON(needs.accept.outputs.jobs) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          ref: ${{ needs.accept.outputs.sha }}
+      - uses: ./.github/actions/run-tests
+        with:
+          job: ${{ toJSON(matrix.job) }}
 
   finish:
     name: Report
@@ -126,5 +133,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PULL: ${{ github.event.issue.number }}
           HEAD_SHA: ${{ needs.accept.outputs.sha }}
-          PLANS: ${{ needs.accept.outputs.plans }}
-        run: python3 .github/scripts/ci_command.py finish --pull "$PULL" --sha "$HEAD_SHA" --plans "$PLANS"
+          ITEMS: ${{ needs.accept.outputs.items }}
+        run: python3 .github/scripts/ci_command.py finish --pull "$PULL" --sha "$HEAD_SHA" --items "$ITEMS"

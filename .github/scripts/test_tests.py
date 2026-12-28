@@ -75,44 +75,36 @@ class Selection(unittest.TestCase):
         self.assertEqual(self.changed("rgw/multisite/x.go"), self.area("rgw") | self.smoke())
 
 
-class Splitting(unittest.TestCase):
+class Jobs(unittest.TestCase):
     def setUp(self):
-        self.tests = {name: tests.Test(name, path) for name, path in {
-            "TestA": "internal/integration/osd_a_integration_test.go", "TestB": "internal/integration/osd_b_integration_test.go",
-            "TestC": "internal/integration/pool_integration_test.go", "TestR": "internal/integration/rgw/sync_manual_test.go",
-        }.items()}
+        self.tests = {name: tests.Test(name, "internal/integration/" + path) for name, path in {
+            "TestA": "osd_storage_a_integration_test.go", "TestB": "osd_storage_integration_test.go",
+            "TestC": "osd_recovery_integration_test.go", "TestR": "rgw/sync_policy_manual_test.go"}.items()}
 
-    def split(self, seconds, **options):
-        return tests.split(list(self.tests), self.tests, seconds, "20.2.6", **options)
+    def test_every_topic_is_one_job(self):
+        self.assertEqual([(job["name"], job["tests"], job["manual"]) for job in tests.split(self.tests, self.tests, "20.2.6")],
+                         [("osd recovery", "TestC", False), ("osd storage", "TestA TestB", False), ("rgw sync", "TestR", True)])
 
-    def test_every_topic_has_its_own_shares(self):
-        shares = self.split({"TestA": 1700, "TestB": 800, "TestC": 700, "TestR": 60})
-        self.assertEqual([(share["name"], share["tests"], share["manual"]) for share in shares],
-                         [("cluster osd 1", "TestA", False), ("cluster osd 2", "TestB", False),
-                          ("cluster pool", "TestC", False), ("rgw sync", "TestR", True)])
+    def test_the_first_word_of_a_topic_selects_it(self):
+        self.assertEqual(set(tests.select(["osd"], self.tests)), {"TestA", "TestB", "TestC"})
+        with self.assertRaises(ValueError):  # only a name reaches a manual test
+            tests.select(["rgw"], self.tests)
 
-    def test_a_long_test_leaves_no_empty_share(self):
-        shares = self.split({"TestA": 9000, "TestB": 1, "TestC": 1, "TestR": 1})
-        self.assertTrue(all(share["tests"] for share in shares))
-        self.assertEqual(sorted(" ".join(share["tests"] for share in shares).split()), sorted(self.tests))
+    def test_a_job_shows_its_group_and_saves_its_own_artifact(self):
+        sync = tests.split(["TestR"], self.tests, "20.2.6")
+        found = tests.matrix([("rgw on 20.2.6", sync), ("TestR* on 20.2.6", sync)])
+        self.assertEqual([(job["title"], job["artifact"]) for job in found],
+                         [("rgw on 20.2.6 / rgw sync", "20.2.6 rgw sync"), ("TestR* on 20.2.6 / rgw sync", "20.2.6 rgw sync (2)")])
 
-    def test_plans_divide_the_runners_and_name_every_artifact_once(self):
-        shares = self.split({})
-        plans = tests.plans([("rgw on 20.2.6", shares[-1:]), ("TestR* on 20.2.6", [dict(shares[-1])]), ("empty", [])])
-        self.assertEqual([(plan["name"], plan["max_parallel"]) for plan in plans],
-                         [("rgw on 20.2.6", 16), ("TestR* on 20.2.6", 16)])
-        self.assertEqual([share["artifact"] for plan in plans for share in plan["shares"]],
-                         ["Ceph 20.2.6 rgw sync", "Ceph 20.2.6 rgw sync (2)"])
+    def test_more_jobs_than_github_accepts_are_refused(self):
+        with self.assertRaisesRegex(ValueError, "257 jobs"):
+            tests.matrix([("x", [tests.job(["TestA"], "x", "20.2.6")] * 257)])
 
-    def test_job_names_are_short_and_unique(self):
+    def test_names_are_short_and_every_release_fits_one_run(self):
         found = tests.find_tests()
-        names = [share["name"] for share in tests.split(tests.select(["all"], found), found, {}, "20.2.6")]
-        self.assertEqual(len(names), len(set(names)))
-        self.assertLessEqual(max(map(len, names)), 25)
-
-    def test_a_missing_ledger_is_not_an_error(self):
-        self.assertEqual(tests.load_seconds(None), {})
-        self.assertEqual(tests.load_seconds("/nonexistent.json"), {})
+        jobs = [job for release in tests.RELEASES for job in tests.split(tests.select(["all"], found), found, release)]
+        self.assertLessEqual(len(jobs), tests.MATRIX)
+        self.assertFalse([job["name"] for job in jobs if not re.fullmatch(r"[a-z0-9]+( [a-z0-9]+)?", job["name"]) or len(job["name"]) > 25])
 
 
 class Images(unittest.TestCase):
@@ -166,9 +158,9 @@ class BugTags(unittest.TestCase):
 
 
 class Running(unittest.TestCase):
-    """Runs share with small programs in place of docker and go."""
+    """Runs a job with small programs in place of docker and go."""
 
-    def run_share(self, events, code=0, left="", version="20.2.6"):
+    def run_job(self, events, code=0, left="", version="20.2.6"):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "events").write_text("\n".join(json.dumps(event) for event in events) + "\n")
@@ -187,7 +179,7 @@ esac""" % (version, root, root)}
             leftovers = tests.leftovers
             with mock.patch.dict(os.environ, environment), contextlib.redirect_stdout(printed), \
                     mock.patch.object(tests, "leftovers", lambda before: leftovers(before, seconds=0)):
-                problems = tests.run(tests.share(found, "x", "20.2.6", "default"), found, output)
+                problems = tests.run(tests.job(found, "x", "20.2.6", "default"), found, output)
             return (problems, json.loads(output.read_text())["results"], (root / "args").read_text(),
                     summary.read_text(), printed.getvalue())
 
@@ -196,7 +188,7 @@ esac""" % (version, root, root)}
         return {"Action": action, "Test": name, "Package": "p", **fields}
 
     def test_a_pass_records_each_test(self):
-        problems, results, arguments, summary, _ = self.run_share([
+        problems, results, arguments, summary, _ = self.run_job([
             self.event("pass", "TestA/sub", Elapsed=1), self.event("pass", "TestA", Elapsed=61.4),
             self.event("output", "TestB", Output="    x_test.go:3: not applicable: Ceph 20.2.6 lacks x\n"),
             self.event("output", "TestB", Output="--- SKIP: TestB (0.00s)\n"), self.event("skip", "TestB", Elapsed=0)])
@@ -206,34 +198,34 @@ esac""" % (version, root, root)}
         self.assertIn("-run ^(TestA|TestB)$ -artifacts -outputdir=", arguments)
 
     def test_a_failure_says_how_to_run_it_again(self):
-        problems, _, _, summary, printed = self.run_share([
+        problems, _, _, summary, printed = self.run_job([
             self.event("output", "TestA/sub", Output="    x_test.go:3: wrong\n"), self.event("fail", "TestA/sub", Elapsed=1),
             self.event("fail", "TestA", Elapsed=2), self.event("pass", "TestB", Elapsed=2)], code=1)
         self.assertEqual(problems, ["TestA failed"])
         self.assertIn("tests.py run TestA --release 20.2.6 --network default", summary)
         self.assertIn("x_test.go:3: wrong", summary)
-        self.assertIn("::error title=Ceph 20.2.6 x::TestA failed", printed)
+        self.assertIn("::error title=20.2.6 x::TestA failed", printed)
 
     def test_a_runner_that_lacks_something_is_a_problem(self):
-        problems = self.run_share([
+        problems = self.run_job([
             self.event("output", "TestA/sub", Output="    x_test.go:3: no RBD driver\n"), self.event("skip", "TestA/sub", Elapsed=0),
             self.event("pass", "TestA", Elapsed=2), self.event("pass", "TestB", Elapsed=2)])[0]
         self.assertEqual(problems, ["skipped TestA/sub: x_test.go:3: no RBD driver"])
 
     def test_a_test_that_never_reported_is_a_problem(self):
-        self.assertEqual(self.run_share([self.event("pass", "TestA", Elapsed=2)])[0], ["TestB did not finish"])
+        self.assertEqual(self.run_job([self.event("pass", "TestA", Elapsed=2)])[0], ["TestB did not finish"])
 
     def test_a_failure_outside_a_test_is_a_problem(self):
         passed = [self.event("pass", name, Elapsed=2) for name in ("TestA", "TestB")]
-        self.assertEqual(self.run_share(passed, code=1)[0], ["go test exited with 1"])
+        self.assertEqual(self.run_job(passed, code=1)[0], ["go test exited with 1"])
 
     def test_a_leftover_container_is_a_problem(self):
         passed = [self.event("pass", name, Elapsed=2) for name in ("TestA", "TestB")]
-        self.assertEqual(self.run_share(passed, left="abc\n")[0], ["left behind: container abc"])
+        self.assertEqual(self.run_job(passed, left="abc\n")[0], ["left behind: container abc"])
 
-    def test_an_image_of_another_release_stops_the_share(self):
+    def test_an_image_of_another_release_stops_the_job(self):
         with self.assertRaisesRegex(SystemExit, "does not hold Ceph 20.2.6"):
-            self.run_share([], version="20.2.5")
+            self.run_job([], version="20.2.5")
 
 
 if __name__ == "__main__":

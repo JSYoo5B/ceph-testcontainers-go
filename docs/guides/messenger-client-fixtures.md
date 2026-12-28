@@ -134,7 +134,7 @@ replaced process. `diagnostics.Collect` keeps only a bounded log tail, and
 ### MGR transition receipt
 
 `testManagerTransitionReceipt` in
-`internal/integration/mgr_transition_integration_helpers_test.go` records
+`internal/integration/mgr_lifecycle_transition_integration_helpers_test.go` records
 which daemon took over a MGR failover and which registration belongs to which
 process. It uses repository-only test helpers; for a version to copy that uses
 the public API only, see [Recipes outside this module](#recipes-outside-this-module).
@@ -179,7 +179,7 @@ observe. Do not retry, wipe again, restart a daemon or wait for a pass: each
 replaces the first failure with a different run.
 
 `collectAuthFirstFailureBundle` in
-`internal/integration/client_auth_first_failure_integration_helpers_test.go` is the
+`internal/integration/cluster_client_auth_first_failure_integration_helpers_test.go` is the
 recipe, written with repository-only test helpers; the public-API version is
 in [Recipes outside this module](#recipes-outside-this-module). Right after
 the rejection, freeze the FSID, MON names and the
@@ -500,7 +500,7 @@ The replica has no copy of a new PG when the primary queries it, so it
 answers `pg_notify2` with `DNE` and creates the PG from the `PGlog`. Squid
 19.2.5 and Tentacle 20.2.4 print these messages and states alike. Debug
 logging at these levels is verbose, so keep such a cluster short-lived.
-`osd_peering_messages_fixture_test.go` judges saved Squid lines and broken
+`osd_recovery_peering_messages_fixture_test.go` judges saved Squid lines and broken
 variants of them without Docker.
 
 ## Negotiated compression and features
@@ -553,7 +553,7 @@ the peer address and entity, the policy (`l=1` lossy, `l=0` lossless),
 `cs` (connect_seq), `pgs` (peer global sequence) and `rev1`, and ends with
 the session's `client_cookie`, `server_cookie`, `in_seq` and `out_seq`.
 Squid prints fewer fields inside `conn(...)` than Tentacle; both print these.
-The tests' parser (`client_messenger_shared_integration_helpers_test.go` in
+The tests' parser (`session_messenger_shared_integration_helpers_test.go` in
 `internal/integration/cephfs`) reads them and returns
 recognizable session-ready event lines with missing fields or unsupported framing as unusable
 instead of dropping them. A malformed record without an attributable peer
@@ -742,7 +742,7 @@ directory's own realm, joining that wire message to the SnapContext
 (`dump_cache`) that holds the snapshot's MDS ID. An overwrite and an
 independent read confirm the realm is the live one. The specific
 `my_snaps` trace line is not always logged at this level and is not required;
-`client_snap_messages_fixture_test.go` tests the message parsing without
+`session_snap_messages_fixture_test.go` tests the message parsing without
 Docker. Snapshot removal's realm-context change is covered through
 `dump_cache` by the removal recipe above.
 
@@ -764,7 +764,7 @@ Keepalive runs on the client's lossy MON session, so a MON's `debug_ms 20`
 log shows `handle_keepalive2 got KEEPALIVE2` from the client, while the MDS's
 log shows it acking the client's cap messages. The client's lossless MDS and
 OSD sessions are acknowledged but not keepalived. These frames are observed,
-not decoded from the wire; `client_keepalive_fixture_test.go` tests the
+not decoded from the wire; `session_keepalive_fixture_test.go` tests the
 counting without Docker.
 
 ## OSD backoff
@@ -816,7 +816,7 @@ Both recipes share the parser and the chain judge; `backoffTarget` names the
 held operation and whether the BLOCK must cover the whole PG or the object
 alone, so a PG-wide BLOCK never stands in for an object backoff.
 `OSD_OBJECT_BACKOFF_RAW` holds the joined lines, and
-`messenger_backoff_fixture_test.go` tests the parsing and both scopes without
+`messenger_faults_backoff_fixture_test.go` tests the parsing and both scopes without
 Docker.
 
 ## Read an unfound object
@@ -913,7 +913,7 @@ cancellation through a client API. Exercising cancellation, short reads,
 framing and the CRC or secure mode of a held session belongs to the client's
 own tests, which can freeze or stop reading their own consumer at the same
 point. `/proc/net/tcp` is Linux's, so the containers must run on a Linux
-kernel; Docker Desktop's VM provides one. `messenger_held_reply_fixture_test.go`
+kernel; Docker Desktop's VM provides one. `messenger_faults_held_reply_fixture_test.go`
 tests the socket table parser, the pairing of both ends and the delivery
 judgement, including a write that has not run yet, without Docker.
 
@@ -1009,7 +1009,7 @@ values that cephx derives from the keys, so the record masks them. One cause
 among the lines is that cause; lines of two causes, or a MON line beside
 disjoint client methods, are `conflicting`; a missing or unbound capture
 leaves the cause `unavailable`, as does a command that succeeded.
-`client_auth_failure_cause_fixture_test.go` tests the classification without Docker.
+`cluster_client_auth_failure_cause_fixture_test.go` tests the classification without Docker.
 
 ## Coverage manifest
 

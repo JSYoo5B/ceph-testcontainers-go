@@ -6,12 +6,12 @@ described in [Testing](testing.md).
 
 ## Overview
 
-Tests are found by file name and chosen by test name or directory. One script,
+Tests are found by file name and chosen by topic or test name. One script,
 `.github/scripts/tests.py`, does both, in CI and on your machine:
 
 1. A workflow decides which tests to run, on which Ceph release.
-2. `tests.py plan` splits them into jobs of about 30 minutes, by topic.
-3. Each job runs `tests.py share`, which pulls the images, runs `go test` and
+2. `tests.py plan` makes one job of each topic, such as `rgw sync`.
+3. Each job runs `tests.py job`, which pulls the images, runs `go test` and
    reports what failed.
 
 | Workflow | File | Runs |
@@ -20,7 +20,6 @@ Tests are found by file name and chosen by test name or directory. One script,
 | Tests | `tests.yml` | Integration tests for every pull request, a weekly ARM64 sample, and any selection by hand |
 | CI command | `ci-command.yml` | Tests that a `/ci` comment names |
 | Periodic | `periodic.yml` | A few hours a day of the tests and Ceph patches that ran least |
-| Run tests | `run-tests.yml` | The jobs of the three workflows above |
 | Structural review | `structural-*.yml` | A report on code structure that blocks nothing |
 
 Nothing runs after a merge. The pull request has tested the commit that it
@@ -41,7 +40,7 @@ A pull request to `develop` uses the first of the
 | Changed path | Tests |
 | --- | --- |
 | Any code | Smoke: one short test per product |
-| `osd_policy_integration_test.go`, `osd_policy_helpers_test.go` | Also the tests in files that start with `osd_policy` |
+| `osd_storage_full_ratios_integration_test.go`, `osd_storage_full_helpers_test.go` | Also the tests in files that start with `osd_storage_full` |
 | Other code of an area (`rgw`, `rbd`, `cephfs`) | Also every test of that area |
 | Any other library code | Also every test of the `cluster` area |
 | Workflows, scripts, internal tools, unit tests | Only smoke |
@@ -75,7 +74,9 @@ per line:
 /ci drop rgw                      stop requiring it
 ```
 
-- A selection is `smoke`, `all`, an area, a test name or a name pattern.
+- A selection is `smoke`, `all`, the first word of a [topic](#reading-a-failing-run)
+  such as `rgw` or `osd`, `cluster` for everything outside `rgw`, `rbd` and
+  `cephfs`, a test name or a name pattern.
   Patterns also reach manual tests, such as those that need kernel modules.
 - `on` takes any published Ceph patch, several of them, or `all` for the
   supported releases. Without it the default release runs.
@@ -98,11 +99,13 @@ other record, so deleting or editing a command changes what is required.
 The name of a job says what it ran:
 
 ```text
-Tests / Ceph 20.2.6 / rgw sync 2
+Tests / 20.2.6 / rgw sync
+Tests / 20.2.6 / osd storage
 ```
 
-These are tests on Ceph 20.2.6 from files named `sync_*` in the directory `rgw`,
-the second job of that topic.
+These are tests on Ceph 20.2.6. The last part is the topic, which is where the
+files are: `rgw/sync_*` for the first and `osd_storage_*` for the second, under
+`internal/integration`.
 
 Open the failed job. Its annotation names the test, and the job summary shows
 the end of the test's output and the command that runs it again:
@@ -124,8 +127,8 @@ passes on the second attempt is flaky and needs an issue.
 
 ### Failure archives
 
-Each job saves an artifact with its own name, such as
-`Ceph 20.2.6 rgw sync 2`. It holds `results.json` with the result and time of every test. A failed test that
+Each job saves an artifact with its own name, such as `20.2.6 rgw sync`. It
+holds `results.json` with the result and time of every test. A failed test that
 archives its cluster (`finalize.TerminateOnCleanup` with `Archive`) also leaves
 its files there, under `_artifacts/<package>/<test>/`: diagnostics, crash
 metadata and a manifest that says what was collected. Nothing is archived when
@@ -195,13 +198,12 @@ New patches and tests have run zero times, so they come first by themselves.
 
 The branch `scenario-history` holds the counts in `periodic.json` and
 [the same numbers as a table](https://github.com/JSYoo5B/ceph-testcontainers-go/blob/scenario-history/README.md).
-The recorded times also balance the jobs of the other workflows. Do not
-delete the branch. A test that fails there needs an issue; Periodic opens none.
+Do not delete the branch. A test that fails there needs an issue; Periodic opens none.
 
 ## Release pull requests
 
 A pull request to `main` or `support/*` runs every automatic test on every
-supported release in every network mode, about 120 jobs. The same required
+supported release in every network mode, about 130 jobs. The same required
 checks gate it as any other pull request.
 
 After the merge nothing runs again. `git_flow.py evidence` proves that the
@@ -253,14 +255,18 @@ Its security alerts on the default branch also need the
 - `ci-command.yml` and `structural-review.yml` hold write permissions and run
   only code of the default branch. The single job that runs the pull request
   has a read-only token and `cache-mode: read`.
+- A workflow that starts on a schedule or by hand tests only its own commit,
+  because its caches reach every pull request.
 - Every job has a short name that does not repeat its workflow, because GitHub
   shows both.
 - The names of the required checks exist. `git_flow.py verify` compares the
   branch rules with the same names.
 
-The account runs 40 jobs at once. `RUNNERS` in `tests.py` is how many of them
-one run takes. `SHARE_MINUTES` trades waiting time for runner time: a job
-spends about two minutes on setup and image pulls before its first test.
+The account runs 40 jobs at once, and `max-parallel` in a workflow is how many
+of them one run takes. A job runs two tests at once and should end within half an
+hour. When a topic outgrows that, give some of its files a new topic by renaming
+them: `sync_accounts_*` in `rgw` became `translation_accounts_*`. Keep small
+topics together, because each job spends about two minutes on setup.
 
 A change to `ci-command.yml` or `ci_command.py` takes effect after it reaches
 the default branch, because GitHub reads comment workflows from there.

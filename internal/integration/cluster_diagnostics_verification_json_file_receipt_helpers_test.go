@@ -614,7 +614,7 @@ func (r jsonFileReceipt) summary() jsonFileSummary {
 // literal severity marker and no supported envelope as a gap. The marker is
 // therefore sent as JSON escapes: the MON decodes them into a message with a
 // literal marker, but the echo of the raw command never prints one. This is
-// the construction of the envelope scenario (diagnostics_log_envelope_integration_test.go).
+// the construction of the envelope scenario (cluster_diagnostics_log_envelope_integration_test.go).
 func jsonFileQuoteCommand(id string) string {
 	return `{"prefix": "log", "logtext": ["` + id + ` quotes \u005bWRN\u005d"]}`
 }

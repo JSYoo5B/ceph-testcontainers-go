@@ -75,7 +75,7 @@ class Case(unittest.TestCase):
         self.outputs.clear()
         event = {"comment": self.github.comment(body, association), "issue": {"number": 7}}
         ci.accept(event, ci.tests.ROOT)
-        return [plan["name"] for plan in json.loads(self.outputs.get("plans", "[]"))]
+        return json.loads(self.outputs.get("items", "[]"))
 
     def finish(self, results, sha=None):
         """End a run whose items had these job conclusions."""
@@ -200,8 +200,8 @@ class Commands(Case):
             event.flush()
             with mock.patch.dict(os.environ, {"GITHUB_EVENT_PATH": event.name}):
                 ci.main(["accept", "--head-directory", str(ci.tests.ROOT)])
-        plans = json.loads(self.outputs["plans"])
-        self.assertEqual([share["tests"] for plan in plans for share in plan["shares"]], ["TestRGWS3"])
+        self.assertEqual([(job["title"], job["tests"]) for job in json.loads(self.outputs["jobs"])],
+                         [("TestRGWS3 on 19.2.8 / rgw s3", "TestRGWS3")])
         self.assertEqual(self.outputs["sha"], OLD)
 
 

@@ -44,26 +44,37 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
-      plans: ${{ steps.plan.outputs.plans }}
+      jobs: ${{ steps.plan.outputs.jobs }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: ./.github/actions/test-times
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          ref: scenario-history
+          path: history
       - id: plan
-        run: python3 .github/scripts/periodic.py plan --ledger periodic.json
+        run: python3 .github/scripts/periodic.py plan --ledger history/periodic.json
 
   run:
-    name: ${{ matrix.plan.name }}
+    name: ${{ matrix.job.title }}
     needs: plan
+    runs-on: ${{ matrix.job.runner }}
+    timeout-minutes: 120
+    cache-mode: read
     strategy:
       fail-fast: false
       max-parallel: 1
       matrix:
-        plan: ${{ fromJSON(needs.plan.outputs.plans) }}
-    uses: ./.github/workflows/run-tests.yml
-    with:
-      plan: ${{ toJSON(matrix.plan) }}
+        job: ${{ fromJSON(needs.plan.outputs.jobs) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/run-tests
+        with:
+          job: ${{ toJSON(matrix.job) }}
 
   record:
     name: Record

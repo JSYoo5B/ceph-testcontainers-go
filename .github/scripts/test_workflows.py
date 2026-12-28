@@ -72,7 +72,7 @@ class Rules(unittest.TestCase):
                 continue
             for job, body in jobs(text).items():
                 with self.subTest(name + " " + job):
-                    if "run-tests.yml" in body:
+                    if "actions/run-tests" in body:
                         self.assertEqual(permissions(body), {"contents": "read"})
                         self.assertIn("\n    cache-mode: read\n", body)
                         continue
@@ -82,11 +82,19 @@ class Rules(unittest.TestCase):
                         self.assertIn("path: head\n", body)
                         self.assertNotRegex(body, r"run: .*(\./head|head/)")
 
+    def test_workflows_that_can_save_caches_test_only_their_own_commit(self):
+        # A run of a schedule or by hand on the default branch writes the caches
+        # that every pull request reads, so it must not run the code of one.
+        for name, text in WORKFLOWS.items():
+            if triggers(text) & {"schedule", "workflow_dispatch", "workflow_call"}:
+                with self.subTest(name):
+                    self.assertLessEqual(set(re.findall(r"^ +ref: (.*)", text, re.MULTILINE)), {"scenario-history", "${{ github.sha }}"})
+
     def test_ci_command_finds_the_names_it_looks_for(self):
         text = WORKFLOWS["ci-command.yml"]
         self.assertIn('run-name: "#${{ github.event.issue.number || github.event.pull_request.number }}"', text)
         self.assertIn("name: Commit ${{ needs.accept.outputs.sha }}\n", text)
-        self.assertIn("    name: ${{ matrix.plan.name }}\n", jobs(text)["run"])
+        self.assertIn("    name: ${{ matrix.job.title }}\n", jobs(text)["run"])
 
 
 if __name__ == "__main__":
