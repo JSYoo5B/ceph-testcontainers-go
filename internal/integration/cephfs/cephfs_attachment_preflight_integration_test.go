@@ -1,7 +1,3 @@
-//go:build all || (integration && (!ci || (ci_short && (!ci_batch || ci_batch_cephfs_fixtures_data))))
-
-//ci: timeout=60m job-timeout=70 image-roles=essential,client,cephfs
-
 package cephfs_test
 
 import (
@@ -14,9 +10,11 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/subvolume"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 )
 
 func TestCephFSUnusedAttachmentAfterPreflight(t *testing.T) {
+	testgate.Docker(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 	defer cancel()
 	image, opts := harness.IntegrationImages(t)

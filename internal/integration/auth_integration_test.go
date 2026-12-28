@@ -1,7 +1,3 @@
-//go:build all || (integration && auth && (!ci || (ci_short && (!ci_batch || ci_batch_cluster_fixtures))))
-
-//ci: timeout=40m job-timeout=50 image-roles=essential,client,cephfs,rgw
-
 package integration_test
 
 import (
@@ -12,11 +8,13 @@ import (
 
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 )
 
 func TestClientIdentities(t *testing.T) {
+	testgate.Docker(t)
 	harness.ParallelWhenEnabled(t)
 	for _, mode := range harness.NetworkModes(t, "host", "bridge") {
 		host, name := mode.Host, mode.Name

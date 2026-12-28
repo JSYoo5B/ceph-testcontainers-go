@@ -1,7 +1,3 @@
-//go:build all || (integration && topology && (!ci || (ci_topology && (!ci_batch || ci_batch_topology))))
-
-//ci: timeout=40m job-timeout=50 image-roles=essential,client,cephfs,rgw
-
 package integration_test
 
 import (
@@ -19,11 +15,13 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/subvolume"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusteraccess"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 )
 
 func TestMonitorManagerTopology(t *testing.T) {
+	testgate.Docker(t)
 	harness.ParallelWhenEnabled(t)
 	for _, mode := range harness.NetworkModes(t, "host", "bridge") {
 		host, name := mode.Host, mode.Name
@@ -209,5 +207,6 @@ func topologyMDSDebugConfig(t *testing.T) string {
 // Each daemon's own admin socket shows which OSDMap and MonMap epoch it holds
 // after a pool creation and a MON addition and removal.
 func TestMapPropagationReceipt(t *testing.T) {
+	testgate.Docker(t)
 	testMapPropagationReceipt(t)
 }

@@ -1,5 +1,3 @@
-//go:build all || (integration && features)
-
 package integration_test
 
 const radosClientFixtureProbe = `import rados,json,subprocess,threading,tempfile,hashlib,os

@@ -1,5 +1,3 @@
-//go:build all || integration
-
 package integration_test
 
 import (
@@ -694,7 +692,7 @@ func runMessengerClientSecureProfile(t *testing.T, ttl time.Duration, probe stri
 	auth := profileAuth(t, ctx, image, base, ceph.AuthConfig{KeyType: ceph.CipherAES256K, MonTicketTTL: ttl, ServiceTicketTTL: ttl})
 	cluster, admin := harness.NewServiceClusterWithOptions(t, image, append(base, ceph.WithAuthConfig(auth))...)
 	if version := harness.StaticFacts(cluster).CephVersion; probe != "" && version != "20.2.5" {
-		t.Skipf("held-session comparison requires Tentacle 20.2.5, got %s", version)
+		t.Skipf("not applicable: held-session comparison requires Tentacle 20.2.5, got %s", version)
 	}
 	waitProfileTopology(t, ctx, cluster, 3, 1)
 	checkMessengerV2Only(t, ctx, cluster)

@@ -1,7 +1,3 @@
-//go:build all || (integration && topology && (!ci || (ci_topology && (!ci_batch || ci_batch_correlated_outage))))
-
-//ci: timeout=20m job-timeout=35 image-roles=essential,client
-
 package integration_test
 
 import (
@@ -19,6 +15,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/expect"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusteraccess"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 )
 
 const (
@@ -34,6 +31,7 @@ const (
 // power, switch or disk failure. Three MONs lose one member, so quorum
 // survives; the boundary with two lost domains belongs to a separate scenario.
 func TestCorrelatedLogicalHostOutageLedger(t *testing.T) {
+	testgate.Docker(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 16*time.Minute)
 	defer cancel()
 	hosts := []string{"host-a", "host-b", "host-c"}

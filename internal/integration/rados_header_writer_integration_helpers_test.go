@@ -1,5 +1,3 @@
-//go:build all || integration
-
 package integration_test
 
 // radosHeaderWriterScript sets an object's omap header through the rados

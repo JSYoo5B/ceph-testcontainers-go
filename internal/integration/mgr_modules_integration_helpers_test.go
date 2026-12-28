@@ -1,5 +1,3 @@
-//go:build all || (integration && features)
-
 package integration_test
 
 const mgrModuleRBDProbe = `import json,subprocess,sys,time

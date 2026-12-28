@@ -1,7 +1,3 @@
-//go:build all || (integration && multicluster && (!ci || (ci_multicluster && (!ci_batch || ci_batch_multicluster_topology_rbd))))
-
-//ci: timeout=60m job-timeout=70 image-roles=essential,client,rbd-aux
-
 package rbd_test
 
 import (
@@ -15,12 +11,14 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd"
 )
 
 // TestMultiClusterRBDBackup restores CLI-generated full and incremental archives
 // into an independent cluster after the source MON/OSDs are stopped.
 func TestMultiClusterRBDBackup(t *testing.T) {
+	testgate.Docker(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 14*time.Minute)
 	defer cancel()
 	source, destination, sourceClient, destinationClient := harness.NewMultiClusterPair(t)
@@ -103,5 +101,6 @@ func TestMultiClusterRBDBackup(t *testing.T) {
 // TestMultiClusterRBDSnapshotMirror uses a real rbd-mirror daemon and rx-only
 // peer. Snapshot mirroring is asynchronous and needs explicit checkpoints.
 func TestMultiClusterRBDSnapshotMirror(t *testing.T) {
+	testgate.Docker(t)
 	runMultiClusterRBDSnapshotMirror(t)
 }

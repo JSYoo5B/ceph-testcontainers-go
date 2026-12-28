@@ -1,13 +1,10 @@
-//go:build all || (integration && (!ci || (ci_short && (!ci_batch || ci_batch_address_families))))
-
-//ci: timeout=50m job-timeout=60 image-roles=essential,client,cephfs,rgw
-
 package integration_test
 
 import (
 	"testing"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 )
 
 // TestDualStackReplacement replaces a MON, an OSD, the MDS and the MGR of an
@@ -18,6 +15,7 @@ import (
 // old daemon, and that the retained client completed its operations through
 // the new daemon over the family its vector lists first.
 func TestDualStackReplacement(t *testing.T) {
+	testgate.Docker(t)
 	harness.ParallelWhenEnabled(t)
 	testDualStackReplacement(t)
 }

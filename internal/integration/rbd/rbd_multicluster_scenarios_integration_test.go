@@ -1,7 +1,3 @@
-//go:build all || (integration && multicluster && (!ci || (ci_multicluster && (!ci_batch || ci_batch_multicluster_topology_rbd))))
-
-//ci: timeout=60m job-timeout=70 image-roles=essential,client,rbd-aux
-
 package rbd_test
 
 import (
@@ -11,12 +7,14 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 )
 
 // TestMultiClusterRBDPeerLifecycle removes the destination's native peer,
 // proves that new checkpoints stop arriving, reboots the relationship and
 // requests a full resync before verifying that later checkpoints continue.
 func TestMultiClusterRBDPeerLifecycle(t *testing.T) {
+	testgate.Docker(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 16*time.Minute)
 	defer cancel()
 	source, destination, sourceClient, destinationClient := harness.NewMultiClusterPair(t)

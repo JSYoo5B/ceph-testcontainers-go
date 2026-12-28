@@ -1,13 +1,10 @@
-//go:build all || (integration && (!ci || (ci_short && (!ci_batch || ci_batch_cephfs_clients))))
-
-//ci: timeout=45m job-timeout=55 image-roles=essential,client,cephfs,rbd-aux,rgw
-
 package cephfs_test
 
 import (
 	"testing"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 )
 
 // A killed client's session and lock still stand; a fresh handle's RESET of a
@@ -20,6 +17,7 @@ import (
 // original bytes. The verdict is the Docker-free RESET judge's. No capability
 // or lock is adopted: the MDS supports RESET only.
 func TestCephFSReclaimReset(t *testing.T) {
+	testgate.Docker(t)
 	harness.ParallelWhenEnabled(t)
 	runCephFSReclaimReset(t)
 }

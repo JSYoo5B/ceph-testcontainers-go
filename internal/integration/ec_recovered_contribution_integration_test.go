@@ -1,13 +1,10 @@
-//go:build all || (integration && (!ci || (ci_recovery && (!ci_batch || ci_batch_ec_recovered_contribution))))
-
-//ci: timeout=25m job-timeout=35 image-roles=essential,client
-
 package integration_test
 
 import (
 	"testing"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 )
 
 // A K=2, M=1 pool with an explicit min_size of 2 acknowledges an overwrite
@@ -16,6 +13,7 @@ import (
 // holder is stopped, so that only the primary's fragment and the restored one
 // remain, and fresh clients must read the head and the snapshot from them.
 func TestECRecoveredIndexContribution(t *testing.T) {
+	testgate.Docker(t)
 	harness.ParallelWhenEnabled(t)
 	testECRecoveredContribution(t)
 }

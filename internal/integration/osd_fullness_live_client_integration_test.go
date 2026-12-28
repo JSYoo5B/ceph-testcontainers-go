@@ -1,10 +1,10 @@
-//go:build all || (integration && topology && (!ci || (ci_topology && (!ci_batch || ci_batch_osd_fullness_live_client))))
-
-//ci: timeout=25m job-timeout=35 image-roles=essential,client
-
 package integration_test
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
+)
 
 // TestOSDFullnessLiveClientDuringBarrier keeps one retained live writer's
 // operation ledger across the backfillfull policy barrier (a granted
@@ -17,4 +17,7 @@ import "testing"
 // lifted. It does not cover recovery_toofull or the full ratio, revocation
 // after bytes were transferred, crossing min_size during a transfer, a second
 // OSD fault, or physical capacity exhaustion.
-func TestOSDFullnessLiveClientDuringBarrier(t *testing.T) { testOSDFullnessLiveClient(t) }
+func TestOSDFullnessLiveClientDuringBarrier(t *testing.T) {
+	testgate.Docker(t)
+	testOSDFullnessLiveClient(t)
+}

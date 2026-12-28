@@ -1,7 +1,3 @@
-//go:build all || (integration && topology && (!ci || (ci_topology && (!ci_batch || ci_batch_mon_store_replace))))
-
-//ci: timeout=20m job-timeout=30 image-roles=essential,client
-
 package integration_test
 
 import (
@@ -17,6 +13,7 @@ import (
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/preflight"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 )
 
 // unpullableImage names a registry that no process serves.
@@ -27,6 +24,7 @@ const unpullableImage = "localhost:1/missing/ceph:none"
 // after reopening. The CLI and tool use separate containers; the tool gets no
 // network or separately supplied admin credentials.
 func TestMonitorOfflineTools(t *testing.T) {
+	testgate.Docker(t)
 	for _, mode := range harness.NetworkModes(t, "host", "bridge") {
 		if !t.Run(mode.Name, func(t *testing.T) { testMonitorOfflineTools(t, mode.Host) }) {
 			return

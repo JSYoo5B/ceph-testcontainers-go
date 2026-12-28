@@ -1,11 +1,9 @@
-//go:build all || (integration && multicluster && (!ci || (ci_topology && (!ci_batch || ci_batch_topology_extensions_rbd_daemons))))
-
-//ci: timeout=40m job-timeout=50 image-roles=essential,client,rbd-aux
-
 package rbd_test
 
 import (
 	"testing"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 )
 
 // TestMultiClusterRBDMirrorDaemonTopology proves Ceph's native pool leader
@@ -13,5 +11,6 @@ import (
 // pool/peer and retain replicated image identities across process membership
 // changes. Native clients compare bytes; only rbd-mirror copies image data.
 func TestMultiClusterRBDMirrorDaemonTopology(t *testing.T) {
+	testgate.Docker(t)
 	testMultiClusterRBDMirrorDaemonTopology(t)
 }

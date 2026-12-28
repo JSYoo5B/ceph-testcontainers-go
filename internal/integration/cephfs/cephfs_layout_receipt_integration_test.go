@@ -1,7 +1,3 @@
-//go:build all || (integration && (!ci || (ci_short && (!ci_batch || ci_batch_layout_receipts))))
-
-//ci: timeout=20m job-timeout=35 image-roles=essential,client,cephfs
-
 package cephfs_test
 
 import (
@@ -17,6 +13,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 )
 
 // cephFSLayoutReceipt is what TestCephFSLayoutReceipt logs.
@@ -109,6 +106,7 @@ finally:
 //     overwrite, in the clone that rados listsnaps reports for it;
 //   - ceph osd map gives each object's PG and the OSD map epoch.
 func TestCephFSLayoutReceipt(t *testing.T) {
+	testgate.Docker(t)
 	harness.ParallelWhenEnabled(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Minute)
 	defer cancel()

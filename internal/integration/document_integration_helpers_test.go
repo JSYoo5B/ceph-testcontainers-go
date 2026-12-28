@@ -1,5 +1,3 @@
-//go:build all || (integration && topology)
-
 package integration_test
 
 import (

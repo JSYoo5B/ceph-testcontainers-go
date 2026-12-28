@@ -1,5 +1,3 @@
-//go:build all || (integration && multicluster)
-
 package rbd_test
 
 import (

@@ -1,7 +1,3 @@
-//go:build all || (integration && features && (!ci || (ci_short && (!ci_batch || ci_batch_cephfs_fixtures_pins))))
-
-//ci: timeout=40m job-timeout=50 image-roles=essential,client,cephfs
-
 package cephfs_test
 
 import (
@@ -16,6 +12,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/subvolume"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/JSYoo5B/ceph-testcontainers-go/override"
 	"github.com/testcontainers/testcontainers-go"
 )
@@ -23,6 +20,7 @@ import (
 // Pin readback is complemented by native MDS subtree-authority queries. The
 // client writes and rereads actual files in fresh Linux libcephfs sessions.
 func TestCephFSPins(t *testing.T) {
+	testgate.Docker(t)
 	for _, mode := range harness.NetworkModes(t, "host", "bridge") {
 		host, network := mode.Host, mode.Name
 		t.Run(network, func(t *testing.T) {
@@ -166,6 +164,7 @@ func TestCephFSPins(t *testing.T) {
 // Recreating both names must allow new overrides without granting the old
 // handles authority over the replacements.
 func TestCephFSPinRemovalOwnership(t *testing.T) {
+	testgate.Docker(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Minute)
 	defer cancel()
 	cluster, _ := harness.NewServiceCluster(t, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)), cephfs.WithFilesystems(cephfs.Config{Name: "pins"}))

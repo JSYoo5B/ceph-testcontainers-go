@@ -1,7 +1,3 @@
-//go:build all || (integration && topology && multicluster && (!ci || (ci_multicluster && (!ci_batch || ci_batch_multicluster_control_admission))))
-
-//ci: timeout=30m job-timeout=40 image-roles=essential
-
 package integration_test
 
 import (
@@ -13,11 +9,13 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 )
 
 func TestMultiClusterControlAdmissionInspectsLiveDocker(t *testing.T) {
+	testgate.Docker(t)
 	for _, mode := range harness.NetworkModes(t, "bridge", "host") {
 		t.Run(mode.Name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)

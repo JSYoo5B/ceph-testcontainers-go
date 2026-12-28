@@ -1,16 +1,14 @@
-//go:build all || (integration && (!ci || (ci_short && (!ci_batch || ci_batch_cephfs_fixtures_sessions))))
-
-//ci: timeout=25m job-timeout=35 image-roles=essential,client,cephfs
-
 package cephfs_test
 
 import (
 	"testing"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 )
 
 func TestCephFSMDSAdminSocket(t *testing.T) {
+	testgate.Docker(t)
 	harness.ParallelWhenEnabled(t)
 	testCephFSMDSAdminSocket(t)
 }

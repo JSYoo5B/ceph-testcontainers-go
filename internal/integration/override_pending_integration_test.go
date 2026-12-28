@@ -1,7 +1,3 @@
-//go:build all || (integration && features && (!ci || (ci_short && (!ci_batch || ci_batch_cluster_fixtures))))
-
-//ci: timeout=40m job-timeout=50 image-roles=essential,client,cephfs,rgw
-
 package integration_test
 
 import (
@@ -15,6 +11,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 	"github.com/JSYoo5B/ceph-testcontainers-go/override"
 	"github.com/google/uuid"
@@ -41,6 +38,7 @@ func (d *heldNativeWrite) Exec(ctx context.Context, args []string, opts ...tcexe
 }
 
 func TestOverrideWaitsForNativeMutationCompletion(t *testing.T) {
+	testgate.Docker(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 	defer cancel()
 	cluster, client := harness.NewServiceCluster(t)

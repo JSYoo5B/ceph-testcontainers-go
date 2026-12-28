@@ -1,7 +1,3 @@
-//go:build all || (integration && (!ci || (ci_environment && (!ci_batch || ci_batch_packet_capture))))
-
-//ci: timeout=15m job-timeout=25
-
 package capture_test
 
 import (
@@ -19,6 +15,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/capture"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/dockerbridge"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/moby/moby/api/types/container"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
@@ -187,6 +184,7 @@ func readFile(t *testing.T, report capture.Report) []byte {
 // from accepting before its segment is ready; a stable observer, the
 // namespace of a containerized client, sees both generations in one file.
 func TestCaptureAcrossTargetRestart(t *testing.T) {
+	testgate.Docker(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
 	defer cancel()
 	helper := captureHelper(t)

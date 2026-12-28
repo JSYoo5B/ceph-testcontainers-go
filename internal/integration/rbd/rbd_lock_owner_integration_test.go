@@ -1,7 +1,3 @@
-//go:build all || (integration && (!ci || (ci_short && (!ci_batch || ci_batch_rbd_fixtures_basic))))
-
-//ci: timeout=120m job-timeout=130 image-roles=essential,client
-
 package rbd_test
 
 import (
@@ -15,6 +11,7 @@ import (
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/fault"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/JSYoo5B/ceph-testcontainers-go/override"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/expect"
@@ -62,6 +59,7 @@ type rbdLockHolder struct {
 // waiting for the watch timeout. Either way the old owner cannot write again
 // once it has seen the blocklist.
 func TestRBDPausedLockOwner(t *testing.T) {
+	testgate.Docker(t)
 	for _, mode := range harness.NetworkModes(t, "host", "bridge") {
 		host, name := mode.Host, mode.Name
 		t.Run(name, func(t *testing.T) {
@@ -276,6 +274,7 @@ func TestRBDPausedLockOwner(t *testing.T) {
 // TestRBDOwnerWatchAddressScope qualifies address matching with two native
 // image handles on one librados connection and a cooperative lock handoff.
 func TestRBDOwnerWatchAddressScope(t *testing.T) {
+	testgate.Docker(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 	defer cancel()
 	cluster, client := harness.NewServiceCluster(t, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(2)))

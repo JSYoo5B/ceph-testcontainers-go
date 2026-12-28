@@ -1,10 +1,10 @@
-//go:build all || (integration && (!ci || (ci_short && (!ci_batch || ci_batch_daemon_basics))))
-
-//ci: timeout=45m job-timeout=55 image-roles=essential,client,rbd-aux
-
 package integration_test
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
+)
 
 // TestVerificationJSONFileNativeReceipt is one controlled observation of a
 // single MON generation on the engine's non-rotating json-file driver. It
@@ -16,5 +16,6 @@ import "testing"
 // gaps; the refusal of an unsupported driver is a separate result that this
 // test does not produce.
 func TestVerificationJSONFileNativeReceipt(t *testing.T) {
+	testgate.Docker(t)
 	testVerificationJSONFileNativeReceipt(t)
 }

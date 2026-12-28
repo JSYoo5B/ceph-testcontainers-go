@@ -1,7 +1,3 @@
-//go:build all || (integration && (!ci || (ci_recovery && (!ci_batch || ci_batch_scratch_tmpfs))))
-
-//ci: timeout=20m job-timeout=30 image-roles=essential,client
-
 package integration_test
 
 import (
@@ -12,6 +8,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/moby/moby/api/types/container"
 	"github.com/testcontainers/testcontainers-go"
 )
@@ -40,6 +37,7 @@ import (
 //     completes on the old table, and a write queued behind the suspension
 //     meets the table the resume installs.
 func TestBlockDeviceControlSupervision(t *testing.T) {
+	testgate.Docker(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
 	defer cancel()
 	image := harness.EssentialImage(t)

@@ -1,7 +1,3 @@
-//go:build all || (integration && features && multicluster && (!ci || (ci_multicluster && (!ci_batch || ci_batch_rbd_mirror_path_fault))))
-
-//ci: timeout=30m job-timeout=40 representative=mirroring image-roles=essential,client,rbd-aux
-
 package rbd_test
 
 import (
@@ -16,6 +12,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/fault"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusteraccess"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd"
 	rbdmirror "github.com/JSYoo5B/ceph-testcontainers-go/rbd/mirror"
 )
@@ -25,6 +22,7 @@ import (
 // cannot copy a new mirror snapshot while the source client writes and reads
 // through the same OSD; after the cut is restored the snapshot arrives.
 func TestRBDMirrorPeerPathCut(t *testing.T) {
+	testgate.Docker(t)
 	for _, mode := range harness.NetworkModes(t, "bridge") {
 		t.Run(mode.Name, testRBDMirrorPeerPathCut)
 	}

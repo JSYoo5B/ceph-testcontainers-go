@@ -1,7 +1,3 @@
-//go:build all || (integration && diagnostics && (!ci || (ci_topology && (!ci_batch || ci_batch_diagnostics))))
-
-//ci: timeout=20m job-timeout=30 image-roles=essential,client,cephfs,rgw
-
 package integration_test
 
 import (
@@ -12,12 +8,14 @@ import (
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/diagnostics"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/testcontainers/testcontainers-go"
 )
 
 // Diagnostics retain their capability tag for manual runs and also belong to
 // the all suite and their own CI topology batch.
 func TestClusterDiagnostics(t *testing.T) {
+	testgate.Docker(t)
 	for _, mode := range harness.NetworkModes(t, "host", "bridge") {
 		host, name := mode.Host, mode.Name
 		t.Run(name, func(t *testing.T) { testClusterDiagnostics(t, host) })
@@ -27,10 +25,12 @@ func TestClusterDiagnostics(t *testing.T) {
 // TestCanceledClusterDiagnostics checks that a canceled collection leaves no
 // Ceph query running in the control container.
 func TestCanceledClusterDiagnostics(t *testing.T) {
+	testgate.Docker(t)
 	testCanceledDiagnostics(t)
 }
 
 func TestPartialClusterDiagnostics(t *testing.T) {
+	testgate.Docker(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 	image, opts := harness.IntegrationImages(t)
@@ -76,11 +76,13 @@ func TestPartialClusterDiagnostics(t *testing.T) {
 // TestDaemonProcessLog reads a MGR's latest process log and its MonClient
 // refusals around a container restart, a respawn and a refused key.
 func TestDaemonProcessLog(t *testing.T) {
+	testgate.Docker(t)
 	testDaemonProcessLog(t)
 }
 
 // TestManagerReclaimRefusal attributes a MON's refused global_id reclaim to
 // the MGR whose MgrMap GID it names.
 func TestManagerReclaimRefusal(t *testing.T) {
+	testgate.Docker(t)
 	testManagerReclaimRefusal(t)
 }

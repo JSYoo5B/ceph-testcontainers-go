@@ -1,7 +1,3 @@
-//go:build all || (integration && topology && (!ci || (ci_topology && (!ci_batch || ci_batch_rados_compound_tuple))))
-
-//ci: timeout=20m job-timeout=30 image-roles=essential,client
-
 package integration_test
 
 import (
@@ -14,13 +10,14 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusteraccess"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 )
 
 // TestRADOSCompoundTupleNoFault is a recipe for checking a compound
 // librados write on a disposable cluster. With Docker and the essential and
 // client role images configured, run from the repository root:
 //
-//	go test -tags=all -count=1 -timeout=20m -v ./internal/integration -run '^TestRADOSCompoundTupleNoFault$'
+//	go test -count=1 -timeout=20m -v ./internal/integration -run '^TestRADOSCompoundTupleNoFault$'
 //
 // Look for RADOS_TUPLE_CONTROL after both reads of the new value.
 // The phase logs include the original completion and the read subresults.
@@ -34,6 +31,7 @@ import (
 // against a real cluster. No daemon is stopped or killed: it says nothing about
 // an interrupted write, crash durability or the OSD's commit path.
 func TestRADOSCompoundTupleNoFault(t *testing.T) {
+	testgate.Docker(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Minute)
 	defer cancel()
 	image, opts := harness.IntegrationImages(t)

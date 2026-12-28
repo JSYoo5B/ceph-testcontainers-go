@@ -1,13 +1,10 @@
-//go:build all || (integration && (!ci || (ci_short && (!ci_batch || ci_batch_cephfs_clients))))
-
-//ci: timeout=45m job-timeout=55 image-roles=essential,client,cephfs,rbd-aux,rgw
-
 package cephfs_test
 
 import (
 	"testing"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 )
 
 // A CephFS cluster without Messenger v1: every MON, MGR, OSD and the MDS
@@ -16,6 +13,7 @@ import (
 // msgr2.1. Where the release has messenger dump, every READY connection it
 // reports is msgr2.1 too and every listening messenger advertises v2 only.
 func TestCephFSMessengerV2Sessions(t *testing.T) {
+	testgate.Docker(t)
 	harness.ParallelWhenEnabled(t)
 	testCephFSMessengerV2Sessions(t)
 }
@@ -27,6 +25,7 @@ func TestCephFSMessengerV2Sessions(t *testing.T) {
 // The MDS session stays open and an independent client reads every
 // acknowledged record. The verdicts are the Docker-free READY-line judges'.
 func TestCephFSMessengerReconnect(t *testing.T) {
+	testgate.Docker(t)
 	harness.ParallelWhenEnabled(t)
 	testCephFSMessengerReconnect(t)
 }

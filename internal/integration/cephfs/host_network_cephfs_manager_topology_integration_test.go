@@ -1,13 +1,12 @@
-//go:build all || (integration && hostnetwork && multicluster && (!ci || (ci_multicluster && (!ci_batch || ci_batch_multicluster_topology_cephfs))))
-
-//ci: timeout=60m job-timeout=70 image-roles=essential,client,cephfs
-
 package cephfs_test
 
 import (
 	"testing"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 )
 
 func TestHostNetworkCephFSManagerTopology(t *testing.T) {
+	testgate.Docker(t)
 	testCephFSManagerTopology(t, true)
 }

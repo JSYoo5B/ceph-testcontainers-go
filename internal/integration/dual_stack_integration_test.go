@@ -1,13 +1,10 @@
-//go:build all || (integration && (!ci || (ci_short && (!ci_batch || ci_batch_address_families))))
-
-//ci: timeout=50m job-timeout=60 image-roles=essential,client,cephfs,rgw
-
 package integration_test
 
 import (
 	"testing"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 )
 
 // TestDualStackAddressFamily starts a cluster with AddressDualStack and checks
@@ -15,6 +12,7 @@ import (
 // that native clients pinned to the MON addresses of either family complete
 // MON, MGR and object operations.
 func TestDualStackAddressFamily(t *testing.T) {
+	testgate.Docker(t)
 	harness.ParallelWhenEnabled(t)
 	testDualStackAddressFamily(t)
 }
@@ -22,6 +20,7 @@ func TestDualStackAddressFamily(t *testing.T) {
 // TestDualStackSeparateClusterNetwork combines AddressDualStack with
 // NetworkConfig.WithSeparateClusterNetwork.
 func TestDualStackSeparateClusterNetwork(t *testing.T) {
+	testgate.Docker(t)
 	harness.ParallelWhenEnabled(t)
 	testDualStackSeparateClusterNetwork(t)
 }
@@ -31,6 +30,7 @@ func TestDualStackSeparateClusterNetwork(t *testing.T) {
 // checks that native clients complete MGR commands, object I/O and CephFS I/O
 // over both families and that the gateway serves S3 over both families.
 func TestDualStackServices(t *testing.T) {
+	testgate.Docker(t)
 	harness.ParallelWhenEnabled(t)
 	testDualStackServices(t)
 }

@@ -1,13 +1,22 @@
-//go:build all || (integration && topology && (!ci || (ci_topology && (!ci_batch || ci_batch_topology))))
-
-//ci: timeout=40m job-timeout=50 image-roles=essential,client,cephfs,rgw
-
 package integration_test
 
-import "testing"
+import (
+	"testing"
 
-func TestRegionalZoneServices(t *testing.T) { testRegionalZoneServices(t) }
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
+)
 
-func TestRegionalInitialServices(t *testing.T) { testRegionalInitialServices(t) }
+func TestRegionalZoneServices(t *testing.T) {
+	testgate.Docker(t)
+	testRegionalZoneServices(t)
+}
 
-func TestRegionalPartialServices(t *testing.T) { testRegionalPartialServices(t) }
+func TestRegionalInitialServices(t *testing.T) {
+	testgate.Docker(t)
+	testRegionalInitialServices(t)
+}
+
+func TestRegionalPartialServices(t *testing.T) {
+	testgate.Docker(t)
+	testRegionalPartialServices(t)
+}

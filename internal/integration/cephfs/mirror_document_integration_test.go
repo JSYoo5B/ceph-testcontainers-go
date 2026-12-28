@@ -1,7 +1,3 @@
-//go:build all || (integration && multicluster && (!ci || (ci_multicluster && (!ci_batch || ci_batch_multicluster_topology_cephfs))))
-
-//ci: timeout=60m job-timeout=70 image-roles=essential,client,cephfs
-
 package cephfs_test
 
 import (
@@ -19,11 +15,13 @@ import (
 	mirror "github.com/JSYoo5B/ceph-testcontainers-go/cephfs/mirror"
 	"github.com/JSYoo5B/ceph-testcontainers-go/config"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 )
 
 func TestCephFSMirrorDocument(t *testing.T) {
+	testgate.Docker(t)
 	for _, setup := range []string{"Go", "Document", "Partial"} {
 		t.Run(setup, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 12*time.Minute)

@@ -1,7 +1,3 @@
-//go:build all || (integration && features && (!ci || (ci_short && (!ci_batch || ci_batch_cluster_fixtures))))
-
-//ci: timeout=40m job-timeout=50 image-roles=essential,client,cephfs,rgw
-
 package rgw_test
 
 import (
@@ -21,6 +17,7 @@ import (
 
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/multisite"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/notification"
@@ -29,11 +26,13 @@ import (
 )
 
 func TestRGWPlacementStorageClasses(t *testing.T) {
+	testgate.Docker(t)
 	harness.ParallelWhenEnabled(t)
 	testRGWPlacementStorageClasses(t)
 }
 
 func TestHostNetworkRGWPlacementStorageClasses(t *testing.T) {
+	testgate.Docker(t)
 	harness.ParallelWhenEnabled(t)
 	testRGWPlacementStorageClasses(t, ceph.WithHostNetwork())
 }
@@ -42,6 +41,7 @@ func TestHostNetworkRGWPlacementStorageClasses(t *testing.T) {
 // it runs in that realm's default zone. zone get and zonegroup get with only
 // the realm read the default realm's instead.
 func TestRGWPlacementNonDefaultRealm(t *testing.T) {
+	testgate.Docker(t)
 	harness.ParallelWhenEnabled(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Minute)
 	defer cancel()
@@ -143,6 +143,7 @@ func TestRGWPlacementNonDefaultRealm(t *testing.T) {
 }
 
 func TestRGWPlacementRealmStorageClasses(t *testing.T) {
+	testgate.Docker(t)
 	harness.ParallelWhenEnabled(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Minute)
 	defer cancel()

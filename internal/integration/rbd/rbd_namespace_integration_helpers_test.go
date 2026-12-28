@@ -1,5 +1,3 @@
-//go:build all || integration
-
 package rbd_test
 
 const rbdNamespaceAdminProbe = `import rados, rbd, sys

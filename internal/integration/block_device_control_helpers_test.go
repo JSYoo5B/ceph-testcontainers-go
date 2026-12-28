@@ -1,5 +1,3 @@
-//go:build all || integration
-
 package integration_test
 
 import (
@@ -42,11 +40,11 @@ const (
 )
 
 var (
-	normTable           = blockio.Normalize
-	classifyDM          = blockio.Classify
-	dmForward           = blockio.Forward
-	judgeDMRelease      = blockio.JudgeRelease
-	judgeLoopRelease    = blockio.JudgeLoopRelease
+	normTable        = blockio.Normalize
+	classifyDM       = blockio.Classify
+	dmForward        = blockio.Forward
+	judgeDMRelease   = blockio.JudgeRelease
+	judgeLoopRelease = blockio.JudgeLoopRelease
 )
 
 // blockTestScript runs the fixture's own keeper actions next to Script: it

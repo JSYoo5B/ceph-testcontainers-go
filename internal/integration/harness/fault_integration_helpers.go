@@ -1,5 +1,3 @@
-//go:build all || integration
-
 package harness
 
 import (
@@ -12,7 +10,7 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 )
 
-// Helpers shared by fault fixtures that run in separate CI batches.
+// Helpers shared by fault fixtures that run in separate packages.
 
 func MustCeph(t *testing.T, ctx context.Context, cluster *ceph.Container, args ...string) []byte {
 	t.Helper()

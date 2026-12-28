@@ -1,5 +1,3 @@
-//go:build all || (integration && goceph)
-
 package integration_test
 
 import (

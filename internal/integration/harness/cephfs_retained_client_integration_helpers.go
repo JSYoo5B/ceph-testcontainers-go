@@ -1,5 +1,3 @@
-//go:build all || integration
-
 package harness
 
 // CephFSActorScript is the Python source of an actor. Its own type keeps a

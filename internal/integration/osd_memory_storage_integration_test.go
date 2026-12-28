@@ -1,7 +1,3 @@
-//go:build all || (integration && topology && (!ci || (ci_topology && (!ci_batch || ci_batch_empty_bootstrap))))
-
-//ci: timeout=80m job-timeout=90 image-roles=essential,client,cephfs,rgw
-
 package integration_test
 
 import (
@@ -16,6 +12,7 @@ import (
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusteraccess"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/JSYoo5B/ceph-testcontainers-go/override"
 	"github.com/containerd/errdefs"
 	"github.com/google/uuid"
@@ -28,6 +25,7 @@ import (
 // One fresh bridge fixture verifies opt-in storage ownership, real replicated
 // bytes and recovery. Sampling observes this run; it is not a disk comparison.
 func TestOSDInMemoryStorageTopology(t *testing.T) {
+	testgate.Docker(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Minute)
 	defer cancel()
 	docker, err := testcontainers.NewDockerClientWithOpts(ctx)

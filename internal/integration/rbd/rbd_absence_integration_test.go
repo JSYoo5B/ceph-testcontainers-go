@@ -1,7 +1,3 @@
-//go:build all || (integration && (!ci || (ci_short && (!ci_batch || ci_batch_rbd_fixtures_basic))))
-
-//ci: timeout=120m job-timeout=130 image-roles=essential,client
-
 package rbd_test
 
 import (
@@ -11,10 +7,12 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd"
 )
 
 func TestRBDAbsenceObservations(t *testing.T) {
+	testgate.Docker(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
 	defer cancel()
 	cluster, client := harness.NewServiceCluster(t, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)))

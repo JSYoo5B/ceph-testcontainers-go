@@ -1,7 +1,3 @@
-//go:build all || (integration && (!ci || (ci_short && (!ci_batch || ci_batch_default))))
-
-//ci: timeout=20m job-timeout=35 image-roles=essential,client,cephfs,rgw
-
 package rbd_test
 
 import (
@@ -12,6 +8,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd"
 	"github.com/testcontainers/testcontainers-go"
 )
@@ -19,11 +16,13 @@ import (
 // TestRBDLifecycle verifies userspace RBD I/O via the image's CLI. It does not
 // map a kernel block device or mount a filesystem on an RBD image.
 func TestRBDLifecycle(t *testing.T) {
+	testgate.Docker(t)
 	harness.ParallelWhenEnabled(t)
 	runRBDLifecycle(t)
 }
 
 func TestRBDRunPoolSelection(t *testing.T) {
+	testgate.Docker(t)
 	for _, tc := range []struct {
 		name, pool string
 		option     ceph.Option

@@ -1,7 +1,3 @@
-//go:build all || (integration && topology && (!ci || (ci_topology && (!ci_batch || ci_batch_osd_volume_storage))))
-
-//ci: timeout=30m job-timeout=40 image-roles=essential,client
-
 package integration_test
 
 import (
@@ -14,12 +10,14 @@ import (
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusteraccess"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/testcontainers/testcontainers-go"
 )
 
 // A sole replica provides the recovered bytes: no peer can backfill data after
 // the store's BlueStore label is overwritten and its checkpoint restored.
 func TestOSDCheckpointRestore(t *testing.T) {
+	testgate.Docker(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
 	defer cancel()
 	docker, err := testcontainers.NewDockerClientWithOpts(ctx)

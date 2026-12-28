@@ -1,7 +1,3 @@
-//go:build all || (integration && (!ci || (ci_short && (!ci_batch || ci_batch_rados_fixtures_watchers))))
-
-//ci: timeout=20m job-timeout=30 representative=flaky image-roles=essential,client
-
 package integration_test
 
 import (
@@ -14,6 +10,7 @@ import (
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/fault"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 )
 
 // radosWatcher watches one object and answers every notify until stopped.
@@ -56,6 +53,7 @@ print(json.dumps({"errno": errno, "seconds": seconds}))
 // Until then every notify to the object waits for it and times out; once the
 // OSD drops the watch, notifies complete at once.
 func TestPausedObjectWatcher(t *testing.T) {
+	testgate.Docker(t)
 	for _, mode := range harness.NetworkModes(t, "host", "bridge") {
 		host, name := mode.Host, mode.Name
 		t.Run(name, func(t *testing.T) {

@@ -1,5 +1,3 @@
-//go:build all || (integration && hostnetwork)
-
 package integration_test
 
 import (

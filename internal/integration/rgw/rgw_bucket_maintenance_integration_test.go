@@ -1,7 +1,3 @@
-//go:build all || (integration && features && (!ci || (ci_short && (!ci_batch || ci_batch_rgw_fixtures))))
-
-//ci: timeout=120m job-timeout=130 image-roles=essential,client,rgw
-
 package rgw_test
 
 import (
@@ -16,6 +12,7 @@ import (
 
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/JSYoo5B/ceph-testcontainers-go/override"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
 	"github.com/testcontainers/testcontainers-go"
@@ -24,6 +21,7 @@ import (
 // Public composition for caller-created S3 buckets. It keeps the actual bucket
 // identity before scoped Admin mutations; this is not a general adoption API.
 func TestRGWBucketMaintenance(t *testing.T) {
+	testgate.Docker(t)
 	harness.ParallelWhenEnabled(t)
 	for _, mode := range harness.NetworkModes(t, "bridge", "host") {
 		host, network := mode.Host, mode.Name

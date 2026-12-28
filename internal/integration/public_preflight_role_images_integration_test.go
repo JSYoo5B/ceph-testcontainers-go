@@ -1,7 +1,3 @@
-//go:build all || (integration && (!ci || (ci_short && (!ci_batch || ci_batch_daemon_basics))))
-
-//ci: timeout=45m job-timeout=55 image-roles=essential,client,rbd-aux
-
 package integration_test
 
 import (
@@ -14,6 +10,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/preflight"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd"
 	"github.com/testcontainers/testcontainers-go"
 )
@@ -22,6 +19,7 @@ import (
 // role images. The cache and supervisor cases also invoke the actual operation
 // against the same derivative image, before a cluster or cache lease exists.
 func TestPreflightRoleImages(t *testing.T) {
+	testgate.Docker(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Minute)
 	defer cancel()
 	essential := harness.EssentialImage(t)

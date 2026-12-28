@@ -1,7 +1,3 @@
-//go:build all || (integration && (!ci || (ci_short && (!ci_batch || ci_batch_daemon_basics))))
-
-//ci: timeout=45m job-timeout=55 image-roles=essential,client,rbd-aux
-
 package integration_test
 
 import (
@@ -15,6 +11,7 @@ import (
 
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 )
 
 // osdMapMessage is an OSD map message a client logged as received.
@@ -32,6 +29,7 @@ type osdMapMessage struct {
 // ceph CLI, the client's admin socket and messenger log and the MON's own
 // session dump read each result back.
 func TestNativeWatchNotifyAndSubscriptions(t *testing.T) {
+	testgate.Docker(t)
 	harness.ParallelWhenEnabled(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
 	defer cancel()

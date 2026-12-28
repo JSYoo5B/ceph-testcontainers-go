@@ -1,12 +1,13 @@
-//go:build all || (integration && (!ci || (ci_recovery && (!ci_batch || ci_batch_ec_four_two))))
-
-//ci: timeout=40m job-timeout=50 image-roles=essential,client
-
 package integration_test
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
+)
 
 func TestECFourTwoAdmissionBoundaries(t *testing.T) {
+	testgate.Docker(t)
 	for _, policy := range []struct {
 		name    string
 		minSize int

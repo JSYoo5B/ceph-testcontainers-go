@@ -1,5 +1,3 @@
-//go:build all || integration
-
 package harness
 
 import "github.com/JSYoo5B/ceph-testcontainers-go/ceph"

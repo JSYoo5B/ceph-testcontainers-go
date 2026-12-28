@@ -1,5 +1,3 @@
-//go:build all || (integration && multicluster && features)
-
 package rgw_test
 
 import (

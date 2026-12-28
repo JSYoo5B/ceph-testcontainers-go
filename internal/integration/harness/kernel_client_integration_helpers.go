@@ -1,5 +1,3 @@
-//go:build all || integration
-
 package harness
 
 import (
@@ -13,7 +11,7 @@ import (
 )
 
 // Helpers shared by the kernel RBD fixture and filesystem tests and the
-// kernel client tests, which run in separate CI batches.
+// kernel client tests, which run in separate packages.
 
 // KernelClientWatcher reads the watchers of image in pool and returns the
 // one whose global ID is the kernel client ID clientID (client<global ID>,

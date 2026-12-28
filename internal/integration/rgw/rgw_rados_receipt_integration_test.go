@@ -1,7 +1,3 @@
-//go:build all || (integration && (!ci || (ci_short && (!ci_batch || ci_batch_default))))
-
-//ci: timeout=20m job-timeout=35 image-roles=essential,client,cephfs,rgw
-
 package rgw_test
 
 import (
@@ -19,6 +15,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusteraccess"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
 	"github.com/testcontainers/testcontainers-go"
 )
@@ -52,6 +49,7 @@ type rgwRadosReceipt struct {
 // removes the head and that key at once and leaves the tails to the garbage
 // collector, which lists them until "gc process" removes them.
 func TestRGWRadosReceipt(t *testing.T) {
+	testgate.Docker(t)
 	harness.ParallelWhenEnabled(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
 	defer cancel()

@@ -1,5 +1,3 @@
-//go:build all || integration
-
 package harness
 
 import (
@@ -20,13 +18,9 @@ type networkMode struct {
 // supported lists the modes the test can run in, its default first: host for
 // the RADOS products, whose clients reach every daemon at the address its map
 // advertises, and bridge for RGW's single HTTP endpoint. CEPH_TEST_NETWORK
-// selects one of them; unset, the test runs in each.
-//
-// internal/tools/tagcatalog reads the modes from the call, so they are string
-// literals, and every test file of a batch declares the same ones. The CI
-// planner runs a batch once per mode: pull requests in its default mode and
-// the periodic matrix in each, so a mode that a test cannot run in is never
-// scheduled rather than skipped.
+// selects one of them, or the test's default with the value "default"; unset,
+// the test runs in each. Pull requests run the default mode, and Periodic and
+// release checks run every mode.
 func NetworkModes(t *testing.T, supported ...string) []networkMode {
 	t.Helper()
 	for _, mode := range supported {
@@ -35,12 +29,14 @@ func NetworkModes(t *testing.T, supported ...string) []networkMode {
 		}
 	}
 	selected := supported
-	if mode := os.Getenv("CEPH_TEST_NETWORK"); mode != "" {
+	if mode := os.Getenv("CEPH_TEST_NETWORK"); mode == "default" {
+		selected = supported[:1]
+	} else if mode != "" {
 		if mode != "host" && mode != "bridge" {
-			t.Fatalf("CEPH_TEST_NETWORK=%q: want host or bridge", mode)
+			t.Fatalf("CEPH_TEST_NETWORK=%q: want default, host or bridge", mode)
 		}
 		if !slices.Contains(supported, mode) {
-			t.Skipf("CEPH_TEST_NETWORK=%s: the test runs only in %v", mode, supported)
+			t.Skipf("not applicable: CEPH_TEST_NETWORK=%s, the test runs only in %v", mode, supported)
 		}
 		selected = []string{mode}
 	}

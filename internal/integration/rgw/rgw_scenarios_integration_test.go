@@ -1,7 +1,3 @@
-//go:build all || (integration && multicluster && (!ci || (ci_multicluster && (!ci_batch || ci_batch_multicluster_topology_rgw_master_failover))))
-
-//ci: timeout=60m job-timeout=70 image-roles=essential,client,rgw
-
 package rgw_test
 
 import (
@@ -12,6 +8,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/multisite"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/placement"
@@ -21,6 +18,7 @@ import (
 // gateway, verifies metadata catch-up, and explicitly recovers the old site
 // with a period pull before performing the same sequence for failback.
 func TestMultiClusterRGWMetadataMasterFailover(t *testing.T) {
+	testgate.Docker(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 18*time.Minute)
 	defer cancel()
 	link, sourceS3, destinationS3 := newRGWScenario(t, ctx, "tc-metadata-failover")
@@ -124,6 +122,7 @@ func TestMultiClusterRGWMetadataMasterFailover(t *testing.T) {
 }
 
 func TestMultiClusterRGWPlacementAcrossPromotion(t *testing.T) {
+	testgate.Docker(t)
 	t.Run("placement first", func(t *testing.T) { testPlacementPromotion(t, true) })
 	t.Run("promotion first", func(t *testing.T) { testPlacementPromotion(t, false) })
 }

@@ -1,7 +1,3 @@
-//go:build all || (integration && topology && (!ci || (ci_topology && (!ci_batch || ci_batch_messenger_client_cohorts))))
-
-//ci: timeout=50m job-timeout=60 image-roles=essential,client,cephfs,rgw
-
 package integration_test
 
 import (
@@ -10,11 +6,13 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 )
 
 // The CRC profile with a MemStore OSD, on a bridge network with AES keys and
 // an AES256K service cipher, and on the host network with AES256K.
 func TestMessengerClientProfileCRC(t *testing.T) {
+	testgate.Docker(t)
 	harness.ParallelWhenEnabled(t)
 	for _, mode := range harness.NetworkModes(t, "host", "bridge") {
 		t.Run(mode.Name, func(t *testing.T) {
@@ -31,6 +29,7 @@ func TestMessengerClientProfileCRC(t *testing.T) {
 
 // The secure profile on IPv6 and on IPv4-mapped IPv6 addresses.
 func TestMessengerClientProfileAddressFamilies(t *testing.T) {
+	testgate.Docker(t)
 	harness.ParallelWhenEnabled(t)
 	t.Run("ipv6", func(t *testing.T) {
 		testMessengerClientAddressProfile(t, ceph.AddressIPv6)
@@ -43,6 +42,7 @@ func TestMessengerClientProfileAddressFamilies(t *testing.T) {
 // The secure profile on official Tentacle 20.2.3 for every role, whose
 // ceph-authtool has no --key-type.
 func TestMessengerClientProfileWithoutKeyTypes(t *testing.T) {
+	testgate.Docker(t)
 	harness.ParallelWhenEnabled(t)
 	testMessengerClientWithoutKeyTypes(t, tentacleWithoutKeyTypes)
 }

@@ -1,15 +1,15 @@
-//go:build (all || (integration && multicluster)) && (!ci || (ci_recovery && !ci_batch))
-
 package cephfs_test
 
 import (
 	"testing"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 )
 
 // Uses the original-process evidence helpers with independent fresh pairs.
 func TestMultiClusterCephFSOriginalProcessQuiescenceRecovery(t *testing.T) {
+	testgate.Docker(t)
 	for _, network := range harness.NetworkModes(t, "bridge", "host") {
 		host, mode := network.Host, network.Name
 		t.Run(mode, func(t *testing.T) {

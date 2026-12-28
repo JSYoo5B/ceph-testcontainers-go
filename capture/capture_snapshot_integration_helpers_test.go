@@ -1,5 +1,3 @@
-//go:build all || (integration && (!ci || (ci_environment && (!ci_batch || ci_batch_packet_capture || ci_batch_packet_capture_killed))))
-
 package capture_test
 
 import (

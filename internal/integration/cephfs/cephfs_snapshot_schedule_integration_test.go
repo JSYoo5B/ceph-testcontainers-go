@@ -1,7 +1,3 @@
-//go:build all || (integration && (!ci || (ci_short && (!ci_batch || ci_batch_cephfs_fixtures_data))))
-
-//ci: timeout=60m job-timeout=70 image-roles=essential,client,cephfs
-
 package cephfs_test
 
 import (
@@ -19,6 +15,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/snapschedule"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/JSYoo5B/ceph-testcontainers-go/override"
 )
 
@@ -28,6 +25,7 @@ import (
 // module and, for minutes, its allow_m_granularity setting; the call sets
 // neither.
 func TestCephFSSnapshotSchedule(t *testing.T) {
+	testgate.Docker(t)
 	harness.ParallelWhenEnabled(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
 	defer cancel()

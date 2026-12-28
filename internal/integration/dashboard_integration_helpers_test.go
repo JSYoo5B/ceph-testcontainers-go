@@ -1,5 +1,3 @@
-//go:build all || integration
-
 package integration_test
 
 import (
@@ -545,6 +543,9 @@ func testDashboardEssentialMGRRefused(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Minute)
 	defer cancel()
 	images := harness.IntegrationImageSet(t)
+	if images.All != "" || images.Essential == images.Client {
+		t.Skip("not applicable: an aggregate image has every MGR module; the refusal needs the essential role image")
+	}
 	cluster, _ := harness.NewServiceClusterWithOptions(t, "", ceph.WithImageOptions(ceph.ImageOptions{}.WithImageSet(images)), harness.FunctionalOSDConfig(t),
 		ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1).WithPoolDefaults(1, 1)))
 	before := readDashboardState(t, ctx, cluster)

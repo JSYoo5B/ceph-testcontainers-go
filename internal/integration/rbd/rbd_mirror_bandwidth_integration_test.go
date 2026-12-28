@@ -1,7 +1,3 @@
-//go:build all || (integration && features && multicluster && (!ci || (ci_multicluster && (!ci_batch || ci_batch_rbd_mirror_bandwidth))))
-
-//ci: timeout=30m job-timeout=40 image-roles=essential,client,rbd-aux
-
 package rbd_test
 
 import (
@@ -18,6 +14,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/fault"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusteraccess"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd"
 	rbdmirror "github.com/JSYoo5B/ceph-testcontainers-go/rbd/mirror"
 	"github.com/testcontainers/testcontainers-go"
@@ -107,6 +104,7 @@ func rbdExportSHA256(ctx context.Context, client testcontainers.Container, image
 // still holds other bytes. After the limit is restored the destination
 // catches up to exactly the source's bytes.
 func TestRBDMirrorBandwidthCatchUp(t *testing.T) {
+	testgate.Docker(t)
 	for _, mode := range harness.NetworkModes(t, "bridge") {
 		t.Run(mode.Name, testRBDMirrorBandwidthCatchUp)
 	}

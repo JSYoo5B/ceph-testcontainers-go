@@ -1,7 +1,3 @@
-//go:build all || (integration && topology && multicluster && (!ci || (ci_multicluster && (!ci_batch || ci_batch_multicluster_topology_infra))))
-
-//ci: timeout=60m job-timeout=70 image-roles=essential,client,cephfs,rbd-aux,rgw
-
 package integration_test
 
 import (
@@ -20,6 +16,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
 	cephfsmirror "github.com/JSYoo5B/ceph-testcontainers-go/cephfs/mirror"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	rbdmirror "github.com/JSYoo5B/ceph-testcontainers-go/rbd/mirror"
 	"github.com/testcontainers/testcontainers-go"
 )
@@ -28,6 +25,7 @@ import (
 // mirror processes. File/peer assertions prevent address reuse or a warm
 // librados session from concealing obsolete bootstrap configuration.
 func TestMultiClusterMonitorBootstrapRefresh(t *testing.T) {
+	testgate.Docker(t)
 	for _, mode := range harness.NetworkModes(t, "host", "bridge") {
 		host, name := mode.Host, mode.Name
 		t.Run(name, func(t *testing.T) {

@@ -1,13 +1,12 @@
-//go:build all || (integration && multicluster && features && (!ci || (ci_multicluster && (!ci_batch || ci_batch_rgw_sync_fixtures_policy_owned_bridge))))
-
-//ci: timeout=40m job-timeout=50 image-roles=essential,client,rgw
-
 package rgw_test
 
 import (
 	"testing"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 )
 
 func TestMultiClusterRGWOwnedSyncPolicy(t *testing.T) {
+	testgate.Docker(t)
 	testRGWOwnedSyncPolicy(t)
 }

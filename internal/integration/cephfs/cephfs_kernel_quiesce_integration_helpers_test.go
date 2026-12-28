@@ -1,5 +1,3 @@
-//go:build integration && ci_optional && ci_batch_cephfs_kernel_mount
-
 package cephfs_test
 
 import (

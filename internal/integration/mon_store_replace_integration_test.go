@@ -1,7 +1,3 @@
-//go:build all || (integration && topology && (!ci || (ci_topology && (!ci_batch || ci_batch_mon_store_replace))))
-
-//ci: timeout=20m job-timeout=30 image-roles=essential,client
-
 package integration_test
 
 import (
@@ -15,6 +11,7 @@ import (
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/expect"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/containerd/errdefs"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
@@ -32,6 +29,7 @@ import (
 // cluster without MON volume storage refuses Replace. On the host network the
 // MON address includes its ports, which each replacement must keep.
 func TestMonitorStoreReplace(t *testing.T) {
+	testgate.Docker(t)
 	for _, mode := range harness.NetworkModes(t, "host", "bridge") {
 		if !t.Run(mode.Name, func(t *testing.T) { monitorStoreReplace(t, mode.Host) }) {
 			return

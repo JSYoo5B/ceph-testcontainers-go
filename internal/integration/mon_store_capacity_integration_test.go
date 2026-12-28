@@ -1,7 +1,3 @@
-//go:build all || (integration && (!ci || (ci_recovery && (!ci_batch || ci_batch_scratch_tmpfs))))
-
-//ci: timeout=20m job-timeout=30 image-roles=essential,client
-
 package integration_test
 
 import (
@@ -14,6 +10,7 @@ import (
 
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/JSYoo5B/ceph-testcontainers-go/override"
 )
 
@@ -28,6 +25,7 @@ const monStoreDir = "/var/lib/ceph/mon/ceph-a"
 // observed share raises MON_DISK_LOW or MON_DISK_CRIT without writing a byte,
 // and restoring it clears the check. The MON keeps running in both.
 func TestMonStoreCapacity(t *testing.T) {
+	testgate.Docker(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
 	defer cancel()
 	cluster, _ := harness.NewServiceCluster(t)

@@ -1,10 +1,10 @@
-//go:build all || (integration && (!ci || (ci_short && (!ci_batch || ci_batch_cephfs_clients))))
-
-//ci: timeout=45m job-timeout=55 image-roles=essential,client,cephfs,rbd-aux,rgw
-
 package cephfs_test
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
+)
 
 // A single libcephfs mount retains a file descriptor while an independent
 // administrator limits its directory to its current recursive entry count, then relaxes
@@ -12,6 +12,7 @@ import "testing"
 // at the observed entry limit, successful creation with one more slot. Independent reads
 // verify both files, and quota restoration precedes client/cluster teardown.
 func TestCephFSLiveQuota(t *testing.T) {
+	testgate.Docker(t)
 	testCephFSLiveQuota(t)
 }
 
@@ -22,5 +23,6 @@ func TestCephFSLiveQuota(t *testing.T) {
 // removed, the same fd writes again and the administrator reads that back
 // too. The quota is removed before client/cluster teardown.
 func TestCephFSLiveByteQuota(t *testing.T) {
+	testgate.Docker(t)
 	testCephFSLiveByteQuota(t)
 }

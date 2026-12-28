@@ -1,7 +1,3 @@
-//go:build all || (integration && multicluster && features && (!ci || (ci_multicluster && (!ci_batch || ci_batch_rgw_sync_fixtures_policy_owned_bridge))))
-
-//ci: timeout=40m job-timeout=50 image-roles=essential,client,rgw
-
 package rgw_test
 
 import (
@@ -14,12 +10,14 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/multisite"
 )
 
 // An unrelated policy commit advances a period's epoch with the same master.
 // Both watches must end even though their bucket and selected policy survive.
 func TestMultiClusterRGWSyncWatchSamePeriodCommit(t *testing.T) {
+	testgate.Docker(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Minute)
 	defer cancel()
 	link, source, destination := newRGWScenario(t, ctx, "tc-watch-period")

@@ -1,7 +1,3 @@
-//go:build all || (integration && features && (!ci || (ci_short && (!ci_batch || ci_batch_rados_fixtures))))
-
-//ci: timeout=120m job-timeout=130 image-roles=essential,client,cephfs
-
 package integration_test
 
 import (
@@ -12,6 +8,7 @@ import (
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusteraccess"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 )
 
 // Self-managed snapshot write contexts are client state: the fixture supplies
@@ -19,6 +16,7 @@ import (
 // The snapshots and HEAD must read back the same bytes, sizes and versions
 // after a clean OSD restart.
 func TestRADOSSelfManagedSnapshots(t *testing.T) {
+	testgate.Docker(t)
 	harness.ParallelWhenEnabled(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Minute)
 	defer cancel()

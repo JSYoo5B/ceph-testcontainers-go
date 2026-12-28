@@ -1,5 +1,3 @@
-//go:build integration && ci_optional && (ci_batch_daemon_oom || ci_batch_daemon_memory_roundtrip)
-
 package integration_test
 
 import (

@@ -1,7 +1,3 @@
-//go:build all || (integration && (!ci || (ci_recovery && (!ci_batch || ci_batch_io_limit))))
-
-//ci: timeout=20m job-timeout=30 image-roles=essential,client
-
 package integration_test
 
 import (
@@ -19,6 +15,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/fault"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/iolimit"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 )
@@ -60,6 +57,7 @@ func ioPressureTotal(t *testing.T, raw string) uint64 {
 // releases that same write by restoring the limit. A control runs before
 // and after. Timing is logged, never used as a throughput threshold.
 func TestIOLimitLiveOSD(t *testing.T) {
+	testgate.Docker(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
 	defer cancel()
 	image, opts := harness.IntegrationImages(t)
@@ -256,6 +254,7 @@ func TestIOLimitLiveOSD(t *testing.T) {
 }
 
 func TestIOLimitNativeOwnership(t *testing.T) {
+	testgate.Docker(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
 	defer cancel()
 	image, opts := harness.IntegrationImages(t)
@@ -359,6 +358,7 @@ func TestIOLimitNativeOwnership(t *testing.T) {
 }
 
 func TestIOLimitRestoreAfterSupervisorDeath(t *testing.T) {
+	testgate.Docker(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Minute)
 	defer cancel()
 	image, opts := harness.IntegrationImages(t)
@@ -385,6 +385,7 @@ func TestIOLimitRestoreAfterSupervisorDeath(t *testing.T) {
 }
 
 func TestPreflightIOLimit(t *testing.T) {
+	testgate.Docker(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 	image, _ := harness.IntegrationImages(t)

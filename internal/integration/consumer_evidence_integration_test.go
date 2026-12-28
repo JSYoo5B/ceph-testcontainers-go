@@ -1,7 +1,3 @@
-//go:build all || (integration && topology && (!ci || (ci_topology && (!ci_batch || ci_batch_messenger_client_profiles))))
-
-//ci: timeout=50m job-timeout=60 image-roles=essential,client,cephfs,rgw
-
 package integration_test
 
 import (
@@ -22,6 +18,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/diagnostics"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/consumerevidence"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	cerrdefs "github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/mount"
 	mobycl "github.com/moby/moby/client"
@@ -59,6 +56,7 @@ type ipcReady struct {
 // with status 1. The driver checks the cleanup itself through Docker:
 // every container, volume and network that it saw is gone.
 func TestConsumerEvidenceIPCFixture(t *testing.T) {
+	testgate.Docker(t)
 	harness.ParallelWhenEnabled(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Minute)
 	defer cancel()

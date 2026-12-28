@@ -1,7 +1,3 @@
-//go:build all || (integration && features && multicluster && (!ci || (ci_multicluster && (!ci_batch || ci_batch_cephfs_mirror_path_fault))))
-
-//ci: timeout=30m job-timeout=40 image-roles=essential,client,cephfs
-
 package cephfs_test
 
 import (
@@ -19,6 +15,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/fault"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusteraccess"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
@@ -29,6 +26,8 @@ import (
 // snapshots and reads through the same OSD and MDS; after the cut is restored
 // the snapshot arrives.
 func TestCephFSMirrorPeerPathCut(t *testing.T) {
+	testgate.Docker(t)
+	harness.NeedsCeph(t, "per-peer cephfs-mirror counters", "18.2.4")
 	for _, mode := range harness.NetworkModes(t, "bridge") {
 		t.Run(mode.Name, testCephFSMirrorPeerPathCut)
 	}

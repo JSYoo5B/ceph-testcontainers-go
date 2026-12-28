@@ -1,7 +1,3 @@
-//go:build all || (integration && (!ci || (ci_environment && (!ci_batch || ci_batch_sdk_network))))
-
-//ci: timeout=15m job-timeout=25
-
 package dockerbridge_test
 
 import (
@@ -14,6 +10,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/fault"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/dockerbridge"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	dockernetwork "github.com/moby/moby/api/types/network"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
@@ -23,6 +20,7 @@ import (
 // only automatically allocated. Exercise the real endpoint restoration against
 // New's explicit-IPAM bridge, without a Ceph daemon or an image build.
 func TestRecoverableBridgeEndpointIdentity(t *testing.T) {
+	testgate.Docker(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
 	docker, err := testcontainers.NewDockerClientWithOpts(ctx)
@@ -179,6 +177,7 @@ func TestRecoverableBridgeEndpointIdentity(t *testing.T) {
 // Parallel tests of one process create their clusters' bridges at the same
 // time; every one must get its own subnet.
 func TestConcurrentRecoverableBridges(t *testing.T) {
+	testgate.Docker(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
 	docker, err := testcontainers.NewDockerClientWithOpts(ctx)

@@ -1,7 +1,3 @@
-//go:build all || (integration && (!ci || (ci_recovery && (!ci_batch || ci_batch_cephfs_journal_restore))))
-
-//ci: timeout=20m job-timeout=30 image-roles=essential,client,cephfs
-
 package integration_test
 
 import (
@@ -17,6 +13,7 @@ import (
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
@@ -117,6 +114,7 @@ func journalWait(t *testing.T, ctx context.Context, what string, done func() boo
 // reconstruct lost events, salvage arbitrary metadata or establish general
 // CephFS disaster recovery.
 func TestCephFSJournalHeaderRestore(t *testing.T) {
+	testgate.Docker(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
 	defer cancel()
 	image, opts := harness.IntegrationImages(t)

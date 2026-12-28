@@ -1,5 +1,3 @@
-//go:build (all || integration) && (((debug_overhead || debug_ms_window) && !ci) || (ci_optional && (!ci_batch || ci_batch_debug_overhead || ci_batch_debug_ms_window)))
-
 package debugoverhead_test
 
 import (

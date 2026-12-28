@@ -1,7 +1,3 @@
-//go:build all || (integration && multicluster && (!ci || (ci_multicluster && (!ci_batch || ci_batch_messenger_secure_mix))))
-
-//ci: timeout=30m job-timeout=40 image-roles=essential,client,cephfs,rbd-aux,rgw
-
 package integration_test
 
 import (
@@ -18,6 +14,7 @@ import (
 	cephfsmirror "github.com/JSYoo5B/ceph-testcontainers-go/cephfs/mirror"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusteraccess"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd"
 	rbdmirror "github.com/JSYoo5B/ceph-testcontainers-go/rbd/mirror"
 	"github.com/google/uuid"
@@ -29,6 +26,7 @@ import (
 // cases verify compatibility with secure-only in both replication directions.
 // Each case owns a fresh pair and runs sequentially within the Docker budget.
 func TestRBDMessengerSecureDefaultMix(t *testing.T) {
+	testgate.Docker(t)
 	for _, secureSource := range []bool{true, false} {
 		t.Run(mixedMessengerDirection(secureSource), func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 7*time.Minute)
@@ -108,6 +106,7 @@ func TestRBDMessengerSecureDefaultMix(t *testing.T) {
 }
 
 func TestCephFSMessengerSecureDefaultMix(t *testing.T) {
+	testgate.Docker(t)
 	for _, secureSource := range []bool{true, false} {
 		t.Run(mixedMessengerDirection(secureSource), func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 7*time.Minute)

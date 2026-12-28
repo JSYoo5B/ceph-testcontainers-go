@@ -1,7 +1,3 @@
-//go:build all || (integration && (!ci || (ci_recovery && (!ci_batch || ci_batch_scratch_tmpfs))))
-
-//ci: timeout=20m job-timeout=30 image-roles=essential,client
-
 package integration_test
 
 import (
@@ -17,6 +13,7 @@ import (
 
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/JSYoo5B/ceph-testcontainers-go/override"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
@@ -475,6 +472,7 @@ func logicalDFSummary(df []byte) any {
 // file is grown and expanded with ceph-bluestore-tool, the OSD boots, and
 // every acknowledged write reads back.
 func TestBlueStoreLogicalCapacity(t *testing.T) {
+	testgate.Docker(t)
 	receipt := map[string]any{"ceiling": logicalCeiling, "block_size": int64(256 << 20)}
 	defer func() {
 		data, _ := json.Marshal(receipt)

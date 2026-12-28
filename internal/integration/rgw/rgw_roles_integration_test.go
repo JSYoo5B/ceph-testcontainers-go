@@ -1,13 +1,10 @@
-//go:build all || (integration && features && (!ci || (ci_short && (!ci_batch || ci_batch_rgw_fixtures))))
-
-//ci: timeout=120m job-timeout=130 image-roles=essential,client,rgw
-
 package rgw_test
 
 import (
 	"testing"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 )
 
 // TestRGWOwnedRole creates an owned STS role in a real gateway whose STS is
@@ -22,6 +19,7 @@ import (
 // role whose policy RGW refused, and its Remove leaves the caller's role
 // unchanged while STS refuses the removed role.
 func TestRGWOwnedRole(t *testing.T) {
+	testgate.Docker(t)
 	for _, mode := range harness.NetworkModes(t, "bridge", "host") {
 		t.Run(mode.Name, func(t *testing.T) { rgwRoles(t, mode.Host) })
 	}

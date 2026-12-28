@@ -1,19 +1,18 @@
-//go:build all || (integration && multicluster && features && (!ci || (ci_multicluster && (!ci_batch || ci_batch_rgw_sync_fixtures_translation))))
-
-//ci: timeout=40m job-timeout=50 image-roles=essential,client,rgw
-
 package rgw_test
 
 import (
 	"testing"
 
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 )
 
 func TestMultiClusterRGWSyncTranslationFiltering(t *testing.T) {
+	testgate.Docker(t)
 	testRGWSyncTranslationFiltering(t)
 }
 
 func TestHostNetworkMultiClusterRGWSyncTranslationFiltering(t *testing.T) {
+	testgate.Docker(t)
 	testRGWSyncTranslationFiltering(t, ceph.WithHostNetwork())
 }

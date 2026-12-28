@@ -1,7 +1,3 @@
-//go:build all || (integration && topology && multicluster && (!ci || (ci_multicluster && (!ci_batch || ci_batch_multicluster_topology_infra))))
-
-//ci: timeout=60m job-timeout=70 image-roles=essential,client,cephfs,rbd-aux,rgw
-
 package integration_test
 
 import (
@@ -16,12 +12,14 @@ import (
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	cephfsmirror "github.com/JSYoo5B/ceph-testcontainers-go/cephfs/mirror"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	rbdmirror "github.com/JSYoo5B/ceph-testcontainers-go/rbd/mirror"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
 	"github.com/testcontainers/testcontainers-go"
 )
 
 func TestMultiClusterTopologySnapshotsHonorBusyOwners(t *testing.T) {
+	testgate.Docker(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Minute)
 	defer cancel()
 	const pool = "tc-context-snapshot"

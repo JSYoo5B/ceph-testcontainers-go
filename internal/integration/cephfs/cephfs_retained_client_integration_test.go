@@ -1,7 +1,3 @@
-//go:build all || (integration && (!ci || (ci_short && (!ci_batch || ci_batch_cephfs_fixtures_sessions))))
-
-//ci: timeout=25m job-timeout=35 image-roles=essential,client,cephfs
-
 package cephfs_test
 
 import (
@@ -9,10 +5,12 @@ import (
 
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/testcontainers/testcontainers-go"
 )
 
 func TestCephFSRetainedClientAcrossMDSRestart(t *testing.T) {
+	testgate.Docker(t)
 	harness.ParallelWhenEnabled(t)
 	for _, mode := range harness.NetworkModes(t, "host", "bridge") {
 		var opts []testcontainers.ContainerCustomizer
@@ -26,6 +24,7 @@ func TestCephFSRetainedClientAcrossMDSRestart(t *testing.T) {
 // A standby or the journal follower takes rank 0 while the client keeps its
 // mount, session and open file.
 func TestCephFSRetainedClientAcrossStandbyTakeover(t *testing.T) {
+	testgate.Docker(t)
 	harness.ParallelWhenEnabled(t)
 	t.Run("standby", func(t *testing.T) { runCephFSRetainedClient(t, cephFSStandbyTakeover) })
 	t.Run("standby-replay", func(t *testing.T) { runCephFSRetainedClient(t, cephFSReplayTakeover) })
@@ -36,6 +35,7 @@ func TestCephFSRetainedClientAcrossStandbyTakeover(t *testing.T) {
 // watch rebaselines rank 1 without removing a session, and then removes the
 // sessions of an evicted client and of the unmounted one on both ranks.
 func TestCephFSRetainedClientAcrossRankOneTakeover(t *testing.T) {
+	testgate.Docker(t)
 	harness.ParallelWhenEnabled(t)
 	runCephFSRetainedClient(t, cephFSRankOneTakeover)
 }
@@ -43,6 +43,7 @@ func TestCephFSRetainedClientAcrossRankOneTakeover(t *testing.T) {
 // A second client writes a file that a live client holds; the MDS revokes the
 // holder's capabilities without evicting it.
 func TestCephFSCapabilityHandoff(t *testing.T) {
+	testgate.Docker(t)
 	harness.ParallelWhenEnabled(t)
 	runCephFSCapabilityHandoff(t)
 }
@@ -51,6 +52,7 @@ func TestCephFSCapabilityHandoff(t *testing.T) {
 // MDS leases the dentry to it and recalls the lease when the second client
 // renames and then removes the directory.
 func TestCephFSDentryLeaseRecall(t *testing.T) {
+	testgate.Docker(t)
 	harness.ParallelWhenEnabled(t)
 	testCephFSDentryLeaseRecall(t)
 }
@@ -58,6 +60,7 @@ func TestCephFSDentryLeaseRecall(t *testing.T) {
 // One native client runs a fixed sequence of metadata operations, with the
 // errno and native values of each, and a second client checks the result.
 func TestCephFSMetadataRecipe(t *testing.T) {
+	testgate.Docker(t)
 	harness.ParallelWhenEnabled(t)
 	testCephFSMetadataRecipe(t)
 }
@@ -67,6 +70,7 @@ func TestCephFSMetadataRecipe(t *testing.T) {
 // session.OverrideRequiredFeatures next to one an administrator required,
 // that evicts and refuses a client without it until Restore.
 func TestCephFSSessionAdmission(t *testing.T) {
+	testgate.Docker(t)
 	harness.ParallelWhenEnabled(t)
 	testCephFSSessionAdmission(t)
 }
@@ -74,6 +78,7 @@ func TestCephFSSessionAdmission(t *testing.T) {
 // A client that is frozen while its MDS fails over misses the reconnect window
 // and is evicted.
 func TestCephFSLateReconnect(t *testing.T) {
+	testgate.Docker(t)
 	harness.ParallelWhenEnabled(t)
 	runCephFSLateReconnect(t)
 }
@@ -81,6 +86,7 @@ func TestCephFSLateReconnect(t *testing.T) {
 // With two active ranks, a directory moves from rank 0 to rank 1 and back
 // while a client streams fsynced records into a file in it.
 func TestCephFSLiveRankMigration(t *testing.T) {
+	testgate.Docker(t)
 	harness.ParallelWhenEnabled(t)
 	runCephFSLiveRankMigration(t)
 }
@@ -88,6 +94,7 @@ func TestCephFSLiveRankMigration(t *testing.T) {
 // One rename is held between its unsafe and safe replies, and observed from
 // the MDS and from the client.
 func TestCephFSUnsafeRequestWindow(t *testing.T) {
+	testgate.Docker(t)
 	harness.ParallelWhenEnabled(t)
 	runCephFSUnsafeRequestWindow(t)
 }
@@ -95,6 +102,7 @@ func TestCephFSUnsafeRequestWindow(t *testing.T) {
 // The MDS is killed while one rename is held unsafe; after its restart the
 // client replays the request and it becomes safe.
 func TestCephFSUnsafeRequestReplay(t *testing.T) {
+	testgate.Docker(t)
 	harness.ParallelWhenEnabled(t)
 	runCephFSUnsafeRequestReplay(t)
 }
@@ -102,6 +110,7 @@ func TestCephFSUnsafeRequestReplay(t *testing.T) {
 // The MDS is killed while one cap flush waits for its ack; after its restart
 // the client's flush is acknowledged and its size and bytes survive.
 func TestCephFSFlushingCapReplay(t *testing.T) {
+	testgate.Docker(t)
 	harness.ParallelWhenEnabled(t)
 	runCephFSFlushingCapReplay(t)
 }
@@ -110,6 +119,7 @@ func TestCephFSFlushingCapReplay(t *testing.T) {
 // released the MDS commits the request, evicts and blocklists the dead
 // session, and another client finds the new name.
 func TestCephFSClientKilledDuringUnsafeRequest(t *testing.T) {
+	testgate.Docker(t)
 	harness.ParallelWhenEnabled(t)
 	testCephFSClientKilledDuringUnsafeRequest(t)
 }
@@ -119,6 +129,7 @@ func TestCephFSClientKilledDuringUnsafeRequest(t *testing.T) {
 // dirty data and fails with ESHUTDOWN, and a second live client receives the
 // barrier and reads only the fsynced bytes.
 func TestCephFSBlocklistEpochBarrier(t *testing.T) {
+	testgate.Docker(t)
 	harness.ParallelWhenEnabled(t)
 	runCephFSBlocklistEpochBarrier(t)
 }
@@ -127,6 +138,7 @@ func TestCephFSBlocklistEpochBarrier(t *testing.T) {
 // while metadata calls succeed, and after the full ratios are restored the
 // same fd writes again and another client reads every byte.
 func TestCephFSOSDFullRetainedClient(t *testing.T) {
+	testgate.Docker(t)
 	harness.ParallelWhenEnabled(t)
 	runCephFSOSDFullRetainedClient(t)
 }
@@ -135,6 +147,7 @@ func TestCephFSOSDFullRetainedClient(t *testing.T) {
 // the first holds it, waits in the MDS with a blocking lock, and gets the
 // lock when the first unlocks, without an eviction.
 func TestCephFSFlockContention(t *testing.T) {
+	testgate.Docker(t)
 	harness.ParallelWhenEnabled(t)
 	testCephFSFlockContention(t)
 }

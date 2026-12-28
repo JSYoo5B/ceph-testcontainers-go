@@ -1,7 +1,3 @@
-//go:build all || (integration && topology && (!ci || (ci_topology && (!ci_batch || ci_batch_two_domain_outage))))
-
-//ci: timeout=25m job-timeout=40 image-roles=essential,client
-
 package integration_test
 
 import (
@@ -17,6 +13,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/expect"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusteraccess"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 )
 
 const twoDomainPool = "tc-two-domain-ledger"
@@ -38,6 +35,7 @@ const twoDomainPool = "tc-two-domain-ledger"
 // operation must be present and exact after recovery. The survivor MON is
 // decided from its attributed local mon_status, not from a client call.
 func TestTwoDomainLogicalOutageLedger(t *testing.T) {
+	testgate.Docker(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Minute)
 	defer cancel()
 	hosts := []string{"host-a", "host-b", "host-c"}

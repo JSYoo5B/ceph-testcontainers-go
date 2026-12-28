@@ -1,5 +1,3 @@
-//go:build integration && ci_optional && (ci_batch_desktop_kernel_clients || ci_batch_block_io)
-
 package integration_test
 
 import (

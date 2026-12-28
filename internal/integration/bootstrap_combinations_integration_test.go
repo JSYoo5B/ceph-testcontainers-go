@@ -1,7 +1,3 @@
-//go:build all || (integration && (!ci || (ci_topology && (!ci_batch || ci_batch_bootstrap_combinations))))
-
-//ci: timeout=30m job-timeout=40 image-roles=essential,client,cephfs,rgw
-
 package integration_test
 
 import (
@@ -15,6 +11,7 @@ import (
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusteraccess"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/testcontainers/testcontainers-go"
 )
 
@@ -23,6 +20,7 @@ import (
 // host storage cases exercise startup and I/O only. Cases with a check
 // also verify a specific option effect.
 func TestBootstrapOptionCombinations(t *testing.T) {
+	testgate.Docker(t)
 	configFile := filepath.Join(t.TempDir(), "ceph.conf")
 	if err := os.WriteFile(configFile, []byte("[osd]\nosd_max_pg_per_osd_hard_ratio = 7\n"), 0o600); err != nil {
 		t.Fatal(err)

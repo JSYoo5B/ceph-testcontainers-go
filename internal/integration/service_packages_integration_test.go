@@ -1,7 +1,3 @@
-//go:build all || (integration && features && (!ci || (ci_short && (!ci_batch || ci_batch_address_families))))
-
-//ci: timeout=50m job-timeout=60 image-roles=essential,client,cephfs,rgw
-
 package integration_test
 
 import (
@@ -16,6 +12,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusteraccess"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
 	"github.com/testcontainers/testcontainers-go"
@@ -25,6 +22,7 @@ import (
 // from all three packages start one cluster that serves RBD, CephFS and S3
 // clients at the same time.
 func TestServicePackages(t *testing.T) {
+	testgate.Docker(t)
 	harness.ParallelWhenEnabled(t)
 	image, roles := harness.IntegrationImages(t)
 	t.Run("rbd_run_default_pool", func(t *testing.T) {

@@ -1,7 +1,3 @@
-//go:build all || (integration && (!ci || (ci_short && (!ci_batch || ci_batch_cephfs_fixtures_data))))
-
-//ci: timeout=60m job-timeout=70 image-roles=essential,client,cephfs
-
 package cephfs_test
 
 import (
@@ -17,6 +13,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/snapschedule"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusteraccess"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/JSYoo5B/ceph-testcontainers-go/override"
 	"github.com/testcontainers/testcontainers-go"
 )
@@ -24,6 +21,7 @@ import (
 // The timestamps are read on an isolated root schedule with a future start,
 // so no snapshot data is created or deleted by this identity qualification.
 func TestCephFSScheduleCreationTimestampResolution(t *testing.T) {
+	testgate.Docker(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 	defer cancel()
 	image, opts := harness.IntegrationImages(t)

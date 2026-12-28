@@ -1,5 +1,3 @@
-//go:build all || (integration && multicluster && features && (!ci || (ci_multicluster && (!ci_batch || ci_batch_rgw_sync_fixtures_policy_owned_bridge))))
-
 package rgw_test
 
 import (

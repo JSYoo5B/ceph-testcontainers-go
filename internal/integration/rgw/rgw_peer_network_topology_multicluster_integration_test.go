@@ -1,7 +1,3 @@
-//go:build all || (integration && multicluster && (!ci || (ci_topology && (!ci_batch || ci_batch_topology_extensions_rgw_peer_network))))
-
-//ci: timeout=40m job-timeout=50 image-roles=essential,client,rgw
-
 package rgw_test
 
 import (
@@ -23,6 +19,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/fault"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
@@ -31,6 +28,7 @@ import (
 // This cuts only a gateway's HTTP peer bridge. Both storage clusters and local
 // S3 endpoints remain running; restoring the endpoint resumes native RGW sync.
 func TestMultiClusterRGWPeerNetworkTopology(t *testing.T) {
+	testgate.Docker(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Minute)
 	defer cancel()
 	_, rgwGateway, clusters := rgwTopologyClusters(t, ctx, 2, false)
@@ -191,6 +189,7 @@ func TestMultiClusterRGWPeerNetworkTopology(t *testing.T) {
 const zoneLinkLeasePeriod = 5 * time.Minute
 
 func TestMultiClusterRGWZoneLinkPathCut(t *testing.T) {
+	testgate.Docker(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
 	defer cancel()
 	netem := harness.NetemImage(t)

@@ -1,7 +1,3 @@
-//go:build all || (integration && topology && (!ci || (ci_topology && (!ci_batch || ci_batch_osd_volume_storage))))
-
-//ci: timeout=30m job-timeout=40 image-roles=essential,client
-
 package integration_test
 
 import (
@@ -14,12 +10,14 @@ import (
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusteraccess"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/containerd/errdefs"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 )
 
 func TestOSDExternalPurgeRelease(t *testing.T) {
+	testgate.Docker(t)
 	for _, backing := range []string{"volume", "memory", "local", "memstore"} {
 		if !t.Run(backing, func(t *testing.T) { osdExternalPurgeRelease(t, backing) }) {
 			return

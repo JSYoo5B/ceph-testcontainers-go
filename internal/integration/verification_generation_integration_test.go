@@ -1,7 +1,3 @@
-//go:build all || (integration && (!ci || (ci_short && (!ci_batch || ci_batch_daemon_basics))))
-
-//ci: timeout=45m job-timeout=55 image-roles=essential,client,rbd-aux
-
 package integration_test
 
 import (
@@ -14,6 +10,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/finalize"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusteraccess"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/JSYoo5B/ceph-testcontainers-go/override"
 )
 
@@ -21,6 +18,7 @@ import (
 // activation and evaluation. Deterministic unit tests cover transitions during
 // evidence reads; this scenario does not claim to reproduce those race windows.
 func TestVerificationGenerationRestart(t *testing.T) {
+	testgate.Docker(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Minute)
 	defer cancel()
 	image, opts := harness.IntegrationImages(t)

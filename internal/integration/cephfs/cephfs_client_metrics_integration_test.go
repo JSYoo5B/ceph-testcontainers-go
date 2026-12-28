@@ -1,13 +1,10 @@
-//go:build all || (integration && (!ci || (ci_short && (!ci_batch || ci_batch_cephfs_clients))))
-
-//ci: timeout=45m job-timeout=55 image-roles=essential,client,cephfs,rbd-aux,rgw
-
 package cephfs_test
 
 import (
 	"testing"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 )
 
 // Two live libcephfs clients with client metrics enabled open one file. The
@@ -17,6 +14,8 @@ import (
 // stays at zero. A third client reads the exact bytes back. The verdict is
 // the Docker-free counter-window judge's.
 func TestCephFSClientMetrics(t *testing.T) {
+	testgate.Docker(t)
+	harness.NeedsCeph(t, "per-client MDS metric counters", "18.2.4")
 	harness.ParallelWhenEnabled(t)
 	testCephFSClientMetrics(t)
 }

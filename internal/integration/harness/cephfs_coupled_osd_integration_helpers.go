@@ -1,5 +1,3 @@
-//go:build all || integration
-
 package harness
 
 // CephFSClientStatus is a libcephfs client's admin socket "status": the

@@ -1,7 +1,3 @@
-//go:build all || (integration && multicluster && (!ci || (ci_code && (!ci_batch || ci_batch_pure))))
-
-//ci: timeout=20m job-timeout=30
-
 package rgw_test
 
 import "testing"

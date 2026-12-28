@@ -1,7 +1,3 @@
-//go:build all || (integration && (!ci || (ci_short && (!ci_batch || ci_batch_pool_relocation))))
-
-//ci: timeout=25m job-timeout=35 image-roles=essential,client
-
 package integration_test
 
 import (
@@ -14,6 +10,7 @@ import (
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/expect"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/JSYoo5B/ceph-testcontainers-go/override"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
@@ -23,6 +20,7 @@ import (
 // PG log still covers its last entry, and by backfill once the log is trimmed
 // past it; the primary's own report tells the two apart.
 func TestOSDRecoveryAndBackfillReceipts(t *testing.T) {
+	testgate.Docker(t)
 	t.Run("replicated", func(t *testing.T) { testOSDRecoveryAndBackfill(t, false) })
 	t.Run("erasure", func(t *testing.T) { testOSDRecoveryAndBackfill(t, true) })
 }
@@ -30,6 +28,7 @@ func TestOSDRecoveryAndBackfillReceipts(t *testing.T) {
 // Two single-replica OSD classes make every relocation observable: a PG is
 // either on the fast OSD or on the slow one, never already in place.
 func TestPoolPGRelocation(t *testing.T) {
+	testgate.Docker(t)
 	for _, mode := range harness.NetworkModes(t, "host", "bridge") {
 		host, name := mode.Host, mode.Name
 		t.Run(name, func(t *testing.T) {

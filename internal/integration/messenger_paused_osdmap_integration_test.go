@@ -1,11 +1,12 @@
-//go:build all || (integration && (!ci || (ci_recovery && (!ci_batch || ci_batch_osd_backoff))))
-
-//ci: timeout=20m job-timeout=35 image-roles=essential,client
-
 package integration_test
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
+)
 
 func TestPausedClientOSDMapCatchUp(t *testing.T) {
+	testgate.Docker(t)
 	testPausedClientOSDMapCatchUp(t)
 }

@@ -1,5 +1,3 @@
-//go:build all || (integration && auth)
-
 package integration_test
 
 // Seed real foreign/default namespace data and independently observe it before

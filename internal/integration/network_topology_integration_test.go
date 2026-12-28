@@ -1,7 +1,3 @@
-//go:build all || (integration && topology && (!ci || (ci_topology && (!ci_batch || ci_batch_topology_extensions_network_recovery))))
-
-//ci: timeout=40m job-timeout=50 image-roles=essential,client,cephfs,rgw
-
 package integration_test
 
 import (
@@ -18,18 +14,21 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/fault"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusteraccess"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	dockernetwork "github.com/moby/moby/api/types/network"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 )
 
 func TestSeparateClusterNetworksAndInterruptions(t *testing.T) {
+	testgate.Docker(t)
 	separateNetworkScenario(t, ceph.AddressIPv4)
 }
 
 // The same planes with IPv6: both bridges are dual-stack, and every daemon
 // binds and advertises only addresses from their IPv6 subnets.
 func TestSeparateIPv6ClusterNetworksAndInterruptions(t *testing.T) {
+	testgate.Docker(t)
 	separateNetworkScenario(t, ceph.AddressIPv6)
 }
 
@@ -268,6 +267,7 @@ func entityIP(t *testing.T, addr string) netip.Addr {
 }
 
 func TestFiveMonitorQuorumAndNetworkRecovery(t *testing.T) {
+	testgate.Docker(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Minute)
 	defer cancel()
 	cluster, client := harness.NewServiceCluster(t, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithMonitorCount(5)))
@@ -323,5 +323,6 @@ func TestFiveMonitorQuorumAndNetworkRecovery(t *testing.T) {
 // One OSD's cluster network is cut in a cluster of three OSDs; its peers'
 // heartbeat reports get it marked down, it exits, and it starts again.
 func TestOSDHeartbeatFailure(t *testing.T) {
+	testgate.Docker(t)
 	testOSDHeartbeatFailure(t)
 }

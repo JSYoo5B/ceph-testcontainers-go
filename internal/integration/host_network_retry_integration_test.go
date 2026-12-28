@@ -1,7 +1,3 @@
-//go:build all || (integration && hostnetwork && (!ci || (ci_multicluster && (!ci_batch || ci_batch_multicluster_topology_infra))))
-
-//ci: timeout=60m job-timeout=70 image-roles=essential,client,cephfs,rbd-aux,rgw
-
 package integration_test
 
 import (
@@ -17,12 +13,14 @@ import (
 
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/moby/moby/api/types/container"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 )
 
 func TestHostNetworkMonitorPortConflictRetry(t *testing.T) {
+	testgate.Docker(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Minute)
 	defer cancel()
 	image, opts := harness.IntegrationImages(t)

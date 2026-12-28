@@ -1,5 +1,3 @@
-//go:build all || integration
-
 package cephfs_test
 
 import (

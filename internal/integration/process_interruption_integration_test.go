@@ -1,7 +1,3 @@
-//go:build integration && ci_optional && ci_batch_process_interruption
-
-//ci: timeout=19m job-timeout=30 image-roles=essential,client
-
 package integration_test
 
 import (
@@ -30,6 +26,7 @@ import (
 
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 )
 
 const (
@@ -65,6 +62,7 @@ var interruptionRounds = [][]interruptionCase{
 // Testcontainers resource of its own: each victim and each fresh workload
 // is a child with its own session.
 func TestFixtureProcessInterruption(t *testing.T) {
+	testgate.Docker(t)
 	if mode := os.Getenv(interruptionVictimEnv); mode != "" {
 		runInterruptionVictim(t, mode, os.Getenv(interruptionDirEnv))
 		return
@@ -79,12 +77,10 @@ func TestFixtureProcessInterruption(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = docker.Close() })
-	checker := cleanupChecker(t)
 	work := t.TempDir()
 
 	bystander := createInterruptionBystander(t, ctx, docker)
-	baseline := filepath.Join(work, "baseline")
-	checker.run(t, "snapshot", baseline)
+	baseline := testcontainersResources(t, ctx, docker)
 
 	var sessions []string
 	for round, cases := range interruptionRounds {
@@ -103,13 +99,13 @@ func TestFixtureProcessInterruption(t *testing.T) {
 		// No accumulated Testcontainers resource against the original
 		// baseline, then a fresh fixture with real I/O on this engine, and
 		// the same comparison after its ordinary cleanup.
-		checker.check(t, baseline, filepath.Join(work, fmt.Sprintf("after-round-%d", round+1)))
+		requireNoNewResources(t, ctx, docker, baseline)
 		fresh := runFreshWorkload(t, ctx, docker, filepath.Join(work, fmt.Sprintf("fresh-%d", round+1)))
 		sessions = append(sessions, fresh)
 		if err := distinctInterruptionSessions(sessions); err != nil {
 			t.Fatal(err)
 		}
-		checker.check(t, baseline, filepath.Join(work, fmt.Sprintf("after-fresh-%d", round+1)))
+		requireNoNewResources(t, ctx, docker, baseline)
 		present, err := bystanderInventory(ctx, docker)
 		if err != nil {
 			t.Fatalf("bystander inventory unknown: %v", err)
@@ -615,51 +611,29 @@ func runInterruptionVictim(t *testing.T, mode, dir string) {
 	stop()
 }
 
-// runtimeCleanupChecker runs .github/scripts/check_runtime_cleanup.py, the
-// read-only before/after comparison CI uses around a batch.
-type runtimeCleanupChecker struct{ script string }
-
-func cleanupChecker(t *testing.T) runtimeCleanupChecker {
+// testcontainersResources lists every container, network and volume of the
+// engine that Testcontainers labeled, whatever its session.
+func testcontainersResources(t *testing.T, ctx context.Context, docker *testcontainers.DockerClient) []string {
 	t.Helper()
-	dir, err := os.Getwd()
+	found, err := labelledInventory(ctx, docker, "org.testcontainers=true")
 	if err != nil {
 		t.Fatal(err)
 	}
+	return slices.Concat(found.Containers, found.Networks, found.Volumes)
+}
+
+// requireNoNewResources waits for Ryuk to leave only the baseline resources.
+func requireNoNewResources(t *testing.T, ctx context.Context, docker *testcontainers.DockerClient, baseline []string) {
+	t.Helper()
+	deadline := time.Now().Add(time.Minute)
 	for {
-		script := filepath.Join(dir, ".github", "scripts", "check_runtime_cleanup.py")
-		if _, err := os.Stat(script); err == nil {
-			return runtimeCleanupChecker{script: script}
+		left := slices.DeleteFunc(testcontainersResources(t, ctx, docker), func(r string) bool { return slices.Contains(baseline, r) })
+		if len(left) == 0 {
+			return
 		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			t.Fatal("check_runtime_cleanup.py is not above the test's directory")
+		if time.Now().After(deadline) {
+			t.Fatalf("Testcontainers resources remain a minute after the interruption: %v", left)
 		}
-		dir = parent
+		time.Sleep(time.Second)
 	}
-}
-
-func (c runtimeCleanupChecker) run(t *testing.T, action, dir string, args ...string) {
-	t.Helper()
-	out, err := exec.Command("python3", append([]string{c.script, action, "--directory", dir}, args...)...).CombinedOutput()
-	if err != nil {
-		t.Fatalf("runtime cleanup %s: %v\n%s", action, err, out)
-	}
-	t.Logf("runtime cleanup %s: %s", action, strings.TrimSpace(string(out)))
-}
-
-// check compares the engine with the baseline in a new directory, because
-// the checker never overwrites a result.
-func (c runtimeCleanupChecker) check(t *testing.T, baseline, dir string) {
-	t.Helper()
-	data, err := os.ReadFile(filepath.Join(baseline, "before.json"))
-	if err == nil {
-		err = os.MkdirAll(dir, 0o755)
-	}
-	if err == nil {
-		err = os.WriteFile(filepath.Join(dir, "before.json"), data, 0o644)
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	c.run(t, "check", dir, "--grace-seconds", "60")
 }

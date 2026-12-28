@@ -1,7 +1,3 @@
-//go:build all || (integration && (!ci || (ci_environment && (!ci_batch || ci_batch_sdk_network))))
-
-//ci: timeout=15m job-timeout=25
-
 package dockerbridge_test
 
 import (
@@ -14,6 +10,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/fault"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/dockerbridge"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	dockernetwork "github.com/moby/moby/api/types/network"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
@@ -23,6 +20,7 @@ import (
 // A removable peer must not become the gateway for a retained published port.
 // Verify real fresh HTTP connections, not just unchanged Docker port metadata.
 func TestRecoverableBridgePublishedPort(t *testing.T) {
+	testgate.Docker(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
 	docker, err := testcontainers.NewDockerClientWithOpts(ctx)

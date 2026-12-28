@@ -1,11 +1,12 @@
-//go:build all || (integration && topology && (!ci || (ci_topology && (!ci_batch || ci_batch_rgw_zone_ingress))))
-
-//ci: timeout=30m job-timeout=45 image-roles=essential,client,rgw
-
 package rgw_test
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
+)
 
 func TestRGWZoneIngress(t *testing.T) {
+	testgate.Docker(t)
 	testRGWZoneIngress(t)
 }

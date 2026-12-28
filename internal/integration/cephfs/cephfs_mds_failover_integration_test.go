@@ -1,15 +1,16 @@
-//go:build all || (integration && (!ci || (ci_short && (!ci_batch || ci_batch_cephfs_fixtures_admin))))
-
-//ci: timeout=60m job-timeout=70 image-roles=essential,client,cephfs
-
 package cephfs_test
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
+)
 
 // A client holds a flock while its active MDS is SIGKILLed and the standby
 // takes the rank: the new MDS learns the lock from the clients' reconnects,
 // refuses a contender and grants it after the unlock, without an eviction.
 func TestCephFSFlockAcrossMDSFailover(t *testing.T) {
+	testgate.Docker(t)
 	testCephFSFlockAcrossMDSFailover(t)
 }
 
@@ -17,5 +18,6 @@ func TestCephFSFlockAcrossMDSFailover(t *testing.T) {
 // reached the directory object; the standby replays the journal and the
 // rename survives for the same client and an independent one.
 func TestCephFSJournaledRenameAcrossMDSCrash(t *testing.T) {
+	testgate.Docker(t)
 	testCephFSJournaledRenameAcrossMDSCrash(t)
 }

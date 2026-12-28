@@ -1,7 +1,3 @@
-//go:build all || (integration && topology && (!ci || (ci_topology && (!ci_batch || ci_batch_osd_volume_storage))))
-
-//ci: timeout=30m job-timeout=40 image-roles=essential,client
-
 package integration_test
 
 import (
@@ -15,6 +11,7 @@ import (
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusteraccess"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/JSYoo5B/ceph-testcontainers-go/override"
 	"github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
@@ -27,6 +24,7 @@ import (
 // Recovery deliberately restarts the same Docker containers; replicated data
 // is not evidence for recovery into replacement containers without backfill.
 func TestOSDVolumeStorageTopology(t *testing.T) {
+	testgate.Docker(t)
 	for _, mode := range harness.NetworkModes(t, "bridge", "host") {
 		if !t.Run(mode.Name, func(t *testing.T) { osdVolumeTopology(t, mode.Host) }) {
 			return

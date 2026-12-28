@@ -1,7 +1,3 @@
-//go:build all || (integration && (!ci || (ci_recovery && (!ci_batch || ci_batch_scratch_tmpfs))))
-
-//ci: timeout=20m job-timeout=30 image-roles=essential,client
-
 package integration_test
 
 import (
@@ -15,6 +11,7 @@ import (
 
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/JSYoo5B/ceph-testcontainers-go/override"
 )
 
@@ -78,6 +75,7 @@ print(json.dumps({"intact": intact}))`
 // dbSpillSlack of its size and BLUEFS_SPILLOVER, with every write
 // acknowledged, the OSD up and every omap value read back.
 func TestBlueFSDBCapacity(t *testing.T) {
+	testgate.Docker(t)
 	const db, wal = dbDeviceSize, walDeviceSize
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Minute)
 	defer cancel()

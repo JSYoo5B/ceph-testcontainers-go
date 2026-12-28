@@ -1,7 +1,3 @@
-//go:build all || (integration && features && (!ci || (ci_short && (!ci_batch || ci_batch_rgw_notifications))))
-
-//ci: timeout=20m job-timeout=30 representative=flaky image-roles=essential,client,rgw
-
 package rgw_test
 
 import (
@@ -22,6 +18,7 @@ import (
 
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/notification"
 	"github.com/testcontainers/testcontainers-go"
@@ -33,6 +30,7 @@ import (
 // gateway restart. Where available, notification.Queue also shows the
 // pending events while the receiver is down and the drain after delivery.
 func TestRGWBucketNotifications(t *testing.T) {
+	testgate.Docker(t)
 	for _, mode := range harness.NetworkModes(t, "bridge", "host") {
 		host, name := mode.Host, mode.Name
 		t.Run(name, func(t *testing.T) {

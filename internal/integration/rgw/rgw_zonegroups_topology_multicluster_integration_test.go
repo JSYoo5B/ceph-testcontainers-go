@@ -1,13 +1,12 @@
-//go:build all || (integration && multicluster && (!ci || (ci_topology && (!ci_batch || ci_batch_topology_extensions_rgw_initial_bridge))))
-
-//ci: timeout=40m job-timeout=50 image-roles=essential,client,rgw
-
 package rgw_test
 
 import (
 	"testing"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 )
 
 func TestMultiClusterRGWInitialZonegroupsTopology(t *testing.T) {
+	testgate.Docker(t)
 	testRGWInitialZonegroupsTopology(t, false)
 }

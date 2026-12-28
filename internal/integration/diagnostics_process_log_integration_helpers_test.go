@@ -1,5 +1,3 @@
-//go:build all || (integration && diagnostics)
-
 package integration_test
 
 import (

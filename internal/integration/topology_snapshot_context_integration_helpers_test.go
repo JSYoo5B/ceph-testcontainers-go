@@ -1,5 +1,3 @@
-//go:build all || (integration && topology && multicluster)
-
 package integration_test
 
 import (

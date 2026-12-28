@@ -1,7 +1,3 @@
-//go:build all || (integration && features && multicluster && (!ci || (ci_short && (!ci_batch || ci_batch_rbd_fixtures_mirror))))
-
-//ci: timeout=120m job-timeout=130 image-roles=essential,client,rbd-aux
-
 package rbd_test
 
 import (
@@ -13,6 +9,7 @@ import (
 
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd"
 	rbdmirror "github.com/JSYoo5B/ceph-testcontainers-go/rbd/mirror"
 	"github.com/testcontainers/testcontainers-go"
@@ -21,6 +18,7 @@ import (
 // This recipe exercises public cluster CLI composition instead of duplicating
 // the client/admin SDK's schedule methods. No manual checkpoint follows writes.
 func TestRBDAutomaticSnapshotSchedule(t *testing.T) {
+	testgate.Docker(t)
 	for _, mode := range harness.NetworkModes(t, "host", "bridge") {
 		host, name := mode.Host, mode.Name
 		t.Run(name, func(t *testing.T) {

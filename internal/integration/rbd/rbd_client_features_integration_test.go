@@ -1,7 +1,3 @@
-//go:build all || (integration && features && (!ci || (ci_short && (!ci_batch || ci_batch_rbd_fixtures_basic))))
-
-//ci: timeout=120m job-timeout=130 image-roles=essential,client
-
 package rbd_test
 
 import (
@@ -11,6 +7,7 @@ import (
 
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/testcontainers/testcontainers-go"
 )
 
@@ -19,6 +16,7 @@ import (
 // network, and archives an encrypted image as its raw LUKS header and
 // ciphertext.
 func TestRBDClientFeatures(t *testing.T) {
+	testgate.Docker(t)
 	for _, mode := range harness.NetworkModes(t, "host", "bridge") {
 		t.Run(mode.Name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)

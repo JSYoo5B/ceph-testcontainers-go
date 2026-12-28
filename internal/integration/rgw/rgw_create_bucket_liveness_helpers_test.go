@@ -1,5 +1,3 @@
-//go:build all || integration
-
 package rgw_test
 
 import (

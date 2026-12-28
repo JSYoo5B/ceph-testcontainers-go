@@ -1,7 +1,3 @@
-//go:build all || (integration && (!ci || (ci_environment && (!ci_batch || ci_batch_packet_capture_killed))))
-
-//ci: timeout=15m job-timeout=25
-
 package capture_test
 
 import (
@@ -19,6 +15,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/capture"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/dockerbridge"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/pcapfile"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/moby/moby/api/types/container"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
@@ -125,6 +122,7 @@ func killedCaptureRequests(ctx context.Context, client testcontainers.Container)
 // outcome is recorded as observed: the test asserts the invariants of the
 // observation, never a particular tail shape, record count or end reason.
 func TestCaptureKilledHelperObservation(t *testing.T) {
+	testgate.Docker(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Minute)
 	defer cancel()
 	helper := killedCaptureImage(t)

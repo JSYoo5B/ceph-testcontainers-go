@@ -1,5 +1,3 @@
-//go:build (all || integration) && ((cephfs_fuse && !ci) || (ci_optional && (!ci_batch || ci_batch_cephfs_fuse)))
-
 package cephfs_test
 
 import (

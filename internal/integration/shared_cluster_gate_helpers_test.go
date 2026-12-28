@@ -1,5 +1,3 @@
-//go:build all || integration
-
 package integration_test
 
 // sharedClusterGate is the whole policy of a suite that serves several cases

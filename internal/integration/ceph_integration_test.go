@@ -1,7 +1,3 @@
-//go:build all || (integration && (!ci || (ci_short && (!ci_batch || ci_batch_default))))
-
-//ci: timeout=20m job-timeout=35 image-roles=essential,client,cephfs,rgw architecture=arm64
-
 package integration_test
 
 import (
@@ -16,12 +12,14 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/finalize"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusteraccess"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 )
 
 func TestClusterLifecycle(t *testing.T) {
+	testgate.Docker(t)
 	harness.ParallelWhenEnabled(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Minute)
 	defer cancel()
@@ -168,6 +166,7 @@ func TestClusterLifecycle(t *testing.T) {
 }
 
 func TestBootstrapFailureCleanup(t *testing.T) {
+	testgate.Docker(t)
 	image, opts := harness.IntegrationImages(t)
 	opts = append(opts,
 		ceph.WithStartupTimeout(15*time.Second),
@@ -188,6 +187,7 @@ func TestBootstrapFailureCleanup(t *testing.T) {
 // An image that cannot be pulled fails Run with the engine's error before a
 // MON container exists; the partial cluster still cleans up its networks.
 func TestRunMissingImage(t *testing.T) {
+	testgate.Docker(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 	const missing = "ceph-testcontainers-go.invalid/missing:0"

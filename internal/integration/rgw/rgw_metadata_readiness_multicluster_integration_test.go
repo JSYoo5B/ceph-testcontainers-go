@@ -1,7 +1,3 @@
-//go:build all || (integration && multicluster && (!ci || (ci_topology && (!ci_batch || ci_batch_topology_extensions_rgw_peer_network))))
-
-//ci: timeout=40m job-timeout=50 image-roles=essential,client,rgw
-
 package rgw_test
 
 import (
@@ -13,6 +9,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/multisite"
 )
 
@@ -20,6 +17,7 @@ import (
 // its peer bridge. Metadata readiness and selected-source readiness must then
 // disagree, and both must recover without changing the period.
 func TestMultiClusterRGWMetadataReadinessDuringDataPeerCut(t *testing.T) {
+	testgate.Docker(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
 	defer cancel()
 	_, image, clusters := rgwTopologyClusters(t, ctx, 3, false)

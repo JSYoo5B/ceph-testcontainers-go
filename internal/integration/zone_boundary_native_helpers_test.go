@@ -1,5 +1,3 @@
-//go:build integration && ci_optional && ci_batch_zone_boundary
-
 package integration_test
 
 import (

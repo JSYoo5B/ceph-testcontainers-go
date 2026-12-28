@@ -1,5 +1,3 @@
-//go:build all || (integration && features)
-
 package rbd_test
 
 import "github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"

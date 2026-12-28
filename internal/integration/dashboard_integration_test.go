@@ -1,7 +1,3 @@
-//go:build all || (integration && features && (!ci || (ci_topology && (!ci_batch || ci_batch_mgr_dashboard))))
-
-//ci: timeout=45m job-timeout=60 image-roles=essential,client,rgw
-
 package integration_test
 
 import (
@@ -9,10 +5,12 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/testcontainers/testcontainers-go"
 )
 
 func TestDashboardOwnedHTTPS(t *testing.T) {
+	testgate.Docker(t)
 	for _, mode := range harness.NetworkModes(t, "bridge", "host") {
 		t.Run(mode.Name, func(t *testing.T) {
 			// A bridge-mode manager publishes the Dashboard port for the
@@ -27,6 +25,7 @@ func TestDashboardOwnedHTTPS(t *testing.T) {
 }
 
 func TestDashboardStoredCertificate(t *testing.T) {
+	testgate.Docker(t)
 	for _, mode := range harness.NetworkModes(t, "bridge", "host") {
 		t.Run(mode.Name, func(t *testing.T) {
 			var opts []testcontainers.ContainerCustomizer
@@ -39,9 +38,11 @@ func TestDashboardStoredCertificate(t *testing.T) {
 }
 
 func TestDashboardEssentialMGRRefused(t *testing.T) {
+	testgate.Docker(t)
 	testDashboardEssentialMGRRefused(t)
 }
 
 func TestDashboardRGWGateway(t *testing.T) {
+	testgate.Docker(t)
 	testDashboardRGWGateway(t)
 }

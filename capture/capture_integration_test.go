@@ -1,7 +1,3 @@
-//go:build all || (integration && (!ci || (ci_environment && (!ci_batch || ci_batch_packet_capture))))
-
-//ci: timeout=15m job-timeout=25
-
 package capture_test
 
 import (
@@ -22,6 +18,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/preflight"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/dockerbridge"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/moby/moby/api/types/container"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
@@ -208,6 +205,7 @@ func logReport(t *testing.T, report capture.Report, err error) {
 // excludes, then a valid empty capture and refused requests. It needs an
 // engine that grants NET_RAW to the helper.
 func TestCaptureTargetTraffic(t *testing.T) {
+	testgate.Docker(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Minute)
 	defer cancel()
 	helper := captureHelper(t)

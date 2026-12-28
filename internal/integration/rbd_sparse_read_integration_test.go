@@ -1,13 +1,10 @@
-//go:build all || (integration && (!ci || (ci_short && (!ci_batch || ci_batch_daemon_basics))))
-
-//ci: timeout=45m job-timeout=55 image-roles=essential,client,rbd-aux
-
 package integration_test
 
 import (
 	"testing"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 )
 
 // The rbd CLI exports an image with two written extents through librbd,
@@ -16,6 +13,7 @@ import (
 // written object returns only its extent and the extent map, an absent one
 // -ENOENT, and the export equals the written image.
 func TestRBDSparseReadReceipt(t *testing.T) {
+	testgate.Docker(t)
 	harness.ParallelWhenEnabled(t)
 	testRBDSparseReadReceipt(t)
 }

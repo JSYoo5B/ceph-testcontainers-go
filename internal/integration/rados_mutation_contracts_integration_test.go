@@ -1,7 +1,3 @@
-//go:build all || (integration && features && (!ci || (ci_short && (!ci_batch || ci_batch_daemon_operations))))
-
-//ci: timeout=45m job-timeout=55 image-roles=essential,client
-
 package integration_test
 
 import (
@@ -15,6 +11,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 )
 
 // The mutation contracts that a client implementation must reproduce, on the
@@ -22,6 +19,7 @@ import (
 // keys where the image can make them, and a MemStore OSD with the legacy CRUSH
 // map and a pool without hashpspool. A second client reads every result back.
 func TestRADOSMutationContracts(t *testing.T) {
+	testgate.Docker(t)
 	harness.ParallelWhenEnabled(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
 	defer cancel()

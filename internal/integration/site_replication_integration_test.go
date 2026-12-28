@@ -1,7 +1,3 @@
-//go:build all || (integration && multicluster && (!ci || (ci_multicluster && (!ci_batch || ci_batch_site_replication))))
-
-//ci: timeout=90m job-timeout=100 image-roles=essential,client,cephfs,rbd-aux
-
 package integration_test
 
 import (
@@ -16,6 +12,7 @@ import (
 	cephfsmirror "github.com/JSYoo5B/ceph-testcontainers-go/cephfs/mirror"
 	"github.com/JSYoo5B/ceph-testcontainers-go/fault"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	rbdmirror "github.com/JSYoo5B/ceph-testcontainers-go/rbd/mirror"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
@@ -23,6 +20,7 @@ import (
 )
 
 func TestSiteReplication(t *testing.T) {
+	testgate.Docker(t)
 	for _, mode := range harness.NetworkModes(t, "bridge") {
 		t.Run(mode.Name, func(t *testing.T) {
 			t.Run("regional", func(t *testing.T) { siteReplication(t, true) })
@@ -413,6 +411,7 @@ func checkSiteHelperOwners(t *testing.T, ctx context.Context, source *ceph.Conta
 }
 
 func TestSiteTermination(t *testing.T) {
+	testgate.Docker(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 	defer cancel()
 	for _, apply := range []func(context.Context, fault.Site) (*fault.SiteLease, error){fault.PauseSite, fault.CrashSite} {
@@ -427,6 +426,7 @@ func TestSiteTermination(t *testing.T) {
 // A failed readiness check comes after both bridge enrollments. Removing
 // the partial receiver must leave exactly the setup clients and their routes.
 func TestSitePartialStart(t *testing.T) {
+	testgate.Docker(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Minute)
 	defer cancel()
 	source, src := harness.SiteCluster(t, true)

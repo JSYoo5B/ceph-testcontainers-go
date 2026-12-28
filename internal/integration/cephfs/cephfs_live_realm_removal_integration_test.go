@@ -1,11 +1,9 @@
-//go:build all || (integration && (!ci || (ci_short && (!ci_batch || ci_batch_cephfs_clients))))
-
-//ci: timeout=45m job-timeout=55 image-roles=essential,client,cephfs,rbd-aux,rgw
-
 package cephfs_test
 
 import (
 	"testing"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 )
 
 // A retained libcephfs client keeps a file open while an independent client
@@ -17,5 +15,6 @@ import (
 // the retained fd overwrite the file; HEAD must hold the new bytes and the
 // removed snapshot must no longer be readable.
 func TestCephFSLiveSnapRealmRemoval(t *testing.T) {
+	testgate.Docker(t)
 	testCephFSLiveSnapRealmRemoval(t)
 }

@@ -1,9 +1,12 @@
-//go:build all || (integration && (!ci || (ci_recovery && (!ci_batch || ci_batch_ec_below_k))))
-
-//ci: timeout=20m job-timeout=30 image-roles=essential,client
-
 package integration_test
 
-import "testing"
+import (
+	"testing"
 
-func TestECBelowKTemporaryUnavailability(t *testing.T) { testECBelowK(t) }
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
+)
+
+func TestECBelowKTemporaryUnavailability(t *testing.T) {
+	testgate.Docker(t)
+	testECBelowK(t)
+}

@@ -1,5 +1,3 @@
-//go:build all || (integration && (goceph || !ci || (ci_code && (!ci_batch || ci_batch_pure))))
-
 package integration_test
 
 import (

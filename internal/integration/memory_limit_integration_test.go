@@ -1,7 +1,3 @@
-//go:build all || (integration && (!ci || (ci_recovery && (!ci_batch || ci_batch_memory_limit))))
-
-//ci: timeout=15m job-timeout=25 image-roles=essential,client
-
 package integration_test
 
 import (
@@ -16,6 +12,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/fault"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/memorylimit"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/testcontainers/testcontainers-go"
 	"maps"
 )
@@ -37,6 +34,7 @@ func memoryLeaseCleanup(t *testing.T, lease *fault.MemoryLimitLease) {
 // on OSD and MON targets. A bounded allocator produces local reclaim events;
 // a separate hard ceiling kills the daemon, then explicit restart recovers it.
 func TestMemoryLimitLiveDaemons(t *testing.T) {
+	testgate.Docker(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Minute)
 	defer cancel()
 	image, opts := harness.IntegrationImages(t)
@@ -223,6 +221,7 @@ func TestMemoryLimitLiveDaemons(t *testing.T) {
 }
 
 func TestMemoryLimitRestoreAfterSupervisorDeath(t *testing.T) {
+	testgate.Docker(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Minute)
 	defer cancel()
 	image, opts := harness.IntegrationImages(t)

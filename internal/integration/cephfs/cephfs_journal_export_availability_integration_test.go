@@ -1,7 +1,3 @@
-//go:build all || (integration && (!ci || (ci_short && (!ci_batch || ci_batch_cephfs_clients))))
-
-//ci: timeout=45m job-timeout=55 image-roles=essential,client,cephfs,rbd-aux,rgw
-
 package cephfs_test
 
 import (
@@ -15,6 +11,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/testcontainers/testcontainers-go"
 )
 
@@ -27,6 +24,7 @@ import (
 // no image is invented; when it is present the export is still not attempted
 // by this slice and the receipt says so.
 func TestCephFSJournalExportToolAvailability(t *testing.T) {
+	testgate.Docker(t)
 	testCephFSJournalExportToolAvailability(t)
 }
 

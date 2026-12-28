@@ -1,35 +1,52 @@
-//go:build all || (integration && topology && (!ci || (ci_topology && (!ci_batch || ci_batch_regional_zones))))
-
-//ci: timeout=45m job-timeout=60 image-roles=essential,client
-
 package integration_test
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
+)
 
 func TestRegionalZoneTopology(t *testing.T) {
+	testgate.Docker(t)
 	testRegionalZoneTopology(t)
 }
 
 func TestRegionalZoneFailedSetup(t *testing.T) {
+	testgate.Docker(t)
 	testRegionalZoneFailedSetup(t)
 }
 
 func TestRegionalZoneRouteOwnership(t *testing.T) {
+	testgate.Docker(t)
 	testRegionalZoneRouteOwnership(t)
 }
 
 func TestRegionalZoneAttachmentDrift(t *testing.T) {
+	testgate.Docker(t)
 	testRegionalZoneAttachmentDrift(t)
 }
 
 func TestRegionalZonePoolAndVolumeMonitor(t *testing.T) {
+	testgate.Docker(t)
 	testRegionalZonePoolAndVolumeMonitor(t)
 }
 
-func TestRegionalZoneFailover(t *testing.T) { testRegionalZoneFailover(t) }
+func TestRegionalZoneFailover(t *testing.T) {
+	testgate.Docker(t)
+	testRegionalZoneFailover(t)
+}
 
-func TestRegionalZoneLeaseOwnership(t *testing.T) { testRegionalZoneLeaseOwnership(t) }
+func TestRegionalZoneLeaseOwnership(t *testing.T) {
+	testgate.Docker(t)
+	testRegionalZoneLeaseOwnership(t)
+}
 
-func TestRegionalZoneMonitorAddress(t *testing.T) { testRegionalZoneMonitorAddress(t) }
+func TestRegionalZoneMonitorAddress(t *testing.T) {
+	testgate.Docker(t)
+	testRegionalZoneMonitorAddress(t)
+}
 
-func TestRegionalZoneMonitorStartFailure(t *testing.T) { testRegionalZoneMonitorStartFailure(t) }
+func TestRegionalZoneMonitorStartFailure(t *testing.T) {
+	testgate.Docker(t)
+	testRegionalZoneMonitorStartFailure(t)
+}

@@ -1,13 +1,10 @@
-//go:build all || (integration && features && (!ci || (ci_short && (!ci_batch || ci_batch_cephfs_fixtures_admin))))
-
-//ci: timeout=60m job-timeout=70 image-roles=essential,client,cephfs
-
 package cephfs_test
 
 import (
 	"testing"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 )
 
 // This executable recipe intentionally composes public Ceph commands for the
@@ -16,6 +13,7 @@ import (
 // client to verify the fixture. Raw commands must be fenced from outside users.
 // After a raw retention/recreation, old typed handles never adopt a new UUID.
 func TestCephFSRetainedSnapshotAndMetadataRecipe(t *testing.T) {
+	testgate.Docker(t)
 	for _, mode := range harness.NetworkModes(t, "host", "bridge") {
 		host, name := mode.Host, mode.Name
 		t.Run(name, func(t *testing.T) { testCephFSRetainedSnapshotAndMetadataRecipe(t, host) })

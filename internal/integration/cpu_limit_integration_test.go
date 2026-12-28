@@ -1,7 +1,3 @@
-//go:build all || (integration && (!ci || (ci_recovery && (!ci_batch || ci_batch_cpu_limit))))
-
-//ci: timeout=30m job-timeout=40 image-roles=essential,client
-
 package integration_test
 
 import (
@@ -18,6 +14,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/fault"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusteraccess"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/moby/moby/api/types/container"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
@@ -65,6 +62,7 @@ func cpuLimitDocker(t *testing.T, ctx context.Context) *testcontainers.DockerCli
 // container generation and the lease's kernel reading, and the MON keeps
 // answering while it is limited.
 func TestCPULimitRestoresAdmittedBaselines(t *testing.T) {
+	testgate.Docker(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
 	defer cancel()
 	docker := cpuLimitDocker(t, ctx)
@@ -258,6 +256,7 @@ func readCPULimitUsage(t *testing.T, ctx context.Context, target testcontainers.
 // back byte for byte from an independent client. Latency is logged, not
 // asserted: it depends on the runner.
 func TestCPULimitThrottlesALiveOSD(t *testing.T) {
+	testgate.Docker(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Minute)
 	defer cancel()
 	docker := cpuLimitDocker(t, ctx)

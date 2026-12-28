@@ -1,5 +1,3 @@
-//go:build all || integration
-
 package integration_test
 
 import "github.com/JSYoo5B/ceph-testcontainers-go/ceph/finalize"
