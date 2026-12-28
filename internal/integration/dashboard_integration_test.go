@@ -26,6 +26,18 @@ func TestDashboardOwnedHTTPS(t *testing.T) {
 	}
 }
 
+func TestDashboardStoredCertificate(t *testing.T) {
+	for _, mode := range harness.NetworkModes(t, "bridge", "host") {
+		t.Run(mode.Name, func(t *testing.T) {
+			var opts []testcontainers.ContainerCustomizer
+			if mode.Host {
+				opts = append(opts, ceph.WithHostNetwork())
+			}
+			testDashboardStoredCertificate(t, opts...)
+		})
+	}
+}
+
 func TestDashboardEssentialMGRRefused(t *testing.T) {
 	testDashboardEssentialMGRRefused(t)
 }
