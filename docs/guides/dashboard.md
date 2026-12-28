@@ -116,6 +116,21 @@ username, password := d.Credentials()
   check.
   A failover changes the URL; there is no invariant URL. A standby answers
   every request with `303 See Other` to the active manager's root URL.
+- **A cluster that already has a Dashboard.** The module reads its
+  certificate, key and listener options when a manager loads it. A listener
+  that already serves keeps them until its manager restarts. `Start`
+  therefore replaces a stored certificate and key while the module is
+  disabled. When the module was enabled as well, `Start` disables and enables
+  it, which restarts every manager. A cluster that stores no complete pair,
+  such as a new one, gets no such restart. `Restore` restarts the managers in
+  the same way whenever the module was enabled before `Start`, so that no
+  listener keeps the fixture's certificate: the listeners return with the
+  stored certificate, or stay closed when none was stored. They answer some
+  seconds after `Restore` returns. `Start` refuses a certificate or key that
+  is stored for one registered manager alone
+  (`ceph dashboard set-ssl-certificate <manager>`) with
+  `ceph.ErrInvalidRequest` before any change, because that manager prefers it
+  to the installed one.
 - **Sessions.** A session token is signed with the module's key, which all
   managers share: a token issued by one manager is accepted by the next
   active one. At every login the module records the account and its session
@@ -125,7 +140,8 @@ username, password := d.Credentials()
 - **Ownership.** The module's enabled state and the host-mode listener
   options are held through `override` handles, so a second `Start` or an
   `override.SetMGRModule` of the module is refused while a Dashboard is
-  active. The certificate and key are the module's cluster-wide config-keys;
+  active. In turn, `Start` fails while another handle holds the module, before
+  it changes a stored certificate, a key or a listener option. The certificate and key are the module's cluster-wide config-keys;
   `Restore` puts back what was stored before `Start` only when they still
   hold the installed certificate, and refuses an outside edit, as the
   override handles do for the module and options. An existing account of the
