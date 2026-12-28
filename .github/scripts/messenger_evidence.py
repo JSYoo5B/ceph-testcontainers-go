@@ -65,7 +65,7 @@ Usage (Go 1.26+ and Python):
     python3 .github/scripts/messenger_evidence.py --output mapping.json
 
     # Run the case on an authorized Linux runner with the selected images.
-    go test -tags=all -count=1 -timeout=25m -json \
+    go test -count=1 -timeout=25m -json \
       -run '^TestTargetedCommandRecipe$' ./internal/integration > native-events.jsonl
     python3 .github/scripts/messenger_evidence.py \
       --events native-events.jsonl --expected-cohort cohort.json \
@@ -90,35 +90,6 @@ The validator checks:
 Reports keep unexecuted_bindings when nothing ran, always list unmapped
 declarations, and set wire and consumer implementation claims to false. The
 unit tests are synthetic offline controls, not stored native receipts.
-
-Scenario history join (scenario_history.py). Tagged-runtime normalization adds a
-messenger field when the compiled inventory or retained log selects a mapped
-case; other profiles record not_selected without indexing or conversion. It runs
-no native command: trusted go tool test2json converts the saved log (30 s limit,
-64 MiB input/output bounds), then this validator checks the events. Acceptance
-requires:
-  - successful job phases and owned cleanup;
-  - matching compile/native binary and build key, checked-out source file
-    hashes and the case's embedded source snapshot;
-  - each accepted selector in the validated nonempty, unique compiled test
-    inventory;
-  - receipt completion and any strict-completion check passing, exit code zero
-    and terminal classification passed; strict_completion is always recorded
-    (null when not required); timed_out, if supplied, must be false; missing
-    terminal fields are not success, and a valid log cannot override
-    contradictory native metadata;
-  - release, platform and image set from the separately saved pre-native image
-    preparation summary, with compiled Go and image platforms agreeing.
-States:
-  - accepted: validated native-state cases;
-  - unexecuted: failed, canceled, skipped or incomplete jobs (mapping kept);
-  - unsupported_cohort: unsupported pinned release;
-  - invalid: inconsistent or missing case/source/build/cohort evidence;
-  - not_recorded: older rows without the field (never backfilled).
-A passing scenario never makes a missing receipt accepted, and case states never
-rewrite the scenario outcome or failure category. Summaries count attempts by
-case-evidence status, not unique declaration coverage or a new release/platform
-qualification.
 """
 import argparse
 import hashlib

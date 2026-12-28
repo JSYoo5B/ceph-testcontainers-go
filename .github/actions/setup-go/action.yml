@@ -1,0 +1,41 @@
+name: Set up Go
+description: Install Go and restore the module and build caches that periodic.yml saves once a week
+inputs:
+  go-version:
+    default: '1.26.x'
+outputs:
+  path:
+    value: |
+      ~/go/pkg/mod
+      ~/.cache/go-build
+  key:
+    value: ${{ steps.key.outputs.prefix }}${{ steps.key.outputs.week }}
+  exact:
+    description: Whether this week's cache exists already
+    value: ${{ steps.cache.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@v7
+      id: go
+      with:
+        go-version: ${{ inputs.go-version }}
+        check-latest: true
+        cache: false
+    - id: key
+      shell: bash
+      env:
+        PREFIX: go-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}-
+      run: |
+        echo "prefix=$PREFIX" >> "$GITHUB_OUTPUT"
+        echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+        # A failed request to the module proxy falls back to the module's origin.
+        echo 'GOPROXY=https://proxy.golang.org|direct' >> "$GITHUB_ENV"
+    - uses: actions/cache/restore@v6
+      id: cache
+      with:
+        path: |
+          ~/go/pkg/mod
+          ~/.cache/go-build
+        key: ${{ steps.key.outputs.prefix }}${{ steps.key.outputs.week }}
+        restore-keys: ${{ steps.key.outputs.prefix }}

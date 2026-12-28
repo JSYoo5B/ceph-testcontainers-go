@@ -1,18 +1,5 @@
 version: "2"
 
-run:
-  # Integration and optional consumer tests compile only with these tags.
-  build-tags:
-    - all
-    - goceph
-    - native_regression
-    - cephfs_fuse
-    - osd_encrypted_store
-    - role_images
-    - ci_optional
-    - ci_batch_role_routing
-    - ci_batch_role_mirror_refresh
-
 linters:
   default: standard
   settings:

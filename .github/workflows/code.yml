@@ -1,10 +1,9 @@
 name: Code checks
 
-# A skipped job can supersede a required result on a text edit.
-# After retargeting, reopen the PR or push a commit to check the new base.
+# Everything that needs no Docker. A pull request that changes only documents
+# runs the tests that read them, Unit tests and CI scripts, and skips the rest.
+# There is no push trigger: the pull request has tested the commit it merges.
 on:
-  push:
-    branches: [develop, main, 'support/**']
   pull_request:
     branches: [develop, main, 'support/**']
     types: [opened, synchronize, reopened]
@@ -16,48 +15,94 @@ on:
 permissions:
   contents: read
 
-env:
-  # A failed request to the module proxy, such as a reset HTTP/2 stream,
-  # falls back to the module's origin; go.sum verifies either source.
-  GOPROXY: 'https://proxy.golang.org|direct'
-
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
+  group: code-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
-# Go jobs restore the module cache that the Plan job of tagged-runtime.yml
-# saves after downloading every module. Build caches are shared by exact Go
-# version; only default-branch vulnerability checks fill a missing one here.
 jobs:
-  # Decides whether a pull request changes only documentation that no skippable check
-  # reads (see docs/contributing/ci.md). The jobs below stay in every run
-  # because their names are required status checks; they skip themselves
-  # instead, and a skipped job reports success. Anything but an explicit
-  # docs_only=true, including a failure of this job, runs every check.
+  # The jobs below are required checks, so they appear in every run. A skipped
+  # job counts as passed.
   changes:
-    name: Detect documentation-only changes
+    name: Changed files
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       docs_only: ${{ steps.classify.outputs.docs_only }}
     steps:
+      # A pull request is checked out as its merge with the base, HEAD^1.
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Classify the changed files
+          fetch-depth: 2
+      # git_flow.py evidence compares this note with the tree of the merge.
+      - name: Note the tested tree
+        run: echo "::notice title=Tested tree::$(git rev-parse 'HEAD^{tree}')"
+      - name: Look for anything but documents
         id: classify
-        env:
-          EVENT: ${{ github.event_name }}
-          BASE: ${{ github.base_ref == 'develop' && github.event.pull_request.base.sha || '' }}
-          FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
+        if: github.base_ref == 'develop'
         run: |
-          if [ "$EVENT" = pull_request ] && [ -n "$BASE" ]; then
-            git fetch --no-tags --depth=1 origin "$BASE" || true
+          git diff --name-only --no-renames HEAD^1 HEAD | tee changed.txt
+          if [ -s changed.txt ] && ! grep -qvE '\.md$|^LICENSE$' changed.txt; then
+            echo docs_only=true >> "$GITHUB_OUTPUT"
           fi
-          python3 .github/scripts/docs_only.py --event "$EVENT" --base "$BASE" --fork "$FORK"
 
   unit:
     name: Unit tests
+    needs: changes
+    if: ${{ github.event_name != 'schedule' && !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-go
+      - run: make test
+
+  race:
+    name: Race detector
+    needs: changes
+    if: ${{ github.event_name != 'schedule' && !cancelled() && needs.changes.outputs.docs_only != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-go
+      - run: make race
+
+  lint:
+    name: Lint
+    needs: changes
+    if: ${{ github.event_name != 'schedule' && !cancelled() && needs.changes.outputs.docs_only != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-go
+      - run: make vet
+      - run: make compile-check
+      # The pinned release comes from a verified cached archive, so the lint
+      # step makes no download (issue 647).
+      - name: Install golangci-lint
+        uses: ./.github/actions/golangci-lint
+        with:
+          version: v2.15.0
+          sha256: 9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea
+      - name: golangci-lint
+        uses: golangci/golangci-lint-action@v9
+        with:
+          install-mode: none
+          args: --timeout=15m
+
+  # Also for documents: the tests compare some of them with the source.
+  scripts:
+    name: CI scripts
     needs: changes
     if: ${{ github.event_name != 'schedule' && !cancelled() }}
     runs-on: ubuntu-24.04
@@ -66,147 +111,14 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v7
-        with:
-          go-version: '1.26.x'
-          check-latest: true
-          cache: false
-      - name: Restore the Go module cache
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/go/pkg/mod
-          key: go-modules-${{ runner.os }}-${{ hashFiles('go.sum') }}
-      - name: Run host unit tests
-        run: make test
-      - name: Run code-only tagged helpers
-        if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
-        env:
-          CGO_ENABLED: '0'
-        run: python3 .github/scripts/tag_scenarios.py code --directory artifacts/tag-code
-      - name: Save code-only results
-        if: ${{ always() && needs.changes.outputs.docs_only != 'true' }}
-        uses: actions/upload-artifact@v7
-        with:
-          retention-days: ${{ job.status == 'failure' && 14 || 7 }}
-          name: code-tag-helpers
-          path: artifacts/tag-code/
-          if-no-files-found: warn
-
-  race:
-    name: Race detector
-    needs: changes
-    if: ${{ github.event_name != 'schedule' && !cancelled() && needs.changes.outputs.docs_only != 'true' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@v7
-        with:
-          go-version: '1.26.x'
-          check-latest: true
-          cache: false
-      - name: Restore the Go module cache
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/go/pkg/mod
-          key: go-modules-${{ runner.os }}-${{ hashFiles('go.sum') }}
-      - name: Run race detector
-        run: make race
-
-  static:
-    name: Vet, compile and CI tooling
-    needs: changes
-    if: ${{ github.event_name != 'schedule' && !cancelled() && needs.changes.outputs.docs_only != 'true' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    env:
-      CGO_ENABLED: '0'
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@v7
-        with:
-          go-version: '1.26.x'
-          check-latest: true
-          cache: false
-      - name: Restore the Go module cache
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/go/pkg/mod
-          key: go-modules-${{ runner.os }}-${{ hashFiles('go.sum') }}
-      - name: Vet Go packages
-        run: make vet
-      # The pinned release comes from a verified cached archive, so the lint
-      # step makes no download (issue 647).
-      - name: Install the pinned linter
-        uses: ./.github/actions/golangci-lint
-        with:
-          version: v2.15.0
-          sha256: 9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea
-      - name: Lint Go packages with the configured build tags
-        uses: golangci/golangci-lint-action@v9
-        with:
-          install-mode: none
-          args: --timeout=15m
-      - name: Compile all and explicit optional tags without Docker
-        run: make tag-compile
-      - name: Check CI selection, image, cleanup and completion tooling without Docker
-        run: |
-          python3 -m unittest discover -s .github/scripts -p 'test_*.py' -v
-          python3 -m unittest discover -s scripts/desktop -p 'test_*.py' -v
-      # Parses every workflow as YAML and resolves reusable-workflow calls,
-      # which the regex-based tooling tests above cannot. actionlint does not
-      # know job.check_run_id or the cache-mode key yet; the Unit tests job
-      # checks every cache-mode value (internal/tools/workflowcheck).
-      - name: Lint workflow syntax and reusable-workflow calls
-        run: >-
-          go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
-          -shellcheck= -pyflakes=
-          -ignore 'property "check_run_id" is not defined'
-          -ignore 'unexpected key "cache-mode" for "(workflow|job)" section'
-      - name: Check supplied-image Linux consumer harness without Docker
-        run: python3 -m unittest discover -s internal/integration/goceph -p test_run.py -v
-
-  tag-coverage:
-    name: Compiled tag coverage and helpers
-    needs: changes
-    if: ${{ github.event_name != 'schedule' && !cancelled() && needs.changes.outputs.docs_only != 'true' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    env:
-      CGO_ENABLED: '0'
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@v7
-        with:
-          go-version: '1.26.x'
-          check-latest: true
-          cache: false
-      - name: Restore the Go module cache
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/go/pkg/mod
-          key: go-modules-${{ runner.os }}-${{ hashFiles('go.sum') }}
-      - name: Verify the full compiled all, category and batch partition
-        run: python3 .github/scripts/tag_scenarios.py plan --verify --output artifacts/tag-plan.json
-      - name: Save compiled coverage
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          retention-days: ${{ job.status == 'failure' && 14 || 7 }}
-          name: code-tag-coverage
-          path: artifacts/tag-plan.json
-          if-no-files-found: warn
+      - uses: ./.github/actions/setup-go
+      - run: make python
+      - run: make actionlint
 
   # govulncheck with the module's minimum and the current Go release, for
-  # every platform and tag set that make vulncheck lists. Docker-free.
+  # every platform that make vulncheck lists. Docker-free.
   vulncheck:
-    name: Vulnerability check (Go ${{ matrix.go }})
+    name: Vulnerabilities (${{ matrix.name }})
     needs: changes
     # A matrix job skipped by a job-level condition might report under its
     # unexpanded name, which would leave the required check pending. The job
@@ -217,52 +129,25 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        go: ['1.26.x', '1.27.x']
+        include:
+          - {name: oldest Go, go: 1.26.x}
+          - {name: latest Go, go: 1.27.x}
     steps:
-      - if: ${{ needs.changes.outputs.docs_only != 'true' }}
+      - if: needs.changes.outputs.docs_only != 'true'
         uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - if: ${{ needs.changes.outputs.docs_only != 'true' }}
-        uses: actions/setup-go@v7
-        id: go
+      - if: needs.changes.outputs.docs_only != 'true'
+        uses: ./.github/actions/setup-go
         with:
           go-version: ${{ matrix.go }}
-          check-latest: true
-          cache: false
-      - name: Restore the Go module cache
-        if: ${{ needs.changes.outputs.docs_only != 'true' }}
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/go/pkg/mod
-          key: go-modules-${{ runner.os }}-${{ hashFiles('go.sum') }}
-      - name: Restore the Go build cache
-        if: ${{ needs.changes.outputs.docs_only != 'true' }}
-        id: build_cache
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/.cache/go-build
-          key: go-build-vuln-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
-      - name: Scan source and required modules
-        if: ${{ needs.changes.outputs.docs_only != 'true' }}
+      - if: needs.changes.outputs.docs_only != 'true'
         run: make vulncheck VULNCHECK_DIR=artifacts/vulncheck
-      # Scans save only their own build objects on the default branch.
-      # Plan owns the runtime key, even on a simultaneous cold miss.
-      - name: Save the Go build cache
-        if: >-
-          needs.changes.outputs.docs_only != 'true' &&
-          steps.build_cache.outputs.cache-hit != 'true' &&
-          github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-        continue-on-error: true
-        uses: actions/cache/save@v6
-        with:
-          path: ~/.cache/go-build
-          key: go-build-vuln-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
       - name: Save the scans
-        if: ${{ always() && needs.changes.outputs.docs_only != 'true' }}
+        if: always() && needs.changes.outputs.docs_only != 'true'
         uses: actions/upload-artifact@v7
         with:
-          retention-days: ${{ job.status == 'failure' && 14 || 7 }}
-          name: vulncheck-go-${{ matrix.go }}
+          name: Vulnerabilities (${{ matrix.name }})
           path: artifacts/vulncheck/*.json
+          retention-days: 14
           if-no-files-found: warn

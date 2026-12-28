@@ -23,7 +23,7 @@ concurrency:
 
 jobs:
   collect:
-    name: Collect structural review evidence
+    name: Collect metrics
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
@@ -32,7 +32,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Classify structural review eligibility
+      - name: Look for changed library code
         id: scope
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
@@ -56,13 +56,13 @@ jobs:
           path: ~/go/pkg/mod
           key: go-modules-${{ runner.os }}-${{ hashFiles('go.sum') }}
       # The same pinned linter as Code checks' lint step.
-      - name: Install the pinned linter
+      - name: Install golangci-lint
         if: steps.scope.outputs.eligible == 'true'
         uses: ./.github/actions/golangci-lint
         with:
           version: v2.15.0
           sha256: 9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea
-      - name: Collect report-only structural review evidence
+      - name: Measure
         id: structural
         if: steps.scope.outputs.eligible == 'true'
         continue-on-error: true
@@ -72,7 +72,7 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha }}
           MERGE_BASE: ${{ steps.scope.outputs.merge_base }}
         run: python3 .github/scripts/structural_review.py --base "$MERGE_BASE" --head "$HEAD" --target-base "$BASE" --output "$RUNNER_TEMP/structural-review"
-      - name: Save structural review evidence
+      - name: Save the evidence
         if: ${{ always() && steps.structural.outcome != 'skipped' }}
         continue-on-error: true
         uses: actions/upload-artifact@v7

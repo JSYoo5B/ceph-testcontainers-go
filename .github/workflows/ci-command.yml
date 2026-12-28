@@ -1,492 +1,130 @@
 name: CI command
+run-name: "#${{ github.event.issue.number || github.event.pull_request.number }}"
 
-# A pull request comment line "/ci run <batch|profile>... [on <release|all>]"
-# runs the named runtime batches on the pull request's head commit. An exact
-# historical patch after "on" runs in Historical, everything else in Scenarios.
-# Default pull request CI, pushes to develop and the ci:full and
-# ci:selected-batches labels are unchanged by it.
+# "/ci" comments on a pull request, and the status "Required requested CI" that
+# branch rules require. .github/scripts/ci_command.py explains the commands.
 #
-# "/ci require", "/ci retry" and "/ci drop" take the same selection and also
-# change what the fixed commit status "Required requested CI" requires of
-# the pull request. Register records the change, Report records the result
-# of the run and Gate publishes the status; requested-ci-gate.yml publishes
-# it for every other pull request event. The three never check out the pull
-# request, and Scenarios and Historical, which run it, have no token that can
-# write a comment or a status.
-#
-# issue_comment runs this file and its scripts from the default branch.
-# Native Command and Report check out only the default branch; Validate and the
-# runtime jobs check out the recorded head commit with a read-only token, a
-# cache token that can restore but never save, and no persisted
-# credentials. Pull requests from forks are refused before any of their code
-# is checked out.
-#
-# The jobs of an issue_comment run belong to the default branch's commit, so
-# Acknowledge and Report set a commit status on the head commit to show the
-# result on the pull request, and Report replies with the run link. Both set
-# the same context, which Validate names after the comment, so every command
-# has its own status even when another command selects the same batches.
+# Both events run this file and its script from the default branch. Only Run
+# executes the pull request, with a token that can read the repository and
+# restore caches, nothing else.
 on:
   issue_comment:
     types: [created]
-  workflow_dispatch:
-    inputs:
-      structural_report_run:
-        description: 'Completed PR structural evidence run whose report should be republished'
-        required: true
-        type: string
-      structural_report_attempt:
-        description: 'Source structural evidence run attempt'
-        type: string
-        default: '1'
+  pull_request_target:
+    types: [opened, synchronize, reopened]
 
 permissions: {}
 
-env:
-  # A failed request to the module proxy, such as a reset HTTP/2 stream,
-  # falls back to the module's origin; go.sum verifies either source.
-  GOPROXY: 'https://proxy.golang.org|direct'
-
 jobs:
-  command:
-    name: Command
-    if: github.event_name == 'issue_comment' && github.event.issue.pull_request && contains(github.event.comment.body, '/ci')
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      pull-requests: read
-    outputs:
-      command: ${{ steps.authorize.outputs.command }}
-      accepted: ${{ steps.authorize.outputs.accepted }}
-      reply: ${{ steps.authorize.outputs.reply }}
-      sha: ${{ steps.authorize.outputs.sha }}
-      verb: ${{ steps.authorize.outputs.verb }}
-      request: ${{ steps.authorize.outputs.request }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      # The head commit is read once, here, and every later job uses it.
-      # superseded_ci.py takes the time of the read from this step's name.
-      - name: Read the pull request and its head commit
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PULL_NUMBER: ${{ github.event.issue.number }}
-        run: |
-          if ! gh api "repos/$GITHUB_REPOSITORY/pulls/$PULL_NUMBER" > "$RUNNER_TEMP/pull.json"; then
-            : > "$RUNNER_TEMP/pull.json"
-          fi
-      - name: Authorize and parse the command
-        id: authorize
-        run: python3 .github/scripts/ci_command.py authorize --event "$GITHUB_EVENT_PATH" --pull "$RUNNER_TEMP/pull.json" --github-output "$GITHUB_OUTPUT"
-
-  validate:
-    name: Validate
-    needs: command
-    # drop names a selection as it was required; its names may no longer
-    # resolve, which is one reason to drop it.
-    if: needs.command.outputs.accepted == 'true' && needs.command.outputs.verb != 'drop'
-    # Runs the head commit's planner: restore only.
-    cache-mode: read
+  # A new commit has none of the results of the previous one.
+  push:
+    name: New commit
+    if: github.event_name == 'pull_request_target'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
-    outputs:
-      accepted: ${{ steps.select.outputs.accepted }}
-      reply: ${{ steps.select.outputs.reply }}
-      profiles: ${{ steps.select.outputs.profiles }}
-      releases: ${{ steps.select.outputs.releases }}
-      historical: ${{ steps.select.outputs.historical }}
-      batches: ${{ steps.select.outputs.batches }}
-      key: ${{ steps.select.outputs.key }}
-      context: ${{ steps.select.outputs.context }}
+      actions: write
+      pull-requests: read
+      statuses: write
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-          path: trusted
+          ref: ${{ github.event.repository.default_branch }}
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          PULL: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 .github/scripts/ci_command.py push --pull "$PULL" --sha "$HEAD_SHA"
+
+  accept:
+    name: Plan
+    if: github.event_name == 'issue_comment' && github.event.issue.pull_request && contains(github.event.comment.body, '/ci ')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+      statuses: write
+    outputs:
+      sha: ${{ steps.accept.outputs.sha }}
+      plans: ${{ steps.accept.outputs.plans }}
+    steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-          ref: ${{ needs.command.outputs.sha }}
+      - uses: ./.github/actions/test-times
+      # Read as text to find test names. Nothing in it is executed here.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          ref: refs/pull/${{ github.event.issue.number }}/head
           path: head
-      - uses: actions/setup-go@v7
-        with:
-          go-version: '1.26.x'
-          check-latest: true
-          cache: false
-      - name: Restore the Go module cache
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/go/pkg/mod
-          key: go-modules-${{ runner.os }}-${{ hashFiles('head/go.sum') }}
-      # The head commit's own planner names its batches and releases. A head
-      # that predates the vocabulary command is refused by the next step.
-      - name: List the batches and releases of the head commit
-        continue-on-error: true
-        working-directory: head
-        run: python3 .github/scripts/tag_scenarios.py vocabulary --output "$RUNNER_TEMP/vocabulary.json"
-      - name: Resolve every name or refuse the command
-        id: select
-        env:
-          COMMAND_REQUEST: ${{ needs.command.outputs.request }}
-        run: python3 trusted/.github/scripts/ci_command.py select --request "$COMMAND_REQUEST" --vocabulary "$RUNNER_TEMP/vocabulary.json" --github-output "$GITHUB_OUTPUT"
-
-  # Records a require, retry or drop command in the pull request's ledger
-  # and publishes the status. A retry whose names no longer resolve is
-  # recorded as blocked; a require with unknown names changes nothing and is
-  # answered by Report.
-  #
-  # Every job that publishes "Required requested CI" is in this one
-  # concurrency group, here and in requested-ci-gate.yml, so no evaluation
-  # publishes from a ledger that another job is changing. GitHub keeps one
-  # waiting job per group: a waiting evaluation that is replaced loses
-  # nothing, because the next one reads every ledger again, and a waiting
-  # Register that is replaced is reported by Report as not confirmed.
-  register:
-    name: Register
-    needs: [command, validate]
-    if: >-
-      !cancelled() && needs.command.outputs.accepted == 'true'
-      && (needs.command.outputs.verb == 'drop'
-      || (needs.command.outputs.verb == 'require' && needs.validate.outputs.accepted == 'true')
-      || (needs.command.outputs.verb == 'retry' && needs.validate.result == 'success'))
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      pull-requests: write
-      statuses: write
-    concurrency:
-      group: required-requested-ci
-      cancel-in-progress: false
-    outputs:
-      attempt: ${{ steps.register.outputs.attempt }}
-      run: ${{ steps.register.outputs.run }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - name: Record the command and publish the status
-        id: register
+      - id: accept
         env:
           GH_TOKEN: ${{ github.token }}
-          COMMAND_REQUEST: ${{ needs.command.outputs.request }}
-          RESOLVED: ${{ needs.validate.outputs.accepted == 'true' }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: >-
-          python3 .github/scripts/required_ci.py register
-          --request "$COMMAND_REQUEST" --resolved "$RESOLVED" --run-url "$RUN_URL"
-          --github-output "$GITHUB_OUTPUT"
-      # A failed job does not fail the status: the commit would keep the
-      # status it has. Whatever stopped the step above, before or after it
-      # started, the commit that started this job must not stay green.
-      - name: Withdraw the status when the evaluation did not finish
-        if: always() && steps.register.outputs.settled != 'true' && needs.command.outputs.sha != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          HEAD_SHA: ${{ needs.command.outputs.sha }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: >-
-          gh api "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA"
-          -f state=error -f context='Required requested CI' -f target_url="$RUN_URL"
-          -f description='The evaluation did not finish; run the Requested CI gate again' > /dev/null
+        run: python3 .github/scripts/ci_command.py accept --head-directory head
 
-  # Decides whether the runtime jobs start: not when a push has replaced the
-  # recorded commit. superseded_ci.py finds the runs of earlier heads by this
-  # job's name, so the job that makes the check must be the one that has it,
-  # and every job that records something must come before it or use always().
-  acknowledge:
-    name: 'Acknowledge #${{ github.event.issue.number }} ${{ needs.command.outputs.sha }}'
-    needs: [command, validate, register]
-    if: >-
-      !cancelled() && needs.validate.outputs.accepted == 'true'
-      && (needs.command.outputs.verb == 'run' || needs.register.outputs.run == 'true')
+  # Its name tells the push job above which commit this run tests. It looks at
+  # the head itself, in case that push came before the name was visible.
+  commit:
+    name: Commit ${{ needs.accept.outputs.sha }}
+    needs: accept
+    if: needs.accept.outputs.plans != '' && needs.accept.outputs.plans != '[]'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
       pull-requests: read
-      statuses: write
     outputs:
-      current: ${{ steps.head.outputs.current }}
+      current: ${{ steps.current.outputs.current }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Check that no push has replaced the commit
-        id: head
+      - id: current
         env:
           GH_TOKEN: ${{ github.token }}
-          COMMAND_REQUEST: ${{ needs.command.outputs.request }}
-        run: python3 .github/scripts/superseded_ci.py check --request "$COMMAND_REQUEST" --github-output "$GITHUB_OUTPUT"
-      - name: Mark the head commit pending
-        if: steps.head.outputs.current == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          HEAD_SHA: ${{ needs.command.outputs.sha }}
-          STATUS_CONTEXT: ${{ needs.validate.outputs.context }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: >-
-          gh api "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA"
-          -f state=pending -f context="$STATUS_CONTEXT" -f target_url="$RUN_URL"
-          -f description='CI command running' > /dev/null
+          PULL: ${{ github.event.issue.number }}
+          HEAD_SHA: ${{ needs.accept.outputs.sha }}
+        run: python3 .github/scripts/ci_command.py current --pull "$PULL" --sha "$HEAD_SHA"
 
-  # One caller per release. A repeated command for the same head commit,
-  # batches and release waits for the run in progress instead of cancelling
-  # it; GitHub keeps one waiting caller per group, so a third identical
-  # command replaces the waiting one. The group names the selection, not the
-  # comment, while the commit status context names the comment.
-  #
-  # A command that changes the requirements runs only after Register has
-  # recorded it as the selection's attempt. A push cancels the runs of the
-  # earlier heads through superseded-ci.yml, running or waiting.
-  runtime:
-    name: Scenarios ${{ matrix.release }}
-    needs: [command, validate, register, acknowledge]
-    if: "!cancelled() && needs.acknowledge.outputs.current == 'true' && needs.validate.outputs.releases != '[]'"
+  run:
+    name: ${{ matrix.plan.name }}
+    needs: [accept, commit]
+    if: needs.commit.outputs.current == 'true'
     permissions:
       contents: read
-    # The called workflow can never save, whatever its jobs declare: an
-    # explicit write there would stop the run from starting.
     cache-mode: read
     strategy:
       fail-fast: false
       matrix:
-        release: ${{ fromJSON(needs.validate.outputs.releases) }}
-    concurrency:
-      group: ci-command-${{ needs.validate.outputs.key }}-${{ matrix.release }}
-      cancel-in-progress: false
-    uses: ./.github/workflows/tagged-runtime.yml
+        plan: ${{ fromJSON(needs.accept.outputs.plans) }}
+    uses: ./.github/workflows/run-tests.yml
     with:
-      category: selected
-      profiles: ${{ needs.validate.outputs.profiles }}
-      check_name: CI command
-      retry_stalls: true
-      release: ${{ matrix.release }}
-      ref: ${{ needs.command.outputs.sha }}
-      # The run belongs to the default branch, so a cache saved here from
-      # the unmerged head would be restored by every later default-branch and pull
-      # request run.
-      save_caches: false
+      plan: ${{ toJSON(matrix.plan) }}
+      ref: ${{ needs.accept.outputs.sha }}
 
-  # One job per historical patch and profile, with the scripts and the image
-  # catalogue of Periodic's targeted mode: the patch's aggregate image, its
-  # version check, its bug compatibility selection and the cleanup check.
-  # tagged-runtime.yml runs published role images, which most patches lack.
-  historical:
-    name: Historical ${{ matrix.cell.release }} ${{ matrix.cell.profile }}
-    needs: [command, validate, register, acknowledge]
-    if: "!cancelled() && needs.acknowledge.outputs.current == 'true' && needs.validate.outputs.historical != '[]'"
-    # Runs the head commit: restore only.
-    cache-mode: read
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    permissions:
-      contents: read
-    strategy:
-      fail-fast: false
-      max-parallel: 4
-      matrix:
-        cell: ${{ fromJSON(needs.validate.outputs.historical) }}
-    concurrency:
-      group: ci-command-${{ needs.validate.outputs.key }}-${{ matrix.cell.release }}-${{ matrix.cell.profile }}
-      cancel-in-progress: false
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-          ref: ${{ needs.command.outputs.sha }}
-      - uses: actions/setup-go@v7
-        id: go
-        with:
-          go-version: '1.26.x'
-          check-latest: true
-          cache: false
-      - name: Restore the Go module cache
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/go/pkg/mod
-          key: go-modules-${{ runner.os }}-${{ hashFiles('go.sum') }}
-      - name: Restore the Go build cache
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/.cache/go-build
-          key: go-build-runtime-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
-      - name: Freeze the patch, its image and the profile
-        env:
-          HEAD_SHA: ${{ needs.command.outputs.sha }}
-          PATCH: ${{ matrix.cell.release }}
-          IMAGE_SOURCE: ${{ matrix.cell.source }}
-          PROFILE: ${{ matrix.cell.profile }}
-        run: >-
-          python3 .github/scripts/periodic_selection.py --mode targeted
-          --source "$HEAD_SHA" --release "$PATCH" --image-source "$IMAGE_SOURCE"
-          --profiles "$PROFILE" --output artifacts/historical-plan.json
-      - name: Run the profile on the patch
-        env:
-          CGO_ENABLED: '0'
-        run: >-
-          python3 .github/scripts/periodic_execute.py execute
-          --plan artifacts/historical-plan.json --chunk 0 --directory artifacts/historical
-      - name: Save the plan and the evidence
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: historical-${{ matrix.cell.release }}-${{ matrix.cell.profile }}-${{ github.run_attempt }}
-          path: |
-            artifacts/historical-plan.json
-            artifacts/historical/
-            !artifacts/historical/**/compile/*.test
-          retention-days: 14
-          if-no-files-found: warn
-
-  # Runs after a refusal, a validation failure, a finished run and a
-  # cancelled one alike. It never re-runs anything. The reply to a run of a
-  # required selection starts with the ledger record of its result, which
-  # Gate then evaluates.
-  report:
+  finish:
     name: Report
-    needs: [command, validate, register, acknowledge, runtime, historical]
-    if: always() && needs.command.outputs.command == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      pull-requests: write
-      statuses: write
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - name: Write the reply
-        id: reply
-        env:
-          COMMAND_OUTPUTS: ${{ toJSON(needs.command.outputs) }}
-          VALIDATE_OUTPUTS: ${{ toJSON(needs.validate.outputs) }}
-          VALIDATE_RESULT: ${{ needs.validate.result }}
-          REGISTER_OUTPUTS: ${{ toJSON(needs.register.outputs) }}
-          REGISTER_RESULT: ${{ needs.register.result }}
-          CURRENT: ${{ needs.acknowledge.outputs.current }}
-          RUNTIME_RESULT: ${{ needs.runtime.result }}
-          HISTORICAL_RESULT: ${{ needs.historical.result }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: >-
-          python3 .github/scripts/ci_command.py report
-          --command-outputs "$COMMAND_OUTPUTS" --validate-outputs "$VALIDATE_OUTPUTS"
-          --validate-result "$VALIDATE_RESULT" --runtime-result "$RUNTIME_RESULT"
-          --historical-result "$HISTORICAL_RESULT"
-          --register-outputs "$REGISTER_OUTPUTS" --register-result "$REGISTER_RESULT"
-          --current "$CURRENT"
-          --run-url "$RUN_URL" --body "$RUNNER_TEMP/reply.md" --github-output "$GITHUB_OUTPUT"
-      - name: Set the commit status of the head commit
-        if: steps.reply.outputs.state != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          HEAD_SHA: ${{ needs.command.outputs.sha }}
-          STATUS_CONTEXT: ${{ needs.validate.outputs.context }}
-          STATUS_STATE: ${{ steps.reply.outputs.state }}
-          STATUS_DESCRIPTION: ${{ steps.reply.outputs.description }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: >-
-          gh api "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA"
-          -f state="$STATUS_STATE" -f context="$STATUS_CONTEXT" -f target_url="$RUN_URL"
-          -f description="$STATUS_DESCRIPTION" > /dev/null
-      - name: Reply on the pull request
-        if: steps.reply.outputs.post == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PULL_NUMBER: ${{ github.event.issue.number }}
-        run: gh api "repos/$GITHUB_REPOSITORY/issues/$PULL_NUMBER/comments" -F body=@"$RUNNER_TEMP/reply.md" > /dev/null
-
-  # Publishes the status once the result of a required selection is
-  # recorded, also after a failed or cancelled run. A result that Report
-  # could not record leaves the selection without evidence, which never
-  # passes.
-  gate:
-    name: Gate
-    needs: [command, register, report]
-    if: always() && needs.register.outputs.run == 'true'
+    needs: [accept, commit, run]
+    if: always() && needs.commit.result != 'skipped'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
-      pull-requests: write
+      actions: read
+      pull-requests: read
       statuses: write
-    concurrency:
-      group: required-requested-ci
-      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Publish the status of every open pull request
-        id: evaluate
-        env:
+      - env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 .github/scripts/required_ci.py evaluate --github-output "$GITHUB_OUTPUT"
-      # A failed job does not fail the status: the commit would keep the
-      # status it has. Whatever stopped the step above, before or after it
-      # started, the commit that started this job must not stay green.
-      - name: Withdraw the status when the evaluation did not finish
-        if: always() && steps.evaluate.outputs.settled != 'true' && needs.command.outputs.sha != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          HEAD_SHA: ${{ needs.command.outputs.sha }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: >-
-          gh api "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA"
-          -f state=error -f context='Required requested CI' -f target_url="$RUN_URL"
-          -f description='The evaluation did not finish; run the Requested CI gate again' > /dev/null
-
-  structural-source:
-    name: Locate structural source run
-    if: github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      actions: read
-    outputs:
-      sha: ${{ steps.source.outputs.sha }}
-    steps:
-      - name: Read the source head for delivery serialization
-        id: source
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SOURCE_RUN: ${{ inputs.structural_report_run }}
-        run: |
-          case "$SOURCE_RUN" in ''|*[!0-9]*) exit 1;; esac
-          REPORT_HEAD=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN" --jq .head_sha)
-          [[ "$REPORT_HEAD" =~ ^[0-9a-f]{40}$ ]] || exit 1
-          echo "sha=$REPORT_HEAD" >> "$GITHUB_OUTPUT"
-
-  # Only an authenticated maintainer dispatch enters this job. The chosen
-  # engine commit is explicit; artifacts never supply executable source.
-  structural-report:
-    name: Republish structural review
-    needs: structural-source
-    if: github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: read
-      pull-requests: write
-    concurrency:
-      group: structural-report-${{ needs.structural-source.outputs.sha }}
-      cancel-in-progress: false
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-          ref: ${{ github.sha }}
-      - name: Publish the retained current-head report
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SOURCE_RUN: ${{ inputs.structural_report_run }}
-          SOURCE_ATTEMPT: ${{ inputs.structural_report_attempt }}
-        run: >-
-          python3 .github/scripts/publish_structural_review.py
-          --run "$SOURCE_RUN" --attempt "$SOURCE_ATTEMPT"
+          PULL: ${{ github.event.issue.number }}
+          HEAD_SHA: ${{ needs.accept.outputs.sha }}
+          PLANS: ${{ needs.accept.outputs.plans }}
+        run: python3 .github/scripts/ci_command.py finish --pull "$PULL" --sha "$HEAD_SHA" --plans "$PLANS"
