@@ -13,12 +13,13 @@ rules require a PR, resolved conversations and zero approvals. The maintainer
 checks the review comment; GitHub does not enforce it through approval count.
 Use merge commits and the expected head SHA when merging. No rule grants a bypass.
 
-Every maintained branch requires the same checks: the
-[Code checks](ci.md#code-checks), `Integration tests` and
-`Required requested CI`. A pull request to `support/X.Y` must also be up to
-date. A pull request to `main` need not be, because its merge commits are not on
-`develop`; the [evidence](#publish-the-checked-commit) refuses a merge whose tree
-was not tested. The rules are written in `.github/scripts/git_flow.py`.
+Every maintained branch requires the [Code checks](ci.md#code-checks) and
+`Required requested CI`. `develop` also requires `Integration tests`, `main` and
+`support/X.Y` require `Release tests`, which cover every supported release. A
+pull request to `support/X.Y` must also be up to date. A pull request to `main`
+need not be, because its merge commits are not on `develop`; the
+[evidence](#publish-the-checked-commit) refuses a merge whose tree was not
+tested. The rules are written in `.github/scripts/git_flow.py`.
 
 ## Select and correct a candidate
 
@@ -113,7 +114,8 @@ run.
 
 ## Publish the checked commit
 
-Run the evidence command on the exact post-merge tip of the publication branch:
+Check out the exact post-merge tip of the publication branch and run the evidence
+command there. It reads from the files of that commit which jobs a release needs:
 
 ```sh
 python3 .github/scripts/git_flow.py evidence --branch main --sha <full-production-merge-sha>
@@ -121,9 +123,11 @@ python3 .github/scripts/git_flow.py evidence --branch support/1.2 --sha <full-su
 ```
 
 It requires that the commit is the tip of the branch and the merge of one pull
-request, that every required job passed on that pull request's head, and that
-the tree they tested is the tree of the merge. If `main` moved after the last
-run, the trees differ and the command refuses. Merge `main` into `develop` then
+request, that the newest runs for that pull request and target passed every
+required job and every topic on every supported release, and that the tree they
+tested is the tree of the merge. A run for another pull request or target with
+the same head does not count. If `main` moved after the last run, the trees
+differ and the command refuses. Merge `main` into `develop` then
 and promote again. Review failed attempts under
 [Preparing a release](releasing.md).
 

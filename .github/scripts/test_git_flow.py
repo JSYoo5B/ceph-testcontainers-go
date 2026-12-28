@@ -61,54 +61,96 @@ class Rules(unittest.TestCase):
 
 class Evidence(unittest.TestCase):
     def setUp(self):
-        self.tree, self.tip, self.parents = TREE, SHA, ["d" * 40, HEAD]
+        self.tree, self.tip, self.parents, self.here = TREE, SHA, ["d" * 40, HEAD], TREE
         self.pull = {"number": 5, "merged_at": "now", "merge_commit_sha": SHA, "base": {"ref": "main"}, "head": {"sha": HEAD}}
-        self.workflows = {}
-        for run, (workflow, (names, noting)) in enumerate(git_flow.RELEASE_CHECKS.items(), 1):
-            self.workflows[workflow] = {"id": run, "run_number": run, "head_sha": HEAD, "html_url": workflow,
-                                        "jobs": {name: "success" for name in (*names, noting)}, "tree": TREE}
-        for patch in (mock.patch.object(git_flow, "api", self.api), mock.patch("builtins.print")):
+        self.runs = []
+        self.code = self.add("code.yml", git_flow.CODE)
+        self.tests = self.add("tests.yml", ["Plan", git_flow.RELEASE, *git_flow.release_jobs()])
+        for patch in (mock.patch.object(git_flow, "api", self.api), mock.patch("builtins.print"),
+                      mock.patch.object(git_flow, "checked_out_tree", lambda: self.here)):
             patch.start()
             self.addCleanup(patch.stop)
 
+    def add(self, workflow, jobs, pull="#5 into main", conclusion="success"):
+        number = len(self.runs) + 1
+        self.runs.append({"id": number, "run_number": number, "head_sha": HEAD, "html_url": workflow, "workflow": workflow,
+                          "jobs": dict.fromkeys(jobs, conclusion), "note": TREE + " for " + pull})
+        return self.runs[-1]
+
     def api(self, path, pages=None):
-        if path.startswith("branches/"):
+        parts = path.split("?")[0].split("/")
+        if parts[0] == "branches":
             return {"commit": {"sha": self.tip}}
         if path.startswith("git/commits/"):
             return {"tree": {"sha": self.tree}, "parents": [{"sha": parent} for parent in self.parents]}
-        if path.startswith("commits/"):
+        if parts[0] == "commits":
             return [self.pull]
         if path.startswith("actions/workflows/"):
-            run = self.workflows.get(path.split("/")[2])
-            return [run] if run else []
-        number = int(path.split("/")[2]) if path.startswith("actions/runs/") else int(path.split("/")[1])
-        run = next(run for run in self.workflows.values() if run["id"] == number)
-        if path.startswith("actions/runs/"):
-            return [{"id": number, "name": name, "conclusion": conclusion} for name, conclusion in run["jobs"].items()]
-        return [{"title": "Tested tree", "message": run["tree"]}]
+            return [run for run in self.runs if run["workflow"] == parts[2]]
+        run = self.runs[int(parts[2] if parts[0] == "actions" else parts[1]) - 1]
+        if parts[0] == "actions":
+            return [{"id": run["id"], "name": name, "conclusion": conclusion} for name, conclusion in run["jobs"].items()]
+        return [{"title": "Tested tree", "message": run["note"]}] if run["note"] else []
 
-    def check(self):
-        git_flow.main(["evidence", "--branch", "main", "--sha", SHA])
+    def check(self, branch="main"):
+        git_flow.main(["evidence", "--branch", branch, "--sha", SHA])
 
     def test_the_tested_tree_is_the_evidence(self):
         self.check()
+
+    def test_a_patch_of_a_maintenance_line_has_evidence_too(self):
+        self.pull["base"]["ref"] = "support/1.2"
+        for run in self.runs:
+            run["note"] = TREE + " for #5 into support/1.2"
+        self.check("support/1.2")
 
     def refused(self, reason):
         with self.assertRaisesRegex(ValueError, reason):
             self.check()
 
     def test_a_merge_after_the_base_moved_is_refused(self):
-        self.tree = "e" * 40
+        self.tree = self.here = "e" * 40
         self.refused("tested tree")
+
+    def test_another_checkout_is_refused(self):
+        self.here = "e" * 40
+        self.refused("check out " + SHA)
+
+    def test_a_run_of_another_pull_request_with_the_same_head_is_no_evidence(self):
+        smoke = ["Plan", git_flow.INTEGRATION, "20.2.6 / rgw s3"]
+        self.add("tests.yml", smoke, "#9 into develop")
+        self.check()  # the newer run of #9 does not hide the one of #5
+        self.runs.remove(self.tests)
+        self.runs.insert(1, {**self.add("tests.yml", smoke, "#9 into develop"), "id": 2})
+        self.refused("tests.yml did not run on .* for #5 into main")
+
+    def test_a_pull_request_that_was_tested_for_another_target_is_refused(self):
+        self.tests["note"] = TREE + " for #5 into develop"
+        self.refused("tests.yml did not run on .* for #5 into main")
+
+    def test_a_run_without_a_note_is_refused(self):
+        self.code["note"] = ""
+        self.refused("code.yml did not run")
+
+    def test_the_newest_run_of_the_pull_request_decides(self):
+        self.add("tests.yml", self.tests["jobs"], conclusion="cancelled")
+        self.refused("Release tests: cancelled")
+
+    def test_a_release_or_topic_that_did_not_run_is_refused(self):
+        for title in ("19.2.8 / rgw sync", "20.2.6 / osd storage"):
+            with self.subTest(title):
+                conclusion = self.tests["jobs"].pop(title)
+                self.refused(title + ": missing")
+                self.tests["jobs"][title] = conclusion
 
     def test_a_failed_missing_or_skipped_check_is_refused(self):
         for conclusion in ("failure", "cancelled", "skipped", None):
-            self.workflows["code.yml"]["jobs"]["Race detector"] = conclusion
+            self.code["jobs"]["Race detector"] = conclusion
             with self.subTest(conclusion):
                 self.refused("Race detector")
 
     def test_a_workflow_that_did_not_run_is_refused(self):
-        del self.workflows["tests.yml"]
+        self.runs.remove(self.tests)
         self.refused("tests.yml did not run")
 
     def test_a_direct_push_is_refused(self):

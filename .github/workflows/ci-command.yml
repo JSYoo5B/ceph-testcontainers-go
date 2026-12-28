@@ -35,8 +35,7 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           PULL: ${{ github.event.pull_request.number }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: python3 .github/scripts/ci_command.py push --pull "$PULL" --sha "$HEAD_SHA"
+        run: python3 .github/scripts/ci_command.py push --pull "$PULL"
 
   accept:
     name: Plan
@@ -50,7 +49,7 @@ jobs:
       statuses: write
     outputs:
       sha: ${{ steps.accept.outputs.sha }}
-      items: ${{ steps.accept.outputs.items }}
+      statuses: ${{ steps.accept.outputs.statuses }}
       jobs: ${{ steps.accept.outputs.jobs }}
     steps:
       - uses: actions/checkout@v7
@@ -133,5 +132,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PULL: ${{ github.event.issue.number }}
           HEAD_SHA: ${{ needs.accept.outputs.sha }}
-          ITEMS: ${{ needs.accept.outputs.items }}
-        run: python3 .github/scripts/ci_command.py finish --pull "$PULL" --sha "$HEAD_SHA" --items "$ITEMS"
+          STATUSES: ${{ needs.accept.outputs.statuses }}
+        run: python3 .github/scripts/ci_command.py finish --pull "$PULL" --sha "$HEAD_SHA" --statuses "$STATUSES"

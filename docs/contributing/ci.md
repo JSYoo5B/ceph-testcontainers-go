@@ -22,8 +22,9 @@ Tests are found by file name and chosen by topic or test name. One script,
 | Periodic | `periodic.yml` | A few hours a day of the tests and Ceph patches that ran least |
 | Structural review | `structural-*.yml` | A report on code structure that blocks nothing |
 
-Nothing runs after a merge. The pull request has tested the commit that it
-merges, and Periodic finds what appears later.
+None of these workflows runs after a merge. The pull request has tested the
+commit that it merges, and Periodic finds what appears later. Only GitHub's own
+CodeQL and dependency scans, which have no file here, also look at `develop`.
 
 ## What a pull request runs
 
@@ -81,13 +82,16 @@ per line:
 - `on` takes any published Ceph patch, several of them, or `all` for the
   supported releases. Without it the default release runs.
 - A command with a mistake is refused as a whole, with the reason in a reply.
-- Each selection and release has its own commit status, such as
-  `ci: rgw on 20.2.6`, that links to its run.
+- Each selection and release has its own commit status that links to its run:
+  `ci run: rgw on 20.2.6`, or `ci require: rgw on 20.2.6` if it is required.
+  The first never changes the second.
 - Pull requests from forks get no `/ci` run.
 
 The status `Required requested CI` is part of the branch rules. It passes when
 nothing is required or when everything required has passed on the newest
 commit. A failed, cancelled, skipped or unfinished job never counts as passed.
+If a selection ran several times on that commit, the run that started last
+decides, even when an earlier one ends after it.
 A new push cancels the `/ci` runs of earlier commits and keeps the
 requirements, so use `/ci retry` when the change is ready.
 
@@ -203,11 +207,12 @@ Do not delete the branch. A test that fails there needs an issue; Periodic opens
 ## Release pull requests
 
 A pull request to `main` or `support/*` runs every automatic test on every
-supported release in every network mode, about 130 jobs. The same required
-checks gate it as any other pull request.
+supported release in every network mode, about 130 jobs. Its required check is
+`Release tests` instead of `Integration tests`, so the smaller run of a pull
+request to `develop` with the same commit cannot satisfy it.
 
-After the merge nothing runs again. `git_flow.py evidence` proves that the
-merge has the same tree that the pull request tested (see
+After the merge nothing runs again. `git_flow.py evidence` proves that this pull
+request tested the tree of the merge, with every job of every release (see
 [Publish the checked commit](git-flow.md#publish-the-checked-commit)).
 
 To rehearse, run the workflow Tests by hand with `all`, release `all` and every

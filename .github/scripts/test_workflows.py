@@ -38,13 +38,31 @@ class Rules(unittest.TestCase):
         for workflow, (names, noting) in git_flow.RELEASE_CHECKS.items():
             text = WORKFLOWS[workflow]
             self.assertIn("    branches: [develop, main, 'support/**']\n", text)
-            for name in (*names, noting):
+            for name in names:
                 variant = re.fullmatch(r"(.*) \((.*)\)", name)  # one job of a matrix
                 if variant:
                     self.assertIn("- {name: %s, " % variant[2], text)
                     name = variant[1] + " (${{ matrix.name }})"
-                self.assertIn("    name: %s\n" % name, text)
-            self.assertIn("title=Tested tree::", jobs(text)["plan" if workflow == "tests.yml" else "changes"])
+                self.assertRegex(text, "\n    name: .*" + re.escape(name))
+            note = next(body for body in jobs(text).values() if "    name: %s\n" % noting in body)
+            self.assertIn("title=Tested tree::$(git rev-parse 'HEAD^{tree}') for #$PULL into $BASE", note)
+
+    def test_a_release_check_has_its_own_name(self):
+        # The same commit can be the head of a pull request to develop, whose
+        # smaller run must not satisfy the rules of main and support/X.Y.
+        required = {}
+        for rule in git_flow.desired([]):
+            names = [check["context"] for part in rule["rules"] if part["type"] == "required_status_checks"
+                     for check in part["parameters"]["required_status_checks"]]
+            for ref in rule["conditions"]["ref_name"]["include"]:
+                required.setdefault(ref, set()).update(names)
+        common = {*git_flow.CODE, git_flow.REQUESTED}
+        self.assertEqual(required["refs/heads/develop"], common | {git_flow.INTEGRATION})
+        self.assertEqual(required["refs/heads/main"], common | {git_flow.RELEASE})
+        self.assertEqual(required[git_flow.SUPPORT], common | {git_flow.RELEASE})
+        self.assertIn("    name: ${{ (github.base_ref == 'main' || startsWith(github.base_ref, 'support/'))"
+                      " && '%s' || '%s' }}\n" % (git_flow.RELEASE, git_flow.INTEGRATION), WORKFLOWS["tests.yml"])
+        self.assertIn("pull_request:*)       plan all --release all ;;", WORKFLOWS["tests.yml"])
 
     def test_names_are_plain(self):
         # GitHub shows "workflow / job". Every job has a name, and it does not
@@ -56,7 +74,7 @@ class Rules(unittest.TestCase):
                 with self.subTest(workflow + " " + job):
                     name = re.search("^    name: (.*)", body, re.MULTILINE)[1]
                     self.assertLessEqual(len(re.sub(r"\$\{\{.*?\}\}", "", name)), 25)
-                    if name != git_flow.INTEGRATION:
+                    if git_flow.INTEGRATION not in name:
                         self.assertFalse(set(title.lower().split()) & set(name.lower().split()))
 
     def test_only_the_daily_run_saves_go_caches(self):

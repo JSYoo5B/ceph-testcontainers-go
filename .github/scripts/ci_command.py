@@ -9,11 +9,13 @@
 
 The words are those of tests.py. "on" takes releases or all; without it the
 default release runs. Every word on every release is one item, such as
-"rgw on 20.2.6", with its own commit status "ci: rgw on 20.2.6".
+"rgw on 20.2.6". It reports in the commit status "ci run: rgw on 20.2.6" or, if
+it is required, "ci require: rgw on 20.2.6". Only the second one counts.
 
 There is no ledger. What a pull request requires is read from its comments,
 oldest first: require adds items and drop removes them. What passed is read from
-the statuses of its newest commit, so a push invalidates every result. A command
+the statuses of its newest commit, so a push invalidates every result, and of
+several runs of one item only the last one started counts. A command
 that was refused carries a "confused" reaction of the bot and does not count.
 """
 import argparse
@@ -26,6 +28,7 @@ import sys
 import tests
 
 GATE = "Required requested CI"
+RUN, REQUIRE = "ci run: ", "ci require: "  # and the item: the commit statuses
 BOT = "github-actions[bot]"
 TRUSTED = ("OWNER", "MEMBER", "COLLABORATOR")
 VERBS = ("run", "require", "retry", "drop")
@@ -121,13 +124,21 @@ def run_url():
         os.environ.get(name, "") for name in ("GITHUB_SERVER_URL", "GITHUB_REPOSITORY", "GITHUB_RUN_ID"))
 
 
+def last_runs(sha):
+    """{commit status: (run, state)} of the last run that was started for each,
+    whichever run ends last."""
+    last = {}
+    for status in api("commits/%s/statuses?per_page=100" % sha):  # newest first
+        run = re.search(r"/actions/runs/(\d+)$", status["target_url"] or "")
+        if status["creator"]["login"] == BOT and run and int(run[1]) > last.get(status["context"], (0, ""))[0]:
+            last[status["context"]] = (int(run[1]), status["state"])
+    return last
+
+
 def item_states(sha):
-    statuses = api("commits/%s/statuses?per_page=100" % sha)  # newest first
-    states = {}
-    for status in statuses:
-        if status["creator"]["login"] == BOT and status["context"].startswith("ci: "):
-            states.setdefault(status["context"][4:], status["state"])
-    return states
+    """The state of each item that was required on this commit."""
+    return {status.removeprefix(REQUIRE): state for status, (_, state) in last_runs(sha).items()
+            if status.startswith(REQUIRE)}
 
 
 def required_items(number):
@@ -167,7 +178,7 @@ def accept(event, head_directory):
         if (pull["head"]["repo"] or {}).get("full_name") != os.environ["GITHUB_REPOSITORY"]:
             raise ValueError("this pull request comes from a fork, whose code gets no /ci run")
         required = required_items(number)
-        wanted, found, published = [], tests.find_tests(), None
+        wanted, found, published = {}, tests.find_tests(), None
         for verb, items in commands:
             if verb == "drop":
                 continue
@@ -177,9 +188,11 @@ def accept(event, head_directory):
                 if unknown:
                     raise ValueError("not required, so there is nothing to retry: " + ", ".join(unknown))
                 items = items or [item for item in required if states.get(item) != "success"]
-            wanted += items
+            for item in items:
+                if verb != "run" or item not in wanted:
+                    wanted[item] = (RUN if verb == "run" else REQUIRE) + item
         groups = []
-        for item in dict.fromkeys(wanted):
+        for item in wanted:
             word, release = item.split(" on ")
             if release not in tests.RELEASES:
                 published = published or tests.published_releases()
@@ -195,11 +208,11 @@ def accept(event, head_directory):
         print("refused:", error)
         return
     api("issues/comments/%d/reactions" % comment["id"], "POST", content="eyes")
-    for item, _ in groups:
-        set_status(sha, "ci: " + item, "pending", "Running")
+    for status in wanted.values():
+        set_status(sha, status, "pending", "Running")
     publish_gate(number)
     tests.write_output("sha", sha)
-    tests.write_output("items", json.dumps([item for item, _ in groups]))
+    tests.write_output("statuses", json.dumps(list(wanted.values())))
     tests.write_output("jobs", json.dumps(jobs))
 
 
@@ -209,14 +222,19 @@ def checked_out(directory):
                           stdout=subprocess.PIPE).stdout.strip()
 
 
-def finish(number, sha, items):
+def finish(number, sha, statuses):
     """Publish each item's result from the jobs of this run, then the gate."""
-    jobs = all_jobs(os.environ["GITHUB_RUN_ID"])
-    for name in items:
-        results = [job["conclusion"] for job in jobs if job["name"].startswith(name + " / ")]
+    this, last = int(os.environ["GITHUB_RUN_ID"]), last_runs(sha)
+    jobs = all_jobs(this)
+    for status in statuses:
+        if last.get(status, (0, ""))[0] > this:
+            print("a later run decides", status)
+            continue
+        item = status.split(": ", 1)[1]
+        results = [job["conclusion"] for job in jobs if job["name"].startswith(item + " / ")]
         passed = bool(results) and all(result == "success" for result in results)
         failed = "failure" in results
-        set_status(sha, "ci: " + name, "success" if passed else "failure" if failed else "error",
+        set_status(sha, status, "success" if passed else "failure" if failed else "error",
                    "%d of %d jobs passed" % (results.count("success"), len(results)))
     publish_gate(number)
 
@@ -228,19 +246,24 @@ def all_jobs(run):
     return [job for page in json.loads(reply) for job in page["jobs"]]
 
 
-def superseded(jobs, head):
-    """Whether a /ci run tests another commit than head. A run that has not
-    named its commit yet is left alone: it checks the head itself."""
+def tested_commit(jobs):
+    """The commit that a /ci run tests, or None if it has not named it yet. Such
+    a run is left alone: it checks the head itself."""
     named = [match[1] for match in (re.fullmatch("Commit ([0-9a-f]{40})", job["name"]) for job in jobs) if match]
-    return bool(named) and named[0] != head
+    return named[0] if named else None
 
 
-def cancel_superseded(number, head):
-    """Cancel the /ci runs of this pull request's earlier commits."""
+def cancel_superseded(number):
+    """Cancel the /ci runs of this pull request's earlier commits. Events arrive
+    late and out of order, so the head is not taken from the event: it is read
+    for each run, after the commit of that run."""
     for state in ("queued", "in_progress", "waiting", "pending"):
         runs = api("actions/workflows/ci-command.yml/runs?event=issue_comment&per_page=100&status=" + state)
         for run in runs["workflow_runs"]:
-            if run["display_title"] == "#%d" % number and superseded(all_jobs(run["id"]), head):
+            if run["display_title"] != "#%d" % number:
+                continue
+            commit = tested_commit(all_jobs(run["id"]))
+            if commit and commit != api("pulls/%d" % number)["head"]["sha"]:
                 print("cancelling", run["html_url"], flush=True)
                 try:
                     api("actions/runs/%d/cancel" % run["id"], "POST")
@@ -256,9 +279,10 @@ def main(argv=None):
     for name in ("current", "finish", "push"):
         child = commands.add_parser(name)
         child.add_argument("--pull", type=int, required=True)
-        child.add_argument("--sha", required=True)
+        if name != "push":
+            child.add_argument("--sha", required=True)
         if name == "finish":
-            child.add_argument("--items", required=True)
+            child.add_argument("--statuses", required=True)
     args = parser.parse_args(argv)
     if args.command == "accept":
         with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as event:
@@ -267,10 +291,10 @@ def main(argv=None):
         current = api("pulls/%d" % args.pull)["head"]["sha"] == args.sha
         tests.write_output("current", "true" if current else "false")
     elif args.command == "finish":
-        finish(args.pull, args.sha, json.loads(args.items))
+        finish(args.pull, args.sha, json.loads(args.statuses))
     else:
         publish_gate(args.pull)
-        cancel_superseded(args.pull, args.sha)
+        cancel_superseded(args.pull)
     return 0
 
 

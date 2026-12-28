@@ -55,9 +55,13 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
-      # git_flow.py evidence compares this note with the tree of the merge.
-      - name: Note the tested tree
-        run: echo "::notice title=Tested tree::$(git rev-parse 'HEAD^{tree}')"
+      # git_flow.py evidence finds the run of a release by this note.
+      - name: Note what this run tests
+        if: github.event_name == 'pull_request'
+        env:
+          PULL: ${{ github.event.number }}
+          BASE: ${{ github.base_ref }}
+        run: echo "::notice title=Tested tree::$(git rev-parse 'HEAD^{tree}') for #$PULL into $BASE"
       - name: Choose the tests
         id: plan
         env:
@@ -98,9 +102,11 @@ jobs:
         with:
           job: ${{ toJSON(matrix.job) }}
 
-  # The one name that branch rules require, whatever Plan chose.
+  # The name that branch rules require, whatever Plan chose. A pull request to
+  # main or support/* has another one, because the same commit can also be the
+  # head of a pull request to develop, which runs less.
   result:
-    name: Integration tests
+    name: ${{ (github.base_ref == 'main' || startsWith(github.base_ref, 'support/')) && 'Release tests' || 'Integration tests' }}
     needs: [plan, run]
     if: always()
     runs-on: ubuntu-24.04

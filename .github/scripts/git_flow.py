@@ -7,7 +7,8 @@
   plan  --line support/1.2   also open a maintenance line at its latest release
   apply --line support/1.2
   evidence --branch main --sha <merge commit>
-                             prove that the pull request tested this very tree
+                             prove that its pull request tested this very tree
+                             on every release; run it on that commit
 
 docs/contributing/git-flow.md explains the branches.
 """
@@ -18,17 +19,21 @@ import subprocess
 import sys
 from urllib.parse import quote
 
+import tests
+
 REPO = "JSYoo5B/ceph-testcontainers-go"
 ACTIONS = 15368  # the GitHub Actions app, the only accepted source of a check
 PREFIX = "Git Flow / "
 
 CODE = ("Unit tests", "Race detector", "Lint", "CI scripts",
         "Vulnerabilities (oldest Go)", "Vulnerabilities (latest Go)")
-INTEGRATION = "Integration tests"
+INTEGRATION = "Integration tests"  # of a pull request to develop
+RELEASE = "Release tests"          # of a pull request to main or support/X.Y
 REQUESTED = "Required requested CI"
 # What a release commit needs: the jobs of each workflow, and the job that
-# notes the tree it tested.
-RELEASE_CHECKS = {"code.yml": (CODE, "Changed files"), "tests.yml": ((INTEGRATION,), "Plan")}
+# notes the tree and the pull request it tested. Without the note that job
+# fails, and so does a required check.
+RELEASE_CHECKS = {"code.yml": (CODE, "CI scripts"), "tests.yml": ((RELEASE,), "Plan")}
 
 SUPPORT = "refs/heads/support/**/*"
 LINE = r"support/(0|[1-9]\d*)\.(0|[1-9]\d*)"
@@ -72,9 +77,11 @@ def desired(lines):
     return [
         ruleset("reviewed changes", ["refs/heads/main", "refs/heads/develop", SUPPORT],
                 [{"type": "deletion"}, {"type": "non_fast_forward"}, pull_request,
-                 checks([*CODE, INTEGRATION, REQUESTED])]),
+                 checks([*CODE, REQUESTED])]),
+        ruleset("integration tests", ["refs/heads/develop"], [checks([INTEGRATION])]),
+        ruleset("release tests", ["refs/heads/main"], [checks([RELEASE])]),
         # A patch is tested on the tip it lands on.
-        ruleset("support is up to date", [SUPPORT], [checks([INTEGRATION], strict=True)]),
+        ruleset("support is up to date", [SUPPORT], [checks([RELEASE], strict=True)]),
         ruleset("immutable version tags", ["refs/tags/v*"], [{"type": "update"}, {"type": "deletion"}], target="tag"),
         ruleset("reserve line names", ["refs/heads/release/**/*", SUPPORT], [{"type": "creation"}],
                 exclude=["refs/heads/" + line for line in lines]),
@@ -157,8 +164,36 @@ def rules_command(mode, line):
 
 # --- The evidence ----------------------------------------------------------
 
+def release_jobs():
+    """The jobs of a pull request to main or support/X.Y, from the files here."""
+    found = tests.find_tests()
+    names = tests.select(["all"], found)
+    return [job["title"] for job in tests.matrix(
+        (release, tests.split(names, found, release)) for release in tests.RELEASES)]
+
+
+def checked_out_tree():
+    return subprocess.run(["git", "rev-parse", "HEAD^{tree}"], cwd=tests.ROOT, check=True, text=True,
+                          stdout=subprocess.PIPE).stdout.strip()
+
+
+def run_of(workflow, head, pull):
+    """The newest run of a workflow for this pull request: (run, its jobs, the tree it
+    tested). Its head can also be the head of another pull request that ran less."""
+    runs = [run for run in api("actions/workflows/%s/runs?event=pull_request&head_sha=%s&per_page=100"
+                               % (workflow, head), pages="workflow_runs") if run["head_sha"] == head]
+    noting = RELEASE_CHECKS[workflow][1]
+    for run in sorted(runs, key=lambda run: run["run_number"], reverse=True):
+        jobs = {job["name"]: job for job in api("actions/runs/%d/jobs?filter=latest&per_page=100" % run["id"], pages="jobs")}
+        for note in api("check-runs/%d/annotations" % jobs[noting]["id"]) if noting in jobs else []:
+            tree, _, target = note["message"].partition(" for ")
+            if note["title"] == "Tested tree" and target == pull:
+                return run, jobs, tree
+    raise ValueError("%s did not run on %s for %s" % (workflow, head, pull))
+
+
 def evidence(branch, sha):
-    """The merge commit has the tree that its pull request tested.
+    """The merge commit has the tree that its pull request tested, on every release.
 
     Nothing runs after a merge. The pull request ran every required job on the
     merge that GitHub prepared, and noted the tree. If main had moved in between,
@@ -167,27 +202,21 @@ def evidence(branch, sha):
     require(branch == "main" or re.fullmatch(LINE, branch), "releases come from main or support/X.Y")
     require(api("branches/" + quote(branch, safe=""))["commit"]["sha"] == sha, sha + " is not the tip of " + branch)
     commit = api("git/commits/" + sha)
+    require(checked_out_tree() == commit["tree"]["sha"], "check out %s first: its files say which tests it needs" % sha)
     pulls = [pull for pull in api("commits/%s/pulls" % sha)
              if pull["merged_at"] and pull["merge_commit_sha"] == sha and pull["base"]["ref"] == branch]
     require(len(pulls) == 1, sha + " is not the merge of one pull request to " + branch)
-    head = pulls[0]["head"]["sha"]
-    require([parent["sha"] for parent in commit["parents"]][1:] == [head],
-            "the merge does not bring in the head of #%d" % pulls[0]["number"])
-    print("%s@%s merges #%d at %s" % (branch, sha, pulls[0]["number"], head))
-    for workflow, (names, noting) in RELEASE_CHECKS.items():
-        runs = [run for run in api("actions/workflows/%s/runs?event=pull_request&head_sha=%s&per_page=100"
-                                   % (workflow, head), pages="workflow_runs") if run["head_sha"] == head]
-        require(runs, "%s did not run on %s" % (workflow, head))
-        run = max(runs, key=lambda item: item["run_number"])
-        jobs = {job["name"]: job for job in api("actions/runs/%d/jobs?filter=latest&per_page=100" % run["id"], pages="jobs")}
+    head, pull = pulls[0]["head"]["sha"], "#%d into %s" % (pulls[0]["number"], branch)
+    require([parent["sha"] for parent in commit["parents"]][1:] == [head], "the merge does not bring in the head of " + pull)
+    print("%s merges %s at %s" % (sha, pull, head))
+    for workflow, (names, _) in RELEASE_CHECKS.items():
+        run, jobs, tree = run_of(workflow, head, pull)
+        names = [*names, *release_jobs()] if workflow == "tests.yml" else names
         for name in names:
             result = jobs[name]["conclusion"] if name in jobs else "missing"
             require(result == "success", "%s: %s in %s" % (name, result, run["html_url"]))
-        notes = api("check-runs/%d/annotations" % jobs[noting]["id"]) if noting in jobs else []
-        tested = [note["message"] for note in notes if note["title"] == "Tested tree"]
-        require(tested == [commit["tree"]["sha"]],
-                "%s tested tree %s, the merge has %s" % (workflow, tested, commit["tree"]["sha"]))
-        print("  %s passed on this tree: %s" % (workflow, run["html_url"]))
+        require(tree == commit["tree"]["sha"], "%s tested tree %s, the merge has %s" % (workflow, tree, commit["tree"]["sha"]))
+        print("  %s passed %d jobs on this tree: %s" % (workflow, len(names), run["html_url"]))
 
 
 def main(argv=None):

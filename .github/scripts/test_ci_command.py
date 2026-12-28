@@ -52,6 +52,9 @@ class GitHub:
             return self.cancelled.append(int(parts[2]))
         raise AssertionError((method, path))
 
+    def jobs_of(self, run):
+        return self.jobs.get(run, [])
+
     def state(self, context=ci.GATE, sha=None):
         return next((status["state"] for status in reversed(self.statuses)
                      if status["context"] == context and status["sha"] == (sha or self.sha)), None)
@@ -62,26 +65,30 @@ class Case(unittest.TestCase):
         self.github, self.outputs = GitHub(), {}
         for patch in (mock.patch.object(ci, "api", self.github),
                       mock.patch.object(ci, "checked_out", lambda directory: self.github.sha),
-                      mock.patch.object(ci, "all_jobs", lambda run: self.github.jobs.get(run, [])),
+                      mock.patch.object(ci, "all_jobs", lambda run: self.github.jobs_of(int(run))),
                       mock.patch.object(ci.tests, "write_output", self.outputs.__setitem__),
                       mock.patch.object(ci.tests, "published_releases", lambda: ["18.2.8", *ci.tests.RELEASES]),
-                      mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "1"}),
+                      mock.patch.dict(os.environ, {"GITHUB_SERVER_URL": "https://g", "GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "0"}),
                       mock.patch("builtins.print")):
             patch.start()
             self.addCleanup(patch.stop)
 
     def say(self, body, association="OWNER"):
-        """Post a comment and handle it. Returns the names of the planned items."""
+        """Post a comment and handle it. Returns the statuses that its run will report."""
         self.outputs.clear()
+        self.run_id = int(os.environ["GITHUB_RUN_ID"]) + 1  # every comment starts a run
+        os.environ["GITHUB_RUN_ID"] = str(self.run_id)
         event = {"comment": self.github.comment(body, association), "issue": {"number": 7}}
         ci.accept(event, ci.tests.ROOT)
-        return json.loads(self.outputs.get("items", "[]"))
+        return json.loads(self.outputs.get("statuses", "[]"))
 
-    def finish(self, results, sha=None):
-        """End a run whose items had these job conclusions."""
-        self.github.jobs["1"] = [{"name": "%s / x %d" % (item, number), "conclusion": conclusion}
+    def finish(self, results, sha=None, run=None, status=ci.REQUIRE):
+        """End a run, the last one by default, whose items had these job conclusions."""
+        run = run or self.run_id
+        self.github.jobs[run] = [{"name": "%s / x %d" % (item, number), "conclusion": conclusion}
                                  for item, conclusions in results.items() for number, conclusion in enumerate(conclusions)]
-        ci.finish(7, sha or self.github.sha, list(results))
+        with mock.patch.dict(os.environ, {"GITHUB_RUN_ID": str(run)}):
+            ci.finish(7, sha or self.github.sha, [status + item for item in results])
 
     def push(self, sha=NEW):
         self.github.sha = sha
@@ -110,16 +117,56 @@ class Gate(Case):
         self.assertEqual(self.github.state(), "success")
 
     def test_run_is_only_information(self):
-        self.assertEqual(self.say("/ci run rgw"), ["rgw on " + DEFAULT])
-        self.finish({"rgw on " + DEFAULT: ["failure"]})
-        self.assertEqual(self.github.state("ci: rgw on " + DEFAULT), "failure")
+        self.assertEqual(self.say("/ci run rgw"), ["ci run: rgw on " + DEFAULT])
+        self.finish({"rgw on " + DEFAULT: ["failure"]}, status=ci.RUN)
+        self.assertEqual(self.github.state("ci run: rgw on " + DEFAULT), "failure")
         self.assertEqual(self.github.state(), "success")
+
+    def test_run_does_not_replace_a_required_result(self):
+        self.say("/ci require rgw")
+        self.finish({"rgw on " + DEFAULT: ["failure"] * 7})
+        self.say("/ci run rgw")
+        self.assertEqual(self.github.state(), "failure")
+        self.finish({"rgw on " + DEFAULT: ["success"] * 7}, status=ci.RUN)
+        self.assertEqual(self.github.state(), "failure")
+
+    def test_one_comment_that_runs_and_requires_an_item_runs_it_once(self):
+        for body in ("/ci run rgw\n/ci require rgw", "/ci require rgw\n/ci run rgw"):
+            with self.subTest(body):
+                self.assertEqual(self.say(body), ["ci require: rgw on " + DEFAULT])
+
+    def test_the_last_required_run_decides_whichever_ends_last(self):
+        item = "rgw on " + DEFAULT
+        for first, last in (("success", "failure"), ("failure", "success")):
+            for order in ((0, 1), (1, 0)):
+                with self.subTest(first=first, last=last, order=order):
+                    self.github = GitHub()
+                    with mock.patch.object(ci, "api", self.github), mock.patch.object(ci, "all_jobs", self.github.jobs_of):
+                        self.say("/ci require rgw")
+                        older = self.run_id
+                        self.say("/ci retry rgw")
+                        runs = ((older, first), (self.run_id, last))
+                        self.finish({item: [runs[order[0]][1]]}, run=runs[order[0]][0])
+                        if order[0] == 0:
+                            self.assertEqual(self.github.state(), "pending", "the retry is still running")
+                        self.finish({item: [runs[order[1]][1]]}, run=runs[order[1]][0])
+                        self.assertEqual(self.github.state(), last)
+                        self.assertEqual(self.github.state(ci.REQUIRE + item), last)
+
+    def test_a_late_result_that_was_already_being_written_does_not_count(self):
+        self.say("/ci require rgw")
+        late = {"sha": OLD, "context": "ci require: rgw on " + DEFAULT, "creator": {"login": ci.BOT}, "state": "success",
+                "target_url": ci.run_url()}
+        self.say("/ci retry rgw")
+        self.github.statuses.append(late)
+        ci.publish_gate(7)
+        self.assertEqual(self.github.state(), "pending")
 
     def test_only_success_of_every_job_opens_the_gate(self):
         for conclusions in (["success", "failure"], ["success", "cancelled"], ["success", "skipped"], ["success", None], []):
             with self.subTest(conclusions):
                 self.github = GitHub()
-                with mock.patch.object(ci, "api", self.github):
+                with mock.patch.object(ci, "api", self.github), mock.patch.object(ci, "all_jobs", self.github.jobs_of):
                     self.say("/ci require rgw on 18.2.8")
                     self.assertEqual(self.github.state(), "pending")
                     self.finish({"rgw on 18.2.8": conclusions})
@@ -134,7 +181,7 @@ class Gate(Case):
         self.assertEqual(self.github.state(), "pending")
         self.finish({"rgw on " + DEFAULT: ["success"]}, sha=OLD)
         self.assertEqual(self.github.state(), "pending", "a late result of the earlier commit")
-        self.assertEqual(self.say("/ci retry"), ["rgw on " + DEFAULT])
+        self.assertEqual(self.say("/ci retry"), ["ci require: rgw on " + DEFAULT])
         self.finish({"rgw on " + DEFAULT: ["success"]})
         self.assertEqual(self.github.state(), "success")
 
@@ -142,7 +189,7 @@ class Gate(Case):
         self.say("/ci require rgw rbd")
         self.finish({"rgw on " + DEFAULT: ["success"], "rbd on " + DEFAULT: ["failure"]})
         self.assertEqual(self.github.state(), "failure")
-        self.assertEqual(self.say("/ci retry"), ["rbd on " + DEFAULT])
+        self.assertEqual(self.say("/ci retry"), ["ci require: rbd on " + DEFAULT])
         self.say("/ci drop rbd")
         self.assertEqual(self.github.state(), "success")
 
@@ -183,7 +230,22 @@ class Superseded(Case):
         self.github.runs = [run(1, "#7", "Plan", "Commit " + OLD), run(2, "#7", "Commit " + NEW),
                             run(3, "#70", "Commit " + OLD), run(4, "#7", "Plan"),
                             run(5, "#7", "Commit ${{ needs.accept.outputs.sha }}")]
-        ci.cancel_superseded(7, NEW)
+        self.github.sha = NEW
+        ci.main(["push", "--pull", "7"])
+        self.assertEqual(set(self.github.cancelled), {1})
+
+    def test_a_push_while_the_runs_are_read_does_not_cancel_the_run_of_the_new_head(self):
+        # The event of OLD is handled late: the pull request moves to NEW, and
+        # its run is already listed, before the handler looks at that run.
+        self.github.runs = [{"id": number, "display_title": "#7", "html_url": ""} for number in (1, 2)]
+        self.github.jobs = {1: [{"name": "Commit " + "c" * 40}], 2: [{"name": "Commit " + NEW}]}
+
+        def jobs_of(run):
+            if run == 2:
+                self.github.sha = NEW
+            return self.github.jobs[run]
+        with mock.patch.object(ci, "all_jobs", jobs_of):
+            ci.main(["push", "--pull", "7"])
         self.assertEqual(set(self.github.cancelled), {1})
 
     def test_the_run_checks_the_head_itself(self):
