@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/moby/moby/api/pkg/stdcopy"
@@ -717,6 +718,25 @@ func TestPGPrimaryWaitKeepsTheReasonBeforeAnInterruptedObservation(t *testing.T)
 			t.Fatalf("observed=%t, but the error says %v", observed, err)
 		}
 	}
+}
+
+// An observation can fail at the deadline before the context reports its end.
+func TestPGPrimaryWaitKeepsTheReasonBeforeAnEarlyDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const reason = "the OSDMap names osd.2 as the acting primary"
+		ctx, cancel := lateDeadline(t.Context(), 300*time.Millisecond)
+		defer cancel()
+		calls := 0
+		err := waitPGPrimaryReady(ctx, "1.0", 1, 200*time.Millisecond, func(ctx context.Context) (bool, error) {
+			if calls++; calls == 1 {
+				return false, errors.New(reason)
+			}
+			return false, failAtDeadline(ctx)
+		})
+		if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), reason) || calls != 2 {
+			t.Fatalf("after %d observations: %v", calls, err)
+		}
+	})
 }
 
 // A wait whose context ended reports that context, even when the observation

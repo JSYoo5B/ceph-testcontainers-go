@@ -106,6 +106,14 @@ func lockedRead[T any](ctx context.Context, c *Container, read func(context.Cont
 	return read(ctx)
 }
 
+// waitEnded reports whether ctx has ended or its deadline has passed. An attempt
+// that applies the deadline itself, such as a socket read, can fail before the
+// timer of ctx runs, when ctx.Err is still nil.
+func waitEnded(ctx context.Context) bool {
+	deadline, bounded := ctx.Deadline()
+	return ctx.Err() != nil || bounded && !time.Now().Before(deadline)
+}
+
 // lockedPoll calls attempt every half second, bounded by the startup timeout
 // as well as ctx, each time under the topology lock once waitPolicyReady
 // admits it; the lock is released before the wait. attempt reports done, a

@@ -322,7 +322,7 @@ func waitPGPrimaryReady(ctx context.Context, pg PGID, osd int, interval time.Dur
 			if errors.As(err, &final) {
 				return final.err
 			}
-			if ctx.Err() != nil && last != unobserved {
+			if waitEnded(ctx) && last != unobserved {
 				// Only the text is kept: an observation can time out on its
 				// own, and a canceled wait must not match that.
 				err = fmt.Errorf("%v; then %w", last, err)

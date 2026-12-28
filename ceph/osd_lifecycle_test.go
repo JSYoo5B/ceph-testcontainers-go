@@ -343,6 +343,8 @@ func TestOSDRemovalDeadlineRetainsPartialOwnershipAndOriginalFailure(t *testing.
 // and answers no later one before its context ends.
 type drainInterruptedControl struct {
 	*osdLifecycleControl
+	// late makes the later check fail at the deadline, before its context ends.
+	late   bool
 	busy   error
 	checks int
 }
@@ -354,6 +356,9 @@ func (control *drainInterruptedControl) Exec(ctx context.Context, args []string,
 	if control.checks++; control.checks == 1 {
 		return 0, nil, control.busy
 	}
+	if control.late {
+		return 0, nil, failAtDeadline(ctx)
+	}
 	<-ctx.Done()
 	return 0, nil, ctx.Err()
 }
@@ -361,19 +366,23 @@ func (control *drainInterruptedControl) Exec(ctx context.Context, args []string,
 // The deadline can also end a running drain check, whose context error must
 // not replace the refusal before it.
 func TestOSDRemovalKeepsTheRefusalBeforeAnInterruptedDrainCheck(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		cluster, control, daemon := newOSDLifecycleFixture()
-		interrupted := &drainInterruptedControl{osdLifecycleControl: control, busy: errors.New("not yet safe to destroy")}
-		cluster.Container = interrupted
-		cluster.settings.startupTimeout = 600 * time.Millisecond // the second check starts at 500 ms
-		err := osdHandle(t, t.Context(), cluster, 3).Remove(t.Context())
-		if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, interrupted.busy) || interrupted.checks != 2 {
-			t.Fatalf("after %d checks: %v", interrupted.checks, err)
-		}
-		if daemon.stops != 0 || control.purges != 0 {
-			t.Fatal("an undrained OSD was stopped or purged")
-		}
-	})
+	for _, late := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			cluster, control, daemon := newOSDLifecycleFixture()
+			interrupted := &drainInterruptedControl{osdLifecycleControl: control, late: late, busy: errors.New("not yet safe to destroy")}
+			cluster.Container = interrupted
+			cluster.settings.startupTimeout = time.Minute
+			ctx, cancel := lateDeadline(t.Context(), 600*time.Millisecond) // the second check starts at 500 ms
+			defer cancel()
+			err := osdHandle(t, ctx, cluster, 3).Remove(ctx)
+			if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, interrupted.busy) || interrupted.checks != 2 {
+				t.Fatalf("late=%t, after %d checks: %v", late, interrupted.checks, err)
+			}
+			if daemon.stops != 0 || control.purges != 0 {
+				t.Fatal("an undrained OSD was stopped or purged")
+			}
+		})
+	}
 }
 
 func TestOSDRemovalCanceledAndClosedDoNotChangeState(t *testing.T) {

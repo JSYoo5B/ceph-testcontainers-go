@@ -376,13 +376,20 @@ var errForeignResponder = errors.New("another process answered")
 // ends. The error then names the failure of the last attempt and, when that
 // attempt was cut short, of the one before it.
 func probeBanner(ctx context.Context, endpoint, banner string, window time.Duration) error {
+	dialer := net.Dialer{Timeout: hostProbeDial}
+	return probeBannerOver(ctx, func(ctx context.Context) (net.Conn, error) {
+		return dialer.DialContext(ctx, "tcp", endpoint)
+	}, banner, window)
+}
+
+// probeBannerOver is probeBanner over the connections that dial opens.
+func probeBannerOver(ctx context.Context, dial func(context.Context) (net.Conn, error), banner string, window time.Duration) error {
 	ctx, cancel := context.WithTimeout(ctx, window)
 	defer cancel()
-	dialer := net.Dialer{Timeout: hostProbeDial}
 	var last error
 	for {
 		previous := last
-		conn, err := dialer.DialContext(ctx, "tcp", endpoint)
+		conn, err := dial(ctx)
 		if err == nil {
 			last = readBanner(ctx, conn, banner)
 			_ = conn.Close()
@@ -395,7 +402,7 @@ func probeBanner(ctx context.Context, endpoint, banner string, window time.Durat
 		} else {
 			last = err
 		}
-		if previous != nil && ctx.Err() != nil {
+		if previous != nil && waitEnded(ctx) {
 			// Only the text is kept: a dial timeout of the earlier attempt must
 			// not make a canceled probe match context.DeadlineExceeded.
 			last = fmt.Errorf("%w; the attempt before: %v", last, previous)

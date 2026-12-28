@@ -623,8 +623,8 @@ func (f osdFleet) waitOSDRemoval(ctx context.Context, id int, drain bool) error 
 		if drain {
 			if _, err := f.conn.ceph(ctx, "osd", "safe-to-destroy", strconv.Itoa(id)); err == nil {
 				return nil
-			} else if ctx.Err() != nil {
-				return errors.Join(ctx.Err(), last, err)
+			} else if waitEnded(ctx) {
+				last = errors.Join(last, err)
 			} else {
 				last = err
 			}
