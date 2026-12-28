@@ -27,7 +27,7 @@ var errMDSUnavailable = servicehook.Invalid(errors.New("original owned MDS creat
 // OSD placement is validated before mutations. Existing filesystems are
 // rejected instead of modified. Creating a second filesystem enables Ceph's
 // global enable_multiple flag; the existing filesystem and its configuration
-// are preserved. On Quincy 17.2.8 and Reef 18.2.0 to 18.2.2 a second filesystem
+// are preserved. On Quincy and Reef 18.2.0 to 18.2.2 a second filesystem
 // returns ceph.ErrUnsupported before pool creation because the MON cannot
 // isolate standbys.
 //
@@ -67,7 +67,8 @@ func Filesystems(c *ceph.Container) []*Filesystem {
 // later with AddDataPool are detached but kept; remove them with
 // ceph.Pool.Remove (see ceph.Container.Pool). File data in the removed pools is destroyed. Stop
 // clients, CephFS mirrors and subvolume operations on the filesystem first;
-// their handles fail afterwards. A retry after an error continues with
+// their handles fail afterwards. An MDS key that existed before its daemon
+// started is not deleted. A retry after an error continues with
 // whatever remains. After a partial Start, Remove cleans the resources of
 // attempted pool creations, preserving pools that Start found pre-existing.
 // If a partially created pool could not be identified, Remove refuses to
@@ -86,8 +87,9 @@ func Filesystems(c *ceph.Container) []*Filesystem {
 // fail. After fs rm it waits until every owned daemon of the other owned
 // filesystems carries its own filesystem's ID as join_fscid in the FSMap
 // again, since some monitors clear it on every remaining daemon until that
-// daemon's next beacon. A retry checks this again even when the filesystem
-// is already absent, so a removal that failed in this wait is never reported
+// daemon's next beacon. It does not wait for a daemon that the monitors mark
+// laggy, such as a dead MDS that no standby replaced. A retry checks this
+// again even when the filesystem is already absent, so a removal that failed in this wait is never reported
 // as done without it.
 //
 //purpose:lifetime
@@ -101,7 +103,7 @@ func (fs *Filesystem) Remove(ctx context.Context) error {
 // WithFilesystems creates named filesystems and their MDS topologies during
 // Run. No arguments selects the default filesystem. Repeated options replace
 // the list; Start can add further filesystems after Run returns.
-// On Quincy 17.2.8 and Reef 18.2.0 to 18.2.2, Run refuses a list of multiple
+// On Quincy and Reef 18.2.0 to 18.2.2, Run refuses a list of multiple
 // filesystems with ceph.ErrUnsupported before creating any of their pools.
 //
 //purpose:construction

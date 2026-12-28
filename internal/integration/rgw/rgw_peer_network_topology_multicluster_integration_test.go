@@ -185,7 +185,7 @@ func TestMultiClusterRGWPeerNetworkTopology(t *testing.T) {
 // exceeds half a period. With the fixture's 30 seconds the cut of this
 // test, about 42 seconds, is enough, and a data log shard that finds its
 // lease lost in the middle of a batch moves its marker past entries it did
-// not sync (experiment case rgw_sync_lease_lapse): zone b then stays behind
+// not sync (docs/guides/known-release-issues.md): zone b then stays behind
 // for good, which is a native defect and not what this test is about. With
 // five minutes the gateway would have to renew nothing for two and a half.
 const zoneLinkLeasePeriod = 5 * time.Minute

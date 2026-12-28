@@ -551,9 +551,30 @@ func (g *Core) MutateUser(ctx context.Context, u *User, args ...string) error {
 	}
 	return mutation.Run(ctx, servicehook.StartupTimeout(g.cluster), func(runCtx context.Context) (bool, error) {
 		_, err := g.supervised(runCtx, target, argv)
-		var failure *ceph.NativeFailure
-		return err == nil || (errors.As(err, &failure) && slices.Contains([]string{"EINVAL", "EPERM", "EACCES", "ENOENT"}, failure.Errno)), err
+		return finishedWrite(err), err
 	})
+}
+
+// finishedWrite reports whether a radosgw-admin write that returned err can no
+// longer change the cluster. The command waits for RADOS to answer its own
+// writes before it exits, so an exit with an error is a reply. The exceptions
+// are a signal, which the supervisor reports as 128 plus its number, and
+// ETIMEDOUT, with which librados gives up on an operation that can still be
+// applied. A command that the supervisor stopped, or whose exit it could not
+// report, returns no ceph.NativeFailure.
+func finishedWrite(err error) bool {
+	if err == nil {
+		return true
+	}
+	var failure *ceph.NativeFailure
+	if !errors.As(err, &failure) || failure.Errno == "ETIMEDOUT" {
+		return false
+	}
+	// Some commands exit with a negative errno, which the exit status holds
+	// as 256 minus the errno. Those of common errnos lie above the signals.
+	const etimedout, lastSignal = 110, 64
+	signaled := failure.ExitCode < 0 || failure.ExitCode > 128 && failure.ExitCode <= 128+lastSignal
+	return !signaled && failure.ExitCode != etimedout
 }
 
 // ValidText reports whether value, a free text field of a user or an account

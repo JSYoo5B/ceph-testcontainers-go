@@ -9,10 +9,10 @@ differences that the module handles itself are in
 Each entry names the releases that were run and showed the behaviour
 (**Affected**), the releases that were run and did not (**Not affected**),
 what a consumer's test sees, what to do about it, and the evidence. A release
-named in neither list was not run for that entry. An experiment case manual
-gives the trigger, controls, command and results of its case; see
-[Experiment cases](../contributing/testing.md#experiment-cases) for how to
-run one on another image.
+named in neither list was not run for that entry. An experiment
+linked as evidence is in [ceph-experiments](https://github.com/JSYoo5B/ceph-experiments):
+its manual gives the trigger, controls and versions, and that repository's
+README explains how to run it on another image.
 
 - [CephFS](#cephfs)
 - [Cluster: MON, MGR, OSD and PGs](#cluster-mon-mgr-osd-and-pgs)
@@ -34,7 +34,7 @@ refused reads of a snapshot of a directory it deleted before 19.2.3.
 
 - Affected: Squid before 19.2.5, as listed per defect above.
 - Guidance: use 19.2.5 or later.
-- Evidence: `cephfs_authorization_isolation`
+- Evidence: [`cephfs_authorization_isolation`](https://github.com/JSYoo5B/ceph-experiments/tree/main/experiments/cephfs_authorization_isolation)
   checks all three on a chosen image.
 
 ### CephFS mirror daemons joining
@@ -51,7 +51,7 @@ mirror daemons as untested upstream.
   the run used temporary compatibility adjustments described in the evidence.
 - Guidance: call `cephfsmirror.Container.RebalanceDirectories` after
   `AddDaemon`; see [`cephfs/mirror`](cephfs-mirror.md).
-- Evidence: `cephfs_mirror_daemon_redistribution`.
+- Evidence: [`cephfs_mirror_daemon_redistribution`](https://github.com/JSYoo5B/ceph-experiments/tree/main/experiments/cephfs_mirror_daemon_redistribution).
 
 ### CephFS mirror directory changes and the MGR hang
 
@@ -83,7 +83,23 @@ correctly.
 - Not affected: Tentacle 20.2.4 and Umbrella 21.2.0 answer the request and
   synchronize the snapshot.
 - Guidance: check the MDS container when a snapshot does not arrive on Squid.
-- Evidence: `cephfs_mirror_blockdiff_empty_versions`.
+- Evidence: [`cephfs_mirror_blockdiff_empty_versions`](https://github.com/JSYoo5B/ceph-experiments/tree/main/experiments/cephfs_mirror_blockdiff_empty_versions).
+
+### CephFS mirror and the mode of the mirrored directory
+
+`cephfs-mirror` creates the destination of a mirrored directory with mode
+`0755` and, on older releases, never copies the source directory's own mode
+to it. The mirrored snapshot's root therefore reads `0755` whatever the
+source has. The entries below it keep the modes, owners and contents of the
+source.
+
+- Affected: Quincy 17.2.4 and 17.2.6, and Reef 18.2.0.
+- Not affected: Quincy 17.2.7 and 17.2.8, Reef 18.2.1 and 18.2.4, and Squid
+  19.2.8.
+- Guidance: on an affected release, do not compare the root's mode with the
+  source, or set the mode of the destination directory in the test.
+- Evidence: `TestMultiClusterCephFSMirrorDirectoryWatch` compares the whole
+  tree and expects exactly `0755` on the releases without the copy.
 
 ### CephFS removal and the other filesystems' MDSs
 
@@ -116,7 +132,7 @@ socket's `mds_requests` reply retains only the final request.
 - Not affected: Tentacle 20.2.4 reports both identities in an array.
 - Guidance: on Squid, do not read the reply with a decoder that keeps only
   the last value of a repeated key.
-- Evidence: `cephfs_mds_requests_json`.
+- Evidence: [`cephfs_mds_requests_json`](https://github.com/JSYoo5B/ceph-experiments/tree/main/experiments/cephfs_mds_requests_json).
 
 ### libcephfs creation at a dangling symlink
 
@@ -131,7 +147,7 @@ symlink whose target exists and any other occupied name report `EEXIST`.
 - Guidance: a test that relies on `EEXIST` to detect an occupied name through
   libcephfs should check the name with `lstat` first, and a test that plants a
   symlink as an obstacle should point it at an existing entry.
-- Evidence: `cephfs_dangling_symlink_create`.
+- Evidence: [`cephfs_dangling_symlink_create`](https://github.com/JSYoo5B/ceph-experiments/tree/main/experiments/cephfs_dangling_symlink_create).
 
 ### libcephfs snapshot listing after a snapdiff on the same mount
 
@@ -146,7 +162,7 @@ different hashes are listed in full.
   21.2.0.
 - Guidance: a test that lists a snapshot through libcephfs after a snapdiff
   should use a mount that did not read the snapdiff.
-- Evidence: `cephfs_readdir_after_snapdiff`.
+- Evidence: [`cephfs_readdir_after_snapdiff`](https://github.com/JSYoo5B/ceph-experiments/tree/main/experiments/cephfs_readdir_after_snapdiff).
 
 ### libcephfs snapshot listing with a small client cache
 
@@ -163,7 +179,7 @@ listing is exact.
 - Guidance: a test that lists a snapshot through libcephfs should keep the
   default cache size, or read the whole listing before it does anything else
   on the mount.
-- Evidence: `cephfs_snapshot_readdir_eviction`.
+- Evidence: [`cephfs_snapshot_readdir_eviction`](https://github.com/JSYoo5B/ceph-experiments/tree/main/experiments/cephfs_snapshot_readdir_eviction).
 
 ### libcephfs statfs below a byte quota and a nearer file quota
 
@@ -177,7 +193,7 @@ or with no quota of their own below one, report the quota.
   parent's byte quota there too.
 - Guidance: a test that reads capacity through statfs on 20.2.4 should read
   it at the directory that has the byte quota.
-- Evidence: `cephfs_statfs_mixed_quota`.
+- Evidence: [`cephfs_statfs_mixed_quota`](https://github.com/JSYoo5B/ceph-experiments/tree/main/experiments/cephfs_statfs_mixed_quota).
 
 ### Session open while the client's previous session is closing
 
@@ -195,7 +211,7 @@ MDS waits until the close is journaled and accepts the open.
 - Guidance: a test that reclaims a session and adopts its UUID under
   metadata-pool latency should keep `client_shutdown_timeout` above that
   latency, or expect `EPERM` from the mount on the affected releases.
-- Evidence: `cephfs_reclaim_closing_open`.
+- Evidence: [`cephfs_reclaim_closing_open`](https://github.com/JSYoo5B/ceph-experiments/tree/main/experiments/cephfs_reclaim_closing_open).
 
 ### Session RESET after MDS journal replay
 
@@ -213,7 +229,7 @@ live client reconnected after the replay keeps its name.
   `EPERM` on the affected releases.
 - Evidence: native research in
   [#513](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/513); no
-  case manual.
+  experiment.
 
 ### Snapshot schedules of a removed filesystem
 
@@ -228,7 +244,20 @@ schedules, with their counts, and receives scheduled snapshots.
   SUT added, before removing a filesystem.
 - Evidence: native research in
   [#507](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/507); no
-  case manual.
+  experiment.
+
+### Subvolume groups and pending clones before Quincy 17.2.4
+
+The MGR `volumes` module has no `fs subvolumegroup info` and no
+`fs subvolumegroup resize`, and `fs subvolume snapshot info` reports
+`has_pending_clones: yes` without the `pending_clones` list.
+
+- Affected: Quincy 17.2.3.
+  The release tags show the same module in 17.2.0 to 17.2.2.
+- Guidance: use 17.2.4 or later for a test with named subvolume groups.
+  `subvolume.CreateGroup` returns `ceph.ErrUnsupported` before it creates anything.
+  See [CephFS subvolumes](cephfs-subvolume.md#concepts-and-limits).
+- Evidence: `TestCephFSGroupSupportAndPendingClone` on 17.2.3.
 
 ### Subvolume removal with retained snapshots on a full cluster
 
@@ -246,7 +275,7 @@ through the volumes interface.
   change nothing; a retry after the cluster has space retains the snapshot.
 - Guidance: on the affected releases, do not remove a subvolume with
   retained snapshots while the cluster or its data pool is full.
-- Evidence: `cephfs_retained_snapshot_full_pool`.
+- Evidence: [`cephfs_retained_snapshot_full_pool`](https://github.com/JSYoo5B/ceph-experiments/tree/main/experiments/cephfs_retained_snapshot_full_pool).
 
 ### Unbuffered nonblocking writes when a data pool becomes full
 
@@ -263,7 +292,7 @@ writes fail with `ENOSPC` instead.
   releases; its later calls do not return.
 - Evidence: native research in
   [#514](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/514); no
-  case manual.
+  experiment.
 
 ## Cluster: MON, MGR, OSD and PGs
 
@@ -309,7 +338,7 @@ their primary overrides.
 - Not affected: Tentacle 20.2.5 and Umbrella 21.2.0 remove every primary
   override of the pool and merge; overrides of other pools stay.
 - Guidance: restore the override before the reduction.
-- Evidence: `mgr_pg_merge_primary_override`.
+- Evidence: [`mgr_pg_merge_primary_override`](https://github.com/JSYoo5B/ceph-experiments/tree/main/experiments/mgr_pg_merge_primary_override).
 
 ## RBD
 
@@ -322,7 +351,7 @@ specifications select the intended namespace.
 - Affected: Squid 19.2.0.
 - Not affected: Squid 19.2.1, where both forms select it.
 - Guidance: give the group and the image as positional specifications.
-- Evidence: `rbd_group_image_namespace`.
+- Evidence: [`rbd_group_image_namespace`](https://github.com/JSYoo5B/ceph-experiments/tree/main/experiments/rbd_group_image_namespace).
 
 ### Group snapshot listed again after its removal
 
@@ -338,7 +367,7 @@ binding.
 - Guidance: a test that removes a group snapshot while another creation may
   still complete must not trust `rbd group snap ls` alone; check the member
   images' snapshots.
-- Evidence: `rbd_group_snap_late_complete`.
+- Evidence: [`rbd_group_snap_late_complete`](https://github.com/JSYoo5B/ceph-experiments/tree/main/experiments/rbd_group_snap_late_complete).
 
 ### Group snapshots and the skip quiesce mode
 
@@ -349,7 +378,7 @@ release.
 - Affected: Squid 19.2.2.
 - Not affected: Squid 19.2.3, where both calls honor skip.
 - Guidance: do not rely on skip for group snapshots on the affected release.
-- Evidence: `rbd_group_snap_default_quiesce`.
+- Evidence: [`rbd_group_snap_default_quiesce`](https://github.com/JSYoo5B/ceph-experiments/tree/main/experiments/rbd_group_snap_default_quiesce).
 
 ### Image I/O statistics filtered by an erasure-coded data pool
 
@@ -360,7 +389,7 @@ image.
 - Affected: Squid 19.2.5.
 - Not affected: Squid 19.2.7, where the filtered query also identifies it.
 - Guidance: query without the pool filter and select the image yourself.
-- Evidence: `rbd_perf_data_pool`.
+- Evidence: [`rbd_perf_data_pool`](https://github.com/JSYoo5B/ceph-experiments/tree/main/experiments/rbd_perf_data_pool).
 
 ### Mirror receiver stopped by an unlink from a trashed snapshot
 
@@ -379,7 +408,21 @@ replayer again; a later mirror snapshot then replicates.
   snapshots of a mirrored primary must not read a transient `up+error` of
   the destination as its own failure; wait for the next mirror snapshot to
   replicate.
-- Evidence: `rbd_mirror_unlink_trashed_snapshot`.
+- Evidence: [`rbd_mirror_unlink_trashed_snapshot`](https://github.com/JSYoo5B/ceph-experiments/tree/main/experiments/rbd_mirror_unlink_trashed_snapshot).
+
+### Mirror image status without the last snapshot's size
+
+The description of a snapshot-mirrored image's status has no
+`last_snapshot_bytes` or `last_snapshot_sync_seconds` on older releases. A
+decoder that ignores missing fields reads zero copied bytes after a complete
+synchronization. `bytes_per_snapshot`, the mean of the last two copies, is
+there on every release that was run.
+
+- Affected: Quincy 17.2.3 and 17.2.5.
+- Not affected: Quincy 17.2.6 and 17.2.8.
+- Guidance: tell a missing field from a zero, and compare the destination's
+  data to decide whether a synchronization was complete.
+- Evidence: `TestRBDMirrorBandwidthCatchUp` and `TestRBDMirrorPeerPathCut`.
 
 ### Python `rbd` snapshot list of a missing group
 
@@ -398,7 +441,7 @@ The module does not list the snapshots of a missing group.
   snapshots from Python on 20.2.4, or run the listing in a child process.
 - Evidence: native research in
   [#502](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/502); no
-  case manual.
+  experiment.
 
 ### Python `RBD().trash_purge` with a cutoff
 
@@ -411,7 +454,7 @@ whose deferment ends five hours after it is removed.
 - Affected: Squid 19.2.5, Tentacle 20.2.4 and Umbrella 21.2.0.
 - Guidance: run such a purge with `TZ=UTC`, or pass a naive datetime of the
   client's local time.
-- Evidence: `rbd_trash_purge_timezone`.
+- Evidence: [`rbd_trash_purge_timezone`](https://github.com/JSYoo5B/ceph-experiments/tree/main/experiments/rbd_trash_purge_timezone).
 
 ### Snapshot copy resumed after a killed mirror receiver
 
@@ -434,9 +477,9 @@ primary").
   source. No release fixes it.
 - Guidance: a test that kills a receiver during a snapshot sync must compare
   the destination's data afterwards rather than trust the completed snapshot.
-- Evidence: `rbd_mirror_resume_checkpoint`
+- Evidence: [`rbd_mirror_resume_checkpoint`](https://github.com/JSYoo5B/ceph-experiments/tree/main/experiments/rbd_mirror_resume_checkpoint)
   (the checkpoint and the lost object) and
-  `rbd_mirror_demote_restart`
+  [`rbd_mirror_demote_restart`](https://github.com/JSYoo5B/ceph-experiments/tree/main/experiments/rbd_mirror_demote_restart)
   (the demotion copy).
 
 ## RGW
@@ -459,7 +502,7 @@ and keys first written after suspension behave correctly.
   both.
 - Guidance: do not rely on conditional writes for keys written before
   versioning was suspended.
-- Evidence: `rgw_suspended_conditional_writes`.
+- Evidence: [`rgw_suspended_conditional_writes`](https://github.com/JSYoo5B/ceph-experiments/tree/main/experiments/rgw_suspended_conditional_writes).
 
 ### Conditional writes on any bucket on Squid
 
@@ -476,7 +519,7 @@ create-once completion of the same key answers 200.
   completions on Squid.
 - Evidence: native research in
   [#499](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/499); no
-  case manual.
+  experiment.
 
 ### Copies of compressed objects to an uncompressed storage class
 
@@ -490,7 +533,7 @@ are too small, while GET returns every byte.
   length; Squid 19.2.5 keeps the copy compressed.
 - Guidance: do not compare listed sizes of such copies with the payload on
   20.2.4.
-- Evidence: `rgw_compressed_copy_accounting`.
+- Evidence: [`rgw_compressed_copy_accounting`](https://github.com/JSYoo5B/ceph-experiments/tree/main/experiments/rgw_compressed_copy_accounting).
 
 ### Direct AMQP writes while the broker is unreachable
 
@@ -511,7 +554,7 @@ that times out earlier sees a failed request.
   [Stop and recover the broker](../best-practices/rgw-events.md#stop-and-recover-the-broker).
 - Evidence: native research in
   [#1811](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1811); no
-  case manual.
+  experiment.
 
 ### Empty `x-amz-server-side-encryption`
 
@@ -524,7 +567,7 @@ over an existing key).
   `InvalidArgument`, like an invalid algorithm. Squid 19.2.5 refuses an
   invalid algorithm with 400 `InvalidRequest`.
 - Guidance: a client must omit the header when it requests no encryption.
-- Evidence: `rgw_empty_sse_header`.
+- Evidence: [`rgw_empty_sse_header`](https://github.com/JSYoo5B/ceph-experiments/tree/main/experiments/rgw_empty_sse_header).
 
 ### HEAD of a Swift static large object
 
@@ -537,7 +580,7 @@ head object.
 - Affected: Squid 19.2.5, Tentacle 20.2.4 and 20.2.5, Umbrella 21.2.0.
 - Guidance: a test that counts OSD reads or bytes around a HEAD must not use
   an SLO as its large object.
-- Evidence: `rgw_slo_head_segment_reads`.
+- Evidence: [`rgw_slo_head_segment_reads`](https://github.com/JSYoo5B/ceph-experiments/tree/main/experiments/rgw_slo_head_segment_reads).
 
 ### Multipart completion replay
 
@@ -549,7 +592,7 @@ releases.
 - Affected: Squid 19.2.5 and Tentacle 20.2.2.
 - Not affected: Tentacle 20.2.4 kept the ETag in the replayed XML.
 - Guidance: do not read the object's ETag from a replayed completion.
-- Evidence: `rgw_multipart_completion_replay_etag`.
+- Evidence: [`rgw_multipart_completion_replay_etag`](https://github.com/JSYoo5B/ceph-experiments/tree/main/experiments/rgw_multipart_completion_replay_etag).
 
 ### Part reads of a multipart object in a non-default storage class
 
@@ -560,7 +603,7 @@ byte; a `STANDARD` object answers each part.
 
 - Affected: Squid 19.2.5, Tentacle 20.2.4 and 20.2.5, Umbrella 21.2.0.
 - Guidance: read such objects whole or by range, not by part number.
-- Evidence: `rgw_multipart_part_storage_class`.
+- Evidence: [`rgw_multipart_part_storage_class`](https://github.com/JSYoo5B/ceph-experiments/tree/main/experiments/rgw_multipart_part_storage_class).
 
 ### `radosgw-admin` reads of a bucket's index shards
 
@@ -642,7 +685,7 @@ not contain. The module does not repeat the command.
   [#1493](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1493) and
   the 20.2.6 exit in
   [#1838](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1838); no
-  case manual.
+  experiment.
 
 ### `radosgw-admin role list` beyond 100 roles
 
@@ -655,7 +698,7 @@ roles). 99 roles list correctly. The fixture never lists roles.
 - Guidance: read a known role with `role get` instead.
 - Evidence: native research in
   [#500](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/500); no
-  case manual.
+  experiment.
 
 ### Received bytes of a browser form upload in the usage log
 
@@ -668,7 +711,7 @@ a `PUT` of the same payload is counted with the payload.
   read of the form body, the payload and the form fields around it.
 - Guidance: a test that checks a service's metering against the usage log
   must not expect the received bytes of form uploads on the affected releases.
-- Evidence: `rgw_post_usage_bytes_received`.
+- Evidence: [`rgw_post_usage_bytes_received`](https://github.com/JSYoo5B/ceph-experiments/tree/main/experiments/rgw_post_usage_bytes_received).
 
 ### Replication policy readback after upgrading a Squid writer
 
@@ -680,7 +723,7 @@ returned the correct destination for a policy it wrote itself.
 - Not affected: a Tentacle 20.2.4 reader returned the prefix once.
 - Guidance: a test that reads such a policy on 20.2.2 must expect the
   doubled prefix.
-- Evidence: `rgw_legacy_replication_destination`.
+- Evidence: [`rgw_legacy_replication_destination`](https://github.com/JSYoo5B/ceph-experiments/tree/main/experiments/rgw_legacy_replication_destination).
 
 ### SigV4 headers left out of the signature
 
@@ -700,7 +743,7 @@ release only. All three releases accept signed requests. Every other unsigned
   sends them.
 - Evidence: native research in
   [#498](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/498); no
-  case manual. A check of the same header stops RGW multisite on Squid 19.2.6
+  experiment. A check of the same header stops RGW multisite on Squid 19.2.6
   ([below](#a-secondary-zone-cannot-pull-the-realm-on-squid-1926)).
 
 ### SSE-C multipart completion without the key
@@ -715,7 +758,7 @@ needs the key on every release, and a wrong key is refused.
   Squid 19.2.5 completes without it too, but also accepts a wrong key there
   and echoes no part checksum.
 - Guidance: repeat the customer-key headers on the completion.
-- Evidence: `rgw_ssec_multipart_completion`.
+- Evidence: [`rgw_ssec_multipart_completion`](https://github.com/JSYoo5B/ceph-experiments/tree/main/experiments/rgw_ssec_multipart_completion).
 
 ### SSE-C multipart objects after a lifecycle transition
 
@@ -729,7 +772,7 @@ not moved are correct.
 - Not affected: Squid 19.2.7 and Tentacle 20.2.2 and 20.2.4.
 - Guidance: do not transition SSE-C multipart objects in a test on an
   affected release, or expect their reads to differ from the payload.
-- Evidence: `rgw_encrypted_multipart_transition`.
+- Evidence: [`rgw_encrypted_multipart_transition`](https://github.com/JSYoo5B/ceph-experiments/tree/main/experiments/rgw_encrypted_multipart_transition).
 
 ### SSE-S3 key left in Vault
 
@@ -742,7 +785,7 @@ answers it with the key's description.
 - Affected: Squid 19.2.5.
 - Not affected: Tentacle 20.2.4 and Umbrella 21.2.0 delete the key.
 - Guidance: remove the key yourself.
-- Evidence: `rgw_kms_failure_modes`
+- Evidence: [`rgw_kms_failure_modes`](https://github.com/JSYoo5B/ceph-experiments/tree/main/experiments/rgw_kms_failure_modes)
   reads the outcome from Vault's audit log on every release.
 
 ### User without a rate-limit policy
@@ -783,7 +826,7 @@ the current-version `Expiration` (or no header).
   and nothing for an explicit version.
 - Guidance: do not derive an object's expiry from the header on the affected
   releases.
-- Evidence: `rgw_lifecycle_expiration_header`.
+- Evidence: [`rgw_lifecycle_expiration_header`](https://github.com/JSYoo5B/ceph-experiments/tree/main/experiments/rgw_lifecycle_expiration_header).
 
 ## RGW multisite
 
@@ -826,7 +869,7 @@ they store holds none.
   every zone, also after a change of it.
 - Guidance: a test that relies on a default retention outside the zone it
   wrote to must read the configuration from that zone first.
-- Evidence: `rgw_multisite_object_lock_sync`.
+- Evidence: [`rgw_multisite_object_lock_sync`](https://github.com/JSYoo5B/ceph-experiments/tree/main/experiments/rgw_multisite_object_lock_sync).
 
 ### A secondary zone cannot pull the realm on Squid 19.2.6
 
@@ -879,7 +922,7 @@ or a later change of the same bucket shard arrives.
 - Affected: Squid 19.2.5, Tentacle 20.2.4 and Umbrella 21.2.0.
 - Guidance: select a sync lease period longer than twice the outage your test
   makes (see [multisite](rgw-multisite.md)).
-- Evidence: `rgw_sync_lease_lapse`.
+- Evidence: [`rgw_sync_lease_lapse`](https://github.com/JSYoo5B/ceph-experiments/tree/main/experiments/rgw_sync_lease_lapse).
 
 ### The redirect for a bucket of another zonegroup
 
@@ -894,4 +937,4 @@ the redirect names the gateway that was just asked.
   [`rgw/multisite`](rgw-multisite.md) realm does not reach the
   owning zonegroup on the affected releases; send the request to that
   zonegroup's gateway instead.
-- Evidence: `rgw_zonegroup_redirect_endpoint`.
+- Evidence: [`rgw_zonegroup_redirect_endpoint`](https://github.com/JSYoo5B/ceph-experiments/tree/main/experiments/rgw_zonegroup_redirect_endpoint).

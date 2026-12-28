@@ -19,10 +19,10 @@ on:
         description: Comma-separated runtime profile IDs of any category or optional batch, from a pull request comment command (selected only)
         default: ''
         type: string
-      rgw_image:
-        description: Existing RGW role override for explicitly requested regressions
-        default: ''
-        type: string
+      periodic_full:
+        description: Apply the representative's release limits to each network
+        type: boolean
+        default: false
       release:
         description: Ceph release of the published role images
         default: '20.2.6'
@@ -97,6 +97,7 @@ env:
   # falls back to the module's origin; go.sum verifies either source.
   GOPROXY: 'https://proxy.golang.org|direct'
   TESTCONTAINERS_HOST_OVERRIDE: '127.0.0.1'
+  SCENARIO_PERIODIC_RELEASE: ${{ inputs.periodic_full && inputs.release || '' }}
   # Opted-in independent tests run two clusters at a time on 16 GB runners.
   CEPH_TEST_PARALLEL: '2'
 
@@ -422,7 +423,6 @@ jobs:
           SCENARIO_CATEGORY: ${{ matrix.category }}
           SCENARIO_BATCH: ${{ matrix.batch }}
           SCENARIO_PACKAGE: ${{ matrix.package }}
-          CEPH_TEST_RGW_IMAGE: ${{ inputs.rgw_image || env.CEPH_TEST_RGW_IMAGE }}
           # Empty for a batch whose tests declare no network modes. Another
           # mode than the batch's default runs only the tests that declare it.
           CEPH_TEST_NETWORK: ${{ matrix.network }}
@@ -446,7 +446,6 @@ jobs:
           SCENARIO_CATEGORY: ${{ matrix.category }}
           SCENARIO_BATCH: ${{ matrix.batch }}
           SCENARIO_PACKAGE: ${{ matrix.package }}
-          CEPH_TEST_RGW_IMAGE: ${{ inputs.rgw_image || env.CEPH_TEST_RGW_IMAGE }}
           CEPH_TEST_NETWORK: ${{ matrix.network }}
           SCENARIO_TESTS: ${{ matrix.tests }}
           SCENARIO_BUG_COMPATIBILITY: ${{ inputs.bug_compatibility }}

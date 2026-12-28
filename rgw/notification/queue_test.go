@@ -40,6 +40,10 @@ const (
 
 func entry(id string) string { return fmt.Sprintf(pendingEntry, id, id, id) }
 
+// runtimeScope is the service map of a gateway that runs in a realm which is
+// not the default one.
+const runtimeScope = `{"services":{"rgw":{"daemons":{"summary":"","10":{"metadata":{"hostname":"test-gateway","pid":"1","frontend_config#0":"beast port=7480","realm_id":"realm-id","realm_name":"r","zonegroup_id":"group-id","zonegroup_name":"group","zone_id":"zone-id","zone_name":"zone"}}}}}}`
+
 type reply struct {
 	code int
 	data string
@@ -80,7 +84,15 @@ func (f *topicContainer) Exec(_ context.Context, args []string, _ ...tcexec.Proc
 	switch {
 	case args[0] == "python3" && slices.Equal(args[1:], []string{"-c", legacyStatsScript, "default.rgw.log", "notif", "tc-persistent"}):
 		sub = "python3"
+	case args[0] == "hostname":
+		return gwtest.Reply(original, 0, gwtest.Stream(false, []byte("test-gateway\n")))
+	case args[0] == "ceph" && slices.Equal(gwtest.Command(args), []string{"service", "dump"}):
+		return gwtest.Reply(original, 0, gwtest.Stream(false, []byte(runtimeScope)))
 	case args[0] == "radosgw-admin" && slices.Equal(args[len(args)-2:], []string{"zone", "get"}):
+		// Without the runtime scope Reef reads the default realm's zone.
+		if flag := gwtest.Flag(args); flag("--realm-id") != "realm-id" || flag("--zonegroup-id") != "group-id" || flag("--zone-id") != "zone-id" {
+			return gwtest.Reply(original, 0, gwtest.Stream(false, []byte(`{"notif_pool":"foreign.rgw.log:notif"}`)))
+		}
 		sub = "zone"
 	case args[0] == "radosgw-admin" && index >= 0 && index+1 < len(args):
 		sub = args[index+1]

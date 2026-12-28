@@ -1,8 +1,10 @@
 package mirror
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
 	"maps"
 	"strings"
 	"testing"
@@ -10,7 +12,59 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
+	"github.com/moby/moby/api/pkg/stdcopy"
+	"github.com/moby/moby/api/types/container"
+	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
+
+// counterCommandFailure is the draft daemon with a counter command that exits
+// with code and reason. Every other command keeps the draft's answer.
+type counterCommandFailure struct {
+	*cephFSObserverDraftDaemon
+	code   int
+	reason string
+}
+
+func (d *counterCommandFailure) GetContainerID() string { return "owned" }
+
+func (d *counterCommandFailure) State(context.Context) (*container.State, error) {
+	return &container.State{Running: true, StartedAt: "2026-12-28T00:00:00Z"}, nil
+}
+
+func (d *counterCommandFailure) Exec(ctx context.Context, args []string, opts ...tcexec.ProcessOption) (int, io.Reader, error) {
+	if clustertest.Supervised(args) {
+		return clustertest.Supervise(ctx, args, opts, d.Exec)
+	}
+	if len(args) > 1 && args[len(args)-2] == "counter" {
+		raw, err := io.ReadAll(cephFSObserverDraftStream(d.reason))
+		raw[0] = byte(stdcopy.Stderr)
+		return d.code, bytes.NewReader(raw), err
+	}
+	return d.cephFSObserverDraftDaemon.Exec(ctx, args, opts...)
+}
+
+func TestPeerCountersWithoutCounterCommand(t *testing.T) {
+	for _, tc := range []struct {
+		reason string
+		want   error
+		not    error
+	}{
+		{"no valid command found; 10 closest matches:", ceph.ErrUnsupported, ceph.ErrNativeFailure},
+		{"invalid command json", ceph.ErrNativeFailure, ceph.ErrUnsupported},
+	} {
+		m, _, _, process, _ := newCephFSObserverDraft()
+		d := m.roster.daemons[0]
+		d.owner, d.registeredName, d.registeredID = m, d.DaemonName, "owned"
+		d.Container = &counterCommandFailure{process, 22, tc.reason}
+		if _, err := d.PeerCounters(t.Context(), cephFSObserverDraftPeer); !errors.Is(err, tc.want) || errors.Is(err, tc.not) {
+			t.Errorf("PeerCounters after %q: %v", tc.reason, err)
+		}
+		if _, err := d.Counters(t.Context(), peerCounterGroup); !errors.Is(err, tc.want) || errors.Is(err, tc.not) {
+			t.Errorf("Counters after %q: %v", tc.reason, err)
+		}
+	}
+}
 
 func TestPeerCounterBinding(t *testing.T) {
 	p := cephFSMirrorPair{sourceFilesystemID: 7, sourceFilesystem: "local", destinationSite: "site", destinationFilesystem: "backup"}

@@ -152,20 +152,7 @@ var (
 // roles batch the client runs the batch's client role image.
 func NewServiceClusterRun(t *testing.T, run ClusterRun, image string, opts ...testcontainers.ContainerCustomizer) (*ceph.Container, testcontainers.Container) {
 	t.Helper()
-	return newServiceCluster(t, run, image, NativeClientImage(t, image), opts...)
-}
-
-// NewSingleImageCluster starts a cluster with run and attaches a client, both
-// from image whatever role images the environment names. A known-defect
-// experiment case uses it: its result names one image, so every command it
-// runs has to come from that build.
-func NewSingleImageCluster(t *testing.T, run ClusterRun, image string, opts ...testcontainers.ContainerCustomizer) (*ceph.Container, testcontainers.Container) {
-	t.Helper()
-	return newServiceCluster(t, run, image, image, opts...)
-}
-
-func newServiceCluster(t *testing.T, run ClusterRun, image, clientImage string, opts ...testcontainers.ContainerCustomizer) (*ceph.Container, testcontainers.Container) {
-	t.Helper()
+	clientImage := NativeClientImage(t, image)
 	cluster, err := run(t.Context(), image, opts...)
 	cleanupCluster(t, cluster, 2*time.Minute)
 	if err != nil {

@@ -66,6 +66,13 @@ func Listed(ctx context.Context, cluster *ceph.Container, words ...string) (bool
 	return state.hidden[strings.Join(words, " ")] == 0 && state.commands.Listed(words...), nil
 }
 
+// ListedNow is Listed with a new read of the command list, for a cluster whose
+// active MGR can run another release than at an earlier call.
+func ListedNow(ctx context.Context, cluster *ceph.Container, words ...string) (bool, error) {
+	commands, err := read(ctx, cluster)
+	return err == nil && commands.Listed(words...), err
+}
+
 func read(ctx context.Context, cluster *ceph.Container) (clusterutil.Commands, error) {
 	control, err := cluster.ControlContainer(ctx)
 	if err != nil {

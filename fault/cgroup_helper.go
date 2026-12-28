@@ -25,13 +25,29 @@ type cgroupHelper struct {
 	// requested fault ("a memory limit").
 	name, limit string
 	// inspect reads the target that the lease admitted.
-	inspect    func(context.Context) (mobycl.ContainerInspectResult, error)
-	cancel     func(context.Context, testcontainers.Container, string, string) error
+	inspect func(context.Context) (mobycl.ContainerInspectResult, error)
+	cancel  func(context.Context, testcontainers.Container, string, string) error
+	// start starts a helper from image, the admitted target's image.
+	start      func(ctx context.Context, image string) (testcontainers.Container, error)
+	image      string
 	helper     testcontainers.Container
 	generation cpuGeneration
 	sent       bool
 	complete   bool
-	pending    *supervised.NotStoppedError
+	// pending is the marker of a command that is not known to have ended.
+	pending string
+	// spent marks a helper that must be removed before anything else runs: a
+	// command in it can no longer be cancelled, or its start failed.
+	spent bool
+}
+
+// begin starts the first helper from the admitted target's image. A helper
+// returned with an error is owned.
+func (h *cgroupHelper) begin(ctx context.Context, image string) error {
+	h.image = image
+	var err error
+	h.helper, err = h.start(ctx, image)
+	return err
 }
 
 // running returns the generation of a running, unpaused target.
@@ -87,19 +103,61 @@ func (h *cgroupHelper) sameRun(result mobycl.ContainerInspectResult) error {
 }
 
 // track retains a helper command whose supervised process is not known to
-// have stopped; nothing else runs in the helper until Restore settles it.
+// have ended; nothing else runs in the helper until Restore settles it. A
+// supervisor that died, or could not clean up, no longer answers a
+// cancellation, so only the end of its container ends the command.
 func (h *cgroupHelper) track(err error) {
-	var pending *supervised.NotStoppedError
-	if errors.As(err, &pending) {
-		h.pending = pending
+	marker, unconfirmed := supervised.Unconfirmed(err)
+	if !unconfirmed {
+		return
 	}
+	h.pending = marker
+	var running *supervised.NotStoppedError
+	h.spent = !errors.As(err, &running)
 }
 
 // settled refuses an observation while a command is unsettled.
 func (h *cgroupHelper) settled() error {
-	if h.pending != nil {
+	if h.pending != "" || h.spent || h.helper == nil {
 		return nshelper.InvalidRequest("restore the unsettled %s operation before reading status", h.name)
 	}
+	return nil
+}
+
+// settle ends an unsettled command: it cancels the command or, when that
+// does not confirm its end, removes the helper, whose processes end with its
+// container. It leaves no helper then.
+func (h *cgroupHelper) settle(ctx context.Context) error {
+	var cancelErr error
+	if h.pending != "" && !h.spent {
+		if cancelErr = h.cancel(ctx, h.helper, h.name+" controller", h.pending); cancelErr == nil {
+			h.pending = ""
+			return nil
+		}
+		if ctx.Err() != nil {
+			return cancelErr
+		}
+		h.spent = true
+	}
+	if !h.spent {
+		return nil
+	}
+	if err := h.remove(ctx); err != nil {
+		return errors.Join(cancelErr, err)
+	}
+	h.pending, h.spent = "", false
+	return nil
+}
+
+// remove removes the helper, if there is one.
+func (h *cgroupHelper) remove(ctx context.Context) error {
+	if h.helper == nil {
+		return nil
+	}
+	if err := h.helper.Terminate(ctx, testcontainers.StopTimeout(0)); err != nil && !errdefs.IsNotFound(err) {
+		return err
+	}
+	h.helper = nil
 	return nil
 }
 
@@ -121,13 +179,12 @@ func (h *cgroupHelper) isComplete(ctx context.Context) (bool, error) {
 	return h.complete, nil
 }
 
-// release settles the lease in order: it cancels an unsettled command,
-// restores a sent change with restore while the admitted generation still
-// runs, and removes the helper. A missing helper counts as cancelled: the
-// command ended with its container. A stopped or removed target has no
-// runtime value to restore; a restarted one is refused. Each confirmed step
-// is kept, so a retry resumes after it, and a completed lease releases
-// nothing.
+// release settles the lease in order: it ends an unsettled command, restores a
+// sent change with restore while the admitted generation still runs, and
+// removes the helper. When the unsettled command ended with its helper,
+// restore runs in a new one. A stopped or removed target has no runtime value
+// to restore; a restarted one is refused. Each confirmed step is kept, so a
+// retry resumes after it, and a completed lease releases nothing.
 func (h *cgroupHelper) release(ctx context.Context, restore func(context.Context) error) error {
 	if err := lockMutex(ctx, &h.mu); err != nil {
 		return err
@@ -136,11 +193,8 @@ func (h *cgroupHelper) release(ctx context.Context, restore func(context.Context
 	if h.complete {
 		return nil
 	}
-	if h.pending != nil {
-		if err := h.cancel(ctx, h.helper, h.name+" controller", h.pending.Marker); err != nil && !errdefs.IsNotFound(err) {
-			return err
-		}
-		h.pending = nil
+	if err := h.settle(ctx); err != nil {
+		return err
 	}
 	if h.sent {
 		result, err := h.inspect(ctx)
@@ -155,6 +209,12 @@ func (h *cgroupHelper) release(ctx context.Context, restore func(context.Context
 				if err := h.check(ctx); err != nil {
 					return err
 				}
+				if h.helper == nil {
+					if h.helper, err = h.start(ctx, h.image); err != nil {
+						h.spent = h.helper != nil
+						return err
+					}
+				}
 				if err := restore(ctx); err != nil {
 					return err
 				}
@@ -162,10 +222,8 @@ func (h *cgroupHelper) release(ctx context.Context, restore func(context.Context
 		}
 		h.sent = false
 	}
-	if h.helper != nil {
-		if err := h.helper.Terminate(ctx, testcontainers.StopTimeout(0)); err != nil && !errdefs.IsNotFound(err) {
-			return err
-		}
+	if err := h.remove(ctx); err != nil {
+		return err
 	}
 	h.complete = true
 	return nil

@@ -369,13 +369,24 @@ func (mirror *Container) waitForDaemonRegistrations(ctx context.Context, count i
 				err = fmt.Errorf("native registered daemons=%d want=%d", registered, count)
 			}
 		}
-		lastErr = err
+		lastErr = retainCephFSWaitObservation(waitCtx, lastErr, err)
 		select {
 		case <-waitCtx.Done():
 			return fmt.Errorf("wait for initial CephFS mirror daemon registrations (last observation: %v): %w", lastErr, waitCtx.Err())
 		case <-time.After(500 * time.Millisecond):
 		}
 	}
+}
+
+// retainCephFSWaitObservation returns what a wait reports as its last
+// observation after an attempt failed with current. An attempt during which
+// ctx ended can fail only because its query was interrupted, so the failure
+// of the attempt before it is kept in front.
+func retainCephFSWaitObservation(ctx context.Context, previous, current error) error {
+	if ctx.Err() == nil || previous == nil {
+		return current
+	}
+	return fmt.Errorf("%w; then %w", previous, current)
 }
 
 func cephFSMirrorOwnedInstanceIDs(data []byte, sourceID string) (map[string]bool, error) {
@@ -811,11 +822,8 @@ func waitForCephFSManagerCandidates(ctx context.Context, interval time.Duration,
 			return nil, fmt.Errorf("wait for a running owned active source Ceph manager (last observation: %v): %w", lastErr, err)
 		}
 		status, managers, err := observe(ctx)
-		if canceled := ctx.Err(); canceled != nil {
-			return nil, fmt.Errorf("wait for a running owned active source Ceph manager (last observation: available=%t active=%q gid=%d; error=%v): %w", status.Available, status.ActiveName, status.ActiveGID, err, canceled)
-		}
 		if err != nil {
-			lastErr = fmt.Errorf("inspect source Ceph manager map: %w", err)
+			lastErr = retainCephFSWaitObservation(ctx, lastErr, fmt.Errorf("inspect source Ceph manager map: %w", err))
 		} else {
 			ids, err := selectCephFSManagerCandidates(status, managers)
 			if err == nil {
@@ -1273,17 +1281,28 @@ func rebalanceCephFSMirrorDirectories(ctx context.Context, intent []string, list
 // action in flight and returns the tracked directories. A "stalled" directory
 // waits for a daemon with no action pending. A directory that leaves the
 // policy while it is inspected is idle and not returned, so a removal that
-// completes meanwhile is not sent again.
+// completes meanwhile is not sent again. A wait whose context ends returns a
+// cephFSPolicyBusyError once it has seen a busy directory, also when the
+// context ended inside a query.
 func waitCephFSMirrorPolicyIdle(ctx context.Context, list func(context.Context) ([]string, error), state func(context.Context, string) (string, error), interval time.Duration) ([]string, error) {
 	waitCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	var busy string
+	var last string
+	failed := func(err error) error {
+		if waitCtx.Err() == nil || last == "" {
+			return err
+		}
+		if !errors.Is(err, waitCtx.Err()) {
+			err = errors.Join(err, waitCtx.Err())
+		}
+		return &cephFSPolicyBusyError{last: last, cause: err}
+	}
 	for {
 		current, err := list(waitCtx)
 		if err != nil {
-			return nil, err
+			return nil, failed(err)
 		}
-		busy = ""
+		busy := false
 		tracked := make([]string, 0, len(current))
 		for _, directory := range current {
 			value, err := state(waitCtx, directory)
@@ -1291,24 +1310,37 @@ func waitCephFSMirrorPolicyIdle(ctx context.Context, list func(context.Context) 
 				continue
 			}
 			if err != nil {
-				return nil, err
+				return nil, failed(err)
 			}
 			if value != "mapped" && value != "stalled" {
-				busy = directory + " is " + value
+				busy, last = true, directory+" is "+value
 				break
 			}
 			tracked = append(tracked, directory)
 		}
-		if busy == "" {
+		if !busy {
 			return tracked, nil
 		}
 		select {
 		case <-waitCtx.Done():
-			return nil, fmt.Errorf("wait for idle native CephFS mirror policy (%s): %w", busy, waitCtx.Err())
+			return nil, failed(waitCtx.Err())
 		case <-time.After(interval):
 		}
 	}
 }
+
+// cephFSPolicyBusyError is an idle-policy wait that ended while the native
+// policy was busy. last names the busy directory and its state as the wait
+// last observed them.
+type cephFSPolicyBusyError struct {
+	last  string
+	cause error
+}
+
+func (e *cephFSPolicyBusyError) Error() string {
+	return fmt.Sprintf("wait for idle native CephFS mirror policy (%s): %v", e.last, e.cause)
+}
+func (e *cephFSPolicyBusyError) Unwrap() error { return e.cause }
 
 // waitCephFSMirrorDirectoryReleased waits until the native policy no longer
 // tracks directory: its release was acknowledged and its mapping removed.

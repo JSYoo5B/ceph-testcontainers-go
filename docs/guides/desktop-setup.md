@@ -397,8 +397,8 @@ engine VM, and that is the part this step prepares.
 
 Only the opt-in [`rbd/krbd`](rbd-krbd.md) and
 [`cephfs/kernelmount`](cephfs-kernelmount.md) fixtures map an
-image or mount CephFS through the kernel; their optional batches and the
-kernel subtest of the `cephfs_fscrypt` experiment use the kernel clients. The
+image or mount CephFS through the kernel, and only their optional batches use
+the kernel clients. The
 features exist so that an engine that ships those modules can be prepared for
 them and for your own tests.
 
@@ -412,7 +412,7 @@ The profiles that carry these features, all with the resources of
 | `encrypted-osd` | `loop`, `dm`, `dm-crypt` | the `osd_encrypted_store` batch |
 | `cephfs-fuse` | `fuse` | the `cephfs_fuse` batch |
 | `rbd-nbd` | `nbd` | `TestDesktopRBDOverNBD` |
-| `kernel-clients` | `libceph`, `krbd`, `cephfs-kernel` | `rbd/krbd`, `cephfs/kernelmount`, the `krbd_fixture`, `krbd_filesystem`, `cephfs_kernel_mount`, `kernel_client_recovery` and `desktop_kernel_clients` batches and the kernel subtest of the `cephfs_fscrypt` experiment |
+| `kernel-clients` | `libceph`, `krbd`, `cephfs-kernel` | `rbd/krbd`, `cephfs/kernelmount`, the `krbd_fixture`, `krbd_filesystem`, `cephfs_kernel_mount`, `kernel_client_recovery` and `desktop_kernel_clients` batches |
 | `ci-parity` | `netem`, `prio`, `u32`, `packet`, `loop`, `dm` | an ordinary CI batch |
 
 No shipped profile sets a kernel parameter: nothing in the fixtures, tests or

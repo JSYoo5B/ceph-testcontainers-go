@@ -5,9 +5,12 @@ package cephfs_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strconv"
+	"strings"
 	"testing"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	cephfsmirror "github.com/JSYoo5B/ceph-testcontainers-go/cephfs/mirror"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 )
@@ -61,6 +64,28 @@ func readCephFSPeerCounters(t *testing.T, ctx context.Context, d *cephfsmirror.D
 	}
 	t.Logf("peer %s synced=%d failures=%d bytes=%d average=%+v", got.PeerID, got.SnapshotsSynced, got.SyncFailures, got.SyncBytes, *got.AverageSyncTime)
 	return got
+}
+
+// requireNoCephFSPeerCounters proves that d keeps no mirror counters, from its
+// own command list and perf dump, and that both reads say so.
+func requireNoCephFSPeerCounters(t *testing.T, ctx context.Context, d *cephfsmirror.Daemon, peerID string) {
+	t.Helper()
+	socket := func(args ...string) string {
+		return string(harness.MultiClusterExecOutput(t, ctx, d, append([]string{"ceph", "--admin-daemon", "/var/run/ceph/cephfs-mirror.asok"}, args...)...))
+	}
+	if commands := socket("help"); !strings.Contains(commands, `"perf dump"`) || strings.Contains(commands, `"counter schema"`) {
+		t.Fatalf("commands of a daemon expected to lack counter schema: %s", commands)
+	}
+	if dump := socket("perf", "dump"); !strings.Contains(dump, `"cct"`) || strings.Contains(dump, "cephfs_mirror") {
+		t.Fatalf("perf dump of a daemon expected to keep no mirror counters: %s", dump)
+	}
+	if got, err := d.PeerCounters(ctx, peerID); !errors.Is(err, ceph.ErrUnsupported) {
+		t.Fatalf("peer counters without counter schema: %+v, %v; want ErrUnsupported", got, err)
+	}
+	if got, err := d.Counters(ctx, "cephfs_mirror_peers"); !errors.Is(err, ceph.ErrUnsupported) {
+		t.Fatalf("peer counter group without counter schema: %+v, %v; want ErrUnsupported", got, err)
+	}
+	t.Logf("peer %s: the daemon keeps no mirror counters", peerID)
 }
 
 func checkCephFSPeerProgress(t *testing.T, before, after cephfsmirror.PeerCounters) {

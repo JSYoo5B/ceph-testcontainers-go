@@ -53,19 +53,15 @@ type RGWKMSVault struct {
 	http      *http.Client
 }
 
-// RGWExternalKMS is the SSE-KMS and SSE-S3 scenario state: the cluster, the
-// test-owned Vault, the two gateways and their S3 clients, the owner and the
-// objects written at setup. KMSToken is the token in the trusted gateway's
-// token file.
+// RGWExternalKMS is the SSE-KMS and SSE-S3 scenario state: the test-owned
+// Vault, the two gateways and their S3 clients, the owner and the objects
+// written at setup.
 type RGWExternalKMS struct {
 	Ctx              context.Context
-	Cluster          *ceph.Container
 	Vault            *RGWKMSVault
 	Gateways         []*rgw.Gateway
-	Clients          []S3HTTPClient
 	Trusted, WrongCA S3HTTPClient
 	User             *rgw.User
-	KMSToken         string
 	Bucket           string
 	Payload, Plain   []byte
 	Selected         http.Header
@@ -100,7 +96,7 @@ func NewRGWExternalKMS(t *testing.T, ctx context.Context) *RGWExternalKMS {
 	// key belongs to nobody in this test and must survive every step.
 	vault.Call(t, ctx, http.MethodPost, "/v1/sys/mounts/tctransit", map[string]any{"type": "transit"}, http.StatusNoContent)
 	vault.Call(t, ctx, http.MethodPost, "/v1/tctransit/keys/"+RGWSSES3Control, map[string]any{"type": "chacha20-poly1305", "derived": true}, http.StatusOK, http.StatusNoContent)
-	RGWSSES3SetPolicy(t, ctx, vault, true)
+	vault.Call(t, ctx, http.MethodPut, "/v1/sys/policies/acl/"+RGWSSES3Policy, map[string]any{"policy": `path "tctransit/*" { capabilities = ["create", "update", "read", "list", "delete"] }`}, http.StatusNoContent)
 	sseS3Token := vault.Token(t, ctx, RGWSSES3Policy)
 
 	settings := []ceph.ConfigSetting{
@@ -121,10 +117,6 @@ func NewRGWExternalKMS(t *testing.T, ctx context.Context) *RGWExternalKMS {
 		{Section: "client.admin", Name: "rgw_crypt_sse_s3_vault_verify_ssl", Value: "true"},
 		{Section: "client.admin", Name: "rgw_crypt_sse_s3_vault_ssl_cacert", Value: RGWKMSCAFile},
 		{Section: "client.admin", Name: "rgw_crypt_require_ssl", Value: "true"},
-		// A Vault request on a connection whose peer vanished waits until
-		// libcurl's low-speed limit aborts it, 5 minutes by default. Bound it
-		// so the KMS cut fails within the S3 client's timeout.
-		{Section: "client.admin", Name: "rgw_curl_low_speed_time", Value: "5"},
 	}
 	for _, setting := range settings {
 		change, err := override.SetConfig(ctx, cluster, setting)
@@ -194,8 +186,8 @@ func NewRGWExternalKMS(t *testing.T, ctx context.Context) *RGWExternalKMS {
 	}
 	plain := []byte("object without server-side encryption")
 	RGWBackendRequire(t, RGWBackendSigned(t, ctx, trusted, "s3", http.MethodPut, bucket+"/plain", plain, nil), http.StatusOK)
-	k := &RGWExternalKMS{Ctx: ctx, Cluster: cluster, Vault: vault, Gateways: gateways, Clients: clients, Trusted: trusted, WrongCA: wrongCA,
-		User: user, KMSToken: kmsToken, Bucket: bucket, Payload: payload, Plain: plain, Selected: selected}
+	k := &RGWExternalKMS{Ctx: ctx, Vault: vault, Gateways: gateways, Trusted: trusted, WrongCA: wrongCA,
+		User: user, Bucket: bucket, Payload: payload, Plain: plain, Selected: selected}
 	k.Object = k.Identity(t, trusted)
 	return k
 }
@@ -250,17 +242,6 @@ func (k *RGWExternalKMS) Close(t *testing.T) {
 	if err := user.Remove(ctx); err != nil {
 		t.Fatal(err)
 	}
-}
-
-// RGWSSES3SetPolicy grants RGW the Transit operations of SSE-S3, with or
-// without deletion.
-func RGWSSES3SetPolicy(t *testing.T, ctx context.Context, vault *RGWKMSVault, deletion bool) {
-	t.Helper()
-	capabilities := `"create", "update", "read", "list"`
-	if deletion {
-		capabilities += `, "delete"`
-	}
-	vault.Call(t, ctx, http.MethodPut, "/v1/sys/policies/acl/"+RGWSSES3Policy, map[string]any{"policy": `path "tctransit/*" { capabilities = [` + capabilities + `] }`}, http.StatusNoContent)
 }
 
 func StartRGWKMSVault(t *testing.T, ctx context.Context, cluster *ceph.Container) *RGWKMSVault {

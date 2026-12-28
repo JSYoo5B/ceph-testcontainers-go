@@ -122,6 +122,18 @@ func testCephFSPeerRemovalDrain(t *testing.T, host bool) {
 	if sourceCounters.client != nil {
 		required = append(required, sourceCounters.client)
 	}
+	// The first Begin fails in the policy read right before the request: both
+	// preflight reads pass and the third is refused. Nothing was sent, so no
+	// receipt is retained and the peer stays.
+	unsent := &cephFSPeerListFault{Container: sourceCounter, filesystem: sourceFS.FilesystemName, failAt: 3}
+	source.Container = unsent
+	if receipt, err := mirror.BeginPeerRemoval(ctx, originalPeer); receipt != nil || !errors.Is(err, errCephFSPeerListLost) || unsent.reads.Load() != 3 || sourceCounter.counts()["ceph fs snapshot mirror peer_remove"] != 0 {
+		t.Fatalf("a removal that was never sent was retained: receipt=%v reads=%d error=%v", receipt, unsent.reads.Load(), err)
+	}
+	source.Container = sourceCounter
+	if peers, err := mirror.PeerIDs(ctx); err != nil || !slices.Equal(peers, []string{originalPeer}) {
+		t.Fatalf("peer after an unsent removal: %v %v", peers, err)
+	}
 	fault := &cephFSPeerRemovalReplyFault{Container: sourceCounter, filesystem: sourceFS.FilesystemName, peerID: originalPeer}
 	source.Container = fault
 	receipt, removeErr := mirror.BeginPeerRemoval(ctx, originalPeer)
@@ -260,6 +272,23 @@ func cephFSReadRemovalWitness(t *testing.T, ctx context.Context, source *ceph.Co
 }
 
 var errCephFSPeerRemoveReplyLost = errors.New("injected lost real native CephFS peer_remove reply")
+
+var errCephFSPeerListLost = errors.New("peer_list reply lost before the removal")
+
+// cephFSPeerListFault loses the reply of one peer_list query.
+type cephFSPeerListFault struct {
+	testcontainers.Container
+	filesystem string
+	failAt     int32
+	reads      atomic.Int32
+}
+
+func (f *cephFSPeerListFault) Exec(ctx context.Context, args []string, opts ...tcexec.ProcessOption) (int, io.Reader, error) {
+	if len(args) >= 5 && slices.Equal(args[len(args)-5:], []string{"fs", "snapshot", "mirror", "peer_list", f.filesystem}) && f.reads.Add(1) == f.failAt {
+		return 0, nil, errCephFSPeerListLost
+	}
+	return f.Container.Exec(ctx, args, opts...)
+}
 
 type cephFSPeerRemovalReplyFault struct {
 	testcontainers.Container

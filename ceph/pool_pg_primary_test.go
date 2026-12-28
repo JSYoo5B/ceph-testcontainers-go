@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/moby/moby/api/pkg/stdcopy"
@@ -694,6 +695,50 @@ func TestPGPrimaryWaitNamesAReasonWhenReadyNeverMatches(t *testing.T) {
 	}
 }
 
+// An observation that the end of the context interrupts follows the reason
+// that the one before it gave, and is the only reason when there is none.
+func TestPGPrimaryWaitKeepsTheReasonBeforeAnInterruptedObservation(t *testing.T) {
+	const reason = "the OSDMap names osd.2 as the acting primary"
+	for _, observed := range []bool{true, false} {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		calls := 0
+		err := waitPGPrimaryReady(ctx, "1.0", 1, time.Millisecond, func(ctx context.Context) (bool, error) {
+			calls++
+			if observed && calls == 1 {
+				return false, errors.Join(errors.New(reason), context.DeadlineExceeded)
+			}
+			cancel()
+			return false, fmt.Errorf("read the PG map: %w", ctx.Err())
+		})
+		if !errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "read the PG map") {
+			t.Fatalf("observed=%t: %v", observed, err)
+		}
+		if strings.Contains(err.Error(), reason) != observed || strings.Contains(err.Error(), "no readiness observation ran") {
+			t.Fatalf("observed=%t, but the error says %v", observed, err)
+		}
+	}
+}
+
+// An observation can fail at the deadline before the context reports its end.
+func TestPGPrimaryWaitKeepsTheReasonBeforeAnEarlyDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const reason = "the OSDMap names osd.2 as the acting primary"
+		ctx, cancel := lateDeadline(t.Context(), 300*time.Millisecond)
+		defer cancel()
+		calls := 0
+		err := waitPGPrimaryReady(ctx, "1.0", 1, 200*time.Millisecond, func(ctx context.Context) (bool, error) {
+			if calls++; calls == 1 {
+				return false, errors.New(reason)
+			}
+			return false, failAtDeadline(ctx)
+		})
+		if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), reason) || calls != 2 {
+			t.Fatalf("after %d observations: %v", calls, err)
+		}
+	})
+}
+
 // A wait whose context ended reports that context, even when the observation
 // running as it ended matched, and an ended context starts no observation.
 func TestPGPrimaryWaitHonorsItsContext(t *testing.T) {
@@ -828,17 +873,19 @@ func TestOverridePGPrimaryRequiresIndependentEvidenceBeforeRefusal(t *testing.T)
 		{"missing primary_temp", controls, false, true, false},
 		{"both inventories absent", controls, true, true, false},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			c, cli, current, target := newPGPrimaryCLI("luminous")
-			c.bootstrap.cephVersion = "17.2.8"
-			cli.help, cli.omitEntries, cli.omitTemp = tc.help, tc.omitEntries, tc.omitTemp
-			pool := poolHandle(t, t.Context(), c, "fixture")
-			for _, osd := range []*OSDContainer{current, target} {
-				handle, err := pool.OverridePGPrimary(t.Context(), PGPrimary{PG: "7.a", OSD: osd, RaiseMinCompatClient: true})
-				if err == nil || handle != nil || errors.Is(err, ErrUnsupported) != tc.unsupported || errors.Is(err, ErrNotImplemented) || len(cli.mutations()) != 0 {
-					t.Fatalf("handle=%v err=%v calls=%v", handle, err, cli.calls)
+		for _, version := range []string{"17.2.0", "17.2.8"} {
+			t.Run(version+"/"+tc.name, func(t *testing.T) {
+				c, cli, current, target := newPGPrimaryCLI("luminous")
+				c.bootstrap.cephVersion = version
+				cli.help, cli.omitEntries, cli.omitTemp = tc.help, tc.omitEntries, tc.omitTemp
+				pool := poolHandle(t, t.Context(), c, "fixture")
+				for _, osd := range []*OSDContainer{current, target} {
+					handle, err := pool.OverridePGPrimary(t.Context(), PGPrimary{PG: "7.a", OSD: osd, RaiseMinCompatClient: true})
+					if err == nil || handle != nil || errors.Is(err, ErrUnsupported) != tc.unsupported || errors.Is(err, ErrNotImplemented) || len(cli.mutations()) != 0 {
+						t.Fatalf("handle=%v err=%v calls=%v", handle, err, cli.calls)
+					}
 				}
-			}
-		})
+			})
+		}
 	}
 }

@@ -339,6 +339,52 @@ func TestOSDRemovalDeadlineRetainsPartialOwnershipAndOriginalFailure(t *testing.
 	}
 }
 
+// drainInterruptedControl refuses the first safe-to-destroy check with busy
+// and answers no later one before its context ends.
+type drainInterruptedControl struct {
+	*osdLifecycleControl
+	// late makes the later check fail at the deadline, before its context ends.
+	late   bool
+	busy   error
+	checks int
+}
+
+func (control *drainInterruptedControl) Exec(ctx context.Context, args []string, opts ...tcexec.ProcessOption) (int, io.Reader, error) {
+	if strings.Join(args[3:], " ") != "osd safe-to-destroy 3" {
+		return control.osdLifecycleControl.Exec(ctx, args, opts...)
+	}
+	if control.checks++; control.checks == 1 {
+		return 0, nil, control.busy
+	}
+	if control.late {
+		return 0, nil, failAtDeadline(ctx)
+	}
+	<-ctx.Done()
+	return 0, nil, ctx.Err()
+}
+
+// The deadline can also end a running drain check, whose context error must
+// not replace the refusal before it.
+func TestOSDRemovalKeepsTheRefusalBeforeAnInterruptedDrainCheck(t *testing.T) {
+	for _, late := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			cluster, control, daemon := newOSDLifecycleFixture()
+			interrupted := &drainInterruptedControl{osdLifecycleControl: control, late: late, busy: errors.New("not yet safe to destroy")}
+			cluster.Container = interrupted
+			cluster.settings.startupTimeout = time.Minute
+			ctx, cancel := lateDeadline(t.Context(), 600*time.Millisecond) // the second check starts at 500 ms
+			defer cancel()
+			err := osdHandle(t, ctx, cluster, 3).Remove(ctx)
+			if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, interrupted.busy) || interrupted.checks != 2 {
+				t.Fatalf("late=%t, after %d checks: %v", late, interrupted.checks, err)
+			}
+			if daemon.stops != 0 || control.purges != 0 {
+				t.Fatal("an undrained OSD was stopped or purged")
+			}
+		})
+	}
+}
+
 func TestOSDRemovalCanceledAndClosedDoNotChangeState(t *testing.T) {
 	for _, scenario := range []string{"canceled parent", "closed", "zero startup timeout", "cancel during map read"} {
 		t.Run(scenario, func(t *testing.T) {

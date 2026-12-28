@@ -163,9 +163,9 @@ results with the error:
 
 | Failure | Returned handle | Recovery |
 | --- | --- | --- |
-| Before the creation step begins, for example while the MON's address is acquired | a new handle without a container | `Replace` on that handle retries with the same store and address |
+| Before the container is requested, for example while the MON's address is acquired or the image is pulled | a new handle without a container | `Replace` on that handle retries with the same store and address |
 | After the new container exists | the new handle with its container | `Replace` on that handle, for example with another image, continues the step |
-| The creation step fails without identifying a container, for example because the reply was lost | none | only `Terminate` settles it |
+| The create request fails without identifying a container, for example because the reply was lost | none | only `Terminate` settles it |
 
 In each case the store is neither formatted nor released.
 
@@ -349,6 +349,10 @@ key, err := cluster.Ceph(ctx, "auth", "get-key", "osd.0") // the new key
 - The daemon keeps running and answering throughout.
 - Without step 2, a restarted daemon would read its old key and fail to start;
   `ceph tell <daemon> rotate-key` changes only the running process.
+- Quincy has the commands of steps 1, 3 and 4 from 17.2.6 on. If the daemon or
+  any MON runs 17.2.0 to 17.2.5, `RotateKey` returns `ceph.ErrUnsupported` and
+  changes nothing. The error names the MON or the daemon that lacks its command
+  and its release.
 - MONs share the `mon.` key, so their handle has no `RotateKey`. A stopped or
   paused daemon and the handle of a removed daemon are refused; nothing changes
   in these cases.
@@ -397,6 +401,14 @@ key, err := cluster.Ceph(ctx, "auth", "get-key", "osd.0") // the new key
 
     Settling needs every MON in the monmap to answer. A call that cannot
     settle records its commands, and the next call settles them first.
+    The record keeps the container in which the commands ran, so this also
+    holds after the first `AddMonitor` moved the fixture commands to the
+    control container. The record also keeps every nonce that was read, so
+    step 1 still applies when that container no longer exists. If the
+    container was removed before its nonce was read, step 1 waits for every
+    `client.admin` session that the MONs list right after the removal. While
+    one of them stays open, such as that of a test's own admin client, calls
+    on this identity return an error and keep the record.
 - How to observe keys and rotating service secrets from the daemon side is in
   [Running native commands](native-commands.md#observing-cephx-keys-from-the-daemon-side).
 

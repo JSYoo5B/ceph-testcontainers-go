@@ -3,13 +3,15 @@
 
 A comment line
 
-    /ci run <batch|profile>... [on <release|image set>...]
+    /ci run <batch|profile>... [on <release>...]
 
 runs the named runtime batches on the pull request's head commit through
-tagged-runtime.yml. The verbs require, retry and drop take the same
-selection and also change the merge requirements of the pull request, which
-required_ci.py keeps and evaluates: require adds the selection and runs it,
-retry runs a required selection again and drop removes it.
+tagged-runtime.yml. A historical patch, named by its exact version, runs
+through the targeted mode of Periodic's scripts instead. The verbs require,
+retry and drop take the same selection and also change the merge requirements
+of the pull request, which required_ci.py keeps and evaluates: require adds
+the selection and runs it, retry runs a required selection again and drop
+removes it.
 
 ci-command.yml calls three subcommands, each in its own job:
 
@@ -50,11 +52,15 @@ FENCE = re.compile(r"[ ]{0,3}(```|~~~)")
 # is refused before it reaches a workflow.
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_./-]{0,127}\Z")
 ALL_RELEASES = "all"
+# The image sources of a historical patch (periodic_selection.SOURCES), and
+# the jobs that GitHub allows in one matrix.
+SOURCES = ("pruned", "upstream")
+MAX_MATRIX = 256
 # run only adds a run. The other verbs also change what required_ci.py
 # requires of the pull request.
 VERBS = ("run", "require", "retry", "drop")
 REQUIREMENT_VERBS = VERBS[1:]
-USAGE = "`/ci <" + "|".join(VERBS) + "> <batch|profile>... [on <release|codename|all>...]`"
+USAGE = "`/ci <" + "|".join(VERBS) + "> <batch|profile>... [on <release|codename|patch|all>...]`"
 # A ledger line is the first line of a comment that the workflow's own token
 # wrote. required_ci.py reads the requirements of a pull request from them.
 LEDGER_LINE = re.compile(r"<!-- required-requested-ci (\{.*\}) -->")
@@ -189,7 +195,12 @@ def select(request, vocabulary):
 
     A name is a batch, category/batch, a profile name or a profile ID. Code
     batches run in Code checks, not here. Any unresolved name refuses the
-    whole command."""
+    whole command.
+
+    A selector is a supported release, its codename, all (the supported
+    releases) or the exact version of a historical patch that the head's
+    planner catalogues. A patch without an image, or one that a selected
+    profile cannot run on completely, refuses the whole command too."""
     profiles = vocabulary["profiles"]
     unknown, selected = [], {}
     for name in request["names"]:
@@ -203,6 +214,9 @@ def select(request, vocabulary):
             selected[profile["id"]] = profile
     releases, codenames = [], {entry["codename"]: entry["release"] for entry in vocabulary["releases"]}
     supported = [entry["release"] for entry in vocabulary["releases"]]
+    # A head that predates historical patches lists none.
+    catalogued = {entry["release"]: entry for entry in vocabulary.get("historical", ())}
+    patches, unusable = [], []
     for selector in request["selectors"]:
         if selector == ALL_RELEASES:
             releases += supported
@@ -210,18 +224,37 @@ def select(request, vocabulary):
             releases.append(selector)
         elif selector in codenames:
             releases.append(codenames[selector])
+        elif selector in catalogued:
+            patches.append(selector)
+            if catalogued[selector]["source"] not in SOURCES:
+                unusable.append("`" + selector + "` has no available image")
+            unusable += ["`" + profile["profile"] + "` on " + selector + ": " + catalogued[selector]["refused"][identifier]
+                         for identifier, profile in sorted(selected.items())
+                         if identifier in catalogued[selector]["refused"]]
         else:
             unknown.append("`" + selector + "` (supported: " + ", ".join(
-                release + " " + codename for codename, release in codenames.items()) + ", all)")
+                release + " " + codename for codename, release in codenames.items()) + ", all; historical patches: "
+                + (", ".join(catalogued) or "none at this commit") + ")")
     if unknown:
         return {"accepted": False, "reply": "Nothing runs. Unknown name(s) at " + request["sha"][:12] + ": "
                 + ", ".join(unknown) + ". Names are batches, `category/batch`, profile names or profile IDs "
                 "of `tag_scenarios.py vocabulary`."}
-    releases = sorted(set(releases or [vocabulary["default_release"]]), key=supported.index)
+    if unusable:
+        return {"accepted": False, "reply": "Nothing runs. Unavailable at " + request["sha"][:12] + ": "
+                + "; ".join(unusable) + "."}
+    if not request["selectors"]:
+        releases = [vocabulary["default_release"]]
+    releases = sorted(set(releases), key=supported.index)
+    patches = [release for release in catalogued if release in patches]
     ids = sorted(selected)
-    digest = hashlib.sha256(json.dumps([ids, releases]).encode()).hexdigest()[:12]
-    context = status_context(request["comment_id"], request["names"], releases, digest)
+    if len(patches) * len(ids) > MAX_MATRIX:
+        return {"accepted": False, "reply": "Nothing runs. " + str(len(patches)) + " historical patches of "
+                + str(len(ids)) + " profiles are more than the " + str(MAX_MATRIX) + " jobs of one command."}
+    digest = hashlib.sha256(json.dumps([ids, releases + patches]).encode()).hexdigest()[:12]
+    context = status_context(request["comment_id"], request["names"], releases + patches, digest)
     return {"accepted": True, "profiles": ",".join(ids), "releases": releases,
+            "historical": [{"release": release, "source": catalogued[release]["source"], "profile": identifier}
+                           for release in patches for identifier in ids],
             "batches": sorted(profile["category"] + "/" + profile["batch"] for profile in selected.values()),
             "key": str(request["pull"]) + "-" + request["sha"] + "-" + digest, "context": context}
 
@@ -238,7 +271,21 @@ def status_context(comment, names, releases, digest):
     return context
 
 
-def report(command, validate, validate_result, runtime_result, run_url, register=None, register_result=""):
+def combined_result(validate, runtime_result, historical_result):
+    """The result of the runtime jobs that a validated command needs. Those of
+    the supported releases and those of the historical patches are separate
+    jobs, and one without a selection is skipped. Every job that has one must
+    succeed; otherwise the worst of their results stands."""
+    results = [result for key, result in (("releases", runtime_result), ("historical", historical_result))
+               if json.loads(validate.get(key) or "[]")]
+    if results and all(result == "success" for result in results):
+        return "success"
+    return next((result for result in ("failure", "cancelled", "skipped") if result in results),
+                next((result for result in results if result != "success"), ""))
+
+
+def report(command, validate, validate_result, runtime_result, run_url, register=None, register_result="",
+           current="", historical_result=""):
     """The reply and the commit status of a finished command run.
 
     command, validate and register are the outputs of those jobs; a status is
@@ -246,7 +293,8 @@ def report(command, validate, validate_result, runtime_result, run_url, register
     posts nothing: Register has already answered.
 
     The reply to a run of a required selection starts with the ledger line of
-    its result, which names the command and the commit that the run tested."""
+    its result, which names the command and the commit that the run tested.
+    current is "false" when Acknowledge found a newer head and started nothing."""
     run = " ([run](" + run_url + "))"
     if command.get("accepted") != "true":
         return {"reply": json.loads(command.get("reply") or '""') + run, "state": ""}
@@ -269,16 +317,29 @@ def report(command, validate, validate_result, runtime_result, run_url, register
                 + (register_result or "not run") + ". Nothing ran. Read the `Required requested CI` summary of "
                 "this pull request before repeating the command." + run, "state": ""}
     batches, releases = json.loads(validate["batches"]), json.loads(validate["releases"])
+    historical = json.loads(validate.get("historical") or "[]")
+    runtime_result = combined_result(validate, runtime_result, historical_result)
     state = STATES.get(runtime_result, "error")
     outcome = {"success": "passed", "failure": "failed", "cancelled": "was cancelled"}.get(
         runtime_result, "ended as " + (runtime_result or "unknown"))
-    lines = ["CI command " + outcome + " on " + sha + run + ".", "",
-             "- Releases: " + ", ".join(releases),
-             "- Batches (" + str(len(batches)) + "): " + ", ".join("`" + batch + "`" for batch in batches)]
+    superseded = current == "false"
+    if superseded:
+        outcome = "did not start"
+    lines = ["CI command " + outcome + " on " + sha + run + ".", ""]
+    if releases:
+        lines.append("- Releases: " + ", ".join(releases))
+    if historical:
+        lines.append("- Historical patches: " + ", ".join(dict.fromkeys(
+            cell["release"] + " (" + cell["source"] + " aggregate image)" for cell in historical)))
+        lines.append("- Profiles: " + ", ".join("`" + name + "`" for name in validate["profiles"].split(",")))
+    lines.append("- Batches (" + str(len(batches)) + "): " + ", ".join("`" + batch + "`" for batch in batches))
     if request.get("duplicates"):
         lines.append("- Given more than once, run once: " + ", ".join("`" + name + "`" for name in request["duplicates"]))
     if runtime_result == "cancelled":
-        lines.append("- A cancelled run is not re-run automatically.")
+        lines.append("- A cancelled run is not re-run automatically. A push cancels the runs of the earlier heads.")
+    if superseded:
+        lines.append("- The pull request already had a newer head. Comment again to test that one"
+                     + (", with `/ci retry`." if required else "."))
     if required:
         lines.append("- Required selection `" + selection_text(request["names"], request["selectors"])
                      + "`: this result counts only for " + sha[:12] + " and only while this command is the "
@@ -315,6 +376,8 @@ def main(argv=None):
     command.add_argument("--register-outputs", default="{}", help="toJSON(needs.register.outputs)")
     command.add_argument("--register-result", default="")
     command.add_argument("--runtime-result", default="")
+    command.add_argument("--historical-result", default="")
+    command.add_argument("--current", default="", help="needs.acknowledge.outputs.current")
     command.add_argument("--run-url", required=True)
     command.add_argument("--body", required=True, type=Path)
     command.add_argument("--github-output", type=Path)
@@ -335,11 +398,12 @@ def main(argv=None):
                         "its batches. Update the pull request from its target branch if it predates CI commands."}
         outputs = {"accepted": str(decision["accepted"]).lower(), "reply": json.dumps(decision.get("reply", "")),
                    **{key: decision.get(key, "" if key in ("profiles", "key", "context") else [])
-                      for key in ("profiles", "releases", "batches", "key", "context")}}
+                      for key in ("profiles", "releases", "historical", "batches", "key", "context")}}
     else:
         decision = report(json.loads(args.command_outputs), json.loads(args.validate_outputs),
                           args.validate_result, args.runtime_result, args.run_url,
-                          json.loads(args.register_outputs or "{}"), args.register_result)
+                          json.loads(args.register_outputs or "{}"), args.register_result, args.current,
+                          args.historical_result)
         args.body.write_text(decision["reply"] + "\n")
         outputs = {"state": decision["state"], "description": decision.get("description", ""),
                    "post": str(bool(decision["reply"])).lower()}

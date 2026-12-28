@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -54,7 +55,7 @@ func (c *Container) newOSDLaunchRecipe(osd *OSDContainer, keyring []byte) *osdLa
 		owner: c.startup.ownerID(), timeout: c.settings.startupTimeout,
 		memstore: c.settings.objectStore() == OSDMemStore, benchmark: c.settings.osdBenchmark,
 		zone: c.zoneMember(osd.placement.Zone, fmt.Sprintf("osd.%d", osd.ID))}
-	r.quincyCandidate = c.settings.objectStore() == OSDBlueStore && len(c.settings.osdRocksDB(osd.ID)) == 0 && (image != c.settings.essentialImage || c.staticFacts().CephVersion == "17.2.8")
+	r.quincyCandidate = c.settings.objectStore() == OSDBlueStore && len(c.settings.osdRocksDB(osd.ID)) == 0 && (image != c.settings.essentialImage || isQuincy(c.staticFacts().CephVersion))
 	if c.nets.cluster != nil {
 		r.clusterNetwork = c.nets.cluster.Name
 	}
@@ -130,6 +131,11 @@ func osdLaunchVolume(name, target string, noCopy bool) testcontainers.CustomizeR
 	})
 }
 
+func isQuincy(version string) bool {
+	patch, ok := strings.CutPrefix(version, "17.2.")
+	return ok && len(patch) == 1 && patch[0] >= '0' && patch[0] <= '8'
+}
+
 const quincyAnnex = "write_buffer_size=16777216"
 
 // Select only the options applicable to this OSD, in native precedence
@@ -158,7 +164,7 @@ func (o options) osdRocksDB(id int) []userConfigEntry {
 }
 
 func (o options) offlineRocksDB(id int, version string) []byte {
-	if o.objectStore() != OSDBlueStore || version != "17.2.8" {
+	if o.objectStore() != OSDBlueStore || !isQuincy(version) {
 		return nil
 	}
 	entries := o.osdRocksDB(id)

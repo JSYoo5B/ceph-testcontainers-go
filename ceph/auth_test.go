@@ -181,7 +181,7 @@ func TestClientCreationUsesFreshKeyAndRemovesTemporaryKeyring(t *testing.T) {
 	if !add || !cleanup {
 		t.Fatal("fresh key input or temporary keyring cleanup is missing")
 	}
-	if strays := c.ledger.authRecords.strayPaths(); len(strays) != 0 {
+	if strays := c.ledger.authRecords.strayPaths(c.Container); len(strays) != 0 {
 		t.Fatalf("a removed temporary keyring stays recorded: %q", strays)
 	}
 }
@@ -209,10 +209,10 @@ func TestClientCreationRetainsAnUnremovedKeyringForLaterCalls(t *testing.T) {
 		t.Fatalf("a failed keyring removal changed the creation: %v", err)
 	}
 	keyring := ctr.copyPath
-	if got := c.ledger.authRecords.strayPaths(); !slices.Equal(got, []string{keyring}) {
+	if got := c.ledger.authRecords.strayPaths(c.Container); !slices.Equal(got, []string{keyring}) {
 		t.Fatalf("stray key files %q, want the unremoved keyring %q", got, keyring)
 	}
-	if c.ledger.authRecords.strays[keyring] {
+	if c.ledger.authRecords.strays[c.Container][keyring] {
 		t.Fatal("an unremoved keyring whose copy succeeded is recorded as still copying")
 	}
 	before := len(ctr.calls)
@@ -222,7 +222,7 @@ func TestClientCreationRetainsAnUnremovedKeyringForLaterCalls(t *testing.T) {
 	if !ctr.removed(before, keyring) {
 		t.Fatal("the next auth call did not remove the unremoved keyring again")
 	}
-	if got := c.ledger.authRecords.strayPaths(); len(got) != 0 {
+	if got := c.ledger.authRecords.strayPaths(c.Container); len(got) != 0 {
 		t.Fatalf("a confirmed removal left stray key files %q", got)
 	}
 }
@@ -245,7 +245,7 @@ func TestClientCreationRetainsAFailedKeyringCopyForLaterCalls(t *testing.T) {
 	if !ctr.removed(0, keyring) {
 		t.Fatal("the failed copy's keyring was not removed at once")
 	}
-	if got := c.ledger.authRecords.strayPaths(); !slices.Equal(got, []string{keyring}) || !c.ledger.authRecords.strays[keyring] {
+	if got := c.ledger.authRecords.strayPaths(c.Container); !slices.Equal(got, []string{keyring}) || !c.ledger.authRecords.strays[c.Container][keyring] {
 		t.Fatalf("stray key files %q, want the keyring %q recorded as copying", got, keyring)
 	}
 	ctr.copyErr = nil
@@ -258,7 +258,7 @@ func TestClientCreationRetainsAFailedKeyringCopyForLaterCalls(t *testing.T) {
 			t.Fatalf("creating %s did not remove the keyring of the failed copy again", name)
 		}
 	}
-	if got := c.ledger.authRecords.strayPaths(); !slices.Equal(got, []string{keyring}) {
+	if got := c.ledger.authRecords.strayPaths(c.Container); !slices.Equal(got, []string{keyring}) {
 		t.Fatalf("stray key files %q, want only the copying keyring %q", got, keyring)
 	}
 }

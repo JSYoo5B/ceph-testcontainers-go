@@ -397,6 +397,91 @@ func TestRBDReceiverElectionFalsePositives(t *testing.T) {
 	}
 }
 
+// Daemon is exported and comparable, so consumers may use it as a map key. A
+// slice, map or function field would break their build.
+var _ map[Daemon]struct{}
+
+// A selection of the owned daemons changes who is expected, not who is owned:
+// the fixture's other receivers are never foreign, while another fixture's
+// receiver still is, and a subset is still not the exact native membership.
+func TestRBDReceiverSubsetKeepsOtherOwnedDaemonsOwned(t *testing.T) {
+	members := func(ids ...string) func(map[string]any) {
+		return func(row map[string]any) { row["instances"] = ids }
+	}
+	for _, c := range []struct {
+		name    string
+		arrange func(*testing.T, *receiverHarness)
+		request string
+		foreign []string
+	}{
+		{name: "leader only", request: "a"},
+		{name: "follower only", request: "b"},
+		{name: "other fixture", request: "a", foreign: []string{"999"}, arrange: func(t *testing.T, h *receiverHarness) {
+			h.daemons[0].status = receiverPatchStatus(t, h.daemons[0].status, members("100", "101", "999"))
+		}},
+		{name: "other fixture leads", request: "b", foreign: []string{"999"}, arrange: func(_ *testing.T, h *receiverHarness) {
+			h.daemons[0].status = receiverTestStatus("", "", "100", "999", false, nil)
+			h.daemons[1].status = receiverTestStatus("", "", "101", "999", false, nil)
+		}},
+		{name: "stopped after an observation", request: "a", arrange: func(t *testing.T, h *receiverHarness) {
+			if status, err := h.m.ReceiverStatus(t.Context()); err != nil || !status.Ready {
+				t.Fatalf("whole cohort: %+v %v", status, err)
+			}
+			h.daemons[1].state = container.State{Status: container.StateExited}
+		}},
+		{name: "restarted after an observation", request: "a", arrange: func(t *testing.T, h *receiverHarness) {
+			if status, err := h.m.ReceiverStatus(t.Context()); err != nil || !status.Ready {
+				t.Fatalf("whole cohort: %+v %v", status, err)
+			}
+			h.daemons[0].status = receiverPatchStatus(t, h.daemons[0].status, members("100", "101", "102"))
+			h.daemons[1].status = receiverTestStatus("", "", "102", "100", false, nil)
+		}},
+		// Nothing links an instance to a daemon that was never read, so it is
+		// reported as unattributed.
+		{name: "never readable", request: "a", foreign: []string{"101"}, arrange: func(_ *testing.T, h *receiverHarness) {
+			h.daemons[1].stateErr = errors.New("inspect unavailable")
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newReceiverHarness(t, "", "", 2)
+			if c.arrange != nil {
+				c.arrange(t, h)
+			}
+			status, err := h.m.ReceiverStatus(t.Context(), c.request)
+			if err != nil || !slices.Equal(status.ForeignInstances, c.foreign) {
+				t.Fatalf("foreign instances %v, want %v: %v", status.ForeignInstances, c.foreign, err)
+			}
+			// The leader's membership stays complete, whoever was requested.
+			if c.name == "leader only" && !slices.Equal(status.Instances, []string{"100", "101"}) {
+				t.Fatalf("native members %v", status.Instances)
+			}
+			if status.Ready || status.DaemonProblems[c.request] == "" || !slices.Equal(status.ExpectedDaemons, []string{c.request}) || len(status.Daemons) != 1 || len(status.DaemonProblems) != 1 {
+				t.Fatalf("a subset was reported as the exact cohort, or another daemon joined it: %+v", status)
+			}
+		})
+	}
+}
+
+// The read of a daemon that was not requested only attributes an instance. It
+// must not run when nothing needs attribution, nor outlast its own bound.
+func TestRBDReceiverSubsetReadsOtherDaemonsOnlyToAttribute(t *testing.T) {
+	t.Parallel()
+	h := newReceiverHarness(t, "", "", 2)
+	h.daemons[0].status = receiverTestStatus("", "", "100", "100", true, []string{"100"})
+	status, err := h.m.ReceiverStatus(t.Context(), "a")
+	if err != nil || !status.Ready || h.daemons[1].stateCalls != 0 {
+		t.Fatalf("survivor readiness read another daemon: calls=%d %+v %v", h.daemons[1].stateCalls, status, err)
+	}
+	h.daemons[0].status = receiverTestStatus("", "", "100", "100", true, []string{"100", "101"})
+	busy := h.m.roster.daemons[1]
+	busy.mu.Lock()
+	defer busy.mu.Unlock()
+	status, err = h.m.ReceiverStatus(t.Context(), "a")
+	if err != nil || status.Ready || !slices.Equal(status.ForeignInstances, []string{"101"}) {
+		t.Fatalf("a busy daemon that was not requested failed the observation: %+v %v", status, err)
+	}
+}
+
 func TestRBDReceiverOriginalScopeDrift(t *testing.T) {
 	for _, fault := range []string{"source-fsid", "destination-fsid", "pool", "base-uuid", "selected-uuid", "mapping", "site", "peer-uuid", "peer-client", "peer-direction", "peer-mirror", "after-status", "handle", "cid", "client"} {
 		t.Run(fault, func(t *testing.T) {

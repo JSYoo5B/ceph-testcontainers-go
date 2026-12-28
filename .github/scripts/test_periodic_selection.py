@@ -258,7 +258,7 @@ class SelectionTests(unittest.TestCase):
     def test_historical_cells_do_not_expand_ordinary_supported_releases(self):
         supported = tuple(sample.images.RELEASES)
         inventory = sample.patch_inventory()
-        self.assertEqual(len(inventory), 27)
+        self.assertEqual(len(inventory), 36)
         self.assertNotIn('19.2.2', supported)
         # An earlier patch of a supported line stays a discovery cell of both
         # sources once a later patch replaces it as the supported row.
@@ -284,24 +284,31 @@ class SelectionTests(unittest.TestCase):
         self.assertIn(('20.2.4', 'upstream'), historical)
         self.assertNotIn(('20.2.6', 'pruned'), historical)
 
-    def test_stable_reef_sources_in_targeted_and_sample_plans(self):
+    def test_stable_quincy_and_reef_sources_in_targeted_and_sample_plans(self):
         supported, historical = sample.cell_pools()
-        self.assertEqual((len(supported), len(historical)), (6, 48))
-        profile = next(p for p in sample.required_profiles(self.catalog) if p['batch'] == 'discovery_schedule')
-        for patch in (0, 1, 2, 4, 5, 6, 7, 8):
-            release = '18.2.' + str(patch)
+        self.assertEqual((len(supported), len(historical)), (6, 66))
+        profile = next(p for p in sample.required_profiles(self.catalog) if p['batch'] == 'network_faults')
+        releases = ['17.2.' + str(p) for p in range(9)]
+        releases.extend('18.2.' + str(p) for p in (0, 1, 2, 4, 5, 6, 7, 8))
+        for release in releases:
             for source in sample.SOURCES:
                 self.assertIn((release, source), historical)
                 plan = self.plan(release=release, source=source, profiles=profile['id'])
                 sample.validate_plan(plan, self.catalog)
                 self.assertEqual(plan['images']['eligibility'], 'available')
-                self.assertEqual(plan['bug_compatibility'], [])
+                self.assertEqual(plan['bug_compatibility'], ['ceph_bug_55304'] if release == '17.2.2' else [])
+                ref = sample.source_reference(release, source)
+                env = executor.role_environment(plan, {'all': {'reference': ref}})
+                self.assertEqual({env[name] for name in executor.images.ROLE_ENV.values()}, {ref})
+                self.assertEqual(plan['images']['reference'], ref)
                 self.assertEqual(sample.patch_entries(self.catalog, release), [])
-        for release in ('18.2.3', '18.2.9', '17.2.8', '16.2.15', '15.2.17'):
+        for release in ('18.2.3', '18.2.9', '17.2.9', '16.2.15', '15.2.17'):
             with self.assertRaisesRegex(ValueError, 'catalogued patch'):
                 self.plan(release=release, profiles=profile['id'])
         drawn = {cell for seed in range(100) for cell in sample.draw_cells(random.Random(seed))}
         self.assertTrue(drawn <= set(supported + historical))
+        self.assertIn(('17.2.0', 'upstream'), drawn)
+        self.assertIn(('17.2.8', 'pruned'), drawn)
         self.assertIn(('18.2.1', 'pruned'), drawn)
         self.assertIn(('18.2.0', 'upstream'), drawn)
 
@@ -312,10 +319,35 @@ class SelectionTests(unittest.TestCase):
             _, historical = sample.cell_pools()
             self.assertNotIn(('18.2.2', 'pruned'), historical)
             self.assertIn(('18.2.2', 'upstream'), historical)
-            profile = next(p for p in sample.required_profiles(self.catalog) if p['batch'] == 'discovery_schedule')
+            profile = next(p for p in sample.required_profiles(self.catalog) if p['batch'] == 'network_faults')
             plan = self.plan(release='18.2.2', source='pruned', profiles=profile['id'])
             self.assertEqual(plan['images']['eligibility'], 'artifact_unavailable')
             self.assertNotIn('reference', plan['images'])
+
+    def test_comment_patches_are_the_catalogued_ones_outside_the_supported_releases(self):
+        profiles = [p for p in sample.required_profiles(self.catalog) + sample.optional_profiles(self.catalog)
+                    if p['category'] != 'code']
+        inventory = sample.patch_inventory()
+        inventory['18.2.2']['sources']['pruned'] = {'eligibility': 'artifact_unavailable'}
+        inventory['18.2.1']['sources'] = {s: {'eligibility': 'artifact_unavailable'} for s in sample.SOURCES}
+        with mock.patch.object(sample, 'patch_inventory', return_value=inventory):
+            patches = {row['release']: row for row in sample.comment_patches(self.catalog, profiles)}
+        self.assertEqual(set(patches), set(inventory) - set(sample.images.qualifying_versions()))
+        self.assertEqual([patches[r]['source'] for r in ('18.2.8', '18.2.2', '18.2.1')], ['pruned', 'upstream', ''])
+        refused = lambda release: {p['batch']: patches[release]['refused'][p['id']] for p in profiles
+                                   if p['id'] in patches[release]['refused']}
+        self.assertEqual(set(refused('18.2.8')), {'block_io', 'mgr_image', 'mgr_dashboard', *(
+            p['batch'] for p in profiles if p.get('kernel_clients'))})
+        self.assertIn('mgr-modules', refused('18.2.8')['mgr_image'])
+        self.assertEqual(set(refused('18.2.4')) - set(refused('18.2.8')), {'rgw_fixtures'})
+        self.assertIn('TestRGWWebIdentity needs an RGW', refused('18.2.4')['rgw_fixtures'])
+        self.assertIn('clock_offset', refused('18.2.0'))
+        # What is not refused is a complete plan of the profile on that image.
+        item = next(p for p in profiles if p['batch'] == 'rgw_notifications')
+        self.assertNotIn(item['id'], patches['18.2.8']['refused'])
+        plan = self.plan(release='18.2.8', source=patches['18.2.8']['source'], profiles=item['id'])
+        self.assertEqual(plan['images']['eligibility'], 'available')
+        self.assertEqual(plan['entries'][0]['tests'], tags.selected_tests(self.catalog, item['package'], item['tags']))
 
     def test_targeted_requires_an_explicit_patch(self):
         workflow = (Path(__file__).parents[1] / 'workflows/periodic.yml').read_text()
@@ -390,7 +422,8 @@ class SelectionTests(unittest.TestCase):
         # ordinary build.
         for number in range(40):
             for plan in self.bundle(seed='bugs-' + str(number))['runs']:
-                self.assertEqual(plan['bug_compatibility'], ['ceph_bug_74579', 'ceph_bug_79803'] if plan['release'] == '19.2.6' else [])
+                expected = {'17.2.2': ['ceph_bug_55304'], '19.2.6': ['ceph_bug_74579', 'ceph_bug_79803']}
+                self.assertEqual(plan['bug_compatibility'], expected.get(plan['release'], []))
         multisite = next(p for p in tags.discover(self.catalog)['include']
                          if 'TestMultiClusterRGWMultisite' in tags.selected_tests(self.catalog, p['package'], p['tags']))
         plan = self.plan('targeted', release='19.2.6', profiles=multisite['id'], tests='TestMultiClusterRGWMultisite')
@@ -556,7 +589,7 @@ class SelectionTests(unittest.TestCase):
         pruned = lambda rows, release='19.2.2': rows[release]['sources']['pruned']
         upstream = lambda rows, release='19.2.2': rows[release]['sources']['upstream']
         for name, change in {
-                'older line': lambda rows: rows.update({'17.2.8': rows['18.2.8']}),
+                'older line': lambda rows: rows.update({'16.2.8': rows['18.2.8']}),
                 'digest reference': lambda rows: pruned(rows).update(reference=sample.images.role_repository('all') + '@' + digest),
                 'tag with digest': lambda rows: pruned(rows).update(reference=pruned(rows)['reference'] + '@' + digest),
                 'upstream digest': lambda rows: upstream(rows).update(reference='quay.io/ceph/ceph@' + digest),
@@ -695,7 +728,8 @@ class SelectionTests(unittest.TestCase):
                 self.assertEqual(selection['snapshot'][key], chunks[0]['selection']['snapshot'][key] + value)
             for plan in bundle['runs']:
                 for e in plan['entries']:
-                    if e['id'] not in plan.get('directed', []):
+                    # An entry with excluded parents earns no start.
+                    if e['id'] not in plan.get('directed', []) and not plan['contracts'][e['id']]['excluded']:
                         key = sample.selection_key(e)
                         earlier[key] = earlier.get(key, 0) + 1
         self.assertEqual(first['maximum_runner_minutes'], 5 + 15 + 120 * sample.CHUNKS + 15)
@@ -904,7 +938,7 @@ class ExecutionControls(unittest.TestCase):
     def test_an_affected_patch_compiles_and_records_its_bug_compatibility_selection(self):
         multisite = next(p for p in tags.discover(self.catalog)['include']
                          if 'TestMultiClusterRGWMultisite' in tags.selected_tests(self.catalog, p['package'], p['tags']))
-        for release, selected in (('19.2.6', ['ceph_bug_74579', 'ceph_bug_79803']), ('19.2.5', []), ('19.2.7', []), ('19.2.8', [])):
+        for release, selected in (('17.2.2', ['ceph_bug_55304']), ('19.2.6', ['ceph_bug_74579', 'ceph_bug_79803']), ('19.2.5', []), ('19.2.7', []), ('19.2.8', [])):
             with self.subTest(release=release):
                 bundle = sample.sample_plan(self.catalog, SHA, 'targeted', NOW, release=release,
                                             profiles=multisite['id'], tests='TestMultiClusterRGWMultisite')
@@ -942,21 +976,15 @@ class ExecutionControls(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertTrue(result['complete'])
         self.assertTrue(all(e['native_started'] for e in result['entries']))
-        self.assertEqual(result['plan']['scope'], 'flaky_discovery_sample_not_support')
-
-    def test_characterization_preserves_first_observation_and_requires_all_controls(self):
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory)/'native.log'
-            cases = sorted(executor.SCHEDULE_CASES)
-            text = ''.join(json.dumps({'case':c,'code':0,'out':'[]'}) + '\n' for c in cases)
-            path.write_text(text)
-            self.assertEqual(set(executor.characterization(path)), set(cases))
-            path.write_text(text + json.dumps({'case':cases[0],'code':22,'out':'[]'}))
-            with self.assertRaises(ValueError):
-                executor.characterization(path)
-            path.write_text('\n'.join(text.splitlines()[1:]))
-            with self.assertRaises(ValueError):
-                executor.characterization(path)
+            summary = Path(directory)/'summary.md'
+            with mock.patch.dict(os.environ, {'GITHUB_STEP_SUMMARY': str(summary)}):
+                self.run_control(native_build='ceph version 19.2.8')
+            text = summary.read_text()
+        self.assertIn('- Native build: `ceph version 19.2.8`', text)
+        for e in result['entries']:
+            self.assertIn('- `' + e['id'] + '`: passed; cleanup passed', text)
+        self.assertEqual(result['plan']['scope'], 'flaky_discovery_sample_not_support')
 
     def frozen(self, batch, release='19.2.8', source='upstream', network=None, parent=None):
         item = next(e for e in sample.candidates(self.catalog).values()
@@ -1008,7 +1036,7 @@ class ExecutionControls(unittest.TestCase):
             'TestMessengerClientProfileUnreachableMonitor': [''],
             'TestMessengerClientProfileModeRejection': ['monitors'],
         })
-        cases = contracts.expectations({}, ['TestRADOSMutationContracts', 'TestMessengerClientProfileCRC'], 'bridge')
+        cases = contracts.expectations(['TestRADOSMutationContracts', 'TestMessengerClientProfileCRC'], 'bridge')
         self.assertEqual(cases['TestRADOSMutationContracts']['subtests'], [''])
         self.assertEqual(cases['TestMessengerClientProfileCRC']['subtests'], ['bridge'])
 
@@ -1064,7 +1092,8 @@ class ExecutionControls(unittest.TestCase):
     def test_a_batch_is_not_run_on_patches_that_cannot_meet_its_premise(self):
         for batch, network in (('clock_offset', None), ('multicluster_topology_cephfs_backup', None),
                                ('cephfs_mirror_path_fault', 'bridge')):
-            for release in ('18.2.0', '18.2.1', '18.2.2'):
+            quincy = ('17.2.0', '17.2.7') if batch == 'clock_offset' else ('17.2.0', '17.2.8')
+            for release in quincy + ('18.2.0', '18.2.1', '18.2.2'):
                 for source in sample.SOURCES:
                     with self.subTest(batch=batch, release=release, source=source):
                         plan = self.frozen(batch, release, source, network)
@@ -1073,35 +1102,38 @@ class ExecutionControls(unittest.TestCase):
                         self.assertEqual([e['parent'] for e in rule['excluded']], plan['entries'][0]['tests'])
                         self.assertEqual(list(contracts.eligible(plan)), [])
                         contracts.verify_exclusions(plan)
-            for release in ('18.2.4', '19.2.0'):
+            eligible = ('17.2.8',) if batch == 'clock_offset' else ()
+            for release in eligible + ('18.2.4', '19.2.0'):
                 with self.subTest(batch=batch, release=release):
                     plan = self.frozen(batch, release, network=network)
                     self.assertEqual(len(list(contracts.eligible(plan))), 1)
 
     def test_a_parent_is_not_run_on_patches_that_cannot_meet_its_premise(self):
-        for parent, last, first in (
-                ('TestCephFSMultiActiveStandbyFailoverAndFilesystems', '18.2.2', '18.2.4'),
-                ('TestCephFSRemovalKeepsSurvivorAffinity', '18.2.2', '18.2.4'),
-                ('TestCephFSClientMetrics', '18.2.2', '18.2.4'),
-                ('TestRGWWebIdentity', '18.2.7', '18.2.8')):
+        # The limited parents of one batch are excluded together.
+        for parents, last, first in (
+                (['TestCephFSMultiActiveStandbyFailoverAndFilesystems'], '18.2.2', '18.2.4'),
+                (['TestCephFSRemovalKeepsSurvivorAffinity', 'TestCephFSRemovalWithDeadSurvivor'], '18.2.2', '18.2.4'),
+                (['TestCephFSClientMetrics'], '18.2.2', '18.2.4'),
+                (['TestRGWWebIdentity'], '18.2.7', '18.2.8')):
+            parent = parents[0]
             batch = next(e['profile']['batch'] for e in sample.candidates(self.catalog).values() if parent in e['tests'])
-            for release, limited in (('18.2.0', True), (last, True), (first, False)):
+            for release, limited in (('17.2.0', True), ('17.2.8', True), ('18.2.0', True), (last, True), (first, False)):
                 with self.subTest(parent=parent, release=release):
                     plan = self.frozen(batch, release, parent=parent)
                     excluded = [e for rule in plan['contracts'].values() for e in rule['excluded']
                                 if e['reason'] == 'release_unsupported']
-                    self.assertEqual([e['parent'] for e in excluded], [parent] if limited else [])
+                    self.assertEqual(sorted(e['parent'] for e in excluded), parents if limited else [])
                     contracts.verify_exclusions(plan)
                     # The siblings in its batch still run.
                     self.assertEqual(len(list(contracts.eligible(plan))), 1)
 
     def test_no_eligible_work_has_no_native_credit_and_no_pulls(self):
-        plan = self.frozen('cephfs_authorization_isolation', '19.2.3', 'pruned')
+        plan = self.frozen('clock_offset', '18.2.2', 'pruned')
         code, result, calls = self.run_control(plan=plan)
         self.assertEqual((code, calls, result['classification']), (0, [], 'no_eligible_work'))
         self.assertFalse(result['advances'])
-        self.assertEqual(result['exclusions'][0]['parent'], 'TestCephFSAuthorizationIsolation')
-        matched = self.frozen('cephfs_authorization_isolation', '19.2.2', 'pruned')
+        self.assertEqual(result['exclusions'][0]['parent'], 'TestClockOffsetMonitors')
+        matched = self.frozen('clock_offset', '18.2.4', 'pruned')
         self.assertEqual(len(list(contracts.eligible(matched))), 1)
         plan['mode'] = 'targeted'
         with self.assertRaises(ValueError):
@@ -1118,42 +1150,6 @@ class ExecutionControls(unittest.TestCase):
         for log in ('unsupported', row + '\n' + row, row.replace('false', '0')):
             self.assertNotEqual(self.run_control(plan=plan, native_log=log)[0], 0)
         self.assertNotEqual(self.run_control('native', plan=plan, native_log=row)[0], 0)
-
-    def test_schedule_match_is_bound_to_build_and_all_controls(self):
-        for version, (build, empty) in contracts.SCHEDULE_BUILDS.items():
-            rule = contracts.expectations({'release': version}, [contracts.SCHEDULE])[contracts.SCHEDULE]
-            identity = 'ceph version ' + version + ' (' + build + ') squid (stable)'
-            cases = {name: {'exit_code': empty if 'empty-invalid' in name else
-                            22 if 'present-invalid' in name else 0} for name in executor.SCHEDULE_CASES}
-            self.assertEqual(contracts.schedule_verdict(rule, cases, identity, identity),
-                             'known_defect' if empty == 0 else 'matched_refusal')
-            self.assertEqual(contracts.schedule_verdict(rule, cases, identity, 'other'), 'build_mismatch')
-            for name in cases:
-                wrong = cases | {name: {'exit_code': 13}}
-                self.assertEqual(contracts.schedule_verdict(rule, wrong, identity, identity), 'unexpected_behavior')
-
-    def test_a_passing_schedule_entry_without_a_build_rule_stays_passed(self):
-        # observed records that no rule exists for the build; it compares
-        # nothing, so it is neither a characterization nor a difference.
-        plan = self.frozen('discovery_schedule', '20.2.5')
-        rule, = plan['contracts'].values()
-        self.assertEqual(rule['expectations'], {contracts.SCHEDULE: {'operation': 'rbd_schedule_remove'}})
-        identity = 'ceph version 20.2.5 (' + '0' * 40 + ') tentacle (stable)'
-        log = '\n'.join(json.dumps({'case': c, 'code': 22 if 'invalid' in c else 0,
-                                    'out': identity if c == 'version' else '[]'})
-                        for c in sorted(executor.SCHEDULE_CASES))
-        code, result, _ = self.run_control(plan=plan, native_log=log, native_build=identity)
-        record, = result['entries']
-        self.assertEqual((code, result['classification']), (0, 'passed'))
-        self.assertEqual(record['classification'], 'passed')
-        self.assertEqual(record['observations'], {contracts.SCHEDULE: 'observed'})
-        # A matched rule on its own build is still a characterization.
-        matched = self.frozen('discovery_schedule', '19.2.3')
-        identity = 'ceph version 19.2.3 (' + contracts.SCHEDULE_BUILDS['19.2.3'][0] + ') squid (stable)'
-        log = log.replace('20.2.5 (' + '0' * 40 + ') tentacle', '19.2.3 (' + contracts.SCHEDULE_BUILDS['19.2.3'][0] + ') squid')
-        code, result, _ = self.run_control(plan=matched, native_log=log, native_build=identity)
-        self.assertEqual((code, result['classification']), (0, 'completed_with_differences'))
-        self.assertEqual(result['entries'][0]['observations'], {contracts.SCHEDULE: 'matched_refusal'})
 
     def test_cpu_baseline_requires_actual_loader_evidence(self):
         for text, want in [('x86-64-v3 (supported, searched)', True), ('x86-64-v2 (supported, searched)', False)]:
@@ -1283,7 +1279,7 @@ class CounterTests(unittest.TestCase):
             self.receipt([a, b, c], [started(a, 30), started(b, None), started(c, native_started=False)]),
             # A failed or timed-out native attempt still started.
             self.receipt([a], [dict(started(a, 50), classification='native-test-failure')], execution='2-1'),
-            # A directed characterization, a targeted reproduction and a
+            # A directed draw, a targeted reproduction and a
             # parent-only discovery cell of the earlier schema add nothing.
             self.receipt([a], [started(a, 5)], execution='3-1', directed=[a['id']]),
             self.receipt([a], [started(a, 5)], mode='targeted', execution='4-1'),
@@ -1334,13 +1330,18 @@ class CounterTests(unittest.TestCase):
     def test_review_overlap_can_put_a_group_over_budget(self):
         cells = [('20.2.5', 'pruned'), ('19.2.7', 'upstream'), ('19.2.2', 'upstream')]
         rgw = sample.patch_entries(self.catalog, '19.2.7')[0]
-        discovery = sample.patch_entries(self.catalog, '19.2.2')[0]
         key = sample.selection_key(rgw)
+        # A directed entry outside the group adds its time to the third cell.
+        other = next(e for k, e in self.items.items() if k != key and not sample.optional_roles(e)
+                     and not sample.once_per_draw(e))
+        patch_entries = sample.patch_entries
         rows = {k: {'baseline': int(k != key), 'attempts': 1, 'timed_attempts': 1,
                     'native_seconds': 1150 if k == key else 60} for k in self.items}
-        exact = {'19.2.7/upstream/' + rgw['id']: 1180, '19.2.2/upstream/' + discovery['id']: 200}
+        exact = {'19.2.7/upstream/' + rgw['id']: 1180, '19.2.2/upstream/' + other['id']: 200}
         projection = {'counters': rows, 'directed_seconds': exact}
         with mock.patch.object(sample, 'read_counters', return_value=('read', projection)), \
+                mock.patch.object(sample, 'patch_entries', side_effect=lambda catalog, version: (
+                    [other] if version == '19.2.2' else patch_entries(catalog, version))), \
                 mock.patch.object(sample, 'draw_cells', return_value=cells):
             def draw():
                 return sample.sample_plan(self.catalog, SHA, 'sample', NOW, seed='boundary',

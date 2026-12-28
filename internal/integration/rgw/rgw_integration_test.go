@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
 )
@@ -22,11 +23,15 @@ func TestRGWS3(t *testing.T) {
 	harness.ParallelWhenEnabled(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Minute)
 	defer cancel()
-	cluster, _ := harness.NewServiceCluster(t)
+	// On early Quincy, recovery of the gateway's small metadata objects
+	// after OSD removal can outlast the default three-minute clean wait.
+	// Keep the same active+clean barrier within the scenario deadline.
+	cluster, _ := harness.NewServiceCluster(t, ceph.WithStartupTimeout(7*time.Minute))
 	rgwGateway, err := rgw.Start(ctx, cluster, rgw.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
+	harness.CheckQuincyPatch(t, ctx, cluster, rgwGateway.Container, "radosgw")
 	endpoint, err := rgwGateway.S3Endpoint(ctx)
 	if err != nil {
 		t.Fatal(err)

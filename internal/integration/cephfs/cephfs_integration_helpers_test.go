@@ -27,6 +27,10 @@ func testCephFSFilesystem(t *testing.T, opts ...testcontainers.ContainerCustomiz
 		t.Fatal(err)
 	}
 	assertCephFSActive(t, ctx, cluster, fs.FilesystemName)
+	harness.CheckQuincyPatch(t, ctx, cluster, client, "rados")
+	for _, mds := range fs.MDSs() {
+		harness.CheckQuincyPatch(t, ctx, cluster, mds, "ceph-mds")
+	}
 	// libcephfs creates a userspace client session. This is real CephFS I/O,
 	// with metadata served by the MDS and file data read/written through OSDs.
 	// No /dev/fuse, CAP_SYS_ADMIN or kernel filesystem support is involved.

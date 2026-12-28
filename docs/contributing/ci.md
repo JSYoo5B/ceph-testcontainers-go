@@ -17,7 +17,6 @@ See [pull request scope](#pull-request-scope) for path filters and labels.
 | [CI command](#running-chosen-batches-from-a-comment) | `ci-command.yml` | PR comment or manual dispatch | Via requested CI |
 | [Code checks](#code-checks) | `code.yml` | Maintained branch push or PR, manual, Monday 05:17 UTC | Yes |
 | [Docker checks](#docker-checks) | `docker.yml` | Develop push or PR, manual | No |
-| [Experiments](#experiment-case-tiers) | `experiments.yml` | Manual | No |
 | [Kernel client qualification](#kernel-client-qualification) | `kernel-clients.yml` | Manual | No |
 | [Multicluster](#multicluster) | `multicluster.yml` | Develop push or PR, manual | No |
 | [Native regressions](#native-regressions) | `native-regressions.yml` | Manual | No |
@@ -29,6 +28,7 @@ See [pull request scope](#pull-request-scope) for path filters and labels.
 | [Short](#short) | `short.yml` | Develop push or PR, manual | No |
 | [Structural review comment](#structural-review-comment) | `structural-review.yml` | Evidence run completed | No |
 | [Structural review evidence](#structural-review-reports) | `structural-collect.yml` | PR | No |
+| [Superseded requested CI](#cancelling-requested-runs-of-an-earlier-head) | `superseded-ci.yml` | Structural review evidence requested | No |
 | [Tagged runtime template](#how-a-batch-runs) | `tagged-runtime.yml` | Workflow call | Through caller |
 | [Topology](#topology) | `topology.yml` | Develop push or PR, manual | No |
 
@@ -82,11 +82,9 @@ default [network mode](#network-modes):
   label, Short runs only the batches that declaration selection selects
   (see [Opting in to declaration selection](#opting-in-to-declaration-selection));
 - of the `topology`, `multicluster` and `recovery` categories, only the
-  batches whose own test files the pull request changes, and the batches of an
-  [experiment case](testing.md#experiment-cases) any of whose files (helpers
-  and manual included) it changes. A change to a shared helper or a public
-  package selects none of them. Scheduled Periodic samples batches. Dispatch
-  a full Periodic matrix for complete coverage.
+  batches whose own test files the pull request changes. A change to a shared
+  helper or a public package selects none of them. Scheduled Periodic samples
+  batches. Dispatch a full Periodic matrix for complete coverage.
 
 The `ci:full` label (adding it starts a run) selects every
 batch of those categories instead. Each `Plan` job's `tag-plan.json` artifact
@@ -185,7 +183,7 @@ which is why the choice is made by the job condition.
 | Periodic `Representative` or `Storage qualification`, pinned commit equal to the dispatched one | The dispatched commit | The dispatched branch | `write` in `representative` and `storage`; runtime jobs `read` |
 | Periodic `Representative` or `Storage qualification` of another commit | The pinned or given `ref` | The dispatched branch | `read` for the whole call (`selected-representative`, `selected-storage`); `save_caches: false` |
 | Periodic `Sample plan` and `Sequential sample`, scheduled or dispatched | The `ref` input, or the run's commit | The branch of the run | `read` |
-| `/ci` on `issue_comment` | The pull request head recorded by `Command` | The default branch | `read` in `Validate` and on the `Scenarios <release>` call (explicit, although `read` is also the trigger's default); `save_caches: false` |
+| `/ci` on `issue_comment` | The pull request head recorded by `Command` | The default branch | `read` in `Validate`, in `Historical <patch> <profile>` and on the `Scenarios <release>` call (explicit, although `read` is also the trigger's default); `save_caches: false` on the call, restore-only actions in the other two |
 
 The `/ci` command runs only for comment authors whose association with the
 repository is `OWNER`, `MEMBER` or `COLLABORATOR`, as the comment event
@@ -263,8 +261,9 @@ lists renames as a deletion and an addition.
 | Periodic | workflow name and ref; explicit representative investigations add `-campaign` | Sample, targeted, full and storage runs wait in one group. They never cancel an executing run. The representative group is separate and bounded; it has no schedule. GitHub retains only one waiting run per group, so a later queued request can replace an earlier queued request. |
 | Topology, Multicluster, Recovery | as above, plus the run ID for a label other than `ci:full` | An unrelated label starts a run that skips its jobs and cancels nothing. |
 | Short | as above, plus the run ID for a label other than `ci:selected-batches` | Adding or removing `ci:selected-batches` replaces the run in progress. |
-| CI command | per caller job: PR number, head commit, selected profiles and release | An identical command waits for the one in progress; a third identical command replaces the waiting one, which ends cancelled. Different selections run independently. |
+| CI command | per runtime job: PR number, head commit, selected profiles and release, and the profile for a historical patch | An identical command waits for the one in progress; a third identical command replaces the waiting one, which ends cancelled. Different selections on one head run independently. A new commit on a PR cancels that PR's runs for earlier heads through [Superseded requested CI](#cancelling-requested-runs-of-an-earlier-head), not through the group. |
 | CI command (`Register`, `Gate`), Requested CI gate | the fixed name `required-requested-ci`, per job | Every job that publishes `Required requested CI` waits its turn and none is cancelled while it runs. A waiting job is replaced by a newer one (see [How the status is kept](#how-the-status-is-kept)). |
+| Superseded requested CI | none | A job only cancels runs for earlier heads of the PR that was pushed, so jobs can overlap. |
 | Required Short | `required-short-<PR number>` | Only a new run in the same group cancels the previous run. |
 | Structural review comment | `structural-report-<head SHA>` | An executing run is never cancelled by another report for that commit. |
 | Structural review evidence | workflow name and PR number | A new commit on a PR cancels that PR's previous run. |
@@ -287,6 +286,59 @@ Consequences:
 - Push runs are scoped to their own branch. A change on `develop` cannot
   cancel a support candidate on another branch. A develop merge does update
   its open promotion PR and replaces that PR's candidate run.
+
+### Cancelling requested runs of an earlier head
+
+A CI command run belongs to the default branch, so a push to the pull request
+does not replace it through a concurrency group. `superseded-ci.yml` cancels it
+instead. The request of Structural review evidence, which starts for every pull
+request, triggers it from the default branch. `superseded_ci.py cancel` takes
+the pull request and commit from that event and cancels the pull request's
+active `/ci run`, `/ci require` and `/ci retry` runs for earlier heads. Runs of
+the current head, all runs of other pull requests, manual runs and scheduled
+runs are not touched.
+
+- **Identity.** The `Acknowledge` job of `ci-command.yml` is named
+  `Acknowledge #<PR> <commit>`. The script finds the pull request and commit of
+  a run by that name, so keep the name and the pattern in the script together.
+- **What is older.** A commit that differs from the head the API returns is not
+  taken for older, because that answer can itself be old. The script reads the
+  time of the push from the activity of the head branch, and the time at which
+  the command finished reading its head from the run's `Command` job. It cancels
+  a run only if the command read its head before the push.
+- **A command after a push.** Its head was read after the push, so the job of
+  that push keeps it. A later push has a job of its own. A run whose times do not
+  decide is kept.
+- **A push during a command.** `Acknowledge` looks for a push that replaced the
+  commit after GitHub shows its name, and the runtime jobs start only without
+  one. A cancellation that looks too early to see the name therefore precedes
+  that check. The check reads the head and the activity again for up to 35
+  seconds while they disagree about the commit. Then the activity decides, even
+  if the commit is still read as the head. `Report` answers that the command did
+  not start. If the activity does not show the push to that check, the run of
+  the earlier head finishes and its result does not count.
+- **A late `/ci retry`.** `Register` keeps the attempt of the command whose
+  comment was written last, whatever commits the commands read. Comment IDs
+  give that order, so it also holds when the branch returns to an earlier
+  commit, and no answer about the head or the activity can change it. If the
+  earlier of two overlapping commands read the newer commit, its attempt is not
+  recorded either, and the reply asks to repeat it. If GitHub answered the later
+  one with an old head, that attempt is recorded for the old head. Both leave
+  the head `pending` until another `/ci retry`, never falsely passed.
+- **A push that does not show.** The job waits up to 35 seconds for the activity
+  to show its push. Otherwise it cancels nothing and fails.
+- **Records.** A run is left alone until `Register` has finished and once
+  `Report` has started. `Report` and `Gate` use `always()`, so they still record
+  a cancelled run and publish the status. Requirements stay, and the new head is
+  `pending` until each selection is retried on it.
+- **Permission.** Only this job has `actions: write`. It never checks out a pull
+  request.
+
+GitHub starts no pull request workflow for a push with a merge conflict, so
+that push cancels nothing by itself. The next push to the same pull request
+without a conflict does.
+Re-running only the failed jobs of an old command run repeats neither the head
+check nor the cancellation; comment again instead.
 
 ## Code checks
 
@@ -498,7 +550,7 @@ integration test packages and the harness.
 A collaborator can run chosen runtime batches on a pull request by commenting:
 
 ```text
-/ci run <batch|profile>... [on <release|codename|all>...]
+/ci run <batch|profile>... [on <release|codename|patch|all>...]
 ```
 
 For example, `/ci run rbd_mirror_bandwidth network_faults on squid` runs two
@@ -510,8 +562,11 @@ batches on Squid 19.2.8 role images. The run is added beside the usual checks.
   blanks or commas. Any runtime category and the optional batches are
   allowed; `code` batches are refused. Duplicates run once.
 - **Releases.** After `on`: a release (`20.2.6`), a codename (`tentacle`,
-  `squid`) or `all`. Without `on`, the current release. Each batch runs in its
-  default network mode.
+  `squid`) or `all`, which means every supported release. Without `on`, the
+  current release. Each batch runs in its default network mode.
+- **Historical patches.** The exact version of a patch that is not a supported
+  release, such as `18.2.8`
+  (see [Running on a historical patch](#running-on-a-historical-patch)).
 - **Validation.** Names are checked against the head commit's planner
   (`tag_scenarios.py vocabulary`). One unknown name refuses the whole command,
   and the reply lists every unknown name.
@@ -544,16 +599,18 @@ workflow and scripts from the protected default branch:
 | `Command` | `contents: read`, `pull-requests: read` | Runs `ci_command.py authorize` on the default-branch checkout. No pull request code runs. |
 | `Validate` | `contents: read` | Checks out the default branch and the recorded head side by side without credentials; the head's planner lists batches and releases, the default branch's `ci_command.py select` resolves the names. |
 | `Register` | `contents: read`, `pull-requests: write`, `statuses: write` | Only for `/ci require`, `/ci retry` and `/ci drop`: runs `required_ci.py register` on the default-branch checkout (see [Requiring requested CI before a merge](#requiring-requested-ci-before-a-merge)). |
-| `Acknowledge` | `statuses: write` | Sets a pending commit status on the head. |
+| `Acknowledge` | `contents: read`, `pull-requests: read`, `statuses: write` | Runs `superseded_ci.py check` on the default-branch checkout. Unless a push has replaced the recorded commit, sets a pending commit status on it and lets `Scenarios` start. |
 | `Scenarios <release>` | `contents: read` | Calls `tagged-runtime.yml` with category `selected` and the resolved profile IDs, once per release. |
+| `Historical <patch> <profile>` | `contents: read` | Checks out the recorded head and runs one profile on one historical patch. At most four run at once. |
 | `Report` | `contents: read`, `pull-requests: write`, `statuses: write` | Sets the final status and replies with the result, run link or refusal. |
 | `Gate` | `contents: read`, `pull-requests: write`, `statuses: write` | Only after the run of a required selection: runs `required_ci.py evaluate` on the default-branch checkout. |
 
 The result appears on the pull request as the commit status
 `CI command <comment-id>: <names> on <releases>` (`success`, `failure`, or
-`error` for a cancelled run). A context longer than 100 characters is cut and
+`error` for a cancelled run or one that a push overtook). A context longer than 100 characters is cut and
 ends with a 12-character digest of the selection. Refused commands set no
-status. A cancelled run is never re-run automatically; comment again or
+status. A push [cancels the runs of the earlier heads](#cancelling-requested-runs-of-an-earlier-head).
+A cancelled run is never re-run automatically; comment again or
 re-run the workflow run.
 
 To check a command locally on saved event and pull request JSON:
@@ -566,15 +623,45 @@ python3 .github/scripts/ci_command.py select \
   --vocabulary artifacts/vocabulary.json
 ```
 
+#### Running on a historical patch
+
+Some behavior exists only in patches that are no longer supported. To check it,
+name the exact patch after `on`:
+
+```text
+/ci require short/cluster_fixtures/internal-integration-rgw rgw_notifications on 18.2.8
+```
+
+- **Which patches.** Those of the
+  [discovery catalogue](../../.github/ceph-discovery-images.json) that
+  Periodic uses, as the head commit has it. The `historical` list of
+  `tag_scenarios.py vocabulary` shows them. A codename or `all` never selects
+  one, and running one does not make it supported.
+- **How it runs.** Each profile runs in a job of its own with the scripts of
+  Periodic's targeted mode: the patch's aggregate image (`pruned`, or
+  `upstream` when there is no pruned one), its bug compatibility selection, the
+  check that `ceph --version` reports the patch, and the cleanup check. The job
+  summary shows the build and the cleanup result. A profile has 20 minutes of
+  native time, or less if it declares less. A runner storage stall fails the
+  job and is not retried.
+- **What is refused.** An unknown patch, a patch without an available image,
+  and a profile that the catalogue knows cannot run there completely, such as
+  one with a test that needs a later release, an optional role image or a
+  prepared kernel. Any of them refuses the whole command, and the reply gives
+  the reasons. A test that names an image of another release is found only
+  after compiling, so it fails the run.
+- **Result.** A command can combine patches and supported releases. It passes
+  only if every job of both kinds passes.
+
 ### Requiring requested CI before a merge
 
 `/ci run` is advisory: no merge depends on its result. To make a selection
 part of the merge decision of one pull request, a reviewer requires it:
 
 ```text
-/ci require <batch|profile>... [on <release|codename|all>...]
-/ci retry <batch|profile>... [on <release|codename|all>...]
-/ci drop <batch|profile>... [on <release|codename|all>...]
+/ci require <batch|profile>... [on <release|codename|patch|all>...]
+/ci retry <batch|profile>... [on <release|codename|patch|all>...]
+/ci drop <batch|profile>... [on <release|codename|patch|all>...]
 ```
 
 The names, releases, format and authorization are those of `/ci run`, and so
@@ -619,8 +706,10 @@ What satisfies a requirement is narrow on purpose:
   ignored whenever it arrives;
 - the run must have tested the pull request's current head commit. After a
   push the requirement stays and its evidence does not: the new head is
-  `pending` until the selection is retried on it. Nothing starts that run
-  automatically;
+  `pending` until the selection is retried on it. The push cancels the run of
+  the earlier head, and nothing starts the new one automatically. A late
+  result, or a `retry` that registers after a later one did, changes nothing for
+  a selection that already has a run on the new head;
 - the run tests the head commit itself, not a merge with the base, so a
   change of the base branch or of the pull request's target neither
   satisfies nor invalidates a requirement;
@@ -747,8 +836,8 @@ for, and a summary that names another commit, or that is missing although
 selections were required, means that the status is not this pull request's.
 Run the gate again before merging.
 
-The jobs that compile and run the pull request (`Validate` and
-`Scenarios`, and every job of the pull request workflows) hold a read-only
+The jobs that compile and run the pull request (`Validate`, `Scenarios` and
+`Historical`, and every job of the pull request workflows) hold a read-only
 token and can write neither a status nor a comment. Pull requests from forks
 cannot be given requirements, and their heads get the `success` of a pull
 request without any. As for every check of this repository, someone with
@@ -1045,7 +1134,7 @@ No mode starts native work while a Release matrix run is queued or in progress
 | --- | --- | --- |
 | `sample` | A hybrid draw of release-matrix profiles on three release and image source cells | Every scheduled firing; manual default |
 | `targeted` | Explicit source ref, catalogued patch, image source, profile IDs and optional parent tests/network | Manual failure comparison |
-| `full` | Every required profile/network on each Periodic representative, plus environment checks | Manual only |
+| `full` | Every applicable parent on its declared networks on each Periodic representative, plus environment checks | Manual only |
 | `representative` | Source-owned representative batches with explicit repetitions | Manual only; default one repetition |
 | `storage` | Existing runner-storage qualification | Manual only |
 
@@ -1079,16 +1168,20 @@ aggregate cell as `role_image_required`, and its siblings still run.
 the dashboard module, and an aggregate ships every module. Its refusal is
 checked only where the essential role image serves the manager, so an
 aggregate cell never counts as that check passing.
-The `clock_offset` batch is excluded on Reef 18.2.0 to 18.2.2 as
+The following `release_unsupported` exclusions apply to both sampled draws
+and [Periodic full](#supported-releases). Targeted runs keep the requested selection.
+The `clock_offset` batch is excluded on Quincy 17.2.0 to 17.2.7 and Reef 18.2.0 to 18.2.2 as
 `release_unsupported`: the clock helper's interposer does not load there
 (see [Offsetting a MON's wall clock](../guides/fault-injection.md#offsetting-a-mons-wall-clock)).
-So are `multicluster_topology_cephfs_backup` and `cephfs_mirror_path_fault`,
+Quincy 17.2.8 has glibc 2.34. This does not qualify the clock helper.
+On all Quincy patches and Reef 18.2.0 to 18.2.2 the planner excludes
+`multicluster_topology_cephfs_backup` and `cephfs_mirror_path_fault`
 because `cephfs-mirror` has no `cephfs_mirror_peers` counters there, and
 `TestCephFSClientMetrics`, because the MDS has no `mds_client_metrics`
 counters. Tests that need two filesystems in one cluster are excluded there
 for the same reason code: the MON has no `refuse_standby_for_another_fs` flag,
 so the fixture refuses the second filesystem. `TestRGWWebIdentity` is excluded
-on Reef 18.2.0 to 18.2.7, whose RGW checks a token only against the first key
+on Quincy and Reef 18.2.0 to 18.2.7, whose RGW checks a token only against the first key
 of the provider and does not enforce the registered thumbprint.
 `.github/ceph-discovery-images.json` lists every catalogued patch with both
 sources, each named by its release tag or marked `artifact_unavailable`;
@@ -1121,11 +1214,11 @@ is capped at the profile's native bound.
 Grouping depends only on cost. Allow 120 seconds per cell for module and
 image preparation and 40 seconds per execution for compilation, test images
 and cleanup. Count release-independent profiles once and others three times.
-History keeps the latest five timed starts of directed characterizations
+History keeps the latest five timed starts of directed entries
 separate from execution counters and ordinary estimates. Each directed
 execution uses the capped mean for its exact release, image source and entry
 ID, falling back to the profile estimate without observations. Reserve space
-for the most expensive patch characterization on each cell.
+for the most expensive directed entry on each cell.
 Place keys in decreasing cost order into the first group with room. A key
 larger than this conservative allowance gets its own group and can still
 run when the selected patches leave enough room.
@@ -1145,8 +1238,8 @@ When a key is excluded everywhere, the other members keep their own places
 in the draw order.
 
 **Chunk cost.** Check the group against the actual cells. Omit entries
-excluded from aggregate cells. When the draw already supplies a patch
-characterization, charge it once using the exact release, image source and
+excluded from aggregate cells. When the draw already supplies a directed
+entry, charge it once using the exact release, image source and
 entry ID estimate if available. The execution still counts toward the drawn
 key's counter. If the total exceeds the budget, try the next group. Leave
 unused time free once a group fits.
@@ -1167,7 +1260,7 @@ is one chunk.
 candidate, on any cell, in a `sample` draw: a start whose native checkpoint
 was reached counts whether it then passed, failed or timed out; a candidate
 that was planned but never started, failed preparation or was cancelled
-before native work does not. Directed characterizations and `targeted` runs
+before native work does not. Directed entries and `targeted` runs
 add nothing. Completed and passed results stay in the receipts. The
 `History` job recomputes `periodic/counters.json` on `scenario-history` from
 every stored cell receipt, each read once, so collecting the same receipt
@@ -1268,7 +1361,7 @@ retry until green. Dirty cleanup stops the remaining cells too.
 
 A random cell with no eligible parents reports `no_eligible_work` without
 pulling images or claiming a start. Eligible work that finishes with exclusions
-or native characterizations reports `completed_with_differences`. Both can
+or unsupported capabilities reports `completed_with_differences`. Both can
 complete a job. Read the exclusions and each entry's `observations` in the
 receipt for the remaining gaps. Partial profiles receive no whole-profile
 counter or timing credit.
@@ -1279,14 +1372,8 @@ that cannot use AES256K verify the refusal and exercise AES before recording
 the result. This also applies to the RADOS mutation profile. The plan requires
 evidence for each selected case, including both address families and the
 selected CRC network. Only a successful parent with complete, consistent
-evidence can report `unsupported_capability`. For the
-two directed schedule builds, the executor checks the client and control
-builds and every case exit code. Empty-policy malformed removals must return
-0 on the observed 19.2.2 build (`known_defect`) and 22 on the observed
-19.2.3 build (`matched_refusal`). Other builds have no rule: the entry's
-`observations` records `observed`, which compares nothing, and a passing entry
-stays `passed`. A changed build in a bound cell, unexpected outcome,
-missing evidence or failed control fails the sample.
+evidence can report `unsupported_capability`. Missing evidence or a failed
+control fails the sample.
 
 Frozen plans and packed receipts live under `periodic/` on the existing
 `scenario-history` branch, keyed by run, attempt, chunk, release and image
@@ -1300,12 +1387,12 @@ classifier. Every execution uses its selected source; an old SHA is not held
 while waiting for coverage. A sample is never proof that current main passed
 every release, source or profile.
 
-Discovery and targeted runs cover stable Reef 18.2.0–18.2.8, Squid
+Discovery and targeted runs cover Quincy 17.2.0–17.2.8, stable Reef 18.2.0–18.2.8, Squid
 19.2.0–19.2.8, Tentacle 20.2.0–20.2.6 and Umbrella 21.2.0–21.2.2. A draw does not
 change support policy. Reef 18.2.3 was retagged as 18.2.4 before release,
 so the series has eight stable patches. All eight are eligible from both
 the upstream image and the published pruned aggregate.
-Quincy and older lines are outside both pools.
+All nine Quincy patches have the same two sources. Pacific and older lines are outside both pools.
 Each cell keeps one release for every role/client.
 Only linux/amd64 executes by default; arm64 manifest availability is not native
 arm64 validation. Umbrella's official amd64 images require x86-64-v3; a failed
@@ -1313,31 +1400,25 @@ CPU/platform preflight is an environment result, not a Ceph failure.
 
 A parent that a [known release issue](../guides/known-release-issues.md)
 makes fail on a historical patch stays a failure of that patch's cell.
-Periodic neither excludes it nor turns it into a characterization by its
-release: a known refusal needs the preselected characterization described
-above. `TestMultiClusterRGWZonegroupsAndRemovalTopology` and its host-network
+Periodic neither excludes it nor accepts it as a known result of that
+release. `TestMultiClusterRGWZonegroupsAndRemovalTopology` and its host-network
 variant fail at the `eu` bucket create through a non-master zonegroup on
 Reef 18.2.8. Squid 19.2.0 to 19.2.2 share the forwarding defect
 ([forwarded bucket create](../guides/known-release-issues.md#a-bucket-create-forwarded-to-the-metadata-master-before-squid-1923)).
 Compare such a failure with the entry before opening an issue: a different
 step, response or release is a new difference.
 
-Two directed characterizations ride on their patches whenever a draw takes
-them, outside the counters. The `discovery_schedule` characterization on
-19.2.2/19.2.3
-(`rbd_schedule_remove`) records
-malformed schedule removal with empty and populated schedules for both
-`rbd_support` schedule handlers, trash purge and mirror snapshot, which share
-one removal path. It asserts the refusal with a schedule present and preserves
-native exit codes and unchanged-state controls in the durable receipt:
-characterizing an old success on invalid input is not claiming that behavior is
-correct. A cell on 19.2.5/19.2.6/19.2.7/19.2.8 also runs the RGW multisite bootstrap
-contract (`TestMultiClusterRGWMultisite`).
+One directed entry rides on its patches whenever a draw takes them, outside
+the counters: a cell on 19.2.5, 19.2.6, 19.2.7 or 19.2.8 also runs the RGW
+multisite bootstrap contract (`TestMultiClusterRGWMultisite`).
 
 A patch whose official images carry a registered Ceph bug compiles every
 binary of its cells with that bug's tag (`BUG_COMPATIBILITY` in
 `periodic_selection.py`); the cells of every other patch keep the ordinary
-build. Squid 19.2.6 selects
+build. Quincy 17.2.2 selects
+[`ceph_bug_55304`](../guides/bug-compatibility.md#ceph_bug_55304)
+to keep the MGR from opening the affected SQLite database.
+Squid 19.2.6 selects
 [`ceph_bug_79803`](../guides/bug-compatibility.md#ceph_bug_79803) for
 CLI bootstrap and
 [`ceph_bug_74579`](../guides/bug-compatibility.md#ceph_bug_74579)
@@ -1389,7 +1470,7 @@ representative with published role images. The first qualifying row is the
 ordinary default. Candidate and manual Release matrix runs use only rows
 with `qualifies=True` (`SUPPORTED_RELEASES`), currently Tentacle 20.2.6,
 Umbrella 21.2.2 and Squid 19.2.8. Periodic full uses every row, including
-Reef 18.2.8. The separate representative campaign and storage dispatch
+Quincy 17.2.8 and Reef 18.2.8. The separate representative campaign and storage dispatch
 still take a supported release. Targeted runs take an exact inventory patch.
 
 Compare the two full plans offline with these commands.
@@ -1401,9 +1482,20 @@ python3 .github/scripts/tag_scenarios.py releases --scope all --allocation relea
 
 Each release and category becomes a `<Codename> <category>` call of
 `tagged-runtime.yml`; `environment` needs no release and stays a separate
-job. The command fails unless every required profile runs on every
-release of the scope exactly once, and `test_scenario_shards.py` checks the
-same offline.
+job. Release matrix requires every profile on every qualifying release
+exactly once. Periodic full applies the same release limits as sampling
+after expanding network modes. The release report and each caller's
+`tag-plan.json` list `release_exclusions` by release, batch, network, parent
+and missing prerequisite. The coverage digest includes those exclusions.
+
+On 17.2.8 the two CephFS mirror batches have no runnable parents. They
+contribute no runtime cells. The two filesystem isolation tests, MDS
+client metrics test and RGW web identity test are omitted only where
+selected, including both networks for web identity. Each mixed batch
+keeps its other tests. An empty network entry is never dispatched.
+`tag-dispatch.json` records the dispatched selections, and the runtime
+job checks them again before execution. `test_scenario_shards.py` checks
+the generated selections offline.
 
 For a patch update or new line, check the images repository's
 `image/releases.json` published roles or successful promotion indexes,
@@ -1882,30 +1974,19 @@ Optional batches run on request.
 Use `/ci run optional/<batch>` on a PR or [run one batch locally](testing.md#one-ci-batch-exactly-as-ci-runs-it).
 Use [requested CI](#requiring-requested-ci-before-a-merge) to make a selection mandatory for that PR.
 The **Native regressions** workflow accepts a subset and checks pass or failure.
-For a known-defect verdict, use [Experiments](#experiment-case-tiers).
+Reproducers of upstream Ceph defects run in [ceph-experiments](https://github.com/JSYoo5B/ceph-experiments).
 
 ```sh
 # Read membership from the source, then check which batches the manual workflow accepts.
 python3 .github/scripts/tag_scenarios.py vocabulary
-sed -n '/^      batch:/,/^      rgw_image:/p' .github/workflows/native-regressions.yml
-# Inspect a particular case and dispatch it.
-python3 .github/scripts/tag_scenarios.py plan --optional --batch rgw_empty_sse_header
-gh workflow run "Native regressions" --ref develop -f batch=rgw_empty_sse_header
+sed -n '/^      batch:/,/^permissions:/p' .github/workflows/native-regressions.yml
+# Inspect a particular batch and dispatch it.
+python3 .github/scripts/tag_scenarios.py plan --optional --batch failure_archive
+gh workflow run "Native regressions" --ref develop -f batch=failure_archive
 ```
 
-Most choices are [experiment cases](testing.md#experiment-cases).
-Each case manual describes its trigger, controls, command and outcomes.
 The workflow's `batch` options define its menu.
 `test_scenario_shards.py` checks the exact choices and verifies their optional profiles against the source.
-
-`native_rgw_translation` tests RGW sync policy translation with the published role image or an existing patched image.
-The workflow never builds the image.
-See [running an experiment](testing.md#running-an-experiment-case).
-
-```sh
-gh workflow run "Native regressions" --ref develop -f batch=native_rgw_translation \
-  -f rgw_image=ghcr.io/example/ceph-rgw:patched
-```
 
 `failure_archive` exercises [download and inspection of deliberately failed native runs](#controlled-failed-native-download-proof).
 
@@ -1956,10 +2037,6 @@ The bystander retains its identity, session and I/O, a replacement at the same d
 These are selected examples.
 Use the [source plan](testing.md#optional-tests) for membership and the same PR or local dispatch as above.
 
-`cephfs_fscrypt` runs an [encryption experiment](testing.md#cephfs-mount-prerequisites) with kernel and FUSE clients on published images.
-The host must already register the Ceph filesystem type for the kernel subtest.
-Outside the runner, build with `go test -tags all,cephfs_fscrypt`.
-
 `cephfs_fuse` exercises [mounts and file locks](../guides/messenger-client-fixtures.md#mds-sessions) on a rootful Linux engine with FUSE, including Docker Desktop with kernel 7.0.14-linuxkit.
 See [mount prerequisites](testing.md#cephfs-mount-prerequisites) or build with `go test -tags all,cephfs_fuse`.
 
@@ -1992,44 +2069,6 @@ Caller-owned routers split one cluster across two logical zones on public and cl
 Helpers and routers need `NET_ADMIN` and namespaced sysctls.
 The probe measures round trips with netem, partitions the boundary, reads back data after recovery and records whether the engine forwards between bridges through a container.
 Build test zones with `ceph.WithZoneConfig`.
-
-### Experiment case tiers
-
-An experiment case runs where its cost and determinism allow, through the
-existing triggers only. The tiers are listed in
-[Experiment cases](testing.md#experiment-cases). Each case's `README.md`
-records its tier, its batch and budget (the `//ci:` timeout), its measured
-runs and the triggers that apply to it, so adding a case changes nothing
-here.
-
-- A cheap deterministic case is a required batch of a non-`short` category,
-  so a pull request runs it only when it changes a file of the case's
-  directory (see [Pull request scope](#pull-request-scope)). Scheduled
-  Periodic may sample it. A manual full matrix includes it. A change to a
-  public package or the harness selects none of these batches. The fixture
-  behaviour they use is covered
-  by the ordinary batches of its package (`rbd_schedule_remove` calls no
-  fixture API beyond starting the cluster).
-- A known-defect reproducer prints `REPRODUCED` or `NOT_REPRODUCED` and
-  passes either way; only its given and when steps fail it. An expensive one
-  stays an optional `native_regression` batch that runs only on request.
-  `Experiments` runs one case with `go test`: on the case's default image
-  every result line must be `REPRODUCED`. When a fixed image is given, the
-  case then runs again with it injected and every result the default run
-  reproduced must be printed again, by the same name, as `NOT_REPRODUCED`.
-  The default run stays as the control, so a trigger that stopped eliciting
-  the defect on every image fails the dispatch, and so does a fixed run that
-  never evaluates the reproduced defect. A result only the fixed run reaches
-  (`rbd_mirror_demote_restart/resumed-bytes`, evaluated once the copy
-  resumes) is printed and not judged. A case
-  whose defect has no fixed release has only the default run. The cluster and
-  every client a case starts run its one image, whatever role images the
-  batch environment names. `Native regressions` and
-  `/ci run <batch> on <release>` still run the batch, but take only its pass
-  or failure.
-- An expensive case that passes on the published images would be scheduled
-  through the periodic sample (`periodic_selection.py`), not
-  through pull requests. No current case is in that tier.
 
 ## Reading a failing batch
 

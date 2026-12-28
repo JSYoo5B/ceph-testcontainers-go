@@ -11,10 +11,13 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
 	"github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/network"
@@ -376,6 +379,45 @@ func TestVerifyHostMonitorReadHonorsCallerDeadline(t *testing.T) {
 	if !errors.Is(err, ErrHostNetworkUnavailable) || !errors.Is(err, context.DeadlineExceeded) || time.Since(start) >= time.Second {
 		t.Fatalf("silent MON returned %v after %s", err, time.Since(start))
 	}
+}
+
+// The end of the probe can cut an attempt short. The error then also names
+// the failure of the attempt before it, which explains the wait.
+func TestProbeBannerKeepsTheFailureBeforeAnInterruptedAttempt(t *testing.T) {
+	ctx := clustertest.NewSignalDeadline(t.Context())
+	var attempts atomic.Int32
+	endpoint := bannerListener(t, func(net.Conn) {
+		// The first connection is closed without a banner.
+		if attempts.Add(1) == 2 {
+			ctx.Expire()
+		}
+	})
+	err := probeBanner(ctx, endpoint, monitorBanner, time.Minute)
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "no Ceph banner") || attempts.Load() != 2 {
+		t.Fatalf("after %d attempts: %v", attempts.Load(), err)
+	}
+}
+
+// The read deadline of a connection is the probe's own deadline, so a silent
+// endpoint can end the attempt before the context reports its end.
+func TestProbeBannerKeepsTheFailureBeforeAnEarlyReadDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := lateDeadline(t.Context(), 300*time.Millisecond)
+		defer cancel()
+		attempts := 0
+		err := probeBannerOver(ctx, func(context.Context) (net.Conn, error) {
+			client, server := net.Pipe()
+			t.Cleanup(func() { _ = server.Close() })
+			if attempts++; attempts == 1 {
+				// As a forwarder whose backend is absent.
+				time.AfterFunc(50*time.Millisecond, func() { _ = server.Close() })
+			}
+			return client, nil
+		}, monitorBanner, time.Minute)
+		if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "no Ceph banner") || attempts != 2 {
+			t.Fatalf("after %d attempts: %v", attempts, err)
+		}
+	})
 }
 
 func TestProbeBannerRejectsValidResponseAfterCancellation(t *testing.T) {

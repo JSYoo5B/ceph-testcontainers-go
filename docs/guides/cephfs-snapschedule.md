@@ -94,6 +94,10 @@ in [watching state](contexts-and-cleanup.md#watching-state).
 - A lease is bound to the filesystem it was added on: after that filesystem
   is removed or replaced, even by one of the same name, every lease operation
   is refused. Restore the lease before removing the filesystem.
+- The period letters mean the same on every release: `m` is minutes and `M` is months.
+  Quincy 17.2.0 to 17.2.7 and Reef 18.2.0 to 18.2.2 swap the two natively; `Add` and `Restore` translate them, and `Status` and `Watch` report the documented letters.
+  `Status.Raw` keeps the module's own letters.
+  A `Repeat` in months or years returns `ceph.ErrUnsupported` before any change on these patches, because their module has no such repeat.
 - `Snapshots` runs libcephfs in the client container, which needs the Python
   `cephfs` binding.
 

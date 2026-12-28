@@ -2,6 +2,7 @@ package ceph
 
 import (
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -21,6 +22,11 @@ func storageOptions(t *testing.T, storages ...OSDStorage) (*options, error) {
 }
 
 func TestQuincyRocksDBSettings(t *testing.T) {
+	for _, version := range []string{"17.2.", "17.2.9", "17.2.10", "17.2.0-dev", "17.1.0", "18.2.0"} {
+		if isQuincy(version) {
+			t.Fatalf("unexpected Quincy match for %s", version)
+		}
+	}
 	for _, tc := range []struct {
 		config, want string
 		automatic    bool
@@ -32,17 +38,20 @@ func TestQuincyRocksDBSettings(t *testing.T) {
 		{"[global]\nbluestore_rocksdb_options = a\n[osd]\nbluestore_rocksdb_options_annex = b\n[osd.0]\nbluestore_rocksdb_options = c", "bluestore_rocksdb_options = c\nbluestore_rocksdb_options_annex = b\n", false},
 	} {
 		c := &Container{settings: options{essentialImage: "alternate"}}
-		c.bootstrap.cephVersion = "17.2.8"
 		if tc.config != "" {
 			if err := c.settings.applyUserConfig([]byte(tc.config)); err != nil {
 				t.Fatal(err)
 			}
 		}
-		if got := string(c.settings.offlineRocksDB(0, "17.2.8")); got != "[global]\n"+tc.want {
-			t.Errorf("offline config: %q", got)
-		}
-		if got := c.newOSDLaunchRecipe(&OSDContainer{}, nil).quincyCandidate; got != tc.automatic {
-			t.Errorf("automatic=%t for %q", got, tc.config)
+		for patch := 0; patch <= 8; patch++ {
+			version := "17.2." + strconv.Itoa(patch)
+			c.bootstrap.cephVersion = version
+			if got := string(c.settings.offlineRocksDB(0, version)); got != "[global]\n"+tc.want {
+				t.Errorf("offline config: %q", got)
+			}
+			if got := c.newOSDLaunchRecipe(&OSDContainer{}, nil).quincyCandidate; got != tc.automatic {
+				t.Errorf("automatic=%t for %q", got, tc.config)
+			}
 		}
 		c.bootstrap.cephVersion = "18.2.8"
 		if c.newOSDLaunchRecipe(&OSDContainer{}, nil).quincyCandidate || len(c.settings.offlineRocksDB(0, "18.2.8")) != 0 {
@@ -216,7 +225,7 @@ func TestQuincyOSDFileCapacity(t *testing.T) {
 				} else if err := o.checkOSDFileCapacity("alternate", "17.2.8"); err != nil {
 					t.Fatal(err)
 				}
-				if o.checkOSDFileCapacity("other", "17.2.8") != nil || o.checkOSDFileCapacity("alternate", "18.2.8") != nil {
+				if o.checkOSDFileCapacity("other", "17.2.8") != nil || o.checkOSDFileCapacity("alternate", "17.2.7") != nil || o.checkOSDFileCapacity("alternate", "18.2.8") != nil {
 					t.Fatal("guard applied to another binary")
 				}
 				if err := o.applyUserConfig([]byte("[osd]\nbluestore_rocksdb_options_annex = write_buffer_size=4194304")); err != nil || o.checkOSDFileCapacity("alternate", "17.2.8") != nil {

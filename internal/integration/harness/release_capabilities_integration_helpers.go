@@ -38,6 +38,13 @@ const (
 	// CapabilityPGUpmapPrimary selects a PG primary through the MON.
 	CapabilityPGUpmapPrimary capabilityID = "osd pg-upmap-primary"
 
+	// CapabilityKeyRotation creates a pending key that the MONs accept beside
+	// the current one, which Quincy has from 17.2.6 on.
+	CapabilityKeyRotation capabilityID = "auth get-or-create-pending"
+	// CapabilityFSVolumeInfo reports the pending subvolume deletions, which
+	// Quincy has from 17.2.4 on.
+	CapabilityFSVolumeInfo capabilityID = "fs volume info"
+
 	// CapabilityPGLog exposes individual operations in the live primary PG log.
 	// EC tests read a detached shard on Quincy after proving online refusal.
 	CapabilityPGLog capabilityID = "pg log"
@@ -45,6 +52,10 @@ const (
 	// CapabilityRBDNamespaceMapping maps a mirrored RBD namespace to another
 	// name. Ceph 19 lacks this in rbd-mirror, cls_rbd and librbd.
 	CapabilityRBDNamespaceMapping capabilityID = "RBD remote namespace mapping"
+	// CapabilityRBDMirrorLastSnapshotBytes is the size of the last snapshot
+	// copy in an image's mirror status (Quincy 17.2.6). An older rbd-mirror
+	// reports only the mean of the last two copies, bytes_per_snapshot.
+	CapabilityRBDMirrorLastSnapshotBytes capabilityID = "rbd-mirror last_snapshot_bytes"
 	// CapabilityMessengerDump is the daemon command "messenger dump" (Ceph
 	// 20). Without it the native probes prove encryption from secure-only
 	// service modes and client debug_ms READY lines instead.
@@ -87,6 +98,23 @@ const (
 	// mgr/volumes/pause_purging, which holds the subvolume purge queue
 	// (Reef 18.2.8 and Squid 19.2.5 or later). Without it, setting the option is refused.
 	CapabilityCephFSPausePurging capabilityID = "mgr/volumes/pause_purging"
+	// CapabilityCephFSGroupInfo is the volumes module of Quincy 17.2.4 or
+	// later: it reports a subvolume group's metadata and names a snapshot's
+	// pending clones. One module change added both.
+	CapabilityCephFSGroupInfo capabilityID = "fs subvolumegroup info"
+	// CapabilityCephFSScheduleMonths is a snap_schedule module that reads m
+	// as minutes and M as months. An older one swaps them and has no repeat
+	// in months or years.
+	CapabilityCephFSScheduleMonths capabilityID = "snap-schedule repeat in months or years"
+	// CapabilityCephFSMirrorRootMode is a cephfs-mirror daemon that copies the
+	// mode of a mirrored directory itself (Quincy 17.2.7, Reef 18.2.1). An
+	// older one creates the destination directory with mode 0755 and only
+	// copies the modes of the entries below it.
+	CapabilityCephFSMirrorRootMode capabilityID = "cephfs-mirror copies the mirrored directory's mode"
+	// CapabilityCounterSchema is the admin socket command "counter schema"
+	// (Ceph 18). A daemon without it has no labeled counters. The Quincy
+	// cephfs-mirror keeps no mirror counters under another command.
+	CapabilityCounterSchema capabilityID = "counter schema"
 )
 
 // releaseCapability is one row of the shared expectation table. A contract
@@ -137,9 +165,20 @@ func reefNone() observedBuilds          { return reefRange(9, 8) }
 func reefFrom(first int) observedBuilds { return reefRange(first, 8) }
 func reefUntil(last int) observedBuilds { return reefRange(0, last) }
 
-// quincy adds the expectation of the observed Quincy build.
+// quincy adds the expectation of each stable Quincy build.
 func (b observedBuilds) quincy(supported bool) observedBuilds {
-	b["17.2.8"] = supported
+	for patch := 0; patch <= 8; patch++ {
+		b["17.2."+strconv.Itoa(patch)] = supported
+	}
+	return b
+}
+
+// quincyFrom is quincy for a capability that arrived in patch first.
+func (b observedBuilds) quincyFrom(first int) observedBuilds {
+	b = b.quincy(true)
+	for patch := range first {
+		b["17.2."+strconv.Itoa(patch)] = false
+	}
 	return b
 }
 
@@ -189,6 +228,18 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 		Observed: reefAll().quincy(false),
 		refusal:  "unsupported by the target's Ceph",
 	},
+	CapabilityKeyRotation: {
+		ID:       CapabilityKeyRotation,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: reefAll().quincyFrom(6),
+		refusal:  "unsupported by the target's Ceph",
+	},
+	CapabilityFSVolumeInfo: {
+		ID:       CapabilityFSVolumeInfo,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: reefAll().quincyFrom(4),
+		refusal:  "active MGR does not list fs volume info",
+	},
 	// Only the online command is classified here. Quincy uses offline evidence.
 	CapabilityPGLog: {
 		ID:       CapabilityPGLog,
@@ -199,6 +250,11 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 		ID:      CapabilityRBDNamespaceMapping,
 		Detect:  detectRBDNamespaceMapping,
 		refusal: "needs Ceph 20 or later",
+	},
+	CapabilityRBDMirrorLastSnapshotBytes: {
+		ID:       CapabilityRBDMirrorLastSnapshotBytes,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: reefAll().quincyFrom(6),
 	},
 	CapabilityMessengerDump: {
 		ID:     CapabilityMessengerDump,
@@ -254,7 +310,8 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 		refusal:     "fixture lacks a pending entry reader",
 	},
 	CapabilityRGWAccountUserModePipe: {
-		ID: CapabilityRGWAccountUserModePipe,
+		ID:       CapabilityRGWAccountUserModePipe,
+		Observed: observedBuilds{}.quincy(false),
 		// No tool reveals it: the pipe is accepted and replicates nothing.
 		Releases: map[int]bool{19: false, 20: true, 21: true},
 		refusal:  "RGW user-mode sync with an account principal needs Ceph 20 or later",
@@ -276,23 +333,45 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 	CapabilityCephFSQuiesce: {
 		ID:       CapabilityCephFSQuiesce,
 		Releases: map[int]bool{19: true, 20: true, 21: true},
-		Observed: reefNone(),
+		Observed: reefNone().quincy(false),
 		refusal:  "active MGR does not list fs quiesce",
 	},
 	CapabilityCephFSMkdirNotDir: {
 		ID:         CapabilityCephFSMkdirNotDir,
 		FirstPatch: map[int]int{19: 4, 20: 1},
 		Releases:   map[int]bool{19: true, 20: true, 21: true},
-		Observed:   reefNone(),
+		Observed:   reefNone().quincy(false),
 	},
 	CapabilityCephFSPausePurging: {
 		ID:       CapabilityCephFSPausePurging,
-		Observed: reefFrom(8),
+		Observed: reefFrom(8).quincy(false),
 		// Only setting the option reveals it. The expectation comes from
 		// the release, so a refusal on a release that has it fails instead
 		// of passing as a missing capability.
 		Releases:   map[int]bool{19: true, 20: true, 21: true},
 		FirstPatch: map[int]int{19: 5},
+	},
+	CapabilityCephFSGroupInfo: {
+		ID:       CapabilityCephFSGroupInfo,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: reefAll().quincyFrom(4),
+		refusal:  "active MGR does not list fs subvolumegroup info",
+	},
+	CapabilityCephFSScheduleMonths: {
+		ID:       CapabilityCephFSScheduleMonths,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: reefFrom(4).quincyFrom(8),
+		refusal:  "the snap_schedule module of this release cannot repeat",
+	},
+	CapabilityCephFSMirrorRootMode: {
+		ID:       CapabilityCephFSMirrorRootMode,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: reefFrom(1).quincyFrom(7),
+	},
+	CapabilityCounterSchema: {
+		ID:       CapabilityCounterSchema,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: reefAll().quincy(false),
 	},
 	CapabilityAlertsRecipientList: {
 		ID: CapabilityAlertsRecipientList,

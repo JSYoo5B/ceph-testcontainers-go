@@ -50,7 +50,7 @@ type osdFleet struct {
 	prepareCapacity func(context.Context, int) error
 	// addStray records a control-container key file that registerOSD could
 	// not remove for sure, for the auth ledger to remove later.
-	addStray func(path string, copying bool)
+	addStray func(ctr testcontainers.Container, path string, copying bool)
 }
 
 // osdFleetState is the OSD state that osdFleet owns: the handle registry,
@@ -217,11 +217,11 @@ func (f osdFleet) newOSDIdentity(ctx context.Context, control testcontainers.Con
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), keyRotationCleanupTimeout)
 		defer cancel()
 		if _, err := command(cleanupCtx, control, "rm", "-f", keyPath); err != nil {
-			f.addStray(keyPath, false)
+			f.addStray(control, keyPath, false)
 		}
 	}()
 	if err := control.CopyToContainer(ctx, keys, keyPath, 0o600); err != nil {
-		f.addStray(keyPath, true)
+		f.addStray(control, keyPath, true)
 		return 0, false, fmt.Errorf("copy osd registration key: %w", classifyDispatched(ctx, err))
 	}
 	result, err := f.conn.ceph(ctx, "osd", "new", osdUUID, "-i", keyPath)
@@ -605,8 +605,9 @@ func (f osdFleet) removalOSDMutation(ctx context.Context, id int, args ...string
 	return err
 }
 
-// waitOSDRemoval waits for the drain or the stop of an OSD in removal. The
-// caller holds c.mu.
+// waitOSDRemoval waits for the drain or the stop of an OSD in removal. When ctx
+// ends the wait, the error keeps the last refusal of the drain, also when ctx
+// ended during a later check. The caller holds c.mu.
 func (f osdFleet) waitOSDRemoval(ctx context.Context, id int, drain bool) error {
 	ticker := time.NewTicker(500 * time.Millisecond)
 	defer ticker.Stop()
@@ -622,6 +623,8 @@ func (f osdFleet) waitOSDRemoval(ctx context.Context, id int, drain bool) error 
 		if drain {
 			if _, err := f.conn.ceph(ctx, "osd", "safe-to-destroy", strconv.Itoa(id)); err == nil {
 				return nil
+			} else if waitEnded(ctx) {
+				last = errors.Join(last, err)
 			} else {
 				last = err
 			}

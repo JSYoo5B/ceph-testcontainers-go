@@ -85,6 +85,13 @@ Watch shares (baseline, gaps, overflow and `Stop`) is in
   create, which could change an existing quota or layout. A non-nil handle
   returned with an error records an attempted creation; only a confirmed one
   can be changed.
+- Quincy 17.2.0 to 17.2.3 have no named groups in this package.
+  Their volumes module lacks `fs subvolumegroup info`, so `CreateGroup` returns `ceph.ErrUnsupported` before the native create.
+  `GroupInfo`, `Create` in an existing named group without `DataPool`, and `DataPool.RemoveUnused` while a named group exists return the same error.
+  The default group works on every release.
+- The same patches report that a snapshot has pending clones without naming them.
+  `SnapshotMetadata.HasPendingClones` is then true with an empty `PendingClones`.
+  `Clone.Cancel` waits there until the snapshot has no pending clone at all, so cancel or finish the other clones of that snapshot too.
 - Do not race the operations with raw `ceph fs subvolume` edits on the same
   resources; the CLI has no compare-and-swap. Admitted operations serialize across all
   filesystems of the cluster. A native wait such as quiesce `--await-for`

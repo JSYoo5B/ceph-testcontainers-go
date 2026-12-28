@@ -161,7 +161,7 @@ func inspectMemoryTarget(ctx context.Context, id string) (mobycl.ContainerInspec
 func applyMemoryLimit(ctx context.Context, target testcontainers.Container, limit MemoryLimit, engine memoryLimitEngine) (*MemoryLimitLease, error) {
 	// The lease fences the ID admitted here, never the handle's current one.
 	id := target.GetContainerID()
-	lease := &MemoryLimitLease{engine: engine, id: id, cgroup: cgroupHelper{name: "memory", limit: "a memory limit", cancel: engine.cancel,
+	lease := &MemoryLimitLease{engine: engine, id: id, cgroup: cgroupHelper{name: "memory", limit: "a memory limit", cancel: engine.cancel, start: engine.start,
 		inspect: func(ctx context.Context) (mobycl.ContainerInspectResult, error) {
 			info, err := engine.inspect(ctx, id)
 			return info, faulthook.ClassifyDocker(ctx, err)
@@ -171,8 +171,7 @@ func applyMemoryLimit(ctx context.Context, target testcontainers.Container, limi
 		return nil, err
 	}
 	lease.request = memorylimit.Request{PID: lease.cgroup.generation.PID, Container: id}
-	lease.cgroup.helper, err = engine.start(ctx, before.Container.Config.Image)
-	if err != nil {
+	if err := lease.cgroup.begin(ctx, before.Container.Config.Image); err != nil {
 		if lease.cgroup.helper == nil {
 			return nil, err
 		}
@@ -220,7 +219,10 @@ func (lease *MemoryLimitLease) run(ctx context.Context, request memorylimit.Requ
 // changes and a restarted generation are refused without overwriting them.
 // A stopped or removed target has no live runtime limit to restore. Cleanup
 // retains partial/uncertain writes and is retryable and idempotent, including
-// after cancellation or a lost reply. A nil lease has nothing to restore.
+// after cancellation or a lost reply. A command that is not known to have
+// ended is cancelled first; when that is not possible, Restore removes the
+// helper to end it and restores the controls through a new one. A nil lease
+// has nothing to restore.
 //
 //purpose:condition,lifetime
 func (lease *MemoryLimitLease) Restore(ctx context.Context) error {
@@ -240,7 +242,8 @@ func (lease *MemoryLimitLease) Restore(ctx context.Context) error {
 }
 
 // Status reads native memory counters from the admitted running generation,
-// or Docker's retained outcome after it stops. It refuses restarted targets
+// or Docker's retained outcome after it stops. It refuses restarted targets,
+// and a lease with a command that is not known to have ended until Restore,
 // with ceph.ErrInvalidRequest.
 // LastKernel is historical and never substitutes for an unavailable live
 // reading. After Restore only the retained reading and Docker outcome remain.

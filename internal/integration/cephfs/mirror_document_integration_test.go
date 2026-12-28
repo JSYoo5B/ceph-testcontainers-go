@@ -154,7 +154,7 @@ func TestCephFSMirrorDocument(t *testing.T) {
 				t.Fatalf("directory peer: %+v %v", status, err)
 			}
 			cephFSWaitForRemoteSnapshot(t, ctx, destinationClient, "tc-cephfs", "backup-1", true)
-			fsCommand(destinationClient, "tc-cephfs", "verify-mirror", "/federation/.snap/backup-1", "/tmp/cephfs-backup-1.json")
+			fsCommand(destinationClient, "tc-cephfs", harness.CephFSVerifyMirror(t, ctx, source, "backup-1", "/tmp/cephfs-backup-1.json")...)
 		})
 	}
 }

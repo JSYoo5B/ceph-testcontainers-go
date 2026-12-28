@@ -24,7 +24,7 @@ type Generations interface {
 	// mounting launch.Volume at the MON data directory, passing launch.Mode to
 	// the entrypoint and giving it launch.Endpoint when that is set. It returns
 	// the container ID also with an error when a partial container exists. An
-	// error without an ID is an unknown outcome.
+	// error without an ID is an unknown outcome, unless NotRequested marks it.
 	Create(ctx context.Context, launch Launch, image string) (string, error)
 	// Start starts the created container of id.
 	Start(ctx context.Context, id string) error
@@ -39,6 +39,19 @@ type Generations interface {
 	// that is already gone is not an error.
 	Remove(ctx context.Context, id string) error
 }
+
+// notRequestedError is a failure of Generations.Create before it asked Docker
+// for the container.
+type notRequestedError struct{ error }
+
+func (e notRequestedError) Unwrap() error { return e.error }
+
+// NotRequested marks err, a failure of Generations.Create, as one that came
+// before the create request, so that no container can exist for the launch.
+func NotRequested(err error) error { return notRequestedError{err} }
+
+// IsNotRequested reports an error that NotRequested marked.
+func IsNotRequested(err error) bool { return errors.As(err, new(notRequestedError)) }
 
 func checkGenerations(g Generations, image string) error {
 	if evidence.IsNil(g) {
@@ -57,7 +70,8 @@ func checkGenerations(g Generations, image string) error {
 // created without being started, and released immediately before the start.
 // The pending attachment is published before the container is created and the
 // returned ID is recorded also when creation failed, so a lost reply stays
-// owned and is never replayed. A first generation that reaches its ready check
+// owned and is never replayed. A failure before the create request takes the
+// attachment back. A first generation that reaches its ready check
 // marks the store ready and records the address it bound; a later generation
 // must have bound the recorded one.
 func (s *Volume) StartGeneration(ctx context.Context, g Generations, image string) (string, error) {
@@ -96,6 +110,9 @@ func (s *Volume) StartGeneration(ctx context.Context, g Generations, image strin
 		}
 	}
 	if createErr != nil {
+		if id == "" && IsNotRequested(createErr) {
+			s.withdraw(launch)
+		}
 		return id, errors.Join(fmt.Errorf("create MON %s generation %d: %w", s.mon, launch.Generation, createErr), s.releaseAddressHold(ctx))
 	}
 	if id == "" {

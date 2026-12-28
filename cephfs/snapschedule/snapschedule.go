@@ -26,6 +26,50 @@ import (
 // weeks, months or years.
 var period = regexp.MustCompile(`^[1-9][0-9]*[mhdwMy]$`)
 
+// swappedMinutes matches the releases whose snap_schedule module reads M as
+// minutes and, in a retention only, m as months. Their repeat has no months
+// and no years. Later releases use the letters that Config documents. No
+// command reports the meaning, so the release decides.
+var swappedMinutes = regexp.MustCompile(`^(17\.2\.[0-7]|18\.2\.[0-2])$`)
+
+// units translates between the documented period letters and those of the
+// cluster's module.
+type units struct {
+	version string
+	swapped bool
+}
+
+func unitsOf(cluster *ceph.Container) units {
+	facts, _ := ceph.FactsOf(cluster)
+	return units{facts.CephVersion, swappedMinutes.MatchString(facts.CephVersion)}
+}
+
+// translate exchanges a final m and M where the module swaps them. It is its
+// own inverse, so it serves both directions, and it takes a repeat such as
+// "15m" as well as a retention period.
+func (u units) translate(period string) string {
+	if !u.swapped {
+		return period
+	}
+	if number, ok := strings.CutSuffix(period, "m"); ok {
+		return number + "M"
+	}
+	if number, ok := strings.CutSuffix(period, "M"); ok {
+		return number + "m"
+	}
+	return period
+}
+
+// refuseRepeat returns ceph.ErrUnsupported for a documented repeat that the
+// module of this release cannot express.
+func (u units) refuseRepeat(repeat string) error {
+	if !u.swapped || !strings.ContainsAny(repeat, "My") {
+		return nil
+	}
+	return &ceph.OperationError{Kind: ceph.ErrUnsupported, Op: "add the snapshot schedule", Target: "cluster", Version: u.version,
+		Capability: "snap-schedule repeat in months or years", Err: fmt.Errorf("the snap_schedule module of this release cannot repeat every %s", repeat)}
+}
+
 // Config configures Add.
 type Config struct {
 	// Path is the directory to snapshot, an absolute path in the filesystem,
@@ -34,14 +78,18 @@ type Config struct {
 	// Repeat is how often a snapshot is taken: a positive number and one of
 	// m (minutes), h, d, w, M (months) or y, such as "6h" or "1m". The module
 	// takes minutes only while mgr/snap_schedule/allow_m_granularity is true,
-	// which override.SetConfig can set for a test.
+	// which override.SetConfig can set for a test. The letters mean the same
+	// on every release: Quincy 17.2.0 to 17.2.7 and Reef 18.2.0 to 18.2.2
+	// swap m and M natively, and Add translates them. M and y are
+	// ceph.ErrUnsupported there, since their module has no such repeat.
 	Repeat string
 	// Start is the schedule's first time slot; the zero time leaves the
 	// module's default, midnight of the day the schedule is added, in UTC.
 	Start time.Time
 	// Retention keeps this many of the schedule's snapshots per period, keyed
-	// by m, h, d, w, M or y, or n for the newest snapshots of any period. Nil
-	// keeps every snapshot that the module takes.
+	// by m, h, d, w, M or y, or n for the newest snapshots of any period, with
+	// the same meaning on every release. Nil keeps every snapshot that the
+	// module takes.
 	Retention map[string]int
 }
 
@@ -65,7 +113,8 @@ type Status struct {
 	// before the first.
 	Created, Pruned int
 	First, Last     time.Time
-	// Raw is the module's JSON for the schedule.
+	// Raw is the module's JSON for the schedule, with the module's own period
+	// letters: m and M are swapped on the releases that Config.Repeat names.
 	Raw json.RawMessage
 
 	// start and added are the module's own texts, compared exactly.
@@ -142,7 +191,9 @@ const nativeTime = "2006-01-02T15:04:05"
 // schedule or another lease. The module keeps retention per directory, and a
 // directory keeps retention rules after its last schedule is removed: rules
 // that the new schedule inherits are refused with ceph.ErrInvalidRequest
-// after the schedule was added, with a lease that removes it.
+// after the schedule was added, with a lease that removes it. A repeat that
+// the release's module has no unit for is ceph.ErrUnsupported before any
+// change.
 //
 // A non-nil lease returned with an error must be restored: after an add whose
 // reply was lost, Restore takes the only schedule with the requested repeat and
@@ -166,6 +217,10 @@ func add(ctx context.Context, fs *fsbase.Core, schedule Config) (*Lease, error) 
 		return nil, err
 	}
 	defer done()
+	native := unitsOf(fs.Cluster())
+	if err := native.refuseRepeat(schedule.Repeat); err != nil {
+		return nil, err
+	}
 	observer, err := ceph.Observe(fs.Cluster())
 	if err != nil {
 		return nil, err
@@ -208,7 +263,7 @@ func add(ctx context.Context, fs *fsbase.Core, schedule Config) (*Lease, error) 
 		lease.release()
 		return nil, err
 	}
-	args := []string{"fs", "snap-schedule", "add", schedule.Path, schedule.Repeat}
+	args := []string{"fs", "snap-schedule", "add", schedule.Path, native.translate(schedule.Repeat)}
 	if !schedule.Start.IsZero() {
 		args = append(args, lease.owned.requestedStart.Format(nativeTime))
 	}
@@ -229,7 +284,7 @@ func add(ctx context.Context, fs *fsbase.Core, schedule Config) (*Lease, error) 
 	}
 	for _, period := range slices.Sorted(maps.Keys(schedule.Retention)) {
 		lease.rules[period] = schedule.Retention[period]
-		if _, err := fs.Cluster().Ceph(ctx, "fs", "snap-schedule", "retention", "add", schedule.Path, period,
+		if _, err := fs.Cluster().Ceph(ctx, "fs", "snap-schedule", "retention", "add", schedule.Path, native.translate(period),
 			strconv.Itoa(schedule.Retention[period]), "--fs", fs.Name()); err != nil {
 			return lease, fmt.Errorf("add the snapshot retention %s of %s: %w", period, schedule.Path, err)
 		}
@@ -336,17 +391,31 @@ func (s *leaseSet) release(lease *Lease) {
 	}
 }
 
-// statuses reads every schedule of one directory.
+// statuses reads every schedule of one directory, in the documented letters.
 func statuses(ctx context.Context, v fsbase.VolumeCommands, dir string) ([]Status, error) {
 	data, err := v.Cluster().Ceph(ctx, "fs", "snap-schedule", "status", dir, "--fs", v.Name(), "--format", "json")
 	if err != nil {
 		return nil, fmt.Errorf("read the snapshot schedules of %s: %w", dir, err)
 	}
-	return parseStatuses(data, dir)
+	listed, err := parseStatuses(data, dir)
+	if err != nil {
+		return nil, err
+	}
+	native := unitsOf(v.Cluster())
+	for i := range listed {
+		listed[i].Schedule = native.translate(listed[i].Schedule)
+		retention := make(map[string]int, len(listed[i].Retention))
+		for period, count := range listed[i].Retention {
+			retention[native.translate(period)] = count
+		}
+		listed[i].Retention = retention
+	}
+	return listed, nil
 }
 
 // parseStatuses reads "fs snap-schedule status" for one directory: a list
-// with one entry per schedule, empty without schedules.
+// with one entry per schedule, empty without schedules. It keeps the module's
+// period letters.
 func parseStatuses(data []byte, dir string) ([]Status, error) {
 	var entries []json.RawMessage
 	if len(strings.TrimSpace(string(data))) > 0 {
@@ -571,8 +640,8 @@ func (l *Lease) Restore(ctx context.Context) error {
 	}
 	if owned != nil {
 		// The start selects this schedule among those with its repeat.
-		if _, err := l.filesystem.Cluster().Ceph(ctx, "fs", "snap-schedule", "remove", l.owned.path, l.owned.repeat, owned.start,
-			"--fs", l.filesystem.Name()); err != nil {
+		if _, err := l.filesystem.Cluster().Ceph(ctx, "fs", "snap-schedule", "remove", l.owned.path,
+			unitsOf(l.filesystem.Cluster()).translate(l.owned.repeat), owned.start, "--fs", l.filesystem.Name()); err != nil {
 			return fmt.Errorf("remove the snapshot schedule of %s: %w", l.owned.path, err)
 		}
 		// Bind an unconfirmed add, so the read back looks for this schedule.
@@ -623,8 +692,8 @@ func (l *Lease) removeRules(ctx context.Context, statuses []Status, owned *Statu
 		pending = remaining
 	}
 	for _, period := range pending {
-		_, err := l.filesystem.Cluster().Ceph(ctx, "fs", "snap-schedule", "retention", "remove", l.owned.path, period,
-			strconv.Itoa(l.rules[period]), "--fs", l.filesystem.Name())
+		_, err := l.filesystem.Cluster().Ceph(ctx, "fs", "snap-schedule", "retention", "remove", l.owned.path,
+			unitsOf(l.filesystem.Cluster()).translate(period), strconv.Itoa(l.rules[period]), "--fs", l.filesystem.Name())
 		if err != nil && (len(statuses) > 0 || !retentionAbsent(err)) {
 			return fmt.Errorf("remove the snapshot retention %s of %s: %w", period, l.owned.path, err)
 		}

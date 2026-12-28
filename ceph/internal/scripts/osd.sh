@@ -87,7 +87,7 @@ annex_arg=
 if [ -n "${CEPH_OSD_QUINCY_ANNEX:-}" ] && [ -z "$block_args" ]; then
     version=$(ceph-osd --version) || fail 'cannot determine OSD release'
     case "$version" in
-        'ceph version 17.2.8 '*) annex_arg="--bluestore-rocksdb-options-annex=$CEPH_OSD_QUINCY_ANNEX" ;;
+        'ceph version 17.2.'[0-8]' '*) annex_arg="--bluestore-rocksdb-options-annex=$CEPH_OSD_QUINCY_ANNEX" ;;
     esac
 fi
 osd_dir=/var/lib/ceph/osd/ceph-${CEPH_OSD_ID}

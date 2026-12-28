@@ -75,29 +75,6 @@ class TagPlannerTests(unittest.TestCase):
         selected = engine.select_changed_plan(plan, ["internal/integration/pool_cases_test.go"])
         self.assertEqual([profile["batch"] for profile in selected["include"]], ["pools"])
 
-    def test_changed_scope_selects_an_experiment_case_by_its_directory(self):
-        case = "internal/integration/experiments/rbd_case"
-        catalog = [fixture(path=case + "/case_integration_test.go", category="topology", batch="case", tests=("TestCase",)),
-                   fixture(path="internal/integration/experiments/other_case/other_integration_test.go", category="topology",
-                           batch="other", tests=("TestOther",)),
-                   fixture(path="internal/integration/plain_test.go", category="topology", batch="plain", tests=("TestPlain",))]
-        plan = engine.select_required_plan(engine.discover(catalog), "topology")
-        self.assertEqual(engine.experiment_case_directory("./" + case), case + "/")
-        self.assertIsNone(engine.experiment_case_directory("./internal/integration"))
-        self.assertIsNone(engine.experiment_case_directory("./internal/integration/experiments"))
-        for changed, batches in {
-                # A case-local helper or the case manual selects only its case.
-                (case + "/case_integration_helpers_test.go",): ["case"],
-                (case + "/README.md",): ["case"],
-                (case + "/case_integration_test.go",): ["case"],
-                # A same-prefix sibling directory is another case.
-                ("internal/integration/experiments/rbd_case_two/x_test.go",): [],
-                # A helper outside a case keeps selecting nothing.
-                ("internal/integration/plain_integration_helpers_test.go", "internal/integration/harness/x.go"): []}.items():
-            with self.subTest(changed=changed):
-                selected = engine.select_changed_plan(plan, list(changed))
-                self.assertEqual([profile["batch"] for profile in selected["include"]], batches)
-
     def test_new_test_and_new_file_join_existing_batch_without_ci_edit(self):
         first = fixture(tests=("TestExisting", "TestNewInSameFile"))
         second = fixture(path="internal/integration/another_test.go", tests=("TestNewInNewFile",))
@@ -247,13 +224,13 @@ class TagPlannerTests(unittest.TestCase):
             self.assertEqual(engine.discover([fixture(), file])["required_executions"], 1)
 
     def test_explicit_optional_source_profile_owns_tags_and_budgets(self):
-        file = fixture(path="internal/integration/optional_test.go", category="optional", batch="native_rgw_translation")
+        file = fixture(path="internal/integration/optional_test.go", category="optional", batch="native_example")
         file["constraint"] = combine("and", file["constraint"], tag("native_regression"))
         file["tags"].append("native_regression")
         plan = engine.discover_optional([file])
         self.assertEqual(len(plan["include"]), 1)
         profile = plan["include"][0]
-        self.assertEqual(profile["batch"], "native_rgw_translation")
+        self.assertEqual(profile["batch"], "native_example")
         self.assertIn("native_regression", profile["tags"].split(","))
         self.assertEqual(profile["timeout"], "20m")
         self.assertEqual(profile["job_timeout"], 35)
@@ -627,19 +604,19 @@ class TagPlannerTests(unittest.TestCase):
         self.assertEqual(commands[0][commands[0].index("-run") + 1], "^(TestNetworked)$")
 
     def test_optional_plan_is_explicit_and_cannot_claim_required_coverage(self):
-        optional = fixture(path="internal/integration/optional_test.go", category="optional", batch="native_rgw_translation")
+        optional = fixture(path="internal/integration/optional_test.go", category="optional", batch="native_example")
         optional["constraint"] = combine("and", optional["constraint"], tag("native_regression"))
         optional["tags"].append("native_regression")
         with tempfile.TemporaryDirectory() as temporary, patch.object(engine, "load_catalog", return_value=[fixture(), optional]), \
                 patch.object(engine, "verify") as verifier, patch("sys.stdout", new=io.StringIO()):
             output = Path(temporary) / "plan.json"
             github_output = Path(temporary) / "github-output"
-            self.assertEqual(engine.main(["plan", "--optional", "--batch", "native_rgw_translation",
+            self.assertEqual(engine.main(["plan", "--optional", "--batch", "native_example",
                                           "--output", str(output), "--github-output", str(github_output)]), 0)
             report = json.loads(output.read_text())
             matrix = json.loads(github_outputs(github_output)["matrix"])
         self.assertEqual(report["coverage_scope"], "optional")
-        self.assertEqual(report["selected_batch"], "native_rgw_translation")
+        self.assertEqual(report["selected_batch"], "native_example")
         # A batch without network modes is one entry, as before the axis.
         self.assertEqual(matrix["include"], [{**profile, "network": "", "name": profile["batch"], "tests": "",
                                               "repetition": "1", "artifact_suffix": "", "goarch": "amd64"}
@@ -652,9 +629,9 @@ class TagPlannerTests(unittest.TestCase):
             engine.select_optional_plan(engine.discover_optional([optional]), "not_declared")
 
     def test_optional_plan_requires_explicit_batch_and_rejects_required_flags(self):
-        arguments = (["plan", "--optional"], ["plan", "--batch", "native_rgw_translation"],
-                     ["plan", "--optional", "--batch", "native_rgw_translation", "--verify"],
-                     ["plan", "--optional", "--batch", "native_rgw_translation", "--category", "short"])
+        arguments = (["plan", "--optional"], ["plan", "--batch", "native_example"],
+                     ["plan", "--optional", "--batch", "native_example", "--verify"],
+                     ["plan", "--optional", "--batch", "native_example", "--category", "short"])
         for command in arguments:
             with self.subTest(command=command), patch.object(engine, "load_catalog") as catalog, \
                     patch("sys.stderr", new=io.StringIO()):
@@ -662,13 +639,13 @@ class TagPlannerTests(unittest.TestCase):
                 catalog.assert_not_called()
 
     def test_optional_compile_uses_only_the_explicit_optional_source_profile(self):
-        optional = fixture(path="internal/integration/optional_test.go", category="optional", batch="native_rgw_translation")
+        optional = fixture(path="internal/integration/optional_test.go", category="optional", batch="native_example")
         optional["constraint"] = combine("and", optional["constraint"], tag("native_regression"))
         optional["tags"].append("native_regression")
         with patch.object(engine, "load_catalog", return_value=[fixture(), optional]), \
                 patch.object(engine, "compile_profile", return_value={"passed": True}) as compiler, \
                 patch("sys.stdout", new=io.StringIO()):
-            self.assertEqual(engine.main(["compile", "--category", "optional", "--batch", "native_rgw_translation",
+            self.assertEqual(engine.main(["compile", "--category", "optional", "--batch", "native_example",
                                           "--directory", "/never/create"]), 0)
         selected_plan = compiler.call_args.args[0]
         self.assertEqual(selected_plan["coverage_scope"], "optional")
@@ -819,7 +796,7 @@ class TagPlannerTests(unittest.TestCase):
     def test_verification_also_compiles_every_optional_profile(self):
         file = fixture()
         plan = engine.discover([file])
-        optional_file = fixture(path="internal/integration/optional_test.go", category="optional", batch="native_rgw_translation")
+        optional_file = fixture(path="internal/integration/optional_test.go", category="optional", batch="native_example")
         optional_file["constraint"] = combine("and", optional_file["constraint"], tag("native_regression"))
         optional_file["tags"].append("native_regression")
         optional = engine.discover_optional([optional_file])
@@ -1376,13 +1353,13 @@ class BinaryReuseTests(unittest.TestCase):
         popen.assert_not_called()
 
     def test_without_binary_run_and_optional_keep_go_test(self):
-        optional = fixture(path="internal/integration/optional_test.go", category="optional", batch="native_rgw_translation")
+        optional = fixture(path="internal/integration/optional_test.go", category="optional", batch="native_example")
         optional["constraint"] = combine("and", optional["constraint"], tag("native_regression"))
         optional["tags"].append("native_regression")
         for arguments, binary in ((["run", "--category", "short", "--batch", "basic"], None),
                                   (["run", "--category", "short", "--batch", "basic", "--binary", "c"], Path("c")),
-                                  (["optional", "--batch", "native_rgw_translation"], None),
-                                  (["optional", "--batch", "native_rgw_translation", "--binary", "c"], Path("c"))):
+                                  (["optional", "--batch", "native_example"], None),
+                                  (["optional", "--batch", "native_example", "--binary", "c"], Path("c"))):
             with self.subTest(arguments=arguments), \
                     patch.object(engine, "load_catalog", return_value=[fixture(), optional]), \
                     patch.object(engine, "run_profile", return_value={"passed": True}) as runner, \

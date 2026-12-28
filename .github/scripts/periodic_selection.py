@@ -60,7 +60,8 @@ SHA = re.compile(r'[a-f0-9]{40}\Z')
 # compatibility path. Every cell of such a patch compiles its binaries with
 # that selection, so its entries run the path that matches the image; the
 # cells of every other patch keep the ordinary build.
-BUG_COMPATIBILITY = {'19.2.6': ('ceph_bug_74579', 'ceph_bug_79803')}
+BUG_COMPATIBILITY = {'17.2.2': ('ceph_bug_55304',),
+                     '19.2.6': ('ceph_bug_74579', 'ceph_bug_79803')}
 UPSTREAM = 'quay.io/ceph/ceph'
 # pruned: the ceph-testcontainers-images role or aggregate tags; upstream:
 # the release tag of the official Ceph image, an aggregate.
@@ -475,6 +476,37 @@ def cell_pools():
         historical += [(release, source) for source in available or ['pruned']]
     return sorted(supported), sorted(historical)
 
+def comment_patches(catalog, profiles):
+    """The catalogued patches that are no supported release, for a pull request
+    comment command (tag_scenarios.py vocabulary), oldest first. Each has the
+    image source that a targeted run uses, empty when it has none, and refused:
+    the given profiles that cannot run there completely, each with the reason.
+    A test that needs an image of another release is not known without
+    compiling, so it fails the run instead."""
+    tests = {p['id']: tags.selected_tests(catalog, p['package'], p['tags']) for p in profiles}
+    fixed = {}
+    for p in profiles:
+        optional = optional_roles({'profile': p})
+        parents = sorted(contracts.ESSENTIAL_ROLE_PARENTS.intersection(tests[p['id']]))
+        if p.get('kernel_clients') or p['batch'] == 'block_io':
+            fixed[p['id']] = 'needs the kernel preparation of a supported release run'
+        elif optional:
+            fixed[p['id']] = 'no aggregate image supplies the ' + ', '.join(optional) + ' role'
+        elif parents:
+            fixed[p['id']] = ', '.join(parents) + ' needs the essential role image'
+    patches = []
+    for release, row in sorted(patch_inventory().items(), key=lambda item: tuple(map(int, item[0].split('.')))):
+        if release in images.qualifying_versions():
+            continue
+        source = next((s for s in SOURCES if row['sources'][s]['eligibility'] == 'available'), '')
+        refused = dict(fixed)
+        for p in profiles:
+            limits = contracts.release_exclusions(release, p['batch'], tests[p['id']])
+            if limits:
+                refused.setdefault(p['id'], ', '.join(limit['parent'] for limit in limits) + ' needs ' + limits[0]['required'])
+        patches.append({'release': release, 'codename': row['codename'], 'source': source, 'refused': refused})
+    return patches
+
 def draw_cells(rng):
     supported, historical = cell_pools()
     first = rng.choice(supported)
@@ -488,9 +520,6 @@ def patch_entries(catalog, version):
 
 def directed_entries(catalog, version):
     required = required_profiles(catalog)
-    if version in ('19.2.2', '19.2.3'):
-        profile = next(p for p in required if p['batch'] == 'discovery_schedule')
-        return [selected_entry(catalog, profile, ['TestDiscoveryTrashScheduleBoundary'])]
     if version in ('19.2.5', '19.2.6', '19.2.7', '19.2.8'):
         name = 'TestMultiClusterRGWMultisite'
         profile = next(p for p in required if name in tags.selected_tests(catalog, p['package'], p['tags']))
@@ -551,7 +580,7 @@ def group_inputs(catalog, projection):
         rows = {k: {'timed_attempts': 1, 'native_seconds': v} for k, v in recent.items()
                 if valid_seconds(v)}
     costs = expected_seconds(items, rows)
-    # Any of the three cells can carry one patch characterization.
+    # Any of the three cells can carry one directed entry.
     observed = projection.get('directed_seconds')
     patch_costs = {}
     for version in patch_inventory():

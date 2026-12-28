@@ -126,6 +126,20 @@ func CephFSWaitForDaemonPolicy(t *testing.T, ctx context.Context, source *ceph.C
 	}
 }
 
+// CephFSVerifyMirror returns the CephFSInterClusterScript arguments that compare
+// the mirrored /federation snapshot name with the archive of its source. A
+// release without CapabilityCephFSMirrorRootMode leaves the destination
+// directory at the mode cephfs-mirror creates it with, so there the root must
+// have exactly that mode. Every other field and entry must equal the source.
+func CephFSVerifyMirror(t *testing.T, ctx context.Context, source *ceph.Container, name, archive string) []string {
+	t.Helper()
+	args := []string{"verify-mirror", "/federation/.snap/" + name, archive}
+	if !CapabilitySupported(t, ctx, source, CapabilityCephFSMirrorRootMode) {
+		args = append(args, "0755")
+	}
+	return args
+}
+
 const CephFSInterClusterScript = `import base64
 import cephfs
 import hashlib
@@ -270,10 +284,13 @@ try:
                     fs.setxattr(path, key, base64.b64decode(value), 0)
         fs.sync_fs()
     elif phase in ('verify', 'verify-mirror'):
-        root, archive_path = args
+        root, archive_path, *root_mode = args
         expected = load_archive(archive_path)
         actual = capture(root)
         xattr_differences = []
+        if root_mode:
+            assert phase == 'verify-mirror' and len(root_mode) == 1 and expected[0]['path'] == '', 'invalid root mode expectation'
+            expected[0]['mode'] = int(root_mode[0], 8)
         if phase == 'verify-mirror':
             # Native snapshot mirroring and this application backup are
             # different mechanisms. Report native user-xattr preservation
@@ -286,13 +303,22 @@ try:
                 del wanted['xattrs']
         if actual != expected:
             assert [e['path'] for e in actual] == [e['path'] for e in expected], 'snapshot/restore paths differ at ' + root
+            # Report every differing entry and field, and the values of the
+            # short metadata fields, without dumping the binary fixture's
+            # base64 payload into integration logs.
+            differences = []
             for observed, wanted in zip(actual, expected):
-                if observed != wanted:
-                    changed = sorted(k for k in set(observed) | set(wanted) if observed.get(k) != wanted.get(k))
-                    # Report the exact entry and fields, without dumping the
-                    # binary fixture's base64 payload into integration logs.
-                    raise AssertionError('snapshot/restore mismatch at ' + root + '/' + wanted['path'] + ': ' + ','.join(changed))
-        print(json.dumps({'entries': len(actual), 'files': sum(e['kind'] == 'file' for e in actual), 'action': 'verified', 'user_xattr_difference_paths': xattr_differences}))
+                for key in sorted(set(observed) | set(wanted)):
+                    if observed.get(key) == wanted.get(key):
+                        continue
+                    difference = root + '/' + wanted['path'] + ': ' + key
+                    if key == 'mode':
+                        difference += ' %04o, want %04o' % (observed[key], wanted[key])
+                    elif key in ('uid', 'gid', 'kind'):
+                        difference += ' %s, want %s' % (observed[key], wanted[key])
+                    differences.append(difference)
+            raise AssertionError('snapshot/restore mismatch at ' + '; '.join(differences))
+        print(json.dumps({'entries': len(actual), 'files': sum(e['kind'] == 'file' for e in actual), 'action': 'verified', 'root_mode': '%04o' % actual[0]['mode'], 'user_xattr_difference_paths': xattr_differences}))
     elif phase == 'snapshot-state':
         name, expectation = args
         try:

@@ -14,8 +14,9 @@ added:
 
 - require adds a selection, with the command that asked for it and the
   commit that command runs;
-- retry and blocked make another command the selection's current attempt;
-  blocked also says that the names no longer resolve on that commit;
+- retry and blocked make another command the selection's current attempt,
+  unless a later comment already did; blocked also says that the names no
+  longer resolve on that commit;
 - drop removes the selection;
 - result is the outcome of one attempt's run.
 
@@ -55,6 +56,7 @@ import re
 import subprocess
 import sys
 import time
+import urllib.parse
 
 import ci_command
 
@@ -62,6 +64,8 @@ CONTEXT = "Required requested CI"
 BOT = "github-actions[bot]"
 SUMMARY = "<!-- required-requested-ci summary -->"
 MAX_DESCRIPTION = 140
+# The most pushes of a branch that one answer holds.
+PUSHES = 100
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 ID = re.compile(r"[0-9a-f]{12}\Z")
 # The fields of each record besides v and op.
@@ -185,6 +189,16 @@ def fold(records):
     return required
 
 
+def overtaken(pushes, sha):
+    """Whether the pushes, newest first, show that a commit was the head of
+    the branch and was replaced. A commit that they do not show may be newer
+    than all of them."""
+    for index, push in enumerate(pushes):
+        if push["after"] == sha:
+            return index > 0
+    return any(push["before"] == sha for push in pushes)
+
+
 def requirement_state(requirement, head):
     """What one requirement says of a head commit. Evidence of another
     commit is no evidence, and neither is a run without a recorded result."""
@@ -303,6 +317,11 @@ class GitHub:
 
     def pull(self, number):
         return self.api("pulls/" + str(number))
+
+    def pushes(self, branch):
+        """The latest changes of a branch, newest first, each with its commit
+        before and after and its time."""
+        return self.api("activity?ref=" + urllib.parse.quote("refs/heads/" + branch, safe="") + "&per_page=" + str(PUSHES))
 
     def comments(self, number):
         return self.pages("issues/" + str(number) + "/comments")
@@ -439,6 +458,16 @@ def register(github, request, resolved, run_url, server, repository, log=print):
                                + ("Required: " + ", ".join(
                                    "`" + ci_command.selection_text(entry["names"], entry["selectors"]) + "`"
                                    for entry in required.values()) + "." if required else "It requires none."))
+    elif verb == "retry" and request["comment_id"] < required[key]["attempt"]["comment"]:
+        # Register jobs can run in another order than their comments were
+        # written. The comments decide, not the commits: a branch can return
+        # to an earlier commit, and GitHub can answer with an old head. A
+        # re-run of the current attempt has the same comment and registers.
+        tested = required[key]["attempt"]["sha"]
+        record, reply = None, ("Nothing changed: a later command already replaced this one, and " + selection + " "
+                               + SENTENCES[requirement_state(required[key], tested)] + " " + tested[:12]
+                               + ". This command read " + request["sha"][:12] + "; if that is the head, "
+                               "repeat the command.")
     elif verb == "drop":
         record.update(op="drop")
         reply = ("No longer required: " + selection + ", removed by `" + request["by"] + "` in [this command]("

@@ -28,3 +28,17 @@ func TestSettlementRequiresTypedNonces(t *testing.T) {
 		t.Fatalf("nonces %v: %v", got, err)
 	}
 }
+
+func TestEntityNoncesSelectTheEntityFromACompleteList(t *testing.T) {
+	row := func(entity, addrs string) string {
+		return `{"entity_name":"` + entity + `","con_type":"client","global_id":7,"addrs":` + addrs + `}`
+	}
+	other, own, unnamed := row("client.app", `{"addrvec":[{"nonce":5}]}`), row("client.admin", `{"addrvec":[{"nonce":6}]}`), row("", `{"addrvec":[{"nonce":7}]}`)
+	got, err := EntityNonces([]byte("["+other+","+own+","+unnamed+"]"), "client.admin")
+	if err != nil || len(got) != 2 || got[0] != 6 || got[1] != 7 {
+		t.Fatalf("nonces %v: %v", got, err)
+	}
+	if _, err := EntityNonces([]byte("["+row("client.app", `{}`)+","+own+"]"), "client.admin"); err == nil {
+		t.Fatal("accepted an incomplete list")
+	}
+}

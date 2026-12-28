@@ -7,6 +7,7 @@ required_ci.register, so a test reads like the comments of a review.
 """
 
 import copy
+import itertools
 import json
 import subprocess
 import tempfile
@@ -27,9 +28,14 @@ class Repository:
     def __init__(self, pulls):
         self.heads, self.thread, self.statuses, self.calls = dict(pulls), {number: [] for number in pulls}, {}, []
         self.next, self.failing = 5000000000, set()
+        self.activity = {number: [{"before": "0" * 40, "after": sha}] for number, sha in self.heads.items()}
 
     def push(self, number, sha):
+        self.activity[number].insert(0, {"before": self.heads[number], "after": sha})
         self.heads[number] = sha
+
+    def pushes(self, branch):
+        return self.activity[int(branch.removeprefix("branch-"))]
 
     def comment(self, number, body, user=HUMAN):
         self.next += 1
@@ -48,7 +54,7 @@ class Repository:
         return [{"number": number, "head": {"sha": sha}} for number, sha in self.heads.items()]
 
     def pull(self, number):
-        return {"number": number, "head": {"sha": self.heads[number]}}
+        return {"number": number, "head": {"ref": "branch-" + str(number), "sha": self.heads[number]}}
 
     def comments(self, number):
         self.fail("comments-" + str(number))
@@ -213,6 +219,29 @@ class GateTests(Case):
         self.flow.finish(second, "success")
         self.assertGate(A, "success", "3 of 3")
 
+    def test_a_historical_selection_is_retried_and_dropped_beside_another(self):
+        other, _ = self.flow.command(10, "require", ["network_delay"])
+        self.flow.finish(other, "success")
+        reef, _ = self.flow.command(10, "require", ["network_delay"], ["18.2.8"])
+        self.assertGate(A, "pending", "1 of 2")
+        for outcome in ("failure", "cancelled", "skipped"):
+            self.flow.finish(reef, outcome)
+            self.assertGate(A, "failure", "1 of 2")
+            reef, decision = self.flow.command(10, "retry", ["network_delay"], ["18.2.8"])
+            self.assertEqual(decision, {"attempt": True, "run": True})
+            self.assertGate(A, "pending", "1 of 2")
+        self.flow.finish(reef, "success")
+        self.assertGate(A, "success", "2 of 2")
+        self.assertIn("`/ci retry network_delay on 18.2.8`", self.repository.summary(10))
+        self.repository.push(10, B)
+        self.flow.evaluate()
+        self.assertGate(B, "pending", "2 without a run on this head")
+        self.flow.command(10, "drop", ["network_delay"], ["18.2.8"])
+        self.assertGate(B, "pending", "0 of 1")
+        other, _ = self.flow.command(10, "retry", ["network_delay"])
+        self.flow.finish(other, "success")
+        self.assertGate(B, "success", "1 of 1")
+
     def test_a_new_push_does_not_inherit_the_success_of_the_old_head(self):
         request, _ = self.flow.command(10, "require", ["network_delay"])
         self.flow.finish(request, "success")
@@ -238,6 +267,107 @@ class GateTests(Case):
         self.assertIn("The head is now " + B[:12], self.repository.reply(10))
         self.flow.finish(request, "success")
         self.assertGate(B, "pending", "1 without a run on this head")
+
+    def test_a_run_cancelled_by_a_push_leaves_the_new_head_to_its_own_retry(self):
+        # Whenever the cancelled run reports, before or after the retry on
+        # the new head started or passed, only the retry decides.
+        for late in ("before", "running", "passed"):
+            with self.subTest(late=late):
+                self.setUp()
+                old, _ = self.flow.command(10, "require", ["network_delay"])
+                self.repository.push(10, B)
+                self.flow.evaluate()
+                self.assertGate(B, "pending", "1 without a run on this head")
+                if late == "before":
+                    self.flow.finish(old, "cancelled")
+                    self.assertGate(B, "pending", "1 without a run on this head")
+                retry, _ = self.flow.command(10, "retry", ["network_delay"])
+                if late == "running":
+                    self.flow.finish(old, "cancelled")
+                    self.assertGate(B, "pending", "1 running")
+                self.flow.finish(retry, "success")
+                if late == "passed":
+                    self.flow.finish(old, "cancelled")
+                self.assertGate(B, "success")
+                self.assertNotEqual(self.repository.state(A), "success")
+
+    def test_a_late_retry_does_not_replace_the_attempt_of_a_later_command(self):
+        # The late command read A before the push of B, or B before the branch
+        # returned to A, or the same commit as the later one. Register reads
+        # any head and never the activity, so an answer without the last push
+        # changes nothing.
+        for pushed, resolved, stale_head, passed in itertools.product(((), (B,), (B, A)), *[(True, False)] * 3):
+            with self.subTest(pushed=pushed, resolved=resolved, head=stale_head, passed=passed):
+                self.setUp()
+                self.flow.command(10, "require", ["network_delay"])
+                for sha in pushed[:-1]:
+                    self.repository.push(10, sha)
+                late = self.flow.request(10, "retry", ["network_delay"])
+                for sha in pushed[-1:]:
+                    self.repository.push(10, sha)
+                head = self.repository.heads[10]
+                retry, _ = self.flow.command(10, "retry", ["network_delay"])
+                if passed:
+                    self.flow.finish(retry, "success")
+                self.repository.heads[10] = late["sha"] if stale_head else head
+                with mock.patch.object(self.repository, "pushes", side_effect=AssertionError("not read")):
+                    self.assertEqual(self.flow.register(late, resolved), {"attempt": False, "run": False})
+                self.assertIn("Nothing changed: a later command", self.repository.reply(10))
+                self.repository.heads[10] = head
+                self.flow.evaluate()
+                self.assertGate(head, *(("success",) if passed else ("pending", "1 running")))
+                self.flow.finish(retry, "success")
+                self.assertGate(head, "success")
+
+    def test_a_retry_after_a_push_registers_whatever_head_is_read(self):
+        # Also when the branch returns to the commit of an earlier attempt.
+        for last, stale_head in itertools.product((A, C), (False, True)):
+            with self.subTest(last=last[:1], head=stale_head):
+                self.setUp()
+                self.flow.command(10, "require", ["network_delay"])
+                self.repository.push(10, B)
+                self.flow.command(10, "retry", ["network_delay"])
+                self.repository.push(10, last)
+                retry = self.flow.request(10, "retry", ["network_delay"])
+                self.repository.heads[10] = B if stale_head else last
+                self.assertEqual(self.flow.register(retry), {"attempt": True, "run": True})
+                self.repository.heads[10] = last
+                self.flow.finish(retry, "success")
+                self.assertGate(last, "success")
+
+    def test_an_earlier_command_that_read_a_later_commit_leaves_the_head_pending(self):
+        # The limit of the order by comments: the reply asks to repeat it.
+        self.flow.command(10, "require", ["network_delay"])
+        first = self.flow.request(10, "retry", ["network_delay"])
+        self.flow.command(10, "retry", ["network_delay"])
+        self.repository.push(10, B)
+        first["sha"] = B
+        self.assertEqual(self.flow.register(first), {"attempt": False, "run": False})
+        self.assertIn("read " + B[:12] + "; if that is the head, repeat the command", self.repository.reply(10))
+        self.assertGate(B, "pending", "1 without a run on this head")
+        repeated, _ = self.flow.command(10, "retry", ["network_delay"])
+        self.flow.finish(repeated, "success")
+        self.assertGate(B, "success")
+
+    def test_a_rerun_of_the_current_attempt_registers_on_the_head_it_reads(self):
+        self.flow.command(10, "require", ["network_delay"])
+        retry, _ = self.flow.command(10, "retry", ["network_delay"])
+        self.repository.push(10, B)
+        rerun = {**retry, "sha": B}
+        self.assertEqual(self.flow.register(rerun), {"attempt": True, "run": True})
+        self.flow.finish(rerun, "success")
+        self.assertGate(B, "success")
+
+    def test_only_a_recorded_later_push_overtakes_a_commit(self):
+        push = lambda before, after: {"before": before, "after": after}
+        first = push("0" * 40, A)
+        for pushes, sha, expected in (
+                ([push(A, B), first], A, True), ([push(A, B), first], B, False), ([push(A, B), first], C, False),
+                ([push(A, B)], A, True), ([], A, False),
+                # Pushed back to A: it is the head again, and B is not.
+                ([push(B, A), push(A, B), first], A, False), ([push(B, A), push(A, B), first], B, True)):
+            with self.subTest(pushes=len(pushes), sha=sha[:1]):
+                self.assertEqual(gate.overtaken(pushes, sha), expected)
 
     def test_pull_requests_that_share_a_head_share_the_worst_status(self):
         self.repository = Repository({10: A, 11: A, 12: B})
@@ -792,6 +922,10 @@ class GitHubTests(unittest.TestCase):
         self.assertEqual([call[0][-1] for call in calls], ["repos/o/r/pulls?state=open&per_page=100&page=1",
                                                            "repos/o/r/pulls?state=open&per_page=100&page=2"])
         self.assertEqual(github.status(A), {"state": "pending", "description": "d", "target_url": ""})
+        del calls[:]
+        github.pushes("ci/a&b")
+        self.assertEqual(calls[0][0][2:], ["--method", "GET",
+                                           "repos/o/r/activity?ref=refs%2Fheads%2Fci%2Fa%26b&per_page=100"])
         del calls[:]
         github.set_status(A, {"state": "success", "description": "d", "target_url": "u"})
         github.create_comment(10, "body")

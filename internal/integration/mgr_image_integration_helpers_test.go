@@ -382,7 +382,7 @@ func testMGRImageOfficialSlot(t *testing.T) {
 	// A local upstream aggregate can verify the running images and MGR
 	// lifecycle, but cannot distinguish the override from the default.
 	if release := os.Getenv("CEPH_TEST_DIAGNOSTIC_RELEASE"); release != "" {
-		if (release != "17.2.8" && release != "18.2.8") || essential != official ||
+		if (!regexp.MustCompile(`^17\.2\.[0-8]$`).MatchString(release) && release != "18.2.8") || essential != official ||
 			official != "quay.io/ceph/ceph:v"+release || officialID != essentialID {
 			t.Fatal("diagnostic requires the same upstream aggregate for both slots")
 		}

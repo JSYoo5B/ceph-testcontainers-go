@@ -159,6 +159,12 @@ type rbdDaemonRoster struct {
 	opts        []testcontainers.ContainerCustomizer
 	daemons     []*Daemon
 	initialName string
+	// receiverInstances holds every native instance ID that a receiver
+	// observation read from one of the daemons, for any scope and process run.
+	// Ceph does not reuse them, so each stays owned while the native membership
+	// still lists a stopped or restarted run. It is kept here because Daemon is
+	// exported and must stay comparable.
+	receiverInstances map[string]bool
 }
 
 // Daemon is one destination-side rbd-mirror process. Every daemon has
