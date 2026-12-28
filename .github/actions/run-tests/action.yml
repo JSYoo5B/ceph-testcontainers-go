@@ -1,0 +1,31 @@
+name: Run the tests of one job
+description: Run one entry of `tests.py plan` on the commit that is checked out, and save the results
+inputs:
+  job:
+    description: The entry, as JSON
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: ./.github/actions/setup-go
+    - name: Load kernel modules
+      if: fromJSON(inputs.job).manual
+      shell: bash
+      run: |
+        sudo modprobe -a rbd ceph xfs btrfs loop dm_delay
+        echo CEPH_TEST_BLOCKIO_REQUIRE_DELAY=1 >> "$GITHUB_ENV"
+    - name: Run the tests
+      shell: bash
+      env:
+        JOB: ${{ inputs.job }}
+        TESTCONTAINERS_HOST_OVERRIDE: '127.0.0.1'
+      run: python3 .github/scripts/tests.py job "$JOB" --output artifacts/results.json
+    - name: Save the results and what failed tests kept
+      if: always()
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{ fromJSON(inputs.job).artifact }}
+        path: artifacts/
+        retention-days: 14
+        if-no-files-found: ignore
+        overwrite: true

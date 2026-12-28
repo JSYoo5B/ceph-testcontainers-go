@@ -206,7 +206,7 @@ from `ceph mgr dump -f json` on an enrolled client on the surviving side.
 
 On Linux IPv4 bridges with the official 20.2.5 essential, client,
 cephfs and rgw roles and the netem helper, run
-`go test -tags=all -timeout=45m -v ./internal/integration -run '^TestRegional(Zone(Topology|Failover|LeaseOwnership|MonitorAddress|MonitorStartFailure|Services)|InitialServices|PartialServices)$'`.
+`go test -count=1 -timeout=45m -v ./internal/integration -run '^TestRegional(Zone(Topology|Failover|LeaseOwnership|MonitorAddress|MonitorStartFailure|Services)|InitialServices|PartialServices)$'`.
 The concentrated topology is the control. Failover checks effective routes,
 one- and two-direction RTT changes, majority quorum, manager takeover,
 fresh RADOS sessions and retained data through isolation, pause and crash.

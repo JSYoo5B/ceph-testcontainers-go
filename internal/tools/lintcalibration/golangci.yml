@@ -14,17 +14,6 @@ run:
   # Paths in the report are relative to the module root, not to
   # the temporary directory the embedded file is written to.
   relative-path-mode: gomod
-  # Same tag set as .golangci.yml so tagged sources are analysed as in Code CI.
-  build-tags:
-    - all
-    - goceph
-    - native_regression
-    - cephfs_fuse
-    - osd_encrypted_store
-    - role_images
-    - ci_optional
-    - ci_batch_role_routing
-    - ci_batch_role_mirror_refresh
 
 linters:
   default: none

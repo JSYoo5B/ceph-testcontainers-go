@@ -242,7 +242,7 @@ eventually(t, 2*time.Minute, func() bool {
 
 ## Deliver notifications to a broker
 
-[Broker notification test](../../internal/integration/rgw/rgw_brokers_integration_helpers_test.go)
+[Broker notification test](../../internal/integration/rgw/s3_brokers_integration_helpers_test.go)
 runs a single Kafka broker and RabbitMQ on isolated test networks. For
 each broker create a direct topic (`persistent=false`) and a persistent
 one (`persistent=true`, `retry_sleep_duration=1`). Register one bucket

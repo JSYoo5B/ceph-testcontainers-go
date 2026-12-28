@@ -1,0 +1,124 @@
+name: Tests
+
+# Integration tests with real Ceph.
+#
+#   pull request to develop          what the change needs, on the default release
+#   pull request to main, support/*  every test, network mode and supported release
+#   weekly                           a few tests on ARM64
+#   manual                           any selection
+#
+# To see what a pull request runs and why:
+#   python3 .github/scripts/tests.py list --changed origin/develop
+# There is no push trigger: the pull request has tested the commit it merges.
+on:
+  pull_request:
+    branches: [develop, main, 'support/**']
+    types: [opened, synchronize, reopened]
+  schedule:
+    - cron: '37 5 * * 3'
+  workflow_dispatch:
+    inputs:
+      tests:
+        description: smoke, all, the first word of a topic (rgw, osd) or test name patterns
+        default: smoke
+      release:
+        description: Ceph release, or all supported ones
+        default: '20.2.6'
+      network:
+        description: Network mode; all runs each mode of a test
+        type: choice
+        options: [all, default, host, bridge]
+      source:
+        type: choice
+        options: [pruned, upstream]
+      runner:
+        type: choice
+        options: [ubuntu-24.04, ubuntu-24.04-arm]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      jobs: ${{ steps.plan.outputs.jobs }}
+    steps:
+      # A pull request is checked out as its merge with the base, HEAD^1.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      # git_flow.py evidence finds the run of a release by this note.
+      - name: Note what this run tests
+        if: github.event_name == 'pull_request'
+        env:
+          PULL: ${{ github.event.number }}
+          BASE: ${{ github.base_ref }}
+        run: |
+          echo "::notice title=Tested tree::$(git rev-parse 'HEAD^{tree}') for #$PULL into $BASE"
+      - name: Choose the tests
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.base_ref }}
+          TESTS: ${{ inputs.tests }}
+          RELEASE: ${{ inputs.release }}
+          NETWORK: ${{ inputs.network != 'all' && inputs.network || '' }}
+          SOURCE: ${{ inputs.source }}
+          RUNNER_LABEL: ${{ inputs.runner }}
+        run: |
+          set -f  # test name patterns are not file names
+          plan() { python3 .github/scripts/tests.py plan "$@"; }
+          case "$EVENT:$BASE" in
+            pull_request:develop) plan --changed HEAD^1 --network default ;;
+            pull_request:*)       plan all --release all ;;
+            schedule:*)           plan smoke 'TestClock*' 'TestNetwork*' 'TestPool*' --network default --runner ubuntu-24.04-arm ;;
+            *)                    plan $TESTS --release "$RELEASE" ${NETWORK:+--network "$NETWORK"} --source "$SOURCE" --runner "$RUNNER_LABEL" ;;
+          esac
+
+  run:
+    name: ${{ matrix.job.title }}
+    needs: plan
+    if: needs.plan.outputs.jobs != '[]'
+    runs-on: ${{ matrix.job.runner }}
+    timeout-minutes: 120
+    cache-mode: read
+    strategy:
+      fail-fast: false
+      max-parallel: 32
+      matrix:
+        job: ${{ fromJSON(needs.plan.outputs.jobs) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/run-tests
+        with:
+          job: ${{ toJSON(matrix.job) }}
+
+  # The name that branch rules require, whatever Plan chose. A pull request to
+  # main or support/* has another one, because the same commit can also be the
+  # head of a pull request to develop, which runs less.
+  result:
+    name: ${{ (github.base_ref == 'main' || startsWith(github.base_ref, 'support/')) && 'Release tests' || 'Integration tests' }}
+    needs: [plan, run]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every job to pass
+        env:
+          PLAN: ${{ needs.plan.result }}
+          RUN: ${{ needs.run.result }}
+          JOBS: ${{ needs.plan.outputs.jobs }}
+        run: |
+          echo "plan: $PLAN, run: $RUN"
+          test "$PLAN" = success
+          test "$RUN" = success || { test "$RUN" = skipped && test "$JOBS" = '[]'; }

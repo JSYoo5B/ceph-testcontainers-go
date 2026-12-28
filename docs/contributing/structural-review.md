@@ -178,11 +178,11 @@ comment avoids notification spam; API writes are not blindly retried. Human
 comments are never adopted as bot reports, and the personal CLI can only
 preview with `--dry-run`, not publish.
 
-For a retained report that the publisher did not post, a maintainer can use the CI command workflow's
-**structural_report_run** and **structural_report_attempt** dispatch inputs to
-republish from the selected trusted engine commit. That authenticated,
-write-enabled job runs on GitHub Actions and posts as `github-actions[bot]`;
-PR events cannot enter it. It runs no Go analysis, tests or native jobs. Native `/ci` comment authorization and required Code checks are unchanged.
+For a retained report that the publisher did not post, a maintainer can run
+the workflow Structural review comment by hand with the run and attempt of the
+evidence. The job runs the code of the branch that the maintainer chooses and
+posts as `github-actions[bot]`. Pull request events cannot start it that way.
+It runs no Go analysis and no tests.
 The publisher keeps all source-run identity, freshness and idempotence checks.
 This is also how a new publisher can be exercised before it reaches the default
 branch, without treating a maintainer-authored comment as bot validation.

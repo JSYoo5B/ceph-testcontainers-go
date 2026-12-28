@@ -1,481 +1,105 @@
 name: Periodic
 
-# One sample a day: release-matrix profiles on supported and historical
-# cells from the pruned or the upstream image, drawn as six chunks that run
-# one job at a time. Full matrices and repeated representative campaigns
-# require manual dispatch. Every sample publishes one frozen
-# source/image/test plan before execution.
+# A few hours a day on one runner: the tests and Ceph patches that have run
+# least so far (.github/scripts/periodic.py). The scenario-history branch keeps
+# the counts and a readable table. This is also the only workflow that saves the
+# Go caches, which pull requests restore from the default branch.
 on:
   schedule:
     - cron: '41 4 * * *'
   workflow_dispatch:
-    inputs:
-      mode:
-        description: sample draws like the schedule; targeted reproduces selected tests; full/representative/storage are explicit investigations
-        type: choice
-        options: [sample, targeted, full, representative, storage]
-        default: sample
-      storage_policy:
-        description: Storage qualification only; no current budgets, auto checks headroom and pressure modes refuse
-        type: choice
-        options: [auto, always, pressure, pressure-supplemental]
-        default: auto
-      storage_profiles:
-        description: Comma-separated source-owned profile IDs for explicit storage qualification only
-        type: string
-        default: short-rados_fixtures_watchers-52f45dc3
-      repetitions:
-        description: Attempts of each representative batch (representative only, 1 to 10)
-        type: number
-        default: 1
-      release:
-        description: Ceph release of the role images (representative and storage only)
-        type: choice
-        options: ['20.2.6', '21.2.2', '19.2.8']
-        default: '20.2.6'
-      ref:
-        description: Source ref for sampled, targeted, representative and storage runs; full uses the dispatched commit; empty uses the dispatched commit
-        type: string
-        default: ''
-      patch:
-        description: Exact catalogued patch for targeted runs; historical patches are not support declarations
-        type: string
-        default: ''
-      source:
-        description: Image source of a targeted run; pruned is the role or aggregate image of ceph-testcontainers-images, upstream the official Ceph image
-        type: choice
-        options: [pruned, upstream]
-        default: pruned
-      profiles:
-        description: Comma-separated exact profile IDs (targeted only)
-        type: string
-        default: ''
-      tests:
-        description: Comma-separated exact parent tests within the selected profiles (targeted only); empty runs those complete profiles
-        type: string
-        default: ''
-      network:
-        description: Targeted network; default uses the profile's declared default
-        type: choice
-        options: [default, host, bridge]
-        default: default
 
 permissions:
   contents: read
-  actions: read
 
-# Bounded, full and storage runs share one group; none can overlap them.
-# Explicit representative investigations have a separate bounded group.
-# No daily firing starts a repeated representative campaign.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}${{ inputs.mode == 'representative' && '-campaign' || '' }}
+  group: periodic
   cancel-in-progress: false
 
-env:
-  # A failed request to the module proxy, such as a reset HTTP/2 stream,
-  # falls back to the module's origin; go.sum verifies either source.
-  GOPROXY: 'https://proxy.golang.org|direct'
-
 jobs:
-  # Periodic starts no native work while a Release matrix run is in
-  # progress: the release gate takes the runners, and this run is skipped.
-  yield:
-    name: Yield to a release
+  cache:
+    name: Go caches
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-go
+        id: go
+      - name: Compile every package and test
+        if: steps.go.outputs.exact != 'true'
+        run: |
+          go mod download
+          CGO_ENABLED=0 go vet ./...
+          CGO_ENABLED=0 go test -short -run '^$' ./...
+      - uses: actions/cache/save@v6
+        if: steps.go.outputs.exact != 'true'
+        with:
+          path: ${{ steps.go.outputs.path }}
+          key: ${{ steps.go.outputs.key }}
+
+  plan:
+    name: Plan
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
-      clear: ${{ steps.yield.outputs.clear }}
+      jobs: ${{ steps.plan.outputs.jobs }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Check for a Release matrix run in progress
-        id: yield
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 .github/scripts/periodic_gate.py --yield-to release-matrix.yml
-  # Sample plan and Sequential sample run the code of the selected ref, so
-  # their cache token can restore but never save.
-  sample-plan:
-    name: Sample plan
-    needs: yield
-    if: needs.yield.outputs.clear == 'true' && (github.event_name == 'schedule' || inputs.mode == 'sample' || inputs.mode == 'targeted')
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          ref: scenario-history
+          path: history
+      - id: plan
+        run: python3 .github/scripts/periodic.py plan --ledger history/periodic.json
+
+  run:
+    name: ${{ matrix.job.title }}
+    needs: plan
+    runs-on: ${{ matrix.job.runner }}
+    timeout-minutes: 120
     cache-mode: read
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    outputs:
-      sha: ${{ steps.plan.outputs.sha }}
-      # A re-run of failed jobs keeps this job, its outputs and its plan
-      # artifact from the attempt that ran it. Sequential sample locates the
-      # plan by this attempt, not by its own.
-      plan_attempt: ${{ github.run_attempt }}
-      chunks: ${{ steps.plan.outputs.chunks }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-          ref: ${{ inputs.ref || github.sha }}
-      - uses: actions/setup-go@v7
-        with:
-          go-version: '1.26.x'
-          check-latest: true
-          cache: false
-      - name: Restore the Go module cache
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/go/pkg/mod
-          key: go-modules-${{ runner.os }}-${{ hashFiles('go.sum') }}
-      # The execution counters order the draw only. A branch without them is
-      # the normal first draw; a failed read is recorded in the plan, which
-      # then draws without the balancing share instead of failing.
-      - name: Read the execution counters
-        id: counters
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir -p artifacts
-          status=read
-          if ! gh api -H 'Accept: application/vnd.github.raw' "repos/$GITHUB_REPOSITORY/contents/periodic/counters.json?ref=scenario-history" > artifacts/periodic-counters.json 2> artifacts/periodic-counters.err; then
-            if grep -q 'HTTP 404' artifacts/periodic-counters.err; then status=absent; else status=unavailable; fi
-          fi
-          # Groups are derived from counters. Missing or mismatched inputs
-          # trigger one local rebuild for the entire firing.
-          if [[ "$status" == read ]]; then
-            gh api -H 'Accept: application/vnd.github.raw' "repos/$GITHUB_REPOSITORY/contents/periodic/groups.json?ref=scenario-history" > artifacts/groups.json || : > artifacts/groups.json
-          fi
-          echo "status=$status" >> "$GITHUB_OUTPUT"
-      - name: Freeze source, images and selected contracts
-        id: plan
-        env:
-          SAMPLE_MODE: ${{ github.event_name == 'schedule' && 'sample' || inputs.mode }}
-          SAMPLE_RELEASE: ${{ inputs.patch }}
-          SAMPLE_SOURCE: ${{ inputs.source || 'pruned' }}
-          SAMPLE_PROFILES: ${{ inputs.profiles }}
-          SAMPLE_TESTS: ${{ inputs.tests }}
-          SAMPLE_NETWORK: ${{ inputs.network }}
-          COUNTERS_STATUS: ${{ steps.counters.outputs.status }}
-        run: |
-          sha=$(git rev-parse HEAD)
-          python3 .github/scripts/tag_scenarios.py modules --directory artifacts/plan-modules
-          python3 .github/scripts/periodic_selection.py --mode "$SAMPLE_MODE" --source "$sha" --release "$SAMPLE_RELEASE" --image-source "$SAMPLE_SOURCE" --profiles "$SAMPLE_PROFILES" --tests "$SAMPLE_TESTS" --network "$SAMPLE_NETWORK" --counters artifacts/periodic-counters.json --counters-status "$COUNTERS_STATUS" --output artifacts/periodic-plan.json
-          # The planner of a ref from before chunks freezes one bundle and
-          # names no chunks; its executor runs that bundle in one job.
-          grep -q '^chunks=' "$GITHUB_OUTPUT" || echo 'chunks=["unchunked"]' >> "$GITHUB_OUTPUT"
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
-      # A failed job can be re-run for 30 days, and the re-run reads this
-      # plan, so the plan is kept as long.
-      - name: Publish the plan before native work
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: periodic-plan-${{ github.run_id }}-${{ github.run_attempt }}
-          path: artifacts/periodic-plan.json
-          if-no-files-found: warn
-          retention-days: 30
-  # One job per chunk, one at a time: a firing holds one runner, and each
-  # chunk has its own deadline and a fresh runner.
-  sample:
-    name: Sequential sample
-    needs: sample-plan
     strategy:
       fail-fast: false
-      # tag_scenarios.SAMPLE_MAX_PARALLEL
       max-parallel: 1
       matrix:
-        chunk: ${{ fromJSON(needs.sample-plan.outputs.chunks) }}
-    cache-mode: read
-    runs-on: ubuntu-24.04
-    # The executor admits work within 110 minutes, leaving upload/cleanup margin.
-    timeout-minutes: 120
+        job: ${{ fromJSON(needs.plan.outputs.jobs) }}
     steps:
-      # A firing lasts hours: a chunk that finds a Release matrix run queued
-      # or in progress starts no native work. The gate is the run's own, as
-      # in Yield to a release, whatever ref the sample runs.
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Check for a Release matrix run in progress
-        id: yield
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 .github/scripts/periodic_gate.py --yield-to release-matrix.yml
-      - uses: actions/checkout@v7
-        if: steps.yield.outputs.clear == 'true'
+      - uses: ./.github/actions/run-tests
         with:
-          persist-credentials: false
-          ref: ${{ needs.sample-plan.outputs.sha }}
-      - uses: actions/setup-go@v7
-        if: steps.yield.outputs.clear == 'true'
-        id: go
-        with:
-          go-version: '1.26.x'
-          check-latest: true
-          cache: false
-      - name: Restore the Go module cache
-        if: steps.yield.outputs.clear == 'true'
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/go/pkg/mod
-          key: go-modules-${{ runner.os }}-${{ hashFiles('go.sum') }}
-      - name: Restore the Go build cache
-        if: steps.yield.outputs.clear == 'true'
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/.cache/go-build
-          key: go-build-runtime-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
-      - uses: actions/download-artifact@v8
-        if: steps.yield.outputs.clear == 'true'
-        with:
-          name: periodic-plan-${{ github.run_id }}-${{ needs.sample-plan.outputs.plan_attempt }}
-          path: artifacts/plan
-      - name: Run independent contracts in this allocation
-        if: steps.yield.outputs.clear == 'true'
-        env:
-          CGO_ENABLED: '0'
-          SAMPLE_CHUNK: ${{ matrix.chunk }}
-        run: |
-          set --
-          if [ "$SAMPLE_CHUNK" != unchunked ]; then set -- --chunk "$SAMPLE_CHUNK"; fi
-          python3 .github/scripts/periodic_execute.py execute --plan artifacts/plan/periodic-plan.json "$@" --directory artifacts/periodic
-      # History reads this receipt, and a re-run of a failed History keeps
-      # this job from an earlier attempt, so the receipt is kept as long as
-      # the plan.
-      - name: Save per-case evidence and selection outcome
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: periodic-sample-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.chunk }}
-          path: |
-            artifacts/periodic/
-            !artifacts/periodic/**/compile/*.test
-          retention-days: 30
-          if-no-files-found: warn
-  gate:
-    needs: yield
-    if: needs.yield.outputs.clear == 'true' && github.event_name == 'workflow_dispatch' && (inputs.mode == 'full' || inputs.mode == 'representative')
-    name: Gate
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    outputs:
-      run: ${{ inputs.mode == 'full' }}
-      campaign: ${{ inputs.mode == 'representative' }}
-    steps:
-      - run: echo "Dispatching $MODE"
-        env:
-          MODE: ${{ inputs.mode }}
-  environment:
-    name: Environment
-    needs: gate
-    if: needs.gate.outputs.run == 'true'
-    uses: ./.github/workflows/tagged-runtime.yml
-    with:
-      networks: all
-      category: environment
-      check_name: Periodic environment
-      # tag_scenarios.ENVIRONMENT_MAX_PARALLEL
-      max_parallel: 1
-  releases:
-    name: Releases
-    needs: gate
-    if: needs.gate.outputs.run == 'true'
+          job: ${{ toJSON(matrix.job) }}
+
+  record:
+    name: Record
+    needs: [plan, run]
+    if: always() && needs.plan.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    outputs:
-      matrix: ${{ steps.releases.outputs.matrix }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@v7
-        with:
-          go-version: '1.26.x'
-          check-latest: true
-          cache: false
-      # Fails unless the callers cover every applicable profile on every
-      # Periodic representative exactly once.
-      - name: Expand Periodic representatives and prove required coverage
-        id: releases
-        run: python3 .github/scripts/tag_scenarios.py releases --scope all --allocation periodic --check-prefix 'Periodic' --github-output "$GITHUB_OUTPUT"
-  runtime:
-    name: ${{ matrix.title }}
-    needs: releases
-    strategy:
-      fail-fast: false
-      # tag_scenarios.PERIODIC_CALLERS: the callers that run at once, each
-      # with tag_scenarios.PERIODIC_MAX_PARALLEL runtime jobs, keep Periodic
-      # within tag_scenarios.PERIODIC_RUNNERS.
-      max-parallel: 4
-      matrix: ${{ fromJSON(needs.releases.outputs.matrix) }}
-    uses: ./.github/workflows/tagged-runtime.yml
-    with:
-      periodic_full: true
-      networks: all
-      category: ${{ matrix.category }}
-      check_name: ${{ matrix.check_name }}
-      release: ${{ matrix.release }}
-      max_parallel: ${{ matrix.max_parallel }}
-  # The representative campaign. Pin fixes the commit once; every attempt of
-  # Representative then checks out exactly that commit and pulls the role
-  # image tags of the release, on its own runner, with its repetition ID in
-  # its history row.
-  pin:
-    name: Pin
-    needs: gate
-    if: needs.gate.outputs.campaign == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    outputs:
-      sha: ${{ steps.commit.outputs.sha }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - name: Pin the commit
-        id: commit
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CAMPAIGN_REF: ${{ inputs.ref }}
-        run: |
-          if [ -n "$CAMPAIGN_REF" ]; then
-            sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$CAMPAIGN_REF" --jq .sha)
-          else
-            sha=$GITHUB_SHA
-          fi
-          echo "Campaign commit: $sha"
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
-  # A pinned commit other than the dispatched one runs with a cache token
-  # that can restore but never save (docs/contributing/ci.md, "Cache
-  # access"); only the dispatched commit's Plan may save a missing cache.
-  representative:
-    name: Representative
-    needs: pin
-    if: needs.pin.outputs.sha == github.sha
-    uses: ./.github/workflows/tagged-runtime.yml
-    with:
-      networks: default
-      # tag_scenarios.CAMPAIGN_MAX_PARALLEL: what a full matrix run, which
-      # can run at the same time, leaves of tag_scenarios.PERIODIC_RUNNERS.
-      max_parallel: 3
-      category: representative
-      check_name: Periodic representative
-      release: ${{ inputs.release || '20.2.6' }}
-      # The dispatch input reaches the call as a string; the reusable
-      # workflow's number input refuses it unless converted.
-      repetitions: ${{ fromJSON(inputs.repetitions || 1) }}
-      ref: ${{ github.sha }}
-  selected-representative:
-    name: Representative
-    needs: pin
-    if: needs.pin.outputs.sha != github.sha
-    cache-mode: read
-    uses: ./.github/workflows/tagged-runtime.yml
-    with:
-      networks: default
-      max_parallel: 3
-      category: representative
-      check_name: Periodic representative
-      release: ${{ inputs.release || '20.2.6' }}
-      repetitions: ${{ fromJSON(inputs.repetitions || 1) }}
-      ref: ${{ needs.pin.outputs.sha }}
-      save_caches: false
-  # One bounded workload per explicitly requested run. Dispatch the same ref
-  # repeatedly with auto/always/pressure for equivalent-source comparisons.
-  # Another ref than the dispatched commit runs with a cache token that can
-  # restore but never save.
-  storage:
-    name: Storage qualification
-    needs: yield
-    if: needs.yield.outputs.clear == 'true' && github.event_name == 'workflow_dispatch' && inputs.mode == 'storage' && (inputs.ref == '' || inputs.ref == github.sha)
-    uses: ./.github/workflows/tagged-runtime.yml
-    with:
-      category: selected
-      profiles: ${{ inputs.storage_profiles }}
-      check_name: Runner storage qualification
-      max_parallel: 5
-      networks: default
-      release: ${{ inputs.release }}
-      ref: ${{ github.sha }}
-      storage_policy: ${{ inputs.storage_policy }}
-  selected-storage:
-    name: Storage qualification
-    needs: yield
-    if: needs.yield.outputs.clear == 'true' && github.event_name == 'workflow_dispatch' && inputs.mode == 'storage' && inputs.ref != '' && inputs.ref != github.sha
-    cache-mode: read
-    uses: ./.github/workflows/tagged-runtime.yml
-    with:
-      category: selected
-      profiles: ${{ inputs.storage_profiles }}
-      check_name: Runner storage qualification
-      max_parallel: 5
-      networks: default
-      release: ${{ inputs.release }}
-      ref: ${{ inputs.ref }}
-      save_caches: false
-      storage_policy: ${{ inputs.storage_policy }}
-  # Durable history: the rows of this run's jobs go to the scenario-history
-  # branch, one append-only file per run attempt, and summary.json there is
-  # recomputed. A branch keeps rows without expiry (artifacts expire, caches
-  # are evicted) and needs no service outside the repository; every update
-  # is a commit. The runtime jobs read summary.json for their failure notes.
-  history:
-    name: History
-    needs: [yield, gate, environment, releases, runtime, pin, representative, selected-representative, storage, selected-storage, sample-plan, sample]
-    if: always() && (needs.gate.outputs.run == 'true' || needs.gate.outputs.campaign == 'true' || needs.sample-plan.result == 'success')
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
     permissions:
       contents: write
-      actions: read
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
-          persist-credentials: false
-      - name: Download this run's history rows
-        if: needs.sample-plan.result != 'success'
-        uses: actions/download-artifact@v8
+          ref: scenario-history
+          path: history
+      - uses: actions/download-artifact@v8
         with:
-          pattern: tag-scenario-*
-          path: artifacts/rows
-      - uses: actions/setup-go@v7
-        if: needs.sample-plan.result == 'success'
-        with:
-          go-version: '1.26.x'
-          check-latest: true
-          cache: false
-      - name: Download the packed periodic receipt
-        if: needs.sample-plan.result == 'success'
-        uses: actions/download-artifact@v8
-        with:
-          pattern: periodic-sample-*
-          path: artifacts/rows
-      - name: Store the rows on the scenario-history branch
-        env:
-          GH_TOKEN: ${{ github.token }}
+          path: results
+      - name: Add the results
         run: |
-          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
-          echo "::add-mask::$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
-          git init -q history
+          python3 .github/scripts/periodic.py record --ledger history/periodic.json --table history/README.md results/*/results.json
+          cat history/README.md >> "$GITHUB_STEP_SUMMARY"
           cd history
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
-          for attempt in 1 2 3 4 5; do
-            if git -c http.extraheader="$auth" ls-remote --exit-code origin refs/heads/scenario-history > /dev/null; then
-              git -c http.extraheader="$auth" fetch -q --depth=1 origin scenario-history
-              git checkout -q -f -B scenario-history FETCH_HEAD
-              git clean -fdq
-            else
-              git symbolic-ref HEAD refs/heads/scenario-history
-            fi
-            python3 ../.github/scripts/scenario_history.py collect --history-dir . --rows ../artifacts/rows
-            git add -A .
-            if git diff --cached --quiet; then
-              exit 0
-            fi
-            git commit -q -m "Scenario history of run $GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT"
-            if git -c http.extraheader="$auth" push -q origin HEAD:refs/heads/scenario-history; then
-              exit 0
-            fi
-            sleep $((attempt * 10))
-          done
-          exit 1
+          git add periodic.json README.md
+          git commit -m "Periodic run $GITHUB_RUN_ID"
+          git push

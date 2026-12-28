@@ -15,7 +15,7 @@ import (
 )
 
 // MgrMaps and MON sessions of a native transition on quay.io/ceph/ceph:v20.2.4
-// (the samples of internal/integration/manager_transition_fixture_test.go):
+// (the samples of internal/integration/mgr_lifecycle_transition_fixture_test.go):
 // mgr.a (GID 4161) was active and mgr.b (4233) its standby; after mgr.a's
 // process stopped, mgr.b took over, and the restarted mgr.a registered again
 // as 14263. mon.a held mgr.b's beacon and the module clients of the active

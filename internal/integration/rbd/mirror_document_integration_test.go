@@ -1,7 +1,3 @@
-//go:build all || (integration && multicluster && (!ci || (ci_multicluster && (!ci_batch || ci_batch_multicluster_topology_rbd))))
-
-//ci: timeout=60m job-timeout=70 image-roles=essential,client,rbd-aux
-
 package rbd_test
 
 import (
@@ -15,11 +11,13 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/config"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	mirror "github.com/JSYoo5B/ceph-testcontainers-go/rbd/mirror"
 	"github.com/testcontainers/testcontainers-go"
 )
 
 func TestRBDMirrorDocument(t *testing.T) {
+	testgate.Docker(t)
 	for _, setup := range []string{"Go", "Document", "Partial"} {
 		t.Run(setup, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 12*time.Minute)

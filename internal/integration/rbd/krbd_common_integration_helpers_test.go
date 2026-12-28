@@ -1,5 +1,3 @@
-//go:build integration && ci_optional && (ci_batch_krbd_fixture || ci_batch_krbd_filesystem)
-
 package rbd_test
 
 import (

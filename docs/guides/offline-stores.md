@@ -76,7 +76,7 @@ while the attachment is open. Use `--no-mon-config` with
 ceph-objectstore-tool --data-path /store --no-mon-config --op list-pgs
 ```
 
-[The OSD integration test](../../internal/integration/osd_offline_integration_test.go)
+[The OSD integration test](../../internal/integration/osd_recovery_offline_integration_test.go)
 uses the same flag for PG export and import. It **deletes an object and
 removes the PG** before importing the saved PG, compares the restored
 payload and checks data after reopening. Use disposable test data.
@@ -226,7 +226,7 @@ address and volume generation, and returns a `DetachedMonitor`.
 Use `detached.OpenOfflineTool(ctx, toolImage)` and its `StorePath`, `Run` and
 `Close` methods as above, with `ceph-kvstore-tool` arguments for the MON's
 RocksDB store. The direct `ceph-kvstore-tool rocksdb` operations on the MON
-store in [the MON integration test](../../internal/integration/mon_offline_integration_test.go)
+store in [the MON integration test](../../internal/integration/mon_recovery_offline_integration_test.go)
 run without `--no-mon-config`. They access the database directly.
 Close the attachment before `detached.Reopen(ctx)`. Reopen
 uses the existing store and address and waits for the MON to rejoin; it does

@@ -28,7 +28,8 @@ GLOBAL_INPUTS = {"go.mod", "go.sum", ".golangci.yml", "internal/tools/lintcalibr
 # development/analysis tools. No library package imports
 # them; test_structural_review.py checks that against `go list -deps`.
 TEST_ONLY_DIRS = ("internal/integration", "internal/clusteraccess", "internal/clustertest",
-                  "internal/testhelper", "internal/debugoverhead", "internal/consumerevidence")
+                  "internal/testhelper", "internal/debugoverhead", "internal/consumerevidence",
+                  "internal/capturearchive", "internal/testgate")
 TOOL_DIRS = ("internal/tools", "internal/apiinventory", ".github")
 TOOL_FILES = {".golangci.yml", "Makefile", ".gitignore"}
 # Inputs that change how the library itself builds or which packages exist.
@@ -419,7 +420,7 @@ def main():
                "analysis_sha": git("rev-parse", "HEAD").decode().strip(), "elapsed_seconds": elapsed,
                "maximum_child_rss_kib": peak, "go_version": subprocess.check_output(["go", "version"]).decode().strip(),
                "go_environment": json.loads(subprocess.check_output(["go", "env", "-json", "GOOS", "GOARCH", "CGO_ENABLED"])),
-               "build_tags_source": "internal/tools/lintcalibration/golangci.yml", "files": {}}
+               "files": {}}
     for name in OUTPUTS:
         path = output / name
         if path.exists():

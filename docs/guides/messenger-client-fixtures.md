@@ -17,7 +17,7 @@ readiness, not a client's protocol implementation.
 ## Profiles
 
 Run `TestTentacleHeldSessionRecovery` locally with the 20.2.5 essential,
-client, cephfs and rgw images. See the [local command](../../internal/integration/messenger_tentacle_recovery_test.go).
+client, cephfs and rgw images. See the [local command](../../internal/integration/messenger_tentacle_recovery_manual_test.go).
 The regression stops all MONs for 15 s, uses 48 s MON and service tickets
 and keeps one librados handle idle for 98 s before and after the outage.
 The longer lifetime leaves time to reconnect. The held client limits
@@ -50,7 +50,7 @@ exclude 20.2.5. On those releases the fixture skips and the runner reports
 | | `aes256k`/`aes` | `AuthConfig{KeyType: ceph.CipherAES256K, ServiceCipher: ceph.CipherAES}` | `TestAuthCiphersAndTicketLifetimes` |
 | Ticket lifetimes | 12 s MON and service tickets | `AuthConfig{MonTicketTTL: 12 * time.Second, ServiceTicketTTL: 12 * time.Second}` | `TestMessengerClientProfileSecure` (one librados session outlives two lifetimes of each ticket) |
 | | 120 s, with fast MON timing | `MonTicketTTL` and `ServiceTicketTTL` of 120 s, and `mon_subscribe_interval`, `mon_tick_interval`, `mon_session_timeout`, `mon_client_ping_interval` and `mon_client_hunt_interval` in a `WithConfigFile` `[global]` section | `TestMessengerClientProfileIdleTickets` |
-| | 1.5 s MON tickets, 12 s service tickets | `AuthConfig{MonTicketTTL: 1500 * time.Millisecond, ServiceTicketTTL: 12 * time.Second}` and `mon_tick_interval = 1` in `[global]` | `TestMessengerClientProfileShortTickets`, optional, behind the `native_regression` build tag; see [Differences](#differences-from-a-single-container-bootstrap) |
+| | 1.5 s MON tickets, 12 s service tickets | `AuthConfig{MonTicketTTL: 1500 * time.Millisecond, ServiceTicketTTL: 12 * time.Second}` and `mon_tick_interval = 1` in `[global]` | `TestMessengerClientProfileShortTickets`, a [manual test](../contributing/testing.md#manual-tests); see [Differences](#differences-from-a-single-container-bootstrap) |
 | `global_id` reclaim | not allowed insecurely | always `auth_allow_insecure_global_id_reclaim = false` | `TestMessengerClientProfileSecure` |
 | Connection modes | every connection secure | `MessengerV2Secure` | `TestMessengerClientProfileSecure`, which reads all six `ms_*_mode` options from each MON and MGR |
 | | MONs, MGRs and OSDs accept only CRC from clients | `MessengerV2Only` with `NetworkConfig.WithMessengerPolicy(ceph.MessengerPolicy{Monitors: crc, Managers: crc, OSDs: crc})` | `TestMessengerClientProfileCRC` |
@@ -134,7 +134,7 @@ replaced process. `diagnostics.Collect` keeps only a bounded log tail, and
 ### MGR transition receipt
 
 `testManagerTransitionReceipt` in
-`internal/integration/manager_transition_integration_helpers_test.go` records
+`internal/integration/mgr_lifecycle_transition_integration_helpers_test.go` records
 which daemon took over a MGR failover and which registration belongs to which
 process. It uses repository-only test helpers; for a version to copy that uses
 the public API only, see [Recipes outside this module](#recipes-outside-this-module).
@@ -179,7 +179,7 @@ observe. Do not retry, wipe again, restart a daemon or wait for a pass: each
 replaces the first failure with a different run.
 
 `collectAuthFirstFailureBundle` in
-`internal/integration/auth_first_failure_integration_helpers_test.go` is the
+`internal/integration/cluster_client_auth_first_failure_integration_helpers_test.go` is the
 recipe, written with repository-only test helpers; the public-API version is
 in [Recipes outside this module](#recipes-outside-this-module). Right after
 the rejection, freeze the FSID, MON names and the
@@ -358,8 +358,8 @@ and `num_completed_requests`. Every test runs with `MessengerV2Secure`.
 | An append and fsync while `mds_log_pause` holds the journal, then SIGKILL of the MDS and a restart | the client holds a flushing `Fw` cap with a flush TID and the full size while the MDS has the base size; after the restart the original fsync returns 0 and the MDS has the full size | `TestCephFSFlushingCapReplay` |
 | Two clients contend for `flock(LOCK_EX)` | non-blocking returns `EWOULDBLOCK` (11); blocking waits in `dump_ops_in_flight` as `setfilelock rule 2, type 2, ... wait 1` at `failed to add lock, waiting` and returns 0 after `LOCK_UN`. `dump inode` does not list flocks | `TestCephFSFlockContention` |
 | The same lock held across a standby takeover | both sessions stay `open`; the contender is still refused with `EWOULDBLOCK` and its blocking lock waits on the new MDS until `LOCK_UN` | `TestCephFSFlockAcrossMDSFailover` |
-| Two `ceph-fuse` mounts (`/dev/fuse`, `CAP_SYS_ADMIN`, `apparmor=unconfined`) contend for an `F_WRLCK` byte range; then the holder's `ceph-fuse` is killed | `F_SETLK` returns `EAGAIN` (11) and `F_GETLK` reports the holder's range; `F_SETLKW` waits as `setfilelock rule 1` (fcntl). After the kill the mount returns `ENOTCONN` (107) and the dead client's lock refuses the contender until its session is evicted. Logs `CEPHFS_FCNTL_LOCK_RECEIPT` | `TestCephFSFuseMount`, in the optional batch `cephfs_fuse` (see [CI](../contributing/ci.md#native-regressions)) |
-| A contender's `F_SETLKW` queued in the MDS, then a standby takeover | the blocking `F_SETLKW` waits in the active MDS; after the active MDS is killed and the standby takes over, the new MDS replays the same waiting request (same `tid`, still at `failed to add lock, waiting`) and the call has not returned; when the holder unlocks, the new MDS grants it and `F_SETLKW` returns 0. `F_GETLK` reports the remote holder's range but an `l_pid` of 0. Logs `CEPHFS_FCNTL_SETLKW_REPLAY_RECEIPT` | `TestCephFSFcntlSetlkwReplay`, in the optional batch `cephfs_fuse` |
+| Two `ceph-fuse` mounts (`/dev/fuse`, `CAP_SYS_ADMIN`, `apparmor=unconfined`) contend for an `F_WRLCK` byte range; then the holder's `ceph-fuse` is killed | `F_SETLK` returns `EAGAIN` (11) and `F_GETLK` reports the holder's range; `F_SETLKW` waits as `setfilelock rule 1` (fcntl). After the kill the mount returns `ENOTCONN` (107) and the dead client's lock refuses the contender until its session is evicted. Logs `CEPHFS_FCNTL_LOCK_RECEIPT` | `TestCephFSFuseMount`, a [manual test](../contributing/testing.md#manual-tests) |
+| A contender's `F_SETLKW` queued in the MDS, then a standby takeover | the blocking `F_SETLKW` waits in the active MDS; after the active MDS is killed and the standby takes over, the new MDS replays the same waiting request (same `tid`, still at `failed to add lock, waiting`) and the call has not returned; when the holder unlocks, the new MDS grants it and `F_SETLKW` returns 0. `F_GETLK` reports the remote holder's range but an `l_pid` of 0. Logs `CEPHFS_FCNTL_SETLKW_REPLAY_RECEIPT` | `TestCephFSFcntlSetlkwReplay`, a manual test |
 | A journaled rename, then SIGKILL of the active MDS and a standby takeover | before the crash the rename is committed and replied while the dirfrag object (`<dir ino>.00000000`) still holds only the old name; the standby's `mds_log` shows `replayed` above 0; the new name survives; after `flush journal` the dirfrag holds only the new name | `TestCephFSJournaledRenameAcrossMDSCrash` |
 | `client evict` of a client holding unfsynced data (`client_oc_max_dirty_age` 600 s) | the blocklist entry appears in OSDMap epoch E and the MDS's `osdmap_epoch_barrier` is E; the evicted client reports `blocklisted`, its fsync, write and `stat` return `ESHUTDOWN` (108), a second fsync returns 0 because the dirty data was dropped; another client reads only fsynced bytes and its own barrier becomes E | `TestCephFSBlocklistEpochBarrier` |
 | Full ratios lowered with `override.SetFullRatios`, then `Restore` | once the client holds the full map, writes return `ENOSPC` (28) at once while fsync, `mkdir` and `stat` return 0; after restore the same descriptor writes again | `TestCephFSOSDFullRetainedClient` |
@@ -500,7 +500,7 @@ The replica has no copy of a new PG when the primary queries it, so it
 answers `pg_notify2` with `DNE` and creates the PG from the `PGlog`. Squid
 19.2.5 and Tentacle 20.2.4 print these messages and states alike. Debug
 logging at these levels is verbose, so keep such a cluster short-lived.
-`osd_peering_messages_fixture_test.go` judges saved Squid lines and broken
+`osd_recovery_peering_messages_fixture_test.go` judges saved Squid lines and broken
 variants of them without Docker.
 
 ## Negotiated compression and features
@@ -553,7 +553,7 @@ the peer address and entity, the policy (`l=1` lossy, `l=0` lossless),
 `cs` (connect_seq), `pgs` (peer global sequence) and `rev1`, and ends with
 the session's `client_cookie`, `server_cookie`, `in_seq` and `out_seq`.
 Squid prints fewer fields inside `conn(...)` than Tentacle; both print these.
-The tests' parser (`messenger_sessions_integration_helpers_test.go` in
+The tests' parser (`session_messenger_shared_integration_helpers_test.go` in
 `internal/integration/cephfs`) reads them and returns
 recognizable session-ready event lines with missing fields or unsupported framing as unusable
 instead of dropping them. A malformed record without an attributable peer
@@ -742,7 +742,7 @@ directory's own realm, joining that wire message to the SnapContext
 (`dump_cache`) that holds the snapshot's MDS ID. An overwrite and an
 independent read confirm the realm is the live one. The specific
 `my_snaps` trace line is not always logged at this level and is not required;
-`cephfs_snap_messages_fixture_test.go` tests the message parsing without
+`session_snap_messages_fixture_test.go` tests the message parsing without
 Docker. Snapshot removal's realm-context change is covered through
 `dump_cache` by the removal recipe above.
 
@@ -764,7 +764,7 @@ Keepalive runs on the client's lossy MON session, so a MON's `debug_ms 20`
 log shows `handle_keepalive2 got KEEPALIVE2` from the client, while the MDS's
 log shows it acking the client's cap messages. The client's lossless MDS and
 OSD sessions are acknowledged but not keepalived. These frames are observed,
-not decoded from the wire; `cephfs_keepalive_fixture_test.go` tests the
+not decoded from the wire; `session_keepalive_fixture_test.go` tests the
 counting without Docker.
 
 ## OSD backoff
@@ -816,7 +816,7 @@ Both recipes share the parser and the chain judge; `backoffTarget` names the
 held operation and whether the BLOCK must cover the whole PG or the object
 alone, so a PG-wide BLOCK never stands in for an object backoff.
 `OSD_OBJECT_BACKOFF_RAW` holds the joined lines, and
-`messenger_backoff_fixture_test.go` tests the parsing and both scopes without
+`messenger_faults_backoff_fixture_test.go` tests the parsing and both scopes without
 Docker.
 
 ## Read an unfound object
@@ -913,7 +913,7 @@ cancellation through a client API. Exercising cancellation, short reads,
 framing and the CRC or secure mode of a held session belongs to the client's
 own tests, which can freeze or stop reading their own consumer at the same
 point. `/proc/net/tcp` is Linux's, so the containers must run on a Linux
-kernel; Docker Desktop's VM provides one. `messenger_held_reply_fixture_test.go`
+kernel; Docker Desktop's VM provides one. `messenger_faults_held_reply_fixture_test.go`
 tests the socket table parser, the pairing of both ends and the delivery
 judgement, including a write that has not run yet, without Docker.
 
@@ -1009,7 +1009,7 @@ values that cephx derives from the keys, so the record masks them. One cause
 among the lines is that cause; lines of two causes, or a MON line beside
 disjoint client methods, are `conflicting`; a missing or unbound capture
 leaves the cause `unavailable`, as does a command that succeeded.
-`auth_failure_cause_fixture_test.go` tests the classification without Docker.
+`cluster_client_auth_failure_cause_fixture_test.go` tests the classification without Docker.
 
 ## Coverage manifest
 

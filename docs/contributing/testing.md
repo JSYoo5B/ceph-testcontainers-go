@@ -6,34 +6,36 @@ described in [Continuous integration](ci.md).
 
 ## How the suite is organised
 
-| Layer | Location | Needs Docker | Selected by |
-| --- | --- | --- | --- |
-| Unit tests | Next to the code, no build tags | No | `go test ./...` |
-| [Go examples](documentation.md#go-example-tests) | `Example...` functions in package test files | No (Docker examples are only compiled) | `go test ./...` |
-| Ceph integration tests | `internal/integration`, its `rbd`, `cephfs` and `rgw` test packages, plus `*_integration_test.go` in `ceph`, `rbd/mirror`, `internal/debugoverhead` and `internal/capturearchive` | Yes, plus Ceph images | Build tags |
-| Docker environment tests | `internal/dockerbridge` and `capture`, `*_integration_test.go` | Docker only | Build tags |
-| CI tooling tests | `.github/scripts/test_*.py` | No | `python3 -m unittest` |
-| Desktop setup tests | `scripts/desktop/test_*.py` | No | `python3 -m unittest` |
-| go-ceph consumer check | `internal/integration/goceph` | Yes, prepared Linux images | `goceph` tag and a harness |
+The file name says what a test needs. There are no build tags to remember:
 
-Repository tooling that CI or a maintainer runs, release tooling included,
-lives flat in `.github/scripts/`, so one `unittest discover` covers its tests
-and its modules import each other by name. Top-level `scripts/` holds only
-host tools that a guide under `docs/guides/` documents for library users,
-such as `scripts/desktop/`.
+| File | Needs | Runs |
+| --- | --- | --- |
+| `*_integration_test.go` | Docker and Ceph images | In CI by itself, and with `go test` |
+| `*_manual_test.go` | Also a prepared host (kernel modules, block devices, spare memory) or a long run | Only when named, with `-run` or `/ci` |
+| any other `*_test.go` | Only the Go toolchain | Always, in Code checks |
 
-Integration tests are excluded by build tags, not by `t.Skip`. The skips that
-exist only report a missing environment prerequisite of a local run, for
-example an undeclared `CEPH_TEST_NETWORK` mode (`harness.NetworkModes`), an
-engine without NBD (`TestDesktopRBDOverNBD`) or without the kernel RBD or
-CephFS client (`krbd_fixture`, `krbd_filesystem`, `cephfs_kernel_mount`,
-`cephfs_mixed_takeover`, `kernel_client_diagnostics`, `kernel_client_recovery`), or the cgroup controls, memory or
-filesystem headroom of a resource scenario, or a host without `python3` for a
-pure fixture that compiles a script. CI counts every skip as a
-failure; see [CI](ci.md). A plain
-`go test ./...` never starts a container, and a tagged run without Docker
-fails instead of passing. An `Example...` that starts a cluster has no
-`// Output:` comment, so it is compiled but not run.
+The directory says what a test is about: `internal/integration/rbd`, `cephfs`
+and `rgw` for one service, everything else for the cluster. CI chooses tests
+by these names only (see [CI](ci.md#what-a-pull-request-runs)).
+
+Tests in the first two kinds of files start with `testgate.Docker(t)` or
+`testgate.Manual(t)`. `Docker` skips the test under `go test -short`, and
+`Manual` also when `-run` is not given. `internal/testgate` has a test that
+compares the first statement of every test with its file name.
+
+- `go test -short ./...` never starts a container. `make test` runs it.
+- `go test ./internal/integration/rgw` runs every automatic RGW test.
+- [Go examples](documentation.md#go-example-tests) that start a cluster have no
+  `// Output:` comment, so they are compiled and not run.
+- `.github/scripts` and `scripts/desktop` have Python tests. Tooling for CI and
+  releases lives in the former. Top-level `scripts/` holds only host tools that
+  a guide documents for users of the library.
+- The go-ceph consumer check in `internal/integration/goceph` needs prepared
+  images and has [its own target](#go-ceph-consumer-check).
+
+A skipped test says why. A reason that starts with `not applicable: ` means
+that the chosen Ceph release, image or network mode has nothing to test. Any
+other reason names something the host lacks, and CI counts it as a failure.
 
 For unit tests of `ceph.Run` admission, use `admit` and `wantRefused` in
 the `ceph` test package. `Run` checks options before it checks cancellation.
@@ -93,11 +95,11 @@ external module preparation:
 | --- | --- | --- |
 | netem, `prio`, u32 | built in | network fault tests run |
 | loop, device-mapper `linear` and `error` | built in | `TestBlockDeviceFault` runs its attachment, error and recovery windows; `TestBlockDeviceControlSupervision` runs entirely |
-| device-mapper `crypt` | built in | `TestEncryptedBlockDeviceOSD` (optional batch `osd_encrypted_store`) is eligible by configuration; it has not been run there |
+| device-mapper `crypt` | built in | `TestEncryptedBlockDeviceOSD` is eligible by configuration; it has not been run there |
 | device-mapper `delay` and `flakey` | not built | the delay window of `TestBlockDeviceFault` is recorded as not eligible; it runs on GitHub-hosted runners |
 | FUSE | built in | `TestCephFSFuseMount` runs |
-| NBD | built in | `TestDesktopRBDOverNBD` (optional batch `desktop_capabilities`) maps an RBD image through `rbd-nbd` |
-| kernel RBD and kernel CephFS clients | not built | `rbd/krbd` and `cephfs/kernelmount` work after you load your own modules; their optional batches `krbd_fixture`, `krbd_filesystem`, `cephfs_kernel_mount`, `kernel_client_diagnostics` and `kernel_client_recovery` run then. `cephfs_mixed_takeover` needs [both kernel CephFS and FUSE](#cephfs-mount-prerequisites) |
+| NBD | built in | `TestDesktopRBDOverNBD` maps an RBD image through `rbd-nbd` |
+| kernel RBD and kernel CephFS clients | not built | `rbd/krbd` and `cephfs/kernelmount` work after you load your own modules; `TestKRBD*`, `TestCephFSKernelMount*` and `TestKernelClient*` run then. `TestCephFSMixedClientMDSTakeover` needs [both kernel CephFS and FUSE](#cephfs-mount-prerequisites) |
 
 No test or fixture operation loads a kernel module or changes a Desktop
 setting. To load modules that you build and supply, use the explicit
@@ -110,29 +112,20 @@ and reassessing them after every Desktop update, is up to you.
 
 Run `make pre-push` from the repository root with the
 [prerequisites](#prerequisites) above. It starts no containers and stops at
-the first failed stage. To diagnose a failure, rerun the corresponding
-command below. These are the stages in execution order:
+the first failed stage. To diagnose a failure, rerun its stage:
 
 ```sh
-make check        # make test, make race, make vet and make tag-compile
-make lint         # golangci-lint with the build tags listed in .golangci.yml, as Code checks runs it
-golangci-lint run --build-tags all ./...   # lint of the plain all build alone
-python3 -m unittest discover -s .github/scripts -p 'test_*.py'
-python3 -m unittest discover -s scripts/desktop -p 'test_*.py'
-python3 -m unittest discover -s internal/integration/goceph -p test_run.py
-python3 .github/scripts/tag_scenarios.py plan --verify --output artifacts/tag-plan.json
+make test           # unit tests, then the bug compatibility builds of the packages they change
+make race           # unit tests under the race detector
+make vet
+make compile-check  # test-only-code and test-double checks, and the bug compatibility builds
+make lint           # golangci-lint
+make python         # tests of the CI and desktop scripts
+make actionlint     # syntax of the workflows
 ```
 
-To rerun just one part of `make check`:
-
-```sh
-make test         # CGO_ENABLED=0 go test -mod=readonly ./..., then ./rgw/multisite/ under each bug tag and both
-make race         # CGO_ENABLED=1 go test -mod=readonly -race ./...
-make vet          # CGO_ENABLED=0 go vet -mod=readonly ./...
-make tag-compile  # test-only-code and test-double checks, then compile the tag unions below
-```
-
-Run `make vulncheck` separately for the [vulnerability scan](ci.md#vulnerability-check).
+`make check` runs the first four. Run `make vulncheck` separately for the
+[vulnerability scan](ci.md#vulnerability-check).
 [Code checks](ci.md#code-checks) describes the hosted jobs.
 
 Some changes need additional checks outside `make pre-push`:
@@ -148,70 +141,14 @@ Some changes need additional checks outside `make pre-push`:
   ```sh
   python3 .github/scripts/check_image_requirements.py --images-root ../ceph-testcontainers-images
   ```
-- A change under `.github/workflows`: run actionlint as Code checks does:
-
-  ```sh
-  go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 \
-    -shellcheck= -pyflakes= -ignore 'property "check_run_id" is not defined' \
-    -ignore 'unexpected key "cache-mode" for "(workflow|job)" section'
-  ```
-
 - A change to what a fixture does to a cluster or observes: an integration
   run of the affected tests (see
   [Running integration tests](#running-integration-tests)).
 
-`make test`, `make race` and `make vet` see only untagged files.
-`make tag-compile` compiles (`-run '^$'`, nothing executes) the module with
-`integration` alone, so shared helpers cannot require an unrelated capability
-tag, and then the `all` union and the opt-in unions listed in the Makefile.
-Files gated on `integration && ... && ci_optional && ci_batch_<name>` (most
-optional batches, the role-image batches included) are not in these unions,
-because none of them sets `integration` together with a batch tag, and
-`make lint` does not see them either.
-`make tag-compile` cannot check every CI batch's helper dependencies;
-[`plan --verify`](#verify-batch-profiles-before-pushing) compiles every
-required and optional profile, which takes several minutes.
-
-The standard and calibration lint configurations cover the default compatibility branches.
-They exclude the [tagged variants](../guides/bug-compatibility.md#registered-tags).
-The tags are independent and compose.
-`make tag-compile` compiles each tagged variant separately and together and checks the test-support boundary for each.
-
-## Build tags
-
-| Tag | Selects |
-| --- | --- |
-| `integration` | Base tag of every Ceph integration file. Alone, the tests that need no capability tag. |
-| `features` | Server fixtures and client recipes. |
-| `auth` | Client identity and Cephx capability tests. |
-| `topology` | MON/MGR/MDS/RGW composition and node lifecycle. |
-| `multicluster` | RBD/CephFS mirroring and RGW multisite between clusters. |
-| `hostnetwork` | Host-network-only scenarios. |
-| `diagnostics` | Diagnostics collection. |
-| `all` | The whole normal suite, regardless of capability or CI tags. |
-| `native_regression` | Opt-in native regression and timing tests. Pair it with `all` to compile them. |
-| `goceph` | The Linux go-ceph consumer test. Not part of `all`. |
-| `cephfs_fuse` | The `ceph-fuse` mount and fcntl lock tests. Not part of `all`. |
-| `osd_encrypted_store` | The OSD on a test-owned LUKS2 dm-crypt backing store (`TestEncryptedBlockDeviceOSD`). Not part of `all`. |
-| `role_images` | Constrained role-image routing tests. Not part of `all`. |
-| `debug_overhead`, `debug_ms_window` | Debug-level overhead measurements in `internal/debugoverhead`. Not part of `all`. |
-| `capture_archive` | The native capture-archive test in `internal/capturearchive`. Not part of `all`. |
-| `ci`, `ci_<category>`, `ci_batch`, `ci_batch_<name>`, `ci_optional`, `ci_sdk` | Set only by the CI runner. Do not pass them by hand. |
-
-Most constraints begin with `all || (...)`, so `all` overrides capability and
-CI tags there: `-tags=all,ci,ci_short` filters nothing. The exceptions are
-optional and opt-in files (`native_regression`, `cephfs_fuse`,
-`osd_encrypted_store`, most `ci_optional` batches), which add their own tag and
-are not selected by `all`, and recovery tests split into a parent file and
-per-batch copies (for example `rbd_receiver_readiness`): the parent drops out
-under any CI batch and the copies need their exact batch tags. To run one
-batch, use the [tag runner](#one-ci-batch-exactly-as-ci-runs-it). The `all` tag is unrelated
-to the Ceph `all` role image.
-
-`ceph_bug_` tags for [bug-ID compatibility](../guides/bug-compatibility.md) are not test
-selectors: `all` never selects them, and the CI runner takes them only through
-an explicit `--bug-compatibility` selection (see
-[Bug compatibility selection](ci.md#bug-compatibility-selection)).
+The only build tags that choose library code are the `ceph_bug_` tags of
+[bug compatibility](../guides/bug-compatibility.md). They are independent and
+compose, and they never choose tests. The lint configurations cover the build
+without them.
 
 ## Test-only code
 
@@ -231,7 +168,7 @@ build tag. It stays ordinary untagged source that `go build ./...` compiles.
 - No public package has a `Test*` function or method, or a test-config or
   test-state type, in a non-test file.
 
-`make tag-compile` enforces this with
+`make compile-check` enforces this with
 `go run ./internal/tools/testsupportcheck`, driven by
 `internal/tools/testsupportcheck/manifest.json`. Add a new shared test helper
 package to that manifest in the same change. The next step,
@@ -250,97 +187,63 @@ Always pass `-count=1` to Docker-backed runs.
 
 ### One test
 
-`-tags=all` compiles every normal test:
-
 ```sh
-CGO_ENABLED=0 go test -tags=all -count=1 -v -timeout=30m \
-  -run '^TestRGWS3$' ./internal/integration/rgw
-CGO_ENABLED=0 go test -tags=all -count=1 -v -timeout=90m \
+go test -count=1 -v -timeout=30m -run '^TestRGWS3$' ./internal/integration/rgw
+go test -count=1 -v -timeout=90m \
   -run '^TestMultiClusterRBDReceiverReadiness$/^bridge$' ./internal/integration/rbd
 ```
 
-Optional tests also need their opt-in tag, for example
-`-tags=all,native_regression`. A test that declares network modes runs in each
-of them; `CEPH_TEST_NETWORK=bridge` (or another mode) selects one (see
+A test that declares network modes runs in each of them.
+`CEPH_TEST_NETWORK=bridge` (or `host`, or `default`) selects one (see
 [Network modes](ci.md#network-modes)).
 
-### The whole suite
+### The way CI runs it
+
+`tests.py` finds tests by name or area, pulls the images, runs `go test` with
+the settings of CI and says what failed. It needs no package path:
 
 ```sh
-make test-all                       # -tags=all -count=1 -v -timeout=180m ./...
-ALL_TEST_TIMEOUT=6h make test-all
+python3 .github/scripts/tests.py list rgw                         # what would run
+python3 .github/scripts/tests.py run TestRGWS3
+python3 .github/scripts/tests.py run 'TestMultiClusterRGW*' --release 19.2.8 --network bridge
+python3 .github/scripts/tests.py list --changed origin/develop    # what your pull request runs
 ```
 
-It runs the default suite, the tests that build with `-tags=all`, one package
-at a time (`-p 1`), and takes hours. Tests within a package still run
-concurrently when they opt in and `CEPH_TEST_PARALLEL` is set (see
-[Running tests in parallel](#running-tests-in-parallel)). The optional
-batches need their own tags and are not part of it (see
-[Optional tests](#optional-tests) and
-[Native regressions](ci.md#native-regressions)). Prefer one test, a
-[Make target](#make-targets) or one CI batch.
+`make integration TESTS=rgw RELEASE=19.2.8` is the same command. A selection is
+`smoke`, `all`, an area or name patterns; `--help` explains them. One area
+takes one to six hours on one machine, and all of them more than twelve.
 
-### One CI batch, exactly as CI runs it
-
-List the batches and their budgets without Docker, then run one entry:
-
-```sh
-python3 .github/scripts/tag_scenarios.py plan --output artifacts/tag-plan.json
-python3 .github/scripts/tag_scenarios.py run \
-  --category short --batch default --package ./internal/integration \
-  --directory artifacts/local-short-default
-```
-
-`run` compiles the batch profile, checks the compiled test list against the
-source, runs the batch with its timeout and writes `native.log` and
-`report.json` into `--directory`, which must not exist yet. It applies the CI
-pass rules ([How a batch passes](ci.md#how-a-batch-passes)), fixes
-`CGO_ENABLED=0`, `GOWORK=off` and `GOFLAGS=-mod=readonly`, unsets
-`CEPH_TEST_RBD_CLIENT_IMAGE` and passes every other variable through.
-`artifacts/` is git-ignored.
-
-Optional batches use the `optional` subcommand:
-
-```sh
-python3 .github/scripts/tag_scenarios.py optional \
-  --batch cephfs_fuse \
-  --directory artifacts/local-cephfs-fuse
-```
-
-[Optional tests](#optional-tests) explains where the other optional batches
-are declared.
+### Tests that need a prepared host
 
 #### CephFS mount prerequisites
 
-`cephfs_fuse` needs `/dev/fuse`,
+`TestCephFSFuseMount` needs `/dev/fuse`,
 `CAP_SYS_ADMIN` and `apparmor=unconfined`, which a rootful engine whose kernel
-has FUSE allows: a Linux Docker Engine, or Docker Desktop (see
-[Native regressions](ci.md#native-regressions)). The batch reports a missing
+has FUSE allows: a Linux Docker Engine, or Docker Desktop. It reports a missing
 requirement and fails without loading modules or skipping.
 
-`cephfs_mixed_takeover` needs the same FUSE permissions and device plus the kernel CephFS client on the same engine.
-The Go test skips locally if the kernel has no registered `ceph` filesystem type.
-The optional batch runner treats a skip as a failed batch.
+`TestCephFSMixedClientMDSTakeover` needs the same FUSE permissions and device plus the kernel CephFS client on the same engine.
+It skips if the kernel has no registered `ceph` filesystem type.
 Once the kernel mount succeeds, a missing FUSE device or refused FUSE admission fails the test.
-[Hosted kernel client qualification](ci.md#kernel-client-qualification) fails during preparation if the kernel client is missing.
-Run the mixed batch locally with `python3 .github/scripts/tag_scenarios.py optional --batch cephfs_mixed_takeover --directory artifacts/local-mixed-takeover`.
+
+A CI runner loads the kernel clients, the block-device targets and the
+filesystems before a job that holds a manual test, so
+`/ci run TestKRBD*` works on a pull request.
 
 #### Block I/O faults
 
-`block_io` (`TestBlockIOMainDeviceRecovery`, `TestBlockIOReleaseAfterFailedAttach`
-and `TestBlockIORecoveryReadDeadline` in `internal/integration`) qualifies
+`TestBlockIO*` in `internal/integration` qualifies
 `fault/blockio` through its public API. It runs `blockio.HelperImage`, pulled
 by tag like any other test image; `CEPH_TEST_BLOCKIO_HELPER_IMAGE` selects
 another contract-1 helper instead. The engine host must already have loop
 devices and device-mapper with the `linear` and `error` targets. A missing
-`delay` target is recorded as not eligible, and fails the batch when
+`delay` target is recorded as not eligible, and fails the test when
 `CEPH_TEST_BLOCKIO_REQUIRE_DELAY=1`, as CI sets it. See the
 [Block I/O faults](../guides/fault-blockio.md).
 
 #### Encrypted OSD store
 
-`osd_encrypted_store` (`TestEncryptedBlockDeviceOSD` in `internal/integration`)
-runs one BlueStore OSD on a linear device-mapper node over a LUKS2 dm-crypt
+`TestEncryptedBlockDeviceOSD` in `internal/integration` runs one BlueStore OSD on a linear device-mapper node over a LUKS2 dm-crypt
 mapping of a loop device whose backing file lives on a privileged keeper's
 tmpfs. The keeper runs the client role image, which ships `cryptsetup`, and
 binds the engine host's `/dev`. The test holds the key and passes it to
@@ -361,12 +264,7 @@ registered (`modprobe dm_crypt` on the host); the test reads the registered
 targets first and fails naming the target, and never loads a module, except
 that a GitHub-hosted runner may load it on demand. The Docker Desktop kernel
 builds the target in (table above), but the test has not been run there.
-Outside the tag runner:
-
-```sh
-CGO_ENABLED=0 go test -tags all,osd_encrypted_store -count=1 -v -timeout=30m \
-  -run '^TestEncryptedBlock(DeviceOSD|StoreKeepsACollidingMapping)$' ./internal/integration
-```
+Run both with `tests.py run 'TestEncryptedBlock*'`.
 
 #### Kernel client owner loss
 
@@ -384,7 +282,7 @@ Other runs end after I/O through a Go test timeout or an unrecovered panic.
 The controller records the child's session and its labeled containers, networks and volumes.
 Ryuk must remove them within two minutes without child cleanup.
 The controller fails on leftovers and removes them by recorded identity only.
-A foreign-session bystander must survive, a fresh fixture must start and the runtime cleanup check must find no leftovers.
+A foreign-session bystander must survive, a fresh fixture must start and no labeled resource may remain.
 
 This probe covers one Ryuk-enabled engine.
 Workflow cancellation, runner loss, daemon or VM restart and [kernel state](../guides/ceph-kernelclient.md#three-kinds-of-cleanup) require separate evidence.
@@ -398,82 +296,43 @@ test sequential. Any other value fails the test. CI uses `2`.
 
 ## Choosing images
 
-CI supplies the published role tags through `CEPH_TEST_ESSENTIAL_IMAGE`,
-`CEPH_TEST_CLIENT_IMAGE`, `CEPH_TEST_CEPHFS_IMAGE`, `CEPH_TEST_RBD_AUX_IMAGE`,
-`CEPH_TEST_RGW_IMAGE` and `CEPH_TEST_MGR_MODULES_IMAGE`, only for the roles
-the batch declares. A missing selected role never falls back to essential.
+`tests.py` sets the published image of every role by its release tag:
+`ghcr.io/jsyoo5b/ceph-testcontainers-<role>:official-<release>`, or
+`quay.io/ceph/ceph:v<release>` for each role with `--source upstream`. It
+pulls the tags first and prints the version that the image reports.
 
-Without role variables a local run uses the internal test aggregate for every role, or
-the aggregate image in `CEPH_TEST_IMAGE`. The internal default is
-`ghcr.io/jsyoo5b/ceph-testcontainers-all:official-20.2.6`, a release
+A plain `go test` reads these variables:
+
+| Variable | Image |
+| --- | --- |
+| `CEPH_TEST_<ROLE>_IMAGE` | One role: `ESSENTIAL`, `CLIENT`, `CEPHFS`, `RBD_AUX`, `RGW` or `MGR_MODULES` |
+| `CEPH_TEST_IMAGE` | One aggregate image for every role |
+
+Without them the tests use the internal test aggregate,
+`ghcr.io/jsyoo5b/ceph-testcontainers-all:official-20.2.6`. That is a release
 tag: an engine that already has it keeps its local image, so run
-`docker pull` on it to pick up a republished build. Every image variable
+`docker pull` on it to pick up a republished build. Every variable
 takes whatever reference you give it (a tag, a local image, a digest
 reference when you want one exact build) and passes it on unchanged; which
 build runs is your choice, and the repository keeps none. For split images,
-set essential and the roles the test needs:
+set essential and the roles the test needs. A selected role that is missing
+never falls back to essential:
 
 ```sh
 CEPH_TEST_ESSENTIAL_IMAGE=registry.example.com/ceph:essential \
 CEPH_TEST_CLIENT_IMAGE=registry.example.com/ceph:client \
-  CGO_ENABLED=0 go test -tags=all -count=1 -v -run '^TestRBDLifecycle$' ./internal/integration/rbd
+  go test -count=1 -v -run '^TestRBDLifecycle$' ./internal/integration/rbd
 ```
 
-Tentacle 20.2.x is the default. For Squid, set
-`CEPH_TEST_IMAGE=quay.io/ceph/ceph:v19.2.8`, the patch CI runs; other patches
-are covered only as far as
-[Supported releases](../guides/releases-and-images.md#supported-releases)
-says. For upstream Quincy 17.2.2 use `-tags=all,ceph_bug_55304`.
-For RGW multisite on 19.2.6 use `-tags=all,ceph_bug_74579,ceph_bug_79803`
-for bootstrap and forwarded creates (see
-[Bug compatibility](../guides/bug-compatibility.md#registered-tags)).
+Patches other than the [supported releases](../guides/releases-and-images.md#supported-releases)
+are covered only as far as that page says. 17.2.2 and 19.2.6 need a
+[bug compatibility build](../guides/bug-compatibility.md#registered-tags), which
+`tests.py` selects by itself. With a plain `go test`, pass the tags:
+`-tags=ceph_bug_55304` for upstream 17.2.2, and
+`-tags=ceph_bug_74579,ceph_bug_79803` for RGW multisite on 19.2.6.
 
-`scenario-default` and `scenario` default to `SCENARIO_IMAGE_LAYOUT=all`, which unsets
-the role variables and runs the internal test aggregate even if `CEPH_TEST_IMAGE` is
-exported. To use your own images, set all five role variables and
-`SCENARIO_IMAGE_LAYOUT=roles`; a missing variable stops Make.
-
-### Reproducing CI's role images
-
-CI uses the published `ghcr.io/jsyoo5b/ceph-testcontainers-<role>:official-<release>`
-tags and runs the tests by those tags (see
-[CI](ci.md#role-images-of-a-run)). Pull them locally without running a test:
-
-```sh
-python3 .github/scripts/run_image_matrix.py --variant official --layout roles \
-  --release 20.2.6 --prepare-only --output-dir artifacts/role-preparation
-```
-
-Use `--release 21.2.2` for Umbrella or `--release 19.2.8` for Squid, and `--roles essential` (or another list) to
-prepare only some roles. The script pulls only missing images, never builds,
-and refuses an existing `--output-dir`. An engine that already has a role
-tag keeps that image: `docker pull` the tag first to run what the registry
-publishes now. `summary.json` lists the `CEPH_TEST_*` values, which are the
-role tags, under `prepared_environment`; export them for a test or the tag
-runner. Under `images` it records what the engine reported for each tag
-(image ID, any registry digests, platform). That is a record of the
-preparation and no input: to run another build, set the variables to the
-references you choose.
-`make scenario` with `SCENARIO_IMAGE_LAYOUT=roles` needs all five role
-variables, so use it only after preparing every role; with a subset, run the
-batch with `tag_scenarios.py run` or `optional` instead.
-
-### Image compatibility checks
-
-`make image-compatibility` runs nine representative lifecycle, service and
-multicluster tests with the selected images.
-It compiles the normal suite with `-tags=all` and selects the nine tests with the Makefile’s `-run` expression.
-`make image-matrix` selects one published combination and runs the same tests:
-
-```sh
-make image-matrix IMAGE_VARIANT=debian IMAGE_LAYOUT=roles IMAGE_PLATFORM=linux/arm64
-```
-
-`IMAGE_VARIANT` is `official`, `debian` or `ubuntu`; `IMAGE_LAYOUT` is `all`
-or `roles`; `IMAGE_PLATFORM` must be the engine's native architecture. Call
-`run_image_matrix.py` directly with `--release 19.2.8` for Squid. Whether an
-image satisfies the role contract is checked by ceph-testcontainers-images,
-not by this suite.
+Whether an image satisfies the role contract is checked by
+ceph-testcontainers-images, not by this suite.
 
 ### What features may rely on in images
 
@@ -494,44 +353,11 @@ control container runs the `ceph` CLI from the essential image; `rados` and
 - The module supplies FSID, keys, configuration, daemon IDs and entrypoints at
   run time. Do not depend on a distribution, package names or image labels.
 
-## Make targets
-
-Every Docker target takes a timeout override, for example
-`MULTICLUSTER_TIMEOUT=90m make multicluster`. The targets run
-`./internal/integration/...` with `-p 1`, one test package at a time, because
-each package starts its own clusters.
-
-| Target | What it runs | Timeout variable (default) |
-| --- | --- | --- |
-| `test-all` | `-tags=all ./...` | `ALL_TEST_TIMEOUT` (180m) |
-| `integration`, `scenario-default` | `-tags=integration` | `INTEGRATION_TIMEOUT` (20m) |
-| `scenario` | One CI batch through the tag runner | the batch's own budget |
-| `multicluster` | `-tags=all -run ^TestMultiCluster` | `MULTICLUSTER_TIMEOUT` (60m) |
-| `hostnetwork` | `-tags=all -run ^TestHostNetwork` | `HOSTNETWORK_TIMEOUT` (40m) |
-| `image-compatibility`, `image-matrix` | Representative tests with chosen images | `IMAGE_COMPATIBILITY_TIMEOUT` (40m) |
-| `goceph-linux` | go-ceph consumer check | set by the harness |
-
-`make scenario` runs one batch with the tags, budget and pass rules that CI
-uses. The tag runner takes the batch's tests from the build tags and metadata
-of the test sources, so the Makefile keeps no list of test names and a new
-test joins its batch without a Makefile change:
-
-```sh
-python3 .github/scripts/tag_scenarios.py plan --output artifacts/plan.json
-make scenario SCENARIO_CATEGORY=recovery SCENARIO_BATCH=container_pause
-```
-
-`plan.json` lists every category, batch and package. A batch that several
-integration packages have (such as `short`/`default`) also needs
-`SCENARIO_PACKAGE`, for example `./internal/integration/rbd`. The run's logs
-and report go to
-`SCENARIO_DIRECTORY` (default `artifacts/scenario-<category>-<batch>`), which
-must not exist yet. To run one test, use `go test -tags=all -run` (see
-[One test](#one-test)).
+## go-ceph consumer check
 
 `make goceph-linux` needs two images prepared on the local engine: a client
 with `/usr/local/bin/go-ceph-probe` and the native libraries, and a runner
-with the `integration,goceph` test binary. The harness never builds or pulls
+with the test binary of `internal/integration`. The harness never builds or pulls
 them and needs host networking:
 
 ```sh
@@ -544,7 +370,7 @@ The default selection requires completed `TestGoCephLinux/bridge` and
 `TestGoCephLinux/host` runs and a passing parent test. A custom `--test-run`
 selection must complete at least one supported mode and every mode it starts.
 Its result covers only the modes in `execution.completed_modes`, recorded
-alongside the selection. A missing test or wrong build tag is `no_execution`;
+alongside the selection. A missing test is `no_execution`;
 skipped modes, an empty mode selection and unfinished runs are `incomplete`;
 a failing scenario is `native_failure`. These outcomes cannot report PASS,
 even when Docker exits zero and container cleanup succeeds.
@@ -581,132 +407,65 @@ in one area does not edit or rebuild the others. Cross-build
 characterizations and upstream bug reproducers go to another repository; see
 [Experiments](#experiments).
 
+Name the file `<topic>_<subject>_integration_test.go`. CI makes one job of each
+topic and names it after the topic:
+
+| File | Job |
+| --- | --- |
+| `internal/integration/rgw/sync_policy_integration_test.go` | `rgw sync` |
+| `internal/integration/osd_storage_volume_integration_test.go` | `osd storage` |
+
+In `rgw`, `rbd` and `cephfs` the topic is one word after the directory;
+elsewhere it is the first two words of the file name. Use a topic that exists
+unless none fits; `tests.py list all` shows them. Start each test with its gate:
+
+```golang
+package integration_test
+
+func TestMyFeature(t *testing.T) {
+	testgate.Docker(t)
+	harness.ParallelWhenEnabled(t)
+	for _, mode := range harness.NetworkModes(t, "host", "bridge") {
+		t.Run(mode.Name, func(t *testing.T) { testMyFeature(t, mode.Host) })
+	}
+}
+```
+
+That is all CI needs. Its helpers go to `<topic>_<subject>_helpers_test.go`
+beside it: a pull request that changes either file runs these tests. Docker-free
+tests of the helpers go to `<topic>_<subject>_fixture_test.go`. Test
+names are unique in the repository, because CI finds a test by its name.
+
 Code that tests of more than one of these packages call lives in
 `internal/integration/harness`. Go lets a test of another package see only
 non-test files, so the harness is a non-test package that only test files may
 import (`internal/tools/testsupportcheck` enforces that), and what other
 packages use is exported. Keep a helper in its test package while only that
 package uses it, and move it into the harness when a second package needs it.
+Start a harness file name with the area that uses it, such as `rgw_`, when only
+that area does: a change then runs only that area.
 
-In the test package, the scenario takes two files:
+A test must pass on every [supported release](ci.md#supported-releases), and
+Periodic runs it on every published patch. When an older patch lacks what the
+test is about, call `harness.NeedsCeph` with the first patch that has it. When
+the release refuses an operation, assert the refusal instead (see
+[Release differences](#release-differences)).
 
-1. `<topic>_integration_helpers_test.go` holds the scenario body as a plain
-   function such as
-   `testMyFeature(t *testing.T, opts ...testcontainers.ContainerCustomizer)`.
-   Its constraint has no CI terms (`//go:build all || integration`, optionally
-   narrowed by capability tags) and it has no `//ci:` line.
-2. `<topic>_integration_test.go` holds only the `Test...` functions, the CI
-   category and batch in its constraint, and exactly one `//ci:` line before
-   `package`.
+### Manual tests
 
-```golang
-//go:build all || (integration && (!ci || (ci_short && (!ci_batch || ci_batch_default))))
-
-//ci: timeout=20m job-timeout=35
-
-package integration_test
-
-func TestMyFeature(t *testing.T) {
-	harness.ParallelWhenEnabled(t)
-	testMyFeature(t)
-}
-
-func TestHostNetworkMyFeature(t *testing.T) {
-	harness.ParallelWhenEnabled(t)
-	testMyFeature(t, ceph.WithHostNetwork())
-}
-```
-
-`all ||` puts the test in the normal suite (the planner rejects a required
-test that `all` does not compile). `integration` and capability tags select it
-in capability runs. `!ci ||` keeps it there, while under `ci` it compiles only
-for `ci_<category>`, and `(!ci_batch || ci_batch_<name>)` limits a batch run
-to its own files.
-
-### Categories
-
-| Category | Use it for |
-| --- | --- |
-| `code` | Docker-free helper tests in a Docker test package |
-| `environment` | Docker behaviour without Ceph |
-| `short` | Basic bootstrap, services and client fixtures |
-| `topology` | Cluster composition, node lifecycle, diagnostics |
-| `multicluster` | Independent clusters, zones and peers |
-| `recovery` | Faults, partitions, removal and recovery |
-
-The tag is `ci_<category>`. `short` is a selection, not a time limit. Which
-batches a pull request, a push to `main` and Periodic run is described
-in [Pull request scope](ci.md#pull-request-scope) and
-[Periodic runs](ci.md#periodic-runs). A test must pass on every release in
-[Supported releases](ci.md#supported-releases).
-
-### Runtime cache writes
-
-GitHub scopes a cache write to the event ref. A checkout override selects
-the code that runs inside that scope. Plan may save the shared Go module and
-build caches on a miss when the selected revision belongs to that run:
-
-| Caller | Checkout and cache policy |
-| --- | --- |
-| Push, scheduled run or dispatch without an override | Plan uses the event commit and can populate the event ref's caches. A pull request uses its merge ref and can populate that PR's caches. |
-| Manual Short, ARM64 or Periodic storage run | The dispatcher can select another checkout. An empty override or the exact event SHA permits a save. A different SHA or symbolic name is restore-only, even if the name currently points to the event commit. |
-| Periodic representative campaign | Pin resolves the selected ref once. Plan can save only when that resolved SHA equals the event SHA. |
-| Periodic sample plan and sequential sample | The scheduled event or a dispatch selects the source; the sample uses the SHA frozen by its plan. Both jobs only restore caches. |
-| CI command | An authorized command selects a PR head. Validation only restores caches and its tagged-runtime call explicitly disables saves. The manual dispatch in this workflow republishes a structural report without running tagged-runtime. |
-
-The reusable runtime jobs only restore. The switches above govern the workflow's
-explicit cache-save steps. Selecting a revision for a privileged manual run
-still requires trusting the code it will execute.
-
-### Batches and the `//ci:` line
-
-- To join a batch, copy its constraint and `//ci:` line exactly. All files of
-  a batch declare the same values, and the new test shares the batch timeout.
-- To create a batch, pick a new `ci_batch_<name>` (`[a-z][a-z0-9_]*`). CI
-  discovers it from source; do not edit workflows, matrices or the Makefile.
-- `//ci: timeout=<duration> job-timeout=<minutes>`: `timeout` is the Go
-  `-timeout` for the batch process (at most 6h); `job-timeout` is the job limit
-  in minutes (1 to 360) and must exceed `timeout`. Leave at least ten minutes
-  between them for checkout, compilation, image pulls and cleanup checks.
-- `checker=` and `case=` are reserved for the strict completion checkers of
-  the CephFS quiescence/recovery and RBD receiver batches.
-- `image-roles=` lists the role images the batch needs (`essential`, `client`,
-  `cephfs`, `rbd-aux`, `rgw`, `mgr-modules`; `essential` required). Without it
-  CI prepares the five dependency roles. RADOS/RBD uses `essential,client`,
-  CephFS adds `cephfs`, mirrors and caches add `rbd-aux`, gateways add `rgw`.
-  `mgr-modules` is optional and never a default: it is the official MGR
-  module bundle with the modules outside the essential baseline, such as
-  prometheus, and only the official variant publishes it. A test reads it with
-  `harness.MGRModulesImage` and puts it in `ImageSet.MGR`.
-- `representative=<theme>` (`topology`, `auth`, `mirroring`, `recovery`,
-  `flaky`) adds the batch to the periodic campaign (see
-  [Representative campaign](ci.md#representative-campaign)). Choose short
-  batches; use `flaky` for a known intermittent failure to keep measuring.
-- `architecture=arm64` adds the batch to the native ARM64 cohort that Ceph
-  arm64 runs on a native ARM64 runner (see
-  [Native ARM64 cohort](ci.md#native-arm64-cohort)). Keep the cohort small:
-  startup, helper and tool execution, native observation and cleanup. A batch
-  whose host prerequisites (cgroup controllers, device-mapper) are not
-  established on that runner stays out of it.
-- When a batch approaches its budget, move a long independent test into its
-  own batch instead of raising the limit. Keep short related tests together.
-- A batch is one CI job, and each job pays about two minutes before and after
-  its tests (compilation, freeing runner storage, image pulls, the cleanup
-  check) plus the wait for a runner. So add a short test to an existing batch
-  of its package and image roles rather than creating a batch for it. The
-  short category groups its quick tests this way: `daemon_basics`,
-  `daemon_operations`, `network_faults`, `address_families`, `cephfs_clients`,
-  `cephfs_fixtures_admin`, `cephfs_fixtures_data`, `rbd_fixtures_basic` and
-  `rbd_fixtures_mirror` each run several tests that keep their own clusters
-  in one job, about ten minutes of tests each.
+A test that needs a prepared host, or that is too long for every day, goes to
+`<topic>_<subject>_manual_test.go` and starts with `testgate.Manual(t)`. It runs only
+when someone names it, so say in its comment what the host needs and check for
+it before starting a cluster. Prefer an automatic test: nobody notices when a
+manual one stops working.
 
 ### Suites that share one cluster
 
-A batch shares a job, not a cluster: every test starts and terminates its own.
+Every test starts and terminates its own cluster.
 A `testify/suite` may serve several cases from one cluster when they need the
 same topology, create and name their own resources, change no daemon and
 restore what they override. `TestRADOSPoolCases`
-(`rados_pool_suite_integration_test.go`) is the example: one single-OSD
+(`cluster_client_rados_pool_suite_integration_test.go`) is the example: one single-OSD
 cluster per network mode for the pool-level RADOS cases.
 
 - `SetupSuite` starts the cluster under the suite's test, so its cleanup ends
@@ -720,34 +479,7 @@ cluster per network mode for the pool-level RADOS cases.
   keep their own clusters.
 - `testify/suite` runs its cases one at a time; do not move tests that use
   `harness.ParallelWhenEnabled` into a suite without accepting that.
-- Methods may live in other files of the batch. The catalog records each
-  `Type.Method` and the types each test passes to `suite.Run`. The planner
-  counts a methods-only file as a source of the batch, and the completion proof
-  requires every method to run and pass as a leaf of the test that runs its
-  suite.
-
-### Shared helpers must compile in every batch
-
-CI compiles each batch alone, with only its own `ci_batch_<name>` tag, so a
-helper defined in batch A's file does not exist when batch B compiles. `go
-vet`, `make tag-compile` and `-tags=all` compile everything at once and miss
-this. Put any helper used from more than one file into a helper file without
-CI terms.
-
-### Verify batch profiles before pushing
-
-Run this after adding, moving or renaming an integration test file, or making
-a test call a helper from another file:
-
-```sh
-python3 .github/scripts/tag_scenarios.py plan --verify --output artifacts/tag-plan.json
-```
-
-It needs no Docker but compiles each profile, so it takes several minutes. It
-fails on a file outside `all`, a missing or duplicate category or batch, a
-missing, duplicate or malformed `//ci:` line (or one in a helper file),
-differing budgets within a batch, and any build whose compiled test list
-differs from the source. Code checks runs it for every pull request.
+- Methods may live in other files of the package.
 
 ### Writing the test body
 
@@ -766,8 +498,8 @@ differs from the source. Code checks runs it for every pull request.
   [Native commands](../guides/native-commands.md).
 - Add a `TestHostNetwork...` variant when the feature touches addresses, ports
   or client connectivity.
-- Never call `t.Skip` to leave out a test; CI counts skips as failures. The
-  only skips report a missing local prerequisite (see
+- Never call `t.Skip` to leave out a failing test. CI accepts only a skip whose
+  reason starts with `not applicable: ` (see
   [How the suite is organised](#how-the-suite-is-organised)). When a release lacks a
   capability, assert the classified refusal from the shared table (see
   [Release differences](#release-differences)):
@@ -784,20 +516,6 @@ differs from the source. Code checks runs it for every pull request.
   resources or events, need fixed host ports, or call `t.Setenv`.
 - To collect evidence on failure, call `diagnostics.Collect` from
   cleanup with a short background context.
-
-### Optional tests
-
-A test that is too expensive for the ordinary suite, or that needs an explicit
-request, uses `native_regression` and `ci_optional`. Declare an opt-in build
-constraint:
-
-```golang
-//go:build (all || (integration && multicluster)) && native_regression && (!ci || (ci_optional && (!ci_batch || ci_batch_my_regression)))
-```
-
-The source is the inventory of optional batches: each is the
-`ci_batch_<name>` of a file whose constraint names `ci_optional`, and no
-document lists all of them.
 
 ### Experiments
 
@@ -869,8 +587,7 @@ writes, recovery and owned cleanup remain assertions in both cohorts.
 The startup-policy integration test separately exercises the public typed API,
 contradictory local/central settings, initial/add/restart/retained-reopen paths
 and exact-byte I/O. Native controls retain calibration; unselected policy still
-honors existing central configuration. These tests require Linux and the
-appropriate native build tags.
+honors existing central configuration. These tests require Linux.
 Compilation, live settings, observed calibration and full CI are different
 validation layers.
 
@@ -900,19 +617,12 @@ this table.
   tests. Raise the timeout only after checking that the test was progressing.
 - Ceph reports health and placement changes with a delay. Use the fixture's
   `Wait...` methods (see [Ceph](../guides/cluster.md)).
-- To check that a run leaked nothing (the checker deletes nothing and assumes
-  no other testcontainers-go session on the engine):
-
-  ```sh
-  python3 .github/scripts/check_runtime_cleanup.py snapshot --directory artifacts/cleanup-1
-  # ... run the test ...
-  python3 .github/scripts/check_runtime_cleanup.py check --directory artifacts/cleanup-1
-  ```
-
-  `check` waits up to 30 seconds for Ryuk, then fails on containers, networks
-  or volumes labelled `org.testcontainers=true` that were not in the snapshot.
-- Reproduce a CI failure with the tag runner and the same images; see
-  [Reading a failing batch](ci.md#reading-a-failing-batch).
+- To check that a run leaked nothing on an engine without other work, run it
+  with `CI=1 python3 .github/scripts/tests.py run ...`. It waits a minute for
+  Ryuk, then fails on containers, networks and volumes that were not there
+  before. It deletes nothing.
+- Reproduce a CI failure with the command in the job summary; see
+  [Reading a failing run](ci.md#reading-a-failing-run).
 
 ## What "done" means for a feature
 
@@ -926,14 +636,14 @@ A server-side fixture feature is done only when:
 4. tests check that the original state is restored or that owned resources and
    disposable clusters are cleaned up.
 
-Unit tests, tag compilation, or the ability to run the commands through `Exec`
+Unit tests, compilation, or the ability to run the commands through `Exec`
 do not close an item. An implementation that cannot survive a partial failure
 or lost reply, or that adopts or deletes resources it did not create, is not
 done. Wrapping every client CRUD call is not a goal: the API prepares what a
 client needs, and the test exercises the client.
 
 Verify the changed public path with a representative bridge and host-network
-run, plus unit tests, race, vet and `plan --verify`. CI runs the full set.
+run, plus `make pre-push`.
 
 ## Unit tests with fake containers
 

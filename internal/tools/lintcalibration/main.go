@@ -76,7 +76,7 @@ var reportScope = []string{
 	"every diagnostic of cyclop, dupl, funlen and gocognit with the thresholds of the embedded configuration, which are the linters' own defaults and not a project policy",
 	"uniq-by-line is off and both output caps are off, so diagnostics of different linters at one file and line are all kept",
 	"test files are included and flagged test_file; golangci-lint skips generated files by its own default",
-	"//nolint directives and the build-tag set of .golangci.yml still apply",
+	"//nolint directives still apply",
 	"a raw collection for calibration, not a base-versus-head delta, a ranking, a threshold or a gate",
 	"a diagnostic is a signal to read the code, not proof of a poor design",
 }

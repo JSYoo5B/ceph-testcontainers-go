@@ -104,7 +104,7 @@ class EligibilityTests(unittest.TestCase):
         deps = subprocess.check_output(["go", "list", "-deps", *public], cwd=root, text=True).split()
         used = {d.removeprefix(module + "/") for d in deps if d.startswith(module + "/internal/")}
         internal = {p.removeprefix(module + "/") for p in subprocess.check_output(
-            ["go", "list", "-tags", "all", "./internal/..."], cwd=root, text=True).split()}
+            ["go", "list", "./internal/..."], cwd=root, text=True).split()}
         repository_only = review.TEST_ONLY_DIRS + review.TOOL_DIRS
         self.assertEqual({p for p in used if review.under(p, repository_only)}, set(),
                          "a library package imports a directory classified as repository-only")

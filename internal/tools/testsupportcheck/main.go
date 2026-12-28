@@ -52,20 +52,10 @@ import (
 	"strings"
 )
 
-// defaultTagSets are the ordinary and optional-feature tag sets of make
-// tag-compile. The empty set is a plain build.
-var defaultTagSets = []string{
-	"",
-	"integration",
-	"all",
-	"all,goceph,native_regression,role_images,ci_optional,ci_batch_role_routing,ci_batch_role_mirror_refresh",
-	"all,cephfs_fuse,osd_encrypted_store",
-	"all,ceph_bug_55304",
-	"all,ceph_bug_55304,ceph_bug_74579,ceph_bug_79803",
-	"all,ceph_bug_79803",
-	"all,ceph_bug_74579",
-	"all,ceph_bug_74579,ceph_bug_79803",
-}
+// defaultTagSets select every file once: the plain build and the build with
+// every bug compatibility tag. No other tag chooses library code. They are the
+// builds of make compile-check.
+var defaultTagSets = []string{"", "ceph_bug_55304,ceph_bug_74579,ceph_bug_79803"}
 
 // Manifest names the test-only code of the module.
 type Manifest struct {
@@ -102,7 +92,7 @@ func (p listedPackage) selected() []string { return append(slices.Clone(p.GoFile
 func main() {
 	root := flag.String("root", ".", "module root")
 	manifestPath := flag.String("manifest", "", "manifest file (default: internal/tools/testsupportcheck/manifest.json under the root)")
-	tagSets := flag.String("tag-sets", "", "semicolon-separated ordinary tag sets (default: the tag-compile sets)")
+	tagSets := flag.String("tag-sets", "", "semicolon-separated ordinary tag sets (default: the plain build and every bug compatibility tag)")
 	flag.Parse()
 	sets := defaultTagSets
 	if *tagSets != "" {

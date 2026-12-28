@@ -21,7 +21,7 @@
       "kernel_parameters": {}
     },
     "ci-parity": {
-      "description": "A CI batch as CI runs it: two tests at once (CEPH_TEST_PARALLEL=2), multicluster fixtures included",
+      "description": "Tests the way CI runs them: two at once (CEPH_TEST_PARALLEL=2), multicluster fixtures included",
       "cpus": 4,
       "memory_gib": 16,
       "swap_gib": 0,
@@ -34,7 +34,7 @@
         "loop",
         "dm"
       ],
-      "basis": "The size of the hosted CI runner and the largest qualified CI storage profile, 8 GiB image preparation plus 8 GiB runtime (docs/contributing/ci.md). Kernel features are those of the network fault, capture and block fault tests that ordinary batches run.",
+      "basis": "The size of the hosted CI runner and 8 GiB of disk for images plus 8 GiB for clusters. Kernel features are those of the network fault, capture and block fault tests.",
       "kernel_parameters": {}
     },
     "block-fault-delay": {
@@ -77,7 +77,7 @@
         "dm-crypt"
       ],
       "kernel_parameters": {},
-      "basis": "single-cluster. The osd_encrypted_store batch reads the registered device-mapper targets and needs crypt."
+      "basis": "single-cluster. TestEncryptedBlockDeviceOSD reads the registered device-mapper targets and needs crypt."
     },
     "cephfs-fuse": {
       "description": "single-cluster plus ceph-fuse mounts in client containers",
@@ -89,7 +89,7 @@
         "fuse"
       ],
       "kernel_parameters": {},
-      "basis": "single-cluster. The cephfs_fuse batch mounts through /dev/fuse."
+      "basis": "single-cluster. TestCephFSFuseMount mounts through /dev/fuse."
     },
     "rbd-nbd": {
       "description": "single-cluster plus an RBD image mapped as a block device by rbd-nbd (librbd in user space)",

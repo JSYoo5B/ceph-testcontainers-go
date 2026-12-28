@@ -1,5 +1,3 @@
-//go:build all || (integration && hostnetwork)
-
 package rgw_test
 
 import (

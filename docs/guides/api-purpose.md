@@ -12,8 +12,8 @@ several, so every public function and method carries one or more tags. Types and
 constants follow the API that uses them. The directive spelling of each tag is
 given in parentheses.
 
-Purpose tags are documentation and review aids. They are unrelated to the Go
-build tags and the CI scenario tags that `internal/tools/tagcatalog` manages.
+Purpose tags are documentation and review aids. They are unrelated to Go
+build tags.
 
 **Boundary rule:** an API must pass the "belongs" test of at least one of its
 tags. An API that passes none is outside the boundary.

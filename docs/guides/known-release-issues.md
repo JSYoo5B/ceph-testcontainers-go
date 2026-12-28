@@ -897,14 +897,14 @@ of its own `radosgw-admin` commands differently instead.
 - Not affected: Squid 19.2.5, whose RGW accepts the unsigned header; Squid
   19.2.7, whose `radosgw-admin` signs it; Tentacle
   20.2.4, which starts a secondary zone although its RGW has the same check.
-- Guidance: for official 19.2.6 images use `go test -tags=all,ceph_bug_74579,ceph_bug_79803`.
+- Guidance: for official 19.2.6 images use `go test -tags=ceph_bug_74579,ceph_bug_79803`.
   [ceph_bug_79803](bug-compatibility.md#ceph_bug_79803) changes CLI signing for realm bootstrap.
   With that tag alone a bucket PUT through the secondary can still return 403.
   [ceph_bug_74579](bug-compatibility.md#ceph_bug_74579) changes outbound signing on secondary gateways.
   Incoming request verification stays enabled. Select only the workarounds needed by a custom build.
 - Evidence: `TestMultiClusterRGWMultisite` (bridge) and `TestHostNetworkRGWMultisite` (host) exercised bootstrap with and without the CLI workaround.
   `TestHostNetworkRGWZonegroupsAndRemovalTopology` exercised forwarding on 19.2.6 with both tags.
-  [Periodic](../contributing/ci.md#selection-evidence-and-failure-routing) selects both for 19.2.6 and samples the bridge test alongside 19.2.5, 19.2.7 and 19.2.8.
+  [CI](../contributing/ci.md#bug-compatibility-selection) selects both for 19.2.6, and Periodic runs these tests on every published patch.
 
 ### Data sync after a source that did not answer for longer than the sync lease period
 

@@ -275,7 +275,7 @@ Run the two independent scenarios from the repository root on a
 [Linux Docker engine with the integration images](../contributing/testing.md#choosing-images):
 
 ```sh
-go test -tags=all ./internal/integration/rgw -run '^TestRGW(VersionReceipt|RadosReceipt)$' -count=1 -v -timeout=25m
+go test ./internal/integration/rgw -run '^TestRGW(VersionReceipt|RadosReceipt)$' -count=1 -v -timeout=25m
 ```
 
 `TestRGWRadosReceipt` checks an unversioned bucket and explicitly processes

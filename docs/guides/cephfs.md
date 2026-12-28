@@ -315,7 +315,7 @@ See the compiled `ExampleFilesystem_OverrideTiming`. The opt-in native
 with the same image, topology, polling and file data. Each handoff verifies actual
 MDS subtree authority, fresh libcephfs I/O and pin restoration; it reports both
 handoff time and scenario time including timing application and restoration.
-Run it with `-tags=all,native_regression` on a Linux Docker host.
+It is a [manual test](../contributing/testing.md#manual-tests); name it with `-run` on a Linux Docker host.
 
 The consuming path is [MDS tick scheduling](https://github.com/ceph/ceph/blob/v20.2.4/src/mds/MDSDaemon.cc)
 through [MDBalancer pin processing](https://github.com/ceph/ceph/blob/v20.2.4/src/mds/MDBalancer.cc),

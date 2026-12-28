@@ -1,5 +1,3 @@
-//go:build all || integration
-
 package integration_test
 
 import "fmt"

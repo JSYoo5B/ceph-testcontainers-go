@@ -1,7 +1,3 @@
-//go:build all || (integration && (!ci || (ci_recovery && (!ci_batch || ci_batch_container_pause))))
-
-//ci: timeout=25m job-timeout=35 representative=recovery image-roles=essential,client,cephfs
-
 package integration_test
 
 import (
@@ -17,6 +13,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusteraccess"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/JSYoo5B/ceph-testcontainers-go/override"
 	"github.com/testcontainers/testcontainers-go"
 )
@@ -29,6 +26,7 @@ import (
 // ms_blackhole_client on the active MDS stops new mounts without a failover,
 // unlike a paused MDS, whose missing beacons make the MONs replace it.
 func TestMessengerFaultInjection(t *testing.T) {
+	testgate.Docker(t)
 	for _, mode := range harness.NetworkModes(t, "host", "bridge") {
 		host, name := mode.Host, mode.Name
 		t.Run(name, func(t *testing.T) {

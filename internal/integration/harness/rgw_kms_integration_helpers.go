@@ -1,5 +1,3 @@
-//go:build all || (integration && features)
-
 package harness
 
 import (

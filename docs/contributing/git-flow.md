@@ -13,44 +13,37 @@ rules require a PR, resolved conversations and zero approvals. The maintainer
 checks the review comment; GitHub does not enforce it through approval count.
 Use merge commits and the expected head SHA when merging. No rule grants a bypass.
 
-Every active maintained branch requires the six GitHub Actions Code contexts.
-The optional `Git Flow / requested CI` rule also requires `Required requested CI`;
-`plan --requested-ci`, `apply --requested-ci` and `verify` manage it as described
-in [CI](ci.md#enabling-the-branch-rule). `main` and each registered support line
-require `Release candidate validated (<target>)`. Support PRs must be up to date.
-Main is non-strict because its production merges need not be on develop; the
-publication push must prove that its tree and parents equal the tested merge
-before [reusing qualification](ci.md#promotion-reuse).
+Every maintained branch requires the [Code checks](ci.md#code-checks) and
+`Required requested CI`. `develop` also requires `Integration tests`, `main` and
+`support/X.Y` require `Release tests`, which cover every supported release. A
+pull request to `support/X.Y` must also be up to date. A pull request to `main`
+need not be, because its merge commits are not on `develop`; the
+[evidence](#publish-the-checked-commit) refuses a merge whose tree was not
+tested. The rules are written in `.github/scripts/git_flow.py`.
 
 ## Select and correct a candidate
 
-A separate release branch is unnecessary. A promotion PR already identifies
-the reviewed head, target, test merge, complete required matrix and publication
-merge. It uses the existing PR event and Actions read token, without a
-privileged ref-update workflow. A separate candidate branch would isolate
-ongoing development, but would require another ref-update policy and event
-handoff. An explicit dispatch would require a separate target-bound required
-check and evidence handoff. The chosen flow uses the existing merge window:
-freeze unrelated develop merges until publication. The cost is that next-version
-features wait during qualification. No candidate-only branch is registered.
+A separate release branch is unnecessary. A promotion pull request identifies
+the reviewed head, the target and the tested merge. While it is open, only
+corrections that block the release merge to develop, so features for the next
+version wait until publication.
 
 1. Review the intended develop tip and main tip as full SHAs. Open the promotion
    PR with `gh pr create --base main --head develop --title '<version> candidate'
    --body-file <prepared-description>`. Compose the body from the template.
-   Editing the title or body starts no CI run and preserves the candidate gate's result.
-   Changing the base also starts no run.
-   Close and reopen the PR or push a commit to qualify the new target.
-   Verify the Code checks and Release matrix results for the new base and test merge before merging.
+   Editing the title, the body or the base starts no run. Close and reopen the
+   pull request, or push a commit, to test against a new base.
    Use the maintainer's authenticated CLI or a normally authorized App token, not a
    workflow's `GITHUB_TOKEN`. GitHub's [event/token rules](https://docs.github.com/en/actions/concepts/security/github_token)
    can suppress push runs or require approval for PR events from that token.
-2. Record the PR's head, base and test-merge SHAs. Its `opened` event runs the
-   complete matrix on `github.sha`, the immutable test merge. Keep native,
-   retry and cleanup records. A manual run's different gate cannot qualify it.
+2. Its checks run every automatic test on every supported release and network
+   mode, on the merge commit that GitHub prepares (see
+   [Release pull requests](ci.md#release-pull-requests)). A manual run cannot
+   replace them.
 3. If a defect blocks the candidate, record the failed run/attempt and old
    candidate SHA. Review and merge the correction to develop through an ordinary
    PR. That merge advances the promotion's head and emits `synchronize`, which
-   runs the complete matrix for the new test merge. Record the old/new head,
+   runs every check for the new test merge. Record the old/new head,
    correction PR and new run/attempt in the promotion PR. No second PR to move
    a candidate ref, protection change or new permission exception is needed.
    Repeat the same operation for another correction.
@@ -58,21 +51,13 @@ features wait during qualification. No candidate-only branch is registered.
    unexpected develop update is a changed candidate, never permission to reuse
    the old run. Review that update and qualify again. A conflicting merge must
    be resolved through a reviewed develop PR before qualification can start.
-   An unwanted run on an unchanged, qualified head (a reopened PR, for
-   example) is not a new candidate: delete it as
-   [CI](ci.md#edits-re-runs-and-duplicate-runs) describes, rather than
-   cancelling it. Re-running jobs of the qualifying run keeps its
-   qualification as long as every re-run job passes.
 5. Review the final exact head again and merge with
    `gh pr merge <promotion> --merge --match-head-commit <reviewed-head-sha>`.
    Freeze the actual main merge SHA and collect its publication evidence below.
 
 Only blocking corrections merge during the window. Nonblocking CI/test fixes
 wait until after publication, because any develop merge changes this candidate.
-The full matrix includes every supported Ceph release, required profile and
-network mode. A candidate change always needs fresh qualification. Mere
-publication ref movement reuses the PR result only with matching tree, parents,
-target, trusted run/attempt, coverage and complete native/cleanup evidence.
+A changed candidate always needs new runs, because no earlier result is reused.
 
 ## Stabilization, hotfixes and propagation
 
@@ -92,8 +77,7 @@ diff from the previous published tag and prove the original failing condition
 and its correction on that line. Carry corrections to each affected newer
 line through its own reviewed PR; record when they are already present.
 
-A support merge receives its own Code checks and Release matrix. It may reuse
-its patch PR's complete qualification with exactly the same proof as main.
+The patch's pull request runs the same checks as a promotion.
 Publish from that support merge after `evidence` succeeds. A patch of the latest
 stable line may be marked latest; an approved earlier-line patch must not be.
 After routine eligibility ends, stop updates except for individually approved
@@ -101,23 +85,23 @@ patches. Existing maintenance refs retain their protections and tags.
 
 ## Register maintenance and verify rules
 
-`git_flow.py` uses authenticated `gh`. Planning is read-only; applying needs
-repository administration and ref-creation permission. Run one administrative
-operation at a time. A registration installs and verifies the exact support
-gate before releasing the name from the creation guard and seeding the ref.
-Use the SHA printed by the plan. Plan and apply both require the highest
-published stable patch on that line; changed source or tags require a new plan.
+`git_flow.py` uses authenticated `gh`. `plan` and `verify` only read. `apply`
+needs repository administration.
 
 ```sh
-python3 .github/scripts/git_flow.py plan --line support/1.2 --from v1.2.0
-python3 .github/scripts/git_flow.py apply --line support/1.2 --from v1.2.0 --at <planned-tag-sha>
+python3 .github/scripts/git_flow.py plan --line support/1.2
+python3 .github/scripts/git_flow.py apply --line support/1.2
 python3 .github/scripts/git_flow.py verify
 ```
 
-Retries reuse matching rules and seeds and refuse conflicting ones. An existing
-advanced support branch is updated by PR, never registered again or reset.
-`verify` checks active rulesets and effective branch rules, including unregistered
-names. `v*` tag rules block update and deletion while permitting new tags.
+The new branch starts at the latest published stable patch of its line.
+Rules are installed before the branch is created. A repeated `apply` changes
+nothing. To change a rule, edit `git_flow.py` through a pull request, then run
+`plan` and `apply` from the merged commit.
+
+An existing
+support branch is updated by PR, never registered again or reset.
+`v*` tag rules block update and deletion while permitting new tags.
 
 Published tags preserve release history. Keep published-line maintenance refs
 under `support/X.Y`; do not retain duplicate `release/X.Y` refs. An existing
@@ -130,19 +114,22 @@ run.
 
 ## Publish the checked commit
 
-Run the evidence command on the exact post-merge tip of the publication branch:
+Check out the exact post-merge tip of the publication branch and run the evidence
+command there. It reads from the files of that commit which jobs a release needs:
 
 ```sh
 python3 .github/scripts/git_flow.py evidence --branch main --sha <full-production-merge-sha>
 python3 .github/scripts/git_flow.py evidence --branch support/1.2 --sha <full-support-merge-sha>
 ```
 
-It verifies push event, workflow path, branch, SHA, run/attempt and successful
-named jobs. For a reuse it rechecks the promotion receipt and native records
-against the repository and requires the publication run's own preserved copy.
-It reports tested commit, source run, job records and first failures passed on
-retry. Missing, failed, cancelled, stale or unclean evidence cannot qualify reuse.
-Review native artifacts and failed attempts under [Preparing a release](releasing.md).
+It requires that the commit is the tip of the branch and the merge of one pull
+request, that the newest runs for that pull request and target passed every
+required job and every topic on every supported release, and that the tree they
+tested is the tree of the merge. A run for another pull request or target with
+the same head does not count. If `main` moved after the last run, the trees
+differ and the command refuses. Merge `main` into `develop` then
+and promote again. Review failed attempts under
+[Preparing a release](releasing.md).
 
 Publication needs separate authorization. Tag the literal qualified SHA and
 verify the peeled remote tag matches; preserve existing tags. After a feature

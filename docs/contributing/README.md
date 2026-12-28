@@ -10,8 +10,8 @@
 ## Verify the result
 
 - [Run local checks](testing.md#local-checks-without-docker) or [add an integration test](testing.md#writing-a-new-integration-test).
-- [Run one native batch](testing.md#one-ci-batch-exactly-as-ci-runs-it) and [diagnose a failure](ci.md#reading-a-failing-batch).
-- Review [test doubles](test-double-inventory.md), [structural reports](structural-review.md) and [CI selection](ci.md).
+- [Run integration tests the way CI does](testing.md#the-way-ci-runs-it) and [diagnose a failure](ci.md#reading-a-failing-run).
+- Review [test doubles](test-double-inventory.md), [structural reports](structural-review.md) and [what CI runs](ci.md).
 
 ## Ship a change
 

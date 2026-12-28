@@ -4,6 +4,7 @@
     "internal/clusteraccess",
     "internal/clustertest",
     "internal/integration/harness",
+    "internal/testgate",
     "internal/testhelper",
     "rgw/internal/gwtest"
   ],

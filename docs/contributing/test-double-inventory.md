@@ -18,7 +18,7 @@ go doc hides the directive, and gofmt keeps it after a blank comment line. The
 doc comment above it says what the declaration substitutes; that sentence is
 the description a reviewer checks.
 
-`go run ./internal/tools/testdoublecheck` (part of `make tag-compile`) checks
+`go run ./internal/tools/testdoublecheck` (part of `make compile-check`) checks
 the directives with Go syntax only, not with type information:
 
 - every exported top-level declaration of a package in the `test_only_packages`
@@ -43,7 +43,7 @@ whether a doc comment is still true.
 | Directive | Meaning |
 | --- | --- |
 | `shared-double` | A concrete substitute, or its support code, that tests of several packages share. Lives in a test-only package. |
-| `shared-assertion` | A helper that takes `testing.TB` and fails a test. Not a substitute, but test-only. |
+| `shared-assertion` | A helper that takes the test and fails or skips it. Not a substitute, but test-only. |
 | `unit-seam` | The one registered access from test helpers to unexported cluster state. |
 | `unit-seam-client` | A test-only helper that builds a synthetic cluster or reads or writes its state through the unit seam. |
 | `dependency-port` | A runtime interface, or a parameter of one, with a real implementation chosen at construction. A test supplies another implementation. This is legitimate dependency injection. |

@@ -10,7 +10,7 @@
       ],
       "requirement": "targeted-command/osd-pg-mds",
       "case": "TestTargetedCommandRecipe",
-      "source": "internal/integration/targeted_command_integration_test.go",
+      "source": "internal/integration/cluster_client_targeted_command_integration_test.go",
       "contract": "targeted-command/v1",
       "parent_marker": "TARGETED_COMMAND_RECEIPT",
       "marker": "MSGR_CASE_RECEIPT",

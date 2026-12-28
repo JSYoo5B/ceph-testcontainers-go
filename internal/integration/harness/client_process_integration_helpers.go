@@ -1,5 +1,3 @@
-//go:build all || integration
-
 package harness
 
 import (
@@ -15,7 +13,7 @@ import (
 )
 
 // Helpers for client processes that tests start in the background and that
-// run in separate CI batches.
+// run in separate packages.
 
 // WaitClientFile waits for a file the client process writes and reports the
 // process log if it never appears.
