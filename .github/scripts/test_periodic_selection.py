@@ -324,6 +324,31 @@ class SelectionTests(unittest.TestCase):
             self.assertEqual(plan['images']['eligibility'], 'artifact_unavailable')
             self.assertNotIn('reference', plan['images'])
 
+    def test_comment_patches_are_the_catalogued_ones_outside_the_supported_releases(self):
+        profiles = [p for p in sample.required_profiles(self.catalog) + sample.optional_profiles(self.catalog)
+                    if p['category'] != 'code']
+        inventory = sample.patch_inventory()
+        inventory['18.2.2']['sources']['pruned'] = {'eligibility': 'artifact_unavailable'}
+        inventory['18.2.1']['sources'] = {s: {'eligibility': 'artifact_unavailable'} for s in sample.SOURCES}
+        with mock.patch.object(sample, 'patch_inventory', return_value=inventory):
+            patches = {row['release']: row for row in sample.comment_patches(self.catalog, profiles)}
+        self.assertEqual(set(patches), set(inventory) - set(sample.images.qualifying_versions()))
+        self.assertEqual([patches[r]['source'] for r in ('18.2.8', '18.2.2', '18.2.1')], ['pruned', 'upstream', ''])
+        refused = lambda release: {p['batch']: patches[release]['refused'][p['id']] for p in profiles
+                                   if p['id'] in patches[release]['refused']}
+        self.assertEqual(set(refused('18.2.8')), {'block_io', 'mgr_image', 'mgr_dashboard', *(
+            p['batch'] for p in profiles if p.get('kernel_clients'))})
+        self.assertIn('mgr-modules', refused('18.2.8')['mgr_image'])
+        self.assertEqual(set(refused('18.2.4')) - set(refused('18.2.8')), {'rgw_fixtures'})
+        self.assertIn('TestRGWWebIdentity needs an RGW', refused('18.2.4')['rgw_fixtures'])
+        self.assertIn('clock_offset', refused('18.2.0'))
+        # What is not refused is a complete plan of the profile on that image.
+        item = next(p for p in profiles if p['batch'] == 'rgw_notifications')
+        self.assertNotIn(item['id'], patches['18.2.8']['refused'])
+        plan = self.plan(release='18.2.8', source=patches['18.2.8']['source'], profiles=item['id'])
+        self.assertEqual(plan['images']['eligibility'], 'available')
+        self.assertEqual(plan['entries'][0]['tests'], tags.selected_tests(self.catalog, item['package'], item['tags']))
+
     def test_targeted_requires_an_explicit_patch(self):
         workflow = (Path(__file__).parents[1] / 'workflows/periodic.yml').read_text()
         self.assertIn('SAMPLE_RELEASE: ${{ inputs.patch }}\n', workflow)
@@ -951,6 +976,14 @@ class ExecutionControls(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertTrue(result['complete'])
         self.assertTrue(all(e['native_started'] for e in result['entries']))
+        with tempfile.TemporaryDirectory() as directory:
+            summary = Path(directory)/'summary.md'
+            with mock.patch.dict(os.environ, {'GITHUB_STEP_SUMMARY': str(summary)}):
+                self.run_control(native_build='ceph version 19.2.8')
+            text = summary.read_text()
+        self.assertIn('- Native build: `ceph version 19.2.8`', text)
+        for e in result['entries']:
+            self.assertIn('- `' + e['id'] + '`: passed; cleanup passed', text)
         self.assertEqual(result['plan']['scope'], 'flaky_discovery_sample_not_support')
 
     def frozen(self, batch, release='19.2.8', source='upstream', network=None, parent=None):

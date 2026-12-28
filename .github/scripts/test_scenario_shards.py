@@ -1181,8 +1181,8 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         # No workflow-level group: a comment that is not a command must never
         # cancel or queue behind a command run.
         self.assertNotRegex(workflow, r"(?m)^concurrency:")
-        self.assertEqual(set(jobs), {"command", "validate", "register", "acknowledge", "runtime", "report", "gate",
-                                     "structural-source", "structural-report"})
+        self.assertEqual(set(jobs), {"command", "validate", "register", "acknowledge", "runtime", "historical",
+                                     "report", "gate", "structural-source", "structural-report"})
         permissions = {name: dict(re.findall(r"(?m)^      ([a-z-]+): (read|write)$", re.search(
                            r"(?m)^    permissions:\n((?:      .*\n)+)", job)[1])) for name, job in jobs.items()}
         self.assertEqual(permissions, {
@@ -1191,14 +1191,16 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
             "register": {"contents": "read", "pull-requests": "write", "statuses": "write"},
             "acknowledge": {"contents": "read", "pull-requests": "read", "statuses": "write"},
             "runtime": {"contents": "read"},
+            "historical": {"contents": "read"},
             "report": {"contents": "read", "pull-requests": "write", "statuses": "write"},
             "gate": {"contents": "read", "pull-requests": "write", "statuses": "write"},
             "structural-source": {"actions": "read"},
             "structural-report": {"contents": "read", "actions": "read", "pull-requests": "write"}})
         self.assertEqual(scalar(jobs["command"], "if"),
                          "github.event_name == 'issue_comment' && github.event.issue.pull_request && contains(github.event.comment.body, '/ci')")
-        # Only Validate checks out the head commit, beside the default
-        # branch's scripts; no checkout keeps credentials.
+        # Validate checks out the head commit beside the default branch's
+        # scripts, and Historical checks out the head alone; no checkout
+        # keeps credentials.
         self.assertEqual(workflow.count("uses: actions/checkout@v7"), workflow.count("persist-credentials: false"))
         for name in ("command", "register", "acknowledge", "report", "gate"):
             self.assertNotIn("ref:", jobs[name])
@@ -1220,7 +1222,24 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         self.assertIn("      current: ${{ steps.head.outputs.current }}\n", jobs["acknowledge"])
         self.assertIn("        if: steps.head.outputs.current == 'true'\n", jobs["acknowledge"])
         self.assertIn("    needs: [command, validate, register, acknowledge]\n", runtime)
-        self.assertIn("    if: \"!cancelled() && needs.acknowledge.outputs.current == 'true'\"\n", runtime)
+        self.assertIn("    if: \"!cancelled() && needs.acknowledge.outputs.current == 'true' "
+                      "&& needs.validate.outputs.releases != '[]'\"\n", runtime)
+        historical = jobs["historical"]
+        self.assertIn("    needs: [command, validate, register, acknowledge]\n", historical)
+        self.assertIn("    if: \"!cancelled() && needs.acknowledge.outputs.current == 'true' "
+                      "&& needs.validate.outputs.historical != '[]'\"\n", historical)
+        self.assertIn("        cell: ${{ fromJSON(needs.validate.outputs.historical) }}\n", historical)
+        self.assertEqual(scalar(historical, "cache-mode"), "read")
+        self.assertEqual(scalar(historical, "ref"), "${{ needs.command.outputs.sha }}")
+        self.assertEqual(scalar(historical, "HEAD_SHA"), "${{ needs.command.outputs.sha }}")
+        self.assertNotIn("github.token", historical)
+        self.assertNotIn("secrets.", historical)
+        self.assertNotRegex(historical, r"(?m)^        run:.*\$\{\{")
+        self.assertEqual(scalar(historical, "group"),
+                         "ci-command-${{ needs.validate.outputs.key }}-${{ matrix.cell.release }}-${{ matrix.cell.profile }}")
+        self.assertEqual(scalar(historical, "cancel-in-progress"), "false")
+        self.assertEqual(scalar(jobs["report"], "HISTORICAL_RESULT"), "${{ needs.historical.result }}")
+        self.assertIn('--historical-result "$HISTORICAL_RESULT"\n', jobs["report"])
         self.assertEqual(scalar(jobs["report"], "CURRENT"), "${{ needs.acknowledge.outputs.current }}")
         self.assertIn('--current "$CURRENT"\n', jobs["report"])
         self.assertEqual(scalar(runtime, "category"), "selected")
@@ -1246,7 +1265,7 @@ class SourceDrivenWorkflowTests(unittest.TestCase):
         self.assertEqual(scalar(jobs["report"].split("    steps:", 1)[0], "if"),
                          "always() && needs.command.outputs.command == 'true'")
         self.assertIn("        if: steps.reply.outputs.post == 'true'\n", jobs["report"])
-        self.assertIn("    needs: [command, validate, register, acknowledge, runtime]\n", jobs["report"])
+        self.assertIn("    needs: [command, validate, register, acknowledge, runtime, historical]\n", jobs["report"])
         # drop is not validated: its names may be gone from the head.
         self.assertEqual(scalar(jobs["validate"], "if"),
                          "needs.command.outputs.accepted == 'true' && needs.command.outputs.verb != 'drop'")

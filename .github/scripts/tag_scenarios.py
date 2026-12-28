@@ -1420,15 +1420,17 @@ def select_profiles_plan(plan, optional, identifiers):
             "selected_scope": "profiles", "selected_profiles": len(selected)}
 
 
-def vocabulary(plan, optional):
+def vocabulary(plan, optional, historical=()):
     """The names a pull request comment command may use: every profile with
-    its category, batch and package, and the supported releases."""
+    its category, batch and package, the supported releases, and the
+    historical patches of periodic_selection.comment_patches."""
     fields = ("id", "profile", "category", "batch", "package")
     return {"schema": SCHEMA,
             "profiles": [{field: profile[field] for field in fields}
                          for profile in plan["include"] + optional["include"]],
             "releases": [{"release": release, "codename": codename}
                          for release, codename, _ in images.SUPPORTED_RELEASES],
+            "historical": list(historical),
             "default_release": images.RELEASE}
 
 
@@ -2410,7 +2412,11 @@ def main(argv=None):
             print(json.dumps(report, indent=2, sort_keys=True))
             return 0 if report["passed"] else 1
         if args.command == "vocabulary":
-            report = vocabulary(plan, discover_optional(catalog, bugs))
+            # Imported here: the module imports this one.
+            import periodic_selection
+            optional = discover_optional(catalog, bugs)
+            runtime = [profile for profile in plan["include"] + optional["include"] if profile["category"] != "code"]
+            report = vocabulary(plan, optional, periodic_selection.comment_patches(catalog, runtime))
             if args.output is not None:
                 args.output.parent.mkdir(parents=True, exist_ok=True)
                 args.output.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")

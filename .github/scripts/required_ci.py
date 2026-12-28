@@ -14,8 +14,9 @@ added:
 
 - require adds a selection, with the command that asked for it and the
   commit that command runs;
-- retry and blocked make another command the selection's current attempt;
-  blocked also says that the names no longer resolve on that commit;
+- retry and blocked make another command the selection's current attempt,
+  unless a later comment already did; blocked also says that the names no
+  longer resolve on that commit;
 - drop removes the selection;
 - result is the outcome of one attempt's run.
 
@@ -188,33 +189,14 @@ def fold(records):
     return required
 
 
-def position(pushes, sha):
-    """How many recorded pushes followed the last time a commit was the head
-    of the branch, or None if the pushes, newest first, do not show it."""
+def overtaken(pushes, sha):
+    """Whether the pushes, newest first, show that a commit was the head of
+    the branch and was replaced. A commit that they do not show may be newer
+    than all of them."""
     for index, push in enumerate(pushes):
         if push["after"] == sha:
-            return index
-    return next((index + 1 for index, push in enumerate(pushes) if push["before"] == sha), None)
-
-
-def overtaken(pushes, sha):
-    """Whether the pushes show that a commit was the head and was replaced. A
-    commit that they do not show may be newer than all of them."""
-    return bool(position(pushes, sha))
-
-
-def follows(pushes, request, attempt):
-    """Whether the pushes show that the request's commit became the head after
-    the attempt's. An old answer lacks only the newest pushes, so a commit
-    that is missing while the other is shown is the newer one. If neither is
-    shown, the order is unknown and the answer is no.
-
-    A full answer can also lack an attempt because it is too long ago. Then
-    the later command is taken for the newer one."""
-    new, old = position(pushes, request["sha"]), position(pushes, attempt["sha"])
-    if old is None:
-        return new is not None and len(pushes) >= PUSHES and request["comment_id"] > attempt["comment"]
-    return new is None or new < old
+            return index > 0
+    return any(push["before"] == sha for push in pushes)
 
 
 def requirement_state(requirement, head):
@@ -459,7 +441,7 @@ def register(github, request, resolved, run_url, server, repository, log=print):
     number, verb, key = request["pull"], request["verb"], request["id"]
     selection = "`" + ci_command.selection_text(request["names"], request["selectors"]) + "`"
     command = comment_url(server, repository, number, request["comment_id"])
-    branch, head = (github.pull(number)["head"][key] for key in ("ref", "sha"))
+    head = github.pull(number)["head"]["sha"]
     records, _ = ledger(github.comments(number), number)
     required = fold(records)
     record = {"v": 1, "pull": number, "id": key, "comment": request["comment_id"], "sha": request["sha"],
@@ -476,14 +458,15 @@ def register(github, request, resolved, run_url, server, repository, log=print):
                                + ("Required: " + ", ".join(
                                    "`" + ci_command.selection_text(entry["names"], entry["selectors"]) + "`"
                                    for entry in required.values()) + "." if required else "It requires none."))
-    elif (verb == "retry" and request["sha"] != required[key]["attempt"]["sha"]
-          and not follows(github.pushes(branch), request, required[key]["attempt"])):
-        # The head is no evidence here: its answer can be older than either
-        # commit. An attempt that is not shown to be older stays.
+    elif verb == "retry" and request["comment_id"] < required[key]["attempt"]["comment"]:
+        # Register jobs can run in another order than their comments were
+        # written. The comments decide, not the commits: a branch can return
+        # to an earlier commit, and GitHub can answer with an old head. A
+        # re-run of the current attempt has the same comment and registers.
         tested = required[key]["attempt"]["sha"]
-        record, reply = None, ("Nothing changed: this command read " + request["sha"][:12] + ", and " + selection
-                               + " already " + SENTENCES[requirement_state(required[key], tested)] + " " + tested[:12]
-                               + ", which is not known to be older. If " + request["sha"][:12] + " is the head, "
+        record, reply = None, ("Nothing changed: a later command already replaced this one, and " + selection + " "
+                               + SENTENCES[requirement_state(required[key], tested)] + " " + tested[:12]
+                               + ". This command read " + request["sha"][:12] + "; if that is the head, "
                                "repeat the command.")
     elif verb == "drop":
         record.update(op="drop")
