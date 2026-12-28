@@ -1,4 +1,4 @@
-//go:build integration && ci_optional && ci_batch_cephfs_kernel_mount
+//go:build integration && ci_optional && (ci_batch_cephfs_kernel_mount || ci_batch_cephfs_mixed_takeover)
 
 package cephfs_test
 
