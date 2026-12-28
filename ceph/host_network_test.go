@@ -11,10 +11,12 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
 	"github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/network"
@@ -375,6 +377,23 @@ func TestVerifyHostMonitorReadHonorsCallerDeadline(t *testing.T) {
 	err = verifyHostMonitor(ctx, "127.0.0.1", port)
 	if !errors.Is(err, ErrHostNetworkUnavailable) || !errors.Is(err, context.DeadlineExceeded) || time.Since(start) >= time.Second {
 		t.Fatalf("silent MON returned %v after %s", err, time.Since(start))
+	}
+}
+
+// The end of the probe can cut an attempt short. The error then also names
+// the failure of the attempt before it, which explains the wait.
+func TestProbeBannerKeepsTheFailureBeforeAnInterruptedAttempt(t *testing.T) {
+	ctx := clustertest.NewSignalDeadline(t.Context())
+	var attempts atomic.Int32
+	endpoint := bannerListener(t, func(net.Conn) {
+		// The first connection is closed without a banner.
+		if attempts.Add(1) == 2 {
+			ctx.Expire()
+		}
+	})
+	err := probeBanner(ctx, endpoint, monitorBanner, time.Minute)
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "no Ceph banner") || attempts.Load() != 2 {
+		t.Fatalf("after %d attempts: %v", attempts.Load(), err)
 	}
 }
 
