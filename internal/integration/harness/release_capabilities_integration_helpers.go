@@ -52,6 +52,10 @@ const (
 	// CapabilityRBDNamespaceMapping maps a mirrored RBD namespace to another
 	// name. Ceph 19 lacks this in rbd-mirror, cls_rbd and librbd.
 	CapabilityRBDNamespaceMapping capabilityID = "RBD remote namespace mapping"
+	// CapabilityRBDMirrorLastSnapshotBytes is the size of the last snapshot
+	// copy in an image's mirror status (Quincy 17.2.6). An older rbd-mirror
+	// reports only the mean of the last two copies, bytes_per_snapshot.
+	CapabilityRBDMirrorLastSnapshotBytes capabilityID = "rbd-mirror last_snapshot_bytes"
 	// CapabilityMessengerDump is the daemon command "messenger dump" (Ceph
 	// 20). Without it the native probes prove encryption from secure-only
 	// service modes and client debug_ms READY lines instead.
@@ -102,6 +106,11 @@ const (
 	// as minutes and M as months. An older one swaps them and has no repeat
 	// in months or years.
 	CapabilityCephFSScheduleMonths capabilityID = "snap-schedule repeat in months or years"
+	// CapabilityCephFSMirrorRootMode is a cephfs-mirror daemon that copies the
+	// mode of a mirrored directory itself (Quincy 17.2.7, Reef 18.2.1). An
+	// older one creates the destination directory with mode 0755 and only
+	// copies the modes of the entries below it.
+	CapabilityCephFSMirrorRootMode capabilityID = "cephfs-mirror copies the mirrored directory's mode"
 )
 
 // releaseCapability is one row of the shared expectation table. A contract
@@ -238,6 +247,11 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 		Detect:  detectRBDNamespaceMapping,
 		refusal: "needs Ceph 20 or later",
 	},
+	CapabilityRBDMirrorLastSnapshotBytes: {
+		ID:       CapabilityRBDMirrorLastSnapshotBytes,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: reefAll().quincyFrom(6),
+	},
 	CapabilityMessengerDump: {
 		ID:     CapabilityMessengerDump,
 		Detect: detectMessengerDump,
@@ -344,6 +358,11 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 		Releases: map[int]bool{19: true, 20: true, 21: true},
 		Observed: reefFrom(4).quincyFrom(8),
 		refusal:  "the snap_schedule module of this release cannot repeat",
+	},
+	CapabilityCephFSMirrorRootMode: {
+		ID:       CapabilityCephFSMirrorRootMode,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: reefFrom(1).quincyFrom(7),
 	},
 	CapabilityAlertsRecipientList: {
 		ID: CapabilityAlertsRecipientList,

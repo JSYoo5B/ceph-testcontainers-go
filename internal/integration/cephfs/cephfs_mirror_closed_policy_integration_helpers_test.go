@@ -6,13 +6,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
 	cephfsmirror "github.com/JSYoo5B/ceph-testcontainers-go/cephfs/mirror"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/testcontainers/testcontainers-go"
 )
 
@@ -31,23 +34,40 @@ func (c *cephFSMirrorCleanupFailure) Terminate(ctx context.Context, opts ...test
 	return c.Container.Terminate(ctx, opts...)
 }
 
-func cephFSCheckClosedPolicyAdmission(t *testing.T, ctx context.Context, mirror *cephfsmirror.Container, source, destination *ceph.Container, peerID string) {
+func cephFSCheckClosedPolicyAdmission(t *testing.T, ctx context.Context, mirror *cephfsmirror.Container, source, destination *ceph.Container, sourceFS *cephfs.Filesystem, peerID string) {
 	t.Helper()
+	const unregistered = "/closed-must-not-register"
+	// Releases without fs snapshot mirror ls keep the directory policy in the
+	// metadata pool, which can differ from what the MGR tracks in memory.
+	// dirmap, which every release has, checks the latter.
 	readPolicy := func() [2]any {
 		t.Helper()
 		var result [2]any
-		for i, command := range []string{"ls", "peer_list"} {
-			out, err := source.Ceph(ctx, "fs", "snapshot", "mirror", command, mirror.SourceFilesystem)
-			if err != nil {
-				t.Fatal(err)
-			}
+		directories, err := harness.CephFSDirectoryList(ctx, source, sourceFS)
+		if err != nil {
+			t.Fatal(err)
+		}
+		peers, err := source.Ceph(ctx, "fs", "snapshot", "mirror", "peer_list", mirror.SourceFilesystem)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, out := range [][]byte{directories, peers} {
 			if err := json.Unmarshal(out, &result[i]); err != nil {
 				t.Fatal(err)
+			}
+		}
+		for directory, tracked := range map[string]bool{"/federation": true, unregistered: false} {
+			_, err := source.Ceph(ctx, "fs", "snapshot", "mirror", "dirmap", mirror.SourceFilesystem, directory)
+			if tracked && err != nil || !tracked && !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("MGR mapping of %s: %v; want tracked=%t", directory, err, tracked)
 			}
 		}
 		return result
 	}
 	expected := readPolicy()
+	if peers, ok := expected[1].(map[string]any); !reflect.DeepEqual(expected[0], []any{"/federation"}) || !ok || len(peers) != 1 || peers[peerID] == nil {
+		t.Fatalf("native policy before the cleanup failure: %v; want /federation and peer %s", expected, peerID)
+	}
 	owned := slices.Clone(mirror.RegisteredDirectories())
 	daemon := mirror.Daemons()[0]
 	wrapped := &cephFSMirrorCleanupFailure{Container: daemon.Container, fail: true}
@@ -65,10 +85,10 @@ func cephFSCheckClosedPolicyAdmission(t *testing.T, ctx context.Context, mirror 
 			}
 		}
 		mutations := map[string]func() error{
-			"add":            func() error { return mirror.AddDirectory(ctx, "/closed-must-not-register") },
+			"add":            func() error { return mirror.AddDirectory(ctx, unregistered) },
 			"remove":         func() error { return mirror.RemoveDirectory(ctx, "/federation") },
 			"peer":           func() error { return mirror.RemovePeer(ctx, peerID) },
-			"tracked-add":    func() error { _, err := mirror.BeginDirectoryAddition(ctx, "/closed-must-not-register"); return err },
+			"tracked-add":    func() error { _, err := mirror.BeginDirectoryAddition(ctx, unregistered); return err },
 			"tracked-remove": func() error { _, err := mirror.BeginDirectoryRemoval(ctx, "/federation"); return err },
 			"tracked-peer":   func() error { _, err := mirror.BeginPeerRemoval(ctx, peerID); return err },
 		}

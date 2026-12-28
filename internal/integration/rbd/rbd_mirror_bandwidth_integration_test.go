@@ -35,6 +35,7 @@ const (
 // mirror status description, with the fields that rbd-mirror adds while it
 // syncs a snapshot.
 type rbdMirrorSyncStatus struct {
+	rbdMirrorSnapshotBytes
 	State              string
 	Remote             int64    `json:"remote_snapshot_timestamp"`
 	Local              int64    `json:"local_snapshot_timestamp"`
@@ -42,8 +43,7 @@ type rbdMirrorSyncStatus struct {
 	SyncingPercent     *int64   `json:"syncing_percent"`
 	BytesPerSecond     *float64 `json:"bytes_per_second"`
 	SecondsUntilSynced *int64   `json:"seconds_until_synced"`
-	LastSnapshotBytes  int64    `json:"last_snapshot_bytes"`
-	LastSyncSeconds    int64    `json:"last_snapshot_sync_seconds"`
+	LastSyncSeconds    *int64   `json:"last_snapshot_sync_seconds"`
 	ReplayState        string   `json:"replay_state"`
 	LastUpdate         string
 }
@@ -58,6 +58,9 @@ func (s rbdMirrorSyncStatus) String() string {
 	}
 	if s.SecondsUntilSynced != nil {
 		out += fmt.Sprintf(" eta=%ds", *s.SecondsUntilSynced)
+	}
+	if s.LastSyncSeconds != nil {
+		out += fmt.Sprintf(" last_sync=%ds", *s.LastSyncSeconds)
 	}
 	return out + " updated " + s.LastUpdate
 }
@@ -310,16 +313,17 @@ func testRBDMirrorBandwidthCatchUp(t *testing.T) {
 	}
 	final := reported.Value
 	reportedAfter := time.Since(restored)
-	if final.State != "up+replaying" || final.ReplayState != "idle" || final.LastSnapshotBytes != rbdMirrorBandwidthImageSize {
-		t.Fatalf("after the catch-up: %v, %d bytes copied; want idle with %d bytes", final, final.LastSnapshotBytes, rbdMirrorBandwidthImageSize)
+	copied, err := final.copied(baseline.rbdMirrorSnapshotBytes, int64(len(before)), harness.CapabilitySupported(t, ctx, source, harness.CapabilityRBDMirrorLastSnapshotBytes))
+	if err != nil || final.State != "up+replaying" || final.ReplayState != "idle" || copied != rbdMirrorBandwidthImageSize {
+		t.Fatalf("after the catch-up: %v, %v, %d bytes copied, %v; want idle with %d bytes", final, final.rbdMirrorSnapshotBytes, copied, err, rbdMirrorBandwidthImageSize)
 	}
 
 	var trace []string
 	for _, sample := range samples {
 		trace = append(trace, fmt.Sprintf("%d%% at %s", *sample.status.SyncingPercent, sample.elapsed.Round(time.Second)))
 	}
-	t.Logf("RBD_MIRROR_BANDWIDTH_RECEIPT osd.%d sent rbd-mirror %s (%s) %d bytes in %d packets through %v (drops %d, overlimits %d) on the source network; the source client read %d bytes through the same OSD in %.2fs (%.2f MB/s); for %s the daemon synced snapshot %d (local %d): %s (%v), the destination's SHA-256 %s; %s after the restore the destination's SHA-256 was %s, and %s after it the status reported %v, %d bytes copied in a %ds sync",
+	t.Logf("RBD_MIRROR_BANDWIDTH_RECEIPT osd.%d sent rbd-mirror %s (%s) %d bytes in %d packets through %v (drops %d, overlimits %d) on the source network; the source client read %d bytes through the same OSD in %.2fs (%.2f MB/s); for %s the daemon synced snapshot %d (local %d): %s (%v), the destination's SHA-256 %s; %s after the restore the destination's SHA-256 was %s, and %s after it the status reported %v, %d bytes copied",
 		osd.ID, daemon.DaemonName, peer, sent, limited.Packets-applied.Packets, limit.Rate, limited.Drops-applied.Drops, limited.Overlimits-applied.Overlimits,
 		rbdMirrorBandwidthImageSize, controlSeconds, controlRate/1e6, limitedFor.Round(time.Second), last.status.Remote, baseline.Local,
-		strings.Join(trace, ", "), last.status, backlogSHA, catchUp.Round(time.Second), afterSHA, reportedAfter.Round(time.Second), final, final.LastSnapshotBytes, final.LastSyncSeconds)
+		strings.Join(trace, ", "), last.status, backlogSHA, catchUp.Round(time.Second), afterSHA, reportedAfter.Round(time.Second), final, copied)
 }

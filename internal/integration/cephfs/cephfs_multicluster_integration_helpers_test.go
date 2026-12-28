@@ -99,7 +99,7 @@ func runMultiClusterCephFSSnapshotMirrorAndBackup(t *testing.T, opts ...testcont
 	}
 	harness.CephFSAssertObservedIdentity(t, initialStatus, expected, "/federation")
 	cephFSWaitForRemoteSnapshot(t, ctx, destinationClient, destinationFS.FilesystemName, "backup-1", true)
-	fsCommand(destinationClient, destinationFS.FilesystemName, "verify-mirror", "/federation/.snap/backup-1", "/tmp/cephfs-backup-1.json")
+	fsCommand(destinationClient, destinationFS.FilesystemName, harness.CephFSVerifyMirror(t, ctx, source, "backup-1", "/tmp/cephfs-backup-1.json")...)
 	t.Log("native cephfs-mirror: first snapshot reached the destination; content, names, symlink, modes and owners checked separately from user xattrs")
 
 	daemon := mirror.Daemons()[0]
@@ -144,8 +144,8 @@ func runMultiClusterCephFSSnapshotMirrorAndBackup(t *testing.T, opts ...testcont
 	}
 	harness.CephFSWaitObservedSnapshot(t, ctx, mirror, sourceClient, "/tmp/cephfs-intercluster.py", expected, "/federation", snapshot2)
 	cephFSWaitForRemoteSnapshot(t, ctx, destinationClient, destinationFS.FilesystemName, "backup-2", true)
-	fsCommand(destinationClient, destinationFS.FilesystemName, "verify-mirror", "/federation/.snap/backup-1", "/tmp/cephfs-backup-1.json")
-	fsCommand(destinationClient, destinationFS.FilesystemName, "verify-mirror", "/federation/.snap/backup-2", "/tmp/cephfs-backup-2.json")
+	fsCommand(destinationClient, destinationFS.FilesystemName, harness.CephFSVerifyMirror(t, ctx, source, "backup-1", "/tmp/cephfs-backup-1.json")...)
+	fsCommand(destinationClient, destinationFS.FilesystemName, harness.CephFSVerifyMirror(t, ctx, source, "backup-2", "/tmp/cephfs-backup-2.json")...)
 	t.Log("native cephfs-mirror restart: caught up changed bytes, deleted file, renamed file and new file; old snapshot retained its original data; user xattr differences reported explicitly")
 	restarted := readCephFSPeerCounters(t, ctx, daemon, expected)
 	if restarted.StartedAt == initialCounters.StartedAt || restarted.SnapshotsSynced == 0 {
@@ -173,14 +173,14 @@ func runMultiClusterCephFSSnapshotMirrorAndBackup(t *testing.T, opts ...testcont
 		t.Fatal(err)
 	}
 	cephFSAssertSnapshotRemainsAbsent(t, ctx, destinationClient, destinationFS.FilesystemName, "backup-3", 10*time.Second)
-	fsCommand(destinationClient, destinationFS.FilesystemName, "verify-mirror", "/federation/.snap/backup-2", "/tmp/cephfs-backup-2.json")
+	fsCommand(destinationClient, destinationFS.FilesystemName, harness.CephFSVerifyMirror(t, ctx, source, "backup-2", "/tmp/cephfs-backup-2.json")...)
 	if err := mirror.AddDirectory(ctx, "/federation"); err != nil {
 		t.Fatal(err)
 	}
 	harness.CephFSWaitForDaemonPolicy(t, ctx, source, mirror, 1, "")
 	harness.CephFSWaitObservedSnapshot(t, ctx, mirror, sourceClient, "/tmp/cephfs-intercluster.py", expected, "/federation", snapshot3)
 	cephFSWaitForRemoteSnapshot(t, ctx, destinationClient, destinationFS.FilesystemName, "backup-3", true)
-	fsCommand(destinationClient, destinationFS.FilesystemName, "verify-mirror", "/federation/.snap/backup-3", "/tmp/cephfs-backup-3.json")
+	fsCommand(destinationClient, destinationFS.FilesystemName, harness.CephFSVerifyMirror(t, ctx, source, "backup-3", "/tmp/cephfs-backup-3.json")...)
 	t.Log("native CephFS directory membership: unregister stopped new snapshot delivery for 10s, existing destination data survived, re-register caught up snapshot and new bytes")
 
 	// Removing the peer is independent of directory membership. The old UUID
@@ -207,8 +207,8 @@ func runMultiClusterCephFSSnapshotMirrorAndBackup(t *testing.T, opts ...testcont
 		t.Fatal(err)
 	}
 	cephFSAssertSnapshotRemainsAbsent(t, ctx, destinationClient, destinationFS.FilesystemName, "backup-4", 10*time.Second)
-	fsCommand(destinationClient, destinationFS.FilesystemName, "verify-mirror", "/federation/.snap/backup-2", "/tmp/cephfs-backup-2.json")
-	fsCommand(destinationClient, destinationFS.FilesystemName, "verify-mirror", "/federation/.snap/backup-3", "/tmp/cephfs-backup-3.json")
+	fsCommand(destinationClient, destinationFS.FilesystemName, harness.CephFSVerifyMirror(t, ctx, source, "backup-2", "/tmp/cephfs-backup-2.json")...)
+	fsCommand(destinationClient, destinationFS.FilesystemName, harness.CephFSVerifyMirror(t, ctx, source, "backup-3", "/tmp/cephfs-backup-3.json")...)
 	newPeer, err := mirror.RebootstrapPeer(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -225,8 +225,8 @@ func runMultiClusterCephFSSnapshotMirrorAndBackup(t *testing.T, opts ...testcont
 	expected.PeerID = newPeer
 	harness.CephFSWaitObservedSnapshot(t, ctx, mirror, sourceClient, "/tmp/cephfs-intercluster.py", expected, "/federation", snapshot4)
 	cephFSWaitForRemoteSnapshot(t, ctx, destinationClient, destinationFS.FilesystemName, "backup-4", true)
-	fsCommand(destinationClient, destinationFS.FilesystemName, "verify-mirror", "/federation/.snap/backup-4", "/tmp/cephfs-backup-4.json")
-	fsCommand(destinationClient, destinationFS.FilesystemName, "verify-mirror", "/federation/.snap/backup-3", "/tmp/cephfs-backup-3.json")
+	fsCommand(destinationClient, destinationFS.FilesystemName, harness.CephFSVerifyMirror(t, ctx, source, "backup-4", "/tmp/cephfs-backup-4.json")...)
+	fsCommand(destinationClient, destinationFS.FilesystemName, harness.CephFSVerifyMirror(t, ctx, source, "backup-3", "/tmp/cephfs-backup-3.json")...)
 	if _, err := daemon.PeerCounters(ctx, removedPeer); err == nil {
 		t.Fatal("rebootstrap accepted stale peer UUID")
 	}
@@ -241,8 +241,8 @@ func runMultiClusterCephFSSnapshotMirrorAndBackup(t *testing.T, opts ...testcont
 		t.Fatal(err)
 	}
 	harness.StopMultiClusterSource(t, ctx, source)
-	fsCommand(destinationClient, destinationFS.FilesystemName, "verify-mirror", "/federation/.snap/backup-2", "/tmp/cephfs-backup-2.json")
-	fsCommand(destinationClient, destinationFS.FilesystemName, "verify-mirror", "/federation/.snap/backup-4", "/tmp/cephfs-backup-4.json")
+	fsCommand(destinationClient, destinationFS.FilesystemName, harness.CephFSVerifyMirror(t, ctx, source, "backup-2", "/tmp/cephfs-backup-2.json")...)
+	fsCommand(destinationClient, destinationFS.FilesystemName, harness.CephFSVerifyMirror(t, ctx, source, "backup-4", "/tmp/cephfs-backup-4.json")...)
 	fsCommand(destinationClient, destinationFS.FilesystemName, "verify", "/restored", "/tmp/cephfs-backup-1.json")
 	t.Log("source MON/MDS/OSDs stopped: fresh destination userspace sessions still read the mirrored snapshot and separately restored backup after destination OSD replacement")
 }
