@@ -38,12 +38,12 @@ class Rules(unittest.TestCase):
         self.live[first]["rules"].pop()
         del self.live[second]
         self.live[git_flow.PREFIX + "old"] = {"id": 50}
-        with self.assertRaisesRegex(ValueError, "PUT .*POST .*DELETE Git Flow / old"):
+        with self.assertRaisesRegex(ValueError, "POST .*PUT .*DELETE Git Flow / old"):
             git_flow.main(["verify"])
         git_flow.main(["plan"])
         self.assertEqual(self.writes, [])
         git_flow.main(["apply"])
-        self.assertEqual([method for method, _, _ in self.writes], ["PUT", "POST", "DELETE"])
+        self.assertEqual([method for method, _, _ in self.writes], ["POST", "PUT", "DELETE"])
         git_flow.main(["verify"])
 
     def test_a_line_opens_at_its_latest_release(self):

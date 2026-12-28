@@ -111,8 +111,8 @@ def opened_lines(rules):
 
 
 def differences(rules, wanted):
-    """[(method, path, body)] that makes the rules equal. Removals come last,
-    so that a branch is never less protected on the way."""
+    """[(method, path, body)] that makes the rules equal. New rules come first and
+    removals last, so that a branch is never less protected on the way."""
     steps = []
     for rule in wanted:
         current = rules.get(rule["name"])
@@ -120,6 +120,7 @@ def differences(rules, wanted):
             steps.append(("POST", "rulesets", rule))
         elif not covers(current, rule):
             steps.append(("PUT", "rulesets/%d" % current["id"], rule))
+    steps.sort(key=lambda step: step[0] != "POST")
     names = {rule["name"] for rule in wanted}
     return steps + [("DELETE", "rulesets/%d" % rule["id"], {"name": name})
                     for name, rule in rules.items() if name not in names]
