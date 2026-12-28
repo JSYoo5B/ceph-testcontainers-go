@@ -111,6 +111,8 @@ func testStretchSplit(t *testing.T) {
 		t.Fatalf("restored router state %v, want %v", got, baseline)
 	}
 	sweep("restored", false, false)
+	// The PGs can stay clean throughout a split while a MON is still electing.
+	waitQuorumNames(t, ctx, cluster, "a", "b", "c")
 	waitStretchReady(t, ctx, obs)
 	checkStretchQuorum(t, ctx, cluster, obs, "abc")
 }
