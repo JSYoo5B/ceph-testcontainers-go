@@ -39,7 +39,7 @@ type blockChainState struct {
 
 // blockEnv is one cluster whose only OSD runs on the keeper's mapping, and an
 // unused control mapping of the same kind. control changes the mapping's
-// table (block_device_control_helpers_test.go).
+// table (osd_block_device_control_helpers_test.go).
 type blockEnv struct {
 	*logicalEnv
 	keeper      testcontainers.Container

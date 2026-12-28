@@ -291,7 +291,7 @@ See the Ceph [STS](https://docs.ceph.com/en/tentacle/radosgw/STS/) and
 
 ## Exchange a Keycloak token for an S3 session
 
-[WebIdentity test](../../internal/integration/rgw/rgw_web_identity_integration_helpers_test.go)
+[WebIdentity test](../../internal/integration/rgw/user_web_identity_integration_helpers_test.go)
 runs a private Keycloak 26.8.4 realm and a separate AWS SDK process. Use
 development mode and HTTP only on an isolated test network.
 

@@ -9,7 +9,7 @@ import (
 )
 
 // These fixtures are synthetic. They follow the field representations in the
-// pinned Ceph dump code (see cephfs_snaprealm_context_helpers_test.go), not a
+// pinned Ceph dump code (see snaprealm_context_helpers_test.go), not a
 // captured native dump. They prove the parser and the derivation arithmetic
 // without a cluster; they say nothing about what a running client reports.
 

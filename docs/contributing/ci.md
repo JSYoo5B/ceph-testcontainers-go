@@ -10,7 +10,7 @@ Tests are found by file name and chosen by test name or directory. One script,
 `.github/scripts/tests.py`, does both, in CI and on your machine:
 
 1. A workflow decides which tests to run, on which Ceph release.
-2. `tests.py plan` splits them into jobs of about 25 minutes.
+2. `tests.py plan` splits them into jobs of about 30 minutes, by topic.
 3. Each job runs `tests.py share`, which pulls the images, runs `go test` and
    reports what failed.
 
@@ -41,7 +41,7 @@ A pull request to `develop` uses the first of the
 | Changed path | Tests |
 | --- | --- |
 | Any code | Smoke: one short test per product |
-| `<topic>_integration_test.go`, `<topic>_helpers_test.go` | Also the tests in files that start with `<topic>` |
+| `osd_policy_integration_test.go`, `osd_policy_helpers_test.go` | Also the tests in files that start with `osd_policy` |
 | Other code of an area (`rgw`, `rbd`, `cephfs`) | Also every test of that area |
 | Any other library code | Also every test of the `cluster` area |
 | Workflows, scripts, internal tools, unit tests | Only smoke |
@@ -98,12 +98,11 @@ other record, so deleting or editing a command changes what is required.
 The name of a job says what it ran:
 
 ```text
-Tests / Ceph 20.2.6 / rgw sync +5 more
+Tests / Ceph 20.2.6 / rgw sync 2
 ```
 
-These are tests on Ceph 20.2.6 from the area `rgw`. Most are in files that start
-with `sync` or `rgw_sync`, and five are in the files next to them. A number, as
-in `cluster osd 2`, means that the tests of one topic fill several jobs.
+These are tests on Ceph 20.2.6 from files named `sync_*` in the directory `rgw`,
+the second job of that topic.
 
 Open the failed job. Its annotation names the test, and the job summary shows
 the end of the test's output and the command that runs it again:
@@ -126,7 +125,7 @@ passes on the second attempt is flaky and needs an issue.
 ### Failure archives
 
 Each job saves an artifact with its own name, such as
-`Ceph 20.2.6 rgw sync +5 more`. It holds `results.json` with the result and time of every test. A failed test that
+`Ceph 20.2.6 rgw sync 2`. It holds `results.json` with the result and time of every test. A failed test that
 archives its cluster (`finalize.TerminateOnCleanup` with `Archive`) also leaves
 its files there, under `_artifacts/<package>/<test>/`: diagnostics, crash
 metadata and a manifest that says what was collected. Nothing is archived when

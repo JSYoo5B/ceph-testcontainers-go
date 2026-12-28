@@ -79,17 +79,17 @@ class Splitting(unittest.TestCase):
     def setUp(self):
         self.tests = {name: tests.Test(name, path) for name, path in {
             "TestA": "internal/integration/osd_a_integration_test.go", "TestB": "internal/integration/osd_b_integration_test.go",
-            "TestC": "internal/integration/pool_integration_test.go", "TestR": "internal/integration/rgw/rgw_sync_manual_test.go",
+            "TestC": "internal/integration/pool_integration_test.go", "TestR": "internal/integration/rgw/sync_manual_test.go",
         }.items()}
 
     def split(self, seconds, **options):
         return tests.split(list(self.tests), self.tests, seconds, "20.2.6", **options)
 
-    def test_every_test_is_in_one_share_of_its_area(self):
-        shares = self.split({"TestA": 1400, "TestB": 800, "TestC": 700, "TestR": 60})
+    def test_every_topic_has_its_own_shares(self):
+        shares = self.split({"TestA": 1700, "TestB": 800, "TestC": 700, "TestR": 60})
         self.assertEqual([(share["name"], share["tests"], share["manual"]) for share in shares],
-                         [("cluster osd", "TestA", False), ("cluster osd 2 +1 more", "TestB TestC", False),
-                          ("rgw sync", "TestR", True)])
+                         [("cluster osd 1", "TestA", False), ("cluster osd 2", "TestB", False),
+                          ("cluster pool", "TestC", False), ("rgw sync", "TestR", True)])
 
     def test_a_long_test_leaves_no_empty_share(self):
         shares = self.split({"TestA": 9000, "TestB": 1, "TestC": 1, "TestR": 1})
@@ -108,7 +108,7 @@ class Splitting(unittest.TestCase):
         found = tests.find_tests()
         names = [share["name"] for share in tests.split(tests.select(["all"], found), found, {}, "20.2.6")]
         self.assertEqual(len(names), len(set(names)))
-        self.assertLessEqual(max(map(len, names)), 40)
+        self.assertLessEqual(max(map(len, names)), 25)
 
     def test_a_missing_ledger_is_not_an_error(self):
         self.assertEqual(tests.load_seconds(None), {})

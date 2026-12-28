@@ -407,7 +407,10 @@ in one area does not edit or rebuild the others. Cross-build
 characterizations and upstream bug reproducers go to another repository; see
 [Experiments](#experiments).
 
-Name the file `<topic>_integration_test.go` and start each test with its gate:
+The first word of the file name is its topic, such as `osd`, `messenger` or
+`mirror`. CI runs the tests of a topic together and names the job after it, so
+use a topic that exists (`ls`) unless none fits. Name the file
+`<topic>_<subject>_integration_test.go` and start each test with its gate:
 
 ```golang
 package integration_test
@@ -421,9 +424,9 @@ func TestMyFeature(t *testing.T) {
 }
 ```
 
-That is all CI needs. Helpers of one topic go to `<topic>_helpers_test.go`
-beside it: a pull request that changes either file runs the tests of that
-topic. Docker-free tests of the helpers go to `<topic>_fixture_test.go`. Test
+That is all CI needs. Its helpers go to `<topic>_<subject>_helpers_test.go`
+beside it: a pull request that changes either file runs these tests. Docker-free
+tests of the helpers go to `<topic>_<subject>_fixture_test.go`. Test
 names are unique in the repository, because CI finds a test by its name.
 
 Code that tests of more than one of these packages call lives in
@@ -444,7 +447,7 @@ the release refuses an operation, assert the refusal instead (see
 ### Manual tests
 
 A test that needs a prepared host, or that is too long for every day, goes to
-`<topic>_manual_test.go` and starts with `testgate.Manual(t)`. It runs only
+`<topic>_<subject>_manual_test.go` and starts with `testgate.Manual(t)`. It runs only
 when someone names it, so say in its comment what the host needs and check for
 it before starting a cluster. Prefer an automatic test: nobody notices when a
 manual one stops working.
@@ -455,7 +458,7 @@ Every test starts and terminates its own cluster.
 A `testify/suite` may serve several cases from one cluster when they need the
 same topology, create and name their own resources, change no daemon and
 restore what they override. `TestRADOSPoolCases`
-(`rados_pool_suite_integration_test.go`) is the example: one single-OSD
+(`client_rados_pool_suite_integration_test.go`) is the example: one single-OSD
 cluster per network mode for the pool-level RADOS cases.
 
 - `SetupSuite` starts the cluster under the suite's test, so its cleanup ends

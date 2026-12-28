@@ -51,7 +51,7 @@ REPLICATION = re.compile(r"mirror|multisite|multicluster")
 
 RUNNER = "ubuntu-24.04"
 RUNNERS = 32              # at once; the account has 40, for every repository
-SHARE_MINUTES = 25        # test time per runner; two tests run at once
+SHARE_MINUTES = 30        # test time per runner; two tests run at once
 UNKNOWN_SECONDS = 120     # a test that no recorded run has timed
 GO_TIMEOUT = "100m"       # below the job timeout of run-tests.yml
 NOT_APPLICABLE = "not applicable: "  # the only reason to skip that CI accepts
@@ -65,8 +65,7 @@ class Test:
         self.package = "./" + str(Path(path).parent)
         self.manual = path.endswith("_manual_test.go")
         self.area = area_of(path)
-        # The first word of the file name behind the area: rgw/rgw_sync_x_integration_test.go is "sync".
-        self.topic = next(word for word in Path(path).name.split("_") if word != self.area)
+        self.topic = Path(path).name.split("_")[0]  # osd_fullness_integration_test.go is about osd
 
 
 @functools.cache
@@ -161,25 +160,22 @@ def load_seconds(path):
 
 
 def split(names, tests, seconds, release, network="", source="pruned", runner=RUNNER):
-    """Shares of about SHARE_MINUTES, each from one area, in the order of the files.
-    "rgw sync +5 more" holds mostly rgw/sync_*.go or rgw/rgw_sync_*.go."""
-    shares, used = [], collections.Counter()
-    for area in sorted({tests[name].area for name in names}):
-        ordered = sorted((name for name in names if tests[name].area == area), key=lambda name: (tests[name].path, name))
-        cost = {name: seconds.get(name, UNKNOWN_SECONDS) for name in ordered}
-        total, before, parts = sum(cost.values()), 0, {}
-        count = max(1, math.ceil(total / 60 / SHARE_MINUTES))
-        for name in ordered:  # the middle of a test decides its share
-            parts.setdefault(int((before + cost[name] / 2) * count / total), []).append(name)
-            before += cost[name]
-        for members in parts.values():
-            (topic, most), = collections.Counter(tests[name].topic for name in members).most_common(1)
-            label = "%s %s" % (area, topic)
-            used[label] += 1
-            label += " %d" % used[label] if used[label] > 1 else ""
-            label += " +%d more" % (len(members) - most) if len(members) > most else ""
-            shares.append(share(members, label, release, network, source, runner,
-                                manual=any(tests[name].manual for name in members)))
+    """One share for each topic, such as "rgw sync". A topic of more than
+    SHARE_MINUTES gets several: "rgw sync 1", "rgw sync 2"."""
+    topics = collections.defaultdict(list)
+    for name in sorted(names, key=lambda name: (tests[name].path, name)):
+        topics[tests[name].area + " " + tests[name].topic].append(name)
+    shares = []
+    for label, members in sorted(topics.items()):
+        cost = {name: seconds.get(name, UNKNOWN_SECONDS) for name in members}
+        count = max(1, math.ceil(sum(cost.values()) / 60 / SHARE_MINUTES))
+        parts = [[] for _ in range(count)]
+        for name in sorted(members, key=cost.get, reverse=True):  # the longest first, each to the shortest part
+            min(parts, key=lambda part: sum(cost[other] for other in part)).append(name)
+        parts = [part for part in parts if part]
+        for number, part in enumerate(parts, 1):
+            shares.append(share(part, label + (" %d" % number if len(parts) > 1 else ""), release, network, source,
+                                runner, manual=any(tests[name].manual for name in part)))
     return shares
 
 
