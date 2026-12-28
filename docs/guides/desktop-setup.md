@@ -415,6 +415,9 @@ The profiles that carry these features, all with the resources of
 | `kernel-clients` | `libceph`, `krbd`, `cephfs-kernel` | `rbd/krbd`, `cephfs/kernelmount`, the `krbd_fixture`, `krbd_filesystem`, `cephfs_kernel_mount`, `kernel_client_recovery` and `desktop_kernel_clients` batches |
 | `ci-parity` | `netem`, `prio`, `u32`, `packet`, `loop`, `dm` | an ordinary CI batch |
 
+For `cephfs_mixed_takeover`, use `--profile kernel-clients --kernel-feature fuse` to check both kernel capabilities.
+The FUSE container also needs [device access and mount permissions](../contributing/testing.md#cephfs-mount-prerequisites).
+
 No shipped profile sets a kernel parameter: nothing in the fixtures, tests or
 documentation of this repository depends on a global sysctl. The routers of
 the zone boundary fixture set `net.ipv4.ip_forward` in their own network
