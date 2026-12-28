@@ -84,7 +84,7 @@ per line:
 - A command with a mistake is refused as a whole, with the reason in a reply.
 - Each selection and release has its own commit status that links to its run:
   `ci run: rgw on 20.2.6`, or `ci require: rgw on 20.2.6` if it is required.
-  The first never changes the second.
+  A passing `ci run` never satisfies a `ci require`.
 - Pull requests from forks get no `/ci` run.
 
 The status `Required requested CI` is part of the branch rules. It passes when
