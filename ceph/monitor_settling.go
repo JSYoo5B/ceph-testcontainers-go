@@ -230,26 +230,47 @@ func (m monitorSettling) sessions(ctx context.Context, mon monitorRoute) ([]byte
 }
 
 // waitSessionsClosed returns once mon lists no session of a client
-// with one of nonces.
+// with one of nonces. When ctx ends the wait, the error names the open session
+// that the last complete listing showed and the failure of a later listing. A
+// listing that the approaching end of ctx cut short, or that its supervisor
+// stopped shortly before, therefore does not hide what the wait was for.
 func (m monitorSettling) waitSessionsClosed(ctx context.Context, mon monitorRoute, nonces map[uint64]bool) error {
+	// open is set once a complete listing showed a session, and failed is the
+	// failure of the last listing after it. refused is the failure before
+	// failed when only a time limit ended the listings since.
+	var open, refused, failed error
 	for {
 		out, err := m.sessions(ctx, mon)
 		var sessions []uint64
 		if err == nil {
-			if sessions, err = monsession.Nonces(out); err == nil {
-				open := false
-				for _, nonce := range sessions {
-					open = open || nonces[nonce]
-				}
-				if !open {
-					return nil
-				}
-				err = errors.New("a stopped client still has a session")
+			sessions, err = monsession.Nonces(out)
+		}
+		switch {
+		case err == nil:
+			if !slices.ContainsFunc(sessions, func(nonce uint64) bool { return nonces[nonce] }) {
+				return nil
 			}
+			open, refused, failed = errors.New("a stopped client still has a session"), nil, nil
+		case waitEnded(ctx) || errors.Is(err, context.DeadlineExceeded):
+			if refused == nil || !errors.Is(failed, context.DeadlineExceeded) {
+				refused = failed
+			}
+			failed = err
+		default:
+			refused, failed = nil, err
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("wait for mon.%s to close the sessions of stopped clients: %w", mon.name, errors.Join(ctx.Err(), err))
+			if refused != nil {
+				// Only the text of the earlier failure is kept: it can be a
+				// timeout of its own, which must not make a canceled wait
+				// match context.DeadlineExceeded.
+				failed = fmt.Errorf("%v; then %w", refused, failed)
+			}
+			if open != nil && failed != nil {
+				failed = fmt.Errorf("a later session listing failed: %w", failed)
+			}
+			return fmt.Errorf("wait for mon.%s to close the sessions of stopped clients: %w", mon.name, errors.Join(ctx.Err(), open, failed))
 		case <-time.After(200 * time.Millisecond):
 		}
 	}

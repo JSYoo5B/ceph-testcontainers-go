@@ -299,13 +299,15 @@ func (h *PGPrimaryOverrideHandle) waitReady(ctx context.Context) error {
 
 // waitPGPrimaryReady polls ready until it reports true. A *pgPrimaryFinal
 // error ends the wait at once; any other error, and a false report without
-// one, is the latest reason and is named when ctx ends the wait. An ended ctx
-// starts no observation, and a match observed while ctx ended is not a
+// one, is the latest reason and is named when ctx ends the wait. An error of
+// the observation during which ctx ended follows the reason before it. An ended
+// ctx starts no observation, and a match observed while ctx ended is not a
 // success.
 func waitPGPrimaryReady(ctx context.Context, pg PGID, osd int, interval time.Duration, ready func(context.Context) (bool, error)) error {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
-	last := errors.New("no readiness observation ran")
+	unobserved := errors.New("no readiness observation ran")
+	last := unobserved
 	ended := func() error {
 		return errors.Join(ctx.Err(), fmt.Errorf("PG %s did not report osd.%d as its serving acting primary: %w", pg, osd, last))
 	}
@@ -319,6 +321,11 @@ func waitPGPrimaryReady(ctx context.Context, pg PGID, osd int, interval time.Dur
 			var final *pgPrimaryFinal
 			if errors.As(err, &final) {
 				return final.err
+			}
+			if waitEnded(ctx) && last != unobserved {
+				// Only the text is kept: an observation can time out on its
+				// own, and a canceled wait must not match that.
+				err = fmt.Errorf("%v; then %w", last, err)
 			}
 			last = err
 		case ok:

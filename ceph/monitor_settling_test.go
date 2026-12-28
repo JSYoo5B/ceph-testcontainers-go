@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
@@ -156,6 +157,115 @@ func TestMonitorSettlingRequiresCompleteSessionEvidence(t *testing.T) {
 				t.Fatalf("valid empty observation did not recover: %v", err)
 			}
 		})
+	}
+}
+
+// lateDeadlineContext has a deadline that passes before the context ends.
+type lateDeadlineContext struct {
+	context.Context
+	deadline time.Time
+}
+
+func (c lateDeadlineContext) Deadline() (time.Time, bool) { return c.deadline, true }
+
+// lateDeadline returns a context whose deadline passes after d but whose timer
+// runs only 50 ms later, as one that the runtime delays. Use it in a synctest
+// bubble, whose clock keeps the two apart.
+func lateDeadline(parent context.Context, d time.Duration) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithTimeout(parent, d+50*time.Millisecond)
+	return lateDeadlineContext{ctx, time.Now().Add(d)}, cancel
+}
+
+// failAtDeadline waits for the deadline of a lateDeadline context and returns
+// what an operation that applies the deadline itself does, before ctx ends.
+func failAtDeadline(ctx context.Context) error {
+	deadline, _ := ctx.Deadline()
+	time.Sleep(time.Until(deadline))
+	return context.DeadlineExceeded
+}
+
+// The end of ctx can fall in the pause between two session listings or in a
+// listing. Either way the error names the open session that the last complete
+// listing showed, never one that no listing showed, and matches only the
+// context error that ended the wait. The bubble's clock places the end.
+func TestSessionWaitKeepsItsLastObservation(t *testing.T) {
+	type listing func(ctx context.Context) ([]byte, error)
+	open := func(context.Context) ([]byte, error) {
+		return []byte(`[{"entity_name":"client.admin","con_type":"client","global_id":7,"addrs":{"addrvec":[{"nonce":7}]}}]`), nil
+	}
+	interrupted := func(ctx context.Context) ([]byte, error) { <-ctx.Done(); return nil, ctx.Err() }
+	refused := func(context.Context) ([]byte, error) { return nil, errors.New("the MON refused the listing") }
+	// The supervisor stops a command shortly before the caller's deadline, so
+	// ctx has not ended yet when this error arrives.
+	stopped := func(context.Context) ([]byte, error) {
+		time.Sleep(50 * time.Millisecond)
+		return nil, &supervised.ProcessTimeoutError{Label: "key rotation", ExitCode: -9}
+	}
+	// The deadline has passed, but the timer of ctx runs only later.
+	early := func(ctx context.Context) ([]byte, error) { return nil, failAtDeadline(ctx) }
+	const session, later = "still has a session", "a later session listing failed"
+	timedOut := map[string]bool{"ends after the supervisor stopped one": true, "ends after a refusal and a stopped one": true}
+	for name, tc := range map[string]struct {
+		listings     []listing
+		want, absent []string
+	}{
+		"ends in the pause":                         {[]listing{open, open}, []string{session}, []string{later}},
+		"ends in a listing":                         {[]listing{open, interrupted}, []string{session, later}, nil},
+		"ends after the supervisor stopped one":     {[]listing{open, stopped}, []string{session, later, "process timed out"}, nil},
+		"ends in the pause after a failure":         {[]listing{open, refused}, []string{session, later, "refused the listing"}, nil},
+		"ends in the first listing":                 {[]listing{interrupted}, nil, []string{session, later}},
+		"ends in a listing after only a failure":    {[]listing{refused, interrupted}, []string{"refused the listing"}, []string{session, later}},
+		"ends in a listing after only a timeout":    {[]listing{stopped, interrupted}, []string{"process timed out"}, []string{session, later}},
+		"ends in a listing before ctx reports it":   {[]listing{refused, early}, []string{"refused the listing"}, []string{session, later}},
+		"ends after a refusal and a stopped one":    {[]listing{refused, stopped}, []string{"refused the listing", "process timed out"}, []string{session, later}},
+		"ends in the pause after a cleared failure": {[]listing{refused, open}, []string{session}, []string{"refused the listing", later}},
+	} {
+		for _, cancels := range []bool{false, true} {
+			if cancels && name == "ends in a listing before ctx reports it" {
+				continue // A cancellation has no deadline to pass.
+			}
+			t.Run(fmt.Sprintf("%s/cancel=%t", name, cancels), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					// The second listing starts at 200 ms, or at 250 ms after a
+					// slow first one, and a third would start after the end.
+					ctx, end := lateDeadline(t.Context(), 300*time.Millisecond)
+					ended, other := context.DeadlineExceeded, context.Canceled
+					if cancels {
+						ctx, end = context.WithCancel(t.Context())
+						time.AfterFunc(300*time.Millisecond, end)
+						ended, other = other, ended
+					}
+					defer end()
+					calls := 0
+					m := monitorSettling{command: func(ctx context.Context, _ ...string) ([]byte, error) {
+						calls++
+						if calls > len(tc.listings) {
+							t.Fatal("the wait listed the sessions after its end")
+						}
+						return tc.listings[calls-1](ctx)
+					}}
+					err := m.waitSessionsClosed(ctx, monitorRoute{name: "a"}, map[uint64]bool{7: true})
+					if !errors.Is(err, ended) || calls != len(tc.listings) {
+						t.Fatalf("after %d listings: %v", calls, err)
+					}
+					// A timeout that the last listing itself reported is the only
+					// cause besides the end of ctx.
+					if !timedOut[name] && errors.Is(err, other) {
+						t.Errorf("the error also matches %v: %v", other, err)
+					}
+					for _, text := range tc.want {
+						if !strings.Contains(err.Error(), text) {
+							t.Errorf("the error lost %q: %v", text, err)
+						}
+					}
+					for _, text := range tc.absent {
+						if strings.Contains(err.Error(), text) {
+							t.Errorf("the error claims %q: %v", text, err)
+						}
+					}
+				})
+			})
+		}
 	}
 }
 

@@ -104,8 +104,9 @@ type rotationWorld struct {
 	nonceOf  map[string]string
 	nonces   int
 	// listed holds the MON and nonce pairs of the sessions that a MON has
-	// listed.
-	listed map[string]bool
+	// listed, and listDelay is how long a MON takes to list them.
+	listDelay time.Duration
+	listed    map[string]bool
 	// daemonPaused makes Docker refuse to start execs in the daemon
 	// container, and renewAfterHandoff makes the daemon renew its tickets
 	// right after a handoff.
@@ -653,6 +654,7 @@ func (w *rotationWorld) mutation(path, command, session, input string) rotationR
 // to mon from a stopped client arrives, and its connection ends, only by the
 // time mon is asked again after it listed the session.
 func (w *rotationWorld) monitorSessions(mon string) rotationReply {
+	time.Sleep(w.listDelay)
 	w.release(func(cmd lateCommand) bool {
 		return cmd.inFlight && cmd.via == mon && w.stopped[cmd.session] && w.listed[mon+"/"+cmd.nonce]
 	}, true)

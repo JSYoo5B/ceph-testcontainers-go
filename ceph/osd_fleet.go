@@ -605,8 +605,9 @@ func (f osdFleet) removalOSDMutation(ctx context.Context, id int, args ...string
 	return err
 }
 
-// waitOSDRemoval waits for the drain or the stop of an OSD in removal. The
-// caller holds c.mu.
+// waitOSDRemoval waits for the drain or the stop of an OSD in removal. When ctx
+// ends the wait, the error keeps the last refusal of the drain, also when ctx
+// ended during a later check. The caller holds c.mu.
 func (f osdFleet) waitOSDRemoval(ctx context.Context, id int, drain bool) error {
 	ticker := time.NewTicker(500 * time.Millisecond)
 	defer ticker.Stop()
@@ -622,6 +623,8 @@ func (f osdFleet) waitOSDRemoval(ctx context.Context, id int, drain bool) error 
 		if drain {
 			if _, err := f.conn.ceph(ctx, "osd", "safe-to-destroy", strconv.Itoa(id)); err == nil {
 				return nil
+			} else if waitEnded(ctx) {
+				last = errors.Join(last, err)
 			} else {
 				last = err
 			}
