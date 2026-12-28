@@ -79,7 +79,7 @@ The startup checks `TestRGWStartupPollTimingProfile`,
 `TestRGWTopologyStartupTimingEffectiveValues` and `TestRBDJournalTimingProfile`
 exercise the public profiles separately from the central configuration trials.
 
-Run the selected test with `-tags=all,native_regression` on Linux. These are
+Name the test with `-run` on Linux. These are
 qualification scenarios rather than the default CI workload. A configured value
 or a successful compile alone is not native timing evidence. A faster success
 poll, weaker assertion or shortened fault window is not daemon-wait removal.

@@ -1,12 +1,8 @@
 # Ceph bug compatibility
 
 A `ceph_bug_<id>` build tag selects a compatibility path for one behavioral
-Ceph defect. The CI planner validates a selection, and the tagged runtime
-workflow carries one selection input through every job (see
+Ceph defect. CI selects the tags of an affected release by itself (see
 [Bug compatibility selection](../contributing/ci.md#bug-compatibility-selection)).
-No caller sets that input; Periodic builds the cells of an affected patch
-with its tag (see
-[Periodic runs](../contributing/ci.md#selection-evidence-and-failure-routing)).
 This page lists the registered tags. The policy
 for adding, maintaining and retiring one is in
 [Bug compatibility tags](../contributing/bug-compatibility.md); see also the
@@ -119,8 +115,7 @@ other architectures separately.
   images. Leave it out for 19.2.5, 19.2.7, Tentacle and Umbrella, and for a
   custom 19.2.6 build whose `radosgw-admin` signs the header or whose gateway
   accepts it. A test binary takes it as a build tag
-  (`go test -tags=all,ceph_bug_79803`), and the CI planner as
-  `--bug-compatibility ceph_bug_79803`.
+  (`go test -tags=ceph_bug_79803`).
 - Conflicts and scope: no registered tag conflicts with it. The selection
   applies to every `rgw/multisite` fixture of the binary, so one binary
   cannot run one realm on the ordinary path and another on the compatibility
@@ -130,15 +125,12 @@ other architectures separately.
 - Verification: `TestRGWFixtureCommandsCarryTheBuildSigning`
   (`rgw/multisite`) runs in both builds (`make test`) and requires the build's
   signing options on every fixture command, the join's realm pull and period
-  commit included. `make tag-compile` compiles the module with this tag alone
-  and with both tags. The planner's `plan`, `verify` and `compile` accept
-  the selection. Natively, `TestMultiClusterRGWMultisite` (bridge) and
+  commit included. `make compile-check` compiles the module with every tag.
+  Natively, `TestMultiClusterRGWMultisite` (bridge) and
   `TestHostNetworkRGWMultisite` (host) pass on 19.2.6 with the tag and fail
   without it with the symptom above; `TestMultiClusterRGWMultisite` passes on
   19.2.5 and 19.2.7 with and without the tag, and on 20.2.4 without it.
-- Execution provenance: Periodic records the selection in each cell's plan
-  and receipt and shows it in its job summaries beside the images that ran.
-- Maintenance: supported. Periodic selects it for every 19.2.6 cell.
+- Maintenance: supported. CI selects it for every run on 19.2.6.
 
 ### `ceph_bug_74579`
 
@@ -159,8 +151,7 @@ other architectures separately.
   initial gateway, standalone gateways, incoming verification, the original
   application request and the fixture's CLI retain their own settings.
 - Selection and conflicts: for affected official 19.2.6 images use
-  `go test -tags=all,ceph_bug_74579,ceph_bug_79803` or
-  `--bug-compatibility ceph_bug_74579,ceph_bug_79803` with the planner.
+  `go test -tags=ceph_bug_74579,ceph_bug_79803`.
   The two tags compose independently. For custom builds select only the
   defects present. Omit the forwarding tag when the forwarder preserves the
   original hash. One binary cannot select different signing paths per realm.
@@ -172,18 +163,13 @@ other architectures separately.
   `f9fd95b4335bad6a26d7a74468f55d269e8dbef4`) and ordinary upstream 19.2.7
   (`9ec952b9f9668e9fa97e29a4c2b51e951674df2a`). Other releases, architectures,
   custom builds and bridge networking remain unverified for this defect.
-- Maintenance and provenance: supported. Periodic selects both tags for
-  catalogued 19.2.6 cells and records them in plans, receipts and summaries.
+- Maintenance: supported. CI selects both tags for every run on 19.2.6.
   A refusal still fails the topology test.
 
 ## Catalogue format
 
 The machine-readable record is
-[`bug-compatibility-tags.json`](bug-compatibility-tags.json). The CI planner
-reads it to validate a selection, including the `bug_compatibility` input of
-the tagged runtime workflow, whose history rows and job summaries record the
-selection (see
-[Bug compatibility selection](../contributing/ci.md#bug-compatibility-selection)).
+[`bug-compatibility-tags.json`](bug-compatibility-tags.json).
 Each entry has exactly these fields:
 
 | Field | Content |
@@ -197,5 +183,4 @@ Each entry has exactly these fields:
 A unit test keeps this section and the record in agreement: every registered tag
 is listed here, and nothing else is.
 
-The naming template is `ceph_bug_<id>`; it is not a literal tag. Existing integration tags such as `all` and
-`native_regression` are test selectors, not entries in this catalogue.
+The naming template is `ceph_bug_<id>`; it is not a literal tag.

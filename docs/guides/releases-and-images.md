@@ -87,18 +87,18 @@ example, use `ceph.Run(ctx, "quay.io/ceph/ceph:v17.2.0")`, or run the
 cluster check on Linux with no role overrides:
 
 ```sh
-CEPH_TEST_IMAGE=quay.io/ceph/ceph:v17.2.0 go test -tags=all -count=1 -v \
+CEPH_TEST_IMAGE=quay.io/ceph/ceph:v17.2.0 go test -count=1 -v \
   -run '^TestClusterLifecycle$' ./internal/integration
 ```
 
-For upstream 17.2.2 use `-tags=all,ceph_bug_55304`. Its MGR can abort
+For upstream 17.2.2 use `-tags=ceph_bug_55304`. Its MGR can abort
 when opening a module database. The [compatibility tag](bug-compatibility.md#ceph_bug_55304)
 disables that storage. Omit it for the other eight upstream patches
-and for fixed custom builds. Periodic selects it for 17.2.2.
+and for fixed custom builds. CI selects it for 17.2.2.
 
-Periodic targeted runs take the exact patch (for example `17.2.0`) and source `upstream`
-or `pruned`. The latter uses the lightweight `official-17.2.0` aggregate.
-Periodic full uses split roles. Results from those images are separate
+`python3 .github/scripts/tests.py run TestClusterLifecycle --release 17.2.0 --source upstream`
+runs the same test the way CI does. `--source pruned`, the default, uses the
+lightweight role images instead. Results from those images are separate
 from upstream compatibility. The netem, capture and clock helpers have
 no Quincy qualification.
 
@@ -118,10 +118,10 @@ continuous integration runs its test suites on 20.2.6, 21.2.2 and 19.2.8 (see
 guide). Another patch of the same release is expected to behave the same, but
 only what has been run on it is known:
 
-- On official Squid 19.2.6 images, use `go test -tags=all,ceph_bug_74579,ceph_bug_79803`.
+- On official Squid 19.2.6 images, use `go test -tags=ceph_bug_74579,ceph_bug_79803`.
   The CLI needs `ceph_bug_79803` to pull the realm and the secondary gateway needs `ceph_bug_74579` to forward bucket creation.
   [Known release issues](known-release-issues.md#a-secondary-zone-cannot-pull-the-realm-on-squid-1926) describes the bridge and host multisite runs and the host topology test.
-  Periodic selects both tags for 19.2.6 cells, including the multisite sample.
+  CI selects both tags for every run on 19.2.6.
   The CephFS cases recorded there for 19.2.6 behaved as on 19.2.5.
 - Squid 19.2.0 to 19.2.3 have neither the MGR command
   `fs subvolume snapshot getpath` nor `fs snapshot mirror ls`; both appear in
@@ -134,10 +134,8 @@ only what has been run on it is known:
   The key-type tests run the official 20.2.3 image.
 - Other patches, such as Tentacle 20.2.4 and Squid 19.2.5, appear as fixed or
   affected releases in the known issues and in [ceph-experiments](https://github.com/JSYoo5B/ceph-experiments), and
-  a Periodic sample can draw release-matrix tests on them, from the pruned
-  aggregate or the upstream image (see
-  [Periodic runs](../contributing/ci.md#periodic-runs)). On 19.2.5 it also
-  runs `TestMultiClusterRGWMultisite`, which starts a secondary zone there. A
+  Periodic runs every test on them in turn, from the pruned role images and the
+  upstream image (see [Periodic runs](../contributing/ci.md#periodic-runs)). A
   sample is not support. The rolling upgrade tests keep
   [their own pairs](#other-release-pairs).
 

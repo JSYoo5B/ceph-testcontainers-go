@@ -232,24 +232,20 @@ The link and example checks below still apply.
 3. Run the [local checks without Docker](testing.md#local-checks-without-docker)
    of the testing guide. Check local Markdown links
    and compile new examples. Compilation is not a native run.
-4. Verify Code checks and the complete release matrix for the exact
-   production or support branch push commit that will receive the tag. On
-   `main` or `support/X.Y` the matrix is either the push run's own or the promotion PR's,
-   through a verified [promotion reuse](ci.md#promotion-reuse); the
-   `git_flow.py evidence` command says which and names the source run.
-   Record the branch, full SHA, workflow runs, attempts, job conclusions and
-   image references. Check the six [Code checks](ci.md#code-checks) and
-   [release candidate validation](ci.md#release-candidate-validation),
-   including native execution on every supported Ceph release. A canceled,
-   skipped or missing required scenario cannot qualify a candidate.
-5. Review failed attempts, not just their latest conclusion, and the first
-   failures that a [release retry](ci.md#release-retry) passed. Keep fixed
+4. Verify the checks for the exact commit that will receive the tag. Its pull
+   request ran every [Code check](ci.md#code-checks) and every automatic
+   integration test on every supported Ceph release and network mode (see
+   [Release pull requests](ci.md#release-pull-requests)), and nothing runs again
+   after the merge. `git_flow.py evidence` proves that the merge has the tree
+   that these runs tested and names them. Record its output. A canceled or
+   missing job cannot qualify a candidate.
+5. Review failed attempts, not just their latest conclusion. Keep fixed
    cases linked to their correction and regression. Unresolved cases need
    a disposition and live owner; classify each as described in
    [Candidate failures](#candidate-failures).
-6. Confirm native completion and cleanup for the claimed profiles. Strict
-   upstream-defect tests under `native_regression` are opt-in, outside
-   `all`; document their limits instead of counting them as required passes.
+6. Confirm which [manual tests](testing.md#manual-tests) ran for the release.
+   They are not part of the required checks; document their limits instead of
+   counting them as passes.
 7. If the candidate changes, repeat candidate verification at the new SHA,
    including for a documentation-only change. Change the candidate only for a
    failure that blocks it.
@@ -258,29 +254,27 @@ The link and example checks below still apply.
 
 Every failure of a candidate's validation is recorded in an issue with its
 run, job, release, images and the first run's receipts, whether or not a
-retry passed. The kind of failure decides whether it blocks the candidate:
+second attempt passed. The kind of failure decides whether it blocks the candidate:
 
 | Failure | Example | Candidate |
 | --- | --- | --- |
 | Execution environment | A registry or runner error before any Ceph assertion ran | Not blocked. Re-run the failed jobs once the run completes. |
-| A test's intermittent failure that its retry passed | An oracle or timing defect of the test, or an undiagnosed single failure | Not blocked. Fix it on `develop`; it reaches the next patch release. |
-| A test that failed in its retry too | The same test failed twice in one job | Blocked until it is diagnosed. |
+| A test's intermittent failure that a second attempt passed | An oracle or timing defect of the test, or an undiagnosed single failure | Not blocked. Fix it on `develop`; it reaches the next patch release. |
+| A test that failed again | The same test failed in the second attempt of its job | Blocked until it is diagnosed. |
 | A defect of the library's behaviour | A public function returns a wrong result or leaks a resource | Blocked, unless the release notes name it as a known issue with its limit. |
 
 A nonblocking test or CI fix waits until after publication so the candidate
 stays frozen. A blocking correction lands on develop through review. The
 existing develop-to-main promotion PR then receives a new head and a
-`synchronize` event that runs the complete matrix again. Record the old/new
+`synchronize` event that runs every check again. Record the old/new
 candidate SHAs, correction PR and validation run/attempt. No release-target
 synchronization PR or protection change is involved. For a support candidate,
 update its patch PR with the reviewed correction and qualify that new head.
 
-Once a failure is confirmed to block the candidate, cancel that candidate's
-Release matrix run: its remaining results decide nothing, the new commit is
-validated from the start, and the run holds nearly every runner of the
-account ([Runner budget](ci.md#runner-budget)) that the fix's pull request
-needs. Do not open other pull requests during the merge window; one that does
-not fix a blocking failure waits behind the Release matrix.
+A failure that blocks the candidate makes its other results worthless. The new
+commit cancels the old runs by itself; until then, cancel the Tests run, which
+holds most of the runners that the fix's pull request needs. Do not open other
+pull requests during the merge window.
 
 Do not dispatch duplicate native runs merely because a release is being
 prepared, and do not cancel existing main CI as part of documentation work.

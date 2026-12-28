@@ -126,8 +126,7 @@ to obtain a passing observation.
 
 Exercise the same operation in both builds and apply the selected verdict.
 Splitting files must not make the affected tests disappear under one selection.
-Integration-suite selectors such as `all` and opt-in `native_regression` select
-test coverage; they must not implicitly enable every bug workaround.
+A test selection must not enable a bug workaround by itself.
 
 ## Scope and unresolved design
 
@@ -146,18 +145,14 @@ this policy or filled with placeholder IDs:
   [Identity binding and retirement](#identity-binding-and-retirement).
 - Explicit conflict declarations and diagnostics for incompatible selections;
   do not rely on duplicate-symbol errors or undocumented precedence.
-- Selection verification beyond the planner. Go can accept unused or
-  misspelled custom tags, so a successful build alone does not prove a path
-  was selected. The planner refuses unregistered selections and requires each
-  registered tag's sources to constrain on it; it does not prove that a
-  compiled source behaves differently.
-- Which callers other than Periodic may set a selection, and for which image
-  cohorts. Periodic builds every cell of a catalogued patch whose official
-  images carry a registered bug with that bug's tag (see
-  [Periodic runs](ci.md#selection-evidence-and-failure-routing)).
-  `tagged-runtime.yml` takes a selection as one input, history rows record it
-  and job summaries show it beside the images the job ran, but no caller sets
-  it. Every additional supported tag adds configurations to maintain.
+- Selection verification. Go accepts unused and misspelled custom tags, so a
+  successful build alone does not prove that a path was selected. The unit test
+  described under [Checks](#checks) ties the tags that CI selects to the
+  catalogue; it does not prove that a compiled source behaves differently.
+- Selections beyond official images. `BUG_TAGS` in `.github/scripts/tests.py`
+  names the tags of each release whose official images carry a registered bug,
+  and every CI run of that release uses them. Every additional supported tag
+  adds configurations to maintain.
 
 ## Identity binding and retirement
 
@@ -194,18 +189,17 @@ made supported again.
 
 ### Checks
 
-- The single-snapshot validator (`bug_registry`) requires the exact v1 fields,
-  one `https` tracker string and no repeated spelling. It accepts two distinct
-  tags with the same tracker URL, so it does not prove identity.
-- The registered-source check (`bug_registry_sources`) and the retired-source
-  guard refuse a retired tag that still guards a test. A valid retirement must
-  also remove those source references.
-- The retired-source scan (`bug_retired_sources`) refuses a retired tag in the
-  `//go:build` or `// +build` header of any maintained Go file and names each
-  path. `testdata`, `vendor` and dot or underscore directories are outside its
-  scope, and tag words in comments or string literals are not constraints. It
-  runs in every planner command except `modules`.
-- Selection refuses unregistered, retired, repeated and conflicting tags.
+`BugTags` in `.github/scripts/test_tests.py` compares the catalogue with the
+source:
+
+- every entry has exactly the four fields, an `https` tracker and a spelling
+  that is not repeated;
+- a supported tag has sources, and each names it in its `//go:build` line;
+- no Go file names an unregistered or retired tag in its `//go:build` line;
+- the guide describes every registered tag and nothing else;
+- `BUG_TAGS` selects only supported tags that do not conflict.
+
+Two tags with the same tracker link pass, so the checks do not prove identity.
 
 ## Implementation and review checklist
 

@@ -63,10 +63,9 @@ Change an index or package README when a reader's path changes. Avoid
 lists of every method, option or release on shared pages. Keep version
 details where they affect a choice, and link to the guide that owns them.
 
-Read batch membership from `python3 .github/scripts/tag_scenarios.py plan` for required batches.
-List optional batches with `python3 .github/scripts/tag_scenarios.py vocabulary` and inspect one with `plan --optional --batch <name>`.
-Keep test-name lists out of hand-written guides.
-Give each batch its own paragraph with prerequisites, a dispatch path and a link to the scenario.
+Keep lists of test names and files out of hand-written guides. Name a pattern,
+such as `TestKRBD*`; `python3 .github/scripts/tests.py list 'TestKRBD*'` shows
+what it holds.
 Use one sentence per line when editing shared prose and sort growing lists by title, one entry per line.
 
 ## Showing Go code

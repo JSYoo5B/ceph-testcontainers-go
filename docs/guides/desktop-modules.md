@@ -243,9 +243,9 @@ mount are made from its network namespace, and the mount point is a
 directory of the VM (`/run/ctg-kernel-clients/mounts`), not of the Mac. A
 consumer receives the device or a bind of that directory, so the
 consumer's network mode does not matter and the consumer needs no privilege. The
-optional batches `krbd_fixture`, `krbd_filesystem`, `cephfs_kernel_mount`
-and `kernel_client_recovery` skip on a kernel without the clients.
-`cephfs_mixed_takeover` also skips without kernel CephFS.
+tests `TestKRBD*`, `TestCephFSKernelMount*` and `TestKernelClient*` skip on a
+kernel without the clients. `TestCephFSMixedClientMDSTakeover` also skips
+without kernel CephFS.
 It [requires FUSE](../contributing/testing.md#cephfs-mount-prerequisites) once the kernel mount succeeds.
 
 ### Cleanup of mappings and mounts

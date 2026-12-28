@@ -61,15 +61,14 @@ and retryable final release. Select compatible Ceph images in the
 environment:
 
 ```sh
-python3 .github/scripts/tag_scenarios.py optional --batch block_io \
-  --directory artifacts/blockio-native
+go test -count=1 -v -timeout=30m -run '^TestBlockIO' ./internal/integration
 ```
 
-The batch runs `blockio.HelperImage`; set `CEPH_TEST_BLOCKIO_HELPER_IMAGE` to
+The tests run `blockio.HelperImage`; set `CEPH_TEST_BLOCKIO_HELPER_IMAGE` to
 run another contract-1 helper instead. With a role layout, set both
 `CEPH_TEST_ESSENTIAL_IMAGE` and `CEPH_TEST_CLIENT_IMAGE`; otherwise
 `CEPH_TEST_IMAGE` selects the aggregate image. An environment-unavailable setup
-fails the selected batch with its classified cause; it is not a successful
+fails the test with its classified cause; it is not a successful
 native execution. An unavailable delay target is likewise recorded explicitly;
 it is not a delay validation result.
 

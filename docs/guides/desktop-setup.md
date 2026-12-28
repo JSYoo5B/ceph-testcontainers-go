@@ -110,9 +110,9 @@ does not establish that a workload will fit.
 
 | Profile | CPUs | Memory | Free disk | Workload | Where the numbers come from |
 | --- | --- | --- | --- | --- | --- |
-| `single-cluster` | 4 | 4 GiB | 12 GiB | one cluster at a time on the default store, tests sequential | memory: the VM size the suite is sized for ([Testing](../contributing/testing.md#prerequisites)); CPUs: the hosted CI runner; disk: the 8 GiB image-preparation and 4 GiB runtime allowances of the smallest CI storage profile ([CI](../contributing/ci.md)) |
+| `single-cluster` | 4 | 4 GiB | 12 GiB | one cluster at a time on the default store, tests sequential | memory: the VM size the suite is sized for ([Testing](../contributing/testing.md#prerequisites)); CPUs: the hosted CI runner; disk: 8 GiB for images and 4 GiB for one cluster |
 | `in-memory-osds` | 4 | 8 GiB | 12 GiB | one cluster with two or three 1 GiB OSDs sharing a 3 GiB tmpfs | [Measured daemon costs and the shared store limit](#sizing-the-in-memory-profile), with VM and disk headroom |
-| `ci-parity` | 4 | 16 GiB | 16 GiB | a CI batch as CI runs it: `CEPH_TEST_PARALLEL=2`, multicluster fixtures included | the hosted CI runner and the largest CI storage profile (8 GiB image preparation, 8 GiB runtime) |
+| `ci-parity` | 4 | 16 GiB | 16 GiB | tests [the way CI runs them](../contributing/testing.md#the-way-ci-runs-it): `CEPH_TEST_PARALLEL=2`, multicluster fixtures included | the hosted CI runner; disk: 8 GiB for images and 8 GiB for clusters |
 
 The other shipped profiles have the resources of `single-cluster` and add the
 kernel features of one kind of test; [Prepare the engine kernel](#prepare-the-engine-kernel)
@@ -397,7 +397,7 @@ engine VM, and that is the part this step prepares.
 
 Only the opt-in [`rbd/krbd`](rbd-krbd.md) and
 [`cephfs/kernelmount`](cephfs-kernelmount.md) fixtures map an
-image or mount CephFS through the kernel, and only their optional batches use
+image or mount CephFS through the kernel, and only their manual tests use
 the kernel clients. The
 features exist so that an engine that ships those modules can be prepared for
 them and for your own tests.
@@ -409,13 +409,13 @@ The profiles that carry these features, all with the resources of
 | --- | --- | --- |
 | `network-faults` | `netem`, `prio`, `u32` | `fault.ApplyNetworkProfile` and the network fault tests |
 | `block-fault-delay` | `loop`, `dm`, `dm-delay` | `fault/blockio`, `TestBlockDeviceFault` with its delay window |
-| `encrypted-osd` | `loop`, `dm`, `dm-crypt` | the `osd_encrypted_store` batch |
-| `cephfs-fuse` | `fuse` | the `cephfs_fuse` batch |
+| `encrypted-osd` | `loop`, `dm`, `dm-crypt` | `TestEncryptedBlock*` |
+| `cephfs-fuse` | `fuse` | `TestCephFSFuseMount` |
 | `rbd-nbd` | `nbd` | `TestDesktopRBDOverNBD` |
-| `kernel-clients` | `libceph`, `krbd`, `cephfs-kernel` | `rbd/krbd`, `cephfs/kernelmount`, the `krbd_fixture`, `krbd_filesystem`, `cephfs_kernel_mount`, `kernel_client_recovery` and `desktop_kernel_clients` batches |
-| `ci-parity` | `netem`, `prio`, `u32`, `packet`, `loop`, `dm` | an ordinary CI batch |
+| `kernel-clients` | `libceph`, `krbd`, `cephfs-kernel` | `rbd/krbd`, `cephfs/kernelmount`, `TestKRBD*`, `TestCephFSKernelMount*` and `TestKernelClient*` |
+| `ci-parity` | `netem`, `prio`, `u32`, `packet`, `loop`, `dm` | the automatic tests |
 
-For `cephfs_mixed_takeover`, use `--profile kernel-clients --kernel-feature fuse` to check both kernel capabilities.
+For `TestCephFSMixedClientMDSTakeover`, use `--profile kernel-clients --kernel-feature fuse` to check both kernel capabilities.
 The FUSE container also needs [device access and mount permissions](../contributing/testing.md#cephfs-mount-prerequisites).
 
 No shipped profile sets a kernel parameter: nothing in the fixtures, tests or

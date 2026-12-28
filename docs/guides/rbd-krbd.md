@@ -285,7 +285,7 @@ UUID checks. Use image and parent IDs, the kernel mapping and mount identity
 to distinguish the two copies. Matching UUIDs alone cannot identify a clone
 or authorize recovery.
 
-Run `TestKRBDFilesystemXFS` in the optional `krbd_filesystem` batch to exercise
+Run the manual test `TestKRBDFilesystemXFS` to exercise
 fresh volumes, concurrent clones, [live growth](#live-growth) and recovery
 after owner loss.
 

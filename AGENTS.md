@@ -111,7 +111,7 @@ import, and export it there. See
 ## Validation
 
 Use [Testing](docs/contributing/testing.md) and the Makefile for commands.
-`make check` runs unit tests, race tests, vet and tagged compilation; it does not
+`make check` runs unit tests, race tests, vet and compile checks; it does not
 prove Docker or native Ceph interoperability. Run substantial checks and Docker
 integration on an authorized Linux runner. Use a desktop engine only for an
 explicitly required desktop-specific behavior check.
