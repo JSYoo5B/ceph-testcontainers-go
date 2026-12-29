@@ -63,7 +63,7 @@ def accept_tcp(sock):
 def open_listener():
     udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     udp.bind(('', UDP_PORT))
-    tcp = socket.create_server(('', TCP_PORT))
+    tcp = tcp_listener(TCP_PORT)
     sockets.update(udp=udp, tcp=tcp)
     threading.Thread(target=receive_udp, args=(udp,), daemon=True).start()
     threading.Thread(target=accept_tcp, args=(tcp,), daemon=True).start()

@@ -20,6 +20,45 @@ func TestModuleReceiverScriptsCompile(t *testing.T) {
 	}
 }
 
+// Run the actual listeners on ephemeral ports without socket.create_server.
+// A syntax check alone cannot detect calls to newer standard library helpers.
+func TestModuleReceiverListeners(t *testing.T) {
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 is not installed")
+	}
+	const drive = `
+if hasattr(socket, 'create_server'):
+    del socket.create_server
+def serve_receiver():
+    received = threading.Event()
+    def capture(entry):
+        if entry.get('data') == 'probe\n' or entry.get('lines') == ['probe']:
+            received.set()
+    global record
+    record = capture
+    open_listener()
+    if 'listener' in globals():
+        import smtplib
+        with smtplib.SMTP('127.0.0.1', listener.getsockname()[1], local_hostname='localhost', timeout=5) as client:
+            client.sendmail('sender@example.org', 'sink@example.org', 'probe')
+    else:
+        with socket.create_connection(('127.0.0.1', sockets['tcp'].getsockname()[1]), 5) as client:
+            client.sendall(b'probe\n')
+    if not received.wait(5):
+        raise RuntimeError('receiver did not record the probe')
+    close_listener()
+`
+	prelude := strings.Replace(moduleReceiverPrelude, moduleReceiverDir, ".", 1)
+	for name, script := range map[string]string{"smtp": smtpSinkScript, "telegraf": telegrafReceiverScript} {
+		cmd := exec.CommandContext(t.Context(), python, "-I", "-c", prelude+drive+script, "0", "0")
+		cmd.Dir = t.TempDir()
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Errorf("%s receiver: %v: %s", name, err, out)
+		}
+	}
+}
+
 func TestReceiverHistoryExtendsEarlierReads(t *testing.T) {
 	first, err := receiverHistory(0, []byte(`{"n":1}`+"\n"+`{"n":2}`+"\n"+`{"n":`), nil, nil)
 	if err != nil || !slices.Equal(first, []string{`{"n":1}`, `{"n":2}`}) {
