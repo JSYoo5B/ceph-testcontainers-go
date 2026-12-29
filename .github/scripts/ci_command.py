@@ -146,12 +146,19 @@ def required_items(number):
     return requirements(api("issues/%d/comments?per_page=100" % number), refused)
 
 
+def required_on(sha, number):
+    """What this pull request requires, and every other open one with the same
+    head: a status belongs to the commit, so they share the gate."""
+    same = {pull["number"] for pull in api("pulls?state=open&per_page=100") if pull["head"]["sha"] == sha}
+    return list(dict.fromkeys(item for each in sorted(same | {number}) for item in required_items(each)))
+
+
 def publish_gate(number):
     """Set the gate, then look again: another command may have changed it meanwhile."""
     published = None
     while True:
         sha = api("pulls/%d" % number)["head"]["sha"]
-        current = (sha, *verdict(required_items(number), item_states(sha)))
+        current = (sha, *verdict(required_on(sha, number), item_states(sha)))
         if current == published:
             return
         set_status(sha, GATE, *current[1:], url=pull_url(number))

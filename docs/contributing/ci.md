@@ -95,6 +95,9 @@ decides, even when an earlier one ends after it.
 A new push cancels the `/ci` runs of earlier commits and keeps the
 requirements, so use `/ci retry` when the change is ready.
 
+GitHub keeps this status on the commit. Open pull requests with the same newest
+commit therefore share it, and each waits for what any of them requires.
+
 What is required is read from the comments themselves, in order. There is no
 other record, so deleting or editing a command changes what is required.
 

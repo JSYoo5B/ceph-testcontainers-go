@@ -11,12 +11,14 @@ DEFAULT = ci.tests.RELEASES[0]
 
 
 class GitHub:
-    """The part of the API that the script uses, for one pull request."""
+    """The part of the API that the script uses. Commands go to pull request 7."""
 
     def __init__(self, sha=OLD):
         self.sha, self.repository = sha, "o/r"
         self.comments, self.reactions, self.statuses, self.jobs, self.runs = [], {}, [], {}, []
         self.cancelled = []
+        self.others = {}  # number: (head, comments) of more open pull requests
+        self.newest_first = True
 
     def comment(self, body, association="OWNER", user="User"):
         self.comments.append({"id": len(self.comments) + 1, "body": body, "author_association": association,
@@ -32,7 +34,15 @@ class GitHub:
         parts = path.split("/")
         if method == "GET":
             if path == "pulls":
-                return [{"number": 7}] if query.endswith("&head=o%3Atopic%2F%231") else []
+                if "head=" in query and not query.endswith("&head=o%3Atopic%2F%231"):
+                    return []
+                heads = {7: self.sha, **{number: head for number, (head, _) in self.others.items()}}
+                return [{"number": number, "head": {"sha": heads[number]}}
+                        for number in sorted(heads, reverse=self.newest_first)]
+            if parts[0] == "pulls" and int(parts[1]) in self.others:
+                return {"head": {"sha": self.others[int(parts[1])][0]}}
+            if parts[0] == "issues" and parts[1].isdigit() and int(parts[1]) in self.others:
+                return self.others[int(parts[1])][1]
             if parts[0] == "pulls":
                 return {"head": {"sha": self.sha, "repo": {"full_name": self.repository}}}
             if path == "issues/7/comments":
@@ -186,6 +196,30 @@ class Gate(Case):
         self.assertEqual(self.say("/ci retry"), ["ci require: rgw on " + DEFAULT])
         self.finish({"rgw on " + DEFAULT: ["success"]})
         self.assertEqual(self.github.state(), "success")
+
+    def test_pull_requests_with_the_same_head_share_what_they_require(self):
+        # A commit has one status of a name, whichever pull request it is for.
+        item, other = "rgw on " + DEFAULT, "rbd on " + DEFAULT
+        wants = {"id": 0, "body": "/ci require rbd", "author_association": "OWNER", "user": {"type": "User"},
+                 "reactions": {"confused": 0}}
+        for newest_first in (True, False):
+            for same_head in (True, False):
+                with self.subTest(newest_first=newest_first, same_head=same_head):
+                    self.github = GitHub()
+                    self.github.newest_first = newest_first
+                    self.github.others = {8: (OLD, []), 9: (OLD if same_head else NEW, [wants])}
+                    with mock.patch.object(ci, "api", self.github), mock.patch.object(ci, "all_jobs", self.github.jobs_of):
+                        self.say("/ci require rgw")
+                        ci.main(["push", "--head", "o:topic/#1"])
+                        self.assertEqual(self.github.state(), "pending", "after a push")
+                        ci.publish_gate(8)
+                        self.assertEqual(self.github.state(), "pending", "after an event of the one that requires nothing")
+                        self.finish({item: ["success"]})
+                        self.assertEqual(self.github.state(), "pending" if same_head else "success")
+                        self.say("/ci drop rgw")
+                        self.assertEqual(self.github.state(), "pending" if same_head else "success")
+                        self.finish({other: ["success"]})
+                        self.assertEqual(self.github.state(), "success")
 
     def test_items_are_retried_and_dropped_one_by_one(self):
         self.say("/ci require rgw rbd")
