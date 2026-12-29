@@ -1,7 +1,9 @@
 package cephfs_test
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -244,11 +246,46 @@ func testCephFSDirectoryRemovalRelease(t *testing.T, host bool) {
 		t.Fatal("directory release changed original peer policy", err)
 	}
 	harness.CephFSWaitForDaemonSnapshots(t, ctx, destinationClient, destinationFS.FilesystemName, "before-directory-removal")
-	pending := checkpoint("while-directory-removed")
+	const pendingName = "while-directory-removed"
+	// Save an independent expectation before the writer runs. The source and
+	// destination could agree on the same wrong payload.
+	want := make(map[string]cephFSRemovalPayload)
+	for _, directory := range remaining {
+		want[directory] = cephFSRemovalExpected(pendingName, directory)
+	}
+	pending := checkpoint(pendingName)
 	harness.CephFSWaitForDaemonSnapshots(t, ctx, sourceClient, sourceFS.FilesystemName, "before-directory-removal")
 	waitCheckpoints(remaining, pending)
-	cephFSVerifyDirectoryRemovalSnapshots(t, ctx, destinationClient, destinationFS.FilesystemName, probe, "verify", "while-directory-removed", remaining)
-	cephFSAssertRemovedDirectorySnapshotAbsent(t, ctx, destinationClient, destinationFS.FilesystemName, probe, selected, "while-directory-removed", 10*time.Second)
+	// Keep the first destination read immediately after the checkpoints.
+	// Each invocation opens a fresh client. A later match cannot clear a
+	// failure on either side, even if it has the same snapshot ID.
+	read := func(side string, client testcontainers.Container, filesystem string) map[string]cephFSRemovalRead {
+		t.Helper()
+		raw := cephFSProbeDirectoryRemoval(t, ctx, client, filesystem, probe, "verify", pendingName, remaining)
+		var reads map[string]cephFSRemovalRead
+		if err := json.Unmarshal(raw, &reads); err != nil || len(reads) != len(remaining) {
+			t.Fatalf("%s snapshot reads: %v, received %d paths", side, err, len(reads))
+		}
+		return reads
+	}
+	dest := read("destination", destinationClient, destinationFS.FilesystemName)
+	src := read("source", sourceClient, sourceFS.FilesystemName)
+	destFresh := read("destination reopen", destinationClient, destinationFS.FilesystemName)
+	srcFresh := read("source reopen", sourceClient, sourceFS.FilesystemName)
+	for _, directory := range remaining {
+		checkpoint := pending[directory]
+		t.Logf("directory=%s source_snap=%d/%s expected=%+v previous=%+v source=%+v source_reopen=%+v destination=%+v destination_reopen=%+v",
+			directory, checkpoint.ID, checkpoint.Name, want[directory], cephFSRemovalExpected(initial[directory].Name, directory),
+			src[directory], srcFresh[directory], dest[directory], destFresh[directory])
+		if !src[directory].matches(srcFresh[directory], checkpoint.ID, want[directory]) {
+			t.Errorf("source snapshot identity or byte mismatch: %s/.snap/%s", directory, checkpoint.Name)
+		}
+		// Destination IDs are local to that filesystem.
+		if !dest[directory].matches(destFresh[directory], dest[directory].ID, want[directory]) {
+			t.Errorf("destination snapshot identity or byte mismatch: %s/.snap/%s", directory, checkpoint.Name)
+		}
+	}
+	cephFSAssertRemovedDirectorySnapshotAbsent(t, ctx, destinationClient, destinationFS.FilesystemName, probe, selected, pendingName, 10*time.Second)
 	comparePolicy("purged")
 	if err := mirror.AddDirectory(ctx, selected); err != nil {
 		t.Fatal("released receipt did not release same-path registration gate", err)
@@ -262,7 +299,7 @@ func testCephFSDirectoryRemovalRelease(t *testing.T, host bool) {
 	restoreDestination()
 	comparePolicy("registered again")
 	waitCheckpoints(directories, pending)
-	harness.CephFSWaitForDaemonSnapshots(t, ctx, destinationClient, destinationFS.FilesystemName, "while-directory-removed")
+	harness.CephFSWaitForDaemonSnapshots(t, ctx, destinationClient, destinationFS.FilesystemName, pendingName)
 	fresh := checkpoint("after-directory-readd")
 	waitCheckpoints(directories, fresh)
 	harness.CephFSWaitForDaemonSnapshots(t, ctx, destinationClient, destinationFS.FilesystemName, "after-directory-readd")
@@ -332,6 +369,9 @@ func testCephFSDirectoryRemovalRelease(t *testing.T, host bool) {
 	if !slices.Equal(tracked, slices.Sorted(slices.Values(remaining))) || !slices.Equal(mirror.RegisteredDirectories(), remaining) || legacyFault.removals.Load() != 1 {
 		t.Fatalf("explicitly removed path %q after rebalance: native %v, fixture %v, expected %v, removes %d", selected, tracked, mirror.RegisteredDirectories(), remaining, legacyFault.removals.Load())
 	}
+	if t.Failed() {
+		return
+	}
 	t.Logf("public strict directory release: path=%s original peer=%s two original CID/StartedAt/watcher sessions preserved; real lost reply reconciled without another delete; other three paths copied bytes while removed path stayed absent; same-path re-add superseded old receipt and copied independent checkpoints", selected, expected.PeerID)
 }
 
@@ -377,21 +417,52 @@ func cephFSAssertDirectoryRemovalPeerTuple(t *testing.T, ctx context.Context, da
 	}
 }
 
-func cephFSVerifyDirectoryRemovalSnapshots(t *testing.T, ctx context.Context, client testcontainers.Container, filesystem, script, phase, snapshot string, directories []string) {
+type cephFSRemovalPayload struct {
+	Bytes  int
+	SHA256 string
+}
+
+func cephFSRemovalExpected(snapshot, directory string) cephFSRemovalPayload {
+	data := bytes.Repeat([]byte(snapshot+":"+directory+":"), 1024)
+	for i := range 256 {
+		data = append(data, byte(i))
+	}
+	return cephFSRemovalPayload{len(data), fmt.Sprintf("%x", sha256.Sum256(data))}
+}
+
+type cephFSRemovalRead struct {
+	ID, EndID   uint64
+	Size        int
+	First, Full cephFSRemovalPayload
+	Exact       bool
+	Problem     string
+}
+
+func (r cephFSRemovalRead) matches(reopened cephFSRemovalRead, id uint64, want cephFSRemovalPayload) bool {
+	for _, read := range []cephFSRemovalRead{r, reopened} {
+		if id == 0 || id > ^uint64(0)-2 || read.ID != id || read.EndID != id ||
+			read.Problem != "" || read.Size != want.Bytes || !read.Exact || read.Full != want {
+			return false
+		}
+	}
+	return true
+}
+
+func cephFSProbeDirectoryRemoval(t *testing.T, ctx context.Context, client testcontainers.Container, filesystem, script, phase, snapshot string, directories []string) []byte {
 	t.Helper()
 	encoded, err := json.Marshal(directories)
 	if err != nil {
 		t.Fatal(err)
 	}
-	output := harness.MultiClusterExecOutput(t, ctx, client, "python3", script, filesystem, phase, snapshot, string(encoded))
-	t.Logf("native directory release file proof: %s", output)
+	return harness.MultiClusterExecOutput(t, ctx, client, "python3", script, filesystem, phase, snapshot, string(encoded))
 }
 
 func cephFSAssertRemovedDirectorySnapshotAbsent(t *testing.T, ctx context.Context, client testcontainers.Container, filesystem, script, directory, snapshot string, duration time.Duration) {
 	t.Helper()
 	deadline := time.Now().Add(duration)
 	for {
-		cephFSVerifyDirectoryRemovalSnapshots(t, ctx, client, filesystem, script, "absent", snapshot, []string{directory})
+		output := cephFSProbeDirectoryRemoval(t, ctx, client, filesystem, script, "absent", snapshot, []string{directory})
+		t.Logf("native directory release absence: %s", output)
 		if time.Now().After(deadline) {
 			return
 		}
@@ -438,10 +509,36 @@ func (f *cephFSDirectoryRemovalReplyFault) Exec(ctx context.Context, args []stri
 	return code, reader, err
 }
 
-const cephFSDirectoryRemovalProbeScript = `import cephfs
-import hashlib
-import json
+const cephFSRemovalReadScript = `import hashlib
 import os
+
+def fingerprint(data):
+    return {'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
+
+def read_snapshot(fs, path, expected):
+    snapshot_id = fs.snap_info(path.decode())['id']
+    fd = fs.open(path + b'/payload', os.O_RDONLY)
+    try:
+        # Keep the original read and complete short reads at the next offset.
+        # Bound the sample, but include the longer pre-removal payload and
+        # always probe past the expected end, even after an exact-size read.
+        first = fs.read(fd, 0, len(expected) + 1)
+        data = bytearray(first)
+        limit = 2 * len(expected)
+        while data and len(data) < limit:
+            chunk = fs.read(fd, len(data), limit - len(data))
+            if not chunk:
+                break
+            data.extend(chunk)
+        size = fs.fstat(fd).st_size
+    finally:
+        fs.close(fd)
+    return {'id': snapshot_id, 'endID': fs.snap_info(path.decode())['id'], 'size': size,
+            'first': fingerprint(first), 'full': fingerprint(data), 'exact': data == expected}
+`
+
+const cephFSDirectoryRemovalProbeScript = cephFSRemovalReadScript + `import cephfs
+import json
 import sys
 
 filesystem, phase, snapshot, encoded = sys.argv[1:]
@@ -451,7 +548,7 @@ assert snapshot and snapshot not in ('.', '..') and '/' not in snapshot and '\x0
 fs = cephfs.LibCephFS(conffile='/etc/ceph/ceph.conf', auth_id='admin')
 fs.conf_set('client_mount_timeout', '30')
 fs.mount(filesystem_name=filesystem.encode())
-proofs = []
+proofs = {}
 try:
     for directory in directories:
         assert directory in ('/daemon-a', '/daemon-b', '/daemon-c', '/daemon-d')
@@ -460,18 +557,15 @@ try:
             try:
                 fs.stat(path)
             except cephfs.ObjectNotFound:
-                proofs.append({'directory': directory, 'snapshot': snapshot, 'absent': True})
+                proofs[directory] = {'snapshot': snapshot, 'absent': True}
                 continue
             raise AssertionError('removed path received an unexpected snapshot: ' + directory)
         assert phase == 'verify'
         expected = (snapshot + ':' + directory + ':').encode() * 1024 + bytes(range(256))
-        fd = fs.open(path + b'/payload', os.O_RDONLY)
         try:
-            actual = fs.read(fd, 0, len(expected) + 1)
-            assert actual == expected, 'snapshot byte mismatch: ' + directory
-            proofs.append({'directory': directory, 'snapshot': snapshot, 'bytes': len(actual), 'sha256': hashlib.sha256(actual).hexdigest()})
-        finally:
-            fs.close(fd)
+            proofs[directory] = read_snapshot(fs, path, expected)
+        except cephfs.Error as error:
+            proofs[directory] = {'problem': type(error).__name__}
     print(json.dumps(proofs, sort_keys=True))
 finally:
     fs.shutdown()
