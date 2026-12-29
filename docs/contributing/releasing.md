@@ -35,6 +35,34 @@ routine API maintenance into repeated major releases and module-path
 migrations; the announced grace period gives consumers the time to move
 instead.
 
+### Comparability of exported types
+
+Comparability is part of source compatibility.
+Replacing a private pointer with a function can break callers that compare values with `==`, use them as map keys or pass the type to a generic function that requires `comparable`.
+The same risk applies to a field held by value and to array elements, even when the exported declarations stay the same.
+
+`make test` checks the recorded names against the Go value types in the public packages that the [export inventory](testing.md#package-layout-and-the-export-inventory) discovers.
+It uses the current platform's build without extra tags and with cgo disabled.
+Files excluded by build constraints are outside that check.
+Every discovered package must build.
+The check includes non-generic aliases such as `cephfs.MDSStatus` under their exported names.
+It skips constraint-only interfaces and generic declarations, including generic aliases, because those declarations require a constraint context or type arguments.
+A non-generic alias of an instantiated type is covered.
+
+New comparable types and gains in comparability pass without an exception.
+Record them so that later losses fail the check.
+For a loss, first apply the released API policy below.
+Recording a loss does not authorize a breaking change.
+From the module root, refresh the record explicitly and review every added and removed name before committing it with the change.
+
+```sh
+CGO_ENABLED=0 go test -mod=readonly -count=1 ./internal/apiinventory -run '^TestPublicTypeComparability$' -update-comparability
+git diff -- internal/apiinventory/comparable_record_test.go
+```
+
+Normal tests only read this record.
+The update leaves catalogue regeneration and naming approval separate.
+
 ### Choosing a change to a released API
 
 | Situation | Route |
