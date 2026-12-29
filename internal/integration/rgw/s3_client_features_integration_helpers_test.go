@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -92,23 +93,16 @@ func runRGWS3ClientFeatures(t *testing.T, host bool) {
 		}
 	}
 	_, marker := req(owner, http.MethodDelete, versionBucket+"/versioned", nil, nil, http.StatusNoContent)
-	if marker.Get("X-Amz-Delete-Marker") != "true" || marker.Get("X-Amz-Version-Id") == "" {
+	markerID := marker.Get("X-Amz-Version-Id")
+	if marker.Get("X-Amz-Delete-Marker") != "true" || markerID == "" {
 		t.Fatal("native delete marker missing")
 	}
 	req(owner, http.MethodGet, versionBucket+"/versioned", nil, nil, http.StatusNotFound)
 	listing, _ := req(owner, http.MethodGet, versionBucket+"?versions", nil, nil, http.StatusOK)
-	var versions struct {
-		Versions []struct {
-			ID string `xml:"VersionId"`
-		} `xml:"Version"`
-		Markers []struct {
-			ID string `xml:"VersionId"`
-		} `xml:"DeleteMarker"`
+	if err := checkS3VersionListing(listing, strings.TrimPrefix(versionBucket, "/"), "versioned", v1, v2, markerID); err != nil {
+		t.Fatalf("native version listing: %v: %s", err, listing)
 	}
-	if xml.Unmarshal(listing, &versions) != nil || len(versions.Versions) != 2 || len(versions.Markers) != 1 {
-		t.Fatalf("native version listing: %s", listing)
-	}
-	for _, id := range []string{v1, v2, marker.Get("X-Amz-Version-Id")} {
+	for _, id := range []string{v1, v2, markerID} {
 		req(owner, http.MethodDelete, versionBucket+"/versioned?versionId="+url.QueryEscape(id), nil, nil, http.StatusNoContent)
 	}
 	req(owner, http.MethodDelete, versionBucket, nil, nil, http.StatusNoContent)
@@ -140,8 +134,8 @@ func runRGWS3ClientFeatures(t *testing.T, host bool) {
 	}
 	completion.WriteString("</CompleteMultipartUpload>")
 	done, _ := req(owner, http.MethodPost, bucket+"/multipart?uploadId="+url.QueryEscape(id), []byte(completion.String()), nil, http.StatusOK)
-	if bytes.Contains(done, []byte("<Error>")) || !bytes.Contains(done, []byte("<CompleteMultipartUploadResult")) {
-		t.Fatalf("native multipart completion body: %s", done)
+	if err := checkS3MultipartCompletion(done, strings.TrimPrefix(bucket, "/"), "multipart"); err != nil {
+		t.Fatalf("native multipart completion: %v: %s", err, done)
 	}
 	joined := bytes.Join(parts, nil)
 	actual, _ := req(owner, http.MethodGet, bucket+"/multipart", nil, nil, http.StatusOK)
@@ -152,13 +146,8 @@ func runRGWS3ClientFeatures(t *testing.T, host bool) {
 	req(owner, http.MethodPut, bucket+"/aborted?partNumber=1&uploadId="+url.QueryEscape(toAbort), []byte("owned incomplete part"), nil, http.StatusOK)
 	req(owner, http.MethodDelete, bucket+"/aborted?uploadId="+url.QueryEscape(toAbort), nil, nil, http.StatusNoContent)
 	uploads, _ := req(owner, http.MethodGet, bucket+"?uploads", nil, nil, http.StatusOK)
-	var pending struct {
-		Uploads []struct {
-			ID string `xml:"UploadId"`
-		} `xml:"Upload"`
-	}
-	if xml.Unmarshal(uploads, &pending) != nil || len(pending.Uploads) != 0 {
-		t.Fatal("completed/aborted upload still native pending")
+	if err := checkS3EmptyUploadListing(uploads, strings.TrimPrefix(bucket, "/")); err != nil {
+		t.Fatalf("native uploads after abort: %v: %s", err, uploads)
 	}
 	req(owner, http.MethodGet, bucket+"/aborted", nil, nil, http.StatusNotFound)
 
@@ -204,4 +193,108 @@ func runRGWS3ClientFeatures(t *testing.T, host bool) {
 		}
 	}
 	t.Log("native S3 versions/frozen bytes/delete markers, 5 MiB multipart assembly and abort, ACL grant/revoke, ordinary-user bucket policy grant/revoke and denied writes; all client-owned data and users explicitly removed")
+}
+
+// DecodeElement checks the XMLName tag and consumes the matching end.
+// Keep reading because a second document can follow a valid result.
+func decodeS3Result(body []byte, result any) error {
+	decoder := xml.NewDecoder(bytes.NewReader(body))
+	seen := false
+	for {
+		token, err := decoder.Token()
+		if err == io.EOF && seen {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		switch tok := token.(type) {
+		case xml.StartElement:
+			if seen {
+				return fmt.Errorf("second XML root %q", tok.Name.Local)
+			}
+			if err := decoder.DecodeElement(result, &tok); err != nil {
+				return err
+			}
+			seen = true
+		case xml.CharData:
+			if len(bytes.TrimSpace(tok)) != 0 {
+				return fmt.Errorf("text outside S3 result")
+			}
+		}
+	}
+}
+
+// Keep all occurrences so missing, empty or repeated fields cannot pass
+// as a single explicit value (in particular, false).
+type s3ResultField []string
+
+func (f s3ResultField) is(want string) bool {
+	return len(f) == 1 && f[0] == want
+}
+
+func checkS3VersionListing(body []byte, bucket, key, first, second, marker string) error {
+	type row struct {
+		Key, IsLatest s3ResultField
+		ID            s3ResultField `xml:"VersionId"`
+	}
+	var result struct {
+		XMLName               xml.Name `xml:"ListVersionsResult"`
+		Name, IsTruncated     s3ResultField
+		Version, DeleteMarker []row
+	}
+	if err := decodeS3Result(body, &result); err != nil {
+		return err
+	}
+	if !result.Name.is(bucket) || !result.IsTruncated.is("false") {
+		return fmt.Errorf("expected a complete listing for %q", bucket)
+	}
+	if first == "" || second == "" || marker == "" || first == second || first == marker || second == marker {
+		return fmt.Errorf("expected three distinct nonempty version IDs")
+	}
+	if len(result.Version) != 2 || len(result.DeleteMarker) != 1 {
+		return fmt.Errorf("expected two versions and one delete marker")
+	}
+	m := result.DeleteMarker[0]
+	if !m.Key.is(key) || !m.ID.is(marker) || !m.IsLatest.is("true") {
+		return fmt.Errorf("expected latest delete marker %q for %q", marker, key)
+	}
+	remaining := map[string]bool{first: true, second: true}
+	for _, v := range result.Version {
+		if !v.Key.is(key) || !v.IsLatest.is("false") || len(v.ID) != 1 || !remaining[v.ID[0]] {
+			return fmt.Errorf("expected a non-latest version of %q from %v", key, remaining)
+		}
+		delete(remaining, v.ID[0])
+	}
+	return nil
+}
+
+func checkS3MultipartCompletion(body []byte, bucket, key string) error {
+	var result struct {
+		XMLName     xml.Name `xml:"CompleteMultipartUploadResult"`
+		Bucket, Key s3ResultField
+		Error       *struct{}
+	}
+	if err := decodeS3Result(body, &result); err != nil {
+		return err
+	}
+	if result.Error != nil || !result.Bucket.is(bucket) || !result.Key.is(key) {
+		return fmt.Errorf("expected successful completion for %s/%s", bucket, key)
+	}
+	return nil
+}
+
+func checkS3EmptyUploadListing(body []byte, bucket string) error {
+	var result struct {
+		XMLName             xml.Name `xml:"ListMultipartUploadsResult"`
+		Bucket, IsTruncated s3ResultField
+		Upload              []struct{}
+	}
+	if err := decodeS3Result(body, &result); err != nil {
+		return err
+	}
+	if !result.Bucket.is(bucket) || !result.IsTruncated.is("false") || len(result.Upload) != 0 {
+		return fmt.Errorf("expected a complete empty upload listing for %q", bucket)
+	}
+	return nil
 }
