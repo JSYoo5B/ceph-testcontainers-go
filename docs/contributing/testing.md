@@ -302,6 +302,9 @@ test sequential. Any other value fails the test. CI uses `2`.
 `ghcr.io/jsyoo5b/ceph-testcontainers-<role>:official-<release>`, or
 `quay.io/ceph/ceph:v<release>` for each role with `--source upstream`. It
 pulls the tags first and prints the version that the image reports.
+For both sources, the same pull step prepares the netem helper and the Ryuk image named by the project's testcontainers-go module.
+If the script cannot resolve Ryuk or pull a required image, it stops before `go test`.
+Testcontainers starts Ryuk when a test first needs it.
 
 A plain `go test` reads these variables:
 

@@ -160,28 +160,77 @@ class BugTags(unittest.TestCase):
 class Running(unittest.TestCase):
     """Runs a job with small programs in place of docker and go."""
 
-    def run_job(self, events, code=0, left="", version="20.2.6"):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / "events").write_text("\n".join(json.dumps(event) for event in events) + "\n")
-            (root / "left").write_text(left)
-            programs = {"go": 'echo "$@" > %s/args; cat %s/events; exit %d' % (root, root, code), "docker": """
+    ryuk = "testcontainers/ryuk:1.2.3"
+    config = 'const ReaperDefaultImage = "' + ryuk + '"\n'
+
+    def run_job(self, events, code=0, left="", version="20.2.6", source="pruned", config=config, fail_pull=""):
+        root = self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (root / "events").write_text("\n".join(json.dumps(event) for event in events) + "\n")
+        (root / "left").write_text(left)
+        (root / "config.go").write_text(config)
+        programs = {"go": """
+case "$1" in
+  list) case "$*" in *github.com/testcontainers/testcontainers-go/internal/config) ;; *) exit 1 ;; esac
+        echo "$FAKE_DIR" ;;
+  test) echo "$@" > "$FAKE_DIR/args"
+        cat "$FAKE_DIR/pulls" > "$FAKE_DIR/prepared"
+        cat "$FAKE_DIR/events"; exit %d ;;
+  *) exit 1 ;;
+esac""" % code, "docker": """
 case "$1 $2" in
+  "pull --quiet")
+    echo "$3" >> "$FAKE_DIR/pulls"
+    if [ "$3" = "$FAIL_PULL" ]; then exit 1; fi ;;
   "run --rm") echo "ceph version %s (abc) tentacle (stable)" ;;
-  "container ls") if [ -e %s/args ]; then cat %s/left; fi ;;
-esac""" % (version, root, root)}
-            for name, body in programs.items():
-                (root / name).write_text("#!/bin/sh\n" + body + "\n")
-                (root / name).chmod(stat.S_IRWXU)
-            found = {name: tests.Test(name, "internal/integration/x_integration_test.go") for name in ("TestA", "TestB")}
-            printed, output, summary = io.StringIO(), root / "out/results.json", root / "summary.md"
-            environment = {"PATH": "%s:%s" % (root, os.environ["PATH"]), "CI": "true", "GITHUB_STEP_SUMMARY": str(summary)}
-            leftovers = tests.leftovers
-            with mock.patch.dict(os.environ, environment), contextlib.redirect_stdout(printed), \
-                    mock.patch.object(tests, "leftovers", lambda before: leftovers(before, seconds=0)):
-                problems = tests.run(tests.job(found, "x", "20.2.6", "default"), found, output)
-            return (problems, json.loads(output.read_text())["results"], (root / "args").read_text(),
-                    summary.read_text(), printed.getvalue())
+  "container ls") if [ -e "$FAKE_DIR/args" ]; then cat "$FAKE_DIR/left"; fi ;;
+esac""" % version}
+        for name, body in programs.items():
+            (root / name).write_text("#!/bin/sh\n" + body + "\n")
+            (root / name).chmod(stat.S_IRWXU)
+        found = {name: tests.Test(name, "internal/integration/x_integration_test.go") for name in ("TestA", "TestB")}
+        printed, output, summary = io.StringIO(), root / "out/results.json", root / "summary.md"
+        environment = {"PATH": "%s:%s" % (root, os.environ["PATH"]), "CI": "true", "GITHUB_STEP_SUMMARY": str(summary),
+                       "FAKE_DIR": str(root), "FAIL_PULL": fail_pull}
+        leftovers = tests.leftovers
+        with mock.patch.dict(os.environ, environment), contextlib.redirect_stdout(printed), \
+                mock.patch.object(tests.time, "sleep"), \
+                mock.patch.object(tests, "leftovers", lambda before: leftovers(before, seconds=0)):
+            problems = tests.run(tests.job(found, "x", "20.2.6", "default", source), found, output)
+        return (problems, json.loads(output.read_text())["results"], (root / "args").read_text(),
+                summary.read_text(), printed.getvalue())
+
+    def test_both_sources_prepare_the_module_reaper_and_all_other_images_before_go_test(self):
+        for source in ("pruned", "upstream"):
+            with self.subTest(source=source):
+                self.run_job([self.event("pass", name, Elapsed=1) for name in ("TestA", "TestB")], source=source)
+                roles = set(tests.image_environment("20.2.6", source).values())
+                prepared = (self.root / "prepared").read_text().splitlines()
+                self.assertCountEqual(prepared, [*roles, *tests.helper_images(), self.ryuk])
+
+    def test_cannot_resolve_one_tagged_reaper(self):
+        for config in ("", self.config * 2, 'const ReaperDefaultImage = "testcontainers/ryuk"'):
+            with self.subTest(config=config):
+                with self.assertRaisesRegex(SystemExit, "Ryuk"):
+                    self.run_job([], config=config)
+                self.assertFalse((self.root / "args").exists())
+
+    def test_reaper_pull_failure_is_bounded_and_has_no_test_results(self):
+        with self.assertRaisesRegex(SystemExit, "cannot pull " + self.ryuk):
+            self.run_job([], fail_pull=self.ryuk)
+        self.assertFalse((self.root / "args").exists())
+        self.assertEqual((self.root / "pulls").read_text().splitlines().count(self.ryuk), 4)
+        artifact = json.loads((self.root / "out/results.json").read_text())
+        self.assertEqual(artifact["results"], {})
+        self.assertIn("cannot pull " + self.ryuk, artifact["preparation_error"])
+        self.assertIn("go test did not run", (self.root / "summary.md").read_text())
+
+    def test_reaper_start_failure_after_pull_keeps_the_real_results(self):
+        problems, results, _, summary, _ = self.run_job([
+            self.event("output", "TestA", Output="    x_test.go:3: reaper: new reaper: run container: error\n"),
+            self.event("fail", "TestA", Elapsed=1), self.event("pass", "TestB", Elapsed=2)], code=1)
+        self.assertEqual(problems, ["TestA failed during Ryuk startup"])
+        self.assertIn("TestA failed during Ryuk startup", summary)
+        self.assertEqual(results, {"TestA": {"result": "fail", "seconds": 1}, "TestB": {"result": "pass", "seconds": 2}})
 
     @staticmethod
     def event(action, name, **fields):
