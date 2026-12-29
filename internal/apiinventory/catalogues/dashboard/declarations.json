@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "dashboard",
-  "count": 24,
+  "count": 27,
   "entries": [
     {
       "current": "dashboard.Config",
@@ -41,6 +41,14 @@
       "decision": "baseline"
     },
     {
+      "current": "dashboard.Dashboard.EndpointStatus",
+      "kind": "method",
+      "signature": "func(ctx context.Context) (EndpointStatus, error)",
+      "receiver": "*Dashboard",
+      "proposed": "dashboard.Dashboard.EndpointStatus",
+      "decision": "baseline"
+    },
+    {
       "current": "dashboard.Dashboard.Format",
       "kind": "method",
       "signature": "func(f fmt.State, _ rune)",
@@ -65,6 +73,14 @@
       "decision": "baseline"
     },
     {
+      "current": "dashboard.Dashboard.HostEndpointStatus",
+      "kind": "method",
+      "signature": "func(ctx context.Context) (EndpointStatus, error)",
+      "receiver": "*Dashboard",
+      "proposed": "dashboard.Dashboard.HostEndpointStatus",
+      "decision": "baseline"
+    },
+    {
       "current": "dashboard.Dashboard.Restore",
       "kind": "method",
       "signature": "func(ctx context.Context) error",
@@ -78,6 +94,12 @@
       "signature": "func() string",
       "receiver": "Dashboard",
       "proposed": "dashboard.Dashboard.String",
+      "decision": "baseline"
+    },
+    {
+      "current": "dashboard.EndpointStatus",
+      "kind": "type",
+      "proposed": "dashboard.EndpointStatus",
       "decision": "baseline"
     },
     {

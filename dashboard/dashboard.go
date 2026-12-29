@@ -15,7 +15,6 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -306,7 +305,7 @@ func (s *state) start(ctx context.Context) error {
 	if err := s.createAccount(ctx, runWithInput); err != nil {
 		return err
 	}
-	_, err = s.endpoint(ctx, nil)
+	_, err = s.endpoint(ctx, false)
 	return err
 }
 
@@ -508,19 +507,46 @@ func (d *Dashboard) Credentials() (username, password string) {
 //
 //purpose:observation,handoff
 func (d *Dashboard) Endpoint(ctx context.Context) (string, error) {
+	status, err := d.EndpointStatus(ctx)
+	return status.AdvertisedURL, err
+}
+
+// EndpointStatus identifies the active manager registration and advertised
+// HTTPS URL of one successful readiness attempt. HostURL is empty unless
+// HostEndpointStatus also verified the listener from the calling process.
+// A snapshot cannot guarantee which manager will answer the next request.
+type EndpointStatus struct {
+	ActiveName    string
+	ActiveGID     uint64
+	AdvertisedURL string
+	HostURL       string
+}
+
+// EndpointStatus runs the authenticated check of Endpoint without requiring
+// published ports. The active name, nonzero GID and advertisement must agree
+// across the check, and the summary must name that manager. It returns a
+// zero value on error. A later call can observe another registration even
+// when the URL stays the same.
+//
+//purpose:observation,handoff
+func (d *Dashboard) EndpointStatus(ctx context.Context) (EndpointStatus, error) {
+	return d.observeEndpoint(ctx, false)
+}
+
+func (d *Dashboard) observeEndpoint(ctx context.Context, host bool) (EndpointStatus, error) {
 	if d == nil || d.state == nil {
-		return "", servicehook.Invalid(errors.New("dashboard is unavailable"))
+		return EndpointStatus{}, servicehook.Invalid(errors.New("dashboard is unavailable"))
 	}
 	if err := d.mu.read(ctx); err != nil {
-		return "", err
+		return EndpointStatus{}, err
 	}
 	defer d.mu.RUnlock()
 	if err := d.ready(ctx); err != nil {
-		return "", err
+		return EndpointStatus{}, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, servicehook.StartupTimeout(d.cluster))
 	defer cancel()
-	return d.endpoint(ctx, nil)
+	return d.endpoint(ctx, host)
 }
 
 // ready requires the Dashboard lifetime lock.
@@ -538,29 +564,40 @@ func (s *state) ready(ctx context.Context) error {
 	return nil
 }
 
-// endpoint polls the advertised URL until it passes the readiness check,
-// with paths requested too, and returns the URL and the last probe report.
-func (s *state) endpoint(ctx context.Context, report *probeReport, paths ...string) (string, error) {
+// endpoint keeps discovery, authentication and optional host verification
+// inside one retry budget. Startup needs only the advertised listener.
+func (s *state) endpoint(ctx context.Context, host bool) (EndpointStatus, error) {
+	var hostNetwork bool
+	if host {
+		facts, err := ceph.FactsOf(s.cluster)
+		if err != nil {
+			return EndpointStatus{}, err
+		}
+		hostNetwork = facts.UsesHostNetwork
+	}
 	observer, err := ceph.Observe(s.cluster)
 	if err != nil {
-		return "", err
+		return EndpointStatus{}, err
 	}
-	var url string
+	var result EndpointStatus
 	err = retry(ctx, 2*time.Second, func() (bool, error) {
-		listener, current, err := s.probeActive(ctx, observer, paths...)
-		if err == nil {
-			if report != nil {
-				*report = current
-			}
-			url = listener.url
-			return false, nil
+		listener, _, err := s.probeActive(ctx, observer)
+		if err == nil && host {
+			listener.HostURL, err = s.probeHost(ctx, listener, hostNetwork)
 		}
-		return s.stopUnlessReady(ctx, err)
+		if err != nil {
+			if host && errors.Is(err, ceph.ErrInvalidRequest) {
+				return true, err
+			}
+			return s.stopUnlessReady(ctx, err)
+		}
+		if err := ctx.Err(); err != nil {
+			return true, err
+		}
+		result = listener
+		return true, nil
 	})
-	if err != nil {
-		return "", err
-	}
-	return url, nil
+	return result, err
 }
 
 // stopUnlessReady keeps a failed readiness attempt retryable while the
@@ -572,61 +609,76 @@ func (s *state) stopUnlessReady(ctx context.Context, err error) (bool, error) {
 	return false, err
 }
 
-// activeListener is the listener that passed a readiness check: the URL the
-// MGR map advertised and the active manager it named during the check.
-type activeListener struct {
-	url     string
-	manager string
-	gid     uint64
+// activeListener reads the registration and advertisement from one map.
+// Separate status and services commands could straddle a promotion.
+func (s *state) activeListener(ctx context.Context) (EndpointStatus, error) {
+	data, err := s.cluster.Ceph(ctx, "mgr", "dump", "--format", "json")
+	if err != nil {
+		return EndpointStatus{}, err
+	}
+	var m struct {
+		Available  bool   `json:"available"`
+		ActiveName string `json:"active_name"`
+		ActiveGID  uint64 `json:"active_gid"`
+		Services   struct {
+			Dashboard string `json:"dashboard"`
+		} `json:"services"`
+	}
+	if err := strictjson.Decode(data, &m, strictjson.Options{RejectNull: true}); err != nil {
+		return EndpointStatus{}, fmt.Errorf("decode dashboard MGR map: %w", err)
+	}
+	if !m.Available || m.ActiveName == "" || m.ActiveGID == 0 {
+		return EndpointStatus{}, errors.New("no available active manager registration")
+	}
+	url := m.Services.Dashboard
+	if url == "" {
+		return EndpointStatus{}, errors.New("the MGR map advertises no dashboard service")
+	}
+	parsed, err := neturl.Parse(url)
+	if err != nil || parsed.Scheme != "https" || parsed.Hostname() == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return EndpointStatus{}, errors.New("the MGR map advertises an invalid dashboard HTTPS URL")
+	}
+	return EndpointStatus{ActiveName: m.ActiveName, ActiveGID: m.ActiveGID, AdvertisedURL: url}, nil
 }
 
-// probeActive probes the URL the MGR map advertises for the active manager.
-func (s *state) probeActive(ctx context.Context, observer *ceph.Observer, paths ...string) (activeListener, probeReport, error) {
-	status, err := observer.ManagerStatus(ctx)
+// probeActive keeps login settlement and session data private even when the
+// registration changes after the authenticated summary.
+func (s *state) probeActive(ctx context.Context, observer *ceph.Observer, paths ...string) (EndpointStatus, probeReport, error) {
+	listener, err := s.activeListener(ctx)
 	if err != nil {
-		return activeListener{}, probeReport{}, err
+		return EndpointStatus{}, probeReport{}, err
 	}
-	if !status.Available || status.ActiveName == "" {
-		return activeListener{}, probeReport{}, errors.New("no active manager")
-	}
+	// Keep ManagerServices' topology and lifetime checks before login.
 	services, err := observer.ManagerServices(ctx)
 	if err != nil {
-		return activeListener{}, probeReport{}, err
+		return EndpointStatus{}, probeReport{}, err
 	}
-	url, ok := services["dashboard"]
-	if !ok {
-		return activeListener{}, probeReport{}, errors.New("the MGR map advertises no dashboard service")
+	if services["dashboard"] != listener.AdvertisedURL {
+		return EndpointStatus{}, probeReport{}, errors.New("dashboard service disagrees with the MGR map")
 	}
-	if !strings.HasPrefix(url, "https://") {
-		return activeListener{}, probeReport{}, fmt.Errorf("the MGR map advertises a dashboard service that is not HTTPS: %s", url)
-	}
-	report, err := runProbe(ctx, s.cluster, url, s.leaf, s.username, s.password, append([]string{summaryPath}, paths...)...)
+	report, err := runProbe(ctx, s.cluster, listener.AdvertisedURL, s.leaf, s.username, s.password, append([]string{summaryPath}, paths...)...)
 	s.trackProbe(report, err)
 	if err != nil {
-		return activeListener{}, probeReport{}, err
+		return EndpointStatus{}, probeReport{}, err
 	}
 	s.registry.addSecret(report.Token)
-	if err := checkReadiness(report, status.ActiveName); err != nil {
-		return activeListener{}, report, fmt.Errorf("%s: %w", url, err)
+	if err := checkReadiness(report, listener.ActiveName); err != nil {
+		return EndpointStatus{}, report, fmt.Errorf("%s: %w", listener.AdvertisedURL, err)
 	}
-	// The MGR map is read again: an active manager that changed during the
-	// probe was not the one checked.
-	listener := activeListener{url: url, manager: status.ActiveName, gid: status.ActiveGID}
-	if err := sameActive(ctx, observer, listener); err != nil {
-		return activeListener{}, report, err
+	if err := s.sameActive(ctx, listener); err != nil {
+		return EndpointStatus{}, report, err
 	}
 	return listener, report, nil
 }
 
-// sameActive fails when the MGR map no longer names the manager of listener
-// active.
-func sameActive(ctx context.Context, observer *ceph.Observer, listener activeListener) error {
-	again, err := observer.ManagerStatus(ctx)
+// sameActive compares the advertised listener before HostURL is populated.
+func (s *state) sameActive(ctx context.Context, listener EndpointStatus) error {
+	again, err := s.activeListener(ctx)
 	if err != nil {
 		return err
 	}
-	if again.ActiveName != listener.manager || again.ActiveGID != listener.gid {
-		return errors.New("the active manager changed during the readiness check")
+	if again != listener {
+		return errors.New("the active manager or dashboard advertisement changed during the readiness check")
 	}
 	return nil
 }
@@ -653,48 +705,27 @@ func sameActive(ctx context.Context, observer *ceph.Observer, listener activeLis
 //
 //purpose:observation,handoff
 func (d *Dashboard) HostEndpoint(ctx context.Context) (string, error) {
-	if d == nil || d.state == nil {
-		return "", servicehook.Invalid(errors.New("dashboard is unavailable"))
-	}
-	if err := d.mu.read(ctx); err != nil {
-		return "", err
-	}
-	defer d.mu.RUnlock()
-	if err := d.ready(ctx); err != nil {
-		return "", err
-	}
-	ctx, cancel := context.WithTimeout(ctx, servicehook.StartupTimeout(d.cluster))
-	defer cancel()
-	facts, err := ceph.FactsOf(d.cluster)
-	if err != nil {
-		return "", err
-	}
-	observer, err := ceph.Observe(d.cluster)
-	if err != nil {
-		return "", err
-	}
-	var target string
-	err = retry(ctx, 2*time.Second, func() (bool, error) {
-		var err error
-		target, err = d.probeHost(ctx, observer, facts.UsesHostNetwork)
-		if err == nil || errors.Is(err, ceph.ErrInvalidRequest) {
-			return true, err
-		}
-		return d.stopUnlessReady(ctx, err)
-	})
-	return target, err
+	status, err := d.HostEndpointStatus(ctx)
+	return status.HostURL, err
 }
 
-// probeHost runs the readiness check, translates the advertised URL to the
-// active manager's published host port in bridge mode, and checks from the
-// calling process that the URL presents the installed certificate.
-func (s *state) probeHost(ctx context.Context, observer *ceph.Observer, hostNetwork bool) (string, error) {
-	listener, _, err := s.probeActive(ctx, observer)
-	if err != nil {
-		return "", err
-	}
-	target := listener.url
+// HostEndpointStatus runs EndpointStatus and verifies the installed
+// certificate at the host URL within the same attempt. The active
+// registration and advertisement must still agree after that TLS check.
+// In bridge mode this requires ceph.WithManagerPorts(8443) and reports
+// ceph.ErrInvalidRequest without publication. In host mode HostURL equals
+// AdvertisedURL. On error the entire result is zero.
+//
+//purpose:observation,handoff
+func (d *Dashboard) HostEndpointStatus(ctx context.Context) (EndpointStatus, error) {
+	return d.observeEndpoint(ctx, true)
+}
+
+// probeHost verifies the host route of the already authenticated listener.
+func (s *state) probeHost(ctx context.Context, listener EndpointStatus, hostNetwork bool) (string, error) {
+	target := listener.AdvertisedURL
 	if !hostNetwork {
+		var err error
 		if target, err = s.publishedURL(ctx, listener); err != nil {
 			return "", err
 		}
@@ -702,7 +733,7 @@ func (s *state) probeHost(ctx context.Context, observer *ceph.Observer, hostNetw
 	if err := presentsCertificate(ctx, target, s.leaf); err != nil {
 		return "", fmt.Errorf("%s: %w", target, err)
 	}
-	if err := sameActive(ctx, observer, listener); err != nil {
+	if err := s.sameActive(ctx, listener); err != nil {
 		return "", err
 	}
 	return target, nil
@@ -710,13 +741,13 @@ func (s *state) probeHost(ctx context.Context, observer *ceph.Observer, hostNetw
 
 // publishedURL is listener's URL with the Docker host and the host port of
 // the active manager's container.
-func (s *state) publishedURL(ctx context.Context, listener activeListener) (string, error) {
+func (s *state) publishedURL(ctx context.Context, listener EndpointStatus) (string, error) {
 	managers, err := s.cluster.Managers(ctx)
 	if err != nil {
 		return "", err
 	}
 	for _, manager := range managers {
-		if manager.DaemonName != listener.manager {
+		if manager.DaemonName != listener.ActiveName {
 			continue
 		}
 		inspect, err := manager.Inspect(ctx)
@@ -731,10 +762,10 @@ func (s *state) publishedURL(ctx context.Context, listener activeListener) (stri
 		if inspect.NetworkSettings != nil {
 			ports = inspect.NetworkSettings.Ports
 		}
-		return hostURL(listener.url, host, ports)
+		return hostURL(listener.AdvertisedURL, host, ports)
 	}
 	return "", &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: hostEndpointOp,
-		Err: fmt.Errorf("the active manager mgr.%s is not a manager of the cluster's fixture, so its published ports are unknown", listener.manager)}
+		Err: fmt.Errorf("the active manager mgr.%s is not a manager of the cluster's fixture, so its published ports are unknown", listener.ActiveName)}
 }
 
 const hostEndpointOp = "dashboard host endpoint"

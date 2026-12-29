@@ -66,6 +66,38 @@ username, password := d.Credentials()
 // Give the SUT endpoint, username, password and the CA of cert.
 ```
 
+## Identifying the manager that answered
+
+A separate manager query after a successful login can already describe a different process.
+Use `EndpointStatus` for a client on the cluster network, even when no host port is published.
+It returns the advertised HTTPS URL and leaves `HostURL` empty.
+For a host client, `HostEndpointStatus` also verifies the certificate at `HostURL` in that attempt.
+
+```go
+before, err := d.HostEndpointStatus(ctx)
+if err != nil {
+	t.Fatal(err)
+}
+// Trigger failover and wait for the selected standby to take over.
+after, err := d.HostEndpointStatus(ctx)
+if err != nil {
+	t.Fatal(err)
+}
+if before.ActiveName == after.ActiveName && before.ActiveGID == after.ActiveGID {
+	t.Fatal("the original registration is still active")
+}
+// Reconnect the host client to after.HostURL with its own TLS checks.
+```
+
+A manager can register again with the same name and URL.
+To require promotion of a particular standby, compare both fields with that standby's original registration on this cluster.
+The authenticated summary identifies the manager by name.
+The MGR maps read before and after the probe must agree on availability, active name, GID and advertised URL.
+The host check reads the map again after TLS and sends no further login.
+A change detected during either check invalidates that attempt.
+The calls retry within the original timeout and return an empty result on error.
+This snapshot cannot rule out changes between reads or predict who will serve the next request.
+
 ## Concepts and limits
 
 - **Readiness.** `Start` and `Endpoint` pass only when the listener the MGR
