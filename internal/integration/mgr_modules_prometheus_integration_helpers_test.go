@@ -53,6 +53,7 @@ func testManagerPrometheusExporter(t *testing.T, host bool) {
 			expected[manager.DaemonName] = address + ":9283"
 		}
 	}
+	checkManagerListenerCleanup(t, ctx, cluster, "prometheus")
 	var restores []func(context.Context) error
 	t.Cleanup(func() {
 		cleanup, stop := context.WithTimeout(context.Background(), time.Minute)
@@ -68,6 +69,14 @@ func testManagerPrometheusExporter(t *testing.T, host bool) {
 		restores = append(restores, change.Restore)
 		if err != nil {
 			t.Fatal(setting.Name, err)
+		}
+	}
+	if host {
+		stored := managerListenerSettings(t, ctx, cluster, "prometheus")
+		for _, setting := range settings {
+			if stored[setting.Name] != setting.Value {
+				t.Fatalf("wrong stored value for %s", setting.Name)
+			}
 		}
 	}
 	module, err := override.SetMGRModule(ctx, cluster, "prometheus", true)

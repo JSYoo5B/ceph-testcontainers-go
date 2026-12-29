@@ -175,6 +175,7 @@ func testDashboardStoredCertificate(t *testing.T, opts ...testcontainers.Contain
 			waitDashboardService(t, ctx, cluster, want != "")
 			before := readDashboardState(t, ctx, cluster)
 
+			checkManagerListenerCleanup(t, ctx, cluster, "dashboard")
 			startCtx, startCancel := context.WithTimeout(ctx, 2*time.Minute)
 			defer startCancel()
 			started := time.Now()
