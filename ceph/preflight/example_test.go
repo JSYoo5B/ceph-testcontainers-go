@@ -120,3 +120,47 @@ func saveReport(path string, report any) {
 		panic(err)
 	}
 }
+
+// A saved capture report can have only successful rows and still lack
+// evidence for a bridge target. A recorded absence answers a different
+// question. This reduced snapshot also includes a Docker API check.
+func ExampleReport_Coverage() {
+	const saved = `{
+		"schema_version":1, "level":"helper",
+		"capabilities":["engine","volume.subpath","capture"],
+		"checks":[
+			{"key":"engine.info","capabilities":["engine","volume.subpath","capture"],"state":"observed"},
+			{"key":"engine.os","capabilities":["volume.subpath","capture"],"state":"observed"},
+			{"key":"volume.subpath","capabilities":["volume.subpath"],"state":"unavailable","kind":"environment"},
+			{"key":"capture.helper-start","capabilities":["capture"],"state":"observed"},
+			{"key":"capture.net-raw","capabilities":["capture"],"state":"observed"}
+		]
+	}`
+	var report preflight.Report
+	if err := json.Unmarshal([]byte(saved), &report); err != nil {
+		panic(err)
+	}
+	for _, capability := range []preflight.Capability{
+		preflight.CapabilityPacketCapture, preflight.CapabilityVolumeSubpath, preflight.CapabilityIPv6,
+	} {
+		result := report.Coverage(preflight.Operation{Capability: capability})
+		fmt.Println(capability, "recorded", report.Verdict(capability))
+		switch {
+		case len(result.Gaps) > 0:
+			for _, gap := range result.Gaps {
+				fmt.Println(gap.Key, gap.Reason)
+			}
+		case !result.Requested:
+			fmt.Println("never requested")
+		case result.Complete:
+			fmt.Println("complete", result.Verdict)
+		}
+	}
+	// Output:
+	// capture recorded observed
+	// capture.sandbox missing
+	// volume.subpath recorded unavailable
+	// complete unavailable
+	// ipv6 recorded not-run
+	// never requested
+}
