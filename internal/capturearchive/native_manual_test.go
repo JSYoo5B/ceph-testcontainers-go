@@ -99,16 +99,17 @@ func TestCaptureFailureArchive(t *testing.T) {
 				return c
 			}
 			target := runTarget([]string{"sh", "-c", "mkdir -p /www && echo archive-payload > /www/index.html && httpd -p 7000 -h /www && exec sleep infinity"})
-			// Arrange an actual byte cut inside a configured secret in this client's
-			// stdout. Only the suffix and the padding fit in the archive's log tail.
-			const logLimit = 64 << 10
+			// Ceph queries share the log limit. Give them the full diagnostic
+			// budget since the upstream mgrmap can exceed the default 64 KiB.
+			// Size the probe to cut inside the secret at that same boundary.
+			const artifactLimit = 1 << 20
 			const secretSuffix = "opaque-suffix-probe"
 			const knownSecret = "diagnostic-front-cut-" + secretSuffix
 			// Replacing two short values expands the masked tail past its byte
 			// limit, even after masking the cut at the front.
 			const shortSecret = "q7x"
 			const trailer = " q7x q7x latest observation\n"
-			padding := logLimit - len(secretSuffix) - len(trailer)
+			const padding = artifactLimit - len(secretSuffix) - len(trailer)
 			client := runTarget([]string{"sh", "-c", `printf '%s%*s%s' "$1" "$2" '' "$3"; exec sleep infinity`, "log-probe", knownSecret, strconv.Itoa(padding), trailer})
 			inspected, err := target.Inspect(ctx)
 			if err != nil {
@@ -136,7 +137,7 @@ func TestCaptureFailureArchive(t *testing.T) {
 			tb := &controlledFailureTB{TB: t}
 			finalization, err := finalize.TerminateOnCleanup(tb, cluster, finalize.Config{
 				Archive: true, ArchiveDirectory: root, Scenario: "capture-raw-copy",
-				Diagnostics: diagnostics.Config{MaxOutputBytes: logLimit, RedactValues: []string{knownSecret, shortSecret},
+				Diagnostics: diagnostics.Config{MaxOutputBytes: artifactLimit, RedactValues: []string{knownSecret, shortSecret},
 					AdditionalContainers: []diagnostics.Target{{Role: "client", Name: "tail-probe", Container: client}}},
 			})
 			if err != nil {
@@ -251,31 +252,40 @@ func TestCaptureFailureArchive(t *testing.T) {
 			if bytes.Contains(diagnosticBytes, []byte(secretSuffix)) {
 				t.Fatal("the archived log tail exposed the known secret at its byte boundary")
 			}
-			foundProbe := false
+			foundProbe, foundMgrMap := false, false
 			truncated := []string{}
 			for _, artifact := range diagnostics.Artifacts {
+				if artifact.Kind == "ceph" && artifact.Name == "mgrmap" {
+					foundMgrMap = artifact.Data != ""
+				}
 				if artifact.Kind == "container-logs" && artifact.Name == "tail-probe" {
 					// Replacing the clipped suffix saves nine bytes, then masking the
 					// two short values adds fourteen. The tail drops the first five
 					// bytes of its leading marker and preserves the latest trailer.
-					foundProbe = artifact.Truncated && len(artifact.Data) == logLimit &&
-						strings.HasPrefix(artifact.Data, "CTED] ") && strings.HasSuffix(artifact.Data, " [REDACTED] [REDACTED] latest observation\n")
+					want := "CTED]" + strings.Repeat(" ", padding) + " [REDACTED] [REDACTED] latest observation\n"
+					foundProbe = artifact.Truncated && len(artifact.Data) == artifactLimit && artifact.Data == want
 				}
 				if artifact.Error != "" {
 					t.Fatalf("diagnostic error %s/%s", artifact.Kind, artifact.Name)
 				}
 				if artifact.Truncated {
 					if artifact.Kind != "container-logs" {
-						t.Fatalf("unexpected truncated artifact %s", artifact.Kind)
+						t.Fatalf("unexpected truncated artifact %s/%s", artifact.Kind, artifact.Name)
 					}
 					truncated = append(truncated, artifact.Role+"/"+artifact.Name)
 				}
 			}
+			if !foundMgrMap {
+				t.Fatal("missing or empty mgrmap in the archive")
+			}
 			if !foundProbe {
 				t.Fatal("missing redacted log tail or its newest observation in the archive")
 			}
-			if diagnostics.Complete != (len(truncated) == 0) || len(m.Collectors) != 2 {
+			if diagnostics.Complete != (len(truncated) == 0) {
 				t.Fatal("unexplained diagnostic completeness")
+			}
+			if len(m.Collectors) != 2 || m.Collectors[0].Name == m.Collectors[1].Name {
+				t.Fatal("expected both diagnostics and crash-metadata collectors")
 			}
 			for _, collector := range m.Collectors {
 				if !collector.Reported || collector.Error != "" {
