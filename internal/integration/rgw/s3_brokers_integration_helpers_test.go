@@ -110,7 +110,7 @@ func (b eventBroker) kafka(ctx context.Context, tool, topic string, args ...stri
 	return data, nil
 }
 
-func (b eventBroker) topic(t *testing.T, ctx context.Context, s harness.S3HTTPClient, name string, persistent bool, want int) string {
+func (b eventBroker) topicForm(name string, persistent bool) url.Values {
 	form := url.Values{"Name": {name}, "Attributes.entry.1.key": {"push-endpoint"}, "Attributes.entry.1.value": {b.endpoint}, "Attributes.entry.2.key": {"persistent"}, "Attributes.entry.2.value": {"false"}}
 	if persistent {
 		form.Set("Attributes.entry.2.value", "true")
@@ -121,13 +121,74 @@ func (b eventBroker) topic(t *testing.T, ctx context.Context, s harness.S3HTTPCl
 		form.Set("Attributes.entry.4.key", "amqp-exchange")
 		form.Set("Attributes.entry.4.value", "amq.direct")
 	}
-	body := serviceAction(t, ctx, s, "s3", "CreateTopic", form, want)
-	if want == 400 {
-		if !bytes.Contains(body, []byte("secure transport")) {
-			t.Fatal("expected cleartext credentials refusal")
+	return form
+}
+
+const topicTransportMessage = "Topic contains secrets that must be transmitted over a secure transport"
+
+// A gateway serves only this test. Count the specific diagnostic before
+// and after CreateTopic so an earlier refusal cannot explain this request.
+func transportRefusals(lines []string) int {
+	count := 0
+	for _, line := range lines {
+		if strings.HasSuffix(line, "endpoint validation error: sending secrets over insecure transport") ||
+			strings.HasSuffix(line, "endpoint validation error: sending password over insecure transport") {
+			count++
 		}
-		return ""
 	}
+	return count
+}
+
+func topicTransportRefused(body []byte, detailed bool, newRefusals int) bool {
+	type topicError struct {
+		Code    string
+		Message string
+	}
+	if detailed {
+		var response struct {
+			XMLName xml.Name `xml:"ErrorResponse"`
+			Error   topicError
+		}
+		return xml.Unmarshal(body, &response) == nil && response.Error.Code == "InvalidArgument" &&
+			response.Error.Message == topicTransportMessage
+	}
+	var response struct {
+		XMLName xml.Name `xml:"Error"`
+		topicError
+	}
+	return xml.Unmarshal(body, &response) == nil && response.Code == "InvalidArgument" &&
+		response.Message == "" && newRefusals == 1
+}
+
+func (b eventBroker) requireTransportRefusal(t *testing.T, ctx context.Context, c *ceph.Container, g *rgw.Gateway, s harness.S3HTTPClient) {
+	t.Helper()
+	detailed := harness.CapabilitySupported(t, ctx, c, harness.CapabilityRGWTopicTransportMessage)
+	before := 0
+	if !detailed {
+		before = transportRefusals(harness.ContainerLogLines(t, ctx, g))
+	}
+	body := serviceAction(t, ctx, s, "s3", "CreateTopic", b.topicForm("rabbit-direct", false), http.StatusBadRequest)
+	// The daemon log may arrive after the HTTP response.
+	fresh := 0
+	if !detailed {
+		wait, stop := context.WithTimeout(ctx, 5*time.Second)
+		defer stop()
+		for {
+			fresh = transportRefusals(harness.ContainerLogLines(t, wait, g)) - before
+			if fresh != 0 || wait.Err() != nil {
+				break
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+	if !topicTransportRefused(body, detailed, fresh) {
+		t.Fatalf("CreateTopic: HTTP 400 (%d bytes), expected InvalidArgument for cleartext credentials (response detail required=%t, new transport refusals=%d)", len(body), detailed, fresh)
+	}
+	t.Logf("CreateTopic: HTTP 400 InvalidArgument (%d bytes), secure transport reason in response=%t, new log refusals checked=%d", len(body), detailed, fresh)
+}
+
+func (b eventBroker) topic(t *testing.T, ctx context.Context, s harness.S3HTTPClient, name string, persistent bool) string {
+	body := serviceAction(t, ctx, s, "s3", "CreateTopic", b.topicForm(name, persistent), http.StatusOK)
 	var result struct {
 		ARN string `xml:"CreateTopicResult>TopicArn"`
 	}
@@ -242,7 +303,7 @@ func testBrokerNotifications(t *testing.T, host bool) {
 		t.Run(kind, func(t *testing.T) {
 			b := startBroker(t, ctx, c, host, kind)
 			if kind == "rabbit" {
-				b.topic(t, ctx, s, "rabbit-direct", false, 400)
+				b.requireTransportRefusal(t, ctx, c, g, s)
 				serviceSetting(t, ctx, c, "rgw_allow_notification_secrets_in_cleartext", "true")
 				restartNotificationGateway(t, ctx, g, &s)
 			}
@@ -260,7 +321,7 @@ func testBrokerNotifications(t *testing.T, host bool) {
 						t.Fatal(err)
 					}
 				}
-				arn := b.topic(t, ctx, s, name, mode == "persistent", 200)
+				arn := b.topic(t, ctx, s, name, mode == "persistent")
 				bucket := "/" + name
 				s.Request(t, ctx, "PUT", bucket, nil, 200)
 				config := "<NotificationConfiguration>" + notificationRule(mode, arn, "in/") + "</NotificationConfiguration>"

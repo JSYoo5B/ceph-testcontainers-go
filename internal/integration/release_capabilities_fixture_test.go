@@ -154,6 +154,9 @@ func TestReleaseCapabilityTable(t *testing.T) {
 	}
 	// Capabilities that changed within a release series.
 	patches := map[string]map[string]bool{
+		string(harness.CapabilityRGWTopicTransportMessage): {
+			"18.2.0": false, "18.2.7": false, "18.2.8": false, "19.2.0": true, "20.2.6": true, "21.2.2": true,
+		},
 		string(harness.CapabilityRGWOIDCProviderRole): {
 			"18.2.8": false, "19.2.0": true, "19.2.1": true, "19.2.2": true, "19.2.3": false,
 			"19.2.8": false, "20.2.6": false, "21.2.2": false,

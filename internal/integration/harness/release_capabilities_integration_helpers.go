@@ -77,6 +77,9 @@ const (
 	CapabilityRGWAccounts capabilityID = "RGW accounts"
 	// CapabilityRGWOwnerTranslation selects replacement of the source ACL.
 	CapabilityRGWOwnerTranslation capabilityID = "RGW sync destination owner translation"
+	// CapabilityRGWTopicTransportMessage reports the reason for refusing
+	// cleartext endpoint credentials in the CreateTopic error response.
+	CapabilityRGWTopicTransportMessage capabilityID = "RGW CreateTopic secure transport error message"
 	// CapabilityRGWQueue selects the persistent queue reader.
 	CapabilityRGWQueue capabilityID = "persistent topic queue statistics"
 	// CapabilityRGWPending selects topic dump for pending notification samples,
@@ -338,6 +341,11 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 		Releases: map[int]bool{19: true, 20: true, 21: true},
 		Observed: reefNone().quincy(false),
 		refusal:  "retain source ACL grants",
+	},
+	CapabilityRGWTopicTransportMessage: {
+		ID:       CapabilityRGWTopicTransportMessage,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: reefNone().quincy(false),
 	},
 	CapabilityRGWQueue: {
 		ID:       CapabilityRGWQueue,
