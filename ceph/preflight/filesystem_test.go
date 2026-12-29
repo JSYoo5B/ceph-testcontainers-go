@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
@@ -19,7 +20,7 @@ func TestFilesystemInvalidBeforeStart(t *testing.T) {
 		(*krbd.Ext4)(nil), (*krbd.XFS)(nil), krbd.XFS{SizeMiB: 512, Source: &krbd.SnapshotSource{}},
 		unrecognized{},
 		krbd.Ext4{SizeMiB: 64},
-		krbd.Ext4{FormatImage: "formatter", Source: &krbd.SnapshotSource{Pool: "pool", Image: "base", Snapshot: "snap"}},
+		krbd.Ext4{FormatImage: "registry.example/private-formatter:v1", Source: &krbd.SnapshotSource{Pool: "pool", Image: "base", Snapshot: "snap"}},
 	} {
 		request := kernelRequest()
 		request.Filesystem = value
@@ -32,7 +33,7 @@ func TestFilesystemInvalidBeforeStart(t *testing.T) {
 }
 
 func TestFilesystemInspectLevel(t *testing.T) {
-	request := Request{Filesystem: krbd.Ext4{SizeMiB: 64, FormatImage: "formatter"}}
+	request := Request{Filesystem: krbd.Ext4{SizeMiB: 64, FormatImage: "registry.example/private-formatter:v1"}}
 	probes := &testProbes{}
 	checker := probeChecker(linuxEngine(), probes, cephRun())
 	if report, err := checker.check(t.Context(), request); !errors.Is(err, ceph.ErrInvalidRequest) || report != nil {
@@ -43,13 +44,20 @@ func TestFilesystemInspectLevel(t *testing.T) {
 	if err != nil || len(report.Helpers) != 0 || report.state(CheckKeyKernelRBDFilesystem) != StateNotRun || report.state(CheckKeyKernelRBDFormatter) != StateNotRun || report.Verdict(CapabilityKernelRBD) != StateUnknown {
 		t.Fatalf("inspect: %v %v", report, err)
 	}
+	decoded, _ := roundTripReport(t, report)
+	op := Operation{Capability: CapabilityKernelRBD, RBD: RBDProbe{Mode: "fresh", Filesystem: "ext4"}}
+	got := decoded.Coverage(op)
+	if decoded.RBD != op.RBD || got.Complete || got.Verdict != StateUnknown || len(got.CollectionFailures) != 0 ||
+		!slices.Contains(got.Gaps, CoverageGap{CheckKeyKernelRBDFormatter, "inspect-only"}) {
+		t.Fatalf("inspect: %+v", got)
+	}
 }
 
 func TestFilesystemChecks(t *testing.T) {
-	btrfs := krbd.Btrfs{SizeMiB: 512, FormatImage: "formatter"}
-	xfs := krbd.XFS{SizeMiB: 512, FormatImage: "formatter"}
-	fresh := krbd.Ext4{SizeMiB: 64, FormatImage: "formatter"}
-	clone := krbd.Ext4{Source: &krbd.SnapshotSource{Pool: "pool", Image: "seed", Snapshot: "base"}}
+	btrfs := krbd.Btrfs{SizeMiB: 512, FormatImage: "registry.example/private-formatter:v1"}
+	xfs := krbd.XFS{SizeMiB: 512, FormatImage: "registry.example/private-formatter:v1"}
+	fresh := krbd.Ext4{SizeMiB: 64, FormatImage: "registry.example/private-formatter:v1"}
+	clone := krbd.Ext4{Source: &krbd.SnapshotSource{Pool: "pool", Image: "private-seed", Snapshot: "private-base"}}
 	for name, tc := range map[string]struct {
 		value              krbd.Filesystem
 		registration       string
@@ -123,8 +131,16 @@ func TestFilesystemChecks(t *testing.T) {
 			if !errors.Is(err, tc.failure) || report == nil || report.Verdict(CapabilityKernelRBD) != tc.verdict || (!tc.cancel && report.Verdict(CapabilityKernelCephFS) != StateObserved) {
 				t.Fatalf("verdict: %v %v", report, err)
 			}
+			requireShareable(t, report, err)
+			decoded, data := roundTripReport(t, report)
+			for _, secret := range []string{"registry.example/private-formatter", "ceph:v1", "private-seed", "private-base"} {
+				if strings.Contains(data, secret) || strings.Contains(decoded.String(), secret) {
+					t.Fatalf("report contains caller input %q", secret)
+				}
+			}
+			checkFilesystemCoverage(t, decoded, tc.value, tc.tool, tc.verdict)
 			for key, want := range map[CheckKey]State{CheckKeyKernelRBDFilesystem: tc.fs, CheckKeyKernelRBDFormatter: tc.tool, CheckKeyKernelRBDDriver: StateObserved} {
-				got, ok := report.Lookup(key)
+				got, ok := decoded.Lookup(key)
 				if ok != (want != "") || got.State != want || (want == StateUnavailable && ((key == CheckKeyKernelRBDFormatter) != (got.Kind == KindImage))) {
 					t.Fatalf("%s: %+v want %s", key, got, want)
 				}
@@ -138,5 +154,57 @@ func TestFilesystemChecks(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Compare against the fixture inputs, including probes with identical keys.
+func checkFilesystemCoverage(t *testing.T, r *Report, fs krbd.Filesystem, tool, verdict State) {
+	t.Helper()
+	want := RBDProbe{Mode: "raw"}
+	switch fs.(type) {
+	case krbd.Ext4, *krbd.Ext4:
+		want.Filesystem = "ext4"
+	case krbd.XFS:
+		want.Filesystem = "xfs"
+	case krbd.Btrfs:
+		want.Filesystem = "btrfs"
+	}
+	if fs != nil {
+		want.Mode = "clone"
+		if tool != "" {
+			want.Mode = "fresh"
+		}
+	}
+	if r.RBD != want || !strings.Contains(r.String(), strings.TrimSpace("kernel RBD probe: "+want.Mode+" "+want.Filesystem)) {
+		t.Fatalf("want %+v, got %s", want, r)
+	}
+	for _, probe := range []RBDProbe{
+		{Mode: "raw"}, {Mode: "clone", Filesystem: "ext4"}, {Mode: "fresh", Filesystem: "ext4"},
+		{Mode: "clone", Filesystem: "xfs"}, {Mode: "fresh", Filesystem: "xfs"},
+		{Mode: "clone", Filesystem: "btrfs"}, {Mode: "fresh", Filesystem: "btrfs"},
+	} {
+		got := r.Coverage(Operation{Capability: CapabilityKernelRBD, RBD: probe})
+		if probe == want {
+			if !got.Complete || got.Verdict != verdict {
+				t.Fatalf("matching probe: %+v", got)
+			}
+			continue
+		}
+		if got.Complete || got.Verdict != StateUnknown || !slices.Contains(got.Gaps, CoverageGap{CheckKeyKernelRBDFilesystem, "different-rbd-probe"}) {
+			t.Fatalf("requested %+v after %+v: %+v", probe, want, got)
+		}
+		if probe.Mode == "fresh" && want.Mode != "fresh" && !slices.Contains(got.Gaps, CoverageGap{CheckKeyKernelRBDFormatter, "missing"}) {
+			t.Fatalf("missing formatter: %+v", got)
+		}
+	}
+	older := *r
+	older.RBD = RBDProbe{}
+	decoded, _ := roundTripReport(t, &older)
+	got := decoded.Coverage(Operation{Capability: CapabilityKernelRBD, RBD: want})
+	if decoded.Verdict(CapabilityKernelRBD) != verdict || got.Complete || !slices.Contains(got.Gaps, CoverageGap{CheckKeyKernelRBDFilesystem, "missing-rbd-probe"}) {
+		t.Fatalf("inferred probe from old report: %+v", got)
+	}
+	if cephfs := decoded.Coverage(Operation{Capability: CapabilityKernelCephFS}); cephfs.Requested && (!cephfs.Complete || cephfs.Verdict != StateObserved) {
+		t.Fatalf("lost CephFS evidence: %+v", cephfs)
 	}
 }
