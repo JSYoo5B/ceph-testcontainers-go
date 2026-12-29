@@ -180,6 +180,15 @@ func (b observedBuilds) quincyFrom(first int) observedBuilds {
 	return b
 }
 
+// squidUntil enables the capability through the given stable Squid patch.
+// Later patches use the major release row.
+func (b observedBuilds) squidUntil(last int) observedBuilds {
+	for patch := 0; patch <= last; patch++ {
+		b["19.2."+strconv.Itoa(patch)] = true
+	}
+	return b
+}
+
 // ReleaseCapabilities is the inventory of release differences that the
 // integration contracts select expectations for. Product code keeps its own
 // command-form choices (see docs/contributing/testing.md); this table owns
@@ -279,9 +288,11 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 		Observed: reefNone().quincy(false),
 	},
 	CapabilityManagerDenialWithMethods: {
+		// MonConnection::handle_auth_bad_method first includes the error
+		// at the default log level for matching methods in Squid 19.2.6.
 		ID:       CapabilityManagerDenialWithMethods,
 		Releases: map[int]bool{19: false, 20: false, 21: false},
-		Observed: reefAll().quincy(true),
+		Observed: reefAll().quincy(true).squidUntil(5),
 	},
 	CapabilityRGWAccounts: {
 		ID:       CapabilityRGWAccounts,

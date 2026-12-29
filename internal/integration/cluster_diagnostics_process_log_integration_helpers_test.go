@@ -380,7 +380,7 @@ func testManagerReclaimRefusal(t *testing.T) {
 	}
 	if legacy {
 		// The public collector matches lines ending in Permission denied.
-		// Quincy and Reef append the allowed methods to the same error.
+		// Quincy, Reef and early Squid append the allowed methods at level 10.
 		awaitProcessLog(t, ctx, "frozen mgr.a MonClient denial", processLog, func(log *diagnostics.ProcessLog) bool {
 			if log.Start != frozenProcess.Start || !log.ContainerStartedAt.Equal(frozenProcess.ContainerStartedAt) {
 				t.Fatal("mgr.a process changed before its MonClient denial was observed")
