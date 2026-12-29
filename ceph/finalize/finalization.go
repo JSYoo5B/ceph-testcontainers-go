@@ -838,11 +838,15 @@ func (f *Finalization) writeManifest(run *finalizationRun) error {
 
 func (f *Finalization) publishManifest(directory string, data []byte) error {
 	temporary := filepath.Join(directory, ".manifest.json.tmp")
-	defer os.Remove(temporary)
-	if err := f.writeFile(temporary, data); err != nil {
-		return err
+	err := f.writeFile(temporary, data)
+	if err == nil {
+		err = os.Rename(temporary, filepath.Join(directory, "manifest.json"))
 	}
-	return os.Rename(temporary, filepath.Join(directory, "manifest.json"))
+	if err != nil {
+		// Best effort only. Preserve the publication failure for the caller.
+		_ = os.Remove(temporary)
+	}
+	return err
 }
 
 // archiveDirectory creates a new directory for this archive: under
