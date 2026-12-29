@@ -124,8 +124,9 @@ def is_document(path):
 def select_changed(paths, tests):
     """{test name: why} for a pull request that changes these paths.
 
-    An integration test file runs its own tests, and foo_helpers_test.go the
-    tests of foo*.go beside it. Any other source runs the area of its directory.
+    foo_integration_test.go and foo_helpers_test.go run the tests of foo*.go
+    beside them. Any other source, and a helper that no test file starts with,
+    runs the area of its directory.
     """
     if all(is_document(path) for path in paths):
         return {}

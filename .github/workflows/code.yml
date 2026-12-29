@@ -1,7 +1,7 @@
 name: Code checks
 
-# Everything that needs no Docker. A pull request that changes only documents
-# runs the tests that read them, Unit tests and CI scripts, and skips the rest.
+# Everything that needs no Docker. A pull request to develop that changes only
+# documents runs the tests that read them, Unit tests and CI scripts, and skips the rest.
 # There is no push trigger: the pull request has tested the commit it merges.
 on:
   pull_request:

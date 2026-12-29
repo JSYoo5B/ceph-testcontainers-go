@@ -41,11 +41,12 @@ A pull request to `develop` uses the first of the
 | Changed path | Tests |
 | --- | --- |
 | Any code | Smoke: one short test per product |
-| `osd_storage_full_ratios_integration_test.go`, `osd_storage_full_helpers_test.go` | Also the tests in files that start with `osd_storage_full` |
+| An integration test file or a helper file, such as `cluster_client_auth_integration_test.go` or `cluster_client_auth_integration_helpers_test.go` | Also every test in files beside it that start with `cluster_client_auth`, such as `cluster_client_auth_ciphers_integration_test.go` |
 | Other code of an area (`rgw`, `rbd`, `cephfs`) | Also every test of that area |
 | Any other library code | Also every test of the `cluster` area |
 | Workflows, scripts, internal tools, unit tests | Only smoke |
 
+A helper file counts as other code when no test file starts with its name.
 Tests of two clusters are slow, so an area runs its `MultiCluster` tests only
 when a changed path names mirroring or multisite. Manual tests never run by
 themselves. The rules do not follow imports or calls. If a change can break

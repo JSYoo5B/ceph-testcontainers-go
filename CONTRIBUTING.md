@@ -96,11 +96,11 @@ make check   # unit tests, race detector, vet and compile checks
 
 Before pushing, run `make pre-push` with the
 [local prerequisites](docs/contributing/testing.md#prerequisites).
-It includes `make check`, lint and the Python
-suites. See [Local checks without Docker](docs/contributing/testing.md#local-checks-without-docker)
-to rerun one stage or run additional checks for your change. Workflow
-changes still need actionlint. For public API changes, regenerate and
-approve the catalogue separately and run the naming check.
+It includes `make check`, lint, the Python
+suites and actionlint. See [Local checks without Docker](docs/contributing/testing.md#local-checks-without-docker)
+to rerun one stage or run additional checks for your change. For public API
+changes, regenerate and approve the catalogue separately and run the naming
+check.
 
 These checks do not show that a fixture works against a real Ceph cluster.
 

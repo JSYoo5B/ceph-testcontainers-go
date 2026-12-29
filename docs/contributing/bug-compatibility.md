@@ -72,7 +72,7 @@ A 403 still fails.
 ## Paired tests for an unsupported operation
 
 Suppose a build cannot rename an object without a metadata error and no workaround exists.
-Keep the same test parent and batch in both builds.
+Keep the same test name in both builds.
 Use complementary constraints on the expectation helpers.
 In both cases create a source with known bytes, verify the destination is absent, request the rename once, and inspect both names independently.
 Register cleanup of both names before the trigger and verify cleanup even on a mismatch.
@@ -86,8 +86,7 @@ Fail the test and report a difference for unexpected success on the affected bui
 A skip or a test that accepts either outcome loses the distinction.
 Keep independent assertions in both builds.
 Include the verdict in test output and provide a reporting rule when CI must classify it separately.
-Periodic records the selection, but only configured expectations produce separate observations.
-A passing Go test alone cannot distinguish the two verdicts.
+The Go test passes with either verdict, and Periodic records both as `pass`, so the result alone cannot distinguish them.
 
 ## Selection contract for future implementations
 

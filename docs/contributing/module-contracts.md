@@ -61,7 +61,7 @@ resulting state afterwards.
   pull request, and passes the "belongs" test of at least one of them in
   [API purpose and purpose tags](../guides/api-purpose.md).
   `TestExportsDeclarePurposeTags` enforces the directive. Purpose tags are not
-  build or CI scenario tags.
+  build tags and choose no tests.
 - Refuse service-operation APIs and conveniences that only repeat what the SUT,
   the test or a native command already does. Performance measurement, tuning
   and large-scale experiments are out of scope.

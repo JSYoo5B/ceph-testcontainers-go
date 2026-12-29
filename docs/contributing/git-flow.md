@@ -35,7 +35,7 @@ version wait until publication.
    pull request, or push a commit, to test against a new base.
    Use the maintainer's authenticated CLI or a normally authorized App token, not a
    workflow's `GITHUB_TOKEN`. GitHub's [event/token rules](https://docs.github.com/en/actions/concepts/security/github_token)
-   can suppress push runs or require approval for PR events from that token.
+   can suppress runs or require approval for PR events from that token.
 2. Its checks run every automatic test on every supported release and network
    mode, on the merge commit that GitHub prepares (see
    [Release pull requests](ci.md#release-pull-requests)). A manual run cannot
