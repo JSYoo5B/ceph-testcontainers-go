@@ -440,13 +440,19 @@ func (p *Pool) observePlacement(ctx context.Context, c *Container, subject strin
 // SetPGCount requests a new PG count for this pool with autoscaling off or
 // warn. It applies to any pool, including one created outside the fixture.
 // The fixture does not undo this change.
-// It records both native pg_num and pgp_num targets; the active manager
-// then splits or merges PGs in steps, and merges wait for clean PGs. Success
-// means the targets were accepted, not that PGs have changed. Use
-// WaitForPGCount for the count and Observer.WaitForClean for the resulting
-// movement. Without an active manager the targets remain pending. The native
-// pool ID is checked before each mutation; on partial failure inspect Status.
-// Native per-OSD PG limits can still reject the request.
+// Success means Ceph accepted both the pg_num and pgp_num targets.
+// The active manager splits or merges PGs in steps. Merges wait for clean
+// PGs. Without an active manager the targets remain pending. Use WaitForPGCount
+// to observe the new count, then Observer.WaitForClean to wait for the
+// resulting movement.
+//
+// Before a reduction, call Restore on handles returned by OverridePGPrimary.
+// On Squid 19.2.5 and Tentacle 20.2.4, a pg-upmap-primary entry that leaves
+// the two PGs with different primaries can block their merge even when both
+// are clean. SetPGCount can succeed while WaitForPGCount times out.
+//
+// The native pool ID is checked before each mutation. On partial failure
+// inspect Status. Native per-OSD PG limits can still reject the request.
 //
 //purpose:construction,condition
 func (p *Pool) SetPGCount(ctx context.Context, pgNum int) error {

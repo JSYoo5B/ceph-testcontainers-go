@@ -93,7 +93,9 @@ in [watching state](contexts-and-cleanup.md#watching-state).
   recorded, so editing the fields retargets nothing.
 - A lease is bound to the filesystem it was added on: after that filesystem
   is removed or replaced, even by one of the same name, every lease operation
-  is refused. Restore the lease before removing the filesystem.
+  is refused.
+  Before removing the filesystem, restore every lease and have the SUT remove any schedules it added.
+  On Squid 19.2.5 and 19.2.6, a new filesystem with the same name can inherit those schedules.
 - The period letters mean the same on every release: `m` is minutes and `M` is months.
   Quincy 17.2.0 to 17.2.7 and Reef 18.2.0 to 18.2.2 swap the two natively; `Add` and `Restore` translate them, and `Status` and `Watch` report the documented letters.
   `Status.Raw` keeps the module's own letters.

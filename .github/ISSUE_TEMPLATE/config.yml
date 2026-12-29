@@ -1,4 +1,3 @@
-# Blank issues stay enabled for compatibility experiments and research
-# questions, which follow no fixed form. A blank issue has no issue type;
-# CONTRIBUTING.md says which type it receives.
+# Use a blank issue for a fixture compatibility question that does not fit a form.
+# A blank issue has no initial type. See CONTRIBUTING.md for how the maintainer assigns one.
 blank_issues_enabled: true

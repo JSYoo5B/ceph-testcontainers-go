@@ -125,9 +125,14 @@ var upmapPrimaryCompatRefusal = regexp.MustCompile(`min_compat_client ([a-z]+) <
 // when its OSD leaves the PG's placement. It applies to replicated pools only
 // and changes no balancer or other cluster policy.
 //
-// A non-nil handle returned with an error owns a change that may have been
-// applied; Restore it. Lock admission, every native command and the readiness
-// wait are bounded by ctx and the cluster's startup timeout.
+// Call Restore on every non-nil handle, even on error, because the change
+// may have taken effect. Restore the override before asking SetPGCount to
+// reduce the pool's PG count. On Squid 19.2.5 and Tentacle 20.2.4, an
+// override that gives the two PGs different primaries can prevent their
+// merge even when both are active and clean.
+//
+// Lock admission, every native command and the readiness wait are bounded
+// by ctx and the cluster's startup timeout.
 //
 //purpose:condition
 func (p *Pool) OverridePGPrimary(ctx context.Context, primary PGPrimary) (*PGPrimaryOverrideHandle, error) {

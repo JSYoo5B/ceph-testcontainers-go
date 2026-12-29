@@ -316,6 +316,9 @@ behaviours natively.
   existing sessions may keep their tickets.
 - After `Pool.SetPlacement` or `Pool.SetPGCount`, `WaitForClean` can pass before
   the new PG set is reported.
+  After `SetPGCount` accepts the targets, call `Pool.WaitForPGCount` before `WaitForClean`.
+  On Squid 19.2.5 and Tentacle 20.2.4, restore any `Pool.OverridePGPrimary` handles before requesting a reduction.
+  A primary override that leaves two clean PGs with different primaries can block their merge.
 
 ### Concurrency with raw commands
 
@@ -335,9 +338,9 @@ a helper applies or restores it.
   [cephfs](cephfs.md) and [rgw](rgw.md) packages,
   but two `ceph` operations differ too.
   `WithAuthConfig` accepts `aes256k` from Squid 19.2.6 and Tentacle 20.2.4.
-  It checks the image's `ceph-authtool --key-type` and `monmaptool` cipher
-  options. Earlier patches support only `aes` and return `ErrUnsupported`
-  for `aes256k`. A revoked client
+  `Run` checks the image's `ceph-authtool --key-type` and `monmaptool` cipher options.
+  Earlier patches support only `aes` and return `ErrUnsupported` for `aes256k`.
+  A revoked client
   (`ClientConfig.Revoke`)
   that authenticated before loses its open MON session on Tentacle 20.2.4,
   while Squid 19.2.5 keeps it answering. The open MON session behavior on
@@ -345,9 +348,7 @@ a helper applies or restores it.
 - Squid has no `messenger dump` admin command, so encryption of individual
   connections cannot be inspected there (see
   NetworkConfig.WithMessengerMode).
-- RGW multisite starts on Squid 19.2.6 only in a test binary built with the
-  `ceph_bug_79803` tag; see
-  [Known release issues](known-release-issues.md#a-secondary-zone-cannot-pull-the-realm-on-squid-1926).
+- On official Squid 19.2.6 images, RGW multisite needs [`ceph_bug_79803`](bug-compatibility.md#ceph_bug_79803) to bootstrap a secondary zone and [`ceph_bug_74579`](bug-compatibility.md#ceph_bug_74579) to forward bucket creation.
 - `ClusterFacts.CephVersion` reflects only the first MON's image (essential). Mixing releases across role
   images is not supported.
 

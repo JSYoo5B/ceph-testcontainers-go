@@ -97,8 +97,7 @@ if err != nil {
   the fixture adds no encryption API. CephX key support depends on the client kernel.
   For kernels without `aes256k` support, select `ceph.WithAuthConfig(ceph.AuthConfig{KeyType: ceph.CipherAES})` when the image defaults to `aes256k`.
   `ceph-fuse` supports fscrypt only from
-  21.2.0, where the MDS also requires MDS caps `allow *`. See the
-  [`cephfs_fscrypt`](https://github.com/JSYoo5B/ceph-experiments/tree/main/experiments/cephfs_fscrypt) experiment.
+  21.2.0, where the MDS also requires MDS caps `allow *`.
 - MDS: names, keys, entrypoint and networking are fixed; each MDS has a
   128 MiB cache. Damaged-metadata recovery, multi-rank replacement and
   `MDS.AddReplacement` with standbys are not provided.

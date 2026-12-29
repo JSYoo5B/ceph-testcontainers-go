@@ -104,13 +104,11 @@ Neither call restarts daemons. Stop and cold-start them to reload peer bootstrap
   do not fan out. Active-active writes and automatic site failover are not
   provided. Both clusters must use the same network mode;
   `Daemon.InterruptPeerLink` needs bridge networking.
-- On [affected releases](known-release-issues.md#cephfs-mirror-daemons-joining), the MGR leaves existing assignments in place when a daemon joins.
-  Call `RebalanceDirectories` after `AddDaemon`. It
-  re-registers the owned paths, ending their existing directory watches. If an
-  explicit removal lost its reply, rebalance skips that path, redistributes
-  the other owned paths when the native policy is idle, and forgets the
-  removed path once its absence is confirmed. The
-  MGR's mirroring module can hang for good when a directory is removed while
+- `AddDaemon` starts a process, but the MGR can leave existing assignments in place, as on Tentacle 20.2.4 and 20.2.5 and Umbrella 21.2.0.
+  To redistribute directories, call `RebalanceDirectories` after `AddDaemon` with all members running.
+  It re-registers the owned paths, ending their existing directory watches.
+  If an explicit removal lost its reply, rebalance skips that path, redistributes the other owned paths when the native policy is idle, and forgets the removed path once its absence is confirmed.
+  The MGR's mirroring module can hang for good when a directory is removed while
   another assignment is changing. `RebalanceDirectories`, `RemoveDirectory`
   and `BeginDirectoryRemoval` wait for an idle native policy before dispatching
   a removal, for up to two minutes. This admission does not prove daemon

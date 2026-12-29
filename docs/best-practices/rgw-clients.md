@@ -48,9 +48,7 @@ Notes:
   aws.ResponseChecksumValidationWhenRequired` in `s3.Options`.
 - Printing a gateway, user or key handle never writes keys. `Gateway.Admin`
   output can contain them; keep it out of test logs.
-- Release-specific S3 behavior (conditional writes, SSE-C multipart
-  completion, SigV4 headers and more) is listed in
-  [Known release issues](../guides/known-release-issues.md#rgw).
+- Test conditional writes, SSE-C multipart completion and SigV4 headers against the [Ceph image](../guides/releases-and-images.md#choosing-an-image) your service uses.
 
 ## Run several gateways in one zone
 

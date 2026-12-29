@@ -66,7 +66,7 @@ cluster, err := ceph.Run(ctx, image)
 | Release | Status | Tested image |
 | --- | --- | --- |
 | Tentacle 20.2.x | Repository test default on 20.2.6. 20.2.0 to 20.2.3 have no `aes256k` keys | Published `ceph-testcontainers-all:official-20.2.6` aggregate and the `ceph-testcontainers-<role>:official-20.2.6` role tags |
-| Umbrella 21.2.x | Periodic CI on 21.2.2, with [known issues](known-release-issues.md) recorded by patch; repository tests default to Tentacle | Published official role images, the `ceph-testcontainers-<role>:official-21.2.2` tags; official amd64 requires x86-64-v3 |
+| Umbrella 21.2.x | Periodic CI on 21.2.2. Repository tests default to Tentacle | Published official role images, the `ceph-testcontainers-<role>:official-21.2.2` tags; official amd64 requires x86-64-v3 |
 | Squid 19.2.x | Supported on 19.2.8, with the [differences](#behaviour-that-differs-on-squid) listed below | Published official role images, the `ceph-testcontainers-<role>:official-19.2.8` tags; the upstream image is `quay.io/ceph/ceph:v19.2.8` |
 
 The [sizing models](ceph-preflight.md) and [daemon timing profiles](daemon-timing.md)
@@ -80,9 +80,8 @@ Use [Discovery](../contributing/ci.md#discovery) to check one patch with every a
 This includes Quincy 17.2.0 to 17.2.8 and the eight stable Reef patches from 18.2.0 to 18.2.8
 (18.2.3 was retagged as 18.2.4).
 Both lines stay outside release qualification.
-The [non-master zonegroup bucket creation failure](known-release-issues.md#a-bucket-create-forwarded-to-the-metadata-master-before-squid-1923)
-on 18.2.8 remains a known issue. The same failure was observed on Quincy
-17.2.8. Other Quincy patches need their own reproduction.
+To create a bucket with `LocationConstraint` through a non-master zonegroup, choose a gateway that forwards the request body.
+Squid supports this from 19.2.3. Avoid Quincy 17.2.8 and Reef 18.2.8 for that operation.
 
 To compare Quincy patches, pass the same upstream tag to every role. For
 example, use `ceph.Run(ctx, "quay.io/ceph/ceph:v17.2.0")`, or run the
@@ -108,9 +107,8 @@ Quincy lacks PG primary overrides and standby isolation between CephFS
 filesystems. A second filesystem is refused. On 17.2.0 through 17.2.7
 `rbd pool init` leaves the completed validation in `rbd_info`. Starting
 with 17.2.8, the fixture requires `rbd_trash` as well as the RBD application
-tag. The
-[`rbd_encrypted_clone_flatten`](https://github.com/JSYoo5B/ceph-experiments/tree/main/experiments/rbd_encrypted_clone_flatten)
-experiment distinguishes refusal to format a child from a flatten result.
+tag.
+When testing an [encrypted RBD clone](rbd.md#preparing-for-client-features), check that formatting the child succeeds before assessing flattening.
 RGW policy deletion returns HTTP 200 and notification samples cannot use
 `topic dump`.
 
@@ -121,29 +119,21 @@ guide). Another patch of the same release is expected to behave the same, but
 only what has been run on it is known:
 
 - On official Squid 19.2.6 images, use `go test -tags=ceph_bug_74579,ceph_bug_79803`.
-  The CLI needs `ceph_bug_79803` to pull the realm and the secondary gateway needs `ceph_bug_74579` to forward bucket creation.
-  [Known release issues](known-release-issues.md#a-secondary-zone-cannot-pull-the-realm-on-squid-1926) describes the bridge and host multisite runs and the host topology test.
+  The CLI needs [`ceph_bug_79803`](bug-compatibility.md#ceph_bug_79803) to pull the realm and the secondary gateway needs [`ceph_bug_74579`](bug-compatibility.md#ceph_bug_74579) to forward bucket creation.
   CI selects both tags for every run on 19.2.6.
-  The CephFS cases recorded there for 19.2.6 behaved as on 19.2.5.
+  For custom builds, [select only the tags your build needs](bug-compatibility.md#choosing-tags-for-your-build).
 - Squid 19.2.0 to 19.2.3 have neither the MGR command
   `fs subvolume snapshot getpath` nor `fs snapshot mirror ls`; both appear in
   19.2.4. Without the first, the fixture looks up the frozen UUID
   in the [snapshot directory](cephfs-subvolume.md) through libcephfs.
   Without the second, it reads [mirror policy](cephfs-mirror.md) from
   the metadata pool and confirms missing known paths with `dirmap`.
-- Tentacle 20.2.0 to 20.2.3 have no `aes256k` Cephx keys; see
-  [Known release issues](known-release-issues.md#cephx-key-types-before-tentacle-2024).
+- On Tentacle 20.2.0 to 20.2.3, use [`aes` Cephx keys](ceph-configuration.md#ceph-releases).
+  When the image tools lack key type support, `Run` with `WithAuthConfig` and `CreateClient` return `ceph.ErrUnsupported` before any change if asked to generate `aes256k` keys.
   The key-type tests run the official 20.2.3 image.
-- Other patches, such as Tentacle 20.2.4 and Squid 19.2.5, appear as fixed or
-  affected releases in the known issues and in [ceph-experiments](https://github.com/JSYoo5B/ceph-experiments), and
-  Periodic runs every test on them in turn, from the pruned role images and the
-  upstream image (see [Periodic runs](../contributing/ci.md#periodic-runs)). A
-  sample is not support. The rolling upgrade tests keep
-  [their own pairs](#other-release-pairs).
-
-Native defects of particular releases, and limits shared across releases
-such as a daemon stranded without a MON session after its ticket expired, are
-listed by service in [Known release issues](known-release-issues.md).
+- [Periodic](../contributing/ci.md#periodic-runs) samples other patches, including Tentacle 20.2.4 and Squid 19.2.5, with both pruned role images and the upstream image.
+  Sampling does not qualify a patch for support.
+  The rolling upgrade tests keep [their own pairs](#other-release-pairs).
 
 To run against Squid, pass a Squid image to `Run`:
 
@@ -232,7 +222,7 @@ These affect commands or client libraries you run yourself, not the typed API:
 | --- | --- |
 | Messenger encryption | There is no `messenger dump` admin command showing per-connection encryption. Check the daemons' `ms_*_mode` settings (for example with `ceph config show`) and, for your own librados or libcephfs clients, the `secure` mode on READY connections in `debug_ms=1` logs. |
 | RGW STS roles | `radosgw-admin role get` for a missing role exits with code 2 and prints one ENOENT line. |
-| Python `rbd` group API | `Group.id()` and `get_snap_info()` do not exist. Read the group ID from the `rbd_group_directory` object and member snapshots from each image's group snapshot namespace. `list_snaps()` of a group that does not exist returns an empty list; Tentacle 20.2.5 and Umbrella raise `ObjectNotFound`, and 20.2.4 crashes (see [Known release issues](known-release-issues.md#python-rbd-snapshot-list-of-a-missing-group)). |
+| Python `rbd` group API | `Group.id()` and `get_snap_info()` do not exist. Read the group ID from the `rbd_group_directory` object and member snapshots from each image's group snapshot namespace. Check that the group exists with `rbd group ls` before calling `list_snaps()`. For a missing group, Squid 19.2.5 returns an empty list, Tentacle 20.2.4 crashes the Python process, and Tentacle 20.2.5 and Umbrella 21.2.0 raise `ObjectNotFound`. |
 | `rbd mirror pool info` | No `mirror_uuid` or `remote_namespace` fields; no `--remote-namespace` option. |
 | `radosgw-admin bucket sync status` | Text output only. |
 | `ceph fs status --format json` | Up to 19.2.6, the `rank` of a standby-replay daemon is the integer rank it follows. 19.2.7, Tentacle and Umbrella print the string `<rank>-s`, as the plain output does. Classify daemons by `state`, or read `ceph fs dump`. |
@@ -691,15 +681,15 @@ the retained store and the returned handle are enough to continue.
 
 ## Mixed-release runs
 
-The module supports clusters whose roles all run one release. Four runs
-have mixed releases, and each establishes only what it observed:
+The module supports clusters whose roles all run one release.
+The following mixed-release runs establish only the results shown.
 
 | Run | Roles and releases | What it established |
 | --- | --- | --- |
 | [Rolling upgrade from Squid to Tentacle](#rolling-upgrade-from-squid-to-tentacle) (`TestRollingUpgradeSquidToTentacle`, `TestRollingUpgradeResumesAfterInterruptions`) | MONs, MGR and OSDs moved one at a time from 19.2.5 to 20.2.4; the fixture's CLI and client toolkit stay on 19.2.5 | Acknowledged writes read back and new writes are acknowledged after every step, and an interrupted upgrade resumes forward |
 | [Other release pairs](#other-release-pairs) (`TestRollingUpgradeSquidToUmbrella`, `TestRollingUpgradeTentaclePatch`, `TestRollingUpgradeRefusesThreeReleases`) | MONs, MGR and OSDs moved one at a time from 19.2.8 to 21.2.2 and from 20.2.3 to 20.2.6; one MON of an 18.2.8 cluster refused on 21.2.2 and moved to 20.2.6 | The checks of the previous row for the two completed upgrades, and recovery of a MON after a refused version gap |
 | RGW incremental sync timing profile (`TestRGWTopologyStartupTimingEffectiveValues`, `TestRGWStartupPollTimingProfile`) | 19.2.5 essential and client role images with a 20.2.4 rgw image | `TimingProfile.IncrementalSync` is accepted because the gateway's `radosgw` is 20.2.4, although the cluster reports 19.2.5, and its effective values reach the gateways. In the same run the workload of `TestRGWStartupPollTimingProfile` failed afterwards: a second PUT of an object answered 403 `AccessDenied` on this pair |
-| Legacy replication destination readback (the [`rgw_legacy_replication_destination`](https://github.com/JSYoo5B/ceph-experiments/tree/main/experiments/rgw_legacy_replication_destination) experiment) | A 19.2.5 cluster and writer RGW, with a second RGW reader on that same cluster from the selected image | Only the readback of a replication destination stored by the 19.2.5 writer: a 20.2.2 reader doubled the ARN prefix (`REPRODUCED`) and a 20.2.4 reader returned the original destination (`NOT_REPRODUCED`). It does not exercise inter-zone object transfer |
+| Legacy replication destination readback | Squid 19.2.5 cluster and writer RGW with a Tentacle reader RGW on the same cluster | The 20.2.2 reader doubled the stored ARN prefix. The 20.2.4 reader returned the original destination. This checked only policy readback and did not exercise inter-zone object transfer. |
 
 The reverse pairing, a 20.2.4 cluster with a 19.2.5 rgw image, does not
 start: `multisite.Run` fails before any gateway starts, because the 19.2.5

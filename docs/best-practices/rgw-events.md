@@ -295,8 +295,7 @@ A direct AMQP write can block for more than two minutes. When the broker's
 container stops, its address may stop answering instead of refusing the
 connection, and RGW sets no timeout on that attempt. Give the client of a
 direct write a deadline of at least three minutes with the default Linux TCP
-settings, or test a shorter client timeout as its own case. See
-[Direct AMQP writes while the broker is unreachable](../guides/known-release-issues.md#direct-amqp-writes-while-the-broker-is-unreachable).
+settings, or test a shorter client timeout as its own case.
 Persistent topics do not make the S3 write wait for the broker.
 
 Start the same broker with its data intact. Read the persistent event

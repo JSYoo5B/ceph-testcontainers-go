@@ -54,12 +54,11 @@ go get github.com/JSYoo5B/ceph-testcontainers-go/rgw
    `stats.Identity` from `BucketStats` to `OverrideBucketRateLimit` and
    `OverrideBucketQuota`. The name form binds at the time of the call.
    On Squid the user scope returns `ceph.ErrUnsupported`, because a Squid gateway never
-   applies a user's policy to requests its S3 keys sign. A user that stored
-   no policy is restored to the stored native default, every budget zero and
-   disabled, because `radosgw-admin` cannot delete a policy; on Umbrella,
-   where `ratelimit get` reports such a user as `ENOENT`, it then reports the
-   default (see
-   [Known release issues](known-release-issues.md#user-without-a-rate-limit-policy)).
+   applies a user's policy to requests its S3 keys sign.
+   On Umbrella, `ratelimit get` can return `ENOENT` for both a missing user and one without a policy.
+   `OverrideRateLimit` treats the policy as unset only after verifying the owned user's identity and the absence of a policy in its metadata.
+   For an unset prior policy, `Restore` writes the disabled default with zero budgets because `radosgw-admin` cannot delete a stored policy.
+   A subsequent `ratelimit get` then reports that default.
 5. **Replace the certificate** when the scenario tests how the SUT meets a
    renewed certificate or a changed CA: `Gateway.ReplaceTLS` installs a new
    `rgw.TLSConfig` and restarts the gateway; resolve `S3SecureEndpoint` again
@@ -307,11 +306,6 @@ runs the recipe for both modes. What the recipe relies on:
 - With SSE-S3, a bucket DELETE is no proof that RGW removed the bucket's
   Transit key; check the key in Vault and delete an orphan as the KMS
   operator.
-
-What RGW answers when the token is revoked or the KMS is cut, and how key
-deletion differs between releases, is recorded by the
-[`rgw_kms_failure_modes`](https://github.com/JSYoo5B/ceph-experiments/tree/main/experiments/rgw_kms_failure_modes)
-experiment.
 
 ## Observe and limit one SUT-created bucket
 

@@ -93,10 +93,8 @@ What the recipe relies on:
 - RGW keeps its connection to Vault open, so a cut KMS surfaces only when
   libcurl's low-speed limit aborts a request: lower `rgw_curl_low_speed_time`
   for a test that cuts the KMS.
-- What RGW answers when the token is revoked or the KMS is cut, and how key
-  deletion differs between releases, is recorded by the
-  [`rgw_kms_failure_modes`](https://github.com/JSYoo5B/ceph-experiments/tree/main/experiments/rgw_kms_failure_modes)
-  experiment.
+- For SSE-S3, check the Transit key in Vault after deleting the bucket.
+  A successful bucket deletion does not guarantee key removal.
 
 Production Vault features (HA, seal/unseal, agent token renewal) and other KMS
 backends need their own setup. See Ceph's
