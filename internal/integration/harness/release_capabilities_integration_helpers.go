@@ -101,6 +101,9 @@ const (
 	CapabilityCephFSQuiesce capabilityID = "fs quiesce"
 	// CapabilityCephFSMkdirNotDir is the errno for mkdir below the recipe's non-executable file.
 	CapabilityCephFSMkdirNotDir capabilityID = "CephFS mkdir under mode 0640 file returns ENOTDIR"
+	// CapabilityCephFSCloneNoWait selects whether busy clone workers
+	// refuse new jobs. Older volumes modules always queue them.
+	CapabilityCephFSCloneNoWait capabilityID = "mgr/volumes/snapshot_clone_no_wait"
 	// CapabilityCephFSPausePurging is the volumes module option
 	// mgr/volumes/pause_purging, which holds the subvolume purge queue
 	// (Reef 18.2.8 and Squid 19.2.5 or later). Without it, setting the option is refused.
@@ -377,6 +380,11 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 		FirstPatch: map[int]int{19: 4, 20: 1},
 		Releases:   map[int]bool{19: true, 20: true, 21: true},
 		Observed:   reefNone().quincy(false),
+	},
+	CapabilityCephFSCloneNoWait: {
+		ID:       CapabilityCephFSCloneNoWait,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: reefFrom(4).quincy(false),
 	},
 	CapabilityCephFSPausePurging: {
 		ID:       CapabilityCephFSPausePurging,

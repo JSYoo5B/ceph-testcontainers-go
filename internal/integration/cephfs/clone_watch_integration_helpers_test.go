@@ -10,7 +10,6 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/subvolume"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
-	"github.com/JSYoo5B/ceph-testcontainers-go/override"
 )
 
 // awaitCloneWatchEvent reads events until match accepts one, and fails on a
@@ -107,23 +106,7 @@ func testCephFSCloneWatch(t *testing.T) {
 	}
 	cephFSSnapshotIO(t, ctx, client, filesystem, source.Path, snapshot.Path, "update-source", sourceInfo.DataPool, sourceInfo.PoolNamespace, 8<<20)
 
-	temporaryConfig := func(name, value string) *override.ConfigHandle {
-		t.Helper()
-		change, err := override.SetConfig(ctx, cluster, ceph.ConfigSetting{Section: "mgr", Name: name, Value: value})
-		t.Cleanup(func() {
-			restoreCtx, restoreCancel := context.WithTimeout(context.Background(), 15*time.Second)
-			defer restoreCancel()
-			if err := change.Restore(restoreCtx); err != nil {
-				t.Errorf("restore clone setting %s: %v", name, err)
-			}
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return change
-	}
-	noWait := temporaryConfig("mgr/volumes/snapshot_clone_no_wait", "false")
-	delay := temporaryConfig("mgr/volumes/snapshot_clone_delay", "60")
+	delay := setCloneDelay(t, ctx, cluster, 60)
 	held, err := snapshot.Clone(ctx, subvolume.CloneConfig{Name: "held", GroupName: group.Name})
 	if err != nil {
 		t.Fatal(err)
@@ -200,9 +183,6 @@ func testCephFSCloneWatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := delay.Restore(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := noWait.Restore(ctx); err != nil {
 		t.Fatal(err)
 	}
 
