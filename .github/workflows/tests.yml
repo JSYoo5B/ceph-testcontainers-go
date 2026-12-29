@@ -1,4 +1,5 @@
 name: Tests
+run-name: ${{ inputs.discovery && format('Discovery {0} ({1}, {2})', inputs.release, inputs.source, inputs.runner) || '' }}
 
 # Integration tests with real Ceph.
 #
@@ -18,6 +19,10 @@ on:
     - cron: '37 5 * * 3'
   workflow_dispatch:
     inputs:
+      discovery:
+        description: Discovery on one patch (overrides tests and network to all, up to 10 runners)
+        type: boolean
+        default: false
       tests:
         description: smoke, all, the first word of a topic (rgw, osd) or test name patterns
         default: smoke
@@ -39,8 +44,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: tests-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: true
+  group: tests-${{ inputs.discovery && 'discovery' || github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ !inputs.discovery }}
 
 jobs:
   plan:
@@ -68,6 +73,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.base_ref }}
+          DISCOVERY: ${{ inputs.discovery }}
           TESTS: ${{ inputs.tests }}
           RELEASE: ${{ inputs.release }}
           NETWORK: ${{ inputs.network != 'all' && inputs.network || '' }}
@@ -76,6 +82,14 @@ jobs:
         run: |
           set -f  # test name patterns are not file names
           plan() { python3 .github/scripts/tests.py plan "$@"; }
+          if [[ "$DISCOVERY" == true ]]; then
+            if [[ ! "$RELEASE" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::Discovery needs one Ceph patch, such as 19.2.8"
+              exit 1
+            fi
+            TESTS=all
+            NETWORK=
+          fi
           case "$EVENT:$BASE" in
             pull_request:develop) plan --changed HEAD^1 --network default ;;
             pull_request:*)       plan all --release all ;;
@@ -92,7 +106,7 @@ jobs:
     cache-mode: read
     strategy:
       fail-fast: false
-      max-parallel: 32
+      max-parallel: ${{ inputs.discovery && 10 || 32 }}
       matrix:
         job: ${{ fromJSON(needs.plan.outputs.jobs) }}
     steps:

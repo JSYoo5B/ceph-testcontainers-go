@@ -1,9 +1,14 @@
 """Rules that keep the workflows cheap and safe. actionlint checks their syntax."""
+import json
+import os
 from pathlib import Path
 import re
+import subprocess
+import textwrap
 import unittest
 
 import git_flow
+import tests
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = {path.name: path.read_text(encoding="utf-8") for path in sorted((ROOT / ".github/workflows").glob("*.yml"))}
@@ -27,6 +32,35 @@ def permissions(job):
 
 
 class Rules(unittest.TestCase):
+    def test_discovery_dispatches_share_ten_runners(self):
+        text = WORKFLOWS["tests.yml"]
+        self.assertRegex(text, r"(?m)^      discovery:\n        description: .*\n        type: boolean\n        default: false$")
+        self.assertIn("          DISCOVERY: ${{ inputs.discovery }}\n", jobs(text)["plan"])
+        self.assertIn("  group: tests-${{ inputs.discovery && 'discovery' || github.event.pull_request.number || github.run_id }}\n"
+                      "  cancel-in-progress: ${{ !inputs.discovery }}\n", text)
+        self.assertIn("      max-parallel: ${{ inputs.discovery && 10 || 32 }}\n", jobs(text)["run"])
+
+    def test_discovery_plans_one_whole_patch(self):
+        plan = jobs(WORKFLOWS["tests.yml"])["plan"]
+        script = textwrap.dedent(plan.split("id: plan\n", 1)[1].split("run: |\n", 1)[1])
+
+        def dispatch(discovery, release):
+            env = dict(os.environ, EVENT="workflow_dispatch", BASE="", DISCOVERY=discovery, TESTS="smoke",
+                       RELEASE=release, NETWORK="bridge", SOURCE="upstream", RUNNER_LABEL="ubuntu-24.04-arm",
+                       GITHUB_OUTPUT="")
+            return subprocess.run(["bash", "-e", "-c", script], cwd=ROOT, env=env, text=True, capture_output=True)
+
+        found = tests.find_tests()
+        for flag, selection, network in [("true", "all", ""), ("false", "smoke", "bridge")]:
+            with self.subTest(discovery=flag):
+                result = dispatch(flag, "18.2.8")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                matrix = json.loads(result.stdout)
+                self.assertEqual({name for job in matrix for name in job["tests"].split()}, set(tests.select([selection], found)))
+                self.assertEqual({(j["release"], j["source"], j["runner"], j["network"]) for j in matrix},
+                                 {("18.2.8", "upstream", "ubuntu-24.04-arm", network)})
+        self.assertNotEqual(dispatch("true", "all").returncode, 0)
+
     def test_nothing_starts_when_a_pull_request_is_merged(self):
         # The pull request has tested the commit that it merges.
         for name, text in WORKFLOWS.items():

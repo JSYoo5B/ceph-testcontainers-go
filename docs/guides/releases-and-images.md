@@ -75,9 +75,11 @@ require separate measurements for each patch. None of 19.2.8, 20.2.6 or
 RGW incremental sync timing. Use the releases listed in those guides for
 these options.
 
-Periodic full also plans Quincy 17.2.8 and Reef 18.2.8 for compatibility checks. Targeted runs
-and discovery cover Quincy 17.2.0 to 17.2.8 and the eight stable Reef patches from 18.2.0 to 18.2.8
-(18.2.3 was retagged as 18.2.4). Both lines stay outside release qualification.
+[Periodic](../contributing/ci.md#periodic-runs) samples published patches from both image sources.
+Use [Discovery](../contributing/ci.md#discovery) to check one patch with every automatic test.
+This includes Quincy 17.2.0 to 17.2.8 and the eight stable Reef patches from 18.2.0 to 18.2.8
+(18.2.3 was retagged as 18.2.4).
+Both lines stay outside release qualification.
 The [non-master zonegroup bucket creation failure](known-release-issues.md#a-bucket-create-forwarded-to-the-metadata-master-before-squid-1923)
 on 18.2.8 remains a known issue. The same failure was observed on Quincy
 17.2.8. Other Quincy patches need their own reproduction.
