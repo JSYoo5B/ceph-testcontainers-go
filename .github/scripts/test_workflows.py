@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 import textwrap
 import unittest
 
@@ -31,54 +32,75 @@ def permissions(job):
     return dict(re.findall(r"([\w-]+): (\w+)", found[1])) if found else None
 
 
+def run_plan(**inputs):
+    plan = jobs(WORKFLOWS["tests.yml"])["plan"]
+    script = textwrap.dedent(plan.split("id: plan\n", 1)[1].split("run: |\n", 1)[1])
+    with tempfile.NamedTemporaryFile(mode="r", encoding="utf-8") as output:
+        env = dict(os.environ, GITHUB_OUTPUT=output.name, **inputs)
+        if env.get("DISCOVERY_LIMIT") is None:
+            env.pop("DISCOVERY_LIMIT", None)
+        result = subprocess.run(["bash", "-e", "-c", script], cwd=ROOT, env=env, text=True, capture_output=True)
+        return result, dict(line.rstrip("\n").split("=", 1) for line in output)
+
+
 class Rules(unittest.TestCase):
-    def test_discovery_dispatches_share_ten_runners(self):
+    def test_discovery_dispatches_share_one_group_across_limits(self):
         text = WORKFLOWS["tests.yml"]
         self.assertRegex(text, r"(?m)^      discovery:\n        description: .*\n        type: boolean\n        default: false$")
+        self.assertRegex(text, r"(?m)^      discovery_limit:\n        description: .*\n        type: choice\n"
+                               r"        default: '10'\n        options: \['1', '2', '3', '4', '5', '6', '7', '8', '9', '10'\]$")
         self.assertIn("          DISCOVERY: ${{ inputs.discovery }}\n", jobs(text)["plan"])
+        self.assertIn("          DISCOVERY_LIMIT: ${{ inputs.discovery_limit }}\n", jobs(text)["plan"])
+        self.assertIn("      max_parallel: ${{ steps.plan.outputs.max_parallel }}\n", jobs(text)["plan"])
         self.assertIn("  group: tests-${{ inputs.discovery && 'discovery' || github.event.pull_request.number || github.run_id }}\n"
                       "  cancel-in-progress: ${{ !inputs.discovery }}\n", text)
-        self.assertIn("      max-parallel: ${{ inputs.discovery && 10 || 32 }}\n", jobs(text)["run"])
+        self.assertIn("      max-parallel: ${{ fromJSON(needs.plan.outputs.max_parallel) }}\n", jobs(text)["run"])
 
     def test_only_a_local_develop_can_plan_a_promotion(self):
         plan = jobs(WORKFLOWS["tests.yml"])["plan"]
-        script = textwrap.dedent(plan.split("id: plan\n", 1)[1].split("run: |\n", 1)[1])
         check = textwrap.dedent(jobs(WORKFLOWS["tests.yml"])["result"].split("run: |\n", 1)[1])
         for base, head, repo, allowed in (("main", "topic", "o/r", False), ("main", "develop", "fork/r", False),
                                           ("main", "develop", "o/r", True), ("support/1.2", "topic", "o/r", True)):
             with self.subTest(base=base, head=head, repo=repo):
-                env = dict(os.environ, EVENT="pull_request", BASE=base, GITHUB_HEAD_REF=head, HEAD_REPO=repo,
-                           GITHUB_REPOSITORY="o/r", DISCOVERY="", GITHUB_OUTPUT="")
-                result = subprocess.run(["bash", "-e", "-c", script], cwd=ROOT, env=env, text=True, capture_output=True)
+                result, outputs = run_plan(EVENT="pull_request", BASE=base, GITHUB_HEAD_REF=head, HEAD_REPO=repo,
+                                           GITHUB_REPOSITORY="o/r", DISCOVERY="")
                 self.assertEqual(result.returncode == 0, allowed, result.stderr)
                 if allowed:
-                    self.assertTrue(json.loads(result.stdout))
-                env.update(PLAN="success" if allowed else "failure", RUN="success" if allowed else "skipped",
-                           JOBS=result.stdout if allowed else "")
+                    self.assertTrue(json.loads(outputs["jobs"]))
+                    self.assertEqual(outputs["max_parallel"], "32")
+                env = dict(os.environ, PLAN="success" if allowed else "failure", RUN="success" if allowed else "skipped",
+                           JOBS=outputs.get("jobs", ""))
                 final = subprocess.run(["bash", "-e", "-c", check], env=env, text=True, capture_output=True)
                 self.assertEqual(final.returncode == 0, allowed, final.stderr)
         self.assertIn("HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}", plan)
 
     def test_discovery_plans_one_whole_patch(self):
-        plan = jobs(WORKFLOWS["tests.yml"])["plan"]
-        script = textwrap.dedent(plan.split("id: plan\n", 1)[1].split("run: |\n", 1)[1])
-
-        def dispatch(discovery, release):
-            env = dict(os.environ, EVENT="workflow_dispatch", BASE="", DISCOVERY=discovery, TESTS="smoke",
-                       RELEASE=release, NETWORK="bridge", SOURCE="upstream", RUNNER_LABEL="ubuntu-24.04-arm",
-                       GITHUB_OUTPUT="")
-            return subprocess.run(["bash", "-e", "-c", script], cwd=ROOT, env=env, text=True, capture_output=True)
+        def dispatch(limit, discovery="true", release="18.2.8"):
+            return run_plan(EVENT="workflow_dispatch", BASE="", DISCOVERY=discovery, DISCOVERY_LIMIT=limit,
+                            TESTS="smoke", RELEASE=release, NETWORK="bridge", SOURCE="upstream", RUNNER_LABEL="ubuntu-24.04-arm")
 
         found = tests.find_tests()
-        for flag, selection, network in [("true", "all", ""), ("false", "smoke", "bridge")]:
-            with self.subTest(discovery=flag):
-                result = dispatch(flag, "18.2.8")
+        for flag, limit, expected, selection, network in [
+            ("true", None, "10", "all", ""), ("true", "1", "1", "all", ""),
+            ("true", "4", "4", "all", ""), ("true", "10", "10", "all", ""),
+            ("false", "4", "32", "smoke", "bridge"),
+        ]:
+            with self.subTest(discovery=flag, limit=limit):
+                result, outputs = dispatch(limit, flag)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                matrix = json.loads(result.stdout)
+                self.assertEqual(outputs["max_parallel"], expected)
+                matrix = json.loads(outputs["jobs"])
                 self.assertEqual({name for job in matrix for name in job["tests"].split()}, set(tests.select([selection], found)))
                 self.assertEqual({(j["release"], j["source"], j["runner"], j["network"]) for j in matrix},
                                  {("18.2.8", "upstream", "ubuntu-24.04-arm", network)})
-        self.assertNotEqual(dispatch("true", "all").returncode, 0)
+        for limit in ("", "0", "11", "1.5", "four", "04", "4\n5"):
+            with self.subTest(limit=limit):
+                result, outputs = dispatch(limit)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Discovery runner limit", result.stdout)
+                self.assertNotIn("jobs", outputs)
+        result, _ = dispatch("4", release="all")
+        self.assertNotEqual(result.returncode, 0)
 
     def test_nothing_starts_when_a_pull_request_is_merged(self):
         # The pull request has tested the commit that it merges.

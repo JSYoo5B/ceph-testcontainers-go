@@ -20,9 +20,14 @@ on:
   workflow_dispatch:
     inputs:
       discovery:
-        description: Discovery on one patch (overrides tests and network to all, up to 10 runners)
+        description: Discovery on one patch (overrides tests and network to all)
         type: boolean
         default: false
+      discovery_limit:
+        description: Discovery runner limit
+        type: choice
+        default: '10'
+        options: ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10']
       tests:
         description: smoke, all, the first word of a topic (rgw, osd) or test name patterns
         default: smoke
@@ -54,6 +59,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       jobs: ${{ steps.plan.outputs.jobs }}
+      max_parallel: ${{ steps.plan.outputs.max_parallel }}
     steps:
       # A pull request is checked out as its merge with the base, HEAD^1.
       - uses: actions/checkout@v7
@@ -75,6 +81,7 @@ jobs:
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           BASE: ${{ github.base_ref }}
           DISCOVERY: ${{ inputs.discovery }}
+          DISCOVERY_LIMIT: ${{ inputs.discovery_limit }}
           TESTS: ${{ inputs.tests }}
           RELEASE: ${{ inputs.release }}
           NETWORK: ${{ inputs.network != 'all' && inputs.network || '' }}
@@ -88,7 +95,13 @@ jobs:
           fi
           set -f  # test name patterns are not file names
           plan() { python3 .github/scripts/tests.py plan "$@"; }
+          max_parallel=32
           if [[ "$DISCOVERY" == true ]]; then
+            max_parallel=${DISCOVERY_LIMIT-10}
+            if [[ ! "$max_parallel" =~ ^([1-9]|10)$ ]]; then
+              echo "::error::Discovery runner limit must be an integer from 1 to 10"
+              exit 1
+            fi
             if [[ ! "$RELEASE" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
               echo "::error::Discovery needs one Ceph patch, such as 19.2.8"
               exit 1
@@ -102,6 +115,7 @@ jobs:
             schedule:*)           plan smoke 'TestClock*' 'TestNetwork*' 'TestPool*' --network default --runner ubuntu-24.04-arm ;;
             *)                    plan $TESTS --release "$RELEASE" ${NETWORK:+--network "$NETWORK"} --source "$SOURCE" --runner "$RUNNER_LABEL" ;;
           esac
+          echo "max_parallel=$max_parallel" >> "$GITHUB_OUTPUT"
 
   run:
     name: ${{ matrix.job.title }}
@@ -112,7 +126,7 @@ jobs:
     cache-mode: read
     strategy:
       fail-fast: false
-      max-parallel: ${{ inputs.discovery && 10 || 32 }}
+      max-parallel: ${{ fromJSON(needs.plan.outputs.max_parallel) }}
       matrix:
         job: ${{ fromJSON(needs.plan.outputs.jobs) }}
     steps:
