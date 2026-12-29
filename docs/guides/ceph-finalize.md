@@ -28,6 +28,9 @@ fits.
    | The removal of a caller-owned client the archive should still see | `Cleanup` |
 
 4. **Run the SUT.** The registered cleanup does the rest.
+   To verify phases around a planned restart, call `Finish(ctx)` on the first verification before stopping the daemon.
+   After recovery, call `Verify` with a new name.
+   [Verification windows](ceph-operations.md#verify) explains what the two observations leave uncovered.
 
 ```golang
 const image = "quay.io/ceph/ceph:v20.2.6"

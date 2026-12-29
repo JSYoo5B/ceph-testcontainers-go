@@ -441,6 +441,10 @@ type Verification struct {
 	// matches in the shared rules; waiting for it is bounded by the
 	// evaluation's own timeout and context.
 	evaluating chan struct{}
+	// Under mu, either the registered check starts first or Finish publishes
+	// the result that the check waits for. Only Finish settles an early window.
+	checking bool
+	finished *verificationResult
 }
 
 // Promote Format to both values and pointers without copying the handle.
@@ -711,7 +715,7 @@ func (f *Finalization) Verify(ctx context.Context, config VerificationConfig) (*
 // unless the verification is clean.
 func (f *Finalization) verificationCheck(v *Verification) func(context.Context) error {
 	return func(ctx context.Context) error {
-		report, err := v.Evaluate(ctx)
+		report, err := v.checkResult(ctx)
 		if report != nil {
 			f.mu.Lock()
 			f.verificationReports = append(f.verificationReports, report)
@@ -780,12 +784,54 @@ func (v *Verification) activate(ctx context.Context) error {
 // nothing and can be repeated; each evaluation starts
 // from the activation's baseline. Gaps make a report incomplete instead of
 // returning an error: Evaluate returns an error only when it cannot evaluate
-// at all.
+// at all. After Finish it returns a separate copy of the settled result
+// without sampling the sources again.
 //
 //purpose:observation
 func (v *Verification) Evaluate(ctx context.Context) (*VerificationReport, error) {
-	if v == nil {
-		return nil, invalid(errors.New("verification is nil"))
+	return v.observe(ctx, false)
+}
+
+// Finish ends this verification at one evaluation. Call it before changing
+// the selected generations. The registered check still fails the test on
+// an error, an unexpected result or incomplete coverage, and archives this
+// result on an ordinary failure. Other verifications remain active.
+//
+// Finish and Evaluate serialize within the configured timeout. Cancellation
+// while waiting leaves the window unchanged. A free slot admits even a
+// canceled context, which leaves gaps. After admission even a failed
+// or interrupted evaluation is binding. Repeated calls return independent
+// copies of the same result. If the automatic check starts first, Finish
+// returns an invalid request and the check evaluates as usual.
+//
+//purpose:observation,evidence
+func (v *Verification) Finish(ctx context.Context) (*VerificationReport, error) {
+	return v.observe(ctx, true)
+}
+
+type verificationResult struct {
+	done   chan struct{}
+	report *VerificationReport
+	err    error
+}
+
+func (v *Verification) checkResult(ctx context.Context) (*VerificationReport, error) {
+	v.mu.Lock()
+	v.checking = true
+	result := v.finished
+	v.mu.Unlock()
+	if result == nil {
+		return v.Evaluate(ctx)
+	}
+	// An accepted Finish already owns the read. Join it even on expiry,
+	// just like runStep joins callbacks before cleanup and records overruns.
+	<-result.done
+	return result.report, result.err
+}
+
+func (v *Verification) observe(ctx context.Context, finish bool) (*VerificationReport, error) {
+	if v == nil || v.evaluating == nil {
+		return nil, invalid(errors.New("verification was not activated"))
 	}
 	ctx, cancel := context.WithTimeout(ctx, v.config.Timeout)
 	defer cancel()
@@ -796,11 +842,37 @@ func (v *Verification) Evaluate(ctx context.Context) (*VerificationReport, error
 	default:
 		select {
 		case v.evaluating <- struct{}{}:
+			if err := ctx.Err(); err != nil {
+				<-v.evaluating
+				return nil, err
+			}
 		case <-ctx.Done():
 			return nil, fmt.Errorf("verification %s: another evaluation was still running: %w", v.name, ctx.Err())
 		}
 	}
 	defer func() { <-v.evaluating }()
+	v.mu.Lock()
+	if result := v.finished; result != nil {
+		v.mu.Unlock()
+		return result.report.clone(), result.err
+	}
+	if !finish {
+		v.mu.Unlock()
+		return v.read(ctx)
+	}
+	if v.checking {
+		v.mu.Unlock()
+		return nil, invalid(errors.New("verification check already started"))
+	}
+	result := &verificationResult{done: make(chan struct{}), err: errors.New("verification ended without returning")}
+	v.finished = result
+	v.mu.Unlock()
+	defer close(result.done)
+	result.report, result.err = v.read(ctx)
+	return result.report.clone(), result.err
+}
+
+func (v *Verification) read(ctx context.Context) (*VerificationReport, error) {
 	v.mu.Lock()
 	baseline := v.baseline
 	v.mu.Unlock()
@@ -833,6 +905,29 @@ func (v *Verification) Evaluate(ctx context.Context) (*VerificationReport, error
 		observation.gap("", "complete verification: "+err.Error())
 	}
 	return v.evaluate(observation), nil
+}
+
+// clone preserves the private log stream as well as the exported policy,
+// findings and nested source identities. The archive owns the original.
+func (r *VerificationReport) clone() *VerificationReport {
+	if r == nil {
+		return nil
+	}
+	out := *r
+	out.Sources = slices.Clone(r.Sources)
+	for i := range out.Sources {
+		out.Sources[i].BaselineCrashes = slices.Clone(r.Sources[i].BaselineCrashes)
+	}
+	for _, c := range []*VerificationCheck{&out.Logs, &out.Crashes} {
+		c.Expectations = slices.Clone(c.Expectations)
+		c.Findings = slices.Clone(c.Findings)
+		c.Gaps = slices.Clone(c.Gaps)
+	}
+	out.LogExpectations = slices.Clone(r.LogExpectations)
+	out.CrashExpectations = slices.Clone(r.CrashExpectations)
+	out.Notes = slices.Clone(r.Notes)
+	out.logLines = slices.Clone(r.logLines)
+	return &out
 }
 
 // verificationBaseline is what the activation recorded.
