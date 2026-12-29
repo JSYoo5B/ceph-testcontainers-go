@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -110,19 +111,45 @@ func TestMGRConfigRestoreAfterMissedSession(t *testing.T) {
 	if err := mon.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
-	interrupted, stop := context.WithTimeout(ctx, 2*time.Second)
-	err = change.Restore(interrupted)
+	// Restore holds the topology lock, so read the marker directly from the
+	// MON. Start the interruption window only once the write is visible.
+	interrupted, stop := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	go func() {
+		done <- change.Restore(interrupted)
+		stop()
+	}()
+	published, probeErr := harness.Observe(interrupted, 20*time.Second, 5*time.Second, 250*time.Millisecond, func(probe context.Context) (float64, bool, error) {
+		data, err := cluster.Ceph(probe, "config", "get", first, marker)
+		if err != nil {
+			return 0, false, err
+		}
+		value, err := strconv.ParseFloat(strings.TrimSpace(string(data)), 64)
+		return value, value != 4.25, err
+	})
+	if probeErr == nil {
+		// Neither paused manager can acknowledge the published snapshot.
+		select {
+		case err := <-done:
+			t.Fatalf("restore returned before interruption with both managers paused: %v", err)
+		case <-time.After(2 * time.Second):
+		}
+	}
 	stop()
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("restore completed while neither manager could receive the empty value: %v", err)
+	err = <-done
+	if probeErr != nil {
+		t.Fatalf("delivery marker not observed: %v (restore: %v)", probeErr, err)
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("restore while neither manager could receive the empty value: %v", err)
 	}
 	entry := find("mgr", option)
 	mark := find(first, marker)
 	if entry == nil || entry.Value != "" || mark == nil {
 		t.Fatal("interrupted restoration did not retain the empty module entry and its delivery marker")
 	}
-	if value, err := strconv.ParseFloat(mark.Value, 64); err != nil || value == 4.25 {
-		t.Fatal("interrupted restoration did not publish a fresh delivery marker")
+	if value, err := strconv.ParseFloat(mark.Value, 64); err != nil || value == 4.25 || value != published.Value {
+		t.Fatal("interrupted restoration did not retain the fresh delivery marker")
 	}
 	for _, lease := range paused {
 		if err := lease.Resume(ctx); err != nil {

@@ -683,6 +683,9 @@ Handle-specific details:
 
 - `override.SetConfig` records the value as Ceph normalized it, which can differ
   from the string you passed. A daemon can still use a higher-priority local file setting.
+  A manager-specific key such as `mgr/dashboard/a/ssl_server_port` is distinct from `mgr/dashboard/ssl_server_port`.
+  Some MONs print the base name for both in JSON, so the fixture checks the plain dump for the stored name.
+  Inconsistent dumps prevent a write. If the readback fails after a write, keep the handle for restoration.
   Compare the MON entry in `Observer.Configuration` with the daemon’s
   effective value from `ceph config show <daemon> <key>`. Ticket lifetimes written by `WithAuthConfig` also take precedence over
   later central overrides. `MessengerV2Only` reserves `ms_bind_msgr1` and

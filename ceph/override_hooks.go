@@ -313,8 +313,8 @@ func (overrideHooks) ConfigWho(setting ConfigSetting) string { return configWho(
 
 // ConfigEntries reads the central configuration database. The caller holds
 // the mutex.
-func (overrideHooks) ConfigEntries(ctx context.Context, c *Container) ([]ConfigEntry, error) {
-	return readConfiguration(ctx, c.conn().ceph)
+func (overrideHooks) ConfigEntries(ctx context.Context, c *Container, pendingName string) ([]ConfigEntry, error) {
+	return readConfigSnapshot(ctx, c.conn().ceph, pendingName)
 }
 
 // ConfigSet stores value for a normalized setting. The caller holds the mutex.

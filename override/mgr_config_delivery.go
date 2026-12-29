@@ -26,7 +26,7 @@ func (change *ConfigHandle) waitMGRDelivery(ctx context.Context, c *ceph.Contain
 	if len(targets) == 0 {
 		return nil
 	}
-	entries, err := overridehook.ConfigEntries(ctx, c)
+	entries, err := overridehook.ConfigEntries(ctx, c, "")
 	if err != nil {
 		return err
 	}

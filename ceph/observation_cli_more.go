@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 )
 
 // The observations below also run only `ceph` commands, but their exported
@@ -34,11 +36,35 @@ func readBlocklistEntries(ctx context.Context, run cliQuery) ([]BlocklistEntry, 
 }
 
 func readConfiguration(ctx context.Context, run cliQuery) ([]ConfigEntry, error) {
+	return readConfigSnapshot(ctx, run, "")
+}
+
+// Before writing the first module option, check that its exact identity
+// will be observable even if the MON omits the manager in JSON.
+func readConfigSnapshot(ctx context.Context, run cliQuery, pendingName string) ([]ConfigEntry, error) {
 	data, err := runConfigCommand(ctx, run, "dump", "--format", "json")
 	if err != nil {
 		return nil, err
 	}
-	return decodeConfiguration(data)
+	entries, err := decodeConfigRows(data)
+	if err != nil {
+		return nil, err
+	}
+	if strings.HasPrefix(pendingName, "mgr/") || slices.ContainsFunc(entries, func(e ConfigEntry) bool {
+		return strings.HasPrefix(e.Name, "mgr/") && strings.Count(e.Name, "/") == 2
+	}) {
+		plain, err := runConfigCommand(ctx, run, "dump", "--format", "plain")
+		if err != nil {
+			return nil, err
+		}
+		if err := resolveConfigNames(entries, string(plain)); err != nil {
+			return nil, err
+		}
+	}
+	if err := validateConfigEntries(entries); err != nil {
+		return nil, err
+	}
+	return entries, nil
 }
 
 // runConfigCommand runs `ceph config ...` and redacts a native failure; the

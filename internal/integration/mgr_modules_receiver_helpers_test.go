@@ -43,6 +43,12 @@ def record(entry):
     with _lock:
         with open(BASE + '/records.jsonl', 'a') as f:
             f.write(json.dumps(entry) + '\n')
+def tcp_listener(port):
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    listener.bind(('', port))
+    listener.listen()
+    return listener
 def serve_receiver():
     state = None
     while True:

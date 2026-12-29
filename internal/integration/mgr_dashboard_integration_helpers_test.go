@@ -412,6 +412,7 @@ func testDashboardOwnedHTTPS(t *testing.T, opts ...testcontainers.ContainerCusto
 	}
 	ca := newDashboardCA(t)
 	material := ca.leaf(t, 2)
+	checkManagerListenerCleanup(t, ctx, cluster, "dashboard")
 	started := time.Now()
 	d, err := dashboard.Start(ctx, cluster, dashboard.Config{TLS: material})
 	if d != nil {
@@ -462,6 +463,15 @@ func testDashboardOwnedHTTPS(t *testing.T, opts ...testcontainers.ContainerCusto
 		t.Fatalf("manager status %+v %v", status, err)
 	}
 	standby := standbyURL(t, ctx, cluster, endpoint, status.Standbys[0].Name)
+	if host {
+		settings := managerListenerSettings(t, ctx, cluster, "dashboard")
+		for id, listener := range map[string]string{active: endpoint, status.Standbys[0].Name: standby} {
+			port := mustURL(t, listener).Port()
+			if port == "" || settings["mgr/dashboard/"+id+"/ssl_server_port"] != port {
+				t.Fatalf("Dashboard port does not match mgr.%s listener", id)
+			}
+		}
+	}
 	if reply := consumer.request(t, ctx, standby, "GET", "/api/summary", token, nil); reply.Status != 303 || reply.Location != endpoint {
 		t.Fatalf("standby %s answered HTTP %d to %q, want 303 to %s", standby, reply.Status, reply.Location, endpoint)
 	}

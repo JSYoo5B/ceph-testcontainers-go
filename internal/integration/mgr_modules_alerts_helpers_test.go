@@ -85,7 +85,7 @@ def accept(sock):
         threading.Thread(target=handle, args=(conn, peer[0]), daemon=True).start()
 def open_listener():
     global listener
-    listener = socket.create_server(('', PORT))
+    listener = tcp_listener(PORT)
     threading.Thread(target=accept, args=(listener,), daemon=True).start()
 def close_listener():
     global listener
