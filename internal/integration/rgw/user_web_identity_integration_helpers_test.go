@@ -126,11 +126,16 @@ func serviceGateway(t *testing.T, ctx context.Context, c *ceph.Container) (*rgw.
 type testRealm struct {
 	tc.Container
 	local, issuer, secret string
+	singleKey             bool
 }
 
 func startRealm(t *testing.T, ctx context.Context, c *ceph.Container, host bool) testRealm {
 	local, binding := servicePort(t, "8080")
-	r := testRealm{local: "http://" + local, secret: rand.Text()}
+	r := testRealm{
+		local:     "http://" + local,
+		secret:    rand.Text(),
+		singleKey: !harness.CapabilitySupported(t, ctx, c, harness.CapabilityRGWThumbprintSelection),
+	}
 	base := "http://tc-idp:8080"
 	opts := []tc.ContainerCustomizer{tc.WithExposedPorts("8080/tcp"), binding}
 	if host {
@@ -149,7 +154,17 @@ func startRealm(t *testing.T, ctx context.Context, c *ceph.Container, host bool)
 		}
 		clients = append(clients, fmt.Sprintf(`{"clientId":%q,"secret":%q,"serviceAccountsEnabled":true,"fullScopeAllowed":false,"attributes":{"access.token.lifespan":%q},"protocolMappers":[{"name":"audience","protocol":"openid-connect","protocolMapper":"oidc-audience-mapper","config":{"included.custom.audience":%q,"access.token.claim":"true"}}]}`, id, r.secret, lifetime, audience))
 	}
-	realm := `{"realm":"test","enabled":true,"clients":[` + strings.Join(clients, ",") + `]}`
+	// Early Squid uses the first published certificate. Expose just the
+	// signer so the order of signing and encryption keys cannot affect it.
+	var components string
+	if r.singleKey {
+		components = `"components":{"org.keycloak.keys.KeyProvider":[
+            {"id":"test-signer","name":"signer","providerId":"rsa-generated","config":{"priority":["100"],"keyUse":["SIG"],"algorithm":["RS256"]}},
+            {"name":"hmac","providerId":"hmac-generated","config":{"priority":["100"],"algorithm":["HS512"]}},
+            {"name":"aes","providerId":"aes-generated","config":{"priority":["100"]}}
+        ]},`
+	}
+	realm := `{"realm":"test","enabled":true,` + components + `"clients":[` + strings.Join(clients, ",") + `]}`
 	opts = append(opts, tc.WithEnv(map[string]string{"KC_HOSTNAME": base, "KC_BOOTSTRAP_ADMIN_USERNAME": "admin", "KC_BOOTSTRAP_ADMIN_PASSWORD": r.secret}), tc.WithFiles(tc.ContainerFile{Reader: strings.NewReader(realm), ContainerFilePath: "/opt/keycloak/data/import/test-realm.json", FileMode: 0o644}), tc.WithCmd("start-dev", "--import-realm"), tc.WithWaitStrategy(wait.ForHTTP("/realms/test/.well-known/openid-configuration").WithPort("8080/tcp").WithStartupTimeout(2*time.Minute)))
 	ctr, err := tc.Run(ctx, "quay.io/keycloak/keycloak:26.8.4", opts...)
 	r.Container = ctr
@@ -201,6 +216,9 @@ func (r testRealm) thumbprint(t *testing.T, ctx context.Context, token string) s
 	if json.Unmarshal(resp.Body, &jwks) != nil {
 		t.Fatal("read JWKS")
 	}
+	if r.singleKey && len(jwks.Keys) != 1 {
+		t.Fatalf("expected only the signing key, got %d published keys", len(jwks.Keys))
+	}
 	for _, key := range jwks.Keys {
 		if key.Kid == header.Kid && key.Use == "sig" && len(key.X5C) > 0 {
 			der, err := base64.StdEncoding.DecodeString(key.X5C[0])
@@ -215,8 +233,17 @@ func (r testRealm) thumbprint(t *testing.T, ctx context.Context, token string) s
 }
 
 func serviceAction(t *testing.T, ctx context.Context, s harness.S3HTTPClient, service, action string, form url.Values, want int) []byte {
+	t.Helper()
+	return sessionAction(t, ctx, s, "", service, action, form, want)
+}
+
+func sessionAction(t *testing.T, ctx context.Context, s harness.S3HTTPClient, session, service, action string, form url.Values, want int) []byte {
+	t.Helper()
 	form.Set("Action", action)
 	req := formRequest(t, ctx, s.Endpoint+"/", form)
+	if session != "" {
+		req.Header.Set("X-Amz-Security-Token", session)
+	}
 	harness.S3FeatureSign(req, s, []byte(form.Encode()), time.Now().UTC(), service)
 	resp := harness.RGWBackendDo(t, s.HTTP, req)
 	if resp.Code != want {
@@ -270,6 +297,54 @@ func (s webService) exchange(t *testing.T, ctx context.Context, token string, wa
 	return result
 }
 
+// Early Squid checks the broad roles cap for provider operations. Use
+// the IAM policy path with only the three operations this fixture needs.
+func assumeProviderRole(t *testing.T, ctx context.Context, g *rgw.Gateway, owner harness.S3HTTPClient, issuer string) (harness.S3HTTPClient, string) {
+	t.Helper()
+	const trust = `{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"AWS":"arn:aws:iam:::user/tc-owner"},"Action":"sts:AssumeRole"}]}`
+	// Squid rejects a literal port separator in policy resources. Match
+	// that one character while keeping the host, port and realm fixed.
+	resource := "arn:aws:iam:::oidc-provider/" + strings.Replace(strings.TrimPrefix(issuer, "http://"), ":", "?", 1)
+	policy := fmt.Sprintf(`{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["iam:CreateOIDCProvider","iam:GetOIDCProvider","iam:DeleteOIDCProvider"],"Resource":%q}]}`, resource)
+	role, err := g.CreateRole(ctx, rgw.RoleConfig{Name: "web-provider", TrustPolicy: trust, Policies: []rgw.RolePolicy{{Name: "provider", Document: policy}}})
+	if role != nil {
+		t.Cleanup(func() {
+			cleanup, stop := context.WithTimeout(context.Background(), time.Minute)
+			defer stop()
+			if err := role.Remove(cleanup); err != nil {
+				t.Errorf("remove provider role: %v", err)
+			}
+		})
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	arn, err := role.ARN()
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := rgwRoleDocument(t, ctx, g, role.Name())
+	if doc.ARN != arn || doc.Trust != trust || len(doc.Policies) != 1 || doc.Policies[0].Value != policy {
+		t.Fatal("provider role readback differs")
+	}
+	body := serviceAction(t, ctx, owner, "sts", "AssumeRole", url.Values{"RoleArn": {arn}, "RoleSessionName": {"provider"}, "Version": {"2011-06-15"}}, 200)
+	var assumed struct {
+		Credentials struct {
+			Access string `xml:"AccessKeyId"`
+			Secret string `xml:"SecretAccessKey"`
+			Token  string `xml:"SessionToken"`
+		} `xml:"AssumeRoleResult>Credentials"`
+	}
+	if xml.Unmarshal(body, &assumed) != nil || assumed.Credentials.Access == "" || assumed.Credentials.Secret == "" || assumed.Credentials.Token == "" {
+		t.Fatal("missing provider role credentials")
+	}
+	session := owner
+	session.AccessKey, session.SecretKey = assumed.Credentials.Access, assumed.Credentials.Secret
+	// A roles grant would also allow reading this role.
+	sessionAction(t, ctx, session, assumed.Credentials.Token, "iam", "GetRole", url.Values{"RoleName": {role.Name()}}, 403)
+	return session, assumed.Credentials.Token
+}
+
 func testWebIdentity(t *testing.T, host bool) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
 	defer cancel()
@@ -287,27 +362,52 @@ func testWebIdentity(t *testing.T, host bool) {
 	thumb := r.thumbprint(t, ctx, token)
 	create := url.Values{"Url": {r.issuer}, "ClientIDList.member.1": {"service"}, "ThumbprintList.member.1": {thumb}}
 	serviceAction(t, ctx, s, "iam", "CreateOpenIDConnectProvider", create, 403)
-	if _, err := g.Admin(ctx, "caps", "add", "--uid", "tc-owner", "--caps", "oidc-provider=*"); err != nil {
-		t.Fatalf("grant provider capability: %v", err)
+	var session string
+	if harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityRGWOIDCProviderRole) {
+		s, session = assumeProviderRole(t, ctx, g, s, r.issuer)
+	} else {
+		if _, err := g.Admin(ctx, "caps", "add", "--uid", "tc-owner", "--caps", "oidc-provider=*"); err != nil {
+			t.Fatalf("grant provider capability: %v", err)
+		}
+		defer func() {
+			if _, err := g.Admin(ctx, "caps", "rm", "--uid", "tc-owner", "--caps", "oidc-provider=*"); err != nil {
+				t.Errorf("remove capability: %v", err)
+			}
+		}()
+	}
+	iam := func(action string, form url.Values, want int) []byte {
+		t.Helper()
+		return sessionAction(t, ctx, s, session, "iam", action, form, want)
+	}
+	providerARN := "arn:aws:iam:::oidc-provider/" + strings.TrimPrefix(r.issuer, "http://")
+	provider := url.Values{"OpenIDConnectProviderArn": {providerARN}}
+	registered := false
+	remove := func() {
+		registered = false // A failed delete must not be replayed by cleanup.
+		iam("DeleteOpenIDConnectProvider", provider, 200)
 	}
 	defer func() {
-		if _, err := g.Admin(ctx, "caps", "rm", "--uid", "tc-owner", "--caps", "oidc-provider=*"); err != nil {
-			t.Errorf("remove capability: %v", err)
+		if registered {
+			remove()
 		}
 	}()
-	body := serviceAction(t, ctx, s, "iam", "CreateOpenIDConnectProvider", create, 200)
-	var registration struct {
-		ARN string `xml:"CreateOpenIDConnectProviderResult>OpenIDConnectProviderArn"`
+	register := func(wantThumb string) {
+		t.Helper()
+		create.Set("ThumbprintList.member.1", wantThumb)
+		body := iam("CreateOpenIDConnectProvider", create, 200)
+		var registration struct {
+			ARN string `xml:"CreateOpenIDConnectProviderResult>OpenIDConnectProviderArn"`
+		}
+		if xml.Unmarshal(body, &registration) != nil || registration.ARN != providerARN {
+			t.Fatal("missing or unexpected provider ARN")
+		}
+		registered = true
+		readback := iam("GetOpenIDConnectProvider", provider, 200)
+		if !bytes.Contains(readback, []byte("service")) || !strings.Contains(strings.ToLower(string(readback)), wantThumb) {
+			t.Fatal("provider readback differs")
+		}
 	}
-	if xml.Unmarshal(body, &registration) != nil || registration.ARN == "" {
-		t.Fatal("missing provider ARN")
-	}
-	provider := url.Values{"OpenIDConnectProviderArn": {registration.ARN}}
-	defer serviceAction(t, ctx, s, "iam", "DeleteOpenIDConnectProvider", provider, 200)
-	readback := serviceAction(t, ctx, s, "iam", "GetOpenIDConnectProvider", provider, 200)
-	if !bytes.Contains(readback, []byte("service")) || !strings.Contains(strings.ToLower(string(readback)), thumb) {
-		t.Fatal("provider readback differs")
-	}
+	register(thumb)
 
 	payload, err := base64.RawURLEncoding.DecodeString(strings.Split(token, ".")[1])
 	var claims struct{ Sub, Iss string }
@@ -320,7 +420,7 @@ func testWebIdentity(t *testing.T, host bool) {
 		} else {
 			value = fmt.Sprintf("%q", value)
 		}
-		trust := fmt.Sprintf(`{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Federated":%q},"Action":"sts:AssumeRoleWithWebIdentity","Condition":{"StringEquals":{%q:%s}}}]}`, registration.ARN, strings.TrimPrefix(r.issuer, "http://")+":"+claim, value)
+		trust := fmt.Sprintf(`{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Federated":%q},"Action":"sts:AssumeRoleWithWebIdentity","Condition":{"StringEquals":{%q:%s}}}]}`, providerARN, strings.TrimPrefix(r.issuer, "http://")+":"+claim, value)
 		read := `{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"s3:GetObject","Resource":"arn:aws:s3:::tc-web/allowed"}]}`
 		handle, err := g.CreateRole(ctx, rgw.RoleConfig{Name: name, TrustPolicy: trust, Policies: []rgw.RolePolicy{{Name: "read", Document: read}}})
 		if err != nil {
@@ -377,7 +477,13 @@ func testWebIdentity(t *testing.T, host bool) {
 	service.exchange(t, ctx, short, 403)
 	service.exchange(t, ctx, token, 0)
 
-	service.outage(t, ctx, r, r.token(t, ctx, "service"))
+	service.outage(t, ctx, cluster, r, r.token(t, ctx, "service"))
+	// Without thumbprint selection, revoke the provider before publishing
+	// a replacement. The 403 then proves refusal for an absent provider.
+	if r.singleKey {
+		remove()
+		t.Log("provider revoked before single-key rotation")
+	}
 	r.rotate(t, ctx)
 	fresh := r.token(t, ctx, "service")
 	next := r.thumbprint(t, ctx, fresh)
@@ -385,22 +491,27 @@ func testWebIdentity(t *testing.T, host bool) {
 		t.Fatal("realm still signs with original key")
 	}
 	service.exchange(t, ctx, fresh, 403)
-	update := url.Values{"OpenIDConnectProviderArn": {registration.ARN}, "ThumbprintList.member.1": {next}}
+	update := url.Values{"OpenIDConnectProviderArn": {providerARN}, "ThumbprintList.member.1": {next}}
 	if !harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityRGWUpdateThumbprint) {
-		body := serviceAction(t, ctx, s, "iam", "UpdateOpenIDConnectProviderThumbprint", update, 405)
+		body := iam("UpdateOpenIDConnectProviderThumbprint", update, 405)
 		if !bytes.Contains(body, []byte("MethodNotAllowed")) {
 			t.Fatal("expected MethodNotAllowed for thumbprint update")
 		}
-		serviceAction(t, ctx, s, "iam", "DeleteOpenIDConnectProvider", provider, 200)
-		create.Set("ThumbprintList.member.1", next)
-		serviceAction(t, ctx, s, "iam", "CreateOpenIDConnectProvider", create, 200)
+		if registered {
+			remove()
+		}
+		register(next)
 	} else {
-		serviceAction(t, ctx, s, "iam", "UpdateOpenIDConnectProviderThumbprint", update, 200)
+		iam("UpdateOpenIDConnectProviderThumbprint", update, 200)
 	}
 	service.exchange(t, ctx, fresh, 0)
 }
 
-func (s webService) outage(t *testing.T, ctx context.Context, r testRealm, token string) {
+func (s webService) outage(t *testing.T, ctx context.Context, cluster *ceph.Container, r testRealm, token string) {
+	status, code := http.StatusBadRequest, "InvalidArgument"
+	if harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityRGWSTSOutageAccessDenied) {
+		status, code = http.StatusForbidden, "AccessDenied"
+	}
 	cmd := s.command(ctx, token, "get", "-hold")
 	input, err := cmd.StdinPipe()
 	if err != nil {
@@ -443,11 +554,11 @@ func (s webService) outage(t *testing.T, ctx context.Context, r testRealm, token
 	}
 	get("allowed", "accepted", 0)
 	get("excluded", "refused", 403)
-	result := s.exchange(t, ctx, token, 400)
-	if result.Code != "InvalidArgument" {
-		t.Fatalf("outage: HTTP 400 %s", result.Code)
+	result := s.exchange(t, ctx, token, status)
+	if result.Code != code {
+		t.Fatalf("outage: HTTP %d %s, want %s", status, result.Code, code)
 	}
-	t.Log("provider stopped: STS returned HTTP 400 InvalidArgument")
+	t.Logf("provider stopped: STS returned HTTP %d %s", status, code)
 	if err := r.Start(ctx); err != nil {
 		t.Fatalf("restart provider: %s", serviceDiagnostic(err.Error(), r.secret))
 	}
@@ -482,4 +593,7 @@ func (r testRealm) rotate(t *testing.T, ctx context.Context) {
 	}
 	component := fmt.Sprintf(`{"name":"replacement","parentId":%q,"providerId":"rsa-generated","providerType":"org.keycloak.keys.KeyProvider","config":{"priority":["1000"],"active":["true"],"enabled":["true"],"algorithm":["RS256"],"keySize":["2048"]}}`, realm.ID)
 	call("POST", "/components", component, 201)
+	if r.singleKey {
+		call("DELETE", "/components/test-signer", "", 204)
+	}
 }

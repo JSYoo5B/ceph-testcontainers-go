@@ -64,6 +64,15 @@ const (
 	CapabilityRGWObjectManifest capabilityID = "radosgw-admin object manifest"
 	// CapabilityRGWPolicyDeleteNoContent identifies releases where RGW DeleteBucketPolicy returns 204.
 	CapabilityRGWPolicyDeleteNoContent capabilityID = "RGW DeleteBucketPolicy returns 204"
+	// CapabilityRGWOIDCProviderRole selects a scoped IAM role when the
+	// gateway does not recognize the dedicated oidc-provider capability.
+	CapabilityRGWOIDCProviderRole capabilityID = "RGW OIDC provider management via scoped role"
+	// CapabilityRGWSTSOutageAccessDenied identifies the STS response when
+	// RGW cannot fetch the issuer discovery document.
+	CapabilityRGWSTSOutageAccessDenied capabilityID = "STS returns AccessDenied during provider outage"
+	// CapabilityRGWThumbprintSelection identifies gateways that select a
+	// signing certificate from multiple published keys by thumbprint.
+	CapabilityRGWThumbprintSelection capabilityID = "RGW signing key selection by registered thumbprint"
 	// CapabilityRGWAccounts selects native account creation.
 	CapabilityRGWAccounts capabilityID = "RGW accounts"
 	// CapabilityRGWOwnerTranslation selects replacement of the source ACL.
@@ -283,6 +292,22 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 		FirstPatch: map[int]int{19: 3},
 		Releases:   map[int]bool{19: true, 20: true, 21: true},
 		Observed:   reefFrom(5).quincy(false),
+	},
+	CapabilityRGWOIDCProviderRole: {
+		ID:       CapabilityRGWOIDCProviderRole,
+		Releases: map[int]bool{19: false, 20: false, 21: false},
+		Observed: reefNone().quincy(false).throughPatch(19, 2),
+	},
+	CapabilityRGWSTSOutageAccessDenied: {
+		ID:       CapabilityRGWSTSOutageAccessDenied,
+		Releases: map[int]bool{19: false, 20: false, 21: false},
+		Observed: reefNone().quincy(false).throughPatch(19, 2),
+	},
+	CapabilityRGWThumbprintSelection: {
+		ID:         CapabilityRGWThumbprintSelection,
+		FirstPatch: map[int]int{19: 3},
+		Releases:   map[int]bool{19: true, 20: true, 21: true},
+		Observed:   reefFrom(8).quincy(false),
 	},
 	CapabilityRGWUpdateThumbprint: {
 		ID:       CapabilityRGWUpdateThumbprint,
