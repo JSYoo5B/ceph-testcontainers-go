@@ -158,7 +158,13 @@ func TestReleaseCapabilityTable(t *testing.T) {
 			"19.2.0": true, "19.2.4": true, "19.2.5": true, "19.2.6": false, "19.2.7": false,
 			"20.2.0": true, "20.2.1": true, "20.2.2": true, "20.2.3": true, "20.2.4": false, "20.2.5": false,
 		},
-		string(harness.CapabilityBlueFSHexExpansion):         {"18.2.0": true, "18.2.7": true, "18.2.8": false},
+		string(harness.CapabilityBlueFSReservedLabels): {
+			"19.2.0": true, "19.2.1": true, "19.2.2": true, "19.2.3": false,
+		},
+		string(harness.CapabilityBlueFSHexExpansion): {
+			"18.2.0": true, "18.2.7": true, "18.2.8": false,
+			"19.2.0": true, "19.2.1": true, "19.2.2": true, "19.2.3": false,
+		},
 		string(harness.CapabilityMONProcessAge):              {"18.2.0": true, "18.2.4": true, "18.2.5": false},
 		string(harness.CapabilityCephFSStandbyIsolation):     {"18.2.0": false, "18.2.2": false, "18.2.4": true},
 		string(harness.CapabilityRGWPolicyDeleteNoContent):   {"18.2.0": false, "18.2.4": false, "18.2.5": true},

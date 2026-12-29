@@ -198,7 +198,7 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 	CapabilityBlueFSReservedLabels: {
 		ID:       CapabilityBlueFSReservedLabels,
 		Releases: map[int]bool{19: false, 20: false, 21: false},
-		Observed: reefAll().quincy(true),
+		Observed: reefAll().quincy(true).throughPatch(19, 2),
 	},
 	CapabilityLargeWAL: {
 		ID:       CapabilityLargeWAL,
@@ -208,7 +208,7 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 	CapabilityBlueFSHexExpansion: {
 		ID:       CapabilityBlueFSHexExpansion,
 		Releases: map[int]bool{19: false, 20: false, 21: false},
-		Observed: reefUntil(7).quincy(true),
+		Observed: reefUntil(7).quincy(true).throughPatch(19, 2),
 	},
 	CapabilityMONProcessAge: {
 		ID:       CapabilityMONProcessAge,
