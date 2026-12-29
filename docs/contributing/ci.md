@@ -208,14 +208,17 @@ A failing test still fails its job, including a [Periodic](#periodic-runs) cell 
 
 To check one Ceph patch in the background, run **Tests** by hand with **Discovery** enabled.
 Choose one published patch, an image source and a runner.
+Set **Discovery runner limit** to an integer from 1 to 10 (default 10).
+The plan rejects an invalid limit before any test jobs start.
 Discovery overrides the test and network selections to run every automatic test in each of its declared modes.
-For example, to check the role images on an older patch:
+This example checks the role images on an older patch using at most four runners at once.
 
 ```sh
-gh workflow run tests.yml --ref develop -f discovery=true -f release=18.2.8 -f source=pruned -f runner=ubuntu-24.04
+gh workflow run tests.yml --ref develop -f discovery=true -f discovery_limit=4 \
+  -f release=18.2.8 -f source=pruned -f runner=ubuntu-24.04
 ```
 
-One Discovery run at a time can use up to ten runners across the repository.
+Only one Discovery run can be active across all branches and runner limits.
 A new request leaves the active run alone and replaces any pending Discovery request.
 Submit the next patch after the current run finishes.
 Other Tests runs keep their limit of 32 and their own concurrency groups.
