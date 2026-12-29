@@ -316,8 +316,8 @@ nohup sh -c '
 				t.Fatalf("fenced handoff took %.1fs, no faster than the %.1fs watch timeout", c.Seconds, b.Seconds)
 			}
 			owner(c.ID)
-			// Lifting the fence before the old owner sees it would let that
-			// owner ask for the cooperative lock back and keep writing.
+			// Keep B fenced until its write reports ESHUTDOWN (108).
+			// With manual locking, loss of the lock alone can yield EROFS.
 			if err := pausedB.Resume(ctx); err != nil {
 				t.Fatal(err)
 			}

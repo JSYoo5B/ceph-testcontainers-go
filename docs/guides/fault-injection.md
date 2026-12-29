@@ -1306,9 +1306,9 @@ if err != nil {
   expires (`osd_client_watch_timeout`, 30 s), then librbd breaks the lock and
   blocklists the old owner itself. That entry is not the fixture's and stays
   for an hour.
-- Keep the fence until the old owner has observed it. The lock is cooperative:
-  an unfenced old owner asks for the lock back, gets it, and its write
-  succeeds.
+- Keep the fence until the old owner's write reports `ESHUTDOWN` (errno 108).
+  With automatic locking, an unfenced writer can reacquire the lock.
+  With manual locking, a writer without the lock can report `EROFS` even if it never saw the blocklist.
 - Watchers and locks are two separate reads, so poll for a stable answer
   during a handover. The name is resolved once, to `ImageID`, and both
   lists are read from that ID's header object; a failed lock read returns
