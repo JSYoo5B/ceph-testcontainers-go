@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/capture"
+	"github.com/JSYoo5B/ceph-testcontainers-go/capture/expect"
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/preflight"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/dockerbridge"
@@ -252,6 +253,10 @@ func TestCaptureTargetTraffic(t *testing.T) {
 			SnapLen: 65535, MaxPackets: 1000, Output: filepath.Join(t.TempDir(), name+".pcap")}
 	}
 
+	pin := expect.Endpoint{ContainerID: target.GetContainerID(), Network: bridge.Name, Interface: "eth0",
+		MACAddress: before.NetworkSettings.Networks[bridge.Name].MacAddress.String(),
+		SandboxID:  before.NetworkSettings.SandboxID, TargetStartedAt: before.State.StartedAt}
+
 	t.Run("bidirectional", func(t *testing.T) {
 		session, err := startOwned(t, docker, target.GetContainerID(), func() (*capture.Session, error) {
 			return capture.Start(ctx, target, request("traffic", "tcp port 7000 and host "+clientHost))
@@ -282,6 +287,9 @@ func TestCaptureTargetTraffic(t *testing.T) {
 		if report.Statistics.Captured == nil || *report.Statistics.Captured != uint64(report.File.Packets) || report.Statistics.ReceivedByFilter == nil {
 			t.Fatalf("statistics %+v for %d packets", report.Statistics, report.File.Packets)
 		}
+		checkSegment(t, report, expect.Segment{AtReady: pin, UntilStop: true, Unchanged: true,
+			MinPackets: 1, FullPackets: true, CapturedMatches: true, ReceivedByFilter: true})
+		requireHelpersRemoved(t, ctx, docker, target.GetContainerID())
 		// The helper is gone; the delivered file stays readable.
 		file, err := os.ReadFile(report.Output)
 		if err != nil || int64(len(file)) != report.RetrievedBytes {
@@ -322,6 +330,12 @@ func TestCaptureTargetTraffic(t *testing.T) {
 			report.Statistics.Captured == nil || *report.Statistics.Captured != 0 || report.ReadyAt.IsZero() {
 			t.Fatalf("empty capture report %+v", report)
 		}
+		checkSegment(t, report, expect.Segment{ValidFile: true, WholeFile: true, CapturedMatches: true})
+		checkSegment(t, report, expect.Segment{MinPackets: 1}, expect.TooFewPackets)
+		if data := readFile(t, report); len(data) != 24 {
+			t.Fatalf("empty pcap contains %d bytes", len(data))
+		}
+		requireHelpersRemoved(t, ctx, docker, target.GetContainerID())
 	})
 
 	t.Run("refused", func(t *testing.T) {
@@ -339,6 +353,44 @@ func TestCaptureTargetTraffic(t *testing.T) {
 				t.Errorf("%s: a refused capture kept its output", name)
 			}
 		}
+	})
+
+	t.Run("short snaplen", func(t *testing.T) {
+		// Select a frame longer than the fixed Ethernet, IPv4 and TCP headers.
+		// The one-packet limit lets us wait for a flush without a payload marker.
+		req := request("short", "tcp dst port 7000 and host "+clientHost+" and greater 80")
+		req.SnapLen, req.MaxPackets = 54, 1
+		session, err := startOwned(t, docker, target.GetContainerID(), func() (*capture.Session, error) {
+			return capture.Start(ctx, target, req)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		fetch(t, ctx, client, targetURL+":7000/")
+		if !waitHelperEnd(t, ctx, docker, target.GetContainerID(), 30*time.Second) {
+			t.Fatal("short capture did not reach its packet limit")
+		}
+		report, err := session.Stop(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if report.File.TruncatedPackets != 1 || report.File.SnapLen != uint32(req.SnapLen) {
+			t.Fatalf("expected one shortened record, got %+v", report.File)
+		}
+		header := expect.Segment{AtReady: pin, Unchanged: true, MinPackets: 1}
+		checkSegment(t, report, header)
+		header.FullPackets = true
+		checkSegment(t, report, header, expect.Truncated)
+		file := readFile(t, report)
+		if len(file) != 24+16+req.SnapLen {
+			t.Fatalf("short pcap length %d", len(file))
+		}
+		packets := flows(t, file)
+		if len(packets) != 1 || packets[0].src != clientIP || packets[0].dst != targetIP || packets[0].dstPort != 7000 ||
+			int(binary.BigEndian.Uint16(file[24+16+14+2:])) <= req.SnapLen-14 {
+			t.Fatal("expected the selected TCP header and a longer original IP packet")
+		}
+		requireHelpersRemoved(t, ctx, docker, target.GetContainerID())
 	})
 
 	t.Run("packet limit", func(t *testing.T) {
@@ -369,6 +421,8 @@ func TestCaptureTargetTraffic(t *testing.T) {
 			report.File.SnapLen != uint32(req.SnapLen) {
 			t.Fatalf("file %+v", report.File)
 		}
+		checkSegment(t, report, expect.Segment{AtReady: pin, Unchanged: true, MinPackets: req.MaxPackets})
+		checkSegment(t, report, expect.Segment{UntilStop: true}, expect.Different)
 		if captured := report.Statistics.Captured; captured != nil && *captured != uint64(req.MaxPackets) {
 			t.Fatalf("tcpdump captured %d packets", *captured)
 		}

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/capture"
+	"github.com/JSYoo5B/ceph-testcontainers-go/capture/expect"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/dockerbridge"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/moby/moby/api/types/container"
@@ -234,6 +235,15 @@ func TestCaptureAcrossTargetRestart(t *testing.T) {
 			return session
 		}
 
+		pin := func() expect.Endpoint {
+			inspection, err := server.Inspect(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return expect.Endpoint{ContainerID: id, Network: bridge.Name, Interface: "eth0",
+				SandboxID: inspection.NetworkSettings.SandboxID, TargetStartedAt: inspection.State.StartedAt}
+		}
+		firstPin := pin()
 		first := startSegment(1)
 		openGate(t, ctx, server)
 		if body := fetch(t, ctx, client, "http://"+serverBefore.String()+":7000/before.html"); !strings.Contains(body, "before-restart") {
@@ -249,6 +259,10 @@ func TestCaptureAcrossTargetRestart(t *testing.T) {
 			t.Fatalf("first segment: err %v, target %s, removed %t", err, report.Target, report.HelperRemoved)
 		}
 
+		checkSegment(t, report, expect.Segment{AtReady: firstPin, MinPackets: 1})
+		checkSegment(t, report, expect.Segment{Unchanged: true}, expect.Different)
+		requireHelpersRemoved(t, ctx, docker, id)
+
 		// A client that keeps redialing, as a reconnecting SUT does. The
 		// closed gate refuses it until the second segment is ready.
 		serverAfter := address(t, ctx, server, bridge.Name)
@@ -261,6 +275,7 @@ func TestCaptureAcrossTargetRestart(t *testing.T) {
 			}
 			redial <- err
 		}()
+		secondPin := pin()
 		second := startSegment(2)
 		openGate(t, ctx, server)
 		if err := <-redial; err != nil {
@@ -276,6 +291,12 @@ func TestCaptureAcrossTargetRestart(t *testing.T) {
 		t.Logf("segments: %s", manifest)
 		if err != nil || report.End != capture.EndStopped || report.Target != capture.TargetUnchanged {
 			t.Fatalf("second segment: err %v, end %s, target %s", err, report.End, report.Target)
+		}
+
+		checkSegment(t, report, expect.Segment{AtReady: secondPin, Unchanged: true, UntilStop: true, MinPackets: 1})
+		stale, err := (expect.Segment{AtReady: firstPin}).Evaluate(report)
+		if err != nil || stale.Matched || len(stale.Mismatches) == 0 {
+			t.Fatalf("old generation pin: %v, %v", stale, err)
 		}
 
 		one, two := segments[0].Report, segments[1].Report
@@ -323,6 +344,7 @@ func TestCaptureAcrossTargetRestart(t *testing.T) {
 		if err != nil || report.End != capture.EndStopped || report.Target != capture.TargetUnchanged {
 			t.Fatalf("err %v, end %s, target %s", err, report.End, report.Target)
 		}
+		checkSegment(t, report, expect.Segment{UntilStop: true, Unchanged: true, MinPackets: 1, FullPackets: true})
 		// One file, one observer generation, both server generations.
 		traffic := classify(t, report, clientAddr, serverBefore, serverAfter)
 		if !traffic.before || !traffic.after || traffic.synAck < 2 {
