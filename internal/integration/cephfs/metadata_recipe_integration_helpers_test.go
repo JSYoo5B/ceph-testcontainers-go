@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -456,14 +457,42 @@ func testCephFSMetadataRecipe(t *testing.T) {
 		t.Fatalf("%s/many was not split: %+v: %v", root, seen.Value, err)
 	}
 	frags := seen.Value
+	var perfType *uint64
+	if !harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityCounterSchema) {
+		out, err := cluster.Ceph(ctx, "tell", "mds."+mds, "perf", "schema")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var schema struct {
+			Server struct {
+				Readdir struct {
+					Type *uint64 `json:"type"`
+				} `json:"req_readdir_latency"`
+			} `json:"mds_server"`
+		}
+		if err := json.Unmarshal(out, &schema); err != nil || schema.Server.Readdir.Type == nil {
+			t.Fatalf("perf schema has no mds_server.req_readdir_latency type: %v: %.512s", err, out)
+		}
+		perfType = schema.Server.Readdir.Type
+		if _, err := fs.MDSCounters(ctx, 0, "mds"); !errors.Is(err, ceph.ErrNotImplemented) {
+			t.Fatalf("legacy mds group: got %v, want ErrNotImplemented", err)
+		}
+	}
 	sample := func() uint64 {
 		s, err := fs.MDSCounters(ctx, 0, "mds_server")
-		if err != nil || s.Active != m.MDS || len(s.Rows) != 1 {
+		if err != nil || s.Active != m.MDS || len(s.Rows) != 1 || len(s.Rows[0].Labels) != 0 {
 			t.Fatalf("MDS counter assignment: %v %+v", err, s.Active)
 		}
-		latency := s.Rows[0].Values["req_readdir_latency"].Average
+		value := s.Rows[0].Values["req_readdir_latency"]
+		if perfType != nil && (value.Schema.Type == nil || *value.Schema.Type != *perfType) {
+			t.Fatalf("readdir schema %+v disagrees with perf type %d", value.Schema, *perfType)
+		}
+		latency := value.Average
 		if latency == nil || latency.Count != cephFSMDSReaddirRequests(t, ctx, cluster, mds) {
 			t.Fatal("readdir average disagrees with perf dump while client gated")
+		}
+		if perfType != nil {
+			t.Logf("mds_server.req_readdir_latency matches perf schema type %d and dump avgcount %d", *perfType, latency.Count)
 		}
 		return latency.Count
 	}

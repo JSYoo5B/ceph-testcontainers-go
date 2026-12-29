@@ -523,6 +523,11 @@ that `perf dump` omits. The methods select one group locally and match
 schema and dump by the entire label set. A group can appear only after
 the corresponding service, peer or image starts.
 
+On Quincy the MDS lacks `counter schema`.
+`MDSCounters` reads `mds_server` as one unlabeled row from `perf schema` and `perf dump` on the active GID.
+It returns `ceph.ErrNotImplemented` for other groups on daemons without the command.
+A missing `mds_server` group in both perf responses still returns `ceph.ErrCounterMissing`.
+
 On Quincy, RBD mirror `ImageCounters` matches the exact destination
 `pool/[namespace/]image` in both `perf schema` and `perf dump`. For
 `rbd_mirror_image_` it reads replay as entries, and for
@@ -763,6 +768,8 @@ _, err = cluster.Ceph(ctx, "mds", "fail", strconv.FormatUint(gid, 10)) // GID fr
   `peer_list`, `daemon status` and `show distribution` on the source; each
   mirror daemon's admin socket (`/var/run/ceph/cephfs-mirror.asok`) takes
   `fs mirror status <fs>@<fscid>` and `fs mirror peer status <fs>@<fscid> <peer>`.
+  Reef 18.2.4 and Squid 19.2.0 report cumulative peer bytes but omit `last_synced_snap.sync_bytes`.
+  Reef 18.2.5 and Squid 19.2.1 add that per-snapshot count.
   Squid and Tentacle print the peer status as `{directory: entry}`; Umbrella
   21.2.0 nests the same entry as `{"metrics": {directory: {"peer": {peer:
   entry}}}}` and prints `sync_bytes`, `sync_duration` and `sync_time_stamp`

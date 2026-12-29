@@ -10,7 +10,6 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/subvolume"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
-	"github.com/JSYoo5B/ceph-testcontainers-go/override"
 	"github.com/testcontainers/testcontainers-go"
 )
 
@@ -57,24 +56,8 @@ func testCephFSCloneCancellationAndPartialCleanup(t *testing.T, host bool) {
 	// The native delay leaves a deterministic pending window. pause_cloning is
 	// unsuitable here: Tentacle's idle worker can consume the pause cancellation
 	// event when a new clone wakes its inner condition-variable loop.
-	temporaryConfig := func(name, value string) *override.ConfigHandle {
-		t.Helper()
-		change, err := override.SetConfig(ctx, cluster, ceph.ConfigSetting{Section: "mgr", Name: name, Value: value})
-		t.Cleanup(func() {
-			restoreCtx, restoreCancel := context.WithTimeout(context.Background(), 15*time.Second)
-			defer restoreCancel()
-			if err := change.Restore(restoreCtx); err != nil {
-				t.Errorf("restore clone setting %s: %v", name, err)
-			}
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return change
-	}
-	noWait := temporaryConfig("mgr/volumes/snapshot_clone_no_wait", "false")
-	delay := temporaryConfig("mgr/volumes/snapshot_clone_delay", "30")
-	span := timeline.Begin(partialID, harness.CloneTimelineSubmit, "snapshot_clone_delay=30 snapshot_clone_no_wait=false")
+	delay := setCloneDelay(t, ctx, cluster, 30)
+	span := timeline.Begin(partialID, harness.CloneTimelineSubmit, delay.detail)
 	clone, err := snapshot.Clone(ctx, subvolume.CloneConfig{Name: "partial", GroupName: group.Name})
 	if err != nil {
 		t.Fatal(err)
@@ -140,9 +123,6 @@ func testCephFSCloneCancellationAndPartialCleanup(t *testing.T, host bool) {
 	if err := delay.Restore(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := noWait.Restore(ctx); err != nil {
-		t.Fatal(err)
-	}
 	span.Ok()
 
 	// Reuse the public name after successful cleanup. A copied old descriptor
@@ -178,9 +158,8 @@ func testCephFSCloneCancellationAndPartialCleanup(t *testing.T, host bool) {
 	// opens regular source "data" with O_CREAT|O_TRUNC|O_WRONLY at destination;
 	// a pre-existing destination directory produces EISDIR without touching the
 	// source snapshot, target UUID, metadata or root inode/birth time.
-	failureNoWait := temporaryConfig("mgr/volumes/snapshot_clone_no_wait", "false")
-	failureDelay := temporaryConfig("mgr/volumes/snapshot_clone_delay", "60")
-	span = timeline.Begin(faultedID, harness.CloneTimelineSubmit, "snapshot_clone_delay=60 snapshot_clone_no_wait=false")
+	failureDelay := setCloneDelay(t, ctx, cluster, 60)
+	span = timeline.Begin(faultedID, harness.CloneTimelineSubmit, failureDelay.detail)
 	failed, err := snapshot.Clone(ctx, subvolume.CloneConfig{Name: "faulted", GroupName: group.Name})
 	if err != nil {
 		t.Fatal(err)
@@ -194,9 +173,6 @@ func testCephFSCloneCancellationAndPartialCleanup(t *testing.T, host bool) {
 	// not the start of a new, shorter worker wait.
 	span = timeline.Begin(faultedID, harness.CloneTimelineDelayRestore, "restores settings; the pending worker keeps its captured delay")
 	if err := failureDelay.Restore(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := failureNoWait.Restore(ctx); err != nil {
 		t.Fatal(err)
 	}
 	span.Ok()

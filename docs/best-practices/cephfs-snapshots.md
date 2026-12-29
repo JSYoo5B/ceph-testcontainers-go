@@ -78,7 +78,9 @@ Notes:
 
 Use a dedicated cluster with one MGR and no other clone jobs.
 Ceph counts outstanding clones across filesystems, so even a request on a second filesystem can hit the limit.
-Run the test twice, changing only `snapshot_clone_no_wait`.
+On Reef 18.2.4 and later, run the test twice, changing only `snapshot_clone_no_wait`.
+Quincy and earlier Reef patches always queue requests at the limit.
+On those releases omit the option and check only the queueing case.
 
 1. Prepare a source snapshot for a fixture clone A and a valid snapshot for the service to clone to B.
    Check with `subvolume.Names` that each target name is absent in its group.
@@ -90,7 +92,7 @@ Run the test twice, changing only `snapshot_clone_no_wait`.
 
    - Set `mgr/volumes/max_concurrent_clones` to `1`.
    - Set `mgr/volumes/snapshot_clone_delay` to `30` seconds.
-   - Set `mgr/volumes/snapshot_clone_no_wait` to `true` for refusal and `false` for queueing.
+   - Where available, set `mgr/volumes/snapshot_clone_no_wait` to `true` for refusal and `false` for queueing.
 
 3. Submit A with `Snapshot.Clone`.
    Check that `Clone.Status` reports `pending` and that `subvolume.SnapshotInfo` lists A in `PendingClones`.
@@ -102,7 +104,7 @@ Run the test twice, changing only `snapshot_clone_no_wait`.
 | `snapshot_clone_no_wait` | What to verify for B |
 | --- | --- |
 | `true` | The clone command reports `EAGAIN` and a successful `subvolume.Names` read still omits B. For a Go control request, use `errors.As(err, &failure)` with `var failure *ceph.NativeFailure` and check `failure.Errno == "EAGAIN"`. |
-| `false` | The request succeeds, B appears in the listing and `ceph fs clone status` reports `pending`. Allow time for B's own delay after A finishes, then check for `complete`. |
+| `false` or option unavailable | The request succeeds, B appears in the listing and `ceph fs clone status` reports `pending`. Allow time for B's own delay after A finishes, then check for `complete`. |
 
 [`EAGAIN` also occurred with both requests on the same snapshot](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1362#issuecomment-7694093319) on 20.2.5 and 21.2.0.
 In [two runs across filesystems on 20.2.5](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1362#issuecomment-7695703961), B was refused or queued according to the setting, yet [progress was empty in both runs](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1361#issuecomment-7695703519).

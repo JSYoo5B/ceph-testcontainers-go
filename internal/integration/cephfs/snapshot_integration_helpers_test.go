@@ -12,7 +12,6 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/subvolume"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
-	"github.com/JSYoo5B/ceph-testcontainers-go/override"
 	"github.com/testcontainers/testcontainers-go"
 )
 
@@ -91,24 +90,8 @@ func testCephFSSubvolumeSnapshotsAndClones(t *testing.T, host bool) {
 	// Delay the native worker so even a small clone exposes source protection
 	// and caller timeout behavior. The first job captures this delay before
 	// the setting is restored for subsequent jobs.
-	temporaryConfig := func(name, value string) *override.ConfigHandle {
-		t.Helper()
-		change, err := override.SetConfig(ctx, cluster, ceph.ConfigSetting{Section: "mgr", Name: name, Value: value})
-		t.Cleanup(func() {
-			restoreCtx, restoreCancel := context.WithTimeout(context.Background(), 15*time.Second)
-			defer restoreCancel()
-			if err := change.Restore(restoreCtx); err != nil {
-				t.Errorf("restore clone setting %s: %v", name, err)
-			}
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return change
-	}
-	noWait := temporaryConfig("mgr/volumes/snapshot_clone_no_wait", "false")
-	delay := temporaryConfig("mgr/volumes/snapshot_clone_delay", "30")
-	span := timeline.Begin(delayed, harness.CloneTimelineSubmit, "snapshot_clone_delay=30 snapshot_clone_no_wait=false")
+	delay := setCloneDelay(t, ctx, cluster, 30)
+	span := timeline.Begin(delayed, harness.CloneTimelineSubmit, delay.detail)
 	clone, err := snapshot.Clone(ctx, subvolume.CloneConfig{Name: "restored", GroupName: group.Name})
 	if err != nil {
 		t.Fatal(err)
@@ -143,9 +126,6 @@ func testCephFSSubvolumeSnapshotsAndClones(t *testing.T, host bool) {
 	span.Ok()
 	span = timeline.Begin(delayed, harness.CloneTimelineDelayRestore, "restores settings; the pending worker keeps its captured delay")
 	if err := delay.Restore(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := noWait.Restore(ctx); err != nil {
 		t.Fatal(err)
 	}
 	span.Ok()

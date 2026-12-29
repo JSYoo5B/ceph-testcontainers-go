@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -95,26 +94,7 @@ func TestCephFSCloneTimingQualification(t *testing.T) {
 				name := fmt.Sprintf("%s-%d", label, trial)
 				phase := time.Now()
 				func() {
-					var handles []*override.ConfigHandle
-					defer func() {
-						cleanup, stop := context.WithTimeout(context.Background(), time.Minute)
-						defer stop()
-						for i := len(handles) - 1; i >= 0; i-- {
-							if err := handles[i].Restore(cleanup); err != nil {
-								t.Error(err)
-							}
-						}
-					}()
-					for _, setting := range []ceph.ConfigSetting{
-						{Section: "mgr", Name: "mgr/volumes/snapshot_clone_no_wait", Value: "false"},
-						{Section: "mgr", Name: "mgr/volumes/snapshot_clone_delay", Value: strconv.Itoa(seconds)},
-					} {
-						handle, err := override.SetConfig(ctx, cluster, setting)
-						handles = append(handles, handle)
-						if err != nil {
-							t.Fatal(err)
-						}
-					}
+					delay := setCloneDelay(t, ctx, cluster, seconds)
 					// No worker can enter the clone's sleep before it is requested, so
 					// the time from here to the clone's end is never shorter than the
 					// sleep the worker actually took. Observing the worker's log line
@@ -159,10 +139,8 @@ func TestCephFSCloneTimingQualification(t *testing.T) {
 					// clone cannot fail before the captured delay has elapsed. The
 					// restore runs seconds after the request, well inside the delay,
 					// so a sleep it shortened would end the clone early.
-					for i := len(handles) - 1; i >= 0; i-- {
-						if err := handles[i].Restore(ctx); err != nil {
-							t.Fatal(err)
-						}
+					if err := delay.Restore(ctx); err != nil {
+						t.Fatal(err)
 					}
 					if target, err := clone.Wait(ctx); err == nil || target != nil {
 						t.Fatal("non-complete clone was adopted")

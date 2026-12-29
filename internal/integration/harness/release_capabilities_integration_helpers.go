@@ -101,6 +101,9 @@ const (
 	CapabilityCephFSQuiesce capabilityID = "fs quiesce"
 	// CapabilityCephFSMkdirNotDir is the errno for mkdir below the recipe's non-executable file.
 	CapabilityCephFSMkdirNotDir capabilityID = "CephFS mkdir under mode 0640 file returns ENOTDIR"
+	// CapabilityCephFSCloneNoWait selects whether busy clone workers
+	// refuse new jobs. Older volumes modules always queue them.
+	CapabilityCephFSCloneNoWait capabilityID = "mgr/volumes/snapshot_clone_no_wait"
 	// CapabilityCephFSPausePurging is the volumes module option
 	// mgr/volumes/pause_purging, which holds the subvolume purge queue
 	// (Reef 18.2.8 and Squid 19.2.5 or later). Without it, setting the option is refused.
@@ -113,6 +116,9 @@ const (
 	// as minutes and M as months. An older one swaps them and has no repeat
 	// in months or years.
 	CapabilityCephFSScheduleMonths capabilityID = "snap-schedule repeat in months or years"
+	// CapabilityCephFSMirrorSnapshotBytes is the per-snapshot byte count
+	// in peer status. Older daemons keep only the cumulative peer counter.
+	CapabilityCephFSMirrorSnapshotBytes capabilityID = "cephfs-mirror last_synced_snap.sync_bytes"
 	// CapabilityCephFSMirrorRootMode is a cephfs-mirror daemon that copies the
 	// mode of a mirrored directory itself (Quincy 17.2.7, Reef 18.2.1). An
 	// older one creates the destination directory with mode 0755 and only
@@ -378,6 +384,11 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 		Releases:   map[int]bool{19: true, 20: true, 21: true},
 		Observed:   reefNone().quincy(false),
 	},
+	CapabilityCephFSCloneNoWait: {
+		ID:       CapabilityCephFSCloneNoWait,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: reefFrom(4).quincy(false),
+	},
 	CapabilityCephFSPausePurging: {
 		ID:       CapabilityCephFSPausePurging,
 		Observed: reefFrom(8).quincy(false),
@@ -398,6 +409,12 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 		Releases: map[int]bool{19: true, 20: true, 21: true},
 		Observed: reefFrom(4).quincyFrom(8),
 		refusal:  "the snap_schedule module of this release cannot repeat",
+	},
+	CapabilityCephFSMirrorSnapshotBytes: {
+		ID:         CapabilityCephFSMirrorSnapshotBytes,
+		Releases:   map[int]bool{19: true, 20: true, 21: true},
+		Observed:   reefFrom(5).quincy(false),
+		FirstPatch: map[int]int{19: 1},
 	},
 	CapabilityCephFSMirrorRootMode: {
 		ID:       CapabilityCephFSMirrorRootMode,

@@ -1,6 +1,7 @@
 package cephfs_test
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -245,6 +246,46 @@ func TestParseClientCache(t *testing.T) {
 	for _, malformed := range []string{`{}`, `{"other": []}`, `"cache"`, `{"cache": [1]}`, `{"cache": [{"ino": 1}]}`} {
 		if _, _, err := parseClientCache([]byte(malformed), inode); err == nil {
 			t.Errorf("%s parsed", malformed)
+		}
+	}
+}
+
+func TestMDSRequestID(t *testing.T) {
+	dump := func(id string) []byte {
+		return []byte(`{"ops":[{"age":1.25,"description":"client_request(client.4251:4 rename path)","type_data":{"reqid":` + id + `}}]}`)
+	}
+	for _, id := range []string{`"client.4251:4"`, `{"entity":{"type":"client","num":4251},"tid":4}`} {
+		ops, err := parseMDSRequestOps(dump(id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := findMDSRequest(ops, 4251, "rename", 4); !ok {
+			t.Errorf("missing rename for %s", id)
+		}
+		var aged struct {
+			Ops []mdsRequestAge `json:"ops"`
+		}
+		if err := json.Unmarshal(dump(id), &aged); err != nil || len(aged.Ops) != 1 || aged.Ops[0].Age != 1.25 || aged.Ops[0].clientOperation() != "rename" {
+			t.Errorf("direct age decode for %s: %+v, %v", id, aged, err)
+		}
+	}
+	for _, id := range []string{
+		`"mds.4251:4"`, `"mds.?:4"`, `"client.?:4"`, `"client.0:4"`, `"client.4251:0"`,
+		`"client.4252:4"`, `"client.4251:5"`, `{}`, `{"entity":{"type":"client","num":4251}}`,
+		`{"entity":{"type":"client"},"tid":4}`, `{"entity":{"type":"mds","num":4251},"tid":4}`,
+	} {
+		ops, err := parseMDSRequestOps(dump(id))
+		if err != nil || len(ops) != 1 || ops[0].clientOperation() != "" {
+			t.Errorf("want a nonmatching request for %s, got %+v, %v", id, ops, err)
+		}
+	}
+	for _, id := range []string{
+		`""`, `"4251:4"`, `".4251:4"`, `"client.:4"`, `"client.4251"`, `"client.4251:"`, `"client.?:?"`,
+		`"client.-1:4"`, `"client.4251:4x"`, `"client.18446744073709551616:4"`, `"mds.?:18446744073709551616"`,
+		`{"tid":"4"}`, `42`, `[]`,
+	} {
+		if _, err := parseMDSRequestOps(dump(id)); err == nil {
+			t.Errorf("accepted malformed reqid %s", id)
 		}
 	}
 }

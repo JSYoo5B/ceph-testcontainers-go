@@ -118,6 +118,8 @@ func testCephFSMirrorPeerPathCut(t *testing.T) {
 		t.Fatalf("the daemon does not report %s synced: %+v, %v", first.Name, synced.Value, err)
 	}
 	baseline := synced.Value
+	t.Logf("native peer status before the cut: %s", baseline.Native)
+	reportsBytes := harness.CapabilitySupported(t, ctx, source, harness.CapabilityCephFSMirrorSnapshotBytes)
 	before := readCephFSPeerCounters(t, ctx, daemon, expected)
 
 	peer := cephFSMirrorDaemonAddress(t, ctx, daemon, harness.StaticFacts(source).NetworkName)
@@ -217,7 +219,9 @@ func testCephFSMirrorPeerPathCut(t *testing.T) {
 	}
 	final := reported.Value
 
-	if copied, err := harness.CephFSSyncBytesContains(final.LastBytes, cephFSPathCutBytes); final.Synced != baseline.Synced+1 || !copied || err != nil {
+	t.Logf("native peer status after the restore: %s", final.Native)
+	byteReport, err := final.pathCutBytes(baseline, reportsBytes)
+	if final.Synced != baseline.Synced+1 || err != nil {
 		t.Fatalf("after the restore: %+v (sync_bytes %s), before %+v; want one more snapshot synced with %d bytes copied: %v", final, final.LastBytes, baseline, cephFSPathCutBytes, err)
 	}
 	remapped, err := harness.Observe(ctx, 2*time.Minute, 30*time.Second, time.Second, func(probeCtx context.Context) (string, bool, error) {
@@ -235,6 +239,11 @@ func testCephFSMirrorPeerPathCut(t *testing.T) {
 	recovered := readCephFSPeerCounters(t, ctx, daemon, expected)
 	if recovered.SessionAddress == before.SessionAddress {
 		checkCephFSPeerProgress(t, before, recovered)
+		// One directory and one new file. Only a continuous session has
+		// a comparable cumulative byte count across the cut.
+		if len(final.LastBytes) == 0 && recovered.SyncBytes-before.SyncBytes != cephFSPathCutBytes {
+			t.Fatalf("peer sync_bytes advanced from %d to %d, want %d more", before.SyncBytes, recovered.SyncBytes, cephFSPathCutBytes)
+		}
 	} else {
 		t.Log("watcher replaced during the cut, starting a new peer baseline")
 		fsCommand(sourceClient, sourceFS.FilesystemName, "membership-checkpoint", "recovered", "backup-3")
@@ -245,7 +254,7 @@ func testCephFSMirrorPeerPathCut(t *testing.T) {
 		checkCephFSPeerProgress(t, recovered, readCephFSPeerCounters(t, ctx, daemon, expected))
 	}
 	t.Logf("CEPHFS_MIRROR_PATH_RECEIPT osd.%d dropped %d packets to cephfs-mirror %s (%s) on the source network, the MDS path left intact; for %d samples over 30 s the daemon stayed %s on %s/%d with last synced %s/%d (%d synced) while the source client wrote, snapshotted and read %s through osd.%d and the MDS; MGR dirmap states after the cut %v; the destination had no %s; %s after the restore it arrived with the new bytes, the daemon reported it synced (%d synced, sync_bytes %s) and the MGR mapped /federation again",
-		osd.ID, cut.Drops, daemon.DaemonName, peer, samples, during.State, second.Name, second.ID, first.Name, first.ID, baseline.Synced, second.Name, osd.ID, mappings, second.Name, took, final.Synced, final.LastBytes)
+		osd.ID, cut.Drops, daemon.DaemonName, peer, samples, during.State, second.Name, second.ID, first.Name, first.ID, baseline.Synced, second.Name, osd.ID, mappings, second.Name, took, final.Synced, byteReport)
 }
 
 // cephFSPathCutBytes is the size of the file that membership-checkpoint

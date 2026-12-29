@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -1650,21 +1651,61 @@ fs.shutdown()
 publish(3, closed=True, **closing)
 `
 
+type mdsRequestID struct {
+	Entity struct {
+		Type string `json:"type"`
+		Num  uint64 `json:"num"`
+	} `json:"entity"`
+	TID uint64 `json:"tid"`
+}
+
+var printedMDSRequestID = regexp.MustCompile(`^([a-z]+)\.([0-9]+|\?):([0-9]+)$`)
+
+// Older MDS dumps stream the request ID as type.number:tid. An unknown
+// entity number (?) leaves Num zero so clientOperation cannot match it.
+func (id *mdsRequestID) UnmarshalJSON(data []byte) error {
+	type object mdsRequestID
+	var parsed object
+	if data[0] != '"' {
+		if err := json.Unmarshal(data, &parsed); err != nil {
+			return err
+		}
+		*id = mdsRequestID(parsed)
+		return nil
+	}
+	var text string
+	if err := json.Unmarshal(data, &text); err != nil {
+		return err
+	}
+	fields := printedMDSRequestID.FindStringSubmatch(text)
+	if fields == nil {
+		return fmt.Errorf("invalid MDS reqid %q", text)
+	}
+	parsed.Entity.Type = fields[1]
+	var err error
+	if fields[2] != "?" {
+		parsed.Entity.Num, err = strconv.ParseUint(fields[2], 10, 64)
+		if err != nil {
+			return err
+		}
+	}
+	parsed.TID, err = strconv.ParseUint(fields[3], 10, 64)
+	if err != nil {
+		return err
+	}
+	*id = mdsRequestID(parsed)
+	return nil
+}
+
 // mdsRequestOp is one client request in an MDS's dump_ops_in_flight or
 // dump_historic_ops.
 type mdsRequestOp struct {
 	Description string  `json:"description"`
 	Duration    float64 `json:"duration"`
 	TypeData    struct {
-		FlagPoint string `json:"flag_point"`
-		ReqID     struct {
-			Entity struct {
-				Type string `json:"type"`
-				Num  uint64 `json:"num"`
-			} `json:"entity"`
-			TID uint64 `json:"tid"`
-		} `json:"reqid"`
-		Events []struct {
+		FlagPoint string       `json:"flag_point"`
+		ReqID     mdsRequestID `json:"reqid"`
+		Events    []struct {
 			Event string `json:"event"`
 		} `json:"events"`
 	} `json:"type_data"`

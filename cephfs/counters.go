@@ -20,7 +20,10 @@ type MDSCounterSnapshot struct {
 }
 
 // MDSCounters samples one group from the owned active MDS at rank.
-// Both tell commands address its GID, and the snapshot's ContainerID and
+// If the daemon lacks counter schema, mds_server uses one unlabeled row
+// from perf schema and perf dump. Other groups return ceph.ErrNotImplemented
+// on such a daemon.
+// All tell commands address its GID, and the snapshot's ContainerID and
 // StartedAt describe the container that the filesystem created for that
 // daemon. A rank without an owned active MDS, or an owned MDS whose exported
 // descriptor was edited, is refused with ceph.ErrInvalidRequest before any

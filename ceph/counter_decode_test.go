@@ -159,7 +159,7 @@ func TestFlatCounterGroupIsolation(t *testing.T) {
 func TestLegacyCounterPair(t *testing.T) {
 	missing := nativeFailure("ceph", 22, nil, []byte("no valid command found"))
 	for _, tc := range []struct{ daemon, group string }{
-		{"mon.a", "cct"}, {"mgr.a", "cct"}, {"osd.0", "cct"}, {"rgw.a", "rgw"}, {"rbd-mirror.a", "rbd_mirror"}, {"rbd-mirror.a", "rbd_mirror_snapshot"},
+		{"mon.a", "cct"}, {"mgr.a", "cct"}, {"osd.0", "cct"}, {"mds.a", "mds_server"}, {"rgw.a", "rgw"}, {"rbd-mirror.a", "rbd_mirror"}, {"rbd-mirror.a", "rbd_mirror_snapshot"},
 	} {
 		t.Run(tc.daemon+"/"+tc.group, func(t *testing.T) {
 			ctr := &debugLevelOSD{id: "first", state: container.State{Running: true, StartedAt: "a"}}
@@ -197,6 +197,34 @@ func TestLegacyCounterPair(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestLegacyMDSCounterRefusals(t *testing.T) {
+	ctr := &debugLevelOSD{id: "first", state: container.State{Running: true, StartedAt: "a"}}
+	missing := nativeFailure("ceph", 22, nil, []byte("no valid command found"))
+	for _, tc := range []struct {
+		group         string
+		failure, want error
+	}{
+		{"mds", missing, ErrNotImplemented},
+		{"mds_server", nativeFailure("ceph", 22, nil, []byte("invalid argument")), ErrNativeFailure},
+		{"mds_server", nativeFailure("ceph", 1, nil, []byte("no valid command found")), ErrNativeFailure},
+		{"mds_server", context.Canceled, context.Canceled},
+	} {
+		_, err := collectCounters(t.Context(), ctr, "mds.a", tc.group, false, func(_ context.Context, args ...string) ([]byte, error) {
+			if strings.Join(args, " ") != "counter schema" {
+				t.Fatalf("unexpected fallback: %v", args)
+			}
+			return nil, tc.failure
+		})
+		if !errors.Is(err, tc.want) {
+			t.Errorf("%s: got %v, want %v", tc.group, err, tc.want)
+		}
+		var op *OperationError
+		if tc.want == ErrNotImplemented && (!errors.As(err, &op) || op.Target != "mds.a" || op.Op != "read counters" || op.Capability != "legacy MDS counter lookup for mds" || errors.Is(err, ErrUnsupported)) {
+			t.Errorf("unclassified MDS group: %v", err)
+		}
 	}
 }
 
