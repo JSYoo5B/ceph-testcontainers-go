@@ -10,6 +10,8 @@ session, err = capture.Start(ctx, target, request)
 
 [Packet capture](../docs/guides/capture.md) · [API reference](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/capture)
 
+Use [`capture/expect`](expect/README.md) to check whether one report meets the test’s evidence requirements.
+
 ## Related packages
 
 [`fault`](../fault/README.md) · [`ceph/diagnostics`](../ceph/diagnostics/README.md)

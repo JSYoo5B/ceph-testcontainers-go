@@ -575,7 +575,9 @@ func TestStopDeliversValidatedCapture(t *testing.T) {
 	}
 }
 
-func TestStopOutcomes(t *testing.T) {
+// CheckStopOutcomes also passes each real Stop result to the external
+// test package, which can import capture/expect without an import cycle.
+func CheckStopOutcomes(t *testing.T, check func(string, Report)) {
 	cases := map[string]struct {
 		change func(*fakeBackend)
 		check  func(Report) bool
@@ -632,6 +634,7 @@ func TestStopOutcomes(t *testing.T) {
 		if !tc.check(report) || !report.HelperRemoved {
 			t.Errorf("%s: report = %+v", name, report)
 		}
+		check(name, report)
 		if name == "over bound" {
 			if info, err := os.Stat(req.Output); err != nil || info.Size() != report.MaxBytes {
 				t.Errorf("over bound: kept %v bytes, want %d", info, report.MaxBytes)
@@ -640,7 +643,7 @@ func TestStopOutcomes(t *testing.T) {
 	}
 }
 
-func TestStopReportsPacketLimitOnlyWhenReached(t *testing.T) {
+func CheckPacketLimit(t *testing.T, check func(string, Report)) {
 	for name, tc := range map[string]struct {
 		maxPackets int
 		trailer    *string
@@ -660,6 +663,7 @@ func TestStopReportsPacketLimitOnlyWhenReached(t *testing.T) {
 		}
 		f.selfEnded, f.trailer = true, tc.trailer
 		report, err := session.Stop(context.Background())
+		check(name, report)
 		if report.End != tc.want || (tc.want == EndPacketLimit) != (err == nil) || (err != nil && !errors.Is(err, ErrFailed)) {
 			t.Errorf("%s: end = %s, err = %v", name, report.End, err)
 		}
@@ -732,7 +736,7 @@ func TestStopRetriesRemoval(t *testing.T) {
 	}
 }
 
-func TestParseStatistics(t *testing.T) {
+func CheckParsedStatistics(t *testing.T) (Statistics, Statistics) {
 	stats := parseStatistics([]byte("tcpdump: listening on eth0\n1 packet captured\n3 packets received by filter\n0 packets dropped by kernel\n4 packets dropped by interface\n"))
 	if *stats.Captured != 1 || *stats.ReceivedByFilter != 3 || *stats.DroppedByKernel != 0 || *stats.DroppedByInterface != 4 {
 		t.Fatalf("statistics = %+v", stats)
@@ -741,6 +745,7 @@ func TestParseStatistics(t *testing.T) {
 	if unknown.Captured == nil || unknown.ReceivedByFilter != nil || unknown.DroppedByKernel != nil || unknown.DroppedByInterface != nil {
 		t.Fatalf("absent counters must stay unknown: %+v", unknown)
 	}
+	return stats, unknown
 }
 
 // copyBounded keeps at most the bound and reads only one byte past it, which

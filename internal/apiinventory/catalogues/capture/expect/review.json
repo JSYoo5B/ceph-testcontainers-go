@@ -1,0 +1,10 @@
+{
+  "schema": "ceph-api-naming-review/v2",
+  "package": "capture/expect",
+  "declarations_sha256": "7efc427bf93b4f6904d2c7d62764c7741256e93ed00531211e1fbcca834f3aa9",
+  "members_sha256": "94e51fe0280e2422f4931018ca5679d6adc7bbc5df421246a9fa8fde7597f7da",
+  "declarations": 14,
+  "members": 26,
+  "review": "api-naming.md",
+  "page": "capture/expect/README.md"
+}
