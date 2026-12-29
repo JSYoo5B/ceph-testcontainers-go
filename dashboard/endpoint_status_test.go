@@ -118,3 +118,46 @@ func TestHostEndpointStatusCancellationDuringTLS(t *testing.T) {
 		t.Fatalf("canceled TLS check: %+v, %v, probes %d", got, err, len(f.arrived))
 	}
 }
+
+// Native MgrMap::dump emits a module key for each force-disabled module.
+// Keep the repeated keys in raw JSON so a map cannot collapse them.
+func TestEndpointStatusForceDisabledModules(t *testing.T) {
+	const url = "https://dashboard.test:8443/"
+	for _, disabled := range []string{`{"module":"balancer"}`, `{"module":"balancer","module":"status"}`} {
+		synctest.Test(t, func(t *testing.T) {
+			d, f := endpointFixture(false, url, "leaf")
+			f.mapOverride = `{"epoch":10,"available":true,"active_name":"a","active_gid":7,"standbys":[],
+				"force_disabled_modules":` + disabled + `,"services":{"dashboard":"` + url + `"}}`
+			want := EndpointStatus{ActiveName: "a", ActiveGID: 7, AdvertisedURL: url}
+			if got, err := d.EndpointStatus(t.Context()); err != nil || got != want {
+				t.Fatalf("force_disabled_modules %s: %+v, %v", disabled, got, err)
+			}
+			if got, err := d.Endpoint(t.Context()); err != nil || got != url {
+				t.Fatalf("force_disabled_modules %s: %q, %v", disabled, got, err)
+			}
+		})
+	}
+}
+
+func TestDashboardMapRejectsAmbiguousListener(t *testing.T) {
+	const prefix = `{"force_disabled_modules":{"module":"balancer","module":"status"},`
+	const active = `"available":true,"active_name":"a","active_gid":7,`
+	const service = `"services":{"dashboard":"https://dashboard.test:8443/"}`
+	for _, fields := range []string{
+		`"available":false,` + active + service,
+		`"active_name":"b",` + active + service,
+		`"active_gid":8,` + active + service,
+		`"ACTIVE_GID":7,` + active + service,
+		`"services":{},` + active + service,
+		active + `"services":{"dashboard":"https://other.test/","dashboard":"https://dashboard.test:8443/"}`,
+		active + `"services":{"Dashboard":"https://dashboard.test:8443/"}`,
+		active + `"services":{"dashboard":null}`,
+		active + service + `} {`,
+	} {
+		d, f := endpointFixture(false, "https://dashboard.test:8443/", "leaf")
+		f.mapOverride = prefix + fields + "}"
+		if got, err := d.activeListener(t.Context()); err == nil || got != (EndpointStatus{}) {
+			t.Errorf("accepted %s: %+v, %v", fields, got, err)
+		}
+	}
+}

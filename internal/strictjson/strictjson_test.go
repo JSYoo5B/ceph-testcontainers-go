@@ -151,3 +151,28 @@ func TestErrorsNeverCarryNativeData(t *testing.T) {
 		}
 	}
 }
+
+func TestDecodeDuplicatesOnlyInsideUnknownObjects(t *testing.T) {
+	opts := Options{AllowDuplicatesInUnknownObjects: true, RejectNull: true}
+	data := []byte(`{"name":"a","future":{"item":"x","item":"y"}}`)
+	var v target
+	if err := Decode(data, &v, opts); err != nil || v.Name == nil || *v.Name != "a" {
+		t.Fatalf("unrelated object affected name: %+v, %v", v, err)
+	}
+	if err := Decode(data, &v, Options{}); !errors.Is(err, ErrDuplicateKey) {
+		t.Fatalf("default Decode: %v", err)
+	}
+	if err := Check(data, opts); !errors.Is(err, ErrDuplicateKey) {
+		t.Fatalf("untyped Check: %v", err)
+	}
+	for _, input := range []string{
+		`{"future":{},"future":{}}`,
+		`{"nested":{"name":"x","name":"y"}}`,
+		`{"items":[{"count":1,"count":2}]}`,
+		`{"codes":{"a":{},"a":{}}}`,
+	} {
+		if err := Decode([]byte(input), &v, opts); !errors.Is(err, ErrDuplicateKey) {
+			t.Errorf("Decode(%s): %v", input, err)
+		}
+	}
+}

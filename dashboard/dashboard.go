@@ -624,7 +624,10 @@ func (s *state) activeListener(ctx context.Context) (EndpointStatus, error) {
 			Dashboard string `json:"dashboard"`
 		} `json:"services"`
 	}
-	if err := strictjson.Decode(data, &m, strictjson.Options{RejectNull: true}); err != nil {
+	// MgrMap::dump writes one "module" key per force-disabled module.
+	// That unrelated object can repeat keys even on a healthy cluster.
+	opts := strictjson.Options{RejectNull: true, AllowDuplicatesInUnknownObjects: true}
+	if err := strictjson.Decode(data, &m, opts); err != nil {
 		return EndpointStatus{}, fmt.Errorf("decode dashboard MGR map: %w", err)
 	}
 	if !m.Available || m.ActiveName == "" || m.ActiveGID == 0 {

@@ -33,6 +33,7 @@ type observationCLI struct {
 	mu              sync.Mutex
 	url             string
 	serviceOverride string
+	mapOverride     string
 	active          string
 	gid             uint64
 	available       bool
@@ -57,6 +58,9 @@ func (f *observationCLI) Exec(ctx context.Context, args []string, opts ...tcexec
 		data, _ := json.Marshal(map[string]string{"dashboard": url})
 		return clustertest.Reply(args, 0, data)
 	case slices.Equal(command, []string{"mgr", "dump", "--format", "json"}):
+		if f.mapOverride != "" {
+			return clustertest.Reply(args, 0, []byte(f.mapOverride))
+		}
 		data, _ := json.Marshal(map[string]any{
 			"epoch": 1, "available": f.available, "active_name": f.active, "active_gid": f.gid,
 			"standbys": []string{}, "services": map[string]string{"dashboard": f.url},
