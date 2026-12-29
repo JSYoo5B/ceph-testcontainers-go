@@ -32,3 +32,35 @@ func ExampleManagers_Evaluate() {
 	// false
 	// mgrs want available=true active mgr.b gid other than 4100 in available=false active mgr.a gid 4100 standbys [b]: available: want true, observed false; active: want mgr.b, observed mgr.a; active gid: want other than 4100, observed 4100
 }
+
+// Keep the settled baseline from one cluster's WatchManagers stream.
+// Replacing it with the promotion event would lose the former active GID.
+func ExampleManagerPromotion_Evaluate() {
+	var events []ceph.ManagerWatchEvent
+	if err := json.Unmarshal([]byte(`[
+		{"Payload":{"epoch":40,"active_name":"a","active_gid":7,"available":true,"standbys":[{"name":"b","gid":9}]}},
+		{"Payload":null},
+		{"Payload":{"epoch":43,"active_name":"b","active_gid":9,"available":true}},
+		{"Payload":{"epoch":46,"active_name":"b","active_gid":9,"available":true,"standbys":[{"name":"a","gid":12}]}}
+	]`), &events); err != nil {
+		panic(err)
+	}
+	before := *events[0].Payload
+	want := expect.ManagerPromotion{Standby: "b", StandbyGID: 9}
+	for _, event := range events[1:] {
+		if event.Payload == nil {
+			continue // No observation during a gap.
+		}
+		result, err := want.Evaluate(before, *event.Payload)
+		if err != nil {
+			panic(err)
+		}
+		fmt.Println(result)
+		if result.Matched {
+			want.RequireReturn = true
+		}
+	}
+	// Output:
+	// MGRMap 40 -> 43 promote mgr.b gid 9: match
+	// MGRMap 40 -> 46 promote mgr.b gid 9 and re-register mgr.a: match
+}

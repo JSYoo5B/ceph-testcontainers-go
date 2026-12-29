@@ -192,3 +192,17 @@ if !result.Matched {
 A match does not prove that a module serves requests or that a stopped MGR
 has exited. Unlike `ceph.Observer.WaitForClean`, which requires only an
 available MGR, an expectation names the registrations the test requires.
+
+### Promotion and return
+
+Use `expect.ManagerPromotion{Standby: "b", StandbyGID: 9}` when the **same registration** must take over.
+Choose the name and GID together from the settled baseline, since a restarting daemon can leave several entries with one name.
+Pass that baseline and a later map to `Evaluate`.
+Both must come from the same cluster, which you can ensure by using a single `WatchManagers` stream and skipping events with a nil payload.
+`ManagerStatus` has no FSID.
+
+A match requires an advancing epoch and the selected standby active and available.
+For the return checkpoint, set `RequireReturn` and compare the original baseline with the new sample.
+The former active must now appear as a standby with a GID absent from the baseline.
+Neither checkpoint accounts for intervening changes or proves uninterrupted service.
+Check the module separately with the client under test.
