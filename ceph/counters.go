@@ -163,7 +163,10 @@ func collectCounterFormat(ctx context.Context, ctr testcontainers.Container, dae
 			// counters, so perf dump has no values for them either.
 			return CounterSnapshot{}, &OperationError{Kind: ErrUnsupported, Op: "read counters", Target: daemon, Capability: "counter group " + group,
 				Err: errors.New("the daemon has no counter schema command and does not keep " + group + " counters")}
-		case (kind == "mon" || kind == "mgr" || kind == "osd") && group == "cct",
+		case kind == "mds" && group != "mds_server":
+			return CounterSnapshot{}, &OperationError{Kind: ErrNotImplemented, Op: "read counters", Target: daemon, Capability: "legacy MDS counter lookup for " + group}
+		case kind == "mds" && group == "mds_server",
+			(kind == "mon" || kind == "mgr" || kind == "osd") && group == "cct",
 			kind == "rgw" && group == "rgw",
 			kind == "rbd-mirror" && (group == "rbd_mirror" || group == "rbd_mirror_snapshot"):
 			format = flatCounters

@@ -523,6 +523,11 @@ that `perf dump` omits. The methods select one group locally and match
 schema and dump by the entire label set. A group can appear only after
 the corresponding service, peer or image starts.
 
+On Quincy the MDS lacks `counter schema`.
+`MDSCounters` reads `mds_server` as one unlabeled row from `perf schema` and `perf dump` on the active GID.
+It returns `ceph.ErrNotImplemented` for other groups on daemons without the command.
+A missing `mds_server` group in both perf responses still returns `ceph.ErrCounterMissing`.
+
 On Quincy, RBD mirror `ImageCounters` matches the exact destination
 `pool/[namespace/]image` in both `perf schema` and `perf dump`. For
 `rbd_mirror_image_` it reads replay as entries, and for
