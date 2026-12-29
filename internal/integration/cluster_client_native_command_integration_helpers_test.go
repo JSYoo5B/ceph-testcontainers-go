@@ -420,7 +420,7 @@ func testNativeCommands(t *testing.T, opts ...testcontainers.ContainerCustomizer
 	})
 
 	// The recipe in docs/guides/native-commands.md: a bounded stat and read through
-	// librados, and ceph-dencoder on the current OSDMap.
+	// librados, then a binary decode of the current OSDMap in the same client.
 	t.Run("oracle_recipe", func(t *testing.T) {
 		const pool, object = "tc-native", "oracle"
 		if _, err := cluster.CreatePool(ctx, ceph.PoolConfig{Name: pool, Application: "rados"}); err != nil {
@@ -451,36 +451,57 @@ func testNativeCommands(t *testing.T, opts ...testcontainers.ContainerCustomizer
 			t.Fatalf("%s and read: %d bytes, size %d, mtime %v", stat.API, len(stat.Data), stat.Size, stat.MTime)
 		}
 
-		dencoder, err := cluster.RunNativeCommand(ctx, client, ceph.NativeCommand{Argv: nativeDencoderArgs("version"),
-			Timeout: time.Minute, MaxStdout: 4096, MaxStderr: 4096})
-		if err := nativeSucceeded("ceph-dencoder version", dencoder, err); err != nil {
+		t.Logf("%s and read returned %d bytes", stat.API, stat.Size)
+
+		probe, err := cluster.RunNativeCommand(ctx, client, ceph.NativeCommand{
+			Argv:    []string{"python3", "-c", nativeDecoderProbe, nativeDencoderArchive},
+			Timeout: time.Minute, MaxStdout: 4096, MaxStderr: 4096, Label: "find OSDMap decoder"})
+		if err := nativeSucceeded("find OSDMap decoder", probe, err); err != nil {
 			t.Fatal(err)
 		}
-		if !strings.HasPrefix(string(dencoder.Stdout), harness.StaticFacts(cluster).CephVersion) {
-			t.Fatalf("ceph-dencoder version printed %q", dencoder.Stdout)
+		decoder := strings.TrimSpace(string(probe.Stdout))
+		const mapPath = "/tmp/tc-osdmap"
+		var versionArgs, decodeArgs []string
+		switch decoder {
+		case "ceph-dencoder", "ceph-dencoder.gz":
+			command := []string{"ceph-dencoder"}
+			if decoder == "ceph-dencoder.gz" {
+				command = []string{"python3", "-c", nativeCompressedDencoder, nativeDencoderArchive}
+			}
+			versionArgs = append(command, "version")
+			decodeArgs = append(command, "type", "OSDMap", "import", mapPath, "decode", "dump_json")
+		case "osdmaptool":
+			t.Log("ceph-dencoder absent (PATH and gzip), using the client's osdmaptool")
+			versionArgs = []string{decoder, "--version"}
+			decodeArgs = []string{decoder, "--dump", "json", mapPath}
+		default:
+			t.Fatalf("no OSDMap decode: unexpected decoder probe result %q", decoder)
 		}
-		getmap, err := cluster.RunNativeCommand(ctx, client, ceph.NativeCommand{Argv: []string{"ceph", "osd", "getmap", "-o", "/tmp/tc-osdmap"},
+		version, err := cluster.RunNativeCommand(ctx, client, ceph.NativeCommand{Argv: versionArgs,
+			Timeout: time.Minute, MaxStdout: 4096, MaxStderr: 4096, Label: "OSDMap decoder version"})
+		if err := nativeSucceeded(decoder+" version", version, err); err != nil {
+			t.Fatal(err)
+		}
+		if want := harness.StaticFacts(cluster).CephVersion; !nativeDecoderVersionMatches(decoder, version.Stdout, want) {
+			t.Fatalf("%s version printed %q, want cluster release %s", decoder, version.Stdout, want)
+		}
+		getmap, err := cluster.RunNativeCommand(ctx, client, ceph.NativeCommand{Argv: []string{"ceph", "osd", "getmap", "-o", mapPath},
 			Timeout: time.Minute, MaxStdout: 4096, MaxStderr: 4096, Label: "get OSDMap"})
 		if err := nativeSucceeded("get OSDMap", getmap, err); err != nil {
 			t.Fatal(err)
 		}
 		decoded, err := cluster.RunNativeCommand(ctx, client, ceph.NativeCommand{
-			Argv:    nativeDencoderArgs("type", "OSDMap", "import", "/tmp/tc-osdmap", "decode", "dump_json"),
+			Argv:    decodeArgs,
 			Timeout: time.Minute, MaxStdout: 4 << 20, MaxStderr: 64 << 10, Label: "decode OSDMap"})
-		type decodedPool struct {
-			Name string `json:"pool_name"`
-		}
-		var osdmap struct {
-			Epoch int           `json:"epoch"`
-			FSID  string        `json:"fsid"`
-			Pools []decodedPool `json:"pools"`
+		if err := nativeSucceeded(decoder+" decode OSDMap", decoded, err); err != nil {
+			t.Fatal(err)
 		}
 		fsid := strings.TrimSpace(string(harness.MustCeph(t, ctx, cluster, "fsid")))
-		if err != nil || decoded.ExitCode != 0 || json.Unmarshal(decoded.Stdout, &osdmap) != nil || osdmap.FSID != fsid || osdmap.Epoch == 0 ||
-			!slices.ContainsFunc(osdmap.Pools, func(p decodedPool) bool { return p.Name == pool }) {
-			t.Fatalf("decoded OSDMap epoch %d fsid %q: exit %d, %v", osdmap.Epoch, osdmap.FSID, decoded.ExitCode, err)
+		epoch, err := nativeOSDMapEpoch(decoded.Stdout, fsid, pool)
+		if err != nil {
+			t.Fatalf("%s: %v", decoder, err)
 		}
-		t.Logf("%s and read returned %d bytes; ceph-dencoder decoded OSDMap epoch %d (%d bytes of JSON)", stat.API, stat.Size, osdmap.Epoch, len(decoded.Stdout))
+		t.Logf("%s decoded OSDMap epoch %d (%d bytes of JSON)", decoder, epoch, len(decoded.Stdout))
 	})
 
 	// Terminate cancels a running command, also in a caller's container
@@ -681,19 +702,67 @@ with rados.Rados(conffile="/etc/ceph/ceph.conf") as cluster:
         ioctx.write_full(sys.argv[2],base64.b64decode(sys.argv[3]))
 `
 
-// Quincy ships the decoder compressed. Run the image's own binary in both cases.
-func nativeDencoderArgs(args ...string) []string {
-	const script = `import gzip,os,shutil,subprocess,sys,tempfile
-if shutil.which("ceph-dencoder"):
-    os.execvp("ceph-dencoder",["ceph-dencoder",*sys.argv[1:]])
+// Only absence permits another decoder. In particular, a dangling symlink,
+// a non-executable file or a corrupt archive must fail the selected command.
+const nativeDecoderProbe = `import os,sys
+def present(path):
+    try:
+        os.lstat(path)
+    except FileNotFoundError:
+        return False
+    return True
+def on_path(name):
+    return any(present(os.path.join(d,name)) for d in os.get_exec_path())
+if on_path("ceph-dencoder"):
+    print("ceph-dencoder")
+elif present(sys.argv[1]):
+    print("ceph-dencoder.gz")
+elif on_path("osdmaptool"):
+    print("osdmaptool")
+else:
+    sys.exit("cannot decode OSDMap: client lacks both ceph-dencoder and osdmaptool")
+`
+
+const nativeDencoderArchive = "/usr/bin/ceph-dencoder.gz"
+
+const nativeCompressedDencoder = `import gzip,os,shutil,subprocess,sys,tempfile
 with tempfile.TemporaryDirectory() as directory:
     path=os.path.join(directory,"ceph-dencoder")
-    with gzip.open("/usr/bin/ceph-dencoder.gz","rb") as src, open(path,"wb") as dst:
+    with gzip.open(sys.argv[1],"rb") as src, open(path,"wb") as dst:
         shutil.copyfileobj(src,dst)
     os.chmod(path,0o700)
-    subprocess.run([path,*sys.argv[1:]],check=True)
+    subprocess.run([path,*sys.argv[2:]],check=True)
 `
-	return append([]string{"python3", "-c", script}, args...)
+
+func nativeDecoderVersionMatches(decoder string, output []byte, release string) bool {
+	version := strings.TrimSpace(string(output))
+	if decoder == "osdmaptool" {
+		rest, ok := strings.CutPrefix(version, "ceph version ")
+		if !ok {
+			return false
+		}
+		version, _, _ = strings.Cut(rest, " ")
+	}
+	return release != "" && version == release
+}
+
+func nativeOSDMapEpoch(data []byte, fsid, pool string) (uint64, error) {
+	type decodedPool struct {
+		Name string `json:"pool_name"`
+	}
+	var osdmap struct {
+		Epoch uint64        `json:"epoch"`
+		FSID  string        `json:"fsid"`
+		Pools []decodedPool `json:"pools"`
+	}
+	if err := json.Unmarshal(data, &osdmap); err != nil {
+		return 0, fmt.Errorf("decode OSDMap JSON: %w", err)
+	}
+	if fsid == "" || osdmap.FSID != fsid || osdmap.Epoch == 0 ||
+		!slices.ContainsFunc(osdmap.Pools, func(p decodedPool) bool { return p.Name == pool }) {
+		return 0, fmt.Errorf("decoded OSDMap epoch %d fsid %q pools %v, want nonzero epoch, fsid %q and pool %q", osdmap.Epoch, osdmap.FSID, osdmap.Pools, fsid, pool)
+	}
+	return osdmap.Epoch, nil
 }
 
 // nativeStatReadScript is the stat and read recipe in docs/guides/native-commands.md.
