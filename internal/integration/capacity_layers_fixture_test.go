@@ -81,9 +81,9 @@ func TestDBPerfTotals(t *testing.T) {
 	if _, _, err := dbPerfTotals("", db, wal, db, wal); err == nil {
 		t.Fatal("accepted unknown device release")
 	}
-	for _, version := range []string{"17.2.8", "18.2.8", "19.2.4", "20.2.5"} {
+	for _, version := range []string{"17.2.8", "18.2.8", "19.2.2", "19.2.3", "19.2.4", "20.2.5"} {
 		d, w, err := dbPerfTotals(version, db, wal, db, wal)
-		if version == "17.2.8" || version == "18.2.8" {
+		if version == "17.2.8" || version == "18.2.8" || version == "19.2.2" {
 			if d != 100655104 || w != 67104768 || err != nil {
 				t.Fatalf("%s: %d/%d %v", version, d, w, err)
 			}

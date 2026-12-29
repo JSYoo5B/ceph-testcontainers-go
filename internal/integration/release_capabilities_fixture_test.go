@@ -25,7 +25,7 @@ func TestReleaseCapabilityTable(t *testing.T) {
 			switch id {
 			case harness.CapabilityBlueFSReservedLabels, harness.CapabilityLargeWAL, harness.CapabilityBlueFSHexExpansion,
 				harness.CapabilityMONProcessAge, harness.CapabilityHeldReconnect, harness.CapabilityManagerDenialWithMethods,
-				harness.CapabilityRGWQueue, harness.CapabilityRGWUserRateLimit:
+				harness.CapabilityRGWQueue, harness.CapabilityRGWUserRateLimit, harness.CapabilityRGWSTSOutageAccessDenied:
 				want = true
 			}
 			// Capabilities that arrived within the Quincy series.
@@ -154,14 +154,36 @@ func TestReleaseCapabilityTable(t *testing.T) {
 	}
 	// Capabilities that changed within a release series.
 	patches := map[string]map[string]bool{
+		string(harness.CapabilityRGWOIDCProviderRole): {
+			"18.2.8": false, "19.2.0": true, "19.2.1": true, "19.2.2": true, "19.2.3": false,
+			"19.2.8": false, "20.2.6": false, "21.2.2": false,
+		},
+		string(harness.CapabilityRGWSTSOutageAccessDenied): {
+			"18.2.0": true, "18.2.7": true, "18.2.8": false,
+			"19.2.0": true, "19.2.1": true, "19.2.2": true, "19.2.3": false,
+			"19.2.8": false, "20.2.6": false, "21.2.2": false,
+		},
+		string(harness.CapabilityRGWThumbprintSelection): {
+			"18.2.7": false, "18.2.8": true, "19.2.0": false, "19.2.1": false, "19.2.2": false,
+			"19.2.3": true, "19.2.8": true, "20.2.6": true, "21.2.2": true,
+		},
 		string(harness.CapabilityManagerDenialWithMethods): {
 			"19.2.0": true, "19.2.4": true, "19.2.5": true, "19.2.6": false, "19.2.7": false,
 			"20.2.0": true, "20.2.1": true, "20.2.2": true, "20.2.3": true, "20.2.4": false, "20.2.5": false,
 		},
-		string(harness.CapabilityBlueFSHexExpansion):         {"18.2.0": true, "18.2.7": true, "18.2.8": false},
-		string(harness.CapabilityMONProcessAge):              {"18.2.0": true, "18.2.4": true, "18.2.5": false},
-		string(harness.CapabilityCephFSStandbyIsolation):     {"18.2.0": false, "18.2.2": false, "18.2.4": true},
-		string(harness.CapabilityRGWPolicyDeleteNoContent):   {"18.2.0": false, "18.2.4": false, "18.2.5": true},
+		string(harness.CapabilityBlueFSReservedLabels): {
+			"19.2.0": true, "19.2.1": true, "19.2.2": true, "19.2.3": false,
+		},
+		string(harness.CapabilityBlueFSHexExpansion): {
+			"18.2.0": true, "18.2.7": true, "18.2.8": false,
+			"19.2.0": true, "19.2.1": true, "19.2.2": true, "19.2.3": false,
+		},
+		string(harness.CapabilityMONProcessAge):          {"18.2.0": true, "18.2.4": true, "18.2.5": false},
+		string(harness.CapabilityCephFSStandbyIsolation): {"18.2.0": false, "18.2.2": false, "18.2.4": true},
+		string(harness.CapabilityRGWPolicyDeleteNoContent): {
+			"18.2.0": false, "18.2.4": false, "18.2.5": true,
+			"19.2.0": false, "19.2.1": false, "19.2.2": false, "19.2.3": true,
+		},
 		string(harness.CapabilityRGWPending):                 {"18.2.0": false, "18.2.4": false, "18.2.5": true},
 		string(harness.CapabilityCephFSPausePurging):         {"18.2.0": false, "18.2.7": false, "18.2.8": true},
 		string(harness.CapabilityRBDMirrorLastSnapshotBytes): {"17.2.3": false, "17.2.5": false, "17.2.6": true, "18.2.0": true},

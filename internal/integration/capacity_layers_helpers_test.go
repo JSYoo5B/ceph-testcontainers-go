@@ -162,8 +162,8 @@ const (
 // counts as spillover: BlueFS allocates in large units and keeps a reserve.
 const dbSpillSlack = int64(16 << 20)
 
-// The dedicated file layout on these two builds excludes the label
-// and (on DB only) the BlueFS superblock from perf totals.
+// Older BlueFS counters exclude the device label and, on DB only, the
+// superblock. The raw files must still have their full configured sizes.
 func dbPerfTotals(version string, rawDB, rawWAL, wantDB, wantWAL int64) (int64, int64, error) {
 	if rawDB != wantDB || rawWAL != wantWAL {
 		return 0, 0, fmt.Errorf("raw DB/WAL sizes %d/%d, want %d/%d", rawDB, rawWAL, wantDB, wantWAL)
