@@ -19,10 +19,12 @@ func TestExternalPurgeSafety(t *testing.T) {
 		name   string
 		next   error
 		cancel bool
+		expire bool
 		want   error
 	}{
 		{name: "converges"},
 		{name: "still mapped", next: busy, want: context.DeadlineExceeded},
+		{name: "deadline during probe", next: busy, expire: true, want: context.DeadlineExceeded},
 		{name: "unrelated failure", next: unrelated, want: unrelated},
 		{name: "canceled during retry", cancel: true, want: context.Canceled},
 	} {
@@ -32,9 +34,26 @@ func TestExternalPurgeSafety(t *testing.T) {
 				defer cancel()
 				start := time.Now()
 				calls, stops := 0, 0
+				var sawExpiry bool
 				command := func(check context.Context, args ...string) ([]byte, error) {
-					if !slices.Equal(args, []string{"osd", "safe-to-destroy", "7"}) || check.Err() != nil {
-						t.Fatalf("unexpected probe %q with context error %v", args, check.Err())
+					if !slices.Equal(args, []string{"osd", "safe-to-destroy", "7"}) || sawExpiry {
+						t.Fatalf("unexpected probe %q after %s", args, time.Since(start))
+					}
+					if deadline, ok := check.Deadline(); !ok || !deadline.Equal(start.Add(30*time.Second)) {
+						t.Fatalf("unexpected probe deadline %v", deadline)
+					}
+					// After two distinct refusals, let the deadline fire between
+					// the loop's context check and the probe's first read of Err.
+					if tc.expire && calls == 2 {
+						<-check.Done()
+					}
+					// The final retry and the deadline can also fire together.
+					if err := check.Err(); err != nil {
+						if tc.next != busy || !errors.Is(err, context.DeadlineExceeded) || time.Since(start) != 30*time.Second {
+							t.Fatalf("unexpected probe error after %s: %v", time.Since(start), err)
+						}
+						sawExpiry = true
+						return nil, err
 					}
 					calls++
 					if calls == 1 {
@@ -68,6 +87,9 @@ func TestExternalPurgeSafety(t *testing.T) {
 					t.Fatalf("lost the last refusal on cancellation: %v", err)
 				}
 				if tc.next == busy {
+					if tc.expire && !sawExpiry {
+						t.Fatal("probe did not observe the deadline")
+					}
 					if !errors.Is(err, busy) || time.Since(start) != 30*time.Second {
 						t.Fatalf("lost the refusal or deadline after %s: %v", time.Since(start), err)
 					}
