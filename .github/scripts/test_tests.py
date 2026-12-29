@@ -153,11 +153,17 @@ class BugTags(unittest.TestCase):
                          {entry["tag"] for entry in self.catalogue["tags"]})
 
     def test_ci_selects_supported_tags_without_a_conflict(self):
-        for release, selection in tests.BUG_TAGS.items():
+        for release in {**tests.BUG_TAGS, **tests.ARM64_BUG_TAGS}:
             with self.subTest(release):
-                chosen = set(selection.split(","))
+                chosen = set(tests.bug_tags(release, "aarch64").split(","))
                 self.assertLessEqual(chosen, set(self.supported))
                 self.assertFalse([pair for pair in self.catalogue["conflicts"] if set(pair) <= chosen])
+
+    def test_ci_selects_an_arm64_tag_on_arm64_only(self):
+        for machine, want in {"aarch64": "ceph_bug_76967", "arm64": "ceph_bug_76967", "x86_64": ""}.items():
+            self.assertEqual(tests.bug_tags("20.2.1", machine), want)
+            self.assertEqual(tests.bug_tags("20.2.6", machine), "")
+            self.assertEqual(tests.bug_tags("17.2.2", machine), "ceph_bug_55304")
 
 
 class Running(unittest.TestCase):

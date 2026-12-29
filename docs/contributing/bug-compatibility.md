@@ -57,7 +57,11 @@ A tag can select fixture code, test expectations or both.
   The tag can guard test files alone.
 - If a workaround restores the contract but breaks previously working builds, use mutually exclusive build constraints for the two implementations.
   Require identical success criteria.
-  If one implementation safely serves all builds without detection, share it.
+- If a workaround also runs on working builds, decide by what it does to them:
+  - No tag: it only adds a safety check that is worth having even without the defect, such as validating an input before it is used.
+    Put it in the ordinary code.
+  - Tag: it exists because of the defect, and it changes behavior, could change it, or affects the performance of an API.
+    Passing tests on working builds do not remove that possibility.
 - Consider detection independently.
   Select explicitly when a probe would change state, cost too much or misclassify the defect, even if the workaround passes on a fixed build.
 
@@ -68,6 +72,10 @@ Probing would create a bucket, HTTP 403 has other causes, and changing the daemo
 Keep the choices independent.
 Both forwarding paths must return HTTP 200 and meet the data and cleanup checks.
 A 403 still fails.
+
+As a second example, `ceph_bug_76967` changes how tcmalloc records call stacks, so that `rbd-mirror` starts on affected arm64 images.
+This is not a safety check. It replaces a part of the daemon's allocator that has nothing to do with mirroring, and its stability on every build is not established.
+Only a build that selects the tag gets it.
 
 ## Paired tests for an unsupported operation
 
@@ -150,8 +158,9 @@ this policy or filled with placeholder IDs:
   catalogue; it does not prove that a compiled source behaves differently.
 - Selections beyond official images. `BUG_TAGS` in `.github/scripts/tests.py`
   names the tags of each release whose official images carry a registered bug,
-  and every CI run of that release uses them. Every additional supported tag
-  adds configurations to maintain.
+  and every CI run of that release uses them. `ARM64_BUG_TAGS` does the same
+  for defects of the arm64 images, on arm64 runners only. Every
+  additional supported tag adds configurations to maintain.
 
 ## Identity binding and retirement
 
@@ -196,7 +205,8 @@ source:
 - a supported tag has sources, and each names it in its `//go:build` line;
 - no Go file names an unregistered or retired tag in its `//go:build` line;
 - the guide describes every registered tag and nothing else;
-- `BUG_TAGS` selects only supported tags that do not conflict.
+- `BUG_TAGS` and `ARM64_BUG_TAGS` select only supported tags that do not
+  conflict.
 
 Two tags with the same tracker link pass, so the checks do not prove identity.
 

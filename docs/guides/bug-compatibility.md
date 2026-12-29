@@ -22,7 +22,8 @@ For example, if a custom 19.2.6 fixes CLI bootstrap but still corrupts the forwa
   The ordinary test requires success and every postcondition.
   See the [paired example](../contributing/bug-compatibility.md#paired-tests-for-an-unsupported-operation).
 - If a workaround breaks working builds, the tag selects the implementation that restores the same result.
-  A single safe implementation that needs no detection can serve all builds.
+- If a workaround changes behavior, could change it, or affects the performance of an API, it stays behind a tag even when working builds pass with it.
+  An added safety check that is worth having without the defect needs no tag.
 - A costly, state-changing or unreliable probe also justifies explicit selection, even when a fixed build accepts the workaround.
   For example, probing forwarding creates a bucket and a 403 alone cannot identify the defect.
   With or without the forwarding tag, bucket creation must return HTTP 200.
@@ -31,6 +32,7 @@ For example, if a custom 19.2.6 fixes CLI bootstrap but still corrupts the forwa
 
 | Tag | Defect | Affected images | Compatibility path |
 | --- | --- | --- | --- |
+| [`ceph_bug_76967`](#ceph_bug_76967) | Ceph Tracker 76967 | Tentacle 20.2.0 to 20.2.2 on arm64 | `rbd/mirror` starts `rbd-mirror` with the frame pointer stack method of tcmalloc |
 | [`ceph_bug_79803`](#ceph_bug_79803) | Ceph Tracker 79803 | Squid 19.2.6 | `rgw/multisite` signs its `radosgw-admin` requests with AWS signature version 2 |
 | [`ceph_bug_74579`](#ceph_bug_74579) | Ceph Tracker 74579 | Squid 19.2.6 | Secondary multisite gateways sign outbound S3 requests with AWS signature version 2 |
 | [`ceph_bug_55304`](#ceph_bug_55304) | Ceph Tracker 55304 | Quincy 17.2.2 | Start MGRs without module database storage |
@@ -57,6 +59,56 @@ range in `src/libcephsqlite.cc` in 17.2.3
 on upstream 17.2.0 and 17.2.1 ran without the tag despite the older
 expression. The result depends on the build. Check custom builds and
 other architectures separately.
+
+### `ceph_bug_76967`
+
+- Identity: `ceph_bug_76967` names Ceph Tracker 76967, a crash of
+  `rbd-mirror` at startup on arm64. The affected operation is every start of
+  a receiver in `rbd/mirror`: `Run` and `AddDaemon`.
+- Defect evidence: the daemon exits with 139 (SIGSEGV) before `main` and
+  without a log line, also for `rbd-mirror --version`. tcmalloc records a call
+  stack when it grows its heap. In `rbd-mirror` this happens inside
+  `get_global_options` of `libceph-common`, whose arm64 unwind information
+  gives a wrong stack offset. `libunwind` 1.6.2 follows it to an invalid
+  address. With the `libunwind` 1.8.0 of the 20.2.3 image, the affected images
+  start `rbd-mirror`. With version 1.6.2, 20.2.3 and 20.2.4 crash.
+- Image boundaries, on Linux arm64:
+  - Affected: 20.2.0 (`69f84cc2651aa259a15bc192ddaabd3baba07489`), 20.2.1
+    (`6a49aff47758778a5f5951e731d437c317f72fb2`) and 20.2.2
+    (`0fcffee29411e3a38036764817b6e1afc59741cc`), in the upstream images and in
+    `ghcr.io/jsyoo5b/ceph-testcontainers-all:official-<release>`.
+  - Not affected: 19.2.5, 20.2.3, 20.2.4, 20.2.5, 20.2.6 and 21.2.0, where
+    `rbd-mirror --version` works without the tag.
+  - Not verified: other releases, custom builds and an arm64 engine other than
+    Docker Desktop.
+- Behavior: with this tag, every receiver starts with
+  `TCMALLOC_STACKTRACE_METHOD=generic_fp`. tcmalloc then follows frame
+  pointers and does not read the unwind information. Commands that run in the
+  receiver's container inherit the variable. Clusters, setup clients and other
+  daemons keep their environment. Without the tag, the image's own method
+  stays in use. The variable is not part of the ordinary build. It
+  replaces a part of the daemon's allocator, and its stability on every build
+  is not established.
+  Both paths have the same success criteria for readiness, replication and
+  cleanup.
+- Selection: use `go test -tags=ceph_bug_76967` for an arm64 image whose
+  `rbd-mirror --version` exits with 139. The release does not decide it: a
+  rebuilt image can carry the newer `libunwind`. To choose the method for one
+  mirror only, pass `testcontainers.WithEnv` to `Run` or `AddDaemon`; it
+  replaces the value of the tag.
+- Conflicts and scope: no registered tag conflicts with it. The selection
+  applies to every `rbd/mirror` fixture of the binary.
+- Verification: `TestDaemonStartCarriesTheBuildStackMethod` (`rbd/mirror`)
+  runs in both builds (`make test`) and requires the build's environment on a
+  receiver. `make compile-check` compiles the module with every tag.
+  Natively, `TestMultiClusterRBDSnapshotMirror` and
+  `TestMultiClusterRBDJournalMirrorFailback` (host and bridge) pass on arm64
+  with the tag on 20.2.0 and 20.2.1. Without it both fail on 20.2.1 with the
+  symptom above. On 20.2.2 only `rbd-mirror --version` was run with the
+  setting, and it works. On amd64 both pass on 20.2.1 with and without the
+  tag.
+- Maintenance: supported. CI selects it for 20.2.0, 20.2.1 and 20.2.2 on
+  arm64 runners only.
 
 ### `ceph_bug_79803`
 

@@ -122,6 +122,9 @@ only what has been run on it is known:
   The CLI needs [`ceph_bug_79803`](bug-compatibility.md#ceph_bug_79803) to pull the realm and the secondary gateway needs [`ceph_bug_74579`](bug-compatibility.md#ceph_bug_74579) to forward bucket creation.
   CI selects both tags for every run on 19.2.6.
   For custom builds, [select only the tags your build needs](bug-compatibility.md#choosing-tags-for-your-build).
+- On official Tentacle 20.2.0 to 20.2.2 images on arm64, use `go test -tags=ceph_bug_76967` for RBD mirroring.
+  Without [`ceph_bug_76967`](bug-compatibility.md#ceph_bug_76967) every `rbd-mirror` daemon crashes at startup.
+  CI selects the tag for these patches on arm64 runners.
 - Squid 19.2.0 to 19.2.3 have neither the MGR command
   `fs subvolume snapshot getpath` nor `fs snapshot mirror ls`; both appear in
   19.2.4. Without the first, the fixture looks up the frozen UUID
@@ -182,7 +185,7 @@ are separate compatibility questions. The
 bug-specific path by an explicit bug-ID build tag, never by inferring a fix
 from a release or image-tag suffix, because custom images can contain
 backports without changing the reported release. The
-[registered tags](bug-compatibility.md#registered-tags) include `ceph_bug_55304`, `ceph_bug_74579` and `ceph_bug_79803`.
+[registered tags](bug-compatibility.md#registered-tags) include `ceph_bug_55304`, `ceph_bug_74579`, `ceph_bug_76967` and `ceph_bug_79803`.
 Runtime adaptations below follow the release.
 
 When a fixture path is missing, check for `ceph.ErrNotImplemented`.
