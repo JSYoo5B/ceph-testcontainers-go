@@ -23,10 +23,6 @@ func TestModuleReceiverScriptsCompile(t *testing.T) {
 // Run the actual listeners on ephemeral ports without socket.create_server.
 // A syntax check alone cannot detect calls to newer standard library helpers.
 func TestModuleReceiverListeners(t *testing.T) {
-	python, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("python3 is not installed")
-	}
 	const drive = `
 if hasattr(socket, 'create_server'):
     del socket.create_server
@@ -49,13 +45,49 @@ def serve_receiver():
         raise RuntimeError('receiver did not record the probe')
     close_listener()
 `
-	prelude := strings.Replace(moduleReceiverPrelude, moduleReceiverDir, ".", 1)
 	for name, script := range map[string]string{"smtp": smtpSinkScript, "telegraf": telegrafReceiverScript} {
-		cmd := exec.CommandContext(t.Context(), python, "-I", "-c", prelude+drive+script, "0", "0")
-		cmd.Dir = t.TempDir()
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Errorf("%s receiver: %v: %s", name, err, out)
-		}
+		runReceiverScript(t, name, drive, script)
+	}
+}
+
+// Force the Linux shutdown result even when close wins the race with recvfrom.
+func TestTelegrafUDPShutdown(t *testing.T) {
+	const drive = `
+def serve_receiver():
+    peer = ('127.0.0.1', 12345)
+    packets = iter([(b'', peer), (b'probe\n', peer), (b'', None)])
+    class FakeSocket:
+        def recvfrom(self, size):
+            return next(packets)
+    global record
+    entries = []
+    record = entries.append
+    thread = threading.Thread(target=receive_udp, args=(FakeSocket(),), daemon=True)
+    thread.start()
+    thread.join(5)
+    if thread.is_alive():
+        raise RuntimeError('UDP receiver did not stop')
+    assert len(entries) == 2, entries
+    assert entries[0]['size'] == 0 and entries[0]['error'] == 'unterminated line', entries
+    assert entries[1]['peer'] == peer[0] and entries[1]['lines'] == ['probe'], entries
+`
+	runReceiverScript(t, "telegraf", drive, telegrafReceiverScript)
+}
+
+func runReceiverScript(t *testing.T, name, drive, script string) {
+	t.Helper()
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 is not installed")
+	}
+	prelude := strings.Replace(moduleReceiverPrelude, moduleReceiverDir, ".", 1)
+	cmd := exec.CommandContext(t.Context(), python, "-I", "-c", prelude+drive+script, "0", "0")
+	cmd.Dir = t.TempDir()
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Errorf("%s receiver: %v: %s", name, err, out)
+	} else if len(out) != 0 {
+		// Python can print a thread exception and still exit successfully.
+		t.Errorf("%s receiver: unexpected output: %s", name, out)
 	}
 }
 

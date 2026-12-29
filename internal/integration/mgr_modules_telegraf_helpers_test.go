@@ -38,6 +38,9 @@ def receive_udp(sock):
             data, peer = sock.recvfrom(65535)
         except OSError:
             return
+        # Linux shutdown can wake recvfrom without a peer. Empty datagrams still have one.
+        if peer is None:
+            return
         record_unit('udp', peer[0], next_id(), data)
 def read_tcp(conn, peer):
     unit, data, error = next_id(), bytearray(), ''
