@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/pem"
+	"errors"
 	"net"
 	"net/url"
 	"slices"
@@ -194,6 +195,12 @@ func testDashboardStoredCertificate(t *testing.T, opts ...testcontainers.Contain
 			endpoint, err := d.Endpoint(ctx)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if !test.enabled && !test.stored && !harness.StaticFacts(cluster).UsesHostNetwork {
+				got, err := d.HostEndpointStatus(ctx)
+				if !errors.Is(err, ceph.ErrInvalidRequest) || got != (dashboard.EndpointStatus{}) {
+					t.Fatalf("unpublished bridge listener: %+v, %v", got, err)
+				}
 			}
 			username, password := d.Credentials()
 			consumer.login(t, ctx, endpoint, username, password, 201)

@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "ceph/expect",
-  "count": 87,
+  "count": 99,
   "types": {
     "ceph/expect.Health": [
       "Health.Exact field bool",
@@ -46,6 +46,24 @@
       "ManagerMismatch.ObservedGID field uint64",
       "ManagerMismatch.ObservedName field string",
       "ManagerMismatch.Reason field ManagerMismatchReason"
+    ],
+    "ceph/expect.ManagerPromotion": [
+      "ManagerPromotion.RequireReturn field bool",
+      "ManagerPromotion.Standby field string",
+      "ManagerPromotion.StandbyGID field uint64"
+    ],
+    "ceph/expect.ManagerPromotionEvaluation": [
+      "ManagerPromotionEvaluation.Baseline field ceph.ManagerStatus",
+      "ManagerPromotionEvaluation.Expectation field ManagerPromotion",
+      "ManagerPromotionEvaluation.Matched field bool",
+      "ManagerPromotionEvaluation.Mismatches field []ManagerPromotionMismatch",
+      "ManagerPromotionEvaluation.Observed field ceph.ManagerStatus"
+    ],
+    "ceph/expect.ManagerPromotionMismatch": [
+      "ManagerPromotionMismatch.Name field string",
+      "ManagerPromotionMismatch.Observed field string",
+      "ManagerPromotionMismatch.Reason field ManagerPromotionReason",
+      "ManagerPromotionMismatch.Want field string"
     ],
     "ceph/expect.Managers": [
       "Managers.Active field string",

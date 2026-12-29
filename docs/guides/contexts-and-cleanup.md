@@ -81,9 +81,9 @@ caller context controls that wait.
   `rbd.ListNamespaces`, `Namespace.Remove`, `rbd.RemoveNamespace` and
   `rbd.ImageClients`, including pool setup for mirroring.
 - Fault injection through `fault.InjectObjectDataError` uses the cluster limit.
-- Dashboard setup and restoration use it in `dashboard.Start`,
-  `Dashboard.Restore`, `Dashboard.Endpoint`, `Dashboard.HostEndpoint`,
-  `Dashboard.AddGateway`, `GatewayLink.Check` and `GatewayLink.Remove`.
+- Dashboard setup, checks and restoration use the cluster limit in `dashboard.Start`, `Dashboard.Restore`, `Dashboard.AddGateway`, `GatewayLink.Check` and `GatewayLink.Remove`.
+  `Dashboard.Endpoint`, `Dashboard.HostEndpoint`, `Dashboard.EndpointStatus` and `Dashboard.HostEndpointStatus` wait for admission under the caller's context.
+  After admission, all attempts in one call share the cluster startup timeout, including host TLS verification when requested.
 
 Native escape hatches whose duration you
 choose, such as `Container.Ceph`, `rgw.Gateway.Admin` and

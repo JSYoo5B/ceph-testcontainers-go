@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "dashboard",
-  "count": 7,
+  "count": 11,
   "types": {
     "dashboard.Config": [
       "Config.Role field string",
@@ -11,6 +11,12 @@
     ],
     "dashboard.Dashboard": [
       "Dashboard embed *state"
+    ],
+    "dashboard.EndpointStatus": [
+      "EndpointStatus.ActiveGID field uint64",
+      "EndpointStatus.ActiveName field string",
+      "EndpointStatus.AdvertisedURL field string",
+      "EndpointStatus.HostURL field string"
     ],
     "dashboard.GatewayLink": [
       "GatewayLink embed *linkState"

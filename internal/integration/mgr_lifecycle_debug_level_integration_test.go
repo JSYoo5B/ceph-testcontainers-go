@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/expect"
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/finalize"
 	"github.com/JSYoo5B/ceph-testcontainers-go/fault"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
@@ -26,9 +27,18 @@ import (
 func TestMGRDebugLevel(t *testing.T) {
 	testgate.Docker(t)
 	harness.ParallelWhenEnabled(t)
+	for _, mode := range harness.NetworkModes(t, "host", "bridge") {
+		t.Run(mode.Name, func(t *testing.T) { testMGRDebugLevel(t, mode.Host) })
+	}
+}
+
+func testMGRDebugLevel(t *testing.T, host bool) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
 	defer cancel()
 	image, opts := harness.IntegrationImages(t)
+	if host {
+		opts = append(opts, ceph.WithHostNetwork())
+	}
 	cluster, err := ceph.Run(ctx, image, append(opts, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithManagerCount(2).WithOSDCount(1).WithPoolDefaults(1, 1)))...)
 	if cluster != nil {
 		if _, registerErr := finalize.TerminateOnCleanup(t, cluster, finalize.Config{Archive: true, Scenario: "mgr-debug-level"}); registerErr != nil {
@@ -39,7 +49,7 @@ func TestMGRDebugLevel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	active, standby := mgrRoles(t, ctx, cluster)
+	baseline, active, standby := mgrRoles(t, ctx, cluster)
 	get := func(name, option string) string {
 		t.Helper()
 		out, err := harness.ManagerHandle(t, ctx, cluster, name).AdminSocket(ctx, "config", "get", option)
@@ -140,6 +150,16 @@ func TestMGRDebugLevel(t *testing.T) {
 	}
 	harness.CephCommand(t, ctx, cluster, "mgr", "fail", active.name)
 	respawned := waitMGRFailover(t, ctx, cluster, active, standby)
+	var current ceph.ManagerStatus
+	if err := json.Unmarshal(harness.MustCeph(t, ctx, cluster, "mgr", "dump", "--format", "json"), &current); err != nil {
+		t.Fatal(err)
+	}
+	want := expect.ManagerPromotion{Standby: standby.name, StandbyGID: standby.gid, RequireReturn: true}
+	result, err := want.Evaluate(baseline, current)
+	if err != nil || !result.Matched || len(current.Standbys) != 1 || current.Standbys[0].GID != respawned {
+		t.Fatalf("mgr dump after failover: %+v, want returned GID %d: %v, %v", current, respawned, result, err)
+	}
+	t.Logf("%v, returned gid %d", result, respawned)
 	respawnPrior := get(active.name, "debug_mgr")
 	if respawnPrior == "10/10" {
 		t.Fatalf("respawned MGR GID %d kept the old window's level", respawned)
@@ -169,7 +189,7 @@ type mgrRole struct {
 }
 
 // mgrRoles reads the active and the one standby MGR from the MgrMap.
-func mgrRoles(t *testing.T, ctx context.Context, cluster *ceph.Container) (active, standby mgrRole) {
+func mgrRoles(t *testing.T, ctx context.Context, cluster *ceph.Container) (baseline ceph.ManagerStatus, active, standby mgrRole) {
 	t.Helper()
 	seen, err := harness.Observe(ctx, 2*time.Minute, 30*time.Second, time.Second, func(probeCtx context.Context) (ceph.ManagerStatus, bool, error) {
 		status, err := harness.ObserveCluster(cluster).ManagerStatus(probeCtx)
@@ -182,7 +202,7 @@ func mgrRoles(t *testing.T, ctx context.Context, cluster *ceph.Container) (activ
 		t.Fatalf("want an available active MGR and one standby: last %+v: %v", seen.Value, err)
 	}
 	status := seen.Value
-	return mgrRole{status.ActiveName, status.ActiveGID}, mgrRole{status.Standbys[0].Name, status.Standbys[0].GID}
+	return status, mgrRole{status.ActiveName, status.ActiveGID}, mgrRole{status.Standbys[0].Name, status.Standbys[0].GID}
 }
 
 // waitMGRFailover waits until the former standby is active with its own GID
@@ -198,13 +218,13 @@ func waitMGRFailover(t *testing.T, ctx context.Context, cluster *ceph.Container,
 		for _, standby := range status.Standbys {
 			back = back || (standby.Name == failed.name && standby.GID != failed.gid)
 		}
-		return status, status.ActiveName == promoted.name && status.ActiveGID == promoted.gid && back, nil
+		return status, status.Available && status.ActiveName == promoted.name && status.ActiveGID == promoted.gid && back, nil
 	})
 	if err != nil {
 		t.Fatalf("mgr.%s did not take over from respawned mgr.%s: last %+v: %v", promoted.name, failed.name, seen.Value, err)
 	}
 	for _, standby := range seen.Value.Standbys {
-		if standby.Name == failed.name {
+		if standby.Name == failed.name && standby.GID != failed.gid {
 			return standby.GID
 		}
 	}

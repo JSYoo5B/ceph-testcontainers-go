@@ -1,6 +1,7 @@
 // Package strictjson reads native Ceph JSON without the silent choices of
 // encoding/json. A document is exactly one JSON value: no object repeats a key
-// at any depth, nesting stays within MaxDepth and nothing follows the value.
+// at any depth by default, nesting stays within MaxDepth and nothing follows
+// the value.
 // When the document is decoded into a typed value, a key that differs from a
 // known field's name only by case is refused instead of adopted by the
 // decoder's case-insensitive matching, and unrelated unknown keys are allowed.
@@ -51,6 +52,11 @@ type Options struct {
 	RejectNull bool
 	// UseNumber decodes numbers in interface values as json.Number.
 	UseNumber bool
+	// AllowDuplicatesInUnknownObjects lets Decode accept repeated keys inside
+	// objects under unrecognized fields of a tagged struct. Use only when
+	// every consumed field has an explicit JSON tag. The containing object
+	// still requires unique keys. Check always rejects duplicates.
+	AllowDuplicatesInUnknownObjects bool
 }
 
 // Check validates the shape of data without decoding it.
@@ -77,7 +83,10 @@ func check(data []byte, expected reflect.Type, opts Options) error {
 	if len(bytes.TrimSpace(data)) == 0 || opts.MaxBytes > 0 && len(data) > opts.MaxBytes {
 		return ErrSize
 	}
-	w := walker{decoder: json.NewDecoder(bytes.NewReader(data)), rejectNull: opts.RejectNull}
+	w := walker{
+		decoder: json.NewDecoder(bytes.NewReader(data)), rejectNull: opts.RejectNull,
+		allowUnknownDuplicates: expected != nil && opts.AllowDuplicatesInUnknownObjects,
+	}
 	// The walk only checks shape: a number is kept as text, so one beyond the
 	// float64 range in an unknown field is not refused here.
 	w.decoder.UseNumber()
@@ -91,8 +100,9 @@ func check(data []byte, expected reflect.Type, opts Options) error {
 }
 
 type walker struct {
-	decoder    *json.Decoder
-	rejectNull bool
+	decoder                *json.Decoder
+	rejectNull             bool
+	allowUnknownDuplicates bool
 }
 
 // value reads one JSON value. expected is the Go type it will be decoded into,
@@ -144,7 +154,7 @@ func (w walker) object(expected reflect.Type, depth int) error {
 		if !ok {
 			return ErrMalformed
 		}
-		if seen[key] {
+		if seen[key] && !(expected == nil && w.allowUnknownDuplicates) {
 			return ErrDuplicateKey
 		}
 		seen[key] = true

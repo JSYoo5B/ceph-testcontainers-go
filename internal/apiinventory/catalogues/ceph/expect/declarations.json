@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "ceph/expect",
-  "count": 85,
+  "count": 98,
   "entries": [
     {
       "current": "ceph/expect.Health",
@@ -222,6 +222,54 @@
       "current": "ceph/expect.ManagerMismatchStandbyUnexpected",
       "kind": "const",
       "proposed": "ceph/expect.ManagerMismatchStandbyUnexpected",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.ManagerPromotion",
+      "kind": "type",
+      "proposed": "ceph/expect.ManagerPromotion",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.ManagerPromotion.Evaluate",
+      "kind": "method",
+      "signature": "func(baseline, observed ceph.ManagerStatus) (ManagerPromotionEvaluation, error)",
+      "receiver": "ManagerPromotion",
+      "proposed": "ceph/expect.ManagerPromotion.Evaluate",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.ManagerPromotionEvaluation",
+      "kind": "type",
+      "proposed": "ceph/expect.ManagerPromotionEvaluation",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.ManagerPromotionEvaluation.String",
+      "kind": "method",
+      "signature": "func() string",
+      "receiver": "ManagerPromotionEvaluation",
+      "proposed": "ceph/expect.ManagerPromotionEvaluation.String",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.ManagerPromotionMismatch",
+      "kind": "type",
+      "proposed": "ceph/expect.ManagerPromotionMismatch",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.ManagerPromotionMismatch.String",
+      "kind": "method",
+      "signature": "func() string",
+      "receiver": "ManagerPromotionMismatch",
+      "proposed": "ceph/expect.ManagerPromotionMismatch.String",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.ManagerPromotionReason",
+      "kind": "type",
+      "proposed": "ceph/expect.ManagerPromotionReason",
       "decision": "baseline"
     },
     {
@@ -542,6 +590,42 @@
       "signature": "func(observed ceph.PoolPGSnapshot) (PGEvaluation, error)",
       "receiver": "PGs",
       "proposed": "ceph/expect.PGs.Evaluate",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.PromotionAbsent",
+      "kind": "const",
+      "proposed": "ceph/expect.PromotionAbsent",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.PromotionEpochRegressed",
+      "kind": "const",
+      "proposed": "ceph/expect.PromotionEpochRegressed",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.PromotionEpochUnchanged",
+      "kind": "const",
+      "proposed": "ceph/expect.PromotionEpochUnchanged",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.PromotionGID",
+      "kind": "const",
+      "proposed": "ceph/expect.PromotionGID",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.PromotionRole",
+      "kind": "const",
+      "proposed": "ceph/expect.PromotionRole",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.PromotionUnavailable",
+      "kind": "const",
+      "proposed": "ceph/expect.PromotionUnavailable",
       "decision": "baseline"
     }
   ]

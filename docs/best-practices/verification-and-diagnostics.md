@@ -369,17 +369,17 @@ appears.
 
 ## Judge an observation with an expectation
 
-Goal: get a precise verdict, with an explanation of each mismatch, on an
-observation the test already captured.
+Use `ceph/expect` to explain how captured observations differ from the conditions your test requires.
 
-Package `ceph/expect` has one type per observation: `expect.Health` for
-`HealthDetails`, `expect.OSDs` for `OSDStates`, `expect.PGs` for
-`Pool.PGs`, `expect.Monitors` for `QuorumStatus` and `expect.Managers` for
-`ManagerStatus`. Every expectation has one `Evaluate` method that reads only
-its arguments: no query, wait, retry or `testing.T`. A mismatch is a result
-whose `String` lists it; an error means there is no verdict (an invalid
-expectation is `ceph.ErrInvalidRequest`, a malformed observation an error of
-its own). Polling and assertion failures stay with the test.
+For a single observation, use `expect.Health` for `HealthDetails`, `expect.OSDs` for `OSDStates`, `expect.PGs` for `Pool.PGs`, `expect.Monitors` for `QuorumStatus` or `expect.Managers` for `ManagerStatus`.
+For [MGR promotion and return](../guides/ceph-expect.md#promotion-and-return), `expect.ManagerPromotion` compares two `ManagerStatus` observations from the same cluster.
+Keep the original baseline when checking whether the former active manager has registered again.
+
+Each expectation's `Evaluate` method reads only its arguments.
+A mismatch is a result whose `String` explains the differences.
+An invalid expectation returns `ceph.ErrInvalidRequest` and a malformed observation returns a separate error.
+Neither gives a verdict.
+The test handles queries, polling and assertions.
 
 This fragment uses `cluster` and `observer` from the previous scenario.
 

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/expect"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusteraccess"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/JSYoo5B/ceph-testcontainers-go/override"
@@ -204,6 +205,10 @@ func testManagerWatch(t *testing.T) {
 	if host := mustURLHost(t, moved.Services["prometheus"]); host != addresses[standby] {
 		t.Fatalf("promoted mgr.%s advertises %s, want %s", standby, host, addresses[standby])
 	}
+	want := expect.ManagerPromotion{Standby: standby, StandbyGID: first.Standbys[0].GID}
+	if result, err := want.Evaluate(first, *moved.Payload); err != nil || !result.Matched {
+		t.Fatalf("promotion checkpoint: %v, %v", result, err)
+	}
 	managerWatchScrape(t, ctx, client, moved.Services["prometheus"])
 	t.Logf("service moved: event %d epoch %d, prometheus at %s", moved.Sequence, moved.Payload.Epoch, moved.Services["prometheus"])
 
@@ -218,6 +223,10 @@ func testManagerWatch(t *testing.T) {
 	})
 	if gid, _ := managerWatchStandbyGID(returned, first.ActiveName); gid == first.ActiveGID || returned.Payload.ActiveGID != promoted.Payload.ActiveGID {
 		t.Fatalf("restarted standby event = %+v (the same name registers with a new GID)", returned)
+	}
+	want.RequireReturn = true
+	if result, err := want.Evaluate(first, *returned.Payload); err != nil || !result.Matched {
+		t.Fatalf("return checkpoint: %v, %v", result, err)
 	}
 	t.Logf("standby again: event %d epoch %d, mgr.%s with a new GID, observed %v after the start returned", returned.Sequence, returned.Payload.Epoch, first.ActiveName, returned.Finished.Sub(startedAt))
 

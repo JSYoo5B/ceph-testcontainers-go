@@ -25,15 +25,21 @@ import (
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
 
-// observationCLI supplies stable manager discovery and a probe response gate.
+// observationCLI supplies manager discovery and a probe response gate.
 // Its server-side write occurs after authorization, before the complete response.
 // It models only the fixture-owned record and uses the real public call paths.
 type observationCLI struct {
 	*restoreCLI
-	mu      sync.Mutex
-	url     string
-	arrived chan struct{}
-	release chan struct{}
+	mu              sync.Mutex
+	url             string
+	serviceOverride string
+	mapOverride     string
+	active          string
+	gid             uint64
+	available       bool
+	onLogin         func(*probeReport)
+	arrived         chan struct{}
+	release         chan struct{}
 }
 
 func (*observationCLI) GetContainerID() string { return "dashboard-observation-control" }
@@ -44,10 +50,21 @@ func (f *observationCLI) Exec(ctx context.Context, args []string, opts ...tcexec
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	switch command := clustertest.ModuleArgs(args); {
-	case slices.Equal(command, []string{"mgr", "dump", "--format", "json"}):
-		return clustertest.Reply(args, 0, []byte(`{"epoch":1,"available":true,"active_name":"a","active_gid":1,"standbys":[],"services":{}}`))
 	case slices.Equal(command, []string{"mgr", "services", "--format", "json"}):
-		data, _ := json.Marshal(map[string]string{"dashboard": f.url})
+		url := f.url
+		if f.serviceOverride != "" {
+			url = f.serviceOverride
+		}
+		data, _ := json.Marshal(map[string]string{"dashboard": url})
+		return clustertest.Reply(args, 0, data)
+	case slices.Equal(command, []string{"mgr", "dump", "--format", "json"}):
+		if f.mapOverride != "" {
+			return clustertest.Reply(args, 0, []byte(f.mapOverride))
+		}
+		data, _ := json.Marshal(map[string]any{
+			"epoch": 1, "available": f.available, "active_name": f.active, "active_gid": f.gid,
+			"standbys": []string{}, "services": map[string]string{"dashboard": f.url},
+		})
 		return clustertest.Reply(args, 0, data)
 	default:
 		return f.restoreCLI.Exec(ctx, args, opts...)
@@ -68,8 +85,11 @@ func (f *observationCLI) AttachExec(ctx context.Context, _ []string, _ []string)
 		}
 		f.mu.Lock()
 		f.keys[multiclusterOption] = fixtureMulticlusterRecord("observer-session")
-		f.mu.Unlock()
 		report := readyReport()
+		if f.onLogin != nil {
+			f.onLogin(&report)
+		}
+		f.mu.Unlock()
 		report.Finished = true
 		report.Results = append(report.Results, probeResult{Path: rgwDaemonPath, Status: 403, Body: `{"detail":"AccessDenied"}`})
 		body, _ := json.Marshal(report)
@@ -99,13 +119,15 @@ func TestDashboardObservationsDrainBeforeCleanup(t *testing.T) {
 			defer cancel()
 			installed, want := probeCertificate(t)
 			listener := newProbeListener(t, installed, installed, 1<<30)
-			f := &observationCLI{restoreCLI: &restoreCLI{accountName: "owned-marker", keys: map[string]string{}}, url: listener.server.URL, arrived: make(chan struct{}, 3), release: make(chan struct{})}
+			f := &observationCLI{restoreCLI: &restoreCLI{accountName: "owned-marker", keys: map[string]string{}}, active: "a", gid: 1, available: true, url: listener.server.URL, arrived: make(chan struct{}, 5), release: make(chan struct{})}
 			s := &state{cluster: testhelper.TestCluster(f, testhelper.TestConfig{HostNetwork: true, StartupTimeout: 5 * time.Second}), registry: &registry{}, username: "tester", password: probePassword, leaf: want, accountMarker: "owned-marker", multicluster: &multiclusterState{}}
 			s.registry.active = s
 			d := &Dashboard{s}
 			link := &GatewayLink{&linkState{dashboard: s}}
 			s.link = link
-			results := make(chan error, 3)
+			results := make(chan error, 5)
+			go func() { _, err := d.EndpointStatus(ctx); results <- err }()
+			go func() { _, err := d.HostEndpointStatus(ctx); results <- err }()
 			go func() { _, err := d.Endpoint(ctx); results <- err }()
 			go func() { _, err := d.HostEndpoint(ctx); results <- err }()
 			go func() {
@@ -115,7 +137,7 @@ func TestDashboardObservationsDrainBeforeCleanup(t *testing.T) {
 				}
 				results <- err
 			}()
-			for range 3 {
+			for range 5 {
 				select {
 				case <-f.arrived:
 				case <-ctx.Done():
@@ -138,7 +160,7 @@ func TestDashboardObservationsDrainBeforeCleanup(t *testing.T) {
 				}
 			}()
 			close(f.release)
-			for range 3 {
+			for range 5 {
 				if err := <-results; err != nil {
 					t.Error(err)
 				}
@@ -155,6 +177,9 @@ func TestDashboardObservationsDrainBeforeCleanup(t *testing.T) {
 			defer f.mu.Unlock()
 			if f.accountName != "" || len(f.keys) != 0 || s.registry.active != nil {
 				t.Fatalf("late server write survived cleanup: account=%q keys=%v active=%t", f.accountName, f.keys, s.registry.active != nil)
+			}
+			if got, err := d.HostEndpointStatus(ctx); !errors.Is(err, ceph.ErrInvalidRequest) || got != (EndpointStatus{}) {
+				t.Fatalf("post-restoration host status: %+v, %v", got, err)
 			}
 			if _, err := d.Endpoint(ctx); !errors.Is(err, ceph.ErrInvalidRequest) {
 				t.Fatalf("post-restoration endpoint: %v", err)
@@ -221,6 +246,8 @@ func TestDashboardLifetimeQueuesRespectContext(t *testing.T) {
 		defer s.mu.Unlock()
 		for _, call := range []func(context.Context) error{
 			func(ctx context.Context) error { _, err := d.Endpoint(ctx); return err },
+			func(ctx context.Context) error { _, err := d.EndpointStatus(ctx); return err },
+			func(ctx context.Context) error { _, err := d.HostEndpointStatus(ctx); return err },
 			func(ctx context.Context) error { _, err := d.HostEndpoint(ctx); return err },
 			func(ctx context.Context) error { _, err := d.AddGateway(ctx, &rgw.Gateway{}); return err },
 			d.Restore, l.Check, l.Remove,

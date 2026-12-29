@@ -242,8 +242,12 @@ func hostDashboardLogin(t *testing.T, ctx context.Context, ca *dashboardCA, base
 	if err := json.Unmarshal([]byte(reply.Body), &hostToken); err != nil {
 		t.Fatal(err)
 	}
-	if reply := hostDashboardRequest(t, ctx, ca, base, "GET", "/api/summary", hostToken.Token, nil); reply.Status != 200 || !strings.Contains(reply.Body, `"mgr_id": "`+active+`"`) {
-		t.Fatalf("host-side summary: HTTP %d", reply.Status)
+	reply = hostDashboardRequest(t, ctx, ca, base, "GET", "/api/summary", hostToken.Token, nil)
+	var summary struct {
+		ManagerID string `json:"mgr_id"`
+	}
+	if reply.Status != 200 || json.Unmarshal([]byte(reply.Body), &summary) != nil || summary.ManagerID != active {
+		t.Fatalf("host-side summary: HTTP %d from mgr.%s, want mgr.%s", reply.Status, summary.ManagerID, active)
 	}
 }
 
@@ -358,6 +362,42 @@ func standbyURL(t *testing.T, ctx context.Context, cluster *ceph.Container, acti
 	return ""
 }
 
+// dashboardMap reads the native registration independently of the fixture
+// probe. Epoch-only updates can occur between the two client requests.
+type dashboardMap struct {
+	ceph.ManagerStatus
+	Services map[string]string `json:"services"`
+}
+
+func readDashboardMap(t *testing.T, ctx context.Context, cluster *ceph.Container) dashboardMap {
+	t.Helper()
+	var m dashboardMap
+	if err := json.Unmarshal(harness.MustCeph(t, ctx, cluster, "mgr", "dump", "--format", "json"), &m); err != nil {
+		t.Fatal(err)
+	}
+	if !m.Available || m.ActiveName == "" || m.ActiveGID == 0 || m.Services["dashboard"] == "" {
+		t.Fatalf("no active Dashboard at epoch %d", m.Epoch)
+	}
+	return m
+}
+
+// checkHandoffs brackets both observations and both clients' summaries.
+func (m dashboardMap) checkHandoffs(t *testing.T, ctx context.Context, cluster *ceph.Container, container, host dashboard.EndpointStatus) {
+	t.Helper()
+	after := readDashboardMap(t, ctx, cluster)
+	if after.Epoch < m.Epoch || container.HostURL != "" || host.HostURL == "" {
+		t.Fatalf("epochs %d to %d, container %+v, host %+v", m.Epoch, after.Epoch, container, host)
+	}
+	for _, sample := range []dashboardMap{m, after} {
+		for _, got := range []dashboard.EndpointStatus{container, host} {
+			if got.ActiveName != sample.ActiveName || got.ActiveGID != sample.ActiveGID || got.AdvertisedURL != sample.Services["dashboard"] {
+				t.Fatalf("handoff %+v disagrees with epoch %d mgr.%s gid %d at %s", got, sample.Epoch, sample.ActiveName, sample.ActiveGID, sample.Services["dashboard"])
+			}
+		}
+	}
+	t.Logf("DASHBOARD stable mgr.%s gid %d at epochs %d to %d, both client summaries matched", m.ActiveName, m.ActiveGID, m.Epoch, after.Epoch)
+}
+
 // testDashboardOwnedHTTPS prepares the Dashboard on an official-image MGR
 // pair, checks the handoff from an independent client, a failover and the
 // restoration, including the refusal of an outside edit.
@@ -385,11 +425,12 @@ func testDashboardOwnedHTTPS(t *testing.T, opts ...testcontainers.ContainerCusto
 		t.Fatalf("second Start: %v", err)
 	}
 	username, password := d.Credentials()
-	endpoint, err := d.Endpoint(ctx)
+	baseline := readDashboardMap(t, ctx, cluster)
+	initial, err := d.EndpointStatus(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	active := dashboardActiveManager(t, ctx, cluster)
+	endpoint, active := initial.AdvertisedURL, baseline.ActiveName
 	consumer := newDashboardConsumer(t, ctx, client, ca)
 	consumer.login(t, ctx, endpoint, username, password+"x", 400)
 	token := consumer.login(t, ctx, endpoint, username, password, 201)
@@ -405,14 +446,16 @@ func testDashboardOwnedHTTPS(t *testing.T, opts ...testcontainers.ContainerCusto
 	if _, err := cluster.Ceph(ctx, "osd", "pool", "get", "tc-dashboard-denied", "size"); err == nil {
 		t.Fatal("the refused pool exists")
 	}
-	hostEndpoint, err := d.HostEndpoint(ctx)
+	initialHost, err := d.HostEndpointStatus(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
+	hostEndpoint := initialHost.HostURL
 	if host != (hostEndpoint == endpoint) {
 		t.Fatalf("host-side endpoint %s, advertised %s (host network %t)", hostEndpoint, endpoint, host)
 	}
 	hostDashboardLogin(t, ctx, ca, hostEndpoint, username, password, active)
+	baseline.checkHandoffs(t, ctx, cluster, initial, initialHost)
 	t.Logf("DASHBOARD host-side endpoint %s of mgr.%s: login and summary from the test process", hostEndpoint, active)
 	status, err := harness.ObserveCluster(cluster).ManagerStatus(ctx)
 	if err != nil || len(status.Standbys) != 1 {
@@ -430,10 +473,24 @@ func testDashboardOwnedHTTPS(t *testing.T, opts ...testcontainers.ContainerCusto
 
 	harness.MustCeph(t, ctx, cluster, "mgr", "fail", active)
 	promoted := waitPromotion(t, ctx, cluster, active)
-	failover, err := d.Endpoint(ctx)
+	// Wait for the standby's own advertisement before opening the second
+	// interval. A newly available manager may still be loading the module.
+	_, err = harness.Observe(ctx, 2*time.Minute, 20*time.Second, time.Second, func(probe context.Context) (string, bool, error) {
+		services, err := harness.ObserveCluster(cluster).ManagerServices(probe)
+		return services["dashboard"], err == nil && services["dashboard"] == standby, nil
+	})
+	if err != nil {
+		t.Fatalf("waiting for the promoted listener: %v", err)
+	}
+	moved := readDashboardMap(t, ctx, cluster)
+	if moved.Epoch <= baseline.Epoch || moved.ActiveName != promoted || moved.ActiveName != status.Standbys[0].Name || moved.ActiveGID != status.Standbys[0].GID {
+		t.Fatalf("unexpected promotion from %+v to %+v", status, moved.ManagerStatus)
+	}
+	next, err := d.EndpointStatus(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
+	failover := next.AdvertisedURL
 	if failover == endpoint {
 		t.Fatalf("the endpoint %s did not change after the failover to mgr.%s", failover, promoted)
 	}
@@ -441,14 +498,16 @@ func testDashboardOwnedHTTPS(t *testing.T, opts ...testcontainers.ContainerCusto
 		t.Fatalf("the earlier token reached mgr.%s, want mgr.%s", got, promoted)
 	}
 	t.Logf("DASHBOARD failover mgr.%s -> mgr.%s: endpoint %s -> %s; the session token of mgr.%s is accepted by mgr.%s", active, promoted, endpoint, failover, active, promoted)
-	hostFailover, err := d.HostEndpoint(ctx)
+	nextHost, err := d.HostEndpointStatus(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
+	hostFailover := nextHost.HostURL
 	if hostFailover == hostEndpoint || host != (hostFailover == failover) {
 		t.Fatalf("host-side endpoint after the failover %s, before %s, advertised %s", hostFailover, hostEndpoint, failover)
 	}
 	hostDashboardLogin(t, ctx, ca, hostFailover, username, password, promoted)
+	moved.checkHandoffs(t, ctx, cluster, next, nextHost)
 	t.Logf("DASHBOARD host-side failover mgr.%s -> mgr.%s: %s -> %s, login and summary from the test process", active, promoted, hostEndpoint, hostFailover)
 
 	// An outside edit of the certificate is refused and left as it is.
