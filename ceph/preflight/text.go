@@ -27,6 +27,14 @@ func (r *Report) String() string {
 		fmt.Fprintf(&b, ", backend %s", e.Backend)
 	}
 	b.WriteString("\n")
+	if r.RBD.Mode != "" {
+		fmt.Fprintf(&b, "kernel RBD probe: %s", r.RBD.Mode)
+		if r.RBD.Filesystem != "" {
+			fmt.Fprintf(&b, " %s", r.RBD.Filesystem)
+		}
+		b.WriteByte('\n')
+	}
+	b.WriteString("recorded verdicts (check Coverage before reuse):\n")
 	for _, capability := range r.Capabilities {
 		fmt.Fprintf(&b, "%s: %s\n", capability, r.Verdict(capability))
 	}

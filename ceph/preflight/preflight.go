@@ -21,8 +21,8 @@ const operationTimeout = 2 * time.Minute
 
 // Capability names one fixture capability that Observe checks the
 // prerequisites of. A capability answers one question a test has, such as
-// "can I apply a network profile with a Rate on this engine?": its verdict
-// covers every check that operation needs, the shared ones included.
+// "can I apply a network profile with a Rate on this engine?": Observe
+// plans the shared checks as well as those specific to the operation.
 type Capability string
 
 const (
@@ -476,12 +476,16 @@ type Report struct {
 	Engine        EngineFacts  `json:"engine"`
 	Checks        []Check      `json:"checks"`
 	Helpers       []HelperRun  `json:"helpers,omitempty"`
+	// RBD identifies the planned kernel RBD probe. The zero value means
+	// no probe identity was recorded, including in older schema 1 reports.
+	RBD RBDProbe `json:"rbd,omitzero"`
 }
 
-// Verdict is the conclusion for capability: StateUnavailable when a check it
+// Verdict folds the recorded checks for capability: StateUnavailable when a check it
 // depends on is StateUnavailable, otherwise StateUnknown when one is
 // StateUnknown or StateNotRun, otherwise StateObserved. A capability that was
-// not requested is StateNotRun.
+// not requested is StateNotRun. Use Coverage to check whether a saved
+// report includes the prerequisites of a particular operation.
 //
 //purpose:observation
 func (r *Report) Verdict(capability Capability) State {

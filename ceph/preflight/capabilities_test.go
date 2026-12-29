@@ -626,13 +626,14 @@ func TestCaptureBridgeIdentity(t *testing.T) {
 		want       State
 		wantErr    error
 	}{
-		"absent": {nil, StateUnavailable, nil},
-		"failed": {errors.New("private inspect detail"), StateUnknown, ceph.ErrEnvironmentUnavailable},
+		"present": {nil, StateObserved, nil},
+		"absent":  {nil, StateUnavailable, nil},
+		"failed":  {errors.New("private inspect detail"), StateUnknown, ceph.ErrEnvironmentUnavailable},
 	} {
 		for _, mode := range []string{"alone", "with netem"} {
 			t.Run(name+"/"+mode, func(t *testing.T) {
 				request := Request{Capabilities: []Capability{CapabilityPacketCapture}, Level: LevelHelper, Images: Images{Capture: "capture:v1"}}
-				ctr := &testContainer{id: "capture", missingSandbox: true, inspectErr: tc.inspectErr, run: reply(captureReport(nil), 0, "")}
+				ctr := &testContainer{id: "capture", missingSandbox: tc.want != StateObserved, inspectErr: tc.inspectErr, run: reply(captureReport(nil), 0, "")}
 				network := &testContainer{id: "network", run: reply(netemReport(nil), 0, "")}
 				p := &testProbes{}
 				if mode == "with netem" {
@@ -643,6 +644,14 @@ func TestCaptureBridgeIdentity(t *testing.T) {
 				p.starts = append(p.starts, testStart{ctr: ctr})
 				report, err := probeChecker(linuxEngine(), p, cephRun()).check(t.Context(), request)
 				requireShareable(t, report, err)
+				report, _ = roundTripReport(t, report)
+				got := report.Coverage(Operation{Capability: CapabilityPacketCapture})
+				if !got.Complete || got.Verdict != tc.want || (tc.wantErr != nil) != slices.Contains(got.CollectionFailures, CheckKeyCaptureSandbox) {
+					t.Fatalf("capture coverage: %+v", got)
+				}
+				if tc.want == StateObserved && mode == "with netem" {
+					checkOlderCapture(t, report)
+				}
 				check, ok := report.Lookup(CheckKeyCaptureSandbox)
 				if !errors.Is(err, tc.wantErr) || !ok || check.State != tc.want || report.Verdict(CapabilityPacketCapture) != tc.want {
 					t.Fatalf("capture identity: %+v, err %v", report, err)

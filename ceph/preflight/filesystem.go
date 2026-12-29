@@ -12,6 +12,14 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 )
 
+// RBDProbe identifies the prerequisite checks for a kernel RBD mapping.
+// Mode is "raw" with no Filesystem, or "clone" or "fresh" with Filesystem
+// "ext4", "xfs" or "btrfs". It identifies neither a volume nor an image.
+type RBDProbe struct {
+	Mode       string `json:"mode"`
+	Filesystem string `json:"filesystem,omitempty"`
+}
+
 type filesystemChecks struct {
 	kind, formatter string
 	clone           bool
@@ -32,10 +40,25 @@ func filesystemRequirements(request Request) (filesystemChecks, error) {
 }
 
 func (fs filesystemChecks) plan(report *Report) {
+	if !slices.Contains(report.Capabilities, CapabilityKernelRBD) {
+		return
+	}
+	probe := RBDProbe{Mode: "raw"}
 	if fs.kind != "" {
+		probe = RBDProbe{Mode: "fresh", Filesystem: fs.kind}
+		if fs.clone {
+			probe.Mode = "clone"
+		}
+	}
+	probe.plan(report)
+}
+
+func (probe RBDProbe) plan(report *Report) {
+	report.RBD = probe
+	if probe.Filesystem != "" {
 		report.Checks = append(report.Checks, Check{Key: CheckKeyKernelRBDFilesystem, Capabilities: []Capability{CapabilityKernelRBD}})
 	}
-	if fs.formatter != "" {
+	if probe.Mode == "fresh" {
 		report.Checks = append(report.Checks, Check{Key: CheckKeyKernelRBDFormatter, Capabilities: []Capability{CapabilityKernelRBD}})
 	}
 }

@@ -335,9 +335,8 @@ the kernel RBD and CephFS clients.
 
 ## Capabilities
 
-A capability answers one question a test has, and its verdict covers every
-check that the operation needs, the shared ones included: a test that applies
-a network profile with a `Rate` requests `CapabilityNetworkRate` alone.
+Observe plans the shared prerequisites of each requested capability.
+A test that applies a network profile with a `Rate` requests `CapabilityNetworkRate` alone.
 
 | Capability | Constant | Operation | Image field |
 | --- | --- | --- | --- |
@@ -444,6 +443,58 @@ an observation error. Both cases retain the independent loopback result in
 `capture.net-raw`. The image-only check never inspects a bridge.
 Schema 1 adds `capture.sandbox` without changing existing keys. Older reports
 without this key provide no evidence of bridge identity.
+
+### Checking a saved report
+
+`Report.Verdict` and the text summary describe the checks recorded at observation time.
+A saved capture verdict can say `observed` even when only the helper start and NET_RAW checks were recorded alongside the engine checks.
+After decoding JSON into a new `preflight.Report`, ask whether it covers the operation your test needs.
+
+```go
+capture := report.Coverage(preflight.Operation{Capability: preflight.CapabilityPacketCapture})
+for _, gap := range capture.Gaps {
+    fmt.Println(capture.Capability, gap.Key, gap.Reason)
+}
+```
+
+| Result | What it establishes |
+| --- | --- |
+| A gap such as `capture.sandbox` with reason `missing` | The operation lacks applicable evidence. NET_RAW and other capabilities keep their own results. A gap alone gives no reason to skip for an unavailable environment. |
+| No gaps and `Requested == false` | The snapshot did not request the capability. The result is `not-run`. |
+| `Complete` and `Verdict == preflight.StateUnavailable` | A check proved a prerequisite absent. Read its kind and guidance, even if dependent checks did not run. |
+| `Complete` and `Verdict == preflight.StateUnknown` | The required rows are present. Inspect their individual `unknown` and `not-run` states to see which observations failed or never ran. |
+| `Complete` and `Verdict == preflight.StateObserved` | All prerequisites were observed for this operation at that time. |
+
+Coverage checks each required key and its association with the selected capability, including shared engine gates.
+Duplicate rows, unrecognized states, an unsupported schema and mismatched associations leave gaps.
+Inspect-only reports can cover engine information and volume subpath checks.
+They leave `inspect-only` gaps for checks that need helpers, including host reachability.
+The comparison runs locally without validating a live request, starting helpers or contacting Docker.
+
+Specify the kernel RBD probe explicitly when comparing a mapping.
+
+```go
+clone := report.Coverage(preflight.Operation{
+    Capability: preflight.CapabilityKernelRBD,
+    RBD: preflight.RBDProbe{Mode: "clone", Filesystem: "btrfs"},
+})
+```
+
+Schema 1 records the probe in `rbd` with mode `raw` for a mapping alone, or `clone` or `fresh` with filesystem `ext4`, `xfs` or `btrfs`.
+The mode and filesystem must match exactly.
+Fresh preparation checks for a formatter, while a Btrfs clone checks temporary FSID support during registration.
+The registration key alone cannot distinguish these probes or separate ext4 from XFS.
+An older report without the probe identity leaves a gap even for a raw mapping.
+The report omits formatter references, source names and caller image inputs.
+
+Check `CollectionFailures` and `CleanupFailures` separately across the snapshot, even with a complete positive result.
+They identify failed checks and helpers with unconfirmed removal.
+The intentional `unknown` for host reachability at inspect level is outside the failure list.
+Keep the error returned by `Observe` for its cause and see `Report.Helpers` for cleanup details.
+Decide whether the environment and images still match and whether to probe again, run, skip or fail.
+Coverage cannot predict a successful mapping or capture.
+
+### Check keys and outcomes
 
 Each check has a stable key, a state, the source that observed it, and for an
 unavailable one its kind and guidance. `Report.Lookup` takes the key as a

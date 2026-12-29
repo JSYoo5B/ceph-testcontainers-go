@@ -435,6 +435,36 @@ func TestReportJSONRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	decoded, data := roundTripReport(t, report)
+	for capability, want := range map[Capability]State{
+		CapabilityEngine: StateObserved, CapabilityBlockIODelay: StateUnavailable, CapabilityBlockIOEIO: StateObserved,
+	} {
+		got := decoded.Coverage(Operation{Capability: capability})
+		if !got.Requested || !got.Complete || got.Verdict != want || decoded.Verdict(capability) != want || len(got.Gaps) != 0 {
+			t.Fatalf("decoded %s: %+v", capability, got)
+		}
+	}
+	if got := decoded.Coverage(Operation{Capability: CapabilityNetworkRate}); got.Requested || got.Complete || got.Verdict != StateNotRun || len(got.Gaps) != 0 {
+		t.Fatalf("unrequested capability: %+v", got)
+	}
+	if strings.Contains(data, `"rbd"`) {
+		t.Fatalf("unexpected RBD probe: %s", data)
+	}
+	for _, want := range []string{`"schema_version":1`, `"state":"unavailable"`, `"key":"blockio.target.delay"`, `"level":"helper"`} {
+		if !strings.Contains(data, want) {
+			t.Errorf("JSON lacks %s: %s", want, data)
+		}
+	}
+	text := decoded.String()
+	for _, want := range []string{"recorded verdicts", "blockio.delay: unavailable", "blockio.eio: observed", "blockio.target.delay: unavailable (environment)", "helper blockio.helper: started true, released true"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("text lacks %q:\n%s", want, text)
+		}
+	}
+}
+
+func roundTripReport(t *testing.T, report *Report) (*Report, string) {
+	t.Helper()
 	data, err := json.Marshal(report)
 	if err != nil {
 		t.Fatal(err)
@@ -443,20 +473,10 @@ func TestReportJSONRoundTrip(t *testing.T) {
 	if err := json.Unmarshal(data, &decoded); err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(&decoded, report) || decoded.Verdict(CapabilityBlockIODelay) != StateUnavailable || decoded.Verdict(CapabilityBlockIOEIO) != StateObserved {
+	if !reflect.DeepEqual(&decoded, report) {
 		t.Fatalf("decoded %+v\nwant %+v", decoded, report)
 	}
-	for _, want := range []string{`"schema_version":1`, `"state":"unavailable"`, `"key":"blockio.target.delay"`, `"level":"helper"`} {
-		if !strings.Contains(string(data), want) {
-			t.Errorf("JSON lacks %s: %s", want, data)
-		}
-	}
-	text := report.String()
-	for _, want := range []string{"blockio.delay: unavailable", "blockio.eio: observed", "blockio.target.delay: unavailable (environment)", "helper blockio.helper: started true, released true"} {
-		if !strings.Contains(text, want) {
-			t.Errorf("text lacks %q:\n%s", want, text)
-		}
-	}
+	return &decoded, string(data)
 }
 
 // Verdict keeps a proven absence apart from an unknown one whatever the

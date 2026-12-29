@@ -12,6 +12,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/preflight"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/krbd"
 	"github.com/moby/moby/api/types/container"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
@@ -27,12 +28,14 @@ type kernelClientState struct {
 	Release        string   `json:"release"`
 	Machine        string   `json:"machine"`
 	RBDBus         bool     `json:"rbd_bus"`
+	Ext4           bool     `json:"ext4"`
+	MkfsExt4       bool     `json:"mkfs_ext4"`
 	CephFilesystem bool     `json:"ceph_filesystem"`
 	Modules        []string `json:"modules"`
 	Mappings       []string `json:"mappings"`
 }
 
-const kernelStateScript = `import json, os
+const kernelStateScript = `import json, os, shutil
 def lines(path):
     try:
         with open(path) as f:
@@ -42,6 +45,8 @@ def lines(path):
 devices = "/sys/bus/rbd/devices"
 mappings = sorted(d + " " + "".join(lines(os.path.join(devices, d, "client_id"))) for d in os.listdir(devices)) if os.path.isdir(devices) else []
 print(json.dumps({"release": os.uname().release, "machine": os.uname().machine, "rbd_bus": os.path.isdir("/sys/bus/rbd"),
+    "ext4": any(l.split()[-1:] == ["ext4"] for l in lines("/proc/filesystems")),
+    "mkfs_ext4": shutil.which("mkfs.ext4") is not None,
     "ceph_filesystem": any(l.split()[-1:] == ["ceph"] for l in lines("/proc/filesystems")),
     "modules": sorted(l.split()[0] for l in lines("/proc/modules") if l), "mappings": mappings}))`
 
@@ -149,6 +154,7 @@ func TestPreflightKernelClientsMatchRegistration(t *testing.T) {
 			t.Fatalf("helper %+v", helper)
 		}
 	}
+	checkSavedRBDProbe(t, ctx, image, before)
 	owned, err := docker.ContainerList(ctx, mobycl.ContainerListOptions{All: true, Filters: make(mobycl.Filters).Add("label", "org.testcontainers.ceph.preflight-owner")})
 	if err != nil {
 		t.Fatal(err)
@@ -182,4 +188,42 @@ func TestPreflightKernelClientsMatchRegistration(t *testing.T) {
 			t.Fatalf("helper %+v", helper)
 		}
 	}
+}
+
+// Compare a fresh volume report with the observer's independent filesystem
+// and executable lookups. Both containers use the same client image.
+func checkSavedRBDProbe(t *testing.T, ctx context.Context, image string, before kernelClientState) {
+	t.Helper()
+	report, err := preflight.Observe(ctx, preflight.Request{
+		Capabilities: []preflight.Capability{preflight.CapabilityKernelRBD},
+		Level:        preflight.LevelHelper, Images: preflight.Images{Ceph: image},
+		Filesystem: krbd.Ext4{SizeMiB: 64, FormatImage: image},
+	})
+	if err != nil {
+		t.Fatalf("fresh ext4: %v, %v", err, report)
+	}
+	data, err := json.Marshal(report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded preflight.Report
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	requireKernelVerdict(t, &decoded, preflight.CheckKeyKernelRBDFilesystem, before.Ext4)
+	formatter, ok := decoded.Lookup(preflight.CheckKeyKernelRBDFormatter)
+	want := preflight.StateObserved
+	if !before.MkfsExt4 {
+		want = preflight.StateUnavailable
+	}
+	if !ok || formatter.State != want || (!before.MkfsExt4 && formatter.Kind != preflight.KindImage) {
+		t.Fatalf("formatter %+v, observer found mkfs.ext4=%t", formatter, before.MkfsExt4)
+	}
+	op := preflight.Operation{Capability: preflight.CapabilityKernelRBD, RBD: preflight.RBDProbe{Mode: "fresh", Filesystem: "ext4"}}
+	got := decoded.Coverage(op)
+	if !got.Complete || got.Verdict != report.Verdict(op.Capability) || len(got.CollectionFailures) != 0 ||
+		len(decoded.Helpers) != 2 || len(got.CleanupFailures) != 0 {
+		t.Fatalf("saved ext4: %+v, %s", got, &decoded)
+	}
+	t.Logf("saved fresh ext4: registered=%t mkfs.ext4=%t coverage=%+v", before.Ext4, before.MkfsExt4, got)
 }

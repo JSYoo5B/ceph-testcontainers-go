@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "ceph/preflight",
-  "count": 141,
+  "count": 146,
   "entries": [
     {
       "current": "ceph/preflight.Capability",
@@ -497,6 +497,18 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph/preflight.Coverage",
+      "kind": "type",
+      "proposed": "ceph/preflight.Coverage",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.CoverageGap",
+      "kind": "type",
+      "proposed": "ceph/preflight.CoverageGap",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph/preflight.DefaultHostAddress",
       "kind": "const",
       "proposed": "ceph/preflight.DefaultHostAddress",
@@ -727,6 +739,12 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph/preflight.Operation",
+      "kind": "type",
+      "proposed": "ceph/preflight.Operation",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph/preflight.Platform",
       "kind": "type",
       "proposed": "ceph/preflight.Platform",
@@ -739,6 +757,12 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph/preflight.RBDProbe",
+      "kind": "type",
+      "proposed": "ceph/preflight.RBDProbe",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph/preflight.RBDSizingReport",
       "kind": "type",
       "proposed": "ceph/preflight.RBDSizingReport",
@@ -748,6 +772,14 @@
       "current": "ceph/preflight.Report",
       "kind": "type",
       "proposed": "ceph/preflight.Report",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/preflight.Report.Coverage",
+      "kind": "method",
+      "signature": "func(op Operation) Coverage",
+      "receiver": "*Report",
+      "proposed": "ceph/preflight.Report.Coverage",
       "decision": "baseline"
     },
     {
