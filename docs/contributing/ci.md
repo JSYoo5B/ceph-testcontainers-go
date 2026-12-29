@@ -238,7 +238,11 @@ Do not delete the branch. A test that fails there needs an issue; Periodic opens
 
 ## Release pull requests
 
-A pull request to `main` or `support/*` runs every automatic test on every
+Only `develop` of this repository can be promoted to `main`. A different head
+branch or repository fails Plan and therefore `Release tests`. Patch branches
+can still target `support/*`.
+
+A promotion or patch pull request runs every automatic test on every
 supported release in every network mode, about 130 jobs. Its required check is
 `Release tests` instead of `Integration tests`, so the smaller run of a pull
 request to `develop` with the same commit cannot satisfy it.

@@ -40,6 +40,25 @@ class Rules(unittest.TestCase):
                       "  cancel-in-progress: ${{ !inputs.discovery }}\n", text)
         self.assertIn("      max-parallel: ${{ inputs.discovery && 10 || 32 }}\n", jobs(text)["run"])
 
+    def test_only_a_local_develop_can_plan_a_promotion(self):
+        plan = jobs(WORKFLOWS["tests.yml"])["plan"]
+        script = textwrap.dedent(plan.split("id: plan\n", 1)[1].split("run: |\n", 1)[1])
+        check = textwrap.dedent(jobs(WORKFLOWS["tests.yml"])["result"].split("run: |\n", 1)[1])
+        for base, head, repo, allowed in (("main", "topic", "o/r", False), ("main", "develop", "fork/r", False),
+                                          ("main", "develop", "o/r", True), ("support/1.2", "topic", "o/r", True)):
+            with self.subTest(base=base, head=head, repo=repo):
+                env = dict(os.environ, EVENT="pull_request", BASE=base, GITHUB_HEAD_REF=head, HEAD_REPO=repo,
+                           GITHUB_REPOSITORY="o/r", DISCOVERY="", GITHUB_OUTPUT="")
+                result = subprocess.run(["bash", "-e", "-c", script], cwd=ROOT, env=env, text=True, capture_output=True)
+                self.assertEqual(result.returncode == 0, allowed, result.stderr)
+                if allowed:
+                    self.assertTrue(json.loads(result.stdout))
+                env.update(PLAN="success" if allowed else "failure", RUN="success" if allowed else "skipped",
+                           JOBS=result.stdout if allowed else "")
+                final = subprocess.run(["bash", "-e", "-c", check], env=env, text=True, capture_output=True)
+                self.assertEqual(final.returncode == 0, allowed, final.stderr)
+        self.assertIn("HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}", plan)
+
     def test_discovery_plans_one_whole_patch(self):
         plan = jobs(WORKFLOWS["tests.yml"])["plan"]
         script = textwrap.dedent(plan.split("id: plan\n", 1)[1].split("run: |\n", 1)[1])
