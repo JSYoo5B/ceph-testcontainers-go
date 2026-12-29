@@ -32,8 +32,8 @@ import (
 //     credentials through their handles stops the module from logging in;
 //   - after a failover the new active manager sends from its own address;
 //   - a comma-separated smtp_destination is one envelope recipient per
-//     address where the release splits it, and one recipient carrying the
-//     whole list where it does not (CapabilityAlertsRecipientList).
+//     address where the release splits it, otherwise a single recipient
+//     formatted by the sending manager's Python runtime.
 func testManagerAlertsDelivery(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
 	defer cancel()
@@ -165,11 +165,7 @@ func testManagerAlertsDelivery(t *testing.T) {
 	// The cluster's fsid is not in the module's message; the SUT gets it
 	// only from an identity the test chooses, here the From name.
 	fromName := "Ceph " + baseline.FSID
-	const list = "sut-a@fixture.test,sut-b@fixture.test"
-	recipients := []string{"<sut-a@fixture.test>", "<sut-b@fixture.test>"}
-	if !harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityAlertsRecipientList) {
-		recipients = []string{"<sut-a@fixture.test,sut-b@fixture.test>"}
-	}
+	split := harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityAlertsRecipientList)
 	for _, setting := range [][2]string{
 		{"smtp_host", sink.Alias},
 		{"smtp_port", port},
@@ -180,7 +176,7 @@ func testManagerAlertsDelivery(t *testing.T) {
 	} {
 		set(setting[0], setting[1])
 	}
-	destinationList := set("smtp_destination", list)
+	destinationList := set("smtp_destination", alertList)
 	enabled := time.Now()
 	module, err := override.SetMGRModule(ctx, cluster, "alerts", true)
 	restores = append(restores, module.Restore)
@@ -188,6 +184,26 @@ func testManagerAlertsDelivery(t *testing.T) {
 		t.Fatal("enable alerts", err)
 	}
 	active := activeManager(t, ctx, cluster)
+	var quoted string
+	if !split {
+		// Probe independently of the receiver. Even images reporting the
+		// same Python version can have different address parsers.
+		manager := harness.ManagerHandle(t, ctx, cluster, active)
+		quoted = harness.ExecOutput(t, ctx, manager, "python3", "-c",
+			"import smtplib, sys; print(smtplib.quoteaddr(sys.argv[1]))", alertList)
+		t.Logf("MGR_ALERTS active MGR quoteaddr: %q", quoted)
+	}
+	list, err := alertListDestination(split, quoted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkDelivery := func(record smtpRecord, message alertMessage, want alertDestination) {
+		t.Helper()
+		t.Logf("MGR_ALERTS smtp_destination %q: envelope recipients %v, To header %q", want.header, record.To, message.Headers["To"])
+		if !want.matches(record, message) {
+			t.Fatalf("envelope recipients %v, To header %q, want %v and %q", record.To, message.Headers["To"], want.recipients, want.header)
+		}
+	}
 	fromActive := func(name string) func(smtpRecord, alertMessage) bool {
 		return func(record smtpRecord, _ alertMessage) bool { return managers[record.Peer] == name }
 	}
@@ -201,8 +217,9 @@ func testManagerAlertsDelivery(t *testing.T) {
 		if !slices.Equal(parsed[first].Codes(alertsNew), baselineCodes) || parsed[first].Codes(alertsCleared) != nil || managers[records[first].Peer] != active {
 			t.Fatalf("enable-time message from %s: new %v cleared %v, want new %v from mgr.%s", records[first].Peer, parsed[first].Codes(alertsNew), parsed[first].Codes(alertsCleared), baselineCodes, active)
 		}
-		if records[first].From != "<ceph-alerts@fixture.test>" || !slices.Equal(records[first].To, recipients) || parsed[first].Headers["From"] != fromName+" <ceph-alerts@fixture.test>" {
-			t.Fatalf("envelope %s -> %v, From %q; want <ceph-alerts@fixture.test> -> %v", records[first].From, records[first].To, parsed[first].Headers["From"], recipients)
+		checkDelivery(records[first], parsed[first], list)
+		if records[first].From != "<ceph-alerts@fixture.test>" || parsed[first].Headers["From"] != fromName+" <ceph-alerts@fixture.test>" {
+			t.Fatalf("envelope sender %s, From %q, want <ceph-alerts@fixture.test> with name %q", records[first].From, parsed[first].Headers["From"], fromName)
 		}
 		seen = first + 1
 		t.Logf("MGR_ALERTS enable-time message %v after enabling: new %v", time.Unix(0, int64(records[first].Time*1e9)).Sub(enabled).Round(time.Millisecond), baselineCodes)
@@ -217,26 +234,17 @@ func testManagerAlertsDelivery(t *testing.T) {
 	}
 	// The envelope is checked here too, since a cluster without baseline
 	// checks sends no enable-time message.
-	checkDelivery := func(i int, destination string, envelope []string) {
-		t.Helper()
-		got, header := records[i].To, parsed[i].Headers["To"]
-		t.Logf("MGR_ALERTS smtp_destination %q: envelope recipients %v, To header %q", destination, got, header)
-		if !slices.Equal(got, envelope) || header != destination {
-			t.Fatalf("envelope recipients %v, To header %q, want %v and %q", got, header, envelope, destination)
-		}
-	}
-	checkDelivery(forced, list, recipients)
+	checkDelivery(records[forced], parsed[forced], list)
 
 	// A single destination must work independently of list splitting.
-	const single = "sut-a@fixture.test"
 	if err := destinationList.Restore(ctx); err != nil {
 		t.Fatal(err)
 	}
-	set("smtp_destination", single)
+	set("smtp_destination", alertFirst)
 	harness.MustCeph(t, ctx, cluster, "alerts", "send")
 	one := awaitMessage("single destination", forced+1, 30*time.Second, func(_ smtpRecord, m alertMessage) bool { return !m.Change() })
 	records, parsed = messages()
-	checkDelivery(one, single, []string{"<sut-a@fixture.test>"})
+	checkDelivery(records[one], parsed[one], alertDestination{alertFirst, []string{"<" + alertFirst + ">"}})
 	seen = one + 1
 
 	// An independent health change and its clearance.

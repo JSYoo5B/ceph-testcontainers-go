@@ -408,11 +408,12 @@ slot needs the `mgr-modules` role or another image that ships them.
   transport control that reports no change. The message carries no fsid;
   put an identity the SUT can match into `smtp_from_name` or
   `smtp_sender`. `smtp_ssl` is implicit TLS against the MGR image's system
-  trust store, with no STARTTLS. Ceph 20 and later split a comma-separated
-  `smtp_destination` into one envelope recipient per address.
-  Quincy 17.2.8, Reef 18.2.8 and Ceph 19 send the whole list in one
-  `RCPT TO` command. Configure a single address on those builds. The
-  `To` header preserves the configured value in both cases.
+  trust store, with no STARTTLS.
+  Ceph 20 and later split a comma-separated `smtp_destination` into one envelope recipient per address.
+  Quincy, Reef and Squid pass the list to Python as a single recipient.
+  Depending on the MGR image's address parser, the envelope contains only the first address or the entire string, including the comma.
+  Use one destination on those releases.
+  The `To` header always preserves the configured value, so [check the envelope separately](../best-practices/manager-modules-and-dashboard.md#deliver-alerts-to-an-smtp-receiver-the-test-owns).
 - telegraf (`TestManagerTelegrafDelivery`): the module reads `address` and
   `interval` once when it starts, so set them before enabling it and change
   the address only while it is disabled. Its first pass comes about ten

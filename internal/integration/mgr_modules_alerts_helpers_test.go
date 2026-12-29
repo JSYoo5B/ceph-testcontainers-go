@@ -7,6 +7,36 @@ import (
 	"strings"
 )
 
+const (
+	alertFirst  = "sut-a@fixture.test"
+	alertSecond = "sut-b@fixture.test"
+	alertList   = alertFirst + "," + alertSecond
+)
+
+type alertDestination struct {
+	header     string
+	recipients []string
+}
+
+func (d alertDestination) matches(record smtpRecord, message alertMessage) bool {
+	return message.Headers["To"] == d.header && slices.Equal(record.To, d.recipients)
+}
+
+// On releases that pass the list unchanged to sendmail, quoteaddr in
+// the sending image determines which single RCPT TO to expect.
+func alertListDestination(split bool, quoted string) (alertDestination, error) {
+	const first = "<" + alertFirst + ">"
+	if split {
+		return alertDestination{alertList, []string{first, "<" + alertSecond + ">"}}, nil
+	}
+	switch quoted {
+	case first, "<" + alertList + ">":
+		return alertDestination{alertList, []string{quoted}}, nil
+	default:
+		return alertDestination{}, fmt.Errorf("unexpected MGR smtplib.quoteaddr result %q", quoted)
+	}
+}
+
 // smtpSinkScript is an SMTP receiver for the alerts module, run after
 // moduleReceiverPrelude with the port as argv[1]. It answers EHLO, MAIL,
 // RCPT, DATA and QUIT, relays nothing, and records each message's peer
