@@ -739,20 +739,14 @@ t.Logf("dashboard moved from %s to %s", hostURL, next)
 
 Behavior to rely on:
 
-- `Start`, `Endpoint` and `HostEndpoint` pass only when the listener that the
-  MGR map advertises presents the installed certificate, refuses the account
-  with a wrong password, accepts its password, and answers `GET /api/summary`
-  with the session token from the manager the MGR map names active. An open
-  port or an enabled module is not readiness. The check runs from the control
-  container and compares the certificate on every connection before it sends
-  a secret. `HostEndpoint` also connects from the calling process.
-- Each check sends one wrong password and then the right one, which resets
-  the module's failed-login counter, so repeated checks never lock the
-  account.
-- `HostEndpoint` without `WithManagerPorts(8443)` in bridge mode fails with
-  `ceph.ErrInvalidRequest`. In a host-network cluster every manager present
-  at `Start` gets its own free host port on the public address, and
-  `HostEndpoint` returns the URL that `Endpoint` returns.
+- `Start`, `Endpoint`, `HostEndpoint`, `EndpointStatus` and `HostEndpointStatus` all run the authenticated readiness check from the control container.
+  The listener must present the installed certificate on every connection, reject an unauthenticated summary request, accept the account password and return the active manager's name in the authenticated summary.
+  The probe checks the certificate before sending a secret and never deliberately sends an incorrect password.
+- To [identify the manager that answered](../guides/dashboard.md#identifying-the-manager-that-answered), compare the active name and GID returned by `EndpointStatus` or `HostEndpointStatus` before and after failover.
+  A restarted manager can reuse its URL.
+- Both host calls also check the certificate from the calling process.
+  In bridge mode they require `WithManagerPorts(8443)` and return `ceph.ErrInvalidRequest` without it.
+  In host mode each manager present at `Start` gets its own free port and the host URL equals the advertised URL.
 - Start refuses a manager image without the dashboard module, or with one
   that cannot run, with `ceph.ErrImageCapability` before any change. While a
   Dashboard is active, a second `Start` and an `override.SetMGRModule` of the
@@ -889,6 +883,9 @@ poll(ctx, t, "failover", func() bool {
 	return err == nil && result.Matched
 })
 ```
+
+The check above accepts any new active registration, including a restart under the same name.
+Use [`expect.ManagerPromotion`](../guides/ceph-expect.md#promotion-and-return) to require the original standby's name and GID and optionally the former active's return with a new GID.
 
 A lost manager looks different from a requested failover: stop the active
 manager's container instead of `ceph mgr fail`. `Managers` returns the owned
