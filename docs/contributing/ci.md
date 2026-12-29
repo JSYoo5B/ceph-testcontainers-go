@@ -189,6 +189,22 @@ mode.
 [bug compatibility build](../guides/bug-compatibility.md). Their jobs compile
 with those tags. No other build tag chooses code or tests.
 
+## Discovery
+
+To check one Ceph patch in the background, run **Tests** by hand with **Discovery** enabled.
+Choose one published patch, an image source and a runner.
+Discovery overrides the test and network selections to run every automatic test in each of its declared modes.
+For example, to check the role images on an older patch:
+
+```sh
+gh workflow run tests.yml --ref develop -f discovery=true -f release=18.2.8 -f source=pruned -f runner=ubuntu-24.04
+```
+
+One Discovery run at a time can use up to ten runners across the repository.
+A new request leaves the active run alone and replaces any pending Discovery request.
+Submit the next patch after the current run finishes.
+Other Tests runs keep their limit of 32 and their own concurrency groups.
+
 ## Periodic runs
 
 Periodic runs six jobs a day, one after another, so it uses one runner at a
