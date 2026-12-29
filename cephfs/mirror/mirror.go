@@ -601,11 +601,9 @@ func (mirror *Container) Daemons() []*Daemon {
 // A non-nil partial result remains owned and may be removed or terminated.
 // daemonName is 1 to 63 ASCII letters, digits, dots, underscores or hyphens,
 // in any position, and unique within the fixture.
-// Native peer discovery and assignment are asynchronous. Redistributing existing
-// directories depends on the native MGR. On affected releases the MGR raises
-// a DirectoryState error during live expansion (see CephFS mirror daemons
-// joining in docs/guides/known-release-issues.md). Use RebalanceDirectories
-// to reconcile assignments after adding a process.
+// Native peer discovery and assignment are asynchronous. Adding a daemon
+// does not guarantee that the MGR will redistribute existing directories.
+// Call RebalanceDirectories after AddDaemon to redistribute them.
 // Ceph's Tentacle documentation describes native assignment and failover but
 // also notes that deploying multiple CephFS mirror daemons is untested upstream.
 //

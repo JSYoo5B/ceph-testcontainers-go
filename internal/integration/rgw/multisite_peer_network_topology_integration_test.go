@@ -174,18 +174,13 @@ func TestMultiClusterRGWPeerNetworkTopology(t *testing.T) {
 // (CEPH_TEST_NETEM_IMAGE, by default fault.NetemHelperImage) and an engine
 // that grants it NET_ADMIN.
 //
-// zoneLinkLeasePeriod is the sync lease period of this test's gateways.
-// While zone b's reads of a's data log wait for packets that are dropped,
-// its gateway renews no sync lease, from about one poll interval after the
-// cut until TCP retransmits after Restore, which can be as long again as
-// the cut. A gateway renews a lease every half period and counts it as lost
-// after one period without a renewal, so a lease is lost when that time
-// exceeds half a period. With the fixture's 30 seconds the cut of this
-// test, about 42 seconds, is enough, and a data log shard that finds its
-// lease lost in the middle of a batch moves its marker past entries it did
-// not sync (docs/guides/known-release-issues.md): zone b then stays behind
-// for good, which is a native defect and not what this test is about. With
-// five minutes the gateway would have to renew nothing for two and a half.
+// zoneLinkLeasePeriod isolates the network cut from sync lease expiry.
+// Zone b cannot renew leases while its reads of a's data log stall. The
+// cut lasts about 42 seconds and TCP retransmission after Restore can take
+// as long again. A gateway renews halfway through each period, so the
+// fixture's usual 30 seconds can leave only 15 seconds before expiry.
+// Losing a lease mid-batch can advance a shard's marker past unsynced
+// entries. Five minutes leaves at least two and a half minutes to renew.
 const zoneLinkLeasePeriod = 5 * time.Minute
 
 func TestMultiClusterRGWZoneLinkPathCut(t *testing.T) {

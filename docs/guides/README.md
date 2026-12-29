@@ -7,7 +7,7 @@ See [API purpose tags](api-purpose.md) for how to read the purpose of a public o
 
 ## Prepare the environment
 
-- [Choose a release and image](releases-and-images.md#choosing-an-image) and check [known issues](known-release-issues.md).
+- [Choose a release and image](releases-and-images.md#choosing-an-image) and check [which compatibility tags your build needs](bug-compatibility.md#choosing-tags-for-your-build).
 - [Check the engine and images](ceph-preflight.md) before starting a fixture.
 - [Choose a network for remote Docker Engine or Podman](remote-docker-and-podman.md).
 - [Configure Docker Desktop](desktop-setup.md) and [load kernel modules](desktop-modules.md) when needed.

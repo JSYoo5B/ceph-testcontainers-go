@@ -44,12 +44,12 @@ wrong instead of a reproduction. Redact hostnames, private addresses,
 account paths and credentials from logs before pasting them, and keep only the
 lines that show the problem.
 
-A compatibility experiment or a research question about native Ceph behavior
-does not fit a form. Choose "Blank issue" on the new issue page and describe
-its trigger, its controls and the releases it compares. A blank issue has no
-type; the maintainer gives it `Bug` when it investigates a suspected defect
-and `Task` otherwise. The code of an experiment goes to
-[ceph-experiments](https://github.com/JSYoo5B/ceph-experiments).
+For a fixture compatibility question that does not fit a form, choose "Blank issue" on the new issue page.
+Describe the fixture operation, the expected result, the trigger, the controls and the releases compared.
+A blank issue has no type.
+The maintainer assigns `Bug` for a suspected defect and `Task` otherwise.
+Reproducing upstream defects or characterizing native Ceph behavior is outside the scope of this repository.
+See [what a fixture test verifies](docs/contributing/testing.md#what-a-fixture-test-verifies).
 
 Labels classify the area (`area:*`) and the kind of work (`documentation`,
 `testing`, `research`, ...). There is no bug label for issues: the `Bug` type

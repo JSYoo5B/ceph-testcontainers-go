@@ -199,9 +199,10 @@ mode.
 
 ### Bug compatibility selection
 
-`BUG_TAGS` in `tests.py` names the releases that need a
-[bug compatibility build](../guides/bug-compatibility.md). Their jobs compile
-with those tags. No other build tag chooses code or tests.
+For each release, `tests.py` builds the tests with the tags in `BUG_TAGS`, if any.
+See [Choosing tags for your build](../guides/bug-compatibility.md#choosing-tags-for-your-build) for the affected images and build commands.
+No other build tag chooses code or tests.
+A failing test still fails its job, including a [Periodic](#periodic-runs) cell for a historical patch with a known upstream defect.
 
 ## Discovery
 

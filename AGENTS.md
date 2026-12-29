@@ -42,10 +42,9 @@ command exits with an error before printing the issue URL, so look for the
 issue it already created before retrying. Write "unknown" for an input
 you do not have, "not applicable" for a check that does not apply, and list
 unverified cases under the template's heading for them; do not drop a field
-or heading. A compatibility experiment or research question keeps the
-free-form path and the type rule that [CONTRIBUTING.md](CONTRIBUTING.md)
-describes. The forms and the template are the one maintained field list; do
-not copy their fields here.
+or heading.
+For fixture compatibility questions that do not fit a form, follow the free-form issue and type rules in [CONTRIBUTING.md](CONTRIBUTING.md#opening-an-issue).
+The forms and the template are the one maintained field list; do not copy their fields here.
 
 ## Release compatibility
 
@@ -100,9 +99,10 @@ the classes are in the [inventory](docs/contributing/test-double-inventory.md).
 An integration test goes in the test package of its area:
 `internal/integration/rbd`, `internal/integration/cephfs` or
 `internal/integration/rgw` for one service, `internal/integration` for the
-cluster and everything else. A cross-build characterization or an upstream bug
-reproducer belongs in [ceph-experiments](https://github.com/JSYoo5B/ceph-experiments)
-instead (see [Experiments](docs/contributing/testing.md#experiments)). A helper stays in its test package while only
+cluster and everything else.
+Keep [fixture checks](docs/contributing/testing.md#what-a-fixture-test-verifies) here, including regressions across releases.
+Reproducing upstream defects or characterizing native Ceph behavior is out of scope.
+A helper stays in its test package while only
 that package uses it; when a second package needs it, move it to
 `internal/integration/harness`, the non-test package that only test files
 import, and export it there. See

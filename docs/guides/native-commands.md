@@ -760,15 +760,18 @@ _, err = cluster.Ceph(ctx, "mds", "fail", strconv.FormatUint(gid, 10)) // GID fr
   entry}}}}` and prints `sync_bytes`, `sync_duration` and `sync_time_stamp`
   as rounded text. `DirectoryStatus`, `WatchDirectory` and a directory
   removal's release observation read both shapes.
-- Retained snapshots (`fs subvolume rm --retain-snapshots`) and custom metadata
-  have no typed API. On Ceph 20.2.4 a `snapshot-retained` subvolume has no live
-  path and refuses custom metadata calls; snapshots and clones do not copy a
-  subvolume's custom metadata, and Ceph lower-cases metadata keys. Recreating a
-  retained name makes a new subvolume with a new UUID (`EAGAIN` while Ceph still
-  purges is safe to retry); typed handles do not adopt either state. On a full
-  cluster some releases leave the subvolume unusable after a failed removal
-  with retained snapshots; see
-  [Known release issues](known-release-issues.md#subvolume-removal-with-retained-snapshots-on-a-full-cluster).
+- For an owned subvolume, use [`Subvolume.RemoveRetainingSnapshots`](cephfs-subvolume.md#order-of-use).
+  Avoid `fs subvolume rm --retain-snapshots` on a full cluster or data pool on Squid 19.2.6 and Tentacle 20.2.0.
+  A failed removal can leave the subvolume unreadable even after space returns.
+  Restore capacity before retrying the typed call.
+  It checks for retained state first and can resend the removal only if the original live subvolume and captured snapshots still match.
+  An unreadable source needs native inspection or cluster cleanup.
+- Recreating a retained name with the CLI creates a new subvolume with a new UUID.
+  Retry that creation on `EAGAIN` while Ceph is still purging.
+  Typed handles do not adopt the recreated subvolume.
+- Custom metadata requires native commands.
+  On Ceph 20.2.4 a `snapshot-retained` subvolume has no live path and refuses custom metadata calls.
+  Snapshots and clones do not copy a subvolume's custom metadata, and Ceph lower-cases metadata keys.
 
 Raw commands on resources that typed handles own are outside the handles'
 contract: fence other writers and do not run fixture operations on the same

@@ -408,9 +408,8 @@ A scenario lives in the test package of its area: `internal/integration/rbd`,
 `internal/integration/cephfs` or `internal/integration/rgw` when it is about
 that service, and `internal/integration` (package `integration_test`) for the
 cluster and everything else. Each package compiles and runs alone, so a change
-in one area does not edit or rebuild the others. Cross-build
-characterizations and upstream bug reproducers go to another repository; see
-[Experiments](#experiments).
+in one area does not edit or rebuild the others.
+Before adding a scenario, check [what a fixture test verifies](#what-a-fixture-test-verifies).
 
 Name the file `<topic>_<subject>_integration_test.go`. CI makes one job of each
 topic and names it after the topic:
@@ -522,20 +521,14 @@ cluster per network mode for the pool-level RADOS cases.
 - To collect evidence on failure, call `diagnostics.Collect` from
   cleanup with a short background context.
 
-### Experiments
+### What a fixture test verifies
 
-A test whose assertion characterizes a native behaviour across Ceph builds, or
-reproduces a known upstream defect, belongs in
-[ceph-experiments](https://github.com/JSYoo5B/ceph-experiments), whose
-[contributing guide](https://github.com/JSYoo5B/ceph-experiments/blob/main/CONTRIBUTING.md)
-describes how to add one. Classify by what the assertion means, not by the
-releases it runs on: when a pass means "the native behaviour was recorded" or
-"the defect is absent" rather than "the fixture works", it is an experiment.
-Ordinary fixture tests and fixture regressions stay here in their area's
-package, even when they run on several releases.
+Keep tests of fixture behavior and regressions in the package for their area, even when they run on several releases.
+For example, check that a secondary zone starts and forwards a bucket create, or that a fixture refuses an unsupported operation before changing state.
 
-An experiment is no coverage of this module. When one is the only native use
-of a fixture API, add an ordinary fixture test for that API here.
+Reproducing an upstream defect or characterizing native Ceph behavior is out of scope.
+If a passing test only tells you how Ceph behaved or whether a defect is present, it provides no coverage of the fixture API it called.
+Add a test here that checks the API's own contract.
 
 ### Messenger coverage manifest
 

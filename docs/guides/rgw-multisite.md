@@ -226,15 +226,12 @@ Fixture gateways start with `rgw_sync_lease_period` 30 instead of the native
 gateway's sync shard leases stay taken until they expire. A gateway renews
 each lease every half period and counts it as lost after one period without
 a renewal, and it renews none while its reads of a source zone that does not
-answer wait. A zone link cut or a paused source gateway that lasts longer
-than about 15 seconds can therefore cost a zone's shards their leases, and
-with them reach the native defect described under
-[known release issues](known-release-issues.md#data-sync-after-a-source-that-did-not-answer-for-longer-than-the-sync-lease-period),
-which leaves the zone behind until its gateway restarts.
+answer wait.
+A link cut or a paused source gateway lasting more than about 15 seconds can therefore cost a shard its lease.
+If the lease expires mid-batch, the shard can advance past unsynced entries and leave the zone behind even after connectivity returns.
 
-A test that keeps a zone from answering for longer selects a period of more
-than twice that time, counted until the gateway's connections work again
-(TCP retransmits after a cut can take as long again as the cut):
+To test a network outage without also testing lease expiry, set the period to more than twice the time the source may be unreachable.
+Include TCP retransmission after the cut, which can take as long as the cut itself.
 
 ```golang
 multisite.WithTopologyConfig(multisite.TopologyConfig{
@@ -297,12 +294,9 @@ period. `IncrementalSync` and `SyncLeasePeriod` are independent.
   `DestinationOwner` with `ceph.ErrUnsupported` before creating the pipe.
   Those gateways change the replica owner but retain the source ACL grants.
   Omitting `DestinationOwner` preserves the source ACL and owner.
-- Releases: Tentacle 20.2.6 is the default. On Squid use 19.2.8; 19.2.6
-  starts a secondary zone only in a test binary built with the
-  `ceph_bug_79803` tag (see
-  [Known release issues](known-release-issues.md#a-secondary-zone-cannot-pull-the-realm-on-squid-1926)).
-  For forwarded bucket creates also select
-  [`ceph_bug_74579`](bug-compatibility.md#ceph_bug_74579).
+- Tentacle 20.2.6 is the default.
+  On Squid use 19.2.8.
+  For official 19.2.6 images, select [`ceph_bug_79803`](bug-compatibility.md#ceph_bug_79803) to start a secondary zone and [`ceph_bug_74579`](bug-compatibility.md#ceph_bug_74579) to forward bucket creates.
   Squid checks ACL grants by user ID only. Grants to the account ID leave
   each source fetch failing with EPERM, so `CreatePipe` refuses a user-mode
   pipe for an account root user with `ceph.ErrUnsupported`.

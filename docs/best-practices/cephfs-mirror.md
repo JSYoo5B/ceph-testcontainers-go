@@ -244,10 +244,9 @@ Notes:
   daemon out of the membership; removing every daemon is a complete
   replication outage, and `AddDaemon` resumes with the same peer and
   directories.
-- On [affected releases](../guides/known-release-issues.md#cephfs-mirror-daemons-joining), the MGR leaves existing assignments in place
-  when a daemon joins. Call `RebalanceDirectories` after `AddDaemon`; every
-  member must be running, so remove stopped members first. It registers the
-  owned paths again, which ends their directory watches.
+- `AddDaemon` can leave existing directories on their current owners.
+  To redistribute them, remove stopped members first so that every member is running, then call `RebalanceDirectories`.
+  Re-registering the owned paths ends their directory watches.
 - `mirror.WatchDirectory` reports the directory's owner, sync state and
   synced snapshots as they change. Receive its baseline before you stop the
   daemon. An event is a native report, not proof of the destination bytes.

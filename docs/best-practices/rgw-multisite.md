@@ -724,7 +724,4 @@ if _, err := selected.WaitBucketSyncReady(ctx, "published", "east", "west"); err
 
 ## Releases
 
-On Squid 19.2.6 the master gateway rejects a secondary zone’s realm pull.
-Check the [compatibility requirements](../guides/releases-and-images.md#supported-releases) before starting that topology. See
-[known release issues](../guides/known-release-issues.md#rgw-multisite)
-for the multisite defects of each release.
+For official Squid 19.2.6 images, build with [`ceph_bug_79803`](../guides/bug-compatibility.md#ceph_bug_79803) for the secondary zone's realm pull and [`ceph_bug_74579`](../guides/bug-compatibility.md#ceph_bug_74579) for forwarded bucket creates.
