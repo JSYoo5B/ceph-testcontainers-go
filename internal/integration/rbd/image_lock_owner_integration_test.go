@@ -3,6 +3,7 @@ package rbd_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strconv"
 	"testing"
@@ -31,26 +32,91 @@ image = rbd.Image(ioctx, name)
 start = time.monotonic()
 image.write(payload.encode(), 0)
 image.flush()
-ready = {"id": cluster.get_instance_id(), "seconds": time.monotonic() - start}
+elapsed = time.monotonic() - start
+# Switch the lock already won by the write to manual mode. Otherwise a
+# stale write can wait forever for a blocklisted watch to register again
+# during automatic lock reacquisition on Quincy 17.2.4.
+assert image.is_exclusive_lock_owner()
+image.lock_acquire(rbd.RBD_LOCK_MODE_EXCLUSIVE)
+ready = {"id": cluster.get_instance_id(), "seconds": elapsed, "pid": os.getpid()}
 with open(workdir + "/ready.tmp", "w") as out:
     json.dump(ready, out)
 os.rename(workdir + "/ready.tmp", workdir + "/ready")
 while not os.path.exists(workdir + "/go"):
     time.sleep(0.2)
-result = {"errno": 0}
+print("go seen")
+operation = "write"
 try:
+    print("enter write")
     image.write(payload.encode(), 0)
+    print("write returned")
+    operation = "flush"
+    print("enter flush")
     image.flush()
+    print("flush returned")
 except rbd.Error as error:
-    result["errno"] = getattr(error, "errno", -1)
+    result = {"operation": operation, "errno": error.errno}
+    print("exception", result)
+else:
+    result = {"operation": operation, "errno": 0}
 with open(workdir + "/result.tmp", "w") as out:
     json.dump(result, out)
+print("result written")
 os.rename(workdir + "/result.tmp", workdir + "/result")
+print("result renamed")
 `
 
 type rbdLockHolder struct {
 	ID      uint64  `json:"id"`
 	Seconds float64 `json:"seconds"`
+	PID     int     `json:"pid"`
+}
+
+// An exit after publication is normal. Check for exit first so that a
+// concurrent rename cannot be mistaken for a missing result.
+func waitLockResult(t *testing.T, ctx context.Context, ctr testcontainers.Container, dir string, pid int) int {
+	t.Helper()
+	defer func() {
+		if !t.Failed() {
+			return
+		}
+		diag, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		code, out, err := harness.SessionExec(diag, ctr, "sh", "-c", `
+cd "$1" || exit 1
+if kill -0 "$2" 2>/dev/null; then echo alive; else echo gone; fi
+for file in go result.tmp result exit; do
+    if test -e "$file"; then echo "$file present"; else echo "$file missing"; fi
+done
+if test -f exit; then echo "child exit=$(cat exit)"; fi
+tail -c 1024 stages
+tail -c 4096 log`, "sh", dir, strconv.Itoa(pid))
+		t.Logf("RBD_LOCK %s pid=%d diagnostics exit=%d err=%v: %s", dir, pid, code, err, out)
+	}()
+	harness.ExecOutput(t, ctx, ctr, "touch", dir+"/go")
+	seen, err := harness.Observe(ctx, 2*time.Minute, 15*time.Second, time.Second, func(probe context.Context) (string, bool, error) {
+		code, out, err := harness.SessionExec(probe, ctr, "sh", "-c", `
+cd "$1" || exit 1
+if test -f exit || test -f result; then cat result; else echo pending; fi`, "sh", dir)
+		if err != nil {
+			return "", false, err
+		}
+		if code != 0 {
+			return "", false, fmt.Errorf("read result: exit %d: %s", code, out)
+		}
+		return out, out != "pending\n", nil
+	})
+	if err != nil {
+		t.Fatalf("waiting for %s/result: %v", dir, err)
+	}
+	var result struct {
+		Errno *int `json:"errno"`
+	}
+	if err := json.Unmarshal([]byte(seen.Value), &result); err != nil || result.Errno == nil {
+		t.Fatalf("invalid %s/result %q: expected explicit errno, decode error=%v", dir, seen.Value, err)
+	}
+	t.Logf("RBD_LOCK %s pid=%d result=%s", dir, pid, seen.Value)
+	return *result.Errno
 }
 
 // A frozen RBD client keeps the image's exclusive lock until its header watch
@@ -161,7 +227,15 @@ func TestRBDPausedLockOwner(t *testing.T) {
 			clients(expect.ImageClients{Lock: expect.ExclusiveLockFree, Unwatched: true})
 			start := func(ctr testcontainers.Container, workdir, payload string) {
 				t.Helper()
-				harness.ExecOutput(t, ctx, ctr, "sh", "-c", `mkdir -p "$3" && printf '%s' "$1" > "$3/client.py" && nohup python3 "$3/client.py" "$2" disk "$3" "$4" > "$3/log" 2>&1 &`,
+				harness.ExecOutput(t, ctx, ctr, "sh", "-c", `
+set -e
+mkdir "$3"
+cd "$3"
+printf '%s' "$1" > client.py
+nohup sh -c '
+    python3 -u client.py "$@" > stages
+    echo "$?" > exit
+' sh "$2" disk "$3" "$4" </dev/null > log 2>&1 &`,
 					"sh", rbdLockClient, pool, workdir, payload)
 			}
 			ready := func(ctr testcontainers.Container, workdir string) rbdLockHolder {
@@ -171,17 +245,6 @@ func TestRBDPausedLockOwner(t *testing.T) {
 					t.Fatal(err)
 				}
 				return holder
-			}
-			finish := func(ctr testcontainers.Container, workdir string) int {
-				t.Helper()
-				harness.ExecOutput(t, ctx, ctr, "touch", workdir+"/go")
-				var result struct {
-					Errno int `json:"errno"`
-				}
-				if err := json.Unmarshal([]byte(harness.WaitClientFile(t, ctx, ctr, workdir+"/result", workdir+"/log")), &result); err != nil {
-					t.Fatal(err)
-				}
-				return result.Errno
 			}
 			// owner requires client.<id> to hold the lock and watch the image,
 			// and the departed addresses to watch it no longer.
@@ -236,7 +299,7 @@ func TestRBDPausedLockOwner(t *testing.T) {
 			if err := pausedA.Resume(ctx); err != nil {
 				t.Fatal(err)
 			}
-			if errno := finish(first, "/tmp/a"); errno != 108 {
+			if errno := waitLockResult(t, ctx, first, "/tmp/a", a.PID); errno != 108 {
 				t.Fatalf("resumed former owner write errno = %d, want 108", errno)
 			}
 
@@ -253,18 +316,18 @@ func TestRBDPausedLockOwner(t *testing.T) {
 				t.Fatalf("fenced handoff took %.1fs, no faster than the %.1fs watch timeout", c.Seconds, b.Seconds)
 			}
 			owner(c.ID)
-			// Lifting the fence before the old owner sees it would let that
-			// owner ask for the cooperative lock back and keep writing.
+			// Keep B fenced until its write reports ESHUTDOWN (108).
+			// With manual locking, loss of the lock alone can yield EROFS.
 			if err := pausedB.Resume(ctx); err != nil {
 				t.Fatal(err)
 			}
-			if errno := finish(second, "/tmp/b"); errno != 108 {
+			if errno := waitLockResult(t, ctx, second, "/tmp/b", b.PID); errno != 108 {
 				t.Fatalf("resumed fenced owner write errno = %d, want 108", errno)
 			}
 			if err := fence.Restore(ctx); err != nil {
 				t.Fatal("lift fence:", err)
 			}
-			if errno := finish(first, "/tmp/c"); errno != 0 {
+			if errno := waitLockResult(t, ctx, first, "/tmp/c", c.PID); errno != 0 {
 				t.Fatalf("current owner write errno = %d", errno)
 			}
 		})

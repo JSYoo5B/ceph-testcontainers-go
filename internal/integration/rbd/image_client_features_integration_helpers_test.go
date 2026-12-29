@@ -10,7 +10,7 @@ var rbdClientFeatureScript = harness.RBDClientFeaturePrelude + `if phase == "lay
         with rbd.Image(io, "parent") as parent:
             parent.create_snap("baseline")
             parent.protect_snap("baseline")
-        api.clone(io, "parent", "baseline", io, "child", features=features, order=20, clone_format=1)
+        api.clone(io, "parent", "baseline", io, "child", features=features, order=20)
         with rbd.Image(io, "child") as child:
             child_id = child.id()
             assert child.parent_id() == parent_id

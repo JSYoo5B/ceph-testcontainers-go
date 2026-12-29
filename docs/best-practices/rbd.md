@@ -353,8 +353,9 @@ Behaviour to rely on:
 
 - Without the fence, the second writer's first write blocks for roughly the watch timeout, then succeeds. Afterwards the new client owns the lock, the old owner no longer watches the image, and librbd has blocklisted the old owner's address.
 - With the fence, the frozen owner's watch disappears at once and the handover takes about a second.
-- After `Resume`, the old owner's writes fail with errno 108 (`ESHUTDOWN`).
-- Keep the fence until the old owner has seen the blocklist. The exclusive lock is cooperative: an old owner that is unfrozen before it sees the blocklist asks the current owner for the lock, receives it, and its writes succeed.
+- After `Resume`, keep the fence until the old owner's write reports `ESHUTDOWN` (errno 108).
+  With automatic locking, lifting the fence too early can let the old owner request the lock back and resume writing.
+  With manual locking, the write can fail with `EROFS` from losing the lock alone, which does not prove the client observed the blocklist.
 - The blocklist entry that librbd adds when it breaks a lock is not owned by the fixture. It stays until Ceph expires it (one hour by default).
 - The cluster resumes paused containers during `Terminate`, but resume a caller-owned container explicitly before it is removed.
 
