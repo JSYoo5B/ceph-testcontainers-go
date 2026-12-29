@@ -102,7 +102,7 @@ MON and a standby MGR, poll `QuorumStatus` until it lists all three MONs and
 | Add a MON that never answers, then remove it | `cluster.Ceph(ctx, "mon", "add", name, addr)` with an address nothing listens on, later `mon remove`. Each monmap change starts an election that waits for the missing member, so MON commands and new client sessions stall for about 10 s. Wait until `quorum_status` reports the new monmap and the same election epoch twice, and give new native clients longer timeouts. While the member is in the monmap, `RefreshClientMonitorConfig` would write its address into `mon_host`. | `TestMessengerClientProfileUnreachableMonitor` |
 | Make the MGRs accept only secure, then restart them | `override.SetMessengerPolicy(ctx, cluster, ceph.MessengerPolicy{Managers: secure})`, then `Stop` and `Start` each MGR. The mode survives the restart; `Restore` returns them to CRC. | `TestMessengerClientProfileModeRejection/managers` |
 | Revoke a client key and restore it | `ClientConfig.Revoke` and `ClientConfig.ReplaceKey` | `TestClientRevocation`, `TestClientKeyReplacement` |
-| Run native oracles | `python3-rados`, the `ceph` CLI, `crushtool` and `ceph-dencoder` in a `WithClient` container, or `RunNativeCommand` | `TestNativeCommands`, `TestRADOSMutationOutcomes`, `TestMessengerClientProfileCRC`, `TestOSDMemStoreLegacyPlacement` |
+| Run native oracles | `python3-rados`, the `ceph` CLI, `crushtool` and an [OSDMap decoder](native-commands.md#oracle-recipe-stat2-read-and-ceph-dencoder) (`ceph-dencoder` when present, otherwise `osdmaptool`) in a `WithClient` container, or `RunNativeCommand` | `TestNativeCommands`, `TestRADOSMutationOutcomes`, `TestMessengerClientProfileCRC`, `TestOSDMemStoreLegacyPlacement` |
 
 ### MGR MonClients
 

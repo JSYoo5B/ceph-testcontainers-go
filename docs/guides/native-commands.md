@@ -311,13 +311,21 @@ API name, size, modification time and base64-encoded bytes. Check the size
 and decoded bytes against the original write and require a nonzero
 modification time.
 
-Use `ceph-dencoder` to decode the binary OSDMap. The example assumes the
-executable is on `PATH`. If it is missing, Quincy 17.2.8 ships
-`/usr/bin/ceph-dencoder.gz`. Decompress it into a private temporary directory
-in the client, set mode `0700` and use its absolute path for both `version`
-and the decode command. Remove the directory afterwards. Check that the
-version matches the cluster and the decoded map has the cluster FSID, a
-nonzero epoch and the pool you wrote to.
+Fetch the current binary OSDMap with `ceph osd getmap` after creating the pool.
+Choose a decoder in the same client container and check its release against the cluster before decoding.
+
+- Prefer `ceph-dencoder` on `PATH` and check `ceph-dencoder version`.
+- If the executable is absent but `/usr/bin/ceph-dencoder.gz` exists, decompress it into a private temporary directory, set mode `0700` and use its absolute path for both commands.
+  Remove the directory afterwards.
+- If both forms are absent, as in the Squid 19.2.0 pruned client, use the client role's `osdmaptool`.
+  Check `osdmaptool --version` and run `osdmaptool --dump json /tmp/osdmap` for the decode step below.
+
+Only absence permits switching tools.
+Fail the check if the selected tool cannot run, reports a different release or fails to decode the map.
+A successful object read alone leaves the binary map unverified.
+
+The example assumes `ceph-dencoder` is on `PATH`.
+Check the resulting JSON for the cluster FSID, a nonzero epoch and the newly created pool in `pools[].pool_name`.
 
 ```golang
 var decoded []byte

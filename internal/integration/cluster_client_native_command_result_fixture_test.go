@@ -2,6 +2,9 @@ package integration_test
 
 import (
 	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -52,6 +55,82 @@ func TestNativeLaunchStopped(t *testing.T) {
 	} {
 		if got := nativeLaunchStopped(tc.immediate, tc.delayed); got != tc.stopped {
 			t.Errorf("%s: stopped = %t, want %t", tc.name, got, tc.stopped)
+		}
+	}
+}
+
+func TestNativeDecoderProbe(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		files []string
+		want  string
+	}{
+		{"PATH first", []string{"ceph-dencoder", "ceph-dencoder.gz", "osdmaptool"}, "ceph-dencoder"},
+		{"archive first", []string{"ceph-dencoder.gz", "osdmaptool"}, "ceph-dencoder.gz"},
+		{"optional decoder absent", []string{"osdmaptool"}, "osdmaptool"},
+		{"no decoder", nil, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			// A broken installation must be selected and fail, never look absent.
+			for _, file := range tc.files {
+				if err := os.WriteFile(filepath.Join(dir, file), []byte("broken"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			archive := filepath.Join(dir, "ceph-dencoder.gz")
+			cmd := exec.CommandContext(t.Context(), "python3", "-c", nativeDecoderProbe, archive)
+			cmd.Env = append(os.Environ(), "PATH="+dir)
+			out, err := cmd.CombinedOutput()
+			if tc.want == "" {
+				if err == nil || !strings.Contains(string(out), "cannot decode OSDMap") {
+					t.Fatalf("missing decoders: %q, %v", out, err)
+				}
+				return
+			}
+			if err != nil || strings.TrimSpace(string(out)) != tc.want {
+				t.Fatalf("decoder probe: %q, %v, want %s", out, err, tc.want)
+			}
+			if tc.want == "ceph-dencoder.gz" {
+				cmd := exec.CommandContext(t.Context(), "python3", "-c", nativeCompressedDencoder, archive, "version")
+				if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "Not a gzipped file") {
+					t.Fatalf("corrupt decoder archive: %q, %v", out, err)
+				}
+			}
+		})
+	}
+}
+
+func TestNativeDecoderVersionMatches(t *testing.T) {
+	for _, tc := range []struct {
+		decoder, output string
+		want            bool
+	}{
+		{"ceph-dencoder", "19.2.1\n", true},
+		{"ceph-dencoder.gz", "19.2.10\n", false},
+		{"osdmaptool", "ceph version 19.2.1 (abc) squid (stable)\n", true},
+		{"osdmaptool", "ceph version 19.2.10 (abc) squid (stable)\n", false},
+		{"osdmaptool", "19.2.1\n", false},
+	} {
+		if got := nativeDecoderVersionMatches(tc.decoder, []byte(tc.output), "19.2.1"); got != tc.want {
+			t.Errorf("%s version %q matched = %t, want %t", tc.decoder, tc.output, got, tc.want)
+		}
+	}
+}
+
+func TestNativeOSDMapEpoch(t *testing.T) {
+	const current = `{"epoch":9,"fsid":"cluster","pools":[{"pool_name":".mgr"},{"pool_name":"tc-native"}]}`
+	if epoch, err := nativeOSDMapEpoch([]byte(current), "cluster", "tc-native"); err != nil || epoch != 9 {
+		t.Fatalf("current map: epoch %d, %v", epoch, err)
+	}
+	for _, invalid := range []string{
+		current[:len(current)-1],
+		strings.Replace(current, "9", "0", 1),
+		strings.Replace(current, "cluster", "other", 1),
+		strings.Replace(current, "tc-native", "old", 1),
+	} {
+		if _, err := nativeOSDMapEpoch([]byte(invalid), "cluster", "tc-native"); err == nil {
+			t.Errorf("accepted OSDMap %s", invalid)
 		}
 	}
 }
