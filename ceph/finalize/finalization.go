@@ -36,7 +36,10 @@ type Config struct {
 	// Archive enables the failure archive: when the test has failed, a
 	// check failed or a finalization cleanup failed, the diagnostics, crash
 	// metadata, the registered kernel client fixtures and a manifest are
-	// written before the cleanups and the termination.
+	// written before termination. If Terminate itself fails first, a new
+	// directory holds only a final, incomplete manifest of at most 1 MiB.
+	// It counts omitted steps and makes no claim about remaining resources.
+	// An earlier archive attempt is never retried as a termination archive.
 	// The finalization of a passing run collects nothing. For a testing.T
 	// with a deadline, it also arms a before-deadline archive: when the test
 	// still runs ArchiveTimeout plus ten seconds before the test binary's
@@ -89,7 +92,9 @@ type Config struct {
 // archive. The archive is written when the test has failed by then, so a
 // failure reported by a check or a capture settlement triggers it too, and a
 // cleanup that fails when nothing had failed before triggers an archive of
-// what still runs, labelled after-cleanup. Test cleanups registered after
+// what still runs, labelled after-cleanup. A first failure in Terminate
+// instead records only a manifest when Archive is enabled.
+// Test cleanups registered after
 // TerminateOnCleanup run before all of this, as Go runs cleanups last-in
 // first-out, so route the removal of clients the archive should see through
 // Cleanup. A check fails the test by returning an error, by panicking or
@@ -473,10 +478,15 @@ func (f *Finalization) finish(run *finalizationRun, cleanups []finalizationStep)
 func (f *Finalization) terminateCluster(run *finalizationRun) {
 	ctx, cancel := context.WithTimeout(context.Background(), f.config.CleanupTimeout)
 	defer cancel()
+	failedBefore := f.t.Failed()
 	outcome := f.runStep(ctx, finalizationStep{name: "terminate", run: f.terminate})
 	run.manifest.Termination = &outcome
 	if outcome.Error != "" {
 		f.t.Errorf("ceph finalization: terminate the cluster: %s", outcome.Error)
+	}
+	if f.config.Archive && !run.archiveAttempted && !failedBefore && (outcome.Error != "" || outcome.FailedTest) {
+		f.archiveTermination(run)
+		return
 	}
 	if run.directory == "" {
 		return
@@ -497,7 +507,7 @@ func (f *Finalization) terminateCluster(run *finalizationRun) {
 // such, apart from its error; a test that had already failed cannot
 // attribute a later report to the step.
 func (f *Finalization) runStep(ctx context.Context, step finalizationStep) (outcome finalizationOutcome) {
-	outcome = finalizationOutcome{Name: boundedName(step.name), StartedAt: f.now()}
+	outcome = finalizationOutcome{Name: boundedName(f.redactor()(step.name)), StartedAt: f.now()}
 	failedBefore := f.t.Failed()
 	var err error
 	done := make(chan struct{})
@@ -518,7 +528,7 @@ func (f *Finalization) runStep(ctx context.Context, step finalizationStep) (outc
 	err = errors.Join(err, ctx.Err())
 	outcome.FinishedAt = f.now()
 	if err != nil {
-		outcome.Error = f.redact(err.Error())
+		outcome.Error, outcome.ErrorTruncated = evidence.ErrorText(err, f.redactor(), 64<<10)
 	}
 	outcome.FailedTest = !failedBefore && f.t.Failed()
 	return outcome
@@ -627,13 +637,10 @@ type archiveCollection struct {
 // of the containers it read. The kernel client collector runs only when a
 // target was registered.
 func (f *Finalization) collectArchive(ctx context.Context, m *finalizationManifest) archiveCollection {
-	m.Collectors = []finalizationCollector{{Name: "diagnostics", File: "diagnostics.json"}, {Name: "crash-metadata", File: "crash-metadata.json"}}
 	f.mu.Lock()
 	kernelClients := slices.Clone(f.kernelClients)
 	f.mu.Unlock()
-	if len(kernelClients) > 0 {
-		m.Collectors = append(m.Collectors, finalizationCollector{Name: "kernel-clients", File: "kernel-clients.json"})
-	}
+	m.Collectors = archiveCollectors(len(kernelClients) > 0)
 	var collected archiveCollection
 	var collectors sync.WaitGroup
 	if len(kernelClients) > 0 {
@@ -669,10 +676,10 @@ func (f *Finalization) collectArchive(ctx context.Context, m *finalizationManife
 // the end and whether a report, complete or not, came back. It returns that
 // report, which may be partial.
 func runCollector[R any](ctx context.Context, f *Finalization, receipt *finalizationCollector, collect func() (*R, error), complete func(*R) bool) *R {
-	receipt.StartedAt = f.now()
+	receipt.StartedAt = new(f.now())
 	report, err := collectSafely(collect)
 	err = errors.Join(err, ctx.Err())
-	receipt.FinishedAt = f.now()
+	receipt.FinishedAt = new(f.now())
 	receipt.record(report != nil, report != nil && complete(report), err, f.redact)
 	return report
 }
@@ -690,12 +697,13 @@ func collectSafely[R any](collect func() (*R, error)) (report *R, err error) {
 // and kept log lines, and the capture reports and files into directory,
 // recording each file in m. It never runs a collector again.
 func (f *Finalization) publishArchive(ctx context.Context, directory string, m *finalizationManifest, collected archiveCollection) {
+	m.Archive.ClusterClosed = new(bool)
 	if collected.diagnostics != nil {
-		m.Archive.ClusterClosed = collected.diagnostics.Closed
+		*m.Archive.ClusterClosed = collected.diagnostics.Closed
 		m.Files = append(m.Files, f.writeReport(directory, "diagnostics.json", collected.diagnostics))
 	}
 	if collected.crash != nil {
-		m.Archive.ClusterClosed = m.Archive.ClusterClosed || collected.crash.Closed
+		*m.Archive.ClusterClosed = *m.Archive.ClusterClosed || collected.crash.Closed
 		m.Files = append(m.Files, f.writeReport(directory, "crash-metadata.json", collected.crash))
 	}
 	if collected.kernelClients != nil {
@@ -825,11 +833,16 @@ func (f *Finalization) writeManifest(run *finalizationRun) error {
 	if err != nil {
 		return err
 	}
-	temporary := filepath.Join(run.directory, ".manifest.json.tmp")
-	if err := f.writeFile(temporary, append(data, '\n')); err != nil {
+	return f.publishManifest(run.directory, append(data, '\n'))
+}
+
+func (f *Finalization) publishManifest(directory string, data []byte) error {
+	temporary := filepath.Join(directory, ".manifest.json.tmp")
+	defer os.Remove(temporary)
+	if err := f.writeFile(temporary, data); err != nil {
 		return err
 	}
-	return os.Rename(temporary, filepath.Join(run.directory, "manifest.json"))
+	return os.Rename(temporary, filepath.Join(directory, "manifest.json"))
 }
 
 // archiveDirectory creates a new directory for this archive: under
@@ -909,6 +922,10 @@ type finalizationManifest struct {
 	// DebugWindows are the registered debug level windows, one per
 	// registration, each with an archive-phase and a final receipt copy.
 	DebugWindows        []finalizationDebugWindow `json:"debug_windows"`
+	FieldsTruncated     int                       `json:"fields_truncated,omitempty"`
+	ChecksOmitted       int                       `json:"checks_omitted,omitempty"`
+	CapturesOmitted     int                       `json:"captures_omitted,omitempty"`
+	CleanupsOmitted     int                       `json:"cleanups_omitted,omitempty"`
 	DebugWindowsOmitted int                       `json:"debug_windows_omitted,omitempty"`
 	Termination         *finalizationOutcome      `json:"termination,omitempty"`
 	// Final means that the cleanups and Terminate have finished and their
@@ -954,13 +971,16 @@ type finalizationTrigger struct {
 	// panicked or ended its goroutine.
 	CaptureFailed          bool `json:"capture_failed,omitempty"`
 	CleanupReportedFailure bool `json:"cleanup_reported_failure"`
+	// TerminationFailed identifies only a first failure during Terminate.
+	TerminationFailed bool `json:"termination_failed,omitempty"`
 }
 
 type finalizationOutcome struct {
-	Name       string    `json:"name"`
-	StartedAt  time.Time `json:"started_at"`
-	FinishedAt time.Time `json:"finished_at"`
-	Error      string    `json:"error,omitempty"`
+	Name           string    `json:"name"`
+	StartedAt      time.Time `json:"started_at"`
+	FinishedAt     time.Time `json:"finished_at"`
+	Error          string    `json:"error,omitempty"`
+	ErrorTruncated bool      `json:"error_truncated,omitempty"`
 	// FailedTest means that the test was passing before the step and had
 	// failed after it.
 	FailedTest bool `json:"failed_test"`
@@ -973,7 +993,7 @@ type finalizationArchive struct {
 	Timeout       string    `json:"timeout,omitempty"`
 	StartedAt     time.Time `json:"started_at"`
 	FinishedAt    time.Time `json:"finished_at"`
-	ClusterClosed bool      `json:"cluster_closed"`
+	ClusterClosed *bool     `json:"cluster_closed"`
 	Complete      bool      `json:"complete"`
 	Error         string    `json:"error,omitempty"`
 }
@@ -981,8 +1001,8 @@ type finalizationArchive struct {
 type finalizationCollector struct {
 	Name          string                           `json:"name"`
 	File          string                           `json:"file"`
-	StartedAt     time.Time                        `json:"started_at"`
-	FinishedAt    time.Time                        `json:"finished_at"`
+	StartedAt     *time.Time                       `json:"started_at"`
+	FinishedAt    *time.Time                       `json:"finished_at"`
 	Reported      bool                             `json:"reported"`
 	Complete      bool                             `json:"complete"`
 	Error         string                           `json:"error,omitempty"`

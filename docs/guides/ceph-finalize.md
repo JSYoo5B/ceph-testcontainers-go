@@ -54,6 +54,8 @@ finalization.Check("pool still clean", observer.WaitForClean)
   `Terminate`. A check or a capture settlement that fails the test triggers
   the archive too; a cleanup that fails when nothing had failed before
   triggers an archive of what still runs.
+  If Terminate fails first, Archive writes only a bounded manifest in a separate directory.
+  No collector runs after termination, and a failed earlier archive attempt is never retried as this record.
 - Test cleanups registered after `TerminateOnCleanup` run before all of this,
   as Go runs cleanups last-in first-out. Route the removal of clients the
   archive should see through `Cleanup`.
@@ -68,7 +70,7 @@ finalization.Check("pool still clean", observer.WaitForClean)
   records a step failure or an incomplete archive even if it returns nil.
   The archive budget includes preparation, collection and snapshot writes;
   the final manifest rewrite after termination is outside that budget.
-- The archive holds a manifest and the reports of `diagnostics.Collect` and
+- The pre-termination archive holds a manifest and the reports of `diagnostics.Collect` and
   `diagnostics.CollectCrashMetadata`, configured through `Config.Diagnostics`
   and `Config.CrashMetadata`, plus verification and capture reports. With a
   target registered through `CollectKernelClient`, it also holds

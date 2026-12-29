@@ -421,8 +421,8 @@ lines and new crashes against expected events. See [post-test checks](ceph-final
 
 ### The failure archive
 
-A passing test collects and writes nothing. In a failed test, the archive
-runs `diagnostics.Collect`, `diagnostics.CollectCrashMetadata` and, for registered kernel
+A passing finalization collects and writes nothing.
+When a failure precedes termination, the archive runs `diagnostics.Collect`, `diagnostics.CollectCrashMetadata` and, for registered kernel
 client fixtures, `diagnostics.CollectKernelClients` at the same time, within
 the cooperative `ArchiveTimeout` budget, and writes each report it gets even when the collector
 returned an error, so a failed query or container leaves the rest. It writes
@@ -467,6 +467,23 @@ archive is first written while the cluster runs; after the cleanups and
 `Terminate`, the manifest is replaced with their outcomes and `final` set.
 Nothing is collected again after termination. The manifest records the
 archive's directory name, not its host path.
+
+If the first failure occurs in `Terminate`, including a panic or a nil return after its budget, the directory contains only `manifest.json`.
+The phase is `after-termination` and `trigger.termination_failed` identifies the first cause.
+The manifest is final with `archive.complete` false.
+Collector errors explain why no reads were attempted, and collector times and `archive.cluster_closed` are null.
+The state of remaining resources is unknown.
+A termination error alone cannot establish a leak or successful removal.
+Check the engine independently for owned containers, networks and volumes.
+
+This record is at most 1 MiB encoded, including the newline.
+It reserves the redacted termination outcome (up to 64 KiB of text, with `error_truncated` when cut) before fitting step histories.
+The fields `checks_omitted`, `captures_omitted`, `cleanups_omitted` and `debug_windows_omitted` count omitted entries when nonzero.
+The optional `fields_truncated` counts test and provenance fields cut at 512 bytes.
+No debug receipts, capture bytes or verification reports are copied into this record.
+It uses the same directory and retention rules as the ordinary archive, outside the collection budget.
+An earlier ordinary archive attempt, even one that could not create a directory, prevents this fallback.
+On a shared test the next finalization sees the failure and can take its own ordinary snapshot.
 
 A test that `go test -timeout` ends runs no cleanup: Go panics and exits, and
 the containers stay until Ryuk removes them. So with `Archive` and a test

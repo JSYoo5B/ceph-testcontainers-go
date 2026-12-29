@@ -152,9 +152,21 @@ Each job saves an artifact with its own name, such as `20.2.6 rgw sync`.
 It holds `results.json` with the result and time of every test.
 If image preparation stops the job, `results.json` contains a `preparation_error` and an empty `results` object so Periodic counts no tests as run.
 A failed test that archives its cluster (`finalize.TerminateOnCleanup` with `Archive`) also leaves
-its files there, under `_artifacts/<package>/<test>/`: diagnostics, crash
-metadata and a manifest that says what was collected. Nothing is archived when
-the runner is lost or the job is cancelled.
+its files in a directory below `_artifacts/`.
+Use the manifest's test and execution identity to identify it.
+An ordinary snapshot includes diagnostics and crash metadata when available.
+A [first failure in termination](../guides/ceph-operations.md#the-failure-archive) leaves only a final, incomplete manifest.
+A storage failure can leave no manifest.
+Runner loss or cancellation can prevent collection or upload.
+
+The job passes `-artifacts` for local retention.
+Confirm delivery by downloading the artifact of the intended job and attempt.
+Run `python3 .github/scripts/archive_audit.py DIRECTORY` on the directory containing each manifest.
+Check `evidence_complete` separately from `termination_failed` and `cleanup_failed`.
+For the deliberately failing manual test selected alone, run `python3 .github/scripts/failed_archive_proof.py JOB` on the download containing `results.json` and `_artifacts`.
+It checks both controlled failures and their retained reports.
+Neither command establishes source provenance, changes the failed verdict or proves that Docker resources were removed.
+Check the job output and the engine separately for leftovers.
 
 ## Releases, images and network modes
 
