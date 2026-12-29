@@ -80,6 +80,12 @@ const (
 	// CapabilityRGWTopicTransportMessage reports the reason for refusing
 	// cleartext endpoint credentials in the CreateTopic error response.
 	CapabilityRGWTopicTransportMessage capabilityID = "RGW CreateTopic secure transport error message"
+	// CapabilityRGWTopicInvalidArgument selects the S3 error code for
+	// invalid topic arguments. Quincy retains the IAM handler's error map.
+	CapabilityRGWTopicInvalidArgument capabilityID = "RGW CreateTopic returns InvalidArgument"
+	// CapabilityRGWNotificationCleartext permits opting in to sending
+	// endpoint credentials over HTTP.
+	CapabilityRGWNotificationCleartext capabilityID = "rgw_allow_notification_secrets_in_cleartext"
 	// CapabilityRGWQueue selects the persistent queue reader.
 	CapabilityRGWQueue capabilityID = "persistent topic queue statistics"
 	// CapabilityRGWPending selects topic dump for pending notification samples,
@@ -346,6 +352,16 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 		ID:       CapabilityRGWTopicTransportMessage,
 		Releases: map[int]bool{19: true, 20: true, 21: true},
 		Observed: reefNone().quincy(false),
+	},
+	CapabilityRGWTopicInvalidArgument: {
+		ID:       CapabilityRGWTopicInvalidArgument,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: reefAll().quincy(false),
+	},
+	CapabilityRGWNotificationCleartext: {
+		ID:       CapabilityRGWNotificationCleartext,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: reefAll().quincy(false),
 	},
 	CapabilityRGWQueue: {
 		ID:       CapabilityRGWQueue,

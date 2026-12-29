@@ -120,6 +120,12 @@ func TestReleaseCapabilityTable(t *testing.T) {
 					t.Fatalf("%s inferred %s", id, version)
 				}
 			}
+		case harness.CapabilityRGWTopicInvalidArgument, harness.CapabilityRGWNotificationCleartext:
+			for _, version := range []string{"18.2.0", "18.2.1", "18.2.2", "18.2.4", "18.2.5", "18.2.6", "18.2.7", "18.2.8", "19.2.0", "20.2.6", "21.2.2"} {
+				if got, err := harness.ClassifyRelease(row, version); err != nil || !got {
+					t.Fatalf("%s on %s: got %v, %v, want true", id, version, got, err)
+				}
+			}
 		case harness.CapabilityRGWPolicyDeleteNoContent, harness.CapabilityCephFSPausePurging, harness.CapabilityPGUpmapPrimary, harness.CapabilityCephFSStandbyIsolation, harness.CapabilityCephFSQuiesce, harness.CapabilityCephFSMkdirNotDir:
 			want := id != harness.CapabilityCephFSQuiesce && id != harness.CapabilityCephFSMkdirNotDir
 			if got, err := harness.ClassifyRelease(row, "18.2.8"); err != nil || got != want {
