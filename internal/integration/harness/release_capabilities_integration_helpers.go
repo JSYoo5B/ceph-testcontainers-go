@@ -94,9 +94,9 @@ const (
 	// stores the policy and never applies it.
 	CapabilityRGWUserRateLimit capabilityID = "RGW user-scope rate limits"
 	// CapabilityAlertsRecipientList is a comma-separated
-	// mgr/alerts/smtp_destination delivered as one SMTP envelope recipient
-	// per address. Quincy 17.2.8, Reef and Ceph 19 pass the whole
-	// value to smtplib as one recipient.
+	// mgr/alerts/smtp_destination split by the module before sendmail.
+	// On Quincy, Reef and Squid the MGR image's Python parser formats
+	// the unsplit string as a single envelope recipient.
 	CapabilityAlertsRecipientList capabilityID = "mgr/alerts/smtp_destination recipient lists"
 	// CapabilityCephFSStandbyIsolation prevents cross-filesystem standby takeover.
 	CapabilityCephFSStandbyIsolation capabilityID = "refuse_standby_for_another_fs"
@@ -436,8 +436,8 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 	},
 	CapabilityAlertsRecipientList: {
 		ID: CapabilityAlertsRecipientList,
-		// The To header preserves the list on every release. Only the SMTP
-		// envelope reveals whether the module sent separate RCPT TO commands.
+		// The To header preserves the list even when the SMTP envelope
+		// contains only its first address.
 		Observed: reefNone().quincy(false),
 		Releases: map[int]bool{19: false, 20: true, 21: true},
 	},

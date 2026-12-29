@@ -72,3 +72,38 @@ func TestAlertMessageSections(t *testing.T) {
 		}
 	}
 }
+
+func TestAlertListDestination(t *testing.T) {
+	const header = "sut-a@fixture.test,sut-b@fixture.test"
+	const first = "<sut-a@fixture.test>"
+	const whole = "<sut-a@fixture.test,sut-b@fixture.test>"
+	cases := []struct {
+		name   string
+		split  bool
+		quoted string
+		to     []string
+	}{
+		{"module splits", true, "", []string{first, "<sut-b@fixture.test>"}},
+		{"legacy parser", false, first, []string{first}},
+		{"strict parser", false, whole, []string{whole}},
+	}
+	for _, tc := range cases {
+		want, err := alertListDestination(tc.split, tc.quoted)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, got := range cases {
+			for _, to := range []string{header, "sut-a@fixture.test", ""} {
+				message := alertMessage{Headers: map[string]string{"To": to}}
+				if want.matches(smtpRecord{To: got.to}, message) != (tc.name == got.name && to == header) {
+					t.Errorf("%s: wrong verdict for envelope %v with To %q", tc.name, got.to, to)
+				}
+			}
+		}
+	}
+	for _, invalid := range []string{"", "<sut-b@fixture.test>", header} {
+		if _, err := alertListDestination(false, invalid); err == nil {
+			t.Errorf("accepted unknown quoteaddr result %q", invalid)
+		}
+	}
+}

@@ -471,24 +471,22 @@ enableModule(t, ctx, cluster, "alerts")
 _ = sink // read the receiver's records with run(ctx, sink, ...)
 ```
 
-Ceph 20 and later split a comma-separated `smtp_destination` into one
-envelope recipient per address. Quincy 17.2.8, Reef 18.2.8 and Ceph 19 send the
-entire list as one envelope recipient, including the comma. Use a single
-destination on those builds for delivery to a mailbox. To test list
-handling, compare the receiver's `RCPT TO` records with the expected
-recipients below. The `To` header contains the original list in both cases.
+Check the full `To` header and the SMTP envelope separately.
+The header keeps the configured list even when only the first address receives mail.
+Ceph 20 and later split the list and send one `RCPT TO` per address.
+Quincy, Reef and Squid pass the unsplit string to Python's `smtplib`.
+Use a single destination on those releases for delivery to a mailbox.
 
-```go
-facts, err := ceph.FactsOf(cluster)
-if err != nil {
-	t.Fatal(err)
-}
-recipients := []string{"sut-a@fixture.test", "sut-b@fixture.test"}
-if facts.CephVersion == "17.2.8" || facts.CephVersion == "18.2.8" || strings.HasPrefix(facts.CephVersion, "19.") {
-	recipients = []string{"sut-a@fixture.test,sut-b@fixture.test"}
-}
-t.Logf("expected envelope recipients: %v", recipients)
+To test list handling on a release that passes the unsplit string, run this command in the sending MGR container.
+Even images reporting the same Python version can have different address parsers.
+
+```sh
+python3 -c 'import smtplib; print(smtplib.quoteaddr("sut-a@fixture.test,sut-b@fixture.test"))'
 ```
+
+Expect exactly one `RCPT TO` with the value the command printed.
+The legacy parser gives `<sut-a@fixture.test>`, while the strict parser makes `quoteaddr` keep `<sut-a@fixture.test,sut-b@fixture.test>` as one recipient.
+Check a single destination separately to verify delivery to the intended address.
 
 Have the receiver expose a test helper `received(section, code string) bool` that checks messages recorded since this test began.
 Match the code in the named section of the parsed body so that a detail line cannot satisfy the check.
