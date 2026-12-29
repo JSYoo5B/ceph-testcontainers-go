@@ -180,11 +180,12 @@ func (b observedBuilds) quincyFrom(first int) observedBuilds {
 	return b
 }
 
-// squidUntil enables the capability through the given stable Squid patch.
+// throughPatch enables the capability from major.2.0 through major.2.last.
 // Later patches use the major release row.
-func (b observedBuilds) squidUntil(last int) observedBuilds {
+func (b observedBuilds) throughPatch(major, last int) observedBuilds {
+	prefix := strconv.Itoa(major) + ".2."
 	for patch := 0; patch <= last; patch++ {
-		b["19.2."+strconv.Itoa(patch)] = true
+		b[prefix+strconv.Itoa(patch)] = true
 	}
 	return b
 }
@@ -288,11 +289,11 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 		Observed: reefNone().quincy(false),
 	},
 	CapabilityManagerDenialWithMethods: {
-		// MonConnection::handle_auth_bad_method first includes the error
-		// at the default log level for matching methods in Squid 19.2.6.
+		// For matching methods, MonConnection::handle_auth_bad_method first
+		// logs the error by default in Squid 19.2.6 and Tentacle 20.2.4.
 		ID:       CapabilityManagerDenialWithMethods,
 		Releases: map[int]bool{19: false, 20: false, 21: false},
-		Observed: reefAll().quincy(true).squidUntil(5),
+		Observed: reefAll().quincy(true).throughPatch(19, 5).throughPatch(20, 3),
 	},
 	CapabilityRGWAccounts: {
 		ID:       CapabilityRGWAccounts,
