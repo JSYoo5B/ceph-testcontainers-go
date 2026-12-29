@@ -24,6 +24,7 @@ import os
 import re
 import subprocess
 import sys
+from urllib.parse import quote
 
 import tests
 
@@ -145,12 +146,19 @@ def required_items(number):
     return requirements(api("issues/%d/comments?per_page=100" % number), refused)
 
 
+def required_on(sha, number):
+    """What this pull request requires, and every other open one with the same
+    head: a status belongs to the commit, so they share the gate."""
+    same = {pull["number"] for pull in api("pulls?state=open&per_page=100") if pull["head"]["sha"] == sha}
+    return list(dict.fromkeys(item for each in sorted(same | {number}) for item in required_items(each)))
+
+
 def publish_gate(number):
     """Set the gate, then look again: another command may have changed it meanwhile."""
     published = None
     while True:
         sha = api("pulls/%d" % number)["head"]["sha"]
-        current = (sha, *verdict(required_items(number), item_states(sha)))
+        current = (sha, *verdict(required_on(sha, number), item_states(sha)))
         if current == published:
             return
         set_status(sha, GATE, *current[1:], url=pull_url(number))
@@ -276,11 +284,12 @@ def main(argv=None):
     commands = parser.add_subparsers(dest="command", required=True)
     child = commands.add_parser("accept", help="validate the comment and plan its runs")
     child.add_argument("--head-directory", required=True, help="checkout of the pull request, read as data")
-    for name in ("current", "finish", "push"):
+    child = commands.add_parser("push", help="give the pull requests of a branch their gate again")
+    child.add_argument("--head", required=True, help="owner:branch")
+    for name in ("current", "finish"):
         child = commands.add_parser(name)
         child.add_argument("--pull", type=int, required=True)
-        if name != "push":
-            child.add_argument("--sha", required=True)
+        child.add_argument("--sha", required=True)
         if name == "finish":
             child.add_argument("--statuses", required=True)
     args = parser.parse_args(argv)
@@ -293,8 +302,10 @@ def main(argv=None):
     elif args.command == "finish":
         finish(args.pull, args.sha, json.loads(args.statuses))
     else:
-        publish_gate(args.pull)
-        cancel_superseded(args.pull)
+        # The event names no pull request of a fork, so look them up by branch.
+        for pull in api("pulls?state=open&per_page=100&head=" + quote(args.head, safe="")):
+            publish_gate(pull["number"])
+            cancel_superseded(pull["number"])
     return 0
 
 
