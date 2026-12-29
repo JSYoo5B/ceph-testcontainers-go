@@ -168,7 +168,7 @@ func runRGWS3ClientFeatures(t *testing.T, host bool) {
 		t.Fatal("bucket policy permitted wrong bytes")
 	}
 	req(reader, http.MethodPut, bucket+"/denied-write", []byte("policy excludes write"), nil, http.StatusForbidden)
-	// Quincy reports a successful policy deletion as 200.
+	// Only DeleteBucketPolicy returns 200 on Quincy, early Reef and early Squid.
 	deleted := http.StatusNoContent
 	if !harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityRGWPolicyDeleteNoContent) {
 		deleted = http.StatusOK

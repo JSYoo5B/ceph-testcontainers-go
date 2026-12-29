@@ -279,9 +279,10 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 		Observed: reefNone().quincy(false),
 	},
 	CapabilityRGWPolicyDeleteNoContent: {
-		ID:       CapabilityRGWPolicyDeleteNoContent,
-		Releases: map[int]bool{19: true, 20: true, 21: true},
-		Observed: reefFrom(5).quincy(false),
+		ID:         CapabilityRGWPolicyDeleteNoContent,
+		FirstPatch: map[int]int{19: 3},
+		Releases:   map[int]bool{19: true, 20: true, 21: true},
+		Observed:   reefFrom(5).quincy(false),
 	},
 	CapabilityRGWUpdateThumbprint: {
 		ID:       CapabilityRGWUpdateThumbprint,
