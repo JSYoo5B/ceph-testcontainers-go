@@ -95,6 +95,9 @@ decides, even when an earlier one ends after it.
 A new push cancels the `/ci` runs of earlier commits and keeps the
 requirements, so use `/ci retry` when the change is ready.
 
+GitHub keeps this status on the commit. Open pull requests with the same newest
+commit therefore share it, and each waits for what any of them requires.
+
 What is required is read from the comments themselves, in order. There is no
 other record, so deleting or editing a command changes what is required.
 
@@ -255,6 +258,9 @@ Its security alerts on the default branch also need the
 `test_workflows.py` checks the rules that keep CI cheap and safe:
 
 - No workflow has a `push` trigger or starts when a pull request is merged.
+- No workflow uses `pull_request_target`, which GitHub blocks in public
+  repositories by default. `ci-command.yml` learns of a new commit from the
+  start of Code checks.
 - Only Periodic saves the Go module and build caches, from the default branch.
   Every other job restores them. A saved cache is replaced once a week.
 - `ci-command.yml` and `structural-review.yml` hold write permissions and run

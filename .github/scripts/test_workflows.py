@@ -90,9 +90,19 @@ class Rules(unittest.TestCase):
                 self.assertNotRegex(text, r"actions/cache@|cache: true")
                 self.assertLessEqual(set(re.findall(r"cache-mode: (.*)", text)), {"read"})
 
+    def test_every_commit_of_a_pull_request_gets_the_gate(self):
+        # GitHub starts nothing on pull_request_target in a public repository,
+        # so the gate follows a workflow that every pull request starts.
+        for name, text in WORKFLOWS.items():
+            self.assertNotIn("pull_request_target", triggers(text), name)
+        text = WORKFLOWS["ci-command.yml"]
+        self.assertIn("  workflow_run:\n    workflows: [Code checks]\n    types: [requested]\n", text)
+        self.assertTrue(WORKFLOWS["code.yml"].startswith("name: Code checks\n"))
+        self.assertIn("ci_command.py push --head", jobs(text)["push"])
+
     def test_privileged_workflows_never_run_the_pull_request(self):
         for name, text in WORKFLOWS.items():
-            if not triggers(text) & {"issue_comment", "pull_request_target", "workflow_run"}:
+            if not triggers(text) & {"issue_comment", "workflow_run"}:
                 continue
             for job, body in jobs(text).items():
                 with self.subTest(name + " " + job):
@@ -116,7 +126,7 @@ class Rules(unittest.TestCase):
 
     def test_ci_command_finds_the_names_it_looks_for(self):
         text = WORKFLOWS["ci-command.yml"]
-        self.assertIn('run-name: "#${{ github.event.issue.number || github.event.pull_request.number }}"', text)
+        self.assertIn("run-name: ${{ github.event.issue.number && format('#{0}', github.event.issue.number) ||", text)
         self.assertIn("name: Commit ${{ needs.accept.outputs.sha }}\n", text)
         self.assertIn("    name: ${{ matrix.job.title }}\n", jobs(text)["run"])
 
