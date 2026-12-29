@@ -136,20 +136,22 @@ python3 .github/scripts/tests.py run TestRGWS3 --release 19.2.8
 
 | Message | Meaning |
 | --- | --- |
-| `TestX failed` | An assertion failed. Read the output from the first error. |
+| `TestX failed` | Go reported a failure. Check the first error to see how far setup got. |
+| `TestX failed during Ryuk startup` | The failed test reported a Testcontainers reaper startup error. Check the output before attributing the failure to a Ceph assertion. |
 | `TestX did not finish` | The process ended first: a panic, a timeout or a cancelled job. |
 | `left behind: container ...` | The tests passed, but something was still there a minute later. |
 | `skipped TestX: ...` | The runner lacks something, such as a kernel module. |
-| `cannot pull ...` | The registry did not answer four times. Run the job again. |
+| `Image preparation failed, go test did not run` | Check the image reference and the preparation log. A `cannot pull` error means all four pull attempts failed. |
 
 Run a failed job again only to learn whether the failure repeats. A test that
 passes on the second attempt is flaky and needs an issue.
 
 ### Failure archives
 
-Each job saves an artifact with its own name, such as `20.2.6 rgw sync`. It
-holds `results.json` with the result and time of every test. A failed test that
-archives its cluster (`finalize.TerminateOnCleanup` with `Archive`) also leaves
+Each job saves an artifact with its own name, such as `20.2.6 rgw sync`.
+It holds `results.json` with the result and time of every test.
+If image preparation stops the job, `results.json` contains a `preparation_error` and an empty `results` object so Periodic counts no tests as run.
+A failed test that archives its cluster (`finalize.TerminateOnCleanup` with `Archive`) also leaves
 its files there, under `_artifacts/<package>/<test>/`: diagnostics, crash
 metadata and a manifest that says what was collected. Nothing is archived when
 the runner is lost or the job is cancelled.
