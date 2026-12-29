@@ -23,10 +23,13 @@ tested. The rules are written in `.github/scripts/git_flow.py`.
 
 ## Select and correct a candidate
 
-A separate release branch is unnecessary. A promotion pull request identifies
-the reviewed head, the target and the tested merge. While it is open, only
-corrections that block the release merge to develop, so features for the next
-version wait until publication.
+Both `Release tests` and the evidence command require the source of a promotion
+to be `develop` of this repository. A fork's `develop` does not qualify.
+Patch pull requests to `support/X.Y` can use ordinary topic branches.
+
+A promotion pull request identifies the reviewed head, the target and the
+tested merge. While it is open, only corrections that block the release merge
+to develop, so features for the next version wait until publication.
 
 1. Review the intended develop tip and main tip as full SHAs. Open the promotion
    PR with `gh pr create --base main --head develop --title '<version> candidate'
@@ -126,9 +129,11 @@ It requires that the commit is the tip of the branch and the merge of one pull
 request, that the newest runs for that pull request and target passed every
 required job and every topic on every supported release, and that the tree they
 tested is the tree of the merge. A run for another pull request or target with
-the same head does not count. If `main` moved after the last run, the trees
-differ and the command refuses. Merge `main` into `develop` then
-and promote again. Review failed attempts under
+the same head does not count. The command skips a newer run only if its
+`Tested tree` note identifies another pull request. A missing or ambiguous
+note, including a cancellation before the note, stops qualification. If
+`main` moved after the last run, the trees differ and the command refuses.
+Merge `main` into `develop` then and promote again. Review failed attempts under
 [Preparing a release](releasing.md).
 
 Publication needs separate authorization. Tag the literal qualified SHA and

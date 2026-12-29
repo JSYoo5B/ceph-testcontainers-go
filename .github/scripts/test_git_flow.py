@@ -62,7 +62,8 @@ class Rules(unittest.TestCase):
 class Evidence(unittest.TestCase):
     def setUp(self):
         self.tree, self.tip, self.parents, self.here = TREE, SHA, ["d" * 40, HEAD], TREE
-        self.pull = {"number": 5, "merged_at": "now", "merge_commit_sha": SHA, "base": {"ref": "main"}, "head": {"sha": HEAD}}
+        self.pull = {"number": 5, "merged_at": "now", "merge_commit_sha": SHA, "base": {"ref": "main"},
+                     "head": {"sha": HEAD, "ref": "develop", "repo": {"full_name": git_flow.REPO}}}
         self.runs = []
         self.code = self.add("code.yml", git_flow.CODE)
         self.tests = self.add("tests.yml", ["Plan", git_flow.RELEASE, *git_flow.release_jobs()])
@@ -100,6 +101,7 @@ class Evidence(unittest.TestCase):
 
     def test_a_patch_of_a_maintenance_line_has_evidence_too(self):
         self.pull["base"]["ref"] = "support/1.2"
+        self.pull["head"]["ref"] = "fix/patch"
         for run in self.runs:
             run["note"] = TREE + " for #5 into support/1.2"
         self.check("support/1.2")
@@ -125,8 +127,20 @@ class Evidence(unittest.TestCase):
         self.refused("tests.yml did not run on .* for #5 into main")
 
     def test_a_pull_request_that_was_tested_for_another_target_is_refused(self):
-        self.tests["note"] = TREE + " for #5 into develop"
+        self.add("tests.yml", self.tests["jobs"], "#5 into develop")
         self.refused("tests.yml did not run on .* for #5 into main")
+
+    def test_only_develop_of_this_repository_can_be_promoted(self):
+        for branch, repo in (("topic", git_flow.REPO), ("develop", "fork/r"), ("develop", None)):
+            with self.subTest(branch=branch, repo=repo):
+                self.pull["head"].update(ref=branch, repo={"full_name": repo} if repo else None)
+                self.refused("develop")
+
+    def test_a_newer_unidentified_run_cannot_be_passed_over(self):
+        for jobs, note in (([], ""), (["Plan"], ""), (["Plan"], "unknown")):
+            with self.subTest(jobs=jobs, note=note):
+                self.add("tests.yml", jobs, conclusion="cancelled")["note"] = note
+                self.refused("tests.yml")
 
     def test_a_run_without_a_note_is_refused(self):
         self.code["note"] = ""

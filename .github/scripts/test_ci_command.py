@@ -1,5 +1,6 @@
 import json
 import os
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -17,17 +18,19 @@ class GitHub:
         self.sha, self.repository = sha, "o/r"
         self.comments, self.reactions, self.statuses, self.jobs, self.runs = [], {}, [], {}, []
         self.cancelled = []
+        self.edited = set()
         self.others = {}  # number: (head, comments) of more open pull requests
         self.newest_first = True
 
     def comment(self, body, association="OWNER", user="User"):
-        self.comments.append({"id": len(self.comments) + 1, "body": body, "author_association": association,
-                              "user": {"type": user}, "reactions": {"confused": 0}})
+        number = len(self.comments) + 1
+        self.comments.append({"id": number, "node_id": str(number), "body": body, "author_association": association,
+                              "user": {"type": user}, "reactions": {"confused": 0, "eyes": 0}})
         return self.comments[-1]
 
-    def react(self, comment, login=ci.BOT):
-        self.reactions.setdefault(comment["id"], []).append({"user": {"login": login}, "content": "confused"})
-        comment["reactions"]["confused"] += 1
+    def react(self, comment, login=ci.BOT, content="confused"):
+        self.reactions.setdefault(comment["id"], []).append({"user": {"login": login}, "content": content})
+        comment["reactions"][content] += 1
 
     def __call__(self, path, method="GET", **fields):
         path, _, query = path.partition("?")
@@ -48,7 +51,7 @@ class GitHub:
             if path == "issues/7/comments":
                 return list(self.comments)
             if path.endswith("/reactions"):
-                return self.reactions.get(int(parts[2]), [])
+                return [r for r in self.reactions.get(int(parts[2]), []) if query == "content=" + r["content"]]
             if path.endswith("/statuses"):
                 return [status for status in reversed(self.statuses) if status["sha"] == parts[1]]
             if path.endswith("/runs"):
@@ -59,10 +62,17 @@ class GitHub:
             return self.comment(fields["body"], "NONE", "Bot") and None
         elif path.endswith("/reactions"):
             comment = self.comments[int(parts[2]) - 1]
-            return self.react(comment) if fields["content"] == "confused" else None
+            return self.react(comment, content=fields["content"])
         elif path.endswith("/cancel"):
             return self.cancelled.append(int(parts[2]))
         raise AssertionError((method, path))
+
+    def graphql(self, command, *, input, **options):
+        if command != ["gh", "api", "graphql", "--input", "-"]:
+            raise AssertionError(command)
+        ids = json.loads(input)["variables"]["ids"]
+        nodes = [{"lastEditedAt": "now" if int(node) in self.edited else None} for node in ids]
+        return subprocess.CompletedProcess(command, 0, json.dumps({"data": {"nodes": nodes}}))
 
     def jobs_of(self, run):
         return self.jobs.get(run, [])
@@ -76,6 +86,7 @@ class Case(unittest.TestCase):
     def setUp(self):
         self.github, self.outputs = GitHub(), {}
         for patch in (mock.patch.object(ci, "api", self.github),
+                      mock.patch.object(ci.subprocess, "run", lambda *a, **kw: self.github.graphql(*a, **kw)),
                       mock.patch.object(ci, "checked_out", lambda directory: self.github.sha),
                       mock.patch.object(ci, "all_jobs", lambda run: self.github.jobs_of(int(run))),
                       mock.patch.object(ci.tests, "write_output", self.outputs.__setitem__),
@@ -92,7 +103,7 @@ class Case(unittest.TestCase):
         os.environ["GITHUB_RUN_ID"] = str(self.run_id)
         event = {"comment": self.github.comment(body, association), "issue": {"number": 7}}
         ci.accept(event, ci.tests.ROOT)
-        return json.loads(self.outputs.get("statuses", "[]"))
+        return list(json.loads(self.outputs.get("statuses", "{}")))
 
     def finish(self, results, sha=None, run=None, status=ci.REQUIRE):
         """End a run, the last one by default, whose items had these job conclusions."""
@@ -100,7 +111,9 @@ class Case(unittest.TestCase):
         self.github.jobs[run] = [{"name": "%s / x %d" % (item, number), "conclusion": conclusion}
                                  for item, conclusions in results.items() for number, conclusion in enumerate(conclusions)]
         with mock.patch.dict(os.environ, {"GITHUB_RUN_ID": str(run)}):
-            ci.finish(7, sha or self.github.sha, [status + item for item in results])
+            plans = {status + item: ["%s / x %d" % (item, i) for i in range(len(values))]
+                     for item, values in results.items()}
+            ci.finish(7, sha or self.github.sha, plans)
 
     def push(self, sha=NEW):
         self.github.sha = sha
@@ -122,8 +135,119 @@ class Parse(unittest.TestCase):
             with self.subTest(body), self.assertRaises(ValueError):
                 ci.parse(body)
 
+    def test_command_after_a_longer_closing_fence(self):
+        self.assertEqual(ci.parse("```sh\n/ci drop rbd\n ````\n/ci retry"), [("retry", [])])
+
+    def test_text_edits_come_from_graphql_even_with_identical_timestamps(self):
+        comments = [{"id": i, "node_id": str(i), "created_at": "now", "updated_at": "now"} for i in range(2)]
+        comments[0]["updated_at"] = "later"  # hidden
+        nodes = [{"lastEditedAt": None}, {"lastEditedAt": "now"}]
+        with mock.patch.object(ci.subprocess, "run") as query:
+            query.return_value.stdout = json.dumps({"data": {"nodes": nodes}})
+            self.assertEqual(ci.edited_ids(comments), {1})
+            self.assertEqual(json.loads(query.call_args.kwargs["input"])["variables"]["ids"], ["0", "1"])
+            query.return_value.stdout = json.dumps({"errors": [{}], "data": {"nodes": nodes}})
+            with self.assertRaises(RuntimeError):
+                ci.edited_ids(comments)
+
 
 class Gate(Case):
+    def test_finish_needs_each_planned_title(self):
+        self.say("/ci require rbd TestRGWS3")
+        titles = [job["title"] for job in json.loads(self.outputs["jobs"])]
+        rbd = [title for title in titles if title.startswith("rbd on ")]
+        other = [title for title in titles if title not in rbd]
+        self.assertGreater(len(rbd), 1)
+        for listed in (rbd[:1], rbd[:-1] + [rbd[0]], rbd[:-1] + ["rbd on " + DEFAULT + " / unexpected"], rbd):
+            with self.subTest(listed=listed):
+                self.github.jobs[self.run_id] = [{"name": title, "conclusion": "success"} for title in listed + other]
+                ci.main(["finish", "--pull", "7", "--sha", OLD, "--statuses", self.outputs["statuses"]])
+                self.assertEqual(self.github.state(ci.REQUIRE + "TestRGWS3 on " + DEFAULT), "success")
+                self.assertEqual(self.github.state(), "success" if listed == rbd else "failure")
+
+    def test_drop_checks_every_item_before_accepting_any(self):
+        self.say("/ci require rbd")
+        self.say("/ci drop rbd typo")
+        self.assertEqual(self.github.state(), "pending")
+        self.assertIn("not required", self.github.comments[-1]["body"])
+        self.say("/ci drop rbd\n/ci run typo")
+        self.assertEqual(self.github.state(), "pending")
+        with mock.patch.object(ci.tests, "find_tests", return_value={}):
+            self.say("/ci drop rbd")
+        self.assertEqual(self.github.state(), "success")
+
+    def test_only_an_accepted_drop_counts(self):
+        self.say("/ci require rbd")
+        drop = self.github.comment("/ci drop rbd\n/ci run typo")
+        self.github.react(drop, login="someone", content="eyes")
+        ci.publish_gate(7)
+        self.assertEqual(self.github.state(), "pending")
+        self.github.edited.add(drop["id"])
+        ci.publish_gate(7)
+        self.assertEqual(self.github.state(), "error")
+
+    def test_edit_and_deletion_recompute_even_after_the_command_disappears(self):
+        self.say("/ci require rbd")
+        self.say("/ci drop rbd")
+        drop = self.github.comments[-1]
+        self.assertEqual(self.github.state(), "success")
+        drop["updated_at"] = "later"  # hidden, no text edit
+        ci.publish_gate(7)
+        self.assertEqual(self.github.state(), "success")
+        self.github.edited.add(drop["id"])
+        for body in ("/ci drop rbd\n/ci run typo", "removed"):
+            drop["body"] = body
+            ci.publish_gate(7)
+            self.assertEqual(self.github.state(), "error")
+        self.github.comments.pop()
+        ci.main(["edit", "--pull", "7"])
+        self.assertEqual(self.github.state(), "pending")
+        self.github.comments.clear()
+        ci.main(["edit", "--pull", "7"])
+        self.assertEqual(self.github.state(), "success")
+
+    def test_examples_neither_start_runs_nor_change_requirements(self):
+        self.say("/ci require rbd")
+        for example in ("~~~sh\n%s\n~~~", "  ````text\n```\n%s\n````",
+                        "    %s", "\t%s", "> %s", " %s"):
+            with self.subTest(example):
+                self.assertEqual(self.say(example % "/ci run rgw"), [])
+                drop = self.github.comment(example % "/ci drop rbd")
+                self.github.react(drop, content="eyes")
+                ci.publish_gate(7)
+                self.assertEqual(self.github.state(), "pending")
+
+    def test_failure_reading_comments_withdraws_success_until_the_next_evaluation(self):
+        ci.publish_gate(7)
+
+        def unavailable(path, method="GET", **fields):
+            if path.startswith("issues/7/comments?") and self.github.reactions:
+                raise RuntimeError("comments unavailable")
+            return self.github(path, method, **fields)
+
+        with mock.patch.object(ci, "api", unavailable), self.assertRaisesRegex(RuntimeError, "comments unavailable"):
+            self.say("/ci require rbd")
+        self.assertEqual(self.github.state(), "error")
+        ci.publish_gate(7)
+        self.assertEqual(self.github.state(), "pending")
+
+    def test_failure_rechecking_a_published_success_closes_the_gate(self):
+        def unavailable(path, method="GET", **fields):
+            if path == "pulls/7" and self.github.state() == "success":
+                raise RuntimeError("cannot refresh head")
+            return self.github(path, method, **fields)
+
+        with mock.patch.object(ci, "api", unavailable), self.assertRaisesRegex(RuntimeError, "cannot refresh head"):
+            ci.publish_gate(7)
+        self.assertEqual(self.github.state(), "error")
+
+    def test_a_later_requirement_cannot_validate_an_earlier_drop(self):
+        drop = self.github.comment("/ci drop rbd")
+        self.github.comment("/ci require rbd")
+        ci.accept({"comment": drop, "issue": {"number": 7}}, ci.tests.ROOT)
+        self.assertIn("not required", self.github.comments[-1]["body"])
+        self.assertEqual(self.github.state(), "pending")
+
     def test_nothing_required_passes(self):
         self.push()
         self.assertEqual(self.github.state(), "success")
@@ -200,8 +324,8 @@ class Gate(Case):
     def test_pull_requests_with_the_same_head_share_what_they_require(self):
         # A commit has one status of a name, whichever pull request it is for.
         item, other = "rgw on " + DEFAULT, "rbd on " + DEFAULT
-        wants = {"id": 0, "body": "/ci require rbd", "author_association": "OWNER", "user": {"type": "User"},
-                 "reactions": {"confused": 0}}
+        wants = {"id": 0, "node_id": "0", "body": "/ci require rbd", "author_association": "OWNER", "user": {"type": "User"},
+                 "reactions": {"confused": 0, "eyes": 0}}
         for newest_first in (True, False):
             for same_head in (True, False):
                 with self.subTest(newest_first=newest_first, same_head=same_head):
@@ -234,7 +358,7 @@ class Refusal(Case):
     def refused(self, body, reason, **options):
         self.assertEqual(self.say(body, **options), [])
         self.assertIn(reason, self.github.comments[-1]["body"])
-        self.assertEqual(ci.required_items(7), [])
+        self.assertEqual(ci.required_by(7)[0], [])
 
     def test_a_command_is_taken_whole_or_not_at_all(self):
         self.refused("/ci require rgw\n/ci require TestNothing*", "no test matches")
@@ -251,7 +375,7 @@ class Refusal(Case):
     def test_nobody_else_can_mark_a_command_as_refused(self):
         self.say("/ci require rgw")
         self.github.react(self.github.comments[0], login="someone")
-        self.assertEqual(ci.required_items(7), ["rgw on " + DEFAULT])
+        self.assertEqual(ci.required_by(7)[0], ["rgw on " + DEFAULT])
 
     def test_a_comment_without_a_command_changes_nothing(self):
         self.assertEqual(self.say("what does /ci do?"), [])

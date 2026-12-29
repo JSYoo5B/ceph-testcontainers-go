@@ -66,7 +66,8 @@ The other required checks report success without doing any work.
 ## Asking for more tests
 
 Write a comment on the pull request. Collaborators can use these commands, one
-per line:
+per line, starting in the first column. Indented lines, quotes and text inside
+backtick or tilde fences are examples and do not run.
 
 ```text
 /ci run rgw                       run it; the result is only information
@@ -82,7 +83,9 @@ per line:
   Patterns also reach manual tests, such as those that need kernel modules.
 - `on` takes any published Ceph patch, several of them, or `all` for the
   supported releases. Without it the default release runs.
-- A command with a mistake is refused as a whole, with the reason in a reply.
+- A mistake in any command rejects the whole comment, with the reason in a
+  reply. Every item you drop must be required at that point, including its
+  release. You can still drop an item after its test has been deleted.
 - Each selection and release has its own commit status that links to its run:
   `ci run: rgw on 20.2.6`, or `ci require: rgw on 20.2.6` if it is required.
   The first never changes the second.
@@ -90,7 +93,8 @@ per line:
 
 The status `Required requested CI` is part of the branch rules. It passes when
 nothing is required or when everything required has passed on the newest
-commit. A failed, cancelled, skipped or unfinished job never counts as passed.
+commit. Every job planned for each required item must appear and pass. A
+missing, failed, cancelled, skipped or unfinished job keeps the gate closed.
 If a selection ran several times on that commit, the run that started last
 decides, even when an earlier one ends after it.
 A new push cancels the `/ci` runs of earlier commits and keeps the
@@ -99,8 +103,16 @@ requirements, so use `/ci retry` when the change is ready.
 GitHub keeps this status on the commit. Open pull requests with the same newest
 commit therefore share it, and each waits for what any of them requires.
 
-What is required is read from the comments themselves, in order. There is no
-other record, so deleting or editing a command changes what is required.
+The gate reads the comments in order. A drop counts only after the Actions
+bot accepts the whole comment with an eyes reaction. Wait for that reaction
+before relying on a change to the gate.
+
+Delete a command comment and post a new one to correct it. Edits and deletions
+recompute the gate without starting tests. An edited command, even one edited
+out of an accepted comment, leaves the gate at `error` until you delete the
+comment. Hiding it does not change the text. Deleting a drop can restore a
+requirement. If the gate cannot be evaluated, the workflow tries to replace
+the previous status with `error`. Re-run the failed job to evaluate it again.
 
 ## Reading a failing run
 
@@ -226,7 +238,11 @@ Do not delete the branch. A test that fails there needs an issue; Periodic opens
 
 ## Release pull requests
 
-A pull request to `main` or `support/*` runs every automatic test on every
+Only `develop` of this repository can be promoted to `main`. A different head
+branch or repository fails Plan and therefore `Release tests`. Patch branches
+can still target `support/*`.
+
+A promotion or patch pull request runs every automatic test on every
 supported release in every network mode, about 130 jobs. Its required check is
 `Release tests` instead of `Integration tests`, so the smaller run of a pull
 request to `develop` with the same commit cannot satisfy it.

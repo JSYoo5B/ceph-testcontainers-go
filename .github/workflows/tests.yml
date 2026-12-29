@@ -72,6 +72,7 @@ jobs:
         id: plan
         env:
           EVENT: ${{ github.event_name }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           BASE: ${{ github.base_ref }}
           DISCOVERY: ${{ inputs.discovery }}
           TESTS: ${{ inputs.tests }}
@@ -80,6 +81,11 @@ jobs:
           SOURCE: ${{ inputs.source }}
           RUNNER_LABEL: ${{ inputs.runner }}
         run: |
+          if [[ "$EVENT:$BASE" == pull_request:main &&
+                ( "$GITHUB_HEAD_REF" != develop || "$HEAD_REPO" != "$GITHUB_REPOSITORY" ) ]]; then
+            echo "::error::Promote only develop of this repository to main"
+            exit 1
+          fi
           set -f  # test name patterns are not file names
           plan() { python3 .github/scripts/tests.py plan "$@"; }
           if [[ "$DISCOVERY" == true ]]; then
