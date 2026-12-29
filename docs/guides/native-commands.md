@@ -768,6 +768,8 @@ _, err = cluster.Ceph(ctx, "mds", "fail", strconv.FormatUint(gid, 10)) // GID fr
   `peer_list`, `daemon status` and `show distribution` on the source; each
   mirror daemon's admin socket (`/var/run/ceph/cephfs-mirror.asok`) takes
   `fs mirror status <fs>@<fscid>` and `fs mirror peer status <fs>@<fscid> <peer>`.
+  Reef 18.2.4 and Squid 19.2.0 report cumulative peer bytes but omit `last_synced_snap.sync_bytes`.
+  Reef 18.2.5 and Squid 19.2.1 add that per-snapshot count.
   Squid and Tentacle print the peer status as `{directory: entry}`; Umbrella
   21.2.0 nests the same entry as `{"metrics": {directory: {"peer": {peer:
   entry}}}}` and prints `sync_bytes`, `sync_duration` and `sync_time_stamp`

@@ -116,6 +116,9 @@ const (
 	// as minutes and M as months. An older one swaps them and has no repeat
 	// in months or years.
 	CapabilityCephFSScheduleMonths capabilityID = "snap-schedule repeat in months or years"
+	// CapabilityCephFSMirrorSnapshotBytes is the per-snapshot byte count
+	// in peer status. Older daemons keep only the cumulative peer counter.
+	CapabilityCephFSMirrorSnapshotBytes capabilityID = "cephfs-mirror last_synced_snap.sync_bytes"
 	// CapabilityCephFSMirrorRootMode is a cephfs-mirror daemon that copies the
 	// mode of a mirrored directory itself (Quincy 17.2.7, Reef 18.2.1). An
 	// older one creates the destination directory with mode 0755 and only
@@ -406,6 +409,12 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 		Releases: map[int]bool{19: true, 20: true, 21: true},
 		Observed: reefFrom(4).quincyFrom(8),
 		refusal:  "the snap_schedule module of this release cannot repeat",
+	},
+	CapabilityCephFSMirrorSnapshotBytes: {
+		ID:         CapabilityCephFSMirrorSnapshotBytes,
+		Releases:   map[int]bool{19: true, 20: true, 21: true},
+		Observed:   reefFrom(5).quincy(false),
+		FirstPatch: map[int]int{19: 1},
 	},
 	CapabilityCephFSMirrorRootMode: {
 		ID:       CapabilityCephFSMirrorRootMode,

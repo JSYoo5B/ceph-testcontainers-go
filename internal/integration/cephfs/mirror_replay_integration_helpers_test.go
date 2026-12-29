@@ -1,6 +1,7 @@
 package cephfs_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 
@@ -11,11 +12,28 @@ import (
 // cephFSMirrorReplay is the independent native peer-status evidence for
 // /federation, including the spelling that supplied the current snapshot.
 type cephFSMirrorReplay struct {
+	Native        string
 	State         string
 	Current, Last cephfsmirror.Snapshot
 	CurrentField  string
 	LastBytes     json.RawMessage
 	Synced        uint64
+}
+
+// A daemon without per-snapshot bytes must omit them consistently. Never
+// interpret a moved field, JSON null or a bad value as an absent count.
+func (replay cephFSMirrorReplay) pathCutBytes(before cephFSMirrorReplay, required bool) (string, error) {
+	if len(replay.LastBytes) == 0 && !required && len(before.LastBytes) == 0 {
+		return "unreported", nil
+	}
+	copied, err := harness.CephFSSyncBytesContains(replay.LastBytes, cephFSPathCutBytes)
+	if err != nil {
+		return "", err
+	}
+	if !copied {
+		return "", fmt.Errorf("sync_bytes %s does not represent %d bytes", replay.LastBytes, cephFSPathCutBytes)
+	}
+	return string(replay.LastBytes), nil
 }
 
 func parseCephFSMirrorPeerReplay(out []byte, peerID string) (cephFSMirrorReplay, error) {
@@ -50,7 +68,10 @@ func parseCephFSMirrorPeerReplay(out []byte, peerID string) (cephFSMirrorReplay,
 	if err != nil {
 		return cephFSMirrorReplay{}, err
 	}
-	replay := cephFSMirrorReplay{State: entry.State, Last: cephfsmirror.Snapshot{ID: *last.ID, Name: *last.Name}, LastBytes: last.Bytes, Synced: *entry.Synced}
+	if len(last.Bytes) == 0 && bytes.Contains(out, []byte(`"sync_bytes"`)) {
+		return cephFSMirrorReplay{}, fmt.Errorf("sync_bytes outside last_synced_snap: %s", out)
+	}
+	replay := cephFSMirrorReplay{Native: string(out), State: entry.State, Last: cephfsmirror.Snapshot{ID: *last.ID, Name: *last.Name}, LastBytes: last.Bytes, Synced: *entry.Synced}
 	for _, field := range []struct {
 		name string
 		raw  json.RawMessage

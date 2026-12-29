@@ -30,3 +30,41 @@ func TestCephFSMirrorPathReplaySnapshotIdentity(t *testing.T) {
 		t.Fatalf("missing identity was fabricated: %+v %v", replay, err)
 	}
 }
+
+func TestCephFSMirrorPathCutBytes(t *testing.T) {
+	const prefix = `{"/federation":{"state":"idle","snaps_synced":2,"last_synced_snap":{"id":3,"name":"backup-2"`
+	parse := func(field string) cephFSMirrorReplay {
+		t.Helper()
+		replay, err := parseCephFSMirrorPeerReplay([]byte(prefix+field+`}}}`), "peer")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return replay
+	}
+	absent := parse("")
+	reported := parse(`,"sync_bytes":51200`)
+	if got, err := absent.pathCutBytes(absent, false); err != nil || got != "unreported" {
+		t.Fatalf("older peer without per-snapshot bytes: %q, %v", got, err)
+	}
+	if _, err := absent.pathCutBytes(absent, true); err == nil {
+		t.Error("accepted missing bytes on a daemon that reports them")
+	}
+	if _, err := absent.pathCutBytes(reported, false); err == nil {
+		t.Error("accepted disappearing bytes")
+	}
+	if _, err := parseCephFSMirrorPeerReplay([]byte(prefix+`},"sync_bytes":51200}}`), "peer"); err == nil {
+		t.Error("accepted bytes in the wrong object")
+	}
+	for _, required := range []bool{false, true} {
+		for _, raw := range []string{`51200`, `"50 KiB"`} {
+			if got, err := parse(`,"sync_bytes":`+raw).pathCutBytes(reported, required); err != nil || got != raw {
+				t.Errorf("rejected %s: %q, %v", raw, got, err)
+			}
+		}
+		for _, raw := range []string{`null`, `0`, `-1`, `51199`, `"51 KiB"`, `"51200"`, `{}`, `true`} {
+			if _, err := parse(`,"sync_bytes":`+raw).pathCutBytes(absent, required); err == nil {
+				t.Errorf("accepted sync_bytes %s (required=%v)", raw, required)
+			}
+		}
+	}
+}
