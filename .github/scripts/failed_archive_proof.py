@@ -38,6 +38,20 @@ def controlled_case(root, mode):
             or not a["prior"] == b["prior"] == b["restored"] or a["applied"] != "1/1"
             or not a["daemon"] == b["daemon"] == "osd.0" or not a["name"] == b["name"] == "debug_osd"):
         return False
+    # The controlled test runs exactly one OSD. Bind the restoration
+    # receipt to the generation recorded independently in both reports.
+    artifacts = read_object(root / "diagnostics.json")["artifacts"]
+    osd, = (json.loads(item["data"]) for item in artifacts
+            if item["kind"] == "container-inspect" and item["role"] == "osd" and item["name"] == "0")
+    status, = (json.loads(item["data"]) for item in artifacts
+               if item["kind"] == "ceph" and item["name"] == "status")
+    crashes = read_object(root / "crash-metadata.json")["containers"]
+    target, = (item for item in crashes if item["role"] == "osd" and item["name"] == "0")
+    if (not status["fsid"] or status["osdmap"]["num_osds"] != 1
+            or not osd["id"] or osd["id"] != target["container_id"]
+            or not osd["state"]["started_at"] or osd["state"]["started_at"] != target["started_at"]
+            or a["generation"] != osd["id"] + "@" + target["started_at"]):
+        return False
     if mode == "assertion":
         return m["checks"] == []
     name = "verification-1-absent-crash-control.json"
@@ -53,7 +67,8 @@ def controlled_case(root, mode):
 def verify(job):
     try:
         results = read_object(job / "results.json")
-        if results.get("preparation_error") or results["results"][TEST]["result"] != "fail":
+        if (results.get("preparation_error") or results["tests"] != TEST
+                or set(results["results"]) != {TEST} or results["results"][TEST]["result"] != "fail"):
             return False
         archives = list((job / "_artifacts").rglob("manifest.json"))
         if len(archives) != 2:

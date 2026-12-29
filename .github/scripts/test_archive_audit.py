@@ -16,7 +16,15 @@ def ordinary(root, mode):
     root.mkdir(parents=True)
     files, collectors, checks = [], [], []
     for name in ("diagnostics", "crash-metadata"):
-        entry = write(root / (name + ".json"), {"schema_version": 1, "complete": True})
+        data = {"schema_version": 1, "complete": True}
+        if name == "diagnostics":
+            osd = {"id": "osd", "state": {"started_at": "start"}}
+            status = {"fsid": "test", "osdmap": {"num_osds": 1}}
+            data["artifacts"] = [{"kind": "container-inspect", "role": "osd", "name": "0", "data": json.dumps(osd)},
+                                 {"kind": "ceph", "name": "status", "data": json.dumps(status)}]
+        else:
+            data["containers"] = [{"role": "osd", "name": "0", "container_id": "osd", "started_at": "start"}]
+        entry = write(root / (name + ".json"), data)
         files.append(entry)
         collectors.append({"name": name, "file": entry["name"], "reported": True, "complete": True})
     if mode == "verification":
@@ -42,7 +50,7 @@ class ArchiveTest(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.job = Path(directory.name)
-        write(self.job / "results.json", {"results": {TEST: {"result": "fail"}}})
+        write(self.job / "results.json", {"tests": TEST, "results": {TEST: {"result": "fail"}}})
         self.root = self.job / "_artifacts" / "assertion"
         self.m = ordinary(self.root, "assertion")
         other = self.root.parent / "verification"
@@ -88,6 +96,14 @@ class ArchiveTest(unittest.TestCase):
         self.assertFalse(self.inspect()["evidence_complete"])
         self.assertFalse(verify(self.job))
 
+    def test_placeholder_reports_and_other_generation(self):
+        for phase in ("archive", "final"):
+            self.m["debug_windows"][0][phase]["receipt"]["generation"] = "other@start"
+        self.assertTrue(self.inspect()["evidence_complete"])
+        self.assertFalse(verify(self.job))
+        self.m["files"][0] = write(self.root / "diagnostics.json", {"schema_version": 1, "complete": True})
+        self.assertFalse(self.inspect()["evidence_complete"])
+
     def test_partial_write_and_download_loss(self):
         self.assertFalse(audit(self.root / "absent")["evidence_complete"])
         self.m["files"][0].update(error="private path", bytes=0)
@@ -103,6 +119,6 @@ class ArchiveTest(unittest.TestCase):
         self.assertTrue(self.inspect()["evidence_complete"])
         self.assertFalse(verify(self.job))
         self.m["trigger"]["check_failed"] = False
-        write(self.job / "results.json", {"results": {TEST: {"result": "pass"}}})
+        write(self.job / "results.json", {"tests": TEST, "results": {TEST: {"result": "pass"}}})
         self.assertTrue(self.inspect()["evidence_complete"])
         self.assertFalse(verify(self.job))

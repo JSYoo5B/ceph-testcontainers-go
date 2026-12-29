@@ -43,17 +43,21 @@ def file_state(root, entry, captures):
 
 
 def complete_collectors(root, collectors, files):
+    payloads = {"diagnostics": "artifacts", "crash-metadata": "containers", "kernel-clients": "targets"}
     seen = set()
     for collector in collectors:
         name = collector["name"]
         filename = name + ".json"
-        if (name in seen or name not in ("diagnostics", "crash-metadata", "kernel-clients")
+        if (name in seen or name not in payloads
                 or collector["file"] != filename or collector.get("error")
                 or collector["reported"] is not True or collector["complete"] is not True
                 or files.get(filename) != "intact"):
             return False
         report = read_object(root / filename)
         if report.get("complete") is not True or report.get("schema_version") != 1:
+            return False
+        items = report.get(payloads[name])
+        if not isinstance(items, list) or not items or not all(isinstance(item, dict) and item for item in items):
             return False
         seen.add(name)
     return {"diagnostics", "crash-metadata"} <= seen
