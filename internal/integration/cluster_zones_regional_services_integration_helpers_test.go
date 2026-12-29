@@ -26,7 +26,7 @@ func testRegionalInitialServices(t *testing.T) {
 		t.Fatalf("gateways: %v %v", gateways, err)
 	}
 	client := harness.RegionalClient(t, ctx, c, "a")
-	check := func() {
+	check := func(phase string) {
 		layout, err := c.Zones(ctx)
 		if err != nil || len(layout.Unzoned) != 0 {
 			t.Fatalf("layout: %v %v", layout, err)
@@ -48,15 +48,20 @@ func testRegionalInitialServices(t *testing.T) {
 			if g.DaemonName != []string{"default", "remote"}[i] {
 				t.Fatalf("unexpected gateway %s", g.DaemonName)
 			}
-			ep := verifyServiceRoute(t, ctx, layout, []string{"rgw", "rgw:remote"}[i], g.Container, []string{"a", "b"}[i])
+			zone := []string{"a", "b"}[i]
+			ep := verifyServiceRoute(t, ctx, layout, []string{"rgw", "rgw:remote"}[i], g.Container, zone)
 			addr, err := g.DaemonEndpoint(ctx)
 			if err != nil || addr != "http://"+ep.PublicAddress.String()+":7480" {
 				t.Fatalf("gateway %s endpoint %s: %v", g.DaemonName, addr, err)
 			}
-			harness.ExecOutput(t, ctx, g.Container, "sh", "-c", "grep -q radosgw /proc/1/comm")
+			code, evidence, err := harness.SessionExec(ctx, g.Container, "sh", "-c", regionalGatewayProcess, "sh", "/proc/1")
+			t.Logf("%s gateway %s zone=%s container=%.12s PID 1 %q", phase, g.DaemonName, zone, ep.ContainerID, evidence)
+			if err != nil || code != 0 {
+				t.Fatalf("cannot verify gateway %s PID 1 as radosgw (exit %d): %v", g.DaemonName, code, err)
+			}
 		}
 	}
-	check()
+	check("before pause")
 	s3 := func(i int) harness.S3HTTPClient {
 		addr, err := gateways[i].S3Endpoint(ctx)
 		if err != nil {
@@ -112,12 +117,22 @@ func testRegionalInitialServices(t *testing.T) {
 	if err := fs.WaitReady(ctx); err != nil {
 		t.Fatal(err)
 	}
-	check()
+	check("after restore")
 	if got := remote.Request(t, ctx, "GET", path, nil, 200); string(got) != "during" {
 		t.Fatal(string(got))
 	}
 	regionalFile(t, ctx, client, "during", "after")
 }
+
+// A task can change its comm. Compare the running executable by device and
+// inode with the radosgw that rgw.sh resolves on PATH. Never dump the argv.
+const regionalGatewayProcess = `
+comm=$(cat "$1/comm" 2>/dev/null) || comm=
+exe=$(readlink "$1/exe" 2>/dev/null) || exe=
+rgw=$(command -v radosgw) || rgw=
+printf 'comm=%s exe=%s radosgw=%s' "$comm" "$exe" "$rgw"
+[ -n "$comm" ] && [ -n "$exe" ] && [ -n "$rgw" ] && [ "$1/exe" -ef "$rgw" ]
+`
 
 func regionalServiceOSD() ceph.Option {
 	return ceph.WithClusterConfig(ceph.ClusterConfig{}.WithInitialOSDs(ceph.OSDConfig{Zone: "a", Host: "host-a"}).WithPoolDefaults(1, 1))
