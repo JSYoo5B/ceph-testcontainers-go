@@ -34,6 +34,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -212,28 +213,48 @@ def published_releases():
     return sorted(found, key=lambda release: [int(part) for part in release.split(".")])
 
 
+class PreparationError(Exception):
+    """The job stopped before go test."""
+
+
 def helper_images():
     """Images that the tests start beside Ceph and most shares need."""
-    source = (ROOT / "fault/network_delay.go").read_text(encoding="utf-8")
+    try:
+        source = (ROOT / "fault/network_delay.go").read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as error:
+        raise PreparationError(f"cannot read netem image in fault/network_delay.go ({type(error).__name__})") from None
     return re.findall(r'NetemHelperImage = "([^"]+)"', source)
 
 
-class PreparationError(Exception):
-    """The job stopped before go test."""
+def preparation_command(step, command, **options):
+    """Keep stderr in the job log. Only the step and status go into the report."""
+    print("+", shlex.join(command), flush=True)
+    name = " ".join(command[:2])
+    try:
+        return subprocess.run(command, **options)
+    except subprocess.CalledProcessError as error:
+        raise PreparationError(f"{step} ({name}) exited with {error.returncode}") from None
+    except subprocess.TimeoutExpired as error:
+        raise PreparationError(f"{step} ({name}) timed out after {error.timeout}s") from None
+    except OSError as error:
+        raise PreparationError(f"{step}: cannot start {name}: {error.strerror}") from None
+    except UnicodeError:
+        raise PreparationError(f"{step}: cannot decode output from {name}") from None
 
 
 def ryuk_image():
     """Read the default used by the testcontainers-go version in this build."""
     # Package lookup downloads the source even on a runner with an empty module cache.
     package = "github.com/testcontainers/testcontainers-go/internal/config"
+    command = ["go", "list", "-find", "-f", "{{.Dir}}", package]
+    listed = preparation_command("Ryuk lookup", command, cwd=ROOT, check=True, stdout=subprocess.PIPE,
+                                 text=True, timeout=60)
+    directory = Path(listed.stdout.strip())
+    if not directory.is_absolute():
+        raise PreparationError("cannot locate the Ryuk configuration in " + package)
     try:
-        listed = subprocess.run(["go", "list", "-find", "-f", "{{.Dir}}", package], cwd=ROOT,
-                                check=True, capture_output=True, text=True, timeout=60)
-        directory = Path(listed.stdout.strip())
-        if not directory.is_absolute():
-            raise PreparationError("cannot locate the Ryuk configuration in " + package)
         source = (directory / "config.go").read_text(encoding="utf-8")
-    except (OSError, subprocess.SubprocessError, UnicodeError) as error:
+    except (OSError, UnicodeError) as error:
         raise PreparationError("cannot read the Ryuk configuration in %s (%s)" % (package, type(error).__name__)) from None
     images = re.findall(r'^const\s+ReaperDefaultImage\s*=\s*"([a-z0-9][a-z0-9./_-]*:[A-Za-z0-9._-]+)"[ \t]*$',
                         source, re.MULTILINE)
@@ -244,8 +265,9 @@ def ryuk_image():
 
 def pull(image, attempts=4):
     """docker pull with retries: a registry error must not look like a test failure."""
+    command = ["docker", "pull", "--quiet", image]
     for attempt in range(1, attempts + 1):
-        if subprocess.run(["docker", "pull", "--quiet", image], stdout=subprocess.DEVNULL).returncode == 0:
+        if preparation_command("Image pull", command, stdout=subprocess.DEVNULL).returncode == 0:
             return
         if attempt < attempts:
             time.sleep(5 * attempt)
@@ -254,8 +276,8 @@ def pull(image, attempts=4):
 
 def check_release(image, release):
     """The image under the tag holds that release."""
-    version = subprocess.run(["docker", "run", "--rm", "--entrypoint", "ceph", image, "--version"],
-                             check=True, capture_output=True, text=True).stdout.strip()
+    command = ["docker", "run", "--rm", "--entrypoint", "ceph", image, "--version"]
+    version = preparation_command("Ceph release check", command, check=True, stdout=subprocess.PIPE, text=True).stdout.strip()
     print(image, "is", version, flush=True)
     if version.split()[2:3] != [release]:
         raise PreparationError("the image does not hold Ceph " + release)
@@ -325,8 +347,8 @@ def run(entry, tests, output=None):
         for image in [ryuk, *sorted(set(images.values())), *helper_images()]:
             pull(image)
         check_release(images["CEPH_TEST_ESSENTIAL_IMAGE"], release)
-    except (PreparationError, OSError, subprocess.SubprocessError) as error:
-        reason = str(error) if isinstance(error, PreparationError) else type(error).__name__
+    except PreparationError as error:
+        reason = str(error)
         problem = "Image preparation failed, go test did not run: " + reason
         report({**entry, "preparation_error": reason}, {}, [problem], output)
         raise SystemExit(problem) from None

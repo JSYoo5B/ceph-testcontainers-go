@@ -1,10 +1,13 @@
 import contextlib
+import errno
 import io
 import json
 import os
 from pathlib import Path
 import re
 import stat
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -213,6 +216,47 @@ esac""" % version}
                 with self.assertRaisesRegex(SystemExit, "Ryuk"):
                     self.run_job([], config=config)
                 self.assertFalse((self.root / "args").exists())
+
+    def test_preparation_command_errors_stay_in_the_log_and_identify_the_step(self):
+        job = tests.job(["TestRGWS3"], "rgw s3", "20.2.6")
+        for failure, command, diagnostic, reason in (
+            ("lookup", "go list -find", "connection refused", "Ryuk lookup (go list) exited with 1"),
+            ("release", "docker run --rm --entrypoint ceph", "exec format error",
+             "Ceph release check (docker run) exited with 125"),
+            ("missing", "docker pull --quiet", os.strerror(errno.ENOENT), "cannot start docker pull"),
+        ):
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / "config.go").write_text(self.config)
+                (root / "go").write_text("""#!/bin/sh
+if [ "$1" = test ]; then echo ran > "$FAKE_DIR/ran"; exit 1; fi
+if [ "$FAIL" = lookup ]; then echo "module download: connection refused" >&2; exit 1; fi
+echo "$FAKE_DIR"
+""")
+                (root / "go").chmod(stat.S_IRWXU)
+                if failure != "missing":
+                    (root / "docker").write_text("""#!/bin/sh
+if [ "$1" = run ]; then echo "exec format error" >&2; exit 125; fi
+""")
+                    (root / "docker").chmod(stat.S_IRWXU)
+                summary, output = root / "summary", root / "results.json"
+                env = {**os.environ, "PATH": directory, "FAKE_DIR": directory, "FAIL": failure,
+                       "CI": "true", "GITHUB_STEP_SUMMARY": str(summary)}
+                result = subprocess.run([sys.executable, tests.__file__, "job", json.dumps(job), "--output", str(output)],
+                                        env=env, text=True, capture_output=True, timeout=30)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("+ " + command, result.stdout)
+                self.assertIn(diagnostic, result.stderr)
+                self.assertFalse((root / "ran").exists())
+                artifact = json.loads(output.read_text())
+                self.assertEqual(artifact["results"], {})
+                self.assertIn(reason, artifact["preparation_error"])
+                self.assertIn("go test did not run: " + artifact["preparation_error"], result.stdout)
+                self.assertIn(reason, summary.read_text())
+                if failure != "missing":
+                    self.assertNotIn(diagnostic, result.stdout)
+                    self.assertNotIn(diagnostic, summary.read_text())
+                    self.assertNotIn(diagnostic, output.read_text())
 
     def test_reaper_pull_failure_is_bounded_and_has_no_test_results(self):
         with self.assertRaisesRegex(SystemExit, "cannot pull " + self.ryuk):
