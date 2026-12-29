@@ -86,7 +86,7 @@ Fail the test and report a difference for unexpected success on the affected bui
 A skip or a test that accepts either outcome loses the distinction.
 Keep independent assertions in both builds.
 Include the verdict in test output and provide a reporting rule when CI must classify it separately.
-Periodic records only whether a test passed, and a passing Go test alone cannot distinguish the two verdicts.
+The Go test passes with either verdict, and Periodic records both as `pass`, so the result alone cannot distinguish them.
 
 ## Selection contract for future implementations
 
