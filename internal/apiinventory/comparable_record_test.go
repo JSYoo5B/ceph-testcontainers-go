@@ -141,6 +141,7 @@ ceph/kernelclient.RBDMount
 ceph/kernelclient.Request
 ceph/preflight.Capability
 ceph/preflight.CheckKey
+ceph/preflight.CoverageGap
 ceph/preflight.EngineFacts
 ceph/preflight.FixturePlan
 ceph/preflight.HelperRun
@@ -149,7 +150,9 @@ ceph/preflight.ImageRequest
 ceph/preflight.Images
 ceph/preflight.Kind
 ceph/preflight.Level
+ceph/preflight.Operation
 ceph/preflight.Platform
+ceph/preflight.RBDProbe
 ceph/preflight.ResourceBudget
 ceph/preflight.Source
 ceph/preflight.StartupPlan

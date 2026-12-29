@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "ceph/preflight",
-  "count": 108,
+  "count": 122,
   "types": {
     "ceph/preflight.Check": [
       "Check.Capabilities field []Capability `json:\"capabilities\"`",
@@ -12,6 +12,19 @@
       "Check.Reason field string `json:\"reason,omitempty\"`",
       "Check.Source field Source `json:\"source,omitempty\"`",
       "Check.State field State `json:\"state\"`"
+    ],
+    "ceph/preflight.Coverage": [
+      "Coverage.Capability field Capability",
+      "Coverage.CleanupFailures field []string",
+      "Coverage.CollectionFailures field []CheckKey",
+      "Coverage.Complete field bool",
+      "Coverage.Gaps field []CoverageGap",
+      "Coverage.Requested field bool",
+      "Coverage.Verdict field State"
+    ],
+    "ceph/preflight.CoverageGap": [
+      "CoverageGap.Key field CheckKey",
+      "CoverageGap.Reason field string"
     ],
     "ceph/preflight.EngineFacts": [
       "EngineFacts.Architecture field string `json:\"architecture,omitempty\"`",
@@ -83,6 +96,10 @@
       "Images.Netem field string",
       "Images.Zone field string"
     ],
+    "ceph/preflight.Operation": [
+      "Operation.Capability field Capability",
+      "Operation.RBD field RBDProbe"
+    ],
     "ceph/preflight.Platform": [
       "Platform.Architecture field string `json:\"architecture\"`",
       "Platform.OS field string `json:\"os\"`"
@@ -93,6 +110,10 @@
       "RBDPlan.Idle field bool",
       "RBDPlan.MirrorImage field string",
       "RBDPlan.Source field []testcontainers.ContainerCustomizer"
+    ],
+    "ceph/preflight.RBDProbe": [
+      "RBDProbe.Filesystem field string `json:\"filesystem,omitempty\"`",
+      "RBDProbe.Mode field string `json:\"mode\"`"
     ],
     "ceph/preflight.RBDSizingReport": [
       "RBDSizingReport.Disk field ResourceEstimate",
@@ -107,6 +128,7 @@
       "Report.Helpers field []HelperRun `json:\"helpers,omitempty\"`",
       "Report.Level field Level `json:\"level\"`",
       "Report.Process field Platform `json:\"process\"`",
+      "Report.RBD field RBDProbe `json:\"rbd,omitzero\"`",
       "Report.SchemaVersion field int `json:\"schema_version\"`"
     ],
     "ceph/preflight.Request": [
