@@ -99,3 +99,48 @@ func TestConfigNameKeepsLocalizedMGRIdentity(t *testing.T) {
 		}
 	}
 }
+
+// decodeConfiguration checks a JSON dump whose names are already exact.
+func decodeConfiguration(data []byte) ([]ConfigEntry, error) {
+	entries, err := decodeConfigRows(data)
+	if err != nil {
+		return nil, err
+	}
+	return entries, validateConfigEntries(entries)
+}
+
+func TestConfigurationChecksManagerRowsAgainstPlainDump(t *testing.T) {
+	const base = "mgr/dashboard/ssl_server_port"
+	const localized = "mgr/dashboard/Node-a/ssl_server_port"
+	const dump = `[{"section":"mgr","mask":"class:ssd","name":"` + base + `","level":"advanced","value":" PRIVATE\nvalue  ","can_update_at_runtime":true}]`
+	const header = "WHO  MASK       LEVEL     OPTION                                VALUE             RO\n"
+	const row = "mgr  class:ssd  advanced  mgr/dashboard/Node-a/ssl_server_port  " + " PRIVATE\nvalue  " + "    \n"
+	read := func(json, plain string) ([]ConfigEntry, error) {
+		cli := &fakeCLI{replies: map[string][]byte{
+			configDumpCmd: []byte(json), "config dump --format plain": []byte(plain),
+		}}
+		return readConfiguration(t.Context(), cli.run)
+	}
+	want := ConfigEntry{Section: "mgr", Mask: "class:ssd", Name: localized, Value: " PRIVATE\nvalue  ", Level: "advanced", CanUpdateAtRuntime: true}
+	got, err := read(dump, header+row)
+	if err != nil || len(got) != 1 || got[0] != want {
+		t.Fatalf("lost exact stored option: %v", err)
+	}
+	for name, plain := range map[string]string{
+		"missing": header, "extra": header + row + row, "truncated": header + row[:18],
+		"header":   strings.Replace(header, "MASK", "NAME", 1) + row,
+		"section":  header + strings.Replace(row, "mgr ", "osd ", 1),
+		"mask":     header + strings.Replace(row, "class:ssd", "class:hdd", 1),
+		"level":    header + strings.Replace(row, "advanced", "basic   ", 1),
+		"option":   header + strings.Replace(row, "ssl_server_port", "ssl_server_addr", 1),
+		"manager":  header + strings.Replace(row, "Node-a", "Node a", 1),
+		"value":    header + strings.Replace(row, "PRIVATE", "CHANGED", 1),
+		"readonly": header + strings.TrimSuffix(row, "  \n") + "* \n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if entries, err := read(dump, plain); err == nil || entries != nil || strings.Contains(err.Error(), "PRIVATE") {
+				t.Fatal("mismatched rows accepted or disclosed")
+			}
+		})
+	}
+}

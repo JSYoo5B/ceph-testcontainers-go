@@ -90,7 +90,7 @@ type hooks interface {
 	CheckConfigAllowed(c *ceph.Container, setting ceph.ConfigSetting) error
 	ConfigKey(setting ceph.ConfigSetting) string
 	ConfigWho(setting ceph.ConfigSetting) string
-	ConfigEntries(ctx context.Context, c *ceph.Container) ([]ceph.ConfigEntry, error)
+	ConfigEntries(ctx context.Context, c *ceph.Container, pendingName string) ([]ceph.ConfigEntry, error)
 	ConfigSet(ctx context.Context, c *ceph.Container, setting ceph.ConfigSetting, value string) error
 	ConfigSetEmpty(ctx context.Context, c *ceph.Container, setting ceph.ConfigSetting) error
 	ConfigRemove(ctx context.Context, c *ceph.Container, setting ceph.ConfigSetting) error
@@ -348,10 +348,10 @@ func ConfigKey(setting ceph.ConfigSetting) string { return get().ConfigKey(setti
 // setting.
 func ConfigWho(setting ceph.ConfigSetting) string { return get().ConfigWho(setting) }
 
-// ConfigEntries reads the central configuration database. The caller holds
-// the mutex.
-func ConfigEntries(ctx context.Context, c *ceph.Container) ([]ceph.ConfigEntry, error) {
-	return get().ConfigEntries(ctx, c)
+// ConfigEntries reads the central configuration database under the cluster
+// mutex. Pass the pending option name before a write, otherwise an empty string.
+func ConfigEntries(ctx context.Context, c *ceph.Container, pendingName string) ([]ceph.ConfigEntry, error) {
+	return get().ConfigEntries(ctx, c, pendingName)
 }
 
 // ConfigSet stores value for a normalized setting. The caller holds the

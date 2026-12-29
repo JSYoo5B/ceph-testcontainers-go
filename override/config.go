@@ -75,7 +75,9 @@ func notAppliedConfig(setting ceph.ConfigSetting, cause error) (*ConfigHandle, e
 // the real handle with the error.
 //
 // Name may identify a daemon option or an MGR module key such as
-// mgr/volumes/max_concurrent_clones. Ceph acknowledges the write without
+// mgr/volumes/max_concurrent_clones. A localized mgr/<module>/<manager>/<option>
+// has its own entry. If the stored names cannot be distinguished before
+// application, SetConfig refuses the change. Ceph acknowledges the write without
 // returning the normalized request. SetConfig confirms that the exact entry
 // exists after the write; the readback alone cannot establish that its value
 // matches the normalized request. Use ceph.Observer.Configuration to check
@@ -141,7 +143,7 @@ func setConfig(ctx context.Context, c *ceph.Container, setting ceph.ConfigSettin
 func setConfigLocked(ctx context.Context, c *ceph.Container, setting ceph.ConfigSetting) (*ConfigHandle, error) {
 	return applyLocked(ctx, c, protocol{kind: overridehook.Config}, overridehook.ConfigKey(setting),
 		func(err error) (*ConfigHandle, error) { return notAppliedConfig(setting, err) }, func(ctx context.Context, token overridehook.Token) (*ConfigHandle, func() error, error) {
-			entries, err := overridehook.ConfigEntries(ctx, c)
+			entries, err := overridehook.ConfigEntries(ctx, c, setting.Name)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -156,7 +158,7 @@ func setConfigLocked(ctx context.Context, c *ceph.Container, setting ceph.Config
 				// Record readback using a bounded fresh context, preserving the original
 				// error. External writes must not race this native mutation/readback pair.
 				return change.state.readback(ctx, 5*time.Second, setErr, func(readCtx context.Context) error {
-					entries, readErr := overridehook.ConfigEntries(readCtx, c)
+					entries, readErr := overridehook.ConfigEntries(readCtx, c, "")
 					if readErr == nil {
 						if current := findConfigEntry(entries, setting); current != nil {
 							change.state.applied, change.state.known = current.Value, true
@@ -219,7 +221,7 @@ func (change *ConfigHandle) restoreLocked(ctx context.Context, c *ceph.Container
 			return err
 		}
 
-		entries, err := overridehook.ConfigEntries(ctx, c)
+		entries, err := overridehook.ConfigEntries(ctx, c, "")
 		if err != nil {
 			return err
 		}
@@ -262,7 +264,7 @@ func (change *ConfigHandle) restoreLocked(ctx context.Context, c *ceph.Container
 		if restoreErr != nil {
 			return restoreErr
 		}
-		entries, err = overridehook.ConfigEntries(ctx, c)
+		entries, err = overridehook.ConfigEntries(ctx, c, "")
 		if err != nil {
 			return err
 		}

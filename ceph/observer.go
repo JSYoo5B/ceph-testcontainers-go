@@ -134,6 +134,9 @@ func (o *Observer) Pools(ctx context.Context) ([]*Pool, error) {
 // Use native config show/daemon config get to inspect a running daemon's effective
 // value; this method does not claim a stored setting has overridden local config.
 //
+// A module option can be stored separately for each manager. If the MON
+// reports the base name in JSON, Configuration checks the stored names in
+// the plain dump. Inconsistent snapshots return an error and no entries.
 // Entries can contain sensitive values.
 //
 //purpose:observation

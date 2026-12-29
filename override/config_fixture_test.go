@@ -43,6 +43,7 @@ type configFixture struct {
 	calls                      [][]string
 	normalized, failAfter, raw string
 	dumps, failDumpAt          int
+	collapseMGR, failPlain     bool
 }
 
 func (ctr *configFixture) Exec(_ context.Context, args []string, _ ...tcexec.ProcessOption) (int, io.Reader, error) {
@@ -59,10 +60,32 @@ func (ctr *configFixture) Exec(_ context.Context, args []string, _ ...tcexec.Pro
 		if data == nil {
 			data = []ceph.ConfigEntry{}
 		}
+		if ctr.collapseMGR {
+			data = slices.Clone(data)
+			for i, e := range data {
+				parts := strings.Split(e.Name, "/")
+				if len(parts) == 4 && parts[0] == "mgr" {
+					data[i].Name = "mgr/" + parts[1] + "/" + parts[3]
+				}
+			}
+		}
 		raw, _ := json.Marshal(data)
 		output = string(raw)
 		if ctr.raw != "" {
 			output = ctr.raw
+		}
+	} else if slices.Equal(args, []string{"config", "dump", "--format", "plain"}) {
+		if ctr.failPlain {
+			return 1, strings.NewReader("PRIVATE-ERROR"), nil
+		}
+		const row = "%-20s  %-16s  %-8s  %-60s  %-24s  %-2s\n"
+		output = fmt.Sprintf(row, "WHO", "MASK", "LEVEL", "OPTION", "VALUE", "RO")
+		for _, e := range ctr.entries {
+			ro := "*"
+			if e.CanUpdateAtRuntime {
+				ro = ""
+			}
+			output += fmt.Sprintf(row, e.Section, e.Mask, e.Level, e.Name, e.Value, ro)
 		}
 	} else if len(args) >= 4 && args[0] == "config" && (args[1] == "set" || args[1] == "rm") {
 		section, mask, _ := strings.Cut(args[2], "/")

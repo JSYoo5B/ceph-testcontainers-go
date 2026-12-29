@@ -1,12 +1,13 @@
 package ceph
 
 import (
-	"encoding/json"
 	"errors"
 	"regexp"
 	"slices"
 	"strings"
 	"unicode"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/strictjson"
 )
 
 // ConfigSetting addresses one entry in the MON configuration database. Section
@@ -118,19 +119,30 @@ func findConfigEntry(entries []ConfigEntry, setting ConfigSetting) *ConfigEntry 
 	return nil
 }
 
-// decodeConfiguration decodes the output of config dump.
-func decodeConfiguration(data []byte) ([]ConfigEntry, error) {
+// A base module name in JSON can stand for a single localized option, even
+// when there is no duplicate. Resolve names before checking key uniqueness.
+func decodeConfigRows(data []byte) ([]ConfigEntry, error) {
 	var rows []struct {
 		ConfigEntry
 		StoredValue *string `json:"value"`
 	}
-	if err := json.Unmarshal(data, &rows); err != nil || rows == nil {
+	if err := strictjson.Decode(data, &rows, strictjson.Options{RejectNull: true}); err != nil || rows == nil {
 		return nil, errors.New("decode central Ceph configuration")
 	}
-	entries := make([]ConfigEntry, 0, len(rows))
+	entries := make([]ConfigEntry, len(rows))
+	for i, row := range rows {
+		if row.StoredValue == nil {
+			return nil, errors.New("invalid stored Ceph configuration entry")
+		}
+		entries[i] = row.ConfigEntry
+		entries[i].Value = *row.StoredValue
+	}
+	return entries, nil
+}
+
+func validateConfigEntries(entries []ConfigEntry) error {
 	seen := make(map[string]bool)
-	for _, row := range rows {
-		entry := row.ConfigEntry
+	for _, entry := range entries {
 		// Native module options contain paths, and arbitrary stored string values
 		// need not satisfy the input restrictions of this fixture's setters.
 		name := entry.Name
@@ -139,17 +151,67 @@ func decodeConfiguration(data []byte) ([]ConfigEntry, error) {
 			name = strings.ToLower(name)
 		}
 		setting, err := normalizeConfigSetting(ConfigSetting{Section: entry.Section, Mask: entry.Mask, Name: name})
-		if err != nil || setting.Mask != entry.Mask || setting.Name != name || row.StoredValue == nil {
-			return nil, errors.New("invalid stored Ceph configuration entry")
+		if err != nil || setting.Mask != entry.Mask || setting.Name != name {
+			return errors.New("invalid stored Ceph configuration entry")
 		}
 		setting.Name = entry.Name
 		key := configOverrideKey(setting)
 		if seen[key] {
-			return nil, errors.New("duplicate stored Ceph configuration entry")
+			return errors.New("duplicate stored Ceph configuration entry")
 		}
 		seen[key] = true
-		entry.Value = *row.StoredValue
-		entries = append(entries, entry)
 	}
-	return entries, nil
+	return nil
+}
+
+// ConfigMonitor traverses the same options for both formats. The plain
+// TextTable prints the stored key, while some JSON formatters print the
+// module option definition without its manager. Check the complete rows
+// against the JSON snapshot. Only the option column may supply new data.
+var configTableHeader = regexp.MustCompile(`^WHO  +MASK  +LEVEL  +OPTION  +VALUE  +RO$`)
+
+func resolveConfigNames(entries []ConfigEntry, table string) error {
+	mismatch := errors.New("cannot reconcile stored Ceph configuration with plain config dump")
+	header, rows, ok := strings.Cut(table, "\n")
+	if !ok || !configTableHeader.MatchString(header) {
+		return mismatch
+	}
+	mask, level := strings.Index(header, "MASK"), strings.Index(header, "LEVEL")
+	option, value := strings.Index(header, "OPTION"), strings.Index(header, "VALUE")
+	ro := strings.Index(header, "RO")
+	for i, entry := range entries {
+		// TextTable pads by byte length. Stored values may include spaces,
+		// newlines and even text that looks like another row.
+		if len(rows) <= len(header) || rows[len(header)] != '\n' {
+			return mismatch
+		}
+		row := rows[:len(header)]
+		rows = rows[len(header)+1:]
+		name := strings.TrimRight(row[option:value], " ")
+		flag := "*"
+		if entry.CanUpdateAtRuntime {
+			flag = ""
+		}
+		if !configCell(row[:mask], entry.Section) || !configCell(row[mask:level], entry.Mask) ||
+			!configCell(row[level:option], entry.Level) || !configCell(row[option:value], name) ||
+			!configCell(row[value:ro], entry.Value) || strings.TrimRight(row[ro:], " ") != flag {
+			return mismatch
+		}
+		if name != entry.Name {
+			parts := strings.Split(name, "/")
+			if len(parts) != 4 || parts[0] != "mgr" || entry.Name != "mgr/"+parts[1]+"/"+parts[3] {
+				return mismatch
+			}
+			entries[i].Name = name
+		}
+	}
+	if rows != "" {
+		return mismatch
+	}
+	return nil
+}
+
+func configCell(cell, value string) bool {
+	padding, ok := strings.CutPrefix(cell, value)
+	return ok && len(padding) >= 2 && strings.Trim(padding, " ") == ""
 }

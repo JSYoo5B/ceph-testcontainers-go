@@ -110,7 +110,7 @@ func TestSetConfigPreservesModuleOptionsAndStoredStrings(t *testing.T) {
 		t.Fatal(err)
 	}
 	servicehook.Lock(c)
-	entries, err := overridehook.ConfigEntries(t.Context(), c)
+	entries, err := overridehook.ConfigEntries(t.Context(), c, "")
 	servicehook.Unlock(c)
 	if err != nil || len(entries) != 2 || !slices.Contains(entries, module) || !slices.Contains(entries, foreign) {
 		t.Fatal("module setting or arbitrary foreign stored string lost")
@@ -533,5 +533,82 @@ func TestSetConfigKeepsLocalizedMGRIdentity(t *testing.T) {
 	}
 	if len(ctr.entries) != 0 || len(heldConfig(c)) != 0 {
 		t.Fatalf("restoration left %+v", ctr.entries)
+	}
+}
+
+func TestSetConfigCollapsedManagerNames(t *testing.T) {
+	const base = "mgr/dashboard/ssl_server_port"
+	const a = "mgr/dashboard/a/ssl_server_port"
+	const b = "mgr/dashboard/b/ssl_server_port"
+	before := []ceph.ConfigEntry{
+		{Section: "mgr", Name: a, Value: "8000"},
+		{Section: "mgr", Mask: "class:ssd", Name: a, Value: "8001"},
+		{Section: "mgr.a", Name: a, Value: "8002"},
+	}
+	ctr := &configFixture{entries: slices.Clone(before), collapseMGR: true}
+	c := newConfigFixture(ctr)
+	var handles []*ConfigHandle
+	for _, name := range []string{base, a, b} {
+		h, err := SetConfig(t.Context(), c, ceph.ConfigSetting{Section: "mgr", Name: name, Value: "8443"})
+		if err != nil {
+			t.Fatalf("set %s: %v", name, err)
+		}
+		handles = append(handles, h)
+	}
+	if len(ctr.entries) != 5 || len(heldConfig(c)) != 3 {
+		t.Fatal("manager and base options did not stay distinct")
+	}
+	// An edit of b must survive restoration of a and of the base option.
+	last := &ctr.entries[len(ctr.entries)-1]
+	if last.Name != b {
+		t.Fatal("missing localized entry")
+	}
+	last.Value = "PRIVATE-EDIT"
+	writes := len(ctr.writes())
+	if err := handles[2].Restore(t.Context()); !errors.Is(err, ceph.ErrInvalidRequest) || strings.Contains(err.Error(), "PRIVATE") || len(ctr.writes()) != writes {
+		t.Fatalf("outside edit not protected: %v", err)
+	}
+	for _, h := range handles[:2] {
+		if err := h.Restore(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, e := range ctr.entries {
+		if e.Name == b {
+			if e.Value != "PRIVATE-EDIT" {
+				t.Fatal("outside edit overwritten")
+			}
+			ctr.entries[i].Value = "8443"
+		}
+	}
+	if err := handles[2].Restore(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(heldConfig(c)) != 0 || len(ctr.entries) != len(before) {
+		t.Fatal("restoration left entries or handles")
+	}
+	for _, e := range before {
+		if !slices.Contains(ctr.entries, e) {
+			t.Fatal("restoration changed prior or masked state")
+		}
+	}
+}
+
+func TestSetConfigRefusesAmbiguousManagerBeforeWrite(t *testing.T) {
+	entry := ceph.ConfigEntry{Section: "mgr", Name: "mgr/dashboard/a/ssl_server_port", Value: "PRIVATE-OLD"}
+	for name, ctr := range map[string]*configFixture{
+		"unavailable before first write": {failPlain: true},
+		"single alias":                   {entries: []ceph.ConfigEntry{entry}, collapseMGR: true, failPlain: true},
+		"duplicate exact key":            {entries: []ceph.ConfigEntry{entry, entry}, collapseMGR: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			before := slices.Clone(ctr.entries)
+			c := newConfigFixture(ctr)
+			h, err := SetConfig(t.Context(), c, ceph.ConfigSetting{Section: "mgr", Name: entry.Name, Value: "PRIVATE-NEW"})
+			if err == nil || strings.Contains(err.Error(), "PRIVATE") || h.Restore(t.Context()) != nil ||
+				len(heldConfig(c)) != 0 || len(ctr.writes()) != 0 || !slices.Equal(before, ctr.entries) {
+				t.Fatal("ambiguous entry was applied, retained, or disclosed")
+			}
+		})
 	}
 }
