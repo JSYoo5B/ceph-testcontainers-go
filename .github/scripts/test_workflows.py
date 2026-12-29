@@ -124,6 +124,15 @@ class Rules(unittest.TestCase):
                 self.assertNotRegex(text, r"actions/cache@|cache: true")
                 self.assertLessEqual(set(re.findall(r"cache-mode: (.*)", text)), {"read"})
 
+    def test_edits_and_deletions_republish_without_running_the_comment(self):
+        workflow = WORKFLOWS["ci-command.yml"]
+        self.assertIn("issue_comment:\n    types: [created, edited, deleted]", workflow)
+        handlers = jobs(workflow)
+        self.assertIn("github.event.action == 'created'", handlers["accept"])
+        self.assertIn("    if: github.event_name == 'issue_comment' && github.event.issue.pull_request && "
+                      "github.event.action != 'created'\n", handlers["edit"])
+        self.assertIn('ci_command.py edit --pull "$PULL"', handlers["edit"])
+
     def test_every_commit_of_a_pull_request_gets_the_gate(self):
         # GitHub starts nothing on pull_request_target in a public repository,
         # so the gate follows a workflow that every pull request starts.
