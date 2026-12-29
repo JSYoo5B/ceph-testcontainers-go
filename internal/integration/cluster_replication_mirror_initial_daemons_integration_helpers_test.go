@@ -14,6 +14,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
 	cephfsmirror "github.com/JSYoo5B/ceph-testcontainers-go/cephfs/mirror"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/mgrcommand"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd"
 	rbdmirror "github.com/JSYoo5B/ceph-testcontainers-go/rbd/mirror"
 	mobycl "github.com/moby/moby/client"
@@ -234,6 +235,7 @@ func runMirrorInitialCephFS(t *testing.T, host bool) {
 	if mirror.Container != nil || len(mirror.Daemons()) != 0 || customizers.Load() != 0 || factoryCalls.Load() != 0 {
 		t.Fatal("CephFS policy-only Run allocated process/observer client")
 	}
+	oracle.AssertPolicyOnly(t, ctx, 0, "cephfs-run")
 	peers, err := mirror.PeerIDs(ctx)
 	if err != nil || len(peers) != 1 {
 		t.Fatal("zero construction lacked original peer", err)
@@ -243,8 +245,34 @@ func runMirrorInitialCephFS(t *testing.T, host bool) {
 	if err := policy.Capture(ctx); err != nil {
 		t.Fatal(err)
 	}
+	oracle.AssertPolicyOnly(t, ctx, 0, "cephfs-before-seed")
 	harness.CephFSDirectoryAdditionWaitScope(t, ctx, policy, []string{seed})
-	oracle.AssertPolicyOnly(t, ctx, 0, "cephfs-seed")
+	// Snapshot Docker before looking up the lazy client. Only the RADOS
+	// fallback can add the source toolkit, and it must keep the same ID.
+	seedIDs := oracle.PolicyOnlyCLIIDs(t, ctx)
+	listed, err := mgrcommand.Listed(ctx, source, "fs", "snapshot", "mirror", "ls")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var policyClient string
+	if !listed {
+		client, err := source.ClientContainer(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		policyClient = client.GetContainerID()
+		if len(policyClient) != 64 {
+			t.Fatal("missing full source toolkit container ID")
+		}
+	}
+	checkClients := func(kind string, ids []string) {
+		t.Helper()
+		if !mirrorInitialCephFSClientsMatch(oracle.Before, policyClient, ids) {
+			t.Fatalf("unexpected policy-only containers: kind=%s new=%v source_toolkit=%q", kind, ids, policyClient)
+		}
+		t.Logf("MIRROR_INITIAL_ZERO kind=%s engine=%s new_cli_containers=%d owned_daemons=0 ids=%v", kind, oracle.Engine, len(ids), ids)
+	}
+	checkClients("cephfs-seed", seedIDs)
 	harness.CephFSAssertOriginalProcessSnapshotAbsent(t, ctx, destinationClient, destinationFS.FilesystemName, script, seed, seedBacklog.Name, "zero-initial-seed", 5*time.Second)
 	addedBacklog := checkpoint(added, "typed-policy-only-backlog")
 	addition, err := mirror.BeginDirectoryAddition(ctx, added)
@@ -258,7 +286,7 @@ func runMirrorInitialCephFS(t *testing.T, host bool) {
 		t.Fatal("zero typed addition started or adopted process", err)
 	}
 	harness.CephFSDirectoryAdditionWaitScope(t, ctx, policy, []string{seed, added})
-	oracle.AssertPolicyOnly(t, ctx, 0, "cephfs-typed-addition")
+	checkClients("cephfs-typed-addition", oracle.PolicyOnlyCLIIDs(t, ctx))
 	harness.CephFSAssertOriginalProcessSnapshotAbsent(t, ctx, destinationClient, destinationFS.FilesystemName, script, added, addedBacklog.Name, "zero-initial-added", 5*time.Second)
 	zeroCtx, zeroCancel := context.WithTimeout(ctx, 2*time.Second)
 	zero, err := mirror.WaitSnapshotSynced(zeroCtx, added, addedBacklog)
@@ -266,6 +294,7 @@ func runMirrorInitialCephFS(t *testing.T, host bool) {
 	if !errors.Is(err, context.DeadlineExceeded) || zero.Ready || customizers.Load() != 0 || factoryCalls.Load() != 0 {
 		t.Fatalf("zero wait created receiver: %+v %v", zero, err)
 	}
+	checkClients("cephfs-before-daemon", oracle.PolicyOnlyCLIIDs(t, ctx))
 	receiver, err := mirror.AddDaemon(ctx, "receiver")
 	if err != nil || receiver == nil || mirror.Container != receiver || len(mirror.Daemons()) != 1 || customizers.Load() != 1 || factoryCalls.Load() != 1 || !receiver.ProcessObserverBindingStatus().Available {
 		t.Fatal("normal first explicit Add lost process/binding", err)
@@ -308,4 +337,11 @@ func runMirrorInitialCephFS(t *testing.T, host bool) {
 		t.Fatal(err)
 	}
 	t.Logf("MIRROR_INITIAL_CEPHFS_COMPLETE source_fsid=%s destination_fsid=%s peer=%s customizers=%d raw_factory_calls=%d directories=%q", policy.FSIDs[0], policy.FSIDs[1], expected.PeerID, customizers.Load(), factoryCalls.Load(), mirror.RegisteredDirectories())
+}
+
+func mirrorInitialCephFSClientsMatch(before map[string]bool, policyClient string, created []string) bool {
+	if policyClient == "" || before[policyClient] {
+		return len(created) == 0
+	}
+	return len(created) == 1 && created[0] == policyClient
 }
