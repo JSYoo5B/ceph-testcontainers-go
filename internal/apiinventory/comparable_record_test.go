@@ -12,6 +12,10 @@ capture.Request
 capture.Session
 capture.Statistics
 capture.TargetState
+capture/expect.Endpoint
+capture/expect.Mismatch
+capture/expect.Reason
+capture/expect.Segment
 ceph.AddressFamily
 ceph.BlocklistEntry
 ceph.CRUSHChild

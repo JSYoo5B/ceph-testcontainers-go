@@ -71,6 +71,11 @@ particular API is kept belongs in that API's own doc comment, not here.
   an error, not a mismatch. A new evaluation needs a repeated condition in
   real tests that it states exactly; polling, retries and assertion helpers
   stay with the test.
+- [Packet capture](capture.md#checking-one-segment) observes one bridge endpoint independently of the Ceph service.
+  `capture` collects and settles the session and owns `capture.Report`.
+  `capture/expect` depends on `capture` and checks selected evidence from one report with `Segment.Evaluate` (`evidence`).
+  It neither reads the file nor interprets packets.
+  The caller controls the workload, accounts for gaps across restarts and judges the service.
 
 ## Tagging an API
 

@@ -1,0 +1,42 @@
+{
+  "schema": "ceph-api-naming-members/v2",
+  "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
+  "package": "capture/expect",
+  "count": 26,
+  "types": {
+    "capture/expect.Endpoint": [
+      "Endpoint.ContainerID field string",
+      "Endpoint.Interface field string",
+      "Endpoint.MACAddress field string",
+      "Endpoint.Namespace field string",
+      "Endpoint.Network field string",
+      "Endpoint.SandboxID field string",
+      "Endpoint.TargetStartedAt field string"
+    ],
+    "capture/expect.Evaluation": [
+      "Evaluation.Matched field bool",
+      "Evaluation.Mismatches field []Mismatch"
+    ],
+    "capture/expect.Mismatch": [
+      "Mismatch.Field field string",
+      "Mismatch.Observed field string",
+      "Mismatch.Reason field Reason",
+      "Mismatch.Want field string"
+    ],
+    "capture/expect.Segment": [
+      "Segment.AtReady field Endpoint",
+      "Segment.CapturedMatches field bool",
+      "Segment.FullPackets field bool",
+      "Segment.MinPackets field int",
+      "Segment.NoInterfaceDrops field bool",
+      "Segment.NoKernelDrops field bool",
+      "Segment.Ready field bool",
+      "Segment.ReceivedByFilter field bool",
+      "Segment.Retrieved field bool",
+      "Segment.Unchanged field bool",
+      "Segment.UntilStop field bool",
+      "Segment.ValidFile field bool",
+      "Segment.WholeFile field bool"
+    ]
+  }
+}

@@ -1,0 +1,98 @@
+{
+  "schema": "ceph-api-naming/v2",
+  "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
+  "package": "capture/expect",
+  "count": 14,
+  "entries": [
+    {
+      "current": "capture/expect.Different",
+      "kind": "const",
+      "proposed": "capture/expect.Different",
+      "decision": "baseline"
+    },
+    {
+      "current": "capture/expect.Dropped",
+      "kind": "const",
+      "proposed": "capture/expect.Dropped",
+      "decision": "baseline"
+    },
+    {
+      "current": "capture/expect.Endpoint",
+      "kind": "type",
+      "proposed": "capture/expect.Endpoint",
+      "decision": "baseline"
+    },
+    {
+      "current": "capture/expect.Evaluation",
+      "kind": "type",
+      "proposed": "capture/expect.Evaluation",
+      "decision": "baseline"
+    },
+    {
+      "current": "capture/expect.Evaluation.String",
+      "kind": "method",
+      "signature": "func() string",
+      "receiver": "Evaluation",
+      "proposed": "capture/expect.Evaluation.String",
+      "decision": "baseline"
+    },
+    {
+      "current": "capture/expect.Inconsistent",
+      "kind": "const",
+      "proposed": "capture/expect.Inconsistent",
+      "decision": "baseline"
+    },
+    {
+      "current": "capture/expect.Mismatch",
+      "kind": "type",
+      "proposed": "capture/expect.Mismatch",
+      "decision": "baseline"
+    },
+    {
+      "current": "capture/expect.Mismatch.String",
+      "kind": "method",
+      "signature": "func() string",
+      "receiver": "Mismatch",
+      "proposed": "capture/expect.Mismatch.String",
+      "decision": "baseline"
+    },
+    {
+      "current": "capture/expect.Reason",
+      "kind": "type",
+      "proposed": "capture/expect.Reason",
+      "decision": "baseline"
+    },
+    {
+      "current": "capture/expect.Segment",
+      "kind": "type",
+      "proposed": "capture/expect.Segment",
+      "decision": "baseline"
+    },
+    {
+      "current": "capture/expect.Segment.Evaluate",
+      "kind": "method",
+      "signature": "func(r capture.Report) (Evaluation, error)",
+      "receiver": "Segment",
+      "proposed": "capture/expect.Segment.Evaluate",
+      "decision": "baseline"
+    },
+    {
+      "current": "capture/expect.TooFewPackets",
+      "kind": "const",
+      "proposed": "capture/expect.TooFewPackets",
+      "decision": "baseline"
+    },
+    {
+      "current": "capture/expect.Truncated",
+      "kind": "const",
+      "proposed": "capture/expect.Truncated",
+      "decision": "baseline"
+    },
+    {
+      "current": "capture/expect.Unavailable",
+      "kind": "const",
+      "proposed": "capture/expect.Unavailable",
+      "decision": "baseline"
+    }
+  ]
+}

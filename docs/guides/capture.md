@@ -25,6 +25,8 @@ fits.
    (metadata only) or `finalize.Finalization.CaptureWithFile` (raw file into a
    failure archive), which settles it at the end of the test.
 
+Import `github.com/JSYoo5B/ceph-testcontainers-go/capture/expect` as `expect` for the checks after Stop.
+
 ```golang
 session, err := capture.Start(ctx, monitor, capture.Request{
 	HelperImage: helperImage, // an image that meets packet-capture contract 1
@@ -50,10 +52,47 @@ report, err := session.Stop(ctx)
 if err != nil {
 	t.Fatal(err)
 }
-if report.End != capture.EndStopped || report.File.Status != capture.FileValid {
-	t.Fatalf("capture did not cover the workload: %+v", report)
+want := expect.Segment{UntilStop: true, Unchanged: true, MinPackets: 1, FullPackets: true}
+result, err := want.Evaluate(report)
+if err != nil {
+	t.Fatal(err)
+}
+if !result.Matched {
+	t.Fatalf("capture evidence: %v", result)
 }
 ```
+
+## Checking one segment
+
+Choose what the test needs from one `capture.Report`.
+The example requires readiness, a normal end after Stop, an unchanged target at Stop and a nonempty sample with no truncated records.
+For a header-only test, use `MinPackets: 1` and leave `FullPackets` false.
+A valid short-snaplen sample with one shortened packet can then match.
+Requiring `FullPackets` on that same report yields `expect.Truncated`.
+The caller still needs to read the file to find the required headers, flow or payload.
+
+- Pin the expected endpoint in `AtReady` using values obtained independently of the report.
+  For a specific generation, include `ContainerID`, `SandboxID` and `TargetStartedAt` together.
+  `Unchanged` checks the separate target inspection at Stop.
+  An earlier generation's file can remain useful even when that check fails.
+- `UntilStop` rejects an early packet limit even when Stop succeeds.
+  Use the reported end reason and the original Stop error when deciding how to handle an early or failed end.
+  Neither a match nor the timestamps establish continuous coverage.
+- `Retrieved` checks delivery and `ValidFile` checks structure.
+  One can succeed when the other is unavailable.
+  `WholeFile` requires delivery, a complete read and agreement of the two reported lengths and digests.
+  Even matching prefix digests cannot satisfy it, and it never reopens the current file.
+  A complete read can expose malformed data.
+  Both sample requirements above include structural validity and the whole-file check.
+- `CapturedMatches` compares tcpdump's captured count with the record count of a complete valid file.
+  Request `NoKernelDrops` or `NoInterfaceDrops` to require a reported zero from that source.
+  An absent counter leaves that requirement unresolved (`expect.Unavailable`).
+  Subtracting captured from received-by-filter cannot measure loss.
+
+Keep the report even when Stop returns an error.
+Evaluate the facts that still matter and handle the Stop error independently.
+A malformed report or an invalid expectation returns an evaluation error.
+A valid partial report can instead yield a list of mismatches.
 
 ## Concepts and limits
 
