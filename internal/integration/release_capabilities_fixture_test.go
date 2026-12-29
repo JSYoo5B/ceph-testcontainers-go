@@ -25,7 +25,7 @@ func TestReleaseCapabilityTable(t *testing.T) {
 			switch id {
 			case harness.CapabilityBlueFSReservedLabels, harness.CapabilityLargeWAL, harness.CapabilityBlueFSHexExpansion,
 				harness.CapabilityMONProcessAge, harness.CapabilityHeldReconnect, harness.CapabilityManagerDenialWithMethods,
-				harness.CapabilityRGWQueue, harness.CapabilityRGWUserRateLimit:
+				harness.CapabilityRGWQueue, harness.CapabilityRGWUserRateLimit, harness.CapabilityRGWSTSOutageAccessDenied:
 				want = true
 			}
 			// Capabilities that arrived within the Quincy series.
@@ -159,7 +159,8 @@ func TestReleaseCapabilityTable(t *testing.T) {
 			"19.2.8": false, "20.2.6": false, "21.2.2": false,
 		},
 		string(harness.CapabilityRGWSTSOutageAccessDenied): {
-			"18.2.8": false, "19.2.0": true, "19.2.1": true, "19.2.2": true, "19.2.3": false,
+			"18.2.0": true, "18.2.7": true, "18.2.8": false,
+			"19.2.0": true, "19.2.1": true, "19.2.2": true, "19.2.3": false,
 			"19.2.8": false, "20.2.6": false, "21.2.2": false,
 		},
 		string(harness.CapabilityRGWThumbprintSelection): {

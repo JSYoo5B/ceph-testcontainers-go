@@ -301,7 +301,7 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 	CapabilityRGWSTSOutageAccessDenied: {
 		ID:       CapabilityRGWSTSOutageAccessDenied,
 		Releases: map[int]bool{19: false, 20: false, 21: false},
-		Observed: reefNone().quincy(false).throughPatch(19, 2),
+		Observed: reefUntil(7).quincy(true).throughPatch(19, 2),
 	},
 	CapabilityRGWThumbprintSelection: {
 		ID:         CapabilityRGWThumbprintSelection,

@@ -302,16 +302,17 @@ development mode and HTTP only on an isolated test network.
    can reach. On a bridge use the container alias and internal port, even
    when the test fetches tokens through a mapped port. For host networking
    use the published loopback address for both. Check the token's `iss`.
-3. Grant the registering user `oidc-provider=*` with `Gateway.Admin`
-   (`caps add`). Without it, registration returns 403. Sign
-   `CreateOpenIDConnectProvider` with that user's key and supply the exact
-   issuer URL, client ID and thumbprint. Read the registration back with
-   `GetOpenIDConnectProvider`.
-4. With the default `rgw_enable_jwks_url_verification=false`, hash the
-   DER signing certificate (base64 decode the signing key's first `x5c`
-   entry in the JWKS) with SHA-1. This works over HTTP. With verification
-   enabled RGW connects to port 443 and does not split an explicit port
-   from the host name. An issuer on another port can yield 403.
+   On Squid 19.2.0 through 19.2.2, publish only the signing key in the realm's JWKS.
+3. With the default `rgw_enable_jwks_url_verification=false`, base64 decode the signing key's first `x5c` entry in the JWKS and hash the DER certificate with SHA-1.
+   This works over HTTP.
+   With verification enabled RGW connects to port 443 and does not split an explicit port from the host name.
+   An issuer on another port can yield 403.
+4. Check that `CreateOpenIDConnectProvider` returns 403 for the unprivileged user.
+   On Squid 19.2.0 through 19.2.2, RGW checks the broad `roles` capability and granting `oidc-provider=*` alone still gives 403.
+   Have the user assume a role limited to `iam:CreateOIDCProvider`, `iam:GetOIDCProvider` and `iam:DeleteOIDCProvider` on the test issuer, then sign provider requests with the session credentials.
+   On Reef 18.2.8, Squid from 19.2.3, Tentacle and Umbrella, grant the user `oidc-provider=*` with `Gateway.Admin` (`caps add`) and sign with the user's key.
+   Register the exact issuer URL, client ID and thumbprint.
+   Check for HTTP 200 and the expected provider ARN, then read the registration back with `GetOpenIDConnectProvider`.
 5. Call `Gateway.CreateRole` with the returned ARN as the `Federated`
    principal, action `sts:AssumeRoleWithWebIdentity` and a `StringEquals`
    condition. Use the issuer without its scheme followed by `:app_id`
@@ -321,24 +322,30 @@ development mode and HTTP only on an isolated test network.
    `AssumeRoleWithWebIdentity` and use all three temporary credential
    fields. Check the object's contents and a refused write. Pair each
    refusal (wrong subject, unregistered client, damaged signature or
-   expired token) with a successful exchange. Remove the roles, delete
-   the provider and revoke the capability after the test.
+   expired token) with a successful exchange.
+   Delete the provider before removing the roles and revoking any capability you granted.
 
 ### Stop the provider and replace its signing key
 
 Keep a service process alive with a previously issued session. Stop the
 provider container and repeat both the allowed and denied reads in that
 process. Try a fresh exchange of a still-valid token in a second process.
-RGW reports HTTP 400 `InvalidArgument` during this outage. A shorter client
-deadline can expire first. Restart the same provider and exchange a fresh
-token without restarting RGW.
+On Squid 19.2.0 through 19.2.2, expect HTTP 403 `AccessDenied` for the fresh exchange.
+On Reef 18.2.8, Squid from 19.2.3, Tentacle and Umbrella, expect HTTP 400 `InvalidArgument`.
+A shorter client deadline can expire first.
+Restart the same provider and exchange a fresh token without restarting RGW.
 
-Add a higher-priority RSA signing component to the realm. Match the new
-token's `kid` to its JWKS entry and check that the certificate thumbprint
-changed. The new token gets 403 while RGW trusts only the previous
-certificate. On Tentacle and Umbrella use
-`UpdateOpenIDConnectProviderThumbprint`. Squid returns HTTP 405
-`MethodNotAllowed`, as do direct update requests on Reef 18.2.8 and
-Quincy 17.2.8. On Squid, delete and recreate the registration with the
-same issuer and client ID and the new thumbprint. Retry the same token
-and read the allowed object to confirm recovery.
+On Squid 19.2.0 through 19.2.2, delete the provider registration **before** rotating the key.
+Add a higher-priority RSA signing component and remove the old one so the JWKS publishes only the new signing key.
+The new token must get 403 while the provider is absent.
+This checks revocation.
+It gives no assurance that RGW enforces the previous thumbprint during rotation.
+
+On Reef 18.2.8, Squid from 19.2.3, Tentacle and Umbrella, leave the provider registered when adding a higher-priority RSA signer.
+Check that the new token gets 403 while only the old thumbprint is registered.
+
+Match the new token's `kid` to its JWKS entry and check that the certificate thumbprint changed.
+On Tentacle and Umbrella use `UpdateOpenIDConnectProviderThumbprint`.
+Squid returns HTTP 405 `MethodNotAllowed`, as do direct update requests on Reef 18.2.8 and Quincy 17.2.8.
+On Reef 18.2.8 and Squid, delete the registration if still present and recreate it with the same issuer and client ID and the new thumbprint.
+Retry the same token and read the allowed object to confirm recovery.
