@@ -27,13 +27,19 @@ func MirrorInitialNewDockerOracle(t *testing.T, ctx context.Context) MirrorIniti
 	return MirrorInitialDockerOracle{Client: client, Engine: engine, Before: before}
 }
 
-// The uncached engine/list/exact-CID oracle counts new containers of this
-// test process's Testcontainers session, including stopped partial
-// processes. Every container the fixture starts carries the session label,
-// so a hidden mirror process is still counted, while containers that another
-// test process starts on the same engine are not. It is a local resource
-// proof, not a promise that a shared pool has no peers.
 func (o MirrorInitialDockerOracle) AssertPolicyOnly(t *testing.T, ctx context.Context, cliCount int, kind string) {
+	t.Helper()
+	ids := o.PolicyOnlyCLIIDs(t, ctx)
+	if len(ids) != cliCount {
+		t.Fatalf("zero construction resource graph: kind=%s new=%d want=%d ids=%v", kind, len(ids), cliCount, ids)
+	}
+	t.Logf("MIRROR_INITIAL_ZERO kind=%s engine=%s new_cli_containers=%d owned_daemons=0", kind, o.Engine, len(ids))
+}
+
+// PolicyOnlyCLIIDs returns the IDs of new idle CLIs in this Testcontainers
+// session. Inspect stopped containers too so a failed startup cannot hide a
+// mirror process. Other test processes on the same engine have distinct sessions.
+func (o MirrorInitialDockerOracle) PolicyOnlyCLIIDs(t *testing.T, ctx context.Context) []string {
 	t.Helper()
 	info, err := o.Client.Info(ctx, mobycl.InfoOptions{})
 	if err != nil || info.Info.ID != o.Engine {
@@ -43,7 +49,7 @@ func (o MirrorInitialDockerOracle) AssertPolicyOnly(t *testing.T, ctx context.Co
 	if err != nil {
 		t.Fatal(err)
 	}
-	created := 0
+	var created []string
 	for _, item := range listed.Items {
 		if item.ID == "" {
 			t.Fatal("empty native full container ID")
@@ -51,7 +57,6 @@ func (o MirrorInitialDockerOracle) AssertPolicyOnly(t *testing.T, ctx context.Co
 		if o.Before[item.ID] || item.Labels[mirrorInitialSessionLabel] != testcontainers.SessionID() {
 			continue
 		}
-		created++
 		inspected, err := o.Client.ContainerInspect(ctx, item.ID, mobycl.ContainerInspectOptions{})
 		if err != nil || inspected.Container.ID != item.ID || inspected.Container.Config == nil || inspected.Container.State == nil {
 			t.Fatal("fresh exact-CID construction inspection unavailable", err)
@@ -65,12 +70,13 @@ func (o MirrorInitialDockerOracle) AssertPolicyOnly(t *testing.T, ctx context.Co
 		if !slices.Equal(config.Entrypoint, []string{"sleep"}) || !slices.Equal(config.Cmd, []string{"infinity"}) || !inspected.Container.State.Running {
 			t.Fatal("unexpected construction container outside retained setup CLIs")
 		}
+		created = append(created, item.ID)
 	}
 	after, err := o.Client.Info(ctx, mobycl.InfoOptions{})
-	if err != nil || after.Info.ID != o.Engine || created != cliCount {
-		t.Fatalf("zero construction resource graph: kind=%s new=%d want=%d err=%v", kind, created, cliCount, err)
+	if err != nil || after.Info.ID != o.Engine {
+		t.Fatal("original Docker engine changed", err)
 	}
-	t.Logf("MIRROR_INITIAL_ZERO kind=%s engine=%s new_cli_containers=%d owned_daemons=0", kind, o.Engine, created)
+	return created
 }
 
 func MirrorInitialPair(t *testing.T, host bool) (*ceph.Container, *ceph.Container, testcontainers.Container, testcontainers.Container) {
