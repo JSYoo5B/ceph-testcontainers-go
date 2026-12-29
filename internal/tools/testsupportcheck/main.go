@@ -55,7 +55,7 @@ import (
 // defaultTagSets select every file once: the plain build and the build with
 // every bug compatibility tag. No other tag chooses library code. They are the
 // builds of make compile-check.
-var defaultTagSets = []string{"", "ceph_bug_55304,ceph_bug_74579,ceph_bug_79803"}
+var defaultTagSets = []string{"", "ceph_bug_55304,ceph_bug_74579,ceph_bug_76967,ceph_bug_79803"}
 
 // Manifest names the test-only code of the module.
 type Manifest struct {

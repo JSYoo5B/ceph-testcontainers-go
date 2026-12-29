@@ -443,11 +443,9 @@ func (m *Container) AddDaemon(ctx context.Context, name string, opts ...testcont
 		testcontainers.WithFiles(testcontainers.ContainerFile{
 			Reader: bytes.NewReader(keyring), ContainerFilePath: "/etc/ceph/rbd-mirror.keyring", FileMode: 0o600,
 		}),
-		testcontainers.WithEntrypoint("rbd-mirror"),
-		testcontainers.WithCmd(m.pair.config.Timing.command("-f", "--name", clientName, "--keyring", "/etc/ceph/rbd-mirror.keyring",
-			"--admin-socket", "/tmp/rbd-mirror.asok", "--log-to-stderr=true", "--log-to-file=false")...),
 		testcontainers.WithWaitStrategy(wait.ForExec([]string{"test", "-S", "/tmp/rbd-mirror.asok"}).WithStartupTimeout(time.Minute)),
 	}
+	daemonOpts = append(daemonOpts, daemonStart(m.pair.config.Timing, clientName)...)
 	if !sourceFacts.UsesHostNetwork {
 		daemonOpts = append(daemonOpts, network.WithNetworkName(nil, sourceFacts.NetworkName))
 	}
@@ -474,6 +472,16 @@ func (m *Container) AddDaemon(ctx context.Context, name string, opts ...testcont
 		return daemon, fmt.Errorf("verify RBD mirror timing: %w", err)
 	}
 	return daemon, nil
+}
+
+// daemonStart sets the command and the environment of a receiver process.
+func daemonStart(timing TimingProfile, clientName string) []testcontainers.ContainerCustomizer {
+	return []testcontainers.ContainerCustomizer{
+		testcontainers.WithEntrypoint("rbd-mirror"),
+		testcontainers.WithCmd(timing.command("-f", "--name", clientName, "--keyring", "/etc/ceph/rbd-mirror.keyring",
+			"--admin-socket", "/tmp/rbd-mirror.asok", "--log-to-stderr=true", "--log-to-file=false")...),
+		testcontainers.WithEnv(daemonEnv),
+	}
 }
 
 // sorted returns the members ordered by daemon name.

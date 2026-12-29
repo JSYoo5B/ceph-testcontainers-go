@@ -330,11 +330,13 @@ CEPH_TEST_CLIENT_IMAGE=registry.example.com/ceph:client \
 ```
 
 Patches other than the [supported releases](../guides/releases-and-images.md#supported-releases)
-are covered only as far as that page says. 17.2.2 and 19.2.6 need a
+are covered only as far as that page says. 17.2.2, 19.2.6 and,
+on arm64, 20.2.0 to 20.2.2 need a
 [bug compatibility build](../guides/bug-compatibility.md#registered-tags), which
 `tests.py` selects by itself. With a plain `go test`, pass the tags:
-`-tags=ceph_bug_55304` for upstream 17.2.2, and
-`-tags=ceph_bug_74579,ceph_bug_79803` for RGW multisite on 19.2.6.
+`-tags=ceph_bug_55304` for upstream 17.2.2,
+`-tags=ceph_bug_74579,ceph_bug_79803` for RGW multisite on 19.2.6, and
+`-tags=ceph_bug_76967` for RBD mirroring on 20.2.0 to 20.2.2 on arm64.
 
 Whether an image satisfies the role contract is checked by
 ceph-testcontainers-images, not by this suite.

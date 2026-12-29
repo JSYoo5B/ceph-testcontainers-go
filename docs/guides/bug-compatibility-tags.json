@@ -2,6 +2,17 @@
   "schema": "ceph-bug-compatibility-tags/v1",
   "tags": [
     {
+      "tag": "ceph_bug_76967",
+      "tracker": "https://tracker.ceph.com/issues/76967",
+      "status": "supported",
+      "sources": [
+        "rbd/mirror/allocator_stack.go",
+        "rbd/mirror/allocator_stack_ceph_bug_76967.go",
+        "rbd/mirror/allocator_stack_ordinary_test.go",
+        "rbd/mirror/allocator_stack_ceph_bug_76967_test.go"
+      ]
+    },
+    {
       "tag": "ceph_bug_79803",
       "tracker": "https://tracker.ceph.com/issues/79803",
       "status": "supported",

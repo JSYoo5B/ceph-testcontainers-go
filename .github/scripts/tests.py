@@ -33,6 +33,7 @@ import functools
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import shlex
 import subprocess
@@ -50,6 +51,8 @@ ROLES = ("essential", "client", "cephfs", "rbd-aux", "rgw", "mgr-modules")
 REGISTRY = "ghcr.io/jsyoo5b/ceph-testcontainers-"
 # Releases that need a bug compatibility build (docs/guides/bug-compatibility.md).
 BUG_TAGS = {"17.2.2": "ceph_bug_55304", "19.2.6": "ceph_bug_74579,ceph_bug_79803"}
+# The same for defects of the arm64 images alone. amd64 runs the ordinary build.
+ARM64_BUG_TAGS = {"20.2.0": "ceph_bug_76967", "20.2.1": "ceph_bug_76967", "20.2.2": "ceph_bug_76967"}
 
 SMOKE = re.compile(r"Test(ClusterLifecycle|RBDLifecycle|CephFSFilesystem|RGWS3|ManagerLifecycle|MultiCluster"
                    r"(RBDBackup|RBDSnapshotMirror|CephFSSnapshotMirrorAndBackup|RGWMultisite))")
@@ -334,6 +337,12 @@ def go_test(names, tests, tags, environment, evidence=None):
     return records, process.returncode
 
 
+def bug_tags(release, machine):
+    """The build tags for one release on this machine, separated by commas."""
+    arm64 = ARM64_BUG_TAGS.get(release) if machine in ("arm64", "aarch64") else None
+    return ",".join(filter(None, (BUG_TAGS.get(release), arm64)))
+
+
 def run(entry, tests, output=None):
     """Run one job. Returns the problems, one line each."""
     names, release = entry["tests"].split(), entry["release"]
@@ -357,7 +366,7 @@ def run(entry, tests, output=None):
     if entry["network"]:
         environment["CEPH_TEST_NETWORK"] = entry["network"]
     before = docker_resources()
-    records, code = go_test(names, tests, BUG_TAGS.get(release, ""), environment, evidence)
+    records, code = go_test(names, tests, bug_tags(release, platform.machine()), environment, evidence)
     problems = []
     for name, record in sorted(records.items()):
         if record["result"] == "missing":
