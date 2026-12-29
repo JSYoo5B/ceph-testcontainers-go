@@ -75,10 +75,17 @@ other architectures separately.
 - Image boundaries, on Linux arm64:
   - Affected: 20.2.0 (`69f84cc2651aa259a15bc192ddaabd3baba07489`), 20.2.1
     (`6a49aff47758778a5f5951e731d437c317f72fb2`) and 20.2.2
-    (`0fcffee29411e3a38036764817b6e1afc59741cc`), in the upstream images and in
+    (`0fcffee29411e3a38036764817b6e1afc59741cc`), in `quay.io/ceph/ceph:v<release>` and in
     `ghcr.io/jsyoo5b/ceph-testcontainers-all:official-<release>`.
-  - Not affected: 19.2.5, 20.2.3, 20.2.4, 20.2.5, 20.2.6 and 21.2.0, where
-    `rbd-mirror --version` works without the tag.
+  - Not affected: `rbd-mirror --version` works without the tag in these images.
+    - `quay.io/ceph/ceph:v<release>`: 19.2.5
+      (`abc7aa7f2701e5d46878fd5e6bb7e2955f1a395a`), 20.2.3
+      (`06c2f9c35b67055a8a6fb99d1be236b3c4832ace`), 20.2.4
+      (`7f793731f1b39eb4f465e960113d2363c311b964`) and 21.2.0
+      (`b060042deb05d33e6cc358970cfb8221240bcf3e`).
+    - `ghcr.io/jsyoo5b/ceph-testcontainers-all:official-<release>`: 20.2.5
+      (`ed27c686770872022f4c1de04f6b0ac5d5384ded`) and 20.2.6
+      (`93037348b1a1afd7601232d52dd4748e7f9c75f5`).
   - Not verified: other releases, custom builds and an arm64 engine other than
     Docker Desktop.
 - Behavior: with this tag, every receiver starts with

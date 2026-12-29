@@ -141,6 +141,9 @@ timing profile shares.
   Squid's `rbd mirror pool info` prints no `mirror_uuid` or `remote_namespace`,
   and its Python `rbd` binding has no `Group.id()` or `get_snap_info()`.
   The examples select Tentacle 20.2.6 explicitly.
+- On official Tentacle 20.2.0 to 20.2.2 images on arm64, `rbd-mirror` exits with
+  139 and no log line, so `Run` fails. Build the test with
+  [`ceph_bug_76967`](bug-compatibility.md#ceph_bug_76967), or use a later patch.
 - Common pitfalls: wait until the source lists the destination as a transmit
   peer before taking snapshot checkpoints you rely on; retry a non-forced
   `promote` until a demotion has propagated; name the survivors when waiting
