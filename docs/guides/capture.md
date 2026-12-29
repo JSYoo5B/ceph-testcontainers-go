@@ -40,17 +40,17 @@ session, err := capture.Start(ctx, monitor, capture.Request{
 if session != nil {
 	t.Cleanup(func() {
 		if _, err := session.Stop(context.Background()); err != nil {
-			t.Errorf("stop capture: %v", err)
+			t.Error("capture cleanup failed at Stop")
 		}
 	})
 }
 if err != nil {
-	t.Fatal(err)
+	t.Fatal("could not start the capture")
 }
 runWorkload(t)
 report, err := session.Stop(ctx)
 if err != nil {
-	t.Fatal(err)
+	t.Fatalf("capture failed at Stop (end=%s, target=%s)", report.End, report.Target)
 }
 want := expect.Segment{UntilStop: true, Unchanged: true, MinPackets: 1, FullPackets: true}
 result, err := want.Evaluate(report)

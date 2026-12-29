@@ -9,7 +9,7 @@ state. The fixture splits this work into separate pieces:
 | Judge an observation that the test already captured, with mismatch explanations | `ceph/expect` (and `rbd/expect`, `cephfs/expect`, `rgw/expect`) |
 | End the cluster on one ordered path: post-test checks, log and crash verification, failure archive, cleanups, `Terminate` | `ceph/finalize` |
 | Collect read-only reports, crash metadata and redacted output by hand | `ceph/diagnostics` |
-| Record the packets of one container endpoint | `capture` |
+| Record packets at one endpoint and check the reported sample | `capture`, `capture/expect` |
 
 None of them is needed to run a cluster. Snippets run inside a test function with `ctx := t.Context()`. Fragments
 that do not show their own `Run` use the fixture named in the scenario
@@ -515,6 +515,10 @@ The package never decodes or judges the packets. Registering the session with
 `Finalization.Capture` settles it at the end of the test and puts its report
 in the failure archive; `CaptureWithFile` also copies the raw pcap. This
 fragment uses `cluster` and `final` from the first scenario.
+Import `github.com/JSYoo5B/ceph-testcontainers-go/capture/expect` as `captureexpect` to distinguish it from `ceph/expect`.
+
+For this test, require a nonempty sample of full packets from the selected MON, with a normal stop and an unchanged target.
+See [Checking one segment](../guides/capture.md#checking-one-segment) for the file checks and how to allow shorter samples for header inspection.
 
 ```go
 helperImage := os.Getenv("CAPTURE_HELPER_IMAGE")
@@ -542,18 +546,31 @@ if session != nil {
 	final.Capture("mon", session) // settled after the checks, before the archive
 }
 if err != nil {
-	t.Fatal(err)
+	t.Fatal("could not start the MON capture")
 }
 
 // ... run the SUT against the cluster ...
 
 report, err := session.Stop(ctx)
 if err != nil {
+	t.Fatalf("MON capture failed at Stop (end=%s, target=%s)", report.End, report.Target)
+}
+want := captureexpect.Segment{
+	AtReady: captureexpect.Endpoint{
+		ContainerID: monitors[0].GetContainerID(),
+		Network:     facts.NetworkName,
+		Interface:   "eth0",
+	},
+	UntilStop: true, Unchanged: true, MinPackets: 1, FullPackets: true,
+}
+result, err := want.Evaluate(report)
+if err != nil {
 	t.Fatal(err)
 }
-if report.End != capture.EndStopped || report.File.Status != capture.FileValid {
-	t.Fatalf("capture did not cover the workload: %+v", report)
+if !result.Matched {
+	t.Fatalf("MON capture evidence: %v", result)
 }
+// Inspect the packets in report.Output for the expected SUT exchange.
 ```
 
 Without a finalization, call `session.Stop` from a `t.Cleanup` with a fresh
