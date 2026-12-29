@@ -41,7 +41,8 @@ A pull request to `develop` uses the first of the
 | Changed path | Tests |
 | --- | --- |
 | Any code | Smoke: one short test per product |
-| `osd_storage_full_ratios_integration_test.go`, `osd_storage_full_helpers_test.go` | Also the tests in files that start with `osd_storage_full` |
+| An integration test file | Also its own tests |
+| A helper file such as `cluster_client_auth_integration_helpers_test.go` | Also the tests in files that start with `cluster_client_auth` |
 | Other code of an area (`rgw`, `rbd`, `cephfs`) | Also every test of that area |
 | Any other library code | Also every test of the `cluster` area |
 | Workflows, scripts, internal tools, unit tests | Only smoke |

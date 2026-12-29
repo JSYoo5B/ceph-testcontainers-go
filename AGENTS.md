@@ -122,7 +122,7 @@ rerun. First check whether that test fails for the defect, as
 [Checking that a test rejects a wrong result](docs/contributing/testing.md#checking-that-a-test-rejects-a-wrong-result)
 describes.
 
-For structural triage, start with the current-head PR comment or Code artifact
+For structural triage, start with the current-head PR comment or the artifact
 described in [Structural review](docs/contributing/structural-review.md). Follow
 its source locations rather than recounting methods or diagnostics through broad
 scans. Check its scope and snapshot IDs; metrics do not replace design review.

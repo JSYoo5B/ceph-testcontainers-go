@@ -209,9 +209,11 @@ python3 .github/scripts/tests.py run 'TestMultiClusterRGW*' --release 19.2.8 --n
 python3 .github/scripts/tests.py list --changed origin/develop    # what your pull request runs
 ```
 
-`make integration TESTS=rgw RELEASE=19.2.8` is the same command. A selection is
-`smoke`, `all`, an area or name patterns; `--help` explains them. One area
-takes one to six hours on one machine, and all of them more than twelve.
+`make integration TESTS=rgw RELEASE=19.2.8` runs the same way. A selection is
+`smoke`, `all`, the first word of a [topic](ci.md#reading-a-failing-run) such as
+`rgw` or `osd`, `cluster` or name patterns. The areas `rgw`, `rbd`, `cephfs` and
+`cluster` take one to six hours each on one machine, and all of them more than
+twelve.
 
 ### Tests that need a prepared host
 
@@ -999,7 +1001,7 @@ it writes nothing and names the rows, and `regenerate` followed by a separate
 The Structural review evidence workflow publishes a combined type/lint report and updates one PR comment;
 see [Structural review](structural-review.md) for scope, exclusions and delivery.
 For a local report-only comparison, use `internal/tools/lintcalibration` with the
-Code workflow's pinned golangci-lint executable. Build the command once, collect
+golangci-lint executable that Code checks pins. Build the command once, collect
 both snapshots with the same binary and package patterns, and keep the output
 outside the source tree:
 

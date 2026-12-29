@@ -253,7 +253,7 @@ The link and example checks below still apply.
 ## Candidate failures
 
 Every failure of a candidate's validation is recorded in an issue with its
-run, job, release, images and the first run's receipts, whether or not a
+run, job, release, images and the artifact of its first attempt, whether or not a
 second attempt passed. The kind of failure decides whether it blocks the candidate:
 
 | Failure | Example | Candidate |
@@ -277,7 +277,7 @@ holds most of the runners that the fix's pull request needs. Do not open other
 pull requests during the merge window.
 
 Do not dispatch duplicate native runs merely because a release is being
-prepared, and do not cancel existing main CI as part of documentation work.
+prepared.
 
 ## Publication handoff
 
