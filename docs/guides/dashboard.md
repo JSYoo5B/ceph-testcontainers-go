@@ -200,9 +200,14 @@ This snapshot cannot rule out changes between reads or predict who will serve th
   outside edit. For the certificate, the key and these options alike, a
   stored value that differs only in surrounding whitespace is not an outside
   edit. The options are plain text in `ceph config dump`; the key is
-  masked in diagnostics reports. It never uses the SUT's credentials or
+  masked in diagnostics reports. `AddGateway` never uses the SUT's credentials or
   `ceph dashboard set-rgw-credentials`, which creates a system user. Pages
   that change RGW state are refused by RGW with this identity.
+- **Bucket detail.** The Dashboard lists buckets through Admin Ops, but the detail page also reads the bucket policy through S3.
+  Reef 18.2.4 signs that read as the link user, so a private bucket can appear in the list while its detail request fails with HTTP 500.
+  For a disposable test bucket, have the owner grant only `s3:GetBucketPolicy` on `arn:aws:s3:::<bucket>` to `arn:aws:iam:::user/<id>`, where `<id>` is `link.User().ID()`.
+  Remove the grant before removing the link.
+  Reef 18.2.5 signs the policy read as the bucket owner and needs no such grant.
 - **Backend failures.** `Check` fails when the Dashboard's answer is empty or
   does not name the gateway and the link's user. With the Dashboard itself
   ready, an identity the gateway refuses (suspended, wrong key) is
