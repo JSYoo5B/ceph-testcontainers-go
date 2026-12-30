@@ -116,6 +116,34 @@ func TestEnvelopeEvidenceRefusesMissingOrBrokenEvidence(t *testing.T) {
 	}
 }
 
+func TestArchivedMONDownRequiresClusterWarning(t *testing.T) {
+	const header = "cluster 2026-10-26T01:02:03.123456+0000 mon.a (mon.0) 17 : cluster "
+	const down = " Health check failed: 1 osds down (OSD_DOWN)"
+	for field, want := range map[string]bool{"[WRN]": true, "3": true, "1": false, "1 quotes cluster [WRN]": false, "30": false} {
+		if archivedMonDown.MatchString(header+field+down) != want {
+			t.Errorf("wrong down verdict for %q", field)
+		}
+	}
+}
+
+func TestNumericMONPriorities(t *testing.T) {
+	const prefix = "cluster 2026-10-26T01:02:03.123456+0000 client.admin (client.?) 0 : cluster "
+	const stamp = "2026-10-26T01:02:04Z "
+	for field, want := range map[string]string{"0": "DBG", "1": "INF", "2": "SEC", "3": "WRN", "4": "ERR", "5": "", "30": "", "-1": ""} {
+		line := prefix + field + " " + envelopeFixtureToken + " quotes [WRN]"
+		counts := rawEnvelopeCounts([]string{line}, envelopeFixtureToken)
+		raw, _ := jsonFileRawLines([]string{stamp + line}, []string{envelopeFixtureToken})
+		got := raw[envelopeFixtureToken]
+		if want == "" {
+			if counts.Unrecognized != 1 || got.Unrecognized != 1 || len(got.Stamps) != 0 {
+				t.Errorf("unknown priority %s: %+v %+v", field, counts, got)
+			}
+		} else if counts.Priorities[want] != 1 || got.Priorities[want] != 1 || len(got.Stamps[want]) != 1 {
+			t.Errorf("priority %s: %+v %+v", field, counts, got)
+		}
+	}
+}
+
 func TestEnvelopeRawCountsUseTheStructuralPriority(t *testing.T) {
 	const token = envelopeFixtureToken
 	lines := []string{

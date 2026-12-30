@@ -2,7 +2,7 @@ package integration_test
 
 import "github.com/JSYoo5B/ceph-testcontainers-go/ceph/finalize"
 
-const restartEnvelope = `^(?:(?:cluster )?\S+ mon\.a \(mon\.\d+\) \d+ : cluster \[WRN\] |\S+ +[0-9a-f]+ +-?\d+ +log_channel\(cluster\) log \[WRN\] : )`
+const restartEnvelope = `^(?:(?:cluster )?\S+ mon\.a \(mon\.\d+\) \d+ : cluster (?:\[WRN\]|3) |\S+ +[0-9a-f]+ +-?\d+ +log_channel\(cluster\) log \[WRN\] : )`
 
 func restartNoDownWarning() finalize.LogExpectation {
 	// Docker can deliver the MON's setup warning after activation and can

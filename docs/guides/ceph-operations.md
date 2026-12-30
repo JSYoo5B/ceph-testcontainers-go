@@ -513,6 +513,13 @@ finalization when less than that margin is left gets no before-deadline
 archive. Nothing runs after any other forced exit: `os.Exit`, a signal such
 as a cancelled job's, or a lost runner.
 
+An ordinary failure archive includes each report returned by a registered verification check, including results settled earlier by `Finish`.
+The `before-deadline` archive takes only reports already settled by `Finish` when it inspects each window.
+It skips open windows, including those previewed with `Evaluate`, and never starts or waits for an evaluation.
+Both archives number the reports they include in activation order and write each window's `ArchiveLogs` file when enabled.
+Use the window name to compare archives because the numbers can differ.
+If the test ends in time, finalization applies each result once and leaves the earlier manifest unchanged.
+
 By default the archive goes into the test's `ArtifactDir`, which `go test`
 keeps under its output directory only with `-artifacts` (and `-outputdir`
 for another place than the package directory). Without the flag the
@@ -631,7 +638,7 @@ Calling `Evaluate` alone leaves its automatic check active.
 Once finished, further `Finish` and `Evaluate` calls return independent copies of the settled result without reading Docker.
 The registered check applies that result once even if the caller ignored it.
 An error, unexpected event, missing requirement or incomplete check still fails the test.
-Each ordinary failure archive keeps the report and any `ArchiveLogs` lines captured for that window with their original limits, gaps, omissions and redaction.
+Both the ordinary failure archive and a [before-deadline snapshot](#the-failure-archive) taken after `Finish` keep the report and any `ArchiveLogs` lines with their original limits, gaps, omissions and redaction.
 Secrets learned only after the window ended cannot retroactively mask those lines.
 
 Calls serialize on the verification within their context and configured timeout.
@@ -654,12 +661,12 @@ from a marker inside its message:
 | `LogClusterSecurity` | a cluster log entry of severity `SEC` |
 | `LogClusterWarning` | a cluster log entry of severity `WRN` |
 
-The first match in this order decides. The cluster log kinds come only from
-the severity of an entry's own log envelope, in the two forms the pinned Ceph
-source prints (a daemon's `log_channel(<channel>) log [<PRIO>]` line and the
-MON's cluster log line), so an `INF` entry that quotes `[WRN]` is no event,
-and a line with a marker but no recognized envelope is a gap of the check,
-never a guessed event. The MON writes its cluster log line in pieces, and
+The first match in this order decides.
+Verification reads the priority from the daemon's `log_channel(<channel>) log [<PRIO>]` header or the MON's cluster log header.
+Some Reef builds print the MON priority as a bare number after the channel, with 0 through 4 corresponding to `DBG`, `INF`, `SEC`, `WRN` and `ERR` in that order.
+An `INF` entry that quotes `[WRN]` is no event.
+An unsupported numeric cluster priority or a severity marker without a recognized envelope leaves a gap.
+The MON can write its cluster log line in pieces, and
 its own daemon lines can land between the pieces of the header and split the
 entry over several lines; such an entry is joined again before it is
 classified, on a MON's standard error only, but a line split inside a message is not, since a message can
@@ -763,8 +770,9 @@ was empty or because the read was skipped. The report's coverage and gaps
 distinguish these cases. Lines outside the window and lines without a valid timestamp are
 not kept. The file holds what was received, not a record of every Ceph
 emission, and repeated lines stay repeated (the MON writes a cluster log
-entry more than once). A passing test writes no archive, so its lines are
-not kept anywhere, and the file stays only as long as the archive directory.
+entry more than once).
+A passing finalization adds no archive, but a before-deadline snapshot can still hold the finished window's lines.
+The file stays only as long as the archive directory.
 
 Limits:
 

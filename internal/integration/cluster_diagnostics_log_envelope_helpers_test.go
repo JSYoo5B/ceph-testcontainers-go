@@ -38,14 +38,30 @@ func envelopeConfig(name, token string) finalize.VerificationConfig {
 	}
 }
 
-// The log envelopes of the pinned Ceph source, read independently of the
+// Ceph log envelopes, read independently of the
 // library under test so that the raw container output is its own witness:
 // a daemon's own log of a cluster log entry, and a cluster log entry as the
 // MON writes it to its output.
 var (
 	rawDaemonEnvelope  = regexp.MustCompile(`^\S+ +[0-9a-f]+ +-?\d+ +log_channel\([A-Za-z0-9_.-]+\) log \[(DBG|INF|SEC|WRN|ERR)\] : `)
-	rawClusterEnvelope = regexp.MustCompile(`^(?:[A-Za-z0-9_.-]+ )?\S+ \S+ \(\S+\) \d+ : [A-Za-z0-9_.-]+ \[(DBG|INF|SEC|WRN|ERR)\](?: |$)`)
+	rawClusterEnvelope = regexp.MustCompile(`^(?:[A-Za-z0-9_.-]+ )?\S+ \S+ \(\S+\) \d+ : [A-Za-z0-9_.-]+ (?:\[(DBG|INF|SEC|WRN|ERR)\]|([0-4]))(?: |$)`)
 )
+
+// Only the MON cluster record can contain a bare clog_type. Audit lines
+// that echo a warn command can independently have priority INF.
+func rawLogPriority(line string) string {
+	if m := rawDaemonEnvelope.FindStringSubmatch(line); m != nil {
+		return m[1]
+	}
+	m := rawClusterEnvelope.FindStringSubmatch(line)
+	if m == nil {
+		return ""
+	}
+	if m[1] != "" {
+		return m[1]
+	}
+	return map[string]string{"0": "DBG", "1": "INF", "2": "SEC", "3": "WRN", "4": "ERR"}[m[2]]
+}
 
 // envelopeRaw counts the raw container lines that contain a token by the
 // priority of their structural envelope. Lines without a recognized envelope
@@ -126,11 +142,8 @@ func rawEnvelopeCounts(lines []string, token string) envelopeRaw {
 		if !strings.Contains(line, token) {
 			continue
 		}
-		match := rawDaemonEnvelope.FindStringSubmatch(line)
-		if match == nil {
-			match = rawClusterEnvelope.FindStringSubmatch(line)
-		}
-		if match == nil {
+		priority := rawLogPriority(line)
+		if priority == "" {
 			if rawSeverityMarker.MatchString(line) {
 				raw.Unrecognized++
 				if len(raw.Lines) < envelopeRawLines {
@@ -141,7 +154,7 @@ func rawEnvelopeCounts(lines []string, token string) envelopeRaw {
 			}
 			continue
 		}
-		raw.Priorities[match[1]]++
+		raw.Priorities[priority]++
 	}
 	return raw
 }
