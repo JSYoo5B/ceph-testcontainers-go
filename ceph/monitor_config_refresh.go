@@ -65,6 +65,8 @@ func (t monitorTopology) refreshMonitorConfigAfterRemoval(ctx context.Context, r
 		return err
 	}
 	var addresses string
+	removal := t.removedMonitors[removedName]
+	last, peers := "unavailable", "unavailable"
 	if err := clusterutil.Poll(ctx, func() (bool, error) {
 		if err := ctx.Err(); err != nil {
 			return false, err
@@ -73,17 +75,19 @@ func (t monitorTopology) refreshMonitorConfigAfterRemoval(ctx context.Context, r
 		if err != nil {
 			return false, err
 		}
-		if removedName != "" {
-			if slices.Contains(status.QuorumNames, removedName) {
-				return false, fmt.Errorf("removed monitor %s remains in native quorum", removedName)
+		if removal != nil && !removal.observe(status) {
+			if view := monitorViewSummary(status); view != last {
+				last = view
+				peers = t.survivorViews(ctx, removedName, fsid)
 			}
-			if status.hasMonitor(removedName) {
-				return false, fmt.Errorf("removed monitor %s remains in native monmap", removedName)
-			}
+			return false, fmt.Errorf("removal of monitor %s unconfirmed", removedName)
 		}
 		addresses = current
 		return true, nil
 	}); err != nil {
+		if removal != nil {
+			return fmt.Errorf("%w (before %s, via %s, CLI %s, refresh %s, survivors %s)", err, removal.before, removal.via, removal.reply, last, peers)
+		}
 		return err
 	}
 	template, err = cephconf.ReplaceGlobalMonitorHost(template, addresses)
@@ -96,6 +100,19 @@ func (t monitorTopology) refreshMonitorConfigAfterRemoval(ctx context.Context, r
 	}
 	if err := copyMonitorHost(ctx, control, addresses, ""); err != nil {
 		return fmt.Errorf("refresh control configuration: %w", err)
+	}
+	if removal != nil {
+		config, err := readMonitorConfig(ctx, control)
+		if err != nil {
+			return fmt.Errorf("read back control configuration: %w", err)
+		}
+		actual, err := cephconf.Read(config)
+		if err != nil {
+			return fmt.Errorf("check control configuration: %w", err)
+		}
+		if actual.FSIDErr != nil || actual.FSID != fsid || actual.MonitorHost != addresses {
+			return errors.New("control configuration does not list the surviving monitor addresses")
+		}
 	}
 	// Publish after the control's current file confirms the new addresses. A
 	// later daemon copy failure must not keep new clients on removed monitors.
@@ -182,11 +199,11 @@ func (t monitorTopology) monitorConfigTargets(ctx context.Context, control testc
 		}
 	}
 	add("client", client)
-	if t.firstMonitorStands() && removedName != "a" && !t.removedMonitors["a"] {
+	if t.firstMonitorStands() && removedName != "a" && t.removedMonitors["a"] == nil {
 		add("mon.a", t.first)
 	}
 	for name, mon := range t.roster.eachMonitor() {
-		if mon != nil && name != removedName && !t.removedMonitors[name] {
+		if mon != nil && name != removedName && t.removedMonitors[name] == nil {
 			add("mon."+name, mon.Container)
 		}
 	}

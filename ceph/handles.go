@@ -59,15 +59,15 @@ func (t monitorTopology) currentMonitor(handle *MonitorContainer) (*MonitorConta
 }
 
 // retainableMonitor is currentMonitor for an operation that keeps the MON's
-// membership and store. It refuses a MON that Remove confirmed out of the
-// monmap, which only MonitorContainer.Remove or Terminate can finish.
+// membership and store. It refuses a partly removed MON, which only
+// MonitorContainer.Remove or Terminate can finish.
 // The caller holds c.mu.
 func (t monitorTopology) retainableMonitor(handle *MonitorContainer) (*MonitorContainer, error) {
 	cur, err := t.currentMonitor(handle)
 	if err != nil {
 		return nil, err
 	}
-	if t.removedMonitors[cur.DaemonName] {
+	if t.removedMonitors[cur.DaemonName] != nil {
 		return nil, invalidRequest("monitor %s is partly removed; retry MonitorContainer.Remove or terminate the cluster", cur.DaemonName)
 	}
 	return cur, nil
@@ -411,16 +411,23 @@ func (m *ManagerContainer) RotateKey(ctx context.Context) error {
 // returns ErrInvalidRequest before the MON is stopped.
 // It refuses a removal that would leave fewer than a majority of the current
 // map running; add a replacement first. As in Ceph's manual procedure, the
-// MON's process is killed before the mon remove, so that no warm daemon or
-// client can take the leaving MON as its session while the survivors renumber
+// MON's process is killed and the survivors must form a majority without it
+// before mon remove is sent. This prevents a warm daemon or
+// client from taking the leaving MON as its session while the survivors renumber
 // their ranks and drop their sessions. MON a can be removed too; the embedded
 // container of Container is then gone and fixture commands use the control
-// container. If the mon remove fails or its reply is lost, the MON stays
-// killed and the call returns an error without resending; calling Remove
-// again with a fresh context reads the current membership, skips the
-// completed native step and finishes the container and configuration cleanup. MON a is described by a fresh
-// descriptor on every listing, so a handle is matched by name and container,
-// not by pointer identity.
+// container. A surviving majority can confirm removal even if the reply
+// is lost. A successful reply alone does not release the store. Remove
+// waits for a newer monmap without the member and refreshes the control
+// and future client configurations first. On failure, retry Remove with a
+// fresh context or terminate the cluster. Each call sends at most one removal.
+// If a newer majority map has never confirmed absence and the target is
+// still listed, a retry can send another removal after checking ownership
+// and quorum again.
+// Once absence is confirmed, a retry only finishes cleanup.
+//
+// MON a is described by a fresh descriptor on every listing, so a handle is
+// matched by name and container, not by pointer identity.
 //
 //purpose:condition,lifetime
 func (m *MonitorContainer) Remove(ctx context.Context) error {

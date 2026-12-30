@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/cephconf"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
@@ -344,13 +343,17 @@ func (t monitorTopology) retireMonitor(ctx context.Context, handle *MonitorConta
 		if len(current.MonMap.Mons) == 0 {
 			return false, errors.New("native monitor membership map is empty")
 		}
+		if current.MonMapEpoch == 0 || current.MonMap.FSID == "" {
+			return false, errors.New("native monitor membership lacks its epoch or FSID")
+		}
 		status = current
 		return true, nil
 	}); err != nil {
 		return fmt.Errorf("inspect monitor %s membership before removal: %w", name, err)
 	}
-	member := status.hasMonitor(name)
-	if member {
+	removal := t.removedMonitors[name]
+	dispatch := status.hasMonitor(name) && (removal == nil || removal.absent == 0)
+	if dispatch {
 		if t.settings.zones.stretch() {
 			membership, err := readStretchMonMap(ctx, t.conn)
 			if err != nil {
@@ -384,23 +387,36 @@ func (t monitorTopology) retireMonitor(ctx context.Context, handle *MonitorConta
 			return fmt.Errorf("stop monitor %s before its removal: %w", name, err)
 		}
 	}
-	if member {
+	if removal == nil {
+		removal = &monitorRemoval{name: name, before: monitorViewSummary(status), via: "preflight", reply: "not sent"}
+	}
+	removal.observe(status)
+	if dispatch {
+		status, err = (daemonMaps{t.conn}).survivorQuorum(ctx, status, name)
+		if err != nil {
+			return fmt.Errorf("wait for quorum after stopping monitor %s: %w", name, err)
+		}
+		removal.observe(status)
+	}
+	if dispatch && status.hasMonitor(name) {
 		// The removed MON no longer runs; the CLI hunts only the survivors.
 		survivors := status.withoutMonitor(name)
 		hosts, err := monitorBootstrapAddresses(survivors)
 		if err != nil {
 			return fmt.Errorf("select surviving monitors before removing %s: %w", name, err)
 		}
-		if err := (daemonMaps{t.conn}).removeMonitorMember(ctx, hosts, name); err != nil {
+		removal.before = monitorViewSummary(status)
+		if err := (daemonMaps{t.conn}).removeMonitorMember(ctx, hosts, status.MonMap.FSID, removal); err != nil {
 			return fmt.Errorf("remove monitor %s from native membership: %w", name, err)
 		}
 	}
-	// The MON is out of the monmap: from here only a retry of Remove or
-	// Terminate can finish, also when the container's deletion fails.
+	// An election can discard an acknowledged proposal. Only a fresh
+	// Remove may try again, and only until a majority confirms absence.
+	// After that the same name may belong to another MON.
 	if t.removedMonitors == nil {
-		t.removedMonitors = make(map[string]bool)
+		t.removedMonitors = make(map[string]*monitorRemoval)
 	}
-	t.removedMonitors[name] = true
+	t.removedMonitors[name] = removal
 	// A failed AddMonitor can own a descriptor before any container or map
 	// member exists. Membership can also be gone after a previous removal
 	// succeeded but Docker cleanup failed. Neither case changes quorum.
@@ -485,42 +501,4 @@ func (c *Container) lockTopologyStep(ctx context.Context) error {
 // caller's deadline. The caller owns Unlock after this helper succeeds.
 func (c *Container) lockTopology(ctx context.Context) error {
 	return lockTopologyMutex(ctx, &c.mu)
-}
-
-// monitorRemovalObserveInterval spaces membership reads while a removal runs.
-const monitorRemovalObserveInterval = 500 * time.Millisecond
-
-// removeMonitorMember sends one removal of name to the monitors in hosts. The
-// commit renumbers the survivors' ranks, and each drops its sessions, the
-// CLI's included, so the reply can be lost and the CLI then waits for its
-// deadline. While the command runs, fresh membership reads that no longer list
-// name count as the commit and end the wait. The command is never resent.
-func (dm daemonMaps) removeMonitorMember(ctx context.Context, hosts, name string) error {
-	command, cancel := context.WithCancel(ctx)
-	defer cancel()
-	done := make(chan error, 1)
-	go func() {
-		_, err := dm.conn.ceph(command, "-m", hosts, "mon", "remove", name)
-		done <- err
-	}()
-	ticker := time.NewTicker(monitorRemovalObserveInterval)
-	defer ticker.Stop()
-	for {
-		select {
-		case err := <-done:
-			return err
-		case <-ticker.C:
-			status, err := dm.quorum(command)
-			if err != nil || len(status.MonMap.Mons) == 0 {
-				continue
-			}
-			if !status.hasMonitor(name) {
-				cancel()
-				// The membership read observed the commit; the canceled
-				// command's own result, normally the lost reply, does not change it.
-				_ = <-done
-				return nil
-			}
-		}
-	}
 }

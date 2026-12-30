@@ -3,6 +3,7 @@ package ceph
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"io"
@@ -144,7 +145,7 @@ func TestMonitorRemovalWaitsForAbsentMemberAndWorkingQuorum(t *testing.T) {
 		name string
 		read monitorLifecycleRead
 	}{
-		{"stale monmap", monitorLifecycleRead{members: []string{"a", "b", "c", "replacement"}}},
+		{"stale monmap", monitorLifecycleRead{epoch: 3, members: []string{"a", "b", "c", "replacement"}}},
 		{"stale quorum", monitorLifecycleRead{quorum: []string{"a", "b", "c", "replacement"}}},
 		{"minority quorum", monitorLifecycleRead{quorum: []string{"b"}}},
 		{"empty monmap", monitorLifecycleRead{members: []string{}}},
@@ -166,7 +167,7 @@ func TestMonitorRemovalWaitsForAbsentMemberAndWorkingQuorum(t *testing.T) {
 					reads++
 				}
 			}
-			if reads != 3 { // preflight, incomplete view, converged view
+			if reads != 4 { // preflight, survivor election, incomplete view, converged view
 				t.Fatalf("native membership did not converge before publishing: %v", control.calls)
 			}
 		})
@@ -281,7 +282,7 @@ func TestMonitorRemovalRetriesBlockedPreflightReadWithinOriginalBudget(t *testin
 	if err := monitorHandle(t, ctx, cluster, "b").Remove(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if control.quorumReads != 3 || control.removals != 1 || control.copies != 1 || daemon.terminations != 1 || daemon.starts != 0 || cluster.members.roster.monitor("b") != nil || time.Since(started) >= cluster.settings.startupTimeout {
+	if control.quorumReads != 4 || control.removals != 1 || control.copies != 1 || daemon.terminations != 1 || daemon.starts != 0 || cluster.members.roster.monitor("b") != nil || time.Since(started) >= cluster.settings.startupTimeout {
 		t.Fatalf("safe read retry repeated mutation, restarted a daemon or exceeded budget: reads=%d removes=%d copies=%d terminations=%d starts=%d elapsed=%s", control.quorumReads, control.removals, control.copies, daemon.terminations, daemon.starts, time.Since(started))
 	}
 	if strings.Count(string(cluster.bootstrap.config), "[v2:") != 3 {
@@ -354,13 +355,15 @@ func TestMonitorRemovalObservesCommitWhenReplyIsLost(t *testing.T) {
 func TestMonitorRemovalPendingCommandNeedsObservedAbsence(t *testing.T) {
 	for name, read := range map[string]monitorLifecycleRead{
 		"failed read":        {timeout: true},
+		"old absence":        {epoch: 2, members: []string{"a", "c"}, quorum: []string{"a", "c"}},
+		"minority":           {epoch: 4, members: []string{"a", "c"}, quorum: []string{"a"}},
 		"complete empty map": {members: []string{}, quorum: []string{}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				// The deadline leaves room for exactly two observation ticks.
 				control := &monitorLifecycleControl{members: []string{"a", "b", "c"}, quorum: []string{"a", "b", "c"},
-					removalPending: true, afterRemoval: []monitorLifecycleRead{read, read}}
+					epoch: 3, removalPending: true, afterRemoval: []monitorLifecycleRead{read, read}}
 				cluster := monitorLifecycleFixture(control)
 				cluster.settings.startupTimeout = 2*monitorRemovalObserveInterval + monitorRemovalObserveInterval/2
 				daemon := &monitorLifecycleDaemon{}
@@ -398,8 +401,12 @@ func TestMonitorRemovalEmptyPreflightMapRetainsOwnedState(t *testing.T) {
 }
 
 func monitorLifecycleFixture(control *monitorLifecycleControl) *Container {
+	if control.epoch == 0 {
+		control.epoch = 3
+	}
 	control.config = []byte("[global]\nmon host = old\nfsid = " + clientMonitorFSID + "\n")
-	return &Container{Container: control,
+	var c *Container
+	c = &Container{Container: control,
 		settings: options{startupTimeout: time.Second}, bootstrap: bootstrapRecord{config: bytes.Clone(control.config), keyring: []byte("owned-admin-keyring")},
 		// The kill is recorded in the CLI call order, so a test sees whether
 		// it came before the membership removal.
@@ -409,10 +416,20 @@ func monitorLifecycleFixture(control *monitorLifecycleControl) *Container {
 			control.calls = append(control.calls, "kill "+ctr.GetContainerID())
 			if daemon, ok := ctr.(*monitorLifecycleDaemon); ok {
 				daemon.kills++
-				return daemon.killErr
+				if daemon.killErr != nil {
+					return daemon.killErr
+				}
+			}
+			if !control.holdElection {
+				for _, m := range c.monitorTopology().monitorsLocked() {
+					if m.Container == ctr {
+						control.quorum = slices.DeleteFunc(control.quorum, func(name string) bool { return name == m.DaemonName })
+					}
+				}
 			}
 			return nil
 		}}
+	return c
 }
 
 type monitorLifecycleDaemon struct {
@@ -443,19 +460,24 @@ type monitorLifecycleControl struct {
 	removals, copies       int
 	afterRemoval           []monitorLifecycleRead
 	copyErr                error
+	dropCopy               bool
 	config                 []byte
 	quorumReads            int
 	quorumHook             func(context.Context, int) error
 	removalErr             error
+	removalReply           string
+	epoch                  uint64
 	// removalReplyLost commits a removal but never answers it, like a
 	// survivor that dropped the CLI's session when its rank changed.
 	removalReplyLost bool
 	// removalPending accepts a removal, counts it and neither commits nor
 	// answers it, like a command that still waits for its monitors.
 	removalPending bool
+	holdElection   bool
 }
 
 type monitorLifecycleRead struct {
+	epoch   uint64
 	timeout bool
 	// block waits for the context to end once the scripted read starts.
 	block           bool
@@ -481,6 +503,11 @@ func (control *monitorLifecycleControl) exec(ctx context.Context, args []string)
 	if err := ctx.Err(); err != nil {
 		return 0, nil, err
 	}
+	if len(args) == 10 && args[2] == supervised.Script && args[9] == "mon_status" {
+		// A local peer can still report the old map during an election.
+		reply := `{"name":"a","rank":0,"state":"leader","election_epoch":12,"quorum":[0,2],"monmap":{"fsid":"` + clientMonitorFSID + `","epoch":3,"mons":[{"name":"a","rank":0},{"name":"b","rank":1},{"name":"c","rank":2}]}}`
+		return 0, bytes.NewReader(monitorQuorumTestResult([]byte(reply), nil, 0, false, false)), nil
+	}
 	call := strings.Join(monitorQuorumTestModuleArgs(args), " ")
 	control.calls = append(control.calls, call)
 	var output []byte
@@ -494,9 +521,13 @@ func (control *monitorLifecycleControl) exec(ctx context.Context, args []string)
 			}
 		}
 		nativeMembers, nativeQuorum := control.members, control.quorum
+		epoch := control.epoch
 		if control.removals != 0 && len(control.afterRemoval) != 0 {
 			read := control.afterRemoval[0]
 			control.afterRemoval = control.afterRemoval[1:]
+			if read.epoch != 0 {
+				epoch = read.epoch
+			}
 			if read.timeout {
 				output, exitCode = []byte("timed out"), 1
 				break
@@ -515,7 +546,7 @@ func (control *monitorLifecycleControl) exec(ctx context.Context, args []string)
 		for _, name := range nativeMembers {
 			members = append(members, map[string]any{"name": name, "public_addrs": map[string]any{"addrvec": []map[string]string{{"type": "v2", "addr": monitorLifecycleAddress(name) + "/0"}}}})
 		}
-		output, _ = json.Marshal(map[string]any{"quorum_names": nativeQuorum, "monmap": map[string]any{"fsid": clientMonitorFSID, "mons": members}})
+		output, _ = json.Marshal(map[string]any{"quorum_names": nativeQuorum, "monmap": map[string]any{"fsid": clientMonitorFSID, "mons": members, "epoch": epoch}})
 	case strings.HasPrefix(call, "-m ") && strings.Contains(call, " mon remove "):
 		hosts, name, _ := strings.Cut(strings.TrimPrefix(call, "-m "), " mon remove ")
 		// The removal must be sent only to surviving members.
@@ -526,11 +557,18 @@ func (control *monitorLifecycleControl) exec(ctx context.Context, args []string)
 			control.removals++
 			return 0, nil, errMonitorLifecycleBlock
 		}
+		control.epoch++
 		control.members = slices.DeleteFunc(control.members, func(member string) bool { return member == name })
 		control.quorum = slices.DeleteFunc(control.quorum, func(member string) bool { return member == name })
 		control.removals++
 		if control.removalErr != nil {
 			return 0, nil, control.removalErr
+		}
+		if control.removalReply != "" {
+			// The CLI prints the monitor's success message on stderr.
+			header := []byte{2, 0, 0, 0}
+			header = binary.BigEndian.AppendUint32(header, uint32(len(control.removalReply)))
+			return 0, bytes.NewReader(append(header, control.removalReply...)), nil
 		}
 	default:
 		return 0, nil, errors.New("unexpected monitor CLI call: " + call)
@@ -551,7 +589,7 @@ func (control *monitorLifecycleControl) CopyFileFromContainer(context.Context, s
 
 func (control *monitorLifecycleControl) CopyToContainer(_ context.Context, data []byte, _ string, _ int64) error {
 	control.copies++
-	if control.copyErr == nil {
+	if control.copyErr == nil && !control.dropCopy {
 		control.config = bytes.Clone(data)
 	}
 	return control.copyErr
@@ -684,4 +722,148 @@ func TestMonitorPartlyRemovedRefusesDetachAndReplace(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A map from before the target joined also omits it. Neither a successful
+// reply nor that stale absence allows publishing its addresses or retiring
+// the store. A retry that still sees only an old absence must wait for a newer map
+// without sending a removal against an unlisted name.
+func TestMonitorRemovalRejectsOldAbsenceAcrossRetry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		control := &monitorLifecycleControl{members: []string{"a", "b", "c"}, quorum: []string{"a", "b", "c"}, epoch: 3}
+		c := monitorLifecycleFixture(control)
+		c.settings.startupTimeout = 750 * time.Millisecond
+		mon := &MonitorContainer{Container: &monitorLifecycleDaemon{}, DaemonName: "b", owner: c}
+		c.members.roster.addMonitor("b", mon)
+		store, err := c.monStores.Begin("b")
+		if err != nil {
+			t.Fatal(err)
+		}
+		before := bytes.Clone(c.bootstrap.config)
+		for _, epoch := range []uint64{2, 3} {
+			read := monitorLifecycleRead{epoch: epoch, members: []string{"a"}, quorum: []string{"a"}}
+			control.afterRemoval = []monitorLifecycleRead{read, read, read}
+			err := mon.Remove(t.Context())
+			if !errors.Is(err, context.DeadlineExceeded) || control.removals != 1 || control.copies != 0 || c.monStores.Store("b") != store || c.members.roster.monitor("b") != mon || !bytes.Equal(before, c.bootstrap.config) {
+				t.Fatalf("epoch %d allowed stale cleanup or replay: err=%v removals=%d copies=%d", epoch, err, control.removals, control.copies)
+			}
+		}
+		control.afterRemoval = nil
+		if err := mon.Remove(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if control.removals != 1 || c.monStores.Store("b") != nil || !bytes.Equal(control.config, c.bootstrap.config) || strings.Count(string(control.config), "[v2:") != 2 {
+			t.Fatal("retry did not publish both survivors and retire the store")
+		}
+	})
+}
+
+func TestMonitorRemovalReportsConflictingMembership(t *testing.T) {
+	for _, lost := range []bool{false, true} {
+		route := "CLI"
+		if lost {
+			route = "membership"
+		}
+		t.Run(route, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				control := &monitorLifecycleControl{members: []string{"a", "b", "c"}, quorum: []string{"a", "b", "c"}, epoch: 3, removalReplyLost: lost, removalReply: "removing mon.b"}
+				c := monitorLifecycleFixture(control)
+				c.settings.startupTimeout = 1250 * time.Millisecond
+				mon := &MonitorContainer{Container: &monitorLifecycleDaemon{}, DaemonName: "b", owner: c}
+				c.members.roster.addMonitor("b", mon)
+				store, err := c.monStores.Begin("b")
+				if err != nil {
+					t.Fatal(err)
+				}
+				present := monitorLifecycleRead{epoch: 3, members: []string{"a", "b", "c"}, quorum: []string{"a", "c"}}
+				want := []string{"via " + route, "mon.a epoch=3 members=[a b c] quorum=[a c]"}
+				if lost {
+					present.epoch = 5
+					control.afterRemoval = []monitorLifecycleRead{{epoch: 4}}
+					want = append(want, "epoch=4", "epoch=5")
+				} else {
+					want = append(want, control.removalReply)
+				}
+				control.afterRemoval = append(control.afterRemoval, present, present, present)
+				err = mon.Remove(t.Context())
+				if !errors.Is(err, context.DeadlineExceeded) || c.monStores.Store("b") != store || control.copies != 0 || control.removals != 1 {
+					t.Fatalf("conflicting removal: %v", err)
+				}
+				for _, part := range want {
+					if !strings.Contains(err.Error(), part) {
+						t.Errorf("missing %q in %v", part, err)
+					}
+				}
+				// After observed absence a newer member with the same name
+				// must survive a retry. An acknowledgement alone can be lost.
+				wantCommands := 1
+				if lost {
+					control.afterRemoval = []monitorLifecycleRead{present}
+					control.epoch = 6
+				} else {
+					// The election discarded the acknowledged proposal.
+					control.afterRemoval = nil
+					control.members = present.members
+					control.epoch = present.epoch
+					control.removalReply = ""
+					control.quorum = []string{"a"}
+					if err := mon.Remove(t.Context()); !errors.Is(err, ErrInvalidRequest) || control.removals != 1 {
+						t.Errorf("unsafe retry: %v removals=%d", err, control.removals)
+					}
+					control.quorum = []string{"a", "b", "c"}
+					control.holdElection = true
+					if err := mon.Remove(t.Context()); !errors.Is(err, context.DeadlineExceeded) || control.removals != 1 || c.monStores.Store("b") != store {
+						t.Fatalf("retry raced election: %v removals=%d", err, control.removals)
+					}
+					control.quorum = present.quorum
+					wantCommands = 2
+				}
+				if err := mon.Remove(t.Context()); err != nil || control.removals != wantCommands || c.monStores.Store("b") != nil || control.copies != 1 {
+					t.Fatalf("retry: %v removals=%d copies=%d", err, control.removals, control.copies)
+				}
+			})
+		})
+	}
+}
+
+func TestMonitorRemovalChecksControlBeforeRetiringStore(t *testing.T) {
+	control := &monitorLifecycleControl{members: []string{"a", "b", "c"}, quorum: []string{"a", "b", "c"}, dropCopy: true}
+	c := monitorLifecycleFixture(control)
+	mon := &MonitorContainer{Container: &monitorLifecycleDaemon{}, DaemonName: "b", owner: c}
+	c.members.roster.addMonitor("b", mon)
+	store, err := c.monStores.Begin("b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := bytes.Clone(c.bootstrap.config)
+	if err := mon.Remove(t.Context()); err == nil || !strings.Contains(err.Error(), "control") || c.monStores.Store("b") != store || !bytes.Equal(before, c.bootstrap.config) {
+		t.Fatalf("an acknowledged copy left old addresses in control: %v", err)
+	}
+	control.dropCopy = false
+	if err := mon.Remove(t.Context()); err != nil || control.removals != 1 || c.monStores.Store("b") != nil || !bytes.Equal(control.config, c.bootstrap.config) || bytes.Equal(before, control.config) {
+		t.Fatalf("control retry: %v", err)
+	}
+}
+
+// The old quorum may still include the killed MON until a lease expires.
+// A command acknowledged in that quorum can lose its proposal at election.
+func TestMonitorRemovalWaitsForSurvivorElectionBeforeDispatch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		control := &monitorLifecycleControl{members: []string{"a", "b", "c"}, quorum: []string{"a", "b", "c"}, holdElection: true}
+		c := monitorLifecycleFixture(control)
+		daemon := &monitorLifecycleDaemon{}
+		b := &MonitorContainer{Container: daemon, DaemonName: "b", owner: c}
+		c.members.roster.addMonitor("b", b)
+		store, err := c.monStores.Begin("b")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := b.Remove(t.Context()); !errors.Is(err, context.DeadlineExceeded) || control.removals != 0 || daemon.kills != 1 || daemon.terminations != 0 || c.monStores.Store("b") != store || control.copies != 0 {
+			t.Fatalf("removal raced the old quorum: %v removals=%d", err, control.removals)
+		}
+		control.quorum = []string{"a", "c"}
+		if err := b.Remove(t.Context()); err != nil || control.removals != 1 || c.monStores.Store("b") != nil {
+			t.Fatalf("retry after election: %v", err)
+		}
+	})
 }

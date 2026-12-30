@@ -298,6 +298,7 @@ var memberRosterCallers = map[string]stateCaller{
 	"generationLocked":                 {"holds", nil},
 	"daemonKeyrings":                   {"holds", []string{"manager"}},
 	"monitorsLocked":                   {"holds", []string{"eachMonitor", "monitorCount"}},
+	"survivorViews":                    {"holds", nil},
 	"monitorConfigTargets":             {"holds", []string{"eachManager", "eachMonitor", "eachService", "initialManager", "manager"}},
 	"Owns":                             {"hook", nil},
 	"ClockTarget":                      {"hook", nil},

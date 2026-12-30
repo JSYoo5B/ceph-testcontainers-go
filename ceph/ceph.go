@@ -756,12 +756,17 @@ func command(ctx context.Context, ctr testcontainers.Container, args ...string) 
 }
 
 func commandOnce(ctx context.Context, ctr testcontainers.Container, args ...string) ([]byte, error) {
+	return commandOnceWithStderr(ctx, ctr, new(bytes.Buffer), args...)
+}
+
+// A successful ceph command can put its reply on stderr.
+func commandOnceWithStderr(ctx context.Context, ctr testcontainers.Container, stderr *bytes.Buffer, args ...string) ([]byte, error) {
 	exitCode, reader, err := ctr.Exec(ctx, args)
 	if err != nil {
 		return nil, classifyDispatched(ctx, fmt.Errorf("exec %s: %w", args[0], err))
 	}
-	var stdout, stderr bytes.Buffer
-	if _, err := stdcopy.StdCopy(&stdout, &stderr, reader); err != nil {
+	var stdout bytes.Buffer
+	if _, err := stdcopy.StdCopy(&stdout, stderr, reader); err != nil {
 		return nil, classifyDispatched(ctx, fmt.Errorf("read %s output: %w", args[0], err))
 	}
 	if exitCode != 0 {

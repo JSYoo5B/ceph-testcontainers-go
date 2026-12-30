@@ -3,6 +3,7 @@ package integration_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -162,6 +163,7 @@ func monitorStoreReplace(t *testing.T, host bool) {
 	if err := current["c"].Remove(ctx); err != nil {
 		t.Fatal("remove the replaced mon.c:", err)
 	}
+	checkMonitorSurvivors(t, ctx, cluster, "a", "b")
 	if _, err := docker.VolumeInspect(ctx, oldC, mobycl.VolumeInspectOptions{}); !errdefs.IsNotFound(err) {
 		t.Fatalf("removed mon.c store %s remains or cannot be inspected: %v", oldC, err)
 	}
@@ -176,6 +178,7 @@ func monitorStoreReplace(t *testing.T, host bool) {
 	if err := current["a"].Remove(ctx); err != nil {
 		t.Fatal("remove the replaced mon.a:", err)
 	}
+	checkMonitorSurvivors(t, ctx, cluster, "b", "c")
 	if _, err := docker.VolumeInspect(ctx, oldA, mobycl.VolumeInspectOptions{}); !errdefs.IsNotFound(err) {
 		t.Fatalf("removed mon.a store %s remains or cannot be inspected: %v", oldA, err)
 	}
@@ -201,4 +204,52 @@ func onlyRelease(counts map[string]int) string {
 		return release
 	}
 	return ""
+}
+
+// Both replacement scenarios leave exactly two MONs. Check their own maps,
+// independently of the control CLI, before another topology change.
+func checkMonitorSurvivors(t *testing.T, ctx context.Context, cluster *ceph.Container, first, second string) {
+	t.Helper()
+	names := []string{first, second}
+	observer := harness.ObserveCluster(cluster)
+	q, err := observer.QuorumStatus(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	matches := func(got []string) bool {
+		return len(got) == 2 && slices.Contains(got, first) && slices.Contains(got, second)
+	}
+	if !matches(q.QuorumNames) || len(q.MonMap.Mons) != len(names) {
+		t.Fatalf("after removal: monmap epoch=%d members=%v quorum=%v, want %v", q.MonMapEpoch, q.MonMap.Mons, q.QuorumNames, names)
+	}
+	for _, name := range names {
+		mon := harness.MonitorHandle(t, ctx, cluster, name)
+		topologyWaitLast(t, ctx, func(attempt context.Context) (bool, error) {
+			local, err := mon.LocalStatus(attempt)
+			if err != nil {
+				return false, err
+			}
+			if local.FSID != q.MonMap.FSID || local.MonMapEpoch != q.MonMapEpoch || !matches(local.Members) || !matches(local.QuorumNames) {
+				return false, fmt.Errorf("mon.%s epoch=%d members=%v quorum=%v, want epoch=%d survivors=%v", name, local.MonMapEpoch, local.Members, local.QuorumNames, q.MonMapEpoch, names)
+			}
+			t.Logf("mon.%s after removal: epoch=%d members=%v quorum=%v", name, local.MonMapEpoch, local.Members, local.QuorumNames)
+			return true, nil
+		})
+	}
+	addresses, err := observer.MonitorBootstrapAddresses(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	control, err := cluster.ControlContainer(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	future, err := cluster.ConnectionConfig(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "mon host = " + addresses
+	if monitorRollingBootstrap(monitorRollingFile(t, ctx, control, "/etc/ceph/ceph.conf")) != want || monitorRollingBootstrap(future.Conf) != want {
+		t.Fatal("control or future client mon_host differs from the surviving quorum")
+	}
 }
