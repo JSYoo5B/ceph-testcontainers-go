@@ -212,7 +212,7 @@ stale:
 - The old descriptor's `ConnectionConfig` still returns the old credentials,
   so a test can check that they are rejected.
 - These operations require the current descriptor:
-  ClientConfig.WithIdentity,
+  ClientConfig.CurrentConnectionConfig, ClientConfig.WithIdentity,
   ClientConfig.Capabilities,
   ClientConfig.UpdateCaps and ClientConfig.Remove.
   Use the returned descriptor for them.
@@ -253,12 +253,11 @@ an error, or the old one. When settling itself fails, the outcome stays open:
 
 - The call returns a descriptor of the attempted key that stays unusable,
   with an error saying so. A returned descriptor never changes afterwards.
-- The next operation on the identity settles first and then resolves the
+- The next command on the identity settles first and then resolves the
   outcome. `ClientConfig.ReplaceKey` with the old descriptor returns a usable
   descriptor of the attempted key once the import turns out to have applied,
   and replaces the key anew once it turns out not to have.
-- Until then, ClientConfig.WithIdentity refuses both
-  descriptors.
+- Until then, `ClientConfig.WithIdentity` and `ClientConfig.CurrentConnectionConfig` refuse both descriptors.
 
 ClientConfig.UpdateCaps and ClientConfig.Remove are
 fenced the same way, so none of these operations races a command of another
@@ -288,7 +287,7 @@ While the identity is revoked:
 
 - The descriptor's `ConnectionConfig` keeps returning its credentials, which
   work again after `Restore`.
-- ClientConfig.WithIdentity,
+- ClientConfig.CurrentConnectionConfig, ClientConfig.WithIdentity,
   ClientConfig.Capabilities,
   ClientConfig.UpdateCaps, [ClientConfig.ReplaceKey](#clientconfigreplacekey)
   and another `ClientConfig.Revoke` refuse the descriptor.

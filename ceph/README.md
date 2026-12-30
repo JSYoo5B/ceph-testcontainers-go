@@ -94,6 +94,9 @@ var cfg ceph.ConnectionConfig
 cfg, err = cluster.ConnectionConfig(ctx)
 ```
 
+This call supplies admin credentials.
+For a [restricted client](../docs/guides/host-network.md#restricted-client-files) created with `cluster.CreateClient`, use `client.CurrentConnectionConfig(ctx)` before starting each new process.
+
 ## Further reading
 
 - [API reference](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/ceph)

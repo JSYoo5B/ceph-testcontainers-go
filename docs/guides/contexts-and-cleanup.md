@@ -386,7 +386,7 @@ terminated". `ceph.FactsOf` and the descriptor getters still answer.
 | Kernel mounts and RBD mappings | Remove consumers, then call the fixture's `Terminate` while the client and cluster are available. Kernel state can outlive the helper and the test process. |
 | `rbdmirror.Container`, `cephfsmirror.Container`, `multisite.Fixture` | `Terminate` before both clusters. They own their daemons, setup clients, the multisite HTTP network and the network attachments they added. Ceph-side peers, auth entities, realms and policies stay in the clusters. |
 | Handles from the package function `fault.InterruptLink` | `Restore` them; no fixture tracks them. |
-| Copies from `ConnectionConfig` and `ClientConfig.ConnectionConfig`, and files you write from them | Delete them; they contain credentials. |
+| Copies from `Container.ConnectionConfig`, `ClientConfig.ConnectionConfig` and `ClientConfig.CurrentConnectionConfig`, and files you write from them | Delete these credential files after use. |
 | Diagnostics reports | They may contain log lines with secrets; review before sharing. |
 | Override handles | Optional when the cluster is discarded afterwards; see [Override handles](#override-handles). |
 
@@ -758,7 +758,7 @@ remains before retrying or cleaning up:
 | `AddMonitor` that joined but could not update every daemon's `ceph.conf` | `RefreshMonitorConfig(ctx)`; do not add the same name again. |
 | `Pool.Remove` | Retry; it finishes removing whichever owned resources remain. |
 | `Pool.SetQuota`, `Pool.SetReplication`, `Pool.SetPGCount` | Inspect `Pool.Status`; commands may have partly succeeded. |
-| `ClientConfig.UpdateCaps`, `ClientConfig.Remove`, `ClientConfig.ReplaceKey`, `ClientConfig.Revoke` | Submitted MON changes are fenced and settled; when the outcome remains uncertain, later operations on the identity settle first. Preserve partial descriptors/handles and inspect `ClientConfig.Capabilities` or auth state before relying on a change. |
+| `ClientConfig.UpdateCaps`, `ClientConfig.Remove`, `ClientConfig.ReplaceKey`, `ClientConfig.Revoke` | If a submitted MON change remains uncertain, later commands on the identity settle it first. Preserve partial descriptors/handles and inspect `ClientConfig.Capabilities` or auth state before relying on a change. |
 | `RotateKey` | Keep the failure and inspect the daemon/auth state; the operation fences submitted MON commands and reconciles its keyring files. Do not replace keys with a raw command while it runs. |
 | `Filesystem.Remove` | Retry; it continues with whatever remains. |
 | `cephfs.Filesystem.ScaleMDS` | Desired counts and partial daemons are kept for cleanup; the filesystem and its data are never deleted. |
