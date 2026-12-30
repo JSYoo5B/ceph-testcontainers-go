@@ -134,6 +134,8 @@ type cephFSActorReceipt struct {
 	Ops json.RawMessage `json:"ops"`
 	// FSID is the cluster FSID that the admission actor's client reports.
 	FSID string `json:"fsid"`
+	// CanInjectFeatures records the admission actor's pre-init option lookup.
+	CanInjectFeatures *bool `json:"can_inject_features"`
 	// Addrs is the admission actor's own client address vector.
 	Addrs string `json:"addrs"`
 	// DirInode is the inode of a directory that an OSD interruption actor
