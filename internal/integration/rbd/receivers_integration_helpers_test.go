@@ -25,7 +25,17 @@ func rbdReceiverNativeScope(pool, namespace string) string {
 	return pool + "/" + namespace
 }
 
-func runRBDReceiverReadiness(t *testing.T, host bool) {
+// rbdReceiverScope is one mirrored scope with a pool of its own. The number
+// names the pool and the subtest, and seeds the payload.
+type rbdReceiverScope struct {
+	number      int
+	source      string // namespace, empty for the default one
+	destination string
+	journal     bool // mirror the whole pool by journal, not one image by snapshot
+}
+
+// runRBDReceiverReadiness checks the scopes one after another on one fresh pair.
+func runRBDReceiverReadiness(t *testing.T, host bool, scopes ...rbdReceiverScope) {
 	ctx, cancel := context.WithTimeout(t.Context(), 35*time.Minute)
 	defer cancel()
 	opts := []testcontainers.ContainerCustomizer{ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1))}
@@ -33,14 +43,15 @@ func runRBDReceiverReadiness(t *testing.T, host bool) {
 		opts = append(opts, ceph.WithHostNetwork())
 	}
 	source, destination, sourceClient, destinationClient := harness.NewMultiClusterPair(t, opts...)
-	for index, mapping := range [][2]string{{"", ""}, {"ns-a", "ns-b"}, {"ns-a", ""}, {"", "ns-b"}, {"ns-a", "ns-b"}} {
-		t.Run(fmt.Sprintf("scope-%d", index), func(t *testing.T) {
+	for _, selected := range scopes {
+		mapping := [2]string{selected.source, selected.destination}
+		t.Run(fmt.Sprintf("scope-%d", selected.number), func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(ctx, 8*time.Minute)
 			defer cancel()
-			pool := fmt.Sprintf("tc-rbd-receiver-%d", index)
+			pool := fmt.Sprintf("tc-rbd-receiver-%d", selected.number)
 			scope := rbdmirror.ScopeImage
 			mode := "snapshot"
-			if index == 4 {
+			if selected.journal {
 				scope, mode = rbdmirror.ScopePool, "journal"
 			}
 			for _, cluster := range []*ceph.Container{source, destination} {
@@ -203,7 +214,7 @@ func runRBDReceiverReadiness(t *testing.T, host bool) {
 			if !errors.Is(err, context.DeadlineExceeded) || zero.Ready || len(link.Daemons()) != 0 || zero.PeerID != identity.PeerUUID {
 				t.Fatalf("zero receiver deadline: %+v %v", zero, err)
 			}
-			payload := harness.RBDMultiClusterPayload(2<<20, 43+index)
+			payload := harness.RBDMultiClusterPayload(2<<20, 43+selected.number)
 			harness.RBDScopeCreate(t, ctx, sourceClient, pool, mapping[0], "backlog", scope == rbdmirror.ScopePool)
 			if scope == rbdmirror.ScopeImage {
 				if err := link.EnableImage(ctx, "backlog"); err != nil {
