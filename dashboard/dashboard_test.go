@@ -173,6 +173,39 @@ func TestDecodeProbeReport(t *testing.T) {
 	}
 }
 
+func TestGatewayPortSupport(t *testing.T) {
+	for _, tc := range []struct {
+		version      string
+		bridge, host string
+	}{
+		{"17.2.0", "does not report a port", "does not report a port"},
+		{"17.2.6", "does not report a port", "does not report a port"},
+		{"17.2.7", "", "endpoint="},
+		{"17.2.8", "", ""},
+		{"18.2.0", "", "endpoint="},
+		{"18.2.1", "", "endpoint="},
+		{"18.2.2", "", "endpoint="},
+		{"18.2.4", "", ""},
+		{"18.2.10", "", ""},
+		{"20.2.6", "", ""},
+	} {
+		for host, want := range map[bool]string{false: tc.bridge, true: tc.host} {
+			err := gatewayPortSupport("a", tc.version, host)
+			if want == "" {
+				if err != nil {
+					t.Errorf("%s host=%t: %v", tc.version, host, err)
+				}
+				continue
+			}
+			var refusal *ceph.OperationError
+			if !errors.Is(err, ceph.ErrUnsupported) || !errors.As(err, &refusal) || refusal.Target != "mgr.a" ||
+				refusal.Version != tc.version || refusal.Capability != "Dashboard RGW daemon port" || !strings.Contains(err.Error(), want) {
+				t.Errorf("%s host=%t: got %v, want unsupported with %q", tc.version, host, err, want)
+			}
+		}
+	}
+}
+
 // Dashboard answers about its RGW backend observed on 20.2.4.
 func TestBackendError(t *testing.T) {
 	cases := []struct {

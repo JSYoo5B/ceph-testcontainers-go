@@ -193,6 +193,14 @@ This snapshot cannot rule out changes between reads or predict who will serve th
   Dashboard's `RGW_API_SSL_VERIFY` option is not involved and stays as it is.
   In bridge mode a TLS gateway advertises HTTP and HTTPS as separate Beast frontends on the same daemon.
   This keeps the first frontend's port readable by Reef 18.2.0, which expects a number through the end of that entry.
+  In host mode the gateway binds to the selected address with `endpoint=`, including when it also serves HTTPS.
+  `AddGateway` checks the active manager's release before creating a user or changing either RGW key.
+  It returns a nil link and `ceph.ErrUnsupported` on Quincy 17.2.0 through 17.2.6 because the Dashboard omits the port in both network modes.
+  On Quincy 17.2.7 and Reef 18.2.0 through 18.2.2 it refuses host mode because the Dashboard reads only `port=`.
+  Use bridge mode on those patches or a manager whose Dashboard reads `endpoint=`, such as Quincy 17.2.8 or Reef 18.2.4.
+  A custom manager with a backport that reports the same older version receives the same refusal.
+  The fixture cannot safely test the daemon list without credentials because that request can create a system user.
+  On supported managers, `Check` requires the Dashboard to report the sole daemon's service map ID and the gateway's HTTP port.
   The link creates its own RGW
   user with `GatewayAdminCaps` (`users=read;buckets=read;metadata=read`, the
   least that lists users and buckets) and stores its key in the cluster-wide

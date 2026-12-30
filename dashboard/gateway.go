@@ -82,8 +82,13 @@ func (l GatewayLink) GoString() string { return l.String() }
 // failover), and returns once Check passes.
 //
 // The Dashboard selects its gateway from the service map, not from a URL, so
-// a cluster with more than one RGW daemon is refused before any change. It
-// connects to the first frontend port the gateway advertises there, the plain
+// a cluster with more than one RGW daemon is refused before any change.
+// If the active manager's Dashboard cannot report the gateway's port,
+// AddGateway returns ceph.ErrUnsupported before creating the user or
+// changing either key. This applies to Quincy through 17.2.6 in both
+// network modes and to 17.2.7 and Reef 18.2.0 through 18.2.2 in host mode.
+//
+// The Dashboard connects to the first advertised frontend port, the plain
 // HTTP listener that every fixture gateway serves, also one with TLS; the
 // Dashboard's RGW TLS verification option is therefore not involved and not
 // changed. A Dashboard has at most one link; the SUT's own RGW credentials
@@ -114,6 +119,9 @@ func (d *Dashboard) AddGateway(ctx context.Context, gateway *rgw.Gateway) (*Gate
 	ctx, cancel := context.WithTimeout(ctx, servicehook.StartupTimeout(s.cluster))
 	defer cancel()
 	if err := checkGateway(ctx, s.cluster, gateway); err != nil {
+		return nil, fmt.Errorf("%s: %w", op, err)
+	}
+	if err := s.checkGatewayPort(ctx); err != nil {
 		return nil, fmt.Errorf("%s: %w", op, err)
 	}
 	suffix := make([]byte, 4)
@@ -169,6 +177,57 @@ func checkGateway(ctx context.Context, c *ceph.Container, gateway *rgw.Gateway) 
 		return &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Err: fmt.Errorf("the service map has %d RGW daemons; the dashboard's gateway selection needs exactly one", len(daemons))}
 	}
 	return nil
+}
+
+// A GET of /api/rgw/daemon can configure credentials and create a system
+// user when no keys are set. Check the active MGR's release instead. It
+// can differ from the control container's release.
+func (s *state) checkGatewayPort(ctx context.Context) error {
+	listener, err := s.activeListener(ctx)
+	if err != nil {
+		return err
+	}
+	managers, err := s.cluster.Managers(ctx)
+	if err != nil {
+		return err
+	}
+	for _, manager := range managers {
+		if manager.DaemonName != listener.ActiveName {
+			continue
+		}
+		version, err := manager.Version(ctx)
+		if err != nil {
+			return err
+		}
+		facts, err := ceph.FactsOf(s.cluster)
+		if err != nil {
+			return err
+		}
+		if err := s.sameActive(ctx, listener); err != nil {
+			return err
+		}
+		return gatewayPortSupport(manager.DaemonName, version, facts.UsesHostNetwork)
+	}
+	return errors.New("cannot determine the active manager's Dashboard version")
+}
+
+func gatewayPortSupport(manager, version string, host bool) error {
+	var reason string
+	switch version {
+	case "17.2.0", "17.2.1", "17.2.2", "17.2.3", "17.2.4", "17.2.5", "17.2.6":
+		reason = "Dashboard /api/rgw/daemon does not report a port"
+	case "17.2.7", "18.2.0", "18.2.1", "18.2.2":
+		// RgwDaemon.list splits on port= or matches port=(\d+).
+		// Neither form reads a listener bound with endpoint=.
+		if !host {
+			return nil
+		}
+		reason = "Dashboard /api/rgw/daemon cannot read the host-network port from endpoint="
+	default:
+		return nil
+	}
+	return &ceph.OperationError{Kind: ceph.ErrUnsupported, Target: "mgr." + manager, Version: version,
+		Capability: "Dashboard RGW daemon port", Err: errors.New(reason)}
 }
 
 // rgwDaemons returns the service map's RGW daemons by their GID.
