@@ -18,6 +18,48 @@ func (client *ClientConfig) cluster(op string) (*Container, error) {
 	return client.owner, nil
 }
 
+// CurrentConnectionConfig returns independent copies of the cluster's current
+// ceph.conf with this client's section and the keyring for this descriptor.
+// Put the keyring at KeyringPath and select User on a client that can reach
+// the advertised addresses. Keep both files private.
+//
+// The fixture checks its own records under the topology lock. It does not
+// contact Ceph, resolve pending changes or guarantee authentication. It
+// refuses incomplete, revoked, removed and superseded descriptors, even if
+// the name is reused. After ReplaceKey use the returned descriptor. After
+// Restore the original descriptor works again. ConnectionConfig retains the
+// creation snapshot independently of these changes.
+//
+// ctx bounds the wait for the cluster. Any error, including termination or
+// an unresolved change, returns the zero ConnectionConfig.
+//
+//purpose:handoff
+func (client *ClientConfig) CurrentConnectionConfig(ctx context.Context) (ConnectionConfig, error) {
+	c, err := client.cluster("ClientConfig.CurrentConnectionConfig")
+	if err != nil {
+		return ConnectionConfig{}, err
+	}
+	if err := c.lockTopologyStep(ctx); err != nil {
+		return ConnectionConfig{}, err
+	}
+	defer c.mu.Unlock()
+
+	if err := c.admitActiveClient(client); err != nil {
+		return ConnectionConfig{}, err
+	}
+	base := c.bootstrap.rawConfig()
+	if len(base) == 0 || len(client.config) == 0 || len(client.keyring) == 0 {
+		return ConnectionConfig{}, invalidRequest("cephx client configuration is incomplete")
+	}
+	if err := c.authLedger().checkCurrentClient(client); err != nil {
+		return ConnectionConfig{}, err
+	}
+	return ConnectionConfig{
+		Conf:    clientConfigBytes(base, client),
+		Keyring: bytes.Clone(client.keyring),
+	}, nil
+}
+
 // WithIdentity attaches a container with only this client's keyring. It
 // rejects a descriptor whose creation is incomplete, that was removed or that
 // ReplaceKey made stale. Caller owns the attached container and must terminate
@@ -137,8 +179,8 @@ func (client *ClientConfig) UpdateCaps(ctx context.Context, caps ClientCaps) err
 // returns a new descriptor for the new key, and the old descriptor goes
 // stale: its ConnectionConfig still returns the old credentials, for tests
 // that check their rejection. Repeating ReplaceKey on it returns the same
-// successor while that successor is current. WithIdentity, Capabilities,
-// UpdateCaps and Remove refuse the stale descriptor; use the successor.
+// successor while that successor is current. CurrentConnectionConfig,
+// WithIdentity, Capabilities, UpdateCaps and Remove refuse the stale descriptor.
 // Containers that were attached with the old descriptor keep the old
 // keyring.
 //
@@ -154,8 +196,8 @@ func (client *ClientConfig) UpdateCaps(ctx context.Context, caps ClientCaps) err
 // import is fenced like the MON commands of RotateKey: when it fails,
 // the call settles the MONs and reads whether it applied. When that stays
 // uncertain, the call returns a descriptor of the attempted key that stays
-// unusable, with the error, and a later call with client, or any other
-// operation on the identity, settles first: ReplaceKey then returns a
+// unusable, with the error, and a later call with client, or another
+// command on the identity, settles first: ReplaceKey then returns a
 // usable descriptor of that key once the import turns out to have applied,
 // or replaces the key anew once it turns out not to have. A returned
 // descriptor never changes afterwards.

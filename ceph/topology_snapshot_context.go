@@ -19,7 +19,7 @@ import (
 // final MON ports in host mode. ctx bounds the wait for a concurrent topology
 // change or configuration update. It fails after termination or before
 // bootstrap completed and then returns the zero ConnectionConfig. For a
-// restricted identity use ClientConfig.ConnectionConfig.
+// restricted identity use ClientConfig.CurrentConnectionConfig.
 //
 //purpose:handoff
 func (c *Container) ConnectionConfig(ctx context.Context) (ConnectionConfig, error) {
