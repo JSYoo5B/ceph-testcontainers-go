@@ -4,11 +4,19 @@ import (
 	"encoding/json"
 	"errors"
 	"os/exec"
+	"strings"
 	"testing"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/cgrouplimit"
 )
+
+func TestMemoryControllerAvoidsStrIsASCII(t *testing.T) {
+	// Host Python can accept calls that the Reef 18.2.2 image cannot run.
+	if strings.Contains(controlScript, ".isascii(") {
+		t.Fatal("the memory helper requires str.isascii, unavailable on Python 3.6")
+	}
+}
 
 func TestMemoryCompareAndValueRejections(t *testing.T) {
 	python, err := exec.LookPath("python3")
@@ -21,12 +29,20 @@ applied={"memory.high":"16777216","memory.max":"33554432"}
 for current in (baseline,dict(baseline,**applied),dict(baseline,**{"memory.high":"16777216"})):
  assert restore_allowed(current,baseline,applied)
 assert not restore_allowed(dict(baseline,**{"memory.max":"67108864"}),baseline,applied)
-for raw in ('-1','1.0','1e6','01','','nan','１２'):
+for raw in ('-1','1.0','1e6','01','','nan','１２','1٢','+1','1_0'):
  try: value(raw)
  except ValueError: pass
  else: raise AssertionError('accepted '+raw)
 assert value('max\n')=='max'
 assert value('0')=='0'
+assert value(' 4096\n')=='4096'
+events = 'high 0\nmax 1\noom 0\noom_kill 0\n'
+assert parse_events(events + 'low 002\n') == dict(high=0, max=1, oom=0, oom_kill=0, low=2)
+invalid = [events + 'low ' + count + '\n' for count in ('', '１２', '1٢', '+1', '-1', '1_0', 'max', '1.0')]
+for raw in invalid + [events + 'high 1\n', 'high 0\nmax 1\noom 0\n']:
+    try: parse_events(raw)
+    except ValueError: pass
+    else: raise AssertionError('accepted invalid events ' + repr(raw))
 `
 	data, _ := json.Marshal(code)
 	out, err := exec.CommandContext(t.Context(), python, "-I", "-c", "exec(compile("+string(data)+",'<control>','exec'),{'__name__':'test'})").CombinedOutput()
@@ -34,6 +50,7 @@ assert value('0')=='0'
 		t.Fatalf("%s: %v", out, err)
 	}
 }
+
 func TestMemoryParseSeparatesRefusalFromUnknown(t *testing.T) {
 	if _, err := Parse([]byte(`{"refused":"changed outside the lease"}`)); !errors.Is(err, ceph.ErrInvalidRequest) || errors.Is(err, ceph.ErrEnvironmentUnavailable) {
 		t.Fatalf("outside edit: %v", err)

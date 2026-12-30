@@ -2,16 +2,30 @@
 import json
 import os
 import pathlib
+import re
 import sys
 
 KEYS = ('memory.high', 'memory.max')
+ASCII_DIGITS = re.compile(r'[0-9]+')
 
 
 def value(raw):
     text = raw.strip()
-    if text != 'max' and (not text.isascii() or not text.isdigit() or str(int(text)) != text):
+    if text != 'max' and (not ASCII_DIGITS.fullmatch(text) or str(int(text)) != text):
         raise ValueError('invalid memory controller value')
     return text
+
+
+def parse_events(raw):
+    events = {}
+    for line in raw.splitlines():
+        key, count = line.split()
+        if key in events or not ASCII_DIGITS.fullmatch(count):
+            raise ValueError('invalid memory.events.local')
+        events[key] = int(count)
+    if not {'high', 'max', 'oom', 'oom_kill'} <= events.keys():
+        raise ValueError('incomplete memory.events.local')
+    return events
 
 
 def restore_allowed(current, baseline, applied):
@@ -64,14 +78,7 @@ def operate(request):
                 if current[key] != change[key]:
                     raise ValueError('memory control did not retain its requested value')
         guard()
-        events = {}
-        for line in read('memory.events.local').splitlines():
-            key, count = line.split()
-            if key in events or not count.isascii() or not count.isdigit():
-                raise ValueError('invalid memory.events.local')
-            events[key] = int(count)
-        if not {'high', 'max', 'oom', 'oom_kill'} <= events.keys():
-            raise ValueError('incomplete memory.events.local')
+        events = parse_events(read('memory.events.local'))
         return dict(identity=ident, limits=current, swap=swap, current=int(value(read('memory.current'))), events=events, pressure=read('memory.pressure'))
 
 
