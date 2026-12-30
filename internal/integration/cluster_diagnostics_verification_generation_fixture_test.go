@@ -36,3 +36,30 @@ func TestVerificationRestartNoDownWarning(t *testing.T) {
 		})
 	}
 }
+
+func TestRestartWarningScope(t *testing.T) {
+	const prefix = "cluster 2026-10-26T10:00:02.000000+0000 mon.a (mon.0) 88 : cluster [WRN] Health check "
+	for _, spans := range []bool{true, false} {
+		for message, want := range map[string]bool{
+			"update: 2 pool(s) have no replicas configured (POOL_NO_REDUNDANCY)": true,
+			"failed: 1 osds down (OSD_DOWN)":                                     spans,
+			"failed: 1 host (1 osds) down (OSD_HOST_DOWN)":                       spans,
+			"failed: 1 root (1 osds) down (OSD_ROOT_DOWN)":                       spans,
+			"failed: 2 osds down (OSD_DOWN)":                                     false,
+			"failed: 1 osds down (OSD_HOST_DOWN)":                                false,
+			"failed: 1 pgs inactive (PG_AVAILABILITY)":                           false,
+			"failed: 1 osds down (OSD_DOWN) extra":                               false,
+		} {
+			matched := false
+			for _, rule := range restartHealthWarnings(spans) {
+				if rule.Daemon != "mon.a" || rule.Event != finalize.LogClusterWarning || rule.Required {
+					t.Fatal(rule)
+				}
+				matched = matched || regexp.MustCompile(rule.Pattern).MatchString(prefix+message)
+			}
+			if matched != want {
+				t.Errorf("spans stop %t: %q matched=%t", spans, message, matched)
+			}
+		}
+	}
+}

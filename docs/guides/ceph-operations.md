@@ -421,8 +421,8 @@ lines and new crashes against expected events. See [post-test checks](ceph-final
 
 ### The failure archive
 
-A passing test collects and writes nothing. In a failed test, the archive
-runs `diagnostics.Collect`, `diagnostics.CollectCrashMetadata` and, for registered kernel
+A passing finalization collects and writes nothing.
+When a failure precedes termination, the archive runs `diagnostics.Collect`, `diagnostics.CollectCrashMetadata` and, for registered kernel
 client fixtures, `diagnostics.CollectKernelClients` at the same time, within
 the cooperative `ArchiveTimeout` budget, and writes each report it gets even when the collector
 returned an error, so a failed query or container leaves the rest. It writes
@@ -467,6 +467,23 @@ archive is first written while the cluster runs; after the cleanups and
 `Terminate`, the manifest is replaced with their outcomes and `final` set.
 Nothing is collected again after termination. The manifest records the
 archive's directory name, not its host path.
+
+If the first failure occurs in `Terminate`, including a panic or a nil return after its budget, the directory contains only `manifest.json`.
+The phase is `after-termination` and `trigger.termination_failed` identifies the first cause.
+The manifest is final with `archive.complete` false.
+Collector errors explain why no reads were attempted, and collector times and `archive.cluster_closed` are null.
+The state of remaining resources is unknown.
+A termination error alone cannot establish a leak or successful removal.
+Check the engine independently for owned containers, networks and volumes.
+
+This record is at most 1 MiB encoded, including the newline.
+It reserves the redacted termination outcome (up to 64 KiB of text, with `error_truncated` when cut) before fitting step histories.
+The fields `checks_omitted`, `captures_omitted`, `cleanups_omitted` and `debug_windows_omitted` count omitted entries when nonzero.
+The optional `fields_truncated` counts test and provenance fields cut at 512 bytes.
+No debug receipts, capture bytes or verification reports are copied into this record.
+It uses the same directory and retention rules as the ordinary archive, outside the collection budget.
+An earlier ordinary archive attempt, even one that could not create a directory, prevents this fallback.
+On a shared test the next finalization sees the failure and can take its own ordinary snapshot.
 
 A test that `go test -timeout` ends runs no cleanup: Go panics and exits, and
 the containers stay until Ryuk removes them. So with `Archive` and a test
@@ -582,8 +599,35 @@ observed metadata, not that the crash occurred inside the log interval. `Verify`
 error for an invalid configuration, when the engine's clock cannot be read,
 after the finalization has started, or for a name already active on the
 finalization. `Evaluate` returns the report of the window until now without failing
-the test, and can be repeated; it returns an error only when it cannot
-evaluate at all.
+the test and can be repeated until the window is finished.
+It returns an error only when it cannot evaluate at all.
+
+**Separate phases around a planned restart.**
+Call `Finish(ctx)` on the verification whose sources are about to change.
+Check the returned report's `Outcome` even when the error is nil.
+After the service recovers, call `Verify` under a different name to take an independent baseline.
+Compare the first report's `Window.EndedAt` with the second report's `Window.StartedAt` on the same engine.
+Any interval between them is unverified by those two log checks.
+A missing or nonadvancing engine clock cannot establish an interval.
+Each crash check still compares its own directory snapshots.
+A record that first appears between phases can already belong to the second baseline and be counted by neither check.
+
+`Finish` ends only that handle.
+A restart within either phase still leaves generation gaps.
+Keep a separate verification open if the test also needs to detect changes across the restart.
+Calling `Evaluate` alone leaves its automatic check active.
+
+Once finished, further `Finish` and `Evaluate` calls return independent copies of the settled result without reading Docker.
+The registered check applies that result once even if the caller ignored it.
+An error, unexpected event, missing requirement or incomplete check still fails the test.
+Each ordinary failure archive keeps the report and any `ArchiveLogs` lines captured for that window with their original limits, gaps, omissions and redaction.
+Secrets learned only after the window ended cannot retroactively mask those lines.
+
+Calls serialize on the verification within their context and configured timeout.
+A waiter that times out leaves the current operation alone.
+A free slot admits even a canceled context, which leaves gaps.
+The automatic check joins an admitted finish before cleanup, including on a budget overrun.
+If the automatic check starts first, `Finish` returns `ceph.ErrInvalidRequest` and the automatic check proceeds.
 
 Log events are lines of the containers' Docker log streams in the window,
 read with Docker's timestamps. A line is an event of one `finalize.LogEvent`

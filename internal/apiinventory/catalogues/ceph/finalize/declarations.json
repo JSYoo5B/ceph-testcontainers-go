@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "ceph/finalize",
-  "count": 35,
+  "count": 36,
   "entries": [
     {
       "current": "ceph/finalize.CaptureFileSource",
@@ -163,6 +163,14 @@
       "signature": "func(ctx context.Context) (*VerificationReport, error)",
       "receiver": "*Verification",
       "proposed": "ceph/finalize.Verification.Evaluate",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/finalize.Verification.Finish",
+      "kind": "method",
+      "signature": "func(ctx context.Context) (*VerificationReport, error)",
+      "receiver": "*Verification",
+      "proposed": "ceph/finalize.Verification.Finish",
       "decision": "baseline"
     },
     {
