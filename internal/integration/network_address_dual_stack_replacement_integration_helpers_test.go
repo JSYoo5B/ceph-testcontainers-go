@@ -525,6 +525,7 @@ func testDualStackReplacement(t *testing.T) {
 	if err := harness.MonitorHandle(t, ctx, cluster, "b").Remove(ctx); err != nil {
 		t.Fatal(err)
 	}
+	checkMonitorSurvivors(t, ctx, cluster, "a", "c")
 	addStale("mon.b", oldMon.Addrs)
 	afterMon := observe([]string{"a", "c"}, []int{0, 1}, "a", "a")
 	var newMon ceph.DaemonAddress
