@@ -51,6 +51,7 @@ func testClientRevocation(t *testing.T) {
 			}
 			_, absentErr := cluster.Ceph(ctx, "auth", "get", client.Name())
 			requireAuthAbsent(t, absentErr)
+			requireCurrentConfigRefused(t, ctx, client)
 			if code, out := clientCommand(t, ctx, holder, client, "mon", "stat"); code == 0 {
 				t.Fatalf("a fresh client of the revoked identity authenticated: %s", out)
 			}
@@ -73,6 +74,7 @@ func testClientRevocation(t *testing.T) {
 			if after := authEntry(t, ctx, cluster, client.Name()); after.Key != before.Key || !maps.Equal(after.Caps, before.Caps) {
 				t.Fatalf("the restored entry has caps %v (before %v), same key %t", after.Caps, before.Caps, after.Key == before.Key)
 			}
+			requireCurrentKeyring(t, ctx, client)
 			// The holder still has the keyring attached before the revocation.
 			for _, command := range [][]string{{"mon", "stat"}, {"pg", "stat"}} {
 				if code, out := clientCommand(t, ctx, holder, client, command...); code != 0 {

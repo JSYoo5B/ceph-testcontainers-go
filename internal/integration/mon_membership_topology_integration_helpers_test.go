@@ -1,20 +1,27 @@
 package integration_test
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/fault"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/cephconf"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/moby/moby/api/types/container"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
+	"github.com/testcontainers/testcontainers-go/network"
 )
 
 func topologyWait(t *testing.T, parent context.Context, check func() bool) {
@@ -355,3 +362,96 @@ func topologyQuorumStall(t *testing.T, ctx context.Context, cluster *ceph.Contai
 	}
 	t.Logf("quorum stall of %v: the mutation connected again and applied after %v", stall, elapsed.Round(time.Millisecond))
 }
+
+// Each invocation runs in its own subtest so the external client goes away
+// before another change or cluster cleanup. Only the network is shared.
+func checkRestrictedConnection(t *testing.T, ctx context.Context, cluster *ceph.Container, admin testcontainers.Container, client *ceph.ClientConfig, fsid string, host bool, oldConfig []byte) {
+	t.Helper()
+	files, err := client.CurrentConnectionConfig(ctx)
+	if err != nil {
+		t.Fatal("could not export active client")
+	}
+	snapshot, err := client.ConnectionConfig()
+	if err != nil || !bytes.Equal(files.Keyring, snapshot.Keyring) ||
+		!bytes.Equal(monitorRollingWithoutBootstrap(files.Conf), monitorRollingWithoutBootstrap(snapshot.Conf)) {
+		t.Fatal("client keyring or private settings changed")
+	}
+	quorum, err := harness.ObserveCluster(cluster).QuorumStatus(ctx)
+	if err != nil || quorum.MonMap.FSID != fsid || len(quorum.MonMap.Mons) != 3 {
+		t.Fatal("unexpected native cluster or membership")
+	}
+	var endpoints []string
+	for _, mon := range quorum.MonMap.Mons {
+		for _, addr := range mon.PublicAddrs.Addrvec {
+			endpoint, _, _ := strings.Cut(addr.Addr, "/")
+			endpoints = append(endpoints, addr.Type+":"+endpoint)
+		}
+	}
+	slices.Sort(endpoints)
+	matches := func(conf []byte) bool {
+		return slices.Equal(monitorBootstrapAddressEndpoints(monitorRollingBootstrap(conf)), endpoints)
+	}
+	if got, err := cephconf.ClusterFSID(files.Conf); err != nil || got != fsid || len(endpoints) != 6 || !matches(files.Conf) {
+		t.Fatal("export does not match the pinned FSID and native MON endpoints")
+	}
+	// Two old MONs survive. Connecting alone would accept a stale file.
+	if oldConfig != nil && (!slices.Contains(quorum.QuorumNames, "replacement") || matches(oldConfig)) {
+		t.Fatal("replacement quorum missing or old file passed the current MON address check")
+	}
+
+	facts := harness.StaticFacts(cluster)
+	attach := network.WithNetworkName(nil, facts.NetworkName)
+	if host {
+		attach = testcontainers.WithHostConfigModifier(func(cfg *container.HostConfig) { cfg.NetworkMode = "host" })
+	}
+	ctr, err := testcontainers.Run(ctx, harness.NativeClientImage(t, facts.Images.Client), ceph.WithIdleEntrypoint(), attach)
+	testcontainers.CleanupContainer(t, ctr)
+	if err != nil {
+		t.Fatal("start isolated native client")
+	}
+	harness.TopologyExecOutput(t, ctx, ctr, "sh", "-ec", `test ! -e /etc/ceph/ceph.client.admin.keyring && test ! -e /etc/ceph/keyring && test -z "$CEPH_ARGS"`)
+	if ctr.CopyToContainer(ctx, files.Conf, "/etc/ceph/ceph.conf", 0o600) != nil ||
+		ctr.CopyToContainer(ctx, files.Keyring, client.KeyringPath(), 0o600) != nil {
+		t.Fatal("install restricted connection files")
+	}
+
+	// Seed and verify the protected bytes from an independent admin process.
+	object, original, payload := rand.Text(), rand.Text(), rand.Text()
+	harness.TopologyExecOutput(t, ctx, admin, "python3", "-c", protectedObject, "seed", object, original)
+	code, _, err := ctr.Exec(ctx, harness.TopologyCommandWithTimeout(45*time.Second, "python3", "-c", restrictedObject, client.User(), fsid, object, payload))
+	harness.TopologyExecOutput(t, ctx, admin, "python3", "-c", protectedObject, "verify", object, original)
+	if err != nil || code != 0 {
+		t.Fatalf("restricted connection, write/read or authorization check failed (exit %d)", code)
+	}
+}
+
+const protectedObject = `import rados, sys
+phase, obj, value = sys.argv[1:]
+with rados.Rados(conffile="/etc/ceph/ceph.conf", name="client.admin") as cluster:
+    with cluster.open_ioctx("tc-topology") as io:
+        io.set_namespace("protected")
+        if phase == "seed":
+            io.write_full(obj, value.encode())
+        if io.read(obj) != value.encode():
+            sys.exit(1)
+`
+
+const restrictedObject = `import errno, rados, sys
+user, fsid, obj, value = sys.argv[1:]
+with rados.Rados(conffile="/etc/ceph/ceph.conf", rados_id=user) as cluster:
+    if cluster.get_fsid() != fsid:
+        sys.exit(2)
+    with cluster.open_ioctx("tc-topology") as io:
+        io.set_namespace("tenant")
+        io.write_full(obj, value.encode())
+        if io.read(obj) != value.encode():
+            sys.exit(3)
+        io.set_namespace("protected")
+        try:
+            io.write_full(obj, value.encode())
+        except rados.Error as e:
+            if abs(e.errno or 0) not in (errno.EACCES, errno.EPERM):
+                sys.exit(4)
+        else:
+            sys.exit(5)
+`

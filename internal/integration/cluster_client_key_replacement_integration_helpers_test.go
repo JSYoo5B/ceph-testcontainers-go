@@ -213,6 +213,8 @@ func runClientKeyReplacement(t *testing.T) {
 			if _, err := client.Capabilities(ctx); err == nil {
 				t.Fatal("the old descriptor still reads capabilities")
 			}
+			requireCurrentConfigRefused(t, ctx, client)
+			requireCurrentKeyring(t, ctx, next)
 			// The holder keeps the old keyring.
 			if code, out := clientCommand(t, ctx, holder, client, "mon", "stat"); code == 0 {
 				t.Fatalf("a fresh client with the old key authenticated: %s", out)
@@ -614,4 +616,20 @@ func replacementAttemptEvidence(attempted, resolved *ceph.ClientConfig, callErr 
 		return "", fmt.Errorf("confirmed replacement changed descriptor")
 	}
 	return "confirmed replacement", nil
+}
+
+func requireCurrentConfigRefused(t *testing.T, ctx context.Context, client *ceph.ClientConfig) {
+	t.Helper()
+	files, err := client.CurrentConnectionConfig(ctx)
+	if err == nil || files.Conf != nil || files.Keyring != nil {
+		t.Fatal("inactive descriptor did not return an error and zero files")
+	}
+}
+
+func requireCurrentKeyring(t *testing.T, ctx context.Context, client *ceph.ClientConfig) {
+	t.Helper()
+	files, err := client.CurrentConnectionConfig(ctx)
+	if err != nil || !bytes.Equal(files.Keyring, clientKeyring(t, client)) {
+		t.Fatal("current keyring differs from the confirmed descriptor")
+	}
 }

@@ -63,6 +63,30 @@ func TestMonitorManagerTopology(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			caps := ceph.ClientCaps{Mon: "allow r", OSD: "allow rw pool=tc-topology namespace=tenant"}
+			restricted, err := cluster.CreateClient(ctx, "handoff", caps)
+			if err != nil {
+				t.Fatal(err)
+			}
+			original, err := harness.ObserveCluster(cluster).QuorumStatus(ctx)
+			if err != nil || original.MonMap.FSID == "" {
+				t.Fatal("cannot pin the original MON map")
+			}
+			var oldConfig []byte
+			check := func(phase string, identity *ceph.ClientConfig) {
+				t.Helper()
+				if !t.Run(phase, func(t *testing.T) {
+					checkRestrictedConnection(t, ctx, cluster, client, identity, original.MonMap.FSID, host, oldConfig)
+				}) {
+					t.FailNow()
+				}
+			}
+			check("initial", restricted)
+			creation, err := restricted.ConnectionConfig()
+			if err != nil {
+				t.Fatal(err)
+			}
+			oldConfig = creation.Conf
 			session := startTopologyRadosSession(t, ctx, client)
 			topologyFreshConnection(t, ctx, client, false)
 			monitors := clusteraccess.Monitors(t, cluster)
@@ -187,6 +211,32 @@ func TestMonitorManagerTopology(t *testing.T) {
 			session.Check(t, ctx, client, "manager-failed-over")
 			session.Finish(t, ctx, client)
 			t.Log("MGR failover: active identity changed, native volumes commands created and listed durable subvolume groups")
+			check("new monitors", restricted)
+			revocation, err := restricted.Revoke(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			requireCurrentConfigRefused(t, ctx, restricted)
+			if err := revocation.Restore(ctx); err != nil {
+				t.Fatal(err)
+			}
+			check("restored", restricted)
+			next, err := restricted.ReplaceKey(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			requireCurrentConfigRefused(t, ctx, restricted)
+			check("new key", next)
+			if err := next.Remove(ctx); err != nil {
+				t.Fatal(err)
+			}
+			requireCurrentConfigRefused(t, ctx, next)
+			recreated, err := cluster.CreateClient(ctx, restricted.Name(), caps)
+			if err != nil {
+				t.Fatal(err)
+			}
+			requireCurrentConfigRefused(t, ctx, next)
+			check("recreated", recreated)
 		})
 	}
 }
