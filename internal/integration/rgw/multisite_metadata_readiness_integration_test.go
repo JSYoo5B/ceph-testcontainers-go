@@ -29,7 +29,7 @@ func TestMultiClusterRGWMetadataReadinessDuringDataPeerCut(t *testing.T) {
 			{Name: "c", Cluster: clusters[2]},
 		},
 	}))
-	rgwTopologyCleanup(t, fixture)
+	cleanupThreeZoneTopology(t, fixture)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,12 +48,7 @@ func TestMultiClusterRGWMetadataReadinessDuringDataPeerCut(t *testing.T) {
 	sourceZone := find("c")
 	source := rgwTopologyS3(t, ctx, sourceZone)
 	const bucket = "/tc-rgw-metadata-scope"
-	master.Request(t, ctx, http.MethodPut, bucket, nil, http.StatusOK)
-	for _, zone := range zones {
-		if _, err := fixture.WaitSyncReady(ctx, zone.Name); err != nil {
-			t.Fatalf("initial metadata convergence in %s: %v", zone.Name, err)
-		}
-	}
+	createMultisiteBucket(t, ctx, fixture, master, bucket, nil)
 	target.Request(t, ctx, http.MethodHead, bucket, nil, http.StatusOK)
 	source.Request(t, ctx, http.MethodHead, bucket, nil, http.StatusOK)
 	before, err := fixture.WaitSyncReady(ctx, "b", "c")
@@ -135,11 +130,12 @@ func TestMultiClusterRGWMetadataReadinessDuringDataPeerCut(t *testing.T) {
 	stale, err := fixture.WaitSyncReady(staleCtx, "b")
 	staleCancel()
 	if !errors.Is(err, context.DeadlineExceeded) || stale.PeriodID != before.PeriodID ||
+		stale.Metadata.State != "sync" || stale.Metadata.RealmEpoch != before.RealmEpoch ||
 		stale.Metadata.PeriodID != before.PeriodID || stale.Metadata.IncrementalShards != stale.Metadata.Shards ||
 		stale.Metadata.Shards == 0 || stale.Metadata.CaughtUp {
 		t.Fatalf("metadata-only readiness did not retain the complete behind observation: %+v, %v", stale, err)
 	}
-	t.Log("metadata-only readiness reported genuine lag after a new master metadata write")
+	t.Logf("metadata-only readiness reported genuine lag after a new master metadata write: %v", err)
 	if err := targetZone.Gateway.Start(ctx); err != nil {
 		t.Fatal(err)
 	}

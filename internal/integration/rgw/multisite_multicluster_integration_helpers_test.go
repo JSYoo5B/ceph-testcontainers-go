@@ -322,9 +322,17 @@ func createMultisiteBucket(t *testing.T, ctx context.Context, multisite *multisi
 	t.Helper()
 	client.Request(t, ctx, http.MethodPut, bucket, body, http.StatusOK)
 	for _, zone := range multisite.Zones() {
-		if _, err := multisite.WaitSyncReady(ctx, zone.Name); err != nil {
+		status, err := multisite.WaitSyncReady(ctx, zone.Name)
+		if err != nil {
 			t.Fatalf("wait for the metadata of %s in zone %s: %v", bucket, zone.Name, err)
 		}
+		m := status.Metadata
+		if status.ZoneID != zone.ID || !m.CaughtUp || m.PeriodID != status.PeriodID || m.RealmEpoch != status.RealmEpoch ||
+			len(status.DataSources) != 0 || !status.MetadataMaster && (m.Shards == 0 || m.IncrementalShards != m.Shards) {
+			t.Fatalf("inconsistent metadata readiness in zone %s: master=%t caught_up=%t incremental=%d/%d data_sources=%d",
+				zone.Name, status.MetadataMaster, m.CaughtUp, m.IncrementalShards, m.Shards, len(status.DataSources))
+		}
+		t.Logf("bucket metadata ready in zone %s: master=%t epoch=%d incremental=%d/%d", zone.Name, status.MetadataMaster, m.RealmEpoch, m.IncrementalShards, m.Shards)
 	}
 }
 

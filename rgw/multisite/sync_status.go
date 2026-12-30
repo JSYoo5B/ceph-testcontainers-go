@@ -80,7 +80,9 @@ func (f *Fixture) SyncStatus(ctx context.Context, zoneName string) (SyncStatus, 
 // Use SyncStatus to inspect all data streams.
 // When the wait ends unready it
 // returns the latest complete observation, and its error reports that
-// observation and the latest attempt's error. Native sync leases survive abrupt
+// observation and the latest attempt's error. Metadata-only timeouts also
+// identify the last complete attempt and summarize each comparison without
+// exposing the markers. Native sync leases survive abrupt
 // gateway restarts until expiration, so this method does not change lease TTLs,
 // unlock objects or restart daemons to shorten normal recovery.
 //
@@ -121,10 +123,17 @@ func (f *Fixture) WaitSyncReady(ctx context.Context, zoneName string, sourceZone
 	// reported with it.
 	var last SyncStatus
 	var lastErr error
+	var attempts strings.Builder
+	var number, lastComplete int
 	expired := func(err error) (SyncStatus, error) {
-		return last, fmt.Errorf("wait RGW zone %s sync readiness: %w; metadata_ready=%t; data=%+v; last_error=%v", zoneName, err, last.Metadata.CaughtUp, last.DataSources, lastErr)
+		detail := ""
+		if attempts.Len() != 0 {
+			detail = fmt.Sprintf("; last_complete=%d; attempts=%s", lastComplete, attempts.String())
+		}
+		return last, fmt.Errorf("wait RGW zone %s sync readiness: %w; metadata_ready=%t; data=%+v; last_error=%v%s", zoneName, err, last.Metadata.CaughtUp, last.DataSources, lastErr, detail)
 	}
 	for {
+		left := syncTimeLeft(ctx)
 		attemptCtx, attemptCancel := context.WithTimeout(ctx, 30*time.Second)
 		if err := clusterutil.LockMutex(attemptCtx, &f.topologyMu); err != nil {
 			attemptCancel()
@@ -138,10 +147,16 @@ func (f *Fixture) WaitSyncReady(ctx context.Context, zoneName string, sourceZone
 			attemptCancel()
 			return last, err
 		}
-		status, err := f.syncStatus(attemptCtx, zoneName, len(sourceZones) == 0)
+		var comparison metadataComparison
+		status, err := f.observeSync(attemptCtx, zoneName, len(sourceZones) == 0, &comparison)
 		f.topologyMu.Unlock()
 		attemptCancel()
+		if len(sourceZones) == 0 {
+			number++
+			fmt.Fprintf(&attempts, " %d(remaining=%s %s)", number, left, comparison.summary(status.Metadata, err))
+		}
 		if lastErr = err; err == nil {
+			lastComplete = number
 			last = status
 		}
 		if err := ctx.Err(); err != nil {
@@ -209,6 +224,11 @@ func (f *Fixture) syncStatusZones(name string, sources []string) (*rgwZoneState,
 }
 
 func (f *Fixture) syncStatus(ctx context.Context, zoneName string, metadataOnly bool) (SyncStatus, error) {
+	return f.observeSync(ctx, zoneName, metadataOnly, &metadataComparison{})
+}
+
+func (f *Fixture) observeSync(ctx context.Context, zoneName string, metadataOnly bool, comparison *metadataComparison) (SyncStatus, error) {
+	comparison.stage = "period"
 	zone, err := f.syncStatusZones(zoneName, nil)
 	if err != nil {
 		return SyncStatus{}, err
@@ -239,6 +259,7 @@ func (f *Fixture) syncStatus(ctx context.Context, zoneName string, metadataOnly 
 		return result, errors.New("RGW observed zone has not imported the current committed period")
 	}
 	var markers map[int]*string
+	comparison.stage = "local"
 	if !result.MetadataMaster {
 		data, err = f.syncPolicyAdmin(ctx, zone, zone.Zonegroup, "metadata", "sync", "status")
 		if err != nil {
@@ -253,14 +274,20 @@ func (f *Fixture) syncStatus(ctx context.Context, zoneName string, metadataOnly 
 	if metadataOnly {
 		switch {
 		case result.MetadataMaster:
+			comparison.stage = "master"
 			result.Metadata = MetadataSyncStatus{State: "master", PeriodID: id, RealmEpoch: epoch, CaughtUp: true}
 		case metadataCurrent:
-			result.Metadata.CaughtUp, err = f.readMetadataLog(ctx, zone, master, id, markers)
+			result.Metadata.CaughtUp, err = f.readMetadataLog(ctx, zone, master, id, markers, comparison)
+		case result.Metadata.PeriodID != id || result.Metadata.RealmEpoch != epoch:
+			comparison.stage = "stale-period"
+		default:
+			comparison.stage = "bootstrap"
 		}
 		if !errors.Is(err, errMetadataTransportUnavailable) {
 			return result, err
 		}
 	}
+	comparison.stage = "combined"
 	data, err = f.syncPolicyAdmin(ctx, zone, zone.Zonegroup, "sync", "status")
 	if err != nil {
 		return result, err

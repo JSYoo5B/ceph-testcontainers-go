@@ -16,14 +16,60 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/roleprobe"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/strictjson"
 )
 
 var errMetadataTransportUnavailable = fmt.Errorf("RGW metadata transport needs supervised curl: %w", ceph.ErrImageCapability)
 
+// metadataComparison records only counts and fixed labels. An incomplete
+// stream has no verdict, even if one of its first markers was behind.
+type metadataComparison struct {
+	stage               string
+	attemptLeft         time.Duration
+	received            int
+	read, behind, ahead int
+}
+
+func (c metadataComparison) summary(m MetadataSyncStatus, err error) string {
+	if c.stage == "complete" {
+		return fmt.Sprintf("complete attempt_left=%s read=%d/%d behind=%d ahead=%d", c.attemptLeft, c.read, m.Shards, c.behind, c.ahead)
+	}
+	if err == nil {
+		return fmt.Sprintf("%s incremental=%d/%d ready=%t", c.stage, m.IncrementalShards, m.Shards, m.CaughtUp)
+	}
+	reason := "incomplete"
+	var failure *ceph.NativeFailure
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		reason = "deadline"
+	case errors.Is(err, context.Canceled):
+		reason = "canceled"
+	case errors.As(err, &failure):
+		reason = fmt.Sprintf("exit=%d", failure.ExitCode)
+	}
+	switch c.stage {
+	case "transport", "timeout", "truncated":
+		return fmt.Sprintf("%s %s attempt_left=%s bytes=%d", c.stage, reason, c.attemptLeft, c.received)
+	case "inventory", "markers", "trailing":
+		return fmt.Sprintf("%s %s attempt_left=%s read=%d/%d", c.stage, reason, c.attemptLeft, c.read, m.Shards)
+	default:
+		return c.stage + " " + reason
+	}
+}
+
+func syncTimeLeft(ctx context.Context) time.Duration {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return 0
+	}
+	return max(0, time.Until(deadline).Round(time.Millisecond))
+}
+
 // readMetadataLog compares with the master through the observing zone's
 // network. The RGW shard-info endpoint preserves read failures, whereas
 // radosgw-admin mdlog status can emit an empty marker after a failed read.
-func (f *Fixture) readMetadataLog(ctx context.Context, zone, master *rgwZoneState, period string, local map[int]*string) (bool, error) {
+func (f *Fixture) readMetadataLog(ctx context.Context, zone, master *rgwZoneState, period string, local map[int]*string, comparison *metadataComparison) (bool, error) {
+	comparison.stage = "request"
 	endpoint, err := url.Parse(master.PeerEndpoint)
 	if err != nil || endpoint.Scheme != "http" || endpoint.Host == "" {
 		return false, errors.New("RGW metadata master peer endpoint is unavailable")
@@ -45,10 +91,19 @@ func (f *Fixture) readMetadataLog(ctx context.Context, zone, master *rgwZoneStat
 	}
 	// A caller-supplied setup image can still use combined status if it lacks
 	// this CLI capability. Never substitute combined status for a failed read.
+	comparison.stage = "transport"
+	comparison.attemptLeft = syncTimeLeft(ctx)
 	result, err := zone.cluster.RunNativeCommand(ctx, zone.client, ceph.NativeCommand{
 		Argv:    roleprobe.CurlArgv(args...),
 		Timeout: 25 * time.Second, MaxStdout: 1 << 20, MaxStderr: 4096, Label: "RGW metadata master comparison",
 	})
+	comparison.received = len(result.Stdout)
+	switch {
+	case result.TimedOut:
+		comparison.stage = "timeout"
+	case result.StdoutTruncated || result.StderrTruncated:
+		comparison.stage = "truncated"
+	}
 	if errors.Is(err, ceph.ErrImageCapability) {
 		return false, errMetadataTransportUnavailable
 	}
@@ -64,7 +119,7 @@ func (f *Fixture) readMetadataLog(ctx context.Context, zone, master *rgwZoneStat
 	if result.ExitCode != 0 {
 		return false, fmt.Errorf("RGW metadata master comparison: %w", servicehook.NativeFailure("curl", result.ExitCode, nil, nil))
 	}
-	return compareMetadataLog(result.Stdout, local)
+	return comparison.compare(result.Stdout, local)
 }
 
 // metadataLogRequests signs GET-only RGW admin requests. Older curl builds
@@ -99,28 +154,45 @@ func metadataLogHMAC(key []byte, text string) []byte {
 	return hash.Sum(nil)
 }
 
-func compareMetadataLog(data []byte, local map[int]*string) (bool, error) {
+// Each curl transfer contributes one JSON document. Enforce the same
+// unambiguous field names as the local metadata status, per document.
+func nextMetadataDocument(decoder *json.Decoder, target any) bool {
+	var raw json.RawMessage
+	return decoder.Decode(&raw) == nil && strictjson.Decode(raw, target, strictjson.Options{}) == nil
+}
+
+func (c *metadataComparison) compare(data []byte, local map[int]*string) (bool, error) {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	var index struct {
 		Shards int `json:"num_objects"`
 	}
-	if err := decoder.Decode(&index); err != nil || index.Shards <= 0 || index.Shards != len(local) {
+	c.stage = "inventory"
+	if !nextMetadataDocument(decoder, &index) || index.Shards <= 0 || index.Shards != len(local) {
 		return false, errors.New("RGW metadata master returned an invalid shard inventory")
 	}
-	caughtUp := true
+	c.stage = "markers"
+	behind, ahead := 0, 0
 	for i := range len(local) {
 		marker := local[i]
 		var shard struct {
 			Marker *string `json:"marker"`
 		}
-		if err := decoder.Decode(&shard); err != nil || shard.Marker == nil || marker == nil {
-			return false, errors.New("RGW metadata master comparison is missing a shard marker")
+		if !nextMetadataDocument(decoder, &shard) || shard.Marker == nil || marker == nil {
+			return false, errors.New("RGW metadata master comparison has a missing or invalid shard marker")
 		}
 		// RGW compares the opaque metadata log markers lexicographically.
-		caughtUp = caughtUp && *marker >= *shard.Marker
+		c.read++
+		switch {
+		case *marker < *shard.Marker:
+			behind++
+		case *marker > *shard.Marker:
+			ahead++
+		}
 	}
+	c.stage = "trailing"
 	if !errors.Is(decoder.Decode(new(any)), io.EOF) {
 		return false, errors.New("RGW metadata master returned unexpected shard data")
 	}
-	return caughtUp, nil
+	c.stage, c.behind, c.ahead = "complete", behind, ahead
+	return behind == 0, nil
 }

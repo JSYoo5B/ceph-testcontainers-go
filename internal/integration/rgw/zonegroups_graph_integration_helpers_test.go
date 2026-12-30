@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
+	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -65,30 +68,7 @@ func testRGWThreeZoneTopology(t *testing.T, host bool) {
 		Zones:          []multisite.ZoneConfig{{Name: "b", Cluster: clusters[1]}, {Name: "c", Cluster: clusters[2]}, {Name: "a", Cluster: clusters[0]}},
 		MetadataMaster: "a",
 	}))
-	if fixture != nil {
-		t.Cleanup(func() {
-			if t.Failed() {
-				for _, zone := range fixture.Zones() {
-					for _, args := range [][]string{{"metadata", "sync", "status", "--format", "json"}, {"user", "list"}} {
-						logCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-						status, err := fixture.ZoneAdmin(logCtx, zone.Name, args...)
-						cancel()
-						t.Logf("zone=%s diagnostic=%v error=%v status=%s", zone.Name, args, err, status)
-					}
-					if zone.Gateway != nil {
-						logCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-						harness.MultiClusterLogContainer(t, logCtx, zone.Gateway.Container)
-						cancel()
-					}
-				}
-			}
-			cleanupCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-			defer cancel()
-			if err := fixture.Terminate(cleanupCtx); err != nil {
-				t.Errorf("cleanup RGW topology: %v", err)
-			}
-		})
-	}
+	cleanupThreeZoneTopology(t, fixture)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,6 +93,9 @@ func testRGWThreeZoneTopology(t *testing.T, host bool) {
 	}
 	const bucket = "/tc-three-zone-topology"
 	createMultisiteBucket(t, ctx, fixture, clients[0], bucket, nil)
+	for _, client := range clients[1:] {
+		client.Request(t, ctx, http.MethodHead, bucket, nil, http.StatusOK)
+	}
 	seed := bytes.Repeat([]byte("three independent RGW storage clusters\n"), 128)
 	clients[0].Request(t, ctx, http.MethodPut, bucket+"/retained", seed, http.StatusOK)
 	for _, client := range clients[1:] {
@@ -165,6 +148,118 @@ func testRGWThreeZoneTopology(t *testing.T, host bool) {
 		}
 	}
 	t.Log("three independent Ceph clusters: one realm/zonegroup, named metadata master, three native zone IDs/endpoints, secondary outage/rejoin and retained cross-zone communication passed")
+}
+
+// The post-failure snapshot can differ from the last readiness observation.
+// Keep the local counters separate and summarize each gateway's recent log
+// activity without printing markers, request IDs or request contents.
+func cleanupThreeZoneTopology(t *testing.T, fixture *multisite.Fixture) {
+	t.Helper()
+	if fixture == nil {
+		return
+	}
+	t.Cleanup(func() {
+		if t.Failed() {
+			for _, zone := range fixture.Zones() {
+				logThreeZoneMetadata(t, context.Background(), fixture, zone)
+			}
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		if err := fixture.Terminate(ctx); err != nil {
+			t.Errorf("cleanup RGW topology: %v", err)
+		}
+	})
+}
+
+func logThreeZoneMetadata(t *testing.T, parent context.Context, fixture *multisite.Fixture, zone multisite.Zone) {
+	t.Helper()
+	if zone.Gateway != nil {
+		ctx, cancel := context.WithTimeout(parent, 5*time.Second)
+		summary := threeZoneGatewayLog(ctx, zone.Gateway)
+		cancel()
+		t.Logf("post-failure gateway log in %s: captured=%s %s", zone.Name, time.Now().UTC().Format(time.RFC3339Nano), summary)
+	}
+	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
+	defer cancel()
+	if zone.Gateway != nil {
+		state, err := zone.Gateway.State(ctx)
+		if err == nil && state != nil {
+			t.Logf("post-failure gateway in %s: running=%t exit=%d oom=%t", zone.Name, state.Running, state.ExitCode, state.OOMKilled)
+		}
+	}
+	data, err := fixture.ZoneAdmin(ctx, zone.Name, "metadata", "sync", "status", "--format", "json")
+	var local struct {
+		Status struct {
+			Info struct {
+				Shards int    `json:"num_shards"`
+				Epoch  uint64 `json:"realm_epoch"`
+				State  string `json:"status"`
+			} `json:"info"`
+		} `json:"sync_status"`
+	}
+	if err != nil || json.Unmarshal(data, &local) != nil || local.Status.Info.State == "" {
+		t.Logf("post-failure local metadata unavailable in %s", zone.Name)
+		return
+	}
+	info := local.Status.Info
+	t.Logf("post-failure local metadata in %s: syncing=%t epoch=%d shards=%d", zone.Name, info.State == "sync", info.Epoch, info.Shards)
+}
+
+// Retain only the tail half of rgwLogWindow. A failed read cannot tell us
+// when the gateway last logged, even if it returned a valid prefix.
+func threeZoneGatewayLog(ctx context.Context, gateway rgwDiagnosticGateway) string {
+	const tailBytes = 16000
+	logs, err := gateway.Logs(ctx)
+	if err != nil {
+		return "unavailable"
+	}
+	data, _, err := rgwLogWindow(logs, 2*tailBytes)
+	if logs.Close() != nil || err != nil || ctx.Err() != nil {
+		return "incomplete"
+	}
+	if len(data) > tailBytes {
+		data = data[len(data)-tailBytes:]
+	}
+	return threeZoneLogSummary(string(data))
+}
+
+var threeZoneRequest = regexp.MustCompile(`^[[:xdigit:]]+ +[0-9]+ ====== (starting new request|req done) req=(0x[[:xdigit:]]+) `)
+
+// Match only timestamped daemon records. An unmatched start in this window
+// need not still be in flight. An earlier completion may reuse the same ID.
+func threeZoneLogSummary(tail string) string {
+	var last time.Time
+	pending := make(map[string]int)
+	started, unfinished := 0, 0
+	for line := range strings.SplitSeq(tail, "\n") {
+		stamp := rgwCrashTime.FindStringSubmatch(line)
+		if stamp == nil {
+			continue
+		}
+		when, err := time.Parse("2006-01-02T15:04:05.999999999-0700", stamp[1])
+		if err != nil {
+			continue
+		}
+		last = when
+		event := threeZoneRequest.FindStringSubmatch(line[len(stamp[0]):])
+		if event == nil {
+			continue
+		}
+		id := event[2]
+		if event[1] == "starting new request" {
+			pending[id]++
+			started++
+			unfinished++
+		} else if pending[id] > 0 {
+			pending[id]--
+			unfinished--
+		}
+	}
+	if last.IsZero() {
+		return "no timestamped records"
+	}
+	return fmt.Sprintf("last=%s tail_starts=%d tail_unfinished=%d", last.UTC().Format(time.RFC3339Nano), started, unfinished)
 }
 
 func rgwAssertSingleRegionPeriod(t *testing.T, ctx context.Context, fixture *multisite.Fixture, name string, expected []multisite.Zone, host bool) {
