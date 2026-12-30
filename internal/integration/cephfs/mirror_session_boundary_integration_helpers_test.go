@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -27,7 +28,9 @@ import (
 type cephFSMirrorSessionBoundary struct {
 	testcontainers.Container
 	// mapping reads the native directory mapping of the source filesystem.
-	mapping func(context.Context) ([]byte, error)
+	mapping        func(context.Context) ([]byte, error)
+	daemonIdentity func(context.Context) string
+	trace          []string
 	// testCtx and sessionWait bound the restart and the wait for the
 	// restarted daemon's new session. They are the test's own, not the
 	// bound of the fixture call whose exec fires the boundary: a restarted
@@ -107,6 +110,8 @@ func (b *cephFSMirrorSessionBoundary) restartBetweenReads(args []string, raw []b
 	if err != nil {
 		return err
 	}
+	started := time.Now()
+	b.sampleSocket(ctx, args, started, "before", old)
 	grace := time.Second
 	if err := b.Container.Stop(ctx, &grace); err != nil {
 		return fmt.Errorf("stop native mirror at session-read boundary: %w", err)
@@ -114,33 +119,154 @@ func (b *cephFSMirrorSessionBoundary) restartBetweenReads(args []string, raw []b
 	if err := b.Container.Start(ctx); err != nil {
 		return fmt.Errorf("start native mirror at session-read boundary: %w", err)
 	}
-	var lastErr error
-	for {
-		code, reader, err := b.Container.Exec(ctx, args, tcexec.Multiplexed())
-		if err == nil {
-			var out []byte
-			out, err = io.ReadAll(reader)
-			if err == nil && code == 0 {
-				var current cephFSBoundarySessionIdentity
-				current, err = cephFSBoundarySession(out, b.peerID)
-				if err == nil && current.Address != old.Address && current.Peer == old.Peer {
-					b.newAddress = current.Address
-					b.afterMapping, err = b.mapping(ctx)
-					b.completed = err == nil
-					return err
-				}
-			}
-			lastErr = fmt.Errorf("new session: exit=%d data=%s error=%v", code, out, err)
-		} else {
-			lastErr = err
+	var queryErrors, invalid, missing, different, unchanged int
+	var last, previousStatus string
+	var sampled time.Time
+	var previous cephFSBoundarySessionIdentity
+	for ctx.Err() == nil {
+		out, queryErr := b.socketQuery(ctx, args)
+		var current cephFSBoundarySessionIdentity
+		var sessionErr error
+		if queryErr == nil {
+			current, sessionErr = cephFSBoundarySession(out, b.peerID)
+		}
+		switch {
+		case queryErr != nil:
+			queryErrors++
+			last = queryErr.Error()
+		case errors.Is(sessionErr, errCephFSBoundaryMissingPeer):
+			missing++
+			last = sessionErr.Error()
+		case sessionErr != nil:
+			invalid++
+			last = fmt.Sprintf("invalid session: %.160s", sessionErr)
+		case current.Peer != old.Peer:
+			different++
+			last = "different remote"
+		case current.Address == old.Address:
+			unchanged++
+			last = "unchanged address"
+		default:
+			last = "new address for same peer"
+			b.newAddress = current.Address
+		}
+		// Sample the first reply, identity transitions and prolonged stalls.
+		// A separate help read cannot establish what an earlier query saw.
+		transition := current != previous || last != previousStatus
+		if b.newAddress != "" || time.Since(sampled) >= 15*time.Second || (transition && len(b.trace) < cephFSBoundarySampleLimit) {
+			b.sampleSocket(ctx, args, started, last, current)
+			sampled = time.Now()
+		}
+		previous, previousStatus = current, last
+		if b.newAddress != "" {
+			break
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("new native mirror session not observed: %w (last=%v)", ctx.Err(), lastErr)
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
+	summary := fmt.Sprintf("query_errors=%d invalid=%d missing_peer=%d different_peer=%d unchanged=%d last=%q", queryErrors, invalid, missing, different, unchanged, last)
+	b.trace = append(b.trace, summary)
+	if b.newAddress == "" {
+		return fmt.Errorf("new native mirror session not observed: %w (%s)", ctx.Err(), summary)
+	}
+	b.afterMapping, err = b.mapping(ctx)
+	b.completed = err == nil
+	return err
 }
+
+func (b *cephFSMirrorSessionBoundary) socketQuery(ctx context.Context, args []string) ([]byte, error) {
+	code, reader, err := b.Container.Exec(ctx, args, tcexec.Multiplexed())
+	if err != nil {
+		return nil, fmt.Errorf("exec: %.160s", err)
+	}
+	out, err := io.ReadAll(reader)
+	if err != nil {
+		return nil, fmt.Errorf("read: %.160s", err)
+	}
+	if code != 0 {
+		return nil, fmt.Errorf("exit=%d %.160s", code, out)
+	}
+	return out, nil
+}
+
+const cephFSBoundarySampleLimit = 16
+
+// Keep the baseline, early transitions and latest sample even if identities
+// oscillate. Diagnostic reads never supply the session or replay verdict.
+func (b *cephFSMirrorSessionBoundary) sampleSocket(ctx context.Context, args []string, started time.Time, status string, session cephFSBoundarySessionIdentity) {
+	probe, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	elapsed := time.Since(started).Round(time.Millisecond)
+	help, err := b.socketQuery(probe, []string{args[0], args[1], args[2], "help"})
+	var catalog string
+	if err != nil {
+		catalog = "unknown: " + err.Error()
+	} else {
+		catalog = cephFSBoundaryCatalog(help, args[6], b.peerID)
+	}
+	var daemon string
+	if b.daemonIdentity != nil {
+		daemon = b.daemonIdentity(probe)
+	}
+	line := fmt.Sprintf("at=%s socket=%s filesystem=%s peer=%s status=%q address=%.128q remote=%.256q help=%q daemon=%s",
+		elapsed, args[2], args[6], b.peerID, status, session.Address, fmt.Sprintf("%+v", session.Peer), catalog, daemon)
+	if len(b.trace) < cephFSBoundarySampleLimit {
+		b.trace = append(b.trace, line)
+	} else {
+		b.trace[cephFSBoundarySampleLimit-1] = line
+	}
+}
+
+func cephFSBoundaryCatalog(data []byte, filesystem, peer string) string {
+	var commands map[string]string
+	if json.Unmarshal(data, &commands) != nil || commands["help"] == "" || commands["get_command_descriptions"] == "" {
+		return "unknown: invalid catalog"
+	}
+	status := "fs mirror status " + filesystem
+	replay := "fs mirror peer status " + filesystem + " " + peer
+	for _, command := range []string{status, replay} {
+		if description, ok := commands[command]; ok && description == "" {
+			return "unknown: invalid command description"
+		}
+	}
+	return fmt.Sprintf("status=%t peer_status=%t", commands[status] != "", commands[replay] != "")
+}
+
+// Service registrations can overlap across restarts. Keep all of this
+// fixture's GIDs separate from the directory mapping's watcher instance.
+func cephFSBoundaryServiceIDs(data []byte, client string) string {
+	var dump struct {
+		Services map[string]struct {
+			Daemons map[string]json.RawMessage `json:"daemons"`
+		} `json:"services"`
+	}
+	if json.Unmarshal(data, &dump) != nil || dump.Services == nil {
+		return "unknown"
+	}
+	var ids []string
+	for id, raw := range dump.Services["cephfs-mirror"].Daemons {
+		if gid, err := strconv.ParseUint(id, 10, 64); err != nil || gid == 0 {
+			continue
+		}
+		var entry struct {
+			Metadata struct {
+				ID string `json:"id"`
+			} `json:"metadata"`
+		}
+		if json.Unmarshal(raw, &entry) != nil || entry.Metadata.ID == "" {
+			return "unknown"
+		}
+		if "client."+entry.Metadata.ID == client {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return fmt.Sprint(ids)
+}
+
+var errCephFSBoundaryMissingPeer = errors.New("expected peer missing")
 
 type cephFSBoundarySessionIdentity struct {
 	Address string
@@ -201,7 +327,14 @@ func cephFSBoundarySession(raw []byte, peerID string) (cephFSBoundarySessionIden
 		return result, fmt.Errorf("native mirror session is unavailable: %s", native.State)
 	}
 	result.Address = native.Address
-	if err := json.Unmarshal(native.Peers[peerID].Remote, &result.Peer); err != nil {
+	peer, ok := native.Peers[peerID]
+	if native.Peers == nil {
+		return result, errors.New("missing native mirror peers")
+	}
+	if !ok {
+		return result, errCephFSBoundaryMissingPeer
+	}
+	if err := json.Unmarshal(peer.Remote, &result.Peer); err != nil {
 		return result, err
 	}
 	if result.Address == "" || result.Peer.Client == "" || result.Peer.Site == "" || result.Peer.Filesystem == "" {
@@ -246,9 +379,23 @@ func checkCephFSMirrorSessionBoundary(t *testing.T, ctx context.Context, mirror 
 		boundary.mapping = func(ctx context.Context) ([]byte, error) {
 			return source.Ceph(ctx, "fs", "snapshot", "mirror", "dirmap", boundary.filesystem, boundary.directory)
 		}
+		boundary.daemonIdentity = func(ctx context.Context) string {
+			info, err := original.Inspect(ctx)
+			if err != nil || info == nil || info.State == nil {
+				return fmt.Sprintf("%s inspect unavailable: %.120v", daemon.DaemonName, err)
+			}
+			ids := "unknown"
+			if data, err := source.Ceph(ctx, "service", "dump", "--format", "json"); err == nil {
+				ids = cephFSBoundaryServiceIDs(data, mirror.SourceClientEntity)
+			}
+			return fmt.Sprintf("%s container=%.12s started=%s running=%t service_gids=%.160s", daemon.DaemonName, info.ID, info.State.StartedAt, info.State.Running, ids)
+		}
 		daemon.Container = boundary
 		status, err = mirror.DirectoryStatus(ctx, "/federation")
 		daemon.Container = original
+		for _, sample := range boundary.trace {
+			t.Logf("CEPHFS_SESSION_PROBE attempt=%d %s", attempt, sample)
+		}
 		retry, verdict := cephFSBoundaryAttemptVerdict(boundary, status, err)
 		if verdict != nil {
 			t.Fatal(verdict)
