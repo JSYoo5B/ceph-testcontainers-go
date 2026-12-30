@@ -101,7 +101,11 @@ func TestWithVerification(t *testing.T) {
 
 Keep the daemons running and clear the flag before verification ends.
 Stopping an OSD can raise both OSD_DOWN and OSD_HOST_DOWN and prevent the clean check from passing.
-Restarting it leaves a gap in the log window even after health recovers.
+Restarting it leaves a gap in a window that spans the restart, even after health recovers.
+For a planned restart, call `Verification.Finish(ctx)` before stopping the daemon.
+Check the error and the report's `Outcome` before continuing.
+After recovery, call `Verify` with a different name to start a new window.
+The two windows leave the interval between them unverified.
 
 How the verification decides:
 
@@ -128,18 +132,22 @@ How the verification decides:
 - Clean is evidence for the reported sources and window only, not proof that
   no daemon failed. Bootstrap before the activation and the cleanups after the
   check are outside the window, and only the daemons' output is observed.
-- `Verification.Evaluate` returns the report of the window so far without
-  failing the test, and can be repeated.
+- `Verification.Evaluate` previews the window without ending it or failing the test.
+  Once `Finish` settles the window, both `Evaluate` and `Finish` return copies of that result.
+  The registered check still applies that result at cleanup.
 
 The archive holds `manifest.json`, `diagnostics.json`, `crash-metadata.json`,
 each verification report, and capture reports. With
 `VerificationConfig.ArchiveLogs`, it also keeps every line of the window that
-the log check read, where the diagnostics keep only a log tail. A passing run
-collects and writes nothing. By default the archive goes into the test's
+the log check read, where the diagnostics keep only a log tail.
+A passing finalization writes no new archive.
+By default the archive goes into the test's
 `ArtifactDir`, which `go test` keeps only with `-artifacts`; set
 `Config.ArchiveDirectory` for another root. When the test binary has a
 `-timeout`, a `before-deadline` archive is armed `ArchiveTimeout` plus ten
 seconds before that deadline, because Go's timeout panic runs no cleanup.
+That snapshot keeps reports and optional logs only for windows already settled by `Finish`.
+It skips open and running windows, and a later finalization leaves it intact.
 
 Add mirror daemons and other caller-owned daemons with
 `Config.Diagnostics.AdditionalContainers`,

@@ -45,7 +45,9 @@ type Config struct {
 	// still runs ArchiveTimeout plus ten seconds before the test binary's
 	// -timeout, whose panic runs no cleanup, the archive is written while
 	// the test and the cluster still run, whether or not the test has
-	// failed. A test that then passes keeps that archive, with its manifest
+	// failed. It includes reports and optional logs already settled by
+	// Verification.Finish without waiting for ongoing evaluations.
+	// A test that then passes keeps that archive, with its manifest
 	// not final.
 	Archive bool
 	// ArchiveDirectory is the root under which each archive gets its own
@@ -112,8 +114,9 @@ type Finalization struct {
 	// reports of those that were settled, for the archive.
 	captures       []finalizationCapture
 	captureReports []finalizationCaptureReport
-	// verificationNames are the active verifications' names, and
-	// verificationReports the reports of their checks, for the archive.
+	// Verifications in activation order for a before-deadline snapshot.
+	// Ordinary archives use only the reports applied by the checks.
+	verifications       []*Verification
 	verificationNames   map[string]bool
 	verificationReports []*VerificationReport
 	// debugWindows are the registered debug level handles in registration
@@ -709,10 +712,7 @@ func (f *Finalization) publishArchive(ctx context.Context, directory string, m *
 	if collected.kernelClients != nil {
 		m.Files = append(m.Files, f.writeReport(directory, "kernel-clients.json", collected.kernelClients))
 	}
-	f.mu.Lock()
-	verifications := slices.Clone(f.verificationReports)
-	f.mu.Unlock()
-	for i, report := range verifications {
+	for i, report := range f.archiveVerifications(m.Phase) {
 		m.Files = append(m.Files, f.writeReport(directory, fmt.Sprintf("verification-%d-%s.json", i+1, artifactName(report.Name)), report))
 		if report.archiveLogs {
 			m.Files = append(m.Files, f.writeLogLines(directory, fmt.Sprintf("verification-%d-%s-logs.jsonl", i+1, artifactName(report.Name)), report.logLines))

@@ -187,6 +187,111 @@ func (d *gatedVerificationClock) Info(ctx context.Context, opts mobycl.InfoOptio
 	return d.verificationDocker.Info(ctx, opts)
 }
 
+const deadlineSecret = "opaque-deadline-value"
+
+func TestBeforeDeadlineArchivesOnlyFinishedWindows(t *testing.T) {
+	for _, operation := range []string{"Finish", "Evaluate"} {
+		t.Run(operation, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				fx, source := verifyFinalization(t, Config{Archive: true})
+				early := startPhase(t, fx, VerificationConfig{Name: "early", ArchiveLogs: true, RedactValues: []string{deadlineSecret}})
+				open := startPhase(t, fx, VerificationConfig{Name: "open"})
+				busy := startPhase(t, fx, VerificationConfig{Name: "busy", ArchiveLogs: true})
+				last := startPhase(t, fx, VerificationConfig{Name: "last"})
+				source.docker.clock = verifyStart.Add(20 * time.Minute)
+				source.line("mon", 2*time.Minute, daemonLogLine("cluster", "WRN", "early warning "+deadlineSecret))
+				// Finish out of activation order. A preview is still open.
+				if r, err := last.Finish(t.Context()); err != nil || r.Outcome != VerificationClean {
+					t.Fatalf("last: %+v %v", r, err)
+				}
+				if r, err := early.Finish(t.Context()); err != nil || r.Outcome != VerificationUnexpected {
+					t.Fatalf("early: %+v %v", r, err)
+				}
+				if _, err := open.Evaluate(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				var reads atomic.Int32
+				open.docker = func(context.Context) (verificationDocker, func(), error) {
+					reads.Add(1)
+					return source.docker, func() {}, nil
+				}
+				gate := &gatedVerificationClock{verificationDocker: source.docker, entered: make(chan struct{}), release: make(chan struct{})}
+				busy.docker = func(context.Context) (verificationDocker, func(), error) { return gate, func() {}, nil }
+				read := busy.Finish
+				if operation == "Evaluate" {
+					read = busy.Evaluate
+				}
+				go func() {
+					if _, err := read(t.Context()); err != nil {
+						t.Error(err)
+					}
+				}()
+				<-gate.entered
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					fx.archiveBeforeDeadline(time.Now().Add(time.Hour))
+				}()
+				synctest.Wait()
+				select {
+				case <-done:
+				default:
+					t.Error("archive waited for a running window")
+				}
+				close(gate.release)
+				synctest.Wait()
+				if reads.Load() != 0 || fx.tb.Failed() || len(fx.archives(t)) != 1 {
+					t.Fatalf("open reads %d, failures %v, archives %v", reads.Load(), fx.tb.errors, fx.archives(t))
+				}
+				dir := fx.archives(t)[0]
+				before := readManifest(t, dir)
+				if before.Phase != "before-deadline" || !before.Archive.Complete || before.Final ||
+					len(before.Checks) != 0 || len(before.Files) != 5 || manifestFileBytes(before, "verification-2-last.json") <= 0 {
+					t.Fatalf("deadline manifest %+v", before)
+				}
+				saved := readDeadlineEvidence(t, dir, before)
+				fx.run()
+				dirs := fx.archives(t)
+				if len(dirs) != 2 || len(fx.tb.errors) != 1 || !strings.Contains(fx.tb.errors[0], "verification early") || reads.Load() != 1 {
+					t.Fatalf("archives %v failures %v open reads %d", dirs, fx.tb.errors, reads.Load())
+				}
+				later := dirs[0]
+				if later == dir {
+					later = dirs[1]
+				}
+				after := readManifest(t, later)
+				if after.Phase != "before-cleanup" || !after.Archive.Complete || !after.Final ||
+					!after.Trigger.CheckFailed || len(after.Checks) != 4 || len(after.Files) != 8 {
+					t.Fatalf("final manifest %+v", after)
+				}
+				for _, name := range []string{"verification-2-open.json", "verification-3-busy.json", "verification-3-busy-logs.jsonl", "verification-4-last.json"} {
+					if manifestFileBytes(after, name) < 0 {
+						t.Fatalf("missing %s", name)
+					}
+				}
+				if !slices.Equal(saved, readDeadlineEvidence(t, dir, before)) || !reflect.DeepEqual(readManifest(t, dir), before) ||
+					!slices.Equal(saved, readDeadlineEvidence(t, later, after)) {
+					t.Fatal("settled evidence or before-deadline manifest changed")
+				}
+			})
+		})
+	}
+}
+
+func readDeadlineEvidence(t *testing.T, dir string, manifest finalizationManifest) []string {
+	t.Helper()
+	var evidence []string
+	for _, name := range []string{"verification-1-early.json", "verification-1-early-logs.jsonl"} {
+		data, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil || len(data) != manifestFileBytes(manifest, name) ||
+			strings.Contains(string(data), deadlineSecret) || !strings.Contains(string(data), "early warning [REDACTED]") {
+			t.Fatalf("missing or unmasked evidence in %s: %v", name, err)
+		}
+		evidence = append(evidence, string(data))
+	}
+	return evidence
+}
+
 func TestFinishAdmission(t *testing.T) {
 	for _, winner := range []string{"finish", "automatic", "evaluate", "expired check", "canceled read"} {
 		t.Run(winner, func(t *testing.T) {

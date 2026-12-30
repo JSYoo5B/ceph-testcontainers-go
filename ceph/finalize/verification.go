@@ -716,8 +716,40 @@ func (f *Finalization) Verify(ctx context.Context, config VerificationConfig) (*
 		delete(f.verificationNames, config.Name)
 		return nil, err
 	}
+	f.verifications = append(f.verifications, v)
 	f.checks = append(f.checks, finalizationStep{name: "verification " + v.name, run: f.verificationCheck(v)})
 	return v, nil
+}
+
+// archiveVerifications snapshots immutable reports. Before the deadline
+// no check has run, so only Finish can have published a report.
+func (f *Finalization) archiveVerifications(phase string) []*VerificationReport {
+	f.mu.Lock()
+	if phase != "before-deadline" {
+		defer f.mu.Unlock()
+		return slices.Clone(f.verificationReports)
+	}
+	windows := slices.Clone(f.verifications)
+	f.mu.Unlock()
+
+	var reports []*VerificationReport
+	for _, v := range windows {
+		v.mu.Lock()
+		result := v.finished
+		v.mu.Unlock()
+		if result == nil {
+			continue
+		}
+		// Finish publishes the result by closing done after its read.
+		select {
+		case <-result.done:
+			if result.report != nil {
+				reports = append(reports, result.report)
+			}
+		default:
+		}
+	}
+	return reports
 }
 
 // verificationCheck evaluates v, keeps its report for the archive and fails
@@ -804,7 +836,9 @@ func (v *Verification) Evaluate(ctx context.Context) (*VerificationReport, error
 // Finish ends this verification at one evaluation. Call it before changing
 // the selected generations. The registered check still fails the test on
 // an error, an unexpected result or incomplete coverage, and archives this
-// result on an ordinary failure. Other verifications remain active.
+// result on an ordinary failure. A before-deadline archive also keeps any
+// report and optional log lines already settled by Finish, without running
+// the check. Other verifications remain active.
 //
 // Finish and Evaluate serialize within the configured timeout. Cancellation
 // while waiting leaves the window unchanged. A free slot admits even a
