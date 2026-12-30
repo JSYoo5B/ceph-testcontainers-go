@@ -95,7 +95,7 @@ def probe_host(command):
 var ProbeScript = ProbeSource + `
 import json as _json, subprocess as _subprocess
 def _command(*args):
-    p=_subprocess.run(args,capture_output=True,text=True,timeout=20)
+    p=_subprocess.run(args,stdout=_subprocess.PIPE,stderr=_subprocess.PIPE,universal_newlines=True,timeout=20)
     if p.returncode: raise RuntimeError("%s exited %d: %s"%(args[0],p.returncode,p.stderr[-400:]))
     return p.stdout.strip()
 _gates=probe_tools(_command);_targets=[]
@@ -184,7 +184,7 @@ func ParseProbe(raw []byte) (Probe, error) {
 var ImageProbeScript = ProbeSource + `
 import json as _json, subprocess as _subprocess
 def _command(*args):
-    p=_subprocess.run(args,capture_output=True,text=True,timeout=20)
+    p=_subprocess.run(args,stdout=_subprocess.PIPE,stderr=_subprocess.PIPE,universal_newlines=True,timeout=20)
     if p.returncode: raise RuntimeError("%s exited %d"%(args[0],p.returncode))
     return p.stdout.strip()
 print(_json.dumps(probe_tools(_command)[0]),flush=True)

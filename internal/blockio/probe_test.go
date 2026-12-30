@@ -9,9 +9,22 @@ import (
 	"testing"
 )
 
-// runProbe runs ProbeScript with PATH set to a directory of the given
-// executables, each a shell script with the given body.
-func runProbeScript(t *testing.T, tools map[string]string, script string) []byte {
+// Limit the real subprocess calls to the Python 3.6 interface used by
+// the keeper. Newer interpreters would accept capture_output and text.
+const python36Run = `
+import subprocess
+_run = subprocess.run
+def run36(args, *, stdout, stderr, universal_newlines, timeout):
+    if stdout != subprocess.PIPE or stderr != subprocess.PIPE or not universal_newlines:
+        raise AssertionError("expected separate text streams")
+    if not 0 < timeout <= 20:
+        raise ValueError("unbounded block command")
+    return _run(args, stdout=stdout, stderr=stderr, universal_newlines=universal_newlines, timeout=timeout)
+subprocess.run = run36
+`
+
+// runBlockScript puts only the supplied shell scripts on PATH.
+func runBlockScript(t *testing.T, tools map[string]string, script string, args ...string) []byte {
 	t.Helper()
 	python, err := exec.LookPath("python3")
 	if err != nil {
@@ -27,18 +40,41 @@ func runProbeScript(t *testing.T, tools map[string]string, script string) []byte
 			t.Fatal(err)
 		}
 	}
-	cmd := exec.Command(python, "-I", "-c", script)
+	cmd := exec.CommandContext(t.Context(), python, append([]string{"-I", "-c", python36Run + script}, args...)...)
 	cmd.Env = []string{"PATH=" + dir}
-	raw, err := cmd.Output()
+	raw, err := cmd.CombinedOutput()
 	if err != nil {
-		t.Fatalf("probe script: %v", err)
+		t.Fatalf("block script: %v: %s", err, raw)
 	}
 	return raw
 }
 
+func TestObserveRequiresConfirmedAbsence(t *testing.T) {
+	for _, tc := range []struct {
+		name, listing string
+		absent        bool
+	}{
+		{"absent", "echo other; echo owned >&2", true},
+		{"still listed", "echo '  owned  '", false},
+		{"listing failed", "echo other; exit 1", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tools := map[string]string{"dmsetup": `
+if [ "$2" = owned ]; then echo "lookup failed" >&2; exit 1; fi
+` + tc.listing}
+			raw := runBlockScript(t, tools, Script, "observe", "owned")
+			view, err := Parse(raw, "observe")
+			if view.Name != "owned" || view.Exists || (err == nil) != tc.absent ||
+				(!tc.absent && view.Error != "lookup failed") {
+				t.Fatalf("observe: %+v, %v", view, err)
+			}
+		})
+	}
+}
+
 func runProbe(t *testing.T, tools map[string]string) Probe {
 	t.Helper()
-	raw := runProbeScript(t, tools, ProbeScript)
+	raw := runBlockScript(t, tools, ProbeScript)
 	probe, err := ParseProbe(raw)
 	if err != nil {
 		t.Fatalf("%v: %s", err, raw)
@@ -135,7 +171,7 @@ func TestImageProbeSharesKeeperToolsGate(t *testing.T) {
 			if missing == "dmsetup" {
 				delete(tools, "dmsetup")
 			}
-			gate, err := ParseImageProbe(runProbeScript(t, tools, ImageProbeScript))
+			gate, err := ParseImageProbe(runBlockScript(t, tools, ImageProbeScript))
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -135,7 +135,7 @@ generation=instance()
 def emit(value):
     print(json.dumps(dict(value,lease=name,instance=generation,attempt=attempt)),flush=True)
 def command(*args):
-    p=subprocess.run(args,capture_output=True,text=True)
+    p=subprocess.run(args,stdout=subprocess.PIPE,stderr=subprocess.PIPE,universal_newlines=True)
     if p.returncode: raise RuntimeError("%s exited %d: %s"%(args[0],p.returncode,p.stderr[-400:]))
     return p.stdout.strip()
 def save(path,value):
