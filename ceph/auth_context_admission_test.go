@@ -15,7 +15,7 @@ import (
 )
 
 func TestClientOwnerAdmissionQueuedDeadline(t *testing.T) {
-	for _, name := range []string{"create", "delete", "capabilities", "update caps"} {
+	for _, name := range []string{"create", "delete", "capabilities", "update caps", "current config"} {
 		t.Run(name, func(t *testing.T) {
 			control := &authFixtureContainer{}
 			cluster := authFixtureCluster(control)
@@ -30,6 +30,15 @@ func TestClientOwnerAdmissionQueuedDeadline(t *testing.T) {
 				switch name {
 				case "create":
 					created, err = cluster.CreateClient(ctx, "writer", ClientCaps{Mon: "allow r"})
+				case "current config":
+					var files ConnectionConfig
+					files, err = client.CurrentConnectionConfig(ctx)
+					if err != nil && (files.Conf != nil || files.Keyring != nil) {
+						return errors.New("expired handoff returned files")
+					}
+					if err == nil && (!bytes.Equal(files.Conf, config) || !bytes.Equal(files.Keyring, keyring)) {
+						return errors.New("fresh handoff returned different files")
+					}
 				case "delete":
 					err = client.Delete(ctx)
 				case "capabilities":

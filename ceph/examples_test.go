@@ -3,6 +3,10 @@ package ceph_test
 import (
 	"context"
 	"log"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/testcontainers/testcontainers-go"
@@ -122,4 +126,52 @@ func ExampleObserver() {
 		panic(err)
 	}
 	_ = services // Tracked optional-service handles; no liveness claim.
+}
+
+// A creation snapshot can still list retired MONs. Request fresh files
+// before launching the local Ceph CLI on the Linux Docker host. Override
+// the keyring path because this process uses a private directory.
+func ExampleClientConfig_CurrentConnectionConfig() {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	cluster, err := ceph.Run(ctx, "quay.io/ceph/ceph:v20.2.6", ceph.WithHostNetwork())
+	defer func() {
+		if err := testcontainers.TerminateContainer(cluster); err != nil {
+			log.Printf("failed to terminate container: %s", err)
+		}
+	}()
+	if err != nil {
+		panic(err)
+	}
+	client, err := cluster.CreateClient(ctx, "reader", ceph.ClientCaps{Mon: "allow r"})
+	if err != nil {
+		panic(err)
+	}
+	if _, err := cluster.AddMonitor(ctx, "b"); err != nil {
+		panic(err)
+	}
+	files, err := client.CurrentConnectionConfig(ctx)
+	if err != nil {
+		panic(err)
+	}
+	dir, err := os.MkdirTemp("", "ceph-reader-")
+	if err != nil {
+		panic(err)
+	}
+	defer func() {
+		if err := os.RemoveAll(dir); err != nil {
+			log.Print("failed to remove private client files")
+		}
+	}()
+	conf, keyring := filepath.Join(dir, "ceph.conf"), filepath.Join(dir, "reader.keyring")
+	if err := os.WriteFile(conf, files.Conf, 0o600); err != nil {
+		panic(err)
+	}
+	if err := os.WriteFile(keyring, files.Keyring, 0o600); err != nil {
+		panic(err)
+	}
+	cmd := exec.CommandContext(ctx, "ceph", "--conf", conf, "--keyring", keyring, "--id", client.User(), "mon", "stat")
+	if err := cmd.Run(); err != nil {
+		panic(err)
+	}
 }

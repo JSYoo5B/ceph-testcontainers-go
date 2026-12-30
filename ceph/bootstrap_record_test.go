@@ -247,6 +247,7 @@ var bootstrapRecordWriters = map[string]string{
 //	"identity" returns the lock identity for the test state view
 var bootstrapRecordCallers = map[string]stateCaller{
 	"CreateClient":                     {"takes", []string{"hasConfig", "rawConfig"}},
+	"CurrentConnectionConfig":          {"takes", []string{"rawConfig"}},
 	"WithIdentity":                     {"takes", []string{"rawConfig"}},
 	"startServiceLocked":               {"takes", []string{"isComplete"}},
 	"addMonitor":                       {"takes", []string{"rawConfig"}},

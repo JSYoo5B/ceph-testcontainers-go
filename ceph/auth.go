@@ -88,7 +88,8 @@ func (client ClientConfig) GoString() string { return client.String() }
 func (client ClientConfig) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, client.String()) }
 
 // ConnectionConfig returns independent ceph.conf and keyring copies. The config
-// is a snapshot at creation; ClientConfig.WithIdentity uses the current MON addresses.
+// is a snapshot at creation. For the current MON addresses and a check
+// that the descriptor is still active, use CurrentConnectionConfig.
 // Revocation does not erase already copied credentials or invalidate established
 // sessions immediately. Test revoked credentials with a fresh connection.
 // On error it returns the zero ConnectionConfig.

@@ -241,9 +241,7 @@ concurrent topology change only while `ctx` is active. In host mode the MON
 addresses in it are final. The copy is a snapshot: after `AddMonitor` or
 `MonitorContainer.Remove`, call it again.
 
-For a restricted identity, use `client.ConnectionConfig()` on a
-`*ceph.ClientConfig` from `CreateClient`. Its configuration is a snapshot taken
-when the client was created.
+For a restricted identity, use the [client's own files](#restricted-client-files).
 
 Example with go-ceph on Linux. go-ceph needs cgo and the Ceph development
 libraries of a matching release on the machine that builds and runs the test;
@@ -283,6 +281,38 @@ defer conn.Shutdown()
 
 The keyring is the admin credential of the test cluster. Write it only to
 private temporary files and do not log it.
+
+### Restricted client files
+
+Keep the `*ceph.ClientConfig` returned by a successful `cluster.CreateClient`.
+For a new process, call `client.CurrentConnectionConfig(ctx)` after any MON or identity changes.
+
+```go
+files, err := client.CurrentConnectionConfig(ctx)
+if err != nil {
+    return err
+}
+// Install files.Conf and files.Keyring together before starting the client.
+```
+
+Write `files.Conf` to `/etc/ceph/ceph.conf` in the client's private filesystem and `files.Keyring` to `client.KeyringPath()`, the path in its client section.
+Alternatively write both to a private directory and pass both paths explicitly, for example with `ceph --conf PATH --keyring PATH --id ID`.
+Use `client.User()` for the ID.
+Restrict access to the client (mode `0600`), never log the files and remove them after use.
+The process must reach the advertised MON and OSD addresses.
+Join the fixture's public bridge in bridge mode or use the Docker host network in host mode.
+Copying files does not publish ports or rewrite addresses.
+
+The call waits for the topology lock while `ctx` is active and copies the fixture's current MON template and the descriptor's confirmed key together.
+It never queries Ceph or settles an uncertain change.
+An incomplete or inactive descriptor, a pending change, termination or cancellation returns an error and no files.
+Resolve an uncertain change with a command such as `client.Capabilities(ctx)` before retrying.
+After `Restore` use the original descriptor, after `ReplaceKey` use its successor, and after removal and recreation use the new descriptor even when the name matches.
+
+A successful export describes the fixture's last confirmed state.
+Only a fresh connection tests live authentication and permissions, which can change after the export.
+Earlier copies and established sessions are unaffected by exporting again.
+For a test that needs the original MON list or a stale key, `client.ConnectionConfig()` still returns the creation snapshot.
 
 ### Client containers in host mode
 

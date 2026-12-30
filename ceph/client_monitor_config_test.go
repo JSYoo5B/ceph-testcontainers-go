@@ -197,3 +197,36 @@ func TestRefreshClientMonitorConfigArchiveFailureAndCancellation(t *testing.T) {
 		t.Fatal("nil refresh accepted")
 	}
 }
+
+func TestClientCurrentConnectionConfigRefresh(t *testing.T) {
+	c, _, _ := newClientMonitorFixture()
+	const section = "\n[client.reader]\nkeyring = /etc/ceph/ceph.client.reader.keyring\n"
+	base := string(c.bootstrap.config)
+	client := &ClientConfig{
+		owner: c, name: "client.reader", created: true, ready: true,
+		config: []byte(base + section), keyring: keyringEntry("client.reader", otherClient.key),
+	}
+	c.ledger.authRecords.confirmKey(client.name, otherClient.key)
+	original, err := client.CurrentConnectionConfig(t.Context())
+	if err != nil || string(original.Conf) != base+section {
+		t.Fatal("missing original restricted configuration")
+	}
+	if err := c.RefreshMonitorConfig(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	want := strings.Replace(base, "mon host = old", "mon host = "+monitorConfigAddresses, 1) + section
+	keyring := bytes.Clone(client.keyring)
+	for range 2 {
+		files, err := client.CurrentConnectionConfig(t.Context())
+		if err != nil || string(files.Conf) != want || !bytes.Equal(files.Keyring, keyring) {
+			t.Fatal("handoff lost updated MONs, private configuration or client keyring")
+		}
+		clear(files.Conf)
+		clear(files.Keyring)
+	}
+	snapshot, err := client.ConnectionConfig()
+	if err != nil || string(snapshot.Conf) != base+section || !bytes.Equal(snapshot.Keyring, keyring) ||
+		!bytes.Equal(snapshot.Conf, original.Conf) || !bytes.Equal(snapshot.Keyring, original.Keyring) {
+		t.Fatal("refresh or caller edits changed the creation snapshot or earlier handoff")
+	}
+}

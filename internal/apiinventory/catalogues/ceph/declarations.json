@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "ceph",
-  "count": 426,
+  "count": 427,
   "entries": [
     {
       "current": "ceph.AddressDualStack",
@@ -128,6 +128,14 @@
       "signature": "func() (ConnectionConfig, error)",
       "receiver": "*ClientConfig",
       "proposed": "ceph.ClientConfig.ConnectionConfig",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph.ClientConfig.CurrentConnectionConfig",
+      "kind": "method",
+      "signature": "func(ctx context.Context) (ConnectionConfig, error)",
+      "receiver": "*ClientConfig",
+      "proposed": "ceph.ClientConfig.CurrentConnectionConfig",
       "decision": "baseline"
     },
     {
