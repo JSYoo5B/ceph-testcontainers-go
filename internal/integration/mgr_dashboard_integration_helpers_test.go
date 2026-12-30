@@ -633,18 +633,27 @@ func testDashboardEssentialMGRRefused(t *testing.T) {
 	t.Logf("DASHBOARD essential MGR image refused: %v", err)
 }
 
-// testDashboardRGWGateway wires an owned gateway with TLS into the Dashboard and
+// testDashboardRGWGateway wires an owned gateway into the Dashboard and
 // checks that the Dashboard reports the fixture's own user and bucket, that a
 // refused identity and an unreachable gateway are attributed while the
 // Dashboard itself stays ready, the failover, and the removal.
-func testDashboardRGWGateway(t *testing.T) {
+func testDashboardRGWGateway(t *testing.T, host, withTLS bool) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Minute)
 	defer cancel()
-	cluster, client := startOfficialMGRCluster(t, ctx, 2)
+	var opts []testcontainers.ContainerCustomizer
+	managers := 2
+	if host {
+		opts = append(opts, ceph.WithHostNetwork())
+		managers = 1
+	}
+	cluster, client := startOfficialMGRCluster(t, ctx, managers, opts...)
 	ca := newDashboardCA(t)
-	// A gateway with TLS also serves plain HTTP, which the Dashboard uses.
-	gatewayTLS := ca.leaf(t, 4)
-	gateway, err := rgw.Start(ctx, cluster, rgw.Config{Name: "dash", TLS: &rgw.TLSConfig{CertificatePEM: gatewayTLS.CertificatePEM, PrivateKeyPEM: gatewayTLS.PrivateKeyPEM}})
+	cfg := rgw.Config{Name: "dash"}
+	if withTLS {
+		gatewayTLS := ca.leaf(t, 4)
+		cfg.TLS = &rgw.TLSConfig{CertificatePEM: gatewayTLS.CertificatePEM, PrivateKeyPEM: gatewayTLS.PrivateKeyPEM}
+	}
+	gateway, err := rgw.Start(ctx, cluster, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -655,14 +664,38 @@ func testDashboardRGWGateway(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// This bridge-mode cluster's managers publish no port.
-	if got, err := d.HostEndpoint(ctx); !errors.Is(err, ceph.ErrInvalidRequest) {
-		t.Fatalf("HostEndpoint without WithManagerPorts: %q, %v", got, err)
+	if !host {
+		// This bridge-mode cluster's managers publish no port.
+		if got, err := d.HostEndpoint(ctx); !errors.Is(err, ceph.ErrInvalidRequest) {
+			t.Fatalf("HostEndpoint without WithManagerPorts: %q, %v", got, err)
+		}
 	}
 	beforeLink := readDashboardState(t, ctx, cluster)
+	for _, option := range beforeLink.Options {
+		if strings.Contains(option, "/RGW_API_") {
+			t.Fatalf("unexpected pre-existing RGW option %s", option)
+		}
+	}
+	beforeUsers := dashboardRGWUsers(t, ctx, gateway)
+	wantRefusal := dashboardPortLimitation(t, ctx, cluster, host)
 	link, err := d.AddGateway(ctx, gateway)
+	if wantRefusal != "" {
+		var refusal *ceph.OperationError
+		if link != nil || !errors.Is(err, ceph.ErrUnsupported) || !errors.As(err, &refusal) ||
+			refusal.Target != "mgr."+dashboardActiveManager(t, ctx, cluster) || refusal.Version != harness.StaticFacts(cluster).CephVersion ||
+			refusal.Capability != "Dashboard RGW daemon port" || !strings.Contains(err.Error(), wantRefusal) {
+			t.Fatalf("AddGateway link=%v error=%v, want unsupported with %q", link != nil, err, wantRefusal)
+		}
+		t.Logf("DASHBOARD RGW refused: %v", err)
+		serviceMapRGW(t, ctx, cluster, gateway, withTLS)
+		checkDashboardRGWUnchanged(t, ctx, cluster, gateway, beforeLink, beforeUsers)
+		if err := d.Restore(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("AddGateway returned link=%v error=%v", link != nil, err)
 	}
 	dashboardConcurrentChecks(t, ctx,
 		func(ctx context.Context) error { _, err := d.Endpoint(ctx); return err }, link.Check)
@@ -683,6 +716,48 @@ func testDashboardRGWGateway(t *testing.T) {
 		if !slices.Contains(info.AdminCaps, rgw.AdminCapability{Type: name, Permission: "read"}) {
 			t.Fatalf("Dashboard user lacks %s=read", name)
 		}
+	}
+
+	endpoint, err := d.Endpoint(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	username, password := d.Credentials()
+	consumer := newDashboardConsumer(t, ctx, client, ca)
+	token := consumer.login(t, ctx, endpoint, username, password, 201)
+	var daemons []struct {
+		ServiceMapID string `json:"service_map_id"`
+		Port         int    `json:"port"`
+		ZoneName     string `json:"zone_name"`
+	}
+	reply := consumer.request(t, ctx, endpoint, "GET", "/api/rgw/daemon", token, nil)
+	if reply.Status != 200 || json.Unmarshal([]byte(reply.Body), &daemons) != nil || len(daemons) != 1 {
+		t.Fatalf("dashboard RGW daemons: HTTP %d %s", reply.Status, reply.Body)
+	}
+	if gid := serviceMapRGW(t, ctx, cluster, gateway, withTLS); daemons[0].ServiceMapID != gid {
+		t.Fatalf("dashboard reports RGW daemon %s, the service map has %s", daemons[0].ServiceMapID, gid)
+	}
+	daemonEndpoint, err := gateway.DaemonEndpoint(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := url.Parse(daemonEndpoint)
+	if err != nil || plain.Scheme != "http" || plain.Port() != strconv.Itoa(daemons[0].Port) {
+		t.Fatalf("dashboard reports port %d for RGW endpoint %q", daemons[0].Port, daemonEndpoint)
+	}
+	t.Logf("DASHBOARD RGW daemon %+v", daemons[0])
+
+	// Host mode exercises both address-bound listener configurations.
+	// The bridge case also exercises S3, failover and partial cleanup.
+	if host {
+		if err := link.Remove(ctx); err != nil {
+			t.Fatal(err)
+		}
+		checkDashboardRGWUnchanged(t, ctx, cluster, gateway, beforeLink, beforeUsers)
+		if err := d.Restore(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return
 	}
 
 	// The S3 data plane, through the fixture's own user, apart from the
@@ -724,35 +799,8 @@ func testDashboardRGWGateway(t *testing.T) {
 	}
 	grantDashboardPolicyRead(t, ctx, s3, linkS3, bucket, linkUser)
 
-	endpoint, err := d.Endpoint(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	username, password := d.Credentials()
-	consumer := newDashboardConsumer(t, ctx, client, ca)
-	token := consumer.login(t, ctx, endpoint, username, password, 201)
 	waitDashboardRGW(t, ctx, consumer, endpoint, token, bucket, owner.ID())
-	var daemons []struct {
-		ServiceMapID string `json:"service_map_id"`
-		Port         int    `json:"port"`
-		ZoneName     string `json:"zone_name"`
-	}
-	reply := consumer.request(t, ctx, endpoint, "GET", "/api/rgw/daemon", token, nil)
-	if reply.Status != 200 || json.Unmarshal([]byte(reply.Body), &daemons) != nil || len(daemons) != 1 {
-		t.Fatalf("dashboard RGW daemons: HTTP %d %s", reply.Status, reply.Body)
-	}
-	if gid := serviceMapRGW(t, ctx, cluster); daemons[0].ServiceMapID != gid {
-		t.Fatalf("dashboard reports RGW daemon %s, the service map has %s", daemons[0].ServiceMapID, gid)
-	}
-	daemonEndpoint, err := gateway.DaemonEndpoint(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	plain, err := url.Parse(daemonEndpoint)
-	if err != nil || plain.Scheme != "http" || plain.Port() != strconv.Itoa(daemons[0].Port) {
-		t.Fatalf("dashboard reports port %d for RGW endpoint %q", daemons[0].Port, daemonEndpoint)
-	}
-	t.Logf("DASHBOARD RGW daemon %+v; bucket %s of %s listed", daemons[0], bucket, owner.ID())
+	t.Logf("DASHBOARD RGW bucket %s of %s listed", bucket, owner.ID())
 
 	// A refused identity is attributed to the gateway; the Dashboard stays
 	// ready.
@@ -1029,8 +1077,61 @@ func waitLinkError(t *testing.T, ctx context.Context, link *dashboard.GatewayLin
 	}
 }
 
-// serviceMapRGW requires both bridge listeners on the same RGW daemon.
-func serviceMapRGW(t *testing.T, ctx context.Context, cluster *ceph.Container) string {
+func dashboardRGWUsers(t *testing.T, ctx context.Context, gateway *rgw.Gateway) []string {
+	t.Helper()
+	data, err := gateway.Admin(ctx, "user", "list")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var users []string
+	if err := json.Unmarshal(data, &users); err != nil || len(users) == 0 {
+		t.Fatalf("expected the gateway's initial S3 user: %v", err)
+	}
+	slices.Sort(users)
+	return users
+}
+
+func checkDashboardRGWUnchanged(t *testing.T, ctx context.Context, cluster *ceph.Container, gateway *rgw.Gateway, before dashboardState, users []string) {
+	t.Helper()
+	if got := dashboardRGWUsers(t, ctx, gateway); !slices.Equal(got, users) {
+		t.Fatalf("RGW users changed from %v to %v", users, got)
+	}
+	after := readDashboardState(t, ctx, cluster)
+	if after.Enabled != before.Enabled || after.Service != before.Service || !slices.Equal(after.Options, before.Options) || !slices.Equal(after.ConfigKeys, before.ConfigKeys) {
+		t.Fatalf("Dashboard state changed from %+v to %+v", before, after)
+	}
+}
+
+// Inspect the official MGR's installed daemon list independently of the
+// fixture's release check. A live request before AddGateway can create a
+// system user, invalidating the check for an unchanged set of users.
+func dashboardPortLimitation(t *testing.T, ctx context.Context, cluster *ceph.Container, host bool) string {
+	t.Helper()
+	active := dashboardActiveManager(t, ctx, cluster)
+	for _, mgr := range clusteraccess.Managers(t, cluster) {
+		if mgr.DaemonName != active {
+			continue
+		}
+		source := harness.ExecOutput(t, ctx, mgr, "cat", "/usr/share/ceph/mgr/dashboard/controllers/rgw.py")
+		_, controller, _ := strings.Cut(source, "class RgwDaemon(")
+		list, _, ok := strings.Cut(controller, "    def get(")
+		if !ok || !strings.Contains(list, "service_map_id") {
+			t.Fatal("cannot identify the Dashboard RGW daemon list")
+		}
+		if !strings.Contains(list, "'port':") {
+			return "does not report a port"
+		}
+		if host && strings.Contains(list, "port=") && !strings.Contains(list, "endpoint=") {
+			return "endpoint="
+		}
+		return ""
+	}
+	t.Fatal("missing active manager")
+	return ""
+}
+
+// serviceMapRGW requires the owned listeners on the only RGW daemon.
+func serviceMapRGW(t *testing.T, ctx context.Context, cluster *ceph.Container, gateway *rgw.Gateway, withTLS bool) string {
 	t.Helper()
 	var dump struct {
 		Services map[string]struct {
@@ -1056,7 +1157,23 @@ func serviceMapRGW(t *testing.T, ctx context.Context, cluster *ceph.Container) s
 		t.Fatal(err)
 	}
 	httpConfig, tlsConfig := daemon.Metadata["frontend_config#0"], daemon.Metadata["frontend_config#1"]
-	if httpConfig != "beast port=7480" || tlsConfig != "beast ssl_port=7481 ssl_certificate=/tc/rgw-tls.pem" {
+	if harness.StaticFacts(cluster).UsesHostNetwork {
+		endpoint, err := gateway.DaemonEndpoint(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "beast endpoint=" + mustURL(t, endpoint).Host
+		if withTLS {
+			secure, err := gateway.S3SecureEndpoint(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want += " ssl_endpoint=" + mustURL(t, endpoint).Hostname() + ":" + mustURL(t, secure).Port() + " ssl_certificate=/tc/rgw-tls.pem"
+		}
+		if httpConfig != want || tlsConfig != "" {
+			t.Fatalf("RGW host frontends: %q, %q, want %q", httpConfig, tlsConfig, want)
+		}
+	} else if httpConfig != "beast port=7480" || tlsConfig != "beast ssl_port=7481 ssl_certificate=/tc/rgw-tls.pem" {
 		t.Fatalf("RGW bridge frontends: %q, %q", httpConfig, tlsConfig)
 	}
 	return gids[0]

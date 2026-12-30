@@ -44,5 +44,14 @@ func TestDashboardEssentialMGRRefused(t *testing.T) {
 
 func TestDashboardRGWGateway(t *testing.T) {
 	testgate.Docker(t)
-	testDashboardRGWGateway(t)
+	for _, mode := range harness.NetworkModes(t, "bridge", "host") {
+		t.Run(mode.Name, func(t *testing.T) {
+			if mode.Host {
+				t.Run("plain", func(t *testing.T) { testDashboardRGWGateway(t, true, false) })
+				t.Run("tls", func(t *testing.T) { testDashboardRGWGateway(t, true, true) })
+				return
+			}
+			testDashboardRGWGateway(t, false, true)
+		})
+	}
 }
