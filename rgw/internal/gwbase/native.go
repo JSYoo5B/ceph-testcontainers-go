@@ -69,7 +69,8 @@ func (c *Core) RuntimeScope(ctx context.Context) (NativeScope, error) {
 	}
 }
 
-// frontendConfig mirrors the Beast frontend passed to the gateway daemon.
+// frontendConfig mirrors --rgw-frontends in rgw.sh. In bridge mode the
+// Dashboard reads the HTTP port from the first frontend alone.
 func (c *Core) frontendConfig(hostNetwork bool) string {
 	listener := func(port int) string {
 		if hostNetwork {
@@ -79,6 +80,9 @@ func (c *Core) frontendConfig(hostNetwork bool) string {
 	}
 	frontend := "beast " + listener(c.port)
 	if c.tlsPort != 0 {
+		if !hostNetwork {
+			frontend += ",beast"
+		}
 		frontend += " ssl_" + listener(c.tlsPort) + " ssl_certificate=/tc/rgw-tls.pem"
 	}
 	return frontend
@@ -93,6 +97,8 @@ func decodeRuntimeScope(data []byte, hostname, frontend string) (NativeScope, er
 	if err := json.Unmarshal(data, &native); err != nil {
 		return NativeScope{}, errors.New("decode RGW native service map")
 	}
+	// The service map numbers the comma-separated frontends independently.
+	first, second, split := strings.Cut(frontend, ",")
 	var found *NativeScope
 	for name, raw := range native.Services["rgw"].Daemons {
 		// ServiceMap::dump includes this summary string alongside daemon objects.
@@ -112,7 +118,9 @@ func decodeRuntimeScope(data []byte, hostname, frontend string) (NativeScope, er
 		meta := daemon.Metadata
 		// Host-network containers share hostname and PID 1. Their owned listener
 		// distinguishes the gateway even when several realms use one Docker host.
-		if meta["hostname"] != hostname || meta["pid"] != "1" || meta["frontend_config#0"] != frontend {
+		other, hasSecond := meta["frontend_config#1"]
+		if meta["hostname"] != hostname || meta["pid"] != "1" || meta["frontend_config#0"] != first ||
+			hasSecond != split || other != second {
 			continue
 		}
 		scope := NativeScope{RealmID: meta["realm_id"], GroupID: meta["zonegroup_id"], ZoneID: meta["zone_id"], Realm: meta["realm_name"], Group: meta["zonegroup_name"], Zone: meta["zone_name"]}

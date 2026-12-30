@@ -11,7 +11,9 @@ if [ -n "${CEPH_RGW_TLS_PORT:-}" ]; then
     if [ -n "${CEPH_RGW_TLS_ENDPOINT:-}" ]; then
         frontend="$frontend ssl_endpoint=${CEPH_RGW_TLS_ENDPOINT}"
     else
-        frontend="$frontend ssl_port=${CEPH_RGW_TLS_PORT}"
+        # The Reef 18.2.0 Dashboard reads everything after port= in
+        # frontend_config#0 as a number. Keep HTTPS on a second frontend.
+        frontend="$frontend,beast ssl_port=${CEPH_RGW_TLS_PORT}"
     fi
     frontend="$frontend ssl_certificate=/tc/rgw-tls.pem"
 fi

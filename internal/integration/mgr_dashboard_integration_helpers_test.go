@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -182,15 +183,19 @@ func (c dashboardConsumer) summaryManager(t *testing.T, ctx context.Context, bas
 	return summary.ManagerID
 }
 
-// hostDashboardRequest is the test's host-side Dashboard client with the test
-// CA, at a host-network listener or a bridge-mode manager's published port.
-func hostDashboardRequest(t *testing.T, ctx context.Context, ca *dashboardCA, base, method, path, token string, body any) dashboardReply {
-	t.Helper()
-	client := &http.Client{
+func (ca *dashboardCA) client() *http.Client {
+	return &http.Client{
 		Timeout:       time.Minute,
 		Transport:     &http.Transport{TLSClientConfig: &tls.Config{RootCAs: ca.pool, ServerName: dashboardServerName, MinVersion: tls.VersionTLS12}},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
+}
+
+// hostDashboardRequest is the test's host-side Dashboard client with the test
+// CA, at a host-network listener or a bridge-mode manager's published port.
+func hostDashboardRequest(t *testing.T, ctx context.Context, ca *dashboardCA, base, method, path, token string, body any) dashboardReply {
+	t.Helper()
+	client := ca.client()
 	defer client.CloseIdleConnections()
 	var payload io.Reader
 	if body != nil {
@@ -702,6 +707,16 @@ func testDashboardRGWGateway(t *testing.T) {
 	if got := s3.Request(t, ctx, "GET", "/"+bucket+"/object", nil, 200); !bytes.Equal(got, payload) {
 		t.Fatalf("S3 read back %q", got)
 	}
+	secure := s3
+	secure.Endpoint, err = gateway.S3SecureEndpoint(ctx)
+	if err != nil || !strings.HasPrefix(secure.Endpoint, "https://") {
+		t.Fatalf("RGW HTTPS endpoint %q: %v", secure.Endpoint, err)
+	}
+	secure.HTTP = ca.client()
+	defer secure.HTTP.CloseIdleConnections()
+	if got := secure.Request(t, ctx, "GET", "/"+bucket+"/object", nil, 200); !bytes.Equal(got, payload) {
+		t.Fatalf("S3 HTTPS read back %q", got)
+	}
 	linkS3 := s3
 	linkS3.AccessKey, linkS3.SecretKey, err = link.User().CreationKey().Credentials()
 	if err != nil {
@@ -728,6 +743,14 @@ func testDashboardRGWGateway(t *testing.T) {
 	}
 	if gid := serviceMapRGW(t, ctx, cluster); daemons[0].ServiceMapID != gid {
 		t.Fatalf("dashboard reports RGW daemon %s, the service map has %s", daemons[0].ServiceMapID, gid)
+	}
+	daemonEndpoint, err := gateway.DaemonEndpoint(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := url.Parse(daemonEndpoint)
+	if err != nil || plain.Scheme != "http" || plain.Port() != strconv.Itoa(daemons[0].Port) {
+		t.Fatalf("dashboard reports port %d for RGW endpoint %q", daemons[0].Port, daemonEndpoint)
 	}
 	t.Logf("DASHBOARD RGW daemon %+v; bucket %s of %s listed", daemons[0], bucket, owner.ID())
 
@@ -1006,7 +1029,7 @@ func waitLinkError(t *testing.T, ctx context.Context, link *dashboard.GatewayLin
 	}
 }
 
-// serviceMapRGW returns the GID of the service map's only RGW daemon.
+// serviceMapRGW requires both bridge listeners on the same RGW daemon.
 func serviceMapRGW(t *testing.T, ctx context.Context, cluster *ceph.Container) string {
 	t.Helper()
 	var dump struct {
@@ -1025,6 +1048,16 @@ func serviceMapRGW(t *testing.T, ctx context.Context, cluster *ceph.Container) s
 	}
 	if len(gids) != 1 {
 		t.Fatalf("service map RGW daemons %v", gids)
+	}
+	var daemon struct {
+		Metadata map[string]string `json:"metadata"`
+	}
+	if err := json.Unmarshal(dump.Services["rgw"].Daemons[gids[0]], &daemon); err != nil {
+		t.Fatal(err)
+	}
+	httpConfig, tlsConfig := daemon.Metadata["frontend_config#0"], daemon.Metadata["frontend_config#1"]
+	if httpConfig != "beast port=7480" || tlsConfig != "beast ssl_port=7481 ssl_certificate=/tc/rgw-tls.pem" {
+		t.Fatalf("RGW bridge frontends: %q, %q", httpConfig, tlsConfig)
 	}
 	return gids[0]
 }

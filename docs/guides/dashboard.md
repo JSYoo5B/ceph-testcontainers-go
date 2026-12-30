@@ -191,6 +191,8 @@ This snapshot cannot rule out changes between reads or predict who will serve th
   Dashboard connects to the first frontend port the gateway advertises, its
   plain-HTTP listener, which a gateway with `rgw.TLSConfig` serves too; the
   Dashboard's `RGW_API_SSL_VERIFY` option is not involved and stays as it is.
+  In bridge mode a TLS gateway advertises HTTP and HTTPS as separate Beast frontends on the same daemon.
+  This keeps the first frontend's port readable by Reef 18.2.0, which expects a number through the end of that entry.
   The link creates its own RGW
   user with `GatewayAdminCaps` (`users=read;buckets=read;metadata=read`, the
   least that lists users and buckets) and stores its key in the cluster-wide
