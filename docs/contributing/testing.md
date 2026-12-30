@@ -419,11 +419,13 @@ topic and names it after the topic:
 
 | File | Job |
 | --- | --- |
-| `internal/integration/rgw/sync_policy_integration_test.go` | `rgw sync` |
+| `internal/integration/rgw/sync_watch_integration_test.go` | `rgw sync` |
+| `internal/integration/rgw/sync-owned_policy_integration_test.go` | `rgw sync owned` |
 | `internal/integration/osd_storage_volume_integration_test.go` | `osd storage` |
 
 In `rgw`, `rbd` and `cephfs` the topic is one word after the directory;
-elsewhere it is the first two words of the file name. Use a topic that exists
+elsewhere it is the first two words of the file name. A hyphen joins words that
+count as one, and the job name shows it as a space. Use a topic that exists
 unless none fits; `tests.py list all` shows them. Start each test with its gate:
 
 ```golang

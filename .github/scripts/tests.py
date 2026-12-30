@@ -7,10 +7,12 @@ File names say what a test needs (internal/testgate):
   *_manual_test.go       needs a prepared host or a long run; only by name
 
 The directory and the first word say what it is about, and so do the first two
-words outside the directories rgw, rbd and cephfs. Each topic is one job:
+words outside the directories rgw, rbd and cephfs. A hyphen joins words that
+count as one and becomes a space in the topic. Each topic is one job:
 
-  internal/integration/rgw/sync_policy_integration_test.go      rgw sync
-  internal/integration/osd_storage_volume_integration_test.go   osd storage
+  internal/integration/rgw/sync_watch_integration_test.go         rgw sync
+  internal/integration/rgw/sync-owned_policy_integration_test.go  rgw sync owned
+  internal/integration/osd_storage_volume_integration_test.go     osd storage
 
 A selection is a list of words. Each is one of
 
@@ -81,7 +83,7 @@ class Test:
         self.manual = path.endswith("_manual_test.go")
         self.area = area_of(path)
         words = re.sub(r"_(integration|manual)_test\.go$", "", Path(path).name).split("_")
-        self.topic = " ".join(words[:2] if self.area == "cluster" else [self.area, words[0]])
+        self.topic = " ".join(words[:2] if self.area == "cluster" else [self.area, words[0]]).replace("-", " ")
 
 
 @functools.cache
@@ -174,8 +176,8 @@ def job(names, topic, release, network="", source="pruned", runner=RUNNER, manua
 
 
 def split(names, tests, release, network="", source="pruned", runner=RUNNER):
-    """One job for each topic. If a job takes too long, give some of its files a
-    topic of their own."""
+    """One job for each topic. If a job takes much longer than 20 minutes, give
+    some of its files a topic of their own."""
     topics = collections.defaultdict(list)
     for name in names:
         topics[tests[name].topic].append(name)
@@ -461,7 +463,7 @@ def main(argv=None):
     releases = [r for value in args.release or RELEASES[:1] for r in (RELEASES if value == "all" else (value,))]
     if args.command == "list":
         for name in sorted(chosen, key=lambda name: (tests[name].topic, name)):
-            print("%-20s %-60s %s" % (tests[name].topic, name, chosen[name]))
+            print("%-32s %-60s %s" % (tests[name].topic, name, chosen[name]))
         print("%d tests" % len(chosen))
         return 0
     if args.command == "run":

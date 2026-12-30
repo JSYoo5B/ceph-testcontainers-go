@@ -82,16 +82,16 @@ class Jobs(unittest.TestCase):
     def setUp(self):
         self.tests = {name: tests.Test(name, "internal/integration/" + path) for name, path in {
             "TestA": "osd_storage_a_integration_test.go", "TestB": "osd_storage_integration_test.go",
-            "TestC": "osd_recovery_integration_test.go", "TestR": "rgw/sync_policy_manual_test.go"}.items()}
+            "TestC": "osd_recovery_integration_test.go", "TestO": "rgw/sync-owned_policy_integration_test.go", "TestR": "rgw/sync_policy_manual_test.go"}.items()}
 
     def test_every_topic_is_one_job(self):
         self.assertEqual([(job["name"], job["tests"], job["manual"]) for job in tests.split(self.tests, self.tests, "20.2.6")],
-                         [("osd recovery", "TestC", False), ("osd storage", "TestA TestB", False), ("rgw sync", "TestR", True)])
+                         [("osd recovery", "TestC", False), ("osd storage", "TestA TestB", False),
+                          ("rgw sync", "TestR", True), ("rgw sync owned", "TestO", False)])
 
     def test_the_first_word_of_a_topic_selects_it(self):
         self.assertEqual(set(tests.select(["osd"], self.tests)), {"TestA", "TestB", "TestC"})
-        with self.assertRaises(ValueError):  # only a name reaches a manual test
-            tests.select(["rgw"], self.tests)
+        self.assertEqual(set(tests.select(["rgw"], self.tests)), {"TestO"})  # only a name reaches a manual test
 
     def test_a_job_shows_its_group_and_saves_its_own_artifact(self):
         sync = tests.split(["TestR"], self.tests, "20.2.6")
@@ -107,7 +107,7 @@ class Jobs(unittest.TestCase):
         found = tests.find_tests()
         jobs = [job for release in tests.RELEASES for job in tests.split(tests.select(["all"], found), found, release)]
         self.assertLessEqual(len(jobs), tests.MATRIX)
-        self.assertFalse([job["name"] for job in jobs if not re.fullmatch(r"[a-z0-9]+( [a-z0-9]+)?", job["name"]) or len(job["name"]) > 25])
+        self.assertFalse([job["name"] for job in jobs if not re.fullmatch(r"[a-z0-9]+( [a-z0-9]+)*", job["name"]) or len(job["name"]) > 32])
 
 
 class Images(unittest.TestCase):
