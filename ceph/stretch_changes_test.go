@@ -68,7 +68,7 @@ func TestStretchRemovalBeforeFence(t *testing.T) {
 	for form, reply := range map[string]string{"array": stretchMonReply, "string": stretchMonTextReply} {
 		t.Run(form, func(t *testing.T) {
 			ctl := &poolFixtureContainer{Output: map[string]string{
-				"quorum_status --format json": `{"quorum_names":["a","b","c"],"monmap":{"mons":[{"name":"a"},{"name":"b"},{"name":"c"}]}}`,
+				"quorum_status --format json": `{"quorum_names":["a","b","c"],"monmap":{"epoch":3,"fsid":"` + clientMonitorFSID + `","mons":[{"name":"a"},{"name":"b"},{"name":"c"}]}}`,
 				"mon dump --format json":      reply,
 			}}
 			c := &Container{Container: ctl, settings: stretchChangeOptions(t)}
@@ -103,7 +103,7 @@ func TestStretchRemovalConflictingZones(t *testing.T) {
 			for _, zones := range [][2]string{{location("a"), location(conflict...)}, {location(conflict...), location("a")}} {
 				t.Run(form+"/"+zones[0]+zones[1], func(t *testing.T) {
 					ctl := &poolFixtureContainer{Output: map[string]string{
-						"quorum_status --format json": `{"quorum_names":["a","b","c"],"monmap":{"mons":[{"name":"a"},{"name":"b"},{"name":"c"}]}}`,
+						"quorum_status --format json": `{"quorum_names":["a","b","c"],"monmap":{"epoch":3,"fsid":"` + clientMonitorFSID + `","mons":[{"name":"a"},{"name":"b"},{"name":"c"}]}}`,
 						"mon dump --format json":      `{"stretch_mode":true,"tiebreaker_mon":"c","election_strategy":3,"mons":[{"name":"a","crush_location":` + zones[0] + `},{"name":"b","crush_location":` + zones[1] + `},{"name":"c","crush_location":` + location("c") + `}]}`,
 					}}
 					c := &Container{Container: ctl, settings: stretchChangeOptions(t)}
@@ -128,7 +128,7 @@ func TestStretchRemovalWithSuccessorReachesFence(t *testing.T) {
 				reply = stretchMonTextReply
 			}
 			ctl := &poolFixtureContainer{Output: map[string]string{
-				"quorum_status --format json": `{"quorum_names":["a","b","c","d"],"monmap":{"mons":[{"name":"a"},{"name":"b"},{"name":"c"},{"name":"d"}]}}`,
+				"quorum_status --format json": `{"quorum_names":["a","b","c","d"],"monmap":{"epoch":3,"fsid":"` + clientMonitorFSID + `","mons":[{"name":"a"},{"name":"b"},{"name":"c"},{"name":"d"}]}}`,
 				"mon dump --format json":      strings.Replace(reply, `"mons":[`, `"mons":[{"name":"d","crush_location":`+successor+`},`, 1),
 			}}
 			c := &Container{Container: ctl, settings: stretchChangeOptions(t)}
