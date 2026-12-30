@@ -32,7 +32,7 @@ For example, if a custom 19.2.6 fixes CLI bootstrap but still corrupts the forwa
 
 | Tag | Defect | Affected images | Compatibility path |
 | --- | --- | --- | --- |
-| [`ceph_bug_63373`](#ceph_bug_63373) | Ceph Tracker 63373 | Reef 18.2.0 and 18.2.2 with the FIFO initialization defect | Use synchronous RADOS calls in multisite Beast requests |
+| [`ceph_bug_63373`](#ceph_bug_63373) | Ceph Tracker 63373 | Quincy 17.2.0–17.2.8 and Reef 18.2.0–18.2.2, 18.2.4–18.2.8 | Use synchronous RADOS calls in multisite Beast requests |
 | [`ceph_bug_76967`](#ceph_bug_76967) | Ceph Tracker 76967 | Tentacle 20.2.0 to 20.2.2 on arm64 | `rbd/mirror` starts `rbd-mirror` with the frame pointer stack method of tcmalloc |
 | [`ceph_bug_79803`](#ceph_bug_79803) | Ceph Tracker 79803 | Squid 19.2.6 | `rgw/multisite` signs its `radosgw-admin` requests with AWS signature version 2 |
 | [`ceph_bug_74579`](#ceph_bug_74579) | Ceph Tracker 74579 | Squid 19.2.6 | Secondary multisite gateways sign outbound S3 requests with AWS signature version 2 |
@@ -74,12 +74,22 @@ The tag sets `--rgw-beast-enable-async=false` on every gateway started by `rgw/m
 This limits concurrent RADOS work in all frontend requests to the gateway worker pool.
 Standalone gateways, CLI clients, data log storage, sync settings and request deadlines keep their usual behavior.
 The tag composes with the signing tags and applies to the whole binary.
-CI does not select it automatically.
 
-The Linux amd64 pruned RGW images tagged `official-18.2.0` (`5dd24139a1eada541a3bc16b6941c5dde975e26d`)
-and `official-18.2.2` (`531c0d11a1c5d39fbfe6aa8a521f023abf3bf3e2`) contain the affected path in `src/rgw/driver/rados/rgw_log_backing.h`.
-Omit the tag when initialization releases the mutex before creation and publishes a temporary FIFO under the lock, as in `official-19.2.8` (`ebce2c3675aed40eb2fbcef1552c953a3c6430c0`).
-Check backports on custom builds. Other builds and architectures are unverified.
+This tag is supported. CI selects it for every run on the listed Quincy and Reef images, both upstream and pruned.
+On 17.2.2 use `-tags=ceph_bug_55304,ceph_bug_63373` to cover the separate MGR defect too.
+For each new image or custom build, check the implementation of `LazyFIFO::lazy_init` for backports before selecting the tag.
+
+| Ceph source | FIFO creation | Selection |
+| --- | --- | --- |
+| [Quincy](https://github.com/ceph/ceph/blob/v17.2.9/src/rgw/rgw_log_backing.h) 17.2.0–17.2.9 | Holds the lock across creation | Select the tag. CI has no published image for 17.2.9. |
+| [Reef](https://github.com/ceph/ceph/blob/v18.2.8/src/rgw/driver/rados/rgw_log_backing.h) 18.2.0–18.2.2 and 18.2.4–18.2.8 | Holds the lock across creation | Select the tag. 18.2.3 was retagged as 18.2.4. |
+| [Squid](https://github.com/ceph/ceph/blob/v19.2.0/src/rgw/driver/rados/rgw_log_backing.h) 19.2.0–19.2.9 | Releases the lock, creates a temporary FIFO and publishes it under the lock | Omit the tag. |
+
+The observed stalls were limited to Reef 18.2.0 and 18.2.2. The logs do not establish which operation blocked.
+Three-zone checks on Linux amd64 used the tag with pruned RGW images
+`official-18.2.0` (`5dd24139a1eada541a3bc16b6941c5dde975e26d`) and `official-18.2.2` (`531c0d11a1c5d39fbfe6aa8a521f023abf3bf3e2`).
+The ordinary build ran with `official-19.2.8` (`ebce2c3675aed40eb2fbcef1552c953a3c6430c0`).
+The remaining selections follow the source, without three-zone validation here.
 Both selections require metadata convergence, independent bucket and object reads, the original period and normal cleanup.
 
 ### `ceph_bug_76967`

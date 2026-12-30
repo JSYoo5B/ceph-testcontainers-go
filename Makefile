@@ -5,9 +5,11 @@
 test:
 	CGO_ENABLED=0 go test -mod=readonly -short ./...
 	CGO_ENABLED=0 go test -mod=readonly -short -tags=ceph_bug_55304 ./ceph/
+	CGO_ENABLED=0 go test -mod=readonly -short -tags=ceph_bug_63373 ./rgw/multisite/
 	CGO_ENABLED=0 go test -mod=readonly -short -tags=ceph_bug_79803 ./rgw/multisite/
 	CGO_ENABLED=0 go test -mod=readonly -short -tags=ceph_bug_74579 ./rgw/multisite/
 	CGO_ENABLED=0 go test -mod=readonly -short -tags=ceph_bug_74579,ceph_bug_79803 ./rgw/multisite/
+	CGO_ENABLED=0 go test -mod=readonly -short -tags=ceph_bug_63373,ceph_bug_74579,ceph_bug_79803 ./rgw/multisite/
 	CGO_ENABLED=0 go test -mod=readonly -short -tags=ceph_bug_76967 ./rbd/mirror/
 
 # Integration tests start real clusters with Docker. TESTS takes the words of
@@ -37,7 +39,7 @@ vet:
 compile-check:
 	CGO_ENABLED=0 go run -mod=readonly ./internal/tools/testsupportcheck
 	CGO_ENABLED=0 go run -mod=readonly ./internal/tools/testdoublecheck
-	CGO_ENABLED=0 go vet -mod=readonly -tags=ceph_bug_55304,ceph_bug_74579,ceph_bug_76967,ceph_bug_79803 ./...
+	CGO_ENABLED=0 go vet -mod=readonly -tags=ceph_bug_55304,ceph_bug_63373,ceph_bug_74579,ceph_bug_76967,ceph_bug_79803 ./...
 
 python:
 	python3 -m unittest discover -s .github/scripts -p 'test_*.py'

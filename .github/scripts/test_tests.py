@@ -152,6 +152,15 @@ class BugTags(unittest.TestCase):
         self.assertEqual(set(re.findall(r"^### `(ceph_bug_\w+)`", self.guide, re.MULTILINE)),
                          {entry["tag"] for entry in self.catalogue["tags"]})
 
+    def test_local_checks_exercise_each_supported_tag(self):
+        commands = subprocess.check_output(["make", "-n", "test", "compile-check"], cwd=tests.ROOT, text=True, timeout=30)
+        builds = [set(tags.split(",")) for tags in re.findall(r"\bgo test .*?-tags=(\S+)", commands)]
+        for tag in self.supported:
+            self.assertIn({tag}, builds)
+        self.assertIn({"ceph_bug_63373", "ceph_bug_74579", "ceph_bug_79803"}, builds)
+        checked = [set(tags.split(",")) for tags in re.findall(r"\bgo vet .*?-tags=(\S+)", commands)]
+        self.assertIn(set(self.supported), checked)
+
     def test_ci_selects_supported_tags_without_a_conflict(self):
         for release in {**tests.BUG_TAGS, **tests.ARM64_BUG_TAGS}:
             with self.subTest(release):
@@ -163,7 +172,17 @@ class BugTags(unittest.TestCase):
         for machine, want in {"aarch64": "ceph_bug_76967", "arm64": "ceph_bug_76967", "x86_64": ""}.items():
             self.assertEqual(tests.bug_tags("20.2.1", machine), want)
             self.assertEqual(tests.bug_tags("20.2.6", machine), "")
-            self.assertEqual(tests.bug_tags("17.2.2", machine), "ceph_bug_55304")
+
+    def test_fifo_selection_covers_published_quincy_and_reef_only(self):
+        affected = {f"17.2.{patch}" for patch in range(9)} | {f"18.2.{patch}" for patch in range(9) if patch != 3}
+        for machine in ("x86_64", "aarch64", "arm64"):
+            selected = {release for release in tests.BUG_TAGS
+                        if "ceph_bug_63373" in tests.bug_tags(release, machine).split(",")}
+            self.assertEqual(selected, affected)
+            self.assertEqual(tests.bug_tags("17.2.2", machine), "ceph_bug_55304,ceph_bug_63373")
+            self.assertEqual(tests.bug_tags("19.2.0", machine), "")
+            self.assertEqual(tests.bug_tags("19.2.6", machine), "ceph_bug_74579,ceph_bug_79803")
+            self.assertEqual(tests.bug_tags("19.2.8", machine), "")
 
 
 class Running(unittest.TestCase):
@@ -172,7 +191,8 @@ class Running(unittest.TestCase):
     ryuk = "testcontainers/ryuk:1.2.3"
     config = 'const ReaperDefaultImage = "' + ryuk + '"\n'
 
-    def run_job(self, events, code=0, left="", version="20.2.6", source="pruned", config=config, fail_pull=""):
+    def run_job(self, events, code=0, left="", version="20.2.6", source="pruned", config=config, fail_pull="",
+                release="20.2.6"):
         root = self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         (root / "events").write_text("\n".join(json.dumps(event) for event in events) + "\n")
         (root / "left").write_text(left)
@@ -204,9 +224,21 @@ esac""" % version}
         with mock.patch.dict(os.environ, environment), contextlib.redirect_stdout(printed), \
                 mock.patch.object(tests.time, "sleep"), \
                 mock.patch.object(tests, "leftovers", lambda before: leftovers(before, seconds=0)):
-            problems = tests.run(tests.job(found, "x", "20.2.6", "default", source), found, output)
+            problems = tests.run(tests.job(found, "x", release, "default", source), found, output)
         return (problems, json.loads(output.read_text())["results"], (root / "args").read_text(),
                 summary.read_text(), printed.getvalue())
+
+    def test_go_test_receives_the_release_tags_for_both_image_sources(self):
+        for source in ("pruned", "upstream"):
+            for release, want in (("17.2.2", ["-tags=ceph_bug_55304,ceph_bug_63373"]),
+                                  ("18.2.0", ["-tags=ceph_bug_63373"]),
+                                  ("18.2.2", ["-tags=ceph_bug_63373"]),
+                                  ("19.2.0", [])):
+                with self.subTest(source=source, release=release):
+                    events = [self.event("pass", name, Elapsed=1) for name in ("TestA", "TestB")]
+                    problems, _, args, _, _ = self.run_job(events, source=source, version=release, release=release)
+                    self.assertEqual(problems, [])
+                    self.assertEqual([arg for arg in args.split() if arg.startswith("-tags")], want)
 
     def test_both_sources_prepare_the_module_reaper_and_all_other_images_before_go_test(self):
         for source in ("pruned", "upstream"):
