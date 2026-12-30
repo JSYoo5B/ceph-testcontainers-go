@@ -62,23 +62,31 @@ func (c *Container) monitorClientRefreshContext(ctx context.Context) (context.Co
 	return context.WithTimeout(ctx, limit)
 }
 
+func readMonitorConfig(ctx context.Context, ctr testcontainers.Container) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	reader, err := ctr.CopyFileFromContainer(ctx, cephconf.Path)
+	if err != nil {
+		return nil, classifyDocker(ctx, err)
+	}
+	config, readErr := clusterutil.ReadLimited(reader, cephconf.MaxBytes)
+	if err := errors.Join(readErr, reader.Close()); err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return config, nil
+}
+
 // copyMonitorHost rewrites the global mon_host of ctr's configuration to
 // addresses through Docker's archive API, which also works on a stopped
 // container. With a non-empty expectedFSID the file must belong to that
 // cluster. An unchanged file is not written back.
 func copyMonitorHost(ctx context.Context, ctr testcontainers.Container, addresses, expectedFSID string) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	reader, err := ctr.CopyFileFromContainer(ctx, cephconf.Path)
+	config, err := readMonitorConfig(ctx, ctr)
 	if err != nil {
-		return classifyDocker(ctx, err)
-	}
-	config, readErr := clusterutil.ReadLimited(reader, cephconf.MaxBytes)
-	if err := errors.Join(readErr, reader.Close()); err != nil {
-		return err
-	}
-	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if expectedFSID != "" {

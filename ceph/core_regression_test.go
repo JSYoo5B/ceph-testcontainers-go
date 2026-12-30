@@ -95,7 +95,7 @@ func TestReplaceAndRemoveQuorum(t *testing.T) {
 		name := "a"
 		if tc.members > 1 {
 			name = "b"
-			cluster.members.roster.addMonitor(name, &MonitorContainer{DaemonName: name})
+			cluster.members.roster.addMonitor(name, &MonitorContainer{Container: &monitorLifecycleDaemon{}, DaemonName: name})
 		}
 		replace := cluster.monitorReplacementQuorum(t.Context(), name)
 		remove := monitorHandle(t, t.Context(), cluster, name).Remove(t.Context())

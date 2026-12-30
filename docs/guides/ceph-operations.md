@@ -136,6 +136,15 @@ cluster reports `MGR_DOWN`; an MDS goes laggy. A graceful stop does not close
 the window, because a MON that handles SIGTERM drops its sessions while it
 still answers authentication.
 
+After the kill, `Remove` waits for a majority quorum that excludes the stopped MON before sending the membership command.
+The leader can acknowledge the command before proposing the new monmap, and an election can discard that proposal.
+A successful reply alone therefore does not release a store.
+The surviving quorum must report a newer monmap without the member, and the fixture must refresh the control configuration and the template for future clients.
+
+If confirmation fails, retry `Remove` with a fresh context or terminate the cluster.
+A retry keeps the observed epochs and skips an acknowledged or observed removal, even if a later read still lists the name.
+When the map disagrees, the error includes the command outcome and the available local views of the survivors.
+
 ## Replacing a MON on its store
 
 With `WithMonitorStorage(MonitorStorage{}.WithVolume())` every MON, the first
