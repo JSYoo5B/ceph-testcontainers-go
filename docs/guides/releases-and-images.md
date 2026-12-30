@@ -81,7 +81,8 @@ This includes Quincy 17.2.0 to 17.2.8 and the eight stable Reef patches from 18.
 (18.2.3 was retagged as 18.2.4).
 Both lines stay outside release qualification.
 To create a bucket with `LocationConstraint` through a non-master zonegroup, choose a gateway that forwards the request body.
-Squid supports this from 19.2.3. Avoid Quincy 17.2.8 and Reef 18.2.8 for that operation.
+Squid supports this from 19.2.3.
+Avoid Quincy 17.2.8 and Reef 18.2.5 through 18.2.8 for that operation.
 
 To compare Quincy patches, pass the same upstream tag to every role. For
 example, use `ceph.Run(ctx, "quay.io/ceph/ceph:v17.2.0")`, or run the
