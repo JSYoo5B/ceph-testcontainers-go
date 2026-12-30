@@ -10,6 +10,7 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	cephfsmirror "github.com/JSYoo5B/ceph-testcontainers-go/cephfs/mirror"
@@ -112,14 +113,74 @@ func TestCephFSMirrorSessionBoundaryWaitsOnItsOwnBound(t *testing.T) {
 	}
 }
 
+// A final invalid command cannot tell us whether earlier queries succeeded.
+// Drive the real restart hook through a stale session and two substituted peers.
+func TestCephFSMirrorSessionBoundaryRetainsEarlierReads(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const old = `{"rados_inst":"old","peers":{"peer":{"remote":{"client_name":"client.peer","cluster_name":"site","fs_name":"destination"}}}}`
+		other := strings.Replace(old, `"old"`, `"other"`, 1)
+		daemon := &cephFSRestartingDaemon{old: old, invalid: -1, samples: []string{
+			old, strings.Replace(other, `"peer":`, `"different":`, 1), strings.Replace(other, `"site"`, `"elsewhere"`, 1),
+		}}
+		b := &cephFSMirrorSessionBoundary{Container: daemon, testCtx: t.Context(), sessionWait: cephFSBoundarySessionWait, peerID: "peer",
+			mapping: func(context.Context) ([]byte, error) { return []byte(`{}`), nil }}
+		b.daemonIdentity = func(context.Context) string {
+			if daemon.restarted {
+				return "second"
+			}
+			return "first"
+		}
+		_, _, err := b.Exec(t.Context(), []string{"ceph", "--admin-daemon", "/var/run/ceph/cephfs-mirror.asok", "fs", "mirror", "status", "filesystem@1"})
+		if b.completed || !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("accepted stale or substituted session: completed=%t error=%v", b.completed, err)
+		}
+		if len(b.trace) > cephFSBoundarySampleLimit+1 {
+			t.Fatalf("unbounded probe history: %d lines", len(b.trace))
+		}
+		trace := strings.Join(b.trace, "\n")
+		for _, want := range []string{"socket=/var/run/ceph/cephfs-mirror.asok filesystem=filesystem@1 peer=peer", "daemon=first", "daemon=second", `address="old"`, `address="other"`, "elsewhere", "status=true peer_status=true", "status=false peer_status=false"} {
+			if !strings.Contains(trace, want) {
+				t.Errorf("missing %q in %s", want, trace)
+			}
+		}
+		for _, want := range []string{"unchanged=1", "missing_peer=1", "different_peer=1", "exit=22", "query_errors="} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("missing %q in %v", want, err)
+			}
+		}
+	})
+}
+
+func TestCephFSBoundaryCatalog(t *testing.T) {
+	const base = `{"help":"help","get_command_descriptions":"list",`
+	for data, want := range map[string]string{
+		base + `"fs mirror status filesystem@10":"status","fs mirror peer status filesystem@1 peer2":"replay"}`: "status=false peer_status=false",
+		base + `"fs mirror status filesystem@1":"status"}`:                                                      "status=true peer_status=false",
+		base + `"fs mirror status filesystem@1":null}`:                                                          "unknown: invalid command description",
+		`{}`: "unknown: invalid catalog",
+	} {
+		if got := cephFSBoundaryCatalog([]byte(data), "filesystem@1", "peer"); got != want {
+			t.Errorf("%s: got %s, want %s", data, got, want)
+		}
+	}
+}
+
+func TestCephFSMirrorSessionBoundaryServiceIDs(t *testing.T) {
+	data := []byte(`{"services":{"cephfs-mirror":{"daemons":{"summary":"","23":{"metadata":{"id":"owned"}},"17":{"metadata":{"id":"owned"}},"11":{"metadata":{"id":"other"}}}}}}`)
+	if got := cephFSBoundaryServiceIDs(data, "client.owned"); got != "[17 23]" {
+		t.Errorf("service GIDs = %s", got)
+	}
+}
+
 // cephFSRestartingDaemon answers fs mirror status with old until it is
-// restarted, then with an unregistered-command reply invalid times (forever
+// restarted, then with samples and invalid-command replies (forever
 // for -1) and then with renewed. Its Exec ignores a cancelled context, as an
 // exec that has already been dispatched does.
 type cephFSRestartingDaemon struct {
 	testcontainers.Container
 	old, renewed string
 	invalid      int
+	samples      []string
 	restarted    bool
 }
 
@@ -130,10 +191,19 @@ func (d *cephFSRestartingDaemon) Start(ctx context.Context) error {
 	return ctx.Err()
 }
 
-func (d *cephFSRestartingDaemon) Exec(context.Context, []string, ...tcexec.ProcessOption) (int, io.Reader, error) {
+func (d *cephFSRestartingDaemon) Exec(_ context.Context, args []string, _ ...tcexec.ProcessOption) (int, io.Reader, error) {
 	switch {
+	case args[len(args)-1] == "help":
+		if d.restarted && d.invalid != 0 {
+			return 0, strings.NewReader(`{"help":"help","get_command_descriptions":"list"}`), nil
+		}
+		return 0, strings.NewReader(`{"help":"help","get_command_descriptions":"list","fs mirror status filesystem@1":"status","fs mirror peer status filesystem@1 peer":"replay"}`), nil
 	case !d.restarted:
 		return 0, strings.NewReader(d.old), nil
+	case len(d.samples) > 0:
+		reply := d.samples[0]
+		d.samples = d.samples[1:]
+		return 0, strings.NewReader(reply), nil
 	case d.invalid != 0:
 		if d.invalid > 0 {
 			d.invalid--
