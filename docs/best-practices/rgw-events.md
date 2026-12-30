@@ -286,10 +286,14 @@ request. Keep that exception confined to the test.
 
 ### Stop and recover the broker
 
-Stop the broker after checking normal delivery. Write one matching object
-per topic and read both back. Both PUTs succeed even though a direct
-topic silently loses its event. Look for one pending entry on the persistent
-topic. Allow generous request deadlines, especially for direct delivery.
+Stop the broker after checking normal delivery.
+Write one matching object per topic and require both PUTs to succeed.
+Read both objects back and look for one pending entry on the persistent topic.
+Allow generous request deadlines, especially for direct delivery.
+
+On `quay.io/ceph/ceph:v17.2.0`, a direct PUT can stall while Kafka is down.
+With the default broker acknowledgement, RGW can stop polling the producer while the request still waits for its delivery report.
+On both bridge and host networks, [the client received no response headers within six minutes](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/2030#issuecomment-8204586780).
 
 A direct AMQP write can block for more than two minutes. When the broker's
 container stops, its address may stop answering instead of refusing the
