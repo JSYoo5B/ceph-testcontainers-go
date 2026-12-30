@@ -256,8 +256,9 @@ func funcKey(fn *ast.FuncDecl) string {
 
 // containerMuEvents returns the positions at which fn takes Container.mu and
 // the positions at which it releases it outside a defer. It recognizes
-// lockTopology, X.mu.Lock and X.mu.TryLock, the diagnostics form that passes
-// X.mu.TryLock to a helper, and X.mu.Unlock.
+// lockTopology and lockTopologyStep (both return with mu held on success),
+// X.mu.Lock and X.mu.TryLock, the diagnostics form that passes X.mu.TryLock
+// to a helper, and X.mu.Unlock.
 func containerMuEvents(fn *ast.FuncDecl) (acquires, releases []token.Pos) {
 	deferred := map[*ast.CallExpr]bool{}
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
@@ -277,7 +278,7 @@ func containerMuEvents(fn *ast.FuncDecl) (acquires, releases []token.Pos) {
 		}
 		if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
 			switch {
-			case sel.Sel.Name == "lockTopology":
+			case sel.Sel.Name == "lockTopology" || sel.Sel.Name == "lockTopologyStep":
 				acquires = append(acquires, call.Pos())
 			case isMu(sel.X) && (sel.Sel.Name == "Lock" || sel.Sel.Name == "TryLock"):
 				acquires = append(acquires, call.Pos())
