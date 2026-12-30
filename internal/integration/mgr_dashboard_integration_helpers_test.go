@@ -671,6 +671,14 @@ func testDashboardRGWGateway(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("DASHBOARD RGW link user %s caps %+v", linkUser, info.AdminCaps)
+	if info.Admin || info.System || len(info.AdminCaps) != 3 {
+		t.Fatal("expected an ordinary Dashboard user with three read-only Admin Ops capabilities")
+	}
+	for _, name := range []string{"users", "buckets", "metadata"} {
+		if !slices.Contains(info.AdminCaps, rgw.AdminCapability{Type: name, Permission: "read"}) {
+			t.Fatalf("Dashboard user lacks %s=read", name)
+		}
+	}
 
 	// The S3 data plane, through the fixture's own user, apart from the
 	// Dashboard.
@@ -694,6 +702,12 @@ func testDashboardRGWGateway(t *testing.T) {
 	if got := s3.Request(t, ctx, "GET", "/"+bucket+"/object", nil, 200); !bytes.Equal(got, payload) {
 		t.Fatalf("S3 read back %q", got)
 	}
+	linkS3 := s3
+	linkS3.AccessKey, linkS3.SecretKey, err = link.User().CreationKey().Credentials()
+	if err != nil {
+		t.Fatal(err)
+	}
+	grantDashboardPolicyRead(t, ctx, s3, linkS3, bucket, linkUser)
 
 	endpoint, err := d.Endpoint(ctx)
 	if err != nil {
@@ -758,13 +772,22 @@ func testDashboardRGWGateway(t *testing.T) {
 	waitDashboardRGW(t, ctx, consumer, failover, consumer.login(t, ctx, failover, username, password, 201), bucket, owner.ID())
 	t.Logf("DASHBOARD RGW link persists across the failover mgr.%s -> mgr.%s at %s", active, promoted, failover)
 
+	// The restarted gateway can have another mapped port. Revoke the
+	// owner's grant while the link identity still exists.
+	if s3.Endpoint, err = gateway.S3Endpoint(ctx); err != nil {
+		t.Fatal(err)
+	}
+	linkS3.Endpoint = s3.Endpoint
+	deleteStatus := http.StatusNoContent
+	if !harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityRGWPolicyDeleteNoContent) {
+		deleteStatus = http.StatusOK
+	}
+	s3.Request(t, ctx, "DELETE", "/"+bucket+"?policy", nil, deleteStatus)
+	requireDashboardS3Denied(t, ctx, linkS3, "/"+bucket+"?policy")
+
 	// An outside edit of the link's key is refused and left as it is; the
 	// link's user is still removed, and a later Remove finishes once the
 	// key is back.
-	linkAccess, _, err := link.User().CreationKey().Credentials()
-	if err != nil {
-		t.Fatal(err)
-	}
 	runDashboardCommand(t, ctx, cluster, []byte("TCOUTSIDEEDIT"), "dashboard", "set-rgw-api-access-key", "-i", "-")
 	if err := link.Remove(ctx); !errors.Is(err, ceph.ErrInvalidRequest) {
 		t.Fatalf("Remove after an outside key edit: %v", err)
@@ -772,7 +795,7 @@ func testDashboardRGWGateway(t *testing.T) {
 	if got := strings.TrimSpace(string(harness.MustCeph(t, ctx, cluster, "dashboard", "get-rgw-api-access-key"))); got != "TCOUTSIDEEDIT" {
 		t.Fatal("the refused Remove changed the outside access key")
 	}
-	runDashboardCommand(t, ctx, cluster, []byte(linkAccess), "dashboard", "set-rgw-api-access-key", "-i", "-")
+	runDashboardCommand(t, ctx, cluster, []byte(linkS3.AccessKey), "dashboard", "set-rgw-api-access-key", "-i", "-")
 	copied := *link
 	if err := copied.Remove(ctx); err != nil {
 		t.Fatal(err)
@@ -785,10 +808,6 @@ func testDashboardRGWGateway(t *testing.T) {
 	}
 	if after := readDashboardState(t, ctx, cluster); !slices.Equal(after.Options, beforeLink.Options) {
 		t.Fatalf("manager options after Remove %v, before AddGateway %v", after.Options, beforeLink.Options)
-	}
-	// The restarted gateway can have another mapped port.
-	if s3.Endpoint, err = gateway.S3Endpoint(ctx); err != nil {
-		t.Fatal(err)
 	}
 	if got := s3.Request(t, ctx, "GET", "/"+bucket+"/object", nil, 200); !bytes.Equal(got, payload) {
 		t.Fatalf("S3 read back after Remove %q", got)
@@ -816,6 +835,40 @@ func testDashboardRGWGateway(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("DASHBOARD RGW link removed: an outside key edit refused, then user %s gone, keys restored; owner data intact", linkUser)
+}
+
+// Bucket listing uses Admin Ops. Bucket detail also reads the S3 policy,
+// signed by the link user on Reef 18.2.4 and by the owner on 18.2.5.
+// Let either read the same policy on this test bucket only.
+func grantDashboardPolicyRead(t *testing.T, ctx context.Context, owner, link harness.S3HTTPClient, bucket, user string) {
+	t.Helper()
+	path := "/" + bucket + "?policy"
+	requireDashboardS3Denied(t, ctx, link, path)
+	policy, err := json.Marshal(map[string]any{
+		"Version": "2012-10-17",
+		"Statement": []map[string]any{{
+			"Effect":    "Allow",
+			"Principal": map[string]string{"AWS": "arn:aws:iam:::user/" + user},
+			"Action":    "s3:GetBucketPolicy",
+			"Resource":  "arn:aws:s3:::" + bucket,
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	harness.S3FeatureRequest(t, ctx, owner, http.MethodPut, path, policy, nil, http.StatusNoContent)
+	if got := link.Request(t, ctx, http.MethodGet, path, nil, http.StatusOK); !bytes.Equal(got, policy) {
+		t.Fatal("Dashboard link read a different bucket policy")
+	}
+	requireDashboardS3Denied(t, ctx, link, "/"+bucket+"/object")
+}
+
+func requireDashboardS3Denied(t *testing.T, ctx context.Context, link harness.S3HTTPClient, path string) {
+	t.Helper()
+	reply := harness.RGWBackendSigned(t, ctx, link, "s3", http.MethodGet, path, nil, nil)
+	if reply.Code != http.StatusForbidden || harness.RGWBackendErrorCode(reply.Body) != "AccessDenied" {
+		t.Fatalf("Dashboard link GET %s returned HTTP %d, want 403 AccessDenied", path, reply.Code)
+	}
 }
 
 // delayedDashboardUserCreate holds one supervised user create as if Docker
