@@ -332,9 +332,9 @@ of them one run takes. A job runs up to two tests at once and should end in abou
 20 minutes in every network mode. That is a target for dividing the tests, not a
 limit: a slower job still passes. When a topic outgrows it, give some of its files
 a new topic by renaming them, with their helpers: `translation_accounts_*` in `rgw`
-became `translationaccounts_*`. Split a test that takes longer alone into tests of
-its independent cases. Keep small topics together, because each job spends one to
-two minutes on setup.
+became `translation-accounts_*`, the job `rgw translation accounts`. Split a test
+that takes longer alone into tests of its independent cases. Keep small topics
+together, because each job spends one to two minutes on setup.
 
 A change to `ci-command.yml` or `ci_command.py` takes effect after it reaches
 the default branch, because GitHub reads comment workflows from there.
