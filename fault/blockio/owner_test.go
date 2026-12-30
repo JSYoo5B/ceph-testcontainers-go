@@ -160,7 +160,9 @@ def listdir(path):
 os.listdir = listdir
 detached = pathlib.Path(root) / "detached"
 failed = pathlib.Path(root) / "query-failed"
-def run(args, **kwargs):
+def run(args, *, stdout, stderr, universal_newlines):
+    if stdout != subprocess.PIPE or stderr != subprocess.PIPE or not universal_newlines:
+        raise AssertionError("expected separate text streams")
     if args == ("losetup", "--detach", loop):
         with detached.open("x"):
             pass

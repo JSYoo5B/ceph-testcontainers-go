@@ -12,7 +12,7 @@ action, name = sys.argv[1], sys.argv[2]
 work = "/tc-blk"
 out = {"action": action, "name": name}
 def run(*argv):
-    r = subprocess.run(argv, capture_output=True, text=True, timeout=20)
+    r = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=20)
     return r.returncode, r.stdout.strip(), r.stderr.strip()[-400:]
 def rcfile(tag):
     return "%s/ctl-%s-%s.rc" % (work, name, tag)
