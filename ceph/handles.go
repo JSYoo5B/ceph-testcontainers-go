@@ -420,8 +420,11 @@ func (m *ManagerContainer) RotateKey(ctx context.Context) error {
 // is lost. A successful reply alone does not release the store. Remove
 // waits for a newer monmap without the member and refreshes the control
 // and future client configurations first. On failure, retry Remove with a
-// fresh context or terminate the cluster. A retry does not repeat an
-// acknowledged or observed removal.
+// fresh context or terminate the cluster. Each call sends at most one removal.
+// If a newer majority map has never confirmed absence and the target is
+// still listed, a retry can send another removal after checking ownership
+// and quorum again.
+// Once absence is confirmed, a retry only finishes cleanup.
 //
 // MON a is described by a fresh descriptor on every listing, so a handle is
 // matched by name and container, not by pointer identity.

@@ -726,7 +726,8 @@ func TestMonitorPartlyRemovedRefusesDetachAndReplace(t *testing.T) {
 
 // A map from before the target joined also omits it. Neither a successful
 // reply nor that stale absence allows publishing its addresses or retiring
-// the store. A retry must remember which epoch the removal began from.
+// the store. A retry that still sees only an old absence must wait for a newer map
+// without sending a removal against an unlisted name.
 func TestMonitorRemovalRejectsOldAbsenceAcrossRetry(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		control := &monitorLifecycleControl{members: []string{"a", "b", "c"}, quorum: []string{"a", "b", "c"}, epoch: 3}
@@ -765,7 +766,7 @@ func TestMonitorRemovalReportsConflictingMembership(t *testing.T) {
 		}
 		t.Run(route, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				control := &monitorLifecycleControl{members: []string{"a", "b", "c"}, quorum: []string{"a", "b", "c"}, epoch: 3, removalReplyLost: lost, removalReply: "mon.b does not exist or has already been removed"}
+				control := &monitorLifecycleControl{members: []string{"a", "b", "c"}, quorum: []string{"a", "b", "c"}, epoch: 3, removalReplyLost: lost, removalReply: "removing mon.b"}
 				c := monitorLifecycleFixture(control)
 				c.settings.startupTimeout = 1250 * time.Millisecond
 				mon := &MonitorContainer{Container: &monitorLifecycleDaemon{}, DaemonName: "b", owner: c}
@@ -793,14 +794,32 @@ func TestMonitorRemovalReportsConflictingMembership(t *testing.T) {
 						t.Errorf("missing %q in %v", part, err)
 					}
 				}
-				// A fresh preflight can still see the target. Never remove a
-				// monitor that may have joined under that name since the commit.
-				control.afterRemoval = []monitorLifecycleRead{present}
+				// After observed absence a newer member with the same name
+				// must survive a retry. An acknowledgement alone can be lost.
+				wantCommands := 1
 				if lost {
+					control.afterRemoval = []monitorLifecycleRead{present}
 					control.epoch = 6
+				} else {
+					// The election discarded the acknowledged proposal.
+					control.afterRemoval = nil
+					control.members = present.members
+					control.epoch = present.epoch
+					control.removalReply = ""
+					control.quorum = []string{"a"}
+					if err := mon.Remove(t.Context()); !errors.Is(err, ErrInvalidRequest) || control.removals != 1 {
+						t.Errorf("unsafe retry: %v removals=%d", err, control.removals)
+					}
+					control.quorum = []string{"a", "b", "c"}
+					control.holdElection = true
+					if err := mon.Remove(t.Context()); !errors.Is(err, context.DeadlineExceeded) || control.removals != 1 || c.monStores.Store("b") != store {
+						t.Fatalf("retry raced election: %v removals=%d", err, control.removals)
+					}
+					control.quorum = present.quorum
+					wantCommands = 2
 				}
-				if err := mon.Remove(t.Context()); err != nil || control.removals != 1 || c.monStores.Store("b") != nil {
-					t.Fatalf("retry replayed removal or lost ownership: %v removals=%d", err, control.removals)
+				if err := mon.Remove(t.Context()); err != nil || control.removals != wantCommands || c.monStores.Store("b") != nil || control.copies != 1 {
+					t.Fatalf("retry: %v removals=%d copies=%d", err, control.removals, control.copies)
 				}
 			})
 		})

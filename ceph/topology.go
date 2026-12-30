@@ -352,7 +352,7 @@ func (t monitorTopology) retireMonitor(ctx context.Context, handle *MonitorConta
 		return fmt.Errorf("inspect monitor %s membership before removal: %w", name, err)
 	}
 	removal := t.removedMonitors[name]
-	dispatch := removal == nil && status.hasMonitor(name)
+	dispatch := status.hasMonitor(name) && (removal == nil || removal.absent == 0)
 	if dispatch {
 		if t.settings.zones.stretch() {
 			membership, err := readStretchMonMap(ctx, t.conn)
@@ -405,12 +405,14 @@ func (t monitorTopology) retireMonitor(ctx context.Context, handle *MonitorConta
 		if err != nil {
 			return fmt.Errorf("select surviving monitors before removing %s: %w", name, err)
 		}
+		removal.before = monitorViewSummary(status)
 		if err := (daemonMaps{t.conn}).removeMonitorMember(ctx, hosts, status.MonMap.FSID, removal); err != nil {
 			return fmt.Errorf("remove monitor %s from native membership: %w", name, err)
 		}
 	}
-	// Even an acknowledged removal can still be pending. A retry must
-	// observe it, never issue a second removal against the same name.
+	// An election can discard an acknowledged proposal. Only a fresh
+	// Remove may try again, and only until a majority confirms absence.
+	// After that the same name may belong to another MON.
 	if t.removedMonitors == nil {
 		t.removedMonitors = make(map[string]*monitorRemoval)
 	}

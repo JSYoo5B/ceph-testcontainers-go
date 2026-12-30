@@ -142,7 +142,9 @@ A successful reply alone therefore does not release a store.
 The surviving quorum must report a newer monmap without the member, and the fixture must refresh the control configuration and the template for future clients.
 
 If confirmation fails, retry `Remove` with a fresh context or terminate the cluster.
-A retry keeps the observed epochs and skips an acknowledged or observed removal, even if a later read still lists the name.
+Each call sends at most one membership command.
+If a proposal is lost after acknowledgement and the target is still listed, a new call can try again after checking ownership, the surviving majority and the election.
+Once a newer majority map confirms absence, a retry only finishes cleanup, even if the name later reappears.
 When the map disagrees, the error includes the command outcome and the available local views of the survivors.
 
 ## Replacing a MON on its store
