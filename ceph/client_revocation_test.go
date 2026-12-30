@@ -49,6 +49,7 @@ func TestRevokeClientRestoresTheSameIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.requireRevoked(t)
+	requireNoCurrentFiles(t, client, ErrInvalidRequest)
 	if text := fmt.Sprintf("%v %+v %#v", revocation, revocation, revocation); strings.Contains(text, original.key) || !strings.Contains(revocation.String(), "client.app") {
 		t.Fatalf("the revocation formats as %q", text)
 	}
@@ -75,6 +76,10 @@ func TestRevokeClientRestoresTheSameIdentity(t *testing.T) {
 		}
 		w.requireClient(t, original.key)
 		requireUsableClient(t, c, client)
+		files, err := client.CurrentConnectionConfig(t.Context())
+		if err != nil || clientKey(files.Keyring, client.name) != original.key {
+			t.Fatal("Restore did not re-enable the original handoff")
+		}
 	}
 	if w.counts["add"] != 1 {
 		t.Fatalf("the identity was imported %d times", w.counts["add"])

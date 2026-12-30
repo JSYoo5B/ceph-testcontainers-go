@@ -1,11 +1,13 @@
 package ceph
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"maps"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -27,8 +29,12 @@ func clientWorld() (*rotationWorld, *Container, *ClientConfig) {
 	w.clients["client.other"] = otherClient
 	c := rotationCluster(w)
 	c.startup.recordKeyTypeOption(true)
-	client := &ClientConfig{owner: c, name: "client.app", config: []byte("[global]\n"),
-		keyring: []byte(fakeClientKeyring("client.app", w.clients["client.app"])), created: true, ready: true}
+	c.bootstrap.config = []byte("[global]\nmon host = old\n")
+	client := &ClientConfig{
+		owner: c, name: "client.app", created: true, ready: true,
+		config:  []byte("[global]\nmon host = old\n\n[client.app]\nkeyring = /etc/ceph/ceph.client.app.keyring\n"),
+		keyring: []byte(fakeClientKeyring("client.app", w.clients["client.app"])),
+	}
 	c.ledger.authRecords.confirmKey("client.app", w.clients["client.app"].key)
 	return w, c, client
 }
@@ -247,6 +253,12 @@ func TestReplaceClientKeyResolvesAnUncertainImportLater(t *testing.T) {
 			if err == nil || next == nil || next.ready || !strings.Contains(err.Error(), "not known yet") {
 				t.Fatalf("an unsettled import returned %v, %v", next, err)
 			}
+			before := maps.Clone(w.counts)
+			requireNoCurrentFiles(t, client, ErrInvalidRequest)
+			requireNoCurrentFiles(t, next, ErrInvalidRequest)
+			if !maps.Equal(before, w.counts) || client.owner.ledger.authRecords.fence(client.name) == nil {
+				t.Fatal("handoff tried to settle a pending import")
+			}
 			if _, err := next.ConnectionConfig(); err == nil {
 				t.Fatal("the unconfirmed descriptor returned credentials")
 			}
@@ -370,6 +382,7 @@ func TestClientOperationsSettleEarlierChanges(t *testing.T) {
 			if err == nil {
 				t.Fatal("an unsettled change succeeded")
 			}
+			requireNoCurrentFiles(t, client, ErrInvalidRequest)
 			// A replacement waits while the earlier CLI may still run.
 			var next *ClientConfig
 			for attempt := 0; attempt <= test.cancelFails; attempt++ {
@@ -587,6 +600,7 @@ func TestCopiedClientDescriptorsGoStale(t *testing.T) {
 		if _, err := client.ReplaceKey(t.Context()); err != nil {
 			t.Fatal(err)
 		}
+		requireNoCurrentFiles(t, &copied, ErrInvalidRequest)
 		if err := identityErr(&copied); err == nil || !strings.Contains(err.Error(), "stale") {
 			t.Fatalf("WithIdentity with a copy of the replaced descriptor returned %v", err)
 		}
@@ -603,6 +617,7 @@ func TestCopiedClientDescriptorsGoStale(t *testing.T) {
 		if err := identityErr(client); err == nil || !strings.Contains(err.Error(), "stale") {
 			t.Fatalf("WithIdentity after a removal through a copy returned %v", err)
 		}
+		requireNoCurrentFiles(t, client, ErrInvalidRequest)
 		removals := w.counts["remove"]
 		if err := client.Delete(t.Context()); err != nil || !client.removed || w.counts["remove"] != removals {
 			t.Fatalf("DeleteClient after a removal through a copy returned %v", err)
@@ -727,5 +742,120 @@ func TestLostClientWaitsForEveryCandidateSession(t *testing.T) {
 		}
 		clear(w.controlFiles)
 		w.requireClient(t, clientKey(client.keyring, "client.app"))
+	})
+}
+
+func requireNoCurrentFiles(t *testing.T, client *ClientConfig, want error) {
+	t.Helper()
+	files, err := client.CurrentConnectionConfig(t.Context())
+	if !errors.Is(err, want) || files.Conf != nil || files.Keyring != nil {
+		t.Fatal("expected a refused handoff with no files")
+	}
+	if client != nil {
+		if key := clientKey(client.keyring, client.name); key != "" && strings.Contains(err.Error(), key) {
+			t.Fatal("handoff error contains a client credential")
+		}
+	}
+}
+
+func TestClientCurrentConnectionConfigRefusals(t *testing.T) {
+	requireNoCurrentFiles(t, nil, ErrInvalidRequest)
+	requireNoCurrentFiles(t, &ClientConfig{}, ErrInvalidRequest)
+	for name, change := range map[string]func(*ClientConfig){
+		"not created": func(c *ClientConfig) { c.created = false },
+		"not ready":   func(c *ClientConfig) { c.ready = false },
+		"removed":     func(c *ClientConfig) { c.removed = true },
+		"no snapshot": func(c *ClientConfig) { c.config = nil },
+		"no keyring":  func(c *ClientConfig) { c.keyring = nil },
+		"no template": func(c *ClientConfig) { c.owner.bootstrap.config = nil },
+		"other key":   func(c *ClientConfig) { c.owner.ledger.authRecords.confirmKey(c.name, otherClient.key) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, _, client := clientWorld()
+			change(client)
+			requireNoCurrentFiles(t, client, ErrInvalidRequest)
+		})
+	}
+	_, c, client := clientWorld()
+	ctx, cancel := context.WithCancelCause(t.Context())
+	cancel(errors.New(otherClient.key))
+	if files, err := client.CurrentConnectionConfig(ctx); err != context.Canceled || files.Conf != nil || files.Keyring != nil {
+		t.Fatal("canceled handoff returned files or exposed the cancellation cause")
+	}
+	c.closed = true
+	requireNoCurrentFiles(t, client, errClusterTerminated)
+}
+
+// Queue reads on both sides of each mutation in the topology gate's FIFO.
+// No sleep or lucky scheduling is needed to observe the intermediate pair.
+func TestClientCurrentConnectionConfigTransitions(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		_, c, client := clientWorld()
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		initial, err := client.ConnectionConfig()
+		if err != nil {
+			t.Fatal(err)
+		}
+		updated := bytes.Replace(initial.Conf, []byte("mon host = old"), []byte("mon host = new"), 1)
+		transition := func(phase string, current *ClientConfig, before, after []byte, change func() error) {
+			t.Helper()
+			keyring := bytes.Clone(current.keyring)
+			read := func(want []byte) {
+				files, err := current.CurrentConnectionConfig(ctx)
+				if want == nil {
+					if !errors.Is(err, ErrInvalidRequest) || files.Conf != nil || files.Keyring != nil {
+						t.Errorf("%s: expected refusal with zero files", phase)
+					}
+				} else if err != nil || !bytes.Equal(files.Conf, want) || !bytes.Equal(files.Keyring, keyring) {
+					t.Errorf("%s: unexpected configuration and keyring pair", phase)
+				}
+			}
+			var group sync.WaitGroup
+			c.mu.Lock()
+			group.Go(func() { read(before) })
+			synctest.Wait()
+			group.Go(func() {
+				if change() != nil {
+					t.Errorf("%s failed", phase)
+				}
+			})
+			synctest.Wait()
+			group.Go(func() { read(after) })
+			synctest.Wait()
+			c.mu.Unlock()
+			group.Wait()
+			if t.Failed() {
+				t.FailNow()
+			}
+		}
+		transition("new monitors", client, initial.Conf, updated, func() error {
+			if err := c.lockTopologyStep(ctx); err != nil {
+				return err
+			}
+			defer c.mu.Unlock()
+			c.bootstrap.publishConfig([]byte("[global]\nmon host = new\n"))
+			return nil
+		})
+		var revocation *ClientRevocationHandle
+		transition("revoke", client, updated, nil, func() error {
+			revocation, err = client.Revoke(ctx)
+			return err
+		})
+		transition("restore", client, nil, updated, func() error { return revocation.Restore(ctx) })
+		var next *ClientConfig
+		transition("replace", client, updated, nil, func() error {
+			next, err = client.ReplaceKey(ctx)
+			return err
+		})
+		files, err := next.CurrentConnectionConfig(ctx)
+		if err != nil || !bytes.Equal(files.Conf, updated) || bytes.Equal(files.Keyring, initial.Keyring) || !bytes.Equal(files.Keyring, next.keyring) {
+			t.Fatal("successor did not export the updated template and replacement key")
+		}
+		transition("remove", next, updated, nil, func() error { return next.Remove(ctx) })
+		snapshot, err := client.ConnectionConfig()
+		if err != nil || !bytes.Equal(initial.Conf, snapshot.Conf) || !bytes.Equal(initial.Keyring, snapshot.Keyring) {
+			t.Fatal("original snapshot changed")
+		}
 	})
 }
