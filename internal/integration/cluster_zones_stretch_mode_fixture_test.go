@@ -98,3 +98,76 @@ func TestStretchLocations(t *testing.T) {
 		}
 	}
 }
+
+func TestStretchZoneWeights(t *testing.T) {
+	h := ceph.CRUSHHierarchy{Buckets: []ceph.CRUSHBucket{
+		{ID: -1, Name: "default", Type: "root", Children: []ceph.CRUSHChild{{ID: -6, Weight: 129}, {ID: -3, Weight: 193}}},
+		{ID: -3, Name: "a", Type: "zone", Weight: 193},
+		{ID: -6, Name: "b", Type: "zone", Weight: 128},
+		{ID: -9, Name: "a~hdd", Class: "hdd", Type: "zone", Weight: 193},
+	}}
+	unequal, err := stretchZoneWeights(h)
+	if err != nil || unequal != (stretchWeights{193, 129}) {
+		t.Fatalf("root weights = %+v, %v", unequal, err)
+	}
+	initial, balanced := stretchWeights{129, 129}, stretchWeights{193, 193}
+	if !unequal.matchesAddition(initial, "a") || !balanced.matchesAddition(unequal, "b") {
+		t.Fatal("expected site a to grow first and site b to catch up")
+	}
+	if initial.matchesAddition(initial, "a") || balanced.matchesAddition(initial, "a") ||
+		unequal.matchesAddition(unequal, "b") || initial.matchesAddition(unequal, "b") {
+		t.Fatal("accepted unchanged weights, growth at both sites or loss of the added weight")
+	}
+	for _, edge := range []ceph.CRUSHChild{{ID: -9, Weight: 193}, {ID: -3, Weight: 193}, {ID: -6}} {
+		h.Buckets[0].Children[0] = edge
+		if _, err := stretchZoneWeights(h); err == nil {
+			t.Errorf("accepted invalid site b edge %+v", edge)
+		}
+	}
+}
+
+func TestStretchWeightWarning(t *testing.T) {
+	const older, current = "UNEVEN_WEIGHTS_STRETCH_MODE", "STRETCH_MODE_BUCKET_WEIGHT_IMBALANCE"
+	queryErr := errors.New("query failed")
+	for _, tc := range []struct {
+		name  string
+		want  bool
+		reads []string
+		last  string
+		err   error
+	}{
+		{"older appears", true, []string{"", older}, "[" + older + "]", nil},
+		{"current appears", true, []string{current}, "[" + current + "]", nil},
+		{"both clear", false, []string{older, current, ""}, "[]", nil},
+		{"unrelated check", false, []string{"OSD_DOWN"}, "[OSD_DOWN]", nil},
+		{"missing warning", true, []string{""}, "[]", context.DeadlineExceeded},
+		{"persistent warning", false, []string{older}, "[" + older + "]", context.DeadlineExceeded},
+		{"first query fails", false, []string{"error"}, "unavailable", queryErr},
+		{"last query fails", true, []string{"", "PG_DEGRADED", "error"}, "[PG_DEGRADED]", queryErr},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+				defer cancel()
+				reads := tc.reads
+				last, err := waitStretchWeightWarning(ctx, func(context.Context) (ceph.HealthSnapshot, error) {
+					code := reads[0]
+					if len(reads) > 1 {
+						reads = reads[1:]
+					}
+					if code == "error" {
+						return ceph.HealthSnapshot{}, queryErr
+					}
+					h := ceph.HealthSnapshot{Checks: map[string]ceph.HealthCheck{}}
+					if code != "" {
+						h.Checks[code] = ceph.HealthCheck{}
+					}
+					return h, nil
+				}, tc.want)
+				if !errors.Is(err, tc.err) || last != tc.last {
+					t.Fatalf("last codes=%q err=%v, want %q and %v", last, err, tc.last, tc.err)
+				}
+			})
+		})
+	}
+}
