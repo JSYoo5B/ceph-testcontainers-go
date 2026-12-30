@@ -72,7 +72,7 @@ class Record(unittest.TestCase):
             ledger, table = Path(directory, "periodic.json"), Path(directory, "README.md")
             periodic.main(["plan", "--ledger", str(ledger)])
             jobs = json.loads(write.call_args[0][1])
-            self.assertEqual(len(jobs), periodic.JOBS)
+            self.assertEqual(len(jobs), min(periodic.JOBS, len(RELEASES) * len(periodic.SOURCES)))
             job = jobs[0]
             self.assertEqual(job["title"].split(" / ")[0], periodic.tests.release_name(job["release"], job["source"]))
             result = Path(directory, "results.json")

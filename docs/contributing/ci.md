@@ -240,15 +240,15 @@ Other Tests runs keep their limit of 32 and their own concurrency groups.
 
 ## Periodic runs
 
-Periodic runs six jobs a day, one after another, so it uses one runner at a
+Periodic runs 18 jobs a day, one after another, so it uses one runner at a
 time. It covers every published patch, from both image sources, and every
 automatic test. That is far more than a day allows, so each day it takes what
 has run least:
 
-1. A cell is one patch from one image source. The six cells with the fewest
+1. A cell is one patch from one image source. The 18 cells with the fewest
    runs are chosen.
 2. In each cell, the tests with the fewest runs in that cell are chosen, then
-   those with the fewest runs anywhere, until an hour of tests is planned.
+   those with the fewest runs anywhere, until 20 minutes of tests are planned.
 3. The remaining ties are broken by a shuffle that depends on the date.
 
 New patches and tests have run zero times, so they come first by themselves.
@@ -264,7 +264,7 @@ branch or repository fails Plan and therefore `Release tests`. Patch branches
 can still target `support/*`.
 
 A promotion or patch pull request runs every automatic test on every
-supported release in every network mode, about 130 jobs. Its required check is
+supported release in every network mode, about 190 jobs. Its required check is
 `Release tests` instead of `Integration tests`, so the smaller run of a pull
 request to `develop` with the same commit cannot satisfy it.
 
@@ -328,10 +328,13 @@ Its security alerts on the default branch also need the
   branch rules with the same names.
 
 The account runs 40 jobs at once, and `max-parallel` in a workflow is how many
-of them one run takes. A job runs two tests at once and should end within half an
-hour. When a topic outgrows that, give some of its files a new topic by renaming
-them: `sync_accounts_*` in `rgw` became `translation_accounts_*`. Keep small
-topics together, because each job spends about two minutes on setup.
+of them one run takes. A job runs up to two tests at once and should end in about
+20 minutes in every network mode. That is a target for dividing the tests, not a
+limit: a slower job still passes. When a topic outgrows it, give some of its files
+a new topic by renaming them, with their helpers: `translation_accounts_*` in `rgw`
+became `translationaccounts_*`. Split a test that takes longer alone into tests of
+its independent cases. Keep small topics together, because each job spends one to
+two minutes on setup.
 
 A change to `ci-command.yml` or `ci_command.py` takes effect after it reaches
 the default branch, because GitHub reads comment workflows from there.

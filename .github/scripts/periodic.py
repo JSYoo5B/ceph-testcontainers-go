@@ -25,8 +25,8 @@ import sys
 
 import tests
 
-JOBS = 6              # a day; periodic.yml runs them one after another
-MINUTES = 60          # test time of one job
+JOBS = 18             # a day; periodic.yml runs them one after another
+MINUTES = 20          # test time of one job
 UNKNOWN_SECONDS = 120  # a test that has not run yet
 SOURCES = ("pruned", "upstream")
 

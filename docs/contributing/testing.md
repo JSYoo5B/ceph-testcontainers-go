@@ -419,7 +419,7 @@ topic and names it after the topic:
 
 | File | Job |
 | --- | --- |
-| `internal/integration/rgw/sync_policy_integration_test.go` | `rgw sync` |
+| `internal/integration/rgw/sync_watch_integration_test.go` | `rgw sync` |
 | `internal/integration/osd_storage_volume_integration_test.go` | `osd storage` |
 
 In `rgw`, `rbd` and `cephfs` the topic is one word after the directory;

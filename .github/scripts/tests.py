@@ -9,7 +9,7 @@ File names say what a test needs (internal/testgate):
 The directory and the first word say what it is about, and so do the first two
 words outside the directories rgw, rbd and cephfs. Each topic is one job:
 
-  internal/integration/rgw/sync_policy_integration_test.go      rgw sync
+  internal/integration/rgw/sync_watch_integration_test.go       rgw sync
   internal/integration/osd_storage_volume_integration_test.go   osd storage
 
 A selection is a list of words. Each is one of
@@ -174,8 +174,8 @@ def job(names, topic, release, network="", source="pruned", runner=RUNNER, manua
 
 
 def split(names, tests, release, network="", source="pruned", runner=RUNNER):
-    """One job for each topic. If a job takes too long, give some of its files a
-    topic of their own."""
+    """One job for each topic. If a job takes much longer than 20 minutes, give
+    some of its files a topic of their own."""
     topics = collections.defaultdict(list)
     for name in names:
         topics[tests[name].topic].append(name)
