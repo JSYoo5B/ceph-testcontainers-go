@@ -65,30 +65,7 @@ func testRGWThreeZoneTopology(t *testing.T, host bool) {
 		Zones:          []multisite.ZoneConfig{{Name: "b", Cluster: clusters[1]}, {Name: "c", Cluster: clusters[2]}, {Name: "a", Cluster: clusters[0]}},
 		MetadataMaster: "a",
 	}))
-	if fixture != nil {
-		t.Cleanup(func() {
-			if t.Failed() {
-				for _, zone := range fixture.Zones() {
-					for _, args := range [][]string{{"metadata", "sync", "status", "--format", "json"}, {"user", "list"}} {
-						logCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-						status, err := fixture.ZoneAdmin(logCtx, zone.Name, args...)
-						cancel()
-						t.Logf("zone=%s diagnostic=%v error=%v status=%s", zone.Name, args, err, status)
-					}
-					if zone.Gateway != nil {
-						logCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-						harness.MultiClusterLogContainer(t, logCtx, zone.Gateway.Container)
-						cancel()
-					}
-				}
-			}
-			cleanupCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-			defer cancel()
-			if err := fixture.Terminate(cleanupCtx); err != nil {
-				t.Errorf("cleanup RGW topology: %v", err)
-			}
-		})
-	}
+	cleanupThreeZoneTopology(t, fixture)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,6 +90,9 @@ func testRGWThreeZoneTopology(t *testing.T, host bool) {
 	}
 	const bucket = "/tc-three-zone-topology"
 	createMultisiteBucket(t, ctx, fixture, clients[0], bucket, nil)
+	for _, client := range clients[1:] {
+		client.Request(t, ctx, http.MethodHead, bucket, nil, http.StatusOK)
+	}
 	seed := bytes.Repeat([]byte("three independent RGW storage clusters\n"), 128)
 	clients[0].Request(t, ctx, http.MethodPut, bucket+"/retained", seed, http.StatusOK)
 	for _, client := range clients[1:] {
@@ -165,6 +145,55 @@ func testRGWThreeZoneTopology(t *testing.T, host bool) {
 		}
 	}
 	t.Log("three independent Ceph clusters: one realm/zonegroup, named metadata master, three native zone IDs/endpoints, secondary outage/rejoin and retained cross-zone communication passed")
+}
+
+// The post-failure snapshot can differ from the last readiness observation.
+// Keep the local counters separate and omit raw markers, users and request logs.
+func cleanupThreeZoneTopology(t *testing.T, fixture *multisite.Fixture) {
+	t.Helper()
+	if fixture == nil {
+		return
+	}
+	t.Cleanup(func() {
+		if t.Failed() {
+			for _, zone := range fixture.Zones() {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				logThreeZoneMetadata(t, ctx, fixture, zone)
+				cancel()
+			}
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		if err := fixture.Terminate(ctx); err != nil {
+			t.Errorf("cleanup RGW topology: %v", err)
+		}
+	})
+}
+
+func logThreeZoneMetadata(t *testing.T, ctx context.Context, fixture *multisite.Fixture, zone multisite.Zone) {
+	t.Helper()
+	if zone.Gateway != nil {
+		state, err := zone.Gateway.State(ctx)
+		if err == nil && state != nil {
+			t.Logf("post-failure gateway in %s: running=%t exit=%d oom=%t", zone.Name, state.Running, state.ExitCode, state.OOMKilled)
+		}
+	}
+	data, err := fixture.ZoneAdmin(ctx, zone.Name, "metadata", "sync", "status", "--format", "json")
+	var local struct {
+		Status struct {
+			Info struct {
+				Shards int    `json:"num_shards"`
+				Epoch  uint64 `json:"realm_epoch"`
+				State  string `json:"status"`
+			} `json:"info"`
+		} `json:"sync_status"`
+	}
+	if err != nil || json.Unmarshal(data, &local) != nil || local.Status.Info.State == "" {
+		t.Logf("post-failure local metadata unavailable in %s", zone.Name)
+		return
+	}
+	info := local.Status.Info
+	t.Logf("post-failure local metadata in %s: syncing=%t epoch=%d shards=%d", zone.Name, info.State == "sync", info.Epoch, info.Shards)
 }
 
 func rgwAssertSingleRegionPeriod(t *testing.T, ctx context.Context, fixture *multisite.Fixture, name string, expected []multisite.Zone, host bool) {
