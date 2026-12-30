@@ -21,8 +21,8 @@ import (
 )
 
 // cephFSAdmissionActor initializes a libcephfs client without mounting it
-// and publishes receipt 1 with its client ID, which is 0 until the mount, and
-// the FSID it was configured with. At the "mount" gate it mounts a root and
+// and publishes receipt 1 with its client ID, FSID and whether libcephfs
+// exposes the feature injection option. At the "mount" gate it mounts a root and
 // publishes receipt 2: with the errno of a refused mount, after which it shuts down and publishes
 // receipt 3 at once, or with its client address vector after it created the
 // listed directories. After "finish" it unmounts, shuts down and publishes
@@ -41,10 +41,13 @@ if keyring != "-":
 fs.conf_set("client_mount_timeout", "30")
 if asok != "-":
     fs.conf_set("admin_socket", asok)
+# conf_get returns None for ENOENT. The supported option defaults to "".
+option = "client_debug_inject_features"
+can_inject = fs.conf_get(option) is not None
 if features != "-":
-    fs.conf_set("client_debug_inject_features", features)
+    fs.conf_set(option, features)
 fs.init()
-publish(1, client=fs.get_instance_id(), fsid=fs.conf_get("fsid"))
+publish(1, client=fs.get_instance_id(), fsid=fs.conf_get("fsid"), can_inject_features=can_inject)
 gate("mount")
 try:
     fs.mount(mount_root=root.encode(), filesystem_name=name.encode())
@@ -251,6 +254,9 @@ func (h *cephFSAdmission) attempt(t *testing.T, ctx context.Context, label, user
 	a := &admissionAttempt{label: label}
 	a.run = startCephFSActor(t, ctx, h.cluster, h.client, cephFSAdmissionActor, h.fs.FilesystemName, workdir, user, keyring, root, asok, features, mkdirs)
 	a.init = a.run.Receipt(t, ctx, 1)
+	if a.init.CanInjectFeatures == nil || (features != "-" && !*a.init.CanInjectFeatures) {
+		t.Fatalf("%s: missing or inconsistent client_debug_inject_features evidence: %+v", label, a.init)
+	}
 	if found := h.processSessions(t, ctx, a); len(found) != 0 {
 		t.Fatalf("%s: PID %d has a session before it mounted: %+v", label, a.init.PID, found)
 	}
@@ -295,8 +301,7 @@ func (h *cephFSAdmission) processSessions(t *testing.T, ctx context.Context, a *
 	return found
 }
 
-// finish unmounts a mounted attempt and waits until its session is gone
-// without a blocklist entry for its address.
+// Finish lets the actor unmount and waits until its session is gone.
 func (h *cephFSAdmission) Finish(t *testing.T, ctx context.Context, a *admissionAttempt) cephFSActorReceipt {
 	t.Helper()
 	a.run.Open(t, ctx, "finish")
@@ -380,17 +385,17 @@ type cephFSFeature struct {
 //
 // Required features: a client of the image's release advertises every
 // feature that "fs feature ls" lists, so none can be required that it lacks.
-// The test makes a client that leaves one out with
-// client_debug_inject_features. Another feature is already required by an
+// When the client exposes client_debug_inject_features the test also makes
+// a client that leaves one out. Another feature is already required by an
 // outside command. session.OverrideRequiredFeatures of both owns only the
 // added one; the FSMap's "fs dump", read apart from the handle, shows both.
 // The requirement evicts the mounted session that lacks the feature and
 // blocklists it, refuses its next mount with EPERM and still admits an
 // ordinary client. Restore removes only the owned bit, keeps the outside one
 // and the eviction's blocklist entry, and a client without the feature
-// mounts again. A second handle whose feature is removed outside it refuses
-// Restore with ErrInvalidRequest and no change, then restores once the
-// feature is required again.
+// mounts again. Even without injection the test checks ordinary admission
+// and ownership, including that an outside removal permanently displaces
+// the handle even after a replacement requires the feature again.
 func testCephFSSessionAdmission(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
 	defer cancel()
@@ -628,9 +633,12 @@ func testCephFSSessionAdmission(t *testing.T) {
 		t.Fatalf("required_client_features after the outside add: %v", before)
 	}
 	inject := strings.Join(bits, ",")
-	lagging := h.attempt(t, ctx, "lagging", "admin", "-", "/", "-", inject, "")
-	if advertised, err := featureBits(lagging.session); lagging.mounted.Errno != 0 || err != nil || advertised != lacking {
-		t.Fatalf("client without %s: %+v session %+v (%v)", feature, lagging.mounted, lagging.session, err)
+	var lagging *admissionAttempt
+	if *admin.init.CanInjectFeatures {
+		lagging = h.attempt(t, ctx, "lagging", "admin", "-", "/", "-", inject, "")
+		if advertised, err := featureBits(lagging.session); lagging.mounted.Errno != 0 || err != nil || advertised != lacking {
+			t.Fatalf("client without %s: %+v session %+v (%v)", feature, lagging.mounted, lagging.session, err)
+		}
 	}
 	requirement, err := cephfssession.OverrideRequiredFeatures(ctx, fs, preexisting, feature)
 	if requirement != nil {
@@ -665,24 +673,27 @@ func testCephFSSessionAdmission(t *testing.T) {
 	if err != nil || len(observed) != 2 || !slices.Contains(observed, cephfssession.Feature{Bit: required, Name: feature}) {
 		t.Fatalf("RequiredFeatures %+v, %v", observed, err)
 	}
-	// The MDS evicts the mounted session that lacks the feature, and with
-	// the default mds_session_blocklist_on_evict blocklists its address.
-	h.waitSessionGone(t, ctx, lagging)
-	if !h.blocklisted(t, ctx, lagging) || !h.clusterLogContains(t, ctx, "missing required features") {
-		t.Fatalf("client without %s left without a blocklist entry or eviction warning", feature)
+	if lagging != nil {
+		// The MDS evicts the mounted session that lacks the feature, and with
+		// the default mds_session_blocklist_on_evict blocklists its address.
+		h.waitSessionGone(t, ctx, lagging)
+		if !h.blocklisted(t, ctx, lagging) || !h.clusterLogContains(t, ctx, "missing required features") {
+			t.Fatalf("client without %s left without a blocklist entry or eviction warning", feature)
+		}
+		closed := h.Finish(t, ctx, lagging)
+		t.Logf("client.%d advertising %s evicted and blocklisted (unmount errno %d)", lagging.mounted.Client, lagging.session.Metadata.Features.Bits, closed.CloseErrno)
 	}
-	lagging.run.Open(t, ctx, "finish")
-	laggingClosed := lagging.run.Receipt(t, ctx, 3)
-	lagging.run.Wait(t, ctx)
 
 	ordinary := h.attempt(t, ctx, "ordinary", "admin", "-", "/", "-", "-", "")
 	if ordinary.mounted.Errno != 0 {
 		t.Fatalf("ordinary client refused with %s required: %+v", feature, ordinary.mounted)
 	}
 	h.Finish(t, ctx, ordinary)
-	refused := h.attempt(t, ctx, "lacking", "admin", "-", "/", "-", inject, "")
-	if refused.mounted.Errno != 1 || !h.clusterLogContains(t, ctx, "lacks required features") {
-		t.Fatalf("client without %s while it is required: %+v, want EPERM and a rejection warning", feature, refused.mounted)
+	if lagging != nil {
+		refused := h.attempt(t, ctx, "lacking", "admin", "-", "/", "-", inject, "")
+		if refused.mounted.Errno != 1 || !h.clusterLogContains(t, ctx, "lacks required features") {
+			t.Fatalf("client without %s while it is required: %+v, want EPERM and a rejection warning", feature, refused.mounted)
+		}
 	}
 
 	if err := requirement.Restore(ctx); err != nil {
@@ -695,14 +706,19 @@ func testCephFSSessionAdmission(t *testing.T) {
 	if restored := requiredOf(t, ctx, cluster, fs.FilesystemName, rank.GID); !maps.Equal(restored, before) {
 		t.Fatalf("required_client_features %v after Restore, %v before the override", restored, before)
 	}
-	readmitted := h.attempt(t, ctx, "readmitted", "admin", "-", "/", "-", inject, "")
-	if readmitted.mounted.Errno != 0 {
-		t.Fatalf("client without %s refused after the requirement was restored: %+v", feature, readmitted.mounted)
-	}
-	h.Finish(t, ctx, readmitted)
-	// The evicted address stays blocklisted: Restore restores the policy only.
-	if !h.blocklisted(t, ctx, lagging) {
-		t.Fatalf("the blocklist entry of the evicted client went away with the requirement")
+	if lagging != nil {
+		readmitted := h.attempt(t, ctx, "readmitted", "admin", "-", "/", "-", inject, "")
+		if advertised, err := featureBits(readmitted.session); readmitted.mounted.Errno != 0 || err != nil || advertised != lacking {
+			t.Fatalf("client without %s after Restore: %+v session %+v (%v)", feature, readmitted.mounted, readmitted.session, err)
+		}
+		h.Finish(t, ctx, readmitted)
+		// The evicted address stays blocklisted: Restore restores the policy only.
+		if !h.blocklisted(t, ctx, lagging) {
+			t.Fatalf("the blocklist entry of the evicted client went away with the requirement")
+		}
+		t.Logf("client without %s refused EPERM while required, client.%d readmitted after Restore", feature, readmitted.mounted.Client)
+	} else {
+		t.Log("libcephfs lacks client_debug_inject_features; reduced-feature eviction, refusal and readmission not exercised")
 	}
 
 	// Outside removal permanently displaces this handle.
@@ -750,12 +766,12 @@ func testCephFSSessionAdmission(t *testing.T) {
 		"client.%d (PID %d, no session before mount) session open from %s to %s at client mdsmap %d, features %s; "+
 		"renew seq %d->%d in %s with cap_ttl=last_renew+30s; unmount closed it without blocklist; "+
 		"restricted client.%d mounted /admitted, / and /other refused EPERM without a session; "+
-		"%s (bit %d) required by the override next to %s at mdsmap %d: client.%d advertising %s evicted and blocklisted (unmount errno %d), ordinary client.%d admitted, a client without it refused EPERM, readmitted client.%d after Restore, which kept %s; an outside removal refused Restore",
+		"%s (bit %d) required by the override next to %s at mdsmap %d: ordinary client.%d admitted, Restore kept %s; an outside removal refused Restore",
 		fsid, fs.FilesystemName, rank.FilesystemID, rank.FSMapEpoch, rank.MDSMapEpoch, rank.Name, rank.GID, rank.Addrs, monV2, addresses.MonMapEpoch,
 		admin.mounted.Client, admin.init.PID, admin.session.Entity.Addr, own.Sessions[0].Addrs.Addrvec, own.MDSMapEpoch, admin.session.Metadata.Features.Bits,
 		first.RenewSeq, last.RenewSeq, renewed.Elapsed.Round(time.Second),
 		admitted.mounted.Client,
-		feature, required, preexisting, mdsmapEpoch, lagging.mounted.Client, lagging.session.Metadata.Features.Bits, laggingClosed.CloseErrno, ordinary.mounted.Client, readmitted.mounted.Client, preexisting)
+		feature, required, preexisting, mdsmapEpoch, ordinary.mounted.Client, preexisting)
 }
 
 // requiredOf reads the required_client_features of filesystem from the
