@@ -13,17 +13,17 @@ Written by `.github/scripts/periodic.py`. Runs are per test.
 | 20.2.6 pruned | 0 of 401 | 0 | 0 | never | none |
 | 20.2.6 upstream | 0 of 401 | 0 | 0 | never | none |
 | 20.2.5 pruned | 0 of 401 | 0 | 0 | never | none |
-| 20.2.5 upstream | 0 of 401 | 0 | 0 | never | none |
+| 20.2.5 upstream | 30 of 401 | 0 | 1 | 2026-12-30 | none |
 | 20.2.4 pruned | 0 of 401 | 0 | 0 | never | none |
 | 20.2.4 upstream | 0 of 401 | 0 | 0 | never | none |
 | 20.2.3 pruned | 0 of 401 | 0 | 0 | never | none |
 | 20.2.3 upstream | 0 of 401 | 0 | 0 | never | none |
 | 20.2.2 pruned | 0 of 401 | 0 | 0 | never | none |
-| 20.2.2 upstream | 0 of 401 | 0 | 0 | never | none |
+| 20.2.2 upstream | 30 of 401 | 0 | 1 | 2026-12-30 | none |
 | 20.2.1 pruned | 0 of 401 | 0 | 0 | never | none |
 | 20.2.1 upstream | 0 of 401 | 0 | 0 | never | none |
 | 20.2.0 pruned | 0 of 401 | 0 | 0 | never | none |
-| 20.2.0 upstream | 0 of 401 | 0 | 0 | never | none |
+| 20.2.0 upstream | 30 of 401 | 0 | 1 | 2026-12-30 | none |
 | 19.2.8 pruned | 0 of 401 | 0 | 0 | never | none |
 | 19.2.8 upstream | 0 of 401 | 0 | 0 | never | none |
 | 19.2.7 pruned | 30 of 401 | 0 | 1 | 2026-12-29 | none |
@@ -35,7 +35,7 @@ Written by `.github/scripts/periodic.py`. Runs are per test.
 | 19.2.4 pruned | 30 of 401 | 0 | 1 | 2026-12-29 | none |
 | 19.2.4 upstream | 0 of 401 | 0 | 0 | never | none |
 | 19.2.3 pruned | 0 of 401 | 0 | 0 | never | none |
-| 19.2.3 upstream | 0 of 401 | 0 | 0 | never | none |
+| 19.2.3 upstream | 30 of 401 | 0 | 1 | 2026-12-30 | none |
 | 19.2.2 pruned | 0 of 401 | 0 | 0 | never | none |
 | 19.2.2 upstream | 0 of 401 | 0 | 0 | never | none |
 | 19.2.1 pruned | 0 of 401 | 0 | 0 | never | none |
@@ -54,7 +54,7 @@ Written by `.github/scripts/periodic.py`. Runs are per test.
 | 18.2.4 upstream | 0 of 401 | 0 | 0 | never | none |
 | 18.2.2 pruned | 0 of 401 | 0 | 0 | never | none |
 | 18.2.2 upstream | 0 of 401 | 0 | 0 | never | none |
-| 18.2.1 pruned | 0 of 401 | 0 | 0 | never | none |
+| 18.2.1 pruned | 30 of 401 | 0 | 1 | 2026-12-30 | none |
 | 18.2.1 upstream | 0 of 401 | 0 | 0 | never | none |
 | 18.2.0 pruned | 30 of 401 | 0 | 1 | 2026-12-29 | TestCephFSClientKilledDuringUnsafeRequest, TestCephFSJournaledRenameAcrossMDSCrash |
 | 18.2.0 upstream | 0 of 401 | 0 | 0 | never | none |
@@ -70,7 +70,7 @@ Written by `.github/scripts/periodic.py`. Runs are per test.
 | 17.2.4 upstream | 0 of 401 | 0 | 0 | never | none |
 | 17.2.3 pruned | 0 of 401 | 0 | 0 | never | none |
 | 17.2.3 upstream | 0 of 401 | 0 | 0 | never | none |
-| 17.2.2 pruned | 0 of 401 | 0 | 0 | never | none |
+| 17.2.2 pruned | 30 of 401 | 0 | 1 | 2026-12-30 | TestCephFSPins, TestCephFSRetainedSnapshotAndMetadataRecipe, TestFixtureConfig, TestRGWPlacementRealmStorageClasses |
 | 17.2.2 upstream | 0 of 401 | 0 | 0 | never | none |
 | 17.2.1 pruned | 0 of 401 | 0 | 0 | never | none |
 | 17.2.1 upstream | 0 of 401 | 0 | 0 | never | none |

@@ -1,4 +1,186 @@
 {
+ "17.2.2 pruned": {
+  "TestCephFSJournalHeaderRestore": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 53
+  },
+  "TestCephFSLateReconnect": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 117
+  },
+  "TestCephFSPins": {
+   "last": "2026-12-30",
+   "result": "fail",
+   "runs": 1,
+   "seconds": 93
+  },
+  "TestCephFSRetainedSnapshotAndMetadataRecipe": {
+   "last": "2026-12-30",
+   "result": "fail",
+   "runs": 1,
+   "seconds": 70
+  },
+  "TestCephFSSessionAdmission": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 81
+  },
+  "TestCephFSUnsafeRequestWindow": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 52
+  },
+  "TestConsumerEvidenceIPCFixture": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 115
+  },
+  "TestCrashMetadata": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 21
+  },
+  "TestECBelowKTemporaryUnavailability": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 91
+  },
+  "TestFiveMonitorQuorumAndNetworkRecovery": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 104
+  },
+  "TestFixtureConfig": {
+   "last": "2026-12-30",
+   "result": "fail",
+   "runs": 1,
+   "seconds": 533
+  },
+  "TestIOLimitNativeOwnership": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 20
+  },
+  "TestManagerWatchReportsFailoverAndServiceAdvertisement": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 122
+  },
+  "TestMessengerClientProfileManagerMonClients": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 194
+  },
+  "TestMultiClusterCephFSMirrorDirectoryWatch": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 225
+  },
+  "TestMultiClusterCephFSPeerRemovalDrain": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 588
+  },
+  "TestMultiClusterMonitorBootstrapRefresh": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 1003
+  },
+  "TestMultiClusterNoInitialMirrorDaemons": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 970
+  },
+  "TestMultiClusterRGWMetadataReadinessDuringDataPeerCut": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 172
+  },
+  "TestNoInitialMDSTopology": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 105
+  },
+  "TestOSDReplicationPeerPathCut": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 107
+  },
+  "TestPreflightRGWMetadataImage": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 45
+  },
+  "TestRBDMessengerSecureDefaultMix": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 262
+  },
+  "TestRGWPlacementRealmStorageClasses": {
+   "last": "2026-12-30",
+   "result": "fail",
+   "runs": 1,
+   "seconds": 134
+  },
+  "TestRGWRadosReceipt": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 86
+  },
+  "TestRGWRateLimitOverride": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 54
+  },
+  "TestRGWWebIdentity": {
+   "last": "2026-12-30",
+   "result": "skip",
+   "runs": 1,
+   "seconds": 0
+  },
+  "TestSiteReplication": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 673
+  },
+  "TestSiteTermination": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 27
+  },
+  "TestTargetedCommandRecipe": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 70
+  }
+ },
  "17.2.6 pruned": {
   "TestAuthCiphersWithoutKeyTypeOption": {
    "last": "2026-12-29",
@@ -361,6 +543,188 @@
    "result": "pass",
    "runs": 1,
    "seconds": 210
+  }
+ },
+ "18.2.1 pruned": {
+  "TestBlueStoreLogicalCapacity": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 309
+  },
+  "TestCanceledClusterDiagnostics": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 13
+  },
+  "TestCephFSFlockAcrossMDSFailover": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 50
+  },
+  "TestCephFSLiveByteQuota": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 43
+  },
+  "TestCephFSLiveSnapRealmGate": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 42
+  },
+  "TestCephFSMDSWatchReportsTakeoverAndRestoredStandby": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 50
+  },
+  "TestCephFSMessengerSecureDefaultMix": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 242
+  },
+  "TestCephFSPausedClientEviction": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 298
+  },
+  "TestECFourTwoAdmissionBoundaries": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 143
+  },
+  "TestHostNetworkRBDMirrorDaemonTopology": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 159
+  },
+  "TestManagerPrometheusExporter": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 114
+  },
+  "TestMultiClusterCephFSDirectoryAdditionIntent": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 895
+  },
+  "TestMultiClusterCephFSOriginalProcessQuiescenceRecovery": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 1326
+  },
+  "TestMultiClusterRBDFailback": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 119
+  },
+  "TestMultiClusterRBDMirrorScopeAndNamespaces": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 497
+  },
+  "TestMultiClusterRBDSnapshotFanout": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 106
+  },
+  "TestNetworkDirectionAndPhase": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 37
+  },
+  "TestNetworkPacketFaultsIPv6": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 51
+  },
+  "TestOSDExternalPurgeRelease": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 139
+  },
+  "TestOSDHeartbeatFailure": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 75
+  },
+  "TestOSDUnfoundObjectReceipt": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 198
+  },
+  "TestOSDWatchReportsOwnedOSDStopAndRestart": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 32
+  },
+  "TestPartialClusterDiagnostics": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 0
+  },
+  "TestPreflightDashboardImageCancellationReleasesFixture": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 2
+  },
+  "TestRBDAbsenceObservations": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 23
+  },
+  "TestRBDLifecycle": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 41
+  },
+  "TestRGWMessengerV2Sessions": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 25
+  },
+  "TestRGWMinimalS3Recipe": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 28
+  },
+  "TestRegionalZoneAttachmentDrift": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 12
+  },
+  "TestRegionalZonePoolAndVolumeMonitor": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 76
   }
  },
  "18.2.7 pruned": {
@@ -727,6 +1091,188 @@
    "seconds": 59
   }
  },
+ "19.2.3 upstream": {
+  "TestBootstrapFailureCleanup": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 1
+  },
+  "TestCephFSDentryLeaseRecall": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 130
+  },
+  "TestCephFSMessengerKeepalive": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 77
+  },
+  "TestCephFSMultiActiveStandbyFailoverAndFilesystems": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 82
+  },
+  "TestCephFSRetainedClientAcrossStandbyTakeover": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 103
+  },
+  "TestCephFSSnapMessages": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 45
+  },
+  "TestCephFSStandbyReplayFailover": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 151
+  },
+  "TestClientKeyReplacement": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 117
+  },
+  "TestClockOffsetMonitors": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 125
+  },
+  "TestHostNetworkRGWThreeZoneTopology": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 271
+  },
+  "TestImmutableObjectCache": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 33
+  },
+  "TestMGRImageOfficialSlot": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 111
+  },
+  "TestMessengerCompressionReceipt": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 64
+  },
+  "TestMessengerFaultInjection": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 307
+  },
+  "TestMultiClusterCephFSMirrorDaemonRebalanceTopology": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 461
+  },
+  "TestMultiClusterRGWRealmDocument": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 76
+  },
+  "TestMultiClusterRGWZoneLinkPathCut": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 139
+  },
+  "TestNativeCommandInput": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 11
+  },
+  "TestOSDAbruptWriteRetainedStore": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 54
+  },
+  "TestOSDOfflineGrowth": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 251
+  },
+  "TestPoolPolicies": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 223
+  },
+  "TestPostTestDeepScrub": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 80
+  },
+  "TestRBDLayoutReceipt": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 31
+  },
+  "TestRBDMirrorDocument": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 229
+  },
+  "TestRGWAdminRecordsAndRateLimit": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 101
+  },
+  "TestRGWPlacementStorageClasses": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 85
+  },
+  "TestRecoverableBridgeEndpointIdentity": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 12
+  },
+  "TestRegionalZoneLeaseOwnership": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 12
+  },
+  "TestScratchTmpfsAttachedOSD": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 203
+  },
+  "TestSeparateIPv6ClusterNetworksAndInterruptions": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 72
+  }
+ },
  "19.2.4 pruned": {
   "TestBlockDeviceControlSupervision": {
    "last": "2026-12-29",
@@ -1089,6 +1635,552 @@
    "result": "pass",
    "runs": 1,
    "seconds": 23
+  }
+ },
+ "20.2.0 upstream": {
+  "TestCephFSClientMDSPathCut": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 185
+  },
+  "TestCephFSFlockContention": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 41
+  },
+  "TestCephFSMDSReadOnlyFaultAndReplacement": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 53
+  },
+  "TestCephFSRefusalConditions": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 114
+  },
+  "TestCephFSScheduleCreationTimestampResolution": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 53
+  },
+  "TestConcurrentRecoverableBridges": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 2
+  },
+  "TestDashboardRGWGateway": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 311
+  },
+  "TestFilesystemExhaustion": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 85
+  },
+  "TestFixtureConfigRegions": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 236
+  },
+  "TestHostNetworkRGWMultisite": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 218
+  },
+  "TestHostNetworkRGWPlacementStorageClasses": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 169
+  },
+  "TestHostNetworkRGWZonegroupsAndRemovalTopology": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 410
+  },
+  "TestIOLimitRestoreAfterSupervisorDeath": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 15
+  },
+  "TestMessengerClientProfileSecure": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 212
+  },
+  "TestMessengerClientProfileUnreachableMonitor": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 258
+  },
+  "TestMultiClusterCephFSSnapshotMirrorAndBackup": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 235
+  },
+  "TestMultiClusterRBDMirrorWatch": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 216
+  },
+  "TestMultiClusterRBDSnapshotMirror": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 81
+  },
+  "TestMultiClusterRGWSyncWatchSamePeriodCommit": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 174
+  },
+  "TestNetworkBandwidthSevere": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 69
+  },
+  "TestOSDPeeringMessages": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 213
+  },
+  "TestOSDPolicies": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 187
+  },
+  "TestPreflightIOLimit": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 0
+  },
+  "TestRBDMirrorBandwidthCatchUp": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 177
+  },
+  "TestRBDRunPoolSelection": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 41
+  },
+  "TestRGWS3": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 44
+  },
+  "TestRGWUserPlacementPolicy": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 107
+  },
+  "TestRGWVersionReceipt": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 96
+  },
+  "TestStoppedMDSRetirementTopology": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 205
+  },
+  "TestVerificationJSONFileNativeReceipt": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 27
+  }
+ },
+ "20.2.2 upstream": {
+  "TestAbandonedHeldNativeReply": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 116
+  },
+  "TestCPULimitThrottlesALiveOSD": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 55
+  },
+  "TestCephFSCapabilityHandoff": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 48
+  },
+  "TestCephFSLiveQuota": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 38
+  },
+  "TestCephFSMirrorDocument": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 284
+  },
+  "TestCephFSSubvolumeClientAuthorization": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 355
+  },
+  "TestManagerPrometheusIndependentScraper": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 147
+  },
+  "TestMessengerClientProfileManagerTransition": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 76
+  },
+  "TestMultiClusterRBDMirrorDaemonTopology": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 99
+  },
+  "TestNetworkDelay": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 70
+  },
+  "TestNoInitialOSDTopology": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 84
+  },
+  "TestOSDVolumeStorageTopology": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 134
+  },
+  "TestPoolPGPrimaryOverrideServesKnownBytesAndRestores": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 105
+  },
+  "TestRADOSMutationOutcomes": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 54
+  },
+  "TestRADOSPoolCases": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 156
+  },
+  "TestRBDAutomaticSnapshotSchedule": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 356
+  },
+  "TestRBDNamespaces": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 147
+  },
+  "TestRBDSparseReadReceipt": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 62
+  },
+  "TestRGWBucketNotifications": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 143
+  },
+  "TestRGWOwnedRole": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 95
+  },
+  "TestRGWS3KeyRotation": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 33
+  },
+  "TestRGWStableEndpoint": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 34
+  },
+  "TestRGWTLSReplacement": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 123
+  },
+  "TestRGWTenantsAndAccounts": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 96
+  },
+  "TestRGWTopology": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 166
+  },
+  "TestRegionalZoneMonitorStartFailure": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 28
+  },
+  "TestRegionalZoneRouteOwnership": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 18
+  },
+  "TestScrubInconsistency": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 104
+  },
+  "TestStretchModeSiteOutage": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 353
+  },
+  "TestStretchModeTopologyChanges": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 234
+  }
+ },
+ "20.2.5 upstream": {
+  "TestAuthCiphersAndTicketLifetimes": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 32
+  },
+  "TestCephFSOSDFullRetainedClient": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 116
+  },
+  "TestCephFSRemovalKeepsSurvivorAffinity": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 94
+  },
+  "TestCephFSSnapshotSchedule": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 421
+  },
+  "TestCephFSUnsafeRequestReplay": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 48
+  },
+  "TestClientRevocation": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 282
+  },
+  "TestClusterDiagnostics": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 147
+  },
+  "TestDaemonProcessLog": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 13
+  },
+  "TestDualStackSeparateClusterNetwork": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 22
+  },
+  "TestHostNetworkDaemonAddresses": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 62
+  },
+  "TestHostNetworkMultiClusterRGWOwnedSyncPolicy": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 492
+  },
+  "TestHostNetworkRGWTenantsAndAccounts": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 79
+  },
+  "TestIPv6Listeners": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 113
+  },
+  "TestMDSRecoveryAfterReduction": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 75
+  },
+  "TestMGRRuntimeRestoration": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 50
+  },
+  "TestMessengerClientProfileAddressFamilies": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 140
+  },
+  "TestMessengerClientProfileDelayedManagers": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 53
+  },
+  "TestMultiClusterCephFSOriginalProcessQuiescence": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 1222
+  },
+  "TestNetworkBandwidth": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 55
+  },
+  "TestNetworkDelayPeerIPv6": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 26
+  },
+  "TestOSDFullRatios": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 189
+  },
+  "TestOSDFullnessBarrierDuringBackfill": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 155
+  },
+  "TestOSDMinSizeBoundaryDuringRecovery": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 132
+  },
+  "TestOSDRemovalLifecycle": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 118
+  },
+  "TestOverrideWaitsForNativeMutationCompletion": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 23
+  },
+  "TestPoolPGReportedBoundaries": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 83
+  },
+  "TestPreflightRoleImages": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 74
+  },
+  "TestRADOSCompoundTupleNoFault": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 19
+  },
+  "TestRGWBrokerNotifications": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 242
+  },
+  "TestRGWZoneIngress": {
+   "last": "2026-12-30",
+   "result": "pass",
+   "runs": 1,
+   "seconds": 51
   }
  }
 }
