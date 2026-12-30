@@ -18,6 +18,24 @@ type threeZoneLogGateway struct {
 	readWithDeadline bool
 }
 
+func TestThreeZoneLocalGETSummary(t *testing.T) {
+	for _, tc := range []struct {
+		exit         int
+		result, want string
+	}{
+		{0, "83 403", "curl_exit=0 wrote=true http=403"},
+		{28, "83 000", "curl_exit=28 wrote=true http=000"},
+		{7, "0 000", "curl_exit=7 wrote=false http=000"},
+		{127, "", "probe unavailable"},
+		{0, "83 200\nprivate-output", "probe unavailable"},
+		{0, "83 20", "probe unavailable"},
+	} {
+		if got := threeZoneProbeSummary(tc.exit, tc.result); got != tc.want {
+			t.Fatalf("probe summary = %q, want %q", got, tc.want)
+		}
+	}
+}
+
 func (*threeZoneLogGateway) State(context.Context) (*container.State, error) {
 	return &container.State{Running: true}, nil
 }
