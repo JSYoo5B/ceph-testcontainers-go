@@ -111,6 +111,9 @@ tag.
 When testing an [encrypted RBD clone](rbd.md#preparing-for-client-features), check that formatting the child succeeds before assessing flattening.
 RGW policy deletion returns HTTP 200 and notification samples cannot use
 `topic dump`.
+Quincy rejects `CreateTopic` over HTTP when the notification endpoint includes credentials.
+It returns `InvalidInput` and logs the transport reason.
+The `rgw_allow_notification_secrets_in_cleartext` option is available from Reef.
 
 Support is established on the patch each row names: the repository's
 continuous integration runs its test suites on 20.2.6, 21.2.2 and 19.2.8 (see

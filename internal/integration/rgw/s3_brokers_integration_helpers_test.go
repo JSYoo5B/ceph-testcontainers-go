@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -139,29 +140,40 @@ func transportRefusals(lines []string) int {
 	return count
 }
 
-func topicTransportRefused(body []byte, detailed bool, newRefusals int) bool {
+func topicTransportRefused(body []byte, code string, detailed bool, newRefusals int) bool {
+	decoder := xml.NewDecoder(bytes.NewReader(body))
+	decode := func(response any) bool {
+		return decoder.Decode(response) == nil && len(bytes.TrimSpace(body[decoder.InputOffset():])) == 0
+	}
 	type topicError struct {
-		Code    string
-		Message string
+		Code    []string
+		Message []string
 	}
 	if detailed {
 		var response struct {
 			XMLName xml.Name `xml:"ErrorResponse"`
-			Error   topicError
+			Error   []topicError
 		}
-		return xml.Unmarshal(body, &response) == nil && response.Error.Code == "InvalidArgument" &&
-			response.Error.Message == topicTransportMessage
+		if !decode(&response) || len(response.Error) != 1 {
+			return false
+		}
+		e := response.Error[0]
+		return slices.Equal(e.Code, []string{code}) && slices.Equal(e.Message, []string{topicTransportMessage})
 	}
 	var response struct {
 		XMLName xml.Name `xml:"Error"`
 		topicError
 	}
-	return xml.Unmarshal(body, &response) == nil && response.Code == "InvalidArgument" &&
-		response.Message == "" && newRefusals == 1
+	return newRefusals == 1 && decode(&response) && slices.Equal(response.Code, []string{code}) &&
+		(len(response.Message) == 0 || slices.Equal(response.Message, []string{""}))
 }
 
 func (b eventBroker) requireTransportRefusal(t *testing.T, ctx context.Context, c *ceph.Container, g *rgw.Gateway, s harness.S3HTTPClient) {
 	t.Helper()
+	code := "InvalidArgument"
+	if !harness.CapabilitySupported(t, ctx, c, harness.CapabilityRGWTopicInvalidArgument) {
+		code = "InvalidInput"
+	}
 	detailed := harness.CapabilitySupported(t, ctx, c, harness.CapabilityRGWTopicTransportMessage)
 	before := 0
 	if !detailed {
@@ -181,10 +193,10 @@ func (b eventBroker) requireTransportRefusal(t *testing.T, ctx context.Context, 
 			time.Sleep(100 * time.Millisecond)
 		}
 	}
-	if !topicTransportRefused(body, detailed, fresh) {
-		t.Fatalf("CreateTopic: HTTP 400 (%d bytes), expected InvalidArgument for cleartext credentials (response detail required=%t, new transport refusals=%d)", len(body), detailed, fresh)
+	if !topicTransportRefused(body, code, detailed, fresh) {
+		t.Fatalf("CreateTopic: HTTP 400 (%d bytes), expected %s for cleartext credentials (response detail required=%t, new transport refusals=%d)", len(body), code, detailed, fresh)
 	}
-	t.Logf("CreateTopic: HTTP 400 InvalidArgument (%d bytes), secure transport reason in response=%t, new log refusals checked=%d", len(body), detailed, fresh)
+	t.Logf("CreateTopic: HTTP 400 %s (%d bytes), secure transport reason in response=%t, new log refusals checked=%d", code, len(body), detailed, fresh)
 }
 
 func (b eventBroker) topic(t *testing.T, ctx context.Context, s harness.S3HTTPClient, name string, persistent bool) string {
@@ -304,6 +316,10 @@ func testBrokerNotifications(t *testing.T, host bool) {
 			b := startBroker(t, ctx, c, host, kind)
 			if kind == "rabbit" {
 				b.requireTransportRefusal(t, ctx, c, g, s)
+				if !harness.CapabilitySupported(t, ctx, c, harness.CapabilityRGWNotificationCleartext) {
+					t.Log("RabbitMQ delivery requires opting in to endpoint credentials over HTTP, which this gateway does not support")
+					return
+				}
 				serviceSetting(t, ctx, c, "rgw_allow_notification_secrets_in_cleartext", "true")
 				restartNotificationGateway(t, ctx, g, &s)
 			}
