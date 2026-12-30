@@ -56,7 +56,14 @@ func rbdReceiverQuery(ctx context.Context, operation string, native error) error
 			causes = append(causes, cause)
 		}
 	}
-	return &rbdReceiverObservationError{message: operation + " failed", cause: clusterutil.Quiet(errors.Join(causes...), native)}
+	message := operation + " failed"
+	switch {
+	case errors.Is(native, ceph.ErrNativeCommandIncomplete):
+		message += ": native command incomplete"
+	case len(causes) > 0:
+		message += ": " + causes[0].Error()
+	}
+	return &rbdReceiverObservationError{message: message, cause: clusterutil.Quiet(errors.Join(causes...), native)}
 }
 
 // canonicalRBDUUID reports whether value is a non-nil UUID in its canonical
@@ -128,18 +135,17 @@ func (r *rbdReceiverPeer) checkClusterFSIDs(ctx context.Context, pair *rbdMirror
 	if ids == nil || ids.sourceCluster != pair.config.Source || ids.destinationCluster != pair.config.Destination || !canonicalRBDUUID(ids.source) || !canonicalRBDUUID(ids.destination) || ids.source == ids.destination {
 		return rbdReceiverGuard("RBD original cluster identities are not confirmed")
 	}
-	for _, site := range []struct {
+	sites := [2]struct {
 		client testcontainers.Container
 		fsid   string
-	}{{pair.sourceClient, ids.source}, {pair.destinationClient, ids.destination}} {
+	}{{pair.sourceClient, ids.source}, {pair.destinationClient, ids.destination}}
+	return checkRBDSites(func(i int) error {
+		site := sites[i]
 		if site.client == nil {
 			return rbdReceiverGuard("RBD owned setup client is unavailable")
 		}
-		if err := readRBDReceiverFSID(ctx, site.client, site.fsid); err != nil {
-			return err
-		}
-	}
-	return nil
+		return readRBDReceiverFSID(ctx, site.client, site.fsid)
+	})
 }
 
 // decodeRBDReceiverPeers reads the peers of a mirrored pool policy: each

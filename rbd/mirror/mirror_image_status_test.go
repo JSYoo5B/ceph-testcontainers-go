@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
@@ -263,6 +264,47 @@ func TestRBDMirrorImageStatusSchemaFailsClosed(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestRBDImageReceiverQueryFailure(t *testing.T) {
+	for _, tc := range []struct {
+		command, read string
+	}{
+		{"fsid", "cluster identity"},
+		{"osd", "pool identity"},
+		{"mirror", "namespace policy"},
+	} {
+		t.Run(tc.read, func(t *testing.T) {
+			link, _, destination, _ := newRBDImageStatusFixture(t, ModeJournal, "", "")
+			// Fail only after the image reported up+replaying.
+			destination.statusHook = func(c *rbdImageStatusFixture) {
+				c.execError = func(args []string) error {
+					if slices.Contains(args, tc.command) {
+						return fmt.Errorf("private marker: %w", ceph.ErrNativeCommandIncomplete)
+					}
+					return nil
+				}
+			}
+			status, err := link.ImageStatus(t.Context(), "volume")
+			if status.ReplayReady || status.State != "up+replaying" || err == nil || IsObservationGuard(err) ||
+				!strings.Contains(err.Error(), "destination") || !strings.Contains(err.Error(), tc.read) ||
+				!strings.Contains(err.Error(), "incomplete") || strings.Contains(err.Error(), "private marker") {
+				t.Fatalf("receiver query lost its scope or exposed native output: %+v %v", status, err)
+			}
+		})
+	}
+}
+
+func TestRBDImageConcurrentGuard(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		link, source, destination, _ := newRBDImageStatusFixture(t, ModeJournal, "", "")
+		source.execError = func([]string) error { return errors.New("unavailable") }
+		destination.poolID++
+		status, err := link.WaitReplayReady(t.Context(), "volume")
+		if status.ReplayReady || !IsObservationGuard(err) || errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("source query failure hid destination pool replacement: %+v %v", status, err)
+		}
+	})
 }
 
 func TestRBDMirrorImageStatusStaleNativeUpDoesNotImplyLiveReceiver(t *testing.T) {
