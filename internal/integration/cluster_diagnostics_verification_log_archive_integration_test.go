@@ -36,7 +36,7 @@ type archivedLogLine struct {
 }
 
 var (
-	archivedMonDown   = regexp.MustCompile(`cluster \[WRN\] Health check failed: 1 osds down \(OSD_DOWN\)`)
+	archivedMonDown   = regexp.MustCompile(`^(?:cluster )?\S+ mon\.a \(mon\.\d+\) \d+ : cluster (?:\[WRN\]|3) Health check failed: 1 osds down \(OSD_DOWN\)$`)
 	archivedMonBoot   = regexp.MustCompile(`log \[INF\] : osd\.0 \S+ boot$`)
 	archivedOSDWrong  = regexp.MustCompile(`wrongly marked me down`)
 	archivedOSDMarked = regexp.MustCompile(`log \[WRN\] : Monitor daemon marked osd\.0 down, but it is still running`)

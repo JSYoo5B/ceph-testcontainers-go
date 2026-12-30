@@ -654,12 +654,12 @@ from a marker inside its message:
 | `LogClusterSecurity` | a cluster log entry of severity `SEC` |
 | `LogClusterWarning` | a cluster log entry of severity `WRN` |
 
-The first match in this order decides. The cluster log kinds come only from
-the severity of an entry's own log envelope, in the two forms the pinned Ceph
-source prints (a daemon's `log_channel(<channel>) log [<PRIO>]` line and the
-MON's cluster log line), so an `INF` entry that quotes `[WRN]` is no event,
-and a line with a marker but no recognized envelope is a gap of the check,
-never a guessed event. The MON writes its cluster log line in pieces, and
+The first match in this order decides.
+Verification reads the priority from the daemon's `log_channel(<channel>) log [<PRIO>]` header or the MON's cluster log header.
+Some Reef builds print the MON priority as a bare number after the channel, with 0 through 4 corresponding to `DBG`, `INF`, `SEC`, `WRN` and `ERR` in that order.
+An `INF` entry that quotes `[WRN]` is no event.
+An unsupported numeric cluster priority or a severity marker without a recognized envelope leaves a gap.
+The MON can write its cluster log line in pieces, and
 its own daemon lines can land between the pieces of the header and split the
 entry over several lines; such an entry is joined again before it is
 classified, on a MON's standard error only, but a line split inside a message is not, since a message can

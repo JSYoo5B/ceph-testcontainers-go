@@ -23,6 +23,7 @@ func TestVerificationRestartNoDownWarning(t *testing.T) {
 		want bool
 	}{
 		{"delayed cluster warning", cluster + warning, true},
+		{"numeric cluster warning", "cluster 2026-10-26T10:00:02.000000+0000 mon.a (mon.0) 88 : cluster 3 " + warning, true},
 		{"daemon copy", daemon + warning, true},
 		{"unrelated warning", cluster + "Health check failed: 1 osds down (OSD_DOWN)", false},
 		{"additional flag", cluster + "Health check failed: nodown,noout flag(s) set (OSDMAP_FLAGS)", false},

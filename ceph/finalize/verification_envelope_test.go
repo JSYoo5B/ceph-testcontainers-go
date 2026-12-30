@@ -20,6 +20,7 @@ func clusterLogLine(prefixed bool, channel, priority, message string) string {
 // The classifier takes the severity from the structure of the supported log
 // envelopes and never from a marker inside a message.
 func TestClassifyVerificationLine(t *testing.T) {
+	const mon = "cluster 2026-10-24T01:02:03.123456+0000 client.admin (client.?) 0 : cluster "
 	tests := []struct {
 		name         string
 		line         string
@@ -37,6 +38,16 @@ func TestClassifyVerificationLine(t *testing.T) {
 		{"cluster log WRN", clusterLogLine(false, "cluster", "WRN", "sentinel"), LogClusterWarning, "cluster", "WRN", false},
 		{"prefixed cluster log WRN", clusterLogLine(true, "cluster", "WRN", "sentinel"), LogClusterWarning, "cluster", "WRN", false},
 		{"cluster log with an empty message", "2026-10-24T01:02:03.123456+0000 mon.a (mon.0) 17 : cluster [WRN]", LogClusterWarning, "cluster", "WRN", false},
+		{"numeric DBG", mon + "0 quotes [ERR]", "", "cluster", "DBG", false},
+		{"numeric INF", mon + "1 quotes [WRN]", "", "cluster", "INF", false},
+		{"numeric SEC", mon + "2 denied", LogClusterSecurity, "cluster", "SEC", false},
+		{"numeric WRN", mon + "3 quotes [SEC]", LogClusterWarning, "cluster", "WRN", false},
+		{"numeric ERR", mon + "4", LogClusterError, "cluster", "ERR", false},
+		{"unknown numeric", mon + "5 sentinel", "", "", "", true},
+		{"negative numeric", mon + "-1 quotes [ERR]", "", "", "", true},
+		{"numeric prefix", mon + "30 sentinel [WRN]", "", "", "", true},
+		{"channel mismatch", "audit " + strings.TrimPrefix(mon, "cluster ") + "3 sentinel", "", "", "", true},
+		{"numeric daemon", "2026-10-24T01:02:03.123+0000 7f3a 0 log_channel(cluster) log 3 : [WRN]", "", "", "", true},
 		// The cases of the issue: the message never decides the kind.
 		{"INF quoting WRN", daemonLogLine("cluster", "INF", "sentinel quotes [WRN]"), "", "cluster", "INF", false},
 		{"WRN quoting ERR", daemonLogLine("cluster", "WRN", "sentinel quotes [ERR]"), LogClusterWarning, "cluster", "WRN", false},
@@ -112,6 +123,8 @@ func TestVerificationRequiredWarningUsesTheStructuralSeverity(t *testing.T) {
 		{"INF quoting WRN", daemonLogLine("cluster", "INF", "sentinel quotes [WRN]"), VerificationUnexpected, 0, 0, ""},
 		{"INF", daemonLogLine("cluster", "INF", "sentinel"), VerificationUnexpected, 0, 0, ""},
 		{"cluster log INF quoting WRN", clusterLogLine(true, "cluster", "INF", "sentinel quotes [WRN]"), VerificationUnexpected, 0, 0, ""},
+		{"numeric INF quoting WRN", "cluster 2026-10-24T01:02:03.123456+0000 client.admin (client.?) 0 : cluster 1 sentinel quotes [WRN]", VerificationUnexpected, 0, 0, ""},
+		{"numeric WRN", "cluster 2026-10-24T01:02:03.123456+0000 client.admin (client.?) 0 : cluster 3 sentinel", VerificationClean, 1, 1, string(LogClusterWarning)},
 		{"cluster log WRN", clusterLogLine(true, "cluster", "WRN", "sentinel"), VerificationClean, 1, 1, string(LogClusterWarning)},
 		{"audit INF quoting WRN", clusterLogLine(true, "audit", "INF", "sentinel quotes [WRN]"), VerificationUnexpected, 0, 0, ""},
 	}
@@ -203,6 +216,15 @@ func TestVerificationUnsupportedEnvelopeIsAGap(t *testing.T) {
 			}
 		})
 	}
+	t.Run("unknown numeric priority without a marker", func(t *testing.T) {
+		fx := newVerifyFixture()
+		v := fx.activate(t)
+		fx.line("mon", 2*time.Minute, "cluster 2026-10-24T01:02:03.123456+0000 client.admin (client.?) 0 : cluster 5 sentinel")
+		report := fx.evaluate(t, v)
+		if report.Outcome != VerificationIncomplete || len(report.Logs.Findings) != 0 || !strings.Contains(gapReasons(report.Logs), "numeric cluster priority") {
+			t.Fatalf("outcome %s logs %+v", report.Outcome, report.Logs)
+		}
+	})
 	t.Run("alone it is incomplete", func(t *testing.T) {
 		fx := newVerifyFixture()
 		v := fx.activate(t)

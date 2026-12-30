@@ -508,14 +508,11 @@ func jsonFileRawLines(lines []string, ids []string) (map[string]jsonFileRaw, int
 				continue
 			}
 			raw := out[id]
-			match := rawDaemonEnvelope.FindStringSubmatch(text)
-			if match == nil {
-				match = rawClusterEnvelope.FindStringSubmatch(text)
-			}
+			priority := rawLogPriority(text)
 			switch {
-			case match != nil:
-				raw.Priorities[match[1]]++
-				raw.Stamps[match[1]] = append(raw.Stamps[match[1]], when.UTC())
+			case priority != "":
+				raw.Priorities[priority]++
+				raw.Stamps[priority] = append(raw.Stamps[priority], when.UTC())
 			case rawSeverityMarker.MatchString(text):
 				raw.Unrecognized++
 			default:

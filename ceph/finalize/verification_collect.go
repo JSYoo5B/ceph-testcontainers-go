@@ -478,8 +478,8 @@ type verificationLogRead struct {
 	restore *verificationDeinterleaver
 	blocks  evidence.KeyBlockFollower
 	// held are the lines of the window, kept until the end of the read.
-	held                  []verificationHeldLine
-	outside, unrecognized int
+	held                                  []verificationHeldLine
+	outside, unrecognized, invalidNumeric int
 }
 
 func newVerificationLogRead(target verificationTarget, tty bool, start, end time.Time, redact func(string, bool) string, emit func(verificationEvent), keep func(verificationLogLine)) *verificationLogRead {
@@ -536,7 +536,11 @@ func (r *verificationLogRead) visit(line evidence.LogLine) {
 	}
 	kind, _, _, unclassified := classifyVerificationLine(line.Text)
 	if unclassified {
-		r.unrecognized++
+		if severityMarker.MatchString(line.Text) {
+			r.unrecognized++
+		} else {
+			r.invalidNumeric++
+		}
 	} else if kind != "" {
 		e := verificationEvent{source: r.target.source, containerID: r.target.id, event: string(kind), time: when}
 		// Expectations match the whole redacted line; only the text that
@@ -572,6 +576,9 @@ func (r *verificationLogRead) finish(read evidence.LogRead, readErr error, maxLo
 	}
 	if r.unrecognized > 0 {
 		err = errors.Join(err, fmt.Errorf("%d log lines carry an [ERR], [SEC] or [WRN] marker without a supported log envelope, so their severity was not classified", r.unrecognized))
+	}
+	if r.invalidNumeric > 0 {
+		err = errors.Join(err, fmt.Errorf("%d log lines have a numeric cluster priority without a supported log envelope", r.invalidNumeric))
 	}
 	if read.Cut > 0 {
 		err = errors.Join(err, fmt.Errorf("%d log lines are longer than %d bytes; their rest was not read", read.Cut, evidence.MaxLogLine))

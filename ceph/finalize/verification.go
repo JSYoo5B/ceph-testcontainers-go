@@ -77,7 +77,9 @@ type VerificationConfig struct {
 //	[<channel> ]<stamp> <name> (<rank>) <seq> : <channel> [<PRIO>] <message>
 //
 // In the second form the optional leading channel must equal the entry's channel.
-// PRIO is DBG, INF, SEC, WRN or ERR. The stamp is a calendar date and time
+// PRIO is DBG, INF, SEC, WRN or ERR. The MON can also print the priority
+// as a bare number (0, 1, 2, 3 or 4 respectively) in the second form.
+// The stamp is a calendar date and time
 // (YYYY-MM-DDThh:mm:ss) with three or six fractional digits and a numeric
 // timezone (±hhmm). The parser accepts offset hours up to 12 west or 14 east
 // and offset minutes from 00 to 59.
@@ -141,8 +143,7 @@ type verificationEnvelope struct {
 	priority string
 }
 
-// The supported envelopes, as the pinned Ceph source (7f793731f1b3, Tentacle
-// 20.2.4) prints them:
+// Ceph log envelopes (Tentacle 20.2.4 and Reef 18.2.2):
 //
 //   - A daemon's own log of a cluster log entry (LogChannel::do_log with the
 //     dout prefix of LogClient.cc, Log::_flush_logbuf):
@@ -153,10 +154,14 @@ type verificationEnvelope struct {
 //     "[<channel> ]<stamp> <name> (<rank>) <seq> : <channel> [<PRIO>] <msg>".
 //
 // PRIO is one of DBG, INF, SEC, WRN and ERR (operator<< of clog_type).
-// Anything else is not an envelope.
+// Reef's fmt::formatter<LogEntry> can print the underlying clog_type
+// instead (src/common/LogEntry.h and src/common/ostream_temp.h).
+const clusterHeader = `^(?:([A-Za-z0-9_.-]+) )?(\S+) \S+ \(\S+\) \d+ : ([A-Za-z0-9_.-]+) `
+
 var (
-	daemonEnvelope  = regexp.MustCompile(`^(\S+) +[0-9a-f]+ +-?\d+ +log_channel\(([A-Za-z0-9_.-]+)\) log \[(DBG|INF|SEC|WRN|ERR)\] : `)
-	clusterEnvelope = regexp.MustCompile(`^(?:([A-Za-z0-9_.-]+) )?(\S+) \S+ \(\S+\) \d+ : ([A-Za-z0-9_.-]+) \[(DBG|INF|SEC|WRN|ERR)\](?: |$)`)
+	daemonEnvelope     = regexp.MustCompile(`^(\S+) +[0-9a-f]+ +-?\d+ +log_channel\(([A-Za-z0-9_.-]+)\) log \[(DBG|INF|SEC|WRN|ERR)\] : `)
+	clusterEnvelope    = regexp.MustCompile(clusterHeader + `(?:\[(DBG|INF|SEC|WRN|ERR)\]|([0-4]))(?: |$)`)
+	numericClusterLine = regexp.MustCompile(clusterHeader + `[+-]?\d+(?: |$)`)
 	// severityMarker finds a severity marker anywhere in a line. A line
 	// that carries one without a supported envelope is not classified; it is
 	// counted and reported as a gap.
@@ -172,7 +177,11 @@ func parseVerificationEnvelope(line string) (verificationEnvelope, bool) {
 		return verificationEnvelope{channel: m[2], priority: m[3]}, true
 	}
 	if m := clusterEnvelope.FindStringSubmatch(line); m != nil && validCephStamp(m[2]) && (m[1] == "" || m[1] == m[3]) {
-		return verificationEnvelope{channel: m[3], priority: m[4]}, true
+		priority := m[4]
+		if m[5] != "" {
+			priority = [...]string{"DBG", "INF", "SEC", "WRN", "ERR"}[m[5][0]-'0']
+		}
+		return verificationEnvelope{channel: m[3], priority: priority}, true
 	}
 	return verificationEnvelope{}, false
 }
@@ -202,8 +211,8 @@ func validCephStamp(s string) bool {
 
 // classifyVerificationLine returns the event kind of a log line ("" for no
 // event) and its envelope when it has one. unclassified is true when the line
-// carries a severity marker without a supported envelope: its kind is not
-// guessed from the marker.
+// carries a severity marker or numeric cluster priority without a supported
+// envelope. The message never supplies the priority.
 func classifyVerificationLine(line string) (kind LogEvent, envelope verificationEnvelope, hasEnvelope, unclassified bool) {
 	envelope, hasEnvelope = parseVerificationEnvelope(line)
 	for _, known := range verificationLogEvents {
@@ -212,7 +221,7 @@ func classifyVerificationLine(line string) (kind LogEvent, envelope verification
 		}
 	}
 	if !hasEnvelope {
-		return "", envelope, false, severityMarker.MatchString(line)
+		return "", envelope, false, severityMarker.MatchString(line) || (strings.Contains(line, " : ") && numericClusterLine.MatchString(line))
 	}
 	switch envelope.priority {
 	case "ERR":
@@ -1060,7 +1069,7 @@ func evaluateVerificationCheck(events []verificationEvent, rules []*verification
 
 var verificationNotes = []string{
 	"The log window uses Docker engine timestamps: its start is sampled after the activation crash-directory reads, and its end before evaluation evidence reads. Finalization cleanups and termination follow evaluation.",
-	"Log coverage is the Docker log stream of each container generation selected at activation, read only with the json-file driver without rotation and with blocking delivery (mode=non-blocking can drop lines); lines that a daemon did not write to its output, such as those below its log level, are not covered. A cluster log entry is an event by the severity of its log envelope, and only the daemon log and cluster log forms of the pinned Tentacle source are recognized, with a MON's cluster log entries restored when its daemon lines split their header; a line with a severity marker in another form is a gap.",
+	"Log coverage is the Docker log stream of each container generation selected at activation, read only with the json-file driver without rotation and with blocking delivery (mode=non-blocking can drop lines); lines that a daemon did not write to its output, such as those below its log level, are not covered. A cluster log entry is an event by the severity of its log envelope, and only daemon and MON cluster log envelopes are recognized, including numeric MON priorities, with a MON's cluster log entries restored when its daemon lines split their header; a line with a severity marker in another form is a gap.",
 	"Crash selection compares identities visible in the activation and evaluation directory reads, not metadata timestamps. Records becoming visible between the baseline reads and the start sample, or after the end sample but before evaluation reads, can count. A required crash proves new observed metadata, not occurrence during the log interval. Delayed visibility and removed or added containers can leave gaps.",
 	"Sources identify the activation generations. Evidence reads are bracketed by generation checks; a change leaves a coverage gap. Positive observations are retained with that gap and are not proof that each event belongs to the activation generation.",
 	"Clean is evidence for these sources and this window, not proof that no daemon failed. Scrub results and recovery waits are not verified.",
