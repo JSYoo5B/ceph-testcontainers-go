@@ -7,7 +7,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/preflight"
 )
 
-func assertRoleImageVerdict(t *testing.T, ctx context.Context, request preflight.ImageRequest, missing preflight.CheckKey, want preflight.State) {
+func assertRoleImageVerdict(t *testing.T, ctx context.Context, request preflight.ImageRequest, missing preflight.CheckKey, want preflight.State) *preflight.ImageReport {
 	t.Helper()
 	report, err := preflight.ObserveImages(ctx, request)
 	if err != nil {
@@ -34,4 +34,5 @@ func assertRoleImageVerdict(t *testing.T, ctx context.Context, request preflight
 		}
 	}
 	t.Logf("role image contract=%s expected=%s missing=%s helpers=%d", request.Contract, want, missing, len(report.Helpers))
+	return report
 }
