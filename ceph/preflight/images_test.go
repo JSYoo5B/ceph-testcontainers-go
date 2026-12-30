@@ -138,6 +138,33 @@ func TestImageStartRequiresConclusiveEntrypointEvidence(t *testing.T) {
 	}
 }
 
+func TestImageDeadlineIdentifiesProvisioningBeforeStart(t *testing.T) {
+	for _, tc := range []struct {
+		stage string
+		err   error
+		op    string
+	}{
+		{"engine", &imageEngineError{context.DeadlineExceeded}, "access the probe image"},
+		{"pull", &pullError{context.DeadlineExceeded}, "pull the probe image"},
+		{"start", context.DeadlineExceeded, "start the image probe"},
+	} {
+		t.Run(tc.stage, func(t *testing.T) {
+			p := &testProbes{starts: []testStart{{err: tc.err}}}
+			report, err := (checker{probes: func() prober { return p }}).checkImages(t.Context(), []ImageRequest{{Image: "control", Contract: ImageContractRGWMetadata}})
+			if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), tc.op) {
+				t.Fatalf("want deadline during %s, got %v", tc.stage, err)
+			}
+			check := report.Images[0].Checks[0]
+			if check.State != StateUnknown || check.Source != SourceHelperStart || !strings.Contains(check.Reason, tc.op) {
+				t.Fatalf("deadline during %s misreported: %+v", tc.stage, check)
+			}
+			if report.Helpers[0].Started || !report.Helpers[0].Released {
+				t.Fatalf("deadline misreported as image evidence or outstanding work: %+v", report)
+			}
+		})
+	}
+}
+
 func TestImageFailuresRetainCleanupAndHideRawOutput(t *testing.T) {
 	private := "private-runtime-detail /sensitive/path secret-token"
 	for _, mode := range []string{"partial-start", "probe-error", "malformed", "truncated", "timeout", "cancel", "cleanup-error"} {

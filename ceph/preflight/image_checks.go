@@ -96,8 +96,15 @@ func (c checker) observeImage(ctx context.Context, request ImageRequest, result 
 		if !interrupted(ctx, err) && !providingImage(err) && imageexec.MissingExecutable(err) {
 			imageAll(result, StateUnavailable, KindImage, "the image cannot execute the operation's entrypoint")
 		} else {
-			imageAll(result, StateUnknown, "", "the engine could not provide or start the image probe")
-			errs = append(errs, imageStartError(ctx, err, "start the image probe"))
+			op := "start the image probe"
+			switch {
+			case errors.As(err, new(*imageEngineError)):
+				op = "access the probe image"
+			case errors.As(err, new(*pullError)):
+				op = "pull the probe image"
+			}
+			imageAll(result, StateUnknown, "", "the engine could not "+op)
+			errs = append(errs, imageStartError(ctx, err, op))
 		}
 		for i := range result.Checks {
 			result.Checks[i].Source = SourceHelperStart
