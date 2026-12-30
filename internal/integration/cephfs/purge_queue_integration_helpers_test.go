@@ -89,33 +89,57 @@ func comparePurgeQueue(t *testing.T, ctx context.Context, m *cephFSStandbyFailov
 }
 
 func checkPurgeQueueSample(daemon cephfs.MDSDaemonStatus, before purgeQueueDump, q *cephfs.MDSPurgeQueue, after purgeQueueDump, quiet bool) (bool, error) {
-	if q == nil || q.Daemon != daemon || q.ExecutedOps == nil || q.ExecutingHighWater == nil || q.ExecutingOpsHighWater == nil {
-		return false, fmt.Errorf("incomplete or unexpected rank sample for %+v", daemon)
+	if q == nil || q.Daemon != daemon {
+		return false, fmt.Errorf("missing or unexpected rank sample for %+v", daemon)
 	}
-	counters := map[string]uint64{"pq_executed": q.Executed, "pq_executed_ops": *q.ExecutedOps, "pq_executing_high_water": *q.ExecutingHighWater, "pq_executing_ops_high_water": *q.ExecutingOpsHighWater}
+	// A moving counter can delay quiescence, but it must not mask a
+	// missing field or an out-of-bounds value elsewhere in the sample.
+	ready := true
+	counters := map[string]*uint64{
+		"pq_executed":                 &q.Executed,
+		"pq_executed_ops":             q.ExecutedOps,
+		"pq_executing_high_water":     q.ExecutingHighWater,
+		"pq_executing_ops_high_water": q.ExecutingOpsHighWater,
+	}
 	for name, v := range counters {
-		a := before[name]
-		b := after[name]
-		if a == nil || b == nil || *a > v || v > *b {
-			return false, fmt.Errorf("%s=%d outside native bounds", name, v)
+		a, b := before[name], after[name]
+		// Only optional counters can have a nil sample. A reported zero
+		// is a value and must still be checked against both native reads.
+		if a == nil && v == nil && b == nil {
+			continue
+		}
+		if a == nil || v == nil || b == nil {
+			return false, fmt.Errorf("inconsistent availability of %s", name)
+		}
+		if *a > *v || *v > *b {
+			return false, fmt.Errorf("%s=%d outside native bounds", name, *v)
 		}
 		if quiet && *a != *b {
-			return false, nil
+			ready = false
 		}
 	}
-	if quiet {
-		for name, v := range map[string]uint64{"pq_item_in_journal": q.ItemsInJournal, "pq_executing": q.Executing, "pq_executing_ops": q.ExecutingOps} {
-			a := before[name]
-			b := after[name]
-			if a == nil || b == nil {
-				return false, fmt.Errorf("missing native %s", name)
-			}
-			if *a != 0 || *b != 0 || v != 0 {
-				return false, nil
-			}
+	gauges := map[string]uint64{
+		"pq_item_in_journal": q.ItemsInJournal,
+		"pq_executing":       q.Executing,
+		"pq_executing_ops":   q.ExecutingOps,
+	}
+	for name, v := range gauges {
+		a, b := before[name], after[name]
+		if a == nil || b == nil {
+			return false, fmt.Errorf("missing native %s", name)
+		}
+		if quiet && (*a != 0 || *b != 0 || v != 0) {
+			ready = false
 		}
 	}
-	return true, nil
+	return ready, nil
+}
+
+func purgeQueueCount(v *uint64) string {
+	if v == nil {
+		return "unreported"
+	}
+	return strconv.FormatUint(*v, 10)
 }
 
 func checkMDSPurgeQueue(t *testing.T, ctx context.Context, m *cephFSStandbyFailover) {
@@ -139,5 +163,7 @@ func checkMDSPurgeQueue(t *testing.T, ctx context.Context, m *cephFSStandbyFailo
 		t.Fatalf("purge counters from %+v to %+v: %v", initial, seen.Value, err)
 	}
 	q := seen.Value
-	t.Logf("quiet rank %d gid %d: executed %d -> %d, high water %d tasks / %d ops", q.Daemon.Rank, q.Daemon.GID, initial.Executed, q.Executed, *q.ExecutingHighWater, *q.ExecutingOpsHighWater)
+	t.Logf("quiet rank %d gid %d: executed %d -> %d, high water %s tasks / %s ops",
+		q.Daemon.Rank, q.Daemon.GID, initial.Executed, q.Executed,
+		purgeQueueCount(q.ExecutingHighWater), purgeQueueCount(q.ExecutingOpsHighWater))
 }
