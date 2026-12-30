@@ -33,6 +33,10 @@ const (
 	CapabilityServerReef           capabilityID = "SERVER_REEF"
 	CapabilityServerSquid          capabilityID = "SERVER_SQUID"
 
+	// CapabilityStretchWeightWarning selects the OSDMap health check for
+	// unequal stretch buckets, added in Quincy 17.2.8 and Reef 18.2.1.
+	CapabilityStretchWeightWarning capabilityID = "stretch mode bucket weight warning"
+
 	// CapabilityPGUpmapPrimary selects a PG primary through the MON.
 	CapabilityPGUpmapPrimary capabilityID = "osd pg-upmap-primary"
 
@@ -253,6 +257,11 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 		ID:       CapabilityServerSquid,
 		Releases: map[int]bool{19: true, 20: true, 21: true},
 		Observed: reefNone().quincy(false),
+	},
+	CapabilityStretchWeightWarning: {
+		ID:       CapabilityStretchWeightWarning,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: reefFrom(1).quincyFrom(8),
 	},
 	CapabilityPGUpmapPrimary: {
 		ID:       CapabilityPGUpmapPrimary,

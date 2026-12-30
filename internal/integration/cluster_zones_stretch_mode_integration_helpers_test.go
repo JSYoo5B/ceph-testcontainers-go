@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -351,6 +352,11 @@ func changeStretchOSDs(t *testing.T, ctx context.Context, c *ceph.Container, o *
 	if !bytes.Equal(ids, stretchInventory(t, ctx, c, "osd", "ls")) {
 		t.Fatal("refused OSD changed IDs")
 	}
+	supported := harness.CapabilitySupported(t, ctx, c, harness.CapabilityStretchWeightWarning)
+	before := readStretchWeights(t, ctx, o)
+	if before.a != before.b {
+		t.Fatalf("initial stretch weights differ: %+v", before)
+	}
 	for _, zone := range []string{"a", "b"} {
 		osd, err := add(zone)
 		if err != nil {
@@ -361,26 +367,95 @@ func changeStretchOSDs(t *testing.T, ctx context.Context, c *ceph.Container, o *
 		if err != nil || !slices.ContainsFunc(states, func(s ceph.OSDState) bool { return s.ID == osd.ID && s.Up && s.In }) {
 			t.Fatalf("OSD %d: %+v %v", osd.ID, states, err)
 		}
-		waitStretchWeightWarning(t, ctx, o, zone == "a")
+		after := readStretchWeights(t, ctx, o)
+		if !after.matchesAddition(before, zone) {
+			t.Fatalf("unexpected CRUSH weights after adding osd.%d to %s: %+v -> %+v", osd.ID, zone, before, after)
+		}
+		want := supported && zone == "a"
+		phase, cancel := context.WithTimeout(ctx, time.Minute)
+		codes, err := waitStretchWeightWarning(phase, o.HealthDetails, want)
+		cancel()
+		t.Logf("added osd.%d to %s: CRUSH weights %+v -> %+v, warning supported=%t want=%t, last successful health codes=%s",
+			osd.ID, zone, before, after, supported, want, codes)
+		if err != nil {
+			t.Fatalf("waiting for stretch weight warning: %v", err)
+		}
+		before = after
 	}
 }
 
-func waitStretchWeightWarning(t *testing.T, parent context.Context, o *ceph.Observer, want bool) {
+type stretchWeights struct{ a, b float64 }
+
+func (w stretchWeights) matchesAddition(before stretchWeights, zone string) bool {
+	if zone == "a" {
+		return w.a > before.a && w.b == before.b && w.a > w.b
+	}
+	return w.b > before.b && w.a == before.a && w.a == w.b
+}
+
+func readStretchWeights(t *testing.T, parent context.Context, o *ceph.Observer) stretchWeights {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(parent, time.Minute)
 	defer cancel()
-	for {
-		health, err := o.HealthDetails(ctx)
-		if err != nil {
-			t.Fatalf("waiting for imbalance warning %v: %v", want, err)
+	h, err := o.CRUSHHierarchy(ctx)
+	for errors.Is(err, ceph.ErrSampleChanged) && ctx.Err() == nil {
+		h, err = o.CRUSHHierarchy(ctx)
+	}
+	if err != nil {
+		t.Fatalf("read stretch CRUSH weights: %v", err)
+	}
+	weights, err := stretchZoneWeights(h)
+	if err != nil {
+		t.Fatalf("CRUSH at epoch %d: %v", h.Epoch, err)
+	}
+	return weights
+}
+
+// The default root precedes its zones in this map. Ceph's get_item_weight
+// sees the root's edge weights first. Rounding in a crushtool round trip
+// can leave a zone's own total one unit away from its edge weight.
+func stretchZoneWeights(h ceph.CRUSHHierarchy) (stretchWeights, error) {
+	var children []ceph.CRUSHChild
+	zones := map[int]string{}
+	for _, bucket := range h.Buckets {
+		if bucket.Type == "root" && bucket.Name == "default" {
+			children = bucket.Children
 		}
-		// Squid before 19.2.7 and Tentacle before 20.2.2 use the older name.
+		if bucket.Type == "zone" && bucket.Class == "" {
+			zones[bucket.ID] = bucket.Name
+		}
+	}
+	weights := map[string]float64{}
+	for _, child := range children {
+		weights[zones[child.ID]] = child.Weight
+	}
+	if len(children) != 2 || weights["a"] <= 0 || weights["b"] <= 0 {
+		return stretchWeights{}, fmt.Errorf("expected positive CRUSH weights for zones a and b under default, got %v", weights)
+	}
+	return stretchWeights{weights["a"], weights["b"]}, nil
+}
+
+func waitStretchWeightWarning(ctx context.Context, read func(context.Context) (ceph.HealthSnapshot, error), want bool) (string, error) {
+	last := "unavailable"
+	for {
+		if err := ctx.Err(); err != nil {
+			return last, err
+		}
+		health, err := read(ctx)
+		if err != nil {
+			return last, fmt.Errorf("health query failed: %w", err)
+		}
+		last = fmt.Sprint(slices.Sorted(maps.Keys(health.Checks)))
 		_, current := health.Checks["STRETCH_MODE_BUCKET_WEIGHT_IMBALANCE"]
 		_, older := health.Checks["UNEVEN_WEIGHTS_STRETCH_MODE"]
 		if (current || older) == want {
-			return
+			return last, nil
 		}
-		time.Sleep(time.Second)
+		select {
+		case <-ctx.Done():
+			return last, ctx.Err()
+		case <-time.After(time.Second):
+		}
 	}
 }
 

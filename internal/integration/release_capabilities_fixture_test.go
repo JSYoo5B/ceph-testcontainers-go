@@ -36,6 +36,7 @@ func TestReleaseCapabilityTable(t *testing.T) {
 				string(harness.CapabilityRBDMirrorLastSnapshotBytes): 6,
 				string(harness.CapabilityFSVolumeInfo):               4,
 				string(harness.CapabilityKeyRotation):                6,
+				string(harness.CapabilityStretchWeightWarning):       8,
 			}
 			arrived, within := first[string(id)]
 			for patch := 0; patch <= 8; patch++ {
@@ -160,6 +161,10 @@ func TestReleaseCapabilityTable(t *testing.T) {
 	}
 	// Capabilities that changed within a release series.
 	patches := map[string]map[string]bool{
+		string(harness.CapabilityStretchWeightWarning): {
+			"18.2.0": false, "18.2.1": true, "18.2.8": true,
+			"19.2.0": true, "19.2.8": true, "20.2.6": true, "21.2.2": true,
+		},
 		string(harness.CapabilityAlertsRecipientList): {
 			"17.2.6": false, "17.2.8": false, "18.2.0": false, "18.2.2": false, "18.2.8": false,
 			"19.2.0": false, "19.2.8": false, "20.2.0": true, "21.2.2": true,
