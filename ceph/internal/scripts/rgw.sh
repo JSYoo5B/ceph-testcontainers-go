@@ -61,4 +61,9 @@ case "${CEPH_RGW_FORWARD_V2:-}" in
     1) set -- "$@" --rgw-s3-client-max-sig-ver 2 ;;
     *) echo "invalid RGW forwarding signer" >&2; exit 1 ;;
 esac
+case "${CEPH_RGW_SYNC_BEAST:-}" in
+    "") ;;
+    1) set -- "$@" --rgw-beast-enable-async=false ;;
+    *) echo "invalid RGW Beast request mode" >&2; exit 1 ;;
+esac
 exec "$@"

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"regexp"
@@ -17,6 +18,7 @@ import (
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/testcontainers/testcontainers-go"
+	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
 
 func testRGWThreeZoneTopology(t *testing.T, host bool) {
@@ -163,6 +165,12 @@ func cleanupThreeZoneTopology(t *testing.T, fixture *multisite.Fixture) {
 			for _, zone := range fixture.Zones() {
 				logThreeZoneMetadata(t, context.Background(), fixture, zone)
 			}
+			// Collect every log tail before a probe can change it.
+			for _, zone := range fixture.Zones() {
+				if zone.Gateway != nil {
+					t.Logf("post-failure local GET in %s: %s", zone.Name, threeZoneLocalGET(zone))
+				}
+			}
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
@@ -170,6 +178,40 @@ func cleanupThreeZoneTopology(t *testing.T, fixture *multisite.Fixture) {
 			t.Errorf("cleanup RGW topology: %v", err)
 		}
 	})
+}
+
+// Bypass both Docker port publishing and the peer bridge. A write alone
+// cannot show that Beast handled the request. Even a 403 shows that the
+// listener answered this later anonymous GET. Never replay a failed operation.
+func threeZoneLocalGET(zone multisite.Zone) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	endpoint, err := zone.Gateway.DaemonEndpoint(ctx)
+	if err != nil {
+		return "endpoint unavailable"
+	}
+	code, output, err := zone.Gateway.Exec(ctx, []string{
+		"curl", "--disable", "--silent", "--noproxy", "*", "--max-time", "2",
+		"--output", "/dev/null", "--write-out", "%{size_request} %{http_code}", endpoint + "/",
+	}, tcexec.Multiplexed())
+	if err != nil || output == nil {
+		return "probe unavailable"
+	}
+	data, err := io.ReadAll(io.LimitReader(output, 33))
+	if err != nil || ctx.Err() != nil || len(data) > 32 {
+		return "probe incomplete"
+	}
+	return threeZoneProbeSummary(code, string(data))
+}
+
+var threeZoneProbeFields = regexp.MustCompile(`^([0-9]+) (000|[1-5][0-9]{2})$`)
+
+func threeZoneProbeSummary(exit int, result string) string {
+	fields := threeZoneProbeFields.FindStringSubmatch(result)
+	if fields == nil {
+		return "probe unavailable"
+	}
+	return fmt.Sprintf("curl_exit=%d wrote=%t http=%s", exit, fields[1] != "0", fields[2])
 }
 
 func logThreeZoneMetadata(t *testing.T, parent context.Context, fixture *multisite.Fixture, zone multisite.Zone) {

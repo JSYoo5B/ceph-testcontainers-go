@@ -97,6 +97,8 @@ For upstream 17.2.2 use `-tags=ceph_bug_55304`. Its MGR can abort
 when opening a module database. The [compatibility tag](bug-compatibility.md#ceph_bug_55304)
 disables that storage. Omit it for the other eight upstream patches
 and for fixed custom builds. CI selects it for 17.2.2.
+For Quincy multisite also select [`ceph_bug_63373`](bug-compatibility.md#ceph_bug_63373)
+on builds with the FIFO initialization defect.
 
 `python3 .github/scripts/tests.py run TestClusterLifecycle --release 17.2.0 --source upstream`
 runs the same test the way CI does. `--source pruned`, the default, uses the
@@ -189,7 +191,7 @@ are separate compatibility questions. The
 bug-specific path by an explicit bug-ID build tag, never by inferring a fix
 from a release or image-tag suffix, because custom images can contain
 backports without changing the reported release. The
-[registered tags](bug-compatibility.md#registered-tags) include `ceph_bug_55304`, `ceph_bug_74579`, `ceph_bug_76967` and `ceph_bug_79803`.
+[registered tags](bug-compatibility.md#registered-tags) list affected images and how to combine tags.
 Runtime adaptations below follow the release.
 
 When a fixture path is missing, check for `ceph.ErrNotImplemented`.

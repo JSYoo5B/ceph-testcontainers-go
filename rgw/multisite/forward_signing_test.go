@@ -42,6 +42,15 @@ func TestForwardSigningScope(t *testing.T) {
 			t.Fatalf("script: %v %s", err, data)
 		}
 		args := strings.Fields(string(data))
+		var beast []string
+		for _, arg := range args {
+			if strings.HasPrefix(strings.ReplaceAll(arg, "_", "-"), "--rgw-beast-enable-async") {
+				beast = append(beast, arg)
+			}
+		}
+		if !slices.Equal(beast, wantBeastArgs) {
+			t.Fatalf("zone %s Beast arguments %q, want %q", config.Zone, beast, wantBeastArgs)
+		}
 		i := slices.Index(args, "--rgw-s3-client-max-sig-ver")
 		want := forwardV2 && config.Zone != "master"
 		if (i >= 0) != want || (i >= 0 && (i+1 >= len(args) || args[i+1] != "2" || slices.Contains(args[i+1:], args[i]))) || strings.Contains(string(data), "sigv4-insecure") {
@@ -56,6 +65,10 @@ func TestForwardSigningScope(t *testing.T) {
 		override := testcontainers.WithEnv(map[string]string{"CEPH_RGW_FORWARD_V2": "1"})
 		if _, err := f.runGateway(t.Context(), "image", nil, nil, "gateway", zone, start, override); err == nil || !strings.Contains(err.Error(), "forwarding signer") {
 			t.Fatalf("marker override: %v", err)
+		}
+		override = testcontainers.WithEnv(map[string]string{"CEPH_RGW_SYNC_BEAST": "1"})
+		if _, err := f.runGateway(t.Context(), "image", nil, nil, "gateway", zone, start, override); err == nil || !strings.Contains(err.Error(), "Beast") {
+			t.Fatalf("Beast marker override: %v", err)
 		}
 	}
 }
