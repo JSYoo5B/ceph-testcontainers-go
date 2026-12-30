@@ -133,7 +133,7 @@ func testCephFSMDSWatch(t *testing.T) {
 	t.Logf("takeover: event %d %s FSMap epoch %d, observed %v after the kill returned", took.Sequence, took.Kind, took.Epoch, took.Finished.Sub(killed))
 
 	// Compare only to the new daemon's own counters after takeover.
-	replacement, _, err := comparePurgeQueue(ctx, m, holder, false)
+	replacement, _, err := comparePurgeQueue(t, ctx, m, holder, false)
 	if err != nil || replacement.FilesystemID != took.Payload.FilesystemID {
 		t.Fatalf("purge queue after takeover: %+v, %v", replacement, err)
 	}

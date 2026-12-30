@@ -38,13 +38,16 @@ finally:
     fs.shutdown()
 `
 
-func nativePurgeQueue(ctx context.Context, m *cephFSStandbyFailover, daemon cephfs.MDSDaemonStatus) (map[string]uint64, error) {
+// Keep null distinct from a reported zero in both native reads.
+type purgeQueueDump map[string]*uint64
+
+func nativePurgeQueue(ctx context.Context, m *cephFSStandbyFailover, daemon cephfs.MDSDaemonStatus) (purgeQueueDump, error) {
 	data, err := m.Cluster.Ceph(ctx, "tell", "mds."+strconv.FormatUint(daemon.GID, 10), "perf", "dump")
 	if err != nil {
 		return nil, err
 	}
 	var dump struct {
-		Queue map[string]uint64 `json:"purge_queue"`
+		Queue purgeQueueDump `json:"purge_queue"`
 	}
 	if err := json.Unmarshal(data, &dump); err != nil {
 		return nil, err
@@ -54,7 +57,8 @@ func nativePurgeQueue(ctx context.Context, m *cephFSStandbyFailover, daemon ceph
 
 // Bracket cumulative counters even when a short burst escapes the gauges.
 // Equal endpoints during quiescence allow a separate gauge comparison.
-func comparePurgeQueue(ctx context.Context, m *cephFSStandbyFailover, daemon cephfs.MDSDaemonStatus, quiet bool) (*cephfs.MDSPurgeQueue, bool, error) {
+func comparePurgeQueue(t *testing.T, ctx context.Context, m *cephFSStandbyFailover, daemon cephfs.MDSDaemonStatus, quiet bool) (*cephfs.MDSPurgeQueue, bool, error) {
+	t.Helper()
 	before, err := nativePurgeQueue(ctx, m, daemon)
 	if err != nil {
 		return nil, false, err
@@ -67,51 +71,68 @@ func comparePurgeQueue(ctx context.Context, m *cephFSStandbyFailover, daemon cep
 	if err != nil {
 		return nil, false, err
 	}
-	if q.Daemon != daemon || q.ExecutedOps == nil || q.ExecutingHighWater == nil || q.ExecutingOpsHighWater == nil {
-		return q, false, fmt.Errorf("incomplete or unexpected rank sample %+v for %+v", q, daemon)
+	ok, err := checkPurgeQueueSample(daemon, before, q, after, quiet)
+	// Log only the queue, not the full perf dumps or every quiescence poll.
+	// JSON renders pointer counters as numbers or null.
+	if !quiet || err != nil {
+		window, marshalErr := json.Marshal(struct {
+			Before purgeQueueDump
+			Sample *cephfs.MDSPurgeQueue
+			After  purgeQueueDump
+		}{before, q, after})
+		if marshalErr != nil {
+			return q, false, marshalErr
+		}
+		t.Logf("purge_queue: %s", window)
+	}
+	return q, ok, err
+}
+
+func checkPurgeQueueSample(daemon cephfs.MDSDaemonStatus, before purgeQueueDump, q *cephfs.MDSPurgeQueue, after purgeQueueDump, quiet bool) (bool, error) {
+	if q == nil || q.Daemon != daemon || q.ExecutedOps == nil || q.ExecutingHighWater == nil || q.ExecutingOpsHighWater == nil {
+		return false, fmt.Errorf("incomplete or unexpected rank sample for %+v", daemon)
 	}
 	counters := map[string]uint64{"pq_executed": q.Executed, "pq_executed_ops": *q.ExecutedOps, "pq_executing_high_water": *q.ExecutingHighWater, "pq_executing_ops_high_water": *q.ExecutingOpsHighWater}
 	for name, v := range counters {
-		a, okA := before[name]
-		b, okB := after[name]
-		if !okA || !okB || a > v || v > b {
-			return q, false, fmt.Errorf("%s=%d outside %v .. %v", name, v, before, after)
+		a := before[name]
+		b := after[name]
+		if a == nil || b == nil || *a > v || v > *b {
+			return false, fmt.Errorf("%s=%d outside native bounds", name, v)
 		}
-		if quiet && a != b {
-			return q, false, nil
+		if quiet && *a != *b {
+			return false, nil
 		}
 	}
 	if quiet {
 		for name, v := range map[string]uint64{"pq_item_in_journal": q.ItemsInJournal, "pq_executing": q.Executing, "pq_executing_ops": q.ExecutingOps} {
-			a, okA := before[name]
-			b, okB := after[name]
-			if !okA || !okB {
-				return q, false, fmt.Errorf("missing %s from %v .. %v", name, before, after)
+			a := before[name]
+			b := after[name]
+			if a == nil || b == nil {
+				return false, fmt.Errorf("missing native %s", name)
 			}
-			if a != 0 || b != 0 || v != 0 {
-				return q, false, nil
+			if *a != 0 || *b != 0 || v != 0 {
+				return false, nil
 			}
 		}
 	}
-	return q, true, nil
+	return true, nil
 }
 
 func checkMDSPurgeQueue(t *testing.T, ctx context.Context, m *cephFSStandbyFailover) {
 	t.Helper()
-	initial, _, err := comparePurgeQueue(ctx, m, m.MDS, false)
+	initial, _, err := comparePurgeQueue(t, ctx, m, m.MDS, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {
 		harness.ExecCommand(t, ctx, m.Client, "python3", "-c", removePurgeFiles, m.FS.FilesystemName)
-		burst, _, err := comparePurgeQueue(ctx, m, m.MDS, false)
+		_, _, err := comparePurgeQueue(t, ctx, m, m.MDS, false)
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Logf("after unlink: %+v", burst)
 	}
 	seen, err := harness.Observe(ctx, 2*time.Minute, 30*time.Second, time.Second, func(probe context.Context) (*cephfs.MDSPurgeQueue, bool, error) {
-		q, quiet, err := comparePurgeQueue(probe, m, m.MDS, true)
+		q, quiet, err := comparePurgeQueue(t, probe, m, m.MDS, true)
 		return q, quiet && q.Executed > initial.Executed, err
 	})
 	if err != nil {
