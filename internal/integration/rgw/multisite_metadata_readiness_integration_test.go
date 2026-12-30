@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptrace"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -144,7 +146,33 @@ func TestMultiClusterRGWMetadataReadinessDuringDataPeerCut(t *testing.T) {
 		t.Fatalf("restored source readiness: %+v, %v", after, err)
 	}
 	target = rgwTopologyS3(t, ctx, targetZone)
-	target.Request(t, ctx, http.MethodHead, fresh, nil, http.StatusOK)
+	target.Request(t, traceRestartedBucketHEAD(t, ctx), http.MethodHead, fresh, nil, http.StatusOK)
 	waitMultisiteObject(t, ctx, target, bucket+"/isolated", http.StatusOK, payload)
 	t.Log("metadata-only readiness passed during the third-zone peer cut; selected-source readiness failed, then recovered with byte-exact object replication")
+}
+
+// A fresh endpoint can still reuse a pooled connection. Observe the
+// original signed HEAD without changing its transport or replaying it.
+func traceRestartedBucketHEAD(t *testing.T, ctx context.Context) context.Context {
+	var connections, reused, writes, replies atomic.Int32
+	trace := &httptrace.ClientTrace{
+		GotConn: func(info httptrace.GotConnInfo) {
+			connections.Add(1)
+			if info.Reused {
+				reused.Add(1)
+			}
+		},
+		WroteRequest: func(info httptrace.WroteRequestInfo) {
+			if info.Err == nil {
+				writes.Add(1)
+			}
+		},
+		GotFirstResponseByte: func() { replies.Add(1) },
+	}
+	started := time.Now().UTC()
+	t.Cleanup(func() {
+		t.Logf("post-restart bucket HEAD started=%s connections=%d reused=%d writes=%d first_bytes=%d",
+			started.Format(time.RFC3339Nano), connections.Load(), reused.Load(), writes.Load(), replies.Load())
+	})
+	return httptrace.WithClientTrace(ctx, trace)
 }

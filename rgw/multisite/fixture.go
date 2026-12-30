@@ -700,20 +700,25 @@ func rgwSetupImage(override, clusterRGWImage string) (string, error) {
 	return image, nil
 }
 
-// A secondary can forward a bucket create to the metadata master. The
-// startup marker affects the daemon's outbound requests for its lifetime,
-// including after a restart. Inbound verification stays at the native default.
-func forwardingSigning(secondary bool) testcontainers.ContainerCustomizer {
-	const marker = "CEPH_RGW_FORWARD_V2"
+// Only secondaries forward bucket creates to the metadata master. All
+// gateways can serve data log reads from peers, including after restart.
+func gatewayCompatibility(secondary bool) testcontainers.ContainerCustomizer {
+	const signer, beast = "CEPH_RGW_FORWARD_V2", "CEPH_RGW_SYNC_BEAST"
 	return testcontainers.CustomizeRequestOption(func(req *testcontainers.GenericContainerRequest) error {
-		if req.Env[marker] != "" {
+		if req.Env[signer] != "" {
 			return errors.New("RGW forwarding signer is selected by the multisite build")
 		}
+		if req.Env[beast] != "" {
+			return errors.New("RGW Beast request mode is selected by the multisite build")
+		}
+		if req.Env == nil && (synchronousBeast || secondary && forwardV2) {
+			req.Env = make(map[string]string)
+		}
 		if secondary && forwardV2 {
-			if req.Env == nil {
-				req.Env = make(map[string]string)
-			}
-			req.Env[marker] = "1"
+			req.Env[signer] = "1"
+		}
+		if synchronousBeast {
+			req.Env[beast] = "1"
 		}
 		return nil
 	})
@@ -731,7 +736,7 @@ func (f *Fixture) runGateway(ctx context.Context, image string, cluster *ceph.Co
 			return rgw.Start(ctx, cluster, config, opts...)
 		}
 	}
-	opts = append(slices.Clone(opts), forwardingSigning(zone != f.realm.config.SourceZone))
+	opts = append(slices.Clone(opts), gatewayCompatibility(zone != f.realm.config.SourceZone))
 	gateway, err := start(ctx, rgw.Config{
 		Name: alias, Realm: f.realm.config.Realm, Zonegroup: f.realm.zoneGroupName(zone), Zone: zone,
 		Region: f.realm.zoneGroupName(zone), SkipUserCreation: true,

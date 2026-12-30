@@ -1,7 +1,7 @@
 # Ceph bug compatibility
 
 A `ceph_bug_<id>` build tag selects a compatibility path for one behavioral
-Ceph defect. CI selects the tags of an affected release by itself (see
+Ceph defect. CI selects the tags configured for a release (see
 [Bug compatibility selection](../contributing/ci.md#bug-compatibility-selection)).
 This page lists the registered tags. The policy
 for adding, maintaining and retiring one is in
@@ -32,6 +32,7 @@ For example, if a custom 19.2.6 fixes CLI bootstrap but still corrupts the forwa
 
 | Tag | Defect | Affected images | Compatibility path |
 | --- | --- | --- | --- |
+| [`ceph_bug_63373`](#ceph_bug_63373) | Ceph Tracker 63373 | Reef 18.2.0 and 18.2.2 with the FIFO initialization defect | Use synchronous RADOS calls in multisite Beast requests |
 | [`ceph_bug_76967`](#ceph_bug_76967) | Ceph Tracker 76967 | Tentacle 20.2.0 to 20.2.2 on arm64 | `rbd/mirror` starts `rbd-mirror` with the frame pointer stack method of tcmalloc |
 | [`ceph_bug_79803`](#ceph_bug_79803) | Ceph Tracker 79803 | Squid 19.2.6 | `rgw/multisite` signs its `radosgw-admin` requests with AWS signature version 2 |
 | [`ceph_bug_74579`](#ceph_bug_74579) | Ceph Tracker 74579 | Squid 19.2.6 | Secondary multisite gateways sign outbound S3 requests with AWS signature version 2 |
@@ -59,6 +60,27 @@ range in `src/libcephsqlite.cc` in 17.2.3
 on upstream 17.2.0 and 17.2.1 ran without the tag despite the older
 expression. The result depends on the build. Check custom builds and
 other architectures separately.
+
+### `ceph_bug_63373`
+
+When two peers first read the same data log shard after gateway startup,
+`LazyFIFO::lazy_init` can hold a mutex while `FIFO::create` yields to Beast.
+If every worker blocks on shard mutexes, no worker can resume the operations that would release them.
+The gateway can stop answering both peer and application requests while its container and the separate administration CLI remain available.
+An HTTP timeout alone does not identify this deadlock.
+
+For builds with Ceph Tracker 63373, use `go test -tags=ceph_bug_63373`.
+The tag sets `--rgw-beast-enable-async=false` on every gateway started by `rgw/multisite`, including added zones and restarted gateways.
+This limits concurrent RADOS work in all frontend requests to the gateway worker pool.
+Standalone gateways, CLI clients, data log storage, sync settings and request deadlines keep their usual behavior.
+The tag composes with the signing tags and applies to the whole binary.
+CI does not select it automatically.
+
+The Linux amd64 pruned RGW images tagged `official-18.2.0` (`5dd24139a1eada541a3bc16b6941c5dde975e26d`)
+and `official-18.2.2` (`531c0d11a1c5d39fbfe6aa8a521f023abf3bf3e2`) contain the affected path in `src/rgw/driver/rados/rgw_log_backing.h`.
+Omit the tag when initialization releases the mutex before creation and publishes a temporary FIFO under the lock, as in `official-19.2.8` (`ebce2c3675aed40eb2fbcef1552c953a3c6430c0`).
+Check backports on custom builds. Other builds and architectures are unverified.
+Both selections require metadata convergence, independent bucket and object reads, the original period and normal cleanup.
 
 ### `ceph_bug_76967`
 

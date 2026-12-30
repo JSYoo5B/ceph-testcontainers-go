@@ -300,6 +300,8 @@ period. `IncrementalSync` and `SyncLeasePeriod` are independent.
   Squid checks ACL grants by user ID only. Grants to the account ID leave
   each source fetch failing with EPERM, so `CreatePipe` refuses a user-mode
   pipe for an account root user with `ceph.ErrUnsupported`.
+- On Reef builds that hold a shard mutex across a yield during FIFO initialization,
+  select [`ceph_bug_63373`](bug-compatibility.md#ceph_bug_63373) to keep concurrent data log reads from blocking every Beast worker.
 - Out of scope: automatic failover, request routing between zones, recovery
   point guarantees and realistic WAN models. A zone link can still be delayed
   or made lossy in one direction with `ApplyZoneLinkProfile`, or cut with

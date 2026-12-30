@@ -2,6 +2,17 @@
   "schema": "ceph-bug-compatibility-tags/v1",
   "tags": [
     {
+      "tag": "ceph_bug_63373",
+      "tracker": "https://tracker.ceph.com/issues/63373",
+      "status": "supported",
+      "sources": [
+        "rgw/multisite/beast.go",
+        "rgw/multisite/beast_ceph_bug_63373.go",
+        "rgw/multisite/beast_ordinary_test.go",
+        "rgw/multisite/beast_ceph_bug_63373_test.go"
+      ]
+    },
+    {
       "tag": "ceph_bug_76967",
       "tracker": "https://tracker.ceph.com/issues/76967",
       "status": "supported",
