@@ -89,6 +89,30 @@ func TestRBDGateBoundStartsAfterTheGateIsTaken(t *testing.T) {
 	})
 }
 
+// Slow but successful identity reads on independent clusters must fit in
+// one observation. Use virtual time so this exercises the real gate deadline.
+func TestRBDImageStatusSlowIdentityReads(t *testing.T) {
+	for _, namespace := range []string{"", "ns-a"} {
+		t.Run("namespace="+namespace, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				link, source, destination, _ := newRBDImageStatusFixture(t, ModeJournal, namespace, namespace)
+				for _, client := range []*rbdImageStatusFixture{source, destination} {
+					client.execError = func(args []string) error {
+						if args[0] == "ceph" {
+							time.Sleep(2 * time.Second)
+						}
+						return nil
+					}
+				}
+				status, err := link.ImageStatus(t.Context(), "volume")
+				if err != nil || !status.ReplayReady {
+					t.Fatalf("slow identity reads did not confirm the receiver: %+v %v", status, err)
+				}
+			})
+		})
+	}
+}
+
 // The bound still ends a read that hangs once the gate is held, and the
 // sample names the read stage, not admission.
 func TestRBDGateBoundEndsAHungRead(t *testing.T) {

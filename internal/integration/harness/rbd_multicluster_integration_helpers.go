@@ -20,15 +20,19 @@ import (
 // Receiver readiness and native bytes/checkpoints are separate assertions.
 func RBDMirrorReplayReady(t *testing.T, ctx context.Context, link *rbdmirror.Container, name string, mode rbdmirror.Mode, sourceNamespace, destinationNamespace string) rbdmirror.ImageStatus {
 	t.Helper()
+	want := rbdmirror.ImageStatus{Name: name, Mode: mode, SourceNamespace: sourceNamespace, DestinationNamespace: destinationNamespace}
 	status, err := link.WaitReplayReady(ctx, name)
-	var result rbdexpect.MirrorImageEvaluation
-	if err == nil {
-		want := rbdmirror.ImageStatus{Name: name, Mode: mode, SourceNamespace: sourceNamespace, DestinationNamespace: destinationNamespace}
-		result, err = rbdexpect.MirrorImage{Select: want, Replaying: true}.Evaluate(status)
+	if err != nil {
+		logRBDMirrorImageState(t, ctx, link, status.Pool, sourceNamespace, destinationNamespace, name)
+		t.Fatalf("wait for RBD image %q mode=%s source=%q destination=%q want replaying=true: %v status=%+v", name, mode, sourceNamespace, destinationNamespace, err, status)
 	}
+	result, err := rbdexpect.MirrorImage{Select: want, Replaying: true}.Evaluate(status)
 	if err != nil || !result.Matched {
 		logRBDMirrorImageState(t, ctx, link, status.Pool, sourceNamespace, destinationNamespace, name)
-		t.Fatalf("public RBD replay readiness differs: %v error=%v status=%+v", result, err, status)
+		if err != nil {
+			t.Fatalf("evaluate RBD image %q want replaying=true: %v status=%+v", name, err, status)
+		}
+		t.Fatalf("public RBD replay readiness differs: %v status=%+v", result, status)
 	}
 	t.Logf("public RBD replay-ready mode=%s source=%q destination=%q image=%s daemon=%s instance=%s", status.Mode, sourceNamespace, destinationNamespace, name, status.DaemonName, status.InstanceID)
 	return status

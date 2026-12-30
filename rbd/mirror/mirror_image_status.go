@@ -273,7 +273,9 @@ func (o *rbdImageObservation) attributeOwned(ctx context.Context, service *rbdOb
 				if rbdReceiverPermanent(err) {
 					return rbdImageGuardError(err.Error())
 				}
-				return rbdImageQueryError("check original RBD image receiver authority", err)
+				// Receiver queries already redact native output. Keep their site
+				// and operation visible even when this is the last failed poll.
+				return fmt.Errorf("check original RBD image receiver authority: %w", err)
 			}
 			if _, err := o.m.receiverWitness(scope, names, witness); err != nil {
 				return rbdImageGuardError(err.Error())
@@ -390,8 +392,7 @@ func waitRBDMirrorReplay(ctx context.Context, interval time.Duration, observe fu
 			last.ReplayReady = false
 			return last, fmt.Errorf("wait RBD mirror replay readiness: %w", errors.Join(ctxErr, lastErr))
 		}
-		var observation *rbdImageObservationError
-		if errors.As(err, &observation) && observation.permanent {
+		if scopedRBDImagePermanent(err) {
 			last.ReplayReady = false
 			return last, err
 		}

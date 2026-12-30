@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
@@ -400,34 +401,53 @@ type rbdMirrorPolicySite struct {
 	identity  rbdMirrorSitePolicyIdentity
 }
 
+// checkRBDSites runs one phase of an identity check on the two independent
+// clients. Both must finish before the next phase or the gate's release.
+// Keep both failures so a query error cannot hide identity drift.
+func checkRBDSites(check func(int) error) error {
+	var wg sync.WaitGroup
+	var failures [2]error
+	for i, site := range [2]string{"source", "destination"} {
+		wg.Go(func() {
+			if err := check(i); err != nil {
+				failures[i] = fmt.Errorf("%s: %w", site, err)
+			}
+		})
+	}
+	wg.Wait()
+	return errors.Join(failures[:]...)
+}
+
 // checkSites rereads each site's pool identity, base and selected policy and
 // pool identity again, and refuses a policy that differs from the recorded
 // identity with changed. It returns the base peers of each site, undecoded.
-func (r rbdNativeRead) checkSites(ctx context.Context, pool string, sites []rbdMirrorPolicySite, changed string) ([]json.RawMessage, error) {
+func (r rbdNativeRead) checkSites(ctx context.Context, pool string, sites [2]rbdMirrorPolicySite, changed string) ([]json.RawMessage, error) {
 	peers := make([]json.RawMessage, len(sites))
-	for i, site := range sites {
+	err := checkRBDSites(func(i int) error {
+		site := sites[i]
 		if err := r.pool(ctx, site.client, pool, site.poolID); err != nil {
-			return nil, err
+			return err
 		}
 		current, sitePeers, err := r.sitePolicies(ctx, site.client, pool, site.namespace, site.legacy)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if !sameRBDMirrorPolicy(current.base, site.identity.base) || !sameRBDMirrorPolicy(current.selected, site.identity.selected) {
-			return nil, r.guard(changed)
-		}
-		if err := r.pool(ctx, site.client, pool, site.poolID); err != nil {
-			return nil, err
+			return r.guard(changed)
 		}
 		peers[i] = sitePeers
+		return r.pool(ctx, site.client, pool, site.poolID)
+	})
+	if err != nil {
+		return nil, err
 	}
 	return peers, ctx.Err()
 }
 
 // setupSites returns both sites of the pair, read through their setup
 // clients.
-func (p *rbdMirrorPair) setupSites() []rbdMirrorPolicySite {
-	return []rbdMirrorPolicySite{
+func (p *rbdMirrorPair) setupSites() [2]rbdMirrorPolicySite {
+	return [2]rbdMirrorPolicySite{
 		{p.sourceClient, p.legacyClient(p.sourceClient), p.poolIdentities.source, p.config.SourceNamespace, p.policyIdentities.source},
 		{p.destinationClient, p.legacyClient(p.destinationClient), p.poolIdentities.destination, p.config.DestinationNamespace, p.policyIdentities.destination},
 	}
