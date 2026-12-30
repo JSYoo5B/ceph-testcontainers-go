@@ -411,10 +411,8 @@ func cephFSRetainedSession(t *testing.T, parent context.Context, fs *cephfs.File
 // mdsMigration holds an MDS's subtree export and import counters from its
 // "mds" perf counters.
 type mdsMigration struct {
-	Exported       int64 `json:"exported"`
-	ExportedInodes int64 `json:"exported_inodes"`
-	Imported       int64 `json:"imported"`
-	ImportedInodes int64 `json:"imported_inodes"`
+	Exported, ExportedInodes uint64
+	Imported, ImportedInodes uint64
 }
 
 func cephFSMigrationCounters(t *testing.T, ctx context.Context, cluster *ceph.Container, mds string) mdsMigration {
@@ -423,13 +421,67 @@ func cephFSMigrationCounters(t *testing.T, ctx context.Context, cluster *ceph.Co
 	if err != nil {
 		t.Fatalf("perf dump of mds.%s: %v", mds, err)
 	}
-	var dump struct {
-		MDS *mdsMigration `json:"mds"`
-	}
-	if err := json.Unmarshal(out, &dump); err != nil || dump.MDS == nil {
+	counters, err := parseMDSMigration(out)
+	if err != nil {
 		t.Fatalf("perf dump of mds.%s: %v: %.512s", mds, err, out)
 	}
-	return *dump.MDS
+	return counters
+}
+
+func parseMDSMigration(out []byte) (mdsMigration, error) {
+	var dump struct {
+		MDS map[string]json.RawMessage `json:"mds"`
+	}
+	if err := json.Unmarshal(out, &dump); err != nil {
+		return mdsMigration{}, err
+	}
+	var m mdsMigration
+	for name, counter := range map[string]*uint64{
+		"exported": &m.Exported, "exported_inodes": &m.ExportedInodes,
+		"imported": &m.Imported, "imported_inodes": &m.ImportedInodes,
+	} {
+		raw := dump.MDS[name]
+		if raw == nil || string(raw) == "null" {
+			return mdsMigration{}, fmt.Errorf("missing or null mds.%s", name)
+		}
+		if err := json.Unmarshal(raw, counter); err != nil {
+			return mdsMigration{}, fmt.Errorf("mds.%s: %w", name, err)
+		}
+	}
+	return m, nil
+}
+
+// checkMDSMigration compares the two daemons after subtree authority has
+// independently been established. Each move carries at least one file.
+func checkMDSMigration(srcBefore, srcAfter, dstBefore, dstAfter mdsMigration) error {
+	if srcAfter.Exported <= srcBefore.Exported || srcAfter.ExportedInodes <= srcBefore.ExportedInodes ||
+		dstAfter.Imported <= dstBefore.Imported {
+		return errors.New("expected increases in exported, exported_inodes and imported")
+	}
+	if srcAfter.Exported-srcBefore.Exported != dstAfter.Imported-dstBefore.Imported {
+		return errors.New("subtree export and import deltas differ")
+	}
+	// In Ceph v18.2.0 src/mds/Migrator.cc, decode_import_dir increments
+	// a local num_imported that shadows the caller's count. Only an explicit
+	// zero in both samples provides no inode accounting to compare.
+	if dstBefore.ImportedInodes == 0 && dstAfter.ImportedInodes == 0 {
+		return nil
+	}
+	if dstAfter.ImportedInodes <= dstBefore.ImportedInodes ||
+		srcAfter.ExportedInodes-srcBefore.ExportedInodes != dstAfter.ImportedInodes-dstBefore.ImportedInodes {
+		return errors.New("inode export and import deltas differ")
+	}
+	return nil
+}
+
+func requireMDSMigration(t *testing.T, src, dst string, srcBefore, srcAfter, dstBefore, dstAfter mdsMigration) {
+	t.Helper()
+	t.Logf("mds.%s exported=%d->%d exported_inodes=%d->%d, mds.%s imported=%d->%d imported_inodes=%d->%d",
+		src, srcBefore.Exported, srcAfter.Exported, srcBefore.ExportedInodes, srcAfter.ExportedInodes,
+		dst, dstBefore.Imported, dstAfter.Imported, dstBefore.ImportedInodes, dstAfter.ImportedInodes)
+	if err := checkMDSMigration(srcBefore, srcAfter, dstBefore, dstAfter); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // cephFSFailover selects which daemon takes the failed rank after its active
@@ -571,13 +623,7 @@ func runCephFSRetainedClient(t *testing.T, failover cephFSFailover, opts ...test
 		// Each daemon's own counters record the migration: rank 0 exported
 		// the subtree and rank 1 imported it.
 		zeroAfter, oneAfter := cephFSMigrationCounters(t, ctx, cluster, untouched.Name), cephFSMigrationCounters(t, ctx, cluster, old.Name)
-		if zeroAfter.Exported <= zeroBefore.Exported || zeroAfter.ExportedInodes <= zeroBefore.ExportedInodes ||
-			oneAfter.Imported <= oneBefore.Imported || oneAfter.ImportedInodes <= oneBefore.ImportedInodes {
-			t.Fatalf("export counters of mds.%s %+v -> %+v, import counters of mds.%s %+v -> %+v", untouched.Name, zeroBefore, zeroAfter, old.Name, oneBefore, oneAfter)
-		}
-		t.Logf("CEPHFS_RETAINED export of /pinned: mds.%s exported %d subtrees with %d inodes, mds.%s imported %d with %d inodes",
-			untouched.Name, zeroAfter.Exported-zeroBefore.Exported, zeroAfter.ExportedInodes-zeroBefore.ExportedInodes,
-			old.Name, oneAfter.Imported-oneBefore.Imported, oneAfter.ImportedInodes-oneBefore.ImportedInodes)
+		requireMDSMigration(t, untouched.Name, old.Name, zeroBefore, zeroAfter, oneBefore, oneAfter)
 	}
 	session := cephFSRetainedSession(t, ctx, fs, baseline.Client, failedRank)
 	if session.PID != strconv.Itoa(baseline.PID) || session.EntityID != "admin" || session.Address == "" || session.Caps == 0 {
@@ -1542,10 +1588,7 @@ func runCephFSLiveRankMigration(t *testing.T) {
 	cephFSWaitForSoleAuthority(t, ctx, cluster, fs, directory, 1, gids)
 	moved := actor.progress(t, ctx, baseline, &seen, 0)
 	zeroAfter, oneAfter := cephFSMigrationCounters(t, ctx, cluster, zero.Name), cephFSMigrationCounters(t, ctx, cluster, one.Name)
-	if zeroAfter.Exported <= zeroBefore.Exported || zeroAfter.ExportedInodes <= zeroBefore.ExportedInodes ||
-		oneAfter.Imported <= oneBefore.Imported || oneAfter.ImportedInodes <= oneBefore.ImportedInodes {
-		t.Fatalf("export counters of mds.%s %+v -> %+v, import counters of mds.%s %+v -> %+v", zero.Name, zeroBefore, zeroAfter, one.Name, oneBefore, oneAfter)
-	}
+	requireMDSMigration(t, zero.Name, one.Name, zeroBefore, zeroAfter, oneBefore, oneAfter)
 	// The stream goes on under rank 1, through the same fd.
 	continued := actor.progress(t, ctx, baseline, &seen, moved.Count+3)
 	// The client keeps its rank 0 session and has one on rank 1, of the same
@@ -1599,17 +1642,16 @@ func runCephFSLiveRankMigration(t *testing.T) {
 	}
 	cephFSWaitForSoleAuthority(t, ctx, cluster, fs, directory, 0, gids)
 	zeroBack, oneBack := cephFSMigrationCounters(t, ctx, cluster, zero.Name), cephFSMigrationCounters(t, ctx, cluster, one.Name)
+	requireMDSMigration(t, one.Name, zero.Name, oneAfter, oneBack, zeroAfter, zeroBack)
 	actor.Open(t, ctx, "finish")
 	if closed := actor.Receipt(t, ctx, 3); !closed.Closed || closed.CloseErrno != 0 {
 		t.Fatalf("closing receipt = %+v", closed)
 	}
 	actor.Wait(t, ctx)
 	sum := sha256.Sum256(want)
-	t.Logf("CEPHFS_MIGRATION fscid=%d %s: rank0 mds.%s/%d exported %d subtrees with %d inodes and rank1 mds.%s/%d imported %d with %d; client.%d pid=%d address=%s inode=%d records %d when pin 1 was requested, %d when rank1 alone was the authority, %d after, %d in all (sha256=%x); reader client.%d; back to rank0: mds.%s exported %d, mds.%s imported %d",
-		status.FilesystemID, directory, zero.Name, zero.GID, zeroAfter.Exported-zeroBefore.Exported, zeroAfter.ExportedInodes-zeroBefore.ExportedInodes,
-		one.Name, one.GID, oneAfter.Imported-oneBefore.Imported, oneAfter.ImportedInodes-oneBefore.ImportedInodes,
-		baseline.Client, baseline.PID, session.Address, baseline.Inode, requested.Count, moved.Count, continued.Count, stopped.Count, sum, independent.Client,
-		one.Name, oneBack.Exported-oneAfter.Exported, zero.Name, zeroBack.Imported-zeroAfter.Imported)
+	t.Logf("CEPHFS_MIGRATION fscid=%d %s: rank0 mds.%s/%d to rank1 mds.%s/%d and back; client.%d pid=%d address=%s inode=%d records %d when pin 1 was requested, %d when rank1 alone was the authority, %d after, %d in all (sha256=%x); reader client.%d",
+		status.FilesystemID, directory, zero.Name, zero.GID, one.Name, one.GID,
+		baseline.Client, baseline.PID, session.Address, baseline.Inode, requested.Count, moved.Count, continued.Count, stopped.Count, sum, independent.Client)
 }
 
 // cephFSUnsafeActor mounts once with a client admin socket at a given path,
