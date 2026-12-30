@@ -25,17 +25,16 @@ import (
 //     append, then a read of each by the independent client after every
 //     completion returned 0.
 //   - verify RECEIPT: the acked objects again, with fresh clients.
-//   - late OBJECT TIMEOUT LINGER: one asynchronous append with
-//     rados_osd_op_timeout TIMEOUT (0 waits forever); the client stays
-//     connected for LINGER seconds after the completion and reports every
-//     callback. It reports its client ID, so the OSD's own record of the
-//     operation can be found.
+//   - late: submit one asynchronous append with a two-second timeout.
+//     Keep the writer connected until the observer releases it on stdin.
+//   - killed: the same submission without a timeout, for cancellation while
+//     the OSD holds the request.
 //   - put OBJECT DATA: write_full, then the state.
 //   - state OBJECT: the object's bytes and the version of that read.
 //   - retry OBJECT VERSION: appends guarded by assert_version with a version
 //     newer than the object's and with VERSION, then an unguarded append,
 //     with reads after the guarded ones and after the last.
-const radosMutationOutcomeScript = `import hashlib,json,sys,time,rados
+const radosMutationOutcomeScript = `import hashlib,json,os,sys,time,rados
 phase,pool,namespace=sys.argv[1],sys.argv[2],sys.argv[3]
 CHUNK=b'late;'
 def connected(timeout='10'):
@@ -74,18 +73,30 @@ try:
             receipt=json.loads(sys.argv[4])
             assert objects==receipt['objects'],(objects,receipt['objects'])
         print(json.dumps({'objects':objects}))
-    elif phase=='late':
-        name,timeout,linger=sys.argv[4],sys.argv[5],float(sys.argv[6])
-        writer=connected(timeout); clients.append(writer)
+    elif phase in ('late','killed'):
+        writer=connected('2' if phase=='late' else '0'); clients.append(writer)
         a=opened(writer)
         callbacks=[]
-        completion=a.aio_append(name,CHUNK,oncomplete=lambda c: callbacks.append([time.time(),c.get_return_value()]))
         sent=time.time()
-        completion.wait_for_complete()
-        completed=time.time()
-        time.sleep(linger)
-        print(json.dumps({'client':'client.%d'%writer.get_instance_id(),'sent':sent,'completed':completed,
-                          'return':completion.get_return_value(),'callbacks':callbacks}))
+        completion=a.aio_append(phase,CHUNK,oncomplete=lambda c: callbacks.append([time.time(),c.get_return_value()]))
+        if phase=='late':
+            completion.wait_for_complete()
+            completed=time.time()
+            completion.wait_for_complete_and_cb()
+        mark=sys.argv[4]
+        with open(mark+'.tmp','w') as f:
+            f.write('client.%d'%writer.get_instance_id())
+        os.replace(mark+'.tmp',mark)
+        if phase=='killed':
+            completion.wait_for_complete()
+            raise RuntimeError('append completed before cancellation')
+        if sys.stdin.readline()!='observed\n':
+            raise RuntimeError('missing OSD observation')
+        receipt={'client':'client.%d'%writer.get_instance_id(),'sent':sent,'completed':completed,
+                 'return':completion.get_return_value(),'callbacks':callbacks,'released':time.time()}
+        clients.pop().shutdown()
+        os.unlink(mark)
+        print(json.dumps(receipt))
     elif phase=='put':
         writer,reader=connected(),connected(); clients+=[writer,reader]
         opened(writer).write_full(sys.argv[4],sys.argv[5].encode())
@@ -168,15 +179,23 @@ func (op osdTrackedOp) event(name string) (time.Time, bool) {
 // PG and the flags, but not the object.
 func osdClientWrites(t *testing.T, ctx context.Context, cluster *ceph.Container, osd, command, pg string) []osdTrackedOp {
 	t.Helper()
+	writes, err := readOSDClientWrites(ctx, cluster, osd, command, pg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return writes
+}
+
+func readOSDClientWrites(ctx context.Context, cluster *ceph.Container, osd, command, pg string) ([]osdTrackedOp, error) {
 	out, err := harness.AdminSocket(ctx, cluster, osd, command)
 	if err != nil {
-		t.Fatalf("%s %s: %v", osd, command, err)
+		return nil, fmt.Errorf("%s %s: %w", osd, command, err)
 	}
 	var dump struct {
 		Ops []osdTrackedOp `json:"ops"`
 	}
 	if err := json.Unmarshal(out, &dump); err != nil {
-		t.Fatalf("%s %s: %v", osd, command, err)
+		return nil, fmt.Errorf("%s %s: %w", osd, command, err)
 	}
 	var writes []osdTrackedOp
 	for _, op := range dump.Ops {
@@ -184,25 +203,149 @@ func osdClientWrites(t *testing.T, ctx context.Context, cluster *ceph.Container,
 			writes = append(writes, op)
 		}
 	}
-	return writes
+	return writes, nil
 }
 
-// finishedClientWrite waits until the OSD's history has the finished write of
-// client in PG pg. The history keeps the longest operations, which the
-// dispatch delay makes these, and records each one shortly after it ended.
-func finishedClientWrite(t *testing.T, ctx context.Context, cluster *ceph.Container, osd, pg, client string) osdTrackedOp {
+const appendRelease = "observed\n"
+
+type appendWriterResult struct {
+	result ceph.NativeCommandResult
+	err    error
+}
+
+// Each writer owns a fresh client and submits only one request to this pool.
+// Publish the client ID separately from stdout, which is available only after
+// the command exits. The late writer publishes only after completion and its
+// callback so the observer can safely lift the delay before releasing it.
+func startAppendWriter(t *testing.T, ctx context.Context, cluster *ceph.Container, client testcontainers.Container, pool, namespace, phase, osd, pg string, input *ceph.NativeInput) (*integrationActor[appendWriterResult], osdTrackedOp) {
 	t.Helper()
-	for deadline := time.Now().Add(30 * time.Second); ; {
-		for _, op := range osdClientWrites(t, ctx, cluster, osd, "dump_historic_ops_by_duration", pg) {
-			if trackedClient(op.Description) == client {
-				return op
+	mark := "/tmp/tc-outcomes-" + phase
+	cmd := ceph.NativeCommand{
+		Argv:    []string{"python3", "-c", radosMutationOutcomeScript, phase, pool, namespace, mark},
+		Timeout: 2 * time.Minute, MaxStdout: 1 << 20, MaxStderr: 1 << 20, Label: "mutation outcome " + phase,
+	}
+	if input != nil {
+		cmd.Input, cmd.MaxInput = input, len(appendRelease)
+	}
+	actor := launchIntegrationActor(ctx, func(ctx context.Context) appendWriterResult {
+		result, err := cluster.RunNativeCommand(ctx, client, cmd)
+		return appendWriterResult{result, err}
+	})
+	t.Cleanup(func() {
+		actor.cancel()
+		cleanup, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		out, err := actor.wait(cleanup)
+		if err != nil {
+			t.Errorf("%s writer cleanup incomplete: %v", phase, err)
+			return
+		}
+		var unstopped *ceph.NativeCommandUnstoppedError
+		if errors.As(out.err, &unstopped) {
+			if err := unstopped.Stop(cleanup); err != nil {
+				t.Errorf("%s writer stop unconfirmed: %v", phase, err)
 			}
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("%s has no finished write of %s", osd, client)
+	})
+
+	var writer string
+	held, err := harness.Observe(ctx, time.Minute, 10*time.Second, 100*time.Millisecond, func(probe context.Context) (osdTrackedOp, bool, error) {
+		select {
+		case <-actor.done:
+			out := actor.result
+			return osdTrackedOp{}, false, fmt.Errorf("writer exited early: %v, exit %d, stderr %s", out.err, out.result.ExitCode, out.result.Stderr)
+		default:
 		}
-		time.Sleep(500 * time.Millisecond)
+		if writer == "" {
+			code, out, err := harness.SessionExec(probe, client, "cat", mark)
+			if err != nil || code != 0 {
+				return osdTrackedOp{}, false, err
+			}
+			writer = strings.TrimSpace(out)
+		}
+		ops, err := readOSDClientWrites(probe, cluster, osd, "dump_ops_in_flight", pg)
+		if err != nil {
+			return osdTrackedOp{}, false, err
+		}
+		for _, op := range ops {
+			if trackedClient(op.Description) == writer {
+				return op, true, nil
+			}
+		}
+		return osdTrackedOp{}, false, nil
+	})
+	if err != nil {
+		t.Fatalf("%s holding %s append of %q in %s: %v", osd, phase, writer, pg, err)
 	}
+	t.Logf("%s holds %s: %s", osd, phase, held.Value.Description)
+	return actor, held.Value
+}
+
+type lateAppendReceipt struct {
+	Client    string       `json:"client"`
+	Sent      float64      `json:"sent"`
+	Completed float64      `json:"completed"`
+	Released  float64      `json:"released"`
+	Return    int          `json:"return"`
+	Callbacks [][2]float64 `json:"callbacks"`
+}
+
+func (late lateAppendReceipt) verify(record osdTrackedOp) error {
+	if late.Return != -110 || len(late.Callbacks) != 1 || late.Callbacks[0][1] != -110 {
+		return errors.New("the writer's timeout did not end its append once with ETIMEDOUT")
+	}
+	if late.Client == "" || trackedClient(record.Description) != late.Client {
+		return errors.New("the recorded append belongs to a different writer")
+	}
+	stamp := func(seconds float64) time.Time { return time.Unix(0, int64(seconds*1e9)) }
+	initiated, received := record.event("initiated")
+	started, ok := record.event("started")
+	commit, committed := record.event("commit_sent")
+	callback := late.Callbacks[0][0]
+	if late.Sent <= 0 || !received || initiated.Before(stamp(late.Sent)) ||
+		initiated.After(stamp(min(late.Completed, callback))) ||
+		!ok || !committed || !started.After(stamp(max(late.Completed, callback))) ||
+		commit.Before(started) || commit.After(stamp(late.Released)) {
+		return errors.New("missing or out-of-order initiation, timeout, start, commit or writer release")
+	}
+	return nil
+}
+
+// A request may be undecoded in flight. Its client, incarnation, transaction
+// ID, PG and initiation time survive decoding. Never substitute another write
+// from the same client, even if it has a more complete event list.
+func sameAppend(held, record osdTrackedOp, pg string) bool {
+	id, rest, ok := strings.Cut(held.Description, " ")
+	if !ok || !strings.HasPrefix(rest, pg+" ") || !strings.HasPrefix(record.Description, id+" "+pg+" ") {
+		return false
+	}
+	_, tid, ok := strings.Cut(id, ".0:")
+	if !ok || tid == "" {
+		return false
+	}
+	start, seen := held.event("initiated")
+	at, found := record.event("initiated")
+	return seen && found && start.Equal(at)
+}
+
+func finishedClientWrite(t *testing.T, ctx context.Context, cluster *ceph.Container, osd, pg string, held osdTrackedOp) osdTrackedOp {
+	t.Helper()
+	seen, err := harness.Observe(ctx, time.Minute, 10*time.Second, 500*time.Millisecond, func(probe context.Context) (osdTrackedOp, bool, error) {
+		ops, err := readOSDClientWrites(probe, cluster, osd, "dump_historic_ops_by_duration", pg)
+		if err != nil {
+			return osdTrackedOp{}, false, err
+		}
+		for _, op := range ops {
+			if sameAppend(held, op, pg) {
+				return op, true, nil
+			}
+		}
+		return osdTrackedOp{}, false, nil
+	})
+	if err != nil {
+		t.Fatalf("%s has no finished write matching %+v: %v", osd, held, err)
+	}
+	return seen.Value
 }
 
 // trackedClient returns the client of an operation description such as

@@ -2,6 +2,7 @@ package integration_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"testing"
@@ -86,33 +87,37 @@ func TestRADOSMutationOutcomes(t *testing.T) {
 	var base, after mutationOutcomeObject
 	phase(&base, "put", "late", "base;")
 	restore := holdDispatchDelay(t, ctx, cluster, osdName, 2*time.Second)
-	var late struct {
-		Client    string       `json:"client"`
-		Sent      float64      `json:"sent"`
-		Completed float64      `json:"completed"`
-		Return    int          `json:"return"`
-		Callbacks [][2]float64 `json:"callbacks"`
-	}
-	phase(&late, "late", "late", "2", "15")
+	input := ceph.NewNativeInput()
+	defer func() { _ = input.Close() }()
+	writer, pending := startAppendWriter(t, ctx, cluster, client, pool, namespace, "late", osdName, pg, input)
+	// The callback has run. Remove the delay now so queued work can drain,
+	// but keep the writer connected until this request enters OSD history.
 	restore()
-	if late.Return != -110 || len(late.Callbacks) != 1 || late.Callbacks[0][1] != -110 {
-		t.Fatalf("the writer's timeout did not end its append once with ETIMEDOUT: %+v", late)
+	record := finishedClientWrite(t, ctx, cluster, osdName, pg, pending)
+	release, cancelRelease := context.WithTimeout(ctx, 30*time.Second)
+	defer cancelRelease()
+	if err := input.Write(release, []byte(appendRelease)); err != nil {
+		t.Fatalf("release late writer: %v", err)
 	}
-	record := finishedClientWrite(t, ctx, cluster, osdName, pg, late.Client)
-	started, ok := record.event("started")
-	_, committed := record.event("commit_sent")
-	gaveUp := time.Unix(0, int64(late.Completed*1e9))
-	if !ok || !committed || !started.After(gaveUp) {
-		t.Fatalf("%s did not start and commit the append after the writer gave up at %v: %+v", osdName, gaveUp, record)
+	_ = input.Close()
+	out, err := writer.wait(release)
+	if err != nil || out.err != nil {
+		t.Fatalf("late writer: %v", errors.Join(err, out.err))
+	}
+	result := out.result
+	var late lateAppendReceipt
+	if !result.Complete() || result.ExitCode != 0 || result.InputDelivered != int64(len(appendRelease)) ||
+		json.Unmarshal(result.Stdout, &late) != nil {
+		t.Fatalf("invalid late writer result: %+v, stdout %s, stderr %s", result, result.Stdout, result.Stderr)
+	}
+	t.Logf("late receipt: %+v, historic write: %+v", late, record)
+	if err := late.verify(record); err != nil {
+		t.Fatalf("%s: %v: %+v, %+v", osdName, err, late, record)
 	}
 	phase(&after, "state", "late")
 	if after.Data != base.Data+"late;" || after.Version <= base.Version {
 		t.Fatalf("the late append was not applied exactly once: %+v, before %+v", after, base)
 	}
-	received, _ := record.event("initiated")
-	t.Logf("%s received the append of %s at %s and started it at %s, %.1fs after the writer's ETIMEDOUT",
-		osdName, late.Client, received.Format(time.StampMicro), started.Format(time.StampMicro), started.Sub(gaveUp).Seconds())
-
 	// Retrying the uncertain append unguarded appends twice. Guarded by the
 	// version read before the first attempt, the retry is refused with ERANGE;
 	// a version newer than the object's is refused with EOVERFLOW. Each
@@ -139,67 +144,26 @@ func TestRADOSMutationOutcomes(t *testing.T) {
 	var killedBase, killed mutationOutcomeObject
 	phase(&killedBase, "put", "killed", "base;")
 	restore = holdDispatchDelay(t, ctx, cluster, osdName, 3*time.Second)
-	writerCtx, stopWriter := context.WithCancel(ctx)
-	defer stopWriter()
-	actor := launchIntegrationActor(writerCtx, func(writerCtx context.Context) error {
-		_, err := cluster.RunNativeCommand(writerCtx, client, ceph.NativeCommand{
-			Argv:    []string{"python3", "-c", radosMutationOutcomeScript, "late", pool, namespace, "killed", "0", "600"},
-			Timeout: 5 * time.Minute, MaxStdout: 1 << 20, MaxStderr: 1 << 20, Label: "mutation outcome killed writer",
-		})
-		return err
-	})
-	defer func() {
-		stopWriter()
-		cleanupCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		result, err := actor.wait(cleanupCtx)
-		if err != nil {
-			t.Errorf("writer cleanup incomplete: %v", err)
-			return
-		}
-		var unstopped *ceph.NativeCommandUnstoppedError
-		if errors.As(result, &unstopped) {
-			if err := unstopped.Stop(cleanupCtx); err != nil {
-				t.Errorf("writer stop unconfirmed: %v", err)
-			}
-		}
-	}()
-	var held osdTrackedOp
-	for deadline := time.Now().Add(time.Minute); ; {
-		if ops := osdClientWrites(t, ctx, cluster, osdName, "dump_ops_in_flight", pg); len(ops) > 0 {
-			held = ops[0]
-			if _, ok := held.event("reached_pg"); ok {
-				t.Fatalf("%s already reached the PG with the writer's append when it was first seen: %+v", osdName, held)
-			}
-			break
-		}
-		select {
-		case <-actor.done:
-			err := actor.result
-			t.Fatalf("the writer ended before %s held its write: %v", osdName, err)
-		default:
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("%s never held the writer's append", osdName)
-		}
-		time.Sleep(50 * time.Millisecond)
+	actor, held := startAppendWriter(t, ctx, cluster, client, pool, namespace, "killed", osdName, pg, nil)
+	if _, ok := held.event("reached_pg"); ok {
+		t.Fatalf("%s already reached the PG with the writer's append when it was first seen: %+v", osdName, held)
 	}
-	stopWriter()
+	actor.cancel()
 	var unstopped *ceph.NativeCommandUnstoppedError
 	joinCtx, cancelJoin := context.WithTimeout(ctx, 30*time.Second)
 	defer cancelJoin()
-	writerErr, joinErr := actor.wait(joinCtx)
+	stopped, joinErr := actor.wait(joinCtx)
 	if joinErr != nil {
 		t.Fatal("writer join incomplete:", joinErr)
 	}
-	if err := writerErr; !errors.Is(err, context.Canceled) || errors.As(err, &unstopped) {
+	if err := stopped.err; !errors.Is(err, context.Canceled) || errors.As(err, &unstopped) {
 		t.Fatalf("the writer was not confirmed stopped: %v", err)
 	}
-	writer := trackedClient(held.Description)
+	killedWriter := trackedClient(held.Description)
 	for deadline := time.Now().Add(time.Minute); ; {
 		running := false
 		for _, op := range osdClientWrites(t, ctx, cluster, osdName, "dump_ops_in_flight", pg) {
-			running = running || trackedClient(op.Description) == writer
+			running = running || trackedClient(op.Description) == killedWriter
 		}
 		if !running {
 			break
@@ -210,7 +174,7 @@ func TestRADOSMutationOutcomes(t *testing.T) {
 		time.Sleep(200 * time.Millisecond)
 	}
 	restore()
-	discarded := finishedClientWrite(t, ctx, cluster, osdName, pg, writer)
+	discarded := finishedClientWrite(t, ctx, cluster, osdName, pg, held)
 	if _, ran := discarded.event("started"); ran {
 		t.Fatalf("%s started the killed writer's append: %+v", osdName, discarded)
 	}
