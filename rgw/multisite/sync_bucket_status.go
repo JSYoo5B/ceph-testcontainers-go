@@ -37,6 +37,13 @@ type BucketSyncStatus struct {
 	CaughtUp                               bool
 }
 
+// PeriodEpoch returns the committed period epoch captured during this read.
+// A commit can advance it without changing PeriodID or RealmEpoch. Check the
+// read or wait error first. Even a partial result can carry an epoch.
+//
+//purpose:observation
+func (s BucketSyncStatus) PeriodEpoch() uint64 { return s.periodEpoch }
+
 // errSyncBucketRecreated reports a checkpoint bucket name that now resolves
 // to another native instance.
 var errSyncBucketRecreated = errors.New("RGW checkpoint bucket was recreated; refusing another native instance")
