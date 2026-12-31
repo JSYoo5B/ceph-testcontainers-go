@@ -428,6 +428,14 @@ Adding d before removing a leaves four MONs. Losing site a at that point
 leaves only two votes. Remove a before testing the outage so that b and c
 can still form a majority.
 
+On Quincy before 17.2.6, do not test a site outage after removing a MON.
+These releases apply the removal to the MONs' connection scores again each
+time the monmap changes, and the loss and the return of a site both change it.
+The MONs can then disagree about the best leader and hold elections without
+end. The cluster stops answering and `WaitForStretchHealthy` ends at its
+deadline. The outcome differs from run to run. Test the outage on a cluster
+that has not removed a MON, or use 17.2.6 or later.
+
 A single new OSD can trigger `STRETCH_MODE_BUCKET_WEIGHT_IMBALANCE` even
 with healthy stretch flags and clean PGs. Add a matching OSD on a new host
 in the other data zone to balance the weights and clear the warning.
