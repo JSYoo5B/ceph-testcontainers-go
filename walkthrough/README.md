@@ -337,8 +337,8 @@ Times, OSDs and the placement group can differ:
 
 ```text
 zone c is cut off, its daemons are still running
-after 27s: monitors [a b] have quorum, PG 2.1 is active+undersized+degraded on OSDs [0 1]
-zone b wrote and read "shipped" in 3.249s while zone c was cut off
+after 28s: monitors [a b] have quorum, PG 2.1 is active+undersized+degraded on OSDs [0 1]
+zone b wrote and read "shipped" in 186ms while zone c was cut off
 zone c reads "shipped" after it rejoined
 --- PASS: TestWriteDuringZoneIsolation
 ```
@@ -395,7 +395,7 @@ To go further:
 ### Find the zone that served an RBD read
 
 [rbdlocality/locality_test.go](rbdlocality/locality_test.go) puts a client in one zone and the primary OSD of its volume in the other, with a replica next to the client.
-It delays everything that leaves the client's zone for the address of the remote OSD by 100 ms, which includes the replication traffic of the local OSD to that address.
+It delays everything that leaves the client's zone for the address of the remote OSD by 100 ms, including what the local OSD sends there.
 Then it reads the volume twice, with the read policies `default` and `localize`.
 Both reads return the same bytes.
 To tell them apart, the test looks in the OSD logs for the successful reply that names the volume's data object.
