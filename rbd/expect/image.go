@@ -32,8 +32,8 @@ import (
 // or replacement.
 //
 // A match proves neither the arrival of a particular write nor the
-// completion of a mirror snapshot: verify the destination data or the
-// application's checkpoint separately.
+// completion of a mirror snapshot: verify the destination data separately, and
+// use MirrorSnapshot for the snapshot.
 type MirrorImage struct {
 	Select      mirror.ImageStatus
 	Replaying   bool

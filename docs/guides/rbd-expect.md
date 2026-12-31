@@ -2,8 +2,8 @@
 
 Import `github.com/JSYoo5B/ceph-testcontainers-go/rbd/expect` alongside
 `rbd` or `rbd/mirror` when a test wants a precise verdict on an image client,
-receiver or image replay observation it already captured, with an explanation
-of each mismatch. An image or a link needs nothing from this package, and a
+receiver, image replay or mirror snapshot observation it already captured,
+with an explanation of each mismatch. An image or a link needs nothing from this package, and a
 test that only observes an image or runs, observes or watches a link can
 ignore it. Neither `rbd` nor `rbd/mirror` imports it, so a test that uses only
 them does not depend on it. It imports both for the observation types. See
@@ -18,15 +18,16 @@ entries. An error means there is no verdict: an invalid expectation is
 never a mismatch. The result copies what it evaluated, so its diagnostics
 describe that observation even after the caller reuses the input. Polling,
 retries and assertion failures stay with the test. A match never proves that a
-write or a checkpoint arrived: compare the destination data separately.
+write arrived: compare the destination data separately.
 
 ## Image clients
 
 `expect.ImageClients` states what one `rbd.ImageClients` observation must
 report for an image's managed exclusive lock and watchers. `Lock` requires
 the lock held or free (advisory locks are not read), `Owner` names the entity
-that must hold it, and `OwnerWatches` requires the holder's address among
-the watchers. `Departed` lists addresses, such as a former owner's, that must
+that must hold it, `OwnerWatches` requires the holder's address among
+the watchers, and `OwnerWatchInstance` requires the one watch that the lock
+names. `Departed` lists addresses, such as a former owner's, that must
 no longer watch, and `Unwatched` requires no watcher at all. Clients the
 expectation does not name are not compared, and a wrong owner suppresses its
 watch comparison.
@@ -34,12 +35,24 @@ watch comparison.
 The watcher and lock lists come from separate native reads, so during a
 handoff an observation can name the new owner before its watch appears. An
 `owner-watch` mismatch is then a possible observed state; the test decides
-whether to read again. `OwnerWatches` does not compare cookies. Two image
-handles on one client connection can watch at the same address with different
-cookies, so an address match does not establish that the lock's particular
-watch instance was observed. Tests that need that identity must also compare
-the managed lock ID (`auto <watch cookie>`) with the watcher cookie; even that
-comparison spans separate native reads.
+whether to read again.
+
+Two image handles on one client connection watch at the same address with
+different cookies. `OwnerWatches` compares only the address, so after one
+handle hands the lock to the other, the former handle's watch still satisfies
+it. Use `OwnerWatchInstance` when a test releases an image and reopens it
+through another handle. It requires one watcher record with the lock's full
+address and the cookie in the managed lock ID (`auto <watch cookie>`), and
+with the locker's client ID when the locker is `client.<number>`, the form
+that librbd and the kernel client report. An advisory lock with an ID of that
+spelling is not a managed lock and never qualifies. A mismatch is
+`owner-watch-instance` and lists the wanted and the observed watches. Watchers
+without a cookie, or two with one address and cookie, are a malformed
+observation for this check only.
+
+A matching observation can still combine two moments, because its two lists
+are two reads. It proves neither that a former owner is fenced nor that the
+new one can write: check the blocklist and write through the client.
 
 ```golang
 status, err := rbd.ImageClients(ctx, cluster, pool, "", image)
@@ -47,13 +60,13 @@ if err != nil {
 	t.Fatal(err) // a failed query is never a mismatch
 }
 result, err := expect.ImageClients{
-	Lock: expect.ExclusiveLockHeld, Owner: "client.4102", OwnerWatches: true, Departed: []string{former.Address},
+	Lock: expect.ExclusiveLockHeld, Owner: "client.4102", OwnerWatchInstance: true, Departed: []string{former.Address},
 }.Evaluate(*status)
 if err != nil {
 	t.Fatal(err)
 }
 if !result.Matched {
-	t.Fatal(result) // image clients want lock=held owner=client.4102 owner-watches departed=[10.0.0.1:0/1001]: departed: 10.0.0.1:0/1001 still watches
+	t.Fatal(result) // image clients want lock=held owner=client.4102 owner-watch-instance departed=[10.0.0.1:0/1001]: departed: 10.0.0.1:0/1001 still watches
 }
 ```
 
@@ -132,3 +145,56 @@ if !result.Matched {
 	t.Fatal(result) // image volumes/:/volume want replaying=true new instance: instance: want other than 4101, observed 4101
 }
 ```
+
+## Mirror snapshot completion
+
+`expect.MirrorSnapshot` states whether the destination's copy of one source
+mirror snapshot is complete. A healthy receiver, a newer last-sync time or
+another completed snapshot does not answer that. The source snapshot is read
+once with `SnapshotCheckpoint` and kept; every retry passes the same value to
+`SnapshotCopy`, which finds the copy by the source mirror UUID and source
+snapshot ID that the destination recorded with it. See
+[mirror snapshot checkpoints](rbd-mirror.md#mirror-snapshot-checkpoints) for
+the observation and its limits.
+
+```golang
+out, err := link.SourceRBD(ctx, "mirror", "image", "snapshot", "volumes/volume")
+if err != nil {
+	t.Fatal(err)
+}
+var id uint64
+if _, err := fmt.Sscanf(string(out), "Snapshot ID: %d", &id); err != nil {
+	t.Fatal(err)
+}
+checkpoint, err := link.SnapshotCheckpoint(ctx, "volume", id)
+if err != nil {
+	t.Fatal(err)
+}
+// ... interrupt and restore replication; then, on every poll:
+observed, err := link.SnapshotCopy(ctx, checkpoint)
+if err != nil {
+	t.Fatal(err) // a failed read is never a missing copy
+}
+result, err := expect.MirrorSnapshot{Checkpoint: checkpoint, Complete: true}.Evaluate(observed)
+if err != nil {
+	t.Fatal(err)
+}
+if !result.Matched {
+	t.Log(result) // mirror snapshot volumes/:/volume@7 want complete: incomplete of source snapshot 7: want complete, observed incomplete
+}
+```
+
+`Complete` false requires a copy that is reported incomplete. Set `LocalID` to
+the `LocalID` of an earlier observation to require the same copy after a
+receiver restart. One reason is reported at a time:
+
+| Reason | Meaning |
+| --- | --- |
+| `checkpoint` | The observation is about another source snapshot or image pair. |
+| `missing` | The destination lists no copy now. It may not have started, or it was completed and removed. |
+| `copy` | The copy is not the one that `LocalID` pins. |
+| `evidence` | The copy has no completion flag, or none was found while some mirror snapshots could not be identified. |
+| `incomplete`, `complete` | The copy is reported in the other state. |
+
+A match proves only the reported state. Read the destination's bytes with a
+client, and do not take completion as permission to promote.

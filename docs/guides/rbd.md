@@ -115,7 +115,7 @@ It ends on confirmed loss or replacement, including reuse of the same name.
 A format 1 image lacks a stable ID.
 A poll reads watchers and locks separately, so it can straddle a handover or miss a short transition.
 `OwnerWatches` matches addresses and several handles can share one connection.
-Compare the managed lock cookie with the intended watcher and independently verify writes and fencing before concluding which client can write.
+`OwnerWatchInstance` also compares the managed lock's watch cookie. Independently verify writes and fencing before concluding which client can write.
 
 ## Concepts and limits
 
@@ -123,7 +123,7 @@ Compare the managed lock cookie with the intended watcher and independently veri
   clients and Cephx, pools, configuration, health, faults and topology changes.
   Mirroring between two clusters is in [`rbd/mirror`](rbd-mirror.md).
   Pure evaluations of `rbd.ImageClients` lock and watcher observations and of
-  the mirror receiver and image replay observations are in
+  the mirror receiver, image replay and mirror snapshot observations are in
   [`rbd/expect`](rbd-expect.md).
 - Images: the example's Tentacle aggregate supplies every role. With an
   explicit image set, essential supplies the daemons, client the ordinary

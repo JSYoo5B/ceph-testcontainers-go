@@ -7,8 +7,9 @@
 // link needs only package rbd or mirror, and neither imports it. A test that
 // wants a precise verdict on one observation, such as "the new owner holds
 // the exclusive lock and the former owner no longer watches", "the survivor
-// leads while the stopped member stays in the cohort" or "the same image pair
-// replays through a new receiving instance", states it as an expectation and
+// leads while the stopped member stays in the cohort", "the same image pair
+// replays through a new receiving instance" or "the destination finished
+// copying this mirror snapshot", states it as an expectation and
 // evaluates the observation it already has:
 //
 //	status, err := link.ImageStatus(ctx, "volume")
@@ -27,5 +28,5 @@
 // wait or retry, and returns a result that shares no slice or map with them.
 // A mismatch is a result; an error means there is no verdict. Polling,
 // retries and assertion failures stay with the test and its own tools. A
-// match never proves that a write or a checkpoint arrived.
+// match never proves that a write arrived.
 package expect
