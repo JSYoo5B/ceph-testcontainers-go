@@ -272,6 +272,8 @@ Notes:
   sessions. A trust policy change controls new `AssumeRole` calls; do not rely
   on it to revoke tokens already issued. Policy edits reach RGW through
   metadata caches, so poll with new requests.
+- The native command that changes a trust policy is `role-trust-policy modify`.
+  Quincy 17.2.0 to 17.2.7 name it `role modify`.
 - `Role.Remove` deletes only what the fixture created. It refuses a role whose
   trust policy, tags or metadata changed, or that holds a policy the fixture
   did not put, until the role is back as the fixture created it. Removing a

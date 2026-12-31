@@ -147,6 +147,8 @@ func rgwBackendSTS(t *testing.T, ctx context.Context, cluster *ceph.Container, g
 			var current rgwBackendRole
 			if err != nil || json.Unmarshal(data, &current) != nil {
 				t.Error("STS cleanup role get failed (output redacted)")
+			} else if current.Policies, err = rgwRolePolicies(cleanup, gateways[0], roleName, current.Policies); err != nil {
+				t.Error("STS cleanup role policy read failed (output redacted)")
 			} else if err := rgwBackendOwnedRole(current, role, policyName, []string{trust, denyTrust}, []string{allow, deny}); err != nil {
 				t.Error(err)
 			} else {
@@ -188,12 +190,24 @@ func rgwBackendSTS(t *testing.T, ctx context.Context, cluster *ceph.Container, g
 		}
 	})
 	t.Log("STS fresh owned role identity captured; failure cleanup registered")
+	setTrust := func(document string) {
+		t.Helper()
+		command := []string{"role-trust-policy", "modify"}
+		if !harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityRGWRoleTrustPolicyModify) {
+			command = []string{"role", "modify"}
+		}
+		harness.RGWBackendAdmin(t, ctx, gateways[0], append(command, "--role-name", roleName, "--assume-role-policy-doc", document)...)
+	}
 	verifyIdentity := func() {
 		t.Helper()
 		var current rgwBackendRole
 		data := harness.RGWBackendAdmin(t, ctx, gateways[0], "role", "get", "--role-name", roleName, "--format", "json")
 		if json.Unmarshal(data, &current) != nil {
 			t.Fatal("role fixture native identity changed")
+		}
+		var err error
+		if current.Policies, err = rgwRolePolicies(ctx, gateways[0], roleName, current.Policies); err != nil {
+			t.Fatal(err)
 		}
 		if err := rgwBackendOwnedRole(current, role, policyName, []string{trust, denyTrust}, []string{allow, deny}); err != nil {
 			t.Fatal(err)
@@ -269,7 +283,7 @@ func rgwBackendSTS(t *testing.T, ctx context.Context, cluster *ceph.Container, g
 	}
 	verifyIdentity()
 	t.Log("STS future-session trust revocation on both gateways")
-	harness.RGWBackendAdmin(t, ctx, gateways[0], "role-trust-policy", "modify", "--role-name", roleName, "--assume-role-policy-doc", denyTrust)
+	setTrust(denyTrust)
 	for _, endpoint := range endpoints {
 		assumer.Endpoint = endpoint
 		harness.RGWBackendWaitStatus(t, ctx, func(callCtx context.Context) harness.RGWBackendResponse {
@@ -280,7 +294,7 @@ func rgwBackendSTS(t *testing.T, ctx context.Context, cluster *ceph.Container, g
 	// reads exact bytes. This tests native policy mutation, not token expiry.
 	verifyIdentity()
 	t.Log("STS trust and permission restore recovers existing-session exact bytes")
-	harness.RGWBackendAdmin(t, ctx, gateways[0], "role-trust-policy", "modify", "--role-name", roleName, "--assume-role-policy-doc", trust)
+	setTrust(trust)
 	harness.RGWBackendAdmin(t, ctx, gateways[0], "role-policy", "put", "--role-name", roleName, "--policy-name", policyName, "--policy-doc", allow)
 	for _, endpoint := range endpoints {
 		temporary.Endpoint = endpoint
@@ -608,20 +622,17 @@ func rgwBackendAuthDenied(t *testing.T, response harness.RGWBackendResponse) {
 }
 
 type rgwBackendRole struct {
-	ID          string `json:"RoleId"`
-	Name        string `json:"RoleName"`
-	ARN         string `json:"Arn"`
-	Path        string `json:"Path"`
-	Account     string `json:"AccountId"`
-	Description string `json:"Description"`
-	Duration    uint64 `json:"MaxSessionDuration"`
-	Trust       string `json:"AssumeRolePolicyDocument"`
-	Policies    []struct {
-		Name  string `json:"PolicyName"`
-		Value string `json:"PolicyValue"`
-	} `json:"PermissionPolicies"`
-	Managed []json.RawMessage `json:"ManagedPermissionPolicies"`
-	Tags    []json.RawMessage `json:"Tags"`
+	ID          string            `json:"RoleId"`
+	Name        string            `json:"RoleName"`
+	ARN         string            `json:"Arn"`
+	Path        string            `json:"Path"`
+	Account     string            `json:"AccountId"`
+	Description string            `json:"Description"`
+	Duration    uint64            `json:"MaxSessionDuration"`
+	Trust       string            `json:"AssumeRolePolicyDocument"`
+	Policies    []rgwRolePolicy   `json:"PermissionPolicies"`
+	Managed     []json.RawMessage `json:"ManagedPermissionPolicies"`
+	Tags        []json.RawMessage `json:"Tags"`
 }
 
 func rgwBackendOwnedRole(current, owned rgwBackendRole, policy string, trusts, permissions []string) error {
