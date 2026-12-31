@@ -284,7 +284,7 @@ func (c *rgwSyncCLI) Exec(ctx context.Context, args []string, opts ...tcexec.Pro
 				}
 				pipe := map[string]any{"id": pipeID, "source": map[string]any{"bucket": "*", "zones": syncStrings(strings.Split(syncTestFlag(args, "--source-zone-ids"), ","))}, "dest": map[string]any{"bucket": "*", "zones": syncStrings(strings.Split(syncTestFlag(args, "--dest-zone-ids"), ","))}, "params": map[string]any{"source": map[string]any{"filter": filter}, "dest": map[string]any{}, "priority": json.Number("0"), "mode": "system"}}
 				for _, side := range []struct{ flag, key string }{{"--source", "source"}, {"--dest", "dest"}} {
-					if name := syncTestFlag(args, side.flag+"-bucket"); name != "" {
+					if name := syncTestFlag(args, side.flag+"-bucket"); name != "" && name != "*" {
 						if tenant := syncTestFlag(args, side.flag+"-tenant"); tenant != "" {
 							name = tenant + "/" + name
 						}

@@ -378,7 +378,11 @@ func (g *SyncGroup) SetPipePrefix(ctx context.Context, id, prefix string) error 
 		if err != nil {
 			return nil, nil, err
 		}
-		args := []string{"sync", "group", "pipe", "modify", "--group-id", g.ID(), "--pipe-id", id}
+		selection, err := syncPipeSelection(syncNativePipe(before, id))
+		if err != nil {
+			return nil, nil, err
+		}
+		args := append([]string{"sync", "group", "pipe", "modify", "--group-id", g.ID(), "--pipe-id", id}, selection...)
 		if prefix == "" {
 			args = append(args, "--prefix-rm")
 		} else {

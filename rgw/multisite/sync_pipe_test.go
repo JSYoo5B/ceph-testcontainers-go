@@ -274,3 +274,48 @@ func TestSyncPrincipalKeepsTheCauseOfAFailedRead(t *testing.T) {
 		t.Fatalf("a user of no gateway: %v", err)
 	}
 }
+
+// Quincy's radosgw-admin aborts when a pipe command omits a side's zones
+// (before 17.2.8) or its bucket while the pipe has none (before 17.2.4).
+func TestSyncPipeCommandsNameEverySelection(t *testing.T) {
+	f, cli, _, _ := newRGWSyncTestFixture()
+	cli.additionalBuckets = map[string]string{"output": "output-instance"}
+	g, err := f.CreateSyncGroup(t.Context(), SyncPolicyScope{}, SyncGroupConfig{ID: "g", Status: SyncEnabled})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		id          string
+		destination *SyncBucketSelector
+		create      string
+		modify      string
+	}{
+		{"wildcard", nil, "*", "*"},
+		{"concrete", &SyncBucketSelector{Name: "output"}, "output", ""},
+	} {
+		if err := g.CreatePipe(t.Context(), SyncPipeConfig{ID: tc.id, SourceZones: []string{"source"}, DestinationZones: []string{"destination"}, DestinationBucket: tc.destination, Prefix: "published/"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := g.SetPipePrefix(t.Context(), tc.id, "reports/"); err != nil {
+			t.Fatal(err)
+		}
+		commands := 0
+		for _, args := range cli.calls {
+			if syncTestFlag(args, "--pipe-id") != tc.id {
+				continue
+			}
+			commands++
+			destination := tc.modify
+			if syncTestCommand(args, "pipe", "create") {
+				destination = tc.create
+			}
+			if syncTestFlag(args, "--source-zone-ids") != "source-id" || syncTestFlag(args, "--dest-zone-ids") != "dest-id" ||
+				syncTestFlag(args, "--source-bucket") != "*" || syncTestFlag(args, "--dest-bucket") != destination {
+				t.Errorf("%s: incomplete pipe selection in %q", tc.id, args)
+			}
+		}
+		if commands != 2 {
+			t.Errorf("%s: %d pipe commands, want 2", tc.id, commands)
+		}
+	}
+}
