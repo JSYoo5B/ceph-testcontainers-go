@@ -39,6 +39,8 @@ func TestReleaseCapabilityTable(t *testing.T) {
 				string(harness.CapabilityKeyRotation):                6,
 				string(harness.CapabilityRGWPlacementInlineData):     6,
 				string(harness.CapabilityStretchWeightWarning):       8,
+				string(harness.CapabilityRGWRoleTrustPolicyModify):   8,
+				string(harness.CapabilityRGWSSES3Vault):              4,
 				string(harness.CapabilityBlueFSSpilloverAlert):       7,
 				string(harness.CapabilityMClockRecoveryBytes):        7,
 			}

@@ -482,7 +482,8 @@ func (r Role) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, r.String())
 // nativeRole is one decoded native role.
 type nativeRole struct {
 	id, name, path, arn, trust string
-	policies                   map[string]string
+	// policies is nil when role get reported no permission policies.
+	policies map[string]string
 	// document is the whole native role without its permission policies.
 	document map[string]any
 }
@@ -504,7 +505,46 @@ func readRole(ctx context.Context, g *gwbase.Core, name string) (*nativeRole, er
 		}
 		return nil, err
 	}
-	return decodeRole(data, name)
+	role, err := decodeRole(data, name)
+	if err != nil || role.policies != nil || !servicehook.CephBefore(g.Cluster(), 18) {
+		return role, err
+	}
+	// Before Quincy 17.2.6 role get omits the permission policies of every
+	// role, so on Quincy a missing member does not show that there are none.
+	if role.policies, err = readRolePolicies(ctx, g, name); err != nil {
+		return nil, err
+	}
+	return role, nil
+}
+
+// readRolePolicies reads the permission policies of role name with
+// role-policy list and get. Native output never appears in its error.
+func readRolePolicies(ctx context.Context, g *gwbase.Core, name string) (map[string]string, error) {
+	data, err := g.AdminCommand(ctx, "role-policy", "list", "--role-name", name)
+	if err != nil {
+		return nil, fmt.Errorf("list RGW role policies: %w", err)
+	}
+	var names []string
+	if json.Unmarshal(data, &names) != nil || names == nil {
+		return nil, errors.New("decode RGW role policy names")
+	}
+	policies := make(map[string]string, len(names))
+	for _, policy := range names {
+		data, err := g.AdminCommand(ctx, "role-policy", "get", "--role-name", name, "--policy-name", policy)
+		if err != nil {
+			return nil, fmt.Errorf("read an RGW role policy: %w", err)
+		}
+		native, err := gwbase.DecodeObject(data)
+		if err != nil {
+			return nil, errors.New("decode RGW role policy")
+		}
+		document, ok := native["Permission policy"].(string)
+		if _, duplicate := policies[policy]; !ok || policy == "" || duplicate {
+			return nil, errors.New("decode RGW role policy")
+		}
+		policies[policy] = document
+	}
+	return policies, nil
 }
 
 // roleAbsent reports a role get that failed because no role has the name:
@@ -526,7 +566,7 @@ func decodeRole(data []byte, name string) (*nativeRole, error) {
 		value, _ := document[key].(string)
 		return value
 	}
-	role := &nativeRole{id: field("RoleId"), name: field("RoleName"), path: field("Path"), arn: field("Arn"), trust: field("AssumeRolePolicyDocument"), policies: map[string]string{}}
+	role := &nativeRole{id: field("RoleId"), name: field("RoleName"), path: field("Path"), arn: field("Arn"), trust: field("AssumeRolePolicyDocument")}
 	if role.id == "" || role.name == "" || role.path == "" || role.arn == "" || role.trust == "" {
 		return nil, bad
 	}
@@ -538,6 +578,7 @@ func decodeRole(data []byte, name string) (*nativeRole, error) {
 		if !ok {
 			return nil, bad
 		}
+		role.policies = make(map[string]string, len(policies))
 		for _, entry := range policies {
 			policy, ok := entry.(map[string]any)
 			if !ok {

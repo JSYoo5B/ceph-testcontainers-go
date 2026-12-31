@@ -107,6 +107,9 @@ type QueueSnapshot struct {
 	Sampled bool
 }
 
+// tenantReader is the user ID that accompanies --tenant on Quincy.
+const tenantReader = "tc-topic-reader"
+
 var topicNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,256}$`)
 
 // Queue reads the persistent queue of the selected topic through gateway g:
@@ -203,6 +206,12 @@ func readQueue(ctx context.Context, g *gwbase.Core, topic Topic, sample Sample, 
 	selector := []string{"--topic", topic.Name}
 	if topic.Tenant != "" {
 		selector = append(selector, "--tenant", topic.Tenant)
+		if servicehook.CephBefore(cluster, 18) {
+			// Before Quincy 17.2.8 radosgw-admin refuses --tenant without
+			// --uid for topic get, with EINVAL. The user need not exist: the
+			// command only takes the tenant from it.
+			selector = append(selector, "--uid", tenantReader)
+		}
 	}
 	read := func(step string, args ...string) ([]byte, error) {
 		data, err := g.AdminCommandIn(ctx, target, append(args, selector...)...)

@@ -56,6 +56,7 @@ type RGWKMSVault struct {
 // written at setup.
 type RGWExternalKMS struct {
 	Ctx              context.Context
+	Cluster          *ceph.Container
 	Vault            *RGWKMSVault
 	Gateways         []*rgw.Gateway
 	Trusted, WrongCA S3HTTPClient
@@ -64,12 +65,16 @@ type RGWExternalKMS struct {
 	Payload, Plain   []byte
 	Selected         http.Header
 	Object           RGWBackendListedObject
+	// SSES3 is false where the release has no Vault options for SSE-S3; the
+	// gateways then run with SSE-KMS alone.
+	SSES3 bool
 }
 
 // NewRGWExternalKMS starts a cluster, a test-owned Vault over dev TLS and two
-// gateways configured for SSE-KMS and SSE-S3 through Vault: kms-trusted
-// trusts Vault's CA, kms-wrong-ca an unrelated one. It writes one SSE-KMS
-// object and one plain object in a bucket owned by one user.
+// gateways configured for SSE-KMS and, where the release has it, SSE-S3
+// through Vault: kms-trusted trusts Vault's CA, kms-wrong-ca an unrelated
+// one. It writes one SSE-KMS object and one plain object in a bucket owned by
+// one user.
 func NewRGWExternalKMS(t *testing.T, ctx context.Context) *RGWExternalKMS {
 	t.Helper()
 	cluster, _ := NewServiceCluster(t, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1).WithPoolDefaults(1, 1)))
@@ -106,15 +111,20 @@ func NewRGWExternalKMS(t *testing.T, ctx context.Context) *RGWExternalKMS {
 		{Section: "client.admin", Name: "rgw_crypt_vault_secret_engine", Value: "kv"},
 		{Section: "client.admin", Name: "rgw_crypt_vault_verify_ssl", Value: "true"},
 		{Section: "client.admin", Name: "rgw_crypt_vault_ssl_cacert", Value: RGWKMSCAFile},
-		{Section: "client.admin", Name: "rgw_crypt_sse_s3_backend", Value: "vault"},
-		{Section: "client.admin", Name: "rgw_crypt_sse_s3_vault_auth", Value: "token"},
-		{Section: "client.admin", Name: "rgw_crypt_sse_s3_vault_token_file", Value: RGWSSES3TokenFile},
-		{Section: "client.admin", Name: "rgw_crypt_sse_s3_vault_addr", Value: RGWKMSAddress},
-		{Section: "client.admin", Name: "rgw_crypt_sse_s3_vault_prefix", Value: "/v1/tctransit"},
-		{Section: "client.admin", Name: "rgw_crypt_sse_s3_vault_secret_engine", Value: "transit"},
-		{Section: "client.admin", Name: "rgw_crypt_sse_s3_vault_verify_ssl", Value: "true"},
-		{Section: "client.admin", Name: "rgw_crypt_sse_s3_vault_ssl_cacert", Value: RGWKMSCAFile},
 		{Section: "client.admin", Name: "rgw_crypt_require_ssl", Value: "true"},
+	}
+	sseS3 := CapabilitySupported(t, ctx, cluster, CapabilityRGWSSES3Vault)
+	if sseS3 {
+		settings = append(settings, []ceph.ConfigSetting{
+			{Section: "client.admin", Name: "rgw_crypt_sse_s3_backend", Value: "vault"},
+			{Section: "client.admin", Name: "rgw_crypt_sse_s3_vault_auth", Value: "token"},
+			{Section: "client.admin", Name: "rgw_crypt_sse_s3_vault_token_file", Value: RGWSSES3TokenFile},
+			{Section: "client.admin", Name: "rgw_crypt_sse_s3_vault_addr", Value: RGWKMSAddress},
+			{Section: "client.admin", Name: "rgw_crypt_sse_s3_vault_prefix", Value: "/v1/tctransit"},
+			{Section: "client.admin", Name: "rgw_crypt_sse_s3_vault_secret_engine", Value: "transit"},
+			{Section: "client.admin", Name: "rgw_crypt_sse_s3_vault_verify_ssl", Value: "true"},
+			{Section: "client.admin", Name: "rgw_crypt_sse_s3_vault_ssl_cacert", Value: RGWKMSCAFile},
+		}...)
 	}
 	for _, setting := range settings {
 		change, err := override.SetConfig(ctx, cluster, setting)
@@ -184,7 +194,7 @@ func NewRGWExternalKMS(t *testing.T, ctx context.Context) *RGWExternalKMS {
 	}
 	plain := []byte("object without server-side encryption")
 	RGWBackendRequire(t, RGWBackendSigned(t, ctx, trusted, "s3", http.MethodPut, bucket+"/plain", plain, nil), http.StatusOK)
-	k := &RGWExternalKMS{Ctx: ctx, Vault: vault, Gateways: gateways, Trusted: trusted, WrongCA: wrongCA,
+	k := &RGWExternalKMS{Ctx: ctx, Cluster: cluster, SSES3: sseS3, Vault: vault, Gateways: gateways, Trusted: trusted, WrongCA: wrongCA,
 		User: user, Bucket: bucket, Payload: payload, Plain: plain, Selected: selected}
 	k.Object = k.Identity(t, trusted)
 	return k

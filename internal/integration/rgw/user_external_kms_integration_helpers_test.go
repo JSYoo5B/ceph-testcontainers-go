@@ -86,7 +86,22 @@ func rgwExternalKMS(t *testing.T) {
 // exact bytes back and takes its own Transit key from Vault, named by the
 // bucket ID. What happens to the key when the bucket is deleted differs
 // between releases, so the bucket's removal checks only the control key.
+// Where the release has no SSE-S3 options, it checks only that Ceph does not
+// list them.
 func rgwExternalSSES3(t *testing.T, ctx context.Context, f *harness.RGWExternalKMS) {
+	if !f.SSES3 {
+		// A read of the option names shows the missing prerequisite. A refused
+		// write would not: any configuration failure looks the same.
+		names, err := f.Cluster.Ceph(ctx, "config", "ls", "--format", "json")
+		if err == nil {
+			err = rgwSSES3OptionMissing(names)
+		}
+		if err != nil {
+			t.Fatalf("confirm that this release lacks %s: %v", harness.CapabilityRGWSSES3Vault, err)
+		}
+		t.Logf("SSE-S3 not run: this release lacks the option %s", harness.CapabilityRGWSSES3Vault)
+		return
+	}
 	const bucket = "tc-sse-s3"
 	signed := func(method, path string, body []byte, want int) harness.RGWBackendResponse {
 		t.Helper()
@@ -129,6 +144,23 @@ func rgwExternalSSES3(t *testing.T, ctx context.Context, f *harness.RGWExternalK
 	signed(http.MethodDelete, "", nil, http.StatusNoContent)
 	f.Vault.Call(t, ctx, http.MethodGet, "/v1/tctransit/keys/"+harness.RGWSSES3Control, nil, http.StatusOK)
 	t.Log("SSE-S3 bucket default encryption: exact bytes, one Transit key named by the bucket ID")
+}
+
+// rgwSSES3OptionMissing checks that names, the JSON of ceph config ls, lists
+// the SSE-KMS backend option and not the SSE-S3 one. The first shows that the
+// list was read whole enough to hold RGW's options.
+func rgwSSES3OptionMissing(names []byte) error {
+	var options []string
+	if err := json.Unmarshal(names, &options); err != nil {
+		return errors.New("decode the option names of ceph config ls")
+	}
+	if !slices.Contains(options, "rgw_crypt_s3_kms_backend") {
+		return errors.New("ceph config ls lacks the SSE-KMS option that every release has")
+	}
+	if slices.Contains(options, string(harness.CapabilityRGWSSES3Vault)) {
+		return errors.New("ceph config ls has the option")
+	}
+	return nil
 }
 
 // rgwKMSAuditSources rejects every selected-key read from the wrong-CA peer,
