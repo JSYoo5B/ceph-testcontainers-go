@@ -20,9 +20,8 @@ import (
 // testDaemonProcessLog runs one MON and one MGR. It reads the MGR's process
 // log and refusals while it is healthy, with a bound smaller than the
 // process's log, after a container restart, and after the MONs' key of the
-// MGR was replaced and the MGR was failed. The MGR then authenticates with
-// the key it still holds, from a respawned process or from the running one,
-// depending on the release.
+// MGR was replaced and the MGR was failed. The MGR then respawns, and its
+// new process authenticates with the key that the keyring still holds.
 func testDaemonProcessLog(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
 	defer cancel()
@@ -85,9 +84,15 @@ func testDaemonProcessLog(t *testing.T) {
 
 	restarted = readAcrossRestarts(t, ctx, cluster, manager)
 	// The key change below fails the active MGR, so wait until it is active.
+	// The MgrMap can still name the process before the restart, and activation
+	// opens a new MON session: a key replaced before it would be refused in the
+	// running process. Read the map after the latest process began to activate.
 	for deadline := time.Now().Add(2 * time.Minute); ; time.Sleep(time.Second) {
+		activating := slices.ContainsFunc(read("activation", diagnostics.LogConfig{}).Lines, func(line diagnostics.LogLine) bool {
+			return strings.HasSuffix(line.Text, " mgr handle_mgr_map I am now activating")
+		})
 		status, err := harness.ObserveCluster(cluster).ManagerStatus(ctx)
-		if err == nil && status.Available && status.ActiveName == "a" {
+		if err == nil && activating && status.Available && status.ActiveName == "a" {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -96,11 +101,10 @@ func testDaemonProcessLog(t *testing.T) {
 	}
 
 	legacy := harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityManagerDenialWithMethods)
-	if legacy {
-		// The respawn must log the denial before it can fetch MON config.
-		// Set the level in this manager's own copy for its next process.
-		harness.ExecCommand(t, ctx, manager, "sh", "-c", `printf '\n[mgr.a]\ndebug_monc = 10\n' >> /etc/ceph/ceph.conf`)
-	}
+	// The respawned process is refused before it can fetch MON config. Set the
+	// level that shows its start, and on older releases its denial, in this
+	// manager's own copy: the running process does not read it again.
+	harness.ExecCommand(t, ctx, manager, "sh", "-c", `printf '\n[mgr.a]\ndebug_monc = 10\n' >> /etc/ceph/ceph.conf`)
 	// The MONs get another key for mgr.a; its keyring keeps the old one.
 	data, err := cluster.Ceph(ctx, "auth", "get", "mgr.a", "--format", "json")
 	if err != nil {
@@ -126,39 +130,36 @@ func testDaemonProcessLog(t *testing.T) {
 	if _, err := cluster.Ceph(ctx, "mgr", "fail", "a"); err != nil {
 		t.Fatal(err)
 	}
-	// A MON refuses the MGR's old key either after "mgr fail" made it respawn
-	// (Tentacle) or right away, when the running process authenticates again
-	// (Squid). Either way the refusal lies in the MGR's latest process.
-	refusedAfter := func(result *diagnostics.ManagerRefusals) bool {
-		return len(result.Monitors) == 1 && result.Monitors[0].Status == diagnostics.LogComplete && result.Monitors[0].Since.Equal(result.Start.Time) &&
-			slices.ContainsFunc(result.Monitors[0].Refusals, func(r diagnostics.MonitorRefusal) bool { return !r.Line.Time.Before(replaced) })
+	// The failed MGR executes itself again. Its last lines, with the respawn
+	// marker that the collector starts the new process at, can be lost with
+	// its log thread, so the new process's own lines tell the respawn.
+	var bootstrap diagnostics.LogLine
+	process := awaitProcessLog(t, ctx, "refused respawn", read, func(log *diagnostics.ProcessLog) bool {
+		if !log.ContainerStartedAt.Equal(restarted.ContainerStartedAt) {
+			t.Fatalf("mgr.a's container restarted before the refusal was observed: %+v, before %+v", log.LogSource, restarted.LogSource)
+		}
+		var found bool
+		bootstrap, found = refusedBootstrap(log, replaced)
+		if !found && !log.Running && log.Status == diagnostics.LogComplete {
+			for _, line := range log.Lines {
+				t.Log(line.Time.Format(time.RFC3339Nano), line.Text)
+			}
+			t.Fatal("mgr.a stopped without a respawned process that failed to fetch the MON config")
+		}
+		return found
+	})
+	if legacy && !managerDenialWithMethods(process, bootstrap.Time) {
+		t.Fatalf("respawned mgr.a logged no explicit MonClient denial since %s", bootstrap.Time)
 	}
 	refused := awaitRefusals(t, "refused key", refusals, read, func(result *diagnostics.ManagerRefusals) bool {
-		return result.Status == diagnostics.LogComplete && refusedAfter(result)
+		return result.Status == diagnostics.LogComplete && result.Start == process.Start && result.ContainerStartedAt.Equal(process.ContainerStartedAt) &&
+			len(result.Monitors) == 1 && result.Monitors[0].Status == diagnostics.LogComplete && result.Monitors[0].Since.Equal(result.Start.Time) &&
+			slices.ContainsFunc(result.Monitors[0].Refusals, func(r diagnostics.MonitorRefusal) bool { return !r.Line.Time.Before(bootstrap.Time) }) &&
+			(legacy || slices.ContainsFunc(result.Refusals, func(line diagnostics.LogLine) bool { return !line.Time.Before(bootstrap.Time) }))
 	})
-	if !refused.ContainerStartedAt.Equal(restarted.ContainerStartedAt) || refused.Start.Time.Before(restarted.Start.Time) {
-		t.Fatalf("the refused process is not in the restarted container run: %+v start %+v, before %+v", refused.LogSource, refused.Start, restarted.LogSource)
-	}
-	respawned := refused.Start != restarted.Start
-	if respawned && legacy {
-		awaitProcessLog(t, ctx, "refused respawn", read, func(log *diagnostics.ProcessLog) bool {
-			if log.Start != refused.Start || !log.ContainerStartedAt.Equal(refused.ContainerStartedAt) {
-				t.Fatal("mgr.a process changed before its MonClient denial was observed")
-			}
-			if managerDenialWithMethods(log, replaced) {
-				t.Log("respawned mgr.a logged an explicit MonClient denial with allowed methods")
-				return true
-			}
-			if !log.Running && log.Status == diagnostics.LogComplete {
-				t.Fatalf("stopped mgr.a logged no explicit MonClient denial after respawn at %s", log.Start.Time)
-			}
-			return false
-		})
-	} else if respawned {
-		refused = awaitRefusals(t, "refused respawn", refusals, read, func(result *diagnostics.ManagerRefusals) bool {
-			return result.Status == diagnostics.LogComplete && result.Start == refused.Start && result.ContainerStartedAt.Equal(refused.ContainerStartedAt) &&
-				slices.ContainsFunc(result.Refusals, func(line diagnostics.LogLine) bool { return !line.Time.Before(replaced) }) && refusedAfter(result)
-		})
+	marked := refused.Start != restarted.Start
+	if marked && (refused.Start.Time.Before(replaced) || refused.Start.Time.After(bootstrap.Time)) {
+		t.Fatalf("the respawn marker %+v is not between the key change at %s and the new process from %s", refused.Start, replaced, bootstrap.Time)
 	}
 	for _, refusal := range refused.Monitors[0].Refusals {
 		if refusal.Reason != "unexpected key" || refusal.Line.Time.Before(refused.Start.Time) {
@@ -170,8 +171,8 @@ func testDaemonProcessLog(t *testing.T) {
 			t.Fatalf("MGR refusal %+v before its process start %+v", line, refused.Start)
 		}
 	}
-	t.Logf("native process log: restart %s -> %s, refused process from %s (respawned %t), %d MGR refusals, %d MON refusals", healthy.ContainerStartedAt.Format(time.RFC3339Nano),
-		restarted.ContainerStartedAt.Format(time.RFC3339Nano), refused.Start.Time.Format(time.RFC3339Nano), respawned, len(refused.Refusals), len(refused.Monitors[0].Refusals))
+	t.Logf("native process log: restart %s -> %s, respawned process from %s (respawned true, marker logged %t), %d MGR refusals, %d MON refusals", healthy.ContainerStartedAt.Format(time.RFC3339Nano),
+		restarted.ContainerStartedAt.Format(time.RFC3339Nano), bootstrap.Time.Format(time.RFC3339Nano), marked, len(refused.Refusals), len(refused.Monitors[0].Refusals))
 }
 
 // readAcrossRestarts reads manager's process log back to back while it
@@ -292,6 +293,27 @@ func awaitProcessLog(t *testing.T, ctx context.Context, what string, read func(s
 		}
 		time.Sleep(time.Second)
 	}
+}
+
+// refusedBootstrap returns the first line of a process that started after
+// since and exited because it could not fetch the MON config. Only a starting
+// daemon reports that failure, on stderr after it flushed its log. With
+// debug_monc at 10 its first line is the request for the config.
+func refusedBootstrap(log *diagnostics.ProcessLog, since time.Time) (diagnostics.LogLine, bool) {
+	if log.Status != diagnostics.LogComplete {
+		return diagnostics.LogLine{}, false
+	}
+	failed := false
+	for _, line := range slices.Backward(log.Lines) {
+		if line.Time.Before(since) {
+			break
+		}
+		failed = failed || line.Text == "failed to fetch mon config (--no-mon-config to skip)"
+		if failed && strings.HasSuffix(line.Text, " monclient: get_monmap_and_config") {
+			return line, true
+		}
+	}
+	return diagnostics.LogLine{}, false
 }
 
 // A list of allowed methods alone does not say why authentication failed.
