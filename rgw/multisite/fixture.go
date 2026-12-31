@@ -173,8 +173,8 @@ func (r *rgwRealmAccess) systemSecret() string {
 
 // rgwZoneTopology is the realm topology beyond the original pair: the added
 // zones, the removals in progress, each zonegroup's native ID and master
-// zone, and whether the pair's bootstrap staging period still needs
-// canonicalizing. An interrupted gateway reload is recorded with the
+// zone, whether the pair's bootstrap staging period still needs
+// canonicalizing and an unfinished gateway replacement. An interrupted gateway reload is recorded with the
 // gateway's cluster, as every RGW restart is (gwbase.RestartTarget). It is guarded
 // by Fixture.topologyMu, or owned by setup before the fixture is shared.
 type rgwZoneTopology struct {
@@ -186,6 +186,8 @@ type rgwZoneTopology struct {
 	// loading is the committed period that every zone holds and the next
 	// reload loads into the gateways.
 	loading periodVersion
+	// replacement is the unfinished ReplaceGateway, nil when there is none.
+	replacement *gatewayReplacement
 }
 
 // Option carries the realm configuration of a fixture to Run: a two-zone
@@ -796,16 +798,22 @@ func (f *Fixture) runGateway(ctx context.Context, image string, cluster *ceph.Co
 	if err != nil {
 		return gateway, fmt.Errorf("run RGW zone %s: %w", zone, err)
 	}
+	return gateway, f.confirmGateway(ctx, gateway, zone, bridge != nil && cluster != nil)
+}
+
+// confirmGateway verifies the timing profile of zone's started gateway and,
+// when it is on the HTTP bridge, records the container that zone paths check.
+func (f *Fixture) confirmGateway(ctx context.Context, gateway *rgw.Gateway, zone string, bridged bool) error {
 	if err := f.realm.config.Timing.verifyGateway(ctx, gateway); err != nil {
-		return gateway, fmt.Errorf("verify RGW zone %s timing: %w", zone, err)
+		return fmt.Errorf("verify RGW zone %s timing: %w", zone, err)
 	}
-	if bridge != nil && cluster != nil {
+	if bridged {
 		if f.gatewayIDs == nil {
 			f.gatewayIDs = make(map[string]string)
 		}
 		f.gatewayIDs[zone] = gateway.GetContainerID()
 	}
-	return gateway, nil
+	return nil
 }
 
 func rgwEndpointArgs(args []string, endpoint string) []string {
