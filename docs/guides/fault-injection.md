@@ -971,6 +971,24 @@ if err != nil {
 refused. `Restore` removes only its own entry; whether the old session then
 recovers is up to the client library, so most tests reconnect.
 
+Before you attribute a rejection to a short fence, ask whether its original
+entry is still the listed one. `Observer.BlocklistEntries` alone cannot tell,
+because a listing taken later may already contain someone else's renewal.
+`fence.Status` compares the exact address with the expiration that the MON
+returned for the add:
+
+| `State` | The listing has |
+| --- | --- |
+| `BlocklistEntryUnchanged` | the address with its original expiration |
+| `BlocklistEntryAbsent` | no such entry; natural expiry and removal look the same |
+| `BlocklistEntryChanged` | the address with another expiration; `Restore` refuses to remove it |
+
+The MON keeps the expiration of an address that is already listed. A second
+`osd blocklist add` therefore changes nothing; a renewal is a removal and a new
+add. An error leaves the state unknown and is not evidence of absence. The status is
+read from the MON's map: it does not show that an OSD has received the map. A
+restored handle has no entry left to observe.
+
 ## Holding OSD map flags
 
 `override.SetOSDFlag` sets or clears one
