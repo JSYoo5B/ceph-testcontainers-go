@@ -405,7 +405,7 @@ func testKRBDFencedWriterHandover(t *testing.T) {
 	held := func(m *krbd.Container, departed ...string) *rbd.ImageClientStatus {
 		t.Helper()
 		return krbdOwner(t, ctx, cluster, "shared", expect.ImageClients{
-			Lock: expect.ExclusiveLockHeld, Owner: entity(m.Device.ClientID), OwnerWatches: true, Departed: departed})
+			Lock: expect.ExclusiveLockHeld, Owner: entity(m.Device.ClientID), OwnerWatchInstance: true, Departed: departed})
 	}
 
 	// Cooperative transfer: each plain write takes the lock from the other
