@@ -305,7 +305,7 @@ func TestProcessStartLine(t *testing.T) {
 	}
 	for _, text := range []string{
 		"2026-11-27T04:27:08.916+0000 786e52f7c640  1 mgr respawn  exe_path /proc/self/exe",
-		"2026-11-27T04:27:08.916+0000 786e52f7c640  1 mds.a respawn  exe_path /proc/self/exe",
+		"2026-11-27T04:27:08.916+0000 786e52f7c640  1 mds.tc-cephfs-1  exe_path /proc/self/exe",
 	} {
 		if !processBoundary(text) {
 			t.Errorf("not a process boundary: %s", text)
@@ -315,6 +315,9 @@ func TestProcessStartLine(t *testing.T) {
 		"2026-11-27T04:27:08.916+0000 786e52f7c640  1 mgr respawn respawning with exe /usr/bin/ceph-mgr",
 		"2026-11-27T04:27:08.916+0000 786e52f7c640  1 mgr respawn  e: 'ceph-mgr'",
 		"mgr respawn  exe_path /proc/self/exe",
+		"2026-11-27T04:27:08.916+0000 786e52f7c640  1 mds.tc-cephfs-1 respawn!",
+		"2026-11-27T04:27:08.916+0000 786e52f7c640  1 mds.tc-cephfs-1 respawning with exe /usr/bin/ceph-mds",
+		"    -1> 2026-11-27T04:27:08.916+0000 786e52f7c640  1 mds.tc-cephfs-1  exe_path /proc/self/exe",
 		"ceph version 20.2.4 (7f793731) tentacle (stable), process ceph-mgr, pid 7",
 		"2026-11-27T04:00:00.000+0000 7f1b8c0a1640  0 log_channel(audit) log [DBG] : ceph version 20.2.4 (7f793731) tentacle (stable), process ceph-mgr, pid 7",
 		"2026-11-27T04:00:00.000+0000 7f1b8c0a1640  0 ceph version 20.2.4 (7f793731) tentacle (stable)",

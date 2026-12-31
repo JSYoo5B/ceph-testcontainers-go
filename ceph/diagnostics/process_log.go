@@ -86,7 +86,7 @@ type LogSource struct {
 // process logged when it started (ceph version ..., process ceph-mgr, pid
 // N), or, for a process that a respawn began and that failed before it
 // logged one, the last line of the process it replaced (mgr respawn
-// exe_path ...). Without either, Start is zero and Lines are the lines since
+// exe_path ..., or mds.NAME  exe_path ...). Without either, Start is zero and Lines are the lines since
 // the container started, bounded alike. When the log shows that the latest
 // process started without either line, Start is zero too, and Lines begin
 // at the last start that was logged, an earlier process's: they hold the
@@ -222,10 +222,10 @@ func findLogMember(containers []Target, id, role string) (evidence.Member, error
 var processStartLine = regexp.MustCompile(`^\S+ [0-9a-f]+ +-?\d+ ceph version \S+ \([0-9a-f]+\) \S+ \([^)]*\), process \S+, pid \d+$`)
 
 // processRespawnLine matches the last line that a MGR or MDS logs before it
-// executes itself again to respawn (the respawn function of MgrStandby and
-// MDSDaemon logs " exe_path <path>" right before execv): the next line
-// belongs to the new process.
-var processRespawnLine = regexp.MustCompile(`^\S+ [0-9a-f]+ +-?\d+ (?:\S+ )?respawn +exe_path \S+$`)
+// executes itself again to respawn: the next line belongs to the new
+// process. The respawn function of MgrStandby and MDSDaemon logs " exe_path
+// <path>" right before execv, after the prefix "mgr respawn " or "mds.<name> ".
+var processRespawnLine = regexp.MustCompile(`^\S+ [0-9a-f]+ +-?\d+ (?:mgr respawn|mds\.\S+)  exe_path \S+$`)
 
 // bootstrapFailure is what a daemon prints on stderr, without a log prefix,
 // before it exits because it could not fetch the MON config (global_init).
