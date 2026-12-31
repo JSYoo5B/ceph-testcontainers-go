@@ -129,16 +129,9 @@ func NewRGWSyncTranslationFixture(t *testing.T, ctx context.Context, opts ...tes
 			t.Fatal(err)
 		}
 	}
-	inline := false
-	placementConfig := placement.Config{Name: "tc-sync-tiered", IndexPool: "tc-sync-index", DataExtraPool: "tc-sync-extra", InlineData: &inline, StorageClasses: []placement.StorageClass{{Name: "STANDARD", DataPool: "tc-sync-standard"}, {Name: "STANDARD_IA", DataPool: "tc-sync-ia"}}}
-	primaryPlacement, err := placement.Create(ctx, link.Source, placementConfig)
-	if err != nil {
-		t.Fatal(err)
-	}
-	secondaryPlacement, err := placement.Create(ctx, link.Destination, placementConfig)
-	if err != nil {
-		t.Fatal(err)
-	}
+	placementConfig := placement.Config{Name: "tc-sync-tiered", IndexPool: "tc-sync-index", DataExtraPool: "tc-sync-extra", StorageClasses: []placement.StorageClass{{Name: "STANDARD", DataPool: "tc-sync-standard"}, {Name: "STANDARD_IA", DataPool: "tc-sync-ia"}}}
+	primaryPlacement := CreateSeparateHeadPlacement(t, ctx, source, link.Source, placementConfig)
+	secondaryPlacement := CreateSeparateHeadPlacement(t, ctx, destination, link.Destination, placementConfig)
 	if err := primaryPlacement.Apply(ctx, link.Source); err != nil {
 		t.Fatal(err)
 	}
