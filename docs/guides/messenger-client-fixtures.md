@@ -129,9 +129,13 @@ example, can be refused before its new process logs its start line, so the
 process starts at the `respawn  exe_path` line of the one it replaced; a
 scan for the last `ceph version` line attributes that refusal to the
 replaced process. The replaced process can lose the `exe_path` line, because it
-executes the new one without waiting for its log. The refusal then stays in the
-replaced process's window, and a later `failed to fetch mon config` line, which
-only a starting process prints, shows the respawn. `diagnostics.Collect` keeps only a bounded log tail, and
+executes the new one without waiting for its log, and never logs it when its
+`debug_mgr` is 0. A later `failed to fetch mon config` line, which only a
+starting process prints, then shows the respawn: the MGR and MON sources report
+`start-not-found`, and the refusals can belong to either process. Before that
+line, the read cannot tell the refusal from one of the replaced process, so
+read again once the MGR's container has stopped or its new process has
+registered. `diagnostics.Collect` keeps only a bounded log tail, and
 `diagnostics.CollectProcessLog` reads a whole process log of any daemon.
 
 ### MGR transition receipt

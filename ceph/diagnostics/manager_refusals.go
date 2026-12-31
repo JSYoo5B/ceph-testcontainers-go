@@ -55,8 +55,9 @@ type MonitorRefusal struct {
 // Each source has its own Status. The MGR's is that of CollectProcessLog.
 // A MON's covers its log since the MGR's process start: LogTruncated past
 // LogConfig.MaxBytes, which bounds each source, and LogStartNotFound when the
-// MGR's process start was not found (the MON is then read since the MGR
-// container's start) or when the MON's log driver can drop lines. Only a
+// MGR's process start was not found (the MON is then read since the MGR's
+// Since, and Refusals can hold those of an earlier process) or when the MON's
+// log driver can drop lines. Only a
 // source with LogComplete shows that a refusal it does not list was not
 // logged. A read that fails returns its error and no result: no source is
 // reported as read when it was not.

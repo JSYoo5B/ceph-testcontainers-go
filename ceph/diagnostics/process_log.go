@@ -32,7 +32,8 @@ const (
 	LogTruncated LogStatus = "truncated"
 	// LogStartNotFound: the log does not show where the window starts, so
 	// earlier lines of it may be missing. A process log found no line where
-	// a process starts after the container started; a MON log of
+	// a process starts after the container started, or it shows that a later
+	// process started without such a line; a MON log of
 	// CollectManagerRefusals has no MGR process start to begin at, or its
 	// log driver can drop lines.
 	LogStartNotFound LogStatus = "start-not-found"
@@ -67,8 +68,9 @@ type LogLine struct {
 // and Name are the daemon's as Collect reports them (mon a, mgr b, osd 0).
 // ContainerStartedAt and Running are the container's current run as Docker
 // reported it before the read. Since is where the window starts: the
-// process's Start, the container start when no process start was found,
-// or, for a MON of CollectManagerRefusals, the MGR's process start.
+// process's Start; without one, the start of the last process that logged
+// its start, or the container start when none did; or, for a MON of
+// CollectManagerRefusals, the MGR's Since.
 type LogSource struct {
 	Role               string    `json:"role"`
 	Name               string    `json:"name"`
@@ -84,10 +86,12 @@ type LogSource struct {
 // process logged when it started (ceph version ..., process ceph-mgr, pid
 // N), or, for a process that a respawn began and that failed before it
 // logged one, the last line of the process it replaced (mgr respawn
-// exe_path ...). Without either, Start is zero and Lines are the lines since
-// the container started, bounded alike; Status is then LogStartNotFound,
-// unless the container's run changed during the read, which LogChanged
-// reports first.
+// exe_path ..., or mds.NAME  exe_path ...). Without either, Start is zero and Lines are the lines since
+// the container started, bounded alike. When the log shows that the latest
+// process started without either line, Start is zero too, and Lines begin
+// at the last start that was logged, an earlier process's: they hold the
+// lines of both processes. Status is then LogStartNotFound, unless the
+// container's run changed during the read, which LogChanged reports first.
 type ProcessLog struct {
 	LogSource
 	Start LogLine   `json:"start"`
@@ -104,7 +108,17 @@ type ProcessLog struct {
 // key, so the line that the replaced process logs right before it executes
 // the new one also starts a process. The read takes the lines since the
 // container's current run started and keeps those from the last such line
-// on. Status reports what the result covers, in this order: LogChanged when
+// on.
+//
+// The replaced process does not wait for its log before it executes the new
+// one, so its last lines can be lost, and a debug_mgr or debug_mds of 0 never
+// logs them. A process that then fails to fetch the MON config still prints
+// that failure, which no process prints after its start line, and the read
+// reports LogStartNotFound. Until the new process logs its start line or
+// that failure, or when it ends in another way before its start line,
+// nothing in the log tells it from the replaced one.
+//
+// Status reports what the result covers, in this order: LogChanged when
 // the container's run changed during the read, LogStartNotFound without a
 // start, LogTruncated when text of the window was lost (past
 // LogConfig.MaxBytes, a line cut at 64 KiB, or a line without a valid
@@ -208,10 +222,16 @@ func findLogMember(containers []Target, id, role string) (evidence.Member, error
 var processStartLine = regexp.MustCompile(`^\S+ [0-9a-f]+ +-?\d+ ceph version \S+ \([0-9a-f]+\) \S+ \([^)]*\), process \S+, pid \d+$`)
 
 // processRespawnLine matches the last line that a MGR or MDS logs before it
-// executes itself again to respawn (the respawn function of MgrStandby and
-// MDSDaemon logs " exe_path <path>" right before execv): the next line
-// belongs to the new process.
-var processRespawnLine = regexp.MustCompile(`^\S+ [0-9a-f]+ +-?\d+ (?:\S+ )?respawn +exe_path \S+$`)
+// executes itself again to respawn: the next line belongs to the new
+// process. The respawn function of MgrStandby and MDSDaemon logs " exe_path
+// <path>" right before execv, after the prefix "mgr respawn " or "mds.<name> ".
+var processRespawnLine = regexp.MustCompile(`^\S+ [0-9a-f]+ +-?\d+ (?:mgr respawn|mds\.\S+)  exe_path \S+$`)
+
+// bootstrapFailure is what a daemon prints on stderr, without a log prefix,
+// before it exits because it could not fetch the MON config (global_init).
+// It does so before it would log its start line, so a process that logged one
+// never prints it.
+const bootstrapFailure = "failed to fetch mon config (--no-mon-config to skip)"
 
 // processBoundary reports whether text starts a process.
 func processBoundary(text string) bool {
@@ -258,7 +278,10 @@ func readProcessLog(ctx context.Context, docker diagnosticsDocker, member eviden
 		result.Status = LogComplete
 	}
 	if w.started {
-		result.Start, result.Since = lines[0], lines[0].Time
+		result.Start = lines[0]
+	}
+	if !w.since.IsZero() {
+		result.Since = w.since
 	}
 	result.Lines = lines
 	return result, nil
@@ -271,6 +294,10 @@ func readProcessLog(ctx context.Context, docker diagnosticsDocker, member eviden
 // once the window exceeds max, lost once a line of it was cut or had no
 // timestamp.
 //
+// since is the time of the last line where a process starts. started is
+// unset again when a bootstrapFailure shows that another process started
+// after it; bootstrapping says that the window's process may still print one.
+//
 // The window follows the private key blocks of each stream through every
 // line it reads, kept or not, and masks what lies inside one; an end
 // without a beginning withholds the kept lines of its stream since the
@@ -281,9 +308,12 @@ type logWindow struct {
 	keep       func(string) bool
 	blocks     evidence.KeyBlockFollower
 	size       int
+	since      time.Time
 	started    bool
 	full, lost bool
 	lines      []windowLine
+
+	bootstrapping bool
 }
 
 // windowLine is one kept line: its stream and number in the read, its raw
@@ -320,7 +350,19 @@ func (w *logWindow) add(line evidence.LogLine) bool {
 		// is then truncated like any other that does.
 		w.started, w.lost, w.size, w.lines = true, kept.missingEnd, len(line.Text), []windowLine{kept}
 		w.full = w.size > w.max
+		w.since, w.bootstrapping = line.Time, !processStartLine.MatchString(line.Text)
 		return true
+	}
+	if w.started && line.Text == bootstrapFailure {
+		if !w.bootstrapping {
+			// The window starts at an earlier process: its first line is no
+			// start of the latest one, and is kept only like any other line.
+			w.started = false
+			if w.keep != nil && !w.keep(w.lines[0].raw) {
+				w.lines = w.lines[1:]
+			}
+		}
+		w.bootstrapping = false
 	}
 	if w.full {
 		return w.process

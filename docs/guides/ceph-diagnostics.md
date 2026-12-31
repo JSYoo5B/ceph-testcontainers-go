@@ -169,8 +169,9 @@ failed read. `KernelObservation` lists every source.
 - No crash records is not proof that no daemon crashed: a container removed
   earlier took its records along.
 - A process log is complete only when its `Status` is `LogComplete`. A
-  truncated window, a log without a process start (the log driver dropped it,
-  or the daemon has not logged it yet) and a container that restarted during
+  truncated window, a log without the latest process's start (the log driver
+  dropped it, the daemon has not logged it yet, or a respawn lost it and the
+  new process failed to fetch the MON config) and a container that restarted during
   the read each say so, and a source that cannot be read is an error, never
   an empty result. With `mode=non-blocking`, any driver can drop lines in
   the middle of a process log even when the start line survives. A MON

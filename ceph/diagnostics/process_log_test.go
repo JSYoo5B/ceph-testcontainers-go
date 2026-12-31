@@ -253,6 +253,47 @@ func TestProcessLogStartsAtARespawn(t *testing.T) {
 	}
 }
 
+// A replaced process can lose its respawn marker. The new process's failure
+// to fetch the MON config then shows that the window's start is not its own.
+func TestProcessLogReportsALostRespawn(t *testing.T) {
+	const denied = "monclient(hunting): handle_auth_bad_method failed to auth with my available methods: (13) Permission denied"
+	start := startEntry(2*time.Second, "ceph-mgr", 1)
+	marker := cephEntry(3*time.Second, " 1", "mgr respawn  exe_path /proc/self/exe")
+	refused := cephEntry(4*time.Second, "-1", denied)
+	failed := fakeLogEntry{at: 5 * time.Second, stream: 2, text: "failed to fetch mon config (--no-mon-config to skip)"}
+	again := failed
+	again.at = 6 * time.Second
+	restart := startEntry(7*time.Second, "ceph-mgr", 1)
+	quoted := cephEntry(5*time.Second, " 0", failed.text)
+	for name, test := range map[string]struct {
+		entries []fakeLogEntry
+		max     int
+		status  LogStatus
+		started bool
+		since   time.Duration
+		lines   int
+	}{
+		"marker logged":           {[]fakeLogEntry{start, marker, refused, failed}, 1 << 20, LogComplete, true, 3 * time.Second, 3},
+		"marker lost":             {[]fakeLogEntry{start, refused, failed}, 1 << 20, LogStartNotFound, false, 2 * time.Second, 3},
+		"marker lost past bound":  {[]fakeLogEntry{start, refused, failed}, len(start.text), LogStartNotFound, false, 2 * time.Second, 1},
+		"second failure":          {[]fakeLogEntry{start, marker, refused, failed, again}, 1 << 20, LogStartNotFound, false, 3 * time.Second, 4},
+		"no start at all":         {[]fakeLogEntry{refused, failed}, 1 << 20, LogStartNotFound, false, 0, 2},
+		"a later process started": {[]fakeLogEntry{start, refused, failed, restart}, 1 << 20, LogComplete, true, 7 * time.Second, 1},
+		"quoted in a log entry":   {[]fakeLogEntry{start, quoted}, 1 << 20, LogComplete, true, 2 * time.Second, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			docker := newProcessLogDocker(map[string]*fakeLogContainer{"m": {started: []time.Duration{0}, entries: test.entries}})
+			log, err := readProcessLog(t.Context(), docker, logMember("mgr", "a", "m"), LogConfig{MaxBytes: test.max}, noRedaction, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if log.Status != test.status || (log.Start != LogLine{}) != test.started || !log.Since.Equal(processLogEpoch.Add(test.since)) || len(log.Lines) != test.lines {
+				t.Fatalf("process log = %+v", log)
+			}
+		})
+	}
+}
+
 func TestProcessStartLine(t *testing.T) {
 	for _, text := range []string{
 		"2026-11-27T04:00:00.000+0000 7f1b8c0a1640  0 ceph version 20.2.4 (7f793731f1b39eb4f465e960113d2363c311b964) tentacle (stable - RelWithDebInfo), process ceph-mgr, pid 7",
@@ -264,7 +305,7 @@ func TestProcessStartLine(t *testing.T) {
 	}
 	for _, text := range []string{
 		"2026-11-27T04:27:08.916+0000 786e52f7c640  1 mgr respawn  exe_path /proc/self/exe",
-		"2026-11-27T04:27:08.916+0000 786e52f7c640  1 mds.a respawn  exe_path /proc/self/exe",
+		"2026-11-27T04:27:08.916+0000 786e52f7c640  1 mds.tc-cephfs-1  exe_path /proc/self/exe",
 	} {
 		if !processBoundary(text) {
 			t.Errorf("not a process boundary: %s", text)
@@ -274,6 +315,9 @@ func TestProcessStartLine(t *testing.T) {
 		"2026-11-27T04:27:08.916+0000 786e52f7c640  1 mgr respawn respawning with exe /usr/bin/ceph-mgr",
 		"2026-11-27T04:27:08.916+0000 786e52f7c640  1 mgr respawn  e: 'ceph-mgr'",
 		"mgr respawn  exe_path /proc/self/exe",
+		"2026-11-27T04:27:08.916+0000 786e52f7c640  1 mds.tc-cephfs-1 respawn!",
+		"2026-11-27T04:27:08.916+0000 786e52f7c640  1 mds.tc-cephfs-1 respawning with exe /usr/bin/ceph-mds",
+		"    -1> 2026-11-27T04:27:08.916+0000 786e52f7c640  1 mds.tc-cephfs-1  exe_path /proc/self/exe",
 		"ceph version 20.2.4 (7f793731) tentacle (stable), process ceph-mgr, pid 7",
 		"2026-11-27T04:00:00.000+0000 7f1b8c0a1640  0 log_channel(audit) log [DBG] : ceph version 20.2.4 (7f793731) tentacle (stable), process ceph-mgr, pid 7",
 		"2026-11-27T04:00:00.000+0000 7f1b8c0a1640  0 ceph version 20.2.4 (7f793731) tentacle (stable)",
