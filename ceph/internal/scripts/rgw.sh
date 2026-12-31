@@ -1,6 +1,10 @@
 #!/bin/sh
 set -eu
 mkdir -p /var/run/ceph
+# radosgw puts its process ID and an address into the name of its admin socket,
+# so a restart does not replace the file of the previous process. This run
+# directory belongs to one gateway, whose readers expect a single socket.
+rm -f /var/run/ceph/*.asok
 # Test-only admin credentials are already copied by WithClient. A small thread
 # pool keeps the opt-in gateway practical on a Docker Desktop test VM.
 frontend="beast port=${CEPH_RGW_PORT:-7480}"

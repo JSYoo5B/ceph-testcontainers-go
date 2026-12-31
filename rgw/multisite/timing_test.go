@@ -164,8 +164,10 @@ func TestTimingProfileScriptPreservesOrdinaryPollingAndLeasePeriod(t *testing.T)
 	if err := os.WriteFile(command, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\"\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "mkdir"), []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"mkdir", "rm"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for _, enabled := range []bool{false, true} {
 		cmd := exec.Command("sh", "../../ceph/internal/scripts/rgw.sh")
@@ -293,8 +295,10 @@ func TestTimingProfileScriptAppliesTheSyncLeasePeriod(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "radosgw"), []byte("#!/bin/sh\nprintf '%s\\n' \"$@\"\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "mkdir"), []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"mkdir", "rm"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
 	}
 	run := func(env ...string) ([]string, error) {
 		cmd := exec.Command("sh", "../../ceph/internal/scripts/rgw.sh")
