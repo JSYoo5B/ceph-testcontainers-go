@@ -3,6 +3,7 @@ package mirror
 import (
 	"context"
 	"fmt"
+	"math"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/strictjson"
@@ -59,7 +60,7 @@ func (m *Container) SnapshotCheckpoint(ctx context.Context, imageName string, sn
 		return SnapshotCheckpoint{}, rbdImageRefusal("RBD mirror checkpoint needs the source snapshot ID")
 	}
 	var checkpoint SnapshotCheckpoint
-	err := m.observeSnapshots(ctx, imageName, func(ctx context.Context, o *rbdImageObservation) error {
+	err := m.observeSnapshots(ctx, imageName, nil, func(ctx context.Context, o *rbdImageObservation) error {
 		rows, err := readRBDMirrorSnapshots(ctx, m.pair.sourceClient, o.pool, o.sourceNS, o.result.SourceImageID)
 		if err != nil {
 			return err
@@ -80,7 +81,8 @@ func (m *Container) SnapshotCheckpoint(ctx context.Context, imageName string, sn
 // non-primary mirror snapshot that names the checkpoint's source mirror UUID
 // and source snapshot ID; its position, number and timestamp are not used. The
 // image pair, the pools and the namespace mapping must still be the
-// checkpoint's: a replaced image is an error that IsObservationGuard reports,
+// checkpoint's: a replaced image, enrolled or not yet, and a destination whose
+// mirroring was disabled since are errors that IsObservationGuard reports,
 // never another image's copy. So are two copies of one checkpoint and a
 // malformed listing. A checkpoint of another link is ceph.ErrInvalidRequest. A
 // failed or truncated read is an error, never an absent copy.
@@ -104,14 +106,7 @@ func (m *Container) SnapshotCopy(ctx context.Context, checkpoint SnapshotCheckpo
 		return SnapshotCopy{}, rbdImageRefusal("RBD mirror checkpoint lacks an identity")
 	}
 	var result SnapshotCopy
-	err := m.observeSnapshots(ctx, checkpoint.Name, func(ctx context.Context, o *rbdImageObservation) error {
-		current := m.checkpointOf(o, checkpoint.SnapshotID)
-		if current.Pool != checkpoint.Pool || current.SourceNamespace != checkpoint.SourceNamespace || current.DestinationNamespace != checkpoint.DestinationNamespace || current.SourceMirrorUUID != checkpoint.SourceMirrorUUID {
-			return rbdImageRefusal("RBD mirror checkpoint belongs to another link")
-		}
-		if current != checkpoint {
-			return rbdImageGuardError("RBD mirror image pair is not the checkpoint's")
-		}
+	err := m.observeSnapshots(ctx, checkpoint.Name, &checkpoint, func(ctx context.Context, o *rbdImageObservation) error {
 		rows, err := readRBDMirrorSnapshots(ctx, m.pair.destinationClient, o.pool, o.destNS, o.result.DestinationImageID)
 		if err != nil {
 			return err
@@ -145,8 +140,9 @@ func (snapshotImagePolicy) allowsTransition(a, b rbdObservedInfo) bool {
 }
 
 // observeSnapshots runs read between two checks of the link's pools, policies
-// and image pair, under the fixture gate.
-func (m *Container) observeSnapshots(ctx context.Context, imageName string, read func(context.Context, *rbdImageObservation) error) error {
+// and image pair, under the fixture gate. With pinned, the link and the pair
+// must also be that checkpoint's.
+func (m *Container) observeSnapshots(ctx context.Context, imageName string, pinned *SnapshotCheckpoint, read func(context.Context, *rbdImageObservation) error) error {
 	if m == nil {
 		return rbdImageRefusal("RBD mirror fixture is unavailable")
 	}
@@ -167,7 +163,20 @@ func (m *Container) observeSnapshots(ctx context.Context, imageName string, read
 	}
 	o := m.imageObservation(imageName, nil, nil)
 	o.policy = snapshotImagePolicy{}
+	var pair rbdImageContinuity
+	if pinned != nil {
+		link := m.checkpointOf(o, pinned.SnapshotID)
+		if link.Pool != pinned.Pool || link.SourceNamespace != pinned.SourceNamespace || link.DestinationNamespace != pinned.DestinationNamespace || link.SourceMirrorUUID != pinned.SourceMirrorUUID {
+			return rbdImageRefusal("RBD mirror checkpoint belongs to another link")
+		}
+		pair = rbdImageContinuity{sourceID: pinned.SourceImageID, globalID: pinned.GlobalID, destinationID: pinned.DestinationImageID, enrolled: true}
+	}
 	source, destination, _, err := o.readSites(ctx, nil)
+	// A failed read still reports the identities it reached. A replacement that
+	// they prove must not pass for a retryable failure.
+	if changed := pair.admit(o.result, "after the checkpoint"); changed != nil {
+		return changed
+	}
 	if err != nil {
 		return err
 	}
@@ -219,8 +228,25 @@ func decodeRBDMirrorSnapshots(data []byte) ([]rbdMirrorSnapshotRow, error) {
 			return nil, rbdImageGuardError("decode RBD mirror snapshots: missing or duplicate snapshot identity")
 		}
 		seen[*row.ID] = true
+		if *row.Namespace.Type == "" || !validSnapshotOrigin(row.Namespace.PrimaryMirrorUUID, row.Namespace.PrimarySnapID) {
+			return nil, rbdImageGuardError("decode RBD mirror snapshots: malformed namespace type or origin")
+		}
 	}
 	return rows, nil
+}
+
+// noSnapshot is Ceph's CEPH_NOSNAP, the ID of no snapshot.
+const noSnapshot = math.MaxUint64 - 1
+
+// validSnapshotOrigin reports whether the present fields can name the primary
+// snapshot that a mirror snapshot was copied from. A forced promotion leaves an
+// orphan, which names none: an empty mirror UUID with CEPH_NOSNAP. An omitted
+// field is missing evidence, not a malformed one.
+func validSnapshotOrigin(mirrorUUID *string, snapID *uint64) bool {
+	if mirrorUUID != nil && snapID != nil && *mirrorUUID == "" && *snapID == noSnapshot {
+		return true
+	}
+	return (mirrorUUID == nil || canonicalRBDUUID(*mirrorUUID)) && (snapID == nil || *snapID != 0 && *snapID != noSnapshot)
 }
 
 func checkPrimarySnapshot(rows []rbdMirrorSnapshotRow, id uint64) error {
@@ -247,8 +273,8 @@ func selectSnapshotCopy(rows []rbdMirrorSnapshotRow, checkpoint SnapshotCheckpoi
 		if *ns.Type != "mirror" {
 			continue
 		}
-		// A demoted snapshot of the destination's own primary time names no
-		// source. A primary one never does.
+		// A primary snapshot of the destination's own primary time names no
+		// source, demoted or not.
 		named := ns.PrimaryMirrorUUID != nil && ns.PrimarySnapID != nil
 		selected := named && *ns.PrimaryMirrorUUID == checkpoint.SourceMirrorUUID && *ns.PrimarySnapID == checkpoint.SnapshotID
 		switch {

@@ -103,6 +103,10 @@ func TestSnapshotCopySelectsByOriginNotByOrder(t *testing.T) {
 		"non-primary, no origin":  {rows: []string{`{"id":4,"namespace":{"type":"mirror","state":"non-primary","complete":true}}`}, unresolved: 1},
 		"unknown state":           {rows: []string{primarySnapshotRow("4", "unknown", flagTrue)}, unresolved: 1},
 		"demoted form of it":      {rows: []string{copiedSnapshotRow("4", "demoted", uuid, "7", flagTrue)}, unresolved: 1},
+		"orphan of a promotion":   {rows: []string{copiedSnapshotRow("4", "non-primary", "", "18446744073709551614", flagTrue)}},
+		"no origin UUID":          {rows: []string{`{"id":4,"namespace":{"type":"mirror","state":"non-primary","complete":true,"primary_snap_id":7}}`}, unresolved: 1},
+		"no origin snapshot":      {rows: []string{`{"id":4,"namespace":{"type":"mirror","state":"non-primary","complete":true,"primary_mirror_uuid":"` + uuid + `"}}`}, unresolved: 1},
+		"unnamed snapshot type":   {rows: []string{`{"id":4,"namespace":{"type":"unknown (9)"}}`}},
 		"earlier roles":           {rows: []string{primarySnapshotRow("2", "primary", flagTrue), primarySnapshotRow("3", "demoted", flagTrue), copiedSnapshotRow("5", "demoted", uuid, "6", flagTrue)}},
 		"copy and one unreadable": {rows: []string{selected, `{"id":5,"namespace":{"type":"mirror"}}`}, local: 4, complete: "false", unresolved: 1},
 	} {
@@ -136,6 +140,13 @@ func TestSnapshotCopyRefusesMalformedListingsAndFailedReads(t *testing.T) {
 		"no snapshot ID":      `[{"namespace":{"type":"mirror"}}]`,
 		"no namespace":        `[{"id":4}]`,
 		"namespace, no type":  `[{"id":4,"namespace":{}}]`,
+		"empty type":          `[{"id":4,"namespace":{"type":""}}]`,
+		"no UUID as origin":   "[" + copiedSnapshotRow("4", "non-primary", "not-a-uuid", "7", flagTrue) + "]",
+		"nil UUID as origin":  "[" + copiedSnapshotRow("4", "non-primary", "00000000-0000-0000-0000-000000000000", "7", flagTrue) + "]",
+		"origin snapshot 0":   "[" + copiedSnapshotRow("4", "non-primary", checkpoint.SourceMirrorUUID, "0", flagTrue) + "]",
+		"UUID, no snapshot":   "[" + copiedSnapshotRow("4", "non-primary", checkpoint.SourceMirrorUUID, "18446744073709551614", flagTrue) + "]",
+		"snapshot, no UUID":   "[" + copiedSnapshotRow("4", "non-primary", "", "7", flagTrue) + "]",
+		"bad row beside it":   "[" + row + "," + copiedSnapshotRow("5", "non-primary", "not-a-uuid", "8", flagTrue) + "]",
 		"null document":       "null",
 		"trailing document":   "[" + row + "][]",
 		"noncanonical fields": "[" + strings.Replace(row, `"complete"`, `"Complete"`, 1) + "]",
@@ -175,6 +186,21 @@ func TestSnapshotCopyRefusesAnotherImagePair(t *testing.T) {
 			s.imageInfo = rbdImageStatusInfo("new-a", "snapshot", "new", true)
 			d.imageInfo = rbdImageStatusInfo("new-b", "snapshot", "new", false)
 		},
+		"destination replaced, not enrolled": func(_, d *rbdImageStatusFixture) { d.imageInfo = `{"name":"volume","id":"new"}` },
+		"destination replaced, journal default": func(_, d *rbdImageStatusFixture) {
+			d.imageInfo = `{"name":"volume","id":"new","mirroring":{"mode":"journal","state":"disabled"}}`
+		},
+		"destination disabled":          func(_, d *rbdImageStatusFixture) { d.imageInfo = `{"name":"volume","id":"destination-local"}` },
+		"source replaced, not enrolled": func(s, _ *rbdImageStatusFixture) { s.imageInfo = `{"name":"volume","id":"new"}` },
+		"source replaced, destination unreadable": func(s, d *rbdImageStatusFixture) {
+			s.imageInfo = rbdImageStatusInfo("new", "snapshot", "global-image", true)
+			d.execError = func(args []string) error {
+				if slices.Contains(args, "info") && slices.Contains(args, "images/volume") {
+					return errors.New("unreachable")
+				}
+				return nil
+			}
+		},
 		"roles swapped": func(s, d *rbdImageStatusFixture) {
 			s.imageInfo = rbdImageStatusInfo("source-local", "snapshot", "global-image", false)
 			d.imageInfo = rbdImageStatusInfo("destination-local", "snapshot", "global-image", true)
@@ -208,6 +234,28 @@ func TestSnapshotCopyRefusesAnotherImagePair(t *testing.T) {
 				t.Fatalf("%+v %v", got, err)
 			}
 		})
+	}
+}
+
+// Without a retained pair an unenrolled destination is only not ready yet, and
+// with one an unreadable image proves nothing about a replacement.
+func TestSnapshotObservationsKeepRetryableStates(t *testing.T) {
+	link, source, destination, _ := newRBDImageStatusFixture(t, ModeSnapshot, "", "")
+	checkpoint := retainedCheckpoint(t, link, source)
+	enrolled := destination.imageInfo
+	destination.imageInfo = `{"name":"volume","id":"destination-local"}`
+	if _, err := link.SnapshotCheckpoint(t.Context(), "volume", 7); !rbdImagePending(err) || IsObservationGuard(err) {
+		t.Fatalf("first enrollment: %v", err)
+	}
+	destination.imageInfo = enrolled
+	destination.execError = func(args []string) error {
+		if slices.Contains(args, "images/volume") {
+			return errors.New("unreachable")
+		}
+		return nil
+	}
+	if _, err := link.SnapshotCopy(t.Context(), checkpoint); err == nil || IsObservationGuard(err) {
+		t.Fatalf("unreadable destination: %v", err)
 	}
 }
 

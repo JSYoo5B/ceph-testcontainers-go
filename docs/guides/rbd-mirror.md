@@ -100,7 +100,9 @@ its own snapshot ID (`LocalID`) and the native completion flag.
   source and a non-primary destination, and both clusters must answer. They
   cover the link's configured namespace pair, not one bound with
   `BindNamespace`. No receiver has to run.
-- A replaced image is an error that `IsObservationGuard` reports.
+- After the checkpoint, a replaced image, enrolled or not, and a destination
+  whose mirroring was disabled are errors that `IsObservationGuard` reports.
+  Stop polling on them.
 - `rbd-mirror` removes a completed copy after a later one supersedes it, so an
   absent copy does not show whether it ever completed.
 - A receiver that restarts continues a copy that already holds objects. It
