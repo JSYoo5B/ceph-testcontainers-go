@@ -88,14 +88,19 @@ func testStretchOutages(t *testing.T, changes bool) {
 		}
 	}
 	a, b := harness.RegionalClient(t, ctx, cluster, "a"), harness.RegionalClient(t, ctx, cluster, "b")
-	for _, site := range []struct {
+	sites := []struct {
 		zone               string
 		lose               func(context.Context, *ceph.Container, string) (*fault.ZoneLease, error)
 		survivor, restored testcontainers.Container
-	}{{"a", fault.IsolateZone, b, a}, {"b", fault.CrashZone, a, b}} {
-		if changes && site.zone == "b" {
-			break
+	}{{"a", fault.IsolateZone, b, a}, {"b", fault.CrashZone, a, b}}
+	if changes {
+		sites = sites[:1]
+		if !harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityMONRankRemoval) {
+			t.Log("site outage left out: after the removal of mon.a, the MON elections of this release may not end when a site returns")
+			sites = nil
 		}
+	}
+	for _, site := range sites {
 		before, during := "before-"+site.zone, "during-"+site.zone
 		put := func(name string) {
 			harness.ExecOutput(t, ctx, site.survivor, "sh", "-ec", `printf '%s' "$1" | rados -p objects put "$1" -`, "sh", name)

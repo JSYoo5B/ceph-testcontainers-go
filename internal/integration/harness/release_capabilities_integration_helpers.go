@@ -43,6 +43,12 @@ const (
 	// unequal stretch buckets, added in Quincy 17.2.8 and Reef 18.2.1.
 	CapabilityStretchWeightWarning capabilityID = "stretch mode bucket weight warning"
 
+	// CapabilityMONRankRemoval applies the removal of a MON to the connection
+	// scores once, which Quincy does from 17.2.6 on. Older MONs keep the removed
+	// rank in the monmap and shift their own score rank again on every later
+	// epoch. A connectivity election can then repeat without end.
+	CapabilityMONRankRemoval capabilityID = "MON connection scores after a rank removal"
+
 	// CapabilityPGUpmapPrimary selects a PG primary through the MON.
 	CapabilityPGUpmapPrimary capabilityID = "osd pg-upmap-primary"
 
@@ -297,6 +303,11 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 		ID:       CapabilityStretchWeightWarning,
 		Releases: map[int]bool{19: true, 20: true, 21: true},
 		Observed: reefFrom(1).quincyFrom(8),
+	},
+	CapabilityMONRankRemoval: {
+		ID:       CapabilityMONRankRemoval,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: reefAll().quincyFrom(6),
 	},
 	CapabilityPGUpmapPrimary: {
 		ID:       CapabilityPGUpmapPrimary,
