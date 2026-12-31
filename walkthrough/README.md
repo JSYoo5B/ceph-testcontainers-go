@@ -275,3 +275,105 @@ To go further:
 
 - [OSD availability, relocation and placement](../docs/best-practices/fault-osd.md) covers longer outages, frozen OSDs and slow OSDs.
 - [Host network and native clients](../docs/guides/host-network.md#connecting-from-the-test-process) explains the connection settings.
+
+### Finish publishing a file after an MDS failure
+
+[mdsfailover/publish_test.go](mdsfailover/publish_test.go) writes the first half of a file with go-ceph, then kills the active metadata server (MDS) while the file is open.
+It waits until a different daemon holds the same rank and the writer's original session is open there.
+The writer then appends the second half through the same open file, syncs, closes and renames it, and a second client compares every byte.
+A writer that quietly mounts again after the failure has another session and fails this check.
+
+The libraries it needs are `libcephfs` and `librados`.
+
+```sh
+go test -v -count=1 ./mdsfailover
+```
+
+The test passes when the output contains lines like these.
+The daemon names, the numbers and the address can differ:
+
+```text
+Before: mds.jobs-0 (GID 4213) holds rank 0, the writer is client.4257 at 127.0.0.1:0/658707523
+After: mds.jobs-1 (GID 4219) holds rank 0, client.4257 at 127.0.0.1:0/658707523 is still open
+A second client read all 34 bytes of result.csv
+--- PASS: TestPublishAcrossFailover
+```
+
+To see it fail, add the lines `mount.Unmount()` and `mount.Mount()` right before the call to `target.Stop`.
+The filesystem recovers as before, but the test reports `the original session is not open` with the reason `missing-session`.
+
+The session check is a sample from after the takeover.
+It does not prove that the session was open all the time: during the takeover the watch reports gaps, in which nothing was observed.
+
+To go further:
+
+- [MDS failover](../docs/best-practices/cephfs-mds.md#fail-over-an-mds-and-replace-a-stopped-mds) covers more ways to fail and replace an MDS.
+- [Client sessions after a takeover](../docs/guides/cephfs-expect.md#client-sessions-after-a-takeover) explains the session check and its mismatches.
+
+### Retry a CephFS write after ENOSPC
+
+[cephfsfull/append_test.go](cephfsfull/append_test.go) appends records to a log with go-ceph and makes the cluster report itself full before the second one.
+The writer has to get `ENOSPC` for that record.
+Once there is room again it retries on the same open file, and a second client checks that the log holds both records once and in order.
+
+The test does not fill a disk.
+It lowers the share of a device at which Ceph treats an OSD as full, in the disposable cluster only, so the free space of your machine or CI runner stays as it is.
+
+The libraries it needs are `libcephfs` and `librados`.
+
+```sh
+go test -v -count=1 ./cephfsfull
+```
+
+The test passes when the output contains these lines:
+
+```text
+The writer got ENOSPC: cephfs: ret=-28, No space left on device
+A second client read both records once, 44 bytes
+--- PASS: TestAppendAfterNoSpace
+```
+
+To see it fail, change the last `appendRecord(second)` to `appendRecord(slices.Concat(second, second))`.
+The retry succeeds, but the record is in the log twice, and the test reports `the second client read` with the whole content.
+
+A full disk on the host is a different failure: it can stop the OSDs themselves.
+This test shows only how the writer handles the answer that Ceph gives when the cluster is full.
+
+To go further:
+
+- [Full ratios](../docs/best-practices/fault-storage.md#fill-the-cluster-with-low-full-ratios) covers the warnings before a cluster is full and RADOS clients.
+- [Mounts, quotas and restricted principals](../docs/best-practices/cephfs-access.md) covers CephFS clients, including quotas, which fail with another error.
+
+### Find a bad replica behind a successful read
+
+[radosrepair/integrity_test.go](radosrepair/integrity_test.go) stores an object in two copies and makes the copy that clients do not read return an error.
+The client still reads the object correctly, but a deep scrub, which reads every copy, reports a `read_error`.
+The test then repairs the placement group, scrubs it again and requires that nothing is left to repair.
+
+The error exists only in the memory of the OSD process.
+The data on the disk is not touched.
+The object has to be in a replicated pool on BlueStore OSDs, which are the default.
+
+The library it needs is `librados`.
+
+```sh
+go test -v -count=1 ./radosrepair
+```
+
+The test passes when the output contains lines like these.
+The OSD can differ:
+
+```text
+The client read all 38 bytes while the copy on osd.1 was bad
+Deep scrub of PG 2.0: read_error for "invoice" on osd.1
+Repaired: a new deep scrub of PG 2.0 found nothing, and the client read all 38 bytes
+--- PASS: TestRepairBadReplica
+```
+
+To see it fail, change `cluster.RepairPG` to `cluster.DeepScrubPG`.
+The client reads the object as before, but the test reports that the placement group `is still inconsistent`.
+
+To go further:
+
+- [Scrub and repair](../docs/best-practices/fault-storage.md#reproduce-a-scrub-inconsistency-and-repair-it) covers the health checks that report the damage.
+- [Host network and native clients](../docs/guides/host-network.md#connecting-from-the-test-process) explains the connection settings.
