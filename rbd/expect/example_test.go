@@ -1,10 +1,12 @@
 package expect_test
 
 import (
+	"context"
 	"fmt"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/expect"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/mirror"
+	"time"
 )
 
 // After the leader stops, the survivor must lead while the stopped member
@@ -68,4 +70,105 @@ func ExampleImageClients_Evaluate() {
 	fmt.Println(result)
 	// Output:
 	// image clients want lock=held owner=client.4102 owner-watches departed=[10.0.0.1:0/1001]: owner-watch: want 10.0.0.2:0/2001 among watchers [10.0.0.1:0/1001]; departed: 10.0.0.1:0/1001 still watches
+}
+
+// Two handles of one client connection watch an image at one address. After
+// the first handle released the lock to the second, a read of the watchers
+// from before the handoff and one of the locks from after it still agree on
+// the address. Only the watch cookie shows that the old watch is not the new
+// owner's. Check the read error first: a failed lock read returns the watchers
+// it already has, which are not an observation to evaluate.
+func ExampleImageClients_Evaluate_watchInstance() {
+	read := func() (*rbd.ImageClientStatus, error) { // rbd.ImageClients in a test
+		return &rbd.ImageClientStatus{
+			Watchers: []rbd.ImageWatcher{{Address: "10.0.0.1:0/1001", ClientID: 4101, Cookie: 91}},
+			Locks:    []rbd.ImageLock{{ID: "auto 92", Locker: "client.4101", Address: "10.0.0.1:0/1001", Managed: true}},
+		}, nil
+	}
+	observed, err := read()
+	if err != nil {
+		panic(err)
+	}
+	for _, want := range []expect.ImageClients{
+		{Lock: expect.ExclusiveLockHeld, OwnerWatches: true},
+		{Lock: expect.ExclusiveLockHeld, OwnerWatchInstance: true},
+	} {
+		result, err := want.Evaluate(*observed)
+		if err != nil {
+			panic(err)
+		}
+		fmt.Println(result)
+	}
+	// Even a match proves neither fencing nor write access.
+
+	// Output:
+	// image clients want lock=held owner-watches: match
+	// image clients want lock=held owner-watch-instance: owner-watch-instance: want 10.0.0.1:0/1001 client.4101 cookie=92 among watchers [10.0.0.1:0/1001 client.4101 cookie=91]
+}
+
+// The receiver restarted while it copied source snapshot 7. The same
+// destination snapshot must finish; a newer one says nothing about it.
+func ExampleMirrorSnapshot_Evaluate() {
+	checkpoint := mirror.SnapshotCheckpoint{
+		Pool: "volumes", Name: "volume", GlobalID: "6c1b8f9e-0000-4000-8000-000000000001",
+		SourceImageID: "1a2b", DestinationImageID: "3c4d",
+		SourceMirrorUUID: "0d5e7c11-0000-4000-8000-000000000002", SnapshotID: 7,
+	}
+	unfinished := false
+	observed := mirror.SnapshotCopy{Checkpoint: checkpoint, LocalID: 4, Complete: &unfinished}
+	result, err := expect.MirrorSnapshot{Checkpoint: checkpoint, Complete: true, LocalID: 4}.Evaluate(observed)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(result)
+	// Output:
+	// mirror snapshot volumes/:/volume@7 want complete copy=4: incomplete of source snapshot 7: want complete, observed incomplete
+}
+
+// Take the checkpoint once, before the outage, and ask every retry about that
+// same value. Choosing the newest snapshot again on each poll would accept a
+// later one that completed. Supply a snapshot-mode link and a client that
+// compares the destination's bytes. This example is compiled, not run.
+func ExampleMirrorSnapshot() {
+	exercise := func(ctx context.Context, link *mirror.Container, outage, verify func(context.Context) error) error {
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+		defer cancel()
+		out, err := link.SourceRBD(ctx, "mirror", "image", "snapshot", "volumes/volume")
+		if err != nil {
+			return err
+		}
+		var id uint64
+		if _, err := fmt.Sscanf(string(out), "Snapshot ID: %d", &id); err != nil {
+			return err
+		}
+		checkpoint, err := link.SnapshotCheckpoint(ctx, "volume", id)
+		if err != nil {
+			return err
+		}
+		if err := outage(ctx); err != nil {
+			return err
+		}
+		want := expect.MirrorSnapshot{Checkpoint: checkpoint, Complete: true}
+		for {
+			observed, err := link.SnapshotCopy(ctx, checkpoint)
+			if err != nil {
+				return err // a failed read is never a missing copy
+			}
+			result, err := want.Evaluate(observed)
+			if err != nil {
+				return err
+			}
+			if result.Matched {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				return fmt.Errorf("%v: %w", result, ctx.Err())
+			case <-time.After(time.Second):
+			}
+		}
+		// Completion proves neither the bytes nor a safe promotion.
+		return verify(ctx)
+	}
+	_ = exercise
 }

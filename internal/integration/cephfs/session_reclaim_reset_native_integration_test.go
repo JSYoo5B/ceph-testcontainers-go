@@ -10,7 +10,7 @@ import (
 // A killed client's session and lock still stand; a fresh handle's RESET of a
 // UUID that no session carries returns -ENOENT and touches nothing; a second
 // fresh handle's state-preserving request (flags 0) for the killed client's
-// UUID is refused by the MDS with -EINVAL and leaves its session and lock; a
+// UUID is refused by the MDS as unsupported and leaves its session and lock; a
 // third fresh handle's RESET of that UUID removes the session and frees its
 // lock before any replacement mounts, while an unrelated live client keeps
 // its session and lock; the replacement, a new native client, reads the

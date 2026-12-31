@@ -191,8 +191,9 @@ if err := required.Restore(ctx); err != nil {
   takes over or while no rank is active, is a `WatchGap` and removes nothing.
   A rank whose holder changed since the previous coherent sample is listed in
   `Rebaselined`: its sessions are reported, not diffed, so a client that does
-  not come back after a takeover shows as missing from `Sessions`, not in
-  `Removed`. With two active ranks, a takeover of rank 1 rebaselines rank 1
+  not come back after a takeover shows as missing from `Payload`, not in
+  `Removed`. [`expect.ClientSessions`](cephfs-expect.md#client-sessions-after-a-takeover)
+  checks one event for the sessions that must be there. With two active ranks, a takeover of rank 1 rebaselines rank 1
   only, and rank 0 keeps reporting its changes. The ranks are listed one
   after another, so a multi-rank sample is not atomic. Native tests cover
   one and two active ranks; more ranks are unit tested.

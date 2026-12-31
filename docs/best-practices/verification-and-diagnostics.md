@@ -459,7 +459,7 @@ visibility or durability.
 
 The service packages have their own: `rbd/expect` for image clients,
 receivers and image replay ([RBD](rbd.md), [RBD Mirror](rbd-mirror.md)), `cephfs/expect` for MDS
-observations and mirror directory owners ([CephFS](cephfs.md), [CephFS mirror](cephfs-mirror.md)) and `rgw/expect` for storage accounting and
+observations, client sessions, subtree owners, snapshot retention and mirror directory owners ([CephFS](cephfs.md), [CephFS mirror](cephfs-mirror.md)) and `rgw/expect` for storage accounting and
 multisite data sync ([RGW S3](rgw-s3.md), [RGW Multisite](rgw-multisite.md)).
 
 ## Follow health checks during a fault

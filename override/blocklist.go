@@ -204,6 +204,115 @@ func (h *BlocklistHandle) restoreLocked(ctx context.Context, c *ceph.Container) 
 	})
 }
 
+// BlocklistEntryState compares the native listing with the entry that a
+// handle added.
+type BlocklistEntryState string
+
+const (
+	// BlocklistEntryUnknown is the zero value, returned with every error: the
+	// comparison established nothing, not even absence.
+	BlocklistEntryUnknown BlocklistEntryState = ""
+	// BlocklistEntryUnchanged means that the listing has the exact address
+	// with the expiration read back after the add.
+	BlocklistEntryUnchanged BlocklistEntryState = "unchanged"
+	// BlocklistEntryAbsent means that the listing does not have the exact
+	// address. It does not tell natural expiry from an explicit removal.
+	BlocklistEntryAbsent BlocklistEntryState = "absent"
+	// BlocklistEntryChanged means that the listing has the exact address with
+	// another expiration: something outside the handle renewed or replaced it.
+	BlocklistEntryChanged BlocklistEntryState = "changed"
+)
+
+// BlocklistStatus is one comparison of a handle's entry with the native
+// listing. It is MON map evidence. It does not show that an OSD has received
+// the map or why a client request failed.
+type BlocklistStatus struct {
+	State BlocklistEntryState
+	// OriginalUntil is the MON's expiration read back after the add.
+	OriginalUntil time.Time
+	// CurrentUntil is the listed expiration of the exact address, and zero
+	// while State is BlocklistEntryAbsent.
+	CurrentUntil time.Time
+}
+
+// Status compares the entry that this handle added with a fresh listing of
+// its cluster. Only the exact IP, port and nonce count: another nonce or a
+// range that covers the address does not. An outside removal followed by an
+// add with the same expiration cannot be told from the original entry. An add
+// of an address that is still listed leaves its expiration as it is, so the
+// entry stays unchanged.
+//
+// Status changes nothing. It keeps the reservation and the captured
+// expiration, so Restore still refuses an entry that Status reports as
+// changed, and an absent entry stays reserved until Restore.
+//
+// Every error comes with BlocklistEntryUnknown:
+//   - A handle of a call that was not applied, or a handle or copy whose
+//     Restore succeeded, is refused with ceph.ErrInvalidRequest. A restored
+//     handle established absence only when it was restored; a later entry on
+//     the same address is not its own.
+//   - An add whose expiration was never read back has nothing to compare with.
+//   - A canceled add that is still running is awaited while ctx allows. If its
+//     completion evidence was lost, the error persists.
+//   - A failed or malformed listing, a terminated cluster and an ended context
+//     return their own errors.
+//
+// Waiting for the topology lock ends with ctx. The operation after it is also
+// bounded by the cluster's startup timeout.
+//
+//purpose:observation
+func (h *BlocklistHandle) Status(ctx context.Context) (BlocklistStatus, error) {
+	if h == nil || h.state == nil {
+		return BlocklistStatus{}, errors.New("client blocklist override is unavailable")
+	}
+	if h.state.refused != nil {
+		return BlocklistStatus{}, overridehook.Invalid(errors.New("client blocklist was not applied; the handle has no entry to observe"))
+	}
+	if h.owner == nil {
+		return BlocklistStatus{}, errors.New("client blocklist override is unavailable")
+	}
+	var status BlocklistStatus
+	err := overridehook.WithTopology(ctx, h.owner, func() (err error) {
+		status, err = h.statusLocked(ctx)
+		return err
+	})
+	return status, err
+}
+
+// statusLocked runs the comparison with the cluster mutex held, as Restore
+// does, so copies and a concurrent Restore see one ownership state.
+func (h *BlocklistHandle) statusLocked(ctx context.Context) (BlocklistStatus, error) {
+	if h.state.restored {
+		return BlocklistStatus{}, overridehook.Invalid(errors.New("client blocklist was restored; the handle has no entry to observe"))
+	}
+	if err := overridehook.Ready(h.owner); err != nil {
+		return BlocklistStatus{}, err
+	}
+	if !overridehook.Tracks(h.owner, h.state.token) {
+		return BlocklistStatus{}, errors.New("client blocklist override is not tracked by this cluster")
+	}
+	ctx, cancel := operationDeadline(ctx, h.owner)
+	defer cancel()
+	if err := h.state.command.Wait(ctx); err != nil {
+		return BlocklistStatus{}, err
+	}
+	if !h.state.known {
+		return BlocklistStatus{}, errors.New("client blocklist apply readback was unavailable; there is no original expiration to compare")
+	}
+	entries, err := overridehook.BlocklistEntries(ctx, h.owner)
+	if err != nil {
+		return BlocklistStatus{}, err
+	}
+	status := BlocklistStatus{State: BlocklistEntryAbsent, OriginalUntil: h.state.until}
+	if current := findBlocklistEntry(entries, h.address); current != nil {
+		status.State, status.CurrentUntil = BlocklistEntryChanged, current.Until
+		if current.Until.Equal(h.state.until) {
+			status.State = BlocklistEntryUnchanged
+		}
+	}
+	return status, nil
+}
+
 func findBlocklistEntry(entries []ceph.BlocklistEntry, address string) *ceph.BlocklistEntry {
 	for _, entry := range entries {
 		if !entry.Range && entry.Address == address {

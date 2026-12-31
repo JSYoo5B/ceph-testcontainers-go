@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,10 +22,11 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 )
 
-func recoveryCluster(t *testing.T, ctx context.Context) (*ceph.Container, *ceph.OSDContainer) {
+func recoveryCluster(t *testing.T, ctx context.Context, extra ...testcontainers.ContainerCustomizer) (*ceph.Container, *ceph.OSDContainer) {
 	t.Helper()
 	image, opts := harness.IntegrationImages(t)
 	opts = append(opts, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithNoInitialOSDs().WithPoolDefaults(1, 1)), ceph.WithOSDStorage(ceph.OSDStorage{}.WithVolume().WithStartupBenchmark(ceph.OSDBenchmarkSkip).WithBlockSize(int64(256<<20))))
+	opts = append(opts, extra...)
 	c, err := ceph.Run(ctx, image, opts...)
 	if c != nil {
 		t.Cleanup(func() {
@@ -117,6 +120,10 @@ with rados.Rados(conffile="/etc/ceph/ceph.conf",conf={"rados_osd_op_timeout":"10
 	harness.MustCeph(t, ctx, c, "osd", "down", strconv.Itoa(o.ID))
 }
 
+// growth-only and expanded start from an OSD that its allocator aborted. The
+// space that abort leaves for BlueFS varies, so without expansion the grown
+// store either aborts at mount or serves its data from the old capacity.
+// healthy also carries a caller's RocksDB setting to the offline tool.
 func TestOSDOfflineGrowth(t *testing.T) {
 	testgate.Docker(t)
 	for _, mode := range []string{"growth-only", "expanded", "healthy"} {
@@ -124,7 +131,17 @@ func TestOSDOfflineGrowth(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 7*time.Minute)
 			defer cancel()
 			initial := int64(256 << 20)
-			c, o := recoveryCluster(t, ctx)
+			annex := "write_buffer_size=16777216"
+			var extra []testcontainers.ContainerCustomizer
+			if mode == "healthy" {
+				annex = "write_buffer_size=8388608"
+				path := filepath.Join(t.TempDir(), "ceph.conf")
+				if err := os.WriteFile(path, []byte("[osd]\nbluestore_rocksdb_options_annex = "+annex+"\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				extra = append(extra, ceph.WithConfigFile(path))
+			}
+			c, o := recoveryCluster(t, ctx, extra...)
 			if mode != "healthy" {
 				exhaustRecoveryOSD(t, ctx, c, o)
 			}
@@ -167,6 +184,12 @@ else:
 			if err != nil {
 				t.Fatal(err)
 			}
+			if strings.HasPrefix(harness.StaticFacts(c).CephVersion, "17.2.") {
+				got := offlineRecoveryRun(t, ctx, tool, "ceph-bluestore-tool", "--show-config-value", "bluestore_rocksdb_options_annex")
+				if strings.TrimSpace(got) != annex {
+					t.Fatalf("offline tool annex %q, want %q", got, annex)
+				}
+			}
 			if mode != "growth-only" {
 				t.Log(offlineRecoveryRun(t, ctx, tool, "ceph-bluestore-tool", "bluefs-bdev-expand", "--path", "/store"))
 			}
@@ -176,10 +199,7 @@ else:
 			boot, stop := context.WithTimeout(ctx, 75*time.Second)
 			defer stop()
 			next, err := d.Reopen(boot)
-			if mode == "growth-only" {
-				if err == nil {
-					t.Fatal("exhausted store mounted without expansion")
-				}
+			if mode == "growth-only" && err != nil {
 				log := recoveryAbort(t, ctx, next)
 				// BlueFS on Reef 18.2.5 can also fail its alignment assertion
 				// once only 4 KiB units are left.
@@ -196,7 +216,14 @@ else:
 			if next.ID != o.ID {
 				t.Fatal("changed OSD")
 			}
-			osdVolumeData(t, ctx, c, "recover", "expanded")
+			osdVolumeData(t, ctx, c, "recover", mode)
+			// SIZE follows the file length even without expansion, so the free
+			// space tells whether the allocator took the added half. An
+			// exhausted store has only a few MiB of its own left.
+			added := initial / 2 >> 10
+			if mode == "healthy" {
+				added = initial >> 10
+			}
 			for {
 				df, err := c.Ceph(ctx, "osd", "df", "--format", "json")
 				if err != nil {
@@ -213,9 +240,13 @@ else:
 					t.Fatal(err)
 				}
 				for _, node := range result.Nodes {
-					// SIZE follows the file length even without expansion. Only the
-					// healthy fixture has enough free space to exceed the old total.
-					if node.ID == o.ID && node.KB == initial*2>>10 && (mode != "healthy" || node.Available > initial>>10) {
+					if node.ID != o.ID || node.KB != initial*2>>10 {
+						continue
+					}
+					if mode == "growth-only" && node.Available > added {
+						t.Fatalf("growth alone made %d KiB available", node.Available)
+					}
+					if mode == "growth-only" || node.Available > added {
 						t.Logf("total %d KiB, available %d KiB", node.KB, node.Available)
 						return
 					}

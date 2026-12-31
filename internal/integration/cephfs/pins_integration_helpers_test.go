@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -12,6 +14,7 @@ import (
 
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
+	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/expect"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/subvolume"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
@@ -213,13 +216,15 @@ finally:
     deadline.cancel()
 `
 
-func cephFSPinCheckBoundary(t *testing.T, parent context.Context, fs *cephfs.Filesystem, directory, boundary string, inode uint64, rank int) {
+// cephFSPinCheckCovered waits until the nearest boundary of directory is its
+// ancestor boundary, entirely on rank.
+func cephFSPinCheckCovered(t *testing.T, parent context.Context, fs *cephfs.Filesystem, directory, boundary string, rank int) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(parent, time.Minute)
 	defer cancel()
 	for {
 		sample, err := fs.SubtreeAuthority(ctx, directory)
-		if err == nil && sample.Boundary == boundary && len(sample.Fragments) == 1 && sample.Fragments[0].Daemon.Rank == rank && sample.Fragments[0].Daemon.GID != 0 && (directory != boundary || sample.Inode == inode) {
+		if err == nil && sample.Boundary == boundary && !slices.ContainsFunc(sample.Fragments, func(f cephfs.SubtreeFragment) bool { return f.Daemon.Rank != rank }) {
 			t.Logf("subtree authority: %+v", sample)
 			return
 		}
@@ -229,4 +234,91 @@ func cephFSPinCheckBoundary(t *testing.T, parent context.Context, fs *cephfs.Fil
 		case <-time.After(time.Second):
 		}
 	}
+}
+
+// cephFSPinOwner states that rank, held by its current daemon, owns the whole
+// directory of policy.
+func cephFSPinOwner(t *testing.T, ctx context.Context, fs *cephfs.Filesystem, policy *subvolume.PinPolicy, rank int) expect.SubtreeOwner {
+	t.Helper()
+	status, err := fs.MDSStatus(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	holder, ok := activeRank(status, rank)
+	if !ok {
+		t.Fatalf("rank %d is not active: %+v", rank, status)
+	}
+	return expect.SubtreeOwner{FilesystemID: status.FilesystemID, Path: policy.Path, Inode: policy.Inode, Rank: rank, GID: holder.GID}
+}
+
+// cephFSPinAwaitOwner evaluates samples of want's directory until accept takes
+// one that the raw reports of every rank confirm: a matched directory has
+// authoritative rows on want's rank only, and one without a boundary of its own
+// has none.
+func cephFSPinAwaitOwner(t *testing.T, parent context.Context, cluster *ceph.Container, fs *cephfs.Filesystem, want expect.SubtreeOwner, accept func(expect.SubtreeOwnerEvaluation) bool) expect.SubtreeOwnerEvaluation {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(parent, 2*time.Minute)
+	defer cancel()
+	var last expect.SubtreeOwnerEvaluation
+	var claims map[int]int
+	var readErr error
+	for {
+		var sample *cephfs.SubtreeAuthority
+		if sample, readErr = fs.SubtreeAuthority(ctx, want.Path); readErr == nil {
+			var err error
+			if last, err = want.Evaluate(*sample); err != nil {
+				t.Fatal(err)
+			}
+			if claims, readErr = cephFSPinClaims(ctx, cluster, fs, want.Path); readErr == nil && accept(last) {
+				reported := map[int]int{}
+				if last.Observed.Boundary == want.Path {
+					for _, fragment := range last.Observed.Fragments {
+						reported[fragment.Daemon.Rank]++
+					}
+				}
+				if maps.Equal(claims, reported) {
+					t.Logf("CEPHFS_SUBTREE_EXPECT %v; authoritative rows by rank %v", last, claims)
+					return last
+				}
+			}
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("no accepted sample: last %v; authoritative rows by rank %v; read error %v", last, claims, readErr)
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+func cephFSPinMatched(e expect.SubtreeOwnerEvaluation) bool { return e.Matched }
+
+// cephFSPinUncovered accepts a directory without a boundary of its own.
+func cephFSPinUncovered(e expect.SubtreeOwnerEvaluation) bool {
+	return len(e.Mismatches) == 1 && e.Mismatches[0].Reason == expect.SubtreeOwnerMismatchBoundary
+}
+
+// cephFSPinClaims counts the rows of path for which each rank's own report
+// claims the authority.
+func cephFSPinClaims(ctx context.Context, cluster *ceph.Container, fs *cephfs.Filesystem, path string) (map[int]int, error) {
+	status, err := fs.MDSStatus(ctx)
+	if err != nil {
+		return nil, err
+	}
+	claims := map[int]int{}
+	for _, active := range status.Active {
+		data, err := cluster.Ceph(ctx, "tell", "mds."+active.Name, "get", "subtrees", "--format", "json")
+		if err != nil {
+			return nil, err
+		}
+		subtrees, err := parseMDSSubtrees(data)
+		if err != nil {
+			return nil, err
+		}
+		for _, subtree := range subtrees {
+			if subtree.Dir.Path == path && subtree.IsAuth {
+				claims[active.Rank]++
+			}
+		}
+	}
+	return claims, nil
 }

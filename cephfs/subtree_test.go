@@ -43,21 +43,6 @@ func TestSubtreeAuthority(t *testing.T) {
 	}
 }
 
-func TestSubtreePartition(t *testing.T) {
-	fragments := map[string]int{"a.001*": 0, "a.01*": 0, "a.11*": 0, "a.10*": 1, "a.000*": 1}
-	if err := checkPartition(10, fragments); err != nil {
-		t.Fatal(err)
-	}
-	delete(fragments, "a.01*")
-	if err := checkPartition(10, fragments); err == nil {
-		t.Fatal("accepted missing prefix")
-	}
-	fragments["a.00*"] = 1
-	if err := checkPartition(10, fragments); err == nil {
-		t.Fatal("accepted overlap with equal total size")
-	}
-}
-
 func TestSubtreeScope(t *testing.T) {
 	original := FilesystemStatus{FilesystemID: 4, MaxMDS: 1, Active: []MDSDaemonStatus{{Rank: 0, GID: 41}}}
 	chain := map[string]uint64{"/a": 10}

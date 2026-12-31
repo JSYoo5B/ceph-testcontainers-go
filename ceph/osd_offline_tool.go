@@ -15,7 +15,10 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 )
 
-const offlineToolOwnerLabel = "org.testcontainers.ceph.offline-tool"
+const (
+	offlineToolOwnerLabel = "org.testcontainers.ceph.offline-tool"
+	offlineToolConfig     = "/etc/ceph/ceph.conf"
+)
 
 // offlineStoreTool is an attachment, including an incomplete creation. Its
 // owner publishes it before start and serializes all access with Container.mu.
@@ -64,10 +67,14 @@ func (t *offlineStoreTool) start(ctx context.Context, c *Container, image, volum
 		w.users[t] = true
 	}
 	var files []testcontainers.ContainerFile
+	env := map[string]string{}
 	if len(t.rocksDB) > 0 {
-		files = append(files, textFile("/etc/ceph/ceph.conf", t.rocksDB, 0o600))
+		files = append(files, textFile(offlineToolConfig, t.rocksDB, 0o600))
+		// ceph-bluestore-tool without -i ignores the default configuration
+		// path but still reads the file that CEPH_CONF names.
+		env["CEPH_CONF"] = offlineToolConfig
 	}
-	ctr, err := runContainer(ctx, image, testcontainers.WithFiles(files...), WithIdleEntrypoint(), testcontainers.WithNoStart(),
+	ctr, err := runContainer(ctx, image, testcontainers.WithFiles(files...), testcontainers.WithEnv(env), WithIdleEntrypoint(), testcontainers.WithNoStart(),
 		testcontainers.WithName(t.name), c.startup.ownedLabel(),
 		testcontainers.WithLabels(map[string]string{offlineToolOwnerLabel: t.owner}),
 		testcontainers.WithHostConfigModifier(func(h *container.HostConfig) {

@@ -10,7 +10,7 @@ import (
 
 func kindOf(root any) string {
 	switch root.(type) {
-	case document:
+	case clusterInput:
 		return "Cluster"
 	case realm:
 		return "RGWMultisite"

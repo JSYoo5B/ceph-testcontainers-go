@@ -87,6 +87,36 @@ Ceph raises many checks only after a delay and clears them at a later
 monitor tick, so a test polls with its own deadline. A cleared check does
 not prove that the fault behind it is gone.
 
+### Comparing with a baseline
+
+`expect.HealthBaseline{Snapshot: before}` compares a later `HealthDetails` observation with one you kept.
+Use it after undoing a fault, when a cluster that started with unrelated warnings should be back where it was.
+Every difference is a mismatch: the overall status, an added or removed check, a severity, a count or muted flag, and a stored mute with its count, sticky flag and reported expiry.
+`expect.Health` can miss these, because it skips a zero count and compares stored mutes only by code.
+
+```golang
+before, err := observer.HealthDetails(ctx)
+if err != nil {
+	t.Fatal(err)
+}
+// ... mute a check, cause it and undo the cause while the SUT runs ...
+after, err := observer.HealthDetails(ctx)
+if err != nil {
+	t.Fatal(err)
+}
+result, err := expect.HealthBaseline{Snapshot: before}.Evaluate(after)
+if err != nil {
+	t.Fatal(err)
+}
+if !result.Matched {
+	t.Fatal(result) // ... OSDMAP_FLAGS mute-added: want absent, observed count=1 sticky=true expires=none
+}
+```
+
+Filter `Mismatches` by `Code` and `Reason` when some changes are acceptable.
+Summary and detail text is neither compared nor printed.
+Two equal observations do not show that the service recovered or that nothing happened between them.
+
 ## Pool placement groups
 
 `expect.PGs` states the PGs one `ceph.Pool.PGs` observation must report.
@@ -125,6 +155,70 @@ to report active+clean, an expectation checks one pool's PGs once. The PG
 reports arrive from the MGR asynchronously, so a match is no proof of write
 visibility or durability, and the native `PGReady` flag is not compared.
 
+### Splits and merges
+
+`expect.PGResize` tells an accepted PG count from a finished one in a single `PGs` observation.
+Take `FSID` and `Pool` from an observation made before the request.
+With `PGResizeRecorded`, both native targets must carry the count.
+With `PGResizeConverged`, the current, pending and placement counts must carry it too, and the pool must report exactly the PGs of that count.
+Use it at the moment the software under test says it is done, since a later `WaitForPGCount` would hide an early answer.
+
+```golang
+want := expect.PGResize{FSID: baseline.FSID, Pool: baseline.PoolAfter, PGs: 1, Condition: expect.PGResizeConverged}
+result, err := want.Evaluate(snapshot)
+if err != nil {
+	t.Fatal(err)
+}
+if !result.Matched {
+	t.Fatal(result) // pool orders/7 want 1 PGs converged in 2 reported: pg_num outstanding: want 1, observed 2; ...
+}
+```
+
+`PGs.Count` compares only the number of reported PGs, which can already be right while the policy is still changing.
+A `changed` mismatch means that the count moved during the observation, and an `unreported` one that Ceph omitted the field.
+A match describes the counts. Check clean PGs with `expect.PGs` and the data with a client.
+
+## Failure domains of an object
+
+`expect.ObjectDomains` checks whether the replicas of one object sit in separate hosts, racks or zones.
+It joins `Pool.ObjectPlacement` with `Observer.CRUSHHierarchy`, so it uses the live hierarchy instead of the layout the test requested.
+`Replicas` selects the up set, where CRUSH wants the object, or the acting set, which serves it now.
+
+```golang
+want := expect.ObjectDomains{
+	Pool: state, Object: "invoice", Replicas: expect.ObjectReplicasActing, Size: 3,
+	Placement: ceph.PoolPlacement{CRUSHRoot: "default", FailureDomain: "host"},
+}
+for {
+	object, err := pool.ObjectPlacement(ctx, "", "invoice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hierarchy, err := observer.CRUSHHierarchy(ctx)
+	if errors.Is(err, ceph.ErrSampleChanged) {
+		continue
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := want.Evaluate(object, hierarchy)
+	if errors.Is(err, ceph.ErrSampleChanged) {
+		continue // the OSDMap moved between the two reads
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.Matched {
+		t.Fatal(result) // ... host host-a (-2) shared-domain: want one replica, observed osds [0 1]
+	}
+	break
+}
+```
+
+With a `DeviceClass`, the check follows the class branch that the rule uses, so the bucket names carry the class, as in `host-a~fast`.
+Rules other than the simple replicated ones, including those of erasure-coded pools, give an error instead of a verdict.
+An object that was never written maps to OSDs as well. Check that it exists, and its bytes, through a client.
+
 ## MON quorum
 
 `expect.Monitors` states the monmap members and the quorum of one
@@ -156,6 +250,29 @@ request, since a `QuorumStatus` answer always comes from a majority. A match
 does not say which MON leads or that a member out of the quorum has stopped.
 Unlike `ceph.Observer.WaitForQuorum`, which accepts any majority, an
 expectation names the members the test requires.
+
+### Local reports without a quorum
+
+`expect.Monitors` needs an answer from a quorum.
+While the management path is down, collect `MonitorContainer.LocalStatus` from each MON and evaluate the reports with `expect.MonitorAgreement`.
+`Members` lists the monmap by rank, and `Responders` names the MONs that must report, so a missing or repeated answer never passes.
+
+```golang
+want := expect.MonitorAgreement{
+	FSID: baseline.FSID, MonMapEpoch: baseline.MonMapEpoch, Members: baseline.Members,
+	Responders: baseline.Members, Quorum: []string{"c", "d", "e"},
+	PriorElectionEpoch: baseline.ElectionEpoch,
+}
+result, err := want.Evaluate(reports)
+```
+
+The members of `Quorum` must all report that quorum in one election epoch, with one leader.
+`PriorElectionEpoch` additionally requires a new election, and `Generations` that the processes did not restart.
+Every other responder must report an empty quorum.
+
+An empty non-nil `Quorum` requires that of all responders.
+Two isolated MONs satisfy it while the other three still serve clients, so select every member before you call it an outage.
+The reports are not simultaneous. Repeat the collection over a window and check clients separately.
 
 ## MGR registrations
 
@@ -206,3 +323,37 @@ For the return checkpoint, set `RequireReturn` and compare the original baseline
 The former active must now appear as a standby with a GID absent from the baseline.
 Neither checkpoint accounts for intervening changes or proves uninterrupted service.
 Check the module separately with the client under test.
+
+## Counter increases
+
+`expect.CounterIncrease` checks that one cumulative count grew by at least `Minimum` between two counter snapshots.
+It reads an integer counter or the `Count` of an average, selected by the field name and the complete label set.
+
+```golang
+before, err := gateway.Counters(ctx, "rgw")
+if err != nil {
+	t.Fatal(err)
+}
+// ... the client sends a request and checks its answer ...
+after, err := gateway.Counters(ctx, "rgw")
+if err != nil {
+	t.Fatal(err)
+}
+result, err := expect.CounterIncrease{Field: "req", Minimum: 1}.Evaluate(before, after)
+if err != nil {
+	t.Fatal(err)
+}
+if !result.Matched {
+	t.Fatal(result) // rgw.a rgw.req{} want increase >= 1: start: want ..., observed ...
+}
+```
+
+`Comparable` is false when the snapshots support no comparison: another daemon, container or start time, a missing row or field, a gauge, changed units or a count that went down.
+Take a new baseline then. When it is true, `Increase` holds the exact difference.
+
+For an MDS, compare `FilesystemID` and the rank and GID of `Active` in the two `MDSCounterSnapshot` values first.
+An MDS that fails and returns in the same container keeps its name and start time, and only the GID shows it.
+
+A reset followed by enough work goes unnoticed, and background requests count as well, so a match does not attribute the work to your client.
+A release that reports no native type for a field gives no comparison.
+[Daemon counters](native-commands.md#daemon-counters) describes the groups and the limits of each release.

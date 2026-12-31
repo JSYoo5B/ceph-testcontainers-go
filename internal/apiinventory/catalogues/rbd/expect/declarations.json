@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "rbd/expect",
-  "count": 51,
+  "count": 65,
   "entries": [
     {
       "current": "rbd/expect.ExclusiveLock",
@@ -86,6 +86,12 @@
       "current": "rbd/expect.ImageClientsMismatchOwnerWatch",
       "kind": "const",
       "proposed": "rbd/expect.ImageClientsMismatchOwnerWatch",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd/expect.ImageClientsMismatchOwnerWatchInstance",
+      "kind": "const",
+      "proposed": "rbd/expect.ImageClientsMismatchOwnerWatchInstance",
       "decision": "baseline"
     },
     {
@@ -212,6 +218,90 @@
       "current": "rbd/expect.MirrorImageMismatchState",
       "kind": "const",
       "proposed": "rbd/expect.MirrorImageMismatchState",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd/expect.MirrorSnapshot",
+      "kind": "type",
+      "proposed": "rbd/expect.MirrorSnapshot",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd/expect.MirrorSnapshot.Evaluate",
+      "kind": "method",
+      "signature": "func(observed mirror.SnapshotCopy) (MirrorSnapshotEvaluation, error)",
+      "receiver": "MirrorSnapshot",
+      "proposed": "rbd/expect.MirrorSnapshot.Evaluate",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd/expect.MirrorSnapshotEvaluation",
+      "kind": "type",
+      "proposed": "rbd/expect.MirrorSnapshotEvaluation",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd/expect.MirrorSnapshotEvaluation.String",
+      "kind": "method",
+      "signature": "func() string",
+      "receiver": "MirrorSnapshotEvaluation",
+      "proposed": "rbd/expect.MirrorSnapshotEvaluation.String",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd/expect.MirrorSnapshotMismatch",
+      "kind": "type",
+      "proposed": "rbd/expect.MirrorSnapshotMismatch",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd/expect.MirrorSnapshotMismatch.String",
+      "kind": "method",
+      "signature": "func() string",
+      "receiver": "MirrorSnapshotMismatch",
+      "proposed": "rbd/expect.MirrorSnapshotMismatch.String",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd/expect.MirrorSnapshotMismatchCheckpoint",
+      "kind": "const",
+      "proposed": "rbd/expect.MirrorSnapshotMismatchCheckpoint",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd/expect.MirrorSnapshotMismatchComplete",
+      "kind": "const",
+      "proposed": "rbd/expect.MirrorSnapshotMismatchComplete",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd/expect.MirrorSnapshotMismatchCopy",
+      "kind": "const",
+      "proposed": "rbd/expect.MirrorSnapshotMismatchCopy",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd/expect.MirrorSnapshotMismatchEvidence",
+      "kind": "const",
+      "proposed": "rbd/expect.MirrorSnapshotMismatchEvidence",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd/expect.MirrorSnapshotMismatchIncomplete",
+      "kind": "const",
+      "proposed": "rbd/expect.MirrorSnapshotMismatchIncomplete",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd/expect.MirrorSnapshotMismatchMissing",
+      "kind": "const",
+      "proposed": "rbd/expect.MirrorSnapshotMismatchMissing",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd/expect.MirrorSnapshotMismatchReason",
+      "kind": "type",
+      "proposed": "rbd/expect.MirrorSnapshotMismatchReason",
       "decision": "baseline"
     },
     {

@@ -17,9 +17,10 @@ import (
 // Source basis (Tentacle 20.2.4, 7f793731):
 //
 //   - Server::reclaim_session accepts only flags == CEPH_RECLAIM_RESET (1) and
-//     answers anything else with -EINVAL, so flags 0 is never RESET evidence.
+//     refuses anything else, so flags 0 is never RESET evidence. The refusal
+//     is -EINVAL from v17.2.6 on and -EOPNOTSUPP up to v17.2.5.
 //     Flags 0 is the state-preserving request (adopt the old session's
-//     capabilities and locks): the client sends it, the MDS replies -EINVAL
+//     capabilities and locks): the client sends it, the MDS refuses it
 //     without touching the target, and Client::start_reclaim returns that
 //     reply's result. The same check is at v19.2.5.
 //   - For a UUID that no session carries, the server sends its default success
@@ -385,7 +386,7 @@ const (
 	ResetInconclusive ResetVerdict = iota
 	// ResetEstablished means every oracle held: fresh-handle missing UUID gave
 	// -ENOENT with the bystanders untouched, a fresh handle's state-preserving
-	// request for the killed client's UUID was refused by the MDS with -EINVAL
+	// request for the killed client's UUID was refused by the MDS as unsupported
 	// and left its session and lock standing, a third fresh handle's RESET of
 	// that UUID removed exactly its session and lock before any replacement
 	// mount, and the replacement read the original bytes.
@@ -409,8 +410,9 @@ func resetBad(format string, args ...any) ResetOutcome {
 }
 
 const (
-	errnoENOENT = -2
-	errnoEINVAL = -22
+	errnoENOENT     = -2
+	errnoEINVAL     = -22
+	errnoEOPNOTSUPP = -95
 )
 
 // JudgeResetSequence applies the RESET policy.
@@ -427,11 +429,12 @@ const (
 //     A return of 0 on a fresh handle is a contradiction. Afterwards A and U
 //     must still be present with locks held.
 //   - State-preserving request: another fresh handle, flags 0, A's UUID. It
-//     must return -22 with exactly one client_reclaim_reply of -22 from the
-//     MDS in its client log, so the refusal is the server's and not one of the
-//     client's own -EINVAL checks. A return of 0 is a contradiction (the
-//     source refuses every flag but RESET). Afterwards A and U must still be
-//     present with locks held: the refused request evicted nothing.
+//     must return -22 or -95 with exactly one client_reclaim_reply of the same
+//     code from the MDS in its client log, so the refusal is the server's
+//     and not one of the client's own -EINVAL checks. A return of 0 is a
+//     contradiction (the source refuses every flag but RESET). Afterwards A
+//     and U must still be present with locks held: the refused request
+//     evicted nothing.
 //   - Positive RESET: a different fresh handle, RESET flags, A's UUID, return
 //     0. Observations that started after it returned and ended before the
 //     replacement mount began must show A's session absent, A's lock free, and
@@ -506,11 +509,11 @@ func JudgeResetSequence(s ResetSequence) ResetOutcome {
 	if *s.Preserve.RC == 0 {
 		return resetBad("the MDS accepted a reclaim without CEPH_RECLAIM_RESET")
 	}
-	if *s.Preserve.RC != errnoEINVAL {
-		return resetUnknown("state-preserving request returned %d, not -EINVAL", *s.Preserve.RC)
+	if *s.Preserve.RC != errnoEINVAL && *s.Preserve.RC != errnoEOPNOTSUPP {
+		return resetUnknown("state-preserving request returned %d, not -EINVAL or -EOPNOTSUPP", *s.Preserve.RC)
 	}
-	if len(s.Preserve.Replies) != 1 || s.Preserve.Replies[0] != errnoEINVAL {
-		return resetUnknown("state-preserving request's client log shows MDS replies %v, want exactly one -22", s.Preserve.Replies)
+	if len(s.Preserve.Replies) != 1 || s.Preserve.Replies[0] != *s.Preserve.RC {
+		return resetUnknown("state-preserving request's client log shows MDS replies %v, want exactly one %d", s.Preserve.Replies, *s.Preserve.RC)
 	}
 	if r := requirePhase(s.AfterPreserve, "after the state-preserving request", s.Preserve.End, s.Reset.Start, s, bystandersHeld); r != nil {
 		return *r
@@ -532,7 +535,7 @@ func JudgeResetSequence(s ResetSequence) ResetOutcome {
 	case s.ReadByClientID != s.B:
 		return resetUnknown("the data was read by client.%d, not the replacement client.%d", s.ReadByClientID, s.B)
 	}
-	return ResetOutcome{Verdict: ResetEstablished, Reason: "fresh-handle missing UUID gave -ENOENT; the MDS refused the state-preserving request with -EINVAL and left the killed client's session and lock; RESET removed only that session and lock before the replacement read the original bytes"}
+	return ResetOutcome{Verdict: ResetEstablished, Reason: fmt.Sprintf("fresh-handle missing UUID gave -ENOENT; the MDS refused the state-preserving request with %d and left the killed client's session and lock; RESET removed only that session and lock before the replacement read the original bytes", *s.Preserve.RC)}
 }
 
 func checkResetAttempt(a ResetAttempt, name string, flags uint) *ResetOutcome {

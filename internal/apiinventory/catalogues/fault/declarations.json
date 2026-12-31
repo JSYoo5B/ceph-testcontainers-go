@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "fault",
-  "count": 92,
+  "count": 114,
   "entries": [
     {
       "current": "fault.AllPackets",
@@ -395,6 +395,138 @@
       "decision": "baseline"
     },
     {
+      "current": "fault.NetworkCounter",
+      "kind": "type",
+      "proposed": "fault.NetworkCounter",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault.NetworkCounterBacklog",
+      "kind": "const",
+      "proposed": "fault.NetworkCounterBacklog",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault.NetworkCounterBytes",
+      "kind": "const",
+      "proposed": "fault.NetworkCounterBytes",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault.NetworkCounterChangedHierarchy",
+      "kind": "const",
+      "proposed": "fault.NetworkCounterChangedHierarchy",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault.NetworkCounterDecreased",
+      "kind": "const",
+      "proposed": "fault.NetworkCounterDecreased",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault.NetworkCounterDifferentLease",
+      "kind": "const",
+      "proposed": "fault.NetworkCounterDifferentLease",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault.NetworkCounterDrops",
+      "kind": "const",
+      "proposed": "fault.NetworkCounterDrops",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault.NetworkCounterIncompleteSample",
+      "kind": "const",
+      "proposed": "fault.NetworkCounterIncompleteSample",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault.NetworkCounterLostInterface",
+      "kind": "const",
+      "proposed": "fault.NetworkCounterLostInterface",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault.NetworkCounterMismatchError",
+      "kind": "type",
+      "proposed": "fault.NetworkCounterMismatchError",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault.NetworkCounterMismatchError.Error",
+      "kind": "method",
+      "signature": "func() string",
+      "receiver": "*NetworkCounterMismatchError",
+      "proposed": "fault.NetworkCounterMismatchError.Error",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault.NetworkCounterMismatchReason",
+      "kind": "type",
+      "proposed": "fault.NetworkCounterMismatchReason",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault.NetworkCounterMissing",
+      "kind": "const",
+      "proposed": "fault.NetworkCounterMissing",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault.NetworkCounterOverlimits",
+      "kind": "const",
+      "proposed": "fault.NetworkCounterOverlimits",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault.NetworkCounterPackets",
+      "kind": "const",
+      "proposed": "fault.NetworkCounterPackets",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault.NetworkCounterQueueLength",
+      "kind": "const",
+      "proposed": "fault.NetworkCounterQueueLength",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault.NetworkCounterRequeues",
+      "kind": "const",
+      "proposed": "fault.NetworkCounterRequeues",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault.NetworkCounterReversedOrder",
+      "kind": "const",
+      "proposed": "fault.NetworkCounterReversedOrder",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault.NetworkCounterSample",
+      "kind": "type",
+      "proposed": "fault.NetworkCounterSample",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault.NetworkCounterSample.CheckComparable",
+      "kind": "method",
+      "signature": "func(earlier NetworkCounterSample, counter NetworkCounter) error",
+      "receiver": "NetworkCounterSample",
+      "proposed": "fault.NetworkCounterSample.CheckComparable",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault.NetworkCounterSample.Value",
+      "kind": "method",
+      "signature": "func(counter NetworkCounter) (uint64, bool)",
+      "receiver": "NetworkCounterSample",
+      "proposed": "fault.NetworkCounterSample.Value",
+      "decision": "baseline"
+    },
+    {
       "current": "fault.NetworkDirection",
       "kind": "type",
       "proposed": "fault.NetworkDirection",
@@ -474,6 +606,14 @@
       "current": "fault.NetworkProfileLease",
       "kind": "type",
       "proposed": "fault.NetworkProfileLease",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault.NetworkProfileLease.Counters",
+      "kind": "method",
+      "signature": "func(ctx context.Context) (NetworkCounterSample, error)",
+      "receiver": "*NetworkProfileLease",
+      "proposed": "fault.NetworkProfileLease.Counters",
       "decision": "baseline"
     },
     {

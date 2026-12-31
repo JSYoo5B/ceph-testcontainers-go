@@ -13,29 +13,47 @@ import (
 
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
+	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/expect"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/snapschedule"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/JSYoo5B/ceph-testcontainers-go/override"
+	"github.com/testcontainers/testcontainers-go"
 )
 
-// A one-minute snapshot schedule on the filesystem's root takes scheduled
+// A one-minute snapshot schedule on a directory of its own takes scheduled
 // snapshots, its retention prunes all but the newest two, and Restore removes
-// the schedule while the snapshots stay. It needs the MGR snap_schedule
+// the schedule while the snapshots stay. expect.SnapshotRetention judges the
+// names, and an independent client reads the data that each snapshot kept,
+// including that of a manual snapshot. It needs the MGR snap_schedule
 // module and, for minutes, its allow_m_granularity setting; the call sets
 // neither.
 func TestCephFSSnapshotSchedule(t *testing.T) {
 	testgate.Docker(t)
 	harness.ParallelWhenEnabled(t)
+	for _, mode := range harness.NetworkModes(t, "host", "bridge") {
+		var opts []testcontainers.ContainerCustomizer
+		if mode.Host {
+			opts = append(opts, ceph.WithHostNetwork())
+		}
+		t.Run(mode.Name, func(t *testing.T) { testSnapshotSchedule(t, opts...) })
+	}
+}
+
+func testSnapshotSchedule(t *testing.T, opts ...testcontainers.ContainerCustomizer) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
 	defer cancel()
 	image, imageOpts := harness.IntegrationImages(t)
+	imageOpts = append(imageOpts, opts...)
 	cluster, _ := harness.NewServiceClusterRun(t, harness.CEPHFSRun, image, append(imageOpts, ceph.WithOSDStorage(ceph.OSDStorage{}.WithBlockSize(1<<30).WithStartupBenchmark(ceph.OSDBenchmarkSkip)))...)
 	fs := cephfs.Filesystems(cluster)[0]
 	if err := fs.WaitReady(ctx); err != nil {
 		t.Fatal(err)
 	}
-	request := snapschedule.Config{Path: "/", Repeat: "1m", Retention: map[string]int{"n": 2}}
+	const directory = "/backup"
+	backup := scheduledBackup{t: t, cluster: cluster, filesystem: fs.FilesystemName, directory: directory}
+	backup.create(ctx, "manual", "marker-manual")
+	request := snapschedule.Config{Path: directory, Repeat: "1m", Retention: map[string]int{"n": 2}}
 	if lease, err := snapschedule.Add(ctx, fs, request); !errors.Is(err, ceph.ErrInvalidRequest) || lease != nil {
 		t.Fatalf("a schedule without the module: %v, %v", lease, err)
 	}
@@ -94,7 +112,7 @@ func TestCephFSSnapshotSchedule(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if second, err := snapschedule.Add(ctx, fs, snapschedule.Config{Path: "/", Repeat: "1h"}); !errors.Is(err, ceph.ErrInvalidRequest) || second != nil {
+	if second, err := snapschedule.Add(ctx, fs, snapschedule.Config{Path: directory, Repeat: "1h"}); !errors.Is(err, ceph.ErrInvalidRequest) || second != nil {
 		t.Fatalf("a second schedule of the same directory: %v, %v", second, err)
 	}
 	// The watch reports the module's aggregate progress: every event differs
@@ -106,12 +124,16 @@ func TestCephFSSnapshotSchedule(t *testing.T) {
 	t.Cleanup(func() { _ = progress.Stop() })
 	var status snapschedule.Status
 	var trace []string
-	var creationTimes []time.Time
-	retentionCtx, endRetention := context.WithTimeout(ctx, 6*time.Minute)
+	var history []snapschedule.Status
+	// contents are the markers that the directory held when the snapshots were
+	// taken, by the schedule's Created count.
+	contents := map[int]string{}
+	marker := "marker-0"
+	backup.write(ctx, marker)
+	retentionCtx, endRetention := context.WithTimeout(ctx, 8*time.Minute)
 	defer endRetention()
-	var snapshots []string
-	retried := false
-	for previous := (*snapschedule.Status)(nil); snapshots == nil; {
+	var retained expect.SnapshotRetentionEvaluation
+	for previous := (*snapschedule.Status)(nil); !scheduleSettled(retained); {
 		var event snapschedule.LeaseWatchEvent
 		select {
 		case received, ok := <-progress.Events():
@@ -120,7 +142,7 @@ func TestCephFSSnapshotSchedule(t *testing.T) {
 			}
 			event = received
 		case <-retentionCtx.Done():
-			t.Fatalf("the schedule took %d and pruned %d snapshots: %s; events %v", status.Created, status.Pruned, status.Raw, trace)
+			t.Fatalf("the schedule took %d and pruned %d snapshots: %s; last evaluation %v; events %v", status.Created, status.Pruned, status.Raw, retained, trace)
 		}
 		if event.Kind == ceph.WatchGap {
 			trace = append(trace, "gap: "+event.Err.Error())
@@ -140,34 +162,62 @@ func TestCephFSSnapshotSchedule(t *testing.T) {
 				t.Fatalf("an unchanged status was an event: %v", trace)
 			}
 		}
-		if current.Created > status.Created {
-			if current.Last.IsZero() {
-				t.Fatal("a creation has no native timestamp")
-			}
-			// A polling watch can skip creations. Start a fresh pair and
-			// wait for its successor before judging the two newest names.
-			if current.Created != status.Created+1 {
-				creationTimes = nil
-			}
-			creationTimes = append(creationTimes, current.Last.UTC())
-		}
+		history = append(history, *current)
+		created := current.Created > status.Created
 		previous, status = current, *current
-		var crossed bool
-		snapshots, crossed, err = readScheduleRetention(retentionCtx, status, creationTimes, lease.Status, lease.Snapshots)
+		if created {
+			// The snapshot has the old marker, and the next one gets a new
+			// marker unless the module took it while the marker was written.
+			if marker != "" {
+				contents[status.Created] = marker
+			}
+			marker = fmt.Sprintf("marker-%d", status.Created)
+			backup.write(ctx, marker)
+			if now, err := lease.Status(ctx); err != nil {
+				t.Fatal(err)
+			} else if now.Created != status.Created {
+				marker = ""
+			}
+		}
+		if status.Created < 3 || contents[status.Created] == "" || contents[status.Created-1] == "" {
+			continue
+		}
+		listing, err := lease.SnapshotListing(ctx)
+		if errors.Is(err, ceph.ErrSampleChanged) {
+			trace = append(trace, "crossed listing")
+			continue // the change is another event
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
-		if crossed {
-			if retried {
-				t.Fatalf("two snapshot listings crossed a schedule change; events %v", trace)
-			}
-			retried = true
+		// A pending pruning, its count or a skipped creation resolves with a
+		// later event.
+		if retained, err = (expect.SnapshotRetention{Count: 2, History: history}).Evaluate(*listing); err != nil {
+			t.Fatal(err)
 		}
+		trace = append(trace, retained.String())
 	}
 	if err := progress.Stop(); err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("CEPHFS_SNAP_SCHEDULE_WATCH %v", trace)
+	// Another client lists the same names and reads the markers through them.
+	snapshots, last := retained.Observed.Names, retained.Observed.Status.Created
+	want := map[string]string{"manual": "marker-manual"}
+	for ordinal := last - 1; ordinal <= last; ordinal++ {
+		name, err := scheduledName(snapshots, retained.Creations[ordinal])
+		if err != nil {
+			t.Fatal(err)
+		}
+		want[name] = contents[ordinal]
+	}
+	if got := backup.read(ctx); !maps.Equal(got, want) || !slices.Equal(slices.Sorted(maps.Keys(got)), snapshots) {
+		t.Fatalf("an independent client read %v, want %v; listed %v", got, want, snapshots)
+	}
+	// The same listing does not show another count.
+	if other, err := (expect.SnapshotRetention{Count: 1, History: history}).Evaluate(retained.Observed); err != nil || len(other.Mismatches) != 1 || other.Mismatches[0].Reason != expect.SnapshotRetentionMismatchRule {
+		t.Fatalf("retention of one: %v, %v", other, err)
+	}
 	// Restore ends a running watch: the schedule is no longer the lease's.
 	restored, err := lease.Watch(ctx, ceph.WatchConfig{Interval: time.Second})
 	if err != nil {
@@ -177,9 +227,11 @@ func TestCephFSSnapshotSchedule(t *testing.T) {
 	if err := lease.Restore(ctx); err != nil {
 		t.Fatal(err)
 	}
-	after, err := lease.Snapshots(ctx)
-	if err != nil || !slices.Equal(after, snapshots) {
-		t.Fatalf("snapshots immediately after Restore: %v, before %v, %v", after, snapshots, err)
+	if after := backup.read(ctx); !maps.Equal(after, want) {
+		t.Fatalf("snapshots immediately after Restore: %v, before %v", after, want)
+	}
+	if listing, err := lease.SnapshotListing(ctx); listing != nil || !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("listing of a restored lease: %+v, %v", listing, err)
 	}
 	for range restored.Events() {
 	}
@@ -191,16 +243,18 @@ func TestCephFSSnapshotSchedule(t *testing.T) {
 		t.Fatal(ctx.Err())
 	case <-time.After(time.Minute + 5*time.Second):
 	}
-	later, err := lease.Snapshots(ctx)
-	if err != nil || !slices.Equal(later, after) {
-		t.Fatalf("snapshots one repeat after Restore: %v, before %v, %v", later, after, err)
+	if later := backup.read(ctx); !maps.Equal(later, want) {
+		t.Fatalf("snapshots one repeat after Restore: %v, before %v", later, want)
+	}
+	if scheduled, err := lease.Snapshots(ctx); err != nil || len(scheduled) != 2 {
+		t.Fatalf("scheduled snapshots one repeat after Restore: %v, %v", scheduled, err)
 	}
 	// The module prints {} or, after a removal, nothing.
-	if out, err := cluster.Ceph(ctx, "fs", "snap-schedule", "list", "/", "--fs", fs.FilesystemName, "--format", "json"); err != nil || (strings.TrimSpace(string(out)) != "{}" && strings.TrimSpace(string(out)) != "") {
+	if out, err := cluster.Ceph(ctx, "fs", "snap-schedule", "list", directory, "--fs", fs.FilesystemName, "--format", "json"); err != nil || (strings.TrimSpace(string(out)) != "{}" && strings.TrimSpace(string(out)) != "") {
 		t.Fatalf("schedules after Restore: %s, %v", out, err)
 	}
-	t.Logf("CEPHFS_SNAP_SCHEDULE %s every 1m keeping 2: created %d, pruned %d, first %s, last %s; snapshots %v; after Restore no schedule and %d snapshots kept",
-		status.Path, status.Created, status.Pruned, status.First.Format(time.RFC3339), status.Last.Format(time.RFC3339), snapshots, len(after))
+	t.Logf("CEPHFS_SNAP_SCHEDULE %s every 1m keeping 2: created %d, pruned %d, first %s, last %s; contents %v kept after Restore",
+		status.Path, status.Created, status.Pruned, status.First.Format(time.RFC3339), status.Last.Format(time.RFC3339), want)
 	testSnapshotScheduleOwnership(t, ctx, cluster, fs)
 	testSnapshotScheduleLetters(t, ctx, cluster, fs)
 }
@@ -308,6 +362,9 @@ func testSnapshotScheduleOwnership(t *testing.T, ctx context.Context, cluster *c
 	native("fs", "snap-schedule", "remove", "/", "3h")
 	shared := lease(snapschedule.Config{Path: "/", Repeat: "5h", Start: time.Date(2030, 5, 1, 0, 0, 0, 0, time.UTC), Retention: map[string]int{"n": 2}})
 	native("fs", "snap-schedule", "add", "/", "6h", "2030-06-01T00:00:00")
+	if listing, err := shared.SnapshotListing(ctx); listing != nil || !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("listing beside another repeat's schedule: %+v, %v", listing, err)
+	}
 	if err := shared.Restore(ctx); !errors.Is(err, ceph.ErrInvalidRequest) {
 		t.Fatalf("Restore beside another repeat's schedule: %v", err)
 	}

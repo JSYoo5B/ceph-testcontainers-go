@@ -92,10 +92,15 @@ type Tables struct {
 // tables. Identity and Tables are nil until observed; PendingStep names an
 // operation whose completion has not been confirmed. Released means that the
 // owned mapping, loop, file and helper have all been released.
+//
+// Live is the profile that Tables shows, read in the same observation. Compare
+// it with the profile the test expects: after a failed Apply, Requested can
+// name a new profile while an older one is still live.
 type Status struct {
 	Requested   Profile
 	Identity    *Identity
 	Tables      *Tables
+	Live        LiveProfile
 	PendingStep string
 	Released    bool
 }
@@ -438,7 +443,9 @@ func (b *Container) restore(ctx context.Context) error {
 }
 
 // Status reads the owned identity and live/inactive tables separately from the
-// last requested profile. Polling may confirm a recorded step, but never
+// last requested profile, and Status.Live names the profile of the live table.
+// Live is unconfirmed whenever an error, a changed identity or a release left
+// no table to read. Polling may confirm a recorded step, but never
 // dispatches another mutation. A pending creation has no invented identity.
 //
 //purpose:observation
@@ -449,8 +456,9 @@ func (b *Container) Status(ctx context.Context) (Status, error) {
 		return Status{}, err
 	}
 	defer b.mu.Unlock()
-	status := Status{Requested: b.requested, Released: b.released}
+	status := Status{Requested: b.requested, Released: b.released, Live: LiveProfile{Reason: "the mapping was not observed"}}
 	if b.released {
+		status.Live.Reason = "the backend was released"
 		return status, nil
 	}
 	if b.mappingRemoved {
@@ -502,5 +510,6 @@ func (b *Container) Status(ctx context.Context) (Status, error) {
 	if view.Inactive != nil {
 		status.Tables.Inactive = *view.Inactive
 	}
+	status.Live = b.liveProfile(view)
 	return status, nil
 }

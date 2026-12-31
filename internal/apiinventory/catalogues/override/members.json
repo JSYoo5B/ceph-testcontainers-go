@@ -2,8 +2,13 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "override",
-  "count": 19,
+  "count": 22,
   "types": {
+    "override.BlocklistStatus": [
+      "BlocklistStatus.CurrentUntil field time.Time",
+      "BlocklistStatus.OriginalUntil field time.Time",
+      "BlocklistStatus.State field BlocklistEntryState"
+    ],
     "override.DebugLevelReceipt": [
       "DebugLevelReceipt.Applied field string `json:\"applied,omitempty\"`",
       "DebugLevelReceipt.Daemon field string `json:\"daemon\"`",

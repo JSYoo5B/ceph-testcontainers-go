@@ -358,7 +358,10 @@ deadline.start()
 fs = cephfs.LibCephFS(conffile='/etc/ceph/ceph.conf', auth_id='admin')
 fs.conf_set('client_mount_timeout', '25')
 fs.conf_set('rados_osd_op_timeout', '15')
-fs.conf_set('client_quota', 'true')
+# Without this option (before 17.2.4) the client always enforces quotas.
+# conf_get returns None for an unknown option.
+if fs.conf_get('client_quota') is not None:
+    fs.conf_set('client_quota', 'true')
 fs.mount(filesystem_name=filesystem.encode())
 seed = (token.encode() + bytes(range(256))) * 1024
 seed = (seed * 2)[:256 << 10]

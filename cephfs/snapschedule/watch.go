@@ -195,10 +195,7 @@ func startLeaseWatch(ctx context.Context, settings watch.Settings, name string, 
 		Name:     name,
 		Settings: settings,
 		Read:     read,
-		Equal: func(a, b Status) bool {
-			return a.Active == b.Active && a.Created == b.Created && a.Pruned == b.Pruned &&
-				a.First.Equal(b.First) && a.Last.Equal(b.Last) && maps.Equal(a.Retention, b.Retention)
-		},
+		Equal:    sameProgress,
 		Event: func(m watch.Meta, s Status, err error) LeaseWatchEvent {
 			e := LeaseWatchEvent{Err: err}
 			e.Sequence, e.Kind, e.Started, e.Finished = servicehook.WatchMeta(m)

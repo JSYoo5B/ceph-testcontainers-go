@@ -36,13 +36,48 @@ type Qdisc struct {
 		Corrupt   FaultMember  `json:"corrupt"`
 		Gap       NumberMember `json:"gap"`
 	} `json:"options"`
-	Bytes      uint64 `json:"bytes"`
-	Packets    uint64 `json:"packets"`
-	Drops      uint64 `json:"drops"`
-	Overlimits uint64 `json:"overlimits"`
-	Requeues   uint64 `json:"requeues"`
-	Backlog    uint64 `json:"backlog"`
-	Qlen       uint64 `json:"qlen"`
+	Counters
+}
+
+// Counters are the statistics that tc prints as members of a qdisc.
+type Counters struct {
+	Bytes      Counter `json:"bytes"`
+	Packets    Counter `json:"packets"`
+	Drops      Counter `json:"drops"`
+	Overlimits Counter `json:"overlimits"`
+	Requeues   Counter `json:"requeues"`
+	Backlog    Counter `json:"backlog"`
+	Qlen       Counter `json:"qlen"`
+}
+
+// Check returns an error for each present, non-null counter that is not a
+// whole number in the kernel's 64-bit range.
+func (c Counters) Check() error {
+	return errors.Join(c.Bytes.present.check("bytes"), c.Packets.present.check("packets"), c.Drops.present.check("drops"),
+		c.Overlimits.present.check("overlimits"), c.Requeues.present.check("requeues"), c.Backlog.present.check("backlog"), c.Qlen.present.check("qlen"))
+}
+
+// Counter is one statistic of a qdisc. Available tells an observed zero from
+// an omitted, null or malformed member, whose Value is zero too. Decoding
+// never fails: a statistic does not decide who owns the qdisc.
+type Counter struct {
+	Value     uint64
+	Available bool
+	present   member
+}
+
+func (c *Counter) UnmarshalJSON(data []byte) error {
+	*c = Counter{}
+	var value *uint64
+	err := json.Unmarshal(data, &value)
+	if err == nil && value == nil {
+		return nil
+	}
+	c.present = present(data)
+	if err == nil {
+		c.Value, c.Available, c.present.valid = *value, true, true
+	}
+	return nil
 }
 
 // RateMember is netem's rate member, an object whose rate is in bytes per

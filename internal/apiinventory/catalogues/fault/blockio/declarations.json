@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "fault/blockio",
-  "count": 21,
+  "count": 27,
   "entries": [
     {
       "current": "fault/blockio.Config",
@@ -80,6 +80,42 @@
       "current": "fault/blockio.Identity",
       "kind": "type",
       "proposed": "fault/blockio.Identity",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault/blockio.LiveDelay",
+      "kind": "const",
+      "proposed": "fault/blockio.LiveDelay",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault/blockio.LiveEIO",
+      "kind": "const",
+      "proposed": "fault/blockio.LiveEIO",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault/blockio.LiveKind",
+      "kind": "type",
+      "proposed": "fault/blockio.LiveKind",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault/blockio.LiveLinear",
+      "kind": "const",
+      "proposed": "fault/blockio.LiveLinear",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault/blockio.LiveProfile",
+      "kind": "type",
+      "proposed": "fault/blockio.LiveProfile",
+      "decision": "baseline"
+    },
+    {
+      "current": "fault/blockio.LiveUnconfirmed",
+      "kind": "const",
+      "proposed": "fault/blockio.LiveUnconfirmed",
       "decision": "baseline"
     },
     {

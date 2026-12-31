@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/expect"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
 	"github.com/testcontainers/testcontainers-go"
@@ -57,7 +58,7 @@ func testRGWUserAdministration(t *testing.T, customizers ...testcontainers.Conta
 	aliceS3.Request(t, ctx, http.MethodPut, bucket+"/payload", payload, http.StatusOK)
 	nativeRequests := func() uint64 {
 		t.Helper()
-		raw := harness.ExecOutput(t, ctx, gateway.Container, "sh", "-c", "ceph --admin-daemon /var/run/ceph/*.asok perf dump rgw")
+		raw := harness.ExecOutput(t, ctx, gateway.Container, "sh", "-c", `for s in /var/run/ceph/*.asok; do ceph --admin-daemon "$s" perf dump rgw 2>/dev/null && exit; done; exit 1`)
 		var native map[string]map[string]json.RawMessage
 		var requests uint64
 		if json.Unmarshal([]byte(raw), &native) != nil || json.Unmarshal(native["rgw"]["req"], &requests) != nil {
@@ -65,16 +66,34 @@ func testRGWUserAdministration(t *testing.T, customizers ...testcontainers.Conta
 		}
 		return requests
 	}
-	before := nativeRequests()
-	sample, err := gateway.Counters(ctx, "rgw")
-	if err != nil || len(sample.Rows) != 1 || sample.ContainerID != gateway.GetContainerID() {
-		t.Fatalf("RGW counters: %v", err)
+	requestSample := func() (sample ceph.CounterSnapshot, low, high uint64) {
+		t.Helper()
+		low = nativeRequests()
+		sample, err := gateway.Counters(ctx, "rgw")
+		if err != nil || len(sample.Rows) != 1 || sample.ContainerID != gateway.GetContainerID() {
+			t.Fatalf("RGW counters: %v", err)
+		}
+		high = nativeRequests()
+		req := sample.Rows[0].Values["req"].Integer
+		if low == 0 || req == nil || *req < low || *req > high {
+			t.Fatalf("RGW req outside native bounds [%d,%d]: %+v", low, high, sample.Rows[0].Values["req"])
+		}
+		return sample, low, high
 	}
-	after := nativeRequests()
-	req := sample.Rows[0].Values["req"].Integer
-	if before == 0 || req == nil || *req < before || *req > after {
-		t.Fatalf("RGW req outside native bounds [%d,%d]: %+v", before, after, sample.Rows[0].Values["req"])
+	requestsBefore, lowBefore, highBefore := requestSample()
+	if got := aliceS3.Request(t, ctx, http.MethodGet, bucket+"/payload", nil, http.StatusOK); !bytes.Equal(got, payload) {
+		t.Fatal("counted request read other bytes")
 	}
+	requestsAfter, lowAfter, highAfter := requestSample()
+	counted := expect.CounterIncrease{Field: "req", Minimum: 1}
+	increase, err := counted.Evaluate(requestsBefore, requestsAfter)
+	if err != nil || !increase.Matched || highBefore < lowAfter && increase.Increase < lowAfter-highBefore || increase.Increase > highAfter-lowBefore {
+		t.Fatalf("one GET: %v %v, native bounds [%d,%d] -> [%d,%d]", increase, err, lowBefore, highBefore, lowAfter, highAfter)
+	}
+	if idle, err := counted.Evaluate(requestsAfter, requestsAfter); err != nil || idle.Matched || !idle.Comparable {
+		t.Fatalf("one sample against itself: %v %v", idle, err)
+	}
+	t.Logf("RGW_COUNTER_INCREASE %s increase=%d", increase, increase.Increase)
 	bobS3.Request(t, ctx, http.MethodGet, bucket+"/payload", nil, http.StatusForbidden)
 	bobS3.Request(t, ctx, http.MethodPut, bobBucket, nil, http.StatusOK)
 	bobS3.Request(t, ctx, http.MethodPut, bobBucket+"/payload", payload, http.StatusOK)
@@ -175,6 +194,40 @@ func testRGWUserAdministration(t *testing.T, customizers ...testcontainers.Conta
 		}
 	}
 	t.Log("nonempty identity removal refused without data loss; empty users removed idempotently and fresh requests with old keys denied")
+
+	// The restarted gateway keeps its container and name. Send more requests
+	// than the baseline counted, so that only its start time tells them apart.
+	// Some releases leave the old socket behind. A second entry is certain here.
+	const unrelated = "/var/run/ceph/unrelated.asok"
+	harness.ExecOutput(t, ctx, gateway.Container, "python3", "-c", "import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])", unrelated)
+	grace := 3 * time.Second
+	if err := gateway.Stop(ctx, &grace); err != nil {
+		t.Fatal(err)
+	}
+	if err := gateway.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if endpoint, err = gateway.S3Endpoint(ctx); err != nil {
+		t.Fatal(err)
+	}
+	anonymous := &http.Client{Timeout: 15 * time.Second}
+	for range *requestsBefore.Rows[0].Values["req"].Integer + 1 {
+		response, err := anonymous.Get(endpoint)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = response.Body.Close()
+	}
+	restarted, _, _ := requestSample()
+	if got, base := *restarted.Rows[0].Values["req"].Integer, *requestsBefore.Rows[0].Values["req"].Integer; restarted.ContainerID != requestsBefore.ContainerID || got <= base {
+		t.Fatalf("restart control: container %s, req %d after %d", restarted.ContainerID, got, base)
+	}
+	rejected, err := counted.Evaluate(requestsBefore, restarted)
+	if err != nil || rejected.Matched || rejected.Comparable || len(rejected.Mismatches) != 1 || rejected.Mismatches[0].Reason != expect.CounterIncreaseStart {
+		t.Fatalf("a larger count of the restarted gateway: %v %v", rejected, err)
+	}
+	harness.ExecOutput(t, ctx, gateway.Container, "test", "-S", unrelated)
+	t.Logf("RGW_COUNTER_RESTART %s", rejected)
 }
 
 // An ordinary user's quota is shared by its buckets. Account aggregate quota

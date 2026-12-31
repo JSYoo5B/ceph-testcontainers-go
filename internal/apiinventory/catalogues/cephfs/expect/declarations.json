@@ -2,8 +2,92 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "cephfs/expect",
-  "count": 39,
+  "count": 79,
   "entries": [
+    {
+      "current": "cephfs/expect.ClientSession",
+      "kind": "type",
+      "proposed": "cephfs/expect.ClientSession",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/expect.ClientSessions",
+      "kind": "type",
+      "proposed": "cephfs/expect.ClientSessions",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/expect.ClientSessions.Evaluate",
+      "kind": "method",
+      "signature": "func(observed session.WatchEvent) (ClientSessionsEvaluation, error)",
+      "receiver": "ClientSessions",
+      "proposed": "cephfs/expect.ClientSessions.Evaluate",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/expect.ClientSessionsEvaluation",
+      "kind": "type",
+      "proposed": "cephfs/expect.ClientSessionsEvaluation",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/expect.ClientSessionsEvaluation.String",
+      "kind": "method",
+      "signature": "func() string",
+      "receiver": "ClientSessionsEvaluation",
+      "proposed": "cephfs/expect.ClientSessionsEvaluation.String",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/expect.ClientSessionsMismatch",
+      "kind": "type",
+      "proposed": "cephfs/expect.ClientSessionsMismatch",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/expect.ClientSessionsMismatch.String",
+      "kind": "method",
+      "signature": "func() string",
+      "receiver": "ClientSessionsMismatch",
+      "proposed": "cephfs/expect.ClientSessionsMismatch.String",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/expect.ClientSessionsMismatchAddress",
+      "kind": "const",
+      "proposed": "cephfs/expect.ClientSessionsMismatchAddress",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/expect.ClientSessionsMismatchHolder",
+      "kind": "const",
+      "proposed": "cephfs/expect.ClientSessionsMismatchHolder",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/expect.ClientSessionsMismatchMissingRank",
+      "kind": "const",
+      "proposed": "cephfs/expect.ClientSessionsMismatchMissingRank",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/expect.ClientSessionsMismatchMissingSession",
+      "kind": "const",
+      "proposed": "cephfs/expect.ClientSessionsMismatchMissingSession",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/expect.ClientSessionsMismatchReason",
+      "kind": "type",
+      "proposed": "cephfs/expect.ClientSessionsMismatchReason",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/expect.ClientSessionsMismatchState",
+      "kind": "const",
+      "proposed": "cephfs/expect.ClientSessionsMismatchState",
+      "decision": "baseline"
+    },
     {
       "current": "cephfs/expect.MDSDaemon",
       "kind": "type",
@@ -248,6 +332,180 @@
       "current": "cephfs/expect.MirrorOwnersMismatchUnused",
       "kind": "const",
       "proposed": "cephfs/expect.MirrorOwnersMismatchUnused",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/expect.SnapshotRetention",
+      "kind": "type",
+      "proposed": "cephfs/expect.SnapshotRetention",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/expect.SnapshotRetention.Evaluate",
+      "kind": "method",
+      "signature": "func(observed snapschedule.SnapshotListing) (SnapshotRetentionEvaluation, error)",
+      "receiver": "SnapshotRetention",
+      "proposed": "cephfs/expect.SnapshotRetention.Evaluate",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/expect.SnapshotRetentionEvaluation",
+      "kind": "type",
+      "proposed": "cephfs/expect.SnapshotRetentionEvaluation",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/expect.SnapshotRetentionEvaluation.String",
+      "kind": "method",
+      "signature": "func() string",
+      "receiver": "SnapshotRetentionEvaluation",
+      "proposed": "cephfs/expect.SnapshotRetentionEvaluation.String",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/expect.SnapshotRetentionMismatch",
+      "kind": "type",
+      "proposed": "cephfs/expect.SnapshotRetentionMismatch",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/expect.SnapshotRetentionMismatch.String",
+      "kind": "method",
+      "signature": "func() string",
+      "receiver": "SnapshotRetentionMismatch",
+      "proposed": "cephfs/expect.SnapshotRetentionMismatch.String",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/expect.SnapshotRetentionMismatchExtra",
+      "kind": "const",
+      "proposed": "cephfs/expect.SnapshotRetentionMismatchExtra",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/expect.SnapshotRetentionMismatchHistory",
+      "kind": "const",
+      "proposed": "cephfs/expect.SnapshotRetentionMismatchHistory",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/expect.SnapshotRetentionMismatchInactive",
+      "kind": "const",
+      "proposed": "cephfs/expect.SnapshotRetentionMismatchInactive",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/expect.SnapshotRetentionMismatchMissing",
+      "kind": "const",
+      "proposed": "cephfs/expect.SnapshotRetentionMismatchMissing",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/expect.SnapshotRetentionMismatchMoving",
+      "kind": "const",
+      "proposed": "cephfs/expect.SnapshotRetentionMismatchMoving",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/expect.SnapshotRetentionMismatchReason",
+      "kind": "type",
+      "proposed": "cephfs/expect.SnapshotRetentionMismatchReason",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/expect.SnapshotRetentionMismatchRule",
+      "kind": "const",
+      "proposed": "cephfs/expect.SnapshotRetentionMismatchRule",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/expect.SnapshotRetentionMismatchStale",
+      "kind": "const",
+      "proposed": "cephfs/expect.SnapshotRetentionMismatchStale",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/expect.SubtreeOwner",
+      "kind": "type",
+      "proposed": "cephfs/expect.SubtreeOwner",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/expect.SubtreeOwner.Evaluate",
+      "kind": "method",
+      "signature": "func(observed cephfs.SubtreeAuthority) (SubtreeOwnerEvaluation, error)",
+      "receiver": "SubtreeOwner",
+      "proposed": "cephfs/expect.SubtreeOwner.Evaluate",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/expect.SubtreeOwnerEvaluation",
+      "kind": "type",
+      "proposed": "cephfs/expect.SubtreeOwnerEvaluation",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/expect.SubtreeOwnerEvaluation.String",
+      "kind": "method",
+      "signature": "func() string",
+      "receiver": "SubtreeOwnerEvaluation",
+      "proposed": "cephfs/expect.SubtreeOwnerEvaluation.String",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/expect.SubtreeOwnerMismatch",
+      "kind": "type",
+      "proposed": "cephfs/expect.SubtreeOwnerMismatch",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/expect.SubtreeOwnerMismatch.String",
+      "kind": "method",
+      "signature": "func() string",
+      "receiver": "SubtreeOwnerMismatch",
+      "proposed": "cephfs/expect.SubtreeOwnerMismatch.String",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/expect.SubtreeOwnerMismatchBoundary",
+      "kind": "const",
+      "proposed": "cephfs/expect.SubtreeOwnerMismatchBoundary",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/expect.SubtreeOwnerMismatchFilesystem",
+      "kind": "const",
+      "proposed": "cephfs/expect.SubtreeOwnerMismatchFilesystem",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/expect.SubtreeOwnerMismatchGID",
+      "kind": "const",
+      "proposed": "cephfs/expect.SubtreeOwnerMismatchGID",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/expect.SubtreeOwnerMismatchInode",
+      "kind": "const",
+      "proposed": "cephfs/expect.SubtreeOwnerMismatchInode",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/expect.SubtreeOwnerMismatchPath",
+      "kind": "const",
+      "proposed": "cephfs/expect.SubtreeOwnerMismatchPath",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/expect.SubtreeOwnerMismatchRank",
+      "kind": "const",
+      "proposed": "cephfs/expect.SubtreeOwnerMismatchRank",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/expect.SubtreeOwnerMismatchReason",
+      "kind": "type",
+      "proposed": "cephfs/expect.SubtreeOwnerMismatchReason",
       "decision": "baseline"
     }
   ]
