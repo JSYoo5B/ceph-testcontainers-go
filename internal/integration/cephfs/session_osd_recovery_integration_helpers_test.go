@@ -99,6 +99,18 @@ func (r recoveryPG) String() string {
 		r.pg.PGID, r.pg.State, r.pg.Up, r.pg.Acting, r.pg.ActingPrimary, r.pg.Stats.ObjectsDegraded, r.pg.Stats.ObjectsMisplaced, r.osdUp, r.osdIn)
 }
 
+// repairHeld reports whether the PG is back on both OSDs, with osd up and in,
+// and still misses copies. norecover and nobackfill stop recovery work but not
+// its reservation: a PG that got one reports recovering, the others wait.
+// OSDs before 17.2.7 grant ten reservations at once by default, later ones
+// one, so which state appears depends on the release and on the other PGs.
+func (r recoveryPG) repairHeld(osd int) bool {
+	has := func(state string) bool { return slices.Contains(strings.Split(r.pg.State, "+"), state) }
+	return r.found && r.osdUp && r.osdIn && has("active") && !has("undersized") && has("degraded") &&
+		(has("recovery_wait") || has("backfill_wait") || has("recovering")) &&
+		slices.Contains(r.pg.Up, osd) && r.pg.Stats.ObjectsDegraded > 0
+}
+
 // lookRecoveryPG reads the PG pgid of pool and the OSDMap state of osd.
 func lookRecoveryPG(ctx context.Context, cluster *ceph.Container, pool, pgid string, osd int) (recoveryPG, error) {
 	var look recoveryPG
@@ -134,15 +146,15 @@ func lookRecoveryPG(ctx context.Context, cluster *ceph.Container, pool, pgid str
 // in, and norecover and nobackfill keep its return from repairing anything
 // until the test lets it. With the OSD down the object's PG is active,
 // undersized and degraded on the other OSD alone, and an append with fsync
-// through the client's original fd returns 0. With the OSD up again the PG
-// is back on both OSDs and waits for recovery (recovery_wait or
-// backfill_wait) while still degraded, its degraded objects counted, and
-// another append with fsync returns 0. A write to a missing object starts
-// that object's recovery even under norecover, so the PG can be counted
-// clean of degraded objects before the flags are released. Without norecover and nobackfill the
+// through the client's original fd returns 0. With the OSD up again the PG is
+// back on both OSDs and stays degraded, its degraded objects counted, for
+// longer than an unheld recovery of them would take, and another append with
+// fsync returns 0. A write to a missing object starts that object's recovery
+// even under norecover, so the PG can be counted clean of degraded objects
+// before the flags are released. Without norecover and nobackfill the
 // metadata and data pools recover to active+clean with no degraded object;
-// the recovery states that pg ls reports on the way are kept. The client
-// then reads every byte through its fd, a second client reads them too, the
+// the recovery states that pg ls reports on the way are kept. The client then
+// reads every byte through its fd, a second client reads them too, the
 // session stayed open under the same address, nobody is blocklisted and the
 // MDS keeps its GID.
 func testCephFSOSDRecovery(t *testing.T) {
@@ -242,13 +254,21 @@ func testCephFSOSDRecovery(t *testing.T) {
 		t.Fatalf("start osd.%d: %v", victim.ID, err)
 	}
 	// Back on both OSDs, the PG still misses the copies written while the
-	// OSD was down, and norecover and nobackfill hold their repair.
+	// OSD was down, and norecover and nobackfill hold their repair. The state
+	// alone does not show that, so it must last: OSDs report PG statistics
+	// every 5 seconds, and one small object recovers well within that.
+	const heldFor = 15 * time.Second
+	var heldSince time.Time
 	returned, err := harness.Observe(ctx, 3*time.Minute, 30*time.Second, time.Second, func(probeCtx context.Context) (recoveryPG, bool, error) {
 		look, err := lookRecoveryPG(probeCtx, m.Cluster, m.FS.DataPool, placed.PGID, victim.ID)
-		return look, err == nil && look.found && look.osdUp && look.osdIn && strings.HasPrefix(look.pg.State, "active+") &&
-			!strings.Contains(look.pg.State, "undersized") && strings.Contains(look.pg.State, "degraded") &&
-			(strings.Contains(look.pg.State, "recovery_wait") || strings.Contains(look.pg.State, "backfill_wait")) &&
-			slices.Contains(look.pg.Up, victim.ID) && look.pg.Stats.ObjectsDegraded > 0, err
+		if err != nil || !look.repairHeld(victim.ID) {
+			heldSince = time.Time{}
+			return look, false, err
+		}
+		if heldSince.IsZero() {
+			heldSince = time.Now()
+		}
+		return look, time.Since(heldSince) >= heldFor, nil
 	})
 	if err != nil {
 		t.Fatalf("pg %s is not back on osd.%d with its repair held: %s: %v", placed.PGID, victim.ID, returned.Value, err)

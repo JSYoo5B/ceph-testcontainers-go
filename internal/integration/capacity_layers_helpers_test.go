@@ -181,9 +181,10 @@ func dbPerfTotals(version string, rawDB, rawWAL, wantDB, wantWAL int64) (int64, 
 // judgeDBCapacity compares BlueFS usage before and after the metadata
 // workload. Spillover needs the DB and WAL devices that the run configured,
 // slow use that grew, a DB device within dbSpillSlack of its size, and the
-// BLUEFS_SPILLOVER check. Every write must have been acknowledged and the
-// OSD must still run: spillover is not a refusal.
-func judgeDBCapacity(dbSize, walSize int64, before, after bluefsUsage, checks []string, acked, written int, running bool) (string, error) {
+// BLUEFS_SPILLOVER check. A release without the alert must not show the check;
+// the usage alone is its evidence. Every write must have been acknowledged and
+// the OSD must still run: spillover is not a refusal.
+func judgeDBCapacity(dbSize, walSize int64, before, after bluefsUsage, checks []string, alert bool, acked, written int, running bool) (string, error) {
 	if before.DBTotal != dbSize || after.DBTotal != dbSize || before.WALTotal != walSize || after.WALTotal != walSize {
 		return "", fmt.Errorf("BlueFS devices are db=%d wal=%d, want db=%d wal=%d", after.DBTotal, after.WALTotal, dbSize, walSize)
 	}
@@ -192,12 +193,15 @@ func judgeDBCapacity(dbSize, walSize int64, before, after bluefsUsage, checks []
 	}
 	grew := after.SlowUsed > before.SlowUsed
 	full := after.DBTotal-after.DBUsed <= dbSpillSlack
+	warned := slices.Contains(checks, "BLUEFS_SPILLOVER")
 	switch {
-	case grew && full && slices.Contains(checks, "BLUEFS_SPILLOVER"):
+	case warned && !alert:
+		return "", fmt.Errorf("a release without the spillover alert reports it: checks=%v", checks)
+	case grew && full && warned == alert:
 		return dbSpilled, nil
 	case grew && !full:
 		return dbUnexplained, nil
-	case !grew && !slices.Contains(checks, "BLUEFS_SPILLOVER"):
+	case !grew && !warned:
 		return dbNotFilled, nil
 	}
 	return "", fmt.Errorf("spillover evidence disagrees: slow grew=%t db full=%t checks=%v", grew, full, checks)

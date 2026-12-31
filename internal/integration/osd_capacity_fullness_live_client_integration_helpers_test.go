@@ -151,14 +151,14 @@ func testOSDFullnessLiveClient(t *testing.T) {
 		}
 		t.Fatal(message)
 	}
-	for _, setting := range []ceph.ConfigSetting{
+	for _, setting := range append([]ceph.ConfigSetting{
 		{Section: "osd", Name: "osd_backfill_retry_interval", Value: fullnessRetry},
 		// A short, always-trimmed PG log leaves the returning replica behind the
 		// log tail, which needs a backfill.
 		{Section: "osd", Name: "osd_min_pg_log_entries", Value: "10"},
 		{Section: "osd", Name: "osd_max_pg_log_entries", Value: "10"},
 		{Section: "osd", Name: "osd_pg_log_trim_min", Value: "1"},
-	} {
+	}, recoveryCapacitySettings(t, ctx, cluster)...) {
 		handle, err := override.SetConfig(ctx, cluster, setting)
 		restore(setting.Name, handle.Restore)
 		if err != nil {

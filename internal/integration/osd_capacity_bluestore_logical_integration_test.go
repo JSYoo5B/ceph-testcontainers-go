@@ -255,13 +255,18 @@ func (e *logicalEnv) upFrom(t *testing.T, ctx context.Context) int {
 	return 0
 }
 
-// restart starts the aborted OSD again in the same container. The OSDMap can
-// still show the aborted daemon up, so a boot counts only with a later up_from
-// and a process that keeps running for logicalSettle; an exit is the other
-// outcome, with the log lines that name it.
+// restart marks the aborted OSD down and starts it again in the same container.
+// No peer reports the abort of a cluster's only OSD, so the OSDMap still shows
+// the old instance up at its old address. An OSD whose store mounts while full
+// waits until the OSDMap has its full state before it boots, and the MON drops
+// that report when it comes from any address but the one shown up.
+//
+// A boot counts only with a later up_from and a process that keeps running for
+// logicalSettle; an exit is the other outcome, with the log lines that name it.
 func (e *logicalEnv) restart(t *testing.T, parent context.Context) (string, []string) {
 	t.Helper()
 	before := e.upFrom(t, parent)
+	harness.MustCeph(t, parent, e.cluster, "osd", "down", strconv.Itoa(e.osd.ID))
 	cid := e.osd.GetContainerID()
 	// A few seconds of slack for the engine's clock; the earlier abort is at
 	// least the observation's settling time older.
@@ -291,7 +296,7 @@ func (e *logicalEnv) restart(t *testing.T, parent context.Context) (string, []st
 		}
 		select {
 		case <-ctx.Done():
-			t.Fatal("the restarted OSD neither booted nor exited", ctx.Err())
+			t.Fatalf("the restarted OSD neither booted nor exited: %v; log %v", ctx.Err(), logicalLogTail(parent, e.docker, cid, started, "osdmap "))
 		case <-time.After(2 * time.Second):
 		}
 	}

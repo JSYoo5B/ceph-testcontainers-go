@@ -70,7 +70,9 @@ directory. libcephfs refuses a write that would cross the limit with `EDQUOT`
 const quotaProbe = `import cephfs, errno, os, sys
 fsname, path, size = sys.argv[1], sys.argv[2], int(sys.argv[3])
 fs = cephfs.LibCephFS(conffile='/etc/ceph/ceph.conf', auth_id='admin')
-fs.conf_set('client_quota', 'true')
+# Clients before 17.2.4 have no such option and always enforce quotas.
+if fs.conf_get('client_quota') is not None:
+    fs.conf_set('client_quota', 'true')
 fs.mount(filesystem_name=fsname.encode())
 fd = fs.open(path, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600)
 try:

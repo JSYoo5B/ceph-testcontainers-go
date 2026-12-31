@@ -20,7 +20,7 @@ import (
 // What it exercises is the RESET path. State-preserving reclaim appears only
 // as the refusal it gets: the pinned server rejects every reclaim flag except
 // CEPH_RECLAIM_RESET, and the recipe asks once with flags 0 to record that
-// -EINVAL from the MDS. The replacement client gets a new native client ID and opens its own descriptor.
+// refusal from the MDS. The replacement client gets a new native client ID and opens its own descriptor.
 // No old fd, capability or lock is adopted, and no NFS grace protocol is
 // involved. The blocklist and OSD epoch effects of the eviction are not
 // observed.
