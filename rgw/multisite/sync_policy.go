@@ -110,6 +110,8 @@ type SyncPipeConfig struct {
 	// Storage-class translation requires a concrete destination bucket and a
 	// confirmed native placement for each concrete DestinationZones entry.
 	// The caller must publish/import/reload those placements before traffic.
+	// Before Ceph 17.2.8 a placement of the master zone must have the class
+	// too, or radosgw-admin refuses the pipe with exit status 22.
 	DestinationPlacements map[string]*placement.Placement
 }
 
@@ -378,9 +380,14 @@ func (g *SyncGroup) SetPipePrefix(ctx context.Context, id, prefix string) error 
 		if err != nil {
 			return nil, nil, err
 		}
-		args := []string{"sync", "group", "pipe", "modify", "--group-id", g.ID(), "--pipe-id", id}
+		selection, err := syncPipeSelection(syncNativePipe(before, id))
+		if err != nil {
+			return nil, nil, err
+		}
+		args := append([]string{"sync", "group", "pipe", "modify", "--group-id", g.ID(), "--pipe-id", id}, selection...)
 		if prefix == "" {
-			args = append(args, "--prefix-rm")
+			// The option needs a value, which radosgw-admin ignores.
+			args = append(args, "--prefix-rm=true")
 		} else {
 			args = append(args, "--prefix", prefix)
 		}

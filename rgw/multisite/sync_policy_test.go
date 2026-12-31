@@ -63,6 +63,8 @@ type rgwSyncCLI struct {
 	loseCommitReply bool
 	// loseCommitConfirmation fails the first period read after a period commit.
 	loseCommitConfirmation, confirmationLost bool
+	// zone is the document of zone get.
+	zone map[string]any
 	// refuseCommit fails the next period commit before it is stored.
 	refuseCommit bool
 }
@@ -204,6 +206,8 @@ func (c *rgwSyncCLI) Exec(ctx context.Context, args []string, opts ...tcexec.Pro
 			return 0, nil, errors.New("readback lost secret response")
 		}
 		result = c.group
+	case syncTestCommand(args, "zone", "get"):
+		result = c.zone
 	case syncTestCommand(args, "bucket", "stats"):
 		key := syncTestFlag(args, "--bucket")
 		name, tenant := key, ""
@@ -284,7 +288,7 @@ func (c *rgwSyncCLI) Exec(ctx context.Context, args []string, opts ...tcexec.Pro
 				}
 				pipe := map[string]any{"id": pipeID, "source": map[string]any{"bucket": "*", "zones": syncStrings(strings.Split(syncTestFlag(args, "--source-zone-ids"), ","))}, "dest": map[string]any{"bucket": "*", "zones": syncStrings(strings.Split(syncTestFlag(args, "--dest-zone-ids"), ","))}, "params": map[string]any{"source": map[string]any{"filter": filter}, "dest": map[string]any{}, "priority": json.Number("0"), "mode": "system"}}
 				for _, side := range []struct{ flag, key string }{{"--source", "source"}, {"--dest", "dest"}} {
-					if name := syncTestFlag(args, side.flag+"-bucket"); name != "" {
+					if name := syncTestFlag(args, side.flag+"-bucket"); name != "" && name != "*" {
 						if tenant := syncTestFlag(args, side.flag+"-tenant"); tenant != "" {
 							name = tenant + "/" + name
 						}
@@ -297,7 +301,7 @@ func (c *rgwSyncCLI) Exec(ctx context.Context, args []string, opts ...tcexec.Pro
 				group["pipes"] = append(group["pipes"].([]any), pipe)
 			} else if syncTestCommand(args, "pipe", "modify") {
 				filter := syncNativePipe(group, pipeID)["params"].(map[string]any)["source"].(map[string]any)["filter"].(map[string]any)
-				if slices.Contains(args, "--prefix-rm") {
+				if slices.Contains(args, "--prefix-rm=true") {
 					delete(filter, "prefix")
 				} else {
 					filter["prefix"] = syncTestFlag(args, "--prefix")

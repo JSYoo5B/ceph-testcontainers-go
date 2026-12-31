@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -272,5 +273,79 @@ func TestSyncPrincipalKeepsTheCauseOfAFailedRead(t *testing.T) {
 	g := ownedSyncGroup(t, f)
 	if _, err := g.ownedPrincipal(t.Context(), &rgw.User{}); !errors.Is(err, ceph.ErrInvalidRequest) {
 		t.Fatalf("a user of no gateway: %v", err)
+	}
+}
+
+// Quincy's radosgw-admin aborts when a pipe command omits a side's zones
+// (before 17.2.8) or its bucket while the pipe has none (before 17.2.4).
+func TestSyncPipeCommandsNameEverySelection(t *testing.T) {
+	f, cli, _, _ := newRGWSyncTestFixture()
+	cli.additionalBuckets = map[string]string{"output": "output-instance"}
+	g, err := f.CreateSyncGroup(t.Context(), SyncPolicyScope{}, SyncGroupConfig{ID: "g", Status: SyncEnabled})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		id          string
+		destination *SyncBucketSelector
+		create      string
+		modify      string
+	}{
+		{"wildcard", nil, "*", "*"},
+		{"concrete", &SyncBucketSelector{Name: "output"}, "output", ""},
+	} {
+		if err := g.CreatePipe(t.Context(), SyncPipeConfig{ID: tc.id, SourceZones: []string{"source"}, DestinationZones: []string{"destination"}, DestinationBucket: tc.destination, Prefix: "published/"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := g.SetPipePrefix(t.Context(), tc.id, "reports/"); err != nil {
+			t.Fatal(err)
+		}
+		if err := g.SetPipePrefix(t.Context(), tc.id, ""); err != nil {
+			t.Fatal(err)
+		}
+		commands := 0
+		for _, args := range cli.calls {
+			if syncTestFlag(args, "--pipe-id") != tc.id {
+				continue
+			}
+			commands++
+			destination := tc.modify
+			if syncTestCommand(args, "pipe", "create") {
+				destination = tc.create
+			}
+			if syncTestFlag(args, "--source-zone-ids") != "source-id" || syncTestFlag(args, "--dest-zone-ids") != "dest-id" ||
+				syncTestFlag(args, "--source-bucket") != "*" || syncTestFlag(args, "--dest-bucket") != destination {
+				t.Errorf("%s: incomplete pipe selection in %q", tc.id, args)
+			}
+		}
+		if commands != 3 {
+			t.Errorf("%s: %d pipe commands, want 3", tc.id, commands)
+		}
+	}
+}
+
+func TestSyncPipeClassNamesAMasterPlacementOnQuincy(t *testing.T) {
+	pool := func(name string, classes ...string) any {
+		stored := map[string]any{}
+		for _, class := range classes {
+			stored[class] = map[string]any{"data_pool": "data"}
+		}
+		return map[string]any{"key": name, "val": map[string]any{"storage_classes": stored}}
+	}
+	for _, tc := range []struct {
+		version, class string
+		want           []string
+	}{
+		{"17.2.7", "COLD", []string{"--storage-class", "COLD", "--placement-id", "tiered"}},
+		{"17.2.8", "ABSENT", []string{"--storage-class", "ABSENT"}},
+		{"18.2.0", "COLD", []string{"--storage-class", "COLD"}},
+	} {
+		f, cli, _, _ := newRGWSyncTestFixture()
+		testhelper.TestSetCephVersion(f.realm.config.Source, tc.version)
+		cli.zone = map[string]any{"placement_pools": []any{pool("default-placement", "STANDARD"), pool("tiered", "STANDARD", "COLD")}}
+		got, err := ownedSyncGroup(t, f).classArgs(t.Context(), f.zoneStates()[0], tc.class)
+		if err != nil || !slices.Equal(got, tc.want) {
+			t.Errorf("%s %s: %q, %v; want %q", tc.version, tc.class, got, err, tc.want)
+		}
 	}
 }
