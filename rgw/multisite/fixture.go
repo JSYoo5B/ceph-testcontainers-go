@@ -43,8 +43,16 @@ import (
 type Config struct {
 	Source, Destination                           *ceph.Container
 	Realm, Zonegroup, SourceZone, DestinationZone string
-	// SetupImage explicitly selects the RGW administration runtime.
+	// SetupImage explicitly selects the RGW administration runtime. It does
+	// not select a gateway image.
 	SetupImage string
+	// DestinationGatewayImage selects the image of the Destination gateway, for
+	// a pair whose gateways run different builds from their first start. Empty
+	// uses the image passed to Run, as the Source gateway always does. An image
+	// that either cluster selects for another role is refused, as Run's image
+	// is; a custom image is accepted, and acceptance does not establish the
+	// version it runs. It does not change an administration image.
+	DestinationGatewayImage string
 	// Timing selects startup polling and the sync lease period for every
 	// gateway this fixture owns.
 	Timing TimingProfile
@@ -59,7 +67,7 @@ type Config struct {
 type realmSpec struct {
 	Source, Destination                                                 *ceph.Container
 	Realm, Zonegroup, SourceZone, DestinationZone, destinationZonegroup string
-	SetupImage                                                          string
+	SetupImage, destinationGatewayImage                                 string
 	Timing                                                              TimingProfile
 	more                                                                []ZoneConfig
 	suffix                                                              string
@@ -98,7 +106,7 @@ type Fixture struct {
 	owned       multicluster.Resources
 	topologyMu  sync.Mutex
 	httpNetwork *testcontainers.DockerNetwork
-	gatewayIDs  map[string]string
+	enrolled    map[string]enrolledGateway
 	closed      bool
 	syncWrites  mutation.Fence
 }
@@ -165,8 +173,8 @@ func (r *rgwRealmAccess) systemSecret() string {
 
 // rgwZoneTopology is the realm topology beyond the original pair: the added
 // zones, the removals in progress, each zonegroup's native ID and master
-// zone, and whether the pair's bootstrap staging period still needs
-// canonicalizing. An interrupted gateway reload is recorded with the
+// zone, whether the pair's bootstrap staging period still needs
+// canonicalizing and an unfinished gateway replacement. An interrupted gateway reload is recorded with the
 // gateway's cluster, as every RGW restart is (gwbase.RestartTarget). It is guarded
 // by Fixture.topologyMu, or owned by setup before the fixture is shared.
 type rgwZoneTopology struct {
@@ -178,6 +186,8 @@ type rgwZoneTopology struct {
 	// loading is the committed period that every zone holds and the next
 	// reload loads into the gateways.
 	loading periodVersion
+	// replacement is the unfinished ReplaceGateway, nil when there is none.
+	replacement *gatewayReplacement
 }
 
 // Option carries the realm configuration of a fixture to Run: a two-zone
@@ -241,8 +251,9 @@ func WithTopologyConfig(config TopologyConfig) Option {
 // be terminated. The clusters must not already serve standalone RGW traffic.
 // All clusters must use the same network mode. Host mode advertises the
 // configured daemon-host addresses, which must be mutually reachable.
-// img is the gateway image and is required; setup clients use each cluster's
-// RGW image unless SetupImage explicitly overrides it.
+// img is the gateway image and is required; Config.DestinationGatewayImage
+// overrides it for the Destination gateway of a WithConfig pair. Setup clients
+// use each cluster's RGW image unless SetupImage explicitly overrides it.
 //
 // With WithTopologyConfig the initial master becomes Source and the first remaining
 // zone becomes Destination; Zones returns all sites.
@@ -316,7 +327,7 @@ func runPair(ctx context.Context, image string, setup pairSetup, opts ...testcon
 	if err := f.bootstrapSourceZone(ctx, image, setup, bridge, opts...); err != nil {
 		return f, err
 	}
-	if err := f.joinDestinationZone(ctx, image, setup, bridge, opts...); err != nil {
+	if err := f.joinDestinationZone(ctx, setup.destinationGatewayImage, setup, bridge, opts...); err != nil {
 		return f, err
 	}
 	if err := f.recordPairIdentities(ctx); err != nil {
@@ -337,10 +348,11 @@ type pairSetup struct {
 	config                                    realmSpec
 	sourceHostNetwork, destinationHostNetwork bool
 	sourceClientImage, destinationClientImage string
+	destinationGatewayImage                   string
 }
 
 // prepareRealm validates every cluster of spec before anything is created:
-// each pair of clusters, the gateway image and that each cluster is fresh.
+// each pair of clusters, the gateway images and that each cluster is fresh.
 func prepareRealm(ctx context.Context, image string, spec realmSpec) (pairSetup, error) {
 	zones := spec.zones()
 	for i, zone := range zones {
@@ -353,6 +365,10 @@ func prepareRealm(ctx context.Context, image string, spec realmSpec) (pairSetup,
 			return pairSetup{}, fmt.Errorf("RGW zone %s gateway image: %w", zone.Name, err)
 		}
 	}
+	destinationGatewayImage, err := rgwDestinationGatewayImage(spec.destinationGatewayImage, image, zones)
+	if err != nil {
+		return pairSetup{}, err
+	}
 	config := spec
 	sourceFacts, err := ceph.FactsOf(config.Source)
 	if err != nil {
@@ -362,7 +378,7 @@ func prepareRealm(ctx context.Context, image string, spec realmSpec) (pairSetup,
 	if err != nil {
 		return pairSetup{}, err
 	}
-	setup := pairSetup{sourceHostNetwork: sourceFacts.UsesHostNetwork, destinationHostNetwork: destinationFacts.UsesHostNetwork}
+	setup := pairSetup{sourceHostNetwork: sourceFacts.UsesHostNetwork, destinationHostNetwork: destinationFacts.UsesHostNetwork, destinationGatewayImage: destinationGatewayImage}
 	if setup.sourceClientImage, err = rgwSetupImage(config.SetupImage, sourceFacts.Images.RGW); err != nil {
 		return pairSetup{}, err
 	}
@@ -376,6 +392,26 @@ func prepareRealm(ctx context.Context, image string, spec realmSpec) (pairSetup,
 	}
 	setup.config = config
 	return setup, nil
+}
+
+// rgwDestinationGatewayImage returns the image of the pair's second gateway:
+// shared, which the caller has checked, unless override names another one. An
+// override is checked against each cluster by itself, because one check of all
+// would accept an image that is the rgw image of one and another role's of
+// another.
+func rgwDestinationGatewayImage(override, shared string, zones []ZoneConfig) (string, error) {
+	if override == "" {
+		return shared, nil
+	}
+	if strings.TrimSpace(override) == "" {
+		return "", servicehook.Invalid(errors.New("RGW destination gateway image must not be blank"))
+	}
+	for _, zone := range zones {
+		if err := multicluster.RequireRoleImage(override, multicluster.RoleRGW, zone.Cluster); err != nil {
+			return "", fmt.Errorf("RGW destination gateway image: %w", err)
+		}
+	}
+	return override, nil
 }
 
 // pairSpec translates a WithConfig pair: it fills the default realm,
@@ -405,7 +441,7 @@ func pairSpec(config Config, suffix string) (realmSpec, error) {
 	return realmSpec{
 		Source: config.Source, Destination: config.Destination,
 		Realm: config.Realm, Zonegroup: config.Zonegroup, SourceZone: config.SourceZone, DestinationZone: config.DestinationZone,
-		destinationZonegroup: config.Zonegroup, SetupImage: config.SetupImage, Timing: config.Timing, suffix: suffix,
+		destinationZonegroup: config.Zonegroup, SetupImage: config.SetupImage, destinationGatewayImage: config.DestinationGatewayImage, Timing: config.Timing, suffix: suffix,
 	}, nil
 }
 
@@ -762,16 +798,41 @@ func (f *Fixture) runGateway(ctx context.Context, image string, cluster *ceph.Co
 	if err != nil {
 		return gateway, fmt.Errorf("run RGW zone %s: %w", zone, err)
 	}
+	return gateway, f.confirmGateway(ctx, gateway, zone, alias, bridge != nil && cluster != nil)
+}
+
+// enrolledGateway is the fixture's own record of the gateway it started for a
+// zone on the HTTP bridge: the descriptor, its container and the alias that the
+// committed peer endpoint names. The pair's exported fields and a descriptor's
+// fields are writable, so they do not establish which gateway that is.
+type enrolledGateway struct {
+	gateway   *rgw.Gateway
+	id, alias string
+}
+
+func enrollGateway(gateway *rgw.Gateway, alias string) enrolledGateway {
+	return enrolledGateway{gateway: gateway, id: gateway.GetContainerID(), alias: alias}
+}
+
+// intact reports whether the descriptor still holds the recorded container.
+func (e enrolledGateway) intact() bool {
+	return e.gateway != nil && e.gateway.Container != nil && e.id != "" && e.gateway.GetContainerID() == e.id
+}
+
+// confirmGateway verifies the timing profile of zone's started gateway and,
+// when it is on the HTTP bridge, enrolls it, which zone paths and gateway
+// replacements check.
+func (f *Fixture) confirmGateway(ctx context.Context, gateway *rgw.Gateway, zone, alias string, bridged bool) error {
 	if err := f.realm.config.Timing.verifyGateway(ctx, gateway); err != nil {
-		return gateway, fmt.Errorf("verify RGW zone %s timing: %w", zone, err)
+		return fmt.Errorf("verify RGW zone %s timing: %w", zone, err)
 	}
-	if bridge != nil && cluster != nil {
-		if f.gatewayIDs == nil {
-			f.gatewayIDs = make(map[string]string)
+	if bridged {
+		if f.enrolled == nil {
+			f.enrolled = make(map[string]enrolledGateway)
 		}
-		f.gatewayIDs[zone] = gateway.GetContainerID()
+		f.enrolled[zone] = enrollGateway(gateway, alias)
 	}
-	return gateway, nil
+	return nil
 }
 
 func rgwEndpointArgs(args []string, endpoint string) []string {
