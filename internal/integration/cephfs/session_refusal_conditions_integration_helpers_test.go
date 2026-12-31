@@ -114,8 +114,7 @@ type cephFSFilesystemSettings struct {
 	ID          int64
 	MaxFileSize int64
 	Refused     bool
-	// ReportsRefusal is false on Quincy, whose MDSMap has no
-	// refuse_client_session flag.
+	// ReportsRefusal is whether the MDSMap has the refuse_client_session flag.
 	ReportsRefusal bool
 }
 
@@ -213,10 +212,11 @@ func testCephFSRefusalConditions(t *testing.T) {
 	t.Logf("CEPHFS_REFUSAL original %+v", original)
 	t.Run("max_file_size", func(t *testing.T) { testCephFSMaxFileSize(t, ctx, cluster, client, fs, original) })
 	t.Run("refuse_client_session", func(t *testing.T) {
-		if quincy := strings.HasPrefix(harness.StaticFacts(cluster).CephVersion, "17."); quincy == original.ReportsRefusal {
-			t.Fatalf("Ceph %s reports refuse_client_session: %t", harness.StaticFacts(cluster).CephVersion, original.ReportsRefusal)
+		supported := harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityCephFSSessionRefusal)
+		if original.ReportsRefusal != supported {
+			t.Fatalf("the MDSMap reports refuse_client_session: %t, want %t", original.ReportsRefusal, supported)
 		}
-		if !original.ReportsRefusal {
+		if !supported {
 			testCephFSUnsupportedRefusal(t, ctx, cluster, client, fs)
 			return
 		}
@@ -298,8 +298,9 @@ func testCephFSMaxFileSize(t *testing.T, ctx context.Context, cluster *ceph.Cont
 // no handle and no change to the filesystem, and a new session still mounts.
 func testCephFSUnsupportedRefusal(t *testing.T, ctx context.Context, cluster *ceph.Container, client testcontainers.Container, fs *cephfs.Filesystem) {
 	before := harness.MustCeph(t, ctx, cluster, "fs", "get", fs.FilesystemName, "--format", "json")
-	if change, err := cephfssession.OverrideRefusal(ctx, fs); change != nil || !errors.Is(err, ceph.ErrUnsupported) {
-		t.Fatalf("refusal without the native flag: handle=%v error=%v", change, err)
+	change, err := cephfssession.OverrideRefusal(ctx, fs)
+	if refusal := harness.RequireCapabilityRefused(t, err, cluster, harness.CapabilityCephFSSessionRefusal, "refuse_client_session"); refusal.Target != "cluster" || change != nil {
+		t.Fatalf("refusal without the native flag: handle=%v target=%q", change, refusal.Target)
 	}
 	// The map carries its epoch, so any fs set would show.
 	if after := harness.MustCeph(t, ctx, cluster, "fs", "get", fs.FilesystemName, "--format", "json"); string(after) != string(before) {
