@@ -58,6 +58,16 @@ func TestCephFSGroupCallsWithoutGroupInfoRefuseBeforeAChange(t *testing.T) {
 	}
 }
 
+// The volumes module before Quincy 17.2.4 lists its own directories as groups.
+// Only those exact names are omitted.
+func TestCephFSGroupNamesOmitInternalDirectories(t *testing.T) {
+	fs, ctr := subvolumeFixture()
+	ctr.Output["fs subvolumegroup ls fixture --format json"] = `[{"name":"_nogroup"},{"name":"tenant"},{"name":"_index"},{"name":"_deleting"},{"name":"_legacy"},{"name":"_external"}]`
+	if names, err := groupNames(t.Context(), fs.Core); err != nil || !slices.Equal(names, []string{"_external", "tenant"}) {
+		t.Fatalf("group names = %v, %v", names, err)
+	}
+}
+
 // unlistedPendingClones is the snapshot info of Quincy 17.2.0 to 17.2.3 while
 // a clone is pending: the flag without a list.
 const unlistedPendingClones = `{"created_at":"2026-10-03 00:01:00.123456","data_pool":"additional","has_pending_clones":"yes"}`

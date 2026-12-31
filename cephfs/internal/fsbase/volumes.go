@@ -125,13 +125,26 @@ func (v VolumeCommands) SubvolumeNames(ctx context.Context, group string) ([]str
 	return DecodeVolumeNames(data)
 }
 
-// SubvolumeGroupNames lists the filesystem's subvolume groups.
+// internalGroupDir reports whether name is one of the volumes module's own
+// directories beside the groups. The default group's directory appears with
+// its first subvolume and the index with the first clone.
+func internalGroupDir(name string) bool {
+	switch name {
+	case "_nogroup", "_index", "_deleting", "_legacy":
+		return true
+	}
+	return false
+}
+
+// SubvolumeGroupNames lists the filesystem's named subvolume groups. Quincy
+// 17.2.0 to 17.2.3 list the module's own directories too; they are omitted.
 func (v VolumeCommands) SubvolumeGroupNames(ctx context.Context) ([]string, error) {
 	data, err := v.cluster.Ceph(ctx, "fs", "subvolumegroup", "ls", v.name, "--format", "json")
 	if err != nil {
 		return nil, err
 	}
-	return DecodeVolumeNames(data)
+	names, err := DecodeVolumeNames(data)
+	return slices.DeleteFunc(names, internalGroupDir), err
 }
 
 // AppendGroup appends the --group_name argument of a non-default group.
