@@ -319,6 +319,10 @@ behaviours natively.
   After `SetPGCount` accepts the targets, call `Pool.WaitForPGCount` before `WaitForClean`.
   On Squid 19.2.5 and Tentacle 20.2.4, restore any `Pool.OverridePGPrimary` handles before requesting a reduction.
   A primary override that leaves two clean PGs with different primaries can block their merge.
+- After `AddOSD`, `WaitForClean` can pass on the PG states from before the OSD
+  joined, while data has yet to move to it. Before a step that needs the moved
+  data, such as detaching an OSD, poll `ceph pg <pgid> query` until it reports
+  `active+clean`. The PG's current primary answers that query.
 
 ### Concurrency with raw commands
 

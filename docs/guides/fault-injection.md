@@ -226,7 +226,10 @@ Compare `MemoryLimitLease.Status().Kernel.Events` around a bounded SUT
 workload to attribute reclaim or OOM. A hard ceiling can kill a process;
 `memory.high` alone is not an OOM request. After the target stops, `Kernel`
 is nil and `Status` retains Docker's `OOMKilled` and exit outcome.
-`LastKernel` is historical, and exit 137 alone never proves OOM.
+`LastKernel` is historical, and exit 137 alone never proves OOM. Docker can
+miss the OOM of a container that stops at once and leave `OOMKilled` false.
+A `LastKernel.Events["oom_kill"]` count above an earlier reading of the same
+run then shows the kill.
 
 Keep a non-nil lease returned with an error and restore it with a fresh
 context. `Restore` puts back exact finite or unlimited baselines and removes

@@ -59,6 +59,44 @@ func recoveryCluster(t *testing.T, ctx context.Context, extra ...testcontainers.
 	return c, o
 }
 
+// waitPGsMoved waits until the primary that the current OSDMap names for each
+// PG reports it active+clean. After an OSD joins, WaitForClean can still pass
+// on the PG states from before the join, while objects have yet to move.
+func waitPGsMoved(t *testing.T, parent context.Context, c *ceph.Container) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(parent, 3*time.Minute)
+	defer cancel()
+	data, err := c.Ceph(ctx, "pg", "ls", "--format", "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var list struct {
+		Stats []struct {
+			PGID string `json:"pgid"`
+		} `json:"pg_stats"`
+	}
+	if err := json.Unmarshal(data, &list); err != nil || len(list.Stats) == 0 {
+		t.Fatalf("pg ls: %s %v", data, err)
+	}
+	for _, pg := range list.Stats {
+		for {
+			var query pgQuery
+			out, err := pgQueryRaw(ctx, c, pg.PGID)
+			if err == nil {
+				query, err = parsePGQuery(out)
+			}
+			if err == nil && query.State == "active+clean" {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatalf("PG %s did not finish moving: state %q acting %v: %v", pg.PGID, query.State, query.Acting, err)
+			case <-time.After(500 * time.Millisecond):
+			}
+		}
+	}
+}
+
 func offlineRecoveryRun(t *testing.T, ctx context.Context, tool *ceph.OSDOfflineTool, args ...string) string {
 	t.Helper()
 	r, err := tool.Run(ctx, ceph.NativeCommand{Argv: args, Timeout: 2 * time.Minute, MaxStdout: 4 << 20, MaxStderr: 1 << 20})
@@ -280,6 +318,9 @@ func TestOSDOfflineWorkspace(t *testing.T) {
 	if err := harness.ObserveCluster(c).WaitForClean(ctx); err != nil {
 		t.Fatal(err)
 	}
+	// The export below must hold every object: the import replaces the copy that
+	// the destination still has, which is the only other one.
+	waitPGsMoved(t, ctx, c)
 	ctl, err := c.ControlContainer(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -403,10 +444,12 @@ for line in subprocess.check_output(cmd+["--op","list"]).splitlines():
     pg,obj=json.loads(line)
     if pg==sys.argv[1]:
         objects[obj["oid"]]=obj
-for n in range(17):
-    obj=objects["bulk-%d"%n]
-    data=subprocess.check_output(cmd+[json.dumps(obj),"get-bytes","-"])
-    assert data==bytes([n+1])*(4<<20),n`, mapping.PGID)
+want={"bulk-%d"%n:bytes([n+1])*(4<<20) for n in range(17)}
+want["known-payload"]=bytes((i*13+3)%251 for i in range(1048583))
+for name,payload in want.items():
+    assert name in objects,name+" is not in the imported PG"
+    data=subprocess.check_output(cmd+[json.dumps(objects[name]),"get-bytes","-"])
+    assert data==payload,name`, mapping.PGID)
 	check := func(err error) {
 		t.Helper()
 		if err != nil {
