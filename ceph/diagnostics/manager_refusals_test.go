@@ -84,6 +84,32 @@ func TestManagerRefusalsAttributeTheLatestProcess(t *testing.T) {
 	}
 }
 
+// The refusal of a respawned process whose start was lost is not attributed
+// to the replaced process: neither source claims to begin at the latest one.
+func TestManagerRefusalsAfterALostRespawn(t *testing.T) {
+	manager := &fakeLogContainer{started: []time.Duration{0}, entries: []fakeLogEntry{
+		startEntry(10*time.Second, "ceph-mgr", 7),
+		cephEntry(12*time.Second, "-1", mgrRefusedLine),
+		{at: 13 * time.Second, stream: 2, text: "failed to fetch mon config (--no-mon-config to skip)"},
+	}}
+	monitor := &fakeLogContainer{started: []time.Duration{0}, running: true, entries: []fakeLogEntry{cephEntry(12*time.Second, " 0", unexpectedKey)}}
+	docker := newProcessLogDocker(map[string]*fakeLogContainer{"m": manager, "n": monitor, "o": {started: []time.Duration{0}, running: true}})
+	result, err := readManagerRefusals(t.Context(), docker, refusalSnapshot(), logMember("mgr", "a", "m"), LogConfig{MaxBytes: 1 << 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	since := processLogEpoch.Add(10 * time.Second)
+	if result.Status != LogStartNotFound || result.Start != (LogLine{}) || !result.Since.Equal(since) ||
+		len(result.Refusals) != 1 || !strings.HasSuffix(result.Refusals[0].Text, mgrRefusedLine) {
+		t.Fatalf("manager = %+v, start %+v, refusals %+v", result.LogSource, result.Start, result.Refusals)
+	}
+	for i, refusals := range []int{0, 1} {
+		if got := result.Monitors[i]; got.Status != LogStartNotFound || !got.Since.Equal(since) || len(got.Refusals) != refusals {
+			t.Fatalf("mon.%s = %+v", got.Name, got)
+		}
+	}
+}
+
 func TestManagerRefusalsSourceStatus(t *testing.T) {
 	monitor := func(entries ...fakeLogEntry) *fakeLogContainer {
 		return &fakeLogContainer{started: []time.Duration{0}, running: true, entries: entries}

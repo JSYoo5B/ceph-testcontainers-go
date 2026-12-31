@@ -54,7 +54,7 @@ func TestRefusedBootstrap(t *testing.T) {
 		want   int
 	}{
 		{"marker logged", diagnostics.LogComplete, 0, []string{marker, begin, denied, failed}, 1},
-		{"marker lost", diagnostics.LogComplete, 1, []string{start, begin, denied, failed}, 1},
+		{"marker lost", diagnostics.LogStartNotFound, 1, []string{start, begin, denied, failed}, 1},
 		{"module client denied before", diagnostics.LogComplete, 1, []string{start, denied, begin, denied, failed}, 2},
 		{"running process denied", diagnostics.LogComplete, 1, []string{start, denied}, -1},
 		{"not failed yet", diagnostics.LogComplete, 1, []string{start, begin, denied}, -1},
