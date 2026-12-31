@@ -53,7 +53,9 @@ after the cluster.
    `CPULimitLease.Status`, `IOLimitLease.Status`, `MemoryLimitLease.Status`,
    `ClockOffsetLease.Status`, ...). A restored
    `NetworkProfileLease` or `ClockOffsetLease` has nothing left to measure,
-   and its `Status` is refused with `ceph.ErrInvalidRequest`.
+   and its `Status` is refused with `ceph.ErrInvalidRequest`. Bracket a
+   workload with `NetworkProfileLease.Counters` to
+   [count its traffic](fault-injection.md#counting-the-traffic-of-an-interval).
 5. **Restore** with the handle's `Resume` / `Restore` when the scenario needs
    recovery; `Terminate` restores what is still held. Keep a non-nil handle
    returned with an error unless it matches `fault.ErrPreviousFault`. In that

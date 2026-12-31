@@ -32,6 +32,9 @@ const (
 	queueRate  = 100 * fault.MegabitPerSecond
 	queueDelay = 20 * time.Millisecond
 	queueLimit = 2
+	// configuredLoss drops some of the at least 256 packets of a 16 MiB
+	// read, except with a probability below 1e-5.
+	configuredLoss = 5.0
 	// The small queue's read must take at least this many times as long.
 	queueSlowdown = 1.25
 )
@@ -109,15 +112,7 @@ func underLimit(f bandwidthFixture, t *testing.T, ctx context.Context, limit fau
 	if err != nil || !after.Applied {
 		t.Fatalf("status after the read: %+v, %v", after, err)
 	}
-	if err := lease.Restore(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if root := rootQdisc(t, ctx, f.Image, f.Limited.Container, lease.Interface); root != "noqueue 0:" {
-		t.Fatalf("root qdisc after Restore: %s", root)
-	}
-	if helpers := netemHelpers(t, ctx); helpers != 0 {
-		t.Fatalf("%d netem helpers after Restore", helpers)
-	}
+	f.restoreLimit(t, ctx, lease)
 	return before, after
 }
 
@@ -218,5 +213,44 @@ func testNetworkBandwidthSevere(t *testing.T) {
 		t.Logf("NETWORK_BANDWIDTH_SEVERE_RECEIPT queue osd=%d object=%d rate=%v delay=%v: default queue %d packets %.2f s (payload needs %.2f s), %d drops; queue %d packets %.2f s (%.1f times), %d drops, %d bytes sent in %d packets; both reads returned the exact SHA-256",
 			f.Limited.ID, timeoutObject, queueRate, queueDelay, fault.DefaultNetworkQueueLimit, wide.Seconds, transferSeconds(timeoutObject, queueRate), wideDrops,
 			queueLimit, narrow.Seconds, narrow.Seconds/wide.Seconds, narrowDrops, narrowAfter.Bytes-narrowBefore.Bytes, narrowAfter.Packets-narrowBefore.Packets)
+	})
+
+	t.Run("configured loss", func(t *testing.T) {
+		// The queue overflow above raised Drops without any Loss. A Loss with
+		// the default queue raises the same counter, and with two selected
+		// peers each one's read does: the total names neither the cause nor
+		// the peer. The test knows them only because it made the traffic.
+		control, err := f.Control.ContainerIP(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		loss := fault.NetworkProfile{HelperImage: f.Image, Plane: ceph.PublicNetworkPlane, Loss: configuredLoss,
+			Peers: []fault.NetworkPeer{{Addr: peer}, {Addr: netip.MustParseAddr(control)}}}
+		lease, err := fault.ApplyNetworkProfile(ctx, f.Cluster, f.Limited.Container, loss)
+		if lease != nil {
+			defer func() { _ = lease.Restore(context.WithoutCancel(ctx)) }()
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		drops := map[string]uint64{}
+		before, err := lease.Counters(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, ctr := range map[string]testcontainers.Container{"client": f.Client, "control container": f.Control} {
+			readSevere(t, ctx, ctr, f.object, harness.BandwidthObject, 0).complete(t, "the "+name+"'s read with loss", harness.BandwidthObject, f.sha256)
+			after, err := lease.Counters(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if drops[name] = counterDelta(t, after, before, fault.NetworkCounterDrops); drops[name] == 0 {
+				t.Fatalf("%v%% loss dropped nothing of the %s's read", configuredLoss, name)
+			}
+			before = after
+		}
+		f.restoreLimit(t, ctx, lease)
+		t.Logf("NETWORK_BANDWIDTH_SEVERE_RECEIPT loss osd=%d object=%d loss=%v%%: one Drops counter rose by %d in the client's window and %d in the control container's",
+			f.Limited.ID, harness.BandwidthObject, configuredLoss, drops["client"], drops["control container"])
 	})
 }

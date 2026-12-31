@@ -347,6 +347,8 @@ type NetworkProfileStatus struct {
 	// while Applied. With a Reorder, Requeues counts the packets that netem
 	// sent ahead. They are counters, not rates: to know a throughput,
 	// measure the workload, or compare Bytes over a period you time.
+	// A counter that tc did not report reads as zero here. Counters tells it
+	// from an observed zero and says whether two reads can be subtracted.
 	Overlimits, Requeues, Backlog, QueueLength uint64
 	// Qdiscs is tc's JSON output for the interface.
 	Qdiscs json.RawMessage
@@ -426,7 +428,9 @@ type NetworkProfileLease struct {
 	params   netem.Params
 	pending  string
 	complete bool
-	release  func()
+	// samples numbers the reads of Counters.
+	samples uint64
+	release func()
 }
 
 // netemBackend runs the Docker and helper operations of a profile; tests
@@ -1163,6 +1167,18 @@ func (l *NetworkProfileLease) Status(ctx context.Context) (NetworkProfileStatus,
 		return NetworkProfileStatus{}, err
 	}
 	defer l.mu.Unlock()
+	status, err := l.observe(ctx)
+	if err != nil {
+		return NetworkProfileStatus{}, err
+	}
+	if err := status.state.Counters.Check(); err != nil {
+		return NetworkProfileStatus{}, fmt.Errorf("read the netem counters: %w", err)
+	}
+	return status, nil
+}
+
+// observe settles and reads the shaped interface; the caller holds l.mu.
+func (l *NetworkProfileLease) observe(ctx context.Context) (NetworkProfileStatus, error) {
 	if l.complete {
 		return NetworkProfileStatus{}, nshelper.InvalidRequest("the network profile was restored")
 	}
@@ -1243,8 +1259,9 @@ func (l *NetworkProfileLease) read(ctx context.Context) (NetworkProfileStatus, e
 	return NetworkProfileStatus{Applied: state.Applied, Interface: report.Links[0].Name, RootKind: state.RootKind, RootHandle: state.RootHandle,
 		Delay: state.Delay, Jitter: state.Jitter, Loss: state.Loss, Rate: NetworkRate(state.Rate), QueueLimit: state.Limit,
 		Reorder: NetworkPacketFault(state.Reorder), Duplicate: NetworkPacketFault(state.Duplicate), Corrupt: NetworkPacketFault(state.Corrupt), Gap: state.Gap,
-		Packets: state.Packets, Bytes: state.Bytes, Drops: state.Drops,
-		Overlimits: state.Overlimits, Requeues: state.Requeues, Backlog: state.Backlog, QueueLength: state.QueueLength,
+		Packets: state.Counters.Packets.Value, Bytes: state.Counters.Bytes.Value, Drops: state.Counters.Drops.Value,
+		Overlimits: state.Counters.Overlimits.Value, Requeues: state.Counters.Requeues.Value,
+		Backlog: state.Counters.Backlog.Value, QueueLength: state.Counters.Qlen.Value,
 		Qdiscs: report.Qdiscs, Filters: report.Filters, state: state}, nil
 }
 

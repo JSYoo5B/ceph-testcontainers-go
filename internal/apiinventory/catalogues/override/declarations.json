@@ -2,13 +2,43 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "override",
-  "count": 42,
+  "count": 49,
   "entries": [
     {
       "current": "override.AddBlocklist",
       "kind": "function",
       "signature": "func(ctx context.Context, c *ceph.Container, address string, duration time.Duration) (*BlocklistHandle, error)",
       "proposed": "override.AddBlocklist",
+      "decision": "baseline"
+    },
+    {
+      "current": "override.BlocklistEntryAbsent",
+      "kind": "const",
+      "proposed": "override.BlocklistEntryAbsent",
+      "decision": "baseline"
+    },
+    {
+      "current": "override.BlocklistEntryChanged",
+      "kind": "const",
+      "proposed": "override.BlocklistEntryChanged",
+      "decision": "baseline"
+    },
+    {
+      "current": "override.BlocklistEntryState",
+      "kind": "type",
+      "proposed": "override.BlocklistEntryState",
+      "decision": "baseline"
+    },
+    {
+      "current": "override.BlocklistEntryUnchanged",
+      "kind": "const",
+      "proposed": "override.BlocklistEntryUnchanged",
+      "decision": "baseline"
+    },
+    {
+      "current": "override.BlocklistEntryUnknown",
+      "kind": "const",
+      "proposed": "override.BlocklistEntryUnknown",
       "decision": "baseline"
     },
     {
@@ -31,6 +61,20 @@
       "signature": "func(ctx context.Context) error",
       "receiver": "*BlocklistHandle",
       "proposed": "override.BlocklistHandle.Restore",
+      "decision": "baseline"
+    },
+    {
+      "current": "override.BlocklistHandle.Status",
+      "kind": "method",
+      "signature": "func(ctx context.Context) (BlocklistStatus, error)",
+      "receiver": "*BlocklistHandle",
+      "proposed": "override.BlocklistHandle.Status",
+      "decision": "baseline"
+    },
+    {
+      "current": "override.BlocklistStatus",
+      "kind": "type",
+      "proposed": "override.BlocklistStatus",
       "decision": "baseline"
     },
     {

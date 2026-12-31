@@ -476,6 +476,41 @@ What to expect:
 - `Status` reports the kernel's installed state and netem's counters, not what
   the client measured.
 
+### Counting the traffic of an interval
+
+A positive counter can predate the workload, and a counter that was reset makes
+an unsigned subtraction wrap. Take two samples with
+`NetworkProfileLease.Counters` around the workload and subtract only what
+`CheckComparable` allows:
+
+```golang
+before, err := lease.Counters(ctx)
+// Run the client and check what it received.
+after, err := lease.Counters(ctx)
+if err := after.CheckComparable(before, fault.NetworkCounterBytes); err != nil {
+	t.Fatal(err)
+}
+last, _ := after.Value(fault.NetworkCounterBytes)
+first, _ := before.Value(fault.NetworkCounterBytes)
+sent := last - first
+```
+
+- `Value` also reports whether the kernel's report had the counter. A missing
+  counter is not a zero; an unchanged one is a valid difference of zero.
+- Samples of different leases, in the wrong order, of a lost interface or a
+  changed hierarchy, and a counter that decreased are refused with a
+  `NetworkCounterMismatchError`. A replaced helper is not a reason: the qdisc
+  and its counters survive it.
+- A reset between the samples can go unnoticed when someone recreates the same
+  hierarchy and the new counter passes the earlier value.
+- With peers the counters are those of the selected packets of all peers.
+  `Drops` counts both configured `Loss` and a full queue, for every peer.
+- `NetworkCounterBacklog` and `NetworkCounterQueueLength` are momentary values
+  and are never comparable.
+- The test chooses the interval and the threshold. A difference does not show
+  that a particular request was affected; check the client's or the receiver's
+  own evidence.
+
 ### Selected peers
 
 With `Peer`, only packets to that address are shaped, and with `PeerPort`
@@ -935,6 +970,24 @@ if err != nil {
 `session.List` (`cephfs/session`). Bare IPs, ranges and existing entries are
 refused. `Restore` removes only its own entry; whether the old session then
 recovers is up to the client library, so most tests reconnect.
+
+Before you attribute a rejection to a short fence, ask whether its original
+entry is still the listed one. `Observer.BlocklistEntries` alone cannot tell,
+because a listing taken later may already contain someone else's renewal.
+`fence.Status` compares the exact address with the expiration that the MON
+returned for the add:
+
+| `State` | The listing has |
+| --- | --- |
+| `BlocklistEntryUnchanged` | the address with its original expiration |
+| `BlocklistEntryAbsent` | no such entry; natural expiry and removal look the same |
+| `BlocklistEntryChanged` | the address with another expiration; `Restore` refuses to remove it |
+
+The MON keeps the expiration of an address that is already listed. A second
+`osd blocklist add` therefore changes nothing; a renewal is a removal and a new
+add. An error leaves the state unknown and is not evidence of absence. The status is
+read from the MON's map: it does not show that an OSD has received the map. A
+restored handle has no entry left to observe.
 
 ## Holding OSD map flags
 
