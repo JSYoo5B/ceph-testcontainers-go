@@ -236,9 +236,8 @@ eventually(t, 2*time.Minute, func() bool {
 - `PendingEntry` keeps the event, configuration, bucket, key and version
   identity. Push endpoints and their arguments, user identities and object
   metadata are never returned.
-- `Queue` only reads: it never changes or removes the topic, which stays the
-  SUT's. Account-owned topics are not selected by a tenant; read them with
-  `Gateway.Admin`.
+- `Queue` never changes or removes the topic, which stays the SUT's.
+  Use `Gateway.Admin` with `--account-id` to read [topics owned by an account](../guides/rgw-notification.md#topics-owned-by-an-account).
 
 ## Deliver notifications to a broker
 

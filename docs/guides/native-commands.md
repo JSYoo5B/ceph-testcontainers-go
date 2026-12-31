@@ -877,6 +877,7 @@ _, err = gateway.Admin(ctx, "role-policy", "put", "--role-name", role.Name(), "-
   to `topic stats` and `topic dump` through Admin: it checks the topic's tenant,
   name and ARN, bounds the sample and leaves out push endpoints and their
   arguments, which can carry credentials.
+  For [topics owned by an account](rgw-notification.md#topics-owned-by-an-account), use `Gateway.Admin` with `--account-id` because `notification.Queue` cannot read them.
 - Admin Ops REST requests are SigV4-signed HTTP requests to the gateway
   endpoint, signed with a dedicated user created with `UserConfig.AdminCaps`
   (such as `"users=read;usage=read;buckets=read"`). The fixture never grants the

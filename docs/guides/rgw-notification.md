@@ -97,12 +97,11 @@ Check queue drain separately because expiry and exhausted retries can also empty
   notifications not committed yet, and `Stats.SizeBytes` is the native queue
   size. Statistics and sample are separate native reads, not one atomic view.
   The queue is the one of the gateway's zone.
-- Identity: the selection is a tenant and a name, and the topic's ARN must
-  name both. `Queue` reads the topic before and after the queue and refuses a
-  change of owner, ARN or queue name. Native topic metadata has no generation,
-  so a topic deleted and recreated with the same name, owner and queue between
-  two calls, or between the reads of one call, is not detected. Account-owned
-  topics are not selected by a tenant; use `Gateway.Admin` for them.
+- `Queue` selects a topic by tenant and name and checks both against the topic's ARN.
+  It reads the topic before and after reading the queue and rejects a change of owner, ARN or queue name.
+  It skips the native record's version tag, so it cannot detect deletion and recreation with the same identity between calls or between reads within a call.
+  See [Detecting a rewritten topic](#detecting-a-rewritten-topic).
+  A tenant cannot select [topics owned by an account](#topics-owned-by-an-account).
 - Invalid selection or sample arguments match `ceph.ErrInvalidRequest` before
   any command runs. If the topic read shows that the topic has no persistent
   queue, the error matches both `notification.ErrNotPersistent` and
@@ -127,6 +126,47 @@ Check queue drain separately because expiry and exhausted retries can also empty
 - `Queue` only reads. It never
   changes, purges or removes a topic, its policy or its queue, and the result
   is plain data, so observing a SUT-created topic adopts nothing.
+
+## Topics owned by an account
+
+RGW accounts require Ceph 19 or later.
+Their topics also require the `notification_v2` zonegroup feature, which new zonegroups enable by default.
+Without it, `CreateTopic` fails for an account.
+
+`notification.Queue` cannot read an account's topics.
+Use `Gateway.Admin` with `--account-id` for `topic get`, `topic stats` and `topic dump`.
+
+```golang
+topic, err := gateway.Admin(ctx, "topic", "get", "--topic", "orders", "--account-id", acct.ID())
+if err != nil {
+	t.Fatal(err)
+}
+// Check the owner and ARN in topic before reading the queue.
+stats, err := gateway.Admin(ctx, "topic", "stats", "--topic", "orders", "--account-id", acct.ID())
+if err != nil {
+	t.Fatal(err)
+}
+```
+
+Check that the owner in the `topic get` reply matches `acct.ID()` and the ARN matches the one `CreateTopic` returned.
+Keep `topic get` and `topic dump` replies out of logs because the push endpoint can contain credentials.
+
+**Do not substitute `--account-name` or `--uid` for `--account-id`.**
+These commands ignore the account name, so `--account-name` alone selects the legacy namespace.
+With `--uid` alone, even for an account root user, they use the user's tenant.
+If that namespace has a topic with the same name, the command succeeds and returns the wrong topic's data.
+Otherwise it fails with a not-found error.
+
+## Detecting a rewritten topic
+
+With `notification_v2`, read `metadata get topic:<tenant or account ID>:<name>` through `Gateway.Admin` before and after the observation.
+Keep only `ver.tag` from each reply because the metadata includes the push endpoint.
+Matching tags show that RGW did not rewrite or recreate the topic record between reads.
+A changed tag alone cannot prove recreation.
+Repeating `CreateTopic` or calling `SetTopicAttributes` also changes the tag.
+
+Before Ceph 19 or without `notification_v2`, RGW does not maintain a separate version tag for each topic.
+After the feature is disabled, an old metadata record can remain readable even when `topic get` cannot find the topic.
 
 ## Queue fields by release
 

@@ -28,10 +28,12 @@ import (
 // ID; a tenant user's canonical ID is tenant$id, and buckets with the same name
 // can exist in different tenants.
 //
-// Account, when set, makes the new user the root user of that owned account,
+// Account, when set, makes the new user a root user of that owned account,
 // which package rgw/account created through a gateway of the same cluster and
 // scope. Empty Tenant inherits the account tenant; a different tenant is
-// rejected, and DisplayName must be a valid IAM user name. Account root grants
+// rejected, and DisplayName must be a valid IAM user name. Give each root
+// user a distinct DisplayName within the account. Removing a root user
+// leaves its display name reserved for that user ID. Account root grants
 // permissions within the account; global admin and multisite system flags
 // remain false. IAM operations remain on the consuming client.
 type UserConfig struct {

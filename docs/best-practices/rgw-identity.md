@@ -115,10 +115,12 @@ Notes:
   tenant (when set), scope, owner, object count and logical size; polling
   stays with the test. A match proves only what that one stats read reported,
   not object content or quota enforcement.
-- Clean up by terminating the cluster. `User.Remove` and `Account.Remove` are
-  for tests of those steps: account buckets belong to the account and may
-  outlive a root user, and `Account.Remove` refuses an account that still has
-  users, buckets, roles, groups, OIDC providers or topics.
+- Clean up by terminating the cluster.
+  Use `User.Remove` and `Account.Remove` only to test those steps.
+  Account buckets belong to the account and may outlive a root user.
+  Native Ceph refuses to remove an account that still has users, buckets, roles, groups or OIDC providers.
+  It does not reliably detect remaining topics, which outlive the account and pass to a new account with the same ID.
+  [Delete topics first](../guides/rgw-account.md#concepts-and-limits) with your SNS client or `Gateway.Admin`.
 
 ## Rotate S3 credentials
 
