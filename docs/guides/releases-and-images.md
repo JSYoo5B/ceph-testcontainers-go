@@ -505,7 +505,9 @@ is the separate [`capture`](capture.md) package.
 
 `DaemonOptions.WithImage` starts one new MON or MGR, and `OSDOptions.WithImage` one new
 OSD, from an image other than the cluster's essential image. They are options of
-`AddMonitor`, `AddManager` and `AddOSD` respectively.
+`AddMonitor`, `AddManager` and `AddOSD` respectively. `cephfs.MDSOptions.WithImage`
+does the same for one MDS, whose default is the cluster's CephFS image. It is an
+option of `Filesystem.AddMDS` and `MDS.StartReplacement`.
 
 ```golang
 osd, err := cluster.AddOSD(ctx, ceph.OSDOptions{}.WithImage("registry.example/ceph:other"))
@@ -514,6 +516,17 @@ if err != nil {
 }
 // osd.Image() is "registry.example/ceph:other"; the cluster's default essential image is unchanged.
 release, err := osd.Version(ctx) // what the running daemon reports, such as "20.2.6"
+```
+
+To move a client session from one release to another, start the filesystem from
+one CephFS image, add a standby from the other and stop the active MDS:
+
+```golang
+standby, err := fs.AddMDS(ctx, cephfs.MDSOptions{}.WithImage("registry.example/ceph-cephfs:other"))
+if err != nil {
+	t.Fatal(err)
+}
+// standby.Image() and standby.Version(ctx) describe this daemon only.
 ```
 
 Read this scope before relying on it:
@@ -531,10 +544,23 @@ Read this scope before relying on it:
   `MonitorStorage.WithVolume`) start the daemon from the image it ran from, or
   from the one their `WithImage` option names. MGR containers are not
   recreated; add a manager from the other image and remove the old one.
+- A stopped and restarted MDS keeps its container and image.
+  `MDS.StartReplacement` starts the new daemon from the image of the stopped
+  MDS, or from the one its option names. Every MDS that `ScaleMDS` starts later
+  uses the cluster's CephFS image, also when it takes the place of an MDS from
+  another image. To keep the other image, call `AddMDS` with the option again.
+- An MDS can take over a rank only if it knows every compat feature that the
+  filesystem has recorded. Squid added such features, so an older MDS cannot
+  follow a Squid one. Ceph asks for one active rank while the releases differ.
+- An MDS image whose release lacks `aes256k` (before Squid 19.2.6 or Tentacle
+  20.2.4) cannot use the keys that newer MONs create by default. Start such a
+  cluster with
+  `ceph.WithAuthConfig(ceph.AuthConfig{KeyType: ceph.CipherAES})`.
 - The release check of a separately started client container still compares
   with `CephVersion` and is unchanged.
 - Nothing checks that the image exists, has the daemon binary, or is
-  compatible with the running cluster. See
+  compatible with the running cluster. No combination is claimed as
+  supported, for the MDS as for the other daemons. See
   [Mixed-release runs](#mixed-release-runs) for the pairings that have been
   run.
 
@@ -703,6 +729,7 @@ The following mixed-release runs establish only the results shown.
 | [Other release pairs](#other-release-pairs) (`TestRollingUpgradeSquidToUmbrella`, `TestRollingUpgradeTentaclePatch`, `TestRollingUpgradeRefusesThreeReleases`) | MONs, MGR and OSDs moved one at a time from 19.2.8 to 21.2.2 and from 20.2.3 to 20.2.6; one MON of an 18.2.8 cluster refused on 21.2.2 and moved to 20.2.6 | The checks of the previous row for the two completed upgrades, and recovery of a MON after a refused version gap |
 | RGW incremental sync timing profile (`TestRGWTopologyStartupTimingEffectiveValues`, `TestRGWStartupPollTimingProfile`) | 19.2.5 essential and client role images with a 20.2.4 rgw image | `TimingProfile.IncrementalSync` is accepted because the gateway's `radosgw` is 20.2.4, although the cluster reports 19.2.5, and its effective values reach the gateways. In the same run the workload of `TestRGWStartupPollTimingProfile` failed afterwards: a second PUT of an object answered 403 `AccessDenied` on this pair |
 | Legacy replication destination readback | Squid 19.2.5 cluster and writer RGW with a Tentacle reader RGW on the same cluster | The 20.2.2 reader doubled the stored ARN prefix. The 20.2.4 reader returned the original destination. This checked only policy readback and did not exercise inter-zone object transfer. |
+| MDS takeover (`TestCephFSStandbyFromAnotherImage`, `TestCephFSReplacementFromAnotherImage`) | An active MDS of 19.2.8 under MONs, MGR and OSDs of 21.2.2, then an MDS of 21.2.2 | The newer MDS took rank 0 of the stopped one, as a standby and as a replacement, and the files written before read back |
 
 The reverse pairing, a 20.2.4 cluster with a 19.2.5 rgw image, does not
 start: `multisite.Run` fails before any gateway starts, because the 19.2.5
@@ -717,6 +744,7 @@ None of these runs makes another pairing, another role or a downgrade supported.
 ## Related APIs
 
 - [`ceph`](cluster.md): `Run`, `FactsOf`, `ImageSet` (including `MGR`), `ImageOptions` (`WithImageSet`, `WithCephFSImage`, `WithRGWImage`), `DaemonOptions.WithImage`, the error categories.
+- [`cephfs`](cephfs.md): `MDSOptions.WithImage`, `Filesystem.AddMDS`, `MDS.StartReplacement`, `MDS.Image`, `MDS.Version`.
 - [`cephfs/mirror`](cephfs-mirror.md): `Run`, `Container.RebalanceDirectories`.
 - [Classified errors](errors.md): `ErrUnsupported`, `ErrImageCapability` and how to write tests that hold on every release.
 - [`rbd/mirror`](rbd-mirror.md): `Run`, namespace mapping.

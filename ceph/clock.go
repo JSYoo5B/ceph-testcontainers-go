@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clockimage"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/testcontainers/testcontainers-go"
 )
 
@@ -127,7 +128,7 @@ func (c ClockConfig) validate(held ClockConfig) error {
 		return fmt.Errorf("clock %s set by more than one WithClockConfig", name)
 	}
 	if c.set&clockHelperImage != 0 {
-		if err := validateImageReference(c.helperImage); err != nil {
+		if err := clusterutil.ValidateImageReference(c.helperImage); err != nil {
 			return fmt.Errorf("clock helper image: %w", err)
 		}
 	}

@@ -346,7 +346,8 @@ func (fs *Filesystem) MDSs() []*MDS {
 
 // ScaleMDS changes the active/standby daemon counts of this existing filesystem
 // without recreating its pools or data. Active must be 1..256 and Standby must
-// be non-negative. Additional MDSs preserve the initial customizers and affinity.
+// be non-negative. Additional MDSs preserve the initial customizers and affinity
+// and start from the cluster's CephFS image; AddMDS starts one from another image.
 // Ceph hands retired ranks back to standbys before this method stops surplus
 // owned daemons. Ordinary standbys are removed before replay followers.
 //
@@ -637,6 +638,9 @@ func (f mdsFleet) startMDS(ctx context.Context) error {
 	return f.startMDSWithService(ctx, f.startService)
 }
 
+// mdsStarter starts the named service container from an image.
+type mdsStarter = func(context.Context, string, string, ...testcontainers.ContainerCustomizer) (testcontainers.Container, error)
+
 // startService starts an MDS container that the cluster owns.
 func (f mdsFleet) startService(ctx context.Context, name, image string, opts ...testcontainers.ContainerCustomizer) (testcontainers.Container, error) {
 	return servicehook.StartService(ctx, f.core.Cluster(), name, image, opts...)
@@ -644,8 +648,8 @@ func (f mdsFleet) startService(ctx context.Context, name, image string, opts ...
 
 // The private service seam preserves real daemon/partial publication while
 // allowing lifecycle units to avoid Docker. Production always uses startService.
-func (f mdsFleet) startMDSWithService(ctx context.Context, start func(context.Context, string, string, ...testcontainers.ContainerCustomizer) (testcontainers.Container, error)) error {
-	_, err := f.startMDSWithAdmission(ctx, start, nil, nil)
+func (f mdsFleet) startMDSWithService(ctx context.Context, start mdsStarter) error {
+	_, err := f.startMDSWithAdmission(ctx, start, MDSOptions{}, nil, nil)
 	return err
 }
 
@@ -660,16 +664,16 @@ type mdsStartAdmission struct {
 	control testcontainers.Container
 }
 
-// startMDSWithAdmission starts one MDS. The admit and published hooks belong
-// only to explicit replacement; ordinary and cold starts, through
-// startMDSWithService, pass nil hooks. Admission and publication run under
-// c.mu; auth and startService run unlocked.
+// startMDSWithAdmission starts one MDS with options. The admit hook belongs only
+// to explicit replacement, and the published hook to replacement and AddMDS;
+// ordinary and cold starts, through startMDSWithService, pass nil hooks.
+// Admission and publication run under c.mu; auth and startService run unlocked.
 //
 // The function runs three phases: admitMDSStart (under c.mu, released before it
 // returns), createMDSCredentials (unlocked) and publishStartedMDS (under c.mu).
 // The service start between the last two is unlocked. The caller holds setupMu
 // for all of it (see filesystemRegistry.setupMu).
-func (f mdsFleet) startMDSWithAdmission(ctx context.Context, start func(context.Context, string, string, ...testcontainers.ContainerCustomizer) (testcontainers.Container, error), admit func(context.Context, string) (testcontainers.Container, error), published func(*MDS)) (*MDS, error) {
+func (f mdsFleet) startMDSWithAdmission(ctx context.Context, start mdsStarter, options MDSOptions, admit func(context.Context, string) (testcontainers.Container, error), published func(*MDS)) (*MDS, error) {
 	c := f.core.Cluster()
 	a, err := f.admitMDSStart(ctx, admit)
 	if err != nil {
@@ -687,11 +691,13 @@ func (f mdsFleet) startMDSWithAdmission(ctx context.Context, start func(context.
 		testcontainers.WithWaitStrategy(wait.ForExec([]string{"test", "-S", "/var/run/ceph/ceph-mds." + id + ".asok"}).WithStartupTimeout(servicehook.StartupTimeout(c))),
 	}
 	moduleOpts = append(moduleOpts, a.opts...)
-	ctr, err := start(ctx, "mds."+id, servicehook.ServiceImage(c, "cephfs"), moduleOpts...)
+	image := options.imageOr(f.clusterImage())
+	moduleOpts = append(moduleOpts, options.settleImage(&image))
+	ctr, err := start(ctx, "mds."+id, image, moduleOpts...)
 	// Publish only a real handle: a starter may return a typed nil with its
 	// error when no container was created.
 	ctr = servicehook.DiagnosticHandle(ctr)
-	daemon := f.publishStartedMDS(ctx, id, ctr, err, published)
+	daemon := f.publishStartedMDS(ctx, id, image, ctr, err, published)
 	if cold && (err != nil || ctr == nil) {
 		return nil, clusterutil.OperationError(ctx, "start initial MDS service", err)
 	}
@@ -815,7 +821,7 @@ func (f mdsFleet) recordMDSCredentials(id string) {
 // was unset, runs the published hook and releases. It returns the published
 // daemon, or nil when there was no handle. A start error does not stop
 // publication: partial handles stay owned.
-func (f mdsFleet) publishStartedMDS(ctx context.Context, id string, ctr testcontainers.Container, startErr error, published func(*MDS)) *MDS {
+func (f mdsFleet) publishStartedMDS(ctx context.Context, id, image string, ctr testcontainers.Container, startErr error, published func(*MDS)) *MDS {
 	if ctr == nil {
 		return nil
 	}
@@ -824,7 +830,7 @@ func (f mdsFleet) publishStartedMDS(ctx context.Context, id string, ctr testcont
 	daemon := &MDS{Container: ctr, DaemonName: id, ID: id, FilesystemName: f.core.Name()}
 	// A failed or canceled identity capture never loses the cleanup handle or
 	// changes the original starter's error.
-	daemon.identity = &cephFSMDSIdentity{fleet: f, native: f.core.Native(), descriptor: daemon, container: ctr, name: id, cid: ctr.GetContainerID()}
+	daemon.identity = &cephFSMDSIdentity{fleet: f, native: f.core.Native(), descriptor: daemon, container: ctr, name: id, image: image, cid: ctr.GetContainerID()}
 	if startErr == nil && daemon.identity.native != nil && cephFSMDSFullCID(daemon.identity.cid) {
 		fsid, confirmed, err := servicehook.ClusterIdentity(ctx, c)
 		if err == nil && confirmed && ctx.Err() == nil {

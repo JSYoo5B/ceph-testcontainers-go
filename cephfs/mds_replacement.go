@@ -22,7 +22,17 @@ type cephFSMDSReplacement struct {
 	completed bool
 }
 
-// AddReplacement starts a new indexed MDS for the filesystem of this stopped
+// AddReplacement is StartReplacement without options.
+//
+// Deprecated: As of v1.5.0, use StartReplacement, which can also start the new
+// MDS from another image.
+//
+//purpose:construction,condition
+func (stopped *MDS) AddReplacement(ctx context.Context) (*MDS, error) {
+	return stopped.StartReplacement(ctx)
+}
+
+// StartReplacement starts a new indexed MDS for the filesystem of this stopped
 // MDS, its sole original member, preserving its pools, data and desired one-active/zero-standby
 // policy. The old name must already be globally absent and rank zero failed;
 // native failure is caller-controlled. No native fail, auth deletion or old CID
@@ -34,6 +44,13 @@ type cephFSMDSReplacement struct {
 // A nonnil result remains owned even on error. Retrying the original or an exact
 // copied handle never implicitly starts another daemon or completes a partial
 // request. A completed retry reattests and returns only the exact new handle.
+// A retry that names an image other than the replacement's is refused with
+// ceph.ErrInvalidRequest and returns that handle too.
+//
+// The new MDS starts from the image of the stopped one unless
+// MDSOptions.WithImage names another. It can take the rank only if it knows
+// every compat feature that the filesystem has recorded.
+//
 // Direct Start/Stop, native policy/failure edits and exported-field edits must
 // not run concurrently. Native name/GID and original Docker CID are independent
 // evidence; this method does not establish process-to-GID attribution.
@@ -43,7 +60,7 @@ type cephFSMDSReplacement struct {
 // or fail daemons by hand while it runs.
 //
 //purpose:construction,condition
-func (stopped *MDS) AddReplacement(ctx context.Context) (*MDS, error) {
+func (stopped *MDS) StartReplacement(ctx context.Context, opts ...MDSOptions) (*MDS, error) {
 	if stopped == nil || stopped.identity == nil || stopped.identity.fleet.core == nil {
 		return nil, errMDSUnavailable
 	}
@@ -51,13 +68,17 @@ func (stopped *MDS) AddReplacement(ctx context.Context) (*MDS, error) {
 	if fleet.core.Cluster() == nil {
 		return nil, errNilCluster
 	}
-	return fleet.addMDSReplacement(ctx, stopped, fleet.startService)
+	options, err := resolveMDSOptions(opts)
+	if err != nil {
+		return nil, err
+	}
+	return fleet.addMDSReplacement(ctx, stopped, options, fleet.startService)
 }
 
 // Admission evidence expires across daemon startup. Each observation must
 // attest the owner and current native topology again before accepting a
 // replacement, since the FSMap can change between polls.
-func (f mdsFleet) addMDSReplacement(parent context.Context, stopped *MDS, start func(context.Context, string, string, ...testcontainers.ContainerCustomizer) (testcontainers.Container, error)) (*MDS, error) {
+func (f mdsFleet) addMDSReplacement(parent context.Context, stopped *MDS, options MDSOptions, start mdsStarter) (*MDS, error) {
 	if err := parent.Err(); err != nil {
 		return nil, err
 	}
@@ -90,6 +111,9 @@ func (f mdsFleet) addMDSReplacement(parent context.Context, stopped *MDS, start 
 	}
 	if previous := i.replacement; previous != nil {
 		servicehook.Unlock(c)
+		if image := previous.identity.image; options.imageOr(image) != image {
+			return previous.daemon, servicehook.Invalid(errors.New("the MDS was already replaced from another image"))
+		}
 		ready, err := f.observeMDSReplacement(ctx, stopped, previous)
 		if err != nil || !ready {
 			return previous.daemon, clusterutil.OperationError(ctx, "reattest completed MDS replacement", err)
@@ -125,7 +149,10 @@ func (f mdsFleet) addMDSReplacement(parent context.Context, stopped *MDS, start 
 		r.daemon, r.identity = daemon, daemon.identity
 		daemon.identity.createdByReplacement = r
 	}
-	newDaemon, err := f.startMDSWithAdmission(ctx, start, admit, published)
+	if !options.imageSet && i.image != "" {
+		options = options.WithImage(i.image)
+	}
+	newDaemon, err := f.startMDSWithAdmission(ctx, start, options, admit, published)
 	if err != nil {
 		return newDaemon, clusterutil.OperationError(ctx, "start MDS replacement", err)
 	}

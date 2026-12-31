@@ -205,7 +205,7 @@ over IPv6 with the other, also after a failover.
 For a MON, OSD or MGR, add the replacement with `AddMonitor`, `AddOSD` or
 `AddManager` and remove the old daemon with its `Remove` method. For an MDS,
 stop the old MDS, run `ceph mds fail <old-gid>`, then call
-`oldMDS.AddReplacement(ctx)` followed by `oldMDS.RemoveStopped(ctx)`.
+`oldMDS.StartReplacement(ctx)` followed by `oldMDS.RemoveStopped(ctx)`.
 The replacement advertises both address families, no vector keeps an
 entry of a replaced daemon, and a client that stays connected moves its
 sessions to the current daemons. The admission check of

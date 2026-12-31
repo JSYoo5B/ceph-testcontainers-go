@@ -25,7 +25,7 @@ func setupTopologyOps(r *replacementMDSFixture) map[string]func(context.Context)
 		"scale-mds":         func(ctx context.Context) error { return r.fs.ScaleMDS(ctx, 1, 0) },
 		"remove-stopped":    func(ctx context.Context) error { return r.fs.fleet().removeStoppedMDS(ctx, r.old) },
 		"replace-mds": func(ctx context.Context) error {
-			_, err := r.fs.fleet().addMDSReplacement(ctx, r.old, func(context.Context, string, string, ...testcontainers.ContainerCustomizer) (testcontainers.Container, error) {
+			_, err := r.fs.fleet().addMDSReplacement(ctx, r.old, MDSOptions{}, func(context.Context, string, string, ...testcontainers.ContainerCustomizer) (testcontainers.Container, error) {
 				return nil, errors.New("must not start")
 			})
 			return err
@@ -132,14 +132,14 @@ func TestSetupThenTopologyAcquisitionKeepsItsOrderAndRelease(t *testing.T) {
 
 // TestSetupThenTopologyPrefixHasOneOwnerAndKeepsPredicatesLocal pins the caller
 // table and the division of work of lockSetupThenTopology: it is called only by
-// the four pinned operations, each releases the setup gate only through the
+// the five pinned operations, each releases the setup gate only through the
 // returned function (deferred, once) and never unlocks setupMu directly, the
 // helper takes setupMu and then the topology mutex and nothing else, reads no
 // ownership state and imports no sync, and the only functions that take both
 // locks themselves are the helper and fsbase's Admit, which is not in this
 // package.
 func TestSetupThenTopologyPrefixHasOneOwnerAndKeepsPredicatesLocal(t *testing.T) {
-	pinned := []string{"addMDSReplacement", "removeFilesystem", "removeStoppedMDS", "scale"}
+	pinned := []string{"addMDS", "addMDSReplacement", "removeFilesystem", "removeStoppedMDS", "scale"}
 	var callers []string
 	both := map[string][]string{}
 	var helper *ast.FuncDecl

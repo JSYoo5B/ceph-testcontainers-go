@@ -2,6 +2,7 @@ package cephfs
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -77,6 +78,10 @@ type replacementMDSFixture struct {
 	startErr               error
 	nilResult, noPromotion bool
 	afterStart             func(context.Context)
+	// options select the replacement; wantImage is the image that the start
+	// must receive, the cluster image when empty.
+	options   MDSOptions
+	wantImage string
 }
 
 func newReplacementMDSFixture(t *testing.T) *replacementMDSFixture {
@@ -87,7 +92,7 @@ func newReplacementMDSFixture(t *testing.T) *replacementMDSFixture {
 	c.Container = r.n
 	setServices(c, map[string]testcontainers.Container{})
 	testhelper.TestSetStartupTimeout(c, 2*time.Second)
-	testhelper.TestSetCephFSImage(c, "selected-existing-mds-image")
+	testhelper.TestSetCephFSImage(c, testMDSImage)
 	config, err := normalizeCephFSConfig(Config{Name: "target"})
 	if err != nil {
 		t.Fatal(err)
@@ -116,7 +121,7 @@ func (r *replacementMDSFixture) promote(state string) {
 
 func (r *replacementMDSFixture) start(ctx context.Context, name, image string, opts ...testcontainers.ContainerCustomizer) (testcontainers.Container, error) {
 	r.starts++
-	if name != "mds.target-1" || image != "selected-existing-mds-image" {
+	if name != "mds.target-1" || image != cmp.Or(r.wantImage, testMDSImage) {
 		return nil, errors.New("wrong reserved name or selected image")
 	}
 	// The actual startService publishes under this same owner mutex. Reaching
@@ -141,7 +146,7 @@ func (r *replacementMDSFixture) start(ctx context.Context, name, image string, o
 }
 
 func (r *replacementMDSFixture) add(ctx context.Context) (*MDS, error) {
-	return r.fs.fleet().addMDSReplacement(ctx, r.old, r.start)
+	return r.fs.fleet().addMDSReplacement(ctx, r.old, r.options, r.start)
 }
 func (r *replacementMDSFixture) assertNoAttempt(t *testing.T) {
 	t.Helper()
@@ -161,14 +166,14 @@ func TestMDSReplacementActualPublicationAndCompletedCopyRetry(t *testing.T) {
 		t.Fatal("replacement lost canonical publication, old embed, monotonic name or desired policy")
 	}
 	copy := *r.old
-	again, err := r.fs.fleet().addMDSReplacement(t.Context(), &copy, r.start)
+	again, err := r.fs.fleet().addMDSReplacement(t.Context(), &copy, MDSOptions{}, r.start)
 	if err != nil || again != newDaemon || r.starts != 1 || r.n.mutations != 1 {
 		t.Fatal("completed copied-handle retry launched or adopted a new daemon", err)
 	}
 	if err := (&copy).RemoveStopped(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	again, err = r.fs.fleet().addMDSReplacement(t.Context(), &copy, r.start)
+	again, err = r.fs.fleet().addMDSReplacement(t.Context(), &copy, MDSOptions{}, r.start)
 	if err != nil || again != newDaemon || r.fs.Container != r.newCID || len(r.fs.mds.roster.daemons) != 1 || r.oldCID.removes != 1 || r.starts != 1 || r.n.mutations != 1 {
 		t.Fatal("completed own Q removal/404 lost exact replacement or created another", err)
 	}
@@ -224,7 +229,7 @@ func TestMDSReplacementOwnerAndPublicAdmissionRejectsWithoutMutation(t *testing.
 				cancel()
 				ctx = c
 			}
-			if _, err := r.fs.fleet().addMDSReplacement(ctx, target, r.start); err == nil {
+			if _, err := r.fs.fleet().addMDSReplacement(ctx, target, MDSOptions{}, r.start); err == nil {
 				t.Fatal("invalid owner admitted")
 			}
 			if r.starts != 0 || r.n.mutations != 0 || r.old.identity.replacement != nil || r.fs.mds.roster.nextIndex != 1 || len(r.n.calls) != 0 {
@@ -480,7 +485,7 @@ func TestMDSReplacementActualPartialStartupRetainedOnRetryAndCleanup(t *testing.
 				t.Fatal("nil service acquired a descriptor")
 			}
 			copy := *r.old
-			again, retryErr := r.fs.fleet().addMDSReplacement(t.Context(), &copy, r.start)
+			again, retryErr := r.fs.fleet().addMDSReplacement(t.Context(), &copy, MDSOptions{}, r.start)
 			if again != got || retryErr == nil || retryErr.Error() != "attempted MDS replacement is cleanup-only" || r.starts != 1 || r.n.mutations != 1 {
 				t.Fatal("failed receipt retry lost useful partial or resent native start", retryErr)
 			}
@@ -696,7 +701,7 @@ func TestMDSReplacementLateOriginalOwnerDriftStaysCleanupOnly(t *testing.T) {
 	}
 	copy := *r.old
 	copy.Container = r.newCID
-	again, err := r.fs.fleet().addMDSReplacement(t.Context(), &copy, r.start)
+	again, err := r.fs.fleet().addMDSReplacement(t.Context(), &copy, MDSOptions{}, r.start)
 	if again != got || err == nil || r.starts != 1 || r.n.mutations != 1 {
 		t.Fatal("partial receipt owner rejection lost useful cleanup result or launched again", err)
 	}

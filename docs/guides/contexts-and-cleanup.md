@@ -65,7 +65,7 @@ caller context controls that wait.
   `OSDStates`, `ManagerServices`, `PGInconsistencies`, `ObjectWatchers`
   `StretchModeStatus` and `CRUSHHierarchy`.
 - CephFS setup and removal, `Filesystem.WaitReady`, `Filesystem.ScaleMDS`
-  (including first daemon admission), `MDS.AddReplacement`, `MDS.RemoveStopped`, `MDSReadOnlyFault.WaitReplaced` and filesystem operations
+  (including first daemon admission), `Filesystem.AddMDS`, `MDS.StartReplacement`, `MDS.RemoveStopped`, `MDSReadOnlyFault.WaitReplaced` and filesystem operations
   admitted through the shared setup gate (including subvolume, snapshot
   and clone operations such as `subvolume.Clone.Wait`) use the owning cluster limit after admission.
   Setup gate acquisition itself uses the caller context.
@@ -342,7 +342,7 @@ resources from calls that failed halfway:
 | OSD containers and the in-memory OSD volume with its keeper container | `Run`, `AddOSD`, `OSDStorage.WithInMemory` |
 | Shared `/var/run/ceph` volume | `Run`; MON/MGR/OSD and the control container share admin sockets |
 | RGW gateways | `rgw.WithGateways`, `rgw.Start` |
-| MDS daemons | `cephfs.WithFilesystems`, `cephfs.Start`, `ScaleMDS` |
+| MDS daemons | `cephfs.WithFilesystems`, `cephfs.Start`, `ScaleMDS`, `AddMDS`, `MDS.StartReplacement` |
 | Host-port reservation helpers | Host mode MON and RGW startup |
 | The public bridge and the separate cluster bridge | `Run`, `NetworkConfig.WithSeparateClusterNetwork` |
 | Network delays and their netem helper containers | `ApplyNetworkProfile` (removed first, also on your client containers) |
@@ -764,6 +764,7 @@ remains before retrying or cleaning up:
 | `RotateKey` | Keep the failure and inspect the daemon/auth state; the operation fences submitted MON commands and reconciles its keyring files. Do not replace keys with a raw command while it runs. |
 | `Filesystem.Remove` | Retry; it continues with whatever remains. |
 | `cephfs.Filesystem.ScaleMDS` | Desired counts and partial daemons are kept for cleanup; the filesystem and its data are never deleted. |
+| `cephfs.Filesystem.AddMDS` | A returned MDS stays owned and counted for cleanup. Without one, the counts are unchanged and the call can be retried. |
 | `RefreshMonitorConfig`, `RefreshClientMonitorConfig`, mirror `RefreshMonitorConfig` | Successful copies are kept; retry with a fresh context and up-to-date files are skipped. |
 | `multisite.Fixture.RemoveZone` | Retry with the same name. First apply any zonegroup sync change or created placement that is not applied, and restore access to the storage cluster of every attached zone, including the leaving one (see [Changing the topology](rgw-multisite.md#changing-the-topology)). |
 | `Daemon.Remove` on a mirror | Membership is kept; retry. |

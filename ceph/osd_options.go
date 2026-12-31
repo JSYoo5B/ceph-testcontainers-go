@@ -1,5 +1,7 @@
 package ceph
 
+import "github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
+
 // OSDOptions is the grouped configuration of AddOSD. The zero value selects
 // every default: the placement that the cluster resolves for the new OSD and
 // the cluster's essential image. Each With method returns a modified copy and
@@ -71,7 +73,7 @@ func composeOSDOptions(configs []OSDOptions) (osdPlan, error) {
 			if imageFrom >= 0 {
 				return osdPlan{}, invalidRequest("OSD image set by OSDOptions %d and %d; set it in one value", imageFrom, i)
 			}
-			if err := validateImageReference(config.image); err != nil {
+			if err := clusterutil.ValidateImageReference(config.image); err != nil {
 				return osdPlan{}, invalidRequest("OSD image: %v", err)
 			}
 			imageFrom, plan.image, plan.imageSet = i, config.image, true

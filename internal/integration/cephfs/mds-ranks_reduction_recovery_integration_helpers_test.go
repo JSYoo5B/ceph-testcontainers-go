@@ -45,7 +45,7 @@ func testMDSRecoveryAfterReduction(t *testing.T) {
 
 	// Without a standby, the only daemon is replaced explicitly.
 	dead = reductionFailActive(t, ctx, cluster, fs)
-	replacement, err := dead.AddReplacement(ctx)
+	replacement, err := dead.AddReplacement(ctx) //nolint:staticcheck // the deprecated method keeps its native test
 	if err != nil {
 		t.Fatal("AddReplacement after a reduction:", err)
 	}

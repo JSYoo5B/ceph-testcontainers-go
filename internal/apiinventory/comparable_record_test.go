@@ -166,6 +166,7 @@ cephfs.DataPool
 cephfs.DataPoolState
 cephfs.MDS
 cephfs.MDSDaemonStatus
+cephfs.MDSOptions
 cephfs.MDSPurgeQueue
 cephfs.MDSReadOnlyFault
 cephfs.MDSStatus

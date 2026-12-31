@@ -29,7 +29,7 @@ go get github.com/JSYoo5B/ceph-testcontainers-go/cephfs
    returns `ceph.ErrUnsupported`, because the MONs of those releases cannot
    keep one filesystem's standby MDS from taking over a rank of another.
 2. **Prepare the state** the scenario needs on a `*cephfs.Filesystem`:
-   `ScaleMDS`, `AddDataPool`, `OverrideMaxFileSize`, `MDS.ForceReadOnly`;
+   `ScaleMDS`, `AddMDS`, `AddDataPool`, `OverrideMaxFileSize`, `MDS.ForceReadOnly`;
    `snapschedule.Add`, `session.OverrideTimeouts`, `session.OverrideRefusal`,
    `session.OverrideRequiredFeatures`;
    in [`cephfs/subvolume`](cephfs-subvolume.md)
@@ -78,7 +78,8 @@ if err != nil {
   only for an aggregate) needs the Python `cephfs` binding, because pin reads,
   clone identity checks and scheduled snapshot listings run libcephfs in the
   client container; MDSs use
-  `ceph.ImageOptions.WithCephFSImage` or the `Run` image; mirror daemons take
+  `ceph.ImageOptions.WithCephFSImage` or the `Run` image, and
+  [one MDS can use another](releases-and-images.md#one-daemon-from-another-image); mirror daemons take
   their own image. The example's Tentacle 20.2.6 image contains every role.
   Keep every role on the same release. CI runs Squid 19.2.8.
   On Squid 19.2.0 to 19.2.3 the
@@ -100,7 +101,7 @@ if err != nil {
   21.2.0, where the MDS also requires MDS caps `allow *`.
 - MDS: names, keys, entrypoint and networking are fixed; each MDS has a
   128 MiB cache. Damaged-metadata recovery, multi-rank replacement and
-  `MDS.AddReplacement` with standbys are not provided.
+  `MDS.StartReplacement` with standbys are not provided.
 - Snapshots do not pause writers: use `quiesce.Start` or application
   synchronisation. Quota enforcement and usage accounting are native and can
   lag writes; removal moves data to Ceph's trash and purges asynchronously.

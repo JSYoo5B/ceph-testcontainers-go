@@ -77,7 +77,7 @@ points that take them: the `Run` groups (`ceph.ClusterConfig`, `ceph.ImageOption
   (`Host`, `Rack`, `Zone`, `Root`, `DeviceClass`) as one unit, so an explicit placement is never mixed field by field with another
   value's placement (rule 3).
 - The image check is the same function as `DaemonOptions.WithImage`
-  (`validateImageReference`), so MON, MGR and OSD images are validated alike.
+  (`clusterutil.ValidateImageReference`), so MON, MGR, OSD and MDS images are validated alike.
   `DaemonOptions` is the value of `AddMonitor` and `AddManager`.
 - Hosts, racks, zones, device class and root are validated and resolved by
   `resolveOSDDefaults` and `normalizeOSDConfig`.
