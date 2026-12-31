@@ -1071,6 +1071,10 @@
             "QuorumZone": {
               "description": "Declared zone for unassigned monitors and managers.",
               "type": "string"
+            },
+            "StretchMode": {
+              "description": "Initial MON that serves as the stretch mode tiebreaker, by MON name and not zone name. Omit for ordinary regional placement.",
+              "type": "string"
             }
           },
           "additionalProperties": false
