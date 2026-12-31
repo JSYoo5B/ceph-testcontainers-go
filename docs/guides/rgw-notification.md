@@ -81,6 +81,7 @@ if !slices.ContainsFunc(snapshot.Pending, func(e notification.PendingEntry) bool
 
 This example assumes an isolated topic with a single expected event.
 Only the explicit sample reads pending entries.
+[`expect.PendingNotifications`](rgw-expect.md#pending-notifications) checks several events at once and tells repeated writes of one key apart.
 The watch reports changes to any of the three counters, even if the committed count stays constant.
 A gap has a nil `Payload` and the next successful event reports the current counters.
 After restarting the receiver, check its own record for the expected operation and key.

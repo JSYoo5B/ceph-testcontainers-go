@@ -50,6 +50,7 @@ type hooks interface {
 	Counters(ctx context.Context, ctr testcontainers.Container, daemon, group string, run func(context.Context, ...string) ([]byte, error)) (ceph.CounterSnapshot, error)
 	DeleteService(c *ceph.Container, name string)
 	DiagnosticHandle(ctr testcontainers.Container) testcontainers.Container
+	EffectiveConfig(ctx context.Context, daemon, name string, admit func(context.Context) (testcontainers.Container, error), run func(context.Context) ([]byte, error)) (ceph.EffectiveConfig, error)
 	Extension(c *ceph.Container, kind string, create func() any) any
 	FenceNative(ctx context.Context, c *ceph.Container, containerID string) error
 	HostPortAttempts() int
@@ -177,6 +178,13 @@ func DeleteService(c *ceph.Container, name string) { get().DeleteService(c, name
 // DiagnosticHandle returns ctr, or nil when it is a typed nil.
 func DiagnosticHandle(ctr testcontainers.Container) testcontainers.Container {
 	return get().DiagnosticHandle(ctr)
+}
+
+// EffectiveConfig brackets run, a config get of name on the service daemon's
+// admin socket, with two calls of admit, which returns the daemon's container
+// while the cluster still owns it.
+func EffectiveConfig(ctx context.Context, daemon, name string, admit func(context.Context) (testcontainers.Container, error), run func(context.Context) ([]byte, error)) (ceph.EffectiveConfig, error) {
+	return get().EffectiveConfig(ctx, daemon, name, admit, run)
 }
 
 // Extension returns the per-cluster state a service package keeps under

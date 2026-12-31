@@ -13,14 +13,15 @@ import (
 )
 
 const (
-	// restartGrace is the Stop grace of a gateway restart.
-	restartGrace = 3 * time.Second
+	// restartGrace is the Stop grace of a gateway restart. It outlasts the
+	// exit timeout of rgw.sh, within which the gateway releases its watches.
+	restartGrace = 10 * time.Second
 	// restartStopBound bounds a Stop, which runs on after its caller's ctx
 	// ends so that it is never left half-done.
 	restartStopBound = time.Minute
 	// restartStopSettle is how long a restart still waits for its Stop once
 	// the caller's ctx ended.
-	restartStopSettle = 10 * time.Second
+	restartStopSettle = 15 * time.Second
 )
 
 // RestartTarget is a gateway container and the cluster that owns it. Every
@@ -154,9 +155,9 @@ func (t RestartTarget) Resume(ctx context.Context) (Resumed, error) {
 
 // Restart stops and starts the running container once for r and confirms
 // that a new generation runs. A record whose restart is done is replaced; an
-// unsettled one is refused (Resume settles it). Stop runs with a three-second
+// unsettled one is refused (Resume settles it). Stop runs with a ten-second
 // grace under its own one-minute bound. When ctx ends while Stop runs, the
-// restart still waits ten seconds for it; a Stop that has not returned by
+// restart still waits fifteen seconds for it; a Stop that has not returned by
 // then stays with the record, ctx's error is returned and the next Resume
 // waits for the Stop. Once Stop has returned, the restart runs on a
 // settlement budget (SettlementContext) that the caller's cancellation does

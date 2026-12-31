@@ -15,6 +15,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/JSYoo5B/ceph-testcontainers-go/override"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/expect"
 	"github.com/testcontainers/testcontainers-go"
 )
 
@@ -142,21 +143,14 @@ func TestRGWBucketMaintenance(t *testing.T) {
 			for _, key := range []string{"unaffected-a", "unaffected-b"} {
 				client.Request(t, ctx, http.MethodPut, "/"+outside+"/"+key, payload, http.StatusOK)
 			}
-			deadline = time.Now().Add(time.Minute)
-			for {
-				observed, err := user.BucketStats(ctx, limited)
-				if err != nil || observed.Identity != sample.Identity {
-					t.Fatal("bucket identity changed", err)
-				}
-				main := observed.Usage["rgw.main"]
-				if main.NumObjects != nil && *main.NumObjects == 1 && main.SizeBytes != nil && *main.SizeBytes == uint64(len(payload)) {
-					break
-				}
-				if time.Now().After(deadline) {
-					t.Fatal("bucket usage did not converge")
-				}
-				time.Sleep(time.Second)
+			one := expect.BucketAccounting{Baseline: sample.Identity, Category: rgw.BucketCategoryObjects, Objects: 1, SizeBytes: uint64(len(payload))}
+			waitBucketAccounting(t, ctx, user, one)
+			sibling, err := user.BucketStats(ctx, outside)
+			if err != nil {
+				t.Fatal(err)
 			}
+			requireOtherBucket(t, one, sibling, expect.BucketAccountingMismatchBucket)
+			waitBucketAccounting(t, ctx, user, expect.BucketAccounting{Baseline: sibling.Identity, Category: rgw.BucketCategoryObjects, Objects: 2, SizeBytes: 2 * uint64(len(payload))})
 			if err := handle.Restore(ctx); err != nil {
 				t.Fatal(err)
 			}
@@ -250,6 +244,14 @@ func TestRGWBucketMaintenance(t *testing.T) {
 			if err != nil || recreated.Identity.ID == sample.Identity.ID {
 				t.Fatal("missing new bucket instance", err)
 			}
+			client.Request(t, ctx, http.MethodPut, "/"+limited+"/kept", payload, http.StatusOK)
+			again := one
+			again.Baseline = recreated.Identity
+			// The new instance holds what the first one held.
+			requireOtherBucket(t, one, waitBucketAccounting(t, ctx, user, again), expect.BucketAccountingMismatchInstance)
+			client.Request(t, ctx, http.MethodDelete, "/"+limited+"/kept", nil, http.StatusNoContent)
+			again.Objects, again.SizeBytes = 0, 0
+			waitBucketAccounting(t, ctx, user, again)
 			replacement, err := user.BucketReshard(ctx, limited)
 			if err != nil || !replacement.Stable || replacement.Before.Identity != recreated.Identity || replacement.Before.Identity.ID == completed.After.Identity.ID {
 				t.Fatal("reshard read did not follow the recreated instance", err)
@@ -293,6 +295,16 @@ func checkTenantBucketQuota(t *testing.T, ctx context.Context, gateway *rgw.Gate
 	if err != nil || before.Identity.Tenant != "team" || before.Identity.ID == baseline.Identity.ID || before.Quota == nil {
 		t.Fatalf("tenant bucket: %+v, %v", before, err)
 	}
+	payload := []byte("one object of the tenant's bucket\n")
+	client.Request(t, ctx, http.MethodPut, "/"+name+"/kept", payload, http.StatusOK)
+	want := expect.BucketAccounting{Baseline: before.Identity, Category: rgw.BucketCategoryObjects, Objects: 1, SizeBytes: uint64(len(payload))}
+	held := waitBucketAccounting(t, ctx, u, want)
+	want.Baseline = baseline.Identity
+	requireOtherBucket(t, want, held, expect.BucketAccountingMismatchTenant)
+	if got := client.Request(t, ctx, http.MethodGet, "/"+name+"/kept", nil, http.StatusOK); !bytes.Equal(got, payload) {
+		t.Fatal("tenant object changed")
+	}
+	client.Request(t, ctx, http.MethodDelete, "/"+name+"/kept", nil, http.StatusNoContent)
 	h, err := u.OverrideBucketQuota(ctx, before.Identity, rgw.Quota{Enabled: true, MaxObjects: 2, MaxSizeBytes: -1})
 	t.Cleanup(func() {
 		cleanup, cancel := context.WithTimeout(context.Background(), time.Minute)

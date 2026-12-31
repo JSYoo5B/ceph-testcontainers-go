@@ -60,7 +60,8 @@ particular API is kept belongs in that API's own doc comment, not here.
   `ceph.OSDState`, `cephfs/expect` for `cephfs.FilesystemStatus` and `mirror.DirectoryAssignments`
   as well as session, snapshot schedule and subtree observations,
   `rbd/expect` for `mirror.ImageStatus`, `rgw/expect` for
-  `rgw.UserUsage` and `multisite.SyncStatus`. A service has one `expect` package,
+  `rgw.UserUsage`, `rgw.BucketStats`, `multisite.SyncStatus` and
+  `notification.QueueSnapshot`. A service has one `expect` package,
   so its extensions (such as `rbd/mirror`) do not get their own; the
   evaluation names say which extension they read (`MirrorImage`), and an
   `expect` package exists only once the service has an evaluation. The

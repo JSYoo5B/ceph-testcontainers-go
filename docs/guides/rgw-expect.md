@@ -1,12 +1,12 @@
 # Checking gateway state
 
-Import `github.com/JSYoo5B/ceph-testcontainers-go/rgw/expect` alongside `rgw`
-or `rgw/multisite` when a test wants a precise verdict on a storage
-accounting or multisite sync observation it already captured, with an
-explanation of each mismatch. Gateways need nothing from this package to run,
-and a test that only runs or observes them can ignore it. Packages `rgw` and
-`rgw/multisite` do not import it, so a test that uses only them does not
-depend on it. It imports both for the observation types.
+Import `github.com/JSYoo5B/ceph-testcontainers-go/rgw/expect` alongside `rgw`,
+`rgw/multisite` or `rgw/notification` when a test wants a precise verdict on a
+storage accounting, multisite sync or notification queue observation it already
+captured, with an explanation of each mismatch. Gateways need nothing from this
+package to run, and a test that only runs or observes them can ignore it. The
+three packages do not import it, so a test that uses only them does not
+depend on it. It imports them for the observation types.
 See [API purpose and purpose tags](api-purpose.md) for where
 this fits.
 
@@ -52,6 +52,98 @@ if !result.Matched {
 
 A match proves only what that one stats read reported. Quota enforcement and
 object content are separate assertions.
+
+### One bucket
+
+`expect.BucketAccounting` states what one category of `rgw.BucketStats` must report for the bucket instance the test selected.
+Read the identity once, before the operation under test and outside the polling loop.
+
+```golang
+before, err := user.BucketStats(ctx, "invoices")
+if err != nil {
+	t.Fatal(err)
+}
+want := expect.BucketAccounting{Baseline: before.Identity, Category: rgw.BucketCategoryObjects, Objects: 1, SizeBytes: 47}
+// Have the SUT write one 47-byte object here.
+for {
+	stats, err := user.BucketStats(ctx, "invoices")
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := want.Evaluate(stats)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Matched {
+		break
+	}
+	if result.Observed != want.Baseline {
+		t.Fatal(result) // another bucket: more waiting cannot help
+	}
+	select {
+	case <-ctx.Done():
+		t.Fatal(result)
+	case <-time.After(time.Second):
+	}
+}
+```
+
+The whole identity is compared before any counter, including the tenant, owner, zone and bucket instance.
+A bucket that was deleted and recreated under the same name, or one of the same name in another tenant, therefore never matches, even with equal counters.
+When the identity differs, that is all the result reports.
+
+A category that RGW does not report, a counter it omits and an explicit zero are three different results.
+A bucket that was never written can report no category at all, so it does not meet an expectation of zero objects.
+`SizeBytes` is the logical size, as in `UserUsage`.
+Read the objects through S3 to check their content.
+
+## Pending notifications
+
+`expect.PendingNotifications` states which events one sampled `notification.QueueSnapshot` must hold.
+Its baseline is the topic identity from an earlier snapshot, so a topic of the same name with another tenant, ARN, owner or queue does not match.
+
+```golang
+topic := notification.Topic{Name: "orders"}
+before, err := notification.Queue(ctx, gateway, topic, notification.Sample{MaxEntries: 10})
+if err != nil {
+	t.Fatal(err)
+}
+// Stop the receiver, write a.pdf twice to the versioned bucket and keep the
+// version ID that each PUT returned.
+write := func(version string) expect.PendingEvent {
+	return expect.PendingEvent{Bucket: "invoices", ConfigurationID: "queued", EventName: "ObjectCreated:Put", Key: "a.pdf", VersionID: version}
+}
+want := expect.PendingNotifications{Baseline: before.Topic, Events: []expect.PendingEvent{write(first), write(second)}}
+snapshot, err := notification.Queue(ctx, gateway, topic, notification.Sample{MaxEntries: 10})
+if err != nil {
+	t.Fatal(err)
+}
+result, err := want.Evaluate(snapshot)
+if err != nil {
+	t.Fatal(err)
+}
+if !result.Matched {
+	t.Fatal(result)
+}
+```
+
+Bucket, rule, event name and key must match in the same entry.
+Each expected event needs an entry of its own, so two writes of one key must differ in the version ID, event ID or sequencer.
+`Evaluate` refuses events that a single entry could satisfy.
+`PendingNotificationMatch.Entries` counts the entries that show one event. RGW can queue an event more than once, so a count above one is no evidence of another write.
+
+The mismatch reason says what kind of evidence is missing:
+
+| Reason | Meaning |
+| --- | --- |
+| `no-sample` | The snapshot was taken without a sample. Before Reef 18.2.5 RGW cannot provide one. |
+| `empty-sample` | The sample was read and has no entries. |
+| `not-in-sample` | The sample has only other events. |
+| `identity-missing` | An entry could be the event but omits a field that the expectation sets. |
+
+A sample is the first part of the queue, so an event that is not in it may still be pending.
+Check what the receiver logged separately: a pending event is not a delivered one, and an event that left the queue may have expired.
+See [persistent notification queues](rgw-notification.md) for the observation itself.
 
 ## Multisite data sync
 
