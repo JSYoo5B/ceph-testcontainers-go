@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -168,10 +169,10 @@ func TestMonitorManagerTopology(t *testing.T) {
 			// The MGR learns a new filesystem from its own FSMap subscription,
 			// which can trail the MON's commit; after the MON replacement it
 			// did, and a raw volumes command right after Start returned
-			// ENOENT. subvolume.CreateGroup first waits until the active MGR
+			// ENOENT. subvolume.Create first waits until the active MGR
 			// lists the filesystem, so each create runs against a MGR that
 			// knows it, before and after the failover.
-			if _, err := subvolume.CreateGroup(ctx, fs, subvolume.GroupConfig{Name: "before-failover"}); err != nil {
+			if _, err := subvolume.Create(ctx, fs, subvolume.Config{Name: "before-failover"}); err != nil {
 				t.Fatal(err)
 			}
 			mgrStatus, err := harness.ObserveCluster(cluster).ManagerStatus(ctx)
@@ -199,18 +200,20 @@ func TestMonitorManagerTopology(t *testing.T) {
 				}
 				return true, nil
 			})
-			if _, err := subvolume.CreateGroup(ctx, fs, subvolume.GroupConfig{Name: "after-failover"}); err != nil {
+			if _, err := subvolume.Create(ctx, fs, subvolume.Config{Name: "after-failover"}); err != nil {
 				t.Fatal(err)
 			}
-			data, err := cluster.Ceph(ctx, "fs", "subvolumegroup", "ls", fs.FilesystemName, "--format", "json")
-			var groups []struct{ Name string }
-			if err != nil || json.Unmarshal(data, &groups) != nil || len(groups) != 2 {
+			data, err := cluster.Ceph(ctx, "fs", "subvolume", "ls", fs.FilesystemName, "--format", "json")
+			var volumes []struct{ Name string }
+			if err != nil || json.Unmarshal(data, &volumes) != nil || len(volumes) != 2 ||
+				!slices.ContainsFunc(volumes, func(v struct{ Name string }) bool { return v.Name == "before-failover" }) ||
+				!slices.ContainsFunc(volumes, func(v struct{ Name string }) bool { return v.Name == "after-failover" }) {
 				t.Fatalf("MGR volumes operation lost state after failover: %v: %s", err, data)
 			}
 			topologyRados(t, ctx, client, "verify")
 			session.Check(t, ctx, client, "manager-failed-over")
 			session.Finish(t, ctx, client)
-			t.Log("MGR failover: active identity changed, native volumes commands created and listed durable subvolume groups")
+			t.Log("MGR failover: active identity changed, native volumes commands created and listed durable subvolumes")
 			check("new monitors", restricted)
 			revocation, err := restricted.Revoke(ctx)
 			if err != nil {
