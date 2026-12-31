@@ -86,7 +86,11 @@ func (g *SyncGroup) pipeConfig(ctx context.Context, master *rgwZoneState, config
 			return nil, nil, err
 		}
 		destParams["storage_class"] = config.DestinationStorageClass
-		args = append(args, "--storage-class", config.DestinationStorageClass)
+		classArgs, err := g.classArgs(ctx, master, config.DestinationStorageClass)
+		if err != nil {
+			return nil, nil, err
+		}
+		args = append(args, classArgs...)
 	} else if len(config.DestinationPlacements) > 0 {
 		return nil, nil, servicehook.Invalid(errors.New("RGW destination placements require a requested storage class"))
 	}
@@ -372,6 +376,33 @@ func (g *SyncGroup) destinationClass(ctx context.Context, config SyncPipeConfig,
 		return servicehook.Invalid(errors.New("RGW destination class has not been published in the current committed period"))
 	}
 	return nil
+}
+
+// classArgs returns the arguments that store class in a pipe. Before 17.2.8
+// radosgw-admin checks the --storage-class of every command against the
+// --placement-id in its own zone and exits 22 when no placement is named, so on
+// Quincy they name a placement of the master zone that has the class, if any.
+// The pipe does not store the placement.
+func (g *SyncGroup) classArgs(ctx context.Context, master *rgwZoneState, class string) ([]string, error) {
+	args := []string{"--storage-class", class}
+	if master == nil || !multicluster.CephBefore(master.cluster, 18) {
+		return args, nil
+	}
+	data, err := g.owner.syncPolicyAdmin(ctx, master, g.scope.Zonegroup, "zone", "get")
+	if err != nil {
+		return nil, err
+	}
+	zone, err := gwbase.DecodeObject(data)
+	if err != nil {
+		return nil, err
+	}
+	for _, pool := range nativeDoc(zone).objects("placement_pools") {
+		name, _ := pool["key"].(string)
+		if _, ok := pool.object("val").object("storage_classes")[class]; ok && name != "" {
+			return append(args, "--placement-id", name), nil
+		}
+	}
+	return args, nil
 }
 
 // syncPipeSelection repeats the zones and any wildcard bucket that pipe already

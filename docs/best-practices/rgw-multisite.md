@@ -645,7 +645,8 @@ Variations:
   `DestinationPlacements: map[string]*placement.Placement{"west": westPlacement}`
   and a concrete destination bucket. Create, publish, import and reload the
   placement in both zones first with `rgw/placement` (see [RGW S3](rgw-s3.md),
-  "Placement targets and storage classes"). Check the actual class in the S3
+  "Placement targets and storage classes"). Before Ceph 17.2.8 a placement of
+  the metadata master zone must have the class too. Check the actual class in the S3
   listing and the data in the destination pool, not only the stored policy.
 - User mode: `User: replicator` replicates with that user's permissions, for
   an ordinary user or an account root user that owns both concrete buckets.

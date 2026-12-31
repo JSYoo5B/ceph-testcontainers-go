@@ -110,6 +110,8 @@ type SyncPipeConfig struct {
 	// Storage-class translation requires a concrete destination bucket and a
 	// confirmed native placement for each concrete DestinationZones entry.
 	// The caller must publish/import/reload those placements before traffic.
+	// Before Ceph 17.2.8 a placement of the master zone must have the class
+	// too, or radosgw-admin refuses the pipe with exit status 22.
 	DestinationPlacements map[string]*placement.Placement
 }
 

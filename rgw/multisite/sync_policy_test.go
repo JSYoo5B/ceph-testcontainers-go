@@ -63,6 +63,8 @@ type rgwSyncCLI struct {
 	loseCommitReply bool
 	// loseCommitConfirmation fails the first period read after a period commit.
 	loseCommitConfirmation, confirmationLost bool
+	// zone is the document of zone get.
+	zone map[string]any
 	// refuseCommit fails the next period commit before it is stored.
 	refuseCommit bool
 }
@@ -204,6 +206,8 @@ func (c *rgwSyncCLI) Exec(ctx context.Context, args []string, opts ...tcexec.Pro
 			return 0, nil, errors.New("readback lost secret response")
 		}
 		result = c.group
+	case syncTestCommand(args, "zone", "get"):
+		result = c.zone
 	case syncTestCommand(args, "bucket", "stats"):
 		key := syncTestFlag(args, "--bucket")
 		name, tenant := key, ""

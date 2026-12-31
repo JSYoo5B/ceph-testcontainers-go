@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -319,6 +320,32 @@ func TestSyncPipeCommandsNameEverySelection(t *testing.T) {
 		}
 		if commands != 3 {
 			t.Errorf("%s: %d pipe commands, want 3", tc.id, commands)
+		}
+	}
+}
+
+func TestSyncPipeClassNamesAMasterPlacementOnQuincy(t *testing.T) {
+	pool := func(name string, classes ...string) any {
+		stored := map[string]any{}
+		for _, class := range classes {
+			stored[class] = map[string]any{"data_pool": "data"}
+		}
+		return map[string]any{"key": name, "val": map[string]any{"storage_classes": stored}}
+	}
+	for _, tc := range []struct {
+		version, class string
+		want           []string
+	}{
+		{"17.2.7", "COLD", []string{"--storage-class", "COLD", "--placement-id", "tiered"}},
+		{"17.2.8", "ABSENT", []string{"--storage-class", "ABSENT"}},
+		{"18.2.0", "COLD", []string{"--storage-class", "COLD"}},
+	} {
+		f, cli, _, _ := newRGWSyncTestFixture()
+		testhelper.TestSetCephVersion(f.realm.config.Source, tc.version)
+		cli.zone = map[string]any{"placement_pools": []any{pool("default-placement", "STANDARD"), pool("tiered", "STANDARD", "COLD")}}
+		got, err := ownedSyncGroup(t, f).classArgs(t.Context(), f.zoneStates()[0], tc.class)
+		if err != nil || !slices.Equal(got, tc.want) {
+			t.Errorf("%s %s: %q, %v; want %q", tc.version, tc.class, got, err, tc.want)
 		}
 	}
 }
