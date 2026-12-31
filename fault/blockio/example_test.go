@@ -2,6 +2,7 @@ package blockio_test
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
@@ -35,12 +36,24 @@ func ExampleRun() {
 	if err := backend.Apply(ctx, blockio.Profile{Delay: 250 * time.Millisecond}); err != nil {
 		panic(err)
 	}
-	// Exercise the SUT and observe its I/O independently of the requested table.
-	if _, err := backend.Status(ctx); err != nil {
+	// Requested only repeats the call. Live comes from the kernel's table, and
+	// it counts only when no transition is unfinished.
+	status, err := backend.Status(ctx)
+	if err != nil {
 		panic(err)
 	}
+	if !status.Live.Settled || status.Live.Kind != blockio.LiveDelay || status.Live.Delay != 250*time.Millisecond {
+		panic(fmt.Sprintf("live device profile: %+v", status.Live))
+	}
+	// Exercise the SUT here and measure its I/O independently of the table.
 	if err := backend.Restore(ctx); err != nil {
 		panic(err)
+	}
+	if status, err = backend.Status(ctx); err != nil {
+		panic(err)
+	}
+	if !status.Live.Settled || status.Live.Kind != blockio.LiveLinear {
+		panic(fmt.Sprintf("restored device profile: %+v", status.Live))
 	}
 	// Restore changes the device table; restarting an exited OSD is separate.
 }

@@ -166,6 +166,17 @@ func testBlockIOMainDeviceRecovery(t *testing.T) {
 	if attached.Tables.Openers < 1 {
 		t.Fatal("attached OSD did not hold the owned main device")
 	}
+	// The recorded linear table, before any injection.
+	linear := attached.Tables.Live
+	blockIOLive(t, attached, blockio.LiveProfile{Kind: blockio.LiveLinear, Settled: true})
+	restoredLinear := func(phase string) {
+		t.Helper()
+		status := blockIOStatus(t, ctx, backend)
+		blockIOLive(t, status, blockio.LiveProfile{Kind: blockio.LiveLinear, Settled: true})
+		if status.Tables.Live != linear || status.Requested != (blockio.Profile{}) {
+			t.Fatalf("%s: restored table %q, want the recorded %q; requested %+v", phase, status.Tables.Live, linear, status.Requested)
+		}
+	}
 	observer, err := ceph.Observe(cluster)
 	if err != nil {
 		t.Fatal(err)
@@ -248,14 +259,16 @@ func testBlockIOMainDeviceRecovery(t *testing.T) {
 		t.Logf("BLOCKIO_DELAY eligible=false kind=ErrEnvironmentUnavailable native_delay_verified=false error=%v", err)
 	} else {
 		status := blockIOStatus(t, ctx, backend)
-		if status.Requested.Delay != delay || !strings.Contains(status.Tables.Live, " delay ") {
-			t.Fatalf("delay request and observed kernel table differ: %+v", status)
+		blockIOLive(t, status, blockio.LiveProfile{Kind: blockio.LiveDelay, Delay: delay, Settled: true})
+		if status.Requested != (blockio.Profile{Delay: delay}) {
+			t.Fatalf("delay request: %+v", status.Requested)
 		}
 		delayed := put("delayed")
 		read("delayed", "delay")
 		if err := backend.Restore(ctx); err != nil {
 			t.Fatal(err)
 		}
+		restoredLinear("after the delay")
 		restored := put("restored")
 		if delayed < baseline+delay/2 || delayed < restored+delay/2 {
 			t.Fatalf("delay lacks observed baseline/delay/restore effect: baseline=%s delayed=%s restored=%s", baseline, delayed, restored)
@@ -277,8 +290,9 @@ func testBlockIOMainDeviceRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	status := blockIOStatus(t, ctx, backend)
-	if !status.Requested.EIO || !strings.Contains(status.Tables.Live, " error") {
-		t.Fatalf("EIO request and observed kernel table differ: %+v", status)
+	blockIOLive(t, status, blockio.LiveProfile{Kind: blockio.LiveEIO, Settled: true})
+	if status.Requested != (blockio.Profile{EIO: true}) {
+		t.Fatalf("EIO request: %+v", status.Requested)
 	}
 	failed := blockIOCommand(t, ctx, cluster, client, "put", "during-eio", "/tmp/blockio-payload")
 	if !blockIOExpectedFailure(failed) {
@@ -296,6 +310,7 @@ func testBlockIOMainDeviceRecovery(t *testing.T) {
 	if err := backend.Restore(ctx); err != nil {
 		t.Fatal(err)
 	}
+	restoredLinear("after the EIO")
 	grace := 3 * time.Second
 	if err := osd.Stop(ctx, &grace); err != nil {
 		t.Fatal(err)
@@ -431,6 +446,15 @@ func blockIOReadDiagnostics(t *testing.T, ctx context.Context, cluster *ceph.Con
 		data = data[len(data)-(16<<10):]
 	}
 	t.Logf("BLOCKIO_OSD_LOG phase=%s read_error=%v tail=%q", phase, err, data)
+}
+
+// blockIOLive requires exactly want from the live kernel table.
+func blockIOLive(t *testing.T, status blockio.Status, want blockio.LiveProfile) {
+	t.Helper()
+	if status.Live != want {
+		t.Fatalf("live device profile %+v, want %+v; tables %+v", status.Live, want, status.Tables)
+	}
+	t.Logf("BLOCKIO_LIVE kind=%s delay=%s settled=%t table=%q", status.Live.Kind, status.Live.Delay, status.Live.Settled, status.Tables.Live)
 }
 
 func blockIOStatus(t *testing.T, ctx context.Context, backend *blockio.Container) blockio.Status {
