@@ -14,6 +14,7 @@ import (
 
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
+	cephfsexpect "github.com/JSYoo5B/ceph-testcontainers-go/cephfs/expect"
 	cephfsmirror "github.com/JSYoo5B/ceph-testcontainers-go/cephfs/mirror"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusteraccess"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
@@ -31,10 +32,13 @@ func RunCephFSMirrorDaemonTopology(t *testing.T, host bool, explicitRebalance ..
 	owners := f.assignments(t, ctx, 2)
 	f.waitCheckpoints(t, ctx, initial, owners, "")
 	CephFSWaitForDaemonSnapshots(t, ctx, f.destinationClient, f.destinationName, "initial")
+	selection := f.selectDirectories(t, ctx)
+	f.requireOwners(t, ctx, selection, owners, daemons...)
+	f.requireUnusedOwner(t, ctx, daemons[0], daemons[1])
 
-	stoppedID := f.stopOwner(t, ctx, daemons[0], owners)
+	stoppedID, takenOver := f.stopOwner(t, ctx, daemons[0], daemons[1], selection, owners)
 	rebalance := len(explicitRebalance) != 0 && explicitRebalance[0]
-	replacement, retired := f.replaceOwner(t, ctx, daemons[0], stoppedID, rebalance)
+	replacement, retired := f.replaceOwner(t, ctx, daemons[0], daemons[1], takenOver, stoppedID, rebalance)
 	resumed := f.zeroDaemonOutage(t, ctx, daemons[1], replacement, retired)
 	if rebalance && !host {
 		f.isolatePeer(t, ctx, resumed)
@@ -175,10 +179,95 @@ func (f *mirrorTopology) waitCheckpoints(t *testing.T, ctx context.Context, chec
 	}
 }
 
-func (f *mirrorTopology) stopOwner(t *testing.T, ctx context.Context, first *cephfsmirror.Daemon, before map[string]string) string {
+func (f *mirrorTopology) selectDirectories(t *testing.T, ctx context.Context, directories ...string) cephfsmirror.DirectorySelection {
 	t.Helper()
-	// Cross-check admin peer status against the native directory map. The
-	// process selected for outage must own real directories before it is stopped.
+	if len(directories) == 0 {
+		directories = f.directories
+	}
+	selection, err := f.mirror.SelectDirectories(ctx, directories...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return selection
+}
+
+// awaitOwners observes the selection until its evaluation satisfies done, and
+// returns that evaluation. The native map already converged, so this only
+// retries reads that a concurrent native change or a failed query spoiled.
+func (f *mirrorTopology) awaitOwners(t *testing.T, ctx context.Context, want cephfsexpect.MirrorOwners, what string, done func(cephfsexpect.MirrorOwnersEvaluation) bool) cephfsexpect.MirrorOwnersEvaluation {
+	t.Helper()
+	waitCtx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	var last cephfsexpect.MirrorOwnersEvaluation
+	var queryErr error
+	for {
+		observed, err := f.mirror.DirectoryAssignments(waitCtx, want.Selection)
+		if cephfsmirror.IsObservationGuard(err) {
+			t.Fatalf("%s: %v", what, err)
+		}
+		if err == nil {
+			if last, err = want.Evaluate(observed); err != nil {
+				t.Fatalf("%s: %v", what, err)
+			}
+			if done(last) {
+				t.Logf("%s: %v", what, last)
+				return last
+			}
+		} else {
+			queryErr = err
+		}
+		select {
+		case <-waitCtx.Done():
+			t.Fatalf("%s: last evaluation %v, last query error %v", what, last, queryErr)
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+// requireOwners requires exactly these owners from the public observation and
+// compares each assignment with the manager's map, which owners holds, and
+// each owner with the directories that its own admin socket lists.
+func (f *mirrorTopology) requireOwners(t *testing.T, ctx context.Context, selection cephfsmirror.DirectorySelection, owners map[string]string, daemons ...*cephfsmirror.Daemon) cephfsexpect.MirrorOwnersEvaluation {
+	t.Helper()
+	want := cephfsexpect.MirrorOwners{Selection: selection}
+	for _, daemon := range daemons {
+		want.Owners = append(want.Owners, daemon.Identity())
+	}
+	result := f.awaitOwners(t, ctx, want, "public CephFS mirror owners", func(e cephfsexpect.MirrorOwnersEvaluation) bool { return e.Matched })
+	for _, daemon := range daemons {
+		served := f.servedDirectories(t, ctx, daemon)
+		for _, assignment := range result.Observed.Assignments {
+			if assignment.InstanceID != owners[assignment.Directory] || (assignment.Owner == daemon.Identity()) != slices.Contains(served, assignment.Directory) {
+				t.Fatalf("public assignment %+v disagrees with the native map %v or with daemon %s, which serves %v", assignment, owners, daemon.DaemonName, served)
+			}
+		}
+	}
+	return result
+}
+
+// requireUnusedOwner selects only what one daemon serves. Both daemons serve
+// directories of this mirror, so the totals of the manager look right, but the
+// other one serves none of the selected directories.
+func (f *mirrorTopology) requireUnusedOwner(t *testing.T, ctx context.Context, first, second *cephfsmirror.Daemon) {
+	t.Helper()
+	// One of two daemons serves at least two of the four directories, which an
+	// expectation of two owners needs.
+	busy, other := first, second
+	served := f.servedDirectories(t, ctx, busy)
+	if len(served) < 2 {
+		busy, other = second, first
+		served = f.servedDirectories(t, ctx, busy)
+	}
+	want := cephfsexpect.MirrorOwners{Selection: f.selectDirectories(t, ctx, served...), Owners: []cephfsmirror.DaemonIdentity{busy.Identity(), other.Identity()}}
+	f.awaitOwners(t, ctx, want, "owner of unselected directories only", func(e cephfsexpect.MirrorOwnersEvaluation) bool {
+		return len(e.Mismatches) == 1 && e.Mismatches[0].Reason == cephfsexpect.MirrorOwnersMismatchUnused && e.Mismatches[0].Target == "daemon "+other.DaemonName
+	})
+}
+
+// servedDirectories lists the directories in the peer status of one daemon's
+// admin socket.
+func (f *mirrorTopology) servedDirectories(t *testing.T, ctx context.Context, daemon *cephfsmirror.Daemon) []string {
+	t.Helper()
 	fsDescription := MultiClusterExecOutput(t, ctx, clusteraccess.ControlContainer(t, f.source), "ceph", "fs", "get", f.sourceName, "--format", "json")
 	var filesystem struct {
 		ID int `json:"id"`
@@ -186,16 +275,25 @@ func (f *mirrorTopology) stopOwner(t *testing.T, ctx context.Context, first *cep
 	if err := json.Unmarshal(fsDescription, &filesystem); err != nil || filesystem.ID <= 0 {
 		t.Fatalf("source filesystem ID: data=%s error=%v", fsDescription, err)
 	}
-	admin := MultiClusterExecOutput(t, ctx, first, "ceph", "--admin-daemon", "/var/run/ceph/cephfs-mirror.asok", "fs", "mirror", "peer", "status", fmt.Sprintf("%s@%d", f.sourceName, filesystem.ID), f.expected.PeerID)
-	ownedDirectories, err := CephFSPeerStatusDirectories(admin, f.expected.PeerID)
-	if err != nil || len(ownedDirectories) == 0 {
-		t.Fatalf("first daemon owns no native directories: data=%s error=%v", admin, err)
+	admin := MultiClusterExecOutput(t, ctx, daemon, "ceph", "--admin-daemon", "/var/run/ceph/cephfs-mirror.asok", "fs", "mirror", "peer", "status", fmt.Sprintf("%s@%d", f.sourceName, filesystem.ID), f.expected.PeerID)
+	served, err := CephFSPeerStatusDirectories(admin, f.expected.PeerID)
+	if err != nil || len(served) == 0 {
+		t.Fatalf("daemon %s serves no native directories: data=%s error=%v", daemon.DaemonName, admin, err)
 	}
+	return slices.Sorted(maps.Keys(served))
+}
+
+// stopOwner returns the instance of the stopped daemon and the evaluated
+// takeover by the survivor.
+func (f *mirrorTopology) stopOwner(t *testing.T, ctx context.Context, first, survivor *cephfsmirror.Daemon, selection cephfsmirror.DirectorySelection, before map[string]string) (string, cephfsexpect.MirrorOwnersEvaluation) {
+	t.Helper()
+	// Cross-check admin peer status against the native directory map. The
+	// process selected for outage must own real directories before it is stopped.
 	stoppedID := ""
-	for directory := range ownedDirectories {
+	for _, directory := range f.servedDirectories(t, ctx, first) {
 		owner := before[directory]
 		if owner == "" || (stoppedID != "" && owner != stoppedID) {
-			t.Fatalf("admin directory assignments disagree with native MGR map: admin=%s owners=%v", admin, before)
+			t.Fatalf("admin directory assignments of daemon %s disagree with native MGR map: %v", first.DaemonName, before)
 		}
 		stoppedID = owner
 	}
@@ -233,10 +331,18 @@ func (f *mirrorTopology) stopOwner(t *testing.T, ctx context.Context, first *cep
 	f.waitCheckpoints(t, ctx, ownerStopped, owners, "a")
 	CephFSWaitForDaemonSnapshots(t, ctx, f.destinationClient, f.destinationName, "owner-stopped")
 	t.Logf("native CephFS mirror owner %s stopped: four directories reassigned to the surviving instance; new snapshots and exact bytes arrived", stoppedID)
-	return stoppedID
+	// The manager moved the directories without registering them again, so the
+	// selection from before the outage still applies. The stopped member stays
+	// in the observation.
+	takenOver := f.requireOwners(t, ctx, selection, owners, survivor)
+	stopped := slices.IndexFunc(takenOver.Observed.Daemons, func(d cephfsmirror.DaemonObservation) bool { return d.DaemonIdentity == first.Identity() })
+	if stopped < 0 || takenOver.Observed.Daemons[stopped].Problem == "" {
+		t.Fatalf("the takeover hides the stopped member: %+v", takenOver.Observed.Daemons)
+	}
+	return stoppedID, takenOver
 }
 
-func (f *mirrorTopology) replaceOwner(t *testing.T, ctx context.Context, first *cephfsmirror.Daemon, stoppedID string, rebalance bool) (*cephfsmirror.Daemon, []string) {
+func (f *mirrorTopology) replaceOwner(t *testing.T, ctx context.Context, first, survivor *cephfsmirror.Daemon, takenOver cephfsexpect.MirrorOwnersEvaluation, stoppedID string, rebalance bool) (*cephfsmirror.Daemon, []string) {
 	t.Helper()
 	if err := first.Remove(ctx); err != nil {
 		t.Fatal(err)
@@ -258,6 +364,28 @@ func (f *mirrorTopology) replaceOwner(t *testing.T, ctx context.Context, first *
 		t.Log("fixture-controlled CephFS directory rebalance after adding replacement: unregister/release/re-register owned policies while retaining peer and snapshot data")
 	}
 	owners := f.assignments(t, ctx, 2, stoppedID)
+	selection := f.selectDirectories(t, ctx)
+	observed := f.requireOwners(t, ctx, selection, owners, replacement, survivor).Observed
+	if rebalance {
+		// Neither the selection nor the observation from before the rebalance
+		// describes the new registrations.
+		if _, err := f.mirror.DirectoryAssignments(ctx, takenOver.Observed.Selection); !cephfsmirror.IsObservationGuard(err) {
+			t.Fatalf("the selection from before the rebalance was observed: %v", err)
+		}
+		stale, err := cephfsexpect.MirrorOwners{Selection: selection, Owners: takenOver.Expectation.Owners}.Evaluate(takenOver.Observed)
+		if err != nil || len(stale.Mismatches) != len(f.directories) || slices.ContainsFunc(stale.Mismatches, func(m cephfsexpect.MirrorOwnersMismatch) bool {
+			return m.Reason != cephfsexpect.MirrorOwnersMismatchRegistration
+		}) {
+			t.Fatalf("the observation from before the rebalance: %v %v", stale, err)
+		}
+	}
+	// The replacement has the name of the removed process and is not it.
+	removed, err := cephfsexpect.MirrorOwners{Selection: selection, Owners: []cephfsmirror.DaemonIdentity{first.Identity(), survivor.Identity()}}.Evaluate(observed)
+	if err != nil || first.Identity().DaemonName != replacement.Identity().DaemonName || !slices.ContainsFunc(removed.Mismatches, func(m cephfsexpect.MirrorOwnersMismatch) bool {
+		return m.Reason == cephfsexpect.MirrorOwnersMismatchNotMember && m.Target == "daemon "+first.Identity().DaemonName
+	}) {
+		t.Fatalf("the removed process passes as its replacement: %v %v", removed, err)
+	}
 	replacementSnapshots := f.checkpoint(t, ctx, "replacement")
 	f.waitCheckpoints(t, ctx, replacementSnapshots, owners, "")
 	CephFSWaitForDaemonSnapshots(t, ctx, f.destinationClient, f.destinationName, "replacement")
