@@ -3,7 +3,9 @@ package integration_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -95,8 +97,9 @@ func checkPoolRemoval(t *testing.T, ctx context.Context, cluster *ceph.Container
 	t.Helper()
 	const native = "tc-native"
 	harness.CephCommand(t, ctx, cluster, "osd", "pool", "create", native, "1")
-	if err := harness.PoolHandle(t, ctx, cluster, native).Remove(ctx); err == nil {
-		t.Fatal("RemovePool accepted a pool that CreatePool did not create")
+	unowned := harness.PoolHandle(t, ctx, cluster, native)
+	if err := unowned.Remove(ctx); !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "not created by CreatePool") {
+		t.Fatalf("removal of a pool that CreatePool did not create: %v", err)
 	}
 	for _, pool := range pools {
 		if err := pool.Remove(ctx); err != nil {
@@ -141,8 +144,12 @@ func checkPoolRemoval(t *testing.T, ctx context.Context, cluster *ceph.Container
 			t.Fatalf("pool deletion permission was left enabled: %+v", entry)
 		}
 	}
-	if _, err := cluster.Ceph(ctx, "osd", "pool", "rm", native, native, "--yes-i-really-really-mean-it"); err == nil {
-		t.Fatal("native pool deletion stayed enabled after RemovePool")
+	var refused *ceph.NativeFailure
+	if _, err := cluster.Ceph(ctx, "osd", "pool", "rm", native, native, "--yes-i-really-really-mean-it"); !errors.As(err, &refused) || refused.Errno != "EPERM" {
+		t.Fatalf("native pool deletion after RemovePool: %v, want EPERM", err)
+	}
+	if _, err := unowned.Status(ctx); err != nil {
+		t.Fatalf("the refused removals did not keep pool %s: %v", native, err)
 	}
 	recreated, err := cluster.CreatePool(ctx, pools[0].PoolConfig)
 	if err != nil {
