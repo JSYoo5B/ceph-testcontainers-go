@@ -295,13 +295,7 @@ func (d *DetachedMonitor) Reopen(ctx context.Context, opts ...DaemonOptions) (*M
 	if startErr != nil {
 		return next, startErr
 	}
-	if err := clusterutil.Poll(ctx, func() (bool, error) {
-		status, err := (daemonMaps{c.conn()}).quorum(ctx)
-		return slices.Contains(status.QuorumNames, d.name), err
-	}); err != nil {
-		return next, fmt.Errorf("monitor %s did not rejoin quorum: %w", d.name, err)
-	}
-	return next, t.refreshMonitorConfig(ctx)
+	return t.finishMonitorRejoin(ctx, next, "did not rejoin quorum")
 }
 
 // closeOfflineMonitorTools runs before store release during Terminate, with

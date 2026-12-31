@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 )
 
 // monitorRemovalObserveInterval spaces membership reads while a removal runs.
@@ -124,13 +123,9 @@ func (t monitorTopology) survivorViews(ctx context.Context, removedName, fsid st
 		if name == removedName || mon.Container == nil || t.removedMonitors[name] != nil {
 			continue
 		}
-		result, err := supervised.Command(ctx, t.conn.cliContainer(), "monitor removal status", monitorQuorumProcessTimeout,
-			adminSocketStdoutLimit, adminSocketStderrLimit, "ceph", "--admin-daemon", adminSocketPath("mon."+name), "mon_status")
-		if err == nil && result.ExitCode == 0 {
-			if local, err := decodeMonitorLocalStatus(result.Stdout, name, fsid); err == nil {
-				views = append(views, fmt.Sprintf("mon.%s epoch=%d members=%v quorum=%v", name, local.MonMapEpoch, local.Members, local.QuorumNames))
-				continue
-			}
+		if local, err := t.localMonitorStatus(ctx, name, fsid); err == nil {
+			views = append(views, fmt.Sprintf("mon.%s epoch=%d members=%v quorum=%v", name, local.MonMapEpoch, local.Members, local.QuorumNames))
+			continue
 		}
 		views = append(views, "mon."+name+" unavailable")
 	}

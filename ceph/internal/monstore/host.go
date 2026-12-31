@@ -18,12 +18,10 @@ type Listener struct {
 	Port int    `json:"port"`
 }
 
-// ListenersScript runs in a host-network MON container. It finds the
-// ceph-mon process, collects the inodes of its sockets and prints, as one JSON
-// list, the local address and port of every listening TCP socket among them.
+// scanListeners finds the listening TCP sockets owned by ceph-mon.
 // The container shares the host's network namespace, so /proc/net lists the
 // sockets of the namespace ceph-mon bound in.
-const ListenersScript = `import json, os, socket
+const scanListeners = `import json, os, socket
 inodes = set()
 for pid in os.listdir("/proc"):
     if not pid.isdigit():
@@ -55,7 +53,15 @@ for table, family in (("tcp", socket.AF_INET), ("tcp6", socket.AF_INET6)):
         raw = bytes.fromhex(address)
         raw = b"".join(raw[i:i + 4][::-1] for i in range(0, len(raw), 4))
         out.append({"ip": socket.inet_ntop(family, raw), "port": int(port, 16)})
-print(json.dumps(out))`
+`
+
+// ListenersScript prints the addresses and ports for strict endpoint validation.
+const ListenersScript = scanListeners + `print(json.dumps(out))`
+
+// ListenersReadyScript succeeds once ceph-mon has at least the requested
+// number of listeners. MatchListeners still rejects wrong or extra ports.
+const ListenersReadyScript = scanListeners + `import sys
+sys.exit(len(out) < int(sys.argv[1]))`
 
 // MatchListeners requires listeners to be exactly one socket on address
 // for each of ports.

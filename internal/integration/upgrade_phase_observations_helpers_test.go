@@ -30,8 +30,9 @@ var (
 type upgradeInventory map[string]map[string]int
 
 // parseUpgradeInventory decodes "ceph versions" JSON. The monitor emits one
-// object per role (mon always; mgr, osd and mds only when metadata exists)
-// plus "overall". A missing or null "mon" or "overall", a non-object role, a
+// object per role plus "overall". An optional role with no daemons can be
+// absent or empty. The checkpoint decides which roles must be populated.
+// A missing or empty "mon" or "overall", a non-object role, a
 // count that is not a positive integer, a version description that does not
 // start with a release, or an "overall" that disagrees with the roles is
 // unusable evidence and is returned as an error, never as an empty inventory.
@@ -63,7 +64,10 @@ func parseUpgradeInventory(data []byte) (upgradeInventory, error) {
 			continue
 		}
 		if len(counts) == 0 {
-			return nil, fmt.Errorf("ceph versions role %q has no daemons", role)
+			if role == "mon" {
+				return nil, fmt.Errorf("ceph versions role %q has no daemons", role)
+			}
+			continue
 		}
 		inventory[role] = counts
 	}

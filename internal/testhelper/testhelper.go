@@ -32,6 +32,7 @@ type unitHooks interface {
 		mode ceph.MessengerMode, images *ceph.ImageSet) *ceph.Container
 	UnitState(c *ceph.Container) (mu *sync.Mutex, control, config *sync.RWMutex, portLeases int)
 	UnitNativeCount(c *ceph.Container) int
+	UnitCustomizeDaemon(c *ceph.Container, customize testcontainers.ContainerCustomizer)
 	UnitSetClosed(c *ceph.Container, closed bool)
 	UnitSetControlPlane(c *ceph.Container, control testcontainers.Container)
 	UnitSwapFeatureClient(ctx context.Context, c *ceph.Container, current, next testcontainers.Container) (bool, error)
@@ -111,6 +112,17 @@ func TestCluster(control testcontainers.Container, c TestConfig) *ceph.Container
 func TestState(c *ceph.Container) TestStateView {
 	mu, control, config, leases := get().UnitState(c)
 	return TestStateView{Mutex: mu, ControlMutex: control, ConfigMutex: config, PortLeases: leases}
+}
+
+// TestCustomizeDaemon adds a customizer to subsequent MON and MGR launches
+// so an integration test can act between a port lease release and Start.
+//
+//testdouble:unit-seam-client
+func TestCustomizeDaemon(c *ceph.Container, customize testcontainers.ContainerCustomizer) {
+	mu := TestState(c).Mutex
+	mu.Lock()
+	defer mu.Unlock()
+	get().UnitCustomizeDaemon(c, customize)
 }
 
 // TestNativeCount reports commands still registered for cleanup.

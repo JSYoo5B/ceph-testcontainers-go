@@ -84,7 +84,8 @@ Rules:
    the create call, so a lost reply stays owned. A later call never allocates a
    second volume to resolve the uncertainty.
 2. A store is `fresh` until its first generation passes the same readiness check
-   the MON has (admin socket for an added MON, `ceph status` for the first).
+   the MON has. The first MON waits for `ceph status`.
+   An added MON waits for its admin socket on a bridge and for its TCP listeners on the host network.
    A `fresh` store holds no state anyone needs. After a failed first start with
    a confirmed-gone container, or without a create request, it is discarded and the retry creates a new
    record and volume. This keeps the host-port retry loop of `AddMonitor` and
@@ -287,6 +288,9 @@ On the host network the endpoint is the public address and the MON's ports:
   port that any process listens on fails the hold before anything is created;
   a port with connections of the old MON in `TIME_WAIT` is taken
   (`SO_REUSEADDR`). The reservation is published for `Terminate` as well.
+- A joining MON creates its admin socket before binding.
+  Its startup check uses `python3` to count the TCP listeners of `ceph-mon` until there are at least as many as the requested ports.
+  This also applies without a volume.
 - `Observe` reads, in the running container, the listening TCP sockets of its
   `ceph-mon` process from `/proc`: they must be exactly the created ports on
   the public address.
@@ -302,6 +306,11 @@ the join recipe, with the live mon. key and monmap, so it needs no bootstrap
 environment. Once the old container is gone, MON a is marked terminated and the
 new generation is kept in the roster under the name `a`, so listing, handle
 checks, `Remove` and `Terminate` treat it like an added MON.
+
+After an individual `Reopen` or `Replace`, the surviving quorum can still name the stopped generation.
+The control container reads `mon_status` through the new generation's admin socket until it reports itself in quorum as leader or peon.
+The fixture then confirms membership with `quorum_status` before refreshing the configuration.
+Other members may rejoin later.
 
 A permanent removal retires the store after the membership and the container
 are gone: the record is forgotten only when the volume removal succeeded, and a

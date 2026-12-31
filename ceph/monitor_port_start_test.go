@@ -74,17 +74,24 @@ func TestStartMonitorRetryingPortsRetriesOnlyALostPortRace(t *testing.T) {
 	}
 	c := &Container{}
 	attempts := 0
+	first, second := conflicted(), conflicted()
 	ctr, err := c.startMonitorRetryingPorts(t.Context(), monitorPortStart{
 		host: true,
 		attempt: func(context.Context) (testcontainers.Container, bool, error) {
 			attempts++
-			if attempts < 3 {
-				return conflicted(), true, startErr
+			if attempts == 1 {
+				return first, true, startErr
+			}
+			if attempts == 2 {
+				return second, true, startErr
 			}
 			return other, false, nil
 		},
-		discard: func(context.Context, testcontainers.Container) (testcontainers.Container, error) { return nil, nil },
+		discard: terminateLostPortsMonitor,
 	})
+	if first.terminations != 1 || second.terminations != 1 || other.terminations != 0 {
+		t.Fatal("a retry without a volume must discard only the conflicted containers")
+	}
 	if err != nil || ctr != other || attempts != 3 {
 		t.Fatalf("a retried start = %v, %v after %d attempts", ctr, err, attempts)
 	}

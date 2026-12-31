@@ -118,11 +118,31 @@ func (c *Container) replaceMonitor(ctx context.Context, handle *MonitorContainer
 	if err != nil {
 		return next, err
 	}
+	return t.finishMonitorRejoin(ctx, next, "did not rejoin the quorum")
+}
+
+// finishMonitorRejoin confirms the generation published by Reopen or Replace.
+// The caller holds c.mu and supplies the original startup deadline.
+func (t monitorTopology) finishMonitorRejoin(ctx context.Context, next *MonitorContainer, failure string) (*MonitorContainer, error) {
+	name := next.DaemonName
+	_, fsid, err := t.bootstrap.confirmedTemplate()
+	if err != nil {
+		return next, err
+	}
 	if err := clusterutil.Poll(ctx, func() (bool, error) {
-		status, err := daemonMaps{c.conn()}.quorum(ctx)
-		return slices.Contains(status.QuorumNames, name), err
+		// Survivors can still name the old generation until the next
+		// election. Only the new process can answer on the cleared socket.
+		local, err := t.localMonitorStatus(ctx, name, fsid)
+		if err != nil {
+			return false, err
+		}
+		if (local.State != "leader" && local.State != "peon") || !slices.Contains(local.QuorumNames, name) {
+			return false, nil
+		}
+		status, err := daemonMaps{t.conn}.quorum(ctx)
+		return status.MonMap.FSID == fsid && slices.Contains(status.QuorumNames, name), err
 	}); err != nil {
-		return next, fmt.Errorf("monitor %s did not rejoin the quorum: %w", name, err)
+		return next, fmt.Errorf("monitor %s %s: %w", name, failure, err)
 	}
 	return next, t.refreshMonitorConfig(ctx)
 }

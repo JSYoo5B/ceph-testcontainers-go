@@ -463,6 +463,7 @@ type monitorLifecycleControl struct {
 	dropCopy               bool
 	config                 []byte
 	quorumReads            int
+	localStatus            func(socket string) (string, error)
 	quorumHook             func(context.Context, int) error
 	removalErr             error
 	removalReply           string
@@ -506,6 +507,13 @@ func (control *monitorLifecycleControl) exec(ctx context.Context, args []string)
 	if len(args) == 10 && args[2] == supervised.Script && args[9] == "mon_status" {
 		// A local peer can still report the old map during an election.
 		reply := `{"name":"a","rank":0,"state":"leader","election_epoch":12,"quorum":[0,2],"monmap":{"fsid":"` + clientMonitorFSID + `","epoch":3,"mons":[{"name":"a","rank":0},{"name":"b","rank":1},{"name":"c","rank":2}]}}`
+		if control.localStatus != nil {
+			var err error
+			reply, err = control.localStatus(args[8])
+			if err != nil {
+				return 0, nil, err
+			}
+		}
 		return 0, bytes.NewReader(monitorQuorumTestResult([]byte(reply), nil, 0, false, false)), nil
 	}
 	call := strings.Join(monitorQuorumTestModuleArgs(args), " ")
@@ -866,4 +874,65 @@ func TestMonitorRemovalWaitsForSurvivorElectionBeforeDispatch(t *testing.T) {
 			t.Fatalf("retry after election: %v", err)
 		}
 	})
+}
+
+// Survivors can still name the old generation throughout the restart. Exercise
+// the completion step of both operations after they publish the new handle.
+func TestMonitorRejoinRequiresTheNewGeneration(t *testing.T) {
+	for _, tc := range []struct {
+		name, failure, joined string
+	}{
+		{"Reopen", "did not rejoin quorum", "peon"},
+		{"Replace", "did not rejoin the quorum", "leader"},
+	} {
+		for _, scenario := range []string{"joined", "still probing", "absent locally", "absent from cluster"} {
+			t.Run(tc.name+"/"+scenario, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					control := &monitorLifecycleControl{members: []string{"a", "b", "c"}, quorum: []string{"a", "b", "c"}}
+					c := monitorLifecycleFixture(control)
+					c.controlPlane.handle = control
+					next := &MonitorContainer{DaemonName: "b", owner: c, Container: control}
+					c.members.roster.addMonitor("b", next)
+					if scenario == "absent from cluster" {
+						control.quorum = []string{"a", "c"}
+					}
+					states := []string{"probing", "electing", tc.joined}
+					socketReady := false
+					joined := false
+					control.localStatus = func(socket string) (string, error) {
+						if socket != adminSocketPath("mon.b") {
+							t.Fatalf("wrong socket %q", socket)
+						}
+						if !socketReady {
+							socketReady = true
+							return "", errors.New("admin socket unavailable")
+						}
+						state := states[0]
+						if len(states) > 1 && scenario != "still probing" {
+							states = states[1:]
+						}
+						quorum := "[0,1,2]"
+						if scenario == "absent locally" || state == "probing" {
+							quorum = "[0,2]"
+						}
+						joined = state == tc.joined && quorum == "[0,1,2]"
+						return `{"name":"b","rank":1,"state":"` + state + `","election_epoch":14,"quorum":` + quorum + `,"monmap":{"fsid":"` + clientMonitorFSID + `","epoch":3,"mons":[{"name":"a","rank":0},{"name":"b","rank":1},{"name":"c","rank":2}]}}`, nil
+					}
+					ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+					defer cancel()
+					got, err := c.monitorTopology().finishMonitorRejoin(ctx, next, tc.failure)
+					if got != next || c.members.roster.monitor("b") != next {
+						t.Fatal("lost the new handle")
+					}
+					if scenario == "joined" {
+						if err != nil || !joined || control.copies == 0 {
+							t.Fatalf("rejoin returned with local state %s, joined=%t, err=%v", states[0], joined, err)
+						}
+					} else if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), tc.failure) || control.copies != 0 {
+						t.Fatalf("unconfirmed rejoin refreshed %d configurations, err=%v", control.copies, err)
+					}
+				})
+			})
+		}
+	}
 }

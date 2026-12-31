@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/internal/monstore"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/cephconf"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/testcontainers/testcontainers-go"
@@ -273,13 +275,13 @@ func joinRefusal(ctx context.Context, name string, ctr testcontainers.Container,
 	return err
 }
 
-// monitorSocketReady is the ready check of a joining MON: its admin socket.
+// monitorSocketReady checks the admin socket on a bridge and after a store start.
 func monitorSocketReady(name string) []string {
 	return []string{"test", "-S", adminSocketPath("mon." + name)}
 }
 
 // monitorJoinOptions is the container recipe of a joining MON: the join
-// script with the configuration, key and monmap, its socket wait, and either
+// script with the configuration, key and monmap, its readiness check, and either
 // the reserved host ports (created, not started) or the kept bridge address.
 // ports is nil on a bridge. The caller holds Container.mu.
 func (c *Container) monitorJoinOptions(join monitorJoin, ports []int) []testcontainers.ContainerCustomizer {
@@ -287,13 +289,17 @@ func (c *Container) monitorJoinOptions(join monitorJoin, ports []int) []testcont
 		testcontainers.WithEntrypoint("/bin/sh", "/tc/mon-join.sh"), testcontainers.WithCmd(),
 		testcontainers.WithEnv(c.settings.monitorJoinEnvironment(join.name)),
 		testcontainers.WithFiles(scriptFile("mon-join"), textFile("/etc/ceph/ceph.conf", join.config, 0o644),
-			textFile("/etc/ceph/mon.keyring", join.key, 0o600), textFile("/tc/monmap", join.monmap, 0o600)),
-		testcontainers.WithWaitStrategy(wait.ForExec(monitorSocketReady(join.name)).WithStartupTimeout(c.settings.startupTimeout))}
+			textFile("/etc/ceph/mon.keyring", join.key, 0o600), textFile("/tc/monmap", join.monmap, 0o600))}
 	if ports != nil {
+		// The admin socket appears before the store opens. Wait for bind
+		// here so a conflict still fails Start while the store is fresh.
+		ready := []string{"python3", "-I", "-c", monstore.ListenersReadyScript, strconv.Itoa(len(ports))}
+		opts = append(opts, testcontainers.WithWaitStrategyAndDeadline(c.settings.startupTimeout, wait.ForExec(ready).WithStartupTimeout(c.settings.startupTimeout)))
 		portEnv := c.settings.monitorPortEnvironment(ports)
 		portEnv["CEPH_PUBLIC_ADDRESS"] = c.staticFacts().PublicAddress
 		opts = append(opts, testcontainers.WithNoStart(), testcontainers.WithEnv(portEnv))
 	} else {
+		opts = append(opts, testcontainers.WithWaitStrategy(wait.ForExec(monitorSocketReady(join.name)).WithStartupTimeout(c.settings.startupTimeout)))
 		opts = append(opts, c.nets.keepMonitorAddress(c.staticFacts().NetworkName, join.name))
 		if join.endpoint != nil {
 			opts = append(opts, join.endpoint)

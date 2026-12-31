@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 )
 
 // MonitorLocalStatus is one monitor's view at the time of mon_status.
@@ -72,6 +74,20 @@ func (m *MonitorContainer) LocalStatus(ctx context.Context) (MonitorLocalStatus,
 	}
 	status.Generation = before
 	return status, nil
+}
+
+// localMonitorStatus reads the shared socket through the control container.
+// The caller holds the topology lock, so it cannot call LocalStatus.
+func (t monitorTopology) localMonitorStatus(ctx context.Context, name, fsid string) (MonitorLocalStatus, error) {
+	result, err := supervised.Command(ctx, t.conn.cliContainer(), "monitor local status", monitorQuorumProcessTimeout,
+		adminSocketStdoutLimit, adminSocketStderrLimit, "ceph", "--admin-daemon", adminSocketPath("mon."+name), "mon_status")
+	if err != nil {
+		return MonitorLocalStatus{}, err
+	}
+	if result.ExitCode != 0 {
+		return MonitorLocalStatus{}, fmt.Errorf("mon_status: %w", nativeFailure("ceph", result.ExitCode, result.Stdout, result.Stderr))
+	}
+	return decodeMonitorLocalStatus(result.Stdout, name, fsid)
 }
 
 func decodeMonitorLocalStatus(data []byte, name, fsid string) (MonitorLocalStatus, error) {

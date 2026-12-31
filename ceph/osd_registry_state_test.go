@@ -229,6 +229,7 @@ var osdRegistryCallers = map[string]stateCaller{
 	"Owns":                             {"hook", nil},
 	"refreshMonitorConfigAfterRemoval": {"holds", nil},
 	"retireMonitor":                    {"holds", nil},
+	"finishMonitorRejoin":              {"holds", nil},
 	"refreshMonitorConfig":             {"holds", nil},
 	"removalOSDMutation":               {"holds", nil},
 	"waitOSDRemoval":                   {"holds", nil},
