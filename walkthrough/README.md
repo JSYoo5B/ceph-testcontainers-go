@@ -275,3 +275,200 @@ To go further:
 
 - [OSD availability, relocation and placement](../docs/best-practices/fault-osd.md) covers longer outages, frozen OSDs and slow OSDs.
 - [Host network and native clients](../docs/guides/host-network.md#connecting-from-the-test-process) explains the connection settings.
+
+## Walkthroughs with availability zones
+
+The walkthroughs below spread one Ceph cluster over several availability zones and take a zone away, or make the path to it slow.
+The zones are logical: every daemon is a container on your one Docker engine, and one router container per zone forwards what leaves that zone.
+A fault acts on these routers or on the daemons of one zone.
+
+```text
+one Docker engine
+  zone a: mon, mgr, osd, [client] -- router a --+
+  zone b: mon, osd, [client] ------- router b --+-- shared bridges
+  zone c: mon, osd, [client] ------- router c --+
+```
+
+The application is a small go-ceph program in the `client` directory of each walkthrough.
+It runs in a container that belongs to a zone, because a process on the Docker host would reach the daemons without crossing a zone boundary and miss the fault.
+Put your own code in `client/main.go`, at the comment `Your application code goes here`.
+
+You need:
+
+- A Docker engine with IPv4 bridge networks on a Linux kernel that has the `netem` packet scheduler.
+  Host networking and IPv6 do not work with zones.
+- Permission to start containers with the `NET_ADMIN` capability, which the routers and their helpers use.
+- About 2 GB of free memory.
+  In our runs each test used about 1 GB at its peak.
+- Internet access for the first run.
+  The test builds the client from [client.Dockerfile](client.Dockerfile), which downloads Go, the Ceph headers and go-ceph.
+  Your machine needs neither cgo nor the Ceph libraries, unlike for the go-ceph walkthroughs above.
+
+We ran these tests on Linux with Docker Engine, not on Docker Desktop.
+
+Pull the images first, in addition to the Ceph image above:
+
+```sh
+docker pull ghcr.io/jsyoo5b/ceph-testcontainers-netem:v1
+docker pull golang:1.26
+```
+
+Each test takes a few minutes, most of it Ceph noticing the fault and recovering from it.
+The client images stay on the engine so that the next run starts faster.
+`docker rmi` removes them; their names start with `ceph-walkthrough-`.
+
+The zones share a kernel, a disk and a CPU pool.
+These tests show how Ceph and your service react to a lost network or lost processes, not how they perform across real data centers or survive a lost disk.
+[Limits of one Docker engine](../docs/guides/regional-zones.md#limits-of-one-docker-engine) has the details.
+
+### Write while a zone is isolated
+
+[zoneisolation/isolation_test.go](zoneisolation/isolation_test.go) keeps three copies of an object in zones a, b and c, then cuts zone c off while its daemons keep running.
+It waits until the monitors in a and b have quorum and the placement group serves I/O with two copies.
+Then a client in zone b writes a new value and reads it back, before the network returns.
+After the restoration, a new client in zone c reads the same value.
+
+```sh
+go test -v -count=1 -timeout 30m ./zoneisolation
+```
+
+The test passes when the output contains lines like these.
+Times, OSDs and the placement group can differ:
+
+```text
+zone c is cut off, its daemons are still running
+after 28s: monitors [a b] have quorum, PG 2.1 is active+undersized+degraded on OSDs [0 1]
+zone b wrote and read "shipped" in 186ms while zone c was cut off
+zone c reads "shipped" after it rejoined
+--- PASS: TestWriteDuringZoneIsolation
+```
+
+The first time is how long Ceph took to notice the fault.
+A write sent during that time waits, so the test measures it separately from the write.
+
+To see it fail, change `majority` to `minority` in the write of `during`.
+The client in the isolated zone reaches only one of three monitors, and the test reports `write during the isolation`.
+
+The last read shows that the value is visible from zone c.
+It does not show that the copy in zone c served it, because Ceph normally reads from the primary OSD, wherever that is.
+
+To go further:
+
+- [Whole-zone faults](../docs/guides/regional-zones.md#distributed-control-daemons-and-whole-zone-faults) describes isolation, pauses and crashes.
+- [Expected Ceph behavior](../docs/guides/regional-zones.md#expected-ceph-behavior) explains when Ceph marks an OSD down.
+
+### Start a new worker after a zone crash
+
+[zonecrash/crash_test.go](zonecrash/crash_test.go) finds the zone of the active manager and kills the monitor, the manager and the OSD in it.
+A worker that is already running has a map of the cluster in memory, but a new one starts with only its configuration file and key.
+The test starts a new worker in a surviving zone and requires it to authenticate, read an old record and write a new one while the zone is down.
+
+```sh
+go test -v -count=1 -timeout 30m ./zonecrash
+```
+
+The test passes when the output contains lines like these.
+The crashed zone and the times can differ:
+
+```text
+stopped: mgr.a, mon.a, osd.0
+16s after the crash: monitors [b c] have quorum
+29s after the crash: new worker authenticated, read job-1=queued, wrote job-2
+46s after the crash: mgr.b is active, available: true
+zone a is back: monitors [a b c] have quorum and both records are intact
+--- PASS: TestReconnectAfterZoneCrash
+```
+
+Each line depends on something else.
+Authentication needs a monitor quorum, and records need enough OSDs.
+Neither needs the manager, so the new worker is tested without waiting for the takeover.
+
+To see it fail, change `MinSize: 2` to `MinSize: 3`.
+Two remaining copies are then not enough for I/O, and the test reports `new session during the outage`.
+
+The crash kills processes and keeps their storage, like a host that loses its containers but not its disks.
+
+To go further:
+
+- [Whole-zone faults](../docs/guides/regional-zones.md#distributed-control-daemons-and-whole-zone-faults) explains the crash and the restoration.
+
+### Find the zone that served an RBD read
+
+[rbdlocality/locality_test.go](rbdlocality/locality_test.go) puts a client in one zone and the primary OSD of its volume in the other, with a replica next to the client.
+It delays everything that leaves the client's zone for the address of the remote OSD by 100 ms, including what the local OSD sends there.
+Then it reads the volume twice, with the read policies `default` and `localize`.
+Both reads return the same bytes.
+To tell them apart, the test looks in the OSD logs for the successful reply that names the volume's data object.
+If no OSD logged one, the test fails instead of guessing from the elapsed time.
+
+```sh
+go test -v -count=1 -timeout 30m ./rbdlocality
+```
+
+The test passes when the output contains lines like these.
+The OSDs, zones and times can differ:
+
+```text
+round trip: 43µs to the local OSD, 100.288ms to the remote OSD
+policy default : osd.1 in zone b served the read (1.896s in all)
+policy localize: osd.0 in zone a served the read (1.787s in all)
+--- PASS: TestLocalizedRead
+```
+
+The total times include starting the client and opening the volume, which also uses the remote OSD.
+They are close to each other even though the reads took different paths.
+
+To see it fail, delete the line that sets `crush_location` in [rbdlocality/client/main.go](rbdlocality/client/main.go).
+Ceph then does not know where the client is, the primary serves both reads, and the test reports `policy localize was served by`.
+
+A replica can also send a read to the primary when it does not know yet that the last write is complete everywhere.
+It learns that from the next write to the same placement group, so the test makes one before it reads.
+
+To go further:
+
+- [Zone topology](../docs/guides/regional-zones.md#topology) covers placement and replica reads.
+- [Faults at the boundary](../docs/guides/regional-zones.md#faults-at-the-boundary) covers delays between zones.
+
+### Write during a stretch cluster site outage
+
+[stretch/stretch_test.go](stretch/stretch_test.go) starts a Ceph stretch cluster, which is built to lose one of two data sites.
+East and west have a monitor, two OSD hosts and two copies of every object each.
+The zone `witness` has only the tiebreaker monitor, the managers and no data.
+
+```text
+zone east:    mon.a, 2 OSD hosts, [client] -+
+zone west:    mon.b, 2 OSD hosts, [client] -+-- one router per zone
+zone witness: mon.c (tiebreaker), 2 mgr ----+
+```
+
+The test cuts west off and waits for Ceph's degraded stretch mode.
+A client in east then reads the old record and commits a new one.
+After west has returned and recovered, a client there reads both.
+
+```sh
+go test -v -count=1 -timeout 30m ./stretch
+```
+
+The test passes when the output contains lines like these.
+The time can differ:
+
+```text
+healthy: degraded false, pool size 4, min_size 2
+Ceph gave up on zone west after 29s
+site lost: degraded true, pool size 4, min_size 1
+zone east read entry-1 and wrote entry-2 without zone west
+site returned: degraded false, pool size 4, min_size 2
+zone west reads both records
+--- PASS: TestWriteDuringSiteOutage
+```
+
+A monitor quorum alone does not allow writes.
+Until Ceph enters the degraded mode and lowers `min_size`, I/O can stall, so your service has to tolerate an interruption of about that length.
+The end of the degraded mode is not the end of recovery either, and the test waits for both.
+
+To see it fail, change `surviving` to `returning` in the write of `entry-2`.
+The client in the lost site cannot reach a quorum, and the test reports `write during the outage`.
+
+To go further:
+
+- [Stretch mode](../docs/guides/regional-zones.md#stretch-mode) lists the layout rules and the stages of an outage.

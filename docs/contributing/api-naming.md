@@ -73,8 +73,9 @@ regeneration command never edits a receipt.
 
 The public package list is discovered: every directory outside `internal`,
 `testdata`, `vendor` and hidden directories with a non-test Go source is a
-public package and needs a catalogue directory with all three files. A catalogue
-directory without a package fails as well.
+public package and needs a catalogue directory with all three files. Nested
+modules, such as `walkthrough`, are not part of the library and are skipped. A
+catalogue directory without a package fails as well.
 
 ## Purpose before naming
 
