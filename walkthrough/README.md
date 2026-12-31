@@ -50,6 +50,115 @@ To go further:
 - [S3 and Swift clients](../docs/best-practices/rgw-clients.md) covers several users, several gateways and TLS.
 - [Object gateways](../docs/guides/rgw.md) describes the whole `rgw` package.
 
+## Refuse an overwrite by another S3 user
+
+[s3access/overwrite_test.go](s3access/overwrite_test.go) gives two S3 users a client each.
+The owner stores an object in a private bucket, and the other user tries to replace it with different content of the same length.
+The test accepts only `AccessDenied` as the answer, then reads the object as its owner and compares every byte.
+It also asks Ceph whether the bucket is still the same one and holds one object of the original size.
+
+It has the same requirements as the upload above.
+
+```sh
+go test -v -count=1 ./s3access
+```
+
+The test passes when the output contains these lines:
+
+```text
+the gateway refused the overwrite: AccessDenied
+the owner still reads the original bytes
+Ceph reports 1 object, 30 bytes in bucket "invoices"
+--- PASS: TestUnauthorizedOverwrite
+```
+
+To see it fail, change `other.PutObject` to `owner.PutObject` below `Your application code goes here`.
+The overwrite then succeeds, and the test reports `the other user overwrote the owner's object`.
+
+The object count and size are the same before and after a successful overwrite of the same length.
+Only the comparison of the content can detect it.
+
+To go further:
+
+- [S3 and Swift clients](../docs/best-practices/rgw-clients.md) covers more users, bucket policies and TLS.
+- [Checking gateway state](../docs/guides/rgw-expect.md#one-bucket) explains the bucket check and its mismatches.
+
+## Read stale data from a second S3 zone
+
+[s3replication/stale_test.go](s3replication/stale_test.go) joins two Ceph clusters into one S3 service with the zones `east` and `west`, and uploads a file that is copied to both.
+It then cuts only the link between the zones and uploads a new version of the same length in `east`.
+Both endpoints still answer, but `west` returns the old content without an error.
+At the end the test restores the link and waits until `west` returns the new version.
+
+In addition to the requirements above, this test needs:
+
+- Docker bridge networks, the default of the library.
+  The link between the zones cannot be cut in host network mode.
+- Room for two Ceph clusters at the same time.
+  On Docker Desktop, start with the 16 GiB of the [`ci-parity` profile](../docs/guides/desktop-setup.md#example-workloads).
+
+Starting both clusters and joining the zones takes a few minutes, so the command raises Go's time limit:
+
+```sh
+go test -v -count=1 -timeout 20m ./s3replication
+```
+
+The test passes when the output contains these lines:
+
+```text
+both zones have v1: "disk: 100 EUR\n"
+link down: east returns "disk: 120 EUR\n", west still returns "disk: 100 EUR\n"
+link restored: west returns "disk: 120 EUR\n"
+--- PASS: TestStaleRead
+```
+
+To see it fail, change `get(west)` to `get(east)` below `Your application code goes here`.
+The read then returns the new version, and the test reports `want the stale "disk: 100 EUR\n"`.
+
+To go further:
+
+- [Interrupt replication between zones](../docs/best-practices/rgw-multisite.md#interrupt-replication-between-zones) explains the interruption and the sync lease that the test extends.
+- [RGW multisite](../docs/guides/rgw-multisite.md) describes the whole `rgw/multisite` package.
+
+## Recover S3 events after a webhook outage
+
+[s3notifications/webhook_test.go](s3notifications/webhook_test.go) runs a webhook inside the test and subscribes it to new objects in a bucket.
+It uploads an object while the webhook is offline and finds the event waiting in the gateway's persistent queue.
+It then brings the webhook back, without another upload, and checks both sides: the webhook handled the event, and the queue is empty again.
+
+In addition to the requirements of the upload, this test needs:
+
+- A Docker bridge network, the default of the library.
+  Testcontainers forwards the webhook's port from the test into that network through a small helper container, whose image it pulls on the first run.
+- Ceph 18.2.5 or later, if you change the image.
+  Earlier releases cannot list the events in the queue.
+
+```sh
+go test -v -count=1 ./s3notifications
+```
+
+The test passes when the output contains these lines:
+
+```text
+webhook offline: the upload succeeded and RGW holds its event
+webhook online: the handler has the event
+RGW's queue is empty again
+--- PASS: TestWebhookOutage
+```
+
+To see it fail, change `range body.Records` to `range body.Records[1:]`.
+The webhook then confirms the event but skips it, and the test reports `the webhook did not handle the event, and RGW still holds 0 events`.
+
+RGW's queue is empty in that failure because the webhook answered with success.
+Events also leave the queue when they expire or run out of retries.
+An empty queue alone therefore does not prove that your handler did its work.
+RGW can also deliver an event more than once, for example when the answer of the webhook is lost, so the handler should tolerate duplicates.
+
+To go further:
+
+- [Persistent notification queues](../docs/guides/rgw-notification.md) explains what the queue shows and what each Ceph release supports.
+- [Lifecycle policies and bucket notifications](../docs/best-practices/rgw-events.md#pending-notifications-in-a-persistent-queue) covers event filters, Kafka and RabbitMQ.
+
 ## Walkthroughs with go-ceph
 
 The walkthroughs below use [go-ceph](https://github.com/ceph/go-ceph), which calls the native Ceph client libraries from the test process.
