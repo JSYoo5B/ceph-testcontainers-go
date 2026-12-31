@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"unicode"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/testcontainers/testcontainers-go"
 )
 
@@ -78,7 +78,7 @@ func resolveDaemonOptions(configs []DaemonOptions) (DaemonOptions, error) {
 		if resolved.imageSet {
 			return DaemonOptions{}, invalidRequest("daemon image set by more than one DaemonOptions")
 		}
-		if err := validateImageReference(config.image); err != nil {
+		if err := clusterutil.ValidateImageReference(config.image); err != nil {
 			return DaemonOptions{}, invalid(fmt.Errorf("daemon options %d: %w", i, err))
 		}
 		resolved = config
@@ -177,29 +177,13 @@ func (d *DetachedOSD) Image() string {
 
 // validateImageField validates the image reference of one option field
 // named field. A blank value keeps the refusal it always had; any other
-// value passes validateImageReference.
+// value passes clusterutil.ValidateImageReference.
 func validateImageField(field, image string) error {
 	if strings.TrimSpace(image) == "" {
 		return fmt.Errorf("%s must not be blank", field)
 	}
-	if err := validateImageReference(image); err != nil {
+	if err := clusterutil.ValidateImageReference(image); err != nil {
 		return fmt.Errorf("%s: %w", field, err)
-	}
-	return nil
-}
-
-// validateImageReference is the one validation of an image reference: every
-// image field of ImageSet, ImageOptions, ZoneConfig, ClockConfig,
-// DaemonOptions and OSDOptions passes it before Run or the operation creates
-// anything. A reference with whitespace or a control character is not a
-// valid Docker reference and would fail only after networks exist. Each
-// caller names the image in its error.
-func validateImageReference(image string) error {
-	if image == "" {
-		return fmt.Errorf("image reference must not be empty")
-	}
-	if strings.ContainsFunc(image, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
-		return fmt.Errorf("image reference must not contain whitespace or control characters")
 	}
 	return nil
 }

@@ -2,6 +2,8 @@ package ceph
 
 import (
 	"fmt"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 )
 
 // ImageSet selects the roles runtime contract. All explicitly supplies every
@@ -39,7 +41,7 @@ func (s ImageSet) normalized() (ImageSet, error) {
 		if role.image == "" {
 			continue
 		}
-		if err := validateImageReference(role.image); err != nil {
+		if err := clusterutil.ValidateImageReference(role.image); err != nil {
 			return s, fmt.Errorf("%s image: %w", role.name, err)
 		}
 	}
