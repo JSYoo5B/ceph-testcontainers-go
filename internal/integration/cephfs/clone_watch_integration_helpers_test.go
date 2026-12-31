@@ -2,7 +2,6 @@ package cephfs_test
 
 import (
 	"context"
-	"slices"
 	"testing"
 	"time"
 
@@ -87,10 +86,7 @@ func testCephFSCloneWatch(t *testing.T) {
 	if err := harness.ObserveCluster(cluster).WaitForClean(ctx); err != nil {
 		t.Fatal(err)
 	}
-	group, err := subvolume.CreateGroup(ctx, fs, subvolume.GroupConfig{Name: "restores"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	group := createGroupIfSupported(t, ctx, cluster, fs, subvolume.GroupConfig{Name: "restores"})
 	source, err := subvolume.Create(ctx, fs, subvolume.Config{Name: "source", SizeBytes: 8 << 20, NamespaceIsolated: true})
 	if err != nil {
 		t.Fatal(err)
@@ -107,7 +103,7 @@ func testCephFSCloneWatch(t *testing.T) {
 	cephFSSnapshotIO(t, ctx, client, filesystem, source.Path, snapshot.Path, "update-source", sourceInfo.DataPool, sourceInfo.PoolNamespace, 8<<20)
 
 	delay := setCloneDelay(t, ctx, cluster, 60)
-	held, err := snapshot.Clone(ctx, subvolume.CloneConfig{Name: "held", GroupName: group.Name})
+	held, err := snapshot.Clone(ctx, subvolume.CloneConfig{Name: "held", GroupName: groupNameOf(group)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +139,7 @@ func testCephFSCloneWatch(t *testing.T) {
 	// the cancellation meets a clone that has not copied, and the snapshot
 	// still protects it while the watch runs.
 	info, err := subvolume.SnapshotInfo(ctx, fs, source.Name, source.GroupName, snapshot.Name)
-	if err != nil || !slices.Contains(info.PendingClones, subvolume.SnapshotPendingClone{Name: held.Name, GroupName: held.GroupName}) {
+	if err != nil || !snapshotProtectsClone(t, ctx, cluster, info, held) {
 		t.Fatalf("pending clone not protected by its snapshot: %+v %v", info, err)
 	}
 	if err := held.Cancel(ctx); err != nil {
@@ -188,7 +184,7 @@ func testCephFSCloneWatch(t *testing.T) {
 
 	// Without a delay the clone may already be complete at the baseline, which
 	// is then the only event.
-	copied, err := snapshot.Clone(ctx, subvolume.CloneConfig{Name: "copied", GroupName: group.Name})
+	copied, err := snapshot.Clone(ctx, subvolume.CloneConfig{Name: "copied", GroupName: groupNameOf(group)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,8 +218,10 @@ func testCephFSCloneWatch(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := group.Remove(ctx); err != nil {
-		t.Fatal(err)
+	if group != nil {
+		if err := group.Remove(ctx); err != nil {
+			t.Fatal(err)
+		}
 	}
 	t.Logf("native clone watch: held baseline pending -> canceled -> watch ended; copied -> complete -> watch ended; %d gaps, held watch ran %v at a %v interval", gaps, heldElapsed.Round(time.Second), interval)
 }

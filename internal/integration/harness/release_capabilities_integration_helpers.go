@@ -156,6 +156,12 @@ const (
 	// later: it reports a subvolume group's metadata and names a snapshot's
 	// pending clones. One module change added both.
 	CapabilityCephFSGroupInfo capabilityID = "fs subvolumegroup info"
+	// CapabilityCephFSCustomMetadata is the custom metadata of subvolumes
+	// and their snapshots, which Quincy has from 17.2.1 on.
+	CapabilityCephFSCustomMetadata capabilityID = "fs subvolume metadata"
+	// CapabilityCephFSCloneFailure is the errno and message in the status
+	// of a failed clone. Quincy 17.2.0 reports only the failed state.
+	CapabilityCephFSCloneFailure capabilityID = "clone failure details"
 	// CapabilityCephFSScheduleMonths is a snap_schedule module that reads m
 	// as minutes and M as months. An older one swaps them and has no repeat
 	// in months or years.
@@ -509,6 +515,16 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 		Releases: map[int]bool{19: true, 20: true, 21: true},
 		Observed: reefAll().quincyFrom(4),
 		refusal:  "active MGR does not list fs subvolumegroup info",
+	},
+	CapabilityCephFSCustomMetadata: {
+		ID:       CapabilityCephFSCustomMetadata,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: reefAll().quincyFrom(1),
+	},
+	CapabilityCephFSCloneFailure: {
+		ID:       CapabilityCephFSCloneFailure,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: reefAll().quincyFrom(1),
 	},
 	CapabilityCephFSScheduleMonths: {
 		ID:       CapabilityCephFSScheduleMonths,

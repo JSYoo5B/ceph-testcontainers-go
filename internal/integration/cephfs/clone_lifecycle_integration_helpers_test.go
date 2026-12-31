@@ -17,14 +17,6 @@ func testCephFSCloneCancellationAndPartialCleanup(t *testing.T, host bool) {
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Minute)
 	defer cancel()
 	const filesystem = "clone-lifecycle"
-	partialID := harness.CloneTimelineIdentity{Filesystem: filesystem, Group: "restores", Name: "partial", Incarnation: 1}
-	replacementID := harness.CloneTimelineIdentity{Filesystem: filesystem, Group: "restores", Name: "partial", Incarnation: 2}
-	faultedID := harness.CloneTimelineIdentity{Filesystem: filesystem, Group: "restores", Name: "faulted", Incarnation: 1}
-	timeline := harness.NewCloneTimeline("cephfs-clone-cancellation-and-partial-cleanup",
-		harness.CloneTimelineClone{Identity: partialID, Expect: []string{harness.CloneTimelineSubmit, harness.CloneTimelinePending, harness.CloneTimelineCancelSetup, harness.CloneTimelineTerminal, harness.CloneTimelineSourceRelease, harness.CloneTimelineDataCheck, harness.CloneTimelineCleanup, harness.CloneTimelineDelayRestore}},
-		harness.CloneTimelineClone{Identity: replacementID, Expect: []string{harness.CloneTimelineSubmit, harness.CloneTimelineTerminal, harness.CloneTimelineDataCheck, harness.CloneTimelineFinalDataCheck, harness.CloneTimelineCleanup}},
-		harness.CloneTimelineClone{Identity: faultedID, Expect: []string{harness.CloneTimelineSubmit, harness.CloneTimelineCollisionSetup, harness.CloneTimelineDelayRestore, harness.CloneTimelineTerminal, harness.CloneTimelineSourceRelease, harness.CloneTimelineDataCheck, harness.CloneTimelineCleanup}})
-	defer timeline.Emit(t)
 	options := []testcontainers.ContainerCustomizer{ceph.WithOSDStorage(ceph.OSDStorage{}.WithBlockSize(1 << 30).WithStartupBenchmark(ceph.OSDBenchmarkSkip)), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)), cephfs.WithFilesystems(cephfs.Config{Name: filesystem})}
 	if host {
 		options = append(options, ceph.WithHostNetwork())
@@ -34,10 +26,16 @@ func testCephFSCloneCancellationAndPartialCleanup(t *testing.T, host bool) {
 	if err := harness.ObserveCluster(cluster).WaitForClean(ctx); err != nil {
 		t.Fatal(err)
 	}
-	group, err := subvolume.CreateGroup(ctx, fs, subvolume.GroupConfig{Name: "restores"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	group := createGroupIfSupported(t, ctx, cluster, fs, subvolume.GroupConfig{Name: "restores"})
+	groupName := groupNameOf(group)
+	partialID := harness.CloneTimelineIdentity{Filesystem: filesystem, Group: groupName, Name: "partial", Incarnation: 1}
+	replacementID := harness.CloneTimelineIdentity{Filesystem: filesystem, Group: groupName, Name: "partial", Incarnation: 2}
+	faultedID := harness.CloneTimelineIdentity{Filesystem: filesystem, Group: groupName, Name: "faulted", Incarnation: 1}
+	timeline := harness.NewCloneTimeline("cephfs-clone-cancellation-and-partial-cleanup",
+		harness.CloneTimelineClone{Identity: partialID, Expect: []string{harness.CloneTimelineSubmit, harness.CloneTimelinePending, harness.CloneTimelineCancelSetup, harness.CloneTimelineTerminal, harness.CloneTimelineSourceRelease, harness.CloneTimelineDataCheck, harness.CloneTimelineCleanup, harness.CloneTimelineDelayRestore}},
+		harness.CloneTimelineClone{Identity: replacementID, Expect: []string{harness.CloneTimelineSubmit, harness.CloneTimelineTerminal, harness.CloneTimelineDataCheck, harness.CloneTimelineFinalDataCheck, harness.CloneTimelineCleanup}},
+		harness.CloneTimelineClone{Identity: faultedID, Expect: []string{harness.CloneTimelineSubmit, harness.CloneTimelineCollisionSetup, harness.CloneTimelineDelayRestore, harness.CloneTimelineTerminal, harness.CloneTimelineSourceRelease, harness.CloneTimelineDataCheck, harness.CloneTimelineCleanup}})
+	defer timeline.Emit(t)
 	source, err := subvolume.Create(ctx, fs, subvolume.Config{Name: "source", SizeBytes: 8 << 20, NamespaceIsolated: true})
 	if err != nil {
 		t.Fatal(err)
@@ -58,7 +56,7 @@ func testCephFSCloneCancellationAndPartialCleanup(t *testing.T, host bool) {
 	// event when a new clone wakes its inner condition-variable loop.
 	delay := setCloneDelay(t, ctx, cluster, 30)
 	span := timeline.Begin(partialID, harness.CloneTimelineSubmit, delay.detail)
-	clone, err := snapshot.Clone(ctx, subvolume.CloneConfig{Name: "partial", GroupName: group.Name})
+	clone, err := snapshot.Clone(ctx, subvolume.CloneConfig{Name: "partial", GroupName: groupName})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,13 +67,13 @@ func testCephFSCloneCancellationAndPartialCleanup(t *testing.T, host bool) {
 		t.Fatalf("clone did not remain pending during native delay: %+v error=%v", status, err)
 	}
 	snapshotInfo, err := subvolume.SnapshotInfo(ctx, fs, source.Name, source.GroupName, snapshot.Name)
-	if err != nil || !snapshotInfo.HasPendingClones || !slices.Contains(snapshotInfo.PendingClones, subvolume.SnapshotPendingClone{Name: clone.Name, GroupName: clone.GroupName}) {
+	if err != nil || !snapshotProtectsClone(t, ctx, cluster, snapshotInfo, clone) {
 		t.Fatalf("source snapshot did not protect pending target: %+v error=%v", snapshotInfo, err)
 	}
 	if err := clone.RemovePartial(ctx); err == nil {
 		t.Fatal("fixture removed an active clone")
 	}
-	if _, err := cluster.Ceph(ctx, "fs", "subvolume", "rm", filesystem, clone.Name, "--group_name", clone.GroupName, "--force"); err == nil {
+	if _, err := cluster.Ceph(ctx, groupArgs("--group_name", clone.GroupName, "fs", "subvolume", "rm", filesystem, clone.Name, "--force")...); err == nil {
 		t.Fatal("native force removal accepted pending clone")
 	}
 	if err := snapshot.Remove(ctx); err == nil {
@@ -114,7 +112,7 @@ func testCephFSCloneCancellationAndPartialCleanup(t *testing.T, host bool) {
 	if err := (&copy).RemovePartial(ctx); err != nil {
 		t.Fatal(err)
 	}
-	names, err := subvolume.Names(ctx, fs, group.Name)
+	names, err := subvolume.Names(ctx, fs, groupName)
 	if err != nil || slices.Contains(names, clone.Name) {
 		t.Fatalf("partial cleanup did not confirm native logical absence: %v error=%v", names, err)
 	}
@@ -160,7 +158,7 @@ func testCephFSCloneCancellationAndPartialCleanup(t *testing.T, host bool) {
 	// source snapshot, target UUID, metadata or root inode/birth time.
 	failureDelay := setCloneDelay(t, ctx, cluster, 60)
 	span = timeline.Begin(faultedID, harness.CloneTimelineSubmit, failureDelay.detail)
-	failed, err := snapshot.Clone(ctx, subvolume.CloneConfig{Name: "faulted", GroupName: group.Name})
+	failed, err := snapshot.Clone(ctx, subvolume.CloneConfig{Name: "faulted", GroupName: groupName})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,9 +178,13 @@ func testCephFSCloneCancellationAndPartialCleanup(t *testing.T, host bool) {
 	if target, err := failed.Wait(ctx); err == nil || target != nil {
 		t.Fatal("faulted native clone was adopted as complete")
 	}
+	wantErrno := 0
+	if harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityCephFSCloneFailure) {
+		wantErrno = 21
+	}
 	status, err = failed.Status(ctx)
-	if err != nil || status.State != "failed" || status.FailureErrno != 21 {
-		t.Fatalf("target collision did not produce native EISDIR failure: %+v error=%v", status, err)
+	if err != nil || status.State != "failed" || status.FailureErrno != wantErrno {
+		t.Fatalf("target collision did not produce the native failure (want errno %d): %+v error=%v", wantErrno, status, err)
 	}
 	if err := failed.Cancel(ctx); err == nil {
 		t.Fatal("failed clone was treated as canceled")
@@ -228,8 +230,10 @@ func testCephFSCloneCancellationAndPartialCleanup(t *testing.T, host bool) {
 			t.Fatal(err)
 		}
 	}
-	if err := group.Remove(ctx); err != nil {
-		t.Fatal(err)
+	if group != nil {
+		if err := group.Remove(ctx); err != nil {
+			t.Fatal(err)
+		}
 	}
 	span.Ok()
 	if err := harness.ObserveCluster(cluster).WaitForClean(ctx); err != nil {
