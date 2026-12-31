@@ -787,8 +787,23 @@ func nativeScopeIn(ctx context.Context, g *gwbase.Core, target testcontainers.Co
 	if err != nil {
 		return nil, nil, err
 	}
-	if group["id"] != scope.GroupID || zone["id"] != scope.ZoneID || group["realm_id"] != scope.RealmID || zone["realm_id"] != scope.RealmID {
-		return nil, nil, servicehook.Invalid(errors.New("RGW native zone/zonegroup identities changed"))
+	var changed []string
+	for _, identity := range []struct {
+		name string
+		got  any
+		want string
+	}{{"zonegroup ID", group["id"], scope.GroupID}, {"zone ID", zone["id"], scope.ZoneID},
+		{"zonegroup realm ID", group["realm_id"], scope.RealmID}, {"zone realm ID", zone["realm_id"], scope.RealmID}} {
+		switch identity.got {
+		case identity.want:
+		case nil, "":
+			changed = append(changed, "no "+identity.name)
+		default:
+			changed = append(changed, "another "+identity.name)
+		}
+	}
+	if len(changed) > 0 {
+		return nil, nil, servicehook.Invalid(fmt.Errorf("RGW native zone/zonegroup identities changed: %s", strings.Join(changed, ", ")))
 	}
 	for _, list := range []struct {
 		values any
