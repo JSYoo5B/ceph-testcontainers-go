@@ -74,6 +74,33 @@ func TestCheckBaselineMGRModulesAcceptsTheEssentialContract(t *testing.T) {
 	}
 }
 
+// Quincy 17.2.5 prints last_failure_osd_epoch and active_clients inside
+// always_on_modules; 17.2.6 moved them out. The baseline is the same.
+func TestCheckBaselineMGRModulesReadsReleaseSetsAroundMisplacedFields(t *testing.T) {
+	nest := func(catalog []string) []byte {
+		var dump map[string]any
+		if err := json.Unmarshal(mgrDumpFixture(t, catalog, nil), &dump); err != nil {
+			t.Fatal(err)
+		}
+		sets := dump["always_on_modules"].(map[string]any)
+		sets["last_failure_osd_epoch"] = 5
+		sets["active_clients"] = []any{map[string]any{"addrvec": []any{map[string]any{"type": "v2", "addr": "192.0.2.1:0", "nonce": 7}}}}
+		data, err := json.Marshal(dump)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	got, err := harness.CheckBaselineMGRModules(nest(tentacleEssentialCatalog))
+	if err != nil || got.ActiveGID != 4130 || !got.Runnable["volumes"] || got.Runnable["active_clients"] {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+	missing := slices.DeleteFunc(slices.Clone(tentacleEssentialCatalog), func(s string) bool { return s == "progress" })
+	if got, err := harness.CheckBaselineMGRModules(nest(missing)); err == nil || !strings.Contains(err.Error(), "baseline manager module absent; stop for fixed image-policy classification: progress") {
+		t.Fatalf("got %+v, %v, want the absent always-on module", got, err)
+	}
+}
+
 func TestCheckBaselineMGRModulesRefusesAMissingOrBrokenModule(t *testing.T) {
 	without := func(name string) []string {
 		return slices.DeleteFunc(slices.Clone(tentacleEssentialCatalog), func(s string) bool { return s == name })
@@ -90,8 +117,15 @@ func TestCheckBaselineMGRModulesRefusesAMissingOrBrokenModule(t *testing.T) {
 		"always-on module cannot run": {mgrDumpFixture(t, tentacleEssentialCatalog, map[string]string{"progress": "No module named 'x'"}), "module=progress can_run=false"},
 		"shipped enabled module cannot run": {mgrDumpFixture(t, tentacleEssentialCatalog, map[string]string{"nfs": "No module named 'x'"}),
 			"module=nfs can_run=false"},
-		"not available":    {[]byte(`{"available":false,"active_gid":1,"modules":[],"always_on_modules":{"squid":["volumes"]},"available_modules":[]}`), "strict active MGR catalog unavailable"},
-		"no release sets":  {[]byte(`{"available":true,"active_gid":1,"modules":[],"always_on_modules":{},"available_modules":[]}`), "strict active MGR catalog unavailable"},
+		"not available":   {[]byte(`{"available":false,"active_gid":1,"modules":[],"always_on_modules":{"squid":["volumes"]},"available_modules":[]}`), "no available active MGR: available=false active_gid=1"},
+		"no active GID":   {[]byte(`{"available":true,"active_gid":0,"modules":[],"always_on_modules":{"squid":["volumes"]},"available_modules":[]}`), "no available active MGR: available=true active_gid=0"},
+		"no catalog":      {[]byte(`{"available":true,"active_gid":1,"modules":[],"always_on_modules":{"squid":["volumes"]}}`), "available_modules=false"},
+		"not JSON":        {[]byte(`mgr dump`), "decode mgr dump: "},
+		"no release sets": {[]byte(`{"available":true,"active_gid":1,"modules":[],"always_on_modules":{},"available_modules":[]}`), "mgr dump has no always-on release set"},
+		"only misplaced fields": {[]byte(`{"available":true,"active_gid":1,"modules":[],"always_on_modules":{"last_failure_osd_epoch":0,"active_clients":[]},"available_modules":[]}`),
+			"mgr dump has no always-on release set"},
+		"release set of another type": {[]byte(`{"available":true,"active_gid":1,"modules":[],"always_on_modules":{"squid":3},"available_modules":[]}`),
+			"decode always-on release set squid: "},
 		"null release set": {[]byte(`{"available":true,"active_gid":1,"modules":[],"always_on_modules":{"squid":null},"available_modules":[]}`), "null always-on release set"},
 		"duplicate catalog entry": {[]byte(`{"available":true,"active_gid":1,"modules":[],"always_on_modules":{"squid":["volumes"]},"available_modules":[` +
 			`{"name":"volumes","can_run":true,"error_string":""},{"name":"volumes","can_run":true,"error_string":""}]}`), "MGR available catalog malformed"},

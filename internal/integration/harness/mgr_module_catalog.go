@@ -32,22 +32,38 @@ type BaselineMGRModules struct {
 // lists must still be able to run.
 func CheckBaselineMGRModules(data []byte) (BaselineMGRModules, error) {
 	var native struct {
-		Available *bool               `json:"available"`
-		ActiveGID *uint64             `json:"active_gid"`
-		Modules   *[]string           `json:"modules"`
-		AlwaysOn  map[string][]string `json:"always_on_modules"`
+		Available *bool                      `json:"available"`
+		ActiveGID *uint64                    `json:"active_gid"`
+		Modules   *[]string                  `json:"modules"`
+		AlwaysOn  map[string]json.RawMessage `json:"always_on_modules"`
 		Catalog   *[]struct {
 			Name   *string `json:"name"`
 			CanRun *bool   `json:"can_run"`
 			Error  *string `json:"error_string"`
 		} `json:"available_modules"`
 	}
-	if err := json.Unmarshal(data, &native); err != nil || native.Available == nil || !*native.Available || native.ActiveGID == nil ||
-		*native.ActiveGID == 0 || native.Modules == nil || len(native.AlwaysOn) == 0 || native.Catalog == nil {
-		return BaselineMGRModules{}, errors.New("strict active MGR catalog unavailable")
+	if err := json.Unmarshal(data, &native); err != nil {
+		return BaselineMGRModules{}, fmt.Errorf("decode mgr dump: %w", err)
+	}
+	// Quincy through 17.2.5 closes always_on_modules after these two map
+	// fields, so they appear among its release sets.
+	delete(native.AlwaysOn, "last_failure_osd_epoch")
+	delete(native.AlwaysOn, "active_clients")
+	switch {
+	case native.Available == nil || native.ActiveGID == nil || native.Modules == nil || native.Catalog == nil:
+		return BaselineMGRModules{}, fmt.Errorf("mgr dump lacks a field: available=%t active_gid=%t modules=%t available_modules=%t",
+			native.Available != nil, native.ActiveGID != nil, native.Modules != nil, native.Catalog != nil)
+	case !*native.Available || *native.ActiveGID == 0:
+		return BaselineMGRModules{}, fmt.Errorf("no available active MGR: available=%t active_gid=%d", *native.Available, *native.ActiveGID)
+	case len(native.AlwaysOn) == 0:
+		return BaselineMGRModules{}, errors.New("mgr dump has no always-on release set")
 	}
 	required := map[string]bool{"volumes": true, "rbd_support": true, "mirroring": true, "snap_schedule": true}
-	for _, names := range native.AlwaysOn {
+	for release, set := range native.AlwaysOn {
+		var names []string
+		if err := json.Unmarshal(set, &names); err != nil {
+			return BaselineMGRModules{}, fmt.Errorf("decode always-on release set %s: %w", release, err)
+		}
 		if names == nil {
 			return BaselineMGRModules{}, errors.New("null always-on release set")
 		}
