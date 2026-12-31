@@ -86,14 +86,16 @@ type PlacementContainer struct {
 
 // NewPlacementContainer returns the model of a gateway in the zonegroup
 // active-group (API name active-api) and zone active-zone, outside a realm,
-// whose zonegroup holds only default-placement. The zone document holds the
-// system key PRIVATE-KEY. Pool 1 index is replicated.
+// whose zonegroup and zone hold only default-placement. The zone document holds
+// the system key PRIVATE-KEY. Pool 1 index is replicated. Deleting inline_data
+// from the zone's default-placement models Quincy before 17.2.6, which has
+// neither the field nor its flag.
 //
 //testdouble:shared-double
 func NewPlacementContainer() *PlacementContainer {
 	f := &PlacementContainer{PoolType: 1, PoolID: 1}
 	f.Group = map[string]any{"id": "group-id", "name": "active-group", "api_name": "active-api", "realm_id": "", "zones": []any{map[string]any{"id": "zone-id"}}, "default_placement": "default-placement", "placement_targets": []any{map[string]any{"name": "default-placement", "storage_classes": []any{"STANDARD"}, "tags": []any{}}}}
-	f.Zone = map[string]any{"id": "zone-id", "name": "active-zone", "realm_id": "", "system_key": map[string]any{"key": "PRIVATE-KEY"}, "placement_pools": []any{}}
+	f.Zone = map[string]any{"id": "zone-id", "name": "active-zone", "realm_id": "", "system_key": map[string]any{"key": "PRIVATE-KEY"}, "placement_pools": []any{map[string]any{"key": "default-placement", "val": map[string]any{"index_pool": "default-index", "data_extra_pool": "default-extra", "inline_data": true, "storage_classes": map[string]any{"STANDARD": map[string]any{"data_pool": "default-data"}}}}}}
 	return f
 }
 
@@ -287,9 +289,16 @@ func (f *PlacementContainer) placement(original, args []string, command string, 
 		result = f.Group
 	} else {
 		if command == "zone placement add" {
+			_, inlineData := ZonePlacement(f.Zone, "default-placement")["inline_data"]
+			if !inlineData && slices.ContainsFunc(args, func(arg string) bool { return strings.HasPrefix(arg, "--placement-inline-data") }) {
+				return nativeReply(original, 22, "ERROR: invalid flag --placement-inline-data")
+			}
 			mapping := ZonePlacement(f.Zone, flag("--placement-id"))
 			if mapping == nil {
-				mapping = map[string]any{"index_pool": flag("--index-pool"), "data_extra_pool": flag("--data-extra-pool"), "inline_data": true, "storage_classes": map[string]any{}}
+				mapping = map[string]any{"index_pool": flag("--index-pool"), "data_extra_pool": flag("--data-extra-pool"), "storage_classes": map[string]any{}}
+				if inlineData {
+					mapping["inline_data"] = true
+				}
 				f.Zone["placement_pools"] = append(f.Zone["placement_pools"].([]any), map[string]any{"key": flag("--placement-id"), "val": mapping})
 			}
 			mapping["storage_classes"].(map[string]any)[class] = map[string]any{"data_pool": flag("--data-pool")}

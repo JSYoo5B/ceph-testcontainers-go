@@ -93,6 +93,46 @@ func TestRGWPlacementInlineDataReadback(t *testing.T) {
 	}
 }
 
+// Quincy before 17.2.6 has neither the inline_data field nor its flag and
+// always inlines.
+func TestRGWPlacementWithoutInlineDataSetting(t *testing.T) {
+	for name, request := range map[string]*bool{"default": nil, "enabled": new(true)} {
+		t.Run(name, func(t *testing.T) {
+			g, f := newRGWPlacementFixture()
+			delete(zonePlacement(f.Zone, "default-placement"), "inline_data")
+			config := testConfig()
+			config.InlineData = request
+			p, err := create(t.Context(), g.Core, config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := p.Status(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			zonePlacement(p.zone, config.Name)["inline_data"] = "false"
+			if _, err := snapshot(p, p.group, p.zone); err == nil {
+				t.Error("accepted disabled inline data")
+			}
+		})
+	}
+	t.Run("disabled", func(t *testing.T) {
+		g, f := newRGWPlacementFixture()
+		delete(zonePlacement(f.Zone, "default-placement"), "inline_data")
+		config := testConfig()
+		config.InlineData = new(false)
+		p, err := create(t.Context(), g.Core, config)
+		var refusal *ceph.OperationError
+		if p != nil || !errors.Is(err, ceph.ErrUnsupported) || !errors.As(err, &refusal) || refusal.Capability != "RGW placement inline data" {
+			t.Fatalf("placement = %v, error = %v", p, err)
+		}
+		for _, call := range f.Calls {
+			if slices.Contains(call, "placement") {
+				t.Fatalf("refused creation reached a placement mutation: %v", call)
+			}
+		}
+	})
+}
+
 func TestRGWPlacementUsesRuntimeIDsAndRetainsDefault(t *testing.T) {
 	g, f := newRGWPlacementFixture()
 	p, err := create(t.Context(), g.Core, testConfig())
