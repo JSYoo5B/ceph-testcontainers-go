@@ -78,6 +78,10 @@ func testMonitorOfflineTools(t *testing.T, host bool) {
 	// Ordinary MON attachments mount the whole volume and need no subpath.
 	assertRoleImageVerdict(t, ctx, preflight.ImageRequest{Image: toolImage, Contract: preflight.ImageContractKVStoreTool}, "", preflight.StateObserved)
 	for _, mon := range mons {
+		local, err := mon.LocalStatus(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
 		detached, err := mon.Detach(ctx)
 		if err != nil {
 			t.Fatal(err)
@@ -170,6 +174,10 @@ func testMonitorOfflineTools(t *testing.T, host bool) {
 		reopened, err := detached.Reopen(ctx)
 		if err != nil {
 			t.Fatal(err)
+		}
+		current, err := reopened.LocalStatus(ctx)
+		if err != nil || current.ElectionEpoch <= local.ElectionEpoch {
+			t.Fatalf("local status across reopen: %+v -> %+v, %v", local, current, err)
 		}
 		if reopened.DaemonName != mon.DaemonName || reopened.GetContainerID() == mon.GetContainerID() {
 			t.Fatal("MON was not reopened as a new generation")

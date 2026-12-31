@@ -303,6 +303,11 @@ environment. Once the old container is gone, MON a is marked terminated and the
 new generation is kept in the roster under the name `a`, so listing, handle
 checks, `Remove` and `Terminate` treat it like an added MON.
 
+After an individual `Reopen` or `Replace`, the surviving quorum can still name the stopped generation.
+The control container reads `mon_status` through the new generation's admin socket until it reports itself in quorum as leader or peon.
+The fixture then confirms membership with `quorum_status` before refreshing the configuration.
+Other members may rejoin later.
+
 A permanent removal retires the store after the membership and the container
 are gone: the record is forgotten only when the volume removal succeeded, and a
 failure keeps the handle and the record, so `Remove` can be retried. A MON added

@@ -127,7 +127,8 @@ func monitorStoreReplace(t *testing.T, host bool) {
 			t.Fatalf("stale local status of mon.%s: %v", old.DaemonName, err)
 		}
 		currentLocal, err := replaced.LocalStatus(ctx)
-		if err != nil || currentLocal.Name != local.Name || currentLocal.FSID != local.FSID || currentLocal.Generation == local.Generation || currentLocal.Generation == "" || currentLocal.MonMapEpoch != local.MonMapEpoch || !slices.Equal(currentLocal.Members, local.Members) {
+		if err != nil || currentLocal.Name != local.Name || currentLocal.FSID != local.FSID || currentLocal.Generation == local.Generation || currentLocal.Generation == "" || currentLocal.ElectionEpoch <= local.ElectionEpoch ||
+			currentLocal.MonMapEpoch != local.MonMapEpoch || !slices.Equal(currentLocal.Members, local.Members) {
 			t.Fatalf("local status across replacement: %+v -> %+v, %v", local, currentLocal, err)
 		}
 		if got := monStoreMount(t, ctx, docker.Client, replaced); got != volume {

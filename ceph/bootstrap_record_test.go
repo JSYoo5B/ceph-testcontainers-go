@@ -260,6 +260,7 @@ var bootstrapRecordCallers = map[string]stateCaller{
 	"AdoptAdminKeyring":                {"free", []string{"clones", "publishKeyring"}},
 	"adminClient":                      {"free", []string{"clones"}},
 	"currentMonitorBootstrapAddresses": {"free", []string{"confirmedTemplate"}},
+	"finishMonitorRejoin":              {"free", []string{"confirmedTemplate"}},
 	"newOSDLaunchRecipe":               {"free", []string{"launchStrings"}},
 	"refreshMonitorConfigAfterRemoval": {"free", []string{"confirmedTemplate", "publishConfig"}},
 	"configureDefaultCRUSHRoot":        {"free", []string{"applyDefaultCRUSHRule"}},
