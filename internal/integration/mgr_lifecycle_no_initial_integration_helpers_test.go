@@ -87,8 +87,9 @@ func testNoInitialManager(t *testing.T, host, noStorage bool) {
 	noInitialManagerHealth(t, ctx, cluster, "cold")
 	integrationHealthDetails(t, ctx, cluster, fsid, "cold-manager")
 	var restoreHealthCondition, restoreHealthMute func()
+	var healthBaseline ceph.HealthSnapshot
 	if !noStorage {
-		restoreHealthCondition, restoreHealthMute = noInitialManagerHealthMutes(t, ctx, cluster, fsid)
+		healthBaseline, restoreHealthCondition, restoreHealthMute = noInitialManagerHealthMutes(t, ctx, cluster, fsid)
 	}
 	t.Logf("NO_INITIAL_MGR_ZERO fsid=%s owned_managers=0 native_managers=0 osds=%d mon_cid=%s", fsid, wantOSDs, cluster.GetContainerID())
 	status, err := harness.ObserveCluster(cluster).Status(ctx)
@@ -186,9 +187,13 @@ func testNoInitialManager(t *testing.T, host, noStorage bool) {
 			if mute == nil || !mute.Sticky || mute.ExpiresAt != "" {
 				t.Fatal("resolved owned flag check lost its native sticky mute")
 			}
+			// The status and the current checks no longer show the condition.
+			// Only the surviving mute differs from the state before it.
+			noInitialManagerFlagDifferences(t, "recovered-sticky", healthBaseline, snapshot, expect.HealthDifferenceMuteAdded)
 			return true
 		})
 		restoreHealthMute()
+		noInitialManagerFlagDifferences(t, "unmuted", healthBaseline, integrationHealthDetails(t, healthCtx, cluster, fsid, "unmuted"))
 	}
 	var app managerApplicationWait
 	topologyWaitLast(t, healthCtx, func(probe context.Context) (bool, error) {
@@ -257,12 +262,16 @@ func testNoInitialManager(t *testing.T, host, noStorage bool) {
 // An owned noout flag prepares an immediate warning independently of the new
 // MON's MGR grace period. Raw mute commands test TTL and sticky observations;
 // both the flag and mute are restored before the original strict closure.
-func noInitialManagerHealthMutes(t *testing.T, ctx context.Context, cluster *ceph.Container, fsid string) (func(), func()) {
+// It returns the health observed before the flag was set.
+func noInitialManagerHealthMutes(t *testing.T, ctx context.Context, cluster *ceph.Container, fsid string) (ceph.HealthSnapshot, func(), func()) {
 	t.Helper()
 	flags, err := harness.ObserveCluster(cluster).OSDFlags(ctx)
 	if err != nil || slices.Contains(flags, "noout") {
 		t.Fatal("fresh fixture has no exact unmodified noout baseline", err)
 	}
+	baselineCtx, baselineDone := context.WithTimeout(ctx, 90*time.Second)
+	defer baselineDone()
+	baseline := integrationHealthDetails(t, baselineCtx, cluster, fsid, "before-noout")
 	flag, err := override.SetOSDFlag(ctx, cluster, ceph.OSDFlagNoOut, true)
 	flagActive := true
 	restoreCondition := func() {
@@ -326,9 +335,31 @@ func noInitialManagerHealthMutes(t *testing.T, ctx context.Context, cluster *cep
 		if mute == nil || !present || !check.Muted || !mute.Sticky || mute.ExpiresAt != "" {
 			t.Fatal("native sticky mute was not retained with the matching check")
 		}
+		noInitialManagerFlagDifferences(t, "sticky-muted", baseline, snapshot, expect.HealthDifferenceCheckAdded, expect.HealthDifferenceMuteAdded)
 		return true
 	})
-	return restoreCondition, restore
+	return baseline, restoreCondition, restore
+}
+
+// noInitialManagerFlagDifferences requires exactly the given differences of
+// OSDMAP_FLAGS from the baseline. Other codes change with the MGR topology
+// and are only logged.
+func noInitialManagerFlagDifferences(t *testing.T, phase string, baseline, snapshot ceph.HealthSnapshot, want ...expect.HealthDifferenceReason) {
+	t.Helper()
+	result, err := expect.HealthBaseline{Snapshot: baseline}.Evaluate(snapshot)
+	if err != nil {
+		t.Fatal(phase, err)
+	}
+	var flag []expect.HealthDifferenceReason
+	for _, m := range result.Mismatches {
+		if m.Code == "OSDMAP_FLAGS" {
+			flag = append(flag, m.Reason)
+		}
+	}
+	t.Logf("NO_INITIAL_MGR_BASELINE phase=%s flag=%v %s", phase, flag, result)
+	if !slices.Equal(flag, want) {
+		t.Fatalf("%s: OSDMAP_FLAGS differs from the baseline in %v, want %v", phase, flag, want)
+	}
 }
 
 const managerApplicationWarning = "application not enabled on pool '.mgr'"

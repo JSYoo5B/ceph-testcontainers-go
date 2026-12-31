@@ -2,8 +2,28 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "ceph/expect",
-  "count": 99,
+  "count": 165,
   "types": {
+    "ceph/expect.CounterIncrease": [
+      "CounterIncrease.Field field string",
+      "CounterIncrease.Labels field map[string]string",
+      "CounterIncrease.Minimum field uint64"
+    ],
+    "ceph/expect.CounterIncreaseEvaluation": [
+      "CounterIncreaseEvaluation.Baseline field ceph.CounterSnapshot",
+      "CounterIncreaseEvaluation.Comparable field bool",
+      "CounterIncreaseEvaluation.Expectation field CounterIncrease",
+      "CounterIncreaseEvaluation.Increase field uint64",
+      "CounterIncreaseEvaluation.Matched field bool",
+      "CounterIncreaseEvaluation.Mismatches field []CounterIncreaseMismatch",
+      "CounterIncreaseEvaluation.Observed field ceph.CounterSnapshot"
+    ],
+    "ceph/expect.CounterIncreaseMismatch": [
+      "CounterIncreaseMismatch.Field field string",
+      "CounterIncreaseMismatch.Observed field string",
+      "CounterIncreaseMismatch.Reason field CounterIncreaseReason",
+      "CounterIncreaseMismatch.Want field string"
+    ],
     "ceph/expect.Health": [
       "Health.Exact field bool",
       "Health.FSID field string",
@@ -13,11 +33,26 @@
       "Health.Require field []HealthCheck",
       "Health.Status field string"
     ],
+    "ceph/expect.HealthBaseline": [
+      "HealthBaseline.Snapshot field ceph.HealthSnapshot"
+    ],
+    "ceph/expect.HealthBaselineEvaluation": [
+      "HealthBaselineEvaluation.Expectation field HealthBaseline",
+      "HealthBaselineEvaluation.Matched field bool",
+      "HealthBaselineEvaluation.Mismatches field []HealthDifference",
+      "HealthBaselineEvaluation.Observed field ceph.HealthSnapshot"
+    ],
     "ceph/expect.HealthCheck": [
       "HealthCheck.Code field string",
       "HealthCheck.Count field int64",
       "HealthCheck.Muted field HealthMuteState",
       "HealthCheck.Severity field string"
+    ],
+    "ceph/expect.HealthDifference": [
+      "HealthDifference.Code field string",
+      "HealthDifference.Observed field string",
+      "HealthDifference.Reason field HealthDifferenceReason",
+      "HealthDifference.Want field string"
     ],
     "ceph/expect.HealthEvaluation": [
       "HealthEvaluation.Expectation field Health",
@@ -73,6 +108,27 @@
       "Managers.StandbyCount field int",
       "Managers.Standbys field []string"
     ],
+    "ceph/expect.MonitorAgreement": [
+      "MonitorAgreement.FSID field string",
+      "MonitorAgreement.Generations field map[string]string",
+      "MonitorAgreement.Members field []string",
+      "MonitorAgreement.MonMapEpoch field uint64",
+      "MonitorAgreement.PriorElectionEpoch field uint64",
+      "MonitorAgreement.Quorum field []string",
+      "MonitorAgreement.Responders field []string"
+    ],
+    "ceph/expect.MonitorAgreementEvaluation": [
+      "MonitorAgreementEvaluation.Expectation field MonitorAgreement",
+      "MonitorAgreementEvaluation.Matched field bool",
+      "MonitorAgreementEvaluation.Mismatches field []MonitorAgreementMismatch",
+      "MonitorAgreementEvaluation.Observed field []ceph.MonitorLocalStatus"
+    ],
+    "ceph/expect.MonitorAgreementMismatch": [
+      "MonitorAgreementMismatch.Name field string",
+      "MonitorAgreementMismatch.Observed field string",
+      "MonitorAgreementMismatch.Reason field MonitorAgreementReason",
+      "MonitorAgreementMismatch.Want field string"
+    ],
     "ceph/expect.MonitorEvaluation": [
       "MonitorEvaluation.Expectation field Monitors",
       "MonitorEvaluation.Matched field bool",
@@ -112,6 +168,28 @@
       "OSDs.Select field []ceph.OSDState",
       "OSDs.Up field bool"
     ],
+    "ceph/expect.ObjectDomainEvaluation": [
+      "ObjectDomainEvaluation.Expectation field ObjectDomains",
+      "ObjectDomainEvaluation.Hierarchy field ceph.CRUSHHierarchy",
+      "ObjectDomainEvaluation.Matched field bool",
+      "ObjectDomainEvaluation.Mismatches field []ObjectDomainMismatch",
+      "ObjectDomainEvaluation.Object field ceph.ObjectPlacement"
+    ],
+    "ceph/expect.ObjectDomainMismatch": [
+      "ObjectDomainMismatch.Observed field string",
+      "ObjectDomainMismatch.Reason field ObjectDomainReason",
+      "ObjectDomainMismatch.Target field string",
+      "ObjectDomainMismatch.Want field string"
+    ],
+    "ceph/expect.ObjectDomains": [
+      "ObjectDomains.FSID field string",
+      "ObjectDomains.Namespace field string",
+      "ObjectDomains.Object field string",
+      "ObjectDomains.Placement field ceph.PoolPlacement",
+      "ObjectDomains.Pool field ceph.PoolState",
+      "ObjectDomains.Replicas field ObjectReplicas",
+      "ObjectDomains.Size field int"
+    ],
     "ceph/expect.PGEvaluation": [
       "PGEvaluation.Expectation field PGs",
       "PGEvaluation.Matched field bool",
@@ -123,6 +201,24 @@
       "PGMismatch.PGID field ceph.PGID",
       "PGMismatch.Reason field PGMismatchReason",
       "PGMismatch.Want field string"
+    ],
+    "ceph/expect.PGResize": [
+      "PGResize.Condition field PGResizeCondition",
+      "PGResize.FSID field string",
+      "PGResize.PGs field int",
+      "PGResize.Pool field ceph.PoolState"
+    ],
+    "ceph/expect.PGResizeEvaluation": [
+      "PGResizeEvaluation.Expectation field PGResize",
+      "PGResizeEvaluation.Matched field bool",
+      "PGResizeEvaluation.Mismatches field []PGResizeMismatch",
+      "PGResizeEvaluation.Observed field ceph.PoolPGSnapshot"
+    ],
+    "ceph/expect.PGResizeMismatch": [
+      "PGResizeMismatch.Field field string",
+      "PGResizeMismatch.Observed field string",
+      "PGResizeMismatch.Reason field PGResizeReason",
+      "PGResizeMismatch.Want field string"
     ],
     "ceph/expect.PGs": [
       "PGs.Acting field []int",
