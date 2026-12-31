@@ -33,6 +33,7 @@ type Bootstrap = interface {
 type hooks interface {
 	AdminSocket(ctx context.Context, c *ceph.Container, daemon string, target func(context.Context) (testcontainers.Container, error), args ...string) ([]byte, error)
 	AuthCommand(ctx context.Context, c *ceph.Container, operation string, args ...string) ([]byte, error)
+	BoundedClientCommand(ctx context.Context, c *ceph.Container, limit int, args ...string) ([]byte, error)
 	CLI(c *ceph.Container) testcontainers.Container
 	CephBefore(c *ceph.Container, major int) bool
 	ClassifyExec(ctx context.Context, err error) error
@@ -103,6 +104,11 @@ func AdminSocket(ctx context.Context, c *ceph.Container, daemon string, target f
 // failure by operation without the native output.
 func AuthCommand(ctx context.Context, c *ceph.Container, operation string, args ...string) ([]byte, error) {
 	return get().AuthCommand(ctx, c, operation, args...)
+}
+
+// BoundedClientCommand supervises a client command and rejects incomplete output.
+func BoundedClientCommand(ctx context.Context, c *ceph.Container, limit int, args ...string) ([]byte, error) {
+	return get().BoundedClientCommand(ctx, c, limit, args...)
 }
 
 // CLI returns the container that runs Ceph CLI commands, or nil.

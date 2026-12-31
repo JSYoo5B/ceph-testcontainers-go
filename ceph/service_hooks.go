@@ -42,6 +42,29 @@ func (serviceHooks) AuthCommand(ctx context.Context, c *Container, operation str
 	return authStore{c.conn()}.clientCommand(ctx, operation, args...)
 }
 
+// BoundedClientCommand bounds both streams before transport. The caller
+// holds topology admission, so use the already owned client directly.
+func (serviceHooks) BoundedClientCommand(ctx context.Context, c *Container, limit int, args ...string) ([]byte, error) {
+	target, err := c.featureClient().startedContainer(ctx)
+	if err != nil {
+		return nil, err
+	}
+	label := args[0]
+	report, err := c.invokeNative(ctx, target, "", label, nil, func(runCtx context.Context) (supervised.Report, error) {
+		return supervised.Run(runCtx, target, label, c.settings.startupTimeout, limit, limit, args...)
+	})
+	if err != nil {
+		return nil, err
+	}
+	if _, err := nativeCommandResult(label, report); err != nil {
+		return nil, err
+	}
+	if report.ExitCode != 0 {
+		return nil, nativeFailure(label, report.ExitCode, report.Stdout, report.Stderr)
+	}
+	return report.Stdout, nil
+}
+
 // CLI returns the container that runs Ceph CLI commands, or nil.
 func (serviceHooks) CLI(c *Container) testcontainers.Container { return c.conn().cliContainer() }
 
