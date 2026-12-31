@@ -21,6 +21,7 @@ docker pull quay.io/ceph/ceph:v20.2.6
 
 Run the commands below from this directory, `walkthrough/`.
 It is a Go module of its own, so `go test ./...` at the repository root does not run these tests.
+The tests use the library in this checkout, which can have features that the latest release does not have yet.
 
 ## Upload an object to S3
 
@@ -48,14 +49,3 @@ To go further:
 - [Checking gateway state](../docs/guides/rgw-expect.md#one-bucket) explains the bucket check and its mismatches.
 - [S3 and Swift clients](../docs/best-practices/rgw-clients.md) covers several users, several gateways and TLS.
 - [Object gateways](../docs/guides/rgw.md) describes the whole `rgw` package.
-
-## Use it in your own project
-
-Copy the test into your module and add the library:
-
-```sh
-go get github.com/JSYoo5B/ceph-testcontainers-go/rgw@latest
-```
-
-Leave out the `replace` line of this directory's `go.mod`.
-It makes the walkthroughs use the library in this checkout.

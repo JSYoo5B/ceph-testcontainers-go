@@ -2,8 +2,7 @@ module github.com/JSYoo5B/ceph-testcontainers-go/walkthrough
 
 go 1.26.0
 
-// Walkthroughs run against the library in this checkout. Leave this line out
-// of your own go.mod.
+// Walkthroughs run against the library in this checkout.
 replace github.com/JSYoo5B/ceph-testcontainers-go => ../
 
 require (
