@@ -10,8 +10,8 @@ import (
 
 // heldRecoveryFor is how long recovery must make no progress to count as held.
 // OSDs report PG statistics every 5 seconds. Recovery that is not held lowers
-// the number of missing objects in nearly every report, even where mClock
-// needs most of a minute for the objects of the test.
+// the number of missing objects in nearly every report, also at less than one
+// object per second.
 const heldRecoveryFor = 15 * time.Second
 
 // recoveryHold tells held recovery from recovery that is under way. The PG
