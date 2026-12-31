@@ -311,10 +311,16 @@ func setQuota(ctx context.Context, a *gwbase.Account, scope string, quota gwbase
 	})
 }
 
-// Remove removes only an owned, empty account, without purge-data. Native
-// Ceph refuses remaining users, buckets, roles, groups, OIDC providers or topics.
-// Remove these through their ordinary clients first. Success is idempotent across
-// copies. Native external account edits must not race these fixture helpers.
+// Remove removes an owned account without purging data. Native Ceph refuses
+// removal while users, buckets, roles, groups or OIDC providers remain.
+// Remove those resources through their usual clients first.
+//
+// Ceph does not reliably detect remaining topics. They outlive the account
+// and a new account with the same ID inherits them. Delete topics with your
+// SNS client or rgw.Gateway.Admin before calling Remove.
+//
+// Success is idempotent across copies. Native external account edits must
+// not race these fixture helpers.
 //
 //purpose:lifetime
 func (a *Account) Remove(ctx context.Context) error { return remove(ctx, a.base()) }

@@ -75,8 +75,12 @@ if err != nil {
   `User.SetQuota` refuses a root user. Account quota sizes are rounded to KiB
   natively, so byte limits must be -1, zero or a multiple of 1024. Enforcement
   goes through caches and asynchronous accounting: poll with new requests.
-- `Account.Remove` never purges data: native Ceph refuses an account that still
-  has users, buckets, roles, groups, OIDC providers or topics.
+- `Account.Remove` never purges data.
+  Native Ceph refuses to remove an account that still has users, buckets, roles, groups or OIDC providers.
+  It does not reliably detect remaining topics.
+  They outlive the account, and a new account with the same ID inherits them.
+  Delete topics with your SNS client before removing the account.
+  If no root user remains, use `gateway.Admin(ctx, "topic", "rm", "--account-id", acct.ID(), "--topic", name)` for each topic.
 - Do not race the operations with raw `radosgw-admin account` edits of the
   same account through `Gateway.Admin`.
 
