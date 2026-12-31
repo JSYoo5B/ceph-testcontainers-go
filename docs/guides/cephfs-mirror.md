@@ -40,8 +40,9 @@ or reassignment latency. It sets no deadline for replication.
 3. **Run the SUT** on the source and take a snapshot of a mirrored directory
    (`mkdir <dir>/.snap/<name>` through the client) as a checkpoint.
 4. **Observe and verify**: `WaitDirectoryReady` (a live daemon owns the
-   directory), `WaitSnapshotSynced` with the source snapshot's ID and name, then
-   compare the destination data. `DirectoryStatus`, `PeerIDs`,
+   directory), `CaptureSourceSnapshot` right after the snapshot was taken and
+   `WaitSynced` on the result, then compare the destination data
+   (see [Follow one source snapshot](#follow-one-source-snapshot)). `DirectoryStatus`, `PeerIDs`,
    `RegisteredDirectories` and the daemon handles show the current state.
 5. **Change the topology** when the scenario needs it: `AddDaemon`,
    `Daemon.Remove`, `RebalanceDirectories`, `Daemon.InterruptPeerLink`,
@@ -85,6 +86,60 @@ cluster end the watch. An event is a native report, not proof of the
 destination bytes: compare them separately. The lifecycle that every Watch
 shares (baseline, gaps, overflow and `Stop`) is in
 [watching state](contexts-and-cleanup.md#watching-state).
+
+## Follow one source snapshot
+
+A snapshot name can be reused, so a report of `nightly` as synced does not say
+which `nightly`. `CaptureSourceSnapshot(ctx, directory, name)` reads the
+snapshot's ID from the source filesystem and keeps it with the current
+filesystems, peer and directory registration. It mounts the source in the
+source cluster's client container and asks no daemon, so it works while every
+receiver is stopped. Capture right after the snapshot was taken, change the
+topology or restart the service, then call `WaitSynced` on the result:
+
+```golang
+checkpoint, err := mirror.CaptureSourceSnapshot(ctx, "/data", "nightly")
+if err != nil {
+	t.Fatal(err)
+}
+// ... restart the receiver ...
+status, err := checkpoint.WaitSynced(ctx)
+if err != nil {
+	t.Fatalf("source name %q, last report %+v: %v", status.Source, status.Directory, err)
+}
+// Compare the bytes of /data/.snap/nightly on the destination.
+```
+
+`WaitSynced` returns once the daemon reports exactly this snapshot as last
+synced and a later source read still finds its ID under the name. It takes at
+most four minutes. The error and `status.Source` tell the other outcomes apart:
+
+| Outcome | Error | `Source` |
+| --- | --- | --- |
+| The source removed the snapshot | `IsObservationGuard` | `absent` |
+| Another snapshot has the name | `IsObservationGuard` | `replaced` |
+| The directory was registered again, or the peer or a filesystem was replaced | `IsObservationGuard` | empty |
+| The source could not be read until the deadline | `context.DeadlineExceeded` | `unavailable` |
+| The snapshot was not reported in time, for example because a newer one was synced first | `context.DeadlineExceeded` | `current` |
+
+`WaitSnapshotSynced` takes an ID that the test read itself. It compares only
+the reports made during the wait, so it does not notice a snapshot or a
+registration that was replaced before.
+
+## Check which daemon serves each directory
+
+`SelectDirectories` records the current registrations of the directories that
+the test is about. `DirectoryAssignments` then reads the manager's mapping of
+each one and the session of every daemon twice and names the owner that both
+reads agree on. An owner is a `DaemonIdentity`, a name with a container ID, so
+a replacement with the name of a removed daemon is another owner. What could
+not be confirmed has a `Problem` instead of an owner.
+
+[`cephfs/expect`](cephfs-expect.md#mirror-directory-owners) compares the
+result with the owners a test expects, such as one survivor after an outage or
+both daemons after a rebalance. `RebalanceDirectories` registers the
+directories again. Select them again after it: `DirectoryAssignments` refuses
+the earlier selection.
 
 ## Update the mirror after topology changes
 

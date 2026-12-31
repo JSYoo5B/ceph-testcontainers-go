@@ -6,7 +6,7 @@ Connect two filesystems and mirror snapshots of selected directories. Check the 
 
 ## Related packages
 
-[`cephfs`](../README.md)
+[`cephfs`](../README.md) · [`cephfs/expect`](../expect/README.md)
 
 ## Check a peer's work
 
