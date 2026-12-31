@@ -275,3 +275,127 @@ To go further:
 
 - [OSD availability, relocation and placement](../docs/best-practices/fault-osd.md) covers longer outages, frozen OSDs and slow OSDs.
 - [Host network and native clients](../docs/guides/host-network.md#connecting-from-the-test-process) explains the connection settings.
+
+## Walkthroughs with RBD mirroring
+
+The walkthroughs below copy an RBD image to another Ceph cluster with snapshot-based mirroring and ask which write the copy holds.
+The mirror transfers whole snapshots.
+A write that no snapshot covers is not at the destination, even when the client has its acknowledgment and the mirror reports no problem.
+Both tests take the snapshots by hand, so that each one is a known recovery point.
+
+### Find the last write that a recovery site has
+
+[rbdcheckpoint/checkpoint_test.go](rbdcheckpoint/checkpoint_test.go) writes record A with go-ceph, takes a mirror snapshot and waits until the destination has all of it.
+It then overwrites A with B on the source, without another snapshot.
+The mirror still reports `up+replaying`, the source reads B, and the destination reads A.
+Only after a second snapshot has arrived does the destination read B.
+
+The test follows each snapshot by its identity on the source and reads the bytes separately, because neither check replaces the other.
+
+It has the [requirements of the go-ceph walkthroughs](#walkthroughs-with-go-ceph): Linux with the Docker engine on the same machine, cgo and the Ceph client libraries.
+The libraries it needs are `librados` and `librbd`.
+It also needs room for two Ceph clusters at the same time.
+
+```sh
+go test -v -count=1 -timeout 20m ./rbdcheckpoint
+```
+
+The test passes when the output contains lines like these.
+The snapshot numbers can differ:
+
+```text
+Source snapshot 4 is complete at the destination
+The destination reads "balance=100"
+The mirror reports up+replaying
+The source reads "balance=250"
+The destination reads "balance=100"
+Source snapshot 5 is complete at the destination
+The destination reads "balance=250"
+--- PASS: TestRecoverableWrite
+```
+
+To see it fail, change `recordA` to `recordB` in the line below `expectRecord("source", link.SourceRBD, recordB)`.
+The test then expects the acknowledged write at the destination before a snapshot covers it, and reports `incorrect bytes: the destination reads "balance=100", want "balance=250"`.
+
+The destination stays a read-only secondary.
+The test does not promote it or show that an application can start there.
+
+To go further:
+
+- [Mirror snapshot checkpoints](../docs/guides/rbd-mirror.md#mirror-snapshot-checkpoints) explains the snapshot identity and what a complete copy does not prove.
+- [Fail over and fail back between two sites](../docs/best-practices/rbd-mirror.md#fail-over-and-fail-back-between-two-sites) covers the promotion.
+- [Host network and native clients](../docs/guides/host-network.md#connecting-from-the-test-process) explains the connection settings.
+
+### Lose the link to the disaster recovery site
+
+[sitelink/sitelink_test.go](sitelink/sitelink_test.go) mirrors one image to a cluster at the same site and another image to a cluster at a remote site.
+It drops every packet between the remote mirror and the primary, then writes a new record to both images and takes a snapshot of each.
+The nearby copy gets its new record during the fault, and the remote copy keeps the old one.
+After the link is restored, the remote copy catches up without another write.
+
+```text
+one Docker engine
+
+  site 1                                         site 2
+  client --> primary -- near/journal --> nearby
+                  \---- far/journal ---- X ----> remote
+```
+
+The two images are independent controls.
+Neither one is a copy of the other, and the test does not show one image with two mirrors.
+
+The application is the small go-ceph program [sitelink/client/main.go](sitelink/client/main.go).
+It runs in a container on the network of the primary, so your machine needs neither cgo nor the Ceph libraries.
+Put your own code there, at the comment `Your application code goes here`.
+
+In addition to the requirements at the top, this test needs:
+
+- A Docker engine with IPv4 bridge networks, the default of the library, on a Linux kernel that has the `netem` packet scheduler.
+  The link cannot be cut in host network mode or over IPv6.
+- Permission to start containers with the `NET_ADMIN` capability, which the helper that drops the packets uses.
+- Room for three Ceph clusters at the same time.
+- Internet access for the first run.
+  The test builds the client from [client.Dockerfile](client.Dockerfile), which downloads Go, the Ceph headers and go-ceph.
+
+Pull the other images first:
+
+```sh
+docker pull ghcr.io/jsyoo5b/ceph-testcontainers-netem:v1
+docker pull golang:1.26
+```
+
+Starting three clusters and two mirrors takes a few minutes, so the command raises Go's time limit:
+
+```sh
+go test -v -count=1 -timeout 30m ./sitelink
+```
+
+The test passes when the output contains lines like these.
+The packet counts and the time can differ:
+
+```text
+The nearby copy holds "near record 1"
+The remote copy holds "far record 1"
+The nearby copy holds "near record 2"
+Dropped 26 packets to the primary and 17 to the remote receiver
+The remote copy holds "far record 1"
+The remote mirror caught up 23s after the link was restored
+The remote copy holds "far record 2"
+--- PASS: TestRemoteSiteLinkDown
+```
+
+The packet counts come from the kernel and show that the fault affected the selected path in both directions.
+Without them, an old record at the remote site could also mean that the mirror was only slow.
+
+To see it fail, change `expectRecord(far, "far record 1")` to `expectRecord(far, "far record 2")`.
+The test then expects the new record while the link is down, and reports `the remote copy holds "far record 1", want "far record 2"`.
+
+The sites share a kernel, a disk and a CPU pool.
+The test shows which data each copy has during a lost link, not how long a real distance would delay it or what happens when a site loses power.
+The client image stays on the engine so that the next run starts faster.
+`docker rmi ceph-walkthrough-sitelink` removes it.
+
+To go further:
+
+- [Replication and site faults](../docs/guides/regional-zones.md#replication-and-site-faults) explains the selection of the path and the loss of a whole site.
+- [RBD mirroring](../docs/guides/rbd-mirror.md) describes the whole `rbd/mirror` package.
