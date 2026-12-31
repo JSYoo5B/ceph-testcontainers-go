@@ -4,13 +4,18 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/expect"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusteraccess"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/override"
 )
 
 // scheduleSettled reports a matched listing whose schedule also counted the
@@ -35,6 +40,97 @@ func scheduledName(names []string, at time.Time) (string, error) {
 		return "", fmt.Errorf("the snapshot of %s has the names %v among %v, want one", at.Format(time.RFC3339), found, names)
 	}
 	return found[0], nil
+}
+
+// enableSnapSchedule enables the snap_schedule module until the test ends and
+// waits for its commands. It returns false in the build for images whose MGR
+// aborts when a module opens its database: schedules are unsupported there, so
+// the test ends once requireSnapScheduleAbort confirmed the abort.
+func enableSnapSchedule(t *testing.T, ctx context.Context, cluster *ceph.Container, fs *cephfs.Filesystem) bool {
+	t.Helper()
+	if harness.ManagerDatabaseAborts {
+		requireSnapScheduleAbort(t, ctx, cluster)
+		return false
+	}
+	module, err := override.SetMGRModule(ctx, cluster, "snap_schedule", true)
+	t.Cleanup(func() {
+		cleanup, stop := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer stop()
+		if err := module.Restore(cleanup); err != nil {
+			t.Errorf("restore snap_schedule: %v", err)
+		}
+	})
+	if err != nil {
+		t.Fatal("enable snap_schedule: ", err)
+	}
+	// SetMGRModule waited for the MGR, not for the module's commands.
+	var last error
+	if _, err := harness.Observe(ctx, 2*time.Minute, 30*time.Second, time.Second, func(probe context.Context) (struct{}, bool, error) {
+		_, err := cluster.Ceph(probe, "fs", "snap-schedule", "list", "/", "--fs", fs.FilesystemName, "--format", "json")
+		if err != nil {
+			last = err
+		}
+		return struct{}{}, err == nil, nil
+	}); err != nil {
+		t.Fatalf("snap_schedule did not answer: %v; last command failure: %v", err, last)
+	}
+	return true
+}
+
+// requireSnapScheduleAbort enables snap_schedule and requires the MGR to exit
+// with the libcephsqlite abort. The module opens the database of every
+// filesystem when it loads, whatever mgr_pool says, so a restarted MGR aborts
+// again until the MON has the module disabled. The MGR must then run again and
+// Restore must find the original membership.
+func requireSnapScheduleAbort(t *testing.T, ctx context.Context, cluster *ceph.Container) {
+	t.Helper()
+	managers := clusteraccess.Managers(t, cluster)
+	if len(managers) != 1 {
+		t.Fatalf("%d MGRs, want one", len(managers))
+	}
+	manager := managers[0]
+	// The MGR can be reported available shortly before the module loads, so
+	// the call may return either way.
+	enableCtx, stop := context.WithTimeout(ctx, time.Minute)
+	defer stop()
+	module, enableErr := override.SetMGRModule(enableCtx, cluster, "snap_schedule", true)
+	exited, err := harness.Observe(ctx, time.Minute, 10*time.Second, time.Second, func(probe context.Context) (int, bool, error) {
+		state, err := manager.State(probe)
+		if err != nil {
+			return 0, false, err
+		}
+		return state.ExitCode, !state.Running, nil
+	})
+	if err != nil {
+		t.Fatalf("the MGR runs with snap_schedule in the ceph_bug_55304 build (enable error %v): %v", enableErr, err)
+	}
+	logs, err := manager.Logs(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := io.ReadAll(logs)
+	_ = logs.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"terminate called after throwing an instance of 'std::regex_error'", "libcephsqlite.so"} {
+		if !strings.Contains(string(data), want) {
+			t.Fatalf("the MGR exited with %d without %q in its log (enable error %v)", exited.Value, want, enableErr)
+		}
+	}
+	// Restore needs an active MGR, which the enabled module prevents.
+	if _, err := cluster.Ceph(ctx, "mgr", "module", "disable", "snap_schedule"); err != nil {
+		t.Fatal("disable snap_schedule without a MGR: ", err)
+	}
+	if err := manager.Start(ctx); err != nil {
+		t.Fatal("restart the MGR: ", err)
+	}
+	restoreCtx, stopRestore := context.WithTimeout(ctx, 2*time.Minute)
+	defer stopRestore()
+	if err := module.Restore(restoreCtx); err != nil {
+		t.Fatal("restore snap_schedule after the restart: ", err)
+	}
+	t.Logf("CEPH_BUG_55304 confirmed known failure: snapshot schedules are unsupported, loading snap_schedule aborted the MGR in libcephsqlite (exit %d, enable error %v); the MGR runs again without the module", exited.Value, enableErr)
 }
 
 // scheduledBackup writes a marker file in a directory and reads it back

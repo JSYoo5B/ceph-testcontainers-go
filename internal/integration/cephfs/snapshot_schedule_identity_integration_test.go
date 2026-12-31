@@ -14,7 +14,6 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusteraccess"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
-	"github.com/JSYoo5B/ceph-testcontainers-go/override"
 	"github.com/testcontainers/testcontainers-go"
 )
 
@@ -27,27 +26,11 @@ func TestCephFSScheduleCreationTimestampResolution(t *testing.T) {
 	image, opts := harness.IntegrationImages(t)
 	cluster, _ := harness.NewServiceClusterRun(t, harness.CEPHFSRun, image, append(opts, ceph.WithOSDStorage(ceph.OSDStorage{}.WithBlockSize(1<<30).WithStartupBenchmark(ceph.OSDBenchmarkSkip)))...)
 	fs := cephfs.Filesystems(cluster)[0]
-	module, err := override.SetMGRModule(ctx, cluster, "snap_schedule", true)
-	if err != nil {
-		t.Fatal(err)
+	if !enableSnapSchedule(t, ctx, cluster, fs) {
+		return
 	}
-	defer func() {
-		if err := module.Restore(ctx); err != nil {
-			t.Error(err)
-		}
-	}()
 	command := func(args ...string) ([]byte, error) {
 		return cluster.Ceph(ctx, append(args, "--fs", fs.FilesystemName)...)
-	}
-	for {
-		if _, err := command("fs", "snap-schedule", "list", "/", "--format", "json"); err == nil {
-			break
-		}
-		select {
-		case <-ctx.Done():
-			t.Fatal(ctx.Err())
-		case <-time.After(time.Second):
-		}
 	}
 	start := time.Now().UTC().Add(24 * time.Hour).Truncate(time.Second)
 	stamp := func() string {

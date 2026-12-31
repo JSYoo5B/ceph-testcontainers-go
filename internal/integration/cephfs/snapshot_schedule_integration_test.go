@@ -57,31 +57,8 @@ func testSnapshotSchedule(t *testing.T, opts ...testcontainers.ContainerCustomiz
 	if lease, err := snapschedule.Add(ctx, fs, request); !errors.Is(err, ceph.ErrInvalidRequest) || lease != nil {
 		t.Fatalf("a schedule without the module: %v, %v", lease, err)
 	}
-	module, err := override.SetMGRModule(ctx, cluster, "snap_schedule", true)
-	t.Cleanup(func() {
-		cleanup, stop := context.WithTimeout(context.Background(), time.Minute)
-		defer stop()
-		if err := module.Restore(cleanup); err != nil {
-			t.Errorf("restore snap_schedule: %v", err)
-		}
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Enabling a module restarts the active MGR; its commands answer again
-	// once it is back.
-	for {
-		status, err := harness.ObserveCluster(cluster).ManagerStatus(ctx)
-		if err == nil && status.Available {
-			if _, err := cluster.Ceph(ctx, "fs", "snap-schedule", "list", "/", "--fs", fs.FilesystemName, "--format", "json"); err == nil {
-				break
-			}
-		}
-		select {
-		case <-ctx.Done():
-			t.Fatalf("snap_schedule did not answer: %v", err)
-		case <-time.After(time.Second):
-		}
+	if !enableSnapSchedule(t, ctx, cluster, fs) {
+		return
 	}
 	// Minutes need the module's allow_m_granularity, which the call never
 	// sets.

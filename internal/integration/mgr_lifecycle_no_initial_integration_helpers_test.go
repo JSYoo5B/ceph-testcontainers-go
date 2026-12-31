@@ -596,12 +596,8 @@ func noInitialManagerResources(t *testing.T, ctx context.Context, o *harness.NoI
 			}
 			continue
 		}
-		entry, cmd := []string{"/bin/sh", "/tc/" + role + ".sh"}, []string(nil)
-		if role == "client" {
-			entry, cmd = []string{"sleep"}, []string{"infinity"}
-		}
-		if !slices.Equal(config.Entrypoint, entry) || !slices.Equal(config.Cmd, cmd) {
-			t.Fatal("owned role entrypoint changed", role)
+		if err := harness.CheckRoleCommand(role, config); err != nil {
+			t.Fatal("owned container changed: ", err)
 		}
 		seen[item.ID] = true
 		if !slices.Contains(o.Owned, item.ID) {

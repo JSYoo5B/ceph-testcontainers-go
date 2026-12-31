@@ -16,7 +16,8 @@ no container. See
    readiness: wait until the MGR map reports an available manager and a
    `snap-schedule list` of the filesystem succeeds (below). For a schedule in
    minutes, also set `mgr/snap_schedule/allow_m_granularity` to `true` with
-   `override.SetConfig`.
+   `override.SetConfig`. On Quincy 17.2.2 loading the module aborts the MGR, so
+   schedules are [unsupported there](bug-compatibility.md#ceph_bug_55304).
 2. **Add the schedule** with `snapschedule.Add(ctx, fs, snapschedule.Config{Path:
    "/data", Repeat: "1m", Retention: map[string]int{"n": 3}})`. It returns a
    `Lease`.

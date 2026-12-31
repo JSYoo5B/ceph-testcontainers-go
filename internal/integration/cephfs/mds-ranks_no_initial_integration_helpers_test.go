@@ -536,12 +536,8 @@ func coldMDSResources(t *testing.T, parent context.Context, o *harness.NoInitial
 			}
 			continue
 		}
-		entry, cmd := []string{"/bin/sh", "/tc/" + role + ".sh"}, []string(nil)
-		if role == "client" {
-			entry, cmd = []string{"sleep"}, []string{"infinity"}
-		}
-		if !slices.Equal(config.Entrypoint, entry) || !slices.Equal(config.Cmd, cmd) {
-			t.Fatal("owned resource role changed")
+		if err := harness.CheckRoleCommand(role, config); err != nil {
+			t.Fatal("owned container changed: ", err)
 		}
 		seen[item.ID] = true
 		if !slices.Contains(o.Owned, item.ID) {

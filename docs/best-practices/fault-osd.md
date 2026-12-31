@@ -191,8 +191,10 @@ for _, flag := range []ceph.OSDFlag{ceph.OSDFlagNoBackfill, ceph.OSDFlagNoRecove
 if err := app.SetPlacement(ctx, ceph.PoolPlacement{DeviceClass: "slow"}); err != nil {
 	t.Fatal(err)
 }
-// Pool.PGs now reports up/acting on the slow OSD with most PGs in
-// active+recovery_wait+degraded. Reads of old objects trigger on-demand
+// Pool.PGs now reports up/acting on the slow OSD with the PGs degraded in
+// recovery_wait, or in recovering once they hold a recovery reservation. The
+// flags stop the recovery either way. Up to Quincy 17.2.5 every PG can hold
+// one, so check that Stats.ObjectsDegraded stays, not for a wait state. Reads of old objects trigger on-demand
 // recovery and succeed; new writes succeed.
 // Restore both flags, then poll Pool.PGs until every PG is active+clean on the
 // slow OSD (WaitForClean alone can pass before the new mapping is reported).

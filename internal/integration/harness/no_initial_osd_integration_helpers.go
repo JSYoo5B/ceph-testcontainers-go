@@ -2,7 +2,6 @@ package harness
 
 import (
 	"context"
-	"slices"
 	"testing"
 	"time"
 
@@ -109,8 +108,8 @@ func (o *NoInitialOSDOracle) AssertOnlyControl(t *testing.T, ctx context.Context
 			}
 			continue
 		}
-		if !slices.Equal(config.Entrypoint, []string{"/bin/sh", "/tc/" + role + ".sh"}) || len(config.Cmd) != 0 {
-			t.Fatal("MON/MGR construction entrypoint changed")
+		if err := CheckRoleCommand(role, config); err != nil {
+			t.Fatal("owned container changed: ", err)
 		}
 		seen[item.ID] = true
 	}
