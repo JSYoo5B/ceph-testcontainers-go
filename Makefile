@@ -38,7 +38,8 @@ vet:
 # second that each test double declares its class
 # (docs/contributing/test-double-inventory.md), the third that everything
 # compiles with the bug compatibility builds, and the last that the
-# walkthroughs, a module of their own, compile against this library.
+# walkthroughs, a module of their own, compile against this library. It leaves
+# out the walkthroughs that need cgo and the Ceph libraries.
 compile-check:
 	CGO_ENABLED=0 go run -mod=readonly ./internal/tools/testsupportcheck
 	CGO_ENABLED=0 go run -mod=readonly ./internal/tools/testdoublecheck
@@ -66,7 +67,7 @@ goceph-linux:
 # only in a required module is listed. The scanner is built for the host with
 # the current toolchain, and each scan loads the packages of its platform. The nested go-ceph probe module, which needs cgo, and the nested AWS
 # SDK probe module get a module scan. The walkthroughs are all tests, so their
-# packages are scanned.
+# packages are scanned, except the ones that need cgo.
 GOVULNCHECK ?= golang.org/x/vuln/cmd/govulncheck@v1.9.0
 VULNCHECK_DIR ?= artifacts/vulncheck
 VULNCHECK_SCANS ?= linux/amd64 linux/arm64 darwin/arm64
