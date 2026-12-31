@@ -85,19 +85,9 @@ type DirectoryAssignments struct {
 //
 //purpose:observation
 func (mirror *Container) SelectDirectories(ctx context.Context, directories ...string) (DirectorySelection, error) {
-	if len(directories) == 0 {
-		return DirectorySelection{}, cephFSRefusal("CephFS directory selection is empty")
-	}
-	paths := make([]string, len(directories))
-	for i, directory := range directories {
-		normalized, err := normalizeMirrorDirectory(directory)
-		if err != nil {
-			return DirectorySelection{}, err
-		}
-		if slices.Contains(paths[:i], normalized) {
-			return DirectorySelection{}, cephFSRefusal(fmt.Sprintf("CephFS directory selection repeats %q", normalized))
-		}
-		paths[i] = normalized
+	paths, err := normalizeSelectedDirectories(directories)
+	if err != nil {
+		return DirectorySelection{}, err
 	}
 	slices.Sort(paths)
 	if err := mirror.lock(ctx); err != nil {
@@ -115,6 +105,26 @@ func (mirror *Container) SelectDirectories(ctx context.Context, directories ...s
 	return mirror.currentSelection(paths), nil
 }
 
+// normalizeSelectedDirectories refuses an empty set, an invalid path and two
+// spellings of one path.
+func normalizeSelectedDirectories(directories []string) ([]string, error) {
+	if len(directories) == 0 {
+		return nil, cephFSRefusal("CephFS directory selection is empty")
+	}
+	paths := make([]string, len(directories))
+	for i, directory := range directories {
+		normalized, err := normalizeMirrorDirectory(directory)
+		if err != nil {
+			return nil, err
+		}
+		if slices.Contains(paths[:i], normalized) {
+			return nil, cephFSRefusal(fmt.Sprintf("CephFS directory selection repeats %q", normalized))
+		}
+		paths[i] = normalized
+	}
+	return paths, nil
+}
+
 // currentSelection describes paths as they are registered now. Container.mu is
 // held.
 func (mirror *Container) currentSelection(paths []string) DirectorySelection {
@@ -129,14 +139,22 @@ func (mirror *Container) currentSelection(paths []string) DirectorySelection {
 	return selection
 }
 
-// admitSelection refuses a selection whose filesystems, peer or registrations
-// are no longer current. Container.mu is held.
-func (mirror *Container) admitSelection(selection DirectorySelection) error {
+// selectedDirectories lists the paths of a selection.
+func selectedDirectories(selection DirectorySelection) []string {
 	paths := make([]string, len(selection.Directories))
 	for i, registration := range selection.Directories {
 		paths[i] = registration.Directory
-		if !mirror.directories.owns(registration.Directory) {
-			return cephFSObserveGuard(fmt.Sprintf("CephFS mirror no longer owns selected directory %q", registration.Directory))
+	}
+	return paths
+}
+
+// admitSelection refuses a selection whose filesystems, peer or registrations
+// are no longer current. Container.mu is held.
+func (mirror *Container) admitSelection(selection DirectorySelection) error {
+	paths := selectedDirectories(selection)
+	for _, path := range paths {
+		if !mirror.directories.owns(path) {
+			return cephFSObserveGuard(fmt.Sprintf("CephFS mirror no longer owns selected directory %q", path))
 		}
 	}
 	current := mirror.currentSelection(paths)
@@ -156,7 +174,10 @@ func (mirror *Container) admitSelection(selection DirectorySelection) error {
 // assignment does not prove that a snapshot was replicated.
 //
 // A directory or member that could not be observed keeps its Problem in the
-// result, so a stopped member does not hide the confirmed owners. An error
+// result, so a stopped member does not hide the confirmed owners. A Daemon
+// whose Container is no longer the one that the fixture registered is such a
+// member. A selection that is empty, or that has an invalid or repeated path,
+// is ceph.ErrInvalidRequest. Any other error
 // means that there is no observation: a selection that is no longer current,
 // a changed filesystem or peer and a malformed report match
 // IsObservationGuard, while other query failures can be retried. One call
@@ -167,8 +188,8 @@ func (mirror *Container) admitSelection(selection DirectorySelection) error {
 //
 //purpose:observation
 func (mirror *Container) DirectoryAssignments(ctx context.Context, selection DirectorySelection) (DirectoryAssignments, error) {
-	if len(selection.Directories) == 0 {
-		return DirectoryAssignments{}, cephFSRefusal("CephFS directory selection is empty")
+	if _, err := normalizeSelectedDirectories(selectedDirectories(selection)); err != nil {
+		return DirectoryAssignments{}, err
 	}
 	selection.Directories = slices.Clone(selection.Directories)
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)

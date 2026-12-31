@@ -196,12 +196,16 @@ func (mirror *Container) selectDirectoryDaemon(ctx context.Context, instanceID s
 }
 
 // observeDaemonSession reads one owned daemon's filesystem session: its
-// watcher address and peer. A daemon that is missing, not running normally or
-// whose session cannot be read or is failed is reported as unavailable, the
+// watcher address and peer. A daemon that is missing, not the registered
+// container, not running normally or whose session cannot be read or is failed is reported as unavailable, the
 // problem recorded for it; a malformed session is returned as err.
 func (mirror *Container) observeDaemonSession(ctx context.Context, daemon *Daemon) (address string, peer cephFSPeerIdentity, unavailable, err error) {
 	if daemon.Container == nil {
 		return "", cephFSPeerIdentity{}, cephFSObserveQuery("owned CephFS mirror process is unavailable", nil), nil
+	}
+	// Container is exported. Another process behind it would answer for this one.
+	if daemon.GetContainerID() != daemon.registeredID {
+		return "", cephFSPeerIdentity{}, cephFSObserveQuery("owned CephFS mirror process is no longer the registered container", nil), nil
 	}
 	state, stateErr := daemon.State(ctx)
 	if stateErr != nil {

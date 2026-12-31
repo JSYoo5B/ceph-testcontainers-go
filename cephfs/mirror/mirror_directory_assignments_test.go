@@ -34,9 +34,6 @@ func newAssignmentFixture(mappings map[string]string, change func(read int)) (*C
 	for _, directory := range []string{"/data/a", "/data/b", "/data/c"} {
 		mirror.directories.register(directory)
 	}
-	for i, identity := range []DaemonIdentity{daemonA, daemonB} {
-		mirror.roster.daemons[i].registeredName, mirror.roster.daemons[i].registeredID = identity.DaemonName, identity.ContainerID
-	}
 	reads := 0
 	source.hook = func(c *cephFSObserverDraftControl, args []string) {
 		if i := slices.Index(args, "dirmap"); i >= 0 {
@@ -120,7 +117,7 @@ func TestDirectoryAssignmentsNamesOwnersOfOnePolicyRead(t *testing.T) {
 func TestDirectoryAssignmentsKeepsWhatItCouldNotConfirm(t *testing.T) {
 	type fixture struct {
 		mappings map[string]string
-		source   *cephFSObserverDraftControl
+		members  []*Daemon
 		a, b     *cephFSObserverDraftDaemon
 	}
 	for name, test := range map[string]struct {
@@ -156,6 +153,22 @@ func TestDirectoryAssignmentsKeepsWhatItCouldNotConfirm(t *testing.T) {
 			a: "may belong to an unavailable member", b: "may belong to an unavailable member",
 			daemonA: "session changed", daemonB: "session changed",
 		},
+		// The session behind a swapped handle belongs to the other container, also
+		// when both passes read the same one.
+		"swapped handles": {
+			change: func(f *fixture, _ int) { f.members[0].Container, f.members[1].Container = f.b, f.a },
+			a:      "may belong to an unavailable member", b: "may belong to an unavailable member",
+			daemonA: "no longer the registered container", daemonB: "no longer the registered container",
+		},
+		"handle of another container after the first pass": {
+			change: func(f *fixture, read int) {
+				if read == 4 {
+					f.members[1].Container = &cephFSObserverDraftDaemon{id: "container-z", running: true, session: f.b.session}
+				}
+			},
+			b:       "may belong to an unavailable member",
+			daemonB: "no longer the registered container",
+		},
 		"gone instance": {
 			change: func(f *fixture, _ int) { f.mappings["/data/a"] = `{"state":"mapped","instance_id":"4100"}` },
 			a:      "without a live watcher",
@@ -163,8 +176,8 @@ func TestDirectoryAssignmentsKeepsWhatItCouldNotConfirm(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := &fixture{mappings: map[string]string{"/data/a": mappedToA, "/data/b": mappedToB, "/data/c": mappedToA}}
-			mirror, source, a, b := newAssignmentFixture(f.mappings, func(read int) { test.change(f, read) })
-			f.source, f.a, f.b = source, a, b
+			mirror, _, a, b := newAssignmentFixture(f.mappings, func(read int) { test.change(f, read) })
+			f.members, f.a, f.b = mirror.roster.daemons, a, b
 			got, err := mirror.DirectoryAssignments(t.Context(), selectAll(t, mirror))
 			if err != nil {
 				t.Fatal(err)
@@ -273,8 +286,22 @@ func TestDirectoryAssignmentsSeparatesQueriesFromTheContext(t *testing.T) {
 	if got, err := mirror.DirectoryAssignments(ctx, selection); !errors.Is(err, context.Canceled) || got.Daemons != nil {
 		t.Fatalf("a canceled observation reported %+v %v", got, err)
 	}
-	if _, err := mirror.DirectoryAssignments(t.Context(), DirectorySelection{}); !errors.Is(err, ceph.ErrInvalidRequest) {
-		t.Fatalf("empty selection: %v", err)
+}
+
+// A selection is a plain value, so its paths are checked again. A repeated path
+// would otherwise return an observation that no expectation accepts.
+func TestDirectoryAssignmentsRefusesAnInvalidSelection(t *testing.T) {
+	mirror, source, _, _ := newAssignmentFixture(map[string]string{"/data/a": mappedToA}, nil)
+	for name, directories := range map[string][]string{
+		"empty": nil, "relative": {"data/a"}, "repeated": {"/data/a", "/data/a"}, "two spellings": {"/data/a", "/data/./a"},
+	} {
+		selection := mirror.currentSelection(directories)
+		if got, err := mirror.DirectoryAssignments(t.Context(), selection); !errors.Is(err, ceph.ErrInvalidRequest) || got.Assignments != nil {
+			t.Errorf("%s selection: %+v %v", name, got, err)
+		}
+	}
+	if len(source.calls) != 0 {
+		t.Fatalf("an invalid selection ran %q", source.calls)
 	}
 }
 
