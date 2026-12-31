@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -20,6 +21,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/expect"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/session"
+	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/subvolume"
 	libcephfs "github.com/ceph/go-ceph/cephfs"
 	"github.com/testcontainers/testcontainers-go"
 )
@@ -40,6 +42,20 @@ try:
         sys.stdout.buffer.write(chunk)
         offset += len(chunk)
     fs.close(fd)
+finally:
+    fs.shutdown()
+`
+
+// giveAway makes a user the owner of directories. A new subvolume belongs to
+// root, and the admin key of the cluster does not override file permissions.
+const giveAway = `import cephfs, sys
+filesystem, uid, gid = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+fs = cephfs.LibCephFS(conffile='/etc/ceph/ceph.conf', auth_id='admin')
+fs.conf_set('client_mount_timeout', '30')
+fs.mount(filesystem_name=filesystem.encode())
+try:
+    for path in sys.argv[4:]:
+        fs.chown(path.encode(), uid, gid)
 finally:
     fs.shutdown()
 `
@@ -70,6 +86,33 @@ func TestPublishAcrossFailover(t *testing.T) {
 	filesystem := cephfs.Filesystems(cluster.Container)[0]
 	if err := filesystem.WaitReady(ctx); err != nil {
 		t.Fatal(err)
+	}
+
+	// Create the directory for the result and let the user that runs this test
+	// write to it. The client container belongs to the fixture and runs as
+	// root.
+	volume, err := subvolume.Create(ctx, filesystem, subvolume.Config{Name: "results"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := cluster.ClientContainer(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owned, err := cluster.RunNativeCommand(ctx, client, ceph.NativeCommand{
+		Argv: []string{"python3", "-c", giveAway, filesystem.FilesystemName,
+			strconv.Itoa(os.Geteuid()), strconv.Itoa(os.Getegid()), volume.Path},
+		Timeout:   time.Minute,
+		MaxStdout: 64 << 10,
+		MaxStderr: 64 << 10,
+		Label:     "change the owner of the directory",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A nonzero exit is not an error of RunNativeCommand.
+	if owned.ExitCode != 0 {
+		t.Fatalf("change the owner of the directory: exit %d: %s", owned.ExitCode, owned.Stderr)
 	}
 
 	// Give the writer an identity of its own, so that its session can be told
@@ -135,7 +178,8 @@ func TestPublishAcrossFailover(t *testing.T) {
 	}()
 
 	// The consumer looks only for the final name.
-	const temporary, final = "/result.csv.partial", "/result.csv"
+	final := path.Join(volume.Path, "result.csv")
+	temporary := final + ".partial"
 	prefix := []byte("disk,state\nd1,healthy\n")
 	suffix := []byte("d2,replaced\n")
 
@@ -316,10 +360,6 @@ func TestPublishAcrossFailover(t *testing.T) {
 
 	// Read the result from another client. The writer's own view could come
 	// from its cache.
-	client, err := cluster.ClientContainer(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
 	result, err := cluster.RunNativeCommand(ctx, client, ceph.NativeCommand{
 		Argv:      []string{"python3", "-c", readFile, filesystem.FilesystemName, final},
 		Timeout:   time.Minute,
@@ -330,14 +370,13 @@ func TestPublishAcrossFailover(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A nonzero exit is not an error of RunNativeCommand.
 	if result.ExitCode != 0 {
 		t.Fatalf("the second client cannot read %s: exit %d: %s", final, result.ExitCode, result.Stderr)
 	}
 	if content := slices.Concat(prefix, suffix); !bytes.Equal(result.Stdout, content) {
 		t.Fatalf("the second client read %q, want %q", result.Stdout, content)
 	}
-	t.Logf("A second client read all %d bytes of %s", len(result.Stdout), final)
+	t.Logf("A second client read all %d bytes of %s", len(result.Stdout), path.Base(final))
 
 	restore()
 }

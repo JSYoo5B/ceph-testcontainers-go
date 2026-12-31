@@ -10,14 +10,17 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
+	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/subvolume"
 	"github.com/JSYoo5B/ceph-testcontainers-go/override"
 	libcephfs "github.com/ceph/go-ceph/cephfs"
 	"github.com/testcontainers/testcontainers-go"
@@ -39,6 +42,20 @@ try:
         sys.stdout.buffer.write(chunk)
         offset += len(chunk)
     fs.close(fd)
+finally:
+    fs.shutdown()
+`
+
+// giveAway makes a user the owner of directories. A new subvolume belongs to
+// root, and the admin key of the cluster does not override file permissions.
+const giveAway = `import cephfs, sys
+filesystem, uid, gid = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+fs = cephfs.LibCephFS(conffile='/etc/ceph/ceph.conf', auth_id='admin')
+fs.conf_set('client_mount_timeout', '30')
+fs.mount(filesystem_name=filesystem.encode())
+try:
+    for path in sys.argv[4:]:
+        fs.chown(path.encode(), uid, gid)
 finally:
     fs.shutdown()
 `
@@ -70,6 +87,33 @@ func TestAppendAfterNoSpace(t *testing.T) {
 		t.Fatal(err)
 	}
 	filesystem := cephfs.Filesystems(cluster.Container)[0]
+
+	// Create the directory for the log and let the user that runs this test
+	// write to it. The client container belongs to the fixture and runs as
+	// root.
+	volume, err := subvolume.Create(ctx, filesystem, subvolume.Config{Name: "logs"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := cluster.ClientContainer(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owned, err := cluster.RunNativeCommand(ctx, client, ceph.NativeCommand{
+		Argv: []string{"python3", "-c", giveAway, filesystem.FilesystemName,
+			strconv.Itoa(os.Geteuid()), strconv.Itoa(os.Getegid()), volume.Path},
+		Timeout:   time.Minute,
+		MaxStdout: 64 << 10,
+		MaxStderr: 64 << 10,
+		Label:     "change the owner of the directory",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A nonzero exit is not an error of RunNativeCommand.
+	if owned.ExitCode != 0 {
+		t.Fatalf("change the owner of the directory: exit %d: %s", owned.ExitCode, owned.Stderr)
+	}
 
 	// Write the connection settings to private files. The writer reads these
 	// and never the Ceph configuration of this machine.
@@ -125,7 +169,7 @@ func TestAppendAfterNoSpace(t *testing.T) {
 	// Open both files while there is room: a full cluster refuses to create
 	// files too. The probe shows what this client knows about the free space,
 	// so that no attempt on the log is needed to find out.
-	const logPath = "/events.log"
+	logPath := path.Join(volume.Path, "events.log")
 	const flags = os.O_WRONLY | os.O_CREATE | os.O_EXCL | os.O_APPEND
 	log, err := mount.Open(logPath, flags, 0o644)
 	if err != nil {
@@ -137,7 +181,7 @@ func TestAppendAfterNoSpace(t *testing.T) {
 			_ = log.Close()
 		}
 	}()
-	probe, err := mount.Open("/probe", flags, 0o644)
+	probe, err := mount.Open(path.Join(volume.Path, "probe"), flags, 0o644)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,10 +302,6 @@ func TestAppendAfterNoSpace(t *testing.T) {
 
 	// Read the log from another client. It must hold both records once and in
 	// order: a lost retry makes it shorter, a doubled one longer.
-	client, err := cluster.ClientContainer(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
 	result, err := cluster.RunNativeCommand(ctx, client, ceph.NativeCommand{
 		Argv:      []string{"python3", "-c", readFile, filesystem.FilesystemName, logPath},
 		Timeout:   time.Minute,
@@ -272,7 +312,6 @@ func TestAppendAfterNoSpace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A nonzero exit is not an error of RunNativeCommand.
 	if result.ExitCode != 0 {
 		t.Fatalf("the second client cannot read %s: exit %d: %s", logPath, result.ExitCode, result.Stderr)
 	}
