@@ -12,6 +12,7 @@ import (
 
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
+	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/expect"
 	cephfssession "github.com/JSYoo5B/ceph-testcontainers-go/cephfs/session"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 )
@@ -175,13 +176,15 @@ type rankOneWatch struct {
 	// change or go only after that.
 	evicted, finished time.Time
 	takeover          cephfssession.WatchEvent
+	// zero and one hold the ranks after the takeover.
+	zero, one cephfs.MDSDaemonStatus
 }
 
 // startRankOneWatch starts the departing client, which creates a file
 // in the pinned directory, waits until both ranks hold its open session, and
 // starts the watch of both clients. retained are the retained client's open
-// sessions on rank 0 and rank 1.
-func startRankOneWatch(t *testing.T, ctx context.Context, cluster *ceph.Container, fs *cephfs.Filesystem, pinned string, retained ...cephfssession.Session) *rankOneWatch {
+// sessions on rank 0 and rank 1, which zero and one hold.
+func startRankOneWatch(t *testing.T, ctx context.Context, cluster *ceph.Container, fs *cephfs.Filesystem, pinned string, zero, one cephfs.MDSDaemonStatus, retained ...cephfssession.Session) *rankOneWatch {
 	t.Helper()
 	w := &rankOneWatch{retained: retained[0].ID, sessions: map[sessionWatchKey]cephfssession.Session{}}
 	w.departingActor = startCephFSActor(t, ctx, cluster, harness.ToolkitContainer(t, cluster), cephFSRetainedActor, fs.FilesystemName, "/tmp/departing-actor",
@@ -199,31 +202,53 @@ func startRankOneWatch(t *testing.T, ctx context.Context, cluster *ceph.Containe
 	}
 	w.log = startSessionWatchLog(t, ctx, fs, 500*time.Millisecond, w.retained, w.departing)
 	base := w.log.snapshot()[0]
-	if base.MaxMDS != 2 || len(base.After) != 2 || !w.listsAll(*base.Payload) {
-		t.Fatalf("session watch baseline = %+v, want both ranks and the sessions %+v", base, w.sessions)
+	if got := evaluateSessions(t, w.expected(zero, one, w.retained, w.departing), base); !got.Matched || base.MaxMDS != 2 || len(base.After) != 2 || len(*base.Payload) != 4 {
+		t.Fatalf("session watch baseline: %v: %+v", got, base)
 	}
 	return w
 }
 
-// listsAll reports whether sessions are exactly the four baseline sessions,
-// each open.
-func (w *rankOneWatch) listsAll(sessions []cephfssession.Session) bool {
-	return listsOpenSessions(w.sessions, sessions)
+// expected states that the baseline sessions of clients are open while zero
+// and one hold rank 0 and rank 1.
+func (w *rankOneWatch) expected(zero, one cephfs.MDSDaemonStatus, clients ...uint64) expect.ClientSessions {
+	want := expect.ClientSessions{Holders: []cephfssession.RankHolder{{Rank: 0, Name: zero.Name, GID: zero.GID}, {Rank: 1, Name: one.Name, GID: one.GID}}}
+	for key := range w.sessions {
+		if slices.Contains(clients, key.id) {
+			want.Open = append(want.Open, expect.ClientSession{Rank: key.rank, ID: key.id, Address: key.address})
+		}
+	}
+	return want
 }
 
-// listsOpenSessions reports whether sessions list each identity of want once,
-// open, and nothing else. A repeated row fails even when the row count
-// matches, since it stands in for an identity that is missing.
-func listsOpenSessions(want map[sessionWatchKey]cephfssession.Session, sessions []cephfssession.Session) bool {
-	seen := make(map[sessionWatchKey]bool, len(sessions))
-	for _, s := range sessions {
-		key := sessionWatchKeyOf(s)
-		if _, ok := want[key]; !ok || seen[key] || s.State != "open" {
-			return false
-		}
-		seen[key] = true
+func evaluateSessions(t *testing.T, want expect.ClientSessions, event cephfssession.WatchEvent) expect.ClientSessionsEvaluation {
+	t.Helper()
+	got, err := want.Evaluate(event)
+	if err != nil {
+		t.Fatalf("evaluate session event %+v: %v", event, err)
 	}
-	return len(seen) == len(want)
+	return got
+}
+
+// requireGone requires the newest coherent sample to list no session of
+// client on either rank while the sessions of others stay open.
+func (w *rankOneWatch) requireGone(t *testing.T, client uint64, others ...uint64) {
+	t.Helper()
+	var event cephfssession.WatchEvent
+	for _, e := range w.log.snapshot() {
+		if e.Kind != ceph.WatchGap {
+			event = e
+		}
+	}
+	got := evaluateSessions(t, w.expected(w.zero, w.one, append(slices.Clone(others), client)...), event)
+	for rank, mismatch := range got.Mismatches {
+		if mismatch.Rank != rank || mismatch.ClientID != client || mismatch.Reason != expect.ClientSessionsMismatchMissingSession {
+			t.Fatalf("client.%d is gone: %v", client, got)
+		}
+	}
+	if len(got.Mismatches) != 2 {
+		t.Fatalf("client.%d is still listed: %v", client, got)
+	}
+	t.Logf("CEPHFS_SESSION_EXPECT %v", got)
 }
 
 // takenOver checks the first coherent sample with rank 0 held by zero and
@@ -236,9 +261,21 @@ func (w *rankOneWatch) takenOver(t *testing.T, ctx context.Context, zero, one ce
 	w.takeover = w.log.await(t, ctx, time.Minute, func(e cephfssession.WatchEvent) bool {
 		return e.Kind != ceph.WatchGap && slices.Equal(e.After, roster)
 	})
-	if !slices.Equal(w.takeover.Rebaselined, []int{1}) || w.takeover.Added != nil || w.takeover.Removed != nil || w.takeover.Changed != nil || !w.listsAll((*w.takeover.Payload)) {
-		t.Fatalf("the first session sample after the rank 1 takeover = %+v, want rank 1 rebaselined and the sessions %+v", w.takeover, w.sessions)
+	if !slices.Equal(w.takeover.Rebaselined, []int{1}) || w.takeover.Added != nil || w.takeover.Removed != nil || w.takeover.Changed != nil {
+		t.Fatalf("the first session sample after the rank 1 takeover = %+v, want only rank 1 rebaselined", w.takeover)
 	}
+	w.zero, w.one = zero, one
+	want := w.expected(zero, one, w.retained, w.departing)
+	got := evaluateSessions(t, want, w.takeover)
+	if !got.Matched || len(*w.takeover.Payload) != 4 {
+		t.Fatalf("sessions after the takeover: %v: %+v", got, w.takeover)
+	}
+	// The same sessions were open before, but on the lost daemon.
+	stale := evaluateSessions(t, want, w.log.snapshot()[0])
+	if len(stale.Mismatches) != 1 || stale.Mismatches[0].Reason != expect.ClientSessionsMismatchHolder || stale.Mismatches[0].Rank != 1 {
+		t.Fatalf("the baseline against the successor: %v", stale)
+	}
+	t.Logf("CEPHFS_SESSION_EXPECT takeover: %v; baseline: %v", got, stale)
 }
 
 // evict evicts the departing client through the daemon of rank 0. Rank 0
@@ -251,6 +288,7 @@ func (w *rankOneWatch) evict(t *testing.T, ctx context.Context, cluster *ceph.Co
 	w.evicted = time.Now()
 	harness.MustCeph(t, ctx, cluster, "tell", "mds."+zero.Name, "client", "evict", "id="+strconv.FormatUint(w.departing, 10))
 	removals := w.awaitRemoval(t, ctx, w.departing)
+	w.requireGone(t, w.departing, w.retained)
 	entries, err := harness.ObserveCluster(cluster).BlocklistEntries(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -282,6 +320,9 @@ func (w *rankOneWatch) finishing() { w.finished = time.Now() }
 func (w *rankOneWatch) unmounted(t *testing.T, ctx context.Context, cluster *ceph.Container) {
 	t.Helper()
 	removals := w.awaitRemoval(t, ctx, w.retained)
+	// The verdict is that of the evicted client, but only the blocklist tells
+	// the two apart.
+	w.requireGone(t, w.retained)
 	entries, err := harness.ObserveCluster(cluster).BlocklistEntries(ctx)
 	if err != nil {
 		t.Fatal(err)

@@ -34,10 +34,17 @@ func TestCephFSRetainedClientAcrossStandbyTakeover(t *testing.T) {
 // file lives in a pinned directory, while rank 0 keeps its daemon. A session
 // watch rebaselines rank 1 without removing a session, and then removes the
 // sessions of an evicted client and of the unmounted one on both ranks.
+// expect.ClientSessions tells the successor's sessions from the lost daemon's.
 func TestCephFSRetainedClientAcrossRankOneTakeover(t *testing.T) {
 	testgate.Docker(t)
 	harness.ParallelWhenEnabled(t)
-	runCephFSRetainedClient(t, cephFSRankOneTakeover)
+	for _, mode := range harness.NetworkModes(t, "host", "bridge") {
+		var opts []testcontainers.ContainerCustomizer
+		if mode.Host {
+			opts = append(opts, ceph.WithHostNetwork())
+		}
+		t.Run(mode.Name, func(t *testing.T) { runCephFSRetainedClient(t, cephFSRankOneTakeover, opts...) })
+	}
 }
 
 // A second client writes a file that a live client holds; the MDS revokes the

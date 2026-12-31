@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/dirfrag"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/fsbase"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 )
@@ -225,41 +226,12 @@ func selectSubtree(directory string, id int64, chain map[string]uint64, reports 
 			return nil, fmt.Errorf("missing or conflicting authority for %s", c.fragment)
 		}
 	}
-	if err := checkPartition(chain[boundary], owners); err != nil {
+	inode, err := dirfrag.Partition(slices.Collect(maps.Keys(owners)))
+	if err != nil {
 		return nil, err
 	}
+	if inode != chain[boundary] {
+		return nil, fmt.Errorf("the fragments of %q belong to inode %x, not %x", boundary, inode, chain[boundary])
+	}
 	return sample, nil
-}
-
-// Ceph fragments use at most 24 hash bits. Disjoint prefixes must cover
-// the full hash space, even when the prefix lengths differ.
-func checkPartition(inode uint64, owners map[string]int) error {
-	var prefixes []string
-	var total uint64
-	for frag := range owners {
-		number, bits, split := strings.Cut(frag, ".")
-		got, err := strconv.ParseUint(strings.TrimPrefix(number, "0x"), 16, 64)
-		if err != nil || got != inode {
-			return fmt.Errorf("dirfrag %q does not match inode %x", frag, inode)
-		}
-		if split {
-			var ok bool
-			bits, ok = strings.CutSuffix(bits, "*")
-			if !ok || len(bits) == 0 || len(bits) > 24 || strings.Trim(bits, "01") != "" {
-				return fmt.Errorf("invalid fragment %q", frag)
-			}
-		}
-		prefixes = append(prefixes, bits)
-		total += 1 << (24 - len(bits))
-	}
-	slices.Sort(prefixes)
-	for i := 1; i < len(prefixes); i++ {
-		if strings.HasPrefix(prefixes[i], prefixes[i-1]) {
-			return errors.New("overlapping subtree fragments")
-		}
-	}
-	if total != 1<<24 {
-		return errors.New("incomplete subtree fragment partition")
-	}
-	return nil
 }

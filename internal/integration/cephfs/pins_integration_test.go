@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"slices"
 	"testing"
 	"time"
 
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
+	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/expect"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/subvolume"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
@@ -79,33 +81,51 @@ func TestCephFSPins(t *testing.T) {
 			}
 			paths := []string{volume.Path, control.Path}
 			cephFSPinIO(t, ctx, client, fs.FilesystemName, "write", paths)
+			// Without a pin, rank 0 covers both directories through an ancestor.
+			// That satisfies no direct expectation, not even one for rank 0.
+			groupOnOne, volumeOnZero := cephFSPinOwner(t, ctx, fs, groupPrior, 1), cephFSPinOwner(t, ctx, fs, volumePrior, 0)
+			cephFSPinAwaitOwner(t, ctx, cluster, fs, groupOnOne, cephFSPinUncovered)
+			cephFSPinAwaitOwner(t, ctx, cluster, fs, volumeOnZero, cephFSPinUncovered)
 			groupExport := cephFSPinGroupLease(t, ctx, fs, group, subvolume.PinSetting{Type: subvolume.PinExport, Value: 1})
 			cephFSPinWaitAuthority(t, ctx, cluster, fs, map[string]bool{group.Path: true}, 1, subvolume.PinExport)
-			cephFSPinCheckBoundary(t, ctx, fs, volume.Path, group.Path, groupPrior.Inode, 1)
-			cephFSPinCheckBoundary(t, ctx, fs, control.Path, group.Path, groupPrior.Inode, 1)
+			cephFSPinAwaitOwner(t, ctx, cluster, fs, groupOnOne, cephFSPinMatched)
+			cephFSPinCheckCovered(t, ctx, fs, volume.Path, group.Path, 1)
+			cephFSPinCheckCovered(t, ctx, fs, control.Path, group.Path, 1)
 			cephFSPinIO(t, ctx, client, fs.FilesystemName, "read", paths)
 			// A closer subvolume pin overrides the parent group's rank. Verify
 			// actual native authority rather than only the assigned xattr.
 			volumeExport := cephFSPinVolumeLease(t, ctx, fs, volume, subvolume.PinSetting{Type: subvolume.PinExport, Value: 0})
 			cephFSPinWaitAuthority(t, ctx, cluster, fs, map[string]bool{volumePrior.Path: true}, 0, subvolume.PinExport)
-			cephFSPinCheckBoundary(t, ctx, fs, volumePrior.Path, volumePrior.Path, volumePrior.Inode, 0)
-			cephFSPinCheckBoundary(t, ctx, fs, volume.Path, volumePrior.Path, volumePrior.Inode, 0)
-			cephFSPinCheckBoundary(t, ctx, fs, control.Path, group.Path, groupPrior.Inode, 1)
+			cephFSPinAwaitOwner(t, ctx, cluster, fs, volumeOnZero, cephFSPinMatched)
+			cephFSPinAwaitOwner(t, ctx, cluster, fs, groupOnOne, cephFSPinMatched)
+			cephFSPinCheckCovered(t, ctx, fs, volume.Path, volumePrior.Path, 0)
+			cephFSPinCheckCovered(t, ctx, fs, control.Path, group.Path, 1)
 			cephFSPinIO(t, ctx, client, fs.FilesystemName, "read", paths)
+			// Without its own pin, the subvolume follows the group's to rank 1,
+			// as a boundary of its own or merged into the group's.
 			if err := volumeExport.Restore(ctx); err != nil {
 				t.Fatal(err)
 			}
+			volumeOnOne := volumeOnZero
+			volumeOnOne.Rank, volumeOnOne.GID = groupOnOne.Rank, groupOnOne.GID
+			cephFSPinAwaitOwner(t, ctx, cluster, fs, volumeOnOne, func(e expect.SubtreeOwnerEvaluation) bool {
+				return e.Matched || cephFSPinUncovered(e) && e.Observed.Boundary == group.Path
+			})
+			cephFSPinAwaitOwner(t, ctx, cluster, fs, groupOnOne, cephFSPinMatched)
 			if err := groupExport.Restore(ctx); err != nil {
 				t.Fatal(err)
 			}
 			groupAfter, err := group.PinPolicy(ctx)
-			if err != nil || groupAfter.Inode != groupPrior.Inode || groupAfter.ExportRank != groupPrior.ExportRank {
+			if err != nil || *groupAfter != *groupPrior {
 				t.Fatalf("group original export policy/inode not restored: %+v error=%v", groupAfter, err)
 			}
 			volumeAfter, err := volume.PinPolicy(ctx)
-			if err != nil || volumeAfter.Inode != volumePrior.Inode || volumeAfter.ExportRank != volumePrior.ExportRank {
+			if err != nil || *volumeAfter != *volumePrior {
 				t.Fatalf("subvolume original export policy/inode not restored: %+v error=%v", volumeAfter, err)
 			}
+			// Removing the pin asks for no migration, so the group may stay on
+			// rank 1 or merge into its parent. The reports must agree either way.
+			cephFSPinAwaitOwner(t, ctx, cluster, fs, groupOnOne, func(e expect.SubtreeOwnerEvaluation) bool { return e.Matched || cephFSPinUncovered(e) })
 			cephFSPinIO(t, ctx, client, fs.FilesystemName, "read", paths)
 			for _, kind := range []subvolume.PinType{subvolume.PinDistributed, subvolume.PinRandom} {
 				name := string(kind)
@@ -143,6 +163,16 @@ func TestCephFSPins(t *testing.T) {
 						ownedBases = map[string]bool{group.Path: true}
 					}
 					cephFSPinWaitAuthority(t, ctx, cluster, fs, ownedBases, -1, kind)
+					if kind == subvolume.PinDistributed {
+						// The group's fragments are on both ranks, so neither
+						// rank owns it, whichever fragment comes first.
+						for rank := range 2 {
+							cephFSPinAwaitOwner(t, ctx, cluster, fs, cephFSPinOwner(t, ctx, fs, prior, rank), func(e expect.SubtreeOwnerEvaluation) bool {
+								return len(e.Mismatches) > 0 && len(e.Mismatches) < len(e.Observed.Fragments) &&
+									!slices.ContainsFunc(e.Mismatches, func(m expect.SubtreeOwnerMismatch) bool { return m.Reason != expect.SubtreeOwnerMismatchRank })
+							})
+						}
+					}
 					cephFSPinIO(t, ctx, client, fs.FilesystemName, "read", paths)
 					if err := change.Restore(ctx); err != nil {
 						t.Fatal(err)
