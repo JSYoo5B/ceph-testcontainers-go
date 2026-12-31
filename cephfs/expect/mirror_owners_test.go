@@ -164,6 +164,11 @@ func TestMirrorOwnersRefusesAnInvalidExpectation(t *testing.T) {
 		"zero":               {},
 		"no directory":       {Selection: mirrorSelection(), Owners: []cephfsmirror.DaemonIdentity{ownerA}},
 		"repeated directory": {Selection: mirrorSelection("/a", "/a"), Owners: []cephfsmirror.DaemonIdentity{ownerA}},
+		"two spellings":      {Selection: mirrorSelection("/a", "/./a"), Owners: []cephfsmirror.DaemonIdentity{ownerA, ownerB}},
+		"trailing slash":     {Selection: mirrorSelection("/a/"), Owners: []cephfsmirror.DaemonIdentity{ownerA}},
+		"relative directory": {Selection: mirrorSelection("a"), Owners: []cephfsmirror.DaemonIdentity{ownerA}},
+		"no path":            {Selection: mirrorSelection(""), Owners: []cephfsmirror.DaemonIdentity{ownerA}},
+		"NUL in a path":      {Selection: mirrorSelection("/a\x00"), Owners: []cephfsmirror.DaemonIdentity{ownerA}},
 		"no peer":            {Selection: noPeer, Owners: []cephfsmirror.DaemonIdentity{ownerA}},
 		"no owner":           {Selection: mirrorSelection("/a")},
 		"incomplete owner":   {Selection: mirrorSelection("/a"), Owners: []cephfsmirror.DaemonIdentity{{DaemonName: "a"}}},
@@ -179,10 +184,13 @@ func TestMirrorOwnersRefusesAnInvalidExpectation(t *testing.T) {
 
 func TestMirrorOwnersRefusesAMalformedObservation(t *testing.T) {
 	for name, change := range map[string]func(*cephfsmirror.DirectoryAssignments){
-		"zero":                           func(o *cephfsmirror.DirectoryAssignments) { *o = cephfsmirror.DirectoryAssignments{} },
-		"repeated assignment":            func(o *cephfsmirror.DirectoryAssignments) { o.Assignments = append(o.Assignments, o.Assignments[0]) },
-		"missing assignment":             func(o *cephfsmirror.DirectoryAssignments) { o.Assignments = o.Assignments[1:] },
-		"unselected assignment":          func(o *cephfsmirror.DirectoryAssignments) { o.Assignments[0].Directory = "/z" },
+		"zero":                  func(o *cephfsmirror.DirectoryAssignments) { *o = cephfsmirror.DirectoryAssignments{} },
+		"repeated assignment":   func(o *cephfsmirror.DirectoryAssignments) { o.Assignments = append(o.Assignments, o.Assignments[0]) },
+		"missing assignment":    func(o *cephfsmirror.DirectoryAssignments) { o.Assignments = o.Assignments[1:] },
+		"unselected assignment": func(o *cephfsmirror.DirectoryAssignments) { o.Assignments[0].Directory = "/z" },
+		"two spellings of a directory": func(o *cephfsmirror.DirectoryAssignments) {
+			*o = mirrorOwned(map[cephfsmirror.DaemonIdentity][]string{ownerA: {"/a"}, ownerB: {"/./a"}})
+		},
 		"repeated daemon":                func(o *cephfsmirror.DirectoryAssignments) { o.Daemons = append(o.Daemons, o.Daemons[0]) },
 		"shared instance":                func(o *cephfsmirror.DirectoryAssignments) { o.Daemons[2].InstanceID = o.Daemons[1].InstanceID },
 		"daemon without a state":         func(o *cephfsmirror.DirectoryAssignments) { o.Daemons[2].InstanceID = "" },

@@ -2,6 +2,7 @@ package expect
 
 import (
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 
@@ -110,9 +111,10 @@ func (e MirrorOwnersEvaluation) String() string {
 // the result. When the filesystem pair, the peer or a registration differs,
 // the ownership is not compared.
 //
-// A Selection without filesystems, peer or directories, an incomplete or
-// repeated directory or owner, no owners, and more owners than directories are
-// ceph.ErrInvalidRequest. An observation that repeats or omits a directory of
+// A Selection without filesystems, peer or directories, a directory that is
+// repeated or not a clean absolute path, an incomplete or repeated owner, no
+// owners, and more owners than directories are ceph.ErrInvalidRequest. An
+// observation with such a directory, or that repeats or omits a directory of
 // its own selection, repeats a member, or names an owner that contradicts its
 // members is a malformed observation, never a mismatch.
 //
@@ -238,6 +240,8 @@ func (e MirrorOwners) validate() error {
 	return nil
 }
 
+// validateMirrorSelection requires the paths as SelectDirectories returns them,
+// so that two spellings of one directory do not count as two.
 func validateMirrorSelection(s cephfsmirror.DirectorySelection) error {
 	if s.SourceFilesystem == "" || s.DestinationFilesystem == "" || s.SourceFilesystemID <= 0 || s.DestinationFilesystemID <= 0 || s.PeerID == "" {
 		return fmt.Errorf("has a selection without filesystems or a peer")
@@ -247,10 +251,14 @@ func validateMirrorSelection(s cephfsmirror.DirectorySelection) error {
 	}
 	seen := make(map[string]bool)
 	for _, registration := range s.Directories {
-		if registration.Directory == "" || seen[registration.Directory] {
-			return fmt.Errorf("selects directory %q twice or without a path", registration.Directory)
+		directory := registration.Directory
+		if !path.IsAbs(directory) || path.Clean(directory) != directory || strings.ContainsRune(directory, 0) {
+			return fmt.Errorf("selects directory %q, which is not a clean absolute path", directory)
 		}
-		seen[registration.Directory] = true
+		if seen[directory] {
+			return fmt.Errorf("selects directory %q twice", directory)
+		}
+		seen[directory] = true
 	}
 	return nil
 }
