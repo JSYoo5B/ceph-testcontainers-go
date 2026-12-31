@@ -133,7 +133,7 @@ func testSnapshotSchedule(t *testing.T, opts ...testcontainers.ContainerCustomiz
 	retentionCtx, endRetention := context.WithTimeout(ctx, 8*time.Minute)
 	defer endRetention()
 	var retained expect.SnapshotRetentionEvaluation
-	for previous := (*snapschedule.Status)(nil); !retained.Matched; {
+	for previous := (*snapschedule.Status)(nil); !scheduleSettled(retained); {
 		var event snapschedule.LeaseWatchEvent
 		select {
 		case received, ok := <-progress.Events():
@@ -190,7 +190,8 @@ func testSnapshotSchedule(t *testing.T, opts ...testcontainers.ContainerCustomiz
 		if err != nil {
 			t.Fatal(err)
 		}
-		// A pending pruning or a skipped creation resolves with a later event.
+		// A pending pruning, its count or a skipped creation resolves with a
+		// later event.
 		if retained, err = (expect.SnapshotRetention{Count: 2, History: history}).Evaluate(*listing); err != nil {
 			t.Fatal(err)
 		}
@@ -204,7 +205,11 @@ func testSnapshotSchedule(t *testing.T, opts ...testcontainers.ContainerCustomiz
 	snapshots, last := retained.Observed.Names, retained.Observed.Status.Created
 	want := map[string]string{"manual": "marker-manual"}
 	for ordinal := last - 1; ordinal <= last; ordinal++ {
-		want["scheduled-"+retained.Creations[ordinal].Format("2006-01-02-15_04_05")+"_UTC"] = contents[ordinal]
+		name, err := scheduledName(snapshots, retained.Creations[ordinal])
+		if err != nil {
+			t.Fatal(err)
+		}
+		want[name] = contents[ordinal]
 	}
 	if got := backup.read(ctx); !maps.Equal(got, want) || !slices.Equal(slices.Sorted(maps.Keys(got)), snapshots) {
 		t.Fatalf("an independent client read %v, want %v; listed %v", got, want, snapshots)

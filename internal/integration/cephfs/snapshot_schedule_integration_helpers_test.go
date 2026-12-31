@@ -3,12 +3,39 @@ package cephfs_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"slices"
 	"testing"
 	"time"
 
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/expect"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 )
+
+// scheduleSettled reports a matched listing whose schedule also counted the
+// prunings. The module counts them after it removed the names, so the names
+// alone can match while the counter still lags. The directory never had another
+// schedule, so all but the newest two of its snapshots must be counted.
+func scheduleSettled(e expect.SnapshotRetentionEvaluation) bool {
+	return e.Matched && e.Observed.Status.Pruned == e.Observed.Status.Created-2
+}
+
+// scheduledName returns the one name of the snapshot taken at the time at. The
+// module adds "_UTC" to it on all but the oldest releases.
+func scheduledName(names []string, at time.Time) (string, error) {
+	base := "scheduled-" + at.UTC().Format("2006-01-02-15_04_05")
+	var found []string
+	for _, name := range []string{base, base + "_UTC"} {
+		if slices.Contains(names, name) {
+			found = append(found, name)
+		}
+	}
+	if len(found) != 1 {
+		return "", fmt.Errorf("the snapshot of %s has the names %v among %v, want one", at.Format(time.RFC3339), found, names)
+	}
+	return found[0], nil
+}
 
 // scheduledBackup writes a marker file in a directory and reads it back
 // through every snapshot of the directory, each time with a new libcephfs
