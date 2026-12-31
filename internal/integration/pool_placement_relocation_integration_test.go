@@ -76,9 +76,14 @@ func TestPoolPGRelocation(t *testing.T) {
 				t.Logf("POOL_RESIZE phase=%s %s", phase, result)
 				return result.Matched
 			}
+			// written are the phases whose objects the client wrote and read
+			// back. A phase that stopped earlier has none to look for later.
+			var written []string
 			probe := func(t *testing.T, phase string) {
 				t.Helper()
-				t.Logf("POOL_RELOCATION_CLIENT %s", relocationExec(t, ctx, client, "python3", "-c", poolRelocationRADOSProbe, poolName, phase))
+				args := append([]string{"python3", "-c", poolRelocationRADOSProbe, poolName, phase}, written...)
+				t.Logf("POOL_RELOCATION_CLIENT %s", relocationExec(t, ctx, client, args...))
+				written = append(written, phase)
 			}
 			// WaitForClean can pass on PG reports made before a rule change, so
 			// each phase polls the reported mapping and state it expects.
@@ -91,13 +96,14 @@ func TestPoolPGRelocation(t *testing.T) {
 					want.State = "active+clean"
 				}
 				var last string
+				var hold recoveryHold
 				for {
 					snapshot, err := harness.PoolHandle(t, deadline, cluster, poolName).PGs(deadline)
 					if err == nil && snapshot.PoolAfter.ID != original.ID {
 						t.Fatalf("%s: pool identity changed to %d", phase, snapshot.PoolAfter.ID)
 					}
-					// A held phase needs every PG remapped and some still waiting for
-					// recovery; a PG without objects has nothing to recover.
+					// A held phase needs every PG remapped and some still missing
+					// objects; a PG without objects has nothing to recover.
 					matched := false
 					if err == nil {
 						placed, evalErr := want.Evaluate(snapshot)
@@ -106,19 +112,17 @@ func TestPoolPGRelocation(t *testing.T) {
 						}
 						matched, last = placed.Matched, placed.String()
 					}
-					waiting := false
-					for _, pg := range snapshot.PGs {
-						waiting = waiting || strings.Contains(pg.State, "recovery_wait") || strings.Contains(pg.State, "backfill_wait")
-					}
-					if matched && !clean && !waiting {
-						matched, last = false, "no PG is waiting for recovery"
+					if !clean {
+						missing := int64(0)
+						if matched {
+							missing = heldObjects(snapshot.PGs)
+						}
+						if held := hold.observe(time.Now(), missing); matched && !held {
+							matched, last = false, fmt.Sprintf("recovery is not held: %d objects missing in %v", missing, pgStates(snapshot.PGs))
+						}
 					}
 					if matched {
-						states := map[string]int{}
-						for _, pg := range snapshot.PGs {
-							states[pg.State]++
-						}
-						t.Logf("POOL_RELOCATION phase=%s pool_id=%d pgs=%d osd=%d epoch=%d→%d states=%v", phase, original.ID, count, osd, snapshot.OSDMapEpochBefore, snapshot.OSDMapEpochAfter, states)
+						t.Logf("POOL_RELOCATION phase=%s pool_id=%d pgs=%d osd=%d epoch=%d→%d states=%v", phase, original.ID, count, osd, snapshot.OSDMapEpochBefore, snapshot.OSDMapEpochAfter, pgStates(snapshot.PGs))
 						if !resized(t, phase, snapshot, count, expect.PGResizeConverged) {
 							t.Fatalf("%s: the reported PGs are not the converged set of %d", phase, count)
 						}
@@ -344,12 +348,10 @@ func relocationExec(t *testing.T, ctx context.Context, ctr testcontainers.Contai
 }
 
 // Every phase rereads all earlier objects and adds its own, so any loss or
-// corruption during split, held backfill, merge or return is detected.
+// corruption during split, held backfill, merge or return is detected. The
+// arguments after the phase are the earlier phases whose write succeeded.
 const poolRelocationRADOSProbe = `import rados,sys,json,hashlib
-pool,phase=sys.argv[1:]
-phases=['seed','split','held','relocated','merge','returned']
-overrides=['seed','baseline','expanded','moved','rule_restored','count_restored']
-if phase not in phases: phases=overrides
+pool,phase,*written=sys.argv[1:]
 client=rados.Rados(conffile='/etc/ceph/ceph.conf',conf={'keyring':'/etc/ceph/ceph.client.admin.keyring','rados_osd_op_timeout':'20','rados_mon_op_timeout':'20'})
 client.connect(); io=client.open_ioctx(pool)
 def payload(name): return hashlib.sha256(name.encode()).digest()*2048
@@ -357,12 +359,12 @@ try:
     for index in range(24):
         name='%s-%02d'%(phase,index); io.write_full(name,payload(name))
     checked=0
-    for earlier in phases[:phases.index(phase)+1]:
+    for earlier in [*written,phase]:
         for index in range(24):
             name='%s-%02d'%(earlier,index)
             assert io.read(name,len(payload(name))+1,0)==payload(name),name
             checked+=1
-    print(json.dumps({'phase':phase,'written':24,'verified':checked}))
+    print(json.dumps({'phase':phase,'written':24,'verified':checked,'earlier':written}))
 finally:
     io.close(); client.shutdown()
 `
