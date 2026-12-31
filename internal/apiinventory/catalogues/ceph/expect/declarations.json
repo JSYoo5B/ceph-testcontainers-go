@@ -2,8 +2,122 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "ceph/expect",
-  "count": 98,
+  "count": 188,
   "entries": [
+    {
+      "current": "ceph/expect.CounterIncrease",
+      "kind": "type",
+      "proposed": "ceph/expect.CounterIncrease",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.CounterIncrease.Evaluate",
+      "kind": "method",
+      "signature": "func(baseline, observed ceph.CounterSnapshot) (CounterIncreaseEvaluation, error)",
+      "receiver": "CounterIncrease",
+      "proposed": "ceph/expect.CounterIncrease.Evaluate",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.CounterIncreaseContainer",
+      "kind": "const",
+      "proposed": "ceph/expect.CounterIncreaseContainer",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.CounterIncreaseDaemon",
+      "kind": "const",
+      "proposed": "ceph/expect.CounterIncreaseDaemon",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.CounterIncreaseDecreased",
+      "kind": "const",
+      "proposed": "ceph/expect.CounterIncreaseDecreased",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.CounterIncreaseEvaluation",
+      "kind": "type",
+      "proposed": "ceph/expect.CounterIncreaseEvaluation",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.CounterIncreaseEvaluation.String",
+      "kind": "method",
+      "signature": "func() string",
+      "receiver": "CounterIncreaseEvaluation",
+      "proposed": "ceph/expect.CounterIncreaseEvaluation.String",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.CounterIncreaseField",
+      "kind": "const",
+      "proposed": "ceph/expect.CounterIncreaseField",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.CounterIncreaseGroup",
+      "kind": "const",
+      "proposed": "ceph/expect.CounterIncreaseGroup",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.CounterIncreaseInsufficient",
+      "kind": "const",
+      "proposed": "ceph/expect.CounterIncreaseInsufficient",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.CounterIncreaseMismatch",
+      "kind": "type",
+      "proposed": "ceph/expect.CounterIncreaseMismatch",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.CounterIncreaseMismatch.String",
+      "kind": "method",
+      "signature": "func() string",
+      "receiver": "CounterIncreaseMismatch",
+      "proposed": "ceph/expect.CounterIncreaseMismatch.String",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.CounterIncreaseNone",
+      "kind": "const",
+      "proposed": "ceph/expect.CounterIncreaseNone",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.CounterIncreaseReason",
+      "kind": "type",
+      "proposed": "ceph/expect.CounterIncreaseReason",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.CounterIncreaseRow",
+      "kind": "const",
+      "proposed": "ceph/expect.CounterIncreaseRow",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.CounterIncreaseSchema",
+      "kind": "const",
+      "proposed": "ceph/expect.CounterIncreaseSchema",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.CounterIncreaseSemantics",
+      "kind": "const",
+      "proposed": "ceph/expect.CounterIncreaseSemantics",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.CounterIncreaseStart",
+      "kind": "const",
+      "proposed": "ceph/expect.CounterIncreaseStart",
+      "decision": "baseline"
+    },
     {
       "current": "ceph/expect.Health",
       "kind": "type",
@@ -19,9 +133,129 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph/expect.HealthBaseline",
+      "kind": "type",
+      "proposed": "ceph/expect.HealthBaseline",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.HealthBaseline.Evaluate",
+      "kind": "method",
+      "signature": "func(observed ceph.HealthSnapshot) (HealthBaselineEvaluation, error)",
+      "receiver": "HealthBaseline",
+      "proposed": "ceph/expect.HealthBaseline.Evaluate",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.HealthBaselineEvaluation",
+      "kind": "type",
+      "proposed": "ceph/expect.HealthBaselineEvaluation",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.HealthBaselineEvaluation.String",
+      "kind": "method",
+      "signature": "func() string",
+      "receiver": "HealthBaselineEvaluation",
+      "proposed": "ceph/expect.HealthBaselineEvaluation.String",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph/expect.HealthCheck",
       "kind": "type",
       "proposed": "ceph/expect.HealthCheck",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.HealthDifference",
+      "kind": "type",
+      "proposed": "ceph/expect.HealthDifference",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.HealthDifference.String",
+      "kind": "method",
+      "signature": "func() string",
+      "receiver": "HealthDifference",
+      "proposed": "ceph/expect.HealthDifference.String",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.HealthDifferenceCheckAdded",
+      "kind": "const",
+      "proposed": "ceph/expect.HealthDifferenceCheckAdded",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.HealthDifferenceCheckRemoved",
+      "kind": "const",
+      "proposed": "ceph/expect.HealthDifferenceCheckRemoved",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.HealthDifferenceCount",
+      "kind": "const",
+      "proposed": "ceph/expect.HealthDifferenceCount",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.HealthDifferenceFSID",
+      "kind": "const",
+      "proposed": "ceph/expect.HealthDifferenceFSID",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.HealthDifferenceMuteAdded",
+      "kind": "const",
+      "proposed": "ceph/expect.HealthDifferenceMuteAdded",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.HealthDifferenceMuteCount",
+      "kind": "const",
+      "proposed": "ceph/expect.HealthDifferenceMuteCount",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.HealthDifferenceMuteExpiry",
+      "kind": "const",
+      "proposed": "ceph/expect.HealthDifferenceMuteExpiry",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.HealthDifferenceMuteRemoved",
+      "kind": "const",
+      "proposed": "ceph/expect.HealthDifferenceMuteRemoved",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.HealthDifferenceMuteSticky",
+      "kind": "const",
+      "proposed": "ceph/expect.HealthDifferenceMuteSticky",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.HealthDifferenceMuted",
+      "kind": "const",
+      "proposed": "ceph/expect.HealthDifferenceMuted",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.HealthDifferenceReason",
+      "kind": "type",
+      "proposed": "ceph/expect.HealthDifferenceReason",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.HealthDifferenceSeverity",
+      "kind": "const",
+      "proposed": "ceph/expect.HealthDifferenceSeverity",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.HealthDifferenceStatus",
+      "kind": "const",
+      "proposed": "ceph/expect.HealthDifferenceStatus",
       "decision": "baseline"
     },
     {
@@ -287,6 +521,120 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph/expect.MonitorAgreement",
+      "kind": "type",
+      "proposed": "ceph/expect.MonitorAgreement",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.MonitorAgreement.Evaluate",
+      "kind": "method",
+      "signature": "func(reports []ceph.MonitorLocalStatus) (MonitorAgreementEvaluation, error)",
+      "receiver": "MonitorAgreement",
+      "proposed": "ceph/expect.MonitorAgreement.Evaluate",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.MonitorAgreementElectionEpoch",
+      "kind": "const",
+      "proposed": "ceph/expect.MonitorAgreementElectionEpoch",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.MonitorAgreementElectionNotAdvanced",
+      "kind": "const",
+      "proposed": "ceph/expect.MonitorAgreementElectionNotAdvanced",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.MonitorAgreementEvaluation",
+      "kind": "type",
+      "proposed": "ceph/expect.MonitorAgreementEvaluation",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.MonitorAgreementEvaluation.String",
+      "kind": "method",
+      "signature": "func() string",
+      "receiver": "MonitorAgreementEvaluation",
+      "proposed": "ceph/expect.MonitorAgreementEvaluation.String",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.MonitorAgreementFSID",
+      "kind": "const",
+      "proposed": "ceph/expect.MonitorAgreementFSID",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.MonitorAgreementGeneration",
+      "kind": "const",
+      "proposed": "ceph/expect.MonitorAgreementGeneration",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.MonitorAgreementLeader",
+      "kind": "const",
+      "proposed": "ceph/expect.MonitorAgreementLeader",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.MonitorAgreementMembers",
+      "kind": "const",
+      "proposed": "ceph/expect.MonitorAgreementMembers",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.MonitorAgreementMismatch",
+      "kind": "type",
+      "proposed": "ceph/expect.MonitorAgreementMismatch",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.MonitorAgreementMismatch.String",
+      "kind": "method",
+      "signature": "func() string",
+      "receiver": "MonitorAgreementMismatch",
+      "proposed": "ceph/expect.MonitorAgreementMismatch.String",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.MonitorAgreementMissing",
+      "kind": "const",
+      "proposed": "ceph/expect.MonitorAgreementMissing",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.MonitorAgreementMonMapEpoch",
+      "kind": "const",
+      "proposed": "ceph/expect.MonitorAgreementMonMapEpoch",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.MonitorAgreementQuorum",
+      "kind": "const",
+      "proposed": "ceph/expect.MonitorAgreementQuorum",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.MonitorAgreementReason",
+      "kind": "type",
+      "proposed": "ceph/expect.MonitorAgreementReason",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.MonitorAgreementRole",
+      "kind": "const",
+      "proposed": "ceph/expect.MonitorAgreementRole",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.MonitorAgreementUnexpected",
+      "kind": "const",
+      "proposed": "ceph/expect.MonitorAgreementUnexpected",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph/expect.MonitorEvaluation",
       "kind": "type",
       "proposed": "ceph/expect.MonitorEvaluation",
@@ -455,6 +803,126 @@
       "decision": "baseline"
     },
     {
+      "current": "ceph/expect.ObjectDomainClass",
+      "kind": "const",
+      "proposed": "ceph/expect.ObjectDomainClass",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.ObjectDomainEvaluation",
+      "kind": "type",
+      "proposed": "ceph/expect.ObjectDomainEvaluation",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.ObjectDomainEvaluation.String",
+      "kind": "method",
+      "signature": "func() string",
+      "receiver": "ObjectDomainEvaluation",
+      "proposed": "ceph/expect.ObjectDomainEvaluation.String",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.ObjectDomainFSID",
+      "kind": "const",
+      "proposed": "ceph/expect.ObjectDomainFSID",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.ObjectDomainMismatch",
+      "kind": "type",
+      "proposed": "ceph/expect.ObjectDomainMismatch",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.ObjectDomainMismatch.String",
+      "kind": "method",
+      "signature": "func() string",
+      "receiver": "ObjectDomainMismatch",
+      "proposed": "ceph/expect.ObjectDomainMismatch.String",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.ObjectDomainNone",
+      "kind": "const",
+      "proposed": "ceph/expect.ObjectDomainNone",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.ObjectDomainObject",
+      "kind": "const",
+      "proposed": "ceph/expect.ObjectDomainObject",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.ObjectDomainOffBranch",
+      "kind": "const",
+      "proposed": "ceph/expect.ObjectDomainOffBranch",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.ObjectDomainPool",
+      "kind": "const",
+      "proposed": "ceph/expect.ObjectDomainPool",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.ObjectDomainReason",
+      "kind": "type",
+      "proposed": "ceph/expect.ObjectDomainReason",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.ObjectDomainRule",
+      "kind": "const",
+      "proposed": "ceph/expect.ObjectDomainRule",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.ObjectDomainShared",
+      "kind": "const",
+      "proposed": "ceph/expect.ObjectDomainShared",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.ObjectDomainSize",
+      "kind": "const",
+      "proposed": "ceph/expect.ObjectDomainSize",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.ObjectDomains",
+      "kind": "type",
+      "proposed": "ceph/expect.ObjectDomains",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.ObjectDomains.Evaluate",
+      "kind": "method",
+      "signature": "func(object ceph.ObjectPlacement, hierarchy ceph.CRUSHHierarchy) (ObjectDomainEvaluation, error)",
+      "receiver": "ObjectDomains",
+      "proposed": "ceph/expect.ObjectDomains.Evaluate",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.ObjectReplicas",
+      "kind": "type",
+      "proposed": "ceph/expect.ObjectReplicas",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.ObjectReplicasActing",
+      "kind": "const",
+      "proposed": "ceph/expect.ObjectReplicasActing",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.ObjectReplicasUp",
+      "kind": "const",
+      "proposed": "ceph/expect.ObjectReplicasUp",
+      "decision": "baseline"
+    },
+    {
       "current": "ceph/expect.PGEvaluation",
       "kind": "type",
       "proposed": "ceph/expect.PGEvaluation",
@@ -576,6 +1044,108 @@
       "current": "ceph/expect.PGMismatchUpPresent",
       "kind": "const",
       "proposed": "ceph/expect.PGMismatchUpPresent",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.PGResize",
+      "kind": "type",
+      "proposed": "ceph/expect.PGResize",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.PGResize.Evaluate",
+      "kind": "method",
+      "signature": "func(observed ceph.PoolPGSnapshot) (PGResizeEvaluation, error)",
+      "receiver": "PGResize",
+      "proposed": "ceph/expect.PGResize.Evaluate",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.PGResizeChanged",
+      "kind": "const",
+      "proposed": "ceph/expect.PGResizeChanged",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.PGResizeCondition",
+      "kind": "type",
+      "proposed": "ceph/expect.PGResizeCondition",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.PGResizeConverged",
+      "kind": "const",
+      "proposed": "ceph/expect.PGResizeConverged",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.PGResizeEvaluation",
+      "kind": "type",
+      "proposed": "ceph/expect.PGResizeEvaluation",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.PGResizeEvaluation.String",
+      "kind": "method",
+      "signature": "func() string",
+      "receiver": "PGResizeEvaluation",
+      "proposed": "ceph/expect.PGResizeEvaluation.String",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.PGResizeFSID",
+      "kind": "const",
+      "proposed": "ceph/expect.PGResizeFSID",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.PGResizeMismatch",
+      "kind": "type",
+      "proposed": "ceph/expect.PGResizeMismatch",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.PGResizeMismatch.String",
+      "kind": "method",
+      "signature": "func() string",
+      "receiver": "PGResizeMismatch",
+      "proposed": "ceph/expect.PGResizeMismatch.String",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.PGResizeOutstanding",
+      "kind": "const",
+      "proposed": "ceph/expect.PGResizeOutstanding",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.PGResizePool",
+      "kind": "const",
+      "proposed": "ceph/expect.PGResizePool",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.PGResizeReason",
+      "kind": "type",
+      "proposed": "ceph/expect.PGResizeReason",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.PGResizeRecorded",
+      "kind": "const",
+      "proposed": "ceph/expect.PGResizeRecorded",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.PGResizeReports",
+      "kind": "const",
+      "proposed": "ceph/expect.PGResizeReports",
+      "decision": "baseline"
+    },
+    {
+      "current": "ceph/expect.PGResizeUnreported",
+      "kind": "const",
+      "proposed": "ceph/expect.PGResizeUnreported",
       "decision": "baseline"
     },
     {
