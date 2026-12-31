@@ -15,6 +15,8 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/internal/gwbase"
+	"github.com/containerd/errdefs"
+	"github.com/moby/moby/api/types/container"
 	"github.com/testcontainers/testcontainers-go"
 )
 
@@ -219,6 +221,15 @@ type namedGatewayContainer struct {
 	rgwLifecycleContainer
 	id            string
 	stopOnFailure bool
+	// inspect replaces the answer of State while it is set.
+	inspect func() (*container.State, error)
+}
+
+func (c *namedGatewayContainer) State(ctx context.Context) (*container.State, error) {
+	if c.inspect != nil {
+		return c.inspect()
+	}
+	return c.rgwLifecycleContainer.State(ctx)
 }
 
 func (c *namedGatewayContainer) GetContainerID() string { return c.id }
@@ -355,4 +366,73 @@ func TestStoppedGatewayReplacementStaysPending(t *testing.T) {
 		t.Fatalf("retry after the stop: %v after %d removals", err, original.terminates)
 	}
 	requireRegistered(t, f.realm.config.Destination)
+}
+
+// A state that cannot be read does not say that the gateway stopped. While it
+// is unknown, a retry removes nothing; once it can be read, the retry follows
+// what it says.
+func TestUnknownGatewayStateNeverSkipsThePublicationCheck(t *testing.T) {
+	unreadable := errors.New("Docker does not answer")
+	for name, inspect := range map[string]func() (*container.State, error){
+		"error":      func() (*container.State, error) { return nil, unreadable },
+		"no state":   func() (*container.State, error) { return nil, nil },
+		"restarting": func() (*container.State, error) { return &container.State{Restarting: true}, nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, _, original := newRegisteredReplacementFixture(t)
+			owned := f.Destination
+			original.terminateError, original.inspect = errors.New("Docker refused the stop"), inspect
+			if _, err := f.ReplaceGateway(t.Context(), "custom:rgw", "destination"); err == nil || !strings.Contains(err.Error(), "refused the stop") || f.topology.replacement == nil {
+				t.Fatalf("failed removal with an unknown state: %v", err)
+			}
+			group, err := f.CreateSyncGroup(t.Context(), SyncPolicyScope{}, SyncGroupConfig{ID: "between", Status: SyncAllowed})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				if _, err := f.ReplaceGateway(t.Context(), "custom:rgw", "destination"); err == nil || !strings.Contains(err.Error(), "after its failed removal") || f.topology.replacement == nil {
+					t.Fatalf("retry with an unknown state: %v", err)
+				}
+			}
+			original.inspect = nil
+			if _, err := f.ReplaceGateway(t.Context(), "custom:rgw", "destination"); !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "apply RGW sync policy") {
+				t.Fatalf("retry that finds the gateway running: %v", err)
+			}
+			if original.terminates != 1 || !original.running {
+				t.Fatalf("the serving gateway was removed: %d removals, running %t", original.terminates, original.running)
+			}
+			requireRegistered(t, f.realm.config.Destination, owned)
+			if err := group.Apply(t.Context()); err != nil {
+				t.Fatalf("Apply once the gateway is known to run: %v", err)
+			}
+		})
+	}
+}
+
+// An unknown state that turns out to be a stop, and a container that is
+// already gone, both let the retry finish the removal.
+func TestStoppedOrMissingGatewayFinishesItsRemoval(t *testing.T) {
+	for name, settled := range map[string]func() (*container.State, error){
+		"stopped": nil,
+		"missing": func() (*container.State, error) { return nil, errdefs.ErrNotFound },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, _, original := newRegisteredReplacementFixture(t)
+			original.terminateError, original.stopOnFailure = errors.New("Docker response lost"), true
+			original.inspect = func() (*container.State, error) { return nil, errors.New("Docker does not answer") }
+			if _, err := f.ReplaceGateway(t.Context(), "custom:rgw", "destination"); err == nil || f.topology.replacement == nil {
+				t.Fatalf("interrupted removal: %v", err)
+			}
+			original.inspect = settled
+			if _, err := f.ReplaceGateway(t.Context(), "custom:rgw", "destination"); err == nil || !strings.Contains(err.Error(), incompleteCluster) || original.terminates != 2 {
+				t.Fatalf("retry after the stop: %v after %d removals", err, original.terminates)
+			}
+			requireRegistered(t, f.realm.config.Destination)
+			// The old gateway is no longer registered, so its state is not needed.
+			original.inspect = func() (*container.State, error) { return nil, errors.New("Docker does not answer") }
+			if _, err := f.ReplaceGateway(t.Context(), "custom:rgw", "destination"); err == nil || !strings.Contains(err.Error(), incompleteCluster) || original.terminates != 2 {
+				t.Fatalf("retry after the removal: %v after %d removals", err, original.terminates)
+			}
+		})
+	}
 }
