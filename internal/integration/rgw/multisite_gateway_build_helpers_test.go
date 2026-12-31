@@ -324,6 +324,9 @@ func testReplaceGateway(t *testing.T, changedBuild bool) {
 		t.Fatal(err)
 	}
 
+	// The descriptor's name is a copy: the successor must still answer under
+	// the alias that the committed peer endpoint names.
+	old.DaemonName = "display"
 	pair.stopOldGateway(t, ctx, image)
 	gap := putVersion(t, ctx, pair.east, "from-east", "east during the gap")
 	var partial *rgw.Gateway

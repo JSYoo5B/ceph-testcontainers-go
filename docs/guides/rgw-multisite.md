@@ -192,11 +192,14 @@ gateway has not caught up yet: wait with `WaitSyncReady`, then poll for the
 objects that a peer accepted during the gap, which can become visible later.
 
 The call is refused while a sync policy, placement or other period change is
-not published, and it changes nothing then. After any other error, call it
-again with the same zone. The retry continues where the first call stopped, and
-it uses a new gateway that already started instead of starting another. Until
-it succeeds, calls that change the topology or publish a zonegroup sync policy
-are refused. `Terminate` cleans up at any point.
+not published, and it changes nothing then. It is also refused when `Source`,
+`Destination` or the gateway's container no longer is the one that the fixture
+started for the zone. After any other error, call it again with the same zone.
+If the old gateway still runs, the call starts over with all its checks.
+Otherwise the retry continues where the first call stopped, and it uses a new
+gateway that already started instead of starting another. Until it succeeds,
+calls that change the topology or publish a zonegroup sync policy are refused.
+`Terminate` cleans up at any point.
 
 Replacing a gateway needs bridge mode; a host-network fixture returns
 `ceph.ErrNotImplemented`. The integration tests replace the secondary gateway

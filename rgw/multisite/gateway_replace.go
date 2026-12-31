@@ -22,10 +22,10 @@ import (
 // gateway of zone. It stays with the fixture until the successor is confirmed
 // and published, so a retry resumes it instead of starting another gateway.
 type gatewayReplacement struct {
-	zone, alias string
+	zone string
 	// image is what successor was started from.
 	image          string
-	old, successor *rgw.Gateway
+	old, successor enrolledGateway
 }
 
 // ReplaceGateway replaces the gateway container of one attached zone with a
@@ -47,21 +47,23 @@ type gatewayReplacement struct {
 // and accepting image does not establish which version it runs.
 //
 // These are refused with ceph.ErrInvalidRequest before the old gateway stops:
-// an unknown or removed zone, an unfinished RemoveZone, an image that the
+// an unknown or removed zone, a zone whose Source, Destination or gateway
+// container was changed to one that the fixture did not start for it, an unfinished RemoveZone, an image that the
 // zone's cluster selects for another role, and any policy, zonegroup or period
 // change that is not published, in the fixture or in the metadata master's
 // stored zonegroups or staging period. The storage cluster of every attached
 // zone must be available for that check. Host-network fixtures return
 // ceph.ErrNotImplemented.
 //
-// After any other error, call it again with the same zone: a retry finishes
-// removing the old gateway, or waits for the new gateway that already started
-// without starting a second one. Until then the zone still names the old
-// gateway, and AddZone, AddZonegroup, RemoveZone, a zonegroup SyncGroup.Apply
-// and the replacement of another zone are refused. Once a new gateway has
-// started, the retry must name its image and ignores opts. To give up on that
-// gateway, find it with rgw.Gateways, call its Remove and then retry with
-// another image. Terminate cleans up from every state.
+// After any other error, call it again with the same zone. While the old
+// gateway still runs, nothing is pending: the next call makes every check
+// again. Otherwise a retry finishes removing the old gateway, or waits for the
+// new gateway that already started without starting a second one. Until then the
+// zone still names the old gateway, and AddZone, AddZonegroup, RemoveZone, a
+// zonegroup SyncGroup.Apply and the replacement of another zone are refused.
+// Once a new gateway has started, the retry must name its image and ignores
+// opts. To give up on that gateway, find it with rgw.Gateways, call its Remove
+// and then retry with another image. Terminate cleans up from every state.
 //
 // Do not read Source or Destination concurrently with this call. After
 // admission, the replacement has a six-minute limit.
@@ -78,18 +80,23 @@ func (f *Fixture) ReplaceGateway(ctx context.Context, image, zoneName string, op
 	if err := f.settleSyncWrite(ctx); err != nil {
 		return nil, err
 	}
+	f.releaseServingReplacement(ctx, zoneName)
 	zone, err := f.replaceableZone(image, zoneName)
 	if err != nil {
 		return nil, err
 	}
 	replacement := f.topology.replacement
 	if replacement == nil {
-		// Only the first call checks for unpublished changes: once the old
-		// gateway has stopped, refusing would leave the zone without one.
+		enrolled := f.enrolled[zone.Name]
+		if zone.Gateway != enrolled.gateway || !enrolled.intact() {
+			return nil, servicehook.Invalid(fmt.Errorf("the gateway of RGW zone %s is not the one this fixture started for it", zone.Name))
+		}
+		// A retry after the old gateway stopped does not check for unpublished
+		// changes: refusing then would leave the zone without a gateway.
 		if err := f.requirePublished(ctx); err != nil {
 			return nil, err
 		}
-		replacement = &gatewayReplacement{zone: zone.Name, alias: zone.Gateway.DaemonName, old: zone.Gateway}
+		replacement = &gatewayReplacement{zone: zone.Name, old: enrolled}
 	}
 	registered, err := rgw.Gateways(ctx, zone.cluster)
 	if err != nil {
@@ -101,25 +108,46 @@ func (f *Fixture) ReplaceGateway(ctx context.Context, image, zoneName string, op
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Minute)
 	defer cancel()
 	f.topology.replacement = replacement
-	delete(f.gatewayIDs, zone.Name)
-	if slices.Contains(registered, replacement.old) {
-		if err := replacement.old.Remove(ctx); err != nil {
+	if slices.Contains(registered, replacement.old.gateway) {
+		if err := replacement.old.gateway.Remove(ctx); err != nil {
+			settle, cancel := gwbase.SettlementContext(ctx)
+			defer cancel()
+			f.releaseServingReplacement(settle, zone.Name)
 			return nil, fmt.Errorf("remove the replaced gateway of RGW zone %s: %w", zone.Name, err)
 		}
 	}
-	if replacement.successor == nil {
+	successor := replacement.successor.gateway
+	if successor == nil {
 		replacement.image = image
-		replacement.successor, err = f.runGateway(ctx, image, zone.cluster, f.httpNetwork, replacement.alias, zone.Name, nil, opts...)
+		successor, err = f.runGateway(ctx, image, zone.cluster, f.httpNetwork, replacement.old.alias, zone.Name, nil, opts...)
+		if successor != nil {
+			replacement.successor = enrollGateway(successor, replacement.old.alias)
+		}
 	} else {
 		err = f.resumeGateway(ctx, replacement.successor, zone.Name)
 	}
 	if err != nil {
 		return nil, err
 	}
-	setGatewayCredentials(zone.cluster, replacement.successor, replacement.old.AccessKey, replacement.old.SecretKey)
-	f.publishGateway(zone.Name, replacement.successor)
+	setGatewayCredentials(zone.cluster, successor, replacement.old.gateway.AccessKey, replacement.old.gateway.SecretKey)
+	f.publishGateway(zone.Name, successor)
 	f.topology.replacement = nil
-	return replacement.successor, nil
+	return successor, nil
+}
+
+// releaseServingReplacement drops the unfinished replacement of zone while its
+// old gateway still runs: the removal failed before it stopped anything, so
+// the next call must be admitted like a first one, and a publication that this
+// needs must not be refused meanwhile. A state that cannot be read keeps the
+// record, and the next call reads it again.
+func (f *Fixture) releaseServingReplacement(ctx context.Context, zone string) {
+	pending := f.topology.replacement
+	if pending == nil || pending.zone != zone || pending.successor.gateway != nil || !pending.old.intact() {
+		return
+	}
+	if state, err := pending.old.gateway.State(ctx); err == nil && state != nil && state.Running {
+		f.topology.replacement = nil
+	}
 }
 
 // replaceableZone returns the attached zone named name after the checks that
@@ -198,18 +226,22 @@ func (f *Fixture) requirePublished(ctx context.Context) error {
 
 // reconcile compares the replacement with the gateways its cluster registers.
 // A successor that the caller removed is forgotten, so that another one can
-// start. It refuses a gateway of the same name that is neither the old one nor
-// the successor, and an image other than the running successor's.
+// start. It refuses a registered gateway of its own whose container was
+// exchanged, a gateway of the same name that is neither the old one nor the
+// successor, and an image other than the running successor's.
 func (r *gatewayReplacement) reconcile(registered []*rgw.Gateway, image string) error {
-	if !slices.Contains(registered, r.successor) {
-		r.successor = nil
+	if !slices.Contains(registered, r.successor.gateway) {
+		r.successor = enrolledGateway{}
 	}
 	for _, gateway := range registered {
-		if gateway != r.old && gateway != r.successor && gateway.DaemonName == r.alias {
-			return servicehook.Invalid(fmt.Errorf("RGW zone %s has an unrelated gateway registered as %s", r.zone, r.alias))
+		switch {
+		case gateway == r.old.gateway && !r.old.intact(), gateway == r.successor.gateway && !r.successor.intact():
+			return servicehook.Invalid(fmt.Errorf("a gateway of RGW zone %s no longer holds the container this fixture started", r.zone))
+		case gateway != r.old.gateway && gateway != r.successor.gateway && gwbase.Of(gateway).Name() == r.old.alias:
+			return servicehook.Invalid(fmt.Errorf("RGW zone %s has an unrelated gateway registered as %s", r.zone, r.old.alias))
 		}
 	}
-	if r.successor != nil && image != r.image {
+	if r.successor.gateway != nil && image != r.image {
 		return servicehook.Invalid(fmt.Errorf("the replacement gateway of RGW zone %s already started from image %q; retry with it or remove that gateway first", r.zone, r.image))
 	}
 	return nil
@@ -218,11 +250,11 @@ func (r *gatewayReplacement) reconcile(registered []*rgw.Gateway, image string) 
 // resumeGateway confirms a gateway of zone that an earlier call created but
 // did not confirm. Start waits for the readiness of a container that already
 // runs without starting it again.
-func (f *Fixture) resumeGateway(ctx context.Context, gateway *rgw.Gateway, zone string) error {
-	if err := gateway.Start(ctx); err != nil {
+func (f *Fixture) resumeGateway(ctx context.Context, gateway enrolledGateway, zone string) error {
+	if err := gateway.gateway.Start(ctx); err != nil {
 		return fmt.Errorf("resume the replacement gateway of RGW zone %s: %w", zone, faulthook.ClassifyDocker(ctx, err))
 	}
-	return f.confirmGateway(ctx, gateway, zone, true)
+	return f.confirmGateway(ctx, gateway.gateway, zone, gateway.alias, true)
 }
 
 // publishGateway makes gateway the gateway of the attached zone. zoneStates

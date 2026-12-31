@@ -27,7 +27,7 @@ func TestZonePathChecksCurrentGatewayAndBridge(t *testing.T) {
 	ctx := t.Context()
 	f := newPairFixture(realmSpec{Source: &ceph.Container{}, Destination: &ceph.Container{}, SourceZone: "a", DestinationZone: "b"})
 	f.httpNetwork = &testcontainers.DockerNetwork{Name: "http", ID: "original"}
-	f.gatewayIDs = map[string]string{"a": "one", "b": "two"}
+	f.enrolled = map[string]enrolledGateway{"a": {id: "one"}, "b": {id: "two"}}
 	a, b := &pathGateway{id: "one", bridge: "original"}, &pathGateway{id: "two", bridge: "original"}
 	f.Source, f.Destination = &rgw.Gateway{Container: a}, &rgw.Gateway{Container: b}
 	path, err := f.ZonePath(ctx, "a", "b")
@@ -50,7 +50,7 @@ func TestZonePathChecksCurrentGatewayAndBridge(t *testing.T) {
 	check(false)
 	b.bridge = "original"
 	f.Destination.Container = &pathGateway{id: "three", bridge: "original"}
-	f.gatewayIDs["b"] = "three"
+	f.enrolled["b"] = enrolledGateway{id: "three"}
 	check(false)
 	path, err = f.ZonePath(ctx, "a", "b")
 	if err != nil {

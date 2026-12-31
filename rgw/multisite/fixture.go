@@ -106,7 +106,7 @@ type Fixture struct {
 	owned       multicluster.Resources
 	topologyMu  sync.Mutex
 	httpNetwork *testcontainers.DockerNetwork
-	gatewayIDs  map[string]string
+	enrolled    map[string]enrolledGateway
 	closed      bool
 	syncWrites  mutation.Fence
 }
@@ -798,20 +798,39 @@ func (f *Fixture) runGateway(ctx context.Context, image string, cluster *ceph.Co
 	if err != nil {
 		return gateway, fmt.Errorf("run RGW zone %s: %w", zone, err)
 	}
-	return gateway, f.confirmGateway(ctx, gateway, zone, bridge != nil && cluster != nil)
+	return gateway, f.confirmGateway(ctx, gateway, zone, alias, bridge != nil && cluster != nil)
+}
+
+// enrolledGateway is the fixture's own record of the gateway it started for a
+// zone on the HTTP bridge: the descriptor, its container and the alias that the
+// committed peer endpoint names. The pair's exported fields and a descriptor's
+// fields are writable, so they do not establish which gateway that is.
+type enrolledGateway struct {
+	gateway   *rgw.Gateway
+	id, alias string
+}
+
+func enrollGateway(gateway *rgw.Gateway, alias string) enrolledGateway {
+	return enrolledGateway{gateway: gateway, id: gateway.GetContainerID(), alias: alias}
+}
+
+// intact reports whether the descriptor still holds the recorded container.
+func (e enrolledGateway) intact() bool {
+	return e.gateway != nil && e.gateway.Container != nil && e.id != "" && e.gateway.GetContainerID() == e.id
 }
 
 // confirmGateway verifies the timing profile of zone's started gateway and,
-// when it is on the HTTP bridge, records the container that zone paths check.
-func (f *Fixture) confirmGateway(ctx context.Context, gateway *rgw.Gateway, zone string, bridged bool) error {
+// when it is on the HTTP bridge, enrolls it, which zone paths and gateway
+// replacements check.
+func (f *Fixture) confirmGateway(ctx context.Context, gateway *rgw.Gateway, zone, alias string, bridged bool) error {
 	if err := f.realm.config.Timing.verifyGateway(ctx, gateway); err != nil {
 		return fmt.Errorf("verify RGW zone %s timing: %w", zone, err)
 	}
 	if bridged {
-		if f.gatewayIDs == nil {
-			f.gatewayIDs = make(map[string]string)
+		if f.enrolled == nil {
+			f.enrolled = make(map[string]enrolledGateway)
 		}
-		f.gatewayIDs[zone] = gateway.GetContainerID()
+		f.enrolled[zone] = enrollGateway(gateway, alias)
 	}
 	return nil
 }
