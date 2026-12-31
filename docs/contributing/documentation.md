@@ -19,7 +19,7 @@ question.
   run and adapt. Keep setup, a real client operation, an independent check
   and cleanup in one function, and mark where the reader's code goes. Put
   each topic in its own package and list it in the walkthrough README. No CI
-  job runs these tests against Ceph, or compiles the ones that use go-ceph,
+  job runs these tests against Ceph, or compiles the code that uses go-ceph,
   so run the documented command after changing one.
 - Go doc gives each exported constant, variable, type, function and method
   a self-contained contract. Explain what a caller needs to know, especially
