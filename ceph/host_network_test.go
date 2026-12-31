@@ -236,6 +236,62 @@ func testHostPortAllocator(t *testing.T, banner string) {
 	}
 }
 
+// The prelude sends SIGTERM as the allocator enters its second accept, after
+// it has answered one probe. The map calls kill and accept from C, without a
+// bytecode boundary between them where Python could run a signal handler.
+func TestHostPortAllocatorExitsOnSIGTERMEnteringAccept(t *testing.T) {
+	const prelude = `import ctypes, functools, operator, os, signal, socket
+real_accept, accepts = socket.socket._accept, []
+def accept(self):
+    accepts.append(self)
+    calls = [functools.partial(real_accept, self)]
+    if len(accepts) == 2:
+        calls.insert(0, functools.partial(ctypes.CDLL(None).kill, os.getpid(), int(signal.SIGTERM)))
+    return list(map(operator.methodcaller("__call__"), calls))[-1]
+socket.socket._accept = accept
+`
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("Python 3 is required to exercise the container allocator script")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, python, "-u", "-c", prelude+hostPortAllocatorScript, "127.0.0.1", "1", "bootstrap")
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var diagnostics strings.Builder
+	cmd.Stderr = &diagnostics
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if cmd.ProcessState == nil {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
+	})
+	scanner := bufio.NewScanner(stdout)
+	if !scanner.Scan() {
+		_ = cmd.Wait()
+		if strings.Contains(diagnostics.String(), "PermissionError") && strings.Contains(diagnostics.String(), "Operation not permitted") {
+			t.Skip("environment does not allow binding temporary localhost sockets")
+		}
+		t.Fatalf("allocator did not return reservations: %s", diagnostics.String())
+	}
+	ports, err := parseHostPortLease(scanner.Bytes(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := verifyMonitorLease(ctx, &hostPortLease{Ports: ports}, "127.0.0.1", "bootstrap"); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("allocator did not exit cleanly on SIGTERM: %v\n%s", err, diagnostics.String())
+	}
+}
+
 type hostNetworkFixtureContainer struct {
 	testcontainers.Container
 	state               *container.State
