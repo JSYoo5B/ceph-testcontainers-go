@@ -89,7 +89,7 @@ func newMGRModulesCluster(t *testing.T, ctx context.Context, opts ...testcontain
 func testManagerWatch(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
 	defer cancel()
-	cluster, client := newMGRModulesCluster(t, ctx, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1).WithManagerCount(2)))
+	cluster, client := newPrometheusCluster(t, ctx, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1).WithManagerCount(2)))
 	observer := harness.ObserveCluster(cluster)
 	managers := clusteraccess.Managers(t, cluster)
 	if len(managers) != 2 {

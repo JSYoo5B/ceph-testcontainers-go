@@ -170,6 +170,7 @@ class BugTags(unittest.TestCase):
 
     def test_ci_selects_an_arm64_tag_on_arm64_only(self):
         for machine, want in {"aarch64": "ceph_bug_76967", "arm64": "ceph_bug_76967", "x86_64": ""}.items():
+            self.assertEqual(tests.bug_tags("20.2.0", machine), "ceph_bug_72380" + ("," + want if want else ""))
             self.assertEqual(tests.bug_tags("20.2.1", machine), want)
             self.assertEqual(tests.bug_tags("20.2.6", machine), "")
 

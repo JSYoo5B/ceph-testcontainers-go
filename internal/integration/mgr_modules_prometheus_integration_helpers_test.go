@@ -19,6 +19,18 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 )
 
+func newPrometheusCluster(t *testing.T, ctx context.Context, opts ...testcontainers.ContainerCustomizer) (*ceph.Container, testcontainers.Container) {
+	t.Helper()
+	if prometheusCriticalLogging {
+		// The active module can fail while formatting its error about
+		// missing orchestrator settings, before it publishes the HTTP URI.
+		// debug_mgr=0 maps to CRITICAL in MgrModuleLoggingMixin.
+		t.Log("ceph_bug_72380: using debug_mgr=0 for the Prometheus managers")
+		opts = append(opts, ceph.WithConfigFile(profileConfigFile(t, "[mgr]\ndebug_mgr = 0\n")))
+	}
+	return newMGRModulesCluster(t, ctx, opts...)
+}
+
 // testManagerPrometheusExporter checks that the active manager serves
 // Prometheus metrics to WithClient containers, in host networking with one
 // port per manager on a bindable address.
@@ -29,7 +41,7 @@ func testManagerPrometheusExporter(t *testing.T, host bool) {
 	if host {
 		opts = append(opts, ceph.WithHostNetwork())
 	}
-	cluster, client := newMGRModulesCluster(t, ctx, opts...)
+	cluster, client := newPrometheusCluster(t, ctx, opts...)
 	managers := clusteraccess.Managers(t, cluster)
 	if len(managers) != 2 {
 		t.Fatalf("two managers expected, got %d", len(managers))
@@ -178,7 +190,7 @@ print(len(body))`, metrics)
 func testManagerMetrics(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
 	defer cancel()
-	cluster, client := newMGRModulesCluster(t, ctx, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithManagerCount(2).WithPoolDefaults(1, 1)))
+	cluster, client := newPrometheusCluster(t, ctx, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithManagerCount(2).WithPoolDefaults(1, 1)))
 	if _, err := harness.ObserveCluster(cluster).ManagerMetrics(ctx); !errors.Is(err, ceph.ErrInvalidRequest) {
 		t.Fatalf("metrics without the module: %v", err)
 	}
@@ -313,7 +325,7 @@ func nativePoolID(t *testing.T, ctx context.Context, cluster *ceph.Container, po
 func testManagerPrometheusScraper(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
 	defer cancel()
-	cluster, client := newMGRModulesCluster(t, ctx, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1).WithManagerCount(2).WithPoolDefaults(1, 1)))
+	cluster, client := newPrometheusCluster(t, ctx, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1).WithManagerCount(2).WithPoolDefaults(1, 1)))
 	observer := harness.ObserveCluster(cluster)
 	const port = "9385"
 	addresses := map[string]string{}
