@@ -90,7 +90,7 @@ Notes:
 When the filesystem has a single MDS and no standby, nothing can take over. The
 filesystem is unavailable: Ceph reports `FS_WITH_FAILED_MDS` and `FS_DEGRADED`
 (warning) and `MDS_ALL_DOWN` (error), and new mounts fail after
-`client_mount_timeout` with errno 110. `MDS.AddReplacement` starts a new daemon
+`client_mount_timeout` with errno 110. `MDS.StartReplacement` starts a new daemon
 for the failed rank:
 
 ```go
@@ -108,7 +108,7 @@ if err := old.Stop(ctx, &timeout); err != nil {
 if _, err := cluster.Ceph(ctx, "mds", "fail", strconv.FormatUint(status.Active[0].GID, 10)); err != nil {
 	t.Fatal(err)
 }
-replacement, err := old.AddReplacement(ctx)
+replacement, err := old.StartReplacement(ctx)
 if err != nil {
 	t.Fatal(err) // a non-nil replacement stays owned by the cluster
 }
@@ -122,8 +122,12 @@ t.Logf("rank 0 is now mds.%s", replacement.DaemonName)
 ```
 
 The old daemon's Cephx key stays in the cluster. Files written before the
-failure are readable through the new daemon. `AddReplacement` is for a
+failure are readable through the new daemon. `StartReplacement` is for a
 filesystem with one active rank and no standby.
+It starts from the image of the old daemon unless
+`cephfs.MDSOptions.WithImage` names another. With a standby, use `fs.AddMDS`
+instead. See
+[One daemon from another image](../guides/releases-and-images.md#one-daemon-from-another-image).
 
 Instead of a replacement, the same container can be started again with
 `old.Start(ctx)` after `mds fail`. The restarted daemon takes rank 0 with a
