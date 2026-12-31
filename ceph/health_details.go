@@ -2,11 +2,8 @@ package ceph
 
 import (
 	"errors"
-	"regexp"
-	"strconv"
-	"strings"
-	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/healthexpiry"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/strictjson"
 )
 
@@ -79,7 +76,7 @@ func decodeHealthDetails(data []byte, fsid string) (HealthSnapshot, error) {
 		}
 		expires := ""
 		if mute.TTL != nil {
-			if !healthDetailsExpiry(*mute.TTL) {
+			if !healthexpiry.Valid(*mute.TTL) {
 				return failure()
 			}
 			expires = *mute.TTL
@@ -128,28 +125,6 @@ func healthDetailsSeverity(value string) (int, bool) {
 	default:
 		return 0, false
 	}
-}
-
-var healthDetailsAbsoluteExpiry = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{6}[+-][0-9]{4}$`)
-var healthDetailsEarlyExpiry = regexp.MustCompile(`^(0|[1-9][0-9]{0,8})\.[0-9]{6}$`)
-
-func healthDetailsExpiry(value string) bool {
-	if healthDetailsEarlyExpiry.MatchString(value) {
-		seconds, err := strconv.ParseUint(strings.SplitN(value, ".", 2)[0], 10, 32)
-		return err == nil && seconds < 315360000
-	}
-	if !healthDetailsAbsoluteExpiry.MatchString(value) {
-		return false
-	}
-	// Go permits a numeric offset of exactly 24 hours; native %z does not
-	// emit an hour/minute outside the ordinary clock range.
-	hours, _ := strconv.Atoi(value[len(value)-4 : len(value)-2])
-	minutes, _ := strconv.Atoi(value[len(value)-2:])
-	if hours > 23 || minutes > 59 {
-		return false
-	}
-	_, err := time.Parse("2006-01-02T15:04:05.000000-0700", value)
-	return err == nil
 }
 
 // decodeNativeReport bounds reports with a fixed size budget. Like

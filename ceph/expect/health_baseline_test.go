@@ -23,10 +23,10 @@ func TestHealthBaselineReportsEveryDifference(t *testing.T) {
 	observed := ceph.HealthSnapshot{FSID: healthFSID, Status: "HEALTH_ERR",
 		Checks: map[string]ceph.HealthCheck{
 			"A_FUTURE_CODE": {Severity: "HEALTH_ERR", Count: 1, Muted: true},
-			"MON_DOWN":      {Severity: "HEALTH_WARN", Count: 1, Summary: "secret host"},
+			"MON_DOWN":      {Severity: "HEALTH_ERR", Count: 1, Summary: "secret host"},
 			"PG_DEGRADED":   {Severity: "HEALTH_WARN", Count: -2},
 		},
-		Mutes: []ceph.HealthMute{{Code: "OSDMAP_FLAGS", Count: 1, Sticky: true}, {Code: "OSD_DOWN", Count: 2, Sticky: true}},
+		Mutes: []ceph.HealthMute{{Code: "OSDMAP_FLAGS", Count: 1, Sticky: true}, {Code: "OSD_DOWN", Count: 2, Sticky: true}, {Code: "A_FUTURE_CODE"}},
 	}
 	got, err := HealthBaseline{Snapshot: base}.Evaluate(observed)
 	if err != nil || got.Matched {
@@ -37,7 +37,8 @@ func TestHealthBaselineReportsEveryDifference(t *testing.T) {
 		{HealthDifferenceSeverity, "A_FUTURE_CODE", "HEALTH_WARN", "HEALTH_ERR"},
 		{HealthDifferenceCount, "A_FUTURE_CODE", "0", "1"},
 		{HealthDifferenceMuted, "A_FUTURE_CODE", "unmuted", "muted"},
-		{HealthDifferenceCheckAdded, "MON_DOWN", "absent", "HEALTH_WARN count=1 unmuted"},
+		{HealthDifferenceMuteAdded, "A_FUTURE_CODE", "absent", "count=0 sticky=false expires=none"},
+		{HealthDifferenceCheckAdded, "MON_DOWN", "absent", "HEALTH_ERR count=1 unmuted"},
 		{HealthDifferenceCheckRemoved, "OSDMAP_FLAGS", "HEALTH_WARN count=1 unmuted", "absent"},
 		{HealthDifferenceMuteAdded, "OSDMAP_FLAGS", "absent", "count=1 sticky=true expires=none"},
 		{HealthDifferenceMuteCount, "OSD_DOWN", "1", "2"},
@@ -48,7 +49,7 @@ func TestHealthBaselineReportsEveryDifference(t *testing.T) {
 	if !slices.Equal(got.Mismatches, want) {
 		t.Fatalf("differences:\n%v\nwant\n%v", got.Mismatches, want)
 	}
-	if s := got.String(); strings.Contains(s, "secret") || !strings.HasSuffix(s, "; 3 more") || !strings.Contains(s, "A_FUTURE_CODE count: want 0, observed 1") {
+	if s := got.String(); strings.Contains(s, "secret") || !strings.HasSuffix(s, "; 4 more") || !strings.Contains(s, "A_FUTURE_CODE count: want 0, observed 1") {
 		t.Fatalf("summary: %s", s)
 	}
 	slices.Reverse(base.Mutes)
@@ -59,7 +60,7 @@ func TestHealthBaselineReportsEveryDifference(t *testing.T) {
 	// Later changes by the caller do not reach the result.
 	summary := got.String()
 	base.Checks["PG_DEGRADED"] = ceph.HealthCheck{}
-	base.Mutes[0].Count, observed.Mutes[0].Count = 9, 9
+	base.Mutes[0].Count, observed.Mutes[1].Count = 9, 9
 	delete(observed.Checks, "MON_DOWN")
 	if got.String() != summary || got.Expectation.Snapshot.Checks["PG_DEGRADED"].Count != -2 || len(got.Observed.Checks) != 3 || got.Observed.Mutes[0].Count != 1 {
 		t.Fatalf("the result shares caller data: %+v", got)
@@ -89,7 +90,8 @@ func TestHealthBaselineIgnoresTextAndMuteOrder(t *testing.T) {
 
 func TestHealthBaselineRefusesInputWithoutAVerdict(t *testing.T) {
 	other := healthDown()
-	other.FSID, other.Status = healthOther, "HEALTH_ERR"
+	other.FSID = healthOther
+	other.Mutes[0].Count++
 	got, err := HealthBaseline{Snapshot: healthDown()}.Evaluate(other)
 	if err != nil || got.Matched || len(got.Mismatches) != 1 || got.Mismatches[0].Reason != HealthDifferenceFSID {
 		t.Fatalf("another cluster: %v %v", got, err)
@@ -101,6 +103,9 @@ func TestHealthBaselineRefusesInputWithoutAVerdict(t *testing.T) {
 		"severity": func(s *ceph.HealthSnapshot) { s.Checks["OSD_DOWN"] = ceph.HealthCheck{Summary: "secret"} },
 		"code":     func(s *ceph.HealthSnapshot) { s.Checks[""] = ceph.HealthCheck{Severity: "HEALTH_WARN"} },
 		"mute":     func(s *ceph.HealthSnapshot) { s.Mutes = append(s.Mutes, ceph.HealthMute{Summary: "secret"}) },
+		"expiry":   func(s *ceph.HealthSnapshot) { s.Mutes[0].ExpiresAt = "none" },
+		"unmuted":  func(s *ceph.HealthSnapshot) { s.Mutes = nil },
+		"worst":    func(s *ceph.HealthSnapshot) { s.Status = "HEALTH_OK" },
 		"repeated": func(s *ceph.HealthSnapshot) { s.Mutes = append(s.Mutes, s.Mutes[0]) },
 	} {
 		t.Run(name, func(t *testing.T) {

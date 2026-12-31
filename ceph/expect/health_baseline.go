@@ -8,6 +8,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/expectfmt"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/healthexpiry"
 )
 
 // HealthBaseline requires a later health observation of the same cluster to
@@ -115,9 +116,11 @@ func (e HealthBaselineEvaluation) String() string {
 // Evaluate compares one successful ceph.Observer.HealthDetails observation
 // with the baseline. It reads only its arguments: no query, wait or retry. A
 // difference is a result; an error means no verdict. A baseline without a
-// valid FSID, with an invalid status or severity, an empty code or a
-// repeated mute is ceph.ErrInvalidRequest. The same defect in the
-// observation is a malformed observation. The result shares no slice or map
+// valid FSID, with an invalid status, severity or mute expiry, an empty code
+// or a repeated mute, whose muted flags disagree with its stored mutes or
+// whose status is not that of its worst unmuted check is
+// ceph.ErrInvalidRequest. The same defect in the observation is a malformed
+// observation. The result shares no slice or map
 // with its arguments.
 //
 //purpose:observation
@@ -127,10 +130,16 @@ func (e HealthBaseline) Evaluate(observed ceph.HealthSnapshot) (HealthBaselineEv
 		return HealthBaselineEvaluation{}, fmt.Errorf("%w: health baseline has no valid FSID", ceph.ErrInvalidRequest)
 	}
 	baseMutes, _, err := healthObservation(base, base.FSID)
+	if err == nil {
+		err = consistentHealth(base, baseMutes)
+	}
 	if err != nil {
 		return HealthBaselineEvaluation{}, fmt.Errorf("%w: health baseline: %w", ceph.ErrInvalidRequest, err)
 	}
 	mutes, otherCluster, err := healthObservation(observed, base.FSID)
+	if err == nil {
+		err = consistentHealth(observed, mutes)
+	}
 	if err != nil {
 		return HealthBaselineEvaluation{}, err
 	}
@@ -166,7 +175,9 @@ func (e HealthBaseline) Evaluate(observed ceph.HealthSnapshot) (HealthBaselineEv
 		case had && has:
 			differ(HealthDifferenceMuteCount, code, strconv.FormatInt(stored.Count, 10), strconv.FormatInt(current.Count, 10))
 			differ(HealthDifferenceMuteSticky, code, strconv.FormatBool(stored.Sticky), strconv.FormatBool(current.Sticky))
-			differ(HealthDifferenceMuteExpiry, code, healthExpiryText(stored), healthExpiryText(current))
+			if stored.ExpiresAt != current.ExpiresAt {
+				differ(HealthDifferenceMuteExpiry, code, healthExpiryText(stored), healthExpiryText(current))
+			}
 		case has:
 			differ(HealthDifferenceMuteAdded, code, absent, healthStoredMuteText(current))
 		case had:
@@ -175,6 +186,30 @@ func (e HealthBaseline) Evaluate(observed ceph.HealthSnapshot) (HealthBaselineEv
 	}
 	result.Matched = len(result.Mismatches) == 0
 	return result, nil
+}
+
+// consistentHealth refuses what ceph.Observer.HealthDetails never returns: an
+// expiry that is no native timestamp, a muted flag that disagrees with the
+// stored mutes and a status other than that of the worst unmuted check.
+func consistentHealth(s ceph.HealthSnapshot, mutes map[string]ceph.HealthMute) error {
+	for _, m := range s.Mutes {
+		if m.ExpiresAt != "" && !healthexpiry.Valid(m.ExpiresAt) {
+			return fmt.Errorf("malformed health observation: mute %s has an invalid expiry", m.Code)
+		}
+	}
+	worst := 0
+	for code, check := range s.Checks {
+		if _, stored := mutes[code]; stored != check.Muted {
+			return fmt.Errorf("malformed health observation: the muted flag of check %s disagrees with the stored mutes", code)
+		}
+		if rank, _ := healthRank(check.Severity); !check.Muted {
+			worst = max(worst, rank)
+		}
+	}
+	if status, _ := healthRank(s.Status); status != worst {
+		return fmt.Errorf("malformed health observation: status %s is not that of the worst unmuted check", s.Status)
+	}
+	return nil
 }
 
 // healthCodeUnion returns every check and mute code once, in ascending order.
