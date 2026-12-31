@@ -3,9 +3,11 @@ package mirror
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
@@ -24,7 +26,15 @@ const cephFSMirrorAdminSocket = "/var/run/ceph/cephfs-mirror.asok"
 
 // adminSocket runs one command on daemon's admin socket.
 func adminSocket(ctx context.Context, daemon testcontainers.Container, command ...string) ([]byte, error) {
-	return multicluster.Exec(ctx, daemon, append([]string{"ceph", "--admin-daemon", cephFSMirrorAdminSocket}, command...)...)
+	data, err := multicluster.Exec(ctx, daemon, append([]string{"ceph", "--admin-daemon", cephFSMirrorAdminSocket}, command...)...)
+	// The CLI looks up the command and sends it in separate requests.
+	// If shutdown unregisters it in between, the socket returns EINVAL
+	// on stdout and the CLI exits zero. Only the exact refusal of this
+	// command is a query failure. Leave malformed reports to the decoder.
+	if err == nil && string(data) == "ERROR: (22) Invalid argument\nunknown command prefix "+strings.Join(command, " ")+"\n" {
+		return nil, errors.New("CephFS mirror admin socket no longer recognizes the requested command")
+	}
+	return data, err
 }
 
 // sessionName is the admin socket name of the source filesystem's session,
