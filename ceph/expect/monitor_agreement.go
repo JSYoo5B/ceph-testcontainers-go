@@ -287,7 +287,7 @@ func localReports(reports []ceph.MonitorLocalStatus) (map[string]ceph.MonitorLoc
 		malformed := func(problem string) (map[string]ceph.MonitorLocalStatus, error) {
 			return nil, fmt.Errorf("malformed local report of mon %q: %s", report.Name, problem)
 		}
-		if report.Name == "" {
+		if strings.TrimSpace(report.Name) == "" {
 			return malformed("no responder name")
 		}
 		if _, dup := byName[report.Name]; dup {
@@ -296,7 +296,7 @@ func localReports(reports []ceph.MonitorLocalStatus) (map[string]ceph.MonitorLoc
 		if _, ok := nativeUUID(report.FSID); !ok {
 			return malformed("no valid FSID")
 		}
-		if report.State == "" || len(report.Members) == 0 {
+		if strings.TrimSpace(report.State) == "" || len(report.Members) == 0 {
 			return malformed("no state or members")
 		}
 		if report.QuorumNames == nil {
@@ -304,8 +304,8 @@ func localReports(reports []ceph.MonitorLocalStatus) (map[string]ceph.MonitorLoc
 		}
 		members := make(map[string]bool, len(report.Members))
 		for _, name := range report.Members {
-			if name == "" || members[name] {
-				return malformed("a member is empty or repeated")
+			if strings.TrimSpace(name) == "" || members[name] {
+				return malformed("a member is blank or repeated")
 			}
 			members[name] = true
 		}

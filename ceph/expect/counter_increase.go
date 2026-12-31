@@ -205,8 +205,10 @@ func (m counterMeaning) String() string {
 
 // sample selects the one row with exactly the expected labels.
 func (e CounterIncrease) sample(s ceph.CounterSnapshot) (counterSample, error) {
-	if s.Daemon == "" || s.ContainerID == "" || s.StartedAt == "" || s.Group == "" {
-		return counterSample{}, errors.New("no daemon, container, start time or group")
+	for _, identity := range []string{s.Daemon, s.ContainerID, s.StartedAt, s.Group} {
+		if strings.TrimSpace(identity) == "" {
+			return counterSample{}, errors.New("no daemon, container, start time or group")
+		}
 	}
 	matches := func(row ceph.CounterRow) bool { return maps.Equal(row.Labels, e.Labels) }
 	index := slices.IndexFunc(s.Rows, matches)

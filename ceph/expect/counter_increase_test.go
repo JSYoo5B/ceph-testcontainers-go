@@ -113,6 +113,7 @@ func TestCounterIncreaseRefusesInputWithoutAVerdict(t *testing.T) {
 	for name, damage := range map[string]func(*ceph.CounterSnapshot){
 		"no daemon":    func(s *ceph.CounterSnapshot) { s.Daemon = "" },
 		"no container": func(s *ceph.CounterSnapshot) { s.ContainerID = "" },
+		"blank group":  func(s *ceph.CounterSnapshot) { s.Group = " " },
 		"no start":     func(s *ceph.CounterSnapshot) { s.StartedAt = "" },
 		"no group":     func(s *ceph.CounterSnapshot) { s.Group = "" },
 		"repeated row": func(s *ceph.CounterSnapshot) { s.Rows = append(s.Rows, s.Rows[1]) },

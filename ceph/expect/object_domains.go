@@ -348,37 +348,82 @@ func newCRUSHTree(h ceph.CRUSHHierarchy) (crushTree, error) {
 			}
 		}
 	}
+	if tree.cyclic() {
+		return tree, errors.New("the buckets form a cycle")
+	}
 	pools := make(map[int64]bool, len(h.Pools))
 	for _, p := range h.Pools {
 		if pools[p.ID] {
 			return tree, fmt.Errorf("pool %d is repeated", p.ID)
 		}
 		pools[p.ID] = true
+		// An interpreted rule takes a root of this hierarchy. Another root
+		// that only the caller names may be absent.
+		if p.Placement != nil && len(tree.roots(p.Placement.CRUSHRoot, p.Placement.DeviceClass)) == 0 {
+			return tree, fmt.Errorf("the root of rule %d of pool %d is missing", p.RuleID, p.ID)
+		}
 	}
 	return tree, nil
 }
 
-// branch maps each OSD below the root of a class to the IDs of its ancestors
-// of the failure domain type; for the type osd that is the OSD itself. Ceph
-// keeps a shadow copy of each root for each class, named root~class, so one
-// branch never counts a bucket and its shadow. An absent root has no OSDs.
-func (t crushTree) branch(root, class, domain string) (map[int]map[int]bool, error) {
+// cyclic reports whether a bucket is its own descendant. A bucket with
+// several parents is no cycle.
+func (t crushTree) cyclic() bool {
+	open, done := make(map[int]bool), make(map[int]bool)
+	var visit func(int) bool
+	visit = func(id int) bool {
+		if open[id] {
+			return true
+		}
+		if done[id] {
+			return false
+		}
+		open[id] = true
+		for _, child := range t.buckets[id].Children {
+			if visit(child.ID) {
+				return true
+			}
+		}
+		delete(open, id)
+		done[id] = true
+		return false
+	}
+	for id := range t.buckets {
+		if visit(id) {
+			return true
+		}
+	}
+	return false
+}
+
+// roots returns the IDs of the root buckets of one class. Ceph keeps a shadow
+// copy of each root for each class, named root~class.
+func (t crushTree) roots(root, class string) []int {
 	name := root
 	if class != "" {
 		name += "~" + class
 	}
-	var start []int
+	var ids []int
 	for id, b := range t.buckets {
 		if b.Type == "root" && b.Name == name && b.Class == class {
-			start = append(start, id)
+			ids = append(ids, id)
 		}
 	}
+	return ids
+}
+
+// branch maps each OSD below the root of a class to the IDs of its ancestors
+// of the failure domain type; for the type osd that is the OSD itself. A
+// class has its own shadow branch, so one branch never counts a bucket and
+// its shadow. An absent root has no OSDs.
+func (t crushTree) branch(root, class, domain string) (map[int]map[int]bool, error) {
+	start := t.roots(root, class)
 	if len(start) > 1 {
-		return nil, fmt.Errorf("the CRUSH hierarchy has %d roots named %s", len(start), name)
+		return nil, fmt.Errorf("the CRUSH hierarchy has %d roots named %s of class %q", len(start), root, class)
 	}
 	osds := make(map[int]map[int]bool)
 	// A bucket can have several parents. Visit it once for each distinct
-	// ancestor, which also ends a walk around a cycle.
+	// ancestor.
 	type step struct{ id, ancestor int }
 	seen := make(map[step]bool)
 	var visit func(step)

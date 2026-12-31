@@ -87,6 +87,10 @@ func TestObjectDomainVerdicts(t *testing.T) {
 		{"changed rule", spread, spread, ObjectReplicasUp, func(_ *ObjectDomains, _ *ceph.ObjectPlacement, h *ceph.CRUSHHierarchy) {
 			h.Pools[0].Placement.FailureDomain = "osd"
 		}, "[rule: want root=default domain=host, observed root=default domain=osd]"},
+		{"requested root absent", spread, spread, ObjectReplicasUp, func(e *ObjectDomains, _ *ceph.ObjectPlacement, _ *ceph.CRUSHHierarchy) {
+			e.Placement.CRUSHRoot = "spare2"
+		}, "[rule: want root=spare2 domain=host, observed root=default domain=host osd.0 off-branch: want below root spare2, observed elsewhere" +
+			" osd.2 off-branch: want below root spare2, observed elsewhere osd.3 off-branch: want below root spare2, observed elsewhere]"},
 		{"same-name pool", spread, spread, ObjectReplicasUp, func(_ *ObjectDomains, o *ceph.ObjectPlacement, _ *ceph.CRUSHHierarchy) {
 			o.PoolID, o.PGID, o.OSDMapEpoch = 6, "6.1", 41
 		}, "[pool: want orders/5, observed orders/6]"},
@@ -122,8 +126,16 @@ func TestObjectDomainsGiveNoVerdictWithoutAnAttribution(t *testing.T) {
 		changed bool
 	}{
 		// The acting set shares a host, which skewed epochs must not report.
-		"epoch skew":         {func(_ *ceph.ObjectPlacement, h *ceph.CRUSHHierarchy) { h.Epoch++ }, true},
-		"two clusters":       {func(_ *ceph.ObjectPlacement, h *ceph.CRUSHHierarchy) { h.FSID = healthOther }, false},
+		"epoch skew":    {func(_ *ceph.ObjectPlacement, h *ceph.CRUSHHierarchy) { h.Epoch++ }, true},
+		"two clusters":  {func(_ *ceph.ObjectPlacement, h *ceph.CRUSHHierarchy) { h.FSID = healthOther }, false},
+		"no buckets":    {func(o *ceph.ObjectPlacement, h *ceph.CRUSHHierarchy) { o.Acting, h.Buckets = []int{0, 2, 3}, nil }, false},
+		"no class root": {func(_ *ceph.ObjectPlacement, h *ceph.CRUSHHierarchy) { h.Pools[0].Placement.DeviceClass = "slow" }, false},
+		"self-edge": {func(o *ceph.ObjectPlacement, h *ceph.CRUSHHierarchy) {
+			o.Acting, h.Buckets[0].Children = []int{0, 2, 3}, append(h.Buckets[0].Children, ceph.CRUSHChild{ID: -1})
+		}, false},
+		"cycle off the branch": {func(o *ceph.ObjectPlacement, h *ceph.CRUSHHierarchy) {
+			o.Acting, h.Buckets[9].Children = []int{0, 2, 3}, append(h.Buckets[9].Children, ceph.CRUSHChild{ID: -21})
+		}, false},
 		"no hierarchy":       {func(_ *ceph.ObjectPlacement, h *ceph.CRUSHHierarchy) { *h = ceph.CRUSHHierarchy{} }, false},
 		"unlisted pool":      {func(_ *ceph.ObjectPlacement, h *ceph.CRUSHHierarchy) { h.Pools = nil }, false},
 		"renamed pool":       {func(_ *ceph.ObjectPlacement, h *ceph.CRUSHHierarchy) { h.Pools[0].Name = "x" }, false},
