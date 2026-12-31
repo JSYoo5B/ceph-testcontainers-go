@@ -1,8 +1,10 @@
-# Checking MDS state
+# Checking CephFS state
 
 Import `github.com/JSYoo5B/ceph-testcontainers-go/cephfs/expect` alongside
-`cephfs` when a test wants a precise verdict on an MDS observation it already
-captured, with an explanation of each mismatch. A filesystem needs nothing
+`cephfs` or `cephfs/mirror` when a test wants a precise verdict on an
+observation it already captured, with an explanation of each mismatch. It
+evaluates [MDS ranks and standbys](#mds-ranks-and-standbys) and
+[the owners of mirrored directories](#mirror-directory-owners). A filesystem needs nothing
 from this package to run, and a test that only constructs, queries or
 watches a filesystem can ignore it. See
 [API purpose and purpose tags](api-purpose.md) for where
@@ -74,3 +76,55 @@ A match proves what that one FSMap reported. A rank still in replay,
 reconnect or rejoin is in no list and fails as `inactive`; up:active does not
 prove that clients reconnected. Unlike `fs.WaitReady`, which waits for the
 configured counts, an expectation checks the identities the test names.
+
+## Mirror directory owners
+
+`expect.MirrorOwners` states which mirror daemons must serve a set of
+directories in one `mirror.DirectoryAssignments` observation:
+
+- `Selection`: the directories, from `mirror.SelectDirectories`. Only these
+  count. Other directories in the observation are ignored.
+- `Owners`: the daemons, from `Daemon.Identity`. Each selected directory must
+  be on one of them, and each of them must serve at least one.
+
+One owner states a takeover. Two owners state that both take part, in any
+split. The totals of `fs snapshot mirror show distribution` cannot show this,
+because a daemon can have its share in directories outside the test.
+
+```golang
+if err := mirror.RebalanceDirectories(ctx); err != nil {
+	t.Fatal(err)
+}
+selection, err := mirror.SelectDirectories(ctx, "/logs", "/media") // after the rebalance
+if err != nil {
+	t.Fatal(err)
+}
+want := expect.MirrorOwners{Selection: selection, Owners: []cephfsmirror.DaemonIdentity{first.Identity(), added.Identity()}}
+observed, err := mirror.DirectoryAssignments(ctx, selection)
+if err != nil {
+	t.Fatal(err) // a failed query is never a mismatch
+}
+result, err := want.Evaluate(observed)
+if err != nil {
+	t.Fatal(err)
+}
+if !result.Matched {
+	t.Fatal(result) // ... /media unexpected-owner: want daemon b, observed daemon a in container 4f1c
+}
+```
+
+The reasons separate what a test has to handle differently:
+
+| Reason | Meaning |
+| --- | --- |
+| `filesystem`, `peer`, `registration` | The observation is of another filesystem pair, peer or registration, such as one from before a rebalance. The owners are not compared. |
+| `unmapped` | The manager assigned the directory to no daemon. |
+| `unexpected-owner` | Another daemon serves the directory. |
+| `unused` | The owner serves none of the selected directories. |
+| `not-member` | The owner is no longer a daemon of the fixture, for example because one of the same name replaced it. |
+| `unavailable` | The observation could not tell, or does not cover the directory. |
+
+Assignments move one by one after an outage or a rebalance, so poll the
+observation. A stopped daemon that is not in `Owners` causes no mismatch; `String`
+still names it. A match says which daemon the manager assigned. It proves
+neither that a snapshot was replicated nor what the destination holds.

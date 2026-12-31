@@ -101,7 +101,9 @@ shorten:
 | `multisite.Run`, `AddZone`, `RemoveZone` and each zone added by `AddZonegroup` | 6 minutes after admission, separately for each zone addition |
 | `cephfsmirror.Container.RebootstrapPeer`, `RefreshMonitorConfig` and `RefreshPeerMonitorConfig` | 2 minutes |
 | `multisite.Fixture.WaitSyncReady`, `SyncGroup.WaitBucketSyncReady`, `SyncGroup.WaitBucketPolicyReady` | 4 minutes |
-| `cephfsmirror.Container.WaitDirectoryReady`, `WaitSnapshotSynced` | 4 minutes |
+| `cephfsmirror.Container.WaitDirectoryReady`, `WaitSnapshotSynced` and `cephfsmirror.SourceCheckpoint.WaitSynced` | 4 minutes |
+| `cephfsmirror.Container.CaptureSourceSnapshot` | 30 seconds |
+| `cephfsmirror.Container.DirectoryAssignments` | 2 minutes |
 | `cephfsmirror.DirectoryRemoval.WaitReleased`, `cephfsmirror.PeerRemoval.WaitDrained` | 2 minutes |
 | `rbdmirror.Container.ReceiverStatus`, `ImageStatus` and `BindNamespace`, `rbdmirror.Namespace.ReceiverStatus` and `ImageStatus` | 30 seconds once the mirror's gate is held; the wait for the gate is bounded by your context alone |
 | `rbdmirror.Container.RefreshMonitorConfig` | 2 minutes |

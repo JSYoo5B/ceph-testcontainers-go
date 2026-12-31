@@ -138,6 +138,7 @@ func runCephFSMirrorDirectoryWatch(t *testing.T) {
 		t.Fatalf("a mapped non-ready directory without the stopped receiver as evidence: %+v", lost)
 	}
 	second := checkpoint("receiver-lost", "watch-2")
+	captured := cephFSCaptureCheckpoint(t, ctx, mirror, second)
 	cephFSAssertSnapshotRemainsAbsent(t, ctx, destinationClient, destinationFS.FilesystemName, "watch-2", 10*time.Second)
 	if err := mirror.Start(ctx); err != nil {
 		t.Fatal(err)
@@ -150,13 +151,49 @@ func runCephFSMirrorDirectoryWatch(t *testing.T) {
 	resumed := cephFSAwaitDirectoryWatch(t, ctx, w, expected, "the restarted receiver catching up", func(s cephfsmirror.DirectoryStatus) bool {
 		return s.Ready && s.LastSyncedSnapshot != nil && *s.LastSyncedSnapshot == second
 	})
+	if status, err := captured.WaitSynced(ctx); err != nil || status.Source != cephfsmirror.SourceNameCurrent || *status.Directory.LastSyncedSnapshot != second {
+		t.Fatalf("checkpoint captured without a receiver: %+v %v", status, err)
+	}
 	verifyMirrored("watch-2")
 	verifyMirrored("watch-1")
 	t.Logf("CephFS directory watch: receiver loss reported as mapping=%s problems=%d; restarted instance %s reported source snapshot %d %q; destination bytes of both checkpoints verified independently", lost.MappingState, len(lost.DaemonProblems), resumed.InstanceID, second.ID, second.Name)
 	if err := w.Stop(); err != nil {
 		t.Fatalf("CephFS directory watch ended with: %v", err)
 	}
+	// The same name does not stand for the captured snapshot once the source
+	// has removed it, nor after a new snapshot took the name.
+	requireGone := func(want cephfsmirror.SourceNameState) {
+		t.Helper()
+		if status, err := captured.WaitSynced(ctx); !cephfsmirror.IsObservationGuard(err) || status.Source != want || status.Directory.Ready {
+			t.Fatalf("checkpoint whose name is %s: %+v %v", want, status, err)
+		}
+	}
+	fsCommand(sourceClient, sourceFS.FilesystemName, "remove-snapshot", "watch-2")
+	requireGone(cephfsmirror.SourceNameAbsent)
+	recreated := checkpoint("recreated", "watch-2")
+	requireGone(cephfsmirror.SourceNameReplaced)
+	if recreated.ID == second.ID {
+		t.Fatalf("the source reused snapshot ID %d", second.ID)
+	}
+	if status, err := cephFSCaptureCheckpoint(t, ctx, mirror, recreated).WaitSynced(ctx); err != nil {
+		t.Fatalf("recreated checkpoint: %+v %v", status, err)
+	}
+	verifyMirrored("watch-2")
 	cephFSCheckClosedPolicyAdmission(t, ctx, mirror, source, destination, sourceFS, peers[0])
+}
+
+// cephFSCaptureCheckpoint captures the source snapshot want by its name and
+// requires the ID that the test read on its own client.
+func cephFSCaptureCheckpoint(t *testing.T, ctx context.Context, mirror *cephfsmirror.Container, want cephfsmirror.Snapshot) *cephfsmirror.SourceCheckpoint {
+	t.Helper()
+	captured, err := mirror.CaptureSourceSnapshot(ctx, "/federation", want.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if captured.Snapshot() != want {
+		t.Fatalf("captured source snapshot %+v, want %+v", captured.Snapshot(), want)
+	}
+	return captured
 }
 
 // cephFSAwaitDirectoryWatch receives events until a successful read matches

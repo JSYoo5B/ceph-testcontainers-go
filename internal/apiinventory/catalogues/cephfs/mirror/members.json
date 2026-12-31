@@ -2,8 +2,13 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "cephfs/mirror",
-  "count": 118,
+  "count": 143,
   "types": {
+    "cephfs/mirror.CheckpointStatus": [
+      "CheckpointStatus.Directory field DirectoryStatus",
+      "CheckpointStatus.Source field SourceNameState",
+      "CheckpointStatus.SourceSnapshot field *Snapshot"
+    ],
     "cephfs/mirror.Config": [
       "Config.DaemonCount field int",
       "Config.Destination field *ceph.Container",
@@ -27,6 +32,15 @@
       "Daemon embed testcontainers.Container",
       "Daemon.DaemonName field string"
     ],
+    "cephfs/mirror.DaemonIdentity": [
+      "DaemonIdentity.ContainerID field string",
+      "DaemonIdentity.DaemonName field string"
+    ],
+    "cephfs/mirror.DaemonObservation": [
+      "DaemonObservation embed DaemonIdentity",
+      "DaemonObservation.InstanceID field string",
+      "DaemonObservation.Problem field string"
+    ],
     "cephfs/mirror.DirectoryAdditionStatus": [
       "DirectoryAdditionStatus.DestinationFilesystem field string",
       "DirectoryAdditionStatus.DestinationFilesystemID field int",
@@ -36,6 +50,22 @@
       "DirectoryAdditionStatus.Registered field bool",
       "DirectoryAdditionStatus.SourceFilesystem field string",
       "DirectoryAdditionStatus.SourceFilesystemID field int"
+    ],
+    "cephfs/mirror.DirectoryAssignment": [
+      "DirectoryAssignment.Directory field string",
+      "DirectoryAssignment.InstanceID field string",
+      "DirectoryAssignment.MappingState field string",
+      "DirectoryAssignment.Owner field DaemonIdentity",
+      "DirectoryAssignment.Problem field string"
+    ],
+    "cephfs/mirror.DirectoryAssignments": [
+      "DirectoryAssignments.Assignments field []DirectoryAssignment",
+      "DirectoryAssignments.Daemons field []DaemonObservation",
+      "DirectoryAssignments.Selection field DirectorySelection"
+    ],
+    "cephfs/mirror.DirectoryRegistration": [
+      "DirectoryRegistration.Directory field string",
+      "DirectoryRegistration.Generation field uint64"
     ],
     "cephfs/mirror.DirectoryRemovalDaemonStatus": [
       "DirectoryRemovalDaemonStatus.ContainerID field string",
@@ -53,6 +83,15 @@
       "DirectoryRemovalStatus.Released field bool",
       "DirectoryRemovalStatus.SourceFilesystem field string",
       "DirectoryRemovalStatus.SourceFilesystemID field int"
+    ],
+    "cephfs/mirror.DirectorySelection": [
+      "DirectorySelection.DestinationFilesystem field string",
+      "DirectorySelection.DestinationFilesystemID field int",
+      "DirectorySelection.Directories field []DirectoryRegistration",
+      "DirectorySelection.PeerGeneration field uint64",
+      "DirectorySelection.PeerID field string",
+      "DirectorySelection.SourceFilesystem field string",
+      "DirectorySelection.SourceFilesystemID field int"
     ],
     "cephfs/mirror.DirectoryStatus": [
       "DirectoryStatus.CurrentSnapshot field *Snapshot",

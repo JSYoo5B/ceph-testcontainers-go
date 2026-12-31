@@ -181,9 +181,13 @@ class BugTags(unittest.TestCase):
                         if "ceph_bug_63373" in tests.bug_tags(release, machine).split(",")}
             self.assertEqual(selected, affected)
             self.assertEqual(tests.bug_tags("17.2.2", machine), "ceph_bug_55304,ceph_bug_63373")
-            self.assertEqual(tests.bug_tags("19.2.0", machine), "")
             self.assertEqual(tests.bug_tags("19.2.6", machine), "ceph_bug_74579,ceph_bug_79803")
             self.assertEqual(tests.bug_tags("19.2.8", machine), "")
+
+    def test_directory_descriptor_selection_covers_the_affected_patches_only(self):
+        affected = {"17.2.8", *(f"18.2.{patch}" for patch in range(4, 9)), "19.2.0", "19.2.1", "19.2.2"}
+        self.assertEqual({release for release, chosen in tests.BUG_TAGS.items() if "ceph_bug_68853" in chosen.split(",")},
+                         affected)
 
 
 class Running(unittest.TestCase):
@@ -234,7 +238,8 @@ esac""" % version}
             for release, want in (("17.2.2", ["-tags=ceph_bug_55304,ceph_bug_63373"]),
                                   ("18.2.0", ["-tags=ceph_bug_63373"]),
                                   ("18.2.2", ["-tags=ceph_bug_63373"]),
-                                  ("19.2.0", [])):
+                                  ("19.2.0", ["-tags=ceph_bug_68853"]),
+                                  ("19.2.3", [])):
                 with self.subTest(source=source, release=release):
                     events = [self.event("pass", name, Elapsed=1) for name in ("TestA", "TestB")]
                     problems, _, args, _, _ = self.run_job(events, source=source, version=release, release=release)

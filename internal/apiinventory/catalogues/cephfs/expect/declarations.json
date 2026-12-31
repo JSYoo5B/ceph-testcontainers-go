@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "cephfs/expect",
-  "count": 24,
+  "count": 39,
   "entries": [
     {
       "current": "cephfs/expect.MDSDaemon",
@@ -152,6 +152,102 @@
       "signature": "func(observed cephfs.FilesystemStatus) (MDSEvaluation, error)",
       "receiver": "MDSs",
       "proposed": "cephfs/expect.MDSs.Evaluate",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/expect.MirrorOwners",
+      "kind": "type",
+      "proposed": "cephfs/expect.MirrorOwners",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/expect.MirrorOwners.Evaluate",
+      "kind": "method",
+      "signature": "func(observed cephfsmirror.DirectoryAssignments) (MirrorOwnersEvaluation, error)",
+      "receiver": "MirrorOwners",
+      "proposed": "cephfs/expect.MirrorOwners.Evaluate",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/expect.MirrorOwnersEvaluation",
+      "kind": "type",
+      "proposed": "cephfs/expect.MirrorOwnersEvaluation",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/expect.MirrorOwnersEvaluation.String",
+      "kind": "method",
+      "signature": "func() string",
+      "receiver": "MirrorOwnersEvaluation",
+      "proposed": "cephfs/expect.MirrorOwnersEvaluation.String",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/expect.MirrorOwnersMismatch",
+      "kind": "type",
+      "proposed": "cephfs/expect.MirrorOwnersMismatch",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/expect.MirrorOwnersMismatch.String",
+      "kind": "method",
+      "signature": "func() string",
+      "receiver": "MirrorOwnersMismatch",
+      "proposed": "cephfs/expect.MirrorOwnersMismatch.String",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/expect.MirrorOwnersMismatchFilesystem",
+      "kind": "const",
+      "proposed": "cephfs/expect.MirrorOwnersMismatchFilesystem",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/expect.MirrorOwnersMismatchNotMember",
+      "kind": "const",
+      "proposed": "cephfs/expect.MirrorOwnersMismatchNotMember",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/expect.MirrorOwnersMismatchPeer",
+      "kind": "const",
+      "proposed": "cephfs/expect.MirrorOwnersMismatchPeer",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/expect.MirrorOwnersMismatchReason",
+      "kind": "type",
+      "proposed": "cephfs/expect.MirrorOwnersMismatchReason",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/expect.MirrorOwnersMismatchRegistration",
+      "kind": "const",
+      "proposed": "cephfs/expect.MirrorOwnersMismatchRegistration",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/expect.MirrorOwnersMismatchUnavailable",
+      "kind": "const",
+      "proposed": "cephfs/expect.MirrorOwnersMismatchUnavailable",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/expect.MirrorOwnersMismatchUnexpectedOwner",
+      "kind": "const",
+      "proposed": "cephfs/expect.MirrorOwnersMismatchUnexpectedOwner",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/expect.MirrorOwnersMismatchUnmapped",
+      "kind": "const",
+      "proposed": "cephfs/expect.MirrorOwnersMismatchUnmapped",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/expect.MirrorOwnersMismatchUnused",
+      "kind": "const",
+      "proposed": "cephfs/expect.MirrorOwnersMismatchUnused",
       "decision": "baseline"
     }
   ]

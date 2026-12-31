@@ -81,12 +81,14 @@ func (c *cephFSObserverDraftControl) Exec(ctx context.Context, args []string, op
 
 type cephFSObserverDraftDaemon struct {
 	testcontainers.Container
+	id                       string
 	running                  bool
 	paused, restarting, dead bool
 	session, replay          string
 	calls                    [][]string
 }
 
+func (d *cephFSObserverDraftDaemon) GetContainerID() string { return d.id }
 func (d *cephFSObserverDraftDaemon) State(context.Context) (*container.State, error) {
 	return &container.State{Running: d.running, Paused: d.paused, Restarting: d.restarting, Dead: d.dead}, nil
 }
@@ -114,8 +116,8 @@ func newCephFSObserverDraft() (*Container, *cephFSObserverDraftControl, *cephFSO
 	session := func(address string) string {
 		return fmt.Sprintf(`{"rados_inst":%q,"peers":{%q:{"remote":{"client_name":"client.peer","cluster_name":"destination-site","fs_name":"destination"}}},"snap_dirs":{"dir_count":1}}`, address, cephFSObserverDraftPeer)
 	}
-	a := &cephFSObserverDraftDaemon{running: true, session: session("172.20.0.8:0/1234"), replay: `{"/owned":{"state":"idle","last_synced_snap":{"id":120,"name":"checkpoint"},"snaps_synced":1,"snaps_deleted":0,"snaps_renamed":0},"/foreign":null}`}
-	b := &cephFSObserverDraftDaemon{running: true, session: session("172.20.0.9:0/5678"), replay: a.replay}
+	a := &cephFSObserverDraftDaemon{id: "container-a", running: true, session: session("172.20.0.8:0/1234"), replay: `{"/owned":{"state":"idle","last_synced_snap":{"id":120,"name":"checkpoint"},"snaps_synced":1,"snaps_deleted":0,"snaps_renamed":0},"/foreign":null}`}
+	b := &cephFSObserverDraftDaemon{id: "container-b", running: true, session: session("172.20.0.9:0/5678"), replay: a.replay}
 	mirror := &Container{
 		pair: cephFSMirrorPair{
 			source: &ceph.Container{Container: source}, destination: &ceph.Container{Container: destination},
@@ -125,7 +127,10 @@ func newCephFSObserverDraft() (*Container, *cephFSObserverDraftControl, *cephFSO
 		SourceFilesystem: "source", DestinationFilesystem: "destination", SourceClientEntity: "client.owned-auth", DestinationClientEntity: "client.peer",
 		peer:        cephFSMirrorPeer{id: cephFSObserverDraftPeer},
 		directories: cephFSDirectoryOwnership{owned: map[string]bool{"/owned": true}}, registered: []string{"/owned"},
-		roster: cephFSDaemonRoster{daemons: []*Daemon{{Container: a, DaemonName: "a"}, {Container: b, DaemonName: "b"}}},
+		roster: cephFSDaemonRoster{daemons: []*Daemon{
+			{Container: a, DaemonName: "a", registeredName: "a", registeredID: a.id},
+			{Container: b, DaemonName: "b", registeredName: "b", registeredID: b.id},
+		}},
 	}
 	return mirror, source, destination, a, b
 }
@@ -653,5 +658,19 @@ func TestDirectoryStatusReportsRenamedSnapshotsInBothFields(t *testing.T) {
 	event := nextDirectoryEvent(t, w)
 	if event.Status.SnapshotsRenamed != 3 || event.Status.SnapsRenamed != 3 { //nolint:staticcheck // the deprecated field is still filled
 		t.Fatalf("watch baseline renamed counts %d and %d", event.Status.SnapshotsRenamed, event.Status.SnapsRenamed) //nolint:staticcheck // the deprecated field is still filled
+	}
+}
+
+// DirectoryStatus names the daemon by its registration too, so it does not
+// read the session of another container for it.
+func TestDirectoryStatusRefusesASubstitutedHandle(t *testing.T) {
+	mirror, _, _, a, b := newCephFSObserverDraft()
+	mirror.roster.daemons[0].Container, mirror.roster.daemons[1].Container = b, a
+	status, err := mirror.DirectoryStatus(t.Context(), "/owned")
+	if err == nil || status.Ready || status.DaemonName != "" || len(status.DaemonProblems) != 2 {
+		t.Fatalf("status through swapped handles: %+v %v", status, err)
+	}
+	if len(a.calls)+len(b.calls) != 0 {
+		t.Fatalf("swapped handles answered %q and %q", a.calls, b.calls)
 	}
 }

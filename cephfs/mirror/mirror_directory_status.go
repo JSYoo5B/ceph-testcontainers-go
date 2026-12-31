@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
@@ -86,8 +85,8 @@ func (mirror *Container) directoryStatus(ctx context.Context, directory string, 
 			return result, err
 		}
 	}
-	if mirror.pair.source == nil || mirror.pair.destination == nil || mirror.peer.pendingImport != nil || mirror.peer.id == "" || mirror.pair.sourceFilesystemID <= 0 || mirror.pair.destinationFilesystemID <= 0 || !mirror.pair.identityConfirmed || mirror.pair.sourceMetadataPoolID < 0 || mirror.pair.destinationMetadataPoolID < 0 {
-		return result, cephFSObserveGuard("CephFS mirror filesystem and peer identities are not confirmed")
+	if err := mirror.requireObservedIdentities(); err != nil {
+		return result, err
 	}
 	if !mirror.directories.owns(directory) {
 		return result, cephFSRefusal("CephFS mirror does not own this current directory policy")
@@ -141,6 +140,15 @@ func (mirror *Container) directoryStatus(ctx context.Context, directory string, 
 	return result, nil
 }
 
+// requireObservedIdentities refuses an observation before the fixture has
+// recorded both filesystems and one settled peer. Container.mu is held.
+func (mirror *Container) requireObservedIdentities() error {
+	if mirror.pair.source == nil || mirror.pair.destination == nil || mirror.peer.pendingImport != nil || mirror.peer.id == "" || mirror.pair.sourceFilesystemID <= 0 || mirror.pair.destinationFilesystemID <= 0 || !mirror.pair.identityConfirmed || mirror.pair.sourceMetadataPoolID < 0 || mirror.pair.destinationMetadataPoolID < 0 {
+		return cephFSObserveGuard("CephFS mirror filesystem and peer identities are not confirmed")
+	}
+	return nil
+}
+
 type cephFSDirectorySession struct {
 	daemon  *Daemon
 	address string
@@ -188,12 +196,16 @@ func (mirror *Container) selectDirectoryDaemon(ctx context.Context, instanceID s
 }
 
 // observeDaemonSession reads one owned daemon's filesystem session: its
-// watcher address and peer. A daemon that is missing, not running normally or
-// whose session cannot be read or is failed is reported as unavailable, the
+// watcher address and peer. A daemon that is missing, not the registered
+// container, not running normally or whose session cannot be read or is failed is reported as unavailable, the
 // problem recorded for it; a malformed session is returned as err.
 func (mirror *Container) observeDaemonSession(ctx context.Context, daemon *Daemon) (address string, peer cephFSPeerIdentity, unavailable, err error) {
 	if daemon.Container == nil {
 		return "", cephFSPeerIdentity{}, cephFSObserveQuery("owned CephFS mirror process is unavailable", nil), nil
+	}
+	// Container is exported. Another process behind it would answer for this one.
+	if daemon.GetContainerID() != daemon.registeredID {
+		return "", cephFSPeerIdentity{}, cephFSObserveQuery("owned CephFS mirror process is no longer the registered container", nil), nil
 	}
 	state, stateErr := daemon.State(ctx)
 	if stateErr != nil {
@@ -305,11 +317,13 @@ func (mirror *Container) WaitDirectoryReady(ctx context.Context, directory strin
 // snap_info('/data/.snap/<name>')['id']; the destination's own snapshot ID is a
 // different number, and taking the expected value from LastSyncedSnapshot tests
 // nothing. It waits at most four minutes and fails if the directory
-// registration, filesystem or peer is replaced during the wait.
+// registration, filesystem or peer is replaced during the wait. A replacement
+// before the wait, or of the snapshot itself, is not detected; use
+// CaptureSourceSnapshot for that.
 //
 //purpose:observation
 func (mirror *Container) WaitSnapshotSynced(ctx context.Context, directory string, checkpoint Snapshot) (DirectoryStatus, error) {
-	if checkpoint.ID == 0 || checkpoint.ID > cephFSObservationMaxSnapshotID || checkpoint.Name == "" || checkpoint.Name == "." || checkpoint.Name == ".." || strings.ContainsAny(checkpoint.Name, "/\x00\r\n") {
+	if checkpoint.ID == 0 || checkpoint.ID > cephFSObservationMaxSnapshotID || !validSnapshotName(checkpoint.Name) {
 		return DirectoryStatus{}, cephFSObserveGuard("CephFS mirror checkpoint requires a source snapshot ID and valid name")
 	}
 	return mirror.waitDirectory(ctx, directory, func(status DirectoryStatus) bool {
