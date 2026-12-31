@@ -29,14 +29,11 @@ func testCephFSSubvolumeClientAuthorization(t *testing.T, host bool) {
 	}
 	cluster, admin := harness.NewServiceCluster(t, options...)
 	fs := cephfs.Filesystems(cluster)[0]
-	group, err := subvolume.CreateGroup(ctx, fs, subvolume.GroupConfig{Name: "tenants"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	group := createGroupIfSupported(t, ctx, cluster, fs, subvolume.GroupConfig{Name: "tenants"})
 	volumes := make([]*subvolume.Subvolume, 0, 2)
 	infos := make([]*subvolume.Metadata, 0, 2)
 	for _, name := range []string{"source", "neighbor"} {
-		volume, err := subvolume.Create(ctx, fs, subvolume.Config{Name: name, GroupName: group.Name, SizeBytes: 8 << 20, NamespaceIsolated: true})
+		volume, err := subvolume.Create(ctx, fs, subvolume.Config{Name: name, GroupName: groupNameOf(group), SizeBytes: 8 << 20, NamespaceIsolated: true})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -301,8 +298,10 @@ finally:
 			t.Fatal(err)
 		}
 	}
-	if err := group.Remove(ctx); err != nil {
-		t.Fatal(err)
+	if group != nil {
+		if err := group.Remove(ctx); err != nil {
+			t.Fatal(err)
+		}
 	}
 	t.Log("native subvolume RO/RW path and RADOS namespace constraints, list, fresh revocation, preserved unrelated rights/key and scoped established-session eviction passed")
 }

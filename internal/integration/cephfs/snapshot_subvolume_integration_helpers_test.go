@@ -35,55 +35,66 @@ func testCephFSSubvolumes(t *testing.T, host bool) {
 	if err := harness.ObserveCluster(cluster).WaitForClean(ctx); err != nil {
 		t.Fatal(err)
 	}
-	// Before the group: these releases also lack its quota argument.
-	if !harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityFSVolumeInfo) {
+	countsDeletions := harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityFSVolumeInfo)
+	if !countsDeletions {
 		_, err := fs.PendingSubvolumeDeletions(ctx)
 		_ = harness.RequireCapabilityRefused(t, err, cluster, harness.CapabilityFSVolumeInfo, "read pending subvolume deletions")
 	}
-	group, err := subvolume.CreateGroup(ctx, fs, subvolume.GroupConfig{Name: "tenant", SizeBytes: 32 << 20, DataPool: extraPool})
+	group := createGroupIfSupported(t, ctx, cluster, fs, subvolume.GroupConfig{Name: "tenant", SizeBytes: 32 << 20, DataPool: extraPool})
+	groupName := groupNameOf(group)
+	config := subvolume.Config{Name: "data", GroupName: groupName, SizeBytes: 1 << 20, NamespaceIsolated: true}
+	// The same name in the default group has a different path, layout and data.
+	// Without a named group the neighbor needs its own name, and the subvolume
+	// selects the additional pool that it otherwise inherits.
+	neighborName, wantGroups := config.Name, []string{"tenant"}
+	wantNames := map[string][]string{"": {"data"}, "tenant": {"data"}}
+	if group == nil {
+		config.DataPool = extraPool
+		neighborName, wantGroups = "neighbor", nil
+		wantNames = map[string][]string{"": {"data", "neighbor"}}
+		t.Log("group layout inheritance, group quota and same-name isolation not checked: the release has no named groups")
+	}
+	volume, err := subvolume.Create(ctx, fs, config)
 	if err != nil {
 		t.Fatal(err)
 	}
-	volume, err := subvolume.Create(ctx, fs, subvolume.Config{Name: "data", GroupName: group.Name, SizeBytes: 1 << 20, NamespaceIsolated: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	info, err := subvolume.Info(ctx, fs, volume.Name, group.Name)
+	info, err := subvolume.Info(ctx, fs, volume.Name, groupName)
 	if err != nil || info.Path != volume.Path || info.DataPool != extraPool || info.PoolNamespace == "" || info.QuotaBytes != 1<<20 || info.State != "complete" {
 		t.Fatalf("created subvolume has unexpected native metadata: %+v error=%v", info, err)
 	}
-	groupInfo, err := subvolume.GroupInfo(ctx, fs, group.Name)
-	if err != nil || groupInfo.DataPool != extraPool || groupInfo.QuotaBytes != 32<<20 || groupInfo.Path != group.Path {
-		t.Fatalf("unexpected native group metadata: %+v error=%v", groupInfo, err)
+	if group != nil {
+		groupInfo, err := subvolume.GroupInfo(ctx, fs, group.Name)
+		if err != nil || groupInfo.DataPool != extraPool || groupInfo.QuotaBytes != 32<<20 || groupInfo.Path != group.Path {
+			t.Fatalf("unexpected native group metadata: %+v error=%v", groupInfo, err)
+		}
+		if duplicate, err := subvolume.CreateGroup(ctx, fs, subvolume.GroupConfig{Name: group.Name, SizeBytes: 1, DataPool: fs.DataPool}); err == nil || duplicate != nil {
+			t.Fatal("duplicate group accepted and could have changed quota/layout")
+		}
 	}
-	if duplicate, err := subvolume.CreateGroup(ctx, fs, subvolume.GroupConfig{Name: group.Name, SizeBytes: 1, DataPool: fs.DataPool}); err == nil || duplicate != nil {
-		t.Fatal("duplicate group accepted and could have changed quota/layout")
-	}
-	if duplicate, err := subvolume.Create(ctx, fs, subvolume.Config{Name: volume.Name, GroupName: group.Name, SizeBytes: 1, DataPool: fs.DataPool}); err == nil || duplicate != nil {
+	if duplicate, err := subvolume.Create(ctx, fs, subvolume.Config{Name: volume.Name, GroupName: groupName, SizeBytes: 1, DataPool: fs.DataPool}); err == nil || duplicate != nil {
 		t.Fatal("duplicate subvolume accepted and could have changed quota/layout")
 	}
-	unchanged, err := subvolume.Info(ctx, fs, volume.Name, group.Name)
+	unchanged, err := subvolume.Info(ctx, fs, volume.Name, groupName)
 	if err != nil || unchanged.Path != info.Path || unchanged.QuotaBytes != info.QuotaBytes || unchanged.PoolNamespace != info.PoolNamespace || unchanged.DataPool != info.DataPool {
 		t.Fatalf("duplicate request altered subvolume: %+v error=%v", unchanged, err)
 	}
 
-	// The same name in the default group has a different path, layout and data.
-	defaultSubvolume, err := subvolume.Create(ctx, fs, subvolume.Config{Name: "data"})
+	defaultSubvolume, err := subvolume.Create(ctx, fs, subvolume.Config{Name: neighborName})
 	if err != nil || defaultSubvolume.Path == volume.Path {
-		t.Fatalf("default group did not isolate same-named subvolume: %+v error=%v", defaultSubvolume, err)
+		t.Fatalf("default group did not isolate subvolume %q: %+v error=%v", neighborName, defaultSubvolume, err)
 	}
 	defaultInfo, err := subvolume.Info(ctx, fs, defaultSubvolume.Name, "")
 	if err != nil || defaultInfo.DataPool != fs.DataPool || defaultInfo.QuotaBytes != 0 {
 		t.Fatalf("default subvolume did not inherit default layout/unlimited quota: %+v error=%v", defaultInfo, err)
 	}
 	groups, err := subvolume.GroupNames(ctx, fs)
-	if err != nil || !slices.Equal(groups, []string{"tenant"}) {
+	if err != nil || !slices.Equal(groups, wantGroups) {
 		t.Fatalf("unexpected groups: %v error=%v", groups, err)
 	}
-	for _, groupName := range []string{"", "tenant"} {
+	for groupName, want := range wantNames {
 		names, err := subvolume.Names(ctx, fs, groupName)
-		if err != nil || !slices.Equal(names, []string{"data"}) {
-			t.Fatalf("unexpected group %q subvolumes: %v error=%v", groupName, names, err)
+		if err != nil || !slices.Equal(names, want) {
+			t.Fatalf("unexpected group %q subvolumes: %v error=%v, want %v", groupName, names, err, want)
 		}
 	}
 
@@ -102,26 +113,28 @@ func testCephFSSubvolumes(t *testing.T, host bool) {
 	if err := volume.Resize(ctx, 8<<20); err != nil {
 		t.Fatal(err)
 	}
-	// Once the subvolume limit is larger than the write, independently prove
-	// that its enclosing group's smaller quota also constrains the native client.
-	if err := group.Resize(ctx, 1<<20); err != nil {
-		t.Fatal(err)
+	if group != nil {
+		// Once the subvolume limit is larger than the write, independently prove
+		// that its enclosing group's smaller quota also constrains the native client.
+		if err := group.Resize(ctx, 1<<20); err != nil {
+			t.Fatal(err)
+		}
+		groupInfo, err := subvolume.GroupInfo(ctx, fs, group.Name)
+		if err != nil || groupInfo.QuotaBytes != 1<<20 || groupInfo.Path != group.Path {
+			t.Fatalf("group quota did not shrink above existing usage: %+v error=%v", groupInfo, err)
+		}
+		info, err = subvolume.Info(ctx, fs, volume.Name, group.Name)
+		if err != nil || info.QuotaBytes != 8<<20 {
+			t.Fatalf("subvolume quota did not grow: %+v error=%v", info, err)
+		}
+		cephFSSubvolumeIO(t, ctx, client, filesystem, info, "group-quota-denied", "tenant", 8<<20,
+			groupInfo.Path, strconv.FormatInt(groupInfo.QuotaBytes, 10))
+		cephFSSubvolumeIO(t, ctx, client, filesystem, defaultInfo, "verify-grown", "default", 0)
+		if err := group.Resize(ctx, 64<<20); err != nil {
+			t.Fatal(err)
+		}
 	}
-	groupInfo, err = subvolume.GroupInfo(ctx, fs, group.Name)
-	if err != nil || groupInfo.QuotaBytes != 1<<20 || groupInfo.Path != group.Path {
-		t.Fatalf("group quota did not shrink above existing usage: %+v error=%v", groupInfo, err)
-	}
-	info, err = subvolume.Info(ctx, fs, volume.Name, group.Name)
-	if err != nil || info.QuotaBytes != 8<<20 {
-		t.Fatalf("subvolume quota did not grow: %+v error=%v", info, err)
-	}
-	cephFSSubvolumeIO(t, ctx, client, filesystem, info, "group-quota-denied", "tenant", 8<<20,
-		groupInfo.Path, strconv.FormatInt(groupInfo.QuotaBytes, 10))
-	cephFSSubvolumeIO(t, ctx, client, filesystem, defaultInfo, "verify-grown", "default", 0)
-	if err := group.Resize(ctx, 64<<20); err != nil {
-		t.Fatal(err)
-	}
-	info, err = subvolume.Info(ctx, fs, volume.Name, group.Name)
+	info, err = subvolume.Info(ctx, fs, volume.Name, groupName)
 	if err != nil || info.QuotaBytes != 8<<20 {
 		t.Fatalf("subvolume quota did not grow: %+v error=%v", info, err)
 	}
@@ -132,7 +145,7 @@ func testCephFSSubvolumes(t *testing.T, host bool) {
 	usageCtx, usageCancel := context.WithTimeout(ctx, 30*time.Second)
 	defer usageCancel()
 	for {
-		info, err = subvolume.Info(usageCtx, fs, volume.Name, group.Name)
+		info, err = subvolume.Info(usageCtx, fs, volume.Name, groupName)
 		if err == nil && info.BytesUsed >= (256<<10)+(2<<20) {
 			break
 		}
@@ -146,29 +159,35 @@ func testCephFSSubvolumes(t *testing.T, host bool) {
 	if err := volume.Resize(ctx, 64); !errors.As(err, &nativeFailure) {
 		t.Fatalf("subvolume quota shrank below used bytes (want native failure, got %v)", err)
 	}
-	if err := group.Resize(ctx, 64); !errors.As(err, &nativeFailure) {
-		t.Fatalf("group quota shrank below used bytes (want native failure, got %v)", err)
+	if group != nil {
+		if err := group.Resize(ctx, 64); !errors.As(err, &nativeFailure) {
+			t.Fatalf("group quota shrank below used bytes (want native failure, got %v)", err)
+		}
 	}
 	if err := volume.Resize(ctx, 0); err != nil {
 		t.Fatal(err)
 	}
-	if err := group.Resize(ctx, 0); err != nil {
-		t.Fatal(err)
-	}
-	info, err = subvolume.Info(ctx, fs, volume.Name, group.Name)
+	info, err = subvolume.Info(ctx, fs, volume.Name, groupName)
 	if err != nil || info.QuotaBytes != 0 {
 		t.Fatalf("subvolume quota did not become unlimited: %+v error=%v", info, err)
 	}
-	groupInfo, err = subvolume.GroupInfo(ctx, fs, group.Name)
-	if err != nil || groupInfo.QuotaBytes != 0 {
-		t.Fatalf("group quota did not become unlimited: %+v error=%v", groupInfo, err)
+	if group != nil {
+		if err := group.Resize(ctx, 0); err != nil {
+			t.Fatal(err)
+		}
+		groupInfo, err := subvolume.GroupInfo(ctx, fs, group.Name)
+		if err != nil || groupInfo.QuotaBytes != 0 {
+			t.Fatalf("group quota did not become unlimited: %+v error=%v", groupInfo, err)
+		}
 	}
 	// Pause on this dedicated cluster before the final client checks. Verify
 	// the actual backlog below, independently of the stored MGR setting.
 	// A release without the option cannot hold the backlog: the release
 	// table selects that, the write is left out, and only the drained counts
-	// are checked.
-	requirePendingDeletions(t, ctx, cluster, fs, 0)
+	// are checked. An older release has no count to read.
+	if countsDeletions {
+		requirePendingDeletions(t, ctx, cluster, fs, 0)
+	}
 	hold := harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityCephFSPausePurging)
 	var pause *override.ConfigHandle
 	if hold {
@@ -189,10 +208,12 @@ func testCephFSSubvolumes(t *testing.T, host bool) {
 		t.Log("held deletion backlog not applicable: the release has no mgr/volumes/pause_purging")
 	}
 	cephFSSubvolumeIO(t, ctx, client, filesystem, info, "verify-grown", "tenant", 0)
-	if err := group.Remove(ctx); err == nil {
-		t.Fatal("nonempty group was removed")
+	if group != nil {
+		if err := group.Remove(ctx); err == nil {
+			t.Fatal("nonempty group was removed")
+		}
 	}
-	if err := (&subvolume.Subvolume{Name: volume.Name, GroupName: group.Name, FilesystemName: filesystem, Path: volume.Path}).Remove(ctx); err == nil {
+	if err := (&subvolume.Subvolume{Name: volume.Name, GroupName: groupName, FilesystemName: filesystem, Path: volume.Path}).Remove(ctx); err == nil {
 		t.Fatal("unowned public descriptor removed a native subvolume")
 	}
 
@@ -216,25 +237,29 @@ func testCephFSSubvolumes(t *testing.T, host bool) {
 			t.Fatal(err)
 		}
 	}
-	requirePendingDeletions(t, ctx, cluster, fs, 0)
-	copyGroupBeforeRemoval := *group
-	if err := group.Remove(ctx); err != nil {
-		t.Fatal(err)
+	if countsDeletions {
+		requirePendingDeletions(t, ctx, cluster, fs, 0)
 	}
-	// Recreating a name must not let a stale copied handle affect the new group.
-	replacementGroup, err := subvolume.CreateGroup(ctx, fs, subvolume.GroupConfig{Name: "tenant"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := (&copyGroupBeforeRemoval).Remove(ctx); err != nil {
-		t.Fatal(err)
-	}
-	groups, err = subvolume.GroupNames(ctx, fs)
-	if err != nil || !slices.Equal(groups, []string{"tenant"}) {
-		t.Fatal("stale handle affected replacement group")
-	}
-	if err := replacementGroup.Remove(ctx); err != nil {
-		t.Fatal(err)
+	if group != nil {
+		copyGroupBeforeRemoval := *group
+		if err := group.Remove(ctx); err != nil {
+			t.Fatal(err)
+		}
+		// Recreating a name must not let a stale copied handle affect the new group.
+		replacementGroup, err := subvolume.CreateGroup(ctx, fs, subvolume.GroupConfig{Name: "tenant"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := (&copyGroupBeforeRemoval).Remove(ctx); err != nil {
+			t.Fatal(err)
+		}
+		groups, err = subvolume.GroupNames(ctx, fs)
+		if err != nil || !slices.Equal(groups, []string{"tenant"}) {
+			t.Fatal("stale handle affected replacement group")
+		}
+		if err := replacementGroup.Remove(ctx); err != nil {
+			t.Fatal(err)
+		}
 	}
 	groups, err = subvolume.GroupNames(ctx, fs)
 	if err != nil || len(groups) != 0 {
@@ -252,7 +277,7 @@ func testCephFSSubvolumes(t *testing.T, host bool) {
 	if err := harness.ObserveCluster(cluster).WaitForClean(ctx); err != nil {
 		t.Fatal(err)
 	}
-	t.Log("native CephFS volumes: existing filesystem/MDS/pools, group/default-group isolation, selected additional pool and RADOS namespace, duplicate refusal, actual subvolume/group EDQUOT write denial with preexisting bytes and independent neighbor retained, quota extension recovered the same payload in a fresh session, unlimited/no-shrink, safe removal and copied-handle replacement protection passed")
+	t.Logf("native CephFS volumes (named group %t, deletion counts %t): existing filesystem/MDS/pools, isolation from the default-group neighbor, selected additional pool and RADOS namespace, duplicate refusal, actual EDQUOT write denial with preexisting bytes and independent neighbor retained, quota extension recovered the same payload in a fresh session, unlimited/no-shrink, safe removal and copied-handle protection passed", group != nil, countsDeletions)
 }
 
 // Compare two sequential reads at a stable endpoint. While draining, a

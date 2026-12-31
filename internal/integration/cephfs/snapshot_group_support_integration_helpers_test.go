@@ -14,6 +14,64 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/override"
 )
 
+// createGroupIfSupported creates the group of config. A release that cannot
+// report a group must refuse with ceph.ErrUnsupported, return no handle and
+// leave the group list unchanged. The result is then nil: the caller uses the
+// default group and leaves out the checks that need a named one.
+func createGroupIfSupported(t *testing.T, ctx context.Context, cluster *ceph.Container, fs *cephfs.Filesystem, config subvolume.GroupConfig) *subvolume.Group {
+	t.Helper()
+	supported := harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityCephFSGroupInfo)
+	before, err := subvolume.GroupNames(ctx, fs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	group, err := subvolume.CreateGroup(ctx, fs, config)
+	if supported {
+		if err != nil {
+			t.Fatal(err)
+		}
+		return group
+	}
+	_ = harness.RequireCapabilityRefused(t, err, cluster, harness.CapabilityCephFSGroupInfo, "fs subvolumegroup info")
+	if group != nil {
+		t.Fatal("the refused creation returned a handle")
+	}
+	if after, err := subvolume.GroupNames(ctx, fs); err != nil || !slices.Equal(after, before) {
+		t.Fatalf("groups after the refused creation = %v, %v, want %v", after, err, before)
+	}
+	t.Logf("CEPHFS_DEFAULT_GROUP group %q refused; its checks use the default group", config.Name)
+	return nil
+}
+
+// groupNameOf is the group name for a group of createGroupIfSupported. Empty
+// selects the default group.
+func groupNameOf(group *subvolume.Group) string {
+	if group == nil {
+		return ""
+	}
+	return group.Name
+}
+
+// groupArgs appends flag with groupName to a native command, which must omit
+// the flag for the default group.
+func groupArgs(flag, groupName string, args ...string) []string {
+	if groupName != "" {
+		args = append(args, flag, groupName)
+	}
+	return args
+}
+
+// snapshotProtectsClone reports whether info records clone as pending. A
+// release that cannot name pending clones must report only the flag, so its
+// caller keeps a single clone of the snapshot pending.
+func snapshotProtectsClone(t *testing.T, ctx context.Context, cluster *ceph.Container, info *subvolume.SnapshotMetadata, clone *subvolume.Clone) bool {
+	t.Helper()
+	if !harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityCephFSGroupInfo) {
+		return info.HasPendingClones && len(info.PendingClones) == 0
+	}
+	return info.HasPendingClones && slices.Contains(info.PendingClones, subvolume.SnapshotPendingClone{Name: clone.Name, GroupName: clone.GroupName})
+}
+
 func testCephFSGroupSupportAndPendingClone(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Minute)
 	defer cancel()
@@ -22,18 +80,9 @@ func testCephFSGroupSupportAndPendingClone(t *testing.T) {
 		ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)), cephfs.WithFilesystems(cephfs.Config{Name: "groups"}))
 	fs := cephfs.Filesystems(cluster)[0]
 	supported := harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityCephFSGroupInfo)
-	group, err := subvolume.CreateGroup(ctx, fs, subvolume.GroupConfig{Name: "owned"})
-	if supported {
-		if err != nil {
-			t.Fatal(err)
-		}
+	if group := createGroupIfSupported(t, ctx, cluster, fs, subvolume.GroupConfig{Name: "owned"}); group != nil {
 		if err := group.Remove(ctx); err != nil {
 			t.Fatal(err)
-		}
-	} else {
-		_ = harness.RequireCapabilityRefused(t, err, cluster, harness.CapabilityCephFSGroupInfo, "fs subvolumegroup info")
-		if group != nil {
-			t.Fatal("the refused creation returned a handle")
 		}
 	}
 	if names, err := subvolume.GroupNames(ctx, fs); err != nil || len(names) != 0 {

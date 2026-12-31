@@ -55,9 +55,10 @@ func TestCephFSPins(t *testing.T) {
 				}
 				cephFSPinWaitConfig(t, ctx, cluster, fs, setting.Name, setting.Value)
 			}
-			group, err := subvolume.CreateGroup(ctx, fs, subvolume.GroupConfig{Name: "export"})
-			if err != nil {
-				t.Fatal(err)
+			group := createGroupIfSupported(t, ctx, cluster, fs, subvolume.GroupConfig{Name: "export"})
+			if group == nil {
+				cephFSPinDefaultGroup(t, ctx, cluster, client, fs)
+				return
 			}
 			volume, err := subvolume.Create(ctx, fs, subvolume.Config{Name: "data", GroupName: group.Name})
 			if err != nil {
@@ -203,45 +204,59 @@ func TestCephFSPinRemovalOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Run("outside-value", func(t *testing.T) {
-		group, err := subvolume.CreateGroup(ctx, fs, subvolume.GroupConfig{Name: "outside"})
-		if err != nil {
-			t.Fatal(err)
+		var target interface {
+			OverridePin(context.Context, subvolume.PinSetting) (*subvolume.PinOverrideHandle, error)
+			PinPolicy(context.Context) (*subvolume.PinPolicy, error)
+			Remove(context.Context) error
+		}
+		command := "subvolumegroup"
+		if group := createGroupIfSupported(t, ctx, cluster, fs, subvolume.GroupConfig{Name: "outside"}); group != nil {
+			target = group
+		} else {
+			volume, err := subvolume.Create(ctx, fs, subvolume.Config{Name: "outside"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			target, command = volume, "subvolume"
 		}
 		// Three distinct native values distinguish the original policy,
 		// the lease's requested pin and the caller's later edit.
-		pin, err := group.OverridePin(ctx, subvolume.PinSetting{Type: subvolume.PinRandom, Value: 0.001})
+		pin, err := target.OverridePin(ctx, subvolume.PinSetting{Type: subvolume.PinRandom, Value: 0.001})
 		if err != nil {
 			t.Fatal(err)
 		}
-		harness.MustCeph(t, ctx, cluster, "fs", "subvolumegroup", "pin", fs.FilesystemName, group.Name, "random", "0.002")
+		harness.MustCeph(t, ctx, cluster, "fs", command, "pin", fs.FilesystemName, "outside", "random", "0.002")
 		if err := pin.Restore(ctx); !errors.Is(err, ceph.ErrInvalidRequest) {
 			t.Fatalf("restore outside edit: %v", err)
 		}
-		policy, err := group.PinPolicy(ctx)
+		policy, err := target.PinPolicy(ctx)
 		if err != nil || policy.RandomProbability != 0.002 {
 			t.Fatalf("outside policy: %+v, %v", policy, err)
 		}
-		if err := group.Remove(ctx); err != nil {
+		if err := target.Remove(ctx); err != nil {
 			t.Fatal(err)
 		}
 	})
 
 	var previous []*subvolume.PinOverrideHandle
 	for range 2 {
-		group, err := subvolume.CreateGroup(ctx, fs, subvolume.GroupConfig{Name: "owned"})
-		if err != nil {
-			t.Fatal(err)
-		}
+		group := createGroupIfSupported(t, ctx, cluster, fs, subvolume.GroupConfig{Name: "owned"})
 		setting := subvolume.PinSetting{Type: subvolume.PinExport, Value: 0}
-		groupPin := cephFSPinGroupLease(t, ctx, fs, group, setting)
-		if err := group.Remove(ctx); err == nil {
-			t.Fatal("removed an empty group with a live override")
+		var pins []*subvolume.PinOverrideHandle
+		var reads []func(context.Context) (*subvolume.PinPolicy, error)
+		if group != nil {
+			pins = append(pins, cephFSPinGroupLease(t, ctx, fs, group, setting))
+			reads = append(reads, group.PinPolicy)
+			if err := group.Remove(ctx); err == nil {
+				t.Fatal("removed an empty group with a live override")
+			}
 		}
-		volume, err := subvolume.Create(ctx, fs, subvolume.Config{Name: "data", GroupName: group.Name})
+		volume, err := subvolume.Create(ctx, fs, subvolume.Config{Name: "data", GroupName: groupNameOf(group)})
 		if err != nil {
 			t.Fatal(err)
 		}
 		volumePin := cephFSPinVolumeLease(t, ctx, fs, volume, setting)
+		reads = append(reads, volume.PinPolicy)
 		if err := volume.Remove(ctx); err == nil {
 			t.Fatal("removed a subvolume with a live override")
 		}
@@ -250,7 +265,7 @@ func TestCephFSPinRemovalOwnership(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		for _, read := range []func(context.Context) (*subvolume.PinPolicy, error){group.PinPolicy, volume.PinPolicy} {
+		for _, read := range reads {
 			policy, err := read(ctx)
 			if err != nil || policy.ExportRank != 0 {
 				t.Fatalf("pin after refused removal or prior lease restore: %+v, %v", policy, err)
@@ -262,12 +277,14 @@ func TestCephFSPinRemovalOwnership(t *testing.T) {
 		if err := volume.Remove(ctx); err != nil {
 			t.Fatal(err)
 		}
-		if err := groupPin.Restore(ctx); err != nil {
-			t.Fatal(err)
+		if group != nil {
+			if err := pins[0].Restore(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := group.Remove(ctx); err != nil {
+				t.Fatal(err)
+			}
 		}
-		if err := group.Remove(ctx); err != nil {
-			t.Fatal(err)
-		}
-		previous = []*subvolume.PinOverrideHandle{groupPin, volumePin}
+		previous = append(pins, volumePin)
 	}
 }

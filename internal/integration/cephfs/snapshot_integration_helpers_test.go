@@ -19,12 +19,6 @@ func testCephFSSubvolumeSnapshotsAndClones(t *testing.T, host bool) {
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Minute)
 	defer cancel()
 	const filesystem, extraPool = "snapshots", "snapshots-additional"
-	delayed := harness.CloneTimelineIdentity{Filesystem: filesystem, Group: "restores", Name: "restored", Incarnation: 1}
-	otherPool := harness.CloneTimelineIdentity{Filesystem: filesystem, Name: "other-pool", Incarnation: 1}
-	timeline := harness.NewCloneTimeline("cephfs-snapshots-and-clones",
-		harness.CloneTimelineClone{Identity: delayed, Expect: []string{harness.CloneTimelineSubmit, harness.CloneTimelinePending, harness.CloneTimelineDelayRestore, harness.CloneTimelineTerminal, harness.CloneTimelineDataCheck, harness.CloneTimelineFinalDataCheck, harness.CloneTimelineCleanup}},
-		harness.CloneTimelineClone{Identity: otherPool, Expect: []string{harness.CloneTimelineSubmit, harness.CloneTimelineTerminal, harness.CloneTimelineDataCheck}})
-	defer timeline.Emit(t)
 	options := []testcontainers.ContainerCustomizer{ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)), cephfs.WithFilesystems(cephfs.Config{Name: filesystem,
 		AdditionalDataPools: []ceph.PoolConfig{{Name: extraPool}},
 	})}
@@ -36,10 +30,13 @@ func testCephFSSubvolumeSnapshotsAndClones(t *testing.T, host bool) {
 	if err := harness.ObserveCluster(cluster).WaitForClean(ctx); err != nil {
 		t.Fatal(err)
 	}
-	group, err := subvolume.CreateGroup(ctx, fs, subvolume.GroupConfig{Name: "restores"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	group := createGroupIfSupported(t, ctx, cluster, fs, subvolume.GroupConfig{Name: "restores"})
+	delayed := harness.CloneTimelineIdentity{Filesystem: filesystem, Group: groupNameOf(group), Name: "restored", Incarnation: 1}
+	otherPool := harness.CloneTimelineIdentity{Filesystem: filesystem, Name: "other-pool", Incarnation: 1}
+	timeline := harness.NewCloneTimeline("cephfs-snapshots-and-clones",
+		harness.CloneTimelineClone{Identity: delayed, Expect: []string{harness.CloneTimelineSubmit, harness.CloneTimelinePending, harness.CloneTimelineDelayRestore, harness.CloneTimelineTerminal, harness.CloneTimelineDataCheck, harness.CloneTimelineFinalDataCheck, harness.CloneTimelineCleanup}},
+		harness.CloneTimelineClone{Identity: otherPool, Expect: []string{harness.CloneTimelineSubmit, harness.CloneTimelineTerminal, harness.CloneTimelineDataCheck}})
+	defer timeline.Emit(t)
 	source, err := subvolume.Create(ctx, fs, subvolume.Config{Name: "source", SizeBytes: 8 << 20, NamespaceIsolated: true})
 	if err != nil {
 		t.Fatal(err)
@@ -53,27 +50,29 @@ func testCephFSSubvolumeSnapshotsAndClones(t *testing.T, host bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// List the same subvolume name in two groups. The default group's
-	// fixture snapshot is a bystander to the two snapshots of the selected group.
-	grouped, err := subvolume.Create(ctx, fs, subvolume.Config{Name: source.Name, GroupName: group.Name})
-	if err != nil {
-		t.Fatal(err)
-	}
-	groupedSnapshot, err := grouped.CreateSnapshot(ctx, "group-checkpoint")
-	if err != nil {
-		t.Fatal(err)
-	}
-	harness.MustCeph(t, ctx, cluster, "fs", "subvolume", "snapshot", "create", filesystem, grouped.Name, "external", "--group_name", group.Name)
-	names, err := grouped.Snapshots(ctx)
-	if err != nil || !slices.Equal(slices.Sorted(slices.Values(names)), []string{"external", "group-checkpoint"}) {
-		t.Fatalf("snapshots of %s/%s: %v, %v", group.Name, grouped.Name, names, err)
-	}
-	harness.MustCeph(t, ctx, cluster, "fs", "subvolume", "snapshot", "rm", filesystem, grouped.Name, "external", "--group_name", group.Name)
-	if err := groupedSnapshot.Remove(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := grouped.Remove(ctx); err != nil {
-		t.Fatal(err)
+	if group != nil {
+		// List the same subvolume name in two groups. The default group's
+		// fixture snapshot is a bystander to the two snapshots of the selected group.
+		grouped, err := subvolume.Create(ctx, fs, subvolume.Config{Name: source.Name, GroupName: group.Name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		groupedSnapshot, err := grouped.CreateSnapshot(ctx, "group-checkpoint")
+		if err != nil {
+			t.Fatal(err)
+		}
+		harness.MustCeph(t, ctx, cluster, "fs", "subvolume", "snapshot", "create", filesystem, grouped.Name, "external", "--group_name", group.Name)
+		names, err := grouped.Snapshots(ctx)
+		if err != nil || !slices.Equal(slices.Sorted(slices.Values(names)), []string{"external", "group-checkpoint"}) {
+			t.Fatalf("snapshots of %s/%s: %v, %v", group.Name, grouped.Name, names, err)
+		}
+		harness.MustCeph(t, ctx, cluster, "fs", "subvolume", "snapshot", "rm", filesystem, grouped.Name, "external", "--group_name", group.Name)
+		if err := groupedSnapshot.Remove(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := grouped.Remove(ctx); err != nil {
+			t.Fatal(err)
+		}
 	}
 	snapshotInfo, err := subvolume.SnapshotInfo(ctx, fs, source.Name, source.GroupName, snapshot.Name)
 	if err != nil || snapshotInfo.HasPendingClones || snapshotInfo.Path != snapshot.Path || snapshotInfo.DataPool != fs.DataPool {
@@ -92,7 +91,7 @@ func testCephFSSubvolumeSnapshotsAndClones(t *testing.T, host bool) {
 	// the setting is restored for subsequent jobs.
 	delay := setCloneDelay(t, ctx, cluster, 30)
 	span := timeline.Begin(delayed, harness.CloneTimelineSubmit, delay.detail)
-	clone, err := snapshot.Clone(ctx, subvolume.CloneConfig{Name: "restored", GroupName: group.Name})
+	clone, err := snapshot.Clone(ctx, subvolume.CloneConfig{Name: "restored", GroupName: groupNameOf(group)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +102,7 @@ func testCephFSSubvolumeSnapshotsAndClones(t *testing.T, host bool) {
 		t.Fatalf("native clone did not stay pending during delay: %+v error=%v", status, err)
 	}
 	snapshotInfo, err = subvolume.SnapshotInfo(ctx, fs, source.Name, source.GroupName, snapshot.Name)
-	if err != nil || !snapshotInfo.HasPendingClones || !slices.Contains(snapshotInfo.PendingClones, subvolume.SnapshotPendingClone{Name: clone.Name, GroupName: clone.GroupName}) {
+	if err != nil || !snapshotProtectsClone(t, ctx, cluster, snapshotInfo, clone) {
 		latest, statusErr := clone.Status(ctx)
 		t.Logf("latest clone status after missing source protection: %+v error=%v", latest, statusErr)
 		t.Fatalf("source snapshot did not track pending clone: %+v error=%v", snapshotInfo, err)
@@ -186,8 +185,10 @@ func testCephFSSubvolumeSnapshotsAndClones(t *testing.T, host bool) {
 			t.Fatal(err)
 		}
 	}
-	if err := group.Remove(ctx); err != nil {
-		t.Fatal(err)
+	if group != nil {
+		if err := group.Remove(ctx); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if _, err := clone.Wait(ctx); err == nil {
 		t.Fatal("removed completed target was adopted again")

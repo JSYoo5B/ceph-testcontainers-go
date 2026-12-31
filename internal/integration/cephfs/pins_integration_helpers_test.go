@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -38,6 +39,66 @@ func cephFSPinVolumeLease(t *testing.T, ctx context.Context, fs *cephfs.Filesyst
 		t.Fatal(err)
 	}
 	return change
+}
+
+// cephFSPinDefaultGroup checks the pins of a subvolume in the default group,
+// for a release without named groups. The precedence of a closer pin over the
+// group's and the distribution of a group's directory need a named group.
+func cephFSPinDefaultGroup(t *testing.T, ctx context.Context, cluster *ceph.Container, client testcontainers.Container, fs *cephfs.Filesystem) {
+	t.Helper()
+	volume, err := subvolume.Create(ctx, fs, subvolume.Config{Name: "data"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	control, err := subvolume.Create(ctx, fs, subvolume.Config{Name: "control"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prior, err := volume.PinPolicy(ctx)
+	if err != nil || prior.Path != path.Dir(volume.Path) {
+		t.Fatalf("pin query did not address native base directory: %+v error=%v", prior, err)
+	}
+	controlPolicy, err := control.PinPolicy(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored := func(change *subvolume.PinOverrideHandle) {
+		t.Helper()
+		if err := change.Restore(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if after, err := volume.PinPolicy(ctx); err != nil || *after != *prior {
+			t.Fatalf("subvolume original policy/inode not restored: %+v, %v, want %+v", after, err, prior)
+		}
+	}
+	paths := []string{volume.Path, control.Path}
+	cephFSPinIO(t, ctx, client, fs.FilesystemName, "write", paths)
+	// Rank 0 covers both directories through an ancestor until the pin moves
+	// one of them to rank 1.
+	volumeOnOne, controlOnOne := cephFSPinOwner(t, ctx, fs, prior, 1), cephFSPinOwner(t, ctx, fs, controlPolicy, 1)
+	cephFSPinAwaitOwner(t, ctx, cluster, fs, volumeOnOne, cephFSPinUncovered)
+	export := cephFSPinVolumeLease(t, ctx, fs, volume, subvolume.PinSetting{Type: subvolume.PinExport, Value: 1})
+	cephFSPinWaitAuthority(t, ctx, cluster, fs, map[string]bool{prior.Path: true}, 1, subvolume.PinExport)
+	cephFSPinAwaitOwner(t, ctx, cluster, fs, volumeOnOne, cephFSPinMatched)
+	cephFSPinCheckCovered(t, ctx, fs, volume.Path, prior.Path, 1)
+	cephFSPinAwaitOwner(t, ctx, cluster, fs, controlOnOne, cephFSPinUncovered)
+	cephFSPinIO(t, ctx, client, fs.FilesystemName, "read", paths)
+	restored(export)
+	for _, kind := range []subvolume.PinType{subvolume.PinDistributed, subvolume.PinRandom} {
+		change := cephFSPinVolumeLease(t, ctx, fs, volume, subvolume.PinSetting{Type: kind, Value: 1})
+		policy, err := volume.PinPolicy(ctx)
+		if err != nil || policy.Inode != prior.Inode || (kind == subvolume.PinDistributed && policy.Distributed == prior.Distributed) || (kind == subvolume.PinRandom && policy.RandomProbability != 1) {
+			t.Fatalf("%s policy not set: %+v, %v", kind, policy, err)
+		}
+		restored(change)
+	}
+	cephFSPinIO(t, ctx, client, fs.FilesystemName, "read", paths)
+	for _, owned := range []*subvolume.Subvolume{volume, control} {
+		if err := owned.Remove(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Log("native export pin of a default-group subvolume: rank 1 authority, unpinned neighbor, client bytes and original policy verified; group precedence and group fragment distribution not checked")
 }
 
 func cephFSPinTrackRestore(t *testing.T, change *subvolume.PinOverrideHandle) {
