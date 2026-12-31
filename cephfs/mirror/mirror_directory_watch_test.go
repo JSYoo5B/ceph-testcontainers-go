@@ -648,3 +648,47 @@ func TestDirectoryWatchComparesProblemMembership(t *testing.T) {
 		t.Fatal("different unavailable member did not change the watch")
 	}
 }
+
+func TestDirectoryWatchCommandDisappearsDuringStop(t *testing.T) {
+	const missing = "ERROR: (22) Invalid argument\nunknown command prefix fs mirror peer status source@1 " + cephFSObserverDraftPeer + "\n"
+	f := newDirectoryWatchFixture()
+	w := f.start(t, t.Context(), fastDirectoryWatch(64))
+	nextDirectoryEvent(t, w)
+	f.change(func(f *directoryWatchFixture) { f.a.replay = missing })
+	gap := nextDirectoryEvent(t, w)
+	if gap.Kind != ceph.WatchGap || gap.Err == nil || IsObservationGuard(gap.Err) || gap.Payload != nil || gap.Status.LastSyncedSnapshot != nil {
+		t.Fatalf("lost peer command published replay or ended the watch: %+v", gap)
+	}
+	f.change(func(f *directoryWatchFixture) { f.a.running = false })
+	lost := nextDirectoryEvent(t, w)
+	for lost.Kind == ceph.WatchGap {
+		lost = nextDirectoryEvent(t, w)
+	}
+	if lost.Kind != ceph.WatchResumed || lost.Payload.Ready || lost.Payload.DaemonProblems["a"] == "" {
+		t.Fatalf("no receiver loss after command disappeared: %+v", lost)
+	}
+	f.change(func(f *directoryWatchFixture) {
+		f.a.running = true
+		f.a.replay = directoryReplay("idle", 121, 2)
+	})
+	resumed := nextDirectoryEvent(t, w)
+	if resumed.Kind != ceph.WatchChanged || !resumed.Payload.Ready || resumed.Payload.LastSyncedSnapshot == nil || resumed.Payload.LastSyncedSnapshot.ID != 121 {
+		t.Fatalf("no checkpoint after restart: %+v", resumed)
+	}
+}
+
+func TestDirectoryReplayMalformedAtStopIsStillAGuard(t *testing.T) {
+	for _, reply := range []string{"", `{"/owned":`, `{"/owned":{},"/owned":{}}`,
+		"ERROR: (22) Invalid argument\nunknown command prefix fs mirror peer status source@1 another-peer\n",
+		"ERROR: (22) Invalid argument\nunknown command prefix fs mirror peer status source@1 " + cephFSObserverDraftPeer + "\n{}"} {
+		mirror, _, _, a, _ := newCephFSObserverDraft()
+		mirror.roster.daemons[0].Container = &directoryBoundaryDaemon{
+			cephFSObserverDraftDaemon: a,
+			beforeReplay:              func() { a.running, a.replay = false, reply },
+		}
+		status, err := mirror.DirectoryStatus(t.Context(), "/owned")
+		if !IsObservationGuard(err) || status.Ready || status.LastSyncedSnapshot != nil {
+			t.Errorf("accepted malformed replay %q at stop: %+v %v", reply, status, err)
+		}
+	}
+}

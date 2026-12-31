@@ -3,6 +3,7 @@ package mirror
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/strictjson"
 )
@@ -24,7 +25,7 @@ func cephFSPeerStatusDirectories(data []byte, peerID string) ([]byte, error) {
 	if err := strictjson.Check(data, strictjson.Options{}); errors.Is(err, strictjson.ErrDuplicateKey) {
 		return nil, cephFSObserveGuard("CephFS directory peer status has a duplicate key")
 	} else if err != nil {
-		return nil, cephFSObserveGuard("decode CephFS directory peer status object")
+		return nil, cephFSObserveGuard(fmt.Sprintf("decode CephFS directory peer status object (%d bytes): %v", len(data), err))
 	}
 	var top map[string]json.RawMessage
 	if json.Unmarshal(data, &top) != nil || top == nil {
