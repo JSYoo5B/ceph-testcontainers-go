@@ -203,7 +203,7 @@ func testVerificationJSONFileNativeReceipt(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
 	defer cancel()
 	image, opts := harness.IntegrationImages(t)
-	cluster, err := ceph.Run(ctx, image, append(opts, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1).WithPoolDefaults(1, 1)))...)
+	cluster, err := ceph.Run(ctx, image, append(opts, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1).WithPoolDefaults(1, 1).WithPools(ceph.PoolConfig{Name: "tc-clean", Application: "rados"})))...)
 	recorder := &jsonFileFinalizer{TB: t}
 	var finalization *finalize.Finalization
 	if cluster != nil {

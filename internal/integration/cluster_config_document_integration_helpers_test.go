@@ -97,6 +97,12 @@ func testFixtureConfig(t *testing.T) {
 					}
 					return
 				}
+				if tc.name == "minimal" {
+					// The document declares no pool, and WaitForClean needs a PG.
+					if _, err := c.CreatePool(ctx, ceph.PoolConfig{Name: "tc-clean", Application: "rados"}); err != nil {
+						t.Fatal(err)
+					}
+				}
 				if err := ob.WaitForClean(ctx); err != nil {
 					t.Fatal(err)
 				}

@@ -71,7 +71,8 @@ attempt in place. A probe would have to risk losing the active manager.
 Use `go test -tags=ceph_bug_55304` for a build with Ceph Tracker 55304.
 With this tag, the fixture starts each manager with `--mgr-pool=false` unless the caller sets `mgr_pool` in
 `[global]`, `[mgr]` or that manager's section. This leaves database-backed
-module operations unavailable. It does not change OSD configuration or
+module operations unavailable. The cluster then starts without the `.mgr` pool.
+Create a pool before `WaitForClean`, which needs at least one PG. The tag does not change OSD configuration or
 the success criteria for cluster and service I/O. Omit the tag to keep
 Ceph's own policy. One binary makes this choice for every cluster, so
 use separate builds to compare ordinary and affected targets.

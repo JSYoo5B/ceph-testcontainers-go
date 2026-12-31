@@ -93,8 +93,10 @@ func TestErasureCodedPools(t *testing.T) {
 // profile, then proves the names are reusable and deletion stays disabled.
 func checkPoolRemoval(t *testing.T, ctx context.Context, cluster *ceph.Container, pools ...*ceph.Pool) {
 	t.Helper()
-	if err := harness.PoolHandle(t, ctx, cluster, ".mgr").Remove(ctx); err == nil {
-		t.Fatal("RemovePool accepted a pool that Ceph created")
+	const native = "tc-native"
+	harness.CephCommand(t, ctx, cluster, "osd", "pool", "create", native, "1")
+	if err := harness.PoolHandle(t, ctx, cluster, native).Remove(ctx); err == nil {
+		t.Fatal("RemovePool accepted a pool that CreatePool did not create")
 	}
 	for _, pool := range pools {
 		if err := pool.Remove(ctx); err != nil {
@@ -139,7 +141,7 @@ func checkPoolRemoval(t *testing.T, ctx context.Context, cluster *ceph.Container
 			t.Fatalf("pool deletion permission was left enabled: %+v", entry)
 		}
 	}
-	if _, err := cluster.Ceph(ctx, "osd", "pool", "rm", ".mgr", ".mgr", "--yes-i-really-really-mean-it"); err == nil {
+	if _, err := cluster.Ceph(ctx, "osd", "pool", "rm", native, native, "--yes-i-really-really-mean-it"); err == nil {
 		t.Fatal("native pool deletion stayed enabled after RemovePool")
 	}
 	recreated, err := cluster.CreatePool(ctx, pools[0].PoolConfig)
@@ -161,5 +163,5 @@ func checkPoolRemoval(t *testing.T, ctx context.Context, cluster *ceph.Container
 	}) {
 		t.Fatal("pool removal did not restore the explicit false permission")
 	}
-	t.Logf("RemovePool removed %d pools with their CRUSH rules and EC profile, refused .mgr and repeats, restored mon_allow_pool_delete and allowed name reuse", len(pools))
+	t.Logf("RemovePool removed %d pools with their CRUSH rules and EC profile, refused a native pool and repeats, restored mon_allow_pool_delete and allowed name reuse", len(pools))
 }
