@@ -47,7 +47,7 @@ func newColdMDSFixture() (*ceph.Container, *coldMDSFixture) {
 	native := &coldMDSFixture{pools: map[string]int64{}, nextPool: 0, fsid: coldMDSFixtureFSID, auth: `{"auth_dump":[{"entity":"client.admin","key":"never-log-this-auth-key"}]}`, native: map[string]any{"standbys": []any{}, "filesystems": []any{}}}
 	c := poolFixtureCluster(native, 2)
 	testhelper.TestSetInitialOSDs(c, 2)
-	testhelper.TestSetCephFSImage(c, "selected-mds-image")
+	testhelper.TestSetCephFSImage(c, testMDSImage)
 	setServices(c, map[string]testcontainers.Container{})
 	return c, native
 }
@@ -213,7 +213,7 @@ func TestNoInitialMDSCompositionAndRuntimeKeepOmittedCounts(t *testing.T) {
 	c, n := newColdMDSFixture()
 	customizers := 0
 	fs, err := startFilesystem(t.Context(), c, retained, testcontainers.CustomizeRequestOption(func(*testcontainers.GenericContainerRequest) error { customizers++; return nil }))
-	if err != nil || fs == nil || fs.Container != nil || len(fs.MDSs()) != 0 || len(testhelper.TestServices(c)) != 0 || customizers != 0 || fs.config.ActiveMDS != 1 || fs.mds.coldMDS == nil || fs.mds.coldMDS.attempted || fs.mds.coldMDS.fsid != coldMDSFixtureFSID || fs.mds.coldMDS.pools["cold-target-metadata"] != 0 || !slices.Equal(fs.mds.coldMDS.dataPools, []int64{1, 2}) || servicehook.ServiceImage(c, "cephfs") != "selected-mds-image" {
+	if err != nil || fs == nil || fs.Container != nil || len(fs.MDSs()) != 0 || len(testhelper.TestServices(c)) != 0 || customizers != 0 || fs.config.ActiveMDS != 1 || fs.mds.coldMDS == nil || fs.mds.coldMDS.attempted || fs.mds.coldMDS.fsid != coldMDSFixtureFSID || fs.mds.coldMDS.pools["cold-target-metadata"] != 0 || !slices.Equal(fs.mds.coldMDS.dataPools, []int64{1, 2}) || servicehook.ServiceImage(c, "cephfs") != testMDSImage {
 		t.Fatalf("cold constructor did not retain exact zero topology/pool0: fs=%+v err=%v customizers=%d", fs, err, customizers)
 	}
 	if got := Filesystems(c); len(got) != 1 || got[0] != fs {
@@ -506,7 +506,7 @@ func coldMDSTestScaleWithService(ctx context.Context, fs *Filesystem, start func
 func coldMDSTestService(t *testing.T, fs *Filesystem, n *coldMDSFixture, worker testcontainers.Container, serviceErr error, active bool) func(context.Context, string, string, ...testcontainers.ContainerCustomizer) (testcontainers.Container, error) {
 	t.Helper()
 	return func(_ context.Context, name, image string, opts ...testcontainers.ContainerCustomizer) (testcontainers.Container, error) {
-		if name != "mds.cold-target-0" || image != "selected-mds-image" {
+		if name != "mds.cold-target-0" || image != testMDSImage {
 			t.Fatalf("first launch changed identity/image: %s %s", name, image)
 		}
 		request := testcontainers.GenericContainerRequest{}

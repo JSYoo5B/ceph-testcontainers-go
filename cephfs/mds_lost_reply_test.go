@@ -128,7 +128,7 @@ func TestLostKeyCreationReplyIsCleanedUp(t *testing.T) {
 					fs.mds.coldMDS = nil
 				}
 				n.fail = "auth get-or-create mds.cold-target-0" + startMDSCaps
-				_, err = fs.fleet().startMDSWithAdmission(t.Context(), startMDSNever(t), nil, nil)
+				_, err = fs.fleet().startMDSWithAdmission(t.Context(), startMDSNever(t), testMDSImage, nil, nil)
 			}
 			if err == nil || !fs.mds.credentials[name] {
 				t.Fatalf("lost reply dropped the key of mds.%s: error=%v keys=%v", name, err, fs.mds.credentials)
@@ -151,7 +151,7 @@ func TestExistingMDSKeyIsNeverDeleted(t *testing.T) {
 		third := &mdsScaleFixtureContainer{id: "third", control: control.poolFixtureContainer}
 		_, err := fs.fleet().startMDSWithAdmission(t.Context(), func(context.Context, string, string, ...testcontainers.ContainerCustomizer) (testcontainers.Container, error) {
 			return third, nil
-		}, nil, nil)
+		}, testMDSImage, nil, nil)
 		if err != nil || fs.mds.credentials["tenant-2"] == existing {
 			t.Fatalf("existing=%t: error=%v keys=%v", existing, err, fs.mds.credentials)
 		}
@@ -189,7 +189,7 @@ func TestRetirementKeepsAnExistingMDSKey(t *testing.T) {
 func TestMDSStartRefusesAnUnreadableKeyList(t *testing.T) {
 	fs, control := replayScaleFixture(t)
 	control.fail = []string{"auth ls --format json"}
-	_, err := fs.fleet().startMDSWithAdmission(t.Context(), startMDSNever(t), nil, nil)
+	_, err := fs.fleet().startMDSWithAdmission(t.Context(), startMDSNever(t), testMDSImage, nil, nil)
 	if err == nil || len(fs.mds.credentials) != 0 {
 		t.Fatalf("error=%v keys=%v", err, fs.mds.credentials)
 	}

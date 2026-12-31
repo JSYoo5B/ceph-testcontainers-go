@@ -20,11 +20,13 @@ import (
 // GIDs are deliberately not attributed to a CID by this cleanup operation.
 type cephFSMDSIdentity struct {
 	// fleet is the MDS fleet of the filesystem that created the daemon.
-	fleet                                mdsFleet
-	native                               *fsbase.NativeIdentity
-	descriptor                           *MDS
-	container                            testcontainers.Container
-	name, cid, fsid                      string
+	fleet           mdsFleet
+	native          *fsbase.NativeIdentity
+	descriptor      *MDS
+	container       testcontainers.Container
+	name, cid, fsid string
+	// image is the reference the container was started from.
+	image                                string
 	confirmed, removalAttempted, removed bool
 	scope                                *mdsmap.Scope
 	replacement                          *cephFSMDSReplacement

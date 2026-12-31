@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "cephfs",
-  "count": 47,
+  "count": 53,
   "entries": [
     {
       "current": "cephfs.Config",
@@ -48,6 +48,14 @@
       "signature": "func(ctx context.Context, name string) (*DataPool, error)",
       "receiver": "*Filesystem",
       "proposed": "cephfs.Filesystem.AddDataPool",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs.Filesystem.AddMDS",
+      "kind": "method",
+      "signature": "func(ctx context.Context, opts ...MDSOptions) (*MDS, error)",
+      "receiver": "*Filesystem",
+      "proposed": "cephfs.Filesystem.AddMDS",
       "decision": "baseline"
     },
     {
@@ -198,11 +206,35 @@
       "decision": "baseline"
     },
     {
+      "current": "cephfs.MDS.Image",
+      "kind": "method",
+      "signature": "func() string",
+      "receiver": "*MDS",
+      "proposed": "cephfs.MDS.Image",
+      "decision": "baseline"
+    },
+    {
       "current": "cephfs.MDS.RemoveStopped",
       "kind": "method",
       "signature": "func(ctx context.Context) error",
       "receiver": "*MDS",
       "proposed": "cephfs.MDS.RemoveStopped",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs.MDS.StartReplacement",
+      "kind": "method",
+      "signature": "func(ctx context.Context, opts ...MDSOptions) (*MDS, error)",
+      "receiver": "*MDS",
+      "proposed": "cephfs.MDS.StartReplacement",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs.MDS.Version",
+      "kind": "method",
+      "signature": "func(ctx context.Context) (string, error)",
+      "receiver": "*MDS",
+      "proposed": "cephfs.MDS.Version",
       "decision": "baseline"
     },
     {
@@ -215,6 +247,20 @@
       "current": "cephfs.MDSDaemonStatus",
       "kind": "type",
       "proposed": "cephfs.MDSDaemonStatus",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs.MDSOptions",
+      "kind": "type",
+      "proposed": "cephfs.MDSOptions",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs.MDSOptions.WithImage",
+      "kind": "method",
+      "signature": "func(image string) MDSOptions",
+      "receiver": "MDSOptions",
+      "proposed": "cephfs.MDSOptions.WithImage",
       "decision": "baseline"
     },
     {
