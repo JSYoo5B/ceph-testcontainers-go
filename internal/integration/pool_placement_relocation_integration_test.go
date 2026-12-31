@@ -43,6 +43,11 @@ func TestPoolPGRelocation(t *testing.T) {
 				opts = append(opts, ceph.WithHostNetwork())
 			}
 			cluster, client := harness.NewServiceClusterWithOptions(t, image, opts...)
+			for _, setting := range recoveryCapacitySettings(t, ctx, cluster) {
+				if _, err := override.SetConfig(ctx, cluster, setting); err != nil {
+					t.Fatal(err)
+				}
+			}
 			fast, err := cluster.AddOSD(ctx, ceph.OSDOptions{}.WithPlacement(ceph.OSDConfig{DeviceClass: "fast"}))
 			if err != nil {
 				t.Fatal("add fast OSD", err)
