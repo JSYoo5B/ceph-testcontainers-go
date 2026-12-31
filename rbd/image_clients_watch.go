@@ -149,8 +149,12 @@ func (p *clientIdentity) checkImage(id string) error {
 func (p *clientIdentity) checkPool(ctx context.Context, c *ceph.Container, pool string) error {
 	data, err := c.Ceph(ctx, "osd", "dump", "--format", "json")
 	if err != nil {
-		return fmt.Errorf("read watched RBD pool map: %w", err)
+		return fmt.Errorf("read RBD pool map: %w", err)
 	}
+	return p.checkPoolMap(data, pool)
+}
+
+func (p *clientIdentity) checkPoolMap(data []byte, pool string) error {
 	var dump struct {
 		FSID  string `json:"fsid"`
 		Pools []struct {
@@ -159,25 +163,27 @@ func (p *clientIdentity) checkPool(ctx context.Context, c *ceph.Container, pool 
 		} `json:"pools"`
 	}
 	if strictjson.Decode(data, &dump, nativeIdentity) != nil || dump.Pools == nil || uuid.Validate(dump.FSID) != nil {
-		return errors.New("invalid watched RBD pool map")
+		return errors.New("invalid RBD pool map")
 	}
 	var id *int64
+	seen := make(map[int64]bool)
 	for _, row := range dump.Pools {
-		if row.Name == "" || row.ID == nil || *row.ID < 0 {
-			return errors.New("incomplete watched RBD pool map")
+		if row.Name == "" || row.ID == nil || *row.ID < 0 || seen[*row.ID] {
+			return errors.New("incomplete RBD pool map")
 		}
+		seen[*row.ID] = true
 		if row.Name == pool {
 			if id != nil {
-				return errors.New("ambiguous watched RBD pool")
+				return errors.New("ambiguous RBD pool")
 			}
 			id = row.ID
 		}
 	}
 	if id == nil {
-		return servicehook.Invalid(fmt.Errorf("watched RBD pool %q is absent", pool))
+		return servicehook.Invalid(fmt.Errorf("RBD pool %q is absent", pool))
 	}
 	if p.fsid != "" && (p.fsid != dump.FSID || p.poolID != *id) {
-		return servicehook.Invalid(fmt.Errorf("cluster or watched RBD pool %q changed", pool))
+		return servicehook.Invalid(fmt.Errorf("cluster or RBD pool %q changed", pool))
 	}
 	p.fsid, p.poolID = dump.FSID, *id
 	return nil

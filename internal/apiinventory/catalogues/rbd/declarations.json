@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "rbd",
-  "count": 37,
+  "count": 47,
   "entries": [
     {
       "current": "rbd.Container",
@@ -99,9 +99,65 @@
       "decision": "baseline"
     },
     {
+      "current": "rbd.ImageHead",
+      "kind": "type",
+      "proposed": "rbd.ImageHead",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd.ImageIdentity",
+      "kind": "type",
+      "proposed": "rbd.ImageIdentity",
+      "decision": "baseline"
+    },
+    {
       "current": "rbd.ImageLock",
       "kind": "type",
       "proposed": "rbd.ImageLock",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd.ImageMembership",
+      "kind": "type",
+      "proposed": "rbd.ImageMembership",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd.ImagePin",
+      "kind": "type",
+      "proposed": "rbd.ImagePin",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd.ImagePin.Head",
+      "kind": "method",
+      "signature": "func(ctx context.Context) (*ImageHead, error)",
+      "receiver": "*ImagePin",
+      "proposed": "rbd.ImagePin.Head",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd.ImagePin.Identity",
+      "kind": "method",
+      "signature": "func() ImageIdentity",
+      "receiver": "*ImagePin",
+      "proposed": "rbd.ImagePin.Identity",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd.ImagePin.Membership",
+      "kind": "method",
+      "signature": "func(ctx context.Context) (*ImageMembership, error)",
+      "receiver": "*ImagePin",
+      "proposed": "rbd.ImagePin.Membership",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd.ImagePin.Snapshot",
+      "kind": "method",
+      "signature": "func(ctx context.Context, name string) (*SnapshotIdentity, error)",
+      "receiver": "*ImagePin",
+      "proposed": "rbd.ImagePin.Snapshot",
       "decision": "baseline"
     },
     {
@@ -213,6 +269,13 @@
       "decision": "baseline"
     },
     {
+      "current": "rbd.PinImage",
+      "kind": "function",
+      "signature": "func(ctx context.Context, c *ceph.Container, pool, namespace, image string) (*ImagePin, error)",
+      "proposed": "rbd.PinImage",
+      "decision": "baseline"
+    },
+    {
       "current": "rbd.RemoveNamespace",
       "kind": "function",
       "signature": "func(ctx context.Context, c *ceph.Container, ns *Namespace) error",
@@ -238,6 +301,12 @@
       "kind": "function",
       "signature": "func(ctx context.Context, img string, opts ...testcontainers.ContainerCustomizer) (*Container, error)",
       "proposed": "rbd.Run",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd.SnapshotIdentity",
+      "kind": "type",
+      "proposed": "rbd.SnapshotIdentity",
       "decision": "baseline"
     },
     {

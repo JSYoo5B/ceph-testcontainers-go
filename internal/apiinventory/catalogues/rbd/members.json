@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "rbd",
-  "count": 26,
+  "count": 40,
   "types": {
     "rbd.Container": [
       "Container embed *ceph.Container"
@@ -20,11 +20,28 @@
       "ImageClientsWatchEvent.Sequence field uint64",
       "ImageClientsWatchEvent.Started field time.Time"
     ],
+    "rbd.ImageHead": [
+      "ImageHead.Image field ImageIdentity",
+      "ImageHead.Parent field *SnapshotIdentity"
+    ],
+    "rbd.ImageIdentity": [
+      "ImageIdentity.FSID field string",
+      "ImageIdentity.ImageID field string",
+      "ImageIdentity.Name field string",
+      "ImageIdentity.Namespace field string",
+      "ImageIdentity.Pool field string",
+      "ImageIdentity.PoolID field int64"
+    ],
     "rbd.ImageLock": [
       "ImageLock.Address field string",
       "ImageLock.ID field string",
       "ImageLock.Locker field string",
       "ImageLock.Managed field bool"
+    ],
+    "rbd.ImageMembership": [
+      "ImageMembership.ActiveName field string",
+      "ImageMembership.OccupantID field string",
+      "ImageMembership.TrashName field string"
     ],
     "rbd.ImageWatcher": [
       "ImageWatcher.Address field string",
@@ -43,6 +60,11 @@
       "ImmutableObjectCacheStatus.PID field int",
       "ImmutableObjectCacheStatus.RADOSReads field uint64",
       "ImmutableObjectCacheStatus.Running field bool"
+    ],
+    "rbd.SnapshotIdentity": [
+      "SnapshotIdentity.Image field ImageIdentity",
+      "SnapshotIdentity.Name field string",
+      "SnapshotIdentity.SnapshotID field uint64"
     ]
   }
 }
