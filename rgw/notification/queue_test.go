@@ -555,6 +555,22 @@ func TestQueueReadsLegacyStatistics(t *testing.T) {
 	}
 }
 
+// Before Quincy 17.2.8 radosgw-admin refuses a tenant without a user ID.
+func TestQueueNamesAUserWithTheTenantOnQuincy(t *testing.T) {
+	for version, want := range map[string]bool{"17.2.0": true, "17.2.7": true, "18.2.0": false, "20.2.6": false} {
+		for _, tenant := range []string{"", "tc_other"} {
+			g, f := newFixture(map[string][]reply{"get": {{2, "ERROR: could not get topic: (2) No such file or directory"}}})
+			testhelper.TestSetCephVersion(g.Cluster, version)
+			if _, err := queue(t.Context(), g.Core, Topic{Tenant: tenant, Name: "tc-persistent"}, Sample{}); !errors.Is(err, fs.ErrNotExist) || len(f.calls) != 1 {
+				t.Fatalf("%s missing topic: %v after %d commands", version, err, len(f.calls))
+			}
+			if flag := gwtest.Flag(f.calls[0]); flag("--tenant") != tenant || (flag("--uid") != "") != (want && tenant != "") {
+				t.Fatalf("%s topic selection: %v", version, f.calls[0])
+			}
+		}
+	}
+}
+
 func TestLegacyQueueReadErrors(t *testing.T) {
 	for _, tc := range []struct {
 		step   string
