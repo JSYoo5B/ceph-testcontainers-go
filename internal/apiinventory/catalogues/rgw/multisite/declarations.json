@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "rgw/multisite",
-  "count": 79,
+  "count": 81,
   "entries": [
     {
       "current": "rgw/multisite.BucketPolicyWatch",
@@ -42,6 +42,14 @@
       "current": "rgw/multisite.BucketSyncStatus",
       "kind": "type",
       "proposed": "rgw/multisite.BucketSyncStatus",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/multisite.BucketSyncStatus.PeriodEpoch",
+      "kind": "method",
+      "signature": "func() uint64",
+      "receiver": "BucketSyncStatus",
+      "proposed": "rgw/multisite.BucketSyncStatus.PeriodEpoch",
       "decision": "baseline"
     },
     {
@@ -481,6 +489,14 @@
       "current": "rgw/multisite.SyncStatus",
       "kind": "type",
       "proposed": "rgw/multisite.SyncStatus",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/multisite.SyncStatus.PeriodEpoch",
+      "kind": "method",
+      "signature": "func() uint64",
+      "receiver": "SyncStatus",
+      "proposed": "rgw/multisite.SyncStatus.PeriodEpoch",
       "decision": "baseline"
     },
     {

@@ -11,6 +11,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/expect"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/multisite"
 )
 
@@ -73,6 +74,15 @@ func TestMultiClusterRGWSyncWatchSamePeriodCommit(t *testing.T) {
 		}
 		return period
 	}
+	checkCommit := func(period periodVersion, zone multisite.SyncStatus, bucket multisite.BucketSyncStatus) {
+		t.Helper()
+		if zone.PeriodID != period.ID || zone.RealmEpoch != period.RealmEpoch || zone.PeriodEpoch() != period.Epoch ||
+			bucket.PeriodID != period.ID || bucket.RealmEpoch != period.RealmEpoch || bucket.PeriodEpoch() != period.Epoch {
+			t.Fatalf("native period %+v differs from zone %+v or bucket %+v", period, zone, bucket)
+		}
+		requireMetadataSync(t, expect.MultisiteMetadataSync{Zone: "destination", Baseline: zone}, zone)
+		requireBucketSync(t, bucket, bucket)
+	}
 	before := readPeriod()
 	cfg := ceph.WatchConfig{Interval: time.Second, QueryTimeout: time.Minute}
 	zoneWatch, err := link.WatchSync(ctx, cfg, "destination", "source")
@@ -93,6 +103,7 @@ func TestMultiClusterRGWSyncWatchSamePeriodCommit(t *testing.T) {
 	if bucketBaseline.Kind != ceph.WatchBaseline || !bucketBaseline.Payload.CaughtUp {
 		t.Fatalf("bucket baseline %+v", bucketBaseline)
 	}
+	checkCommit(before, *baseline.Payload, *bucketBaseline.Payload)
 	other, err := link.CreateSyncGroup(ctx, multisite.SyncPolicyScope{}, multisite.SyncGroupConfig{ID: "unrelated", Status: multisite.SyncAllowed})
 	if err != nil {
 		t.Fatal(err)
@@ -128,6 +139,31 @@ func TestMultiClusterRGWSyncWatchSamePeriodCommit(t *testing.T) {
 	}
 	refreshSyncWatchEndpoints(t, ctx, link, &source, &destination)
 	source.Request(t, ctx, http.MethodHead, "/"+bucket, nil, http.StatusOK)
+	zoneNow, err := link.WaitSyncReady(ctx, "destination", "source")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bucketNow := harness.WaitOwnedBucketCheckpoint(t, ctx, group, "all")
+	checkCommit(after, zoneNow, bucketNow)
+	// Both new observations are ready. Only the independently measured
+	// version change should prevent a match against the previous baselines.
+	oldMetadata := expect.MultisiteMetadataSync{Zone: "destination", Baseline: *baseline.Payload}
+	oldBucket := expect.MultisiteBucketSync{Source: "source", Zone: "destination", Baseline: *bucketBaseline.Payload, State: expect.MultisiteBucketSyncCaughtUp}
+	metadataResult, err := oldMetadata.Evaluate(zoneNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bucketResult, err := oldBucket.Evaluate(bucketNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	onlyEpoch := func(d []expect.MultisiteSyncMismatch) bool {
+		return len(d) == 1 && d[0].Reason == expect.MultisiteSyncMismatchPeriodEpoch
+	}
+	if metadataResult.Matched || bucketResult.Matched || !onlyEpoch(metadataResult.Mismatches) || !onlyEpoch(bucketResult.Mismatches) {
+		t.Fatalf("expected only the new period epoch: %v, %v", metadataResult, bucketResult)
+	}
+	waitMultisiteObject(t, ctx, destination, "/"+bucket+"/seed", http.StatusOK, seed)
 	t.Logf("same-master period %s epoch %d -> %d ended both watches", before.ID, before.Epoch, after.Epoch)
 	checkNativeReloadRecovery(t, ctx, link, other)
 }

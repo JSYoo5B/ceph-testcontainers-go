@@ -2,8 +2,20 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "rgw/expect",
-  "count": 24,
+  "count": 42,
   "types": {
+    "rgw/expect.MultisiteBucketSync": [
+      "MultisiteBucketSync.Baseline field multisite.BucketSyncStatus",
+      "MultisiteBucketSync.Source field string",
+      "MultisiteBucketSync.State field MultisiteBucketSyncState",
+      "MultisiteBucketSync.Zone field string"
+    ],
+    "rgw/expect.MultisiteBucketSyncEvaluation": [
+      "MultisiteBucketSyncEvaluation.Expectation field MultisiteBucketSync",
+      "MultisiteBucketSyncEvaluation.Matched field bool",
+      "MultisiteBucketSyncEvaluation.Mismatches field []MultisiteSyncMismatch",
+      "MultisiteBucketSyncEvaluation.Observed field multisite.BucketSyncStatus"
+    ],
     "rgw/expect.MultisiteDataSync": [
       "MultisiteDataSync.Source field string",
       "MultisiteDataSync.State field MultisiteDataSyncState",
@@ -20,6 +32,22 @@
       "MultisiteDataSyncMismatch.Observed field string",
       "MultisiteDataSyncMismatch.Reason field MultisiteDataSyncMismatchReason",
       "MultisiteDataSyncMismatch.Want field string"
+    ],
+    "rgw/expect.MultisiteMetadataSync": [
+      "MultisiteMetadataSync.Baseline field multisite.SyncStatus",
+      "MultisiteMetadataSync.Zone field string"
+    ],
+    "rgw/expect.MultisiteMetadataSyncEvaluation": [
+      "MultisiteMetadataSyncEvaluation.Expectation field MultisiteMetadataSync",
+      "MultisiteMetadataSyncEvaluation.Matched field bool",
+      "MultisiteMetadataSyncEvaluation.Mismatches field []MultisiteSyncMismatch",
+      "MultisiteMetadataSyncEvaluation.Observed field multisite.SyncStatus"
+    ],
+    "rgw/expect.MultisiteSyncMismatch": [
+      "MultisiteSyncMismatch.Observed field string",
+      "MultisiteSyncMismatch.Reason field MultisiteSyncMismatchReason",
+      "MultisiteSyncMismatch.Target field string",
+      "MultisiteSyncMismatch.Want field string"
     ],
     "rgw/expect.UserUsage": [
       "UserUsage.Objects field uint64",

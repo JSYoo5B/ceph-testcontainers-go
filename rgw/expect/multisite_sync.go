@@ -40,7 +40,7 @@ const (
 // read at different times are not one atomic state of both zones, and
 // neither a caught-up stream nor a behind one proves that a particular
 // object arrived or is missing: compare the S3 payloads separately. Metadata
-// sync is not compared; assert multisite.SyncStatus.Metadata on its own.
+// sync is not compared; use MultisiteMetadataSync for the secondary.
 type MultisiteDataSync struct {
 	Zone, Source string
 	State        MultisiteDataSyncState

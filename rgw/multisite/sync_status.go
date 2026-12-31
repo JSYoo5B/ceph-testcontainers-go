@@ -49,6 +49,13 @@ type SyncStatus struct {
 	DataSources                                  []DataSyncStatus
 }
 
+// PeriodEpoch returns the committed period epoch captured during this read.
+// A commit can advance it without changing PeriodID or RealmEpoch. Check the
+// read or wait error first. Even a partial result can carry an epoch.
+//
+//purpose:observation
+func (s SyncStatus) PeriodEpoch() uint64 { return s.periodEpoch }
+
 // SyncStatus observes native metadata/data readiness in an attached owned zone.
 // Native human sync status is required for remote-log comparison even when the
 // CLI is passed --format json. The structured metadata state separately guards

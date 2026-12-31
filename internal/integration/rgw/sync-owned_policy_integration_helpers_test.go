@@ -11,6 +11,7 @@ import (
 
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/expect"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/multisite"
 	"github.com/testcontainers/testcontainers-go"
 )
@@ -78,6 +79,8 @@ func testRGWOwnedSyncPolicy(t *testing.T, opts ...testcontainers.ContainerCustom
 	if err != nil {
 		t.Fatal(err)
 	}
+	metadata := expect.MultisiteMetadataSync{Zone: "destination", Baseline: status}
+	requireMetadataSync(t, metadata, status)
 	t.Logf("native readiness after policy reload: elapsed=%s period=%s realm_epoch=%d metadata_shards=%d data=%+v", time.Since(started).Round(time.Millisecond), status.PeriodID, status.RealmEpoch, status.Metadata.IncrementalShards, status.DataSources)
 	const selected, localOnly = "/tc-owned-selected", "/tc-owned-local-only"
 	sourceS3.Request(t, ctx, http.MethodPut, selected, nil, http.StatusOK)
@@ -107,9 +110,11 @@ func testRGWOwnedSyncPolicy(t *testing.T, opts ...testcontainers.ContainerCustom
 	harness.WaitOwnedBucketCheckpoint(t, ctx, bucket, "prefix")
 	waitRGWScenarioResponse(t, ctx, destinationS3, http.MethodHead, localOnly, http.StatusOK)
 	destinationS3.Request(t, ctx, http.MethodPut, selected+"/published/reverse-excluded", payload, http.StatusOK)
-	if _, err := link.WaitSyncReady(ctx, "destination", "source"); err != nil {
+	current, err := link.WaitSyncReady(ctx, "destination", "source")
+	if err != nil {
 		t.Fatal(err)
 	}
+	requireMetadataSync(t, metadata, current)
 	harness.RequireRGWObjectsAbsent(t, ctx, 35*time.Second,
 		harness.RGWAbsentObject{Client: destinationS3, Path: selected + "/private/excluded"},
 		harness.RGWAbsentObject{Client: destinationS3, Path: localOnly + "/published/excluded"},
@@ -292,9 +297,7 @@ func reconcileOwnedBucketCheckpoint(t *testing.T, ctx context.Context, link *mul
 		t.Fatalf("run exact owned bucket reconciliation: %v", err)
 	}
 	after := harness.WaitOwnedBucketCheckpoint(t, ctx, group, pipe)
-	if after.RealmID != before.RealmID || after.PeriodID != before.PeriodID || after.SourceZoneID != before.SourceZoneID || after.ZoneID != before.ZoneID || after.SourceBucket != before.SourceBucket || after.DestinationBucket != before.DestinationBucket {
-		t.Fatal("bucket reconciliation changed the captured zone/period/bucket identities")
-	}
+	requireBucketSync(t, before, after)
 	t.Logf("explicit native bucket sync run preserved current policy/identities and caught up previous logs: prior_behind=%d", before.BehindShards)
 }
 

@@ -1,10 +1,10 @@
 {
   "schema": "ceph-api-naming-review/v2",
   "package": "rgw/expect",
-  "declarations_sha256": "e5fd9d0d1482001a948a4995a314e3d4bf8714d2eb108efa6822ebf9ab67c739",
-  "members_sha256": "7bda75f149033f377f95207494fab254d90342c3f49ed1ec2efb6d384f7134a4",
-  "declarations": 32,
-  "members": 24,
+  "declarations_sha256": "29b09394875925930ff94bb352db6a3384523eb1c306813ea43c5ff054f22483",
+  "members_sha256": "5b7598a94a5830dec835ebf96d1dcf9f6442bf8e5392b198ba2c79c2fccd5fc5",
+  "declarations": 62,
+  "members": 42,
   "review": "api-naming.md",
   "page": "rgw/expect/README.md"
 }
