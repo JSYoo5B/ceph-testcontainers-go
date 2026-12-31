@@ -71,6 +71,8 @@ if err != nil {
   every time. An empty `UserConfig.Tenant` inherits the account's tenant; a
   different tenant is refused, and the display name must be a valid IAM user
   name.
+  Give each root user a distinct `DisplayName` within the account, since removing a root user leaves its name reserved for that user ID.
+  Omitting `DisplayName` gives every user the same default, `Testcontainers`.
 - Quotas of account-owned storage are set on the account, not on its users:
   `User.SetQuota` refuses a root user. Account quota sizes are rounded to KiB
   natively, so byte limits must be -1, zero or a multiple of 1024. Enforcement
