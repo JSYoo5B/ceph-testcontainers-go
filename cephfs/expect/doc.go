@@ -1,5 +1,5 @@
-// Package expect evaluates captured observations of a CephFS filesystem
-// against the conditions a test states, and explains each mismatch.
+// Package expect evaluates captured observations of a CephFS filesystem or its
+// mirror against the conditions a test states, and explains each mismatch.
 //
 // It is optional: constructing, querying and watching a filesystem needs
 // only package cephfs. A test that wants a precise verdict on one
@@ -24,6 +24,9 @@
 //	if !result.Matched {
 //		t.Fatal(result) // names each rank or standby and the field that differs
 //	}
+//
+// MirrorOwners does the same for the daemons that serve mirrored directories,
+// such as one survivor after an outage or both daemons after a rebalance.
 //
 // Every Evaluate is pure: it reads only its arguments, performs no query,
 // wait or retry, and returns a result that shares no slice with them. A

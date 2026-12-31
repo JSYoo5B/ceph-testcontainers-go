@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "cephfs/expect",
-  "count": 28,
+  "count": 38,
   "types": {
     "cephfs/expect.MDSDaemon": [
       "MDSDaemon.GID field uint64",
@@ -43,6 +43,22 @@
       "MDSs.Ranks field []MDSRank",
       "MDSs.Standby field *MDSStandbys",
       "MDSs.StandbyReplay field *MDSStandbys"
+    ],
+    "cephfs/expect.MirrorOwners": [
+      "MirrorOwners.Owners field []cephfsmirror.DaemonIdentity",
+      "MirrorOwners.Selection field cephfsmirror.DirectorySelection"
+    ],
+    "cephfs/expect.MirrorOwnersEvaluation": [
+      "MirrorOwnersEvaluation.Expectation field MirrorOwners",
+      "MirrorOwnersEvaluation.Matched field bool",
+      "MirrorOwnersEvaluation.Mismatches field []MirrorOwnersMismatch",
+      "MirrorOwnersEvaluation.Observed field cephfsmirror.DirectoryAssignments"
+    ],
+    "cephfs/expect.MirrorOwnersMismatch": [
+      "MirrorOwnersMismatch.Observed field string",
+      "MirrorOwnersMismatch.Reason field MirrorOwnersMismatchReason",
+      "MirrorOwnersMismatch.Target field string",
+      "MirrorOwnersMismatch.Want field string"
     ]
   }
 }

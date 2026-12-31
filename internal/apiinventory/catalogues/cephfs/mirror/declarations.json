@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "cephfs/mirror",
-  "count": 73,
+  "count": 82,
   "entries": [
     {
       "current": "cephfs/mirror.CheckpointStatus",
@@ -87,6 +87,14 @@
       "decision": "baseline"
     },
     {
+      "current": "cephfs/mirror.Container.DirectoryAssignments",
+      "kind": "method",
+      "signature": "func(ctx context.Context, selection DirectorySelection) (DirectoryAssignments, error)",
+      "receiver": "*Container",
+      "proposed": "cephfs/mirror.Container.DirectoryAssignments",
+      "decision": "baseline"
+    },
+    {
       "current": "cephfs/mirror.Container.DirectoryStatus",
       "kind": "method",
       "signature": "func(ctx context.Context, directory string) (DirectoryStatus, error)",
@@ -159,6 +167,14 @@
       "decision": "baseline"
     },
     {
+      "current": "cephfs/mirror.Container.SelectDirectories",
+      "kind": "method",
+      "signature": "func(ctx context.Context, directories ...string) (DirectorySelection, error)",
+      "receiver": "*Container",
+      "proposed": "cephfs/mirror.Container.SelectDirectories",
+      "decision": "baseline"
+    },
+    {
       "current": "cephfs/mirror.Container.Terminate",
       "kind": "method",
       "signature": "func(ctx context.Context, opts ...testcontainers.TerminateOption) error",
@@ -205,6 +221,14 @@
       "decision": "baseline"
     },
     {
+      "current": "cephfs/mirror.Daemon.Identity",
+      "kind": "method",
+      "signature": "func() DaemonIdentity",
+      "receiver": "*Daemon",
+      "proposed": "cephfs/mirror.Daemon.Identity",
+      "decision": "baseline"
+    },
+    {
       "current": "cephfs/mirror.Daemon.InterruptPeerLink",
       "kind": "method",
       "signature": "func(ctx context.Context) (*fault.NetworkInterruption, error)",
@@ -245,6 +269,18 @@
       "decision": "baseline"
     },
     {
+      "current": "cephfs/mirror.DaemonIdentity",
+      "kind": "type",
+      "proposed": "cephfs/mirror.DaemonIdentity",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/mirror.DaemonObservation",
+      "kind": "type",
+      "proposed": "cephfs/mirror.DaemonObservation",
+      "decision": "baseline"
+    },
+    {
       "current": "cephfs/mirror.DirectoryAddition",
       "kind": "type",
       "proposed": "cephfs/mirror.DirectoryAddition",
@@ -262,6 +298,24 @@
       "current": "cephfs/mirror.DirectoryAdditionStatus",
       "kind": "type",
       "proposed": "cephfs/mirror.DirectoryAdditionStatus",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/mirror.DirectoryAssignment",
+      "kind": "type",
+      "proposed": "cephfs/mirror.DirectoryAssignment",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/mirror.DirectoryAssignments",
+      "kind": "type",
+      "proposed": "cephfs/mirror.DirectoryAssignments",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/mirror.DirectoryRegistration",
+      "kind": "type",
+      "proposed": "cephfs/mirror.DirectoryRegistration",
       "decision": "baseline"
     },
     {
@@ -312,6 +366,12 @@
       "current": "cephfs/mirror.DirectoryRemovalStatus",
       "kind": "type",
       "proposed": "cephfs/mirror.DirectoryRemovalStatus",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/mirror.DirectorySelection",
+      "kind": "type",
+      "proposed": "cephfs/mirror.DirectorySelection",
       "decision": "baseline"
     },
     {
