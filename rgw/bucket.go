@@ -19,6 +19,11 @@ type BucketIdentity struct {
 	Tenant, Name, ID, Marker, Owner string
 }
 
+// BucketCategoryObjects is the native BucketStats.Usage category of ordinary
+// objects. Other categories, such as incomplete multipart uploads, keep their
+// own counters.
+const BucketCategoryObjects = "rgw.main"
+
 // BucketUsage holds asynchronous storage accounting for one native category.
 // SizeBytes counts logical bytes and SizeActualBytes counts rounded accounting
 // bytes. Neither measures physical allocation. Nil fields were omitted.

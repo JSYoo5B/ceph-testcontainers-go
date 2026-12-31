@@ -50,6 +50,12 @@ func runRGWS3ClientFeatures(t *testing.T, host bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The stored settings alone do not show what this process runs with.
+	for name, want := range map[string]string{"rgw_lc_debug_interval": "2", "rgw_enable_lc_threads": "false"} {
+		if got, err := gateway.EffectiveConfig(ctx, name); err != nil || got.Value() != want {
+			t.Fatalf("live %s = %q, want %q: %v", name, got.Value(), want, err)
+		}
+	}
 	endpoint, err := gateway.S3Endpoint(ctx)
 	if err != nil {
 		t.Fatal(err)
