@@ -36,8 +36,9 @@ var ErrNotPersistent = errors.New("RGW notification topic is not persistent")
 
 // Topic selects one topic by its native tenant and name. Empty Tenant selects
 // the legacy namespace. Name is 1 to 256 letters, digits, hyphens and
-// underscores. Topics owned by an account are not selected by a tenant; read
-// them with rgw.Gateway.Admin.
+// underscores. A tenant cannot select a topic owned by an account. Read it
+// with rgw.Gateway.Admin and --account-id. Using --account-name or --uid
+// instead can silently select another topic with the same name.
 type Topic struct {
 	Tenant, Name string
 }
@@ -59,10 +60,10 @@ type Sample struct {
 // The push endpoint, its arguments, the opaque data and the topic policy are
 // left out: they can carry credentials and no queue assertion needs them.
 //
-// Native topic metadata has no generation: a topic deleted and recreated with
-// the same tenant, name, owner and queue is indistinguishable from the
-// original. Queue compares this identity before and after its reads and
-// refuses a change it sees, nothing more.
+// Metadata omits the per-topic version tag that Ceph 19 and later store
+// when the notification_v2 zonegroup feature is enabled. Queue compares
+// the tenant, name, owner, ARN and queue name before and after its reads.
+// It cannot detect deletion and recreation with the same identity.
 type Metadata struct {
 	Tenant, Name string
 	// Owner is the native owner, such as tenant$user; empty when Ceph does
