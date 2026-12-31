@@ -164,7 +164,10 @@ func TestLocalizedRead(t *testing.T) {
 	t.Logf("client in zone %s; primary osd.%d in zone %s, replica osd.%d in zone %s",
 		zone, remote.ID, remote.Placement().Zone, local.ID, local.Placement().Zone)
 
-	// Delay what the client sends to the remote OSD, and nothing else.
+	// Delay what leaves the client's zone for the address of the remote OSD.
+	// The zone's router does this, so it also delays what the local OSD sends
+	// to that address. Traffic within the zone and to other addresses is not
+	// affected.
 	addresses, err := observer.DaemonAddresses(ctx)
 	if err != nil {
 		t.Fatal(err)

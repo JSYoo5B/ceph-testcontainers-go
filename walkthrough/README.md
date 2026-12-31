@@ -395,7 +395,8 @@ To go further:
 ### Find the zone that served an RBD read
 
 [rbdlocality/locality_test.go](rbdlocality/locality_test.go) puts a client in one zone and the primary OSD of its volume in the other, with a replica next to the client.
-It delays the path to the remote OSD by 100 ms and reads the volume twice, with the read policies `default` and `localize`.
+It delays everything that leaves the client's zone for the address of the remote OSD by 100 ms, which includes the replication traffic of the local OSD to that address.
+Then it reads the volume twice, with the read policies `default` and `localize`.
 Both reads return the same bytes.
 To tell them apart, the test looks in the OSD logs for the successful reply that names the volume's data object.
 If no OSD logged one, the test fails instead of guessing from the elapsed time.

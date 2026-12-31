@@ -222,10 +222,12 @@ func TestWriteDuringZoneIsolation(t *testing.T) {
 	if got, err := command(majority, "client", "read", pool.Name, object); err != nil || got != during {
 		t.Fatalf("read during the isolation: %q, want %q: %v", got, during, err)
 	}
+	// Stop the clock before the next check, which waits for a timeout.
+	elapsed := time.Since(start)
 	if err := connect("a"); err == nil {
 		t.Fatalf("zone %s was connected again before the write ended", isolated)
 	}
-	t.Logf("zone b wrote and read %q in %v while zone %s was cut off", during, time.Since(start).Round(time.Millisecond), isolated)
+	t.Logf("zone b wrote and read %q in %v while zone %s was cut off", during, elapsed.Round(time.Millisecond), isolated)
 
 	// Reconnect zone c and wait until all three copies are current again.
 	if err := lease.Restore(ctx); err != nil {
