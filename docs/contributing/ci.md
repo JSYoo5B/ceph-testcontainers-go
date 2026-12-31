@@ -296,7 +296,7 @@ of the `golangci-lint` action and the Makefile comment;
 ### Vulnerability check
 
 `make vulncheck` scans the module and its tests with govulncheck for the
-supported platforms, the tests of the `walkthrough` module for the host, and
+supported platforms, the tests of the `walkthrough` module that build without cgo for the host, and
 the two nested probe modules by their requirements only. `check_vulns.py` decides the result, because govulncheck's JSON mode
 exits 0 on findings: a vulnerable symbol or package that the code reaches
 fails, one only in a required module is listed, and an incomplete stream fails.
