@@ -43,8 +43,16 @@ import (
 type Config struct {
 	Source, Destination                           *ceph.Container
 	Realm, Zonegroup, SourceZone, DestinationZone string
-	// SetupImage explicitly selects the RGW administration runtime.
+	// SetupImage explicitly selects the RGW administration runtime. It does
+	// not select a gateway image.
 	SetupImage string
+	// DestinationGatewayImage selects the image of the Destination gateway, for
+	// a pair whose gateways run different builds from their first start. Empty
+	// uses the image passed to Run, as the Source gateway always does. An image
+	// that either cluster selects for another role is refused, as Run's image
+	// is; a custom image is accepted, and acceptance does not establish the
+	// version it runs. It does not change an administration image.
+	DestinationGatewayImage string
 	// Timing selects startup polling and the sync lease period for every
 	// gateway this fixture owns.
 	Timing TimingProfile
@@ -59,7 +67,7 @@ type Config struct {
 type realmSpec struct {
 	Source, Destination                                                 *ceph.Container
 	Realm, Zonegroup, SourceZone, DestinationZone, destinationZonegroup string
-	SetupImage                                                          string
+	SetupImage, destinationGatewayImage                                 string
 	Timing                                                              TimingProfile
 	more                                                                []ZoneConfig
 	suffix                                                              string
@@ -241,8 +249,9 @@ func WithTopologyConfig(config TopologyConfig) Option {
 // be terminated. The clusters must not already serve standalone RGW traffic.
 // All clusters must use the same network mode. Host mode advertises the
 // configured daemon-host addresses, which must be mutually reachable.
-// img is the gateway image and is required; setup clients use each cluster's
-// RGW image unless SetupImage explicitly overrides it.
+// img is the gateway image and is required; Config.DestinationGatewayImage
+// overrides it for the Destination gateway of a WithConfig pair. Setup clients
+// use each cluster's RGW image unless SetupImage explicitly overrides it.
 //
 // With WithTopologyConfig the initial master becomes Source and the first remaining
 // zone becomes Destination; Zones returns all sites.
@@ -316,7 +325,7 @@ func runPair(ctx context.Context, image string, setup pairSetup, opts ...testcon
 	if err := f.bootstrapSourceZone(ctx, image, setup, bridge, opts...); err != nil {
 		return f, err
 	}
-	if err := f.joinDestinationZone(ctx, image, setup, bridge, opts...); err != nil {
+	if err := f.joinDestinationZone(ctx, setup.destinationGatewayImage, setup, bridge, opts...); err != nil {
 		return f, err
 	}
 	if err := f.recordPairIdentities(ctx); err != nil {
@@ -337,10 +346,11 @@ type pairSetup struct {
 	config                                    realmSpec
 	sourceHostNetwork, destinationHostNetwork bool
 	sourceClientImage, destinationClientImage string
+	destinationGatewayImage                   string
 }
 
 // prepareRealm validates every cluster of spec before anything is created:
-// each pair of clusters, the gateway image and that each cluster is fresh.
+// each pair of clusters, the gateway images and that each cluster is fresh.
 func prepareRealm(ctx context.Context, image string, spec realmSpec) (pairSetup, error) {
 	zones := spec.zones()
 	for i, zone := range zones {
@@ -353,6 +363,10 @@ func prepareRealm(ctx context.Context, image string, spec realmSpec) (pairSetup,
 			return pairSetup{}, fmt.Errorf("RGW zone %s gateway image: %w", zone.Name, err)
 		}
 	}
+	destinationGatewayImage, err := rgwDestinationGatewayImage(spec.destinationGatewayImage, image, zones)
+	if err != nil {
+		return pairSetup{}, err
+	}
 	config := spec
 	sourceFacts, err := ceph.FactsOf(config.Source)
 	if err != nil {
@@ -362,7 +376,7 @@ func prepareRealm(ctx context.Context, image string, spec realmSpec) (pairSetup,
 	if err != nil {
 		return pairSetup{}, err
 	}
-	setup := pairSetup{sourceHostNetwork: sourceFacts.UsesHostNetwork, destinationHostNetwork: destinationFacts.UsesHostNetwork}
+	setup := pairSetup{sourceHostNetwork: sourceFacts.UsesHostNetwork, destinationHostNetwork: destinationFacts.UsesHostNetwork, destinationGatewayImage: destinationGatewayImage}
 	if setup.sourceClientImage, err = rgwSetupImage(config.SetupImage, sourceFacts.Images.RGW); err != nil {
 		return pairSetup{}, err
 	}
@@ -376,6 +390,26 @@ func prepareRealm(ctx context.Context, image string, spec realmSpec) (pairSetup,
 	}
 	setup.config = config
 	return setup, nil
+}
+
+// rgwDestinationGatewayImage returns the image of the pair's second gateway:
+// shared, which the caller has checked, unless override names another one. An
+// override is checked against each cluster by itself, because one check of all
+// would accept an image that is the rgw image of one and another role's of
+// another.
+func rgwDestinationGatewayImage(override, shared string, zones []ZoneConfig) (string, error) {
+	if override == "" {
+		return shared, nil
+	}
+	if strings.TrimSpace(override) == "" {
+		return "", servicehook.Invalid(errors.New("RGW destination gateway image must not be blank"))
+	}
+	for _, zone := range zones {
+		if err := multicluster.RequireRoleImage(override, multicluster.RoleRGW, zone.Cluster); err != nil {
+			return "", fmt.Errorf("RGW destination gateway image: %w", err)
+		}
+	}
+	return override, nil
 }
 
 // pairSpec translates a WithConfig pair: it fills the default realm,
@@ -405,7 +439,7 @@ func pairSpec(config Config, suffix string) (realmSpec, error) {
 	return realmSpec{
 		Source: config.Source, Destination: config.Destination,
 		Realm: config.Realm, Zonegroup: config.Zonegroup, SourceZone: config.SourceZone, DestinationZone: config.DestinationZone,
-		destinationZonegroup: config.Zonegroup, SetupImage: config.SetupImage, Timing: config.Timing, suffix: suffix,
+		destinationZonegroup: config.Zonegroup, SetupImage: config.SetupImage, destinationGatewayImage: config.DestinationGatewayImage, Timing: config.Timing, suffix: suffix,
 	}, nil
 }
 
