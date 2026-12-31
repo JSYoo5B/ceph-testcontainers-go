@@ -45,7 +45,8 @@ extra space for workload data even when startup succeeds.
 
 Set `bluestore_rocksdb_options` or `bluestore_rocksdb_options_annex` in
 `WithConfigFile` to take control. The fixture preserves those values and
-copies only the applicable RocksDB settings to the offline tool. Larger
+copies only the applicable RocksDB settings to the offline tool, where
+`CEPH_CONF` names that file so that `ceph-bluestore-tool` reads it. Larger
 buffers can exhaust a small file even when calibration is skipped.
 
 ## Resource and scheduling semantics

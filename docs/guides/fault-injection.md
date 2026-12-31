@@ -1064,12 +1064,14 @@ tests observed three different stops:
 | An unpaced burst, default ratios | BlueStore's allocator: `_do_alloc_write failed ... (28) No space left on device` | Aborts before the next report raises `OSD_FULL` |
 | Any writes with the full ratio and `osd_failsafe_full_ratio` at 1 | The allocator, as above | Aborts |
 
-An OSD that aborted this way does not start again in place: BlueFS cannot get
-space at mount, and the daemon aborts, either in `BlueRocksEnv` or in BlueFS
-itself with `bluefs enospc`. Both were observed on Tentacle 20.2.4.
-Lengthening the block file is not enough. `ceph-bluestore-tool
-bluefs-bdev-expand` must then run on the stopped store before the OSD boots
-and serves its acknowledged data again.
+An OSD that aborted this way often cannot start again in place: BlueFS cannot
+get space at mount, and the daemon aborts, either in `BlueRocksEnv` or in
+BlueFS itself with `bluefs enospc`. Both were observed on Tentacle 20.2.4.
+The outcome depends on the free space that the first abort left, and a store
+with enough of it mounts and serves its data. Do not use a failed restart as
+the proof of exhaustion. Lengthening the block file does not add space in
+either case. Run `ceph-bluestore-tool bluefs-bdev-expand` on the stopped store
+before relying on the added capacity.
 
 For a named-volume rehearsal, verify the allocator failure and daemon
 exit before detaching. If a singleton has no peer to report its failure,
