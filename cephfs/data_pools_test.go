@@ -398,8 +398,15 @@ func TestCephFSUnusedDataPoolRemovalWithoutGroupInfo(t *testing.T) {
 	if err := p.RemoveUnused(t.Context()); !errors.Is(err, ceph.ErrUnsupported) || !c.attached {
 		t.Fatalf("removal with an unreadable group: %v, attached %t", err, c.attached)
 	}
-	// These releases list the module's own directories as groups.
-	c.output["fs subvolumegroup ls fixture --format json"] = `[{"name":"_nogroup"},{"name":"_index"},{"name":"_legacy"}]`
+	// These releases also accept a group with the name of a module directory.
+	for _, name := range []string{"_index", "_legacy"} {
+		c.output["fs subvolumegroup ls fixture --format json"] = `[{"name":"_nogroup"},{"name":"` + name + `"}]`
+		if err := p.RemoveUnused(t.Context()); !errors.Is(err, ceph.ErrUnsupported) || !c.attached {
+			t.Fatalf("removal with the possible group %s: %v, attached %t", name, err, c.attached)
+		}
+	}
+	// They list the default group's directory, which is never a named group.
+	c.output["fs subvolumegroup ls fixture --format json"] = `[{"name":"_nogroup"}]`
 	if err := p.RemoveUnused(t.Context()); err != nil {
 		t.Fatal("removal without named groups", err)
 	}

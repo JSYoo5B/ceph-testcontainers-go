@@ -89,6 +89,7 @@ Watch shares (baseline, gaps, overflow and `Stop`) is in
   Their volumes module lacks `fs subvolumegroup info`, so `CreateGroup` returns `ceph.ErrUnsupported` before the native create.
   `GroupInfo`, `Create` in an existing named group without `DataPool`, and `DataPool.RemoveUnused` while a named group exists return the same error.
   The default group works on every release.
+  A clone leaves an `_index` entry in the native group list there. It cannot be told from a group with that name, so `GroupNames` returns it and `RemoveUnused` refuses.
 - The same patches report that a snapshot has pending clones without naming them.
   `SnapshotMetadata.HasPendingClones` is then true with an empty `PendingClones`.
   `Clone.Cancel` waits there until the snapshot has no pending clone at all, so cancel or finish the other clones of that snapshot too.

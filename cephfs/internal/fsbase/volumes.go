@@ -125,26 +125,17 @@ func (v VolumeCommands) SubvolumeNames(ctx context.Context, group string) ([]str
 	return DecodeVolumeNames(data)
 }
 
-// internalGroupDir reports whether name is one of the volumes module's own
-// directories beside the groups. The default group's directory appears with
-// its first subvolume and the index with the first clone.
-func internalGroupDir(name string) bool {
-	switch name {
-	case "_nogroup", "_index", "_deleting", "_legacy":
-		return true
-	}
-	return false
-}
-
 // SubvolumeGroupNames lists the filesystem's named subvolume groups. Quincy
-// 17.2.0 to 17.2.3 list the module's own directories too; they are omitted.
+// 17.2.0 to 17.2.3 list the default group's directory as well, which is
+// omitted: Ceph refuses its name for a group. They also list _index and
+// _legacy, but accept those names for a group, so an entry stays.
 func (v VolumeCommands) SubvolumeGroupNames(ctx context.Context) ([]string, error) {
 	data, err := v.cluster.Ceph(ctx, "fs", "subvolumegroup", "ls", v.name, "--format", "json")
 	if err != nil {
 		return nil, err
 	}
 	names, err := DecodeVolumeNames(data)
-	return slices.DeleteFunc(names, internalGroupDir), err
+	return slices.DeleteFunc(names, func(name string) bool { return name == "_nogroup" }), err
 }
 
 // AppendGroup appends the --group_name argument of a non-default group.
