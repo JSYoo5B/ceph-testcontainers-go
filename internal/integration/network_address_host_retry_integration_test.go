@@ -14,6 +14,7 @@ import (
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 	"github.com/moby/moby/api/types/container"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
@@ -189,4 +190,85 @@ with rados.Rados(conffile="/tmp/retry-ceph.conf", conf={"keyring": "/tmp/retry-a
     assert status["osdmap"]["num_up_osds"] == status["osdmap"]["num_in_osds"] == 1, status
 `, status.FSID)
 	t.Logf("actual EADDRINUSE on %s:%d caused two fresh MON attempts; config, monmap and native status use %s", address, candidates[0], finalEndpoint)
+}
+
+// Hold the first v2 port after the allocator releases it and before Docker
+// starts mon.b. The blocker stays alive until the new MON has joined.
+func TestHostNetworkJoiningMonitorPortConflictRetry(t *testing.T) {
+	testgate.Docker(t)
+	for _, volume := range []bool{false, true} {
+		t.Run(fmt.Sprintf("volume=%t", volume), func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+			defer cancel()
+			image, opts := harness.IntegrationImages(t)
+			const address = "127.0.0.1"
+			opts = append(opts, ceph.WithHostNetwork(), ceph.WithNetworkConfig(ceph.NetworkConfig{}.WithHostAddress(address)),
+				ceph.WithClusterConfig(ceph.ClusterConfig{}.WithNoInitialManagers().WithNoInitialOSDs()))
+			if volume {
+				opts = append(opts, ceph.WithMonitorStorage(ceph.MonitorStorage{}.WithVolume()))
+			}
+			cluster, err := ceph.Run(ctx, image, opts...)
+			if cluster != nil {
+				harness.HostNetworkCleanupCluster(t, cluster)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			var blocked, firstID string
+			var blocker testcontainers.Container
+			testhelper.TestCustomizeDaemon(cluster, testcontainers.CustomizeRequestOption(func(req *testcontainers.GenericContainerRequest) error {
+				if req.Env["CEPH_MON_ID"] != "b" || blocked != "" {
+					return nil
+				}
+				blocked = req.Env["CEPH_MON_PORT_V2"]
+				block := func(ctx context.Context, mon testcontainers.Container) error {
+					firstID = mon.GetContainerID()
+					ctr, err := testcontainers.Run(ctx, image,
+						testcontainers.WithHostConfigModifier(func(h *container.HostConfig) { h.NetworkMode = "host" }),
+						testcontainers.WithEntrypoint("python3"),
+						testcontainers.WithCmd("-u", "-c", hostNetworkPortBlockerScript, address, blocked),
+						testcontainers.WithWaitStrategy(wait.ForLog("TC_MON_PORT_BLOCKED")))
+					if ctr != nil {
+						blocker = ctr
+						testcontainers.CleanupContainer(t, ctr)
+					}
+					return err
+				}
+				return testcontainers.WithAdditionalLifecycleHooks(testcontainers.ContainerLifecycleHooks{PreStarts: []testcontainers.ContainerHook{block}})(req)
+			}))
+			mon, err := cluster.AddMonitor(ctx, "b")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if firstID == "" || mon.GetContainerID() == firstID || blocker == nil {
+				t.Fatal("joining MON did not retry in a fresh container")
+			}
+			if state, err := blocker.State(ctx); err != nil || !state.Running {
+				t.Fatalf("blocker no longer running: %v %v", state, err)
+			}
+			q, err := harness.ObserveCluster(cluster).QuorumStatus(ctx)
+			if err != nil || len(q.QuorumNames) != 2 {
+				t.Fatalf("quorum after retry: %+v %v", q, err)
+			}
+			for _, member := range q.MonMap.Mons {
+				if member.Name != "b" {
+					continue
+				}
+				for _, addr := range member.PublicAddrs.Addrvec {
+					if addr.Type != "v2" {
+						continue
+					}
+					endpoint, _, _ := strings.Cut(addr.Addr, "/")
+					host, port, err := net.SplitHostPort(endpoint)
+					if err != nil || host != address || port == blocked {
+						t.Fatalf("mon.b endpoint %q after losing %s", endpoint, blocked)
+					}
+					t.Logf("mon.b joined on %s while port %s was held", endpoint, blocked)
+					return
+				}
+			}
+			t.Fatal("mon.b has no v2 address")
+		})
+	}
 }

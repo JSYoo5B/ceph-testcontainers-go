@@ -490,6 +490,45 @@ func TestMonStoreHoldKeepsAThirdPartyOutWhileTheReplacementIsCreated(t *testing.
 	}
 }
 
+func TestMonStoreFirstBindConflictLeavesAFreshStoreForDiscard(t *testing.T) {
+	ctx := t.Context()
+	s, first, docker := newMonStoreFixtureFor("b")
+	g := &monStoreGenerationsFake{docker: docker}
+	if err := first.Create(ctx); err != nil {
+		t.Fatal(err)
+	}
+	g.steal(3300)
+	if _, err := first.StartGeneration(ctx, g, "image"); err == nil || first.Phase != Fresh {
+		t.Fatalf("first bind: phase %s, err %v", first.Phase, err)
+	}
+	if err := first.StopGeneration(ctx, g); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DiscardFresh(ctx, "b"); err != nil {
+		t.Fatal(err)
+	}
+
+	retry, err := s.Begin("b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := retry.Create(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// The allocator chose another pair while the first port stayed busy.
+	g.onEvent = func(event string) {
+		if strings.HasPrefix(event, "create ") {
+			g.bound["ctr-2"] = Endpoint{IP: monStoreFakeAddress.IP, Ports: []int{41000, 41001}}
+		}
+	}
+	if _, err := retry.StartGeneration(ctx, g, "image"); err != nil {
+		t.Fatal(err)
+	}
+	if retry.Phase != Bound || retry.name == first.name || docker.existing["ctr-1"] || !slices.Equal(retry.Endpoint.Ports, []int{41000, 41001}) {
+		t.Fatalf("retry retained a conflicted generation: %+v, containers %v", retry.Endpoint, docker.existing)
+	}
+}
+
 func TestMonStoreAPortTakenBeforeTheHoldFailsClosedWithoutADispatch(t *testing.T) {
 	r, d, g := monStoreRunningFixture(t)
 	g.onEvent = func(event string) {

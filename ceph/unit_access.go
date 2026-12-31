@@ -97,6 +97,16 @@ func (unitAccess) UnitSwapFeatureClient(ctx context.Context, c *Container, curre
 	return true, nil
 }
 
+// UnitCustomizeDaemon adds a test customizer to real daemon launches.
+// The caller holds the cluster mutex.
+//
+//testdouble:unit-seam
+func (unitAccess) UnitCustomizeDaemon(c *Container, customize testcontainers.ContainerCustomizer) {
+	c.daemonRunner = func(ctx context.Context, image string, opts ...testcontainers.ContainerCustomizer) (testcontainers.Container, error) {
+		return runContainer(ctx, image, append(opts, customize)...)
+	}
+}
+
 // UnitSetConfig replaces the recorded bootstrap configuration. The caller holds
 // ConfigMutex or the cluster value is not shared.
 func (unitAccess) UnitSetConfig(c *Container, config []byte) { c.bootstrap.config = config }

@@ -31,8 +31,9 @@ type DaemonOptions struct {
 // cluster's ImageSet (Essential unless the set's MGR selects another) for a
 // MGR. It takes precedence over that selection for this daemon only. The image
 // must contain the daemon's binary and the tools the fixture's startup scripts
-// use, as the essential image does; nothing here checks its release or
-// compatibility with the running cluster.
+// use, as the essential image does. A joining host-network MON needs python3
+// to read its TCP listeners from /proc, even without a store volume.
+// Nothing here checks the image's release or compatibility with the running cluster.
 //
 // The override belongs to that daemon: Stop and Start keep the container, and
 // the daemon's handle reports it with Image. It does not change ClusterFacts,
