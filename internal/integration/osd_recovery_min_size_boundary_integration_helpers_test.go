@@ -136,9 +136,13 @@ func testOSDMinSizeBoundary(t *testing.T) {
 	// A short, always-trimmed PG log keeps a spare that has no copy of the PG
 	// from being brought up to date by log recovery: its empty copy then lies
 	// behind the log tail, which needs a backfill.
-	for name, value := range map[string]string{"osd_min_pg_log_entries": "10", "osd_max_pg_log_entries": "10", "osd_pg_log_trim_min": "1"} {
-		handle, err := override.SetConfig(ctx, cluster, ceph.ConfigSetting{Section: "osd", Name: name, Value: value})
-		restore(name, handle.Restore)
+	for _, setting := range append([]ceph.ConfigSetting{
+		{Section: "osd", Name: "osd_min_pg_log_entries", Value: "10"},
+		{Section: "osd", Name: "osd_max_pg_log_entries", Value: "10"},
+		{Section: "osd", Name: "osd_pg_log_trim_min", Value: "1"},
+	}, recoveryCapacitySettings(t, ctx, cluster)...) {
+		handle, err := override.SetConfig(ctx, cluster, setting)
+		restore(setting.Name, handle.Restore)
 		if err != nil {
 			t.Fatal(err)
 		}

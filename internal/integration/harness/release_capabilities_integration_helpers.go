@@ -28,10 +28,16 @@ const (
 	CapabilityBlueFSReservedLabels capabilityID = "BlueFS perf totals exclude device labels"
 	CapabilityLargeWAL             capabilityID = "BlueStore large default WAL allocation"
 	CapabilityBlueFSHexExpansion   capabilityID = "BlueFS hexadecimal expansion report"
-	CapabilityMONProcessAge        capabilityID = "MON uptime requires process age"
-	CapabilityHeldReconnect        capabilityID = "default held reconnect probe"
-	CapabilityServerReef           capabilityID = "SERVER_REEF"
-	CapabilityServerSquid          capabilityID = "SERVER_SQUID"
+	// CapabilityBlueFSSpilloverAlert raises BLUEFS_SPILLOVER. BlueStore of
+	// Quincy before 17.2.7 reports the alert but never sets it.
+	CapabilityBlueFSSpilloverAlert capabilityID = "BlueStore sets the BlueFS spillover alert"
+	// CapabilityMClockRecoveryBytes charges a recovery operation the size of
+	// its objects. Quincy before 17.2.7 charges a fixed 20 MiB each.
+	CapabilityMClockRecoveryBytes capabilityID = "mClock charges recovery by object size"
+	CapabilityMONProcessAge       capabilityID = "MON uptime requires process age"
+	CapabilityHeldReconnect       capabilityID = "default held reconnect probe"
+	CapabilityServerReef          capabilityID = "SERVER_REEF"
+	CapabilityServerSquid         capabilityID = "SERVER_SQUID"
 
 	// CapabilityStretchWeightWarning selects the OSDMap health check for
 	// unequal stretch buckets, added in Quincy 17.2.8 and Reef 18.2.1.
@@ -237,6 +243,16 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 		ID:       CapabilityBlueFSHexExpansion,
 		Releases: map[int]bool{19: false, 20: false, 21: false},
 		Observed: reefUntil(7).quincy(true).throughPatch(19, 2),
+	},
+	CapabilityBlueFSSpilloverAlert: {
+		ID:       CapabilityBlueFSSpilloverAlert,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: reefAll().quincyFrom(7),
+	},
+	CapabilityMClockRecoveryBytes: {
+		ID:       CapabilityMClockRecoveryBytes,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: reefAll().quincyFrom(7),
 	},
 	CapabilityMONProcessAge: {
 		ID:       CapabilityMONProcessAge,

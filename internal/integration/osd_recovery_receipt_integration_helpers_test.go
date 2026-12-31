@@ -241,6 +241,21 @@ func queryPG(t *testing.T, ctx context.Context, cluster *ceph.Container, pgid st
 	return query, out
 }
 
+// recoveryCapacitySettings lets recovery finish within the usual waits while a
+// client keeps writing. Before 17.2.7 mClock charges each recovery operation a
+// fixed 20 MiB. With the 315 IOPS assumed for a rotational device, which is how
+// a file-backed OSD appears here, an OSD recovers less than one object per
+// second, whatever the object size. The tests skip the startup benchmark that
+// would measure the real capacity, so they state one. Other releases need no
+// setting.
+func recoveryCapacitySettings(t *testing.T, ctx context.Context, cluster *ceph.Container) []ceph.ConfigSetting {
+	t.Helper()
+	if harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityMClockRecoveryBytes) {
+		return nil
+	}
+	return []ceph.ConfigSetting{{Section: "osd", Name: "osd_mclock_max_capacity_iops_hdd", Value: "10000"}}
+}
+
 // waitPG polls the only PG and reports both its last state and the last query error.
 func waitPG(t *testing.T, parent context.Context, cluster *ceph.Container, what string, ok func(ceph.PGState) bool) ceph.PGState {
 	t.Helper()

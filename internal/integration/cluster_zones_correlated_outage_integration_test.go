@@ -16,6 +16,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusteraccess"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
+	"github.com/JSYoo5B/ceph-testcontainers-go/override"
 )
 
 const (
@@ -41,6 +42,11 @@ func TestCorrelatedLogicalHostOutageLedger(t *testing.T) {
 	}
 	cluster, client := harness.NewServiceCluster(t, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithMonitorCount(3).WithManagerCount(2)), ceph.WithStartupTimeout(3*time.Minute),
 		ceph.WithClusterConfig(ceph.ClusterConfig{}.WithInitialOSDs(layout...).WithPoolDefaults(3, 2).WithDefaultCRUSHRoot("tc-storage")))
+	for _, setting := range recoveryCapacitySettings(t, ctx, cluster) {
+		if _, err := override.SetConfig(ctx, cluster, setting); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, pg := range []struct {
 		name string
 		num  int
