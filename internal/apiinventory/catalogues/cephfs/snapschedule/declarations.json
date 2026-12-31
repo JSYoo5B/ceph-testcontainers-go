@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "cephfs/snapschedule",
-  "count": 12,
+  "count": 14,
   "entries": [
     {
       "current": "cephfs/snapschedule.Add",
@@ -29,6 +29,14 @@
       "signature": "func(ctx context.Context) error",
       "receiver": "*Lease",
       "proposed": "cephfs/snapschedule.Lease.Restore",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/snapschedule.Lease.SnapshotListing",
+      "kind": "method",
+      "signature": "func(ctx context.Context) (*SnapshotListing, error)",
+      "receiver": "*Lease",
+      "proposed": "cephfs/snapschedule.Lease.SnapshotListing",
       "decision": "baseline"
     },
     {
@@ -81,6 +89,12 @@
       "current": "cephfs/snapschedule.LeaseWatchEvent",
       "kind": "type",
       "proposed": "cephfs/snapschedule.LeaseWatchEvent",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/snapschedule.SnapshotListing",
+      "kind": "type",
+      "proposed": "cephfs/snapschedule.SnapshotListing",
       "decision": "baseline"
     },
     {

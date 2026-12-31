@@ -22,8 +22,9 @@ no container. See
    `Lease`.
 3. **Run the SUT** while the module takes `scheduled-…` snapshots.
 4. **Observe** with `Lease.Status` (the module's counts and times),
-   `Lease.Watch` (their changes) and `Lease.Snapshots` (the scheduled
-   snapshots in the directory's `.snap`).
+   `Lease.Watch` (their changes), `Lease.Snapshots` (the names in the
+   directory's `.snap` that start with `scheduled-`) and
+   `Lease.SnapshotListing` (all names with the schedule state they belong to).
 5. **Restore** with `Lease.Restore`, which removes the retention rules and the
    schedule the lease added; the snapshots stay.
 
@@ -75,6 +76,24 @@ replaced filesystem and cluster termination. A lease whose add was never
 confirmed cannot be watched; restore it. Stop the watch before `Restore` too.
 The lifecycle that every Watch shares (baseline, gaps, overflow and `Stop`) is
 in [watching state](contexts-and-cleanup.md#watching-state).
+
+## Checking which snapshots are kept
+
+A status read and a listing on their own can straddle a run of the module.
+`lease.SnapshotListing(ctx)` lists the names between two status reads and
+returns them with that status, the filesystem ID and the directory's inode.
+Handle its errors by what they allow:
+
+- `ceph.ErrSampleChanged`: the schedule or the directory changed during the
+  listing. List again.
+- `ceph.ErrInvalidRequest`: the listing cannot be tied to this lease. The
+  lease was restored, its schedule or filesystem was removed or replaced, or
+  the directory has another schedule, of any repeat.
+- Any other error: a read failed. It says nothing about the snapshots.
+
+Pass the listing and the states from `Lease.Watch` to
+[`expect.SnapshotRetention`](cephfs-expect.md#scheduled-snapshot-retention) to
+check that the newest N snapshots are the ones kept.
 
 ## Concepts and limits
 

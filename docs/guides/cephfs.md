@@ -278,6 +278,8 @@ an ancestor, the observation does not resolve a child's hash to a fragment.
 An error during migration leaves authority unknown. Take another sample
 within the test deadline. Check the client's result separately because a
 sample cannot identify which daemon served a request.
+[`expect.SubtreeOwner`](cephfs-expect.md#subtree-owner) makes these checks on
+one sample and explains each mismatch.
 
 ## Directory-pin timing
 
