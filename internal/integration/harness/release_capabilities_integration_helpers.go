@@ -116,6 +116,9 @@ const (
 	CapabilityAlertsRecipientList capabilityID = "mgr/alerts/smtp_destination recipient lists"
 	// CapabilityCephFSStandbyIsolation prevents cross-filesystem standby takeover.
 	CapabilityCephFSStandbyIsolation capabilityID = "refuse_standby_for_another_fs"
+	// CapabilityCephFSSessionRefusal is the MDSMap flag that refuses new
+	// client sessions. Quincy has no such flag.
+	CapabilityCephFSSessionRefusal capabilityID = "fs set refuse_client_session"
 	// CapabilityCephFSQuiesce coordinates a native writer barrier.
 	CapabilityCephFSQuiesce capabilityID = "fs quiesce"
 	// CapabilityCephFSMkdirNotDir is the errno for mkdir below the recipe's non-executable file.
@@ -420,6 +423,12 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 		Releases: map[int]bool{19: true, 20: true, 21: true},
 		Observed: reefFrom(4).quincy(false),
 		refusal:  "MON cannot isolate standbys",
+	},
+	CapabilityCephFSSessionRefusal: {
+		ID:       CapabilityCephFSSessionRefusal,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: reefAll().quincy(false),
+		refusal:  "the MDSMap reports no refuse_client_session flag",
 	},
 	CapabilityCephFSQuiesce: {
 		ID:       CapabilityCephFSQuiesce,
