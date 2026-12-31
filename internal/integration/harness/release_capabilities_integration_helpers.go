@@ -54,6 +54,10 @@ const (
 	// CapabilityRBDNamespaceMapping maps a mirrored RBD namespace to another
 	// name. Ceph 19 lacks this in rbd-mirror, cls_rbd and librbd.
 	CapabilityRBDNamespaceMapping capabilityID = "RBD remote namespace mapping"
+	// CapabilityRBDReadOnlyPoolMetadata is an OSD profile rbd-read-only that
+	// lets a namespace-scoped client list the pool's RBD metadata, which
+	// librbd does on every image open. Quincy before 17.2.7 denies it.
+	CapabilityRBDReadOnlyPoolMetadata capabilityID = "profile rbd-read-only lists pool metadata"
 	// CapabilityRBDMirrorLastSnapshotBytes is the size of the last snapshot
 	// copy in an image's mirror status (Quincy 17.2.6). An older rbd-mirror
 	// reports only the mean of the last two copies, bytes_per_snapshot.
@@ -291,6 +295,11 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 		ID:      CapabilityRBDNamespaceMapping,
 		Detect:  detectRBDNamespaceMapping,
 		refusal: "needs Ceph 20 or later",
+	},
+	CapabilityRBDReadOnlyPoolMetadata: {
+		ID:       CapabilityRBDReadOnlyPoolMetadata,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: reefAll().quincyFrom(7),
 	},
 	CapabilityRBDMirrorLastSnapshotBytes: {
 		ID:       CapabilityRBDMirrorLastSnapshotBytes,

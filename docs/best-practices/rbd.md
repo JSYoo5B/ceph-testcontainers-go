@@ -169,6 +169,17 @@ func TestTenantNamespace(t *testing.T) {
 }
 ```
 
+On Quincy before 17.2.7, `profile rbd-read-only` with a namespace cannot open
+any image: librbd lists the pool's RBD metadata, which is in the default
+namespace, and the profile does not allow it. The open fails with `EPERM`. Add
+that one operation to the reader's OSD capability on these releases:
+
+```go
+OSD: "profile rbd-read-only" + scope +
+	", allow class rbd metadata_list pool=" + tenant.PoolName() +
+	` namespace="" object_prefix rbd_info`,
+```
+
 In the application, select the namespace on the I/O context and open images
 read-only with the read-only identity. A normal (writable) open registers a
 header watch, which needs write permission, so it fails with that identity.
