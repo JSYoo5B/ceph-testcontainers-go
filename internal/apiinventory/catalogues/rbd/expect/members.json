@@ -2,12 +2,13 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "rbd/expect",
-  "count": 39,
+  "count": 51,
   "types": {
     "rbd/expect.ImageClients": [
       "ImageClients.Departed field []string",
       "ImageClients.Lock field ExclusiveLock",
       "ImageClients.Owner field string",
+      "ImageClients.OwnerWatchInstance field bool",
       "ImageClients.OwnerWatches field bool",
       "ImageClients.Unwatched field bool"
     ],
@@ -38,6 +39,23 @@
       "MirrorImageMismatch.Observed field string",
       "MirrorImageMismatch.Reason field MirrorImageMismatchReason",
       "MirrorImageMismatch.Want field string"
+    ],
+    "rbd/expect.MirrorSnapshot": [
+      "MirrorSnapshot.Checkpoint field mirror.SnapshotCheckpoint",
+      "MirrorSnapshot.Complete field bool",
+      "MirrorSnapshot.LocalID field uint64"
+    ],
+    "rbd/expect.MirrorSnapshotEvaluation": [
+      "MirrorSnapshotEvaluation.Expectation field MirrorSnapshot",
+      "MirrorSnapshotEvaluation.Matched field bool",
+      "MirrorSnapshotEvaluation.Mismatches field []MirrorSnapshotMismatch",
+      "MirrorSnapshotEvaluation.Observed field mirror.SnapshotCopy"
+    ],
+    "rbd/expect.MirrorSnapshotMismatch": [
+      "MirrorSnapshotMismatch.Observed field string",
+      "MirrorSnapshotMismatch.Reason field MirrorSnapshotMismatchReason",
+      "MirrorSnapshotMismatch.SnapshotID field uint64",
+      "MirrorSnapshotMismatch.Want field string"
     ],
     "rbd/expect.ReceiverDaemon": [
       "ReceiverDaemon.Baseline field mirror.ReceiverDaemonStatus",

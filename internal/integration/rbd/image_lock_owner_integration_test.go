@@ -246,12 +246,12 @@ nohup sh -c '
 				}
 				return holder
 			}
-			// owner requires client.<id> to hold the lock and watch the image,
-			// and the departed addresses to watch it no longer.
+			// owner requires client.<id> to hold the lock through the watch that
+			// the lock names, and the departed addresses to watch it no longer.
 			owner := func(id uint64, departed ...string) *rbd.ImageLock {
 				t.Helper()
 				return clients(expect.ImageClients{
-					Lock: expect.ExclusiveLockHeld, Owner: "client." + strconv.FormatUint(id, 10), OwnerWatches: true, Departed: departed,
+					Lock: expect.ExclusiveLockHeld, Owner: "client." + strconv.FormatUint(id, 10), OwnerWatchInstance: true, Departed: departed,
 				}).ExclusiveOwner()
 			}
 			pause := func(ctr testcontainers.Container) *fault.PauseLease {
@@ -334,8 +334,9 @@ nohup sh -c '
 	}
 }
 
-// TestRBDOwnerWatchAddressScope qualifies address matching with two native
-// image handles on one librados connection and a cooperative lock handoff.
+// TestRBDOwnerWatchAddressScope qualifies address and watch instance matching
+// with two native image handles on one librados connection and a cooperative
+// lock handoff.
 func TestRBDOwnerWatchAddressScope(t *testing.T) {
 	testgate.Docker(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
@@ -409,15 +410,28 @@ open("/tmp/watch-scope/done", "w").close()
 	if successor == nil || successor.Address != owner.Address || successor.ID == owner.ID || len(second.Watchers) != 1 || successor.ID != "auto "+strconv.FormatUint(second.Watchers[0].Cookie, 10) {
 		t.Fatalf("same-address handoff: before=%+v after=%+v", first, second)
 	}
-	want := expect.ImageClients{Lock: expect.ExclusiveLockHeld, OwnerWatches: true}
+	address := expect.ImageClients{Lock: expect.ExclusiveLockHeld, OwnerWatches: true}
+	instance := expect.ImageClients{Lock: expect.ExclusiveLockHeld, OwnerWatchInstance: true}
 	// Combine actual native records from opposite sides of the handoff. This
 	// deliberately models separate reads; it does not claim an atomic snapshot.
 	mixed := rbd.ImageClientStatus{Watchers: []rbd.ImageWatcher{oldWatch}, Locks: second.Locks}
-	for _, observed := range []rbd.ImageClientStatus{*first, *second, mixed} {
-		result, err := want.Evaluate(observed)
+	for _, sample := range []struct {
+		name     string
+		observed rbd.ImageClientStatus
+		instance bool
+	}{{"first", *first, true}, {"second", *second, true}, {"constructed mixture", mixed, false}} {
+		result, err := address.Evaluate(sample.observed)
 		if err != nil || !result.Matched {
-			t.Fatalf("address expectation: %+v %v", result, err)
+			t.Fatalf("%s, address expectation: %+v %v", sample.name, result, err)
 		}
+		result, err = instance.Evaluate(sample.observed)
+		if err != nil || result.Matched != sample.instance {
+			t.Fatalf("%s, watch instance expectation: %+v %v", sample.name, result, err)
+		}
+		if !sample.instance && (len(result.Mismatches) != 1 || result.Mismatches[0].Reason != expect.ImageClientsMismatchOwnerWatchInstance) {
+			t.Fatalf("%s: %+v", sample.name, result.Mismatches)
+		}
+		t.Logf("%s: %v", sample.name, result)
 	}
 	harness.ExecOutput(t, ctx, client, "touch", "/tmp/watch-scope/finish")
 	done := read("done")
