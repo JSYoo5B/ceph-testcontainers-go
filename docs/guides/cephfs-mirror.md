@@ -23,6 +23,11 @@ it starts, including later additions. The one-second scan shortens the wait
 for directory discovery. Allow for this fixed override when measuring pickup
 or reassignment latency. It sets no deadline for replication.
 
+On Quincy 17.2.8, Reef 18.2.4 to 18.2.8 and Squid 19.2.0 to 19.2.2, build the test with
+[`ceph_bug_68853`](bug-compatibility.md#ceph_bug_68853). Without it, a daemon that
+synchronizes several directories at once can report a snapshot as synced
+although files are empty on the destination.
+
 ## Order of use
 
 1. **Start two clusters with filesystems** (`cephfs.Run`, or `ceph.Run` with

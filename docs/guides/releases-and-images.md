@@ -131,6 +131,9 @@ only what has been run on it is known:
 - On official Tentacle 20.2.0 to 20.2.2 images on arm64, use `go test -tags=ceph_bug_76967` for RBD mirroring.
   Without [`ceph_bug_76967`](bug-compatibility.md#ceph_bug_76967) every `rbd-mirror` daemon crashes at startup.
   CI selects the tag for these patches on arm64 runners.
+- On official Quincy 17.2.8, Reef 18.2.4 to 18.2.8 and Squid 19.2.0 to 19.2.2 images, use `go test -tags=ceph_bug_68853` for CephFS mirroring.
+  Without [`ceph_bug_68853`](bug-compatibility.md#ceph_bug_68853) a daemon that synchronizes several directories at once can report a snapshot as synced although files are empty on the destination.
+  CI selects the tag for these patches.
 - Squid 19.2.0 to 19.2.3 have neither the MGR command
   `fs subvolume snapshot getpath` nor `fs snapshot mirror ls`; both appear in
   19.2.4. Without the first, the fixture looks up the frozen UUID

@@ -55,9 +55,12 @@ REGISTRY = "ghcr.io/jsyoo5b/ceph-testcontainers-"
 # Only published patches. The Quincy source tag 17.2.9 has no official
 # image and Reef 18.2.3 was retagged as 18.2.4.
 BUG_TAGS = {
-    **{f"17.2.{patch}": "ceph_bug_63373" for patch in (0, 1, 3, 4, 5, 6, 7, 8)},
+    **{f"17.2.{patch}": "ceph_bug_63373" for patch in (0, 1, 3, 4, 5, 6, 7)},
     "17.2.2": "ceph_bug_55304,ceph_bug_63373",
-    **{f"18.2.{patch}": "ceph_bug_63373" for patch in (0, 1, 2, 4, 5, 6, 7, 8)},
+    "17.2.8": "ceph_bug_63373,ceph_bug_68853",
+    **{f"18.2.{patch}": "ceph_bug_63373" for patch in (0, 1, 2)},
+    **{f"18.2.{patch}": "ceph_bug_63373,ceph_bug_68853" for patch in (4, 5, 6, 7, 8)},
+    **{f"19.2.{patch}": "ceph_bug_68853" for patch in (0, 1, 2)},
     "19.2.6": "ceph_bug_74579,ceph_bug_79803",
     "20.2.0": "ceph_bug_72380",
 }

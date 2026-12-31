@@ -33,6 +33,7 @@ For example, if a custom 19.2.6 fixes CLI bootstrap but still corrupts the forwa
 | Tag | Defect | Affected images | Compatibility path |
 | --- | --- | --- | --- |
 | [`ceph_bug_63373`](#ceph_bug_63373) | Ceph Tracker 63373 | Quincy 17.2.0–17.2.8 and Reef 18.2.0–18.2.2, 18.2.4–18.2.8 | Use synchronous RADOS calls in multisite Beast requests |
+| [`ceph_bug_68853`](#ceph_bug_68853) | Ceph Tracker 68853 | Quincy 17.2.8, Reef 18.2.4–18.2.8 and Squid 19.2.0–19.2.2 | `cephfs/mirror` starts `cephfs-mirror` with one directory synchronization thread |
 | [`ceph_bug_76967`](#ceph_bug_76967) | Ceph Tracker 76967 | Tentacle 20.2.0 to 20.2.2 on arm64 | `rbd/mirror` starts `rbd-mirror` with the frame pointer stack method of tcmalloc |
 | [`ceph_bug_79803`](#ceph_bug_79803) | Ceph Tracker 79803 | Squid 19.2.6 | `rgw/multisite` signs its `radosgw-admin` requests with AWS signature version 2 |
 | [`ceph_bug_74579`](#ceph_bug_74579) | Ceph Tracker 74579 | Squid 19.2.6 | Secondary multisite gateways sign outbound S3 requests with AWS signature version 2 |
@@ -113,6 +114,56 @@ Three-zone checks on Linux amd64 used the tag with pruned RGW images
 The ordinary build ran with `official-19.2.8` (`ebce2c3675aed40eb2fbcef1552c953a3c6430c0`).
 The remaining selections follow the source, without three-zone validation here.
 Both selections require metadata convergence, independent bucket and object reads, the original period and normal cleanup.
+
+### `ceph_bug_68853`
+
+- Identity: `ceph_bug_68853` names Ceph Tracker 68853, a double close of
+  directory descriptors in `cephfs-mirror`. The affected operation is every
+  snapshot that a daemon of `cephfs/mirror` replicates while it also
+  synchronizes another directory.
+- Defect evidence: `ceph_closedir` of libcephfs began to close the descriptor
+  that `ceph_fdopendir` received, and `cephfs-mirror` still closes it itself.
+  Between the two calls another synchronization thread of the daemon can get
+  the same number for its own file, which the second call then closes. The
+  daemon logs `(9) Bad file descriptor`, and can report a snapshot as synced
+  although a file in it is empty on the destination.
+- Image boundaries:
+  - Affected by source: 17.2.8, 18.2.4 to 18.2.8 and 19.2.0 to 19.2.2.
+    [17.2.8](https://github.com/ceph/ceph/blob/v17.2.8/src/tools/cephfs_mirror/PeerReplayer.cc#L89-L100)
+    closes the descriptor in `opendirat` and again in
+    `post_sync_close_handles`.
+  - Not affected by source: 17.2.5, whose `ceph_closedir` leaves the
+    descriptor open, and 19.2.3, 19.2.8, 20.2.6 and 21.2.2, which close it once.
+  - Run on Linux amd64, with
+    `ghcr.io/jsyoo5b/ceph-testcontainers-<role>:official-<release>`: eight
+    directories with 40 snapshots each, 640 files in all. 17.2.8
+    (`f817ceb7f187defb1d021d6328fa833eb8e943b3`) without the tag
+    delivered five empty files in snapshots that it reported as synced, and
+    logged five `Bad file descriptor` errors. 18.2.8
+    (`efac5a54607c13fa50d4822e50242b86e6e446df`) delivered all files and
+    logged two of these errors. With one thread both releases delivered all
+    files without such an error.
+  - Not verified: the other affected releases, custom builds and arm64.
+- Behavior: with this tag every daemon starts with
+  `--cephfs-mirror-max-concurrent-directory-syncs 1`. One thread opens nothing
+  between the two calls. A daemon then synchronizes its directories one after
+  another, so several directories take longer. Without the tag, the daemon
+  keeps the default of its release, which is three. Both paths have the same
+  success criteria for assignment, replication and cleanup.
+- Selection: use `go test -tags=ceph_bug_68853` for an image whose
+  `cephfs-mirror` closes the descriptor twice. The release does not decide it:
+  a custom build can carry the fix. To choose the concurrency of one mirror or
+  daemon only, pass `testcontainers.WithCmdArgs` to `Run` or `AddDaemon`; the
+  last value on the command line applies.
+- Conflicts and scope: no registered tag conflicts with it. The selection
+  applies to every `cephfs/mirror` fixture of the binary.
+- Verification: `TestDaemonStartCarriesTheBuildDirectoryConcurrency`
+  (`cephfs/mirror`) runs in both builds (`make test`) and requires the build's
+  arguments on a daemon. `make compile-check` compiles the module with every
+  tag. Natively, `TestMultiClusterCephFSMirrorDaemonRebalanceTopology` passes
+  on bridge networking with the tag on 17.2.8, 18.2.8 and 19.2.0, and without
+  it on 17.2.5, 20.2.6 and 21.2.2.
+- Maintenance: supported. CI selects it for the affected releases above.
 
 ### `ceph_bug_76967`
 

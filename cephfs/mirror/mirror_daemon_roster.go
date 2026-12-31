@@ -72,7 +72,7 @@ func (r *cephFSDaemonRoster) customizers(source *ceph.Container, peerNetwork str
 			Reader: bytes.NewReader(r.keyring), ContainerFilePath: "/etc/ceph/ceph.client." + r.sourceID + ".keyring", FileMode: 0o600,
 		}),
 		testcontainers.WithEntrypoint("python3", "-c", mirrorLaunch),
-		testcontainers.WithCmd("-c", "/var/run/ceph/ceph.conf", "--id", r.sourceID, "-f", "--cephfs-mirror-directory-scan-interval", "1"),
+		testcontainers.WithCmd(append([]string{"-c", "/var/run/ceph/ceph.conf", "--id", r.sourceID, "-f", "--cephfs-mirror-directory-scan-interval", "1"}, daemonArgs...)...),
 		testcontainers.WithWaitStrategy(wait.ForExec([]string{"test", "-S", cephFSMirrorAdminSocket}).WithStartupTimeout(2 * time.Minute)),
 	}
 	if peerNetwork != "" {
