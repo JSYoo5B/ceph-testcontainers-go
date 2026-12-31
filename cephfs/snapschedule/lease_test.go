@@ -52,6 +52,10 @@ type fakeSnapSchedule struct {
 	// progress replaces status fields of the schedule keyed by its path and
 	// repeat, as the module reports its runs.
 	progress map[string]map[string]any
+	// listing is the reply to the next snapshot listings, and onListing runs
+	// before each reply, as a run of the module during the listing would.
+	listing   string
+	onListing func()
 }
 
 func newFakeSnapSchedule() *fakeSnapSchedule {
@@ -63,6 +67,9 @@ func (f *fakeSnapSchedule) Exec(_ context.Context, argv []string, _ ...tcexec.Pr
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	args := clustertest.ModuleArgs(argv)
+	if slices.Contains(argv, snapshotInodeListScript) {
+		args = []string{"list-snapshots"}
+	}
 	if i := slices.Index(args, "--fs"); i >= 0 {
 		args = slices.Delete(slices.Clone(args), i, i+2)
 	}
@@ -87,6 +94,11 @@ func (f *fakeSnapSchedule) Exec(_ context.Context, argv []string, _ ...tcexec.Pr
 func (f *fakeSnapSchedule) apply(args []string) (int, string) {
 	command := strings.Join(args, " ")
 	switch {
+	case command == "list-snapshots":
+		if f.onListing != nil {
+			f.onListing()
+		}
+		return 0, f.listing
 	case command == "fs dump --format json":
 		return 0, fmt.Sprintf(`{"filesystems":[{"id":%d,"mdsmap":{"fs_name":"tc","max_mds":1,"metadata_pool":1,"data_pools":[2],"info":{}}}],"standbys":[]}`, f.fsID)
 	case command == "osd pool ls detail --format json":
