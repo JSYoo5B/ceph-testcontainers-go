@@ -114,6 +114,9 @@ type cephFSFilesystemSettings struct {
 	ID          int64
 	MaxFileSize int64
 	Refused     bool
+	// ReportsRefusal is false on Quincy, whose MDSMap has no
+	// refuse_client_session flag.
+	ReportsRefusal bool
 }
 
 func readCephFSFilesystemSettings(t *testing.T, ctx context.Context, cluster *ceph.Container, name string) cephFSFilesystemSettings {
@@ -128,10 +131,11 @@ func readCephFSFilesystemSettings(t *testing.T, ctx context.Context, cluster *ce
 		} `json:"mdsmap"`
 	}
 	data := harness.MustCeph(t, ctx, cluster, "fs", "get", name, "--format", "json")
-	if err := json.Unmarshal(data, &native); err != nil || native.MDSMap.Flags.Refused == nil || native.MDSMap.MaxFileSize == 0 {
+	if err := json.Unmarshal(data, &native); err != nil || native.MDSMap.MaxFileSize == 0 {
 		t.Fatalf("fs get %s: %v: %.512s", name, err, data)
 	}
-	return cephFSFilesystemSettings{ID: native.ID, MaxFileSize: native.MDSMap.MaxFileSize, Refused: *native.MDSMap.Flags.Refused}
+	refused := native.MDSMap.Flags.Refused
+	return cephFSFilesystemSettings{ID: native.ID, MaxFileSize: native.MDSMap.MaxFileSize, Refused: refused != nil && *refused, ReportsRefusal: refused != nil}
 }
 
 func runCephFSRefusalProbe(t *testing.T, ctx context.Context, client testcontainers.Container, fs *cephfs.Filesystem, mode string, limit int64, path string) cephFSRefusalOutcome {
@@ -208,7 +212,16 @@ func testCephFSRefusalConditions(t *testing.T) {
 	}
 	t.Logf("CEPHFS_REFUSAL original %+v", original)
 	t.Run("max_file_size", func(t *testing.T) { testCephFSMaxFileSize(t, ctx, cluster, client, fs, original) })
-	t.Run("refuse_client_session", func(t *testing.T) { testCephFSNewSessionRefusal(t, ctx, cluster, client, fs, original) })
+	t.Run("refuse_client_session", func(t *testing.T) {
+		if quincy := strings.HasPrefix(harness.StaticFacts(cluster).CephVersion, "17."); quincy == original.ReportsRefusal {
+			t.Fatalf("Ceph %s reports refuse_client_session: %t", harness.StaticFacts(cluster).CephVersion, original.ReportsRefusal)
+		}
+		if !original.ReportsRefusal {
+			testCephFSUnsupportedRefusal(t, ctx, cluster, client, fs)
+			return
+		}
+		testCephFSNewSessionRefusal(t, ctx, cluster, client, fs, original)
+	})
 }
 
 // A write that ends past the limit and a truncate past it fail with EFBIG,
@@ -278,6 +291,22 @@ func testCephFSMaxFileSize(t *testing.T, ctx context.Context, cluster *ceph.Cont
 	}
 	if allowed.Errno != 0 || len(allowed.Ops) != len(want) || allowed.Size != 1000 {
 		t.Fatalf("restored operations = %+v", allowed)
+	}
+}
+
+// Without the flag in the MDSMap the override is refused as unsupported, with
+// no handle and no change to the filesystem, and a new session still mounts.
+func testCephFSUnsupportedRefusal(t *testing.T, ctx context.Context, cluster *ceph.Container, client testcontainers.Container, fs *cephfs.Filesystem) {
+	before := harness.MustCeph(t, ctx, cluster, "fs", "get", fs.FilesystemName, "--format", "json")
+	if change, err := cephfssession.OverrideRefusal(ctx, fs); change != nil || !errors.Is(err, ceph.ErrUnsupported) {
+		t.Fatalf("refusal without the native flag: handle=%v error=%v", change, err)
+	}
+	// The map carries its epoch, so any fs set would show.
+	if after := harness.MustCeph(t, ctx, cluster, "fs", "get", fs.FilesystemName, "--format", "json"); string(after) != string(before) {
+		t.Fatalf("the unsupported refusal changed the filesystem:\nbefore %s\nafter  %s", before, after)
+	}
+	if admitted := runCephFSRefusalProbe(t, ctx, client, fs, "mount", 0, "-"); admitted.Errno != 0 || admitted.Client == 0 {
+		t.Fatalf("new session after the unsupported refusal = %+v", admitted)
 	}
 }
 
