@@ -218,6 +218,9 @@ type fakeNetem struct {
 	onRemove func()
 	// editPreflight changes the preflight report before it is returned.
 	editPreflight func(map[string]any)
+	// editQdiscs changes tc's qdisc dump of the shaped interface before it is
+	// returned, such as its counters.
+	editQdiscs func(qdiscs []map[string]any)
 	// slowPreflight makes the preflight run into its deadline.
 	slowPreflight bool
 	// onSelective may refuse a command of a selective delay before it runs.
@@ -777,7 +780,11 @@ func (n *fakeNetem) script(helper *fakeNetemHelper, args []string) (supervised.R
 			if matches[0].child != nil {
 				matches[0].child.packets += 3
 			}
-			out["qdiscs"] = qdiscJSON(matches[0])
+			qdiscs := qdiscJSON(matches[0])
+			if n.editQdiscs != nil {
+				n.editQdiscs(qdiscs)
+			}
+			out["qdiscs"] = qdiscs
 			out["filters"] = append([]map[string]any{}, matches[0].filters...)
 		}
 	}

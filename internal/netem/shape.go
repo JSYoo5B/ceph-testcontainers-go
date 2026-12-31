@@ -68,14 +68,13 @@ type State struct {
 	Mismatch error
 	// The rest is the netem qdisc's configuration and counters while
 	// Applied. Rate is in bit/s.
-	Delay, Jitter                              time.Duration
-	Loss                                       float64
-	Rate                                       uint64
-	Limit                                      int
-	Reorder, Duplicate, Corrupt                Fault
-	Gap                                        int
-	Packets, Bytes, Drops                      uint64
-	Overlimits, Requeues, Backlog, QueueLength uint64
+	Delay, Jitter               time.Duration
+	Loss                        float64
+	Rate                        uint64
+	Limit                       int
+	Reorder, Duplicate, Corrupt Fault
+	Gap                         int
+	Counters                    Counters
 }
 
 // Inspect judges the qdiscs and filters of the inspected interface against
@@ -123,8 +122,7 @@ func (s Shape) Inspect(report Report) (State, error) {
 		options := netem.Options
 		state.Delay, state.Jitter = Seconds(options.Delay.Delay), Seconds(options.Delay.Jitter)
 		state.Loss = Percent(options.Loss.Loss)
-		state.Packets, state.Bytes, state.Drops = netem.Packets, netem.Bytes, netem.Drops
-		state.Overlimits, state.Requeues, state.Backlog, state.QueueLength = netem.Overlimits, netem.Requeues, netem.Backlog, netem.Qlen
+		state.Counters = netem.Counters
 		state.Rate, state.Limit = options.Rate.Rate*8, options.Limit
 		state.Reorder, state.Duplicate = options.Reorder.Fault("reorder"), options.Duplicate.Fault("duplicate")
 		state.Corrupt, state.Gap = options.Corrupt.Fault("corrupt"), options.Gap.Value

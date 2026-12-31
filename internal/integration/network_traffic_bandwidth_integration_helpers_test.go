@@ -3,6 +3,7 @@ package integration_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/netip"
 	"slices"
@@ -119,6 +120,126 @@ func (f bandwidthFixture) limitedRead(t *testing.T, ctx context.Context, limit f
 	if err != nil || !after.Applied || after.Bytes < before.Bytes {
 		t.Fatalf("status after the read: %+v, %v", after, err)
 	}
+	f.restoreLimit(t, ctx, lease)
+	return read, before, after
+}
+
+// counterDelta subtracts one counter of two samples once CheckComparable
+// allows it; the difference and what it must be are the test's own.
+func counterDelta(t *testing.T, after, before fault.NetworkCounterSample, counter fault.NetworkCounter) uint64 {
+	t.Helper()
+	if err := after.CheckComparable(before, counter); err != nil {
+		t.Fatal(err)
+	}
+	last, _ := after.Value(counter)
+	first, _ := before.Value(counter)
+	return last - first
+}
+
+// nativeQdiscBytes reads, from the test's own helper, the bytes that the root
+// qdisc and its netem child sent.
+func nativeQdiscBytes(t *testing.T, ctx context.Context, observer testcontainers.Container, iface string) (root, child uint64) {
+	t.Helper()
+	var qdiscs []struct {
+		Kind  string  `json:"kind"`
+		Root  bool    `json:"root"`
+		Bytes *uint64 `json:"bytes"`
+	}
+	out := delayExec(t, ctx, observer, "tc", "-j", "-s", "qdisc", "show", "dev", iface)
+	if err := json.Unmarshal([]byte(out), &qdiscs); err != nil {
+		t.Fatal(err)
+	}
+	found := 0
+	for _, qdisc := range qdiscs {
+		switch {
+		case qdisc.Bytes == nil:
+			t.Fatalf("no bytes in %s", out)
+		case qdisc.Root && qdisc.Kind == "prio":
+			root, found = *qdisc.Bytes, found+1
+		case qdisc.Kind == "netem":
+			child, found = *qdisc.Bytes, found+1
+		}
+	}
+	if found != 2 {
+		t.Fatalf("no prio root with one netem child in %s", out)
+	}
+	return root, child
+}
+
+// checkCounterWindows gives the unselected control container and the selected
+// client one counter window each on one lease. It then restores the lease and
+// applies the same profile again.
+func (f bandwidthFixture) checkCounterWindows(t *testing.T, ctx context.Context, limit fault.NetworkProfile) {
+	t.Helper()
+	apply := func() *fault.NetworkProfileLease {
+		t.Helper()
+		lease, err := fault.ApplyNetworkProfile(ctx, f.Cluster, f.Limited.Container, limit)
+		if lease != nil {
+			t.Cleanup(func() { _ = lease.Restore(context.WithoutCancel(ctx)) })
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return lease
+	}
+	sample := func(lease *fault.NetworkProfileLease) fault.NetworkCounterSample {
+		t.Helper()
+		read, err := lease.Counters(ctx)
+		if err != nil || !read.Status.Applied {
+			t.Fatalf("netem counters: %+v, %v", read.Status, err)
+		}
+		return read
+	}
+	lease := apply()
+	observer := startNetemObserver(t, ctx, f.Image, f.Limited.Container, false)
+
+	// Each native reading lies inside its samples' window, so the native
+	// difference bounds the sampled one from below.
+	idle := sample(lease)
+	rootBefore, childBefore := nativeQdiscBytes(t, ctx, observer, lease.Interface)
+	control := f.read(t, ctx, f.Control, 1)
+	rootControl, childControl := nativeQdiscBytes(t, ctx, observer, lease.Interface)
+	between := sample(lease)
+	selected := f.read(t, ctx, f.Client, 1)
+	_, childSelected := nativeQdiscBytes(t, ctx, observer, lease.Interface)
+	after := sample(lease)
+
+	// The reads returned the object's exact bytes: that is the evidence of the
+	// receivers. The root counts the control's transfer, the child does not.
+	unselected := counterDelta(t, between, idle, fault.NetworkCounterBytes)
+	if rootControl-rootBefore < harness.BandwidthObject || unselected >= harness.BandwidthObject/16 || unselected < childControl-childBefore {
+		t.Fatalf("control window: root sent %d bytes, child %d natively and %d sampled", rootControl-rootBefore, childControl-childBefore, unselected)
+	}
+	carried := counterDelta(t, after, between, fault.NetworkCounterBytes)
+	if childSelected-childControl < harness.BandwidthObject || carried < childSelected-childControl {
+		t.Fatalf("selected window: child sent %d bytes natively and %d sampled of a %d-byte read", childSelected-childControl, carried, harness.BandwidthObject)
+	}
+	checkUnlimited(t, "the control's read in its counter window", control, harness.BandwidthRate)
+	checkBounded(t, "the client's read in its counter window", selected, harness.BandwidthRate)
+
+	if err := observer.Terminate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	f.restoreLimit(t, ctx, lease)
+	if _, err := lease.Counters(ctx); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("a restored lease was sampled: %v", err)
+	}
+	// The new qdisc starts at zero under another lease: no difference.
+	again := apply()
+	fresh := sample(again)
+	mismatch, _ := errors.AsType[*fault.NetworkCounterMismatchError](fresh.CheckComparable(after, fault.NetworkCounterBytes))
+	if mismatch == nil || mismatch.Reason != fault.NetworkCounterDifferentLease {
+		t.Fatalf("samples of a restored and a new lease: %v", mismatch)
+	}
+	f.restoreLimit(t, ctx, again)
+	t.Logf("NETWORK_COUNTERS_RECEIPT osd=%d object=%d: control window root %d, selected child %d sampled (%d native); client window child %d sampled (%d native); reapplied lease: %v",
+		f.Limited.ID, harness.BandwidthObject, rootControl-rootBefore, unselected, childControl-childBefore, carried, childSelected-childControl, mismatch)
+}
+
+// restoreLimit restores lease and checks that the root qdisc and the helpers
+// are gone.
+func (f bandwidthFixture) restoreLimit(t *testing.T, ctx context.Context, lease *fault.NetworkProfileLease) {
+	t.Helper()
 	if err := lease.Restore(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +249,6 @@ func (f bandwidthFixture) limitedRead(t *testing.T, ctx context.Context, limit f
 	if helpers := netemHelpers(t, ctx); helpers != 0 {
 		t.Fatalf("%d netem helpers after Restore", helpers)
 	}
-	return read, before, after
 }
 
 func newBandwidthFixture(t *testing.T, ctx context.Context, customizers ...testcontainers.ContainerCustomizer) bandwidthFixture {
@@ -218,6 +338,8 @@ func runNetworkBandwidth(t *testing.T) {
 	}
 	restored := f.read(t, ctx, f.Client, 3)
 	checkUnlimited(t, "after Restore", restored, harness.BandwidthRate)
+
+	f.checkCounterWindows(t, ctx, limit)
 
 	// The rate composes with a delay in the same netem qdisc.
 	composed := limit

@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "fault",
-  "count": 121,
+  "count": 124,
   "types": {
     "fault.CPULimit": [
       "CPULimit.NanoCPUs field int64"
@@ -66,6 +66,13 @@
       "MemoryLimitStatus.LastKernel field *MemoryLimitReading",
       "MemoryLimitStatus.OOMKilled field bool",
       "MemoryLimitStatus.Running field bool"
+    ],
+    "fault.NetworkCounterMismatchError": [
+      "NetworkCounterMismatchError.Counter field NetworkCounter",
+      "NetworkCounterMismatchError.Reason field NetworkCounterMismatchReason"
+    ],
+    "fault.NetworkCounterSample": [
+      "NetworkCounterSample.Status field NetworkProfileStatus"
     ],
     "fault.NetworkInterruption": [
       "NetworkInterruption.ContainerID field string",
