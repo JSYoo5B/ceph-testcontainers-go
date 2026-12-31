@@ -11,7 +11,9 @@ import (
 	"testing"
 	"time"
 
+	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/override"
 )
 
 func rgwExternalKMS(t *testing.T) {
@@ -86,7 +88,21 @@ func rgwExternalKMS(t *testing.T) {
 // exact bytes back and takes its own Transit key from Vault, named by the
 // bucket ID. What happens to the key when the bucket is deleted differs
 // between releases, so the bucket's removal checks only the control key.
+// A release without the SSE-S3 options must refuse to set them.
 func rgwExternalSSES3(t *testing.T, ctx context.Context, f *harness.RGWExternalKMS) {
+	if !f.SSES3 {
+		// Without the options there is no SSE-S3 to configure: the MON
+		// refuses the first one and nothing changes.
+		change, err := override.SetConfig(ctx, f.Cluster, ceph.ConfigSetting{Section: "client.admin", Name: string(harness.CapabilityRGWSSES3Vault), Value: "vault"})
+		if restoreErr := change.Restore(ctx); restoreErr != nil {
+			t.Fatal(restoreErr)
+		}
+		if err == nil {
+			t.Fatalf("Ceph accepted %s on a release classified without it", harness.CapabilityRGWSSES3Vault)
+		}
+		t.Logf("SSE-S3 not run: this release lacks the option %s", harness.CapabilityRGWSSES3Vault)
+		return
+	}
 	const bucket = "tc-sse-s3"
 	signed := func(method, path string, body []byte, want int) harness.RGWBackendResponse {
 		t.Helper()

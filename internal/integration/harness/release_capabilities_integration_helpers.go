@@ -99,6 +99,10 @@ const (
 	// role-trust-policy modify (Quincy 17.2.8). Older builds name the same
 	// operation role modify.
 	CapabilityRGWRoleTrustPolicyModify capabilityID = "radosgw-admin role-trust-policy modify"
+	// CapabilityRGWSSES3Vault is SSE-S3 with Vault, whose
+	// rgw_crypt_sse_s3_* options Quincy has from 17.2.4 on. An older MON
+	// refuses to set them.
+	CapabilityRGWSSES3Vault capabilityID = "rgw_crypt_sse_s3_backend"
 	// CapabilityRGWAccountUserModePipe is an RGW account principal in a
 	// user-mode sync pipe. Ceph 19 matches ACL grants by user ID only, so
 	// fetching an account-owned object fails with EPERM.
@@ -325,6 +329,11 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 		ID:       CapabilityRGWRoleTrustPolicyModify,
 		Releases: map[int]bool{19: true, 20: true, 21: true},
 		Observed: reefAll().quincyFrom(8),
+	},
+	CapabilityRGWSSES3Vault: {
+		ID:       CapabilityRGWSSES3Vault,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: reefAll().quincyFrom(4),
 	},
 	CapabilityRGWOIDCProviderRole: {
 		ID:       CapabilityRGWOIDCProviderRole,

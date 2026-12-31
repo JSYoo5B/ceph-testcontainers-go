@@ -38,6 +38,7 @@ func TestReleaseCapabilityTable(t *testing.T) {
 				string(harness.CapabilityKeyRotation):                6,
 				string(harness.CapabilityStretchWeightWarning):       8,
 				string(harness.CapabilityRGWRoleTrustPolicyModify):   8,
+				string(harness.CapabilityRGWSSES3Vault):              4,
 			}
 			arrived, within := first[string(id)]
 			for patch := 0; patch <= 8; patch++ {
