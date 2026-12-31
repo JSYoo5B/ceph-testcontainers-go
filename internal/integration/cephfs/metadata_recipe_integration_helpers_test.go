@@ -15,6 +15,8 @@ import (
 	"time"
 
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/expect"
+	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/JSYoo5B/ceph-testcontainers-go/override"
 )
@@ -478,7 +480,7 @@ func testCephFSMetadataRecipe(t *testing.T) {
 			t.Fatalf("legacy mds group: got %v, want ErrNotImplemented", err)
 		}
 	}
-	sample := func() uint64 {
+	sample := func() cephfs.MDSCounterSnapshot {
 		s, err := fs.MDSCounters(ctx, 0, "mds_server")
 		if err != nil || s.Active != m.MDS || len(s.Rows) != 1 || len(s.Rows[0].Labels) != 0 {
 			t.Fatalf("MDS counter assignment: %v %+v", err, s.Active)
@@ -494,16 +496,21 @@ func testCephFSMetadataRecipe(t *testing.T) {
 		if perfType != nil {
 			t.Logf("mds_server.req_readdir_latency matches perf schema type %d and dump avgcount %d", *perfType, latency.Count)
 		}
-		return latency.Count
+		return s
 	}
 	before := sample()
 	actor.Open(t, ctx, "readdir")
 	listing := cephFSRecipeRows(t, actor.Receipt(t, ctx, 2))
 	after := sample()
-	if after < before {
-		t.Fatal("readdir counter reset")
+	if !sameMDSAssignment(before, after) {
+		t.Fatalf("the MDS assignment changed during the listing: %+v -> %+v", before.Active, after.Active)
 	}
-	requests := after - before
+	listings := expect.CounterIncrease{Field: "req_readdir_latency", Minimum: uint64(len(frags))}
+	counted, err := listings.Evaluate(before.CounterSnapshot, after.CounterSnapshot)
+	if err != nil || !counted.Matched {
+		t.Fatalf("listing %d fragments: %v %v", len(frags), counted, err)
+	}
+	requests := counted.Increase
 	listing.get(t, "opendir", 0)
 	listing.get(t, "closedir", 0)
 	listed := listing.get(t, "readdir", 0)
@@ -519,9 +526,6 @@ func testCephFSMetadataRecipe(t *testing.T) {
 	}
 	if after, err := cephFSDirfrags(ctx, cluster, mds, root+"/many"); err != nil || !slices.Equal(after, frags) {
 		t.Fatalf("fragments changed during the listing: %+v -> %+v, %v", frags, after, err)
-	}
-	if requests < uint64(len(frags)) {
-		t.Fatalf("listing %d fragments took %d MDS readdir requests", len(frags), requests)
 	}
 
 	actor.Open(t, ctx, "recipe")
@@ -581,6 +585,43 @@ func testCephFSMetadataRecipe(t *testing.T) {
 		recipe.get(t, "mkdir-existing", 17).Errno, recipe.get(t, "stat-missing", 2).Errno, recipe.get(t, "rmdir-nonempty", 39).Errno,
 		recipe.get(t, "open-dir-write", 21).Errno, recipe.get(t, "mkdir-under-file", mkdirErrno).Errno, recipe.get(t, "getxattr-missing", 61).Errno,
 		recipe.get(t, "flock-contended", 11).Errno, reader)
+
+	checkMDSReassignment(t, ctx, m, before)
+}
+
+// sameMDSAssignment reports whether two counter snapshots come from the same
+// registration at the same rank of the same filesystem. The counters alone
+// cannot tell: an MDS that respawns keeps its name, container and container
+// start time.
+func sameMDSAssignment(a, b cephfs.MDSCounterSnapshot) bool {
+	return a.FilesystemID == b.FilesystemID && a.Active.Rank == b.Active.Rank && a.Active.GID == b.Active.GID
+}
+
+// checkMDSReassignment fails the active MDS, which respawns under the same
+// name, and requires the assignment check to invalidate the old baseline.
+func checkMDSReassignment(t *testing.T, ctx context.Context, m *cephFSSingleMDS, baseline cephfs.MDSCounterSnapshot) {
+	t.Helper()
+	if _, err := m.Cluster.Ceph(ctx, "mds", "fail", strconv.FormatUint(baseline.Active.GID, 10)); err != nil {
+		t.Fatal(err)
+	}
+	seen, err := harness.Observe(ctx, 3*time.Minute, 30*time.Second, time.Second, func(probeCtx context.Context) (cephfs.MDSCounterSnapshot, bool, error) {
+		// No MDS serves the rank until the daemon has registered again.
+		current, err := m.FS.MDSCounters(probeCtx, 0, "mds_server")
+		return current, err == nil && current.Active.GID != baseline.Active.GID, nil
+	})
+	if err != nil {
+		t.Fatalf("mds.%s did not return with a new GID: %+v: %v", baseline.Active.Name, seen.Value.Active, err)
+	}
+	current := seen.Value
+	if current.Active.Name != baseline.Active.Name || current.FilesystemID != baseline.FilesystemID || sameMDSAssignment(baseline, current) {
+		t.Fatalf("reassignment control: %+v -> %+v", baseline.Active, current.Active)
+	}
+	alone, err := expect.CounterIncrease{Field: "req_readdir_latency", Minimum: 1}.Evaluate(baseline.CounterSnapshot, current.CounterSnapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("CEPHFS_MDS_REASSIGNED mds.%s gid %d -> %d, same container=%t start=%t, counters alone: %s", current.Active.Name, baseline.Active.GID, current.Active.GID,
+		current.ContainerID == baseline.ContainerID, current.StartedAt == baseline.StartedAt, alone)
 }
 
 // checkCephFSRecipe checks receipt 3 and returns the file's final stat.
