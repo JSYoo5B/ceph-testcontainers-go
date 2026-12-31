@@ -303,6 +303,7 @@ var memberRosterCallers = map[string]stateCaller{
 	"Owns":                             {"hook", nil},
 	"ClockTarget":                      {"hook", nil},
 	"clockTarget":                      {"holds", nil},
+	"finishMonitorRejoin":              {"holds", nil},
 	"refreshMonitorConfig":             {"holds", nil},
 	"refreshMonitorConfigAfterRemoval": {"holds", nil},
 	"ownsNativeTarget":                 {"holds", []string{"eachManager", "eachMonitor", "eachService", "initialManager"}},

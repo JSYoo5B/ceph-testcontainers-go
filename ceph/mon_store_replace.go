@@ -121,8 +121,8 @@ func (c *Container) replaceMonitor(ctx context.Context, handle *MonitorContainer
 	return t.finishMonitorRejoin(ctx, next, "did not rejoin the quorum")
 }
 
-// finishMonitorRejoin runs under the topology lock with the caller's startup
-// deadline. Reopen and Replace have already published the new generation.
+// finishMonitorRejoin confirms the generation published by Reopen or Replace.
+// The caller holds c.mu and supplies the original startup deadline.
 func (t monitorTopology) finishMonitorRejoin(ctx context.Context, next *MonitorContainer, failure string) (*MonitorContainer, error) {
 	name := next.DaemonName
 	_, fsid, err := t.bootstrap.confirmedTemplate()
