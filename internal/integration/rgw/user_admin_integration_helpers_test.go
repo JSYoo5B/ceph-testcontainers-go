@@ -58,7 +58,7 @@ func testRGWUserAdministration(t *testing.T, customizers ...testcontainers.Conta
 	aliceS3.Request(t, ctx, http.MethodPut, bucket+"/payload", payload, http.StatusOK)
 	nativeRequests := func() uint64 {
 		t.Helper()
-		raw := harness.ExecOutput(t, ctx, gateway.Container, "sh", "-c", "ceph --admin-daemon /var/run/ceph/*.asok perf dump rgw")
+		raw := harness.ExecOutput(t, ctx, gateway.Container, "sh", "-c", `for s in /var/run/ceph/*.asok; do ceph --admin-daemon "$s" perf dump rgw 2>/dev/null && exit; done; exit 1`)
 		var native map[string]map[string]json.RawMessage
 		var requests uint64
 		if json.Unmarshal([]byte(raw), &native) != nil || json.Unmarshal(native["rgw"]["req"], &requests) != nil {
@@ -197,6 +197,9 @@ func testRGWUserAdministration(t *testing.T, customizers ...testcontainers.Conta
 
 	// The restarted gateway keeps its container and name. Send more requests
 	// than the baseline counted, so that only its start time tells them apart.
+	// Some releases leave the old socket behind. A second entry is certain here.
+	const unrelated = "/var/run/ceph/unrelated.asok"
+	harness.ExecOutput(t, ctx, gateway.Container, "python3", "-c", "import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])", unrelated)
 	grace := 3 * time.Second
 	if err := gateway.Stop(ctx, &grace); err != nil {
 		t.Fatal(err)
@@ -223,6 +226,7 @@ func testRGWUserAdministration(t *testing.T, customizers ...testcontainers.Conta
 	if err != nil || rejected.Matched || rejected.Comparable || len(rejected.Mismatches) != 1 || rejected.Mismatches[0].Reason != expect.CounterIncreaseStart {
 		t.Fatalf("a larger count of the restarted gateway: %v %v", rejected, err)
 	}
+	harness.ExecOutput(t, ctx, gateway.Container, "test", "-S", unrelated)
 	t.Logf("RGW_COUNTER_RESTART %s", rejected)
 }
 

@@ -18,7 +18,7 @@ import (
 // topology test verifies what the selected signer actually sends.
 func TestForwardSigningScope(t *testing.T) {
 	dir := t.TempDir()
-	for name, script := range map[string]string{"mkdir": "exit 0", "rm": "exit 0", "radosgw": `printf '%s\n' "$@"`} {
+	for name, script := range map[string]string{"mkdir": "exit 0", "radosgw": `printf '%s\n' "$@"`} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+script+"\n"), 0700); err != nil {
 			t.Fatal(err)
 		}
