@@ -252,3 +252,77 @@ func TestMDSVersionAndImageHandles(t *testing.T) {
 		t.Fatal("a handle without a daemon reported a version or an image")
 	}
 }
+
+// customizedStart applies every customizer to a request, as testcontainers.Run
+// does, and records the requests.
+func customizedStart(requests *[]testcontainers.GenericContainerRequest, start startFunc) startFunc {
+	return func(ctx context.Context, name, image string, opts ...testcontainers.ContainerCustomizer) (testcontainers.Container, error) {
+		req := testcontainers.GenericContainerRequest{ContainerRequest: testcontainers.ContainerRequest{Image: image}}
+		for _, opt := range opts {
+			if err := opt.Customize(&req); err != nil {
+				return nil, err
+			}
+		}
+		*requests = append(*requests, req)
+		return start(ctx, name, image, opts...)
+	}
+}
+
+// The filesystem's customizers apply to every MDS and may select an image. A
+// per-daemon choice wins over them, the rest of them still applies, and Image
+// reports what the container runs in each case.
+func TestMDSImageWinsOverStoredCustomizers(t *testing.T) {
+	const stored = "example.invalid/ceph:original"
+	opts := []testcontainers.ContainerCustomizer{testcontainers.WithImage(stored), testcontainers.WithLabels(map[string]string{"suite": "mds"})}
+	check := func(t *testing.T, daemon *MDS, req testcontainers.GenericContainerRequest, want string) {
+		t.Helper()
+		if req.Image != want || daemon.Image() != want || req.Labels["suite"] != "mds" {
+			t.Fatalf("request image %q, Image %q, labels %v, want %q", req.Image, daemon.Image(), req.Labels, want)
+		}
+	}
+	t.Run("add", func(t *testing.T) {
+		r := newAddMDSFixture(t, 0)
+		r.fs.mds.roster.opts = opts
+		var requests []testcontainers.GenericContainerRequest
+		start := customizedStart(&requests, r.start)
+		for i, test := range []struct {
+			options MDSOptions
+			want    string
+		}{{MDSOptions{}, stored}, {MDSOptions{}.WithImage(otherMDSImage), otherMDSImage}} {
+			daemon, err := r.fs.fleet().addMDS(t.Context(), test.options, start)
+			if err != nil {
+				t.Fatal(err)
+			}
+			check(t, daemon, requests[i], test.want)
+		}
+	})
+	for name, test := range map[string]struct {
+		options         MDSOptions
+		inherited, want string
+	}{
+		"replacement/override":           {MDSOptions{}.WithImage(otherMDSImage), stored, otherMDSImage},
+		"replacement/inherited":          {MDSOptions{}, stored, stored},
+		"replacement/inherited override": {MDSOptions{}, otherMDSImage, otherMDSImage},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newReplacementMDSFixture(t)
+			r.fs.mds.roster.opts, r.old.identity.image, r.wantImage = opts, test.inherited, test.want
+			var requests []testcontainers.GenericContainerRequest
+			daemon, err := r.fs.fleet().addMDSReplacement(t.Context(), r.old, test.options, customizedStart(&requests, r.start))
+			if err != nil {
+				t.Fatal(err)
+			}
+			check(t, daemon, requests[0], test.want)
+		})
+	}
+	t.Run("built image", func(t *testing.T) {
+		image := ""
+		req := testcontainers.GenericContainerRequest{ContainerRequest: testcontainers.ContainerRequest{FromDockerfile: testcontainers.FromDockerfile{Context: "."}}}
+		if err := (MDSOptions{}).settleImage(&image)(&req); err != nil || image != "" || req.Context != "." {
+			t.Fatalf("a build without an override changed: %q, %+v, %v", image, req.FromDockerfile, err)
+		}
+		if err := (MDSOptions{}).WithImage(otherMDSImage).settleImage(&image)(&req); err != nil || image != otherMDSImage || req.Image != otherMDSImage || req.Context != "" {
+			t.Fatalf("the override did not replace the build: %q, %+v, %v", image, req, err)
+		}
+	})
+}

@@ -149,7 +149,10 @@ func (f mdsFleet) addMDSReplacement(parent context.Context, stopped *MDS, option
 		r.daemon, r.identity = daemon, daemon.identity
 		daemon.identity.createdByReplacement = r
 	}
-	newDaemon, err := f.startMDSWithAdmission(ctx, start, options.imageOr(i.image), admit, published)
+	if !options.imageSet && i.image != "" {
+		options = options.WithImage(i.image)
+	}
+	newDaemon, err := f.startMDSWithAdmission(ctx, start, options, admit, published)
 	if err != nil {
 		return newDaemon, clusterutil.OperationError(ctx, "start MDS replacement", err)
 	}

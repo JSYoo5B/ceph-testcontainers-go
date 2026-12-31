@@ -649,7 +649,7 @@ func (f mdsFleet) startService(ctx context.Context, name, image string, opts ...
 // The private service seam preserves real daemon/partial publication while
 // allowing lifecycle units to avoid Docker. Production always uses startService.
 func (f mdsFleet) startMDSWithService(ctx context.Context, start mdsStarter) error {
-	_, err := f.startMDSWithAdmission(ctx, start, f.clusterImage(), nil, nil)
+	_, err := f.startMDSWithAdmission(ctx, start, MDSOptions{}, nil, nil)
 	return err
 }
 
@@ -664,7 +664,7 @@ type mdsStartAdmission struct {
 	control testcontainers.Container
 }
 
-// startMDSWithAdmission starts one MDS from image. The admit hook belongs only
+// startMDSWithAdmission starts one MDS with options. The admit hook belongs only
 // to explicit replacement, and the published hook to replacement and AddMDS;
 // ordinary and cold starts, through startMDSWithService, pass nil hooks.
 // Admission and publication run under c.mu; auth and startService run unlocked.
@@ -673,7 +673,7 @@ type mdsStartAdmission struct {
 // returns), createMDSCredentials (unlocked) and publishStartedMDS (under c.mu).
 // The service start between the last two is unlocked. The caller holds setupMu
 // for all of it (see filesystemRegistry.setupMu).
-func (f mdsFleet) startMDSWithAdmission(ctx context.Context, start mdsStarter, image string, admit func(context.Context, string) (testcontainers.Container, error), published func(*MDS)) (*MDS, error) {
+func (f mdsFleet) startMDSWithAdmission(ctx context.Context, start mdsStarter, options MDSOptions, admit func(context.Context, string) (testcontainers.Container, error), published func(*MDS)) (*MDS, error) {
 	c := f.core.Cluster()
 	a, err := f.admitMDSStart(ctx, admit)
 	if err != nil {
@@ -691,6 +691,8 @@ func (f mdsFleet) startMDSWithAdmission(ctx context.Context, start mdsStarter, i
 		testcontainers.WithWaitStrategy(wait.ForExec([]string{"test", "-S", "/var/run/ceph/ceph-mds." + id + ".asok"}).WithStartupTimeout(servicehook.StartupTimeout(c))),
 	}
 	moduleOpts = append(moduleOpts, a.opts...)
+	image := options.imageOr(f.clusterImage())
+	moduleOpts = append(moduleOpts, options.settleImage(&image))
 	ctr, err := start(ctx, "mds."+id, image, moduleOpts...)
 	// Publish only a real handle: a starter may return a typed nil with its
 	// error when no container was created.

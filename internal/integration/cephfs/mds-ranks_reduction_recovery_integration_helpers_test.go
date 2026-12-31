@@ -45,9 +45,9 @@ func testMDSRecoveryAfterReduction(t *testing.T) {
 
 	// Without a standby, the only daemon is replaced explicitly.
 	dead = reductionFailActive(t, ctx, cluster, fs)
-	replacement, err := dead.StartReplacement(ctx)
+	replacement, err := dead.AddReplacement(ctx)
 	if err != nil {
-		t.Fatal("StartReplacement after a reduction:", err)
+		t.Fatal("AddReplacement after a reduction:", err)
 	}
 	if err := dead.RemoveStopped(ctx); err != nil {
 		t.Fatal("RemoveStopped after a replacement:", err)

@@ -84,7 +84,7 @@ func testLastMDSReplacement(t *testing.T, host bool) {
 		if _, err := cluster.Ceph(ctx, "mds", "fail", strconv.FormatUint(status.Active[0].GID, 10)); err != nil {
 			t.Fatal(err)
 		}
-		replacement, err := old.StartReplacement(ctx)
+		replacement, err := old.AddReplacement(ctx)
 		if err != nil || replacement == nil || replacement == old {
 			t.Fatal("replace sole MDS", err)
 		}
@@ -171,7 +171,7 @@ func testLastMDSReplacement(t *testing.T, host bool) {
 		t.Fatal("original registration expired before negative preflight")
 	}
 	short, stop := context.WithTimeout(ctx, 30*time.Second)
-	unexpected, refused := old.StartReplacement(short)
+	unexpected, refused := old.AddReplacement(short)
 	contextErr := short.Err()
 	stop()
 	if unexpected != nil || refused == nil || contextErr != nil || errors.Is(refused, context.Canceled) || errors.Is(refused, context.DeadlineExceeded) || refused.Error() != "original stopped MDS name is still registered" {
@@ -206,7 +206,7 @@ func testLastMDSReplacement(t *testing.T, host bool) {
 	}
 	lastMDSRetainedResources(t, ctx, oracle, cluster, client, "last-failed", old, oldTask)
 	t.Logf("LAST_MDS_FAILED fsid=%s fscid=%d old_name=%s old_gid=%d old_cid=%s global_absent=true in=[0] failed=[0] owned_mds=1", q.MonMap.FSID, before.target.id, old.DaemonName, originalGID, oldCID)
-	replacement, err := old.StartReplacement(ctx)
+	replacement, err := old.AddReplacement(ctx)
 	if err != nil || replacement == nil {
 		t.Fatal("sole stopped MDS replacement failed", err)
 	}
@@ -233,7 +233,7 @@ func testLastMDSReplacement(t *testing.T, host bool) {
 	}
 	checkPublic(current)
 	copy := *old
-	retried, err := (&copy).StartReplacement(ctx)
+	retried, err := (&copy).AddReplacement(ctx)
 	if err != nil || retried != replacement || old.Container != oldHandle || old.GetContainerID() != oldCID || customizers.Load() != 2 || target.Container != old.Container || coldMDSProcess(t, ctx, oracle, replacement) != newTask {
 		t.Fatal("completed copied replacement retry changed original result", err)
 	}
@@ -252,7 +252,7 @@ func testLastMDSReplacement(t *testing.T, host bool) {
 	if len(members) != 1 || members[0] != replacement || target.Container != replacement.Container || len(clusteraccess.ServiceContainers(t, cluster)) != 2 {
 		t.Fatal("Q retirement did not remove only original CID/registry")
 	}
-	retried, err = (&copy).StartReplacement(ctx)
+	retried, err = (&copy).AddReplacement(ctx)
 	if err != nil || retried != replacement || customizers.Load() != 2 || coldMDSProcess(t, ctx, oracle, replacement) != newTask || target.Container != replacement.Container {
 		t.Fatal("completed copied replacement retry failed after confirmed Q retirement", err)
 	}

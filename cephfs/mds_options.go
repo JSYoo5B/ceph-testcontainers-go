@@ -7,6 +7,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
+	"github.com/testcontainers/testcontainers-go"
 )
 
 // MDSOptions is the configuration of one MDS that Filesystem.AddMDS or
@@ -30,6 +31,9 @@ type MDSOptions struct {
 // role image does. Nothing here checks that the image exists, its release or
 // its compatibility with the running cluster and filesystem, and no
 // mixed-version combination is claimed to work.
+//
+// It takes precedence over an image that a container customizer of Start
+// selects for every MDS of the filesystem. The other customizers still apply.
 //
 // The override belongs to that daemon: Stop and Start keep the container, and
 // MDS.Image reports it. The cluster's CephFS image, ceph.ClusterFacts and the
@@ -70,6 +74,19 @@ func (o MDSOptions) imageOr(image string) string {
 		return o.image
 	}
 	return image
+}
+
+// settleImage is the last customizer of an MDS start. The filesystem's own
+// customizers run before it and may select an image too: one selected in o
+// wins over theirs, and image receives the one the container starts from.
+func (o MDSOptions) settleImage(image *string) testcontainers.CustomizeRequestOption {
+	return func(req *testcontainers.GenericContainerRequest) error {
+		if o.imageSet {
+			req.Image, req.FromDockerfile = o.image, testcontainers.FromDockerfile{}
+		}
+		*image = req.Image
+		return nil
+	}
 }
 
 // AddMDS starts one more MDS for this filesystem, waits until it is ready and
@@ -135,7 +152,7 @@ func (f mdsFleet) addMDS(ctx context.Context, options MDSOptions, start mdsStart
 		standby = f.mds.roster.count() - active
 		f.config.StandbyMDS = standby
 	}
-	daemon, err := f.startMDSWithAdmission(ctx, start, options.imageOr(f.clusterImage()), nil, published)
+	daemon, err := f.startMDSWithAdmission(ctx, start, options, nil, published)
 	if err != nil {
 		return daemon, fmt.Errorf("add cephfs MDS: %w", err)
 	}
@@ -154,8 +171,9 @@ func (f mdsFleet) clusterImage() string {
 }
 
 // Image returns the image this MDS container was started from: the
-// MDSOptions.WithImage override, or the cluster's CephFS image,
-// ceph.ClusterFacts.Images.CephFS. A replacement that selects no image reports
+// MDSOptions.WithImage override, the image that a container customizer of Start
+// selected, or the cluster's CephFS image, ceph.ClusterFacts.Images.CephFS. It
+// is empty when such a customizer builds the image instead. A replacement that selects no image reports
 // the image of the MDS it replaces.
 //
 //purpose:observation
