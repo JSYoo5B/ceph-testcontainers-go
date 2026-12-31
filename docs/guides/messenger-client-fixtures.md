@@ -128,7 +128,10 @@ appear one collection before the corresponding MGR line. A MGR that respawns, af
 example, can be refused before its new process logs its start line, so the
 process starts at the `respawn  exe_path` line of the one it replaced; a
 scan for the last `ceph version` line attributes that refusal to the
-replaced process. `diagnostics.Collect` keeps only a bounded log tail, and
+replaced process. The replaced process can lose the `exe_path` line, because it
+executes the new one without waiting for its log. The refusal then stays in the
+replaced process's window, and a later `failed to fetch mon config` line, which
+only a starting process prints, shows the respawn. `diagnostics.Collect` keeps only a bounded log tail, and
 `diagnostics.CollectProcessLog` reads a whole process log of any daemon.
 
 ### MGR transition receipt
