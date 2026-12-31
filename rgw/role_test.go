@@ -30,11 +30,11 @@ type testRole struct {
 }
 
 // roleTestContainer is a small model of one gateway's radosgw-admin role
-// commands: role get, role create, role delete, role-policy put and
-// role-policy delete change or read the roles, and nothing else. A missing
-// role answers role get with ENOENT, printed like Squid or, with silent, not
-// at all like Tentacle. faults holds one fault per operation, consumed by
-// its next call; settle is applied to the next role get after a mutation. It
+// commands: role get, role create, role delete and role-policy put, delete,
+// list and get change or read the roles, and nothing else. A missing role
+// answers role get with ENOENT, printed like Squid or, with silent, not at
+// all like Tentacle. faults holds one fault per operation, consumed by its
+// next call; settle is applied to the next role get after a mutation. It
 // records every command line.
 type roleTestContainer struct {
 	testcontainers.Container
@@ -43,6 +43,8 @@ type roleTestContainer struct {
 	faults map[string]keyFault
 	settle *keyFault
 	silent bool
+	// hidden omits the policies from role get, like Quincy before 17.2.6.
+	hidden bool
 	ids    int
 	mutate func(string, *testRole)
 }
@@ -63,7 +65,7 @@ func (ctr *roleTestContainer) add(name, path, trust string) *testRole {
 func (ctr *roleTestContainer) document(role *testRole) []byte {
 	native := map[string]any{"RoleId": role.id, "RoleName": role.name, "Path": role.path, "Arn": "arn:aws:iam:::role" + role.path + role.name,
 		"CreateDate": "2026-11-03T00:00:00.000Z", "MaxSessionDuration": 3600, "AssumeRolePolicyDocument": role.trust}
-	if len(role.policies) > 0 {
+	if len(role.policies) > 0 && !ctr.hidden {
 		var policies []any
 		for _, policy := range role.policies {
 			policies = append(policies, map[string]any{"PolicyName": policy[0], "PolicyValue": policy[1]})
@@ -113,6 +115,18 @@ func (ctr *roleTestContainer) Exec(_ context.Context, args []string, _ ...tcexec
 		if apply && role != nil {
 			delete(ctr.roles, role.name)
 		}
+	case "role-policy list":
+		names := []string{}
+		for _, policy := range role.policies {
+			names = append(names, policy[0])
+		}
+		output, _ = json.Marshal(names)
+	case "role-policy get":
+		for _, policy := range role.policies {
+			if policy[0] == flag("--policy-name") {
+				output, _ = json.Marshal(map[string]string{"Permission policy": policy[1]})
+			}
+		}
 	case "role-policy put":
 		if apply && role != nil {
 			name := flag("--policy-name")
@@ -140,7 +154,7 @@ func (ctr *roleTestContainer) Exec(_ context.Context, args []string, _ ...tcexec
 
 // roleOperation names the role command of args.
 func roleOperation(args []string) string {
-	for _, candidate := range []string{"role get", "role create", "role delete", "role-policy put", "role-policy delete"} {
+	for _, candidate := range []string{"role get", "role create", "role delete", "role-policy put", "role-policy delete", "role-policy list", "role-policy get"} {
 		words := strings.Fields(candidate)
 		if i := slices.Index(args, words[0]); i >= 0 && i+1 < len(args) && args[i+1] == words[1] {
 			return candidate
@@ -162,7 +176,7 @@ func (ctr *roleTestContainer) count(operation string) int {
 
 // mutations returns how many recorded calls changed roles.
 func (ctr *roleTestContainer) mutations() int {
-	return len(ctr.calls) - ctr.count("role get")
+	return len(ctr.calls) - ctr.count("role get") - ctr.count("role-policy list") - ctr.count("role-policy get")
 }
 
 func newRoleTestGateway() (*Gateway, *roleTestContainer) {
@@ -238,6 +252,34 @@ func TestRoleCreationBindsTheNativeRoleAndRemovesOnlyIt(t *testing.T) {
 	again, err := gateway.CreateRole(t.Context(), RoleConfig{Name: "reader", TrustPolicy: testTrust})
 	if err != nil || roleARN(t, again) != "arn:aws:iam:::role/reader" {
 		t.Fatalf("creating the removed role's name again: %v", err)
+	}
+}
+
+// On Quincy before 17.2.6 role get never reports permission policies; the
+// fixture reads them with role-policy list and get.
+func TestRolePoliciesThatRoleGetOmits(t *testing.T) {
+	gateway, ctr := newRoleTestGateway()
+	testhelper.TestSetCephVersion(gateway.base().Cluster(), "17.2.5")
+	ctr.hidden = true
+	role, err := gateway.CreateRole(t.Context(), testRoleConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	native := ctr.roles["reader"]
+	native.policies = append(native.policies, [2]string{"caller", testRead})
+	mutations := ctr.mutations()
+	if err := role.Remove(t.Context()); !errors.Is(err, ceph.ErrInvalidRequest) || ctr.mutations() != mutations {
+		t.Fatalf("Remove of a role with a caller's policy: %v", err)
+	}
+	native.policies = native.policies[:2]
+	for _, operation := range []string{"role-policy list", "role-policy get"} {
+		ctr.faults[operation] = keyFault{code: 5}
+		if err := role.Remove(t.Context()); err == nil || ctr.mutations() != mutations {
+			t.Fatalf("Remove after a failed %s: %v", operation, err)
+		}
+	}
+	if err := role.Remove(t.Context()); err != nil || len(ctr.roles) != 0 || ctr.count("role-policy delete") != 2 {
+		t.Fatalf("Remove: %v after %d policy deletions", err, ctr.count("role-policy delete"))
 	}
 }
 
