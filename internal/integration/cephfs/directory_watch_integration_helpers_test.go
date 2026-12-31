@@ -2,6 +2,7 @@ package cephfs_test
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -141,6 +142,11 @@ func runCephFSMirrorDirectoryWatch(t *testing.T) {
 	if err := mirror.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
+	// Query through registration, without waiting for the command catalog.
+	// The independent watch must still see catch-up and both sets of bytes.
+	session := fmt.Sprintf("%s@%d", expected.SourceFilesystem, expected.SourceFilesystemID)
+	probe := harness.MultiClusterExecOutput(t, ctx, mirror, "python3", "-c", mirrorRestartProbe, session, expected.PeerID)
+	t.Logf("CephFS mirror restart: %s", probe)
 	resumed := cephFSAwaitDirectoryWatch(t, ctx, w, expected, "the restarted receiver catching up", func(s cephfsmirror.DirectoryStatus) bool {
 		return s.Ready && s.LastSyncedSnapshot != nil && *s.LastSyncedSnapshot == second
 	})
@@ -183,3 +189,42 @@ func cephFSAwaitDirectoryWatch(t *testing.T, ctx context.Context, w *cephfsmirro
 		}
 	}
 }
+
+// Query in the daemon container so that starting a CLI per call cannot
+// hide the short interval between command registration and peer discovery.
+// A second listener can strand the registered commands on an unlinked socket.
+const mirrorRestartProbe = `import json, socket, struct, sys, time
+path = '/var/run/ceph/cephfs-mirror.asok'
+session, peer = sys.argv[1:]
+request = json.dumps({'prefix': 'fs mirror status ' + session}).encode() + b'\0'
+deadline = time.monotonic() + 90
+queries = 0
+last = 'no reply'
+while time.monotonic() < deadline:
+    queries += 1
+    try:
+        with socket.socket(socket.AF_UNIX) as sock:
+            sock.settimeout(15)
+            sock.connect(path)
+            sock.sendall(request)
+            with sock.makefile('rb') as stream:
+                length, = struct.unpack('>I', stream.read(4))
+                reply = stream.read(length)
+        if reply.startswith(b'ERROR:'):
+            last = reply[:160]
+        elif peer in json.loads(reply).get('peers', {}):
+            break
+        else:
+            last = 'peer absent'
+    except (OSError, struct.error) as error:
+        last = str(error)
+    time.sleep(0.001)
+else:
+    raise RuntimeError('mirror peer unavailable after %d queries: %s' % (queries, last))
+with open('/proc/net/unix') as table:
+    rows = [line.split() for line in table]
+listeners = sum(len(row) == 8 and row[3] == '00010000' and row[7] == path for row in rows)
+if listeners != 1:
+    raise RuntimeError('expected one mirror listener, found %d' % listeners)
+print('same peer after %d queries, one listener' % queries)
+`

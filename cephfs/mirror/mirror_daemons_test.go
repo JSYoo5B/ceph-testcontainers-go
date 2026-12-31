@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"path"
 	"reflect"
 	"slices"
 	"strings"
@@ -36,6 +37,24 @@ func (daemon *cephFSMirrorDaemonFake) GetContainerID() string { return daemon.id
 func (daemon *cephFSMirrorDaemonFake) Terminate(context.Context, ...testcontainers.TerminateOption) error {
 	daemon.terminateCalls++
 	return daemon.terminateErr
+}
+
+func TestCephFSMirrorDaemonPrivateConfig(t *testing.T) {
+	roster := cephFSDaemonRoster{sourceID: "mirror"}
+	var request testcontainers.GenericContainerRequest
+	for _, customize := range roster.customizers(&ceph.Container{}, "", nil) {
+		if err := customize.Customize(&request); err != nil {
+			t.Fatal(err)
+		}
+	}
+	args := request.Cmd
+	if strings.Contains(strings.Join(append(slices.Clone(request.Entrypoint), args...), " "), "--admin-socket") {
+		t.Fatal("a command-line socket is shared by all Ceph contexts")
+	}
+	i := slices.Index(args, "-c")
+	if i < 0 || i+1 >= len(args) || path.Base(args[i+1]) != "ceph.conf" || path.Dir(args[i+1]) == "/etc/ceph" {
+		t.Fatalf("want a separate ceph.conf for the daemon, got %q", args)
+	}
 }
 
 func TestCephFSMirrorDaemonCountDefaultsAndValidation(t *testing.T) {

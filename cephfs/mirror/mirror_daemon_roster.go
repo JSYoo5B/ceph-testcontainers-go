@@ -49,6 +49,18 @@ func (r *cephFSDaemonRoster) admit(name string) error {
 	return nil
 }
 
+// The mirror's other Ceph contexts inherit command-line socket overrides
+// and can replace the daemon's listener during startup. Only the main
+// context reads the -c file. Rebuild it from the current MON configuration
+// on every start and keep the basename Ceph uses to locate the keyring.
+const mirrorLaunch = `import os, sys
+os.makedirs(os.path.dirname(sys.argv[2]), exist_ok=True)
+with open('/etc/ceph/ceph.conf', 'rb') as source, open(sys.argv[2], 'wb') as config:
+    config.write(source.read())
+    config.write(b'\n[client]\nadmin_socket = ` + cephFSMirrorAdminSocket + `\n')
+os.execvp('cephfs-mirror', ['cephfs-mirror'] + sys.argv[1:])
+`
+
 // customizers returns the customizers of a new daemon: the source client
 // configuration, its keyring, the cephfs-mirror process and its admin
 // socket, the peer network when the clusters use bridge mode, then the
@@ -59,8 +71,8 @@ func (r *cephFSDaemonRoster) customizers(source *ceph.Container, peerNetwork str
 		testcontainers.WithFiles(testcontainers.ContainerFile{
 			Reader: bytes.NewReader(r.keyring), ContainerFilePath: "/etc/ceph/ceph.client." + r.sourceID + ".keyring", FileMode: 0o600,
 		}),
-		testcontainers.WithEntrypoint("cephfs-mirror"),
-		testcontainers.WithCmd("--id", r.sourceID, "-f", "--admin-socket", cephFSMirrorAdminSocket, "--cephfs-mirror-directory-scan-interval", "1"),
+		testcontainers.WithEntrypoint("python3", "-c", mirrorLaunch),
+		testcontainers.WithCmd("-c", "/var/run/ceph/ceph.conf", "--id", r.sourceID, "-f", "--cephfs-mirror-directory-scan-interval", "1"),
 		testcontainers.WithWaitStrategy(wait.ForExec([]string{"test", "-S", cephFSMirrorAdminSocket}).WithStartupTimeout(2 * time.Minute)),
 	}
 	if peerNetwork != "" {
