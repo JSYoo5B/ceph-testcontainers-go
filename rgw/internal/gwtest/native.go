@@ -78,7 +78,10 @@ type PlacementContainer struct {
 	ForeignDefault   bool
 	// RealmDefaultZone is the zone that a start with only a configured realm
 	// selects; "" is the gateway's own zone-id.
-	RealmDefaultZone      string
+	RealmDefaultZone string
+	// WithoutInlineData models Quincy before 17.2.6, whose radosgw-admin has
+	// neither the inline_data field nor its flag.
+	WithoutInlineData     bool
 	PendingRegistrations  int
 	StopCount, StartCount int
 	stopped               bool
@@ -87,9 +90,7 @@ type PlacementContainer struct {
 // NewPlacementContainer returns the model of a gateway in the zonegroup
 // active-group (API name active-api) and zone active-zone, outside a realm,
 // whose zonegroup and zone hold only default-placement. The zone document holds
-// the system key PRIVATE-KEY. Pool 1 index is replicated. Deleting inline_data
-// from the zone's default-placement models Quincy before 17.2.6, which has
-// neither the field nor its flag.
+// the system key PRIVATE-KEY. Pool 1 index is replicated.
 //
 //testdouble:shared-double
 func NewPlacementContainer() *PlacementContainer {
@@ -171,6 +172,13 @@ func (f *PlacementContainer) Exec(_ context.Context, args []string, _ ...tcexec.
 func (f *PlacementContainer) adminReply(original, args []string) (int, io.Reader, error) {
 	flag := Flag(args)
 	command := strings.Join(Command(args), " ")
+	if args[len(args)-1] == "--help" {
+		usage := "usage: radosgw-admin <cmd> [options...]\n"
+		if !f.WithoutInlineData {
+			usage += "   --placement-inline-data=<true>\n"
+		}
+		return Reply(original, 0, Stream(false, []byte(usage)))
+	}
 	if strings.HasPrefix(command, "metadata get account:") {
 		command = "metadata get account:<id>"
 	}
@@ -289,14 +297,13 @@ func (f *PlacementContainer) placement(original, args []string, command string, 
 		result = f.Group
 	} else {
 		if command == "zone placement add" {
-			_, inlineData := ZonePlacement(f.Zone, "default-placement")["inline_data"]
-			if !inlineData && slices.ContainsFunc(args, func(arg string) bool { return strings.HasPrefix(arg, "--placement-inline-data") }) {
+			if f.WithoutInlineData && slices.ContainsFunc(args, func(arg string) bool { return strings.HasPrefix(arg, "--placement-inline-data") }) {
 				return nativeReply(original, 22, "ERROR: invalid flag --placement-inline-data")
 			}
 			mapping := ZonePlacement(f.Zone, flag("--placement-id"))
 			if mapping == nil {
 				mapping = map[string]any{"index_pool": flag("--index-pool"), "data_extra_pool": flag("--data-extra-pool"), "storage_classes": map[string]any{}}
-				if inlineData {
+				if !f.WithoutInlineData {
 					mapping["inline_data"] = true
 				}
 				f.Zone["placement_pools"] = append(f.Zone["placement_pools"].([]any), map[string]any{"key": flag("--placement-id"), "val": mapping})

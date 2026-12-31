@@ -94,43 +94,68 @@ func TestRGWPlacementInlineDataReadback(t *testing.T) {
 }
 
 // Quincy before 17.2.6 has neither the inline_data field nor its flag and
-// always inlines.
+// always inlines. A zone without placements does not reveal that.
 func TestRGWPlacementWithoutInlineDataSetting(t *testing.T) {
-	for name, request := range map[string]*bool{"default": nil, "enabled": new(true)} {
-		t.Run(name, func(t *testing.T) {
+	for _, emptyZone := range []bool{false, true} {
+		fixture := func() (*gwtest.Gateway, *gwtest.PlacementContainer) {
 			g, f := newRGWPlacementFixture()
+			f.WithoutInlineData = true
 			delete(zonePlacement(f.Zone, "default-placement"), "inline_data")
+			if emptyZone {
+				f.Zone["placement_pools"] = []any{}
+			}
+			return g, f
+		}
+		for name, request := range map[string]*bool{"default": nil, "enabled": new(true)} {
+			t.Run(fmt.Sprintf("%s, empty zone %t", name, emptyZone), func(t *testing.T) {
+				g, _ := fixture()
+				config := testConfig()
+				config.InlineData = request
+				p, err := create(t.Context(), g.Core, config)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := p.Status(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				zonePlacement(p.zone, config.Name)["inline_data"] = "false"
+				if _, err := snapshot(p, p.group, p.zone); err == nil {
+					t.Error("accepted disabled inline data")
+				}
+			})
+		}
+		t.Run(fmt.Sprintf("disabled, empty zone %t", emptyZone), func(t *testing.T) {
+			g, f := fixture()
+			before := gwtest.Clone(f.Group)
 			config := testConfig()
-			config.InlineData = request
+			config.InlineData = new(false)
 			p, err := create(t.Context(), g.Core, config)
-			if err != nil {
-				t.Fatal(err)
+			var refusal *ceph.OperationError
+			if p != nil || !errors.Is(err, ceph.ErrUnsupported) || !errors.As(err, &refusal) || refusal.Capability != "RGW placement inline data" {
+				t.Fatalf("placement = %v, error = %v", p, err)
 			}
-			if _, err := p.Status(t.Context()); err != nil {
-				t.Fatal(err)
+			if !reflect.DeepEqual(gwtest.Clone(f.Group), before) {
+				t.Fatalf("refused creation changed the zonegroup: %v", f.Group)
 			}
-			zonePlacement(p.zone, config.Name)["inline_data"] = "false"
-			if _, err := snapshot(p, p.group, p.zone); err == nil {
-				t.Error("accepted disabled inline data")
+			config.InlineData = nil
+			if _, err := create(t.Context(), g.Core, config); err != nil {
+				t.Fatalf("the refused name cannot be created: %v", err)
 			}
 		})
 	}
-	t.Run("disabled", func(t *testing.T) {
-		g, f := newRGWPlacementFixture()
-		delete(zonePlacement(f.Zone, "default-placement"), "inline_data")
-		config := testConfig()
-		config.InlineData = new(false)
-		p, err := create(t.Context(), g.Core, config)
-		var refusal *ceph.OperationError
-		if p != nil || !errors.Is(err, ceph.ErrUnsupported) || !errors.As(err, &refusal) || refusal.Capability != "RGW placement inline data" {
-			t.Fatalf("placement = %v, error = %v", p, err)
-		}
-		for _, call := range f.Calls {
-			if slices.Contains(call, "placement") {
-				t.Fatalf("refused creation reached a placement mutation: %v", call)
-			}
-		}
-	})
+}
+
+func TestRGWPlacementDisablesInlineDataInAnEmptyZone(t *testing.T) {
+	g, f := newRGWPlacementFixture()
+	f.Zone["placement_pools"] = []any{}
+	config := testConfig()
+	config.InlineData = new(false)
+	if _, err := create(t.Context(), g.Core, config); err != nil {
+		t.Fatal(err)
+	}
+	if got := zonePlacement(f.Zone, config.Name)["inline_data"]; got != false {
+		t.Fatalf("stored inline_data = %v", got)
+	}
 }
 
 func TestRGWPlacementUsesRuntimeIDsAndRetainsDefault(t *testing.T) {

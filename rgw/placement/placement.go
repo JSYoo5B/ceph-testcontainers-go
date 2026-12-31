@@ -1,6 +1,7 @@
 package placement
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -184,7 +185,7 @@ func create(ctx context.Context, g *gwbase.Core, config Config) (*Placement, err
 	}
 	defer admission.Done()
 	ctx = admission.Ctx
-	scope, group, zone, err := admitCreation(ctx, g, config)
+	scope, group, inlineOption, err := admitCreation(ctx, g, config)
 	if err != nil {
 		return nil, err
 	}
@@ -217,7 +218,7 @@ func create(ctx context.Context, g *gwbase.Core, config Config) (*Placement, err
 			}
 		}
 	}
-	if err := addClasses(ctx, g, p, !lacksInlineData(zone)); err != nil {
+	if err := addClasses(ctx, g, p, inlineOption); err != nil {
 		return p, err
 	}
 	return p, confirm(ctx, g, p, group)
@@ -261,33 +262,44 @@ func requireStoredGroups(ctx context.Context, g *gwbase.Core, scope gwbase.Nativ
 
 // admitCreation resolves the gateway's running scope and refuses a name that
 // already exists there, a zonegroup without a default placement or an inline
-// data policy that the release cannot store. It returns the scope and the
-// zonegroup and zone documents read before any mutation.
-func admitCreation(ctx context.Context, g *gwbase.Core, config Config) (gwbase.NativeScope, map[string]any, map[string]any, error) {
+// data policy that the release cannot store. It returns the scope, the
+// zonegroup document read before any mutation and whether to pass an explicit
+// inline data policy.
+func admitCreation(ctx context.Context, g *gwbase.Core, config Config) (gwbase.NativeScope, map[string]any, bool, error) {
 	name := config.Name
 	scope, err := g.RuntimeScope(ctx)
 	if err != nil {
-		return gwbase.NativeScope{}, nil, nil, err
+		return gwbase.NativeScope{}, nil, false, err
 	}
 	group, zone, err := nativeScope(ctx, g, scope)
 	if err != nil {
-		return gwbase.NativeScope{}, nil, nil, err
+		return gwbase.NativeScope{}, nil, false, err
 	}
 	if groupTarget(group, name) != nil || zonePlacement(zone, name) != nil {
-		return gwbase.NativeScope{}, nil, nil, servicehook.Invalid(fmt.Errorf("RGW placement %q already exists in its zonegroup or zone", name))
+		return gwbase.NativeScope{}, nil, false, servicehook.Invalid(fmt.Errorf("RGW placement %q already exists in its zonegroup or zone", name))
 	}
 	if defaultName, _ := group["default_placement"].(string); defaultName == "" {
-		return gwbase.NativeScope{}, nil, nil, servicehook.Invalid(errors.New("RGW zonegroup has no default placement; refusing implicit default mutation"))
+		return gwbase.NativeScope{}, nil, false, servicehook.Invalid(errors.New("RGW zonegroup has no default placement; refusing implicit default mutation"))
 	}
-	if config.InlineData != nil && !*config.InlineData && lacksInlineData(zone) {
-		return gwbase.NativeScope{}, nil, nil, inlineDataUnsupported(g.Cluster())
+	if config.InlineData == nil {
+		return scope, group, false, nil
 	}
-	return scope, group, zone, nil
+	// A zone without placements does not show whether the setting exists, so
+	// ask the tool itself.
+	usage, err := g.Command(ctx, scope, "--help")
+	if err != nil {
+		return gwbase.NativeScope{}, nil, false, err
+	}
+	inlineOption := bytes.Contains(usage, []byte("--placement-inline-data"))
+	if !inlineOption && !*config.InlineData {
+		return gwbase.NativeScope{}, nil, false, inlineDataUnsupported(g.Cluster())
+	}
+	return scope, group, inlineOption, nil
 }
 
-// lacksInlineData reports whether the zone's radosgw-admin has no inline data
-// setting, as in Quincy before 17.2.6. One that has it prints inline_data for
-// every placement of the zone.
+// lacksInlineData reports whether no placement of the zone has an inline data
+// setting, as in Quincy before 17.2.6. A radosgw-admin that has it prints
+// inline_data for every placement.
 func lacksInlineData(zone map[string]any) bool {
 	pools, _ := zone["placement_pools"].([]any)
 	return len(pools) > 0 && !slices.ContainsFunc(pools, func(value any) bool {
@@ -305,7 +317,7 @@ func inlineDataUnsupported(cluster *ceph.Container) error {
 	}
 	return &ceph.OperationError{Kind: ceph.ErrUnsupported, Target: "cluster", Version: facts.CephVersion,
 		Capability: "RGW placement inline data",
-		Err:        errors.New("the zone's placements have no inline data setting, so this Ceph release always inlines object data")}
+		Err:        errors.New("this Ceph release has no inline data setting (radosgw-admin lacks --placement-inline-data) and always inlines object data")}
 }
 
 // placementPoolIDs records the native ID of every pool the policy names, so a
@@ -341,7 +353,7 @@ func placementPoolIDs(ctx context.Context, g *gwbase.Core, config Config) (map[s
 // addClasses adds each storage class to the zonegroup target and then to the
 // zone mapping, rechecking the scope and pools before every mutation. A
 // failure leaves the earlier additions in place for inspection. Without
-// inlineOption the release always inlines and rejects the flag.
+// inlineOption no inline data policy is passed.
 func addClasses(ctx context.Context, g *gwbase.Core, p *Placement, inlineOption bool) error {
 	config := p.config
 	for _, class := range config.StorageClasses {
