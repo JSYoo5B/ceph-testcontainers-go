@@ -53,8 +53,8 @@ func rbdStaleObjects(t *testing.T, ctx context.Context, client testcontainers.Co
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer r.Close()
 	got, err := io.ReadAll(r)
+	_ = r.Close()
 	if err != nil || len(got) != len(after) {
 		t.Fatalf("read %d bytes of %s, want %d: %v", len(got), image, len(after), err)
 	}
@@ -75,7 +75,8 @@ func rbdStaleObjects(t *testing.T, ctx context.Context, client testcontainers.Co
 // TestRBDMirrorSnapshotCopy follows one source checkpoint to the destination.
 // In bridge mode the path to the receiver is slow enough to observe the copy
 // unfinished; the receiver then restarts and must finish the same copy. Host
-// mode has no path shaping and checks a completed copy across a restart.
+// mode has no path shaping and checks a completed copy across a restart, in a
+// named namespace that maps to another one where the release can.
 func TestRBDMirrorSnapshotCopy(t *testing.T) {
 	testgate.Docker(t)
 	for _, mode := range harness.NetworkModes(t, "bridge", "host") {
@@ -92,9 +93,17 @@ func testRBDMirrorSnapshotCopy(t *testing.T, host bool) {
 	}
 	source, destination, sourceClient, destinationClient := harness.NewMultiClusterPair(t, opts...)
 	const pool, name = "tc-rbd-copy", "volume"
-	const image = pool + "/" + name
 	const size, objectSize = 32 << 20, 256 << 10
-	for _, cluster := range []*ceph.Container{source, destination} {
+	var sourceNamespace, destinationNamespace string
+	sourceImage, image := pool+"/"+name, pool+"/"+name
+	if host {
+		sourceNamespace, destinationNamespace = "blue", "green"
+		if harness.RBDNamespaceMappingUnsupported(t, ctx, source) || harness.RBDNamespaceMappingUnsupported(t, ctx, destination) {
+			destinationNamespace = sourceNamespace
+		}
+		sourceImage, image = pool+"/"+sourceNamespace+"/"+name, pool+"/"+destinationNamespace+"/"+name
+	}
+	for cluster, namespace := range map[*ceph.Container]string{source: sourceNamespace, destination: destinationNamespace} {
 		if _, err := cluster.CreatePool(ctx, ceph.PoolConfig{Name: pool, Application: "rbd", PGNum: 1}); err != nil {
 			t.Fatal(err)
 		}
@@ -104,8 +113,13 @@ func testRBDMirrorSnapshotCopy(t *testing.T, host bool) {
 		if err := harness.ObserveCluster(cluster).WaitForClean(ctx); err != nil {
 			t.Fatal(err)
 		}
+		if namespace != "" {
+			if _, err := rbd.CreateNamespace(ctx, cluster, pool, namespace); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
-	link, err := rbdmirror.Run(ctx, harness.NativeMirrorImage(t, "rbd-aux", harness.StaticFacts(source).Images.RBDAux), rbdmirror.WithConfig(rbdmirror.Config{Source: source, Destination: destination, Pool: pool}))
+	link, err := rbdmirror.Run(ctx, harness.NativeMirrorImage(t, "rbd-aux", harness.StaticFacts(source).Images.RBDAux), rbdmirror.WithConfig(rbdmirror.Config{Source: source, Destination: destination, Pool: pool, SourceNamespace: sourceNamespace, DestinationNamespace: destinationNamespace}))
 	if link != nil {
 		cleanupRBDMirror(t, link, time.Minute)
 	}
@@ -116,17 +130,17 @@ func testRBDMirrorSnapshotCopy(t *testing.T, host bool) {
 	if err := sourceClient.CopyToContainer(ctx, before, "/tmp/rbd-copy-seed", 0o600); err != nil {
 		t.Fatal(err)
 	}
-	harness.ExecCommand(t, ctx, sourceClient, "rbd", "import", "/tmp/rbd-copy-seed", image, "--object-size", "256K", "--image-feature", "layering,exclusive-lock", "--no-progress")
+	harness.ExecCommand(t, ctx, sourceClient, "rbd", "import", "/tmp/rbd-copy-seed", sourceImage, "--object-size", "256K", "--image-feature", "layering,exclusive-lock", "--no-progress")
 	harness.ExecCommand(t, ctx, sourceClient, "rm", "-f", "/tmp/rbd-copy-seed")
 	// A removed snapshot moves the source's IDs ahead, so that a copy never has
 	// its source snapshot's number.
-	harness.ExecCommand(t, ctx, sourceClient, "rbd", "snap", "create", image+"@offset", "--no-progress")
-	harness.ExecCommand(t, ctx, sourceClient, "rbd", "snap", "rm", image+"@offset", "--no-progress")
+	harness.ExecCommand(t, ctx, sourceClient, "rbd", "snap", "create", sourceImage+"@offset", "--no-progress")
+	harness.ExecCommand(t, ctx, sourceClient, "rbd", "snap", "rm", sourceImage+"@offset", "--no-progress")
 	if err := link.EnableImage(ctx, name); err != nil {
 		t.Fatal(err)
 	}
 	harness.RBDMultiClusterWaitMirror(t, ctx, destinationClient, image, before)
-	replaying := harness.RBDMirrorReplayReady(t, ctx, link, name, rbdmirror.ModeSnapshot, "", "")
+	replaying := harness.RBDMirrorReplayReady(t, ctx, link, name, rbdmirror.ModeSnapshot, sourceNamespace, destinationNamespace)
 
 	info, err := harness.RBDMirrorPoolInfo(ctx, sourceClient, pool, "")
 	if err != nil {
@@ -143,9 +157,9 @@ func testRBDMirrorSnapshotCopy(t *testing.T, host bool) {
 	// source assigned, confirmed by the source client's own listing.
 	checkpoint := func(payload []byte) rbdmirror.SnapshotCheckpoint {
 		t.Helper()
-		harness.RBDMultiClusterWriteRange(t, ctx, sourceClient, image, size, 0, payload)
+		harness.RBDMultiClusterWriteRange(t, ctx, sourceClient, sourceImage, size, 0, payload)
 		var id uint64
-		out := harness.RBDOutput(t, ctx, sourceClient, "mirror", "image", "snapshot", image)
+		out := harness.RBDOutput(t, ctx, sourceClient, "mirror", "image", "snapshot", sourceImage)
 		if _, err := fmt.Sscanf(string(out), "Snapshot ID: %d", &id); err != nil {
 			t.Fatalf("snapshot command printed %q: %v", out, err)
 		}
@@ -154,7 +168,7 @@ func testRBDMirrorSnapshotCopy(t *testing.T, host bool) {
 			t.Fatal(err)
 		}
 		var listed bool
-		for _, row := range rbdNativeSnapshots(t, ctx, sourceClient, image) {
+		for _, row := range rbdNativeSnapshots(t, ctx, sourceClient, sourceImage) {
 			listed = listed || row.ID == id && row.Namespace.Type == "mirror" && row.Namespace.State == "primary"
 		}
 		if !listed || selected.SnapshotID != id || selected.SourceMirrorUUID != policy.UUID || selected.SourceImageID != replaying.SourceImageID || selected.DestinationImageID != replaying.DestinationImageID {
@@ -291,7 +305,7 @@ func testRBDMirrorSnapshotCopy(t *testing.T, host bool) {
 		t.Logf("RBD_MIRROR_COPY source snapshot %d is destination snapshot %d, unfinished at object %d before the restart", first.SnapshotID, copied.LocalID, progress.Namespace.Copied)
 	}
 	waitComplete(rbdexpect.MirrorSnapshot{Checkpoint: first, Complete: true, LocalID: copied.LocalID})
-	restarted := harness.RBDMirrorReplayReady(t, ctx, link, name, rbdmirror.ModeSnapshot, "", "")
+	restarted := harness.RBDMirrorReplayReady(t, ctx, link, name, rbdmirror.ModeSnapshot, sourceNamespace, destinationNamespace)
 	if restarted.InstanceID == replaying.InstanceID {
 		t.Fatalf("the receiver kept instance %s across the restart", restarted.InstanceID)
 	}
