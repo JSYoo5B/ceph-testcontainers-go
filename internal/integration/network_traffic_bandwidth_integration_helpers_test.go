@@ -193,13 +193,16 @@ func (f bandwidthFixture) checkCounterWindows(t *testing.T, ctx context.Context,
 	lease := apply()
 	observer := startNetemObserver(t, ctx, f.Image, f.Limited.Container, false)
 
-	// Each native reading lies inside its samples' window, so the native
-	// difference bounds the sampled one from below.
+	// Both native readings of a window lie between its two samples, so the
+	// native difference bounds the sampled one from below. The windows share
+	// the sample between them but not a native reading: selected traffic
+	// between childControl and that sample belongs to the control window.
 	idle := sample(lease)
 	rootBefore, childBefore := nativeQdiscBytes(t, ctx, observer, lease.Interface)
 	control := f.read(t, ctx, f.Control, 1)
 	rootControl, childControl := nativeQdiscBytes(t, ctx, observer, lease.Interface)
 	between := sample(lease)
+	_, childBetween := nativeQdiscBytes(t, ctx, observer, lease.Interface)
 	selected := f.read(t, ctx, f.Client, 1)
 	_, childSelected := nativeQdiscBytes(t, ctx, observer, lease.Interface)
 	after := sample(lease)
@@ -211,8 +214,8 @@ func (f bandwidthFixture) checkCounterWindows(t *testing.T, ctx context.Context,
 		t.Fatalf("control window: root sent %d bytes, child %d natively and %d sampled", rootControl-rootBefore, childControl-childBefore, unselected)
 	}
 	carried := counterDelta(t, after, between, fault.NetworkCounterBytes)
-	if childSelected-childControl < harness.BandwidthObject || carried < childSelected-childControl {
-		t.Fatalf("selected window: child sent %d bytes natively and %d sampled of a %d-byte read", childSelected-childControl, carried, harness.BandwidthObject)
+	if childSelected-childBetween < harness.BandwidthObject || carried < childSelected-childBetween {
+		t.Fatalf("selected window: child sent %d bytes natively and %d sampled of a %d-byte read", childSelected-childBetween, carried, harness.BandwidthObject)
 	}
 	checkUnlimited(t, "the control's read in its counter window", control, harness.BandwidthRate)
 	checkBounded(t, "the client's read in its counter window", selected, harness.BandwidthRate)
@@ -233,7 +236,7 @@ func (f bandwidthFixture) checkCounterWindows(t *testing.T, ctx context.Context,
 	}
 	f.restoreLimit(t, ctx, again)
 	t.Logf("NETWORK_COUNTERS_RECEIPT osd=%d object=%d: control window root %d, selected child %d sampled (%d native); client window child %d sampled (%d native); reapplied lease: %v",
-		f.Limited.ID, harness.BandwidthObject, rootControl-rootBefore, unselected, childControl-childBefore, carried, childSelected-childControl, mismatch)
+		f.Limited.ID, harness.BandwidthObject, rootControl-rootBefore, unselected, childControl-childBefore, carried, childSelected-childBetween, mismatch)
 }
 
 // restoreLimit restores lease and checks that the root qdisc and the helpers
