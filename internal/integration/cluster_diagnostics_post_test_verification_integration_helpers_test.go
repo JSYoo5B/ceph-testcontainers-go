@@ -2,11 +2,30 @@ package integration_test
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"sync"
 	"testing"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/testcontainers/testcontainers-go"
 )
+
+// verificationCluster declares a cluster whose logs a test verifies. Its pool
+// gives WaitForClean a PG. The MON updates POOL_NO_REDUNDANCY some time after
+// a pool with one replica appears, also after WaitForClean, so the check is
+// off to keep that warning out of the verified window.
+func verificationCluster(t *testing.T, osds int) []testcontainers.ContainerCustomizer {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "verification.conf")
+	if err := os.WriteFile(path, []byte("[global]\nmon_warn_on_pool_no_redundancy = false\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return []testcontainers.ContainerCustomizer{ceph.WithConfigFile(path),
+		ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(osds).WithPoolDefaults(1, 1).WithPools(ceph.PoolConfig{Name: "tc-clean", Application: "rados"}))}
+}
 
 // finalizationRecorder is the test for a finalization whose failures the
 // test expects: it records them instead of failing the test, and runs the
