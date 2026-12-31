@@ -62,6 +62,47 @@ if err != nil {
 // The application in app uses /etc/ceph/ceph.conf and the pool "rbd".
 ```
 
+## Follow an image across service operations
+
+Call `rbd.PinImage(ctx, cluster.Container, pool, namespace, name)` before
+asking the service to remove an image. Keep the returned pin. On a successful
+`pin.Membership(ctx)`, interpret the three fields independently.
+
+| Field | What to check |
+| --- | --- |
+| `ActiveName` | A nonempty name different from the captured name means the original ID was renamed. |
+| `TrashName` | The original ID remains in trash when this is nonempty. Decide whether your deletion policy allows that. |
+| `OccupantID` | Compare a nonempty ID with `pin.Identity().ImageID` to catch name reuse. |
+
+An older trash entry with the same name does not count against this ID.
+Empty active and trash names mean neither directory showed the original.
+They say nothing about reclaimed bytes. The short active list and the
+all-sources trash list must agree with the directory keys. An unavailable
+directory, including an unmaterialized trash object on early Reef, gives no
+answer. Only the original and the occupant need header lookups.
+
+For a clone, capture `source.Snapshot(ctx, "base")` **before** the service
+runs. Pin the child after creation. Require a successful `child.Head(ctx)`
+with a non-nil parent equal by value to the captured snapshot. This compares
+the FSID, numeric pool and snapshot IDs, namespace, image ID and names.
+After flatten, require another successful read on the same pin with a nil
+parent. A replacement with identical bytes fails the pin check. Older child
+snapshots can still depend on the source.
+
+The CLI can omit a parent when resolution fails and reports the snapshot by
+name. The observation checks the child header's parent key and head overlap
+against the CLI and the active source snapshot. Trashed or inaccessible
+parents, inconsistent names or IDs, unknown parent encodings and incomplete
+records give errors. Parentless heads need no lookup of the old source.
+Only format 2 images and user snapshots are supported. See the
+[working example](../../rbd/examples_test.go).
+
+These reads grant no ownership and take no client lock. Keep the namespace
+stable, since it has no generation ID. A change between reads can escape
+detection, particularly if reversed. Use the empty string for the default
+namespace. Each operation uses the startup timeout or the caller's earlier
+deadline and refuses truncated output (4 MiB per stream).
+
 ## Watch an exclusive lock handover
 
 Start `rbd.WatchImageClients(ctx, cluster.Container, ceph.WatchConfig{}, "rbd", "", imageName)` before the first write.

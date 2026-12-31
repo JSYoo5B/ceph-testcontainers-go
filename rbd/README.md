@@ -12,6 +12,8 @@ var clients *rbd.ImageClientStatus
 clients, err = rbd.ImageClients(ctx, cluster.Container, "rbd", "", imageName)
 ```
 
+Use [PinImage](../docs/guides/rbd.md#follow-an-image-across-service-operations) to follow one image through rename, trash or replacement, or to compare a clone head with its original snapshot.
+
 [RBD pools and clients](../docs/guides/rbd.md) · [API reference](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/rbd)
 
 ## Related packages
