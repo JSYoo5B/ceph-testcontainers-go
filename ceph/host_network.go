@@ -51,8 +51,12 @@ const (
 // that the first socket sends to each connection it accepts, as a listener
 // used by preflight and the first MON reservation. Let the probe close
 // first so TIME_WAIT does not prevent an immediate bind on the leased port.
-const hostPortAllocatorScript = `import ipaddress, json, signal, socket, sys, time
-signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+//
+// SIGTERM stays blocked in every thread and the main thread takes it with
+// sigwait. A Python handler would only run between bytecodes, so a signal that
+// arrives just before a blocking accept or sleep would not end the process.
+const hostPortAllocatorScript = `import ipaddress, json, signal, socket, sys, threading
+signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGTERM])
 address, spec = sys.argv[1], json.loads(sys.argv[2])
 banner = sys.argv[3].encode() if len(sys.argv) > 3 else None
 wanted = [0] * spec if isinstance(spec, int) else spec
@@ -67,18 +71,20 @@ for port in wanted:
     candidate.bind((address, port))
     candidate.listen(1)
     sockets.append(candidate)
+def answer():
+    while True:
+        conn, _ = sockets[0].accept()
+        try:
+            conn.sendall(banner)
+            conn.settimeout(2)
+            conn.recv(1)
+        except OSError:
+            pass
+        conn.close()
+if banner is not None:
+    threading.Thread(target=answer, daemon=True).start()
 print('TC_CEPH_HOST_PORT_LEASE ' + json.dumps([candidate.getsockname()[1] for candidate in sockets]), flush=True)
-while banner is None:
-    time.sleep(86400)
-while True:
-    conn, _ = sockets[0].accept()
-    try:
-        conn.sendall(banner)
-        conn.settimeout(2)
-        conn.recv(1)
-    except OSError:
-        pass
-    conn.close()
+signal.sigwait([signal.SIGTERM])
 `
 
 type hostPortLease struct {
