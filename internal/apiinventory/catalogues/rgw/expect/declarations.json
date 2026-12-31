@@ -2,8 +2,54 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "rgw/expect",
-  "count": 32,
+  "count": 62,
   "entries": [
+    {
+      "current": "rgw/expect.MultisiteBucketSync",
+      "kind": "type",
+      "proposed": "rgw/expect.MultisiteBucketSync",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.MultisiteBucketSync.Evaluate",
+      "kind": "method",
+      "signature": "func(observed multisite.BucketSyncStatus) (MultisiteBucketSyncEvaluation, error)",
+      "receiver": "MultisiteBucketSync",
+      "proposed": "rgw/expect.MultisiteBucketSync.Evaluate",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.MultisiteBucketSyncBehind",
+      "kind": "const",
+      "proposed": "rgw/expect.MultisiteBucketSyncBehind",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.MultisiteBucketSyncCaughtUp",
+      "kind": "const",
+      "proposed": "rgw/expect.MultisiteBucketSyncCaughtUp",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.MultisiteBucketSyncEvaluation",
+      "kind": "type",
+      "proposed": "rgw/expect.MultisiteBucketSyncEvaluation",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.MultisiteBucketSyncEvaluation.String",
+      "kind": "method",
+      "signature": "func() string",
+      "receiver": "MultisiteBucketSyncEvaluation",
+      "proposed": "rgw/expect.MultisiteBucketSyncEvaluation.String",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.MultisiteBucketSyncState",
+      "kind": "type",
+      "proposed": "rgw/expect.MultisiteBucketSyncState",
+      "decision": "baseline"
+    },
     {
       "current": "rgw/expect.MultisiteDataSync",
       "kind": "type",
@@ -110,6 +156,150 @@
       "current": "rgw/expect.MultisiteDataSyncState",
       "kind": "type",
       "proposed": "rgw/expect.MultisiteDataSyncState",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.MultisiteMetadataSync",
+      "kind": "type",
+      "proposed": "rgw/expect.MultisiteMetadataSync",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.MultisiteMetadataSync.Evaluate",
+      "kind": "method",
+      "signature": "func(observed multisite.SyncStatus) (MultisiteMetadataSyncEvaluation, error)",
+      "receiver": "MultisiteMetadataSync",
+      "proposed": "rgw/expect.MultisiteMetadataSync.Evaluate",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.MultisiteMetadataSyncEvaluation",
+      "kind": "type",
+      "proposed": "rgw/expect.MultisiteMetadataSyncEvaluation",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.MultisiteMetadataSyncEvaluation.String",
+      "kind": "method",
+      "signature": "func() string",
+      "receiver": "MultisiteMetadataSyncEvaluation",
+      "proposed": "rgw/expect.MultisiteMetadataSyncEvaluation.String",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.MultisiteSyncMismatch",
+      "kind": "type",
+      "proposed": "rgw/expect.MultisiteSyncMismatch",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.MultisiteSyncMismatch.String",
+      "kind": "method",
+      "signature": "func() string",
+      "receiver": "MultisiteSyncMismatch",
+      "proposed": "rgw/expect.MultisiteSyncMismatch.String",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.MultisiteSyncMismatchBehind",
+      "kind": "const",
+      "proposed": "rgw/expect.MultisiteSyncMismatchBehind",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.MultisiteSyncMismatchBucket",
+      "kind": "const",
+      "proposed": "rgw/expect.MultisiteSyncMismatchBucket",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.MultisiteSyncMismatchCaughtUp",
+      "kind": "const",
+      "proposed": "rgw/expect.MultisiteSyncMismatchCaughtUp",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.MultisiteSyncMismatchIncremental",
+      "kind": "const",
+      "proposed": "rgw/expect.MultisiteSyncMismatchIncremental",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.MultisiteSyncMismatchInstance",
+      "kind": "const",
+      "proposed": "rgw/expect.MultisiteSyncMismatchInstance",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.MultisiteSyncMismatchPeriod",
+      "kind": "const",
+      "proposed": "rgw/expect.MultisiteSyncMismatchPeriod",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.MultisiteSyncMismatchPeriodEpoch",
+      "kind": "const",
+      "proposed": "rgw/expect.MultisiteSyncMismatchPeriodEpoch",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.MultisiteSyncMismatchRealm",
+      "kind": "const",
+      "proposed": "rgw/expect.MultisiteSyncMismatchRealm",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.MultisiteSyncMismatchRealmEpoch",
+      "kind": "const",
+      "proposed": "rgw/expect.MultisiteSyncMismatchRealmEpoch",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.MultisiteSyncMismatchReason",
+      "kind": "type",
+      "proposed": "rgw/expect.MultisiteSyncMismatchReason",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.MultisiteSyncMismatchRole",
+      "kind": "const",
+      "proposed": "rgw/expect.MultisiteSyncMismatchRole",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.MultisiteSyncMismatchShards",
+      "kind": "const",
+      "proposed": "rgw/expect.MultisiteSyncMismatchShards",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.MultisiteSyncMismatchState",
+      "kind": "const",
+      "proposed": "rgw/expect.MultisiteSyncMismatchState",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.MultisiteSyncMismatchTenant",
+      "kind": "const",
+      "proposed": "rgw/expect.MultisiteSyncMismatchTenant",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.MultisiteSyncMismatchZone",
+      "kind": "const",
+      "proposed": "rgw/expect.MultisiteSyncMismatchZone",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.MultisiteSyncMismatchZoneID",
+      "kind": "const",
+      "proposed": "rgw/expect.MultisiteSyncMismatchZoneID",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.MultisiteSyncMismatchZonegroup",
+      "kind": "const",
+      "proposed": "rgw/expect.MultisiteSyncMismatchZonegroup",
       "decision": "baseline"
     },
     {

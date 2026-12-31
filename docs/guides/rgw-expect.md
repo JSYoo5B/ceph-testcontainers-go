@@ -2,7 +2,7 @@
 
 Import `github.com/JSYoo5B/ceph-testcontainers-go/rgw/expect` alongside `rgw`
 or `rgw/multisite` when a test wants a precise verdict on a storage
-accounting or multisite data sync observation it already captured, with an
+accounting or multisite sync observation it already captured, with an
 explanation of each mismatch. Gateways need nothing from this package to run,
 and a test that only runs or observes them can ignore it. Packages `rgw` and
 `rgw/multisite` do not import it, so a test that uses only them does not
@@ -93,7 +93,88 @@ if !fromA.Matched || !fromB.Matched {
 }
 ```
 
-The two reads are taken one after the other, so they are not one atomic state
-of both zones. Metadata sync is not compared; assert `SyncStatus.Metadata`
-separately. Neither state proves that a particular object arrived or is
-missing: compare the S3 payloads.
+The two reads are taken one after the other, so they cannot establish an atomic state of both zones.
+Use `MultisiteMetadataSync` to check metadata separately.
+Compare the S3 payloads to verify object replication.
+
+## Check a secondary and a bucket pair across a disruption
+
+Keep the successful observation itself as the baseline.
+Copying its exported fields or round-tripping it through JSON loses the private epoch returned by `PeriodEpoch()`.
+A same-master commit can advance that epoch while the period ID and realm epoch stay fixed.
+Both expectations compare the captured version, realm, zonegroup and native zone identity before checking progress.
+
+Check the error on every read and wait, including the baseline.
+A failed read may already contain the period epoch, and a failed wait can return an earlier complete observation.
+Neither is fresh evidence.
+For either watch, check that the events channel is open and use only a successful event's non-nil `Payload`.
+A gap says nothing about progress.
+
+### Metadata before writing
+
+Keep a baseline for the intended secondary and compare it with a fresh read after creating a bucket on the master.
+
+```golang
+before, err := fixture.WaitSyncReady(ctx, "b")
+if err != nil {
+	t.Fatal(err)
+}
+want := expect.MultisiteMetadataSync{Zone: "b", Baseline: before}
+// Create the bucket on the metadata master here.
+current, err := fixture.WaitSyncReady(ctx, "b")
+if err != nil {
+	t.Fatal(err)
+}
+result, err := want.Evaluate(current)
+if err != nil || !result.Matched {
+	t.Fatal(result, err)
+}
+```
+
+A metadata master can report caught up with zero shards.
+The secondary must report its own committed period ID and realm epoch, state `sync`, a positive set of entirely incremental shards and a positive native verdict.
+The same check works on a combined `SyncStatus` while a data peer lags.
+A false verdict alone cannot identify a backlog.
+Use the client to check the bucket, its properties, retention rules and enforcement separately.
+
+### Bucket lag and recovery
+
+Select the direction explicitly and keep both bucket instances from the original checkpoint.
+Stop the receiving gateway after capturing `before`, then write objects at the source.
+
+```golang
+before, err := group.WaitBucketSyncReady(ctx, "selected", "a", "b")
+if err != nil {
+	t.Fatal(err)
+}
+want := expect.MultisiteBucketSync{
+	Source: "a", Zone: "b", Baseline: before, State: expect.MultisiteBucketSyncBehind,
+}
+// Stop the receiver and write at the source here.
+sample, err := group.BucketSyncStatus(ctx, "selected", "a", "b")
+if err != nil {
+	t.Fatal(err)
+}
+lag, err := want.Evaluate(sample)
+if err != nil || !lag.Matched {
+	t.Fatal(lag, err)
+}
+// Restart the receiver before waiting for recovery.
+after, err := group.WaitBucketSyncReady(ctx, "selected", "a", "b")
+if err != nil {
+	t.Fatal(err)
+}
+want.State = expect.MultisiteBucketSyncCaughtUp
+recovery, err := want.Evaluate(after)
+if err != nil || !recovery.Matched {
+	t.Fatal(recovery, err)
+}
+```
+
+Each endpoint keeps its own tenant, name and native instance, including translated bucket names.
+Both conditions require incremental sync with a positive shard count.
+Lag requires a positive number of behind shards without a catch-up verdict.
+Recovery requires zero behind shards and a positive verdict.
+RGW counts distinct behind shards across matching comparisons, so a source error can coexist with lag and prevents either match.
+Bucket policy can change within a committed period.
+Verify the selected pipe and filter separately, and compare destination bytes through S3.

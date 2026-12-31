@@ -1,8 +1,11 @@
 package expect_test
 
 import (
+	"context"
+	"errors"
 	"fmt"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/expect"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/multisite"
@@ -57,4 +60,49 @@ func ExampleMultisiteDataSync_Evaluate() {
 	// Output:
 	// data sync of zone b from a want behind (observed 128 shards: 128 incremental, 0 full, 3 behind, 0 recovering): match
 	// data sync of zone a from b want caught-up (observed 128 shards: 128 incremental, 0 full, 1 behind, 0 recovering): caught-up: want true, observed false; behind-shards: want 0, observed 1
+}
+
+// A wait for data can time out with an earlier sample whose metadata was
+// current. Return the wait error before evaluating the secondary. Keep the
+// actual baseline value, since exported fields alone lose the period epoch.
+func ExampleMultisiteMetadataSync_Evaluate() {
+	check := func(baseline, sample multisite.SyncStatus, waitErr error) (bool, error) {
+		if waitErr != nil {
+			return false, waitErr
+		}
+		want := expect.MultisiteMetadataSync{Zone: "b", Baseline: baseline}
+		result, err := want.Evaluate(sample)
+		return result.Matched, err
+	}
+	fields := multisite.SyncStatus{
+		RealmID: "realm", ZonegroupID: "group", Zone: "b", ZoneID: "zone-b", PeriodID: "period", RealmEpoch: 1,
+		Metadata: multisite.MetadataSyncStatus{State: "sync", PeriodID: "period", RealmEpoch: 1, Shards: 2, IncrementalShards: 2, CaughtUp: true},
+	}
+	matched, err := check(fields, fields, context.DeadlineExceeded)
+	fmt.Println(matched, err)
+	matched, err = check(fields, fields, nil)
+	fmt.Println(matched, errors.Is(err, ceph.ErrInvalidRequest))
+	// Output:
+	// false context deadline exceeded
+	// false true
+}
+
+// A watch gap has no checkpoint. Only a successful payload can show that the
+// original pair has fallen behind.
+func ExampleMultisiteBucketSync_Evaluate() {
+	check := func(baseline multisite.BucketSyncStatus, event multisite.BucketSyncWatchEvent) (bool, error) {
+		if event.Err != nil {
+			return false, event.Err
+		}
+		if event.Payload == nil {
+			return false, errors.New("no checkpoint")
+		}
+		want := expect.MultisiteBucketSync{Zone: "b", Source: "a", Baseline: baseline, State: expect.MultisiteBucketSyncBehind}
+		result, err := want.Evaluate(*event.Payload)
+		return result.Matched, err
+	}
+	gap := multisite.BucketSyncWatchEvent{Kind: ceph.WatchGap, Err: context.DeadlineExceeded}
+	fmt.Println(check(multisite.BucketSyncStatus{}, gap))
+	// Output:
+	// false context deadline exceeded
 }
