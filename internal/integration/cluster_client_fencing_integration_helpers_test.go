@@ -34,10 +34,14 @@ func runClientFencing(t *testing.T, host bool) {
 	}
 	const other = "192.0.2.245:0/9999"
 	harness.CephCommand(t, ctx, cluster, "osd", "blocklist", "add", other, "300")
-	harness.CephCommand(t, ctx, cluster, "osd", "blocklist", "range", "add", "198.51.100.0/24", "300")
+	ranges, unrelated := 0, "entry"
+	if harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityBlocklistRange) {
+		harness.CephCommand(t, ctx, cluster, "osd", "blocklist", "range", "add", "198.51.100.0/24", "300")
+		ranges, unrelated = 1, "entry and range"
+	}
 	prior, err := harness.ObserveCluster(cluster).BlocklistEntries(ctx)
-	if err != nil || len(prior) != 2 {
-		t.Fatalf("native entries and ranges: %+v %v", prior, err)
+	if err != nil || len(prior) != 1+ranges || prior[0].Range || prior[0].Address != other || ranges == 1 && !prior[1].Range {
+		t.Fatalf("native entries and ranges: %+v %v; want %s and %d ranges", prior, err, other, ranges)
 	}
 	existing, err := override.AddBlocklist(ctx, cluster, other, time.Minute)
 	if err == nil || existing == nil {
@@ -146,7 +150,7 @@ func runClientFencing(t *testing.T, host bool) {
 	}
 	fencingPhase(t, ctx, client, "finish")
 	_ = fencingWait(t, ctx, client, "finish")
-	t.Log("native librados: exact nonzero nonce fenced one of two clients on the same host; ESHUTDOWN, unaffected second client, fresh nonce recovery, explicit restore and natural TTL expiry, unrelated entries/ranges preserved")
+	t.Logf("native librados: exact nonzero nonce fenced one of two clients on the same host; ESHUTDOWN, unaffected second client, fresh nonce recovery, explicit restore and natural TTL expiry, unrelated %s preserved", unrelated)
 	t.Logf("BLOCKLIST_STATUS held until %s: unchanged; expired from %s: absent", held.OriginalUntil, expired.OriginalUntil)
 }
 
@@ -167,7 +171,7 @@ func fencingEntry(t *testing.T, ctx context.Context, cluster *ceph.Container, ha
 }
 
 // fencingListed reads the exact address from the CLI's own listing: a JSON
-// array of entries, followed by one of ranges.
+// array of entries, followed by one of ranges where Ceph supports them.
 func fencingListed(t *testing.T, ctx context.Context, cluster *ceph.Container, address string) (time.Time, bool) {
 	t.Helper()
 	out, err := cluster.Ceph(ctx, "osd", "blocklist", "ls", "--format", "json")

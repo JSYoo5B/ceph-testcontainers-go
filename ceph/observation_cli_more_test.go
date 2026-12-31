@@ -61,13 +61,23 @@ func TestReadBlocklistEntriesCommandAndDecode(t *testing.T) {
 	}
 }
 
+// Quincy 17.2.0 has no ranges and lists only the array of exact entries.
+func TestReadBlocklistEntriesWithoutRanges(t *testing.T) {
+	reply := `[{"addr":"10.0.0.2:0/123","until":"2026-01-02T03:04:05.123456+0000"}]`
+	cli := &fakeCLI{replies: map[string][]byte{blocklistCmd: []byte(reply)}}
+	got, err := readBlocklistEntries(context.Background(), cli.run)
+	if err != nil || len(got) != 1 || got[0].Range || got[0].Address != "10.0.0.2:0/123" {
+		t.Fatalf("entries = %+v, %v", got, err)
+	}
+}
+
 func TestReadBlocklistEntriesErrors(t *testing.T) {
 	boom := errors.New("boom")
 	cli := &fakeCLI{errs: map[string]error{blocklistCmd: boom}}
 	if got, err := readBlocklistEntries(context.Background(), cli.run); got != nil || err != boom {
 		t.Fatalf("command error = %v, %v", got, err)
 	}
-	// A reply with no array, or only one, is evidence of nothing.
+	// A reply with no array is evidence of nothing.
 	for name, reply := range map[string]string{"empty": ``, "null": `null`, "malformed": `[{`} {
 		cli := &fakeCLI{replies: map[string][]byte{blocklistCmd: []byte(reply)}}
 		if got, err := readBlocklistEntries(context.Background(), cli.run); got != nil || err == nil {

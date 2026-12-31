@@ -49,6 +49,11 @@ const (
 	// epoch. A connectivity election can then repeat without end.
 	CapabilityMONRankRemoval capabilityID = "MON connection scores after a rank removal"
 
+	// CapabilityBlocklistRange blocklists a CIDR range of client addresses,
+	// which Quincy has from 17.2.1 on. The 17.2.0 MON refuses the command and
+	// lists exact entries only.
+	CapabilityBlocklistRange capabilityID = "osd blocklist range"
+
 	// CapabilityPGUpmapPrimary selects a PG primary through the MON.
 	CapabilityPGUpmapPrimary capabilityID = "osd pg-upmap-primary"
 
@@ -314,6 +319,11 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 		ID:       CapabilityMONRankRemoval,
 		Releases: map[int]bool{19: true, 20: true, 21: true},
 		Observed: reefAll().quincyFrom(6),
+	},
+	CapabilityBlocklistRange: {
+		ID:       CapabilityBlocklistRange,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: reefAll().quincyFrom(1),
 	},
 	CapabilityPGUpmapPrimary: {
 		ID:       CapabilityPGUpmapPrimary,

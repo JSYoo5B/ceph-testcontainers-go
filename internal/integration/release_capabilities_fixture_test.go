@@ -31,6 +31,7 @@ func TestReleaseCapabilityTable(t *testing.T) {
 			// Capabilities that arrived within the Quincy series.
 			first := map[string]int{
 				string(harness.CapabilityCephFSGroupInfo):            4,
+				string(harness.CapabilityBlocklistRange):             1,
 				string(harness.CapabilityCephFSCustomMetadata):       1,
 				string(harness.CapabilityCephFSCloneFailure):         1,
 				string(harness.CapabilityCephFSScheduleMonths):       8,
