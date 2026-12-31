@@ -16,6 +16,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
 	cephfsmirror "github.com/JSYoo5B/ceph-testcontainers-go/cephfs/mirror"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusteraccess"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
@@ -49,6 +50,10 @@ type mirrorTopology struct {
 	mirror                          *cephfsmirror.Container
 }
 
+func mirrorTopologyDirectories() []string {
+	return []string{"/daemon-a", "/daemon-b", "/daemon-c", "/daemon-d"}
+}
+
 func newMirrorTopology(t *testing.T, ctx context.Context, host bool) (*mirrorTopology, []*cephfsmirror.Daemon, map[string]cephfsmirror.Snapshot) {
 	t.Helper()
 	opts := []testcontainers.ContainerCustomizer{ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1))}
@@ -75,7 +80,7 @@ func newMirrorTopology(t *testing.T, ctx context.Context, host bool) (*mirrorTop
 			t.Fatal(err)
 		}
 	}
-	directories := []string{"/daemon-a", "/daemon-b", "/daemon-c", "/daemon-d"}
+	directories := mirrorTopologyDirectories()
 
 	f := &mirrorTopology{
 		source: source, destination: destination,
@@ -474,25 +479,60 @@ func cephFSObserveMirrorDaemonAssignments(ctx context.Context, source *ceph.Cont
 	return owners, string(distributionData), nil
 }
 
+// Keep the last completed observation of each directory even when a later
+// mount, read or shutdown stalls. Only one complete probe can prove delivery.
+type daemonSnapshotEvidence struct {
+	attempt   int
+	completed map[string]string
+	lastProbe string
+	lastError error
+}
+
+func (e *daemonSnapshotEvidence) observe(report supervised.Report, err error) bool {
+	e.attempt++
+	e.lastError = err
+	if err != nil {
+		return false
+	}
+	e.lastProbe = fmt.Sprintf("attempt %d exit=%d timeout=%t stdout=%q stderr=%q", e.attempt, report.ExitCode, report.TimedOut, report.Stdout, report.Stderr)
+	if e.completed == nil {
+		e.completed = make(map[string]string)
+	}
+	directories := mirrorTopologyDirectories()
+	matched := make(map[string]bool)
+	valid := true
+	for line := range strings.SplitSeq(string(report.Stdout), "\n") {
+		dir, result, ok := strings.Cut(line, " ")
+		if !ok || !slices.Contains(directories, dir) || result == "reading" {
+			continue
+		}
+		e.completed[dir] = fmt.Sprintf("attempt %d: %s", e.attempt, result)
+		valid = valid && result == "matched" && !matched[dir]
+		matched[dir] = true
+	}
+	return valid && !report.TimedOut && !report.StdoutTruncated && report.ExitCode == 0 && len(matched) == len(directories)
+}
+
 func CephFSWaitForDaemonSnapshots(t *testing.T, ctx context.Context, client testcontainers.Container, filesystem, snapshot string) {
 	t.Helper()
 	waitCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
-	last := ""
+	var evidence daemonSnapshotEvidence
 	for {
-		code, reader, err := client.Exec(waitCtx, []string{"python3", "/tmp/cephfs-mirror-daemons.py", filesystem, "verify", snapshot}, tcexec.Multiplexed())
-		if err == nil {
-			output, readErr := io.ReadAll(reader)
-			last = string(output)
-			if readErr == nil && code == 0 {
-				return
-			}
-		} else {
-			last = err.Error()
+		// A supervised timeout returns the progress flushed before a stalled
+		// read. Docker Exec alone discards its output on cancellation.
+		report, err := supervised.RunWithExecCushion(waitCtx, client, "verify CephFS mirror snapshots", 45*time.Second, 2*time.Second, 4096, 4096,
+			"python3", "/tmp/cephfs-mirror-daemons.py", filesystem, "verify", snapshot)
+		if _, unconfirmed := supervised.Unconfirmed(err); unconfirmed {
+			t.Fatalf("cannot confirm snapshot probe stopped: %v; last completed per directory=%v", err, evidence.completed)
+		}
+		if evidence.observe(report, err) {
+			return
 		}
 		select {
 		case <-waitCtx.Done():
-			t.Fatalf("CephFS daemon snapshot %s did not deliver four directories' exact bytes: %s", snapshot, last)
+			t.Fatalf("CephFS daemon snapshot %s did not deliver four directories' exact bytes: %v after %d attempts; last completed per directory=%v; last probe=%s; exec=%v",
+				snapshot, waitCtx.Err(), evidence.attempt, evidence.completed, evidence.lastProbe, evidence.lastError)
 		case <-time.After(time.Second):
 		}
 	}
@@ -522,6 +562,8 @@ import sys
 filesystem, phase, *args = sys.argv[1:]
 fs = cephfs.LibCephFS(conffile='/etc/ceph/ceph.conf', auth_id='admin')
 fs.conf_set('client_mount_timeout', '30')
+if phase == 'verify':
+    print('mounting', flush=True)
 fs.mount(filesystem_name=filesystem.encode())
 directories = ['/daemon-a', '/daemon-b', '/daemon-c', '/daemon-d']
 def payload(directory):
@@ -557,16 +599,33 @@ try:
                 fs.sync_fs()
                 fs.mkdir(path, 0o755)
             elif phase == 'verify':
+                print(directory, 'reading', flush=True)
                 try:
                     fd = fs.open(path + b'/payload', os.O_RDONLY)
                     try:
                         expected = payload(directory)
-                        actual = fs.read(fd, 0, len(expected) + 1)
+                        actual = bytearray()
+                        while len(actual) <= len(expected):
+                            chunk = fs.read(fd, len(actual), len(expected) + 1 - len(actual))
+                            if not chunk:
+                                break
+                            actual.extend(chunk)
                     finally:
                         fs.close(fd)
-                    result = 'matched' if actual == expected else 'byte mismatch'
+                    result = 'matched'
+                    if actual != expected:
+                        offset = next((i for i, pair in enumerate(zip(actual, expected)) if pair[0] != pair[1]), min(len(actual), len(expected)))
+                        result = 'byte mismatch at %d (expected %d bytes, read %d)' % (offset, len(expected), len(actual))
+                except cephfs.ObjectNotFound:
+                    try:
+                        fs.stat(path)
+                        result = 'missing payload'
+                    except cephfs.ObjectNotFound:
+                        result = 'missing snapshot'
+                    except cephfs.Error as error:
+                        result = 'missing payload, snapshot stat failed: ' + str(error)
                 except cephfs.Error as error:
-                    result = "read failed: " + str(error)
+                    result = 'read failed: ' + str(error)
                 print(directory, result, flush=True)
                 if result != 'matched':
                     failures.append(directory)
@@ -580,7 +639,7 @@ try:
                 raise AssertionError('unknown phase: ' + phase)
         if failures:
             raise AssertionError('missing or wrong payloads: ' + repr(failures))
-        print(phase + ' ' + snapshot + ': four directory snapshots checked')
+        print(phase + ' ' + snapshot + ': four directory snapshots checked', flush=True)
 finally:
     fs.shutdown()
 `
