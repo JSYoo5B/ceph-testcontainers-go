@@ -160,6 +160,15 @@ func (d document) zones() ceph.ZoneConfig {
 	return c
 }
 
+// An empty name still selects stretch mode, so Run refuses it.
+func (c clusterInput) zones() ceph.ZoneConfig {
+	z := c.document.zones()
+	if c.stretchMode != nil {
+		z = z.WithStretchMode(*c.stretchMode)
+	}
+	return z
+}
+
 func (s storage) config() ceph.OSDStorage {
 	var c ceph.OSDStorage
 	if s.Volume != nil {

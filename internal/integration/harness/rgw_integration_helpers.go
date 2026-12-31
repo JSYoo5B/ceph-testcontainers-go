@@ -17,6 +17,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/placement"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
@@ -198,6 +201,28 @@ func RequireRGWUserPlacementDenied(t *testing.T, body []byte) {
 	if xml.Unmarshal(body, &result) != nil || result.Code != "AccessDenied" {
 		t.Fatalf("restricted placement denial has unexpected code %q", result.Code)
 	}
+}
+
+// CreateSeparateHeadPlacement creates config with inline data disabled. A
+// release without that setting must refuse it before any change, so the same
+// name is then created with the release's own inline policy.
+func CreateSeparateHeadPlacement(t *testing.T, ctx context.Context, cluster *ceph.Container, gateway *rgw.Gateway, config placement.Config) *placement.Placement {
+	t.Helper()
+	config.InlineData = new(false)
+	supported := CapabilitySupported(t, ctx, cluster, CapabilityRGWPlacementInlineData)
+	target, err := placement.Create(ctx, gateway, config)
+	if !supported {
+		if target != nil {
+			t.Fatalf("refused inline data policy returned %v", target)
+		}
+		_ = RequireCapabilityRefused(t, err, cluster, CapabilityRGWPlacementInlineData, "inline data")
+		config.InlineData = nil
+		target, err = placement.Create(ctx, gateway, config)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return target
 }
 
 func RGWPlacementPoolPayload(t *testing.T, ctx context.Context, control testcontainers.Container, pool, class string, payload []byte) {

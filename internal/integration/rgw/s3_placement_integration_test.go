@@ -63,10 +63,16 @@ func TestRGWPlacementNonDefaultRealm(t *testing.T) {
 			create = append(create, "--default")
 		}
 		group, zone := []string{"--rgw-zonegroup", realm + "-group"}, []string{"--rgw-zone", realm + "-zone"}
+		var created struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal([]byte(native(setup, create...)), &created); err != nil || created.ID == "" {
+			t.Fatalf("realm create returned no ID: %v", err)
+		}
 		for _, command := range [][]string{
-			create,
 			slices.Concat([]string{"zonegroup", "create", "--rgw-realm", realm, "--master", "--default"}, group),
-			slices.Concat([]string{"zone", "create", "--rgw-realm", realm, "--master", "--default"}, group, zone),
+			// Quincy stores an empty realm ID in a zone created by realm name alone.
+			slices.Concat([]string{"zone", "create", "--rgw-realm", realm, "--realm-id", created.ID, "--master", "--default"}, group, zone),
 			slices.Concat([]string{"period", "update", "--commit", "--rgw-realm", realm}, group, zone),
 		} {
 			native(setup, command...)

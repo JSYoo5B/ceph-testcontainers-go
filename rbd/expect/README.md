@@ -1,6 +1,6 @@
 # rbd/expect
 
-Compare observed image clients, mirror receivers and replay state with the conditions your test expects.
+Compare observed image clients, mirror receivers, replay state and mirror snapshot copies with the conditions your test expects.
 
 [Checking RBD state](../../docs/guides/rbd-expect.md) · [API reference](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/rbd/expect)
 

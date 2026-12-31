@@ -20,6 +20,25 @@ requested profile. `Identity` and `Tables` are separately observed native state;
 `PendingStep` means completion remains unconfirmed. Inspect that state and retry
 `Restore` after an uncertain operation instead of replaying `Apply`.
 
+`Status.Live` names the profile of the live kernel table: the recorded linear
+table, a delay with its observed duration, or EIO. It matches the whole table
+against this backend's own device and full sector range, so the same target on
+another device is unconfirmed. After a failed `Apply` it can differ from
+`Requested`, which then names a profile that never became active. Check both
+`Kind` and `Settled`:
+
+```golang
+status, err := backend.Status(ctx)
+if err != nil || !status.Live.Settled || status.Live.Kind != blockio.LiveDelay || status.Live.Delay != want {
+	t.Fatalf("live profile: %+v, %v", status.Live, err)
+}
+```
+
+`Settled` is false while the mapping is suspended, a table is staged, a step is
+pending or someone else changed the table; `Reason` says which. After
+`Restore`, a settled `LiveLinear` confirms the restored table. A released
+backend has no live profile, so read it before `Terminate`.
+
 `Restore` restores the recorded linear table. It does not restart an OSD that
 exited, prove recovery or recover acknowledged bytes. An EIO fault can abort the
 OSD; clients may observe bounded timeouts rather than an EIO response. Restart

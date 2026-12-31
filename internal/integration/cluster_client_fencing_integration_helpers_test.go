@@ -1,8 +1,10 @@
 package integration_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"slices"
 	"strings"
@@ -69,6 +71,8 @@ func runClientFencing(t *testing.T, host bool) {
 	if status.ReturnCode != -108 || !status.OtherClientOK {
 		t.Fatalf("native ESHUTDOWN/other session proof: %+v", status)
 	}
+	// Map evidence, apart from the client's own rejection above.
+	held := fencingEntry(t, ctx, cluster, change, override.BlocklistEntryUnchanged)
 	copy := *change
 	if err := copy.Restore(ctx); err != nil {
 		t.Fatal(err)
@@ -79,6 +83,9 @@ func runClientFencing(t *testing.T, host bool) {
 	after, err := harness.ObserveCluster(cluster).BlocklistEntries(ctx)
 	if err != nil || !slices.Equal(prior, after) {
 		t.Fatal("restoration changed an unrelated exact entry or range")
+	}
+	if _, err := change.Status(ctx); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("a restored handle still reported an entry: %v", err)
 	}
 	fencingPhase(t, ctx, client, "restored")
 	status = fencingWait(t, ctx, client, "restored")
@@ -101,6 +108,7 @@ func runClientFencing(t *testing.T, host bool) {
 	if status.ReturnCode != -108 || !status.OtherClientOK {
 		t.Fatalf("TTL fence proof: %+v", status)
 	}
+	fencingEntry(t, ctx, cluster, expires, override.BlocklistEntryUnchanged)
 	deadline := time.Now().Add(40 * time.Second)
 	for {
 		entries, err := harness.ObserveCluster(cluster).BlocklistEntries(ctx)
@@ -119,6 +127,7 @@ func runClientFencing(t *testing.T, host bool) {
 		case <-time.After(time.Second):
 		}
 	}
+	expired := fencingEntry(t, ctx, cluster, expires, override.BlocklistEntryAbsent)
 	if err := expires.Restore(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -131,9 +140,110 @@ func runClientFencing(t *testing.T, host bool) {
 	if err != nil || !slices.Equal(prior, final) {
 		t.Fatal("TTL reconciliation changed another native entry")
 	}
+	fencingOutsideRenewal(t, ctx, cluster)
+	if final, err = harness.ObserveCluster(cluster).BlocklistEntries(ctx); err != nil || !slices.Equal(prior, final) {
+		t.Fatal("the outside renewal control left another native entry")
+	}
 	fencingPhase(t, ctx, client, "finish")
 	_ = fencingWait(t, ctx, client, "finish")
 	t.Log("native librados: exact nonzero nonce fenced one of two clients on the same host; ESHUTDOWN, unaffected second client, fresh nonce recovery, explicit restore and natural TTL expiry, unrelated entries/ranges preserved")
+	t.Logf("BLOCKLIST_STATUS held until %s: unchanged; expired from %s: absent", held.OriginalUntil, expired.OriginalUntil)
+}
+
+// fencingEntry requires state from the handle, and the same answer from the
+// native listing that the CLI prints, which does not pass through the handle.
+func fencingEntry(t *testing.T, ctx context.Context, cluster *ceph.Container, handle *override.BlocklistHandle, state override.BlocklistEntryState) override.BlocklistStatus {
+	t.Helper()
+	status, err := handle.Status(ctx)
+	if err != nil || status.State != state || status.OriginalUntil.IsZero() {
+		t.Fatalf("handle status %+v, %v; want %q", status, err, state)
+	}
+	until, listed := fencingListed(t, ctx, cluster, handle.Address())
+	if listed != (state != override.BlocklistEntryAbsent) || !until.Equal(status.CurrentUntil) ||
+		listed && until.Equal(status.OriginalUntil) != (state == override.BlocklistEntryUnchanged) {
+		t.Fatalf("native listing has the entry %t until %s; handle status %+v", listed, until, status)
+	}
+	return status
+}
+
+// fencingListed reads the exact address from the CLI's own listing: a JSON
+// array of entries, followed by one of ranges.
+func fencingListed(t *testing.T, ctx context.Context, cluster *ceph.Container, address string) (time.Time, bool) {
+	t.Helper()
+	out, err := cluster.Ceph(ctx, "osd", "blocklist", "ls", "--format", "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var entries []struct {
+		Address string `json:"addr"`
+		Until   string `json:"until"`
+	}
+	if err := json.NewDecoder(bytes.NewReader(out)).Decode(&entries); err != nil {
+		t.Fatalf("native blocklist %q: %v", out, err)
+	}
+	for _, entry := range entries {
+		if entry.Address != address {
+			continue
+		}
+		until, err := time.Parse("2006-01-02T15:04:05.999999-0700", entry.Until)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return until, true
+	}
+	return time.Time{}, false
+}
+
+// fencingOutsideRenewal renews a held entry behind its handle. No client uses
+// the address: this is map evidence only.
+func fencingOutsideRenewal(t *testing.T, ctx context.Context, cluster *ceph.Container) {
+	t.Helper()
+	const address = "192.0.2.246:0/4242"
+	handle, err := override.AddBlocklist(ctx, cluster, address, 2*time.Minute)
+	t.Cleanup(func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		// The renewed entry is the test's own. Remove it before the handle
+		// reconciles its absence.
+		if _, err := cluster.Ceph(cleanup, "osd", "blocklist", "rm", address); err != nil {
+			t.Log("remove the outside entry:", err)
+		}
+		if err := handle.Restore(cleanup); err != nil {
+			t.Error(err)
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fencingEntry(t, ctx, cluster, handle, override.BlocklistEntryUnchanged)
+	before, _ := fencingListed(t, ctx, cluster, address)
+	// The OSDMap keeps the first expiration of a listed address, so a second
+	// add alone renews nothing: the original entry must be removed first.
+	harness.CephCommand(t, ctx, cluster, "osd", "blocklist", "add", address, "600")
+	fencingEntry(t, ctx, cluster, handle, override.BlocklistEntryUnchanged)
+	harness.CephCommand(t, ctx, cluster, "osd", "blocklist", "rm", address)
+	harness.CephCommand(t, ctx, cluster, "osd", "blocklist", "add", address, "600")
+	// Establish the edit natively before the handle is asked about it.
+	renewed, listed := fencingListed(t, ctx, cluster, address)
+	if !listed || !renewed.After(before) {
+		t.Fatalf("the outside edit did not renew the entry: %s, then %s", before, renewed)
+	}
+	changed := fencingEntry(t, ctx, cluster, handle, override.BlocklistEntryChanged)
+	if !changed.OriginalUntil.Equal(before) || !changed.CurrentUntil.Equal(renewed) {
+		t.Fatalf("changed entry %+v, native %s then %s", changed, before, renewed)
+	}
+	if err := handle.Restore(ctx); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("Restore of a renewed entry: %v", err)
+	}
+	if survived, listed := fencingListed(t, ctx, cluster, address); !listed || !survived.Equal(renewed) {
+		t.Fatal("the refused Restore changed the outside entry")
+	}
+	harness.CephCommand(t, ctx, cluster, "osd", "blocklist", "rm", address)
+	fencingEntry(t, ctx, cluster, handle, override.BlocklistEntryAbsent)
+	if err := handle.Restore(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("BLOCKLIST_STATUS outside renewal from %s to %s: changed, Restore refused, entry kept; explicit removal: absent", before, renewed)
 }
 
 type fencingStatus struct {

@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "cephfs/snapschedule",
-  "count": 26,
+  "count": 30,
   "types": {
     "cephfs/snapschedule.Config": [
       "Config.Path field string",
@@ -24,6 +24,12 @@
       "LeaseWatchEvent.Sequence field uint64",
       "LeaseWatchEvent.Started field time.Time",
       "LeaseWatchEvent.Status field *Status"
+    ],
+    "cephfs/snapschedule.SnapshotListing": [
+      "SnapshotListing.FilesystemID field int64",
+      "SnapshotListing.Inode field uint64",
+      "SnapshotListing.Names field []string",
+      "SnapshotListing.Status field Status"
     ],
     "cephfs/snapschedule.Status": [
       "Status.Active field bool",

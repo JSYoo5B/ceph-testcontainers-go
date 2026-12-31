@@ -62,6 +62,126 @@ func TestImageClientsOwnerWatchesIgnoresCookie(t *testing.T) {
 	}
 }
 
+// The watch that the lock names is one record: its address, cookie and client
+// may not come from different watchers.
+func TestImageClientsOwnerWatchInstance(t *testing.T) {
+	const want = ownerAddress + " client.4102 cookie=92"
+	watch := func(address string, client, cookie uint64) rbd.ImageWatcher {
+		return rbd.ImageWatcher{Address: address, ClientID: client, Cookie: cookie}
+	}
+	owner := watch(ownerAddress, 4102, 92)
+	for name, test := range map[string]struct {
+		watchers []rbd.ImageWatcher
+		observed string // empty for a match
+		legacy   bool   // OwnerWatches alone matches
+	}{
+		"only the owner":        {watchers: []rbd.ImageWatcher{owner}, legacy: true},
+		"beside another client": {watchers: []rbd.ImageWatcher{watch(otherAddress, 4103, 93), owner}, legacy: true},
+		"beside another handle": {watchers: []rbd.ImageWatcher{watch(ownerAddress, 4102, 91), owner}, legacy: true},
+		"beside its cookie at another address": {
+			watchers: []rbd.ImageWatcher{owner, watch(otherAddress, 4103, 92)}, legacy: true,
+		},
+		"stale cookie at the address": {
+			watchers: []rbd.ImageWatcher{watch(ownerAddress, 4102, 91)},
+			observed: ownerAddress + " client.4102 cookie=91", legacy: true,
+		},
+		"cookie at another address": {
+			watchers: []rbd.ImageWatcher{watch(formerAddress, 4102, 92)},
+			observed: formerAddress + " client.4102 cookie=92",
+		},
+		"same host and port, another nonce": {
+			watchers: []rbd.ImageWatcher{watch("10.0.0.2:0/2002", 4102, 92)},
+			observed: "10.0.0.2:0/2002 client.4102 cookie=92",
+		},
+		"address and cookie on two records": {
+			watchers: []rbd.ImageWatcher{watch(ownerAddress, 4102, 91), watch(formerAddress, 4101, 92)},
+			observed: ownerAddress + " client.4102 cookie=91, " + formerAddress + " client.4101 cookie=92", legacy: true,
+		},
+		"another client": {
+			watchers: []rbd.ImageWatcher{watch(ownerAddress, 4109, 92)},
+			observed: ownerAddress + " client.4109 cookie=92", legacy: true,
+		},
+		"no watcher": {observed: "none"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			observed := lockedImage()
+			observed.Watchers = test.watchers
+			for _, both := range []bool{false, true} {
+				got, err := ImageClients{Lock: ExclusiveLockHeld, OwnerWatchInstance: true, OwnerWatches: both}.Evaluate(observed)
+				if err != nil || got.Matched != (test.observed == "") {
+					t.Fatalf("owner-watches=%t: %+v %v", both, got, err)
+				}
+				if got.Matched {
+					continue
+				}
+				seen := test.observed
+				if len(test.watchers) == 0 {
+					seen = ""
+				}
+				if !slices.Equal(got.Mismatches, []ImageClientsMismatch{{Reason: ImageClientsMismatchOwnerWatchInstance, Want: want, Observed: seen}}) {
+					t.Fatalf("owner-watches=%t: %+v", both, got.Mismatches)
+				}
+				if s := got.String(); !strings.HasSuffix(s, " owner-watch-instance: owner-watch-instance: want "+want+" among watchers ["+seen+"]") {
+					t.Fatalf("summary: %q", s)
+				}
+			}
+			legacy, err := ImageClients{Lock: ExclusiveLockHeld, OwnerWatches: true}.Evaluate(observed)
+			if err != nil || legacy.Matched != test.legacy {
+				t.Fatalf("address only: %+v %v", legacy, err)
+			}
+		})
+	}
+}
+
+func TestImageClientsOwnerWatchInstanceNeedsAManagedOwner(t *testing.T) {
+	e := ImageClients{Lock: ExclusiveLockHeld, Owner: "client.4102", OwnerWatchInstance: true}
+	// The advisory lock "auto 93" names an existing watch, but nobody holds
+	// the managed lock.
+	advisory := lockedImage()
+	advisory.Locks = advisory.Locks[:1]
+	got, err := e.Evaluate(advisory)
+	if err != nil || !slices.Equal(got.Mismatches, []ImageClientsMismatch{{Reason: ImageClientsMismatchLock, Want: "held", Observed: "free"}}) {
+		t.Fatalf("advisory lock: %+v %v", got, err)
+	}
+	wrong := lockedImage()
+	wrong.Watchers = wrong.Watchers[:1]
+	e.Owner = "client.4101"
+	got, err = e.Evaluate(wrong)
+	if err != nil || !slices.Equal(got.Mismatches, []ImageClientsMismatch{{Reason: ImageClientsMismatchOwner, Want: "client.4101", Observed: "client.4102"}}) {
+		t.Fatalf("wrong owner: %+v %v", got, err)
+	}
+	// A locker that is not a numeric client leaves the client ID uncompared.
+	named := lockedImage()
+	named.Locks[1].Locker = "client.admin"
+	if got, err := (ImageClients{Lock: ExclusiveLockHeld, OwnerWatchInstance: true}).Evaluate(named); err != nil || !got.Matched {
+		t.Fatalf("locker without a client ID: %+v %v", got, err)
+	}
+}
+
+// Records that do not each identify one watch give the stricter check no
+// verdict. The address check does not read cookies and keeps its result.
+func TestImageClientsOwnerWatchInstanceRefusesUnidentifiedWatches(t *testing.T) {
+	for name, mutate := range map[string]func(*rbd.ImageClientStatus){
+		"no cookie": func(s *rbd.ImageClientStatus) { s.Watchers[0].Cookie = 0 },
+		"repeated":  func(s *rbd.ImageClientStatus) { s.Watchers = append(s.Watchers, s.Watchers[1]) },
+		"two owners": func(s *rbd.ImageClientStatus) {
+			w := s.Watchers[1]
+			w.ClientID = 4109
+			s.Watchers = append(s.Watchers, w)
+		},
+	} {
+		observed := lockedImage()
+		mutate(&observed)
+		got, err := ImageClients{Lock: ExclusiveLockHeld, OwnerWatchInstance: true}.Evaluate(observed)
+		if err == nil || errors.Is(err, ceph.ErrInvalidRequest) || got.Matched || len(got.Mismatches) != 0 {
+			t.Fatalf("%s: %+v %v", name, got, err)
+		}
+		if got, err := (ImageClients{Lock: ExclusiveLockHeld, OwnerWatches: true}).Evaluate(observed); err != nil || !got.Matched {
+			t.Fatalf("%s, address only: %+v %v", name, got, err)
+		}
+	}
+}
+
 func TestImageClientsReportsAWrongOwnerWithoutComparingItsWatch(t *testing.T) {
 	observed := lockedImage()
 	observed.Watchers = observed.Watchers[:1]
@@ -158,6 +278,9 @@ func TestImageClientsRefusesInvalidExpectations(t *testing.T) {
 		"empty departed":           {Departed: []string{""}},
 		"repeated departed":        {Departed: []string{formerAddress, formerAddress}},
 		"unwatched owner watch":    {Lock: ExclusiveLockHeld, OwnerWatches: true, Unwatched: true},
+		"instance without held":    {OwnerWatchInstance: true},
+		"instance with free lock":  {Lock: ExclusiveLockFree, OwnerWatchInstance: true},
+		"unwatched instance":       {Lock: ExclusiveLockHeld, OwnerWatchInstance: true, Unwatched: true},
 		"unwatched with departure": {Departed: []string{formerAddress}, Unwatched: true},
 	} {
 		if got, err := e.Evaluate(lockedImage()); !errors.Is(err, ceph.ErrInvalidRequest) || got.Matched || got.Observed.Watchers != nil {

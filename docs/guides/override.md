@@ -29,6 +29,8 @@ build test conditions; they are not a cluster administration tool. See
 4. **Observe** the cluster side with the read-only APIs that stay in `ceph`
    (`Observer.BlocklistEntries`, `Observer.OSDFlags`, `Observer.MGRModules`,
    `Observer.FullRatios`, `Observer.Configuration`, `Observer.HealthDetails`).
+   `BlocklistHandle.Status` tells the handle's own
+   [fence](fault-injection.md#fencing-a-client-session) from an outside renewal.
 5. **Restore** with the handle when the scenario needs the cluster back.
 
 ```golang

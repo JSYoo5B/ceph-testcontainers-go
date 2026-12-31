@@ -279,6 +279,7 @@ A restart or stop of the sampled daemon during the read is a change of the sourc
 `OSDContainer.EffectiveConfig` and `rgw.Gateway.EffectiveConfig` report a process change with `ceph.ErrSampleChanged` too, and `Observer.CRUSHHierarchy` reports an OSDMap epoch or OSD identity change with it.
 `MonitorContainer.LocalStatus` reports a monitor generation change with the same error.
 `cephfs.Filesystem.SubtreeAuthority` reports it when the directory or active MDS membership changes.
+`snapschedule.Lease.SnapshotListing` reports it when the schedule's state or the directory changes.
 A daemon that is not running when a counter read or `EffectiveConfig` starts is refused with `ceph.ErrInvalidRequest` and does not match `ceph.ErrSampleChanged`.
 `ceph.ErrCounterUnsupported` means the requested group has no distribution.
 On Ceph 19.2.7, 20.2.5 and 21.2.0, the MON's `mon` group appeared in

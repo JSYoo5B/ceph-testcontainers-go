@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "rbd/mirror",
-  "count": 103,
+  "count": 116,
   "types": {
     "rbd/mirror.Config": [
       "Config.DaemonCount field int",
@@ -131,6 +131,23 @@
       "ReceiverWatchEvent.Sequence field uint64",
       "ReceiverWatchEvent.Started field time.Time",
       "ReceiverWatchEvent.Status field ReceiverStatus"
+    ],
+    "rbd/mirror.SnapshotCheckpoint": [
+      "SnapshotCheckpoint.DestinationImageID field string",
+      "SnapshotCheckpoint.DestinationNamespace field string",
+      "SnapshotCheckpoint.GlobalID field string",
+      "SnapshotCheckpoint.Name field string",
+      "SnapshotCheckpoint.Pool field string",
+      "SnapshotCheckpoint.SnapshotID field uint64",
+      "SnapshotCheckpoint.SourceImageID field string",
+      "SnapshotCheckpoint.SourceMirrorUUID field string",
+      "SnapshotCheckpoint.SourceNamespace field string"
+    ],
+    "rbd/mirror.SnapshotCopy": [
+      "SnapshotCopy.Checkpoint field SnapshotCheckpoint",
+      "SnapshotCopy.Complete field *bool",
+      "SnapshotCopy.LocalID field uint64",
+      "SnapshotCopy.Unresolved field int"
     ],
     "rbd/mirror.TimingProfile": [
       "TimingProfile.JournalPolling field bool"

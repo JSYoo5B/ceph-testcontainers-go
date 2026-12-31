@@ -354,6 +354,17 @@ if err != nil {
 }
 ```
 
+A [fixture file](cluster.md#fixture-configuration-files) selects the same mode with `StretchMode` in its `ZoneConfig`.
+The value is again a MON name, here `c` in the zone `witness`.
+
+```yaml
+ZoneConfig:
+  Zones: [east, west, witness]
+  QuorumZone: witness
+  MonitorZones: [{Name: a, Zone: east}, {Name: b, Zone: west}, {Name: c, Zone: witness}]
+  StretchMode: c
+```
+
 Each data zone needs a MON and at least two OSD hosts under the cluster
 root. The larger site's OSD count can exceed the smaller site's by at most
 10% because the initial OSDs have equal weight. The third zone holds only

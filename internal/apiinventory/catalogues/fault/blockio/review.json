@@ -1,10 +1,10 @@
 {
   "schema": "ceph-api-naming-review/v2",
   "package": "fault/blockio",
-  "declarations_sha256": "a101c5b812c3d301447f5fdd012aa0c21e81c2a820f30fc375769898c819a4b2",
-  "members_sha256": "27edc49f60f604d8bfa94f931afbb01b2e66cfe84b68d293d4c6e74806ce6b6b",
-  "declarations": 21,
-  "members": 20,
+  "declarations_sha256": "b9d0eda30f075cd230af60160195b1f36263649727fa0735053cca6eb0aa907d",
+  "members_sha256": "e89ffb0000ba24095c14162eee6b83c5d67e1e0fbe57e46778a30e007756f2ac",
+  "declarations": 27,
+  "members": 25,
   "review": "api-naming.md",
   "page": "fault/blockio/README.md"
 }

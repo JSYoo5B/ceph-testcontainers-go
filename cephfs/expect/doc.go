@@ -27,6 +27,10 @@
 //
 // MirrorOwners does the same for the daemons that serve mirrored directories,
 // such as one survivor after an outage or both daemons after a rebalance.
+// ClientSessions checks that the original clients are open on the daemons that
+// hold the ranks after a takeover, SubtreeOwner that one rank owns a whole
+// directory, and SnapshotRetention that a snapshot schedule kept its newest
+// snapshots.
 //
 // Every Evaluate is pure: it reads only its arguments, performs no query,
 // wait or retry, and returns a result that shares no slice with them. A

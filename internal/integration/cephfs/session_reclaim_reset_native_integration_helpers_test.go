@@ -173,8 +173,8 @@ func reclaimNonce(t *testing.T) string {
 //  4. A fresh handle asks to RESET a UUID that no session carries and must get
 //     -ENOENT, with A and U untouched.
 //  5. A second fresh handle asks to reclaim A's UUID with flags 0, the
-//     state-preserving request. The MDS must refuse it with -EINVAL, and A's
-//     session and lock must still stand.
+//     state-preserving request. The MDS must refuse it with -EINVAL, or with
+//     -EOPNOTSUPP before 17.2.6, and A's session and lock must still stand.
 //  6. A third fresh handle RESETs A's UUID and must get 0. Before it mounts,
 //     A's session is gone, A's lock is free and U's session and lock stand.
 //  7. The same handle finishes the reclaim, takes over the former UUID,

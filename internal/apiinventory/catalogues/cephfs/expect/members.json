@@ -2,8 +2,32 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "cephfs/expect",
-  "count": 38,
+  "count": 78,
   "types": {
+    "cephfs/expect.ClientSession": [
+      "ClientSession.Address field string",
+      "ClientSession.ID field uint64",
+      "ClientSession.Rank field int"
+    ],
+    "cephfs/expect.ClientSessions": [
+      "ClientSessions.Holders field []session.RankHolder",
+      "ClientSessions.Open field []ClientSession"
+    ],
+    "cephfs/expect.ClientSessionsEvaluation": [
+      "ClientSessionsEvaluation.Expectation field ClientSessions",
+      "ClientSessionsEvaluation.Holders field []session.RankHolder",
+      "ClientSessionsEvaluation.Matched field bool",
+      "ClientSessionsEvaluation.Mismatches field []ClientSessionsMismatch",
+      "ClientSessionsEvaluation.Sequence field uint64",
+      "ClientSessionsEvaluation.Sessions field []session.Session"
+    ],
+    "cephfs/expect.ClientSessionsMismatch": [
+      "ClientSessionsMismatch.ClientID field uint64",
+      "ClientSessionsMismatch.Observed field string",
+      "ClientSessionsMismatch.Rank field int",
+      "ClientSessionsMismatch.Reason field ClientSessionsMismatchReason",
+      "ClientSessionsMismatch.Want field string"
+    ],
     "cephfs/expect.MDSDaemon": [
       "MDSDaemon.GID field uint64",
       "MDSDaemon.Name field string",
@@ -59,6 +83,42 @@
       "MirrorOwnersMismatch.Reason field MirrorOwnersMismatchReason",
       "MirrorOwnersMismatch.Target field string",
       "MirrorOwnersMismatch.Want field string"
+    ],
+    "cephfs/expect.SnapshotRetention": [
+      "SnapshotRetention.Count field int",
+      "SnapshotRetention.History field []snapschedule.Status"
+    ],
+    "cephfs/expect.SnapshotRetentionEvaluation": [
+      "SnapshotRetentionEvaluation.Creations field map[int]time.Time",
+      "SnapshotRetentionEvaluation.Expectation field SnapshotRetention",
+      "SnapshotRetentionEvaluation.Matched field bool",
+      "SnapshotRetentionEvaluation.Mismatches field []SnapshotRetentionMismatch",
+      "SnapshotRetentionEvaluation.Observed field snapschedule.SnapshotListing"
+    ],
+    "cephfs/expect.SnapshotRetentionMismatch": [
+      "SnapshotRetentionMismatch.Name field string",
+      "SnapshotRetentionMismatch.Observed field string",
+      "SnapshotRetentionMismatch.Reason field SnapshotRetentionMismatchReason",
+      "SnapshotRetentionMismatch.Want field string"
+    ],
+    "cephfs/expect.SubtreeOwner": [
+      "SubtreeOwner.FilesystemID field int64",
+      "SubtreeOwner.GID field uint64",
+      "SubtreeOwner.Inode field uint64",
+      "SubtreeOwner.Path field string",
+      "SubtreeOwner.Rank field int"
+    ],
+    "cephfs/expect.SubtreeOwnerEvaluation": [
+      "SubtreeOwnerEvaluation.Expectation field SubtreeOwner",
+      "SubtreeOwnerEvaluation.Matched field bool",
+      "SubtreeOwnerEvaluation.Mismatches field []SubtreeOwnerMismatch",
+      "SubtreeOwnerEvaluation.Observed field cephfs.SubtreeAuthority"
+    ],
+    "cephfs/expect.SubtreeOwnerMismatch": [
+      "SubtreeOwnerMismatch.Dirfrag field string",
+      "SubtreeOwnerMismatch.Observed field string",
+      "SubtreeOwnerMismatch.Reason field SubtreeOwnerMismatchReason",
+      "SubtreeOwnerMismatch.Want field string"
     ]
   }
 }

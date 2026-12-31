@@ -36,7 +36,7 @@ type clusterSettings struct {
 		MessengerPolicy                           *ceph.MessengerPolicy
 	}
 	ZoneConfig struct {
-		HelperImage, QuorumZone                            *string
+		HelperImage, QuorumZone, StretchMode               *string
 		Zones                                              []string
 		MonitorZones, ManagerZones, MDSZones, GatewayZones []ceph.DaemonZone
 	}
@@ -57,7 +57,7 @@ func setting(root, legacy, current string) string {
 	return root + "." + current
 }
 
-func (s clusterSettings) apply(d *document) error {
+func (s clusterSettings) apply(d *clusterInput) error {
 	d.Monitors = s.MonitorCount
 	if s.ManagerCount != nil || s.NoInitialManagers != nil {
 		d.Managers = &managers{Count: s.ManagerCount, None: s.NoInitialManagers}
@@ -77,6 +77,7 @@ func (s clusterSettings) apply(d *document) error {
 	d.Zones.HelperImage, d.Zones.QuorumZone, d.Zones.Names = z.HelperImage, z.QuorumZone, z.Zones
 	d.Zones.Monitors, d.Zones.Managers = z.MonitorZones, z.ManagerZones
 	d.Zones.MDS, d.Zones.Gateways = z.MDSZones, z.GatewayZones
+	d.stretchMode = z.StretchMode
 	d.ClockHelperImage, d.ClockMonitors = s.ClockConfig.HelperImage, s.ClockConfig.Monitors
 	d.Auth = s.AuthConfig
 	if s.RBD != nil {

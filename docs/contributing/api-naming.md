@@ -174,7 +174,9 @@ In v1, `ceph/expect` always compares `OSDs.Up`, `OSDs.In` and
 `OSDs{Select: baseline, In: true}` requires every selected OSD to be down
 and in. In `rbd/expect`, a false `MirrorImage.Replaying` requires only
 that `ReplayReady` be false. A false `Receivers.Ready`,
-`ImageClients.OwnerWatches` or `ImageClients.Unwatched` adds no requirement.
+`ImageClients.OwnerWatches`, `ImageClients.OwnerWatchInstance` or
+`ImageClients.Unwatched` adds no requirement. A false
+`MirrorSnapshot.Complete` requires a copy that is reported incomplete.
 
 ## Expectation mismatches
 

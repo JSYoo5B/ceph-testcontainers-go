@@ -106,6 +106,10 @@ func TestMonMajorityLossClientCalls(t *testing.T) {
 		}
 	}
 	checkLocal(baseline.Members)
+	// The public evaluation reads one local report of every member. It is
+	// checked beside the all-member oracle, which stays independent of it.
+	agreement := newMajorityAgreement(t, ctx, cluster, monitors, baseline, rec.bounds.Query)
+	agreement.formed(t, "baseline", baseline.Members, 0)
 	t.Logf("MON_LOSS_CLIENT_BASELINE ceph=%s fsid=%s members=%v monmap_epoch=%d election_epoch=%d", harness.StaticFacts(cluster).CephVersion, baseline.FSID, baseline.Members, baseline.MonMapEpoch, baseline.ElectionEpoch)
 	for _, name := range baseline.Members {
 		m := baseline.Mons[name]
@@ -291,6 +295,8 @@ func TestMonMajorityLossClientCalls(t *testing.T) {
 	cut(baseline.Members[1])
 	wait("MINORITY_CUT", majority, quorumWait)
 	checkLocal(majority)
+	agreement.formed(t, "minority-cut", majority, uint64(baseline.ElectionEpoch))
+	agreement.isolatedPair(t, baseline.Members[:2])
 	token(monLossPhaseMinority)
 	if _, ok := waitCalls("calls at 3/5", 3*time.Minute, steady(monLossPhaseMinority)); !ok {
 		t.Fatal("the retained client did not complete reads and writes at 3/5")
@@ -304,6 +310,7 @@ func TestMonMajorityLossClientCalls(t *testing.T) {
 	cut(baseline.Members[2])
 	rounds := wait("MAJORITY_LOSS", nil, outageWait)
 	checkLocal(nil)
+	agreement.lost(t)
 	token(monLossPhaseOutage)
 	windowStart := time.Now()
 	management := make(chan majorityManagement, 1)
@@ -359,6 +366,7 @@ func TestMonMajorityLossClientCalls(t *testing.T) {
 	}
 	rounds = wait("FULL_QUORUM", baseline.Members, quorumWait)
 	checkLocal(baseline.Members)
+	agreement.formed(t, "recovered", baseline.Members, uint64(baseline.ElectionEpoch))
 	last := rounds[len(rounds)-1]
 	for attempt := 1; ; attempt++ {
 		problems, undecided := checkMajorityContinuity(baseline, last)

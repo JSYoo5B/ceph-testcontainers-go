@@ -243,6 +243,12 @@ func TestResetSequenceJudge(t *testing.T) {
 	if got := harness.JudgeResetSequence(rstGood()); got.Verdict != harness.ResetEstablished {
 		t.Fatalf("good sequence: %+v", got)
 	}
+	// MDSs before 17.2.6 refuse the state-preserving request with -EOPNOTSUPP.
+	older := rstGood()
+	older.Preserve.RC, older.Preserve.Replies = rstInt(-95), []int{-95}
+	if got := harness.JudgeResetSequence(older); got.Verdict != harness.ResetEstablished {
+		t.Fatalf("good sequence refused with -EOPNOTSUPP: %+v", got)
+	}
 	cases := []struct {
 		name   string
 		mutate func(*harness.ResetSequence)
@@ -275,6 +281,7 @@ func TestResetSequenceJudge(t *testing.T) {
 		{"client-side EINVAL without an MDS reply", func(s *harness.ResetSequence) { s.Preserve.Replies = []int{} }, harness.ResetInconclusive, "want exactly one -22"},
 		{"MDS reply not read", func(s *harness.ResetSequence) { s.Preserve.Replies = nil }, harness.ResetInconclusive, "want exactly one -22"},
 		{"MDS reply of success with a client EINVAL", func(s *harness.ResetSequence) { s.Preserve.Replies = []int{0} }, harness.ResetInconclusive, "want exactly one -22"},
+		{"MDS reply differs from the client's return", func(s *harness.ResetSequence) { s.Preserve.RC = rstInt(-95) }, harness.ResetInconclusive, "want exactly one -95"},
 		{"two MDS replies", func(s *harness.ResetSequence) { s.Preserve.Replies = []int{-22, -22} }, harness.ResetInconclusive, "want exactly one -22"},
 		{"state-preserving request targets U", func(s *harness.ResetSequence) { s.Preserve.Target = "uuid-u" }, harness.ResetInconclusive, "does not target the killed client"},
 		{"state-preserving requester reuses U's UUID", func(s *harness.ResetSequence) { s.Preserve.OwnUUID = "uuid-u" }, harness.ResetInconclusive, "reuses a live"},

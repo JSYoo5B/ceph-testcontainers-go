@@ -2,7 +2,10 @@ package integration_test
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -59,6 +62,20 @@ func TestPoolPGRelocation(t *testing.T) {
 			if err != nil || original.ID <= 0 || original.PGNum != 8 {
 				t.Fatal("native pool identity unavailable", original, err)
 			}
+			// The identity comes from before every resize.
+			initial, err := harness.PoolHandle(t, ctx, cluster, poolName).PGs(ctx)
+			if err != nil || initial.PoolAfter.ID != original.ID {
+				t.Fatal("baseline PGs unavailable", initial.PoolAfter, err)
+			}
+			resized := func(t *testing.T, phase string, snapshot ceph.PoolPGSnapshot, count int, condition expect.PGResizeCondition) bool {
+				t.Helper()
+				result, err := expect.PGResize{FSID: initial.FSID, Pool: initial.PoolAfter, PGs: count, Condition: condition}.Evaluate(snapshot)
+				if err != nil {
+					t.Fatal(phase, err)
+				}
+				t.Logf("POOL_RESIZE phase=%s %s", phase, result)
+				return result.Matched
+			}
 			probe := func(t *testing.T, phase string) {
 				t.Helper()
 				t.Logf("POOL_RELOCATION_CLIENT %s", relocationExec(t, ctx, client, "python3", "-c", poolRelocationRADOSProbe, poolName, phase))
@@ -102,6 +119,10 @@ func TestPoolPGRelocation(t *testing.T) {
 							states[pg.State]++
 						}
 						t.Logf("POOL_RELOCATION phase=%s pool_id=%d pgs=%d osd=%d epoch=%d→%d states=%v", phase, original.ID, count, osd, snapshot.OSDMapEpochBefore, snapshot.OSDMapEpochAfter, states)
+						if !resized(t, phase, snapshot, count, expect.PGResizeConverged) {
+							t.Fatalf("%s: the reported PGs are not the converged set of %d", phase, count)
+						}
+						checkNativeResize(t, ctx, cluster, initial.PoolAfter, count)
 						return
 					}
 					if err != nil {
@@ -119,6 +140,16 @@ func TestPoolPGRelocation(t *testing.T) {
 				if err := harness.PoolHandle(t, ctx, cluster, poolName).SetPGCount(ctx, count); err != nil {
 					t.Fatal("set PG count", err)
 				}
+				// Convergence is only logged here: the request is recorded, but
+				// Ceph splits and merges at its own pace.
+				accepted, err := harness.PoolHandle(t, ctx, cluster, poolName).PGs(ctx)
+				if err != nil {
+					t.Fatal("PGs after the request", err)
+				}
+				if !resized(t, phase+"-accepted", accepted, count, expect.PGResizeRecorded) {
+					t.Fatalf("%s: the accepted PG count is not recorded", phase)
+				}
+				resized(t, phase+"-accepted", accepted, count, expect.PGResizeConverged)
 				requested, err := harness.PoolHandle(t, ctx, cluster, poolName).Status(ctx)
 				if err != nil || requested.ID != original.ID || requested.PGNumTarget != count || requested.PGPlacementNumTarget != count {
 					t.Fatalf("native PG targets not recorded: %+v %v", requested, err)
@@ -244,6 +275,53 @@ func TestPoolPGRelocation(t *testing.T) {
 				check("count_restored", original.PGNum, fast.ID)
 			})
 		})
+	}
+}
+
+// checkNativeResize reads the pool's counts and PG IDs with the CLI, apart
+// from the Go observation.
+func checkNativeResize(t *testing.T, ctx context.Context, cluster *ceph.Container, pool ceph.PoolState, count int) {
+	t.Helper()
+	read := func(into any, args ...string) {
+		t.Helper()
+		data, err := cluster.Ceph(ctx, append(args, "--format", "json")...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(data, into); err != nil {
+			t.Fatal(args, err)
+		}
+	}
+	var dump struct {
+		Pools []map[string]any `json:"pools"`
+	}
+	read(&dump, "osd", "dump")
+	index := slices.IndexFunc(dump.Pools, func(p map[string]any) bool { return p["pool"] == float64(pool.ID) && p["pool_name"] == pool.Name })
+	if index < 0 {
+		t.Fatalf("native map lacks pool %s/%d", pool.Name, pool.ID)
+	}
+	for _, field := range []string{"pg_num", "pg_num_target", "pg_num_pending", "pg_placement_num", "pg_placement_num_target"} {
+		if got := dump.Pools[index][field]; got != float64(count) {
+			t.Fatalf("native %s is %v, want %d", field, got, count)
+		}
+	}
+	var reports struct {
+		PGs []struct {
+			PGID string `json:"pgid"`
+		} `json:"pg_stats"`
+	}
+	read(&reports, "pg", "ls-by-pool", pool.Name)
+	seen := map[string]bool{}
+	for _, pg := range reports.PGs {
+		seen[pg.PGID] = true
+	}
+	for seed := range count {
+		if !seen[fmt.Sprintf("%d.%x", pool.ID, seed)] {
+			t.Fatalf("native reports lack PG %d.%x: %v", pool.ID, seed, seen)
+		}
+	}
+	if len(seen) != count || len(reports.PGs) != count {
+		t.Fatalf("%d native PG reports, want %d", len(reports.PGs), count)
 	}
 }
 

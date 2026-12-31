@@ -52,6 +52,14 @@ type document struct {
 	CephFS        []cephfs.Config
 	RGW           []gateway
 }
+
+// Settings that only the envelope can express stay out of document. Its
+// exported fields are exactly the keys a legacy file may use.
+type clusterInput struct {
+	document
+	stretchMode *string
+}
+
 type gateway struct {
 	Name, Realm, Zonegroup, Zone, Region string
 	TLS                                  *string
@@ -87,8 +95,8 @@ type auth struct {
 
 // Read tokens before binding so escaped duplicate keys, null and case
 // variants cannot disappear. Only schema names ever enter diagnostics.
-func parse(data []byte) (document, string, error) {
-	d, root, err := read[document](data)
+func parse(data []byte) (clusterInput, string, error) {
+	d, root, err := read[clusterInput](data)
 	if err != nil {
 		return d, "", err
 	}
@@ -106,9 +114,13 @@ func read[T any](data []byte) (T, string, error) {
 	}
 	// Bind the exact wire type before normalizing either format. This keeps
 	// duplicate detection and source offsets independent of the Go options.
+	if cluster, ok := any(&d).(*clusterInput); ok && b.path == "$" {
+		err = b.decode(&cluster.document)
+		return d, b.path, err
+	}
 	if b.path != "$" {
 		switch dst := any(&d).(type) {
-		case *document:
+		case *clusterInput:
 			var settings clusterSettings
 			if err = b.decode(&settings); err == nil {
 				err = settings.apply(dst)

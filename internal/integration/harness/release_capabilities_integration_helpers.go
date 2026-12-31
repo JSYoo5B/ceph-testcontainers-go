@@ -28,10 +28,16 @@ const (
 	CapabilityBlueFSReservedLabels capabilityID = "BlueFS perf totals exclude device labels"
 	CapabilityLargeWAL             capabilityID = "BlueStore large default WAL allocation"
 	CapabilityBlueFSHexExpansion   capabilityID = "BlueFS hexadecimal expansion report"
-	CapabilityMONProcessAge        capabilityID = "MON uptime requires process age"
-	CapabilityHeldReconnect        capabilityID = "default held reconnect probe"
-	CapabilityServerReef           capabilityID = "SERVER_REEF"
-	CapabilityServerSquid          capabilityID = "SERVER_SQUID"
+	// CapabilityBlueFSSpilloverAlert raises BLUEFS_SPILLOVER. BlueStore of
+	// Quincy before 17.2.7 reports the alert but never sets it.
+	CapabilityBlueFSSpilloverAlert capabilityID = "BlueStore sets the BlueFS spillover alert"
+	// CapabilityMClockRecoveryBytes charges a recovery operation the size of
+	// its objects. Quincy before 17.2.7 charges a fixed 20 MiB each.
+	CapabilityMClockRecoveryBytes capabilityID = "mClock charges recovery by object size"
+	CapabilityMONProcessAge       capabilityID = "MON uptime requires process age"
+	CapabilityHeldReconnect       capabilityID = "default held reconnect probe"
+	CapabilityServerReef          capabilityID = "SERVER_REEF"
+	CapabilityServerSquid         capabilityID = "SERVER_SQUID"
 
 	// CapabilityStretchWeightWarning selects the OSDMap health check for
 	// unequal stretch buckets, added in Quincy 17.2.8 and Reef 18.2.1.
@@ -103,6 +109,10 @@ const (
 	// user-mode sync pipe. Ceph 19 matches ACL grants by user ID only, so
 	// fetching an account-owned object fails with EPERM.
 	CapabilityRGWAccountUserModePipe capabilityID = "RGW account principals in user-mode sync pipes"
+	// CapabilityRGWPlacementInlineData is the zone placement setting that
+	// separates object heads and data (Quincy 17.2.6). Older patches always
+	// inline.
+	CapabilityRGWPlacementInlineData capabilityID = "RGW placement inline data"
 	// CapabilityRGWUserRateLimit is a user-scope RGW rate-limit policy that
 	// the gateway applies to requests the user's S3 keys sign. Ceph 19
 	// stores the policy and never applies it.
@@ -114,6 +124,9 @@ const (
 	CapabilityAlertsRecipientList capabilityID = "mgr/alerts/smtp_destination recipient lists"
 	// CapabilityCephFSStandbyIsolation prevents cross-filesystem standby takeover.
 	CapabilityCephFSStandbyIsolation capabilityID = "refuse_standby_for_another_fs"
+	// CapabilityCephFSSessionRefusal is the MDSMap flag that refuses new
+	// client sessions. Quincy has no such flag.
+	CapabilityCephFSSessionRefusal capabilityID = "fs set refuse_client_session"
 	// CapabilityCephFSQuiesce coordinates a native writer barrier.
 	CapabilityCephFSQuiesce capabilityID = "fs quiesce"
 	// CapabilityCephFSMkdirNotDir is the errno for mkdir below the recipe's non-executable file.
@@ -241,6 +254,16 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 		ID:       CapabilityBlueFSHexExpansion,
 		Releases: map[int]bool{19: false, 20: false, 21: false},
 		Observed: reefUntil(7).quincy(true).throughPatch(19, 2),
+	},
+	CapabilityBlueFSSpilloverAlert: {
+		ID:       CapabilityBlueFSSpilloverAlert,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: reefAll().quincyFrom(7),
+	},
+	CapabilityMClockRecoveryBytes: {
+		ID:       CapabilityMClockRecoveryBytes,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: reefAll().quincyFrom(7),
 	},
 	CapabilityMONProcessAge: {
 		ID:       CapabilityMONProcessAge,
@@ -400,6 +423,12 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 		Releases: map[int]bool{19: false, 20: true, 21: true},
 		refusal:  "RGW user-mode sync with an account principal needs Ceph 20 or later",
 	},
+	CapabilityRGWPlacementInlineData: {
+		ID:       CapabilityRGWPlacementInlineData,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: reefAll().quincyFrom(6),
+		refusal:  "always inlines object data",
+	},
 	CapabilityRGWUserRateLimit: {
 		ID:       CapabilityRGWUserRateLimit,
 		Observed: reefAll().quincy(true),
@@ -413,6 +442,12 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 		Releases: map[int]bool{19: true, 20: true, 21: true},
 		Observed: reefFrom(4).quincy(false),
 		refusal:  "MON cannot isolate standbys",
+	},
+	CapabilityCephFSSessionRefusal: {
+		ID:       CapabilityCephFSSessionRefusal,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: reefAll().quincy(false),
+		refusal:  "the MDSMap reports no refuse_client_session flag",
 	},
 	CapabilityCephFSQuiesce: {
 		ID:       CapabilityCephFSQuiesce,

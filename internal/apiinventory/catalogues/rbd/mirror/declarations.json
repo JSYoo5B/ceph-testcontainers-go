@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "rbd/mirror",
-  "count": 61,
+  "count": 65,
   "entries": [
     {
       "current": "rbd/mirror.Config",
@@ -110,6 +110,22 @@
       "signature": "func(ctx context.Context) error",
       "receiver": "*Container",
       "proposed": "rbd/mirror.Container.RefreshMonitorConfig",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd/mirror.Container.SnapshotCheckpoint",
+      "kind": "method",
+      "signature": "func(ctx context.Context, imageName string, snapshotID uint64) (SnapshotCheckpoint, error)",
+      "receiver": "*Container",
+      "proposed": "rbd/mirror.Container.SnapshotCheckpoint",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd/mirror.Container.SnapshotCopy",
+      "kind": "method",
+      "signature": "func(ctx context.Context, checkpoint SnapshotCheckpoint) (SnapshotCopy, error)",
+      "receiver": "*Container",
+      "proposed": "rbd/mirror.Container.SnapshotCopy",
       "decision": "baseline"
     },
     {
@@ -426,6 +442,18 @@
       "current": "rbd/mirror.ScopePool",
       "kind": "const",
       "proposed": "rbd/mirror.ScopePool",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd/mirror.SnapshotCheckpoint",
+      "kind": "type",
+      "proposed": "rbd/mirror.SnapshotCheckpoint",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd/mirror.SnapshotCopy",
+      "kind": "type",
+      "proposed": "rbd/mirror.SnapshotCopy",
       "decision": "baseline"
     },
     {

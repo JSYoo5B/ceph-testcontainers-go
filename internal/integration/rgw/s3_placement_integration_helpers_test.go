@@ -337,13 +337,9 @@ func testRGWPlacementStorageClasses(t *testing.T, options ...testcontainers.Cont
 	defaultPayload := []byte("existing default-placement bucket survives a new target")
 	client.Request(t, ctx, http.MethodPut, defaultBucket, nil, http.StatusOK)
 	client.Request(t, ctx, http.MethodPut, defaultBucket+"/original", defaultPayload, http.StatusOK)
-	inline := false
-	config := placement.Config{Name: "tc-tiered", IndexPool: "tc-rgw-index", DataExtraPool: "tc-rgw-extra", InlineData: &inline,
+	config := placement.Config{Name: "tc-tiered", IndexPool: "tc-rgw-index", DataExtraPool: "tc-rgw-extra",
 		StorageClasses: []placement.StorageClass{{Name: "STANDARD", DataPool: "tc-rgw-standard"}, {Name: "STANDARD_IA", DataPool: "tc-rgw-ec"}}}
-	target, err := placement.Create(ctx, gateway, config)
-	if err != nil {
-		t.Fatal(err)
-	}
+	target := harness.CreateSeparateHeadPlacement(t, ctx, cluster, gateway, config)
 	state, err := target.Status(ctx)
 	if err != nil || state.DefaultPlacement != "default-placement" || target.ZoneID == "" || target.ZonegroupID == "" || state.LocationConstraint == "" {
 		t.Fatalf("native placement policy: %+v %v", state, err)

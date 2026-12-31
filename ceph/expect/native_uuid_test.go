@@ -74,6 +74,56 @@ func TestNativeUUIDVerdictsOfEveryEntryPoint(t *testing.T) {
 				got, err := PGs{FSID: id, Count: 2}.Evaluate(observed)
 				return got.Matched, err
 			}},
+		{"HealthBaseline",
+			func(u string) (bool, error) {
+				base := healthDown()
+				base.FSID = u
+				got, err := HealthBaseline{Snapshot: base}.Evaluate(healthDown())
+				return got.Matched, err
+			},
+			func(u string) (bool, error) {
+				observed := healthDown()
+				observed.FSID = u
+				got, err := HealthBaseline{Snapshot: healthDown()}.Evaluate(observed)
+				return got.Matched, err
+			}},
+		{"MonitorAgreement",
+			func(u string) (bool, error) {
+				want := agreement([]string{"a"})
+				want.FSID = u
+				got, err := want.Evaluate([]ceph.MonitorLocalStatus{localReport("a", "probing", 1)})
+				return got.Matched, err
+			},
+			func(u string) (bool, error) {
+				report := localReport("a", "probing", 1)
+				report.FSID = u
+				got, err := agreement([]string{"a"}).Evaluate([]ceph.MonitorLocalStatus{report})
+				return got.Matched, err
+			}},
+		{"PGResize",
+			func(u string) (bool, error) {
+				got, err := PGResize{FSID: u, Pool: resizePool(1), PGs: 1, Condition: PGResizeConverged}.Evaluate(resizeSample(resizePool(1), "7.0"))
+				return got.Matched, err
+			},
+			func(u string) (bool, error) {
+				observed := resizeSample(resizePool(1), "7.0")
+				observed.FSID = u
+				got, err := PGResize{FSID: id, Pool: resizePool(1), PGs: 1, Condition: PGResizeConverged}.Evaluate(observed)
+				return got.Matched, err
+			}},
+		{"ObjectDomains",
+			func(u string) (bool, error) {
+				want := domainWant(ObjectReplicasUp)
+				want.FSID = u
+				got, err := want.Evaluate(domainObject([]int{0, 2, 3}, []int{0, 2, 3}), domainHierarchy())
+				return got.Matched, err
+			},
+			func(u string) (bool, error) {
+				observed := domainObject([]int{0, 2, 3}, []int{0, 2, 3})
+				observed.FSID = u
+				got, err := domainWant(ObjectReplicasUp).Evaluate(observed, domainHierarchy())
+				return got.Matched, err
+			}},
 	}
 	for _, ep := range entryPoints {
 		for _, s := range spellings {
