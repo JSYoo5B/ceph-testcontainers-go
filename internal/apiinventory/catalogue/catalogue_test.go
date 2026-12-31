@@ -81,6 +81,9 @@ func tree(t *testing.T) (string, catalogue.Config) {
 	write(t, root, "internal/hidden/hidden.go", "package hidden\nfunc Exported() {}\n")
 	write(t, root, "alpha/testdata/data.go", "package data\nfunc Exported() {}\n")
 	write(t, root, ".github/tool/tool.go", "package tool\nfunc Exported() {}\n")
+	write(t, root, "go.mod", "module example.test/root\n")
+	write(t, root, "nested/go.mod", "module example.test/nested\n")
+	write(t, root, "nested/client/main.go", "package main\nfunc Exported() {}\n")
 	for _, pkg := range []string{"alpha", "alpha/sub", "beta"} {
 		write(t, root, pkg+"/README.md", "page\n")
 	}

@@ -20,6 +20,7 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -37,7 +38,8 @@ const (
 
 // Discover returns the public packages below root: every directory outside
 // internal, testdata, vendor and hidden or underscore directories that has a
-// non-test Go source. Names are slash-separated paths relative to root.
+// non-test Go source. A directory below root with its own go.mod is another
+// module and is skipped. Names are slash-separated paths relative to root.
 func Discover(root string) ([]string, error) {
 	var packages []string
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
@@ -55,6 +57,11 @@ func Discover(root string) ([]string, error) {
 		if rel != "." && (strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") ||
 			name == "internal" || name == "testdata" || name == "vendor") {
 			return filepath.SkipDir
+		}
+		if rel != "." {
+			if _, err := os.Stat(filepath.Join(path, "go.mod")); err == nil {
+				return filepath.SkipDir
+			}
 		}
 		sources, err := sourceFiles(path)
 		if err != nil {
