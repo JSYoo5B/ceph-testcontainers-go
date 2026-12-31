@@ -65,8 +65,9 @@ go get github.com/JSYoo5B/ceph-testcontainers-go/rgw
    and give the SUT the new CA the way it reads its configuration.
 6. **Observe and verify**: `User.Info`, `User.Usage`, `notification.Queue`
    for a persistent notification topic, and `Gateway.Admin` for anything
-   without a typed API. [`rgw/expect`](rgw-expect.md) evaluates one
-   captured `User.Usage` observation against a stated owner and totals.
+   without a typed API. [`rgw/expect`](rgw-expect.md) evaluates a
+   captured `User.Usage`, `User.BucketStats` or `notification.Queue`
+   observation against what the test states.
 7. **Clean up**: terminate the cluster; gateways, users and data go with it.
    `Gateway.Remove`, `User.Remove` and `Role.Remove` are for tests of those
    steps.
@@ -200,6 +201,26 @@ recovery need the default two OSDs or more.
   for wiring a test-owned Vault), other KMS backends, Swift large objects,
   temporary URLs and Keystone catalogues.
 
+## Read what a gateway runs with
+
+All gateways of a cluster run as `client.admin` and read the same stored settings.
+The fixture's command line and a local override take precedence over them, so a stored value alone does not show what a gateway uses.
+For example, `override.SetConfig` can store another `rgw_thread_pool_size`, but every gateway keeps the 4 threads of its command line.
+
+`gateway.EffectiveConfig(ctx, "rgw_lc_debug_interval")` asks the gateway's own process.
+`Daemon` names the gateway that answered, and `ContainerID` and `StartedAt` identify its process.
+Read again after a restart, because an earlier sample describes the previous process.
+A stopped gateway is refused with `ceph.ErrInvalidRequest`, whatever other gateways are running.
+A setting shows how a background task is configured, not that it ran: check its effect through S3 as well.
+
+## Stopping a gateway
+
+A gateway releases its watches on the zone's control objects while it shuts down.
+If it is killed first, the watches expire only after 30 seconds, and each metadata change through another gateway, such as deleting a bucket, waits for them in steps of 10 seconds.
+The fixture lets a gateway shut down for up to 8 seconds, so give `Stop` a timeout of 10 seconds or leave Docker's default.
+A shorter one suits a test that wants an abrupt failure.
+Squid and later gateways often use the whole 8 seconds.
+
 ## Stable endpoint across gateways
 
 To keep the SUT on one HTTPS URL while switching gateways, run a TCP forwarder in the test.
@@ -317,6 +338,7 @@ An unwritten bucket can have an empty `Usage` map.
 Check whether `rgw.main` exists before reading its counters.
 Within a reported category, a nil `NumObjects` means the count was omitted.
 Poll for asynchronous accounting and verify the bytes through the SUT.
+[`expect.BucketAccounting`](rgw-expect.md#one-bucket) compares the identity and one category together.
 
 Pass that identity to `user.OverrideBucketQuota(ctx, stats.Identity, quota)` to test a single bucket.
 `User.SetBucketQuota` and `Account.SetBucketQuota` change owner defaults across buckets.
