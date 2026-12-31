@@ -122,6 +122,7 @@ The module cache does not populate your working directory.
 | [quorum.json](../../config/examples/quorum.json) | One MON only. Use WaitForQuorum because WaitForClean needs a manager. |
 | [hosts.json](../../config/examples/hosts.json) | Three MONs, one MGR and three OSDs on logical CRUSH hosts h1 through h3, with app-data replicated 3/2 across hosts on one Docker engine |
 | [regions.fixture.json](../../config/examples/regions.fixture.json) | Three MONs, two managers and three OSDs spread across east, west and central with separate public and cluster networks, zone replication 3/2 and a routing helper. Includes tc-cephfs with standby replay and two RGW gateways (default and edge). Supply CephFS and RGW role images alongside essential and client. |
+| [stretch.fixture.json](../../config/examples/stretch.fixture.json) | Three MONs, two managers and two OSD hosts in each of east and west, with stretch mode enabled and MON c in the witness zone as tiebreaker. The objects pool is replicated 4/2 with two copies per site. |
 | [volumes.json](../../config/examples/volumes.json) | Ordinary daemon counts and an initialized RBD pool named volumes |
 
 Use a reachable Docker engine and a supported [aggregate image or role set](releases-and-images.md#choosing-an-image).
@@ -176,6 +177,9 @@ Each OSD's Zone selects both its network and CRUSH bucket.
 Use IPv4 bridge networking with the declared netem helper and NET_ADMIN support.
 Attach each client with both `cluster.WithClient()` and `cluster.WithZone("east")` or another declared zone.
 The regional pool can then serve a write from east and a read from west.
+
+Zones and a quorum zone never enable Ceph stretch mode by themselves.
+Set `ZoneConfig.StretchMode` to the name of the tiebreaker MON, as stretch.fixture.yaml does, for a layout that meets the [stretch mode requirements](regional-zones.md#stretch-mode).
 
 For RGW multisite, start independent fresh storage clusters without gateways, using minimal.json once per site.
 Register their cleanup first.

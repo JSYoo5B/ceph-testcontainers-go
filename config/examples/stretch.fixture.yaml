@@ -1,0 +1,19 @@
+cephtestcontainers: v1
+Cluster:
+  StartupTimeout: "6m"
+  MonitorCount: 3
+  ManagerCount: 2
+  ZoneConfig:
+    Zones: ["east", "west", "witness"]
+    QuorumZone: "witness"
+    HelperImage: "ghcr.io/jsyoo5b/ceph-testcontainers-netem:v1"
+    MonitorZones: [{"Name": "a", "Zone": "east"}, {"Name": "b", "Zone": "west"}, {"Name": "c", "Zone": "witness"}]
+    # Name the tiebreaker MON, not its zone. Without this line the zones only place daemons.
+    StretchMode: "c"
+  # Each data site needs two hosts. The witness zone holds no OSD.
+  InitialOSDs:
+    - {"Host": "east-1", "Zone": "east"}
+    - {"Host": "east-2", "Zone": "east"}
+    - {"Host": "west-1", "Zone": "west"}
+    - {"Host": "west-2", "Zone": "west"}
+  Pools: [{"Name": "objects", "Application": "rados"}]

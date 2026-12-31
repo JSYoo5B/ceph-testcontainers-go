@@ -82,6 +82,13 @@ type v1Cluster struct {
 	}
 }
 
+// The envelope's zone settings. StretchMode has no legacy counterpart.
+type v1ZoneConfig struct {
+	HelperImage, QuorumZone, StretchMode               *string
+	Zones                                              []string
+	MonitorZones, ManagerZones, MDSZones, GatewayZones []struct{ Name, Zone string }
+}
+
 type v1Site struct{ Name, Zonegroup, Cluster string }
 
 type v1Realm struct {
@@ -122,6 +129,10 @@ func TestVersionOneMembers(t *testing.T) {
 		t.Error(err)
 	}
 	if err := compareWire("cluster", reflect.TypeFor[document](), reflect.TypeFor[v1Cluster]()); err != nil {
+		t.Error(err)
+	}
+	zones, _ := reflect.TypeFor[clusterSettings]().FieldByName("ZoneConfig")
+	if err := compareWire("ZoneConfig", zones.Type, reflect.TypeFor[v1ZoneConfig]()); err != nil {
 		t.Error(err)
 	}
 	if err := compareWire("realm", reflect.TypeFor[realm](), reflect.TypeFor[v1Realm]()); err != nil {
