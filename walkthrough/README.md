@@ -298,7 +298,8 @@ You need:
 - A Docker engine with IPv4 bridge networks on a Linux kernel that has the `netem` packet scheduler.
   Host networking and IPv6 do not work with zones.
 - Permission to start containers with the `NET_ADMIN` capability, which the routers and their helpers use.
-- About 8 GB of free memory.
+- About 2 GB of free memory.
+  In our runs each test used about 1 GB at its peak.
 - Internet access for the first run.
   The test builds the client from [client.Dockerfile](client.Dockerfile), which downloads Go, the Ceph headers and go-ceph.
   Your machine needs neither cgo nor the Ceph libraries, unlike for the go-ceph walkthroughs above.
