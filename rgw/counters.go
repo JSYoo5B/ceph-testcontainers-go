@@ -10,28 +10,31 @@ import (
 )
 
 // counterSocketScript runs a command on the admin socket that the gateway
-// process, PID 1, listens on. A gateway that ended without cleanup leaves its
-// old socket file behind, and a caller can mount a run directory that holds
-// the sockets of other daemons, so a file alone does not show its owner.
-// Without such a match, as under an init process, it accepts the only socket
-// there is and never chooses by glob order.
-const counterSocketScript = `socket=$({ ls -l /proc/1/fd 2>/dev/null; cat /proc/net/unix; } | awk '
+// process listens on. A gateway that ended without cleanup leaves its old
+// socket file behind, and a caller can mount a run directory that holds the
+// sockets of other daemons, so neither a file nor the number of files shows
+// an owner. The gateway is the only radosgw process that the container sees,
+// PID 1 or below an init process. Without exactly one such process that
+// listens on exactly one admin socket, the script reads nothing.
+const counterSocketScript = `gateway=
+for process in /proc/[0-9]*; do
+    { read -r name < "$process/comm"; } 2>/dev/null || continue
+    [ "$name" = radosgw ] || continue
+    [ -z "$gateway" ] || exit 1
+    gateway=$process
+done
+[ -n "$gateway" ] || exit 1
+socket=$({ ls -l "$gateway/fd"; cat /proc/net/unix; } | awk '
     $NF ~ /^socket:\[[0-9]+\]$/ { owned[substr($NF, 9, length($NF) - 9)] = 1; next }
     NF == 8 && $4 == "00010000" && $5 == "0001" && ($7 in owned) && $8 ~ /\.asok$/ { n++; path = $8 }
-    END { if (n != 1) exit 1; print path }') || {
-    socket=
-    for file in /var/run/ceph/*.asok; do
-        [ -S "$file" ] || continue
-        [ -z "$socket" ] || exit 1
-        socket=$file
-    done
-}
+    END { if (n != 1) exit 1; print path }') || exit 1
 [ -S "$socket" ] || exit 1
 exec ceph --admin-daemon "$socket" "$@"`
 
 // Counters reads one group from the owned gateway's local admin socket.
-// The gateway must still be registered. Its own socket is selected even when
-// its run directory holds others, such as one that a previous start left.
+// The gateway must still be registered. Only the socket that its own process
+// listens on is read, whatever else its run directory holds, and the read
+// fails when that socket cannot be identified.
 //
 //purpose:observation
 func (g *Gateway) Counters(ctx context.Context, group string) (ceph.CounterSnapshot, error) {
