@@ -632,7 +632,7 @@ func testDualStackReplacement(t *testing.T) {
 	if _, err := cluster.Ceph(ctx, "mds", "fail", strconv.FormatUint(before.GID, 10)); err != nil {
 		t.Fatal(err)
 	}
-	replacement, err := oldMDS.AddReplacement(ctx)
+	replacement, err := oldMDS.StartReplacement(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

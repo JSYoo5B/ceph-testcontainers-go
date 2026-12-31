@@ -8,7 +8,7 @@ import (
 
 // The MON lists the rank that a reduction of the active MDSs retired as
 // stopped for good. A dead daemon is still retired with RemoveStopped, and
-// still replaced with AddReplacement, after that.
+// still replaced with StartReplacement, after that.
 func TestMDSRecoveryAfterReduction(t *testing.T) {
 	testgate.Docker(t)
 	testMDSRecoveryAfterReduction(t)
