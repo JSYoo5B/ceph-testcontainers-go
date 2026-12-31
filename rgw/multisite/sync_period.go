@@ -65,6 +65,9 @@ func (g *SyncGroup) Apply(ctx context.Context) error {
 	if g.scope.Bucket != "" {
 		return nil
 	}
+	if err := f.requireNoReplacement(); err != nil {
+		return err
+	}
 	f.adoptPublication(current)
 	base := f.policyBaseline(current)
 	want, err := f.ownedPeriod(base)
@@ -390,7 +393,7 @@ func samePoliciesAfterTopology(before, after map[string]any) bool {
 func (f *Fixture) requireAppliedPolicy() error {
 	for _, state := range f.syncOwned {
 		if state.pending != nil {
-			return servicehook.Invalid(errors.New("resolve pending RGW sync policy before adding zones"))
+			return servicehook.Invalid(errors.New("resolve pending RGW sync policy before changing zones or their gateways"))
 		}
 	}
 	if f.syncBase != nil {
@@ -399,7 +402,7 @@ func (f *Fixture) requireAppliedPolicy() error {
 			return err
 		}
 		if !syncPeriodPolicyEqual(want, f.syncBase) {
-			return servicehook.Invalid(errors.New("apply RGW sync policy before adding zones"))
+			return servicehook.Invalid(errors.New("apply RGW sync policy before changing zones or their gateways"))
 		}
 	}
 	return nil

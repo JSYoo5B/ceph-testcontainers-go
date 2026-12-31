@@ -237,16 +237,19 @@ func rgwRolesSTSKey(t *testing.T, ctx context.Context, cluster *ceph.Container) 
 	return strings.TrimSpace(string(key))
 }
 
+// rgwRolePolicy is one inline permission policy of a native role.
+type rgwRolePolicy struct {
+	Name  string `json:"PolicyName"`
+	Value string `json:"PolicyValue"`
+}
+
 // rgwRole is the part of a native role get that the scenario checks.
 type rgwRole struct {
-	ID       string `json:"RoleId"`
-	ARN      string `json:"Arn"`
-	Path     string `json:"Path"`
-	Trust    string `json:"AssumeRolePolicyDocument"`
-	Policies []struct {
-		Name  string `json:"PolicyName"`
-		Value string `json:"PolicyValue"`
-	} `json:"PermissionPolicies"`
+	ID       string          `json:"RoleId"`
+	ARN      string          `json:"Arn"`
+	Path     string          `json:"Path"`
+	Trust    string          `json:"AssumeRolePolicyDocument"`
+	Policies []rgwRolePolicy `json:"PermissionPolicies"`
 }
 
 // rgwRoleDocument reads role name independently of the typed API.
@@ -260,7 +263,42 @@ func rgwRoleDocument(t *testing.T, ctx context.Context, gateway *rgw.Gateway, na
 	if err := json.Unmarshal(data, &role); err != nil {
 		t.Fatal("decode the native role")
 	}
+	if role.Policies, err = rgwRolePolicies(ctx, gateway, name, role.Policies); err != nil {
+		t.Fatalf("native role policies: %v", err)
+	}
 	return role
+}
+
+// rgwRolePolicies returns the inline policies of role name. Before Quincy
+// 17.2.6 role get omits them for every role, so when it reported none they
+// are read with role-policy list and get.
+func rgwRolePolicies(ctx context.Context, gateway *rgw.Gateway, name string, reported []rgwRolePolicy) ([]rgwRolePolicy, error) {
+	if len(reported) != 0 {
+		return reported, nil
+	}
+	data, err := rgwAdminStep(ctx, gateway, "role-policy", "list", "--role-name", name)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	if err := json.Unmarshal(data, &names); err != nil {
+		return nil, errors.New("decode the native role policy names")
+	}
+	var policies []rgwRolePolicy
+	for _, policy := range names {
+		data, err := rgwAdminStep(ctx, gateway, "role-policy", "get", "--role-name", name, "--policy-name", policy)
+		if err != nil {
+			return nil, err
+		}
+		var document struct {
+			Value string `json:"Permission policy"`
+		}
+		if err := json.Unmarshal(data, &document); err != nil || document.Value == "" {
+			return nil, errors.New("decode a native role policy")
+		}
+		policies = append(policies, rgwRolePolicy{Name: policy, Value: document.Value})
+	}
+	return policies, nil
 }
 
 // rgwRequireRoleAbsent checks that native state holds no role name: role get

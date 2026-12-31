@@ -863,6 +863,10 @@ func TestNilFixtureCallsDoNotPanic(t *testing.T) {
 		"PullPeriod":            func() error { return f.PullPeriod(t.Context(), "b", "a") },
 		"PullSourcePeriod":      func() error { return f.PullSourcePeriod(t.Context()) },
 		"PullDestinationPeriod": func() error { return f.PullDestinationPeriod(t.Context()) },
+		"ReplaceGateway": func() error {
+			_, err := f.ReplaceGateway(t.Context(), "image", "a")
+			return err
+		},
 		"ZoneAdmin": func() error {
 			_, err := f.ZoneAdmin(t.Context(), "a", "zone", "get")
 			return err

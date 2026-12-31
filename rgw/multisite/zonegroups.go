@@ -157,6 +157,9 @@ func (f *Fixture) RemoveZone(ctx context.Context, name string) error {
 	if f.closed {
 		return servicehook.Invalid(errors.New("RGW multisite is terminated"))
 	}
+	if err := f.requireNoReplacement(); err != nil {
+		return err
+	}
 	for pendingName, pending := range f.topology.removed {
 		if pendingName != name && (!pending.converged || !pending.gatewayRemoved || !pending.clientRemoved) {
 			return servicehook.Invalid(errors.New("finish the pending RGW zone removal before detaching another zone"))

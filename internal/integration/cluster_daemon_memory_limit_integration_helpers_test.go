@@ -66,3 +66,20 @@ func waitMemoryPressure(ctx context.Context, before *fault.MemoryLimitReading, d
 		}
 	}
 }
+
+// memoryOOMKill returns nil once outcome shows that the kernel killed the
+// daemon at the hard limit. Docker sets OOMKilled from an event that is lost
+// when the container's cgroup is removed before the event is read, so an
+// oom_kill count above before, the last reading of the same run, counts too.
+func memoryOOMKill(before *fault.MemoryLimitReading, outcome fault.MemoryLimitStatus) error {
+	if outcome.Running || outcome.Kernel != nil || outcome.ExitCode != 137 {
+		return fmt.Errorf("the daemon was not killed: running %t, exit %d", outcome.Running, outcome.ExitCode)
+	}
+	if outcome.OOMKilled {
+		return nil
+	}
+	if before == nil || outcome.LastKernel == nil || outcome.LastKernel.Events["oom_kill"] <= before.Events["oom_kill"] {
+		return fmt.Errorf("neither Docker nor the kernel counters report an OOM kill")
+	}
+	return nil
+}

@@ -272,6 +272,8 @@ Notes:
   sessions. A trust policy change controls new `AssumeRole` calls; do not rely
   on it to revoke tokens already issued. Policy edits reach RGW through
   metadata caches, so poll with new requests.
+- The native command that changes a trust policy is `role-trust-policy modify`.
+  Quincy 17.2.0 to 17.2.7 name it `role modify`.
 - `Role.Remove` deletes only what the fixture created. It refuses a role whose
   trust policy, tags or metadata changed, or that holds a policy the fixture
   did not put, until the role is back as the fixture created it. Removing a
@@ -283,7 +285,8 @@ Notes:
   a request that sends them unsigned with 403 `AccessDenied`.
 - Read a known role with `role get --role-name <name>`; a missing role exits
   with status 2. Do not use `role list` with more than 100 roles: on Tentacle
-  20.2.4 it never ends.
+  20.2.4 it never ends. On Quincy 17.2.0 to 17.2.5 `role get` omits the
+  permission policies; read them with `role-policy list` and `role-policy get`.
 - The principal of a tenant user is `arn:aws:iam::<tenant>:user/<id>`.
 - LDAP and Keystone need separate identity
   providers and are not covered here.

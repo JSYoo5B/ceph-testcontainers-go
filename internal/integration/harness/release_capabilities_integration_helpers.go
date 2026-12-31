@@ -60,6 +60,10 @@ const (
 	// CapabilityRBDNamespaceMapping maps a mirrored RBD namespace to another
 	// name. Ceph 19 lacks this in rbd-mirror, cls_rbd and librbd.
 	CapabilityRBDNamespaceMapping capabilityID = "RBD remote namespace mapping"
+	// CapabilityRBDReadOnlyPoolMetadata is an OSD profile rbd-read-only that
+	// lets a namespace-scoped client list the pool's RBD metadata, which
+	// librbd does on every image open. Quincy before 17.2.7 denies it.
+	CapabilityRBDReadOnlyPoolMetadata capabilityID = "profile rbd-read-only lists pool metadata"
 	// CapabilityRBDMirrorLastSnapshotBytes is the size of the last snapshot
 	// copy in an image's mirror status (Quincy 17.2.6). An older rbd-mirror
 	// reports only the mean of the last two copies, bytes_per_snapshot.
@@ -101,10 +105,22 @@ const (
 	// CapabilityRGWPending selects topic dump for pending notification samples,
 	// which Reef has from 18.2.5 on.
 	CapabilityRGWPending capabilityID = "persistent topic pending entries before Reef 18.2.5"
+	// CapabilityRGWRoleTrustPolicyModify is the radosgw-admin command
+	// role-trust-policy modify (Quincy 17.2.8). Older builds name the same
+	// operation role modify.
+	CapabilityRGWRoleTrustPolicyModify capabilityID = "radosgw-admin role-trust-policy modify"
+	// CapabilityRGWSSES3Vault is SSE-S3 with Vault, whose
+	// rgw_crypt_sse_s3_* options Quincy has from 17.2.4 on. An older MON
+	// refuses to set them.
+	CapabilityRGWSSES3Vault capabilityID = "rgw_crypt_sse_s3_backend"
 	// CapabilityRGWAccountUserModePipe is an RGW account principal in a
 	// user-mode sync pipe. Ceph 19 matches ACL grants by user ID only, so
 	// fetching an account-owned object fails with EPERM.
 	CapabilityRGWAccountUserModePipe capabilityID = "RGW account principals in user-mode sync pipes"
+	// CapabilityRGWPlacementInlineData is the zone placement setting that
+	// separates object heads and data (Quincy 17.2.6). Older patches always
+	// inline.
+	CapabilityRGWPlacementInlineData capabilityID = "RGW placement inline data"
 	// CapabilityRGWUserRateLimit is a user-scope RGW rate-limit policy that
 	// the gateway applies to requests the user's S3 keys sign. Ceph 19
 	// stores the policy and never applies it.
@@ -317,6 +333,11 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 		Detect:  detectRBDNamespaceMapping,
 		refusal: "needs Ceph 20 or later",
 	},
+	CapabilityRBDReadOnlyPoolMetadata: {
+		ID:       CapabilityRBDReadOnlyPoolMetadata,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: reefAll().quincyFrom(7),
+	},
 	CapabilityRBDMirrorLastSnapshotBytes: {
 		ID:       CapabilityRBDMirrorLastSnapshotBytes,
 		Releases: map[int]bool{19: true, 20: true, 21: true},
@@ -341,6 +362,16 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 		FirstPatch: map[int]int{19: 3},
 		Releases:   map[int]bool{19: true, 20: true, 21: true},
 		Observed:   reefFrom(5).quincy(false),
+	},
+	CapabilityRGWRoleTrustPolicyModify: {
+		ID:       CapabilityRGWRoleTrustPolicyModify,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: reefAll().quincyFrom(8),
+	},
+	CapabilityRGWSSES3Vault: {
+		ID:       CapabilityRGWSSES3Vault,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: reefAll().quincyFrom(4),
 	},
 	CapabilityRGWOIDCProviderRole: {
 		ID:       CapabilityRGWOIDCProviderRole,
@@ -415,6 +446,12 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 		// No tool reveals it: the pipe is accepted and replicates nothing.
 		Releases: map[int]bool{19: false, 20: true, 21: true},
 		refusal:  "RGW user-mode sync with an account principal needs Ceph 20 or later",
+	},
+	CapabilityRGWPlacementInlineData: {
+		ID:       CapabilityRGWPlacementInlineData,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: reefAll().quincyFrom(6),
+		refusal:  "always inlines object data",
 	},
 	CapabilityRGWUserRateLimit: {
 		ID:       CapabilityRGWUserRateLimit,

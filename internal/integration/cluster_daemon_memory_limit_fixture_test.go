@@ -101,3 +101,27 @@ func TestMemoryPressureObservationWindow(t *testing.T) {
 		}
 	}
 }
+
+func TestMemoryOOMKill(t *testing.T) {
+	reading := func(kills uint64) *fault.MemoryLimitReading {
+		return &fault.MemoryLimitReading{Events: map[string]uint64{"oom_kill": kills}}
+	}
+	for _, tc := range []struct {
+		name    string
+		outcome fault.MemoryLimitStatus
+		ok      bool
+	}{
+		{"Docker reports the OOM", fault.MemoryLimitStatus{OOMKilled: true, ExitCode: 137, LastKernel: reading(1)}, true},
+		{"only the kernel counted the kill", fault.MemoryLimitStatus{ExitCode: 137, LastKernel: reading(2)}, true},
+		{"exit 137 without an OOM", fault.MemoryLimitStatus{ExitCode: 137, LastKernel: reading(1)}, false},
+		{"exit 137 without a reading", fault.MemoryLimitStatus{ExitCode: 137}, false},
+		{"another exit after a kill", fault.MemoryLimitStatus{ExitCode: 1, LastKernel: reading(2)}, false},
+		{"the daemon still runs", fault.MemoryLimitStatus{Running: true, Kernel: reading(2), LastKernel: reading(2)}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := memoryOOMKill(reading(1), tc.outcome); (err == nil) != tc.ok {
+				t.Fatalf("memoryOOMKill = %v, want accepted %t", err, tc.ok)
+			}
+		})
+	}
+}

@@ -132,8 +132,9 @@ func TestMonReplacementTraceBounds(t *testing.T) {
 		input := strings.Repeat(line, monReplacementTraceInputBytes/lineBytes+1) + "auth result=-13\n"
 		var trace monReplacementTrace
 		// This is the byte-budget oracle, not the deadline oracle above.
-		// Leave room for race-instrumented scanning of the full 8 MiB.
-		err := readMonReplacementTrace(t.Context(), monTraceText(input), 10*time.Second, &trace)
+		// Leave room for race-instrumented scanning of the full 8 MiB on a
+		// loaded host.
+		err := readMonReplacementTrace(t.Context(), monTraceText(input), time.Minute, &trace)
 		if err == nil || !trace.StreamAborted || trace.Matched != 0 || !strings.Contains(fmt.Sprint(err), "input exceeds") {
 			t.Fatalf("input budget: %+v %v", trace, err)
 		}

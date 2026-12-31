@@ -96,6 +96,11 @@ func TestRBDNamespaces(t *testing.T) {
 				MGR: "profile rbd-read-only pool=" + pool + " namespace=blue",
 				OSD: "profile rbd-read-only pool=" + pool + " namespace=blue",
 			}
+			if !harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityRBDReadOnlyPoolMetadata) {
+				// The one grant that the profile lacks here: librbd lists the
+				// pool metadata, kept in the default namespace, on every open.
+				readOnlyCaps.OSD += ", allow class rbd metadata_list pool=" + pool + ` namespace="" object_prefix rbd_info`
+			}
 			reader, err := cluster.CreateClient(ctx, "rbd-blue-reader", readOnlyCaps)
 			if err != nil {
 				t.Fatal(err)

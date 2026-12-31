@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "rgw/multisite",
-  "count": 81,
+  "count": 82,
   "entries": [
     {
       "current": "rgw/multisite.BucketPolicyWatch",
@@ -184,6 +184,14 @@
       "signature": "func(ctx context.Context, name string) error",
       "receiver": "*Fixture",
       "proposed": "rgw/multisite.Fixture.RemoveZone",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/multisite.Fixture.ReplaceGateway",
+      "kind": "method",
+      "signature": "func(ctx context.Context, image, zoneName string, opts ...testcontainers.ContainerCustomizer) (*rgw.Gateway, error)",
+      "receiver": "*Fixture",
+      "proposed": "rgw/multisite.Fixture.ReplaceGateway",
       "decision": "baseline"
     },
     {

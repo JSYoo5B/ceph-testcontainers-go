@@ -324,6 +324,8 @@ runs the recipe for both modes. What the recipe relies on:
   (5 minutes by default) for a test that cuts the KMS. Reattaching Vault's
   endpoint can publish its port on another host port; resolve `PortEndpoint`
   again before the next management request.
+- Quincy has the `rgw_crypt_sse_s3_*` options from 17.2.4 on. On 17.2.0 to
+  17.2.3 `override.SetConfig` fails for them; use SSE-KMS alone.
 - With SSE-S3, a bucket DELETE is no proof that RGW removed the bucket's
   Transit key; check the key in Vault and delete an orphan as the KMS
   operator.

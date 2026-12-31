@@ -115,6 +115,13 @@ second, err := placement.Create(ctx, gateway, secondConfig) // only after first.
 - Creation refuses an existing name and never changes the zonegroup default
   or any existing bucket's placement. Index and multipart pools must be
   replicated; data pools may be erasure coded.
+- `InlineData` false needs Quincy 17.2.6 or later, or any later series. Earlier
+  Quincy patches always inline object data, so `Create` returns
+  `ceph.ErrUnsupported` before changing anything. Leave the field nil there.
+- In a realm, the zone and zonegroup must both store the realm's ID. On Quincy,
+  `radosgw-admin zone create` with only a realm name stores an empty ID, and
+  `Create` refuses that zone. Pass `--realm-id` as well when you create the zone
+  yourself.
 - A placement restart records the original gateway generation. If Docker
   loses the Stop reply while that generation is still running, every placement
   on the cluster refuses another restart of that container. Retry the original
