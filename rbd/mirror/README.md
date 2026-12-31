@@ -28,6 +28,13 @@ after a reset, reassignment or interruption that could have recreated the
 replayer. The native labels omit replayer generation. Even rising totals
 cannot exclude a reset. See the [receiver restart example](https://pkg.go.dev/github.com/JSYoo5B/ceph-testcontainers-go/rbd/mirror#example-Container.ImageCounters).
 
+## Check one mirror snapshot
+
+`Container.SnapshotCheckpoint` identifies a source mirror snapshot and
+`Container.SnapshotCopy` reports whether the destination finished copying it.
+Keep the checkpoint across outages and retries. See
+[mirror snapshot checkpoints](../../docs/guides/rbd-mirror.md#mirror-snapshot-checkpoints).
+
 ## Related packages
 
 [`rbd`](../README.md)

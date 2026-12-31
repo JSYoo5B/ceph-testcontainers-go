@@ -38,7 +38,8 @@ import rbdmirror "github.com/JSYoo5B/ceph-testcontainers-go/rbd/mirror"
 5. **Observe and verify**: `WaitReceiverReady` (daemons discovered the pool and
    agree on a leader), `WaitReplayReady` / `ImageStatus` (an owned receiver
    replays the image), then compare the destination data; readiness never
-   proves that a write arrived. `WatchReceivers` and `WatchImage` report the
+   proves that a write arrived. `SnapshotCopy` reports whether one
+   [mirror snapshot](#mirror-snapshot-checkpoints) was copied. `WatchReceivers` and `WatchImage` report the
    changes of the same observations while a fault runs.
    [`rbd/expect`](rbd-expect.md) evaluates one captured observation
    against a stated cohort or replay. `BindNamespace` observes extra namespace
@@ -82,6 +83,37 @@ watch. A gap keeps the partial report. Neither watch proves that a write or
 checkpoint arrived: compare the destination data. The lifecycle that every
 Watch shares (baseline, gaps, overflow and `Stop`) is in
 [watching state](contexts-and-cleanup.md#watching-state).
+
+## Mirror snapshot checkpoints
+
+To check that a particular mirror snapshot reached the destination, keep the
+ID that `rbd mirror image snapshot` prints on the source and read its identity
+once with `link.SnapshotCheckpoint(ctx, "volume", id)`. After the outage or
+restart, `link.SnapshotCopy(ctx, checkpoint)` reports the destination's copy:
+its own snapshot ID (`LocalID`) and the native completion flag.
+[`expect.MirrorSnapshot`](rbd-expect.md#mirror-snapshot-completion) evaluates it.
+
+- Snapshot IDs are local to each image. The copy is found by the source mirror
+  UUID and source snapshot ID stored with it, never by an equal number, the
+  newest entry or a timestamp.
+- Both reads need snapshot mode, an enrolled destination image, a primary
+  source and a non-primary destination, and both clusters must answer. They
+  cover the link's configured namespace pair, not one bound with
+  `BindNamespace`. No receiver has to run.
+- A replaced image is an error that `IsObservationGuard` reports.
+- `rbd-mirror` removes a completed copy after a later one supersedes it, so an
+  absent copy does not show whether it ever completed.
+- A receiver that restarts continues a copy that already holds objects. It
+  deletes one that holds none, unless it is the image's first, and creates
+  another with a new `LocalID`.
+- A complete copy can hold wrong bytes. A receiver that continues a copy skips
+  one object (Ceph Tracker 83225, present in every supported release), which
+  keeps the previous snapshot's bytes under a completion flag of true. Compare
+  the bytes with a client. A later snapshot that rewrites the object repairs it.
+- `rbd snap ls --all` prints `demoted` for both demoted forms. A demoted
+  snapshot is refused as a checkpoint and never counts as a copy.
+- The native fields are the same on Ceph 17 through 21. Before Ceph 20 the
+  fixture reads the source mirror UUID from the pool's `rbd_mirroring` object.
 
 ## Journal polling timing
 
