@@ -2,8 +2,13 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "cephfs/mirror",
-  "count": 118,
+  "count": 121,
   "types": {
+    "cephfs/mirror.CheckpointStatus": [
+      "CheckpointStatus.Directory field DirectoryStatus",
+      "CheckpointStatus.Source field SourceNameState",
+      "CheckpointStatus.SourceSnapshot field *Snapshot"
+    ],
     "cephfs/mirror.Config": [
       "Config.DaemonCount field int",
       "Config.Destination field *ceph.Container",

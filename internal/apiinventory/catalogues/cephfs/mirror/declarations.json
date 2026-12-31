@@ -2,8 +2,14 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "cephfs/mirror",
-  "count": 62,
+  "count": 73,
   "entries": [
+    {
+      "current": "cephfs/mirror.CheckpointStatus",
+      "kind": "type",
+      "proposed": "cephfs/mirror.CheckpointStatus",
+      "decision": "baseline"
+    },
     {
       "current": "cephfs/mirror.Config",
       "kind": "type",
@@ -62,6 +68,14 @@
       "signature": "func(ctx context.Context, id string) (*PeerRemoval, error)",
       "receiver": "*Container",
       "proposed": "cephfs/mirror.Container.BeginPeerRemoval",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/mirror.Container.CaptureSourceSnapshot",
+      "kind": "method",
+      "signature": "func(ctx context.Context, directory, name string) (*SourceCheckpoint, error)",
+      "receiver": "*Container",
+      "proposed": "cephfs/mirror.Container.CaptureSourceSnapshot",
       "decision": "baseline"
     },
     {
@@ -446,6 +460,64 @@
       "current": "cephfs/mirror.Snapshot",
       "kind": "type",
       "proposed": "cephfs/mirror.Snapshot",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/mirror.SourceCheckpoint",
+      "kind": "type",
+      "proposed": "cephfs/mirror.SourceCheckpoint",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/mirror.SourceCheckpoint.Snapshot",
+      "kind": "method",
+      "signature": "func() Snapshot",
+      "receiver": "*SourceCheckpoint",
+      "proposed": "cephfs/mirror.SourceCheckpoint.Snapshot",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/mirror.SourceCheckpoint.WaitSynced",
+      "kind": "method",
+      "signature": "func(ctx context.Context) (CheckpointStatus, error)",
+      "receiver": "*SourceCheckpoint",
+      "proposed": "cephfs/mirror.SourceCheckpoint.WaitSynced",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/mirror.SourceNameAbsent",
+      "kind": "const",
+      "proposed": "cephfs/mirror.SourceNameAbsent",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/mirror.SourceNameCurrent",
+      "kind": "const",
+      "proposed": "cephfs/mirror.SourceNameCurrent",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/mirror.SourceNameReplaced",
+      "kind": "const",
+      "proposed": "cephfs/mirror.SourceNameReplaced",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/mirror.SourceNameState",
+      "kind": "type",
+      "proposed": "cephfs/mirror.SourceNameState",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/mirror.SourceNameUnavailable",
+      "kind": "const",
+      "proposed": "cephfs/mirror.SourceNameUnavailable",
+      "decision": "baseline"
+    },
+    {
+      "current": "cephfs/mirror.SourceNameUnread",
+      "kind": "const",
+      "proposed": "cephfs/mirror.SourceNameUnread",
       "decision": "baseline"
     },
     {
