@@ -3,6 +3,7 @@ package rbd
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"strings"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/internal/resourcename"
@@ -21,8 +22,9 @@ type ImageMembership struct {
 
 // Membership samples the active and trash directories twice, checking IDs
 // against the directory keys. It opens only the pinned image when active and
-// the active occupant of its original name. A missing directory, inconsistent
-// listing or change in the selected records returns no result. Empty ActiveName
+// the active occupant of its original name. A missing active directory,
+// inconsistent listing or change in the selected records returns no result. A
+// trash directory that Ceph has not created yet is empty. Empty ActiveName
 // and TrashName establish absence from the sampled sets only. Decide separately
 // whether trash is acceptable. No observation proves reclamation of storage.
 //
@@ -101,8 +103,10 @@ func (r imageReader) membership() (ImageMembership, error) {
 	if err := r.query(&records, "trash", "ls", "--all"); err != nil {
 		return result, err
 	}
+	// Some releases create rbd_trash only with the first trash entry. Any
+	// record listed above still needs its key, so absence cannot hide one.
 	trash, err := r.keys("rbd_trash")
-	if err != nil {
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return result, err
 	}
 	for _, row := range records {

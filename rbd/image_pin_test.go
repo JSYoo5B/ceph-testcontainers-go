@@ -41,10 +41,14 @@ type pinReplies struct {
 	testcontainers.Container
 	data      map[string][]string
 	truncated string
+	absent    string // The command whose object does not exist.
 }
 
 func (f *pinReplies) Exec(_ context.Context, args []string, _ ...tcexec.ProcessOption) (int, io.Reader, error) {
 	cmd := strings.Join(args[6:], " ")
+	if cmd == f.absent {
+		return 0, bytes.NewReader(clustertest.QuorumEnvelope(nil, []byte("error getting omap key set images/x: (2) No such file or directory\n"), 1, false, false)), nil
+	}
 	replies := f.data[cmd]
 	if len(replies) == 0 {
 		return 0, bytes.NewReader(clustertest.QuorumEnvelope(nil, []byte("unavailable "+cmd), 1, false, false)), nil
@@ -76,6 +80,9 @@ func TestImageMembershipByID(t *testing.T) {
 		}
 	}
 	check(ImageMembership{})
+	f.absent = trashKeys
+	check(ImageMembership{})
+	f.absent = ""
 	f.data[activeList] = []string{`["disk"]`}
 	f.data[activeKeys] = []string{"id_xyz\nname_disk\n"}
 	f.data[diskInfo] = []string{`{"format":2,"id":"xyz","name":"disk"}`}
@@ -111,7 +118,12 @@ func TestImageMembershipDiscardsUncertainAbsence(t *testing.T) {
 		},
 		"other cluster":     func(f *pinReplies) { f.data[poolMap] = []string{strings.Replace(clientMap, "1435", "2435", 1)} },
 		"missing pool":      func(f *pinReplies) { f.data[poolMap] = []string{strings.Replace(clientMap, "images", "other", 1)} },
-		"missing directory": func(f *pinReplies) { delete(f.data, trashKeys) },
+		"missing directory": func(f *pinReplies) { f.absent = activeKeys },
+		"unreadable trash":  func(f *pinReplies) { delete(f.data, trashKeys) },
+		"trash without keys": func(f *pinReplies) {
+			f.data[trashList] = []string{`[{"id":"abc","name":"disk"}]`}
+			f.absent = trashKeys
+		},
 		"failed list":       func(f *pinReplies) { delete(f.data, activeList) },
 		"incomplete active": func(f *pinReplies) { f.data[activeKeys] = []string{"id_abc\nname_disk\n"} },
 		"incomplete trash":  func(f *pinReplies) { f.data[trashKeys] = []string{"id_abc\n"} },

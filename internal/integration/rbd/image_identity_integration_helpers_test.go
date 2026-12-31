@@ -27,7 +27,9 @@ def check(io, name, content):
         assert im.read(0, len(content)) == content
         assert im.read(6<<20, 4) == b"tail"
         return im.id()
-with rados.Rados(conffile="/etc/ceph/ceph.conf") as c:
+# Cross-namespace clones need format 2. Not every release's clone() takes
+# clone_format, so the client option selects it.
+with rados.Rados(conffile="/etc/ceph/ceph.conf", conf={"rbd_default_clone_format": "2"}) as c:
     result = dict(pool=c.pool_lookup(pool), fsid=c.get_fsid())
     with c.open_ioctx(pool) as default, c.open_ioctx(pool) as src, c.open_ioctx(pool) as dst:
         src.set_namespace("source")
@@ -40,7 +42,7 @@ with rados.Rados(conffile="/etc/ceph/ceph.conf") as c:
                 with rbd.Image(io, "seed") as im:
                     im.create_snap("base")
         elif phase == "clone":
-            api.clone(src, "seed", "base", dst, "disk", features=features, clone_format=2)
+            api.clone(src, "seed", "base", dst, "disk", features=features)
             check(dst, "disk", payload)
             with rbd.Image(dst, "disk") as im:
                 spec = im.get_parent_image_spec()
@@ -69,7 +71,7 @@ with rados.Rados(conffile="/etc/ceph/ceph.conf") as c:
             with rbd.Image(src, "seed") as im:
                 im.remove_snap("base")
                 im.create_snap("base")
-            api.clone(src, "seed", "base", dst, "second", features=features, clone_format=2)
+            api.clone(src, "seed", "base", dst, "second", features=features)
             check(dst, "second", payload)
         elif phase == "substitute":
             api.remove(dst, "second")
