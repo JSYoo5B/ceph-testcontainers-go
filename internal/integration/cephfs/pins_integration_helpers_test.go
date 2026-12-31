@@ -73,17 +73,22 @@ func cephFSPinDefaultGroup(t *testing.T, ctx context.Context, cluster *ceph.Cont
 	}
 	paths := []string{volume.Path, control.Path}
 	cephFSPinIO(t, ctx, client, fs.FilesystemName, "write", paths)
-	// Rank 0 covers both directories through an ancestor until the pin moves
-	// one of them to rank 1.
-	volumeOnOne, controlOnOne := cephFSPinOwner(t, ctx, fs, prior, 1), cephFSPinOwner(t, ctx, fs, controlPolicy, 1)
-	cephFSPinAwaitOwner(t, ctx, cluster, fs, volumeOnOne, cephFSPinUncovered)
-	export := cephFSPinVolumeLease(t, ctx, fs, volume, subvolume.PinSetting{Type: subvolume.PinExport, Value: 1})
-	cephFSPinWaitAuthority(t, ctx, cluster, fs, map[string]bool{prior.Path: true}, 1, subvolume.PinExport)
-	cephFSPinAwaitOwner(t, ctx, cluster, fs, volumeOnOne, cephFSPinMatched)
-	cephFSPinCheckCovered(t, ctx, fs, volume.Path, prior.Path, 1)
-	cephFSPinAwaitOwner(t, ctx, cluster, fs, controlOnOne, cephFSPinUncovered)
-	cephFSPinIO(t, ctx, client, fs.FilesystemName, "read", paths)
-	restored(export)
+	// The MDS balancer can move an unpinned directory to any rank, so the
+	// neighbor has its own pin to rank 0 while the subvolume's pin changes.
+	controlExport := cephFSPinVolumeLease(t, ctx, fs, control, subvolume.PinSetting{Type: subvolume.PinExport, Value: 0})
+	controlOnZero := cephFSPinOwner(t, ctx, fs, controlPolicy, 0)
+	for rank := range 2 {
+		export := cephFSPinVolumeLease(t, ctx, fs, volume, subvolume.PinSetting{Type: subvolume.PinExport, Value: float64(rank)})
+		cephFSPinWaitAuthority(t, ctx, cluster, fs, map[string]bool{prior.Path: true}, rank, subvolume.PinExport)
+		cephFSPinAwaitOwner(t, ctx, cluster, fs, cephFSPinOwner(t, ctx, fs, prior, rank), cephFSPinMatched)
+		cephFSPinCheckCovered(t, ctx, fs, volume.Path, prior.Path, rank)
+		cephFSPinAwaitOwner(t, ctx, cluster, fs, controlOnZero, cephFSPinMatched)
+		cephFSPinIO(t, ctx, client, fs.FilesystemName, "read", paths)
+		restored(export)
+	}
+	if err := controlExport.Restore(ctx); err != nil {
+		t.Fatal(err)
+	}
 	for _, kind := range []subvolume.PinType{subvolume.PinDistributed, subvolume.PinRandom} {
 		change := cephFSPinVolumeLease(t, ctx, fs, volume, subvolume.PinSetting{Type: kind, Value: 1})
 		policy, err := volume.PinPolicy(ctx)
@@ -98,7 +103,7 @@ func cephFSPinDefaultGroup(t *testing.T, ctx context.Context, cluster *ceph.Cont
 			t.Fatal(err)
 		}
 	}
-	t.Log("native export pin of a default-group subvolume: rank 1 authority, unpinned neighbor, client bytes and original policy verified; group precedence and group fragment distribution not checked")
+	t.Log("native export pins of a default-group subvolume: authority on each rank, neighbor pinned to rank 0, client bytes and original policy verified; group precedence and group fragment distribution not checked")
 }
 
 func cephFSPinTrackRestore(t *testing.T, change *subvolume.PinOverrideHandle) {
