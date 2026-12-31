@@ -17,8 +17,11 @@ quotas) stays in [`rgw`](rgw.md), accounts in
 2. **Build the realm** with `multisite.Run(ctx, img,
    multisite.WithConfig(cfg))` for two zones (`Source` is the metadata master;
    both accept writes) or `multisite.WithTopologyConfig(topology)` for more zones and
-   zonegroups. `img` is the gateway image. `AddZone`, `AddZonegroup` and
-   `RemoveZone` [change the topology](#changing-the-topology) later.
+   zonegroups. `img` is the gateway image; see
+   [Gateway and administration images](#gateway-and-administration-images).
+   `AddZone`, `AddZonegroup` and `RemoveZone`
+   [change the topology](#changing-the-topology) later, and `ReplaceGateway`
+   [replaces one zone's gateway](#replacing-a-gateway).
 3. **Wait for the test user's metadata on each secondary** before handing
    its endpoint and credentials to a SUT that sends signed requests. `Run`
    creates the user on the master and exposes its keys on the gateways. Call
@@ -134,6 +137,70 @@ watch proves that a particular object arrived: compare the objects through
 the other zone. The lifecycle that every Watch shares (baseline, gaps,
 overflow and `Stop`) is in
 [watching state](contexts-and-cleanup.md#watching-state).
+
+## Gateway and administration images
+
+Each setting selects one kind of container:
+
+| Setting | Selects |
+| --- | --- |
+| `img` of `Run` | every gateway that `Run` starts |
+| `Config.DestinationGatewayImage` | the `Destination` gateway of a `WithConfig` pair, instead of `img` |
+| `image` of `AddZone` and `AddZonegroup` | the gateways of the added zones |
+| `image` of `ReplaceGateway` | the new gateway of an existing zone |
+| `SetupImage` | the administration client of every zone, instead of its cluster's rgw image |
+
+Set `DestinationGatewayImage` to test two gateway builds in one realm from the
+first start:
+
+```golang
+multisite.WithConfig(multisite.Config{
+	Source: source, Destination: destination,
+	DestinationGatewayImage: newerRGWImage,
+})
+```
+
+A gateway image that a cluster selects for another role, such as its essential
+image, is refused with `ceph.ErrInvalidRequest` before anything is created. A
+custom image is accepted. The check compares image names only and does not
+establish which version a gateway runs, so run `radosgw --version` in the
+gateway container when the test depends on it. The integration tests run a
+20.2.6 realm with a 21.2.2 secondary gateway in bridge mode; other mixed pairs
+are not covered.
+
+## Replacing a gateway
+
+`ReplaceGateway` replaces the gateway of one zone and keeps the realm as it is,
+for a test that follows a zone through a gateway upgrade:
+
+```golang
+west, err := ms.ReplaceGateway(ctx, newerRGWImage, "west")
+if err != nil {
+	t.Fatal(err)
+}
+endpoint, err := west.S3Endpoint(ctx) // the published port has changed
+```
+
+The zone's native IDs, the committed and staging periods, the peer endpoint and
+the test user's keys stay the same. The gateway container, its published port
+and the `Source`, `Destination` or `Zone.Gateway` value change, so read them
+again. A `ZonePath` from before the replacement is refused.
+
+The old gateway is removed before the new one starts. In between, clients of
+that zone get no answer while the peer zones keep accepting writes. A ready
+gateway has not caught up yet: wait with `WaitSyncReady`, then poll for the
+objects that a peer accepted during the gap, which can become visible later.
+
+The call is refused while a sync policy, placement or other period change is
+not published, and it changes nothing then. After any other error, call it
+again with the same zone. The retry continues where the first call stopped, and
+it uses a new gateway that already started instead of starting another. Until
+it succeeds, calls that change the topology or publish a zonegroup sync policy
+are refused. `Terminate` cleans up at any point.
+
+Replacing a gateway needs bridge mode; a host-network fixture returns
+`ceph.ErrNotImplemented`. The integration tests replace the secondary gateway
+of a pair. To upgrade several zones, call it once for each zone.
 
 ## Changing the topology
 
