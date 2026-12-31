@@ -337,6 +337,8 @@ automatically. With plain `go test`, pass the corresponding tags.
 - Use `-tags=ceph_bug_63373` for RGW multisite on 17.2.0–17.2.8, 18.2.0–18.2.2 and 18.2.4–18.2.8.
   On 17.2.2 use `-tags=ceph_bug_55304,ceph_bug_63373` to cover the MGR defect too.
 - Use `-tags=ceph_bug_74579,ceph_bug_79803` for RGW multisite on 19.2.6.
+- Use [`-tags=ceph_bug_72380`](../guides/bug-compatibility.md#ceph_bug_72380) for the Prometheus tests on 20.2.0.
+  On arm64, combine it with the independent RBD mirror tag as `-tags=ceph_bug_72380,ceph_bug_76967`.
 - Use `-tags=ceph_bug_76967` for RBD mirroring on 20.2.0 to 20.2.2 on arm64.
 
 Whether an image satisfies the role contract is checked by

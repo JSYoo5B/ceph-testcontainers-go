@@ -95,6 +95,12 @@ func testDaemonProcessLog(t *testing.T) {
 		}
 	}
 
+	legacy := harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityManagerDenialWithMethods)
+	if legacy {
+		// The respawn must log the denial before it can fetch MON config.
+		// Set the level in this manager's own copy for its next process.
+		harness.ExecCommand(t, ctx, manager, "sh", "-c", `printf '\n[mgr.a]\ndebug_monc = 10\n' >> /etc/ceph/ceph.conf`)
+	}
 	// The MONs get another key for mgr.a; its keyring keeps the old one.
 	data, err := cluster.Ceph(ctx, "auth", "get", "mgr.a", "--format", "json")
 	if err != nil {
@@ -124,7 +130,7 @@ func testDaemonProcessLog(t *testing.T) {
 	// (Tentacle) or right away, when the running process authenticates again
 	// (Squid). Either way the refusal lies in the MGR's latest process.
 	refusedAfter := func(result *diagnostics.ManagerRefusals) bool {
-		return len(result.Monitors) == 1 && result.Monitors[0].Status == diagnostics.LogComplete &&
+		return len(result.Monitors) == 1 && result.Monitors[0].Status == diagnostics.LogComplete && result.Monitors[0].Since.Equal(result.Start.Time) &&
 			slices.ContainsFunc(result.Monitors[0].Refusals, func(r diagnostics.MonitorRefusal) bool { return !r.Line.Time.Before(replaced) })
 	}
 	refused := awaitRefusals(t, "refused key", refusals, read, func(result *diagnostics.ManagerRefusals) bool {
@@ -134,10 +140,24 @@ func testDaemonProcessLog(t *testing.T) {
 		t.Fatalf("the refused process is not in the restarted container run: %+v start %+v, before %+v", refused.LogSource, refused.Start, restarted.LogSource)
 	}
 	respawned := refused.Start != restarted.Start
-	if respawned {
-		// The respawned process logs its refusal as it is refused.
+	if respawned && legacy {
+		awaitProcessLog(t, ctx, "refused respawn", read, func(log *diagnostics.ProcessLog) bool {
+			if log.Start != refused.Start || !log.ContainerStartedAt.Equal(refused.ContainerStartedAt) {
+				t.Fatal("mgr.a process changed before its MonClient denial was observed")
+			}
+			if managerDenialWithMethods(log, replaced) {
+				t.Log("respawned mgr.a logged an explicit MonClient denial with allowed methods")
+				return true
+			}
+			if !log.Running && log.Status == diagnostics.LogComplete {
+				t.Fatalf("stopped mgr.a logged no explicit MonClient denial after respawn at %s", log.Start.Time)
+			}
+			return false
+		})
+	} else if respawned {
 		refused = awaitRefusals(t, "refused respawn", refusals, read, func(result *diagnostics.ManagerRefusals) bool {
-			return result.Status == diagnostics.LogComplete && result.Start == refused.Start && len(result.Refusals) > 0 && refusedAfter(result)
+			return result.Status == diagnostics.LogComplete && result.Start == refused.Start && result.ContainerStartedAt.Equal(refused.ContainerStartedAt) &&
+				slices.ContainsFunc(result.Refusals, func(line diagnostics.LogLine) bool { return !line.Time.Before(replaced) }) && refusedAfter(result)
 		})
 	}
 	for _, refusal := range refused.Monitors[0].Refusals {
@@ -274,6 +294,14 @@ func awaitProcessLog(t *testing.T, ctx context.Context, what string, read func(s
 	}
 }
 
+// A list of allowed methods alone does not say why authentication failed.
+func managerDenialWithMethods(log *diagnostics.ProcessLog, since time.Time) bool {
+	return log.Status == diagnostics.LogComplete && slices.ContainsFunc(log.Lines, func(line diagnostics.LogLine) bool {
+		return !line.Time.Before(log.Start.Time) && !line.Time.Before(since) &&
+			strings.HasSuffix(line.Text, " monclient(hunting): handle_auth_bad_method old_auth_method 2 result (13) Permission denied allowed_methods [2]")
+	})
+}
+
 // testManagerReclaimRefusal freezes the MGR for longer than the MONs keep
 // the rotating secret of its last auth ticket, under a short
 // auth_mon_ticket_ttl and a long mon_mgr_beacon_grace, and resumes it. The MGR's MonClient then renews with
@@ -386,9 +414,7 @@ func testManagerReclaimRefusal(t *testing.T) {
 			if log.Start != frozenProcess.Start || !log.ContainerStartedAt.Equal(frozenProcess.ContainerStartedAt) {
 				t.Fatal("mgr.a process changed before its MonClient denial was observed")
 			}
-			return log.Status == diagnostics.LogComplete && slices.ContainsFunc(log.Lines, func(line diagnostics.LogLine) bool {
-				return !line.Time.Before(frozen) && strings.Contains(line.Text, " monclient(hunting): handle_auth_bad_method old_auth_method 2 result (13) Permission denied allowed_methods [2]")
-			})
+			return managerDenialWithMethods(log, frozen)
 		})
 	} else {
 		// The collector reads the MGR before the MONs. Its first matching

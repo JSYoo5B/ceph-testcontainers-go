@@ -59,8 +59,9 @@ BUG_TAGS = {
     "17.2.2": "ceph_bug_55304,ceph_bug_63373",
     **{f"18.2.{patch}": "ceph_bug_63373" for patch in (0, 1, 2, 4, 5, 6, 7, 8)},
     "19.2.6": "ceph_bug_74579,ceph_bug_79803",
+    "20.2.0": "ceph_bug_72380",
 }
-# The same for defects of the arm64 images alone. amd64 runs the ordinary build.
+# Additional tags for defects of the arm64 images alone.
 ARM64_BUG_TAGS = {"20.2.0": "ceph_bug_76967", "20.2.1": "ceph_bug_76967", "20.2.2": "ceph_bug_76967"}
 
 SMOKE = re.compile(r"Test(ClusterLifecycle|RBDLifecycle|CephFSFilesystem|RGWS3|ManagerLifecycle|MultiCluster"

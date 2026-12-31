@@ -37,6 +37,28 @@ For example, if a custom 19.2.6 fixes CLI bootstrap but still corrupts the forwa
 | [`ceph_bug_79803`](#ceph_bug_79803) | Ceph Tracker 79803 | Squid 19.2.6 | `rgw/multisite` signs its `radosgw-admin` requests with AWS signature version 2 |
 | [`ceph_bug_74579`](#ceph_bug_74579) | Ceph Tracker 74579 | Squid 19.2.6 | Secondary multisite gateways sign outbound S3 requests with AWS signature version 2 |
 | [`ceph_bug_55304`](#ceph_bug_55304) | Ceph Tracker 55304 | Quincy 17.2.2 | Start MGRs without module database storage |
+| [`ceph_bug_72380`](#ceph_bug_72380) | Ceph Tracker 72380 | Tentacle 20.2.0 | Set MGR logging to critical in the Prometheus tests |
+
+### `ceph_bug_72380`
+
+Without an orchestrator backend, the active Prometheus module can fail while formatting the log message about an invalid security configuration.
+It then never advertises its HTTP URL.
+The standby can still report a running HTTP engine.
+Compare `Module.configure` in [20.2.0](https://github.com/ceph/ceph/blob/v20.2.0/src/pybind/mgr/prometheus/module.py#L1884-L1898) and [20.2.1](https://github.com/ceph/ceph/blob/v20.2.1/src/pybind/mgr/prometheus/module.py#L1921-L1937).
+
+The [Linux amd64 failure](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/2076) used `ghcr.io/jsyoo5b/ceph-testcontainers-mgr-modules:official-20.2.0` (Ceph build `69f84cc2651aa259a15bc192ddaabd3baba07489`).
+With `official-20.2.1` (essential build `6a49aff47758778a5f5951e731d437c317f72fb2`), [the ordinary build discovered and scraped the service](https://github.com/JSYoo5B/ceph-testcontainers-go/actions/runs/52822867079/job/163566701536).
+These results do not establish the boundary on other platforms.
+
+Use `go test -tags=ceph_bug_72380` for the Prometheus integration tests on an affected build.
+Only those tests set `debug_mgr = 0` for their disposable managers.
+This raises the Python logging threshold to critical, so the module can fall back to HTTP without formatting the faulty message.
+It reduces diagnostic output from all modules on those managers.
+The tests still require advertised URLs, real metrics and failover.
+The tag leaves library behavior unchanged.
+Omit it on fixed builds, including custom backports.
+Use separate test binaries for affected and fixed targets.
+The arm64 mirror tag can be selected independently.
 
 ### `ceph_bug_55304`
 
