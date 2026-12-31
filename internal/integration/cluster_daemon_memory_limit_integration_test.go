@@ -172,18 +172,21 @@ func TestMemoryLimitLiveDaemons(t *testing.T) {
 			t.Logf("MEMORY_RESTORED target=%s kernel=%+v", target.name, restored.LastKernel)
 			write()
 			// Deliberately below daemon anonymous usage, but confined to this one
-			// owned cgroup. OOMKilled, not exit 137, is the retained death evidence.
+			// owned cgroup. Exit 137 alone is not evidence of an OOM kill.
 			hard, applyErr := fault.ApplyMemoryLimit(ctx, cluster, target.ctr, fault.MemoryLimit{MaxBytes: 1 << 20})
 			memoryLeaseCleanup(t, hard)
 			if hard == nil {
 				t.Fatalf("hard limit lost ownership: %v", applyErr)
 			}
 			var outcome fault.MemoryLimitStatus
+			var oomErr error
 			until := time.Now().Add(20 * time.Second)
 			for time.Now().Before(until) {
 				outcome, err = hard.Status(ctx)
-				if err == nil && !outcome.Running {
-					break
+				if err == nil {
+					if oomErr = memoryOOMKill(restored.LastKernel, outcome); oomErr == nil {
+						break
+					}
 				}
 				select {
 				case <-ctx.Done():
@@ -191,10 +194,10 @@ func TestMemoryLimitLiveDaemons(t *testing.T) {
 				case <-time.After(100 * time.Millisecond):
 				}
 			}
-			if err != nil || outcome.Running || !outcome.OOMKilled || outcome.Kernel != nil {
-				t.Fatalf("no attributable daemon OOM: %+v error=%v apply=%v", outcome, err, applyErr)
+			if err != nil || oomErr != nil {
+				t.Fatalf("no attributable daemon OOM: %v; last kernel %+v error=%v apply=%v", oomErr, outcome.LastKernel, err, applyErr)
 			}
-			t.Logf("MEMORY_OOM target=%s outcome=%+v apply_error=%v", target.name, outcome, applyErr)
+			t.Logf("MEMORY_OOM target=%s outcome=%+v last_kernel=%+v apply_error=%v", target.name, outcome, outcome.LastKernel, applyErr)
 			failed, failureErr := cluster.RunNativeCommand(ctx, client, ceph.NativeCommand{Argv: []string{"rados", "-p", "tc-memory-limit", "get", "object", "/tmp/memory-failed-read"}, Label: "client read while daemon is OOM killed", Timeout: 3 * time.Second, MaxStdout: 4096, MaxStderr: 4096})
 			if failureErr == nil && failed.Complete() && failed.ExitCode == 0 {
 				t.Fatal("client read unexpectedly succeeded with its only daemon OOM killed")

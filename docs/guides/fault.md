@@ -169,7 +169,8 @@ cgroup OOM. Neither promises a particular delay or death time. Compare
 `Status().Kernel.Events` around a bounded workload; exit 137 alone is not
 OOM evidence. After the daemon stops, `Status` retains Docker's `OOMKilled`
 and exit outcome with a nil live `Kernel` reading. `LastKernel` is explicitly
-historical.
+historical. Docker can miss the OOM of a container that stops at once; compare
+`LastKernel.Events["oom_kill"]` with an earlier reading when `OOMKilled` is false.
 
 The privileged root helper runs outside the target cgroup, with host PID and
 cgroup namespaces, using the target image's Python 3 and sleep. It has no
