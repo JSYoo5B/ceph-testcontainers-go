@@ -25,7 +25,7 @@ func TestRGWTopology(t *testing.T) {
 		if mode.Host {
 			options = append(options, ceph.WithHostNetwork())
 		}
-		options = append(options, rgw.WithGateways(rgw.Config{Name: "gateway-a"}))
+		options = append(options, ceph.WithConfigFile(topologyLifecycleConfig(t)), rgw.WithGateways(rgw.Config{Name: "gateway-a"}))
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 8*time.Minute)
 			defer cancel()
@@ -44,9 +44,17 @@ func TestRGWTopology(t *testing.T) {
 				t.Fatal("Run did not expose its initially configured gateway")
 			}
 			first := initial[0]
+			firstWatchers := topologyWatchers(t, ctx, cluster)
 			second, err := rgw.Start(ctx, cluster, rgw.Config{Name: "gateway-b", SkipUserCreation: true})
 			if err != nil {
 				t.Fatal(err)
+			}
+			secondWatchers := topologyWatchers(t, ctx, cluster)
+			for id := range firstWatchers {
+				delete(secondWatchers, id)
+			}
+			if len(secondWatchers) == 0 {
+				t.Fatal("gateway-b registered no control watcher")
 			}
 			gateways := clusteraccess.Gateways(t, cluster)
 			if len(gateways) != 2 || gateways[0] != first || gateways[1] != second || first.DaemonName != "gateway-a" || second.DaemonName != "gateway-b" || first.GetContainerID() == second.GetContainerID() || len(clusteraccess.ServiceContainers(t, cluster)) != 2 {
@@ -90,7 +98,7 @@ func TestRGWTopology(t *testing.T) {
 			reverse := bytes.Repeat([]byte("written through gateway b\n"), 3072)
 			b.Request(t, ctx, http.MethodPut, bucket+"/from-b", reverse, http.StatusOK)
 			check(a, "from-b", reverse)
-			stop := 3 * time.Second
+			stop := 10 * time.Second
 			if err := first.Stop(ctx, &stop); err != nil {
 				t.Fatal(err)
 			}
@@ -117,6 +125,13 @@ func TestRGWTopology(t *testing.T) {
 			// teardown can remove a leftover.
 			_, inspectErr := docker.ContainerInspect(ctx, oldID, mobycl.ContainerInspectOptions{})
 			harness.RequireContainerAbsent(t, "RGW gateway-b", oldID, inspectErr)
+			// A watch that outlives its gateway delays each metadata change
+			// of the surviving gateways until the OSDs expire it.
+			for id := range topologyWatchers(t, ctx, cluster) {
+				if secondWatchers[id] {
+					t.Fatalf("removed gateway-b left the control watch of client %d", id)
+				}
+			}
 			if len(clusteraccess.Gateways(t, cluster)) != 1 || len(clusteraccess.ServiceContainers(t, cluster)) != 1 {
 				t.Fatal("removed gateway is still owned")
 			}
