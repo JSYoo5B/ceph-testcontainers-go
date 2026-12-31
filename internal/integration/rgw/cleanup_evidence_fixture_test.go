@@ -6,8 +6,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 )
 
 func TestMultisiteDeletionRequiresNoSuchKey(t *testing.T) {
@@ -88,6 +91,21 @@ func TestNotificationReplayRequiresEveryKey(t *testing.T) {
 	counts, err = notificationDeliveryCounts(want, []string{after, before, after})
 	if err != nil || counts[before] != 1 || counts[after] != 2 {
 		t.Fatalf("redelivery rejected or lost: %v %v", counts, err)
+	}
+}
+
+// Two receipts of one version are as many lines as one receipt of each.
+func TestNotificationReplayRequiresEveryVersion(t *testing.T) {
+	first, second := notificationReceipt("ObjectCreated:Put", "queued/v", "a"), notificationReceipt("ObjectCreated:Put", "queued/v", "b")
+	want := []string{first, second}
+	if missing := harness.MissingNotificationEvents(want, []string{first, first}); !slices.Equal(missing, []string{second}) {
+		t.Fatalf("missing receipts = %q", missing)
+	}
+	if counts, err := notificationDeliveryCounts(want, []string{first, first}); err == nil || counts[first] != 2 || counts[second] != 0 {
+		t.Fatalf("lost version masked by a redelivery: %v %v", counts, err)
+	}
+	if counts, err := notificationDeliveryCounts(want, []string{second, first}); err != nil {
+		t.Fatalf("both versions received: %v %v", counts, err)
 	}
 }
 

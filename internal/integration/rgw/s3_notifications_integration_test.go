@@ -143,7 +143,7 @@ func testRGWBucketNotifications(t *testing.T, host bool) {
 			_, head := harness.S3FeatureRequest(t, ctx, s3, http.MethodPut, bucket+"/"+key, []byte("queued while down"), nil, http.StatusOK)
 			event := expect.PendingEvent{Bucket: strings.TrimPrefix(bucket, "/"), ConfigurationID: rule, EventName: "ObjectCreated:Put", Key: key, VersionID: head.Get("X-Amz-Version-Id")}
 			events = append(events, event)
-			received = append(received, event.EventName+" "+key)
+			received = append(received, notificationReceipt(event.EventName, key, event.VersionID))
 		}
 		writeWhileStopped := func() {
 			t.Helper()
@@ -449,7 +449,7 @@ func snsRequest(t *testing.T, ctx context.Context, client harness.S3HTTPClient, 
 	return body
 }
 
-// The receiver appends "eventName key" lines for every pushed record. Port 0
+// The receiver appends the notificationReceipt line of every pushed record. Port 0
 // selects a free port; a fixed port restarts the receiver at the same URL.
 const notificationReceiver = `import http.server,json,sys
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -457,7 +457,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         body=self.rfile.read(int(self.headers.get('Content-Length','0')))
         with open('/tmp/tc-events.log','a') as events:
             for record in json.loads(body).get('Records',[]):
-                events.write(record['eventName']+' '+record['s3']['object']['key']+'\n')
+                stored=record['s3']['object']
+                events.write(' '.join([record['eventName'],stored['key'],stored.get('versionId','')]).strip()+'\n')
         self.send_response(200); self.end_headers()
     def log_message(self,*args): pass
 open('/tmp/tc-events.log','a').close()

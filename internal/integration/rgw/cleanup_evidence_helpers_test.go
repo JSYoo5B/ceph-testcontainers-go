@@ -36,7 +36,13 @@ func multisiteObjectMatches(status int, body []byte, wantStatus int, payload []b
 	}
 }
 
-// Count each expected operation and key independently. A redelivery cannot
+// notificationReceipt is the line that the receiver logs for one record. The
+// version ID tells two writes of one key apart.
+func notificationReceipt(event, key, version string) string {
+	return strings.TrimSpace(event + " " + key + " " + version)
+}
+
+// Count each expected operation, key and version independently. A redelivery cannot
 // compensate for a different event missing from the receiver's log.
 func notificationDeliveryCounts(want, observed []string) (map[string]int, error) {
 	counts := make(map[string]int, len(want))

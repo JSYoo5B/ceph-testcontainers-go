@@ -127,6 +127,7 @@ func TestPendingNotificationsRefuseInvalidExpectations(t *testing.T) {
 	}{
 		"no baseline":            {notification.Metadata{}, []PendingEvent{pendingEvent("k", "a")}},
 		"foreign ARN":            {notification.Metadata{Name: "orders", ARN: "arn:aws:sns:default:team:orders"}, []PendingEvent{pendingEvent("k", "a")}},
+		"other service ARN":      {notification.Metadata{Name: "orders", ARN: "arn:aws:sqs:default::orders"}, []PendingEvent{pendingEvent("k", "a")}},
 		"no events":              {topicBaseline, nil},
 		"too many":               {topicBaseline, make([]PendingEvent, notification.MaxSampleEntries+1)},
 		"no key":                 {topicBaseline, []PendingEvent{pendingEvent("", "a")}},
@@ -147,6 +148,7 @@ func TestPendingNotificationsRefuseMalformedSnapshots(t *testing.T) {
 	want := PendingNotifications{Baseline: topicBaseline, Events: []PendingEvent{pendingEvent("k", "a")}}
 	for name, change := range map[string]func(*notification.QueueSnapshot){
 		"no topic":          func(s *notification.QueueSnapshot) { s.Topic = notification.Metadata{} },
+		"other service ARN": func(s *notification.QueueSnapshot) { s.Topic.ARN = "arn:aws:sqs:default::orders" },
 		"unsampled entries": func(s *notification.QueueSnapshot) { s.Sampled = false },
 		"nil sample":        func(s *notification.QueueSnapshot) { s.Pending = nil },
 		"nameless entry":    func(s *notification.QueueSnapshot) { s.Pending[0].EventName = "" },
@@ -159,6 +161,20 @@ func TestPendingNotificationsRefuseMalformedSnapshots(t *testing.T) {
 		if got, err := want.Evaluate(snapshot); err == nil || errors.Is(err, ceph.ErrInvalidRequest) || got.Matched {
 			t.Errorf("%s: %v %v", name, got, err)
 		}
+	}
+}
+
+func TestPendingNotificationsBoundTopicValuesInText(t *testing.T) {
+	want := PendingNotifications{Baseline: topicBaseline, Events: []PendingEvent{pendingEvent("k", "a")}}
+	snapshot := queueSample(pendingEntry("k", "a"))
+	long := strings.Repeat("q", 65536) + "\nend"
+	snapshot.Topic.Queue, snapshot.Topic.Owner = long, "a\nb"
+	got, err := want.Evaluate(snapshot)
+	if err != nil || len(got.Mismatches) != 2 || got.Mismatches[1].Observed != long {
+		t.Fatal("the mismatch lost the whole value", err)
+	}
+	if text := got.String(); len(text) > 512 || strings.Contains(text, "\n") || !strings.Contains(text, `observed "a\nb"`) {
+		t.Fatalf("%d bytes: %.600q", len(text), text)
 	}
 }
 

@@ -76,9 +76,10 @@ type BucketAccountingMismatch struct {
 	Target, Want, Observed string
 }
 
-// String names the target, reason and compared values.
+// String names the target, reason and compared values. It quotes unprintable
+// native text and cuts long values.
 func (m BucketAccountingMismatch) String() string {
-	return fmt.Sprintf("%s %s: want %s, observed %s", m.Target, m.Reason, expectfmt.QuoteEmpty(m.Want), expectfmt.QuoteEmpty(m.Observed))
+	return fmt.Sprintf("%s %s: want %s, observed %s", clip(m.Target), m.Reason, clip(m.Want), clip(m.Observed))
 }
 
 // BucketAccountingEvaluation is the result of evaluating one observation.
@@ -98,11 +99,11 @@ type BucketAccountingEvaluation struct {
 func (e BucketAccountingEvaluation) String() string {
 	var b strings.Builder
 	w := e.Expectation
-	fmt.Fprintf(&b, "accounting of bucket %s", w.Baseline.Name)
+	fmt.Fprintf(&b, "accounting of bucket %s", clip(w.Baseline.Name))
 	if w.Baseline.Tenant != "" {
-		fmt.Fprintf(&b, " tenant=%s", w.Baseline.Tenant)
+		fmt.Fprintf(&b, " tenant=%s", clip(w.Baseline.Tenant))
 	}
-	fmt.Fprintf(&b, " instance=%s want %s objects=%d size=%d: ", w.Baseline.ID, w.Category, w.Objects, w.SizeBytes)
+	fmt.Fprintf(&b, " instance=%s want %s objects=%d size=%d: ", clip(w.Baseline.ID), clip(w.Category), w.Objects, w.SizeBytes)
 	expectfmt.WriteMismatches(&b, e.Matched, e.Mismatches)
 	return b.String()
 }

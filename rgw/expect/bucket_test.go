@@ -144,3 +144,15 @@ func TestBucketAccountingResultSurvivesMutation(t *testing.T) {
 		t.Fatalf("%v %+v", got, got.Usage)
 	}
 }
+
+func TestBucketAccountingBoundsNativeTextInItsSummary(t *testing.T) {
+	observed := bucketBaseline
+	observed.Owner = strings.Repeat("o", 65536) + "\nend"
+	got, err := objectsOf(1, 1).Evaluate(bucketSample(observed, nil))
+	if err != nil || len(got.Mismatches) != 1 || got.Mismatches[0].Observed != observed.Owner {
+		t.Fatal("the mismatch lost the whole value", err)
+	}
+	if text := got.String(); len(text) > 512 || strings.Contains(text, "\n") {
+		t.Fatalf("%d bytes: %.600q", len(text), text)
+	}
+}

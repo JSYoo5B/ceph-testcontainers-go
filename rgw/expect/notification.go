@@ -84,8 +84,12 @@ type PendingNotificationMismatch struct {
 	Target, Want, Observed string
 }
 
-// String names the target, reason and compared values.
+// String names the target, reason and compared values. Topic values are
+// native text, so it quotes unprintable ones and cuts long ones.
 func (m PendingNotificationMismatch) String() string {
+	if m.Target == "topic" {
+		return fmt.Sprintf("%s %s: want %s, observed %s", m.Target, m.Reason, clip(m.Want), clip(m.Observed))
+	}
 	return fmt.Sprintf("%s %s: want %s, observed %s", m.Target, m.Reason, expectfmt.QuoteEmpty(m.Want), expectfmt.QuoteEmpty(m.Observed))
 }
 
@@ -268,7 +272,7 @@ func (e PendingNotifications) validate() error {
 func validateTopicIdentity(topic notification.Metadata) error {
 	// arn:aws:sns:<zonegroup>:<tenant>:<name>
 	parts := strings.Split(topic.ARN, ":")
-	if topic.Name == "" || len(parts) != 6 || parts[4] != topic.Tenant || parts[5] != topic.Name {
+	if topic.Name == "" || len(parts) != 6 || parts[0] != "arn" || parts[1] != "aws" || parts[2] != "sns" || parts[4] != topic.Tenant || parts[5] != topic.Name {
 		return errors.New("topic name, tenant and ARN are missing or disagree")
 	}
 	return nil
