@@ -95,12 +95,13 @@ func monitorStoreReplace(t *testing.T, host bool) {
 		t.Fatal(err)
 	}
 	u := &upgradeRun{cluster: cluster, client: harness.ToolkitContainer(t, cluster)}
-	// The replacement keeps every daemon's release: the layout before is the
-	// checkpoint of every later step.
-	same := upgradeCheckpoint(u.versions(t, ctx))
-	if len(same["mon"]) != 1 || len(same["mgr"]) != 1 || len(same["osd"]) != 1 {
-		t.Fatalf("inventory before the replacements %v", same)
+	// Every daemon uses the bootstrap release, even after replacement.
+	facts, err := ceph.FactsOf(cluster)
+	if err != nil {
+		t.Fatal(err)
 	}
+	release := facts.CephVersion
+	same := upgradeCheckpoint{"mon": {release: 3}, "mgr": {release: 1}, "osd": {release: 1}}
 	u.step(t, ctx, "before", same)
 	identity := monmapIdentity(t, ctx, cluster)
 	monitors, err := cluster.Monitors(ctx)
@@ -185,7 +186,7 @@ func monitorStoreReplace(t *testing.T, host bool) {
 	if monitors, err = cluster.Monitors(ctx); err != nil || len(monitors) != 2 || slices.ContainsFunc(monitors, func(m *ceph.MonitorContainer) bool { return m.DaemonName == "a" }) {
 		t.Fatalf("monitors after removing the replaced a: %v %v", monitors, err)
 	}
-	u.step(t, ctx, "removed-and-readded", upgradeCheckpoint{"mon": map[string]int{onlyRelease(same["mon"]): 2}, "mgr": same["mgr"], "osd": same["osd"]})
+	u.step(t, ctx, "removed-and-readded", upgradeCheckpoint{"mon": {release: 2}, "mgr": same["mgr"], "osd": same["osd"]})
 
 	// Keep a quorum available so only storage admission can explain refusal.
 	plain := run(3, false)
@@ -196,14 +197,6 @@ func monitorStoreReplace(t *testing.T, host bool) {
 	if _, err := mons[0].Replace(ctx); !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "needs MonitorStorage.WithVolume") {
 		t.Fatalf("storage admission: %v", err)
 	}
-}
-
-// onlyRelease is the one release of a single-release role.
-func onlyRelease(counts map[string]int) string {
-	for release := range counts {
-		return release
-	}
-	return ""
 }
 
 // Both replacement scenarios leave exactly two MONs. Check their own maps,

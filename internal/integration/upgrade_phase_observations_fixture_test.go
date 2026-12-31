@@ -19,6 +19,22 @@ func upgradeVersions(mon, mgr, osd string) []byte {
 	return []byte(`{"mon":{` + mon + `},"mgr":{` + mgr + `},"osd":{` + osd + `},"overall":{"ceph version 19.2.5 (aaaa) squid (stable)":6,"ceph version 20.2.4 (bbbb) tentacle (stable)":2}}`)
 }
 
+func TestUpgradeInventoryEmptyOptionalRoles(t *testing.T) {
+	doc := []byte(`{"mon":{"` + upgradeSrc + `":3},"mgr":{},"mds":{},"overall":{"` + upgradeSrc + `":3}}`)
+	inv, err := parseUpgradeInventory(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := upgradeCheckpoint{"mon": {"19.2.5": 3}}
+	if err := want.Check(inv); err != nil {
+		t.Fatal(err)
+	}
+	want["mgr"] = map[string]int{"19.2.5": 1}
+	if err := want.Check(inv); err == nil {
+		t.Fatal("empty mgr satisfied a required manager")
+	}
+}
+
 func TestUpgradeInventoryParsing(t *testing.T) {
 	src3, src2 := `"`+upgradeSrc+`":3`, `"`+upgradeSrc+`":2`
 	good := []byte(`{"mon":{` + src3 + `},"mgr":{` + src2 + `},"osd":{` + src3 + `},"overall":{"` + upgradeSrc + `":8}}`)
@@ -39,7 +55,9 @@ func TestUpgradeInventoryParsing(t *testing.T) {
 		"missing overall":   `{"mon":{"` + upgradeSrc + `":1}}`,
 		"null overall":      `{"mon":{"` + upgradeSrc + `":1},"overall":null}`,
 		"empty mon":         `{"mon":{},"overall":{}}`,
-		"empty mgr":         `{"mon":{"` + upgradeSrc + `":1},"mgr":{},"overall":{"` + upgradeSrc + `":1}}`,
+		"empty mon only":    `{"mon":{},"mgr":{"` + upgradeSrc + `":1},"overall":{"` + upgradeSrc + `":1}}`,
+		"empty overall":     `{"mon":{"` + upgradeSrc + `":1},"mds":{},"overall":{}}`,
+		"null mds":          `{"mon":{"` + upgradeSrc + `":1},"mds":null,"overall":{"` + upgradeSrc + `":1}}`,
 		"role is a list":    `{"mon":[1],"overall":{}}`,
 		"string count":      `{"mon":{"` + upgradeSrc + `":"1"},"overall":{"` + upgradeSrc + `":1}}`,
 		"zero count":        `{"mon":{"` + upgradeSrc + `":0},"overall":{"` + upgradeSrc + `":0}}`,
