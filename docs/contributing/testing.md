@@ -118,7 +118,7 @@ the first failed stage. To diagnose a failure, rerun its stage:
 make test           # unit tests, then the bug compatibility builds of the packages they change
 make race           # unit tests under the race detector
 make vet
-make compile-check  # test-only-code and test-double checks, the bug compatibility builds and the walkthroughs
+make compile-check  # test-only-code and test-double checks, the bug compatibility builds and the walkthroughs without cgo
 make lint           # golangci-lint
 make python         # tests of the CI and desktop scripts
 make actionlint     # syntax of the workflows
