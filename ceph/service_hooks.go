@@ -139,6 +139,18 @@ func (serviceHooks) DiagnosticHandle(ctr testcontainers.Container) testcontainer
 	return evidence.Handle(ctr)
 }
 
+// EffectiveConfig reads one option of the service daemon that admit returns.
+// It calls admit before and after run and requires one unchanged process.
+func (serviceHooks) EffectiveConfig(ctx context.Context, daemon, name string, admit func(context.Context) (testcontainers.Container, error), run func(context.Context) ([]byte, error)) (EffectiveConfig, error) {
+	return readEffectiveConfig(ctx, daemon, name, func(ctx context.Context) (daemonProcess, error) {
+		ctr, err := admit(ctx)
+		if err != nil {
+			return daemonProcess{}, err
+		}
+		return runningContainerProcess(ctx, ctr)
+	}, run)
+}
+
 // Extension returns the per-cluster state a service package keeps under
 // kind, storing the result of create on first use. It takes its own lock, so
 // callers may or may not hold the cluster mutex.

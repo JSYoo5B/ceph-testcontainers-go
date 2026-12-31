@@ -2,8 +2,134 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "rgw/expect",
-  "count": 62,
+  "count": 100,
   "entries": [
+    {
+      "current": "rgw/expect.BucketAccounting",
+      "kind": "type",
+      "proposed": "rgw/expect.BucketAccounting",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.BucketAccounting.Evaluate",
+      "kind": "method",
+      "signature": "func(observed rgw.BucketStats) (BucketAccountingEvaluation, error)",
+      "receiver": "BucketAccounting",
+      "proposed": "rgw/expect.BucketAccounting.Evaluate",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.BucketAccountingEvaluation",
+      "kind": "type",
+      "proposed": "rgw/expect.BucketAccountingEvaluation",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.BucketAccountingEvaluation.String",
+      "kind": "method",
+      "signature": "func() string",
+      "receiver": "BucketAccountingEvaluation",
+      "proposed": "rgw/expect.BucketAccountingEvaluation.String",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.BucketAccountingMismatch",
+      "kind": "type",
+      "proposed": "rgw/expect.BucketAccountingMismatch",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.BucketAccountingMismatch.String",
+      "kind": "method",
+      "signature": "func() string",
+      "receiver": "BucketAccountingMismatch",
+      "proposed": "rgw/expect.BucketAccountingMismatch.String",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.BucketAccountingMismatchBucket",
+      "kind": "const",
+      "proposed": "rgw/expect.BucketAccountingMismatchBucket",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.BucketAccountingMismatchCategory",
+      "kind": "const",
+      "proposed": "rgw/expect.BucketAccountingMismatchCategory",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.BucketAccountingMismatchInstance",
+      "kind": "const",
+      "proposed": "rgw/expect.BucketAccountingMismatchInstance",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.BucketAccountingMismatchMarker",
+      "kind": "const",
+      "proposed": "rgw/expect.BucketAccountingMismatchMarker",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.BucketAccountingMismatchObjects",
+      "kind": "const",
+      "proposed": "rgw/expect.BucketAccountingMismatchObjects",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.BucketAccountingMismatchObjectsMissing",
+      "kind": "const",
+      "proposed": "rgw/expect.BucketAccountingMismatchObjectsMissing",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.BucketAccountingMismatchOwner",
+      "kind": "const",
+      "proposed": "rgw/expect.BucketAccountingMismatchOwner",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.BucketAccountingMismatchRealm",
+      "kind": "const",
+      "proposed": "rgw/expect.BucketAccountingMismatchRealm",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.BucketAccountingMismatchReason",
+      "kind": "type",
+      "proposed": "rgw/expect.BucketAccountingMismatchReason",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.BucketAccountingMismatchSize",
+      "kind": "const",
+      "proposed": "rgw/expect.BucketAccountingMismatchSize",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.BucketAccountingMismatchSizeMissing",
+      "kind": "const",
+      "proposed": "rgw/expect.BucketAccountingMismatchSizeMissing",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.BucketAccountingMismatchTenant",
+      "kind": "const",
+      "proposed": "rgw/expect.BucketAccountingMismatchTenant",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.BucketAccountingMismatchZone",
+      "kind": "const",
+      "proposed": "rgw/expect.BucketAccountingMismatchZone",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.BucketAccountingMismatchZonegroup",
+      "kind": "const",
+      "proposed": "rgw/expect.BucketAccountingMismatchZonegroup",
+      "decision": "baseline"
+    },
     {
       "current": "rgw/expect.MultisiteBucketSync",
       "kind": "type",
@@ -300,6 +426,120 @@
       "current": "rgw/expect.MultisiteSyncMismatchZonegroup",
       "kind": "const",
       "proposed": "rgw/expect.MultisiteSyncMismatchZonegroup",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.PendingEvent",
+      "kind": "type",
+      "proposed": "rgw/expect.PendingEvent",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.PendingNotificationMatch",
+      "kind": "type",
+      "proposed": "rgw/expect.PendingNotificationMatch",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.PendingNotificationMismatch",
+      "kind": "type",
+      "proposed": "rgw/expect.PendingNotificationMismatch",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.PendingNotificationMismatch.String",
+      "kind": "method",
+      "signature": "func() string",
+      "receiver": "PendingNotificationMismatch",
+      "proposed": "rgw/expect.PendingNotificationMismatch.String",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.PendingNotificationMismatchARN",
+      "kind": "const",
+      "proposed": "rgw/expect.PendingNotificationMismatchARN",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.PendingNotificationMismatchEmptySample",
+      "kind": "const",
+      "proposed": "rgw/expect.PendingNotificationMismatchEmptySample",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.PendingNotificationMismatchNoSample",
+      "kind": "const",
+      "proposed": "rgw/expect.PendingNotificationMismatchNoSample",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.PendingNotificationMismatchNotSampled",
+      "kind": "const",
+      "proposed": "rgw/expect.PendingNotificationMismatchNotSampled",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.PendingNotificationMismatchOwner",
+      "kind": "const",
+      "proposed": "rgw/expect.PendingNotificationMismatchOwner",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.PendingNotificationMismatchQueue",
+      "kind": "const",
+      "proposed": "rgw/expect.PendingNotificationMismatchQueue",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.PendingNotificationMismatchReason",
+      "kind": "type",
+      "proposed": "rgw/expect.PendingNotificationMismatchReason",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.PendingNotificationMismatchTenant",
+      "kind": "const",
+      "proposed": "rgw/expect.PendingNotificationMismatchTenant",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.PendingNotificationMismatchTopic",
+      "kind": "const",
+      "proposed": "rgw/expect.PendingNotificationMismatchTopic",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.PendingNotificationMismatchUnidentified",
+      "kind": "const",
+      "proposed": "rgw/expect.PendingNotificationMismatchUnidentified",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.PendingNotifications",
+      "kind": "type",
+      "proposed": "rgw/expect.PendingNotifications",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.PendingNotifications.Evaluate",
+      "kind": "method",
+      "signature": "func(observed notification.QueueSnapshot) (PendingNotificationsEvaluation, error)",
+      "receiver": "PendingNotifications",
+      "proposed": "rgw/expect.PendingNotifications.Evaluate",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.PendingNotificationsEvaluation",
+      "kind": "type",
+      "proposed": "rgw/expect.PendingNotificationsEvaluation",
+      "decision": "baseline"
+    },
+    {
+      "current": "rgw/expect.PendingNotificationsEvaluation.String",
+      "kind": "method",
+      "signature": "func() string",
+      "receiver": "PendingNotificationsEvaluation",
+      "proposed": "rgw/expect.PendingNotificationsEvaluation.String",
       "decision": "baseline"
     },
     {

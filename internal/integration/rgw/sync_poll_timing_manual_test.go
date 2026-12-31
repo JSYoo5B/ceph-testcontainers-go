@@ -282,7 +282,7 @@ for fd in os.listdir("/proc/1/fd"):
     if target.startswith("socket:["):
         sockets.add(target[8:-1])
 with open("/proc/net/unix") as table:
-    paths = [fields[7] for line in table if len(fields := line.split()) == 8
+    paths = [fields[7] for fields in map(str.split, table) if len(fields) == 8
              and fields[3] == "00010000" and fields[4] == "0001"
              and fields[6] in sockets and fields[7].endswith(".asok")]
 if len(paths) != 1:

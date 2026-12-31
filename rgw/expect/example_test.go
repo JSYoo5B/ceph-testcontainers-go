@@ -9,6 +9,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/expect"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/multisite"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/notification"
 )
 
 // A second root user of an account must report the account's aggregate, not
@@ -105,4 +106,52 @@ func ExampleMultisiteBucketSync_Evaluate() {
 	fmt.Println(check(multisite.BucketSyncStatus{}, gap))
 	// Output:
 	// false context deadline exceeded
+}
+
+// A bucket recreated under the same name can hold the same counters. The
+// identity kept from before the operation tells the two apart.
+func ExampleBucketAccounting_Evaluate() {
+	before := rgw.BucketIdentity{ZonegroupID: "group", ZoneID: "zone", Name: "invoices", ID: "zone.1", Marker: "zone.1", Owner: "tc-user"}
+	want := expect.BucketAccounting{Baseline: before, Category: rgw.BucketCategoryObjects, Objects: 1, SizeBytes: 47}
+
+	objects, size := uint64(1), uint64(47)
+	recreated := before
+	recreated.ID, recreated.Marker = "zone.2", "zone.2"
+	stats := rgw.BucketStats{Identity: recreated, Usage: map[string]rgw.BucketUsage{
+		rgw.BucketCategoryObjects: {NumObjects: &objects, SizeBytes: &size},
+	}}
+	result, err := want.Evaluate(stats)
+	if err != nil {
+		panic(err) // invalid expectation or malformed observation: no verdict
+	}
+	fmt.Println(result.Matched)
+	for _, mismatch := range result.Mismatches {
+		fmt.Println(mismatch.Reason, mismatch.Want, mismatch.Observed)
+	}
+	// Output:
+	// false
+	// bucket-instance zone.1 zone.2
+	// marker zone.1 zone.2
+}
+
+// Two writes of one key need two entries. The version IDs that the writes
+// returned show that the second one is missing from the sample.
+func ExamplePendingNotifications_Evaluate() {
+	topic := notification.Metadata{Name: "orders", Owner: "tc-user", ARN: "arn:aws:sns:default::orders", Queue: ":orders"}
+	write := func(version string) expect.PendingEvent {
+		return expect.PendingEvent{Bucket: "invoices", ConfigurationID: "queued", EventName: "ObjectCreated:Put", Key: "a.pdf", VersionID: version}
+	}
+	want := expect.PendingNotifications{Baseline: topic, Events: []expect.PendingEvent{write("v1"), write("v2")}}
+
+	entry := notification.PendingEntry{Bucket: "invoices", ConfigurationID: "queued", EventName: "ObjectCreated:Put", Key: "a.pdf", VersionID: "v1"}
+	snapshot := notification.QueueSnapshot{Topic: topic, Stats: notification.Stats{Entries: 2}, Sampled: true, Pending: []notification.PendingEntry{entry, entry}}
+	result, err := want.Evaluate(snapshot)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(result.Matched, len(result.Matches))
+	fmt.Println(result.Mismatches[0].Reason)
+	// Output:
+	// false 1
+	// not-in-sample
 }

@@ -13,8 +13,9 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 )
 
-// EffectiveConfig is one option reported by a running OSD's local admin socket.
-// Daemon is the Ceph name, ContainerID and StartedAt (the container start time
+// EffectiveConfig is one option reported by the local admin socket of a running
+// OSD or RGW gateway. Daemon is the Ceph name, or rgw. and the fixture's name
+// for a gateway, ContainerID and StartedAt (the container start time
 // that Docker reports) identify the daemon process, as in CounterSnapshot, and
 // Name is the requested option. Compare ContainerID and StartedAt before
 // combining samples. The potentially sensitive value requires explicit access.
@@ -70,7 +71,13 @@ func (c *Container) runningDaemonProcess(ctx context.Context, h interface {
 	if !h.ownedBy(c) || h.GetContainerID() == "" {
 		return daemonProcess{}, invalidRequest("stale or unowned daemon")
 	}
-	state, err := h.State(ctx)
+	return runningContainerProcess(ctx, h)
+}
+
+// runningContainerProcess returns the running process of ctr, or the refusal
+// of runningStartTime. Its errors hold no engine text.
+func runningContainerProcess(ctx context.Context, ctr testcontainers.Container) (daemonProcess, error) {
+	state, err := ctr.State(ctx)
 	if ctx.Err() != nil {
 		return daemonProcess{}, ctx.Err()
 	}
@@ -81,7 +88,7 @@ func (c *Container) runningDaemonProcess(ctx context.Context, h interface {
 	if err != nil {
 		return daemonProcess{}, err
 	}
-	return daemonProcess{containerID: h.GetContainerID(), startedAt: startedAt}, nil
+	return daemonProcess{containerID: ctr.GetContainerID(), startedAt: startedAt}, nil
 }
 
 // EffectiveConfig reads one OSD option with config get on this handle's
@@ -105,25 +112,38 @@ func (o *OSDContainer) EffectiveConfig(ctx context.Context, name string) (Effect
 	if err != nil {
 		return EffectiveConfig{}, err
 	}
-	if !configNamePart.MatchString(name) {
-		return EffectiveConfig{}, invalidRequest("expected one canonical OSD configuration option")
-	}
 	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
 	defer cancel()
-	before, err := c.runningDaemonProcess(ctx, o)
+	return readEffectiveConfig(ctx, "osd."+strconv.Itoa(o.ID), name,
+		func(ctx context.Context) (daemonProcess, error) { return c.runningDaemonProcess(ctx, o) },
+		func(ctx context.Context) ([]byte, error) { return o.AdminSocket(ctx, "config", "get", name) })
+}
+
+// readEffectiveConfig brackets run, one config get of name on daemon's admin
+// socket, with two process observations.
+func readEffectiveConfig(ctx context.Context, daemon, name string, process func(context.Context) (daemonProcess, error), run func(context.Context) ([]byte, error)) (EffectiveConfig, error) {
+	if !configNamePart.MatchString(name) {
+		return EffectiveConfig{}, invalidRequest("expected one canonical configuration option")
+	}
+	before, err := process(ctx)
 	if err != nil {
 		return EffectiveConfig{}, err
 	}
-	out, err := o.AdminSocket(ctx, "config", "get", name)
-	if err != nil {
-		return EffectiveConfig{}, errors.Join(safeNativeError(err), ctx.Err())
+	out, runErr := run(ctx)
+	if runErr != nil {
+		runErr = errors.Join(safeNativeError(runErr), ctx.Err())
 	}
 	if ctx.Err() != nil {
-		return EffectiveConfig{}, ctx.Err()
+		return EffectiveConfig{}, errors.Join(runErr, ctx.Err())
 	}
-	after, err := c.runningDaemonProcess(ctx, o)
+	// A daemon that stops can also fail the command, so a failed read is
+	// checked for a changed process too.
+	after, err := process(ctx)
 	if errors.Is(err, errDaemonNotRunning) || err == nil && before != after {
-		return EffectiveConfig{}, fmt.Errorf("OSD process changed during config get: %w", ErrSampleChanged)
+		return EffectiveConfig{}, fmt.Errorf("%s process changed during config get: %w", daemon, errors.Join(ErrSampleChanged, runErr))
+	}
+	if runErr != nil {
+		return EffectiveConfig{}, runErr
 	}
 	if err != nil {
 		return EffectiveConfig{}, err
@@ -135,13 +155,13 @@ func (o *OSDContainer) EffectiveConfig(ctx context.Context, name string) (Effect
 	if ctx.Err() != nil {
 		return EffectiveConfig{}, ctx.Err()
 	}
-	return EffectiveConfig{Daemon: "osd." + strconv.Itoa(o.ID), ContainerID: before.containerID, StartedAt: before.startedAt, Name: name, value: &value}, nil
+	return EffectiveConfig{Daemon: daemon, ContainerID: before.containerID, StartedAt: before.startedAt, Name: name, value: &value}, nil
 }
 
 // Require exactly one key, including when a malformed reply repeats a name.
 // Neither decoder errors nor native text are safe to return to callers.
 func decodeEffectiveConfig(raw []byte, name string) (string, error) {
-	bad := errors.New("OSD config get returned no unique string for the requested option")
+	bad := errors.New("config get returned no unique string for the requested option")
 	if !utf8.Valid(raw) {
 		return "", bad
 	}

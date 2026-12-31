@@ -78,3 +78,27 @@ func ExampleUser_OverrideBucketQuota() {
 	}
 	_ = exercise
 }
+
+// A stored setting may not be what the gateway runs with. Read it from the
+// process before relying on it, and again after a restart.
+func ExampleGateway_EffectiveConfig() {
+	check := func(ctx context.Context, gateway *rgw.Gateway) error {
+		before, err := gateway.EffectiveConfig(ctx, "rgw_lc_debug_interval")
+		if err != nil {
+			return err
+		}
+		if before.Value() != "2" {
+			return errors.New("the gateway does not use the short lifecycle day")
+		}
+		// Exercise the SUT here.
+		after, err := gateway.EffectiveConfig(ctx, "rgw_lc_debug_interval")
+		if err != nil {
+			return err
+		}
+		if after.ContainerID != before.ContainerID || after.StartedAt != before.StartedAt {
+			return errors.New("the gateway restarted during the test")
+		}
+		return nil
+	}
+	_ = check
+}

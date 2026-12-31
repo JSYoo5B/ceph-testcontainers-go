@@ -562,7 +562,8 @@ for an absent group, ErrCounterMalformed for invalid data and
 ErrSampleChanged for a detected change during sampling.
 A daemon that restarts or stops during the read is such a change.
 A daemon that is not running when the read starts is refused with ErrInvalidRequest and does not match ErrSampleChanged.
-OSDContainer.EffectiveConfig reports both cases with the same errors. Command failures
+OSDContainer.EffectiveConfig and rgw.Gateway.EffectiveConfig report both cases
+with the same errors. Command failures
 propagate as errors. Reads have a 30-second collection budget and respect
 shorter caller deadlines. Each command samples independently.
 

@@ -2,8 +2,27 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "rgw/expect",
-  "count": 42,
+  "count": 76,
   "types": {
+    "rgw/expect.BucketAccounting": [
+      "BucketAccounting.Baseline field rgw.BucketIdentity",
+      "BucketAccounting.Category field string",
+      "BucketAccounting.Objects field uint64",
+      "BucketAccounting.SizeBytes field uint64"
+    ],
+    "rgw/expect.BucketAccountingEvaluation": [
+      "BucketAccountingEvaluation.Expectation field BucketAccounting",
+      "BucketAccountingEvaluation.Matched field bool",
+      "BucketAccountingEvaluation.Mismatches field []BucketAccountingMismatch",
+      "BucketAccountingEvaluation.Observed field rgw.BucketIdentity",
+      "BucketAccountingEvaluation.Usage field *rgw.BucketUsage"
+    ],
+    "rgw/expect.BucketAccountingMismatch": [
+      "BucketAccountingMismatch.Observed field string",
+      "BucketAccountingMismatch.Reason field BucketAccountingMismatchReason",
+      "BucketAccountingMismatch.Target field string",
+      "BucketAccountingMismatch.Want field string"
+    ],
     "rgw/expect.MultisiteBucketSync": [
       "MultisiteBucketSync.Baseline field multisite.BucketSyncStatus",
       "MultisiteBucketSync.Source field string",
@@ -48,6 +67,37 @@
       "MultisiteSyncMismatch.Reason field MultisiteSyncMismatchReason",
       "MultisiteSyncMismatch.Target field string",
       "MultisiteSyncMismatch.Want field string"
+    ],
+    "rgw/expect.PendingEvent": [
+      "PendingEvent.Bucket field string",
+      "PendingEvent.ConfigurationID field string",
+      "PendingEvent.EventID field string",
+      "PendingEvent.EventName field string",
+      "PendingEvent.Key field string",
+      "PendingEvent.Sequencer field string",
+      "PendingEvent.VersionID field string"
+    ],
+    "rgw/expect.PendingNotificationMatch": [
+      "PendingNotificationMatch.Entries field int",
+      "PendingNotificationMatch.Entry field notification.PendingEntry",
+      "PendingNotificationMatch.Event field PendingEvent"
+    ],
+    "rgw/expect.PendingNotificationMismatch": [
+      "PendingNotificationMismatch.Observed field string",
+      "PendingNotificationMismatch.Reason field PendingNotificationMismatchReason",
+      "PendingNotificationMismatch.Target field string",
+      "PendingNotificationMismatch.Want field string"
+    ],
+    "rgw/expect.PendingNotifications": [
+      "PendingNotifications.Baseline field notification.Metadata",
+      "PendingNotifications.Events field []PendingEvent"
+    ],
+    "rgw/expect.PendingNotificationsEvaluation": [
+      "PendingNotificationsEvaluation.Expectation field PendingNotifications",
+      "PendingNotificationsEvaluation.Matched field bool",
+      "PendingNotificationsEvaluation.Matches field []PendingNotificationMatch",
+      "PendingNotificationsEvaluation.Mismatches field []PendingNotificationMismatch",
+      "PendingNotificationsEvaluation.Observed field notification.QueueSnapshot"
     ],
     "rgw/expect.UserUsage": [
       "UserUsage.Objects field uint64",
