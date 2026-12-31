@@ -37,6 +37,7 @@ func TestReleaseCapabilityTable(t *testing.T) {
 				string(harness.CapabilityFSVolumeInfo):               4,
 				string(harness.CapabilityKeyRotation):                6,
 				string(harness.CapabilityStretchWeightWarning):       8,
+				string(harness.CapabilityBlueFSSpilloverAlert):       7,
 			}
 			arrived, within := first[string(id)]
 			for patch := 0; patch <= 8; patch++ {
@@ -196,6 +197,7 @@ func TestReleaseCapabilityTable(t *testing.T) {
 			"18.2.0": true, "18.2.7": true, "18.2.8": false,
 			"19.2.0": true, "19.2.1": true, "19.2.2": true, "19.2.3": false,
 		},
+		string(harness.CapabilityBlueFSSpilloverAlert):   {"17.2.0": false, "17.2.6": false, "17.2.7": true, "18.2.0": true, "19.2.0": true, "20.2.6": true, "21.2.2": true},
 		string(harness.CapabilityMONProcessAge):          {"18.2.0": true, "18.2.4": true, "18.2.5": false},
 		string(harness.CapabilityCephFSStandbyIsolation): {"18.2.0": false, "18.2.2": false, "18.2.4": true},
 		string(harness.CapabilityRGWPolicyDeleteNoContent): {

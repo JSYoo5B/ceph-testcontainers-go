@@ -125,11 +125,21 @@ func TestJudgeDBCapacity(t *testing.T) {
 		{"the OSD stopped", before, spilled, spill, 10, false, "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := judgeDBCapacity(db, wal, tc.before, tc.after, tc.checks, tc.acked, 10, tc.running)
+			got, err := judgeDBCapacity(db, wal, tc.before, tc.after, tc.checks, true, tc.acked, 10, tc.running)
 			if tc.failed != (err != nil) || got != tc.want {
 				t.Fatalf("judgeDBCapacity = %q, %v; want %q, error %t", got, err, tc.want, tc.failed)
 			}
 		})
+	}
+	// Without the alert the usage decides, and the check must stay absent.
+	if got, err := judgeDBCapacity(db, wal, before, spilled, nil, false, 10, 10, true); err != nil || got != dbSpilled {
+		t.Fatalf("spillover on a release without the alert = %q, %v", got, err)
+	}
+	if _, err := judgeDBCapacity(db, wal, before, spilled, spill, false, 10, 10, true); err == nil {
+		t.Fatal("the check was accepted on a release without the alert")
+	}
+	if got, err := judgeDBCapacity(db, wal, before, before, nil, false, 10, 10, true); err != nil || got != dbNotFilled {
+		t.Fatalf("no spillover on a release without the alert = %q, %v", got, err)
 	}
 	u, err := parseBlueFSUsage([]byte(`{"bluefs":{"db_total_bytes":1,"db_used_bytes":2,"wal_total_bytes":3,"wal_used_bytes":4,"slow_used_bytes":5,"other":6}}`))
 	if err != nil || u != (bluefsUsage{1, 2, 3, 4, 5}) {

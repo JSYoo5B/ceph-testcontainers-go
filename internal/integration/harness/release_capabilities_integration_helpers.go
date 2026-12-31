@@ -28,6 +28,9 @@ const (
 	CapabilityBlueFSReservedLabels capabilityID = "BlueFS perf totals exclude device labels"
 	CapabilityLargeWAL             capabilityID = "BlueStore large default WAL allocation"
 	CapabilityBlueFSHexExpansion   capabilityID = "BlueFS hexadecimal expansion report"
+	// CapabilityBlueFSSpilloverAlert raises BLUEFS_SPILLOVER. BlueStore of
+	// Quincy before 17.2.7 reports the alert but never sets it.
+	CapabilityBlueFSSpilloverAlert capabilityID = "BlueStore sets the BlueFS spillover alert"
 	CapabilityMONProcessAge        capabilityID = "MON uptime requires process age"
 	CapabilityHeldReconnect        capabilityID = "default held reconnect probe"
 	CapabilityServerReef           capabilityID = "SERVER_REEF"
@@ -237,6 +240,11 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 		ID:       CapabilityBlueFSHexExpansion,
 		Releases: map[int]bool{19: false, 20: false, 21: false},
 		Observed: reefUntil(7).quincy(true).throughPatch(19, 2),
+	},
+	CapabilityBlueFSSpilloverAlert: {
+		ID:       CapabilityBlueFSSpilloverAlert,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: reefAll().quincyFrom(7),
 	},
 	CapabilityMONProcessAge: {
 		ID:       CapabilityMONProcessAge,

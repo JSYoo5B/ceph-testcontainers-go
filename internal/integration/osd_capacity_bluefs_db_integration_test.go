@@ -72,8 +72,8 @@ print(json.dumps({"intact": intact}))`
 // fit_to_fast placement so that BlueFS moves files to the main device only for
 // lack of room. Omap writes fill RocksDB until the DB device has no room; the
 // run then requires spillover: slow-device use that grew, a DB device within
-// dbSpillSlack of its size and BLUEFS_SPILLOVER, with every write
-// acknowledged, the OSD up and every omap value read back.
+// dbSpillSlack of its size and, on releases that raise it, BLUEFS_SPILLOVER,
+// with every write acknowledged, the OSD up and every omap value read back.
 func TestBlueFSDBCapacity(t *testing.T) {
 	testgate.Docker(t)
 	const db, wal = dbDeviceSize, walDeviceSize
@@ -190,9 +190,15 @@ print(json.dumps([f.st_size for f in files]))`, strconv.Itoa(osd.ID))
 		rounds = append(rounds, usage())
 	}
 	receipt["rounds"] = rounds
-	// The health check follows the OSD's next report.
+	// The health check follows the OSD's next report. A release that never
+	// raises it is read once, after the same reports had time to arrive.
+	alert := harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityBlueFSSpilloverAlert)
+	wait := 2 * time.Minute
+	if !alert {
+		wait = 20 * time.Second
+	}
 	var checks []string
-	deadline := time.Now().Add(2 * time.Minute)
+	deadline := time.Now().Add(wait)
 	for {
 		health, err := cluster.Ceph(ctx, "health", "detail", "--format", "json")
 		if err != nil {
@@ -213,7 +219,7 @@ print(json.dumps([f.st_size for f in files]))`, strconv.Itoa(osd.ID))
 		t.Fatal("OSD state", err)
 	}
 	receipt["after"], receipt["checks"], receipt["acked"] = after, checks, acked
-	verdict, err := judgeDBCapacity(expectedDB, expectedWAL, before, after, checks, acked, dbRounds*dbObjects, state.Running)
+	verdict, err := judgeDBCapacity(expectedDB, expectedWAL, before, after, checks, alert, acked, dbRounds*dbObjects, state.Running)
 	receipt["verdict"] = verdict
 	if err != nil {
 		t.Fatal("db capacity judge:", err)
