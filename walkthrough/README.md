@@ -125,8 +125,8 @@ A second client read all 34 bytes of 2027-01.csv
 --- PASS: TestExport
 ```
 
-To see it fail, change `mount.Open(path.Join(volume.Path, name)` to `mount.Open(path.Join("/", name)`.
-The export still succeeds, but in another directory, and the test reports `the second client cannot read`.
+To see it fail, change `mount.Open(path.Join(volume.Path, name)` to `mount.Open(path.Join(other.Path, name)`.
+The export still succeeds, but in another subvolume, and the test reports `the second client cannot read`.
 
 To go further:
 

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -40,6 +41,20 @@ finally:
     fs.shutdown()
 `
 
+// giveAway makes a user the owner of directories. A new subvolume belongs to
+// root, and the admin key of the cluster does not override file permissions.
+const giveAway = `import cephfs, sys
+filesystem, uid, gid = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+fs = cephfs.LibCephFS(conffile='/etc/ceph/ceph.conf', auth_id='admin')
+fs.conf_set('client_mount_timeout', '30')
+fs.mount(filesystem_name=filesystem.encode())
+try:
+    for path in sys.argv[4:]:
+        fs.chown(path.encode(), uid, gid)
+finally:
+    fs.shutdown()
+`
+
 func TestExport(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 	defer cancel()
@@ -60,11 +75,38 @@ func TestExport(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Create the directory that the exporter and the worker share.
+	// Create the directory that the exporter and the worker share, and another
+	// one where an exporter with a wrong setting could succeed without anyone
+	// noticing.
 	filesystem := cephfs.Filesystems(cluster.Container)[0]
 	volume, err := subvolume.Create(ctx, filesystem, subvolume.Config{Name: "reports"})
 	if err != nil {
 		t.Fatal(err)
+	}
+	other, err := subvolume.Create(ctx, filesystem, subvolume.Config{Name: "drafts"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Let the user that runs this test write to both. The client container
+	// belongs to the fixture and runs as root.
+	client, err := cluster.ClientContainer(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owned, err := cluster.RunNativeCommand(ctx, client, ceph.NativeCommand{
+		Argv: []string{"python3", "-c", giveAway, filesystem.FilesystemName,
+			strconv.Itoa(os.Geteuid()), strconv.Itoa(os.Getegid()), volume.Path, other.Path},
+		Timeout:   time.Minute,
+		MaxStdout: 64 << 10,
+		MaxStderr: 64 << 10,
+		Label:     "change the owner of the directories",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A nonzero exit is not an error of RunNativeCommand.
+	if owned.ExitCode != 0 {
+		t.Fatalf("change the owner of the directories: exit %d: %s", owned.ExitCode, owned.Stderr)
 	}
 
 	// Write the connection settings to private files. The exporter reads these
@@ -134,10 +176,6 @@ func TestExport(t *testing.T) {
 	// Read the report as the worker would, from another client. The path comes
 	// from the fixture and the agreed name, not from the exporter.
 	want := path.Join(volume.Path, name)
-	client, err := cluster.ClientContainer(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
 	result, err := cluster.RunNativeCommand(ctx, client, ceph.NativeCommand{
 		Argv:      []string{"python3", "-c", readFile, filesystem.FilesystemName, want},
 		Timeout:   time.Minute,
@@ -148,7 +186,6 @@ func TestExport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A nonzero exit is not an error of RunNativeCommand.
 	if result.ExitCode != 0 {
 		t.Fatalf("the second client cannot read %s: exit %d: %s", want, result.ExitCode, result.Stderr)
 	}
