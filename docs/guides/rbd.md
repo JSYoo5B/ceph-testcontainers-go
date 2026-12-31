@@ -77,9 +77,11 @@ asking the service to remove an image. Keep the returned pin. On a successful
 An older trash entry with the same name does not count against this ID.
 Empty active and trash names mean neither directory showed the original.
 They say nothing about reclaimed bytes. The short active list and the
-all-sources trash list must agree with the directory keys. An unavailable
-directory, including an unmaterialized trash object on early Reef, gives no
-answer. Only the original and the occupant need header lookups.
+all-sources trash list must agree with the directory keys. Before the first
+trash entry, Quincy up to 17.2.7 and Reef up to 18.2.4 have no trash object.
+With an empty trash list, that is an empty trash and a valid answer. A failed
+listing, a missing active directory or a listed trash record without its key
+gives no answer. Only the original and the occupant need header lookups.
 
 For a clone, capture `source.Snapshot(ctx, "base")` **before** the service
 runs. Pin the child after creation. Require a successful `child.Head(ctx)`
