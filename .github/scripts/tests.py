@@ -149,8 +149,8 @@ def select_changed(paths, tests):
         return {}
     chosen = select(["smoke"], tests)
     for path in paths:
-        if path.startswith((".", "scripts/", "internal/tools/")) or is_document(path):
-            continue  # tooling and text: smoke shows that the tooling still works
+        if path.startswith((".", "scripts/", "internal/tools/", "walkthrough/")) or is_document(path):
+            continue  # tooling, text and another module: smoke shows that the tooling still works
         kind = re.search(r"(_integration|_manual|_integration_helpers|_helpers|_fixture|)_test\.go$", path)
         if kind and kind[1] in ("_fixture", "_manual", ""):
             continue  # Code checks run it, or it needs a request by name

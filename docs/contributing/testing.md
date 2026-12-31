@@ -118,7 +118,7 @@ the first failed stage. To diagnose a failure, rerun its stage:
 make test           # unit tests, then the bug compatibility builds of the packages they change
 make race           # unit tests under the race detector
 make vet
-make compile-check  # test-only-code and test-double checks, and the bug compatibility builds
+make compile-check  # test-only-code and test-double checks, the bug compatibility builds and the walkthroughs
 make lint           # golangci-lint
 make python         # tests of the CI and desktop scripts
 make actionlint     # syntax of the workflows
@@ -951,8 +951,8 @@ extension registry on the cluster. Shared helpers live in
 `internal/clustertest`, and cross-cluster resource tracking in
 `internal/multicluster`. No Go file of the module, test files included,
 imports a client library (go-ceph, an S3 or Swift SDK) or cgo. A client
-belongs to a separate Go module, such as `internal/integration/goceph/probe`
-or `internal/integration/awssdk/probe`, or to a consumer repository; see
+belongs to a separate Go module, such as `internal/integration/goceph/probe`,
+`internal/integration/awssdk/probe` or `walkthrough`, or to a consumer repository; see
 [Client dependencies](../concepts/api-purpose.md#client-dependencies).
 
 `internal/apiinventory` checks that every exported function, type, method,

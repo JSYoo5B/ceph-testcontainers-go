@@ -36,12 +36,14 @@ vet:
 # The first line checks which code may import test support and which
 # declarations it may hold (docs/contributing/testing.md#test-only-code), the
 # second that each test double declares its class
-# (docs/contributing/test-double-inventory.md), and the third that everything
-# compiles with the bug compatibility builds.
+# (docs/contributing/test-double-inventory.md), the third that everything
+# compiles with the bug compatibility builds, and the last that the
+# walkthroughs, a module of their own, compile against this library.
 compile-check:
 	CGO_ENABLED=0 go run -mod=readonly ./internal/tools/testsupportcheck
 	CGO_ENABLED=0 go run -mod=readonly ./internal/tools/testdoublecheck
 	CGO_ENABLED=0 go vet -mod=readonly -tags=ceph_bug_55304,ceph_bug_63373,ceph_bug_68853,ceph_bug_72380,ceph_bug_74579,ceph_bug_76967,ceph_bug_79803 ./...
+	cd walkthrough && CGO_ENABLED=0 GOWORK=off go vet -mod=readonly ./...
 
 python:
 	python3 -m unittest discover -s .github/scripts -p 'test_*.py'
@@ -63,7 +65,8 @@ goceph-linux:
 # the policy: a vulnerable symbol or package that the code reaches fails, one
 # only in a required module is listed. The scanner is built for the host with
 # the current toolchain, and each scan loads the packages of its platform. The nested go-ceph probe module, which needs cgo, and the nested AWS
-# SDK probe module get a module scan.
+# SDK probe module get a module scan. The walkthroughs are all tests, so their
+# packages are scanned.
 GOVULNCHECK ?= golang.org/x/vuln/cmd/govulncheck@v1.9.0
 VULNCHECK_DIR ?= artifacts/vulncheck
 VULNCHECK_SCANS ?= linux/amd64 linux/arm64 darwin/arm64
@@ -87,6 +90,10 @@ vulncheck:
 	(cd internal/integration/awssdk/probe && CGO_ENABLED=0 GOWORK=off GOFLAGS=-mod=readonly \
 		$(abspath $(VULNCHECK_DIR)/bin/govulncheck) -format json -scan module) > $(VULNCHECK_DIR)/awssdk-probe-module.json || status=1; \
 	python3 .github/scripts/check_vulns.py $(VULNCHECK_DIR)/awssdk-probe-module.json || status=1; \
+	echo "== govulncheck walkthrough"; \
+	(cd walkthrough && CGO_ENABLED=0 GOWORK=off GOFLAGS=-mod=readonly \
+		$(abspath $(VULNCHECK_DIR)/bin/govulncheck) -format json -test ./...) > $(VULNCHECK_DIR)/walkthrough.json || status=1; \
+	python3 .github/scripts/check_vulns.py $(VULNCHECK_DIR)/walkthrough.json || status=1; \
 	exit $$status
 
 # Opt-in mutation measurement of selected unit-tested files with the pinned

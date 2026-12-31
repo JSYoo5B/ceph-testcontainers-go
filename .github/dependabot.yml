@@ -11,6 +11,7 @@ updates:
       - "/"
       - "/internal/integration/goceph/probe"
       - "/internal/integration/awssdk/probe"
+      - "/walkthrough"
     target-branch: develop
     schedule:
       interval: daily

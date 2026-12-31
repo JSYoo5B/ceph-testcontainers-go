@@ -52,7 +52,8 @@ class Selection(unittest.TestCase):
 
     def test_tooling_and_unit_tests_run_smoke(self):
         self.assertEqual(self.changed(".github/workflows/x.yml", "scripts/x.py", "internal/tools/x/main.go",
-                                      "rgw/client_test.go", "rgw/x_fixture_test.go", "docs/a.md"), self.smoke())
+                                      "rgw/client_test.go", "rgw/x_fixture_test.go", "docs/a.md",
+                                      "walkthrough/go.mod", "walkthrough/s3/upload_test.go"), self.smoke())
 
     def test_a_test_file_runs_its_own_tests(self):
         test = self.tests["TestRGWS3"]

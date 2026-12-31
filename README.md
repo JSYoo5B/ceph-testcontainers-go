@@ -46,6 +46,10 @@ go get github.com/JSYoo5B/ceph-testcontainers-go/ceph@latest
 
 All packages belong to one Go module.
 
+To see a complete test first, try the [Walkthroughs](walkthrough/README.md).
+Each one runs a familiar client against a disposable cluster and checks the
+result in Ceph.
+
 Whichever service you use, we recommend starting with [ceph](ceph/README.md).
 It covers cluster configuration and lifecycle, daemon control, client
 connections and state observations shared across services.
