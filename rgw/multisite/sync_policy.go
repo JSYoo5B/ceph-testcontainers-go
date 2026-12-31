@@ -384,7 +384,8 @@ func (g *SyncGroup) SetPipePrefix(ctx context.Context, id, prefix string) error 
 		}
 		args := append([]string{"sync", "group", "pipe", "modify", "--group-id", g.ID(), "--pipe-id", id}, selection...)
 		if prefix == "" {
-			args = append(args, "--prefix-rm")
+			// The option needs a value, which radosgw-admin ignores.
+			args = append(args, "--prefix-rm=true")
 		} else {
 			args = append(args, "--prefix", prefix)
 		}

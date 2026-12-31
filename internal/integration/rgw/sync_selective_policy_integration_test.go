@@ -129,6 +129,14 @@ func TestMultiClusterRGWSelectivePolicy(t *testing.T) {
 		t.Fatal("removing a pipe changed the object it had replicated")
 	}
 	t.Log("pipe removal excluded a new drafts/ write, kept the reports/ pipe replicating and retained the old copied object")
+
+	// Without a prefix the pipe selects every key of the bucket.
+	if err := bucket.SetPipePrefix(ctx, "prefix", ""); err != nil {
+		t.Fatal(err)
+	}
+	waitRGWScenarioBucketPolicyImport(t, ctx, link, bucket)
+	sourceS3.Request(t, ctx, http.MethodPut, selected+"/private/after-prefix-removal", payload, http.StatusOK)
+	waitMultisiteObject(t, ctx, destinationS3, selected+"/private/after-prefix-removal", http.StatusOK, payload)
 }
 
 // rgwNativePipePriorities reads a bucket sync group with radosgw-admin and

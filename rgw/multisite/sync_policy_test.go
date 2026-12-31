@@ -297,7 +297,7 @@ func (c *rgwSyncCLI) Exec(ctx context.Context, args []string, opts ...tcexec.Pro
 				group["pipes"] = append(group["pipes"].([]any), pipe)
 			} else if syncTestCommand(args, "pipe", "modify") {
 				filter := syncNativePipe(group, pipeID)["params"].(map[string]any)["source"].(map[string]any)["filter"].(map[string]any)
-				if slices.Contains(args, "--prefix-rm") {
+				if slices.Contains(args, "--prefix-rm=true") {
 					delete(filter, "prefix")
 				} else {
 					filter["prefix"] = syncTestFlag(args, "--prefix")

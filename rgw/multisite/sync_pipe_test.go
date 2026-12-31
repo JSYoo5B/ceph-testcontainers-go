@@ -299,6 +299,9 @@ func TestSyncPipeCommandsNameEverySelection(t *testing.T) {
 		if err := g.SetPipePrefix(t.Context(), tc.id, "reports/"); err != nil {
 			t.Fatal(err)
 		}
+		if err := g.SetPipePrefix(t.Context(), tc.id, ""); err != nil {
+			t.Fatal(err)
+		}
 		commands := 0
 		for _, args := range cli.calls {
 			if syncTestFlag(args, "--pipe-id") != tc.id {
@@ -314,8 +317,8 @@ func TestSyncPipeCommandsNameEverySelection(t *testing.T) {
 				t.Errorf("%s: incomplete pipe selection in %q", tc.id, args)
 			}
 		}
-		if commands != 2 {
-			t.Errorf("%s: %d pipe commands, want 2", tc.id, commands)
+		if commands != 3 {
+			t.Errorf("%s: %d pipe commands, want 3", tc.id, commands)
 		}
 	}
 }
