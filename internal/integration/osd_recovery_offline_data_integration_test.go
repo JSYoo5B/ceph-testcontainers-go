@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,10 +22,11 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 )
 
-func recoveryCluster(t *testing.T, ctx context.Context) (*ceph.Container, *ceph.OSDContainer) {
+func recoveryCluster(t *testing.T, ctx context.Context, extra ...testcontainers.ContainerCustomizer) (*ceph.Container, *ceph.OSDContainer) {
 	t.Helper()
 	image, opts := harness.IntegrationImages(t)
 	opts = append(opts, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithNoInitialOSDs().WithPoolDefaults(1, 1)), ceph.WithOSDStorage(ceph.OSDStorage{}.WithVolume().WithStartupBenchmark(ceph.OSDBenchmarkSkip).WithBlockSize(int64(256<<20))))
+	opts = append(opts, extra...)
 	c, err := ceph.Run(ctx, image, opts...)
 	if c != nil {
 		t.Cleanup(func() {
@@ -117,6 +120,7 @@ with rados.Rados(conffile="/etc/ceph/ceph.conf",conf={"rados_osd_op_timeout":"10
 	harness.MustCeph(t, ctx, c, "osd", "down", strconv.Itoa(o.ID))
 }
 
+// The healthy case also carries a caller's RocksDB setting to the offline tool.
 func TestOSDOfflineGrowth(t *testing.T) {
 	testgate.Docker(t)
 	for _, mode := range []string{"growth-only", "expanded", "healthy"} {
@@ -124,7 +128,17 @@ func TestOSDOfflineGrowth(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 7*time.Minute)
 			defer cancel()
 			initial := int64(256 << 20)
-			c, o := recoveryCluster(t, ctx)
+			annex := "write_buffer_size=16777216"
+			var extra []testcontainers.ContainerCustomizer
+			if mode == "healthy" {
+				annex = "write_buffer_size=8388608"
+				path := filepath.Join(t.TempDir(), "ceph.conf")
+				if err := os.WriteFile(path, []byte("[osd]\nbluestore_rocksdb_options_annex = "+annex+"\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				extra = append(extra, ceph.WithConfigFile(path))
+			}
+			c, o := recoveryCluster(t, ctx, extra...)
 			if mode != "healthy" {
 				exhaustRecoveryOSD(t, ctx, c, o)
 			}
@@ -166,6 +180,12 @@ else:
 			tool, err = d.OpenOfflineTool(ctx, image)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if strings.HasPrefix(harness.StaticFacts(c).CephVersion, "17.2.") {
+				got := offlineRecoveryRun(t, ctx, tool, "ceph-bluestore-tool", "--show-config-value", "bluestore_rocksdb_options_annex")
+				if strings.TrimSpace(got) != annex {
+					t.Fatalf("offline tool annex %q, want %q", got, annex)
+				}
 			}
 			if mode != "growth-only" {
 				t.Log(offlineRecoveryRun(t, ctx, tool, "ceph-bluestore-tool", "bluefs-bdev-expand", "--path", "/store"))
