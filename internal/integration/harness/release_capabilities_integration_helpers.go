@@ -99,6 +99,10 @@ const (
 	// user-mode sync pipe. Ceph 19 matches ACL grants by user ID only, so
 	// fetching an account-owned object fails with EPERM.
 	CapabilityRGWAccountUserModePipe capabilityID = "RGW account principals in user-mode sync pipes"
+	// CapabilityRGWPlacementInlineData is the zone placement setting that
+	// separates object heads and data (Quincy 17.2.6). Older patches always
+	// inline.
+	CapabilityRGWPlacementInlineData capabilityID = "RGW placement inline data"
 	// CapabilityRGWUserRateLimit is a user-scope RGW rate-limit policy that
 	// the gateway applies to requests the user's S3 keys sign. Ceph 19
 	// stores the policy and never applies it.
@@ -390,6 +394,12 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 		// No tool reveals it: the pipe is accepted and replicates nothing.
 		Releases: map[int]bool{19: false, 20: true, 21: true},
 		refusal:  "RGW user-mode sync with an account principal needs Ceph 20 or later",
+	},
+	CapabilityRGWPlacementInlineData: {
+		ID:       CapabilityRGWPlacementInlineData,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: reefAll().quincyFrom(6),
+		refusal:  "always inlines object data",
 	},
 	CapabilityRGWUserRateLimit: {
 		ID:       CapabilityRGWUserRateLimit,

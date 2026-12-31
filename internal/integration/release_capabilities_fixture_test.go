@@ -36,6 +36,7 @@ func TestReleaseCapabilityTable(t *testing.T) {
 				string(harness.CapabilityRBDMirrorLastSnapshotBytes): 6,
 				string(harness.CapabilityFSVolumeInfo):               4,
 				string(harness.CapabilityKeyRotation):                6,
+				string(harness.CapabilityRGWPlacementInlineData):     6,
 				string(harness.CapabilityStretchWeightWarning):       8,
 			}
 			arrived, within := first[string(id)]
@@ -205,6 +206,7 @@ func TestReleaseCapabilityTable(t *testing.T) {
 		string(harness.CapabilityRGWPending):                 {"18.2.0": false, "18.2.4": false, "18.2.5": true},
 		string(harness.CapabilityCephFSCloneNoWait):          {"17.2.6": false, "18.2.0": false, "18.2.2": false, "18.2.4": true, "18.2.8": true, "19.2.0": true, "20.2.6": true, "21.2.2": true},
 		string(harness.CapabilityCephFSPausePurging):         {"18.2.0": false, "18.2.7": false, "18.2.8": true},
+		string(harness.CapabilityRGWPlacementInlineData):     {"17.2.0": false, "17.2.5": false, "17.2.6": true, "17.2.8": true, "18.2.0": true, "20.2.6": true},
 		string(harness.CapabilityRBDMirrorLastSnapshotBytes): {"17.2.3": false, "17.2.5": false, "17.2.6": true, "18.2.0": true},
 		string(harness.CapabilityCephFSMirrorSnapshotBytes):  {"18.2.4": false, "18.2.5": true, "18.2.8": true, "19.2.0": false, "19.2.1": true},
 		string(harness.CapabilityCephFSMirrorRootMode):       {"17.2.4": false, "17.2.6": false, "17.2.7": true, "18.2.0": false, "18.2.1": true},

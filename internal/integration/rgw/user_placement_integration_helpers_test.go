@@ -68,12 +68,8 @@ func testRGWUserPlacementPolicy(t *testing.T, options ...testcontainers.Containe
 	oldPayload := []byte("original default bucket must retain its placement and object")
 	client.Request(t, ctx, http.MethodPut, original, nil, http.StatusOK)
 	client.Request(t, ctx, http.MethodPut, original+"/original", oldPayload, http.StatusOK)
-	inline := false
-	target, err := placement.Create(ctx, gateway, placement.Config{Name: "tc-user-tiered", IndexPool: "tc-user-index", DataExtraPool: "tc-user-extra", InlineData: &inline, Tags: []string{"premium"},
+	target := harness.CreateSeparateHeadPlacement(t, ctx, cluster, gateway, placement.Config{Name: "tc-user-tiered", IndexPool: "tc-user-index", DataExtraPool: "tc-user-extra", Tags: []string{"premium"},
 		StorageClasses: []placement.StorageClass{{Name: "STANDARD", DataPool: "tc-user-standard"}, {Name: "STANDARD_IA", DataPool: "tc-user-ia"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
 	if err := target.Apply(ctx, gateway); err != nil {
 		t.Fatal(err)
 	}

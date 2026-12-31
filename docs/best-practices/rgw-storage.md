@@ -183,6 +183,7 @@ show that a gateway reloaded them.
 
 - Index and multipart (`DataExtraPool`) pools must be replicated; data pools
   may be erasure coded. `InlineData` false separates object heads and data.
+  Quincy before 17.2.6 lacks that setting and returns `ceph.ErrUnsupported`.
 - `Create` refuses an existing target name and never changes the zonegroup
   default or any existing bucket's placement. It stores configuration only;
   `Apply` restarts the gateway it is given, and other gateways of the same
