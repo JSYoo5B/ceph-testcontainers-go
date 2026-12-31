@@ -12,6 +12,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/expect"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/multisite"
 )
 
@@ -57,6 +58,11 @@ func TestMultiClusterRGWMetadataReadinessDuringDataPeerCut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	want := expect.MultisiteMetadataSync{Zone: "b", Baseline: before}
+	if before.ZoneID != targetZone.ID {
+		t.Fatalf("secondary ID = %s, want %s", before.ZoneID, targetZone.ID)
+	}
+	requireMetadataSync(t, want, before)
 	t.Log("baseline ready; interrupting only zone c's peer link")
 	cut, err := fixture.InterruptZoneLink(ctx, "c")
 	if cut != nil {
@@ -78,9 +84,10 @@ func TestMultiClusterRGWMetadataReadinessDuringDataPeerCut(t *testing.T) {
 	metadataCtx, metadataCancel := context.WithTimeout(ctx, 75*time.Second)
 	during, err := fixture.WaitSyncReady(metadataCtx, "b")
 	metadataCancel()
-	if err != nil || !during.Metadata.CaughtUp || during.PeriodID != before.PeriodID || during.RealmEpoch != before.RealmEpoch {
+	if err != nil {
 		t.Fatalf("metadata readiness with only the data peer cut: %+v, %v", during, err)
 	}
+	requireMetadataSync(t, want, during)
 	if len(during.DataSources) != 0 {
 		t.Fatalf("metadata-only readiness returned data-source observations: %+v", during.DataSources)
 	}
@@ -92,10 +99,11 @@ func TestMultiClusterRGWMetadataReadinessDuringDataPeerCut(t *testing.T) {
 		t.Fatalf("metadata-only watch with the data peer cut: %v", err)
 	}
 	select {
-	case baseline := <-watch.Events():
-		if baseline.Kind != ceph.WatchBaseline || !baseline.Ready || len(baseline.Payload.DataSources) != 0 {
+	case baseline, ok := <-watch.Events():
+		if !ok || baseline.Err != nil || baseline.Payload == nil || baseline.Kind != ceph.WatchBaseline || !baseline.Ready || len(baseline.Payload.DataSources) != 0 {
 			t.Fatalf("metadata-only watch baseline with data peer cut: %+v", baseline)
 		}
+		requireMetadataSync(t, want, *baseline.Payload)
 	case <-watchCtx.Done():
 		t.Fatalf("metadata-only watch baseline: %v", watchCtx.Err())
 	}
@@ -124,7 +132,17 @@ func TestMultiClusterRGWMetadataReadinessDuringDataPeerCut(t *testing.T) {
 		}) {
 		t.Fatalf("expected current metadata and pending shards from c: %+v, %v", isolated, err)
 	}
-	t.Logf("selected source lag after the cut: %+v", isolated.DataSources)
+	// The timed-out waits test retention. Take successful reads for verdicts.
+	current, err := fixture.SyncStatus(ctx, "b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireMetadataSync(t, want, current)
+	lag, err := (expect.MultisiteDataSync{Zone: "b", Source: "c", State: expect.MultisiteDataSyncBehind}).Evaluate(current)
+	if err != nil || !lag.Matched || lag.Stream.SourceZoneID != sourceZone.ID {
+		t.Fatalf("expected current metadata and data lag from c: %v, %v", lag, err)
+	}
+	t.Logf("selected source lag after the cut: %+v", current.DataSources)
 	// A fresh metadata write must now put the stopped consumer behind too.
 	const fresh = "/tc-rgw-metadata-scope-fresh"
 	master.Request(t, ctx, http.MethodPut, fresh, nil, http.StatusOK)
@@ -137,14 +155,23 @@ func TestMultiClusterRGWMetadataReadinessDuringDataPeerCut(t *testing.T) {
 		stale.Metadata.Shards == 0 || stale.Metadata.CaughtUp {
 		t.Fatalf("metadata-only readiness did not retain the complete behind observation: %+v, %v", stale, err)
 	}
-	t.Logf("metadata-only readiness reported genuine lag after a new master metadata write: %v", err)
+	pending, err := fixture.SyncStatus(ctx, "b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	check, err := want.Evaluate(pending)
+	if err != nil || check.Matched || len(check.Mismatches) != 1 || check.Mismatches[0].Reason != expect.MultisiteSyncMismatchCaughtUp {
+		t.Fatalf("expected only a missing metadata catch-up verdict: %v, %v", check, err)
+	}
+	t.Logf("metadata after a fresh master write with b stopped: %v", check)
 	if err := targetZone.Gateway.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
 	after, err := fixture.WaitSyncReady(ctx, "b", "c")
-	if err != nil || !after.Metadata.CaughtUp || after.PeriodID != before.PeriodID || after.RealmEpoch != before.RealmEpoch {
+	if err != nil {
 		t.Fatalf("restored source readiness: %+v, %v", after, err)
 	}
+	requireMetadataSync(t, want, after)
 	target = rgwTopologyS3(t, ctx, targetZone)
 	target.Request(t, traceRestartedBucketHEAD(t, ctx), http.MethodHead, fresh, nil, http.StatusOK)
 	waitMultisiteObject(t, ctx, target, bucket+"/isolated", http.StatusOK, payload)

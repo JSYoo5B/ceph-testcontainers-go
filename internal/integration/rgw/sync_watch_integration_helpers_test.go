@@ -50,7 +50,7 @@ func waitSyncEvent(t *testing.T, w *multisite.SyncWatch, what string, bound time
 			if !ok {
 				t.Fatalf("zone watch ended before %s: %v", what, w.Stop())
 			}
-			if e.Payload == nil {
+			if e.Err != nil || e.Payload == nil {
 				t.Logf("watch gap: %v", e.Err)
 				continue
 			}
@@ -74,7 +74,7 @@ func waitBucketEvent(t *testing.T, w *multisite.BucketSyncWatch, what string, bo
 			if !ok {
 				t.Fatalf("bucket watch ended before %s: %v", what, w.Stop())
 			}
-			if e.Payload == nil {
+			if e.Err != nil || e.Payload == nil {
 				t.Logf("watch gap: %v", e.Err)
 				continue
 			}
@@ -85,6 +85,23 @@ func waitBucketEvent(t *testing.T, w *multisite.BucketSyncWatch, what string, bo
 		case <-deadline:
 			t.Fatalf("bucket watch: no %s within %s", what, bound)
 		}
+	}
+}
+
+func requireMetadataSync(t *testing.T, want expect.MultisiteMetadataSync, sample multisite.SyncStatus) {
+	t.Helper()
+	got, err := want.Evaluate(sample)
+	if err != nil || !got.Matched {
+		t.Fatalf("metadata checkpoint: %v, %v", got, err)
+	}
+}
+
+func requireBucketSync(t *testing.T, baseline, sample multisite.BucketSyncStatus) {
+	t.Helper()
+	want := expect.MultisiteBucketSync{Source: "source", Zone: "destination", Baseline: baseline, State: expect.MultisiteBucketSyncCaughtUp}
+	got, err := want.Evaluate(sample)
+	if err != nil || !got.Matched {
+		t.Fatalf("bucket checkpoint: %v, %v", got, err)
 	}
 }
 
@@ -128,7 +145,7 @@ func testRGWSyncWatch(t *testing.T) {
 	seed := syncWatchPayload(-1)
 	sourceS3.Request(t, ctx, http.MethodPut, "/"+syncWatchBucket+"/seed", seed, http.StatusOK)
 	harness.WaitOwnedSyncObject(t, ctx, destinationS3, "/"+syncWatchBucket+"/seed", http.StatusOK, seed)
-	harness.WaitOwnedBucketCheckpoint(t, ctx, bucket, "all")
+	initial := harness.WaitOwnedBucketCheckpoint(t, ctx, bucket, "all")
 	if _, err := link.WaitSyncReady(ctx, "destination", "source"); err != nil {
 		t.Fatal(err)
 	}
@@ -166,6 +183,9 @@ func testRGWSyncWatch(t *testing.T) {
 		t.Fatalf("bucket baseline %+v", bucketBaseline)
 	}
 
+	requireBucketSync(t, initial, *bucketBaseline.Payload)
+	behind := expect.MultisiteBucketSync{Source: "source", Zone: "destination", Baseline: *bucketBaseline.Payload, State: expect.MultisiteBucketSyncBehind}
+
 	// Another topology observation takes the lock while both watches run.
 	for range 3 {
 		started := time.Now()
@@ -189,7 +209,11 @@ func testRGWSyncWatch(t *testing.T) {
 		return matched
 	})
 	bucketLag := waitBucketEvent(t, checkpoint, "bucket lag", 4*time.Minute, func(e multisite.BucketSyncWatchEvent) bool {
-		return e.Err == nil && !e.Payload.CaughtUp && e.Payload.BehindShards > 0
+		result, err := behind.Evaluate(*e.Payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result.Matched
 	})
 	t.Logf("SYNC_WATCH_LAG zone_event=%d behind_shards=%d bucket_event=%d bucket_behind_shards=%d", lag.Sequence, lagging.Stream.BehindShards, bucketLag.Sequence, bucketLag.Payload.BehindShards)
 
@@ -201,7 +225,8 @@ func testRGWSyncWatch(t *testing.T) {
 	caught := waitBucketEvent(t, checkpoint, "bucket catch-up", 8*time.Minute, func(e multisite.BucketSyncWatchEvent) bool {
 		return e.Err == nil && e.Payload.CaughtUp
 	})
-	if caught.Payload.SourceBucket != bucketBaseline.Payload.SourceBucket || caught.Payload.DestinationBucket != bucketBaseline.Payload.DestinationBucket || ready.Payload.PeriodID != baseline.Payload.PeriodID {
+	requireBucketSync(t, *bucketBaseline.Payload, *caught.Payload)
+	if ready.Payload.PeriodID != baseline.Payload.PeriodID {
 		t.Fatalf("the watches changed identity: %+v %+v", *caught.Payload, *ready.Payload)
 	}
 	for i := range syncWatchObjects {
