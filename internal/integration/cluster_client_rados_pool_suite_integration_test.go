@@ -22,7 +22,8 @@ import (
 // The cluster belongs to the suite: SetupSuite starts it under the suite's
 // test, whose cleanup terminates it after the last case. Its gate
 // (sharedClusterGate) requires the cluster to be clean before every case and
-// again after a failed one; a cluster that is not clean fails every later case
+// again after a failed one. The gate needs at least one PG, so the cluster
+// starts with the pool tc-suite, which no case uses. A cluster that is not clean fails every later case
 // at once.
 type radosPoolSuite struct {
 	suite.Suite
@@ -33,7 +34,7 @@ type radosPoolSuite struct {
 }
 
 func (s *radosPoolSuite) SetupSuite() {
-	opts := []testcontainers.ContainerCustomizer{ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1))}
+	opts := []testcontainers.ContainerCustomizer{ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1).WithPools(ceph.PoolConfig{Name: "tc-suite", Application: "rados"}))}
 	if s.host {
 		opts = append(opts, ceph.WithHostNetwork())
 	}

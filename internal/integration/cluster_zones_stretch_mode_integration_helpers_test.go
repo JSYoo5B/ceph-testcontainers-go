@@ -69,7 +69,7 @@ func testStretchOutages(t *testing.T, changes bool) {
 		}
 		seen[p.Name] = true
 	}
-	if pool.CRUSHRule != "tc-stretch" || !seen[".mgr"] || !seen["initial"] || !seen[pool.Name] {
+	if pool.CRUSHRule != "tc-stretch" || seen[".mgr"] != managerPoolEnabled(t, ctx, cluster) || !seen["initial"] || !seen[pool.Name] {
 		t.Fatalf("unexpected pools %v or rule %s", seen, pool.CRUSHRule)
 	}
 	for _, p := range []ceph.PoolConfig{{Replicas: 3}, {MinSize: 1}, {FailureDomain: "zone"}, {DeviceClass: "ssd"}, {CRUSHRoot: "other"}, {ErasureCode: &ceph.ErasureCodeConfig{K: 2, M: 1}}} {

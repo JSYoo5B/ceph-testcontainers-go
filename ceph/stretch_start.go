@@ -10,25 +10,19 @@ import (
 	"strings"
 )
 
-// The first stretch pool must already exist when the mode changes. Ceph
-// otherwise has no existing rule to inherit when the manager creates .mgr.
+// A manager that stores module data creates .mgr by itself. That pool must
+// already exist when the mode changes, because Ceph otherwise has no existing
+// rule to inherit when the manager creates it. A manager with mgr_pool=false
+// never creates it, so the mode is then enabled without any pool.
 func (c *Container) enableStretchMode(ctx context.Context) error {
-	err := c.lockedPoll(ctx, func(ctx context.Context) (bool, error, error) {
-		data, err := c.conn().ceph(ctx, "osd", "pool", "ls", "--format", "json")
-		if err != nil {
-			return false, err, nil
-		}
-		var pools []string
-		if err := json.Unmarshal(data, &pools); err != nil {
-			return false, nil, err
-		}
-		return slices.Contains(pools, ".mgr"), nil, nil
-	})
+	managerPool, err := c.waitForManagerPool(ctx)
 	if err != nil {
 		return fmt.Errorf("wait for .mgr: %w", err)
 	}
-	if err := c.waitForPGClean(ctx); err != nil {
-		return err
+	if managerPool {
+		if err := c.waitForPGClean(ctx); err != nil {
+			return err
+		}
 	}
 	id, err := c.installStretchRule(ctx)
 	if err != nil {
@@ -52,11 +46,50 @@ func (c *Container) enableStretchMode(ctx context.Context) error {
 		if !strings.HasPrefix(c.staticFacts().CephVersion, "21.") || !errors.As(err, &failure) || failure.Errno != "EINVAL" || failure.Reason != "Error EINVAL: stretch mode is already engaged" {
 			return err
 		}
-		if verify := c.verifyStretchMode(ctx, id); verify != nil {
+		if verify := c.verifyStretchMode(ctx, id, managerPool); verify != nil {
 			return errors.Join(err, verify)
 		}
 	}
 	return (&Observer{target: c}).WaitForStretchHealthy(ctx)
+}
+
+// waitForManagerPool waits until .mgr exists and reports true, or reports
+// false once the active manager runs with mgr_pool=false.
+func (c *Container) waitForManagerPool(ctx context.Context) (exists bool, err error) {
+	err = c.lockedPoll(ctx, func(ctx context.Context) (bool, error, error) {
+		pools, err := c.poolNames(ctx)
+		if err != nil {
+			return false, err, nil
+		}
+		if exists = slices.Contains(pools, ".mgr"); exists {
+			return true, nil, nil
+		}
+		status, err := readManagerStatus(ctx, c.conn().ceph)
+		if err != nil {
+			return false, err, nil
+		}
+		if !status.Available || status.ActiveName == "" {
+			return false, nil, nil
+		}
+		value, err := c.conn().ceph(ctx, "config", "show", "mgr."+status.ActiveName, "mgr_pool")
+		if err != nil {
+			return false, err, nil
+		}
+		return strings.TrimSpace(string(value)) == "false", nil, nil
+	})
+	return exists, err
+}
+
+func (c *Container) poolNames(ctx context.Context) ([]string, error) {
+	data, err := c.conn().ceph(ctx, "osd", "pool", "ls", "--format", "json")
+	if err != nil {
+		return nil, err
+	}
+	var pools []string
+	if err := json.Unmarshal(data, &pools); err != nil {
+		return nil, fmt.Errorf("decode pool names: %w", err)
+	}
+	return pools, nil
 }
 
 const stretchRuleScript = `
@@ -111,7 +144,7 @@ func (r crushRule) matchesStretch(root string) bool {
 		s[2].op == "chooseleaf_firstn" && s[2].kind == "host" && s[2].num != nil && *s[2].num == 2 && s[3].op == "emit"
 }
 
-func (c *Container) verifyStretchMode(ctx context.Context, id int) error {
+func (c *Container) verifyStretchMode(ctx context.Context, id int, managerPool bool) error {
 	mon, osd, err := c.stretchMaps(ctx)
 	if err != nil {
 		return err
@@ -148,7 +181,7 @@ func (c *Container) verifyStretchMode(ctx context.Context, id int) error {
 			mgr = mgr || *p.Name == ".mgr"
 		}
 	}
-	if !mgr {
+	if managerPool && !mgr {
 		return errors.New("missing stretch .mgr pool")
 	}
 	return nil

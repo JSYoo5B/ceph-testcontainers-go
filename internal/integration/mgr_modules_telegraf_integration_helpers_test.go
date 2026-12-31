@@ -55,6 +55,15 @@ func testManagerTelegrafDelivery(t *testing.T) {
 		}
 		return slices.Sorted(maps.Keys(snapshot.Checks))
 	}
+	// Every batch must report pools, so one exists before the module starts.
+	const pool, objects = "tg-probe", 7
+	if _, err := cluster.CreatePool(ctx, ceph.PoolConfig{Name: pool, PGNum: 1, Replicas: 1, Application: "rados"}); err != nil {
+		t.Fatal(err)
+	}
+	poolID := nativePoolID(t, ctx, cluster, pool)
+	if err := observer.WaitForClean(ctx); err != nil {
+		t.Fatal(err)
+	}
 	baselineCodes := healthCodes()
 
 	// Registered first, so it is terminated after the module is restored.
@@ -161,13 +170,7 @@ func testManagerTelegrafDelivery(t *testing.T) {
 		telegrafReceiveTime(first.Received).Sub(enabled).Round(time.Millisecond), len(first.Points), active,
 		len(first.Select("ceph_cluster_stats", nil)), len(first.Select("ceph_pool_stats", nil)), len(first.Select("ceph_daemon_stats", nil)))
 
-	// A controlled change: a new pool and writes to it, identified by the
-	// native pool ID.
-	const pool, objects = "tg-probe", 7
-	if _, err := cluster.CreatePool(ctx, ceph.PoolConfig{Name: pool, PGNum: 1, Replicas: 1, Application: "rados"}); err != nil {
-		t.Fatal(err)
-	}
-	poolID := nativePoolID(t, ctx, cluster, pool)
+	// A controlled change: writes to the pool, identified by its native ID.
 	harness.ExecCommand(t, ctx, client, "sh", "-c", fmt.Sprintf(`head -c 4096 /dev/urandom > /tmp/tg && for i in $(seq 1 %d); do rados -p %s put tg-$i /tmp/tg || exit 1; done`, objects, pool))
 	written := time.Now()
 	tags := func(instance string) map[string]string {

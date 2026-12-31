@@ -179,3 +179,54 @@ func TestStretchEnable(t *testing.T) {
 		})
 	}
 }
+
+// A manager with mgr_pool=false never creates .mgr, so stretch mode must not
+// wait for it. A manager that may still create it must be waited for.
+func TestStretchEnableWithoutManagerPool(t *testing.T) {
+	z, layout := stretchTestLayout()
+	s, err := resolveOptions("img", []testcontainers.ContainerCustomizer{WithZoneConfig(z), WithClusterConfig(layout)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const dump = "osd crush rule dump --format json"
+	for _, tc := range []struct {
+		name, setting, version, reason string
+		ok                             bool
+	}{
+		{"disabled", "false\n", "17.2.2", "", true},
+		{"disabled and committed", "false\n", "21.2.1", engagedReply, true},
+		{"enabled", "true\n", "17.2.2", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctl := &poolFixtureContainer{Output: map[string]string{
+				"osd pool ls --format json":  `[]`,
+				"mgr dump --format json":     `{"epoch":3,"available":true,"active_gid":4100,"active_name":"b","active_addr":"10.0.0.2:6800/1","standbys":[],"modules":[],"services":{}}`,
+				"config show mgr.b mgr_pool": tc.setting,
+				"status --format json":       `{"mgrmap":{"available":true},"pgmap":{"num_pgs":0}}`,
+				dump:                         `[{"rule_id":0,"rule_name":"default"}]`,
+				"mon dump --format json":     stretchMonReply,
+				"osd dump --format json":     `{"epoch":2,"stretch_mode":{"stretch_mode_enabled":true,"stretch_bucket_count":2,"degraded_stretch_mode":0,"recovering_stretch_mode":0},"pools":[]}`,
+			}}
+			if tc.reason != "" {
+				ctl.Fail, ctl.FailReason = stretchEnable, tc.reason
+			}
+			control := &waitContextControl{Container: ctl, after: func(args []string) {
+				if args[0] == "sh" {
+					ctl.Output[dump] = `[{"rule_id":1,"rule_name":"tc-stretch","steps":[{"op":"take","item_name":"default"},{"op":"choose_firstn","num":0,"type":"zone"},{"op":"chooseleaf_firstn","num":2,"type":"host"},{"op":"emit"}]}]`
+				}
+			}}
+			cluster := &Container{Container: control, settings: s}
+			cluster.bootstrap.recordVersion(tc.version)
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			err := cluster.enableStretchMode(ctx)
+			enabled := slices.ContainsFunc(ctl.Calls, func(args []string) bool { return strings.Join(args, " ") == stretchEnable })
+			if tc.ok != enabled {
+				t.Fatalf("enablement sent=%t, want %t: %v", enabled, tc.ok, err)
+			}
+			if tc.ok && err != nil || !tc.ok && !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("enable: %v", err)
+			}
+		})
+	}
+}

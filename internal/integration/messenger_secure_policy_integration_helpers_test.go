@@ -403,7 +403,7 @@ func testMessengerV2OnlyCRC(t *testing.T) {
 	if imageHasKeyTypes(t, ctx, image) {
 		keyType = ceph.CipherAES256K
 	}
-	cluster, _ := harness.NewServiceClusterWithOptions(t, image, append(roles, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1).WithPoolDefaults(1, 1)),
+	cluster, _ := harness.NewServiceClusterWithOptions(t, image, append(roles, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1).WithPoolDefaults(1, 1).WithPools(ceph.PoolConfig{Name: "tc-clean", Application: "rados"})),
 		ceph.WithNetworkConfig(ceph.NetworkConfig{}.WithMessengerMode(ceph.MessengerV2Only)), ceph.WithAuthConfig(ceph.AuthConfig{KeyType: keyType}),
 		ceph.WithNetworkConfig(ceph.NetworkConfig{}.WithMessengerPolicy(ceph.MessengerPolicy{Monitors: modeCRC, Managers: modeCRC, OSDs: modeCRC})))...)
 	if harness.StaticFacts(cluster).MessengerMode != ceph.MessengerV2Only {

@@ -32,7 +32,7 @@ func TestPostTestVerificationLogEnvelope(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Minute)
 	defer cancel()
 	image, opts := harness.IntegrationImages(t)
-	cluster, err := ceph.Run(ctx, image, append(opts, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1).WithPoolDefaults(1, 1)))...)
+	cluster, err := ceph.Run(ctx, image, append(opts, verificationCluster(t, 1)...)...)
 	recorder := &finalizationRecorder{TB: t}
 	var finalization *finalize.Finalization
 	if cluster != nil {

@@ -417,6 +417,11 @@ func (c *Container) startInitialTopology(ctx context.Context) error {
 		}
 	}
 	if c.settings.zones.stretch() {
+		// A cluster without any pool has no PG to wait for.
+		pools, err := c.poolNames(ctx)
+		if err != nil || len(pools) == 0 {
+			return err
+		}
 		return c.waitForPGClean(ctx)
 	}
 	return nil
