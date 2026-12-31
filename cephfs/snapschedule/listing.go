@@ -45,7 +45,9 @@ type SnapshotListing struct {
 // add never confirmed, the module no longer lists the schedule or lists a
 // replacement, or the directory has another schedule, of any repeat, whose
 // snapshots would share the listing and the retention. Any other error is a
-// failed or incomplete read and says nothing about the snapshots.
+// failed or incomplete read and says nothing about the snapshots. A path that
+// is a symlink or no directory is one, because its inode would not be that of
+// the listed directory.
 //
 // The module records a snapshot after it created the directory entry, so a
 // listing can hold a name newer than Status.Last. It also prunes after it
@@ -97,11 +99,19 @@ func (l *Lease) SnapshotListing(ctx context.Context) (*SnapshotListing, error) {
 }
 
 // soleStatus reads the lease's schedule and refuses a directory with any other
-// schedule; the caller holds the admission.
+// schedule and a row that lacks what a listing is compared with, which Status
+// and Watch report as they are; the caller holds the admission.
 func (l *Lease) soleStatus(ctx context.Context) (Status, error) {
 	listed, err := statuses(ctx, l.filesystem.Volumes(), l.owned.path)
 	if err != nil {
 		return Status{}, err
+	}
+	// match compares repeats, so a row without one would pass for a schedule
+	// that disappeared.
+	for _, row := range listed {
+		if row.Schedule == "" {
+			return Status{}, fmt.Errorf("the snapshot schedule status of %s has a row without its repeat", l.owned.path)
+		}
 	}
 	status, err := l.match(listed)
 	if err != nil {
@@ -114,6 +124,10 @@ func (l *Lease) soleStatus(ctx context.Context) (Status, error) {
 		if other.Schedule != l.owned.repeat {
 			return Status{}, l.listingRefused(fmt.Errorf("the directory also has the schedule %s starting %s, which shares its snapshots and retention", other.Schedule, other.start))
 		}
+	}
+	if taken := status.Created > 0; status.Created < 0 || status.Pruned < 0 || taken == status.First.IsZero() || taken == status.Last.IsZero() {
+		return Status{}, fmt.Errorf("the snapshot schedule status of %s is incomplete: created=%d pruned=%d first=%s last=%s", l.owned.path,
+			status.Created, status.Pruned, status.First.Format(nativeTime), status.Last.Format(nativeTime))
 	}
 	return *status, nil
 }
@@ -150,10 +164,13 @@ func parseSnapshotListing(data []byte) (uint64, []string, error) {
 
 // snapshotInodeListScript prints the entries of the .snap directory of the
 // directory named by its second argument, and that directory's inode before
-// and after the listing.
-var snapshotInodeListScript = fsbase.LibCephFSScript(`import json
+// and after the listing. The listing follows a symlink at the end of the path,
+// while the inode would be the symlink's own, so both reads require a directory.
+var snapshotInodeListScript = fsbase.LibCephFSScript(`import json, stat
 def inode():
-    return fs.statx(args[0], cephfs.CEPH_STATX_INO, cephfs.AT_SYMLINK_NOFOLLOW)['ino']
+    s = fs.statx(args[0], cephfs.CEPH_STATX_INO | cephfs.CEPH_STATX_MODE, cephfs.AT_SYMLINK_NOFOLLOW)
+    if not stat.S_ISDIR(s['mode']): raise ValueError('expected directory')
+    return s['ino']
 before = inode()
 handle = fs.opendir((args[0].rstrip("/") + "/.snap").encode())
 names = []

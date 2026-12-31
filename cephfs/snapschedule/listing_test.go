@@ -143,3 +143,37 @@ func TestSnapshotListingReportsUnavailableEvidence(t *testing.T) {
 		})
 	}
 }
+
+// The module's row can lack its repeat or its snapshot times. That is an
+// incomplete read, not a schedule that disappeared or took no snapshots, and
+// Status keeps reporting what the module said.
+func TestSnapshotListingRefusesAnIncompleteStatus(t *testing.T) {
+	for name, fields := range map[string]map[string]any{
+		"no repeat":                   {"schedule": nil},
+		"no last time":                {"last": nil},
+		"no first time":               {"first": nil},
+		"times without a snapshot":    {"created_count": 0},
+		"negative count of snapshots": {"created_count": -1},
+		"negative count of prunings":  {"pruned_count": -1},
+	} {
+		for _, side := range []string{"before", "after"} {
+			t.Run(name+" "+side, func(t *testing.T) {
+				fake, lease := listedLease(t)
+				change := func() { maps.Copy(fake.progress["/ 2h"], fields) }
+				if side == "before" {
+					change()
+				} else {
+					fake.onListing = change
+				}
+				if got, err := lease.SnapshotListing(t.Context()); got != nil || err == nil || errors.Is(err, ceph.ErrInvalidRequest) || errors.Is(err, ceph.ErrSampleChanged) {
+					t.Fatalf("%+v, %v", got, err)
+				}
+			})
+		}
+	}
+	fake, lease := listedLease(t)
+	fake.report("/", "2h", map[string]any{"last": nil})
+	if status, err := lease.Status(t.Context()); err != nil || status.Created != 3 || !status.Last.IsZero() {
+		t.Fatalf("Status of the same row: %+v, %v", status, err)
+	}
+}

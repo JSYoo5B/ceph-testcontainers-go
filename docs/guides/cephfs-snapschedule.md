@@ -89,7 +89,8 @@ Handle its errors by what they allow:
 - `ceph.ErrInvalidRequest`: the listing cannot be tied to this lease. The
   lease was restored, its schedule or filesystem was removed or replaced, or
   the directory has another schedule, of any repeat.
-- Any other error: a read failed. It says nothing about the snapshots.
+- Any other error: a read failed or was incomplete, or the path is no longer a
+  directory itself, such as a symlink. It says nothing about the snapshots.
 
 Pass the listing and the states from `Lease.Watch` to
 [`expect.SnapshotRetention`](cephfs-expect.md#scheduled-snapshot-retention) to
