@@ -370,8 +370,10 @@ See [Releases and images](releases-and-images.md) for details.
 - A daemon keeps a `WithConfigFile` value even after `override.SetConfig`
   stores and reads back another entry. `Observer.Configuration` reports the
   stored entry. `ceph config show <daemon> <key>` shows the daemon's report.
-  Use `OSDContainer.EffectiveConfig(ctx, name)` to read one option directly from
-  the running OSD's admin socket. Compare `Generation` before combining samples
+  Use `OSDContainer.EffectiveConfig(ctx, name)` or
+  `rgw.Gateway.EffectiveConfig(ctx, name)` to read one option directly from
+  the running process's admin socket. All gateways share the `client.admin`
+  section, so only this read shows what one of them runs with. Compare `Generation` before combining samples
   and call `Value()` only when you need the potentially sensitive value.
 - `mon_allow_pool_delete = false` in a config file blocks
   `Pool.Remove`.

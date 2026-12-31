@@ -17,10 +17,14 @@ if [ -n "${CEPH_RGW_TLS_PORT:-}" ]; then
     fi
     frontend="$frontend ssl_certificate=/tc/rgw-tls.pem"
 fi
-# A disposable gateway need not drain for the default 120 seconds on SIGTERM;
-# Docker would otherwise kill it after its own stop timeout.
+# On SIGTERM a gateway drains for up to 120 seconds by default, and Docker kills
+# it after its own stop timeout, 10 seconds by default. A gateway that ends
+# before it released its watches on the zone's control objects leaves them to
+# expire after 30 seconds, and every metadata change of another gateway waits
+# for the missing answer until then. Lifecycle workers, which run from midnight
+# to 06:00 by default, can hold that release back for several seconds.
 set -- radosgw -f -n client.admin --keyring /etc/ceph/ceph.client.admin.keyring \
-    --rgw-frontends "$frontend" --rgw-thread-pool-size 4 --rgw-exit-timeout-secs 1
+    --rgw-frontends "$frontend" --rgw-thread-pool-size 4 --rgw-exit-timeout-secs 8
 # Multisite setup restarts gateways after the final period commit. A killed
 # process keeps its sync shard leases until they expire, so the native 120
 # second lease would stall replication for two minutes after each restart.

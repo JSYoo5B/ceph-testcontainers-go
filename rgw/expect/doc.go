@@ -1,10 +1,10 @@
 // Package expect evaluates captured observations of RGW fixtures against the
 // conditions a test states, and explains each mismatch. Its evaluations read
-// the observation types of package rgw and of its multisite extension,
-// package rgw/multisite.
+// the observation types of package rgw and of its extensions rgw/multisite and
+// rgw/notification.
 //
-// It is optional: running and observing gateways needs only package rgw or
-// rgw/multisite, and neither imports it. A test that wants a precise verdict
+// It is optional: running and observing gateways needs only package rgw and
+// those extensions, and none of them imports it. A test that wants a precise verdict
 // on one observation, such as "two root users of one account report the same
 // account aggregate" or "zone b's data sync from zone a is behind", states it
 // as an expectation and evaluates the observation it already has:

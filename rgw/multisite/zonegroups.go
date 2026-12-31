@@ -263,7 +263,7 @@ func (f *Fixture) detachZone(ctx context.Context, master, state *rgwZoneState) e
 		return errors.New("inspect leaving RGW zone: no gateway state")
 	}
 	if status.Running {
-		stop := 3 * time.Second
+		stop := 10 * time.Second
 		if err := state.Gateway.Stop(ctx, &stop); err != nil {
 			return servicehook.ClassifyExec(ctx, err)
 		}
