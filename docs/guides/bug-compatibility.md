@@ -76,6 +76,13 @@ the success criteria for cluster and service I/O. Omit the tag to keep
 Ceph's own policy. One binary makes this choice for every cluster, so
 use separate builds to compare ordinary and affected targets.
 
+The `snap_schedule` module is out of the tag's reach. When it loads, it opens
+its own database in the metadata pool of every filesystem, which `mgr_pool`
+does not control. Enabling it aborts the manager, also after a restart, so
+[CephFS snapshot schedules](cephfs-snapschedule.md) are unsupported on an
+affected build. To recover, run `ceph mgr module disable snap_schedule` and
+start the manager again.
+
 On Linux amd64 the affected image is `quay.io/ceph/ceph:v17.2.2`
 (`b6e46b8939c67a6cc754abb4d0ece3c8918eccc3`). The source fixes the
 range in `src/libcephsqlite.cc` in 17.2.3
