@@ -129,9 +129,23 @@ func testOSDMemStoreLegacyPlacement(t *testing.T, opts ...testcontainers.Contain
 	t.Logf("MemStore osd.0 with the legacy CRUSH map served pool %s (1 PG %s, size 1, no hashpspool) before and after a clean restart", pool.Name, mapping.PGID)
 }
 
+// managerPoolEnabled reports whether the active MGR creates .mgr, read from
+// that daemon. The build for ceph_bug_55304 starts MGRs with mgr_pool=false.
+func managerPoolEnabled(t *testing.T, ctx context.Context, cluster *ceph.Container) bool {
+	t.Helper()
+	out, err := harness.AdminSocket(ctx, cluster, "mgr."+activeManager(t, ctx, cluster), "config", "get", "mgr_pool")
+	var config struct {
+		Enabled string `json:"mgr_pool"`
+	}
+	if err != nil || json.Unmarshal(out, &config) != nil || config.Enabled != "true" && config.Enabled != "false" {
+		t.Fatalf("mgr_pool of the active MGR %q, err=%v", out, err)
+	}
+	return config.Enabled == "true"
+}
+
 // checkMemStoreLegacyPool checks that osd.0 runs MemStore, that pool has one
-// PG, size 1 and min_size 1, and that no pool has the hashpspool flag, once
-// the MGR's .mgr pool exists.
+// PG, size 1 and min_size 1, and that no pool has the hashpspool flag. Unless
+// the MGR runs with mgr_pool=false, it first waits for the MGR's .mgr pool.
 func checkMemStoreLegacyPool(t *testing.T, ctx context.Context, cluster *ceph.Container, pool string) {
 	t.Helper()
 	out, err := cluster.Ceph(ctx, "osd", "metadata", "0", "--format", "json")
@@ -141,13 +155,14 @@ func checkMemStoreLegacyPool(t *testing.T, ctx context.Context, cluster *ceph.Co
 	if err != nil || json.Unmarshal(out, &metadata) != nil || metadata.ObjectStore != "memstore" {
 		t.Fatalf("osd.0 metadata %q, err=%v", out, err)
 	}
+	managerPool := managerPoolEnabled(t, ctx, cluster)
 	var pools []ceph.PoolState
 	for deadline := time.Now().Add(2 * time.Minute); ; {
 		pools, err = harness.ObservedPoolStates(ctx, cluster)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if slices.ContainsFunc(pools, func(state ceph.PoolState) bool { return state.Name == ".mgr" }) {
+		if !managerPool || slices.ContainsFunc(pools, func(state ceph.PoolState) bool { return state.Name == ".mgr" }) {
 			break
 		}
 		if time.Now().After(deadline) {

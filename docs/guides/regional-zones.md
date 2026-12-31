@@ -365,7 +365,10 @@ Recovery needs manager statistics. The tested layout keeps both MGRs in c.
 `Run` waits for `.mgr` and clean PGs, installs the shared `tc-stretch` rule,
 sets connectivity elections and MON locations, then enables stretch mode.
 It checks the stretch flags and waits separately for clean PGs before
-returning. Without this option, ordinary zone placement and startup waits
+returning. When the active MGR runs with `mgr_pool=false`, as in a
+[`ceph_bug_55304`](bug-compatibility.md#ceph_bug_55304) build, `Run` skips
+the wait for `.mgr` and enables the mode without any pool. The final PG wait
+then covers the pools you declare. Without this option, ordinary zone placement and startup waits
 are unchanged.
 
 Create replicated pools while healthy. Omit the policy or use four replicas,
