@@ -720,5 +720,5 @@ None of these runs makes another pairing, another role or a downgrade supported.
 - [`cephfs/mirror`](cephfs-mirror.md): `Run`, `Container.RebalanceDirectories`.
 - [Classified errors](errors.md): `ErrUnsupported`, `ErrImageCapability` and how to write tests that hold on every release.
 - [`rbd/mirror`](rbd-mirror.md): `Run`, namespace mapping.
-- [`rgw/multisite`](rgw-multisite.md): `Run`, `WithTopologyConfig`, `Config.SetupImage`.
+- [`rgw/multisite`](rgw-multisite.md): `Run`, `WithTopologyConfig`, `Config.SetupImage`, `Config.DestinationGatewayImage`, `Fixture.ReplaceGateway`.
 - [Testing this repository](../contributing/testing.md): running the module's own suites against another image or release.

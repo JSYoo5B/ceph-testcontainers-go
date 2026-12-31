@@ -450,10 +450,11 @@ type zoneAddition struct {
 }
 
 // admitZoneAddition refuses an addition before anything is created: invalid
-// names, detached or pending removals, a zonegroup that does not match
-// createGroup, an uninitialized or closed fixture, a gateway image that the
-// cluster selects for another role, a duplicate or incompatible zone and a
-// cluster that is not fresh. The caller holds topologyMu.
+// names, detached or pending removals, a pending gateway replacement, a
+// zonegroup that does not match createGroup, an uninitialized or closed
+// fixture, a gateway image that the cluster selects for another role, a
+// duplicate or incompatible zone and a cluster that is not fresh. The caller
+// holds topologyMu.
 func (f *Fixture) admitZoneAddition(ctx context.Context, image string, config ZoneConfig, createGroup bool) (zoneAddition, error) {
 	if config.Zonegroup == "" {
 		config.Zonegroup = f.realm.config.Zonegroup
@@ -463,6 +464,9 @@ func (f *Fixture) admitZoneAddition(ctx context.Context, image string, config Zo
 	}
 	if removal := f.topology.removed[config.Name]; removal != nil {
 		return zoneAddition{}, servicehook.Invalid(errors.New("detached RGW zones retain configuration and cannot be adopted as fresh zones"))
+	}
+	if err := f.requireNoReplacement(); err != nil {
+		return zoneAddition{}, err
 	}
 	for _, removal := range f.topology.removed {
 		if !removal.converged || !removal.gatewayRemoved || !removal.clientRemoved {

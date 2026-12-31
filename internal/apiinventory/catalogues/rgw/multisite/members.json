@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "rgw/multisite",
-  "count": 139,
+  "count": 140,
   "types": {
     "rgw/multisite.BucketPolicyWatchEvent": [
       "BucketPolicyWatchEvent.Err field error",
@@ -55,6 +55,7 @@
     ],
     "rgw/multisite.Config": [
       "Config.Destination field *ceph.Container",
+      "Config.DestinationGatewayImage field string",
       "Config.DestinationZone field string",
       "Config.Realm field string",
       "Config.SetupImage field string",

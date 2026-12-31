@@ -184,7 +184,7 @@ func (f *Fixture) checkZonePath(ctx context.Context, home, peer string, link fau
 		default:
 			continue
 		}
-		if z.cluster != cluster || id == "" || f.gatewayIDs[z.Name] != id || z.Gateway == nil || z.Gateway.Container == nil || z.Gateway.GetContainerID() != id {
+		if z.cluster != cluster || id == "" || f.enrolled[z.Name].id != id || z.Gateway == nil || z.Gateway.Container == nil || z.Gateway.GetContainerID() != id {
 			return invalid
 		}
 		info, err := z.Gateway.Inspect(ctx)
