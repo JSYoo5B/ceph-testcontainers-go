@@ -66,14 +66,14 @@ func TestRBDCanceledRestoreLeavesTheDestinationToTheCaller(t *testing.T) {
 	}
 
 	slow()
-	canceled := cancelRestoreAfterFirstWrite(t, ctx, client, []string{"rbd", "diff", restored, "--format", "json"},
+	cancelRestoreAfterFirstWrite(t, ctx, client, []string{"rbd", "diff", restored, "--format", "json"},
 		func(ctx context.Context) error {
 			return rbd.RestoreBackup(ctx, client, restored, bytes.NewReader(full.Bytes()))
 		})
 	fast()
 	if slices.Contains(rbdImageNames(t, ctx, client, pool), "restored") {
 		written := rbdWrittenBytes(t, harness.RBDOutput(t, ctx, client, "diff", restored, "--format", "json"))
-		t.Logf("full restore canceled=%v left an image with %d of %d bytes and snapshots %v", canceled, written, size, rbdSnapshotNames(t, ctx, client, restored))
+		t.Logf("the canceled full restore left an image with %d of %d bytes and snapshots %v", written, size, rbdSnapshotNames(t, ctx, client, restored))
 		err := rbd.RestoreBackup(ctx, client, restored, bytes.NewReader(full.Bytes()))
 		if !errors.Is(err, fs.ErrExist) {
 			t.Fatalf("a restore over the remaining image returned %v", err)
@@ -83,7 +83,7 @@ func TestRBDCanceledRestoreLeavesTheDestinationToTheCaller(t *testing.T) {
 		}
 		removeRBDImageAfterWatch(t, ctx, client, restored)
 	} else {
-		t.Log("full restore left no image")
+		t.Log("the canceled full restore left no image")
 	}
 	if err := rbd.RestoreBackup(ctx, client, restored, bytes.NewReader(full.Bytes())); err != nil {
 		t.Fatal(err)
@@ -91,7 +91,7 @@ func TestRBDCanceledRestoreLeavesTheDestinationToTheCaller(t *testing.T) {
 	harness.VerifyRBDBytes(t, ctx, client, restored, before)
 
 	slow()
-	canceled = cancelRestoreAfterFirstWrite(t, ctx, client, []string{"rbd", "diff", restored, "--from-snap", "baseline", "--format", "json"},
+	cancelRestoreAfterFirstWrite(t, ctx, client, []string{"rbd", "diff", restored, "--from-snap", "baseline", "--format", "json"},
 		func(ctx context.Context) error {
 			return rbd.RestoreIncremental(ctx, client, restored, bytes.NewReader(delta.Bytes()))
 		})
@@ -99,7 +99,7 @@ func TestRBDCanceledRestoreLeavesTheDestinationToTheCaller(t *testing.T) {
 	harness.VerifyRBDBytes(t, ctx, client, restored+"@baseline", before)
 	written := rbdWrittenBytes(t, harness.RBDOutput(t, ctx, client, "diff", restored, "--from-snap", "baseline", "--format", "json"))
 	snapshots := rbdSnapshotNames(t, ctx, client, restored)
-	t.Logf("incremental restore canceled=%v left %d of %d bytes written and snapshots %v", canceled, written, size, snapshots)
+	t.Logf("the canceled incremental restore left %d of %d bytes written and snapshots %v", written, size, snapshots)
 	if slices.Contains(snapshots, "next") {
 		harness.VerifyRBDBytes(t, ctx, client, restored, after)
 		harness.RBDOutput(t, ctx, client, "snap", "rm", restored+"@next", "--no-progress")
@@ -114,9 +114,10 @@ func TestRBDCanceledRestoreLeavesTheDestinationToTheCaller(t *testing.T) {
 }
 
 // cancelRestoreAfterFirstWrite runs restore, cancels it when the diff command
-// shows written data, and reports whether the cancellation ended it. A restore
-// that is done before the first look is not an error.
-func cancelRestoreAfterFirstWrite(t *testing.T, ctx context.Context, client testcontainers.Container, diff []string, restore func(context.Context) error) bool {
+// shows written data, and requires that the cancellation ended it. A restore
+// that ends before the cancellation reaches it fails the test, because it says
+// nothing about an interrupted one.
+func cancelRestoreAfterFirstWrite(t *testing.T, ctx context.Context, client testcontainers.Container, diff []string, restore func(context.Context) error) {
 	t.Helper()
 	running, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -124,29 +125,30 @@ func cancelRestoreAfterFirstWrite(t *testing.T, ctx context.Context, client test
 	go func() { done <- restore(running) }()
 	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
-	for {
+	probe := errors.New("no probe ran")
+	for written := int64(0); written == 0; {
 		select {
 		case err := <-done:
-			if err != nil {
-				t.Fatalf("the restore failed before it was canceled: %v", err)
-			}
-			return false
+			t.Fatalf("the restore ended before it was canceled: %v; the last look at the destination: %v", err, probe)
 		case <-tick.C:
 		}
 		// The destination of a full restore does not exist at first.
-		if out, err := multicluster.Exec(ctx, client, diff...); err == nil && rbdWrittenBytes(t, out) > 0 {
-			break
+		out, err := multicluster.Exec(ctx, client, diff...)
+		if err != nil {
+			probe = err
+			continue
 		}
+		probe = errors.New("no data was written yet")
+		written = rbdWrittenBytes(t, out)
 	}
 	cancel()
 	err := <-done
 	if err == nil {
-		return false
+		t.Fatal("the restore finished although it was canceled after its first write")
 	}
 	if !errors.Is(err, context.Canceled) || errors.Is(err, ceph.ErrNativeFailure) || errors.Is(err, ceph.ErrEnvironmentUnavailable) {
 		t.Fatalf("the canceled restore returned %v", err)
 	}
-	return true
 }
 
 func rbdWrittenBytes(t *testing.T, data []byte) int64 {
