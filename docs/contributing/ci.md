@@ -19,7 +19,7 @@ Tests are found by file name and chosen by topic or test name. One script,
 | Code checks | `code.yml` | Everything that needs no Docker, for every pull request and weekly |
 | Tests | `tests.yml` | Integration tests for every pull request, a weekly ARM64 sample, and any selection by hand |
 | CI command | `ci-command.yml` | Tests that a `/ci` comment names |
-| Periodic | `periodic.yml` | A few hours a day of the tests and Ceph patches that ran least |
+| Periodic | `periodic.yml` | A few hours a day: failures again, the supported releases, and the patches that ran least |
 | Structural review | `structural-*.yml` | A report on code structure that blocks nothing |
 
 None of these workflows runs after a merge. The pull request has tested the
@@ -253,20 +253,35 @@ Other Tests runs keep their limit of 32 and their own concurrency groups.
 
 Periodic runs 18 jobs a day, one after another, so it uses one runner at a
 time. It covers every published patch, from both image sources, and every
-automatic test. That is far more than a day allows, so each day it takes what
-has run least:
+automatic test. A cell is one patch from one image source. A day is far too short
+for all of them, so its jobs are planned in this order:
 
-1. A cell is one patch from one image source. The 18 cells with the fewest
-   runs are chosen.
-2. In each cell, the tests with the fewest runs in that cell are chosen, then
-   those with the fewest runs anywhere, until 20 minutes of tests are planned.
-3. The remaining ties are broken by a shuffle that depends on the date.
+| Jobs a day | Cells | Tests |
+| --- | --- | --- |
+| At most 2 | Those with a test whose last result there is a failure or that did not finish | These tests, the one that waited longest first, until they pass |
+| 11 | The supported releases | Those that ran least |
+| The others, 5 to 7 | Every patch | Those that ran least |
 
-New patches and tests have run zero times, so they come first by themselves.
+In the last two groups the cell with the fewest runs comes first. In a cell, the
+tests with the fewest runs there come first, then those with the fewest runs
+anywhere, until 20 minutes of tests are planned. The remaining ties are broken by
+a shuffle that depends on the date. New patches and tests have run zero times, so
+they come first in their group by themselves. A repeated failure that leaves time
+in its job shares it with other tests of its cell.
+
+With 415 tests of 138 seconds on average, one round of the six supported cells
+takes about four weeks. One round of the other 66 cells takes 15 to 21 months, so
+treat their results as samples and use [Discovery](#discovery) to check a whole patch.
+When there are more failures than two jobs can hold, they take turns.
 
 The branch `scenario-history` holds the counts in `periodic.json` and
 [the same numbers as a table](https://github.com/JSYoo5B/ceph-testcontainers-go/blob/scenario-history/README.md).
-Do not delete the branch. A test that fails there needs an issue; Periodic opens none.
+Do not delete the branch. The page and the summary of the run list new failures
+apart from tests that failed before, each with the day of its first failure. A run
+fails for both, so read the list. A new failure needs an issue; Periodic opens none.
+
+Running failed jobs again replaces their results. A test counts once for each
+workflow run, whatever the number of attempts.
 
 ## Release pull requests
 
