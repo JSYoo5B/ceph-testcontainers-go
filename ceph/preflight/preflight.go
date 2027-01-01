@@ -553,13 +553,8 @@ type checker struct {
 	//
 	//testdouble:nil-default-hook
 	engine func(context.Context) (engineClient, error)
-	// helper replaces the block I/O helper container in tests; nil uses
-	// testcontainers.
-	//
-	//testdouble:nil-default-hook
-	helper func(engineClient) helperRunner
-	// probes replaces the containers and bridges of the other helper level
-	// checks in tests; nil uses testcontainers.
+	// probes replaces the containers and bridges of the helper level checks
+	// in tests; nil uses testcontainers.
 	//
 	//testdouble:nil-default-hook
 	probes func() prober
@@ -600,7 +595,7 @@ func (c checker) check(ctx context.Context, request Request) (*Report, error) {
 	if info {
 		errs = append(errs, inspectLevel(report, request)...)
 		if request.Level == LevelHelper {
-			errs = append(errs, c.helperLevel(ctx, engine, hooks, request, report, fs)...)
+			errs = append(errs, c.helperLevel(ctx, hooks, request, report, fs)...)
 		}
 	}
 	notRun(report)

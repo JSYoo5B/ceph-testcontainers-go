@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	control "github.com/JSYoo5B/ceph-testcontainers-go/internal/blockio"
@@ -17,6 +18,7 @@ import (
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/system"
 	"github.com/moby/moby/client"
+	"github.com/testcontainers/testcontainers-go"
 )
 
 // Synthetic sensitive engine details. No report text, JSON or error may
@@ -47,10 +49,13 @@ func linuxEngine() *testEngine {
 	}}
 }
 
-// testHelper replays one helper run: Start returns startErr, Probe returns
-// probe or probeErr, Terminate returns terminateErr. It records the calls
-// and whether Terminate ran with a live context.
+// testHelper is the prober and the container of one block I/O helper: Start
+// returns startErr, Run returns probe or probeErr, Terminate returns
+// terminateErr. It records the image and the calls. A bridge, a second helper
+// and any other container call are unexpected and panic.
 type testHelper struct {
+	prober
+	probeContainer
 	startErr, probeErr, terminateErr error
 	probe                            string
 	image                            string
@@ -59,26 +64,34 @@ type testHelper struct {
 	onProbe                          func()
 }
 
-func (h *testHelper) Start(_ context.Context, image string) (string, error) {
+func (h *testHelper) Start(_ context.Context, image string, _ ...testcontainers.ContainerCustomizer) (probeContainer, error) {
+	if h.image != "" {
+		panic("unexpected second helper")
+	}
 	h.image = image
 	if h.startErr != nil && errdefs.IsNotFound(h.startErr) {
-		return "", h.startErr
+		return nil, h.startErr
 	}
-	return "0123456789ab", h.startErr
+	return h, h.startErr
 }
 
-func (h *testHelper) Probe(ctx context.Context) ([]byte, error) {
+func (h *testHelper) ID() string { return "0123456789ab" }
+
+func (h *testHelper) Run(ctx context.Context, _ string, argv ...string) (supervised.Report, error) {
+	if !slices.Equal(argv, []string{"python3", "-I", "-c", control.ProbeScript}) {
+		panic(fmt.Sprintf("unexpected helper command %v", argv))
+	}
 	h.probed++
 	if h.onProbe != nil {
 		h.onProbe()
 	}
 	if h.probeErr != nil {
-		return nil, h.probeErr
+		return supervised.Report{}, h.probeErr
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return supervised.Report{}, err
 	}
-	return []byte(h.probe), nil
+	return supervised.Report{Stdout: []byte(h.probe)}, nil
 }
 
 func (h *testHelper) Terminate(ctx context.Context) error {
@@ -96,7 +109,7 @@ func probeOutput(targets ...string) string {
 func helperChecker(engine *testEngine, helper *testHelper) checker {
 	return checker{
 		engine: func(context.Context) (engineClient, error) { return engine, nil },
-		helper: func(engineClient) helperRunner { return helper },
+		probes: func() prober { return helper },
 	}
 }
 
@@ -149,7 +162,7 @@ func TestInspectStartsNoHelperAndLeavesHelperChecksNotRun(t *testing.T) {
 	engine := linuxEngine()
 	c := checker{
 		engine: func(context.Context) (engineClient, error) { return engine, nil },
-		helper: func(engineClient) helperRunner { t.Fatal("inspect level started a helper"); return nil },
+		probes: func() prober { t.Fatal("inspect level started a helper"); return nil },
 	}
 	report, err := c.check(t.Context(), Request{Capabilities: both})
 	if err != nil {
@@ -235,6 +248,8 @@ func TestHelperVerdicts(t *testing.T) {
 			checks: map[CheckKey]State{CheckKeyBlockIOImageTools: StateUnknown}, wantErr: ceph.ErrNativeFailure, wantReleased: true},
 		{name: "cleanup failure", helper: testHelper{probe: probeOutput("linear", "error", "delay"), terminateErr: errors.New("remove on /home/secret-user failed")},
 			delay: StateObserved, eio: StateObserved, wantErr: ceph.ErrEnvironmentUnavailable},
+		{name: "already removed", helper: testHelper{probe: probeOutput("linear", "error", "delay"), terminateErr: fmt.Errorf("stop: %w", errdefs.ErrNotFound.WithMessage("no such container"))},
+			delay: StateObserved, eio: StateObserved, wantReleased: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			helper := tc.helper
@@ -273,11 +288,18 @@ func TestHelperVerdicts(t *testing.T) {
 					t.Errorf("%s has no state", key)
 				}
 			}
-			if helper.image != "registry.example/helper:v1" || helper.terminated != 1 || !helper.terminateCtxLive {
+			created := 1
+			if errdefs.IsNotFound(helper.startErr) {
+				created = 0
+			}
+			if helper.image != "registry.example/helper:v1" || helper.terminated != created || helper.terminateCtxLive != (created == 1) {
 				t.Fatalf("helper image %q, terminated %d, live context %t", helper.image, helper.terminated, helper.terminateCtxLive)
 			}
 			if blockHelper(report) == nil || blockHelper(report).Released != tc.wantReleased || (blockHelper(report).Cleanup != "") == tc.wantReleased {
 				t.Fatalf("helper run %+v", blockHelper(report))
+			}
+			if !tc.wantReleased && blockHelper(report).Cleanup != "the removal of the helper container was not confirmed" {
+				t.Fatalf("cleanup text %q", blockHelper(report).Cleanup)
 			}
 			requireShareable(t, report, err)
 		})
@@ -373,9 +395,11 @@ func TestEngineInfoFailureIsUnknown(t *testing.T) {
 func TestNonLinuxEngineIsUnavailableWithoutHelper(t *testing.T) {
 	engine := linuxEngine()
 	engine.info.OSType = "windows"
-	c := helperChecker(engine, nil)
-	c.helper = func(engineClient) helperRunner { t.Fatal("a helper started on a Windows engine"); return nil }
-	report, err := c.check(t.Context(), helperRequest())
+	probes := &testProbes{}
+	report, err := probeChecker(engine, probes, cephRun()).check(t.Context(), helperRequest())
+	if probes.started != 0 {
+		t.Fatal("a helper started on a Windows engine")
+	}
 	if err != nil || report.Verdict(CapabilityBlockIODelay) != StateUnavailable || blockHelper(report) != nil {
 		t.Fatalf("%v\n%s", err, report)
 	}
@@ -384,9 +408,11 @@ func TestNonLinuxEngineIsUnavailableWithoutHelper(t *testing.T) {
 func TestEngineWithoutOperatingSystemIsUnknownWithError(t *testing.T) {
 	engine := linuxEngine()
 	engine.info.OSType = ""
-	c := helperChecker(engine, nil)
-	c.helper = func(engineClient) helperRunner { t.Fatal("a helper started without a known engine OS"); return nil }
-	report, err := c.check(t.Context(), helperRequest())
+	probes := &testProbes{}
+	report, err := probeChecker(engine, probes, cephRun()).check(t.Context(), helperRequest())
+	if probes.started != 0 {
+		t.Fatal("a helper started without a known engine OS")
+	}
 	if !errors.Is(err, ceph.ErrEnvironmentUnavailable) || report.Verdict(CapabilityBlockIODelay) != StateUnknown || report.Verdict(CapabilityEngine) != StateObserved {
 		t.Fatalf("%v\n%s", err, report)
 	}
@@ -607,9 +633,18 @@ func TestRecordFollowsTheProbeToolsAndGateKeys(t *testing.T) {
 // configuration: it starts from the request that fault/blockio's keeper
 // starts from, and adds only its owner label.
 func TestHelperRequestIsTheKeeperConfiguration(t *testing.T) {
-	request := helperContainerRequest("registry.example/helper:v1")
+	probes := &testProbes{starts: []testStart{{ctr: &testContainer{id: "b", run: reply(probeOutput("linear", "error", "delay"), 0, "")}}}}
+	if _, err := probeChecker(linuxEngine(), probes, cephRun()).check(t.Context(), helperRequest()); err != nil {
+		t.Fatal(err)
+	}
+	request := testcontainers.GenericContainerRequest{ContainerRequest: testcontainers.ContainerRequest{Image: probes.images[0]}}
+	for _, option := range probes.options[0] {
+		if err := option.Customize(&request); err != nil {
+			t.Fatal(err)
+		}
+	}
 	shared := control.HelperRequest("registry.example/helper:v1", request.Name)
-	if !strings.HasPrefix(request.Name, "tcpre-") || request.Labels[ownerLabel] != request.Name || !request.Started {
+	if !strings.HasPrefix(request.Name, "tcpre-") || !strings.HasPrefix(request.Labels[ownerLabel], "tcpre-") {
 		t.Fatalf("helper identity: %+v", request)
 	}
 	if request.Image != shared.Image || !slices.Equal(request.Entrypoint, shared.Entrypoint) || !slices.Equal(request.Cmd, shared.Cmd) || request.User != shared.User {
@@ -630,5 +665,50 @@ func TestVolumeSubpathNegotiationFailure(t *testing.T) {
 	requireShareable(t, report, err)
 	if !errors.Is(err, ceph.ErrEnvironmentUnavailable) || report.Verdict(CapabilityEngine) != StateObserved || report.Verdict(CapabilityVolumeSubpath) != StateUnknown || report.Engine.ClientAPI != "" || !engine.closed || len(report.Helpers) != 0 {
 		t.Fatalf("inconclusive negotiation: %s %v", report, err)
+	}
+}
+
+// A probe command without a complete result, or that exited nonzero, is a
+// failed probe whatever it wrote.
+func TestBlockIOProbeNeedsACompleteRun(t *testing.T) {
+	valid := []byte(probeOutput("linear", "error", "delay"))
+	for name, tc := range map[string]struct {
+		run     supervised.Report
+		want    State
+		wantErr error
+	}{
+		"timed out": {supervised.Report{TimedOut: true, Stdout: valid}, StateUnknown, context.DeadlineExceeded},
+		"truncated": {supervised.Report{StderrTruncated: true, Stdout: valid}, StateUnknown, ceph.ErrNativeFailure},
+		"failed":    {supervised.Report{ExitCode: 1, Stdout: valid}, StateUnknown, ceph.ErrNativeFailure},
+		"no python": {supervised.Report{ExitCode: 127}, StateUnavailable, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctr := &testContainer{id: "b", run: func(context.Context, []string) (supervised.Report, error) { return tc.run, nil }}
+			report, err := probeChecker(linuxEngine(), &testProbes{starts: []testStart{{ctr: ctr}}}, cephRun()).check(t.Context(), helperRequest())
+			if check, _ := report.Lookup(CheckKeyBlockIOImageTools); check.State != tc.want || !errors.Is(err, tc.wantErr) || ctr.terminated != 1 {
+				t.Fatalf("%+v, err %v, terminated %d", check, err, ctr.terminated)
+			}
+		})
+	}
+}
+
+// terminateRecorder is a container whose Terminate only records the stop
+// timeout of its options.
+type terminateRecorder struct {
+	testcontainers.Container
+	timeout *time.Duration
+}
+
+func (r *terminateRecorder) Terminate(ctx context.Context, opts ...testcontainers.TerminateOption) error {
+	r.timeout = testcontainers.NewTerminateOptions(ctx, opts...).StopTimeout()
+	return nil
+}
+
+// The idle helpers ignore SIGTERM as PID 1, so their removal must not wait
+// for a grace period.
+func TestHelperRemovalHasNoGracePeriod(t *testing.T) {
+	ctr := &terminateRecorder{}
+	if err := (dockerContainer{ctr}).Terminate(t.Context()); err != nil || ctr.timeout == nil || *ctr.timeout != 0 {
+		t.Fatalf("stop timeout %v, err %v", ctr.timeout, err)
 	}
 }

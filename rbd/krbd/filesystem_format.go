@@ -43,17 +43,20 @@ func ext4Command(id string, _ int) string {
 // process for the execs. With a device, the device is at formatDevice and
 // the main process holds it open on descriptor 3 for the container's whole
 // life, so the device cannot be unmapped, nor its numbers reused, while the
-// formatter can still write to it.
+// formatter can still write to it. Init is off whatever the daemon's default
+// is: format looks for the held device in PID 1.
 func formatterOptions(device string) []testcontainers.ContainerCustomizer {
 	entrypoint := []string{"sleep", "infinity"}
 	if device != "" {
 		entrypoint = []string{"sh", "-c", "exec 3<>" + formatDevice + " && exec sleep infinity"}
 	}
+	noInit := false
 	return []testcontainers.ContainerCustomizer{
 		testcontainers.WithEntrypoint(entrypoint...),
 		testcontainers.WithCmd(),
 		testcontainers.WithHostConfigModifier(func(h *container.HostConfig) {
 			h.NetworkMode = "none"
+			h.Init = &noInit
 			if device != "" {
 				h.Devices = append(h.Devices, container.DeviceMapping{PathOnHost: device, PathInContainer: formatDevice, CgroupPermissions: "rwm"})
 			}
@@ -92,14 +95,15 @@ func formatterStartError(ctx context.Context, err error) error {
 
 // dropFormatters removes the formatter containers, including any process
 // that an interrupted exec left in them, and keeps those it could not
-// remove.
+// remove. The idle main process ignores SIGTERM as PID 1, and no command is
+// left to wait for, so the stop has no grace period.
 func (c *Container) dropFormatters(ctx context.Context) error {
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 	defer cancel()
 	var kept []testcontainers.Container
 	var errs []error
 	for _, ctr := range c.formatters {
-		if err := ctr.Terminate(cleanup); err != nil {
+		if err := ctr.Terminate(cleanup, testcontainers.StopTimeout(0)); err != nil {
 			kept = append(kept, ctr)
 			errs = append(errs, fmt.Errorf("remove the formatter %s: %w", ctr.GetContainerID(), err))
 		}

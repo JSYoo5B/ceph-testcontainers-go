@@ -16,7 +16,6 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/roleprobe"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/zoneimage"
-	"github.com/google/uuid"
 	"github.com/testcontainers/testcontainers-go"
 )
 
@@ -56,26 +55,21 @@ func (d dockerContainer) ImageStartFailure(ctx context.Context) bool {
 	return imageexec.ContainerFailure(ctx, d.ctr)
 }
 
-func imageOptions(contract ImageContract) []testcontainers.ContainerCustomizer {
-	switch contract {
-	case ImageContractBlockIO:
-		return []testcontainers.ContainerCustomizer{testcontainers.CustomizeRequestOption(func(req *testcontainers.GenericContainerRequest) error {
-			req.ContainerRequest = control.HelperRequest(req.Image, "tcpre-"+uuid.NewString())
-			return nil
-		})}
-	case ImageContractNetem:
-		return netem.HelperOptions("none")
-	case ImageContractCapture:
-		return captureprobe.HelperOptions("none", []string{"sleep", "infinity"})
-	case ImageContractClock:
-		return clockimage.Options()
-	case ImageContractBootstrap:
-		return []testcontainers.ContainerCustomizer{
-			testcontainers.WithEntrypoint("/bin/sh"),
-			testcontainers.WithCmd("-c", "exec sleep infinity"),
-		}
-	default:
-		return []testcontainers.ContainerCustomizer{ceph.WithIdleEntrypoint()}
+// idleImageOptions keep an image idle under its own user for the execs.
+func idleImageOptions() []testcontainers.ContainerCustomizer {
+	return []testcontainers.ContainerCustomizer{ceph.WithIdleEntrypoint()}
+}
+
+func netemImageOptions() []testcontainers.ContainerCustomizer { return netem.HelperOptions("none") }
+
+func captureImageOptions() []testcontainers.ContainerCustomizer {
+	return captureprobe.HelperOptions("none", []string{"sleep", "infinity"})
+}
+
+func bootstrapImageOptions() []testcontainers.ContainerCustomizer {
+	return []testcontainers.ContainerCustomizer{
+		testcontainers.WithEntrypoint("/bin/sh"),
+		testcontainers.WithCmd("-c", "exec sleep infinity"),
 	}
 }
 
@@ -87,36 +81,45 @@ func imageStartError(ctx context.Context, err error, op string) error {
 	return cause(ctx, err, kind, op)
 }
 
-func (c checker) observeImage(ctx context.Context, request ImageRequest, result *ImageResult, report *ImageReport) []error {
+// imageStartFailed records every check of result for an image probe that did
+// not start. Only a missing entrypoint is evidence about the image; any other
+// failure is unknown, names the stage that failed and returns an error.
+func imageStartFailed(ctx context.Context, err error, result *ImageResult) error {
+	var failed error
+	if !interrupted(ctx, err) && !providingImage(err) && imageexec.MissingExecutable(err) {
+		imageAll(result, StateUnavailable, KindImage, "the image cannot execute the operation's entrypoint")
+	} else {
+		op := "start the image probe"
+		switch {
+		case errors.As(err, new(*imageEngineError)):
+			op = "access the probe image"
+		case errors.As(err, new(*pullError)):
+			op = "pull the probe image"
+		}
+		imageAll(result, StateUnknown, "", "the engine could not "+op)
+		failed = imageStartError(ctx, err, op)
+	}
+	for i := range result.Checks {
+		result.Checks[i].Source = SourceHelperStart
+	}
+	return failed
+}
+
+func (c checker) observeImage(ctx context.Context, contract imageContract, request ImageRequest, result *ImageResult, report *ImageReport) []error {
 	lifetime := &Report{}
 	r := &resources{report: lifetime}
-	helper, err := r.container(ctx, c.prober(), "image."+string(request.Contract), request.Image, imageOptions(request.Contract)...)
+	helper, err := r.container(ctx, c.prober(), "image."+string(request.Contract), request.Image, contract.options()...)
 	var errs []error
 	if err != nil {
-		if !interrupted(ctx, err) && !providingImage(err) && imageexec.MissingExecutable(err) {
-			imageAll(result, StateUnavailable, KindImage, "the image cannot execute the operation's entrypoint")
-		} else {
-			op := "start the image probe"
-			switch {
-			case errors.As(err, new(*imageEngineError)):
-				op = "access the probe image"
-			case errors.As(err, new(*pullError)):
-				op = "pull the probe image"
-			}
-			imageAll(result, StateUnknown, "", "the engine could not "+op)
-			errs = append(errs, imageStartError(ctx, err, op))
-		}
-		for i := range result.Checks {
-			result.Checks[i].Source = SourceHelperStart
-		}
+		errs = append(errs, imageStartFailed(ctx, err, result))
 	} else {
 		if identity, ok := helper.(imageIdentity); ok {
 			result.ImageID = identity.ImageID(ctx)
 		}
-		if request.Contract == ImageContractClock {
+		if contract.created {
 			lifetime.Helpers[0].Started = false
 		}
-		if err := c.probeImage(ctx, request, helper, result); err != nil {
+		if err := contract.probe(ctx, c, request, helper, result); err != nil {
 			start, ok := helper.(imageStartFailure)
 			if !interrupted(ctx, err) && ok && start.ImageStartFailure(ctx) {
 				imageAll(result, StateUnavailable, KindImage, "the image cannot execute the operation's entrypoint")
@@ -149,103 +152,109 @@ func imageOutcome(ctx context.Context, result *ImageResult, key CheckKey, err er
 	}
 }
 
-func (c checker) probeImage(ctx context.Context, request ImageRequest, helper probeContainer, result *ImageResult) error {
-	switch request.Contract {
-	case ImageContractClock:
-		files, ok := helper.(imageFiles)
-		if !ok {
-			return imageOutcome(ctx, result, CheckKeyImageClock, errors.New("image file reader unavailable"))
-		}
-		manifest, interposer, err := clockimage.ReadFiles(ctx, files.Files())
-		if err == nil {
-			_, err = clockimage.Validate(request.Image, manifest, interposer)
-		}
-		return imageOutcome(ctx, result, CheckKeyImageClock, err)
-	case ImageContractObjectstoreTool, ImageContractBluestoreTool, ImageContractKVStoreTool, ImageContractMonstoreTool, ImageContractMonitorValidation:
-		return probeOfflineImage(ctx, helper, result)
-	case ImageContractNativeCommand:
-		return probeImageSupervisor(ctx, helper, result)
-	case ImageContractImmutableObjectCache:
-		return probeCacheImage(ctx, helper, result)
-	case ImageContractNetem:
-		probe, err := netem.RunScript(ctx, helper.Run, "check the netem image", "image")
-		if err == nil {
-			err = probe.CheckImage()
-		}
-		return imageOutcome(ctx, result, CheckKeyImageNetemTools, err)
+// imageCommand returns the error of an image command without a complete
+// result. The exit code of a complete one is left to the contract's probe.
+func imageCommand(run supervised.Report, err error) error {
+	switch {
+	case supervised.MissingPython(err):
+		return ceph.ErrImageCapability
+	case err == nil && commandFailed(run):
+		return errors.New("image command incomplete")
 	}
-	var argv []string
-	key := result.Checks[0].Key
-	supervise := false
-	switch request.Contract {
-	case ImageContractBlockIO:
-		argv = []string{"python3", "-I", "-c", control.ImageProbeScript}
-	case ImageContractCapture:
-		argv = captureprobe.ImageArgv()
-	case ImageContractBootstrap:
-		var err error
-		argv, err = c.runChecks().BootstrapToolsArgv()
-		if err != nil {
-			return imageOutcome(ctx, result, key, err)
-		}
-	case ImageContractRGWMetadata:
-		argv, supervise = roleprobe.CurlArgv(), true
+	return err
+}
+
+func probeClockImage(ctx context.Context, _ checker, request ImageRequest, helper probeContainer, result *ImageResult) error {
+	files, ok := helper.(imageFiles)
+	if !ok {
+		return imageOutcome(ctx, result, CheckKeyImageClock, errors.New("image file reader unavailable"))
 	}
-	var run supervised.Report
-	var err error
-	if supervise {
-		run, err = helper.Run(ctx, "check the image requirement", argv...)
-	} else {
-		run, err = helper.Exec(ctx, argv...)
+	manifest, interposer, err := clockimage.ReadFiles(ctx, files.Files())
+	if err == nil {
+		_, err = clockimage.Validate(request.Image, manifest, interposer)
 	}
-	if err != nil || commandFailed(run) {
-		if supervised.MissingPython(err) {
-			err = ceph.ErrImageCapability
-		}
-		if err == nil {
-			err = errors.New("image command incomplete")
-		}
-		imageAll(result, StateUnknown, "", "the image probe did not conclude")
-		return imageOutcome(ctx, result, key, err)
+	return imageOutcome(ctx, result, CheckKeyImageClock, err)
+}
+
+func probeNetemImage(ctx context.Context, _ checker, _ ImageRequest, helper probeContainer, result *ImageResult) error {
+	probe, err := netem.RunScript(ctx, helper.Run, "check the netem image", "image")
+	if err == nil {
+		err = probe.CheckImage()
 	}
-	switch request.Contract {
-	case ImageContractBlockIO:
-		if run.ExitCode == 126 || run.ExitCode == 127 {
-			return imageOutcome(ctx, result, key, ceph.ErrImageCapability)
-		}
-		if run.ExitCode != 0 {
-			return imageOutcome(ctx, result, key, errors.New("image probe exited without a result"))
-		}
-		var gate control.Gate
-		gate, err = control.ParseImageProbe(run.Stdout)
-		if err == nil && gate.State == control.GateUnavailable && gate.Kind == control.GateImage {
-			err = ceph.ErrImageCapability
-		} else if err == nil && gate.State != control.GateObserved {
-			err = errors.New("inconclusive image gate")
-		}
-	case ImageContractCapture:
+	return imageOutcome(ctx, result, CheckKeyImageNetemTools, err)
+}
+
+func probeBlockIOImage(ctx context.Context, _ checker, _ ImageRequest, helper probeContainer, result *ImageResult) error {
+	run, err := helper.Exec(ctx, "python3", "-I", "-c", control.ImageProbeScript)
+	if err = imageCommand(run, err); err == nil {
+		err = blockIOImageError(run)
+	}
+	return imageOutcome(ctx, result, CheckKeyBlockIOImageTools, err)
+}
+
+func blockIOImageError(run supervised.Report) error {
+	switch run.ExitCode {
+	case 0:
+	case 126, 127:
+		return ceph.ErrImageCapability
+	default:
+		return errors.New("image probe exited without a result")
+	}
+	gate, err := control.ParseImageProbe(run.Stdout)
+	switch {
+	case err != nil:
+		return err
+	case gate.State == control.GateUnavailable && gate.Kind == control.GateImage:
+		return ceph.ErrImageCapability
+	case gate.State != control.GateObserved:
+		return errors.New("inconclusive image gate")
+	}
+	return nil
+}
+
+func probeCaptureImage(ctx context.Context, _ checker, _ ImageRequest, helper probeContainer, result *ImageResult) error {
+	run, err := helper.Exec(ctx, captureprobe.ImageArgv()...)
+	if err = imageCommand(run, err); err == nil {
 		var probe captureprobe.Report
 		probe, err = captureprobe.Parse(captureprobe.Result{ExitCode: run.ExitCode, Stdout: run.Stdout, Stderr: run.Stderr})
 		if err == nil {
 			err = probe.CheckImage()
 		}
-	case ImageContractBootstrap:
-		if run.ExitCode != 0 {
-			kind, refused := c.runChecks().BootstrapRefusal(append(bytes.Clone(run.Stdout), run.Stderr...))
-			if refused && errors.Is(kind, ceph.ErrImageCapability) {
-				err = ceph.ErrImageCapability
-			} else {
-				err = errors.New("bootstrap lookup did not conclude")
-			}
+	}
+	return imageOutcome(ctx, result, CheckKeyImageCapture, err)
+}
+
+func probeBootstrapImage(ctx context.Context, c checker, _ ImageRequest, helper probeContainer, result *ImageResult) error {
+	argv, err := c.runChecks().BootstrapToolsArgv()
+	if err != nil {
+		return imageOutcome(ctx, result, CheckKeyImageBootstrapTools, err)
+	}
+	run, err := helper.Exec(ctx, argv...)
+	if err = imageCommand(run, err); err == nil && run.ExitCode != 0 {
+		kind, refused := c.runChecks().BootstrapRefusal(append(bytes.Clone(run.Stdout), run.Stderr...))
+		if refused && errors.Is(kind, ceph.ErrImageCapability) {
+			err = ceph.ErrImageCapability
+		} else {
+			err = errors.New("bootstrap lookup did not conclude")
 		}
-	case ImageContractRGWMetadata:
+	}
+	return imageOutcome(ctx, result, CheckKeyImageBootstrapTools, err)
+}
+
+func probeCurlImage(ctx context.Context, _ checker, _ ImageRequest, helper probeContainer, result *ImageResult) error {
+	run, err := helper.Run(ctx, "check the image requirement", roleprobe.CurlArgv()...)
+	if err = imageCommand(run, err); err == nil {
 		if roleprobe.MissingCurl(run.ExitCode) {
 			err = ceph.ErrImageCapability
 		} else if run.ExitCode != 0 {
 			err = errors.New("curl lookup did not conclude")
 		}
 	}
-	return imageOutcome(ctx, result, key, err)
+	return imageOutcome(ctx, result, CheckKeyImageCurl, err)
+}
+
+func probeNativeCommandImage(ctx context.Context, _ checker, _ ImageRequest, helper probeContainer, result *ImageResult) error {
+	return probeImageSupervisor(ctx, helper, result)
 }
 
 // probeImageSupervisor uses the operation's actual supervisor so that an
@@ -272,7 +281,7 @@ func probeImageSupervisor(ctx context.Context, helper probeContainer, result *Im
 // probeCacheImage records the supervisor independently of the four cache
 // lookups. A failed supervisor does not prove that ctypes or a cache tool is
 // absent, and the raw lookups can still observe those image requirements.
-func probeCacheImage(ctx context.Context, helper probeContainer, result *ImageResult) error {
+func probeCacheImage(ctx context.Context, _ checker, _ ImageRequest, helper probeContainer, result *ImageResult) error {
 	supervisorErr := probeImageSupervisor(ctx, helper, result)
 	run, err := helper.Exec(ctx, rbdcache.ImageProbeArgv()...)
 	var probe rbdcache.ImageProbe
@@ -303,7 +312,7 @@ func probeCacheImage(ctx context.Context, helper probeContainer, result *ImageRe
 
 // Look up executables without running a toolkit or mounting any store.
 // Keep lookup evidence independent of the native-command supervisor.
-func probeOfflineImage(ctx context.Context, helper probeContainer, result *ImageResult) error {
+func probeOfflineImage(ctx context.Context, _ checker, _ ImageRequest, helper probeContainer, result *ImageResult) error {
 	errs := []error{probeImageSupervisor(ctx, helper, result)}
 	// The lookup itself requires Python. Leave dependent checks unrun.
 	for _, check := range result.Checks {

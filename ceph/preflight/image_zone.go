@@ -12,7 +12,7 @@ import (
 
 // observeZoneImage uses both operation users: the router preserves the image
 // user, while the route agent runs as root. Neither probe changes a route.
-func (c checker) observeZoneImage(ctx context.Context, request ImageRequest, result *ImageResult, report *ImageReport) []error {
+func observeZoneImage(ctx context.Context, c checker, request ImageRequest, result *ImageResult, report *ImageReport) []error {
 	lifetime := &Report{}
 	r := &resources{report: lifetime}
 	var errs []error
@@ -26,13 +26,7 @@ func (c checker) observeZoneImage(ctx context.Context, request ImageRequest, res
 			ceph.WithIdleEntrypoint(), testcontainers.CustomizeRequestOption(func(req *testcontainers.GenericContainerRequest) error { req.NetworkMode = "none"; return nil }), confinement)
 		partial := ImageResult{Checks: []Check{{Key: CheckKeyImageZoneTools}}}
 		if err != nil {
-			if !interrupted(ctx, err) && !providingImage(err) && imageexec.MissingExecutable(err) {
-				imageAll(&partial, StateUnavailable, KindImage, "the image cannot execute the operation's entrypoint")
-			} else {
-				imageAll(&partial, StateUnknown, "", "the engine could not provide or start the image probe")
-				errs = append(errs, imageStartError(ctx, err, "start the zone image probe"))
-			}
-			partial.Checks[0].Source = SourceHelperStart
+			errs = append(errs, imageStartFailed(ctx, err, &partial))
 		} else {
 			if identity, ok := helper.(imageIdentity); ok && result.ImageID == "" {
 				result.ImageID = identity.ImageID(ctx)
