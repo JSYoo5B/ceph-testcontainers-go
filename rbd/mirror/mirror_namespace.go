@@ -296,9 +296,9 @@ func (r rbdNativeRead) policy(ctx context.Context, client testcontainers.Contain
 	if legacy {
 		fields.Remote = legacyRBDRemoteNamespace(*fields.Mode, fields.Remote, namespace)
 		if *fields.Mode != "disabled" && (fields.UUID == nil || *fields.UUID == "") {
-			value, err := readLegacyRBDMirrorUUID(ctx, client, pool, namespace)
+			value, err := r.legacyMirrorUUID(ctx, client, pool, namespace)
 			if err != nil {
-				return policy, nil, r.query(ctx, "read RBD mirror namespace policy", err)
+				return policy, nil, err
 			}
 			fields.UUID = &value
 		}
@@ -538,19 +538,25 @@ func (p *rbdMirrorPair) namespaceMappingUnsupported(ctx context.Context, client 
 	return refusal
 }
 
-// readLegacyRBDMirrorUUID reads the mirror UUID that Ceph 19's rbd CLI does
-// not print. cls_rbd keeps it as the raw text value of the rbd_mirroring
-// object's mirror_uuid omap key.
-func readLegacyRBDMirrorUUID(ctx context.Context, client testcontainers.Container, pool, namespace string) (string, error) {
+// legacyMirrorUUID reads the mirror UUID that Ceph 19's rbd CLI does not
+// print. cls_rbd keeps it as the raw text value of the rbd_mirroring object's
+// mirror_uuid omap key. Only a failed command can recover: a value that is not
+// a UUID is a guard, like a malformed mirror_uuid field from Ceph 20.
+func (r rbdNativeRead) legacyMirrorUUID(ctx context.Context, client testcontainers.Container, pool, namespace string) (string, error) {
+	const operation = "read RBD mirror namespace policy"
 	args := []string{"rados", "--pool", pool}
 	if namespace != "" {
 		args = append(args, "--namespace", namespace)
 	}
-	data, err := multicluster.Exec(ctx, client, append(args, "getomapval", "rbd_mirroring", "mirror_uuid", "/dev/stdout")...)
+	data, err := r.exec(ctx, client, operation+": read Ceph 19 RBD mirror UUID", append(args, "getomapval", "rbd_mirroring", "mirror_uuid", "/dev/stdout")...)
 	if err != nil {
-		return "", fmt.Errorf("read Ceph 19 RBD mirror UUID: %w", err)
+		return "", err
 	}
-	return decodeLegacyRBDMirrorUUID(data)
+	value, err := decodeLegacyRBDMirrorUUID(data)
+	if err != nil {
+		return "", r.guard(operation + ": " + err.Error())
+	}
+	return value, nil
 }
 
 func decodeLegacyRBDMirrorUUID(data []byte) (string, error) {
