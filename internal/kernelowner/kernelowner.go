@@ -30,8 +30,24 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 )
 
-//go:embed owner.py
-var script string
+// The parts of owner.py, in the order in which they are joined. They share
+// one namespace: a part uses names of the parts before it at load time, and
+// of any part once main runs.
+var (
+	//go:embed owner_records.py
+	recordsPart string
+	//go:embed owner_rbd.py
+	rbdPart string
+	//go:embed owner_cephfs.py
+	cephfsPart string
+	//go:embed owner_filesystem.py
+	filesystemPart string
+	//go:embed owner_recovery.py
+	recoveryPart string
+)
+
+// script is owner.py, which python3 -c gets as one argument.
+var script = strings.Join([]string{recordsPart, rbdPart, cephfsPart, filesystemPart, recoveryPart}, "\n\n")
 
 const (
 	// EngineDir is the engine host directory of the records and mount points.
@@ -107,7 +123,7 @@ func recordSeconds(d time.Duration) int64 { return max(1, int64(math.RoundToEven
 // ReleaseBound is how long owner.py lets one unmap or unmount of a resource
 // made with timeout run before it kills it: the kernel client gives up on an
 // unreachable cluster after timeout, once for each request the release waits
-// for. It matches bound() in owner.py.
+// for. It matches bound() in owner_rbd.py.
 func ReleaseBound(timeout time.Duration) time.Duration {
 	return 6*time.Duration(recordSeconds(timeout))*time.Second + 30*time.Second
 }

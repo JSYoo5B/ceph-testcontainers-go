@@ -80,6 +80,17 @@ func (e engine) record(t *testing.T, id, phase, recordBoot string, native map[st
 	write(t, filepath.Join(e.root, "state/records", id+".json"), string(data))
 }
 
+// TestScriptFitsOneArgument keeps the joined script within the size that
+// Linux accepts for one argument, which counts the terminating NUL. A
+// larger one would only fail when a helper starts.
+func TestScriptFitsOneArgument(t *testing.T) {
+	// MAX_ARG_STRLEN with pages of 4 KiB.
+	const limit = 131072
+	if len(script) >= limit {
+		t.Fatalf("owner.py has %d bytes; one argument holds less than %d", len(script), limit)
+	}
+}
+
 // python prepares an isolated Python process on the fake engine.
 func (e engine) python(ctx context.Context, t *testing.T, program string, args ...string) *exec.Cmd {
 	t.Helper()
