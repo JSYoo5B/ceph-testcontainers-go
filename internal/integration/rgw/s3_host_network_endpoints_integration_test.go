@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"testing"
 	"time"
 
@@ -92,6 +91,7 @@ time.sleep(1200)
 
 	// Desktop can provide VM host networking without exposing these ports to
 	// the macOS test runner. Keep that result separate from VM-native S3 I/O.
+	report := harness.HostNetworkReport(t, ctx)
 	for i, gateway := range gateways {
 		request, err := http.NewRequestWithContext(ctx, http.MethodGet, gateway.Endpoint+"/", nil)
 		if err != nil {
@@ -100,10 +100,7 @@ time.sleep(1200)
 		probe := &http.Client{Timeout: 3 * time.Second}
 		response, err := probe.Do(request)
 		if err != nil {
-			if os.Getenv("CEPH_TEST_HOST_HTTP_REQUIRED") == "1" {
-				t.Fatalf("test runner cannot reach host RGW %d: %v", i, err)
-			}
-			t.Logf("test runner HTTP unavailable for cluster %d: %v; VM host namespace S3 passed; enable Docker Desktop host networking to validate host exposure", i, err)
+			report("test runner cannot reach host RGW %d: %v; the same S3 requests passed in the host network namespace", i, err)
 			continue
 		}
 		_, _ = io.Copy(io.Discard, response.Body)
