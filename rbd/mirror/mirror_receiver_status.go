@@ -65,15 +65,11 @@ type rbdReceiverMemberWitness struct {
 }
 
 type rbdReceiverWitness struct {
-	peer     *rbdReceiverPeerIdentity
-	clusters *rbdReceiverClusterIdentities
-	pools    *rbdMirrorPoolIdentities
-	policies *rbdMirrorPolicyIdentities
+	rbdReceiverAuthority
+	scope    rbdReceiverScope
 	names    []string
 	members  map[string]rbdReceiverMemberWitness
 	allOwned bool
-	scope    [3]string
-	binding  *rbdNamespaceBindingIdentity
 }
 
 // ReceiverStatus reads an exact owned cohort in this link's configured scope.
@@ -207,7 +203,7 @@ func (m *Container) receiverWitness(scope *rbdReceiverScope, names []string, pre
 			return nil, rbdReceiverRefusal("RBD expected receiver names must be distinct owned daemons")
 		}
 	}
-	w := &rbdReceiverWitness{peer: m.receiver.peer, clusters: m.receiver.clusters, pools: m.pair.poolIdentities, policies: scope.policies, names: names, members: make(map[string]rbdReceiverMemberWitness), allOwned: all, scope: scope.selection, binding: scope.binding}
+	w := &rbdReceiverWitness{rbdReceiverAuthority: m.receiverAuthority(), scope: *scope, names: names, members: make(map[string]rbdReceiverMemberWitness), allOwned: all}
 	for _, name := range names {
 		member, ok := owned[name].receiverMember()
 		if !ok {
@@ -216,7 +212,7 @@ func (m *Container) receiverWitness(scope *rbdReceiverScope, names []string, pre
 		w.members[name] = member
 	}
 	if previous != nil {
-		if previous.peer != w.peer || previous.peer.generation != m.receiver.generation || previous.clusters != w.clusters || previous.pools != w.pools || previous.policies != w.policies || previous.binding != w.binding || previous.allOwned != w.allOwned || previous.scope != w.scope || !slices.Equal(previous.names, w.names) {
+		if previous.rbdReceiverAuthority != w.rbdReceiverAuthority || previous.scope != w.scope || previous.allOwned != w.allOwned || !slices.Equal(previous.names, w.names) {
 			return nil, rbdReceiverGuard("RBD original receiver scope or cohort changed while waiting")
 		}
 		for name, current := range w.members {

@@ -21,7 +21,7 @@ func TestObservationsRefuseAnUnusableMirror(t *testing.T) {
 		if m == nil {
 			return nil
 		}
-		return &Namespace{owner: m, scope: rbdReceiverScope{selection: [3]string{"images", "", ""}, policies: m.pair.policyIdentities, binding: &rbdNamespaceBindingIdentity{owner: m}}}
+		return &Namespace{owner: m, scope: rbdReceiverScope{selection: [3]string{"images", "", ""}, policies: m.pair.policyIdentities, binding: &rbdReceiverAuthority{owner: m}}}
 	}
 	calls := []struct {
 		name string

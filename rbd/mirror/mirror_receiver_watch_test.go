@@ -430,7 +430,7 @@ func TestRBDReceiverWatchConfigAndUnstartedRefusals(t *testing.T) {
 		if w, err := h.m.WatchReceivers(t.Context(), cfg); w != nil || !errors.Is(err, ceph.ErrInvalidRequest) || len(h.source.calls)+len(h.destination.calls) != 0 {
 			t.Errorf("%s: %v, %v", name, w, err)
 		}
-		view := &Namespace{owner: h.m, scope: rbdReceiverScope{binding: &rbdNamespaceBindingIdentity{}}}
+		view := &Namespace{owner: h.m, scope: rbdReceiverScope{binding: &rbdReceiverAuthority{}}}
 		if w, err := view.WatchReceivers(t.Context(), cfg); w != nil || !errors.Is(err, ceph.ErrInvalidRequest) {
 			t.Errorf("namespace %s: %v, %v", name, w, err)
 		}

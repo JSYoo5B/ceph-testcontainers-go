@@ -446,7 +446,7 @@ func (r rbdNativeRead) checkSites(ctx context.Context, pool string, sites [2]rbd
 		if err != nil {
 			return err
 		}
-		if !sameRBDMirrorPolicy(current.base, site.identity.base) || !sameRBDMirrorPolicy(current.selected, site.identity.selected) {
+		if !current.equal(site.identity) {
 			return r.changed(changed)
 		}
 		peers[i] = sitePeers
@@ -755,6 +755,11 @@ type rbdMirrorSitePolicyIdentity struct {
 	base, selected nativeRBDMirrorPolicy
 }
 
+// equal reports whether both the base and the selected policy are the same.
+func (s rbdMirrorSitePolicyIdentity) equal(other rbdMirrorSitePolicyIdentity) bool {
+	return sameRBDMirrorPolicy(s.base, other.base) && sameRBDMirrorPolicy(s.selected, other.selected)
+}
+
 type rbdMirrorPolicyIdentities struct {
 	source, destination rbdMirrorSitePolicyIdentity
 }
@@ -792,7 +797,7 @@ func (p *rbdMirrorPair) checkPolicyIdentities(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if !sameRBDMirrorPolicy(current.source.base, p.policyIdentities.source.base) || !sameRBDMirrorPolicy(current.source.selected, p.policyIdentities.source.selected) || !sameRBDMirrorPolicy(current.destination.base, p.policyIdentities.destination.base) || !sameRBDMirrorPolicy(current.destination.selected, p.policyIdentities.destination.selected) {
+	if !current.source.equal(p.policyIdentities.source) || !current.destination.equal(p.policyIdentities.destination) {
 		return servicehook.Invalid(errors.New("RBD mirror UUID, scope, remote mapping or site identity changed; refusing mutation"))
 	}
 	return nil
