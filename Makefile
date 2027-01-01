@@ -4,7 +4,7 @@ BUG_TAGS = ceph_bug_55304,ceph_bug_63373,ceph_bug_68853,ceph_bug_72380,ceph_bug_
 MULTISITE_TAGS = ceph_bug_63373 ceph_bug_74579 ceph_bug_79803 ceph_bug_74579,ceph_bug_79803
 MULTISITE_TESTS = $(MULTISITE_TAGS:%=test-multisite/%)
 
-.PHONY: $(MULTISITE_TESTS) test integration goceph-linux check pre-push race vet lint compile-check python actionlint vulncheck mutation
+.PHONY: $(MULTISITE_TESTS) test integration goceph-linux check pre-push race vet lint compile-check python container-scripts actionlint vulncheck mutation
 
 # Everything that needs no Docker. Integration tests skip themselves under
 # -short. The bug compatibility builds change the packages they are for: one
@@ -29,7 +29,7 @@ integration:
 check: test race vet compile-check
 
 # What Code checks runs on a pull request, except the vulnerability scan.
-pre-push: check lint python actionlint
+pre-push: check lint python container-scripts actionlint
 
 race:
 	CGO_ENABLED=1 go test -mod=readonly -short -race ./...
@@ -55,6 +55,12 @@ python:
 	python3 -m unittest discover -s .github/scripts -p 'test_*.py'
 	python3 -m unittest discover -s scripts/desktop -p 'test_*.py'
 	python3 -m unittest discover -s internal/integration/goceph -p test_run.py
+
+# The Python and shell programs that run inside Ceph containers, against the
+# oldest Python of an accepted image
+# (docs/contributing/testing.md#python-and-shell-programs-in-containers).
+container-scripts:
+	pipx run .github/scripts/check_container_scripts.py
 
 # Syntax of the workflows. actionlint does not know the cache-mode key yet.
 actionlint:

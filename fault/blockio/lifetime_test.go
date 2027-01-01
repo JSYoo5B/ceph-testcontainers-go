@@ -73,7 +73,7 @@ func (m *lifetimeReceipts) command(ctx context.Context, args ...string) ([]byte,
 		return nil, err
 	}
 	encode := func(value any) ([]byte, error) { return json.Marshal(value) }
-	if len(args) < 7 {
+	if len(args) < 9 {
 		m.core.t.Fatal("invalid owner command")
 	}
 	if args[3] != "exec" {
@@ -99,16 +99,16 @@ func (m *lifetimeReceipts) command(ctx context.Context, args ...string) ([]byte,
 		case "build-started":
 			reply.Started = &m.buildStarted
 		case "detach-started":
-			if len(args) != 8 || len(m.detachAttempts) == 0 || args[7] != m.detachAttempts[len(m.detachAttempts)-1] {
+			if len(args) != 10 || len(m.detachAttempts) == 0 || args[9] != m.detachAttempts[len(m.detachAttempts)-1] {
 				m.core.t.Fatal("detach marker query changed invocation identity")
 			}
-			started := !m.unranDetach[args[7]]
-			reply.Attempt, reply.Started = args[7], &started
+			started := !m.unranDetach[args[9]]
+			reply.Attempt, reply.Started = args[9], &started
 		case "start-detach":
-			if len(args) != 8 || args[7] == "" {
+			if len(args) != 10 || args[9] == "" {
 				m.core.t.Fatal("detach dispatch lacks an invocation identity")
 			}
-			reply.Attempt = args[7]
+			reply.Attempt = args[9]
 			m.detachAttempts = append(m.detachAttempts, reply.Attempt)
 			m.detachCalls++
 			if m.neverDetach {
@@ -126,15 +126,15 @@ func (m *lifetimeReceipts) command(ctx context.Context, args ...string) ([]byte,
 				return nil, errors.New("detach dispatch reply lost")
 			}
 		case "detached":
-			if len(args) != 8 || len(m.detachAttempts) == 0 || args[7] != m.detachAttempts[len(m.detachAttempts)-1] {
+			if len(args) != 10 || len(m.detachAttempts) == 0 || args[9] != m.detachAttempts[len(m.detachAttempts)-1] {
 				m.core.t.Fatal("detach poll changed invocation identity")
 			}
-			reply.Attempt = args[7]
+			reply.Attempt = args[9]
 			if m.foreignDetach {
 				reply.Attempt = "another-invocation"
 			}
 			reply.Detached, reply.Error = m.detached, m.detachError
-			if m.unranDetach[args[7]] {
+			if m.unranDetach[args[9]] {
 				reply.Done = new(bool)
 			}
 		case "unlink":

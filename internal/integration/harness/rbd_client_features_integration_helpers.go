@@ -3,6 +3,7 @@ package harness
 import (
 	"bytes"
 	"context"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -194,138 +195,9 @@ print("foreign/default expired trash and exact bytes preserved")
 // payloads and the session, image and key-denial helpers. A phase chain that
 // follows it begins with "if phase == ..." and ends with
 // RBDClientFeatureEpilogue.
-const RBDClientFeaturePrelude = `import contextlib, datetime, errno, hashlib, json, os, pathlib, shutil, subprocess, sys, tempfile, time
-import rados, rbd
-# The native binding converts UTC-labelled expiry through local time.mktime.
-# Pin this consumer's local timezone before any deferred-trash operation.
-os.environ["TZ"] = "UTC"
-time.tzset()
-phase, pool, namespace, entity, keyring, expected_fsid, expected_pool_id = sys.argv[1:]
-expected_pool_id = int(expected_pool_id)
-api = rbd.RBD()
-features = rbd.RBD_FEATURE_LAYERING | rbd.RBD_FEATURE_EXCLUSIVE_LOCK
-payload = bytes((i * 37 + 17) % 251 + 1 for i in range(2 << 20))
-patch = b"changed-child-and-migration-data" * 4096
-proof = {"phase": phase, "fsid": expected_fsid, "pool_id": expected_pool_id}
-
-def require_passphrase_denied(image, fmt, passphrase, label, stage):
-    # Ceph v20.2.4 test_mock_LoadRequest.cc::WrongPassphrase requires -EPERM.
-    # LUKS Header passes crypt_volume_key_get's errno through unchanged; the
-    # Python binding maps it to PermissionError with positive errno.EPERM.
-    # Invalid format/header, timeout, I/O and unsupported algorithms are not
-    # evidence that a passphrase was denied. Never print key/error text.
-    try:
-        image.encryption_load(fmt, passphrase)
-    except rbd.Error as error:
-        error_type, actual = type(error).__name__, getattr(error, "errno", None)
-        if not isinstance(error, rbd.PermissionError) or actual != errno.EPERM:
-            raise AssertionError("unexpected native key rejection: type=%s errno=%s" % (error_type, actual)) from None
-        proof.setdefault("key_denials", []).append({"format": label, "stage": stage, "type": error_type, "errno": actual})
-        return
-    raise AssertionError("native passphrase unexpectedly loaded: " + stage)
-
-@contextlib.contextmanager
-def session():
-    with rados.Rados(conffile="/etc/ceph/ceph.conf", name=entity,
-                     conf={"keyring": keyring, "rados_mon_op_timeout": "10", "rados_osd_op_timeout": "15", "rbd_cache": "false"}) as conn:
-        assert conn.get_fsid() == expected_fsid, "connected to another cluster"
-        with conn.open_ioctx(pool) as io:
-            assert io.get_pool_id() == expected_pool_id, "native pool was replaced"
-            io.set_namespace(namespace)
-            yield conn, io
-
-def create(io, name, data=payload, size=8 << 20):
-    api.create(io, name, size, old_format=False, features=features, order=20)
-    with rbd.Image(io, name) as image:
-        if data:
-            assert image.write(data, 0) == len(data)
-            image.flush()
-        return image.id()
-
-def read(io, name, expected, image_id=None, offset=0):
-    with rbd.Image(io, name) as image:
-        if image_id is not None:
-            assert image.id() == image_id, "same-named image was replaced"
-        assert image.read(offset, len(expected)) == expected, "native image bytes changed"
-
-def directory_group_id(io, name):
-    # cls_rbd keeps each group's id in rbd_group_directory under name_<group>
-    # as an encoded string: a little-endian 32-bit length and the text.
-    key = "name_" + name
-    with rados.ReadOpCtx() as op:
-        values, _ = io.get_omap_vals_by_keys(op, (key,))
-        io.operate_read_op(op, "rbd_group_directory")
-        value = dict(values)[key]
-    assert int.from_bytes(value[:4], "little") == len(value) - 4, "malformed group directory entry"
-    return value[4:].decode()
-
-def group_id(io, group, name):
-    # Squid's binding has no Group.id(). Where it exists, the directory entry
-    # must agree, so the fallback stays proven on the default release.
-    native = directory_group_id(io, name)
-    if hasattr(group, "id"):
-        assert group.id() == native, "group directory id differs from Group.id()"
-    return native
-
-def group_snap_info(io, group, group_name, snap_name, images):
-    # Squid's binding has no get_snap_info: read the state from list_snaps
-    # and member snapshots from each image's group snapshot namespace. Where
-    # get_snap_info exists, both views must name the same image snapshots.
-    state = next(entry["state"] for entry in group.list_snaps() if entry["name"] == snap_name)
-    members = []
-    for image_name in images:
-        with rbd.Image(io, image_name) as image:
-            for entry in image.list_snaps():
-                owner = entry.get("group") or {}
-                if entry["namespace"] == rbd.RBD_SNAP_NAMESPACE_TYPE_GROUP and owner.get("name") == group_name:
-                    members.append({"image_name": image_name, "pool_id": io.get_pool_id(), "snap_id": entry["id"]})
-    if not hasattr(group, "get_snap_info"):
-        return {"state": state, "image_snaps": members, "id": None}
-    info = group.get_snap_info(snap_name)
-    native = sorted((entry["image_name"], entry["snap_id"]) for entry in info["image_snaps"])
-    assert native == sorted((entry["image_name"], entry["snap_id"]) for entry in members), "image group snapshots differ from get_snap_info"
-    assert info["state"] == state, "group snapshot state differs from list_snaps"
-    return info
-
-def absent(io, name):
-    try:
-        with rbd.Image(io, name):
-            pass
-    except rbd.ImageNotFound:
-        return
-    raise AssertionError("image must be absent: " + name)
-
-def verify_restored_encryption(name, own_pass, other_pass, expected, raw_size):
-    # A restored encrypted image is the raw LUKS header and ciphertext with no
-    # parent: it opens only with its own secret, and its raw bytes hide the
-    # plaintext.
-    fmt = rbd.RBD_ENCRYPTION_FORMAT_LUKS2
-    with session() as (_, io):
-        with rbd.Image(io, name) as raw:
-            restored_id = raw.id()
-            assert restored_id != "" and raw.size() == raw_size
-            assert raw.read(0, 6) == b"LUKS\xba\xbe", "restore lost the LUKS header"
-            try:
-                raw.parent_id()
-            except rbd.ImageNotFound:
-                pass
-            else:
-                raise AssertionError("restored image has a parent")
-        with rbd.Image(io, name) as image:
-            require_passphrase_denied(image, fmt, other_pass, "luks2", "other-secret-on-restore")
-        with rbd.Image(io, name) as image:
-            image.encryption_load(fmt, own_pass)
-            header_size = raw_size - image.size()
-            assert 0 < header_size < raw_size - len(expected)
-            assert image.read(0, len(expected)) == expected, "restored plaintext differs"
-        with rbd.Image(io, name) as raw:
-            assert raw.read(header_size, 4096) != expected[:4096], "restored raw image contains plaintext"
-    return restored_id
-
-# A phase that hands images to a fixture step after it names them here.
-retained = []
-
-`
+//
+//go:embed scripts/rbd_client_features_prelude.py
+var RBDClientFeaturePrelude string
 
 // RBDClientFeatureEpilogue rejects an unknown phase, requires the namespace
 // to hold only the images the phase named in retained, and prints the proof.

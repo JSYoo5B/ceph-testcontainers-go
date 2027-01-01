@@ -277,7 +277,7 @@ func keeperRequest(img, name string, size int64) testcontainers.ContainerRequest
 	helper := request.HostConfigModifier
 	request.HostConfigModifier = func(h *container.HostConfig) {
 		helper(h)
-		h.Tmpfs = map[string]string{"/tc-blk": fmt.Sprintf("size=%d,mode=0700", size+(64<<20))}
+		h.Tmpfs = map[string]string{keeperWork: fmt.Sprintf("size=%d,mode=0700", size+(64<<20))}
 	}
 	return request
 }

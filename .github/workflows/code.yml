@@ -116,6 +116,7 @@ jobs:
           echo "::notice title=Tested tree::$(git rev-parse 'HEAD^{tree}') for #$PULL into $BASE"
       - uses: ./.github/actions/setup-go
       - run: make python
+      - run: make container-scripts
       - run: make actionlint
 
   # Users compile the library with their own Go. Every other check uses the

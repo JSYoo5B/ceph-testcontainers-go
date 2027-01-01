@@ -148,17 +148,27 @@ def is_document(path):
     return path.endswith(".md") or path == "LICENSE"
 
 
+def embedding(path):
+    """The Go files that embed a script, which its change runs the tests of."""
+    directory, _, name = path.rpartition("/scripts/")
+    if not name or not path.startswith(INTEGRATION + "/"):
+        return []
+    line = re.compile(r"^//go:embed scripts/%s$" % re.escape(name), re.MULTILINE)
+    return [str(source.relative_to(ROOT)) for source in sorted((ROOT / directory).glob("*.go"))
+            if line.search(source.read_text(encoding="utf-8"))]
+
+
 def select_changed(paths, tests):
     """{test name: why} for a pull request that changes these paths.
 
     foo_integration_test.go and foo_helpers_test.go run the tests of foo*.go
     beside them. Any other source, and a helper that no test file starts with,
-    runs the area of its directory.
+    runs the area of its directory. A script counts as the files that embed it.
     """
     if all(is_document(path) for path in paths):
         return {}
     chosen = select(["smoke"], tests)
-    for path in paths:
+    for path in [source for path in paths for source in embedding(path) or [path]]:
         if path.startswith((".", "scripts/", "internal/tools/", "walkthrough/")) or is_document(path):
             continue  # tooling, text and another module: smoke shows that the tooling still works
         kind = re.search(r"(_integration|_manual|_integration_helpers|_helpers|_fixture|)_test\.go$", path)
@@ -182,8 +192,8 @@ def select_changed(paths, tests):
 
 
 def changed_paths(base):
-    return subprocess.run(["git", "diff", "--name-only", "--no-renames", base + "...HEAD"], cwd=ROOT,
-                          check=True, capture_output=True, text=True).stdout.split("\n")[:-1]
+    return subprocess.run(["git", "diff", "-z", "--name-only", "--no-renames", base + "...HEAD"], cwd=ROOT,
+                          check=True, capture_output=True, text=True).stdout.split("\0")[:-1]
 
 
 # --- The jobs --------------------------------------------------------------

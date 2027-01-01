@@ -19,23 +19,45 @@ import (
 	"github.com/moby/moby/api/types/container"
 )
 
+// writeOwner writes prelude and the unchanged owner program into dir.
+func writeOwner(t *testing.T, dir, prelude string) string {
+	t.Helper()
+	program := filepath.Join(dir, "owner.py")
+	if err := os.WriteFile(program, []byte(prelude+ownerScript), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return program
+}
+
+// runOwner runs program with the fixture's owner command line, but in the
+// work directory dir and as the keeper instance, neither of which this
+// machine has. It fails when the command line has another shape, so that the
+// program never uses a keeper path of this machine.
+func runOwner(ctx context.Context, t *testing.T, python, program, dir, instance string, argv []string) *exec.Cmd {
+	t.Helper()
+	if len(argv) < 9 || argv[2] != ownerProgram || argv[7] != keeperWork || argv[8] != "" {
+		t.Fatalf("unexpected owner command: %q", argv)
+	}
+	args := append([]string{"-I", program}, argv[3:]...)
+	args[6], args[7] = dir, instance
+	return exec.CommandContext(ctx, python, args...)
+}
+
 func TestOwnerBuildLaunchRefusalSettlesWithoutBacking(t *testing.T) {
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 is not available")
+	}
 	dir := t.TempDir()
 	instance := "test-keeper"
-	// Keep the owner protocol and manifest paths intact within a private
-	// directory. Substitute only the Linux generation read and Popen.
-	script := strings.Replace(ownerScript, `work = "/tc-blk"`, "work = "+strconv.Quote(dir), 1)
-	script = strings.Replace(script, "generation=instance()", "generation="+strconv.Quote(instance), 1)
+	// The owner runs in a private directory. Substitute only Popen.
 	const prelude = `
 import errno, subprocess, sys
 def refuse(*args, **kwargs):
     raise OSError(errno.EAGAIN, "injected creation launch refusal")
 subprocess.Popen = refuse
 `
-	program := filepath.Join(dir, "owner.py")
-	if err := os.WriteFile(program, []byte(prelude+script), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	program := writeOwner(t, dir, prelude)
 	keeper := &cleanupKeeper{failures: 1}
 	b := &Container{Container: keeper, name: "owned", instance: instance, size: 64 << 20}
 	var actions []string
@@ -44,8 +66,7 @@ subprocess.Popen = refuse
 		actions = append(actions, action)
 		switch action {
 		case "start", "inspect", "build-started":
-			cmd := exec.CommandContext(ctx, "python3", append([]string{"-I", program}, args[3:]...)...)
-			return cmd.Output()
+			return runOwner(ctx, t, python, program, dir, instance, args).Output()
 		default:
 			t.Fatalf("a launch refusal cannot require a %s operation", action)
 			return nil, nil
@@ -68,7 +89,7 @@ subprocess.Popen = refuse
 			t.Fatalf("known refusal was not retained: %v", err)
 		}
 	}
-	_, err := b.Status(ctx)
+	_, err = b.Status(ctx)
 	checkRefusal(err)
 	checkRefusal(b.Restore(ctx))
 	if err := b.Terminate(ctx); err == nil || !strings.Contains(err.Error(), "helper termination failed") {
@@ -177,12 +198,7 @@ def run(args, *, stdout, stderr, universal_newlines):
     raise AssertionError(args)
 subprocess.run = run
 `
-			script := strings.Replace(ownerScript, `work = "/tc-blk"`, "work = "+strconv.Quote(dir), 1)
-			script = strings.Replace(script, "generation=instance()", "generation="+strconv.Quote(b.instance), 1)
-			program := filepath.Join(dir, "owner.py")
-			if err := os.WriteFile(program, []byte(prelude+script), 0o600); err != nil {
-				t.Fatal(err)
-			}
+			program := writeOwner(t, dir, prelude)
 			var loopChecks int
 			b.nativeCommand = func(ctx context.Context, argv ...string) ([]byte, error) {
 				switch argv[3] {
@@ -190,14 +206,15 @@ subprocess.run = run
 					reply, err := model.command(ctx, argv...)
 					if err == nil {
 						// Drive the detached child to completion before polling.
-						childArgs := append([]string{"-I", program, "detach"}, argv[4:]...)
-						_, err = exec.CommandContext(ctx, python, childArgs...).Output()
+						child := slices.Clone(argv)
+						child[3] = "detach"
+						_, err = runOwner(ctx, t, python, program, dir, b.instance, child).Output()
 					}
 					return reply, err
 				case "detached", "unlink":
-					return exec.CommandContext(ctx, python, append([]string{"-I", program}, argv[3:]...)...).Output()
+					return runOwner(ctx, t, python, program, dir, b.instance, argv).Output()
 				case "exec":
-					if len(argv) > 12 && argv[11] == "loopid" {
+					if len(argv) > 14 && argv[13] == "loopid" {
 						loopChecks++
 						if _, err := os.Stat(detachMarker); err == nil {
 							return nil, errors.New("the old loop is absent")
@@ -254,14 +271,10 @@ func TestOwnerProbeClassifiesMissingToolsAsImageCapability(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	script := strings.Replace(ownerScript, "generation=instance()", `generation="test-keeper"`, 1)
-	program := filepath.Join(dir, "owner.py")
-	if err := os.WriteFile(program, []byte(script), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	program := writeOwner(t, dir, "")
 	b := &Container{name: "owned", size: 64 << 20}
 	b.nativeCommand = func(ctx context.Context, args ...string) ([]byte, error) {
-		cmd := exec.CommandContext(ctx, python, append([]string{"-I", program}, args[3:]...)...)
+		cmd := runOwner(ctx, t, python, program, dir, "test-keeper", args)
 		cmd.Env = []string{"PATH=" + dir}
 		return cmd.Output()
 	}
@@ -285,7 +298,7 @@ func TestKeeperRequestIsTheSharedHelperConfiguration(t *testing.T) {
 	var got, want container.HostConfig
 	request.HostConfigModifier(&got)
 	shared.HostConfigModifier(&want)
-	if got.Tmpfs["/tc-blk"] != fmt.Sprintf("size=%d,mode=0700", MinSize+(64<<20)) {
+	if got.Tmpfs[keeperWork] != fmt.Sprintf("size=%d,mode=0700", MinSize+(64<<20)) {
 		t.Fatalf("keeper tmpfs: %v", got.Tmpfs)
 	}
 	got.Tmpfs = nil

@@ -63,7 +63,7 @@ messenger_address() {
         ipv4-mapped:*)
             old_ifs=$IFS
             IFS=.
-            # shellcheck disable=SC2086
+            # shellcheck disable=SC2086 # split at the dots
             set -- $address
             IFS=$old_ifs
             printf '::ffff:%x:%x\n' $(($1 * 256 + $2)) $(($3 * 256 + $4))
@@ -290,13 +290,13 @@ EOF
         merge_user_config /tc/ceph-user.conf /etc/ceph/ceph.conf > /etc/ceph/ceph.conf.merged
         mv /etc/ceph/ceph.conf.merged /etc/ceph/ceph.conf
     fi
-    # shellcheck disable=SC2086
+    # shellcheck disable=SC2086 # no argument or two
     ceph-authtool --create-keyring /etc/ceph/mon.keyring --gen-key -n mon. $key_type_args --cap mon 'allow *'
-    # shellcheck disable=SC2086
+    # shellcheck disable=SC2086 # no argument or two
     ceph-authtool --create-keyring /etc/ceph/ceph.client.admin.keyring --gen-key -n client.admin $key_type_args \
         --cap mon 'allow *' --cap osd 'allow *' --cap mgr 'allow *' --cap mds 'allow *'
     ceph-authtool /etc/ceph/mon.keyring --import-keyring /etc/ceph/ceph.client.admin.keyring
-    # shellcheck disable=SC2086
+    # shellcheck disable=SC2086 # no argument or several
     monmaptool --create --fsid "$CEPH_FSID" --addv a "$mon_addrs" $monmap_cipher_args /tmp/monmap
     ceph-mon --mkfs -i a --monmap /tmp/monmap --keyring /etc/ceph/mon.keyring
 fi
@@ -319,7 +319,7 @@ exec_daemon() {
         # every process that preloads it. Try it on a tool first, so that
         # the refusal names the reason.
         if ! refusal=$(LD_PRELOAD=/tc/clock/libfaketime.so.1 cat /dev/null 2>&1); then
-            # shellcheck disable=SC2086
+            # shellcheck disable=SC2086 # one line from a multi-line message
             echo "tc-ceph: image: this image cannot load the clock helper's interposer:" $refusal >&2
             exit 2
         fi

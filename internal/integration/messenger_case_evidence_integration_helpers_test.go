@@ -40,6 +40,11 @@ var evidenceCaseSources embed.FS
 //go:embed harness/*.go
 var evidenceHarnessSources embed.FS
 
+// So are the programs that the cases and the harness run in the containers.
+//
+//go:embed scripts/*.py harness/scripts/*.py
+var evidenceScripts embed.FS
+
 func evidenceDigest(data []byte) string {
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
@@ -92,9 +97,12 @@ func targetedMessengerEvidence(t *testing.T, ctx context.Context, cluster *ceph.
 		sources[name] = evidenceDigest(data)
 	}
 	for _, set := range []struct {
-		fs  embed.FS
-		dir string
-	}{{evidenceCaseSources, "."}, {evidenceHarnessSources, "harness"}} {
+		fs           embed.FS
+		dir, pattern string
+	}{
+		{evidenceCaseSources, ".", "*.go"}, {evidenceHarnessSources, "harness", "*.go"},
+		{evidenceScripts, "scripts", "*.py"}, {evidenceScripts, "harness/scripts", "*.py"},
+	} {
 		entries, err := set.fs.ReadDir(set.dir)
 		if err != nil {
 			t.Fatal(err)
@@ -108,7 +116,7 @@ func targetedMessengerEvidence(t *testing.T, ctx context.Context, cluster *ceph.
 			}
 			fmt.Fprintf(&snapshot, "%s/%s\x00%s\n", prefix, entry.Name(), evidenceDigest(data))
 		}
-		sources[prefix+"/*.go"] = evidenceDigest([]byte(snapshot.String()))
+		sources[prefix+"/"+set.pattern] = evidenceDigest([]byte(snapshot.String()))
 	}
 	return map[string]any{"schema": "ceph-messenger-case/v1", "binding": "targeted-command/native-identities", "case": t.Name(), "run_id": uuid.NewString(), "generation": fsid, "parent_sha256": evidenceDigest(parent), "sources": sources,
 		"cohort": map[string]any{"release": match[1], "ceph_version": version, "platform": harness.ContainerPlatform(t, ctx, clusteraccess.ControlContainer(t, cluster)), "go_version": runtime.Version(), "images": ids}}

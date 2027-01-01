@@ -372,7 +372,7 @@ The local commands are in
 | Unit tests | `make test` |
 | Race detector | `make race` |
 | Lint | `make vet`, `make compile-check` and golangci-lint |
-| CI scripts | `make python`, with the check of the Markdown links, and `make actionlint` |
+| CI scripts | `make python`, with the check of the Markdown links, `make container-scripts` and `make actionlint` |
 | Vulnerabilities (latest patch of oldest Go), (latest Go) | `make vulncheck` with both Go releases |
 | Newest Go | `make vet` and the unit tests with the latest Go, weekly and by hand |
 

@@ -33,6 +33,7 @@ valid_uuid() (
         ''|*[!0-9a-fA-F-]*|00000000-0000-0000-0000-000000000000) return 1 ;;
     esac
     IFS=-
+    # shellcheck disable=SC2086 # split at the dashes
     set -- $1
     [ "$#" -eq 5 ] && [ "${#1}" -eq 8 ] && [ "${#2}" -eq 4 ] &&
         [ "${#3}" -eq 4 ] && [ "${#4}" -eq 4 ] && [ "${#5}" -eq 12 ]
@@ -73,12 +74,13 @@ if [ -n "${CEPH_OSD_BLOCK_DEVICE:-}" ]; then
     dev_minor=${dev_major#*:}
     dev_major=${dev_major%%:*}
     case "$dev_major:$dev_minor" in
-        ''|:*|*:|*[!0-9:]*|0*:*|*:*:*) fail 'invalid block device number' ;;
+        :*|*:|*[!0-9:]*|0*:*|*:*:*) fail 'invalid block device number' ;;
     esac
     case "${CEPH_OSD_BLOCK_DEVICE_BYTES:-}" in
         ''|*[!0-9]*|0*) fail 'invalid block device size' ;;
     esac
     [ "$(stat -L -c %F "$dev")" = 'block special file' ] || fail 'block device is not a block special file'
+    # shellcheck disable=SC2046 # the major and the minor number
     set -- $(stat -L -c '%t %T' "$dev")
     [ "$#" -eq 2 ] || fail 'cannot read block device number'
     [ "$(printf '%d:%d' "0x$1" "0x$2")" = "$CEPH_OSD_BLOCK_DEVICE_ID" ] || fail 'block device number differs'
@@ -133,7 +135,7 @@ else
     done
     mkdir -p "$osd_dir"
     cp /etc/ceph/osd.keyring "$osd_dir/keyring"
-    # shellcheck disable=SC2086
+    # shellcheck disable=SC2086 # no argument when unset
     ceph-osd --mkfs -i "$CEPH_OSD_ID" --osd-uuid "$CEPH_OSD_UUID" $block_args $annex_arg
 fi
 mkdir -p /var/run/ceph
