@@ -38,7 +38,9 @@ class Squid(unittest.TestCase):
 
     def classify(self, output=KNOWN, name=BRIDGE, release=None, network="", result="fail"):
         record = {"result": result, "output": output.splitlines(keepends=True)}
-        return expected.classify(name, record, release or self.release, network)
+        found = expected.classify(name, record, release or self.release, network)
+        self.assertLessEqual(len(found), 1)
+        return found[0] if found else None
 
     def kind(self, *args, **options):
         found = self.classify(*args, **options)
@@ -113,7 +115,8 @@ class Entries(unittest.TestCase):
         for entry in expected.EXPECTED:
             self.assertEqual(set(entry), {"issue", "releases", "tests", "reason", "unverified", "evidence", "logged"})
             self.assertLessEqual(set(entry["tests"]), set(found))
-            self.assertLessEqual(set(entry["tests"].values()), {"host", "bridge"})
+            for modes in entry["tests"].values():
+                self.assertLessEqual(set(expected.selected(modes, "")), {"host", "bridge"})
             self.assertTrue(entry["evidence"] and entry["logged"] and entry["reason"] and entry["unverified"])
 
 

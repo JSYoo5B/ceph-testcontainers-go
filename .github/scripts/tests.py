@@ -451,6 +451,9 @@ def run(entry, tests, output=None):
         elif record["result"] == "fail":
             reaper = any("reaper: new reaper:" in line for line in record["output"])
             problems.append(name + (" failed during Ryuk startup" if reaper else " failed"))
+        elif record["result"] == "pass":
+            problems += ["%s passed without a result for the %s network" % (name, found["network"])
+                         for found in record.get("classification", []) if found["class"] == "no result"]
     if explained and not problems:
         problems += unexplained(code, ended, {tests[name].package for name in names}, explained)
     elif code and not problems:
@@ -476,8 +479,8 @@ def unexplained(code, ended, packages, explained):
 
 
 def expected(record):
-    """Whether Discovery recognised this failure as a documented one."""
-    return record.get("classification", {}).get("class") == "expected failure"
+    """Whether Discovery recognised everything in this failure as documented."""
+    return expected_failures.explains(record.get("classification", []))
 
 
 def report(entry, records, problems, output):
@@ -488,14 +491,16 @@ def report(entry, records, problems, output):
         saved = {**entry, "attempt": int(os.environ.get("GITHUB_RUN_ATTEMPT", 1)), "results": kept}
         Path(output).write_text(json.dumps(saved, indent=1) + "\n", encoding="utf-8")
     heading = release_name(entry["release"], entry["source"]) + " " + entry["name"]
-    known = {name: record["classification"] for name, record in sorted(records.items()) if "classification" in record}
+    known = [(name, found) for name, record in sorted(records.items()) for found in record.get("classification", [])]
     count = sum(1 for record in records.values() if expected(record))
     verdict = ("failed" if problems else "passed") + (", %d expected to fail" % count if count else "")
     lines = ["### %s: %s" % (heading, verdict), ""]
-    for name, found in known.items():
+    for name, found in known:
         if found["class"] == "expected failure":
             lines.append("- XFAIL %s (%s network), [known issue](%s): %s. Not verified: %s."
                          % (name, found["network"], found["issue"], found["reason"], found["unverified"]))
+        elif found["class"] in expected_failures.UNEXPLAINED:
+            lines.append("- %s (%s network): %s, not the [known issue](%s)." % (name, found["network"], found["class"], found["issue"]))
         else:
             lines.append("- XPASS %s (%s network) passed although a [known issue](%s) says that %s. "
                          "Review its entry in expected_failures.py." % (name, found["network"], found["issue"], found["reason"]))
@@ -511,8 +516,10 @@ def report(entry, records, problems, output):
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
             summary.write("\n".join(lines) + "\n")
-    for name, found in known.items():
-        text = "%s: %s (%s)" % (name, found["class"], found["issue"])
+    for name, found in known:
+        if found["class"] in expected_failures.UNEXPLAINED:
+            continue  # the problems below report the test
+        text = "%s (%s network): %s (%s)" % (name, found["network"], found["class"], found["issue"])
         level = "notice" if found["class"] == "expected failure" else "warning"
         print(("::" + level + " title=%s::%s" if os.environ.get("CI") else "%s: %s") % (heading, text), flush=True)
     for problem in problems:

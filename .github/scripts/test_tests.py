@@ -472,8 +472,8 @@ if [ "$1" = run ]; then echo "exec format error" >&2; exit 125; fi
         """Run a Discovery job in which the failure or pass of these tests is documented."""
         def classify(name, record, release, network):
             kind = {"fail": "expected failure", "pass": "unexpected pass"}.get(record["result"])
-            return {"class": kind, "issue": "https://issue/1", "network": "host", "reason": "the reason",
-                    "unverified": "the rest"} if name in known and kind else None
+            return [{"class": kind, "issue": "https://issue/1", "network": "host", "reason": "the reason",
+                     "unverified": "the rest"}] if name in known and kind else []
         return self.run_job(events, code, left, discovery=True, classify=classify, **options)
 
     def test_discovery_reports_an_expected_failure_without_failing(self):
@@ -481,12 +481,12 @@ if [ "$1" = run ]; then echo "exec format error" >&2; exit 125; fi
             self.event("fail", "TestA", Elapsed=2), self.event("pass", "TestB", Elapsed=2), self.package("fail")])
         self.assertEqual(problems, [])
         self.assertEqual(results["TestA"]["result"], "fail")  # the raw result stays
-        self.assertEqual(results["TestA"]["classification"]["issue"], "https://issue/1")
+        self.assertEqual(results["TestA"]["classification"][0]["issue"], "https://issue/1")
         self.assertNotIn("classification", results["TestB"])
         self.assertIn("### 20.2.6 x: passed, 1 expected to fail", summary)
         self.assertIn("XFAIL TestA (host network), [known issue](https://issue/1): the reason. Not verified: the rest.", summary)
         self.assertIn("<details><summary>TestA</summary>", summary)
-        self.assertIn("::notice title=20.2.6 x::TestA: expected failure", printed)
+        self.assertIn("::notice title=20.2.6 x::TestA (host network): expected failure", printed)
         self.assertNotIn("::error", printed)
 
     def test_an_expected_failure_hides_no_other_problem(self):
@@ -508,9 +508,31 @@ if [ "$1" = run ]; then echo "exec format error" >&2; exit 125; fi
         problems, results, _, summary, printed = self.discover(
             [self.event("pass", name, Elapsed=2) for name in ("TestA", "TestB")], code=0)
         self.assertEqual(problems, [])
-        self.assertEqual(results["TestA"]["classification"]["class"], "unexpected pass")
+        self.assertEqual(results["TestA"]["classification"][0]["class"], "unexpected pass")
         self.assertIn("XPASS TestA", summary)
-        self.assertIn("::warning title=20.2.6 x::TestA: unexpected pass", printed)
+        self.assertIn("::warning title=20.2.6 x::TestA (host network): unexpected pass", printed)
+
+    def test_each_network_mode_counts_for_itself(self):
+        def finding(kind, network):
+            return {"class": kind, "issue": "https://issue/1", "network": network, "reason": "the reason", "unverified": "the rest"}
+
+        xfail, xpass = finding("expected failure", "bridge"), finding("unexpected pass", "host")
+        for result, found, want, shown in (
+                ("fail", [xfail, xpass], [], ("XFAIL TestA (bridge network)", "XPASS TestA (host network)")),
+                ("fail", [xfail, finding("other failure", "host")], ["TestA failed"],
+                 ("XFAIL TestA (bridge network)", "TestA (host network): other failure")),
+                ("fail", [xfail, finding("no result", "host")], ["TestA failed"], ("TestA (host network): no result",)),
+                ("pass", [finding("unexpected pass", "bridge"), finding("no result", "host")],
+                 ["TestA passed without a result for the host network"], ("XPASS TestA (bridge network)",))):
+            with self.subTest([item["class"] for item in found], result=result):
+                events = [self.event(result, "TestA", Elapsed=2), self.event("pass", "TestB", Elapsed=2), self.package(result)]
+                problems, results, _, summary, _ = self.run_job(
+                    events, code=int(result == "fail"), discovery=True,
+                    classify=lambda name, *_, found=found: found if name == "TestA" else [])
+                self.assertEqual(problems, want)
+                self.assertEqual((results["TestA"]["result"], results["TestA"]["classification"]), (result, found))
+                for text in shown:
+                    self.assertIn(text, summary)
 
     def test_only_discovery_expects_failures(self):
         refuse = mock.Mock(side_effect=AssertionError("not Discovery"))
