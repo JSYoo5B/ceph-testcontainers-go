@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -281,38 +282,43 @@ func ioStatus(snapshot iolimit.Snapshot) (IOLimitStatus, error) {
 		}
 		*dest = value
 	}
-	for _, line := range strings.Split(snapshot.Stat, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) == 0 || fields[0] != snapshot.Device {
-			continue
-		}
-		if err := ioCounters(fields[1:], map[string]*uint64{"rbytes": &status.ReadBytes, "wbytes": &status.WriteBytes, "rios": &status.ReadOperations, "wios": &status.WriteOperations}); err != nil {
-			return status, err
-		}
-	}
-	return status, nil
+	err := ioCounters(snapshot.Stat, snapshot.Device, map[string]*uint64{"rbytes": &status.ReadBytes, "wbytes": &status.WriteBytes, "rios": &status.ReadOperations, "wios": &status.WriteOperations})
+	return status, err
 }
 
-// ioCounters reads the counters that wanted names from one device's io.stat
-// fields. Which other fields follow depends on the kernel and its I/O
-// controllers. The kernel leaves out all four while the device has had no I/O.
-func ioCounters(fields []string, wanted map[string]*uint64) error {
-	found := 0
-	for _, field := range fields {
-		key, raw, _ := strings.Cut(field, "=")
-		dest := wanted[key]
-		if dest == nil {
+// ioCounters reads the counters that wanted names of one device from io.stat.
+// The kernel prints a device's number and, in one write, all four counters,
+// which it leaves out together while all are zero. Other fields depend on the
+// kernel and its I/O controllers. Kernels such as 5.15 end no line for a device
+// without any field, so the number of the next device can follow on the same
+// line.
+func ioCounters(stat, device string, wanted map[string]*uint64) error {
+	current := ""
+	found := make(map[string]bool, len(wanted))
+	for _, field := range strings.Fields(stat) {
+		key, raw, pair := strings.Cut(field, "=")
+		if !pair && deviceNumber.MatchString(field) {
+			current = field
 			continue
+		}
+		dest := wanted[key]
+		if dest == nil || current != device {
+			continue
+		}
+		if found[key] {
+			return fmt.Errorf("io.stat repeats %s of the device", key)
 		}
 		value, err := strconv.ParseUint(raw, 10, 64)
 		if err != nil {
 			return fmt.Errorf("invalid io.stat field %q: %w", field, err)
 		}
-		*dest = value
-		found++
+		*dest, found[key] = value, true
 	}
-	if found != 0 && found != len(wanted) {
-		return fmt.Errorf("io.stat reports %d of the %d I/O counters of the device", found, len(wanted))
+	if len(found) != 0 && len(found) != len(wanted) {
+		return fmt.Errorf("io.stat reports %d of the %d I/O counters of the device", len(found), len(wanted))
 	}
 	return nil
 }
+
+// deviceNumber matches the MAJOR:MINOR number that starts a device in io.stat.
+var deviceNumber = regexp.MustCompile(`^[0-9]+:[0-9]+$`)

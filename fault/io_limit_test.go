@@ -272,6 +272,11 @@ func TestIOStatusReadsOnlyItsCounters(t *testing.T) {
 		{"malformed counter", "8:0 rbytes=max wbytes=2 rios=3 wios=4", counters{}, false},
 		{"counter without a value", "8:0 rbytes wbytes=2 rios=3 wios=4", counters{}, false},
 		{"missing counter", "8:0 rbytes=1 wbytes=2 rios=3 depth=max", counters{}, false},
+		{"repeated counter", "8:0 rbytes=1 wbytes=2 rios=3 rios=4", counters{}, false},
+		{"repeated beside all counters", "8:0 rbytes=1 wbytes=2 rios=3 wios=4 rios=5", counters{}, false},
+		{"only a controller's field", "8:0  depth=max", counters{}, true},
+		{"no line end after an idle device", "8:0 7:0 rbytes=1 wbytes=2 rios=3 wios=4", counters{}, true},
+		{"behind an idle device", "7:0 8:0 rbytes=1 wbytes=2 rios=3 wios=4", counters{1, 2, 3, 4}, true},
 	} {
 		snapshot := ioTestSnapshot()
 		snapshot.Stat = tc.stat
