@@ -191,6 +191,16 @@ class MessengerEvidenceTests(unittest.TestCase):
         harness.write_text(harness.read_text() + "\n// changed after the receipt\n")
         self.reject()
 
+    def test_changed_container_program_makes_a_receipt_stale(self):
+        for directory in ("scripts", "harness/scripts"):
+            with self.subTest(directory):
+                self.check()
+                program = sorted((self.root / "internal/integration" / directory).glob("*.py"))[0]
+                original = program.read_bytes()
+                program.write_bytes(original + b"# changed after the receipt\n")
+                self.reject()
+                program.write_bytes(original)
+
     def test_wrong_cohort(self):
         self.receipt["cohort"]["platform"] = "darwin/arm64"; self.reject()
 

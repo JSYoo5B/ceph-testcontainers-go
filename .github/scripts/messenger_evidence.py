@@ -41,9 +41,9 @@ cleanup; any test or cleanup failure suppresses it. It records:
   - binding/case, unique run ID and cluster generation (FSID);
   - exact parent SHA-256;
   - source snapshot: SHA-256 of the embedded reference, coverage and binding
-    JSON, plus one aggregate over internal/integration/*.go and one over
-    internal/integration/harness/*.go (the shared code the cases call), each
-    computed as SHA-256 of sorted rows "path NUL file-sha256 newline"
+    JSON, plus one aggregate each over internal/integration/*.go, over
+    internal/integration/harness/*.go (the shared code the cases call) and over
+    the Python programs in the scripts directory of both, each computed as SHA-256 of sorted rows "path NUL file-sha256 newline"
     (inclusion does not mean all build-tag alternatives ran);
   - native Ceph version, Go build and the inspected immutable image IDs of
     every executor container (cluster/daemon, client toolkit, limited client;
@@ -106,10 +106,12 @@ REFERENCE = "internal/integration/testdata/messenger_reference.json"
 COVERAGE = "internal/integration/testdata/messenger_coverage.json"
 BINDINGS = "internal/integration/testdata/messenger_evidence.json"
 EMITTER = "internal/integration/messenger_case_evidence_integration_helpers_test.go"
-# The case package and the harness it calls; both are compiled into a receipt.
-SOURCE_DIRECTORIES = ("internal/integration", "internal/integration/harness")
-SOURCES = (REFERENCE, COVERAGE, BINDINGS) + tuple(str(p.relative_to(BASE)) for directory in SOURCE_DIRECTORIES
-                                                  for p in sorted((BASE / directory).glob("*.go")))
+# The case package, the harness it calls and the programs that both run in the
+# containers; all of them are compiled into a receipt.
+SOURCE_PATTERNS = ("internal/integration/*.go", "internal/integration/harness/*.go",
+                   "internal/integration/scripts/*.py", "internal/integration/harness/scripts/*.py")
+SOURCES = (REFERENCE, COVERAGE, BINDINGS) + tuple(str(p.relative_to(BASE)) for pattern in SOURCE_PATTERNS
+                                                  for p in sorted(BASE.glob(pattern)))
 PACKAGE = "github.com/JSYoo5B/ceph-testcontainers-go/internal/integration"
 
 
@@ -144,11 +146,11 @@ def digest(data):
 
 def source_digests(root):
     result = {p: digest((root / p).read_bytes()) for p in (REFERENCE, COVERAGE, BINDINGS)}
-    for directory in SOURCE_DIRECTORIES:
-        paths = sorted((root / directory).glob("*.go"))
-        need(paths, "missing integration source snapshot of " + directory)
+    for pattern in SOURCE_PATTERNS:
+        paths = sorted(root.glob(pattern))
+        need(paths, "missing integration source snapshot of " + pattern)
         snapshot = "".join(str(p.relative_to(root)) + "\0" + digest(p.read_bytes()) + "\n" for p in paths)
-        result[directory + "/*.go"] = digest(snapshot.encode())
+        result[pattern] = digest(snapshot.encode())
     return result
 
 

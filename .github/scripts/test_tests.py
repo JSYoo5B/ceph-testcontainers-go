@@ -68,6 +68,16 @@ class Selection(unittest.TestCase):
         expected = {name for name in self.area("rgw") if "MultiCluster" not in name}
         self.assertEqual(self.changed(path), expected | self.smoke())
 
+    def test_a_script_runs_the_tests_of_the_files_that_embed_it(self):
+        for script, source in (("rbd/scripts/image_identity.py", "rbd/image_identity_integration_helpers_test.go"),
+                               ("harness/scripts/cephfs_intercluster.py", "harness/cephfs_multicluster_integration_helpers.go"),
+                               ("scripts/mon_loss_fake_rados.py", "mon_recovery_majority_loss_client_fixture_test.go")):
+            with self.subTest(script):
+                self.assertTrue((tests.ROOT / tests.INTEGRATION / script).is_file())
+                self.assertEqual(self.changed(tests.INTEGRATION + "/" + script), self.changed(tests.INTEGRATION + "/" + source))
+        nowhere = tests.INTEGRATION + "/rgw/scripts/nothing_embeds_this.py"
+        self.assertLessEqual(self.changed(tests.INTEGRATION + "/rgw/nothing_starts_with_this_helpers_test.go"), self.changed(nowhere))
+
     def test_a_library_change_runs_its_area(self):
         for path, area in (("rgw/client.go", "rgw"), ("rbd/image.go", "rbd"), ("ceph/cluster.go", "cluster"),
                            ("go.mod", "cluster"), (tests.INTEGRATION + "/harness/rgw_gateway.go", "rgw"),
