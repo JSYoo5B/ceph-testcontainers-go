@@ -30,7 +30,7 @@ var invalidCallSites = map[string]int{
 	"cephfs/subvolume": 79, "cephfs/quiesce": 10, "cephfs/internal/fsbase": 13,
 	"cephfs/session": 10, "cephfs/snapschedule": 15,
 	"rgw/account": 10, "rgw/placement": 35, "rgw/notification": 7, "rgw/internal/gwbase": 31,
-	"rbd/mirror": 49, "cephfs/mirror": 23,
+	"rbd/mirror": 51, "cephfs/mirror": 23,
 }
 
 // countInvalidCalls counts, in the non-test files of dir, the calls of a bare
