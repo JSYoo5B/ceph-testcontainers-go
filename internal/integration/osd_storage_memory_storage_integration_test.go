@@ -44,7 +44,6 @@ func TestOSDInMemoryStorageTopology(t *testing.T) {
 	cluster, err := ceph.Run(ctx, image, opts...)
 	terminated := false
 	owned := map[string]bool{}
-	volumeName := ""
 	keeperID := ""
 	if cluster != nil {
 		t.Cleanup(func() {

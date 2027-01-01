@@ -75,7 +75,7 @@ func TestWaitAlreadyCanceledOrExpiredDoesNotQuery(t *testing.T) {
 			t.Run(label, func(t *testing.T) {
 				f := newWaitFixture(t, name)
 				ctx, cancel := context.WithCancel(t.Context())
-				want := error(context.Canceled)
+				want := context.Canceled
 				if expired {
 					cancel()
 					ctx, cancel = context.WithDeadline(t.Context(), time.Now().Add(-time.Second))

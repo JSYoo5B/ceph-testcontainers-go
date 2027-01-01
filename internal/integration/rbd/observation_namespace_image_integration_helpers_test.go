@@ -605,7 +605,7 @@ func rbdScopedImageHealth(t *testing.T, parent context.Context, cluster *ceph.Co
 	if err != nil || code != 0 {
 		t.Fatalf("native required manager module read failed: exit=%d error=%v detail=%s", code, err, data)
 	}
-	modules, err := harness.CheckBaselineMGRModules([]byte(data))
+	modules, err := harness.CheckBaselineMGRModules(data)
 	if err != nil {
 		t.Fatal(err)
 	}

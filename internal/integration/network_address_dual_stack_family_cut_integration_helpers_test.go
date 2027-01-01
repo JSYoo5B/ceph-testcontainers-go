@@ -254,7 +254,7 @@ func readFamilyCutState(t *testing.T, ctx context.Context, cluster *ceph.Contain
 	}
 	names := slices.Clone(quorum.QuorumNames)
 	slices.Sort(names)
-	return familyCutState{quorum: names, up: up, mgrGID: uint64(status.ActiveGID), blocklist: len(blocklist)}
+	return familyCutState{quorum: names, up: up, mgrGID: status.ActiveGID, blocklist: len(blocklist)}
 }
 
 func (s familyCutState) String() string {

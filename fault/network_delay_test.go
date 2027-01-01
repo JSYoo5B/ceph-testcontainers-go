@@ -686,7 +686,7 @@ func (n *fakeNetem) script(helper *fakeNetemHelper, args []string) (supervised.R
 				if slices.Contains(args[1:], "rate") {
 					// The script's netem rate on the loopback.
 					if n.noRateParse {
-						out["rate"] = []any{int(rateUnparsed.ExitCode), string(rateUnparsed.Stderr)}
+						out["rate"] = []any{rateUnparsed.ExitCode, string(rateUnparsed.Stderr)}
 					} else {
 						out["rate"] = []any{0, ""}
 						rate := n.netemQdisc("c7e3:", []string{"rate", "1000000bit", "limit", "100"})

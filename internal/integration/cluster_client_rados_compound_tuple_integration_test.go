@@ -69,7 +69,7 @@ func TestRADOSCompoundTupleNoFault(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	identity := tupleIdentity{Object: tupleObject, Pool: pool, PoolID: int64(poolState.ID), FSID: quorum.MonMap.FSID}
+	identity := tupleIdentity{Object: tupleObject, Pool: pool, PoolID: poolState.ID, FSID: quorum.MonMap.FSID}
 	osds := osdMemoryIdentities(t, ctx, cluster)
 	platform := osdMemoryExec(t, ctx, client, "uname", "-sm")
 	t.Logf("RADOS_TUPLE_RUNTIME ceph=%s platform=%s fsid=%s pool=%s pool_id=%d osds=%v", harness.StaticFacts(cluster).CephVersion, platform, identity.FSID, pool, identity.PoolID, osds)

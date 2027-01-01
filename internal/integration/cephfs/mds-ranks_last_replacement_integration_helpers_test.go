@@ -557,7 +557,7 @@ func lastMDSFailedHealth(t *testing.T, parent context.Context, cluster *ceph.Con
 func lastMDSModules(t *testing.T, ctx context.Context, cluster *ceph.Container, phase string) {
 	t.Helper()
 	data := harness.TopologyExecOutput(t, ctx, clusteraccess.ControlContainer(t, cluster), "ceph", "--connect-timeout", "5", "mgr", "dump", "--format", "json")
-	modules, err := harness.CheckBaselineMGRModules([]byte(data))
+	modules, err := harness.CheckBaselineMGRModules(data)
 	if err != nil {
 		t.Fatal(err)
 	}

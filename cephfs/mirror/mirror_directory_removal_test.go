@@ -728,7 +728,7 @@ func TestCephFSDirectoryRemovalProductionBusyLocksAndPollRelease(t *testing.T) {
 			beforeCommands, beforeSelected, beforeRemovals := len(s.calls), len(a.calls), s.removals
 			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 			defer cancel()
-			want := error(context.DeadlineExceeded)
+			want := context.DeadlineExceeded
 			if name == "expired-Begin" {
 				cancel()
 				want = context.Canceled

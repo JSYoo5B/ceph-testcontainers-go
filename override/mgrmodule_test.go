@@ -107,7 +107,7 @@ func TestOverrideMGRModuleInitialSnapshotFailurePreservesStateAndOwnership(t *te
 				setStartupTimeout(c, 120*time.Millisecond)
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
-				wantErr := error(context.DeadlineExceeded)
+				wantErr := context.DeadlineExceeded
 				switch failure {
 				case "unavailable":
 					ctr.rawDump = `{"available":false,"modules":[],"available_modules":[]}`
