@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"strings"
 	"sync"
 	"testing"
@@ -76,16 +77,19 @@ func sessionFilesystem(t *testing.T) (*sessionCore, *sessionFixture) {
 }
 
 func TestCephFSSessionTimeoutsRefuseInvalidValuesBeforeCommands(t *testing.T) {
-	for _, requested := range []Limits{
-		{},
-		{Timeout: 29 * time.Second, Autoclose: time.Minute},
-		{Timeout: time.Minute, Autoclose: 29 * time.Second},
-		{Timeout: 30*time.Second + time.Millisecond, Autoclose: time.Minute},
-		{Timeout: time.Minute, Autoclose: 1 << 62},
+	for _, test := range []struct {
+		requested Limits
+		want      string
+	}{
+		{Limits{}, "Timeout must be between"},
+		{Limits{Timeout: 29 * time.Second, Autoclose: time.Minute}, "Timeout must be between"},
+		{Limits{Timeout: time.Minute, Autoclose: 29 * time.Second}, "Autoclose must be between"},
+		{Limits{Timeout: 30*time.Second + time.Millisecond, Autoclose: time.Minute}, "Timeout must be a whole number of seconds"},
+		{Limits{Timeout: time.Minute, Autoclose: (math.MaxInt32 + 1) * time.Second}, "Autoclose must be between"},
 	} {
 		fs, ctr := sessionFilesystem(t)
-		if change, err := overrideTimeouts(t.Context(), fs.Core, requested); change != nil || err == nil || len(ctr.Calls) != 0 {
-			t.Fatalf("%+v: handle=%v error=%v calls=%q", requested, change, err, ctr.Calls)
+		if change, err := overrideTimeouts(t.Context(), fs.Core, test.requested); change != nil || !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), test.want) || len(ctr.Calls) != 0 {
+			t.Fatalf("%+v: handle=%v error=%v calls=%q", test.requested, change, err, ctr.Calls)
 		}
 	}
 }

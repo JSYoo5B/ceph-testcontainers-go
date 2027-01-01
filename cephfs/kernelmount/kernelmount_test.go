@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"strings"
 	"testing"
 	"time"
 
@@ -60,8 +61,11 @@ func TestMountFailure(t *testing.T) {
 }
 
 func TestRunNeedsOneConfig(t *testing.T) {
-	if _, err := Run(t.Context(), "img"); err == nil {
-		t.Fatal("Run without WithConfig succeeded")
+	if _, err := Run(t.Context(), "img"); !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "requires WithConfig") {
+		t.Fatalf("Run without WithConfig: %v", err)
+	}
+	if _, err := Run(t.Context(), "img", WithConfig(Config{}), WithConfig(Config{})); !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "more than one WithConfig") {
+		t.Fatalf("Run with two WithConfig: %v", err)
 	}
 }
 

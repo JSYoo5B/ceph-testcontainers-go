@@ -3,6 +3,7 @@ package mirror
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -21,15 +22,16 @@ func TestRunRefusesImageAndConfigBeforeEffects(t *testing.T) {
 	for name, opts := range map[string]struct {
 		img  string
 		opts []testcontainers.ContainerCustomizer
+		want string
 	}{
-		"empty image":  {"", []testcontainers.ContainerCustomizer{WithConfig(cfg)}},
-		"blank image":  {" ", []testcontainers.ContainerCustomizer{WithConfig(cfg)}},
-		"no config":    {"mirror-image", nil},
-		"two configs":  {"mirror-image", []testcontainers.ContainerCustomizer{WithConfig(cfg), WithConfig(cfg)}},
-		"clusters nil": {"mirror-image", []testcontainers.ContainerCustomizer{WithConfig(Config{})}},
+		"empty image":  {"", []testcontainers.ContainerCustomizer{WithConfig(cfg)}, ""},
+		"blank image":  {" ", []testcontainers.ContainerCustomizer{WithConfig(cfg)}, ""},
+		"no config":    {"mirror-image", nil, "mirror requires WithConfig"},
+		"two configs":  {"mirror-image", []testcontainers.ContainerCustomizer{WithConfig(cfg), WithConfig(cfg)}, "more than one WithConfig"},
+		"clusters nil": {"mirror-image", []testcontainers.ContainerCustomizer{WithConfig(Config{})}, ""},
 	} {
 		result, err := Run(context.Background(), opts.img, opts.opts...)
-		if result != nil || !errors.Is(err, ceph.ErrInvalidRequest) || calls.Load() != 0 {
+		if result != nil || !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), opts.want) || calls.Load() != 0 {
 			t.Fatalf("%s reached the runtime: result=%v err=%v calls=%d", name, result, err, calls.Load())
 		}
 	}
