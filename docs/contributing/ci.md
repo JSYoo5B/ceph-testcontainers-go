@@ -16,7 +16,7 @@ Tests are found by file name and chosen by topic or test name. One script,
 
 | Workflow | File | Runs |
 | --- | --- | --- |
-| Code checks | `code.yml` | Everything that needs no Docker, for every pull request. Weekly, the vulnerability scan and the newest Go |
+| Code checks | `code.yml` | Everything that starts no Ceph, for every pull request. Weekly, the vulnerability scan, the newest Go and the go-ceph programs |
 | Tests | `tests.yml` | Integration tests for every pull request, a weekly ARM64 sample, and any selection by hand |
 | CI command | `ci-command.yml` | Tests that a `/ci` comment names |
 | Periodic | `periodic.yml` | A few hours a day: failures again, the supported releases, and the patches that ran least |
@@ -373,6 +373,7 @@ The local commands are in
 | Race detector | `make race` |
 | Lint | `make vet`, `make compile-check` and golangci-lint |
 | CI scripts | `make python`, with the check of the Markdown links, `make container-scripts` and `make actionlint` |
+| go-ceph programs | `make goceph-vet`: compiles the walkthroughs and the probe that use go-ceph with the client libraries of the default release, if the change can affect them, and weekly |
 | Vulnerabilities (latest patch of oldest Go), (latest Go) | `make vulncheck` with both Go releases |
 | Newest Go | `make vet` and the unit tests with the latest Go, weekly and by hand |
 
@@ -384,6 +385,7 @@ latest stable one. CI always takes the latest patch of each.
 | Unit tests, race detector, lint, compile checks, CI scripts and every integration test | 1.26.x, the default of the `setup-go` action |
 | Vulnerability scan | 1.26.x and 1.27.x |
 | Newest Go | 1.27.x |
+| go-ceph programs | the `golang:1.26` image |
 
 No job uses 1.26.0 itself. For a new Go release, change the version of `latest Go`
 and of Newest Go in `code.yml` together; `test_workflows.py` compares them.
@@ -395,8 +397,8 @@ Makefile comment and in `internal/tools/lintcalibration`; tests check that they 
 ### Vulnerability check
 
 `make vulncheck` scans the module and its tests with govulncheck for the
-supported platforms, the tests of the `walkthrough` module that build without cgo for the host, and
-the two nested probe modules by their requirements only. `check_vulns.py` decides the result, because govulncheck's JSON mode
+supported platforms and the tests of the `walkthrough` module that build without cgo for the host.
+It scans the two nested probe modules and the imports of all tests in the `walkthrough` module, go-ceph included, by their requirements only. `check_vulns.py` decides the result, because govulncheck's JSON mode
 exits 0 on findings: a vulnerable symbol or package that the code reaches
 fails, one only in a required module is listed, and an incomplete stream fails.
 

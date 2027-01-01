@@ -4,7 +4,7 @@ BUG_TAGS = ceph_bug_55304,ceph_bug_63373,ceph_bug_68853,ceph_bug_72380,ceph_bug_
 MULTISITE_TAGS = ceph_bug_63373 ceph_bug_74579 ceph_bug_79803 ceph_bug_74579,ceph_bug_79803
 MULTISITE_TESTS = $(MULTISITE_TAGS:%=test-multisite/%)
 
-.PHONY: $(MULTISITE_TESTS) test integration goceph-linux check pre-push race vet lint compile-check python container-scripts actionlint vulncheck mutation
+.PHONY: $(MULTISITE_TESTS) test integration goceph-vet goceph-images goceph-linux check pre-push race vet lint compile-check python container-scripts actionlint vulncheck mutation
 
 # Everything that needs no Docker. Integration tests skip themselves under
 # -short. The bug compatibility builds change the packages they are for: one
@@ -41,13 +41,15 @@ vet:
 # declarations it may hold (docs/contributing/testing.md#test-only-code), the
 # second that each test double declares its class
 # (docs/contributing/test-double-inventory.md), the third that everything
-# compiles with the bug compatibility builds, and the last that the
-# walkthroughs, a module of their own, compile against this library. It leaves
-# out the walkthroughs that need cgo and the Ceph libraries.
+# compiles with the bug compatibility builds, and the last two that the AWS SDK
+# probe and the walkthroughs, modules of their own, compile. They leave out the
+# walkthroughs with go-ceph, which need cgo and the Ceph libraries: goceph-vet
+# compiles those. No job runs the walkthroughs against Ceph.
 compile-check:
 	CGO_ENABLED=0 go run -mod=readonly ./internal/tools/testsupportcheck
 	CGO_ENABLED=0 go run -mod=readonly ./internal/tools/testdoublecheck
 	CGO_ENABLED=0 go vet -mod=readonly -tags=$(BUG_TAGS) ./...
+	cd internal/integration/awssdk/probe && CGO_ENABLED=0 GOWORK=off go vet -mod=readonly ./...
 	cd walkthrough && CGO_ENABLED=0 GOWORK=off go vet -mod=readonly ./...
 
 python:
@@ -67,18 +69,36 @@ actionlint:
 	go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -shellcheck= -pyflakes= \
 		-ignore 'unexpected key "cache-mode" for "(workflow|job)" section'
 
-# Execute supplied client/runner images on the Docker Linux host.
-# The nested probe module remains separate from this library's dependencies.
+# The programs that use go-ceph need cgo and the Ceph client libraries, so they
+# are compiled in the official image of a release, by default the one that pull
+# requests use. Their modules stay separate from this library's dependencies.
+#   goceph-vet     compiles the go-ceph walkthroughs and the probe; starts no Ceph
+#   goceph-images  builds the client and runner images of the consumer check
+#   goceph-linux   runs the consumer check with them on the Docker Linux host
+#   make goceph-images goceph-linux RELEASE=19.2.8
+GOCEPH_RELEASE = $(or $(RELEASE),$(shell cd .github/scripts && python3 -c 'import tests; print(tests.RELEASES[0])'))
+GOCEPH_BUILD = docker build --progress=plain -f internal/integration/goceph/Dockerfile --build-arg CEPH_RELEASE=$(GOCEPH_RELEASE)
+
+goceph-vet:
+	$(GOCEPH_BUILD) --target vet --output type=cacheonly .
+
+goceph-images:
+	$(GOCEPH_BUILD) --target client -t ceph-testcontainers-goceph:$(GOCEPH_RELEASE)-client .
+	$(GOCEPH_BUILD) --target runner -t ceph-testcontainers-goceph:$(GOCEPH_RELEASE)-runner .
+
 goceph-linux:
-	python3 internal/integration/goceph/run.py
+	python3 internal/integration/goceph/run.py --release $(GOCEPH_RELEASE)
 
 # Go vulnerability check, as in the Code checks workflow. govulncheck's JSON
 # mode exits 0 even with findings, so .github/scripts/check_vulns.py applies
 # the policy: a vulnerable symbol or package that the code reaches fails, one
 # only in a required module is listed. The scanner is built for the host with
-# the current toolchain, and each scan loads the packages of its platform. The nested go-ceph probe module, which needs cgo, and the nested AWS
-# SDK probe module get a module scan. The walkthroughs are all tests, so their
-# packages are scanned, except the ones that need cgo.
+# the current toolchain, and each scan loads the packages of its platform. The
+# nested go-ceph probe module, which needs cgo, and the nested AWS SDK probe
+# module get a module scan. The walkthroughs are all tests, so their packages are
+# scanned. That leaves out the ones with go-ceph, which need cgo, so the module
+# gets a module scan too. That scan sees no test files by itself, so it gets
+# their imports from overlay_test_imports.py.
 GOVULNCHECK ?= golang.org/x/vuln/cmd/govulncheck@v1.9.0
 VULNCHECK_DIR ?= artifacts/vulncheck
 VULNCHECK_SCANS ?= linux/amd64 linux/arm64 darwin/arm64
@@ -106,6 +126,12 @@ vulncheck:
 	(cd walkthrough && CGO_ENABLED=0 GOWORK=off GOFLAGS=-mod=readonly \
 		$(abspath $(VULNCHECK_DIR)/bin/govulncheck) -format json -test ./...) > $(VULNCHECK_DIR)/walkthrough.json || status=1; \
 	python3 .github/scripts/check_vulns.py $(VULNCHECK_DIR)/walkthrough.json || status=1; \
+	echo "== govulncheck module scan of walkthrough"; \
+	(cd walkthrough && export GOOS=linux GOARCH=amd64 CGO_ENABLED=1 GOWORK=off GOFLAGS=-mod=readonly && \
+		overlay=$$(python3 ../.github/scripts/overlay_test_imports.py --require github.com/ceph/go-ceph $(abspath $(VULNCHECK_DIR))) && \
+		GOFLAGS="$$GOFLAGS -overlay=$$overlay" \
+		$(abspath $(VULNCHECK_DIR)/bin/govulncheck) -format json -scan module) > $(VULNCHECK_DIR)/walkthrough-module.json || status=1; \
+	python3 .github/scripts/check_vulns.py $(VULNCHECK_DIR)/walkthrough-module.json || status=1; \
 	exit $$status
 
 # Opt-in mutation measurement of selected unit-tested files with the pinned

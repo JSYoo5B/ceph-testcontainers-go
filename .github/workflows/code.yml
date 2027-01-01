@@ -1,6 +1,6 @@
 name: Code checks
 
-# Everything that needs no Docker. A pull request to develop that changes only
+# Everything that starts no Ceph. A pull request to develop that changes only
 # documents runs the tests that read them, Unit tests and CI scripts, and skips the rest.
 # There is no push trigger: the pull request has tested the commit it merges.
 on:
@@ -28,6 +28,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       docs_only: ${{ steps.classify.outputs.docs_only }}
+      goceph: ${{ steps.classify.outputs.goceph }}
     steps:
       # A pull request is checked out as its merge with the base, HEAD^1.
       - uses: actions/checkout@v7
@@ -41,6 +42,14 @@ jobs:
           git diff --name-only --no-renames HEAD^1 HEAD | tee changed.txt
           if [ -s changed.txt ] && ! grep -qvE '\.md$|^LICENSE$' changed.txt; then
             echo docs_only=true >> "$GITHUB_OUTPUT"
+          fi
+          # What can break the compilation of the programs with go-ceph: their own
+          # modules, how and for which release they are built, and the library,
+          # without its tests and tools.
+          built=$(grep -E '^(walkthrough|internal/integration/goceph)/|^go\.(mod|sum)$|^Makefile$|^\.github/(workflows/code\.yml|scripts/tests\.py)$' changed.txt || true)
+          library=$(grep '\.go$' changed.txt | grep -vE '^internal/(integration|tools)/|_test\.go$' || true)
+          if [ -s changed.txt ] && [ -z "$built$library" ]; then
+            echo goceph=false >> "$GITHUB_OUTPUT"
           fi
 
   unit:
@@ -93,6 +102,21 @@ jobs:
         with:
           install-mode: none
           args: --timeout=15m
+
+  # Compiles the walkthroughs and the probe that use go-ceph, with the client
+  # libraries of the default release. It runs none of them. The weekly run
+  # notices a change in the Ceph packages.
+  goceph:
+    name: go-ceph programs
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.goceph != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: make goceph-vet
 
   # Also for documents: the tests compare some of them with the source.
   scripts:
@@ -153,9 +177,6 @@ jobs:
       matrix:
         include:
           - {name: latest patch of oldest Go, go: 1.26.x}
-          # The former name of the entry above. Branch rules require it until
-          # git_flow.py apply runs with the new one. Remove it after that.
-          - {name: oldest Go, go: 1.26.x}
           - {name: latest Go, go: 1.27.x}
     steps:
       - if: needs.changes.outputs.docs_only != 'true'

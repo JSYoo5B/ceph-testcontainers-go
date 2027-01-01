@@ -30,8 +30,8 @@ compares the first statement of every test with its file name.
 - `.github/scripts` and `scripts/desktop` have Python tests. Tooling for CI and
   releases lives in the former. Top-level `scripts/` holds only host tools that
   a guide documents for users of the library.
-- The go-ceph consumer check in `internal/integration/goceph` needs prepared
-  images and has [its own target](#go-ceph-consumer-check).
+- The go-ceph consumer check in `internal/integration/goceph` builds its own
+  images and has [its own targets](#go-ceph-consumer-check).
 
 A skipped test says why. A reason that starts with `not applicable: ` means
 that the chosen Ceph release, image or network mode has nothing to test. Any
@@ -122,7 +122,7 @@ the first failed stage. To diagnose a failure, rerun its stage:
 make test           # unit tests, then the bug compatibility builds of the packages they change
 make race           # unit tests under the race detector
 make vet
-make compile-check  # test-only-code and test-double checks, the bug compatibility builds and the walkthroughs without cgo
+make compile-check  # test-only-code and test-double checks, the bug compatibility builds, the AWS SDK probe and the walkthroughs without cgo
 make lint           # golangci-lint
 make python         # links between the documents, tests of the CI and desktop scripts
 make container-scripts # Python and shell programs that run in containers
@@ -135,6 +135,8 @@ make actionlint     # syntax of the workflows
 
 Some changes need additional checks outside `make pre-push`:
 
+- A change of a walkthrough or probe that uses go-ceph: `make goceph-vet`, which
+  compiles them in a container with the Ceph libraries.
 - A public API change: regenerate and approve its catalogue and run
   `go run ./internal/tools/apinaming check` (see
   [Package layout and the export inventory](#package-layout-and-the-export-inventory)).
@@ -405,16 +407,30 @@ control container runs the `ceph` CLI from the essential image; `rados` and
 
 ## go-ceph consumer check
 
-`make goceph-linux` needs two images prepared on the local engine: a client
-with `/usr/local/bin/go-ceph-probe` and the native libraries, and a runner
-with the test binary of `internal/integration`. The harness never builds or pulls
-them and needs host networking:
+`TestGoCephLinux` runs a real go-ceph program with RADOS, RBD and CephFS against
+two clusters, on bridge networks and on the host network. It needs a Docker
+engine on Linux with host networking and Internet access, and no Ceph library on
+the host. From a clean checkout:
 
 ```sh
-CEPH_TEST_GOCEPH_CLIENT_IMAGE=ceph-testcontainers-goceph:20.2.6-client \
-CEPH_TEST_GOCEPH_RUNNER_IMAGE=ceph-testcontainers-goceph:20.2.6-runner \
-make goceph-linux
+make goceph-images goceph-linux
 ```
+
+`make goceph-images` builds two images from
+`internal/integration/goceph/Dockerfile`: a client with
+`/usr/local/bin/go-ceph-probe` and the native libraries, and a runner that adds
+the test binary of `internal/integration`. `make goceph-linux` runs the check with
+them and never builds or pulls them. Both use the default release. For another
+one, add for example `RELEASE=19.2.8`, which also selects the role images of the
+clusters. Set `CEPH_TEST_GOCEPH_CLIENT_IMAGE` and `CEPH_TEST_GOCEPH_RUNNER_IMAGE`
+to use images of your own, and the [image variables](#choosing-images) to
+choose those of the clusters. A role that you do not name keeps the image of the
+release; `CEPH_TEST_IMAGE` alone replaces all of them.
+
+No CI job runs this check; the job go-ceph programs only compiles the probe
+(`make goceph-vet`). Run it after every go-ceph update, after a change of the probe
+or the harness, and [before a release](releasing.md#candidate-checklist). Build
+the images again each time, because they hold the code of the checkout.
 
 The default selection requires completed `TestGoCephLinux/bridge` and
 `TestGoCephLinux/host` runs and a passing parent test. A custom `--test-run`
@@ -426,7 +442,7 @@ a failing scenario is `native_failure`. These outcomes cannot report PASS,
 even when Docker exits zero and container cleanup succeeds.
 
 The harness compares the probe's linked go-ceph version with the probe
-module's `go.mod`, so rebuild the client image after a go-ceph update.
+module's `go.mod`, so it refuses a client image from before a go-ceph update.
 
 `TestRGWS3KeyRotation`, `TestRGWOwnedRole`, `TestRGWWebIdentity`,
 `TestRGWPublicSDKConsumer` and `TestRGWStableEndpoint`
