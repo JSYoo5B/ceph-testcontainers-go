@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 	"io"
@@ -19,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/testcontainers/testcontainers-go"
 )
 
@@ -43,8 +45,8 @@ func testRGWTLSMaterial(t *testing.T) *TLSConfig {
 func TestRGWTLSValidationAndKeyIsolation(t *testing.T) {
 	first, second := testRGWTLSMaterial(t), testRGWTLSMaterial(t)
 	for _, invalid := range []*TLSConfig{{}, {CertificatePEM: first.CertificatePEM}, {PrivateKeyPEM: first.PrivateKeyPEM}, {CertificatePEM: first.CertificatePEM, PrivateKeyPEM: second.PrivateKeyPEM}} {
-		if _, err := normalizeRGWConfig(Config{TLS: invalid}); err == nil {
-			t.Fatal("invalid keypair reached daemon creation")
+		if _, err := normalizeRGWConfig(Config{TLS: invalid}); !errors.Is(err, ceph.ErrInvalidRequest) {
+			t.Fatalf("invalid keypair: %v", err)
 		}
 	}
 	config, err := normalizeRGWConfig(Config{TLS: first})
@@ -69,8 +71,8 @@ func TestRGWTLSValidationAndKeyIsolation(t *testing.T) {
 			t.Fatal("gateway formatting recursed into private descriptors")
 		}
 	}
-	if _, err := (&Gateway{}).S3SecureEndpoint(t.Context()); err == nil {
-		t.Fatal("HTTP gateway advertised TLS")
+	if _, err := (&Gateway{}).S3SecureEndpoint(t.Context()); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("TLS endpoint of an HTTP gateway: %v", err)
 	}
 }
 

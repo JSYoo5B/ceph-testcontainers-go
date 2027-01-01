@@ -55,8 +55,8 @@ func TestAccountFreshQuotaAndNonpurgeLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := newAccount(created)
-	if _, err := create(t.Context(), g.Core, Config{ID: a.ID()}); err == nil {
-		t.Fatal("existing account adopted")
+	if _, err := create(t.Context(), g.Core, Config{ID: a.ID()}); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("existing account: %v", err)
 	}
 	root := createRoot(t, g, created, "fixture-root")
 	if native, err := ownedRoot(t, g, root); err != nil || native.Info.AccountID != a.ID() || native.Info.Type != "root" || native.Info.Tenant != "account_team" {
@@ -210,21 +210,21 @@ func TestAccountQuotaValidationDriftAndCancellation(t *testing.T) {
 
 func TestAccountRequiresAnOwnedGatewayAndHandle(t *testing.T) {
 	ctx := t.Context()
-	if a, err := Create(ctx, nil, Config{}); a != nil || err == nil {
-		t.Fatal("a nil gateway created an account")
+	if a, err := Create(ctx, nil, Config{}); a != nil || !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("a nil gateway created an account: %v", err)
 	}
-	if a, err := Create(ctx, &rgw.Gateway{}, Config{}); a != nil || err == nil {
-		t.Fatal("a gateway without a cluster created an account")
+	if a, err := Create(ctx, &rgw.Gateway{}, Config{}); a != nil || !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("a gateway without a cluster created an account: %v", err)
 	}
 	for _, a := range []*Account{nil, {}} {
-		if _, err := a.Info(ctx); err == nil {
-			t.Fatal("an account without identity was read")
+		if _, err := a.Info(ctx); !errors.Is(err, ceph.ErrInvalidRequest) {
+			t.Fatalf("an account without identity was read: %v", err)
 		}
-		if err := a.SetQuota(ctx, rgw.Quota{}); err == nil {
-			t.Fatal("an account without identity was changed")
+		if err := a.SetQuota(ctx, rgw.Quota{}); !errors.Is(err, ceph.ErrInvalidRequest) {
+			t.Fatalf("an account without identity was changed: %v", err)
 		}
-		if err := a.Remove(ctx); err == nil {
-			t.Fatal("an account without identity was removed")
+		if err := a.Remove(ctx); !errors.Is(err, ceph.ErrInvalidRequest) {
+			t.Fatalf("an account without identity was removed: %v", err)
 		}
 		if a.ID() != "" {
 			t.Fatal("an account without identity has an ID")

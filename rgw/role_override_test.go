@@ -85,8 +85,8 @@ func TestRoleOverrideRefusesDrift(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := role.OverridePolicy(ctx, RolePolicy{"outside", testList}); err == nil {
-				t.Fatal("accepted unmanaged policy")
+			if _, err := role.OverridePolicy(ctx, RolePolicy{"outside", testList}); !errors.Is(err, ceph.ErrInvalidRequest) {
+				t.Fatalf("unmanaged policy: %v", err)
 			}
 			h, err := role.OverridePolicy(ctx, RolePolicy{"read", testList})
 			if err != nil {

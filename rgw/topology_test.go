@@ -2,6 +2,7 @@ package rgw
 
 import (
 	"context"
+	"errors"
 	"net/netip"
 	"strconv"
 	"testing"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/moby/moby/api/types/container"
 	mobynetwork "github.com/moby/moby/api/types/network"
@@ -21,8 +23,8 @@ func TestRGWConfigurationRejectsUnsafeNamesBeforeStarting(t *testing.T) {
 		{Name: "--gateway"}, {Name: "bad/name"}, {Name: "with space"},
 		{Realm: "--realm"}, {Zonegroup: "zone\nother"}, {Zone: " trailing "}, {Region: "region\x00"},
 	} {
-		if _, err := normalizeRGWConfig(config); err == nil {
-			t.Fatalf("unsafe gateway configuration was accepted: %+v", config)
+		if _, err := normalizeRGWConfig(config); !errors.Is(err, ceph.ErrInvalidRequest) {
+			t.Fatalf("unsafe gateway configuration %+v: %v", config, err)
 		}
 	}
 	config, err := normalizeRGWConfig(Config{})

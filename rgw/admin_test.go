@@ -150,15 +150,15 @@ func TestRGWAdminPreservesDeclaredScopeAndConnection(t *testing.T) {
 		t.Fatalf("gateway CLI scope changed: %v", ctr.calls[0])
 	}
 	for _, override := range []string{"--rgw-zone=foreign", "--rgw_zone", "--zone-id", "--zonegroup-id=x", "--realm-id", "--conf", "--mon_host=x", "--keyring", "--key-file", "-c/tmp/other.conf", "-m", "-nclient.foreign", "-ksecret"} {
-		if _, err := gateway.Admin(t.Context(), "user", "list", override); err == nil || len(ctr.calls) != 1 {
-			t.Fatalf("scope override %q reached native CLI", override)
+		if _, err := gateway.Admin(t.Context(), "user", "list", override); !errors.Is(err, ceph.ErrInvalidRequest) || len(ctr.calls) != 1 {
+			t.Fatalf("scope override %q: %v after %d commands", override, err, len(ctr.calls))
 		}
 	}
-	if _, err := gateway.Admin(t.Context()); err == nil {
-		t.Fatal("empty operation accepted")
+	if _, err := gateway.Admin(t.Context()); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("empty operation: %v", err)
 	}
-	if _, err := gateway.Admin(t.Context(), "user", "list", "bad\nargument"); err == nil {
-		t.Fatal("control character accepted")
+	if _, err := gateway.Admin(t.Context(), "user", "list", "bad\nargument"); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("control character: %v", err)
 	}
 }
 
@@ -489,8 +489,8 @@ func TestRGWRemovalHandlesLostReplyAndSharedHandleCopies(t *testing.T) {
 // (TestDecodeUserAcceptsModernAndLegacyLimits).
 func TestRGWUserConfigRejectsInvalidIdentityAndCapabilities(t *testing.T) {
 	for _, config := range []UserConfig{{ID: "--foreign"}, {DisplayName: "bad\nname"}, {AdminCaps: "users=admin"}, {AdminCaps: "--admin=*"}, {AdminCaps: "users="}} {
-		if _, err := normalizeRGWUserConfig(config); err == nil {
-			t.Fatalf("invalid user configuration accepted: %v", config)
+		if _, err := normalizeRGWUserConfig(config); !errors.Is(err, ceph.ErrInvalidRequest) {
+			t.Fatalf("invalid user configuration %v: %v", config, err)
 		}
 	}
 }

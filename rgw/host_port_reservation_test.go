@@ -33,8 +33,8 @@ func TestRGWHostPortReservationIsUsedOnce(t *testing.T) {
 	if err := unused.releaseUnused(t.Context()); err != nil || releases != 1 {
 		t.Fatalf("second release: %v, %d releases", err, releases)
 	}
-	if _, _, err := unused.take(); err == nil {
-		t.Fatal("a released reservation was taken")
+	if _, _, err := unused.take(); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("take of a released reservation: %v", err)
 	}
 }
 

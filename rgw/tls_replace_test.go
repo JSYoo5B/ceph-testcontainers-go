@@ -185,8 +185,8 @@ func TestRGWReplaceTLSKeepsNewMaterialWhenTheRestartFails(t *testing.T) {
 
 func TestRGWReplaceTLSRefusesBeforeTouchingTheGateway(t *testing.T) {
 	material, other := testRGWTLSMaterial(t), testRGWTLSMaterial(t)
-	if err := (*Gateway)(nil).ReplaceTLS(t.Context(), *material); err == nil {
-		t.Fatal("a nil gateway was accepted")
+	if err := (*Gateway)(nil).ReplaceTLS(t.Context(), *material); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("a nil gateway: %v", err)
 	}
 	for name, test := range map[string]struct {
 		gateway func(*rgwTLSGatewayContainer) *Gateway
