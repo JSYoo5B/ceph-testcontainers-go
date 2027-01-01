@@ -201,11 +201,11 @@ reopened, err := detached.Reopen(ctx)
 Close releases the checkpoint, not the restored OSD bytes. Reopen requires a
 closed checkpoint and no open or unconfirmed tool attachment.
 
-A restore that fails while it makes the staging copy, for example for lack of
-space, has not changed the store: the staging copy is removed, and Close,
-offline tools and Reopen stay available. A restore that fails later, or whose
-end is unconfirmed, can leave the store incomplete. Close, tools and Reopen
-are then refused until a retry of Restore succeeds. The fixture
+A restore that fails before it replaces the store, for example because the
+staging copy lacks space, has not changed it: the staging copy is removed, and
+Close, offline tools and Reopen stay available. A restore that fails later, or
+whose end is unconfirmed, can leave the store incomplete. Close, tools and
+Reopen are then refused until a retry of Restore succeeds. The fixture
 checks the retained OSD identity and native registration and records the new
 block-file identity after legitimate restoration; it never initializes a
 replacement store to make recovery succeed.

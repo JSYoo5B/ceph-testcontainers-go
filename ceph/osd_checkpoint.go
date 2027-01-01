@@ -70,9 +70,9 @@ func (d *DetachedOSD) Checkpoint(ctx context.Context, maxBytes int64) (*OSDCheck
 // the down MON registration agree. It preserves the checkpoint for another
 // restore.
 //
-// It first makes a second copy of the checkpoint beside the store. When that
-// copy fails, for example for lack of space, and its command is confirmed to
-// have ended, the store is unchanged: Close, offline tools and, after Close,
+// It first makes a second copy of the checkpoint beside the store. When it
+// fails before the store was replaced, for example because that copy lacks
+// space, and its command is confirmed to have ended, the store is unchanged: Close, offline tools and, after Close,
 // Reopen work as before the call. A restore that failed later or whose end is
 // unconfirmed may have left the store incomplete. It blocks tools, Close and
 // Reopen until a retry completes; Terminate can instead discard the owned
@@ -318,8 +318,8 @@ const checkpointStoreUnchanged = 75
 // 4096-byte allocation allowance per entry. No hard links, special files or
 // symlinks are copied. A restore makes one staging copy before swapping only
 // the selected OSD directory. Owned paths are generated, never caller inputs.
-// A restore that fails before it first renames something exits with
-// checkpointStoreUnchanged.
+// A restore that fails while the live store is still in place, up to a first
+// rename that changed nothing, exits with checkpointStoreUnchanged.
 const osdCheckpointScript = `import os,stat,subprocess,sys,shutil,traceback
 op,store,saved,budget=sys.argv[1:]; budget=int(budget)
 stage=saved+'.stage'; old=saved+'.old'
@@ -345,15 +345,22 @@ if op=='create':
  if os.path.lexists(saved): raise RuntimeError('checkpoint destination already exists')
  copy(store,saved)
 elif op=='restore':
+ touched=False
  try:
-  check(saved); remove(stage); copy(saved,stage)
+  check(saved); remove(stage); copy(saved,stage); remove(old)
+  # Retain the original directory until the replacement has its final name.
+  if os.path.lexists(store):
+   live=os.lstat(store); touched=True
+   try: os.rename(store,old)
+   except OSError:
+    now=os.lstat(store)
+    touched=os.path.lexists(old) or (now.st_dev,now.st_ino)!=(live.st_dev,live.st_ino)
+    raise
  except Exception:
+  if touched: raise
   traceback.print_exc()
   shutil.rmtree(stage,ignore_errors=True)
   sys.exit(75)
- # Retain the original directory until the replacement has its final name.
- remove(old)
- if os.path.lexists(store): os.rename(store,old)
  os.rename(stage,store)
  remove(old)
 elif op=='close':

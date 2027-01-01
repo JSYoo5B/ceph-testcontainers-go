@@ -7,6 +7,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/volume"
 	"github.com/testcontainers/testcontainers-go"
 )
@@ -95,6 +96,15 @@ func keeperStorage(size int64, keeper testcontainers.Container, err error) *osdM
 	return s
 }
 
+// exitingKeeper runs at the first look and has exited at the next one.
+type exitingKeeper struct{ osdMemoryContainerFake }
+
+func (k *exitingKeeper) State(ctx context.Context) (*container.State, error) {
+	state, err := k.osdMemoryContainerFake.State(ctx)
+	k.running = false
+	return state, err
+}
+
 func TestStoreKeeperIsTheTargetOfItsFailedStart(t *testing.T) {
 	refused := errors.New("container exited with code 1")
 	for _, tc := range []struct {
@@ -129,6 +139,15 @@ func TestStoreKeeperIsTheTargetOfItsFailedStart(t *testing.T) {
 			}
 		})
 	}
+	t.Run("exits before the last check", func(t *testing.T) {
+		keeper := &exitingKeeper{osdMemoryContainerFake{running: true, startedAt: "start"}}
+		s := keeperStorage(1<<30, keeper, nil)
+		err := s.startKeeper(t.Context(), "OSD memory keeper", "image")
+		requireStartupTarget(t, err, "readiness", "OSD memory keeper", ErrInvalidRequest)
+		if s.ready || s.keeper != keeper {
+			t.Fatalf("ready = %t keeper = %v", s.ready, s.keeper)
+		}
+	})
 	t.Run("stopped again", func(t *testing.T) {
 		s := keeperStorage(1<<30, &osdMemoryContainerFake{}, nil)
 		failure := startupFailureOf(t, s.startKeeper(t.Context(), "OSD memory keeper", "image"))

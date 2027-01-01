@@ -309,12 +309,15 @@ func TestOSDCheckpointScriptReportsAnUnchangedStore(t *testing.T) {
 		t.Skip("needs python3")
 	}
 	for _, tc := range []struct {
-		name, cp string
-		old      bool
-		code     int
+		name, cp, rename string
+		old              bool
+		code             int
 	}{
-		{"copy fails", "mkdir \"$target\"; echo part > \"$target/part\"; exit 1", false, checkpointStoreUnchanged},
-		{"swap fails", "mkdir \"$target\"", true, 1},
+		{"copy fails", "mkdir \"$target\"; echo part > \"$target/part\"; exit 1", "", false, checkpointStoreUnchanged},
+		{"old copy cannot be removed", "mkdir \"$target\"", "", true, checkpointStoreUnchanged},
+		{"first rename fails", "mkdir \"$target\"", "raise full", false, checkpointStoreUnchanged},
+		{"first rename fails after it moved the store", "mkdir \"$target\"", "real(a,b); raise full", false, 1},
+		{"second rename fails", "mkdir \"$target\"", "if b.endswith('.old'): return real(a,b)\n raise full", false, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -335,14 +338,18 @@ func TestOSDCheckpointScriptReportsAnUnchangedStore(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(bin, "cp"), []byte("#!/bin/sh\nfor target; do :; done\n"+tc.cp+"\n"), 0o700); err != nil {
 				t.Fatal(err)
 			}
-			cmd := exec.Command(python, "-c", osdCheckpointScript, "restore", store, saved, "1048576")
+			script := osdCheckpointScript
+			if tc.rename != "" {
+				script = "import errno,os\nreal=os.rename; full=OSError(errno.ENOSPC,'injected')\ndef rename(a,b):\n " + tc.rename + "\nos.rename=rename\n" + script
+			}
+			cmd := exec.Command(python, "-c", script, "restore", store, saved, "1048576")
 			cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 			out, err := cmd.CombinedOutput()
 			var exit *exec.ExitError
 			if !errors.As(err, &exit) || exit.ExitCode() != tc.code {
 				t.Fatalf("restore ended with %v, want exit %d: %s", err, tc.code, out)
 			}
-			if data, err := os.ReadFile(filepath.Join(store, "data")); err != nil || string(data) != "live" {
+			if data, err := os.ReadFile(filepath.Join(store, "data")); tc.code == checkpointStoreUnchanged && (err != nil || string(data) != "live") {
 				t.Fatalf("the live store changed: %q %v", data, err)
 			}
 			if _, err := os.Stat(saved + ".stage"); tc.code == checkpointStoreUnchanged && !os.IsNotExist(err) {

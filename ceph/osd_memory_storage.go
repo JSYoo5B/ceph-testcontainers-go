@@ -143,15 +143,28 @@ func (s *osdMemoryStorage) startKeeper(ctx context.Context, name, image string, 
 	if err != nil {
 		return withStartupContext(ctx, "", fmt.Errorf("start %s: %w", name, err), startupTarget{name, keeper})
 	}
-	state, err := keeper.State(ctx)
+	if err := s.confirmKeeper(ctx, name); err != nil {
+		return withStartupContext(ctx, "readiness", err, startupTarget{name, keeper})
+	}
+	return nil
+}
+
+// confirmKeeper records the process of the started keeper and publishes the
+// storage as ready once a second look finds the same process.
+func (s *osdMemoryStorage) confirmKeeper(ctx context.Context, name string) error {
+	state, err := s.keeper.State(ctx)
 	if err != nil {
 		return fmt.Errorf("inspect new %s: %w", name, classifyDocker(ctx, err))
 	}
 	if state == nil || !state.Running || state.StartedAt == "" {
-		return withStartupContext(ctx, "readiness", fmt.Errorf("new %s has no running process identity", name), startupTarget{name, keeper})
+		return fmt.Errorf("new %s has no running process identity", name)
 	}
 	s.keeperStarted, s.ready = state.StartedAt, true
-	return s.checkKeeper(ctx)
+	if err := s.checkKeeper(ctx); err != nil {
+		s.ready = false
+		return err
+	}
+	return nil
 }
 
 func (s *osdMemoryStorage) checkKeeper(ctx context.Context) error {
