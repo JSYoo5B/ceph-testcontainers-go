@@ -160,6 +160,73 @@ func TestHostPortLeaseRejectsInvalidAllocatorOutput(t *testing.T) {
 	}
 }
 
+// allocatorProcess is the allocator script running on the test host.
+type allocatorProcess struct {
+	ctx context.Context
+	cmd *exec.Cmd
+	// ready is the first line of output. It is empty when the script ended
+	// without one; the script has then exited and diagnostics says why.
+	ready       string
+	diagnostics *strings.Builder
+}
+
+// startAllocator runs script with args until it reports its ports or ends. It
+// skips the test only when the host lacks python3 or forbids binding a socket.
+func startAllocator(t *testing.T, script string, args ...string) *allocatorProcess {
+	t.Helper()
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("Python 3 is required to exercise the container allocator script")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	t.Cleanup(cancel)
+	p := &allocatorProcess{ctx: ctx, cmd: exec.CommandContext(ctx, python, append([]string{"-u", "-c", script}, args...)...), diagnostics: &strings.Builder{}}
+	stdout, err := p.cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.cmd.Stderr = p.diagnostics
+	if err := p.cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if p.cmd.ProcessState == nil {
+			_ = p.cmd.Process.Kill()
+			_ = p.cmd.Wait()
+		}
+	})
+	scanner := bufio.NewScanner(stdout)
+	if scanner.Scan() {
+		p.ready = scanner.Text()
+		return p
+	}
+	_ = p.cmd.Wait()
+	if output := p.diagnostics.String(); strings.Contains(output, "PermissionError") && strings.Contains(output, "Operation not permitted") {
+		t.Skip("environment does not allow binding temporary localhost sockets")
+	}
+	return p
+}
+
+// lease returns the count ports that the script reported.
+func (p *allocatorProcess) lease(t *testing.T, count int) []int {
+	t.Helper()
+	if p.ready == "" {
+		t.Fatalf("allocator did not return reservations: %s", p.diagnostics.String())
+	}
+	ports, err := parseHostPortLease([]byte(p.ready), count)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ports
+}
+
+func (p *allocatorProcess) exitedCleanly(t *testing.T) {
+	t.Helper()
+	if err := p.cmd.Wait(); err != nil {
+		t.Fatalf("allocator did not exit cleanly on SIGTERM: %v\n%s", err, p.diagnostics.String())
+	}
+}
+
 func TestHostPortAllocatorHoldsAllSocketsUntilProcessEnds(t *testing.T) {
 	for _, banner := range []string{"", "bootstrap"} {
 		t.Run("banner="+banner, func(t *testing.T) { testHostPortAllocator(t, banner) })
@@ -167,46 +234,15 @@ func TestHostPortAllocatorHoldsAllSocketsUntilProcessEnds(t *testing.T) {
 }
 
 func testHostPortAllocator(t *testing.T, banner string) {
-	python, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("Python 3 is required to exercise the container allocator script")
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, python, "-u", "-c", hostPortAllocatorScript, "127.0.0.1", "3")
+	args := []string{"127.0.0.1", "3"}
 	if banner != "" {
-		cmd.Args = append(cmd.Args, banner)
+		args = append(args, banner)
 	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var diagnostics strings.Builder
-	cmd.Stderr = &diagnostics
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if cmd.ProcessState == nil {
-			_ = cmd.Process.Kill()
-			_ = cmd.Wait()
-		}
-	})
-	scanner := bufio.NewScanner(stdout)
-	if !scanner.Scan() {
-		_ = cmd.Wait()
-		if strings.Contains(diagnostics.String(), "PermissionError") && strings.Contains(diagnostics.String(), "Operation not permitted") {
-			t.Skip("environment does not allow binding temporary localhost sockets")
-		}
-		t.Fatalf("allocator did not return reservations: %s", diagnostics.String())
-	}
-	ports, err := parseHostPortLease(scanner.Bytes(), 3)
-	if err != nil {
-		t.Fatal(err)
-	}
+	allocator := startAllocator(t, hostPortAllocatorScript, args...)
+	ports := allocator.lease(t, 3)
 	if banner != "" {
 		lease := &hostPortLease{Ports: ports}
-		if got, err := verifyMonitorLease(ctx, lease, "127.0.0.1", banner); err != nil || got != lease {
+		if got, err := verifyMonitorLease(allocator.ctx, lease, "127.0.0.1", banner); err != nil || got != lease {
 			t.Fatalf("lease probe = %v, %v", got, err)
 		}
 	}
@@ -221,12 +257,10 @@ func testHostPortAllocator(t *testing.T, banner string) {
 			t.Fatalf("held port %s failed for an unrelated reason: %v", address, err)
 		}
 	}
-	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+	if err := allocator.cmd.Process.Signal(syscall.SIGTERM); err != nil {
 		t.Fatal(err)
 	}
-	if err := cmd.Wait(); err != nil {
-		t.Fatalf("allocator did not exit cleanly on SIGTERM: %v", err)
-	}
+	allocator.exitedCleanly(t)
 	for _, port := range ports {
 		listener, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
 		if err != nil {
@@ -250,46 +284,12 @@ def accept(self):
     return list(map(operator.methodcaller("__call__"), calls))[-1]
 socket.socket._accept = accept
 `
-	python, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("Python 3 is required to exercise the container allocator script")
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, python, "-u", "-c", prelude+hostPortAllocatorScript, "127.0.0.1", "1", "bootstrap")
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
+	allocator := startAllocator(t, prelude+hostPortAllocatorScript, "127.0.0.1", "1", "bootstrap")
+	lease := &hostPortLease{Ports: allocator.lease(t, 1)}
+	if _, err := verifyMonitorLease(allocator.ctx, lease, "127.0.0.1", "bootstrap"); err != nil {
 		t.Fatal(err)
 	}
-	var diagnostics strings.Builder
-	cmd.Stderr = &diagnostics
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if cmd.ProcessState == nil {
-			_ = cmd.Process.Kill()
-			_ = cmd.Wait()
-		}
-	})
-	scanner := bufio.NewScanner(stdout)
-	if !scanner.Scan() {
-		_ = cmd.Wait()
-		if strings.Contains(diagnostics.String(), "PermissionError") && strings.Contains(diagnostics.String(), "Operation not permitted") {
-			t.Skip("environment does not allow binding temporary localhost sockets")
-		}
-		t.Fatalf("allocator did not return reservations: %s", diagnostics.String())
-	}
-	ports, err := parseHostPortLease(scanner.Bytes(), 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := verifyMonitorLease(ctx, &hostPortLease{Ports: ports}, "127.0.0.1", "bootstrap"); err != nil {
-		t.Fatal(err)
-	}
-	if err := cmd.Wait(); err != nil {
-		t.Fatalf("allocator did not exit cleanly on SIGTERM: %v\n%s", err, diagnostics.String())
-	}
+	allocator.exitedCleanly(t)
 }
 
 type hostNetworkFixtureContainer struct {
@@ -599,54 +599,16 @@ func TestHostNetworkHintEndedContextUsesUnknownEngineFallback(t *testing.T) {
 	}
 }
 
-// runAllocator starts the allocator script with spec and returns its port
-// lease, or the diagnostics of a script that exited without one.
-func runAllocator(t *testing.T, spec string, count int) ([]int, string) {
-	t.Helper()
-	python, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("Python 3 is required to exercise the container allocator script")
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	t.Cleanup(cancel)
-	cmd := exec.CommandContext(ctx, python, "-u", "-c", hostPortAllocatorScript, "127.0.0.1", spec)
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var diagnostics strings.Builder
-	cmd.Stderr = &diagnostics
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
-	})
-	scanner := bufio.NewScanner(stdout)
-	if !scanner.Scan() {
-		_ = cmd.Wait()
-		return nil, diagnostics.String()
-	}
-	ports, err := parseHostPortLease(scanner.Bytes(), count)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return ports, ""
-}
-
 func TestHostPortAllocatorTakesExactPortsOrFails(t *testing.T) {
-	free, _ := runAllocator(t, "2", 2)
-	if free == nil {
-		t.Skip("environment does not allow binding temporary localhost sockets")
-	}
+	free := startAllocator(t, hostPortAllocatorScript, "127.0.0.1", "2").lease(t, 2)
 	// The first allocator still holds them: an exact request must fail.
-	if ports, diagnostics := runAllocator(t, "["+strconv.Itoa(free[0])+"]", 1); ports != nil || !strings.Contains(diagnostics, "Address already in use") {
-		t.Fatalf("a held port was taken again: %v %s", ports, diagnostics)
+	held := startAllocator(t, hostPortAllocatorScript, "127.0.0.1", "["+strconv.Itoa(free[0])+"]")
+	if held.ready != "" || !strings.Contains(held.diagnostics.String(), "Address already in use") {
+		t.Fatalf("a held port was taken again: %q %s", held.ready, held.diagnostics.String())
 	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		t.Skip(err)
+		t.Fatal(err)
 	}
 	port := listener.Addr().(*net.TCPAddr).Port
 	// A connection accepted on the port leaves it in TIME_WAIT on this side
@@ -661,9 +623,8 @@ func TestHostPortAllocatorTakesExactPortsOrFails(t *testing.T) {
 		_ = conn.Close()
 	}
 	_ = listener.Close()
-	ports, diagnostics := runAllocator(t, "["+strconv.Itoa(port)+"]", 1)
-	if !slices.Equal(ports, []int{port}) {
-		t.Fatalf("a released port was not taken exactly: %v %s", ports, diagnostics)
+	if ports := startAllocator(t, hostPortAllocatorScript, "127.0.0.1", "["+strconv.Itoa(port)+"]").lease(t, 1); !slices.Equal(ports, []int{port}) {
+		t.Fatalf("a released port was not taken exactly: %v", ports)
 	}
 }
 
