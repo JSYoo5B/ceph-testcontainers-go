@@ -19,14 +19,16 @@ from urllib.parse import unquote
 
 ROOT = Path(__file__).resolve().parents[2]
 
-FENCE = re.compile(r"[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+|>[ \t]?)*(`{3,}(?=[^`]*$)|~{3,})")
+FENCE = re.compile(r"(`{3,}(?=[^`]*$)|~{3,})")
+QUOTE = re.compile(r"(?: {0,3}> ?)*")
+MARKER = re.compile(r"([-*+]|\d{1,9}[.)])( +)(?=\S)")
 SPAN = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)", re.DOTALL)
 TARGET = r"(<[^<>\n]*>|[^\s()<>]*(?:\([^\s()]*\)[^\s()<>]*)*)"
 INLINE = re.compile(r"\]\(\s*" + TARGET + r"(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^()]*\)))?\s*\)")
 DEFINITION = re.compile(r"^ {0,3}\[(?!\^)[^\]]+\]:[ \t]*\n?[ \t]*(<[^<>\n]*>|\S+)", re.MULTILINE)
 ATTRIBUTE = re.compile(r"<(?:a|img|source)\b[^>]*?\b(?:href|src|srcset)\s*=\s*[\"']([^\"']+)[\"']", re.IGNORECASE)
 IDENTITY = re.compile(r"<\w+\b[^>]*?\b(?:id|name)\s*=\s*[\"']([^\"']+)[\"']", re.IGNORECASE)
-HEADING = re.compile(r"^(?: {0,3}|[ \t>]*(?:[-*+]|\d+[.)])[ \t]+)#{1,6}(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$")
+HEADING = re.compile(r"^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*#{1,6}(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$")
 SETEXT = re.compile(r"^ {0,3}(?:=+|-+)[ \t]*$")
 EXTERNAL = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*:|//")
 
@@ -37,16 +39,54 @@ def blank(text):
 
 
 def without_blocks(text):
-    """The text without fenced code blocks and comments."""
-    lines, fence = [], ""
+    """The text without code blocks and comments.
+
+    Code is indented by four columns more than the list item that holds it, and it
+    cannot follow a line of a paragraph directly. A fence ends at the latest with
+    the list item or the quote that holds it."""
+    lines, items, quotes = [], [], 0  # items: where the text of each open list item starts
+    fence, paragraph = "", False
     for line in text.split("\n"):
-        if fence:
-            end = re.fullmatch(r"[ \t>]*(`+|~+)[ \t]*", line)
-            if end and end[1].startswith(fence):
+        quote = QUOTE.match(line)[0]
+        rest = line[len(quote):].expandtabs(4)
+        if quote.count(">") != quotes and (rest.strip() or quote):
+            if not paragraph or quote:  # a paragraph may go on without its mark
+                items, fence, paragraph = [], "", False
+            quotes = quote.count(">")
+        if not rest.strip():
+            paragraph = False
+            lines.append("" if fence else line)
+            continue
+        indent = len(rest) - len(rest.lstrip())
+        if not paragraph and items and indent < items[-1]:
+            while items and indent < items[-1]:
+                items.pop()
                 fence = ""
-            line = ""
-        elif found := FENCE.match(line):
-            fence, line = found[1], ""
+        margin = items[-1] if items else 0
+        if fence:
+            end = re.fullmatch(r"(`+|~+)[ \t]*", rest.strip())
+            if end and end[1].startswith(fence) and indent < margin + 4:
+                fence = ""
+            lines.append("")
+            paragraph = False
+            continue
+        while indent < margin + 4 and (marker := MARKER.match(rest, indent)):
+            while items and indent < items[-1]:
+                items.pop()
+            space = len(marker[2])
+            indent = marker.end() if space <= 4 else marker.end() - space + 1
+            items.append(indent)
+            margin, paragraph = indent, False
+            indent = len(rest) - len(rest[marker.end():].lstrip())
+        text_of = rest[indent:]
+        if indent >= margin + 4 and not paragraph:
+            lines.append("")
+            continue
+        if indent < margin + 4 and (found := FENCE.match(text_of)):
+            fence, paragraph = found[1], False
+            lines.append("")
+            continue
+        paragraph = not re.match(r"#{1,6}([ \t]|$)|([-*_])[ \t]*(\2[ \t]*){2,}$", text_of)
         lines.append(line)
     return re.sub(r"<!--.*?-->", lambda found: blank(found[0]), "\n".join(lines), flags=re.DOTALL)
 
@@ -122,7 +162,8 @@ class Repository:
             path = posixpath.normpath(posixpath.join(path, "README.md"))
         if path not in self.files and path not in self.directories:
             return "no such file"
-        if anchor and path.endswith(".md") and anchor.lower() not in self.anchors(path):
+        # A heading is found in any case, an id of HTML only as it is written.
+        if anchor and path.endswith(".md") and not {anchor, anchor.lower()} & self.anchors(path):
             return "no such heading"
         return None
 

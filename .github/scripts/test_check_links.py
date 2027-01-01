@@ -57,6 +57,57 @@ class Links(unittest.TestCase):
             [z](#not-a-heading)
             """}), ["a.md:15: #not-a-heading: no such heading"])
 
+    def test_an_indented_code_block_is_not_read_and_ends(self):
+        self.assertEqual(self.check({"a.md": """\
+            Text
+
+                [sample](missing.md)
+                ```
+
+                [sample](missing.md)
+
+            [broken](gone.md)
+            """}), ["a.md:8: gone.md: no such file"])
+        self.assertEqual(self.check({"a.md": "# Title\n    [sample](missing.md)\n[broken](gone.md)\n"}), ["a.md:3: gone.md: no such file"])
+        self.assertEqual(self.check({"a.md": "> Text\n>\n>     [sample](missing.md)\n>\n> [broken](gone.md)\n"}), ["a.md:5: gone.md: no such file"])
+        self.assertEqual(self.check({"a.md": "Text\n\n\t[sample](missing.md)\n"}), [])
+
+    def test_indentation_that_is_no_code_block_is_read(self):
+        self.assertEqual(self.check({"a.md": """\
+            A paragraph
+                that continues with [one](gone1.md)
+
+            - item
+
+              [two](gone2.md)
+
+              - nested
+
+                [three](gone3.md)
+
+                    [sample](missing.md)
+
+            10. item
+
+                [four](gone4.md)
+
+                    [sample](missing.md)
+
+            [five](gone5.md)
+
+                [sample](missing.md)
+            """}), ["a.md:2: gone1.md: no such file", "a.md:6: gone2.md: no such file", "a.md:10: gone3.md: no such file",
+                    "a.md:16: gone4.md: no such file", "a.md:20: gone5.md: no such file"])
+
+    def test_a_fence_ends_with_the_list_item_or_quote_that_holds_it(self):
+        self.assertEqual(self.check({"a.md": "- item\n\n  ```\n  [x](missing.md)\n\n[one](gone1.md)\n\n> ```\n> [x](missing.md)\n\n[two](gone2.md)\n"}),
+                         ["a.md:6: gone1.md: no such file", "a.md:11: gone2.md: no such file"])
+
+    def test_an_html_id_keeps_its_case(self):
+        page = "<a id=\"Six\"></a>\n\n# Seven\n\n"
+        self.assertEqual(self.check({"a.md": page + "[a](#Six) [b](#seven)\n", "b.md": "[c](a.md#Six)\n"}), [])
+        self.assertEqual(self.check({"a.md": page + "[a](#six)\n"}), ["a.md:5: #six: no such heading"])
+
     def test_other_sites_are_not_checked(self):
         self.assertEqual(self.check({"a.md": "[x](https://example.com/a.md#b) <https://example.com> [m](mailto:a@example.com) ![i](//example.com/i.png)\n"}), [])
 
@@ -105,8 +156,8 @@ class Headings(unittest.TestCase):
                 self.assertEqual(check_links.slug(heading), want)
 
     def test_every_kind_of_heading(self):
-        found = check_links.anchors("# One #\nTwo\n===\n\n   ### Three\n\n- ## Four\n\n#Five\n\n---\n<a id=\"Six\"></a>\n")
-        self.assertEqual(found, {"one", "two", "three", "four", "Six"})
+        found = check_links.anchors("# One #\nTwo\n===\n\n   ### Three\n\n- ## Four\n\n  ## Inside\n\n#Five\n\n---\n<a id=\"Six\"></a>\n")
+        self.assertEqual(found, {"one", "two", "three", "four", "inside", "Six"})
 
 
 if __name__ == "__main__":
