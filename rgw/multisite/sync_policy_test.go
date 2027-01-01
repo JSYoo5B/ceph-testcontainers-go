@@ -16,12 +16,11 @@ import (
 	"testing"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/internal/gwbase"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/internal/gwtest"
-
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
@@ -113,6 +112,7 @@ func syncTestFlag(args []string, name string) string {
 	}
 	return ""
 }
+
 func syncTestCommand(args []string, words ...string) bool {
 	for i := range args {
 		if i+len(words) <= len(args) && slices.Equal(args[i:i+len(words)], words) {
@@ -121,6 +121,7 @@ func syncTestCommand(args []string, words ...string) bool {
 	}
 	return false
 }
+
 func (c *rgwSyncCLI) Exec(ctx context.Context, args []string, opts ...tcexec.ProcessOption) (int, io.Reader, error) {
 	if clustertest.Supervised(args) {
 		return clustertest.Supervise(ctx, args, opts, c.Exec)

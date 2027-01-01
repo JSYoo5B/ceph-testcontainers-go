@@ -9,11 +9,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/containerd/errdefs"
-
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/naming"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
+	"github.com/containerd/errdefs"
 )
 
 // DetachedOSD is the retained store and MON registration of an OSD whose

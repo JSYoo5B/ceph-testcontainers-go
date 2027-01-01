@@ -308,6 +308,7 @@ func (lease *MemoryLimitLease) Status(ctx context.Context) (MemoryLimitStatus, e
 func memoryReading(s memorylimit.Snapshot) *MemoryLimitReading {
 	return &MemoryLimitReading{High: s.Limits["memory.high"], Max: s.Limits["memory.max"], SwapMax: s.Swap, CurrentBytes: s.Current, Events: maps.Clone(s.Events), Pressure: s.Pressure}
 }
+
 func cloneMemoryReading(r *MemoryLimitReading) *MemoryLimitReading {
 	if r == nil {
 		return nil

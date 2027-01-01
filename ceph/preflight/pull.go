@@ -41,6 +41,7 @@ type imageEngineError struct{ err error }
 func (e *imageEngineError) Error() string {
 	return "access the image through the engine: " + e.err.Error()
 }
+
 func (e *imageEngineError) Unwrap() error { return e.err }
 
 func providingImage(err error) bool {

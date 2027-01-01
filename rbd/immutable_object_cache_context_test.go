@@ -3,19 +3,17 @@ package rbd
 import (
 	"bytes"
 	"context"
-
 	"errors"
 	"io"
 	"strconv"
 	"strings"
+	"testing"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
-	"testing"
-
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
 )
 
 // Status, Stop and Restore wait for another call on the same lease only until

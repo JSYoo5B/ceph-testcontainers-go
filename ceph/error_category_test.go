@@ -26,6 +26,7 @@ type failingEndpointDocker struct{ networkLinkClient }
 func (failingEndpointDocker) ContainerInspect(context.Context, string, mobycl.ContainerInspectOptions) (mobycl.ContainerInspectResult, error) {
 	return mobycl.ContainerInspectResult{}, errEngine
 }
+
 func (failingEndpointDocker) Close() error { return errEngine }
 
 // failingRemovalDocker lists one container and fails to remove it.
@@ -38,6 +39,7 @@ func (failingRemovalDocker) ContainerList(context.Context, mobycl.ContainerListO
 func (failingRemovalDocker) ContainerRemove(context.Context, string, mobycl.ContainerRemoveOptions) (mobycl.ContainerRemoveResult, error) {
 	return mobycl.ContainerRemoveResult{}, errEngine
 }
+
 func (failingRemovalDocker) Close() error { return nil }
 
 // failingExecDocker fails the create or the start of an exec.
@@ -53,6 +55,7 @@ func (d failingExecDocker) ExecCreate(context.Context, string, mobycl.ExecCreate
 func (d failingExecDocker) ExecStart(context.Context, string, mobycl.ExecStartOptions) (mobycl.ExecStartResult, error) {
 	return mobycl.ExecStartResult{}, d.start
 }
+
 func (failingExecDocker) Close() error { return nil }
 
 // failingReadContainer fails its exec, its exec output or its file reads.

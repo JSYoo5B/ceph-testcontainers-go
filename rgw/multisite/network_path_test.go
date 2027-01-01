@@ -19,6 +19,7 @@ type pathGateway struct {
 }
 
 func (g *pathGateway) GetContainerID() string { return g.id }
+
 func (g *pathGateway) Inspect(context.Context) (*container.InspectResponse, error) {
 	return &container.InspectResponse{NetworkSettings: &container.NetworkSettings{Networks: map[string]*network.EndpointSettings{"http": {NetworkID: g.bridge}}}}, nil
 }

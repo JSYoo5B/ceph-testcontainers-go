@@ -9,9 +9,9 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"testing"
 
 	"github.com/google/uuid"
-	"testing"
 )
 
 // Exercise the production shell against real directory and socket inodes

@@ -14,10 +14,9 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
-
-	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/api/types/container"
 	"github.com/testcontainers/testcontainers-go"
@@ -89,9 +88,11 @@ type cephFSObserverDraftDaemon struct {
 }
 
 func (d *cephFSObserverDraftDaemon) GetContainerID() string { return d.id }
+
 func (d *cephFSObserverDraftDaemon) State(context.Context) (*container.State, error) {
 	return &container.State{Running: d.running, Paused: d.paused, Restarting: d.restarting, Dead: d.dead}, nil
 }
+
 func (d *cephFSObserverDraftDaemon) Exec(ctx context.Context, args []string, opts ...tcexec.ProcessOption) (int, io.Reader, error) {
 	if clustertest.Supervised(args) {
 		return clustertest.Supervise(ctx, args, opts, d.Exec)

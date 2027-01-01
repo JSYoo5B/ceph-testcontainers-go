@@ -20,6 +20,7 @@ type diagnosticsTestContainer struct {
 }
 
 func (c *diagnosticsTestContainer) GetContainerID() string { return c.id }
+
 func (c *diagnosticsTestContainer) Exec(ctx context.Context, argv []string, opts ...tcexec.ProcessOption) (int, io.Reader, error) {
 	if c.exec == nil {
 		return 1, nil, errors.New("unexpected exec")

@@ -9,9 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
-
 	"testing/synctest"
+	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/kernelclient"
@@ -614,6 +613,7 @@ func TestObserveUnreadableRecord(t *testing.T) {
 		t.Fatalf("an unreadable record: %v", err)
 	}
 }
+
 func TestFormatterStartError(t *testing.T) {
 	for _, cause := range []error{context.Canceled, context.DeadlineExceeded, errors.New("registry unavailable"), errors.New("cannot connect to Docker")} {
 		if err := formatterStartError(t.Context(), cause); errors.Is(err, ceph.ErrImageCapability) || !errors.Is(err, cause) {

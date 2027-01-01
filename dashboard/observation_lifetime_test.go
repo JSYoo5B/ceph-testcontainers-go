@@ -12,9 +12,8 @@ import (
 	"slices"
 	"sync"
 	"testing"
-	"time"
-
 	"testing/synctest"
+	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
@@ -43,9 +42,11 @@ type observationCLI struct {
 }
 
 func (*observationCLI) GetContainerID() string { return "dashboard-observation-control" }
+
 func (*observationCLI) State(context.Context) (*container.State, error) {
 	return &container.State{Running: true}, nil
 }
+
 func (f *observationCLI) Exec(ctx context.Context, args []string, opts ...tcexec.ProcessOption) (int, io.Reader, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -70,6 +71,7 @@ func (f *observationCLI) Exec(ctx context.Context, args []string, opts ...tcexec
 		return f.restoreCLI.Exec(ctx, args, opts...)
 	}
 }
+
 func (f *observationCLI) AttachExec(ctx context.Context, _ []string, _ []string) (supervised.Attachment, error) {
 	reader, writer := io.Pipe()
 	input := &observationInput{writer: writer, complete: func(size int) error {

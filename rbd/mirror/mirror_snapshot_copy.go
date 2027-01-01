@@ -135,6 +135,7 @@ func (m *Container) checkpointOf(o *rbdImageObservation, snapshotID uint64) Snap
 type snapshotImagePolicy struct{ originalImagePolicy }
 
 func (snapshotImagePolicy) settled(rbdObservedInfo, rbdObservedInfo) bool { return false }
+
 func (snapshotImagePolicy) allowsTransition(a, b rbdObservedInfo) bool {
 	return namespaceImagePolicy{}.allowsTransition(a, b)
 }

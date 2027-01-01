@@ -16,10 +16,12 @@ type gateCase struct {
 func (c *gateCase) Helper()      {}
 func (c *gateCase) Name() string { return c.name }
 func (c *gateCase) Failed() bool { return c.failed }
+
 func (c *gateCase) Errorf(format string, args ...any) {
 	c.failed = true
 	c.messages = append(c.messages, fmt.Sprintf(format, args...))
 }
+
 func (c *gateCase) Fatalf(format string, args ...any) {
 	c.failed, c.fatal = true, true
 	c.messages = append(c.messages, fmt.Sprintf(format, args...))

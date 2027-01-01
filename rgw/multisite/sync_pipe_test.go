@@ -8,12 +8,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/placement"
-
-	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 )
 
 func TestRGWSyncPipeCapturesDistinctBucketInstancesAndTagPriority(t *testing.T) {

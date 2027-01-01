@@ -424,13 +424,16 @@ type cephFSObservationPartialError struct{ problems []error }
 func (e *cephFSObservationPartialError) Error() string {
 	return "some owned CephFS mirror members are unavailable"
 }
+
 func (e *cephFSObservationPartialError) Unwrap() []error { return e.problems }
 
 func (e *cephFSObservationError) Error() string { return e.message }
 func (e *cephFSObservationError) Unwrap() error { return e.cause }
+
 func (e *cephFSObservationError) Is(target error) bool {
 	return e.permanent && target == errCephFSObservationGuard
 }
+
 func cephFSObserveGuard(message string) error {
 	return &cephFSObservationError{message: message, permanent: true}
 }
@@ -445,6 +448,7 @@ func cephFSRefusal(message string) error {
 
 // errCephFSMirrorTerminated refuses every request to a terminated mirror.
 func errCephFSMirrorTerminated() error { return cephFSRefusal("CephFS mirror has been terminated") }
+
 func cephFSObserveQuery(operation string, cause error) error {
 	return &cephFSObservationError{message: operation + " failed", cause: cause}
 }

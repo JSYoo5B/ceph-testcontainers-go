@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 )
 
 func waitPlacementOSDDown(t *testing.T, parent context.Context, cluster *ceph.Container, id int) {

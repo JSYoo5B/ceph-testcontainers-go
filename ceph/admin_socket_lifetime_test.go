@@ -27,9 +27,11 @@ type adminLifetimeModel struct {
 }
 
 func (m *adminLifetimeModel) GetContainerID() string { return m.id }
+
 func (m *adminLifetimeModel) State(context.Context) (*container.State, error) {
 	return &container.State{Running: true}, nil
 }
+
 func (m *adminLifetimeModel) Exec(_ context.Context, args []string, _ ...tcexec.ProcessOption) (int, io.Reader, error) {
 	if args[2] == supervised.CancelScript {
 		m.cancels++
@@ -54,6 +56,7 @@ func (m *adminLifetimeModel) Exec(_ context.Context, args []string, _ ...tcexec.
 	raw := base64.StdEncoding.EncodeToString([]byte(output))
 	return 0, strings.NewReader(fmt.Sprintf(`{"schema_version":1,"stdout":%q,"stderr":"","exit_code":0,"timed_out":false,"stdout_truncated":false,"stderr_truncated":false}`, raw)), nil
 }
+
 func TestAdminSocketRegistersBeforeDispatchWithoutHoldingTopologyLock(t *testing.T) {
 	for _, kind := range []string{"osd", "mon", "mgr"} {
 		for _, args := range [][]string{{"version"}, {"status"}, {"config", "set", "debug_ms", "1"}} {
@@ -106,6 +109,7 @@ func TestAdminSocketRegistersBeforeDispatchWithoutHoldingTopologyLock(t *testing
 		}
 	}
 }
+
 func TestAdminSocketRetainsUnconfirmedCleanup(t *testing.T) {
 	for _, killed := range []bool{false, true} {
 		for _, refused := range []bool{false, true} {

@@ -276,6 +276,7 @@ func (f *PlacementContainer) period(original []string, command string, flag func
 	}
 	return nativeReply(original, code, result)
 }
+
 func (f *PlacementContainer) placement(original, args []string, command string, flag func(string) string) (int, io.Reader, error) {
 	var result any
 	class := flag("--storage-class")
@@ -512,6 +513,7 @@ func (f *AccountContainer) account(original []string, command string, flag func(
 	}
 	return nativeReply(original, code, result)
 }
+
 func (f *AccountContainer) user(original, args []string, command string, flag func(string) string) (int, io.Reader, error) {
 	var result any
 	code := 0

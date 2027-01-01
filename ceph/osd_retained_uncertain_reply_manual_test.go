@@ -188,6 +188,7 @@ print('verified')`, pool, phase)
 	}
 	t.Logf("OSD_RETAINED_UNCERTAIN_BYTES phase=%s bytes=1048583 verified=true", phase)
 }
+
 func retainedUncertainClock(t *testing.T, ctx context.Context, docker *mobycl.Client) string {
 	t.Helper()
 	info, err := docker.Info(ctx, mobycl.InfoOptions{})
@@ -196,6 +197,7 @@ func retainedUncertainClock(t *testing.T, ctx context.Context, docker *mobycl.Cl
 	}
 	return info.Info.SystemTime
 }
+
 func retainedUncertainCreated(t *testing.T, ctx context.Context, docker *mobycl.Client, owner, since, until string) []string {
 	t.Helper()
 	stream := docker.Events(ctx, mobycl.EventsListOptions{Since: since, Until: until, Filters: make(mobycl.Filters).Add("type", "container").Add("event", "create").Add("label", fmt.Sprintf("%s=%s", clusterOwnerLabel, owner))})

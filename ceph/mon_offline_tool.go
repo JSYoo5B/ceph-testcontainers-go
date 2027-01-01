@@ -84,6 +84,7 @@ func (d *DetachedMonitor) openOfflineTool(ctx context.Context, image, workspace 
 	}
 	return d.attachTool(ctx, image, work)
 }
+
 func (d *DetachedMonitor) attachTool(ctx context.Context, image string, workspace offlineWorkspace) (*MonitorOfflineTool, error) {
 	c := d.cluster
 	volume, err := d.store.AcquireOffline(ctx)

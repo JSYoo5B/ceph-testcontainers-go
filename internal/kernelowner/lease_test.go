@@ -19,6 +19,7 @@ type leaseHelper struct {
 }
 
 func (h *leaseHelper) State(context.Context) (*container.State, error) { return &h.state, nil }
+
 func (h *leaseHelper) Logs(context.Context) (io.ReadCloser, error) {
 	return io.NopCloser(strings.NewReader("PermissionError: cannot create lease")), nil
 }

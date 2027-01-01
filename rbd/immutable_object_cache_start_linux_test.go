@@ -32,6 +32,7 @@ func newCacheShellFixture(t *testing.T) cacheShellFixture {
 	f.cleanTestAlias(t)
 	return f
 }
+
 func (f cacheShellFixture) cleanTestAlias(t *testing.T) {
 	t.Helper()
 	alias := filepath.Dir(f.privateSocket())

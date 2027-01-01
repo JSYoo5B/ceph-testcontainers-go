@@ -3,11 +3,11 @@ package fault
 import (
 	"context"
 	"errors"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 	"github.com/testcontainers/testcontainers-go"
 )
 
@@ -24,13 +24,16 @@ func newDelayTestCluster(backend netemBackend, osd testcontainers.Container, hos
 	testhelper.TestSetNetworkRemoved(c, true) // synthetic bridge; no Docker removal
 	return &delayTestCluster{Container: c, backend: backend}
 }
+
 func (c *delayTestCluster) ApplyNetworkProfile(ctx context.Context, target testcontainers.Container, delay NetworkProfile) (*NetworkProfileLease, error) {
 	return temporaryNetworkProfile(ctx, c.Container, target, delay, c.backend)
 }
+
 func (c *delayTestCluster) faultsOf(kind faulthook.Kind) (result map[string]any) {
 	faulthook.WithTopologyNoContext(c.Container, func() { result = testhelper.TestFaults(c.Container, kind) })
 	return result
 }
+
 func nativeTerminated() error { native, _ := faulthook.Terminated(); return native }
 
 var categories = []error{ceph.ErrInvalidRequest, ceph.ErrUnsupported, ceph.ErrImageCapability, ceph.ErrEnvironmentUnavailable, ceph.ErrNativeFailure}
@@ -43,6 +46,7 @@ func classifiedError(err error) bool {
 	}
 	return false
 }
+
 func trackInterruption(c *ceph.Container, key string, link *NetworkInterruption) {
 	faulthook.WithTopologyNoContext(c, func() {
 		token, _, err := faulthook.Reserve(context.Background(), c, faulthook.NetworkInterruption, key)

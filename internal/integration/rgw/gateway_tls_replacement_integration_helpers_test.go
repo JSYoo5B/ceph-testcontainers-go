@@ -6,7 +6,6 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
-	tcexec "github.com/testcontainers/testcontainers-go/exec"
 	"io"
 	"net"
 	"net/http"
@@ -14,11 +13,12 @@ import (
 	"testing"
 	"time"
 
-	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/account"
 	"github.com/testcontainers/testcontainers-go"
+	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
 
 // testRGWTLSReplacement replaces the certificate of a native TLS gateway
@@ -267,6 +267,7 @@ func (c *lostTLSReply) Exec(ctx context.Context, args []string, opts ...tcexec.P
 	}
 	return code, out, err
 }
+
 func (c *lostTLSReply) Stop(ctx context.Context, grace *time.Duration) error {
 	if err := c.Container.Stop(ctx, grace); err != nil {
 		return err

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 )
 
 // heldRecoveryFor is how long recovery must make no progress to count as held.

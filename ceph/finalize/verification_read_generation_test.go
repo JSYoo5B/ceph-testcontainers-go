@@ -31,6 +31,7 @@ func (d *generationBoundaryDocker) restart() {
 	c.startedAt = verifyStart.Add(2 * time.Minute).Format(time.RFC3339Nano)
 	c.restarts++
 }
+
 func (d *generationBoundaryDocker) ContainerInspect(ctx context.Context, id string, opts mobycl.ContainerInspectOptions) (mobycl.ContainerInspectResult, error) {
 	if id == "osd0" && !d.fired {
 		if d.boundary == "baseline-crash" && d.inspected || d.boundary == "after-log-before-confirmation" && d.logsRead {
@@ -40,6 +41,7 @@ func (d *generationBoundaryDocker) ContainerInspect(ctx context.Context, id stri
 	}
 	return d.fakeVerifyDocker.ContainerInspect(ctx, id, opts)
 }
+
 func (d *generationBoundaryDocker) ContainerLogs(ctx context.Context, id string, opts mobycl.ContainerLogsOptions) (mobycl.ContainerLogsResult, error) {
 	if id == "osd0" && d.boundary == "before-log" && !d.fired {
 		d.restart()

@@ -3,12 +3,13 @@ package imageexec
 import (
 	"context"
 	"errors"
-	"github.com/moby/moby/api/types/container"
 	"io"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/moby/moby/api/types/container"
 )
 
 func TestMissingExecutableRequiresRuntimeExecEvidence(t *testing.T) {
@@ -40,6 +41,7 @@ type initContainer struct {
 func (c initContainer) Inspect(context.Context) (*container.InspectResponse, error) {
 	return &container.InspectResponse{State: c.state}, c.failure
 }
+
 func (c initContainer) Logs(context.Context) (io.ReadCloser, error) {
 	return io.NopCloser(strings.NewReader(c.text)), c.failure
 }
@@ -93,6 +95,7 @@ func (c *initTransition) Inspect(context.Context) (*container.InspectResponse, e
 	}
 	return &container.InspectResponse{State: c.states[index]}, nil
 }
+
 func (c *initTransition) Logs(context.Context) (io.ReadCloser, error) {
 	index := min(c.logReads, len(c.texts)-1)
 	c.logReads++

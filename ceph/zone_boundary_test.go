@@ -468,6 +468,7 @@ func (c *zoneImageContainer) Exec(_ context.Context, args []string, _ ...tcexec.
 	c.argv = slices.Clone(args)
 	return c.code, multiplexed(stdcopy.Stdout, c.output), c.failure
 }
+
 func (*zoneImageContainer) Inspect(context.Context) (*container.InspectResponse, error) {
 	return &container.InspectResponse{State: &container.State{Running: true}}, nil
 }

@@ -3,7 +3,6 @@ package override
 import (
 	"context"
 	"errors"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 	"slices"
 	"strings"
 	"testing"
@@ -12,6 +11,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/overridehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 )
 
 // refusedMGR reports whether h is the non-nil handle of a call that changed
@@ -321,6 +321,7 @@ func TestOverrideMGRModuleCancellationKeepsAppliedHandleWithFreshReadback(t *tes
 		}
 	}
 }
+
 func TestSetMGRModuleNilClusterReturnsNotAppliedHandle(t *testing.T) {
 	handle, err := SetMGRModule(t.Context(), nil, "mirroring", true)
 	var op *ceph.OperationError

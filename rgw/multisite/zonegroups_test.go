@@ -16,7 +16,6 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/internal/gwtest"
-
 	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/api/types/container"
 	"github.com/testcontainers/testcontainers-go"
@@ -124,11 +123,13 @@ func (c *rgwLifecycleContainer) Exec(_ context.Context, args []string, _ ...tcex
 func (c *rgwLifecycleContainer) State(context.Context) (*container.State, error) {
 	return &container.State{Running: c.running, StartedAt: fmt.Sprintf("generation-%d", c.generation)}, nil
 }
+
 func (c *rgwLifecycleContainer) Stop(context.Context, *time.Duration) error {
 	c.stops++
 	c.running = false
 	return nil
 }
+
 func (c *rgwLifecycleContainer) Start(context.Context) error {
 	c.starts++
 	if c.startError != nil {
@@ -140,6 +141,7 @@ func (c *rgwLifecycleContainer) Start(context.Context) error {
 	c.generation++
 	return nil
 }
+
 func (c *rgwLifecycleContainer) Terminate(context.Context, ...testcontainers.TerminateOption) error {
 	c.terminates++
 	if c.terminateError != nil {
@@ -205,6 +207,7 @@ func (c *rgwLifecycleCLI) Exec(ctx context.Context, args []string, opts ...tcexe
 	stream.WriteString(data)
 	return 0, bytes.NewReader(stream.Bytes()), nil
 }
+
 func (c *rgwLifecycleCLI) Terminate(context.Context, ...testcontainers.TerminateOption) error {
 	c.terminates++
 	if c.terminateError != nil {

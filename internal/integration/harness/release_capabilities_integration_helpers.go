@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 )
 
 // capabilityID names one behaviour that differs between Ceph releases. It is

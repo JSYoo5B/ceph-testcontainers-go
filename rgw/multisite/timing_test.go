@@ -51,6 +51,7 @@ func (c *timingGateway) Exec(ctx context.Context, args []string, _ ...tcexec.Pro
 	}
 	return clustertest.Reply(args, 0, []byte(out))
 }
+
 func (c *timingGateway) Terminate(context.Context, ...testcontainers.TerminateOption) error {
 	c.terminations++
 	return nil

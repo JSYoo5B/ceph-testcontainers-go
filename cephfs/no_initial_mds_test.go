@@ -14,13 +14,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
-
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/fstest"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/mdsmap"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
@@ -53,6 +52,7 @@ func newColdMDSFixture() (*ceph.Container, *coldMDSFixture) {
 	setServices(c, map[string]testcontainers.Container{})
 	return c, native
 }
+
 func (n *coldMDSFixture) Exec(_ context.Context, args []string, _ ...tcexec.ProcessOption) (int, io.Reader, error) {
 	n.mu.Lock()
 	command := strings.Join(args[3:], " ")
@@ -122,13 +122,16 @@ func (n *coldMDSFixture) Exec(_ context.Context, args []string, _ ...tcexec.Proc
 	binary.BigEndian.PutUint32(header[4:], uint32(len(output)))
 	return code, bytes.NewReader(append(header[:], []byte(output)...)), nil
 }
+
 func (n *coldMDSFixture) Terminate(context.Context, ...testcontainers.TerminateOption) error {
 	n.removes++
 	return nil
 }
+
 func (n *coldMDSFixture) target() map[string]any {
 	return n.native["filesystems"].([]any)[0].(map[string]any)["mdsmap"].(map[string]any)
 }
+
 func (n *coldMDSFixture) mutationCount() int {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -140,6 +143,7 @@ func (n *coldMDSFixture) mutationCount() int {
 	}
 	return count
 }
+
 func coldMDSTestJSON(value any) string {
 	data, err := json.Marshal(value)
 	if err != nil {
@@ -147,12 +151,15 @@ func coldMDSTestJSON(value any) string {
 	}
 	return string(data)
 }
+
 func coldMDSTestMap(name string, metadata, data int64) map[string]any {
 	return map[string]any{"fs_name": name, "max_mds": 1, "standby_count_wanted": 0, "metadata_pool": metadata, "data_pools": []int64{data}, "info": map[string]any{}, "up": map[string]any{}, "in": []int{}, "failed": []int{}, "damaged": []int{}, "stopped": []int{}, "flags_state": map[string]any{"joinable": true, "allow_standby_replay": false, "refuse_standby_for_another_fs": true}}
 }
+
 func coldMDSTestRow(name, state string, gid uint64, rank int, join int64) map[string]any {
 	return map[string]any{"name": name, "state": state, "gid": gid, "rank": rank, "join_fscid": join}
 }
+
 func coldMDSTestConstruct(t *testing.T, extra bool) (*Filesystem, *coldMDSFixture) {
 	t.Helper()
 	c, n := newColdMDSFixture()
@@ -436,6 +443,7 @@ func coldMDSTestGate(t *testing.T, lock, unlock func(), operation func(context.C
 	}
 	cleanup()
 }
+
 func TestNoInitialMDSRealAdmissionGatesAndCancellation(t *testing.T) {
 	for _, method := range []string{"constructor", "scale", "starter"} {
 		for _, gate := range []string{"setup", "owner", "control"} {
@@ -511,6 +519,7 @@ func coldMDSTestScaleWithService(ctx context.Context, fs *Filesystem, start func
 	defer filesystems(fs.base().Cluster()).setupMu.Unlock()
 	return fs.fleet().scaleColdMDS(ctx, 1, 0, func(ctx context.Context) error { return fs.fleet().startMDSWithService(ctx, start) })
 }
+
 func coldMDSTestService(t *testing.T, fs *Filesystem, n *coldMDSFixture, worker testcontainers.Container, serviceErr error, active bool) func(context.Context, string, string, ...testcontainers.ContainerCustomizer) (testcontainers.Container, error) {
 	t.Helper()
 	return func(_ context.Context, name, image string, opts ...testcontainers.ContainerCustomizer) (testcontainers.Container, error) {

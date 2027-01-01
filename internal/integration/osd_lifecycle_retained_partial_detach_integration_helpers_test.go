@@ -26,6 +26,7 @@ func (c *partialDetachContainer) Stop(ctx context.Context, timeout *time.Duratio
 	c.stops.Add(1)
 	return c.Container.Stop(ctx, timeout)
 }
+
 func (c *partialDetachContainer) Terminate(ctx context.Context, opts ...testcontainers.TerminateOption) error {
 	c.terminations.Add(1)
 	return c.Container.Terminate(ctx, opts...)
@@ -107,6 +108,7 @@ func partialDetachClock(t *testing.T, ctx context.Context, docker *mobycl.Client
 	}
 	return info.Info.SystemTime
 }
+
 func partialDetachEvents(t *testing.T, ctx context.Context, docker *mobycl.Client, owner, since, until string) map[string]int {
 	t.Helper()
 	stream := docker.Events(ctx, mobycl.EventsListOptions{Since: since, Until: until, Filters: make(mobycl.Filters).Add("type", "container").Add("event", "stop", "destroy", "create").Add("label", "org.testcontainers.ceph.cluster="+owner)})
