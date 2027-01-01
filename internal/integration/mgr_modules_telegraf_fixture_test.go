@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 )
 
 func TestInfluxLineParse(t *testing.T) {
@@ -208,6 +210,110 @@ read_tcp(Socket(line + b'\n', ConnectionResetError('peer reset')), '192.0.2.1')
 			if _, err := telegrafBatches([]telegrafRecord{got}); err == nil || !strings.Contains(err.Error(), want.err) {
 				t.Errorf("unit %d did not carry failure into the batch judge: %v", i, err)
 			}
+		}
+	}
+}
+
+func TestTelegrafHealthBaseline(t *testing.T) {
+	const (
+		tagged   = `[{"pool_name":".mgr","application_metadata":{"mgr":{}}},{"pool_name":"tg-probe","application_metadata":{"rados":{}}}]`
+		untagged = `[{"pool_name":".mgr","application_metadata":{}},{"pool_name":"tg-probe","application_metadata":{"rados":{}}}]`
+	)
+	health := func(codes ...string) ceph.HealthSnapshot {
+		snapshot := ceph.HealthSnapshot{Checks: map[string]ceph.HealthCheck{}}
+		for _, code := range codes {
+			check := ceph.HealthCheck{Severity: "HEALTH_WARN"}
+			if code == "POOL_APP_NOT_ENABLED" {
+				check.Details = []string{"application not enabled on pool '.mgr'"}
+			}
+			snapshot.Checks[code] = check
+		}
+		return snapshot
+	}
+	start := time.Unix(1000, 0)
+	observe := func(t *testing.T, b *telegrafHealthBaseline, after time.Duration, pools string, codes ...string) error {
+		t.Helper()
+		applications, err := decodePoolApplications([]byte(pools))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b.observe(start.Add(after), health(codes...), applications)
+	}
+	const redundancy, application = "POOL_NO_REDUNDANCY", "POOL_APP_NOT_ENABLED"
+
+	t.Run("setup warning clears", func(t *testing.T) {
+		var b telegrafHealthBaseline
+		for _, step := range []struct {
+			after time.Duration
+			pools string
+			codes []string
+		}{
+			{0, tagged, []string{redundancy}},
+			{5 * time.Second, tagged, []string{redundancy, application}},
+			{telegrafHealthHold, untagged, []string{redundancy}},
+			{telegrafHealthHold + time.Second, tagged, []string{redundancy}},
+			{2 * telegrafHealthHold, tagged, []string{redundancy}},
+		} {
+			if err := observe(t, &b, step.after, step.pools, step.codes...); err == nil {
+				t.Fatalf("baseline accepted after %v with %v", step.after, step.codes)
+			}
+		}
+		if err := observe(t, &b, 2*telegrafHealthHold+time.Second, tagged, redundancy); err != nil {
+			t.Fatal(err)
+		}
+		if err := b.unchanged(health(redundancy)); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("warning outlives the tag", func(t *testing.T) {
+		var b telegrafHealthBaseline
+		for _, step := range []struct {
+			after time.Duration
+			codes []string
+		}{
+			{0, []string{redundancy, application}},
+			{5 * time.Second, []string{redundancy, application}},
+			{telegrafHealthHold, []string{redundancy, application}},
+			{telegrafHealthHold + time.Second, []string{redundancy}},
+			{2 * telegrafHealthHold, []string{redundancy}},
+		} {
+			if err := observe(t, &b, step.after, tagged, step.codes...); err == nil {
+				t.Fatalf("baseline accepted after %v with %v", step.after, step.codes)
+			}
+		}
+		if err := observe(t, &b, 2*telegrafHealthHold+time.Second, tagged, redundancy); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("persistent warning names the pool", func(t *testing.T) {
+		var b telegrafHealthBaseline
+		for after := time.Duration(0); after <= 10*telegrafHealthHold; after += telegrafHealthHold {
+			err := observe(t, &b, after, untagged, redundancy, application)
+			if err == nil {
+				t.Fatalf("untagged pool accepted after %v", after)
+			}
+			for _, want := range []string{"application not enabled on pool '.mgr'", ".mgr=[]", "tg-probe=[rados]"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Fatalf("%q does not contain %q", err, want)
+				}
+			}
+		}
+	})
+	t.Run("outage changes health", func(t *testing.T) {
+		var b telegrafHealthBaseline
+		_ = observe(t, &b, 0, tagged, redundancy)
+		if err := observe(t, &b, telegrafHealthHold, tagged, redundancy); err != nil {
+			t.Fatal(err)
+		}
+		for _, codes := range [][]string{{redundancy, "MGR_MODULE_ERROR"}, {redundancy, application}, {}} {
+			if err := b.unchanged(health(codes...)); err == nil {
+				t.Fatalf("codes %v accepted as the baseline", codes)
+			}
+		}
+	})
+	for _, invalid := range []string{"{", `[{"pool_name":".mgr"}]`, `[{"application_metadata":{}}]`} {
+		if pools, err := decodePoolApplications([]byte(invalid)); err == nil {
+			t.Errorf("%s decoded as %v", invalid, pools)
 		}
 	}
 }
