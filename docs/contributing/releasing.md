@@ -273,7 +273,9 @@ The link and example checks below still apply.
    [Candidate failures](#candidate-failures).
 6. Confirm which [manual tests](testing.md#manual-tests) ran for the release.
    They are not part of the required checks; document their limits instead of
-   counting them as passes.
+   counting them as passes. Run the
+   [go-ceph consumer check](testing.md#go-ceph-consumer-check) on the candidate;
+   no CI job runs it.
 7. If the candidate changes, repeat candidate verification at the new SHA,
    including for a documentation-only change. Change the candidate only for a
    failure that blocks it.

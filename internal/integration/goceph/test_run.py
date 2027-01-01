@@ -1,4 +1,4 @@
-"""Test supplied-image admission and execution without calling Docker."""
+"""Test image selection, admission and execution without calling Docker."""
 
 import contextlib
 import importlib.util
@@ -48,22 +48,30 @@ class ExecutionTests(unittest.TestCase):
 
 
 class SuppliedImagesTests(unittest.TestCase):
-    def test_missing_image_inputs_fail_before_docker_or_output_creation(self):
-        for arguments in ([], ["--client-image", "client"], ["--runner-image", "runner"]):
-            with self.subTest(arguments=arguments), tempfile.TemporaryDirectory() as temporary:
+    def test_a_bad_release_fails_before_docker_or_output_creation(self):
+        for release in ("", "20.2", "v20.2.6", "20.2.6-client"):
+            with self.subTest(release=release), tempfile.TemporaryDirectory() as temporary:
                 output = Path(temporary) / "output"
-                stderr = io.StringIO()
-                with mock.patch.dict(os.environ, {}, clear=True), \
-                        mock.patch.object(runner.subprocess, "check_output") as capture, \
+                with mock.patch.object(runner.subprocess, "check_output") as capture, \
                         mock.patch.object(runner.subprocess, "Popen") as process, \
-                        contextlib.redirect_stderr(stderr):
+                        contextlib.redirect_stderr(io.StringIO()):
                     with self.assertRaises(SystemExit) as error:
-                        runner.main([*arguments, "--output-dir", str(output)])
+                        runner.main(["--release", release, "--output-dir", str(output)])
                 self.assertEqual(error.exception.code, 2)
-                self.assertIn("supply existing Linux client and runner images", stderr.getvalue())
                 self.assertFalse(output.exists())
                 capture.assert_not_called()
                 process.assert_not_called()
+
+    def test_the_images_follow_the_release_that_make_builds(self):
+        with mock.patch.dict(os.environ, {}, clear=True):
+            default = runner.parse_arguments([])
+            other = runner.parse_arguments(["--release", "19.2.8"])
+        self.assertEqual(default.client_image, "ceph-testcontainers-goceph:%s-client" % runner.tests.RELEASES[0])
+        self.assertEqual(other.runner_image, "ceph-testcontainers-goceph:19.2.8-runner")
+        made = subprocess.check_output(["make", "-n", "goceph-images", "goceph-linux", "RELEASE=19.2.8"],
+                                       cwd=Path(runner.__file__).parents[3], text=True)
+        for built in (other.client_image, other.runner_image, "CEPH_RELEASE=19.2.8", "--release 19.2.8"):
+            self.assertIn(built, made)
 
     def test_environment_images_and_cli_override(self):
         with mock.patch.dict(os.environ, {"CEPH_TEST_GOCEPH_CLIENT_IMAGE": "environment-client",
@@ -71,6 +79,22 @@ class SuppliedImagesTests(unittest.TestCase):
             arguments = runner.parse_arguments(["--client-image", "cli-client"])
         self.assertEqual(arguments.client_image, "cli-client")
         self.assertEqual(arguments.runner_image, "environment-runner")
+
+    def test_the_clusters_run_the_release_unless_the_caller_names_images(self):
+        roles = runner.tests.image_environment("19.2.8")
+        for given, want in (({}, roles), ({"CEPH_TEST_IMAGE": "mine"}, {"CEPH_TEST_IMAGE": "mine"})):
+            process = mock.Mock()
+            process.stdout = io.StringIO("")
+            process.wait.return_value = 1
+            with self.subTest(given=given), tempfile.TemporaryDirectory() as temporary, \
+                    mock.patch.dict(os.environ, given, clear=True), \
+                    mock.patch.object(runner.subprocess, "check_output", side_effect=self.capture), \
+                    mock.patch.object(runner.subprocess, "Popen", return_value=process) as launch, \
+                    contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                runner.main(["--release", "19.2.8", "--client-image", "client", "--runner-image", "runner",
+                             "--output-dir", str(Path(temporary) / "output")])
+                passed = dict(item.split("=", 1) for item in launch.call_args.args[0] if item.startswith("CEPH_TEST_"))
+                self.assertEqual({name: image for name, image in passed.items() if "GOCEPH" not in name}, want)
 
     def capture(self, command, **_):
         if command[1] == "info":
@@ -112,7 +136,6 @@ class SuppliedImagesTests(unittest.TestCase):
             self.assertIn("TESTCONTAINERS_SESSION_ID=" + report["session_id"], command)
             capture.assert_any_call(["docker", "ps", "-aq", "--no-trunc", "--filter",
                                      "label=org.testcontainers.sessionId=" + report["session_id"]], text=True)
-            self.assertEqual(report["image_builds"], 0)
             self.assertEqual(report["expected_go_ceph"], pinned)
             self.assertEqual(report["client_image"]["Id"], CLIENT_ID)
             self.assertEqual(report["runner_image"]["Id"], RUNNER_ID)

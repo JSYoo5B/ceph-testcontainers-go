@@ -1,0 +1,4 @@
+.git
+artifacts
+**/*.test
+**/__pycache__
