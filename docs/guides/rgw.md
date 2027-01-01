@@ -14,10 +14,6 @@ and an S3 user reads this package alone. Object operations belong
 to the S3 client under test; the package adds no S3 SDK. See
 [API purpose and purpose tags](api-purpose.md).
 
-```
-go get github.com/JSYoo5B/ceph-testcontainers-go/rgw
-```
-
 ## Order of use
 
 1. **Start a cluster with a gateway**: `rgw.Run(ctx, img,

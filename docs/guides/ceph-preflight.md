@@ -75,9 +75,9 @@ wrapper choice to the estimator and to startup. For example, with a
 Tentacle official split image set containing essential and client:
 
 ```go
-doc, err := config.Decode([]byte(`{"Version":1,"OSDs":{"Count":3},
+doc, err := config.Decode([]byte(`{"cephtestcontainers":"v1","Cluster":{"OSDCount":3,
   "OSDStorage":{"InMemory":3221225472,"BlockSize":805306368,"StartupBenchmark":"skip"},
-  "RBD":[{"Name":"data","PGNum":16}]}`))
+  "RBD":{"Pools":[{"Name":"data","PGNum":16}]}}}`))
 if err != nil {
 	return err
 }
@@ -94,7 +94,8 @@ report := preflight.EstimateStartup(input, b, "", opts...)
 
 The RBD selection replaces the wrapper default. The 16 requested PGs
 plus one for `.mgr` give the 4800/640 MiB example above. An empty RBD
-list suppresses the default pool. Empty CephFS and RGW lists fail decoding.
+Pools list suppresses the default pool. An empty Filesystems or Gateways
+list fails decoding.
 Go's zero-argument WithFilesystems and WithGateways select their defaults.
 Use Package "ceph" for no wrapper defaults, "cephfs" for one filesystem,
 or "rgw" for one gateway. Count normalized filesystem pools and the four

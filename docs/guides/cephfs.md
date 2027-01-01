@@ -13,10 +13,6 @@ principals restricted to one subvolume and directory pins in
 test; the package never mounts CephFS on the test host. See
 [API purpose and purpose tags](api-purpose.md).
 
-```
-go get github.com/JSYoo5B/ceph-testcontainers-go/cephfs
-```
-
 ## Order of use
 
 1. **Start a cluster with filesystems**: `cephfs.Run(ctx, img,
