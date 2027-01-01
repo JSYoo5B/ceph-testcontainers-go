@@ -36,6 +36,7 @@ import fcntl
 import json
 import os
 import re
+import select
 import signal
 import stat
 import subprocess
@@ -556,7 +557,7 @@ def unmap_record(rid, lockfd):
         emit(status="ok", outcome="inaccessible", detail="the owner record cannot be read")
     if "fs" in record:
         # The filesystem goes first: its mount holds the device open.
-        result = fs_release(record, engine_pid(), lockfd)
+        result = fs_release(record, engine_pid())
         if result["outcome"] != "released":
             emit(status="ok", **dict(result, detail="the filesystem mount on the device: " + result["detail"]))
         del record["fs"]
@@ -727,7 +728,8 @@ def private_mounts():
         raise OSError(ctypes.get_errno(), "make %s private" % MOUNTS)
 
 
-def unmount_child(engine, point, flags, lockfd, seconds):
+def unmount_child(engine, point, seconds):
+    # The child keeps the engine lock: an unmount that outlives this command still runs in the kernel.
     r, w = os.pipe()
     pid = os.fork()
     if pid == 0:
@@ -736,7 +738,7 @@ def unmount_child(engine, point, flags, lockfd, seconds):
         code = 0
         try:
             setns(engine, "mnt", CLONE_NEWNS)
-            if libc().umount2(point.encode(), flags) != 0:
+            if libc().umount2(point.encode(), 0) != 0:
                 code = ctypes.get_errno()
         except OSError as e:
             code = e.errno or errno.EIO
@@ -747,22 +749,34 @@ def unmount_child(engine, point, flags, lockfd, seconds):
 
 
 def wait_child(pid, r, seconds):
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        done, _ = os.waitpid(pid, os.WNOHANG)
-        if done:
+    """Waits for a forked child that writes one error number to the pipe r
+    and exits. Returns "exited" with that number, or EIO without one;
+    "timeout" when the child had to be killed after seconds; or "pending"
+    when it did not end within 10 seconds of the kill. Closes r."""
+    try:
+        deadline = time.monotonic() + seconds
+        # The pipe is readable once the child has answered or exited.
+        if select.select([r], [], [], max(0, seconds))[0]:
             data = os.read(r, 64).decode()
-            os.close(r)
-            return "exited", int(data) if data else errno.EIO
-        time.sleep(0.1)
-    os.kill(pid, signal.SIGKILL)
-    for _ in range(100):
+            if reap(pid, deadline):
+                return "exited", int(data) if data else errno.EIO
+        os.kill(pid, signal.SIGKILL)
+        return ("timeout" if reap(pid, time.monotonic() + 10) else "pending"), None
+    finally:
+        os.close(r)
+
+
+def reap(pid, deadline):
+    """Whether the child pid ended, and was reaped, before deadline."""
+    delay = 0.001
+    while True:
         done, _ = os.waitpid(pid, os.WNOHANG)
         if done:
-            os.close(r)
-            return "timeout", None
-        time.sleep(0.1)
-    return "pending", None
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(delay)
+        delay = min(2 * delay, 0.1)
 
 
 def remove_point(engine, point):
@@ -782,6 +796,7 @@ def remove_point(engine, point):
         os.close(r)
         code = 0
         try:
+            # The child gives the engine lock up: it is no kernel client command.
             if LOCK_FD is not None:
                 os.close(LOCK_FD)
             detach_stdio()
@@ -801,14 +816,14 @@ def remove_point(engine, point):
         point, POINT_SECONDS, " and was killed" if how == "timeout" else " and may still run")
 
 
-def cephfs_release(record, engine, lockfd):
+def cephfs_release(record, engine):
     try:
-        return mount_release(record["native"], record, engine, lockfd)
+        return mount_release(record["native"], record, engine)
     except Unreadable as e:
         return {"outcome": "inaccessible", "detail": "the mount's state cannot be read: %s" % e}
 
 
-def mount_release(native, record, engine, lockfd):
+def mount_release(native, record, engine):
     """Unmounts the confirmed mount native of record, never lazily, and
     confirms that no mount of its superblock is left."""
     state, _, held = mount_state(native, engine)
@@ -824,7 +839,7 @@ def mount_release(native, record, engine, lockfd):
         return {"outcome": "released", "detail": ("no mount of its superblock is left" if state == "absent" else "another mount sits at the point; it was left alone") + note}
     if held:
         return {"outcome": "retained", "detail": "consumers still hold the mount; release them first", "holders": held}
-    how, code = unmount_child(engine, point, 0, lockfd, bound(record))
+    how, code = unmount_child(engine, point, bound(record))
     if how == "pending":
         return {"outcome": "pending", "detail": "the unmount did not end after it was killed; it may still run in the kernel"}
     after, _, held = mount_state(native, engine)
@@ -906,7 +921,7 @@ ELSEWHERE = ("the record's point is empty, but a mount matching its intent that 
 
 
 def cmd_mount(rid, spec, lock_seconds, seconds):
-    lockfd = lock(lock_seconds, rid)
+    lock(lock_seconds, rid)
     conflicts = [r for r in classify(records(), engine=None) if r["outcome"] in UNRESOLVED and r["id"] != rid]
     if conflicts:
         refuse("conflict", "unresolved kernel client resources of an earlier owner; recover them first", resources=conflicts)
@@ -942,6 +957,7 @@ def cmd_mount(rid, spec, lock_seconds, seconds):
         spec["user"], secret, spec["filesystem"], spec["fsid"], max(1, int(seconds)), max(1, int(seconds)))
     if spec.get("recover_session") in ("no", "clean"):
         options += ",recover_session=" + spec["recover_session"]
+    # The child keeps the engine lock: a mount that outlives this command still runs in the kernel.
     r, w = os.pipe()
     pid = os.fork()
     if pid == 0:
@@ -984,14 +1000,14 @@ def cmd_mount(rid, spec, lock_seconds, seconds):
 
 
 def cmd_umount(rid, lock_seconds):
-    lockfd = lock(lock_seconds, rid)
+    lock(lock_seconds, rid)
     try:
-        umount_record(rid, lockfd)
+        umount_record(rid)
     except Unreadable as e:
         emit(status="ok", outcome="inaccessible", detail="the mount's state cannot be read: %s" % e)
 
 
-def umount_record(rid, lockfd):
+def umount_record(rid):
     record = load(rid)
     if record is None:
         emit(status="ok", outcome="released", detail="no record")
@@ -1010,7 +1026,7 @@ def umount_record(rid, lockfd):
             emit(status="ok", outcome="ambiguous", detail=ELSEWHERE, candidates=[entry])
         record["native"], record["phase"] = dict(entry, point=record["point"], hostname=record["spec"].get("hostname", "")), "confirmed"
         save(record)
-    result = cephfs_release(record, engine, lockfd)
+    result = cephfs_release(record, engine)
     if result["outcome"] == "released":
         retire(record)
     emit(status="ok", **result)
@@ -1255,7 +1271,7 @@ def fs_mapping(record):
     return rbd_state(record)[0]
 
 
-def fs_release(record, engine, lockfd):
+def fs_release(record, engine):
     """Releases the filesystem mount of a kernel RBD record."""
     fs = record["fs"]
     try:
@@ -1275,7 +1291,7 @@ def fs_release(record, engine, lockfd):
                 return {"outcome": "ambiguous", "detail": FS_ELSEWHERE}
             fs["native"], fs["phase"] = dict(entry, point=fs["point"], uuid=fs.get("uuid", "")), "confirmed"
             save(record)
-        return mount_release(fs["native"], record, engine, lockfd)
+        return mount_release(fs["native"], record, engine)
     except Unreadable as e:
         return {"outcome": "inaccessible", "detail": "the filesystem mount's state cannot be read: %s" % e}
 
@@ -1285,7 +1301,7 @@ def cmd_fsmount(rid, spec, lock_seconds):
     mount point in the engine daemon's mount namespace. It never formats:
     a device without the expected superblock, or with another UUID than the one
     spec expects, is refused before the mount."""
-    lockfd = lock(lock_seconds, rid)
+    lock(lock_seconds, rid)
     record, current = present_mapping(rid)
     if "fs" in record:
         refuse("invalid", "the device already has a filesystem mount")
@@ -1308,6 +1324,7 @@ def cmd_fsmount(rid, spec, lock_seconds):
     if kind == "btrfs":
         options = b"subvolid=5"
     flags = MS_RDONLY if current.get("read_only") else 0
+    # The child keeps the engine lock: a mount that outlives this command still runs in the kernel.
     r, w = os.pipe()
     pid = os.fork()
     if pid == 0:
@@ -1360,13 +1377,13 @@ def cmd_fsmount(rid, spec, lock_seconds):
 def cmd_fsumount(rid, lock_seconds):
     """Unmounts the filesystem of the record's device and keeps the
     mapping."""
-    lockfd = lock(lock_seconds, rid)
+    lock(lock_seconds, rid)
     record = load(rid)
     if record and record.get("invalid"):
         emit(status="ok", outcome="inaccessible", detail="the owner record cannot be read")
     if record is None or "fs" not in record:
         emit(status="ok", outcome="released", detail="no filesystem mount")
-    result = fs_release(record, engine_pid(), lockfd)
+    result = fs_release(record, engine_pid())
     if result["outcome"] == "released":
         del record["fs"]
         save(record)
@@ -1514,13 +1531,13 @@ def cmd_recover(lock_seconds):
             if record.get("phase") != "confirmed":
                 record["native"], record["phase"] = verdict["native"], "confirmed"
                 save(record)
-            result = cephfs_release(record, engine, lockfd)
+            result = cephfs_release(record, engine)
         else:
             if "fs" in record:
                 # The filesystem first: its mount holds the device open.
                 if engine is None:
                     engine = engine_pid()
-                result = fs_release(record, engine, lockfd)
+                result = fs_release(record, engine)
                 if result["outcome"] != "released":
                     out.append(dict(verdict, action="release", **result))
                     continue
