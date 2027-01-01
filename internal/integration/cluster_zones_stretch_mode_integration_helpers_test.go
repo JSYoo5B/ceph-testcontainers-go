@@ -256,12 +256,11 @@ func changeStretchMonitors(t *testing.T, ctx context.Context, c *ceph.Container,
 	if err != nil {
 		t.Fatal(err)
 	}
-	waitStretchReady(t, ctx, o)
-	checkStretchQuorum(t, ctx, c, o, "abcd")
 	mons, err := c.Monitors(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
+	settleStretchMonitors(t, ctx, c, o, "adding mon.d", mons)
 	byName := map[string]*ceph.MonitorContainer{}
 	for _, m := range mons {
 		byName[m.DaemonName] = m
@@ -269,68 +268,111 @@ func changeStretchMonitors(t *testing.T, ctx context.Context, c *ceph.Container,
 	if err := byName["a"].Remove(ctx); err != nil {
 		t.Fatal(err)
 	}
-	waitStretchReady(t, ctx, o)
-	epoch = checkStretchQuorum(t, ctx, c, o, "bcd")
+	remaining := []*ceph.MonitorContainer{byName["b"], byName["c"], d}
+	epoch = settleStretchMonitors(t, ctx, c, o, "removing mon.a", remaining)
+	started := stretchMonitorStarts(t, ctx, remaining)
 	for _, m := range []*ceph.MonitorContainer{byName["c"], d} {
 		requireStretchRefusal(t, m.Remove(ctx))
-		state, err := m.State(ctx)
-		if err != nil || !state.Running || checkStretchQuorum(t, ctx, c, o, "bcd") != epoch {
-			t.Fatalf("refusal changed MON %s: %v", m.DaemonName, err)
+		// An election can start on its own, so read the monmap and the
+		// containers here, which only an accepted removal would change.
+		if err := stretchLocations(stretchInventory(t, ctx, c, "mon", "dump"), epoch, []string{"b", "c", "d"}); err != nil {
+			t.Fatalf("after refused removal of mon.%s: %v", m.DaemonName, err)
+		}
+		if got := stretchMonitorStarts(t, ctx, remaining); !maps.Equal(got, started) {
+			t.Fatalf("refused removal of mon.%s changed MON start times: %v -> %v", m.DaemonName, started, got)
 		}
 	}
 	b, err := byName["b"].Replace(ctx)
-	defer func() {
-		if t.Failed() && b != nil && b.Container != nil {
-			diag, stop := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-			defer stop()
-			local, err := b.LocalStatus(diag)
-			if err != nil {
-				t.Logf("replacement mon.b local status unavailable: %T", err)
-				return
-			}
-			t.Logf("replacement mon.b state=%s election=%d monmap=%d members=%v quorum=%v",
-				local.State, local.ElectionEpoch, local.MonMapEpoch, local.Members, local.QuorumNames)
-		}
-	}()
 	if err != nil {
+		logStretchMonitors(t, ctx, "replacing mon.b", []*ceph.MonitorContainer{b})
 		t.Fatal(err)
 	}
-	phase, cancel := context.WithTimeout(ctx, 3*time.Minute)
-	defer cancel()
-	err = waitStretchReplacement(t, phase, o.QuorumStatus, func() []byte {
-		waitStretchReady(t, phase, o)
-		return stretchInventory(t, phase, c, "mon", "dump")
-	})
-	if err != nil {
-		t.Fatalf("waiting for b,c,d after replacing mon.b: %v", err)
+	settleStretchMonitors(t, ctx, c, o, "replacing mon.b", []*ceph.MonitorContainer{b, byName["c"], d})
+}
+
+func stretchMonitorStarts(t *testing.T, ctx context.Context, mons []*ceph.MonitorContainer) map[string]string {
+	t.Helper()
+	starts := map[string]string{}
+	for _, m := range mons {
+		state, err := m.State(ctx)
+		if err != nil || !state.Running {
+			t.Fatalf("mon.%s is not running: %v", m.DaemonName, err)
+		}
+		starts[m.DaemonName] = state.StartedAt
+	}
+	return starts
+}
+
+func logStretchMonitors(t *testing.T, ctx context.Context, phase string, mons []*ceph.MonitorContainer) {
+	t.Helper()
+	for _, m := range mons {
+		if m == nil || m.Container == nil {
+			continue
+		}
+		diag, stop := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		local, err := m.LocalStatus(diag)
+		stop()
+		if err != nil {
+			t.Logf("after %s: mon.%s local status unavailable: %T", phase, m.DaemonName, err)
+			continue
+		}
+		t.Logf("after %s: mon.%s state=%s election=%d monmap=%d members=%v quorum=%v", phase, m.DaemonName,
+			local.State, local.ElectionEpoch, local.MonMapEpoch, local.Members, local.QuorumNames)
 	}
 }
 
-// Replace can observe b in a partial quorum. Require the full quorum on both
-// sides of the readiness checks in one election, without replaying Replace.
-func waitStretchReplacement(t *testing.T, ctx context.Context, read func(context.Context) (ceph.QuorumStatus, error), readyAndDump func() []byte) error {
+// settleStretchMonitors waits until exactly mons form the monmap and the
+// quorum of a ready cluster, and returns the epoch of that monmap. On failure
+// it logs what each of them reports locally.
+func settleStretchMonitors(t *testing.T, parent context.Context, c *ceph.Container, o *ceph.Observer, phase string, mons []*ceph.MonitorContainer) uint64 {
 	t.Helper()
-	names := []string{"b", "c", "d"}
+	defer func() {
+		if t.Failed() {
+			logStretchMonitors(t, parent, phase, mons)
+		}
+	}()
+	ctx, cancel := context.WithTimeout(parent, 3*time.Minute)
+	defer cancel()
+	var names []string
+	for _, m := range mons {
+		names = append(names, m.DaemonName)
+	}
+	epoch, err := waitStretchQuorum(t, ctx, phase, names, o.QuorumStatus, func() []byte {
+		waitStretchReady(t, ctx, o)
+		return stretchInventory(t, ctx, c, "mon", "dump")
+	})
+	if err != nil {
+		t.Fatalf("waiting for quorum %v after %s: %v", names, phase, err)
+	}
+	return epoch
+}
+
+// A membership change can return, and the cluster report ready, while a MON is
+// still electing. Require the full quorum on both sides of the readiness
+// checks in one election, without repeating the change.
+func waitStretchQuorum(t *testing.T, ctx context.Context, phase string, names []string, read func(context.Context) (ceph.QuorumStatus, error), readyAndDump func() []byte) (uint64, error) {
+	t.Helper()
 	want := expect.Monitors{Members: names, Quorum: names}
 	var last string
 	sample := func() (ceph.QuorumStatus, bool, error) {
 		q, err := read(ctx)
 		if err != nil {
-			return q, false, clusterutil.OperationError(ctx, "read replacement quorum", err)
+			return q, false, clusterutil.OperationError(ctx, "read stretch quorum", err)
 		}
 		got, err := want.Evaluate(q)
 		if err != nil {
-			return q, false, clusterutil.OperationError(ctx, "invalid replacement quorum", err)
+			return q, false, clusterutil.OperationError(ctx, "invalid stretch quorum", err)
 		}
 		summary := fmt.Sprintf("election=%d leader=%s monmap=%d quorum=%v mismatches=%v",
 			q.ElectionEpoch, q.Leader, q.MonMapEpoch, q.QuorumNames, got.Mismatches)
 		if summary != last {
-			t.Logf("after replacing mon.b: %s", summary)
+			t.Logf("after %s: %s", phase, summary)
 			last = summary
 		}
 		return q, got.Matched && q.ElectionEpoch != 0 && slices.Contains(names, q.Leader), nil
 	}
-	return clusterutil.Poll(ctx, func() (bool, error) {
+	var epoch uint64
+	err := clusterutil.Poll(ctx, func() (bool, error) {
 		before, full, err := sample()
 		if err != nil || !full {
 			return false, err
@@ -341,9 +383,11 @@ func waitStretchReplacement(t *testing.T, ctx context.Context, read func(context
 			before.MonMapEpoch != after.MonMapEpoch || before.MonMap.FSID != after.MonMap.FSID {
 			return false, err
 		}
-		err = stretchLocations(dump, after.MonMapEpoch, names)
+		epoch = after.MonMapEpoch
+		err = stretchLocations(dump, epoch, names)
 		return err == nil, err
 	})
+	return epoch, err
 }
 
 func changeStretchOSDs(t *testing.T, ctx context.Context, c *ceph.Container, o *ceph.Observer) {
