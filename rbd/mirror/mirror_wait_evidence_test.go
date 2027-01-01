@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 
@@ -58,10 +59,8 @@ func TestEndedWaitsNameTheLastFailedRead(t *testing.T) {
 				h := newNamespaceImageHarness(t, 1)
 				view := namespaceBindingMustBind(t, h.receiverHarness, "ns-c", "ns-d")
 				ctx := clustertest.NewSignalDeadline(t.Context())
-				failed := false
 				if tc.daemon {
 					h.daemons[0].statusErr = errors.New(private)
-					h.daemons[0].hook = func(context.Context, int) { failed = true }
 				} else {
 					client := h.source
 					if tc.site == "destination" {
@@ -71,25 +70,22 @@ func TestEndedWaitsNameTheLastFailedRead(t *testing.T) {
 						if !tc.fails(args) {
 							return nil
 						}
-						failed = true
 						return errors.New(private)
 					}
 				}
-				// The next attempt is cut at its first read.
-				first := true
+				// The wait sleeps after the failed attempt. The next one is cut at
+				// its first read.
+				var second atomic.Bool
 				h.source.hook = func(context.Context, []string) {
-					if failed && !first {
+					if second.Load() {
 						ctx.Expire()
 					}
 				}
-				released := make(chan struct{})
 				go func() {
-					defer close(released)
 					synctest.Wait()
-					h.change(func() { first = false })
+					second.Store(true)
 				}()
 				err := tc.wait(ctx, h, view)
-				<-released
 				if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, ceph.ErrEnvironmentUnavailable) || IsObservationGuard(err) {
 					t.Fatalf("lost a cause: %v", err)
 				}
