@@ -1,15 +1,20 @@
 package ceph
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
-	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
@@ -26,11 +31,17 @@ type retainedControl struct {
 	*osdLifecycleControl
 	fsid, key string
 	keyReads  int
+	// served, when set, receives every ceph command line.
+	served func(command string)
 }
 
 func (control *retainedControl) Exec(ctx context.Context, args []string, opts ...tcexec.ProcessOption) (int, io.Reader, error) {
 	if len(args) >= 4 && args[0] == "ceph" {
-		switch strings.Join(args[3:], " ") {
+		line := strings.Join(args[3:], " ")
+		if control.served != nil {
+			control.served(line)
+		}
+		switch line {
 		case "fsid":
 			return 0, noInitialOSDStream(control.fsid + "\n"), nil
 		case "auth get-key osd.3":
@@ -41,41 +52,63 @@ func (control *retainedControl) Exec(ctx context.Context, args []string, opts ..
 	return control.osdLifecycleControl.Exec(ctx, args, opts...)
 }
 
-// retainedHelper is the volume helper over a store of files. It records
-// every command, so that a test can prove that nothing was written.
+// retainedHelper is the volume helper over a store in a local directory: it
+// runs the production read script there with the local python3. It records
+// every command, so that a test can count the reads and prove that nothing was
+// written.
 type retainedHelper struct {
 	osdMemoryContainerFake
-	files map[string]string
-	links map[string]bool
-	block string
+	t     *testing.T
+	store string
 }
 
-func (h *retainedHelper) Exec(_ context.Context, args []string, _ ...tcexec.ProcessOption) (int, io.Reader, error) {
+func (h *retainedHelper) Exec(ctx context.Context, args []string, _ ...tcexec.ProcessOption) (int, io.Reader, error) {
 	h.commands = append(h.commands, slices.Clone(args))
-	exit := func(ok bool) (int, io.Reader, error) {
-		if ok {
-			return 0, noInitialOSDStream(""), nil
-		}
-		return 1, noInitialOSDStream(""), nil
+	if !isStoreRead(args) {
+		return 0, nil, errors.New("unexpected retained-store command " + strings.Join(args, " "))
 	}
-	switch {
-	case len(args) == 3 && args[0] == "test" && args[1] == "-d":
-		return exit(slices.ContainsFunc(slices.Collect(maps.Keys(h.files)), func(path string) bool { return strings.HasPrefix(path, args[2]+"/") }))
-	case len(args) == 3 && args[0] == "test" && args[1] == "-f":
-		_, ok := h.files[args[2]]
-		return exit(ok)
-	case len(args) == 4 && slices.Equal(args[:3], []string{"test", "!", "-L"}):
-		return exit(!h.links[args[3]])
-	case len(args) == 3 && args[0] == "cat" && args[1] == "--":
-		content, ok := h.files[args[2]]
-		if !ok {
-			return 1, noInitialOSDStream(""), nil
-		}
-		return 0, noInitialOSDStream(content), nil
-	case len(args) == 5 && args[0] == "stat" && args[4] == retainedStoreDir+"/block":
-		return 0, noInitialOSDStream(h.block + "\n"), nil
+	if err := ctx.Err(); err != nil {
+		return 0, nil, err
 	}
-	return 0, nil, errors.New("unexpected retained-store command " + strings.Join(args, " "))
+	var stdout, stderr bytes.Buffer
+	run := exec.CommandContext(ctx, args[0], append(slices.Clone(args[1:len(args)-1]), h.store)...)
+	run.Stdout, run.Stderr = &stdout, &stderr
+	err := run.Run()
+	var exit *exec.ExitError
+	if err != nil && !errors.As(err, &exit) {
+		return 0, nil, err
+	}
+	return run.ProcessState.ExitCode(), io.MultiReader(multiplexed(stdcopy.Stdout, stdout.String()), multiplexed(stdcopy.Stderr, stderr.String())), nil
+}
+
+// isStoreRead reports whether args is the one command that reads the store.
+func isStoreRead(args []string) bool {
+	return slices.Equal(args, []string{"python3", "-I", "-c", osdRetainedStoreScript, retainedStoreDir})
+}
+
+func (h *retainedHelper) path(name string) string { return filepath.Join(h.store, name) }
+
+func (h *retainedHelper) write(name, content string) {
+	h.t.Helper()
+	if err := os.WriteFile(h.path(name), []byte(content), 0o600); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+// hide moves one file of the store away and returns a function that puts the
+// same inode back. Another file that is created meanwhile has another inode.
+func (h *retainedHelper) hide(name string) (restore func()) {
+	h.t.Helper()
+	hidden := h.store + "." + name
+	if err := os.Rename(h.path(name), hidden); err != nil {
+		h.t.Fatal(err)
+	}
+	return func() {
+		h.t.Helper()
+		if err := errors.Join(os.RemoveAll(h.path(name)), os.Rename(hidden, h.path(name))); err != nil {
+			h.t.Fatal(err)
+		}
+	}
 }
 
 // retainedCandidate is a reopened OSD container: its start brings osd.3 up.
@@ -103,12 +136,16 @@ func newRetainedFixture(t *testing.T) *retainedFixture {
 	cluster.settings.startupTimeout = 5 * time.Second
 	cluster.settings.osdVolumeStorage = true
 	storage, _, _ := osdVolumeFixture()
-	helper := &retainedHelper{osdMemoryContainerFake: osdMemoryContainerFake{running: true, startedAt: "synthetic-start"}, links: map[string]bool{},
-		block: "4242:1073741824", files: map[string]string{
-			retainedStoreDir + "/ready": "", retainedStoreDir + "/whoami": "3\n", retainedStoreDir + "/fsid": osdLifecycleUUID + "\n",
-			retainedStoreDir + "/ceph_fsid": retainedClusterFSID + "\n", retainedStoreDir + "/keyring": "[osd.3]\n\tkey = " + retainedKey + "\n",
-			retainedStoreDir + "/block": "",
-		}}
+	helper := &retainedHelper{osdMemoryContainerFake: osdMemoryContainerFake{running: true, startedAt: "synthetic-start"}, t: t, store: filepath.Join(t.TempDir(), "ceph-3")}
+	if err := os.Mkdir(helper.store, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string]string{
+		"ready": "", "whoami": "3\n", "fsid": osdLifecycleUUID + "\n", "ceph_fsid": retainedClusterFSID + "\n",
+		"keyring": "[osd.3]\n\tkey = " + retainedKey + "\n", "block": "synthetic block",
+	} {
+		helper.write(name, content)
+	}
 	storage.helper, storage.helperStarted = helper, helper.startedAt
 	cluster.fleet.stores.volume = storage
 	f := &retainedFixture{cluster: cluster, control: control, daemon: daemon, helper: helper}
@@ -132,7 +169,7 @@ func newRetainedFixture(t *testing.T) *retainedFixture {
 func (f *retainedFixture) helperWrites() [][]string {
 	var writes [][]string
 	for _, args := range f.helper.commands {
-		if args[0] != "test" && args[0] != "cat" && args[0] != "stat" {
+		if !isStoreRead(args) {
 			writes = append(writes, args)
 		}
 	}
@@ -219,25 +256,34 @@ func TestReopenRefusesChangedStoreOrRegistrationBeforeAnyWrite(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			files, native := f.helper.files, f.control.native
-			saved := maps.Clone(files)
-			savedState, savedKey, savedFSID, savedBlock := native[3], f.control.key, f.control.fsid, f.helper.block
+			native := f.control.native
+			savedState, savedKey, savedFSID := native[3], f.control.key, f.control.fsid
+			restoreStore := func() {}
+			replace := func(name, content string) {
+				restoreStore = f.helper.hide(name)
+				f.helper.write(name, content)
+			}
+			names := ""
 			ctx := t.Context()
 			switch scenario {
 			case "keyring":
-				files[retainedStoreDir+"/keyring"] = "[osd.3]\n\tkey = AQDother==\n"
+				replace("keyring", "[osd.3]\n\tkey = AQDother==\n")
 			case "osd uuid":
-				files[retainedStoreDir+"/fsid"] = osdLifecycleForeignUUID
+				replace("fsid", osdLifecycleForeignUUID)
 			case "whoami":
-				files[retainedStoreDir+"/whoami"] = "9"
+				replace("whoami", "9")
 			case "cluster fsid":
-				files[retainedStoreDir+"/ceph_fsid"] = osdLifecycleForeignUUID
+				replace("ceph_fsid", osdLifecycleForeignUUID)
 			case "block":
-				f.helper.block = "4243:1073741824"
+				// The same bytes in another inode.
+				replace("block", "synthetic block")
 			case "symlink":
-				f.helper.links[retainedStoreDir+"/block"] = true
+				restoreStore, names = f.helper.hide("block"), "store lacks a regular block"
+				if err := os.Symlink(f.helper.store+".block", f.helper.path("block")); err != nil {
+					t.Fatal(err)
+				}
 			case "ready":
-				delete(files, retainedStoreDir+"/ready")
+				restoreStore, names = f.helper.hide("ready"), "store lacks a regular ready"
 			case "registration missing":
 				delete(native, 3)
 			case "registration foreign":
@@ -257,13 +303,13 @@ func TestReopenRefusesChangedStoreOrRegistrationBeforeAnyWrite(t *testing.T) {
 				cancel()
 				ctx = canceled
 			}
-			if osd, err := detached.Reopen(ctx); err == nil || osd != nil {
-				t.Fatalf("reopen admitted a changed %s: %v", scenario, osd)
+			if osd, err := detached.Reopen(ctx); err == nil || osd != nil || !strings.Contains(err.Error(), names) {
+				t.Fatalf("reopen with a changed %s: %v, %v", scenario, osd, err)
 			}
 			if f.runs != 0 || f.cluster.fleet.osdHandles.get(3) != nil || f.cluster.fleet.osdHandles.detachedOf(3) != detached || detached.reopened || len(f.helperWrites()) != 0 {
 				t.Fatalf("refusal changed state: runs=%d writes=%v", f.runs, f.helperWrites())
 			}
-			f.helper.files, f.helper.links, f.helper.block = saved, map[string]bool{}, savedBlock
+			restoreStore()
 			f.control.native[3], f.control.key, f.control.fsid = savedState, savedKey, savedFSID
 			if _, err := detached.Reopen(t.Context()); err != nil {
 				t.Fatal("reopen after the refusal was resolved:", err)
@@ -345,14 +391,14 @@ func TestPartialDetachStaysOwnedAndResumes(t *testing.T) {
 	})
 	t.Run("store unreadable after removal", func(t *testing.T) {
 		f := newRetainedFixture(t)
-		f.helper.files[retainedStoreDir+"/whoami"] = "9"
+		f.helper.write("whoami", "9")
 		if _, err := osdHandle(t, t.Context(), f.cluster, 3).Detach(t.Context()); err == nil || !strings.Contains(err.Error(), "holds osd.9") {
 			t.Fatal("foreign store detached:", err)
 		}
 		if osd := f.cluster.fleet.osdHandles.get(3); osd == nil || !osd.detachRemoved || f.cluster.fleet.osdHandles.detachedOf(3) != nil {
 			t.Fatal("removed container's OSD was not kept for retry")
 		}
-		f.helper.files[retainedStoreDir+"/whoami"] = "3"
+		f.helper.write("whoami", "3")
 		if _, err := osdHandle(t, t.Context(), f.cluster, 3).Detach(t.Context()); err != nil {
 			t.Fatal(err)
 		}
@@ -405,5 +451,148 @@ func TestFailedReopenKeepsTheCandidateOwned(t *testing.T) {
 	}
 	if _, err := detached.Reopen(t.Context()); err == nil || f.runs != 1 {
 		t.Fatal("a consumed detached OSD was replayed:", err)
+	}
+}
+
+// The script refuses everything but a directory of regular files, and its
+// error names the file. Values reach the caller byte for byte.
+func TestRetainedStoreReadsOnlyRegularFiles(t *testing.T) {
+	f := newRetainedFixture(t)
+	read := func() (osdStoreIdentity, error) { return f.cluster.fleet.stores.retainedStore(t.Context(), 3) }
+	refused := func(what, want string) {
+		t.Helper()
+		store, err := read()
+		if !errors.Is(err, ErrNativeFailure) || !strings.Contains(err.Error(), want) || store != (osdStoreIdentity{}) {
+			t.Fatalf("%s: %v", what, err)
+		}
+	}
+	for _, name := range []string{"ready", "whoami", "fsid", "ceph_fsid", "keyring", "block"} {
+		want := "store lacks a regular " + name
+		restore := f.helper.hide(name)
+		refused("missing "+name, want)
+		if err := os.Symlink(f.helper.store+"."+name, f.helper.path(name)); err != nil {
+			t.Fatal(err)
+		}
+		refused("symbolic link "+name, want)
+		if err := errors.Join(os.Remove(f.helper.path(name)), os.Mkdir(f.helper.path(name), 0o700)); err != nil {
+			t.Fatal(err)
+		}
+		refused("directory "+name, want)
+		restore()
+	}
+	keyring := "# \xff\xfe\r\n[osd.3]\n\tkey = " + retainedKey + "\n"
+	f.helper.write("keyring", keyring)
+	store, err := read()
+	if err != nil || store.whoami != "3\n" || store.osdUUID != osdLifecycleUUID+"\n" || store.clusterFSID != retainedClusterFSID+"\n" || store.keyring != keyring {
+		t.Fatalf("store values changed: %v", err)
+	}
+	if inode, size, _ := strings.Cut(store.block, ":"); inode == "" || size != "15" {
+		t.Fatalf("block identity %q", store.block)
+	}
+	moved := f.helper.store + ".moved"
+	if err := os.Rename(f.helper.store, moved); err != nil {
+		t.Fatal(err)
+	}
+	refused("missing directory", "directory is missing or a symbolic link")
+	if err := os.Symlink(moved, f.helper.store); err != nil {
+		t.Fatal(err)
+	}
+	refused("linked directory", "directory is missing or a symbolic link")
+}
+
+// growingTool is an offline tool container that runs GrowBlock's command on
+// the local store, because its script names the mounted path /store.
+type growingTool struct {
+	osdMemoryContainerFake
+	t     *testing.T
+	block string
+}
+
+func (*growingTool) GetContainerID() string { return "offline-tool" }
+
+func (g *growingTool) Exec(_ context.Context, args []string, _ ...tcexec.ProcessOption) (int, io.Reader, error) {
+	size, err := strconv.ParseInt(args[len(args)-1], 10, 64)
+	if err != nil {
+		g.t.Fatalf("unexpected tool command %q", args)
+	}
+	if err := os.Truncate(g.block, size); err != nil {
+		g.t.Fatal(err)
+	}
+	return envelope(true, "", "", 0)
+}
+
+// Every operation reads the store only where a step may have changed it, and
+// each read is one command in the helper.
+func TestRetainedStoreOperationsReadTheStoreOnce(t *testing.T) {
+	f := newRetainedFixture(t)
+	f.cluster.fleet.stores.volume.helper = &checkpointHelper{retainedHelper: f.helper, restore: func() (int, error) { return 0, nil }}
+	served := map[string]int{}
+	f.control.served = func(command string) { served[command]++ }
+	var d *DetachedOSD
+	var p *OSDCheckpoint
+	step := func(name string, reads, registrations int, run func() error) {
+		t.Helper()
+		f.helper.commands = nil
+		clear(served)
+		if err := run(); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got := len(f.helper.commands); got != reads || len(f.helperWrites()) != 0 {
+			t.Errorf("%s ran %d helper commands, want %d store reads", name, got, reads)
+		}
+		if registrations < 0 {
+			return
+		}
+		for _, command := range []string{"fsid", "osd dump --format json", "auth get-key osd.3"} {
+			if served[command] != registrations {
+				t.Errorf("%s ran %q %d times, want %d", name, command, served[command], registrations)
+			}
+		}
+	}
+	// Detach and Reopen also wait for osd.3, which takes more OSD map reads.
+	step("Detach", 1, -1, func() (err error) { d, err = osdHandle(t, t.Context(), f.cluster, 3).Detach(t.Context()); return err })
+	step("Checkpoint", 1, 1, func() (err error) { p, err = d.Checkpoint(t.Context(), 1<<30); return err })
+	step("Restore", 2, 2, func() error { return p.Restore(t.Context()) })
+	if err := p.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	tool := &OSDOfflineTool{detached: d, tool: newOfflineStoreTool()}
+	tool.tool.cluster, tool.tool.started, tool.tool.ready = f.cluster, "tool-start", true
+	tool.tool.container = &growingTool{osdMemoryContainerFake: osdMemoryContainerFake{running: true, startedAt: "tool-start"}, t: t, block: f.helper.path("block")}
+	d.offlineTool = tool
+	step("GrowBlock", 2, 1, func() error { return tool.GrowBlock(t.Context(), 4096) })
+	if !strings.HasSuffix(d.store.block, ":4096") {
+		t.Fatalf("block after growth %q", d.store.block)
+	}
+	d.offlineTool = nil
+	step("Reopen", 1, -1, func() error { _, err := d.Reopen(t.Context()); return err })
+}
+
+// A checkpoint saves only the store that was detached, but a restore accepts
+// a block file that an offline tool replaced after the checkpoint.
+func TestCheckpointRefusesAChangedBlockThatRestoreAccepts(t *testing.T) {
+	f := newRetainedFixture(t)
+	f.cluster.fleet.stores.volume.helper = &checkpointHelper{retainedHelper: f.helper, restore: func() (int, error) { return 0, nil }}
+	d, err := osdHandle(t, t.Context(), f.cluster, 3).Detach(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	restore := f.helper.hide("block")
+	f.helper.write("block", "synthetic block")
+	if p, err := d.Checkpoint(t.Context(), 1<<30); p != nil || err == nil || !strings.Contains(err.Error(), "store changed") {
+		t.Fatalf("checkpoint of a changed block = %v, %v", p, err)
+	}
+	restore()
+	p, err := d.Checkpoint(t.Context(), 1<<30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.helper.hide("block")
+	f.helper.write("block", "replaced block")
+	if err := p.Restore(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(d.store.block, ":14") {
+		t.Fatalf("restore kept the old block identity %q", d.store.block)
 	}
 }

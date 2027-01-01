@@ -174,7 +174,7 @@ func TestRecoveryOSDRejectsUnpreparedAndChangedGenerations(t *testing.T) {
 	mon.ready = false
 	refuse(d)
 	mon.ready = true
-	f.helper.block = "123:4096"
+	f.helper.write("block", "a longer synthetic block")
 	reads := f.control.keyReads
 	refuse(d)
 	if reads != f.control.keyReads || d.offlineTool != nil || d.reopened {

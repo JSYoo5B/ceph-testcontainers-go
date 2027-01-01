@@ -71,7 +71,7 @@ func TestOSDCheckpointRefusesWrongGenerationBeforeMutation(t *testing.T) {
 			case "tool":
 				d.offlineTool = &OSDOfflineTool{}
 			case "identity":
-				f.helper.files[retainedStoreDir+"/whoami"] = "4\n"
+				f.helper.write("whoami", "4\n")
 			case "missing registration":
 				delete(f.control.native, 3)
 			case "replacement registration":
