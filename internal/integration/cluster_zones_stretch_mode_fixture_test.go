@@ -12,12 +12,12 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 )
 
-const stretchReplacementDump = `{"epoch":10,"mons":[
+const stretchMonitorDump = `{"epoch":10,"mons":[
 	{"name":"c","crush_location":"{zone=c}"},
 	{"name":"b","crush_location":"{zone=b}"},
 	{"name":"d","crush_location":[{"key":"zone","val":"a"}]}]}`
 
-func TestStretchReplacementQuorum(t *testing.T) {
+func TestStretchQuorumConvergence(t *testing.T) {
 	var base ceph.QuorumStatus
 	if err := json.Unmarshal([]byte(`{"monmap":{"fsid":"00000000-0000-4000-8000-000000000001","mons":[{"name":"b"},{"name":"c"},{"name":"d"}]}}`), &base); err != nil {
 		t.Fatal(err)
@@ -43,6 +43,7 @@ func TestStretchReplacementQuorum(t *testing.T) {
 		samples   []ceph.QuorumStatus
 		converges bool
 	}{
+		{"still electing after a removal", []ceph.QuorumStatus{sample(46, "bd"), sample(48, "bcd")}, true},
 		{"rejoins after partial quorum", []ceph.QuorumStatus{partial, full, sample(58, "dcb")}, true},
 		{"recovers after losing b during readiness", []ceph.QuorumStatus{sample(54, "bcd"), partial, full, full}, true},
 		{"missing after readiness", []ceph.QuorumStatus{sample(54, "bcd"), partial}, false},
@@ -65,13 +66,13 @@ func TestStretchReplacementQuorum(t *testing.T) {
 					return q, nil
 				}
 				ready := false
-				err := waitStretchReplacement(t, ctx, read, func() []byte {
+				epoch, err := waitStretchQuorum(t, ctx, tc.name, []string{"b", "c", "d"}, read, func() []byte {
 					ready = true
-					return []byte(stretchReplacementDump)
+					return []byte(stretchMonitorDump)
 				})
 				if tc.converges {
-					if err != nil || !ready {
-						t.Fatalf("want full quorum across readiness, got ready=%t err=%v", ready, err)
+					if err != nil || !ready || epoch != 10 {
+						t.Fatalf("want full quorum across readiness at monmap 10, got ready=%t monmap=%d err=%v", ready, epoch, err)
 					}
 				} else if !errors.Is(err, context.DeadlineExceeded) {
 					t.Fatalf("want convergence deadline, got %v", err)
@@ -82,7 +83,7 @@ func TestStretchReplacementQuorum(t *testing.T) {
 }
 
 func TestStretchLocations(t *testing.T) {
-	const dump = stretchReplacementDump
+	const dump = stretchMonitorDump
 	names := []string{"b", "c", "d"}
 	if err := stretchLocations([]byte(dump), 10, names); err != nil {
 		t.Fatal(err)
