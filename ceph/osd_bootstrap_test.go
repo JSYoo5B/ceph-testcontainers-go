@@ -33,10 +33,7 @@ func newOSDBootstrapFixture(t *testing.T) *osdBootstrapFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	source := string(data)
-	for _, prefix := range []string{"/var/lib/ceph", "/var/run/ceph", "/etc/ceph"} {
-		source = strings.ReplaceAll(source, prefix, root+prefix)
-	}
+	source := redirectScript(t, "osd", string(data), root)
 	if err := os.WriteFile(f.script, []byte(source), 0o600); err != nil {
 		t.Fatal(err)
 	}

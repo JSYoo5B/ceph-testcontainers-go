@@ -289,10 +289,7 @@ func runEmbeddedScript(t *testing.T, name string, env map[string]string, files m
 	if err != nil {
 		t.Fatal(err)
 	}
-	script := string(data)
-	for _, path := range []string{"/etc/ceph", "/var/lib/ceph", "/var/run/ceph", "/tmp/monmap", "/tc/monmap", userConfigPath} {
-		script = strings.ReplaceAll(script, path, root+path)
-	}
+	script := redirectScript(t, name, string(data), root)
 	configPath := root + "/etc/ceph/ceph.conf"
 	for path, data := range files {
 		if err := os.MkdirAll(filepath.Dir(root+path), 0o700); err != nil {

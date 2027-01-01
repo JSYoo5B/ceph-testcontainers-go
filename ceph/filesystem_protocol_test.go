@@ -13,10 +13,12 @@ import (
 	"time"
 )
 
-// These checks use real ordinary files and process locks. The explicit script
-// substitution removes only tmpfs eligibility and relocates metadata; it tests
-// the inode/tombstone protocol, not native filesystem capacity or Ceph behavior.
-func TestFilesystemFillerOwnershipProtocol(t *testing.T) {
+// capacityProtocol writes capacity.py to a test directory without its tmpfs
+// check, with its metadata in meta instead of a path of the host, and with each
+// injection's first text replaced by its second. root is an empty directory
+// for the filler.
+func capacityProtocol(t *testing.T, injections ...[2]string) (python, script, root, meta string) {
+	t.Helper()
 	python, err := exec.LookPath("python3")
 	if err != nil {
 		t.Skip("python3 unavailable")
@@ -25,13 +27,24 @@ func TestFilesystemFillerOwnershipProtocol(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	root, meta := t.TempDir(), t.TempDir()
-	source := strings.Replace(string(program), "validate()\nif mode", "# tmpfs eligibility is covered by native integration\nif mode", 1)
-	source = strings.Replace(source, "base = '/tmp/tc-capacity'", "base = "+strconv.Quote(meta), 1)
-	script := filepath.Join(t.TempDir(), "protocol.py")
+	root, meta = t.TempDir(), t.TempDir()
+	source := mustReplaceOnce(t, string(program), "validate()\nif mode", "# tmpfs eligibility is covered by native integration\nif mode")
+	source = mustReplaceOnce(t, source, "base = '/tmp/tc-capacity'", "base = "+strconv.Quote(meta))
+	for _, injection := range injections {
+		source = mustReplaceOnce(t, source, injection[0], injection[1])
+	}
+	script = filepath.Join(t.TempDir(), "protocol.py")
 	if err := os.WriteFile(script, []byte(source), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	return python, script, root, meta
+}
+
+// These checks use real ordinary files and process locks. The explicit script
+// substitution removes only tmpfs eligibility and relocates metadata; it tests
+// the inode/tombstone protocol, not native filesystem capacity or Ceph behavior.
+func TestFilesystemFillerOwnershipProtocol(t *testing.T) {
+	python, script, root, _ := capacityProtocol(t)
 	const token = "00112233-4455-6677-8899-aabbccddeeff"
 	run := func(mode string, wantOK bool) FilesystemExhaustionStatus {
 		t.Helper()
@@ -84,21 +97,7 @@ func TestFilesystemFillerOwnershipProtocol(t *testing.T) {
 }
 
 func TestFilesystemReleaseBeforeDelayedFill(t *testing.T) {
-	python, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("python3 unavailable")
-	}
-	program, err := scripts.ReadFile("internal/scripts/capacity.py")
-	if err != nil {
-		t.Fatal(err)
-	}
-	root, meta := t.TempDir(), t.TempDir()
-	source := strings.Replace(string(program), "validate()\nif mode", "# isolated file protocol\nif mode", 1)
-	source = strings.Replace(source, "base = '/tmp/tc-capacity'", "base = "+strconv.Quote(meta), 1)
-	script := filepath.Join(t.TempDir(), "protocol.py")
-	if err := os.WriteFile(script, []byte(source), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	python, script, root, _ := capacityProtocol(t)
 	args := []string{script, "release", root, "11223344-5566-7788-9900-aabbccddeeff", "4096", "1", "4096"}
 	if out, err := exec.Command(python, args...).CombinedOutput(); err != nil {
 		t.Fatalf("release: %s %v", out, err)
@@ -120,21 +119,7 @@ func TestFilesystemReleaseBeforeDelayedFill(t *testing.T) {
 // A real process holds the writer lock until its stdin closes. Release must
 // retain ownership while that writer can still have an open descriptor.
 func TestFilesystemReleaseRefusesActiveWriter(t *testing.T) {
-	python, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("python3 unavailable")
-	}
-	program, err := scripts.ReadFile("internal/scripts/capacity.py")
-	if err != nil {
-		t.Fatal(err)
-	}
-	root, meta := t.TempDir(), t.TempDir()
-	source := strings.Replace(string(program), "validate()\nif mode", "# file protocol only\nif mode", 1)
-	source = strings.Replace(source, "base = '/tmp/tc-capacity'", "base = "+strconv.Quote(meta), 1)
-	script := filepath.Join(t.TempDir(), "protocol.py")
-	if err := os.WriteFile(script, []byte(source), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	python, script, root, meta := capacityProtocol(t)
 	const token = "22334455-6677-8899-aabb-ccddeeff0011"
 	holderCtx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
@@ -178,40 +163,16 @@ sys.stdin.read()
 // The injected exit follows a real write; the create refusal substitutes only
 // that syscall and inode observation. Neither is native OOM/tmpfs evidence.
 func TestFilesystemFillerFailureClassification(t *testing.T) {
-	python, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("python3 unavailable")
-	}
-	program, err := scripts.ReadFile("internal/scripts/capacity.py")
-	if err != nil {
-		t.Fatal(err)
-	}
 	for _, failure := range []string{"interrupted-write", "create-enospc"} {
 		t.Run(failure, func(t *testing.T) {
-			root, meta := t.TempDir(), t.TempDir()
-			source := strings.Replace(string(program), "validate()\nif mode", "# ordinary-file failure protocol\nif mode", 1)
-			source = strings.Replace(source, "base = '/tmp/tc-capacity'", "base = "+strconv.Quote(meta), 1)
-			if failure == "interrupted-write" {
-				needle := "r['written_bytes'] += n"
-				if strings.Count(source, needle) != 1 {
-					t.Fatal("write injection point changed")
-				}
-				start := strings.Index(source, needle)
-				lineStart := strings.LastIndex(source[:start], "\n") + 1
-				indent := source[lineStart:start]
-				source = strings.Replace(source, needle, needle+"\n"+indent+"print('injected exit after real write', file=sys.stderr, flush=True)\n"+indent+"os._exit(91)", 1)
-			} else {
-				needle := "fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)"
-				if strings.Count(source, needle) != 1 {
-					t.Fatal("create injection point changed")
-				}
-				source = strings.Replace(source, needle, "raise OSError(errno.ENOSPC, 'injected inode exhaustion')", 1)
-				source = strings.Replace(source, "free_inodes=s.f_favail", "free_inodes=0", 1)
+			injections := map[string][][2]string{
+				"interrupted-write": {{"r['written_bytes'] += n", "r['written_bytes'] += n; print('injected exit after real write', file=sys.stderr, flush=True); os._exit(91)"}},
+				"create-enospc": {
+					{"fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)", "raise OSError(errno.ENOSPC, 'injected inode exhaustion')"},
+					{"free_inodes=s.f_favail", "free_inodes=0"},
+				},
 			}
-			script := filepath.Join(t.TempDir(), "protocol.py")
-			if err := os.WriteFile(script, []byte(source), 0o600); err != nil {
-				t.Fatal(err)
-			}
+			python, script, root, _ := capacityProtocol(t, injections[failure]...)
 			const token = "33445566-7788-99aa-bbcc-ddeeff001122"
 			run := func(mode string) ([]byte, error) {
 				ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)

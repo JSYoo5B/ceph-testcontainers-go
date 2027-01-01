@@ -130,9 +130,7 @@ func newRequireStoreFixture(t *testing.T, name string, mutate func(string) strin
 		}
 		source = mutated
 	}
-	for _, path := range []string{"/etc/ceph", "/var/lib/ceph", "/var/run/ceph", "/tmp/monmap", "/tc/monmap", "/tc/clock", userConfigPath} {
-		source = strings.ReplaceAll(source, path, root+path)
-	}
+	source = redirectScript(t, name, source, root)
 	if err := os.WriteFile(f.script, []byte(source), 0o600); err != nil {
 		t.Fatal(err)
 	}
