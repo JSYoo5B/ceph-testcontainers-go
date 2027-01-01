@@ -61,7 +61,13 @@ func (b *cephFSBootstrap) Prepare(resolve func(ceph.PoolConfig) ceph.PoolConfig,
 }
 
 func (b *cephFSBootstrap) Start(ctx context.Context, c *ceph.Container) error {
-	if err := checkStandbyIsolation(c, len(b.configs)); err != nil {
+	// Refuse before the first filesystem is created. No MON was replaced yet,
+	// so the recorded release is the one of every MON.
+	facts, err := ceph.FactsOf(c)
+	if err != nil {
+		return err
+	}
+	if err := checkStandbyIsolation(facts.CephVersion, len(b.configs)); err != nil {
 		return err
 	}
 	for _, config := range b.configs {

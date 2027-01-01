@@ -110,7 +110,7 @@ func readRefusal(ctx context.Context, v fsbase.VolumeCommands, fsID int64) (bool
 		refused, err = checkRefusal(native)
 	}
 	if errors.Is(err, errNoRefusalFlag) {
-		return false, unsupported(v.Cluster(), "fs set refuse_client_session", err)
+		return false, unsupported(ctx, v.Cluster(), "fs set refuse_client_session", err)
 	}
 	return refused, err
 }
@@ -132,11 +132,12 @@ func checkRefusal(native nativeRefusal) (bool, error) {
 	return *native.Flags.RefuseClientSession, nil
 }
 
-// unsupported reports that the cluster's release lacks capability.
-func unsupported(cluster *ceph.Container, capability string, cause error) error {
+// unsupported reports that the MONs lack capability. It names their release
+// when it can be read.
+func unsupported(ctx context.Context, cluster *ceph.Container, capability string, cause error) error {
 	err := &ceph.OperationError{Kind: ceph.ErrUnsupported, Target: "cluster", Capability: capability, Err: cause}
-	if facts, factsErr := ceph.FactsOf(cluster); factsErr == nil {
-		err.Version = facts.CephVersion
+	if monitors, releaseErr := fsbase.ReadMonitorRelease(ctx, cluster); releaseErr == nil {
+		err.Version = monitors.String()
 	}
 	return err
 }

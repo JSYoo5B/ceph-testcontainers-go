@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/fsbase"
+	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/fstest"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
@@ -35,11 +36,47 @@ func TestMultipleFilesystemsRefusedWithoutStandbyIsolation(t *testing.T) {
 		}
 	}
 	for version, want := range map[string]bool{"18.2.2": true, "18.2.4": false, "18.2.8": false, "19.2.0": false} {
-		c := poolFixtureCluster(&poolFixtureContainer{}, 2)
-		testhelper.TestSetCephVersion(c, version)
-		if singleFSOnly(c) != want {
+		if singleFSOnly(version) != want {
 			t.Fatalf("%s: single filesystem only = %v, want %v", version, !want, want)
 		}
+	}
+}
+
+// A second filesystem is refused or created by the release of the MONs, not by
+// the one that the cluster started with.
+func TestSecondFilesystemFollowsTheMONsInQuorum(t *testing.T) {
+	for name, tc := range map[string]struct {
+		start, monitors string
+		refused         bool
+	}{
+		"upgraded":   {"18.2.2", "18.2.8", false},
+		"downgraded": {"18.2.8", "18.2.2", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctr := &poolFixtureContainer{Output: fstest.Monitors(map[string]string{
+				"fs dump --format json": `{"feature_flags":{"enable_multiple":false},"standbys":[],"filesystems":[{"id":1,"mdsmap":{"fs_name":"first"}}]}`,
+			}, tc.monitors), Fail: "osd pool create second-metadata 8 8 replicated"}
+			c := poolFixtureCluster(ctr, 2)
+			testhelper.TestSetCephVersion(c, tc.start)
+			fs, err := startFilesystem(t.Context(), c, Config{Name: "second"})
+			var refusal *ceph.OperationError
+			if refused := errors.As(err, &refusal) && refusal.Kind == ceph.ErrUnsupported && refusal.Version == tc.monitors && fs == nil; refused != tc.refused {
+				t.Fatalf("fs=%v err=%v, want refused=%t", fs, err, tc.refused)
+			}
+			if !tc.refused && len(Filesystems(c)) != 1 {
+				t.Fatalf("an accepted filesystem was not registered: %v", err)
+			}
+		})
+	}
+}
+
+// Without the release of the MONs the setup stops before it changes anything.
+func TestUnreadableMONReleaseCreatesNothing(t *testing.T) {
+	ctr := &poolFixtureContainer{Output: fstest.Monitors(map[string]string{"fs dump --format json": `{"standbys":[],"filesystems":[]}`}, "20.2.6")}
+	ctr.Output["mon metadata --format json"] = `[{"name":"a"}]`
+	c := poolFixtureCluster(ctr, 2)
+	if fs, err := startFilesystem(t.Context(), c, Config{}); fs != nil || err == nil || len(Filesystems(c)) != 0 || len(ctr.Calls) != 3 {
+		t.Fatalf("fs=%v err=%v commands %v", fs, err, ctr.Calls)
 	}
 }
 
@@ -101,7 +138,7 @@ func TestCephFSValidatesAllPoolPlacementsBeforeCreation(t *testing.T) {
 }
 
 func TestCephFSUsesClusterPoolDefaultsAndPreservesPartialDescriptor(t *testing.T) {
-	ctr := &poolFixtureContainer{Output: map[string]string{"fs dump --format json": `{"standbys":[],"filesystems":[]}`}, Fail: "osd pool set tc-cephfs-metadata min_size 2"}
+	ctr := &poolFixtureContainer{Output: fstest.Monitors(map[string]string{"fs dump --format json": `{"standbys":[],"filesystems":[]}`}, "20.2.6"), Fail: "osd pool set tc-cephfs-metadata min_size 2"}
 	cluster := poolFixtureCluster(ctr, 3)
 	testhelper.TestSetPoolDefaults(cluster, 3, 2)
 	fs, err := startFilesystem(t.Context(), cluster, Config{})
@@ -131,10 +168,12 @@ func TestExistingCephFSDoesNotCreatePoolsOrChangeFilesystem(t *testing.T) {
 
 func TestCephFSSetsReplayAndAffinityOnlyAfterFilesystemCreation(t *testing.T) {
 	ctr := &poolFixtureContainer{
-		Output: map[string]string{"fs dump --format json": `{"standbys":[],"filesystems":[]}`, "osd pool ls detail --format json": `[{"pool_id":1,"pool_name":"tenant-metadata","type":1,"size":2,"min_size":1,"pg_num":8,"crush_rule":0,"pg_autoscale_mode":"off","erasure_code_profile":"","flags_names":"","quota_max_bytes":0,"quota_max_objects":0},{"pool_id":2,"pool_name":"tenant-data","type":1,"size":2,"min_size":1,"pg_num":8,"crush_rule":0,"pg_autoscale_mode":"off","erasure_code_profile":"","flags_names":"","quota_max_bytes":0,"quota_max_objects":0}]`},
+		Output: fstest.Monitors(map[string]string{"fs dump --format json": `{"standbys":[],"filesystems":[]}`, "osd pool ls detail --format json": `[{"pool_id":1,"pool_name":"tenant-metadata","type":1,"size":2,"min_size":1,"pg_num":8,"crush_rule":0,"pg_autoscale_mode":"off","erasure_code_profile":"","flags_names":"","quota_max_bytes":0,"quota_max_objects":0},{"pool_id":2,"pool_name":"tenant-data","type":1,"size":2,"min_size":1,"pg_num":8,"crush_rule":0,"pg_autoscale_mode":"off","erasure_code_profile":"","flags_names":"","quota_max_bytes":0,"quota_max_objects":0}]`}, "20.2.6"),
 		Fail:   "fs set tenant refuse_standby_for_another_fs true",
 	}
 	cluster := poolFixtureCluster(&filesystemCreationCLI{poolFixtureContainer: ctr}, 2)
+	// The cluster started with an older release, which no MON runs any more.
+	testhelper.TestSetCephVersion(cluster, "19.2.8")
 	fs, err := startFilesystem(t.Context(), cluster, Config{Name: "tenant", ActiveMDS: 2, StandbyMDS: 1, StandbyReplay: true})
 	if err == nil || fs == nil || len(fs.MDSs()) != 0 {
 		t.Fatalf("configuration failure did not preserve filesystem before MDS startup: fs=%+v error=%v", fs, err)
@@ -162,11 +201,12 @@ func TestCephFSSetsReplayAndAffinityOnlyAfterFilesystemCreation(t *testing.T) {
 // fs set commands that still run before any MDS starts.
 func TestCephFSSetsRankCountsSeparatelyOnCeph19(t *testing.T) {
 	ctr := &poolFixtureContainer{
-		Output: map[string]string{"fs dump --format json": `{"standbys":[],"filesystems":[]}`, "osd pool ls detail --format json": `[{"pool_id":1,"pool_name":"tenant-metadata","type":1,"size":2,"min_size":1,"pg_num":8,"crush_rule":0,"pg_autoscale_mode":"off","erasure_code_profile":"","flags_names":"","quota_max_bytes":0,"quota_max_objects":0},{"pool_id":2,"pool_name":"tenant-data","type":1,"size":2,"min_size":1,"pg_num":8,"crush_rule":0,"pg_autoscale_mode":"off","erasure_code_profile":"","flags_names":"","quota_max_bytes":0,"quota_max_objects":0}]`},
+		Output: fstest.Monitors(map[string]string{"fs dump --format json": `{"standbys":[],"filesystems":[]}`, "osd pool ls detail --format json": `[{"pool_id":1,"pool_name":"tenant-metadata","type":1,"size":2,"min_size":1,"pg_num":8,"crush_rule":0,"pg_autoscale_mode":"off","erasure_code_profile":"","flags_names":"","quota_max_bytes":0,"quota_max_objects":0},{"pool_id":2,"pool_name":"tenant-data","type":1,"size":2,"min_size":1,"pg_num":8,"crush_rule":0,"pg_autoscale_mode":"off","erasure_code_profile":"","flags_names":"","quota_max_bytes":0,"quota_max_objects":0}]`}, "19.2.6"),
 		Fail:   "fs set tenant refuse_standby_for_another_fs true",
 	}
 	cluster := poolFixtureCluster(&filesystemCreationCLI{poolFixtureContainer: ctr}, 2)
-	testhelper.TestSetCephVersion(cluster, "19.2.6")
+	// The release that the cluster started with does not decide.
+	testhelper.TestSetCephVersion(cluster, "20.2.6")
 	if _, err := startFilesystem(t.Context(), cluster, Config{Name: "tenant", ActiveMDS: 2, StandbyMDS: 1}); err == nil {
 		t.Fatal("injected configuration failure was ignored")
 	}
@@ -435,10 +475,10 @@ func (c *filesystemCreationCLI) Exec(ctx context.Context, args []string, opts ..
 func TestPartialStartNeverAdoptsReplacementFilesystem(t *testing.T) {
 	for _, mode := range []string{"refused new", "lost new reply", "failed setting", "failed identity read"} {
 		t.Run(mode, func(t *testing.T) {
-			control := &poolFixtureContainer{Output: map[string]string{
+			control := &poolFixtureContainer{Output: fstest.Monitors(map[string]string{
 				"fs dump --format json":            `{"standbys":[],"filesystems":[]}`,
 				"osd pool ls detail --format json": `[{"pool_id":1,"pool_name":"tenant-metadata","type":1,"size":2,"min_size":1,"pg_num":8,"crush_rule":0,"pg_autoscale_mode":"off","erasure_code_profile":"","flags_names":"","quota_max_bytes":0,"quota_max_objects":0},{"pool_id":2,"pool_name":"tenant-data","type":1,"size":2,"min_size":1,"pg_num":8,"crush_rule":0,"pg_autoscale_mode":"off","erasure_code_profile":"","flags_names":"","quota_max_bytes":0,"quota_max_objects":0}]`,
-			}}
+			}, "20.2.6")}
 			wire := &filesystemCreationCLI{poolFixtureContainer: control}
 			switch mode {
 			case "refused new", "lost new reply":

@@ -170,6 +170,10 @@ patched and stripped images are classified by their capabilities.
 - The CephFS snapshot path reader selects its source from the active
   MGR's command list. A client image without Python 3 cannot run the
   fallback (`ceph.ErrImageCapability`).
+- The CephFS packages follow a MON or MGR that was replaced with another
+  release. The command list and the snapshot schedule letters are those of the
+  MGR that is active at the call, and `cephfs.Start` uses the release of the
+  oldest MON in quorum. `CephVersion` keeps the release of the startup.
 
 Inspect `Target`, `Version` and `Capability` on `*ceph.OperationError`.
 Assert the expected refusal instead of skipping on the version string. See
@@ -607,8 +611,9 @@ The daemon upgrade leaves the control CLI and toolkit on Squid until
 `ClusterFacts.CephVersion` and default images still describe the source
 release even after adoption. Operations that select command forms from
 startup facts continue to use Squid forms. RGW operations use the release of
-the gateway or administration client that runs them. The test covers only
-this release pair in the forward direction.
+the gateway or administration client that runs them, and the
+[CephFS packages](#detecting-the-release-at-run-time) ask the running MONs and
+MGR. The test covers only this release pair in the forward direction.
 
 ### Other release pairs
 

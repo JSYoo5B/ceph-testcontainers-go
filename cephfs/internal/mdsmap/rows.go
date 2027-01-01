@@ -197,6 +197,20 @@ func checkPolicy(id int64, m *mapFields, native *Native, dataPools []int64, acti
 		(native.SingleFSOnly && m.Flags.Refuse == nil || !native.SingleFSOnly && string(m.Flags.Refuse) == "true")
 }
 
+// LacksStandbyIsolation reports whether data describes filesystem without the
+// flag that keeps its standbys from another filesystem. MONs of an older
+// release omit the flag.
+func LacksStandbyIsolation(data []byte, filesystem string) bool {
+	native, err := DecodeGlobal(data)
+	if err != nil {
+		return false
+	}
+	return slices.ContainsFunc(*native.Filesystems, func(entry filesystemEntry) bool {
+		m := entry.Map
+		return m != nil && m.Name != nil && *m.Name == filesystem && m.Flags != nil && m.Flags.Refuse == nil
+	})
+}
+
 // ranksListed reports whether the entry lists every rank set.
 func ranksListed(m *mapFields) bool {
 	return m.Up != nil && m.In != nil && m.Failed != nil && m.Damaged != nil && m.Stopped != nil

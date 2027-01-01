@@ -377,9 +377,13 @@ func (f mdsFleet) readMDSReplacementScope(ctx context.Context, old *cephFSMDSIde
 	if err != nil {
 		return nil, false, clusterutil.OperationError(ctx, "read original MDS replacement map", err)
 	}
+	native, err := f.nativePolicy(ctx, old.native, data)
+	if err != nil {
+		return nil, false, err
+	}
 	state, err := mdsmap.DecodeReplacement(data, mdsmap.ReplacementExpectation{
 		OldName: old.name, Filesystem: f.core.Name(), ReservedName: r.name, WorkerExists: r.daemon != nil,
-		Native: f.nativePolicy(old.native), Pools: mdsMapPools(pools),
+		Native: native, Pools: mdsMapPools(pools),
 	})
 	if mdsmap.IsRefusal(err) {
 		return nil, false, servicehook.Invalid(err)

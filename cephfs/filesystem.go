@@ -182,7 +182,11 @@ func startFilesystem(ctx context.Context, c *ceph.Container, config Config, opts
 	if err != nil {
 		return nil, err
 	}
-	if err := checkStandbyIsolation(c, len(existing.Filesystems)+1); err != nil {
+	monitors, err := fsbase.ReadMonitorRelease(ctx, c)
+	if err != nil {
+		return nil, fmt.Errorf("check the MONs before cephfs setup: %w", err)
+	}
+	if err := checkStandbyIsolation(monitors.String(), len(existing.Filesystems)+1); err != nil {
 		return nil, err
 	}
 	fs := newFilesystem(c, config, opts)
@@ -202,7 +206,7 @@ func startFilesystem(ctx context.Context, c *ceph.Container, config Config, opts
 	}
 	filesystems(c).byName[config.Name] = fs
 	servicehook.Unlock(c)
-	if err := fs.createNative(ctx, config, existing); err != nil {
+	if err := fs.createNative(ctx, config, existing, monitors); err != nil {
 		return fs, err
 	}
 	if config.NoInitialMDS {
@@ -226,17 +230,16 @@ func startFilesystem(ctx context.Context, c *ceph.Container, config Config, opts
 // refuse_standby_for_another_fs flag.
 var withoutStandbyIsolation = regexp.MustCompile(`^(17\.2\.[0-8]|18\.2\.[0-2])$`)
 
-// singleFSOnly reports a MON without standby isolation. A single filesystem
-// has no other ranks to steal its standbys. Check again on every Start.
-func singleFSOnly(c *ceph.Container) bool {
-	facts, _ := ceph.FactsOf(c)
-	return withoutStandbyIsolation.MatchString(facts.CephVersion)
+// singleFSOnly reports a MON release without standby isolation. A single
+// filesystem has no other ranks to steal its standbys. Every Start checks the
+// release again, because the MONs can have been replaced.
+func singleFSOnly(release string) bool {
+	return withoutStandbyIsolation.MatchString(release)
 }
 
-func checkStandbyIsolation(c *ceph.Container, count int) error {
-	if count > 1 && singleFSOnly(c) {
-		facts, _ := ceph.FactsOf(c)
-		return &ceph.OperationError{Kind: ceph.ErrUnsupported, Op: "create multiple CephFS filesystems", Target: "cluster", Version: facts.CephVersion, Capability: "refuse_standby_for_another_fs", Err: errors.New("MON cannot isolate standbys across filesystems")}
+func checkStandbyIsolation(release string, count int) error {
+	if count > 1 && singleFSOnly(release) {
+		return &ceph.OperationError{Kind: ceph.ErrUnsupported, Op: "create multiple CephFS filesystems", Target: "cluster", Version: release, Capability: "refuse_standby_for_another_fs", Err: errors.New("MON cannot isolate standbys across filesystems")}
 	}
 	return nil
 }
@@ -263,8 +266,9 @@ func readExistingFilesystems(ctx context.Context, c *ceph.Container, name string
 // createNative creates the registered filesystem's pools and native
 // filesystem, applies its policy and records its native pool identity before
 // any MDS starts. Setup held. config is the validated setup configuration and
-// existing is the FSMap read before registration.
-func (fs *Filesystem) createNative(ctx context.Context, config Config, existing fsbase.FSMap) error {
+// existing and monitors are the FSMap and the MON release read before
+// registration.
+func (fs *Filesystem) createNative(ctx context.Context, config Config, existing fsbase.FSMap, monitors fsbase.MonitorRelease) error {
 	for _, pool := range cephFSConfiguredPools(config) {
 		created, err := fs.base().Cluster().CreatePool(ctx, pool)
 		if created != nil {
@@ -292,12 +296,12 @@ func (fs *Filesystem) createNative(ctx context.Context, config Config, existing 
 	settings := [][2]string{
 		{"allow_standby_replay", strconv.FormatBool(config.StandbyReplay)},
 	}
-	if !singleFSOnly(fs.base().Cluster()) {
+	if !singleFSOnly(monitors.String()) {
 		settings = append(settings, [2]string{"refuse_standby_for_another_fs", "true"})
 	}
 	create := []string{"fs", "new", config.Name, fs.MetadataPool, fs.DataPool}
 	counts := [][2]string{{"max_mds", strconv.Itoa(config.ActiveMDS)}, {"standby_count_wanted", strconv.Itoa(config.StandbyMDS)}}
-	if servicehook.CephBefore(fs.base().Cluster(), 20) {
+	if monitors.Before(20) {
 		settings = append(counts, settings...)
 	} else {
 		create = append(create, "set", counts[0][0], counts[0][1], counts[1][0], counts[1][1])

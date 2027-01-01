@@ -347,10 +347,14 @@ func (f mdsFleet) readStoppedMDSScope(ctx context.Context, target *cephFSMDSIden
 }
 
 func (f mdsFleet) decodeStoppedMDSScope(ctx context.Context, target *cephFSMDSIdentity, pools *fsbase.NativePools, data []byte) (*mdsmap.Scope, error) {
+	native, err := f.nativePolicy(ctx, target.native, data)
+	if err != nil {
+		return nil, err
+	}
 	state, err := mdsmap.DecodeStopped(data, mdsmap.StoppedExpectation{
 		TargetName:    target.name,
 		Filesystem:    f.core.Name(),
-		Native:        f.nativePolicy(target.native),
+		Native:        native,
 		Pools:         mdsMapPools(pools),
 		ActiveMDS:     f.config.ActiveMDS,
 		StandbyMDS:    f.config.StandbyMDS,

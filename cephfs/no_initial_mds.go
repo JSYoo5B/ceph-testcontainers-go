@@ -168,8 +168,12 @@ func (f mdsFleet) verifyColdMDS(ctx context.Context, cap *cephFSColdMDS) error {
 	if err != nil {
 		return err
 	}
+	native, err := f.nativePolicy(ctx, cap.identity, data)
+	if err != nil {
+		return err
+	}
 	if err := mdsmap.DecodeCold(data, mdsmap.ColdExpectation{Filesystem: f.core.Name(), ReservedName: f.mds.roster.nextID(f.core.Name()),
-		Native: f.nativePolicy(cap.identity), DataPools: cap.dataPools}); err != nil {
+		Native: native, DataPools: cap.dataPools}); err != nil {
 		if mdsmap.IsRefusal(err) {
 			return servicehook.Invalid(err)
 		}
