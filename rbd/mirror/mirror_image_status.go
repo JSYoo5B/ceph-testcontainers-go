@@ -157,8 +157,18 @@ func (o *rbdImageObservation) destinationSpec() string {
 	return rbdMirrorImageSpec(o.pool, o.destNS, o.name)
 }
 
-func (o *rbdImageObservation) readInfo(ctx context.Context, client testcontainers.Container, spec string) (rbdObservedInfo, error) {
-	return readRBDMirrorImageInfoForScope(ctx, client, spec, o.name, o.mode, o.policy.bound())
+func (o *rbdImageObservation) readInfo(ctx context.Context, site string, client testcontainers.Container, spec string) (rbdObservedInfo, error) {
+	info, err := readRBDMirrorImageInfoForScope(ctx, client, spec, o.name, o.mode, o.policy.bound())
+	return info, o.at(site, err)
+}
+
+// at names the site of a failed read for a namespace view, whose error keeps
+// nothing else of it.
+func (o *rbdImageObservation) at(site string, err error) error {
+	if !o.policy.bound() {
+		return err
+	}
+	return atRBDSite(site, err)
 }
 
 // readSites reads both images' mirroring info after the identity check.
@@ -174,7 +184,7 @@ func (o *rbdImageObservation) readSites(ctx context.Context, observation *rbdobs
 		return source, destination, false, err
 	}
 	observation.Stage("read-source-image-info")
-	source, err = o.readInfo(ctx, o.m.pair.sourceClient, o.sourceSpec())
+	source, err = o.readInfo(ctx, "source", o.m.pair.sourceClient, o.sourceSpec())
 	if err != nil {
 		return source, destination, false, err
 	}
@@ -184,7 +194,7 @@ func (o *rbdImageObservation) readSites(ctx context.Context, observation *rbdobs
 		return source, destination, false, err
 	}
 	observation.Stage("read-destination-image-info")
-	destination, err = o.readInfo(ctx, o.m.pair.destinationClient, o.destinationSpec())
+	destination, err = o.readInfo(ctx, "destination", o.m.pair.destinationClient, o.destinationSpec())
 	if errors.Is(err, errRBDImageMirroringDisabled) {
 		// rbd-mirror creates the destination image first and enables mirroring
 		// on it right after. Its identity is kept, so that a wait pins it.
@@ -220,7 +230,7 @@ func (o *rbdImageObservation) readReplay(ctx context.Context, source, destinatio
 		var err error
 		status, err = readRBDMirrorImageStatusForScope(ctx, o.m.pair.destinationClient, o.destinationSpec(), o.name, source.GlobalID, o.policy.bound())
 		if err != nil {
-			return err
+			return o.at("destination", err)
 		}
 	}
 	o.result.State, o.result.Description, o.result.LastUpdate = status.State, status.Description, status.LastUpdate
@@ -240,7 +250,7 @@ func (o *rbdImageObservation) attributeScoped(ctx context.Context, service *rbdO
 		if !ownedClient || nativeID == "" || nativeID != service.DaemonID {
 			continue
 		}
-		return o.attributeMember(ctx, o.scope, member, name, service.InstanceID, rbdReceiverRead)
+		return atRBDSite("daemon "+name, o.attributeMember(ctx, o.scope, member, name, service.InstanceID, rbdReceiverRead))
 	}
 	return nil
 }
@@ -307,14 +317,15 @@ func (o *rbdImageObservation) attributeMember(ctx context.Context, scope *rbdRec
 // was in progress. This does not impose atomicity on external native edits.
 func (o *rbdImageObservation) confirm(ctx context.Context, source, destination rbdObservedInfo) error {
 	for _, site := range []struct {
+		name   string
 		client testcontainers.Container
 		spec   string
 		before rbdObservedInfo
 	}{
-		{o.m.pair.sourceClient, o.sourceSpec(), source},
-		{o.m.pair.destinationClient, o.destinationSpec(), destination},
+		{"source", o.m.pair.sourceClient, o.sourceSpec(), source},
+		{"destination", o.m.pair.destinationClient, o.destinationSpec(), destination},
 	} {
-		after, err := o.readInfo(ctx, site.client, site.spec)
+		after, err := o.readInfo(ctx, site.name, site.client, site.spec)
 		if err != nil {
 			return err
 		}
@@ -453,6 +464,10 @@ type rbdImageObservationError struct {
 	message            string
 	cause              error
 	permanent, pending bool
+	// scoped marks the error of a namespace view, whose message describes the
+	// whole observation; reads names its failed reads.
+	scoped bool
+	reads  string
 }
 
 func (e *rbdImageObservationError) Error() string { return e.message }

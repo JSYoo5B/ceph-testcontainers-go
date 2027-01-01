@@ -417,7 +417,7 @@ func checkRBDSites(check func(int) error) error {
 	for i, site := range [2]string{"source", "destination"} {
 		wg.Go(func() {
 			if err := check(i); err != nil {
-				failures[i] = fmt.Errorf("%s: %w", site, err)
+				failures[i] = atRBDSite(site, err)
 			}
 		})
 	}

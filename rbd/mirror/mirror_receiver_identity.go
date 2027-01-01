@@ -66,6 +66,59 @@ func rbdReceiverQuery(ctx context.Context, operation string, native error) error
 	return &rbdReceiverObservationError{message: message, cause: clusterutil.Quiet(errors.Join(causes...), native)}
 }
 
+// rbdSiteError names the cluster or daemon whose read failed.
+type rbdSiteError struct {
+	site string
+	err  error
+}
+
+func (e *rbdSiteError) Error() string { return e.site + ": " + e.err.Error() }
+func (e *rbdSiteError) Unwrap() error { return e.err }
+
+func atRBDSite(site string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return &rbdSiteError{site: site, err: err}
+}
+
+// failedRBDReads names the operation and the site of every failed read in err,
+// separated by semicolons. It uses only the texts of this package's observation
+// errors, which hold no native output, and skips any other error.
+func failedRBDReads(err error) string {
+	var reads []string
+	var walk func(err error, site string)
+	walk = func(err error, site string) {
+		text := ""
+		switch e := err.(type) {
+		case nil:
+			return
+		case *rbdSiteError:
+			walk(e.err, site+e.site+": ")
+			return
+		case *rbdReceiverObservationError:
+			text = e.message
+		case *rbdImageObservationError:
+			if text = e.message; e.scoped {
+				text = e.reads
+			}
+		case interface{ Unwrap() []error }:
+			for _, child := range e.Unwrap() {
+				walk(child, site)
+			}
+			return
+		default:
+			walk(errors.Unwrap(err), site)
+			return
+		}
+		if text = site + text; text != site && !slices.Contains(reads, text) {
+			reads = append(reads, text)
+		}
+	}
+	walk(err, "")
+	return strings.Join(reads, "; ")
+}
+
 // canonicalRBDUUID reports whether value is a non-nil UUID in its canonical
 // lower-case form.
 func canonicalRBDUUID(value string) bool {
