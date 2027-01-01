@@ -132,25 +132,30 @@ func testDaemonProcessLog(t *testing.T) {
 			add = append(add, service, caps)
 		}
 		harness.CephCommand(t, ctx, cluster, add...)
-		harness.CephCommand(t, ctx, cluster, "mgr", "fail", "a")
+		before, dropped := failFrozenManager(t, ctx, cluster, manager)
+		t.Logf("%s: mgr.a failed: %s", what, managerMaps(before, dropped))
+		notRespawned := func(reason string, log *diagnostics.ProcessLog) {
+			t.Helper()
+			reportMissingRespawn(t, ctx, cluster, what, reason, log, replaced, before, dropped)
+		}
 		// The last lines of the replaced process, with the respawn marker, can be
 		// lost with its log thread, so the new process's own lines tell the
 		// respawn.
 		var bootstrap diagnostics.LogLine
-		process := awaitProcessLog(t, ctx, what, read, func(log *diagnostics.ProcessLog) bool {
+		process, accepted := pollProcessLog(ctx, what, read, func(log *diagnostics.ProcessLog) bool {
 			if !log.ContainerStartedAt.Equal(running.ContainerStartedAt) {
 				t.Fatalf("mgr.a's container restarted before the refusal was observed: %+v, before %+v", log.LogSource, running.LogSource)
 			}
 			var found bool
 			bootstrap, found = refusedBootstrap(log, replaced)
 			if !found && !log.Running && log.Status != diagnostics.LogChanged {
-				for _, line := range log.Lines {
-					t.Log(line.Time.Format(time.RFC3339Nano), line.Text)
-				}
-				t.Fatal("mgr.a stopped without a respawned process that failed to fetch the MON config")
+				notRespawned("mgr.a stopped without a respawned process that failed to fetch the MON config", log)
 			}
 			return found
 		})
+		if !accepted {
+			notRespawned("no accepted read", process)
+		}
 		// The collector starts the process at the marker, or says that its start
 		// is missing from the lines since the replaced process's start.
 		marked := process.Status == diagnostics.LogComplete
@@ -314,17 +319,112 @@ func awaitRefusals(t *testing.T, what string, read func(string) *diagnostics.Man
 	}
 }
 
+// failFrozenManager fails mgr.a once while its process is frozen and resumes
+// it after the MgrMap dropped its GID. Before Quincy 17.2.7 the MONs commit
+// mgr fail with a delay, and a beacon of the running process that arrives
+// first registers it again under the same GID: the process then never learns
+// that it was failed and does not respawn. It returns the MgrMap read before
+// the failure and the first one after it.
+func failFrozenManager(t *testing.T, ctx context.Context, cluster *ceph.Container, manager *ceph.ManagerContainer) (before, dropped ceph.ManagerStatus) {
+	t.Helper()
+	observer := harness.ObserveCluster(cluster)
+	before, err := observer.ManagerStatus(ctx)
+	if err != nil || before.ActiveName != "a" || before.ActiveGID == 0 {
+		t.Fatalf("manager status before the failure = %+v, %v", before, err)
+	}
+	pause, err := fault.Pause(ctx, cluster, manager)
+	if err != nil {
+		t.Fatal(err)
+	}
+	harness.CephCommand(t, ctx, cluster, "mgr", "fail", "a")
+	dropped, err = observer.ManagerStatus(ctx)
+	if resumeErr := pause.Resume(ctx); err != nil || resumeErr != nil {
+		t.Fatalf("manager status after the failure: %v, resume: %v", err, resumeErr)
+	}
+	if dropped.Epoch <= before.Epoch || dropped.ActiveGID == before.ActiveGID {
+		t.Fatalf("mgr fail did not drop the frozen mgr.a: %s", managerMaps(before, dropped))
+	}
+	return before, dropped
+}
+
+func managerMaps(maps ...ceph.ManagerStatus) string {
+	var text []string
+	for _, m := range maps {
+		text = append(text, fmt.Sprintf("e%d active %q GID %d available %t", m.Epoch, m.ActiveName, m.ActiveGID, m.Available))
+	}
+	return strings.Join(text, ", then ")
+}
+
+// missingRespawn says what log and the MgrMap show about a respawn of the
+// process with failed's GID whose refused bootstrap was not found in log.
+func missingRespawn(log *diagnostics.ProcessLog, since time.Time, failed, last ceph.ManagerStatus) string {
+	started := slices.ContainsFunc(log.Lines, func(line diagnostics.LogLine) bool {
+		return !line.Time.Before(since) && (strings.HasSuffix(line.Text, " monclient: get_monmap_and_config") ||
+			line.Text == "failed to fetch mon config (--no-mon-config to skip)" || strings.Contains(line.Text, ", process ceph-mgr, pid "))
+	})
+	switch {
+	case started:
+		return "a new process started, but its refused bootstrap is incomplete or was not recognized"
+	case last.ActiveGID == failed.ActiveGID:
+		return "the process did not respawn: its GID is still active"
+	case last.ActiveGID != 0:
+		return "another GID is active, but the log shows no new process"
+	default:
+		return "the GID left the MgrMap, but neither the map nor the log shows a new process"
+	}
+}
+
+// reportMissingRespawn fails the test with the MgrMaps around the failure and
+// the last lines since then of the MGR's log and of the MON's about mgr.a,
+// without the periodic pgmap reports. The collector redacts them.
+func reportMissingRespawn(t *testing.T, ctx context.Context, cluster *ceph.Container, what, reason string, log *diagnostics.ProcessLog, since time.Time, before, dropped ceph.ManagerStatus) {
+	t.Helper()
+	const limit = 40
+	show := func(source string, lines []diagnostics.LogLine, keep func(string) bool) {
+		t.Helper()
+		lines = slices.DeleteFunc(slices.Clone(lines), func(line diagnostics.LogLine) bool {
+			return line.Time.Before(since) || strings.Contains(line.Text, ": pgmap v") || !keep(line.Text)
+		})
+		t.Logf("%s: %d lines of %s since %s, the last %d:", what, len(lines), source, since.Format(time.RFC3339Nano), min(len(lines), limit))
+		for _, line := range lines[max(0, len(lines)-limit):] {
+			t.Logf("%s: %s %.500s", source, line.Time.Format(time.RFC3339Nano), line.Text)
+		}
+	}
+	show("mgr.a", log.Lines, func(string) bool { return true })
+	monitor, err := diagnostics.CollectProcessLog(ctx, cluster, harness.MonitorHandle(t, ctx, cluster, "a"), diagnostics.LogConfig{})
+	if err != nil {
+		t.Logf("%s: MON log: %v", what, err)
+	} else {
+		show("mon.a", monitor.Lines, func(text string) bool { return strings.Contains(text, "mgr") })
+	}
+	last, err := harness.ObserveCluster(cluster).ManagerStatus(ctx)
+	if err != nil {
+		t.Fatalf("%s: %s; manager status: %v; %s", what, reason, err, managerMaps(before, dropped))
+	}
+	t.Fatalf("%s: %s: %s; %s", what, reason, missingRespawn(log, since, before, last), managerMaps(before, dropped, last))
+}
+
 // awaitProcessLog reads until accept takes a read or a minute passes.
 func awaitProcessLog(t *testing.T, ctx context.Context, what string, read func(string, diagnostics.LogConfig) *diagnostics.ProcessLog, accept func(*diagnostics.ProcessLog) bool) *diagnostics.ProcessLog {
 	t.Helper()
+	log, accepted := pollProcessLog(ctx, what, read, accept)
+	if !accepted {
+		t.Fatalf("%s: no accepted read", what)
+	}
+	return log
+}
+
+// pollProcessLog is awaitProcessLog for a caller that reports the last read
+// when none was accepted.
+func pollProcessLog(ctx context.Context, what string, read func(string, diagnostics.LogConfig) *diagnostics.ProcessLog, accept func(*diagnostics.ProcessLog) bool) (*diagnostics.ProcessLog, bool) {
 	deadline := time.Now().Add(time.Minute)
 	for {
 		log := read(what, diagnostics.LogConfig{})
 		if accept(log) {
-			return log
+			return log, true
 		}
 		if time.Now().After(deadline) || ctx.Err() != nil {
-			t.Fatalf("%s: no accepted read", what)
+			return log, false
 		}
 		time.Sleep(time.Second)
 	}

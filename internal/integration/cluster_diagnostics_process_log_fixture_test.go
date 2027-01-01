@@ -1,9 +1,11 @@
 package integration_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/diagnostics"
 )
 
@@ -70,6 +72,35 @@ func TestRefusedBootstrap(t *testing.T) {
 		got, found := refusedBootstrap(log, time.Unix(int64(tc.since), 0))
 		if found != (tc.want >= 0) || found && got != log.Lines[tc.want] {
 			t.Errorf("%s: got %+v, %t, want line %d", tc.name, got, found, tc.want)
+		}
+	}
+}
+
+func TestMissingRespawn(t *testing.T) {
+	const prefix = "2026-01-01T00:00:00.000+0000 7f0000000000 "
+	const start = prefix + " 0 ceph version 17.2.3 (0) quincy (stable), process ceph-mgr, pid 1"
+	const tick = prefix + " 0 log_channel(cluster) log [DBG] : pgmap v9: 1 pgs: 1 active+clean"
+	const begin = prefix + "10 monclient: get_monmap_and_config"
+	failed := ceph.ManagerStatus{Epoch: 5, Available: true, ActiveName: "a", ActiveGID: 4106}
+	for _, tc := range []struct {
+		name  string
+		lines []string
+		last  ceph.ManagerStatus
+		want  string
+	}{
+		{"same GID again", []string{start, tick}, ceph.ManagerStatus{Epoch: 7, Available: true, ActiveName: "a", ActiveGID: 4106}, "did not respawn"},
+		{"bootstrap without its failure", []string{start, tick, begin}, ceph.ManagerStatus{Epoch: 6}, "a new process started"},
+		{"failure without its request", []string{start, "failed to fetch mon config (--no-mon-config to skip)"}, ceph.ManagerStatus{Epoch: 6}, "a new process started"},
+		{"key was accepted", []string{tick, start}, ceph.ManagerStatus{Epoch: 7, ActiveName: "a", ActiveGID: 4200}, "a new process started"},
+		{"new GID only", []string{start, tick}, ceph.ManagerStatus{Epoch: 7, ActiveName: "a", ActiveGID: 4200}, "another GID is active"},
+		{"no evidence", []string{start, tick}, ceph.ManagerStatus{Epoch: 6}, "neither the map nor the log"},
+	} {
+		log := &diagnostics.ProcessLog{}
+		for i, text := range tc.lines {
+			log.Lines = append(log.Lines, diagnostics.LogLine{Time: time.Unix(int64(i), 0), Text: text})
+		}
+		if got := missingRespawn(log, time.Unix(1, 0), failed, tc.last); !strings.Contains(got, tc.want) {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
 		}
 	}
 }
