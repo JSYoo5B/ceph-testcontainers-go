@@ -16,9 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/testcontainers/testcontainers-go"
-
-	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/diagnostics"
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/finalize"
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/kernelclient"
@@ -29,6 +27,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/krbd"
+	"github.com/testcontainers/testcontainers-go"
 )
 
 const (
@@ -478,6 +477,7 @@ func kernelDiagMap(t *testing.T, ctx context.Context, cluster *ceph.Container, i
 	t.Helper()
 	return kernelDiagVolume(t, ctx, cluster, identity, image, nil)
 }
+
 func kernelDiagVolume(t *testing.T, ctx context.Context, cluster *ceph.Container, identity *ceph.ClientConfig, image string, filesystem krbd.Filesystem) *krbd.Container {
 	t.Helper()
 	m, err := krbd.Run(ctx, harness.StaticFacts(cluster).Images.Client, krbd.WithConfig(krbd.Config{Cluster: cluster, Client: identity,

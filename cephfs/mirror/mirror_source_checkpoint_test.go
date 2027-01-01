@@ -12,10 +12,9 @@ import (
 	"testing/synctest"
 	"time"
 
-	tcexec "github.com/testcontainers/testcontainers-go/exec"
-
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
+	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
 
 // checkpointSource answers the source snapshot read of a client container and

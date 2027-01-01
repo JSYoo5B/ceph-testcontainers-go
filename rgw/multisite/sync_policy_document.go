@@ -41,11 +41,13 @@ func syncJSON(data []byte) (map[string]any, error) {
 	}
 	return value, nil
 }
+
 func syncJSONClone(value map[string]any) map[string]any {
 	data, _ := json.Marshal(value)
 	copy, _ := syncJSON(data)
 	return copy
 }
+
 func syncStrings(values []string) []any {
 	result := make([]any, len(values))
 	for i, v := range values {
@@ -53,6 +55,7 @@ func syncStrings(values []string) []any {
 	}
 	return result
 }
+
 func syncPolicyFromDocument(doc map[string]any) (map[string]any, error) {
 	if doc["sync_policy"] == nil {
 		return map[string]any{"groups": []any{}}, nil
@@ -76,9 +79,11 @@ func syncPolicyFromDocument(doc map[string]any) (map[string]any, error) {
 	}
 	return policy, nil
 }
+
 func syncNativeGroup(policy map[string]any, id string) map[string]any {
 	return nativeDoc(policy).identified("groups", id)
 }
+
 func syncPolicyReplace(policy map[string]any, id string, group map[string]any) map[string]any {
 	copy := syncJSONClone(policy)
 	groups, _ := copy["groups"].([]any)
@@ -94,20 +99,24 @@ func syncPolicyReplace(policy map[string]any, id string, group map[string]any) m
 	copy["groups"] = groups
 	return copy
 }
+
 func syncGroupEmpty(g map[string]any) bool {
 	flows, _ := g["data_flow"].(map[string]any)
 	pipes, _ := g["pipes"].([]any)
 	return flows != nil && len(flows) == 0 && pipes != nil && len(pipes) == 0
 }
+
 func syncNativePipe(g map[string]any, id string) map[string]any {
 	return nativeDoc(g).identified("pipes", id)
 }
+
 func syncGroupWithoutPipe(g map[string]any, id string) map[string]any {
 	copy := syncJSONClone(g)
 	pipes, _ := copy["pipes"].([]any)
 	copy["pipes"] = slices.DeleteFunc(pipes, func(v any) bool { p, _ := v.(map[string]any); return p["id"] == id })
 	return copy
 }
+
 func syncFlowPresent(g map[string]any, key string, flow map[string]any) bool {
 	data, _ := g["data_flow"].(map[string]any)
 	flows, _ := data[key].([]any)
@@ -119,11 +128,13 @@ func syncFlowPresent(g map[string]any, key string, flow map[string]any) bool {
 		return reflect.DeepEqual(f, flow)
 	})
 }
+
 func syncFlowMatches(g map[string]any, key string, flow map[string]any) bool {
 	data, _ := g["data_flow"].(map[string]any)
 	flows, _ := data[key].([]any)
 	return slices.ContainsFunc(flows, func(v any) bool { return reflect.DeepEqual(v, flow) })
 }
+
 func syncGroupWithoutFlow(g map[string]any, key string, flow map[string]any) map[string]any {
 	copy := syncJSONClone(g)
 	data, _ := copy["data_flow"].(map[string]any)

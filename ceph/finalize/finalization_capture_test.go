@@ -224,6 +224,7 @@ func TestFinalizationCaptureRegistrationErrors(t *testing.T) {
 type pointerSettler struct{ allowance time.Duration }
 
 func (s *pointerSettler) SettlementAllowance() time.Duration { return s.allowance }
+
 func (s *pointerSettler) Settle(context.Context) (any, error) {
 	return nil, nil
 }

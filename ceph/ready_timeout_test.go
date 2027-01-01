@@ -4,9 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/testcontainers/testcontainers-go"
-
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
+	"github.com/testcontainers/testcontainers-go"
 )
 
 func TestContainersWaitForTheWholeStartupTimeout(t *testing.T) {

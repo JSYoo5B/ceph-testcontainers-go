@@ -70,6 +70,7 @@ esac
 	}
 	return f
 }
+
 func (f *osdBootstrapFixture) write(t *testing.T, path, data string) {
 	t.Helper()
 	full := filepath.Join(f.root, strings.TrimPrefix(path, "/"))
@@ -80,12 +81,14 @@ func (f *osdBootstrapFixture) write(t *testing.T, path, data string) {
 		t.Fatal(err)
 	}
 }
+
 func (f *osdBootstrapFixture) ready(t *testing.T) {
 	t.Helper()
 	for name, value := range map[string]string{"ready": "ready\n", "whoami": "7\n", "fsid": bootstrapOSDUUID + "\n", "ceph_fsid": bootstrapClusterFSID + "\n", "keyring": "synthetic-existing-key", "block": "synthetic-store-sentinel"} {
 		f.write(t, "/var/lib/ceph/osd/ceph-7/"+name, value)
 	}
 }
+
 func (f *osdBootstrapFixture) run(t *testing.T) ([]string, string, error) {
 	t.Helper()
 	if err := os.Remove(f.calls); err != nil && !os.IsNotExist(err) {
@@ -107,6 +110,7 @@ func (f *osdBootstrapFixture) run(t *testing.T) ([]string, string, error) {
 	}
 	return calls, string(out), err
 }
+
 func (f *osdBootstrapFixture) snapshot(t *testing.T) map[string]string {
 	t.Helper()
 	result := map[string]string{}

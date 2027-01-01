@@ -50,11 +50,14 @@ type controlledFailureTB struct {
 }
 
 func (tb *controlledFailureTB) Failed() bool { return tb.failed }
+
 func (tb *controlledFailureTB) Errorf(format string, args ...any) {
 	tb.failed = true
 	tb.errors = append(tb.errors, fmt.Sprintf(format, args...))
 }
+
 func (tb *controlledFailureTB) Cleanup(fn func()) { tb.cleanups = append(tb.cleanups, fn) }
+
 func (tb *controlledFailureTB) finish() {
 	for i := len(tb.cleanups) - 1; i >= 0; i-- {
 		tb.cleanups[i]()

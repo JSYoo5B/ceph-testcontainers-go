@@ -269,15 +269,19 @@ func matchingReceipt() osdChainEvidence { return quietChain("lease-a", claimDevi
 func (nilChanOwner) chainEvidence(context.Context, string) (osdChainEvidence, error) {
 	return matchingReceipt(), nil
 }
+
 func (nilFuncOwner) chainEvidence(context.Context, string) (osdChainEvidence, error) {
 	return matchingReceipt(), nil
 }
+
 func (nilMapOwner) chainEvidence(context.Context, string) (osdChainEvidence, error) {
 	return matchingReceipt(), nil
 }
+
 func (nilSliceOwner) chainEvidence(context.Context, string) (osdChainEvidence, error) {
 	return matchingReceipt(), nil
 }
+
 func (*nilPtrOwner) chainEvidence(context.Context, string) (osdChainEvidence, error) {
 	return matchingReceipt(), nil
 }

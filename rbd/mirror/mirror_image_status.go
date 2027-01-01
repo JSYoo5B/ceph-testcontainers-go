@@ -9,12 +9,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/internal/resourcename"
-
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/rbdobservation"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/internal/resourcename"
 	"github.com/testcontainers/testcontainers-go"
 )
 
@@ -472,6 +471,7 @@ type rbdImageObservationError struct {
 
 func (e *rbdImageObservationError) Error() string { return e.message }
 func (e *rbdImageObservationError) Unwrap() error { return e.cause }
+
 func (e *rbdImageObservationError) Is(target error) bool {
 	return e.permanent && target == multicluster.ErrMirrorGuard
 }

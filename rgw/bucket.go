@@ -127,6 +127,7 @@ func newBucketReader(ctx context.Context, g *gwbase.Core, user *gwbase.User, nat
 	}
 	return bucketReader{ctx, g, &scoped, scope, native.Info.Tenant, name, owner}, nil
 }
+
 func (b bucketReader) selector() []string {
 	// Use a qualified bucket name because --tenant alone requires --uid.
 	name := b.name

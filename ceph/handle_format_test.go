@@ -13,8 +13,8 @@ func TestSensitiveHandleFormat(t *testing.T) {
 	}{
 		{DetachedOSD{store: store}, "DetachedOSD"},
 		{&DetachedOSD{store: store}, "DetachedOSD"},
-		{DetachedMonitors{prepared: map[*DetachedOSD]osdStoreIdentity{&DetachedOSD{}: store}}, "DetachedMonitors"},
-		{&DetachedMonitors{prepared: map[*DetachedOSD]osdStoreIdentity{&DetachedOSD{}: store}}, "DetachedMonitors"},
+		{DetachedMonitors{prepared: map[*DetachedOSD]osdStoreIdentity{{}: store}}, "DetachedMonitors"},
+		{&DetachedMonitors{prepared: map[*DetachedOSD]osdStoreIdentity{{}: store}}, "DetachedMonitors"},
 	} {
 		for _, format := range []string{"%v", "%+v", "%#v", "%s", "%q", "%x", "%X", "%d", "%c", "%t", "%20.3s", "%Z"} {
 			if fmt.Sprintf(format, tc.handle) != tc.label {

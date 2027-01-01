@@ -2,13 +2,14 @@ package expect
 
 import (
 	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/expectfmt"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/internal/lockcookie"
-	"slices"
-	"strconv"
-	"strings"
 )
 
 // ExclusiveLock names the state of an image's managed exclusive lock that an

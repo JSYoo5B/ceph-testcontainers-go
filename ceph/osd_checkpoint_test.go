@@ -12,9 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	tcexec "github.com/testcontainers/testcontainers-go/exec"
-
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
+	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
 
 func TestOSDCheckpointLifetimeGuards(t *testing.T) {

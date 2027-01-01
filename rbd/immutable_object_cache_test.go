@@ -3,7 +3,6 @@ package rbd
 import (
 	"bytes"
 	"context"
-
 	"errors"
 	"fmt"
 	"io"
@@ -13,14 +12,12 @@ import (
 	"sync"
 	"testing"
 
-	tcexec "github.com/testcontainers/testcontainers-go/exec"
-
-	"github.com/moby/moby/api/pkg/stdcopy"
-	"github.com/testcontainers/testcontainers-go"
-
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
+	"github.com/moby/moby/api/pkg/stdcopy"
+	"github.com/testcontainers/testcontainers-go"
+	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
 
 // fakeCacheDaemon is a ceph-immutable-object-cache process.

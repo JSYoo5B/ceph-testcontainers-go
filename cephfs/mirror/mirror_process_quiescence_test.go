@@ -30,6 +30,7 @@ type processHandleFake struct {
 }
 
 func (f *processHandleFake) GetContainerID() string { return f.id }
+
 func (f *processHandleFake) Inspect(ctx context.Context) (*container.InspectResponse, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -65,6 +66,7 @@ func (f *processRawFake) Info(ctx context.Context, _ mobycl.InfoOptions) (mobycl
 	}
 	return mobycl.SystemInfoResult{Info: system.Info{ID: f.engineID}}, f.infoErr
 }
+
 func (f *processRawFake) ContainerInspect(ctx context.Context, id string, opts mobycl.ContainerInspectOptions) (mobycl.ContainerInspectResult, error) {
 	if err := ctx.Err(); err != nil {
 		return mobycl.ContainerInspectResult{}, err
@@ -83,13 +85,17 @@ func (f *processRawFake) ContainerInspect(ctx context.Context, id string, opts m
 	s := f.state
 	return mobycl.ContainerInspectResult{Container: container.InspectResponse{ID: f.id, State: &s}}, nil
 }
+
 func (f *processRawFake) Close() error { f.closes++; return f.closeErr }
+
 func draftRunning(start string) container.State {
 	return container.State{Status: container.StateRunning, Running: true, Pid: 42, StartedAt: start}
 }
+
 func draftExited(start string) container.State {
 	return container.State{Status: container.StateExited, StartedAt: start, FinishedAt: "2026-10-07T01:02:00Z"}
 }
+
 func newProcessBindingFakes() (*processHandleFake, *processRawFake) {
 	id := strings.Repeat("a", 64)
 	return &processHandleFake{id: id, state: draftRunning(processDraftStart)}, &processRawFake{engineID: "opaque-engine-A", id: id, state: draftRunning(processDraftStart)}
@@ -417,6 +423,7 @@ func TestCephFSOriginalProcessPositiveBindingRejectsIncoherentLiveState(t *testi
 type processCancellationDuringCause struct{ cancel context.CancelFunc }
 
 func (e processCancellationDuringCause) Error() string { return "private cancellation 4829" }
+
 func (e processCancellationDuringCause) Is(target error) bool {
 	e.cancel()
 	return target == context.Canceled

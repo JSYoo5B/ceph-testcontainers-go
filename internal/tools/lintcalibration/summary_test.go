@@ -55,6 +55,7 @@ func TestMarkdownOmitsUnchangedMessagesButKeepsCounts(t *testing.T) {
 type failingSummaryWriter struct{}
 
 func (failingSummaryWriter) Write([]byte) (int, error) { return 0, errors.New("write failure") }
+
 func TestMarkdownWriteFailure(t *testing.T) {
 	if err := writeDeltaMarkdown(failingSummaryWriter{}, &delta{}, 1); err == nil {
 		t.Fatal("write failure lost")

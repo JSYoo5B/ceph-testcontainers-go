@@ -2,10 +2,11 @@ package expect
 
 import (
 	"errors"
-	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 )
 
 const (

@@ -37,6 +37,7 @@ func (p *monRestoreProbe) AdminSocket(ctx context.Context, daemon string, args .
 	}
 	return p.fakeMonCluster.AdminSocket(ctx, daemon, args...)
 }
+
 func monRestoreWindow(t *testing.T, r *monReplacementRecorder) monReplacementDebug {
 	t.Helper()
 	for _, window := range r.Debug {

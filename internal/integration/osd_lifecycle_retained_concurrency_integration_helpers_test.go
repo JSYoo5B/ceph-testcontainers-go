@@ -23,6 +23,7 @@ func (c *retainedReopenContext) Deadline() (time.Time, bool) {
 	}
 	return c.Context.Deadline()
 }
+
 func (c *retainedReopenContext) Done() <-chan struct{} {
 	if !c.derived && c.waiting != nil {
 		c.waiting()

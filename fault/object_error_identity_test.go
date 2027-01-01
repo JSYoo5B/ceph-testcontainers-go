@@ -1,10 +1,11 @@
 package fault
 
 import (
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 )
 
 // objectIdentity is the (namespace, object) pair a native command addresses.

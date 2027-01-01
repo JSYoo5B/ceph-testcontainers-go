@@ -91,6 +91,7 @@ func TestCleanupRetriesOnlyFailedResources(t *testing.T) {
 type missingSDKError struct{ error }
 
 func (e missingSDKError) Unwrap() error { return e.error }
+
 func (missingSDKError) Is(target error) bool {
 	return target == errdefs.ErrNotFound
 }

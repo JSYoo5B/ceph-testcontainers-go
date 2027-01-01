@@ -35,11 +35,13 @@ type finalizationTB struct {
 }
 
 func (tb *finalizationTB) Name() string { return tb.name }
+
 func (tb *finalizationTB) Failed() bool {
 	tb.mu.Lock()
 	defer tb.mu.Unlock()
 	return tb.failed
 }
+
 func (tb *finalizationTB) Errorf(format string, args ...any) {
 	tb.mu.Lock()
 	defer tb.mu.Unlock()
@@ -54,15 +56,18 @@ func (tb *finalizationTB) FailNow() {
 	tb.mu.Unlock()
 	runtime.Goexit()
 }
+
 func (tb *finalizationTB) Fatalf(format string, args ...any) {
 	tb.Errorf(format, args...)
 	tb.FailNow()
 }
+
 func (tb *finalizationTB) Logf(format string, args ...any) {
 	tb.mu.Lock()
 	defer tb.mu.Unlock()
 	tb.logs = append(tb.logs, fmt.Sprintf(format, args...))
 }
+
 func (tb *finalizationTB) Cleanup(cleanup func()) { tb.cleanups = append(tb.cleanups, cleanup) }
 
 // finalizationFixture is a Finalization over fake collectors that record

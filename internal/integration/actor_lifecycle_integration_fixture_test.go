@@ -21,6 +21,7 @@ import (
 type actorCleanupReport struct{ errors []string }
 
 func (*actorCleanupReport) Helper() {}
+
 func (r *actorCleanupReport) Errorf(format string, args ...any) {
 	r.errors = append(r.errors, fmt.Sprintf(format, args...))
 }
@@ -111,6 +112,7 @@ func (c *actorLifecycleContainer) Exec(ctx context.Context, args []string, _ ...
 	}
 	return 0, strings.NewReader(""), nil
 }
+
 func TestIntegrationActorStartFailurePaths(t *testing.T) {
 	if mode := os.Getenv("CTG_ACTOR_FAILURE_CONTROL"); mode != "" {
 		c := &actorLifecycleContainer{mode: mode, release: make(chan struct{}), joined: make(chan struct{})}

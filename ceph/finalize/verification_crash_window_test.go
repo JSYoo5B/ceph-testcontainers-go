@@ -24,10 +24,12 @@ func (d *baselineVisibilityDocker) CopyFromContainer(ctx context.Context, id str
 	}
 	return result, err
 }
+
 func (d *baselineVisibilityDocker) Info(ctx context.Context, opts mobycl.InfoOptions) (mobycl.SystemInfoResult, error) {
 	d.sampledAfterRelease = d.released
 	return d.fakeVerifyDocker.Info(ctx, opts)
 }
+
 func TestVerificationCrashVisibleBetweenBaselineAndStartSample(t *testing.T) {
 	fx := newVerifyFixture()
 	fx.snapshot.Containers = []diagnostics.Target{crashContainer("osd", "0", "osd0")}

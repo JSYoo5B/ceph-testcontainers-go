@@ -9,10 +9,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/testcontainers/testcontainers-go"
-
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/hookreg"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
+	"github.com/testcontainers/testcontainers-go"
 )
 
 // debugLevelRefusal is a set that was not issued because the target was not

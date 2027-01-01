@@ -7,17 +7,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
-
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 	"github.com/testcontainers/testcontainers-go"
 )
 
 type contextLockClient struct{ testcontainers.Container }
 
 func (contextLockClient) GetContainerID() string { return "osd-0" }
+
 func TestEndpointRestoreQueuedDeadline(t *testing.T) {
 	t.Run("network endpoint", func(t *testing.T) {
 		link, docker := newLinkFake()

@@ -3,13 +3,13 @@ package fault
 import (
 	"context"
 	"errors"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 	"github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
 	mobycl "github.com/moby/moby/client"
@@ -141,6 +141,7 @@ type pauseTestContainer struct {
 }
 
 func (ctr pauseTestContainer) GetContainerID() string { return ctr.id }
+
 func (ctr pauseTestContainer) Terminate(context.Context, ...testcontainers.TerminateOption) error {
 	if ctr.docker != nil && ctr.docker.state.Paused {
 		return errors.New("container still frozen during teardown")

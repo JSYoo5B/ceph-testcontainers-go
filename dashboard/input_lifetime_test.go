@@ -78,6 +78,7 @@ func (in *inputLifetimeStream) CloseWrite() error {
 	}
 	return in.output.Close()
 }
+
 func (in *inputLifetimeStream) Close() error { return in.output.Close() }
 
 // Count only Dashboard NativeInput writers, not unrelated test/runtime workers.

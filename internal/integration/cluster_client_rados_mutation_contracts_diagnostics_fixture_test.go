@@ -323,6 +323,7 @@ type radosCheckpointBlockedStream struct {
 }
 
 func (r *radosCheckpointBlockedStream) Read([]byte) (int, error) { <-r.closed; return 0, io.EOF }
+
 func (r *radosCheckpointBlockedStream) Close() error {
 	r.once.Do(func() { close(r.closed) })
 	return nil
@@ -335,6 +336,7 @@ func (r *radosCheckpointErrorStream) Read(p []byte) (int, error) {
 	r.data = r.data[n:]
 	return n, io.ErrUnexpectedEOF
 }
+
 func (*radosCheckpointErrorStream) Close() error { return nil }
 
 func TestRadosMutationCheckpointCaptureBoundaries(t *testing.T) {

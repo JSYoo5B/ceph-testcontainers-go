@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 )
 
 // telegrafReceiverScript receives the telegraf module's line protocol, run

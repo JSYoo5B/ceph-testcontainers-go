@@ -436,6 +436,7 @@ func (m filesystemSetupModel) Exec(ctx context.Context, args []string, opts ...t
 	}
 	return code, out, err
 }
+
 func TestPartialStartWithCapturedFilesystemCanBeRemoved(t *testing.T) {
 	model := newCephStateFake()
 	fstest.Monitors(model.Output, "20.2.6")["fs dump --format json"] = `{"standbys":[],"filesystems":[]}`

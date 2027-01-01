@@ -35,9 +35,11 @@ type rbdReceiverObservationError struct {
 
 func (e *rbdReceiverObservationError) Error() string { return e.message }
 func (e *rbdReceiverObservationError) Unwrap() error { return e.cause }
+
 func (e *rbdReceiverObservationError) Is(target error) bool {
 	return e.permanent && target == multicluster.ErrMirrorGuard
 }
+
 func rbdReceiverGuard(message string) error {
 	return &rbdReceiverObservationError{message: message, permanent: true}
 }

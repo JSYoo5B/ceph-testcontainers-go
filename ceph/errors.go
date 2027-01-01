@@ -12,7 +12,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/internal/evidence"
-
 	"github.com/testcontainers/testcontainers-go"
 )
 

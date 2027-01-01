@@ -176,6 +176,7 @@ func testFixtureConfigPartial(t *testing.T) {
 		t.Run(suffix, func(t *testing.T) { testFixtureConfigPartialFile(t, suffix) })
 	}
 }
+
 func testFixtureConfigPartialFile(t *testing.T, suffix string) {
 	image, opts := harness.IntegrationImages(t)
 	c, err := ceph.Run(t.Context(), image, append(opts, fileOption(t, "minimal"+suffix), ceph.WithStartupTimeout(15*time.Second), testcontainers.WithEntrypoint("/bin/sh", "-c", "exit 23"))...)
@@ -195,6 +196,7 @@ func testDocumentRegions(t *testing.T) {
 		t.Run(suffix, func(t *testing.T) { testDocumentRegionsFile(t, suffix) })
 	}
 }
+
 func testDocumentRegionsFile(t *testing.T, suffix string) {
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Minute)
 	defer cancel()

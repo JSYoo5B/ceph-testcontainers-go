@@ -238,6 +238,7 @@ func (b createBucketFailingBody) Read([]byte) (int, error) {
 	}
 	return 0, errors.New("connection reset while reading the body")
 }
+
 func (createBucketFailingBody) Close() error { return nil }
 
 // A response whose body cannot be read is terminal, as before: an accepted

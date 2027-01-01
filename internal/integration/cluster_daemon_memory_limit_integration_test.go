@@ -3,6 +3,7 @@ package integration_test
 import (
 	"context"
 	"errors"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -14,7 +15,6 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/memorylimit"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/testcontainers/testcontainers-go"
-	"maps"
 )
 
 func memoryLeaseCleanup(t *testing.T, lease *fault.MemoryLimitLease) {

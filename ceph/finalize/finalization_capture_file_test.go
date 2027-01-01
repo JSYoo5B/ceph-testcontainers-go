@@ -42,6 +42,7 @@ type trackedCaptureReader struct {
 }
 
 func (r *trackedCaptureReader) Close() error { *r.closed = true; return nil }
+
 func captureFileFixture(fx *finalizationFixture, data []byte) *fakeCaptureFile {
 	return &fakeCaptureFile{fakeSettler: fx.settler("raw", map[string]string{"status": "malformed", "output": "partial.pcap"}, nil), data: data, size: int64(len(data)), digest: fmt.Sprintf("%x", sha256.Sum256(data))}
 }
@@ -230,6 +231,7 @@ func (r *cancelCaptureReader) Read(b []byte) (int, error) {
 	r.cancel()
 	return 5, nil
 }
+
 func (r *cancelCaptureReader) Close() error { r.closed = true; return nil }
 
 func TestCaptureFileDeadlineRemovesPartialCopy(t *testing.T) {

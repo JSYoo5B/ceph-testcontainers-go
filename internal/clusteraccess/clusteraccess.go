@@ -8,10 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/testcontainers/testcontainers-go"
-
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
+	"github.com/testcontainers/testcontainers-go"
 )
 
 // ctx detaches from the test's cancellation, which ends before t.Cleanup

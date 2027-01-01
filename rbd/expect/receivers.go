@@ -2,12 +2,13 @@ package expect
 
 import (
 	"fmt"
-	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/expectfmt"
-	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/mirror"
 	"maps"
 	"slices"
 	"strings"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/expectfmt"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/mirror"
 )
 
 // ReceiverDaemon selects one owned receiver daemon of a Receivers

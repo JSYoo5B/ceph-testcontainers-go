@@ -294,6 +294,7 @@ func decodeCephFSDirectoryPolicy(data []byte) (map[string]bool, error) {
 	}
 	return directoryPolicySet(paths)
 }
+
 func directoryPolicySet(paths []string) (map[string]bool, error) {
 	seen := make(map[string]bool)
 	for _, directory := range paths {

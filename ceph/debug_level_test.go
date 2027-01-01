@@ -11,10 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/hookreg"
 	"github.com/moby/moby/api/types/container"
 	"github.com/testcontainers/testcontainers-go"
-
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/hookreg"
 )
 
 func TestDebugLevelDecodesConfigGet(t *testing.T) {
@@ -212,6 +211,7 @@ type debugLevelOSD struct {
 }
 
 func (o *debugLevelOSD) GetContainerID() string { return o.id }
+
 func (o *debugLevelOSD) State(context.Context) (*container.State, error) {
 	state := o.state
 	return &state, nil

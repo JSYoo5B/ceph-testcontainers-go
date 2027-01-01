@@ -134,6 +134,7 @@ type peerRemovalDaemonFake struct {
 }
 
 func (f *peerRemovalDaemonFake) GetContainerID() string { return f.id }
+
 func (f *peerRemovalDaemonFake) State(ctx context.Context) (*container.State, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -144,10 +145,12 @@ func (f *peerRemovalDaemonFake) State(ctx context.Context) (*container.State, er
 	s := f.state
 	return &s, nil
 }
+
 func (f *peerRemovalDaemonFake) Terminate(context.Context, ...testcontainers.TerminateOption) error {
 	f.terminated++
 	return nil
 }
+
 func (f *peerRemovalDaemonFake) Exec(ctx context.Context, args []string, opts ...tcexec.ProcessOption) (int, io.Reader, error) {
 	if clustertest.Supervised(args) {
 		return clustertest.Supervise(ctx, args, opts, f.Exec)
@@ -188,15 +191,19 @@ func (f *peerRemovalDaemonFake) Exec(ctx context.Context, args []string, opts ..
 	}
 	return 0, cephFSObserverDraftStream(out), nil
 }
+
 func peerRemovalRemotePeers() string {
 	return fmt.Sprintf(`{%q:{"remote":{"client_name":"client.peer","cluster_name":"destination-site","fs_name":"destination"}}}`, cephFSObserverDraftPeer)
 }
+
 func peerRemovalManagerPeers() string {
 	return fmt.Sprintf(`{%q:{"client_name":"client.peer","site_name":"destination-site","fs_name":"destination"}}`, cephFSObserverDraftPeer)
 }
+
 func peerRemovalClusterReader(context.Context) ([2]string, error) {
 	return [2]string{peerRemovalSourceFSID, peerRemovalDestinationFSID}, nil
 }
+
 func newPeerRemovalFixture() (*Container, *peerRemovalControlFake, *peerRemovalControlFake, *peerRemovalDaemonFake, *peerRemovalDaemonFake) {
 	source := &peerRemovalControlFake{name: "source", fsid: peerRemovalSourceFSID, id: 1, pool: 7, fsPeers: peerRemovalRemotePeers(), managerPeers: peerRemovalManagerPeers(), applyRemoval: true, watchers: "watcher=172.20.0.8:0/1234 client.4262 cookie=1\nwatcher=172.20.0.9:0/5678 client.4266 cookie=2\n"}
 	destination := &peerRemovalControlFake{name: "destination", fsid: peerRemovalDestinationFSID, id: 2, pool: 9, fsPeers: "{}", managerPeers: "{}"}
@@ -212,6 +219,7 @@ func newPeerRemovalFixture() (*Container, *peerRemovalControlFake, *peerRemovalC
 	}
 	return mirror, source, destination, a, b
 }
+
 func beginPeerRemovalFixture(t *testing.T) (*PeerRemoval, *Container, *peerRemovalControlFake, *peerRemovalControlFake, *peerRemovalDaemonFake, *peerRemovalDaemonFake) {
 	t.Helper()
 	m, s, d, a, b := newPeerRemovalFixture()
@@ -221,6 +229,7 @@ func beginPeerRemovalFixture(t *testing.T) (*PeerRemoval, *Container, *peerRemov
 	}
 	return r, m, s, d, a, b
 }
+
 func drainPeerRemovalDaemons(ds ...*peerRemovalDaemonFake) {
 	for _, d := range ds {
 		d.peer = false

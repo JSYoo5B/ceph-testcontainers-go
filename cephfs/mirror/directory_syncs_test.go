@@ -4,9 +4,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/testcontainers/testcontainers-go"
-
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/testcontainers/testcontainers-go"
 )
 
 // A daemon starts with the directory concurrency of the build: the release's

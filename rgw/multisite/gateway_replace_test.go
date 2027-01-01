@@ -233,6 +233,7 @@ func (c *namedGatewayContainer) State(ctx context.Context) (*container.State, er
 }
 
 func (c *namedGatewayContainer) GetContainerID() string { return c.id }
+
 func (c *namedGatewayContainer) Terminate(ctx context.Context, opts ...testcontainers.TerminateOption) error {
 	err := c.rgwLifecycleContainer.Terminate(ctx, opts...)
 	if err == nil || c.stopOnFailure {

@@ -64,6 +64,7 @@ type refusalFailure struct{ testing.TB }
 type requirementFailed string
 
 func (refusalFailure) Helper() {}
+
 func (refusalFailure) Fatalf(format string, args ...any) {
 	panic(requirementFailed(fmt.Sprintf(format, args...)))
 }
