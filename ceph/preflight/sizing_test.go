@@ -136,19 +136,29 @@ func TestSizingDefaultsAndRefusal(t *testing.T) {
 	}
 }
 
-func TestSizingNamesTheUnmeasuredRelease(t *testing.T) {
-	for release, reason := range map[string]string{"21.2.2": qualified.Unsized["21.2.2"], "18.2.8": ""} {
+func TestSizingSuggestsOnlyReleasesThatWork(t *testing.T) {
+	for _, tc := range []struct{ architecture, release string }{
+		{"amd64", "21.2.2"}, {"amd64", "18.2.8"}, {"arm64", "21.2.2"}, {"arm64", "19.2.8"},
+	} {
 		p := sharedPlan()
-		p.Release = release
+		p.Release, p.Architecture = tc.release, tc.architecture
 		r := EstimateResources(p, ResourceBudget{})
-		if r.MeasuredRelease != "" || r.Memory.DemandMiB != 0 || !strings.Contains(r.Unsupported, "Ceph "+release) || !strings.Contains(r.Unsupported, reason) {
-			t.Errorf("Ceph %s: %+v", release, r)
+		found, suggested, _ := strings.Cut(r.Unsupported, "; ")
+		if r.MeasuredRelease != "" || r.Memory.DemandMiB != 0 || !strings.Contains(found, "Ceph "+tc.release) || !strings.Contains(found, qualified.Unsized[tc.release]) {
+			t.Errorf("Ceph %s on %s: %+v", tc.release, tc.architecture, r)
 		}
-		for _, sized := range qualified.Sized() {
-			if !strings.Contains(r.Unsupported, sized) {
-				t.Errorf("Ceph %s: %q does not name %s", release, r.Unsupported, sized)
+		for _, release := range qualified.Sized() {
+			p.Release = release
+			works := EstimateResources(p, ResourceBudget{}).Unsupported == ""
+			if names := strings.Contains(suggested, release+" (with") || strings.Contains(suggested, release+",") || strings.HasSuffix(suggested, release); names != works {
+				t.Errorf("%q on %s: suggests %s = %t, which works = %t", r.Unsupported, tc.architecture, release, names, works)
 			}
 		}
+	}
+	p := sharedPlan()
+	p.Architecture = "s390x"
+	if r := EstimateResources(p, ResourceBudget{}); !strings.Contains(r.Unsupported, "unmeasured architecture") {
+		t.Errorf("unknown architecture: %q", r.Unsupported)
 	}
 }
 

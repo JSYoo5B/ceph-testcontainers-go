@@ -3,8 +3,8 @@
 Which patch a place must name depends on what the place is:
 
   a default        Code that a reader copies or a test starts. It moves with
-                   RELEASES: an image reference in a Go example, in a
-                   walkthrough, in example code of a Go comment, or in a code
+                   RELEASES: an image reference in a Go test file that has an
+                   Example function or an example file name, in a walkthrough, in example code of a Go comment, or in a code
                    block of a Markdown page, and the places in FIXED_PLACES.
   an observation   What was seen on one patch. It stays: a patch or an image in
                    prose, in an ordinary comment, in test data or in a unit test.
@@ -48,7 +48,8 @@ def line_of(release):
 def code_lines(path, text):
     """(line number, line) of what a reader copies from this file."""
     lines = list(enumerate(text.splitlines(), 1))
-    if path.startswith("walkthrough/") or re.search(r"(^|[/_])examples?_test\.go$", path):
+    example = re.search(r"(^|[/_])examples?_test\.go$", path) or path.endswith("_test.go") and re.search(r"^func Example", text, re.MULTILINE)
+    if path.startswith("walkthrough/") or example:
         return lines
     if path.endswith(".go"):
         return [(number, line) for number, line in lines if re.match(r"\s*//\t", line)] if not path.endswith("_test.go") else []
@@ -124,7 +125,8 @@ class Defaults(unittest.TestCase):
         self.assertTrue(walkthroughs)
         self.assertLessEqual(walkthroughs | {place for place, _ in FIXED_PLACES} | {
             "walkthrough/README.md", "walkthrough/client.Dockerfile", "config/README.md", "ceph/clock.go",
-            "ceph/examples_test.go", "cephfs/timing_example_test.go", "docs/best-practices/README.md", SUPPORTED_TABLE}, found)
+            "ceph/examples_test.go", "cephfs/timing_example_test.go", "ceph/preflight/sizing_example_test.go",
+            "ceph/preflight/regional_sizing_example_test.go", "docs/best-practices/README.md", SUPPORTED_TABLE}, found)
 
     def test_another_supported_release_is_checked_where_it_is_listed(self):
         moved = (*tests.RELEASES[:-1], line_of(tests.RELEASES[-1]) + ".99")
@@ -140,7 +142,7 @@ class Rule(unittest.TestCase):
 
     def test_a_default_is_found_without_an_entry(self):
         image = 'const image = "quay.io/ceph/ceph:v20.2.6"\n'
-        for path, text in (("new/new_example_test.go", image), ("walkthrough/new/new_test.go", image),
+        for path, text in (("new/new_example_test.go", image), ("new/new_test.go", image + "\nfunc ExampleNew() {}\n"), ("walkthrough/new/new_test.go", image),
                            ("new/doc.go", "// Use it:\n//\n//\t" + image), ("docs/new.md", "```go\n" + image + "```\n"),
                            ("walkthrough/Dockerfile", "RUN dnf --repo https://download.ceph.com/rpm-20.2.6/el9\n"),
                            ("docs/new.md", '```sh\nIMAGE=x/ceph-goceph:20.2.6-client\n```\n')):

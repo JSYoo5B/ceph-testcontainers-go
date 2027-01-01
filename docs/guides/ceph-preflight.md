@@ -184,7 +184,7 @@ CPU or deadline prediction. They neither modify nor gate fixture startup.
 
 ### Idle RBD clusters and regional replication
 
-Use [ExampleEstimateRBDResources](../../ceph/preflight/regional_sizing_test.go)
+Use [ExampleEstimateRBDResources](../../ceph/preflight/regional_sizing_example_test.go)
 for the narrower idle profile. Pass each set of options to `rbd.Run(ctx, "", opts...)`
 with an explicit image set. For a pair start the source first, wait for clean,
 repeat on the destination and use `mirror.Run` with the selected rbd-aux image,

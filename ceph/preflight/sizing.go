@@ -153,13 +153,12 @@ func compareResources(parts map[string]int64, count int, shared int64, free, lim
 
 // Match joint samples, not the Cartesian product of individual maxima.
 func (p FixturePlan) unsupported() string {
-	sizing, ok := qualified.SizingOf(p.Release)
-	if !ok {
-		return unsizedRelease(p.Release)
-	}
-	desktop := p.Architecture == "arm64" && sizing.Desktop
+	desktop := p.Architecture == "arm64"
 	if !desktop && p.Architecture != "amd64" {
-		return "unmeasured architecture or release pairing"
+		return "unmeasured architecture; use amd64, or arm64 for Docker Desktop"
+	}
+	if reason := unsizedRelease(p.Release, p.Architecture, func(s qualified.Sizing) bool { return !desktop || s.Desktop }); reason != "" {
+		return reason
 	}
 	if !p.ShortWorkload {
 		return "short workload assumptions unconfirmed"
@@ -190,13 +189,17 @@ func (p FixturePlan) unsupported() string {
 	return "unmeasured fixture; check " + strings.Join(closest, ", ")
 }
 
-// unsizedRelease names the release that was found and those that work.
-func unsizedRelease(release string) string {
-	reason := "no demand was measured for Ceph " + release
+// unsizedRelease refuses a release without an estimate for this use. It names
+// the release that was found and only those that the same use accepts.
+func unsizedRelease(release, use string, covers func(qualified.Sizing) bool) string {
+	if sizing, ok := qualified.SizingOf(release); ok && covers(sizing) {
+		return ""
+	}
+	reason := "no " + use + " demand was measured for Ceph " + release
 	if why := qualified.Unsized[release]; why != "" {
 		reason += " (" + why + ")"
 	}
-	return reason + "; estimates exist for " + qualified.SizedText(func(qualified.Sizing) bool { return true })
+	return reason + "; " + use + " estimates exist for " + qualified.SizedText(covers)
 }
 
 type fixtureSample struct {

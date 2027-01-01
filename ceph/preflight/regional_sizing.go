@@ -92,12 +92,10 @@ func rbdSample(opts []testcontainers.ContainerCustomizer, osds int) (fixturesize
 	if reason != "" {
 		return s, reason
 	}
-	sizing, ok := qualified.SizingOf(s.Release)
+	if reason := unsizedRelease(s.Release, "idle RBD", func(s qualified.Sizing) bool { return s.IdleRBD }); reason != "" {
+		return s, reason
+	}
 	switch {
-	case !ok:
-		return s, unsizedRelease(s.Release)
-	case !sizing.IdleRBD:
-		return s, "the idle RBD samples do not cover Ceph " + s.Release + "; they cover " + qualified.SizedText(func(s qualified.Sizing) bool { return s.IdleRBD })
 	case s.Regional && s.ZoneHelper != fault.NetemHelperImage:
 		return s, "requires the zone helper fault.NetemHelperImage"
 	case !s.RBDPool:

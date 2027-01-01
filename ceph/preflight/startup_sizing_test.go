@@ -17,18 +17,7 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 )
 
-func sizingImages() ceph.Option {
-	return sizingRelease("20.2.6")
-}
-
-func sizingRelease(release string) ceph.Option {
-	ref := func(role string) string {
-		return "ghcr.io/jsyoo5b/ceph-testcontainers-" + role + ":official-" + release
-	}
-	return ceph.WithImageOptions(ceph.ImageOptions{}.WithImageSet(ceph.ImageSet{
-		Essential: ref("essential"), Client: ref("client"), RGW: ref("rgw"), CephFS: ref("cephfs"), RBDAux: ref("rbd-aux"),
-	}))
-}
+func sizingRelease(release string) ceph.Option { return splitImages(":official-" + release) }
 
 func sizingDocument(t *testing.T, doc string) testcontainers.ContainerCustomizer {
 	t.Helper()
