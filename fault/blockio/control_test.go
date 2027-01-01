@@ -92,7 +92,7 @@ func (m *controlReceipts) command(ctx context.Context, args ...string) ([]byte, 
 		return nil, err
 	}
 	encode := func(value any) ([]byte, error) { return json.Marshal(value) }
-	if len(args) < 7 || args[2] != ownerProgram {
+	if len(args) < 9 || args[2] != ownerProgram {
 		m.t.Fatalf("unexpected command shape: %q", args)
 	}
 	if args[3] != "exec" {

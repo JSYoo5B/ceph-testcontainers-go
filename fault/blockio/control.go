@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -51,9 +50,7 @@ func (b *Container) control(ctx context.Context, action string, args ...string) 
 	// control, so a restarted keeper or reused mapper name is not adopted.
 	argv := []string{"python3", "-I", "-c", control.Script, action, b.name}
 	argv = append(argv, args...)
-	wrapped := []string{"python3", "-I", ownerProgram, "exec", b.name, strconv.FormatInt(b.size, 10), b.instance}
-	wrapped = append(wrapped, argv...)
-	raw, err := b.command(ctx, wrapped...)
+	raw, err := b.command(ctx, b.ownerCommand("exec", argv...)...)
 	if err != nil {
 		return control.View{}, err
 	}
