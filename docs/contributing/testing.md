@@ -123,7 +123,7 @@ make test           # unit tests, then the bug compatibility builds of the packa
 make race           # unit tests under the race detector
 make vet
 make compile-check  # test-only-code and test-double checks, the bug compatibility builds, the AWS SDK probe and the walkthroughs without cgo
-make lint           # golangci-lint
+make lint           # golangci-lint: with tests, for product code alone, and the format
 make python         # links between the documents, tests of the CI and desktop scripts
 make container-scripts # Python and shell programs that run in containers
 make actionlint     # syntax of the workflows

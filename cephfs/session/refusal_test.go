@@ -212,22 +212,30 @@ func TestOverrideRefusalAdmissionWaitsWithTheCallersContext(t *testing.T) {
 	}
 }
 
-func TestParseRefusal(t *testing.T) {
+func TestReadRefusal(t *testing.T) {
+	fs, ctr := sessionFilesystem(t)
+	testhelper.TestSetControlPlane(fs.Cluster(), ctr.CannedCommandContainer)
+	read := func(reply string) (bool, error) {
+		ctr.Output["fs get app --format json"] = reply
+		return readRefusal(t.Context(), fs.Volumes(), 7)
+	}
 	for data, want := range map[string]bool{
 		`{"mdsmap":{"flags_state":{"refuse_client_session":true}},"id":7}`:  true,
 		`{"mdsmap":{"flags_state":{"refuse_client_session":false}},"id":7}`: false,
 	} {
-		if got, err := parseRefusal([]byte(data), 7); err != nil || got != want {
+		if got, err := read(data); err != nil || got != want {
 			t.Fatalf("%s = %t, %v", data, got, err)
 		}
 	}
-	if _, err := parseRefusal([]byte(`{"mdsmap":{"flags_state":{}},"id":7}`), 7); !errors.Is(err, errNoRefusalFlag) {
+	if _, err := read(`{"mdsmap":{"flags_state":{}},"id":7}`); !errors.Is(err, errNoRefusalFlag) {
 		t.Fatalf("missing flag: %v", err)
 	}
-	if _, err := parseRefusal([]byte(`{"mdsmap":{"flags_state":{"refuse_client_session":true}},"id":8}`), 7); err == nil || !strings.Contains(err.Error(), "filesystem ID") {
+	if _, err := read(`{"mdsmap":{"flags_state":{"refuse_client_session":true}},"id":8}`); err == nil || !strings.Contains(err.Error(), "filesystem ID") {
 		t.Fatalf("another filesystem ID: %v", err)
 	}
-	if _, err := parseRefusal([]byte(`[]`), 7); err == nil || errors.Is(err, errNoRefusalFlag) {
-		t.Fatalf("malformed output: %v", err)
+	for _, bad := range []string{`[]`, `{"mdsmap":`, `{"mdsmap":{"flags_state":{"refuse_client_session":"x"}},"id":7}`} {
+		if _, err := read(bad); err == nil || errors.Is(err, errNoRefusalFlag) {
+			t.Fatalf("%s: %v", bad, err)
+		}
 	}
 }

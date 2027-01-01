@@ -22,8 +22,8 @@ func TestMultiClusterWaitManagerRejectsLateReadyCancellation(t *testing.T) {
 		t.Run(map[bool]string{false: "cancel", true: "deadline"}[deadline], func(t *testing.T) {
 			cancelable, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			ctx, end := context.Context(cancelable), cancel
-			want := error(context.Canceled)
+			ctx, end := cancelable, cancel
+			want := context.Canceled
 			if deadline {
 				// The deadline passes during the first observation, rather than
 				// after a wall-clock interval that a slow (race-instrumented) run
@@ -120,7 +120,7 @@ func TestMultiClusterWaitRemovalRetainsReportAcrossOwnerAdmissionCancel(t *testi
 				// a slow (race-instrumented) run can use up before that point.
 				cancelable, cancel := context.WithCancel(t.Context())
 				defer cancel()
-				ctx, end := context.Context(cancelable), cancel
+				ctx, end := cancelable, cancel
 				if deadline {
 					expiring := clustertest.NewSignalDeadline(t.Context())
 					ctx, end = expiring, expiring.Expire
@@ -162,7 +162,7 @@ func TestMultiClusterWaitRemovalRetainsReportAcrossOwnerAdmissionCancel(t *testi
 				case <-time.After(800 * time.Millisecond):
 					t.Fatal("next public observation did not reach owner admission")
 				}
-				want := error(context.DeadlineExceeded)
+				want := context.DeadlineExceeded
 				if !deadline {
 					want = context.Canceled
 				}

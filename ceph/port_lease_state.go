@@ -36,17 +36,6 @@ func (s *portLeaseState) track(lease *hostPortLease) {
 // the cluster value is not shared.
 func (s *portLeaseState) count() int { return len(s.leases) }
 
-// has reports whether lease is recorded. mu held, or the cluster value is not
-// shared.
-func (s *portLeaseState) has(lease *hostPortLease) bool {
-	for _, held := range s.leases {
-		if held == lease {
-			return true
-		}
-	}
-	return false
-}
-
 // release releases every recorded lease and returns the failures. A lease
 // stays recorded after a failure and after success, so a later call retries a
 // failed one and finds a released one already done. mu held.

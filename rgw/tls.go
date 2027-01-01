@@ -156,12 +156,6 @@ func (l *tlsListener) material() *TLSConfig {
 	return l.config
 }
 
-func (l *tlsListener) set(config *TLSConfig) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.config = config
-}
-
 // fingerprint is the hex SHA-256 of the expected leaf certificate.
 func (l *tlsListener) fingerprint() string {
 	config := l.material()

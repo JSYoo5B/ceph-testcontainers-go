@@ -183,11 +183,11 @@ func TestRGWBucketMaintenance(t *testing.T) {
 				}
 				return r
 			}
-			pending := observe(limited, true, int(prior.Shards))
+			pending := observe(limited, true, prior.Shards)
 			if pending.Before.Identity != sample.Identity {
 				t.Fatal("queued instance changed")
 			}
-			observe(outside, false, int(otherPrior.Shards))
+			observe(outside, false, otherPrior.Shards)
 			queue := admin("reshard", "list")
 			if !bytes.Contains(queue, []byte(limited)) {
 				t.Fatalf("owned bucket missing native queue: %s", queue)

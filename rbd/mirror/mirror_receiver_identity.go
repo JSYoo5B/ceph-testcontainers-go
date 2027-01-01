@@ -91,7 +91,7 @@ func failedRBDReads(err error) string {
 	var reads []string
 	var walk func(err error, site string)
 	walk = func(err error, site string) {
-		text := ""
+		var text string
 		switch e := err.(type) {
 		case nil:
 			return

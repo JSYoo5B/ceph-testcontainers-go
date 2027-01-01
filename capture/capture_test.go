@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/captureprobe"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/nshelper"
 	"github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
@@ -443,7 +444,7 @@ func TestProbeArgumentsAndCaptureCommand(t *testing.T) {
 	if !slices.Equal(f.networkModes, []string{"container:" + targetID, "container:" + targetID}) {
 		t.Errorf("network modes = %q", f.networkModes)
 	}
-	if !strings.Contains(probeScript, `"-d","--",filt`) {
+	if !strings.Contains(captureprobe.Script, `"-d","--",filt`) {
 		t.Error("the probe does not end the options before the filter")
 	}
 }

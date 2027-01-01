@@ -168,7 +168,7 @@ func TestNoInitialManagersReadinessUsesQuorumAndOwnedOSDMap(t *testing.T) {
 				ctx = canceled
 			}
 			err := cluster.waitForInitialDaemons(ctx)
-			wantError := error(context.DeadlineExceeded)
+			wantError := context.DeadlineExceeded
 			if scenario == "canceled" {
 				wantError = context.Canceled
 			}

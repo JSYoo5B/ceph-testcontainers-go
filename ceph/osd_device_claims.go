@@ -134,9 +134,6 @@ func (s *osdDeviceClaims) claim(osd int, lease string, device osdBlockDevice, cr
 	return nil
 }
 
-// count returns the number of held claims.
-func (s *osdDeviceClaims) count() int { return len(s.records) }
-
 // osds returns the OSD IDs that hold a claim, ascending.
 func (s *osdDeviceClaims) osds() []int {
 	return slices.Sorted(func(yield func(int) bool) {

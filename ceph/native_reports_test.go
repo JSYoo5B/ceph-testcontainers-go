@@ -36,7 +36,7 @@ func TestCapturedReports(t *testing.T) {
 			if _, state, err := decodeServingPrimary(read("pg-query"), "2.2"); err != nil || state != "active+clean" {
 				t.Errorf("query %s: %v", state, err)
 			}
-			if rows, err := decodeCounters(read("counter-schema"), read("counter-dump"), "osd", false); err != nil || len(rows) == 0 {
+			if rows, err := decodeCounterPair(read("counter-schema"), read("counter-dump"), "osd", labeledCounters); err != nil || len(rows) == 0 {
 				t.Errorf("counter: %v", err)
 			}
 			for _, bad := range []string{`"pool_id": null`, `"POOL_ID": 2`, `"pool_id": 2,"pool_id": 2`, `"ignored": 2`} {

@@ -54,7 +54,7 @@ func (ctr *fullRatiosFixture) Exec(ctx context.Context, command []string, _ ...t
 			return 0, nil, err
 		}
 	}
-	output := ""
+	var output string
 	switch {
 	case slices.Equal(args, []string{"fsid"}):
 		output = ctr.fsid + "\n"

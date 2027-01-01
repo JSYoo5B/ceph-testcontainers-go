@@ -74,7 +74,7 @@ func ValidateAdminArgs(args []string) error {
 	return nil
 }
 
-// adminRunFailure describes a radosgw-admin run that exited nonzero without
+// adminExitFailure describes a radosgw-admin run that exited nonzero without
 // its native output, which can include secret keys: the *ceph.NativeFailure
 // exit code and errno, which its text also names. When the command reported
 // a fatal signal, read from its whole standard error, the text also names the
@@ -83,14 +83,10 @@ func ValidateAdminArgs(args []string) error {
 // standard output, but never its content, which tells a command that crashed
 // after it wrote its result from one that crashed before, and what the
 // crashed thread had asked of RADOS (eventReport).
-func adminRunFailure(report supervised.Report) error {
-	return adminExitFailure(report, report.Stdout)
-}
-
-// adminExitFailure is adminRunFailure with the errno read from errnoStdout
-// and the standard error, not from the report's standard output: nil reads
-// it from the standard error alone. The output shape still comes from the
-// report.
+//
+// The errno is read from errnoStdout and the standard error, not from the
+// report's standard output: nil reads it from the standard error alone. The
+// output shape still comes from the report.
 func adminExitFailure(report supervised.Report, errnoStdout []byte) error {
 	err := servicehook.NativeFailure("radosgw-admin", report.ExitCode, errnoStdout, report.Stderr)
 	var failure *ceph.NativeFailure
@@ -200,21 +196,13 @@ func (r signalReport) crash() string {
 	return text + ", backtrace " + r.backtrace()
 }
 
-// stopReport says where a command that the supervisor stopped with
+// stop says where a command that the supervisor stopped with
 // multicluster.DeadlineSignal was: the thread that took the signal and its
-// first frames, read from the
-// fatal signal report in the command's standard error as fatalSignalReport
-// reads it. It returns "" when stderr holds no report with a backtrace, as
-// for a command that the signal could not reach in time. A report of another
-// signal is of a crash that the stop found, and is described as one.
-func stopReport(stderr []byte) string {
-	lines := strings.Split(string(stderr), "\n")
-	report, ok := parseSignalReport(lines, maxStopFrames)
-	return report.stop(ok, lines)
-}
-
-// stop is the stopReport text of r, the report in lines read with
-// maxStopFrames frames; found says whether lines hold one.
+// first frames. r is the fatal signal report in lines, the command's standard
+// error, read with maxStopFrames frames; found says whether lines hold one.
+// It returns "" without a report that has a backtrace, as for a command that
+// the signal could not reach in time. A report of another signal is of a
+// crash that the stop found, and is described as one.
 func (r signalReport) stop(found bool, lines []string) string {
 	switch {
 	case !found:
@@ -429,7 +417,7 @@ func RunAdmin(ctx context.Context, owner *ceph.Container, target testcontainers.
 // AdminPrefix runs argv as RunAdmin does and returns its standard output and
 // whether it wrote more than maxBytes. A command that the supervisor stopped
 // is an ErrNativeFailure that says where it was, and a nonzero exit is
-// reported by adminRunFailure, without the native output.
+// reported by adminExitFailure, without the native output.
 func AdminPrefix(ctx context.Context, owner *ceph.Container, target testcontainers.Container, maxBytes int, argv []string) ([]byte, bool, error) {
 	report, limit, err := RunAdmin(ctx, owner, target, maxBytes, argv)
 	if err != nil {
@@ -443,7 +431,7 @@ func AdminPrefix(ctx context.Context, owner *ceph.Container, target testcontaine
 
 // AdminReportFailure classifies a RunAdmin report with limit seconds, as
 // AdminPrefix does: nil for a command that exited 0, an ErrNativeFailure that
-// says where it was for one that the supervisor stopped, and adminRunFailure
+// says where it was for one that the supervisor stopped, and adminExitFailure
 // for a nonzero exit.
 func AdminReportFailure(report supervised.Report, limit int) error {
 	return adminReportFailure(report, limit, report.Stdout)

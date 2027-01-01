@@ -534,7 +534,7 @@ func (r *verificationLogRead) visit(line evidence.LogLine) {
 	if r.keep != nil {
 		h.line = &verificationLogLine{Stream: line.Stream, Time: when, Text: redacted, Truncated: truncated}
 	}
-	kind, _, _, unclassified := classifyVerificationLine(line.Text)
+	kind, unclassified := classifyVerificationLine(line.Text)
 	if unclassified {
 		if severityMarker.MatchString(line.Text) {
 			r.unrecognized++

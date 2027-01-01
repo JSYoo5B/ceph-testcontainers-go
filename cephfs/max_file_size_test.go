@@ -236,16 +236,22 @@ func TestCephFSMaxFileSizeAdmissionWaitsWithTheCallersContext(t *testing.T) {
 	}
 }
 
-func TestParseMaxFileSize(t *testing.T) {
-	if size, err := parseMaxFileSize([]byte(`{"mdsmap":{"max_file_size":1099511627776},"id":1}`), 1); err != nil || size != 1<<40 {
+func TestReadMaxFileSize(t *testing.T) {
+	fs, ctr := maxFileSizeFixture(t)
+	testhelper.TestSetControlPlane(fs.base().Cluster(), ctr.CannedCommandContainer)
+	read := func(reply string, fsID int64) (int64, error) {
+		ctr.Output["fs get fixture --format json"] = reply
+		return readMaxFileSize(t.Context(), fs.base().Volumes(), fsID)
+	}
+	if size, err := read(`{"mdsmap":{"max_file_size":1099511627776},"id":1}`, 1); err != nil || size != 1<<40 {
 		t.Fatalf("size = %d, %v", size, err)
 	}
-	for _, bad := range []string{`{}`, `{"mdsmap":{},"id":1}`, `[]`, `{"mdsmap":{"max_file_size":"x"},"id":1}`} {
-		if _, err := parseMaxFileSize([]byte(bad), 1); err == nil {
+	for _, bad := range []string{`{}`, `{"mdsmap":{},"id":1}`, `[]`, `{"mdsmap":`, `{"mdsmap":{"max_file_size":"x"},"id":1}`} {
+		if _, err := read(bad, 1); err == nil {
 			t.Fatalf("%s was accepted", bad)
 		}
 	}
-	if _, err := parseMaxFileSize([]byte(`{"mdsmap":{"max_file_size":65536},"id":2}`), 1); err == nil || !strings.Contains(err.Error(), "filesystem ID") {
+	if _, err := read(`{"mdsmap":{"max_file_size":65536},"id":2}`, 1); err == nil || !strings.Contains(err.Error(), "filesystem ID") {
 		t.Fatalf("another filesystem ID was accepted: %v", err)
 	}
 }

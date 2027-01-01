@@ -88,7 +88,7 @@ func testPreflightHelperImageContracts(t *testing.T) {
 			user := inspected.Config.User
 			for _, tool := range test.tools {
 				t.Run("missing-"+tool, func(t *testing.T) {
-					dockerfile := ""
+					var dockerfile string
 					if test.contract == preflight.ImageContractClock {
 						keep := clockimage.InterposerPath
 						if tool == "interposer" {

@@ -113,14 +113,6 @@ func readMaxFileSize(ctx context.Context, v fsbase.VolumeCommands, fsID int64) (
 	return checkMaxFileSize(native)
 }
 
-func parseMaxFileSize(data []byte, fsID int64) (int64, error) {
-	var native nativeMaxFileSize
-	if err := fsbase.DecodeMDSMap(data, fsID, "max_file_size", &native); err != nil {
-		return 0, err
-	}
-	return checkMaxFileSize(native)
-}
-
 func checkMaxFileSize(native nativeMaxFileSize) (int64, error) {
 	if native.MaxFileSize == nil {
 		return 0, errors.New("decode CephFS max_file_size")

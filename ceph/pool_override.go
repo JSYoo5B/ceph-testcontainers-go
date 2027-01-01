@@ -401,7 +401,8 @@ func (p *Pool) OverridePlacement(ctx context.Context, placement PoolPlacement) (
 // the native pgp_num target stays at most the pg_num target. The caller
 // holds Container.mu.
 func (a admittedPool) writeBackPGTarget(v PoolState, old, count int) error {
-	setting, value := "", 0
+	var setting string
+	var value int
 	switch {
 	case old == count || v.AutoscaleMode == "on":
 		return nil

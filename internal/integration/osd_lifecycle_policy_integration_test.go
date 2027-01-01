@@ -148,7 +148,7 @@ subprocess.run([sys.executable,"-c",sys.argv[1],sys.argv[2]],timeout=30,check=Tr
 			if err := harness.ObserveCluster(cluster).WaitForClean(ctx); err != nil {
 				t.Fatal(err)
 			}
-			state = waitOSDPolicyState(t, ctx, cluster, expect(true, true))
+			waitOSDPolicyState(t, ctx, cluster, expect(true, true))
 			if original.GetContainerID() != containerID {
 				t.Fatal("OSD restart replaced owned identity/container")
 			}

@@ -371,7 +371,7 @@ The local commands are in
 | --- | --- |
 | Unit tests | `make test` |
 | Race detector | `make race` |
-| Lint | `make vet`, `make compile-check` and golangci-lint |
+| Lint | `make vet`, `make compile-check` and the three steps of `make lint`: golangci-lint with the tests, `make lint-product`, which runs `unused` without the tests to find declarations of product code that only tests use, and `make lint-format`, which checks the format and the import groups of every Go file |
 | CI scripts | `make python`, with the check of the Markdown links, `make container-scripts` and `make actionlint` |
 | go-ceph programs | `make goceph-vet`: compiles the walkthroughs and the probe that use go-ceph with the client libraries of the default release, if the change can affect them, and weekly |
 | Vulnerabilities (latest patch of oldest Go), (latest Go) | `make vulncheck` with both Go releases |

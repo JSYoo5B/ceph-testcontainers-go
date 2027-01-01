@@ -343,14 +343,14 @@ func TestEventReportWithoutTheStoppedThread(t *testing.T) {
 // only failed has none.
 func TestAdminRunFailureEndsWithTheObjecterEvents(t *testing.T) {
 	crashed := strings.Replace(eventsStderr, "(Aborted)", "(Segmentation fault)", 1)
-	err := adminRunFailure(supervised.Report{ExitCode: 139, Stderr: []byte(crashed)})
+	err := AdminReportFailure(supervised.Report{ExitCode: 139, Stderr: []byte(crashed)}, 5)
 	if !errors.Is(err, ceph.ErrNativeFailure) || !strings.Contains(err.Error(), "radosgw-admin reported fatal signal Segmentation fault in thread radosgw-admin, backtrace main; "+
 		"it wrote no standard output; of its 33 recent events, 28 of the objecter; through client.4440 the signalled thread submitted 1 requests in them, 1 without a reply: tid 1 ") ||
 		!strings.HasSuffix(err.Error(), "tid 1 on osd.0 is laggy (3 times until 12:58:03.271); native output is redacted") || strings.Contains(err.Error(), "AQBsecret") {
 		t.Fatalf("a crashed radosgw-admin: %v", err)
 	}
 	_, dump, _ := strings.Cut(eventsStderr, recentEventsBegin)
-	if err := adminRunFailure(supervised.Report{ExitCode: 22, Stderr: []byte(recentEventsBegin + dump)}); err == nil || strings.Contains(err.Error(), "objecter") {
+	if err := AdminReportFailure(supervised.Report{ExitCode: 22, Stderr: []byte(recentEventsBegin + dump)}, 5); err == nil || strings.Contains(err.Error(), "objecter") {
 		t.Fatalf("a failed radosgw-admin without a signal report: %v", err)
 	}
 }
@@ -361,7 +361,7 @@ func TestAdminRunFailureEndsWithTheObjecterEvents(t *testing.T) {
 func TestAdminCrashHasNoErrno(t *testing.T) {
 	const reply = "   -1> 2026-11-21T23:51:00.294+0000 ffff9a39ac40 10 client.71152.objecter ms_dispatch2 0xaaaaf6aa39b0 osd_op_reply(1 default.realm [read 0~0] v0'0 uv0 ondisk = -2 ((2) No such file or directory))\n"
 	crashed := "*** Caught signal (Segmentation fault) **\n in thread ffff99b8ac40 thread_name:msgr-worker-1\n 1: main()\n" + recentEventsBegin + "\n" + reply
-	crash := adminRunFailure(supervised.Report{ExitCode: 139, Stderr: []byte(crashed)})
+	crash := AdminReportFailure(supervised.Report{ExitCode: 139, Stderr: []byte(crashed)}, 5)
 	var failure *ceph.NativeFailure
 	if !errors.As(crash, &failure) || failure.ExitCode != 139 || failure.Errno != "" || errors.Is(crash, fs.ErrNotExist) ||
 		!strings.HasPrefix(crash.Error(), "radosgw-admin exited 139; radosgw-admin reported fatal signal Segmentation fault in thread msgr-worker-1") {
@@ -369,7 +369,7 @@ func TestAdminCrashHasNoErrno(t *testing.T) {
 	}
 	// The same line as the last word of a command that exited by itself
 	// stays its errno.
-	err := adminRunFailure(supervised.Report{ExitCode: 2, Stderr: []byte(reply)})
+	err := AdminReportFailure(supervised.Report{ExitCode: 2, Stderr: []byte(reply)}, 5)
 	if !errors.Is(err, fs.ErrNotExist) || !strings.HasPrefix(err.Error(), "radosgw-admin exited 2 (ENOENT)") {
 		t.Fatalf("a failed radosgw-admin: %v", err)
 	}
@@ -377,7 +377,7 @@ func TestAdminCrashHasNoErrno(t *testing.T) {
 
 // eventReportOf is eventReport for the thread that the first thread line of
 // the fatal signal report in stderr names. Most inputs here hold that line
-// without the report's header, which adminRunFailure would need.
+// without the report's header, which AdminReportFailure would need.
 func eventReportOf(stderr []byte) string {
 	thread := ""
 	for line := range strings.SplitSeq(string(stderr), "\n") {
@@ -398,7 +398,7 @@ func TestSignalReportNamesOneThreadForBothReports(t *testing.T) {
 	for _, spelling := range []string{"ffff91307040", "0xffff91307040"} {
 		stderr := "*** Caught signal (Segmentation fault) **\n in thread " + spelling + " thread_name:radosgw-admin\n" + recentEventsBegin + "\n" + events
 		for name, err := range map[string]error{
-			"crash": adminRunFailure(supervised.Report{ExitCode: 139, Stderr: []byte(stderr)}),
+			"crash": AdminReportFailure(supervised.Report{ExitCode: 139, Stderr: []byte(stderr)}, 5),
 			"stop":  AdminReportFailure(supervised.Report{TimedOut: true, Stderr: []byte(strings.Replace(stderr, "Segmentation fault", "Aborted", 1))}, 5),
 		} {
 			text := err.Error()

@@ -574,7 +574,7 @@ func TestRGWNativeFailureKeepsNoOutput(t *testing.T) {
 			t.Fatalf("%s: absent decision %t", name, bucketStatsAbsent(err))
 		}
 		for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q", "%x"} {
-			for chained := error(err); chained != nil; chained = errors.Unwrap(chained) {
+			for chained := err; chained != nil; chained = errors.Unwrap(chained) {
 				text := fmt.Sprintf(verb, chained)
 				for _, payload := range forbidden {
 					if strings.Contains(text, payload) {

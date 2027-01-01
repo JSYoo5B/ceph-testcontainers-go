@@ -210,7 +210,7 @@ func (r *PGResizeEvaluation) checkReports(seeds []uint64) {
 }
 
 func (e PGResize) validate() error {
-	problem := ""
+	var problem string
 	_, validFSID := nativeUUID(e.FSID)
 	switch {
 	case !validFSID:

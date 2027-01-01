@@ -211,18 +211,18 @@ func validCephStamp(s string) bool {
 }
 
 // classifyVerificationLine returns the event kind of a log line ("" for no
-// event) and its envelope when it has one. unclassified is true when the line
-// carries a severity marker or numeric cluster priority without a supported
-// envelope. The message never supplies the priority.
-func classifyVerificationLine(line string) (kind LogEvent, envelope verificationEnvelope, hasEnvelope, unclassified bool) {
-	envelope, hasEnvelope = parseVerificationEnvelope(line)
+// event). unclassified is true when the line carries a severity marker or
+// numeric cluster priority without a supported envelope. The message never
+// supplies the priority.
+func classifyVerificationLine(line string) (kind LogEvent, unclassified bool) {
+	envelope, hasEnvelope := parseVerificationEnvelope(line)
 	for _, known := range verificationLogEvents {
 		if known.pattern != nil && known.pattern.MatchString(line) {
-			return known.event, envelope, hasEnvelope, false
+			return known.event, false
 		}
 	}
 	if !hasEnvelope {
-		return "", envelope, false, severityMarker.MatchString(line) || (strings.Contains(line, " : ") && numericClusterLine.MatchString(line))
+		return "", severityMarker.MatchString(line) || (strings.Contains(line, " : ") && numericClusterLine.MatchString(line))
 	}
 	switch envelope.priority {
 	case "ERR":
@@ -232,7 +232,7 @@ func classifyVerificationLine(line string) (kind LogEvent, envelope verification
 	case "WRN":
 		kind = LogClusterWarning
 	}
-	return kind, envelope, true, false
+	return kind, false
 }
 
 // LogExpectation permits, or with Required requires, log events that match

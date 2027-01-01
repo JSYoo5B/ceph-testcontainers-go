@@ -4,7 +4,7 @@ BUG_TAGS = ceph_bug_55304,ceph_bug_63373,ceph_bug_68853,ceph_bug_72380,ceph_bug_
 MULTISITE_TAGS = ceph_bug_63373 ceph_bug_74579 ceph_bug_79803 ceph_bug_74579,ceph_bug_79803
 MULTISITE_TESTS = $(MULTISITE_TAGS:%=test-multisite/%)
 
-.PHONY: $(MULTISITE_TESTS) test integration goceph-vet goceph-images goceph-linux check pre-push race vet lint compile-check python container-scripts actionlint vulncheck mutation
+.PHONY: $(MULTISITE_TESTS) test integration goceph-vet goceph-images goceph-linux check pre-push race vet lint lint-product lint-format compile-check python container-scripts actionlint vulncheck mutation
 
 # Everything that needs no Docker. Integration tests skip themselves under
 # -short. The bug compatibility builds change the packages they are for: one
@@ -148,6 +148,18 @@ mutation:
 	@test -n '$(MUTATION_FILES)' || { echo 'MUTATION_FILES is required' >&2; exit 1; }
 	go run -mod=readonly ./internal/tools/mutationmeasure -target '$(MUTATION_TARGET)' -files '$(MUTATION_FILES)' -timeout '$(MUTATION_TIMEOUT)' -o '$(MUTATION_OUTPUT)'
 
-# golangci-lint v2.15.0 with .golangci.yml, as in the Code checks workflow.
+# golangci-lint v2.15.0 with .golangci.yml, as in the Code checks workflow,
+# which runs the first line through an action.
 lint:
 	golangci-lint run --timeout=15m ./...
+	$(MAKE) --no-print-directory lint-product lint-format
+
+# Finds declarations of product code that only tests use: with tests, unused
+# counts their uses too.
+lint-product:
+	golangci-lint run --timeout=15m --tests=false --enable-only=unused ./...
+
+# Checks the format of every Go file, also of those the runs above leave out: the
+# bug compatibility builds, other platforms and the nested modules.
+lint-format:
+	golangci-lint fmt --diff

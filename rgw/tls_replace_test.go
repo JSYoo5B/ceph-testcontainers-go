@@ -241,7 +241,7 @@ func TestRGWTLSReadinessExpectsTheCurrentCertificateAtEveryStart(t *testing.T) {
 	readiness := tlsReadiness(cluster, testFacts(t, cluster), 41302, listener)
 	target := &rgwReadinessTarget{state: container.State{Running: true}}
 	for _, material := range []*TLSConfig{first, second} {
-		listener.set(material)
+		listener.config = material
 		if err := readiness.WaitUntilReady(t.Context(), wait.StrategyTarget(target)); err != nil {
 			t.Fatal(err)
 		}

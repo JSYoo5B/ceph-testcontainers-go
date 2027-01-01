@@ -117,14 +117,6 @@ func readRefusal(ctx context.Context, v fsbase.VolumeCommands, fsID int64) (bool
 
 var errNoRefusalFlag = errors.New("the MDSMap reports no refuse_client_session flag")
 
-func parseRefusal(data []byte, fsID int64) (bool, error) {
-	var native nativeRefusal
-	if err := fsbase.DecodeMDSMap(data, fsID, "refuse_client_session", &native); err != nil {
-		return false, err
-	}
-	return checkRefusal(native)
-}
-
 func checkRefusal(native nativeRefusal) (bool, error) {
 	if native.Flags.RefuseClientSession == nil {
 		return false, errNoRefusalFlag

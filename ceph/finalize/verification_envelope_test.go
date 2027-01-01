@@ -98,7 +98,8 @@ func TestClassifyVerificationLine(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			kind, envelope, _, unclassified := classifyVerificationLine(tc.line)
+			kind, unclassified := classifyVerificationLine(tc.line)
+			envelope, _ := parseVerificationEnvelope(tc.line)
 			if kind != tc.kind || envelope.channel != tc.channel || envelope.priority != tc.priority || unclassified != tc.unclassified {
 				t.Fatalf("classified %q as kind %q channel %q priority %q unclassified %v", tc.line, kind, envelope.channel, envelope.priority, unclassified)
 			}

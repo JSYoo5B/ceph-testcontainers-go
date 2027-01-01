@@ -144,9 +144,6 @@ type osdChainVerdict struct {
 	detail  string
 }
 
-// retained reports whether the whole chain must stay with its owner.
-func (v osdChainVerdict) retained() bool { return v.outcome != osdChainClear }
-
 // judgeChainRelease joins the cluster receipt and the owner's evidence for
 // lease and device. It is pure. Every uncertainty retains, and the claim check
 // runs first so a held claim is reported as such whatever the owner says.
