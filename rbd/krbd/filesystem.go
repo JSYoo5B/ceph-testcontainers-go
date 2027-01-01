@@ -334,16 +334,41 @@ type imageInfo struct {
 	} `json:"parent"`
 }
 
-// info reads an image by name, or by ID when id is set. It returns nil for
-// an image that does not exist.
-func (c *Container) info(ctx context.Context, op, pool, namespace, name, id string) (*imageInfo, error) {
+// readInfo runs rbd info for an image by name, or by ID when id is set.
+func (c *Container) readInfo(ctx context.Context, op, pool, namespace, name, id string) (supervised.Result, error) {
 	args := []string{"info", "--format", "json"}
 	if id != "" {
 		args = append(append(args, poolArgs(pool, namespace)...), "--image-id", id)
 	} else {
 		args = append(args, imageSpec(pool, namespace, name))
 	}
-	result, err := c.rbd(ctx, op, args...)
+	return c.rbd(ctx, op, args...)
+}
+
+func decodeInfo(op, image string, result supervised.Result) (*imageInfo, error) {
+	if result.ExitCode != 0 {
+		return nil, rbdFailure(op, "info "+image, result)
+	}
+	var out imageInfo
+	if err := json.Unmarshal(result.Stdout, &out); err != nil || out.ID == "" {
+		return nil, fmt.Errorf("%s: invalid rbd info output", op)
+	}
+	return &out, nil
+}
+
+// info reads an image that must exist, by name or by ID when id is set.
+func (c *Container) info(ctx context.Context, op, pool, namespace, name, id string) (*imageInfo, error) {
+	result, err := c.readInfo(ctx, op, pool, namespace, name, id)
+	if err != nil {
+		return nil, err
+	}
+	return decodeInfo(op, imageSpec(pool, namespace, name)+id, result)
+}
+
+// findImage reads an image like info, and returns nil for an image that
+// does not exist.
+func (c *Container) findImage(ctx context.Context, op, pool, namespace, name, id string) (*imageInfo, error) {
+	result, err := c.readInfo(ctx, op, pool, namespace, name, id)
 	if err != nil {
 		return nil, err
 	}
@@ -352,19 +377,11 @@ func (c *Container) info(ctx context.Context, op, pool, namespace, name, id stri
 		if id != "" {
 			image = "with id " + id
 		}
-		if !missingImageScope(result, pool, namespace) && !slices.Contains(strings.Split(string(result.Stderr), "\n"), "rbd: error opening image "+image+": (2) No such file or directory") {
-			return nil, rbdFailure(op, "info", result)
+		if missingImageScope(result, pool, namespace) || slices.Contains(strings.Split(string(result.Stderr), "\n"), "rbd: error opening image "+image+": (2) No such file or directory") {
+			return nil, nil
 		}
-		return nil, nil
 	}
-	if result.ExitCode != 0 {
-		return nil, rbdFailure(op, "info "+imageSpec(pool, namespace, name)+id, result)
-	}
-	var out imageInfo
-	if err := json.Unmarshal(result.Stdout, &out); err != nil || out.ID == "" {
-		return nil, fmt.Errorf("%s: invalid rbd info output", op)
-	}
-	return &out, nil
+	return decodeInfo(op, imageSpec(pool, namespace, name)+id, result)
 }
 
 // prepareImage creates the image of the filesystem mode: it checks that the
@@ -386,7 +403,7 @@ func (c *Container) prepareImage(ctx context.Context) error {
 			return err
 		}
 	}
-	taken, err := c.info(ctx, op, config.Pool, config.Namespace, config.Image, "")
+	taken, err := c.findImage(ctx, op, config.Pool, config.Namespace, config.Image, "")
 	if err != nil {
 		return err
 	}
@@ -405,7 +422,7 @@ func (c *Container) prepareImage(ctx context.Context) error {
 	// that its own create made it.
 	reservedName := reservedPrefix + c.RecordID
 	reserved := imageSpec(config.Pool, config.Namespace, reservedName)
-	if squatter, err := c.info(ctx, op, config.Pool, config.Namespace, reservedName, ""); err != nil {
+	if squatter, err := c.findImage(ctx, op, config.Pool, config.Namespace, reservedName, ""); err != nil {
 		return err
 	} else if squatter != nil {
 		return invalidRequest(op, "the reserved name %s is taken by image %s, which is not the fixture's; nothing was created", reserved, squatter.ID)
@@ -434,7 +451,7 @@ func (c *Container) prepareImage(ctx context.Context) error {
 		return createFailure(op, create[0], result)
 	}
 	c.owned.succeeded = true
-	created, err := c.info(ctx, op, config.Pool, config.Namespace, c.owned.reserved, "")
+	created, err := c.findImage(ctx, op, config.Pool, config.Namespace, c.owned.reserved, "")
 	if err != nil {
 		return err
 	}
@@ -457,7 +474,7 @@ func (c *Container) prepareImage(ctx context.Context) error {
 	}
 	// rbd renames by name: the image now under the destination must be the
 	// owned ID.
-	moved, err := c.info(ctx, op, config.Pool, config.Namespace, "", created.ID)
+	moved, err := c.findImage(ctx, op, config.Pool, config.Namespace, "", created.ID)
 	if err != nil {
 		return err
 	}
@@ -524,7 +541,7 @@ func (c *Container) sourceIdentity(ctx context.Context) (*SnapshotSource, error)
 	}
 	s := *f.Source
 	spec := imageSpec(s.Pool, s.Namespace, s.Image)
-	image, err := c.info(ctx, op, s.Pool, s.Namespace, s.Image, "")
+	image, err := c.findImage(ctx, op, s.Pool, s.Namespace, s.Image, "")
 	if err != nil {
 		return nil, err
 	}
@@ -560,10 +577,10 @@ func (c *Container) snapshotID(ctx context.Context, op, pool, namespace, image, 
 		Name string `json:"name"`
 	}
 	if result.ExitCode != 0 {
-		return 0, rbdFailure(op, "snap ls", result)
+		return 0, rbdFailure(op, "snap ls "+spec, result)
 	}
 	if err := json.Unmarshal(result.Stdout, &list); err != nil {
-		return 0, fmt.Errorf("decode rbd snap ls: %w", err)
+		return 0, fmt.Errorf("decode rbd snap ls %s: %w", spec, err)
 	}
 
 	for _, snap := range list {
@@ -579,7 +596,7 @@ func (c *Container) snapshotID(ctx context.Context, op, pool, namespace, image, 
 func (c *Container) verifyClone(ctx context.Context) error {
 	const op = "verify the clone"
 	p := c.Prepared
-	child, err := c.info(ctx, op, p.Pool, p.Namespace, p.Name, "")
+	child, err := c.findImage(ctx, op, p.Pool, p.Namespace, p.Name, "")
 	if err != nil {
 		return err
 	}
@@ -839,6 +856,15 @@ func (c *Container) mount(ctx context.Context, spec map[string]any) error {
 	return nil
 }
 
+// requireMount refuses op while the fixture holds no confirmed filesystem
+// mount. The caller holds c.mu.
+func (c *Container) requireMount(op string) error {
+	if !c.mounted || c.released || c.helperOff {
+		return invalidRequest(op, "the fixture holds no confirmed filesystem mount")
+	}
+	return nil
+}
+
 // WithMount hands the mounted filesystem of a filesystem fixture to a
 // separately started consumer container at target: a bind mount whose
 // source is the mount point in the engine daemon's mount namespace, so the
@@ -854,11 +880,11 @@ func (c *Container) WithMount(target string) testcontainers.CustomizeRequestOpti
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		const op = "hand off the RBD filesystem"
-		if !c.mounted || c.released || c.helperOff {
-			return &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: op, Err: errors.New("the fixture holds no confirmed filesystem mount")}
+		if err := c.requireMount(op); err != nil {
+			return err
 		}
 		if !path.IsAbs(target) {
-			return &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: op, Err: fmt.Errorf("target %q is not absolute", target)}
+			return invalidRequest(op, "target %q is not absolute", target)
 		}
 		bind := mount.Mount{Type: mount.TypeBind, Source: c.Mount.MountPoint, Target: target,
 			BindOptions: &mount.BindOptions{Propagation: mount.PropagationRPrivate}}
@@ -885,8 +911,8 @@ func (c *Container) Remount(ctx context.Context) error {
 	}
 	defer c.mu.Unlock()
 	const op = "remount the RBD filesystem"
-	if !c.mounted || c.released || c.helperOff {
-		return &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: op, Err: errors.New("the fixture holds no confirmed filesystem mount")}
+	if err := c.requireMount(op); err != nil {
+		return err
 	}
 	reply, err := kernelowner.Run(ctx, c.Container, op, lockWait+kernelowner.ReleaseBound(c.config.Timeout), "fsumount", c.RecordID, seconds(lockWait))
 	if err != nil {
@@ -921,8 +947,8 @@ func (c *Container) ObserveMount(ctx context.Context) (*kernelclient.RBDMount, [
 	}
 	defer c.mu.Unlock()
 	const op = "observe the RBD filesystem mount"
-	if !c.mounted || c.released || c.helperOff {
-		return nil, nil, &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: op, Err: errors.New("the fixture holds no confirmed filesystem mount")}
+	if err := c.requireMount(op); err != nil {
+		return nil, nil, err
 	}
 	reply, err := kernelowner.Run(ctx, c.Container, op, lockWait, "observe", c.RecordID, seconds(lockWait))
 	if err != nil {
@@ -936,10 +962,10 @@ func (c *Container) ObserveMount(ctx context.Context) (*kernelclient.RBDMount, [
 		return nil, nil, err
 	}
 	if observed.FS == nil {
-		return nil, nil, &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: op, Err: errors.New("the owner record holds no confirmed filesystem mount")}
+		return nil, nil, invalidRequest(op, "the owner record holds no confirmed filesystem mount")
 	}
 	if observed.FS.State != "present" || observed.FS.Current == nil {
-		return nil, holders(observed.FS.Holders), &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: op, Err: fmt.Errorf("the mount at %s is %s", c.Mount.MountPoint, observed.FS.State)}
+		return nil, holders(observed.FS.Holders), invalidRequest(op, "the mount at %s is %s", c.Mount.MountPoint, observed.FS.State)
 	}
 	current := kernelclient.RBDMount(*observed.FS.Current)
 	current.MountPoint, current.UUID = c.Mount.MountPoint, c.Mount.UUID
@@ -1006,7 +1032,7 @@ func (c *Container) removeImage(ctx context.Context) (err error) {
 func (c *Container) resolveCreate(ctx context.Context, op string) error {
 	o, p := &c.owned, c.Prepared
 	spec := imageSpec(p.Pool, p.Namespace, o.reserved)
-	found, err := c.info(ctx, op, p.Pool, p.Namespace, o.reserved, "")
+	found, err := c.findImage(ctx, op, p.Pool, p.Namespace, o.reserved, "")
 	if err != nil {
 		return err
 	}
@@ -1102,7 +1128,7 @@ func trashMoveFailure(op, spec, id string, moved supervised.Result, expired bool
 // it.
 func (c *Container) trashOwned(ctx context.Context, op string) error {
 	o, p := &c.owned, c.Prepared
-	current, err := c.info(ctx, op, p.Pool, p.Namespace, "", p.ID)
+	current, err := c.findImage(ctx, op, p.Pool, p.Namespace, "", p.ID)
 	if err != nil {
 		return err
 	}

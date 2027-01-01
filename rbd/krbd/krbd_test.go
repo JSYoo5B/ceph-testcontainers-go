@@ -183,6 +183,44 @@ func TestMapFailure(t *testing.T) {
 	}
 }
 
+// TestMissingSourceOfPlainMapping refuses a plain mapping of an image or a
+// snapshot that does not exist: rbd's own failure for the image, and a
+// request that names the image and the snapshot for the snapshot.
+func TestMissingSourceOfPlainMapping(t *testing.T) {
+	const noImage = "rbd: error opening image subject: (2) No such file or directory"
+	for name, tc := range map[string]struct {
+		info     supervised.Result
+		snapshot string
+		kind     error
+		text     []string
+	}{
+		"image":    {supervised.Result{ExitCode: 2, Stderr: []byte(noImage)}, "", ceph.ErrNativeFailure, []string{"info krbd/ns/subject", noImage}},
+		"snapshot": {supervised.Result{Stdout: []byte(`{"name":"subject","id":"c1"}`)}, "gone", ceph.ErrInvalidRequest, []string{`image krbd/ns/subject has no snapshot "gone"`}},
+		"neither":  {supervised.Result{Stdout: []byte(`{"name":"subject","id":"c1"}`)}, "kept", nil, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := &Container{runRBD: func(args []string) (supervised.Result, error) {
+				switch strings.Join(args, " ") {
+				case "info --format json krbd/ns/subject":
+					return tc.info, nil
+				case "snap ls --format json krbd/ns/subject":
+					return supervised.Result{Stdout: []byte(`[{"id":4,"name":"kept"}]`)}, nil
+				}
+				return supervised.Result{}, errors.New("unexpected RBD command")
+			}}
+			id, err := c.imageIdentity(t.Context(), Config{Pool: "krbd", Namespace: "ns", Image: "subject", Snapshot: tc.snapshot, ReadOnly: true})
+			if !errors.Is(err, tc.kind) || (tc.kind == nil) != (id == "c1") {
+				t.Fatalf("image ID %q, error %v, want %v", id, err, tc.kind)
+			}
+			for _, want := range tc.text {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("%v does not name %q", err, want)
+				}
+			}
+		})
+	}
+}
+
 func TestTerminateNil(t *testing.T) {
 	var c *Container
 	if err := c.Terminate(t.Context()); err != nil {

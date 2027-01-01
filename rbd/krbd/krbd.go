@@ -239,13 +239,12 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 		}
 		config.Image = c.Prepared.Name
 	}
-	imageID, err := imageIdentity(ctx, helper, config)
+	imageID, err := c.imageIdentity(ctx, config)
 	if err != nil {
 		return c, err
 	}
 	if config.Filesystem != nil && imageID != c.Prepared.ID {
-		return c, &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: operation,
-			Err: fmt.Errorf("image %s now has ID %s, not the ID %s of the image Run created: it was replaced, and nothing was mapped", config.Image, imageID, c.Prepared.ID)}
+		return c, invalidRequest(operation, "image %s now has ID %s, not the ID %s of the image Run created: it was replaced, and nothing was mapped", config.Image, imageID, c.Prepared.ID)
 	}
 	spec := kernelowner.Spec{ClusterFSID: fsid, Client: config.Client.User(), ReadOnly: config.ReadOnly, Pool: config.Pool,
 		Namespace: config.Namespace, Image: config.Image, Snapshot: config.Snapshot, ImageID: imageID, Exclusive: config.Exclusive,
@@ -279,8 +278,7 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 	c.Device, c.confirmed = kernelclient.RBDMapping(mapped.Native), true
 	c.mu.Unlock()
 	if mapped.Native.ImageID != imageID {
-		return c, &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: operation,
-			Err: fmt.Errorf("the mapped image ID %q is not the image's %q: the image was replaced while it was mapped", mapped.Native.ImageID, imageID)}
+		return c, invalidRequest(operation, "the mapped image ID %q is not the image's %q: the image was replaced while it was mapped", mapped.Native.ImageID, imageID)
 	}
 	if config.Filesystem != nil {
 		return c, c.prepareFilesystem(ctx)
@@ -299,15 +297,14 @@ func helperNetworkScope(config Config) error {
 		return err
 	}
 	if facts.UsesHostNetwork {
-		return &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: operation,
-			Err: errors.New("HelperNetwork needs a bridge cluster: on a host network the helper has no endpoint of its own, and nothing was mapped")}
+		return invalidRequest(operation, "HelperNetwork needs a bridge cluster: on a host network the helper has no endpoint of its own, and nothing was mapped")
 	}
 	return nil
 }
 
 func validate(img string, config Config) (Config, error) {
 	invalid := func(format string, args ...any) error {
-		return &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: operation, Err: fmt.Errorf(format, args...)}
+		return invalidRequest(operation, format, args...)
 	}
 	switch {
 	case img == "":
@@ -344,47 +341,20 @@ func validate(img string, config Config) (Config, error) {
 
 // imageIdentity reads the ID of the image, and checks the snapshot, with the
 // mapping identity.
-func imageIdentity(ctx context.Context, helper testcontainers.Container, config Config) (string, error) {
-	spec := config.Pool + "/" + config.Image
-	if config.Namespace != "" {
-		spec = config.Pool + "/" + config.Namespace + "/" + config.Image
-	}
-	user := config.Client.User()
-	info, err := supervised.Command(ctx, helper, "rbd info", time.Minute, 1<<20, 8<<10, "rbd", "--id", user, "info", "--format", "json", spec)
+func (c *Container) imageIdentity(ctx context.Context, config Config) (string, error) {
+	image, err := c.info(ctx, operation, config.Pool, config.Namespace, config.Image, "")
 	if err != nil {
-		return "", kernelowner.Classify(ctx, operation, err)
-	}
-	if info.ExitCode != 0 {
-		return "", rbdFailure(operation, "info "+spec, info)
-	}
-	var image struct {
-		ID string `json:"id"`
-	}
-	if err := json.Unmarshal(info.Stdout, &image); err != nil || image.ID == "" {
-		return "", fmt.Errorf("%s: invalid rbd info output", operation)
+		return "", err
 	}
 	if config.Snapshot == "" {
 		return image.ID, nil
 	}
-	snaps, err := supervised.Command(ctx, helper, "rbd snap ls", time.Minute, 1<<20, 8<<10, "rbd", "--id", user, "snap", "ls", "--format", "json", spec)
+	snapshotID, err := c.snapshotID(ctx, operation, config.Pool, config.Namespace, config.Image, config.Snapshot)
 	if err != nil {
-		return "", kernelowner.Classify(ctx, operation, err)
+		return "", err
 	}
-	var list []struct {
-		Name string `json:"name"`
-	}
-	if snaps.ExitCode != 0 {
-		return "", rbdFailure(operation, "snap ls "+spec, snaps)
-	}
-	if err := json.Unmarshal(snaps.Stdout, &list); err != nil {
-		return "", fmt.Errorf("decode rbd snap ls %s: %w", spec, err)
-	}
-	if !slices.ContainsFunc(list, func(s struct {
-		Name string `json:"name"`
-	}) bool {
-		return s.Name == config.Snapshot
-	}) {
-		return "", &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: operation, Err: fmt.Errorf("image %s has no snapshot %q", spec, config.Snapshot)}
+	if snapshotID == 0 {
+		return "", invalidRequest(operation, "image %s has no snapshot %q", imageSpec(config.Pool, config.Namespace, config.Image), config.Snapshot)
 	}
 	return image.ID, nil
 }
@@ -461,7 +431,7 @@ func (c *Container) Observe(ctx context.Context) (*kernelclient.RBDMapping, erro
 	}
 	defer c.mu.Unlock()
 	if !c.confirmed || c.released || c.helperOff {
-		return nil, &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: "observe kernel RBD mapping", Err: errors.New("the fixture holds no confirmed mapping")}
+		return nil, invalidRequest("observe kernel RBD mapping", "the fixture holds no confirmed mapping")
 	}
 	reply, err := kernelowner.Run(ctx, c.Container, "observe kernel RBD mapping", lockWait, "observe", c.RecordID, seconds(lockWait))
 	if err != nil {
@@ -479,11 +449,10 @@ func (c *Container) Observe(ctx context.Context) (*kernelclient.RBDMapping, erro
 		return nil, fmt.Errorf("observe kernel RBD mapping: decode the current mapping: %w", err)
 	}
 	if observed.State == "absent" || observed.State == "replaced" {
-		return nil, &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: "observe kernel RBD mapping", Err: fmt.Errorf("the mapping of device %s is %s: %w", c.Device.Device, observed.State, ErrMappingLost)}
+		return nil, invalidRequest("observe kernel RBD mapping", "the mapping of device %s is %s: %w", c.Device.Device, observed.State, ErrMappingLost)
 	}
 	if observed.State != "present" || current == nil {
-		return nil, &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: "observe kernel RBD mapping",
-			Err: fmt.Errorf("the mapping of device %s is %s", c.Device.Device, observed.State)}
+		return nil, invalidRequest("observe kernel RBD mapping", "the mapping of device %s is %s", c.Device.Device, observed.State)
 	}
 	mapping := kernelclient.RBDMapping(*current)
 	return &mapping, nil
@@ -502,14 +471,13 @@ func (c *Container) WithDevice(path string) testcontainers.CustomizeRequestOptio
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		if !c.confirmed || c.released || c.helperOff {
-			return &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: "hand off kernel RBD device", Err: errors.New("the fixture holds no confirmed mapping")}
+			return invalidRequest("hand off kernel RBD device", "the fixture holds no confirmed mapping")
 		}
 		if c.config.Filesystem != nil {
-			return &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: "hand off kernel RBD device",
-				Err: errors.New("the device of a filesystem fixture carries its mounted filesystem; hand it off with WithMount")}
+			return invalidRequest("hand off kernel RBD device", "the device of a filesystem fixture carries its mounted filesystem; hand it off with WithMount")
 		}
 		if !strings.HasPrefix(path, "/dev/") {
-			return &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: "hand off kernel RBD device", Err: fmt.Errorf("device path %q is not under /dev", path)}
+			return invalidRequest("hand off kernel RBD device", "device path %q is not under /dev", path)
 		}
 		permissions := "rwm"
 		if c.config.ReadOnly || c.Device.ReadOnly {
