@@ -2,6 +2,7 @@ package integration_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -209,6 +210,55 @@ func TestMonReplacementLeavesOutTextWithoutRedaction(t *testing.T) {
 			}
 			if record := fmt.Sprintf("%+v %+v %+v", status, status.Payload, traces); strings.Contains(record, secret) {
 				t.Fatalf("the record holds the text: %s", record)
+			}
+		})
+	}
+}
+
+// The published bundle masks what daemons answered in every field, not only in
+// the mon_status payload: the summary, sessions, settings and errors. Without
+// a redaction it keeps numbers and the recorder's own fields.
+func TestMonReplacementBundleRedactsEveryString(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		redact func(context.Context) ([]byte, error)
+	}{
+		{name: "redacted"},
+		{name: "failure", redact: func(context.Context) ([]byte, error) { return nil, errors.New("inventory unavailable") }},
+		{name: "timeout", redact: func(ctx context.Context) ([]byte, error) { <-ctx.Done(); return nil, ctx.Err() }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeMonCluster()
+			f.redact = tc.redact
+			f.statusEdits["a"] = func(v map[string]any) { v["outside_quorum"] = []string{fakeMonKey} }
+			f.statusEdits["b"] = func(v map[string]any) { v["name"] = fakeMonKey }
+			f.statusEdits["c"] = func(v map[string]any) { v["state"] = fakeMonKey }
+			f.session["mgr."+fakeMonKey] = "a"
+			f.debug["osd.0"] = fakeMonKey
+			r := newMonReplacementRecorder("fixture", f, fakeMonReplacementBounds)
+			r.Baseline = r.snapshot(t.Context(), true)
+			r.Debug = []monReplacementDebug{{Daemon: "osd.0", Error: "set: " + fakeMonKey}}
+			failed := monReplacementPhase{Seq: 1, Name: "add d", Error: "exit 1: " + fakeMonKey}
+			raw := string(r.publish(t.Context(), &monReplacementBundle{Token: r.Token, Cluster: r.Cluster, Failed: failed, Baseline: r.Baseline, Debug: r.Debug}))
+			for name, text := range map[string]string{"bundle": raw, "receipt": r.Receipt()} {
+				if strings.Contains(text, fakeMonKey) {
+					t.Fatalf("the %s holds the key: %s", name, text)
+				}
+			}
+			var bundle monReplacementBundle
+			if err := json.Unmarshal([]byte(raw), &bundle); err != nil {
+				t.Fatalf("%v: %s", err, raw)
+			}
+			a := bundle.Baseline.Monitors[0]
+			if bundle.Token != r.Token || bundle.Failed.Seq != 1 || bundle.Debug[0].Daemon != "osd.0" || a.Identity.Requested != "a" || a.MonMapEpoch != 3 || len(a.OutsideQuorum) != 1 || !bundle.Baseline.At.Equal(r.Baseline.At) {
+				t.Fatalf("the bundle lost its own fields: %s", raw)
+			}
+			wantState, wantOutside := "leader", "[REDACTED]"
+			if tc.redact != nil {
+				wantState, wantOutside = monReplacementLeftOut, monReplacementLeftOut
+			}
+			if a.State != wantState || a.OutsideQuorum[0] != wantOutside {
+				t.Fatalf("summary %+v", a)
 			}
 		})
 	}

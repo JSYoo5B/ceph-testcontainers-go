@@ -172,6 +172,8 @@ const monStatusRetainBytes = 16 << 10
 // that the text must be left out of the record.
 type monReplacementRedactor func([]byte) (string, error)
 
+var errMonReplacementOpenKey = errors.New("the text holds an incomplete private key block")
+
 // redact masks the cluster's secrets in the complete text, within the query
 // bound. The cluster's redaction masks only closed private-key blocks, so a
 // text with half of one is refused.
@@ -183,7 +185,7 @@ func (r *monReplacementRecorder) redact(parent context.Context, text []byte) (st
 		err = ctx.Err()
 	}
 	if err == nil && bytes.Contains(redacted, []byte("PRIVATE KEY-----")) {
-		err = errors.New("the text holds an incomplete private key block")
+		err = errMonReplacementOpenKey
 	}
 	if err != nil {
 		return "", fmt.Errorf("left out, not redacted: %w", err)
@@ -452,7 +454,7 @@ func runMonReplacement(t monReplacementReporter, ctx context.Context, r *monRepl
 			failed = r.Phases[len(r.Phases)-1]
 		}
 		bundle := r.collect(ctx, failed)
-		t.Logf("MON_REPLACEMENT_BUNDLE %s", monReplacementJSON(bundle))
+		t.Logf("MON_REPLACEMENT_BUNDLE %s", r.publish(ctx, bundle))
 		t.Fatalf("MON replacement token=%s cluster=%s phase %d %q: %v", r.Token, r.Cluster, bundle.Failed.Seq, bundle.Failed.Name, err)
 		return
 	}
@@ -479,7 +481,7 @@ func finishMonReplacement(t monReplacementFinisher, r *monReplacementRecorder) {
 		if len(r.Phases) > 0 {
 			after.Started = r.Phases[len(r.Phases)-1].Ended
 		}
-		t.Logf("MON_REPLACEMENT_BUNDLE %s", monReplacementJSON(r.collect(context.Background(), after)))
+		t.Logf("MON_REPLACEMENT_BUNDLE %s", r.publish(context.Background(), r.collect(context.Background(), after)))
 		return
 	}
 	debug := r.restoreDebug(context.Background())
@@ -496,15 +498,83 @@ func finishMonReplacement(t monReplacementFinisher, r *monReplacementRecorder) {
 			issues = append(issues, window.Daemon+":"+window.Restored)
 		}
 	}
-	t.Logf("MON_REPLACEMENT_DEBUG token=%s cluster=%s debug_monc_restored=%d/%d%s", r.Token, r.Cluster, restored, set, monReplacementIssues(issues))
+	t.Logf("MON_REPLACEMENT_DEBUG token=%s cluster=%s debug_monc_restored=%d/%d%s", r.Token, r.Cluster, restored, set, r.redactPart(monReplacementIssues(issues)))
 }
 
-func monReplacementJSON(bundle *monReplacementBundle) []byte {
+// monReplacementOwnFields are the JSON fields that the recorder fills itself,
+// not from what a daemon or a command answered.
+var monReplacementOwnFields = map[string]bool{
+	"token": true, "cluster": true, "at": true, "started": true, "operation_ended": true, "ended": true, "query_started": true, "query_ended": true,
+	"started_at": true, "started_before": true, "started_after": true, "daemon": true, "requested": true, "container_id": true, "attribution": true, "digest": true,
+}
+
+const monReplacementLeftOut = "[left out, not redacted]"
+
+// publish encodes bundle with every string redacted, since the summaries, the
+// sessions and the errors also quote what daemons answered. When the redaction
+// fails, only numbers and the recorder's own fields stay.
+func (r *monReplacementRecorder) publish(parent context.Context, bundle *monReplacementBundle) []byte {
 	raw, err := json.Marshal(bundle)
 	if err != nil {
-		raw = []byte(strconv.Quote(err.Error()))
+		return []byte(strconv.Quote("encode the bundle: " + err.Error()))
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	var tree any
+	if err := decoder.Decode(&tree); err != nil {
+		return []byte(strconv.Quote("decode the bundle: " + err.Error()))
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), r.bounds.Snapshot)
+	defer cancel()
+	var failed error
+	var walk func(field string, value any) any
+	walk = func(field string, value any) any {
+		switch value := value.(type) {
+		case map[string]any:
+			for key, child := range value {
+				value[key] = walk(key, child)
+			}
+		case []any:
+			for i, child := range value {
+				value[i] = walk(field, child)
+			}
+		case string:
+			if value == "" {
+				return value
+			}
+			if failed == nil {
+				text, err := r.redact(ctx, []byte(value))
+				if err == nil {
+					return text
+				}
+				if errors.Is(err, errMonReplacementOpenKey) {
+					return monReplacementLeftOut
+				}
+				failed = err
+			}
+			if !monReplacementOwnFields[field] {
+				return monReplacementLeftOut
+			}
+		}
+		return value
+	}
+	raw, err = json.Marshal(walk("", tree))
+	if err != nil {
+		return []byte(strconv.Quote("encode the bundle: " + err.Error()))
 	}
 	return raw
+}
+
+// redactPart redacts a part of a log line that can quote a daemon's answer.
+func (r *monReplacementRecorder) redactPart(text string) string {
+	if text == "" {
+		return ""
+	}
+	redacted, err := r.redact(context.Background(), []byte(text))
+	if err != nil {
+		return monReplacementLeftOut
+	}
+	return redacted
 }
 
 // begin records the baseline and opens the debug_monc window on every warm
@@ -1279,7 +1349,7 @@ func (r *monReplacementRecorder) Receipt() string {
 	r.debugMu.Unlock()
 	return fmt.Sprintf("MON_REPLACEMENT_RECEIPT token=%s cluster=%s phases=%d total=%s baseline_epoch=%d %s sessions=%s debug_monc_open=%d/%d%s incomplete=%d",
 		r.Token, r.Cluster, len(r.Phases), total.Round(100*time.Millisecond), r.Baseline.monMapEpoch(), strings.Join(phases, " "),
-		r.monSessionPath(), open, windows, monReplacementIssues(debugIssues), incomplete)
+		r.redactPart(r.monSessionPath()), open, windows, r.redactPart(monReplacementIssues(debugIssues)), incomplete)
 }
 
 func monReplacementIssues(issues []string) string {
