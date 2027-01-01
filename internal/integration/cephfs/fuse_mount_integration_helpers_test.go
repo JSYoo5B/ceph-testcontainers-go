@@ -195,10 +195,10 @@ func startFuseClient(t *testing.T, ctx context.Context, m *cephFSSingleMDS, imag
 }
 
 // fuseDeviceMappingRefused reports whether a container's creation or start
-// failed on the /dev/fuse mapping. The engine's answer names the device, as in
-// "error gathering device information while adding custom device "/dev/fuse"".
+// failed on the /dev/fuse mapping: "error gathering device information while
+// adding custom device "/dev/fuse": ...".
 func fuseDeviceMappingRefused(err error) bool {
-	return strings.Contains(err.Error(), "/dev/fuse")
+	return strings.Contains(err.Error(), `adding custom device "/dev/fuse"`)
 }
 
 // fuseMount is one ceph-fuse process, run in the foreground under
