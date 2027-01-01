@@ -9,7 +9,7 @@ import (
 
 func ExampleEstimateResources() {
 	p := preflight.FixturePlan{
-		Release: "20.2.5", Architecture: "amd64", ShortWorkload: true,
+		Release: "20.2.6", Architecture: "amd64", ShortWorkload: true,
 		Monitors: 1, Managers: 1, OSDs: 3, TotalPGs: 17,
 		Store: ceph.OSDBlueStore, Benchmark: ceph.OSDBenchmarkSkip,
 		BlockMiB: 768, SharedTmpfsMiB: 3072, CumulativeWriteMiB: new(48),

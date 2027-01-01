@@ -8,10 +8,9 @@ import (
 )
 
 func ExampleTimingProfile() {
-	// The journal polling profile is qualified only for Ceph 19.2.7, 20.2.4, 20.2.5 and 21.2.1
-	// and refuses other releases, so this example names the official 20.2.5
-	// image.
-	const image = "quay.io/ceph/ceph:v20.2.5"
+	// The profile refuses an rbd-mirror patch it was not measured on. The
+	// daemon timing guide lists the accepted ones.
+	const image = "quay.io/ceph/ceph:v20.2.6"
 	ctx := context.Background()
 	source, err := rbd.Run(ctx, image)
 	if source != nil {

@@ -334,9 +334,9 @@ a helper applies or restores it.
 
 ### Ceph releases
 
-- Repository tests select Tentacle 20.2.6 by default and run it on every change.
-- Umbrella 21.2.2 and Squid 19.2.8 are supported. A pull request for a release
-  runs every test on all three. Ordinary development checks use Tentacle (see
+- Repository tests select Tentacle by default and run it on every change.
+- Umbrella and Squid are [supported](releases-and-images.md#supported-releases) too.
+  A pull request for a release runs every test on all three. Ordinary development checks use Tentacle (see
   [Supported releases](../contributing/ci.md#supported-releases)).
 - Most release-specific behaviour is in the [rbd](rbd.md),
   [cephfs](cephfs.md) and [rgw](rgw.md) packages,

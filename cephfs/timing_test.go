@@ -16,6 +16,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/fsbase"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/fstest"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/qualified"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
@@ -96,7 +97,8 @@ func (d *timingDaemon) GetContainerID() string { return d.id }
 
 func timingFixture(t *testing.T) (*Filesystem, *timingControl) {
 	t.Helper()
-	control := &timingControl{output: fstest.Output(), versions: map[string]string{"mds.fixture-0": "20.2.4", "mds.fixture-1": "20.2.4"}}
+	accepted := qualified.DirectoryPins.Accepted[0]
+	control := &timingControl{output: fstest.Output(), versions: map[string]string{"mds.fixture-0": accepted, "mds.fixture-1": accepted}}
 	control.output["fs dump --format json"] = `{"filesystems":[{"id":41,"mdsmap":{"fs_name":"fixture","max_mds":2,"metadata_pool":1,"data_pools":[2,3],"info":{"gid_10":{"name":"fixture-0","rank":0,"gid":10,"state":"up:active"},"gid_11":{"name":"fixture-1","rank":1,"gid":11,"state":"up:active"}}}}],"standbys":[]}`
 	cluster := poolFixtureCluster(control, 2)
 	fs := newFilesystem(cluster, Config{Name: "fixture", ActiveMDS: 2, MetadataPool: ceph.PoolConfig{Name: "metadata"}, DataPool: ceph.PoolConfig{Name: "data"}}, nil)
@@ -256,16 +258,5 @@ func TestOverrideTimingZeroCancellationAndAdmissionLocks(t *testing.T) {
 	var missing *Filesystem
 	if _, err := missing.OverrideTiming(t.Context(), TimingProfile{DirectoryPins: true}); err == nil {
 		t.Fatal("nil filesystem accepted")
-	}
-}
-
-func TestDirectoryPinTimingQualifiedReleases(t *testing.T) {
-	for release, want := range map[string]bool{
-		"19.2.5": true, "19.2.7": true, "20.2.4": true, "20.2.5": true, "21.2.1": true,
-		"19.2.6": false, "20.2.3": false, "20.2.50": false, "21.2.0": false, "v20.2.5": false, "": false,
-	} {
-		if got := directoryPinTimingRelease(release); got != want {
-			t.Errorf("directoryPinTimingRelease(%q) = %t, want %t", release, got, want)
-		}
 	}
 }

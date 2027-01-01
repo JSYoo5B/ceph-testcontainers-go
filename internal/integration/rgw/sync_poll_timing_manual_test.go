@@ -15,6 +15,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/qualified"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/JSYoo5B/ceph-testcontainers-go/override"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
@@ -79,7 +80,10 @@ func pollTimingSameGatewayRelease(t *testing.T, ctx context.Context, gateways ..
 }
 
 // TestRGWIncrementalPollTimingQualification compares caught-up incremental
-// work with native notifications enabled. It does not change sync lease
+// work with native notifications enabled. It only measures: it fails when a
+// gateway does not take the setting or data does not arrive, and logs the
+// elapsed times without comparing them, because a notification can end a wait
+// at either setting. It does not change sync lease
 // ownership, suppress notifications, restart gateways or call initial full
 // synchronization an incremental-poll saving. New-bucket first-object work
 // is reported separately from later overwrite/delete/reverse phases.
@@ -305,7 +309,7 @@ print(paths[0])
 			}
 			select {
 			case <-ctx.Done():
-				t.Fatalf("effective %s=%s, want%d", name, last, want)
+				t.Fatalf("effective %s=%s, want %d", name, last, want)
 			case <-time.After(200 * time.Millisecond):
 			}
 		}
@@ -316,6 +320,7 @@ print(paths[0])
 // the qualifier separately reads the running daemons through their admin sockets.
 func TestRGWStartupPollTimingProfile(t *testing.T) {
 	testgate.Manual(t)
+	harness.NeedsTimingProfile(t, t.Context(), qualified.IncrementalSync, "CEPH_TEST_RGW_IMAGE", "radosgw")
 	for _, mode := range harness.NetworkModes(t, "bridge", "host") {
 		t.Run(mode.Name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 12*time.Minute)
@@ -339,24 +344,8 @@ func TestRGWStartupPollTimingProfile(t *testing.T) {
 					}
 				})
 			}
-			// The qualification judges the gateway's radosgw binary, not the
-			// cluster release.
-			if link == nil || link.Source == nil || link.Source.Container == nil {
-				t.Fatalf("startup timing profile retained no owned source gateway: fixture=%t error=%v", link != nil, err)
-			}
-			version := harness.NativeBinaryRelease(t, ctx, link.Source.Container, "radosgw")
-			refused, problem := pollTimingProfileOutcome(version, err)
-			if problem != nil {
-				t.Fatal(problem)
-			}
-			if refused {
-				cleanup, stop := context.WithTimeout(context.Background(), 3*time.Minute)
-				defer stop()
-				if err := link.Terminate(cleanup); err != nil {
-					t.Fatal("terminate unqualified profile fixture", err)
-				}
-				t.Logf("RGW startup timing: unqualified release %s refused and partial fixture cleaned up", version)
-				return
+			if err != nil {
+				t.Fatal(err)
 			}
 			clients := make([]harness.S3HTTPClient, 2)
 			for i, gateway := range []*rgw.Gateway{link.Source, link.Destination} {
@@ -416,10 +405,7 @@ func TestRGWTopologyStartupTimingEffectiveValues(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
 	defer cancel()
 	images := pollTimingSelectedImages(t)
-	// What Run must answer depends on the gateway binary alone, so it is
-	// read from the selected gateway image itself, before Run and whatever
-	// Run then returns.
-	gatewayRelease := pollTimingGatewayImageRelease(t, ctx, images.gateway)
+	gatewayRelease := harness.NeedsTimingProfile(t, ctx, qualified.IncrementalSync, "CEPH_TEST_RGW_IMAGE", "radosgw")
 	clusters := pollTimingClusters(t, ctx, images, 3, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)))
 	link, err := multisite.Run(ctx, images.gateway, multisite.WithTopologyConfig(multisite.TopologyConfig{
 		Zones:          []multisite.ZoneConfig{{Name: "source", Cluster: clusters[0]}, {Name: "destination", Cluster: clusters[1]}},
@@ -434,13 +420,8 @@ func TestRGWTopologyStartupTimingEffectiveValues(t *testing.T) {
 			}
 		})
 	}
-	refused, problem := pollTimingProfileOutcome(gatewayRelease, err)
-	if problem != nil {
-		t.Fatal(problem)
-	}
-	if refused {
-		t.Logf("RGW startup timing: unqualified gateway release %s refused: %v", gatewayRelease, err)
-		return
+	if err != nil {
+		t.Fatal(err)
 	}
 	pollTimingZonesRun(t, ctx, link, gatewayRelease)
 	for _, zone := range link.Zones() {
@@ -472,20 +453,4 @@ func pollTimingZonesRun(t *testing.T, ctx context.Context, link *multisite.Fixtu
 	if got := pollTimingSameGatewayRelease(t, ctx, gateways...); got != release {
 		t.Fatalf("the topology's gateways run radosgw %s, the selected gateway image reported %s", got, release)
 	}
-}
-
-// pollTimingGatewayImageRelease reads the radosgw release of a gateway image
-// in a container of its own, which runs no daemon.
-func pollTimingGatewayImageRelease(t *testing.T, ctx context.Context, image string) string {
-	t.Helper()
-	ctr, err := testcontainers.Run(ctx, image, ceph.WithIdleEntrypoint())
-	testcontainers.CleanupContainer(t, ctr)
-	if err != nil {
-		t.Fatalf("start a container of the selected gateway image: %v", err)
-	}
-	release := harness.NativeBinaryRelease(t, ctx, ctr, "radosgw")
-	if err := ctr.Terminate(ctx); err != nil {
-		t.Fatal(err)
-	}
-	return release
 }

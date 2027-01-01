@@ -423,19 +423,16 @@ and [Fault and Condition Reproduction](fault-and-condition-reproduction.md)).
 **Fixture:** opt in before the realm starts:
 
 ```go
-// IncrementalSync accepts only the releases listed below.
-const timingImage = "quay.io/ceph/ceph:v20.2.5"
-
 var clusters []*ceph.Container
 for range 2 {
-	cluster, err := ceph.Run(ctx, timingImage)
+	cluster, err := ceph.Run(ctx, cephImage)
 	testcontainers.CleanupContainer(t, cluster)
 	if err != nil {
 		t.Fatal(err)
 	}
 	clusters = append(clusters, cluster)
 }
-ms, err := multisite.Run(ctx, timingImage, multisite.WithConfig(multisite.Config{
+ms, err := multisite.Run(ctx, cephImage, multisite.WithConfig(multisite.Config{
 	Source: clusters[0], Destination: clusters[1],
 	Timing: multisite.TimingProfile{IncrementalSync: true},
 }))
@@ -450,7 +447,8 @@ if err != nil {
 `IncrementalSync` sets `rgw_meta_sync_poll_interval` and
 `rgw_data_sync_poll_interval` to one second, instead of the twenty-second
 caught-up default, as arguments of the owned gateways, including zones added
-later. It is qualified for Ceph 19.2.7, 20.2.4, 20.2.5 and 21.2.1. Other releases
+later. It accepts only the
+[measured patches](../guides/daemon-timing.md#rechecking-a-profile). Other releases
 return `ceph.ErrNotImplemented` after startup, and the partial fixture still
 needs termination. It does not accelerate initial full sync, new-bucket initial
 sync, lease ownership, failure backoff or retries, and sets no persistent

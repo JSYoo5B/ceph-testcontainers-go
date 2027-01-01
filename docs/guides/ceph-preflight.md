@@ -19,6 +19,16 @@ during `check`; loading is a separate setup action.
 
 ## Estimate memory and disk
 
+The estimators compare a fixture with a memory and disk budget before it
+starts. They work with the official split role images
+(`ghcr.io/jsyoo5b/ceph-testcontainers-<role>:official-<release>`) of Squid
+19.2.7 and 19.2.8 on Linux amd64, and of Tentacle 20.2.5 and 20.2.6 on Linux
+amd64 and, for some fixtures, Docker Desktop linux/arm64. The measurements
+ran on 19.2.7 and 20.2.5. The next patch of each line uses the same numbers,
+and `MeasuredRelease` in the report names the patch they come from. Umbrella
+21.2.2 has not been measured, and any other image or release returns
+`Unsupported` with the release it found and the releases that work.
+
 Run `go test ./ceph/preflight -run '^ExampleEstimateResources$' -v` from the
 repository root. The [compiled example](../../ceph/preflight/sizing_example_test.go)
 holds the workload and storage per cluster fixed while changing the number
@@ -26,7 +36,7 @@ resident on one engine. A negative margin is a shortfall.
 
 ```go
 p := preflight.FixturePlan{
-	Release: "20.2.5", Architecture: "amd64", ShortWorkload: true,
+	Release: "20.2.6", Architecture: "amd64", ShortWorkload: true,
 	Monitors: 1, Managers: 1, OSDs: 3, TotalPGs: 17,
 	Store: ceph.OSDBlueStore, Benchmark: ceph.OSDBenchmarkSkip,
 	BlockMiB: 768, SharedTmpfsMiB: 3072, CumulativeWriteMiB: new(48),
@@ -62,7 +72,7 @@ The configured MemStore capacity cannot bound writes.
 Decode a document with [config.Decode](cluster.md#fixture-configuration-files) if needed.
 Combine it with Go options once. Pass the same image, option slice and
 wrapper choice to the estimator and to startup. For example, with a
-Tentacle 20.2.5 official split image set containing essential and client:
+Tentacle official split image set containing essential and client:
 
 ```go
 doc, err := config.Decode([]byte(`{"Version":1,"OSDs":{"Count":3},
@@ -94,7 +104,8 @@ EstimateStartup uses Run's local option resolution, including file reads,
 service replacement, duplicate checks and pool normalization. Keep files
 and options unchanged through startup. Raw container customizers (including
 bound callbacks), custom tuning, unmatched role tags and unmeasured network
-layouts return a fixed explanation without echoing input values. It never
+layouts return a fixed explanation. Of the input values it repeats only the
+release of official split images. It never
 runs callbacks or connects to Docker. It cannot verify the actual image
 behind a tag. Supply the engine architecture, resident copies, workload,
 writes and budget yourself. Check the actual engine separately and retain
@@ -160,7 +171,7 @@ minimum size one, short administrative work and 4 MiB puts cycling four
 keys (up to 48 MiB for 17 or 65 PGs, otherwise 32 MiB). Include
 system and service PGs. Count active, replay and idle standby MDS separately.
 Services were idle after bootstrap. Use `CumulativeWriteMiB` for MemStore.
-The model covers Linux amd64 Squid 19.2.7 and Tentacle 20.2.5, with a
+The measurements ran on Linux amd64 with Squid 19.2.7 and Tentacle 20.2.5, with a
 smaller Tentacle Docker Desktop linux/arm64 sample. Squid adds 256 MiB per
 manager. See the [shared tmpfs example](desktop-setup.md) for the 4800 MiB
 Tentacle plan.
@@ -173,7 +184,7 @@ CPU or deadline prediction. They neither modify nor gate fixture startup.
 
 ### Idle RBD clusters and regional replication
 
-Use [ExampleEstimateRBDResources](../../ceph/preflight/regional_sizing_test.go)
+Use [ExampleEstimateRBDResources](../../ceph/preflight/regional_sizing_example_test.go)
 for the narrower idle profile. Pass each set of options to `rbd.Run(ctx, "", opts...)`
 with an explicit image set. For a pair start the source first, wait for clean,
 repeat on the destination and use `mirror.Run` with the selected rbd-aux image,
@@ -195,7 +206,7 @@ Setup clients and their agents can overlap daemon startup. The pair keeps
 the first cluster running throughout setup and adds replication networking
 and the receiver. These are joint samples. Common reaper memory (16 MiB)
 and missing layers count once per engine. Other placements, planes,
-services, release tags, active replication and data I/O need separate
+services, releases, active replication and data I/O need separate
 measurements. Keep Idle false when the mirror configuration or workload
 does not match. The estimator cannot inspect a later mirror.Run call.
 

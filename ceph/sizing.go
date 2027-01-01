@@ -1,6 +1,8 @@
 package ceph
 
 import (
+	"regexp"
+
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/fixturesize"
 	"github.com/testcontainers/testcontainers-go"
 )
@@ -68,45 +70,43 @@ func resolveDemand(image string, opts []testcontainers.ContainerCustomizer) (fix
 	}
 	s.Regional = o.zones.enabled()
 	if s.Regional && !measuredBoundary(o) {
-		return s, "unmeasured regional placement or helper"
+		return s, "unmeasured regional placement"
 	}
+	s.ZoneHelper = o.zones.helperImage
 	if len(o.services) == 1 && o.services[0].Kind() == "rbd" && len(o.services[0].InitialPools()) == 1 && len(o.pools) == 1 {
 		p := o.pools[0]
 		s.RBDPool = p.Name == "rbd" && p.PGNum == 8 && p.FailureDomain == "osd" && p.DeviceClass == ""
 	}
 	s.Release = splitRelease(*o.imageSet)
 	if s.Release == "" {
-		return s, "expected a measured official split image layout"
+		return s, "expected the official split images of one release, ghcr.io/jsyoo5b/ceph-testcontainers-<role>:official-<release>"
 	}
 	return s, ""
 }
 
+var splitEssential = regexp.MustCompile(`^ghcr\.io/jsyoo5b/ceph-testcontainers-essential:official-([0-9]+\.[0-9]+\.[0-9]+)$`)
+
+// splitRelease returns the release of a complete set of official split
+// images, or "" for any other layout. Whether that release was measured is
+// decided by preflight.
 func splitRelease(images ImageSet) string {
-	for _, release := range []string{"19.2.7", "20.2.5"} {
-		ref := func(role string) string {
-			return "ghcr.io/jsyoo5b/ceph-testcontainers-" + role + ":official-" + release
-		}
-		if images.Essential != ref("essential") || images.MGR != images.Essential {
-			continue
-		}
-		match := true
-		for role, img := range map[string]string{"client": images.Client, "cephfs": images.CephFS, "rgw": images.RGW, "rbd-aux": images.RBDAux} {
-			if img != "" && img != ref(role) {
-				match = false
-			}
-		}
-		if match {
-			return release
+	found := splitEssential.FindStringSubmatch(images.Essential)
+	if found == nil || images.MGR != images.Essential {
+		return ""
+	}
+	for role, img := range map[string]string{"client": images.Client, "cephfs": images.CephFS, "rgw": images.RGW, "rbd-aux": images.RBDAux} {
+		if img != "" && img != "ghcr.io/jsyoo5b/ceph-testcontainers-"+role+":official-"+found[1] {
+			return ""
 		}
 	}
-	return ""
+	return found[1]
 }
 
 // measuredBoundary matches the two-zone sample: MON, MGR and one OSD
 // at quorum, with the remaining OSDs across the boundary.
 func measuredBoundary(o options) bool {
 	z := o.zones
-	if len(z.names) != 2 || len(z.monitors)+len(z.managers) != 0 || z.helperImage != "ghcr.io/jsyoo5b/ceph-testcontainers-netem:v1" {
+	if len(z.names) != 2 || len(z.monitors)+len(z.managers) != 0 {
 		return false
 	}
 	local := 0

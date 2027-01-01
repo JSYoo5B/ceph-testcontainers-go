@@ -17,6 +17,7 @@ type Snapshot struct {
 	Monitors, Managers, OSDs, PGs     int
 	Active, Replay, Standby, Gateways int
 	Store, Benchmark, Release         string
+	ZoneHelper                        string // of a regional cluster
 	MonitorVolumes, OSDVolume         bool
 	Block, Shared, PerOSD, PerMonitor int64
 }

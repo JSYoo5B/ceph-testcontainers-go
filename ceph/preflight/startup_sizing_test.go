@@ -11,23 +11,13 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/preflight"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
 	"github.com/JSYoo5B/ceph-testcontainers-go/config"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/qualified"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
 	"github.com/testcontainers/testcontainers-go"
 )
 
-func sizingImages() ceph.Option {
-	return sizingRelease("20.2.5")
-}
-
-func sizingRelease(release string) ceph.Option {
-	ref := func(role string) string {
-		return "ghcr.io/jsyoo5b/ceph-testcontainers-" + role + ":official-" + release
-	}
-	return ceph.WithImageOptions(ceph.ImageOptions{}.WithImageSet(ceph.ImageSet{
-		Essential: ref("essential"), Client: ref("client"), RGW: ref("rgw"), CephFS: ref("cephfs"), RBDAux: ref("rbd-aux"),
-	}))
-}
+func sizingRelease(release string) ceph.Option { return splitImages(":official-" + release) }
 
 func sizingDocument(t *testing.T, doc string) testcontainers.ContainerCustomizer {
 	t.Helper()
@@ -61,7 +51,12 @@ func TestStartupMeasuredPlans(t *testing.T) {
 		{`{"Version":1,"OSDs":{"Count":3},"OSDStorage":{"BlockSize":201326592,"StartupBenchmark":"skip","ObjectStore":"memstore"},"RBD":[{"Name":"data","PGNum":16}]}`,
 			[]testcontainers.ContainerCustomizer{ceph.WithClusterConfig(cluster), ceph.WithOSDStorage(storage.WithBlockSize(192 << 20).WithObjectStore(ceph.OSDMemStore)), rbd.WithPools(ceph.PoolConfig{Name: "data", PGNum: 16})}, 17, 1984, 2240, 784},
 	} {
-		for release, want := range map[string]int64{"20.2.5": tc.memory, "19.2.7": tc.squid} {
+		for _, release := range qualified.Sized() {
+			sizing, _ := qualified.SizingOf(release)
+			want := tc.memory
+			if sizing.ManagerMiB != 0 {
+				want = tc.squid
+			}
 			plan := input
 			if tc.pg != 9 {
 				plan.CumulativeWriteMiB = new(48)
@@ -71,7 +66,7 @@ func TestStartupMeasuredPlans(t *testing.T) {
 				images := sizingRelease(release)
 				a := preflight.EstimateStartup(plan, budget, "", append([]testcontainers.ContainerCustomizer{images}, tc.opts...)...)
 				b := preflight.EstimateStartup(plan, budget, "", images, sizingDocument(t, tc.doc))
-				if !reflect.DeepEqual(a, b) || a.Unsupported != "" || a.Plan.TotalPGs != tc.pg || a.Memory.DemandMiB != memory || a.Disk.DemandMiB != disk || a.Memory.MarginMiB == nil || *a.Memory.MarginMiB != 3000-memory {
+				if !reflect.DeepEqual(a, b) || a.Unsupported != "" || a.MeasuredRelease != sizing.Measured || a.Plan.TotalPGs != tc.pg || a.Memory.DemandMiB != memory || a.Disk.DemandMiB != disk || a.Memory.MarginMiB == nil || *a.Memory.MarginMiB != 3000-memory {
 					t.Fatalf("%+v vs %+v", a, b)
 				}
 			}
@@ -138,5 +133,25 @@ func TestStartupComposition(t *testing.T) {
 	}
 	if r := preflight.EstimateStartup(input, preflight.ResourceBudget{}, "private"); r.Unsupported == "" || strings.Contains(r.Unsupported, "private") {
 		t.Fatal(r)
+	}
+}
+
+func TestStartupNamesTheFoundImages(t *testing.T) {
+	input := preflight.StartupPlan{Package: "rbd", Architecture: "amd64", ShortWorkload: true}
+	split := func(role, release string) string {
+		return "ghcr.io/jsyoo5b/ceph-testcontainers-" + role + ":official-" + release
+	}
+	for name, tc := range map[string]struct {
+		images ceph.ImageSet
+		want   string
+	}{
+		"unmeasured release": {ceph.ImageSet{Essential: split("essential", "21.2.2"), Client: split("client", "21.2.2")}, "Ceph 21.2.2"},
+		"mixed releases":     {ceph.ImageSet{Essential: split("essential", "20.2.6"), Client: split("client", "20.2.5")}, "split images of one release"},
+		"another layout":     {ceph.ImageSet{All: "quay.io/ceph/ceph:v20.2.6"}, "split images of one release"},
+	} {
+		r := preflight.EstimateStartup(input, preflight.ResourceBudget{}, "", ceph.WithImageOptions(ceph.ImageOptions{}.WithImageSet(tc.images)))
+		if !strings.Contains(r.Unsupported, tc.want) || r.Memory.DemandMiB != 0 {
+			t.Errorf("%s: %q", name, r.Unsupported)
+		}
 	}
 }

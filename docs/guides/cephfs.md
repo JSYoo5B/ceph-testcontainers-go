@@ -80,8 +80,8 @@ if err != nil {
   client container; MDSs use
   `ceph.ImageOptions.WithCephFSImage` or the `Run` image, and
   [one MDS can use another](releases-and-images.md#one-daemon-from-another-image); mirror daemons take
-  their own image. The example's Tentacle 20.2.6 image contains every role.
-  Keep every role on the same release. CI runs Squid 19.2.8.
+  their own image. The example's image contains every role.
+  Keep every role on the same release.
   On Squid 19.2.0 to 19.2.3 the
   [snapshot path reader](cephfs-subvolume.md) needs a libcephfs session.
   See
@@ -287,8 +287,8 @@ one sample and explains each mismatch.
 For a fixture that prepares several directory-pin handoffs on two or more
 active MDS ranks, opt in with
 `fs.OverrideTiming(ctx, cephfs.TimingProfile{DirectoryPins: true})`. The ordinary
-fixture keeps Ceph's default timing. The profile is qualified for MDS releases
-19.2.5, 19.2.7, 20.2.4, 20.2.5 and 21.2.1 with an effective five-second
+fixture keeps Ceph's default timing. The profile accepts the
+[measured MDS patches](daemon-timing.md#rechecking-a-profile) with an effective five-second
 `mds_tick_interval`; it checks each target's native version and value before
 changing anything. An unqualified release returns an error matching
 `ceph.ErrNotImplemented`. Inspect `Target` and `Version` on the

@@ -4,7 +4,9 @@ import (
 	"slices"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/fault"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/fixturesize"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/qualified"
 	"github.com/testcontainers/testcontainers-go"
 )
 
@@ -23,9 +25,11 @@ type RBDPlan struct {
 
 // RBDSizingReport compares sampled resident and startup allowances in
 // MiB. Peak includes resident costs. Disk reserves full blocks throughout.
-// Unsupported explains why no estimate is available.
+// Unsupported explains why no estimate is available. MeasuredRelease is the
+// Ceph patch that was measured, as in SizingReport.
 type RBDSizingReport struct {
 	Unsupported          string
+	MeasuredRelease      string
 	Resident, Peak, Disk ResourceEstimate
 }
 
@@ -55,12 +59,16 @@ func EstimateRBDResources(p RBDPlan, b ResourceBudget) RBDSizingReport {
 		resident, setup = 192, 272
 	}
 	if p.Destination != nil || p.MirrorImage != "" {
-		if !src.Regional || p.MirrorImage != "ghcr.io/jsyoo5b/ceph-testcontainers-rbd-aux:official-20.2.5" {
-			return RBDSizingReport{Unsupported: "requires two regional clusters and Tentacle split rbd-aux"}
+		mirror := "ghcr.io/jsyoo5b/ceph-testcontainers-rbd-aux:official-" + src.Release
+		if !src.Regional || p.MirrorImage != mirror {
+			return RBDSizingReport{Unsupported: "requires two regional clusters and " + mirror}
 		}
 		dst, reason := rbdSample(p.Destination, 3)
 		if reason != "" {
 			return RBDSizingReport{Unsupported: "destination: " + reason}
+		}
+		if dst.Release != src.Release {
+			return RBDSizingReport{Unsupported: "source runs Ceph " + src.Release + " and destination " + dst.Release + "; the pair was measured on one release"}
 		}
 		if !dst.Regional {
 			return RBDSizingReport{Unsupported: "unmeasured plain destination"}
@@ -75,7 +83,8 @@ func EstimateRBDResources(p RBDPlan, b ResourceBudget) RBDSizingReport {
 		}
 		return compareResources(parts, 1, 16, b.FreeMemoryMiB, b.MemoryLimitMiB, b.ReservedMemoryMiB, new(int64))
 	}
-	return RBDSizingReport{Resident: memory(false), Peak: memory(true), Disk: compareResources(map[string]int64{shape: disk}, 1, 0, b.FreeDiskMiB, b.DiskLimitMiB, b.ReservedDiskMiB, b.MissingImagesMiB)}
+	sizing, _ := qualified.SizingOf(src.Release)
+	return RBDSizingReport{MeasuredRelease: sizing.Measured, Resident: memory(false), Peak: memory(true), Disk: compareResources(map[string]int64{shape: disk}, 1, 0, b.FreeDiskMiB, b.DiskLimitMiB, b.ReservedDiskMiB, b.MissingImagesMiB)}
 }
 
 func rbdSample(opts []testcontainers.ContainerCustomizer, osds int) (fixturesize.Snapshot, string) {
@@ -83,9 +92,12 @@ func rbdSample(opts []testcontainers.ContainerCustomizer, osds int) (fixturesize
 	if reason != "" {
 		return s, reason
 	}
+	if reason := unsizedRelease(s.Release, "idle RBD", func(s qualified.Sizing) bool { return s.IdleRBD }); reason != "" {
+		return s, reason
+	}
 	switch {
-	case s.Release != "20.2.5":
-		return s, "requires release 20.2.5"
+	case s.Regional && s.ZoneHelper != fault.NetemHelperImage:
+		return s, "requires the zone helper fault.NetemHelperImage"
 	case !s.RBDPool:
 		return s, "requires the default RBD pool"
 	case s.Monitors != 1:

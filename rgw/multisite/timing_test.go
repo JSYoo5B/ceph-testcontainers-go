@@ -16,6 +16,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/qualified"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
@@ -90,27 +91,29 @@ func TestTimingProfileRequestsCannotBeSilentlyReplaced(t *testing.T) {
 
 func TestTimingProfileVerifiesNativeVersionAndOwnedProcessInputs(t *testing.T) {
 	good := []string{"radosgw", "-f", "--rgw-meta-sync-poll-interval", "1", "--rgw-data-sync-poll-interval", "1"}
-	for _, test := range []struct {
+	accepted := "ceph version " + qualified.IncrementalSync.Accepted[0] + " (build)"
+	type testCase struct {
 		name, version string
 		args          []string
 		wantErr       bool
-	}{
-		{name: "qualified", version: "ceph version 20.2.4 (build) tentacle (stable)", args: good},
-		{name: "qualified later patch", version: "ceph version 20.2.5 (build) tentacle (stable)", args: good},
-		{name: "19.2.7", version: "ceph version 19.2.7 (build) tentacle (stable)", args: good},
-		{name: "21.2.1", version: "ceph version 21.2.1 (build) tentacle (stable)", args: good},
+	}
+	cases := []testCase{
 		{name: "unqualified Quincy", version: "ceph version 17.2.8 (build)", args: good, wantErr: true},
 		{name: "unqualified Reef", version: "ceph version 18.2.8 (build)", args: good, wantErr: true},
 		{name: "unqualified earlier patch", version: "ceph version 20.2.3 (build) tentacle (stable)", args: good, wantErr: true},
 		{name: "unreadable", version: "ceph version not-a-release (build)", args: good, wantErr: true},
 		{name: "unqualified", version: "ceph version 19.2.5 (build) squid (stable)", args: good, wantErr: true},
-		{name: "missing", version: "ceph version 20.2.4 (build)", args: good[:4], wantErr: true},
-		{name: "changed", version: "ceph version 20.2.4 (build)", args: []string{"radosgw", "--rgw-meta-sync-poll-interval", "1", "--rgw-data-sync-poll-interval", "20"}, wantErr: true},
-		{name: "duplicate", version: "ceph version 20.2.4 (build)", args: append(slices.Clone(good), "--rgw-data-sync-poll-interval=20"), wantErr: true},
-		{name: "underscore-conflict", version: "ceph version 20.2.4 (build)", args: append(slices.Clone(good), "--rgw_data_sync_poll_interval=8"), wantErr: true},
-		{name: "terminator", version: "ceph version 20.2.4 (build)", args: append([]string{"radosgw", "--"}, good[2:]...), wantErr: true},
-		{name: "positional", version: "ceph version 20.2.4 (build)", args: append([]string{"radosgw", "payload"}, good[2:]...), wantErr: true},
-	} {
+		{name: "missing", version: accepted, args: good[:4], wantErr: true},
+		{name: "changed", version: accepted, args: []string{"radosgw", "--rgw-meta-sync-poll-interval", "1", "--rgw-data-sync-poll-interval", "20"}, wantErr: true},
+		{name: "duplicate", version: accepted, args: append(slices.Clone(good), "--rgw-data-sync-poll-interval=20"), wantErr: true},
+		{name: "underscore-conflict", version: accepted, args: append(slices.Clone(good), "--rgw_data_sync_poll_interval=8"), wantErr: true},
+		{name: "terminator", version: accepted, args: append([]string{"radosgw", "--"}, good[2:]...), wantErr: true},
+		{name: "positional", version: accepted, args: append([]string{"radosgw", "payload"}, good[2:]...), wantErr: true},
+	}
+	for _, release := range qualified.IncrementalSync.Accepted {
+		cases = append(cases, testCase{name: release, version: "ceph version " + release + " (build)", args: good})
+	}
+	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
 			ctr := &timingGateway{version: test.version, arguments: strings.Join(test.args, "\x00") + "\x00"}
 			err := (TimingProfile{IncrementalSync: true}).verifyGateway(t.Context(), &rgw.Gateway{Container: ctr, DaemonName: "west"})

@@ -119,7 +119,7 @@ its own snapshot ID (`LocalID`) and the native completion flag.
 
 ## Journal polling timing
 
-On qualified Ceph 19.2.7, 20.2.4, 20.2.5 and 21.2.1 journal receivers, opt in at construction:
+On a journal receiver of a [measured patch](daemon-timing.md#rechecking-a-profile), opt in at construction:
 
 ```golang
 rbdmirror.WithConfig(rbdmirror.Config{
@@ -174,7 +174,7 @@ timing profile shares.
   `Run` fails with `ceph.ErrUnsupported`, which is the contract to assert there.
   Squid's `rbd mirror pool info` prints no `mirror_uuid` or `remote_namespace`,
   and its Python `rbd` binding has no `Group.id()` or `get_snap_info()`.
-  The examples select Tentacle 20.2.6 explicitly.
+  The examples select Tentacle explicitly.
 - On official Tentacle 20.2.0 to 20.2.2 images on arm64, `rbd-mirror` exits with
   139 and no log line, so `Run` fails. Build the test with
   [`ceph_bug_76967`](bug-compatibility.md#ceph_bug_76967), or use a later patch.
