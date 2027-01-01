@@ -277,11 +277,11 @@ var fuseFailures = map[string]string{
 }
 
 // failure returns the lines in which libfuse and ceph-fuse report why the
-// mount did not start.
+// mount did not start. libfuse 3 names its helper fusermount3.
 func (f *fuseMount) failure() string {
 	var lines []string
 	for line := range strings.Lines(string(f.result.Stderr)) {
-		if line = strings.TrimSpace(line); strings.HasPrefix(line, "fuse:") || strings.HasPrefix(line, "fusermount:") || strings.Contains(line, "failed to start") {
+		if line = strings.TrimSpace(line); strings.HasPrefix(line, "fuse:") || strings.HasPrefix(line, "fusermount") || strings.Contains(line, "failed to start") {
 			lines = append(lines, line)
 		}
 	}
