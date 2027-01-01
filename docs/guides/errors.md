@@ -322,7 +322,11 @@ returned error carries a `*ceph.StartupFailure` that you read with
 MON, the initial MGRs and OSDs and the wait for an available MGR),
 `AddMonitor`, `AddManager`, `AddOSD`, `rgw.Start` and `cephfs.Start` with
 their MDS daemons, and the daemons of `rbdmirror.Run`, `cephfsmirror.Run` and
-their `AddDaemon`.
+their `AddDaemon`. It also covers daemons that start again on a store they
+keep: `DetachedOSD.Reopen`, `DetachedMonitor.Reopen`, `DetachedMonitors.Reopen`
+and `MonitorContainer.Replace`. The container that holds a bounded MON or OSD
+store, or the cluster's OSD memory storage, is a target of its own, such as
+`osd.1 store keeper` or `OSD memory keeper`.
 
 | Field | Content |
 | --- | --- |

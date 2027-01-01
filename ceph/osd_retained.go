@@ -326,20 +326,10 @@ func (f osdFleet) reopenDetached(ctx context.Context, detached *DetachedOSD, ima
 	osd := &OSDContainer{ID: id, owner: f.owner, nativeUUID: detached.osdUUID, placement: detached.placement, image: image}
 	f.osdHandles.unpark(id, osd)
 	launch := osdLaunch{osd: osd, recipe: f.launchRecipe(osd, []byte(detached.store.keyring))}
-	if err := f.startOSD(ctx, launch); err != nil {
-		return osd, err
-	}
-	if err := (osdMap{f.conn}).waitUp(ctx, []int{id}); err != nil {
-		return osd, err
-	}
-	if _, err := f.removalOSDState(ctx, id); err != nil {
-		return osd, err
-	}
-	if err := (osdMap{f.conn}).assignDeviceClass(ctx, osd); err != nil {
-		return osd, err
-	}
-	osd.placementReady = true
-	return osd, nil
+	return osd, f.bringUpOSD(ctx, launch, func(ctx context.Context) error {
+		_, err := f.removalOSDState(ctx, id)
+		return err
+	})
 }
 
 // clearStaleOSDSocket removes the socket that the removed daemon left in the

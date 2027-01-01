@@ -68,9 +68,18 @@ func (d *DetachedOSD) Checkpoint(ctx context.Context, maxBytes int64) (*OSDCheck
 // Restore replaces this generation's offline store with the checkpoint's
 // bytes and records the new block inode/size only after its saved identity and
 // the down MON registration agree. It preserves the checkpoint for another
-// restore. An interrupted restore blocks tools, Close and Reopen until a retry
-// completes; Terminate can instead discard the owned resources. Restore never
-// changes MON maps or peer state and does not reset a whole cluster.
+// restore.
+//
+// It first makes a second copy of the checkpoint beside the store. When that
+// copy fails, for example for lack of space, and its command is confirmed to
+// have ended, the store is unchanged: Close, offline tools and, after Close,
+// Reopen work as before the call. A restore that failed later or whose end is
+// unconfirmed may have left the store incomplete. It blocks tools, Close and
+// Reopen until a retry completes; Terminate can instead discard the owned
+// resources. A retry that fails does not lift this block.
+//
+// Restore never changes MON maps or peer state and does not reset a whole
+// cluster.
 //
 //purpose:condition,lifetime
 func (p *OSDCheckpoint) Restore(ctx context.Context) error {
@@ -95,8 +104,13 @@ func (p *OSDCheckpoint) Restore(ctx context.Context) error {
 	}
 	// Publish before dispatch: even a lost exec response may have renamed a
 	// store, so cancellation cannot make the detached handle reopenable.
+	interrupted := p.restoring
 	p.restoring = true
 	if err := p.runCheckpointCommand(ctx, "restore"); err != nil {
+		var exit *NativeFailure
+		if errors.As(err, &exit) && exit.ExitCode == checkpointStoreUnchanged {
+			p.restoring = interrupted
+		}
 		return err
 	}
 	store, err := c.fleet.stores.retainedStore(ctx, p.detached.id)
@@ -296,11 +310,17 @@ func (p *OSDCheckpoint) cleanupLocked(ctx context.Context) error {
 	return nil
 }
 
+// checkpointStoreUnchanged is the exit code of osdCheckpointScript for a
+// restore that ended before it touched the live store.
+const checkpointStoreUnchanged = 75
+
 // The upper bound is deliberately conservative: logical file size plus one
 // 4096-byte allocation allowance per entry. No hard links, special files or
 // symlinks are copied. A restore makes one staging copy before swapping only
 // the selected OSD directory. Owned paths are generated, never caller inputs.
-const osdCheckpointScript = `import os,stat,subprocess,sys,shutil
+// A restore that fails before it first renames something exits with
+// checkpointStoreUnchanged.
+const osdCheckpointScript = `import os,stat,subprocess,sys,shutil,traceback
 op,store,saved,budget=sys.argv[1:]; budget=int(budget)
 stage=saved+'.stage'; old=saved+'.old'
 def remove(path):
@@ -325,7 +345,12 @@ if op=='create':
  if os.path.lexists(saved): raise RuntimeError('checkpoint destination already exists')
  copy(store,saved)
 elif op=='restore':
- check(saved); remove(stage); copy(saved,stage)
+ try:
+  check(saved); remove(stage); copy(saved,stage)
+ except Exception:
+  traceback.print_exc()
+  shutil.rmtree(stage,ignore_errors=True)
+  sys.exit(75)
  # Retain the original directory until the replacement has its final name.
  remove(old)
  if os.path.lexists(store): os.rename(store,old)

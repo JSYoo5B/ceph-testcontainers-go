@@ -40,6 +40,10 @@ type osdMemoryStorage struct {
 	volumeRemoved bool
 	discard       osdStoreDiscard
 	newClient     func(context.Context) (dockerVolumeClient, error)
+	// runKeeper replaces runContainer for the keeper in tests.
+	//
+	//testdouble:nil-default-hook
+	runKeeper func(context.Context, string, ...testcontainers.ContainerCustomizer) (testcontainers.Container, error)
 }
 
 func newOSDMemoryStorage(size int64) *osdMemoryStorage {
@@ -121,22 +125,32 @@ func (f osdFleet) ensureOSDMemory(ctx context.Context) error {
 	if err := s.createVolume(ctx); err != nil {
 		return err
 	}
-	keeper, err := testcontainers.Run(ctx, f.settings.essentialImage, s.keeperOptions(f.settings.startupTimeout, f.startup.ownedLabel())...)
+	return s.startKeeper(ctx, "OSD memory keeper", f.settings.essentialImage, s.keeperOptions(f.settings.startupTimeout, f.startup.ownedLabel())...)
+}
+
+// startKeeper starts the container that holds the storage's tmpfs and records
+// its process. A keeper that did not start or stopped again is the target
+// name of a *StartupFailure; one that exists stays recorded for release.
+func (s *osdMemoryStorage) startKeeper(ctx context.Context, name, image string, opts ...testcontainers.ContainerCustomizer) error {
+	run := s.runKeeper
+	if run == nil {
+		run = runContainer
+	}
+	keeper, err := run(ctx, image, opts...)
 	if keeper != nil {
 		s.keeper = keeper
 	}
 	if err != nil {
-		return fmt.Errorf("start OSD memory keeper: %w", err)
+		return withStartupContext(ctx, "", fmt.Errorf("start %s: %w", name, err), startupTarget{name, keeper})
 	}
 	state, err := keeper.State(ctx)
 	if err != nil {
-		return fmt.Errorf("inspect new OSD memory keeper: %w", classifyDocker(ctx, err))
+		return fmt.Errorf("inspect new %s: %w", name, classifyDocker(ctx, err))
 	}
 	if state == nil || !state.Running || state.StartedAt == "" {
-		return errors.New("new OSD memory keeper has no running process identity")
+		return withStartupContext(ctx, "readiness", fmt.Errorf("new %s has no running process identity", name), startupTarget{name, keeper})
 	}
-	s.keeperStarted = state.StartedAt
-	s.ready = true
+	s.keeperStarted, s.ready = state.StartedAt, true
 	return s.checkKeeper(ctx)
 }
 

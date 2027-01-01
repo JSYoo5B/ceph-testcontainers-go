@@ -116,7 +116,7 @@ func (c *Container) replaceMonitor(ctx context.Context, handle *MonitorContainer
 	err = joinRefusal(ctx, name, gens.created[id], err)
 	next, err := t.recordMonitorReplacement(cur, store.Attachment, gens.created[id], image, err)
 	if err != nil {
-		return next, err
+		return next, monitorStartFailure(ctx, "", next, err)
 	}
 	return t.finishMonitorRejoin(ctx, next, "did not rejoin the quorum")
 }
@@ -142,9 +142,19 @@ func (t monitorTopology) finishMonitorRejoin(ctx context.Context, next *MonitorC
 		status, err := daemonMaps{t.conn}.quorum(ctx)
 		return status.MonMap.FSID == fsid && slices.Contains(status.QuorumNames, name), err
 	}); err != nil {
-		return next, fmt.Errorf("monitor %s %s: %w", name, failure, err)
+		return next, monitorStartFailure(ctx, "readiness", next, fmt.Errorf("monitor %s %s: %w", name, failure, err))
 	}
 	return next, t.refreshMonitorConfig(ctx)
+}
+
+// monitorStartFailure returns err, a failed start or rejoin of next, with
+// what Docker reports of its container. Without a container err is unchanged:
+// nothing started.
+func monitorStartFailure(ctx context.Context, phase string, next *MonitorContainer, err error) error {
+	if next == nil || next.Container == nil {
+		return err
+	}
+	return withStartupContext(ctx, phase, err, startupTarget{"mon." + next.DaemonName, next.Container})
 }
 
 // recordMonitorReplacement updates the roster from the store's attachment

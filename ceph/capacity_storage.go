@@ -20,6 +20,10 @@ const capacityPath = "/tc/osd-memory"
 type capacityStores struct {
 	current map[string]*capacityStore
 	all     []*capacityStore
+	// newStorage replaces newOSDMemoryStorage in tests.
+	//
+	//testdouble:nil-default-hook
+	newStorage func(maxBytes int64) *osdMemoryStorage
 }
 
 type capacityStore struct {
@@ -47,7 +51,11 @@ func (s *capacityStores) prepare(ctx context.Context, target string, maxBytes in
 	if maxBytes == 0 {
 		return nil
 	}
-	record := &capacityStore{storage: newOSDMemoryStorage(maxBytes)}
+	newStorage := s.newStorage
+	if newStorage == nil {
+		newStorage = newOSDMemoryStorage
+	}
+	record := &capacityStore{storage: newStorage(maxBytes)}
 	if s.current == nil {
 		s.current = make(map[string]*capacityStore)
 	}
@@ -61,20 +69,10 @@ func (s *capacityStores) prepare(ctx context.Context, target string, maxBytes in
 	if err != nil {
 		return err
 	}
-	helper, err := testcontainers.Run(ctx, image, st.boundedKeeperOptions(program, timeout, owner)...)
-	st.keeper = helper
-	if err != nil {
+	if err := st.startKeeper(ctx, target+" store keeper", image, st.boundedKeeperOptions(program, timeout, owner)...); err != nil {
 		return fmt.Errorf("prepare bounded %s store: %w", target, err)
 	}
-	state, err := helper.State(ctx)
-	if err != nil {
-		return classifyDocker(ctx, err)
-	}
-	if state == nil || !state.Running || state.StartedAt == "" {
-		return errors.New("bounded store keeper has no running identity")
-	}
-	st.keeperStarted, st.ready = state.StartedAt, true
-	return st.checkKeeper(ctx)
+	return nil
 }
 
 // boundedKeeperOptions is the container recipe of the keeper of a bounded

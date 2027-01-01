@@ -11,16 +11,14 @@ import (
 // container of the client image that runs the commands the essential image
 // lacks. It owns the feature-client state (Container.toolkit, see
 // featureClientState), bound once by its constructor, and binds it to what
-// the startup reads: the native-command state, the run directory, the
-// settings, the startup identity, the command transport, the admin client
-// customizer and the cluster facts. Its startup lock is taken after
-// Container.mu where a caller holds both; see featureClientState.
+// the startup reads: the native-command state, the settings, the command
+// transport, the recipe of an admin CLI container and the cluster facts. Its
+// startup lock is taken after Container.mu where a caller holds both; see
+// featureClientState.
 type featureClient struct {
 	toolkit  *featureClientState
 	native   *nativeCommands
-	runDir   *runDirState
 	settings options
-	startup  *startupIdentity
 	conn     cephConn
 	// adminCLIOptions is the recipe of a container that runs the admin CLI.
 	adminCLIOptions func(member string) []testcontainers.ContainerCustomizer
@@ -34,7 +32,7 @@ func (c *Container) featureClient() featureClient {
 		return featureClient{}
 	}
 	return featureClient{
-		toolkit: &c.toolkit, native: &c.native, runDir: &c.runDir, settings: c.settings, startup: &c.startup,
+		toolkit: &c.toolkit, native: &c.native, settings: c.settings,
 		conn: c.conn(), adminCLIOptions: c.adminCLIOptions, facts: c.staticFacts,
 	}
 }

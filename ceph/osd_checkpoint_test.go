@@ -2,12 +2,19 @@ package ceph
 
 import (
 	"context"
+	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"testing"
+
+	tcexec "github.com/testcontainers/testcontainers-go/exec"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 )
 
 func TestOSDCheckpointLifetimeGuards(t *testing.T) {
@@ -210,4 +217,137 @@ func TestOSDCheckpointScript(t *testing.T) {
 			t.Fatal("foreign target modified", err)
 		}
 	})
+}
+
+// checkpointHelper is the volume helper of a retained store whose restore
+// command ends as restore says.
+type checkpointHelper struct {
+	*retainedHelper
+	restore func() (int, error)
+}
+
+func (h *checkpointHelper) Exec(ctx context.Context, args []string, opts ...tcexec.ProcessOption) (int, io.Reader, error) {
+	if len(args) > 3 && args[2] == supervised.CancelScript {
+		return 0, strings.NewReader(""), nil
+	}
+	if len(args) > 9 && args[2] == supervised.Script && args[8] == osdCheckpointScript {
+		code := 0
+		if args[9] == "restore" {
+			var err error
+			if code, err = h.restore(); err != nil {
+				return 0, nil, err
+			}
+		}
+		return envelope(true, "", "", code)
+	}
+	return h.retainedHelper.Exec(ctx, args, opts...)
+}
+
+func TestOSDCheckpointRestoreThatChangedNothingReleasesTheOSD(t *testing.T) {
+	setup := func(t *testing.T) (*DetachedOSD, *OSDCheckpoint, *checkpointHelper) {
+		f := newRetainedFixture(t)
+		helper := &checkpointHelper{retainedHelper: f.helper}
+		f.cluster.fleet.stores.volume.helper = helper
+		d, err := osdHandle(t, t.Context(), f.cluster, 3).Detach(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := d.Checkpoint(t.Context(), 1<<30)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d, p, helper
+	}
+	lost := errors.New("the exec stream broke")
+	for _, tc := range []struct {
+		name string
+		code int
+		err  error
+	}{{"failed after the first rename", 1, nil}, {"end unconfirmed", 0, lost}} {
+		t.Run(tc.name, func(t *testing.T) {
+			d, p, helper := setup(t)
+			helper.restore = func() (int, error) { return tc.code, tc.err }
+			if err := p.Restore(t.Context()); err == nil {
+				t.Fatal("the failed restore reported success")
+			}
+			// A retry that changes nothing says nothing about the first attempt.
+			helper.restore = func() (int, error) { return checkpointStoreUnchanged, nil }
+			for _, step := range []func() error{
+				func() error { return p.Close(t.Context()) },
+				d.checkCheckpointTool,
+				func() error { return p.Restore(t.Context()) },
+				func() error { return p.Close(t.Context()) },
+				func() error { _, err := d.Reopen(t.Context()); return err },
+			} {
+				if err := step(); err == nil {
+					t.Fatal("a store that may be incomplete was released")
+				}
+			}
+		})
+	}
+	t.Run("copy failed", func(t *testing.T) {
+		d, p, helper := setup(t)
+		helper.restore = func() (int, error) { return checkpointStoreUnchanged, nil }
+		if err := p.Restore(t.Context()); !errors.Is(err, ErrNativeFailure) {
+			t.Fatalf("restore = %v", err)
+		}
+		if err := d.checkCheckpointTool(); err != nil {
+			t.Fatalf("offline tools stay refused: %v", err)
+		}
+		if err := p.Close(t.Context()); err != nil {
+			t.Fatalf("close: %v", err)
+		}
+		if _, err := d.Reopen(t.Context()); err != nil {
+			t.Fatalf("reopen: %v", err)
+		}
+	})
+}
+
+func TestOSDCheckpointScriptReportsAnUnchangedStore(t *testing.T) {
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("needs python3")
+	}
+	for _, tc := range []struct {
+		name, cp string
+		old      bool
+		code     int
+	}{
+		{"copy fails", "mkdir \"$target\"; echo part > \"$target/part\"; exit 1", false, checkpointStoreUnchanged},
+		{"swap fails", "mkdir \"$target\"", true, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			store, saved, bin := filepath.Join(root, "ceph-3"), filepath.Join(root, ".checkpoint-owned"), filepath.Join(root, "bin")
+			for _, dir := range []string{store, saved, bin} {
+				if err := os.Mkdir(dir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(filepath.Join(store, "data"), []byte("live"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if tc.old {
+				if err := os.WriteFile(saved+".old", nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(filepath.Join(bin, "cp"), []byte("#!/bin/sh\nfor target; do :; done\n"+tc.cp+"\n"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command(python, "-c", osdCheckpointScript, "restore", store, saved, "1048576")
+			cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			out, err := cmd.CombinedOutput()
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.ExitCode() != tc.code {
+				t.Fatalf("restore ended with %v, want exit %d: %s", err, tc.code, out)
+			}
+			if data, err := os.ReadFile(filepath.Join(store, "data")); err != nil || string(data) != "live" {
+				t.Fatalf("the live store changed: %q %v", data, err)
+			}
+			if _, err := os.Stat(saved + ".stage"); tc.code == checkpointStoreUnchanged && !os.IsNotExist(err) {
+				t.Fatalf("the stage directory remains: %v", err)
+			}
+		})
+	}
 }
