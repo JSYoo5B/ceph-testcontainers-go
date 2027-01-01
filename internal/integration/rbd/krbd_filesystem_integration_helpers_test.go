@@ -19,6 +19,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/krbd"
+	"github.com/containerd/errdefs"
 	"github.com/google/uuid"
 	"github.com/moby/moby/api/types/container"
 	mobycl "github.com/moby/moby/client"
@@ -408,31 +409,35 @@ func holdEngineLock(t *testing.T, ctx context.Context) func() {
 }
 
 // formatterRunning returns the ID of a running container of the formatter
-// image img whose mkfs has started, or "".
-func formatterRunning(t *testing.T, ctx context.Context, img string) string {
-	t.Helper()
-	docker, err := mobycl.New(mobycl.FromEnv)
+// image img whose mkfs has started, or "". Without an ID, an error says why a
+// container could have been missed.
+func formatterRunning(ctx context.Context, img string) (string, error) {
+	docker, err := testcontainers.NewDockerClientWithOpts(ctx)
 	if err != nil {
-		t.Error(err)
-		return ""
+		return "", err
 	}
 	defer func() { _ = docker.Close() }()
 	list, err := docker.ContainerList(ctx, mobycl.ContainerListOptions{Filters: mobycl.Filters{}.Add("ancestor", img)})
 	if err != nil {
-		return ""
+		return "", fmt.Errorf("list the containers of %s: %w", img, err)
 	}
+	var unread []error
 	for _, ctr := range list.Items {
 		top, err := docker.ContainerTop(ctx, ctr.ID, mobycl.ContainerTopOptions{})
+		if errdefs.IsNotFound(err) {
+			continue // Removed since the list.
+		}
 		if err != nil {
+			unread = append(unread, fmt.Errorf("read the processes of %s: %w", ctr.ID, err))
 			continue
 		}
 		for _, process := range top.Processes {
 			if strings.Contains(strings.Join(process, " "), "sleep 600") {
-				return ctr.ID
+				return ctr.ID, nil
 			}
 		}
 	}
-	return ""
+	return "", errors.Join(unread...)
 }
 
 // trashIDs maps the IDs of the pool's trash entries to their names.
@@ -500,7 +505,7 @@ func buildFilesystemTools(t *testing.T, ctx context.Context, files map[string]st
 		t.Cleanup(func() {
 			cleanup, cancel := context.WithTimeout(context.Background(), time.Minute)
 			defer cancel()
-			docker, err := mobycl.New(mobycl.FromEnv)
+			docker, err := testcontainers.NewDockerClientWithOpts(cleanup)
 			if err != nil {
 				t.Error(err)
 				return
@@ -769,7 +774,7 @@ func logFSBridgeEndpoints(t *testing.T, cluster *ceph.Container) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	docker, err := mobycl.New(mobycl.FromEnv)
+	docker, err := testcontainers.NewDockerClientWithOpts(ctx)
 	if err != nil {
 		t.Logf("open Docker client for bridge inspection: %v", err)
 		return
@@ -1406,13 +1411,21 @@ func checkInterruptedFormatter(t *testing.T, ctx context.Context, cluster *ceph.
 	t.Helper()
 	short, stop := context.WithCancel(ctx)
 	defer stop()
-	running := make(chan string, 1)
+	// formatter and unseen belong to the goroutine until watched is closed.
+	var formatter string
+	var unseen error
+	watched := make(chan struct{})
 	go func() {
+		defer close(watched)
 		defer stop()
 		for short.Err() == nil {
-			if id := formatterRunning(t, short, stalls); id != "" {
-				running <- id
+			id, err := formatterRunning(short, stalls)
+			if id != "" {
+				formatter = id
 				return
+			}
+			if short.Err() == nil {
+				unseen = err
 			}
 			time.Sleep(200 * time.Millisecond)
 		}
@@ -1424,21 +1437,18 @@ func checkInterruptedFormatter(t *testing.T, ctx context.Context, cluster *ceph.
 	if rbdBusMissing(err) {
 		t.Skip("the engine kernel has no RBD driver registered; nothing was mapped or loaded:", err)
 	}
-	var formatter string
-	select {
-	case formatter = <-running:
-	default:
-	}
+	stop()
+	<-watched
 	if formatter == "" || !errors.Is(err, context.Canceled) || m == nil || m.Prepared.ID == "" || m.Device.ClientID == "" {
-		t.Fatalf("Run cancelled while formatting returned %v (formatter %q)", err, formatter)
+		t.Fatalf("Run cancelled while formatting returned %v (formatter %q, last failure to see it: %v)", err, formatter, unseen)
 	}
 	t.Logf("KRBD_FS_FAILURE cancellation while formatting: %v", err)
 	state := readEngineKernel(t, ctx, cluster)
 	if _, ok := rbdInfo(t, ctx, admin, "", m.Prepared.ID); !ok || state.Devices[m.Device.Device] != m.Device.ClientID || len(state.Mounts[fmt.Sprintf("%d:%d", m.Device.Major, m.Device.Minor)]) != 0 {
 		t.Fatalf("the partial state is not the created, mapped and unmounted image: %+v", state)
 	}
-	if id := formatterRunning(t, ctx, stalls); id != "" {
-		t.Fatalf("the interrupted formatter %s is left running", id)
+	if id, err := formatterRunning(ctx, stalls); id != "" || err != nil {
+		t.Fatalf("the interrupted formatter %q is left running, or that is unknown: %v", id, err)
 	}
 	if err := m.Terminate(ctx); err != nil {
 		t.Fatal(err)

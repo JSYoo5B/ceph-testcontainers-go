@@ -40,9 +40,6 @@ func testRBDNamespaceImageObservation(t *testing.T, host bool) {
 			rbdScopedImageHealth(t, ctx, site.cluster, site.client, []string{"source", "destination"}[role], "after-initial-pools")
 		}
 	}, func(index int) []byte { return rbdScopedImagePayload(index, "prepared") })
-	if fixture == nil {
-		return
-	}
 	sourcePool := fixture.sourcePool
 	destinationPool := fixture.destinationPool
 	sourceStatus := fixture.sourceStatus
@@ -366,7 +363,7 @@ func testRBDNamespaceImageObservation(t *testing.T, host bool) {
 	}
 	oracle.AssertPolicyOnly(t, cleanup, 0, "rbd-scoped-image-owner-cleanup")
 	t.Logf("RBD_NAMESPACE_IMAGE_CLEANUP engine=%s owner_containers=%d remaining=0", oracle.Engine, len(setupCIDs)+2)
-	t.Logf("RBD_NAMESPACE_IMAGE_COMPLETE views=%d customizers=%d pool=%s", len(views), customizers.Load(), pool)
+	t.Logf("RBD_NAMESPACE_IMAGE_COMPLETE views=%d customizers=%d mappings=%q pool=%s", len(views), customizers.Load(), mappings, pool)
 }
 
 func rbdScopedImagePayload(index int, phase string) []byte {
@@ -463,15 +460,11 @@ func rbdScopedImageAttribution(t *testing.T, parent context.Context, oracle harn
 	}
 	var socket struct {
 		Pools []struct {
-			Pool       *string `json:"pool"`
-			Peer       *string `json:"peer"`
-			State      *string `json:"state"`
-			Instance   *string `json:"instance_id"`
-			Namespaces []struct {
-				Local  *string           `json:"local_namespace"`
-				Remote *string           `json:"remote_namespace"`
-				Images []json.RawMessage `json:"image_replayers"`
-			} `json:"namespace_replayers"`
+			Pool     *string `json:"pool"`
+			Peer     *string `json:"peer"`
+			State    *string `json:"state"`
+			Instance *string `json:"instance_id"`
+			harness.RBDMirrorSocketNamespaces
 		} `json:"pool_replayers"`
 	}
 	code, data, err := harness.RBDMultiClusterExec(ctx, worker.Container, "ceph", "--admin-daemon", "/tmp/rbd-mirror.asok", "rbd", "mirror", "status")
@@ -480,7 +473,8 @@ func rbdScopedImageAttribution(t *testing.T, parent context.Context, oracle harn
 	}
 	selected := 0
 	for _, row := range socket.Pools {
-		if row.Pool == nil || row.Peer == nil || row.State == nil || row.Namespaces == nil {
+		namespaces := row.Replayers()
+		if row.Pool == nil || row.Peer == nil || row.State == nil || namespaces == nil {
 			t.Fatal("independent socket scope fields missing/null")
 		}
 		if *row.Pool != pool || *row.Peer != "uuid: "+identity.PeerUUID+" cluster: "+identity.Site+" client: "+identity.Client {
@@ -495,7 +489,7 @@ func rbdScopedImageAttribution(t *testing.T, parent context.Context, oracle harn
 			t.Fatal("native receiver instance is not positive canonical numeric identity")
 		}
 		found := 0
-		for _, ns := range row.Namespaces {
+		for _, ns := range namespaces {
 			if ns.Local == nil || ns.Remote == nil || ns.Images == nil {
 				t.Fatal("independent socket namespace fields missing/null")
 			}

@@ -48,6 +48,11 @@ func runRBDReceiverReadiness(t *testing.T, host bool, scopes ...rbdReceiverScope
 		t.Run(fmt.Sprintf("scope-%d", selected.number), func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(ctx, 8*time.Minute)
 			defer cancel()
+			// TestMultiClusterRBDMirrorScopeAndNamespaces checks the refusal of
+			// each of these mappings.
+			if mapping[0] != mapping[1] && harness.RBDNamespaceMappingUnsupported(t, ctx, source) {
+				t.Skipf("not applicable: this release cannot mirror RBD namespace %q to %q", mapping[0], mapping[1])
+			}
 			pool := fmt.Sprintf("tc-rbd-receiver-%d", selected.number)
 			scope := rbdmirror.ScopeImage
 			mode := "snapshot"
@@ -89,10 +94,6 @@ func runRBDReceiverReadiness(t *testing.T, host bool, scopes ...rbdReceiverScope
 			link, err := rbdmirror.Run(ctx, harness.NativeMirrorImage(t, "rbd-aux", harness.StaticFacts(source).Images.RBDAux), rbdmirror.WithConfig(rbdmirror.Config{Source: source, Destination: destination, Pool: pool, Scope: scope, SourceNamespace: mapping[0], DestinationNamespace: mapping[1], DaemonCount: 2}))
 			if link != nil {
 				cleanupRBDMirror(t, link, 2*time.Minute)
-			}
-			if mapping[0] != mapping[1] && harness.RBDNamespaceMappingUnsupported(t, ctx, source) {
-				requireRBDNamespaceMappingRefused(t, err, source, mapping)
-				return
 			}
 			if err != nil {
 				t.Fatal(err)

@@ -301,7 +301,7 @@ func releaseFencedWriter(ctx context.Context, img string, consumer testcontainer
 	if client == m.Device.ClientID {
 		return fmt.Errorf("the engine kernel still maps device %s for the fenced client %s", m.Device.Device, client)
 	}
-	docker, err := mobycl.New(mobycl.FromEnv)
+	docker, err := testcontainers.NewDockerClientWithOpts(ctx)
 	if err != nil {
 		return err
 	}

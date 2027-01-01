@@ -107,12 +107,17 @@ func testRBDMirrorPeerPathCut(t *testing.T) {
 	harness.RBDMultiClusterWriteRange(t, ctx, sourceClient, image, uint64(len(before)), 2<<20, patch)
 	harness.ExecCommand(t, ctx, sourceClient, "rbd", "mirror", "image", "snapshot", image)
 	// For 30 s the daemon stays up, but neither sees the new remote snapshot
-	// nor copies anything.
+	// nor copies anything. The mirror status is the last one that the daemon
+	// stored, so the process itself must run and answer at every sample.
 	var samples int
+	var during rbdMirrorProgress
 	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Second) {
-		progress := rbdMirrorSnapshotProgress(t, ctx, mirror, "cut")
-		if progress.State != "up+replaying" || progress.Remote != baseline.Remote || progress.Local != baseline.Local {
-			t.Fatalf("the cut daemon advanced: %v, before %v", progress, baseline)
+		if err := rbdMirrorDaemonAnswers(ctx, daemon, inspect.State.StartedAt); err != nil {
+			t.Fatalf("rbd-mirror %s during the cut: %v", daemon.DaemonName, err)
+		}
+		during = rbdMirrorSnapshotProgress(t, ctx, mirror, "cut")
+		if during.State != "up+replaying" || during.Remote != baseline.Remote || during.Local != baseline.Local {
+			t.Fatalf("the cut daemon advanced: %v, before %v", during, baseline)
 		}
 		samples++
 	}
@@ -141,8 +146,25 @@ func testRBDMirrorPeerPathCut(t *testing.T) {
 	if err != nil || final.Remote <= baseline.Remote || final.Local != final.Remote || copied != int64(len(patch)) {
 		t.Fatalf("after the restore: %v, before %v, %d bytes copied, %v; want the new snapshot in sync with %d bytes copied", final, baseline, copied, err, len(patch))
 	}
-	t.Logf("RBD_MIRROR_PATH_RECEIPT osd.%d dropped %d packets to rbd-mirror %s (%s) on the source network; for %d samples over 30 s the daemon stayed %s at remote/local snapshot %d while the source client wrote and snapshotted through osd.%d; the destination kept the old bytes; %s after the restore the snapshot of %d arrived, %d bytes copied",
-		osd.ID, cut.Drops, daemon.DaemonName, peer, samples, final.State, baseline.Remote, osd.ID, took.Round(time.Second), final.Remote, copied)
+	t.Logf("RBD_MIRROR_PATH_RECEIPT osd.%d dropped %d packets to rbd-mirror %s (%s) on the source network; in %d samples over 30 s the daemon ran and answered on its admin socket and its status stayed %s at remote/local snapshot %d while the source client wrote and snapshotted through osd.%d; the destination kept the old bytes; %s after the restore the snapshot of %d arrived, %d bytes copied",
+		osd.ID, cut.Drops, daemon.DaemonName, peer, samples, during.State, during.Remote, osd.ID, took.Round(time.Second), final.Remote, copied)
+}
+
+// rbdMirrorDaemonAnswers requires that the process started at startedAt runs
+// and answers on its admin socket.
+func rbdMirrorDaemonAnswers(ctx context.Context, daemon *rbdmirror.Daemon, startedAt string) error {
+	state, err := daemon.State(ctx)
+	if err != nil {
+		return err
+	}
+	if !state.Running || state.StartedAt != startedAt {
+		return fmt.Errorf("container %s since %s, want it running since %s", state.Status, state.StartedAt, startedAt)
+	}
+	code, out, err := harness.RBDMultiClusterExec(ctx, daemon, "ceph", "--admin-daemon", "/tmp/rbd-mirror.asok", "version")
+	if err != nil || code != 0 || !strings.Contains(string(out), `"version"`) {
+		return fmt.Errorf("admin socket version: exit %d, %v: %s", code, err, out)
+	}
+	return nil
 }
 
 // rbdMirrorProgress is the snapshot progress that a destination image's
