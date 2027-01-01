@@ -1,6 +1,7 @@
 package rbd
 
 import (
+	"archive/tar"
 	"context"
 	"errors"
 	"fmt"
@@ -9,11 +10,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/internal/resourcename"
 
 	"github.com/google/uuid"
+	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 )
 
@@ -61,13 +64,25 @@ func ExportIncremental(ctx context.Context, client testcontainers.Container, ima
 
 // RestoreBackup imports a format-2 archive into a new image on the client's
 // own cluster. Pool creation and archive retention belong to the caller. It
-// first spools the reader into a private temporary file on the test host, so
-// a large archive is not held in memory, then copies it into the container;
-// the client and stream rules are those of ExportBackup.
+// first spools the reader into a private temporary file on the test host,
+// because the copy into the container must announce its size, then streams
+// that file into the container. It holds no whole archive in memory; the
+// client and stream rules are those of ExportBackup.
+//
+// A failed or canceled restore can leave an image under the destination name.
+// Once rbd import has started, a call that ctx ends kills it, and a killed
+// import cannot remove what it created: the image can be missing, hold part of
+// the data and snapshots, or be complete. An import that fails by itself tries
+// to remove its new image. RestoreBackup never deletes the destination,
+// because it cannot prove that the image is its own: when the name was already
+// taken, the import fails and that image stays as it was. After an error,
+// first stop a command that is reported as a *ceph.NativeCommandUnstoppedError.
+// Then inspect the destination and remove it if this restore created it, or
+// restore again under a new name.
 //
 //purpose:construction,native
 func RestoreBackup(ctx context.Context, client testcontainers.Container, image string, archive io.Reader) error {
-	return restoreRBDArchive(ctx, client, image, archive, false)
+	return restoreRBDArchive(ctx, client, image, archive, false, openArchiveDocker)
 }
 
 // RestoreIncremental applies a CLI diff to an existing image. Ceph checks
@@ -75,9 +90,20 @@ func RestoreBackup(ctx context.Context, client testcontainers.Container, image s
 // baseline. The check is by snapshot name only: nothing proves that the
 // baseline has the same content.
 //
+// A failed or canceled restore can leave the image partly changed. rbd
+// import-diff writes into the existing image and undoes nothing when it fails
+// or is killed: the size and any part of the data can already be those of the
+// diff. It creates the diff's end snapshot, if the diff has one, after the
+// data, so that snapshot is missing unless all data was applied. The baseline
+// snapshot is not changed. RestoreIncremental neither rolls back nor deletes
+// the image. After an error, first stop a command that is reported as a
+// *ceph.NativeCommandUnstoppedError. Then inspect the image, and roll it back
+// to the baseline snapshot before applying the diff again. Or restore the full
+// archive under a new name, or under the same one after removing the image.
+//
 //purpose:construction,native
 func RestoreIncremental(ctx context.Context, client testcontainers.Container, image string, archive io.Reader) error {
-	return restoreRBDArchive(ctx, client, image, archive, true)
+	return restoreRBDArchive(ctx, client, image, archive, true, openArchiveDocker)
 }
 
 func validateRBDArchiveClient(client testcontainers.Container, image string) error {
@@ -111,13 +137,27 @@ func exportRBDArchive(ctx context.Context, client testcontainers.Container, imag
 	}
 	reader, err := client.CopyFileFromContainer(ctx, path)
 	if err != nil {
-		return fmt.Errorf("read RBD archive: %w", err)
+		return fmt.Errorf("read RBD archive: %w", faulthook.ClassifyDocker(ctx, err))
 	}
 	_, copyErr := io.Copy(destination, contextArchiveReader{ctx: ctx, reader: reader})
 	return errors.Join(copyErr, reader.Close())
 }
 
-func restoreRBDArchive(ctx context.Context, client testcontainers.Container, image string, archive io.Reader, incremental bool) (result error) {
+// archiveDocker is the part of the Docker client that copies an archive into
+// a container.
+//
+//testdouble:dependency-port
+type archiveDocker interface {
+	CopyToContainer(context.Context, string, mobycl.CopyToContainerOptions) (mobycl.CopyToContainerResult, error)
+	Close() error
+}
+
+func openArchiveDocker(ctx context.Context) (archiveDocker, error) {
+	return testcontainers.NewDockerClientWithOpts(ctx)
+}
+
+func restoreRBDArchive(ctx context.Context, client testcontainers.Container, image string, archive io.Reader, incremental bool,
+	openDocker func(context.Context) (archiveDocker, error)) (result error) {
 	if err := validateRBDArchiveClient(client, image); err != nil {
 		return err
 	}
@@ -127,25 +167,28 @@ func restoreRBDArchive(ctx context.Context, client testcontainers.Container, ima
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	// Spool to a private host temporary file instead of retaining a potentially
-	// large archive in memory. Container copy and Ceph I/O remain native to the
-	// Linux container; the Go host only transports bytes.
+	// The tar header of the container copy precedes the data and needs its
+	// size, which only a complete copy of the reader fixes.
 	file, err := os.CreateTemp("", "tc-rbd-restore-*")
 	if err != nil {
 		return fmt.Errorf("create RBD archive spool: %w", err)
 	}
 	defer func() {
+		_ = file.Close()
 		if err := os.Remove(file.Name()); err != nil && !errors.Is(err, os.ErrNotExist) {
 			result = errors.Join(result, fmt.Errorf("remove RBD archive spool: %w", err))
 		}
 	}()
-	_, copyErr := io.Copy(file, contextArchiveReader{ctx: ctx, reader: archive})
-	if err := errors.Join(copyErr, file.Close()); err != nil {
+	size, err := io.Copy(file, contextArchiveReader{ctx: ctx, reader: archive})
+	if err == nil {
+		_, err = file.Seek(0, io.SeekStart)
+	}
+	if err != nil {
 		return fmt.Errorf("spool RBD archive: %w", err)
 	}
 	path := "/tmp/tc-rbd-archive-" + uuid.NewString()
 	defer func() { result = errors.Join(result, removeRBDArchive(client, path)) }()
-	if err := client.CopyFileToContainer(ctx, file.Name(), path, 0o600); err != nil {
+	if err := sendRBDArchive(ctx, openDocker, client.GetContainerID(), path, file, size); err != nil {
 		return fmt.Errorf("transfer RBD restore archive: %w", servicehook.ClassifyExec(ctx, err))
 	}
 	command := []string{"rbd", "import", path, image, "--export-format", "2", "--no-progress"}
@@ -156,6 +199,40 @@ func restoreRBDArchive(ctx context.Context, client testcontainers.Container, ima
 		return fmt.Errorf("restore RBD archive: %w", err)
 	}
 	return nil
+}
+
+// sendRBDArchive streams size bytes of content to path in the container. The
+// CopyFileToContainer method of testcontainers would compress the whole file
+// in memory before it sends anything.
+func sendRBDArchive(ctx context.Context, openDocker func(context.Context) (archiveDocker, error), containerID, path string, content io.Reader, size int64) error {
+	docker, err := openDocker(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = docker.Close() }()
+	reader, writer := io.Pipe()
+	written := make(chan error, 1)
+	go func() {
+		archive := tar.NewWriter(writer)
+		err := archive.WriteHeader(&tar.Header{Name: strings.TrimPrefix(path, "/"), Mode: 0o600, Size: size})
+		if err == nil {
+			_, err = io.Copy(archive, content)
+		}
+		if err == nil {
+			err = archive.Close()
+		}
+		_ = writer.CloseWithError(err)
+		written <- err
+	}()
+	_, err = docker.CopyToContainer(ctx, containerID, mobycl.CopyToContainerOptions{DestinationPath: "/", Content: reader})
+	// Closing the reader ends a writer whose data nobody reads any more.
+	_ = reader.Close()
+	writeErr := <-written
+	if err == nil && !errors.Is(writeErr, io.ErrClosedPipe) {
+		// Docker may confirm the copy before it reads the end of the stream.
+		return writeErr
+	}
+	return err
 }
 
 // Cancellation is checked between reads. A caller-supplied reader or writer
