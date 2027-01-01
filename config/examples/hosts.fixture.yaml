@@ -1,0 +1,14 @@
+cephtestcontainers: v1
+Cluster:
+  MonitorCount: 3
+  InitialOSDs:
+    - Host: h1
+    - Host: h2
+    - Host: h3
+  PoolDefaults:
+    Replicas: 3
+    MinSize: 2
+  Pools:
+    - Name: app-data
+      Application: rados
+      FailureDomain: host

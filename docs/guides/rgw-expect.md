@@ -32,7 +32,7 @@ or scope is a mismatch even when the counters match. `Objects` and
 expectations of their own. `SizeBytes` is the native logical size; the
 rounded accounting size (`SizeActualBytes`) is not compared.
 
-```golang
+```go
 // Native accounting is asynchronous: synchronize the stats first.
 if _, err := gateway.Admin(ctx, "user", "stats", "--uid", user.ID(), "--sync-stats"); err != nil {
 	t.Fatal(err)
@@ -58,7 +58,7 @@ object content are separate assertions.
 `expect.BucketAccounting` states what one category of `rgw.BucketStats` must report for the bucket instance the test selected.
 Read the identity once, before the operation under test and outside the polling loop.
 
-```golang
+```go
 before, err := user.BucketStats(ctx, "invoices")
 if err != nil {
 	t.Fatal(err)
@@ -102,7 +102,7 @@ Read the objects through S3 to check their content.
 `expect.PendingNotifications` states which events one sampled `notification.QueueSnapshot` must hold.
 Its baseline is the topic identity from an earlier snapshot, so a topic of the same name with another tenant, ARN, owner or queue does not match.
 
-```golang
+```go
 topic := notification.Topic{Name: "orders"}
 before, err := notification.Queue(ctx, gateway, topic, notification.Sample{MaxEntries: 10})
 if err != nil {
@@ -163,7 +163,7 @@ Each zone reports only what it receives, so a lag in one direction and none
 in the other are two expectations evaluated against the two zones'
 observations:
 
-```golang
+```go
 statusB, err := fixture.SyncStatus(ctx, "b")
 if err != nil {
 	t.Fatal(err)
@@ -206,7 +206,7 @@ A gap says nothing about progress.
 
 Keep a baseline for the intended secondary and compare it with a fresh read after creating a bucket on the master.
 
-```golang
+```go
 before, err := fixture.WaitSyncReady(ctx, "b")
 if err != nil {
 	t.Fatal(err)
@@ -234,7 +234,7 @@ Use the client to check the bucket, its properties, retention rules and enforcem
 Select the direction explicitly and keep both bucket instances from the original checkpoint.
 Stop the receiving gateway after capturing `before`, then write objects at the source.
 
-```golang
+```go
 before, err := group.WaitBucketSyncReady(ctx, "selected", "a", "b")
 if err != nil {
 	t.Fatal(err)

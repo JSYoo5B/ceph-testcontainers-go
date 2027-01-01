@@ -42,7 +42,7 @@ list does not show them: the watch rebaselines a rank that another daemon took
 over. The evaluation therefore reads the event's current `Payload`. Sessions of
 other clients are ignored and never stand in for a missing one.
 
-```golang
+```go
 watch, err := session.Watch(ctx, fs, ceph.WatchConfig{Buffer: 64}, clientID)
 if err != nil {
 	t.Fatal(err)
@@ -117,7 +117,7 @@ of one `WatchMDSs` event, must report:
 renamed, replaced, unchanged, unowned or unselected rank, and each standby
 count or standby that differs.
 
-```golang
+```go
 baseline, err := fs.MDSStatus(ctx)
 if err != nil {
 	t.Fatal(err)
@@ -163,7 +163,7 @@ One owner states a takeover. Two owners state that both take part, in any
 split. The totals of `fs snapshot mirror show distribution` cannot show this,
 because a daemon can have its share in directories outside the test.
 
-```golang
+```go
 if err := mirror.RebalanceDirectories(ctx); err != nil {
 	t.Fatal(err)
 }
@@ -217,7 +217,7 @@ the time of its last snapshot, so keep every state: each one that raised
 5, only the time of the fifth is known, and `Count: 2` is undecided until the
 sixth. Never fill the gap from the schedule's period.
 
-```golang
+```go
 want := expect.SnapshotRetention{Count: 2}
 var last expect.SnapshotRetentionEvaluation
 for event := range watch.Events() { // of lease.Watch, under the test's deadline
@@ -276,7 +276,7 @@ MDS of a tenant's rank, and again after moving the directory:
 - `Rank` and, optionally, `GID`: the owner. A rank keeps its number when
   another daemon takes it, so set the GID to target a daemon.
 
-```golang
+```go
 policy, err := volume.PinPolicy(ctx)
 if err != nil {
 	t.Fatal(err)

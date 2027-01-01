@@ -54,7 +54,7 @@ A matching observation can still combine two moments, because its two lists
 are two reads. It proves neither that a former owner is fenced nor that the
 new one can write: check the blocklist and write through the client.
 
-```golang
+```go
 status, err := rbd.ImageClients(ctx, cluster, pool, "", image)
 if err != nil {
 	t.Fatal(err) // a failed query is never a mismatch
@@ -96,7 +96,7 @@ fixture's other daemons included. `Exact` checks `ExpectedDaemons` and the
 foreign instances, not `Instances`, so pass it an observation without names to
 check the whole cohort.
 
-```golang
+```go
 baseline, err := link.WaitReceiverReady(ctx)
 if err != nil {
 	t.Fatal(err)
@@ -136,7 +136,7 @@ that `ReplayReady` is false, which allows a stale native report. `Daemon` names
 the receiver that must replay the image, and `NewInstance` requires a
 receiving instance other than the selected one.
 
-```golang
+```go
 result, err := expect.MirrorImage{Select: initial, Replaying: true, NewInstance: true}.Evaluate(restarted)
 if err != nil {
 	t.Fatal(err)
@@ -157,7 +157,7 @@ snapshot ID that the destination recorded with it. See
 [mirror snapshot checkpoints](rbd-mirror.md#mirror-snapshot-checkpoints) for
 the observation and its limits.
 
-```golang
+```go
 out, err := link.SourceRBD(ctx, "mirror", "image", "snapshot", "volumes/volume")
 if err != nil {
 	t.Fatal(err)

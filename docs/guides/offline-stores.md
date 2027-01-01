@@ -38,30 +38,30 @@ compatible with the retained store; for a Ceph 20.2.6 cluster, for example:
 toolImage := "quay.io/ceph/ceph:v20.2.6"
 detached, err := osd.Detach(ctx)
 if err != nil {
-    return err
+	return err
 }
 tool, err := detached.OpenOfflineTool(ctx, toolImage)
 if err != nil {
-    cleanup, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-    defer cancel()
-    if tool != nil {
-        if closeErr := tool.Close(cleanup); closeErr != nil {
-            return errors.Join(err, closeErr) // retain ownership for cluster teardown
-        }
-    }
-    _, reopenErr := detached.Reopen(cleanup)
-    return errors.Join(err, reopenErr)
+	cleanup, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	if tool != nil {
+		if closeErr := tool.Close(cleanup); closeErr != nil {
+			return errors.Join(err, closeErr) // retain ownership for cluster teardown
+		}
+	}
+	_, reopenErr := detached.Reopen(cleanup)
+	return errors.Join(err, reopenErr)
 }
 result, runErr := tool.Run(ctx, ceph.NativeCommand{
-    Argv: []string{"ceph-bluestore-tool", "fsck", "--path", tool.StorePath()},
-    Timeout: 2 * time.Minute, MaxStdout: 1 << 20, MaxStderr: 1 << 20,
+	Argv:    []string{"ceph-bluestore-tool", "fsck", "--path", tool.StorePath()},
+	Timeout: 2 * time.Minute, MaxStdout: 1 << 20, MaxStderr: 1 << 20,
 })
 closeErr := tool.Close(ctx)
 if runErr != nil || closeErr != nil {
-    return errors.Join(runErr, closeErr)
+	return errors.Join(runErr, closeErr)
 }
 if !result.Complete() || result.ExitCode != 0 {
-    return fmt.Errorf("offline fsck did not succeed: exit %d", result.ExitCode)
+	return fmt.Errorf("offline fsck did not succeed: exit %d", result.ExitCode)
 }
 reopened, err := detached.Reopen(ctx)
 ```
@@ -186,14 +186,14 @@ store. Restore can be repeated until Close.
 ```go
 checkpoint, err := detached.Checkpoint(ctx, maxCheckpointBytes)
 if err != nil {
-    return err // retain any returned checkpoint for cleanup
+	return err // retain any returned checkpoint for cleanup
 }
 // Open an offline tool, perform the test's mutation and close the tool.
 if err := checkpoint.Restore(ctx); err != nil {
-    return err // the checkpoint stays open; see the two failures below
+	return err // the checkpoint stays open; see the two failures below
 }
 if err := checkpoint.Close(ctx); err != nil {
-    return err
+	return err
 }
 reopened, err := detached.Reopen(ctx)
 ```
@@ -245,22 +245,22 @@ the test.
 toolImage := "quay.io/ceph/ceph:v20.2.6"
 detached, err := monitor.Detach(ctx)
 if err != nil {
-    return err
+	return err
 }
 tool, err := detached.OpenOfflineTool(ctx, toolImage)
 if err != nil {
-    return err // retain any non-nil tool for cleanup
+	return err // retain any non-nil tool for cleanup
 }
 result, runErr := tool.Run(ctx, ceph.NativeCommand{
-    Argv: []string{"ceph-kvstore-tool", "rocksdb", tool.StorePath() + "/store.db",
-        "get", "mon_config_key", "test-key"},
-    Timeout: time.Minute, MaxStdout: 1 << 20, MaxStderr: 1 << 20,
+	Argv: []string{"ceph-kvstore-tool", "rocksdb", tool.StorePath() + "/store.db",
+		"get", "mon_config_key", "test-key"},
+	Timeout: time.Minute, MaxStdout: 1 << 20, MaxStderr: 1 << 20,
 })
 if err := errors.Join(runErr, tool.Close(ctx)); err != nil {
-    return err
+	return err
 }
 if !result.Complete() || result.ExitCode != 0 {
-    return fmt.Errorf("offline MON read did not succeed: exit %d", result.ExitCode)
+	return fmt.Errorf("offline MON read did not succeed: exit %d", result.ExitCode)
 }
 reopened, err := detached.Reopen(ctx)
 ```

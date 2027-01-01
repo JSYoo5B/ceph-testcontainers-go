@@ -56,7 +56,7 @@ configuration, daemon IDs, addresses, bootstrap commands and entrypoints when
 it starts each container, so any image that meets the
 [requirements](#role-images) can be selected.
 
-```golang
+```go
 const image = "quay.io/ceph/ceph:v20.2.6"
 cluster, err := ceph.Run(ctx, image)
 ```
@@ -147,7 +147,7 @@ only what has been run on it is known:
 
 To run against Squid, pass a Squid image to `Run`:
 
-```golang
+```go
 cluster, err := ceph.Run(ctx, "quay.io/ceph/ceph:v19.2.8")
 ```
 
@@ -265,14 +265,18 @@ missing optional feature image is an error.
 
 ```go
 cluster, err := ceph.Run(ctx, "", ceph.WithImageOptions(ceph.ImageOptions{}.WithImageSet(ceph.ImageSet{
-    Essential: essentialRef,
-    Client: clientRef,
-    CephFS: cephFSRef,
-    RGW: rgwRef,
+	Essential: essentialRef,
+	Client:    clientRef,
+	CephFS:    cephFSRef,
+	RGW:       rgwRef,
 })), cephfs.WithFilesystems(cephfs.Config{Name: "shared"}),
-   rgw.WithGateways(rgw.Config{Name: "s3"}))
-if cluster != nil { testcontainers.CleanupContainer(t, cluster) }
-if err != nil { t.Fatal(err) }
+	rgw.WithGateways(rgw.Config{Name: "s3"}))
+if cluster != nil {
+	testcontainers.CleanupContainer(t, cluster)
+}
+if err != nil {
+	t.Fatal(err)
+}
 ```
 
 Use matching Ceph releases. The published role images are the
@@ -511,7 +515,7 @@ OSD, from an image other than the cluster's essential image. They are options of
 does the same for one MDS, whose default is the cluster's CephFS image. It is an
 option of `Filesystem.AddMDS` and `MDS.StartReplacement`.
 
-```golang
+```go
 osd, err := cluster.AddOSD(ctx, ceph.OSDOptions{}.WithImage("registry.example/ceph:other"))
 if err != nil {
 	t.Fatal(err)
@@ -523,7 +527,7 @@ release, err := osd.Version(ctx) // what the running daemon reports, such as "20
 To move a client session from one release to another, start the filesystem from
 one CephFS image, add a standby from the other and stop the active MDS:
 
-```golang
+```go
 standby, err := fs.AddMDS(ctx, cephfs.MDSOptions{}.WithImage("registry.example/ceph-cephfs:other"))
 if err != nil {
 	t.Fatal(err)
@@ -666,8 +670,8 @@ Do not log the output. Before issuing any further fixture commands, call
 
 ```go
 err := cluster.AdoptAdminKeyring(ctx, entry, ceph.ImageSet{
-    Essential: tentacleEssential,
-    Client:    tentacleClient,
+	Essential: tentacleEssential,
+	Client:    tentacleClient,
 })
 ```
 

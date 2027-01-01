@@ -29,7 +29,7 @@ release, and creates nothing.
 5. **Clean up**: terminate the cluster; it removes the account with its users
    and data. Use `Account.Remove` and `User.Remove` only to test those steps.
 
-```golang
+```go
 const image = "quay.io/ceph/ceph:v20.2.6"
 cluster, err := rgw.Run(ctx, image)
 testcontainers.CleanupContainer(t, cluster)

@@ -33,7 +33,7 @@ build test conditions; they are not a cluster administration tool. See
    [fence](fault-injection.md#fencing-a-client-session) from an outside renewal.
 5. **Restore** with the handle when the scenario needs the cluster back.
 
-```golang
+```go
 hold, err := override.SetOSDFlag(ctx, cluster, ceph.OSDFlagNoOut, true)
 // hold is never nil: after a refusal its Restore does nothing.
 defer hold.Restore(context.Background())

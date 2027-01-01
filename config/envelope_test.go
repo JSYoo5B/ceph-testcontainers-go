@@ -68,7 +68,7 @@ func TestYAMLSubset(t *testing.T) {
 }
 
 func TestEquivalentDocuments(t *testing.T) {
-	for _, name := range []string{"regions", "minimal", "volumes"} {
+	for _, name := range []string{"regions", "minimal", "volumes", "hosts", "quorum"} {
 		want, _, err := parse(example(t, name))
 		if err != nil {
 			t.Fatal(err)
@@ -104,6 +104,19 @@ func TestEquivalentDocuments(t *testing.T) {
 		}
 		if _, err := DecodeMultisite(b, MultisiteBindings{Clusters: map[string]*ceph.Container{"america": clusters["america"], "europe": clusters["america"]}}); !errors.Is(err, ceph.ErrInvalidRequest) {
 			t.Errorf("shared cluster: %v", err)
+		}
+	}
+}
+
+func TestHostsExampleRefusesSecondOSDSelection(t *testing.T) {
+	const want = "$.Cluster: choose a positive OSDCount, NoInitialOSDs true or nonempty InitialOSDs"
+	for suffix, replace := range map[string][2]string{
+		"yaml": {"  InitialOSDs:", "  OSDCount: 3\n  InitialOSDs:"},
+		"json": {`"InitialOSDs":`, `"OSDCount": 3, "InitialOSDs":`},
+	} {
+		input := strings.Replace(string(readFile(t, "examples/hosts.fixture."+suffix)), replace[0], replace[1], 1)
+		if _, err := Decode([]byte(input)); !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: want %q, got %v", suffix, want, err)
 		}
 	}
 }

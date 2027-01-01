@@ -36,7 +36,7 @@ Gateways, users and pools stay in the [rgw](rgw.md) and
 6. **Clean up**: terminate the cluster. Placement targets are never removed or
    rolled back by this package.
 
-```golang
+```go
 const image = "quay.io/ceph/ceph:v20.2.6"
 cluster, err := rgw.Run(ctx, image)
 testcontainers.CleanupContainer(t, cluster)
@@ -79,7 +79,7 @@ A period publishes every stored zonegroup, so two unapplied changes cannot be
 published one by one. On the metadata master, complete one change before you
 start the next:
 
-```golang
+```go
 first, err := placement.Create(ctx, gateway, firstConfig)
 if err != nil {
 	t.Fatal(err)

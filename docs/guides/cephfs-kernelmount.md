@@ -29,7 +29,7 @@ never mounts through the kernel. See
 5. **Clean up** in reverse: terminate the consumer, then the mount, while the
    cluster still runs.
 
-```golang
+```go
 facts, err := ceph.FactsOf(cluster)
 if err != nil {
 	t.Fatal(err)
@@ -110,7 +110,7 @@ its MDS session reports. A fault
 on that endpoint selects this client alone and leaves the other kernel
 clients of the engine alone:
 
-```golang
+```go
 config.HelperNetwork = true
 mount, err := kernelmount.Run(ctx, facts.Images.Client, kernelmount.WithConfig(config))
 // ...
@@ -226,7 +226,7 @@ behind. Two kinds of read-only access differ:
 To isolate the source of a refusal, attempt the same create with each
 configuration. Give the writer an `rw` grant on the same subvolume.
 
-```golang
+```go
 var reader *subvolume.Authorization
 reader, err = tenant.Authorize(ctx, subvolume.AuthorizationConfig{ClientID: "reader", Access: "r"})
 serverCheck := kernelmount.Config{Filesystem: fs, Client: reader.Client, Root: tenant.Path}
@@ -256,7 +256,7 @@ count that the MDS last sent it:
 For example, lower a 64 MiB quota and restore it for the same writer.
 Bound both waits and the write loop by the test deadline.
 
-```golang
+```go
 err = volume.Resize(ctx, 8<<20)
 // Wait until df -kP /data reports 8192 KiB, then write until EDQUOT.
 err = volume.Resize(ctx, 64<<20)
@@ -278,7 +278,7 @@ Changes in the clone leave the source and the snapshot as they were. Release
 in order: the SUT, the mount, the clone's grant (`Deauthorize`, then
 `Client.Remove`), the clone, the snapshot.
 
-```golang
+```go
 var snapshot *subvolume.Snapshot
 var clone *subvolume.Clone
 var copied *subvolume.Subvolume

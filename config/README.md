@@ -13,6 +13,8 @@ Cluster:
       - Name: volumes
 ```
 
+Use [hosts YAML](examples/hosts.fixture.yaml) or [JSON](examples/hosts.fixture.json) for host failure domains.
+Use [quorum YAML](examples/quorum.fixture.yaml) or [JSON](examples/quorum.fixture.json) for MON-only tests.
 Use [regional YAML](examples/regions.fixture.yaml) or [JSON](examples/regions.fixture.json) for placement across three zones within one cluster.
 Use [stretch YAML](examples/stretch.fixture.yaml) or [JSON](examples/stretch.fixture.json) for two data sites and a witness zone running in Ceph stretch mode.
 For independent clusters bound as america and europe, use the [realm YAML](examples/realm.fixture.yaml) or [JSON](examples/realm.fixture.json).

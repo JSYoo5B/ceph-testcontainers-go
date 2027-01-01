@@ -21,7 +21,7 @@ and pauses no process. See
 4. **Release** with `Set.Release`, which resumes I/O only at the version it
    confirmed, so an expired or outside-edited set is reported as an error.
 
-```golang
+```go
 set, err := quiesce.Start(ctx, fs, []*subvolume.Subvolume{a, b}, quiesce.Config{Timeout: 20 * time.Second, Expiration: time.Minute})
 if err != nil {
 	t.Fatal(err)

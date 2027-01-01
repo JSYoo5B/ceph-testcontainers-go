@@ -43,7 +43,7 @@ clients you need. The cluster's client role (`Images.Client`) has the `ceph`,
 `rados` and `rbd` CLIs and the Python `rados`, `rbd` and `cephfs` bindings.
 `radosgw-admin` belongs to the rgw role.
 
-```golang
+```go
 facts, err := ceph.FactsOf(cluster)
 if err != nil {
 	t.Fatal(err)
@@ -70,7 +70,7 @@ The admin keyring copied by `WithClient` grants full control of the test
 cluster. Give it only to trusted test containers. For a restricted identity,
 create a client and attach it with `ClientConfig.WithIdentity`:
 
-```golang
+```go
 reader, err := cluster.CreateClient(ctx, "reader", ceph.ClientCaps{
 	Mon: "allow r",
 	OSD: "allow r pool=volumes",
@@ -111,7 +111,7 @@ with `WithClient` or `ClientConfig.WithIdentity`, in the Docker daemon's host ne
 Daemons advertise an address of the Docker host, so a process on that host can
 reach all of them.
 
-```golang
+```go
 const image = "quay.io/ceph/ceph:v20.2.6"
 cluster, err := ceph.Run(ctx, image,
 	ceph.WithHostNetwork(),
@@ -249,7 +249,7 @@ follow go-ceph's documentation for the build tags of your Ceph release. Keep
 this code in a test file of your own module with the build constraint
 `//go:build linux && cgo`.
 
-```golang
+```go
 cfg, err := cluster.ConnectionConfig(ctx)
 if err != nil {
 	t.Fatal(err)
@@ -290,7 +290,7 @@ For a new process, call `client.CurrentConnectionConfig(ctx)` after any MON or i
 ```go
 files, err := client.CurrentConnectionConfig(ctx)
 if err != nil {
-    return err
+	return err
 }
 // Install files.Conf and files.Keyring together before starting the client.
 ```
@@ -367,7 +367,7 @@ Linux processes. When the setting is off, `Run` fails with
 `NetworkConfig.WithSeparateClusterNetwork()` creates a second bridge for OSD
 replication, recovery and heartbeat traffic. Docker selects both subnets.
 
-```golang
+```go
 const image = "quay.io/ceph/ceph:v20.2.6"
 cluster, err := ceph.Run(ctx, image, ceph.WithNetworkConfig(ceph.NetworkConfig{}.WithSeparateClusterNetwork()))
 if cluster != nil {

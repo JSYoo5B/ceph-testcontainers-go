@@ -27,7 +27,7 @@ The [rbd package](rbd.md) itself never maps through the kernel. See
 5. **Clean up** in reverse: terminate the consumer, then the mapping, while the
    cluster still runs.
 
-```golang
+```go
 facts, err := ceph.FactsOf(cluster)
 if err != nil {
 	t.Fatal(err)
@@ -149,7 +149,7 @@ the image's watcher reports. A fault
 on that endpoint selects this client alone and leaves the other kernel
 clients of the engine alone:
 
-```golang
+```go
 config.HelperNetwork = true
 mapping, err := krbd.Run(ctx, facts.Images.Client, krbd.WithConfig(config))
 // ...
@@ -208,7 +208,7 @@ filesystem.
 | `UID`, `GID`, `Mode` | owner and permissions of the root directory (mode zero is `0755`) | must be zero |
 | `Source` | nil | the existing snapshot, with optional `ImageID` and `SnapshotID` pins |
 
-```golang
+```go
 volume, err := krbd.Run(ctx, facts.Images.Client, krbd.WithConfig(krbd.Config{
 	Cluster: cluster, Client: identity, Pool: "krbd", Image: "volume",
 	Filesystem: krbd.Ext4{SizeMiB: 256, FormatImage: "debian:bookworm-slim", UID: 1000, GID: 1000, Mode: 0o750},
@@ -454,7 +454,7 @@ image size, the size of the kernel mapping and the capacity of the SUT's
 device are separate observations, and a filesystem grows only with the SUT's
 own resize:
 
-```golang
+```go
 admin.Exec(ctx, []string{"rbd", "resize", "krbd/volume", "--size", "128"})
 // rbd info reports the new size at once; the mapping and the device
 // follow when the kernel client refreshes the image header.
@@ -473,13 +473,13 @@ observed, err := mapping.Observe(ctx) // observed.SizeBytes, same ClientID and d
   opens it with, and `CAP_SYS_RESOURCE`, which the kernel requires for an
   online ext4 resize:
 
-  ```golang
+  ```go
   sut, err := testcontainers.Run(ctx, "debian:bookworm-slim", volume.WithMount("/data"),
-    testcontainers.WithHostConfigModifier(func(h *container.HostConfig) {
-        h.Devices = append(h.Devices, container.DeviceMapping{
-            PathOnHost: volume.Device.Path, PathInContainer: volume.Device.Path, CgroupPermissions: "rw"})
-        h.CapAdd = append(h.CapAdd, "SYS_RESOURCE")
-    }))
+  	testcontainers.WithHostConfigModifier(func(h *container.HostConfig) {
+  		h.Devices = append(h.Devices, container.DeviceMapping{
+  			PathOnHost: volume.Device.Path, PathInContainer: volume.Device.Path, CgroupPermissions: "rw"})
+  		h.CapAdd = append(h.CapAdd, "SYS_RESOURCE")
+  	}))
   // the SUT runs: resize2fs /dev/rbdN
   ```
 
@@ -533,7 +533,7 @@ A fenced kernel client loses its watch, but its lock stays on the image.
 The replacement can write once the lock is free. Break the stale lock without
 blocklisting again, so that the fence stays the only entry for the address:
 
-```golang
+```go
 status, err := rbd.ImageClients(ctx, cluster, "krbd", "", "volume")
 owner := status.ExclusiveOwner()
 fence, err := override.AddBlocklist(ctx, cluster, owner.Address, 10*time.Minute)

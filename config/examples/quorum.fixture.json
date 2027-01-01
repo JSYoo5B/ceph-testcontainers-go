@@ -1,0 +1,7 @@
+{
+  "cephtestcontainers": "v1",
+  "Cluster": {
+    "NoInitialManagers": true,
+    "NoInitialOSDs": true
+  }
+}

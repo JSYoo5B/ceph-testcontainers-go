@@ -65,7 +65,7 @@ The narrower errors of the module belong to a category:
 
 Both forms match:
 
-```golang
+```go
 const image = "quay.io/ceph/ceph:v20.2.6"
 cluster, err := ceph.Run(ctx, image, ceph.WithHostNetwork())
 testcontainers.CleanupContainer(t, cluster)
@@ -91,7 +91,7 @@ failure:
 | `Capability` | The missing fixture path, native feature or tool, such as `ceph-authtool --key-type` or `python3` |
 | `Err` | The cause, which `errors.Unwrap` returns |
 
-```golang
+```go
 _, err := cluster.CreateClient(ctx, "modern", ceph.ClientCaps{Mon: "allow r"},
 	ceph.ClientOptions{}.WithKeyType(ceph.CipherAES256K))
 var failure *ceph.OperationError
@@ -109,7 +109,7 @@ arguments, raw native output or credentials.
 For a single refusal, distinguish a missing fixture path from an established
 limit of the target. For example, a caller can report which side needs work:
 
-```golang
+```go
 var op *ceph.OperationError
 if errors.As(err, &op) {
 	switch {
@@ -153,7 +153,7 @@ file errors:
 | `EACCES`, `EPERM` | `fs.ErrPermission` |
 | `EEXIST` | `fs.ErrExist` |
 
-```golang
+```go
 _, err := cluster.Ceph(ctx, "osd", "pool", "get", "missing", "size")
 if !errors.Is(err, fs.ErrNotExist) {
 	t.Fatalf("a missing pool returned %v", err)
@@ -342,7 +342,7 @@ Each `StartupEvidence` names the daemon (`Target`, such as `mon.a` or
 dropped. `Unavailable` explains a gap: no container was created, the
 container was already removed, or the inspection or the log read failed.
 
-```golang
+```go
 cluster, err := ceph.Run(ctx, image)
 if cluster != nil {
 	testcontainers.CleanupContainer(t, cluster)
@@ -420,7 +420,7 @@ where the method's page says so.
 Assert the classified outcome instead of branching on the version string.
 The same test then holds on Squid, on Tentacle and on patched images:
 
-```golang
+```go
 _, err := cluster.CreateClient(ctx, "modern", ceph.ClientCaps{Mon: "allow r"},
 	ceph.ClientOptions{}.WithKeyType(ceph.CipherAES256K))
 var unsupported *ceph.OperationError

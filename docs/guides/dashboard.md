@@ -40,7 +40,7 @@ no Dashboard client and wraps no Dashboard operation. See
    account and puts the module and its options back, or terminate the
    cluster.
 
-```golang
+```go
 const image = "quay.io/ceph/ceph:v20.2.6"
 cluster, err := ceph.Run(ctx, image, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithManagerCount(2)))
 testcontainers.CleanupContainer(t, cluster)

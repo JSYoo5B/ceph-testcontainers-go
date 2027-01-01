@@ -25,7 +25,7 @@ For [remote Docker Engine or Podman](remote-docker-and-podman.md), check client 
    Remove clients before the cluster. Use [final checks](ceph-finalize.md)
    when teardown also needs to evaluate logs or retain an archive.
 
-```golang
+```go
 func TestClientSetup(t *testing.T) {
 	const image = "quay.io/ceph/ceph:v20.2.6"
 	ctx := t.Context()
@@ -115,15 +115,16 @@ See [Editing fixture files](fixture-files.md) for syntax and schema selection.
 A document can also [name values that the test supplies in Go](fixture-files.md#supply-go-values-by-name) or [describe a mirror between two clusters](fixture-files.md#decode-a-mirror-document).
 Copy a file from `config/examples` at your module's Git tag into your test package.
 The module cache does not populate your working directory.
+Each YAML file below has a JSON equivalent beside it, such as `hosts.fixture.json`.
 
 | File | Expected cluster with ceph.Run |
 | --- | --- |
-| [minimal.json](../../config/examples/minimal.json) | One MON, one MGR, two OSDs and no requested service |
-| [quorum.json](../../config/examples/quorum.json) | One MON only. Use WaitForQuorum because WaitForClean needs a manager. |
-| [hosts.json](../../config/examples/hosts.json) | Three MONs, one MGR and three OSDs on logical CRUSH hosts h1 through h3, with app-data replicated 3/2 across hosts on one Docker engine |
-| [regions.fixture.json](../../config/examples/regions.fixture.json) | Three MONs, two managers and three OSDs spread across east, west and central with separate public and cluster networks, zone replication 3/2 and a routing helper. Includes tc-cephfs with standby replay and two RGW gateways (default and edge). Supply CephFS and RGW role images alongside essential and client. |
-| [stretch.fixture.json](../../config/examples/stretch.fixture.json) | Three MONs, two managers and two OSD hosts in each of east and west, with stretch mode enabled and MON c in the witness zone as tiebreaker. The objects pool is replicated 4/2 with two copies per site. |
-| [volumes.json](../../config/examples/volumes.json) | Ordinary daemon counts and an initialized RBD pool named volumes |
+| [minimal.fixture.yaml](../../config/examples/minimal.fixture.yaml) | One MON, one MGR, two OSDs and no requested service |
+| [quorum.fixture.yaml](../../config/examples/quorum.fixture.yaml) | One MON only. Use WaitForQuorum because WaitForClean needs a manager. |
+| [hosts.fixture.yaml](../../config/examples/hosts.fixture.yaml) | Three MONs, one MGR and three OSDs on logical CRUSH hosts h1 through h3, with app-data replicated 3/2 across hosts on one Docker engine |
+| [regions.fixture.yaml](../../config/examples/regions.fixture.yaml) | Three MONs, two managers and three OSDs spread across east, west and central with separate public and cluster networks, zone replication 3/2 and a routing helper. Includes tc-cephfs with standby replay and two RGW gateways (default and edge). Supply CephFS and RGW role images alongside essential and client. |
+| [stretch.fixture.yaml](../../config/examples/stretch.fixture.yaml) | Three MONs, two managers and two OSD hosts in each of east and west, with stretch mode enabled and MON c in the witness zone as tiebreaker. The objects pool is replicated 4/2 with two copies per site. |
+| [volumes.fixture.yaml](../../config/examples/volumes.fixture.yaml) | Ordinary daemon counts and an initialized RBD pool named volumes |
 
 Use a reachable Docker engine and a supported [aggregate image or role set](releases-and-images.md#choosing-an-image).
 Supply Essential for the daemons and Client for client commands when using separate roles.
@@ -136,28 +137,28 @@ In a Go test with context ctx and caller image img, load volumes.fixture.yaml li
 ```go
 data, err := os.ReadFile("volumes.fixture.yaml")
 if err != nil {
-    t.Fatal(err)
+	t.Fatal(err)
 }
 opt, err := config.Decode(data)
 if err != nil {
-    t.Fatal(err)
+	t.Fatal(err)
 }
 cluster, err := ceph.Run(ctx, img, opt)
 if cluster != nil {
-    testcontainers.CleanupContainer(t, cluster)
+	testcontainers.CleanupContainer(t, cluster)
 }
 if err != nil {
-    t.Fatal(err)
+	t.Fatal(err)
 }
 observer, err := ceph.Observe(cluster)
 if err != nil {
-    t.Fatal(err)
+	t.Fatal(err)
 }
 if err := observer.WaitForClean(ctx); err != nil {
-    t.Fatal(err)
+	t.Fatal(err)
 }
 if _, err := rbd.ListNamespaces(ctx, cluster, "volumes"); err != nil {
-    t.Fatal(err)
+	t.Fatal(err)
 }
 ```
 
@@ -167,7 +168,7 @@ Pass `ceph.WithConfigFile(path)` alongside opt for [native settings](ceph-config
 Reserved keys still fail before startup.
 Use disjoint Go options for omitted fields.
 An explicit selection owns its setting even when equal to the default.
-For example, adding `"Count":3` beside Layout in hosts.json fails Decode with `$.OSDs: choose positive Count, None true or nonempty Layout`.
+For example, adding `OSDCount: 3` beside InitialOSDs in hosts.fixture.yaml fails Decode with `$.Cluster: choose a positive OSDCount, NoInitialOSDs true or nonempty InitialOSDs`.
 
 ### Multiple zones
 
@@ -181,7 +182,7 @@ The regional pool can then serve a write from east and a read from west.
 Zones and a quorum zone never enable Ceph stretch mode by themselves.
 Set `ZoneConfig.StretchMode` to the name of the tiebreaker MON, as stretch.fixture.yaml does, for a layout that meets the [stretch mode requirements](regional-zones.md#stretch-mode).
 
-For RGW multisite, start independent fresh storage clusters without gateways, using minimal.json once per site.
+For RGW multisite, start independent fresh storage clusters without gateways, using minimal.fixture.yaml once per site.
 Register their cleanup first.
 Read [realm.fixture.yaml](../../config/examples/realm.fixture.yaml) and bind its logical references to those handles.
 This example creates two zonegroups, each with its own master, and makes us the metadata master group even though eu is declared first.
@@ -189,30 +190,30 @@ This example creates two zonegroups, each with its own master, and makes us the 
 ```go
 data, err := os.ReadFile("realm.fixture.yaml")
 if err != nil {
-    t.Fatal(err)
+	t.Fatal(err)
 }
 opt, err := config.DecodeMultisite(data, config.MultisiteBindings{Clusters: map[string]*ceph.Container{
-    "america": america,
-    "europe": europe,
+	"america": america,
+	"europe":  europe,
 }})
 if err != nil {
-    t.Fatal(err)
+	t.Fatal(err)
 }
 fixture, err := multisite.Run(ctx, gatewayImage, opt)
 if fixture != nil {
-    t.Cleanup(func() {
-        cleanup, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-        defer cancel()
-        if err := fixture.Terminate(cleanup); err != nil {
-            t.Error(err)
-        }
-    })
+	t.Cleanup(func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		defer cancel()
+		if err := fixture.Terminate(cleanup); err != nil {
+			t.Error(err)
+		}
+	})
 }
 if err != nil {
-    t.Fatal(err)
+	t.Fatal(err)
 }
 if len(fixture.Zones()) != 2 {
-    t.Fatal("expected two zones")
+	t.Fatal("expected two zones")
 }
 ```
 
@@ -220,12 +221,16 @@ For two zones sharing object data, put both in one zonegroup instead.
 
 ```json
 {
-  "Version": 1,
-  "Zonegroup": "global",
-  "MetadataMaster": "east",
-  "Zones": [
-    {"Name":"east", "Cluster":"america"},
-    {"Name":"west", "Cluster":"europe"}
-  ]
+  "cephtestcontainers": "v1",
+  "RGWMultisite": {
+    "TopologyConfig": {
+      "Zonegroup": "global",
+      "MetadataMaster": "east",
+      "Zones": [
+        {"Name": "east", "Cluster": "america"},
+        {"Name": "west", "Cluster": "europe"}
+      ]
+    }
+  }
 }
 ```

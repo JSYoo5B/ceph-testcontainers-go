@@ -54,7 +54,7 @@ The `rbd`, `cephfs` and `rgw` packages add service resources to the same cluster
 Their options are `ceph.Option` values that `ceph.Run` accepts, so one cluster can
 serve RBD, CephFS and S3 clients together:
 
-```golang
+```go
 const image = "quay.io/ceph/ceph:v20.2.6"
 var cluster *ceph.Container
 var filesystems []*cephfs.Filesystem
@@ -116,7 +116,7 @@ bridge, such as `172.19.0.0/16,fd62:93fe:2c9e::/64`. Every address vector
 then has one entry of each family for each enabled Messenger protocol: v2,
 and v1 unless NetworkConfig.WithMessengerMode removes it.
 
-```golang
+```go
 const image = "quay.io/ceph/ceph:v20.2.6"
 cluster, err := ceph.Run(ctx, image,
 	ceph.WithNetworkConfig(ceph.NetworkConfig{}.WithAddressFamily(ceph.AddressDualStack)))
@@ -228,7 +228,7 @@ and port. On a dual-stack cluster, a `Peer` that is a daemon's IPv6 address
 cuts only that family of the path: the same daemon stays reachable over IPv4,
 and the container's paths to other daemons are untouched.
 
-```golang
+```go
 observer, err := ceph.Observe(cluster)
 if err != nil {
 	t.Fatal(err)

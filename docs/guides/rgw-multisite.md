@@ -49,7 +49,7 @@ quotas) stays in [`rgw`](rgw.md), accounts in
 7. **Clean up**: terminate the fixture before the clusters; a non-nil
    `*Fixture` returned with an error must still be terminated.
 
-```golang
+```go
 const image = "quay.io/ceph/ceph:v20.2.6"
 ms, err := multisite.Run(ctx, image, multisite.WithConfig(multisite.Config{
 	Source: source, Destination: destination,
@@ -153,7 +153,7 @@ Each setting selects one kind of container:
 Set `DestinationGatewayImage` to test two gateway builds in one realm from the
 first start:
 
-```golang
+```go
 multisite.WithConfig(multisite.Config{
 	Source: source, Destination: destination,
 	DestinationGatewayImage: newerRGWImage,
@@ -180,7 +180,7 @@ it, so the gateways that such a pipe needs must be running.
 `ReplaceGateway` replaces the gateway of one zone and keeps the realm as it is,
 for a test that follows a zone through a gateway upgrade:
 
-```golang
+```go
 west, err := ms.ReplaceGateway(ctx, newerRGWImage, "west")
 if err != nil {
 	t.Fatal(err)
@@ -278,10 +278,10 @@ shows these calls in a test.
 
 On gateways of a [measured patch](daemon-timing.md#rechecking-a-profile), opt in before the realm starts:
 
-```golang
+```go
 multisite.WithConfig(multisite.Config{
-    Source: source, Destination: destination,
-    Timing: multisite.TimingProfile{IncrementalSync: true},
+	Source: source, Destination: destination,
+	Timing: multisite.TimingProfile{IncrementalSync: true},
 })
 ```
 
@@ -316,10 +316,10 @@ If the lease expires mid-batch, the shard can advance past unsynced entries and 
 To test a network outage without also testing lease expiry, set the period to more than twice the time the source may be unreachable.
 Include TCP retransmission after the cut, which can take as long as the cut itself.
 
-```golang
+```go
 multisite.WithTopologyConfig(multisite.TopologyConfig{
-    Zones:  zones,
-    Timing: multisite.TimingProfile{SyncLeasePeriod: 5 * time.Minute},
+	Zones:  zones,
+	Timing: multisite.TimingProfile{SyncLeasePeriod: 5 * time.Minute},
 })
 ```
 

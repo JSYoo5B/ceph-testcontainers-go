@@ -29,7 +29,7 @@ details and traps that matter when you use them.
 `client.admin` and returns standard output. Arguments are passed without a
 shell; add `--format json` for anything you parse.
 
-```golang
+```go
 out, err := cluster.Ceph(ctx, "osd", "pool", "ls", "detail", "--format", "json")
 if err != nil {
 	t.Fatal(err)
@@ -63,7 +63,7 @@ separate one) runs the essential image and has `ceph` and `ceph-authtool`;
 with split role images it has no `rados` or `rbd`, and with an aggregate image
 it may, but do not rely on that. The examples below use this helper:
 
-```golang
+```go
 // exec runs argv in ctr and returns standard output; standard error is in the error.
 func exec(ctx context.Context, ctr testcontainers.Container, argv ...string) ([]byte, error) {
 	code, reader, err := ctr.Exec(ctx, argv)
@@ -124,7 +124,7 @@ and output must be bounded and whose process must not outlive a canceled
 call. The fields and error categories are listed in
 RunNativeCommand.
 
-```golang
+```go
 result, err := cluster.RunNativeCommand(ctx, client, ceph.NativeCommand{
 	Argv:      []string{"rados", "-p", "volumes", "stat", "greeting"},
 	Timeout:   30 * time.Second,
@@ -182,7 +182,7 @@ if err != nil || result.ExitCode != 0 {
   and call `Stop` with a fresh context, for example after resuming the
   container:
 
-```golang
+```go
 var unstopped *ceph.NativeCommandUnstoppedError
 if errors.As(err, &unstopped) {
 	t.Cleanup(func() {
@@ -218,7 +218,7 @@ outcome and then closes `finished`; that channel is the only completion
 signal, so the normal path and the cleanup can both wait for it without
 competing for one value:
 
-```golang
+```go
 input := ceph.NewNativeInput()
 runCtx, cancel := context.WithCancel(ctx)
 finished := make(chan struct{})
@@ -327,7 +327,7 @@ A successful object read alone leaves the binary map unverified.
 The example assumes `ceph-dencoder` is on `PATH`.
 Check the resulting JSON for the cluster FSID, a nonzero epoch and the newly created pool in `pools[].pool_name`.
 
-```golang
+```go
 var decoded []byte
 for _, step := range []ceph.NativeCommand{
 	{Argv: []string{"ceph", "osd", "getmap", "-o", "/tmp/osdmap"}, Label: "get OSDMap"},
@@ -471,7 +471,7 @@ WithClient,
 ClientConfig.WithIdentity and
 CreateClient.
 
-```golang
+```go
 reader, err := cluster.CreateClient(ctx, "reader", ceph.ClientCaps{
 	Mon: "allow r",
 	OSD: "allow r pool=volumes",
@@ -590,7 +590,7 @@ Use `AdminSocket` on an owned `MonitorContainer`, `ManagerContainer`,
 `OSDContainer` or `cephfs.MDS` to reach its local socket without the
 Messenger or Cephx:
 
-```golang
+```go
 status, err := osd.AdminSocket(ctx, "status") // osd is the *ceph.OSDContainer of osd.0
 ```
 
@@ -612,7 +612,7 @@ including `RunNativeCommand`, even if a later removal step fails.
 `ceph tell` from the control container works for MON, MGR, OSD and MDS
 daemons, but travels over the Messenger like any client request:
 
-```golang
+```go
 sessions, err := cluster.Ceph(ctx, "tell", "mds."+fs.FilesystemName+":0",
 	"session", "ls", "--format", "json")
 ```
@@ -637,7 +637,7 @@ the daemon image.
 
 The mirror daemon images contain the `ceph` CLI:
 
-```golang
+```go
 out, err := exec(ctx, rbdMirror.Daemons()[0], "ceph", "--admin-daemon",
 	"/tmp/rbd-mirror.asok", "rbd", "mirror", "status")
 // The argument is <filesystem>@<fscid>; fscid is the "id" of "ceph fs get <filesystem>".
@@ -663,7 +663,7 @@ secrets.
   container logs: it logs the secrets it holds at every MON client tick, and
   the secret ID that decrypted each client ticket it accepts.
 
-```golang
+```go
 _, err := osd.AdminSocket(ctx, "config", "set", "debug_auth", "10/10")
 // ... let a client connect to osd.0 ...
 logs, err := osd.Logs(ctx)
@@ -695,7 +695,7 @@ To keep the first rejected authentication without any key, see the
 link's setup client for that side. Use them for operations the link does not
 wrap, such as promotion, demotion or resync:
 
-```golang
+```go
 _, err := mirror.DestinationRBD(ctx, "mirror", "image", "promote", "images/disk")
 ```
 
@@ -752,7 +752,7 @@ standard error (`daemon.Logs(ctx)`).
 Anything without a typed CephFS API is a `cluster.Ceph` call (no shell; add
 `--format json` for machine-readable output):
 
-```golang
+```go
 out, err := cluster.Ceph(ctx, "fs", "status", fs.FilesystemName, "--format", "json")
 out, err = cluster.Ceph(ctx, "fs", "dump", "--format", "json")
 _, err = cluster.Ceph(ctx, "fs", "set", fs.FilesystemName, "max_file_size", "1073741824")
@@ -798,7 +798,7 @@ resources at the same time.
 `rgw.Gateway.Admin` runs `radosgw-admin --format json` inside a running
 gateway, with its realm, zonegroup, zone and keyring:
 
-```golang
+```go
 gateways, err := rgw.Gateways(ctx, cluster)
 if err != nil {
 	t.Fatal(err)
@@ -856,7 +856,7 @@ stats, err := gateways[0].Admin(ctx, "bucket", "stats", "--bucket", "photos")
 
 Commands that RGW tests commonly need:
 
-```golang
+```go
 stats, err := gateway.Admin(ctx, "bucket", "stats", "--bucket", "reports")
 _, err = gateway.Admin(ctx, "lc", "process", "--bucket", "logs")
 _, err = gateway.Admin(ctx, "reshard", "add", "--bucket", "big", "--num-shards", "17")

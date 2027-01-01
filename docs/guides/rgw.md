@@ -14,10 +14,6 @@ and an S3 user reads this package alone. Object operations belong
 to the S3 client under test; the package adds no S3 SDK. See
 [API purpose and purpose tags](api-purpose.md).
 
-```
-go get github.com/JSYoo5B/ceph-testcontainers-go/rgw
-```
-
 ## Order of use
 
 1. **Start a cluster with a gateway**: `rgw.Run(ctx, img,
@@ -75,7 +71,7 @@ go get github.com/JSYoo5B/ceph-testcontainers-go/rgw
 
 The smallest S3 fixture keeps one daemon of each kind and single-copy pools:
 
-```golang
+```go
 const image = "quay.io/ceph/ceph:v20.2.6"
 cluster, err := rgw.Run(ctx, image,
 	ceph.WithClusterConfig(ceph.ClusterConfig{}.WithMonitorCount(1).WithManagerCount(1).WithOSDCount(1).WithPoolDefaults(1, 1)),
@@ -253,7 +249,7 @@ keys, policies and tokens) and wires RGW to it with what the package already
 has: `override.SetConfig` for the RGW options and
 `testcontainers.WithFiles` on `rgw.Start` for the token and CA files.
 
-```golang
+```go
 const image = "quay.io/ceph/ceph:v20.2.6"
 cluster, err := ceph.Run(ctx, image)
 testcontainers.CleanupContainer(t, cluster)

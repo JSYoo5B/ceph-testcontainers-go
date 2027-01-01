@@ -11,10 +11,6 @@ creates or clones only the one image that it prepares for a file-based
 system under test. See
 [API purpose and purpose tags](api-purpose.md).
 
-```
-go get github.com/JSYoo5B/ceph-testcontainers-go/rbd
-```
-
 ## Order of use
 
 1. **Start a cluster** with `rbd.Run(ctx, img, opts...)`. It is a
@@ -41,7 +37,7 @@ go get github.com/JSYoo5B/ceph-testcontainers-go/rbd
    namespaces and images go with it. Restore leases such as the immutable object
    cache before removing the caller-owned container they run in.
 
-```golang
+```go
 const image = "quay.io/ceph/ceph:v20.2.6"
 cluster, err := rbd.Run(ctx, image)
 testcontainers.CleanupContainer(t, cluster)

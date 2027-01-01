@@ -13,10 +13,6 @@ principals restricted to one subvolume and directory pins in
 test; the package never mounts CephFS on the test host. See
 [API purpose and purpose tags](api-purpose.md).
 
-```
-go get github.com/JSYoo5B/ceph-testcontainers-go/cephfs
-```
-
 ## Order of use
 
 1. **Start a cluster with filesystems**: `cephfs.Run(ctx, img,
@@ -49,7 +45,7 @@ go get github.com/JSYoo5B/ceph-testcontainers-go/cephfs
    `Deauthorize` and `Restore` only to test those steps or to restore state
    mid-test.
 
-```golang
+```go
 const image = "quay.io/ceph/ceph:v20.2.6"
 cluster, err := cephfs.Run(ctx, image)
 testcontainers.CleanupContainer(t, cluster)
@@ -165,17 +161,17 @@ A successful override of an already true entry gives you no ownership of the pau
 
    ```go
    hold, err := override.SetConfig(ctx, cluster, ceph.ConfigSetting{
-       Section: "mgr", Name: "mgr/volumes/pause_purging", Value: "true",
+   	Section: "mgr", Name: "mgr/volumes/pause_purging", Value: "true",
    })
    t.Cleanup(func() {
-       cleanup, cancel := context.WithTimeout(context.Background(), cleanupBudget)
-       defer cancel()
-       if err := hold.Restore(cleanup); err != nil {
-           t.Errorf("restore purge setting: %v", err)
-       }
+   	cleanup, cancel := context.WithTimeout(context.Background(), cleanupBudget)
+   	defer cancel()
+   	if err := hold.Restore(cleanup); err != nil {
+   		t.Errorf("restore purge setting: %v", err)
+   	}
    })
    if err != nil {
-       t.Fatal(err)
+   	t.Fatal(err)
    }
    ```
 
@@ -210,7 +206,7 @@ handle returned with an error, since a lost reply can leave the value changed.
 `Restore` waits for the earlier write before reading the limit. If the
 transport loses the terminal reply, the override stays active until disposal.
 
-```golang
+```go
 limit, err := fs.OverrideMaxFileSize(ctx, cephfs.MinMaxFileSize)
 if limit != nil {
 	defer limit.Restore(cleanupCtx)
@@ -244,7 +240,7 @@ answers as the rank and its health does not report read-only. It never replaces
 the process itself. Keep a fault returned with an error: the command may have
 reached the daemon.
 
-```golang
+```go
 // active is the *cephfs.MDS from fs.MDSs() whose DaemonName MDSStatus reports on rank 0.
 fault, err := active.ForceReadOnly(ctx)
 if err != nil {
