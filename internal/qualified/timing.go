@@ -1,8 +1,9 @@
 // Package qualified lists the Ceph patches on which the release-bound
 // features of the library were measured: the daemon timing profiles and the
 // resource estimates of preflight. Each list is written only here. A new
-// supported patch enters a list after native runs on exactly that patch, or is
-// refused with the reason (docs/contributing/ci.md#supported-releases).
+// supported patch stays in a list only after native runs on exactly that
+// patch, or is refused with the reason
+// (docs/contributing/ci.md#supported-releases).
 package qualified
 
 import "slices"

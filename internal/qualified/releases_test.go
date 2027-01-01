@@ -53,15 +53,15 @@ func unrecorded(profile TimingProfile, release string) string {
 	case refused && reason == "":
 		return profile.Name + " refuses Ceph " + release + " without a reason"
 	case !accepted && !refused:
-		return profile.Name + " has no record for the supported Ceph " + release + ". Run " + strings.Join(profile.Tests, ", ") +
-			" on it, then add it to Accepted or Refused in internal/qualified/timing.go"
+		return profile.Name + " has no record for the supported Ceph " + release + ". Add it to Accepted in internal/qualified/timing.go on your branch, run " + strings.Join(profile.Tests, ", ") +
+			" on it without a skip, then keep it or move it to Refused with the measured reason (docs/contributing/ci.md#supported-releases)"
 	}
 	return ""
 }
 
 func TestAnUnrecordedReleaseNamesTheWork(t *testing.T) {
 	profile := TimingProfile{Name: "Polling", Accepted: []string{"20.2.6"}, Refused: map[string]string{"19.2.8": "ignored by the daemon", "21.2.2": ""}, Tests: []string{"TestPolling"}}
-	for release, want := range map[string]string{"20.2.6": "", "19.2.8": "", "21.2.2": "without a reason", "20.2.7": "Run TestPolling"} {
+	for release, want := range map[string]string{"20.2.6": "", "19.2.8": "", "21.2.2": "without a reason", "20.2.7": "run TestPolling"} {
 		got := unrecorded(profile, release)
 		if (got == "") != (want == "") || !strings.Contains(got, want) || got != "" && (!strings.Contains(got, release) || !strings.Contains(got, profile.Name)) {
 			t.Errorf("Ceph %s: %q, want %q", release, got, want)

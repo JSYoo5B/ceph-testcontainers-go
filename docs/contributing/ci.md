@@ -185,10 +185,13 @@ To move to a new patch, follow this list in order, in one pull request.
 2. Change `RELEASES`.
 3. Run `python3 -m unittest discover -s .github/scripts -p test_release_defaults.py`.
    It names every default that is left behind, with its file and line. Change them all.
-4. Timing profiles: run the tests first.
+4. Timing profiles: admit the patch on the branch, run the tests, then decide before the merge.
    `go test ./internal/qualified` names each profile without a record for the patch and the tests that qualify it.
-   Run them on exactly this patch with `tests.py run <tests> --release <patch>` or `/ci run <tests> on <patch>`, and link the run in the pull request.
-   Then add the patch to `Accepted`, or to `Refused` with the measured reason, in `internal/qualified/timing.go` and to the [table in the guide](../guides/daemon-timing.md#rechecking-a-profile).
+   First add the patch to `Accepted` in `internal/qualified/timing.go` as a candidate, because a patch without an entry makes these tests skip.
+   Run the tests on exactly this patch with `tests.py run <tests> --release <patch>` or `/ci run <tests> on <patch>`, and link the run in the pull request.
+   Check in its log that every named test passed and none was skipped as not applicable.
+   Keep the entry only after that. If the profile does not work, move the patch to `Refused` with the measured reason.
+   Give the same result in the [table in the guide](../guides/daemon-timing.md#rechecking-a-profile).
    Keep the older patches. Another patch of the same line is no evidence.
 5. Preflight resource tables: measure or decide first.
    In `internal/qualified/sizing.go`, add the patch to `measured` after a [measurement](../guides/ceph-preflight.md#measurement-limits), to `reused` with the decision to use the numbers of a measured patch of its line, or to `Unsized` with a reason.
@@ -210,7 +213,7 @@ A new major release also needs a row in the [release table](testing.md#release-d
 and in the [supported releases](../guides/releases-and-images.md#supported-releases).
 
 `test_release_defaults.py` tells a default from an observation by where it stands.
-An image reference in code that a reader copies is a default and must name `RELEASES[0]`: in Go examples, in walkthroughs, in example code of a Go comment and in code blocks of Markdown pages.
+An image reference in code that a reader copies is a default and must name `RELEASES[0]`: in Go test files with an `Example` function, in walkthroughs, in example code of a Go comment and in code blocks of Markdown pages.
 A patch or an image in prose, in an ordinary comment or in test data is an observation and stays.
 Write an observation as prose, so that the next move does not rewrite it.
 Only the guide to releases can show another release in code. If that is a supported line, it must name its supported patch.
