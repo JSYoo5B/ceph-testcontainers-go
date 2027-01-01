@@ -142,7 +142,7 @@ python3 .github/scripts/tests.py run TestRGWS3 --release 19.2.8
 | `TestX did not finish` | The process ended first: a panic, a timeout or a cancelled job. |
 | `left behind: container ...` | The tests passed, but something was still there a minute later. |
 | `skipped TestX: ...` | The runner lacks something, such as a kernel module. |
-| `Image preparation failed, go test did not run` | Check the image reference and the preparation log. A `cannot pull` error means all four pull attempts failed. |
+| `Image preparation failed, go test did not run` | Check the image reference and the preparation log. A `cannot pull` error names every image for which all four attempts failed. |
 
 Run a failed job again only to learn whether the failure repeats. A test that
 passes on the second attempt is flaky and needs an issue.

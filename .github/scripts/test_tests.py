@@ -9,6 +9,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -225,7 +226,7 @@ esac""" % code, "docker": """
 case "$1 $2" in
   "pull --quiet")
     echo "$3" >> "$FAKE_DIR/pulls"
-    if [ "$3" = "$FAIL_PULL" ]; then exit 1; fi ;;
+    case "|$FAIL_PULL|" in *"|$3|"*) exit 1 ;; esac ;;
   "run --rm") echo "ceph version %s (abc) tentacle (stable)" ;;
   "container ls") if [ -e "$FAKE_DIR/args" ]; then cat "$FAKE_DIR/left"; fi ;;
 esac""" % version}
@@ -322,6 +323,17 @@ if [ "$1" = run ]; then echo "exec format error" >&2; exit 125; fi
         self.assertEqual(artifact["results"], {})
         self.assertIn("cannot pull " + self.ryuk, artifact["preparation_error"])
         self.assertIn("go test did not run", (self.root / "summary.md").read_text())
+
+    def test_every_image_that_cannot_be_pulled_is_named(self):
+        with self.assertRaisesRegex(SystemExit, "cannot pull ghcr.io/.*cephfs:official-20.2.6; cannot pull ghcr.io/.*rgw:official-20.2.6"):
+            self.run_job([], fail_pull="ghcr.io/jsyoo5b/ceph-testcontainers-cephfs:official-20.2.6|ghcr.io/jsyoo5b/ceph-testcontainers-rgw:official-20.2.6")
+        pulls = (self.root / "pulls").read_text().splitlines()
+        self.assertEqual(sorted({pulls.count(image) for image in pulls}), [1, 4])
+
+    def test_images_are_pulled_at_the_same_time(self):
+        both = threading.Barrier(2, timeout=10)  # one pull after another would never meet
+        with mock.patch.object(tests, "pull", lambda image: both.wait()):
+            tests.pull_all(["a", "b"])
 
     def test_reaper_start_failure_after_pull_keeps_the_real_results(self):
         problems, results, _, summary, _ = self.run_job([

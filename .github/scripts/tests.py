@@ -30,6 +30,7 @@ Try it locally:
 """
 import argparse
 import collections
+from concurrent.futures import ThreadPoolExecutor
 import fnmatch
 import functools
 import json
@@ -290,6 +291,20 @@ def pull(image, attempts=4):
     raise PreparationError("cannot pull " + image)
 
 
+def pull_all(images):
+    """Pull at the same time, and name every image that could not be pulled."""
+    def problem(image):
+        try:
+            pull(image)
+        except PreparationError as error:
+            return str(error)
+        return None
+    with ThreadPoolExecutor(len(images)) as pool:
+        problems = [found for found in pool.map(problem, images) if found]
+    if problems:
+        raise PreparationError("; ".join(dict.fromkeys(problems)))
+
+
 def check_release(image, release):
     """The image under the tag holds that release."""
     command = ["docker", "run", "--rm", "--entrypoint", "ceph", image, "--version"]
@@ -366,8 +381,7 @@ def run(entry, tests, output=None):
     try:
         ryuk = ryuk_image()
         print("Preparing Ryuk:", ryuk, flush=True)
-        for image in [ryuk, *sorted(set(images.values())), *helper_images()]:
-            pull(image)
+        pull_all([ryuk, *sorted(set(images.values())), *helper_images()])
         check_release(images["CEPH_TEST_ESSENTIAL_IMAGE"], release)
     except PreparationError as error:
         reason = str(error)
