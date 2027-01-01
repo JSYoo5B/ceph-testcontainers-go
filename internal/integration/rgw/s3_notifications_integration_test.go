@@ -188,7 +188,7 @@ func testRGWBucketNotifications(t *testing.T, host bool) {
 		samples := harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityRGWPending)
 		if !samples {
 			_, err := notification.Queue(ctx, gateway, selected, sample)
-			if refusal := harness.RequireCapabilityRefused(t, err, cluster, harness.CapabilityRGWPending, "topic dump"); refusal.Target != "cluster" {
+			if refusal := harness.RequireCapabilityRefused(t, err, cluster, harness.CapabilityRGWPending, "topic dump"); refusal.Target != "gateway default" {
 				t.Fatalf("sample refusal target = %q", refusal.Target)
 			}
 			sample = notification.Sample{}

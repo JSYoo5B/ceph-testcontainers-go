@@ -14,3 +14,11 @@ func TestRGWRateLimitOverride(t *testing.T) {
 	harness.ParallelWhenEnabled(t)
 	testRGWRateLimitOverride(t)
 }
+
+// The gateway's own release decides whether a user rate limit works, not the
+// release of its cluster.
+func TestRGWRateLimitGatewayRelease(t *testing.T) {
+	testgate.Docker(t)
+	harness.ParallelWhenEnabled(t)
+	testRGWRateLimitGatewayRelease(t)
+}
