@@ -189,8 +189,9 @@ func (f *KeyBlockFollower) Follow(stream, text string) (safe string, line, withh
 	line, withhold = f.next, -1
 	f.next++
 	var out strings.Builder
-	from, ended := 0, false
+	from, found, ended := 0, false, false
 	VisitPrivateKeyDelimiters(text, func(begin bool, start, end int) {
+		found = true
 		if begin {
 			if !b.open {
 				out.WriteString(text[from:start])
@@ -207,6 +208,10 @@ func (f *KeyBlockFollower) Follow(stream, text string) (safe string, line, withh
 		out.WriteString(PrivateKeyMarker)
 		b.open, ended, from = false, true, end
 	})
+	if !found && !b.open {
+		// An ordinary line is not copied.
+		return text, line, withhold
+	}
 	if b.open {
 		out.WriteString(PrivateKeyMarker)
 	} else {
