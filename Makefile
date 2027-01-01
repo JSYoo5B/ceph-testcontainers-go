@@ -1,18 +1,22 @@
-.PHONY: test integration goceph-linux check pre-push race vet lint compile-check python actionlint vulncheck mutation
+# Every bug compatibility tag (docs/guides/bug-compatibility.md).
+BUG_TAGS = ceph_bug_55304,ceph_bug_63373,ceph_bug_68853,ceph_bug_72380,ceph_bug_74579,ceph_bug_76967,ceph_bug_79803
+# Three of them change rgw/multisite. These are the combinations besides all three.
+MULTISITE_TAGS = ceph_bug_63373 ceph_bug_74579 ceph_bug_79803 ceph_bug_74579,ceph_bug_79803
+MULTISITE_TESTS = $(MULTISITE_TAGS:%=test-multisite/%)
+
+.PHONY: $(MULTISITE_TESTS) test integration goceph-linux check pre-push race vet lint compile-check python actionlint vulncheck mutation
 
 # Everything that needs no Docker. Integration tests skip themselves under
-# -short; the bug compatibility builds change the packages they are for.
+# -short. The bug compatibility builds change the packages they are for: one
+# build has every tag for all of these packages, and the other combinations of
+# rgw/multisite run at the same time, because its tests mostly wait.
 test:
 	CGO_ENABLED=0 go test -mod=readonly -short ./...
-	CGO_ENABLED=0 go test -mod=readonly -short -tags=ceph_bug_55304 ./ceph/
-	CGO_ENABLED=0 go test -mod=readonly -short -tags=ceph_bug_72380 ./internal/integration/
-	CGO_ENABLED=0 go test -mod=readonly -short -tags=ceph_bug_63373 ./rgw/multisite/
-	CGO_ENABLED=0 go test -mod=readonly -short -tags=ceph_bug_79803 ./rgw/multisite/
-	CGO_ENABLED=0 go test -mod=readonly -short -tags=ceph_bug_74579 ./rgw/multisite/
-	CGO_ENABLED=0 go test -mod=readonly -short -tags=ceph_bug_74579,ceph_bug_79803 ./rgw/multisite/
-	CGO_ENABLED=0 go test -mod=readonly -short -tags=ceph_bug_63373,ceph_bug_74579,ceph_bug_79803 ./rgw/multisite/
-	CGO_ENABLED=0 go test -mod=readonly -short -tags=ceph_bug_76967 ./rbd/mirror/
-	CGO_ENABLED=0 go test -mod=readonly -short -tags=ceph_bug_68853 ./cephfs/mirror/
+	CGO_ENABLED=0 go test -mod=readonly -short -tags=$(BUG_TAGS) ./ceph/ ./cephfs/mirror/ ./internal/integration/ ./rbd/mirror/ ./rgw/multisite/
+	$(MAKE) --no-print-directory -j4 $(MULTISITE_TESTS)
+
+$(MULTISITE_TESTS): test-multisite/%:
+	CGO_ENABLED=0 go test -mod=readonly -short -tags=$* ./rgw/multisite/
 
 # Integration tests start real clusters with Docker. TESTS takes the words of
 # tests.py: smoke, all, an area such as rgw, or test names such as 'TestRGW*'.
@@ -43,7 +47,7 @@ vet:
 compile-check:
 	CGO_ENABLED=0 go run -mod=readonly ./internal/tools/testsupportcheck
 	CGO_ENABLED=0 go run -mod=readonly ./internal/tools/testdoublecheck
-	CGO_ENABLED=0 go vet -mod=readonly -tags=ceph_bug_55304,ceph_bug_63373,ceph_bug_68853,ceph_bug_72380,ceph_bug_74579,ceph_bug_76967,ceph_bug_79803 ./...
+	CGO_ENABLED=0 go vet -mod=readonly -tags=$(BUG_TAGS) ./...
 	cd walkthrough && CGO_ENABLED=0 GOWORK=off go vet -mod=readonly ./...
 
 python:

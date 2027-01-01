@@ -155,10 +155,20 @@ class BugTags(unittest.TestCase):
 
     def test_local_checks_exercise_each_supported_tag(self):
         commands = subprocess.check_output(["make", "-n", "test", "compile-check"], cwd=tests.ROOT, text=True, timeout=30)
-        builds = [set(tags.split(",")) for tags in re.findall(r"\bgo test .*?-tags=(\S+)", commands)]
-        for tag in self.supported:
-            self.assertIn({tag}, builds)
-        self.assertIn({"ceph_bug_63373", "ceph_bug_74579", "ceph_bug_79803"}, builds)
+        # What a build tests is the tags that change the package, so one build can hold several of them.
+        builds = {}
+        for tags, packages in re.findall(r"\bgo test .*?-tags=(\S+) (.*)", commands):
+            for package in packages.split():
+                changing = {tag for tag in tags.split(",")
+                            if any(str(Path(source).parent) == str(Path(package)) for source in self.supported[tag]["sources"])}
+                builds.setdefault(package, []).append(changing)
+        for tag, package in {"ceph_bug_55304": "./ceph/", "ceph_bug_68853": "./cephfs/mirror/", "ceph_bug_72380": "./internal/integration/",
+                             "ceph_bug_76967": "./rbd/mirror/", "ceph_bug_63373": "./rgw/multisite/",
+                             "ceph_bug_74579": "./rgw/multisite/", "ceph_bug_79803": "./rgw/multisite/"}.items():
+            self.assertIn({tag}, builds[package])
+        self.assertEqual(set(self.supported), {tag for built in builds.values() for tags in built for tag in tags})
+        for together in ({"ceph_bug_74579", "ceph_bug_79803"}, {"ceph_bug_63373", "ceph_bug_74579", "ceph_bug_79803"}):
+            self.assertIn(together, builds["./rgw/multisite/"])
         checked = [set(tags.split(",")) for tags in re.findall(r"\bgo vet .*?-tags=(\S+)", commands)]
         self.assertIn(set(self.supported), checked)
 
