@@ -82,9 +82,11 @@ type SyncFlowConfig struct {
 // source object ACLs, so the destination bucket owner may lack read access.
 //
 // With DestinationOwner, Ceph 19 and later replace the source ACL with the
-// new owner's default ACL. If any selected destination runs an earlier
-// release, CreatePipe returns ceph.ErrUnsupported before creating the pipe.
-// The *ceph.OperationError identifies the destination zone and its version.
+// new owner's default ACL. If the gateway of a selected destination runs an
+// earlier release, CreatePipe returns ceph.ErrUnsupported before creating the
+// pipe. The *ceph.OperationError identifies the destination zone and its
+// gateway's version. The gateways must be running when their release is first
+// read, here and for an account root user below.
 //
 // On the default image (Ceph 20.2.4) two stored parameters have no reliable
 // effect, so a stored policy and a caught-up checkpoint are no evidence that
@@ -96,8 +98,8 @@ type SyncFlowConfig struct {
 // User mode with an account root user honours a destination bucket policy that
 // denies s3:ReplicateObject. On Ceph 19 a user-mode pipe with an account root
 // user replicates nothing, so CreatePipe refuses it with ceph.ErrUnsupported
-// when any zone runs Ceph 19; the *ceph.OperationError names the zone and its
-// version.
+// when the gateway of any zone runs Ceph 19; the *ceph.OperationError names the
+// zone and its gateway's version.
 type SyncPipeConfig struct {
 	ID                              string
 	SourceZones, DestinationZones   []string

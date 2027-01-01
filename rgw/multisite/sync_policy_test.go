@@ -2,6 +2,7 @@ package multisite
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -67,7 +68,12 @@ type rgwSyncCLI struct {
 	zone map[string]any
 	// refuseCommit fails the next period commit before it is stored.
 	refuseCommit bool
+	// release is the client's own release, 20.2.6 when empty.
+	release      string
+	releaseReads int
 }
+
+func (*rgwSyncCLI) GetContainerID() string { return "client" }
 
 func (*rgwSyncCLI) Terminate(context.Context, ...testcontainers.TerminateOption) error { return nil }
 
@@ -118,6 +124,10 @@ func syncTestCommand(args []string, words ...string) bool {
 func (c *rgwSyncCLI) Exec(ctx context.Context, args []string, opts ...tcexec.ProcessOption) (int, io.Reader, error) {
 	if clustertest.Supervised(args) {
 		return clustertest.Supervise(ctx, args, opts, c.Exec)
+	}
+	if slices.Equal(args, []string{"radosgw-admin", "--version"}) {
+		c.releaseReads++
+		return 0, gwtest.VersionReply(cmp.Or(c.release, "20.2.6")), nil
 	}
 	if c.onExec != nil {
 		c.onExec(ctx, args)

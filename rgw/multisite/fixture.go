@@ -109,6 +109,15 @@ type Fixture struct {
 	enrolled    map[string]enrolledGateway
 	closed      bool
 	syncWrites  mutation.Fence
+	// clientReleases are the releases of the zones' CLI clients.
+	clientReleases gwbase.Releases
+}
+
+// clientRelease returns the release of zone's CLI client, which runs the
+// zone's radosgw-admin commands. SetupImage can select another one than the
+// zone's cluster or gateway runs.
+func (f *Fixture) clientRelease(ctx context.Context, zone *rgwZoneState) (gwbase.Release, error) {
+	return f.clientReleases.Read(ctx, zone.client, "radosgw-admin")
 }
 
 // String names the fixture by its realm, without the system credentials or

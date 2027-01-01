@@ -75,8 +75,8 @@ type rgwSyncBucketCheckpoint struct {
 // A caught-up checkpoint does not prove filter semantics or copied payloads;
 // applications should quiesce writes and verify their S3 bytes separately.
 //
-// On Ceph 19 radosgw-admin ignores --format json for bucket sync status and
-// prints text; this method parses it into the same structure and reports
+// A Ceph 19 radosgw-admin in the destination zone's administration client
+// ignores --format json for bucket sync status and prints text; this method parses it into the same structure and reports
 // unknown lines as errors.
 //
 //purpose:observation
@@ -357,7 +357,11 @@ func (f *Fixture) syncBucketStatus(ctx context.Context, checkpoint *rgwSyncBucke
 	if err != nil {
 		return result, err
 	}
-	if checkpoint.destination.cluster != nil && multicluster.CephBefore(checkpoint.destination.cluster, 20) {
+	release, err := f.clientRelease(ctx, checkpoint.destination)
+	if err != nil {
+		return result, err
+	}
+	if release.Before(20) {
 		if data, err = legacyBucketSyncStatusJSON(data, result); err != nil {
 			return result, err
 		}
