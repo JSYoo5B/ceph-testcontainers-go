@@ -31,9 +31,7 @@ func cpuEngine(report *Report) {
 	} else {
 		report.set(CheckKeyCPUCgroupV2, StateObserved, "", SourceEngineInfo, "", "")
 	}
-	if quota := report.Engine.CPUCFSQuota; quota == nil {
-		report.set(CheckKeyCPUCFSQuota, StateUnknown, "", SourceEngineInfo, "the engine information has no CFS bandwidth fact", "")
-	} else if err := cpulimit.QuotaRefusal(*quota); err != nil {
+	if err := cpulimit.QuotaRefusal(*report.Engine.CPUCFSQuota); err != nil {
 		report.set(CheckKeyCPUCFSQuota, StateUnavailable, KindEnvironment, SourceEngineInfo, "the engine reports no CFS bandwidth control", cpuQuotaGuidance)
 	} else {
 		report.set(CheckKeyCPUCFSQuota, StateObserved, "", SourceEngineInfo, "", "")

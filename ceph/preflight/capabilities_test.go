@@ -27,12 +27,14 @@ import (
 )
 
 // testProbes replays the helper containers and the bridge of one Observe
-// call: each Start takes the next of starts.
+// call: each Start takes the next of starts and records its arguments.
 type testProbes struct {
 	starts    []testStart
 	bridge    *testBridge
 	bridgeErr error
 	started   int
+	images    []string
+	options   [][]testcontainers.ContainerCustomizer
 }
 
 type testStart struct {
@@ -40,12 +42,14 @@ type testStart struct {
 	err error
 }
 
-func (p *testProbes) Start(_ context.Context, _ string, _ ...testcontainers.ContainerCustomizer) (probeContainer, error) {
+func (p *testProbes) Start(_ context.Context, image string, opts ...testcontainers.ContainerCustomizer) (probeContainer, error) {
 	if p.started >= len(p.starts) {
 		return nil, errors.New("unexpected helper start")
 	}
 	start := p.starts[p.started]
 	p.started++
+	p.images = append(p.images, image)
+	p.options = append(p.options, opts)
 	if start.ctr == nil {
 		return nil, start.err
 	}
@@ -133,7 +137,6 @@ func cephRun() runChecks { return hookreg.Preflight.(runChecks) }
 func probeChecker(engine *testEngine, probes *testProbes, run runChecks) checker {
 	return checker{
 		engine: func(context.Context) (engineClient, error) { return engine, nil },
-		helper: func(engineClient) helperRunner { panic("unexpected block I/O helper") },
 		probes: func() prober { return probes },
 		run:    func() runChecks { return run },
 	}
@@ -760,17 +763,18 @@ func TestImmutableObjectCache(t *testing.T) {
 // One call observes block I/O and network faults with one image each, and
 // records each family's helper.
 func TestImagesServeSeveralFamilies(t *testing.T) {
-	probes := &testProbes{starts: []testStart{{ctr: &testContainer{id: "n", run: reply(netemReport(nil), 0, "")}}}}
+	probes := &testProbes{starts: []testStart{
+		{ctr: &testContainer{id: "b", run: reply(probeOutput("linear", "error", "delay"), 0, "")}},
+		{ctr: &testContainer{id: "n", run: reply(netemReport(nil), 0, "")}},
+	}}
 	c := probeChecker(linuxEngine(), probes, cephRun())
-	block := &testHelper{probe: probeOutput("linear", "error", "delay")}
-	c.helper = func(engineClient) helperRunner { return block }
 	report, err := c.check(t.Context(), Request{Capabilities: []Capability{CapabilityBlockIODelay, CapabilityNetworkNetem}, Level: LevelHelper,
 		Images: Images{BlockIO: "blockio:v1", Netem: "netem:v1"}})
 	if err != nil || report.Verdict(CapabilityBlockIODelay) != StateObserved || report.Verdict(CapabilityNetworkNetem) != StateObserved {
 		t.Fatalf("%v\n%s", err, report)
 	}
-	if block.image != "blockio:v1" || !slices.Equal(helperNames(report), []string{"blockio.helper", "network.helper"}) {
-		t.Fatalf("image %q, helpers %v", block.image, helperNames(report))
+	if !slices.Equal(probes.images, []string{"blockio:v1", "netem:v1"}) || !slices.Equal(helperNames(report), []string{"blockio.helper", "network.helper"}) {
+		t.Fatalf("images %q, helpers %v", probes.images, helperNames(report))
 	}
 	for name, images := range map[string]Images{
 		"missing netem":  {BlockIO: "blockio:v1"},
