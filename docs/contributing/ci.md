@@ -85,7 +85,9 @@ backtick or tilde fences are examples and do not run.
 - `on` takes any published Ceph patch, several of them, or `all` for the
   supported releases. Without it the default release runs.
 - Tests with a [fixed release](#tests-with-a-fixed-release) run only there. Naming
-  them alone on another release is refused, with the right release in the reply.
+  them alone on another release is refused, with the right release in the reply. A
+  wider selection includes them. They run once for the whole comment, and every
+  selection that includes them waits for their result.
 - A mistake in any command rejects the whole comment, with the reason in a
   reply. Every item you drop must be required at that point, including its
   release. You can still drop an item after its test has been deleted.
@@ -257,7 +259,7 @@ Other Tests runs keep their limit of 32 and their own concurrency groups.
 its issue. Discovery runs these tests like all others and then compares a failure
 with the list. It must match the patch, the test, its network mode and every
 piece of evidence in the output, and the test may have logged nothing that the
-entry does not know.
+entry does not know. Every package of the job must also have reported its end.
 
 | Class | Meaning | Job |
 | --- | --- | --- |
@@ -302,7 +304,8 @@ apart from tests that failed before, each with the day of its first failure. A r
 fails for both, so read the list. A new failure needs an issue; Periodic opens none.
 
 Running failed jobs again replaces their results. A test counts once for each
-workflow run, whatever the number of attempts.
+workflow run, whatever the number of attempts. If a newer run has reached the same
+test meanwhile, the result of the newer run stays.
 
 ## Release pull requests
 
