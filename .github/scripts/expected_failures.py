@@ -95,7 +95,7 @@ KAFKA_OUTAGE = {
 EXPECTED = [
     {**FORWARDED_BUCKET, "issue": 1297, "releases": ("19.2.0",)},
     {**FORWARDED_BUCKET, "issue": 1660, "releases": ("17.2.8", "18.2.8")},
-    {**KAFKA_OUTAGE, "issue": 2030, "releases": ("17.2.3",)},
+    {**KAFKA_OUTAGE, "issue": 2030, "releases": ("17.2.2", "17.2.3")},
 ]
 
 

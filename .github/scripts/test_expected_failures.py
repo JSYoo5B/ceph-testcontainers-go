@@ -1,6 +1,7 @@
 """The output below is cut from Discovery 53048590792, Squid 19.2.0. Reef 18.2.8
 logged the same lines in Discovery 53069562732, and Quincy 17.2.8 in Discovery
-53107246430. The broker output is cut from Discovery 53125957118, Quincy 17.2.3."""
+53107246430. The broker output is cut from Discovery 53125957118,
+Quincy 17.2.3. Quincy 17.2.2 logged the same lines in Discovery 53141809766."""
 import unittest
 
 import expected_failures as expected
@@ -143,10 +144,12 @@ PASSED = {mode: subtest(BROKER + "/" + mode, "PASS", AT % 377 + "kafka-direct: P
 
 
 class KafkaOutage(unittest.TestCase):
-    def classes(self, *modes, network="", release="17.2.3", result="fail", after=""):
+    release = "17.2.3"
+
+    def classes(self, *modes, network="", release=None, result="fail", after=""):
         output = subtest(BROKER, result.upper(), "".join(modes) + after)
         record = {"result": result, "output": output.splitlines(keepends=True)}
-        self.found = expected.classify(BROKER, record, release, network)
+        self.found = expected.classify(BROKER, record, release or self.release, network)
         return {finding["network"]: finding["class"] for finding in self.found}
 
     def test_the_timeout_is_recognised_in_each_mode_and_in_both(self):
@@ -161,7 +164,7 @@ class KafkaOutage(unittest.TestCase):
                         self.assertIn(step, finding["unverified"])
 
     def test_another_patch_or_network_is_a_failure(self):
-        for release in ("17.2.2", "17.2.4", "17.2.8", "18.2.8"):
+        for release in ("17.2.1", "17.2.4", "17.2.8", "18.2.8"):
             self.assertEqual(self.classes(broker_mode("bridge"), broker_mode("host"), release=release), {})
         self.assertEqual(self.classes(broker_mode("bridge"), network="host"), {})
         self.assertEqual(self.classes(broker_mode("bridge"), network="default"), {})
@@ -218,6 +221,10 @@ class KafkaOutage(unittest.TestCase):
     def test_an_error_outside_the_modes_keeps_the_failure(self):
         for line in ("    user_external_services_integration_test.go:20: cleanup: exit 1\n", "panic: runtime error\n"):
             self.assertEqual(self.classes(broker_mode("bridge"), broker_mode("host"), after=line), {})
+
+
+class KafkaOutageOn1722(KafkaOutage):
+    release = "17.2.2"
 
 
 class Entries(unittest.TestCase):
