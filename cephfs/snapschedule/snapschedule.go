@@ -18,6 +18,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/fsbase"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/mgrcommand"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 )
 
@@ -33,15 +34,35 @@ var period = regexp.MustCompile(`^[1-9][0-9]*[mhdwMy]$`)
 var swappedMinutes = regexp.MustCompile(`^(17\.2\.[0-7]|18\.2\.[0-2])$`)
 
 // units translates between the documented period letters and those of the
-// cluster's module.
+// module of one MGR release.
 type units struct {
-	version string
+	release string
 	swapped bool
 }
 
-func unitsOf(cluster *ceph.Container) units {
-	facts, _ := ceph.FactsOf(cluster)
-	return units{facts.CephVersion, swappedMinutes.MatchString(facts.CephVersion)}
+// unitsOf reads the release of the active MGR, which runs the module. The
+// cluster can have started with another release.
+func unitsOf(ctx context.Context, cluster *ceph.Container) (units, error) {
+	release, err := mgrcommand.ActiveRelease(ctx, cluster)
+	if err != nil {
+		return units{}, err
+	}
+	return units{release, swappedMinutes.MatchString(release)}, nil
+}
+
+// nativePeriod translates period for the command that is sent next. It reads
+// the release only for a period whose letter depends on it.
+func nativePeriod(ctx context.Context, cluster *ceph.Container, period string) (string, error) {
+	if !ambiguous(period) {
+		return period, nil
+	}
+	native, err := unitsOf(ctx, cluster)
+	return native.translate(period), err
+}
+
+// ambiguous reports a period whose letter some releases swap.
+func ambiguous(period string) bool {
+	return strings.HasSuffix(period, "m") || strings.HasSuffix(period, "M")
 }
 
 // translate exchanges a final m and M where the module swaps them. It is its
@@ -61,12 +82,12 @@ func (u units) translate(period string) string {
 }
 
 // refuseRepeat returns ceph.ErrUnsupported for a documented repeat that the
-// module of this release cannot express.
+// module of this MGR cannot express.
 func (u units) refuseRepeat(repeat string) error {
 	if !u.swapped || !strings.ContainsAny(repeat, "My") {
 		return nil
 	}
-	return &ceph.OperationError{Kind: ceph.ErrUnsupported, Op: "add the snapshot schedule", Target: "cluster", Version: u.version,
+	return &ceph.OperationError{Kind: ceph.ErrUnsupported, Op: "add the snapshot schedule", Target: "active MGR", Version: u.release,
 		Capability: "snap-schedule repeat in months or years", Err: fmt.Errorf("the snap_schedule module of this release cannot repeat every %s", repeat)}
 }
 
@@ -80,7 +101,8 @@ type Config struct {
 	// takes minutes only while mgr/snap_schedule/allow_m_granularity is true,
 	// which override.SetConfig can set for a test. The letters mean the same
 	// on every release: Quincy 17.2.0 to 17.2.7 and Reef 18.2.0 to 18.2.2
-	// swap m and M natively, and Add translates them. M and y are
+	// swap m and M natively, and Add translates them by the release of the
+	// active MGR, which can be another one than the cluster started with. M and y are
 	// ceph.ErrUnsupported there, since their module has no such repeat.
 	Repeat string
 	// Start is the schedule's first time slot; the zero time leaves the
@@ -192,8 +214,9 @@ const nativeTime = "2006-01-02T15:04:05"
 // directory keeps retention rules after its last schedule is removed: rules
 // that the new schedule inherits are refused with ceph.ErrInvalidRequest
 // after the schedule was added, with a lease that removes it. A repeat that
-// the release's module has no unit for is ceph.ErrUnsupported before any
-// change.
+// the active MGR's module has no unit for is ceph.ErrUnsupported before any
+// change. When the release of the active MGR cannot be read, Add returns that
+// error and changes nothing.
 //
 // A non-nil lease returned with an error must be restored: after an add whose
 // reply was lost, Restore takes the only schedule with the requested repeat and
@@ -217,7 +240,10 @@ func add(ctx context.Context, fs *fsbase.Core, schedule Config) (*Lease, error) 
 		return nil, err
 	}
 	defer done()
-	native := unitsOf(fs.Cluster())
+	native, err := unitsOf(ctx, fs.Cluster())
+	if err != nil {
+		return nil, err
+	}
 	if err := native.refuseRepeat(schedule.Repeat); err != nil {
 		return nil, err
 	}
@@ -283,8 +309,12 @@ func add(ctx context.Context, fs *fsbase.Core, schedule Config) (*Lease, error) 
 		return lease, servicehook.Invalid(fmt.Errorf("directory %s keeps retention rules %v from earlier schedules, which the new schedule inherits: remove them first", schedule.Path, added.Retention))
 	}
 	for _, period := range slices.Sorted(maps.Keys(schedule.Retention)) {
+		letter, err := nativePeriod(ctx, fs.Cluster(), period)
+		if err != nil {
+			return lease, err
+		}
 		lease.rules[period] = schedule.Retention[period]
-		if _, err := fs.Cluster().Ceph(ctx, "fs", "snap-schedule", "retention", "add", schedule.Path, native.translate(period),
+		if _, err := fs.Cluster().Ceph(ctx, "fs", "snap-schedule", "retention", "add", schedule.Path, letter,
 			strconv.Itoa(schedule.Retention[period]), "--fs", fs.Name()); err != nil {
 			return lease, fmt.Errorf("add the snapshot retention %s of %s: %w", period, schedule.Path, err)
 		}
@@ -401,7 +431,14 @@ func statuses(ctx context.Context, v fsbase.VolumeCommands, dir string) ([]Statu
 	if err != nil {
 		return nil, err
 	}
-	native := unitsOf(v.Cluster())
+	var native units
+	if slices.ContainsFunc(listed, func(s Status) bool {
+		return ambiguous(s.Schedule) || s.Retention["m"] != 0 || s.Retention["M"] != 0
+	}) {
+		if native, err = unitsOf(ctx, v.Cluster()); err != nil {
+			return nil, err
+		}
+	}
 	for i := range listed {
 		listed[i].Schedule = native.translate(listed[i].Schedule)
 		retention := make(map[string]int, len(listed[i].Retention))
@@ -639,9 +676,13 @@ func (l *Lease) Restore(ctx context.Context) error {
 		return err
 	}
 	if owned != nil {
+		repeat, err := nativePeriod(ctx, l.filesystem.Cluster(), l.owned.repeat)
+		if err != nil {
+			return err
+		}
 		// The start selects this schedule among those with its repeat.
 		if _, err := l.filesystem.Cluster().Ceph(ctx, "fs", "snap-schedule", "remove", l.owned.path,
-			unitsOf(l.filesystem.Cluster()).translate(l.owned.repeat), owned.start, "--fs", l.filesystem.Name()); err != nil {
+			repeat, owned.start, "--fs", l.filesystem.Name()); err != nil {
 			return fmt.Errorf("remove the snapshot schedule of %s: %w", l.owned.path, err)
 		}
 		// Bind an unconfirmed add, so the read back looks for this schedule.
@@ -692,8 +733,12 @@ func (l *Lease) removeRules(ctx context.Context, statuses []Status, owned *Statu
 		pending = remaining
 	}
 	for _, period := range pending {
-		_, err := l.filesystem.Cluster().Ceph(ctx, "fs", "snap-schedule", "retention", "remove", l.owned.path,
-			unitsOf(l.filesystem.Cluster()).translate(period), strconv.Itoa(l.rules[period]), "--fs", l.filesystem.Name())
+		letter, err := nativePeriod(ctx, l.filesystem.Cluster(), period)
+		if err != nil {
+			return err
+		}
+		_, err = l.filesystem.Cluster().Ceph(ctx, "fs", "snap-schedule", "retention", "remove", l.owned.path,
+			letter, strconv.Itoa(l.rules[period]), "--fs", l.filesystem.Name())
 		if err != nil && (len(statuses) > 0 || !retentionAbsent(err)) {
 			return fmt.Errorf("remove the snapshot retention %s of %s: %w", period, l.owned.path, err)
 		}

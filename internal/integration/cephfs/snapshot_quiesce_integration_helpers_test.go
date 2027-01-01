@@ -44,7 +44,7 @@ func testCephFSQuiesceCheckpoints(t *testing.T, host bool) {
 	}
 	if !harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityCephFSQuiesce) {
 		q, err := quiesce.Start(ctx, fs, volumes[:2], quiesce.Config{Timeout: 20 * time.Second, Expiration: 60 * time.Second})
-		if refusal := harness.RequireCapabilityRefused(t, err, cluster, harness.CapabilityCephFSQuiesce, "fs quiesce"); refusal.Target != "cluster" {
+		if refusal := harness.RequireCapabilityRefused(t, err, cluster, harness.CapabilityCephFSQuiesce, "fs quiesce"); refusal.Target != "active MGR" {
 			t.Fatal("unexpected refusal target", refusal.Target)
 		}
 		if q != nil {

@@ -41,7 +41,7 @@ type cephFSDataPoolsFixture struct {
 func dataPoolsFixture(t *testing.T) (*Filesystem, *cephFSDataPoolsFixture) {
 	t.Helper()
 	ctr := &cephFSDataPoolsFixture{fsID: 41, metadataID: 1, defaultID: 2, targetID: 3, poolType: 1,
-		apps: map[string]map[string]string{"cephfs": {}}, output: map[string]string{mgrcommand.DescriptionsCommand: fstest.ManagerCommands}}
+		apps: map[string]map[string]string{"cephfs": {}}, output: map[string]string{mgrcommand.DescriptionsCommand: fstest.ManagerCommands, "mgr dump --format json": fstest.ManagerMap}}
 	c := testhelper.TestCluster(ctr, testhelper.TestConfig{StartupTimeout: time.Second})
 	fs := newFilesystem(c, Config{Name: "fixture", MetadataPool: ceph.PoolConfig{Name: "metadata"}, DataPool: ceph.PoolConfig{Name: "data"}}, nil)
 	filesystems(c).byName["fixture"] = fs

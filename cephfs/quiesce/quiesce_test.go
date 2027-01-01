@@ -102,8 +102,10 @@ func quiesceFixture(t *testing.T) (*fstest.Filesystem, *quiesceTestControl, *vol
 func TestMissingQuiesceDoesNotCreateSet(t *testing.T) {
 	fs, control, volume := quiesceFixture(t)
 	control.Output["get_command_descriptions"] = fstest.ManagerCommands
+	control.Output["tell mgr version"] = `{"version":"18.2.8","release":"reef","release_type":"stable"}`
 	q, err := start(t.Context(), fs.Core, []*volbase.Volume{volume}, Config{Timeout: time.Second, Expiration: time.Minute})
-	if q != nil || !errors.Is(err, ceph.ErrUnsupported) || control.mutations != 0 {
+	var refusal *ceph.OperationError
+	if q != nil || !errors.Is(err, ceph.ErrUnsupported) || !errors.As(err, &refusal) || refusal.Target != "active MGR" || refusal.Version != "18.2.8" || control.mutations != 0 {
 		t.Fatal(q, err, control.mutations)
 	}
 }

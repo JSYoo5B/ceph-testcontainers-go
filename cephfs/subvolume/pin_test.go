@@ -262,6 +262,9 @@ func (c *cephFSPinTestControl) Exec(ctx context.Context, args []string, opts ...
 		return 0, cephFSPinTestStream(data), nil
 	}
 	module := args[3:]
+	if slices.Equal(module, []string{"mgr", "dump", "--format", "json"}) {
+		return 0, cephFSPinTestStream([]byte(fstest.ManagerMap)), nil
+	}
 	if len(module) >= 7 && module[0] == "fs" && module[2] == "pin" {
 		c.mutations = append(c.mutations, slices.Clone(module))
 		base := "/volumes/group"

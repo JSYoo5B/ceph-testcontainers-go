@@ -291,10 +291,8 @@ func readSnapshotPath(ctx context.Context, v fsbase.VolumeCommands, name, group,
 		}
 	}
 	if len(matches) != 1 {
-		gap := &ceph.OperationError{Kind: ceph.ErrNotImplemented, Target: "cluster", Capability: "unique frozen snapshot directory", Err: fmt.Errorf("expected one UUID directory, found %d", len(matches))}
-		if facts, err := ceph.FactsOf(v.Cluster()); err == nil {
-			gap.Version = facts.CephVersion
-		}
+		gap := &ceph.OperationError{Kind: ceph.ErrNotImplemented, Target: "active MGR", Capability: "unique frozen snapshot directory", Err: fmt.Errorf("expected one UUID directory, found %d", len(matches))}
+		gap.Version, _ = mgrcommand.ActiveRelease(ctx, v.Cluster())
 		return "", gap
 	}
 	return path.Join(base, ".snap", snap, matches[0]), nil

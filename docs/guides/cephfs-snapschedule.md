@@ -118,7 +118,7 @@ check that the newest N snapshots are the ones kept.
   Before removing the filesystem, restore every lease and have the SUT remove any schedules it added.
   On Squid 19.2.5 and 19.2.6, a new filesystem with the same name can inherit those schedules.
 - The period letters mean the same on every release: `m` is minutes and `M` is months.
-  Quincy 17.2.0 to 17.2.7 and Reef 18.2.0 to 18.2.2 swap the two natively; `Add` and `Restore` translate them, and `Status` and `Watch` report the documented letters.
+  Quincy 17.2.0 to 17.2.7 and Reef 18.2.0 to 18.2.2 swap the two natively; `Add` and `Restore` translate them by the release of the active MGR, and `Status` and `Watch` report the documented letters.
   `Status.Raw` keeps the module's own letters.
   A `Repeat` in months or years returns `ceph.ErrUnsupported` before any change on these patches, because their module has no such repeat.
 - `Snapshots` runs libcephfs in the client container, which needs the Python

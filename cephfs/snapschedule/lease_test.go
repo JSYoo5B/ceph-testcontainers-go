@@ -47,6 +47,10 @@ type fakeSnapSchedule struct {
 	// fsID is the FSMap ID of "tc"; unregistered drops it from the registry.
 	fsID         int
 	unregistered bool
+	// mgrRelease is the release of the active MGR; empty fails its read.
+	// releaseReads counts the reads.
+	mgrRelease   string
+	releaseReads int
 	// commands counts the commands the fake answered.
 	commands int
 	// progress replaces status fields of the schedule keyed by its path and
@@ -59,7 +63,7 @@ type fakeSnapSchedule struct {
 }
 
 func newFakeSnapSchedule() *fakeSnapSchedule {
-	return &fakeSnapSchedule{fsID: 41, retention: map[string]map[string]int{}, known: map[string]bool{}, clock: time.Date(2026, 10, 17, 1, 0, 0, 0, time.UTC),
+	return &fakeSnapSchedule{fsID: 41, mgrRelease: "20.2.6", retention: map[string]map[string]int{}, known: map[string]bool{}, clock: time.Date(2026, 10, 17, 1, 0, 0, 0, time.UTC),
 		lost: map[string]bool{}, refused: map[string]bool{}}
 }
 
@@ -94,6 +98,12 @@ func (f *fakeSnapSchedule) Exec(_ context.Context, argv []string, _ ...tcexec.Pr
 func (f *fakeSnapSchedule) apply(args []string) (int, string) {
 	command := strings.Join(args, " ")
 	switch {
+	case command == "tell mgr version":
+		f.releaseReads++
+		if f.mgrRelease == "" {
+			return 1, "no active MGR"
+		}
+		return 0, `{"version":"` + f.mgrRelease + `","release":"any","release_type":"stable"}`
 	case command == "list-snapshots":
 		if f.onListing != nil {
 			f.onListing()

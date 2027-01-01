@@ -41,6 +41,7 @@ func Output() map[string]string {
 		"fs subvolumegroup getpath fixture group":                           "/volumes/group\n",
 		"fs subvolume info fixture volume --group_name group --format json": `{"path":"/volumes/group/volume/unique-id","bytes_quota":32768,"bytes_used":8192,"data_pool":"additional","pool_namespace":"fsvolumens_group_volume","created_at":"2026-10-03 00:00:01.123456","state":"complete","type":"subvolume"}`,
 		mgrcommand.DescriptionsCommand:                                      ManagerCommands,
+		"mgr dump --format json":                                            ManagerMap,
 	}
 }
 
@@ -52,6 +53,11 @@ func Output() map[string]string {
 const ManagerCommands = `{"cmd000":{"sig":["fs","subvolume","snapshot","info",{"name":"vol_name","type":"CephString"}],"help":""},` +
 	`"cmd001":{"sig":["fs","subvolume","snapshot","getpath",{"name":"vol_name","type":"CephString"}],"help":""},` +
 	`"cmd002":{"sig":["fs","subvolumegroup","info",{"name":"vol_name","type":"CephString"}],"help":""}}`
+
+// ManagerMap is the MGR map of a cluster whose one MGR is active.
+//
+//testdouble:shared-double
+const ManagerMap = `{"active_gid":4101,"active_name":"x","available":true}`
 
 // Cluster returns a synthetic cluster with two owned OSDs whose control
 // container is ctr and whose startup timeout is one second.

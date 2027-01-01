@@ -184,11 +184,7 @@ func (v VolumeCommands) RequireSubvolumeGroupInfo(ctx context.Context) error {
 	if err != nil || listed {
 		return err
 	}
-	refusal := &ceph.OperationError{Kind: ceph.ErrUnsupported, Target: "cluster", Capability: "fs subvolumegroup info", Err: errors.New("active MGR does not list fs subvolumegroup info")}
-	if facts, err := ceph.FactsOf(v.cluster); err == nil {
-		refusal.Version = facts.CephVersion
-	}
-	return refusal
+	return mgrcommand.Unsupported(ctx, v.cluster, "", "fs subvolumegroup info")
 }
 
 // SubvolumeGroupInfo reads one group's native metadata and path. An MGR
