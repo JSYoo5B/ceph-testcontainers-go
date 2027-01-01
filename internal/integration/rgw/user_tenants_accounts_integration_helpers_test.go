@@ -135,7 +135,7 @@ func testRGWTenantsAndAccounts(t *testing.T, options ...testcontainers.Container
 	t.Log("legacy plus two tenants reused identical local UID/bucket/object names with distinct native full IDs and bytes; explicit cross-tenant access denied; quota/suspend/removal affected only the selected identity")
 
 	owned, err := account.Create(ctx, gateway, account.Config{Name: "Fixture Account", Tenant: "account_tenant"})
-	if accountCreationRefused(t, ctx, cluster, owned, err) {
+	if accountCreationRefused(t, ctx, cluster, gateway, owned, err) {
 		return
 	}
 	if err != nil {
@@ -237,16 +237,27 @@ func testRGWTenantsAndAccounts(t *testing.T, options ...testcontainers.Container
 	t.Log("fresh tenanted account and two non-admin/non-system roots shared account-owned bytes/ACL owner; aggregate one-object quota denied another root's write to another bucket; bucket policy read back; nonpurge removal refused while resources remained, and final cleanup was idempotent")
 }
 
-func accountCreationRefused(t *testing.T, ctx context.Context, cluster *ceph.Container, a *account.Account, err error) bool {
+// accountCreationRefused reports whether the release of cluster lacks accounts.
+// It then requires that account.Create through gateway was refused.
+func accountCreationRefused(t *testing.T, ctx context.Context, cluster *ceph.Container, gateway *rgw.Gateway, a *account.Account, err error) bool {
 	t.Helper()
 	if harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityRGWAccounts) {
 		return false
 	}
 	refusal := harness.RequireCapabilityRefused(t, err, cluster, harness.CapabilityRGWAccounts, "RGW accounts")
-	if a != nil || refusal.Target != "gateway default" {
-		t.Fatalf("account refusal returned handle=%t target=%q", a != nil, refusal.Target)
+	if err := checkAccountRefusal(refusal, gateway, a); err != nil {
+		t.Fatal(err)
 	}
 	return true
+}
+
+// checkAccountRefusal requires that the refusal names gateway and came without
+// an account handle.
+func checkAccountRefusal(refusal *ceph.OperationError, gateway *rgw.Gateway, a *account.Account) error {
+	if want := "gateway " + gateway.DaemonName; a != nil || refusal.Target != want {
+		return fmt.Errorf("account refusal returned handle=%t target=%q, want no handle and target %q", a != nil, refusal.Target, want)
+	}
+	return nil
 }
 
 func rgwTenantRequest(t *testing.T, ctx context.Context, client harness.S3HTTPClient, method, path string, body []byte, wantStatus int) []byte {

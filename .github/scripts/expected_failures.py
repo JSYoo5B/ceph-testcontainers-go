@@ -56,7 +56,7 @@ FORWARDED_BUCKET = {
 
 EXPECTED = [
     {**FORWARDED_BUCKET, "issue": 1297, "releases": ("19.2.0",)},
-    {**FORWARDED_BUCKET, "issue": 1660, "releases": ("18.2.8",)},
+    {**FORWARDED_BUCKET, "issue": 1660, "releases": ("17.2.8", "18.2.8")},
 ]
 
 
