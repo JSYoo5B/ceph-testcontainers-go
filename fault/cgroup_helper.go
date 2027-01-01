@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/nshelper"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 	"github.com/containerd/errdefs"
 	mobycl "github.com/moby/moby/client"
@@ -155,7 +157,7 @@ func (h *cgroupHelper) remove(ctx context.Context) error {
 		return nil
 	}
 	if err := h.helper.Terminate(ctx, testcontainers.StopTimeout(0)); err != nil && !errdefs.IsNotFound(err) {
-		return err
+		return servicehook.ClassifyExec(ctx, err)
 	}
 	h.helper = nil
 	return nil
@@ -169,6 +171,25 @@ func (h *cgroupHelper) send(ctx context.Context, write func(context.Context) err
 	}
 	h.sent = true
 	return write(ctx)
+}
+
+// abandonTimeout bounds the removal of the helper of a refused limit.
+const abandonTimeout = 30 * time.Second
+
+// abandon ends a limit that failed with cause before its change was sent. It
+// removes the helper, also after ctx ended, and reports whether nothing is
+// owned any more. A command that may still run, or a helper that cannot be
+// removed, stays owned.
+func (h *cgroupHelper) abandon(ctx context.Context, cause error) (bool, error) {
+	if h.sent || h.pending != "" || h.spent {
+		return false, cause
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), abandonTimeout)
+	defer cancel()
+	if err := h.remove(ctx); err != nil {
+		return false, errors.Join(cause, fmt.Errorf("remove the %s limit helper: %w", h.name, err))
+	}
+	return true, cause
 }
 
 func (h *cgroupHelper) isComplete(ctx context.Context) (bool, error) {

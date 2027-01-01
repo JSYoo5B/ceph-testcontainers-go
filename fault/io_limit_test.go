@@ -177,19 +177,13 @@ func TestIOLimitSettlesPendingCommandBeforeRestoration(t *testing.T) {
 	}
 }
 
-// applyIOLimitForTeardown registers the lease with the cluster as ApplyIOLimit
-// does, but with the scripted engine and without a real OSD.
-func applyIOLimitForTeardown(t *testing.T, c *ceph.Container, limit IOLimit, engine ioLimitEngine) (lease *IOLimitLease, err error) {
+// applyIOLimitInCluster applies and registers a limit as ApplyIOLimit does, but
+// with the scripted engine and without a real OSD.
+func applyIOLimitInCluster(t *testing.T, c *ceph.Container, limit IOLimit, engine ioLimitEngine) (lease *IOLimitLease, err error) {
 	t.Helper()
-	target := pauseTestContainer{id: "osd"}
-	err = faulthook.WithTopology(t.Context(), c, func() error {
-		token, _, err := faulthook.Reserve(t.Context(), c, faulthook.IOLimit, target.id)
-		if err != nil {
-			return err
-		}
-		lease, err = applyIOLimit(t.Context(), target, "store", limit, engine)
-		_, settleErr := faulthook.Settle(c, token, faulthook.Held{Handle: lease, Undo: lease.Restore, Complete: lease.cgroup.isComplete})
-		return errors.Join(err, settleErr)
+	err = faulthook.WithTopology(t.Context(), c, func() (err error) {
+		lease, err = registerIOLimit(t.Context(), c, pauseTestContainer{id: "osd"}, "store", limit, engine)
+		return err
 	})
 	return lease, err
 }
@@ -216,7 +210,7 @@ func TestIOLimitFinishesAfterItsHelperWasRemovedWithAPendingCommand(t *testing.T
 				}
 				return inspect(ctx, target)
 			}
-			lease, err := applyIOLimitForTeardown(t, c, IOLimit{ReadIOPS: 10}, backend)
+			lease, err := applyIOLimitInCluster(t, c, IOLimit{ReadIOPS: 10}, backend)
 			if lease == nil || !errors.Is(err, context.Canceled) {
 				t.Fatal("missing partial lease", err)
 			}
@@ -264,16 +258,30 @@ func TestIOLimitFailedCreationHasNoLease(t *testing.T) {
 	}
 }
 
-func TestIOLimitPartialStartupOwnsOnlyTheHelper(t *testing.T) {
-	e := newIOTestEngine()
-	failed := errors.New("helper did not confirm startup")
-	backend := e.backend()
-	backend.start = func(context.Context, string) (testcontainers.Container, error) { return &e.helper, failed }
-	lease, err := applyIOLimit(t.Context(), &e.helper, "/var/lib/ceph/osd", IOLimit{WriteIOPS: 10}, backend)
-	if lease == nil || !errors.Is(err, failed) || lease.cgroup.sent {
-		t.Fatalf("partial startup lost the helper: %v %v", lease, err)
-	}
-	if err := lease.Restore(t.Context()); err != nil || len(e.requests) != 0 || e.helper.removed != 1 || !lease.cgroup.complete {
-		t.Fatalf("partial startup cleanup: %v, %d requests", err, len(e.requests))
+func TestIOStatusReadsOnlyItsCounters(t *testing.T) {
+	type counters struct{ rbytes, wbytes, rios, wios uint64 }
+	for _, tc := range []struct {
+		name, stat string
+		want       counters
+		ok         bool
+	}{
+		{"unused fields", "8:0 rbytes=1 wbytes=2 rios=3 wios=4 dbytes=0 dios=0 depth=max flag", counters{1, 2, 3, 4}, true},
+		{"another device", "7:0 rbytes=bad\n8:0 rbytes=1 wbytes=2 rios=3 wios=4", counters{1, 2, 3, 4}, true},
+		{"no device line", "7:0 rbytes=1 wbytes=2 rios=3 wios=4", counters{}, true},
+		{"no counters yet", "8:0 use_delay=0", counters{}, true},
+		{"malformed counter", "8:0 rbytes=max wbytes=2 rios=3 wios=4", counters{}, false},
+		{"counter without a value", "8:0 rbytes wbytes=2 rios=3 wios=4", counters{}, false},
+		{"missing counter", "8:0 rbytes=1 wbytes=2 rios=3 depth=max", counters{}, false},
+	} {
+		snapshot := ioTestSnapshot()
+		snapshot.Stat = tc.stat
+		status, err := ioStatus(snapshot)
+		if (err == nil) != tc.ok {
+			t.Errorf("%s: %v", tc.name, err)
+			continue
+		}
+		if got := (counters{status.ReadBytes, status.WriteBytes, status.ReadOperations, status.WriteOperations}); err == nil && got != tc.want {
+			t.Errorf("%s: read %+v, want %+v", tc.name, got, tc.want)
+		}
 	}
 }

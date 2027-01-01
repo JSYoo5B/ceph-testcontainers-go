@@ -47,8 +47,10 @@ type IOLimitStatus struct {
 }
 
 // IOLimitLease owns selected io.max keys and its privileged helper. A
-// non-nil lease returned with an error must be restored, even if only
-// helper startup succeeded. The cluster also retains it for teardown.
+// non-nil lease returned with an error must be restored: the limit may be
+// set, a helper command may still run, or the helper could not be removed. A
+// limit refused before its change was sent returns no lease. The cluster also
+// retains a returned lease for teardown.
 type IOLimitLease struct {
 	cgroup   cgroupHelper
 	engine   ioLimitEngine
@@ -93,20 +95,27 @@ func ApplyIOLimit(ctx context.Context, c *ceph.Container, osd *ceph.OSDContainer
 		if err != nil {
 			return err
 		}
-		token, previous, err := faulthook.Reserve(ctx, c, faulthook.IOLimit, osd.GetContainerID())
-		if err != nil {
-			lease, _ = previous.(*IOLimitLease)
-			return overlapError(previous, err)
-		}
-		lease, err = applyIOLimit(ctx, osd.Container, path, limit, nativeIOLimitEngine(c))
-		held := faulthook.Held{}
-		if lease != nil {
-			held = faulthook.Held{Handle: lease, Undo: lease.Restore, Complete: lease.cgroup.isComplete}
-		}
-		_, settleErr := faulthook.Settle(c, token, held)
-		return errors.Join(err, settleErr)
+		lease, err = registerIOLimit(ctx, c, osd.Container, path, limit, nativeIOLimitEngine(c))
+		return err
 	})
 	return lease, err
+}
+
+// registerIOLimit applies a limit to an admitted target and registers its
+// lease. The caller holds the cluster mutex.
+func registerIOLimit(ctx context.Context, c *ceph.Container, target testcontainers.Container, path string, limit IOLimit, engine ioLimitEngine) (*IOLimitLease, error) {
+	token, previous, err := faulthook.Reserve(ctx, c, faulthook.IOLimit, target.GetContainerID())
+	if err != nil {
+		lease, _ := previous.(*IOLimitLease)
+		return lease, overlapError(previous, err)
+	}
+	lease, err := applyIOLimit(ctx, target, path, limit, engine)
+	held := faulthook.Held{}
+	if lease != nil {
+		held = faulthook.Held{Handle: lease, Undo: lease.Restore, Complete: lease.cgroup.isComplete}
+	}
+	_, settleErr := faulthook.Settle(c, token, held)
+	return lease, errors.Join(err, settleErr)
 }
 
 // ioLimitEngine substitutes only Docker and native commands in lifecycle tests.
@@ -150,15 +159,25 @@ func applyIOLimit(ctx context.Context, target testcontainers.Container, path str
 		return nil, err
 	}
 	lease.request.PID, lease.request.Container = lease.cgroup.generation.PID, target.GetContainerID()
-	if err := lease.cgroup.begin(ctx, before.Container.Config.Image); err != nil {
-		if lease.cgroup.helper == nil {
+	if err := lease.apply(ctx, before.Container.Config.Image, limit); err != nil {
+		gone, err := lease.cgroup.abandon(ctx, err)
+		if gone {
 			return nil, err
 		}
 		return lease, err
 	}
+	return lease, nil
+}
+
+// apply starts the helper, admits limit against the baseline and sends it.
+func (lease *IOLimitLease) apply(ctx context.Context, image string, limit IOLimit) error {
+	err := lease.cgroup.begin(ctx, image)
+	if err != nil {
+		return err
+	}
 	lease.baseline, err = lease.run(ctx, lease.request)
 	if err != nil {
-		return lease, err
+		return err
 	}
 	lease.request.Identity = &lease.baseline.Identity
 	lease.request.Resolved = lease.baseline.Device
@@ -172,10 +191,10 @@ func applyIOLimit(ctx context.Context, target testcontainers.Container, path str
 		old, parseErr := strconv.ParseUint(baseline, 10, 64)
 		next, _ := strconv.ParseUint(value, 10, 64)
 		if parseErr != nil || next >= old {
-			return lease, nshelper.InvalidRequest("I/O limit %s must be below its finite baseline", key)
+			return nshelper.InvalidRequest("I/O limit %s must be below its finite baseline", key)
 		}
 	}
-	return lease, lease.cgroup.send(ctx, func(ctx context.Context) error {
+	return lease.cgroup.send(ctx, func(ctx context.Context) error {
 		change := lease.request
 		change.Change = maps.Clone(change.Applied)
 		_, err := lease.run(ctx, change)
@@ -267,26 +286,33 @@ func ioStatus(snapshot iolimit.Snapshot) (IOLimitStatus, error) {
 		if len(fields) == 0 || fields[0] != snapshot.Device {
 			continue
 		}
-		for _, field := range fields[1:] {
-			key, raw, ok := strings.Cut(field, "=")
-			if !ok {
-				return status, fmt.Errorf("invalid io.stat field %q", field)
-			}
-			value, err := strconv.ParseUint(raw, 10, 64)
-			if err != nil {
-				return status, err
-			}
-			switch key {
-			case "rbytes":
-				status.ReadBytes = value
-			case "wbytes":
-				status.WriteBytes = value
-			case "rios":
-				status.ReadOperations = value
-			case "wios":
-				status.WriteOperations = value
-			}
+		if err := ioCounters(fields[1:], map[string]*uint64{"rbytes": &status.ReadBytes, "wbytes": &status.WriteBytes, "rios": &status.ReadOperations, "wios": &status.WriteOperations}); err != nil {
+			return status, err
 		}
 	}
 	return status, nil
+}
+
+// ioCounters reads the counters that wanted names from one device's io.stat
+// fields. Which other fields follow depends on the kernel and its I/O
+// controllers. The kernel leaves out all four while the device has had no I/O.
+func ioCounters(fields []string, wanted map[string]*uint64) error {
+	found := 0
+	for _, field := range fields {
+		key, raw, _ := strings.Cut(field, "=")
+		dest := wanted[key]
+		if dest == nil {
+			continue
+		}
+		value, err := strconv.ParseUint(raw, 10, 64)
+		if err != nil {
+			return fmt.Errorf("invalid io.stat field %q: %w", field, err)
+		}
+		*dest = value
+		found++
+	}
+	if found != 0 && found != len(wanted) {
+		return fmt.Errorf("io.stat reports %d of the %d I/O counters of the device", found, len(wanted))
+	}
+	return nil
 }

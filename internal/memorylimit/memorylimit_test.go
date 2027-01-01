@@ -43,6 +43,17 @@ for raw in invalid + [events + 'high 1\n', 'high 0\nmax 1\noom 0\n']:
     try: parse_events(raw)
     except ValueError: pass
     else: raise AssertionError('accepted invalid events ' + repr(raw))
+import tempfile
+@contextlib.contextmanager
+def guarded(request):
+    with tempfile.TemporaryDirectory() as directory:
+        for name, raw in {'memory.high':'max','memory.max':'max','memory.swap.max':'0','memory.current':'1','memory.events.local':events,'memory.pressure':''}.items():
+            pathlib.Path(directory, name).write_text(raw)
+        fd = os.open(directory, os.O_RDONLY)
+        try: yield dict(pid=1, start='1', path='/', inode=os.stat(directory).st_ino), directory, fd
+        finally: os.close(fd)
+def identity(pid, container): return dict(pid=1, start='1', path='/')
+assert operate(dict(pid=1, container='target'))['page_size'] == os.sysconf('SC_PAGE_SIZE')
 `
 	data, _ := json.Marshal(code)
 	out, err := exec.CommandContext(t.Context(), python, "-I", "-c", "exec(compile("+string(data)+",'<control>','exec'),{'__name__':'test'})").CombinedOutput()
@@ -73,13 +84,13 @@ func TestMemoryParseSeparatesRefusalFromUnknown(t *testing.T) {
 }
 
 func TestMemoryParseRejectsIncompleteNativeEvidence(t *testing.T) {
-	good := Snapshot{Identity: cgrouplimit.Identity{PID: 1, Start: "1", Path: "/docker/target", Inode: 2}, Limits: map[string]string{"memory.high": "max", "memory.max": "1024"}, Swap: "0", Events: map[string]uint64{"high": 0, "max": 0, "oom": 0, "oom_kill": 0}}
+	good := Snapshot{PageSize: 4096, Identity: cgrouplimit.Identity{PID: 1, Start: "1", Path: "/docker/target", Inode: 2}, Limits: map[string]string{"memory.high": "max", "memory.max": "1024"}, Swap: "0", Events: map[string]uint64{"high": 0, "max": 0, "oom": 0, "oom_kill": 0}}
 	data, _ := json.Marshal(good)
 	if _, err := Parse(data); err != nil {
 		t.Fatal(err)
 	}
 	var fields map[string]any
-	for _, name := range []string{"identity", "limits", "swap", "current", "events", "pressure"} {
+	for _, name := range []string{"identity", "limits", "swap", "current", "events", "pressure", "page_size"} {
 		if err := json.Unmarshal(data, &fields); err != nil {
 			t.Fatal(err)
 		}

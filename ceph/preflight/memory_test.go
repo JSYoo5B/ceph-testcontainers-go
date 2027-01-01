@@ -13,7 +13,7 @@ import (
 )
 
 func TestMemoryLimitProbeClassificationAndCleanup(t *testing.T) {
-	observed, _ := json.Marshal(memorylimit.Snapshot{Identity: cgrouplimit.Identity{PID: 1, Start: "1", Path: "/docker/owned", Inode: 2}, Swap: "max", Events: map[string]uint64{"high": 0, "max": 0, "oom": 0, "oom_kill": 0}, Limits: map[string]string{"memory.high": "max", "memory.max": "max"}})
+	observed, _ := json.Marshal(memorylimit.Snapshot{PageSize: 4096, Identity: cgrouplimit.Identity{PID: 1, Start: "1", Path: "/docker/owned", Inode: 2}, Swap: "max", Events: map[string]uint64{"high": 0, "max": 0, "oom": 0, "oom_kill": 0}, Limits: map[string]string{"memory.high": "max", "memory.max": "max"}})
 	for _, tc := range []struct {
 		name      string
 		data      []byte
