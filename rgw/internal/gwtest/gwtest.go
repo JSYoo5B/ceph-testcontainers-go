@@ -9,10 +9,11 @@ package gwtest
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"fmt"
 	"io"
-
+	"slices"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
@@ -22,6 +23,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/internal/gwbase"
 	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/testcontainers/testcontainers-go"
+	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
 
 // Argv strips the process supervisor of a radosgw-admin call, so a fake sees
@@ -113,15 +115,46 @@ type Gateway struct {
 	Container testcontainers.Container
 	// Registered is the registry that Core reads, in name order.
 	Registered []*gwbase.Core
+	// Release is what the gateway's radosgw --version reports; the command
+	// fails when it is empty. ReleaseReads counts those reads.
+	Release      string
+	ReleaseReads int
+}
+
+// releasedContainer answers the release read of its gateway and passes every
+// other command to the gateway container, so that the container's own record
+// holds only the operation's commands.
+type releasedContainer struct {
+	testcontainers.Container
+	gateway *Gateway
+}
+
+func (c *releasedContainer) Exec(ctx context.Context, args []string, opts ...tcexec.ProcessOption) (int, io.Reader, error) {
+	if slices.Equal(args, []string{"radosgw", "--version"}) {
+		c.gateway.ReleaseReads++
+		if c.gateway.Release == "" {
+			return 1, Stream(true, []byte("no version\n")), nil
+		}
+		return 0, VersionReply(c.gateway.Release), nil
+	}
+	return c.Container.Exec(ctx, args, opts...)
+}
+
+// VersionReply is the output of a Ceph program's --version for release.
+//
+//testdouble:shared-double
+func VersionReply(release string) io.Reader {
+	return Stream(false, []byte("ceph version "+release+" (0000000000000000000000000000000000000000) stable\n"))
 }
 
 // NewGateway returns the registered gateway "default" whose container is ctr,
 // of a synthetic cluster whose control container is control and whose
-// startup timeout is one minute.
+// startup timeout is one minute. The gateway runs Ceph 20.2.6.
 //
 //testdouble:shared-double
 func NewGateway(ctr, control testcontainers.Container) *Gateway {
-	g := &Gateway{Cluster: Cluster(control, testhelper.TestConfig{StartupTimeout: time.Minute}, map[string]testcontainers.Container{"rgw": ctr}), Container: ctr}
+	g := &Gateway{Cluster: Cluster(control, testhelper.TestConfig{StartupTimeout: time.Minute}, nil), Release: "20.2.6"}
+	g.Replace(ctr)
 	g.Core = gwbase.NewCore(gwbase.Params{Cluster: g.Cluster, Name: "default", Port: 7480, Container: &g.Container,
 		Gateways: func() []*gwbase.Core { return g.Registered }})
 	g.Registered = []*gwbase.Core{g.Core}
@@ -132,8 +165,8 @@ func NewGateway(ctr, control testcontainers.Container) *Gateway {
 //
 //testdouble:shared-double
 func (g *Gateway) Replace(ctr testcontainers.Container) {
-	g.Container = ctr
-	testhelper.TestRecordService(g.Cluster, "rgw", ctr)
+	g.Container = &releasedContainer{Container: ctr, gateway: g}
+	testhelper.TestRecordService(g.Cluster, "rgw", g.Container)
 }
 
 // Foreign returns the core of a gateway "default" of another synthetic cluster

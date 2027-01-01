@@ -38,7 +38,7 @@ func (c *Container) observationSession(ctx context.Context, subject string) (obs
 		return observationSession{}, err
 	}
 	if control == nil {
-		return observationSession{}, clientOperationError(ctx, "ceph control container is unavailable", nil)
+		return observationSession{}, clientOperationError(ctx, "ceph control container is unavailable", errControlUnavailable)
 	}
 	fsid, err := c.originalFSID(ctx)
 	if err != nil {

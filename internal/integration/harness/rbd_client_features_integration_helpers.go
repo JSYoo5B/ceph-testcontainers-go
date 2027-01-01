@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
@@ -77,7 +79,7 @@ func NewRBDClientFeatures(t *testing.T, ctx context.Context, opts ...testcontain
 	}
 	client, err := testcontainers.Run(ctx, NativeClientImage(t, image), identity.WithIdentity(),
 		ceph.WithIdleEntrypoint(),
-		testcontainers.WithWaitStrategy(wait.ForExec([]string{"python3", "-c", "import rados, rbd"})))
+		clusterutil.WaitReady(servicehook.StartupTimeout(cluster), wait.ForExec([]string{"python3", "-c", "import rados, rbd"})))
 	if client != nil {
 		testcontainers.CleanupContainer(t, client)
 	}

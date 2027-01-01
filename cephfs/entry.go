@@ -27,9 +27,11 @@ var errMDSUnavailable = servicehook.Invalid(errors.New("original owned MDS creat
 // OSD placement is validated before mutations. Existing filesystems are
 // rejected instead of modified. Creating a second filesystem enables Ceph's
 // global enable_multiple flag; the existing filesystem and its configuration
-// are preserved. On Quincy and Reef 18.2.0 to 18.2.2 a second filesystem
-// returns ceph.ErrUnsupported before pool creation because the MON cannot
-// isolate standbys.
+// are preserved. With a MON of Quincy or Reef 18.2.0 to 18.2.2 in quorum, a
+// second filesystem returns ceph.ErrUnsupported before pool creation because
+// that MON cannot isolate standbys. Start reads the releases of the MONs in
+// quorum, and the oldest one decides, also after the MONs were replaced with
+// another release.
 //
 // Customizers apply to each MDS and must preserve its identity, config, keyring,
 // entrypoint and networking. A non-nil result with an error identifies attempted

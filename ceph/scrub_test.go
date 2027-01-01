@@ -2,6 +2,7 @@ package ceph
 
 import (
 	"context"
+	"errors"
 	"io"
 	"reflect"
 	"slices"
@@ -57,6 +58,8 @@ type scrubbingFixture struct {
 	*poolFixtureContainer
 	reports []string
 	reads   int
+	// onScrub runs after a scrub request.
+	onScrub func()
 }
 
 func (ctr *scrubbingFixture) Exec(ctx context.Context, args []string, opts ...tcexec.ProcessOption) (int, io.Reader, error) {
@@ -64,6 +67,9 @@ func (ctr *scrubbingFixture) Exec(ctx context.Context, args []string, opts ...tc
 		report := ctr.reports[min(ctr.reads, len(ctr.reports)-1)]
 		ctr.Output["pg ls-by-pool fixture --format json"] = `{"pg_ready":true,"pg_stats":[` + report + `]}`
 		ctr.reads++
+	}
+	if slices.Contains(args, "deep-scrub") && ctr.onScrub != nil {
+		defer ctr.onScrub()
 	}
 	return ctr.poolFixtureContainer.Exec(ctx, args, opts...)
 }
@@ -131,5 +137,48 @@ func TestDeepScrubResolvesANonCanonicalPGID(t *testing.T) {
 		if want := []string{"pg deep-scrub 7.0"}; !slices.Equal(scrubCommands(ctr.poolFixtureContainer), want) {
 			t.Fatalf("DeepScrubPG(%q) ran %v", pgid, scrubCommands(ctr.poolFixtureContainer))
 		}
+	}
+}
+
+func TestScrubWaitEndsWhenThePGCannotReturn(t *testing.T) {
+	clean := scrubReport("active+clean", "03")
+	for _, tc := range []struct {
+		name   string
+		change func(*Container, *poolFixtureContainer)
+	}{
+		{"pool removed", func(_ *Container, ctr *poolFixtureContainer) { ctr.Output["osd pool ls detail --format json"] = `[]` }},
+		{"PG merged away", func(_ *Container, ctr *poolFixtureContainer) {
+			listing := ctr.Output["osd pool ls detail --format json"]
+			ctr.Output["osd pool ls detail --format json"] = strings.Replace(listing, `"pg_num":8`, `"pg_num":1`, 1)
+		}},
+		{"cluster terminated", func(c *Container, _ *poolFixtureContainer) { c.closed = true }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pg := strings.Replace(clean, `"7.0"`, `"7.5"`, 1)
+			ctr := &scrubbingFixture{poolFixtureContainer: scrubFixture(), reports: []string{pg, ""}}
+			cluster := poolFixtureCluster(ctr, 2)
+			cluster.settings.startupTimeout = time.Minute
+			ctr.onScrub = func() { tc.change(cluster, ctr.poolFixtureContainer) }
+			started := time.Now()
+			err := cluster.DeepScrubPG(t.Context(), "7.5")
+			if !errors.Is(err, ErrInvalidRequest) || errors.Is(err, context.DeadlineExceeded) || ctr.reads > 2 {
+				t.Fatalf("after %d reads and %v: %v", ctr.reads, time.Since(started), err)
+			}
+		})
+	}
+}
+
+func TestScrubWaitRetriesAnIncompleteReport(t *testing.T) {
+	ctr := &scrubbingFixture{poolFixtureContainer: scrubFixture(), reports: []string{
+		scrubReport("active+clean", "03"), "", `{"pgid":"broken"}`, scrubReport("active+clean", "10"),
+	}}
+	cluster := poolFixtureCluster(ctr, 2)
+	cluster.settings.startupTimeout = time.Minute
+	if err := cluster.DeepScrubPG(t.Context(), "7.0"); err != nil || ctr.reads != 4 {
+		t.Fatalf("reads=%d %v", ctr.reads, err)
+	}
+	ctr = &scrubbingFixture{poolFixtureContainer: scrubFixture(), reports: []string{""}}
+	if err := poolFixtureCluster(ctr, 2).DeepScrubPG(t.Context(), "7.0"); !errors.Is(err, ErrInvalidRequest) || len(scrubCommands(ctr.poolFixtureContainer)) != 0 {
+		t.Fatalf("a PG missing before the request: %v", err)
 	}
 }

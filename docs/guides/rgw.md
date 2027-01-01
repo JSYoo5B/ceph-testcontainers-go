@@ -53,8 +53,9 @@ go get github.com/JSYoo5B/ceph-testcontainers-go/rgw
    To pin both overrides to a previously observed instance, pass
    `stats.Identity` from `BucketStats` to `OverrideBucketRateLimit` and
    `OverrideBucketQuota`. The name form binds at the time of the call.
-   On Squid the user scope returns `ceph.ErrUnsupported`, because a Squid gateway never
+   Through a Squid gateway the user scope returns `ceph.ErrUnsupported`, because the gateway never
    applies a user's policy to requests its S3 keys sign.
+   The gateway's own release decides, also when `WithRGWImage` gives it another one than the cluster.
    On Umbrella, `ratelimit get` can return `ENOENT` for both a missing user and one without a policy.
    `OverrideRateLimit` treats the policy as unset only after verifying the owned user's identity and the absence of a policy in its metadata.
    For an unset prior policy, `Restore` writes the disabled default with zero budgets because `radosgw-admin` cannot delete a stored policy.

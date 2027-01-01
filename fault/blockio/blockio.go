@@ -196,6 +196,15 @@ func (p Profile) table(sectors int64, lower string) (string, error) {
 //
 //purpose:construction
 func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustomizer) (*Container, error) {
+	return runWithDocker(ctx, img, func(ctx context.Context) (*testcontainers.DockerClient, error) {
+		return testcontainers.NewDockerClientWithOpts(ctx)
+	}, opts)
+}
+
+// runWithDocker is Run with the constructor of the Docker client.
+//
+//testdouble:dependency-port
+func runWithDocker(ctx context.Context, img string, connect func(context.Context) (*testcontainers.DockerClient, error), opts []testcontainers.ContainerCustomizer) (*Container, error) {
 	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
@@ -209,9 +218,9 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 		return nil, err
 	}
 	b := &Container{name: "tcblk-" + uuid.NewString(), size: cfg.Size}
-	b.docker, err = testcontainers.NewDockerClientWithOpts(ctx)
+	b.docker, err = connect(ctx)
 	if err != nil {
-		return b, err
+		return b, faulthook.ClassifyDocker(ctx, err)
 	}
 	request := testcontainers.GenericContainerRequest{ContainerRequest: keeperRequest(img, b.name, cfg.Size), Started: true}
 	for _, opt := range opts {

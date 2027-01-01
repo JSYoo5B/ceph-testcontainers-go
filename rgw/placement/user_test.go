@@ -160,10 +160,10 @@ func TestRGWUserPlacementRejectsOwnershipScopePoolMappingAndKeyChanges(t *testin
 			g, f, p, user := newRGWUserPlacementFixture(t)
 			check.edit(g, f, p, user)
 			err := setUserDefault(t.Context(), p, user, UserDefault{StorageClass: "STANDARD_IA", Tags: []string{"writer"}})
-			if err == nil {
-				t.Fatal("changed resource accepted")
+			if !errors.Is(err, ceph.ErrInvalidRequest) {
+				t.Fatalf("changed resource: %v", err)
 			}
-			if check.invalid && (!errors.Is(err, ceph.ErrInvalidRequest) || len(f.Calls) != 0) {
+			if check.invalid && len(f.Calls) != 0 {
 				t.Fatalf("refusal %v after %d native commands", err, len(f.Calls))
 			}
 			for _, args := range f.Calls {

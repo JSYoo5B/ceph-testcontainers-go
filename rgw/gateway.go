@@ -14,6 +14,7 @@ import (
 	"unicode"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/naming"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
@@ -198,6 +199,8 @@ func normalizeRGWConfig(config Config) (Config, error) {
 func rgwServiceName(config Config) string { return gwbase.ServiceName(config.Name) }
 
 func namedDaemonOptions(c *ceph.Container, facts ceph.ClusterFacts, port, tlsPort int, config Config, listener *tlsListener) []testcontainers.ContainerCustomizer {
+	// The HTTP and the TLS wait share one startup timeout.
+	timeout := servicehook.StartupTimeout(c)
 	opts := []testcontainers.ContainerCustomizer{
 		testcontainers.WithEntrypoint("/bin/sh", "/tc/rgw.sh"),
 		testcontainers.WithCmd(),
@@ -221,11 +224,10 @@ func namedDaemonOptions(c *ceph.Container, facts ceph.ClusterFacts, port, tlsPor
 			opts = append(opts, testcontainers.WithExposedPorts("7481/tcp"))
 		}
 		opts = append(opts, testcontainers.WithExposedPorts("7480/tcp"),
-			testcontainers.WithWaitStrategy(wait.ForHTTP("/").WithPort("7480/tcp").
-				WithStatusCodeMatcher(func(status int) bool { return status == http.StatusOK || status == http.StatusForbidden }).
-				WithStartupTimeout(servicehook.StartupTimeout(c))))
+			clusterutil.WaitReady(timeout, wait.ForHTTP("/").WithPort("7480/tcp").
+				WithStatusCodeMatcher(func(status int) bool { return status == http.StatusOK || status == http.StatusForbidden })))
 		if config.TLS != nil {
-			opts = append(opts, testcontainers.WithAdditionalWaitStrategy(tlsReadiness(c, facts, tlsPort, listener)))
+			opts = append(opts, clusterutil.AlsoWaitReady(timeout, tlsReadiness(c, facts, tlsPort, listener)))
 		}
 		return opts
 	}
@@ -235,11 +237,11 @@ func namedDaemonOptions(c *ceph.Container, facts ceph.ClusterFacts, port, tlsPor
 	// used by its bootstrap scripts.
 	opts = append(opts,
 		testcontainers.WithEnv(map[string]string{"CEPH_RGW_ENDPOINT": endpoint}),
-		testcontainers.WithWaitStrategy(hostReadiness(c, port, endpoint)),
+		clusterutil.WaitReady(timeout, hostReadiness(c, port, endpoint)),
 	)
 	if config.TLS != nil {
 		opts = append(opts, testcontainers.WithEnv(map[string]string{"CEPH_RGW_TLS_ENDPOINT": net.JoinHostPort(facts.PublicAddress, strconv.Itoa(tlsPort))}),
-			testcontainers.WithAdditionalWaitStrategy(tlsReadiness(c, facts, tlsPort, listener)))
+			clusterutil.AlsoWaitReady(timeout, tlsReadiness(c, facts, tlsPort, listener)))
 	}
 	return opts
 }

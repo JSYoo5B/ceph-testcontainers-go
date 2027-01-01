@@ -1,6 +1,8 @@
 package cephfs
 
 import (
+	"context"
+
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/fsbase"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/mdsmap"
 )
@@ -18,12 +20,20 @@ func mdsMapNative(native *fsbase.NativeIdentity) *mdsmap.Native {
 	return &mdsmap.Native{ID: native.ID, MetadataPool: native.MetadataPool}
 }
 
-func (f mdsFleet) nativePolicy(identity *fsbase.NativeIdentity) *mdsmap.Native {
+// nativePolicy is the identity that the FSMap data is compared with. A map
+// without the isolation flag is complete only when the MONs do not know the
+// flag, so only such a map needs their release.
+func (f mdsFleet) nativePolicy(ctx context.Context, identity *fsbase.NativeIdentity, data []byte) (*mdsmap.Native, error) {
 	n := mdsMapNative(identity)
-	if n != nil {
-		n.SingleFSOnly = singleFSOnly(f.core.Cluster())
+	if n == nil || !mdsmap.LacksStandbyIsolation(data, f.core.Name()) {
+		return n, nil
 	}
-	return n
+	monitors, err := fsbase.ReadMonitorRelease(ctx, f.core.Cluster())
+	if err != nil {
+		return nil, err
+	}
+	n.SingleFSOnly = singleFSOnly(monitors.String())
+	return n, nil
 }
 
 // mdsMapPools is the plain form of a pool identity read; nil stays nil.

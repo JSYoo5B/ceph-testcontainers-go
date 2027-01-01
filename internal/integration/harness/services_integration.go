@@ -14,6 +14,8 @@ import (
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusteraccess"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
 	"github.com/testcontainers/testcontainers-go"
@@ -158,7 +160,7 @@ func NewServiceClusterRun(t *testing.T, run ClusterRun, image string, opts ...te
 	}
 	client, err := testcontainers.Run(t.Context(), clientImage, cluster.WithClient(),
 		ceph.WithIdleEntrypoint(),
-		testcontainers.WithWaitStrategy(wait.ForExec([]string{"ceph", "--connect-timeout", "5", "status"})),
+		clusterutil.WaitReady(servicehook.StartupTimeout(cluster), wait.ForExec([]string{"ceph", "--connect-timeout", "5", "status"})),
 	)
 	if client != nil {
 		testcontainers.CleanupContainer(t, client)

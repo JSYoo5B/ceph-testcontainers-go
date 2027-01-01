@@ -74,6 +74,9 @@ func monitorQuorumCommand(ctx context.Context, control testcontainers.Container,
 	if processLimit <= 0 || processLimit > monitorQuorumProcessTimeout {
 		return nil, errors.New("invalid monitor quorum process limit")
 	}
+	if err := admitControl(ctx, control); err != nil {
+		return nil, err
+	}
 	// The CLI's connection timeout does not bound command discovery, execution
 	// or shutdown, so the read runs under the supervisor.
 	result, err := supervised.Command(ctx, control, "monitor quorum", processLimit, monitorQuorumStdoutLimit, monitorQuorumStderrLimit,

@@ -17,7 +17,8 @@ var controller string
 
 var controlScript = cgrouplimit.Guard + controller
 
-// Snapshot is one native reading of the selected cgroup.
+// Snapshot is one native reading of the selected cgroup and the page size of
+// the kernel that it ran on.
 type Snapshot struct {
 	Identity    cgrouplimit.Identity `json:"identity"`
 	Limits      map[string]string    `json:"limits"`
@@ -25,6 +26,7 @@ type Snapshot struct {
 	Current     uint64               `json:"current"`
 	Events      map[string]uint64    `json:"events"`
 	Pressure    string               `json:"pressure"`
+	PageSize    uint64               `json:"page_size"`
 	Refused     string               `json:"refused"`
 	Unavailable string               `json:"unavailable"`
 	Error       string               `json:"error"`
@@ -96,13 +98,16 @@ func Parse(data []byte) (Snapshot, error) {
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return snapshot, err
 	}
-	for _, name := range []string{"identity", "limits", "swap", "current", "events", "pressure"} {
+	for _, name := range []string{"identity", "limits", "swap", "current", "events", "pressure", "page_size"} {
 		if len(fields[name]) == 0 || string(fields[name]) == "null" {
 			return snapshot, errors.New("incomplete memory controller observation")
 		}
 	}
 	if snapshot.Identity.PID <= 0 || snapshot.Identity.Inode == 0 || snapshot.Identity.Start == "" || snapshot.Identity.Path == "" || len(snapshot.Limits) != 2 {
 		return snapshot, errors.New("incomplete memory controller identity or limits")
+	}
+	if snapshot.PageSize == 0 {
+		return snapshot, errors.New("invalid kernel page size")
 	}
 	for _, raw := range []string{snapshot.Limits["memory.high"], snapshot.Limits["memory.max"], snapshot.Swap} {
 		if raw == "max" {

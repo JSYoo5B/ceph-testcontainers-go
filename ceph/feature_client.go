@@ -5,29 +5,24 @@ import (
 	"fmt"
 
 	"github.com/testcontainers/testcontainers-go"
-	"github.com/testcontainers/testcontainers-go/wait"
 )
 
 // featureClient starts and returns the cluster's feature client: the
 // container of the client image that runs the commands the essential image
 // lacks. It owns the feature-client state (Container.toolkit, see
 // featureClientState), bound once by its constructor, and binds it to what
-// the startup reads: the native-command state, the run directory, the
-// settings, the startup identity, the command transport, the admin client
-// customizer and the cluster facts. Its startup lock is taken after
-// Container.mu where a caller holds both; see featureClientState.
+// the startup reads: the native-command state, the settings, the command
+// transport, the recipe of an admin CLI container and the cluster facts. Its
+// startup lock is taken after Container.mu where a caller holds both; see
+// featureClientState.
 type featureClient struct {
-	toolkit     *featureClientState
-	native      *nativeCommands
-	runDir      *runDirState
-	settings    options
-	startup     *startupIdentity
-	conn        cephConn
-	adminClient func(...ClientContainerOptions) testcontainers.CustomizeRequestOption
-	// quorumMember places the client in the quorum zone of a cluster with
-	// zones.
-	quorumMember func(name string) testcontainers.CustomizeRequestOption
-	facts        func() ClusterFacts
+	toolkit  *featureClientState
+	native   *nativeCommands
+	settings options
+	conn     cephConn
+	// adminCLIOptions is the recipe of a container that runs the admin CLI.
+	adminCLIOptions func(member string) []testcontainers.ContainerCustomizer
+	facts           func() ClusterFacts
 }
 
 // featureClient returns the feature client of the cluster. A nil cluster
@@ -37,8 +32,8 @@ func (c *Container) featureClient() featureClient {
 		return featureClient{}
 	}
 	return featureClient{
-		toolkit: &c.toolkit, native: &c.native, runDir: &c.runDir, settings: c.settings, startup: &c.startup,
-		conn: c.conn(), adminClient: c.adminClient, quorumMember: c.quorumMember, facts: c.staticFacts,
+		toolkit: &c.toolkit, native: &c.native, settings: c.settings,
+		conn: c.conn(), adminCLIOptions: c.adminCLIOptions, facts: c.staticFacts,
 	}
 }
 
@@ -80,10 +75,7 @@ func (f featureClient) startedContainer(ctx context.Context) (testcontainers.Con
 		}
 	}
 	f.toolkit.markAttempted()
-	ctr, err := runContainer(ctx, images.Client, append([]testcontainers.ContainerCustomizer{
-		f.adminClient(), f.quorumMember("client"), f.startup.ownedLabel(), WithIdleEntrypoint(),
-		testcontainers.WithWaitStrategy(wait.ForExec([]string{"ceph", "--connect-timeout", "5", "status"})),
-	}, f.runDir.mounts()...)...)
+	ctr, err := runContainer(ctx, images.Client, f.adminCLIOptions("client")...)
 	f.toolkit.publish(ctr)
 	if err == nil && ctr != nil {
 		output, versionErr := command(ctx, ctr, "ceph", "--version")

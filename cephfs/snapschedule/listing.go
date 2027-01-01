@@ -121,7 +121,7 @@ func (l *Lease) soleStatus(ctx context.Context) (Status, error) {
 		return Status{}, l.listingRefused(fmt.Errorf("the module no longer lists the lease's schedule, added %s", l.added))
 	}
 	for _, other := range listed {
-		if other.Schedule != l.owned.repeat {
+		if other.stored != l.owned.stored {
 			return Status{}, l.listingRefused(fmt.Errorf("the directory also has the schedule %s starting %s, which shares its snapshots and retention", other.Schedule, other.start))
 		}
 	}

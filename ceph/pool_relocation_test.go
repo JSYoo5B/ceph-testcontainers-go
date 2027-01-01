@@ -140,6 +140,23 @@ func TestWaitForPoolPGCountRequiresEveryNativeCounter(t *testing.T) {
 	}
 }
 
+// A pool with the largest count that SetPGCount accepts has a report far
+// above the limit of Pool.PGs.
+func TestWaitForPoolPGCountReadsTheLargestReport(t *testing.T) {
+	const count = 65536
+	ctr := &progressingPoolFixture{poolFixtureContainer: relocationFixture(), listings: []string{
+		pgProgressListing("7", "65536", "65536", "65536", "65536", "65536"),
+	}, reported: []int{count}}
+	cluster := poolFixtureCluster(ctr, 3)
+	cluster.settings.startupTimeout = time.Minute
+	if err := poolHandle(t, t.Context(), cluster, "fixture").WaitForPGCount(t.Context(), count); err != nil || ctr.reads > 2 {
+		t.Fatalf("reads=%d %v", ctr.reads, err)
+	}
+	if size := len(ctr.Output["pg ls-by-pool fixture --format json"]); size <= 4<<20 {
+		t.Fatalf("the report has only %d bytes", size)
+	}
+}
+
 func TestPoolStatusReportsPGProgress(t *testing.T) {
 	ctr := relocationFixture()
 	ctr.Output["osd pool ls detail --format json"] = pgProgressListing("7", "12", "16", "12", "10", "16")

@@ -14,7 +14,6 @@ import (
 	"strings"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/naming"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
@@ -292,7 +291,7 @@ func admitCreation(ctx context.Context, g *gwbase.Core, config Config) (gwbase.N
 	}
 	inlineOption := bytes.Contains(usage, []byte("--placement-inline-data"))
 	if !inlineOption && !*config.InlineData {
-		return gwbase.NativeScope{}, nil, false, inlineDataUnsupported(g.Cluster())
+		return gwbase.NativeScope{}, nil, false, inlineDataUnsupported(ctx, g)
 	}
 	return scope, group, inlineOption, nil
 }
@@ -310,14 +309,13 @@ func lacksInlineData(zone map[string]any) bool {
 	})
 }
 
-func inlineDataUnsupported(cluster *ceph.Container) error {
-	facts, err := ceph.FactsOf(cluster)
+func inlineDataUnsupported(ctx context.Context, g *gwbase.Core) error {
+	release, err := g.Release(ctx)
 	if err != nil {
 		return err
 	}
-	return &ceph.OperationError{Kind: ceph.ErrUnsupported, Target: "cluster", Version: facts.CephVersion,
-		Capability: "RGW placement inline data",
-		Err:        errors.New("this Ceph release has no inline data setting (radosgw-admin lacks --placement-inline-data) and always inlines object data")}
+	return g.Lacks(ceph.ErrUnsupported, release, "RGW placement inline data",
+		errors.New("this Ceph release has no inline data setting (radosgw-admin lacks --placement-inline-data) and always inlines object data"))
 }
 
 // placementPoolIDs records the native ID of every pool the policy names, so a
@@ -395,7 +393,9 @@ func confirm(ctx context.Context, g *gwbase.Core, p *Placement, before map[strin
 		return errors.New("RGW default placement changed during policy creation")
 	}
 	if _, err := snapshot(p, p.group, p.zone); err != nil {
-		return err
+		// A readback that differs after the creation leaves its outcome
+		// unknown, so it is not a refusal.
+		return errors.New(err.Error())
 	}
 	p.confirmed = true
 	return nil
@@ -405,7 +405,8 @@ func confirm(ctx context.Context, g *gwbase.Core, p *Placement, before map[strin
 // the first running registered gateway, by name, in the scope of the gateway that
 // created it. Incomplete or changed mappings return an error; use Gateway.Admin
 // for detailed partial inspection. It does not claim a running gateway reloaded
-// this configuration.
+// this configuration. A policy that changed outside the fixture is
+// ceph.ErrInvalidRequest.
 //
 //purpose:observation
 func (p *Placement) Status(ctx context.Context) (State, error) {
@@ -488,8 +489,14 @@ type periodWriters map[string]*ceph.NativeCommandUnstoppedError
 
 func (w periodWriters) run(ctx context.Context, g *gwbase.Core, scope gwbase.NativeScope, operation string) ([]byte, error) {
 	// Quincy resolves every listed zonegroup to the pinned ID during update.
-	if operation == "update" && multicluster.CephBefore(g.Cluster(), 18) {
-		scope.GroupID = ""
+	if operation == "update" {
+		release, err := g.Release(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if release.Before(18) {
+			scope.GroupID = ""
+		}
 	}
 	args := []string{"period", operation}
 	if operation == "commit" && scope.Realm != "" {
@@ -653,7 +660,9 @@ func currentPeriodIn(ctx context.Context, g *gwbase.Core, target testcontainers.
 // mapping and, for a realm, the published target. An unconfirmed stop of the
 // still-running original generation must settle before a retry can restart it.
 // Resolve S3Endpoint again
-// because Docker may assign a new mapped host port.
+// because Docker may assign a new mapped host port. A mapping that changed
+// outside the fixture, or a local committed period without the target or the
+// zone, is ceph.ErrInvalidRequest. An incomplete native reply has no category.
 //
 //purpose:construction,condition
 func (p *Placement) Reload(ctx context.Context, g *rgw.Gateway) error {
@@ -684,34 +693,90 @@ func reload(ctx context.Context, g *gwbase.Core, p *Placement) error {
 	return p.restart(ctx, g, wanted)
 }
 
+// difference reports native state that differs from the placement's policy. It
+// is a refusal only when the native reply is complete: a missing or malformed
+// field does not show a change.
+func difference(complete bool, text string) error {
+	if !complete {
+		return errors.New(text)
+	}
+	return servicehook.Invalid(errors.New(text))
+}
+
 func committedTarget(period map[string]any, p *Placement) error {
-	id, ok := period["id"].(string)
-	if !ok || id == "" || strings.HasSuffix(id, ":staging") {
-		return errors.New("RGW placement requires a locally committed period")
+	id, _ := period["id"].(string)
+	if id == "" || strings.HasSuffix(id, ":staging") {
+		return difference(id != "", "RGW placement requires a locally committed period")
 	}
 	if period["realm_id"] != p.scope.RealmID {
-		return errors.New("RGW committed placement period belongs to another realm")
+		realm, _ := period["realm_id"].(string)
+		return difference(realm != "", "RGW committed placement period belongs to another realm")
 	}
 	periodMap, _ := period["period_map"].(map[string]any)
-	groups, _ := periodMap["zonegroups"].([]any)
-	for _, value := range groups {
-		group, ok := value.(map[string]any)
-		if !ok || group["id"] != p.scope.GroupID || group["realm_id"] != p.scope.RealmID {
+	groups, readable := namedMembers(periodMap["zonegroups"], "id", "realm_id")
+	for _, group := range groups {
+		if group["id"] != p.scope.GroupID || group["realm_id"] != p.scope.RealmID {
 			continue
 		}
-		if !reflect.DeepEqual(groupTarget(group, p.config.Name), groupTarget(p.group, p.config.Name)) {
-			return errors.New("RGW placement target is not published in the local committed period")
+		if target := groupTarget(group, p.config.Name); !reflect.DeepEqual(target, groupTarget(p.group, p.config.Name)) {
+			_, readable := namedMembers(group["placement_targets"], "name")
+			return difference(readable && (target == nil || readableTarget(target)), "RGW placement target is not published in the local committed period")
 		}
-		zones, _ := group["zones"].([]any)
-		for _, value := range zones {
-			zone, ok := value.(map[string]any)
-			if ok && zone["id"] == p.scope.ZoneID {
+		zones, readable := namedMembers(group["zones"], "id")
+		for _, zone := range zones {
+			if zone["id"] == p.scope.ZoneID {
 				return nil
 			}
 		}
-		return errors.New("RGW owned placement zone is absent from the local committed period")
+		return difference(readable, "RGW owned placement zone is absent from the local committed period")
 	}
-	return errors.New("RGW owned placement zonegroup is absent from the local committed period")
+	return difference(readable, "RGW owned placement zonegroup is absent from the local committed period")
+}
+
+// namedMembers returns the objects of a native list. It reports whether value
+// is a list in which every member is an object with a nonempty text in each of
+// keys: only such a list shows that a member is absent.
+func namedMembers(value any, keys ...string) ([]map[string]any, bool) {
+	values, readable := value.([]any)
+	var members []map[string]any
+	for _, value := range values {
+		member, ok := value.(map[string]any)
+		if !ok {
+			readable = false
+			continue
+		}
+		for _, key := range keys {
+			if text, _ := member[key].(string); text == "" {
+				readable = false
+			}
+		}
+		members = append(members, member)
+	}
+	return members, readable
+}
+
+// readableTarget reports whether a zonegroup target has the tags and storage
+// classes that a comparison needs.
+func readableTarget(target map[string]any) bool {
+	_, err := nativeTags(target["tags"])
+	_, ok := textMembers(target["storage_classes"])
+	return err == nil && ok
+}
+
+// textMembers returns a native list of nonempty texts, or false for anything
+// else.
+func textMembers(value any) ([]string, bool) {
+	values, ok := value.([]any)
+	if !ok {
+		return nil, false
+	}
+	texts := make([]string, len(values))
+	for i, value := range values {
+		if texts[i], _ = value.(string); texts[i] == "" {
+			return nil, false
+		}
+	}
+	return texts, true
 }
 
 // errStartupScope refuses a restart that would load another scope than the one
@@ -912,18 +977,20 @@ func snapshot(p *Placement, group, zone map[string]any) (State, error) {
 	}
 	tags, err := nativeTags(target["tags"])
 	if err != nil || !slices.Equal(tags, p.config.Tags) {
-		return State{}, errors.New("RGW placement target tags differ from its creation policy")
+		return State{}, difference(err == nil, "RGW placement target tags differ from its creation policy")
 	}
 	classes, ok := mapping["storage_classes"].(map[string]any)
 	if !ok {
 		return State{}, errors.New("RGW placement storage classes are missing")
 	}
-	listed, ok := target["storage_classes"].([]any)
+	listed, ok := textMembers(target["storage_classes"])
 	if !ok || len(listed) != len(p.config.StorageClasses) || len(classes) != len(p.config.StorageClasses) {
-		return State{}, errors.New("RGW placement storage class set differs from its creation policy")
+		return State{}, difference(ok, "RGW placement storage class set differs from its creation policy")
 	}
 	if mapping["index_pool"] != p.config.IndexPool || mapping["data_extra_pool"] != p.config.DataExtraPool {
-		return State{}, errors.New("RGW placement metadata pools changed")
+		_, index := mapping["index_pool"].(string)
+		_, extra := mapping["data_extra_pool"].(string)
+		return State{}, difference(index && extra, "RGW placement metadata pools changed")
 	}
 	inline := true
 	if p.config.InlineData != nil {
@@ -936,12 +1003,14 @@ func snapshot(p *Placement, group, zone map[string]any) (State, error) {
 		got = true
 	}
 	if got != inline && got != strconv.FormatBool(inline) {
-		return State{}, errors.New("RGW placement inline data policy changed")
+		return State{}, difference(got == !inline || got == strconv.FormatBool(!inline), "RGW placement inline data policy changed")
 	}
 	for _, class := range p.config.StorageClasses {
-		info, ok := classes[class.Name].(map[string]any)
-		if !ok || info["data_pool"] != class.DataPool || !slices.Contains(listed, any(class.Name)) {
-			return State{}, errors.New("RGW placement data pool or storage class changed")
+		native, present := classes[class.Name]
+		info, _ := native.(map[string]any)
+		pool, complete := info["data_pool"].(string)
+		if pool != class.DataPool || !slices.Contains(listed, class.Name) {
+			return State{}, difference(complete || !present, "RGW placement data pool or storage class changed")
 		}
 	}
 	config, _ := normalizeConfig(p.config)

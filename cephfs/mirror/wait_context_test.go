@@ -393,3 +393,58 @@ func (c *secondQueryExpires) Exec(ctx context.Context, args []string, opts ...tc
 	}
 	return c.Container.Exec(ctx, args, opts...)
 }
+
+// failingControl fails every native query with its exit code or err.
+type failingControl struct {
+	testcontainers.Container
+	code  int
+	err   error
+	after func()
+}
+
+func (c *failingControl) Exec(context.Context, []string, ...tcexec.ProcessOption) (int, io.Reader, error) {
+	c.after()
+	return c.code, strings.NewReader(""), c.err
+}
+
+// A wait that its context ends matches the context error and the last failed
+// read. A read that timed out on its own does not give a canceled wait a
+// deadline.
+func TestCephFSWaitsMatchTheLastFailedRead(t *testing.T) {
+	waits := map[string]func(ctx context.Context, end func(), failure error) error{
+		"registrations": func(ctx context.Context, end func(), failure error) error {
+			m, _, _, _, _ := newDirectoryRemovalFixture()
+			m.pair.source.Container = &failingControl{code: 5, err: failure, after: end}
+			return m.waitForDaemonRegistrations(ctx, 2)
+		},
+		"managers": func(ctx context.Context, end func(), failure error) error {
+			if failure == nil {
+				failure = &ceph.NativeFailure{Program: "ceph", ExitCode: 5}
+			}
+			_, err := waitForCephFSManagerCandidates(ctx, time.Millisecond, func(context.Context) (ceph.ManagerStatus, []*ceph.ManagerContainer, error) {
+				end()
+				return ceph.ManagerStatus{}, nil, failure
+			})
+			return err
+		},
+	}
+	for name, wait := range waits {
+		t.Run(name+"/deadline", func(t *testing.T) {
+			ctx := clustertest.NewSignalDeadline(t.Context())
+			err := wait(ctx, ctx.Expire, nil)
+			var native *ceph.NativeFailure
+			if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, ceph.ErrNativeFailure) || !errors.As(err, &native) || native.ExitCode != 5 {
+				t.Fatalf("wait error = %v", err)
+			}
+		})
+		t.Run(name+"/canceled after a timed out read", func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			own := errors.New("the read's own limit")
+			err := wait(ctx, cancel, errors.Join(own, context.DeadlineExceeded))
+			if !errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, own) {
+				t.Fatalf("wait error = %v", err)
+			}
+		})
+	}
+}

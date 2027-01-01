@@ -64,7 +64,7 @@ func (c *Container) addBlockDeviceOSD(ctx context.Context, device osdBlockDevice
 	if err != nil {
 		return launch.osd, err
 	}
-	return launch.osd, c.osdFleet().bringUpOSD(ctx, launch)
+	return launch.osd, c.osdFleet().bringUpOSD(ctx, launch, nil)
 }
 
 // judgeDeviceChain is the one production caller of the release gate

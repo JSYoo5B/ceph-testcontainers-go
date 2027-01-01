@@ -130,11 +130,11 @@ func (s *osdVolumeStorage) retainedStore(ctx context.Context, id int) (osdStoreI
 func (s osdStoreIdentity) matches(id int, osdUUID, fsid string) error {
 	switch {
 	case strings.TrimSpace(s.whoami) != strconv.Itoa(id):
-		return fmt.Errorf("retained store holds osd.%s, not osd.%d", strings.TrimSpace(s.whoami), id)
+		return invalidRequest("retained store holds osd.%s, not osd.%d", strings.TrimSpace(s.whoami), id)
 	case strings.TrimSpace(s.osdUUID) != osdUUID:
-		return fmt.Errorf("retained osd.%d store holds another OSD UUID", id)
+		return invalidRequest("retained osd.%d store holds another OSD UUID", id)
 	case strings.TrimSpace(s.clusterFSID) != fsid:
-		return fmt.Errorf("retained osd.%d store belongs to another cluster FSID", id)
+		return invalidRequest("retained osd.%d store belongs to another cluster FSID", id)
 	}
 	if _, err := osdKeyringSecret(s.keyring, id); err != nil {
 		return err
@@ -307,7 +307,7 @@ func (f osdFleet) checkOfflineHandle(detached *DetachedOSD) error {
 		return invalid(fmt.Errorf("osd.%d is owned by another handle", id))
 	}
 	if !f.stores.hasVolume() {
-		return errors.New("OSD volume storage is unavailable")
+		return invalidRequest("OSD volume storage is unavailable")
 	}
 	if detached.offlineTool != nil {
 		return invalidRequest("osd.%d has an offline tool attachment; close it before continuing", id)
@@ -326,20 +326,10 @@ func (f osdFleet) reopenDetached(ctx context.Context, detached *DetachedOSD, ima
 	osd := &OSDContainer{ID: id, owner: f.owner, nativeUUID: detached.osdUUID, placement: detached.placement, image: image}
 	f.osdHandles.unpark(id, osd)
 	launch := osdLaunch{osd: osd, recipe: f.launchRecipe(osd, []byte(detached.store.keyring))}
-	if err := f.startOSD(ctx, launch); err != nil {
-		return osd, err
-	}
-	if err := (osdMap{f.conn}).waitUp(ctx, []int{id}); err != nil {
-		return osd, err
-	}
-	if _, err := f.removalOSDState(ctx, id); err != nil {
-		return osd, err
-	}
-	if err := (osdMap{f.conn}).assignDeviceClass(ctx, osd); err != nil {
-		return osd, err
-	}
-	osd.placementReady = true
-	return osd, nil
+	return osd, f.bringUpOSD(ctx, launch, func(ctx context.Context) error {
+		_, err := f.removalOSDState(ctx, id)
+		return err
+	})
 }
 
 // clearStaleOSDSocket removes the socket that the removed daemon left in the
@@ -367,7 +357,7 @@ func (f osdFleet) clearStaleOSDSocket(ctx context.Context, detached *DetachedOSD
 	}
 	control := f.conn.cliContainer()
 	if control == nil {
-		return errors.New("ceph control container is unavailable")
+		return errControlUnavailable
 	}
 	result, err := supervised.Command(ctx, control, "stale admin socket cleanup", f.settings.startupTimeout, adminSocketStdoutLimit, adminSocketStderrLimit,
 		"rm", "-f", adminSocketPath(daemon))

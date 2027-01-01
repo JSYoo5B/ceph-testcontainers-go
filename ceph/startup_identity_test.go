@@ -94,7 +94,7 @@ var startupIdentityMethods = map[string][]string{
 	"supportsKeyType":         nil,
 	"firstMonitorImage":       nil,
 	"ownedLabel":              {"testcontainers.WithLabels"},
-	"removeLabeledContainers": {"newClient(ctx)", "testcontainers.NewDockerClientWithOpts", "classifyDocker", "classifyDocker", "fmt.Errorf", "fmt.Errorf", "fmt.Errorf", "(func() literal)", "docker.Close", "docker.ContainerList", "make(mobycl.Filters).Add", "make", "docker.ContainerRemove", "onlyMissingHostResource", "append", "errors.Join"},
+	"removeLabeledContainers": {"newClient(ctx)", "testcontainers.NewDockerClientWithOpts", "classifyDocker", "classifyDocker", "fmt.Errorf", "fmt.Errorf", "fmt.Errorf", "(func() literal)", "docker.Close", "docker.ContainerList", "make(mobycl.Filters).Add", "make", "docker.ContainerRemove", "onlyMissingHostResource", "classifyDispatched", "append", "errors.Join"},
 }
 
 // startupIdentityWriters lists the only methods that assign a field, and the
@@ -116,9 +116,7 @@ var startupIdentityCallers = map[string]stateCaller{
 	"OwnedLabel":              {"fact", []string{"ownedLabel"}},
 	"Owner":                   {"fact", []string{"ownerID"}},
 	"checkDualStackAddresses": {"fact", []string{"firstMonitorImage"}},
-	"startedContainer":        {"fact", []string{"ownedLabel"}},
-	"startAdminCLI":           {"fact", []string{"ownedLabel"}},
-	"ensureControlPlane":      {"fact", []string{"ownedLabel"}},
+	"adminCLIOptions":         {"fact", []string{"ownedLabel"}},
 	"prepareOSDCapacity":      {"fact", []string{"ownedLabel"}},
 	"prepareMonitorCapacity":  {"fact", []string{"ownedLabel"}},
 	"ensureOSDMemory":         {"fact", []string{"ownedLabel"}},
@@ -129,7 +127,7 @@ var startupIdentityCallers = map[string]stateCaller{
 	"runMonitor":              {"fact", []string{"ownedLabel"}},
 	"Create":                  {"fact", []string{"ownedLabel"}},
 	"monitorGenerations":      {"fact", []string{"ownedLabel"}},
-	"startManager":            {"fact", []string{"ownedLabel"}},
+	"managerOptions":          {"fact", []string{"ownedLabel"}},
 	"probeManagerRelease":     {"fact", []string{"ownedLabel"}},
 	"startServiceLocked":      {"fact", []string{"ownedLabel"}},
 	"terminate":               {"fact", []string{"ownerID", "removeLabeledContainers"}},

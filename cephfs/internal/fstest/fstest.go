@@ -32,7 +32,7 @@ const Name = "fixture"
 //
 //testdouble:shared-double
 func Output() map[string]string {
-	return map[string]string{
+	return Monitors(map[string]string{
 		"mgr module ls --format json":                                       `{"enabled_modules":["volumes"],"always_on_modules":[]}`,
 		"fs volume ls --format json":                                        `[{"name":"fixture"}]`,
 		"fs dump --format json":                                             `{"filesystems":[{"id":41,"mdsmap":{"fs_name":"fixture","max_mds":1,"metadata_pool":1,"data_pools":[2,3],"info":{}}}],"standbys":[]}`,
@@ -41,7 +41,18 @@ func Output() map[string]string {
 		"fs subvolumegroup getpath fixture group":                           "/volumes/group\n",
 		"fs subvolume info fixture volume --group_name group --format json": `{"path":"/volumes/group/volume/unique-id","bytes_quota":32768,"bytes_used":8192,"data_pool":"additional","pool_namespace":"fsvolumens_group_volume","created_at":"2026-10-03 00:00:01.123456","state":"complete","type":"subvolume"}`,
 		mgrcommand.DescriptionsCommand:                                      ManagerCommands,
-	}
+		"mgr dump --format json":                                            ManagerMap,
+	}, "20.2.6")
+}
+
+// Monitors adds to output the replies that describe a quorum of one MON, which
+// runs release, and returns output.
+//
+//testdouble:shared-double
+func Monitors(output map[string]string, release string) map[string]string {
+	output["quorum_status --format json"] = `{"quorum_names":["a"]}`
+	output["mon metadata --format json"] = `[{"name":"a","ceph_version":"ceph version ` + release + ` (0123456789) any (stable)"}]`
+	return output
 }
 
 // ManagerCommands is the get_command_descriptions reply of an active MGR
@@ -52,6 +63,11 @@ func Output() map[string]string {
 const ManagerCommands = `{"cmd000":{"sig":["fs","subvolume","snapshot","info",{"name":"vol_name","type":"CephString"}],"help":""},` +
 	`"cmd001":{"sig":["fs","subvolume","snapshot","getpath",{"name":"vol_name","type":"CephString"}],"help":""},` +
 	`"cmd002":{"sig":["fs","subvolumegroup","info",{"name":"vol_name","type":"CephString"}],"help":""}}`
+
+// ManagerMap is the MGR map of a cluster whose one MGR is active.
+//
+//testdouble:shared-double
+const ManagerMap = `{"active_gid":4101,"active_name":"x","available":true}`
 
 // Cluster returns a synthetic cluster with two owned OSDs whose control
 // container is ctr and whose startup timeout is one second.

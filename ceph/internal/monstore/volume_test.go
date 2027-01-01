@@ -405,7 +405,7 @@ func TestMonStoreReleaseClosesTheClientOnEveryPath(t *testing.T) {
 func TestConfirmationClassifiesOnlyDockerCalls(t *testing.T) {
 	_, r, d := monStoreBoundFixture(t)
 	engine := errors.New("engine unavailable")
-	r.ClassifyConfirmation = func(_ context.Context, err error) error {
+	r.ClassifyDispatched = func(_ context.Context, err error) error {
 		if err == nil {
 			return nil
 		}

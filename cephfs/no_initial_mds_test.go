@@ -17,6 +17,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/fstest"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/mdsmap"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
@@ -38,13 +39,14 @@ type coldMDSFixture struct {
 	native   map[string]any
 	auth     string
 	fsid     string
+	monitors string
 	fail     string
 	hook     func(string)
 	removes  int
 }
 
 func newColdMDSFixture() (*ceph.Container, *coldMDSFixture) {
-	native := &coldMDSFixture{pools: map[string]int64{}, nextPool: 0, fsid: coldMDSFixtureFSID, auth: `{"auth_dump":[{"entity":"client.admin","key":"never-log-this-auth-key"}]}`, native: map[string]any{"standbys": []any{}, "filesystems": []any{}}}
+	native := &coldMDSFixture{pools: map[string]int64{}, nextPool: 0, fsid: coldMDSFixtureFSID, monitors: "20.2.6", auth: `{"auth_dump":[{"entity":"client.admin","key":"never-log-this-auth-key"}]}`, native: map[string]any{"standbys": []any{}, "filesystems": []any{}}}
 	c := poolFixtureCluster(native, 2)
 	testhelper.TestSetInitialOSDs(c, 2)
 	testhelper.TestSetCephFSImage(c, testMDSImage)
@@ -63,6 +65,8 @@ func (n *coldMDSFixture) Exec(_ context.Context, args []string, _ ...tcexec.Proc
 		output = n.fsid + "\n"
 	case command == "fs dump --format json":
 		output = coldMDSTestJSON(n.native)
+	case command == "quorum_status --format json", command == "mon metadata --format json":
+		output = fstest.Monitors(map[string]string{}, n.monitors)[command]
 	case command == "auth ls --format json":
 		output = n.auth
 	case command == "osd pool ls --format json":
@@ -338,6 +342,10 @@ func TestNoInitialMDSColdScopeGuardsAndForeignStandby(t *testing.T) {
 			err := fs.ScaleMDS(t.Context(), 1, 0)
 			if err == nil || n.mutationCount() != before || fs.mds.coldMDS.attempted || fs.Container != nil || strings.Contains(err.Error(), "never-log") {
 				t.Fatalf("scope guard mutated/consumed/leaked or accepted drift: %v", err)
+			}
+			// The rest is a complete reply, or a fixture state, that forbids the step.
+			if plain := slices.Contains([]string{"joinable-missing", "joinable-null", "malformed-state", "auth-null", "auth-entity-null", "auth-entity-empty", "auth-duplicate", "auth-trailing"}, fault); errors.Is(err, ceph.ErrInvalidRequest) == plain {
+				t.Fatalf("%s: category of %v", fault, err)
 			}
 		})
 	}
@@ -714,5 +722,56 @@ func TestNoInitialMDSOrdinaryStarterKeepsLegacyPartialError(t *testing.T) {
 	err := fs.fleet().startMDSWithService(t.Context(), coldMDSTestService(t, fs, n, worker, cause, false))
 	if !errors.Is(err, cause) || fs.mds.roster.nextIndex != 1 || fs.Container != worker || len(fs.MDSs()) != 1 || servicehook.Service(fs.base().Cluster(), "mds.cold-target-0") != worker {
 		t.Fatalf("ordinary start contract changed under private service seam: %v", err)
+	}
+}
+
+func TestClusterFSIDSeparatesAMalformedReplyFromAnotherCluster(t *testing.T) {
+	const other = "b011602b-37aa-496b-a8b5-b3e7a5d13ff3"
+	for reply, refused := range map[string]bool{other: true, "": false, "not-a-uuid": false, strings.ToUpper(coldMDSFixtureFSID): false, "00000000-0000-0000-0000-000000000000": false} {
+		if _, err := checkClusterFSID(t.Context(), []byte(reply+"\n"), coldMDSFixtureFSID); err == nil || errors.Is(err, ceph.ErrInvalidRequest) != refused {
+			t.Errorf("fsid %q: %v, want refused=%t", reply, err, refused)
+		}
+	}
+	if fsid, err := checkClusterFSID(t.Context(), []byte(other), ""); err != nil || fsid != other {
+		t.Errorf("first read = %q, %v", fsid, err)
+	}
+}
+
+func TestPoolPlacementWithoutAControlContainerIsAnInvalidRequest(t *testing.T) {
+	c, _ := newColdMDSFixture()
+	c.Container = nil
+	if _, err := startFilesystem(t.Context(), c, Config{}); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("start without a control container: %v", err)
+	}
+}
+
+// A map without the isolation flag is accepted only from MONs that do not know
+// the flag. The release that the cluster started with does not decide, and a map
+// with the flag needs no release read.
+func TestFSMapWithoutIsolationFlagFollowsTheMONs(t *testing.T) {
+	for name, tc := range map[string]struct {
+		start, monitors string
+		flag, accepted  bool
+	}{
+		"upgraded, flag set":    {"18.2.2", "18.2.8", true, true},
+		"upgraded, no flag":     {"18.2.2", "18.2.8", false, false},
+		"downgraded, no flag":   {"18.2.8", "18.2.2", false, true},
+		"one release, flag set": {"20.2.6", "20.2.6", true, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fs, n := coldMDSTestConstruct(t, false)
+			testhelper.TestSetCephVersion(fs.base().Cluster(), tc.start)
+			n.monitors, n.calls = tc.monitors, nil
+			if !tc.flag {
+				delete(n.target()["flags_state"].(map[string]any), "refuse_standby_for_another_fs")
+			}
+			err := fs.fleet().verifyColdMDS(t.Context(), fs.mds.coldMDS)
+			if (err == nil) != tc.accepted || errors.Is(err, ceph.ErrInvalidRequest) {
+				t.Fatalf("map from MONs of %s: %v, want accepted=%t", tc.monitors, err, tc.accepted)
+			}
+			if read := slices.Contains(n.calls, "mon metadata --format json"); read == tc.flag {
+				t.Fatalf("read the MON release = %t, want %t", read, !tc.flag)
+			}
+		})
 	}
 }

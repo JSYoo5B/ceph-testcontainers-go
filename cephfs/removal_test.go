@@ -14,6 +14,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/fsbase"
+	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/fstest"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
@@ -349,7 +350,7 @@ func TestRemoveAfterPartialStartKeepsUnacquiredPools(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newCephStateFake()
-			f.Output["fs dump --format json"] = `{"standbys":[],"filesystems":[]}`
+			fstest.Monitors(f.Output, "20.2.6")["fs dump --format json"] = `{"standbys":[],"filesystems":[]}`
 			if tt.collision != "" {
 				f.AddFixturePool(tt.collision, false)
 			}
@@ -383,7 +384,7 @@ func TestRemoveAfterPartialStartKeepsUnacquiredPools(t *testing.T) {
 
 func TestRemoveRefusesUnconfirmedPartialPoolIdentity(t *testing.T) {
 	f := newCephStateFake()
-	f.Output["fs dump --format json"] = `{"standbys":[],"filesystems":[]}`
+	fstest.Monitors(f.Output, "20.2.6")["fs dump --format json"] = `{"standbys":[],"filesystems":[]}`
 	f.FailNext("osd pool application enable app-metadata cephfs", 1)
 	f.FailNext("osd pool ls detail --format json", 1)
 	cluster := poolFixtureCluster(poolSetupModel{f}, 3)
@@ -437,7 +438,7 @@ func (m filesystemSetupModel) Exec(ctx context.Context, args []string, opts ...t
 }
 func TestPartialStartWithCapturedFilesystemCanBeRemoved(t *testing.T) {
 	model := newCephStateFake()
-	model.Output["fs dump --format json"] = `{"standbys":[],"filesystems":[]}`
+	fstest.Monitors(model.Output, "20.2.6")["fs dump --format json"] = `{"standbys":[],"filesystems":[]}`
 	model.FailNext("fs set app allow_standby_replay false", 1)
 	cluster := poolFixtureCluster(filesystemSetupModel{poolSetupModel{model}}, 3)
 	fs, err := Start(t.Context(), cluster, Config{Name: "app"})

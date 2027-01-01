@@ -6,7 +6,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/mutation"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/internal/gwbase"
 )
@@ -30,8 +29,14 @@ func (f *Fixture) syncPolicyWrite(ctx context.Context, zone *rgwZoneState, group
 	// Quincy uses the configured zonegroup ID even when resolving each
 	// listed group by name during period update. Pin only the realm and
 	// zone for this realm-wide scan so secondary groups are retained.
-	if slices.Equal(args, []string{"period", "update"}) && multicluster.CephBefore(zone.cluster, 18) {
-		scope.GroupID = ""
+	if slices.Equal(args, []string{"period", "update"}) {
+		release, err := f.clientRelease(ctx, zone)
+		if err != nil {
+			return nil, err
+		}
+		if release.Before(18) {
+			scope.GroupID = ""
+		}
 	}
 	argv := adminArgv(gwbase.CommandArgs(scope, args...))
 	target := zone.client

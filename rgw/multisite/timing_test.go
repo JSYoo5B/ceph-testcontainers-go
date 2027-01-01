@@ -30,6 +30,8 @@ type timingGateway struct {
 	terminations       int
 }
 
+func (*timingGateway) GetContainerID() string { return "gateway" }
+
 func (c *timingGateway) Exec(ctx context.Context, args []string, _ ...tcexec.ProcessOption) (int, io.Reader, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, nil, err

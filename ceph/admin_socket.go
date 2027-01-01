@@ -98,22 +98,22 @@ func (v *runVolume) remove(ctx context.Context) (err error) {
 	}
 	docker, err := v.client(ctx)
 	if err != nil {
-		return err
+		return classifyDocker(ctx, err)
 	}
-	defer func() { err = errors.Join(err, docker.Close()) }()
+	defer func() { err = errors.Join(err, classifyDocker(ctx, docker.Close())) }()
 	inspected, err := docker.VolumeInspect(ctx, v.name, mobycl.VolumeInspectOptions{})
 	if errdefs.IsNotFound(err) {
 		v.removed = true
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("inspect Ceph run volume: %w", err)
+		return fmt.Errorf("inspect Ceph run volume: %w", classifyDocker(ctx, err))
 	}
 	if err := v.validate(inspected.Volume); err != nil {
 		return err
 	}
 	if _, err := docker.VolumeRemove(ctx, v.name, mobycl.VolumeRemoveOptions{}); err != nil && !errdefs.IsNotFound(err) {
-		return fmt.Errorf("remove Ceph run volume: %w", err)
+		return fmt.Errorf("remove Ceph run volume: %w", classifyDispatched(ctx, err))
 	}
 	v.removed = true
 	return nil
@@ -279,7 +279,7 @@ func (c *Container) clearAdminSocket(ctx context.Context, daemon string) error {
 	}
 	control := c.conn().cliContainer()
 	if control == nil {
-		return errors.New("ceph control container is unavailable")
+		return errControlUnavailable
 	}
 	if _, err := command(ctx, control, "rm", "-f", adminSocketPath(daemon)); err != nil {
 		return fmt.Errorf("clear admin socket of %s: %w", daemon, err)

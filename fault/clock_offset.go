@@ -528,7 +528,13 @@ type clockEngine struct {
 
 func defaultClockEngine() clockEngine {
 	origin := time.Now()
-	return clockEngine{run: runClockScript, logs: clockLogs, status: clockStatus, copy: copyClockFile,
+	return clockEngine{run: runClockScript, copy: copyClockFile,
+		logs: func(ctx context.Context, id string, since int64) ([]byte, error) {
+			return clockLogs(ctx, connectClockDocker, id, since)
+		},
+		status: func(ctx context.Context, id string) (clockContainerState, error) {
+			return clockStatus(ctx, connectClockDocker, id)
+		},
 		now: func() int64 { return int64(time.Since(origin)) }, sleep: sleepContext, auditWait: 5 * time.Second}
 }
 
@@ -824,10 +830,23 @@ func runClockScript(ctx context.Context, ctr testcontainers.Container, args ...s
 	return stdout.Bytes(), nil
 }
 
-func clockLogs(ctx context.Context, id string, since int64) ([]byte, error) {
-	docker, err := testcontainers.NewDockerClientWithOpts(ctx)
+// clockDocker is the part of the Docker client that a clock offset uses.
+//
+//testdouble:dependency-port
+type clockDocker interface {
+	ContainerLogs(context.Context, string, mobycl.ContainerLogsOptions) (mobycl.ContainerLogsResult, error)
+	ContainerInspect(context.Context, string, mobycl.ContainerInspectOptions) (mobycl.ContainerInspectResult, error)
+	Close() error
+}
+
+func connectClockDocker(ctx context.Context) (clockDocker, error) {
+	return testcontainers.NewDockerClientWithOpts(ctx)
+}
+
+func clockLogs(ctx context.Context, connect func(context.Context) (clockDocker, error), id string, since int64) ([]byte, error) {
+	docker, err := connect(ctx)
 	if err != nil {
-		return nil, err
+		return nil, faulthook.ClassifyDocker(ctx, err)
 	}
 	defer func() { _ = docker.Close() }()
 	stream, err := docker.ContainerLogs(ctx, id, mobycl.ContainerLogsOptions{ShowStdout: true, ShowStderr: true,
@@ -838,15 +857,15 @@ func clockLogs(ctx context.Context, id string, since int64) ([]byte, error) {
 	defer func() { _ = stream.Close() }()
 	var out bytes.Buffer
 	if _, err := stdcopy.StdCopy(&out, &out, io.LimitReader(stream, clockScriptLimit)); err != nil {
-		return nil, err
+		return nil, faulthook.ClassifyDocker(ctx, err)
 	}
 	return out.Bytes(), nil
 }
 
-func clockStatus(ctx context.Context, id string) (clockContainerState, error) {
-	docker, err := testcontainers.NewDockerClientWithOpts(ctx)
+func clockStatus(ctx context.Context, connect func(context.Context) (clockDocker, error), id string) (clockContainerState, error) {
+	docker, err := connect(ctx)
 	if err != nil {
-		return "", err
+		return "", faulthook.ClassifyDocker(ctx, err)
 	}
 	defer func() { _ = docker.Close() }()
 	result, err := docker.ContainerInspect(ctx, id, mobycl.ContainerInspectOptions{})
@@ -869,5 +888,5 @@ func clockStatus(ctx context.Context, id string) (clockContainerState, error) {
 }
 
 func copyClockFile(ctx context.Context, ctr testcontainers.Container, path string, data []byte) error {
-	return ctr.CopyToContainer(ctx, data, path, 0o644)
+	return servicehook.ClassifyExec(ctx, ctr.CopyToContainer(ctx, data, path, 0o644))
 }

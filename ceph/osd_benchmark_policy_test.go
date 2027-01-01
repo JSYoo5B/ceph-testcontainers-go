@@ -1,6 +1,7 @@
 package ceph
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -141,6 +142,16 @@ func TestOSDBenchmarkPolicyScriptRefusesUnavailableOrIgnoredOptionBeforeStoreWri
 			calls, out, err := f.run(t)
 			if err == nil || len(calls) != 1 || !strings.Contains(calls[0], "--show-config-value osd_mclock_skip_benchmark") || !strings.Contains(out, "OSD bootstrap refused") {
 				t.Fatalf("unsupported/ignored option proceeded: calls=%v out=%s error=%v", calls, out, err)
+			}
+			refusal := parseBootstrapRefusal([]byte(out))
+			if refusal == nil {
+				t.Fatalf("the launcher cannot read the refusal: %s", out)
+			}
+			cause := errors.New("container exited with code 1")
+			refused := refusal.with(t.Context(), "osd.7", cause)
+			var operation *OperationError
+			if !errors.As(refused, &operation) || operation.Kind != ErrUnsupported || operation.Target != "osd.7" || !errors.Is(refused, cause) || !strings.Contains(refused.Error(), "OSD bootstrap refused: ") {
+				t.Fatalf("refusal = %#v", refused)
 			}
 		})
 	}

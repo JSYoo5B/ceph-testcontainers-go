@@ -182,7 +182,11 @@ func startFilesystem(ctx context.Context, c *ceph.Container, config Config, opts
 	if err != nil {
 		return nil, err
 	}
-	if err := checkStandbyIsolation(c, len(existing.Filesystems)+1); err != nil {
+	monitors, err := fsbase.ReadMonitorRelease(ctx, c)
+	if err != nil {
+		return nil, fmt.Errorf("check the MONs before cephfs setup: %w", err)
+	}
+	if err := checkStandbyIsolation(monitors.String(), len(existing.Filesystems)+1); err != nil {
 		return nil, err
 	}
 	fs := newFilesystem(c, config, opts)
@@ -202,7 +206,7 @@ func startFilesystem(ctx context.Context, c *ceph.Container, config Config, opts
 	}
 	filesystems(c).byName[config.Name] = fs
 	servicehook.Unlock(c)
-	if err := fs.createNative(ctx, config, existing); err != nil {
+	if err := fs.createNative(ctx, config, existing, monitors); err != nil {
 		return fs, err
 	}
 	if config.NoInitialMDS {
@@ -226,17 +230,16 @@ func startFilesystem(ctx context.Context, c *ceph.Container, config Config, opts
 // refuse_standby_for_another_fs flag.
 var withoutStandbyIsolation = regexp.MustCompile(`^(17\.2\.[0-8]|18\.2\.[0-2])$`)
 
-// singleFSOnly reports a MON without standby isolation. A single filesystem
-// has no other ranks to steal its standbys. Check again on every Start.
-func singleFSOnly(c *ceph.Container) bool {
-	facts, _ := ceph.FactsOf(c)
-	return withoutStandbyIsolation.MatchString(facts.CephVersion)
+// singleFSOnly reports a MON release without standby isolation. A single
+// filesystem has no other ranks to steal its standbys. Every Start checks the
+// release again, because the MONs can have been replaced.
+func singleFSOnly(release string) bool {
+	return withoutStandbyIsolation.MatchString(release)
 }
 
-func checkStandbyIsolation(c *ceph.Container, count int) error {
-	if count > 1 && singleFSOnly(c) {
-		facts, _ := ceph.FactsOf(c)
-		return &ceph.OperationError{Kind: ceph.ErrUnsupported, Op: "create multiple CephFS filesystems", Target: "cluster", Version: facts.CephVersion, Capability: "refuse_standby_for_another_fs", Err: errors.New("MON cannot isolate standbys across filesystems")}
+func checkStandbyIsolation(release string, count int) error {
+	if count > 1 && singleFSOnly(release) {
+		return &ceph.OperationError{Kind: ceph.ErrUnsupported, Op: "create multiple CephFS filesystems", Target: "cluster", Version: release, Capability: "refuse_standby_for_another_fs", Err: errors.New("MON cannot isolate standbys across filesystems")}
 	}
 	return nil
 }
@@ -263,8 +266,9 @@ func readExistingFilesystems(ctx context.Context, c *ceph.Container, name string
 // createNative creates the registered filesystem's pools and native
 // filesystem, applies its policy and records its native pool identity before
 // any MDS starts. Setup held. config is the validated setup configuration and
-// existing is the FSMap read before registration.
-func (fs *Filesystem) createNative(ctx context.Context, config Config, existing fsbase.FSMap) error {
+// existing and monitors are the FSMap and the MON release read before
+// registration.
+func (fs *Filesystem) createNative(ctx context.Context, config Config, existing fsbase.FSMap, monitors fsbase.MonitorRelease) error {
 	for _, pool := range cephFSConfiguredPools(config) {
 		created, err := fs.base().Cluster().CreatePool(ctx, pool)
 		if created != nil {
@@ -292,12 +296,12 @@ func (fs *Filesystem) createNative(ctx context.Context, config Config, existing 
 	settings := [][2]string{
 		{"allow_standby_replay", strconv.FormatBool(config.StandbyReplay)},
 	}
-	if !singleFSOnly(fs.base().Cluster()) {
+	if !singleFSOnly(monitors.String()) {
 		settings = append(settings, [2]string{"refuse_standby_for_another_fs", "true"})
 	}
 	create := []string{"fs", "new", config.Name, fs.MetadataPool, fs.DataPool}
 	counts := [][2]string{{"max_mds", strconv.Itoa(config.ActiveMDS)}, {"standby_count_wanted", strconv.Itoa(config.StandbyMDS)}}
-	if servicehook.CephBefore(fs.base().Cluster(), 20) {
+	if monitors.Before(20) {
 		settings = append(counts, settings...)
 	} else {
 		create = append(create, "set", counts[0][0], counts[0][1], counts[1][0], counts[1][1])
@@ -360,6 +364,9 @@ func (fs *Filesystem) MDSs() []*MDS {
 // Growing the active ranks of a filesystem with standby replay turns
 // allow_standby_replay off meanwhile; a scale that fails turns it on again, and
 // the next one retries if that failed too.
+// A wait of the scale that times out names the daemons that it last saw. A
+// removed or recreated filesystem and a terminated cluster end it at once with
+// ceph.ErrInvalidRequest.
 //
 //purpose:construction,condition
 func (fs *Filesystem) ScaleMDS(ctx context.Context, active, standby int) (returnErr error) {
@@ -393,6 +400,11 @@ func (fs *Filesystem) MDSStatus(ctx context.Context) (*FilesystemStatus, error) 
 // After a standby takes over a failed active daemon, use MDSStatus to check
 // recovered ranks or restart a daemon before WaitReady; readiness includes the
 // requested standby capacity.
+//
+// The wait ends with its context or after the cluster's startup timeout, and
+// its error names the daemons that it last saw. A removed or recreated
+// filesystem and a terminated cluster end it at once with
+// ceph.ErrInvalidRequest.
 //
 //purpose:observation
 func (fs *Filesystem) WaitReady(ctx context.Context) error {
@@ -545,16 +557,15 @@ func (f mdsFleet) checkScalable(ctx context.Context) (*FilesystemStatus, error) 
 // until every replay follower has become an ordinary standby, so that growing
 // ranks can use them. ScaleMDS restores the preference.
 func (f mdsFleet) waitReplayFollowersStandby(ctx context.Context, maxMDS int) error {
-	if err := clusterutil.Poll(ctx, func() (bool, error) {
-		current, err := f.status(ctx)
-		if err != nil {
-			return false, err
-		}
+	if err := f.pollStatus(ctx, func(current *FilesystemStatus) error {
 		daemons, err := f.mdsSnapshot(ctx)
 		if err != nil {
-			return false, err
+			return err
 		}
-		return len(current.StandbyReplay) == 0 && cephFSMDSSettled(current, maxMDS, len(daemons)), nil
+		if len(current.StandbyReplay) != 0 || !cephFSMDSSettled(current, maxMDS, len(daemons)) {
+			return fmt.Errorf("cephfs %q still has replay followers or unsettled MDSs: %s, owned MDSs=%d", f.core.Name(), describeMDSs(current), len(daemons))
+		}
+		return nil
 	}); err != nil {
 		return fmt.Errorf("wait for replay followers to become standbys: %w", err)
 	}
@@ -592,16 +603,15 @@ func (f mdsFleet) setMDSCounts(ctx context.Context, maxMDS, active, standby int)
 	if _, err := f.core.Cluster().Ceph(ctx, "fs", "set", f.core.Name(), "standby_count_wanted", strconv.Itoa(standby)); err != nil {
 		return fmt.Errorf("scale cephfs standby count: %w", err)
 	}
-	if err := clusterutil.Poll(ctx, func() (bool, error) {
-		status, err := f.status(ctx)
-		if err != nil {
-			return false, err
-		}
+	if err := f.pollStatus(ctx, func(status *FilesystemStatus) error {
 		daemons, err := f.mdsSnapshot(ctx)
 		if err != nil {
-			return false, err
+			return err
 		}
-		return cephFSMDSSettled(status, active, len(daemons)), nil
+		if !cephFSMDSSettled(status, active, len(daemons)) {
+			return fmt.Errorf("cephfs %q has not handed off its ranks: %s, owned MDSs=%d", f.core.Name(), describeMDSs(status), len(daemons))
+		}
+		return nil
 	}); err != nil {
 		return fmt.Errorf("wait for cephfs rank handoff: %w", err)
 	}
@@ -674,7 +684,6 @@ type mdsStartAdmission struct {
 // The service start between the last two is unlocked. The caller holds setupMu
 // for all of it (see filesystemRegistry.setupMu).
 func (f mdsFleet) startMDSWithAdmission(ctx context.Context, start mdsStarter, options MDSOptions, admit func(context.Context, string) (testcontainers.Container, error), published func(*MDS)) (*MDS, error) {
-	c := f.core.Cluster()
 	a, err := f.admitMDSStart(ctx, admit)
 	if err != nil {
 		return nil, err
@@ -684,12 +693,7 @@ func (f mdsFleet) startMDSWithAdmission(ctx context.Context, start mdsStarter, o
 	if err != nil {
 		return nil, err
 	}
-	moduleOpts := []testcontainers.ContainerCustomizer{
-		testcontainers.WithEnv(map[string]string{"CEPH_MDS_ID": id, "CEPH_FILESYSTEM": f.core.Name()}),
-		testcontainers.WithEntrypoint("/bin/sh", "/tc/mds.sh"), testcontainers.WithCmd(),
-		testcontainers.WithFiles(servicehook.ScriptFile("mds"), clusterutil.TextFile("/etc/ceph/mds.keyring", keyring, 0o600)),
-		testcontainers.WithWaitStrategy(wait.ForExec([]string{"test", "-S", "/var/run/ceph/ceph-mds." + id + ".asok"}).WithStartupTimeout(servicehook.StartupTimeout(c))),
-	}
+	moduleOpts := f.daemonOptions(id, keyring)
 	moduleOpts = append(moduleOpts, a.opts...)
 	image := options.imageOr(f.clusterImage())
 	moduleOpts = append(moduleOpts, options.settleImage(&image))
@@ -705,6 +709,16 @@ func (f mdsFleet) startMDSWithAdmission(ctx context.Context, start mdsStarter, o
 		return daemon, clusterutil.OperationError(ctx, "start replacement MDS service", err)
 	}
 	return daemon, err
+}
+
+// daemonOptions is the container recipe of the MDS id with its keyring.
+func (f mdsFleet) daemonOptions(id string, keyring []byte) []testcontainers.ContainerCustomizer {
+	return []testcontainers.ContainerCustomizer{
+		testcontainers.WithEnv(map[string]string{"CEPH_MDS_ID": id, "CEPH_FILESYSTEM": f.core.Name()}),
+		testcontainers.WithEntrypoint("/bin/sh", "/tc/mds.sh"), testcontainers.WithCmd(),
+		testcontainers.WithFiles(servicehook.ScriptFile("mds"), clusterutil.TextFile("/etc/ceph/mds.keyring", keyring, 0o600)),
+		clusterutil.WaitReady(servicehook.StartupTimeout(f.core.Cluster()), wait.ForExec([]string{"test", "-S", "/var/run/ceph/ceph-mds." + id + ".asok"})),
+	}
 }
 
 // admitMDSStart is the admission phase: it takes the topology mutex, checks that
@@ -729,7 +743,7 @@ func (f mdsFleet) admitMDSStart(ctx context.Context, admit func(context.Context,
 	if cold {
 		if f.core.Native() != f.mds.coldMDS.identity || *f.first != nil || f.mds.roster.count() != 0 || f.mds.roster.issued() != 0 {
 			servicehook.Unlock(c)
-			return nil, errors.New("original cold MDS ownership changed before startup")
+			return nil, servicehook.Invalid(errors.New("original cold MDS ownership changed before startup"))
 		}
 		var err error
 		control, err = c.ControlContainer(ctx)
@@ -884,7 +898,11 @@ func (f mdsFleet) retireMDS(ctx context.Context, candidate MDSDaemonStatus) erro
 		if err != nil {
 			return false, err
 		}
-		return cephFSMDSAbsent(data, candidate.Name, candidate.GID)
+		absent, err := cephFSMDSAbsent(data, candidate.Name, candidate.GID)
+		if err == nil && !absent {
+			err = fmt.Errorf("mds.%s generation %d is still in the FSMap", candidate.Name, candidate.GID)
+		}
+		return absent, err
 	}); err != nil {
 		return fmt.Errorf("wait for surplus mds.%s to leave FSMap: %w", daemon.ID, err)
 	}
@@ -1059,6 +1077,34 @@ func (f mdsFleet) readFSMap(ctx context.Context) ([]byte, error) {
 	return f.core.Cluster().Ceph(ctx, "fs", "dump", "--format", "json")
 }
 
+// pollStatus reads the MDS status until settled returns nil or ctx ends. The
+// error that settled returns says what the wait last saw. A refused read ends
+// the wait at once, because a later read cannot undo a removed or recreated
+// filesystem or a terminated cluster. Every other failure is retried.
+func (f mdsFleet) pollStatus(ctx context.Context, settled func(*FilesystemStatus) error) error {
+	var refused error
+	err := clusterutil.Poll(ctx, func() (bool, error) {
+		status, err := f.status(ctx)
+		if errors.Is(err, ceph.ErrInvalidRequest) {
+			refused = err
+			return true, nil
+		}
+		if err == nil {
+			err = settled(status)
+		}
+		return err == nil, err
+	})
+	if refused != nil {
+		return refused
+	}
+	return err
+}
+
+// describeMDSs is what a wait reports about the daemons that it last saw.
+func describeMDSs(status *FilesystemStatus) string {
+	return fmt.Sprintf("active=%v standby=%v replay=%v max_mds=%d", status.Active, status.Standby, status.StandbyReplay, status.MaxMDS)
+}
+
 // waitReady is WaitReady.
 func (f mdsFleet) waitReady(ctx context.Context) error {
 	if f.core.Cluster() == nil {
@@ -1066,20 +1112,16 @@ func (f mdsFleet) waitReady(ctx context.Context) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, servicehook.StartupTimeout(f.core.Cluster()))
 	defer cancel()
-	if err := clusterutil.Poll(ctx, func() (bool, error) {
-		status, err := f.status(ctx)
-		if err != nil {
-			return false, err
-		}
+	if err := f.pollStatus(ctx, func(status *FilesystemStatus) error {
 		if err := servicehook.LockTopology(ctx, f.core.Cluster()); err != nil {
-			return false, err
+			return err
 		}
 		config := *f.config
 		servicehook.Unlock(f.core.Cluster())
 		if !cephFSMDSReady(status, config) {
-			return false, fmt.Errorf("cephfs %q is not ready: active=%v standby=%v replay=%v max_mds=%d", f.core.Name(), status.Active, status.Standby, status.StandbyReplay, status.MaxMDS)
+			return fmt.Errorf("cephfs %q is not ready: %s", f.core.Name(), describeMDSs(status))
 		}
-		return true, nil
+		return nil
 	}); err != nil {
 		return fmt.Errorf("wait for cephfs MDS topology: %w", err)
 	}
@@ -1193,7 +1235,7 @@ func validatePoolPlacement(ctx context.Context, c *ceph.Container, config Config
 		return servicehook.Invalid(errors.New("ceph cluster is terminated"))
 	}
 	if c.Container == nil {
-		return errors.New("ceph control container is unavailable")
+		return servicehook.Invalid(errors.New("ceph control container is unavailable"))
 	}
 	for _, pool := range cephFSConfiguredPools(config) {
 		count := servicehook.PoolPlacementDomains(c, pool)

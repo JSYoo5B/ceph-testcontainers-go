@@ -12,6 +12,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/internal/evidence"
+
+	"github.com/testcontainers/testcontainers-go"
 )
 
 // Error categories. A classified error matches one of them with errors.Is,
@@ -434,6 +436,25 @@ func redactNativeLine(line string) string {
 		}
 		return r
 	}, strings.ToValidUTF8(line, "?"))
+}
+
+// The refusals of a cluster that lacks what an operation runs on. They are
+// the one definition of each in this package.
+var (
+	errControlUnavailable  = invalidRequest("ceph control container is unavailable")
+	errBootstrapIncomplete = invalidRequest("ceph cluster bootstrap is incomplete")
+)
+
+// admitControl refuses a command for control when ctx ended or the cluster
+// has no such container.
+func admitControl(ctx context.Context, control testcontainers.Container) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if control == nil {
+		return errControlUnavailable
+	}
+	return nil
 }
 
 // invalid marks err as a refused request.

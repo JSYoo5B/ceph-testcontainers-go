@@ -185,7 +185,7 @@ func (c *Container) waitMGRModuleReady(ctx context.Context, name string) error {
 	case "volumes":
 		probes = [][]string{{"fs", "volume", "ls", "--format", "json"}}
 	default:
-		return errors.New("MGR module has no built-in readiness probe; execute the intended native command")
+		return invalidRequest("MGR module has no built-in readiness probe; execute the intended native command")
 	}
 	return c.lockedPoll(ctx, func(ctx context.Context) (bool, error, error) {
 		modules, err := readMGRModules(ctx, c.conn().ceph)

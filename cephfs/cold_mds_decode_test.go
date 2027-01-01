@@ -78,114 +78,123 @@ func TestColdMDSDecodeKeepsEveryGuardAndItsClassification(t *testing.T) {
 		name string
 		edit edit
 		want string
+		// refused is a complete map or container state that forbids the step.
+		refused bool
 	}{
-		{"standbys-null", raw(func(native, _ map[string]any) { native["standbys"] = nil }), decode},
-		{"standbys-missing", raw(func(native, _ map[string]any) { delete(native, "standbys") }), decode},
-		{"filesystems-null", raw(func(native, _ map[string]any) { native["filesystems"] = nil }), decode},
-		{"filesystems-missing", raw(func(native, _ map[string]any) { delete(native, "filesystems") }), decode},
+		{"standbys-null", raw(func(native, _ map[string]any) { native["standbys"] = nil }), decode, false},
+		{"standbys-missing", raw(func(native, _ map[string]any) { delete(native, "standbys") }), decode, false},
+		{"filesystems-null", raw(func(native, _ map[string]any) { native["filesystems"] = nil }), decode, false},
+		{"filesystems-missing", raw(func(native, _ map[string]any) { delete(native, "filesystems") }), decode, false},
 
-		{"filesystem-negative-id", add(-1, coldMDSTestMap("sibling", 5, 6)), entries},
-		{"filesystem-id-null", add(nil, coldMDSTestMap("sibling", 5, 6)), entries},
-		{"filesystem-duplicate-id", add(coldMDSFixtureTargetID(), coldMDSTestMap("sibling", 5, 6)), entries},
-		{"filesystem-mdsmap-null", add(9, nil), entries},
-		{"filesystem-name-empty", add(9, coldMDSTestMap("", 5, 6)), entries},
-		{"filesystem-duplicate-name", add(9, coldMDSTestMap("cold-target", 5, 6)), entries},
-		{"filesystem-info-null", sibling(func(m map[string]any) { m["info"] = nil }), entries},
+		{"filesystem-negative-id", add(-1, coldMDSTestMap("sibling", 5, 6)), entries, false},
+		{"filesystem-id-null", add(nil, coldMDSTestMap("sibling", 5, 6)), entries, false},
+		{"filesystem-duplicate-id", add(coldMDSFixtureTargetID(), coldMDSTestMap("sibling", 5, 6)), entries, false},
+		{"filesystem-mdsmap-null", add(9, nil), entries, false},
+		{"filesystem-name-empty", add(9, coldMDSTestMap("", 5, 6)), entries, false},
+		{"filesystem-duplicate-name", add(9, coldMDSTestMap("cold-target", 5, 6)), entries, false},
+		{"filesystem-info-null", sibling(func(m map[string]any) { m["info"] = nil }), entries, false},
 
-		{"foreign-row-reserved-name", siblingRow("cold-target-0", "up:active", 44, 0), foreign},
-		{"foreign-row-name-invalid", siblingRow("bad name", "up:active", 44, 0), foreign},
-		{"foreign-row-gid-zero", siblingRow("sibling-0", "up:active", 0, 0), foreign},
-		{"foreign-row-negative-rank", siblingRow("sibling-0", "up:active", 44, -1), foreign},
-		{"foreign-row-state-oneshot-replay", siblingRow("sibling-0", "up:oneshot-replay", 44, 0), foreign},
-		{"foreign-row-state-down", siblingRow("sibling-0", "down:stopped", 44, 0), foreign},
-		{"foreign-row-state-unknown-name", siblingRow("sibling-0", "???", 44, 0), foreign},
-		{"foreign-row-state-empty", siblingRow("sibling-0", "", 44, 0), foreign},
-		{"foreign-row-state-boot", siblingRow("sibling-0", "up:boot", 44, 0), foreign},
-		{"foreign-row-state-standby", siblingRow("sibling-0", "up:standby", 44, 0), foreign},
+		{"foreign-row-reserved-name", siblingRow("cold-target-0", "up:active", 44, 0), foreign, true},
+		{"foreign-row-name-invalid", siblingRow("bad name", "up:active", 44, 0), foreign, false},
+		{"foreign-row-gid-zero", siblingRow("sibling-0", "up:active", 0, 0), foreign, false},
+		{"foreign-row-negative-rank", siblingRow("sibling-0", "up:active", 44, -1), foreign, false},
+		{"foreign-row-state-oneshot-replay", siblingRow("sibling-0", "up:oneshot-replay", 44, 0), foreign, false},
+		{"foreign-row-state-down", siblingRow("sibling-0", "down:stopped", 44, 0), foreign, false},
+		{"foreign-row-state-unknown-name", siblingRow("sibling-0", "???", 44, 0), foreign, false},
+		{"foreign-row-state-empty", siblingRow("sibling-0", "", 44, 0), foreign, false},
+		{"foreign-row-state-boot", siblingRow("sibling-0", "up:boot", 44, 0), foreign, false},
+		{"foreign-row-state-standby", siblingRow("sibling-0", "up:standby", 44, 0), foreign, false},
 		{"foreign-row-join-below-minus-one", sibling(func(m map[string]any) {
 			m["info"] = map[string]any{"gid_44": coldMDSTestRow("sibling-0", "up:active", 44, 0, -2)}
-		}), foreign},
+		}), foreign, false},
 		{"foreign-row-duplicate-name", sibling(func(m map[string]any) {
 			m["info"] = map[string]any{"gid_44": coldMDSTestRow("sibling-0", "up:active", 44, 0, 9), "gid_45": coldMDSTestRow("sibling-0", "up:active", 45, 1, 9)}
-		}), foreign},
+		}), foreign, false},
 		{"foreign-row-key-not-its-gid", sibling(func(m map[string]any) {
 			m["info"] = map[string]any{"gid_45": coldMDSTestRow("sibling-0", "up:active", 44, 0, 9)}
 			m["up"] = map[string]any{"mds_0": uint64(44)}
-		}), foreign},
-		{"foreign-up-null", sibling(func(m map[string]any) { m["up"] = nil }), foreign},
-		{"foreign-row-without-up-slot", siblingRow("sibling-0", "up:active", 44, 0), foreign},
-		{"foreign-up-slot-without-row", sibling(func(m map[string]any) { m["up"] = map[string]any{"mds_0": uint64(44)} }), foreign},
+		}), foreign, false},
+		{"foreign-up-null", sibling(func(m map[string]any) { m["up"] = nil }), foreign, false},
+		{"foreign-row-without-up-slot", siblingRow("sibling-0", "up:active", 44, 0), foreign, false},
+		{"foreign-up-slot-without-row", sibling(func(m map[string]any) { m["up"] = map[string]any{"mds_0": uint64(44)} }), foreign, false},
 		{"foreign-up-slot-other-rank", sibling(func(m map[string]any) {
 			m["info"] = map[string]any{"gid_44": coldMDSTestRow("sibling-0", "up:active", 44, 0, 9)}
 			m["up"] = map[string]any{"mds_1": uint64(44)}
-		}), foreign},
+		}), foreign, false},
 		{"foreign-up-slot-standby-replay", sibling(func(m map[string]any) {
 			m["info"] = map[string]any{"gid_44": coldMDSTestRow("sibling-0", "up:standby-replay", 44, 0, 9)}
 			m["up"] = map[string]any{"mds_0": uint64(44)}
-		}), foreign},
+		}), foreign, false},
 		{"foreign-row-duplicate-gid", sibling(func(m map[string]any) {
 			m["info"] = map[string]any{"gid_44": coldMDSTestRow("sibling-0", "up:active", 44, 0, 9), "gid_45": coldMDSTestRow("sibling-1", "up:active", 44, 1, 9)}
-		}), foreign},
+		}), foreign, false},
 
 		{"policy-filesystem-id", raw(func(native, _ map[string]any) {
 			native["filesystems"].([]any)[0].(map[string]any)["id"] = 99
-		}), policy},
-		{"policy-metadata-pool", field("metadata_pool", 99), policy},
-		{"policy-metadata-pool-null", field("metadata_pool", nil), policy},
-		{"policy-data-pools", field("data_pools", []int64{99}), policy},
-		{"policy-data-pools-null", field("data_pools", nil), policy},
-		{"policy-max-mds", field("max_mds", 2), policy},
-		{"policy-max-mds-missing", missing("max_mds"), policy},
-		{"policy-standby-count", field("standby_count_wanted", 1), policy},
-		{"policy-standby-count-missing", missing("standby_count_wanted"), policy},
-		{"policy-flags-null", field("flags_state", nil), policy},
-		{"policy-not-joinable", flag("joinable", false), policy},
-		{"policy-joinable-null", flag("joinable", nil), policy},
-		{"policy-standby-replay", flag("allow_standby_replay", true), policy},
-		{"policy-standby-replay-null", flag("allow_standby_replay", nil), policy},
-		{"policy-not-protected", flag("refuse_standby_for_another_fs", false), policy},
-		{"policy-protected-null", flag("refuse_standby_for_another_fs", nil), policy},
+		}), policy, true},
+		{"policy-metadata-pool", field("metadata_pool", 99), policy, true},
+		{"policy-metadata-pool-null", field("metadata_pool", nil), policy, false},
+		{"policy-data-pools", field("data_pools", []int64{99}), policy, true},
+		{"policy-data-pools-null", field("data_pools", nil), policy, false},
+		{"policy-max-mds", field("max_mds", 2), policy, true},
+		{"policy-max-mds-missing", missing("max_mds"), policy, false},
+		{"policy-standby-count", field("standby_count_wanted", 1), policy, true},
+		{"policy-standby-count-missing", missing("standby_count_wanted"), policy, false},
+		{"policy-flags-null", field("flags_state", nil), policy, false},
+		{"policy-not-joinable", flag("joinable", false), policy, true},
+		{"policy-joinable-null", flag("joinable", nil), policy, false},
+		{"policy-standby-replay", flag("allow_standby_replay", true), policy, true},
+		{"policy-standby-replay-null", flag("allow_standby_replay", nil), policy, false},
+		{"policy-not-protected", flag("refuse_standby_for_another_fs", false), policy, true},
+		{"policy-protected-null", flag("refuse_standby_for_another_fs", nil), policy, false},
 
-		{"worker-up-null", field("up", nil), workers},
-		{"worker-in-null", field("in", nil), workers},
-		{"worker-failed-null", field("failed", nil), workers},
-		{"worker-damaged-null", field("damaged", nil), workers},
-		{"worker-stopped-null", field("stopped", nil), workers},
-		{"worker-info-row", field("info", map[string]any{"gid_5": coldMDSTestRow("cold-target-1", "up:active", 5, 0, 7)}), workers},
-		{"worker-up-entry", field("up", map[string]any{"mds_0": uint64(5)}), workers},
-		{"worker-in-rank", field("in", []int{0}), workers},
-		{"worker-failed-rank", field("failed", []int{0}), workers},
-		{"worker-damaged-rank", field("damaged", []int{0}), workers},
-		{"worker-stopped-rank", field("stopped", []int{0}), workers},
+		{"worker-up-null", field("up", nil), workers, false},
+		{"worker-in-null", field("in", nil), workers, false},
+		{"worker-failed-null", field("failed", nil), workers, false},
+		{"worker-damaged-null", field("damaged", nil), workers, false},
+		{"worker-stopped-null", field("stopped", nil), workers, false},
+		{"worker-info-row", field("info", map[string]any{"gid_5": coldMDSTestRow("cold-target-1", "up:active", 5, 0, 7)}), workers, true},
+		{"worker-up-entry", field("up", map[string]any{"mds_0": uint64(5)}), workers, true},
+		{"worker-in-rank", field("in", []int{0}), workers, true},
+		{"worker-failed-rank", field("failed", []int{0}), workers, true},
+		{"worker-damaged-rank", field("damaged", []int{0}), workers, true},
+		{"worker-stopped-rank", field("stopped", []int{0}), workers, true},
 
-		{"filesystem-absent", raw(func(native, _ map[string]any) { native["filesystems"] = []any{} }), absent},
+		{"filesystem-absent", raw(func(native, _ map[string]any) { native["filesystems"] = []any{} }), absent, true},
 		{"only-a-sibling-present", raw(func(native, _ map[string]any) {
 			native["filesystems"] = []any{map[string]any{"id": 9, "mdsmap": coldMDSTestMap("sibling", 5, 6)}}
-		}), absent},
+		}), absent, true},
 
-		{"standby-name-reserved", standby(coldMDSTestRow("cold-target-0", "up:standby", 5, -1, 9)), standbyBad},
-		{"standby-state-oneshot-replay", withSibling(standby(coldMDSTestRow("other", "up:oneshot-replay", 5, -1, 9))), standbyBad},
-		{"standby-state-down", withSibling(standby(coldMDSTestRow("other", "down:stopped", 5, -1, 9))), standbyBad},
-		{"standby-state-empty", withSibling(standby(coldMDSTestRow("other", "", 5, -1, 9))), standbyBad},
-		{"standby-state-active", withSibling(standby(coldMDSTestRow("other", "up:active", 5, -1, 9))), standbyBad},
-		{"standby-assigned-rank", withSibling(standby(coldMDSTestRow("other", "up:standby", 5, 0, 9))), standbyBad},
-		{"standby-gid-zero", withSibling(standby(coldMDSTestRow("other", "up:standby", 0, -1, 9))), standbyBad},
-		{"standby-join-below-minus-one", withSibling(standby(coldMDSTestRow("other", "up:standby", 5, -1, -2))), standbyBad},
-		{"standby-name-invalid", withSibling(standby(coldMDSTestRow("bad name", "up:standby", 5, -1, 9))), standbyBad},
+		{"standby-name-reserved", standby(coldMDSTestRow("cold-target-0", "up:standby", 5, -1, 9)), standbyBad, true},
+		{"standby-name-reserved-alone", standby(map[string]any{"name": "cold-target-0"}), standbyBad, false},
+		{"standby-name-reserved-with-rank", standby(coldMDSTestRow("cold-target-0", "up:standby", 5, 0, 9)), standbyBad, false},
+		{"standby-name-reserved-active", standby(coldMDSTestRow("cold-target-0", "up:active", 5, -1, 9)), standbyBad, false},
+		{"foreign-row-reserved-name-alone", sibling(func(m map[string]any) {
+			m["info"] = map[string]any{"gid_44": map[string]any{"name": "cold-target-0"}}
+		}), foreign, false},
+		{"foreign-row-reserved-name-negative-rank", siblingRow("cold-target-0", "up:active", 44, -1), foreign, false},
+		{"standby-state-oneshot-replay", withSibling(standby(coldMDSTestRow("other", "up:oneshot-replay", 5, -1, 9))), standbyBad, false},
+		{"standby-state-down", withSibling(standby(coldMDSTestRow("other", "down:stopped", 5, -1, 9))), standbyBad, false},
+		{"standby-state-empty", withSibling(standby(coldMDSTestRow("other", "", 5, -1, 9))), standbyBad, false},
+		{"standby-state-active", withSibling(standby(coldMDSTestRow("other", "up:active", 5, -1, 9))), standbyBad, false},
+		{"standby-assigned-rank", withSibling(standby(coldMDSTestRow("other", "up:standby", 5, 0, 9))), standbyBad, false},
+		{"standby-gid-zero", withSibling(standby(coldMDSTestRow("other", "up:standby", 0, -1, 9))), standbyBad, false},
+		{"standby-join-below-minus-one", withSibling(standby(coldMDSTestRow("other", "up:standby", 5, -1, -2))), standbyBad, false},
+		{"standby-name-invalid", withSibling(standby(coldMDSTestRow("bad name", "up:standby", 5, -1, 9))), standbyBad, false},
 		{"standby-duplicate-name", withSibling(func(native, _ map[string]any) {
 			native["standbys"] = []any{coldMDSTestRow("other", "up:standby", 5, -1, 9), coldMDSTestRow("other", "up:standby", 6, -1, 9)}
-		}), standbyBad},
+		}), standbyBad, false},
 		{"standby-duplicate-gid", withSibling(func(native, _ map[string]any) {
 			native["standbys"] = []any{coldMDSTestRow("other", "up:standby", 5, -1, 9), coldMDSTestRow("another", "up:standby", 5, -1, 9)}
-		}), standbyBad},
-		{"standby-unqualified", standby(coldMDSTestRow("other", "up:standby", 5, -1, -1)), foreignSb},
-		{"standby-for-target", standby(coldMDSTestRow("other", "up:standby", 5, -1, coldMDSFixtureTargetID())), foreignSb},
-		{"standby-for-unknown", standby(coldMDSTestRow("other", "up:standby", 5, -1, 99)), foreignSb},
+		}), standbyBad, false},
+		{"standby-unqualified", standby(coldMDSTestRow("other", "up:standby", 5, -1, -1)), foreignSb, true},
+		{"standby-for-target", standby(coldMDSTestRow("other", "up:standby", 5, -1, coldMDSFixtureTargetID())), foreignSb, true},
+		{"standby-for-unknown", standby(coldMDSTestRow("other", "up:standby", 5, -1, 99)), foreignSb, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if err := coldMDSDecode(t, tc.edit); err == nil || err.Error() != tc.want {
-				t.Fatalf("decoder guard changed: want %q, got %v", tc.want, err)
+			if err := coldMDSDecode(t, tc.edit); err == nil || err.Error() != tc.want || mdsmap.IsRefusal(err) != tc.refused {
+				t.Fatalf("decoder guard changed: want %q refused=%t, got %v", tc.want, tc.refused, err)
 			}
 		})
 	}

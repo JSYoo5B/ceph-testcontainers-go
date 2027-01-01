@@ -5,12 +5,15 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/mutation"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/internal/gwtest"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
@@ -25,7 +28,12 @@ type syncWriterBoundary struct {
 	calls         atomic.Int32
 }
 
+func (*syncWriterBoundary) GetContainerID() string { return "client" }
+
 func (c *syncWriterBoundary) Exec(ctx context.Context, args []string, opts ...tcexec.ProcessOption) (int, io.Reader, error) {
+	if slices.Equal(args, []string{"radosgw-admin", "--version"}) {
+		return 0, gwtest.VersionReply("20.2.6"), nil
+	}
 	return clustertest.Supervise(ctx, args, opts, c.write)
 }
 
@@ -174,5 +182,21 @@ func TestSyncWriterFencePrecedesTopologyPublication(t *testing.T) {
 				t.Fatalf("topology bypassed unresolved writer: %v", err)
 			}
 		})
+	}
+}
+
+// The client runs period update, so its release decides in a cluster of
+// another one.
+func TestPeriodUpdatePinsTheZonegroupExceptOnAQuincyClient(t *testing.T) {
+	for _, tc := range []struct{ client, cluster, want string }{{"17.2.8", "18.2.8", ""}, {"18.2.8", "17.2.8", "group-id"}} {
+		f, cli, _, _ := newRGWSyncTestFixture()
+		cli.release = tc.client
+		testhelper.TestSetCephVersion(f.realm.config.Source, tc.cluster)
+		var group string
+		cli.onExec = func(_ context.Context, args []string) { group = syncTestFlag(args, "--zonegroup-id") }
+		_, _ = f.syncPolicyWrite(t.Context(), f.zoneStates()[0], "group", "period", "update")
+		if group != tc.want || cli.releaseReads != 1 {
+			t.Errorf("a %s client of a %s cluster pinned %q after %d release reads", tc.client, tc.cluster, group, cli.releaseReads)
+		}
 	}
 }

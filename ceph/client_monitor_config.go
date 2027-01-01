@@ -95,7 +95,7 @@ func copyMonitorHost(ctx context.Context, ctr testcontainers.Container, addresse
 			return err
 		}
 		if fsid != expectedFSID {
-			return errors.New("client configuration belongs to another Ceph cluster")
+			return invalidRequest("client configuration belongs to another Ceph cluster")
 		}
 	}
 	updated, err := cephconf.ReplaceGlobalMonitorHost(config, addresses)

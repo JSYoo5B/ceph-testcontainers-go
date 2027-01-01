@@ -10,6 +10,8 @@ import (
 
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusteraccess"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 )
@@ -55,7 +57,7 @@ func NewMultiClusterPairWithContext(t *testing.T, ctx context.Context, customize
 	for i, cluster := range clusters {
 		client, err := testcontainers.Run(ctx, NativeClientImage(t, image), cluster.WithClient(),
 			ceph.WithIdleEntrypoint(),
-			testcontainers.WithWaitStrategy(wait.ForExec([]string{"ceph", "--connect-timeout", "5", "status"})),
+			clusterutil.WaitReady(servicehook.StartupTimeout(cluster), wait.ForExec([]string{"ceph", "--connect-timeout", "5", "status"})),
 		)
 		if client != nil {
 			CleanupMultiClusterContainer(t, client)

@@ -602,7 +602,7 @@ func (l authLedger) settleFenceClients(ctx context.Context, entity string, fence
 // stopRotationRun returns once run can no longer run.
 func (l authLedger) stopRotationRun(ctx context.Context, run rotationRun) error {
 	if run.execID != "" {
-		return l.daemonExecs.finish(ctx, run.execID)
+		return classifyDispatched(ctx, l.daemonExecs.finish(ctx, run.execID))
 	}
 	// The canceler also confirms a command that ended with an earlier
 	// instance of a restarted container. A stopped container confirms

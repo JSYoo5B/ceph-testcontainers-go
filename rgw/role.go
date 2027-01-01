@@ -506,8 +506,15 @@ func readRole(ctx context.Context, g *gwbase.Core, name string) (*nativeRole, er
 		return nil, err
 	}
 	role, err := decodeRole(data, name)
-	if err != nil || role.policies != nil || !servicehook.CephBefore(g.Cluster(), 18) {
+	if err != nil || role.policies != nil {
 		return role, err
+	}
+	release, err := g.Release(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !release.Before(18) {
+		return role, nil
 	}
 	// Before Quincy 17.2.6 role get omits the permission policies of every
 	// role, so on Quincy a missing member does not show that there are none.

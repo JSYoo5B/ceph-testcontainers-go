@@ -111,7 +111,9 @@ func TestOverrideRefusalRefusesWithoutAnOwnedChange(t *testing.T) {
 	}
 	fs, ctr = refusalFilesystem(t)
 	ctr.refused = nil
-	if change, err := overrideRefusal(t.Context(), fs.Core); change != nil || !errors.Is(err, ceph.ErrUnsupported) {
+	fstest.Monitors(ctr.Output, "18.2.8")
+	var unsupported *ceph.OperationError
+	if change, err := overrideRefusal(t.Context(), fs.Core); change != nil || !errors.Is(err, ceph.ErrUnsupported) || !errors.As(err, &unsupported) || unsupported.Version != "18.2.8" {
 		t.Fatalf("missing flag: handle=%v error=%v", change, err)
 	}
 	if len(ctr.mutations()) != 0 {

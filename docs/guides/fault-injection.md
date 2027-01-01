@@ -211,8 +211,9 @@ completes the lease. Restore before stopping, restarting or pausing the target.
 `fault.ApplyMemoryLimit` sets `memory.high` (`MemoryLimit.HighBytes`) for
 reclaim/throttling, `memory.max` (`MaxBytes`) for a hard ceiling, or both.
 Zero leaves a control unchanged; selected values must be positive,
-multiples of 4096 bytes and below the current baseline. The target must be a running
-container owned by the cluster. Limits cover every process in that container.
+a multiple of the engine kernel's page size (usually 4096) and below the
+current baseline. The target must be a running container owned by the
+cluster. Limits cover every process in that container.
 
 The helper uses the target image's Python 3 and sleep, runs privileged as
 root with host PID and cgroup namespaces, and has no network or Docker
@@ -231,7 +232,8 @@ miss the OOM of a container that stops at once and leave `OOMKilled` false.
 A `LastKernel.Events["oom_kill"]` count above an earlier reading of the same
 run then shows the kill.
 
-Keep a non-nil lease returned with an error and restore it with a fresh
+A limit refused before its change was sent returns no lease and leaves no
+helper. Keep a non-nil lease returned with an error and restore it with a fresh
 context. `Restore` puts back exact finite or unlimited baselines and removes
 the helper; it refuses foreign selected values or a restarted generation.
 Restore before restarting the daemon. It does not restart the daemon or

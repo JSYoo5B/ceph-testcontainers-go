@@ -1,6 +1,7 @@
 package rgw
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -57,6 +58,9 @@ type rateLimitGateway struct {
 	stopped     bool
 	unsetENOENT bool
 	failCancel  bool
+	// release is the gateway's own release, 20.2.6 when empty.
+	release      string
+	releaseReads int
 }
 
 func (f *rateLimitGateway) GetContainerID() string {
@@ -76,6 +80,10 @@ func (f *rateLimitGateway) Exec(_ context.Context, args []string, _ ...tcexec.Pr
 			return 0, nil, errors.New("cancel unavailable")
 		}
 		return 0, nil, nil
+	}
+	if slices.Equal(args, []string{"radosgw", "--version"}) {
+		f.releaseReads++
+		return 0, gwtest.VersionReply(cmp.Or(f.release, "20.2.6")), nil
 	}
 	original := args
 	args = gwtest.Argv(args)
@@ -373,14 +381,16 @@ func TestRGWRateLimitOverrideUserScopeOrdersEnforcement(t *testing.T) {
 	}
 }
 
-// On Ceph 19 the user scope is refused as unsupported before any native
-// command, naming the release; the bucket scope still applies there.
+// A Ceph 19 gateway refuses the user scope as unsupported before any
+// rate-limit command, naming the gateway and its release, also in a newer
+// cluster; the bucket scope still applies there.
 func TestRGWRateLimitOverrideUserScopeRefusesSquid(t *testing.T) {
 	user, f := newRateLimitFixture(t)
-	testhelper.TestSetCephVersion(user.base().Origin.Cluster(), "19.2.5")
+	f.release = "19.2.5"
+	testhelper.TestSetCephVersion(user.base().Origin.Cluster(), "20.2.6")
 	change, err := user.OverrideRateLimit(t.Context(), RateLimitScope{}, RateLimit{Enabled: true, MaxWriteOps: 1})
 	var refusal *ceph.OperationError
-	if !errors.Is(err, ceph.ErrUnsupported) || !errors.As(err, &refusal) || refusal.Version != "19.2.5" ||
+	if !errors.Is(err, ceph.ErrUnsupported) || !errors.As(err, &refusal) || refusal.Version != "19.2.5" || refusal.Target != "gateway default" ||
 		refusal.Capability != "RGW user-scope rate limits" || !strings.Contains(err.Error(), "Squid (Ceph 19)") {
 		t.Fatalf("user scope on Ceph 19: %v", err)
 	}
@@ -733,8 +743,7 @@ func TestRGWRateLimitTargetSelectsTheNativeScope(t *testing.T) {
 func newUnsetRateLimitFixture(t *testing.T) (*User, *rateLimitGateway) {
 	t.Helper()
 	user, f := newRateLimitFixture(t)
-	testhelper.TestSetCephVersion(user.base().Origin.Cluster(), "21.2.0")
-	f.unsetENOENT = true
+	f.release, f.unsetENOENT = "21.2.0", true
 	return user, f
 }
 
@@ -1263,16 +1272,25 @@ func TestRedactedRGWReadsRetainSupervision(t *testing.T) {
 	}
 }
 
-func TestRGWUserRateLimitBeforeSquid(t *testing.T) {
-	for _, version := range []string{"17.2.8", "18.2.8"} {
-		user, _ := newRateLimitFixture(t)
-		testhelper.TestSetCephVersion(user.base().Origin.Cluster(), version)
+// The gateway's release decides, also when the cluster runs Ceph 19, and is
+// read once for both operations.
+func TestRGWUserRateLimitAroundSquid(t *testing.T) {
+	for _, version := range []string{"17.2.8", "18.2.8", "20.2.6"} {
+		user, f := newRateLimitFixture(t)
+		f.release = version
+		testhelper.TestSetCephVersion(user.base().Origin.Cluster(), "19.2.8")
 		change, err := user.OverrideRateLimit(t.Context(), RateLimitScope{}, RateLimit{Enabled: true, MaxWriteOps: 1})
 		if err != nil {
 			t.Fatalf("Ceph %s: %v", version, err)
 		}
 		if err := change.Restore(t.Context()); err != nil {
 			t.Fatal(err)
+		}
+		if change, err = user.OverrideRateLimit(t.Context(), RateLimitScope{}, RateLimit{Enabled: true, MaxWriteOps: 2}); err != nil {
+			t.Fatal(err)
+		}
+		if err := change.Restore(t.Context()); err != nil || f.releaseReads != 1 {
+			t.Fatalf("Ceph %s: %v after %d release reads", version, err, f.releaseReads)
 		}
 	}
 }

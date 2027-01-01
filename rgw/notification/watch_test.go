@@ -12,7 +12,6 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 )
 
 const watchedTopic = "tc-persistent"
@@ -185,7 +184,7 @@ func TestLegacyWatchDoesNotSample(t *testing.T) {
 				r["zone"] = append(r["zone"], r["zone"][0])
 				r["python3"] = append(r["python3"], reply{code: 1, data: "PRIVATE (2) No such file or directory"})
 				g, f := newFixture(r)
-				testhelper.TestSetCephVersion(g.Cluster, version)
+				g.Release = version
 				w, err := watchQueue(t.Context(), g.Core, Topic{Name: watchedTopic}, ceph.WatchConfig{})
 				if err != nil {
 					t.Fatal(err)

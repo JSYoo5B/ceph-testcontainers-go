@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/google/uuid"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/volume"
@@ -38,6 +40,10 @@ type osdMemoryStorage struct {
 	volumeRemoved bool
 	discard       osdStoreDiscard
 	newClient     func(context.Context) (dockerVolumeClient, error)
+	// runKeeper replaces runContainer for the keeper in tests.
+	//
+	//testdouble:nil-default-hook
+	runKeeper func(context.Context, string, ...testcontainers.ContainerCustomizer) (testcontainers.Container, error)
 }
 
 func newOSDMemoryStorage(size int64) *osdMemoryStorage {
@@ -71,9 +77,9 @@ func (s *osdMemoryStorage) validateVolume(v volume.Volume) error {
 func (s *osdMemoryStorage) createVolume(ctx context.Context) (err error) {
 	docker, err := s.client(ctx)
 	if err != nil {
-		return err
+		return classifyDocker(ctx, err)
 	}
-	defer func() { err = errors.Join(err, docker.Close()) }()
+	defer func() { err = errors.Join(err, classifyDocker(ctx, docker.Close())) }()
 	labels := testcontainers.GenericLabels()
 	labels[osdMemoryOwnerLabel] = s.owner
 	created, err := docker.VolumeCreate(ctx, mobycl.VolumeCreateOptions{
@@ -87,6 +93,21 @@ func (s *osdMemoryStorage) createVolume(ctx context.Context) (err error) {
 
 func (s *osdMemoryStorage) mount(target string) testcontainers.CustomizeRequestOption {
 	return osdLaunchVolume(s.name, target, true)
+}
+
+// keeperOptions is the container recipe of the keeper: an idle container that
+// holds the cluster's OSD tmpfs while OSD containers come and go.
+func (s *osdMemoryStorage) keeperOptions(timeout time.Duration, owner testcontainers.ContainerCustomizer) []testcontainers.ContainerCustomizer {
+	return []testcontainers.ContainerCustomizer{
+		WithIdleEntrypoint(),
+		testcontainers.WithHostConfigModifier(func(host *container.HostConfig) { host.NetworkMode = "none" }),
+		testcontainers.WithLabels(map[string]string{osdMemoryOwnerLabel: s.owner}),
+		owner,
+		s.mount(osdMemoryKeeperPath),
+		clusterutil.WaitReady(timeout, wait.ForExec([]string{"sh", "-c",
+			`awk '$5 == "/tc/osd-memory" && / - tmpfs / {found=1} END {exit !found}' /proc/self/mountinfo`,
+		})),
+	}
 }
 
 // ensureOSDMemory publishes the cluster's OSD memory storage on first use.
@@ -104,32 +125,46 @@ func (f osdFleet) ensureOSDMemory(ctx context.Context) error {
 	if err := s.createVolume(ctx); err != nil {
 		return err
 	}
-	keeper, err := testcontainers.Run(ctx, f.settings.essentialImage,
-		WithIdleEntrypoint(),
-		testcontainers.WithHostConfigModifier(func(host *container.HostConfig) { host.NetworkMode = "none" }),
-		testcontainers.WithLabels(map[string]string{osdMemoryOwnerLabel: s.owner}),
-		f.startup.ownedLabel(),
-		s.mount(osdMemoryKeeperPath),
-		testcontainers.WithWaitStrategy(wait.ForExec([]string{"sh", "-c",
-			`awk '$5 == "/tc/osd-memory" && / - tmpfs / {found=1} END {exit !found}' /proc/self/mountinfo`,
-		}).WithStartupTimeout(f.settings.startupTimeout)),
-	)
+	return s.startKeeper(ctx, "OSD memory keeper", f.settings.essentialImage, s.keeperOptions(f.settings.startupTimeout, f.startup.ownedLabel())...)
+}
+
+// startKeeper starts the container that holds the storage's tmpfs and records
+// its process. A keeper that did not start or stopped again is the target
+// name of a *StartupFailure; one that exists stays recorded for release.
+func (s *osdMemoryStorage) startKeeper(ctx context.Context, name, image string, opts ...testcontainers.ContainerCustomizer) error {
+	run := s.runKeeper
+	if run == nil {
+		run = runContainer
+	}
+	keeper, err := run(ctx, image, opts...)
 	if keeper != nil {
 		s.keeper = keeper
 	}
 	if err != nil {
-		return fmt.Errorf("start OSD memory keeper: %w", err)
+		return withStartupContext(ctx, "", fmt.Errorf("start %s: %w", name, err), startupTarget{name, keeper})
 	}
-	state, err := keeper.State(ctx)
+	if err := s.confirmKeeper(ctx, name); err != nil {
+		return withStartupContext(ctx, "readiness", err, startupTarget{name, keeper})
+	}
+	return nil
+}
+
+// confirmKeeper records the process of the started keeper and publishes the
+// storage as ready once a second look finds the same process.
+func (s *osdMemoryStorage) confirmKeeper(ctx context.Context, name string) error {
+	state, err := s.keeper.State(ctx)
 	if err != nil {
-		return fmt.Errorf("inspect new OSD memory keeper: %w", classifyDocker(ctx, err))
+		return fmt.Errorf("inspect new %s: %w", name, classifyDocker(ctx, err))
 	}
 	if state == nil || !state.Running || state.StartedAt == "" {
-		return errors.New("new OSD memory keeper has no running process identity")
+		return fmt.Errorf("new %s has no running process identity", name)
 	}
-	s.keeperStarted = state.StartedAt
-	s.ready = true
-	return s.checkKeeper(ctx)
+	s.keeperStarted, s.ready = state.StartedAt, true
+	if err := s.checkKeeper(ctx); err != nil {
+		s.ready = false
+		return err
+	}
+	return nil
 }
 
 func (s *osdMemoryStorage) checkKeeper(ctx context.Context) error {
