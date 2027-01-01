@@ -24,7 +24,7 @@ func RemoveKernelRBDDevice(t *testing.T, ctx context.Context, id string) {
 	t.Helper()
 	bus, err := testcontainers.Run(ctx, kernelRBDBusImage, testcontainers.WithEntrypoint("sleep", "infinity"),
 		testcontainers.WithHostConfigModifier(func(h *container.HostConfig) { h.Privileged = true }))
-	testcontainers.CleanupContainer(t, bus)
+	testcontainers.CleanupContainer(t, bus, testcontainers.StopTimeout(0))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +40,7 @@ echo "$1" > "$f"; ! [ -e "/sys/bus/rbd/devices/$1" ]`, "sh", id}, tcexec.Multipl
 	if code != 0 {
 		t.Fatalf("remove kernel RBD device %s: exit %d: %s", id, code, strings.TrimSpace(string(out)))
 	}
-	if err := bus.Terminate(ctx); err != nil {
+	if err := bus.Terminate(ctx, testcontainers.StopTimeout(0)); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -2,8 +2,11 @@
 
 The library owns the operation requirement list in
 `ceph/preflight/images.go`. Its
-`imageContracts` registry selects checks by operation. Image tags and role
-names alone cannot establish that a requirement was observed.
+`imageContracts` registry has one entry per contract with its checks, its
+container options and its probe. The zone boundary and Dashboard contracts need
+several containers, so their entries name an observation that starts them
+instead. Image tags and role names alone cannot establish that a requirement
+was observed.
 [`preflight.ObserveImages`](../guides/ceph-preflight.md) checks only the
 contracts the caller requests. A complete role-image qualification remains the
 images repository's responsibility.

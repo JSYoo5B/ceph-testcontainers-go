@@ -2,6 +2,7 @@ package preflight
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -19,61 +20,17 @@ const ownerLabel = "org.testcontainers.ceph.preflight-owner"
 
 const cleanupTimeout = 30 * time.Second
 
-// helperRunner starts, probes and removes the block I/O helper container.
-//
-//testdouble:dependency-port
-type helperRunner interface {
-	// Start creates and starts the helper. It returns the container ID once
-	// the engine created one, also with an error.
-	Start(ctx context.Context, image string) (string, error)
-	// Probe runs control.ProbeScript in the started helper.
-	Probe(ctx context.Context) ([]byte, error)
-	// Terminate removes the helper, when one was created.
-	Terminate(ctx context.Context) error
-}
+// blockIOHelper names the block I/O helper in Report.Helpers.
+const blockIOHelper = "blockio.helper"
 
-type dockerHelper struct{ ctr testcontainers.Container }
-
-// helperContainerRequest is the block I/O keeper's helper request, which runs image
-// with the keeper's privileges and device access: root, privileged, the
-// engine host's /dev and no network.
-func helperContainerRequest(image string) testcontainers.GenericContainerRequest {
-	name := "tcpre-" + uuid.NewString()
-	request := control.HelperRequest(image, name)
-	request.Labels = map[string]string{ownerLabel: name}
-	return testcontainers.GenericContainerRequest{ContainerRequest: request, Started: true}
-}
-
-// Start provides the image, so that a failed pull is a *pullError, and runs
-// the helper from helperContainerRequest.
-func (h *dockerHelper) Start(ctx context.Context, image string) (string, error) {
-	if err := provide(ctx, image); err != nil {
-		return "", err
-	}
-	ctr, err := testcontainers.GenericContainer(ctx, helperContainerRequest(image))
-	if ctr != nil {
-		h.ctr = ctr
-		return ctr.GetContainerID(), err
-	}
-	return "", err
-}
-
-func (h *dockerHelper) Probe(ctx context.Context) ([]byte, error) {
-	result, err := supervised.Command(ctx, h.ctr, "preflight helper", 30*time.Second, 64<<10, 8<<10, "python3", "-I", "-c", control.ProbeScript)
-	if err != nil {
-		return nil, err
-	}
-	if result.ExitCode != 0 {
-		return nil, &supervised.ExitError{Label: "preflight helper", Code: result.ExitCode}
-	}
-	return result.Stdout, nil
-}
-
-func (h *dockerHelper) Terminate(ctx context.Context) error {
-	if h.ctr == nil {
+// blockIOHelperOptions run the block I/O keeper's helper request with the
+// keeper's privileges and device access: root, privileged, the engine host's
+// /dev and no network.
+func blockIOHelperOptions() []testcontainers.ContainerCustomizer {
+	return []testcontainers.ContainerCustomizer{testcontainers.CustomizeRequestOption(func(req *testcontainers.GenericContainerRequest) error {
+		req.ContainerRequest = control.HelperRequest(req.Image, "tcpre-"+uuid.NewString())
 		return nil
-	}
-	return h.ctr.Terminate(ctx)
+	})}
 }
 
 const (
@@ -84,43 +41,48 @@ const (
 	refusedGuidance   = "allow privileged containers with the engine host's /dev on this engine; rootless engines and authorization plugins can refuse them"
 )
 
-// runHelper runs the helper level checks of block I/O and records the
-// helper's lifetime. It always removes a created helper, with a fresh
-// bounded context when ctx has ended.
-func (c checker) runHelper(ctx context.Context, engine engineClient, image string, report *Report) []error {
-	var helper helperRunner = &dockerHelper{}
-	if c.helper != nil {
-		helper = c.helper(engine)
+// observeBlockIO runs the helper level checks of block I/O in one helper of
+// image and removes it, also when the probe failed.
+func observeBlockIO(ctx context.Context, probes prober, image string, report *Report) []error {
+	r := &resources{report: report}
+	from := len(report.Helpers)
+	err := runBlockIO(ctx, probes, r, image, report)
+	return append([]error{err}, r.release(ctx, from)...)
+}
+
+func runBlockIO(ctx context.Context, probes prober, r *resources, image string, report *Report) error {
+	helper, err := r.container(ctx, probes, blockIOHelper, image, blockIOHelperOptions()...)
+	if err != nil {
+		return startFailed(ctx, err, report, CheckKeyBlockIOHelperStart, refused, refusedGuidance, blockPullGuidance)
 	}
-	report.Helpers = append(report.Helpers, HelperRun{Name: "blockio.helper"})
-	index := len(report.Helpers) - 1
-	var errs []error
-	id, err := helper.Start(ctx, image)
-	report.Helpers[index].ContainerID = id
-	if err == nil {
-		report.Helpers[index].Started = true
-		raw, probeErr := helper.Probe(ctx)
-		if probeErr != nil {
-			errs = append(errs, probeFailure(ctx, probeErr, report))
-		} else if probe, parseErr := control.ParseProbe(raw); parseErr != nil {
-			report.set(CheckKeyBlockIOImageTools, StateUnknown, "", SourceHelperProbe, "the helper probe returned invalid output", "")
-			errs = append(errs, failure(ceph.ErrNativeFailure, "the helper probe returned invalid output"))
-		} else if err := record(probe, report); err != nil {
-			errs = append(errs, err)
-		}
-	} else {
-		errs = append(errs, startFailed(ctx, err, report, CheckKeyBlockIOHelperStart, refused, refusedGuidance, blockPullGuidance))
+	raw, err := blockIOProbe(ctx, helper)
+	if err != nil {
+		return probeFailure(ctx, err, report)
 	}
-	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
-	defer cancel()
-	run := &report.Helpers[index]
-	if err := helper.Terminate(cleanupCtx); err != nil {
-		run.Cleanup = "the removal of the helper container was not confirmed"
-		errs = append(errs, failure(ceph.ErrEnvironmentUnavailable, "remove helper container %s: removal was not confirmed", id))
-	} else {
-		run.Released = true
+	probe, err := control.ParseProbe(raw)
+	if err != nil {
+		report.set(CheckKeyBlockIOImageTools, StateUnknown, "", SourceHelperProbe, "the helper probe returned invalid output", "")
+		return failure(ceph.ErrNativeFailure, "the helper probe returned invalid output")
 	}
-	return errs
+	return record(probe, report)
+}
+
+// blockIOProbe returns the output of control.ProbeScript in helper, and an
+// error for a run that did not complete or exited nonzero.
+func blockIOProbe(ctx context.Context, helper probeContainer) ([]byte, error) {
+	const label = "preflight helper"
+	result, err := helper.Run(ctx, label, "python3", "-I", "-c", control.ProbeScript)
+	switch {
+	case err != nil:
+		return nil, err
+	case result.TimedOut:
+		return nil, &supervised.ProcessTimeoutError{Label: label, ExitCode: result.ExitCode}
+	case commandFailed(result):
+		return nil, errors.New("the helper probe output was truncated")
+	case result.ExitCode != 0:
+		return nil, &supervised.ExitError{Label: label, Code: result.ExitCode}
+	}
+	return result.Stdout, nil
 }
 
 // probeFailure classifies a probe that returned no output. A helper that

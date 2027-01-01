@@ -56,7 +56,7 @@ func (r *dashboardImageRun) update(id string, change func(*HelperRun)) {
 // observeDashboardImage uses native module metadata, exactly as Dashboard
 // does. A mgr-modules image need not contain ceph-mon, so the caller supplies
 // the bootstrap image separately. No OSD, client or service is provisioned.
-func observeDashboardImage(ctx context.Context, request ImageRequest, result *ImageResult, report *ImageReport) []error {
+func observeDashboardImage(ctx context.Context, _ checker, request ImageRequest, result *ImageResult, report *ImageReport) []error {
 	const guidance = "use an MGR image with a runnable dashboard module and a matching essential bootstrap image"
 	for _, image := range []string{request.BootstrapImage, request.Image} {
 		if err := provide(ctx, image); err != nil {

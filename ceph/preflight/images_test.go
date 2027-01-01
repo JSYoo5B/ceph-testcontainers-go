@@ -416,3 +416,38 @@ func TestImageStartCategories(t *testing.T) {
 		}
 	}
 }
+
+// Every contract has checks and exactly one way to run them: a probe with its
+// container options, or an observation of its own.
+func TestImageContractsAreComplete(t *testing.T) {
+	for name, contract := range imageContracts {
+		if len(contract.checks) == 0 {
+			t.Errorf("%s has no checks", name)
+		}
+		if (contract.probe == nil) == (contract.observe == nil) {
+			t.Errorf("%s needs either a probe or an observation", name)
+		}
+		if (contract.probe == nil) != (contract.options == nil) {
+			t.Errorf("%s needs container options exactly with a probe", name)
+		}
+	}
+}
+
+// A start failure names the stage that failed for a contract with one
+// container and for the zone contract with two.
+func TestImageStartFailureNamesItsStage(t *testing.T) {
+	for _, contract := range []ImageContract{ImageContractBlockIO, ImageContractZoneBoundary} {
+		for want, failure := range map[string]error{
+			"the engine could not pull the probe image":   &pullError{errors.New("registry denied")},
+			"the engine could not access the probe image": &imageEngineError{errors.New("inspect failed")},
+			"the engine could not start the image probe":  errors.New("start failed"),
+		} {
+			p := &testProbes{starts: []testStart{{err: failure}, {err: failure}}}
+			report, err := (checker{probes: func() prober { return p }}).checkImages(t.Context(), []ImageRequest{{Image: "probe", Contract: contract}})
+			check := report.Images[0].Checks[0]
+			if err == nil || check.State != StateUnknown || check.Source != SourceHelperStart || check.Reason != want {
+				t.Errorf("%s: %+v, %v, want %q", contract, check, err, want)
+			}
+		}
+	}
+}

@@ -17,9 +17,9 @@ const (
     CheckTools CheckKey = "image.tools"
     CheckNative CheckKey = "image.native"
 )
-var imageContracts = map[ImageContract][]CheckKey{
-    ImageContractTools: {CheckTools},
-    ImageContractNative: {CheckNative},
+var imageContracts = map[ImageContract]imageContract{
+    ImageContractTools: {checks: []CheckKey{CheckTools}, options: idle, probe: probeTools},
+    ImageContractNative: {checks: []CheckKey{CheckNative}, observe: observeNative},
 }
 '''
 ROWS = '''| Contract | Check key | Requirement | Documentation |
@@ -64,7 +64,7 @@ class ImageRequirementComparisonTests(unittest.TestCase):
         self.source.write_text(SOURCE.replace(
             'CheckNative CheckKey = "image.native"',
             'CheckNative CheckKey = "image.native"\n    CheckExtra CheckKey = "image.extra"',
-        ).replace("ImageContractNative: {CheckNative}", "ImageContractNative: {CheckNative, CheckExtra}"))
+        ).replace("ImageContractNative: {checks: []CheckKey{CheckNative}, observe: observeNative}", "ImageContractNative: {checks: []CheckKey{CheckNative, CheckExtra}, observe: observeNative}"))
         with self.assertRaisesRegex(check.ContractError, "undocumented: native/image.extra"):
             self.compare()
 
@@ -79,8 +79,8 @@ class ImageRequirementComparisonTests(unittest.TestCase):
             self.compare()
 
     def test_shared_check_key_needs_a_row_for_each_contract(self):
-        self.source.write_text(SOURCE.replace("ImageContractNative: {CheckNative}",
-                                              "ImageContractNative: {CheckTools}"))
+        self.source.write_text(SOURCE.replace("ImageContractNative: {checks: []CheckKey{CheckNative}, observe: observeNative}",
+                                              "ImageContractNative: {checks: []CheckKey{CheckTools}, observe: observeNative}"))
         self.write_rows(ROWS.replace("`image.native`", "`image.tools`"))
         self.assertEqual(self.compare(), 2)
         self.write_rows("\n".join(ROWS.splitlines()[:-1]) + "\n")
@@ -115,14 +115,21 @@ class ImageRequirementComparisonTests(unittest.TestCase):
                     self.compare()
 
     def test_unsupported_computed_registry_fails(self):
-        self.source.write_text(SOURCE.replace("ImageContractNative: {CheckNative}", "ImageContractNative: nativeKeys()"))
-        with self.assertRaisesRegex(check.ContractError, "unsupported registry expression"):
-            self.compare()
+        entry = "ImageContractNative: {checks: []CheckKey{CheckNative}, observe: observeNative}"
+        for replacement in ("ImageContractNative: nativeContract()",
+                            "ImageContractNative: {checks: nativeKeys(), observe: observeNative}",
+                            "ImageContractNative: {checks: []CheckKey{CheckNative}[:0], observe: observeNative}",
+                            "ImageContractNative: {checks: []CheckKey{CheckNative}[:0]}",
+                            "ImageContractNative: {observe: observeNative}"):
+            with self.subTest(replacement=replacement):
+                self.source.write_text(SOURCE.replace(entry, replacement))
+                with self.assertRaisesRegex(check.ContractError, "unsupported registry expression"):
+                    self.compare()
 
     def test_missing_and_duplicate_source_entries_fail(self):
-        for replacement in ("", "ImageContractTools: {CheckTools},"):
+        for replacement in ("", "ImageContractTools: {checks: []CheckKey{CheckTools}, options: idle, probe: probeTools},"):
             with self.subTest(replacement=replacement):
-                self.source.write_text(SOURCE.replace("ImageContractNative: {CheckNative},", replacement))
+                self.source.write_text(SOURCE.replace("ImageContractNative: {checks: []CheckKey{CheckNative}, observe: observeNative},", replacement))
                 with self.assertRaisesRegex(check.ContractError, "unregistered|duplicate"):
                     self.compare()
 
