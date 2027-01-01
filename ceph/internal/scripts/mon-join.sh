@@ -62,7 +62,7 @@ messenger_address() {
         ipv4-mapped:*)
             old_ifs=$IFS
             IFS=.
-            # shellcheck disable=SC2086
+            # shellcheck disable=SC2086 # split at the dots
             set -- $address
             IFS=$old_ifs
             printf '::ffff:%x:%x\n' $(($1 * 256 + $2)) $(($3 * 256 + $4))
@@ -134,7 +134,7 @@ exec_daemon() {
         # every process that preloads it. Try it on a tool first, so that
         # the refusal names the reason.
         if ! refusal=$(LD_PRELOAD=/tc/clock/libfaketime.so.1 cat /dev/null 2>&1); then
-            # shellcheck disable=SC2086
+            # shellcheck disable=SC2086 # one line from a multi-line message
             echo "tc-ceph: image: this image cannot load the clock helper's interposer:" $refusal >&2
             exit 2
         fi

@@ -4,19 +4,11 @@ import (
 	"encoding/json"
 	"errors"
 	"os/exec"
-	"strings"
 	"testing"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/cgrouplimit"
 )
-
-func TestMemoryControllerAvoidsStrIsASCII(t *testing.T) {
-	// Host Python can accept calls that the Reef 18.2.2 image cannot run.
-	if strings.Contains(controlScript, ".isascii(") {
-		t.Fatal("the memory helper requires str.isascii, unavailable on Python 3.6")
-	}
-}
 
 func TestMemoryCompareAndValueRejections(t *testing.T) {
 	python, err := exec.LookPath("python3")

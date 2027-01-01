@@ -56,6 +56,7 @@ The checks without Docker need:
   darwin/arm64. Only `make race`, which `make check` runs, needs it: it sets
   `CGO_ENABLED=1`, and every other target builds with `CGO_ENABLED=0`.
 - Python 3.11 or later for `.github/scripts`. The desktop scripts support Python 3.9.
+- [pipx](https://pipx.pypa.io/) 1.4.2 or later for `make container-scripts`.
 - [golangci-lint](https://golangci-lint.run/) v2, at the version that the
   `golangci-lint` action pins (`.github/actions/golangci-lint/action.yml`, also
   named in the Makefile's `lint` comment).
@@ -124,6 +125,7 @@ make vet
 make compile-check  # test-only-code and test-double checks, the bug compatibility builds and the walkthroughs without cgo
 make lint           # golangci-lint
 make python         # links between the documents, tests of the CI and desktop scripts
+make container-scripts # Python and shell programs that run in containers
 make actionlint     # syntax of the workflows
 ```
 
@@ -152,6 +154,40 @@ The only build tags that choose library code are the `ceph_bug_` tags of
 [bug compatibility](../guides/bug-compatibility.md). They are independent and
 compose, and they never choose tests. The lint configurations cover the build
 without them.
+
+## Python and shell programs in containers
+
+The library and its tests run Python and shell programs inside Ceph
+containers. The oldest Python there is 3.6, in the images of Reef 18.2.0 to
+18.2.2. Your own `python3` is newer and accepts code that fails in them.
+
+Write a program as a file and read it with `go:embed`:
+
+- A program of a library package lies beside the Go file that embeds it. Those
+  of `ceph` are in `ceph/internal/scripts`.
+- A program of an integration test lies in `scripts/` below its test package or
+  below `harness`. A unit test refuses a Python string of 60 lines or more in
+  `internal/integration`.
+- Pass values as arguments. A test that replaces text in a program tests
+  nothing once that text changes.
+
+`make container-scripts` checks every `.py` file outside `.github`, `scripts`
+and `internal/integration/goceph`, whose programs run on the host. Each file
+must parse with the grammar of Python 3.6 and use no newer library feature, so
+`capture_output=` and `:=` are refused. It also runs `shellcheck` on
+`ceph/internal/scripts/*.sh`. Give the reason after a directive that disables a
+finding: `# shellcheck disable=SC2086 # split at the dots`.
+
+A program that never runs on Python 3.6 says so in its first line, and is
+checked against the version it names:
+
+```python
+# Requires Python 3.8: runs in kernelActorImage, not in a Ceph image.
+```
+
+The check reads files only. Shorter Python strings in Go code follow the same
+limit, but nothing checks them. It also cannot see every newer feature of a
+value whose type is unknown, so run a changed program on Reef 18.2.2 as well.
 
 ## Test-only code
 
