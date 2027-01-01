@@ -80,6 +80,62 @@ class Selection(unittest.TestCase):
         self.assertEqual(self.changed("rgw/multisite/x.go"), self.area("rgw") | self.smoke())
 
 
+class Fixed(unittest.TestCase):
+    """Tests that start one fixed Ceph image whatever the job says."""
+
+    def setUp(self):
+        self.tests = tests.find_tests()
+
+    def planned(self, *arguments):
+        with mock.patch.object(tests, "write_output") as write:
+            tests.main(["plan", *arguments])
+        return json.loads(write.call_args[0][1])
+
+    def places(self, jobs, name):
+        return [(job["release"], job["source"]) for job in jobs if name in job["tests"].split()]
+
+    def test_the_declaration_matches_the_image_in_the_source(self):
+        package = tests.ROOT / tests.INTEGRATION
+        text = {path: path.read_text(encoding="utf-8") for path in package.glob("*_test.go")}
+        images = [found for body in text.values() for found in re.findall(r'^const tentacleWithoutKeyTypes = "(.*)"$', body, re.MULTILINE)]
+        self.assertEqual(images, [tests.image_environment(*place)["CEPH_TEST_ESSENTIAL_IMAGE"] for place in set(tests.FIXED.values())])
+        users = {name for body in text.values()
+                 for name, code in re.findall(r"^func (Test\w+)\(.*?\{\n(.*?)^\}", body, re.MULTILINE | re.DOTALL)
+                 if "tentacleWithoutKeyTypes" in code}
+        self.assertEqual(users, set(tests.FIXED))
+
+    def test_a_plan_has_each_of_them_once_where_it_belongs(self):
+        for arguments in (["all", "--release", "all"], ["cluster"], [*tests.FIXED, "--release", "19.2.8", "--release", "20.2.3"],
+                          ["all", "--release", "20.2.3", "--source", "upstream"]):
+            jobs = self.planned(*arguments)
+            self.assertEqual(len({job["title"] for job in jobs}), len(jobs))
+            for name, place in tests.FIXED.items():
+                with self.subTest(arguments, name=name):
+                    self.assertEqual(self.places(jobs, name), [place])
+        self.assertEqual(len(self.places(self.planned("all", "--release", "all"), "TestRGWS3")), len(tests.RELEASES))
+
+    def test_a_change_of_one_or_of_its_helper_runs_them_with_the_default_plan(self):
+        paths = [self.tests[name].path for name in tests.FIXED]
+        paths.append(tests.INTEGRATION + "/cluster_client_auth_ciphers_integration_helpers_test.go")
+        for path in paths:
+            with self.subTest(path), mock.patch.object(tests, "changed_paths", return_value=[path]):
+                jobs = self.planned("--changed", "base", "--network", "default")
+                for name, place in tests.FIXED.items():
+                    self.assertEqual(self.places(jobs, name), [place])
+
+    def test_a_local_run_says_which_release_it_uses(self):
+        name, printed = next(iter(tests.FIXED)), io.StringIO()
+        with mock.patch.object(tests, "run", return_value=[]) as run, contextlib.redirect_stdout(printed):
+            tests.main(["run", name, "--release", "19.2.8"])
+        self.assertEqual([(call[0][0]["release"], call[0][0]["source"]) for call in run.call_args_list], [tests.FIXED[name]])
+        self.assertIn(name + " always runs Ceph 20.2.3 upstream", printed.getvalue())
+
+    def test_one_more_test_can_have_a_release_of_its_own(self):
+        jobs = self.planned("TestRGWS3", "--also", "TestRBDLifecycle", "20.2.2", "--runner", "arm")
+        self.assertEqual([(job["tests"], job["release"], job["runner"]) for job in jobs],
+                         [("TestRGWS3", tests.RELEASES[0], "arm"), ("TestRBDLifecycle", "20.2.2", "arm")])
+
+
 class Jobs(unittest.TestCase):
     def setUp(self):
         self.tests = {name: tests.Test(name, "internal/integration/" + path) for name, path in {

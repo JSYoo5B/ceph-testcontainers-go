@@ -382,6 +382,41 @@ class Refusal(Case):
         self.assertEqual((len(self.github.comments), self.github.statuses), (1, []))
 
 
+class FixedImage(Case):
+    """Tests that always run one Ceph release, whatever the item says."""
+
+    name = next(iter(ci.tests.FIXED))
+    release = ci.tests.FIXED[name][0]
+
+    def setUp(self):
+        super().setUp()
+        published = mock.patch.object(ci.tests, "published_releases", lambda: [self.release, "18.2.8", *ci.tests.RELEASES])
+        published.start()
+        self.addCleanup(published.stop)
+
+    def jobs(self):
+        return json.loads(self.outputs.get("jobs", "[]"))
+
+    def test_another_release_is_refused_with_the_right_one(self):
+        for command in ("/ci run %s on 19.2.8", "/ci run %s"):
+            self.assertEqual(self.say(command % self.name), [])
+            self.assertIn("always runs Ceph %s, so write `on %s`" % (self.release, self.release), self.github.comments[-1]["body"])
+
+    def test_its_own_release_runs_it_with_its_image(self):
+        item = "%s on %s" % (self.name, self.release)
+        self.assertEqual(self.say("/ci run " + item), [ci.RUN + item])
+        self.assertEqual([(job["tests"], job["release"], job["source"]) for job in self.jobs()],
+                         [(self.name, *ci.tests.FIXED[self.name])])
+
+    def test_a_wider_selection_runs_it_once_and_names_the_release(self):
+        self.assertEqual(len(self.say("/ci run cluster on 20.2.6 19.2.8 " + self.release)), 3)
+        found = [job for job in self.jobs() if self.name in job["tests"].split()]
+        self.assertEqual(len(found), 1)
+        self.assertTrue(found[0]["title"].endswith(" on %s %s" % ci.tests.FIXED[self.name]))
+        titles = [job["title"] for job in self.jobs()]
+        self.assertEqual(len(titles), len(set(titles)))
+
+
 class Superseded(Case):
     def test_only_runs_of_earlier_commits_of_this_pull_request_are_cancelled(self):
         def run(number, title, *names):

@@ -25,6 +25,8 @@ import (
 // option, not this build: the reference is the last official Tentacle
 // release without it, and every test that uses it first checks, in the image
 // it actually runs, that the option is absent, and fails when it is not.
+// CI runs these tests once for this release, whatever releases it covers:
+// FIXED in .github/scripts/tests.py names them and repeats the release.
 const tentacleWithoutKeyTypes = "quay.io/ceph/ceph:v20.2.3"
 
 // cephxKeyType decodes the type field of a Cephx secret: 1 is AES and 2 is

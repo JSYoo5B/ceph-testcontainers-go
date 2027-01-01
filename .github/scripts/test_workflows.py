@@ -112,7 +112,8 @@ class Rules(unittest.TestCase):
                 self.assertEqual(outputs["max_parallel"], expected)
                 matrix = json.loads(outputs["jobs"])
                 self.assertEqual({name for job in matrix for name in job["tests"].split()}, set(tests.select([selection], found)))
-                self.assertEqual({(j["release"], j["source"], j["runner"], j["network"]) for j in matrix},
+                self.assertEqual({(j["release"], j["source"], j["runner"], j["network"]) for j in matrix
+                                  if not set(j["tests"].split()) <= set(tests.FIXED)},
                                  {("18.2.8", "upstream", "ubuntu-24.04-arm", network)})
         for limit in ("", "0", "11", "1.5", "four", "04", "4\n5"):
             with self.subTest(limit=limit):

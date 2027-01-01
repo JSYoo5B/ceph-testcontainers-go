@@ -68,6 +68,13 @@ BUG_TAGS = {
 # Additional tags for defects of the arm64 images alone.
 ARM64_BUG_TAGS = {"20.2.0": "ceph_bug_76967", "20.2.1": "ceph_bug_76967", "20.2.2": "ceph_bug_76967"}
 
+# Tests that start one fixed Ceph image whatever the job says, and the release
+# and image source they belong to. A plan runs each of them once, there. Both
+# are the control "this Ceph has no key type option" and take their image from
+# tentacleWithoutKeyTypes in internal/integration.
+FIXED = dict.fromkeys(("TestAuthCiphersWithoutKeyTypeOption", "TestMessengerClientProfileWithoutKeyTypes"),
+                      ("20.2.3", "upstream"))
+
 SMOKE = re.compile(r"Test(ClusterLifecycle|RBDLifecycle|CephFSFilesystem|RGWS3|ManagerLifecycle|MultiCluster"
                    r"(RBDBackup|RBDSnapshotMirror|CephFSSnapshotMirrorAndBackup|RGWMultisite))")
 # Tests of two clusters run in a pull request that touches replication.
@@ -164,6 +171,11 @@ def select_changed(paths, tests):
                      and ("MultiCluster" not in test.name or REPLICATION.search(path))]
         for test in found:
             chosen.setdefault(test.name, path)
+    # Tests of one fixed image share the helper that names it.
+    for name in [name for name in chosen if name in FIXED]:
+        for other in FIXED:
+            if other in tests and FIXED[other] == FIXED[name]:
+                chosen.setdefault(other, chosen[name])
     return chosen
 
 
@@ -192,6 +204,22 @@ def split(names, tests, release, network="", source="pruned", runner=RUNNER):
 
 def release_name(release, source):
     return release + ("" if source == "pruned" else " " + source)
+
+
+def homes(names, releases, source="pruned"):
+    """{(release, source): [test]}: every test on each of the releases, but a
+    test with a fixed image once, where it belongs."""
+    places = {(release, source): [name for name in names if name not in FIXED] for release in releases}
+    for name in names:
+        if name in FIXED:
+            places.setdefault(FIXED[name], []).append(name)
+    return {place: members for place, members in places.items() if members}
+
+
+def plan(names, tests, releases, network="", source="pruned", runner=RUNNER):
+    """The (group, jobs) pairs of a run, one group for each release."""
+    return [(release_name(*place), split(members, tests, place[0], network, place[1], runner))
+            for place, members in homes(names, releases, source).items()]
 
 
 def matrix(groups):
@@ -470,6 +498,10 @@ def main(argv=None):
                            help="one network mode; without it a test runs in each of its modes")
         if command == "plan":
             child.add_argument("--runner", default=RUNNER)
+            child.add_argument("--also", nargs=2, action="append", default=[], metavar=("TEST", "RELEASE"),
+                               help="one more test, on a release of its own")
+            child.add_argument("--discovery", action="store_true",
+                               help="tell the failures in expected_failures.py from new ones")
     args = parser.parse_args(argv)
     tests = find_tests()
     if args.command == "job":
@@ -487,11 +519,20 @@ def main(argv=None):
     if args.command == "run":
         if not chosen:
             parser.error("name the tests to run")
-        failed = [run(job(chosen, "%d tests" % len(chosen), release, args.network, args.source), tests) for release in releases]
+        places = homes(chosen, releases, args.source)
+        for name in chosen:
+            if name in FIXED:
+                print("%s always runs Ceph %s" % (name, release_name(*FIXED[name])), flush=True)
+        failed = [run(job(names, "%d tests" % len(names), release, args.network, source), tests)
+                  for (release, source), names in places.items()]
         return 1 if any(failed) else 0
-    write_output("jobs", json.dumps(matrix(
-        (release_name(release, args.source), split(chosen, tests, release, args.network, args.source, args.runner))
-        for release in releases)))
+    groups = plan(chosen, tests, releases, args.network, args.source, args.runner)
+    for word, release in args.also:
+        groups += plan(select([word], tests), tests, [release], args.network, args.source, args.runner)
+    entries = matrix(groups)
+    if args.discovery:
+        entries = [{**entry, "discovery": True} for entry in entries]
+    write_output("jobs", json.dumps(entries))
     return 0
 
 

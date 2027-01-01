@@ -84,6 +84,8 @@ backtick or tilde fences are examples and do not run.
   Patterns also reach manual tests, such as those that need kernel modules.
 - `on` takes any published Ceph patch, several of them, or `all` for the
   supported releases. Without it the default release runs.
+- Tests with a [fixed release](#tests-with-a-fixed-release) run only there. Naming
+  them alone on another release is refused, with the right release in the reply.
 - A mistake in any command rejects the whole comment, with the reason in a
   reply. Every item you drop must be required at that point, including its
   release. You can still drop an item after its test has been deleted.
@@ -189,6 +191,14 @@ Each job prints and checks the version that the image reports.
 A test whose subject is missing from older patches starts with
 `harness.NeedsCeph`, which names the first patch that has it.
 
+### Tests with a fixed release
+
+`FIXED` in `tests.py` lists the tests that start one Ceph image whatever the job
+says, with its release and source. They are controls for a Ceph without some
+feature, now the key type option that 20.2.3 lacks. Every plan runs each of them
+once, in a group of its own such as `20.2.3 upstream`, however many releases it
+covers, and Periodic counts them in that cell only.
+
 ### Network modes
 
 A test that can run on the Docker bridge and on the host network declares the
@@ -265,7 +275,8 @@ branch or repository fails Plan and therefore `Release tests`. Patch branches
 can still target `support/*`.
 
 A promotion or patch pull request runs every automatic test on every
-supported release in every network mode, about 190 jobs. Its required check is
+supported release in every network mode, about 190 jobs. The tests with a
+[fixed release](#tests-with-a-fixed-release) run once. Its required check is
 `Release tests` instead of `Integration tests`, so the smaller run of a pull
 request to `develop` with the same commit cannot satisfy it.
 
