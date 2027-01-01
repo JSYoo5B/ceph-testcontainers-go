@@ -120,7 +120,7 @@ make race           # unit tests under the race detector
 make vet
 make compile-check  # test-only-code and test-double checks, the bug compatibility builds and the walkthroughs without cgo
 make lint           # golangci-lint
-make python         # tests of the CI and desktop scripts
+make python         # links between the documents, tests of the CI and desktop scripts
 make actionlint     # syntax of the workflows
 ```
 

@@ -47,6 +47,7 @@ compile-check:
 	cd walkthrough && CGO_ENABLED=0 GOWORK=off go vet -mod=readonly ./...
 
 python:
+	python3 .github/scripts/check_links.py
 	python3 -m unittest discover -s .github/scripts -p 'test_*.py'
 	python3 -m unittest discover -s scripts/desktop -p 'test_*.py'
 	python3 -m unittest discover -s internal/integration/goceph -p test_run.py

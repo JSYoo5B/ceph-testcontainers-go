@@ -60,7 +60,8 @@ A new push cancels the runs of the previous commit.
 ### Documentation-only changes
 
 A pull request to `develop` that changes only `*.md` files and `LICENSE` runs
-Unit tests and CI scripts, which read some documents, and no integration test.
+Unit tests and CI scripts, which read some documents and check
+[their links](documentation.md#reviewing-a-change), and no integration test.
 The other required checks report success without doing any work.
 
 ## Asking for more tests

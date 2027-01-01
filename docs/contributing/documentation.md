@@ -114,9 +114,15 @@ use the corresponding tag. Explain differences between supported Ceph
 versions where they matter today. Leave development history, retired
 designs and migration accounting to Git history and release notes.
 
-Check example types against the source and follow changed links in rendered
-Markdown. When moving a section, check incoming links and preserve guidance
-that has no other home. Before a release, a focused review of affected
+`make python` runs `.github/scripts/check_links.py`, also for a change of documents
+only. It checks every relative link in tracked Markdown files: the file exists in
+the repository, and an anchor matches a heading or an HTML id of the target. This
+includes the incoming links of a section that moved. It does not read code blocks.
+
+The author still has to check what it cannot see: links to other sites, anchors
+into files that are not Markdown such as `#L10`, whether a link leads to the
+passage that the text promises, and example types against the source. When moving a
+section, preserve guidance that has no other home. Before a release, a focused review of affected
 guides is [recommended](releasing.md#candidate-checklist).
 
 ## Evidence records
