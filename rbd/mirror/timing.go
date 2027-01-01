@@ -83,7 +83,7 @@ func (p TimingProfile) verify(parent context.Context, daemon testcontainers.Cont
 			Err: fmt.Errorf("journal polling timing is not qualified for %s", observed),
 		}
 	}
-	data, err := multicluster.Exec(ctx, daemon, "ceph", "--admin-daemon", "/tmp/rbd-mirror.asok", "config", "get", "rbd_mirror_journal_poll_age")
+	data, err := multicluster.Exec(ctx, daemon, "ceph", "--admin-daemon", adminSocket, "config", "get", "rbd_mirror_journal_poll_age")
 	if err != nil {
 		return err
 	}

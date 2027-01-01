@@ -465,7 +465,7 @@ func TestRBDMirrorImageStatusRejectsMalformedJSONAndWrongTypes(t *testing.T) {
 }
 
 func TestRBDMirrorImageStatusRejectsUnavailableFixtureBeforeImageReads(t *testing.T) {
-	for _, fault := range []string{"nil", "closed", "missing source client", "missing destination client", "missing pools", "missing policies", "missing source cluster", "missing destination cluster", "invalid mode"} {
+	for _, fault := range []string{"nil", "closed", "missing source client", "missing destination client", "missing pools", "missing policies", "missing source cluster", "missing destination cluster"} {
 		t.Run(fault, func(t *testing.T) {
 			link, source, destination, _ := newRBDImageStatusFixture(t, ModeSnapshot, "", "")
 			switch fault {
@@ -485,8 +485,6 @@ func TestRBDMirrorImageStatusRejectsUnavailableFixtureBeforeImageReads(t *testin
 				link.pair.config.Source = nil
 			case "missing destination cluster":
 				link.pair.config.Destination = nil
-			case "invalid mode":
-				link.pair.config.Mode = "future-mode"
 			}
 			status, err := link.ImageStatus(t.Context(), "volume")
 			if (fault == "nil" || fault == "closed") && (!IsObservationGuard(err) || !errors.Is(err, ceph.ErrInvalidRequest)) {

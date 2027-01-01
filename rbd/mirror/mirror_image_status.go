@@ -100,8 +100,8 @@ func (m *Container) ImageStatus(ctx context.Context, imageName string) (ImageSta
 // scope belongs to a retained view; it never replaces the owner's config.
 func (m *Container) observeRBDMirrorImageLocked(ctx context.Context, imageName string, scope *rbdReceiverScope, witness *rbdReceiverWitness, observation *rbdobservation.Attempt) (ImageStatus, error) {
 	o := m.imageObservation(imageName, scope, witness)
-	source, destination, settled, err := o.readSites(ctx, observation)
-	if err != nil || settled {
+	source, destination, ended, err := o.readSites(ctx, observation)
+	if err != nil || ended {
 		return o.result, err
 	}
 	observation.Stage("read-replay-status")
@@ -122,6 +122,7 @@ func (m *Container) observeRBDMirrorImageLocked(ctx context.Context, imageName s
 // its receiver witness; an unscoped one reads the fixture's original pair.
 type rbdImageObservation struct {
 	policy                 imageReadPolicy
+	read                   rbdNativeRead
 	m                      *Container
 	name                   string
 	pool, sourceNS, destNS string
@@ -136,9 +137,9 @@ func (m *Container) imageObservation(imageName string, scope *rbdReceiverScope, 
 	o := &rbdImageObservation{m: m, name: imageName, scope: scope, witness: witness,
 		pool: m.pair.config.Pool, sourceNS: m.pair.config.SourceNamespace, destNS: m.pair.config.DestinationNamespace,
 		mode: m.pair.config.Mode, checkIdentities: m.pair.checkObservedIdentities}
-	o.policy = originalImagePolicy{}
+	o.policy, o.read = originalImagePolicy{}, rbdObservedRead
 	if scope != nil {
-		o.policy = namespaceImagePolicy{scope, witness}
+		o.policy, o.read = namespaceImagePolicy{scope, witness}, rbdReceiverRead
 		o.pool, o.sourceNS, o.destNS = scope.selection[0], scope.selection[1], scope.selection[2]
 		o.mode = "" // The source image, not the owner's original mode, is authoritative.
 		o.checkIdentities = func(ctx context.Context) error { return m.checkRBDReceiverScopeIdentities(ctx, scope) }
@@ -157,31 +158,29 @@ func (o *rbdImageObservation) destinationSpec() string {
 }
 
 func (o *rbdImageObservation) readInfo(ctx context.Context, site string, client testcontainers.Container, spec string) (rbdObservedInfo, error) {
-	info, err := readRBDMirrorImageInfoForScope(ctx, client, spec, o.name, o.mode, o.policy.bound())
+	info, err := o.read.imageInfo(ctx, client, spec, o.name, o.mode)
 	return info, o.at(site, err)
 }
 
 // at names the site of a failed read for a namespace view, whose error keeps
 // nothing else of it.
 func (o *rbdImageObservation) at(site string, err error) error {
-	if !o.policy.bound() {
+	if o.scope == nil {
 		return err
 	}
 	return atRBDSite(site, err)
 }
 
 // readSites reads both images' mirroring info after the identity check.
-// settled reports a final result without a replay status: an unscoped image
+// ended reports a final result without a replay status: an unscoped image
 // whose mirroring is still being enabled or disabled is valid but never
 // replay-ready, and its identities are kept so a wait can pin them.
-func (o *rbdImageObservation) readSites(ctx context.Context, observation *rbdobservation.Attempt) (source, destination rbdObservedInfo, settled bool, err error) {
+func (o *rbdImageObservation) readSites(ctx context.Context, observation *rbdobservation.Attempt) (source, destination rbdObservedInfo, ended bool, err error) {
 	observation.Stage("validate-original-identities")
 	if err := o.checkIdentities(ctx); err != nil {
 		return source, destination, false, err
 	}
-	if err := o.policy.prepare(o); err != nil {
-		return source, destination, false, err
-	}
+	o.result.Mode = o.mode
 	observation.Stage("read-source-image-info")
 	source, err = o.readInfo(ctx, "source", o.m.pair.sourceClient, o.sourceSpec())
 	if err != nil {
@@ -210,7 +209,7 @@ func (o *rbdImageObservation) readSites(ctx context.Context, observation *rbdobs
 	}
 	// Creating/disabling are valid transitions, never replay-ready. Native status
 	// refuses these states. Preserve identities and let Wait retry.
-	if o.policy.settled(source, destination) {
+	if o.policy.inTransition(source, destination) {
 		observation.Stage("confirm-transition-identities")
 		if err := o.checkIdentities(ctx); err != nil {
 			return source, destination, false, err
@@ -227,7 +226,7 @@ func (o *rbdImageObservation) readReplay(ctx context.Context, source, destinatio
 	var status rbdObservedStatus
 	if source.State == "enabled" && destination.State == "enabled" {
 		var err error
-		status, err = readRBDMirrorImageStatusForScope(ctx, o.m.pair.destinationClient, o.destinationSpec(), o.name, source.GlobalID, o.policy.bound())
+		status, err = o.read.imageStatus(ctx, o.m.pair.destinationClient, o.destinationSpec(), o.name, source.GlobalID)
 		if err != nil {
 			return o.at("destination", err)
 		}
@@ -249,7 +248,7 @@ func (o *rbdImageObservation) attributeScoped(ctx context.Context, service *rbdO
 		if !ownedClient || nativeID == "" || nativeID != service.DaemonID {
 			continue
 		}
-		return atRBDSite("daemon "+name, o.attributeMember(ctx, o.scope, member, name, service.InstanceID, rbdReceiverRead))
+		return atRBDSite("daemon "+name, o.attributeMember(ctx, o.scope, member, name, service.InstanceID))
 	}
 	return nil
 }
@@ -295,14 +294,14 @@ func (o *rbdImageObservation) attributeOwned(ctx context.Context, service *rbdOb
 			return err
 		}
 		o.checkIdentities = confirm
-		return o.attributeMember(ctx, scope, witness.members[name], name, service.InstanceID, rbdObservedRead)
+		return o.attributeMember(ctx, scope, witness.members[name], name, service.InstanceID)
 	}
 	return nil
 }
 
-func (o *rbdImageObservation) attributeMember(ctx context.Context, scope *rbdReceiverScope, member rbdReceiverMemberWitness, name, instance string, read rbdNativeRead) error {
+func (o *rbdImageObservation) attributeMember(ctx context.Context, scope *rbdReceiverScope, member rbdReceiverMemberWitness, name, instance string) error {
 	o.result.DaemonName, o.result.InstanceID = name, instance
-	observed, err := o.m.readRBDReceiver(ctx, scope, member, read)
+	observed, err := o.m.readRBDReceiver(ctx, scope, member, o.read)
 	if err != nil {
 		return err
 	}
@@ -522,18 +521,24 @@ type rbdObservedInfo struct {
 	Mode                Mode
 }
 
-func readRBDMirrorObservedInfo(ctx context.Context, client testcontainers.Container, spec, name string, mode Mode) (rbdObservedInfo, error) {
-	var result rbdObservedInfo
-	data, err := multicluster.Exec(ctx, client, "rbd", "info", spec, "--format", "json")
-	if err != nil {
-		return result, rbdImageQueryError("read RBD mirror image info", err)
-	}
-	return decodeRBDMirrorObservedInfo(data, name, mode)
+// imageInfoReply returns the undecoded rbd info of the image spec.
+func (r rbdNativeRead) imageInfoReply(ctx context.Context, client testcontainers.Container, operation, spec string) ([]byte, error) {
+	return r.exec(ctx, client, operation, "rbd", "info", spec, "--format", "json")
 }
 
-func decodeRBDMirrorObservedInfo(data []byte, name string, mode Mode) (rbdObservedInfo, error) {
+// imageInfo reads the mirroring info of the image spec, which must be called
+// name and, unless mode is empty, use mode.
+func (r rbdNativeRead) imageInfo(ctx context.Context, client testcontainers.Container, spec, name string, mode Mode) (rbdObservedInfo, error) {
+	data, err := r.imageInfoReply(ctx, client, "read "+r.image+" info", spec)
+	if err != nil {
+		return rbdObservedInfo{}, err
+	}
+	return r.decodeImageInfo(data, name, mode)
+}
+
+func (r rbdNativeRead) decodeImageInfo(data []byte, name string, mode Mode) (rbdObservedInfo, error) {
 	var result rbdObservedInfo
-	if err := rbdObservedRead.json(data); err != nil {
+	if err := r.json(data); err != nil {
 		return result, err
 	}
 	var fields map[string]json.RawMessage
@@ -593,18 +598,15 @@ type rbdObservedStatus struct {
 	Service                        *rbdObservedService
 }
 
-func readRBDMirrorObservedStatus(ctx context.Context, client testcontainers.Container, spec, name, globalID string) (rbdObservedStatus, error) {
+// imageStatus reads the replay status of the image spec, which must have name
+// and globalID.
+func (r rbdNativeRead) imageStatus(ctx context.Context, client testcontainers.Container, spec, name, globalID string) (rbdObservedStatus, error) {
 	var result rbdObservedStatus
-	data, err := multicluster.Exec(ctx, client, "rbd", "mirror", "image", "status", spec, "--format", "json")
+	data, err := r.exec(ctx, client, "read "+r.image+" status", "rbd", "mirror", "image", "status", spec, "--format", "json")
 	if err != nil {
-		return result, rbdImageQueryError("read RBD mirror image status", err)
+		return result, err
 	}
-	return decodeRBDMirrorObservedStatus(data, name, globalID)
-}
-
-func decodeRBDMirrorObservedStatus(data []byte, name, globalID string) (rbdObservedStatus, error) {
-	var result rbdObservedStatus
-	if err := rbdObservedRead.json(data); err != nil {
+	if err := r.json(data); err != nil {
 		return result, err
 	}
 	var fields map[string]json.RawMessage

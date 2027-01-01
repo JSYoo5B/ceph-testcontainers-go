@@ -331,12 +331,12 @@ func (m *Container) receiverStatusForScope(ctx context.Context, scope *rbdReceiv
 	for pass, observations := range []map[string]rbdReceiverNativeObservation{first, second} {
 		for _, name := range w.names {
 			member := w.members[name]
-			observation, err := m.readRBDReceiver(ctx, scope, member, rbdReceiverRead)
-			observations[name] = observation
-			m.roster.recordReceiverInstance(observation.report.InstanceID)
-			result.Daemons[name] = observation.report
-			if observation.problem != "" {
-				result.DaemonProblems[name] = observation.problem
+			observed, err := m.readRBDReceiver(ctx, scope, member, rbdReceiverRead)
+			observations[name] = observed
+			m.roster.recordReceiverInstance(observed.report.InstanceID)
+			result.Daemons[name] = observed.report
+			if observed.problem != "" {
+				result.DaemonProblems[name] = observed.problem
 			}
 			if err != nil {
 				failures = append(failures, atRBDSite("daemon "+name, err))
@@ -345,7 +345,7 @@ func (m *Container) receiverStatusForScope(ctx context.Context, scope *rbdReceiv
 					return result, w, errors.Join(failures...)
 				}
 			}
-			if pass == 1 && !reflect.DeepEqual(first[name], observation) {
+			if pass == 1 && !reflect.DeepEqual(first[name], observed) {
 				result.DaemonProblems[name] = "receiver-observation-changing"
 			}
 		}
@@ -363,6 +363,8 @@ func (m *Container) receiverStatusForScope(ctx context.Context, scope *rbdReceiv
 		return result, w, rbdReceiverQuery(ctx, "confirm RBD receiver observation", errors.Join(append(failures, err)...))
 	}
 	if len(failures) != 0 {
+		// The identities are confirmed; the recorded stage is the one that
+		// failed, not the last one reached.
 		observation.Stage("read-receiving-processes")
 		return result, w, errors.Join(failures...)
 	}
@@ -402,7 +404,7 @@ func (m *Container) readRBDReceiver(ctx context.Context, scope *rbdReceiverScope
 	}
 	pid, started := before.Pid, before.StartedAt
 	result.report.Running, result.report.StartedAt = true, started
-	data, execErr := read.exec(ctx, member.handle, "read RBD receiving process discovery", "ceph", "--admin-daemon", "/tmp/rbd-mirror.asok", "rbd", "mirror", "status")
+	data, execErr := read.daemonStatusReply(ctx, member.handle, "read RBD receiving process discovery")
 	after, err := member.handle.State(ctx)
 	if err != nil {
 		result.problem = "receiver-state-query-failed"

@@ -223,6 +223,8 @@ type rbdNativeRead struct {
 	query   func(ctx context.Context, operation string, err error) error
 	guard   func(message string) error
 	changed func(message string) error
+	// image names a mirrored image in the operations of the image reads.
+	image string
 }
 
 var (
@@ -239,13 +241,14 @@ var (
 		query:   func(_ context.Context, operation string, err error) error { return rbdImageQueryError(operation, err) },
 		guard:   rbdImageGuardError,
 		changed: rbdImageGuardError,
+		image:   "RBD mirror image",
 	}
 	// rbdRefreshRead classifies the identity checks of a monitor refresh,
 	// which refuses a changed link as an invalid request.
 	rbdRefreshRead = rbdNativeRead{query: rbdObservedRead.query, guard: rbdImageGuardError, changed: rbdImageRefusal}
-	// rbdReceiverRead classifies the reads of a receiver observation, which
-	// never retain native output.
-	rbdReceiverRead = rbdNativeRead{query: rbdReceiverQuery, guard: rbdReceiverGuard, changed: rbdReceiverGuard}
+	// rbdReceiverRead classifies the reads of a receiver observation and of a
+	// namespace view, which never retain native output.
+	rbdReceiverRead = rbdNativeRead{query: rbdReceiverQuery, guard: rbdReceiverGuard, changed: rbdReceiverGuard, image: "RBD namespace image"}
 )
 
 // exec runs args in client. A call whose ctx ended while the command ran
@@ -380,10 +383,15 @@ func (r rbdNativeRead) pool(ctx context.Context, client testcontainers.Container
 	return nil
 }
 
+// daemonStatusReply returns the undecoded reply of daemonStatus.
+func (r rbdNativeRead) daemonStatusReply(ctx context.Context, daemon testcontainers.Container, operation string) ([]byte, error) {
+	return r.exec(ctx, daemon, operation, "ceph", "--admin-daemon", adminSocket, "rbd", "mirror", "status")
+}
+
 // daemonStatus reads the rbd-mirror status of daemon through its admin
 // socket.
 func (r rbdNativeRead) daemonStatus(ctx context.Context, daemon testcontainers.Container, operation string) (*DaemonStatus, error) {
-	data, err := r.exec(ctx, daemon, operation, "ceph", "--admin-daemon", "/tmp/rbd-mirror.asok", "rbd", "mirror", "status")
+	data, err := r.daemonStatusReply(ctx, daemon, operation)
 	if err != nil {
 		return nil, err
 	}

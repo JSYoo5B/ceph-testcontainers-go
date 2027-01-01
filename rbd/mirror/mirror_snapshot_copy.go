@@ -134,7 +134,7 @@ func (m *Container) checkpointOf(o *rbdImageObservation, snapshotID uint64) Snap
 // identities.
 type snapshotImagePolicy struct{ originalImagePolicy }
 
-func (snapshotImagePolicy) settled(rbdObservedInfo, rbdObservedInfo) bool { return false }
+func (snapshotImagePolicy) inTransition(rbdObservedInfo, rbdObservedInfo) bool { return false }
 
 func (snapshotImagePolicy) allowsTransition(a, b rbdObservedInfo) bool {
 	return namespaceImagePolicy{}.allowsTransition(a, b)
@@ -159,7 +159,7 @@ func (m *Container) observeSnapshots(ctx context.Context, imageName string, pinn
 	if m.pair.poolIdentities == nil || m.pair.policyIdentities == nil {
 		return rbdImageRefusal("RBD mirror pool and policies are not confirmed")
 	}
-	if mode, err := normalizeRBDMirrorMode(m.pair.config.Mode); err != nil || mode != ModeSnapshot {
+	if m.pair.config.Mode != ModeSnapshot {
 		return rbdImageRefusal("RBD mirror snapshots need a link in snapshot mode")
 	}
 	o := m.imageObservation(imageName, nil, nil)

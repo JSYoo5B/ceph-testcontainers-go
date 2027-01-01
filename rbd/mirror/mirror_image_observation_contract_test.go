@@ -201,3 +201,38 @@ func TestImageObserversPreserveNativeOmittedForms(t *testing.T) {
 		}
 	}
 }
+
+// A reply whose context ended while the command ran is no observation. The
+// error names the view's own operation.
+func TestImageReadersRefuseAReplyWhoseContextEnded(t *testing.T) {
+	for _, view := range []struct {
+		image string
+		read  rbdNativeRead
+	}{{"RBD mirror image", rbdObservedRead}, {"RBD namespace image", rbdReceiverRead}} {
+		for _, command := range []string{"info", "status"} {
+			t.Run(view.image+"/"+command, func(t *testing.T) {
+				read := func(ctx context.Context, client *receiverTestClient) error {
+					if command == "info" {
+						_, err := view.read.imageInfo(ctx, client, "images/volume", "volume", ModeSnapshot)
+						return err
+					}
+					_, err := view.read.imageStatus(ctx, client, "images/volume", "volume", "global")
+					return err
+				}
+				reply := rbdImageStatusInfo("local", "snapshot", "global", true)
+				if command == "status" {
+					reply = `{"name":"volume","global_id":"global"}`
+				}
+				client := &receiverTestClient{output: func([]string) (string, bool) { return reply, true }}
+				if err := read(t.Context(), client); err != nil {
+					t.Fatalf("positive control: %v", err)
+				}
+				ctx, cancel := context.WithCancel(t.Context())
+				client.output = func([]string) (string, bool) { cancel(); return reply, true }
+				if err := read(ctx, client); !errors.Is(err, context.Canceled) || !strings.HasPrefix(err.Error(), "read "+view.image+" "+command+" failed") {
+					t.Fatalf("a reply after the context ended: %v", err)
+				}
+			})
+		}
+	}
+}
