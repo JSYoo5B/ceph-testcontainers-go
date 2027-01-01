@@ -159,14 +159,11 @@ func collectStoppedMDSSurvivors(id int64, m *mapFields, scope *Scope, active map
 // standbys that can join the owned filesystem in registered.
 func collectStoppedMDSStandbys(s seen, standbys []Row, want StoppedExpectation, registered map[string]bool) error {
 	for _, row := range standbys {
-		switch admitRow(s, row, want.TargetName) {
+		switch admitStandby(s, row, want.TargetName) {
 		case faultNone:
 		case faultForbidden:
 			return errStoppedTarget
 		default:
-			return errors.New("stopped MDS global standby identity is present or malformed")
-		}
-		if *row.Rank != -1 || *row.State != "up:standby" {
 			return errors.New("stopped MDS global standby identity is present or malformed")
 		}
 		if *row.Join == want.Native.ID {

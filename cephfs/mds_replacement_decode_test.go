@@ -128,6 +128,8 @@ func TestMDSReplacementDecodeKeepsEveryGuardAndItsClassification(t *testing.T) {
 		{"standbys-null", false, func(n *replacementMDSControl, _ map[string]any) { n.native["standbys"] = nil }, malformed, false},
 
 		{"standby-old-name", false, replacementDecodeStandby(func(r map[string]any) { r["name"] = "target-0" }), registered, true},
+		{"standby-old-name-without-gid", false, replacementDecodeStandby(func(r map[string]any) { r["name"] = "target-0"; delete(r, "gid") }), contradict, false},
+		{"standby-old-name-active", false, replacementDecodeStandby(func(r map[string]any) { r["name"], r["state"] = "target-0", "up:active" }), standbyBad, false},
 		{"standby-name-missing", false, replacementDecodeStandby(func(r map[string]any) { delete(r, "name") }), contradict, false},
 		{"standby-name-invalid", false, replacementDecodeStandby(func(r map[string]any) { r["name"] = "bad name" }), contradict, false},
 		{"standby-gid-missing", false, replacementDecodeStandby(func(r map[string]any) { delete(r, "gid") }), contradict, false},

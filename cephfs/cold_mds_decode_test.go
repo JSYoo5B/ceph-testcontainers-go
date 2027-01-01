@@ -166,6 +166,13 @@ func TestColdMDSDecodeKeepsEveryGuardAndItsClassification(t *testing.T) {
 		}), absent, true},
 
 		{"standby-name-reserved", standby(coldMDSTestRow("cold-target-0", "up:standby", 5, -1, 9)), standbyBad, true},
+		{"standby-name-reserved-alone", standby(map[string]any{"name": "cold-target-0"}), standbyBad, false},
+		{"standby-name-reserved-with-rank", standby(coldMDSTestRow("cold-target-0", "up:standby", 5, 0, 9)), standbyBad, false},
+		{"standby-name-reserved-active", standby(coldMDSTestRow("cold-target-0", "up:active", 5, -1, 9)), standbyBad, false},
+		{"foreign-row-reserved-name-alone", sibling(func(m map[string]any) {
+			m["info"] = map[string]any{"gid_44": map[string]any{"name": "cold-target-0"}}
+		}), foreign, false},
+		{"foreign-row-reserved-name-negative-rank", siblingRow("cold-target-0", "up:active", 44, -1), foreign, false},
 		{"standby-state-oneshot-replay", withSibling(standby(coldMDSTestRow("other", "up:oneshot-replay", 5, -1, 9))), standbyBad, false},
 		{"standby-state-down", withSibling(standby(coldMDSTestRow("other", "down:stopped", 5, -1, 9))), standbyBad, false},
 		{"standby-state-empty", withSibling(standby(coldMDSTestRow("other", "", 5, -1, 9))), standbyBad, false},

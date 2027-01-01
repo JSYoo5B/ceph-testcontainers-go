@@ -63,11 +63,11 @@ func DecodeCold(data []byte, want ColdExpectation) error {
 		return errColdAbsent
 	}
 	for _, row := range *native.Standbys {
-		f := admitRow(s, row, want.ReservedName)
-		if f == faultForbidden {
+		switch admitStandby(s, row, want.ReservedName) {
+		case faultNone:
+		case faultForbidden:
 			return errColdStandbyName
-		}
-		if f != faultNone || *row.Rank != -1 || *row.State != "up:standby" {
+		default:
 			return incomplete(errColdStandbyName)
 		}
 		if foreignStandbyCanJoin(s, row, want.Native.ID) {

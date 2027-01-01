@@ -124,6 +124,15 @@ func TestStoppedMDSDecodeKeepsEveryGuardAndItsClassification(t *testing.T) {
 		{"target-in-standbys", func(n *stoppedMDSControl, _ map[string]any, _ *stoppedMDSDaemon) {
 			n.native["standbys"] = []any{coldMDSTestRow("target-0", "up:standby", 11, -1, 7)}
 		}, registered, true},
+		{"target-name-alone-in-info", func(_ *stoppedMDSControl, m map[string]any, _ *stoppedMDSDaemon) {
+			m["info"].(map[string]any)["gid_11"] = map[string]any{"name": "target-0"}
+		}, malformed, false},
+		{"target-name-alone-in-standbys", func(n *stoppedMDSControl, _ map[string]any, _ *stoppedMDSDaemon) {
+			n.native["standbys"] = []any{map[string]any{"name": "target-0"}}
+		}, standbyBad, false},
+		{"target-with-rank-in-standbys", func(n *stoppedMDSControl, _ map[string]any, _ *stoppedMDSDaemon) {
+			n.native["standbys"] = []any{coldMDSTestRow("target-0", "up:standby", 11, 0, 7)}
+		}, standbyBad, false},
 		{"info-state-oneshot-replay", setState("gid_12", "up:oneshot-replay"), malformed, false},
 		{"info-state-down", setState("gid_12", "down:stopped"), malformed, false},
 		{"info-state-unknown-name", setState("gid_12", "???"), malformed, false},

@@ -109,7 +109,7 @@ const (
 	// repeat of a name or GID already seen.
 	faultRow
 	// faultShape is a filesystem row not under its gid_<GID> key, without a
-	// rank or in a standby state.
+	// rank or in a standby state, or a standby row with a rank or another state.
 	faultShape
 	// faultUp is an up slot that names no row of its rank, or a
 	// standby-replay row.
@@ -121,17 +121,27 @@ const (
 
 // admitRow checks one daemon row: complete, in an accepted state, not named
 // forbidden and not a repeat of a name or GID already seen. It records an
-// admitted row.
+// admitted row. Only a complete row can be faultForbidden.
 func admitRow(s seen, row Row, forbidden string) fault {
-	if row.Name != nil && *row.Name == forbidden {
-		return faultForbidden
-	}
 	if row.Name == nil || !naming.PoolResource.MatchString(*row.Name) || row.GID == nil || *row.GID == 0 || row.Rank == nil ||
 		row.State == nil || !StateAccepted(*row.State) || row.Join == nil || *row.Join < -1 || s.names[*row.Name] || s.gids[*row.GID] {
 		return faultRow
 	}
 	s.names[*row.Name], s.gids[*row.GID] = true, true
+	if *row.Name == forbidden {
+		return faultForbidden
+	}
 	return faultNone
+}
+
+// admitStandby is admitRow for the global standby list, whose rows have no
+// rank and are ordinary standbys; another row is faultShape.
+func admitStandby(s seen, row Row, forbidden string) fault {
+	f := admitRow(s, row, forbidden)
+	if f != faultRow && (*row.Rank != -1 || *row.State != "up:standby") {
+		return faultShape
+	}
+	return f
 }
 
 // admitIdentity checks one filesystem entry's identity and records it: a
@@ -149,18 +159,26 @@ func admitIdentity(s seen, entry filesystemEntry) bool {
 // admitted: every info row admitted under its gid_<GID> key with a rank and
 // not in a standby state, every up slot naming such a row of its rank that
 // is not standby-replay, and every other row holding its up slot. A nil up
-// map is faultUp.
+// map is faultUp. A forbidden name in a complete row is reported before the up
+// slots are checked, because the row alone proves it.
 func admitRanks(s seen, m *mapFields, forbidden string) fault {
 	if m.Up == nil {
 		return faultUp
 	}
+	result := faultNone
 	for key, row := range *m.Info {
-		if f := admitRow(s, row, forbidden); f != faultNone {
-			return f
+		switch admitRow(s, row, forbidden) {
+		case faultRow:
+			return faultRow
+		case faultForbidden:
+			result = faultForbidden
 		}
 		if key != "gid_"+strconv.FormatUint(*row.GID, 10) || *row.Rank < 0 || *row.State == "up:boot" || *row.State == "up:standby" {
 			return faultShape
 		}
+	}
+	if result != faultNone {
+		return result
 	}
 	for key, gid := range *m.Up {
 		text, ok := strings.CutPrefix(key, "mds_")

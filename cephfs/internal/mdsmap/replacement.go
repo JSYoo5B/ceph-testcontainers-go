@@ -164,11 +164,12 @@ func replacementMDSRankReady(m *mapFields, want ReplacementExpectation) (bool, e
 func checkReplacementMDSStandbys(s seen, standbys []Row, want ReplacementExpectation) (bool, error) {
 	reserved := false
 	for _, row := range standbys {
-		if f := admitRow(s, row, want.OldName); f != faultNone {
-			return false, replacementRowError(f)
-		}
-		if *row.Rank != -1 || *row.State != "up:standby" {
+		switch f := admitStandby(s, row, want.OldName); f {
+		case faultNone:
+		case faultShape:
 			return false, errors.New("MDS replacement global standby map is malformed")
+		default:
+			return false, replacementRowError(f)
 		}
 		if *row.Name == want.ReservedName {
 			if string(row.Laggy) == "null" {
