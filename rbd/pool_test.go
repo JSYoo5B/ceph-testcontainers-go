@@ -26,17 +26,17 @@ func TestRBDResourceValidationDoesNotExecuteCommands(t *testing.T) {
 	for _, name := range []string{"", "--option", ".private", "with space", "pool/ns", "ns\n", strings.Repeat("a", 129)} {
 		control := newRBDTestControl()
 		cluster := rbdTestCluster(control)
-		if err := initPool(t.Context(), cluster, name); err == nil {
-			t.Errorf("invalid pool %q accepted", name)
+		if err := initPool(t.Context(), cluster, name); !errors.Is(err, ceph.ErrInvalidRequest) {
+			t.Errorf("invalid pool %q: %v", name, err)
 		}
-		if _, err := listNamespaces(t.Context(), cluster, name); err == nil {
-			t.Errorf("invalid listing pool %q accepted", name)
+		if _, err := listNamespaces(t.Context(), cluster, name); !errors.Is(err, ceph.ErrInvalidRequest) {
+			t.Errorf("invalid listing pool %q: %v", name, err)
 		}
-		if _, err := createNamespace(t.Context(), cluster, name, "blue"); err == nil {
-			t.Errorf("invalid namespace pool %q accepted", name)
+		if _, err := createNamespace(t.Context(), cluster, name, "blue"); !errors.Is(err, ceph.ErrInvalidRequest) {
+			t.Errorf("invalid namespace pool %q: %v", name, err)
 		}
-		if _, err := createNamespace(t.Context(), cluster, "images", name); err == nil {
-			t.Errorf("invalid namespace %q accepted", name)
+		if _, err := createNamespace(t.Context(), cluster, "images", name); !errors.Is(err, ceph.ErrInvalidRequest) {
+			t.Errorf("invalid namespace %q: %v", name, err)
 		}
 		if len(control.calls) != 0 {
 			t.Fatalf("invalid names executed commands: %v", control.calls)
@@ -266,19 +266,25 @@ func TestRBDPoolValidationProvesInitializationOnlyWithoutTrash(t *testing.T) {
 }
 
 func TestRBDNamespaceStoppedClusterAndMissingControl(t *testing.T) {
-	for _, cluster := range []*ceph.Container{testhelper.TestCluster(nil, testhelper.TestConfig{Closed: true}), testhelper.TestCluster(nil, testhelper.TestConfig{})} {
-		if err := initPool(t.Context(), cluster, "images"); err == nil {
-			t.Fatal("unavailable cluster accepted initialization")
+	control := newRBDTestControl()
+	for reason, cluster := range map[string]*ceph.Container{
+		"cluster is terminated":            testhelper.TestCluster(control, testhelper.TestConfig{Closed: true, StartupTimeout: time.Second}),
+		"control container is unavailable": testhelper.TestCluster(nil, testhelper.TestConfig{StartupTimeout: time.Second}),
+	} {
+		owned := &Namespace{owner: cluster, poolName: "images", name: "blue", poolID: *control.poolID, state: &rbdNamespaceState{created: true}}
+		for operation, call := range map[string]func() error{
+			"initialization":     func() error { return initPool(t.Context(), cluster, "images") },
+			"namespace creation": func() error { _, err := createNamespace(t.Context(), cluster, "images", "blue"); return err },
+			"namespace listing":  func() error { _, err := listNamespaces(t.Context(), cluster, "images"); return err },
+			"namespace removal":  func() error { return removeNamespace(t.Context(), cluster, owned) },
+		} {
+			if err := call(); !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), reason) {
+				t.Errorf("%s: %v, want %q", operation, err, reason)
+			}
 		}
-		if _, err := createNamespace(t.Context(), cluster, "images", "blue"); err == nil {
-			t.Fatal("unavailable cluster accepted namespace creation")
-		}
-		if _, err := listNamespaces(t.Context(), cluster, "images"); err == nil {
-			t.Fatal("unavailable cluster accepted namespace listing")
-		}
-		if err := removeNamespace(t.Context(), cluster, &Namespace{}); err == nil {
-			t.Fatal("unavailable cluster accepted namespace removal")
-		}
+	}
+	if len(control.calls) != 0 {
+		t.Fatalf("a terminated cluster ran commands: %v", control.calls)
 	}
 }
 
@@ -403,17 +409,17 @@ func (control *rbdTestControl) Exec(_ context.Context, args []string, _ ...tcexe
 
 func TestEntryPointsRejectMissingCluster(t *testing.T) {
 	ctx := t.Context()
-	if err := InitPool(ctx, nil, "rbd"); err == nil {
-		t.Fatal("nil cluster initialized a pool")
+	if err := InitPool(ctx, nil, "rbd"); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("nil cluster initialized a pool: %v", err)
 	}
-	if _, err := CreateNamespace(ctx, nil, "rbd", "ns"); err == nil {
-		t.Fatal("nil cluster created a namespace")
+	if _, err := CreateNamespace(ctx, nil, "rbd", "ns"); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("nil cluster created a namespace: %v", err)
 	}
-	if _, err := ListNamespaces(ctx, nil, "rbd"); err == nil {
-		t.Fatal("nil cluster listed namespaces")
+	if _, err := ListNamespaces(ctx, nil, "rbd"); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("nil cluster listed namespaces: %v", err)
 	}
-	if err := RemoveNamespace(ctx, nil, nil); err == nil { //nolint:staticcheck // the deprecated function keeps its tests
-		t.Fatal("nil cluster removed a namespace")
+	if err := RemoveNamespace(ctx, nil, nil); !errors.Is(err, ceph.ErrInvalidRequest) { //nolint:staticcheck // the deprecated function keeps its tests
+		t.Fatalf("nil cluster removed a namespace: %v", err)
 	}
 	if err := (*Namespace)(nil).Remove(ctx); !errors.Is(err, ceph.ErrInvalidRequest) {
 		t.Fatalf("nil namespace removal: %v", err)
