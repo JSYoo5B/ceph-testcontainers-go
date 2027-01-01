@@ -45,22 +45,25 @@ func TestCephFSUnusedAttachmentAfterPreflight(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			var reason string
 			switch mode {
 			case "group duplicate":
+				reason = `subvolume group "existing" already exists`
 				_, err = subvolume.CreateGroup(ctx, fs, subvolume.GroupConfig{Name: "existing", DataPool: pool.Name})
 			case "subvolume duplicate":
+				reason = `subvolume "existing" in group "" already exists`
 				_, err = subvolume.Create(ctx, fs, subvolume.Config{Name: "existing", DataPool: pool.Name})
 			case "clone duplicate":
+				reason = `clone target subvolume "existing" already exists`
 				_, err = snapshot.Clone(ctx, subvolume.CloneConfig{Name: "existing", DataPool: pool.Name})
 			case "removed source":
+				reason = "subvolume snapshot has been removed"
 				if err := snapshot.Remove(ctx); err != nil {
 					t.Fatal(err)
 				}
 				_, err = snapshot.Clone(ctx, subvolume.CloneConfig{Name: "copy", DataPool: pool.Name})
 			}
-			if err == nil {
-				t.Fatal("invalid creation accepted")
-			}
+			requireInvalidRequest(t, err, reason)
 			if err := attachment.RemoveUnused(ctx); err != nil {
 				t.Fatalf("preflight made attachment sticky: %v", err)
 			}

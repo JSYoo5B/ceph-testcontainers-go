@@ -159,9 +159,7 @@ func testCephFSQuiesceCheckpoints(t *testing.T, host bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := changed.Release(ctx); err == nil {
-		t.Fatal("outside version edit was adopted by release")
-	}
+	requireInvalidRequest(t, changed.Release(ctx), "quiesce state/version changed")
 	harness.CephCommand(t, ctx, cluster, "fs", "quiesce", filesystem, "--set-id", changed.ID(), "--release", "--if-version", strconv.FormatUint(native.Version, 10), "--await-for", "20")
 	// The outside edit is a new version of the same set, and the raw release
 	// ends the watch.
@@ -228,9 +226,7 @@ func testCephFSQuiesceCheckpoints(t *testing.T, host bool) {
 	if native.Version == 0 || native.Timeout != 3 || native.Expiration != 20 || !slices.Equal(native.Members, []string{"file:" + volumes[0].Path}) {
 		t.Fatalf("native timeout did not preserve the exact owned set: %+v", native)
 	}
-	if err := timedOut.Release(ctx); err == nil {
-		t.Fatal("TIMEDOUT checkpoint accepted consistent release")
-	}
+	requireInvalidRequest(t, timedOut.Release(ctx), "state/version changed (TIMEDOUT/")
 	if err := quiesceHeldProcess(ctx, client, held, filesystem, volumes[0].Path, "STOPPED"); err != nil {
 		t.Fatal("timed-out client unexpectedly resumed before the controlled recovery", err)
 	}

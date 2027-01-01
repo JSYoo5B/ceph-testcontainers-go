@@ -117,9 +117,8 @@ func runMultiClusterCephFSSnapshotMirrorAndBackup(t *testing.T, opts ...testcont
 	if err := mirror.Stop(ctx, &stopTimeout); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := daemon.PeerCounters(ctx, expected.PeerID); err == nil {
-		t.Fatal("stopped mirror returned peer counters")
-	}
+	_, err = daemon.PeerCounters(ctx, expected.PeerID)
+	requireInvalidRequest(t, err, "read CephFS mirror counter session failed")
 	stoppedContainerID := mirror.GetContainerID()
 	stoppedState, err := mirror.State(ctx)
 	if err != nil || stoppedState == nil || stoppedState.Running {
@@ -236,9 +235,8 @@ func runMultiClusterCephFSSnapshotMirrorAndBackup(t *testing.T, opts ...testcont
 	cephFSWaitForRemoteSnapshot(t, ctx, destinationClient, destinationFS.FilesystemName, "backup-4", true)
 	fsCommand(destinationClient, destinationFS.FilesystemName, harness.CephFSVerifyMirror(t, ctx, source, "backup-4", "/tmp/cephfs-backup-4.json")...)
 	fsCommand(destinationClient, destinationFS.FilesystemName, harness.CephFSVerifyMirror(t, ctx, source, "backup-3", "/tmp/cephfs-backup-3.json")...)
-	if _, err := daemon.PeerCounters(ctx, removedPeer); err == nil {
-		t.Fatal("rebootstrap accepted stale peer UUID")
-	}
+	_, err = daemon.PeerCounters(ctx, removedPeer)
+	requireInvalidRequest(t, err, "does not own this active peer")
 	rebound := readCounters()
 	if countersKept && (rebound.PeerGeneration == restarted.PeerGeneration || rebound.SnapshotsSynced == 0) {
 		t.Fatalf("missing replay for new peer: %+v", rebound)

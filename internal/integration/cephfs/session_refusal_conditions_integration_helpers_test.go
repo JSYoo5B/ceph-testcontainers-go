@@ -243,7 +243,9 @@ func testCephFSMaxFileSize(t *testing.T, ctx context.Context, cluster *ceph.Cont
 	if limited.ID != original.ID || limited.MaxFileSize != cephfs.MinMaxFileSize || limited.Refused {
 		t.Fatalf("limited settings = %+v, original %+v", limited, original)
 	}
-	if again, err := fs.OverrideMaxFileSize(ctx, 1<<20); again != nil || err == nil {
+	again, err := fs.OverrideMaxFileSize(ctx, 1<<20)
+	requireInvalidRequest(t, err, "restore the existing CephFS")
+	if again != nil {
 		t.Fatal("an overlapping max_file_size override was admitted")
 	}
 	denied := runCephFSRefusalProbe(t, ctx, client, fs, "size", cephfs.MinMaxFileSize, "/limits/limited")
@@ -324,12 +326,14 @@ func testCephFSNewSessionRefusal(t *testing.T, ctx context.Context, cluster *cep
 
 	// A filesystem that already refuses new sessions gives no change to own.
 	harness.MustCeph(t, ctx, cluster, "fs", "set", fs.FilesystemName, "refuse_client_session", "true")
-	if change, err := cephfssession.OverrideRefusal(ctx, fs); change != nil || err == nil {
-		t.Fatalf("refusal over a native refusal: handle=%v error=%v", change, err)
+	change, err := cephfssession.OverrideRefusal(ctx, fs)
+	requireInvalidRequest(t, err, "already refuses new client sessions")
+	if change != nil {
+		t.Fatalf("refusal over a native refusal returned %v", change)
 	}
 	harness.MustCeph(t, ctx, cluster, "fs", "set", fs.FilesystemName, "refuse_client_session", "false")
 
-	change, err := cephfssession.OverrideRefusal(ctx, fs)
+	change, err = cephfssession.OverrideRefusal(ctx, fs)
 	if change != nil {
 		restoreInCleanup(t, "refuse_client_session", change.Restore)
 	}
@@ -340,7 +344,9 @@ func testCephFSNewSessionRefusal(t *testing.T, ctx context.Context, cluster *cep
 	if refused.ID != original.ID || !refused.Refused || refused.MaxFileSize != original.MaxFileSize {
 		t.Fatalf("refusing settings = %+v, original %+v", refused, original)
 	}
-	if again, err := cephfssession.OverrideRefusal(ctx, fs); again != nil || err == nil {
+	again, err := cephfssession.OverrideRefusal(ctx, fs)
+	requireInvalidRequest(t, err, "restore the existing CephFS")
+	if again != nil {
 		t.Fatal("an overlapping refusal was admitted")
 	}
 

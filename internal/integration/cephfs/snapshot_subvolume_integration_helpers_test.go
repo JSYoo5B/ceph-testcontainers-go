@@ -209,13 +209,10 @@ func testCephFSSubvolumes(t *testing.T, host bool) {
 	}
 	cephFSSubvolumeIO(t, ctx, client, filesystem, info, "verify-grown", "tenant", 0)
 	if group != nil {
-		if err := group.Remove(ctx); err == nil {
-			t.Fatal("nonempty group was removed")
-		}
+		requireNativeErrno(t, group.Remove(ctx), "ENOTEMPTY")
 	}
-	if err := (&subvolume.Subvolume{Name: volume.Name, GroupName: groupName, FilesystemName: filesystem, Path: volume.Path}).Remove(ctx); err == nil {
-		t.Fatal("unowned public descriptor removed a native subvolume")
-	}
+	unowned := &subvolume.Subvolume{Name: volume.Name, GroupName: groupName, FilesystemName: filesystem, Path: volume.Path}
+	requireInvalidRequest(t, unowned.Remove(ctx), "must be a confirmed resource")
 
 	copyBeforeRemoval := *volume
 	if err := volume.Remove(ctx); err != nil {
@@ -224,9 +221,7 @@ func testCephFSSubvolumes(t *testing.T, host bool) {
 	if err := (&copyBeforeRemoval).Remove(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := (&copyBeforeRemoval).Resize(ctx, 1<<20); err == nil {
-		t.Fatal("copied removed handle accepted resize")
-	}
+	requireInvalidRequest(t, (&copyBeforeRemoval).Resize(ctx, 1<<20), "subvolume has been removed")
 	cephFSSubvolumeIO(t, ctx, client, filesystem, info, "absent", "tenant", 0)
 	if err := defaultSubvolume.Remove(ctx); err != nil {
 		t.Fatal(err)

@@ -63,9 +63,7 @@ func exerciseOwnedRetention(t *testing.T, ctx context.Context, fs *cephfs.Filesy
 	if err := source.RemoveRetainingSnapshots(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if source.Resize(ctx, 12345) == nil {
-		t.Fatal("retained source resized")
-	}
+	requireInvalidRequest(t, source.Resize(ctx, 12345), "subvolume has been removed")
 	if _, err := subvolume.SnapshotInfo(ctx, fs, source.Name, source.GroupName, snap.Name); err != nil {
 		t.Fatal(err)
 	}

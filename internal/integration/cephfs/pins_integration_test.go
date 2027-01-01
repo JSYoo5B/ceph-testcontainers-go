@@ -247,9 +247,7 @@ func TestCephFSPinRemovalOwnership(t *testing.T) {
 		if group != nil {
 			pins = append(pins, cephFSPinGroupLease(t, ctx, fs, group, setting))
 			reads = append(reads, group.PinPolicy)
-			if err := group.Remove(ctx); err == nil {
-				t.Fatal("removed an empty group with a live override")
-			}
+			requireInvalidRequest(t, group.Remove(ctx), "pin override at")
 		}
 		volume, err := subvolume.Create(ctx, fs, subvolume.Config{Name: "data", GroupName: groupNameOf(group)})
 		if err != nil {
@@ -257,9 +255,7 @@ func TestCephFSPinRemovalOwnership(t *testing.T) {
 		}
 		volumePin := cephFSPinVolumeLease(t, ctx, fs, volume, setting)
 		reads = append(reads, volume.PinPolicy)
-		if err := volume.Remove(ctx); err == nil {
-			t.Fatal("removed a subvolume with a live override")
-		}
+		requireInvalidRequest(t, volume.Remove(ctx), "pin override at")
 		for _, old := range previous {
 			if err := old.Restore(ctx); err != nil {
 				t.Fatal(err)
