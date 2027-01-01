@@ -85,7 +85,7 @@ failure:
 | Field | Content |
 | --- | --- |
 | `Op` | The operation, when the cause's text does not already name it |
-| `Target` | The container or cluster, such as `control` (the control container), `destination cluster`, `source setup client` or `zone destination` |
+| `Target` | The container or cluster, such as `control` (the control container), `osd.2`, `gateway default`, `destination cluster`, `source setup client` or `zone destination` |
 | `Version` | The Ceph release observed on `Target`, when it matters |
 | `Image` | The immutable ID of `Target`'s image, when the fixture read it |
 | `Capability` | The missing fixture path, native feature or tool, such as `ceph-authtool --key-type` or `python3` |

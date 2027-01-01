@@ -190,7 +190,7 @@ if err != nil {
 }
 // Open an offline tool, perform the test's mutation and close the tool.
 if err := checkpoint.Restore(ctx); err != nil {
-    return err // retry Restore with a fresh context; do not reopen this store
+    return err // the checkpoint stays open; see the two failures below
 }
 if err := checkpoint.Close(ctx); err != nil {
     return err
@@ -199,15 +199,20 @@ reopened, err := detached.Reopen(ctx)
 ```
 
 Close releases the checkpoint, not the restored OSD bytes. Reopen requires a
-closed checkpoint and no open or unconfirmed tool attachment. An interrupted
-restore does not authorize reopening partially restored bytes. The fixture
+closed checkpoint and no open or unconfirmed tool attachment.
+
+A restore that fails while it makes the staging copy, for example for lack of
+space, has not changed the store: the staging copy is removed, and Close,
+offline tools and Reopen stay available. A restore that fails later, or whose
+end is unconfirmed, can leave the store incomplete. Close, tools and Reopen
+are then refused until a retry of Restore succeeds. The fixture
 checks the retained OSD identity and native registration and records the new
 block-file identity after legitimate restoration; it never initializes a
 replacement store to make recovery succeed.
 
 Sparse copying avoids allocating holes where the backing filesystem supports
 them. Budget for checkpoint and restore staging space in addition to the
-original store. Capacity failures remain failures, with owned partial copies
+original store. Capacity failures remain failures. A partial checkpoint is
 retained for cleanup. The operations are bounded by the caller's context and
 their documented timeout.
 
