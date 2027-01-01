@@ -320,11 +320,16 @@ func TestUmountKeepsUnreadableRecord(t *testing.T) {
 }
 
 // TestRefusesInvalidRecordID rejects a record ID that is not a UUID before
-// it names a path.
+// it names a path or takes the engine lock.
 func TestRefusesInvalidRecordID(t *testing.T) {
 	e := newEngine(t)
-	if reply, err := e.try(t, "leased", "../../etc"); err != nil || reply["status"] != "refused" || reply["kind"] != "invalid" {
-		t.Fatalf("leased with a path as its ID: %v, %v", reply, err)
+	for _, args := range [][]string{{"leased", "../../etc"}, {"observe", "../../etc", "5"}} {
+		if reply, err := e.try(t, args...); err != nil || reply["status"] != "refused" || reply["kind"] != "invalid" {
+			t.Errorf("%s with a path as its ID: %v, %v", args[0], reply, err)
+		}
+	}
+	if _, err := os.Stat(e.root); !os.IsNotExist(err) {
+		t.Errorf("an invalid ID reached the engine state: %v", err)
 	}
 }
 

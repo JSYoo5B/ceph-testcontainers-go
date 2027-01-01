@@ -1497,6 +1497,32 @@ def verdict(record, boot, engine, unreadable, items):
     return dict(base, outcome="inaccessible", detail="unknown record kind")
 
 
+def cmd_observe(rid, lock_seconds):
+    """Reads the mapping or mount of a record again, without judging it."""
+    lock(lock_seconds, rid)
+    record = load(rid)
+    if record is None:
+        emit(status="ok", state="absent")
+    if record.get("invalid"):
+        # An unreadable record says nothing about the kernel: its mapping
+        # or mount may still exist.
+        refuse("environment", "the owner record cannot be read")
+    if record.get("kind") == "krbd":
+        state, current = rbd_state(record)
+        mounted = None
+        if "fs" in record:
+            check_fs_record(record)
+        if (record.get("fs") or {}).get("phase") == "confirmed":
+            if state == "present":
+                fstate, entry, held = mount_state(record["fs"]["native"], engine_pid())
+                mounted = {"state": fstate, "current": entry, "holders": held}
+            else:
+                mounted = {"state": state, "current": None, "holders": []}
+        emit(status="ok", state=state, current=current, fs=mounted, record=record)
+    state, entry, held = mount_state(record.get("native") or {}, engine_pid())
+    emit(status="ok", state=state, current=entry, holders=held, record=record)
+
+
 def cmd_inspect(lock_seconds):
     lock(lock_seconds)
     emit(status="ok", boot=boot_or_empty(), resources=classify(records(), engine=None))
@@ -1576,28 +1602,7 @@ def main(argv):
     if command == "annotate":
         cmd_annotate(check_id(args[0]), json.loads(args[1]), float(args[2]))
     if command == "observe":
-        lock(float(args[1]), args[0])
-        record = load(check_id(args[0]))
-        if record is None:
-            emit(status="ok", state="absent")
-        if record.get("invalid"):
-            # An unreadable record says nothing about the kernel: its mapping
-            # or mount may still exist.
-            refuse("environment", "the owner record cannot be read")
-        if record.get("kind") == "krbd":
-            state, current = rbd_state(record)
-            mounted = None
-            if "fs" in record:
-                check_fs_record(record)
-            if (record.get("fs") or {}).get("phase") == "confirmed":
-                if state == "present":
-                    fstate, entry, held = mount_state(record["fs"]["native"], engine_pid())
-                    mounted = {"state": fstate, "current": entry, "holders": held}
-                else:
-                    mounted = {"state": state, "current": None, "holders": []}
-            emit(status="ok", state=state, current=current, fs=mounted, record=record)
-        state, entry, held = mount_state(record.get("native") or {}, engine_pid())
-        emit(status="ok", state=state, current=entry, holders=held, record=record)
+        cmd_observe(check_id(args[0]), float(args[1]))
     if command == "inspect":
         cmd_inspect(float(args[0]))
     if command == "recover":
