@@ -63,15 +63,16 @@ func TestConnectDuringMonitorOutage(t *testing.T) {
 	if err := os.WriteFile(keyringPath, files.Keyring, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// connect starts a client from nothing but the two files. A client that is
-	// already connected has a copy of the cluster map, a new one does not.
-	connect := func() (*rados.Conn, *rados.IOContext) {
+	// withClient runs use with a new client, which starts from nothing but the
+	// two files, and disconnects it, also when use fails the test. A client that
+	// is already connected has a copy of the cluster map, a new one does not.
+	withClient := func(use func(*rados.IOContext)) {
 		t.Helper()
 		conn, err := rados.NewConn()
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(conn.Shutdown) // does nothing after an earlier Shutdown
+		defer conn.Shutdown()
 		if err := conn.ReadConfigFile(confPath); err != nil {
 			t.Fatal(err)
 		}
@@ -93,7 +94,8 @@ func TestConnectDuringMonitorOutage(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return conn, ioctx
+		defer ioctx.Destroy()
+		use(ioctx)
 	}
 	expectRecord := func(ioctx *rados.IOContext, object string, want []byte) {
 		t.Helper()
@@ -110,12 +112,11 @@ func TestConnectDuringMonitorOutage(t *testing.T) {
 
 	// The first client leaves a record and disconnects.
 	queued, done := []byte("queued"), []byte("done")
-	conn, ioctx := connect()
-	if err := ioctx.WriteFull("job-1", queued); err != nil {
-		t.Fatal(err)
-	}
-	ioctx.Destroy()
-	conn.Shutdown()
+	withClient(func(ioctx *rados.IOContext) {
+		if err := ioctx.WriteFull("job-1", queued); err != nil {
+			t.Fatal(err)
+		}
+	})
 
 	// Stop the monitor that leads the quorum.
 	quorum, err := observer.QuorumStatus(ctx)
@@ -180,12 +181,12 @@ func TestConnectDuringMonitorOutage(t *testing.T) {
 	// ---- Your application code goes here. ----
 	// Replace this with what your service does first after it starts. Give it
 	// the two files above.
-	_, ioctx = connect()
-	expectRecord(ioctx, "job-1", queued)
-	if err := ioctx.WriteFull("job-2", done); err != nil {
-		t.Fatalf("write job-2: %v", err)
-	}
-	ioctx.Destroy()
+	withClient(func(ioctx *rados.IOContext) {
+		expectRecord(ioctx, "job-1", queued)
+		if err := ioctx.WriteFull("job-2", done); err != nil {
+			t.Fatalf("write job-2: %v", err)
+		}
+	})
 	// ------------------------------------------
 
 	// The monitor is still stopped, so the client did not wait for its return.
@@ -204,9 +205,9 @@ func TestConnectDuringMonitorOutage(t *testing.T) {
 	}
 	restarted = true
 	waitForMembers(all)
-	_, ioctx = connect()
-	defer ioctx.Destroy()
-	expectRecord(ioctx, "job-1", queued)
-	expectRecord(ioctx, "job-2", done)
+	withClient(func(ioctx *rados.IOContext) {
+		expectRecord(ioctx, "job-1", queued)
+		expectRecord(ioctx, "job-2", done)
+	})
 	t.Logf("Recovered: monitors %v have quorum and both records are intact", all)
 }
