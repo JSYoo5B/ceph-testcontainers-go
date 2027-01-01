@@ -138,7 +138,7 @@ func (g *SyncGroup) WaitBucketSyncReady(ctx context.Context, pipeID, sourceZone,
 	var lastErr error
 	observed := false
 	expired := func() (BucketSyncStatus, error) {
-		return last, fmt.Errorf("wait RGW bucket sync checkpoint: %w; state=%s; behind_shards=%d; last_error=%w", ctx.Err(), last.State, last.BehindShards, endedCause{ctx.Err(), lastErr})
+		return last, fmt.Errorf("wait RGW bucket sync checkpoint: %w; state=%s; behind_shards=%d; last_error=%w", ctx.Err(), last.State, last.BehindShards, multicluster.EndedCause{Ended: ctx.Err(), Err: lastErr})
 	}
 	for {
 		attempt, stop := context.WithTimeout(ctx, 30*time.Second)

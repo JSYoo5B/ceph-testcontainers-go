@@ -84,7 +84,7 @@ func (g *SyncGroup) WaitBucketPolicyReady(ctx context.Context, destinationZone s
 			if ctx.Err() == nil {
 				continue
 			}
-			return status, fmt.Errorf("wait RGW bucket policy import: %w", endedCause{ctx.Err(), errors.Join(readErr, lastErr)})
+			return status, fmt.Errorf("wait RGW bucket policy import: %w", multicluster.EndedCause{Ended: ctx.Err(), Err: errors.Join(readErr, lastErr)})
 		}
 		if readErr == nil || fatal {
 			status = last

@@ -134,7 +134,7 @@ func (f *Fixture) WaitSyncReady(ctx context.Context, zoneName string, sourceZone
 	var lastErr error
 	var attempts metadataAttempts
 	expired := func() (SyncStatus, error) {
-		return last, fmt.Errorf("wait RGW zone %s sync readiness: %w; metadata_ready=%t; data=%+v; last_error=%w%s", zoneName, ctx.Err(), last.Metadata.CaughtUp, last.DataSources, endedCause{ctx.Err(), lastErr}, attempts.detail())
+		return last, fmt.Errorf("wait RGW zone %s sync readiness: %w; metadata_ready=%t; data=%+v; last_error=%w%s", zoneName, ctx.Err(), last.Metadata.CaughtUp, last.DataSources, multicluster.EndedCause{Ended: ctx.Err(), Err: lastErr}, attempts.detail())
 	}
 	for {
 		left := syncTimeLeft(ctx)

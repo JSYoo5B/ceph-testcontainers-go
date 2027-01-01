@@ -130,9 +130,10 @@ func (m *Container) WaitReceiverReady(ctx context.Context, expectedDaemons ...st
 }
 
 // rbdReceiverWaitEnded reports a wait that ended, its context's error, with the
-// last failed reads. Their causes keep only their classification.
+// last failed reads. Their causes keep only their classification, and the only
+// context error is the one that ended the wait.
 func rbdReceiverWaitEnded(ctx context.Context, ended, lastErr error) error {
-	err := rbdReceiverQuery(ctx, "wait RBD receiver readiness", errors.Join(ended, lastErr)).(*rbdReceiverObservationError)
+	err := rbdReceiverQuery(ctx, "wait RBD receiver readiness", multicluster.JoinEnded(ended, lastErr)).(*rbdReceiverObservationError)
 	if reads := failedRBDReads(lastErr); reads != "" {
 		err.message += "; last failed read: " + reads
 	}

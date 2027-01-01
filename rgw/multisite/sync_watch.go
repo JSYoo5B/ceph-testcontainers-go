@@ -601,7 +601,7 @@ func (g *SyncGroup) policyImportWatchBaseline(ctx context.Context, destinationZo
 				continue
 			}
 		}
-		return nil, status, fmt.Errorf("%s: no successful first read: %w; last read: %w", bucketPolicyWatchOperation, ctx.Err(), endedCause{ctx.Err(), lastErr})
+		return nil, status, fmt.Errorf("%s: no successful first read: %w; last read: %w", bucketPolicyWatchOperation, ctx.Err(), multicluster.EndedCause{Ended: ctx.Err(), Err: lastErr})
 	}
 }
 

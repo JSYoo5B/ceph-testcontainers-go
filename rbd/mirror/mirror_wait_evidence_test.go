@@ -102,6 +102,45 @@ func TestEndedWaitsNameTheLastFailedRead(t *testing.T) {
 	}
 }
 
+// A read that timed out by itself keeps its text and site but does not make a
+// wait that the caller canceled match a deadline.
+func TestCanceledReceiverWaitMatchesOnlyItsOwnContextError(t *testing.T) {
+	for name, wait := range map[string]func(context.Context, *namespaceImageHarness, *Namespace) error{
+		"receiver": func(ctx context.Context, h *namespaceImageHarness, _ *Namespace) error {
+			_, err := h.m.WaitReceiverReady(ctx)
+			return err
+		},
+		"namespace receiver": func(ctx context.Context, _ *namespaceImageHarness, view *Namespace) error {
+			_, err := view.WaitReceiverReady(ctx)
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h := newNamespaceImageHarness(t, 1)
+				view := namespaceBindingMustBind(t, h.receiverHarness, "ns-c", "ns-d")
+				h.daemons[0].statusErr = context.DeadlineExceeded
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				var second atomic.Bool
+				h.source.hook = func(context.Context, []string) {
+					if second.Load() {
+						cancel()
+					}
+				}
+				go func() {
+					synctest.Wait()
+					second.Store(true)
+				}()
+				err := wait(ctx, h, view)
+				if !errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "daemon a: read RBD receiving process discovery failed") {
+					t.Fatalf("canceled wait = %v", err)
+				}
+			})
+		})
+	}
+}
+
 func TestFailedReadsSkipForeignErrors(t *testing.T) {
 	ctx := t.Context()
 	read := atRBDSite("source", rbdReceiverQuery(ctx, "read policy", errors.New("private")))

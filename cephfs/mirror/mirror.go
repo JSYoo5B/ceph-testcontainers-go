@@ -372,22 +372,11 @@ func (mirror *Container) waitForDaemonRegistrations(ctx context.Context, count i
 		lastErr = multicluster.RetainWaitQueryCause(waitCtx, lastErr, err)
 		select {
 		case <-waitCtx.Done():
-			return fmt.Errorf("wait for initial CephFS mirror daemon registrations (last observation: %w): %w", observedCause{lastErr}, waitCtx.Err())
+			return fmt.Errorf("wait for initial CephFS mirror daemon registrations (last observation: %w): %w", multicluster.EndedCause{Ended: waitCtx.Err(), Err: lastErr}, waitCtx.Err())
 		case <-time.After(500 * time.Millisecond):
 		}
 	}
 }
-
-// observedCause is the last failed read of a wait that its context ended. It
-// matches what the read failed with, except a context error: a read can time
-// out on its own, and a canceled wait must not match that deadline.
-type observedCause struct{ err error }
-
-func (c observedCause) Error() string { return c.err.Error() }
-func (c observedCause) Is(target error) bool {
-	return target != context.Canceled && target != context.DeadlineExceeded && errors.Is(c.err, target)
-}
-func (c observedCause) As(target any) bool { return errors.As(c.err, target) }
 
 func cephFSMirrorOwnedInstanceIDs(data []byte, sourceID string) (map[string]bool, error) {
 	var serviceMap struct {
@@ -817,7 +806,7 @@ func waitForCephFSManagerCandidates(ctx context.Context, interval time.Duration,
 	lastErr := errors.New("manager map has not been observed")
 	for {
 		if err := ctx.Err(); err != nil {
-			return nil, fmt.Errorf("wait for a running owned active source Ceph manager (last observation: %w): %w", observedCause{lastErr}, err)
+			return nil, fmt.Errorf("wait for a running owned active source Ceph manager (last observation: %w): %w", multicluster.EndedCause{Ended: err, Err: lastErr}, err)
 		}
 		status, managers, err := observe(ctx)
 		if err != nil {
@@ -834,7 +823,7 @@ func waitForCephFSManagerCandidates(ctx context.Context, interval time.Duration,
 		}
 		select {
 		case <-ctx.Done():
-			return nil, fmt.Errorf("wait for a running owned active source Ceph manager (last observation: %w): %w", observedCause{lastErr}, ctx.Err())
+			return nil, fmt.Errorf("wait for a running owned active source Ceph manager (last observation: %w): %w", multicluster.EndedCause{Ended: ctx.Err(), Err: lastErr}, ctx.Err())
 		case <-ticker.C:
 		}
 	}
