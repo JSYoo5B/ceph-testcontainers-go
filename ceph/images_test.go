@@ -38,15 +38,9 @@ func TestRunWithImageSetAppliesServiceOverridesAfterBaseSet(t *testing.T) {
 					images = ImageSet{All: "complete"}
 				}
 				original := images
-				var effective *options
-				capture := Option(func(o *options) error { effective = o; return nil })
-				ctx, cancel := context.WithCancel(t.Context())
-				cancel()
-				cluster, err := Run(ctx, "", WithImageOptions(ImageOptions{}.WithImageSet(images)), roleImageOption(role, "selected-service"), capture)
-				if cluster != nil || !errors.Is(err, context.Canceled) {
-					t.Fatalf("valid role selection did not reach canceled admission: %v %v", cluster, err)
-				}
-				if effective == nil || effective.imageSet == nil {
+				effective, err := admit(t, "", WithImageOptions(ImageOptions{}.WithImageSet(images)), roleImageOption(role, "selected-service"))
+				wantAdmitted(t, err)
+				if effective.imageSet == nil {
 					t.Fatal("base image set was not applied")
 				}
 				selected, runtime := effective.imageSet.RGW, effective.rgwOverride
@@ -165,19 +159,14 @@ func TestRoleImageReplacesItsRoleInEitherOrder(t *testing.T) {
 	for _, role := range []string{"rgw", "cephfs"} {
 		for _, serviceFirst := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s/serviceFirst=%t", role, serviceFirst), func(t *testing.T) {
-				var effective *options
-				capture := Option(func(o *options) error { effective = o; return nil })
 				service := roleImageOption(role, "selected-service")
 				set := WithImageOptions(ImageOptions{}.WithImageSet(ImageSet{Essential: "core", Client: "toolkit", CephFS: "set-mds", RGW: "set-rgw"}))
-				opts := []testcontainers.ContainerCustomizer{set, service, capture}
+				opts := []testcontainers.ContainerCustomizer{set, service}
 				if serviceFirst {
-					opts = []testcontainers.ContainerCustomizer{service, set, capture}
+					opts = []testcontainers.ContainerCustomizer{service, set}
 				}
-				ctx, cancel := context.WithCancel(t.Context())
-				cancel()
-				if c, err := Run(ctx, "core", opts...); c != nil || !errors.Is(err, context.Canceled) {
-					t.Fatalf("selection did not reach canceled admission: %v %v", c, err)
-				}
+				effective, err := admit(t, "core", opts...)
+				wantAdmitted(t, err)
 				images := effective.effectiveImages()
 				want := ImageSet{Essential: "core", Client: "toolkit", CephFS: "set-mds", RGW: "set-rgw", MGR: "core"}
 				if role == "rgw" {

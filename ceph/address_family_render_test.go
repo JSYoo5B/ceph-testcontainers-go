@@ -1,8 +1,6 @@
 package ceph
 
 import (
-	"context"
-	"errors"
 	"flag"
 	"maps"
 	"os"
@@ -44,15 +42,8 @@ func TestAddressFamilyBootstrapRenderingGolden(t *testing.T) {
 					case layout == "separate":
 						pair, ok := subnets[family]
 						if !ok {
-							// A cancelled context prevents Docker allocation even if the
-							// admission guard regresses. Require the specific invalid request,
-							// rather than treating cancellation as proof of configuration refusal.
-							ctx, cancel := context.WithCancel(t.Context())
-							cancel()
-							refused, err := Run(ctx, testImage, WithNetworkConfig(NetworkConfig{}.WithAddressFamily(family).WithSeparateClusterNetwork().WithMessengerMode(mode)))
-							if refused != nil || !errors.Is(err, ErrInvalidRequest) || !strings.Contains(err.Error(), "cannot be combined with NetworkConfig.WithSeparateClusterNetwork") {
-								t.Fatalf("unsupported address-family/layout admission: container=%v error=%v", refused != nil, err)
-							}
+							_, err := admit(t, testImage, WithNetworkConfig(NetworkConfig{}.WithAddressFamily(family).WithSeparateClusterNetwork().WithMessengerMode(mode)))
+							wantRefusedFor(t, err, "cannot be combined with NetworkConfig.WithSeparateClusterNetwork")
 							return
 						}
 						public, cluster = pair[0], pair[1]

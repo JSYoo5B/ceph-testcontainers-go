@@ -351,6 +351,27 @@ func TestNativeCommandInputRefusedExec(t *testing.T) {
 	}
 }
 
+// An image without python3 cannot run the supervisor. Docker then answers the
+// attached exec with its own message, and the call names the missing program.
+func TestNativeCommandInputWithoutPython(t *testing.T) {
+	target := newNativeTarget(t, "client", "tc-public")
+	target.noPython = true
+	cluster := nativeCluster()
+	input := NewNativeInput()
+	_, err := cluster.RunNativeCommand(t.Context(), target, NativeCommand{Argv: []string{"true"}, Timeout: 10 * time.Second,
+		MaxStdout: 64, MaxStderr: 64, Input: input, MaxInput: 8})
+	var missing *OperationError
+	if !errors.As(err, &missing) || missing.Kind != ErrImageCapability || missing.Capability != "python3" || !strings.Contains(err.Error(), "cannot run python3") {
+		t.Fatalf("a container without python3 returned %v", err)
+	}
+	if err := input.Write(t.Context(), []byte{1}); !errors.Is(err, ErrNativeInputClosed) {
+		t.Fatalf("a write after the failed launch returned %v", err)
+	}
+	if markers := target.leftMarkers(t); len(markers) != 0 || registered(cluster) != 0 {
+		t.Fatalf("a failed launch left markers %v or a registration", markers)
+	}
+}
+
 // The supervisor takes what is written while the command does not read, so
 // Write returns before the command reads anything.
 func TestNativeCommandInputDoesNotWaitForACommandThatDoesNotRead(t *testing.T) {

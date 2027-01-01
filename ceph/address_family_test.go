@@ -1,12 +1,11 @@
 package ceph
 
 import (
-	"context"
 	"encoding/json"
-	"errors"
 	"net/netip"
-	"strings"
 	"testing"
+
+	"github.com/testcontainers/testcontainers-go"
 )
 
 func TestCephAddressFormatsMappedAddressesInHex(t *testing.T) {
@@ -55,10 +54,10 @@ func TestDualStackOrderConfigRequiresDualStack(t *testing.T) {
 		}
 	}
 	for _, family := range []AddressFamily{AddressIPv4, AddressIPv6, AddressIPv4MappedIPv6} {
-		cluster, err := Run(context.Background(), testImage, WithNetworkConfig(NetworkConfig{}.WithAddressFamily(family)), WithConfigFile(path))
-		if cluster != nil || !errors.Is(err, ErrInvalidRequest) || !strings.Contains(err.Error(), "ms_bind_prefer_ipv4, which requires NetworkConfig.WithAddressFamily(dual-stack)") {
-			t.Fatalf("%s: Run accepted ms_bind_prefer_ipv4: %v", family, err)
-		}
+		t.Run(family.String(), func(t *testing.T) {
+			_, err := admit(t, testImage, WithNetworkConfig(NetworkConfig{}.WithAddressFamily(family)), WithConfigFile(path))
+			wantRefusedFor(t, err, "ms_bind_prefer_ipv4, which requires NetworkConfig.WithAddressFamily(dual-stack)")
+		})
 	}
 }
 
@@ -73,14 +72,20 @@ func TestAddressFamilyOptions(t *testing.T) {
 	if AddressIPv4MappedIPv6.String() != "ipv4-mapped" {
 		t.Fatal("names changed")
 	}
-	for name, opts := range map[string][]Option{
-		"host network":                    {WithNetworkConfig(NetworkConfig{}.WithAddressFamily(AddressIPv6)), WithHostNetwork()},
-		"dual-stack host network":         {WithNetworkConfig(NetworkConfig{}.WithAddressFamily(AddressDualStack)), WithHostNetwork()},
-		"mapped separate cluster network": {WithNetworkConfig(NetworkConfig{}.WithAddressFamily(AddressIPv4MappedIPv6)), WithNetworkConfig(NetworkConfig{}.WithSeparateClusterNetwork())},
+	for name, test := range map[string]struct {
+		reason string
+		opts   []testcontainers.ContainerCustomizer
+	}{
+		"host network": {"NetworkConfig.WithAddressFamily(ipv6) requires bridge mode",
+			[]testcontainers.ContainerCustomizer{WithNetworkConfig(NetworkConfig{}.WithAddressFamily(AddressIPv6)), WithHostNetwork()}},
+		"dual-stack host network": {"NetworkConfig.WithAddressFamily(dual-stack) requires bridge mode",
+			[]testcontainers.ContainerCustomizer{WithNetworkConfig(NetworkConfig{}.WithAddressFamily(AddressDualStack)), WithHostNetwork()}},
+		"mapped separate cluster network": {"NetworkConfig.WithAddressFamily(ipv4-mapped) cannot be combined with NetworkConfig.WithSeparateClusterNetwork",
+			[]testcontainers.ContainerCustomizer{WithNetworkConfig(NetworkConfig{}.WithAddressFamily(AddressIPv4MappedIPv6)), WithNetworkConfig(NetworkConfig{}.WithSeparateClusterNetwork())}},
 	} {
-		cluster, err := Run(context.Background(), testImage, opts[0], opts[1])
-		if err == nil || cluster != nil || !strings.Contains(err.Error(), "NetworkConfig.WithAddressFamily") {
-			t.Fatalf("%s: Run accepted the combination: %v", name, err)
-		}
+		t.Run(name, func(t *testing.T) {
+			_, err := admit(t, testImage, test.opts...)
+			wantRefusedFor(t, err, test.reason)
+		})
 	}
 }

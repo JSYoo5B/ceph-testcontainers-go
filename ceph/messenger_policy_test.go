@@ -1,10 +1,8 @@
 package ceph
 
 import (
-	"context"
 	"errors"
 	"slices"
-	"strings"
 	"testing"
 )
 
@@ -61,10 +59,8 @@ func TestWithMessengerPolicyKeepsCallerSlices(t *testing.T) {
 }
 
 func TestMessengerPolicyRefusesMessengerV2Secure(t *testing.T) {
-	cluster, err := Run(context.Background(), testImage, WithNetworkConfig(NetworkConfig{}.WithMessengerMode(MessengerV2Secure).WithMessengerPolicy(MessengerPolicy{Monitors: []MessengerConnectionMode{MessengerSecure}})))
-	if err == nil || cluster != nil || !strings.Contains(err.Error(), "MessengerV2Secure") {
-		t.Fatalf("Run accepted a policy with MessengerV2Secure: %v", err)
-	}
+	_, err := admit(t, testImage, WithNetworkConfig(NetworkConfig{}.WithMessengerMode(MessengerV2Secure).WithMessengerPolicy(MessengerPolicy{Monitors: []MessengerConnectionMode{MessengerSecure}})))
+	wantRefusedFor(t, err, "cannot be combined with MessengerV2Secure")
 }
 
 func TestClientContainerConfigWritesClientSection(t *testing.T) {

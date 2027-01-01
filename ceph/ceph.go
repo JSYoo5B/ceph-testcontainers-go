@@ -469,8 +469,12 @@ func (c *Container) waitForInitialDaemons(ctx context.Context) error {
 // runContainer is testcontainers.Run returning only a real handle. Run
 // returns a nil *DockerContainer when it fails before a container exists;
 // as a testcontainers.Container that would be a non-nil interface holding a
-// nil pointer, whose Logs and GetContainerID dereference it.
+// nil pointer, whose Logs and GetContainerID dereference it. An ended ctx
+// returns before Run, which connects to the engine without the context.
 func runContainer(ctx context.Context, image string, opts ...testcontainers.ContainerCustomizer) (testcontainers.Container, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	created, err := testcontainers.Run(ctx, image, opts...)
 	if created == nil {
 		return nil, err

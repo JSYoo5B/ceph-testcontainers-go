@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"go/ast"
+	"go/parser"
+	"go/token"
 	"slices"
 	"strings"
 	"testing"
@@ -178,11 +180,11 @@ func TestMonStoreStateSeamHasNoProductionWriter(t *testing.T) {
 }
 
 // TestMonStoreVolumeFieldsAreAssignedOnlyByTheirTransitions guards the state
-// machine in the MON store files: each field of the record is assigned only by
-// the methods listed, and the Docker calls sit in the one method that may make
+// machine of the MON store: each field of the record is assigned only by the
+// methods listed, and the Docker calls sit in the one method that may make
 // them, so no path other than create makes a volume and none other than
-// release removes one. Other files of the package are not inspected: they have
-// fields of the same names.
+// release removes one. Package ceph can assign the exported fields too, so its
+// files are read for them; its own fields of the same names are listed.
 func TestMonStoreVolumeFieldsAreAssignedOnlyByTheirTransitions(t *testing.T) {
 	allowed := map[string][]string{
 		"Phase":           {"Create", "dispatch", "withdraw", "ready", "release"},
@@ -192,6 +194,8 @@ func TestMonStoreVolumeFieldsAreAssignedOnlyByTheirTransitions(t *testing.T) {
 		"Attachment":      {"dispatch", "withdraw", "confirmGone"},
 		"RemoveRequested": {"StopGeneration"},
 		"createdAt":       {"Create"},
+		"Endpoint":        {"observeAddress"},
+		"hold":            {"holdAddress", "releaseAddressHold"},
 	}
 	docker := map[string][]string{
 		"VolumeCreate":     {"Create"},
@@ -200,45 +204,17 @@ func TestMonStoreVolumeFieldsAreAssignedOnlyByTheirTransitions(t *testing.T) {
 		"ContainerList":    {"confirmGone", "OfflineVolume"},
 	}
 	var problems []string
-	assigned := map[string]map[string]bool{}
+	files := parseProductionFiles(t)
+	assigned := recordAssignments(files, allowed)
 	called := map[string]map[string]bool{}
-	for file, parsed := range parseProductionFiles(t) {
-		_ = file
-		for _, decl := range parsed.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Body == nil {
-				continue
-			}
-			where := receiverTypeName(fn) + "." + fn.Name.Name
-			ast.Inspect(fn.Body, func(n ast.Node) bool {
-				switch x := n.(type) {
-				case *ast.AssignStmt:
-					for _, lhs := range x.Lhs {
-						if sel, ok := lhs.(*ast.SelectorExpr); ok && allowed[sel.Sel.Name] != nil {
-							if assigned[sel.Sel.Name] == nil {
-								assigned[sel.Sel.Name] = map[string]bool{}
-							}
-							assigned[sel.Sel.Name][where] = true
-						}
-					}
-				case *ast.IncDecStmt:
-					if sel, ok := x.X.(*ast.SelectorExpr); ok && allowed[sel.Sel.Name] != nil {
-						if assigned[sel.Sel.Name] == nil {
-							assigned[sel.Sel.Name] = map[string]bool{}
-						}
-						assigned[sel.Sel.Name][where] = true
-					}
-				case *ast.CallExpr:
-					if sel, ok := x.Fun.(*ast.SelectorExpr); ok && docker[sel.Sel.Name] != nil {
-						if called[sel.Sel.Name] == nil {
-							called[sel.Sel.Name] = map[string]bool{}
-						}
-						called[sel.Sel.Name][where] = true
-					}
+	for _, parsed := range files {
+		inspectFunctions(parsed, func(where string, n ast.Node) {
+			if call, ok := n.(*ast.CallExpr); ok {
+				if sel, ok := call.Fun.(*ast.SelectorExpr); ok && docker[sel.Sel.Name] != nil {
+					record(called, sel.Sel.Name, where)
 				}
-				return true
-			})
-		}
+			}
+		})
 	}
 	check := func(what string, found map[string]map[string]bool, table map[string][]string) {
 		for key, methods := range table {
@@ -258,9 +234,116 @@ func TestMonStoreVolumeFieldsAreAssignedOnlyByTheirTransitions(t *testing.T) {
 	}
 	check("assigns", assigned, allowed)
 	check("calls", called, docker)
+	problems = append(problems, foreignAssignments(parseProductionFilesIn(t, "../.."), allowed)...)
 	if len(problems) != 0 {
 		t.Fatalf("the MON store state machine is bypassed: %v", problems)
 	}
+}
+
+// recordAssignments returns the assignments in files, which are this package's,
+// to a field of fields. StartGeneration also fills the Endpoint of its launch,
+// which is another type.
+func recordAssignments(files map[string]*ast.File, fields map[string][]string) map[string]map[string]bool {
+	return fieldAssignments(files, func(where string, field *ast.SelectorExpr) bool {
+		owner, ok := field.X.(*ast.Ident)
+		launch := where == "Volume.StartGeneration" && ok && owner.Name == "launch" && field.Sel.Name == "Endpoint"
+		return fields[field.Sel.Name] != nil && !launch
+	})
+}
+
+func TestMonStoreFieldGuardExemptsOnlyTheEndpointOfTheLaunch(t *testing.T) {
+	parsed, err := parser.ParseFile(token.NewFileSet(), "synthetic.go", `package monstore
+func (s *Volume) StartGeneration() { launch.Endpoint = nil; launch.Phase = Bound }
+func bypass(launch *Volume) { launch.Phase = Bound; launch.Endpoint = nil }
+`, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := recordAssignments(map[string]*ast.File{"synthetic.go": parsed}, map[string][]string{"Phase": {}, "Endpoint": {}})
+	if len(found["Phase"]) != 2 || len(found["Endpoint"]) != 1 || !found["Endpoint"][".bypass"] {
+		t.Fatalf("assignments %v", found)
+	}
+}
+
+// cephOwnFields are the assignments in package ceph to a field of another type
+// that has the name of an exported record field.
+var cephOwnFields = map[string][]string{
+	"Phase": {".collectStartupFailure"}, // StartupFailure.Phase
+}
+
+// foreignAssignments reports the assignments in files, which are package
+// ceph's, to an exported field of fields.
+func foreignAssignments(files map[string]*ast.File, fields map[string][]string) (problems []string) {
+	found := fieldAssignments(files, func(_ string, field *ast.SelectorExpr) bool {
+		return field.Sel.IsExported() && fields[field.Sel.Name] != nil
+	})
+	for field, functions := range found {
+		for where := range functions {
+			if !slices.Contains(cephOwnFields[field], where) {
+				problems = append(problems, "package ceph: "+where+" assigns "+field)
+			}
+		}
+	}
+	return problems
+}
+
+func TestMonStoreFieldGuardDetectsAnAssignmentInPackageCeph(t *testing.T) {
+	parsed, err := parser.ParseFile(token.NewFileSet(), "synthetic.go", `package ceph
+func (c *Container) bypass(store *monstore.Volume) {
+	store.Phase = monstore.Bound
+	store.Attachment, store.Endpoint = nil, nil
+	c.phase = 1
+}
+`, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	problems := foreignAssignments(map[string]*ast.File{"synthetic.go": parsed}, map[string][]string{"Phase": {}, "Attachment": {}, "Endpoint": {}})
+	slices.Sort(problems)
+	want := []string{"package ceph: Container.bypass assigns Attachment", "package ceph: Container.bypass assigns Endpoint", "package ceph: Container.bypass assigns Phase"}
+	if !slices.Equal(problems, want) {
+		t.Fatalf("problems %q, want %q", problems, want)
+	}
+}
+
+// fieldAssignments returns the functions of files that assign a selected
+// field, as "Receiver.function", by field name.
+func fieldAssignments(files map[string]*ast.File, selected func(where string, field *ast.SelectorExpr) bool) map[string]map[string]bool {
+	found := map[string]map[string]bool{}
+	for _, parsed := range files {
+		inspectFunctions(parsed, func(where string, n ast.Node) {
+			var targets []ast.Expr
+			switch x := n.(type) {
+			case *ast.AssignStmt:
+				targets = x.Lhs
+			case *ast.IncDecStmt:
+				targets = []ast.Expr{x.X}
+			}
+			for _, target := range targets {
+				if sel, ok := target.(*ast.SelectorExpr); ok && selected(where, sel) {
+					record(found, sel.Sel.Name, where)
+				}
+			}
+		})
+	}
+	return found
+}
+
+// inspectFunctions passes every node of each function of parsed to visit.
+func inspectFunctions(parsed *ast.File, visit func(where string, n ast.Node)) {
+	for _, decl := range parsed.Decls {
+		if fn, ok := decl.(*ast.FuncDecl); ok && fn.Body != nil {
+			where := receiverTypeName(fn) + "." + fn.Name.Name
+			ast.Inspect(fn.Body, func(n ast.Node) bool { visit(where, n); return true })
+		}
+	}
+}
+
+func record(found map[string]map[string]bool, name, where string) {
+	if found[name] == nil {
+		found[name] = map[string]bool{}
+	}
+	found[name][where] = true
 }
 
 // Retire releases the record of a removed MON and forgets it only when the

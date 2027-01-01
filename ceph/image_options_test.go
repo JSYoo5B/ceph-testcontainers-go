@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/testcontainers/testcontainers-go"
@@ -39,6 +40,24 @@ func wantRefused(t *testing.T, err error) {
 	if !errors.Is(err, ErrInvalidRequest) || errors.Is(err, context.Canceled) {
 		t.Fatalf("configuration was not refused as an invalid request: %v", err)
 	}
+}
+
+// wantRefusedFor is wantRefused for a configuration that another rule could
+// refuse too: the refusal must name reason.
+func wantRefusedFor(t *testing.T, err error, reason string) {
+	t.Helper()
+	wantRefused(t, err)
+	if !strings.Contains(err.Error(), reason) {
+		t.Fatalf("refused for another reason than %q: %v", reason, err)
+	}
+}
+
+// expiredStartup ends the startup deadline of Run as it begins. Run's own
+// context stays live, so a test reaches the steps after admission whose
+// dependencies it replaced; a step that it did not replace gets an ended
+// context and returns before it contacts Docker.
+func expiredStartup() Option {
+	return func(o *options) error { o.startupTimeout = -1; return nil }
 }
 
 // The image argument is not a second input when an image set is supplied.
@@ -146,13 +165,11 @@ func TestImageOptionsEnterRunOnlyThroughTheGroupedOption(t *testing.T) {
 	}
 	calls := 0
 	raw := testcontainers.CustomizeRequestOption(func(*testcontainers.GenericContainerRequest) error { calls++; return nil })
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	c, err := Run(ctx, "other", WithImageOptions(ImageOptions{}.WithImageSet(ImageSet{Essential: "core"})), raw)
-	if c != nil || calls != 0 {
-		t.Fatalf("refused configuration reached a customizer: %v calls=%d", c, calls)
-	}
+	_, err := admit(t, "other", WithImageOptions(ImageOptions{}.WithImageSet(ImageSet{Essential: "core"})), raw)
 	wantRefused(t, err)
+	if calls != 0 {
+		t.Fatalf("refused configuration reached a customizer: calls=%d", calls)
+	}
 }
 
 // A service setting passed with an image set is applied, and the service image

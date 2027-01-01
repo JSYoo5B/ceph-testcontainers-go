@@ -38,9 +38,8 @@ func TestMessengerModeValidationSelectionAndSnapshot(t *testing.T) {
 		if err := WithNetworkConfig(NetworkConfig{}.WithMessengerMode(unknown))(&selected); err == nil || selected.networkSet != before || selected.messengerMode != MessengerV2Secure {
 			t.Fatal("unknown Messenger mode was accepted or replaced the selected policy")
 		}
-		if cluster, err := Run(t.Context(), "not-a-runnable-image", WithNetworkConfig(NetworkConfig{}.WithMessengerMode(unknown))); err == nil || cluster != nil {
-			t.Fatal("unknown Messenger mode reached Docker allocation")
-		}
+		_, err := admit(t, testImage, WithNetworkConfig(NetworkConfig{}.WithMessengerMode(unknown)))
+		wantRefusedFor(t, err, "unsupported Messenger mode")
 	}
 	// A second carrier cannot replace the selection, not even with the default.
 	if err := WithNetworkConfig(NetworkConfig{}.WithMessengerMode(MessengerDefault))(&selected); err == nil || selected.messengerMode != MessengerV2Secure {
@@ -290,10 +289,7 @@ func runEmbeddedScript(t *testing.T, name string, env map[string]string, files m
 	if err != nil {
 		t.Fatal(err)
 	}
-	script := string(data)
-	for _, path := range []string{"/etc/ceph", "/var/lib/ceph", "/var/run/ceph", "/tmp/monmap", "/tc/monmap", userConfigPath} {
-		script = strings.ReplaceAll(script, path, root+path)
-	}
+	script := redirectScript(t, name, string(data), root)
 	configPath := root + "/etc/ceph/ceph.conf"
 	for path, data := range files {
 		if err := os.MkdirAll(filepath.Dir(root+path), 0o700); err != nil {
