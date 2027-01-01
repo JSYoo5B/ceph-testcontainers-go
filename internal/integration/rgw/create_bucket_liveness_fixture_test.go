@@ -3,6 +3,7 @@ package rgw_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -330,5 +331,62 @@ func TestRGWCreateBucketKeepsTheAttemptThatTheWaitCutOff(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A wait that ends between two PUTs reports each of them once.
+func TestRGWCreateBucketReportsEachAttemptOnceBetweenProbes(t *testing.T) {
+	source := createBucketSource(t, func(context.Context, int) (*container.State, error) { return liveSourceRunning(), nil })
+	for _, tc := range []struct {
+		name           string
+		wait, interval time.Duration
+		want           []string
+	}{
+		{name: "one PUT", wait: 50 * time.Millisecond, interval: time.Minute, want: []string{"last HTTP=0", "refused 1"}},
+		{name: "two PUTs", wait: 600 * time.Millisecond, interval: 350 * time.Millisecond, want: []string{"last HTTP=0", "refused 2", "before it HTTP=0", "refused 1"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var requests atomic.Int32
+			client := createBucketClient(&requests, func(*http.Request) (*http.Response, error) {
+				return nil, fmt.Errorf("refused %d", requests.Load())
+			})
+			bounds := createBucketFixtureBounds
+			bounds.Wait, bounds.Read, bounds.Interval = tc.wait, time.Minute, tc.interval
+			err := rgwCreateBucketConverged(t.Context(), client, source, "/bucket", nil, bounds, nil)
+			if err == nil || int(requests.Load()) != len(tc.want)/2 {
+				t.Fatalf("%d PUTs, %v", requests.Load(), err)
+			}
+			rest := err.Error()
+			for _, want := range tc.want {
+				_, after, found := strings.Cut(rest, want)
+				if !found || strings.Count(err.Error(), want) != 1 {
+					t.Fatalf("error does not have %q once and in order: %v", want, err)
+				}
+				rest = after
+			}
+			if len(tc.want) == 2 && strings.Contains(err.Error(), "before it") {
+				t.Fatalf("one PUT is reported as two: %v", err)
+			}
+		})
+	}
+}
+
+// A source that is found stopped while the wait ends is still a stopped
+// source, not a placement that was not reloaded.
+func TestRGWCreateBucketNamesASourceThatStoppedAsTheWaitEnded(t *testing.T) {
+	var requests atomic.Int32
+	source := createBucketSource(t, func(ctx context.Context, _ int) (*container.State, error) {
+		if requests.Load() == 0 {
+			return liveSourceRunning(), nil
+		}
+		<-ctx.Done()
+		return liveSourceExited(), nil
+	})
+	client := createBucketClient(&requests, createBucketUnreachable)
+	bounds := createBucketFixtureBounds
+	bounds.Wait, bounds.Inspect, bounds.Read = 100*time.Millisecond, time.Minute, time.Minute
+	err := rgwCreateBucketConverged(t.Context(), client, source, "/bucket", nil, bounds, nil)
+	if err == nil || requests.Load() != 1 || !strings.Contains(err.Error(), "is not running") || strings.Contains(err.Error(), "did not reload placement") {
+		t.Fatalf("%d PUTs, %v", requests.Load(), err)
 	}
 }

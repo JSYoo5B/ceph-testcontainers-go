@@ -151,35 +151,37 @@ func rgwCreateBucketConverged(ctx context.Context, client harness.S3HTTPClient, 
 		return fmt.Errorf("create bucket %s: no bound source gateway", path)
 	}
 	probe := rgwCreateBucketProbe(client, source, bounds.Inspect, path, payload)
-	// Observe drops the last probe when the whole wait ends during it.
-	var last rgwCreateBucketObservation
+	// Observe drops the last probe when the wait ends during it and keeps it
+	// when the wait ends between two probes. Record the probes here, so that
+	// the result does not depend on where the wait ended.
+	var last, previous rgwCreateBucketObservation
 	var probeErr error
-	var readErr rgwCreateBucketReadError
-	seen, err := harness.Observe(ctx, bounds.Wait, bounds.Read, bounds.Interval, func(ctx context.Context) (rgwCreateBucketObservation, bool, error) {
+	_, err := harness.Observe(ctx, bounds.Wait, bounds.Read, bounds.Interval, func(ctx context.Context) (rgwCreateBucketObservation, bool, error) {
 		value, ready, err := probe(ctx)
-		last, probeErr = value, err
+		previous, last, probeErr = last, value, err
 		return value, ready, err
 	})
 	if err == nil {
 		return nil
 	}
+	var readErr rgwCreateBucketReadError
 	if errors.As(probeErr, &readErr) {
 		return fmt.Errorf("bucket creation response body read failed; the request may have been accepted and is not replayed: %w; last %s; source %s %s; timeline: %s", readErr, last.Attempt, source.ID, last.Source, timeline)
 	}
+	var sourceErr rgwCreateBucketSourceError
+	if errors.As(probeErr, &sourceErr) {
+		return fmt.Errorf("source gateway %s is not running, so bucket creation at its endpoint cannot succeed; this is not a placement-reload failure (the cause of the exit is not established here): %w; last %s; timeline: %s", source.ID, sourceErr, last.Attempt, timeline)
+	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-		// The end of the wait can only cut off the last PUT. The one before it
+		// The end of the wait can have cut off the last PUT. The one before it
 		// then says more about the gateway.
 		before := ""
-		if previous := seen.Value.Attempt; previous.Status != 0 || previous.Err != nil {
-			before = fmt.Sprintf("; before it %s", previous)
+		if previous.Attempt.Status != 0 || previous.Attempt.Err != nil {
+			before = fmt.Sprintf("; before it %s", previous.Attempt)
 		}
 		return fmt.Errorf("realm gateway did not reload placement: %s; last %s%s; source %s %s; timeline: %s", err, last.Attempt, before, source.ID, last.Source, timeline)
 	}
-	var sourceErr rgwCreateBucketSourceError
-	if !errors.As(err, &sourceErr) {
-		return fmt.Errorf("bucket creation aborted: %w; last %s; source %s %s; timeline: %s", err, last.Attempt, source.ID, last.Source, timeline)
-	}
-	return fmt.Errorf("source gateway %s is not running, so bucket creation at its endpoint cannot succeed; this is not a placement-reload failure (the cause of the exit is not established here): %w; last %s; timeline: %s", source.ID, err, last.Attempt, timeline)
+	return fmt.Errorf("bucket creation aborted: %w; last %s; source %s %s; timeline: %s", err, last.Attempt, source.ID, last.Source, timeline)
 }
 
 // rgwPlacementWaitCreateBucketFrom waits up to one minute until the PUT of
