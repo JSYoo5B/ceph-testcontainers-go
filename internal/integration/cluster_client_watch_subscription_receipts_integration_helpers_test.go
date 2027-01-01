@@ -34,9 +34,12 @@ import (
 //     own session dump both report; a client config change and a cluster log
 //     entry arrive while it runs. Then ceph mon set_location bumps the
 //     MonMap epoch, and its MonClient decodes that epoch with the new
-//     location; ceph mgr fail bumps the MgrMap epoch, and its MgrClient takes
-//     each epoch up to the replacement active MGR and opens a session with
-//     it. Both arrive as map messages from the MON that holds its session.
+//     location; one ceph mgr fail replaces the active MGR, and its MgrClient
+//     takes the first MgrMap after the command and the one with the
+//     replacement and opens a session with it. Both arrive as map messages
+//     from the MON that holds its session. The phase needs a standby MGR: the
+//     MON promotes it together with the failure, while an only MGR can
+//     register again under its failed GID before Quincy 17.2.7.
 //
 // Capabilities are detected, not inferred from the release: the
 // python-rados calls, the rados CLI commands and the MON commands must exist
@@ -45,7 +48,14 @@ import (
 // after a failed command.
 //
 //go:embed scripts/watch_subscription.py
-var watchSubscriptionScript string
+var watchSubscriptionBody string
+
+// mgrReplacementScript tells an MGR replacement from a later MgrMap epoch.
+//
+//go:embed scripts/mgr_replacement.py
+var mgrReplacementScript string
+
+var watchSubscriptionScript = mgrReplacementScript + watchSubscriptionBody
 
 // watchSubscriptionPhase runs one phase of watchSubscriptionScript and
 // decodes its receipt into out.

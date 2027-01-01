@@ -230,7 +230,6 @@ try:
                 m=re.search(r'Starting new session with (.*)$',line)
                 if m: got['mgr_sessions'].append(m.group(1))
             return got
-        def addrs(mgrmap): return ['%s:%s/%d'%(a['type'],a['addr'],a['nonce']) for a in mgrmap['active_addrs']['addrvec']]
         rank={m['name']:m['rank'] for m in ceph_json('mon','dump')['mons']}
         home=[x['mon'] for x in mon_session()]; assert len(home)==1,home
         home=home[0]; via='mon.%d'%rank[home]
@@ -253,32 +252,23 @@ try:
                 'client_decoded':[x['epoch'] for x in got['monmap_decoded']],'client_dump':dump}
         def mgr_current():
             cur=ceph_json('mgr','dump'); got=maps()
-            return bool(cur['available'] and got['mgr_versions'] and got['mgr_versions'][-1][0]==cur['epoch']),cur
-        g0,_=wait_for('the client at the current MgrMap',mgr_current)
+            return bool(cur['available'] and cur['standbys'] and got['mgr_versions'] and got['mgr_versions'][-1][0]==cur['epoch']),cur
+        g0,_=wait_for('a standby MGR and the client at the current MgrMap',mgr_current)
         mgr_maps=len(maps()['mgrmap'])
         run(['ceph','--connect-timeout','20','mgr','fail',g0['active_name']])
-        g1=ceph_json('mgr','dump')
-        assert g1['epoch']>g0['epoch'] and g1['active_gid']!=g0['active_gid'],(g0['epoch'],g0['active_gid'],g1['epoch'],g1['active_gid'])
-        # The failed MGR respawns and comes back under a new GID; the client
-        # follows each MgrMap and opens a session with the new active MGR.
-        def replaced():
-            cur=ceph_json('mgr','dump'); got=maps()
-            ok=(cur['available'] and cur['active_gid'] not in (0,g0['active_gid']) and got['mgr_versions'] and
-                got['mgr_versions'][-1][0]==cur['epoch'] and any(all(a in x for a in addrs(cur)) for x in got['mgr_sessions']))
-            return bool(ok),(cur,got)
-        (gf,got),_=wait_for('the client with the replacement MGR',replaced,180)
+        failed=mgr_registration(g0)
+        observed,got=await_mgr_replacement(failed,lambda:(ceph_json('mgr','dump'),maps()),180)
+        g1,gf=observed[0],observed[-1]
         received=got['mgrmap'][mgr_maps:]
         versions={e:a for e,a in got['mgr_versions']}
         assert {f for f,_ in received}=={via} and {g1['epoch'],gf['epoch']}<={e for _,e in received},(via,g1['epoch'],gf['epoch'],received)
-        assert g1['epoch'] in versions and all(a in versions[gf['epoch']] for a in addrs(gf)),(versions,addrs(gf))
-        assert addrs(gf)!=addrs(g0) and not any(a in versions[gf['epoch']] for a in addrs(g0)),(addrs(g0),addrs(gf))
+        assert g1['epoch'] in versions and all(a in versions[gf['epoch']] for a in gf['addrs']),(versions,gf)
+        assert not any(a in versions[gf['epoch']] for a in failed['addrs']),(versions,failed,gf)
         session2=[x['mon'] for x in mon_session()]
         assert session2==[home],(home,session2)
-        mgrmap={'before':g0['epoch'],'failed':{'name':g0['active_name'],'gid':g0['active_gid'],'addrs':addrs(g0)},
-                'after_fail':{'epoch':g1['epoch'],'active_gid':g1['active_gid'],'available':g1['available']},
-                'after':{'epoch':gf['epoch'],'name':gf['active_name'],'gid':gf['active_gid'],'addrs':addrs(gf)},
+        mgrmap={'failed':failed,'observed':observed,
                 'mgrmap_messages':received,'client_versions':[[e,versions[e]] for e in sorted(versions) if e>g0['epoch']],
-                'client_session':[x for x in got['mgr_sessions'] if all(a in x for a in addrs(gf))][-1]}
+                'client_session':[x for x in got['mgr_sessions'] if all(a in x for a in gf['addrs'])][-1]}
         out={'global_id':gid,'subscriptions':{k:sorted(v,key=lambda x:(int(x.rstrip('+')),x)) for k,v in names.items()},
              'onetime_next_osdmap':str(e0+1),'subscribe_polls':polls,
              'epochs':{'before':e0,'after':e1,'client_before':before['map_epoch'],'client_after':after['map_epoch'],
