@@ -51,13 +51,7 @@ func (m *cephFSStandbyFailover) failToStandby(t *testing.T, ctx context.Context)
 	if daemon == nil {
 		t.Fatalf("active mds.%s has no owned daemon: %+v", old.Name, m.FS.MDSs())
 	}
-	kill := time.Duration(0)
-	if err := daemon.Stop(ctx, &kill); err != nil {
-		t.Fatal("kill MDS:", err)
-	}
-	if state, err := daemon.State(ctx); err != nil || state.Running {
-		t.Fatalf("killed MDS still runs: %+v, %v", state, err)
-	}
+	cephFSKillMDS(t, ctx, daemon)
 	if _, err := m.Cluster.Ceph(ctx, "mds", "fail", strconv.FormatUint(old.GID, 10)); err != nil {
 		t.Fatal("fail MDS GID:", err)
 	}

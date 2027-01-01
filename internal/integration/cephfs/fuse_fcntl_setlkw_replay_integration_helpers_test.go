@@ -1,7 +1,9 @@
 package cephfs_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"strconv"
 	"testing"
@@ -14,17 +16,20 @@ import (
 
 // testCephFSFcntlSetlkwReplay shows that a POSIX record lock request blocked
 // in F_SETLKW is replayed across an MDS standby takeover and granted only
-// after the holder unlocks. Two ceph-fuse mounts of one client hold one file:
-// the holder takes a write lock on the first bytes, and the contender's
+// after the holder unlocks. Two ceph-fuse mounts hold one file with known
+// bytes. They use one Ceph identity but have two sessions, so the MDS sees two
+// clients. The holder takes a write lock on the first bytes, and the contender's
 // blocking F_SETLKW for the same range waits in the active MDS
 // (dump_ops_in_flight shows its setfilelock request at "failed to add lock,
 // waiting"). The active MDS is then killed; the standby takes over, replays
 // the queued request, and still holds it waiting, with the contender's call
 // not returned. When the holder unlocks, the new MDS grants the waiting lock:
 // the contender's F_SETLKW returns 0, its request leaves the MDS, and an
-// independent client reads the file's bytes. The lock range, the holder's
-// PID that F_GETLK reported before the takeover, and the waiting request's
-// shape are kept in the receipt.
+// independent client reads the file's inode and exact bytes. The killed MDS
+// then starts again and rejoins as a standby with a new GID. The receipt keeps
+// the lock that F_GETLK reported before the takeover and the waiting request's
+// shape. F_GETLK reports l_pid 0 for a lock of another client, so it does not
+// name the holder's process.
 func testCephFSFcntlSetlkwReplay(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
 	defer cancel()
@@ -110,10 +115,13 @@ finally:
 
 	harness.ExecOutput(t, ctx, mounts[0].ctr, "mkdir", "-p", point+"/locks")
 	const lockFile = point + "/locks/file"
+	content := bytes.Repeat([]byte("fcntl-setlkw\x00\xff"), 512)
+	var wrote fuseRead
+	fuseExec(t, ctx, mounts[0].ctr, &wrote, fuseWriteScript, lockFile, hex.EncodeToString(content))
 	holder := startFcntlActor(t, ctx, m, mounts[0].ctr, "/tmp/fcntl-setlkw-holder", lockFile, "wr-nb", "un")
 	contender := startFcntlActor(t, ctx, m, mounts[1].ctr, "/tmp/fcntl-setlkw-contender", lockFile, "get", "wr", "un")
-	if holder.inode != contender.inode {
-		t.Fatalf("holder inode %d, contender inode %d", holder.inode, contender.inode)
+	if holder.inode != contender.inode || holder.inode != wrote.Inode {
+		t.Fatalf("holder inode %d, contender inode %d, written inode %d", holder.inode, contender.inode, wrote.Inode)
 	}
 	clientB := states[1].session.ID
 
@@ -131,7 +139,7 @@ finally:
 	if locked := holder.run(t, ctx, 0); locked.Errno != 0 {
 		t.Fatalf("holder's F_SETLK write lock: %+v", locked)
 	}
-	// F_GETLK across the two clients reports the holder's write lock on the
+	// F_GETLK across the two sessions reports the holder's write lock on the
 	// range through the MDS. The holder is a remote client, so its PID is not
 	// attributed: CephFS reports l_pid 0 for a lock held by another client.
 	queried := contender.run(t, ctx, 0)
@@ -152,10 +160,7 @@ finally:
 	// Kill the active MDS and let the standby take over.
 	oldCID := daemon.GetContainerID()
 	receipt["old_container"] = oldCID
-	zero := time.Duration(0)
-	if err := daemon.Stop(ctx, &zero); err != nil {
-		t.Fatal(err)
-	}
+	cephFSKillMDS(t, ctx, daemon)
 	if _, err := m.Cluster.Ceph(ctx, "mds", "fail", strconv.FormatUint(old.GID, 10)); err != nil {
 		t.Fatal(err)
 	}
@@ -201,15 +206,16 @@ finally:
 	contender.close(t, ctx)
 
 	independent := readCephFSIndependently(t, ctx, m, root+"/locks/file")
-	if independent.Inode != holder.inode {
-		t.Fatalf("independent read inode %d, want %d", independent.Inode, holder.inode)
+	if independent.Inode != holder.inode || independent.Data != hex.EncodeToString(content) {
+		t.Fatalf("independent read inode %d with %d bytes %.64s, want %d with the %d written bytes", independent.Inode, len(independent.Data)/2, independent.Data, holder.inode, len(content))
 	}
-	receipt["independent_reader_inode"] = independent.Inode
+	receipt["independent_reader_inode"], receipt["independent_reader_bytes"] = independent.Inode, len(content)
 
 	// Restore the old MDS as the standby and unmount cleanly.
 	if err := daemon.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
+	receipt["rejoined_gid"] = waitForMDSStandbyAgain(t, ctx, m.FS, old)
 	for i, mount := range mounts {
 		cleanCtx, stop := context.WithTimeout(context.Background(), 90*time.Second)
 		err := cleanFcntlTakeoverMount(cleanCtx, m, mount)

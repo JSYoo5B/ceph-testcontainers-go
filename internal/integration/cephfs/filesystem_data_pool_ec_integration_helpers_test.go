@@ -11,7 +11,7 @@ import (
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/expect"
-	mobycl "github.com/moby/moby/client"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
@@ -47,32 +47,11 @@ func cephFSOwnedFilesystem(t *testing.T, cluster *ceph.Container, name string) *
 	return nil
 }
 
-func cephFSKillMDS(t *testing.T, parent context.Context, daemon *cephfs.MDS) {
+// cephFSKillMDS ends the daemon with SIGKILL, so it cannot tell the MON that
+// it leaves or flush anything.
+func cephFSKillMDS(t *testing.T, ctx context.Context, daemon *cephfs.MDS) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(parent, 20*time.Second)
-	defer cancel()
-	docker, err := testcontainers.NewDockerClientWithOpts(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = docker.Close() }()
-	if _, err := docker.ContainerKill(ctx, daemon.GetContainerID(), mobycl.ContainerKillOptions{Signal: "KILL"}); err != nil {
-		t.Fatal(err)
-	}
-	for {
-		state, err := daemon.State(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !state.Running {
-			return
-		}
-		select {
-		case <-ctx.Done():
-			t.Fatalf("killed mds.%s still running: %v", daemon.DaemonName, ctx.Err())
-		case <-time.After(100 * time.Millisecond):
-		}
-	}
+	harness.KillContainer(t, ctx, "mds."+daemon.DaemonName, daemon)
 }
 
 func cephFSWaitForReplacement(t *testing.T, parent context.Context, fs *cephfs.Filesystem, old, standby cephfs.MDSDaemonStatus) {

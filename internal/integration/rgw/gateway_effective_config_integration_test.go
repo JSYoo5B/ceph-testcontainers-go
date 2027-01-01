@@ -89,10 +89,7 @@ func TestRGWGatewayEffectiveConfig(t *testing.T) {
 
 			// A killed process leaves its socket file for the next one.
 			before := read(a, interval, "7")
-			grace := time.Duration(0)
-			if err := a.Stop(ctx, &grace); err != nil {
-				t.Fatal(err)
-			}
+			harness.KillContainer(t, ctx, a.DaemonName, a)
 			if got, err := a.EffectiveConfig(ctx, interval); !errors.Is(err, ceph.ErrInvalidRequest) {
 				t.Fatalf("stopped gateway answered: %v %v", got, err)
 			}
