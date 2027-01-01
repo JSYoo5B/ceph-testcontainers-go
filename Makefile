@@ -97,7 +97,8 @@ goceph-linux:
 # nested go-ceph probe module, which needs cgo, and the nested AWS SDK probe
 # module get a module scan. The walkthroughs are all tests, so their packages are
 # scanned. That leaves out the ones with go-ceph, which need cgo, so the module
-# gets a module scan too.
+# gets a module scan too. That scan sees no test files by itself, so it gets
+# their imports from overlay_test_imports.py.
 GOVULNCHECK ?= golang.org/x/vuln/cmd/govulncheck@v1.9.0
 VULNCHECK_DIR ?= artifacts/vulncheck
 VULNCHECK_SCANS ?= linux/amd64 linux/arm64 darwin/arm64
@@ -126,7 +127,9 @@ vulncheck:
 		$(abspath $(VULNCHECK_DIR)/bin/govulncheck) -format json -test ./...) > $(VULNCHECK_DIR)/walkthrough.json || status=1; \
 	python3 .github/scripts/check_vulns.py $(VULNCHECK_DIR)/walkthrough.json || status=1; \
 	echo "== govulncheck module scan of walkthrough"; \
-	(cd walkthrough && GOOS=linux GOARCH=amd64 CGO_ENABLED=1 GOWORK=off GOFLAGS=-mod=readonly \
+	(cd walkthrough && export GOOS=linux GOARCH=amd64 CGO_ENABLED=1 GOWORK=off GOFLAGS=-mod=readonly && \
+		overlay=$$(python3 ../.github/scripts/overlay_test_imports.py --require github.com/ceph/go-ceph $(abspath $(VULNCHECK_DIR))) && \
+		GOFLAGS="$$GOFLAGS -overlay=$$overlay" \
 		$(abspath $(VULNCHECK_DIR)/bin/govulncheck) -format json -scan module) > $(VULNCHECK_DIR)/walkthrough-module.json || status=1; \
 	python3 .github/scripts/check_vulns.py $(VULNCHECK_DIR)/walkthrough-module.json || status=1; \
 	exit $$status

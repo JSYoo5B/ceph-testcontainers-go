@@ -398,7 +398,7 @@ Makefile comment and in `internal/tools/lintcalibration`; tests check that they 
 
 `make vulncheck` scans the module and its tests with govulncheck for the
 supported platforms and the tests of the `walkthrough` module that build without cgo for the host.
-It scans the `walkthrough` module, for its go-ceph tests, and the two nested probe modules by their requirements only. `check_vulns.py` decides the result, because govulncheck's JSON mode
+It scans the two nested probe modules and the imports of all tests in the `walkthrough` module, go-ceph included, by their requirements only. `check_vulns.py` decides the result, because govulncheck's JSON mode
 exits 0 on findings: a vulnerable symbol or package that the code reaches
 fails, one only in a required module is listed, and an incomplete stream fails.
 
