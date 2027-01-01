@@ -118,6 +118,8 @@ class ImageRequirementComparisonTests(unittest.TestCase):
         entry = "ImageContractNative: {checks: []CheckKey{CheckNative}, observe: observeNative}"
         for replacement in ("ImageContractNative: nativeContract()",
                             "ImageContractNative: {checks: nativeKeys(), observe: observeNative}",
+                            "ImageContractNative: {checks: []CheckKey{CheckNative}[:0], observe: observeNative}",
+                            "ImageContractNative: {checks: []CheckKey{CheckNative}[:0]}",
                             "ImageContractNative: {observe: observeNative}"):
             with self.subTest(replacement=replacement):
                 self.source.write_text(SOURCE.replace(entry, replacement))

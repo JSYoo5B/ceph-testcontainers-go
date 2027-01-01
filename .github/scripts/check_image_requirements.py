@@ -55,7 +55,7 @@ def library_contracts(root: Path) -> set[tuple[str, str]]:
         raise ContractError("expected one literal imageContracts registry")
     body = matches[0]
     entries = list(re.finditer(
-        r'(\w+)\s*:\s*\{\s*checks:\s*\[\]CheckKey\{([^{}]*)\}[^{}]*\}\s*,?', body
+        r'(\w+)\s*:\s*\{\s*checks:\s*\[\]CheckKey\{([^{}]*)\}\s*(?:,[^{}]*)?\}\s*,?', body
     ))
     remainder = body
     for entry in reversed(entries):
