@@ -102,7 +102,11 @@ type Config struct {
 	// which override.SetConfig can set for a test. The letters mean the same
 	// on every release: Quincy 17.2.0 to 17.2.7 and Reef 18.2.0 to 18.2.2
 	// swap m and M natively, and Add translates them by the release of the
-	// active MGR, which can be another one than the cluster started with. M and y are
+	// active MGR, which can be another one than the cluster started with. The
+	// module keeps the letters that Add sent: an MGR of a release on the other
+	// side of that change, active later, takes an existing schedule in minutes
+	// for one in months and the reverse. Status reports what the active MGR
+	// takes it for. M and y are
 	// ceph.ErrUnsupported there, since their module has no such repeat.
 	Repeat string
 	// Start is the schedule's first time slot; the zero time leaves the
@@ -141,6 +145,11 @@ type Status struct {
 
 	// start and added are the module's own texts, compared exactly.
 	start, added string
+	// stored and storedRetention are the repeat and the retention in the
+	// letters that the module stored. They identify the schedule and its rules,
+	// whatever release reads them.
+	stored          string
+	storedRetention map[string]int
 }
 
 // Lease owns one snapshot schedule of a directory and the retention rules
@@ -172,8 +181,9 @@ type Lease struct {
 	// start and added identify the native schedule once the lease read it
 	// back after adding it; both are empty while the add is unconfirmed.
 	start, added string
-	// rules are the retention rules that the lease sent, confirmed or not;
-	// Restore removes each one that the module still lists with that count.
+	// rules are the retention rules that the lease sent, confirmed or not, by
+	// the letter that was sent; Restore removes each one that the module still
+	// lists with that count.
 	rules map[string]int
 	// cleared are the rules whose removal Restore confirmed.
 	cleared  map[string]bool
@@ -182,9 +192,12 @@ type Lease struct {
 
 // ownedSchedule identifies the native schedule that a lease requested: its
 // directory, its repeat and its requested start, zero when none was given.
+// stored is the repeat as it was sent. The module stores that text and removes
+// by it, so an MGR of another release still finds the schedule under it, even
+// when it reads another unit from the letter.
 type ownedSchedule struct {
-	path, repeat   string
-	requestedStart time.Time
+	path, repeat, stored string
+	requestedStart       time.Time
 }
 
 func validate(schedule Config) error {
@@ -267,7 +280,7 @@ func add(ctx context.Context, fs *fsbase.Core, schedule Config) (*Lease, error) 
 		}
 	}
 	lease := &Lease{Path: schedule.Path, Repeat: schedule.Repeat, Start: schedule.Start.UTC(), Retention: maps.Clone(schedule.Retention),
-		owned:      ownedSchedule{schedule.Path, schedule.Repeat, schedule.Start.UTC()},
+		owned:      ownedSchedule{path: schedule.Path, repeat: schedule.Repeat, requestedStart: schedule.Start.UTC()},
 		filesystem: fs, filesystemID: fsID, leases: leasesOf(fs.Cluster()), rules: map[string]int{}, cleared: map[string]bool{}}
 	// Two leases of one directory would each take the other's schedule for
 	// their own.
@@ -290,7 +303,8 @@ func add(ctx context.Context, fs *fsbase.Core, schedule Config) (*Lease, error) 
 		lease.release()
 		return nil, err
 	}
-	args := []string{"fs", "snap-schedule", "add", schedule.Path, native.translate(schedule.Repeat)}
+	lease.owned.stored = native.translate(schedule.Repeat)
+	args := []string{"fs", "snap-schedule", "add", schedule.Path, lease.owned.stored}
 	if !schedule.Start.IsZero() {
 		args = append(args, lease.owned.requestedStart.Format(nativeTime))
 	}
@@ -306,15 +320,18 @@ func add(ctx context.Context, fs *fsbase.Core, schedule Config) (*Lease, error) 
 		return lease, fmt.Errorf("the module does not list the added snapshot schedule %s of %s", schedule.Repeat, schedule.Path)
 	}
 	lease.start, lease.added = added.start, added.added
-	if len(added.Retention) > 0 {
-		return lease, servicehook.Invalid(fmt.Errorf("directory %s keeps retention rules %v from earlier schedules, which the new schedule inherits: remove them first", schedule.Path, added.Retention))
+	if len(added.storedRetention) > 0 {
+		return lease, servicehook.Invalid(fmt.Errorf("directory %s keeps retention rules %v from earlier schedules, which the new schedule inherits: remove them first", schedule.Path, added.storedRetention))
 	}
 	for _, period := range slices.Sorted(maps.Keys(schedule.Retention)) {
 		letter, err := nativePeriod(ctx, fs.Cluster(), period)
 		if err != nil {
 			return lease, err
 		}
-		lease.rules[period] = schedule.Retention[period]
+		if _, sent := lease.rules[letter]; sent {
+			return lease, fmt.Errorf("the active MGR changed while the retention of %s was added: the letter %s already stands for another rule", schedule.Path, letter)
+		}
+		lease.rules[letter] = schedule.Retention[period]
 		if _, err := fs.Cluster().Ceph(ctx, "fs", "snap-schedule", "retention", "add", schedule.Path, letter,
 			strconv.Itoa(schedule.Retention[period]), "--fs", fs.Name()); err != nil {
 			return lease, fmt.Errorf("add the snapshot retention %s of %s: %w", period, schedule.Path, err)
@@ -324,7 +341,9 @@ func add(ctx context.Context, fs *fsbase.Core, schedule Config) (*Lease, error) 
 	if err != nil {
 		return lease, err
 	}
-	if !status.Active || !maps.Equal(status.Retention, nonNil(schedule.Retention)) {
+	// The letters are read by the release that is active now. A failover since
+	// they were sent shows here as another unit.
+	if !status.Active || status.Schedule != schedule.Repeat || !maps.Equal(status.Retention, nonNil(schedule.Retention)) {
 		return lease, fmt.Errorf("the module reports schedule %q active=%t retention %v instead of the request", status.Schedule, status.Active, status.Retention)
 	}
 	return lease, nil
@@ -422,13 +441,22 @@ func (s *leaseSet) release(lease *Lease) {
 	}
 }
 
-// statuses reads every schedule of one directory, in the documented letters.
-func statuses(ctx context.Context, v fsbase.VolumeCommands, dir string) ([]Status, error) {
+// storedStatuses reads every schedule of one directory. Schedule and Retention
+// hold the stored letters.
+func storedStatuses(ctx context.Context, v fsbase.VolumeCommands, dir string) ([]Status, error) {
 	data, err := v.Cluster().Ceph(ctx, "fs", "snap-schedule", "status", dir, "--fs", v.Name(), "--format", "json")
 	if err != nil {
 		return nil, fmt.Errorf("read the snapshot schedules of %s: %w", dir, err)
 	}
-	listed, err := parseStatuses(data, dir)
+	return parseStatuses(data, dir)
+}
+
+// statuses is storedStatuses with Schedule and Retention in the documented
+// letters: what the active MGR takes the stored ones for. The stored letters
+// are the same whichever MGR answered, so a failover before the release is
+// read does not make the result wrong.
+func statuses(ctx context.Context, v fsbase.VolumeCommands, dir string) ([]Status, error) {
+	listed, err := storedStatuses(ctx, v, dir)
 	if err != nil {
 		return nil, err
 	}
@@ -491,7 +519,8 @@ func parseStatuses(data []byte, dir string) ([]Status, error) {
 			return nil, errors.New("the snapshot schedule status lacks its counts, active flag, start or creation time")
 		}
 		status := Status{Path: entry.Path, Schedule: entry.Schedule, Active: *entry.Active, Retention: nonNil(entry.Retention),
-			Created: *entry.Created, Pruned: *entry.Pruned, Raw: raw, start: entry.Start, added: entry.Added}
+			Created: *entry.Created, Pruned: *entry.Pruned, Raw: raw, start: entry.Start, added: entry.Added,
+			stored: entry.Schedule, storedRetention: nonNil(entry.Retention)}
 		for _, field := range []struct {
 			text *string
 			into *time.Time
@@ -510,14 +539,15 @@ func parseStatuses(data []byte, dir string) ([]Status, error) {
 	return result, nil
 }
 
-// find reads the directory's schedules and returns the lease's: the one with
+// find reads the directory's schedules, in the stored letters, and returns the
+// lease's: the one with
 // its native start and creation time once bound. Before that, it is the only
 // schedule with the requested repeat and start, a requested start being
 // compared only when one was given. Any schedule with the lease's repeat that
 // is not the lease's is ceph.ErrInvalidRequest, wherever the module lists it
 // and even beside the lease's own; none is nil.
 func (l *Lease) find(ctx context.Context) (*Status, error) {
-	listed, err := statuses(ctx, l.filesystem.Volumes(), l.owned.path)
+	listed, err := storedStatuses(ctx, l.filesystem.Volumes(), l.owned.path)
 	if err != nil {
 		return nil, err
 	}
@@ -527,19 +557,11 @@ func (l *Lease) find(ctx context.Context) (*Status, error) {
 // match returns the lease's schedule among the directory's, as find does. It
 // inspects every listed schedule with the lease's repeat before it accepts
 // one, so the order of the module's list never decides the outcome.
-//
-// An unconfirmed add may have reached an MGR that reads the letter of the
-// repeat as the other unit. A schedule that this would explain is refused, so
-// that Restore does not report it gone.
+// It compares the stored letters.
 func (l *Lease) match(statuses []Status) (*Status, error) {
 	var candidates []Status
 	for _, status := range statuses {
-		if status.Schedule != l.owned.repeat {
-			if l.added == "" && ambiguous(status.Schedule) && (units{swapped: true}).translate(status.Schedule) == l.owned.repeat &&
-				(l.owned.requestedStart.IsZero() || status.Start.Equal(l.owned.requestedStart.Truncate(time.Second))) {
-				return nil, servicehook.Invalid(fmt.Errorf("the snapshot schedule %s of %s starting %s may be the lease's %s, added while the active MGR changed: remove it first",
-					status.Schedule, l.owned.path, status.start, l.owned.repeat))
-			}
+		if status.stored != l.owned.stored {
 			continue
 		}
 		var mine bool
@@ -552,7 +574,7 @@ func (l *Lease) match(statuses []Status) (*Status, error) {
 			candidates = append(candidates, status)
 			continue
 		}
-		return nil, servicehook.Invalid(fmt.Errorf("the snapshot schedule %s of %s starting %s, added %s, is not the lease's", status.Schedule, l.owned.path, status.start, status.added))
+		return nil, servicehook.Invalid(fmt.Errorf("the snapshot schedule %s of %s starting %s, added %s, is not the lease's", status.stored, l.owned.path, status.start, status.added))
 	}
 	switch len(candidates) {
 	case 0:
@@ -578,7 +600,11 @@ func (l *Lease) Status(ctx context.Context) (Status, error) {
 
 // status reads the lease's schedule; the caller holds the admission.
 func (l *Lease) status(ctx context.Context) (Status, error) {
-	status, err := l.find(ctx)
+	listed, err := statuses(ctx, l.filesystem.Volumes(), l.owned.path)
+	if err != nil {
+		return Status{}, err
+	}
+	status, err := l.match(listed)
 	if err != nil {
 		return Status{}, err
 	}
@@ -651,6 +677,10 @@ print(json.dumps(names))
 //     with the lease's repeat that is not the lease's. The lease stays
 //     retryable, for example after the other schedule's owner removed it.
 //
+// The module stores the period letters that Add sent and removes by them, so
+// Restore works the same after the active MGR changed to a release that swaps m
+// and M.
+//
 // Restore refuses a lease whose filesystem was removed or replaced, even by
 // one of the same name.
 // The module provides no distinct identity for a schedule re-created with
@@ -674,7 +704,7 @@ func (l *Lease) Restore(ctx context.Context) error {
 		return err
 	}
 	defer done()
-	listed, err := statuses(ctx, l.filesystem.Volumes(), l.owned.path)
+	listed, err := storedStatuses(ctx, l.filesystem.Volumes(), l.owned.path)
 	if err != nil {
 		return err
 	}
@@ -686,13 +716,9 @@ func (l *Lease) Restore(ctx context.Context) error {
 		return err
 	}
 	if owned != nil {
-		repeat, err := nativePeriod(ctx, l.filesystem.Cluster(), l.owned.repeat)
-		if err != nil {
-			return err
-		}
 		// The start selects this schedule among those with its repeat.
 		if _, err := l.filesystem.Cluster().Ceph(ctx, "fs", "snap-schedule", "remove", l.owned.path,
-			repeat, owned.start, "--fs", l.filesystem.Name()); err != nil {
+			l.owned.stored, owned.start, "--fs", l.filesystem.Name()); err != nil {
 			return fmt.Errorf("remove the snapshot schedule of %s: %w", l.owned.path, err)
 		}
 		// Bind an unconfirmed add, so the read back looks for this schedule.
@@ -720,7 +746,7 @@ func (l *Lease) removeRules(ctx context.Context, statuses []Status, owned *Statu
 	}
 	if len(statuses) > 0 {
 		// Every schedule shows the directory's retention.
-		retention := statuses[0].Retention
+		retention := statuses[0].storedRetention
 		var remaining []string
 		for _, period := range pending {
 			switch current, ok := retention[period]; {
@@ -734,21 +760,17 @@ func (l *Lease) removeRules(ctx context.Context, statuses []Status, owned *Statu
 		}
 		if len(remaining) > 0 {
 			for _, status := range statuses {
-				if owned == nil || status.start != owned.start || status.added != owned.added || status.Schedule != owned.Schedule {
+				if owned == nil || status.start != owned.start || status.added != owned.added || status.stored != owned.stored {
 					return servicehook.Invalid(fmt.Errorf("removing the lease's snapshot retention %v of %s would change the retention of the schedule %s starting %s, which the lease did not add: remove that schedule first",
-						remaining, l.owned.path, status.Schedule, status.start))
+						remaining, l.owned.path, status.stored, status.start))
 				}
 			}
 		}
 		pending = remaining
 	}
 	for _, period := range pending {
-		letter, err := nativePeriod(ctx, l.filesystem.Cluster(), period)
-		if err != nil {
-			return err
-		}
-		_, err = l.filesystem.Cluster().Ceph(ctx, "fs", "snap-schedule", "retention", "remove", l.owned.path,
-			letter, strconv.Itoa(l.rules[period]), "--fs", l.filesystem.Name())
+		_, err := l.filesystem.Cluster().Ceph(ctx, "fs", "snap-schedule", "retention", "remove", l.owned.path,
+			period, strconv.Itoa(l.rules[period]), "--fs", l.filesystem.Name())
 		if err != nil && (len(statuses) > 0 || !retentionAbsent(err)) {
 			return fmt.Errorf("remove the snapshot retention %s of %s: %w", period, l.owned.path, err)
 		}

@@ -51,8 +51,10 @@ type fakeSnapSchedule struct {
 	// releaseReads counts the reads.
 	mgrRelease   string
 	releaseReads int
-	// failoverAt makes nextRelease active after the command that starts with it.
+	// failoverAt makes nextRelease active after the command that starts with it,
+	// leaving failoverSkip such commands out. Stored letters stay as they are.
 	failoverAt, nextRelease string
+	failoverSkip            int
 	// commands counts the commands the fake answered.
 	commands int
 	// progress replaces status fields of the schedule keyed by its path and
@@ -89,7 +91,9 @@ func (f *fakeSnapSchedule) Exec(_ context.Context, argv []string, _ ...tcexec.Pr
 	}
 	code, out := f.apply(args)
 	if strings.HasPrefix(command, f.failoverAt) && f.failoverAt != "" {
-		f.mgrRelease, f.failoverAt = f.nextRelease, ""
+		if f.failoverSkip--; f.failoverSkip < 0 {
+			f.mgrRelease, f.failoverAt = f.nextRelease, ""
+		}
 	}
 	for key := range f.lost {
 		if strings.HasPrefix(command, key) {

@@ -2,6 +2,7 @@ package snapschedule
 
 import (
 	"errors"
+	"fmt"
 	"maps"
 	"strings"
 	"testing"
@@ -117,20 +118,62 @@ func TestLettersFollowTheActiveMGR(t *testing.T) {
 	}
 }
 
-// The MGR changes while a lease exists. Restore sends the letters of the MGR
-// that takes its commands.
+// The MGR changes while a lease exists, before Restore or during any of its
+// commands. The module keeps the letters that Add sent, and nothing that the
+// lease added stays behind.
 func TestRestoreFollowsAMGRChange(t *testing.T) {
+	for _, release := range []struct{ before, after string }{{"18.2.2", "18.2.8"}, {"18.2.8", "18.2.2"}} {
+		for _, schedule := range []Config{
+			{Path: "/", Repeat: "1m"},
+			{Path: "/", Repeat: "15m", Retention: map[string]int{"M": 3}},
+			{Path: "/", Repeat: "1h", Retention: map[string]int{"M": 3}},
+			{Path: "/", Repeat: "1h", Retention: map[string]int{"m": 3}},
+			{Path: "/", Repeat: "1h", Retention: map[string]int{"m": 5, "M": 3, "d": 2}},
+		} {
+			for _, at := range []string{"", "fs dump", "fs snap-schedule status", "fs snap-schedule retention remove", "fs snap-schedule remove"} {
+				t.Run(fmt.Sprintf("%s/%s/%v/%q", release.after, schedule.Repeat, schedule.Retention, at), func(t *testing.T) {
+					fake := newFakeSnapSchedule()
+					fake.mgrRelease, fake.nextRelease = release.before, release.after
+					lease, err := add(t.Context(), snapScheduleFilesystem(fake), schedule)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if fake.failoverAt = at; at == "" {
+						fake.mgrRelease = release.after
+					}
+					// A lost reply leaves the rest to a retry.
+					fake.lost["fs snap-schedule remove"] = true
+					if err := lease.Restore(t.Context()); err == nil {
+						t.Fatal("the lost reply was taken for a removal")
+					}
+					if err := lease.Restore(t.Context()); err != nil || fake.state() != "" {
+						t.Fatalf("after Restore: %q, %v", fake.state(), err)
+					}
+				})
+			}
+		}
+	}
+}
+
+// After an MGR change, Status reports the unit that the active MGR takes the
+// stored letter for, still of the lease's own schedule.
+func TestStatusReportsTheUnitOfTheActiveMGR(t *testing.T) {
 	fake := newFakeSnapSchedule()
-	fs := snapScheduleFilesystem(fake)
-	lease, err := add(t.Context(), fs, Config{Path: "/", Repeat: "15m", Retention: map[string]int{"M": 3}})
+	fake.mgrRelease = "18.2.2"
+	lease, err := add(t.Context(), snapScheduleFilesystem(fake), Config{Path: "/", Repeat: "1m", Retention: map[string]int{"M": 3}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The older module reads the stored letters with its own meaning.
-	fake.mgrRelease = "18.2.2"
-	fake.schedules[0].repeat, fake.retention["/"] = "15M", map[string]int{"m": 3}
-	if err := lease.Restore(t.Context()); err != nil || fake.state() != "" {
-		t.Fatalf("after Restore: %q, %v", fake.state(), err)
+	fake.mgrRelease = "18.2.8"
+	status, err := lease.Status(t.Context())
+	if err != nil || status.Schedule != "1M" || !maps.Equal(status.Retention, map[string]int{"m": 3}) {
+		t.Fatalf("status %+v, %v", status, err)
+	}
+	if _, err := lease.watchRead(t.Context()); err != nil {
+		t.Fatalf("a watch lost the schedule: %v", err)
+	}
+	if _, err := lease.soleStatus(t.Context()); err != nil {
+		t.Fatalf("a listing lost the schedule: %v", err)
 	}
 }
 
@@ -148,13 +191,13 @@ func TestUnreadableMGRReleaseSendsNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	before := fake.state()
 	fake.mgrRelease = ""
-	if err := lease.Restore(t.Context()); err == nil || fake.state() != before {
-		t.Fatalf("Restore changed %q to %q: %v", before, fake.state(), err)
-	}
 	if _, err := lease.Status(t.Context()); err == nil {
 		t.Fatal("Status guessed the letters")
+	}
+	// Restore removes what Add sent and needs no release.
+	if err := lease.Restore(t.Context()); err != nil || fake.state() != "" {
+		t.Fatalf("after Restore: %q, %v", fake.state(), err)
 	}
 }
 
@@ -201,21 +244,38 @@ func TestAddFollowsAFailoverDuringItsChecks(t *testing.T) {
 	}
 }
 
-// Nothing can rule out a failover between the last read and the command. The
-// schedule that the new MGR then stores has another unit, and Restore does not
-// report it gone.
-func TestRestoreRefusesAScheduleOfAFailoverAtTheAdd(t *testing.T) {
-	fake := newFakeSnapSchedule()
-	fake.mgrRelease, fake.nextRelease, fake.failoverAt = "18.2.2", "18.2.8", "tell mgr version"
-	lease, err := add(t.Context(), snapScheduleFilesystem(fake), Config{Path: "/", Repeat: "1m"})
-	if lease == nil || !errors.Is(err, ceph.ErrInvalidRequest) || fake.schedules[0].repeat != "1M" {
-		t.Fatalf("lease %v, schedules %v, %v", lease, fake.schedules, err)
-	}
-	if err := lease.Restore(t.Context()); !errors.Is(err, ceph.ErrInvalidRequest) || len(fake.schedules) != 1 {
-		t.Fatalf("Restore = %v with %v", err, fake.schedules)
-	}
-	fake.schedules = nil
-	if err := lease.Restore(t.Context()); err != nil {
-		t.Fatalf("Restore after the removal: %v", err)
+// Nothing can rule out a failover between the last read and a command. Add then
+// reports the other unit, and Restore removes exactly what was sent.
+func TestAddReportsAFailoverAtItsCommands(t *testing.T) {
+	for _, release := range []struct{ before, after string }{{"18.2.2", "18.2.8"}, {"18.2.8", "18.2.2"}} {
+		for _, schedule := range []Config{
+			{Path: "/", Repeat: "1m"},
+			{Path: "/", Repeat: "1h", Retention: map[string]int{"M": 3}},
+			{Path: "/", Repeat: "1h", Retention: map[string]int{"m": 5, "M": 3}},
+		} {
+			for _, at := range []string{"tell mgr version", "fs snap-schedule add", "fs snap-schedule retention add"} {
+				if at != "tell mgr version" && at != "fs snap-schedule add" && schedule.Retention == nil {
+					continue
+				}
+				if at == "fs snap-schedule add" && schedule.Retention != nil {
+					continue // The rules are then sent in the letters of the new MGR.
+				}
+				t.Run(fmt.Sprintf("%s/%s/%v/%s", release.after, schedule.Repeat, schedule.Retention, at), func(t *testing.T) {
+					fake := newFakeSnapSchedule()
+					fake.mgrRelease, fake.nextRelease, fake.failoverAt = release.before, release.after, at
+					if schedule.Retention != nil && at == "tell mgr version" {
+						// The first read precedes the unambiguous repeat.
+						fake.failoverSkip = 1
+					}
+					lease, err := add(t.Context(), snapScheduleFilesystem(fake), schedule)
+					if lease == nil || err == nil {
+						t.Fatalf("lease %v, state %q, %v", lease, fake.state(), err)
+					}
+					if err := lease.Restore(t.Context()); err != nil || fake.state() != "" {
+						t.Fatalf("after Restore: %q, %v", fake.state(), err)
+					}
+				})
+			}
+		}
 	}
 }
