@@ -225,6 +225,61 @@ func TestMissingSourceOfPlainMapping(t *testing.T) {
 	}
 }
 
+// rbdHelper answers rbd info and rbd snap ls with supervisor replies, so
+// that an error also shows the name the supervisor was given.
+type rbdHelper struct {
+	testcontainers.Container
+	info, list []byte
+}
+
+func (h *rbdHelper) Exec(_ context.Context, args []string, _ ...tcexec.ProcessOption) (int, io.Reader, error) {
+	if slices.Contains(args, "info") {
+		return 0, bytes.NewReader(h.info), nil
+	}
+	return 0, bytes.NewReader(h.list), nil
+}
+
+// TestReaderErrorTexts keeps the errors of the image readers, which name the
+// commands differently for a plain mapping and for the filesystem mode.
+func TestReaderErrorTexts(t *testing.T) {
+	reply := func(stdout, stderr string, code int) []byte {
+		return clustertest.QuorumEnvelope([]byte(stdout), []byte(stderr), code, false, false)
+	}
+	const noKeyring = "unable to find a keyring: (2) No such file or directory"
+	found := reply(`{"name":"i","id":"c1"}`, "", 0)
+	timedOut := clustertest.QuorumEnvelope(nil, nil, 124, true, false)
+	clipped := clustertest.QuorumEnvelope(nil, nil, 0, false, true)
+	for name, tc := range map[string]struct {
+		info, list        []byte
+		plain, filesystem string
+	}{
+		"info failure": {reply("", noKeyring, 2), nil,
+			"info p/i: rbd exited 2 (ENOENT): " + noKeyring, "info: rbd exited 2 (ENOENT): " + noKeyring},
+		"info timeout": {timedOut, nil, "rbd info process timed out", "rbd info process timed out"},
+		"list failure": {found, reply("", "rbd: listing failed", 5),
+			"snap ls p/i: rbd exited 5: rbd: listing failed", "snap ls: rbd exited 5: rbd: listing failed"},
+		"list output":    {found, reply("!", "", 0), "decode rbd snap ls p/i: invalid", "decode rbd snap ls: invalid"},
+		"list timeout":   {found, timedOut, "rbd snap ls process timed out", "rbd snap process timed out"},
+		"list truncated": {found, clipped, "rbd snap ls process output was truncated", "rbd snap process output was truncated"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := &Container{Container: &rbdHelper{info: tc.info, list: tc.list}, config: Config{Client: &ceph.ClientConfig{}},
+				plan: filesystemPlan{Source: &SnapshotSource{Pool: "p", Image: "i", Snapshot: "s"}}}
+			_, plain := c.imageIdentity(t.Context(), Config{Pool: "p", Image: "i", Snapshot: "s", ReadOnly: true})
+			_, filesystem := c.sourceIdentity(t.Context())
+			for _, got := range []struct {
+				mode string
+				err  error
+				want string
+			}{{"plain mapping", plain, tc.plain}, {"filesystem", filesystem, tc.filesystem}} {
+				if got.err == nil || !strings.Contains(got.err.Error(), got.want) {
+					t.Errorf("%s: %v, want %q", got.mode, got.err, got.want)
+				}
+			}
+		})
+	}
+}
+
 func TestTerminateNil(t *testing.T) {
 	var c *Container
 	if err := c.Terminate(t.Context()); err != nil {

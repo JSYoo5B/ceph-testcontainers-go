@@ -354,12 +354,13 @@ func (c *Container) imageIdentity(ctx context.Context, config Config) (string, e
 	if config.Snapshot == "" {
 		return image.ID, nil
 	}
-	snapshotID, err := c.snapshotID(ctx, operation, config.Pool, config.Namespace, config.Image, config.Snapshot)
+	spec := imageSpec(config.Pool, config.Namespace, config.Image)
+	snapshotID, err := c.snapshotID(ctx, operation, mappingListing(spec), spec, config.Snapshot)
 	if err != nil {
 		return "", err
 	}
 	if snapshotID == 0 {
-		return "", invalidRequest(operation, "image %s has no snapshot %q", imageSpec(config.Pool, config.Namespace, config.Image), config.Snapshot)
+		return "", invalidRequest(operation, "image %s has no snapshot %q", spec, config.Snapshot)
 	}
 	return image.ID, nil
 }

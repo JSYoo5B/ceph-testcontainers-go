@@ -47,11 +47,17 @@ func poolArgs(pool, namespace string) []string {
 
 // rbd runs the rbd CLI in the helper as the fixture's client.
 func (c *Container) rbd(ctx context.Context, op string, args ...string) (supervised.Result, error) {
+	return c.labeledRBD(ctx, op, "rbd "+args[0], args...)
+}
+
+// labeledRBD is rbd with the name that a timeout or truncated output gives
+// the command.
+func (c *Container) labeledRBD(ctx context.Context, op, label string, args ...string) (supervised.Result, error) {
 	if c.runRBD != nil {
 		return c.runRBD(args)
 	}
 	argv := append([]string{"rbd", "--id", c.config.Client.User()}, args...)
-	result, err := supervised.Command(ctx, c.Container, "rbd "+args[0], time.Minute, 1<<20, 8<<10, argv...)
+	result, err := supervised.Command(ctx, c.Container, label, time.Minute, 1<<20, 8<<10, argv...)
 	if err != nil {
 		return result, kernelowner.Classify(ctx, op, err)
 	}
@@ -131,14 +137,28 @@ func (c *Container) findImage(ctx context.Context, op, pool, namespace, name, id
 		if missingImageScope(result, pool, namespace) || slices.Contains(strings.Split(string(result.Stderr), "\n"), "rbd: error opening image "+image+": (2) No such file or directory") {
 			return nil, nil
 		}
+		return nil, rbdFailure(op, "info", result)
 	}
 	return decodeInfo(op, imageSpec(pool, namespace, name)+id, result)
 }
 
-// snapshotID returns the ID of the user snapshot name of an image, or 0.
-func (c *Container) snapshotID(ctx context.Context, op, pool, namespace, image, name string) (uint64, error) {
-	spec := imageSpec(pool, namespace, image)
-	result, err := c.rbd(ctx, op, "snap", "ls", "--format", "json", spec)
+// listingNames are the names of rbd snap ls in the errors of snapshotID.
+// A plain mapping and the filesystem mode name it differently.
+type listingNames struct {
+	// label is for a timeout or truncated output, command for a failure or
+	// output that cannot be decoded.
+	label, command string
+}
+
+var filesystemListing = listingNames{label: "rbd snap", command: "snap ls"}
+
+func mappingListing(spec string) listingNames {
+	return listingNames{label: "rbd snap ls", command: "snap ls " + spec}
+}
+
+// snapshotID returns the ID of the user snapshot name of the image spec, or 0.
+func (c *Container) snapshotID(ctx context.Context, op string, names listingNames, spec, name string) (uint64, error) {
+	result, err := c.labeledRBD(ctx, op, names.label, "snap", "ls", "--format", "json", spec)
 	if err != nil {
 		return 0, err
 	}
@@ -147,10 +167,10 @@ func (c *Container) snapshotID(ctx context.Context, op, pool, namespace, image, 
 		Name string `json:"name"`
 	}
 	if result.ExitCode != 0 {
-		return 0, rbdFailure(op, "snap ls "+spec, result)
+		return 0, rbdFailure(op, names.command, result)
 	}
 	if err := json.Unmarshal(result.Stdout, &list); err != nil {
-		return 0, fmt.Errorf("decode rbd snap ls %s: %w", spec, err)
+		return 0, fmt.Errorf("decode rbd %s: %w", names.command, err)
 	}
 
 	for _, snap := range list {

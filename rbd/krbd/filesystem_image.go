@@ -190,7 +190,7 @@ func (c *Container) sourceIdentity(ctx context.Context) (*SnapshotSource, error)
 	if s.ImageID != "" && image.ID != s.ImageID {
 		return nil, invalidRequest(op, "source image %s has ID %s, not the pinned %s: it was replaced; nothing was created", spec, image.ID, s.ImageID)
 	}
-	snapshotID, err := c.snapshotID(ctx, op, s.Pool, s.Namespace, s.Image, s.Snapshot)
+	snapshotID, err := c.snapshotID(ctx, op, filesystemListing, spec, s.Snapshot)
 	if err != nil {
 		return nil, err
 	}
@@ -222,7 +222,7 @@ func (c *Container) verifyClone(ctx context.Context) error {
 		return invalidRequest(op, "the clone's parent is %s/%s/%s (ID %s) @%s, not the captured source %s@%s (ID %s)", child.Parent.Pool, child.Parent.Namespace,
 			child.Parent.Image, child.Parent.ID, child.Parent.Snapshot, imageSpec(p.Parent.Pool, p.Parent.Namespace, p.Parent.Image), p.Parent.Snapshot, p.Parent.ImageID)
 	}
-	snapshotID, err := c.snapshotID(ctx, op, p.Parent.Pool, p.Parent.Namespace, p.Parent.Image, p.Parent.Snapshot)
+	snapshotID, err := c.snapshotID(ctx, op, filesystemListing, imageSpec(p.Parent.Pool, p.Parent.Namespace, p.Parent.Image), p.Parent.Snapshot)
 	if err != nil {
 		return err
 	}
