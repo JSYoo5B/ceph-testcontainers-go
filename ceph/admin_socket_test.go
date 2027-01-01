@@ -118,7 +118,7 @@ func TestAdminSocketBusyClusterHonorsDeadline(t *testing.T) {
 	defer c.mu.Unlock()
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
-	if _, err := osdHandle(t, ctx, c, 0).AdminSocket(ctx, "status"); err == nil || len(control.Calls) != 0 {
+	if _, err := osdHandle(t, ctx, c, 0).AdminSocket(ctx, "status"); !errors.Is(err, context.DeadlineExceeded) || len(control.Calls) != 0 {
 		t.Fatalf("busy cluster ran a command: %v %v", err, control.Calls)
 	}
 }

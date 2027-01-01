@@ -121,31 +121,34 @@ func TestReplaceClientKeyKeepsIdentityAndCaps(t *testing.T) {
 }
 
 func TestReplaceClientKeyRefusesBeforeAnyChange(t *testing.T) {
-	for name, setup := range map[string]func(*rotationWorld, *Container, *ClientConfig) *ClientConfig{
-		"key changed outside": func(w *rotationWorld, _ *Container, client *ClientConfig) *ClientConfig {
+	for name, test := range map[string]struct {
+		want  string
+		setup func(*rotationWorld, *Container, *ClientConfig) *ClientConfig
+	}{
+		"key changed outside": {"has a different key", func(w *rotationWorld, _ *Container, client *ClientConfig) *ClientConfig {
 			w.clients["client.app"] = fakeClient{key: fakeCephxKey(CipherAES256K, 950), caps: maps.Clone(replacedCaps)}
 			return client
-		},
-		"identity removed outside": func(w *rotationWorld, _ *Container, client *ClientConfig) *ClientConfig {
+		}},
+		"identity removed outside": {"has a different key", func(w *rotationWorld, _ *Container, client *ClientConfig) *ClientConfig {
 			delete(w.clients, "client.app")
 			return client
-		},
-		"another cluster's client": func(_ *rotationWorld, _ *Container, client *ClientConfig) *ClientConfig {
+		}},
+		"another cluster's client": {"is stale: the identity has another key or was deleted", func(_ *rotationWorld, _ *Container, client *ClientConfig) *ClientConfig {
 			foreign := *client
 			foreign.owner = &Container{}
 			return &foreign
-		},
-		"removed client": func(_ *rotationWorld, _ *Container, client *ClientConfig) *ClientConfig {
+		}},
+		"removed client": {"must be an active identity", func(_ *rotationWorld, _ *Container, client *ClientConfig) *ClientConfig {
 			client.removed = true
 			return client
-		},
+		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w, c, client := clientWorld()
-			client = setup(w, c, client)
+			client = test.setup(w, c, client)
 			before := maps.Clone(w.clients)
-			if next, err := client.ReplaceKey(t.Context()); err == nil || next != nil {
-				t.Fatalf("returned %v, %v", next, err)
+			if next, err := client.ReplaceKey(t.Context()); !errors.Is(err, ErrInvalidRequest) || !strings.Contains(err.Error(), test.want) || next != nil {
+				t.Fatalf("returned %v, %v, want %q", next, err, test.want)
 			}
 			if w.counts["import"] != 0 || !maps.EqualFunc(before, w.clients, func(a, b fakeClient) bool { return a.key == b.key }) {
 				t.Fatalf("the refused call changed the clients after %d imports", w.counts["import"])

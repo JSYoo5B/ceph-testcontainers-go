@@ -2,6 +2,7 @@ package ceph
 
 import (
 	"context"
+	"errors"
 	"io"
 	"slices"
 	"strings"
@@ -38,10 +39,14 @@ func TestPoolPolicyValidatesBeforeMutation(t *testing.T) {
 			t.Fatal("invalid policy reached native CLI")
 		}
 	}
-	for _, kind := range []string{"1", "3"} {
-		ctr := policyFixture("2", "1", kind)
-		if err := poolHandle(t, t.Context(), poolFixtureCluster(ctr, 1), "fixture").SetReplication(t.Context(), 3, 2); err == nil || len(policyMutations(ctr)) != 0 {
-			t.Fatal("EC/insufficient domains accepted")
+	for _, tc := range []struct {
+		kind string
+		osds int
+		want string
+	}{{"1", 1, "needs 3 owned osd domains"}, {"3", 3, "replication policy requires a replicated pool"}} {
+		ctr := policyFixture("2", "1", tc.kind)
+		if err := poolHandle(t, t.Context(), poolFixtureCluster(ctr, tc.osds), "fixture").SetReplication(t.Context(), 3, 2); !errors.Is(err, ErrInvalidRequest) || !strings.Contains(err.Error(), tc.want) || len(policyMutations(ctr)) != 0 {
+			t.Fatalf("pool type %s with %d OSDs: %v, want %q", tc.kind, tc.osds, err, tc.want)
 		}
 	}
 }
