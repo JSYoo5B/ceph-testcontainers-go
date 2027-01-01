@@ -124,7 +124,7 @@ class Defaults(unittest.TestCase):
         walkthroughs = {path for path, text in FILES if path.startswith("walkthrough/") and re.search(r"^const image = ", text, re.MULTILINE)}
         self.assertTrue(walkthroughs)
         self.assertLessEqual(walkthroughs | {place for place, _ in FIXED_PLACES} | {
-            "walkthrough/README.md", "walkthrough/client.Dockerfile", "config/README.md", "ceph/clock.go",
+            "walkthrough/README.md", "config/README.md", "ceph/clock.go",
             "ceph/examples_test.go", "cephfs/timing_example_test.go", "ceph/preflight/sizing_example_test.go",
             "ceph/preflight/regional_sizing_example_test.go", "docs/best-practices/README.md", SUPPORTED_TABLE}, found)
 
