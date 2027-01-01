@@ -84,13 +84,10 @@ jobs:
       - uses: ./.github/actions/setup-go
       - run: make vet
       - run: make compile-check
-      # The pinned release comes from a verified cached archive, so the lint
-      # step makes no download (issue 647).
+      # Periodic caches the verified archive of the pinned release on develop, so
+      # this downloads only right after a version change (issue 647).
       - name: Install golangci-lint
         uses: ./.github/actions/golangci-lint
-        with:
-          version: v2.15.0
-          sha256: 9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea
       - name: golangci-lint
         uses: golangci/golangci-lint-action@v10
         with:

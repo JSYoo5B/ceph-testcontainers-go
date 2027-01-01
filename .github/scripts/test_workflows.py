@@ -12,6 +12,7 @@ import git_flow
 import tests
 
 ROOT = Path(__file__).resolve().parents[2]
+ACTIONS = {path.parent.name: path.read_text(encoding="utf-8") for path in sorted((ROOT / ".github/actions").glob("*/action.yml"))}
 WORKFLOWS = {path.name: path.read_text(encoding="utf-8") for path in sorted((ROOT / ".github/workflows").glob("*.yml"))}
 
 
@@ -41,6 +42,26 @@ def run_plan(**inputs):
             env.pop("DISCOVERY_LIMIT", None)
         result = subprocess.run(["bash", "-e", "-c", script], cwd=ROOT, env=env, text=True, capture_output=True)
         return result, dict(line.rstrip("\n").split("=", 1) for line in output)
+
+
+def steps(text):
+    """The steps of a workflow or action, each with its lines."""
+    return re.split(r"^ +- (?=\w+:)", text, flags=re.MULTILINE)[1:]
+
+
+def cache_keys(kind, text):
+    """The keys that the steps of a file restore or save. An output of a local
+    action is replaced by its value, so that both sides read the same."""
+    used = {found[1]: name[1] for step in steps(text)
+            if (found := re.search(r"\bid: (\S+)", step)) and (name := re.search(r"uses: \./\.github/actions/(\S+)", step))}
+
+    def resolve(reference):
+        action = ACTIONS.get(used.get(reference[1]), "")
+        value = re.search(r"^  %s:\n(?:    (?!value).*\n)*    value: (.*)" % re.escape(reference[2]), action, re.MULTILINE)
+        return value[1] if value else reference[0]
+
+    return {re.sub(r"\$\{\{ steps\.([\w-]+)\.outputs\.([\w-]+) \}\}", resolve, re.search(r"^ +key: (.*)", step, re.MULTILINE)[1])
+            for step in steps(text) if "uses: actions/cache/%s@" % kind in step}
 
 
 class Rules(unittest.TestCase):
@@ -164,6 +185,15 @@ class Rules(unittest.TestCase):
                 self.assertEqual("actions/cache/save" in text, name == "periodic.yml")
                 self.assertNotRegex(text, r"actions/cache@|cache: true")
                 self.assertLessEqual(set(re.findall(r"cache-mode: (.*)", text)), {"read"})
+        for name, text in ACTIONS.items():
+            with self.subTest(name):
+                self.assertNotRegex(text, r"actions/cache/save|actions/cache@|cache: true")
+
+    def test_every_restored_cache_is_saved_by_a_workflow(self):
+        saved = set().union(*(cache_keys("save", text) for text in WORKFLOWS.values()))
+        restored = {(name, key) for name, text in {**WORKFLOWS, **ACTIONS}.items() for key in cache_keys("restore", text)}
+        self.assertEqual(len(restored), 2)
+        self.assertEqual({(name, key) for name, key in restored if key not in saved}, set())
 
     def test_edits_and_deletions_republish_without_running_the_comment(self):
         workflow = WORKFLOWS["ci-command.yml"]

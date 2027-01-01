@@ -21,7 +21,7 @@ import (
 
 const (
 	schema = "ceph-lint-calibration/v1"
-	// ciPinnedVersion is the golangci-lint version of .github/workflows/code.yml.
+	// ciPinnedVersion is the golangci-lint version of .github/actions/golangci-lint.
 	ciPinnedVersion = "2.15.0"
 )
 

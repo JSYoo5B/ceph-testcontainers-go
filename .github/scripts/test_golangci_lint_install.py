@@ -173,32 +173,36 @@ class InstallTests(unittest.TestCase):
 
 
 class WorkflowTests(unittest.TestCase):
-    """Both callers install one pin through the action, and the lint step downloads nothing."""
+    """The action holds the one pin, Periodic saves its archive, and the lint step downloads nothing."""
 
-    def pins(self, workflow):
-        text = (ROOT / ".github/workflows" / workflow).read_text()
-        return text, re.findall(r"uses: \./\.github/actions/golangci-lint\n\s+with:\n\s+version: (\S+)\n"
-                                r"\s+sha256: ([0-9a-f]{64})\n", text)
+    def setUp(self):
+        self.action = (ROOT / ".github/actions/golangci-lint/action.yml").read_text()
+        self.workflows = {path.name: path.read_text() for path in (ROOT / ".github/workflows").glob("*.yml")}
 
-    def test_callers_share_one_pin(self):
-        code, code_pins = self.pins("code.yml")
-        structural, structural_pins = self.pins("structural-collect.yml")
-        self.assertEqual(len(code_pins), 1)
-        self.assertEqual(code_pins, structural_pins)
-        self.assertNotIn("install-only", structural)
+    def test_only_the_action_names_the_release(self):
+        pin = re.search(r"  version:\n    default: (v\d+\.\d+\.\d+)\n  sha256:\n    default: ([0-9a-f]{64})\n", self.action)
+        self.assertIsNotNone(pin)
+        for value in pin.groups():
+            self.assertEqual(self.action.count(value), 1)
+            self.assertFalse([name for name, text in self.workflows.items() if value in text])
+        self.assertIn("golangci-lint %s with" % pin[1], (ROOT / "Makefile").read_text())
+        for text in self.workflows.values():
+            self.assertNotRegex(text, r"uses: \./\.github/actions/golangci-lint\n\s+with:")
+
+    def test_only_periodic_saves_the_archive(self):
+        self.assertNotIn("cache/save", self.action)
+        users = {name for name, text in self.workflows.items() if "uses: ./.github/actions/golangci-lint" in text}
+        self.assertEqual(users, {"code.yml", "structural-collect.yml", "periodic.yml"})
+        self.assertIn("        if: steps.lint.outputs.downloaded == 'true'\n", self.workflows["periodic.yml"])
 
     def test_the_lint_step_uses_the_installed_binary(self):
-        code, _ = self.pins("code.yml")
+        code = self.workflows["code.yml"]
         steps = re.findall(r"uses: golangci/golangci-lint-action@\S+\n\s+with:\n((?:\s{10}.*\n)+)", code)
         self.assertEqual(len(steps), 1)
         self.assertIn("install-mode: none", steps[0])
         self.assertNotIn("version:", steps[0])
         self.assertLess(code.index("uses: ./.github/actions/golangci-lint"),
                         code.index("uses: golangci/golangci-lint-action@"))
-
-    def test_the_makefile_names_the_pinned_version(self):
-        _, pins = self.pins("code.yml")
-        self.assertIn("golangci-lint %s with" % pins[0][0], (ROOT / "Makefile").read_text())
 
 
 if __name__ == "__main__":

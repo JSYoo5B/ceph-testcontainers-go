@@ -1,9 +1,10 @@
 name: Periodic
 
-# A few hours a day on one runner: the tests and Ceph patches that have run
-# least so far (.github/scripts/periodic.py). The scenario-history branch keeps
-# the counts and a readable table. This is also the only workflow that saves the
-# Go caches, which pull requests restore from the default branch.
+# A few hours a day on one runner: failures again, then the supported releases,
+# then the tests and Ceph patches that have run least so far
+# (.github/scripts/periodic.py). The scenario-history branch keeps the counts and
+# a readable table. This is also the only workflow that saves the caches of Go
+# and golangci-lint, which pull requests restore from the default branch.
 on:
   schedule:
     - cron: '41 4 * * *'
@@ -38,6 +39,13 @@ jobs:
         with:
           path: ${{ steps.go.outputs.path }}
           key: ${{ steps.go.outputs.key }}
+      - uses: ./.github/actions/golangci-lint
+        id: lint
+      - uses: actions/cache/save@v6
+        if: steps.lint.outputs.downloaded == 'true'
+        with:
+          path: ${{ steps.lint.outputs.path }}
+          key: ${{ steps.lint.outputs.key }}
 
   plan:
     name: Plan

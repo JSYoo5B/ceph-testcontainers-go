@@ -289,10 +289,9 @@ The local commands are in
 | CI scripts | `make python` and `make actionlint` |
 | Vulnerabilities (oldest Go), (latest Go) | `make vulncheck` with the oldest supported Go and the latest one |
 
-golangci-lint is the release that `code.yml` pins by version and archive
-SHA-256. To move to another one, change `version` and `sha256` in both callers
-of the `golangci-lint` action and the Makefile comment;
-`test_golangci_lint_install.py` checks that they agree.
+golangci-lint is the release that the `golangci-lint` action pins by version and
+archive SHA-256. To move to another one, change both there, and the version in the
+Makefile comment and in `internal/tools/lintcalibration`; tests check that they agree.
 
 ### Vulnerability check
 
@@ -316,8 +315,14 @@ Its security alerts on the default branch also need the
 - No workflow uses `pull_request_target`, which GitHub blocks in public
   repositories by default. `ci-command.yml` learns of a new commit from the
   start of Code checks.
-- Only Periodic saves the Go module and build caches, from the default branch.
-  Every other job restores them. A saved cache is replaced once a week.
+- Only Periodic saves the Go module and build caches and the golangci-lint
+  archive, from the default branch. Every other job restores them, and a key that
+  nothing saves is refused. The Go caches are replaced once a week, the archive
+  when its version changes.
+- That cache holds the ordinary build of the oldest supported Go only. With the
+  compatibility tags and `-race` its compressed build part would grow from about
+  200 to 500 MB, which every test job would restore, and the repository already
+  uses its limit of 10 GB.
 - `ci-command.yml` and `structural-review.yml` hold write permissions and run
   only code of the default branch. The single job that runs the pull request
   has a read-only token and `cache-mode: read`.
