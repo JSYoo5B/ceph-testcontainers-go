@@ -469,9 +469,13 @@ if [ "$1" = run ]; then echo "exec format error" >&2; exit 125; fi
         for events, options, problem in (
                 ([known, self.event("fail", "TestB", Elapsed=2)], {}, "TestB failed"),
                 ([known], {}, "TestB did not finish"),
-                ([known, passed], {"left": "abc\n"}, "left behind: container abc"),
+                ([known, passed, self.package("fail")], {"left": "abc\n"}, "left behind: container abc"),
                 ([known, passed, self.package("fail"), self.package("fail", "m/other")], {}, "go test exited with 1"),
-                ([known, passed, self.package("fail")], {"code": 2}, "go test exited with 2")):
+                ([known, passed, self.package("fail")], {"code": 2}, "go test exited with 2"),
+                ([known, passed, self.package("fail")], {"code": 0}, "go test exited with 0"),
+                ([known, passed], {}, "go test did not report the end of ./internal/integration"),
+                ([known, passed, self.package("fail", "m/other")], {}, "go test did not report the end of ./internal/integration"),
+                ([known, passed, self.package("pass")], {}, "go test exited with 1")):
             with self.subTest(problem):
                 self.assertEqual(self.discover(events, **options)[0], [problem])
 

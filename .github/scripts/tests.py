@@ -361,7 +361,7 @@ def leftovers(before, seconds=60):
 
 def go_test(names, tests, tags, environment, evidence=None):
     """Run go test, print its usual output, return {test: record}, the exit code and
-    the packages that failed.
+    how each package ended.
     evidence is the directory that keeps what failed tests saved."""
     packages = sorted({tests[name].package for name in names})
     command = ["go", "test", "-json", "-count=1", "-p=1", "-timeout=" + GO_TIMEOUT,
@@ -371,7 +371,7 @@ def go_test(names, tests, tags, environment, evidence=None):
     command += packages
     print("+", " ".join(command), flush=True)
     records = {name: {"result": "missing", "seconds": 0, "output": [], "skipped": []} for name in names}
-    said, failed = {}, set()
+    said, ended = {}, {}
     with subprocess.Popen(command, cwd=ROOT, env=environment, stdout=subprocess.PIPE, text=True,
                           encoding="utf-8", errors="replace") as process:
         for line in process.stdout:
@@ -382,8 +382,8 @@ def go_test(names, tests, tags, environment, evidence=None):
                 continue
             print(event.get("Output", ""), end="", flush=True)
             name = event.get("Test", "").split("/")[0]
-            if not name and event["Action"] == "fail":
-                failed.add(event.get("Package", ""))
+            if not name and event["Action"] in ("pass", "fail", "skip"):
+                ended[event.get("Package", "")] = event["Action"]
             if name not in records:
                 continue
             if event["Action"] == "output":
@@ -395,7 +395,7 @@ def go_test(names, tests, tags, environment, evidence=None):
                 records[name]["skipped"].append("%s: %s" % (event["Test"], reason[-1] if reason else "no reason"))
             if event["Test"] == name and event["Action"] in ("pass", "fail", "skip"):
                 records[name].update(result=event["Action"], seconds=round(event["Elapsed"]))
-    return records, process.returncode, failed
+    return records, process.returncode, ended
 
 
 def bug_tags(release, machine):
@@ -426,7 +426,7 @@ def run(entry, tests, output=None):
     if entry["network"]:
         environment["CEPH_TEST_NETWORK"] = entry["network"]
     before = docker_resources()
-    records, code, failed = go_test(names, tests, bug_tags(release, platform.machine()), environment, evidence)
+    records, code, ended = go_test(names, tests, bug_tags(release, platform.machine()), environment, evidence)
     if entry.get("discovery"):
         for name, record in records.items():
             found = expected_failures.classify(name, record, release, entry["network"])
@@ -435,15 +435,15 @@ def run(entry, tests, output=None):
     problems, explained = [], set()
     for name, record in sorted(records.items()):
         if expected(record):
-            explained.add(tests[name].package.removeprefix("."))
+            explained.add(tests[name].package)
         elif record["result"] == "missing":
             problems.append(name + " did not finish")
         elif record["result"] == "fail":
             reaper = any("reaper: new reaper:" in line for line in record["output"])
             problems.append(name + (" failed during Ryuk startup" if reaper else " failed"))
-    # An expected failure explains the exit code of its own package only.
-    unexplained = not explained or code != 1 or any(not package.endswith(tuple(explained)) for package in failed)
-    if code and not problems and unexplained:
+    if explained and not problems:
+        problems += unexplained(code, ended, {tests[name].package for name in names}, explained)
+    elif code and not problems:
         problems.append("go test exited with %d" % code)
     # On a desk a missing kernel module is a fact, and other work looks like a leftover.
     if os.environ.get("CI"):
@@ -452,6 +452,17 @@ def run(entry, tests, output=None):
         problems += ["left behind: " + item for item in leftovers(before)]
     report(entry, records, problems, output)
     return problems
+
+
+def unexplained(code, ended, packages, explained):
+    """What expected failures do not explain. Every package of the job must report
+    its end, and only those with an expected failure may fail."""
+    ends = {package: [end for path, end in ended.items() if path.endswith(package.removeprefix("."))] for package in packages}
+    lost = ["go test did not report the end of " + package for package, end in sorted(ends.items()) if not end]
+    failing = {package for package, end in ends.items() if "fail" in end}
+    if lost or (code == 1 and failing == explained and list(ended.values()).count("fail") == len(explained)):
+        return lost
+    return ["go test exited with %d" % code]
 
 
 def expected(record):
