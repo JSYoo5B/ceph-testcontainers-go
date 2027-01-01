@@ -194,6 +194,28 @@ class Rules(unittest.TestCase):
         self.assertEqual(dict(scanned), {"latest patch of oldest Go": oldest, "latest Go": newest[0]})
         self.assertTrue((ROOT / "go.mod").read_text().split("\ngo ", 1)[1].startswith(oldest.removesuffix("x")))
 
+    def test_a_change_that_can_break_the_go_ceph_programs_compiles_them(self):
+        code = jobs(WORKFLOWS["code.yml"])
+        script = textwrap.dedent(code["changes"].split("id: classify\n", 1)[1].split("run: |\n", 1)[1])
+        for paths, compiled in ((["walkthrough/rbd/provision_test.go"], True), (["walkthrough/go.sum"], True),
+                                (["internal/integration/goceph/probe/main_linux.go"], True), (["go.mod"], True),
+                                (["ceph/run.go", "README.md"], True), (["rbd/mirror/mirror.go"], True),
+                                ([".github/scripts/tests.py"], True), ([], True),
+                                (["ceph/run_test.go", "internal/apiinventory/x.go", "docs/README.md"], False),
+                                (["scripts/desktop/setup.py", ".github/workflows/tests.yml"], False)):
+            with self.subTest(paths=paths), tempfile.TemporaryDirectory() as directory:
+                fake = Path(directory) / "git"  # prints the changed files
+                fake.write_text("#!/bin/sh\nprintf '%s'\n" % "".join(path + "\\n" for path in paths))
+                fake.chmod(0o755)
+                output = Path(directory) / "output"
+                output.touch()
+                env = dict(os.environ, PATH=directory + os.pathsep + os.environ["PATH"], GITHUB_OUTPUT=str(output))
+                subprocess.run(["bash", "-e", "-c", script], cwd=directory, env=env, check=True, capture_output=True)
+                self.assertEqual("goceph=false" not in output.read_text(), compiled)
+        # The weekly run has no list of changes, so nothing is left out.
+        self.assertNotIn("github.event_name", code["goceph"])
+        self.assertIn("      - run: make goceph-vet\n", code["goceph"])
+
     def test_the_newest_go_runs_weekly_and_not_for_pull_requests(self):
         job = jobs(WORKFLOWS["code.yml"])["newest"]
         self.assertIn("    if: github.event_name != 'pull_request'\n", job)
