@@ -265,6 +265,26 @@ func TestTelegrafHealthBaseline(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+	t.Run("warning outlives the tag", func(t *testing.T) {
+		var b telegrafHealthBaseline
+		for _, step := range []struct {
+			after time.Duration
+			codes []string
+		}{
+			{0, []string{redundancy, application}},
+			{5 * time.Second, []string{redundancy, application}},
+			{telegrafHealthHold, []string{redundancy, application}},
+			{telegrafHealthHold + time.Second, []string{redundancy}},
+			{2 * telegrafHealthHold, []string{redundancy}},
+		} {
+			if err := observe(t, &b, step.after, tagged, step.codes...); err == nil {
+				t.Fatalf("baseline accepted after %v with %v", step.after, step.codes)
+			}
+		}
+		if err := observe(t, &b, 2*telegrafHealthHold+time.Second, tagged, redundancy); err != nil {
+			t.Fatal(err)
+		}
+	})
 	t.Run("persistent warning names the pool", func(t *testing.T) {
 		var b telegrafHealthBaseline
 		for after := time.Duration(0); after <= 10*telegrafHealthHold; after += telegrafHealthHold {
