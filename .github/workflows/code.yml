@@ -102,6 +102,8 @@ jobs:
         with:
           install-mode: none
           args: --timeout=15m
+      - run: make lint-product
+      - run: make lint-format
 
   # Compiles the walkthroughs and the probe that use go-ceph, with the client
   # libraries of the default release. It runs none of them. The weekly run

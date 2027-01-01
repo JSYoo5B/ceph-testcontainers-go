@@ -2,7 +2,15 @@ version: "2"
 
 linters:
   default: standard
+  enable:
+    - revive
+    - unconvert
+    - wastedassign
   settings:
+    revive:
+      # Listing one rule turns off the others.
+      rules:
+        - name: redundant-import-alias
     staticcheck:
       checks:
         - all
@@ -23,3 +31,20 @@ linters:
         # purpose where they read closer to the native state they check.
         - -QF1001
         - -QF1008
+
+issues:
+  # The defaults hide the fourth and later reports with the same text, such as
+  # the one for a file that is not formatted.
+  max-issues-per-linter: 0
+  max-same-issues: 0
+
+formatters:
+  enable:
+    - gci
+    - gofmt
+  settings:
+    gci:
+      # Two groups: the standard library, then everything else.
+      sections:
+        - standard
+        - default
