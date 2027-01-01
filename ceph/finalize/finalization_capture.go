@@ -5,10 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"sync"
 	"time"
 
-	packet "github.com/JSYoo5B/ceph-testcontainers-go/capture"
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/internal/evidence"
 )
 
@@ -96,32 +94,23 @@ func (f *Finalization) settleCaptures(run *finalizationRun, captures []finalizat
 		allowance, allowanceErr := safeAllowance(capture.session)
 		ctx, cancel := context.WithTimeout(context.Background(), allowance)
 		var (
-			mu       sync.Mutex
 			report   any
 			reported bool
 		)
+		// runStep returns only after the step's goroutine has ended.
 		outcome := f.runStep(ctx, finalizationStep{name: capture.name, run: func(ctx context.Context) error {
 			if allowanceErr != nil {
 				return allowanceErr
 			}
-			var r any
-			var err error
-			if session, ok := capture.session.(*packet.Session); ok {
-				r, err = session.SettleReport(ctx)
-			} else {
-				r, err = capture.session.Settle(ctx)
-			}
-			mu.Lock()
+			r, err := capture.session.Settle(ctx)
 			// A typed nil is no report either: it would be archived as null.
 			reported = !evidence.IsNil(r)
 			if reported {
 				report = f.redactReport(r)
 			}
-			mu.Unlock()
 			return err
 		}})
 		cancel()
-		mu.Lock()
 		if reported || capture.fileLimit > 0 {
 			f.mu.Lock()
 			f.captureReports = append(f.captureReports, finalizationCaptureReport{sequence: i + 1, name: capture.name, report: report, reported: reported, source: captureFileSource(capture), fileLimit: capture.fileLimit})
@@ -129,7 +118,6 @@ func (f *Finalization) settleCaptures(run *finalizationRun, captures []finalizat
 		}
 		run.manifest.Captures = append(run.manifest.Captures, finalizationCaptureOutcome{
 			finalizationOutcome: outcome, Allowance: allowance.String(), Reported: reported})
-		mu.Unlock()
 		if outcome.Error != "" {
 			run.manifest.Trigger.CaptureFailed = true
 			f.t.Errorf("ceph finalization capture %s: %s", capture.name, outcome.Error)
@@ -168,9 +156,6 @@ func safeAllowance(session CaptureSettler) (allowance time.Duration, err error) 
 // round-tripped through JSON is returned unchanged, and the archive's write
 // then records the marshaling error.
 func (f *Finalization) redactReport(report any) any {
-	if report == nil {
-		return nil
-	}
 	data, err := json.Marshal(report)
 	if err != nil {
 		return report
