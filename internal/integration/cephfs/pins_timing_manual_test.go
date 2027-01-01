@@ -2,8 +2,6 @@ package cephfs_test
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"fmt"
 	"path"
 	"strconv"
@@ -15,6 +13,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/subvolume"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/qualified"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/JSYoo5B/ceph-testcontainers-go/override"
 	"github.com/testcontainers/testcontainers-go"
@@ -26,6 +25,7 @@ import (
 // rate. Equal average order positions reduce a linear warm-up bias.
 func TestCephFSPinTimingQualification(t *testing.T) {
 	testgate.Manual(t)
+	harness.NeedsTimingProfile(t, t.Context(), qualified.DirectoryPins, "CEPH_TEST_CEPHFS_IMAGE", "ceph-mds")
 	for _, mode := range harness.NetworkModes(t, "bridge", "host") {
 		t.Run(mode.Name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Minute)
@@ -46,24 +46,6 @@ func TestCephFSPinTimingQualification(t *testing.T) {
 			status, err := fs.MDSStatus(ctx)
 			if err != nil || len(status.Active) != 2 {
 				t.Fatalf("MDS status: %+v %v", status, err)
-			}
-			for _, active := range status.Active {
-				target := "mds." + active.Name
-				data, err := cluster.Ceph(ctx, "tell", target, "version")
-				var observed struct{ Version string }
-				if err != nil || json.Unmarshal(data, &observed) != nil || observed.Version == "" {
-					t.Fatalf("MDS version: %s %v", data, err)
-				}
-				switch observed.Version {
-				case "19.2.5", "19.2.7", "20.2.4", "20.2.5", "21.2.1":
-					continue
-				}
-				handles, err := fs.OverrideTiming(ctx, cephfs.TimingProfile{DirectoryPins: true})
-				var op *ceph.OperationError
-				if len(handles) != 0 || !errors.As(err, &op) || op.Kind != ceph.ErrNotImplemented || op.Version != observed.Version || !strings.HasPrefix(op.Target, "mds.") {
-					t.Fatalf("unqualified MDS %s: handles=%d, %v", observed.Version, len(handles), err)
-				}
-				return
 			}
 			group, err := subvolume.CreateGroup(ctx, fs, subvolume.GroupConfig{Name: "handoff"})
 			if err != nil {
@@ -110,7 +92,7 @@ func TestCephFSPinTimingQualification(t *testing.T) {
 							t.Fatal(err)
 						}
 						if len(changes) != 2 {
-							t.Fatalf("profile handles=%d, want2", len(changes))
+							t.Fatalf("profile handles=%d, want 2", len(changes))
 						}
 					}
 					for _, mds := range status.Active {
