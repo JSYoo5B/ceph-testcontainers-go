@@ -183,11 +183,11 @@ func (f *Fixture) checkBucketWaitOwnership(g *SyncGroup, checkpoint *rgwSyncBuck
 		return err
 	}
 	if g.state.pending != nil || !reflect.DeepEqual(g.state.group, policy) {
-		return errors.New("RGW owned sync group changed during bucket readiness wait")
+		return servicehook.Invalid(errors.New("RGW owned sync group changed during bucket readiness wait"))
 	}
 	for _, captured := range []*rgwZoneState{checkpoint.source, checkpoint.destination} {
 		if !f.stillAttached(captured.Name, captured.ID, captured.client) {
-			return errors.New("RGW bucket checkpoint zone is no longer attached and owned")
+			return servicehook.Invalid(errors.New("RGW bucket checkpoint zone is no longer attached and owned"))
 		}
 	}
 	return nil

@@ -186,7 +186,7 @@ func (f *Fixture) checkSyncWaitPins(pins map[string]syncWaitZonePin) error {
 	}
 	for name, pin := range pins {
 		if !f.stillAttached(name, pin.id, pin.client) {
-			return errors.New("RGW sync readiness zone is no longer attached and owned")
+			return servicehook.Invalid(errors.New("RGW sync readiness zone is no longer attached and owned"))
 		}
 	}
 	return nil

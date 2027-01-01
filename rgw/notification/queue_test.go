@@ -291,8 +291,8 @@ func TestQueueRefusesIdentityChangeBetweenReads(t *testing.T) {
 		"owner": strings.Replace(topicDocument("", "tc-persistent", "tc-persistent", true), `"owner":"tc-notify"`, `"owner":"tc-other"`, 1),
 	} {
 		g, _ := newFixture(map[string][]reply{"get": {{data: topicDocument("", "tc-persistent", "tc-persistent", true)}, {data: after}}, "stats": {{data: statsDocument}}})
-		if snapshot, err := queue(t.Context(), g.Core, Topic{Name: "tc-persistent"}, Sample{}); err == nil || !reflectZero(snapshot) {
-			t.Fatalf("%s change accepted: %+v", name, snapshot)
+		if snapshot, err := queue(t.Context(), g.Core, Topic{Name: "tc-persistent"}, Sample{}); !errors.Is(err, ceph.ErrInvalidRequest) || !errors.Is(err, errIdentityChanged) || !reflectZero(snapshot) {
+			t.Fatalf("%s change: %+v, %v", name, snapshot, err)
 		}
 	}
 	g, _ := newFixture(map[string][]reply{"get": {{data: topicDocument("", "tc-persistent", "q", true)}, {data: topicDocument("", "tc-persistent", "q", false)}}, "stats": {{data: statsDocument}}})

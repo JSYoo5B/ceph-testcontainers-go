@@ -116,7 +116,7 @@ var topicNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,256}$`)
 // radosgw-admin topic get, statistics, optionally topic dump bounded by
 // sample, and topic get again, in the gateway's scope. It refuses the result
 // when the topic's tenant, name, owner, ARN or queue name differs between the
-// two reads or from the selection. The statistics and the sample are separate
+// two reads or from the selection: ceph.ErrInvalidRequest. The statistics and the sample are separate
 // native reads, not one atomic view; the queue is the one of the gateway's
 // zone.
 //
@@ -133,7 +133,8 @@ var topicNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,256}$`)
 //
 // The outcomes stay distinct: an invalid selection or sample is
 // ceph.ErrInvalidRequest before any command, and a topic get reply that names
-// another tenant or topic is ceph.ErrInvalidRequest after that command; a
+// another tenant or topic, or a topic whose identity changed between the two
+// reads, is ceph.ErrInvalidRequest after the command; a
 // missing topic matches fs.ErrNotExist and a refused read fs.ErrPermission
 // (ceph.ErrNativeFailure either way); a topic without a persistent queue is
 // ErrNotPersistent. Before Reef 18.2.5, which has no topic dump, a nonzero
@@ -232,7 +233,7 @@ func readQueue(ctx context.Context, g *gwbase.Core, topic Topic, sample Sample, 
 		return QueueSnapshot{}, err
 	}
 	if baseline != nil && !sameTopic(*baseline, before) {
-		return QueueSnapshot{}, errIdentityChanged
+		return QueueSnapshot{}, servicehook.Invalid(errIdentityChanged)
 	}
 	var snapshot QueueSnapshot
 	if legacy {
@@ -271,7 +272,7 @@ func readQueue(ctx context.Context, g *gwbase.Core, topic Topic, sample Sample, 
 		return QueueSnapshot{}, err
 	}
 	if !sameTopic(before, after) {
-		return QueueSnapshot{}, errIdentityChanged
+		return QueueSnapshot{}, servicehook.Invalid(errIdentityChanged)
 	}
 	snapshot.Topic = after
 	return snapshot, nil

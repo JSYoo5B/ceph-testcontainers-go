@@ -93,8 +93,6 @@ func watchQueue(ctx context.Context, g *gwbase.Core, topic Topic, cfg ceph.Watch
 		Read: func(ctx context.Context) (QueueSnapshot, error) {
 			s, err := readQueue(ctx, g, topic, Sample{}, baseline)
 			switch {
-			case errors.Is(err, errIdentityChanged):
-				return QueueSnapshot{}, watch.Fatal(servicehook.Invalid(err))
 			case errors.Is(err, ceph.ErrInvalidRequest), errors.Is(err, fs.ErrNotExist):
 				return QueueSnapshot{}, watch.Fatal(err)
 			case err == nil && baseline == nil:

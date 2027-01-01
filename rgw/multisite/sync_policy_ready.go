@@ -185,11 +185,11 @@ func (t *policyImportTarget) sample(ctx context.Context) (BucketSyncPolicyStatus
 		return status, true, err
 	}
 	if g.state.pending != nil || !reflect.DeepEqual(g.state.group, t.want) {
-		return status, true, errors.New("RGW owned sync group changed since the policy import observation began")
+		return status, true, servicehook.Invalid(errors.New("RGW owned sync group changed since the policy import observation began"))
 	}
 	destination := f.policyImportDestination(g, t.status.Zone)
 	if destination == nil || destination.ID != t.status.ZoneID {
-		return status, true, errors.New("RGW policy import destination is no longer the attached owned zone")
+		return status, true, servicehook.Invalid(errors.New("RGW policy import destination is no longer the attached owned zone"))
 	}
 	return g.policyReadyStatus(ctx, destination, t.period, t.want, t.version, status)
 }
@@ -239,7 +239,7 @@ func syncPolicyReadyBuckets(g *SyncGroup, destinationID string) ([]SyncBucketIde
 		}
 	}
 	if !selected {
-		return nil, errors.New("RGW destination is outside the owned policy pipes")
+		return nil, servicehook.Invalid(errors.New("RGW destination is outside the owned policy pipes"))
 	}
 	if g.state.removed {
 		return []SyncBucketIdentity{scope}, nil

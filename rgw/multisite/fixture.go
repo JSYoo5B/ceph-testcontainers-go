@@ -742,10 +742,10 @@ func gatewayCompatibility(secondary bool) testcontainers.ContainerCustomizer {
 	const signer, beast = "CEPH_RGW_FORWARD_V2", "CEPH_RGW_SYNC_BEAST"
 	return testcontainers.CustomizeRequestOption(func(req *testcontainers.GenericContainerRequest) error {
 		if req.Env[signer] != "" {
-			return errors.New("RGW forwarding signer is selected by the multisite build")
+			return servicehook.Invalid(errors.New("RGW forwarding signer is selected by the multisite build"))
 		}
 		if req.Env[beast] != "" {
-			return errors.New("RGW Beast request mode is selected by the multisite build")
+			return servicehook.Invalid(errors.New("RGW Beast request mode is selected by the multisite build"))
 		}
 		if req.Env == nil && (synchronousBeast || secondary && forwardV2) {
 			req.Env = make(map[string]string)
@@ -988,7 +988,7 @@ func (f *Fixture) pullPeriod(ctx context.Context, target func() (client testcont
 		return err
 	}
 	if f.realm.systemAccess() == "" || f.realm.systemSecret() == "" || url == "" {
-		return fmt.Errorf("RGW multisite system credentials are unavailable")
+		return servicehook.Invalid(errors.New("RGW multisite system credentials are unavailable"))
 	}
 	_, err = f.realm.admin(ctx, client, zone, "realm", "pull", "--url", url, "--access-key", f.realm.systemAccess(), "--secret", f.realm.systemSecret())
 	return err

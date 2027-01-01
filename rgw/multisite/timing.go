@@ -109,7 +109,7 @@ func (p TimingProfile) gatewayOptions(base, opts []testcontainers.ContainerCusto
 	return append(all, testcontainers.CustomizeRequestOption(func(req *testcontainers.GenericContainerRequest) error {
 		for name, want := range p.markers() {
 			if req.Env[name] != want {
-				return errors.New("RGW timing profile startup marker must not be replaced by a customizer")
+				return servicehook.Invalid(errors.New("RGW timing profile startup marker must not be replaced by a customizer"))
 			}
 		}
 		return nil
