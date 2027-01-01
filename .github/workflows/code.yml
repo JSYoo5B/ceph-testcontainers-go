@@ -153,9 +153,6 @@ jobs:
       matrix:
         include:
           - {name: latest patch of oldest Go, go: 1.26.x}
-          # The former name of the entry above. Branch rules require it until
-          # git_flow.py apply runs with the new one. Remove it after that.
-          - {name: oldest Go, go: 1.26.x}
           - {name: latest Go, go: 1.27.x}
     steps:
       - if: needs.changes.outputs.docs_only != 'true'

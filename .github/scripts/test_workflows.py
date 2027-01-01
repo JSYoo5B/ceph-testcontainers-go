@@ -191,7 +191,7 @@ class Rules(unittest.TestCase):
         scanned = re.findall(r"\{name: (.*?), go: (.*?)\}", jobs(code)["vulncheck"])
         self.assertEqual(newest, [dict(scanned)["latest Go"]])
         oldest = re.search(r"go-version:\n    default: '(.*)'", ACTIONS["setup-go"])[1]
-        self.assertEqual(dict(scanned), {"latest patch of oldest Go": oldest, "oldest Go": oldest, "latest Go": newest[0]})
+        self.assertEqual(dict(scanned), {"latest patch of oldest Go": oldest, "latest Go": newest[0]})
         self.assertTrue((ROOT / "go.mod").read_text().split("\ngo ", 1)[1].startswith(oldest.removesuffix("x")))
 
     def test_the_newest_go_runs_weekly_and_not_for_pull_requests(self):
