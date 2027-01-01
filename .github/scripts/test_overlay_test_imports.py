@@ -17,6 +17,7 @@ class Overlay(unittest.TestCase):
             path = overlay.write(Path("/module"), Path(directory), ["github.com/ceph/go-ceph/rbd"], ["github.com/ceph/go-ceph"])
             (place, source), = json.loads(path.read_text())["Replace"].items()
             self.assertEqual(Path(place).parent, Path("/module"))
+            self.assertEqual(list(Path(directory).glob("*.go")), [])  # a package of the module around it
             self.assertIn('import _ "github.com/ceph/go-ceph/rbd"\n', Path(source).read_text())
 
     def test_a_missing_module_is_an_error(self):

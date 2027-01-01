@@ -27,7 +27,7 @@ def write(module, output, imports, required):
     missing = [name for name in required if not any(found.startswith(name + "/") for found in imports)]
     if missing:
         raise ValueError("no test imports " + ", ".join(missing))
-    source = output / "test_imports.go"
+    source = output / "test_imports.txt"  # not .go: output can be inside a module
     source.write_text("package imports\n\n" + "".join('import _ "%s"\n' % name for name in imports))
     overlay = output / "overlay.json"
     overlay.write_text(json.dumps({"Replace": {str(module / "test_imports.go"): str(source)}}))
