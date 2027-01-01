@@ -1,5 +1,6 @@
 """The output below is cut from Discovery 53048590792, Squid 19.2.0. Reef 18.2.8
-logged the same lines in Discovery 53069562732."""
+logged the same lines in Discovery 53069562732, and Quincy 17.2.8 in Discovery
+53107246430."""
 import unittest
 
 import expected_failures as expected
@@ -54,7 +55,7 @@ class Squid(unittest.TestCase):
                     self.assertIn("retention", found["unverified"])
 
     def test_another_patch_test_or_network_mode_is_not(self):
-        for release in ("17.2.8", "18.2.7", "19.2.3", "20.2.6"):
+        for release in ("17.2.7", "17.2.9", "18.2.7", "19.2.3", "20.2.6"):
             self.assertIsNone(self.kind(release=release))
         self.assertIsNone(self.kind(name="TestRGWS3"))
         self.assertIsNone(self.kind(name=BRIDGE, network="host"))
@@ -100,6 +101,10 @@ class Squid(unittest.TestCase):
 
 class Reef(Squid):
     release, issue = "18.2.8", 1660
+
+
+class Quincy(Squid):
+    release, issue = "17.2.8", 1660
 
 
 class Entries(unittest.TestCase):
