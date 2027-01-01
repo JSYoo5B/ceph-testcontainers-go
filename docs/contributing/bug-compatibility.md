@@ -205,7 +205,8 @@ source:
 - a supported tag has sources, and each names it in its `//go:build` line;
 - no Go file names an unregistered or retired tag in its `//go:build` line;
 - the guide describes every registered tag and nothing else;
-- `make test` runs each supported tag alone and the three multisite tags together,
+- `make test` runs each supported tag as the only one that changes a package, and
+  the multisite tags in their combinations,
   and `make compile-check` vets all supported tags together;
 - `BUG_TAGS` and `ARM64_BUG_TAGS` select only supported tags that do not
   conflict.

@@ -445,13 +445,13 @@ func TestReportOrdersByColumn(t *testing.T) {
 
 // The recorded pin is the version the Code checks workflow installs, so a
 // report never claims a match against a stale pin.
-func TestCIPinnedVersionMatchesTheWorkflow(t *testing.T) {
-	workflow, err := os.ReadFile("../../../.github/workflows/code.yml")
+func TestCIPinnedVersionMatchesTheAction(t *testing.T) {
+	action, err := os.ReadFile("../../../.github/actions/golangci-lint/action.yml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(workflow), "version: v"+ciPinnedVersion+"\n") {
-		t.Fatalf("code.yml does not pin golangci-lint v%s", ciPinnedVersion)
+	if !strings.Contains(string(action), "  version:\n    default: v"+ciPinnedVersion+"\n") {
+		t.Fatalf("the golangci-lint action does not pin v%s", ciPinnedVersion)
 	}
 }
 

@@ -26,7 +26,7 @@ ACTIONS = 15368  # the GitHub Actions app, the only accepted source of a check
 PREFIX = "Git Flow / "
 
 CODE = ("Unit tests", "Race detector", "Lint", "CI scripts",
-        "Vulnerabilities (oldest Go)", "Vulnerabilities (latest Go)")
+        "Vulnerabilities (latest patch of oldest Go)", "Vulnerabilities (latest Go)")
 INTEGRATION = "Integration tests"  # of a pull request to develop
 RELEASE = "Release tests"          # of a pull request to main or support/X.Y
 REQUESTED = "Required requested CI"
@@ -169,8 +169,7 @@ def release_jobs():
     """The jobs of a pull request to main or support/X.Y, from the files here."""
     found = tests.find_tests()
     names = tests.select(["all"], found)
-    return [job["title"] for job in tests.matrix(
-        (release, tests.split(names, found, release)) for release in tests.RELEASES)]
+    return [job["title"] for job in tests.matrix(tests.plan(names, found, tests.RELEASES))]
 
 
 def checked_out_tree():

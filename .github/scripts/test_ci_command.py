@@ -382,6 +382,60 @@ class Refusal(Case):
         self.assertEqual((len(self.github.comments), self.github.statuses), (1, []))
 
 
+class FixedImage(Case):
+    """Tests that always run one Ceph release, whatever the item says."""
+
+    name = next(iter(ci.tests.FIXED))
+    release = ci.tests.FIXED[name][0]
+
+    def setUp(self):
+        super().setUp()
+        published = mock.patch.object(ci.tests, "published_releases", lambda: [self.release, "18.2.8", *ci.tests.RELEASES])
+        published.start()
+        self.addCleanup(published.stop)
+
+    def jobs(self):
+        return json.loads(self.outputs.get("jobs", "[]"))
+
+    def test_another_release_is_refused_with_the_right_one(self):
+        for command in ("/ci run %s on 19.2.8", "/ci run %s"):
+            self.assertEqual(self.say(command % self.name), [])
+            self.assertIn("always runs Ceph %s, so write `on %s`" % (self.release, self.release), self.github.comments[-1]["body"])
+
+    def test_its_own_release_runs_it_with_its_image(self):
+        item = "%s on %s" % (self.name, self.release)
+        self.assertEqual(self.say("/ci run " + item), [ci.RUN + item])
+        self.assertEqual([(job["tests"], job["release"], job["source"]) for job in self.jobs()],
+                         [(self.name, *ci.tests.FIXED[self.name])])
+        self.assertEqual(json.loads(self.outputs["statuses"]), {ci.RUN + item: [self.jobs()[0]["title"]]})
+
+    def test_wider_selections_run_it_once_and_all_wait_for_it(self):
+        self.assertEqual(len(self.say("/ci run cluster on 20.2.6 19.2.8 " + self.release)), 3)
+        titles = [job["title"] for job in self.jobs()]
+        self.assertEqual(len(titles), len(set(titles)))
+        shared = [job["title"] for job in self.jobs() if set(job["tests"].split()) & set(ci.tests.FIXED)]
+        self.assertEqual(len(shared), len(ci.tests.FIXED))
+        self.assertTrue(all(title.startswith("%s %s / " % ci.tests.FIXED[self.name]) for title in shared))
+        for planned in json.loads(self.outputs["statuses"]).values():
+            self.assertLessEqual(set(shared), set(planned))
+        self.say("/ci run rgw on 20.2.6")
+        self.assertFalse([job for job in self.jobs() if set(job["tests"].split()) & set(ci.tests.FIXED)])
+
+    def test_a_failed_control_closes_the_gate_in_either_order(self):
+        for lines in (("run cluster on 19.2.8", "require cluster on 20.2.6"),
+                      ("require cluster on 20.2.6", "run cluster on 19.2.8")):
+            for conclusion, want in (("failure", "failure"), ("success", "success")):
+                with self.subTest(lines=lines, conclusion=conclusion):
+                    statuses = self.say("\n".join("/ci " + line for line in lines))
+                    self.assertEqual(len(statuses), 2)
+                    self.github.jobs[self.run_id] = [
+                        {"name": job["title"], "conclusion": conclusion if set(job["tests"].split()) & set(ci.tests.FIXED) else "success"}
+                        for job in self.jobs()]
+                    ci.finish(7, self.github.sha, json.loads(self.outputs["statuses"]))
+                    self.assertEqual({self.github.state(status) for status in statuses}, {want})
+                    self.assertEqual(self.github.state(), want)
+
+
 class Superseded(Case):
     def test_only_runs_of_earlier_commits_of_this_pull_request_are_cancelled(self):
         def run(number, title, *names):

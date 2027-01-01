@@ -1,19 +1,26 @@
 name: Install the pinned golangci-lint
-description: Put a checksum-verified golangci-lint release on PATH, cached by version and SHA-256
+description: Put a checksum-verified golangci-lint release on PATH, restored from the cache that periodic.yml saves
+# The only place that names the version and the SHA-256 of
+# golangci-lint-<version>-linux-amd64.tar.gz, from the checksums file of the release.
 inputs:
   version:
-    description: Exact release, such as v2.15.0
-    required: true
+    default: v2.15.0
   sha256:
-    description: SHA-256 of golangci-lint-<version>-linux-amd64.tar.gz from the release's checksums file
-    required: true
+    default: 9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea
+outputs:
+  path:
+    value: ~/.cache/golangci-lint-dist
+  key:
+    value: golangci-lint-dist-${{ runner.os }}-${{ inputs.version }}-${{ inputs.sha256 }}
+  downloaded:
+    description: Whether the cache did not hold the archive
+    value: ${{ steps.install.outputs.downloaded }}
 runs:
   using: composite
   steps:
     # The key names the archive's SHA-256, and the installer checks it again,
     # so a restored archive is the pinned one or is discarded.
     - name: Restore the golangci-lint archive
-      id: restore
       uses: actions/cache/restore@v6
       with:
         path: ~/.cache/golangci-lint-dist
@@ -28,10 +35,3 @@ runs:
         python3 "$GITHUB_ACTION_PATH/../../scripts/golangci_lint_install.py"
         --version "$LINT_VERSION" --sha256 "$LINT_SHA256"
         --cache-dir "$HOME/.cache/golangci-lint-dist" --bin-dir "$RUNNER_TEMP/golangci-lint/bin"
-    - name: Save the golangci-lint archive
-      if: steps.install.outputs.downloaded == 'true'
-      continue-on-error: true
-      uses: actions/cache/save@v6
-      with:
-        path: ~/.cache/golangci-lint-dist
-        key: golangci-lint-dist-${{ runner.os }}-${{ inputs.version }}-${{ inputs.sha256 }}

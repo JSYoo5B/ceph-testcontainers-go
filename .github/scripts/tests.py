@@ -30,6 +30,7 @@ Try it locally:
 """
 import argparse
 import collections
+from concurrent.futures import ThreadPoolExecutor
 import fnmatch
 import functools
 import json
@@ -42,6 +43,8 @@ import subprocess
 import sys
 import time
 import urllib.request
+
+import expected_failures
 
 ROOT = Path(__file__).resolve().parents[2]
 INTEGRATION = "internal/integration"
@@ -66,6 +69,13 @@ BUG_TAGS = {
 }
 # Additional tags for defects of the arm64 images alone.
 ARM64_BUG_TAGS = {"20.2.0": "ceph_bug_76967", "20.2.1": "ceph_bug_76967", "20.2.2": "ceph_bug_76967"}
+
+# Tests that start one fixed Ceph image whatever the job says, and the release
+# and image source they belong to. A plan runs each of them once, there. Both
+# are the control "this Ceph has no key type option" and take their image from
+# tentacleWithoutKeyTypes in internal/integration.
+FIXED = dict.fromkeys(("TestAuthCiphersWithoutKeyTypeOption", "TestMessengerClientProfileWithoutKeyTypes"),
+                      ("20.2.3", "upstream"))
 
 SMOKE = re.compile(r"Test(ClusterLifecycle|RBDLifecycle|CephFSFilesystem|RGWS3|ManagerLifecycle|MultiCluster"
                    r"(RBDBackup|RBDSnapshotMirror|CephFSSnapshotMirrorAndBackup|RGWMultisite))")
@@ -163,6 +173,11 @@ def select_changed(paths, tests):
                      and ("MultiCluster" not in test.name or REPLICATION.search(path))]
         for test in found:
             chosen.setdefault(test.name, path)
+    # Tests of one fixed image share the helper that names it.
+    for name in [name for name in chosen if name in FIXED]:
+        for other in FIXED:
+            if other in tests and FIXED[other] == FIXED[name]:
+                chosen.setdefault(other, chosen[name])
     return chosen
 
 
@@ -191,6 +206,22 @@ def split(names, tests, release, network="", source="pruned", runner=RUNNER):
 
 def release_name(release, source):
     return release + ("" if source == "pruned" else " " + source)
+
+
+def homes(names, releases, source="pruned"):
+    """{(release, source): [test]}: every test on each of the releases, but a
+    test with a fixed image once, where it belongs."""
+    places = {(release, source): [name for name in names if name not in FIXED] for release in releases}
+    for name in names:
+        if name in FIXED:
+            places.setdefault(FIXED[name], []).append(name)
+    return {place: members for place, members in places.items() if members}
+
+
+def plan(names, tests, releases, network="", source="pruned", runner=RUNNER):
+    """The (group, jobs) pairs of a run, one group for each release."""
+    return [(release_name(*place), split(members, tests, place[0], network, place[1], runner))
+            for place, members in homes(names, releases, source).items()]
 
 
 def matrix(groups):
@@ -290,6 +321,20 @@ def pull(image, attempts=4):
     raise PreparationError("cannot pull " + image)
 
 
+def pull_all(images):
+    """Pull at the same time, and name every image that could not be pulled."""
+    def problem(image):
+        try:
+            pull(image)
+        except PreparationError as error:
+            return str(error)
+        return None
+    with ThreadPoolExecutor(len(images)) as pool:
+        problems = [found for found in pool.map(problem, images) if found]
+    if problems:
+        raise PreparationError("; ".join(dict.fromkeys(problems)))
+
+
 def check_release(image, release):
     """The image under the tag holds that release."""
     command = ["docker", "run", "--rm", "--entrypoint", "ceph", image, "--version"]
@@ -315,7 +360,8 @@ def leftovers(before, seconds=60):
 
 
 def go_test(names, tests, tags, environment, evidence=None):
-    """Run go test, print its usual output, return {test: record} and the exit code.
+    """Run go test, print its usual output, return {test: record}, the exit code and
+    how each package ended.
     evidence is the directory that keeps what failed tests saved."""
     packages = sorted({tests[name].package for name in names})
     command = ["go", "test", "-json", "-count=1", "-p=1", "-timeout=" + GO_TIMEOUT,
@@ -325,7 +371,7 @@ def go_test(names, tests, tags, environment, evidence=None):
     command += packages
     print("+", " ".join(command), flush=True)
     records = {name: {"result": "missing", "seconds": 0, "output": [], "skipped": []} for name in names}
-    said = {}
+    said, ended = {}, {}
     with subprocess.Popen(command, cwd=ROOT, env=environment, stdout=subprocess.PIPE, text=True,
                           encoding="utf-8", errors="replace") as process:
         for line in process.stdout:
@@ -336,6 +382,8 @@ def go_test(names, tests, tags, environment, evidence=None):
                 continue
             print(event.get("Output", ""), end="", flush=True)
             name = event.get("Test", "").split("/")[0]
+            if not name and event["Action"] in ("pass", "fail", "skip"):
+                ended[event.get("Package", "")] = event["Action"]
             if name not in records:
                 continue
             if event["Action"] == "output":
@@ -347,7 +395,7 @@ def go_test(names, tests, tags, environment, evidence=None):
                 records[name]["skipped"].append("%s: %s" % (event["Test"], reason[-1] if reason else "no reason"))
             if event["Test"] == name and event["Action"] in ("pass", "fail", "skip"):
                 records[name].update(result=event["Action"], seconds=round(event["Elapsed"]))
-    return records, process.returncode
+    return records, process.returncode, ended
 
 
 def bug_tags(release, machine):
@@ -366,8 +414,7 @@ def run(entry, tests, output=None):
     try:
         ryuk = ryuk_image()
         print("Preparing Ryuk:", ryuk, flush=True)
-        for image in [ryuk, *sorted(set(images.values())), *helper_images()]:
-            pull(image)
+        pull_all([ryuk, *sorted(set(images.values())), *helper_images()])
         check_release(images["CEPH_TEST_ESSENTIAL_IMAGE"], release)
     except PreparationError as error:
         reason = str(error)
@@ -379,15 +426,24 @@ def run(entry, tests, output=None):
     if entry["network"]:
         environment["CEPH_TEST_NETWORK"] = entry["network"]
     before = docker_resources()
-    records, code = go_test(names, tests, bug_tags(release, platform.machine()), environment, evidence)
-    problems = []
+    records, code, ended = go_test(names, tests, bug_tags(release, platform.machine()), environment, evidence)
+    if entry.get("discovery"):
+        for name, record in records.items():
+            found = expected_failures.classify(name, record, release, entry["network"])
+            if found:
+                record["classification"] = found
+    problems, explained = [], set()
     for name, record in sorted(records.items()):
-        if record["result"] == "missing":
+        if expected(record):
+            explained.add(tests[name].package)
+        elif record["result"] == "missing":
             problems.append(name + " did not finish")
         elif record["result"] == "fail":
             reaper = any("reaper: new reaper:" in line for line in record["output"])
             problems.append(name + (" failed during Ryuk startup" if reaper else " failed"))
-    if code and not problems:
+    if explained and not problems:
+        problems += unexplained(code, ended, {tests[name].package for name in names}, explained)
+    elif code and not problems:
         problems.append("go test exited with %d" % code)
     # On a desk a missing kernel module is a fact, and other work looks like a leftover.
     if os.environ.get("CI"):
@@ -398,13 +454,41 @@ def run(entry, tests, output=None):
     return problems
 
 
+def unexplained(code, ended, packages, explained):
+    """What expected failures do not explain. Every package of the job must report
+    its end, and only those with an expected failure may fail."""
+    ends = {package: [end for path, end in ended.items() if path.endswith(package.removeprefix("."))] for package in packages}
+    lost = ["go test did not report the end of " + package for package, end in sorted(ends.items()) if not end]
+    failing = {package for package, end in ends.items() if "fail" in end}
+    if lost or (code == 1 and failing == explained and list(ended.values()).count("fail") == len(explained)):
+        return lost
+    return ["go test exited with %d" % code]
+
+
+def expected(record):
+    """Whether Discovery recognised this failure as a documented one."""
+    return record.get("classification", {}).get("class") == "expected failure"
+
+
 def report(entry, records, problems, output):
     """Save the Go test records and describe failures in the annotations and summary."""
     if output:
-        kept = {name: {"result": record["result"], "seconds": record["seconds"]} for name, record in records.items()}
-        Path(output).write_text(json.dumps({**entry, "results": kept}, indent=1) + "\n", encoding="utf-8")
+        kept = {name: {key: record[key] for key in ("result", "seconds", "classification") if key in record}
+                for name, record in records.items()}
+        saved = {**entry, "attempt": int(os.environ.get("GITHUB_RUN_ATTEMPT", 1)), "results": kept}
+        Path(output).write_text(json.dumps(saved, indent=1) + "\n", encoding="utf-8")
     heading = release_name(entry["release"], entry["source"]) + " " + entry["name"]
-    lines = ["### %s: %s" % (heading, "failed" if problems else "passed"), ""]
+    known = {name: record["classification"] for name, record in sorted(records.items()) if "classification" in record}
+    count = sum(1 for record in records.values() if expected(record))
+    verdict = ("failed" if problems else "passed") + (", %d expected to fail" % count if count else "")
+    lines = ["### %s: %s" % (heading, verdict), ""]
+    for name, found in known.items():
+        if found["class"] == "expected failure":
+            lines.append("- XFAIL %s (%s network), [known issue](%s): %s. Not verified: %s."
+                         % (name, found["network"], found["issue"], found["reason"], found["unverified"]))
+        else:
+            lines.append("- XPASS %s (%s network) passed although a [known issue](%s) says that %s. "
+                         "Review its entry in expected_failures.py." % (name, found["network"], found["issue"], found["reason"]))
     lines += ["- " + problem for problem in problems]
     lines += ["- skipped " + skip for record in records.values() for skip in record["skipped"] if NOT_APPLICABLE in skip]
     for name, record in sorted(records.items()):
@@ -417,6 +501,10 @@ def report(entry, records, problems, output):
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
             summary.write("\n".join(lines) + "\n")
+    for name, found in known.items():
+        text = "%s: %s (%s)" % (name, found["class"], found["issue"])
+        level = "notice" if found["class"] == "expected failure" else "warning"
+        print(("::" + level + " title=%s::%s" if os.environ.get("CI") else "%s: %s") % (heading, text), flush=True)
     for problem in problems:
         print(("::error title=%s::%s" if os.environ.get("CI") else "%s: %s") % (heading, problem), flush=True)
 
@@ -456,6 +544,10 @@ def main(argv=None):
                            help="one network mode; without it a test runs in each of its modes")
         if command == "plan":
             child.add_argument("--runner", default=RUNNER)
+            child.add_argument("--also", nargs=2, action="append", default=[], metavar=("TEST", "RELEASE"),
+                               help="one more test, on a release of its own")
+            child.add_argument("--discovery", action="store_true",
+                               help="tell the failures in expected_failures.py from new ones")
     args = parser.parse_args(argv)
     tests = find_tests()
     if args.command == "job":
@@ -473,11 +565,20 @@ def main(argv=None):
     if args.command == "run":
         if not chosen:
             parser.error("name the tests to run")
-        failed = [run(job(chosen, "%d tests" % len(chosen), release, args.network, args.source), tests) for release in releases]
+        places = homes(chosen, releases, args.source)
+        for name in chosen:
+            if name in FIXED:
+                print("%s always runs Ceph %s" % (name, release_name(*FIXED[name])), flush=True)
+        failed = [run(job(names, "%d tests" % len(names), release, args.network, source), tests)
+                  for (release, source), names in places.items()]
         return 1 if any(failed) else 0
-    write_output("jobs", json.dumps(matrix(
-        (release_name(release, args.source), split(chosen, tests, release, args.network, args.source, args.runner))
-        for release in releases)))
+    groups = plan(chosen, tests, releases, args.network, args.source, args.runner)
+    for word, release in args.also:
+        groups += plan(select([word], tests), tests, [release], args.network, args.source, args.runner)
+    entries = matrix(groups)
+    if args.discovery:
+        entries = [{**entry, "discovery": True} for entry in entries]
+    write_output("jobs", json.dumps(entries))
     return 0
 
 

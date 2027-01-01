@@ -12,6 +12,7 @@ import git_flow
 import tests
 
 ROOT = Path(__file__).resolve().parents[2]
+ACTIONS = {path.parent.name: path.read_text(encoding="utf-8") for path in sorted((ROOT / ".github/actions").glob("*/action.yml"))}
 WORKFLOWS = {path.name: path.read_text(encoding="utf-8") for path in sorted((ROOT / ".github/workflows").glob("*.yml"))}
 
 
@@ -41,6 +42,26 @@ def run_plan(**inputs):
             env.pop("DISCOVERY_LIMIT", None)
         result = subprocess.run(["bash", "-e", "-c", script], cwd=ROOT, env=env, text=True, capture_output=True)
         return result, dict(line.rstrip("\n").split("=", 1) for line in output)
+
+
+def steps(text):
+    """The steps of a workflow or action, each with its lines."""
+    return re.split(r"^ +- (?=\w+:)", text, flags=re.MULTILINE)[1:]
+
+
+def cache_keys(kind, text):
+    """The keys that the steps of a file restore or save. An output of a local
+    action is replaced by its value, so that both sides read the same."""
+    used = {found[1]: name[1] for step in steps(text)
+            if (found := re.search(r"\bid: (\S+)", step)) and (name := re.search(r"uses: \./\.github/actions/(\S+)", step))}
+
+    def resolve(reference):
+        action = ACTIONS.get(used.get(reference[1]), "")
+        value = re.search(r"^  %s:\n(?:    (?!value).*\n)*    value: (.*)" % re.escape(reference[2]), action, re.MULTILINE)
+        return value[1] if value else reference[0]
+
+    return {re.sub(r"\$\{\{ steps\.([\w-]+)\.outputs\.([\w-]+) \}\}", resolve, re.search(r"^ +key: (.*)", step, re.MULTILINE)[1])
+            for step in steps(text) if "uses: actions/cache/%s@" % kind in step}
 
 
 class Rules(unittest.TestCase):
@@ -91,8 +112,10 @@ class Rules(unittest.TestCase):
                 self.assertEqual(outputs["max_parallel"], expected)
                 matrix = json.loads(outputs["jobs"])
                 self.assertEqual({name for job in matrix for name in job["tests"].split()}, set(tests.select([selection], found)))
-                self.assertEqual({(j["release"], j["source"], j["runner"], j["network"]) for j in matrix},
+                self.assertEqual({(j["release"], j["source"], j["runner"], j["network"]) for j in matrix
+                                  if not set(j["tests"].split()) <= set(tests.FIXED)},
                                  {("18.2.8", "upstream", "ubuntu-24.04-arm", network)})
+                self.assertEqual({j.get("discovery", False) for j in matrix}, {flag == "true"})
         for limit in ("", "0", "11", "1.5", "four", "04", "4\n5"):
             with self.subTest(limit=limit):
                 result, outputs = dispatch(limit)
@@ -145,6 +168,31 @@ class Rules(unittest.TestCase):
                       " && '%s' || '%s' }}\n" % (git_flow.RELEASE, git_flow.INTEGRATION), WORKFLOWS["tests.yml"])
         self.assertIn("pull_request:*)       plan all --release all ;;", WORKFLOWS["tests.yml"])
 
+    def test_the_weekly_run_uses_the_build_that_only_arm64_needs(self):
+        result, outputs = run_plan(EVENT="schedule", BASE="", DISCOVERY="")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        matrix = json.loads(outputs["jobs"])
+        self.assertEqual({job["runner"] for job in matrix}, {"ubuntu-24.04-arm"})
+        self.assertFalse([job for job in matrix if job.get("discovery")])
+        release = {job["release"] for job in matrix if "TestMultiClusterRBDSnapshotMirror" in job["tests"].split()} - {tests.RELEASES[0]}
+        self.assertEqual(len(release), 1)
+        self.assertEqual(tests.bug_tags(release.pop(), "aarch64"), "ceph_bug_76967")
+
+    def test_the_newest_go_is_one_version(self):
+        code = WORKFLOWS["code.yml"]
+        newest = re.findall(r"^ +go-version: ([\d.x]+)$", jobs(code)["newest"], re.MULTILINE)
+        scanned = re.findall(r"\{name: (.*?), go: (.*?)\}", jobs(code)["vulncheck"])
+        self.assertEqual(newest, [dict(scanned)["latest Go"]])
+        oldest = re.search(r"go-version:\n    default: '(.*)'", ACTIONS["setup-go"])[1]
+        self.assertEqual(dict(scanned), {"latest patch of oldest Go": oldest, "oldest Go": oldest, "latest Go": newest[0]})
+        self.assertTrue((ROOT / "go.mod").read_text().split("\ngo ", 1)[1].startswith(oldest.removesuffix("x")))
+
+    def test_the_newest_go_runs_weekly_and_not_for_pull_requests(self):
+        job = jobs(WORKFLOWS["code.yml"])["newest"]
+        self.assertIn("    if: github.event_name != 'pull_request'\n", job)
+        self.assertIn("      - run: make vet\n", job)
+        self.assertIn("go test -mod=readonly -short ./...\n", job)
+
     def test_names_are_plain(self):
         # GitHub shows "workflow / job". Every job has a name, and it does not
         # repeat the workflow. The one exception is the check that branch rules
@@ -164,6 +212,15 @@ class Rules(unittest.TestCase):
                 self.assertEqual("actions/cache/save" in text, name == "periodic.yml")
                 self.assertNotRegex(text, r"actions/cache@|cache: true")
                 self.assertLessEqual(set(re.findall(r"cache-mode: (.*)", text)), {"read"})
+        for name, text in ACTIONS.items():
+            with self.subTest(name):
+                self.assertNotRegex(text, r"actions/cache/save|actions/cache@|cache: true")
+
+    def test_every_restored_cache_is_saved_by_a_workflow(self):
+        saved = set().union(*(cache_keys("save", text) for text in WORKFLOWS.values()))
+        restored = {(name, key) for name, text in {**WORKFLOWS, **ACTIONS}.items() for key in cache_keys("restore", text)}
+        self.assertEqual(len(restored), 2)
+        self.assertEqual({(name, key) for name, key in restored if key not in saved}, set())
 
     def test_edits_and_deletions_republish_without_running_the_comment(self):
         workflow = WORKFLOWS["ci-command.yml"]

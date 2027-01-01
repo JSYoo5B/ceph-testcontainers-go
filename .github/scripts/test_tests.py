@@ -9,6 +9,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -77,6 +78,62 @@ class Selection(unittest.TestCase):
 
     def test_replication_code_also_runs_tests_of_two_clusters(self):
         self.assertEqual(self.changed("rgw/multisite/x.go"), self.area("rgw") | self.smoke())
+
+
+class Fixed(unittest.TestCase):
+    """Tests that start one fixed Ceph image whatever the job says."""
+
+    def setUp(self):
+        self.tests = tests.find_tests()
+
+    def planned(self, *arguments):
+        with mock.patch.object(tests, "write_output") as write:
+            tests.main(["plan", *arguments])
+        return json.loads(write.call_args[0][1])
+
+    def places(self, jobs, name):
+        return [(job["release"], job["source"]) for job in jobs if name in job["tests"].split()]
+
+    def test_the_declaration_matches_the_image_in_the_source(self):
+        package = tests.ROOT / tests.INTEGRATION
+        text = {path: path.read_text(encoding="utf-8") for path in package.glob("*_test.go")}
+        images = [found for body in text.values() for found in re.findall(r'^const tentacleWithoutKeyTypes = "(.*)"$', body, re.MULTILINE)]
+        self.assertEqual(images, [tests.image_environment(*place)["CEPH_TEST_ESSENTIAL_IMAGE"] for place in set(tests.FIXED.values())])
+        users = {name for body in text.values()
+                 for name, code in re.findall(r"^func (Test\w+)\(.*?\{\n(.*?)^\}", body, re.MULTILINE | re.DOTALL)
+                 if "tentacleWithoutKeyTypes" in code}
+        self.assertEqual(users, set(tests.FIXED))
+
+    def test_a_plan_has_each_of_them_once_where_it_belongs(self):
+        for arguments in (["all", "--release", "all"], ["cluster"], [*tests.FIXED, "--release", "19.2.8", "--release", "20.2.3"],
+                          ["all", "--release", "20.2.3", "--source", "upstream"]):
+            jobs = self.planned(*arguments)
+            self.assertEqual(len({job["title"] for job in jobs}), len(jobs))
+            for name, place in tests.FIXED.items():
+                with self.subTest(arguments, name=name):
+                    self.assertEqual(self.places(jobs, name), [place])
+        self.assertEqual(len(self.places(self.planned("all", "--release", "all"), "TestRGWS3")), len(tests.RELEASES))
+
+    def test_a_change_of_one_or_of_its_helper_runs_them_with_the_default_plan(self):
+        paths = [self.tests[name].path for name in tests.FIXED]
+        paths.append(tests.INTEGRATION + "/cluster_client_auth_ciphers_integration_helpers_test.go")
+        for path in paths:
+            with self.subTest(path), mock.patch.object(tests, "changed_paths", return_value=[path]):
+                jobs = self.planned("--changed", "base", "--network", "default")
+                for name, place in tests.FIXED.items():
+                    self.assertEqual(self.places(jobs, name), [place])
+
+    def test_a_local_run_says_which_release_it_uses(self):
+        name, printed = next(iter(tests.FIXED)), io.StringIO()
+        with mock.patch.object(tests, "run", return_value=[]) as run, contextlib.redirect_stdout(printed):
+            tests.main(["run", name, "--release", "19.2.8"])
+        self.assertEqual([(call[0][0]["release"], call[0][0]["source"]) for call in run.call_args_list], [tests.FIXED[name]])
+        self.assertIn(name + " always runs Ceph 20.2.3 upstream", printed.getvalue())
+
+    def test_one_more_test_can_have_a_release_of_its_own(self):
+        jobs = self.planned("TestRGWS3", "--also", "TestRBDLifecycle", "20.2.2", "--runner", "arm")
+        self.assertEqual([(job["tests"], job["release"], job["runner"]) for job in jobs],
+                         [("TestRGWS3", tests.RELEASES[0], "arm"), ("TestRBDLifecycle", "20.2.2", "arm")])
 
 
 class Jobs(unittest.TestCase):
@@ -155,10 +212,20 @@ class BugTags(unittest.TestCase):
 
     def test_local_checks_exercise_each_supported_tag(self):
         commands = subprocess.check_output(["make", "-n", "test", "compile-check"], cwd=tests.ROOT, text=True, timeout=30)
-        builds = [set(tags.split(",")) for tags in re.findall(r"\bgo test .*?-tags=(\S+)", commands)]
-        for tag in self.supported:
-            self.assertIn({tag}, builds)
-        self.assertIn({"ceph_bug_63373", "ceph_bug_74579", "ceph_bug_79803"}, builds)
+        # What a build tests is the tags that change the package, so one build can hold several of them.
+        builds = {}
+        for tags, packages in re.findall(r"\bgo test .*?-tags=(\S+) (.*)", commands):
+            for package in packages.split():
+                changing = {tag for tag in tags.split(",")
+                            if any(str(Path(source).parent) == str(Path(package)) for source in self.supported[tag]["sources"])}
+                builds.setdefault(package, []).append(changing)
+        for tag, package in {"ceph_bug_55304": "./ceph/", "ceph_bug_68853": "./cephfs/mirror/", "ceph_bug_72380": "./internal/integration/",
+                             "ceph_bug_76967": "./rbd/mirror/", "ceph_bug_63373": "./rgw/multisite/",
+                             "ceph_bug_74579": "./rgw/multisite/", "ceph_bug_79803": "./rgw/multisite/"}.items():
+            self.assertIn({tag}, builds[package])
+        self.assertEqual(set(self.supported), {tag for built in builds.values() for tags in built for tag in tags})
+        for together in ({"ceph_bug_74579", "ceph_bug_79803"}, {"ceph_bug_63373", "ceph_bug_74579", "ceph_bug_79803"}):
+            self.assertIn(together, builds["./rgw/multisite/"])
         checked = [set(tags.split(",")) for tags in re.findall(r"\bgo vet .*?-tags=(\S+)", commands)]
         self.assertIn(set(self.supported), checked)
 
@@ -198,7 +265,7 @@ class Running(unittest.TestCase):
     config = 'const ReaperDefaultImage = "' + ryuk + '"\n'
 
     def run_job(self, events, code=0, left="", version="20.2.6", source="pruned", config=config, fail_pull="",
-                release="20.2.6"):
+                release="20.2.6", discovery=False, classify=None):
         root = self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         (root / "events").write_text("\n".join(json.dumps(event) for event in events) + "\n")
         (root / "left").write_text(left)
@@ -215,7 +282,7 @@ esac""" % code, "docker": """
 case "$1 $2" in
   "pull --quiet")
     echo "$3" >> "$FAKE_DIR/pulls"
-    if [ "$3" = "$FAIL_PULL" ]; then exit 1; fi ;;
+    case "|$FAIL_PULL|" in *"|$3|"*) exit 1 ;; esac ;;
   "run --rm") echo "ceph version %s (abc) tentacle (stable)" ;;
   "container ls") if [ -e "$FAKE_DIR/args" ]; then cat "$FAKE_DIR/left"; fi ;;
 esac""" % version}
@@ -230,7 +297,11 @@ esac""" % version}
         with mock.patch.dict(os.environ, environment), contextlib.redirect_stdout(printed), \
                 mock.patch.object(tests.time, "sleep"), \
                 mock.patch.object(tests, "leftovers", lambda before: leftovers(before, seconds=0)):
-            problems = tests.run(tests.job(found, "x", release, "default", source), found, output)
+            entry = tests.job(found, "x", release, "default", source)
+            if discovery:
+                entry["discovery"] = True
+            with mock.patch.object(tests.expected_failures, "classify", classify or tests.expected_failures.classify):
+                problems = tests.run(entry, found, output)
         return (problems, json.loads(output.read_text())["results"], (root / "args").read_text(),
                 summary.read_text(), printed.getvalue())
 
@@ -313,6 +384,17 @@ if [ "$1" = run ]; then echo "exec format error" >&2; exit 125; fi
         self.assertIn("cannot pull " + self.ryuk, artifact["preparation_error"])
         self.assertIn("go test did not run", (self.root / "summary.md").read_text())
 
+    def test_every_image_that_cannot_be_pulled_is_named(self):
+        with self.assertRaisesRegex(SystemExit, "cannot pull ghcr.io/.*cephfs:official-20.2.6; cannot pull ghcr.io/.*rgw:official-20.2.6"):
+            self.run_job([], fail_pull="ghcr.io/jsyoo5b/ceph-testcontainers-cephfs:official-20.2.6|ghcr.io/jsyoo5b/ceph-testcontainers-rgw:official-20.2.6")
+        pulls = (self.root / "pulls").read_text().splitlines()
+        self.assertEqual(sorted({pulls.count(image) for image in pulls}), [1, 4])
+
+    def test_images_are_pulled_at_the_same_time(self):
+        both = threading.Barrier(2, timeout=10)  # one pull after another would never meet
+        with mock.patch.object(tests, "pull", lambda image: both.wait()):
+            tests.pull_all(["a", "b"])
+
     def test_reaper_start_failure_after_pull_keeps_the_real_results(self):
         problems, results, _, summary, _ = self.run_job([
             self.event("output", "TestA", Output="    x_test.go:3: reaper: new reaper: run container: error\n"),
@@ -360,6 +442,59 @@ if [ "$1" = run ]; then echo "exec format error" >&2; exit 125; fi
     def test_a_leftover_container_is_a_problem(self):
         passed = [self.event("pass", name, Elapsed=2) for name in ("TestA", "TestB")]
         self.assertEqual(self.run_job(passed, left="abc\n")[0], ["left behind: container abc"])
+
+    def discover(self, events, code=1, left="", known=("TestA",), **options):
+        """Run a Discovery job in which the failure or pass of these tests is documented."""
+        def classify(name, record, release, network):
+            kind = {"fail": "expected failure", "pass": "unexpected pass"}.get(record["result"])
+            return {"class": kind, "issue": "https://issue/1", "network": "host", "reason": "the reason",
+                    "unverified": "the rest"} if name in known and kind else None
+        return self.run_job(events, code, left, discovery=True, classify=classify, **options)
+
+    def test_discovery_reports_an_expected_failure_without_failing(self):
+        problems, results, _, summary, printed = self.discover([
+            self.event("fail", "TestA", Elapsed=2), self.event("pass", "TestB", Elapsed=2), self.package("fail")])
+        self.assertEqual(problems, [])
+        self.assertEqual(results["TestA"]["result"], "fail")  # the raw result stays
+        self.assertEqual(results["TestA"]["classification"]["issue"], "https://issue/1")
+        self.assertNotIn("classification", results["TestB"])
+        self.assertIn("### 20.2.6 x: passed, 1 expected to fail", summary)
+        self.assertIn("XFAIL TestA (host network), [known issue](https://issue/1): the reason. Not verified: the rest.", summary)
+        self.assertIn("<details><summary>TestA</summary>", summary)
+        self.assertIn("::notice title=20.2.6 x::TestA: expected failure", printed)
+        self.assertNotIn("::error", printed)
+
+    def test_an_expected_failure_hides_no_other_problem(self):
+        known, passed = self.event("fail", "TestA", Elapsed=2), self.event("pass", "TestB", Elapsed=2)
+        for events, options, problem in (
+                ([known, self.event("fail", "TestB", Elapsed=2)], {}, "TestB failed"),
+                ([known], {}, "TestB did not finish"),
+                ([known, passed, self.package("fail")], {"left": "abc\n"}, "left behind: container abc"),
+                ([known, passed, self.package("fail"), self.package("fail", "m/other")], {}, "go test exited with 1"),
+                ([known, passed, self.package("fail")], {"code": 2}, "go test exited with 2"),
+                ([known, passed, self.package("fail")], {"code": 0}, "go test exited with 0"),
+                ([known, passed], {}, "go test did not report the end of ./internal/integration"),
+                ([known, passed, self.package("fail", "m/other")], {}, "go test did not report the end of ./internal/integration"),
+                ([known, passed, self.package("pass")], {}, "go test exited with 1")):
+            with self.subTest(problem):
+                self.assertEqual(self.discover(events, **options)[0], [problem])
+
+    def test_discovery_shows_an_unexpected_pass(self):
+        problems, results, _, summary, printed = self.discover(
+            [self.event("pass", name, Elapsed=2) for name in ("TestA", "TestB")], code=0)
+        self.assertEqual(problems, [])
+        self.assertEqual(results["TestA"]["classification"]["class"], "unexpected pass")
+        self.assertIn("XPASS TestA", summary)
+        self.assertIn("::warning title=20.2.6 x::TestA: unexpected pass", printed)
+
+    def test_only_discovery_expects_failures(self):
+        refuse = mock.Mock(side_effect=AssertionError("not Discovery"))
+        events = [self.event("fail", "TestA", Elapsed=2), self.event("pass", "TestB", Elapsed=2), self.package("fail")]
+        self.assertEqual(self.run_job(events, code=1, classify=refuse)[0], ["TestA failed"])
+
+    @staticmethod
+    def package(action, name="m/internal/integration"):
+        return {"Action": action, "Package": name, "Elapsed": 2}
 
     def test_an_image_of_another_release_stops_the_job(self):
         with self.assertRaisesRegex(SystemExit, "does not hold Ceph 20.2.6"):

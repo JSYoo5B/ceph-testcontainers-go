@@ -57,8 +57,8 @@ The checks without Docker need:
   `CGO_ENABLED=1`, and every other target builds with `CGO_ENABLED=0`.
 - Python 3.11 or later for `.github/scripts`. The desktop scripts support Python 3.9.
 - [golangci-lint](https://golangci-lint.run/) v2, at the version that the
-  Code checks workflow pins (`.github/workflows/code.yml`, also named in the
-  Makefile's `lint` comment).
+  `golangci-lint` action pins (`.github/actions/golangci-lint/action.yml`, also
+  named in the Makefile's `lint` comment).
 
 Integration tests also need:
 
@@ -120,7 +120,7 @@ make race           # unit tests under the race detector
 make vet
 make compile-check  # test-only-code and test-double checks, the bug compatibility builds and the walkthroughs without cgo
 make lint           # golangci-lint
-make python         # tests of the CI and desktop scripts
+make python         # links between the documents, tests of the CI and desktop scripts
 make actionlint     # syntax of the workflows
 ```
 
@@ -1005,7 +1005,7 @@ it writes nothing and names the rows, and `regenerate` followed by a separate
 The Structural review evidence workflow publishes a combined type/lint report and updates one PR comment;
 see [Structural review](structural-review.md) for scope, exclusions and delivery.
 For a local report-only comparison, use `internal/tools/lintcalibration` with the
-golangci-lint executable that Code checks pins. Build the command once, collect
+golangci-lint release that CI pins. Build the command once, collect
 both snapshots with the same binary and package patterns, and keep the output
 outside the source tree:
 

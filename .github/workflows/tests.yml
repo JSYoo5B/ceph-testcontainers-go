@@ -5,7 +5,8 @@ run-name: ${{ inputs.discovery && format('Discovery {0} ({1}, {2})', inputs.rele
 #
 #   pull request to develop          what the change needs, on the default release
 #   pull request to main, support/*  every test, network mode and supported release
-#   weekly                           a few tests on ARM64
+#   weekly                           a few tests on ARM64, and one on a release
+#                                    that needs a compatibility build there
 #   manual                           any selection
 #
 # To see what a pull request runs and why:
@@ -96,6 +97,7 @@ jobs:
           set -f  # test name patterns are not file names
           plan() { python3 .github/scripts/tests.py plan "$@"; }
           max_parallel=32
+          discovery=
           if [[ "$DISCOVERY" == true ]]; then
             max_parallel=${DISCOVERY_LIMIT-10}
             if [[ ! "$max_parallel" =~ ^([1-9]|10)$ ]]; then
@@ -108,12 +110,16 @@ jobs:
             fi
             TESTS=all
             NETWORK=
+            discovery=--discovery
           fi
           case "$EVENT:$BASE" in
             pull_request:develop) plan --changed HEAD^1 --network default ;;
             pull_request:*)       plan all --release all ;;
-            schedule:*)           plan smoke 'TestClock*' 'TestNetwork*' 'TestPool*' --network default --runner ubuntu-24.04-arm ;;
-            *)                    plan $TESTS --release "$RELEASE" ${NETWORK:+--network "$NETWORK"} --source "$SOURCE" --runner "$RUNNER_LABEL" ;;
+            # 20.2.1 uses ceph_bug_76967, which only ARM64 needs.
+            schedule:*)           plan smoke 'TestClock*' 'TestNetwork*' 'TestPool*' --network default --runner ubuntu-24.04-arm \
+                                    --also TestMultiClusterRBDSnapshotMirror 20.2.1 ;;
+            *)                    plan $TESTS --release "$RELEASE" ${NETWORK:+--network "$NETWORK"} --source "$SOURCE" \
+                                    --runner "$RUNNER_LABEL" ${discovery:+"$discovery"} ;;
           esac
           echo "max_parallel=$max_parallel" >> "$GITHUB_OUTPUT"
 

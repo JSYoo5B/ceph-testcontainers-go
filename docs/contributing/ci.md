@@ -16,10 +16,10 @@ Tests are found by file name and chosen by topic or test name. One script,
 
 | Workflow | File | Runs |
 | --- | --- | --- |
-| Code checks | `code.yml` | Everything that needs no Docker, for every pull request and weekly |
+| Code checks | `code.yml` | Everything that needs no Docker, for every pull request. Weekly, the vulnerability scan and the newest Go |
 | Tests | `tests.yml` | Integration tests for every pull request, a weekly ARM64 sample, and any selection by hand |
 | CI command | `ci-command.yml` | Tests that a `/ci` comment names |
-| Periodic | `periodic.yml` | A few hours a day of the tests and Ceph patches that ran least |
+| Periodic | `periodic.yml` | A few hours a day: failures again, the supported releases, and the patches that ran least |
 | Structural review | `structural-*.yml` | A report on code structure that blocks nothing |
 
 None of these workflows runs after a merge. The pull request has tested the
@@ -60,7 +60,8 @@ A new push cancels the runs of the previous commit.
 ### Documentation-only changes
 
 A pull request to `develop` that changes only `*.md` files and `LICENSE` runs
-Unit tests and CI scripts, which read some documents, and no integration test.
+Unit tests and CI scripts, which read some documents and check
+[their links](documentation.md#reviewing-a-change), and no integration test.
 The other required checks report success without doing any work.
 
 ## Asking for more tests
@@ -83,6 +84,10 @@ backtick or tilde fences are examples and do not run.
   Patterns also reach manual tests, such as those that need kernel modules.
 - `on` takes any published Ceph patch, several of them, or `all` for the
   supported releases. Without it the default release runs.
+- Tests with a [fixed release](#tests-with-a-fixed-release) run only there. Naming
+  them alone on another release is refused, with the right release in the reply. A
+  wider selection includes them. They run once for the whole comment, and every
+  selection that includes them waits for their result.
 - A mistake in any command rejects the whole comment, with the reason in a
   reply. Every item you drop must be required at that point, including its
   release. You can still drop an item after its test has been deleted.
@@ -141,7 +146,7 @@ python3 .github/scripts/tests.py run TestRGWS3 --release 19.2.8
 | `TestX did not finish` | The process ended first: a panic, a timeout or a cancelled job. |
 | `left behind: container ...` | The tests passed, but something was still there a minute later. |
 | `skipped TestX: ...` | The runner lacks something, such as a kernel module. |
-| `Image preparation failed, go test did not run` | Check the image reference and the preparation log. A `cannot pull` error means all four pull attempts failed. |
+| `Image preparation failed, go test did not run` | Check the image reference and the preparation log. A `cannot pull` error names every image for which all four attempts failed. |
 
 Run a failed job again only to learn whether the failure repeats. A test that
 passes on the second attempt is flaky and needs an issue.
@@ -149,7 +154,7 @@ passes on the second attempt is flaky and needs an issue.
 ### Failure archives
 
 Each job saves an artifact with its own name, such as `20.2.6 rgw sync`.
-It holds `results.json` with the result and time of every test.
+It holds `results.json` with the result and time of every test, and the [classification](#expected-failures) that Discovery adds.
 If image preparation stops the job, `results.json` contains a `preparation_error` and an empty `results` object so Periodic counts no tests as run.
 A failed test that archives its cluster (`finalize.TerminateOnCleanup` with `Archive`) also leaves
 its files in a directory below `_artifacts/`.
@@ -188,6 +193,14 @@ Each job prints and checks the version that the image reports.
 A test whose subject is missing from older patches starts with
 `harness.NeedsCeph`, which names the first patch that has it.
 
+### Tests with a fixed release
+
+`FIXED` in `tests.py` lists the tests that start one Ceph image whatever the job
+says, with its release and source. They are controls for a Ceph without some
+feature, now the key type option that 20.2.3 lacks. Every plan runs each of them
+once, in a group of its own such as `20.2.3 upstream`, however many releases it
+covers, and Periodic counts them in that cell only.
+
 ### Network modes
 
 A test that can run on the Docker bridge and on the host network declares the
@@ -213,11 +226,13 @@ mode.
 
 For each release, `tests.py` builds the tests with the tags in `BUG_TAGS`, if any.
 On an arm64 runner it adds those in `ARM64_BUG_TAGS`, for defects that only the arm64 images carry.
+The weekly ARM64 run includes one RBD mirror test on 20.2.1, which needs such a build.
 For `/ci`, the default branch plans jobs with release numbers.
 The runner checks out the accepted pull request commit and applies that commit's tag selection when it invokes `go test`.
 See [Choosing tags for your build](../guides/bug-compatibility.md#choosing-tags-for-your-build) for the affected images and build commands.
 No other build tag chooses code or tests.
 A failing test still fails its job, including a [Periodic](#periodic-runs) cell for a historical patch with a known upstream defect.
+Only Discovery tells [expected failures](#expected-failures) apart.
 
 ## Discovery
 
@@ -238,24 +253,59 @@ A new request leaves the active run alone and replaces any pending Discovery req
 Submit the next patch after the current run finishes.
 Other Tests runs keep their limit of 32 and their own concurrency groups.
 
+### Expected failures
+
+`expected_failures.py` lists failures that a release is known to have, each with
+its issue. Discovery runs these tests like all others and then compares a failure
+with the list. It must match the patch, the test, its network mode and every
+piece of evidence in the output, and the test may have logged nothing that the
+entry does not know. Every package of the job must also have reported its end.
+
+| Class | Meaning | Job |
+| --- | --- | --- |
+| `expected failure` (XFAIL) | The documented failure. The summary links the issue and says which later checks of the test did not run. | Passes if nothing else failed |
+| `unexpected pass` (XPASS) | A listed test passed. Review the entry. | Passes, with a warning |
+| none | Any other failure, a test that did not finish, a cleanup error or something left behind. | Fails |
+
+`results.json` keeps the raw `result` beside the classification, and the log
+keeps the output. Pull requests, releases, `/ci` and Periodic do not use the list.
+To add an entry, take the patterns from the log of a real failure and add a test
+that refuses a similar failure with another cause.
+
 ## Periodic runs
 
 Periodic runs 18 jobs a day, one after another, so it uses one runner at a
 time. It covers every published patch, from both image sources, and every
-automatic test. That is far more than a day allows, so each day it takes what
-has run least:
+automatic test. A cell is one patch from one image source. A day is far too short
+for all of them, so its jobs are planned in this order:
 
-1. A cell is one patch from one image source. The 18 cells with the fewest
-   runs are chosen.
-2. In each cell, the tests with the fewest runs in that cell are chosen, then
-   those with the fewest runs anywhere, until 20 minutes of tests are planned.
-3. The remaining ties are broken by a shuffle that depends on the date.
+| Jobs a day | Cells | Tests |
+| --- | --- | --- |
+| At most 2 | Those with a test whose last result there is a failure or that did not finish | These tests, the one that waited longest first, until they pass |
+| 11 | The supported releases | Those that ran least |
+| The others, 5 to 7 | Every patch | Those that ran least |
 
-New patches and tests have run zero times, so they come first by themselves.
+In the last two groups the cell with the fewest runs comes first. In a cell, the
+tests with the fewest runs there come first, then those with the fewest runs
+anywhere, until 20 minutes of tests are planned. The remaining ties are broken by
+a shuffle that depends on the date. New patches and tests have run zero times, so
+they come first in their group by themselves. A repeated failure that leaves time
+in its job shares it with other tests of its cell.
+
+With 415 tests of 138 seconds on average, one round of the six supported cells
+takes about four weeks. One round of the other 66 cells takes 15 to 21 months, so
+treat their results as samples and use [Discovery](#discovery) to check a whole patch.
+When there are more failures than two jobs can hold, they take turns.
 
 The branch `scenario-history` holds the counts in `periodic.json` and
 [the same numbers as a table](https://github.com/JSYoo5B/ceph-testcontainers-go/blob/scenario-history/README.md).
-Do not delete the branch. A test that fails there needs an issue; Periodic opens none.
+Do not delete the branch. The page and the summary of the run list new failures
+apart from tests that failed before, each with the day of its first failure. A run
+fails for both, so read the list. A new failure needs an issue; Periodic opens none.
+
+Running failed jobs again replaces their results. A test counts once for each
+workflow run, whatever the number of attempts. If a newer run has reached the same
+test meanwhile, the result of the newer run stays.
 
 ## Release pull requests
 
@@ -264,7 +314,8 @@ branch or repository fails Plan and therefore `Release tests`. Patch branches
 can still target `support/*`.
 
 A promotion or patch pull request runs every automatic test on every
-supported release in every network mode, about 190 jobs. Its required check is
+supported release in every network mode, about 190 jobs. The tests with a
+[fixed release](#tests-with-a-fixed-release) run once. Its required check is
 `Release tests` instead of `Integration tests`, so the smaller run of a pull
 request to `develop` with the same commit cannot satisfy it.
 
@@ -285,13 +336,25 @@ The local commands are in
 | Unit tests | `make test` |
 | Race detector | `make race` |
 | Lint | `make vet`, `make compile-check` and golangci-lint |
-| CI scripts | `make python` and `make actionlint` |
-| Vulnerabilities (oldest Go), (latest Go) | `make vulncheck` with the oldest supported Go and the latest one |
+| CI scripts | `make python`, with the check of the Markdown links, and `make actionlint` |
+| Vulnerabilities (latest patch of oldest Go), (latest Go) | `make vulncheck` with both Go releases |
+| Newest Go | `make vet` and the unit tests with the latest Go, weekly and by hand |
 
-golangci-lint is the release that `code.yml` pins by version and archive
-SHA-256. To move to another one, change `version` and `sha256` in both callers
-of the `golangci-lint` action and the Makefile comment;
-`test_golangci_lint_install.py` checks that they agree.
+Two Go releases matter: the oldest supported one, which `go.mod` names, and the
+latest stable one. CI always takes the latest patch of each.
+
+| Checks | Go |
+| --- | --- |
+| Unit tests, race detector, lint, compile checks, CI scripts and every integration test | 1.26.x, the default of the `setup-go` action |
+| Vulnerability scan | 1.26.x and 1.27.x |
+| Newest Go | 1.27.x |
+
+No job uses 1.26.0 itself. For a new Go release, change the version of `latest Go`
+and of Newest Go in `code.yml` together; `test_workflows.py` compares them.
+
+golangci-lint is the release that the `golangci-lint` action pins by version and
+archive SHA-256. To move to another one, change both there, and the version in the
+Makefile comment and in `internal/tools/lintcalibration`; tests check that they agree.
 
 ### Vulnerability check
 
@@ -315,8 +378,14 @@ Its security alerts on the default branch also need the
 - No workflow uses `pull_request_target`, which GitHub blocks in public
   repositories by default. `ci-command.yml` learns of a new commit from the
   start of Code checks.
-- Only Periodic saves the Go module and build caches, from the default branch.
-  Every other job restores them. A saved cache is replaced once a week.
+- Only Periodic saves the Go module and build caches and the golangci-lint
+  archive, from the default branch. Every other job restores them, and a key that
+  nothing saves is refused. The Go caches are replaced once a week, the archive
+  when its version changes.
+- That cache holds the ordinary build of the oldest supported Go only. With the
+  compatibility tags and `-race` its compressed build part would grow from about
+  200 to 500 MB, which every test job would restore, and the repository already
+  uses its limit of 10 GB.
 - `ci-command.yml` and `structural-review.yml` hold write permissions and run
   only code of the default branch. The single job that runs the pull request
   has a read-only token and `cache-mode: read`.

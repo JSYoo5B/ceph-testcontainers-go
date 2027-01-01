@@ -1,24 +1,41 @@
 #!/usr/bin/env python3
-"""Spread the tests evenly over every published Ceph patch, a little each day.
+"""Run a few tests every day: failures again, supported releases first, and the
+rest spread evenly over every published Ceph patch.
 
 A cell is one Ceph patch from one image source: "18.2.4 pruned" or
 "18.2.4 upstream". The ledger, periodic.json on the scenario-history branch,
 counts how often each cell has run each test:
 
-  {"18.2.4 pruned": {"TestRGWS3": {"runs": 2, "last": "2026-12-29",
-                                   "result": "pass", "seconds": 95}}}
+  {"18.2.4 pruned": {"TestRGWS3": {"runs": 2, "last": "2026-12-29", "counted": [5, 7],
+                                   "result": "fail", "seconds": 95,
+                                   "since": "2026-12-27", "before": "2026-12-27"}}}
 
-plan always takes what has run least: first the cell, then its tests, until the
-job is full. New patches and new tests have run zero times, so they come
-first without any list to maintain. A tie goes to the test that has run least
-anywhere, and then to a shuffle seeded with the date.
+counted holds the workflow runs that were counted, and the newest of them gave
+the result. Only a failure has since, the day it was first seen. before is what
+since was before that run, so a failure without it is new. Entries of older
+ledgers have none of the three.
+
+plan fills the jobs of one day in this order:
+
+  1. REPEATS jobs at most repeat tests whose last result is a failure, the ones
+     that have waited longest first. Time left over goes to the same cell.
+  2. SUPPORTED jobs go to the cells of the supported releases.
+  3. The others go to any cell.
+
+2 and 3 always take what has run least: first the cell, then its tests, until
+the job is full. New patches and new tests have run zero times, so they come
+first in their group without any list to maintain. A tie goes to the test that
+has run least anywhere, and then to a shuffle seeded with the date. A test with
+a fixed image (tests.FIXED) belongs to one cell only.
 
 record adds the results to the ledger and writes the same numbers as a table,
 README.md, for people.
 """
 import argparse
+import collections
 import datetime
 import json
+import os
 from pathlib import Path
 import random
 import sys
@@ -26,72 +43,163 @@ import sys
 import tests
 
 JOBS = 18             # a day; periodic.yml runs them one after another
+REPEATS = 2           # of them at most for failures
+SUPPORTED = 11        # of them for the supported releases
 MINUTES = 20          # test time of one job
 UNKNOWN_SECONDS = 120  # a test that has not run yet
 SOURCES = ("pruned", "upstream")
+FAILED = ("fail", "missing")
+REMEMBERED = 40       # runs of an entry. GitHub runs jobs again for 30 days, and a day has one run
 
 
 def cell_name(release, source):
     return release + " " + source
 
 
+def belongs(name, cell):
+    """Whether this cell runs the test."""
+    return name not in tests.FIXED or cell_name(*tests.FIXED[name]) == cell
+
+
 def runs(ledger, cell, name):
     return ledger.get(cell, {}).get(name, {}).get("runs", 0)
 
 
-def plan(ledger, names, releases, seed, jobs=JOBS, minutes=MINUTES):
-    """[(release, source, [test])] of one day."""
-    order = random.Random(seed)
-    seconds = {}
-    for cell in ledger.values():
-        for name, record in cell.items():
-            seconds[name] = max(seconds.get(name, 0), record["seconds"])
-    everywhere = {name: sum(runs(ledger, cell, name) for cell in ledger) for name in names}
-    cells = [(release, source) for release in releases for source in SOURCES]
-    order.shuffle(cells)
-    cells.sort(key=lambda cell: sum(runs(ledger, cell_name(*cell), name) for name in names))
-    planned = []
-    for release, source in cells[:jobs]:
-        candidates = sorted(names)
-        order.shuffle(candidates)
-        candidates.sort(key=lambda name: (runs(ledger, cell_name(release, source), name), everywhere[name]))
-        chosen, left = [], minutes * 60
-        for name in candidates:
-            cost = seconds.get(name, UNKNOWN_SECONDS)
+def since(row):
+    """The day a failure was first seen. Older ledgers know only the last one."""
+    return row.get("since", row["last"])
+
+
+def failures(ledger, names, releases):
+    """[(cell, test)] whose last result is a failure, the one that waited longest first."""
+    cells = [cell_name(release, source) for release in releases for source in SOURCES]
+    found = [(row["last"], since(row), cell, name) for cell in cells for name, row in ledger.get(cell, {}).items()
+             if row["result"] in FAILED and name in names and belongs(name, cell)]
+    return [(cell, name) for _, _, cell, name in sorted(found)]
+
+
+class Day:
+    """The jobs of one day. What is planned already counts as run."""
+
+    def __init__(self, ledger, names, releases, seed, minutes):
+        self.order, self.minutes, self.jobs = random.Random(seed), minutes, []
+        self.names = {cell_name(release, source): [name for name in sorted(names) if belongs(name, cell_name(release, source))]
+                      for release in releases for source in SOURCES}
+        self.seconds, self.planned = {}, collections.defaultdict(set)
+        for cell in ledger.values():
+            for name, row in cell.items():
+                self.seconds[name] = max(self.seconds.get(name, 0), row["seconds"])
+        self.runs = {cell: {name: runs(ledger, cell, name) for name in members} for cell, members in self.names.items()}
+        self.everywhere = {name: sum(runs(ledger, cell, name) for cell in ledger) for name in names}
+
+    def add(self, cell, first=()):
+        """Fill one job of a cell: these tests first, then those that ran least."""
+        others = [name for name in self.names[cell] if name not in first]
+        self.order.shuffle(others)
+        others.sort(key=lambda name: (self.runs[cell][name], self.everywhere[name]))
+        chosen, left = [], self.minutes * 60
+        for name in [*first, *others]:
+            if name in self.planned[cell]:
+                continue
+            cost = self.seconds.get(name, UNKNOWN_SECONDS)
             if chosen and cost > left:
-                break
+                continue  # a shorter one may still fit; this one keeps its turn
             chosen.append(name)
-            everywhere[name] += 1
             left -= cost
-        planned.append((release, source, chosen))
-    return planned
+        for name in chosen:
+            self.planned[cell].add(name)
+            self.runs[cell][name] += 1
+            self.everywhere[name] += 1
+        self.jobs.append((*cell.split(" "), chosen))
+
+    def least_run(self, cells):
+        """The cell with the fewest runs that still has a test to plan, or None."""
+        cells = [cell for cell in cells if len(self.planned[cell]) < len(self.names[cell])]
+        self.order.shuffle(cells)
+        return min(cells, key=lambda cell: sum(self.runs[cell].values()), default=None)
 
 
-def record(ledger, results, today):
-    """Add the results of finished jobs. A test that did not finish counts as
-    run, so that it cannot hold back the rest of its cell every day."""
-    for job in results:
+def plan(ledger, names, releases, seed, jobs=JOBS, repeats=REPEATS, supported=SUPPORTED, minutes=MINUTES):
+    """[(release, source, [test])] of one day."""
+    day = Day(ledger, names, releases, seed, minutes)
+    waiting = failures(ledger, names, releases)
+    while waiting and len(day.jobs) < repeats:
+        cell = waiting[0][0]
+        day.add(cell, [name for other, name in waiting if other == cell])
+        waiting = [(other, name) for other, name in waiting if name not in day.planned[other]]
+    first = [cell_name(release, source) for release in releases if release in tests.RELEASES for source in SOURCES]
+    for cells, end in ((first, len(day.jobs) + supported), (list(day.names), jobs)):
+        while len(day.jobs) < min(end, jobs) and (cell := day.least_run(cells)):
+            day.add(cell)
+    return day.jobs
+
+
+def record(ledger, results, today, run):
+    """Add the results of the jobs of one workflow run. A test that did not finish
+    counts as run, so that it cannot hold back the rest of its cell every day.
+
+    Running jobs again repeats this with the results of the same run. They replace
+    the earlier ones and count once. If a later run has been recorded meanwhile,
+    its result stays, and the older run only counts if it had not counted yet."""
+    for cell, rows in ledger.items():
+        for name in [name for name in rows if not belongs(name, cell)]:
+            del rows[name]
+    for job in sorted(results, key=lambda job: job.get("attempt", 1)):
         cell = ledger.setdefault(cell_name(job["release"], job["source"]), {})
         for name, result in job["results"].items():
-            before = cell.get(name, {"runs": 0, "seconds": 0})
-            cell[name] = {"runs": before["runs"] + 1, "last": today, "result": result["result"],
-                          "seconds": result["seconds"] or before["seconds"]}
+            old = cell.get(name, {"runs": 0, "seconds": 0, "result": None, "last": today})
+            counted = old.get("counted", [])
+            again = run in counted
+            if counted and run < counted[-1]:
+                forgotten = len(counted) == REMEMBERED and run < counted[0]
+                if not again and not forgotten:
+                    cell[name] = {**old, "runs": old["runs"] + 1, "counted": sorted([*counted, run])[-REMEMBERED:]}
+                continue
+            before = old.get("before") if again else since(old) if old["result"] in FAILED else None
+            row = {"runs": old["runs"] + (not again), "last": today, "counted": sorted({*counted, run})[-REMEMBERED:], "result": result["result"],
+                   "seconds": result["seconds"] or old["seconds"]}
+            if before:
+                row["before"] = before
+            if result["result"] in FAILED:
+                row["since"] = before or (since(old) if again and old["result"] in FAILED else today)
+            cell[name] = row
     return ledger
 
 
 def table(ledger, names, releases):
-    """The ledger for people: how evenly each cell is covered, and what fails."""
-    lines = ["# Periodic coverage", "", "Written by `.github/scripts/periodic.py`. Runs are per test.", "",
-             "| Ceph | Tests run | Fewest runs | Most runs | Last run | Failing |", "| --- | --- | --- | --- | --- | --- |"]
+    """The ledger for people: what fails, new in the newest run or before, and how
+    evenly each cell is covered."""
+    newest = max((row["counted"][-1] for cell in ledger.values() for row in cell.values() if "counted" in row), default=None)
+    new, known = [], []
+    for cell, name in failures(ledger, names, releases):
+        row = ledger[cell][name]
+        fresh = "counted" in row and row["counted"][-1] == newest and "before" not in row
+        (new if fresh else known).append((since(row), cell, name, row))
+    lines = ["# Periodic coverage", "", "Written by `.github/scripts/periodic.py`. Runs are per test."]
+    for title, rows in (("New failures", new), ("Failed before", known)):
+        lines += ["", "## " + title, ""]
+        if rows:
+            lines += ["| First failure | Last run | Ceph | Test | Result |", "| --- | --- | --- | --- | --- |"]
+        lines += ["| %s | %s | %s | %s | %s |" % (first, row["last"], cell, name, row["result"])
+                  for first, cell, name, row in sorted(rows, key=lambda row: row[:3])] or ["None."]
+    lines += ["", "## Coverage", "", "| Ceph | Tests run | Fewest runs | Most runs | Last run | Failing |",
+              "| --- | --- | --- | --- | --- | --- |"]
     for release in reversed(releases):
         for source in SOURCES:
-            cell = ledger.get(cell_name(release, source), {})
-            counts = [runs(ledger, cell_name(release, source), name) for name in names]
-            failing = sorted(name for name in names if cell.get(name, {}).get("result") in ("fail", "missing"))
-            lines.append("| %s %s | %d of %d | %d | %d | %s | %s |" % (
-                release, source, sum(1 for count in counts if count), len(counts), min(counts), max(counts),
-                max((row["last"] for row in cell.values()), default="never"), ", ".join(failing) or "none"))
+            name = cell_name(release, source)
+            cell = {test: row for test, row in ledger.get(name, {}).items() if belongs(test, name)}
+            counts = [runs(ledger, name, test) for test in names if belongs(test, name)]
+            lines.append("| %s | %d of %d | %d | %d | %s | %d |" % (
+                name, sum(1 for count in counts if count), len(counts), min(counts, default=0), max(counts, default=0),
+                max((row["last"] for row in cell.values()), default="never"),
+                sum(1 for other, _ in failures(ledger, names, [release]) if other == name)))
     return "\n".join(lines) + "\n"
+
+
+def title(ledger, cell, chosen):
+    """Name of a job, such as "9 tests, 2 repeated"."""
+    repeated = sum(1 for name in chosen if ledger.get(cell, {}).get(name, {}).get("result") in FAILED)
+    return "%d tests" % len(chosen) + (", %d repeated" % repeated if repeated else "")
 
 
 def main(argv=None):
@@ -102,6 +210,7 @@ def main(argv=None):
     child = commands.add_parser("record", help="add results to the ledger")
     child.add_argument("--ledger", type=Path, required=True)
     child.add_argument("--table", type=Path, required=True)
+    child.add_argument("--run", type=int, default=os.environ.get("GITHUB_RUN_ID"), help="the workflow run of the results")
     child.add_argument("results", type=Path, nargs="*")
     args = parser.parse_args(argv)
     ledger = json.loads(args.ledger.read_text(encoding="utf-8")) if args.ledger.is_file() else {}
@@ -111,11 +220,14 @@ def main(argv=None):
     if args.command == "plan":
         planned = plan(ledger, names, releases, today)
         tests.write_output("jobs", json.dumps(tests.matrix(
-            (tests.release_name(release, source), [tests.job(chosen, "%d tests" % len(chosen), release, source=source)])
+            (tests.release_name(release, source),
+             [tests.job(chosen, title(ledger, cell_name(release, source), chosen), release, source=source)])
             for release, source, chosen in planned)))
         return 0
+    if args.run is None:
+        parser.error("record needs --run or GITHUB_RUN_ID")
     results = [json.loads(path.read_text(encoding="utf-8")) for path in args.results]
-    record(ledger, results, today)
+    record(ledger, results, today, args.run)
     args.ledger.write_text(json.dumps(ledger, indent=1, sort_keys=True) + "\n", encoding="utf-8")
     args.table.write_text(table(ledger, names, releases), encoding="utf-8")
     return 0

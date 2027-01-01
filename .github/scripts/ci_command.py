@@ -245,7 +245,7 @@ def plan(commands, required, states):
         for item in items:
             if verb != "run" or item not in wanted:
                 wanted[item] = (RUN if verb == "run" else REQUIRE) + item
-    groups, published = [], None
+    groups, published, fixed = [], None, {}
     found = tests.find_tests() if wanted else {}
     for item in wanted:
         word, release = item.split(" on ")
@@ -254,12 +254,20 @@ def plan(commands, required, states):
             if release not in published:
                 raise ValueError("no image is published for Ceph " + release)
         chosen = tests.select([word], found)
-        groups.append((item, tests.split(chosen, found, release)))
-    jobs = tests.matrix(groups)
-    statuses = {status: [] for status in wanted.values()}
-    for job in jobs:
-        item = job["title"].split(" / ", 1)[0]
-        statuses[wanted[item]].append(job["title"])
+        fixed[item] = {name for name in chosen if name in tests.FIXED}
+        own = [name for name in chosen if name not in tests.FIXED]
+        homes = {tests.FIXED[name][0] for name in fixed[item]}
+        if not own and homes != {release}:
+            raise ValueError("%s always runs Ceph %s, so write `on %s`" % (
+                ", ".join(sorted(fixed[item])), *[" ".join(sorted(homes))] * 2))
+        groups.append((item, tests.split(own, found, release)))
+    # Tests with a fixed image run once for the whole comment, in a group of their
+    # own. Every item that selected one waits for it.
+    jobs = tests.matrix(groups + tests.plan(sorted(set().union(*fixed.values())), found, []))
+    statuses = {}
+    for item, status in wanted.items():
+        statuses[status] = [job["title"] for job in jobs if job["title"].split(" / ", 1)[0] == item
+                            or fixed[item] & set(job["tests"].split())]
     return statuses, jobs
 
 
