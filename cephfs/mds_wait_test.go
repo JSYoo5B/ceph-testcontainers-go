@@ -78,7 +78,9 @@ func TestMDSWaitsEndOnAPermanentRefusal(t *testing.T) {
 				case "terminated":
 					testhelper.TestSetClosed(cluster, true)
 				}
-				err := wait(t.Context(), fs)
+				ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+				defer cancel()
+				err := wait(ctx, fs)
 				if !errors.Is(err, ceph.ErrInvalidRequest) || errors.Is(err, context.DeadlineExceeded) || control.reads.Load() > 1 {
 					t.Fatalf("after %d reads: %v", control.reads.Load(), err)
 				}
