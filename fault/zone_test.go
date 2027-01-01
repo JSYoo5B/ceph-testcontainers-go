@@ -58,7 +58,7 @@ func TestZoneLeaseRecoversMonitorsFirst(t *testing.T) {
 
 func TestZoneFaultRequiresCluster(t *testing.T) {
 	for _, apply := range []func(context.Context, *ceph.Container, string) (*ZoneLease, error){IsolateZone, PauseZone, CrashZone} {
-		if lease, err := apply(t.Context(), nil, "a"); err == nil || lease != nil {
+		if lease, err := apply(t.Context(), nil, "a"); !errors.Is(err, ceph.ErrInvalidRequest) || lease != nil {
 			t.Fatalf("missing cluster: %v %v", lease, err)
 		}
 	}

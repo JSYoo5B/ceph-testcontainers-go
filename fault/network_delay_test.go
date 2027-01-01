@@ -802,20 +802,24 @@ func delayCluster(netem netemBackend) (*delayTestCluster, *fakeNetemHelper) {
 var testDelay = NetworkProfile{HelperImage: "netem-helper:test", Plane: ceph.PublicNetworkPlane, Delay: 200 * time.Millisecond, Jitter: 20 * time.Millisecond}
 
 func TestNetworkDelayValidation(t *testing.T) {
-	for name, delay := range map[string]NetworkProfile{
-		"no helper":       {Plane: ceph.PublicNetworkPlane, Delay: time.Second},
-		"no plane":        {HelperImage: "h", Delay: time.Second},
-		"too short":       {HelperImage: "h", Plane: ceph.PublicNetworkPlane, Delay: time.Microsecond},
-		"too long":        {HelperImage: "h", Plane: ceph.PublicNetworkPlane, Delay: MaxNetworkDelay + time.Millisecond},
-		"jitter > delay":  {HelperImage: "h", Plane: ceph.PublicNetworkPlane, Delay: time.Millisecond, Jitter: 2 * time.Millisecond},
-		"negative jitter": {HelperImage: "h", Plane: ceph.PublicNetworkPlane, Delay: time.Millisecond, Jitter: -1},
-		"nanoseconds":     {HelperImage: "h", Plane: ceph.PublicNetworkPlane, Delay: time.Millisecond + 1},
+	for name, test := range map[string]struct {
+		delay NetworkProfile
+		kind  error
+		want  string
+	}{
+		"no helper":       {NetworkProfile{Plane: ceph.PublicNetworkPlane, Delay: time.Second}, ceph.ErrImageCapability, "NetworkProfile.HelperImage"},
+		"no plane":        {NetworkProfile{HelperImage: "h", Delay: time.Second}, ceph.ErrInvalidRequest, "network plane"},
+		"too short":       {NetworkProfile{HelperImage: "h", Plane: ceph.PublicNetworkPlane, Delay: time.Microsecond}, ceph.ErrInvalidRequest, "Delay must be between"},
+		"too long":        {NetworkProfile{HelperImage: "h", Plane: ceph.PublicNetworkPlane, Delay: MaxNetworkDelay + time.Millisecond}, ceph.ErrInvalidRequest, "Delay must be between"},
+		"jitter > delay":  {NetworkProfile{HelperImage: "h", Plane: ceph.PublicNetworkPlane, Delay: time.Millisecond, Jitter: 2 * time.Millisecond}, ceph.ErrInvalidRequest, "Jitter must be between"},
+		"negative jitter": {NetworkProfile{HelperImage: "h", Plane: ceph.PublicNetworkPlane, Delay: time.Millisecond, Jitter: -1}, ceph.ErrInvalidRequest, "Jitter must be between"},
+		"nanoseconds":     {NetworkProfile{HelperImage: "h", Plane: ceph.PublicNetworkPlane, Delay: time.Millisecond + 1}, ceph.ErrInvalidRequest, "must be whole microseconds"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			netem := newFakeNetem()
 			cluster, osd := delayCluster(netem)
-			if lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, delay); err == nil || lease != nil {
-				t.Fatalf("accepted %+v", delay)
+			if lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, test.delay); !errors.Is(err, test.kind) || !strings.Contains(err.Error(), test.want) || lease != nil {
+				t.Fatalf("%+v: %v, want %q", test.delay, err, test.want)
 			}
 			if len(netem.helpers) != 0 {
 				t.Fatal("a helper started for an invalid delay")

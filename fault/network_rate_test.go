@@ -57,25 +57,29 @@ func (n *fakeNetem) rateQdisc(id string) *fakeQdisc {
 }
 
 func TestNetworkRateValidation(t *testing.T) {
-	for name, change := range map[string]func(*NetworkProfile){
-		"below the minimum":      func(d *NetworkProfile) { d.Rate = MinNetworkRate - 8 },
-		"above the maximum":      func(d *NetworkProfile) { d.Rate = MaxNetworkRate + 8 },
-		"not whole bytes":        func(d *NetworkProfile) { d.Rate = MinNetworkRate + 1 },
-		"queue limit, no rate":   func(d *NetworkProfile) { d.Rate, d.Delay, d.QueueLimit = 0, time.Millisecond, 10 },
-		"negative queue limit":   func(d *NetworkProfile) { d.QueueLimit = -1 },
-		"queue limit too large":  func(d *NetworkProfile) { d.QueueLimit = MaxNetworkQueueLimit + 1 },
-		"jitter without a delay": func(d *NetworkProfile) { d.Jitter = time.Millisecond },
-		"short delay":            func(d *NetworkProfile) { d.Delay = time.Microsecond },
-		"peer port, no peer":     func(d *NetworkProfile) { d.PeerPort = 6800 },
-		"no helper":              func(d *NetworkProfile) { d.HelperImage = "" },
+	for name, test := range map[string]struct {
+		kind   error
+		want   string
+		change func(*NetworkProfile)
+	}{
+		"below the minimum":      {ceph.ErrInvalidRequest, "Rate must be between", func(d *NetworkProfile) { d.Rate = MinNetworkRate - 8 }},
+		"above the maximum":      {ceph.ErrInvalidRequest, "Rate must be between", func(d *NetworkProfile) { d.Rate = MaxNetworkRate + 8 }},
+		"not whole bytes":        {ceph.ErrInvalidRequest, "Rate must be whole bytes", func(d *NetworkProfile) { d.Rate = MinNetworkRate + 1 }},
+		"queue limit, no rate":   {ceph.ErrInvalidRequest, "QueueLimit needs a Rate", func(d *NetworkProfile) { d.Rate, d.Delay, d.QueueLimit = 0, time.Millisecond, 10 }},
+		"negative queue limit":   {ceph.ErrInvalidRequest, "QueueLimit must be between", func(d *NetworkProfile) { d.QueueLimit = -1 }},
+		"queue limit too large":  {ceph.ErrInvalidRequest, "QueueLimit must be between", func(d *NetworkProfile) { d.QueueLimit = MaxNetworkQueueLimit + 1 }},
+		"jitter without a delay": {ceph.ErrInvalidRequest, "Jitter must be between", func(d *NetworkProfile) { d.Jitter = time.Millisecond }},
+		"short delay":            {ceph.ErrInvalidRequest, "Delay must be between", func(d *NetworkProfile) { d.Delay = time.Microsecond }},
+		"peer port, no peer":     {ceph.ErrInvalidRequest, "PeerPort needs a Peer", func(d *NetworkProfile) { d.PeerPort = 6800 }},
+		"no helper":              {ceph.ErrImageCapability, "NetworkProfile.HelperImage", func(d *NetworkProfile) { d.HelperImage = "" }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			netem := newFakeNetem()
 			cluster, osd := delayCluster(netem)
 			request := testRate
-			change(&request)
-			if lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, request); err == nil || lease != nil {
-				t.Fatalf("accepted %+v", request)
+			test.change(&request)
+			if lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, request); !errors.Is(err, test.kind) || !strings.Contains(err.Error(), test.want) || lease != nil {
+				t.Fatalf("%+v: %v, want %q", request, err, test.want)
 			}
 			if len(netem.helpers) != 0 || len(cluster.faultsOf(faulthook.NetworkProfile)) != 0 {
 				t.Fatalf("%d helpers started, reservations %v for an invalid rate", len(netem.helpers), cluster.faultsOf(faulthook.NetworkProfile))
