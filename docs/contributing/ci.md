@@ -16,7 +16,7 @@ Tests are found by file name and chosen by topic or test name. One script,
 
 | Workflow | File | Runs |
 | --- | --- | --- |
-| Code checks | `code.yml` | Everything that needs no Docker, for every pull request and weekly |
+| Code checks | `code.yml` | Everything that needs no Docker, for every pull request. Weekly, the vulnerability scan and the newest Go |
 | Tests | `tests.yml` | Integration tests for every pull request, a weekly ARM64 sample, and any selection by hand |
 | CI command | `ci-command.yml` | Tests that a `/ci` comment names |
 | Periodic | `periodic.yml` | A few hours a day: failures again, the supported releases, and the patches that ran least |
@@ -332,8 +332,21 @@ The local commands are in
 | Unit tests | `make test` |
 | Race detector | `make race` |
 | Lint | `make vet`, `make compile-check` and golangci-lint |
-| CI scripts | `make python` and `make actionlint` |
-| Vulnerabilities (oldest Go), (latest Go) | `make vulncheck` with the oldest supported Go and the latest one |
+| CI scripts | `make python`, with the check of the Markdown links, and `make actionlint` |
+| Vulnerabilities (latest patch of oldest Go), (latest Go) | `make vulncheck` with both Go releases |
+| Newest Go | `make vet` and the unit tests with the latest Go, weekly and by hand |
+
+Two Go releases matter: the oldest supported one, which `go.mod` names, and the
+latest stable one. CI always takes the latest patch of each.
+
+| Checks | Go |
+| --- | --- |
+| Unit tests, race detector, lint, compile checks, CI scripts and every integration test | 1.26.x, the default of the `setup-go` action |
+| Vulnerability scan | 1.26.x and 1.27.x |
+| Newest Go | 1.27.x |
+
+No job uses 1.26.0 itself. For a new Go release, change the version of `latest Go`
+and of Newest Go in `code.yml` together; `test_workflows.py` compares them.
 
 golangci-lint is the release that the `golangci-lint` action pins by version and
 archive SHA-256. To move to another one, change both there, and the version in the

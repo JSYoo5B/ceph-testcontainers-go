@@ -118,8 +118,26 @@ jobs:
       - run: make python
       - run: make actionlint
 
-  # govulncheck with the module's minimum and the current Go release, for
-  # every platform that make vulncheck lists. Docker-free.
+  # Users compile the library with their own Go. Every other check uses the
+  # oldest supported release, so the newest one runs weekly and by hand. Keep its
+  # version equal to latest Go below; test_workflows.py compares them.
+  newest:
+    name: Newest Go
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-go
+        with:
+          go-version: 1.27.x
+      - run: make vet
+      - run: CGO_ENABLED=0 go test -mod=readonly -short ./...
+
+  # govulncheck with the latest patch of the oldest supported Go release and with
+  # the latest Go, for every platform that make vulncheck lists. Docker-free.
   vulncheck:
     name: Vulnerabilities (${{ matrix.name }})
     needs: changes
@@ -133,6 +151,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - {name: latest patch of oldest Go, go: 1.26.x}
+          # The former name of the entry above. Branch rules require it until
+          # git_flow.py apply runs with the new one. Remove it after that.
           - {name: oldest Go, go: 1.26.x}
           - {name: latest Go, go: 1.27.x}
     steps:

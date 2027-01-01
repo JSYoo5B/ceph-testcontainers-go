@@ -26,7 +26,7 @@ ACTIONS = 15368  # the GitHub Actions app, the only accepted source of a check
 PREFIX = "Git Flow / "
 
 CODE = ("Unit tests", "Race detector", "Lint", "CI scripts",
-        "Vulnerabilities (oldest Go)", "Vulnerabilities (latest Go)")
+        "Vulnerabilities (latest patch of oldest Go)", "Vulnerabilities (latest Go)")
 INTEGRATION = "Integration tests"  # of a pull request to develop
 RELEASE = "Release tests"          # of a pull request to main or support/X.Y
 REQUESTED = "Required requested CI"
