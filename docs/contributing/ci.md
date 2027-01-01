@@ -224,6 +224,7 @@ mode.
 
 For each release, `tests.py` builds the tests with the tags in `BUG_TAGS`, if any.
 On an arm64 runner it adds those in `ARM64_BUG_TAGS`, for defects that only the arm64 images carry.
+The weekly ARM64 run includes one RBD mirror test on 20.2.1, which needs such a build.
 For `/ci`, the default branch plans jobs with release numbers.
 The runner checks out the accepted pull request commit and applies that commit's tag selection when it invokes `go test`.
 See [Choosing tags for your build](../guides/bug-compatibility.md#choosing-tags-for-your-build) for the affected images and build commands.

@@ -168,6 +168,31 @@ class Rules(unittest.TestCase):
                       " && '%s' || '%s' }}\n" % (git_flow.RELEASE, git_flow.INTEGRATION), WORKFLOWS["tests.yml"])
         self.assertIn("pull_request:*)       plan all --release all ;;", WORKFLOWS["tests.yml"])
 
+    def test_the_weekly_run_uses_the_build_that_only_arm64_needs(self):
+        result, outputs = run_plan(EVENT="schedule", BASE="", DISCOVERY="")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        matrix = json.loads(outputs["jobs"])
+        self.assertEqual({job["runner"] for job in matrix}, {"ubuntu-24.04-arm"})
+        self.assertFalse([job for job in matrix if job.get("discovery")])
+        release = {job["release"] for job in matrix if "TestMultiClusterRBDSnapshotMirror" in job["tests"].split()} - {tests.RELEASES[0]}
+        self.assertEqual(len(release), 1)
+        self.assertEqual(tests.bug_tags(release.pop(), "aarch64"), "ceph_bug_76967")
+
+    def test_the_newest_go_is_one_version(self):
+        code = WORKFLOWS["code.yml"]
+        newest = re.findall(r"^ +go-version: ([\d.x]+)$", jobs(code)["newest"], re.MULTILINE)
+        scanned = re.findall(r"\{name: (.*?), go: (.*?)\}", jobs(code)["vulncheck"])
+        self.assertEqual(newest, [dict(scanned)["latest Go"]])
+        oldest = re.search(r"go-version:\n    default: '(.*)'", ACTIONS["setup-go"])[1]
+        self.assertEqual(dict(scanned), {"latest patch of oldest Go": oldest, "oldest Go": oldest, "latest Go": newest[0]})
+        self.assertTrue((ROOT / "go.mod").read_text().split("\ngo ", 1)[1].startswith(oldest.removesuffix("x")))
+
+    def test_the_newest_go_runs_weekly_and_not_for_pull_requests(self):
+        job = jobs(WORKFLOWS["code.yml"])["newest"]
+        self.assertIn("    if: github.event_name != 'pull_request'\n", job)
+        self.assertIn("      - run: make vet\n", job)
+        self.assertIn("go test -mod=readonly -short ./...\n", job)
+
     def test_names_are_plain(self):
         # GitHub shows "workflow / job". Every job has a name, and it does not
         # repeat the workflow. The one exception is the check that branch rules
