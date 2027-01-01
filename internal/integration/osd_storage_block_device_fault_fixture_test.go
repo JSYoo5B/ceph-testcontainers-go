@@ -115,6 +115,7 @@ func TestJudgeBlockErrorNeedsTheDaemonOrTheClientToShowTheError(t *testing.T) {
 	}{
 		{"aborted", blockErrorPhase{Writes: unknown, Running: false, Log: ioLog}, blockOSDAborted},
 		{"exit without marker", blockErrorPhase{Writes: unknown, Running: false, Log: []string{"Caught signal (Aborted)"}}, blockNoEvidence},
+		{"exit with an unrelated 5", blockErrorPhase{Writes: unknown, Running: false, Log: []string{"osd.0 12 heartbeat osd_stat(peers (5) op hist [])", "Caught signal (Aborted)"}}, blockNoEvidence},
 		{"client EIO", blockErrorPhase{Writes: eio, Running: true}, blockClientEIO},
 		{"held writes", blockErrorPhase{Writes: unknown, Running: true, Log: ioLog}, blockNoEvidence},
 		{"acknowledged", blockErrorPhase{Writes: blockTimed(0.1), Running: false, Log: ioLog}, blockAckedInside},

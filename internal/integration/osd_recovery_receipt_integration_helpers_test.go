@@ -320,6 +320,11 @@ func testOSDRecoveryAndBackfill(t *testing.T, erasure bool) {
 		opts = append(opts, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(3)))
 	}
 	cluster, client := harness.NewServiceCluster(t, opts...)
+	for _, setting := range recoveryCapacitySettings(t, ctx, cluster) {
+		if _, err := override.SetConfig(ctx, cluster, setting); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if _, err := cluster.CreatePool(ctx, pool); err != nil {
 		t.Fatal(err)
 	}

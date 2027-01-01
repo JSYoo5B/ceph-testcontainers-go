@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -332,9 +331,7 @@ const (
 // osdPeeringReceipt is the evidence of one PG's creation, peering, lease and
 // deep scrub messages. It is evidence for this release and image only.
 type osdPeeringReceipt struct {
-	Release   string           `json:"release"`
-	Platform  string           `json:"platform"`
-	Run       string           `json:"run,omitempty"`
+	harness.ReceiptFacts
 	PGID      string           `json:"pgid"`
 	MON       string           `json:"mon"`
 	Primary   string           `json:"primary"`
@@ -357,10 +354,7 @@ func testOSDPeeringMessages(t *testing.T) {
 		t.Fatal(err)
 	}
 	cluster, client := harness.NewServiceCluster(t, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(2)), ceph.WithConfigFile(config))
-	receipt := osdPeeringReceipt{Platform: runtime.GOOS + "/" + runtime.GOARCH}
-	if run := os.Getenv("GITHUB_RUN_ID"); run != "" {
-		receipt.Run = run + "/" + os.Getenv("GITHUB_RUN_ATTEMPT")
-	}
+	receipt := osdPeeringReceipt{ReceiptFacts: harness.ReceiptFactsOf(t, ctx, cluster, client, "osd.0")}
 	defer func() {
 		data, err := json.Marshal(receipt)
 		if err != nil {
@@ -436,8 +430,6 @@ func testOSDPeeringMessages(t *testing.T) {
 		t.Fatalf("no primary and replica OSD containers for %+v", pg)
 	}
 	receipt.Primary, receipt.Replica = primary.Name, replica.Name
-	version := targetedJSON[map[string]string](t, ctx, cluster, "tell", primary.Name, "version")
-	receipt.Release = version["version"]
 	receipt.Judgement = judgePeering(mon, primary, replica, receipt.PGID)
 	if len(receipt.Unusable) != 0 {
 		t.Fatalf("unusable peering message lines: %q", receipt.Unusable)

@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -156,9 +155,7 @@ sha256sum /tmp/tc-sparse.img | cut -d' ' -f1`
 
 // osdSparseReadReceipt is the evidence of librbd's sparse reads.
 type osdSparseReadReceipt struct {
-	Release  string           `json:"release"`
-	Platform string           `json:"platform"`
-	Run      string           `json:"run,omitempty"`
+	harness.ReceiptFacts
 	Prefix   string           `json:"prefix"`
 	Written  string           `json:"written_sha256"`
 	Exported string           `json:"exported_sha256"`
@@ -183,10 +180,7 @@ func testRBDSparseReadReceipt(t *testing.T) {
 	if _, err := cluster.CreatePool(ctx, ceph.PoolConfig{Name: pool, PGNum: 1, Replicas: 2, Application: "rbd"}); err != nil {
 		t.Fatal(err)
 	}
-	receipt := osdSparseReadReceipt{Platform: runtime.GOOS + "/" + runtime.GOARCH}
-	if run := os.Getenv("GITHUB_RUN_ID"); run != "" {
-		receipt.Run = run + "/" + os.Getenv("GITHUB_RUN_ATTEMPT")
-	}
+	receipt := osdSparseReadReceipt{ReceiptFacts: harness.ReceiptFactsOf(t, ctx, cluster, client, "osd.0")}
 	defer func() {
 		data, err := json.Marshal(receipt)
 		if err != nil {
@@ -195,7 +189,6 @@ func testRBDSparseReadReceipt(t *testing.T) {
 		}
 		t.Logf("OSD_SPARSE_READ_RECEIPT %s", data)
 	}()
-	receipt.Release = targetedJSON[map[string]string](t, ctx, cluster, "tell", "osd.0", "version")["version"]
 	run := func(label string, argv ...string) string {
 		result, err := cluster.RunNativeCommand(ctx, client, ceph.NativeCommand{Argv: argv, Timeout: 2 * time.Minute, MaxStdout: 64 << 10, MaxStderr: 64 << 10, Label: label})
 		if err != nil || result.ExitCode != 0 || !result.Complete() {

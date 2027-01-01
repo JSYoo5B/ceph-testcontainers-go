@@ -9,8 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
-	"os"
-	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -262,11 +260,9 @@ type heldReplySample struct {
 
 // heldReplyReceipt records one held-reply run.
 type heldReplyReceipt struct {
-	Case     string `json:"case"`
-	Release  string `json:"release"`
-	Platform string `json:"platform"`
-	Run      string `json:"run,omitempty"`
-	Images   struct {
+	Case string `json:"case"`
+	harness.ReceiptFacts
+	Images struct {
 		OSD    string `json:"osd"`
 		Client string `json:"client"`
 	} `json:"images"`
@@ -352,12 +348,10 @@ func testHeldReply(t *testing.T, abandon bool) {
 		t.Fatal(err)
 	}
 	osd := clusteraccess.OSDs(t, cluster)[0]
-	receipt := heldReplyReceipt{Case: "drain", Platform: runtime.GOOS + "/" + runtime.GOARCH, OSD: fmt.Sprintf("osd.%d", osd.ID)}
+	receipt := heldReplyReceipt{Case: "drain", OSD: fmt.Sprintf("osd.%d", osd.ID)}
+	receipt.ReceiptFacts = harness.ReceiptFactsOf(t, ctx, cluster, client, receipt.OSD)
 	if abandon {
 		receipt.Case = "abandon"
-	}
-	if run := os.Getenv("GITHUB_RUN_ID"); run != "" {
-		receipt.Run = run + "/" + os.Getenv("GITHUB_RUN_ATTEMPT")
 	}
 	// Registered first, so it runs last and records every restore.
 	t.Cleanup(func() {
@@ -382,7 +376,6 @@ func testHeldReply(t *testing.T, abandon bool) {
 	if err := json.Unmarshal([]byte(harness.LastJSONLine(string(seed.Stdout))), &receipt.Seeded); err != nil || receipt.Seeded.Version == 0 {
 		t.Fatalf("seed output: %v: %.512s", err, seed.Stdout)
 	}
-	receipt.Release = targetedJSON[map[string]string](t, ctx, cluster, "tell", receipt.OSD, "version")["version"]
 
 	// Bounded cleanup, independent of the test's own deadline: each restores
 	// what it changed and records the outcome.

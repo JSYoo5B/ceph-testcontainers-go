@@ -180,18 +180,25 @@ func fuseClientImage(t *testing.T, ctx context.Context, m *cephFSSingleMDS) (str
 
 // startFuseClient starts an idle client container of identity with
 // settings. An engine that cannot map /dev/fuse fails the creation, and the
-// result is a fuseRefusal.
+// result is a fuseRefusal. Any other creation error fails the test.
 func startFuseClient(t *testing.T, ctx context.Context, m *cephFSSingleMDS, image string, identity *ceph.ClientConfig, settings fuseSettings) (testcontainers.Container, error) {
 	t.Helper()
 	ctr, err := testcontainers.Run(ctx, image, identity.WithIdentity(), ceph.WithIdleEntrypoint(), settings.customizer())
 	testcontainers.CleanupContainer(t, ctr)
 	if err != nil {
-		if settings.device {
+		if settings.device && fuseDeviceMappingRefused(err) {
 			return nil, &fuseRefusal{fuseNeedsEngine, fmt.Sprintf("settings %s: %v", settings.name, err)}
 		}
-		t.Fatal(err)
+		t.Fatalf("settings %s: %v", settings.name, err)
 	}
 	return ctr, nil
+}
+
+// fuseDeviceMappingRefused reports whether a container's creation or start
+// failed on the /dev/fuse mapping. The engine's answer names the device, as in
+// "error gathering device information while adding custom device "/dev/fuse"".
+func fuseDeviceMappingRefused(err error) bool {
+	return strings.Contains(err.Error(), "/dev/fuse")
 }
 
 // fuseMount is one ceph-fuse process, run in the foreground under

@@ -101,14 +101,15 @@ func runMultiClusterCephFSSnapshotMirrorAndBackup(t *testing.T, opts ...testcont
 	t.Log("native cephfs-mirror: first snapshot reached the destination; content, names, symlink, modes and owners checked separately from user xattrs")
 
 	daemon := mirror.Daemons()[0]
-	countersKept := harness.CapabilitySupported(t, ctx, source, harness.CapabilityCounterSchema)
+	countersKept := harness.CapabilitySupported(t, ctx, source, harness.CapabilityCephFSMirrorPeerCounters)
+	schema := harness.CapabilitySupported(t, ctx, source, harness.CapabilityCounterSchema)
 	// readCounters returns zero counters on a release whose daemon keeps none.
 	readCounters := func() cephfsmirror.PeerCounters {
 		t.Helper()
 		if countersKept {
 			return readCephFSPeerCounters(t, ctx, daemon, expected)
 		}
-		requireNoCephFSPeerCounters(t, ctx, daemon, expected.PeerID)
+		requireNoCephFSPeerCounters(t, ctx, daemon, expected.PeerID, schema)
 		return cephfsmirror.PeerCounters{}
 	}
 	initialCounters := readCounters()

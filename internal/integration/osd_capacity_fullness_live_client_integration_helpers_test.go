@@ -189,15 +189,8 @@ func testOSDFullnessLiveClient(t *testing.T) {
 		fail("no replica besides primary osd.%d: %+v", primary, clean)
 	}
 	receipt.PG, receipt.Primary, receipt.Replica = pgid, primary, victim.ID
-	version, err := cluster.Ceph(ctx, "version")
-	if err != nil {
-		fail("%v", err)
-	}
-	uname, err := cluster.RunNativeCommand(ctx, client, ceph.NativeCommand{Argv: []string{"uname", "-sm"}, Timeout: time.Minute, MaxStdout: 256, MaxStderr: 256, Label: "fullness live platform"})
-	if err != nil {
-		fail("%v", err)
-	}
-	t.Logf("OSD_FULLNESS_LIVE_RUNTIME ceph=%q platform=%q pg=%s primary=osd.%d replica=osd.%d retry_interval=%s", strings.TrimSpace(string(version)), strings.TrimSpace(string(uname.Stdout)), pgid, primary, victim.ID, fullnessRetry)
+	facts := harness.ReceiptFactsOf(t, ctx, cluster, client, fmt.Sprintf("osd.%d", primary))
+	t.Logf("OSD_FULLNESS_LIVE_RUNTIME ceph=%q platform=%q run=%q pg=%s primary=osd.%d replica=osd.%d retry_interval=%s", facts.Release, facts.Platform, facts.Run, pgid, primary, victim.ID, fullnessRetry)
 
 	stopped := false
 	restore("replica", func(cleanup context.Context) error {

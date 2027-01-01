@@ -4,9 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
-	"os"
 	"regexp"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -90,9 +88,7 @@ publish(3, closed=True, **closing)
 // snapMessageReceipt is the evidence of the client_snap message one retained
 // client received as a snapshot of its realm was created.
 type snapMessageReceipt struct {
-	Release    string        `json:"release"`
-	Platform   string        `json:"platform"`
-	Run        string        `json:"run,omitempty"`
+	harness.ReceiptFacts
 	Client     uint64        `json:"client"`
 	DirInode   uint64        `json:"dir_inode"`
 	SnapID     uint64        `json:"snap_id"`
@@ -118,16 +114,7 @@ func testCephFSSnapMessages(t *testing.T) {
 	if _, err := m.Cluster.Ceph(ctx, "fs", "set", fsName, "allow_new_snaps", "true"); err != nil {
 		t.Fatal("allow_new_snaps:", err)
 	}
-	receipt := snapMessageReceipt{Platform: runtime.GOOS + "/" + runtime.GOARCH}
-	if run := os.Getenv("GITHUB_RUN_ID"); run != "" {
-		receipt.Run = run + "/" + os.Getenv("GITHUB_RUN_ATTEMPT")
-	}
-	if raw, err := m.Cluster.Ceph(ctx, "tell", "mds."+m.MDS.Name, "version"); err == nil {
-		var version map[string]string
-		if json.Unmarshal(raw, &version) == nil {
-			receipt.Release = version["version"]
-		}
-	}
+	receipt := snapMessageReceipt{ReceiptFacts: harness.ReceiptFactsOf(t, ctx, m.Cluster, m.Client, "mds."+m.MDS.Name)}
 	defer func() {
 		data, err := json.Marshal(receipt)
 		if err != nil {

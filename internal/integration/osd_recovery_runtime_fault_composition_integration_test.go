@@ -70,6 +70,7 @@ func TestOSDRuntimeFaultComposition(t *testing.T) {
 	}
 	osd := osdHandle(t, ctx, cluster, 0)
 	journal := &runtimeJournal{t: t}
+	t.Cleanup(journal.dump)
 
 	// Writeback-fence order: debug_ms first, so that the first dropped
 	// message is logged, then the blackhole. Restore blackhole first.
@@ -175,7 +176,6 @@ func TestOSDRuntimeFaultComposition(t *testing.T) {
 		t.Fatalf("restore into a restarted OSD: %v %+v", err, replaced.steps[0])
 	}
 	waitInjector(t, ctx, osd, "false")
-	journal.dump()
 }
 
 var errRuntimeTargetChanged = errors.New("the OSD runs another container generation; its runtime value is gone")

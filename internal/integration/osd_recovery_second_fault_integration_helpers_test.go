@@ -499,15 +499,8 @@ func testOSDSecondFaultPool(t *testing.T, erasure bool) {
 	if a == nil || d == nil {
 		t.Fatalf("no non-primary acting OSD and spare among four OSDs: %+v", clean)
 	}
-	out, err := cluster.Ceph(ctx, "version")
-	if err != nil {
-		t.Fatal(err)
-	}
-	uname, err := cluster.RunNativeCommand(ctx, client, ceph.NativeCommand{Argv: []string{"uname", "-sm"}, Timeout: time.Minute, MaxStdout: 256, MaxStderr: 256, Label: "second fault platform"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Logf("OSD_SECOND_FAULT_RUNTIME ceph=%q platform=%q pg=%s primary=osd.%d replica=osd.%d spare=osd.%d scheduler=wpq recovery_sleep=0.5", strings.TrimSpace(string(out)), strings.TrimSpace(string(uname.Stdout)), pgid, primary, a.ID, d.ID)
+	facts := harness.ReceiptFactsOf(t, ctx, cluster, client, fmt.Sprintf("osd.%d", primary))
+	t.Logf("OSD_SECOND_FAULT_RUNTIME ceph=%q platform=%q run=%q pg=%s primary=osd.%d replica=osd.%d spare=osd.%d scheduler=wpq recovery_sleep=0.5", facts.Release, facts.Platform, facts.Run, pgid, primary, a.ID, d.ID)
 
 	stopped := map[int]bool{}
 	for _, osd := range clusteraccess.OSDs(t, cluster) {

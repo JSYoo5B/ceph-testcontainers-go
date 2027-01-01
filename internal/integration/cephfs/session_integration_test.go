@@ -233,10 +233,11 @@ func (p cephFSPausedHolderPhase) run(t *testing.T, workdir, path string, contend
 	reads := make(chan readResult, 1)
 	readErrs := make(chan string, 1)
 	if contend {
+		// The control container runs the second client, so the frozen
+		// holder cannot block it at the container level.
+		contender := harness.ToolkitContainer(t, p.cluster)
 		go func() {
-			// The control container runs the second client, so the frozen
-			// holder cannot block it at the container level.
-			code, out, err := harness.SessionExec(ctx, harness.ToolkitContainer(t, p.cluster), "python3", "-c", cephFSSessionReader, p.fs.FilesystemName, path)
+			code, out, err := harness.SessionExec(ctx, contender, "python3", "-c", cephFSSessionReader, p.fs.FilesystemName, path)
 			var result readResult
 			if err != nil || code != 0 || json.Unmarshal([]byte(harness.LastLine(out)), &result) != nil {
 				readErrs <- strconv.Itoa(code) + " " + out

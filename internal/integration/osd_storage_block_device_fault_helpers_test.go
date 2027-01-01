@@ -308,8 +308,10 @@ func judgeBlockDelay(base, delayed, restored blockTimedLedger, delayMS int) stri
 	return blockDelayed
 }
 
-// The OSD log lines that name a failed device I/O.
-var blockIOErrorMarkers = []string{"Input/output error", "Unexpected IO error", "unexpected aio error", "(5) ", "error -5"}
+// The OSD log texts that name a failed device I/O. The errno alone, "(5) ", is
+// not one of them: it also appears in lines about other things, and Ceph
+// prints it before "Input/output error".
+var blockIOErrorMarkers = []string{"Input/output error", "Unexpected IO error", "unexpected aio error", "error -5"}
 
 // Error-window verdicts.
 const (
