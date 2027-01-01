@@ -29,7 +29,7 @@ func (failingEndpointDocker) ContainerInspect(context.Context, string, mobycl.Co
 func (failingEndpointDocker) Close() error { return errEngine }
 
 // failingRemovalDocker lists one container and fails to remove it.
-type failingRemovalDocker struct{ ownedContainerClient }
+type failingRemovalDocker struct{}
 
 func (failingRemovalDocker) ContainerList(context.Context, mobycl.ContainerListOptions) (mobycl.ContainerListResult, error) {
 	return mobycl.ContainerListResult{Items: []container.Summary{{ID: "left"}}}, nil
