@@ -8,9 +8,6 @@ import (
 // The probe, its confinement and its classification are
 // internal/captureprobe's, which ceph/preflight shares.
 
-// probeScript is captureprobe.Script.
-const probeScript = captureprobe.Script
-
 func probeArgv(iface, filter string) []string { return captureprobe.Argv(iface, filter, false) }
 
 // probeResult is a probe container's end.

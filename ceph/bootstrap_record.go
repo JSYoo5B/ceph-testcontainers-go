@@ -89,13 +89,6 @@ func (r *bootstrapRecord) confirmedTemplate() ([]byte, string, error) {
 	return bytes.Clone(r.config), fsid, nil
 }
 
-// template returns a copy of the configuration under the read lock.
-func (r *bootstrapRecord) template() []byte {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	return bytes.Clone(r.config)
-}
-
 // launchStrings returns the configuration and the admin keyring as strings
 // under the read lock.
 func (r *bootstrapRecord) launchStrings() (config, admin string) {

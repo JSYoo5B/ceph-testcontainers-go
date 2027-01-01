@@ -104,7 +104,7 @@ func TestFatalSignalReport(t *testing.T) {
 
 func TestAdminRunFailureNamesTheSignalWithoutOutput(t *testing.T) {
 	stdout := []byte(`{"bucket":"tc-user-existing","placement_rule":"default-placement","owner":"tc-placement-writer","secret_key":"stdout-secret"}` + "\n")
-	err := adminRunFailure(supervised.Report{Stdout: stdout, Stderr: []byte(crashStderr), ExitCode: 139})
+	err := AdminReportFailure(supervised.Report{Stdout: stdout, Stderr: []byte(crashStderr), ExitCode: 139}, 5)
 	text := err.Error()
 	for _, leaked := range []string{"stdout-secret", "tc-user-existing", "AQBsecret", "0x73c994a8ee86", "/lib64", "0123456789abcdef", "std::"} {
 		if strings.Contains(text, leaked) {
@@ -130,13 +130,13 @@ func TestAdminRunFailureNamesTheSignalWithoutOutput(t *testing.T) {
 		{`{"bucket":`, false, "it wrote 10 bytes of standard output, not a complete JSON document"},
 		{`{"bucket":`, true, "it wrote more than 10 bytes of standard output"},
 	} {
-		got := adminRunFailure(supervised.Report{Stdout: []byte(c.stdout), StdoutTruncated: c.truncated, Stderr: []byte(crashStderr), ExitCode: 139}).Error()
+		got := AdminReportFailure(supervised.Report{Stdout: []byte(c.stdout), StdoutTruncated: c.truncated, Stderr: []byte(crashStderr), ExitCode: 139}, 5).Error()
 		if !strings.HasSuffix(got, "; "+c.want+"; native output is redacted") {
 			t.Errorf("stdout %q truncated=%v: %s", c.stdout, c.truncated, got)
 		}
 	}
 	// Without a signal report the text keeps its exit and errno shape.
-	plain := adminRunFailure(supervised.Report{Stdout: stdout, Stderr: []byte("ERROR: failed to sync bucket: (5) Input/output error\n"), ExitCode: 5}).Error()
+	plain := AdminReportFailure(supervised.Report{Stdout: stdout, Stderr: []byte("ERROR: failed to sync bucket: (5) Input/output error\n"), ExitCode: 5}, 5).Error()
 	if plain != "radosgw-admin exited 5 (EIO); native output is redacted" {
 		t.Fatalf("plain failure: %s", plain)
 	}
@@ -210,7 +210,7 @@ func TestRedactedAdminErrnoRequiresNativeEvidence(t *testing.T) {
 		{"failed to read bucket info for PRIVATE-BUCKET", ""},
 		{"ERROR: could not get topic PRIVATE-TOPIC: (2) No such file or directory", "ENOENT"},
 	} {
-		err := adminRunFailure(supervised.Report{ExitCode: 2, Stderr: []byte(tc.text)})
+		err := AdminReportFailure(supervised.Report{ExitCode: 2, Stderr: []byte(tc.text)}, 5)
 		var failure *ceph.NativeFailure
 		if !errors.As(err, &failure) || failure.ExitCode != 2 || failure.Errno != tc.errno || failure.Reason != "" || strings.Contains(err.Error(), "PRIVATE") || errors.Is(err, fs.ErrNotExist) != (tc.errno == "ENOENT") {
 			t.Fatalf("native evidence for errno %q returned %v", tc.errno, err)
@@ -246,11 +246,24 @@ const stoppedStderr = `2026-11-20T04:33:25.001+0000 7f0e5c0d5980 -1 auth: unable
 `
 
 func TestStopReport(t *testing.T) {
+	stopReport := func(stderr string) string {
+		t.Helper()
+		err := AdminReportFailure(supervised.Report{TimedOut: true, Stderr: []byte(stderr)}, 5)
+		var diagnosis *AdminDiagnosis
+		if !errors.Is(err, ceph.ErrNativeFailure) || !errors.As(err, &diagnosis) {
+			t.Fatalf("a stopped command: %v", err)
+		}
+		text, ok := strings.CutPrefix(diagnosis.Report, "radosgw-admin still ran after 5s and was stopped")
+		if !ok {
+			t.Fatalf("a stopped command: %q", diagnosis.Report)
+		}
+		return strings.TrimPrefix(text, "; ")
+	}
 	const want = "when it was stopped, thread radosgw-admin was in libc.so.6(+0x3fc30) < libc.so.6(+0x8b3ba) < libc.so.6(+0x8dc10) < pthread_cond_wait < " +
 		"std::condition_variable::wait+0x10 < librados::v14_2_0::IoCtxImpl::operate_read+0x1f4 < librados::v14_2_0::IoCtx::operate+0x4a < rgw_rados_operate+0x1b7 < " +
 		"RGWSI_BucketIndex_RADOS::cls_bucket_head+0x2e1 < RGWSI_BucketIndex_RADOS::read_stats+0xd5 < RGWBucketAdminOp::info+0x402 < main < " +
 		"libc.so.6(+0x295d0) < __libc_start_main < _start < radosgw-admin(+0x4a1c2f) < 1 more frames"
-	got := stopReport([]byte(stoppedStderr))
+	got := stopReport(stoppedStderr)
 	if got != want {
 		t.Fatalf("stop report:\n got %q\nwant %q", got, want)
 	}
@@ -266,7 +279,7 @@ func TestStopReport(t *testing.T) {
 		// A crash that the stop found is not where the command waited.
 		"another signal": {crashStderr, fatalSignalReport(strings.Split(crashStderr, "\n"))},
 	} {
-		if got := stopReport([]byte(c.stderr)); got != c.want {
+		if got := stopReport(c.stderr); got != c.want {
 			t.Errorf("%s: %q, want %q", name, got, c.want)
 		}
 	}

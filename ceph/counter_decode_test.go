@@ -12,7 +12,7 @@ import (
 func TestCounterRows(t *testing.T) {
 	const schema = `{"g":[{"labels":{"peer":"a"},"counters":{"n":{"type":2,"units":"bytes","description":"written"}}},{"labels":{"peer":"b"},"counters":{"lat":{"type":5},"total":{"type":6}}}]}`
 	const data = `{"g":[{"labels":{"peer":"b"},"counters":{"lat":{"avgcount":0,"sum":0.000000000},"total":{"avgcount":1,"sum":18446744073709551615}}},{"labels":{"peer":"a"},"counters":{"n":0}}]}`
-	rows, err := decodeCounters([]byte(schema), []byte(data), "g", false)
+	rows, err := decodeCounterPair([]byte(schema), []byte(data), "g", labeledCounters)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,11 +34,11 @@ func TestCounterRows(t *testing.T) {
 		{`"avgcount":0`, `"other":0`, ErrCounterMalformed},
 		{`"peer":"a"`, `"peer":"c"`, ErrSampleChanged},
 	} {
-		if _, err := decodeCounters([]byte(schema), []byte(strings.Replace(data, tc.from, tc.to, 1)), "g", false); !errors.Is(err, tc.want) {
+		if _, err := decodeCounterPair([]byte(schema), []byte(strings.Replace(data, tc.from, tc.to, 1)), "g", labeledCounters); !errors.Is(err, tc.want) {
 			t.Errorf("%s: %v", tc.to, err)
 		}
 	}
-	if _, err := decodeCounters([]byte(schema), []byte(data), "absent", false); !errors.Is(err, ErrCounterMissing) {
+	if _, err := decodeCounterPair([]byte(schema), []byte(data), "absent", labeledCounters); !errors.Is(err, ErrCounterMissing) {
 		t.Fatal(err)
 	}
 }
@@ -46,7 +46,7 @@ func TestCounterRows(t *testing.T) {
 func TestCounterHistogram(t *testing.T) {
 	const schema = `{"osd":{"ops":{"type":26,"value_type":"integer-2d-histogram"}}}`
 	const data = `{"osd":{"ops":{"axes":[{"name":"time","min":0,"scale_type":"log2","quant_size":2,"buckets":2},{"name":"bytes","min":0,"scale_type":"linear","quant_size":1,"buckets":3}],"values":[[1,0,3],[0,0,9007199254740993]]}}}`
-	rows, err := decodeCounters([]byte(schema), []byte(data), "osd", true)
+	rows, err := decodeCounterPair([]byte(schema), []byte(data), "osd", histogramCounters)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,11 +55,11 @@ func TestCounterHistogram(t *testing.T) {
 		t.Fatal(h)
 	}
 	for _, bad := range []string{"[0,0]", "[0,0,-1]", "[0,0,null]", "[0,0,1.1]"} {
-		if _, err := decodeCounters([]byte(schema), []byte(strings.Replace(data, "[0,0,9007199254740993]", bad, 1)), "osd", true); !errors.Is(err, ErrCounterMalformed) {
+		if _, err := decodeCounterPair([]byte(schema), []byte(strings.Replace(data, "[0,0,9007199254740993]", bad, 1)), "osd", histogramCounters); !errors.Is(err, ErrCounterMalformed) {
 			t.Errorf("%s: %v", bad, err)
 		}
 	}
-	if _, err := decodeCounters([]byte(`{"mon":{}}`), []byte(`{"mon":{}}`), "mon", true); !errors.Is(err, ErrCounterUnsupported) {
+	if _, err := decodeCounterPair([]byte(`{"mon":{}}`), []byte(`{"mon":{}}`), "mon", histogramCounters); !errors.Is(err, ErrCounterUnsupported) {
 		t.Fatal(err)
 	}
 }
@@ -118,11 +118,11 @@ func TestCounterSchemaAndFailures(t *testing.T) {
 func TestCounterGroupIsolation(t *testing.T) {
 	const schema = `{"client":[{"labels":{},"counters":{"rdops":{"type":2},"rdops":{"type":2}}}],"cct" : [{"labels":{},"counters":{"total_workers":{"type":2}}}]}`
 	const dump = `{"cct":[{"labels":{},"counters":{"total_workers":3}}],"client":[{"labels":{},"counters":{"rdops":0,"rdops":0}}]}`
-	rows, err := decodeCounters([]byte(schema), []byte(dump), "cct", false)
+	rows, err := decodeCounterPair([]byte(schema), []byte(dump), "cct", labeledCounters)
 	if err != nil || len(rows) != 1 || *rows[0].Values["total_workers"].Integer != 3 {
 		t.Fatalf("cct: %+v %v", rows, err)
 	}
-	if _, err := decodeCounters([]byte(schema), []byte(dump), "client", false); !errors.Is(err, ErrCounterMalformed) {
+	if _, err := decodeCounterPair([]byte(schema), []byte(dump), "client", labeledCounters); !errors.Is(err, ErrCounterMalformed) {
 		t.Fatal(err)
 	}
 	for _, bad := range []string{
@@ -134,7 +134,7 @@ func TestCounterGroupIsolation(t *testing.T) {
 		strings.Replace(dump, `"rdops":0`, `"rdops":`+strings.Repeat("[", 64)+"0"+strings.Repeat("]", 64), 1),
 		dump + " {}", dump[:len(dump)-1],
 	} {
-		if _, err := decodeCounters([]byte(schema), []byte(bad), "cct", false); !errors.Is(err, ErrCounterMalformed) {
+		if _, err := decodeCounterPair([]byte(schema), []byte(bad), "cct", labeledCounters); !errors.Is(err, ErrCounterMalformed) {
 			t.Errorf("%s: %v", bad, err)
 		}
 	}

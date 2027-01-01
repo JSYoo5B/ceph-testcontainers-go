@@ -9,6 +9,12 @@ import (
 	"testing"
 )
 
+// holds reports whether kind has an entry for key, reserved or held. The
+// caller holds Container.mu.
+func (r *faultRegistry) holds(kind faultKind, key string) bool {
+	return r.entries[faultID{kind: kind, key: key}] != nil
+}
+
 // faultRegistryMethods pins the faultRegistry component: the calls each
 // method makes. Only undo takes a lock operation, on the sync.Locker it
 // receives; none reads a Container field or calls into Container.
@@ -17,7 +23,6 @@ var faultRegistryMethods = map[string][]string{
 	"settle":            {"delete"},
 	"release":           {"delete"},
 	"tracks":            nil,
-	"holds":             nil,
 	"handles":           {"make"},
 	"openInstanceFault": {"strings.HasSuffix", "entry.complete(ctx)"},
 	"held":              {"append"},

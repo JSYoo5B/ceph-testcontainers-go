@@ -14,6 +14,9 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 )
 
+// count returns the number of held claims.
+func (s *osdDeviceClaims) count() int { return len(s.records) }
+
 func claimDevice(name string, minor uint32) osdBlockDevice {
 	return osdBlockDevice{hostPath: "/dev/mapper/" + name, major: 253, minor: minor, sizeBytes: 128 << 20}
 }
@@ -307,7 +310,6 @@ func TestTerminateReleasesDeviceClaimsByContainerEvidence(t *testing.T) {
 // into Container.
 var osdDeviceClaimMethods = map[string][]string{
 	"claim": {"creation.Load()", "device.validate()", "osdDeviceLease.MatchString(lease)", "other.conflict(lease, device)", "device.number()", "s.osds()"},
-	"count": nil,
 	// exclusionOf is the read-only receipt of the chain-release gate
 	// (osd_device_release_gate.go); its caller table is osdChainReleaseCallers.
 	"exclusionOf": {"s.osds()", "other.conflict(lease, device)"},

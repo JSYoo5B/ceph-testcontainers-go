@@ -68,11 +68,9 @@ func TestBootstrapRecordLockedReadersReturnCopies(t *testing.T) {
 	r := newBootstrapRecord()
 	config, keyring := r.clones()
 	config[0], keyring[0] = 'X', 'X'
-	template := r.template()
-	template[0] = 'X'
-	templ2, _, confirmErr := r.confirmedTemplate()
+	template, _, confirmErr := r.confirmedTemplate()
 	confirmed := confirmErr == nil
-	templ2[0] = 'X'
+	template[0] = 'X'
 	connConfig, connKeyring, complete, err := r.connection(t.Context())
 	if err != nil || !complete {
 		t.Fatalf("connection = complete %v, %v", complete, err)
@@ -160,7 +158,7 @@ func TestBootstrapRecordConcurrentReadersAndWriters(t *testing.T) {
 			defer wg.Done()
 			for range 200 {
 				_, _ = r.clones()
-				_ = r.template()
+				_, _, _ = r.confirmedTemplate()
 				_, _ = r.identity(t.Context())
 				_, _, _, _ = r.connection(t.Context())
 				_, _ = r.diagnosticKeyring(t.Context())
@@ -212,7 +210,6 @@ var bootstrapRecordMethods = map[string][]string{
 	"isComplete":            {"len(r.config)", "len(r.keyring)"},
 	"clones":                {"r.mu.RLock()", "r.mu.RUnlock()", "bytes.Clone(r.config)", "bytes.Clone(r.keyring)"},
 	"confirmedTemplate":     {"r.mu.RLock()", "r.mu.RUnlock()", "cephconf.ClusterFSID(r.config)", "len(r.keyring)", `errors.New("ceph original bootstrap identity is unavailable")`, "bytes.Clone(r.config)"},
-	"template":              {"r.mu.RLock()", "r.mu.RUnlock()", "bytes.Clone(r.config)"},
 	"launchStrings":         {"r.mu.RLock()", "r.mu.RUnlock()", "string(r.config)", "string(r.keyring)"},
 	"identity":              {"lockTopologyReadMutex(ctx, &r.mu)", "r.mu.RUnlock()", "cephconf.ClusterFSID(r.config)", "len(r.keyring)"},
 	"connection":            {"lockTopologyReadMutex(ctx, &r.mu)", "r.mu.RUnlock()", "bytes.Clone(r.config)", "bytes.Clone(r.keyring)", "len(r.config)", "len(r.keyring)"},

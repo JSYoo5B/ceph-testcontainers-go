@@ -154,14 +154,6 @@ func counterRows(data []byte, group string, format counterFormat) ([]nativeCount
 	return rows, nil
 }
 
-func decodeCounters(schema, data []byte, group string, hist bool) ([]CounterRow, error) {
-	format := labeledCounters
-	if hist {
-		format = histogramCounters
-	}
-	return decodeCounterPair(schema, data, group, format)
-}
-
 func decodeCounterPair(schema, data []byte, group string, format counterFormat) ([]CounterRow, error) {
 	hist := format == histogramCounters
 	descriptors, err := counterRows(schema, group, format)

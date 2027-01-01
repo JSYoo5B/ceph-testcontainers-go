@@ -364,16 +364,8 @@ func readRequired(ctx context.Context, v fsbase.VolumeCommands, fsID int64) (map
 
 var errNoRequiredFeatures = errors.New("the MDSMap reports no required_client_features")
 
-// parseRequired decodes the MDSMap's required_client_features, which prints
+// checkRequired turns the MDSMap's required_client_features, which prints
 // each set bit as "feature_<bit>" with its name, into names by bit.
-func parseRequired(data []byte, fsID int64) (map[int]string, error) {
-	var native nativeRequired
-	if err := fsbase.DecodeMDSMap(data, fsID, "required client features", &native); err != nil {
-		return nil, err
-	}
-	return checkRequired(native)
-}
-
 func checkRequired(native nativeRequired) (map[int]string, error) {
 	if native.Required == nil {
 		return nil, errNoRequiredFeatures

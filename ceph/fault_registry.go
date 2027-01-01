@@ -238,12 +238,6 @@ func (r *faultRegistry) tracks(token *faultEntry) bool {
 	return token != nil && r.entries[token.id] == token
 }
 
-// holds reports whether kind has an entry for key, reserved or held. The
-// caller holds Container.mu.
-func (r *faultRegistry) holds(kind faultKind, key string) bool {
-	return r.entries[faultID{kind: kind, key: key}] != nil
-}
-
 // handles returns the handle of every entry of kind by key, nil for a
 // reservation. The caller holds Container.mu, or the cluster is not shared.
 func (r *faultRegistry) handles(kind faultKind) map[string]any {

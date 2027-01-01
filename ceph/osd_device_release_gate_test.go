@@ -48,10 +48,10 @@ func TestJudgeChainReleaseIsClearOnlyWithBothReceipts(t *testing.T) {
 	d := claimDevice("a", 1)
 	var s osdDeviceClaims
 	v := judgeWith(t, &s, "lease-a", d, quietChain("lease-a", d), nil)
-	if v.outcome != osdChainClear || v.retained() {
+	if v.outcome != osdChainClear {
 		t.Fatalf("both receipts present: %+v", v)
 	}
-	if (osdChainVerdict{}).outcome != osdChainRetainUnknown || !(osdChainVerdict{}).retained() {
+	if (osdChainVerdict{}).outcome != osdChainRetainUnknown {
 		t.Fatal("the zero verdict does not retain")
 	}
 }
@@ -146,7 +146,7 @@ func TestJudgeChainReleaseOwnerEvidenceTable(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			var s osdDeviceClaims
 			v := judgeWith(t, &s, "lease-a", d, tc.ev, tc.err)
-			if v.outcome != tc.want || !v.retained() || v.detail == "" {
+			if v.outcome != tc.want || v.outcome == osdChainClear || v.detail == "" {
 				t.Fatalf("verdict %+v, want outcome %d retained", v, tc.want)
 			}
 		})

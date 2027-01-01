@@ -5,8 +5,15 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"slices"
 	"testing"
 )
+
+// has reports whether lease is recorded. mu held, or the cluster value is not
+// shared.
+func (s *portLeaseState) has(lease *hostPortLease) bool {
+	return slices.Contains(s.leases, lease)
+}
 
 func TestPortLeaseStateZeroValueIsEmptyAndWritable(t *testing.T) {
 	var s portLeaseState
@@ -56,7 +63,6 @@ func TestPortLeaseStateReleaseTriesEveryLeaseAndKeepsAFailedOneForRetry(t *testi
 var portLeaseMethods = map[string][]string{
 	"track":   {"append"},
 	"count":   {"len"},
-	"has":     nil,
 	"release": {"lease.Release(ctx)", "append"},
 }
 

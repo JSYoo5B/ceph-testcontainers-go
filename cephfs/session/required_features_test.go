@@ -416,23 +416,29 @@ func TestOverrideRequiredFeaturesAdmissionWaitsWithTheCallersContext(t *testing.
 	}
 }
 
-func TestParseRequiredFeatures(t *testing.T) {
-	got, err := parseRequired([]byte(`{"mdsmap":{"required_client_features":{"feature_14":"metric_collect","feature_70":"unknown"}},"id":7}`), 7)
+func TestReadRequiredFeatures(t *testing.T) {
+	fs, ctr := sessionFilesystem(t)
+	testhelper.TestSetControlPlane(fs.Cluster(), ctr.CannedCommandContainer)
+	read := func(reply string) (map[int]string, error) {
+		ctr.Output["fs get app --format json"] = reply
+		return readRequired(t.Context(), fs.Volumes(), 7)
+	}
+	got, err := read(`{"mdsmap":{"required_client_features":{"feature_14":"metric_collect","feature_70":"unknown"}},"id":7}`)
 	if err != nil || !maps.Equal(got, map[int]string{14: "metric_collect", 70: "unknown"}) {
 		t.Fatalf("required = %v, %v", got, err)
 	}
-	if got, err := parseRequired([]byte(`{"mdsmap":{"required_client_features":{}},"id":7}`), 7); err != nil || len(got) != 0 {
+	if got, err := read(`{"mdsmap":{"required_client_features":{}},"id":7}`); err != nil || len(got) != 0 {
 		t.Fatalf("empty = %v, %v", got, err)
 	}
-	if _, err := parseRequired([]byte(`{"mdsmap":{},"id":7}`), 7); !errors.Is(err, errNoRequiredFeatures) {
+	if _, err := read(`{"mdsmap":{},"id":7}`); !errors.Is(err, errNoRequiredFeatures) {
 		t.Fatalf("missing field: %v", err)
 	}
-	if _, err := parseRequired([]byte(`{"mdsmap":{"required_client_features":{}},"id":8}`), 7); err == nil || !strings.Contains(err.Error(), "filesystem ID") {
+	if _, err := read(`{"mdsmap":{"required_client_features":{}},"id":8}`); err == nil || !strings.Contains(err.Error(), "filesystem ID") {
 		t.Fatalf("another filesystem ID: %v", err)
 	}
-	for _, bad := range []string{`[]`, `{"mdsmap":{"required_client_features":{"metric_collect":"x"}},"id":7}`,
+	for _, bad := range []string{`[]`, `{"mdsmap":`, `{"mdsmap":{"required_client_features":{"metric_collect":"x"}},"id":7}`,
 		`{"mdsmap":{"required_client_features":{"feature_-1":"x"}},"id":7}`, `{"mdsmap":{"required_client_features":{"feature_07":"x"}},"id":7}`} {
-		if _, err := parseRequired([]byte(bad), 7); err == nil || errors.Is(err, errNoRequiredFeatures) {
+		if _, err := read(bad); err == nil || errors.Is(err, errNoRequiredFeatures) {
 			t.Fatalf("%s: %v", bad, err)
 		}
 	}
