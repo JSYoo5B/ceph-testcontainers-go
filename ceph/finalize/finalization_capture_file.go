@@ -9,8 +9,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sync"
 
-	packet "github.com/JSYoo5B/ceph-testcontainers-go/capture"
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/internal/evidence"
 )
 
@@ -107,6 +107,9 @@ func (f *Finalization) archiveCaptureFiles(ctx context.Context, directory string
 	}
 }
 
+// copyCaptureFile copies one source into directory under out's name and
+// returns out with the identity and the outcome of the copy. remaining is what
+// the earlier copies left of the archive's byte budget.
 func copyCaptureFile(ctx context.Context, directory string, source CaptureFileSource, out finalizationCaptureFile, remaining int64) (result finalizationCaptureFile) {
 	result = out
 	// Providers are application code. A panic must not skip the remaining
@@ -116,115 +119,117 @@ func copyCaptureFile(ctx context.Context, directory string, source CaptureFileSo
 			result.Error = "capture source panicked"
 		}
 	}()
+	if err := result.copyFrom(ctx, directory, source, remaining); err != nil {
+		result.Error = err.Error()
+	}
+	return result
+}
+
+var errCaptureArchiveExpired = errors.New("capture archive deadline expired")
+
+// copyFrom copies through a temporary file in directory, which it removes
+// unless the verified copy was published. It closes the source once.
+func (c *finalizationCaptureFile) copyFrom(ctx context.Context, directory string, source CaptureFileSource, remaining int64) error {
 	if ctx.Err() != nil {
-		result.Error = "capture archive deadline expired"
-		return
+		return errCaptureArchiveExpired
 	}
-	var reader io.ReadCloser
-	var size int64
-	var digest string
-	var err error
-	if session, ok := source.(*packet.Session); ok {
-		var file packet.ArchiveFile
-		file, err = session.OpenCaptureFile(ctx)
-		reader, size, digest = file.Reader, file.Size, file.SHA256
-	} else {
-		reader, size, digest, err = source.CaptureFile(ctx)
-	}
+	reader, err := c.open(ctx, source, remaining)
 	if err != nil {
-		if reader != nil {
+		return err
+	}
+	closeReader := sync.OnceValue(reader.Close)
+	defer func() { _ = closeReader() }()
+	temp, err := os.CreateTemp(directory, ".capture-*")
+	if err != nil {
+		return errors.New("capture destination unavailable")
+	}
+	defer func() { _ = temp.Close(); _ = os.Remove(temp.Name()) }()
+	if err := c.copyVerified(ctx, temp, reader); err != nil {
+		return err
+	}
+	if closeReader() != nil {
+		return errors.New("capture source close failed")
+	}
+	return c.publish(temp, directory)
+}
+
+// open opens the source and records its identity. It refuses, and closes, a
+// source with an invalid identity or one that exceeds the limits.
+func (c *finalizationCaptureFile) open(ctx context.Context, source CaptureFileSource, remaining int64) (_ io.ReadCloser, err error) {
+	reader, size, digest, openErr := source.CaptureFile(ctx)
+	defer func() {
+		if err != nil && reader != nil {
 			_ = reader.Close()
 		}
-		result.Error = "capture source unavailable"
-		return
+	}()
+	if openErr != nil {
+		return nil, errors.New("capture source unavailable")
 	}
 	if reader == nil {
-		result.Error = "capture source has no reader"
-		return
-	}
-	readerClosed := false
-	defer func() {
-		if !readerClosed && reader.Close() != nil && result.Error == "" {
-			result.Error = "capture source close failed"
-		}
-	}()
-	if len(digest) != sha256.Size*2 {
-		result.Error = "capture source identity invalid"
-		return
+		return nil, errors.New("capture source has no reader")
 	}
 	decoded, hashErr := hex.DecodeString(digest)
 	if size < 0 || hashErr != nil || len(decoded) != sha256.Size {
-		result.Error = "capture source identity invalid"
-		return
+		return nil, errors.New("capture source identity invalid")
 	}
-	result.ExpectedBytes, result.ExpectedSHA256 = size, hex.EncodeToString(decoded)
-	if size > out.Limit || size > remaining {
-		result.Error = "capture file byte limit exceeded"
-		return
+	c.ExpectedBytes, c.ExpectedSHA256 = size, hex.EncodeToString(decoded)
+	if size > c.Limit || size > remaining {
+		return nil, errors.New("capture file byte limit exceeded")
 	}
-	temp, err := os.CreateTemp(directory, ".capture-*")
-	if err != nil {
-		result.Error = "capture destination unavailable"
-		return
-	}
-	defer func() { _ = temp.Close(); _ = os.Remove(temp.Name()) }()
+	return reader, nil
+}
+
+// copyVerified copies reader to temp, checking ctx between reads, and
+// requires the recorded size and digest.
+func (c *finalizationCaptureFile) copyVerified(ctx context.Context, temp io.Writer, reader io.Reader) error {
 	hash := sha256.New()
-	var writtenBytes int64
+	destination := io.MultiWriter(temp, hash)
+	// One byte more than expected shows a source that has grown.
+	limited := io.LimitReader(reader, c.ExpectedBytes+1)
 	buffer := make([]byte, 32<<10)
-	limited := io.LimitReader(reader, size+1)
+	var written int64
 	for {
 		if ctx.Err() != nil {
-			result.Error = "capture archive deadline expired"
-			return
+			return errCaptureArchiveExpired
 		}
 		n, readErr := limited.Read(buffer)
+		if written+int64(n) > c.ExpectedBytes {
+			return errors.New("capture source size changed")
+		}
 		if n > 0 {
-			if writtenBytes+int64(n) > size {
-				result.Error = "capture source size changed"
-				return
+			if _, err := destination.Write(buffer[:n]); err != nil {
+				return errors.New("capture destination write failed")
 			}
-			written, writeErr := io.MultiWriter(temp, hash).Write(buffer[:n])
-			writtenBytes += int64(written)
-			if writeErr != nil {
-				result.Error = "capture destination write failed"
-				return
-			}
+			written += int64(n)
 		}
 		if errors.Is(readErr, io.EOF) {
 			break
 		}
 		if readErr != nil {
-			result.Error = "capture source read failed"
-			return
+			return errors.New("capture source read failed")
 		}
 		if n == 0 {
-			result.Error = "capture source made no progress"
-			return
+			return errors.New("capture source made no progress")
 		}
 	}
-	copiedDigest := fmt.Sprintf("%x", hash.Sum(nil))
-	if writtenBytes != size || copiedDigest != result.ExpectedSHA256 {
-		result.Error = "capture source size or digest changed"
-		return
+	if written != c.ExpectedBytes || hex.EncodeToString(hash.Sum(nil)) != c.ExpectedSHA256 {
+		return errors.New("capture source size or digest changed")
 	}
 	if ctx.Err() != nil {
-		result.Error = "capture archive deadline expired"
-		return
+		return errCaptureArchiveExpired
 	}
-	readerClosed = true
-	if reader.Close() != nil {
-		result.Error = "capture source close failed"
-		return
-	}
+	return nil
+}
+
+// publish closes the verified copy and gives it its final name. Names are
+// unique registration identities inside a new execution archive.
+func (c *finalizationCaptureFile) publish(temp *os.File, directory string) error {
 	if temp.Close() != nil {
-		result.Error = "capture destination close failed"
-		return
+		return errors.New("capture destination close failed")
 	}
-	// Names are unique registration identities inside a new execution archive.
-	if os.Rename(temp.Name(), filepath.Join(directory, result.Name)) != nil {
-		result.Error = "capture destination publish failed"
-		return
+	if os.Rename(temp.Name(), filepath.Join(directory, c.Name)) != nil {
+		return errors.New("capture destination publish failed")
 	}
-	result.Bytes, result.SHA256, result.Copied = writtenBytes, copiedDigest, true
-	return
+	c.Bytes, c.SHA256, c.Copied = c.ExpectedBytes, c.ExpectedSHA256, true
+	return nil
 }
