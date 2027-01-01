@@ -76,6 +76,39 @@ func RBDReceiverNativePolicy(t *testing.T, ctx context.Context, client testconta
 	return RBDReceiverIndependentPolicy{*native.Mode, *native.MirrorUUID, *native.Remote, site}
 }
 
+// RBDMirrorSocketNamespaces are the namespaces in one pool replayer of the
+// rbd-mirror admin socket's "rbd mirror status".
+type RBDMirrorSocketNamespaces struct {
+	Namespaces   []RBDNamespaceReplayer `json:"namespace_replayers"`
+	LegacyImages []json.RawMessage      `json:"image_replayers"`
+	LegacyNames  []struct {
+		Name   *string           `json:"name"`
+		Images []json.RawMessage `json:"image_replayers"`
+	} `json:"namespaces"`
+}
+
+// RBDNamespaceReplayer is one mirrored namespace of a pool replayer.
+type RBDNamespaceReplayer struct {
+	Local  *string           `json:"local_namespace"`
+	Remote *string           `json:"remote_namespace"`
+	Images []json.RawMessage `json:"image_replayers"`
+}
+
+// Replayers returns the namespace replayers, or nil when the row has none.
+// Ceph 19 and older report the default namespace's image replayers on the pool
+// row and each named namespace as {name, image_replayers}.
+func (s RBDMirrorSocketNamespaces) Replayers() []RBDNamespaceReplayer {
+	if s.Namespaces != nil || s.LegacyImages == nil || s.LegacyNames == nil {
+		return s.Namespaces
+	}
+	defaultNamespace := ""
+	replayers := []RBDNamespaceReplayer{{&defaultNamespace, &defaultNamespace, s.LegacyImages}}
+	for _, ns := range s.LegacyNames {
+		replayers = append(replayers, RBDNamespaceReplayer{ns.Name, ns.Name, ns.Images})
+	}
+	return replayers
+}
+
 func RBDReceiverNativeElection(t *testing.T, ctx context.Context, link *rbdmirror.Container, status rbdmirror.ReceiverStatus, identity RBDReceiverIndependentIdentity, mapping [2]string) {
 	t.Helper()
 	peer := "uuid: " + identity.PeerUUID + " cluster: " + identity.Site + " client: " + identity.Client
@@ -89,26 +122,16 @@ func RBDReceiverNativeElection(t *testing.T, ctx context.Context, link *rbdmirro
 		if err != nil || code != 0 {
 			t.Fatalf("fresh native socket query: exit=%d error=%v", code, err)
 		}
-		type namespaceReplayer struct {
-			Local  *string           `json:"local_namespace"`
-			Remote *string           `json:"remote_namespace"`
-			Images []json.RawMessage `json:"image_replayers"`
-		}
 		var native struct {
 			Pools []struct {
-				Pool         string              `json:"pool"`
-				Peer         string              `json:"peer"`
-				State        string              `json:"state"`
-				Instance     string              `json:"instance_id"`
-				LeaderID     string              `json:"leader_instance_id"`
-				Leader       bool                `json:"leader"`
-				Members      []string            `json:"instances"`
-				Namespaces   []namespaceReplayer `json:"namespace_replayers"`
-				LegacyImages []json.RawMessage   `json:"image_replayers"`
-				LegacyNames  []struct {
-					Name   *string           `json:"name"`
-					Images []json.RawMessage `json:"image_replayers"`
-				} `json:"namespaces"`
+				Pool     string   `json:"pool"`
+				Peer     string   `json:"peer"`
+				State    string   `json:"state"`
+				Instance string   `json:"instance_id"`
+				LeaderID string   `json:"leader_instance_id"`
+				Leader   bool     `json:"leader"`
+				Members  []string `json:"instances"`
+				RBDMirrorSocketNamespaces
 			} `json:"pool_replayers"`
 		}
 		if err := json.Unmarshal(data, &native); err != nil {
@@ -120,17 +143,8 @@ func RBDReceiverNativeElection(t *testing.T, ctx context.Context, link *rbdmirro
 				continue
 			}
 			selected++
-			// Ceph 19 reports the default namespace's image replayers on the
-			// pool row and each named namespace as {name, image_replayers}.
-			if row.Namespaces == nil && row.LegacyImages != nil && row.LegacyNames != nil {
-				defaultNamespace := ""
-				row.Namespaces = []namespaceReplayer{{&defaultNamespace, &defaultNamespace, row.LegacyImages}}
-				for _, ns := range row.LegacyNames {
-					row.Namespaces = append(row.Namespaces, namespaceReplayer{ns.Name, ns.Name, ns.Images})
-				}
-			}
 			foundNamespace := false
-			for _, ns := range row.Namespaces {
+			for _, ns := range row.Replayers() {
 				if ns.Local == nil || ns.Remote == nil || ns.Images == nil {
 					t.Fatal("independent namespace identity fields missing/null")
 				}

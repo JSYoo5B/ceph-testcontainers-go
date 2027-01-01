@@ -8,9 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"regexp"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -512,10 +510,8 @@ func placementOf(pg ceph.PGState, epoch uint32) backoffPlacement {
 // client observed. It is evidence for this release and image, not a
 // Messenger decoder.
 type osdBackoffReceipt struct {
-	Release  string `json:"release"`
-	Platform string `json:"platform"`
-	Run      string `json:"run,omitempty"`
-	Images   struct {
+	harness.ReceiptFacts
+	Images struct {
 		OSD    string `json:"osd"`
 		Client string `json:"client"`
 	} `json:"images"`
@@ -553,10 +549,7 @@ func testOSDBackoffReceipt(t *testing.T) {
 	if err := harness.ObserveCluster(cluster).WaitForClean(ctx); err != nil {
 		t.Fatal(err)
 	}
-	receipt := osdBackoffReceipt{Platform: runtime.GOOS + "/" + runtime.GOARCH}
-	if run := os.Getenv("GITHUB_RUN_ID"); run != "" {
-		receipt.Run = run + "/" + os.Getenv("GITHUB_RUN_ATTEMPT")
-	}
+	receipt := osdBackoffReceipt{ReceiptFacts: harness.ReceiptFactsOf(t, ctx, cluster, client, "osd.0")}
 	seed, err := cluster.RunNativeCommand(ctx, client, ceph.NativeCommand{
 		Argv: []string{"python3", "-c", backoffSeeder, backoffPool, backoffObject, "0"}, Timeout: 2 * time.Minute,
 		MaxStdout: 64 << 10, MaxStderr: 64 << 10, Label: "backoff seed",
@@ -597,8 +590,6 @@ func testOSDBackoffReceipt(t *testing.T) {
 	receipt.Target = backoffTarget{Primary: fmt.Sprintf("osd.%d", primary.ID), PGID: clean.PGID.String(), Object: backoffObject, Op: "read", Scope: "pg"}
 	receipt.Replica = fmt.Sprintf("osd.%d", replica.ID)
 	receipt.Images.OSD, receipt.Images.Client = imageID(t, ctx, primary), imageID(t, ctx, client)
-	version := targetedJSON[map[string]string](t, ctx, cluster, "tell", receipt.Target.Primary, "version")
-	receipt.Release = version["version"]
 
 	// Bounded cleanup, independent of the test's own deadline: each restores
 	// what it changed and records the outcome.
@@ -746,10 +737,8 @@ const (
 // a native client observed for a write to a degraded object. It is evidence
 // for this release and image only.
 type osdObjectBackoffReceipt struct {
-	Release  string `json:"release"`
-	Platform string `json:"platform"`
-	Run      string `json:"run,omitempty"`
-	Images   struct {
+	harness.ReceiptFacts
+	Images struct {
 		OSD    string `json:"osd"`
 		Client string `json:"client"`
 	} `json:"images"`
@@ -929,10 +918,7 @@ func prepareDegradedObject(t *testing.T, ctx context.Context) degradedObject {
 	if err := harness.ObserveCluster(cluster).WaitForClean(ctx); err != nil {
 		t.Fatal(err)
 	}
-	receipt := osdObjectBackoffReceipt{Platform: runtime.GOOS + "/" + runtime.GOARCH}
-	if run := os.Getenv("GITHUB_RUN_ID"); run != "" {
-		receipt.Run = run + "/" + os.Getenv("GITHUB_RUN_ATTEMPT")
-	}
+	receipt := osdObjectBackoffReceipt{ReceiptFacts: harness.ReceiptFactsOf(t, ctx, cluster, client, "osd.0")}
 	seed := func(generation int) uint64 {
 		result, err := cluster.RunNativeCommand(ctx, client, ceph.NativeCommand{
 			Argv: []string{"python3", "-c", backoffSeeder, objectBackoffPool, objectBackoffObject, strconv.Itoa(generation)}, Timeout: 2 * time.Minute,
@@ -969,7 +955,6 @@ func prepareDegradedObject(t *testing.T, ctx context.Context) degradedObject {
 	receipt.Target = backoffTarget{Primary: fmt.Sprintf("osd.%d", primary.ID), PGID: clean.PGID.String(), Object: objectBackoffObject, Op: "writefull", Scope: "object"}
 	receipt.Replica = fmt.Sprintf("osd.%d", replica.ID)
 	receipt.Images.OSD, receipt.Images.Client = imageID(t, ctx, primary), imageID(t, ctx, client)
-	receipt.Release = targetedJSON[map[string]string](t, ctx, cluster, "tell", receipt.Target.Primary, "version")["version"]
 
 	restore := func(what string, fn func(context.Context) error) {
 		restoreCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)

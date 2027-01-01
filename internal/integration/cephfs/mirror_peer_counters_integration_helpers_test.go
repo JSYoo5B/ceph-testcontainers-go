@@ -64,12 +64,26 @@ func readCephFSPeerCounters(t *testing.T, ctx context.Context, d *cephfsmirror.D
 	return got
 }
 
-// requireNoCephFSPeerCounters proves that d keeps no mirror counters, from its
-// own command list and perf dump, and that both reads say so.
-func requireNoCephFSPeerCounters(t *testing.T, ctx context.Context, d *cephfsmirror.Daemon, peerID string) {
+// requireNoCephFSPeerCounters proves that d keeps no per-peer counters, and
+// that both reads say so. Without schema, d has no counter schema command and
+// no mirror counters at all. With it, the schema lacks the peer group.
+func requireNoCephFSPeerCounters(t *testing.T, ctx context.Context, d *cephfsmirror.Daemon, peerID string, schema bool) {
 	t.Helper()
 	socket := func(args ...string) string {
 		return string(harness.MultiClusterExecOutput(t, ctx, d, append([]string{"ceph", "--admin-daemon", "/var/run/ceph/cephfs-mirror.asok"}, args...)...))
+	}
+	if schema {
+		if groups := socket("counter", "schema"); !strings.HasPrefix(strings.TrimSpace(groups), "{") || strings.Contains(groups, "cephfs_mirror_peers") {
+			t.Fatalf("counter schema of a daemon expected to lack peer counters: %s", groups)
+		}
+		if got, err := d.PeerCounters(ctx, peerID); !errors.Is(err, ceph.ErrCounterMissing) {
+			t.Fatalf("peer counters without their group: %+v, %v; want ErrCounterMissing", got, err)
+		}
+		if got, err := d.Counters(ctx, "cephfs_mirror_peers"); !errors.Is(err, ceph.ErrCounterMissing) {
+			t.Fatalf("peer counter group without a row: %+v, %v; want ErrCounterMissing", got, err)
+		}
+		t.Logf("peer %s: the daemon has a counter schema without peer counters", peerID)
+		return
 	}
 	if commands := socket("help"); !strings.Contains(commands, `"perf dump"`) || strings.Contains(commands, `"counter schema"`) {
 		t.Fatalf("commands of a daemon expected to lack counter schema: %s", commands)

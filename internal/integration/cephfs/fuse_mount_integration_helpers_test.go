@@ -180,18 +180,25 @@ func fuseClientImage(t *testing.T, ctx context.Context, m *cephFSSingleMDS) (str
 
 // startFuseClient starts an idle client container of identity with
 // settings. An engine that cannot map /dev/fuse fails the creation, and the
-// result is a fuseRefusal.
+// result is a fuseRefusal. Any other creation error fails the test.
 func startFuseClient(t *testing.T, ctx context.Context, m *cephFSSingleMDS, image string, identity *ceph.ClientConfig, settings fuseSettings) (testcontainers.Container, error) {
 	t.Helper()
 	ctr, err := testcontainers.Run(ctx, image, identity.WithIdentity(), ceph.WithIdleEntrypoint(), settings.customizer())
 	testcontainers.CleanupContainer(t, ctr)
 	if err != nil {
-		if settings.device {
+		if settings.device && fuseDeviceMappingRefused(err) {
 			return nil, &fuseRefusal{fuseNeedsEngine, fmt.Sprintf("settings %s: %v", settings.name, err)}
 		}
-		t.Fatal(err)
+		t.Fatalf("settings %s: %v", settings.name, err)
 	}
 	return ctr, nil
+}
+
+// fuseDeviceMappingRefused reports whether a container's creation or start
+// failed on the /dev/fuse mapping: "error gathering device information while
+// adding custom device "/dev/fuse": ...".
+func fuseDeviceMappingRefused(err error) bool {
+	return strings.Contains(err.Error(), `adding custom device "/dev/fuse"`)
 }
 
 // fuseMount is one ceph-fuse process, run in the foreground under
@@ -270,11 +277,11 @@ var fuseFailures = map[string]string{
 }
 
 // failure returns the lines in which libfuse and ceph-fuse report why the
-// mount did not start.
+// mount did not start. libfuse 3 names its helper fusermount3.
 func (f *fuseMount) failure() string {
 	var lines []string
 	for line := range strings.Lines(string(f.result.Stderr)) {
-		if line = strings.TrimSpace(line); strings.HasPrefix(line, "fuse:") || strings.HasPrefix(line, "fusermount:") || strings.Contains(line, "failed to start") {
+		if line = strings.TrimSpace(line); strings.HasPrefix(line, "fuse:") || strings.HasPrefix(line, "fusermount") || strings.Contains(line, "failed to start") {
 			lines = append(lines, line)
 		}
 	}

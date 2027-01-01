@@ -178,15 +178,8 @@ func testOSDMinSizeBoundary(t *testing.T) {
 		t.Fatalf("no two non-primary acting OSDs and spare among four OSDs: %+v", clean)
 	}
 	receipt := &minSizeReceipt{PG: pgid, Primary: primary, Replica: a.ID, Peer: b.ID, Spare: d.ID}
-	out, err := cluster.Ceph(ctx, "version")
-	if err != nil {
-		t.Fatal(err)
-	}
-	uname, err := cluster.RunNativeCommand(ctx, client, ceph.NativeCommand{Argv: []string{"uname", "-sm"}, Timeout: time.Minute, MaxStdout: 256, MaxStderr: 256, Label: "min size platform"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Logf("OSD_MIN_SIZE_RUNTIME ceph=%q platform=%q pg=%s primary=osd.%d replica=osd.%d peer=osd.%d spare=osd.%d", strings.TrimSpace(string(out)), strings.TrimSpace(string(uname.Stdout)), pgid, primary, a.ID, b.ID, d.ID)
+	facts := harness.ReceiptFactsOf(t, ctx, cluster, client, fmt.Sprintf("osd.%d", primary))
+	t.Logf("OSD_MIN_SIZE_RUNTIME ceph=%q platform=%q run=%q pg=%s primary=osd.%d replica=osd.%d peer=osd.%d spare=osd.%d", facts.Release, facts.Platform, facts.Run, pgid, primary, a.ID, b.ID, d.ID)
 
 	stopped := map[int]bool{}
 	for _, osd := range clusteraccess.OSDs(t, cluster) {

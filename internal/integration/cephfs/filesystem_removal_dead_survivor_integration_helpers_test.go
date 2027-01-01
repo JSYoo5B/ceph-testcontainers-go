@@ -9,8 +9,6 @@ import (
 	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
-	mobycl "github.com/moby/moby/client"
-	"github.com/testcontainers/testcontainers-go"
 )
 
 func testCephFSRemovalWithDeadSurvivor(t *testing.T) {
@@ -30,14 +28,7 @@ func testCephFSRemovalWithDeadSurvivor(t *testing.T) {
 	}
 	// A stopped MDS tells the MON that it leaves; a killed one stays listed.
 	daemon := survivor.MDSs()[0]
-	docker, err := testcontainers.NewDockerClientWithOpts(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = docker.Close() }()
-	if _, err := docker.ContainerKill(ctx, daemon.GetContainerID(), mobycl.ContainerKillOptions{Signal: "KILL"}); err != nil {
-		t.Fatal(err)
-	}
+	cephFSKillMDS(t, ctx, daemon)
 	// The MON marks the daemon laggy mds_beacon_grace after its last beacon.
 	// Remove waits for that at most.
 	started := time.Now()

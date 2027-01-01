@@ -46,50 +46,42 @@ func TestCephFSScheduleCreationTimestampResolution(t *testing.T) {
 		}
 		return rows[0].Created
 	}
-	collided := false
-	for attempt := 0; attempt < 8; attempt++ {
-		lease, before, after, err := replaceCephFSSchedule(ctx, cluster, clusteraccess.ControlContainer(t, cluster), fs, start)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Logf("attempt %d creation timestamp before=%s after=%s", attempt, before, after)
-		if before == after {
-			collided = true
-			if _, err := lease.Status(ctx); err != nil {
-				t.Fatalf("identical native identity differed: %v", err)
-			}
-			w, err := lease.Watch(ctx, ceph.WatchConfig{})
+	// Two creations collide when both fall into one second. Each attempt
+	// starts at another offset after a second boundary, so one attempt meets
+	// the first creation early in its second. A host that needs a second or
+	// more to replace a schedule never collides; the unit test
+	// TestLeaseSameSecondReplacementIdentityLimit checks the same calls.
+	t.Run("same second", func(t *testing.T) {
+		const attempts = 8
+		for attempt := range attempts {
+			now := time.Now()
+			time.Sleep(now.Truncate(time.Second).Add(time.Second + time.Duration(attempt)*time.Second/attempts).Sub(now))
+			lease, before, after, err := replaceCephFSSchedule(ctx, cluster, clusteraccess.ControlContainer(t, cluster), fs, start)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := w.Stop(); err != nil {
+			t.Logf("attempt %d creation timestamp before=%s after=%s", attempt, before, after)
+			if before == after {
+				checkSameSecondSchedule(t, ctx, lease)
+				entries, err := command("fs", "snap-schedule", "status", "/", "--format", "json")
+				if err != nil {
+					t.Fatal(err)
+				}
+				var schedules []json.RawMessage
+				if err := json.Unmarshal(entries, &schedules); err != nil || len(schedules) != 0 {
+					t.Fatalf("the indistinguishable future schedule remained: %s (%v)", entries, err)
+				}
+				return
+			}
+			if _, err := command("fs", "snap-schedule", "remove", "/", "1h"); err != nil {
 				t.Fatal(err)
 			}
-			// This is a disposable future schedule with no snapshots. With
-			// identical native identity fields the lease also accepts Restore.
 			if err := lease.Restore(ctx); err != nil {
-				t.Fatalf("restore of identical native identity: %v", err)
-			}
-			entries, err := command("fs", "snap-schedule", "status", "/", "--format", "json")
-			if err != nil {
 				t.Fatal(err)
 			}
-			var schedules []json.RawMessage
-			if err := json.Unmarshal(entries, &schedules); err != nil || len(schedules) != 0 {
-				t.Fatalf("the indistinguishable future schedule remained: %s (%v)", entries, err)
-			}
-			break
 		}
-		if _, err := command("fs", "snap-schedule", "remove", "/", "1h"); err != nil {
-			t.Fatal(err)
-		}
-		if err := lease.Restore(ctx); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if !collided {
-		t.Log("no same-second collision observed within eight attempts")
-	}
+		t.Skipf("not applicable: no replacement in %d attempts fell into the second of the first creation", attempts)
+	})
 	lease, err := snapschedule.Add(ctx, fs, snapschedule.Config{Path: "/", Repeat: "1h", Start: start})
 	if err != nil {
 		t.Fatal(err)
@@ -129,7 +121,27 @@ func TestCephFSScheduleCreationTimestampResolution(t *testing.T) {
 	if err := lease.Restore(ctx); err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("distinct timestamp control before=%s after=%s; same-second observed=%t", before, after, collided)
+	t.Logf("distinct timestamp control before=%s after=%s", before, after)
+}
+
+// checkSameSecondSchedule requires that the lease accepts a replacement with
+// its own native identity: Status, Watch and Restore.
+func checkSameSecondSchedule(t *testing.T, ctx context.Context, lease *snapschedule.Lease) {
+	t.Helper()
+	if _, err := lease.Status(ctx); err != nil {
+		t.Fatalf("identical native identity differed: %v", err)
+	}
+	w, err := lease.Watch(ctx, ceph.WatchConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	// This is a disposable future schedule with no snapshots.
+	if err := lease.Restore(ctx); err != nil {
+		t.Fatalf("restore of identical native identity: %v", err)
+	}
 }
 
 // Warm the MGR connection before Add, then replace the schedule without

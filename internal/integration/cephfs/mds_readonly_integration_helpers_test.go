@@ -145,10 +145,7 @@ func testCephFSMDSReadOnlyFault(t *testing.T) {
 		t.Fatalf("original holder still owns rank 0: WaitReplaced returned %+v, %v (context %v)", holder, err, ended)
 	}
 
-	kill := time.Duration(0)
-	if err := daemon.Stop(ctx, &kill); err != nil {
-		t.Fatal("kill MDS:", err)
-	}
+	cephFSKillMDS(t, ctx, daemon)
 	harness.MustCeph(t, ctx, m.Cluster, "mds", "fail", strconv.FormatUint(faulted.GID, 10))
 	failed := time.Now()
 	holder, err = fault.WaitReplaced(ctx)

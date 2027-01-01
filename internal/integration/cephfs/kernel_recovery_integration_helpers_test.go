@@ -27,7 +27,8 @@ import (
 // file through one descriptor; SUT B's process holds a descriptor of the same
 // file, is refused the overlapping range, sees A's lock with F_GETLK and
 // locks and unlocks the disjoint range [8192, 12288). The active MDS is
-// stopped and failed. After the standby is active with its own GID and both
+// stopped without a grace period and failed: the test needs a takeover, not a
+// crash, and the MDS can receive the stop signal before it is killed. After the standby is active with its own GID and both
 // original sessions are open on it again, and before A makes any request,
 // B is still refused the overlapping range and sees the same lock. A then
 // releases it, B acquires it and writes and fsyncs through its retained
@@ -95,7 +96,7 @@ func testCephFSKernelMountMDSTakeover(t *testing.T) {
 		t.Fatalf("the contender's disjoint range: lock %+v, unlock %+v", r, u)
 	}
 
-	// The trigger: stop the active MDS and fail its GID.
+	// The trigger: stop the active MDS without a grace period and fail its GID.
 	// On a failure the stopped MDS is started again before the actors, SUTs
 	// and mounts are released, so a failed takeover does not leave their
 	// teardown without an MDS. Starting it does not unfence anything. The
@@ -127,6 +128,7 @@ func testCephFSKernelMountMDSTakeover(t *testing.T) {
 	if err := daemon.Stop(ctx, &zero); err != nil {
 		t.Fatal(err)
 	}
+	t.Logf("active mds.%s GID %d stopped without a grace period", old.Name, old.GID)
 	if _, err := cluster.Ceph(ctx, "mds", "fail", strconv.FormatUint(old.GID, 10)); err != nil {
 		t.Fatal(err)
 	}

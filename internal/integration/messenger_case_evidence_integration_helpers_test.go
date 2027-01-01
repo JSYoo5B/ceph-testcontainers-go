@@ -111,7 +111,7 @@ func targetedMessengerEvidence(t *testing.T, ctx context.Context, cluster *ceph.
 		sources[prefix+"/*.go"] = evidenceDigest([]byte(snapshot.String()))
 	}
 	return map[string]any{"schema": "ceph-messenger-case/v1", "binding": "targeted-command/native-identities", "case": t.Name(), "run_id": uuid.NewString(), "generation": fsid, "parent_sha256": evidenceDigest(parent), "sources": sources,
-		"cohort": map[string]any{"release": match[1], "ceph_version": version, "platform": fmt.Sprintf("%s/%s", runtime.GOOS, runtime.GOARCH), "go_version": runtime.Version(), "images": ids}}
+		"cohort": map[string]any{"release": match[1], "ceph_version": version, "platform": harness.ContainerPlatform(t, ctx, clusteraccess.ControlContainer(t, cluster)), "go_version": runtime.Version(), "images": ids}}
 }
 
 func messengerEvidenceImages(ctx context.Context, containers []testcontainers.Container, executors ...testcontainers.Container) ([]string, error) {

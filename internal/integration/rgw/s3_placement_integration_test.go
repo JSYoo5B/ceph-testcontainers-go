@@ -132,9 +132,10 @@ func TestRGWPlacementNonDefaultRealm(t *testing.T) {
 		t.Fatal(err)
 	}
 	client := harness.S3HTTPClient{Endpoint: endpoint, AccessKey: gateway.AccessKey, SecretKey: gateway.SecretKey, Region: gateway.Region, HTTP: &http.Client{Timeout: 30 * time.Second}}
+	createSource := rgwBindCreateSource(t, ctx, gateway, rgwPlacementReplicaBounds.Inspect, nil)
 	for _, target := range []*placement.Placement{first, second} {
 		body := []byte(`<CreateBucketConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><LocationConstraint>` + target.LocationConstraint + `</LocationConstraint></CreateBucketConfiguration>`)
-		rgwPlacementWaitCreateBucket(t, ctx, client, "/"+target.Name+"-bucket", body)
+		rgwPlacementWaitCreateBucketFrom(t, ctx, client, createSource, "/"+target.Name+"-bucket", body, nil)
 	}
 	// Before Ceph 19 the statistics come from the notification pool of the
 	// gateway's zone. The default realm has no queue of this name.

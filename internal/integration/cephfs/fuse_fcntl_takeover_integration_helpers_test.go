@@ -251,13 +251,7 @@ finally:
 		t.Fatalf("disjoint range [8192,12288) lock/unlock: %+v / %+v", disjoint, disjointUnlock)
 	}
 	oldCID := daemon.GetContainerID()
-	zero := time.Duration(0)
-	if err := daemon.Stop(ctx, &zero); err != nil {
-		t.Fatal(err)
-	}
-	if state, err := daemon.State(ctx); err != nil || state.Running {
-		t.Fatalf("old active MDS not stopped: %+v, %v", state, err)
-	}
+	cephFSKillMDS(t, ctx, daemon)
 	if _, err := m.Cluster.Ceph(ctx, "mds", "fail", strconv.FormatUint(old.GID, 10)); err != nil {
 		t.Fatal(err)
 	}
@@ -330,21 +324,7 @@ finally:
 	if err := daemon.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
-	_, _, err = boundedPoll(ctx, realPollClock, time.Minute, 500*time.Millisecond, func(probe context.Context) (bool, bool, error) {
-		status, err := m.FS.MDSStatus(probe)
-		if err != nil {
-			return false, false, nil
-		}
-		for _, member := range status.Standby {
-			if member.Name == old.Name && member.GID != old.GID && member.Owned {
-				return true, true, nil
-			}
-		}
-		return false, false, nil
-	})
-	if err != nil {
-		t.Fatal("old MDS did not rejoin as standby:", err)
-	}
+	waitForMDSStandbyAgain(t, ctx, m.FS, old)
 	for i, mount := range mounts {
 		cleanCtx, stop := context.WithTimeout(context.Background(), 90*time.Second)
 		err := cleanFcntlTakeoverMount(cleanCtx, m, mount)
@@ -367,4 +347,26 @@ finally:
 		t.Fatal(err)
 	}
 	t.Logf("CEPHFS_FCNTL_TAKEOVER_RECEIPT %s", receipt)
+}
+
+// waitForMDSStandbyAgain waits until the started daemon of old is an owned
+// standby under a new GID, and returns that GID.
+func waitForMDSStandbyAgain(t *testing.T, ctx context.Context, fs *cephfs.Filesystem, old cephfs.MDSDaemonStatus) uint64 {
+	t.Helper()
+	gid, _, err := boundedPoll(ctx, realPollClock, time.Minute, 500*time.Millisecond, func(probe context.Context) (uint64, bool, error) {
+		status, err := fs.MDSStatus(probe)
+		if err != nil {
+			return 0, false, nil
+		}
+		for _, member := range status.Standby {
+			if member.Name == old.Name && member.GID != old.GID && member.Owned {
+				return member.GID, true, nil
+			}
+		}
+		return 0, false, nil
+	})
+	if err != nil {
+		t.Fatalf("mds.%s did not rejoin as a standby with a new GID after %d: %v", old.Name, old.GID, err)
+	}
+	return gid
 }

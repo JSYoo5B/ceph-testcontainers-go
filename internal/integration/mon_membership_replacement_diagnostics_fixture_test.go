@@ -61,6 +61,8 @@ type fakeMonCluster struct {
 	stateErr        map[string]bool
 	restartOnStatus map[string]bool
 	statusQueries   map[string]int
+	// redact replaces the cluster's redaction.
+	redact func(context.Context) ([]byte, error)
 }
 
 func newFakeMonCluster() *fakeMonCluster {
@@ -299,6 +301,28 @@ func (f *fakeMonCluster) CollectDiagnostics(ctx context.Context, _ diagnostics.C
 		return nil, err
 	}
 	return &diagnostics.Report{SchemaVersion: 1, Complete: true, Artifacts: []diagnostics.Artifact{{Kind: "logs", Name: "mon.e", Data: "mon.e@-1(probing)"}}}, nil
+}
+
+// fakeMonKey is a key that the cluster knows.
+const fakeMonKey = "AQBfakeclusteradminkey=="
+
+func fakeMonRedaction(ctx context.Context, data []byte, values ...string) ([]byte, error) {
+	cluster := testhelper.TestCluster(nil, testhelper.TestConfig{})
+	testhelper.TestSetKeyring(cluster, []byte("[client.admin]\n\tkey = "+fakeMonKey+"\n"))
+	return diagnostics.Redact(ctx, cluster, data, values...)
+}
+
+func redactFakeMonText(text []byte) (string, error) {
+	redacted, err := fakeMonRedaction(context.Background(), text)
+	return string(redacted), err
+}
+
+// RedactSecrets is the library's own redaction with the key of a cluster.
+func (f *fakeMonCluster) RedactSecrets(ctx context.Context, data []byte, values ...string) ([]byte, error) {
+	if f.redact != nil {
+		return f.redact(ctx)
+	}
+	return fakeMonRedaction(ctx, data, values...)
 }
 
 func (f *fakeMonCluster) monitors() []*ceph.MonitorContainer {
@@ -829,7 +853,7 @@ func TestMonStatusAttributionChecksReportedIdentity(t *testing.T) {
 			attribution: monStatusMismatched, reason: `reported name "x", requested "e"; the response reports no monmap fsid`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			local := attributeMonStatus("e", tc.expectedFSID, tc.raw)
+			local := attributeMonStatus("e", tc.expectedFSID, tc.raw, redactFakeMonText)
 			id := local.Identity
 			if local.Name != "e" || id == nil || id.Requested != "e" || id.Attribution != tc.attribution || id.Reason != tc.reason {
 				t.Fatalf("status %+v identity %+v", local, id)
@@ -853,9 +877,9 @@ func TestMonStatusAttributionChecksReportedIdentity(t *testing.T) {
 		})
 	}
 	// Absent and empty reported fields stay distinct.
-	absent := attributeMonStatus("e", "fsid-1", monStatusFixture(func(v map[string]any) { delete(v, "name") }))
-	empty := attributeMonStatus("e", "fsid-1", monStatusFixture(func(v map[string]any) { v["name"] = "" }))
-	wrong := attributeMonStatus("e", "fsid-1", monStatusFixture(func(v map[string]any) { v["name"] = "x"; v["monmap"].(map[string]any)["fsid"] = "fsid-2" }))
+	absent := attributeMonStatus("e", "fsid-1", monStatusFixture(func(v map[string]any) { delete(v, "name") }), redactFakeMonText)
+	empty := attributeMonStatus("e", "fsid-1", monStatusFixture(func(v map[string]any) { v["name"] = "" }), redactFakeMonText)
+	wrong := attributeMonStatus("e", "fsid-1", monStatusFixture(func(v map[string]any) { v["name"] = "x"; v["monmap"].(map[string]any)["fsid"] = "fsid-2" }), redactFakeMonText)
 	if absent.Identity.ReportedName != nil || empty.Identity.ReportedName == nil || *empty.Identity.ReportedName != "" ||
 		*wrong.Identity.ReportedName != "x" || *wrong.Identity.ReportedFSID != "fsid-2" || wrong.Identity.ExpectedFSID != "fsid-1" {
 		t.Fatalf("reported identities %+v %+v %+v", absent.Identity, empty.Identity, wrong.Identity)
@@ -871,32 +895,32 @@ func TestMonStatusAttributionChecksReportedIdentity(t *testing.T) {
 // object stays absent. Malformed and oversized responses keep their bounded,
 // redacted evidence with an explicit reason.
 func TestMonStatusPayloadIsRetainedBoundedAndRedacted(t *testing.T) {
-	first := attributeMonStatus("e", "fsid-1", monStatusFixture(nil))
+	first := attributeMonStatus("e", "fsid-1", monStatusFixture(nil), redactFakeMonText)
 	second := attributeMonStatus("e", "fsid-1", monStatusFixture(func(v map[string]any) {
 		v["sync"] = map[string]any{"sync_provider": "mon.1 v2:10.0.0.3:3300/0", "sync_cookie": 8589934592, "sync_start_version": 15}
-	}))
-	none := attributeMonStatus("e", "fsid-1", monStatusFixture(func(v map[string]any) { delete(v, "sync") }))
+	}), redactFakeMonText)
+	none := attributeMonStatus("e", "fsid-1", monStatusFixture(func(v map[string]any) { delete(v, "sync") }), redactFakeMonText)
 	summary := func(l monLocalStatus) monLocalStatus { l.Identity, l.Payload = nil, nil; return l }
 	if fmt.Sprint(summary(first)) != fmt.Sprint(summary(second)) || first.Payload.Digest == second.Payload.Digest ||
 		!strings.Contains(second.Payload.Data, `"sync_cookie":8589934592`) || strings.Contains(none.Payload.Data, `"sync"`) {
 		t.Fatalf("sync sessions %+v %+v %+v", first.Payload, second.Payload, none.Payload)
 	}
 
-	malformed := attributeMonStatus("e", "fsid-1", []byte(`{"name":"e","state":"prob`))
+	malformed := attributeMonStatus("e", "fsid-1", []byte(`{"name":"e","state":"prob`), redactFakeMonText)
 	if malformed.Identity.Attribution != monStatusUnknown || malformed.Payload.Data != `{"name":"e","state":"prob` ||
 		len(malformed.Payload.Incomplete) != 1 || !strings.HasPrefix(malformed.Payload.Incomplete[0], "malformed: ") || malformed.State != "" {
 		t.Fatalf("malformed %+v %+v", malformed, malformed.Payload)
 	}
 
 	big := monStatusFixture(func(v map[string]any) { v["extra_probe_peers"] = []string{strings.Repeat("é", monStatusRetainBytes)} })
-	oversized := attributeMonStatus("e", "fsid-1", big)
+	oversized := attributeMonStatus("e", "fsid-1", big, redactFakeMonText)
 	if oversized.Identity.Attribution != monStatusMatched || oversized.State != "probing" || !oversized.Payload.Truncated ||
 		oversized.Payload.Bytes != len(big) || len(oversized.Payload.Data) > monStatusRetainBytes || !utf8.ValidString(oversized.Payload.Data) ||
 		len(oversized.Payload.Incomplete) != 1 || !strings.HasPrefix(oversized.Payload.Incomplete[0], "oversized: retained ") {
 		t.Fatalf("oversized payload bytes=%d retained=%d %+v", oversized.Payload.Bytes, len(oversized.Payload.Data), oversized.Payload.Incomplete)
 	}
 
-	secret := attributeMonStatus("e", "fsid-1", monStatusFixture(func(v map[string]any) { v["key"] = "AQBsecretvalue==" }))
+	secret := attributeMonStatus("e", "fsid-1", monStatusFixture(func(v map[string]any) { v["key"] = "AQBsecretvalue==" }), redactFakeMonText)
 	if strings.Contains(secret.Payload.Data, "AQBsecretvalue") || !strings.Contains(secret.Payload.Data, `"key":"[REDACTED]"`) {
 		t.Fatalf("redaction %s", secret.Payload.Data)
 	}

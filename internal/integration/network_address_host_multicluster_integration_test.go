@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"os"
 	"testing"
 	"time"
 
@@ -95,7 +94,4 @@ func TestHostNetworkMultiCluster(t *testing.T) {
 		}
 	}
 	t.Log("native Python librados: identical pool/object names remained independent after both OSD 2 -> 3 -> 2 replacements; fresh sessions read retained bytes and wrote new objects")
-	if os.Getenv("CEPH_TEST_HOST_TCP_REQUIRED") == "1" {
-		t.Log("test runner TCP: every advertised MON/MGR/OSD endpoint was reachable before and after each OSD addition/removal; authenticated RADOS I/O ran separately in Linux client containers")
-	}
 }

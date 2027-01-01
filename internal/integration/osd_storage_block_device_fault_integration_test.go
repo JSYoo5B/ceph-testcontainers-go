@@ -292,7 +292,7 @@ func TestBlockDeviceFault(t *testing.T) {
 	}
 	b.device = faulthook.BlockDevice{HostPath: created.Path, Major: created.Major, Minor: created.Minor, SizeBytes: *created.Bytes}
 	b.control, b.linear = b.chain.control, b.chain.control.rec.Live
-	defer func() { receipt["control"] = b.control.log }()
+	defer func() { receipt["control_log"] = b.control.log }()
 	number := b.control.dev()
 
 	opts = append(opts, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithNoInitialOSDs().WithPoolDefaults(1, 1)),

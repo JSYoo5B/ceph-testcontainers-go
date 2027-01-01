@@ -18,8 +18,10 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/override"
 )
 
-// TestCephFSCloneTimingQualification compares deliberately injected clone
-// windows, not the zero-delay default. The candidate must retain every pending,
+// TestCephFSCloneTimingQualification is manual because it compares the time of
+// two delay settings in six trials, which takes long and checks no more of the
+// fixture than the automatic clone tests do. It compares deliberately injected
+// clone windows, not the zero-delay default. The candidate must retain every pending,
 // cancellation, collision, source-protection and data-integrity assertion. The
 // MGR worker's own log confirms which delay it captured before restoration.
 func TestCephFSCloneTimingQualification(t *testing.T) {
@@ -50,9 +52,15 @@ func TestCephFSCloneTimingQualification(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	group, err := subvolume.CreateGroup(ctx, fs, subvolume.GroupConfig{Name: "trials"})
-	if err != nil {
-		t.Fatal(err)
+	group := createGroupIfSupported(t, ctx, cluster, fs, subvolume.GroupConfig{Name: "trials"})
+	groupName := groupNameOf(group)
+	workerGroup := groupName
+	if group == nil {
+		workerGroup = "None" // The module's name for the default group.
+	}
+	failureErrno := 0
+	if harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityCephFSCloneFailure) {
+		failureErrno = 21
 	}
 	source, err := subvolume.Create(ctx, fs, subvolume.Config{Name: "source", SizeBytes: 8 << 20, NamespaceIsolated: true})
 	if err != nil {
@@ -100,17 +108,17 @@ func TestCephFSCloneTimingQualification(t *testing.T) {
 					// sleep the worker actually took. Observing the worker's log line
 					// would be later than its entry by an unbounded latency.
 					requested := time.Now()
-					clone, err := snapshot.Clone(ctx, subvolume.CloneConfig{Name: name, GroupName: group.Name})
+					clone, err := snapshot.Clone(ctx, subvolume.CloneConfig{Name: name, GroupName: groupName})
 					if err != nil {
 						t.Fatal(err)
 					}
-					cloneTimingWorkerLog(t, ctx, managers[0], "starting clone: ("+fs.FilesystemName+", "+group.Name+", "+name+")")
+					cloneTimingWorkerLog(t, ctx, managers[0], "starting clone: ("+fs.FilesystemName+", "+workerGroup+", "+name+")")
 					state, err := clone.Status(ctx)
 					if err != nil || state.State != "pending" {
 						t.Fatalf("worker escaped required pending window: %+v %v", state, err)
 					}
 					snapshotInfo, err := subvolume.SnapshotInfo(ctx, fs, source.Name, source.GroupName, snapshot.Name)
-					if err != nil || !snapshotInfo.HasPendingClones || !slices.Contains(snapshotInfo.PendingClones, subvolume.SnapshotPendingClone{Name: name, GroupName: group.Name}) {
+					if err != nil || !snapshotProtectsClone(t, ctx, cluster, snapshotInfo, clone) {
 						t.Fatalf("missing pending source protection: %+v %v", snapshotInfo, err)
 					}
 					if err := snapshot.Remove(ctx); err == nil {
@@ -125,11 +133,11 @@ func TestCephFSCloneTimingQualification(t *testing.T) {
 					if !errors.Is(waitErr, context.DeadlineExceeded) || target != nil {
 						t.Fatalf("pending clone ignored caller wait deadline (want deadline, got %v)", waitErr)
 					}
-					if duplicate, err := snapshot.Clone(ctx, subvolume.CloneConfig{Name: name, GroupName: group.Name}); err == nil || duplicate != nil {
+					if duplicate, err := snapshot.Clone(ctx, subvolume.CloneConfig{Name: name, GroupName: groupName}); err == nil || duplicate != nil {
 						t.Fatal("pending clone accepted duplicate target")
 					}
 					if failure {
-						cephFSSubvolumeExec(t, ctx, client, "python3", "-c", cephFSCloneTargetCollision, fs.FilesystemName, source.Path, source.Name, snapshot.Name, group.Name, name)
+						cephFSSubvolumeExec(t, ctx, client, "python3", "-c", cephFSCloneTargetCollision, fs.FilesystemName, source.Path, source.Name, snapshot.Name, groupName, name)
 					} else if err := clone.Cancel(ctx); err != nil {
 						t.Fatal(err)
 					}
@@ -151,13 +159,13 @@ func TestCephFSCloneTimingQualification(t *testing.T) {
 					}
 					state, err = clone.Status(ctx)
 					if failure {
-						if err != nil || state.State != "failed" || state.FailureErrno != 21 {
-							t.Fatalf("collision did not retain EISDIR: %+v %v", state, err)
+						if err != nil || state.State != "failed" || state.FailureErrno != failureErrno {
+							t.Fatalf("collision did not retain the native failure (want errno %d): %+v %v", failureErrno, state, err)
 						}
 					} else if err != nil || state.State != "canceled" {
 						t.Fatalf("cancel did not retain canceled state: %+v %v", state, err)
 					}
-					cloneTimingWorkerLog(t, ctx, managers[0], fmt.Sprintf("Delayed cloning (%s, %s, %s) -- by %d seconds", fs.FilesystemName, group.Name, name, seconds))
+					cloneTimingWorkerLog(t, ctx, managers[0], fmt.Sprintf("Delayed cloning (%s, %s, %s) -- by %d seconds", fs.FilesystemName, workerGroup, name, seconds))
 					for {
 						snapshotInfo, err = subvolume.SnapshotInfo(ctx, fs, source.Name, source.GroupName, snapshot.Name)
 						if err != nil {
@@ -176,7 +184,7 @@ func TestCephFSCloneTimingQualification(t *testing.T) {
 					if err := clone.RemovePartial(ctx); err != nil {
 						t.Fatal(err)
 					}
-					names, err := subvolume.Names(ctx, fs, group.Name)
+					names, err := subvolume.Names(ctx, fs, groupName)
 					if err != nil || slices.Contains(names, name) {
 						t.Fatalf("clone target retained after cleanup: %v %v", names, err)
 					}
@@ -190,7 +198,7 @@ func TestCephFSCloneTimingQualification(t *testing.T) {
 	}
 	// The zero-delay default remains a real successful clone with independent
 	// client data, rather than being treated as a missing worker or fast timeout.
-	replacement, err := snapshot.Clone(ctx, subvolume.CloneConfig{Name: "default", GroupName: group.Name})
+	replacement, err := snapshot.Clone(ctx, subvolume.CloneConfig{Name: "default", GroupName: groupName})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,8 +216,10 @@ func TestCephFSCloneTimingQualification(t *testing.T) {
 	if err := source.Remove(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := group.Remove(ctx); err != nil {
-		t.Fatal(err)
+	if group != nil {
+		if err := group.Remove(ctx); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

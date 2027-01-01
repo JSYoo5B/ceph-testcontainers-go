@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -58,9 +57,7 @@ func hostNetworkAssertDistinctAddresses(t *testing.T, ctx context.Context, clust
 			t.Logf("cluster %d %s endpoints: %v", i, daemon, endpoints)
 		}
 	}
-	if os.Getenv("CEPH_TEST_HOST_TCP_REQUIRED") == "1" {
-		hostNetworkAssertRunnerTCP(t, ctx, groups)
-	}
+	hostNetworkAssertRunnerTCP(t, ctx, groups)
 	return groups
 }
 
@@ -117,14 +114,18 @@ func hostNetworkNormalizeEndpoints(dump any, publicAddress string) ([]string, er
 
 // This connects from the Go test runner, using each advertised IP unchanged.
 // A successful TCP connection is not CephX authentication or native RADOS I/O.
+// harness.HostNetworkReport decides whether an unreachable address fails the
+// test.
 func hostNetworkAssertRunnerTCP(t *testing.T, ctx context.Context, groups []hostNetworkDaemonEndpoints) {
 	t.Helper()
+	report := harness.HostNetworkReport(t, ctx)
 	dialer := net.Dialer{Timeout: 3 * time.Second}
 	for _, group := range groups {
 		for _, address := range group.addresses {
 			connection, err := dialer.DialContext(ctx, "tcp", address)
 			if err != nil {
-				t.Fatalf("test runner cannot reach cluster %d %s advertised endpoint %s: %v", group.cluster, group.daemon, address, err)
+				report("test runner cannot reach cluster %d %s advertised endpoint %s: %v", group.cluster, group.daemon, address, err)
+				return
 			}
 			_ = connection.Close()
 		}

@@ -117,10 +117,7 @@ func testCephFSMDSWatch(t *testing.T) {
 		t.Fatalf("active mds.%s has no owned daemon: %+v", old.Name, m.FS.MDSs())
 	}
 	cid := daemon.GetContainerID()
-	kill := time.Duration(0)
-	if err := daemon.Stop(ctx, &kill); err != nil {
-		t.Fatal("kill MDS:", err)
-	}
+	cephFSKillMDS(t, ctx, daemon)
 	killed := time.Now()
 	took := awaitMDSWatchEvent(t, w, &last, &gaps, 3*time.Minute, "takeover", func(e cephfs.MDSWatchEvent) bool {
 		holder, ok := mdsWatchRankHolder(e)

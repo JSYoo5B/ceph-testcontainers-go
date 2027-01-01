@@ -62,9 +62,6 @@ func testRBDNamespaceBinding(t *testing.T, host bool) {
 	source, destination, sourceClient, destinationClient := harness.MirrorInitialPair(t, host)
 	const pool = "tc-shared-binding"
 	fixture := prepareNamespaces(t, ctx, source, destination, sourceClient, destinationClient, pool, 1, nil, func(index int) []byte { return harness.RBDMultiClusterPayload(2<<20, 23+31*index) })
-	if fixture == nil {
-		return
-	}
 	sourcePool := fixture.sourcePool
 	destinationPool := fixture.destinationPool
 	sourceStatus := fixture.sourceStatus
@@ -205,13 +202,15 @@ func testRBDNamespaceBinding(t *testing.T, host bool) {
 	if _, err := owner.BindNamespace(ctx, "", " "); err == nil {
 		t.Fatal("invalid sibling input reached binding authority")
 	}
-	if view, err := owner.BindNamespace(ctx, "", ""); err == nil || view != nil {
-		t.Fatal("read-only binding activated init-only default namespace")
+	if base[0].Mode == "init-only" {
+		if view, err := owner.BindNamespace(ctx, "", ""); err == nil || view != nil {
+			t.Fatal("read-only binding activated init-only default namespace")
+		}
 	}
 	if current := [2]harness.RBDReceiverIndependentPolicy{harness.RBDReceiverNativePolicy(t, ctx, sourceClient, pool, ""), harness.RBDReceiverNativePolicy(t, ctx, destinationClient, pool, "")}; current != base {
 		t.Fatal("rejected default binding changed original base")
 	}
-	t.Logf("RBD_NAMESPACE_BINDING_COMPLETE customizers=%d owned_daemons=%d views=%d same_pool=%s", customizers.Load(), len(owner.Daemons()), len(views), pool)
+	t.Logf("RBD_NAMESPACE_BINDING_COMPLETE customizers=%d owned_daemons=%d views=%d mappings=%q same_pool=%s", customizers.Load(), len(owner.Daemons()), len(views), mappings, pool)
 }
 
 type namespaceFixture struct {
@@ -229,9 +228,17 @@ type namespaceFixture struct {
 	checkPolicies                   func()
 }
 
+// prepareNamespaces binds three namespace pairs of one pool to one owner
+// without daemons. A release that can map namespaces pairs different names;
+// an older one mirrors a namespace only to the same name.
 func prepareNamespaces(t *testing.T, ctx context.Context, source, destination *ceph.Container, sourceClient, destinationClient testcontainers.Container, pool string, replicas int, afterPools func(), payload func(int) []byte) *namespaceFixture {
 	t.Helper()
 	mappings := [][2]string{{"ns-a", "ns-b"}, {"ns-c", "ns-d"}, {"ns-e", "ns-f"}}
+	if harness.RBDNamespaceMappingUnsupported(t, ctx, source) || harness.RBDNamespaceMappingUnsupported(t, ctx, destination) {
+		for index := range mappings {
+			mappings[index][1] = mappings[index][0]
+		}
+	}
 	for _, cluster := range []*ceph.Container{source, destination} {
 		if _, err := cluster.CreatePool(ctx, ceph.PoolConfig{Name: pool, PGNum: 8, Replicas: replicas, MinSize: 1}); err != nil {
 			t.Fatal(err)
@@ -291,15 +298,17 @@ func prepareNamespaces(t *testing.T, ctx context.Context, source, destination *c
 	if owner != nil {
 		cleanupRBDMirror(t, owner, 2*time.Minute)
 	}
-	if harness.RBDNamespaceMappingUnsupported(t, ctx, source) {
-		requireRBDNamespaceMappingRefused(t, err, source, mappings[0])
-		return nil
-	}
 	if err != nil {
 		t.Fatal(err)
 	}
 	base := [2]harness.RBDReceiverIndependentPolicy{harness.RBDReceiverNativePolicy(t, ctx, sourceClient, pool, ""), harness.RBDReceiverNativePolicy(t, ctx, destinationClient, pool, "")}
-	if base[0].Mode != "init-only" || base[1].Mode != "init-only" {
+	// Without init-only, the fixture prepares the default namespace in image
+	// mode, which mirrors nothing until an image is enabled.
+	wantBase := "init-only"
+	if mappings[0][0] == mappings[0][1] {
+		wantBase = "image"
+	}
+	if base[0].Mode != wantBase || base[1].Mode != wantBase {
 		t.Fatal("named owner activated an unrequested default policy")
 	}
 	identity := harness.RBDReceiverNativeIdentity(t, ctx, destinationClient, pool)
@@ -317,7 +326,11 @@ func prepareNamespaces(t *testing.T, ctx context.Context, source, destination *c
 			command          func(context.Context, ...string) ([]byte, error)
 			ns, remote, site string
 		}{{owner.SourceRBD, mapping[0], mapping[1], "source"}, {owner.DestinationRBD, mapping[1], mapping[0], "destination"}} {
-			if _, err := site.command(ctx, "mirror", "pool", "enable", "--site-name", site.site, rbdReceiverNativeScope(pool, site.ns), scope, "--remote-namespace", site.remote); err != nil {
+			args := []string{"mirror", "pool", "enable", "--site-name", site.site, rbdReceiverNativeScope(pool, site.ns), scope}
+			if site.ns != site.remote {
+				args = append(args, "--remote-namespace", site.remote)
+			}
+			if _, err := site.command(ctx, args...); err != nil {
 				t.Fatal(err)
 			}
 		}

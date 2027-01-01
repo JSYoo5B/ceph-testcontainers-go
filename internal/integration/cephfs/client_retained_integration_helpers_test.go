@@ -646,13 +646,7 @@ func runCephFSRetainedClient(t *testing.T, failover cephFSFailover, opts ...test
 
 	// SIGKILL leaves the MDS no chance to hand off its rank. Failing its GID
 	// lets the successor take the rank at once.
-	kill := time.Duration(0)
-	if err := daemon.Stop(ctx, &kill); err != nil {
-		t.Fatal("kill MDS:", err)
-	}
-	if state, err := daemon.State(ctx); err != nil || state.Running {
-		t.Fatalf("killed MDS still runs: %+v, %v", state, err)
-	}
+	cephFSKillMDS(t, ctx, daemon)
 	if _, err := cluster.Ceph(ctx, "mds", "fail", strconv.FormatUint(old.GID, 10)); err != nil {
 		t.Fatal("fail MDS GID:", err)
 	}
@@ -1216,10 +1210,7 @@ func runCephFSLateReconnect(t *testing.T) {
 	if err != nil {
 		t.Fatal("pause client:", err)
 	}
-	kill := time.Duration(0)
-	if err := daemon.Stop(ctx, &kill); err != nil {
-		t.Fatal("kill MDS:", err)
-	}
+	cephFSKillMDS(t, ctx, daemon)
 	if _, err := cluster.Ceph(ctx, "mds", "fail", strconv.FormatUint(old.GID, 10)); err != nil {
 		t.Fatal("fail MDS GID:", err)
 	}
@@ -2140,13 +2131,7 @@ func (m *cephFSSingleMDS) killMDS(t *testing.T, ctx context.Context) (*cephfs.MD
 		t.Fatalf("active mds.%s is not the one owned MDS: %+v", m.MDS.Name, m.FS.MDSs())
 	}
 	cid := daemon.GetContainerID()
-	kill := time.Duration(0)
-	if err := daemon.Stop(ctx, &kill); err != nil {
-		t.Fatal("kill MDS:", err)
-	}
-	if state, err := daemon.State(ctx); err != nil || state.Running {
-		t.Fatalf("killed MDS still runs: %+v, %v", state, err)
-	}
+	cephFSKillMDS(t, ctx, daemon)
 	if _, err := m.Cluster.Ceph(ctx, "mds", "fail", strconv.FormatUint(m.MDS.GID, 10)); err != nil {
 		t.Fatal("fail MDS GID:", err)
 	}

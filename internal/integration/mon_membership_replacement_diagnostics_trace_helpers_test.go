@@ -1,53 +1,22 @@
 package integration_test
 
 import (
-	"bufio"
+	"bytes"
 	"context"
 	"fmt"
 	"io"
-	"regexp"
 	"strings"
 	"unicode/utf8"
 )
 
-// LineBytes is aligned with Lines. Original counts bytes before UTF-8 repair
-// and redaction; Redacted is the safe full line; Captured includes any marker.
+// LineBytes is aligned with Lines. Redacted counts the bytes of the full
+// redacted line after UTF-8 repair; Captured includes any marker.
 type monReplacementTraceBytes struct {
-	Original int `json:"original"`
 	Redacted int `json:"redacted"`
 	Captured int `json:"captured"`
 }
 
 const monReplacementTraceInputBytes = 8 << 20
-
-var (
-	monTracePrivateKeyStart = regexp.MustCompile(`-----BEGIN (?:[A-Z ]+)?PRIVATE KEY-----`)
-	monTracePrivateKeyEnd   = regexp.MustCompile(`-----END (?:[A-Z ]+)?PRIVATE KEY-----`)
-)
-
-// Redact a private-key block before selecting or clipping individual lines.
-// A block may span lines, including lines with unrelated log prefixes.
-func redactMonReplacementTraceLine(raw string, inKey *bool) string {
-	line := strings.ToValidUTF8(raw, "�")
-	var out strings.Builder
-	for {
-		if *inKey {
-			end := monTracePrivateKeyEnd.FindStringIndex(line)
-			if end == nil {
-				return monReplacementRedact(out.String() + "[REDACTED PRIVATE KEY]")
-			}
-			out.WriteString("[REDACTED PRIVATE KEY]")
-			line, *inKey = line[end[1]:], false
-		}
-		start := monTracePrivateKeyStart.FindStringIndex(line)
-		if start == nil {
-			out.WriteString(line)
-			return monReplacementRedact(out.String())
-		}
-		out.WriteString(line[:start[0]])
-		line, *inKey = line[start[1]:], true
-	}
-}
 
 // clipMonReplacementLine retains both ends of a redacted line under the old
 // 512-byte budget, with an explicit omission. Every cut is a UTF-8 boundary.
@@ -68,10 +37,12 @@ func clipMonReplacementLine(line string) (string, bool) {
 	return line[:prefix] + omitted + line[tail:], true
 }
 
-// The caller owns logs and closes it after this function. Closing on expiry
-// releases a blocked stream read; the callback is joined before returning, so
-// neither the collector nor a cancellation goroutine outlives its phase.
-func scanMonReplacementTrace(ctx context.Context, logs io.ReadCloser, trace *monReplacementTrace) error {
+// readMonReplacementLog reads the complete log, up to the input budget. On an
+// error it returns the whole lines that it read before. The caller owns logs
+// and closes it after this function. Closing on expiry releases a blocked
+// stream read; the callback is joined before returning, so neither the
+// collector nor a cancellation goroutine outlives its phase.
+func readMonReplacementLog(ctx context.Context, logs io.ReadCloser) ([]byte, error) {
 	closed := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() {
 		_ = logs.Close()
@@ -82,41 +53,39 @@ func scanMonReplacementTrace(ctx context.Context, logs io.ReadCloser, trace *mon
 			<-closed
 		}
 	}()
-	abort := func(err error) error {
-		trace.StreamAborted, trace.Truncated = true, true
-		return fmt.Errorf("logs: %w", err)
-	}
 	if err := ctx.Err(); err != nil {
-		return abort(err)
+		return nil, err
 	}
-	input := &io.LimitedReader{R: logs, N: monReplacementTraceInputBytes + 1}
-	scanner := bufio.NewScanner(input)
-	scanner.Buffer(make([]byte, 64<<10), 1<<20)
-	inKey := false
-	for scanner.Scan() {
-		if err := ctx.Err(); err != nil {
-			return abort(err)
-		}
-		// The extra byte is a sentinel: never accept a partial final line
-		// when the bounded stream may contain more evidence.
-		if input.N <= 0 {
-			return abort(fmt.Errorf("input exceeds %d bytes", monReplacementTraceInputBytes))
-		}
-		raw := scanner.Text()
-		matched := monReplacementTracePattern.MatchString(raw)
-		if !matched && !inKey && !strings.Contains(raw, "PRIVATE KEY-----") {
-			continue
-		}
-		line := redactMonReplacementTraceLine(raw, &inKey)
-		if !matched {
+	// The extra byte shows that the stream holds more than the budget.
+	text, err := io.ReadAll(io.LimitReader(logs, monReplacementTraceInputBytes+1))
+	switch {
+	case ctx.Err() != nil:
+		err = ctx.Err()
+	case err == nil && len(text) > monReplacementTraceInputBytes:
+		err = fmt.Errorf("input exceeds %d bytes", monReplacementTraceInputBytes)
+	}
+	if err != nil {
+		// A cut line may hold a part of a secret that no longer matches.
+		text = text[:bytes.LastIndexByte(text, '\n')+1]
+	}
+	return text, err
+}
+
+// selectMonReplacementTrace keeps the newest lines about the MON client of a
+// redacted log, each within its budget.
+func selectMonReplacementTrace(redacted string, trace *monReplacementTrace) {
+	for line := range strings.Lines(redacted) {
+		line = strings.TrimRight(line, "\r\n")
+		if !monReplacementTracePattern.MatchString(line) {
 			continue
 		}
 		trace.Matched++
-		if !utf8.ValidString(raw) {
+		if !utf8.ValidString(line) {
 			trace.InvalidUTF8Lines++
 			trace.Truncated = true
+			line = strings.ToValidUTF8(line, "�")
 		}
-		trace.MatchedBytes += len(raw)
+		trace.MatchedBytes += len(line)
 		captured, clipped := clipMonReplacementLine(line)
 		if clipped {
 			trace.ClippedLines++
@@ -129,18 +98,7 @@ func scanMonReplacementTrace(ctx context.Context, logs io.ReadCloser, trace *mon
 			trace.Truncated = true
 		}
 		trace.Lines = append(trace.Lines, captured)
-		trace.LineBytes = append(trace.LineBytes, monReplacementTraceBytes{Original: len(raw), Redacted: len(line), Captured: len(captured)})
+		trace.LineBytes = append(trace.LineBytes, monReplacementTraceBytes{Redacted: len(line), Captured: len(captured)})
 		trace.RetainedBytes += len(captured)
 	}
-	if err := ctx.Err(); err != nil {
-		return abort(err)
-	}
-	if err := scanner.Err(); err != nil {
-		return abort(err)
-	}
-	if input.N <= 0 {
-		return abort(fmt.Errorf("input exceeds %d bytes", monReplacementTraceInputBytes))
-	}
-	trace.StreamComplete = true
-	return nil
 }

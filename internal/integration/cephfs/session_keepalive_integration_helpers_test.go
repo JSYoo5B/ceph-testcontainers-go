@@ -3,8 +3,6 @@ package cephfs_test
 import (
 	"context"
 	"encoding/json"
-	"os"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -97,9 +95,7 @@ publish(2, closed=True, **closing)
 // cephFSKeepaliveReceipt is the evidence of the keepalive and ack frames a
 // native client and the MDS exchanged.
 type cephFSKeepaliveReceipt struct {
-	Release    string `json:"release"`
-	Platform   string `json:"platform"`
-	Run        string `json:"run,omitempty"`
+	harness.ReceiptFacts
 	Client     uint64 `json:"client"`
 	MDS        string `json:"mds"`
 	ClientAddr string `json:"client_addr"`
@@ -143,16 +139,7 @@ func testCephFSMessengerKeepalive(t *testing.T) {
 			t.Fatalf("%s debug_ms: %v", daemon, err)
 		}
 	}
-	receipt := cephFSKeepaliveReceipt{Platform: runtime.GOOS + "/" + runtime.GOARCH, MDS: "mds." + m.MDS.Name}
-	if run := os.Getenv("GITHUB_RUN_ID"); run != "" {
-		receipt.Run = run + "/" + os.Getenv("GITHUB_RUN_ATTEMPT")
-	}
-	if raw, err := m.Cluster.Ceph(ctx, "tell", "mds."+m.MDS.Name, "version"); err == nil {
-		var version map[string]string
-		if json.Unmarshal(raw, &version) == nil {
-			receipt.Release = version["version"]
-		}
-	}
+	receipt := cephFSKeepaliveReceipt{ReceiptFacts: harness.ReceiptFactsOf(t, ctx, m.Cluster, m.Client, "mds."+m.MDS.Name), MDS: "mds." + m.MDS.Name}
 	defer func() {
 		data, err := json.Marshal(receipt)
 		if err != nil {

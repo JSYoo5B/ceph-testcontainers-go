@@ -3,6 +3,7 @@ package rgw_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -227,39 +228,165 @@ func TestRGWGatewayTimelineRecordsStatesAndFailedInspections(t *testing.T) {
 	}
 }
 
-type createBucketFailingBody struct{}
+// createBucketFailingBody fails at once, or when the request's context ends.
+type createBucketFailingBody struct{ until context.Context }
 
-func (createBucketFailingBody) Read([]byte) (int, error) {
+func (b createBucketFailingBody) Read([]byte) (int, error) {
+	if b.until != nil {
+		<-b.until.Done()
+		return 0, b.until.Err()
+	}
 	return 0, errors.New("connection reset while reading the body")
 }
 func (createBucketFailingBody) Close() error { return nil }
 
 // A response whose body cannot be read is terminal, as before: an accepted
 // creation (here HTTP 200) must not be replayed, and the read error is not a
-// source crash while the source is still running.
+// source crash while the source is still running. A body that a deadline cut
+// off is the same failure, not a probe without an answer.
 func TestRGWCreateBucketBodyReadFailureIsTerminalNotReplayed(t *testing.T) {
+	for _, tc := range []struct {
+		name, want string
+		wait, read time.Duration
+		stalls     bool
+	}{
+		{name: "connection reset", want: "connection reset while reading the body", wait: time.Minute, read: time.Minute},
+		{name: "probe deadline", want: context.DeadlineExceeded.Error(), wait: time.Minute, read: 50 * time.Millisecond, stalls: true},
+		{name: "wait deadline", want: context.DeadlineExceeded.Error(), wait: 50 * time.Millisecond, read: time.Minute, stalls: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := createBucketSource(t, func(context.Context, int) (*container.State, error) { return liveSourceRunning(), nil })
+			var requests atomic.Int32
+			client := createBucketClient(&requests, func(r *http.Request) (*http.Response, error) {
+				if requests.Load() == 1 {
+					var body createBucketFailingBody
+					if tc.stalls {
+						body.until = r.Context()
+					}
+					return replicaResponse(http.StatusOK, body), nil
+				}
+				return replicaResponse(http.StatusOK, strings.NewReader("")), nil
+			})
+			bounds := createBucketFixtureBounds
+			bounds.Wait, bounds.Read = tc.wait, tc.read
+			err := rgwCreateBucketConverged(t.Context(), client, source, "/bucket", nil, bounds, nil)
+			if err == nil || requests.Load() != 1 {
+				t.Fatalf("%d PUTs, %v", requests.Load(), err)
+			}
+			for _, want := range []string{"response body read failed", tc.want, "status=running", "HTTP=200"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Fatalf("error lacks %q: %v", want, err)
+				}
+			}
+			for _, bad := range []string{"is not running", "did not reload placement"} {
+				if strings.Contains(err.Error(), bad) {
+					t.Fatalf("read failure relabelled %q: %v", bad, err)
+				}
+			}
+		})
+	}
+}
+
+// The PUT that the end of the wait cut off is reported with its source, and so
+// is the failure before it. An answer that arrives after the wait is no success.
+func TestRGWCreateBucketKeepsTheAttemptThatTheWaitCutOff(t *testing.T) {
 	source := createBucketSource(t, func(context.Context, int) (*container.State, error) { return liveSourceRunning(), nil })
+	for _, tc := range []struct {
+		name   string
+		answer func(n int32, r *http.Request) (*http.Response, error)
+		want   []string
+		puts   int32
+	}{
+		{name: "first PUT", puts: 1, want: []string{"err=", context.DeadlineExceeded.Error(), "status=running"},
+			answer: func(_ int32, r *http.Request) (*http.Response, error) {
+				<-r.Context().Done()
+				return nil, r.Context().Err()
+			}},
+		{name: "after a refused PUT", puts: 2, want: []string{"before it", "connection refused", context.DeadlineExceeded.Error(), "status=running"},
+			answer: func(n int32, r *http.Request) (*http.Response, error) {
+				if n == 1 {
+					return nil, errors.New("connection refused")
+				}
+				<-r.Context().Done()
+				return nil, r.Context().Err()
+			}},
+		{name: "late success", puts: 1, want: []string{"HTTP=200", "status=running"},
+			answer: func(_ int32, r *http.Request) (*http.Response, error) {
+				<-r.Context().Done()
+				return replicaResponse(http.StatusOK, strings.NewReader("")), nil
+			}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var requests atomic.Int32
+			client := createBucketClient(&requests, func(r *http.Request) (*http.Response, error) { return tc.answer(requests.Load(), r) })
+			bounds := createBucketFixtureBounds
+			bounds.Wait, bounds.Read, bounds.Interval = 200*time.Millisecond, time.Minute, time.Millisecond
+			err := rgwCreateBucketConverged(t.Context(), client, source, "/bucket", nil, bounds, nil)
+			if err == nil || requests.Load() != tc.puts {
+				t.Fatalf("%d PUTs, %v", requests.Load(), err)
+			}
+			for _, want := range append(tc.want, "did not reload placement") {
+				if !strings.Contains(err.Error(), want) {
+					t.Fatalf("error lacks %q: %v", want, err)
+				}
+			}
+		})
+	}
+}
+
+// A wait that ends between two PUTs reports each of them once.
+func TestRGWCreateBucketReportsEachAttemptOnceBetweenProbes(t *testing.T) {
+	source := createBucketSource(t, func(context.Context, int) (*container.State, error) { return liveSourceRunning(), nil })
+	for _, tc := range []struct {
+		name           string
+		wait, interval time.Duration
+		want           []string
+	}{
+		{name: "one PUT", wait: 50 * time.Millisecond, interval: time.Minute, want: []string{"last HTTP=0", "refused 1"}},
+		{name: "two PUTs", wait: 600 * time.Millisecond, interval: 350 * time.Millisecond, want: []string{"last HTTP=0", "refused 2", "before it HTTP=0", "refused 1"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var requests atomic.Int32
+			client := createBucketClient(&requests, func(*http.Request) (*http.Response, error) {
+				return nil, fmt.Errorf("refused %d", requests.Load())
+			})
+			bounds := createBucketFixtureBounds
+			bounds.Wait, bounds.Read, bounds.Interval = tc.wait, time.Minute, tc.interval
+			err := rgwCreateBucketConverged(t.Context(), client, source, "/bucket", nil, bounds, nil)
+			if err == nil || int(requests.Load()) != len(tc.want)/2 {
+				t.Fatalf("%d PUTs, %v", requests.Load(), err)
+			}
+			rest := err.Error()
+			for _, want := range tc.want {
+				_, after, found := strings.Cut(rest, want)
+				if !found || strings.Count(err.Error(), want) != 1 {
+					t.Fatalf("error does not have %q once and in order: %v", want, err)
+				}
+				rest = after
+			}
+			if len(tc.want) == 2 && strings.Contains(err.Error(), "before it") {
+				t.Fatalf("one PUT is reported as two: %v", err)
+			}
+		})
+	}
+}
+
+// A source that is found stopped while the wait ends is still a stopped
+// source, not a placement that was not reloaded.
+func TestRGWCreateBucketNamesASourceThatStoppedAsTheWaitEnded(t *testing.T) {
 	var requests atomic.Int32
-	client := createBucketClient(&requests, func(*http.Request) (*http.Response, error) {
-		if requests.Load() == 1 {
-			return replicaResponse(http.StatusOK, createBucketFailingBody{}), nil
+	source := createBucketSource(t, func(ctx context.Context, _ int) (*container.State, error) {
+		if requests.Load() == 0 {
+			return liveSourceRunning(), nil
 		}
-		return replicaResponse(http.StatusOK, strings.NewReader("")), nil
+		<-ctx.Done()
+		return liveSourceExited(), nil
 	})
+	client := createBucketClient(&requests, createBucketUnreachable)
 	bounds := createBucketFixtureBounds
-	bounds.Wait = time.Minute
+	bounds.Wait, bounds.Inspect, bounds.Read = 100*time.Millisecond, time.Minute, time.Minute
 	err := rgwCreateBucketConverged(t.Context(), client, source, "/bucket", nil, bounds, nil)
-	if err == nil || requests.Load() != 1 {
+	if err == nil || requests.Load() != 1 || !strings.Contains(err.Error(), "is not running") || strings.Contains(err.Error(), "did not reload placement") {
 		t.Fatalf("%d PUTs, %v", requests.Load(), err)
-	}
-	for _, want := range []string{"response body read failed", "connection reset while reading the body", "status=running", "HTTP=200"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Fatalf("error lacks %q: %v", want, err)
-		}
-	}
-	for _, bad := range []string{"is not running", "did not reload placement"} {
-		if strings.Contains(err.Error(), bad) {
-			t.Fatalf("read failure relabelled %q: %v", bad, err)
-		}
 	}
 }

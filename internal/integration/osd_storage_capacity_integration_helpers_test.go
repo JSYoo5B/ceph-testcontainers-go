@@ -32,6 +32,11 @@ func checkPlacementCapacity(t *testing.T, ctx context.Context, c *ceph.Container
 	if target == nil || control == nil {
 		t.Fatalf("missing target or control for %+v", p)
 	}
+	// The report counts whole KiB of allocated data. The object is new data of
+	// 8 MiB that does not compress, and it replaces the few bytes that the
+	// placement check wrote. 256 KiB is the margin for other data that the
+	// cluster releases between the two reports.
+	const written, margin = 8 << 20, 256 << 10
 	before := nativeCapacity(t, ctx, c, target, p.FSID, 0)
 	nativeCapacity(t, ctx, c, control, p.FSID, 0)
 	const write = `import os, subprocess, sys
@@ -41,7 +46,7 @@ subprocess.run(cmd + ["put", sys.argv[3], "-"], input=payload, check=True)
 if subprocess.check_output(cmd + ["get", sys.argv[3], "-"]) != payload:
     raise RuntimeError("capacity write did not round trip")`
 	harness.ExecCommand(t, ctx, client, "timeout", "60", "python3", "-c", write, p.PoolName, p.Namespace, p.Object)
-	nativeCapacity(t, ctx, c, target, p.FSID, before+1)
+	nativeCapacity(t, ctx, c, target, p.FSID, before+written-margin)
 	nativeCapacity(t, ctx, c, control, p.FSID, 0)
 }
 

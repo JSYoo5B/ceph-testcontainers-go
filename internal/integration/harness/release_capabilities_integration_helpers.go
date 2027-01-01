@@ -183,6 +183,10 @@ const (
 	// (Ceph 18). A daemon without it has no labeled counters. The Quincy
 	// cephfs-mirror keeps no mirror counters under another command.
 	CapabilityCounterSchema capabilityID = "counter schema"
+	// CapabilityCephFSMirrorPeerCounters is the per-peer counter group of
+	// cephfs-mirror, added in Reef 18.2.4. Earlier Reef daemons have the
+	// counter schema command without it.
+	CapabilityCephFSMirrorPeerCounters capabilityID = "cephfs-mirror per-peer counters"
 )
 
 // releaseCapability is one row of the shared expectation table. A contract
@@ -557,6 +561,11 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 		ID:       CapabilityCounterSchema,
 		Releases: map[int]bool{19: true, 20: true, 21: true},
 		Observed: reefAll().quincy(false),
+	},
+	CapabilityCephFSMirrorPeerCounters: {
+		ID:       CapabilityCephFSMirrorPeerCounters,
+		Releases: map[int]bool{19: true, 20: true, 21: true},
+		Observed: reefFrom(4).quincy(false),
 	},
 	CapabilityAlertsRecipientList: {
 		ID: CapabilityAlertsRecipientList,

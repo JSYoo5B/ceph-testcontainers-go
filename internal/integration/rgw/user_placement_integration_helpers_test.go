@@ -92,7 +92,8 @@ func testRGWUserPlacementPolicy(t *testing.T, options ...testcontainers.Containe
 	if err := target.SetUserDefault(ctx, user, placement.UserDefault{Tags: []string{"premium"}}); err != nil {
 		t.Fatal(err)
 	}
-	rgwPlacementWaitCreateBucket(t, ctx, client, granted, createBody)
+	createSource := rgwBindCreateSource(t, ctx, gateway, rgwPlacementReplicaBounds.Inspect, nil)
+	rgwPlacementWaitCreateBucketFrom(t, ctx, client, createSource, granted, createBody, nil)
 	requireRGWUserBucketPlacement(t, ctx, gateway, granted, targetName)
 	if err := target.SetUserDefault(ctx, user, placement.UserDefault{StorageClass: "STANDARD_IA"}); err != nil {
 		t.Fatal(err)
@@ -104,7 +105,7 @@ func testRGWUserPlacementPolicy(t *testing.T, options ...testcontainers.Containe
 	requireRGWUserPlacementUnrelatedPolicy(t, baseline, info)
 	// No LocationConstraint and no x-amz-storage-class: the server-side user
 	// defaults must select both the target and STANDARD_IA.
-	rgwPlacementWaitCreateBucket(t, ctx, client, selected, nil)
+	rgwPlacementWaitCreateBucketFrom(t, ctx, client, createSource, selected, nil, nil)
 	requireRGWUserBucketPlacement(t, ctx, gateway, selected, targetName+"/STANDARD_IA")
 	classPayload := bytes.Repeat([]byte("user-default-storage-class-native-pool\n"), 3072)
 	client.Request(t, ctx, http.MethodPut, selected+"/default-class", classPayload, http.StatusOK)

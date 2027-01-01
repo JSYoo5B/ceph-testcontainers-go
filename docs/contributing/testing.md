@@ -81,7 +81,10 @@ export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock
 
 `TestHostNetwork...` variants need a Linux Docker engine, or Docker Desktop
 4.34 or later with host networking enabled. Otherwise `Run` returns an error
-wrapping `ceph.ErrHostNetworkUnavailable` and the test fails. When the test
+wrapping `ceph.ErrHostNetworkUnavailable` and the test fails. On a Linux engine
+of the same machine the test process must also reach every advertised MON, MGR
+and OSD address and the RGW endpoint. With Docker Desktop or a remote engine
+that result is only logged. When the test
 process runs inside a container, set `TESTCONTAINERS_HOST_OVERRIDE` to the
 Docker host address (CI uses `127.0.0.1`). See
 [Host network](../guides/host-network.md).
