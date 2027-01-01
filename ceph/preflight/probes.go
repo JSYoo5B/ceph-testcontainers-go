@@ -45,7 +45,7 @@ func (c checker) runChecks() runChecks {
 }
 
 // prober starts the temporary containers and the bridge of the helper level
-// checks other than block I/O.
+// checks.
 //
 //testdouble:dependency-port
 type prober interface {
@@ -239,6 +239,9 @@ func (r *resources) release(ctx context.Context, from int) []error {
 		removed[o.index] = true
 		if err := o.remove(ctx); err != nil && !errdefs.IsNotFound(err) {
 			run.Cleanup = "the removal of the helper resource was not confirmed"
+			if run.Name == blockIOHelper {
+				run.Cleanup = "the removal of the helper container was not confirmed"
+			}
 			errs = append(errs, failure(ceph.ErrEnvironmentUnavailable, "remove %s %s: removal was not confirmed", run.Name, run.ContainerID+run.NetworkID))
 			continue
 		}
@@ -318,13 +321,13 @@ func imageFailed(report *Report, key CheckKey, guidance string) error {
 
 // helperLevel runs the helper level checks of each requested capability
 // whose gates were observed.
-func (c checker) helperLevel(ctx context.Context, engine engineClient, hooks runChecks, request Request, report *Report, fs filesystemChecks) []error {
+func (c checker) helperLevel(ctx context.Context, hooks runChecks, request Request, report *Report, fs filesystemChecks) []error {
 	var errs []error
 	linux := report.state(CheckKeyEngineOS) == StateObserved
 	has := func(of ...Capability) bool { return len(pick(request.Capabilities, of...)) > 0 }
 	probes := c.prober()
 	if linux && has(CapabilityBlockIODelay, CapabilityBlockIOEIO) {
-		errs = append(errs, c.runHelper(ctx, engine, request.Images.BlockIO, report)...)
+		errs = append(errs, observeBlockIO(ctx, probes, request.Images.BlockIO, report)...)
 	}
 	if linux && has(networkCapabilities...) {
 		errs = append(errs, observeNetwork(ctx, probes, request, report)...)

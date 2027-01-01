@@ -614,6 +614,45 @@ func TestObserveUnreadableRecord(t *testing.T) {
 		t.Fatalf("an unreadable record: %v", err)
 	}
 }
+
+// format looks for the held device in PID 1, so the formatter's shell must
+// be PID 1 also on a daemon that enables init by default.
+func TestFormatterRunsWithoutInit(t *testing.T) {
+	for _, device := range []string{"", "/dev/rbd0"} {
+		request := testcontainers.GenericContainerRequest{}
+		for _, option := range formatterOptions(device) {
+			if err := option.Customize(&request); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var host container.HostConfig
+		request.HostConfigModifier(&host)
+		if host.Init == nil || *host.Init {
+			t.Errorf("device %q: Init %v, want an explicit false", device, host.Init)
+		}
+	}
+}
+
+// stoppedFormatter is a formatter whose Terminate only records the stop
+// timeout of its options.
+type stoppedFormatter struct {
+	testcontainers.Container
+	timeout *time.Duration
+}
+
+func (f *stoppedFormatter) Terminate(ctx context.Context, opts ...testcontainers.TerminateOption) error {
+	f.timeout = testcontainers.NewTerminateOptions(ctx, opts...).StopTimeout()
+	return nil
+}
+
+func TestDropFormattersHasNoGracePeriod(t *testing.T) {
+	formatter := &stoppedFormatter{}
+	c := &Container{formatters: []testcontainers.Container{formatter}}
+	if err := c.dropFormatters(t.Context()); err != nil || len(c.formatters) != 0 || formatter.timeout == nil || *formatter.timeout != 0 {
+		t.Fatalf("stop timeout %v, kept %d, err %v", formatter.timeout, len(c.formatters), err)
+	}
+}
+
 func TestFormatterStartError(t *testing.T) {
 	for _, cause := range []error{context.Canceled, context.DeadlineExceeded, errors.New("registry unavailable"), errors.New("cannot connect to Docker")} {
 		if err := formatterStartError(t.Context(), cause); errors.Is(err, ceph.ErrImageCapability) || !errors.Is(err, cause) {
