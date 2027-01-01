@@ -616,8 +616,9 @@ func (f *Finalization) archive(run *finalizationRun, phase string) {
 	}
 	run.directory = directory
 	m.Archive.ID = filepath.Base(directory)
-	collected := f.collectArchive(ctx, m)
-	f.publishArchive(ctx, directory, m, collected)
+	collectors := f.archiveCollectors()
+	collected := f.collectArchive(ctx, m, collectors)
+	f.publishArchive(ctx, directory, m, collectors, collected)
 	manifestErr := f.concludeArchive(ctx, run)
 	where := directory
 	if !retained {
@@ -626,51 +627,86 @@ func (f *Finalization) archive(run *finalizationRun, phase string) {
 	f.t.Logf("ceph failure archive (%s) in %s: %s", phase, where, archiveSummary(m, manifestErr))
 }
 
-// archiveCollection is what the collectors handed over to publication:
-// each typed report, partial or nil, whose receipt is in the manifest's
-// Collectors.
-type archiveCollection struct {
-	diagnostics   *diagnostics.Report
-	crash         *diagnostics.CrashMetadataReport
-	kernelClients *diagnostics.KernelClientReport
+// archiveCollector is one collector of the archive: its name in the
+// manifest, the file of its report and its function.
+type archiveCollector struct {
+	name, file string
+	// collect fills the receipt and returns what the collector reported.
+	collect func(ctx context.Context, receipt *finalizationCollector) collectedReport
 }
 
-// collectArchive runs the collectors concurrently within ctx and records
-// their receipts in m.Collectors, the crash collector's with the outcomes
-// of the containers it read. The kernel client collector runs only when a
-// target was registered.
-func (f *Finalization) collectArchive(ctx context.Context, m *finalizationManifest) archiveCollection {
+// collectedReport is what a collector handed over to publication.
+type collectedReport struct {
+	// report may be partial; it is nil when the collector returned none.
+	report any
+	// closed means that the collector found the cluster closed.
+	closed bool
+}
+
+// archiveCollectors lists the collectors in the order of the manifest. The
+// kernel client collector is listed only when a target was registered.
+func (f *Finalization) archiveCollectors() []archiveCollector {
 	f.mu.Lock()
 	kernelClients := slices.Clone(f.kernelClients)
 	f.mu.Unlock()
-	m.Collectors = archiveCollectors(len(kernelClients) > 0)
-	var collected archiveCollection
-	var collectors sync.WaitGroup
+	collectors := []archiveCollector{
+		{name: "diagnostics", file: "diagnostics.json", collect: func(ctx context.Context, receipt *finalizationCollector) collectedReport {
+			report := runCollector(ctx, f, receipt, func() (*diagnostics.Report, error) {
+				return f.collectDiagnostics(ctx, f.config.Diagnostics)
+			}, func(report *diagnostics.Report) bool { return report.Complete })
+			if report == nil {
+				return collectedReport{}
+			}
+			return collectedReport{report: report, closed: report.Closed}
+		}},
+		{name: "crash-metadata", file: "crash-metadata.json", collect: func(ctx context.Context, receipt *finalizationCollector) collectedReport {
+			report := runCollector(ctx, f, receipt, func() (*diagnostics.CrashMetadataReport, error) {
+				return f.collectCrash(ctx, f.config.CrashMetadata)
+			}, func(report *diagnostics.CrashMetadataReport) bool { return report.Complete })
+			if report == nil {
+				return collectedReport{}
+			}
+			receipt.CrashOutcomes = map[diagnostics.CrashOutcome]int{}
+			for _, container := range report.Containers {
+				receipt.CrashOutcomes[container.Outcome]++
+			}
+			return collectedReport{report: report, closed: report.Closed}
+		}},
+	}
 	if len(kernelClients) > 0 {
-		collectors.Go(func() {
-			collected.kernelClients = runCollector(ctx, f, &m.Collectors[2], func() (*diagnostics.KernelClientReport, error) {
+		collectors = append(collectors, archiveCollector{name: "kernel-clients", file: "kernel-clients.json", collect: func(ctx context.Context, receipt *finalizationCollector) collectedReport {
+			report := runCollector(ctx, f, receipt, func() (*diagnostics.KernelClientReport, error) {
 				return f.collectKernelClients(ctx, kernelClients, f.config.KernelClients)
 			}, func(report *diagnostics.KernelClientReport) bool { return report.Complete })
-		})
-	}
-	collectors.Go(func() {
-		collected.diagnostics = runCollector(ctx, f, &m.Collectors[0], func() (*diagnostics.Report, error) {
-			return f.collectDiagnostics(ctx, f.config.Diagnostics)
-		}, func(report *diagnostics.Report) bool { return report.Complete })
-	})
-	collectors.Go(func() {
-		crash := runCollector(ctx, f, &m.Collectors[1], func() (*diagnostics.CrashMetadataReport, error) {
-			return f.collectCrash(ctx, f.config.CrashMetadata)
-		}, func(report *diagnostics.CrashMetadataReport) bool { return report.Complete })
-		if crash != nil {
-			m.Collectors[1].CrashOutcomes = map[diagnostics.CrashOutcome]int{}
-			for _, container := range crash.Containers {
-				m.Collectors[1].CrashOutcomes[container.Outcome]++
+			if report == nil {
+				return collectedReport{}
 			}
-		}
-		collected.crash = crash
-	})
-	collectors.Wait()
+			return collectedReport{report: report}
+		}})
+	}
+	return collectors
+}
+
+// collectorReceipts returns the empty receipt of each collector, in order.
+func collectorReceipts(collectors []archiveCollector) []finalizationCollector {
+	receipts := make([]finalizationCollector, len(collectors))
+	for i, collector := range collectors {
+		receipts[i] = finalizationCollector{Name: collector.name, File: collector.file}
+	}
+	return receipts
+}
+
+// collectArchive runs the collectors concurrently within ctx, records their
+// receipts in m.Collectors and returns what each of them reported, in the
+// same order.
+func (f *Finalization) collectArchive(ctx context.Context, m *finalizationManifest, collectors []archiveCollector) []collectedReport {
+	m.Collectors = collectorReceipts(collectors)
+	collected := make([]collectedReport, len(collectors))
+	var running sync.WaitGroup
+	for i, collector := range collectors {
+		running.Go(func() { collected[i] = collector.collect(ctx, &m.Collectors[i]) })
+	}
+	running.Wait()
 	return collected
 }
 
@@ -699,18 +735,14 @@ func collectSafely[R any](collect func() (*R, error)) (report *R, err error) {
 // publishArchive writes the collected reports, the verification reports
 // and kept log lines, and the capture reports and files into directory,
 // recording each file in m. It never runs a collector again.
-func (f *Finalization) publishArchive(ctx context.Context, directory string, m *finalizationManifest, collected archiveCollection) {
+func (f *Finalization) publishArchive(ctx context.Context, directory string, m *finalizationManifest, collectors []archiveCollector, collected []collectedReport) {
 	m.Archive.ClusterClosed = new(bool)
-	if collected.diagnostics != nil {
-		*m.Archive.ClusterClosed = collected.diagnostics.Closed
-		m.Files = append(m.Files, f.writeReport(directory, "diagnostics.json", collected.diagnostics))
-	}
-	if collected.crash != nil {
-		*m.Archive.ClusterClosed = *m.Archive.ClusterClosed || collected.crash.Closed
-		m.Files = append(m.Files, f.writeReport(directory, "crash-metadata.json", collected.crash))
-	}
-	if collected.kernelClients != nil {
-		m.Files = append(m.Files, f.writeReport(directory, "kernel-clients.json", collected.kernelClients))
+	for i, collector := range collectors {
+		if collected[i].report == nil {
+			continue
+		}
+		*m.Archive.ClusterClosed = *m.Archive.ClusterClosed || collected[i].closed
+		m.Files = append(m.Files, f.writeReport(directory, collector.file, collected[i].report))
 	}
 	for i, report := range f.archiveVerifications(m.Phase) {
 		m.Files = append(m.Files, f.writeReport(directory, fmt.Sprintf("verification-%d-%s.json", i+1, artifactName(report.Name)), report))
