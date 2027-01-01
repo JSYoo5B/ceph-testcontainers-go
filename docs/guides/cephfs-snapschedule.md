@@ -119,7 +119,7 @@ check that the newest N snapshots are the ones kept.
   On Squid 19.2.5 and 19.2.6, a new filesystem with the same name can inherit those schedules.
 - The period letters mean the same on every release: `m` is minutes and `M` is months.
   Quincy 17.2.0 to 17.2.7 and Reef 18.2.0 to 18.2.2 swap the two natively; `Add` translates them by the release of the active MGR, and `Status` and `Watch` report the documented letters.
-  The module keeps the letters that `Add` sent. When an MGR from the other side of that change becomes active, it takes an existing schedule of minutes for one of months, and the reverse: `Status` then reports the new unit, and `Restore` still removes the schedule and its rules.
+  The module keeps the letters that `Add` sent, and stores the interval in seconds beside them. When an MGR from the other side of that change becomes active, `Status.Schedule` can name another unit, but the timer keeps the stored interval: do not derive the interval from `Status` then. A retention rule in `m` or `M` does stand for the other unit, because pruning reads the letter. `Restore` still removes the schedule and its rules.
   `Status.Raw` keeps the module's own letters.
   A `Repeat` in months or years returns `ceph.ErrUnsupported` before any change on these patches, because their module has no such repeat.
 - `Snapshots` runs libcephfs in the client container, which needs the Python

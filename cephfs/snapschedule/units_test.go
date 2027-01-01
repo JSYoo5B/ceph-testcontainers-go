@@ -155,9 +155,9 @@ func TestRestoreFollowsAMGRChange(t *testing.T) {
 	}
 }
 
-// After an MGR change, Status reports the unit that the active MGR takes the
-// stored letter for, still of the lease's own schedule.
-func TestStatusReportsTheUnitOfTheActiveMGR(t *testing.T) {
+// After an MGR change, Status translates the stored labels by the release of the
+// active MGR, still of the lease's own schedule. This shows no interval.
+func TestStatusTranslatesTheStoredLabels(t *testing.T) {
 	fake := newFakeSnapSchedule()
 	fake.mgrRelease = "18.2.2"
 	lease, err := add(t.Context(), snapScheduleFilesystem(fake), Config{Path: "/", Repeat: "1m", Retention: map[string]int{"M": 3}})

@@ -102,12 +102,9 @@ type Config struct {
 	// which override.SetConfig can set for a test. The letters mean the same
 	// on every release: Quincy 17.2.0 to 17.2.7 and Reef 18.2.0 to 18.2.2
 	// swap m and M natively, and Add translates them by the release of the
-	// active MGR, which can be another one than the cluster started with. The
-	// module keeps the letters that Add sent: an MGR of a release on the other
-	// side of that change, active later, takes an existing schedule in minutes
-	// for one in months and the reverse. Status reports what the active MGR
-	// takes it for. M and y are
-	// ceph.ErrUnsupported there, since their module has no such repeat.
+	// active MGR, which can be another one than the cluster started with. M and
+	// y are ceph.ErrUnsupported there, since their module has no such repeat.
+	// See Status.Schedule for an MGR that changes later.
 	Repeat string
 	// Start is the schedule's first time slot; the zero time leaves the
 	// module's default, midnight of the day the schedule is added, in UTC.
@@ -124,6 +121,12 @@ type Config struct {
 type Status struct {
 	// Path and Schedule identify the schedule; Active is false after the
 	// module deactivated it.
+	//
+	// Schedule is the label that the module stored, translated by the release
+	// of the active MGR. The module stores the interval apart from it, in
+	// seconds, and its timer uses only that. After the active MGR changed to a
+	// release that swaps m and M, Schedule can therefore name another unit than
+	// the one the schedule runs in, and does not establish the interval.
 	Path, Schedule string
 	Active         bool
 	// Start is the schedule's first time slot and Added the time the module
@@ -132,7 +135,9 @@ type Status struct {
 	Start, Added time.Time
 	// Retention is the module's retention specification. The module keeps it
 	// per directory: every schedule of the directory shares it, and it stays
-	// after the directory's last schedule is removed.
+	// after the directory's last schedule is removed. Its letters are
+	// translated as Schedule is. The active MGR prunes by them, so after such a
+	// change a rule in m or M does stand for the other unit.
 	Retention map[string]int
 	// Created and Pruned count the snapshots that the module took and
 	// removed; First and Last are its first and last snapshot times, zero
@@ -193,8 +198,7 @@ type Lease struct {
 // ownedSchedule identifies the native schedule that a lease requested: its
 // directory, its repeat and its requested start, zero when none was given.
 // stored is the repeat as it was sent. The module stores that text and removes
-// by it, so an MGR of another release still finds the schedule under it, even
-// when it reads another unit from the letter.
+// by it, so an MGR of any release finds the schedule under it.
 type ownedSchedule struct {
 	path, repeat, stored string
 	requestedStart       time.Time
@@ -341,8 +345,9 @@ func add(ctx context.Context, fs *fsbase.Core, schedule Config) (*Lease, error) 
 	if err != nil {
 		return lease, err
 	}
-	// The letters are read by the release that is active now. A failover since
-	// they were sent shows here as another unit.
+	// The labels are translated by the release that is active now. Another unit
+	// shows a failover since they were sent: the MGR that took them may have
+	// read them differently.
 	if !status.Active || status.Schedule != schedule.Repeat || !maps.Equal(status.Retention, nonNil(schedule.Retention)) {
 		return lease, fmt.Errorf("the module reports schedule %q active=%t retention %v instead of the request", status.Schedule, status.Active, status.Retention)
 	}
@@ -451,8 +456,8 @@ func storedStatuses(ctx context.Context, v fsbase.VolumeCommands, dir string) ([
 	return parseStatuses(data, dir)
 }
 
-// statuses is storedStatuses with Schedule and Retention in the documented
-// letters: what the active MGR takes the stored ones for. The stored letters
+// statuses is storedStatuses with Schedule and Retention translated to the
+// documented letters by the release of the active MGR. The stored letters
 // are the same whichever MGR answered, so a failover before the release is
 // read does not make the result wrong.
 func statuses(ctx context.Context, v fsbase.VolumeCommands, dir string) ([]Status, error) {
