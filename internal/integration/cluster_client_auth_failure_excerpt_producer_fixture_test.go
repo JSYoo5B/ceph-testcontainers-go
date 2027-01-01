@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/testcontainers/testcontainers-go"
 )
 
@@ -326,16 +326,21 @@ type controlSources struct{}
 func (controlSources) AdminSocket(context.Context, string, ...string) ([]byte, error) {
 	return nil, nil
 }
+
 func (controlSources) ManagerStatus(context.Context) (ceph.ManagerStatus, error) {
 	return ceph.ManagerStatus{}, nil
 }
+
 func (controlSources) Managers(context.Context) ([]*ceph.ManagerContainer, error) { return nil, nil }
+
 func (controlSources) QuorumStatus(context.Context) (ceph.QuorumStatus, error) {
 	return ceph.QuorumStatus{}, nil
 }
+
 func (controlSources) RunNativeCommand(context.Context, testcontainers.Container, ceph.NativeCommand) (ceph.NativeCommandResult, error) {
 	return ceph.NativeCommandResult{Stdout: []byte(`{"version":"v","release":"r"}`)}, nil
 }
+
 func (controlSources) RedactSecrets(_ context.Context, data []byte, _ ...string) ([]byte, error) {
 	return data, nil
 }

@@ -2,12 +2,13 @@ package expect
 
 import (
 	"errors"
-	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
-	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/mirror"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/mirror"
 )
 
 func receiverDaemon(cid, instance string) mirror.ReceiverDaemonStatus {

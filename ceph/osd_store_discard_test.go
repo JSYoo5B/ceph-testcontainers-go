@@ -8,9 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	tcexec "github.com/testcontainers/testcontainers-go/exec"
-
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
+	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
 
 // pendingDiscardHelper models an Exec connection lost before rm accesses its

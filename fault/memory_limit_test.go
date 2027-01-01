@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
-
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/cgrouplimit"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/memorylimit"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
@@ -35,6 +34,7 @@ func (c *memoryTestContainer) GetContainerID() string {
 	}
 	return "memory-target"
 }
+
 func (c *memoryTestContainer) Terminate(context.Context, ...testcontainers.TerminateOption) error {
 	c.removed++
 	if c.gone {
@@ -66,9 +66,11 @@ type memoryTestEngine struct {
 func newMemoryTestEngine() *memoryTestEngine {
 	return &memoryTestEngine{state: container.State{Running: true, Pid: 12, StartedAt: "start"}}
 }
+
 func memoryTestSnapshot() memorylimit.Snapshot {
 	return memorylimit.Snapshot{PageSize: 4096, Identity: cgrouplimit.Identity{PID: 12, Start: "ticks", Path: "/docker/memory-target", Inode: 19}, Swap: "0", Events: map[string]uint64{"high": 0, "max": 0, "oom": 0, "oom_kill": 0}, Limits: map[string]string{"memory.high": "max", "memory.max": "134217728"}}
 }
+
 func (e *memoryTestEngine) backend() memoryLimitEngine {
 	return memoryLimitEngine{
 		inspect: func(_ context.Context, id string) (mobycl.ContainerInspectResult, error) {
@@ -342,6 +344,7 @@ func TestMemoryLimitClusterTeardownRetainsFailedRestoration(t *testing.T) {
 		t.Fatal("teardown retry", err)
 	}
 }
+
 func TestMemoryLimitRejectsUnownedTargetBeforeHelper(t *testing.T) {
 	e := newMemoryTestEngine()
 	lease, err := applyMemoryLimitInCluster(t.Context(), cpuCluster(), pauseTestContainer{id: "foreign"}, MemoryLimit{MaxBytes: 33554432}, e.backend())

@@ -21,6 +21,7 @@ type pending struct {
 func (p *pending) Error() string {
 	return "native mutation completion is uncertain; retain ownership or terminate the cluster"
 }
+
 func (p *pending) Unwrap() []error {
 	var causes []error
 	if p.cause != nil {

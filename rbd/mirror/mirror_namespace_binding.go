@@ -8,7 +8,6 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/internal/resourcename"
-
 	"github.com/testcontainers/testcontainers-go"
 )
 

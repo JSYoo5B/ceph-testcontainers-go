@@ -32,9 +32,11 @@ type credentialInventoryControl struct {
 }
 
 func (c *credentialInventoryControl) GetContainerID() string { return "synthetic-control" }
+
 func (c *credentialInventoryControl) CopyToContainer(context.Context, []byte, string, int64) error {
 	return nil
 }
+
 func (c *credentialInventoryControl) Exec(_ context.Context, args []string, _ ...tcexec.ProcessOption) (int, io.Reader, error) {
 	supervisedRun := len(args) > 6 && args[0] == "python3" && args[2] == supervised.Script
 	if supervisedRun {

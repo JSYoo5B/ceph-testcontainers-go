@@ -26,6 +26,7 @@ func (c *partialDetachForwardTarget) Stop(ctx context.Context, timeout *time.Dur
 	c.timeout = timeout
 	return c.err
 }
+
 func (c *partialDetachForwardTarget) Terminate(ctx context.Context, opts ...testcontainers.TerminateOption) error {
 	c.context = ctx
 	c.optionCount = len(opts)

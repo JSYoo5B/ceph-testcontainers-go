@@ -109,9 +109,11 @@ type testBridge struct {
 }
 
 func (b *testBridge) ID() string { return "bridge0123" }
+
 func (b *testBridge) Attach() testcontainers.ContainerCustomizer {
 	return testcontainers.WithLabels(nil)
 }
+
 func (b *testBridge) Remove(context.Context) error { b.removed++; return b.removeErr }
 
 // testRun is ceph's registered checks with the host-network reservation and

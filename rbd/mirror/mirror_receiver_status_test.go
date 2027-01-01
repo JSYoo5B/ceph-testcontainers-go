@@ -14,9 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/cephconf"
-
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/cephconf"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
 	"github.com/moby/moby/api/types/container"
@@ -130,6 +129,7 @@ type receiverTestDaemon struct {
 }
 
 func (d *receiverTestDaemon) GetContainerID() string { return d.cid }
+
 func (d *receiverTestDaemon) State(ctx context.Context) (*container.State, error) {
 	d.stateCalls++
 	if err := ctx.Err(); err != nil {
@@ -141,6 +141,7 @@ func (d *receiverTestDaemon) State(ctx context.Context) (*container.State, error
 	state := d.state
 	return &state, nil
 }
+
 func (d *receiverTestDaemon) Exec(ctx context.Context, args []string, opts ...tcexec.ProcessOption) (int, io.Reader, error) {
 	if clustertest.Supervised(args) {
 		return clustertest.Supervise(ctx, args, opts, d.Exec)
@@ -1020,6 +1021,7 @@ func (c *receiverSingleSnapshotContext) Err() error { c.calls++; return c.Contex
 type receiverCancellationInCause struct{ cancel context.CancelFunc }
 
 func (c receiverCancellationInCause) Error() string { return "private cancellation body" }
+
 func (c receiverCancellationInCause) Is(target error) bool {
 	if target == context.Canceled {
 		c.cancel()
@@ -1027,6 +1029,7 @@ func (c receiverCancellationInCause) Is(target error) bool {
 	}
 	return false
 }
+
 func TestRBDReceiverSanitizerSingleContextSnapshot(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()

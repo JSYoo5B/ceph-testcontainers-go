@@ -215,14 +215,17 @@ type noInitialOSDControl struct {
 }
 
 func (c *noInitialOSDControl) GetContainerID() string { return "zero-storage-monitor" }
+
 func (c *noInitialOSDControl) CopyToContainer(context.Context, []byte, string, int64) error {
 	c.copies++
 	return nil
 }
+
 func (c *noInitialOSDControl) Terminate(context.Context, ...testcontainers.TerminateOption) error {
 	c.terminations++
 	return nil
 }
+
 func (c *noInitialOSDControl) Exec(_ context.Context, args []string, _ ...tcexec.ProcessOption) (int, io.Reader, error) {
 	if slices.Equal(args, []string{"ceph-authtool", "--gen-print-key"}) {
 		c.actions = append(c.actions, "key")

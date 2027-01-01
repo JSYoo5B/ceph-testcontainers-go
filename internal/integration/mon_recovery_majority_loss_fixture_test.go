@@ -10,9 +10,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
-
-	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 )
 
 // majorityScript drives the mon_status responses of a fake five-MON cluster:

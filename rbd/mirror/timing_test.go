@@ -73,6 +73,7 @@ func TestTimingProfileModeAndCommandScope(t *testing.T) {
 		t.Fatal("profile changed unrelated arguments", got)
 	}
 }
+
 func TestTimingProfileRequiresActualQualifiedVersionAndEffectiveReadback(t *testing.T) {
 	accepted := "ceph version " + qualified.JournalPolling.Accepted[0] + " (abcdef) release (stable)"
 	type testCase struct {

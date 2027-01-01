@@ -100,14 +100,17 @@ func (r *jsonFileFinalizer) Errorf(format string, args ...any) {
 
 func (r *jsonFileFinalizer) Error(args ...any) { r.Errorf("%s", fmt.Sprint(args...)) }
 func (r *jsonFileFinalizer) Fail()             { r.Errorf("failed") }
+
 func (r *jsonFileFinalizer) FailNow() {
 	r.Fail()
 	runtime.Goexit()
 }
+
 func (r *jsonFileFinalizer) Fatalf(format string, args ...any) {
 	r.Errorf(format, args...)
 	runtime.Goexit()
 }
+
 func (r *jsonFileFinalizer) Fatal(args ...any) {
 	r.Error(args...)
 	runtime.Goexit()

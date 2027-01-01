@@ -597,6 +597,7 @@ func (d *pgDelayedWrite) Exec(ctx context.Context, args []string, opts ...tcexec
 	}
 	return d.Container.Exec(ctx, args, opts...)
 }
+
 func TestPGPrimaryWaitsForEntryAndCompatibilityMutations(t *testing.T) {
 	for _, which := range []string{"entry", "compatibility"} {
 		for _, restore := range []bool{false, true} {

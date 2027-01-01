@@ -12,7 +12,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/config"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
-	mirror "github.com/JSYoo5B/ceph-testcontainers-go/rbd/mirror"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/mirror"
 	"github.com/testcontainers/testcontainers-go"
 )
 

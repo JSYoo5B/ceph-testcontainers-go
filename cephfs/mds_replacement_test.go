@@ -15,10 +15,9 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
-
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/api/types/container"
 	"github.com/testcontainers/testcontainers-go"
@@ -149,6 +148,7 @@ func (r *replacementMDSFixture) start(ctx context.Context, name, image string, o
 func (r *replacementMDSFixture) add(ctx context.Context) (*MDS, error) {
 	return r.fs.fleet().addMDSReplacement(ctx, r.old, r.options, r.start)
 }
+
 func (r *replacementMDSFixture) assertNoAttempt(t *testing.T) {
 	t.Helper()
 	if r.starts != 0 || r.n.mutations != 0 || r.old.identity.replacement != nil || r.fs.mds.roster.nextIndex != 1 || len(r.fs.mds.roster.daemons) != 1 {

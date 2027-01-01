@@ -35,6 +35,7 @@ type cephFSMirrorDaemonFake struct {
 }
 
 func (daemon *cephFSMirrorDaemonFake) GetContainerID() string { return daemon.id }
+
 func (daemon *cephFSMirrorDaemonFake) Terminate(context.Context, ...testcontainers.TerminateOption) error {
 	daemon.terminateCalls++
 	return daemon.terminateErr
@@ -418,6 +419,7 @@ type cephFSMirrorNativeControlFake struct {
 
 func (control *cephFSMirrorNativeControlFake) IsRunning() bool        { return true }
 func (control *cephFSMirrorNativeControlFake) GetContainerID() string { return "native-control" }
+
 func (control *cephFSMirrorNativeControlFake) Exec(ctx context.Context, arguments []string, opts ...tcexec.ProcessOption) (int, io.Reader, error) {
 	if clustertest.Supervised(arguments) {
 		return clustertest.Supervise(ctx, arguments, opts, control.Exec)

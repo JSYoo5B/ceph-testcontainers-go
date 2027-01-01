@@ -1,9 +1,10 @@
 package integration_test
 
 import (
-	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"slices"
 	"testing"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 )
 
 func TestECBelowKPlacement(t *testing.T) {
@@ -41,6 +42,7 @@ func TestECBelowKPlacement(t *testing.T) {
 		t.Error("admitted failed exact-K control")
 	}
 }
+
 func TestECBelowKUnknown(t *testing.T) {
 	seed := ecFourTwoIO{PID: 40, Writer: 10, Reader: 11}
 	makeNow := func() ecFourTwoIO {

@@ -409,6 +409,7 @@ func (t rateLimitTarget) selector() []string {
 	}
 	return append([]string{"--ratelimit-scope", "bucket"}, (bucketReader{name: t.bucket, tenant: t.tenant}).selector()...)
 }
+
 func (t rateLimitTarget) scopedUser(u *gwbase.User) *gwbase.User {
 	user, state := *u, *u.State
 	state.NativeScope = &t.scope

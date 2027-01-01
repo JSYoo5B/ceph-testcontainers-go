@@ -3,23 +3,22 @@ package cephfs
 import (
 	"context"
 	"errors"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
-	tcexec "github.com/testcontainers/testcontainers-go/exec"
 	"io"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/fsbase"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/fstest"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
-
-	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 	"github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
 	"github.com/testcontainers/testcontainers-go"
+	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
 
 var _ testcontainers.Container = (*MDS)(nil)
@@ -359,9 +358,11 @@ type mdsScaleFixtureContainer struct {
 }
 
 func (ctr *mdsScaleFixtureContainer) GetContainerID() string { return ctr.id }
+
 func (ctr *mdsScaleFixtureContainer) State(context.Context) (*container.State, error) {
 	return &container.State{Running: !ctr.stopped}, nil
 }
+
 func (ctr *mdsScaleFixtureContainer) Stop(context.Context, *time.Duration) error {
 	ctr.stops++
 	ctr.stopped = true
@@ -370,6 +371,7 @@ func (ctr *mdsScaleFixtureContainer) Stop(context.Context, *time.Duration) error
 	}
 	return nil
 }
+
 func (ctr *mdsScaleFixtureContainer) Terminate(context.Context, ...testcontainers.TerminateOption) error {
 	ctr.removes++
 	return ctr.removeErr

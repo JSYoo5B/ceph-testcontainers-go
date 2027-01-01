@@ -133,6 +133,7 @@ func (c *delayedPolicyCLI) Exec(ctx context.Context, args []string, opts ...tcex
 	}
 	return c.rgwSyncCLI.Exec(ctx, args, opts...)
 }
+
 func TestSyncPolicyLaterAssignmentWaitsForEarlierWriter(t *testing.T) {
 	f, cli, _, _ := newRGWSyncTestFixture()
 	g, err := f.CreateSyncGroup(t.Context(), SyncPolicyScope{}, SyncGroupConfig{ID: "owned", Status: SyncAllowed})

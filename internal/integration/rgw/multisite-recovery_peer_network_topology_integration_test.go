@@ -10,12 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/expect"
-	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/multisite"
-
 	"github.com/JSYoo5B/ceph-testcontainers-go/fault"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/expect"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/multisite"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 )

@@ -29,9 +29,11 @@ type reloadGatewayModel struct {
 }
 
 func (m *reloadGatewayModel) GetContainerID() string { return m.id }
+
 func (m *reloadGatewayModel) State(context.Context) (*container.State, error) {
 	return &container.State{Running: m.running, StartedAt: m.generation}, nil
 }
+
 func (m *reloadGatewayModel) Stop(context.Context, *time.Duration) error {
 	m.stops++
 	m.running = false
@@ -41,6 +43,7 @@ func (m *reloadGatewayModel) Stop(context.Context, *time.Duration) error {
 	}
 	return m.stopError
 }
+
 func (m *reloadGatewayModel) Start(context.Context) error {
 	m.starts++
 	if m.startError == nil || m.startApplied {

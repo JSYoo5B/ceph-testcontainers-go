@@ -2,9 +2,10 @@ package integration_test
 
 import (
 	"fmt"
-	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"slices"
 	"strings"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 )
 
 type ecBelowKPlan struct {
@@ -28,6 +29,7 @@ func planECBelowK(acting []int, primary int) (ecBelowKPlan, error) {
 	}
 	return p, nil
 }
+
 func checkECBelowKPlacement(p ecBelowKPlan, base, now ceph.PoolPGSnapshot, stopped []int, floor uint32) error {
 	want := slices.Clone(p.Original)
 	for _, i := range stopped {
@@ -69,6 +71,7 @@ func checkECBelowKPlacement(p ecBelowKPlan, base, now ceph.PoolPGSnapshot, stopp
 	}
 	return nil
 }
+
 func checkECBelowKUnknown(seed, now ecFourTwoIO) error {
 	if now.Seq != 2 || now.Phase != "blocked" || now.PID != seed.PID || now.Writer != seed.Writer || now.Reader != seed.Reader || now.Read == nil || now.Write == nil || now.Read.Outcome != "unknown" || now.Write.Outcome != "unknown" || now.Read.Errno != 110 || now.Write.Errno != 110 {
 		return fmt.Errorf("below-K operations not bounded on retained clients: %+v", now)

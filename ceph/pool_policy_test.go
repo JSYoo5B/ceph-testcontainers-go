@@ -143,6 +143,7 @@ func (ctr *replacedPoolFixture) Exec(ctx context.Context, args []string, opts ..
 	}
 	return ctr.poolFixtureContainer.Exec(ctx, args, opts...)
 }
+
 func TestPoolPolicyRefusesRecreatedPoolBetweenCommands(t *testing.T) {
 	ctr := &replacedPoolFixture{poolFixtureContainer: policyFixture("2", "1", "1")}
 	if err := poolHandle(t, t.Context(), poolFixtureCluster(ctr, 3), "fixture").SetQuota(t.Context(), PoolQuota{}); err == nil || len(policyMutations(ctr.poolFixtureContainer)) != 0 {

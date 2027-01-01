@@ -183,6 +183,7 @@ func (d daemonMemoryInspectTransport) RoundTrip(req *http.Request) (*http.Respon
 	body := fmt.Sprintf(`{"Id":"owned-container","State":{"Running":true,"StartedAt":%q,"Pid":41},"RestartCount":0}`, d.started)
 	return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
 }
+
 func TestDaemonMemoryObserverRejectsWrongGeneration(t *testing.T) {
 	target := daemonMemoryFileTarget(t)
 	client, err := mobycl.New(mobycl.WithHost("http://docker.invalid"), mobycl.WithAPIVersion("1.56"), mobycl.WithHTTPClient(&http.Client{Transport: daemonMemoryInspectTransport{started: "new-start"}}))

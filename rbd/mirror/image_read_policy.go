@@ -18,6 +18,7 @@ type imageReadPolicy interface {
 type originalImagePolicy struct{}
 
 func (originalImagePolicy) bound() bool { return false }
+
 func (originalImagePolicy) prepare(o *rbdImageObservation) error {
 	mode, err := normalizeRBDMirrorMode(o.mode)
 	if err != nil {
@@ -26,13 +27,17 @@ func (originalImagePolicy) prepare(o *rbdImageObservation) error {
 	o.mode, o.result.Mode = mode, mode
 	return nil
 }
+
 func (originalImagePolicy) admitSource(*rbdImageObservation, rbdObservedInfo) error { return nil }
+
 func (originalImagePolicy) settled(a, b rbdObservedInfo) bool {
 	return a.State != "enabled" || b.State != "enabled"
 }
+
 func (originalImagePolicy) attribute(ctx context.Context, o *rbdImageObservation, s *rbdObservedService) error {
 	return o.attributeOwned(ctx, s)
 }
+
 func (originalImagePolicy) allowsTransition(rbdObservedInfo, rbdObservedInfo) bool { return false }
 func (originalImagePolicy) confirm(*rbdImageObservation) error                     { return nil }
 
@@ -44,6 +49,7 @@ type namespaceImagePolicy struct {
 
 func (namespaceImagePolicy) bound() bool                        { return true }
 func (namespaceImagePolicy) prepare(*rbdImageObservation) error { return nil }
+
 func (p namespaceImagePolicy) admitSource(o *rbdImageObservation, source rbdObservedInfo) error {
 	o.mode, o.result.Mode = source.Mode, source.Mode
 	if p.scope.policies.source.selected.Mode == "pool" && o.mode != ModeJournal {
@@ -51,13 +57,17 @@ func (p namespaceImagePolicy) admitSource(o *rbdImageObservation, source rbdObse
 	}
 	return nil
 }
+
 func (namespaceImagePolicy) settled(rbdObservedInfo, rbdObservedInfo) bool { return false }
+
 func (namespaceImagePolicy) attribute(ctx context.Context, o *rbdImageObservation, s *rbdObservedService) error {
 	return o.attributeScoped(ctx, s)
 }
+
 func (namespaceImagePolicy) allowsTransition(a, b rbdObservedInfo) bool {
 	return a.ID == b.ID && a.GlobalID == b.GlobalID && a.Mode == b.Mode && a.Primary == b.Primary
 }
+
 func (p namespaceImagePolicy) confirm(o *rbdImageObservation) error {
 	_, err := o.m.receiverWitness(p.scope, nil, p.witness)
 	return err

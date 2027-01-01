@@ -778,6 +778,7 @@ func (c *Container) pgServingPrimary(ctx context.Context, pg PGID) (int, string,
 	}
 	return decodeServingPrimary(data, pg)
 }
+
 func decodeServingPrimary(data []byte, pg PGID) (int, string, error) {
 	var native struct {
 		State *string `json:"state"`

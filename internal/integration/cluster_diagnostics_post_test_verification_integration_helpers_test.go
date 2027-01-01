@@ -73,14 +73,17 @@ func (r *finalizationRecorder) Errorf(format string, args ...any) {
 
 func (r *finalizationRecorder) Error(args ...any) { r.Errorf("%s", fmt.Sprint(args...)) }
 func (r *finalizationRecorder) Fail()             { r.Errorf("failed") }
+
 func (r *finalizationRecorder) FailNow() {
 	r.Fail()
 	runtime.Goexit()
 }
+
 func (r *finalizationRecorder) Fatalf(format string, args ...any) {
 	r.Errorf(format, args...)
 	runtime.Goexit()
 }
+
 func (r *finalizationRecorder) Fatal(args ...any) {
 	r.Error(args...)
 	runtime.Goexit()

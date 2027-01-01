@@ -11,10 +11,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/testcontainers/testcontainers-go"
-
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/cephconf"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
+	"github.com/testcontainers/testcontainers-go"
 )
 
 // monitorBootstrapView reads the live quorum of the cluster whose original

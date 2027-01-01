@@ -31,6 +31,7 @@ func (s *managerObservationSource) ManagerStatus(context.Context) (ceph.ManagerS
 	}
 	return ceph.ManagerStatus{ActiveName: "a", ActiveGID: s.gid}, nil
 }
+
 func (s *managerObservationSource) Managers(context.Context) ([]*ceph.ManagerContainer, error) {
 	if s.removed {
 		return nil, nil
@@ -45,6 +46,7 @@ type managerInstanceFake struct {
 }
 
 func (managerInstanceFake) GetContainerID() string { return "owned" }
+
 func (f managerInstanceFake) State(context.Context) (*container.State, error) {
 	if f.fail {
 		return nil, errors.New("container state unavailable")

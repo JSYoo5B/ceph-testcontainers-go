@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
-
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/cgrouplimit"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/iolimit"
@@ -30,6 +29,7 @@ type ioTestContainer struct {
 }
 
 func (c *ioTestContainer) GetContainerID() string { return "io-target" }
+
 func (c *ioTestContainer) Terminate(context.Context, ...testcontainers.TerminateOption) error {
 	c.removed++
 	if c.gone {
@@ -60,9 +60,11 @@ type ioTestEngine struct {
 func newIOTestEngine() *ioTestEngine {
 	return &ioTestEngine{state: container.State{Running: true, Pid: 12, StartedAt: "start"}}
 }
+
 func ioTestSnapshot() iolimit.Snapshot {
 	return iolimit.Snapshot{Identity: cgrouplimit.Identity{PID: 12, Start: "ticks", Path: "/docker/io-target", Inode: 19}, Device: "8:0", Limits: map[string]string{"rbps": "max", "wbps": "8192", "riops": "max", "wiops": "100"}}
 }
+
 func (e *ioTestEngine) backend() ioLimitEngine {
 	return ioLimitEngine{
 		inspect: func(context.Context, testcontainers.Container) (mobycl.ContainerInspectResult, error) {

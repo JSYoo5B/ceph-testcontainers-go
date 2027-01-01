@@ -13,9 +13,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
-
-	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 )
 
 // The majority-loss observer decides whether a cluster of MONs has a quorum

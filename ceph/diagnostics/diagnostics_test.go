@@ -34,6 +34,7 @@ type diagnosticsTestContainer struct {
 }
 
 func (c *diagnosticsTestContainer) GetContainerID() string { return c.id }
+
 func (c *diagnosticsTestContainer) Exec(ctx context.Context, argv []string, opts ...tcexec.ProcessOption) (int, io.Reader, error) {
 	if c.exec != nil {
 		return c.exec(ctx, argv, opts...)
@@ -53,12 +54,14 @@ func (d diagnosticsTestDocker) ContainerInspect(ctx context.Context, id string, 
 	}
 	return dockerclient.ContainerInspectResult{Container: dockercontainer.InspectResponse{ID: id, Config: &dockercontainer.Config{Tty: true}, State: &dockercontainer.State{Running: true}}}, nil
 }
+
 func (d diagnosticsTestDocker) ContainerLogs(ctx context.Context, id string, opts dockerclient.ContainerLogsOptions) (dockerclient.ContainerLogsResult, error) {
 	if d.logs != nil {
 		return d.logs(ctx, id, opts)
 	}
 	return io.NopCloser(strings.NewReader("daemon log")), nil
 }
+
 func (d diagnosticsTestDocker) NetworkInspect(ctx context.Context, id string, opts dockerclient.NetworkInspectOptions) (dockerclient.NetworkInspectResult, error) {
 	if d.network != nil {
 		return d.network(ctx, id, opts)
@@ -279,6 +282,7 @@ func (r *diagnosticsBlockingReader) Read([]byte) (int, error) {
 	close(r.exited)
 	return 0, io.ErrClosedPipe
 }
+
 func (r *diagnosticsBlockingReader) Close() error {
 	r.once.Do(func() { close(r.closed) })
 	return nil

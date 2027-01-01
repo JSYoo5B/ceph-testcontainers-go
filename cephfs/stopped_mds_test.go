@@ -14,12 +14,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/fsbase"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
-
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/fsbase"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 	"github.com/containerd/errdefs"
 	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/api/types/container"
@@ -86,13 +85,16 @@ func (n *stoppedMDSControl) Exec(ctx context.Context, args []string, _ ...tcexec
 	binary.BigEndian.PutUint32(header[4:], uint32(len(output)))
 	return code, bytes.NewReader(append(header[:], []byte(output)...)), nil
 }
+
 func (n *stoppedMDSControl) Terminate(context.Context, ...testcontainers.TerminateOption) error {
 	n.terminated++
 	return nil
 }
+
 func (n *stoppedMDSControl) target() map[string]any {
 	return n.native["filesystems"].([]any)[0].(map[string]any)["mdsmap"].(map[string]any)
 }
+
 func (n *stoppedMDSControl) readsOnly(t *testing.T) {
 	t.Helper()
 	for _, call := range n.calls {
@@ -115,6 +117,7 @@ type stoppedMDSDaemon struct {
 }
 
 func (d *stoppedMDSDaemon) GetContainerID() string { return d.cid }
+
 func (d *stoppedMDSDaemon) State(ctx context.Context) (*container.State, error) {
 	info, err := d.Inspect(ctx)
 	if err != nil || info == nil {
@@ -122,6 +125,7 @@ func (d *stoppedMDSDaemon) State(ctx context.Context) (*container.State, error) 
 	}
 	return info.State, nil
 }
+
 func (d *stoppedMDSDaemon) Inspect(ctx context.Context) (*container.InspectResponse, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -145,6 +149,7 @@ func (d *stoppedMDSDaemon) Inspect(ctx context.Context) (*container.InspectRespo
 	}
 	return &container.InspectResponse{ID: cid, State: &state}, nil
 }
+
 func (d *stoppedMDSDaemon) Terminate(ctx context.Context, _ ...testcontainers.TerminateOption) error {
 	if err := ctx.Err(); err != nil {
 		return err
