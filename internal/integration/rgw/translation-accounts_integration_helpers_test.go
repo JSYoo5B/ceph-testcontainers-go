@@ -96,7 +96,7 @@ func testRGWAccountRootSync(t *testing.T, opts ...testcontainers.ContainerCustom
 func testRGWAccountRootUserSync(t *testing.T, ctx context.Context, link *multisite.Fixture, source, destination *ceph.Container, sourceEndpoint, destinationEndpoint string) {
 	t.Helper()
 	owned, err := account.Create(ctx, link.Source, account.Config{Name: "tc-sync-account"})
-	if accountCreationRefused(t, ctx, source, owned, err) {
+	if accountCreationRefused(t, ctx, source, link.Source, owned, err) {
 		return
 	}
 	if err != nil {
