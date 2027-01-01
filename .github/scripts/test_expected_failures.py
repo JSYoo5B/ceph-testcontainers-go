@@ -1,4 +1,5 @@
-"""The output below is cut from Discovery 53048590792, Squid 19.2.0."""
+"""The output below is cut from Discovery 53048590792, Squid 19.2.0. Reef 18.2.8
+logged the same lines in Discovery 53069562732."""
 import unittest
 
 import expected_failures as expected
@@ -31,22 +32,33 @@ KNOWN = "".join((
     REFUSED, zone("a", MASTER), zone("b", ""), zone("c", CLIENT), "--- FAIL: " + BRIDGE + " (231.20s)\n"))
 
 
-class Classify(unittest.TestCase):
-    def kind(self, output=KNOWN, name=BRIDGE, release="19.2.0", network="", result="fail"):
-        found = expected.classify(name, {"result": result, "output": output.splitlines(keepends=True)}, release, network)
+class Squid(unittest.TestCase):
+    release, issue = "19.2.0", 1297
+
+    def classify(self, output=KNOWN, name=BRIDGE, release=None, network="", result="fail"):
+        record = {"result": result, "output": output.splitlines(keepends=True)}
+        return expected.classify(name, record, release or self.release, network)
+
+    def kind(self, *args, **options):
+        found = self.classify(*args, **options)
         return found and found["class"]
 
     def test_the_documented_failure_is_recognised_in_both_modes(self):
         for name, network in ((HOST, "host"), (BRIDGE, "bridge")):
-            found = expected.classify(name, {"result": "fail", "output": [KNOWN]}, "19.2.0", "")
-            self.assertEqual((found["class"], found["network"]), ("expected failure", network))
-            self.assertTrue(found["issue"].endswith("/issues/1297"))
-            self.assertIn("removal", found["unverified"])
+            for job_network in ("", network):
+                with self.subTest(name, job_network=job_network):
+                    found = self.classify(name=name, network=job_network)
+                    self.assertEqual((found["class"], found["network"]), ("expected failure", network))
+                    self.assertEqual(found["issue"], expected.ISSUES + str(self.issue))
+                    self.assertIn("removal", found["unverified"])
+                    self.assertIn("retention", found["unverified"])
 
     def test_another_patch_test_or_network_mode_is_not(self):
-        self.assertIsNone(self.kind(release="19.2.3"))
+        for release in ("17.2.8", "18.2.7", "19.2.3", "20.2.6"):
+            self.assertIsNone(self.kind(release=release))
         self.assertIsNone(self.kind(name="TestRGWS3"))
-        self.assertIsNone(self.kind(network="host"))
+        self.assertIsNone(self.kind(name=BRIDGE, network="host"))
+        self.assertIsNone(self.kind(name=HOST, network="bridge"))
 
     def test_every_part_of_the_evidence_is_needed(self):
         for part in ("HTTP 200 answer", "HTTP 301 answer", "ServiceUnavailable", REFUSED, MASTER, CLIENT):
@@ -62,6 +74,13 @@ class Classify(unittest.TestCase):
     def test_the_refusal_must_come_from_the_master(self):
         self.assertIsNone(self.kind(KNOWN.replace(zone("a", MASTER) + zone("b", ""), zone("a", "") + zone("b", MASTER))))
 
+    def test_another_answer_of_either_gateway_is_a_failure(self):
+        for known, changed in ((MASTER, MASTER.replace('" 400 ', '" 500 ')), (MASTER, MASTER.replace('" 400 ', '" 200 ')),
+                               (CLIENT, CLIENT.replace('" 503 ', '" 500 '))):
+            with self.subTest(changed):
+                self.assertNotEqual(known, changed)
+                self.assertIsNone(self.kind(KNOWN.replace(known, changed)))
+
     def test_any_other_logged_error_keeps_the_failure(self):
         for line in (CLEANUP % 77 + "cleanup RGW topology: context deadline exceeded\n",
                      "        x_test.go:9: a subtest failed too\n", "panic: runtime error\n",
@@ -72,8 +91,18 @@ class Classify(unittest.TestCase):
     def test_only_a_finished_test_is_classified(self):
         self.assertIsNone(self.kind(result="missing"))
         self.assertIsNone(self.kind(result="skip"))
-        self.assertEqual(self.kind("", result="pass"), "unexpected pass")
 
+    def test_an_unexpected_pass_names_the_issue(self):
+        for name in (HOST, BRIDGE):
+            found = self.classify("", name=name, result="pass")
+            self.assertEqual((found["class"], found["issue"]), ("unexpected pass", expected.ISSUES + str(self.issue)))
+
+
+class Reef(Squid):
+    release, issue = "18.2.8", 1660
+
+
+class Entries(unittest.TestCase):
     def test_entries_name_tests_that_exist_and_explain_themselves(self):
         found = tests.find_tests()
         for entry in expected.EXPECTED:

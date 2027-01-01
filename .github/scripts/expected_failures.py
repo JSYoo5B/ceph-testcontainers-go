@@ -30,9 +30,8 @@ def zone(name, text):
     return r"RGW zone=%s native=(?:(?!RGW zone=).)*?%s" % (name, text)
 
 
-EXPECTED = [{
-    "issue": 1297,
-    "releases": ("19.2.0",),
+# The create of a bucket in the EU zonegroup, which zone c forwards to master zone a.
+FORWARDED_BUCKET = {
     "tests": {"TestHostNetworkRGWZonegroupsAndRemovalTopology": "host",
               "TestMultiClusterRGWZonegroupsAndRemovalTopology": "bridge"},
     "reason": "the metadata master answers the forwarded create of the EU bucket with HTTP 400, "
@@ -53,7 +52,12 @@ EXPECTED = [{
         r"container [0-9a-f]+ state: status=running ",
         r"container [0-9a-f]+ log excerpt:",
     ),
-}]
+}
+
+EXPECTED = [
+    {**FORWARDED_BUCKET, "issue": 1297, "releases": ("19.2.0",)},
+    {**FORWARDED_BUCKET, "issue": 1660, "releases": ("18.2.8",)},
+]
 
 
 def entry_for(name, release, network):
