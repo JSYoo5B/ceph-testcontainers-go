@@ -44,6 +44,8 @@ import sys
 import time
 import urllib.request
 
+import expected_failures
+
 ROOT = Path(__file__).resolve().parents[2]
 INTEGRATION = "internal/integration"
 
@@ -358,7 +360,8 @@ def leftovers(before, seconds=60):
 
 
 def go_test(names, tests, tags, environment, evidence=None):
-    """Run go test, print its usual output, return {test: record} and the exit code.
+    """Run go test, print its usual output, return {test: record}, the exit code and
+    the packages that failed.
     evidence is the directory that keeps what failed tests saved."""
     packages = sorted({tests[name].package for name in names})
     command = ["go", "test", "-json", "-count=1", "-p=1", "-timeout=" + GO_TIMEOUT,
@@ -368,7 +371,7 @@ def go_test(names, tests, tags, environment, evidence=None):
     command += packages
     print("+", " ".join(command), flush=True)
     records = {name: {"result": "missing", "seconds": 0, "output": [], "skipped": []} for name in names}
-    said = {}
+    said, failed = {}, set()
     with subprocess.Popen(command, cwd=ROOT, env=environment, stdout=subprocess.PIPE, text=True,
                           encoding="utf-8", errors="replace") as process:
         for line in process.stdout:
@@ -379,6 +382,8 @@ def go_test(names, tests, tags, environment, evidence=None):
                 continue
             print(event.get("Output", ""), end="", flush=True)
             name = event.get("Test", "").split("/")[0]
+            if not name and event["Action"] == "fail":
+                failed.add(event.get("Package", ""))
             if name not in records:
                 continue
             if event["Action"] == "output":
@@ -390,7 +395,7 @@ def go_test(names, tests, tags, environment, evidence=None):
                 records[name]["skipped"].append("%s: %s" % (event["Test"], reason[-1] if reason else "no reason"))
             if event["Test"] == name and event["Action"] in ("pass", "fail", "skip"):
                 records[name].update(result=event["Action"], seconds=round(event["Elapsed"]))
-    return records, process.returncode
+    return records, process.returncode, failed
 
 
 def bug_tags(release, machine):
@@ -421,15 +426,24 @@ def run(entry, tests, output=None):
     if entry["network"]:
         environment["CEPH_TEST_NETWORK"] = entry["network"]
     before = docker_resources()
-    records, code = go_test(names, tests, bug_tags(release, platform.machine()), environment, evidence)
-    problems = []
+    records, code, failed = go_test(names, tests, bug_tags(release, platform.machine()), environment, evidence)
+    if entry.get("discovery"):
+        for name, record in records.items():
+            found = expected_failures.classify(name, record, release, entry["network"])
+            if found:
+                record["classification"] = found
+    problems, explained = [], set()
     for name, record in sorted(records.items()):
-        if record["result"] == "missing":
+        if expected(record):
+            explained.add(tests[name].package.removeprefix("."))
+        elif record["result"] == "missing":
             problems.append(name + " did not finish")
         elif record["result"] == "fail":
             reaper = any("reaper: new reaper:" in line for line in record["output"])
             problems.append(name + (" failed during Ryuk startup" if reaper else " failed"))
-    if code and not problems:
+    # An expected failure explains the exit code of its own package only.
+    unexplained = not explained or code != 1 or any(not package.endswith(tuple(explained)) for package in failed)
+    if code and not problems and unexplained:
         problems.append("go test exited with %d" % code)
     # On a desk a missing kernel module is a fact, and other work looks like a leftover.
     if os.environ.get("CI"):
@@ -440,13 +454,30 @@ def run(entry, tests, output=None):
     return problems
 
 
+def expected(record):
+    """Whether Discovery recognised this failure as a documented one."""
+    return record.get("classification", {}).get("class") == "expected failure"
+
+
 def report(entry, records, problems, output):
     """Save the Go test records and describe failures in the annotations and summary."""
     if output:
-        kept = {name: {"result": record["result"], "seconds": record["seconds"]} for name, record in records.items()}
-        Path(output).write_text(json.dumps({**entry, "results": kept}, indent=1) + "\n", encoding="utf-8")
+        kept = {name: {key: record[key] for key in ("result", "seconds", "classification") if key in record}
+                for name, record in records.items()}
+        saved = {**entry, "attempt": int(os.environ.get("GITHUB_RUN_ATTEMPT", 1)), "results": kept}
+        Path(output).write_text(json.dumps(saved, indent=1) + "\n", encoding="utf-8")
     heading = release_name(entry["release"], entry["source"]) + " " + entry["name"]
-    lines = ["### %s: %s" % (heading, "failed" if problems else "passed"), ""]
+    known = {name: record["classification"] for name, record in sorted(records.items()) if "classification" in record}
+    count = sum(1 for record in records.values() if expected(record))
+    verdict = ("failed" if problems else "passed") + (", %d expected to fail" % count if count else "")
+    lines = ["### %s: %s" % (heading, verdict), ""]
+    for name, found in known.items():
+        if found["class"] == "expected failure":
+            lines.append("- XFAIL %s (%s network), [known issue](%s): %s. Not verified: %s."
+                         % (name, found["network"], found["issue"], found["reason"], found["unverified"]))
+        else:
+            lines.append("- XPASS %s (%s network) passed although a [known issue](%s) says that %s. "
+                         "Review its entry in expected_failures.py." % (name, found["network"], found["issue"], found["reason"]))
     lines += ["- " + problem for problem in problems]
     lines += ["- skipped " + skip for record in records.values() for skip in record["skipped"] if NOT_APPLICABLE in skip]
     for name, record in sorted(records.items()):
@@ -459,6 +490,10 @@ def report(entry, records, problems, output):
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
             summary.write("\n".join(lines) + "\n")
+    for name, found in known.items():
+        text = "%s: %s (%s)" % (name, found["class"], found["issue"])
+        level = "notice" if found["class"] == "expected failure" else "warning"
+        print(("::" + level + " title=%s::%s" if os.environ.get("CI") else "%s: %s") % (heading, text), flush=True)
     for problem in problems:
         print(("::error title=%s::%s" if os.environ.get("CI") else "%s: %s") % (heading, problem), flush=True)
 

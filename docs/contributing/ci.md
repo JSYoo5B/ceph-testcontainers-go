@@ -152,7 +152,7 @@ passes on the second attempt is flaky and needs an issue.
 ### Failure archives
 
 Each job saves an artifact with its own name, such as `20.2.6 rgw sync`.
-It holds `results.json` with the result and time of every test.
+It holds `results.json` with the result and time of every test, and the [classification](#expected-failures) that Discovery adds.
 If image preparation stops the job, `results.json` contains a `preparation_error` and an empty `results` object so Periodic counts no tests as run.
 A failed test that archives its cluster (`finalize.TerminateOnCleanup` with `Archive`) also leaves
 its files in a directory below `_artifacts/`.
@@ -229,6 +229,7 @@ The runner checks out the accepted pull request commit and applies that commit's
 See [Choosing tags for your build](../guides/bug-compatibility.md#choosing-tags-for-your-build) for the affected images and build commands.
 No other build tag chooses code or tests.
 A failing test still fails its job, including a [Periodic](#periodic-runs) cell for a historical patch with a known upstream defect.
+Only Discovery tells [expected failures](#expected-failures) apart.
 
 ## Discovery
 
@@ -248,6 +249,25 @@ Only one Discovery run can be active across all branches and runner limits.
 A new request leaves the active run alone and replaces any pending Discovery request.
 Submit the next patch after the current run finishes.
 Other Tests runs keep their limit of 32 and their own concurrency groups.
+
+### Expected failures
+
+`expected_failures.py` lists failures that a release is known to have, each with
+its issue. Discovery runs these tests like all others and then compares a failure
+with the list. It must match the patch, the test, its network mode and every
+piece of evidence in the output, and the test may have logged nothing that the
+entry does not know.
+
+| Class | Meaning | Job |
+| --- | --- | --- |
+| `expected failure` (XFAIL) | The documented failure. The summary links the issue and says which later checks of the test did not run. | Passes if nothing else failed |
+| `unexpected pass` (XPASS) | A listed test passed. Review the entry. | Passes, with a warning |
+| none | Any other failure, a test that did not finish, a cleanup error or something left behind. | Fails |
+
+`results.json` keeps the raw `result` beside the classification, and the log
+keeps the output. Pull requests, releases, `/ci` and Periodic do not use the list.
+To add an entry, take the patterns from the log of a real failure and add a test
+that refuses a similar failure with another cause.
 
 ## Periodic runs
 

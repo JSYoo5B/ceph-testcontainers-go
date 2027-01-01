@@ -96,6 +96,7 @@ jobs:
           set -f  # test name patterns are not file names
           plan() { python3 .github/scripts/tests.py plan "$@"; }
           max_parallel=32
+          discovery=
           if [[ "$DISCOVERY" == true ]]; then
             max_parallel=${DISCOVERY_LIMIT-10}
             if [[ ! "$max_parallel" =~ ^([1-9]|10)$ ]]; then
@@ -108,6 +109,7 @@ jobs:
             fi
             TESTS=all
             NETWORK=
+            discovery=--discovery
           fi
           case "$EVENT:$BASE" in
             pull_request:develop) plan --changed HEAD^1 --network default ;;

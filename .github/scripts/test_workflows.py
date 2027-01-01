@@ -115,6 +115,7 @@ class Rules(unittest.TestCase):
                 self.assertEqual({(j["release"], j["source"], j["runner"], j["network"]) for j in matrix
                                   if not set(j["tests"].split()) <= set(tests.FIXED)},
                                  {("18.2.8", "upstream", "ubuntu-24.04-arm", network)})
+                self.assertEqual({j.get("discovery", False) for j in matrix}, {flag == "true"})
         for limit in ("", "0", "11", "1.5", "four", "04", "4\n5"):
             with self.subTest(limit=limit):
                 result, outputs = dispatch(limit)

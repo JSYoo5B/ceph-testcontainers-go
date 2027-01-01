@@ -265,7 +265,7 @@ class Running(unittest.TestCase):
     config = 'const ReaperDefaultImage = "' + ryuk + '"\n'
 
     def run_job(self, events, code=0, left="", version="20.2.6", source="pruned", config=config, fail_pull="",
-                release="20.2.6"):
+                release="20.2.6", discovery=False, classify=None):
         root = self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         (root / "events").write_text("\n".join(json.dumps(event) for event in events) + "\n")
         (root / "left").write_text(left)
@@ -297,7 +297,11 @@ esac""" % version}
         with mock.patch.dict(os.environ, environment), contextlib.redirect_stdout(printed), \
                 mock.patch.object(tests.time, "sleep"), \
                 mock.patch.object(tests, "leftovers", lambda before: leftovers(before, seconds=0)):
-            problems = tests.run(tests.job(found, "x", release, "default", source), found, output)
+            entry = tests.job(found, "x", release, "default", source)
+            if discovery:
+                entry["discovery"] = True
+            with mock.patch.object(tests.expected_failures, "classify", classify or tests.expected_failures.classify):
+                problems = tests.run(entry, found, output)
         return (problems, json.loads(output.read_text())["results"], (root / "args").read_text(),
                 summary.read_text(), printed.getvalue())
 
@@ -438,6 +442,55 @@ if [ "$1" = run ]; then echo "exec format error" >&2; exit 125; fi
     def test_a_leftover_container_is_a_problem(self):
         passed = [self.event("pass", name, Elapsed=2) for name in ("TestA", "TestB")]
         self.assertEqual(self.run_job(passed, left="abc\n")[0], ["left behind: container abc"])
+
+    def discover(self, events, code=1, left="", known=("TestA",), **options):
+        """Run a Discovery job in which the failure or pass of these tests is documented."""
+        def classify(name, record, release, network):
+            kind = {"fail": "expected failure", "pass": "unexpected pass"}.get(record["result"])
+            return {"class": kind, "issue": "https://issue/1", "network": "host", "reason": "the reason",
+                    "unverified": "the rest"} if name in known and kind else None
+        return self.run_job(events, code, left, discovery=True, classify=classify, **options)
+
+    def test_discovery_reports_an_expected_failure_without_failing(self):
+        problems, results, _, summary, printed = self.discover([
+            self.event("fail", "TestA", Elapsed=2), self.event("pass", "TestB", Elapsed=2), self.package("fail")])
+        self.assertEqual(problems, [])
+        self.assertEqual(results["TestA"]["result"], "fail")  # the raw result stays
+        self.assertEqual(results["TestA"]["classification"]["issue"], "https://issue/1")
+        self.assertNotIn("classification", results["TestB"])
+        self.assertIn("### 20.2.6 x: passed, 1 expected to fail", summary)
+        self.assertIn("XFAIL TestA (host network), [known issue](https://issue/1): the reason. Not verified: the rest.", summary)
+        self.assertIn("<details><summary>TestA</summary>", summary)
+        self.assertIn("::notice title=20.2.6 x::TestA: expected failure", printed)
+        self.assertNotIn("::error", printed)
+
+    def test_an_expected_failure_hides_no_other_problem(self):
+        known, passed = self.event("fail", "TestA", Elapsed=2), self.event("pass", "TestB", Elapsed=2)
+        for events, options, problem in (
+                ([known, self.event("fail", "TestB", Elapsed=2)], {}, "TestB failed"),
+                ([known], {}, "TestB did not finish"),
+                ([known, passed], {"left": "abc\n"}, "left behind: container abc"),
+                ([known, passed, self.package("fail"), self.package("fail", "m/other")], {}, "go test exited with 1"),
+                ([known, passed, self.package("fail")], {"code": 2}, "go test exited with 2")):
+            with self.subTest(problem):
+                self.assertEqual(self.discover(events, **options)[0], [problem])
+
+    def test_discovery_shows_an_unexpected_pass(self):
+        problems, results, _, summary, printed = self.discover(
+            [self.event("pass", name, Elapsed=2) for name in ("TestA", "TestB")], code=0)
+        self.assertEqual(problems, [])
+        self.assertEqual(results["TestA"]["classification"]["class"], "unexpected pass")
+        self.assertIn("XPASS TestA", summary)
+        self.assertIn("::warning title=20.2.6 x::TestA: unexpected pass", printed)
+
+    def test_only_discovery_expects_failures(self):
+        refuse = mock.Mock(side_effect=AssertionError("not Discovery"))
+        events = [self.event("fail", "TestA", Elapsed=2), self.event("pass", "TestB", Elapsed=2), self.package("fail")]
+        self.assertEqual(self.run_job(events, code=1, classify=refuse)[0], ["TestA failed"])
+
+    @staticmethod
+    def package(action, name="m/internal/integration"):
+        return {"Action": action, "Package": name, "Elapsed": 2}
 
     def test_an_image_of_another_release_stops_the_job(self):
         with self.assertRaisesRegex(SystemExit, "does not hold Ceph 20.2.6"):
