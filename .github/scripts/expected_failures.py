@@ -13,6 +13,10 @@ A failure matches an entry only if all of this holds:
 - every line that the test itself logged matches one of the known lines. Go 1.26
   prints t.Error like t.Log, so an unknown line may be another failure.
 
+A test that runs each network mode as a subtest is judged once per mode, on the
+output of that subtest. Its failure is the known one only if that explains every
+mode that failed and the test logged nothing outside these subtests.
+
 Anything else stays a failure: a test that did not finish, a leftover container
 and a cleanup error included. When an entry no longer applies, its tests pass
 and the job summary says so. Remove the entry then.
@@ -23,6 +27,9 @@ ISSUES = "https://github.com/JSYoo5B/ceph-testcontainers-go/issues/"
 
 # A line of t.Log, t.Error or t.Fatal, of a subtest too.
 LOGGED = re.compile(r"^ {4,}[\w.-]+\.go:\d+: (.*)", re.MULTILINE)
+
+# The classes of a mode that keep the test a failure.
+UNEXPLAINED = {"other failure", "no result"}
 
 
 def zone(name, text):
@@ -54,25 +61,62 @@ FORWARDED_BUCKET = {
     ),
 }
 
+# The first write after the broker stopped. Its bucket notifies Kafka directly, so RGW answers only
+# after the producer reports the delivery.
+OUTAGE_PUT = (r'S3 PUT /kafka-direct/in/outage: Put "http://[^"/]+/kafka-direct/in/outage": '
+              r"context deadline exceeded \(Client\.Timeout exceeded while awaiting headers\)$")
+KAFKA_OUTAGE = {
+    "tests": {"TestRGWBrokerNotifications": ("bridge", "host")},
+    "reason": "the gateway sends no response headers for a direct notification write while Kafka is stopped, "
+              "and the client gives up after four minutes",
+    "unverified": "the persistent write during the outage, the queue, and the delivery and recovery after Kafka restarts, "
+                  "which the test checks after this step",
+    "evidence": (
+        r"=== RUN   \S+/kafka\n",
+        # The same container started and stopped, and nothing started again before the write failed.
+        r"Container started: ([0-9a-f]+)\n(?:(?!--- ).)*?Container stopped: \1\n"
+        r"(?:(?!--- |Container started: ).)*?_test\.go:\d+: " + OUTAGE_PUT,
+        r"^ *--- FAIL: \S+/kafka \(",
+        r"=== RUN   \S+/rabbit\n",
+        r"CreateTopic: HTTP 400 InvalidInput ",
+        r"^ *--- PASS: \S+/rabbit \(",
+    ),
+    "logged": (
+        OUTAGE_PUT,
+        r'capability "[^"]+" supported=false by the release row of Ceph ',
+        r"CreateTopic: HTTP 400 InvalidInput ",
+        r"RabbitMQ delivery requires opting in to endpoint credentials over HTTP, which this gateway does not support$",
+        r"container [0-9a-f]+ state: status=running ",
+        r"container [0-9a-f]+ log excerpt:",
+    ),
+}
+
+# The value of a test is its network mode, or a tuple if it runs each mode as a subtest of that name.
 EXPECTED = [
     {**FORWARDED_BUCKET, "issue": 1297, "releases": ("19.2.0",)},
     {**FORWARDED_BUCKET, "issue": 1660, "releases": ("17.2.8", "18.2.8")},
+    {**KAFKA_OUTAGE, "issue": 2030, "releases": ("17.2.2", "17.2.3")},
 ]
 
 
 def entry_for(name, release, network):
     """The entry for a test on a patch. A job without a network mode runs every mode."""
     for entry in EXPECTED:
-        if release in entry["releases"] and network in ("", entry["tests"].get(name)) and name in entry["tests"]:
+        if release in entry["releases"] and name in entry["tests"] and selected(entry["tests"][name], network):
             return entry
     return None
+
+
+def selected(modes, network):
+    """The modes of a test that a job runs."""
+    return [mode for mode in ((modes,) if isinstance(modes, str) else modes) if network in ("", mode)]
 
 
 def shows(entry, output):
     """Whether this output is the known failure and nothing else."""
     position = 0
     for pattern in entry["evidence"]:
-        found = re.compile(pattern, re.DOTALL).search(output, position)
+        found = re.compile(pattern, re.DOTALL | re.MULTILINE).search(output, position)
         if not found:
             return False
         position = found.end()
@@ -80,16 +124,50 @@ def shows(entry, output):
         any(re.match(known, line) for known in entry["logged"]) for line in LOGGED.findall(output))
 
 
+def split(name, modes, output):
+    """The result and output of each mode's subtest, and the output outside these subtests."""
+    parts = {}
+    for mode in modes:
+        subtest = re.escape(name + "/" + mode)
+        block = re.compile(r"^=== RUN   %s\n(.*?)^ *--- (PASS|FAIL|SKIP): %s \(" % (subtest, subtest), re.DOTALL | re.MULTILINE)
+        found = block.search(output)
+        if found:
+            parts[mode] = (found[2].lower(), found[1])
+            output = output[:found.start()] + output[found.end():]
+    return parts, output
+
+
 def classify(name, record, release, network):
-    """What to add to the record of a finished test, or None."""
+    """What to add to the record of a finished test: one finding for each network mode.
+    Empty if the list does not know the test or recognises nothing in its failure."""
     entry = entry_for(name, release, network)
     if entry is None or record["result"] not in ("pass", "fail"):
-        return None
-    if record["result"] == "pass":
-        kind = "unexpected pass"
-    elif shows(entry, "".join(record["output"])):
-        kind = "expected failure"
+        return []
+    modes, output = selected(entry["tests"][name], network), "".join(record["output"])
+    if isinstance(entry["tests"][name], str):
+        parts, outside = {modes[0]: (record["result"], output)}, ""
     else:
-        return None
-    found = {"class": kind, "issue": ISSUES + str(entry["issue"]), "network": entry["tests"][name], "reason": entry["reason"]}
-    return {**found, "unverified": entry["unverified"]} if kind == "expected failure" else found
+        parts, outside = split(name, modes, output)
+    clean = "panic: " not in outside and not LOGGED.search(outside)
+    found = []
+    for mode in modes:
+        result, text = parts.get(mode, ("missing", ""))
+        if result == "pass":
+            kind = "unexpected pass"
+        elif result == "fail":
+            kind = "expected failure" if clean and shows(entry, text) else "other failure"
+        elif result == "missing":
+            kind = "no result"
+        else:
+            continue  # tests.py reports a skip
+        finding = {"class": kind, "issue": ISSUES + str(entry["issue"]), "network": mode, "reason": entry["reason"]}
+        found.append({**finding, "unverified": entry["unverified"]} if kind == "expected failure" else finding)
+    if record["result"] == "fail" and all(finding["class"] in UNEXPLAINED for finding in found):
+        return []
+    return found
+
+
+def explains(found):
+    """Whether these findings say that a failed test shows known failures and nothing else."""
+    classes = {finding["class"] for finding in found}
+    return "expected failure" in classes and not classes & UNEXPLAINED
