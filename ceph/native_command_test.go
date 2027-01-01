@@ -151,51 +151,52 @@ func (f *nativeTarget) Networks(context.Context) ([]string, error) {
 	return append([]string{}, f.networks...), nil
 }
 
-func (f *nativeTarget) Exec(ctx context.Context, args []string, opts ...tcexec.ProcessOption) (int, io.Reader, error) {
+// errInstanceDropped ends an accepted exec whose container stopped or was
+// removed before the command started.
+var errInstanceDropped = errors.New("exec instance dropped with its container")
+
+// missingPython is Docker's answer to an exec of python3 in an image without
+// it, with exit code 127 and outside the multiplexed stream.
+const missingPython = `OCI runtime exec failed: exec: "python3": executable file not found in $PATH`
+
+// accept refuses an exec as Docker does, or returns its command with the
+// container's paths moved below root. The command is nil when the image has
+// no python3 to run it. The caller sets its streams and passes it to launch.
+func (f *nativeTarget) accept(args, env []string, attached bool) (*exec.Cmd, error) {
 	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.execs++
-	canceler := len(args) > 2 && args[2] == supervised.CancelScript
-	var refused error
 	switch {
 	case f.removed:
-		refused = fmt.Errorf("container %s: %w", f.id, errdefs.ErrNotFound)
+		return nil, fmt.Errorf("container %s: %w", f.id, errdefs.ErrNotFound)
 	case f.stopped:
-		refused = fmt.Errorf("container %s is not running", f.id)
+		return nil, fmt.Errorf("container %s is not running", f.id)
 	case f.paused:
-		refused = fmt.Errorf("container %s is paused, unpause the container before exec", f.id)
-	case canceler && f.refuseCancel:
-		refused = errors.New("engine unreachable")
+		return nil, fmt.Errorf("container %s is paused, unpause the container before exec", f.id)
+	case f.refuseCancel && isCanceler(args), f.refuseAttach && attached:
+		return nil, errors.New("engine unreachable")
 	case f.noPython && args[0] == "python3":
-		f.mu.Unlock()
-		return 127, strings.NewReader(`OCI runtime exec failed: exec: "python3": executable file not found in $PATH`), nil
+		return nil, nil
 	}
-	gate := f.startGate
-	if canceler {
-		gate = nil
-	}
-	f.mu.Unlock()
-	if refused != nil {
-		return 0, nil, refused
-	}
-	options := tcexec.NewProcessOptions(args)
-	for _, opt := range opts {
-		opt.Apply(options)
-	}
-	rewrite := func(value string) string {
-		return strings.ReplaceAll(strings.ReplaceAll(value, supervised.MarkerDir, f.markers()), "/proc/", f.root+"/proc/")
-	}
+	moved := strings.NewReplacer(supervised.MarkerDir, f.markers(), "/proc/", f.root+"/proc/")
 	argv := make([]string, len(args))
 	for i, arg := range args {
-		argv[i] = rewrite(arg)
+		argv[i] = moved.Replace(arg)
 	}
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Env = os.Environ()
-	for _, variable := range options.ExecConfig.Env {
-		cmd.Env = append(cmd.Env, rewrite(variable))
+	for _, variable := range env {
+		cmd.Env = append(cmd.Env, moved.Replace(variable))
 	}
-	var output bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &output, &output
-	result := make(chan error, 1)
+	return cmd, nil
+}
+
+func isCanceler(args []string) bool { return len(args) > 2 && args[2] == supervised.CancelScript }
+
+// launch starts an accepted command once gate, if any, is closed, and passes
+// its end to finished: the exit code as Docker reports it, or the error that
+// kept the command from starting or from being read.
+func (f *nativeTarget) launch(cmd *exec.Cmd, gate <-chan struct{}, finished func(code int, err error)) {
 	f.wg.Add(1)
 	go func() {
 		defer f.wg.Done()
@@ -205,7 +206,7 @@ func (f *nativeTarget) Exec(ctx context.Context, args []string, opts ...tcexec.P
 		f.mu.Lock()
 		if f.stopped || f.removed {
 			f.mu.Unlock()
-			result <- errors.New("exec instance dropped with its container")
+			finished(0, errInstanceDropped)
 			return
 		}
 		err := cmd.Start()
@@ -216,23 +217,53 @@ func (f *nativeTarget) Exec(ctx context.Context, args []string, opts ...tcexec.P
 		if err == nil {
 			err = cmd.Wait()
 		}
-		result <- err
-	}()
-	select {
-	case err := <-result:
 		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
-			// Docker reports a process that a signal killed as 128 plus
-			// the signal.
-			if status, ok := exitErr.Sys().(syscall.WaitStatus); ok && status.Signaled() {
-				return 128 + int(status.Signal()), &output, nil
-			}
-			return exitErr.ExitCode(), &output, nil
+		if !errors.As(err, &exitErr) {
+			finished(0, err)
+			return
 		}
-		if err != nil {
-			return 0, nil, err
+		// Docker reports a process that a signal killed as 128 plus the
+		// signal.
+		if status, ok := exitErr.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+			finished(128+int(status.Signal()), nil)
+			return
 		}
-		return 0, &output, nil
+		finished(exitErr.ExitCode(), nil)
+	}()
+}
+
+func (f *nativeTarget) Exec(ctx context.Context, args []string, opts ...tcexec.ProcessOption) (int, io.Reader, error) {
+	f.mu.Lock()
+	gate := f.startGate
+	f.mu.Unlock()
+	if isCanceler(args) {
+		gate = nil
+	}
+	options := tcexec.NewProcessOptions(args)
+	for _, opt := range opts {
+		opt.Apply(options)
+	}
+	cmd, err := f.accept(args, options.ExecConfig.Env, false)
+	if err != nil {
+		return 0, nil, err
+	}
+	if cmd == nil {
+		return 127, strings.NewReader(missingPython), nil
+	}
+	var output bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &output, &output
+	type end struct {
+		code int
+		err  error
+	}
+	ended := make(chan end, 1)
+	f.launch(cmd, gate, func(code int, err error) { ended <- end{code, err} })
+	select {
+	case end := <-ended:
+		if end.err != nil {
+			return 0, nil, end.err
+		}
+		return end.code, &output, nil
 	case <-ctx.Done():
 		return 0, nil, ctx.Err()
 	}
@@ -288,77 +319,44 @@ func (m dockerFrames) Write(p []byte) (int, error) {
 
 // AttachExec starts a command with its standard input attached, refused and
 // held like Exec. Its output ends when the command has ended.
-func (f *nativeTarget) AttachExec(ctx context.Context, args, env []string) (supervised.Attachment, error) {
+func (f *nativeTarget) AttachExec(_ context.Context, args, env []string) (supervised.Attachment, error) {
 	f.mu.Lock()
-	f.execs++
-	var refused error
-	switch {
-	case f.removed:
-		refused = fmt.Errorf("container %s: %w", f.id, errdefs.ErrNotFound)
-	case f.stopped:
-		refused = fmt.Errorf("container %s is not running", f.id)
-	case f.paused:
-		refused = fmt.Errorf("container %s is paused, unpause the container before exec", f.id)
-	case f.refuseAttach:
-		refused = errors.New("engine unreachable")
-	}
 	gate, closed, held := f.startGate, f.attachClosed, f.holdInput
 	f.mu.Unlock()
-	if refused != nil {
-		return supervised.Attachment{}, refused
-	}
-	rewrite := func(value string) string {
-		return strings.ReplaceAll(strings.ReplaceAll(value, supervised.MarkerDir, f.markers()), "/proc/", f.root+"/proc/")
-	}
-	argv := make([]string, len(args))
-	for i, arg := range args {
-		argv[i] = rewrite(arg)
-	}
-	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.Env = os.Environ()
-	for _, variable := range env {
-		cmd.Env = append(cmd.Env, rewrite(variable))
-	}
-	stdin, err := cmd.StdinPipe()
+	cmd, err := f.accept(args, env, true)
 	if err != nil {
 		return supervised.Attachment{}, err
 	}
 	reader, writer := io.Pipe()
-	cmd.Stdout, cmd.Stderr = dockerFrames{writer, stdcopy.Stdout}, dockerFrames{writer, stdcopy.Stderr}
 	exited := make(chan int, 1)
-	f.wg.Add(1)
-	go func() {
-		defer f.wg.Done()
-		if gate != nil {
-			<-gate
+	var stdin io.WriteCloser
+	if cmd == nil {
+		_, stdin = io.Pipe()
+		f.wg.Add(1)
+		go func() {
+			defer f.wg.Done()
+			_, _ = io.WriteString(writer, missingPython)
+			_ = writer.Close()
+			exited <- 127
+		}()
+	} else {
+		if stdin, err = cmd.StdinPipe(); err != nil {
+			return supervised.Attachment{}, err
 		}
-		f.mu.Lock()
-		if f.stopped || f.removed {
-			f.mu.Unlock()
-			_ = stdin.Close()
-			writer.CloseWithError(errors.New("exec instance dropped with its container"))
-			exited <- -1
-			return
-		}
-		err := cmd.Start()
-		if err == nil {
-			f.procs = append(f.procs, cmd.Process)
-		}
-		f.mu.Unlock()
-		code := 126
-		if err == nil {
-			code = 0
-			var exitErr *exec.ExitError
-			if errors.As(cmd.Wait(), &exitErr) {
-				code = exitErr.ExitCode()
-				if status, ok := exitErr.Sys().(syscall.WaitStatus); ok && status.Signaled() {
-					code = 128 + int(status.Signal())
-				}
+		cmd.Stdout, cmd.Stderr = dockerFrames{writer, stdcopy.Stdout}, dockerFrames{writer, stdcopy.Stderr}
+		f.launch(cmd, gate, func(code int, err error) {
+			switch {
+			case errors.Is(err, errInstanceDropped):
+				_ = stdin.Close()
+				writer.CloseWithError(err)
+				code = -1
+			case cmd.Process == nil:
+				code = 126
 			}
-		}
-		_ = writer.Close()
-		exited <- code
-	}()
+			_ = writer.Close()
+			exited <- code
+		})
+	}
 	return supervised.Attachment{
 		Input:  &nativeAttached{stdin: stdin, output: reader, closed: closed, held: held, gone: make(chan struct{})},
 		Output: reader,
