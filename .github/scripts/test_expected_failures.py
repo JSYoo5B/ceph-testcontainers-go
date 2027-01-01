@@ -1,6 +1,6 @@
 """The output below is cut from Discovery 53048590792, Squid 19.2.0. Reef 18.2.8
 logged the same lines in Discovery 53069562732, and Quincy 17.2.8 in Discovery
-53107246430."""
+53107246430. The broker output is cut from Discovery 53125957118, Quincy 17.2.3."""
 import unittest
 
 import expected_failures as expected
@@ -107,6 +107,117 @@ class Reef(Squid):
 
 class Quincy(Squid):
     release, issue = "17.2.8", 1660
+
+
+BROKER = "TestRGWBrokerNotifications"
+AT = "    s3_brokers_integration_helpers_test.go:%d: "
+OUTAGE = (AT % 376 + 'S3 PUT /kafka-direct/in/outage: Put "http://127.0.0.1:32777/kafka-direct/in/outage": '
+          "context deadline exceeded (Client.Timeout exceeded while awaiting headers)\n")
+STARTED = "2027/01/01 16:02:25 \u2705 Container started: 4824f6e0adb9\n"
+STOPPED = "2027/01/01 16:02:55 \u2705 Container stopped: 4824f6e0adb9\n"
+REFUSAL = AT % 318 + "CreateTopic: HTTP 400 InvalidInput (185 bytes), secure transport reason in response=false, new log refusals checked=1\n"
+GATEWAY = "    services_integration.go:251: container 791b2c373252 state: status=running exit=0 oom=false\n"
+KAFKA = "".join((
+    STARTED, STOPPED, OUTAGE,
+    "    user_web_identity_integration_helpers_test.go:88: container 4824f6e0adb9 log excerpt:\n",
+    "        [2027-01-01 16:02:55,496] INFO App info kafka.server for 1 unregistered\n",
+    STOPPED.replace("16:02:55", "16:06:55")))
+RABBIT = "".join((
+    "2027/01/01 16:06:59 \u2705 Container started: 8c48d6c17798\n",
+    AT % 318 + 'capability "RGW CreateTopic returns InvalidArgument" supported=false by the release row of Ceph 17.2.3\n',
+    REFUSAL,
+    AT % 320 + "RabbitMQ delivery requires opting in to endpoint credentials over HTTP, which this gateway does not support\n"))
+
+
+def subtest(name, result, output):
+    return "=== RUN   %s\n%s--- %s: %s (275.95s)\n" % (name, output, result, name)
+
+
+def broker_mode(mode, result="FAIL", kafka=KAFKA, rabbit=RABBIT, rabbit_result="PASS", cleanup=GATEWAY):
+    name = BROKER + "/" + mode
+    return subtest(name, result, subtest(name + "/kafka", "FAIL", kafka) + subtest(name + "/rabbit", rabbit_result, rabbit) + cleanup)
+
+
+PASSED = {mode: subtest(BROKER + "/" + mode, "PASS", AT % 377 + "kafka-direct: PUT during the outage took 5ms\n")
+          for mode in ("bridge", "host")}
+
+
+class KafkaOutage(unittest.TestCase):
+    def classes(self, *modes, network="", release="17.2.3", result="fail", after=""):
+        output = subtest(BROKER, result.upper(), "".join(modes) + after)
+        record = {"result": result, "output": output.splitlines(keepends=True)}
+        self.found = expected.classify(BROKER, record, release, network)
+        return {finding["network"]: finding["class"] for finding in self.found}
+
+    def test_the_timeout_is_recognised_in_each_mode_and_in_both(self):
+        for modes in (("bridge",), ("host",), ("bridge", "host")):
+            with self.subTest(modes):
+                network = modes[0] if len(modes) == 1 else ""
+                self.assertEqual(self.classes(*map(broker_mode, modes), network=network), dict.fromkeys(modes, "expected failure"))
+                self.assertTrue(expected.explains(self.found))
+                for finding in self.found:
+                    self.assertEqual(finding["issue"], expected.ISSUES + "2030")
+                    for step in ("persistent write", "queue", "recovery"):
+                        self.assertIn(step, finding["unverified"])
+
+    def test_another_patch_or_network_is_a_failure(self):
+        for release in ("17.2.2", "17.2.4", "17.2.8", "18.2.8"):
+            self.assertEqual(self.classes(broker_mode("bridge"), broker_mode("host"), release=release), {})
+        self.assertEqual(self.classes(broker_mode("bridge"), network="host"), {})
+        self.assertEqual(self.classes(broker_mode("bridge"), network="default"), {})
+
+    def test_a_pass_is_reported_for_its_own_mode(self):
+        self.assertEqual(self.classes(broker_mode("bridge"), PASSED["host"]), {"bridge": "expected failure", "host": "unexpected pass"})
+        self.assertTrue(expected.explains(self.found))
+        self.assertEqual(self.classes(*PASSED.values(), result="pass"), dict.fromkeys(PASSED, "unexpected pass"))
+        self.assertEqual(self.classes(PASSED["host"], network="host", result="pass"), {"host": "unexpected pass"})
+
+    def test_a_missing_mode_stays_visible(self):
+        self.assertEqual(self.classes(broker_mode("bridge")), {"bridge": "expected failure", "host": "no result"})
+        self.assertFalse(expected.explains(self.found))
+        unfinished = broker_mode("host").rsplit("--- FAIL", 1)[0]
+        self.assertEqual(self.classes(broker_mode("bridge"), unfinished), {})
+        self.assertEqual(self.classes(PASSED["bridge"], result="pass"), {"bridge": "unexpected pass", "host": "no result"})
+
+    def test_another_failure_in_a_mode_is_not_waived(self):
+        restarted = STARTED.replace("16:02:25", "16:03:25")
+        others = {
+            "another path": {"kafka": KAFKA.replace("kafka-direct/in/outage", "kafka-persistent/in/outage")},
+            "after the restart": {"kafka": KAFKA.replace("/in/outage", "/in/recovered")},
+            "the broker started again": {"kafka": KAFKA.replace(OUTAGE, restarted + OUTAGE)},
+            "the broker never stopped": {"kafka": KAFKA.replace(STOPPED, "", 1)},
+            "another container stopped": {"kafka": KAFKA.replace(STOPPED, STOPPED.replace("4824", "0000"), 1)},
+            "the body timed out": {"kafka": KAFKA.replace("while awaiting headers", "while reading body")},
+            "the test ran out of time": {"kafka": KAFKA.replace(" (Client.Timeout exceeded while awaiting headers)", "")},
+            "no timeout": {"kafka": KAFKA.replace(OUTAGE, "")},
+            # 17.2.8: the writes succeed, and the gateway crashes after Kafka restarts.
+            "a gateway crash": {"kafka": STARTED + STOPPED + AT % 377 + "kafka-direct: PUT during the outage took 5.367s\n" + restarted
+                                + AT % 389 + "kafka-persistent: expected 0 queue entries, last count unavailable: exit 1\n",
+                                "cleanup": GATEWAY.replace("running exit=0", "exited exit=1")},
+            "the gateway exited": {"cleanup": GATEWAY.replace("running exit=0", "exited exit=139")},
+            "RabbitMQ failed": {"rabbit_result": "FAIL"},
+            "RabbitMQ was skipped": {"rabbit_result": "SKIP"},
+            "no RabbitMQ refusal": {"rabbit": RABBIT.replace(REFUSAL, "")},
+            "another RabbitMQ answer": {"rabbit": RABBIT.replace("HTTP 400 InvalidInput", "HTTP 500 InternalError")},
+            "a cleanup error": {"cleanup": GATEWAY + "    services_integration.go:260: terminate gateway: context deadline exceeded\n"},
+            "a panic": {"cleanup": GATEWAY + "panic: runtime error\n"},
+        }
+        for what, changes in others.items():
+            for mode, other in (("bridge", "host"), ("host", "bridge")):
+                with self.subTest(what, mode=mode):
+                    changed = broker_mode(mode, **changes)
+                    self.assertNotEqual(changed, broker_mode(mode))
+                    self.assertEqual(self.classes(changed, network=mode), {})
+                    self.assertEqual(self.classes(changed, broker_mode(other)), {mode: "other failure", other: "expected failure"})
+                    self.assertFalse(expected.explains(self.found))
+
+    def test_a_missing_rabbit_subtest_is_a_failure(self):
+        name = BROKER + "/bridge"
+        self.assertEqual(self.classes(subtest(name, "FAIL", subtest(name + "/kafka", "FAIL", KAFKA) + GATEWAY), network="bridge"), {})
+
+    def test_an_error_outside_the_modes_keeps_the_failure(self):
+        for line in ("    user_external_services_integration_test.go:20: cleanup: exit 1\n", "panic: runtime error\n"):
+            self.assertEqual(self.classes(broker_mode("bridge"), broker_mode("host"), after=line), {})
 
 
 class Entries(unittest.TestCase):

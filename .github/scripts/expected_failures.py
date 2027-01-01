@@ -61,10 +61,41 @@ FORWARDED_BUCKET = {
     ),
 }
 
+# The first write after the broker stopped. Its bucket notifies Kafka directly, so RGW answers only
+# after the producer reports the delivery.
+OUTAGE_PUT = (r'S3 PUT /kafka-direct/in/outage: Put "http://[^"/]+/kafka-direct/in/outage": '
+              r"context deadline exceeded \(Client\.Timeout exceeded while awaiting headers\)$")
+KAFKA_OUTAGE = {
+    "tests": {"TestRGWBrokerNotifications": ("bridge", "host")},
+    "reason": "the gateway sends no response headers for a direct notification write while Kafka is stopped, "
+              "and the client gives up after four minutes",
+    "unverified": "the persistent write during the outage, the queue, and the delivery and recovery after Kafka restarts, "
+                  "which the test checks after this step",
+    "evidence": (
+        r"=== RUN   \S+/kafka\n",
+        # The same container started and stopped, and nothing started again before the write failed.
+        r"Container started: ([0-9a-f]+)\n(?:(?!--- ).)*?Container stopped: \1\n"
+        r"(?:(?!--- |Container started: ).)*?_test\.go:\d+: " + OUTAGE_PUT,
+        r"^ *--- FAIL: \S+/kafka \(",
+        r"=== RUN   \S+/rabbit\n",
+        r"CreateTopic: HTTP 400 InvalidInput ",
+        r"^ *--- PASS: \S+/rabbit \(",
+    ),
+    "logged": (
+        OUTAGE_PUT,
+        r'capability "[^"]+" supported=false by the release row of Ceph ',
+        r"CreateTopic: HTTP 400 InvalidInput ",
+        r"RabbitMQ delivery requires opting in to endpoint credentials over HTTP, which this gateway does not support$",
+        r"container [0-9a-f]+ state: status=running ",
+        r"container [0-9a-f]+ log excerpt:",
+    ),
+}
+
 # The value of a test is its network mode, or a tuple if it runs each mode as a subtest of that name.
 EXPECTED = [
     {**FORWARDED_BUCKET, "issue": 1297, "releases": ("19.2.0",)},
     {**FORWARDED_BUCKET, "issue": 1660, "releases": ("17.2.8", "18.2.8")},
+    {**KAFKA_OUTAGE, "issue": 2030, "releases": ("17.2.3",)},
 ]
 
 
