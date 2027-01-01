@@ -100,7 +100,7 @@ func (w *PoolPGWatch) Stop() error {
 // Each later read is one Pool.PGs observation, which takes the topology lock
 // for its five CLI calls and releases it before the event is sent and during
 // the wait for the next read, so the consumer may call any fixture operation
-// while the watch runs. A successful read whose compared fields equal the
+// while the watch runs. It also has the 4 MiB report limit of Pool.PGs. A successful read whose compared fields equal the
 // previous successful read produces no event. A failed read, a malformed
 // report included, produces a WatchGap and the watch continues; the next
 // successful read is WatchResumed. These end the watch instead: ctx ending,

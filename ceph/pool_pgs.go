@@ -95,11 +95,14 @@ func decodePoolPGOSDMap(data []byte, fsid, name string) (PoolState, uint32, erro
 	return result, *native.Epoch, nil
 }
 
+// errPoolPGReportLimit refuses a report that Pool.PGs does not decode.
+var errPoolPGReportLimit = errors.New("native pool PG reports exceed the 4 MiB limit of Pool.PGs")
+
+// decodePoolPGReports is readPGReports with the document limit of Pool.PGs
+// and Pool.WatchPGs. Scrub and PG count waits read larger reports.
 func decodePoolPGReports(data []byte, poolID int64) (bool, []PGState, error) {
-	// Pool.PGs has always bounded the document. Scrub waits accept larger
-	// inventories and share the same row decoder.
 	if len(data) > 4<<20 {
-		return false, nil, errors.New("native pool PG reports exceed observation budget")
+		return false, nil, errPoolPGReportLimit
 	}
 	return readPGReports(data, poolID, nil)
 }

@@ -324,6 +324,9 @@ func (p *Pool) observeUsage(ctx context.Context, c *Container) (PoolUsageSnapsho
 // and data when asserting movement; these reported PGs are not current
 // mappings or read-after-write evidence.
 //
+// A native report of more than 4 MiB, which takes a pool with many thousand
+// PGs, is refused. WaitForPGCount has no such limit.
+//
 // It works before any OSD exists.
 //
 //purpose:observation
@@ -351,7 +354,11 @@ func (p *Pool) observePGs(ctx context.Context, c *Container) (PoolPGSnapshot, er
 		}
 		ready, pgs, err = decodePoolPGReports(data, pool.ID)
 		if err != nil || ctx.Err() != nil {
-			return clientOperationError(ctx, "decode native pool PG reports failed", err)
+			failure := "decode native pool PG reports failed"
+			if errors.Is(err, errPoolPGReportLimit) {
+				failure += ": " + err.Error()
+			}
+			return clientOperationError(ctx, failure, err)
 		}
 		return nil
 	})
