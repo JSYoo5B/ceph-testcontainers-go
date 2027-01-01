@@ -527,7 +527,7 @@ each session back:
 | also `ms_cluster_mode=secure` | secure (AES-128-GCM), uncompressed | uncompressed |
 | also `ms_compress_secure=true` | secure, `snappy` | uncompressed |
 
-```golang
+```go
 force, err := override.SetConfig(ctx, cluster, ceph.ConfigSetting{Section: "osd", Name: "ms_osd_compress_mode", Value: "force"})
 // Existing sessions keep what they negotiated; restart an OSD first.
 out, err := osd.AdminSocket(ctx, "messenger", "dump", "cluster") // osd is the *ceph.OSDContainer of osd.0
@@ -577,7 +577,7 @@ and are ignored.
 
 A consumer reads the lines from the container's own log:
 
-```golang
+```go
 logs, err := mds.Logs(ctx) // mds is the *cephfs.MDS of the active rank
 if err != nil {
 	t.Fatal(err)

@@ -37,7 +37,7 @@ package starts no container. See
    mid-test. To keep snapshots, use `Subvolume.RemoveRetainingSnapshots`.
    After `Clone.Cancel`, check the terminal status before removing a partial clone.
 
-```golang
+```go
 const image = "quay.io/ceph/ceph:v20.2.6"
 cluster, err := cephfs.Run(ctx, image)
 testcontainers.CleanupContainer(t, cluster)

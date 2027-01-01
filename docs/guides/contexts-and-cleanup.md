@@ -184,7 +184,7 @@ or unavailable cluster and a cancelled `ctx` are returned as errors.
 Wait methods are synchronous. To wait while doing something else, run the wait
 in your own goroutine and pass its single result through a buffered channel:
 
-```golang
+```go
 type replayResult struct {
 	status rbdmirror.ImageStatus
 	err    error
@@ -266,7 +266,7 @@ Watch takes a `ceph.WatchConfig` and has the same lifecycle:
 The default interval follows the cost of one read: an OSD watch read is one
 `osd dump`, while a mirror read runs about a dozen commands on both clusters.
 
-```golang
+```go
 watch, err := observer.WatchOSDs(ctx, ceph.WatchConfig{Interval: time.Second})
 if err != nil {
 	t.Fatal(err) // the baseline read failed; nothing runs
@@ -400,7 +400,7 @@ first. `testcontainers.CleanupContainer` is a no-op for a nil container, so
 call it before checking the error: a non-nil cluster returned with an error
 still needs to be terminated.
 
-```golang
+```go
 const image = "quay.io/ceph/ceph:v20.2.6"
 source, err := ceph.Run(ctx, image, rbd.WithPools(ceph.PoolConfig{Name: "images"}))
 testcontainers.CleanupContainer(t, source)
@@ -434,7 +434,7 @@ if err != nil {
 `testcontainers.CleanupContainer` accepts them. `multisite.Fixture` does not; clean
 it up with `t.Cleanup`:
 
-```golang
+```go
 const image = "quay.io/ceph/ceph:v20.2.6"
 site, err := multisite.Run(ctx, image, multisite.WithConfig(multisite.Config{
 	Source: source, Destination: destination,
@@ -461,7 +461,7 @@ a consumer holds the mount. Keep the remaining steps with the fixture owner.
 Do not also register `CleanupContainer` for these resources. In this
 fragment, `retain` is a caller-supplied handoff to a longer-lived owner.
 
-```golang
+```go
 type terminate func(context.Context, ...testcontainers.TerminateOption) error
 var pending []terminate
 teardown := func(steps []terminate) ([]terminate, error) {
@@ -526,7 +526,7 @@ containers, networks and volumes, unless Ryuk is disabled. Helper removal does n
 without changing anything. Register it after the cluster cleanup so it runs
 first, and give it its own context:
 
-```golang
+```go
 t.Cleanup(func() {
 	if !t.Failed() {
 		return
@@ -578,7 +578,7 @@ itself and removes what is left on failure.
 
 Many calls return a non-nil result together with an error:
 
-```golang
+```go
 pause, err := fault.Pause(ctx, cluster, osd)
 if pause != nil {
 	defer pause.Resume(cleanupCtx)
@@ -811,7 +811,7 @@ The repeated error is not a new observation and proves no release. Only after th
 independent checks above confirm release and any owned image is reconciled,
 retire exactly that failed fixture step and continue with its dependencies:
 
-```golang
+```go
 // The owner has reconciled the fixture at the end of remaining.
 remaining, err = teardown(remaining[:len(remaining)-1])
 ```
@@ -823,7 +823,7 @@ If any check is inconclusive, keep the full remaining list for recovery.
 Starting a cluster takes time, so a package may share one cluster between
 tests:
 
-```golang
+```go
 var shared *ceph.Container
 
 func TestMain(m *testing.M) {

@@ -27,7 +27,7 @@ the package starts no container. See
 5. **Restore** with `TimeoutsOverrideHandle.Restore`, or let the cluster's
    termination discard the filesystem.
 
-```golang
+```go
 change, err := session.OverrideTimeouts(ctx, fs, session.Limits{Timeout: 30 * time.Second, Autoclose: time.Minute})
 if change != nil {
 	defer change.Restore(cleanupCtx)
@@ -45,7 +45,7 @@ if err != nil {
 To follow one client through its eviction, watch its session from a
 baseline taken before the fault:
 
-```golang
+```go
 watchCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 defer cancel()
 w, err := session.Watch(watchCtx, fs, ceph.WatchConfig{}, holder.ID)
@@ -83,7 +83,7 @@ filesystem's `refuse_client_session` flag: a client that mounts afterwards
 fails with EPERM and gets no session, while a client mounted before keeps
 working. `RefusalOverrideHandle.Restore` clears the flag again.
 
-```golang
+```go
 refusal, err := session.OverrideRefusal(ctx, fs)
 if refusal != nil {
 	defer refusal.Restore(cleanupCtx)
@@ -111,7 +111,7 @@ feature, whether it was already required, whether its add was sent and
 whether a readback confirmed it; `Restore` removes only the bits this handle
 added.
 
-```golang
+```go
 required, err := session.OverrideRequiredFeatures(ctx, fs, "metric_collect")
 if required != nil {
 	defer required.Restore(cleanupCtx)

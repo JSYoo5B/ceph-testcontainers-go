@@ -202,7 +202,7 @@ another (see CreateClient). The identity needs at least one
 capability, because Ceph refuses to import an entry without any; an identity
 without capabilities is refused before any change.
 
-```golang
+```go
 renewed, err := client.ReplaceKey(ctx)
 ```
 
@@ -277,7 +277,7 @@ puts back exactly its key and its capabilities, so a recovery test can watch
 the rejection of a client and then its return with the same credentials. The
 identity keeps its name and key type, and the descriptor is not recreated.
 
-```golang
+```go
 revocation, err := client.Revoke(ctx)
 // ... check that the client is rejected ...
 err = revocation.Restore(ctx)
@@ -351,7 +351,7 @@ none, so rotating a MON key does not compile.
 3. `ceph tell <daemon> rotate-key` hands the key to the running daemon.
 4. `ceph auth commit-pending` makes it the entity's only key.
 
-```golang
+```go
 err := osd.RotateKey(ctx) // osd is the *ceph.OSDContainer of osd.0
 key, err := cluster.Ceph(ctx, "auth", "get-key", "osd.0") // the new key
 ```
@@ -582,7 +582,7 @@ cleanups. A verification that is not clean fails the test, and with
 `Archive` its report is archived with the diagnostics before anything is
 removed. Runs that do not call `Verify` keep their behavior.
 
-```golang
+```go
 finalization, err := finalize.TerminateOnCleanup(t, cluster, finalize.Config{Archive: true})
 if err != nil {
 	t.Fatal(err)

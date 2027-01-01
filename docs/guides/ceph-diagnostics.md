@@ -34,7 +34,7 @@ where this fits.
    | A daemon's log lines since its latest process started | `CollectProcessLog` | `ProcessLog` |
    | A MGR's `(13) Permission denied` MonClient lines and the MON refusals of its entity since its latest process started | `CollectManagerRefusals` | `ManagerRefusals` |
 
-```golang
+```go
 t.Cleanup(func() {
 	if !t.Failed() {
 		return

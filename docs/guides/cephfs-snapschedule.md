@@ -29,7 +29,7 @@ no container. See
 5. **Restore** with `Lease.Restore`, which removes the retention rules and the
    schedule the lease added; the snapshots stay.
 
-```golang
+```go
 observer, err := ceph.Observe(cluster)
 if err != nil {
 	t.Fatal(err)

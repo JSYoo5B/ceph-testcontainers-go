@@ -12,7 +12,7 @@ promote, demote or resync. See
 Import it with an alias, because the CephFS family also uses the package name
 `mirror`:
 
-```golang
+```go
 import rbdmirror "github.com/JSYoo5B/ceph-testcontainers-go/rbd/mirror"
 ```
 
@@ -50,7 +50,7 @@ import rbdmirror "github.com/JSYoo5B/ceph-testcontainers-go/rbd/mirror"
    so the mirror is terminated first; terminate a non-nil `*Container` even after
    an error.
 
-```golang
+```go
 facts, err := ceph.FactsOf(destination)
 if err != nil {
 	t.Fatal(err)
@@ -121,7 +121,7 @@ its own snapshot ID (`LocalID`) and the native completion flag.
 
 On a journal receiver of a [measured patch](daemon-timing.md#rechecking-a-profile), opt in at construction:
 
-```golang
+```go
 rbdmirror.WithConfig(rbdmirror.Config{
     Source: source, Destination: destination, Pool: "volumes",
     Mode: rbdmirror.ModeJournal,

@@ -12,7 +12,7 @@ replacement. The clusters, filesystems and data stay in the
 Import it with an alias, because the RBD family also uses the package name
 `mirror`:
 
-```golang
+```go
 import cephfsmirror "github.com/JSYoo5B/ceph-testcontainers-go/cephfs/mirror"
 ```
 
@@ -58,7 +58,7 @@ although files are empty on the destination.
    so the mirror is terminated first; terminate a non-nil `*Container` even after
    an error.
 
-```golang
+```go
 facts, err := ceph.FactsOf(source.Container)
 if err != nil {
 	t.Fatal(err)
@@ -102,7 +102,7 @@ source cluster's client container and asks no daemon, so it works while every
 receiver is stopped. Capture right after the snapshot was taken, change the
 topology or restart the service, then call `WaitSynced` on the result:
 
-```golang
+```go
 checkpoint, err := mirror.CaptureSourceSnapshot(ctx, "/data", "nightly")
 if err != nil {
 	t.Fatal(err)

@@ -7,7 +7,7 @@ Ceph across zones: which replica a client reads, which gateway its routing
 policy picks, what it does when the cross-zone path is slow or gone. It is
 opt-in; a cluster without `WithZoneConfig` has no zones and no boundary.
 
-```golang
+```go
 const image = "quay.io/ceph/ceph:v20.2.6"
 zones := ceph.ZoneConfig{}.WithZones("a", "b").WithQuorumZone("a").WithHelperImage(fault.NetemHelperImage)
 layout := ceph.ClusterConfig{}.WithInitialOSDs(
@@ -143,7 +143,7 @@ and a zone need not contain an OSD. A duplicate within one list, an invalid
 name or an undeclared zone fails before startup. Neither leadership nor
 failover moves an identity. Only OSD placement changes CRUSH.
 
-```golang
+```go
 zones := ceph.ZoneConfig{}.WithZones("a", "b", "c").WithQuorumZone("a").
     WithHelperImage(fault.NetemHelperImage).
     WithMonitorZones(ceph.DaemonZone{Name: "b", Zone: "b"}, ceph.DaemonZone{Name: "c", Zone: "c"}).
@@ -259,7 +259,7 @@ For example, put a primary and a co-located mirror in one site. A remote RBD
 receiver pulls from that primary. A CephFS mirror pushes to the same backup
 cluster. Select only the remote paths.
 
-```golang
+```go
 local := fault.Site{primary, nearby}
 link := fault.SiteLink{
     From: local, To: fault.Site{backup},
@@ -338,7 +338,7 @@ MON name. Its zone follows the same placement rules as any other MON.
 This example keeps the control CLI and both managers in the tiebreaker
 zone so that either data site can go away.
 
-```golang
+```go
 zones := ceph.ZoneConfig{}.WithZones("a", "b", "c").WithQuorumZone("c").
     WithHelperImage(fault.NetemHelperImage).
     WithMonitorZones(ceph.DaemonZone{Name: "a", Zone: "a"}, ceph.DaemonZone{Name: "b", Zone: "b"}).

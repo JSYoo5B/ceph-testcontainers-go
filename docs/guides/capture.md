@@ -27,7 +27,7 @@ fits.
 
 Import `github.com/JSYoo5B/ceph-testcontainers-go/capture/expect` as `expect` for the checks after Stop.
 
-```golang
+```go
 session, err := capture.Start(ctx, monitor, capture.Request{
 	HelperImage: helperImage, // an image that meets packet-capture contract 1
 	Network:     networkName,

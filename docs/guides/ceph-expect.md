@@ -26,7 +26,7 @@ re-registered does not pass, and set `Exact` when no other owned OSD may
 exist. `OSDEvaluation` lists each absent, replaced, down, out or unselected
 OSD.
 
-```golang
+```go
 baseline, err := observer.OSDStates(ctx)
 if err != nil {
 	t.Fatal(err)
@@ -65,7 +65,7 @@ they carry countdowns and application data. `HealthEvaluation` lists each
 absent, forbidden or unexpected check and each severity, count, mute flag or
 stored mute that differs.
 
-```golang
+```go
 want := expect.Health{
 	Require: []expect.HealthCheck{{Code: "OSD_DOWN", Severity: "HEALTH_WARN", Muted: expect.HealthUnmuted, Count: 1}},
 	NoMutes: []string{"OSD_DOWN"},
@@ -94,7 +94,7 @@ Use it after undoing a fault, when a cluster that started with unrelated warning
 Every difference is a mismatch: the overall status, an added or removed check, a severity, a count or muted flag, and a stored mute with its count, sticky flag and reported expiry.
 `expect.Health` can miss these, because it skips a zero count and compares stored mutes only by code.
 
-```golang
+```go
 before, err := observer.HealthDetails(ctx)
 if err != nil {
 	t.Fatal(err)
@@ -130,7 +130,7 @@ from an earlier observation, such as a baseline's `PoolAfter`, to pin the
 native pool ID, so a pool recreated under the same name does not pass.
 `PGEvaluation` lists each PG and condition that differs.
 
-```golang
+```go
 baseline, err := pool.PGs(ctx)
 if err != nil {
 	t.Fatal(err)
@@ -163,7 +163,7 @@ With `PGResizeRecorded`, both native targets must carry the count.
 With `PGResizeConverged`, the current, pending and placement counts must carry it too, and the pool must report exactly the PGs of that count.
 Use it at the moment the software under test says it is done, since a later `WaitForPGCount` would hide an early answer.
 
-```golang
+```go
 want := expect.PGResize{FSID: baseline.FSID, Pool: baseline.PoolAfter, PGs: 1, Condition: expect.PGResizeConverged}
 result, err := want.Evaluate(snapshot)
 if err != nil {
@@ -184,7 +184,7 @@ A match describes the counts. Check clean PGs with `expect.PGs` and the data wit
 It joins `Pool.ObjectPlacement` with `Observer.CRUSHHierarchy`, so it uses the live hierarchy instead of the layout the test requested.
 `Replicas` selects the up set, where CRUSH wants the object, or the acting set, which serves it now.
 
-```golang
+```go
 want := expect.ObjectDomains{
 	Pool: state, Object: "invoice", Replicas: expect.ObjectReplicasActing, Size: 3,
 	Placement: ceph.PoolPlacement{CRUSHRoot: "default", FailureDomain: "host"},
@@ -229,7 +229,7 @@ rebuilt cluster that reuses the MON names does not pass. Every set field is a
 condition and a zero field is not checked. `MonitorEvaluation` names each
 member that is absent, unexpected, out of the quorum or in it unexpectedly.
 
-```golang
+```go
 // ... stop mon.c while the SUT runs ...
 want := expect.Monitors{Members: []string{"a", "b", "c"}, Quorum: []string{"a", "b"}}
 status, err := observer.QuorumStatus(ctx)
@@ -257,7 +257,7 @@ expectation names the members the test requires.
 While the management path is down, collect `MonitorContainer.LocalStatus` from each MON and evaluate the reports with `expect.MonitorAgreement`.
 `Members` lists the monmap by rank, and `Responders` names the MONs that must report, so a missing or repeated answer never passes.
 
-```golang
+```go
 want := expect.MonitorAgreement{
 	FSID: baseline.FSID, MonMapEpoch: baseline.MonMapEpoch, Members: baseline.Members,
 	Responders: baseline.Members, Quorum: []string{"c", "d", "e"},
@@ -286,7 +286,7 @@ an empty non-nil slice for none, and `StandbyCount` counts them.
 `ManagerEvaluation` names the field that differs and each absent or
 unexpected standby.
 
-```golang
+```go
 before, err := observer.ManagerStatus(ctx)
 if err != nil {
 	t.Fatal(err)
@@ -329,7 +329,7 @@ Check the module separately with the client under test.
 `expect.CounterIncrease` checks that one cumulative count grew by at least `Minimum` between two counter snapshots.
 It reads an integer counter or the `Count` of an average, selected by the field name and the complete label set.
 
-```golang
+```go
 before, err := gateway.Counters(ctx, "rgw")
 if err != nil {
 	t.Fatal(err)

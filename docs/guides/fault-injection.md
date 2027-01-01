@@ -92,7 +92,7 @@ kept.
 container like `docker pause`. Sockets stay open, so peers see silence instead
 of a closed connection.
 
-```golang
+```go
 hold, err := override.SetOSDFlag(ctx, cluster, ceph.OSDFlagNoDown, true)
 defer hold.Restore(cleanupCtx) // never nil
 if err != nil {
@@ -142,7 +142,7 @@ lowers the CFS bandwidth of a running daemon or `WithClient` container, as
 identity, memory and connections; it only gets less CPU time, so it answers
 late instead of not at all.
 
-```golang
+```go
 limit, err := fault.ApplyCPULimit(ctx, cluster, osd, fault.CPULimit{NanoCPUs: 250_000_000})
 if limit != nil {
 	defer limit.Restore(cleanupCtx) // also when err is not nil
@@ -262,7 +262,7 @@ created, because an interposer cannot be attached to a running process.
 never selected implicitly; `ceph.DaemonOptions.WithClockInstrumentation` arms
 one MON that `AddMonitor` adds:
 
-```golang
+```go
 const image = "quay.io/ceph/ceph:v20.2.6"
 clock := ceph.ClockConfig{}.WithHelperImage(fault.ClockHelperImage).WithMonitors("a", "b", "c")
 cluster, err := ceph.Run(ctx, image,
@@ -363,7 +363,7 @@ one container from one cluster bridge without stopping it. `Restore`
 reconnects the same IP addresses and aliases, so the address Ceph advertised
 stays valid. Bridge mode only.
 
-```golang
+```go
 // The cluster runs with NetworkConfig{}.WithSeparateClusterNetwork().
 // Cut only replication and heartbeat traffic of osd.0.
 cut, err := fault.InterruptNetwork(ctx, cluster, osds[0], ceph.ClusterNetworkPlane)
@@ -428,7 +428,7 @@ operation's netem preflight before the cluster starts:
 `CapabilityNetworkPacketFaults` or `CapabilityNetworkPeers` for a profile
 with a `Rate`, packet faults or selected peers.
 
-```golang
+```go
 delay, err := fault.ApplyNetworkProfile(ctx, cluster, osds[0], fault.NetworkProfile{
 	HelperImage: fault.NetemHelperImage,
 	Plane:       ceph.PublicNetworkPlane,
@@ -488,7 +488,7 @@ an unsigned subtraction wrap. Take two samples with
 `NetworkProfileLease.Counters` around the workload and subtract only what
 `CheckComparable` allows:
 
-```golang
+```go
 before, err := lease.Counters(ctx)
 // Run the client and check what it received.
 after, err := lease.Counters(ctx)
@@ -529,7 +529,7 @@ be confirmed. An in-place priority-map edit leaves the lease's root ownership
 intact, so `Restore` can still remove the hierarchy if it contains only the
 lease's qdiscs and filters.
 
-```golang
+```go
 // The MDS loses both OSDs; clients and the MON still reach it.
 cut, err := fault.ApplyNetworkProfile(ctx, cluster, mds, fault.NetworkProfile{
 	HelperImage: fault.NetemHelperImage,
@@ -574,7 +574,7 @@ Established connections are untouched. With `Loss: 100` every session that
 exists keeps working while every new connection on the path, a reconnect
 included, never completes. It needs `Peer` or `Peers`.
 
-```golang
+```go
 // osd.0's msgr2 address: clients that are connected keep reading from it,
 // a client that connects now times out on its objects.
 setup, err := fault.ApplyNetworkProfile(ctx, cluster, client, fault.NetworkProfile{
@@ -611,7 +611,7 @@ daemon, use `ms_blackhole_*` or `ms_inject_delay_*` (see
 composes with `Delay` and `Loss` in the same qdisc, and `Delay` may then be
 zero.
 
-```golang
+```go
 fault.NetworkProfile{
 	HelperImage: fault.NetemHelperImage,
 	Plane:       ceph.PublicNetworkPlane,
@@ -653,7 +653,7 @@ with a `Percent` and an optional `Correlation`, added to the lease's netem
 qdisc. `Reorder` needs a `Delay` and refuses `Jitter` and `Rate`; `Duplicate`
 and `Corrupt` combine with every field.
 
-```golang
+```go
 fault.NetworkProfile{
 	HelperImage: fault.NetemHelperImage,
 	Plane:       ceph.PublicNetworkPlane,
@@ -771,7 +771,7 @@ Ceph's messenger fault options, set with `override.SetConfig`, make a daemon
 drop or delay messages from one kind of peer. They need no privileges and work
 on host networking.
 
-```golang
+```go
 // osd.1 drops client messages but stays up and keeps talking to its peers.
 hold, err := override.SetConfig(ctx, cluster, ceph.ConfigSetting{
 	Section: fmt.Sprintf("osd.%d", osds[1].ID),
@@ -784,7 +784,7 @@ if err != nil {
 }
 ```
 
-```golang
+```go
 // Every OSD delays each client message by a random 0 to 2 seconds.
 for _, setting := range []ceph.ConfigSetting{
 	{Section: "osd", Name: "ms_inject_delay_type", Value: "client"},
@@ -810,7 +810,7 @@ for _, setting := range []ceph.ConfigSetting{
 OSD, only operations whose acting primary is that OSD are affected. Find the
 primary before the test:
 
-```golang
+```go
 out, err := cluster.Ceph(ctx, "osd", "map", "volumes", "object-01", "--format", "json")
 if err != nil {
 	t.Fatal(err)
@@ -832,7 +832,7 @@ if err := json.Unmarshal(out, &mapping); err != nil {
 the OSD run a write after its client gave up, delay the operation inside the
 OSD:
 
-```golang
+```go
 for _, setting := range []ceph.ConfigSetting{
 	{Section: "osd.0", Name: "osd_debug_inject_dispatch_delay_duration", Value: "2"},
 	{Section: "osd.0", Name: "osd_debug_inject_dispatch_delay_probability", Value: "1"},
@@ -962,7 +962,7 @@ Check it again before restoring an option so a new process keeps its own setting
 `override.AddBlocklist` blocklists one
 exact session, so the OSDs reject it.
 
-```golang
+```go
 fence, err := override.AddBlocklist(ctx, cluster, address, 10*time.Minute)
 defer fence.Restore(cleanupCtx) // never nil
 if err != nil {
@@ -999,7 +999,7 @@ restored handle has no entry left to observe.
 `override.SetOSDFlag` sets or clears one
 global flag (a `ceph.OSDFlag` constant) and restores its previous state.
 
-```golang
+```go
 flag, err := override.SetOSDFlag(ctx, cluster, ceph.OSDFlagNoOut, true)
 defer flag.Restore(cleanupCtx)
 if err != nil {
@@ -1039,7 +1039,7 @@ Allocation, replication and background work can change the counters by a differe
 nearfull, backfillfull and full thresholds, so a cluster with little data
 reports the full states without filling a device.
 
-```golang
+```go
 change, err := override.SetFullRatios(ctx, cluster, ceph.FullRatios{
 	NearFull: .0001, BackfillFull: .0002, Full: .0003,
 })
@@ -1150,7 +1150,7 @@ for the request and cleanup contracts.
 makes one replica of one object unreadable for scrub and recovery through
 Ceph's `injectdataerr`. No disk is touched and no OSD stops.
 
-```golang
+```go
 // Use a clean two-replica pool. Read mapping with
 // "ceph osd map scrub victim --format json" as above.
 if len(mapping.Acting) != 2 || !slices.Contains(mapping.Acting, mapping.ActingPrimary) {
@@ -1246,7 +1246,7 @@ Both also need an available MGR. Choose by what the test has to establish:
   taken before the fault pins the native UUID, so an ID that a replacement
   re-registered does not pass:
 
-  ```golang
+  ```go
   baseline, err := observer.OSDStates(ctx) // before the fault
   if err != nil {
   	t.Fatal(err)
@@ -1299,7 +1299,7 @@ cannot change them;
 `session.OverrideTimeouts`
 shortens them for one filesystem, to no less than 30 s.
 
-```golang
+```go
 fs := cephfs.Filesystems(cluster)[0]
 change, err := session.OverrideTimeouts(ctx, fs, session.Limits{
 	Timeout:   30 * time.Second,
@@ -1340,7 +1340,7 @@ if err != nil {
 watchers and locks. With `fault.Pause` and `override.AddBlocklist` it
 reproduces an unresponsive client that holds the exclusive lock.
 
-```golang
+```go
 status, err := rbd.ImageClients(ctx, cluster, "rbd", "", "disk")
 if err != nil {
 	t.Fatal(err)

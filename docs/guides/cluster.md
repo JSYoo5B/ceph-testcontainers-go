@@ -25,7 +25,7 @@ For [remote Docker Engine or Podman](remote-docker-and-podman.md), check client 
    Remove clients before the cluster. Use [final checks](ceph-finalize.md)
    when teardown also needs to evaluate logs or retain an archive.
 
-```golang
+```go
 func TestClientSetup(t *testing.T) {
 	const image = "quay.io/ceph/ceph:v20.2.6"
 	ctx := t.Context()

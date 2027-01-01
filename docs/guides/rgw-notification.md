@@ -37,7 +37,7 @@ The baseline fixes the tenant, name, ARN and reported owner and queue name.
 A missing topic or queue, a changed identity or a switch to synchronous delivery ends the watch.
 A recreation with identical metadata between polls can go undetected.
 
-```golang
+```go
 topic := notification.Topic{Name: "orders"}
 waitCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 defer cancel()
@@ -137,7 +137,7 @@ Without it, `CreateTopic` fails for an account.
 `notification.Queue` cannot read an account's topics.
 Use `Gateway.Admin` with `--account-id` for `topic get`, `topic stats` and `topic dump`.
 
-```golang
+```go
 topic, err := gateway.Admin(ctx, "topic", "get", "--topic", "orders", "--account-id", acct.ID())
 if err != nil {
 	t.Fatal(err)

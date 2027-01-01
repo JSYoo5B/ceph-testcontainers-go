@@ -66,7 +66,7 @@ them, before they create anything.
 
 ## Recovery
 
-```golang
+```go
 inventory, err := kernelclient.Inspect(ctx, clientImage)
 if err != nil {
 	t.Fatal(err) // ErrBusy while a kernel command runs; unreadable is not clean

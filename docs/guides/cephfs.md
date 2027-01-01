@@ -49,7 +49,7 @@ go get github.com/JSYoo5B/ceph-testcontainers-go/cephfs
    `Deauthorize` and `Restore` only to test those steps or to restore state
    mid-test.
 
-```golang
+```go
 const image = "quay.io/ceph/ceph:v20.2.6"
 cluster, err := cephfs.Run(ctx, image)
 testcontainers.CleanupContainer(t, cluster)
@@ -210,7 +210,7 @@ handle returned with an error, since a lost reply can leave the value changed.
 `Restore` waits for the earlier write before reading the limit. If the
 transport loses the terminal reply, the override stays active until disposal.
 
-```golang
+```go
 limit, err := fs.OverrideMaxFileSize(ctx, cephfs.MinMaxFileSize)
 if limit != nil {
 	defer limit.Restore(cleanupCtx)
@@ -244,7 +244,7 @@ answers as the rank and its health does not report read-only. It never replaces
 the process itself. Keep a fault returned with an error: the command may have
 reached the daemon.
 
-```golang
+```go
 // active is the *cephfs.MDS from fs.MDSs() whose DaemonName MDSStatus reports on rank 0.
 fault, err := active.ForceReadOnly(ctx)
 if err != nil {

@@ -61,7 +61,7 @@ after the cluster.
    returned with an error unless it matches `fault.ErrPreviousFault`. In that
    case the earlier caller still owns cleanup.
 
-```golang
+```go
 osds, err := cluster.OSDs(ctx)
 if err != nil {
 	t.Fatal(err)

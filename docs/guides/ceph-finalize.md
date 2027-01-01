@@ -32,7 +32,7 @@ fits.
    After recovery, call `Verify` with a new name.
    [Verification windows](ceph-operations.md#verify) explains what the two observations leave uncovered.
 
-```golang
+```go
 const image = "quay.io/ceph/ceph:v20.2.6"
 cluster, err := ceph.Run(ctx, image)
 finalization, ferr := finalize.TerminateOnCleanup(t, cluster, finalize.Config{Archive: true})

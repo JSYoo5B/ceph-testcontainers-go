@@ -27,7 +27,7 @@ another device is unconfirmed. After a failed `Apply` it can differ from
 `Requested`, which then names a profile that never became active. Check both
 `Kind` and `Settled`:
 
-```golang
+```go
 status, err := backend.Status(ctx)
 if err != nil || !status.Live.Settled || status.Live.Kind != blockio.LiveDelay || status.Live.Delay != want {
 	t.Fatalf("live profile: %+v, %v", status.Live, err)
