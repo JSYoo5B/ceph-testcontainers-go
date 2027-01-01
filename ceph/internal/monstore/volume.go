@@ -106,8 +106,10 @@ type volumeDocker interface {
 // volume per MON and no helper container (docs/internals/mon-volume-storage.md,
 // "Ownership model").
 type Volume struct {
-	// ClassifyConfirmation marks Docker failures after a removal was dispatched.
-	ClassifyConfirmation func(context.Context, error) error
+	// ClassifyRead and ClassifyDispatched give a failed Docker call its
+	// category: one that only reads, and one that changes something or that
+	// confirms a dispatched change. The owner sets both; nil keeps the error.
+	ClassifyRead, ClassifyDispatched func(context.Context, error) error
 
 	mon, name, owner, createdAt string
 	Phase                       Phase
@@ -126,9 +128,16 @@ type Volume struct {
 	newClient func(context.Context) (volumeDocker, error)
 }
 
-func (s *Volume) confirmError(ctx context.Context, err error) error {
-	if s.ClassifyConfirmation != nil {
-		return s.ClassifyConfirmation(ctx, err)
+func (s *Volume) readError(ctx context.Context, err error) error {
+	if s.ClassifyRead != nil {
+		return s.ClassifyRead(ctx, err)
+	}
+	return err
+}
+
+func (s *Volume) dispatchedError(ctx context.Context, err error) error {
+	if s.ClassifyDispatched != nil {
+		return s.ClassifyDispatched(ctx, err)
 	}
 	return err
 }
@@ -170,16 +179,16 @@ func (s *Volume) Create(ctx context.Context) (err error) {
 	}
 	docker, err := s.client(ctx)
 	if err != nil {
-		return err
+		return s.readError(ctx, err)
 	}
-	defer func() { err = errors.Join(err, docker.Close()) }()
+	defer func() { err = errors.Join(err, s.readError(ctx, docker.Close())) }()
 	s.createRequested = true
 	labels := testcontainers.GenericLabels()
 	labels[ownerLabel] = s.owner
 	labels[monLabel] = s.mon
 	result, err := docker.VolumeCreate(ctx, mobycl.VolumeCreateOptions{Name: s.name, Driver: "local", Labels: labels})
 	if err != nil {
-		return fmt.Errorf("create MON %s store volume: %w", s.mon, err)
+		return fmt.Errorf("create MON %s store volume: %w", s.mon, s.dispatchedError(ctx, err))
 	}
 	if err := s.validate(result.Volume); err != nil {
 		return err
@@ -192,12 +201,12 @@ func (s *Volume) Create(ctx context.Context) (err error) {
 func (s *Volume) inspect(ctx context.Context) (err error) {
 	docker, err := s.client(ctx)
 	if err != nil {
-		return err
+		return s.readError(ctx, err)
 	}
-	defer func() { err = errors.Join(err, docker.Close()) }()
+	defer func() { err = errors.Join(err, s.readError(ctx, docker.Close())) }()
 	result, err := docker.VolumeInspect(ctx, s.name, mobycl.VolumeInspectOptions{})
 	if err != nil {
-		return fmt.Errorf("inspect MON %s store volume: %w", s.mon, err)
+		return fmt.Errorf("inspect MON %s store volume: %w", s.mon, s.readError(ctx, err))
 	}
 	return s.validate(result.Volume)
 }
@@ -286,21 +295,21 @@ func (s *Volume) confirmGone(ctx context.Context, afterScan bool) (err error) {
 	}
 	docker, err := s.client(ctx)
 	if err != nil {
-		return s.confirmError(ctx, err)
+		return s.dispatchedError(ctx, err)
 	}
-	defer func() { err = errors.Join(err, s.confirmError(ctx, docker.Close())) }()
+	defer func() { err = errors.Join(err, s.dispatchedError(ctx, docker.Close())) }()
 	if !s.Attachment.pending {
 		_, err := docker.ContainerInspect(ctx, s.Attachment.ID, mobycl.ContainerInspectOptions{})
 		if err == nil {
 			return fmt.Errorf("MON %s store container %.12s still exists", s.mon, s.Attachment.ID)
 		}
 		if !errdefs.IsNotFound(err) {
-			return fmt.Errorf("inspect MON %s store container: %w", s.mon, s.confirmError(ctx, err))
+			return fmt.Errorf("inspect MON %s store container: %w", s.mon, s.dispatchedError(ctx, err))
 		}
 	}
 	users, err := docker.ContainerList(ctx, mobycl.ContainerListOptions{All: true, Filters: make(mobycl.Filters).Add("volume", s.name)})
 	if err != nil {
-		return fmt.Errorf("list the users of MON %s store volume: %w", s.mon, s.confirmError(ctx, err))
+		return fmt.Errorf("list the users of MON %s store volume: %w", s.mon, s.dispatchedError(ctx, err))
 	}
 	if len(users.Items) != 0 {
 		return fmt.Errorf("MON %s store volume is used by %d container(s)", s.mon, len(users.Items))
@@ -334,22 +343,22 @@ func (s *Volume) release(ctx context.Context, afterScan bool) (err error) {
 	}
 	docker, err := s.client(ctx)
 	if err != nil {
-		return err
+		return s.readError(ctx, err)
 	}
-	defer func() { err = errors.Join(err, docker.Close()) }()
+	defer func() { err = errors.Join(err, s.readError(ctx, docker.Close())) }()
 	inspected, err := docker.VolumeInspect(ctx, s.name, mobycl.VolumeInspectOptions{})
 	if errdefs.IsNotFound(err) {
 		s.Phase = Released
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("inspect owned MON %s store volume: %w", s.mon, err)
+		return fmt.Errorf("inspect owned MON %s store volume: %w", s.mon, s.readError(ctx, err))
 	}
 	if err := s.validate(inspected.Volume); err != nil {
 		return err
 	}
 	if _, err := docker.VolumeRemove(ctx, s.name, mobycl.VolumeRemoveOptions{}); err != nil && !errdefs.IsNotFound(err) {
-		return fmt.Errorf("remove owned MON %s store volume: %w", s.mon, err)
+		return fmt.Errorf("remove owned MON %s store volume: %w", s.mon, s.dispatchedError(ctx, err))
 	}
 	s.Phase = Released
 	return nil

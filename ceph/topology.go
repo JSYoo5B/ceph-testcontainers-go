@@ -277,7 +277,7 @@ func (c *Container) startJoiningMonitor(ctx context.Context, mon *MonitorContain
 // unchanged.
 func joinRefusal(ctx context.Context, name string, ctr testcontainers.Container, err error) error {
 	if err != nil {
-		_, err = withBootstrapRefusal(ctx, name, ctr, err)
+		_, err = withBootstrapRefusal(ctx, "mon."+name, ctr, err)
 	}
 	return err
 }

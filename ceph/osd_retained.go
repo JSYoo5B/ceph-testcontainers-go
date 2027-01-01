@@ -130,11 +130,11 @@ func (s *osdVolumeStorage) retainedStore(ctx context.Context, id int) (osdStoreI
 func (s osdStoreIdentity) matches(id int, osdUUID, fsid string) error {
 	switch {
 	case strings.TrimSpace(s.whoami) != strconv.Itoa(id):
-		return fmt.Errorf("retained store holds osd.%s, not osd.%d", strings.TrimSpace(s.whoami), id)
+		return invalidRequest("retained store holds osd.%s, not osd.%d", strings.TrimSpace(s.whoami), id)
 	case strings.TrimSpace(s.osdUUID) != osdUUID:
-		return fmt.Errorf("retained osd.%d store holds another OSD UUID", id)
+		return invalidRequest("retained osd.%d store holds another OSD UUID", id)
 	case strings.TrimSpace(s.clusterFSID) != fsid:
-		return fmt.Errorf("retained osd.%d store belongs to another cluster FSID", id)
+		return invalidRequest("retained osd.%d store belongs to another cluster FSID", id)
 	}
 	if _, err := osdKeyringSecret(s.keyring, id); err != nil {
 		return err
@@ -307,7 +307,7 @@ func (f osdFleet) checkOfflineHandle(detached *DetachedOSD) error {
 		return invalid(fmt.Errorf("osd.%d is owned by another handle", id))
 	}
 	if !f.stores.hasVolume() {
-		return errors.New("OSD volume storage is unavailable")
+		return invalidRequest("OSD volume storage is unavailable")
 	}
 	if detached.offlineTool != nil {
 		return invalidRequest("osd.%d has an offline tool attachment; close it before continuing", id)
@@ -357,7 +357,7 @@ func (f osdFleet) clearStaleOSDSocket(ctx context.Context, detached *DetachedOSD
 	}
 	control := f.conn.cliContainer()
 	if control == nil {
-		return errors.New("ceph control container is unavailable")
+		return errControlUnavailable
 	}
 	result, err := supervised.Command(ctx, control, "stale admin socket cleanup", f.settings.startupTimeout, adminSocketStdoutLimit, adminSocketStderrLimit,
 		"rm", "-f", adminSocketPath(daemon))

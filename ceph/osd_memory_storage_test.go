@@ -87,6 +87,10 @@ func (c *osdMemoryContainerFake) State(context.Context) (*container.State, error
 	return &container.State{Running: c.running, StartedAt: c.startedAt}, c.stateErr
 }
 
+func (c *osdMemoryContainerFake) Logs(context.Context) (io.ReadCloser, error) {
+	return io.NopCloser(bytes.NewReader(nil)), nil
+}
+
 func (c *osdMemoryContainerFake) Terminate(context.Context, ...testcontainers.TerminateOption) error {
 	c.terminations++
 	return c.terminateErr

@@ -181,7 +181,7 @@ func (c *Container) CreateClient(ctx context.Context, name string, caps ClientCa
 		return nil, err
 	}
 	if !c.bootstrap.hasConfig() || control == nil {
-		return nil, errors.New("ceph cluster bootstrap is incomplete")
+		return nil, errBootstrapIncomplete
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
 	defer cancel()

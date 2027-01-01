@@ -79,7 +79,11 @@ func (m *MonitorContainer) LocalStatus(ctx context.Context) (MonitorLocalStatus,
 // localMonitorStatus reads the shared socket through the control container.
 // The caller holds the topology lock, so it cannot call LocalStatus.
 func (t monitorTopology) localMonitorStatus(ctx context.Context, name, fsid string) (MonitorLocalStatus, error) {
-	result, err := supervised.Command(ctx, t.conn.cliContainer(), "monitor local status", monitorQuorumProcessTimeout,
+	control := t.conn.cliContainer()
+	if err := admitControl(ctx, control); err != nil {
+		return MonitorLocalStatus{}, err
+	}
+	result, err := supervised.Command(ctx, control, "monitor local status", monitorQuorumProcessTimeout,
 		adminSocketStdoutLimit, adminSocketStderrLimit, "ceph", "--admin-daemon", adminSocketPath("mon."+name), "mon_status")
 	if err != nil {
 		return MonitorLocalStatus{}, err

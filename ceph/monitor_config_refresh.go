@@ -96,7 +96,7 @@ func (t monitorTopology) refreshMonitorConfigAfterRemoval(ctx context.Context, r
 	}
 	control := t.conn.cliContainer()
 	if control == nil {
-		return errors.New("ceph control container is unavailable")
+		return errControlUnavailable
 	}
 	if err := copyMonitorHost(ctx, control, addresses, ""); err != nil {
 		return fmt.Errorf("refresh control configuration: %w", err)

@@ -38,7 +38,7 @@ func (c *Container) ConnectionConfig(ctx context.Context) (ConnectionConfig, err
 		return ConnectionConfig{}, err
 	}
 	if !complete {
-		return ConnectionConfig{}, invalid(errors.New("ceph cluster bootstrap is incomplete"))
+		return ConnectionConfig{}, errBootstrapIncomplete
 	}
 	return ConnectionConfig{Conf: config, Keyring: keyring}, nil
 }

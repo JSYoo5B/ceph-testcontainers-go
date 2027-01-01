@@ -97,6 +97,9 @@ func (n cephConn) rotationCommand(ctx context.Context, argv ...string) ([]byte, 
 // the cluster selects now.
 func rotationCommandIn(ctx context.Context, ctr testcontainers.Container, argv ...string) ([]byte, error) {
 	return rotationOutput(ctx, argv, func() (supervised.Result, error) {
+		if err := admitControl(ctx, ctr); err != nil {
+			return supervised.Result{}, err
+		}
 		return supervised.Command(ctx, ctr, "key rotation", keyRotationCommandTimeout, 1<<20, 64<<10, argv...)
 	})
 }
@@ -123,6 +126,9 @@ func (n cephConn) rotationResult(ctx context.Context, stdoutLimit, stderrLimit i
 	if err != nil {
 		return supervised.Result{}, fmt.Errorf("select Ceph CLI container: %w", err)
 	}
+	if err := admitControl(ctx, control); err != nil {
+		return supervised.Result{}, err
+	}
 	return supervised.Command(ctx, control, "key rotation", keyRotationCommandTimeout, stdoutLimit, stderrLimit, argv...)
 }
 
@@ -132,6 +138,9 @@ func (n cephConn) supervisedLookup() supervisedLookup {
 	return func(ctx context.Context) (supervisedRun, error) {
 		control, err := n.controlContainer(ctx)
 		if err != nil {
+			return nil, err
+		}
+		if err := admitControl(ctx, control); err != nil {
 			return nil, err
 		}
 		return func(ctx context.Context, label string, processLimit time.Duration, stdoutLimit, stderrLimit int, argv ...string) (supervised.Report, error) {

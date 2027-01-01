@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
 )
 
 // InconsistentObject is one object reported by the last deep scrub of a PG.

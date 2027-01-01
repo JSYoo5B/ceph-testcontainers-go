@@ -77,9 +77,9 @@ func (s *osdMemoryStorage) validateVolume(v volume.Volume) error {
 func (s *osdMemoryStorage) createVolume(ctx context.Context) (err error) {
 	docker, err := s.client(ctx)
 	if err != nil {
-		return err
+		return classifyDocker(ctx, err)
 	}
-	defer func() { err = errors.Join(err, docker.Close()) }()
+	defer func() { err = errors.Join(err, classifyDocker(ctx, docker.Close())) }()
 	labels := testcontainers.GenericLabels()
 	labels[osdMemoryOwnerLabel] = s.owner
 	created, err := docker.VolumeCreate(ctx, mobycl.VolumeCreateOptions{

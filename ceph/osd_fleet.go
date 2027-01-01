@@ -389,7 +389,9 @@ func (f osdFleet) startOSD(ctx context.Context, launch osdLaunch) error {
 		launch.osd.Container = ctr
 	}
 	if err != nil {
-		return withStartupContext(ctx, "", fmt.Errorf("run ceph osd.%d: %w", launch.osd.ID, err), startupTarget{fmt.Sprintf("osd.%d", launch.osd.ID), ctr})
+		name := fmt.Sprintf("osd.%d", launch.osd.ID)
+		_, err = withBootstrapRefusal(ctx, name, ctr, err)
+		return withStartupContext(ctx, "", fmt.Errorf("run ceph %s: %w", name, err), startupTarget{name, ctr})
 	}
 	return nil
 }

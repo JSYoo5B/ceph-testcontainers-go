@@ -6,6 +6,12 @@ fail() {
     exit 1
 }
 
+# The launcher reads this line as a missing feature of the image.
+unsupported() {
+    echo "tc-ceph: unsupported: OSD bootstrap refused: $*" >&2
+    exit 1
+}
+
 # This owned startup policy is validated before any store preparation. Empty
 # preserves native configuration precedence; explicit choices become a daemon
 # command-line setting, which wins over local files and the MON database.
@@ -38,10 +44,13 @@ valid_uuid "${CEPH_OSD_UUID:-}" || fail 'invalid OSD UUID'
 # the exact option and command-line value before preparing any OSD store.
 if [ -n "$benchmark_arg" ]; then
     benchmark_value=$(ceph-osd -i "$CEPH_OSD_ID" "$benchmark_arg" \
-        --show-config-value osd_mclock_skip_benchmark) || fail 'cannot read startup benchmark option'
+        --show-config-value osd_mclock_skip_benchmark) || case $? in
+            126|127) fail 'cannot run ceph-osd' ;;
+            *) unsupported 'cannot read startup benchmark option' ;;
+        esac
     case "$CEPH_OSD_STARTUP_BENCHMARK:$benchmark_value" in
         native:false|skip:true) ;;
-        *) fail 'startup benchmark option did not accept the selected policy' ;;
+        *) unsupported 'startup benchmark option did not accept the selected policy' ;;
     esac
 fi
 

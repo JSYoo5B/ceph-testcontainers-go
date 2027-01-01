@@ -16,6 +16,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/diagnostics"
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/internal/evidence"
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/internal/evidencehook"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
 )
 
 // VerificationConfig selects what Finalization.Verify checks after the test:
@@ -806,7 +807,7 @@ func (v *Verification) activate(ctx context.Context) error {
 	}
 	docker, closeDocker, err := v.docker(ctx)
 	if err != nil {
-		return fmt.Errorf("verification baseline: connect to Docker: %w", err)
+		return fmt.Errorf("verification baseline: connect to Docker: %w", faulthook.ClassifyDocker(ctx, err))
 	}
 	defer closeDocker()
 	baseline, err := recordVerificationBaseline(ctx, v.config, snapshot, docker)

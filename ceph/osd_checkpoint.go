@@ -118,7 +118,7 @@ func (p *OSDCheckpoint) Restore(ctx context.Context) error {
 		return err
 	}
 	if !checkpointSameIdentity(p.detached.store, store) {
-		return errors.New("restored OSD identity differs from the detached generation")
+		return invalidRequest("restored OSD identity differs from the detached generation")
 	}
 	candidate := *p.detached
 	candidate.store = store
