@@ -178,9 +178,41 @@ Check the job output and the engine separately for leftovers.
 ### Supported releases
 
 `RELEASES` in `tests.py` lists the supported releases, the default first.
-To move to a new patch, change it there and the harness default (`defaultImage`),
-and check the general examples in the guides. A new major release also needs a
-row in the [release table](testing.md#release-differences).
+
+To move to a new patch, follow this list in order, in one pull request.
+
+1. Run [Discovery](#discovery) on the patch. It shows whether its images are published and which tests fail on it.
+2. Change `RELEASES`.
+3. Run `python3 -m unittest discover -s .github/scripts -p test_release_defaults.py`.
+   It names every default that is left behind, with its file and line. Change them all.
+4. Timing profiles: run the tests first.
+   `go test ./internal/qualified` names each profile without a record for the patch and the tests that qualify it.
+   Run them on exactly this patch with `tests.py run <tests> --release <patch>` or `/ci run <tests> on <patch>`, and link the run in the pull request.
+   Then add the patch to `Accepted`, or to `Refused` with the measured reason, in `internal/qualified/timing.go` and to the [table in the guide](../guides/daemon-timing.md#rechecking-a-profile).
+   Keep the older patches. Another patch of the same line is no evidence.
+5. Preflight resource tables: measure or decide first.
+   In `internal/qualified/sizing.go`, add the patch to `measured` after a [measurement](../guides/ceph-preflight.md#measurement-limits), to `reused` with the decision to use the numbers of a measured patch of its line, or to `Unsized` with a reason.
+   Name it in the [introduction of the estimators](../guides/ceph-preflight.md#estimate-memory-and-disk).
+   The same `go test` checks both.
+6. Release pairs of the mixed-release tests: change them, then run the tests that use them.
+   `git grep -nE 'official-<old patch>|= "<old patch>"' -- internal/integration` finds them.
+   Move an end that stands for a supported release and update the [table of pairs](../guides/releases-and-images.md#other-release-pairs).
+   Leave an end that was chosen for what that patch lacks or for its age, such as 20.2.3 and 18.2.8.
+7. Messenger reference (`internal/integration/testdata/messenger_reference.json`): leave it.
+   It describes one Ceph commit, and its evidence tests run on that patch. It moves only when it is [regenerated](testing.md#messenger-coverage-manifest).
+8. Captured command output and logs (`testdata/observations`, constants in `*_fixture_test.go` and unit tests): leave them.
+   They are what that patch printed. Capture new output only when the format changed.
+   The patches in unit tests of release differences stay for the same reason.
+9. `go test ./internal/qualified` and `make python` must pass.
+
+A new major release also needs a row in the [release table](testing.md#release-differences)
+and in the [supported releases](../guides/releases-and-images.md#supported-releases).
+
+`test_release_defaults.py` tells a default from an observation by where it stands.
+An image reference in code that a reader copies is a default and must name `RELEASES[0]`: in Go examples, in walkthroughs, in example code of a Go comment and in code blocks of Markdown pages.
+A patch or an image in prose, in an ordinary comment or in test data is an observation and stays.
+Write an observation as prose, so that the next move does not rewrite it.
+Only the guide to releases can show another release in code. If that is a supported line, it must name its supported patch.
 
 Any other patch that ceph-testcontainers-images has published can be named in a
 command or a manual run, and Periodic visits all of them. The registry's tags

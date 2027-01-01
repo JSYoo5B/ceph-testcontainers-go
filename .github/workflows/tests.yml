@@ -33,8 +33,7 @@ on:
         description: smoke, all, the first word of a topic (rgw, osd) or test name patterns
         default: smoke
       release:
-        description: Ceph release, or all supported ones
-        default: '20.2.6'
+        description: Ceph release, or all supported ones; empty runs the default release
       network:
         description: Network mode; all runs each mode of a test
         type: choice
@@ -118,7 +117,7 @@ jobs:
             # 20.2.1 uses ceph_bug_76967, which only ARM64 needs.
             schedule:*)           plan smoke 'TestClock*' 'TestNetwork*' 'TestPool*' --network default --runner ubuntu-24.04-arm \
                                     --also TestMultiClusterRBDSnapshotMirror 20.2.1 ;;
-            *)                    plan $TESTS --release "$RELEASE" ${NETWORK:+--network "$NETWORK"} --source "$SOURCE" \
+            *)                    plan $TESTS ${RELEASE:+--release "$RELEASE"} ${NETWORK:+--network "$NETWORK"} --source "$SOURCE" \
                                     --runner "$RUNNER_LABEL" ${discovery:+"$discovery"} ;;
           esac
           echo "max_parallel=$max_parallel" >> "$GITHUB_OUTPUT"

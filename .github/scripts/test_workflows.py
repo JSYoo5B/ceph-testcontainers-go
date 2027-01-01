@@ -125,6 +125,13 @@ class Rules(unittest.TestCase):
         result, _ = dispatch("4", release="all")
         self.assertNotEqual(result.returncode, 0)
 
+    def test_a_manual_run_without_a_release_uses_the_default(self):
+        for release, planned in (("", tests.RELEASES[:1]), ("all", tests.RELEASES)):
+            result, output = run_plan(EVENT="workflow_dispatch", BASE="", HEAD_REPO="", DISCOVERY="false", DISCOVERY_LIMIT="10",
+                                      TESTS="TestRGWS3", RELEASE=release, NETWORK="", SOURCE="pruned", RUNNER_LABEL="ubuntu-24.04")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual({job["release"] for job in json.loads(output["jobs"])}, set(planned))
+
     def test_nothing_starts_when_a_pull_request_is_merged(self):
         # The pull request has tested the commit that it merges.
         for name, text in WORKFLOWS.items():

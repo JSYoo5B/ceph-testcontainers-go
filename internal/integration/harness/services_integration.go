@@ -22,7 +22,9 @@ import (
 	"github.com/testcontainers/testcontainers-go/wait"
 )
 
-const defaultImage = "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-20.2.6"
+// DefaultImage is the aggregate image of a local run that selects no image. It
+// follows RELEASES in tests.py, which test_release_defaults.py compares.
+const DefaultImage = "ghcr.io/jsyoo5b/ceph-testcontainers-all:official-20.2.6"
 
 func roleLayout(getenv func(string) string) bool {
 	return getenv("CEPH_TEST_ESSENTIAL_IMAGE") != "" || getenv("SCENARIO_IMAGE_LAYOUT") == "roles"
@@ -39,7 +41,7 @@ func IntegrationImage(getenv func(string) string, name string) (string, error) {
 	if image := getenv("CEPH_TEST_IMAGE"); image != "" {
 		return image, nil
 	}
-	return defaultImage, nil
+	return DefaultImage, nil
 }
 
 func EssentialImage(t *testing.T) string {
