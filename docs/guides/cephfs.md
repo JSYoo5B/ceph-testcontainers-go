@@ -124,7 +124,7 @@ before you stop an MDS. A takeover, a restarted daemon's new GID and a
 standby that registers again are events; a rank still in replay is in no
 list, as in `fs.MDSStatus`. A filesystem recreated under the same name, a removed
 filesystem and cluster termination end the watch. The watch never waits for
-readiness; use `WaitReady` for the requested standby capacity. The lifecycle
+readiness; use `WaitReady` for the requested standby capacity. Its timeout error names the daemons that it last saw. A removed or recreated filesystem ends it at once with `ceph.ErrInvalidRequest`. The lifecycle
 that every Watch shares (baseline, gaps, overflow and `Stop`) is in
 [watching state](contexts-and-cleanup.md#watching-state).
 
