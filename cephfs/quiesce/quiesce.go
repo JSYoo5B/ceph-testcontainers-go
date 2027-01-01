@@ -11,7 +11,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/fsbase"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/volbase"
@@ -145,8 +144,7 @@ func start(ctx context.Context, fs *fsbase.Core, volumes []*volbase.Volume, conf
 		return nil, err
 	}
 	if !listed {
-		facts, _ := ceph.FactsOf(fs.Cluster())
-		return nil, &ceph.OperationError{Kind: ceph.ErrUnsupported, Op: "start CephFS quiesce", Target: "cluster", Capability: "fs quiesce", Version: facts.CephVersion, Err: errors.New("active MGR does not list fs quiesce")}
+		return nil, mgrcommand.Unsupported(ctx, fs.Cluster(), "start CephFS quiesce", "fs quiesce")
 	}
 	slices.Sort(members)
 	q := &Set{filesystem: fs, state: &setRecord{

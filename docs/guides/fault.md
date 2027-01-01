@@ -163,7 +163,8 @@ scenarios, client-side effects and the engines they were checked on are in
 `ApplyMemoryLimit(ctx, cluster, target, MemoryLimit{HighBytes: 16 << 20})`
 installs cgroup v2 `memory.high` on an owned running cluster container.
 `MaxBytes` selects `memory.max` independently; zero leaves a control alone.
-Selected limits must be multiples of 4096 bytes, positive and lower than the baseline.
+Each selected limit must be positive, a multiple of the engine kernel's page
+size (usually 4096) and lower than the baseline.
 A high limit causes reclaim/throttling, while a hard ceiling can invoke
 cgroup OOM. Neither promises a particular delay or death time. Compare
 `Status().Kernel.Events` around a bounded workload; exit 137 alone is not

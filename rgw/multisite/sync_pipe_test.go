@@ -132,24 +132,23 @@ func TestRGWSyncPrincipalRequiresExactSourceDestinationTenants(t *testing.T) {
 	}
 }
 
-// Ceph 19 denies source fetches for an account principal with EPERM,
-// and no tool reveals that, so the release of every zone decides; the
-// refusal names the zone that runs it.
+// A Ceph 19 gateway is denied source fetches for an account principal with
+// EPERM, and no tool reveals that, so the release of every zone's gateway
+// decides, whatever its cluster runs; the refusal names the zone.
 func TestRGWAccountPipeRefusalNamesTheSquidZone(t *testing.T) {
-	cluster := func(version string) *ceph.Container {
-		c := testhelper.TestCluster(nil, testhelper.TestConfig{})
-		testhelper.TestSetCephVersion(c, version)
-		return c
-	}
-	f := &Fixture{realm: rgwRealmAccess{config: realmSpec{SourceZone: "source", DestinationZone: "destination", Source: cluster("20.2.4"), Destination: cluster("19.2.5")}}}
+	f, _, source, destination := newRGWSyncTestFixture()
+	source.release, destination.release = "20.2.4", "19.2.5"
+	testhelper.TestSetCephVersion(f.realm.config.Destination, "20.2.4")
 	var refusal *ceph.OperationError
-	if err := accountPipeUnsupported(f.zoneBefore(20)); !errors.As(err, &refusal) || !errors.Is(err, ceph.ErrUnsupported) ||
+	if err := f.checkAccountPipe(t.Context()); !errors.As(err, &refusal) || !errors.Is(err, ceph.ErrUnsupported) ||
 		refusal.Target != "zone destination" || refusal.Version != "19.2.5" || !strings.Contains(err.Error(), "needs Ceph 20 or later") || !strings.Contains(err.Error(), "EPERM") {
-		t.Fatalf("a Squid destination zone returned %v", err)
+		t.Fatalf("a Squid destination gateway returned %v", err)
 	}
-	f.realm.config.Destination = cluster("20.2.4")
-	if zone := f.zoneBefore(20); zone != nil {
-		t.Fatalf("Tentacle zones returned zone %s", zone.Name)
+	f, _, source, destination = newRGWSyncTestFixture()
+	source.release, destination.release = "20.2.4", "20.2.4"
+	testhelper.TestSetCephVersion(f.realm.config.Destination, "19.2.5")
+	if err := f.checkAccountPipe(t.Context()); err != nil {
+		t.Fatalf("Tentacle gateways returned %v", err)
 	}
 }
 
@@ -192,8 +191,10 @@ func TestRGWBucketSystemPipeRequiresExactNativeUser(t *testing.T) {
 		{"17.2.8", "legacy-owner"}, {"18.2.8", "legacy-owner"}, {"19.2.3", ""}, {"20.2.5", nil},
 	} {
 		t.Run(tc.version, func(t *testing.T) {
-			f, _, _, _ := newRGWSyncTestFixture()
-			testhelper.TestSetCephVersion(f.realm.config.Source, tc.version)
+			f, cli, source, _ := newRGWSyncTestFixture()
+			// Only the client writes the pipe.
+			cli.release, source.release = tc.version, "21.2.2"
+			testhelper.TestSetCephVersion(f.realm.config.Source, "21.2.2")
 			g, err := f.CreateSyncGroup(t.Context(), SyncPolicyScope{Bucket: "bucket"}, SyncGroupConfig{ID: "selected", Status: SyncEnabled})
 			if err != nil {
 				t.Fatal(err)
@@ -229,15 +230,16 @@ func TestRGWBucketSystemPipeRequiresExactNativeUser(t *testing.T) {
 }
 
 func TestOwnerTranslationRequiresACLReplacementAtEachDestination(t *testing.T) {
-	f, _, _, _ := newRGWSyncTestFixture()
+	f, _, source, destination := newRGWSyncTestFixture()
 	g := &SyncGroup{owner: f, scope: SyncPolicyScope{Zonegroup: "group"}}
-	testhelper.TestSetCephVersion(f.realm.config.Source, "17.2.8")
-	testhelper.TestSetCephVersion(f.realm.config.Destination, "19.2.7")
-	if err := g.checkOwnerDestinations([]string{"destination"}); err != nil {
+	source.release, destination.release = "17.2.8", "19.2.7"
+	testhelper.TestSetCephVersion(f.realm.config.Source, "19.2.7")
+	testhelper.TestSetCephVersion(f.realm.config.Destination, "17.2.8")
+	if err := g.checkOwnerDestinations(t.Context(), []string{"destination"}); err != nil {
 		t.Fatal(err)
 	}
 	for _, names := range [][]string{{"*"}, {"destination", "source"}, {"source"}} {
-		err := g.checkOwnerDestinations(names)
+		err := g.checkOwnerDestinations(t.Context(), names)
 		var refusal *ceph.OperationError
 		if !errors.Is(err, ceph.ErrUnsupported) || !errors.As(err, &refusal) || refusal.Target != "zone source" || refusal.Version != "17.2.8" {
 			t.Fatalf("destinations %v: %v", names, err)
@@ -341,7 +343,7 @@ func TestSyncPipeClassNamesAMasterPlacementOnQuincy(t *testing.T) {
 		{"18.2.0", "COLD", []string{"--storage-class", "COLD"}},
 	} {
 		f, cli, _, _ := newRGWSyncTestFixture()
-		testhelper.TestSetCephVersion(f.realm.config.Source, tc.version)
+		cli.release = tc.version
 		cli.zone = map[string]any{"placement_pools": []any{pool("default-placement", "STANDARD"), pool("tiered", "STANDARD", "COLD")}}
 		got, err := ownedSyncGroup(t, f).classArgs(t.Context(), f.zoneStates()[0], tc.class)
 		if err != nil || !slices.Equal(got, tc.want) {

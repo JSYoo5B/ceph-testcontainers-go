@@ -151,6 +151,7 @@ the earlier selection.
 After `AddManager` on the source, call `AttachManagers(ctx)` before failover so the new candidate can reach the peer network.
 After changing source MON addresses, use `RefreshMonitorConfig(ctx)` to update the owned daemons' local configuration.
 After changing destination MON addresses, use `RefreshPeerMonitorConfig(ctx)` to update the peer's `mon_host`.
+Both refuse a replaced filesystem or peer with an error that matches `ceph.ErrInvalidRequest` and `IsObservationGuard`.
 Neither call restarts daemons. Stop and cold-start them to reload peer bootstrap data.
 
 ## Concepts and limits

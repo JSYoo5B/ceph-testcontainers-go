@@ -216,12 +216,14 @@ type nativeRBDMirrorPolicy struct {
 }
 
 // rbdNativeRead classifies the failures of the package's native readbacks for
-// one caller: query wraps a command that failed, guard reports output that is
-// malformed or shows identity drift. Setup, image observation and receiver
-// observation keep their own classifications; the parsing is shared.
+// one caller: query wraps a command that failed, guard reports malformed
+// output, and changed reports valid output that shows another pool, policy or
+// site than the recorded one. Setup, image observation, receiver observation
+// and monitor refresh keep their own classifications; the parsing is shared.
 type rbdNativeRead struct {
-	query func(ctx context.Context, operation string, err error) error
-	guard func(message string) error
+	query   func(ctx context.Context, operation string, err error) error
+	guard   func(message string) error
+	changed func(message string) error
 }
 
 var (
@@ -230,16 +232,21 @@ var (
 		query: func(_ context.Context, operation string, err error) error {
 			return fmt.Errorf("%s: %w", operation, err)
 		},
-		guard: func(message string) error { return errors.New(message) },
+		guard:   func(message string) error { return errors.New(message) },
+		changed: func(message string) error { return errors.New(message) },
 	}
 	// rbdObservedRead classifies the reads of an image status observation.
 	rbdObservedRead = rbdNativeRead{
-		query: func(_ context.Context, operation string, err error) error { return rbdImageQueryError(operation, err) },
-		guard: rbdImageGuardError,
+		query:   func(_ context.Context, operation string, err error) error { return rbdImageQueryError(operation, err) },
+		guard:   rbdImageGuardError,
+		changed: rbdImageGuardError,
 	}
+	// rbdRefreshRead classifies the identity checks of a monitor refresh,
+	// which refuses a changed link as an invalid request.
+	rbdRefreshRead = rbdNativeRead{query: rbdObservedRead.query, guard: rbdImageGuardError, changed: rbdImageRefusal}
 	// rbdReceiverRead classifies the reads of a receiver observation, which
 	// never retain native output.
-	rbdReceiverRead = rbdNativeRead{query: rbdReceiverQuery, guard: rbdReceiverGuard}
+	rbdReceiverRead = rbdNativeRead{query: rbdReceiverQuery, guard: rbdReceiverGuard, changed: rbdReceiverGuard}
 )
 
 // exec runs args in client. A call whose ctx ended while the command ran
@@ -296,9 +303,9 @@ func (r rbdNativeRead) policy(ctx context.Context, client testcontainers.Contain
 	if legacy {
 		fields.Remote = legacyRBDRemoteNamespace(*fields.Mode, fields.Remote, namespace)
 		if *fields.Mode != "disabled" && (fields.UUID == nil || *fields.UUID == "") {
-			value, err := readLegacyRBDMirrorUUID(ctx, client, pool, namespace)
+			value, err := r.legacyMirrorUUID(ctx, client, pool, namespace)
 			if err != nil {
-				return policy, nil, r.query(ctx, "read RBD mirror namespace policy", err)
+				return policy, nil, err
 			}
 			fields.UUID = &value
 		}
@@ -363,13 +370,13 @@ func (r rbdNativeRead) pool(ctx context.Context, client testcontainers.Container
 		seenIDs[*pool.ID], seenNames[*pool.Name] = true, true
 		if *pool.Name == name {
 			if *pool.ID != expected || *pool.Type != 1 {
-				return r.guard("RBD mirror pool identity or type changed during observation")
+				return r.changed("RBD mirror pool identity or type changed during observation")
 			}
 			found = true
 		}
 	}
 	if !found {
-		return r.guard("RBD mirror pool no longer exists")
+		return r.changed("RBD mirror pool no longer exists")
 	}
 	return nil
 }
@@ -410,7 +417,7 @@ func checkRBDSites(check func(int) error) error {
 	for i, site := range [2]string{"source", "destination"} {
 		wg.Go(func() {
 			if err := check(i); err != nil {
-				failures[i] = fmt.Errorf("%s: %w", site, err)
+				failures[i] = atRBDSite(site, err)
 			}
 		})
 	}
@@ -433,7 +440,7 @@ func (r rbdNativeRead) checkSites(ctx context.Context, pool string, sites [2]rbd
 			return err
 		}
 		if !sameRBDMirrorPolicy(current.base, site.identity.base) || !sameRBDMirrorPolicy(current.selected, site.identity.selected) {
-			return r.guard(changed)
+			return r.changed(changed)
 		}
 		peers[i] = sitePeers
 		return r.pool(ctx, site.client, pool, site.poolID)
@@ -538,19 +545,25 @@ func (p *rbdMirrorPair) namespaceMappingUnsupported(ctx context.Context, client 
 	return refusal
 }
 
-// readLegacyRBDMirrorUUID reads the mirror UUID that Ceph 19's rbd CLI does
-// not print. cls_rbd keeps it as the raw text value of the rbd_mirroring
-// object's mirror_uuid omap key.
-func readLegacyRBDMirrorUUID(ctx context.Context, client testcontainers.Container, pool, namespace string) (string, error) {
+// legacyMirrorUUID reads the mirror UUID that Ceph 19's rbd CLI does not
+// print. cls_rbd keeps it as the raw text value of the rbd_mirroring object's
+// mirror_uuid omap key. Only a failed command can recover: a value that is not
+// a UUID is a guard, like a malformed mirror_uuid field from Ceph 20.
+func (r rbdNativeRead) legacyMirrorUUID(ctx context.Context, client testcontainers.Container, pool, namespace string) (string, error) {
+	const operation = "read RBD mirror namespace policy"
 	args := []string{"rados", "--pool", pool}
 	if namespace != "" {
 		args = append(args, "--namespace", namespace)
 	}
-	data, err := multicluster.Exec(ctx, client, append(args, "getomapval", "rbd_mirroring", "mirror_uuid", "/dev/stdout")...)
+	data, err := r.exec(ctx, client, operation+": read Ceph 19 RBD mirror UUID", append(args, "getomapval", "rbd_mirroring", "mirror_uuid", "/dev/stdout")...)
 	if err != nil {
-		return "", fmt.Errorf("read Ceph 19 RBD mirror UUID: %w", err)
+		return "", err
 	}
-	return decodeLegacyRBDMirrorUUID(data)
+	value, err := decodeLegacyRBDMirrorUUID(data)
+	if err != nil {
+		return "", r.guard(operation + ": " + err.Error())
+	}
+	return value, nil
 }
 
 func decodeLegacyRBDMirrorUUID(data []byte) (string, error) {

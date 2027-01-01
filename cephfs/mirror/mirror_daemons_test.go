@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/fstest"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
 	"github.com/containerd/errdefs"
 	"github.com/moby/moby/api/pkg/stdcopy"
@@ -432,6 +433,8 @@ func (control *cephFSMirrorNativeControlFake) Exec(ctx context.Context, argument
 	var output, stderr []byte
 	code := 0
 	switch {
+	case slices.Equal(args, managerMapRead):
+		output = []byte(fstest.ManagerMap)
 	case slices.Equal(args, managerCommandsRead):
 		output = []byte(cephFSMirrorManagerCommands)
 	case len(args) == 6 && reflect.DeepEqual(args[:4], []string{"fs", "snapshot", "mirror", "dirmap"}):

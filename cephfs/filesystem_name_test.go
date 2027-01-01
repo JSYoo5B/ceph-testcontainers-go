@@ -2,6 +2,7 @@ package cephfs
 
 import (
 	"context"
+	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/fsbase"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 )
@@ -184,10 +186,8 @@ func TestFilesystemObservationsRefuseReplacedIdentity(t *testing.T) {
 			if status, err := fs.MDSStatus(t.Context()); err == nil {
 				t.Fatalf("replacement accepted: %+v, original %s", status, original)
 			}
-			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
-			defer cancel()
-			if err := fs.WaitReady(ctx); err == nil {
-				t.Fatal("replacement became ready")
+			if err := fs.WaitReady(t.Context()); !errors.Is(err, ceph.ErrInvalidRequest) || errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("wait for a replaced filesystem: %v", err)
 			}
 		})
 	}

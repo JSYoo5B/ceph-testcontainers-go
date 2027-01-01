@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
@@ -55,6 +56,40 @@ func (c metadataComparison) summary(m MetadataSyncStatus, err error) string {
 	default:
 		return c.stage + " " + reason
 	}
+}
+
+// maxMetadataAttempts bounds the attempts that an ended wait describes.
+const maxMetadataAttempts = 5
+
+// metadataAttempts counts the attempts of one metadata wait and keeps the
+// summaries of the latest ones and of the last complete one.
+type metadataAttempts struct {
+	number, lastComplete int
+	complete             string
+	latest               []string
+}
+
+func (a *metadataAttempts) add(summary string, complete bool) {
+	a.number++
+	summary = fmt.Sprintf("%d(%s)", a.number, summary)
+	if complete {
+		a.lastComplete, a.complete = a.number, summary
+	}
+	if len(a.latest) == maxMetadataAttempts {
+		a.latest = a.latest[1:]
+	}
+	a.latest = append(a.latest, summary)
+}
+
+func (a *metadataAttempts) detail() string {
+	if a.number == 0 {
+		return ""
+	}
+	shown := a.latest
+	if a.lastComplete != 0 && a.lastComplete <= a.number-len(a.latest) {
+		shown = append([]string{a.complete}, shown...)
+	}
+	return fmt.Sprintf("; last_complete=%d; attempts=%d: %s", a.lastComplete, a.number, strings.Join(shown, " "))
 }
 
 func syncTimeLeft(ctx context.Context) time.Duration {

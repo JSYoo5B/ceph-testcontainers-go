@@ -153,7 +153,7 @@ func overrideRequiredFeatures(ctx context.Context, fs *fsbase.Core, names []stri
 	for _, name := range names {
 		bit, ok := supported[name]
 		if !ok {
-			return nil, unsupported(v.Cluster(), "CephFS client feature "+name, errors.New(`"fs feature ls" does not list the feature`))
+			return nil, unsupported(ctx, v.Cluster(), "CephFS client feature "+name, errors.New(`"fs feature ls" does not list the feature`))
 		}
 		requested = append(requested, Feature{Bit: bit, Name: name})
 	}
@@ -357,7 +357,7 @@ func readRequired(ctx context.Context, v fsbase.VolumeCommands, fsID int64) (map
 		required, err = checkRequired(native)
 	}
 	if errors.Is(err, errNoRequiredFeatures) {
-		return nil, unsupported(v.Cluster(), "fs required_client_features", err)
+		return nil, unsupported(ctx, v.Cluster(), "fs required_client_features", err)
 	}
 	return required, err
 }

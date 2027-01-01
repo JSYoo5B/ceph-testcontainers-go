@@ -15,6 +15,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/internal/gwtest"
 
 	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/api/types/container"
@@ -107,9 +108,18 @@ type rgwLifecycleContainer struct {
 	startError, terminateError error
 	starts, stops, terminates  int
 	generation                 int
+	// release is the gateway's own release.
+	release string
 }
 
 func (c *rgwLifecycleContainer) GetContainerID() string { return "gateway" }
+
+func (c *rgwLifecycleContainer) Exec(_ context.Context, args []string, _ ...tcexec.ProcessOption) (int, io.Reader, error) {
+	if !slices.Equal(args, []string{"radosgw", "--version"}) {
+		return 0, nil, fmt.Errorf("unexpected gateway command %v", args)
+	}
+	return 0, gwtest.VersionReply(c.release), nil
+}
 
 func (c *rgwLifecycleContainer) State(context.Context) (*container.State, error) {
 	return &container.State{Running: c.running, StartedAt: fmt.Sprintf("generation-%d", c.generation)}, nil

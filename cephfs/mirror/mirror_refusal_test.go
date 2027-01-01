@@ -3,7 +3,10 @@ package mirror
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -129,5 +132,52 @@ func TestRegisteredDirectoriesIsACopyAndDirectoriesFollowsIt(t *testing.T) {
 	m.mu.Unlock()
 	if got := m.RegisteredDirectories(); !slices.Equal(got, []string{"/added"}) || !slices.Equal(m.Directories, got) { //nolint:staticcheck // the deprecated field is still filled
 		t.Fatalf("after removal: registered %v, Directories %v", got, m.Directories) //nolint:staticcheck // the deprecated field is still filled
+	}
+}
+
+// TestDirectoryObservationsNameTheRefusedInput gives each directory
+// observation a bad input. The refusal names it and no native command runs.
+func TestDirectoryObservationsNameTheRefusedInput(t *testing.T) {
+	good := Snapshot{ID: 1, Name: "s"}
+	observe := map[string]func(*Container, string) error{
+		"DirectoryStatus":    func(m *Container, dir string) error { _, err := m.DirectoryStatus(t.Context(), dir); return err },
+		"WaitDirectoryReady": func(m *Container, dir string) error { _, err := m.WaitDirectoryReady(t.Context(), dir); return err },
+		"WaitSnapshotSynced": func(m *Container, dir string) error {
+			_, err := m.WaitSnapshotSynced(t.Context(), dir, good)
+			return err
+		},
+		"CaptureSourceSnapshot": func(m *Container, dir string) error {
+			_, err := m.CaptureSourceSnapshot(t.Context(), dir, "s")
+			return err
+		},
+	}
+	check := func(t *testing.T, call func(*Container) error, named string) {
+		t.Helper()
+		m, source, destination, _, _ := newCephFSObserverDraft()
+		if err := call(m); !errors.Is(err, ceph.ErrInvalidRequest) || !IsObservationGuard(err) || !strings.Contains(err.Error(), named) {
+			t.Errorf("refusal = %v, want both matches and %s", err, named)
+		}
+		if len(source.calls)+len(destination.calls) != 0 {
+			t.Errorf("a refused call ran %q %q", source.calls, destination.calls)
+		}
+		if err := call(nil); !errors.Is(err, ceph.ErrInvalidRequest) || !IsObservationGuard(err) || err.Error() != "CephFS mirror fixture is unavailable" {
+			t.Errorf("nil fixture with a bad input: %v", err)
+		}
+	}
+	for name, call := range observe {
+		for _, dir := range []string{"relative", "", "/owned\x00"} {
+			t.Run(name+"/"+strconv.Quote(dir), func(t *testing.T) {
+				check(t, func(m *Container) error { return call(m, dir) }, strconv.Quote(dir))
+			})
+		}
+	}
+	for _, checkpoint := range []Snapshot{{Name: "s"}, {ID: cephFSObservationMaxSnapshotID + 1, Name: "s"}, {ID: 1}, {ID: 1, Name: "a/b"}, {ID: 1, Name: ".."}} {
+		named := fmt.Sprintf("ID %d, name %q", checkpoint.ID, checkpoint.Name)
+		t.Run(named, func(t *testing.T) {
+			check(t, func(m *Container) error {
+				_, err := m.WaitSnapshotSynced(t.Context(), "/owned", checkpoint)
+				return err
+			}, named)
+		})
 	}
 }

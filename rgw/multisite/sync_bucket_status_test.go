@@ -15,6 +15,8 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/internal/gwbase"
 	"github.com/moby/moby/api/pkg/stdcopy"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
@@ -351,6 +353,30 @@ const rgwCeph19CaughtUpBucketStatus = `          realm d2484e25-beaa-431a-b502-8
                 bucket is caught up with source
 
 `
+
+// The destination's client prints the status, so its release selects the
+// decoder, whatever the cluster and the gateway run.
+func TestRGWBucketSyncStatusFollowsTheReleaseOfTheClient(t *testing.T) {
+	text := strings.NewReplacer("d2484e25-beaa-431a-b502-87e20b5e2b6b", "realm", "9a5a8270-5063-4939-b98f-bdfc695bb920", "group-id",
+		"0feb8c61-bf5a-4e99-b353-89f6b5ed66eb", "dest-id", "58f79b15-516c-44e9-a2e2-4d1d2e4ca541.4420.1", "bucket-original",
+		"58f79b15-516c-44e9-a2e2-4d1d2e4ca541", "source-id", "tc-owned-selected", "bucket").Replace(rgwCeph19CaughtUpBucketStatus)
+	for _, tc := range []struct{ client, other, output string }{{"19.2.8", "20.2.6", text}, {"20.2.6", "19.2.8", rgwReadyBucketStatus}} {
+		f, cli, g := newRGWSyncBucketStatusFixture(t)
+		testhelper.TestSetCephVersion(f.realm.config.Source, tc.other)
+		testhelper.TestSetCephVersion(f.realm.config.Destination, tc.other)
+		// The fixture's own pipe creation read the release before.
+		f.clientReleases = gwbase.Releases{}
+		cli.release, cli.releaseReads, cli.bucketStatusOutput = tc.client, 0, tc.output
+		for range 2 {
+			if status, err := g.BucketSyncStatus(t.Context(), "selected", "source", "destination"); err != nil || !status.CaughtUp {
+				t.Fatalf("a %s client in %s clusters: %+v, %v", tc.client, tc.other, status, err)
+			}
+		}
+		if cli.releaseReads != 1 {
+			t.Fatalf("%d release reads of one client", cli.releaseReads)
+		}
+	}
+}
 
 func TestRGWBucketSyncCeph19TextMatchesJSONDecoder(t *testing.T) {
 	bucket := SyncBucketIdentity{Name: "tc-owned-selected", ID: "58f79b15-516c-44e9-a2e2-4d1d2e4ca541.4420.1"}

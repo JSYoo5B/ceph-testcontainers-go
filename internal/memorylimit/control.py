@@ -79,7 +79,7 @@ def operate(request):
                     raise ValueError('memory control did not retain its requested value')
         guard()
         events = parse_events(read('memory.events.local'))
-        return dict(identity=ident, limits=current, swap=swap, current=int(value(read('memory.current'))), events=events, pressure=read('memory.pressure'))
+        return dict(identity=ident, limits=current, swap=swap, current=int(value(read('memory.current'))), events=events, pressure=read('memory.pressure'), page_size=os.sysconf('SC_PAGE_SIZE'))
 
 
 def main():

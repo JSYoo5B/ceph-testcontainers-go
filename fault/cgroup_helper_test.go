@@ -209,3 +209,137 @@ func TestLimitRestoreResumesTheReplacement(t *testing.T) {
 		})
 	}
 }
+
+// refusedLimit is one limit kind on a cluster whose helper is scripted. apply
+// returns a typed nil lease as nil.
+type refusedLimit struct {
+	apply    func(good bool) (*cgroupHelper, func(context.Context) error, error)
+	removed  *int
+	remove   *error
+	start    *error
+	baseline *error
+	changes  func() int
+}
+
+func refusedLimits(t *testing.T, check func(*testing.T, refusedLimit)) {
+	t.Run("memory", func(t *testing.T) {
+		c, e := cpuCluster(), newMemoryTestEngine()
+		var start, baseline error
+		e.run = func(memorylimit.Request) (memorylimit.Snapshot, error) { return memoryTestSnapshot(), baseline }
+		engine := e.backend()
+		engine.start = func(context.Context, string) (testcontainers.Container, error) { return &e.helper, start }
+		check(t, refusedLimit{func(good bool) (*cgroupHelper, func(context.Context) error, error) {
+			limit := MemoryLimit{MaxBytes: 134217728}
+			if good {
+				limit.MaxBytes = 33554432
+			}
+			lease, err := applyMemoryLimitInCluster(t.Context(), c, pauseTestContainer{id: "control"}, limit, engine)
+			if lease == nil {
+				return nil, nil, err
+			}
+			return &lease.cgroup, lease.Restore, err
+		}, &e.helper.removed, &e.helper.err, &start, &baseline, func() (n int) {
+			for _, request := range e.requests {
+				n += len(request.Change)
+			}
+			return n
+		}})
+	})
+	t.Run("I/O", func(t *testing.T) {
+		c, e := cpuCluster(), newIOTestEngine()
+		var start, baseline error
+		e.run = func(iolimit.Request) (iolimit.Snapshot, error) { return ioTestSnapshot(), baseline }
+		engine := e.backend()
+		engine.start = func(context.Context, string) (testcontainers.Container, error) { return &e.helper, start }
+		check(t, refusedLimit{func(good bool) (*cgroupHelper, func(context.Context) error, error) {
+			limit := IOLimit{WriteIOPS: 100}
+			if good {
+				limit.WriteIOPS = 10
+			}
+			lease, err := applyIOLimitInCluster(t, c, limit, engine)
+			if lease == nil {
+				return nil, nil, err
+			}
+			return &lease.cgroup, lease.Restore, err
+		}, &e.helper.removed, &e.helper.err, &start, &baseline, func() (n int) {
+			for _, request := range e.requests {
+				n += len(request.Change)
+			}
+			return n
+		}})
+	})
+}
+
+func TestRefusedLimitLeavesNoLeaseHelperOrRegistration(t *testing.T) {
+	refusedLimits(t, func(t *testing.T, limit refusedLimit) {
+		failed := errors.New("failed")
+		for _, step := range []struct {
+			name string
+			fail *error
+			want error
+		}{{"limit not below the baseline", nil, ceph.ErrInvalidRequest}, {"baseline read", limit.baseline, failed}, {"helper start", limit.start, failed}} {
+			*limit.removed = 0
+			if step.fail != nil {
+				*step.fail = failed
+			}
+			lease, _, err := limit.apply(step.fail != nil)
+			if lease != nil || !errors.Is(err, step.want) || *limit.removed != 1 || limit.changes() != 0 {
+				t.Fatalf("%s: lease %v, %d removals, %d changes: %v", step.name, lease, *limit.removed, limit.changes(), err)
+			}
+			if step.fail != nil {
+				*step.fail = nil
+			}
+		}
+		lease, restore, err := limit.apply(true)
+		if err != nil || lease == nil {
+			t.Fatalf("a correct limit after the refusals: %v", err)
+		}
+		if err := restore(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestRefusedLimitKeepsAHelperThatCannotBeRemoved(t *testing.T) {
+	refusedLimits(t, func(t *testing.T, limit refusedLimit) {
+		stuck := errors.New("removal unavailable")
+		*limit.remove = stuck
+		lease, restore, err := limit.apply(false)
+		if lease == nil || lease.helper == nil || !errors.Is(err, ceph.ErrInvalidRequest) || !errors.Is(err, stuck) || !errors.Is(err, ceph.ErrEnvironmentUnavailable) {
+			t.Fatalf("lease %v: %v", lease, err)
+		}
+		if again, _, err := limit.apply(true); again != lease || !errors.Is(err, ErrPreviousFault) {
+			t.Fatalf("the kept helper is not registered: %v", err)
+		}
+		*limit.remove = nil
+		if err := restore(t.Context()); err != nil || !lease.complete || limit.changes() != 0 {
+			t.Fatalf("Restore: %v after %d changes", err, limit.changes())
+		}
+	})
+}
+
+func TestRefusedLimitKeepsAnUnconfirmedCommand(t *testing.T) {
+	refusedLimits(t, func(t *testing.T, limit refusedLimit) {
+		*limit.baseline = &supervised.NotStoppedError{Marker: "owned", Err: context.Canceled}
+		lease, _, err := limit.apply(true)
+		if lease == nil || lease.pending != "owned" || *limit.removed != 0 || !errors.Is(err, context.Canceled) {
+			t.Fatalf("lease %v, %d removals: %v", lease, *limit.removed, err)
+		}
+	})
+}
+
+func TestCgroupHelperRemovalErrorsAreClassified(t *testing.T) {
+	failed := errors.New("engine is gone")
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, tc := range []struct {
+		ctx      context.Context
+		category error
+	}{{t.Context(), ceph.ErrEnvironmentUnavailable}, {canceled, context.Canceled}} {
+		h := cgroupHelper{helper: &memoryTestContainer{err: failed}}
+		err := h.remove(tc.ctx)
+		if h.helper == nil || !errors.Is(err, failed) || !errors.Is(err, tc.category) || errors.Is(err, ceph.ErrEnvironmentUnavailable) != (tc.category == ceph.ErrEnvironmentUnavailable) {
+			t.Errorf("removal: %v, want %v", err, tc.category)
+		}
+	}
+}

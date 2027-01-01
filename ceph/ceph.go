@@ -589,7 +589,7 @@ func (c *Container) startServiceLocked(ctx context.Context, name, image string, 
 		return nil, false, invalid(fmt.Errorf("ceph service %s already started", name))
 	}
 	if !c.bootstrap.isComplete() {
-		return nil, false, invalid(errors.New("ceph cluster bootstrap is incomplete"))
+		return nil, false, errBootstrapIncomplete
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
 	defer cancel()
@@ -744,7 +744,11 @@ func readFile(ctx context.Context, ctr testcontainers.Container, path string) ([
 		return nil, fmt.Errorf("read %s: %w", path, classifyDocker(ctx, err))
 	}
 	defer func() { _ = r.Close() }()
-	return io.ReadAll(r)
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return data, fmt.Errorf("read %s: %w", path, classifyDocker(ctx, err))
+	}
+	return data, nil
 }
 
 // command runs args in ctr and returns its standard output. A nonzero exit
@@ -755,7 +759,7 @@ func readFile(ctx context.Context, ctr testcontainers.Container, path string) ([
 // reconnectCeph.
 func command(ctx context.Context, ctr testcontainers.Container, args ...string) ([]byte, error) {
 	if ctr == nil {
-		return nil, invalidRequest("ceph control container is unavailable")
+		return nil, errControlUnavailable
 	}
 	return reconnectCeph(ctx, args, func() ([]byte, error) { return commandOnce(ctx, ctr, args...) })
 }

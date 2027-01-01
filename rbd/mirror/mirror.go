@@ -438,14 +438,12 @@ func (m *Container) AddDaemon(ctx context.Context, name string, opts ...testcont
 	if err != nil {
 		return nil, err
 	}
-	daemonOpts := []testcontainers.ContainerCustomizer{
+	daemonOpts := append([]testcontainers.ContainerCustomizer{
 		m.pair.config.Destination.WithClient(), servicehook.Replication(m.pair.config.Destination, m.pair.config.Source, true),
 		testcontainers.WithFiles(testcontainers.ContainerFile{
 			Reader: bytes.NewReader(keyring), ContainerFilePath: "/etc/ceph/rbd-mirror.keyring", FileMode: 0o600,
 		}),
-		testcontainers.WithWaitStrategy(wait.ForExec([]string{"test", "-S", "/tmp/rbd-mirror.asok"}).WithStartupTimeout(time.Minute)),
-	}
-	daemonOpts = append(daemonOpts, daemonStart(m.pair.config.Timing, clientName)...)
+	}, daemonStart(m.pair.config.Timing, clientName)...)
 	if !sourceFacts.UsesHostNetwork {
 		daemonOpts = append(daemonOpts, network.WithNetworkName(nil, sourceFacts.NetworkName))
 	}
@@ -474,13 +472,15 @@ func (m *Container) AddDaemon(ctx context.Context, name string, opts ...testcont
 	return daemon, nil
 }
 
-// daemonStart sets the command and the environment of a receiver process.
+// daemonStart sets the command, the environment and the readiness wait of a
+// receiver process.
 func daemonStart(timing TimingProfile, clientName string) []testcontainers.ContainerCustomizer {
 	return []testcontainers.ContainerCustomizer{
 		testcontainers.WithEntrypoint("rbd-mirror"),
 		testcontainers.WithCmd(timing.command("-f", "--name", clientName, "--keyring", "/etc/ceph/rbd-mirror.keyring",
 			"--admin-socket", "/tmp/rbd-mirror.asok", "--log-to-stderr=true", "--log-to-file=false")...),
 		testcontainers.WithEnv(daemonEnv),
+		clusterutil.WaitReady(time.Minute, wait.ForExec([]string{"test", "-S", "/tmp/rbd-mirror.asok"})),
 	}
 }
 

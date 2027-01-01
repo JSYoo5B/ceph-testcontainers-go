@@ -81,7 +81,7 @@ func (c *Container) policyReady(control func() (testcontainers.Container, error)
 		return err
 	}
 	if ctr == nil {
-		return errors.New("ceph control container is unavailable")
+		return errControlUnavailable
 	}
 	return nil
 }

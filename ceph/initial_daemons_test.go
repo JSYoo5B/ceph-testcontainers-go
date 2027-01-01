@@ -114,6 +114,10 @@ type initialOSDDaemon struct {
 	env              map[string]string
 }
 
+func (d *initialOSDDaemon) Logs(context.Context) (io.ReadCloser, error) {
+	return io.NopCloser(strings.NewReader("")), nil
+}
+
 func (d *initialOSDDaemon) Terminate(context.Context, ...testcontainers.TerminateOption) error {
 	d.terminations++
 	return nil

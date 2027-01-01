@@ -10,7 +10,6 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/google/uuid"
 	"github.com/testcontainers/testcontainers-go"
-	"github.com/testcontainers/testcontainers-go/wait"
 )
 
 // AdoptAdminKeyring installs the client.admin entry returned by an external
@@ -144,10 +143,7 @@ func (c *Container) AdoptAdminKeyring(ctx context.Context, keyring []byte, image
 }
 
 func (c *Container) startAdminCLI(ctx context.Context, image, name string) (testcontainers.Container, error) {
-	ctr, err := runContainer(ctx, image, append([]testcontainers.ContainerCustomizer{
-		c.adminClient(), c.quorumMember(name), c.startup.ownedLabel(), WithIdleEntrypoint(),
-		testcontainers.WithWaitStrategy(wait.ForExec([]string{"ceph", "--connect-timeout", "5", "status"})),
-	}, c.runDir.mounts()...)...)
+	ctr, err := runContainer(ctx, image, c.adminCLIOptions(name)...)
 	if err == nil && ctr == nil {
 		err = errors.New("no container returned")
 	}

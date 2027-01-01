@@ -125,7 +125,8 @@ func (v *Namespace) ReceiverStatus(ctx context.Context, expectedDaemons ...strin
 // namespace's discovery and exact owner-cohort election. It pins the originally
 // admitted cohort; replacement handles and new peer generations are not adopted.
 // Same-container restart may change its native instance. Polls release the owner
-// gate. Ready does not prove replay or delivery of any image/write/checkpoint.
+// gate. An ended wait reports the last failed read as Container.WaitReceiverReady
+// does. Ready does not prove replay or delivery of any image/write/checkpoint.
 //
 //purpose:observation
 func (v *Namespace) WaitReceiverReady(ctx context.Context, expectedDaemons ...string) (ReceiverStatus, error) {
@@ -142,20 +143,21 @@ func (v *Namespace) WaitReceiverReady(ctx context.Context, expectedDaemons ...st
 func (p *rbdMirrorPair) readBindingPolicies(ctx context.Context, scope *rbdReceiverScope) (*rbdMirrorPolicyIdentities, error) {
 	policies := &rbdMirrorPolicyIdentities{}
 	for _, site := range []struct {
+		name                        string
 		client                      testcontainers.Container
 		namespace, remote, siteName string
 		base                        nativeRBDMirrorPolicy
 		result                      *rbdMirrorSitePolicyIdentity
 	}{
-		{p.sourceClient, scope.selection[1], scope.selection[2], p.config.SourceSite, p.policyIdentities.source.base, &policies.source},
-		{p.destinationClient, scope.selection[2], scope.selection[1], p.config.DestinationSite, p.policyIdentities.destination.base, &policies.destination},
+		{"source", p.sourceClient, scope.selection[1], scope.selection[2], p.config.SourceSite, p.policyIdentities.source.base, &policies.source},
+		{"destination", p.destinationClient, scope.selection[2], scope.selection[1], p.config.DestinationSite, p.policyIdentities.destination.base, &policies.destination},
 	} {
 		if err := readRBDNamespaceBindingCatalog(ctx, site.client, scope.selection[0], site.namespace); err != nil {
-			return nil, err
+			return nil, atRBDSite(site.name, err)
 		}
 		selected, _, err := rbdReceiverRead.policy(ctx, site.client, scope.selection[0], site.namespace, p.legacyClient(site.client))
 		if err != nil {
-			return nil, err
+			return nil, atRBDSite(site.name, err)
 		}
 		// Named native policies may omit site_name: the original pool-level site
 		// remains authoritative. Preserve the exact selected readback nonetheless.

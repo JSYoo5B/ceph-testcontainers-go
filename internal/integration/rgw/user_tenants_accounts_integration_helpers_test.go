@@ -243,7 +243,7 @@ func accountCreationRefused(t *testing.T, ctx context.Context, cluster *ceph.Con
 		return false
 	}
 	refusal := harness.RequireCapabilityRefused(t, err, cluster, harness.CapabilityRGWAccounts, "RGW accounts")
-	if a != nil || refusal.Target != "cluster" {
+	if a != nil || refusal.Target != "gateway default" {
 		t.Fatalf("account refusal returned handle=%t target=%q", a != nil, refusal.Target)
 	}
 	return true

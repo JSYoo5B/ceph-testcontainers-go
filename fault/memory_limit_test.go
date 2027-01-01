@@ -67,7 +67,7 @@ func newMemoryTestEngine() *memoryTestEngine {
 	return &memoryTestEngine{state: container.State{Running: true, Pid: 12, StartedAt: "start"}}
 }
 func memoryTestSnapshot() memorylimit.Snapshot {
-	return memorylimit.Snapshot{Identity: cgrouplimit.Identity{PID: 12, Start: "ticks", Path: "/docker/memory-target", Inode: 19}, Swap: "0", Events: map[string]uint64{"high": 0, "max": 0, "oom": 0, "oom_kill": 0}, Limits: map[string]string{"memory.high": "max", "memory.max": "134217728"}}
+	return memorylimit.Snapshot{PageSize: 4096, Identity: cgrouplimit.Identity{PID: 12, Start: "ticks", Path: "/docker/memory-target", Inode: 19}, Swap: "0", Events: map[string]uint64{"high": 0, "max": 0, "oom": 0, "oom_kill": 0}, Limits: map[string]string{"memory.high": "max", "memory.max": "134217728"}}
 }
 func (e *memoryTestEngine) backend() memoryLimitEngine {
 	return memoryLimitEngine{
@@ -376,16 +376,17 @@ func TestMemoryLimitFencesTheOriginalContainerID(t *testing.T) {
 	}
 }
 
-func TestMemoryLimitPartialStartupOwnsOnlyTheHelper(t *testing.T) {
-	e := newMemoryTestEngine()
-	failed := errors.New("helper did not confirm startup")
-	backend := e.backend()
-	backend.start = func(context.Context, string) (testcontainers.Container, error) { return &e.helper, failed }
-	lease, err := applyMemoryLimit(t.Context(), &e.helper, MemoryLimit{MaxBytes: 33554432}, backend)
-	if lease == nil || !errors.Is(err, failed) || lease.cgroup.sent {
-		t.Fatalf("partial startup lost the helper: %v %v", lease, err)
-	}
-	if err := lease.Restore(t.Context()); err != nil || len(e.requests) != 0 || e.helper.removed != 1 || !lease.cgroup.complete {
-		t.Fatalf("partial startup cleanup: %v, %d requests", err, len(e.requests))
+func TestMemoryLimitChecksTheKernelPageSize(t *testing.T) {
+	for _, limit := range []MemoryLimit{{MaxBytes: 3 * 4096}, {HighBytes: 3 * 4096}, {HighBytes: 65536, MaxBytes: 3 * 4096}} {
+		e := newMemoryTestEngine()
+		e.run = func(memorylimit.Request) (memorylimit.Snapshot, error) {
+			snapshot := memoryTestSnapshot()
+			snapshot.PageSize = 65536
+			return snapshot, nil
+		}
+		lease, err := applyMemoryLimit(t.Context(), &e.helper, limit, e.backend())
+		if lease != nil || !errors.Is(err, ceph.ErrInvalidRequest) || len(e.requests) != 1 || e.helper.removed != 1 {
+			t.Fatalf("%+v: lease %v, %d requests, %d removals: %v", limit, lease, len(e.requests), e.helper.removed, err)
+		}
 	}
 }

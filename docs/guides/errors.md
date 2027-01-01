@@ -85,7 +85,7 @@ failure:
 | Field | Content |
 | --- | --- |
 | `Op` | The operation, when the cause's text does not already name it |
-| `Target` | The container or cluster, such as `control` (the control container), `destination cluster`, `source setup client` or `zone destination` |
+| `Target` | The container or cluster, such as `control` (the control container), `osd.2`, `gateway default`, `destination cluster`, `source setup client` or `zone destination` |
 | `Version` | The Ceph release observed on `Target`, when it matters |
 | `Image` | The immutable ID of `Target`'s image, when the fixture read it |
 | `Capability` | The missing fixture path, native feature or tool, such as `ceph-authtool --key-type` or `python3` |
@@ -322,7 +322,11 @@ returned error carries a `*ceph.StartupFailure` that you read with
 MON, the initial MGRs and OSDs and the wait for an available MGR),
 `AddMonitor`, `AddManager`, `AddOSD`, `rgw.Start` and `cephfs.Start` with
 their MDS daemons, and the daemons of `rbdmirror.Run`, `cephfsmirror.Run` and
-their `AddDaemon`.
+their `AddDaemon`. It also covers daemons that start again on a store they
+keep: `DetachedOSD.Reopen`, `DetachedMonitor.Reopen`, `DetachedMonitors.Reopen`
+and `MonitorContainer.Replace`. The container that holds a bounded MON or OSD
+store, or the cluster's OSD memory storage, is a target of its own, such as
+`osd.1 store keeper` or `OSD memory keeper`.
 
 | Field | Content |
 | --- | --- |

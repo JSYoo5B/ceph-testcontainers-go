@@ -19,6 +19,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/imageexec"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/netem"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/nshelper"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 	"github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
@@ -1019,7 +1020,7 @@ func (l *NetworkProfileLease) locate(ctx context.Context, state nshelper.Target)
 	l.namespace, l.interfaceIndex = report.Namespace, report.Links[0].Index
 	l.Namespace, l.Interface, l.InterfaceIndex = l.namespace, report.Links[0].Name, l.interfaceIndex
 	if again, err := l.backend.target(ctx, l.id, l.network); err != nil || again.SandboxID != state.SandboxID {
-		return errors.Join(errors.New("the network profile target restarted while it was being checked"), err)
+		return errors.Join(errors.New("the network profile target restarted while it was being checked"), faulthook.ClassifyDocker(ctx, err))
 	}
 	return nil
 }
@@ -1078,7 +1079,7 @@ func preflightNetem(ctx context.Context, backend netemBackend, image string, pre
 	imageID, err := func() (string, error) {
 		_, imageID, err := backend.helper(ctx, helper)
 		if err != nil {
-			return "", fmt.Errorf("inspect the netem preflight helper: %w", err)
+			return "", fmt.Errorf("inspect the netem preflight helper: %w", faulthook.ClassifyDocker(ctx, err))
 		}
 		report, err := runNetemScript(ctx, backend, helper, "check the netem helper", preflight.Args()...)
 		if err != nil {
@@ -1116,7 +1117,7 @@ func startNetemHelper(ctx context.Context, backend netemBackend, image string, n
 		return nil, errors.Join(classifyNetemStart(ctx, "start the netem helper", err), removeNetemHelper(ctx, backend, helper))
 	}
 	if _, started, err := backend.helper(ctx, helper); err != nil || started != image {
-		return nil, errors.Join(fmt.Errorf("the netem helper runs image %q instead of %s", started, image), err,
+		return nil, errors.Join(fmt.Errorf("the netem helper runs image %q instead of %s", started, image), faulthook.ClassifyDocker(ctx, err),
 			removeNetemHelper(ctx, backend, helper))
 	}
 	return helper, nil
@@ -1141,10 +1142,10 @@ func removeNetemHelper(ctx context.Context, backend netemBackend, helper testcon
 	if helper == nil {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), netemCommandTimeout)
+	removal, cancel := context.WithTimeout(context.WithoutCancel(ctx), netemCommandTimeout)
 	defer cancel()
-	if err := backend.removeHelper(ctx, helper); err != nil && !errdefs.IsNotFound(err) {
-		return fmt.Errorf("remove the netem helper: %w", err)
+	if err := backend.removeHelper(removal, helper); err != nil && !errdefs.IsNotFound(err) {
+		return fmt.Errorf("remove the netem helper: %w", servicehook.ClassifyExec(ctx, err))
 	}
 	return nil
 }
@@ -1202,7 +1203,7 @@ func (l *NetworkProfileLease) settle(ctx context.Context) error {
 			// A removed helper runs nothing anymore.
 			l.helper, l.pending = nil, ""
 		case err != nil:
-			return fmt.Errorf("inspect the netem helper: %w", err)
+			return fmt.Errorf("inspect the netem helper: %w", faulthook.ClassifyDocker(ctx, err))
 		case !running:
 			if err := removeNetemHelper(ctx, l.backend, l.helper); err != nil {
 				return err
@@ -1224,7 +1225,7 @@ func (l *NetworkProfileLease) settle(ctx context.Context) error {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("inspect the network profile target: %w", err)
+		return fmt.Errorf("inspect the network profile target: %w", faulthook.ClassifyDocker(ctx, err))
 	}
 	// The validated image, by ID: its tag may now name another image.
 	helper, err := startNetemHelper(ctx, l.backend, l.helperImage, container.NetworkMode("container:"+l.id))

@@ -73,7 +73,7 @@ func (dm daemonMaps) removeMonitorMember(ctx context.Context, hosts, fsid string
 		return err
 	}
 	if control == nil {
-		return invalidRequest("ceph control container is unavailable")
+		return errControlUnavailable
 	}
 	command, cancel := context.WithCancel(ctx)
 	defer cancel()

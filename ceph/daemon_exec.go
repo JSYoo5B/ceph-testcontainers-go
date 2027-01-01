@@ -42,8 +42,10 @@ func (e daemonExecutor) client(ctx context.Context) (keyRotationExecClient, erro
 
 // run runs argv in ctr and returns its exit code once it ended. When Docker
 // created the exec but its end cannot be confirmed, run returns the exec's ID
-// as unended with the error; the caller records that it may still run.
+// as unended with the error; the caller records that it may still run. An
+// error has the category of a dispatched change.
 func (e daemonExecutor) run(ctx context.Context, ctr testcontainers.Container, argv ...string) (code int, unended string, err error) {
+	defer func() { err = classifyDispatched(ctx, err) }()
 	docker, err := e.client(ctx)
 	if err != nil {
 		return 0, "", err

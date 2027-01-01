@@ -155,17 +155,22 @@ func (t monitorTopology) startManager(ctx context.Context, name string, launch m
 	if err := t.osds.clearSocket(ctx, "mgr."+name); err != nil {
 		return mgr, err
 	}
-	mgr.Container, err = t.runDaemon(ctx, daemonImage, append([]testcontainers.ContainerCustomizer{t.adminClient(), t.quorumMember("mgr." + name), t.osds.startup.ownedLabel(),
-		testcontainers.WithEntrypoint("/bin/sh", "/tc/mgr.sh"), testcontainers.WithCmd(t.settings.managerPoolArgs(name)...),
-		testcontainers.WithEnv(map[string]string{"CEPH_MGR_ID": name}),
-		testcontainers.WithFiles(scriptFile("mgr"), textFile("/etc/ceph/mgr.keyring", key, 0o600)),
-		testcontainers.WithWaitStrategy(wait.ForExec([]string{"test", "-S", adminSocketPath("mgr." + name)}).WithStartupTimeout(t.settings.startupTimeout)),
-		testcontainers.WithExposedPorts(t.settings.managerExposedPorts()...)},
-		t.osds.runDir.mounts()...)...)
+	mgr.Container, err = t.runDaemon(ctx, daemonImage, t.managerOptions(name, key)...)
 	if name == "a" {
 		t.roster.recordInitialManager(mgr.Container)
 	}
 	return mgr, withStartupContext(ctx, "", err, startupTarget{"mgr." + name, mgr.Container})
+}
+
+// managerOptions is the container recipe of MGR name with keyring key.
+func (t monitorTopology) managerOptions(name string, key []byte) []testcontainers.ContainerCustomizer {
+	return append([]testcontainers.ContainerCustomizer{t.adminClient(), t.quorumMember("mgr." + name), t.osds.startup.ownedLabel(),
+		testcontainers.WithEntrypoint("/bin/sh", "/tc/mgr.sh"), testcontainers.WithCmd(t.settings.managerPoolArgs(name)...),
+		testcontainers.WithEnv(map[string]string{"CEPH_MGR_ID": name}),
+		testcontainers.WithFiles(scriptFile("mgr"), textFile("/etc/ceph/mgr.keyring", key, 0o600)),
+		clusterutil.WaitReady(t.settings.startupTimeout, wait.ForExec([]string{"test", "-S", adminSocketPath("mgr." + name)})),
+		testcontainers.WithExposedPorts(t.settings.managerExposedPorts()...)},
+		t.osds.runDir.mounts()...)
 }
 
 // Leave the native precedence of any caller setting intact.

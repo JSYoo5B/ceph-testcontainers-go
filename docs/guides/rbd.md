@@ -35,7 +35,8 @@ go get github.com/JSYoo5B/ceph-testcontainers-go/rbd
 4. **Observe and verify**: `rbd.ImageClients` (watchers, lock owners),
    `rbd.ListNamespaces`, `ImmutableObjectCacheLease.Status`, the `ceph`
    observation APIs, or `rbd.ExportBackup` / `rbd.RestoreBackup` to move an
-   image to another cluster and check it there.
+   image to another cluster and check it there. A failed or canceled restore
+   can leave a partly restored image; see [Failed restores](#failed-restores).
 5. **Clean up**: terminate the cluster (`testcontainers.CleanupContainer`);
    namespaces and images go with it. Restore leases such as the immutable object
    cache before removing the caller-owned container they run in.
@@ -173,7 +174,24 @@ The client feature under test decides what the fixture must provide:
 | Encryption (LUKS1, LUKS2) | librbd with libcryptsetup (client role and `all` images); no `journaling` on the image. librbd has no rekey API: run `cryptsetup luksChangeKey` on the exported header. |
 | Encrypted clone, flatten | A protected parent snapshot. A clone formatted with its own secret opens only with `encryption_load2` and every formatted ancestor's secret, so flatten it while the chain is loaded; a raw flatten leaves parent data the child secret cannot read. Pass the passphrases to Python `encryption_load2` as `bytes`. The binding converts each `str` into a temporary buffer and frees it before the load, so an earlier secret can be overwritten by a later one of the same length: the load then fails with EPERM on Squid, Tentacle and Umbrella, which is not missing clone or flatten support. |
 | Erasure-coded data | An EC pool with `AllowOverwrites`, passed as the image's data pool. |
-| Backup to another cluster | `rbd.ExportBackup` / `ExportIncremental` on one cluster, `RestoreBackup` / `RestoreIncremental` on the other. An encrypted image travels as its raw LUKS header and ciphertext: the restored image opens with its own secret, and a clone formatted with its own secret must be flattened first. |
+| Backup to another cluster | `rbd.ExportBackup` / `ExportIncremental` on one cluster, `RestoreBackup` / `RestoreIncremental` on the other. An encrypted image travels as its raw LUKS header and ciphertext: the restored image opens with its own secret, and a clone formatted with its own secret must be flattened first. A failed or canceled restore can leave a partly restored image; see [Failed restores](#failed-restores). |
+
+### Failed restores
+
+The restore functions never delete, roll back or repair the destination image,
+because they cannot prove that it is theirs. When one returns an error, also
+after its context ended, first stop a command that the error reports as a
+`*ceph.NativeCommandUnstoppedError`. Then inspect the destination.
+
+| Call | What can remain | What to do |
+| --- | --- | --- |
+| `RestoreBackup` | No image, an image with part of the data and snapshots, or the complete image. An import that fails by itself tries to remove its new image; one that is killed cannot. If the name was already taken, the import fails and the existing image is unchanged. | Remove the image if this restore created it and call again, or use a new name. |
+| `RestoreIncremental` | The existing image with its old content, with the new size and part of the new data, or completely updated. The import creates the end snapshot of the diff after the data, so an end snapshot that this import created shows a complete update. One that the image already had shows nothing, also when the call failed before the import started. The baseline snapshot is unchanged. | List the snapshots before the call. If the end snapshot is new, the update is complete. If its origin is uncertain, verify the content. Otherwise roll the image back to the baseline snapshot (`rbd snap rollback`) and apply the diff again, or restore the full archive under a new name. |
+
+A retry of `RestoreBackup` with the same name fails while the image exists.
+After a stopped import, `rbd rm` can report that the image still has watchers
+until Ceph expires the watch of the stopped client
+(`osd_client_watch_timeout`, 30 seconds by default).
 
 ## Related guides
 

@@ -8,8 +8,9 @@ owns. Gateways, ordinary users and their credentials stay in the
 [rgw package](rgw.md); the package starts no container. See
 [API purpose and purpose tags](api-purpose.md).
 
-RGW accounts require Ceph 19 or later. On older releases, `account.Create`
-returns `ceph.ErrUnsupported` before running any native command.
+RGW accounts require a gateway of Ceph 19 or later. Through an older gateway,
+`account.Create` returns `ceph.ErrUnsupported`, naming the gateway and its
+release, and creates nothing.
 
 ## Order of use
 

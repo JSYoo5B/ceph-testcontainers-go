@@ -84,7 +84,7 @@ func (g *SyncGroup) WaitBucketPolicyReady(ctx context.Context, destinationZone s
 			if ctx.Err() == nil {
 				continue
 			}
-			return status, fmt.Errorf("wait RGW bucket policy import: %w", errors.Join(readErr, lastErr))
+			return status, fmt.Errorf("wait RGW bucket policy import: %w", multicluster.EndedCause{Ended: ctx.Err(), Err: errors.Join(readErr, lastErr)})
 		}
 		if readErr == nil || fatal {
 			status = last
@@ -105,18 +105,6 @@ func (g *SyncGroup) WaitBucketPolicyReady(ctx context.Context, destinationZone s
 		case <-time.After(time.Second):
 		}
 	}
-}
-
-// endedBy is the error of a wait that ended with its context: ended, together
-// with cause, the last read failure, unless cause carries ended already.
-func endedBy(ended, cause error) error {
-	if cause == nil {
-		return ended
-	}
-	if errors.Is(cause, ended) {
-		return cause
-	}
-	return errors.Join(ended, cause)
 }
 
 // policyImportTarget is what one observation of a policy import keeps from
@@ -197,11 +185,11 @@ func (t *policyImportTarget) sample(ctx context.Context) (BucketSyncPolicyStatus
 		return status, true, err
 	}
 	if g.state.pending != nil || !reflect.DeepEqual(g.state.group, t.want) {
-		return status, true, errors.New("RGW owned sync group changed since the policy import observation began")
+		return status, true, servicehook.Invalid(errors.New("RGW owned sync group changed since the policy import observation began"))
 	}
 	destination := f.policyImportDestination(g, t.status.Zone)
 	if destination == nil || destination.ID != t.status.ZoneID {
-		return status, true, errors.New("RGW policy import destination is no longer the attached owned zone")
+		return status, true, servicehook.Invalid(errors.New("RGW policy import destination is no longer the attached owned zone"))
 	}
 	return g.policyReadyStatus(ctx, destination, t.period, t.want, t.version, status)
 }
@@ -251,7 +239,7 @@ func syncPolicyReadyBuckets(g *SyncGroup, destinationID string) ([]SyncBucketIde
 		}
 	}
 	if !selected {
-		return nil, errors.New("RGW destination is outside the owned policy pipes")
+		return nil, servicehook.Invalid(errors.New("RGW destination is outside the owned policy pipes"))
 	}
 	if g.state.removed {
 		return []SyncBucketIdentity{scope}, nil

@@ -14,7 +14,6 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/internal/gwbase"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/placement"
@@ -56,10 +55,15 @@ func (g *SyncGroup) pipeConfig(ctx context.Context, master *rgwZoneState, config
 	params := map[string]any{"source": map[string]any{"filter": filter}, "dest": destParams, "priority": json.Number(strconv.FormatInt(int64(config.Priority), 10)), "mode": "system"}
 	// Before Tentacle the user field is always present. Quincy and Reef
 	// default it to the policy bucket's owner even in system mode, independent
-	// of a pipe's destination selector or translated owner.
-	if master != nil && master.cluster != nil && multicluster.CephBefore(master.cluster, 20) {
+	// of a pipe's destination selector or translated owner. radosgw-admin in
+	// the master's CLI client writes the pipe.
+	release, err := g.owner.clientRelease(ctx, master)
+	if err != nil {
+		return nil, nil, err
+	}
+	if release.Before(20) {
 		params["user"] = ""
-		if config.User == nil && g.scope.Bucket != "" && multicluster.CephBefore(master.cluster, 19) {
+		if config.User == nil && g.scope.Bucket != "" && release.Before(19) {
 			bucket := destinationInfo
 			if config.DestinationBucket != nil {
 				_, bucket, err = g.policyDocument(ctx, master)
@@ -188,7 +192,7 @@ func (g *SyncGroup) pipePrincipals(ctx context.Context, config SyncPipeConfig, s
 		if config.User != nil && !destinationInfo.Owner.is(info.ID) {
 			return nil, servicehook.Invalid(errors.New("RGW user-mode owner translation must select the destination bucket owner"))
 		}
-		if err := g.checkOwnerDestinations(config.DestinationZones); err != nil {
+		if err := g.checkOwnerDestinations(ctx, config.DestinationZones); err != nil {
 			return nil, err
 		}
 		destParams["acl_translation"] = map[string]any{"owner": info.ID}
@@ -204,8 +208,10 @@ func (g *SyncGroup) pipePrincipals(ctx context.Context, config SyncPipeConfig, s
 	if err := checkSyncUserModePrincipal(g.scope, config, info, sourceInfo, destinationInfo); err != nil {
 		return nil, err
 	}
-	if zone := f.zoneBefore(20); info.AccountID != "" && zone != nil {
-		return nil, accountPipeUnsupported(zone)
+	if info.AccountID != "" {
+		if err := f.checkAccountPipe(ctx); err != nil {
+			return nil, err
+		}
 	}
 	if destinationInfo == nil {
 		return nil, servicehook.Invalid(errors.New("RGW user mode requires a concrete destination bucket"))
@@ -385,7 +391,11 @@ func (g *SyncGroup) destinationClass(ctx context.Context, config SyncPipeConfig,
 // The pipe does not store the placement.
 func (g *SyncGroup) classArgs(ctx context.Context, master *rgwZoneState, class string) ([]string, error) {
 	args := []string{"--storage-class", class}
-	if master == nil || !multicluster.CephBefore(master.cluster, 18) {
+	release, err := g.owner.clientRelease(ctx, master)
+	if err != nil {
+		return nil, err
+	}
+	if !release.Before(18) {
 		return args, nil
 	}
 	data, err := g.owner.syncPolicyAdmin(ctx, master, g.scope.Zonegroup, "zone", "get")
@@ -431,47 +441,55 @@ func syncPipeSelection(pipe map[string]any) ([]string, error) {
 	return args, nil
 }
 
-// accountPipeUnsupported refuses a user-mode pipe of an account principal
-// for zone, which runs Ceph 19. RGWUserPermHandler matches grants only by
-// user ID, so it misses the account ID on the object's ACL.
-func accountPipeUnsupported(zone *rgwZoneState) error {
-	facts, err := ceph.FactsOf(zone.cluster)
+// gatewayRelease returns the release of the gateway that serves zone and
+// fetches its replicas. The gateway must be running at the first read.
+func gatewayRelease(ctx context.Context, zone *rgwZoneState) (gwbase.Release, error) {
+	if zone.Gateway == nil {
+		return "", servicehook.Invalid(fmt.Errorf("RGW zone %s has no gateway", zone.Name))
+	}
+	release, err := gwbase.GatewayRelease(ctx, zone.cluster, zone.Gateway.Container)
 	if err != nil {
-		return err
+		return "", fmt.Errorf("RGW zone %s: %w", zone.Name, err)
 	}
-	return &ceph.OperationError{Kind: ceph.ErrUnsupported, Target: "zone " + zone.Name, Version: facts.CephVersion,
-		Capability: "RGW account principals in user-mode sync pipes",
-		Err:        errors.New("RGW user-mode sync with an account principal needs Ceph 20 or later; Ceph 19 matches ACL grants by user ID only, so each account-owned source object fetch fails with EPERM")}
+	return release, nil
 }
 
-// zoneBefore returns an owned zone whose cluster runs a release older than
-// major, or nil. The fixture requires all zones to support the principal.
-func (f *Fixture) zoneBefore(major int) *rgwZoneState {
-	states := f.zoneStates()
-	index := slices.IndexFunc(states, func(zone *rgwZoneState) bool {
-		return zone.cluster != nil && multicluster.CephBefore(zone.cluster, major)
-	})
-	if index < 0 {
-		return nil
-	}
-	return states[index]
-}
-
-// The fetching zone installs the replica ACL. Quincy and Reef change the
-// owner on a decoded source ACL but retain its grants. Even a matching
-// bucket owner does not establish who wrote each source object.
-func (g *SyncGroup) checkOwnerDestinations(names []string) error {
-	for _, zone := range g.owner.zoneStates() {
-		if zone.Zonegroup != g.scope.Zonegroup || (!slices.Contains(names, "*") && !slices.Contains(names, zone.Name)) || !multicluster.CephBefore(zone.cluster, 19) {
-			continue
-		}
-		facts, err := ceph.FactsOf(zone.cluster)
+// checkAccountPipe refuses a user-mode pipe of an account principal while the
+// gateway of an owned zone runs Ceph 19 or older. RGWUserPermHandler of the
+// fetching gateway matches grants only by user ID, so it misses the account ID
+// on the object's ACL.
+func (f *Fixture) checkAccountPipe(ctx context.Context) error {
+	for _, zone := range f.zoneStates() {
+		release, err := gatewayRelease(ctx, zone)
 		if err != nil {
 			return err
 		}
-		return &ceph.OperationError{Kind: ceph.ErrUnsupported, Target: "zone " + zone.Name, Version: facts.CephVersion,
-			Capability: "RGW sync destination owner translation",
-			Err:        errors.New("RGW destination owner translation requires Ceph 19 or later because earlier destinations retain source ACL grants")}
+		if release.Before(20) {
+			return &ceph.OperationError{Kind: ceph.ErrUnsupported, Target: "zone " + zone.Name, Version: string(release),
+				Capability: "RGW account principals in user-mode sync pipes",
+				Err:        errors.New("RGW user-mode sync with an account principal needs Ceph 20 or later; Ceph 19 matches ACL grants by user ID only, so each account-owned source object fetch fails with EPERM")}
+		}
+	}
+	return nil
+}
+
+// The fetching zone's gateway installs the replica ACL. Quincy and Reef change
+// the owner on a decoded source ACL but retain its grants. Even a matching
+// bucket owner does not establish who wrote each source object.
+func (g *SyncGroup) checkOwnerDestinations(ctx context.Context, names []string) error {
+	for _, zone := range g.owner.zoneStates() {
+		if zone.Zonegroup != g.scope.Zonegroup || !slices.Contains(names, "*") && !slices.Contains(names, zone.Name) {
+			continue
+		}
+		release, err := gatewayRelease(ctx, zone)
+		if err != nil {
+			return err
+		}
+		if release.Before(19) {
+			return &ceph.OperationError{Kind: ceph.ErrUnsupported, Target: "zone " + zone.Name, Version: string(release),
+				Capability: "RGW sync destination owner translation",
+				Err:        errors.New("RGW destination owner translation requires Ceph 19 or later because earlier destinations retain source ACL grants")}
+		}
 	}
 	return nil
 }
