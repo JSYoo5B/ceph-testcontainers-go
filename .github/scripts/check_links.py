@@ -19,18 +19,149 @@ from urllib.parse import unquote
 
 ROOT = Path(__file__).resolve().parents[2]
 
-FENCE = re.compile(r"(`{3,}(?=[^`]*$)|~{3,})")
-QUOTE = re.compile(r"(?: {0,3}> ?)*")
-MARKER = re.compile(r"([-*+]|\d{1,9}[.)])( +)(?=\S)")
 SPAN = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)", re.DOTALL)
 TARGET = r"(<[^<>\n]*>|[^\s()<>]*(?:\([^\s()]*\)[^\s()<>]*)*)"
 INLINE = re.compile(r"\]\(\s*" + TARGET + r"(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^()]*\)))?\s*\)")
 DEFINITION = re.compile(r"^ {0,3}\[(?!\^)[^\]]+\]:[ \t]*\n?[ \t]*(<[^<>\n]*>|\S+)", re.MULTILINE)
 ATTRIBUTE = re.compile(r"<(?:a|img|source)\b[^>]*?\b(?:href|src|srcset)\s*=\s*[\"']([^\"']+)[\"']", re.IGNORECASE)
 IDENTITY = re.compile(r"<\w+\b[^>]*?\b(?:id|name)\s*=\s*[\"']([^\"']+)[\"']", re.IGNORECASE)
-HEADING = re.compile(r"^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*#{1,6}(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$")
-SETEXT = re.compile(r"^ {0,3}(?:=+|-+)[ \t]*$")
+COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 EXTERNAL = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*:|//")
+
+
+# The starts of blocks, after the indentation.
+FENCE = re.compile(r"(`{3,})[^`]*$|(~{3,})")
+MARKER = re.compile(r"([-*+]|\d{1,9}[.)])( +|$)")
+RULE = re.compile(r"([-*_])[ ]*(\1[ ]*){2,}$")
+HEADING = re.compile(r"#{1,6}(?:[ ]+(.*?))??(?:[ ]+#+)?[ ]*$")
+UNDERLINE = re.compile(r"(=+|-+)[ ]*$")
+TABLE = re.compile(r"\|?[ ]*:?-+:?[ ]*(\|[ ]*:?-+:?[ ]*)*\|?[ ]*$")
+# Each kind of HTML block: how it starts, and what ends it. None is a blank line.
+HTML = [(re.compile(start, re.IGNORECASE), end and re.compile(end, re.IGNORECASE)) for start, end in (
+    (r"<(?:pre|script|style|textarea)(?:[ >]|$)", r"</(?:pre|script|style|textarea)>"),
+    (r"<!--", r"-->"),
+    (r"</?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt"
+     r"|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu"
+     r"|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr"
+     r"|track|ul)(?:[ >]|/>|$)", None),
+    (r"(?:<[a-z][a-z0-9-]*(?:\s+[a-z_:][\w.:-]*(?:\s*=\s*(?:\"[^\"]*\"|'[^']*'|[^\s\"'=<>`]+))?)*\s*/?>|</[a-z][a-z0-9-]*\s*>)\s*$", None))]
+
+
+class Block:
+    """A paragraph, a heading, a table row or a piece of HTML: its first line and its text."""
+
+    def __init__(self, kind, line, text):
+        self.kind, self.line, self.lines = kind, line, [text]
+
+    @property
+    def text(self):
+        return "\n".join(self.lines)
+
+
+def blocks(text):
+    """The blocks of a page that can hold links, by the rules of CommonMark. Code is left out.
+
+    Every line is matched against the open quotes and list items first. What
+    remains continues the open block or, unless that is a fence or HTML, starts a
+    new one."""
+    found, containers = [], []  # a container is None for a quote or the width of a list item
+    fence, html, paragraph = "", None, None
+    empty = 0  # the number of containers if the last one is an item without text yet
+
+    def start(kind, number, text):
+        found.append(Block(kind, number, text))
+        return found[-1]
+
+    for number, line in enumerate(text.split("\n"), 1):
+        rest, matched = line.expandtabs(4), 0
+        for container in containers:
+            indent = len(rest) - len(rest.lstrip())
+            if container is None and indent < 4 and rest.lstrip().startswith(">"):
+                rest = re.sub(r"^ *> ?", "", rest)
+            elif container is not None and (indent >= container or not rest.strip() and matched + 1 != empty):
+                rest = rest[container:]
+            else:
+                break
+            matched += 1
+        inside, empty = matched == len(containers), 0
+        if inside and fence:
+            end = re.fullmatch(r" {0,3}(`+|~+) *", rest)
+            fence = "" if end and end[1].startswith(fence) else fence
+            continue
+        if inside and html:
+            block, end = html
+            if end or rest.strip():
+                block.lines.append(rest)
+            if end.search(rest) if end else not rest.strip():
+                html = None
+            continue
+        if not inside and not (paragraph and rest.strip()):
+            del containers[matched:]
+            fence, html, paragraph, inside = "", None, None, True
+        opening = False  # whether the last thing that started on this line is a list item
+        # New blocks. A paragraph that none of them interrupts goes on, even without its marks.
+        while True:
+            stripped = rest.lstrip()
+            indent = len(rest) - len(stripped)
+            if indent >= 4 or not stripped:
+                break
+            marker = None if RULE.match(stripped) else MARKER.match(stripped)
+            if marker and paragraph and inside and (not stripped[marker.end():].strip() or marker[1][:-1] not in ("", "1")):
+                marker = None  # only an item with text, and number 1, interrupts a paragraph
+            if not marker and not stripped.startswith(">"):
+                break
+            del containers[matched:]
+            fence, html, paragraph, inside = "", None, None, True
+            opening = bool(marker)
+            if marker:
+                space = len(marker[2])
+                width = indent + len(marker[1]) + (space if 1 <= space <= 4 and stripped[marker.end():] else 1)
+                rest = rest[width:]
+                containers.append(width)
+            else:
+                rest = re.sub(r"^ *> ?", "", rest)
+                containers.append(None)
+            matched += 1
+        if not stripped:
+            paragraph = None
+            empty = len(containers) if opening else 0
+            continue
+        if indent >= 4:
+            if paragraph:
+                paragraph.lines.append(rest)
+            continue
+        opened = FENCE.match(stripped)
+        markup = next(((start_of, end) for start_of, end in HTML if start_of.match(stripped)), None)
+        if markup and paragraph and markup[0] is HTML[-1][0]:
+            markup = None  # a single tag cannot interrupt a paragraph
+        heading = HEADING.match(stripped)
+        underline = inside and paragraph and UNDERLINE.match(stripped)
+        if underline:
+            paragraph.kind, paragraph = "heading", None
+        elif opened or markup or heading or RULE.match(stripped):
+            del containers[matched:]
+            paragraph = None
+            if opened:
+                fence = opened[1] or opened[2]
+            elif markup:
+                block = start("html", number, rest)
+                html = None if markup[1] and markup[1].search(stripped) else (block, markup[1])
+            elif heading:
+                start("heading", number, heading[1] or "")
+        elif paragraph:
+            paragraph.lines.append(rest)
+        else:
+            paragraph = start("text", number, rest)
+    return [row for block in found for row in rows(block)]
+
+
+def rows(block):
+    """The rows of a table as blocks of their own, or the block."""
+    for at, line in enumerate(block.lines[1:], 1):
+        if block.kind == "text" and "|" in block.lines[at - 1] and TABLE.match(line.strip()):
+            before = Block("text", block.line, "\n".join(block.lines[:at - 1]))
+            return [before] + [Block("text", block.line + row, block.lines[row]) for row in range(at - 1, len(block.lines))]
+    return [block]
 
 
 def blank(text):
@@ -38,69 +169,21 @@ def blank(text):
     return re.sub(r"[^\n]", " ", text)
 
 
-def without_blocks(text):
-    """The text without code blocks and comments.
-
-    Code is indented by four columns more than the list item that holds it, and it
-    cannot follow a line of a paragraph directly. A fence ends at the latest with
-    the list item or the quote that holds it."""
-    lines, items, quotes = [], [], 0  # items: where the text of each open list item starts
-    fence, paragraph = "", False
-    for line in text.split("\n"):
-        quote = QUOTE.match(line)[0]
-        rest = line[len(quote):].expandtabs(4)
-        if quote.count(">") != quotes and (rest.strip() or quote):
-            if not paragraph or quote:  # a paragraph may go on without its mark
-                items, fence, paragraph = [], "", False
-            quotes = quote.count(">")
-        if not rest.strip():
-            paragraph = False
-            lines.append("" if fence else line)
-            continue
-        indent = len(rest) - len(rest.lstrip())
-        if not paragraph and items and indent < items[-1]:
-            while items and indent < items[-1]:
-                items.pop()
-                fence = ""
-        margin = items[-1] if items else 0
-        if fence:
-            end = re.fullmatch(r"(`+|~+)[ \t]*", rest.strip())
-            if end and end[1].startswith(fence) and indent < margin + 4:
-                fence = ""
-            lines.append("")
-            paragraph = False
-            continue
-        while indent < margin + 4 and (marker := MARKER.match(rest, indent)):
-            while items and indent < items[-1]:
-                items.pop()
-            space = len(marker[2])
-            indent = marker.end() if space <= 4 else marker.end() - space + 1
-            items.append(indent)
-            margin, paragraph = indent, False
-            indent = len(rest) - len(rest[marker.end():].lstrip())
-        text_of = rest[indent:]
-        if indent >= margin + 4 and not paragraph:
-            lines.append("")
-            continue
-        if indent < margin + 4 and (found := FENCE.match(text_of)):
-            fence, paragraph = found[1], False
-            lines.append("")
-            continue
-        paragraph = not re.match(r"#{1,6}([ \t]|$)|([-*_])[ \t]*(\2[ \t]*){2,}$", text_of)
-        lines.append(line)
-    return re.sub(r"<!--.*?-->", lambda found: blank(found[0]), "\n".join(lines), flags=re.DOTALL)
-
-
-def without_spans(text):
-    """The text without code spans. A span ends with its paragraph."""
-    return "\n\n".join(SPAN.sub(lambda found: blank(found[0]), part) for part in text.split("\n\n"))
+def without_code(block):
+    """The text of a block without code spans and comments, whichever starts first."""
+    if block.kind == "html":
+        return COMMENT.sub(lambda found: blank(found[0]), block.text)
+    return re.sub("%s|%s" % (SPAN.pattern, COMMENT.pattern), lambda found: blank(found[0]), block.text, flags=re.DOTALL)
 
 
 def links(text):
     """[(line, target)] of every link, image, definition and HTML reference."""
-    text = without_spans(without_blocks(text))
-    found = [(match.start(1), match[1]) for pattern in (INLINE, DEFINITION, ATTRIBUTE) for match in pattern.finditer(text)]
-    return [(text.count("\n", 0, position) + 1, html.unescape(target.strip("<>"))) for position, target in sorted(found)]
+    found = []
+    for block in blocks(text):
+        text = without_code(block)
+        for pattern in (ATTRIBUTE,) if block.kind == "html" else (INLINE, DEFINITION, ATTRIBUTE):
+            found += [(block.line + text.count("\n", 0, match.start(1)), match.start(1), match[1]) for match in pattern.finditer(text)]
+    return [(line, html.unescape(target.strip("<>"))) for line, _, target in sorted(found)]
 
 
 def slug(heading):
@@ -122,23 +205,19 @@ def slug(heading):
 
 
 def anchors(text):
-    """Every anchor of a page. GitHub numbers a repeated heading."""
-    text = without_blocks(text)
-    headings, before = [], ""
-    for line in text.split("\n"):
-        if found := HEADING.match(line):
-            headings.append(found[1] or "")
-        elif SETEXT.match(line) and before.strip() and not re.match(r"[ \t]*([-*+>|]|\d+[.)])", before):
-            headings.append(before.strip())
-        before = "" if found else line
-    named, counts = set(IDENTITY.findall(without_spans(text))), {}
-    for heading in headings:
-        base = name = slug(heading)
+    """The anchors of the headings of a page, and the ids in its HTML. GitHub
+    numbers a repeated heading."""
+    page = blocks(text)
+    ids, counts = {name for block in page for name in IDENTITY.findall(without_code(block))}, {}
+    for block in page:
+        if block.kind != "heading":
+            continue
+        base = name = slug(" ".join(line.strip() for line in block.lines))
         while name in counts:
             counts[base] += 1
             name = "%s-%d" % (base, counts[base])
         counts[name] = 0
-    return named | set(counts)
+    return set(counts), ids
 
 
 class Repository:
@@ -162,9 +241,10 @@ class Repository:
             path = posixpath.normpath(posixpath.join(path, "README.md"))
         if path not in self.files and path not in self.directories:
             return "no such file"
-        # A heading is found in any case, an id of HTML only as it is written.
-        if anchor and path.endswith(".md") and not {anchor, anchor.lower()} & self.anchors(path):
-            return "no such heading"
+        if anchor and path.endswith(".md"):
+            headings, ids = self.anchors(path)
+            if anchor.lower() not in headings and anchor not in ids:  # an id keeps its case
+                return "no such heading"
         return None
 
     def problems(self):

@@ -103,7 +103,34 @@ class Links(unittest.TestCase):
         self.assertEqual(self.check({"a.md": "- item\n\n  ```\n  [x](missing.md)\n\n[one](gone1.md)\n\n> ```\n> [x](missing.md)\n\n[two](gone2.md)\n"}),
                          ["a.md:6: gone1.md: no such file", "a.md:11: gone2.md: no such file"])
 
+    def test_an_open_fence_keeps_quote_marks_as_text(self):
+        for mark in ("```", "~~~"):
+            for text, line in ((mark + "md\n> [x](missing.md)\n" + mark + "\n\n[broken](gone.md)\n", 5),
+                               (mark + "sh\n> output.txt\n" + mark + "\n\n[broken](gone.md)\n", 5),
+                               ("> " + mark + "\n> > [x](missing.md)\n> " + mark + "\n> [broken](gone.md)\n", 4),
+                               ("- " + mark + "\n  > [x](missing.md)\n  - [x](missing.md)\n  " + mark + "\n  [broken](gone.md)\n", 5)):
+                with self.subTest(text):
+                    self.assertEqual(self.check({"a.md": text}), ["a.md:%d: gone.md: no such file" % line])
+
+    def test_what_hides_links_ends_with_its_block(self):
+        for text in ("<!-- a\n\n[x](missing.md)\n\n-->\n[broken](gone.md)\n",
+                     "<div>\n[x](missing.md)\n[x](missing.md)\n\n[broken](gone.md)\n",
+                     "a ` b\n\n` [broken](gone.md)\n",
+                     "1.\n\n    [x](missing.md)\n\n\n[broken](gone.md)\n",
+                     "> text\ngoes on [broken](gone.md)\n> ```\n> [x](missing.md)\n"):
+            with self.subTest(text):
+                found = self.check({"a.md": text})
+                self.assertEqual([problem.split(": ", 1)[1] for problem in found], ["gone.md: no such file"])
+
+    def test_a_row_of_a_table_ends_its_code_spans(self):
+        self.assertEqual(self.check({"a.md": "| a | b |\n| - | - |\n| ` | [x](gone1.md) |\n| ` | [y](gone2.md) |\n"}),
+                         ["a.md:3: gone1.md: no such file", "a.md:4: gone2.md: no such file"])
+
     def test_an_html_id_keeps_its_case(self):
+        for written, wrong in (("Six", "six"), ("six", "Six")):
+            self.assertEqual(self.check({"a.md": "<a id=\"%s\"></a>\n\n[a](#%s)\n[b](#%s)\n" % (written, written, wrong)}),
+                             ["a.md:4: #%s: no such heading" % wrong])
+        self.assertEqual(self.check({"a.md": "# Seven\n\n[a](#Seven)\n"}), [])
         page = "<a id=\"Six\"></a>\n\n# Seven\n\n"
         self.assertEqual(self.check({"a.md": page + "[a](#Six) [b](#seven)\n", "b.md": "[c](a.md#Six)\n"}), [])
         self.assertEqual(self.check({"a.md": page + "[a](#six)\n"}), ["a.md:5: #six: no such heading"])
@@ -156,8 +183,10 @@ class Headings(unittest.TestCase):
                 self.assertEqual(check_links.slug(heading), want)
 
     def test_every_kind_of_heading(self):
-        found = check_links.anchors("# One #\nTwo\n===\n\n   ### Three\n\n- ## Four\n\n  ## Inside\n\n#Five\n\n---\n<a id=\"Six\"></a>\n")
-        self.assertEqual(found, {"one", "two", "three", "four", "inside", "Six"})
+        headings, ids = check_links.anchors("# One #\nTwo\n===\n\n   ### Three\n\n- ## Four\n\n  ## Inside\n\n#Five\n\n---\n<a id=\"Six\"></a>\n")
+        self.assertEqual(headings, {"one", "two", "three", "four", "inside"})
+        self.assertEqual(ids, {"Six"})
+        self.assertEqual(check_links.anchors("Two\nlines\n---\n\n> # Quoted\n\n```\n# Code\n```\n")[0], {"two-lines", "quoted"})
 
 
 if __name__ == "__main__":
