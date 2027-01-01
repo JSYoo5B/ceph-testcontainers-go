@@ -126,12 +126,14 @@ func TestRGWPlacementWithoutInlineDataSetting(t *testing.T) {
 		}
 		t.Run(fmt.Sprintf("disabled, empty zone %t", emptyZone), func(t *testing.T) {
 			g, f := fixture()
+			g.Release = "17.2.5"
 			before := gwtest.Clone(f.Group)
 			config := testConfig()
 			config.InlineData = new(false)
 			p, err := create(t.Context(), g.Core, config)
 			var refusal *ceph.OperationError
-			if p != nil || !errors.Is(err, ceph.ErrUnsupported) || !errors.As(err, &refusal) || refusal.Capability != "RGW placement inline data" {
+			if p != nil || !errors.Is(err, ceph.ErrUnsupported) || !errors.As(err, &refusal) || refusal.Capability != "RGW placement inline data" ||
+				refusal.Target != "gateway default" || refusal.Version != "17.2.5" {
 				t.Fatalf("placement = %v, error = %v", p, err)
 			}
 			if !reflect.DeepEqual(gwtest.Clone(f.Group), before) {
@@ -381,8 +383,57 @@ func TestRGWPlacementReloadRequiresPublishedTargetAndExactLocalResources(t *test
 		name     string
 		edit     func(*Placement, *gwtest.PlacementContainer)
 		wantFail bool
+		// incomplete marks a native reply that does not show a change.
+		incomplete bool
 	}{
 		{name: "published secondary zone"},
+		{name: "no period identity", wantFail: true, incomplete: true, edit: func(p *Placement, f *gwtest.PlacementContainer) { delete(f.CurrentPeriod, "id") }},
+		{name: "no zonegroup list", wantFail: true, incomplete: true, edit: func(p *Placement, f *gwtest.PlacementContainer) { delete(f.CurrentPeriod, "period_map") }},
+		{name: "unreadable zonegroup", wantFail: true, incomplete: true, edit: func(p *Placement, f *gwtest.PlacementContainer) {
+			f.CurrentPeriod["period_map"].(map[string]any)["zonegroups"] = []any{nil}
+		}},
+		{name: "zonegroup without an ID", wantFail: true, incomplete: true, edit: func(p *Placement, f *gwtest.PlacementContainer) {
+			f.CurrentPeriod["period_map"].(map[string]any)["zonegroups"] = []any{map[string]any{"realm_id": "realm-id"}}
+		}},
+		{name: "zonegroup without a realm", wantFail: true, incomplete: true, edit: func(p *Placement, f *gwtest.PlacementContainer) {
+			delete(f.CurrentPeriod["period_map"].(map[string]any)["zonegroups"].([]any)[0].(map[string]any), "realm_id")
+		}},
+		{name: "unreadable zone", wantFail: true, incomplete: true, edit: func(p *Placement, f *gwtest.PlacementContainer) {
+			f.CurrentPeriod["period_map"].(map[string]any)["zonegroups"].([]any)[0].(map[string]any)["zones"] = []any{nil}
+		}},
+		{name: "unreadable target", wantFail: true, incomplete: true, edit: func(p *Placement, f *gwtest.PlacementContainer) {
+			f.CurrentPeriod["period_map"].(map[string]any)["zonegroups"].([]any)[0].(map[string]any)["placement_targets"] = []any{nil}
+		}},
+		{name: "target without storage classes", wantFail: true, incomplete: true, edit: func(p *Placement, f *gwtest.PlacementContainer) {
+			targets := f.CurrentPeriod["period_map"].(map[string]any)["zonegroups"].([]any)[0].(map[string]any)["placement_targets"].([]any)
+			for _, target := range targets {
+				if target := target.(map[string]any); target["name"] == p.config.Name {
+					delete(target, "storage_classes")
+				}
+			}
+		}},
+		{name: "unreadable storage class", wantFail: true, incomplete: true, edit: func(p *Placement, f *gwtest.PlacementContainer) {
+			groupTarget(f.Group, p.config.Name)["storage_classes"] = []any{nil}
+		}},
+		{name: "another realm", wantFail: true, edit: func(p *Placement, f *gwtest.PlacementContainer) { f.CurrentPeriod["realm_id"] = "foreign" }},
+		{name: "missing zonegroup", wantFail: true, edit: func(p *Placement, f *gwtest.PlacementContainer) {
+			f.CurrentPeriod["period_map"].(map[string]any)["zonegroups"] = []any{}
+		}},
+		{name: "changed storage class pool", wantFail: true, edit: func(p *Placement, f *gwtest.PlacementContainer) {
+			zonePlacement(f.Zone, p.config.Name)["storage_classes"].(map[string]any)["STANDARD"] = map[string]any{"data_pool": "foreign"}
+		}},
+		{name: "storage class without a pool", wantFail: true, incomplete: true, edit: func(p *Placement, f *gwtest.PlacementContainer) {
+			zonePlacement(f.Zone, p.config.Name)["storage_classes"].(map[string]any)["STANDARD"] = map[string]any{}
+		}},
+		{name: "changed inline data", wantFail: true, edit: func(p *Placement, f *gwtest.PlacementContainer) {
+			zonePlacement(f.Zone, p.config.Name)["inline_data"] = false
+		}},
+		{name: "changed tags", wantFail: true, edit: func(p *Placement, f *gwtest.PlacementContainer) {
+			groupTarget(f.Group, p.config.Name)["tags"] = []any{"foreign"}
+		}},
+		{name: "changed storage class set", wantFail: true, edit: func(p *Placement, f *gwtest.PlacementContainer) {
+			groupTarget(f.Group, p.config.Name)["storage_classes"] = []any{}
+		}},
 		{name: "unpublished target", wantFail: true, edit: func(p *Placement, f *gwtest.PlacementContainer) {
 			group := f.CurrentPeriod["period_map"].(map[string]any)["zonegroups"].([]any)[0].(map[string]any)
 			group["placement_targets"] = []any{map[string]any{"name": "default-placement", "storage_classes": []any{"STANDARD"}}}
@@ -421,6 +472,9 @@ func TestRGWPlacementReloadRequiresPublishedTargetAndExactLocalResources(t *test
 			err = reload(t.Context(), g.Core, p)
 			if (err != nil) != test.wantFail {
 				t.Fatalf("unexpected local reload result: %v", err)
+			}
+			if errors.Is(err, ceph.ErrInvalidRequest) != (test.wantFail && !test.incomplete) {
+				t.Fatalf("wrong category: %v", err)
 			}
 			if test.wantFail && (f.StopCount != 0 || f.StartCount != 0) {
 				t.Fatal("failed preflight interrupted the gateway")

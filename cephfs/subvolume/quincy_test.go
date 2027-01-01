@@ -38,14 +38,15 @@ func TestCephFSGroupCallsWithoutGroupInfoRefuseBeforeAChange(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			fs, ctr := subvolumeFixture()
-			testhelper.TestSetCephVersion(fs.Core.Cluster(), "17.2.3")
+			testhelper.TestSetCephVersion(fs.Core.Cluster(), "17.2.9")
+			ctr.Output["tell mgr version"] = `{"version":"17.2.3","release":"quincy","release_type":"stable"}`
 			t.Cleanup(mgrcommand.Hide(fs.Core.Cluster(), "fs", "subvolumegroup", "info"))
 			ctr.Output["fs subvolumegroup ls fixture --format json"] = `[{"name":"group"}]`
 			group := &Group{Name: "group", FilesystemName: "fixture", Path: "/volumes/group", identity: &volumeRecord{Volume: volbase.Volume{
 				Core: fs.Core, FilesystemID: 41, Name: "group", Path: "/volumes/group", CreatedAt: "2026-10-03 00:00:00.123456", Ready: true}}}
 			err := call(t.Context(), group)
 			var refusal *ceph.OperationError
-			if !errors.Is(err, ceph.ErrUnsupported) || !errors.As(err, &refusal) || refusal.Version != "17.2.3" || refusal.Capability != "fs subvolumegroup info" {
+			if !errors.Is(err, ceph.ErrUnsupported) || !errors.As(err, &refusal) || refusal.Version != "17.2.3" || refusal.Target != "active MGR" || refusal.Capability != "fs subvolumegroup info" {
 				t.Fatalf("error = %v, want ceph.ErrUnsupported for fs subvolumegroup info on 17.2.3", err)
 			}
 			for _, call := range ctr.Calls {

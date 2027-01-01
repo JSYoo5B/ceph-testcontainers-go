@@ -30,3 +30,12 @@ func SyntheticFilesystemForTest(t testing.TB) (fs *Filesystem, mds *MDS, remove,
 	terminate = func() { testhelper.TestSetClosed(cluster, true) }
 	return fs, mds, remove, terminate
 }
+
+// StoppedMDSForTest returns the stopped MDS of a synthetic filesystem whose
+// native map still names it.
+func StoppedMDSForTest(t *testing.T) *MDS {
+	t.Helper()
+	_, native, target, _, _ := stoppedMDSFixture(t)
+	native.native["standbys"] = []any{coldMDSTestRow(target.DaemonName, "up:standby", 11, -1, 7)}
+	return target
+}

@@ -100,7 +100,8 @@ files and central overrides continue to work. Repeated selection in one
 are refused before resource allocation.
 
 The startup script checks that the binary understands the exact selected
-option/value before preparing a store. This local input check does not prove a
+option/value before preparing a store. An image that refuses it makes the
+start fail with `ceph.ErrUnsupported` and the OSD as `Target`. This local input check does not prove a
 live daemon ran or skipped calibration. Use the running OSD's admin socket and
 calibration logs for that evidence. A non-nil partial cluster returned with an
 error remains owned and must be terminated.

@@ -171,6 +171,9 @@ After the feature is disabled, an old metadata record can remain readable even w
 
 ## Queue fields by release
 
+The release is the one of the gateway that `Queue` or `WatchTopicQueue` reads
+through, not the one of its cluster.
+
 | Field | Quincy 17.2.8 | Reef | Squid and later |
 | --- | --- | --- | --- |
 | Entries, Reservations, SizeBytes | RADOS queue reads | RADOS queue reads | `topic stats` |

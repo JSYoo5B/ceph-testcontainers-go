@@ -19,18 +19,10 @@ func volumeInfoUnsupported(ctx context.Context, cluster *ceph.Container, failure
 	if !errors.As(failure, &native) || native.Errno != "EINVAL" {
 		return nil
 	}
-	if listed, err := mgrcommand.ListedNow(ctx, cluster, "fs", "volume", "info"); err != nil || listed {
+	if listed, err := mgrcommand.Listed(ctx, cluster, "fs", "volume", "info"); err != nil || listed {
 		return nil
 	}
-	unsupported := &ceph.OperationError{Kind: ceph.ErrUnsupported, Op: "read pending subvolume deletions", Target: "active MGR",
-		Capability: "fs volume info", Err: errors.New("active MGR does not list fs volume info")}
-	var reply struct {
-		Version string `json:"version"`
-	}
-	if data, err := cluster.Ceph(ctx, "tell", "mgr", "version"); err == nil && json.Unmarshal(data, &reply) == nil {
-		unsupported.Version = reply.Version
-	}
-	return unsupported
+	return mgrcommand.Unsupported(ctx, cluster, "read pending subvolume deletions", "fs volume info")
 }
 
 // PendingSubvolumeDeletions reads the filesystem-wide number of trash entries

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
@@ -346,8 +347,9 @@ func TestMDSReplacementRequiresExactFailedRankAndGlobalAbsence(t *testing.T) {
 				t.Fatal("invalid failed/global map reached replacement", err)
 			}
 			r.assertNoAttempt(t)
-			if slices.Contains([]string{"still-registered", "global-old"}, fault) && err.Error() != "original stopped MDS name is still registered" {
-				t.Fatal("completed name-presence classification changed", err)
+			// The rest is a complete reply, or a fixture state, that forbids the step.
+			if plain := slices.Contains([]string{"missing-failed", "up-without-info", "attached-duplicate", "malformed-sibling", "duplicate-fs", "raw-null", "raw-trailing", "raw-duplicate", "native-query"}, fault); errors.Is(err, ceph.ErrInvalidRequest) == plain {
+				t.Fatalf("%s: category of %v", fault, err)
 			}
 		})
 	}
@@ -662,6 +664,8 @@ func TestMDSReplacementCompletedRetryReattestsOriginalIdentities(t *testing.T) {
 				}
 			} else if err == nil {
 				t.Fatal("completed retry adopted changed original authority")
+			} else if errors.Is(err, ceph.ErrInvalidRequest) == (fault == "old-arbitrary-missing") {
+				t.Fatalf("%s: category of %v", fault, err)
 			}
 			if r.starts != 1 || r.n.mutations != 1 {
 				t.Fatal("completed retry allocated/authenticated another daemon")

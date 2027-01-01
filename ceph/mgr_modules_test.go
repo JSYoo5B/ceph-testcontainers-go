@@ -65,8 +65,8 @@ func TestWaitMGRModuleReadyProbesCommandsAndStopsOnClosedOrCanceled(t *testing.T
 	if err := observeWaitCluster(c).WaitMGRModuleReady(t.Context(), "volumes"); err != nil || ctr.probes != 3 {
 		t.Fatal("volumes readiness skipped command", err)
 	}
-	if err := observeWaitCluster(c).WaitMGRModuleReady(t.Context(), "mirroring"); err == nil {
-		t.Fatal("unprobed module claimed ready")
+	if err := observeWaitCluster(c).WaitMGRModuleReady(t.Context(), "mirroring"); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatal("a module without a probe was not refused", err)
 	}
 	c.closed = true
 	before := len(ctr.calls)

@@ -268,7 +268,7 @@ func StartRGWKMSVault(t *testing.T, ctx context.Context, cluster *ceph.Container
 		// The dev server writes its CA and certificate into an existing
 		// directory; the extra SAN is the bridge alias RGW dials.
 		testcontainers.WithCmd("server", "-dev", "-dev-no-store-token", "-dev-listen-address=0.0.0.0:8200", "-dev-tls", "-dev-tls-cert-dir=/tmp", "-dev-tls-san="+RGWKMSVaultHost),
-		testcontainers.WithWaitStrategy(wait.ForAll(wait.ForListeningPort("8200/tcp"), wait.ForFile("/tmp/vault-ca.pem"))),
+		testcontainers.WithWaitStrategyAndDeadline(time.Minute, wait.ForAll(wait.ForListeningPort("8200/tcp"), wait.ForFile("/tmp/vault-ca.pem"))),
 		// Dev-server logs contain the root token.
 		testcontainers.WithLogger(log.New(io.Discard, "", 0)),
 	}

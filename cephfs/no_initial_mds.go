@@ -63,7 +63,7 @@ func (f mdsFleet) captureColdMDS(ctx context.Context, originalFSID string) error
 		return err
 	}
 	if !f.core.Registered() || f.core.Native() != cap.identity || *f.first != nil || f.mds.roster.count() != 0 {
-		return errors.New("cold filesystem ownership changed before confirmation")
+		return servicehook.Invalid(errors.New("cold filesystem ownership changed before confirmation"))
 	}
 	f.mds.coldMDS = cap
 	return nil
@@ -134,7 +134,7 @@ func (f mdsFleet) scaleColdMDS(parent context.Context, active, standby int, star
 
 func (f mdsFleet) verifyColdMDS(ctx context.Context, cap *cephFSColdMDS) error {
 	if cap == nil || cap.identity == nil || cap.identity != f.core.Native() {
-		return errors.New("cold filesystem identity is unavailable")
+		return servicehook.Invalid(errors.New("cold filesystem identity is unavailable"))
 	}
 	if _, err := readColdFSID(ctx, f.core.Volumes(), cap); err != nil {
 		return err
@@ -144,7 +144,7 @@ func (f mdsFleet) verifyColdMDS(ctx context.Context, cap *cephFSColdMDS) error {
 		return clusterutil.OperationError(ctx, "read original cold filesystem", err)
 	}
 	if !slices.Equal(state.DataPools, cap.dataPools) {
-		return errors.New("cold filesystem data pool attachments changed")
+		return servicehook.Invalid(errors.New("cold filesystem data pool attachments changed"))
 	}
 	names, ids := map[string]bool{}, map[int64]bool{}
 	for _, pool := range state.Pools {
@@ -161,15 +161,19 @@ func (f mdsFleet) verifyColdMDS(ctx context.Context, cap *cephFSColdMDS) error {
 	}
 	for index, config := range append([]ceph.PoolConfig{f.config.DataPool}, f.config.AdditionalDataPools...) {
 		if index >= len(cap.dataPools) || cap.pools[config.Name] != cap.dataPools[index] {
-			return errors.New("cold filesystem data pool mapping differs from configuration")
+			return servicehook.Invalid(errors.New("cold filesystem data pool mapping differs from configuration"))
 		}
 	}
 	data, err := servicehook.AuthCommand(ctx, f.core.Cluster(), "read cold native MDS map", "fs", "dump", "--format", "json")
 	if err != nil {
 		return err
 	}
+	native, err := f.nativePolicy(ctx, cap.identity, data)
+	if err != nil {
+		return err
+	}
 	if err := mdsmap.DecodeCold(data, mdsmap.ColdExpectation{Filesystem: f.core.Name(), ReservedName: f.mds.roster.nextID(f.core.Name()),
-		Native: f.nativePolicy(cap.identity), DataPools: cap.dataPools}); err != nil {
+		Native: native, DataPools: cap.dataPools}); err != nil {
 		if mdsmap.IsRefusal(err) {
 			return servicehook.Invalid(err)
 		}
@@ -214,13 +218,19 @@ func readColdFSID(ctx context.Context, v fsbase.VolumeCommands, cap *cephFSColdM
 	return checkClusterFSID(ctx, data, want)
 }
 
-// checkClusterFSID returns the cluster UUID that one fsid reply reports. It
-// refuses a reply that is not a canonical, non-nil UUID and, when want is not
-// empty, one that is not want.
+// errClusterIdentity is the text of every refused cluster UUID.
+const errClusterIdentity = "original cluster identity is invalid or changed"
+
+// checkClusterFSID returns the cluster UUID that one fsid reply reports. A
+// reply that is not a canonical, non-nil UUID is a plain error. When want is
+// not empty, another UUID is ceph.ErrInvalidRequest.
 func checkClusterFSID(ctx context.Context, data []byte, want string) (string, error) {
 	value := strings.TrimSpace(string(data))
-	if !naming.ValidUUID(value, naming.CanonicalUUID) || want != "" && want != value {
-		return "", errors.New("original cluster identity is invalid or changed")
+	if !naming.ValidUUID(value, naming.CanonicalUUID) {
+		return "", errors.New(errClusterIdentity + ": the reply is not a cluster UUID")
+	}
+	if want != "" && want != value {
+		return "", servicehook.Invalid(errors.New(errClusterIdentity + ": the reply names another cluster"))
 	}
 	if err := ctx.Err(); err != nil {
 		return "", err
@@ -239,7 +249,7 @@ func controlCeph(args ...string) []string {
 // read in its error.
 func controlFSID(ctx context.Context, control testcontainers.Container, want, what string) error {
 	if want == "" {
-		return errors.New("original cluster identity is invalid or changed")
+		return servicehook.Invalid(errors.New(errClusterIdentity + ": no cluster UUID was recorded"))
 	}
 	data, err := servicehook.Command(ctx, control, controlCeph("fsid")...)
 	if err != nil {

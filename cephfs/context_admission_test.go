@@ -173,10 +173,11 @@ func TestCephFSContextMDSStatusSnapshotsBeforeNativeQuery(t *testing.T) {
 }
 
 func TestCephFSContextSetupRegistrationAdmissionCancellation(t *testing.T) {
-	native := &poolFixtureContainer{Output: map[string]string{
+	native := &poolFixtureContainer{Output: fstest.Monitors(map[string]string{
 		"fs dump --format json": `{"standbys":[],"filesystems":[]}`,
-	}}
-	control := &cephFSContextBoundaryControl{native: native, query: "fs dump --format json"}
+	}, "20.2.6")}
+	// The last read before the registration.
+	control := &cephFSContextBoundaryControl{native: native, query: "mon metadata --format json"}
 	cluster := poolFixtureCluster(control, 2)
 	var result *Filesystem
 	assertCephFSContextLateOwnerGate(t, testhelper.TestState(cluster).Mutex, func(hook func()) {
@@ -187,14 +188,14 @@ func TestCephFSContextSetupRegistrationAdmissionCancellation(t *testing.T) {
 		return err
 	})
 	if result != nil || len(filesystems(cluster).byName) != 0 || len(testhelper.TestServices(cluster)) != 0 ||
-		len(native.Calls) != 1 || !slices.Equal(native.Calls[0], []string{"fs", "dump", "--format", "json"}) {
+		len(native.Calls) != 3 || !slices.Equal(native.Calls[0], []string{"fs", "dump", "--format", "json"}) {
 		t.Fatal("expired registration admission published an attempt or created native resources")
 	}
 	assertCephFSContextAdmissionReleased(t, cluster)
 	// Retry stays before pool creation regardless of the caller's deadline.
 	native.Fail = "fs dump --format json"
 	if result, err := startFilesystem(t.Context(), cluster, Config{Name: "tenant"}); err == nil || result != nil ||
-		len(filesystems(cluster).byName) != 0 || len(native.Calls) != 2 {
+		len(filesystems(cluster).byName) != 0 || len(native.Calls) != 4 {
 		t.Fatalf("fresh registration retry did not stop at the fake preflight: fs=%v error=%v", result, err)
 	}
 }

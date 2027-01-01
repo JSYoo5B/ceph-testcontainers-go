@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/google/uuid"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
@@ -68,7 +69,7 @@ func (c *Container) runMonitor(ctx context.Context, image, fsid string, opts ...
 		gens.probeLease = true
 		mon, err := c.startMonitorStore(ctx, "a", image, gens)
 		if err != nil {
-			_, err = withBootstrapRefusal(ctx, "a", mon, err)
+			_, err = withBootstrapRefusal(ctx, "mon.a", mon, err)
 			return mon, err
 		}
 		if c.settings.hostNetwork {
@@ -91,7 +92,7 @@ func (c *Container) runMonitor(ctx context.Context, image, fsid string, opts ...
 			if !c.settings.hostNetwork {
 				mon, err := create(ctx, nil)
 				if err != nil {
-					_, err = withBootstrapRefusal(ctx, "a", mon, err)
+					_, err = withBootstrapRefusal(ctx, "mon.a", mon, err)
 				}
 				return mon, false, err
 			}
@@ -105,7 +106,7 @@ func (c *Container) runMonitor(ctx context.Context, image, fsid string, opts ...
 				return mon, false, verifyHostMonitor(ctx, c.settings.publicAddress, ports[0])
 			}
 			// A refused bootstrap is not a lost port race and is not retried.
-			refused, err := withBootstrapRefusal(ctx, "a", mon, err)
+			refused, err := withBootstrapRefusal(ctx, "mon.a", mon, err)
 			return mon, !refused, err
 		},
 		discard: terminateLostPortsMonitor,
@@ -126,7 +127,7 @@ func (c *Container) firstMonitorOptions(fsid string, ports []int, opts []testcon
 		testcontainers.WithCmd(),
 		testcontainers.WithEnv(c.monitorEnvironment(fsid)),
 		testcontainers.WithFiles(scriptFile("mon")),
-		testcontainers.WithWaitStrategy(wait.ForExec(firstMonitorReady).WithStartupTimeout(c.settings.startupTimeout)),
+		clusterutil.WaitReady(c.settings.startupTimeout, wait.ForExec(firstMonitorReady)),
 	}
 	moduleOpts = append(moduleOpts, c.boundedStores.mount("mon.a", "/var/lib/ceph/mon/ceph-a")...)
 	moduleOpts = append(moduleOpts, c.runDir.mounts()...)
@@ -173,14 +174,18 @@ func (c *Container) monitorEnvironment(fsid string) map[string]string {
 func detectKeyTypeOption(ctx context.Context, ctr testcontainers.Container) (bool, error) {
 	code, reader, err := ctr.Exec(ctx, []string{"ceph-authtool", "--help"}, tcexec.Multiplexed())
 	if err != nil {
-		return false, fmt.Errorf("inspect ceph-authtool options: %w", err)
+		return false, fmt.Errorf("inspect ceph-authtool options: %w", classifyDispatched(ctx, err))
 	}
 	usage, err := io.ReadAll(io.LimitReader(reader, 1<<20))
 	if err != nil {
-		return false, fmt.Errorf("inspect ceph-authtool options: %w", err)
+		return false, fmt.Errorf("inspect ceph-authtool options: %w", classifyDispatched(ctx, err))
 	}
 	if ctx.Err() != nil {
 		return false, ctx.Err()
+	}
+	if code == 126 || code == 127 {
+		return false, &OperationError{Kind: ErrImageCapability, Capability: "ceph-authtool",
+			Err: errors.New("inspect ceph-authtool options: the container cannot run ceph-authtool: it is missing or not executable")}
 	}
 	text := strings.TrimSpace(string(usage))
 	if code != 0 && code != 1 || !strings.HasPrefix(text, "usage: ceph-authtool ") {
@@ -212,22 +217,22 @@ type bootstrapRefused struct {
 	reasons []string
 }
 
-// with returns the refusal of MON name with the error of its start. A
-// start that ctx ended keeps the reasons but no category.
-func (r *bootstrapRefused) with(ctx context.Context, name string, err error) error {
+// with returns the refusal of daemon with the error of its start. A start
+// that ctx ended keeps the reasons but no category.
+func (r *bootstrapRefused) with(ctx context.Context, daemon string, err error) error {
 	text := fmt.Errorf("%s: %w", strings.Join(r.reasons, "; "), err)
 	if r.kind == nil || ctx.Err() != nil {
 		return text
 	}
-	return &OperationError{Kind: r.kind, Target: "mon." + name, Err: text}
+	return &OperationError{Kind: r.kind, Target: daemon, Err: text}
 }
 
 // withBootstrapRefusal returns err with the refusal that the bootstrap script
-// of mon, the container of MON name, printed and whether it printed one;
-// without one err is unchanged.
-func withBootstrapRefusal(ctx context.Context, name string, mon testcontainers.Container, err error) (bool, error) {
-	if refusal := bootstrapRefusal(ctx, mon); refusal != nil {
-		return true, refusal.with(ctx, name, err)
+// of ctr, the container of daemon (mon.a, osd.1), printed and whether it
+// printed one; without one err is unchanged.
+func withBootstrapRefusal(ctx context.Context, daemon string, ctr testcontainers.Container, err error) (bool, error) {
+	if refusal := bootstrapRefusal(ctx, ctr); refusal != nil {
+		return true, refusal.with(ctx, daemon, err)
 	}
 	return false, err
 }

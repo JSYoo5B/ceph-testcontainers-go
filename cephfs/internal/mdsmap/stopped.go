@@ -30,8 +30,13 @@ type StoppedState struct {
 	Registered map[string]bool
 }
 
-// errStoppedTarget refuses a map that still names the stopped daemon.
-var errStoppedTarget = errors.New("original stopped MDS name is still registered")
+var (
+	// errStoppedTarget refuses a map that still names the stopped daemon.
+	errStoppedTarget = errors.New("original stopped MDS name is still registered")
+	errStoppedPolicy = errors.New("original stopped MDS filesystem policy or settled ranks changed")
+	errStoppedMember = errors.New("stopped MDS target has unsettled or foreign assigned members")
+	errStoppedLaggy  = errors.New("owned MDS standby is laggy or has malformed laggy state")
+)
 
 // DecodeStopped strictly decodes one `fs dump` document and compares it
 // with want. It is a function of its arguments: it takes no lock, reads no
@@ -108,8 +113,11 @@ func checkStoppedMDSMembership(s seen, entry filesystemEntry, want StoppedExpect
 // configured policy and settled ranks, and returns the removal scope. Ranks
 // that an earlier reduction of max_mds retired stay listed as stopped.
 func stoppedMDSScope(id int64, m *mapFields, want StoppedExpectation) (*Scope, error) {
-	if !checkPolicy(id, m, want.Native, want.Pools.DataPools, want.ActiveMDS, want.StandbyMDS, want.StandbyReplay) || m.In == nil || m.Failed == nil || m.Damaged == nil || len(*m.Failed) != 0 || len(*m.Damaged) != 0 || !retiredRanksOnly(m) || len(*m.In) != *m.Max || len(*m.Up) != *m.Max {
-		return nil, errors.New("original stopped MDS filesystem policy or settled ranks changed")
+	if !policyComplete(m, want.Native) || !ranksListed(m) {
+		return nil, incomplete(errStoppedPolicy)
+	}
+	if !checkPolicy(id, m, want.Native, want.Pools.DataPools, want.ActiveMDS, want.StandbyMDS, want.StandbyReplay) || len(*m.Failed) != 0 || len(*m.Damaged) != 0 || !retiredRanksOnly(m) || len(*m.In) != *m.Max || len(*m.Up) != *m.Max {
+		return nil, errStoppedPolicy
 	}
 	scope := &Scope{DataPools: slices.Clone(*m.Data), Active: *m.Max, Standby: *m.Wanted, Joinable: *m.Flags.Joinable, Replay: *m.Flags.Replay, Protected: !want.Native.SingleFSOnly}
 	seenIn := map[int]bool{}
@@ -128,8 +136,11 @@ func stoppedMDSScope(id int64, m *mapFields, want StoppedExpectation) (*Scope, e
 // records them in active and registered.
 func collectStoppedMDSSurvivors(id int64, m *mapFields, scope *Scope, active map[int]string, registered map[string]bool) error {
 	for _, row := range *m.Info {
+		if string(row.Laggy) == "null" {
+			return incomplete(errStoppedMember)
+		}
 		if *row.Join != id || (*row.State != "up:active" && *row.State != "up:standby-replay") || len(row.Laggy) != 0 || registered[*row.Name] {
-			return errors.New("stopped MDS target has unsettled or foreign assigned members")
+			return errStoppedMember
 		}
 		registered[*row.Name] = true
 		if *row.State == "up:active" {
@@ -148,19 +159,19 @@ func collectStoppedMDSSurvivors(id int64, m *mapFields, scope *Scope, active map
 // standbys that can join the owned filesystem in registered.
 func collectStoppedMDSStandbys(s seen, standbys []Row, want StoppedExpectation, registered map[string]bool) error {
 	for _, row := range standbys {
-		switch admitRow(s, row, want.TargetName) {
+		switch admitStandby(s, row, want.TargetName) {
 		case faultNone:
 		case faultForbidden:
 			return errStoppedTarget
 		default:
 			return errors.New("stopped MDS global standby identity is present or malformed")
 		}
-		if *row.Rank != -1 || *row.State != "up:standby" {
-			return errors.New("stopped MDS global standby identity is present or malformed")
-		}
 		if *row.Join == want.Native.ID {
+			if string(row.Laggy) == "null" {
+				return incomplete(errStoppedLaggy)
+			}
 			if len(row.Laggy) != 0 {
-				return errors.New("owned MDS standby is laggy or has malformed laggy state")
+				return errStoppedLaggy
 			}
 			registered[*row.Name] = true
 		}

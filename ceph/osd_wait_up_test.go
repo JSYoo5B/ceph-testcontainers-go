@@ -8,6 +8,12 @@ import (
 	"time"
 )
 
+// waitUp is waitUpPending without the OSDs, which its error names.
+func (om osdMap) waitUp(ctx context.Context, ids []int) error {
+	_, err := om.waitUpPending(ctx, ids)
+	return err
+}
+
 func TestWaitUpEndsOnTheFirstMalformedDump(t *testing.T) {
 	for _, tc := range []struct {
 		name, dump string

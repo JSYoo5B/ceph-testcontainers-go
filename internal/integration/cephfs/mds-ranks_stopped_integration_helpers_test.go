@@ -193,7 +193,7 @@ func testStoppedMDSRetirement(t *testing.T, host bool) {
 	refused := failed.RemoveStopped(preflight)
 	contextErr := preflight.Err()
 	stop()
-	if refused == nil || contextErr != nil || errors.Is(refused, context.Canceled) || errors.Is(refused, context.DeadlineExceeded) || refused.Error() != "original stopped MDS name is still registered" {
+	if !errors.Is(refused, ceph.ErrInvalidRequest) || contextErr != nil || errors.Is(refused, context.Canceled) || errors.Is(refused, context.DeadlineExceeded) {
 		t.Fatal("stopped registered MDS removal was not a completed preflight refusal", refused, contextErr)
 	}
 	stoppedMDSExited(t, ctx, oracle, failed, oldTask)

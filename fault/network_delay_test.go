@@ -793,7 +793,7 @@ func (n *fakeNetem) script(helper *fakeNetemHelper, args []string) (supervised.R
 }
 
 // delayCluster is a bridge cluster whose OSD osd-0 is attached to tc-public.
-func delayCluster(netem *fakeNetem) (*delayTestCluster, *fakeNetemHelper) {
+func delayCluster(netem netemBackend) (*delayTestCluster, *fakeNetemHelper) {
 	osd := &fakeNetemHelper{id: "osd-0"}
 	cluster := newDelayTestCluster(netem, osd, false)
 	return cluster, osd

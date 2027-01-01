@@ -10,8 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 )
 
 // InconsistentObject is one object reported by the last deep scrub of a PG.
@@ -95,7 +93,8 @@ func (p PGID) String() string { return string(p) }
 // DeepScrubPG requests a native deep scrub of one PG and waits until the PG
 // reports a deep-scrub stamp newer than before the request. Inconsistencies
 // are reported, not repaired. An unavailable primary can delay completion
-// until the deadline. The noscrub and nodeep-scrub flags restrict scheduled
+// until the deadline; a removed pool, a PG that the pool no longer has and a
+// terminated cluster end the wait at once. The noscrub and nodeep-scrub flags restrict scheduled
 // scrubs but allow this explicit request.
 //
 // fault.InjectObjectDataError creates a damaged replica to observe with
@@ -112,7 +111,8 @@ func (c *Container) DeepScrubPG(ctx context.Context, pgid PGID) error {
 // newer deep-scrub stamp and has finished repairing; it returns an error if the
 // PG is still inconsistent then. Repair rewrites bad
 // replicas from an authoritative copy; it cannot recover an object without
-// one, and the wait then ends with the PG still inconsistent.
+// one, and the wait then ends with the PG still inconsistent. It ends at once
+// where DeepScrubPG does.
 //
 //purpose:condition,observation
 func (c *Container) RepairPG(ctx context.Context, pgid PGID) error {
@@ -142,29 +142,38 @@ func (c *Container) scrubPG(ctx context.Context, pgid PGID, operation string) (s
 		return "", err
 	}
 	var state string
-	err = clusterutil.Poll(ctx, func() (bool, error) {
-		if err := c.lockTopology(ctx); err != nil {
-			return false, err
-		}
-		defer c.mu.Unlock()
+	err = c.lockedPoll(ctx, func(ctx context.Context) (bool, error, error) {
 		stamp, current, err := c.pgScrubReport(ctx, pgid)
-		if err != nil {
-			return false, err
+		switch {
+		case errors.Is(err, errPGNotReported):
+			// The pool can have this PG, so the report is incomplete.
+			return false, err, nil
+		case errors.Is(err, ErrInvalidRequest):
+			return false, nil, err
+		case err != nil:
+			return false, err, nil
 		}
 		state = current
 		// Repair reports its deep scrub stamp before clearing the state.
 		states := strings.Split(current, "+")
-		return stamp.After(before) && !slices.Contains(states, "repair") && !slices.Contains(states, "scrubbing"), nil
+		return stamp.After(before) && !slices.Contains(states, "repair") && !slices.Contains(states, "scrubbing"), nil, nil
 	})
 	return state, err
 }
 
-// Caller holds c.mu. The PG's pool is resolved by its native ID each time.
+// errPGNotReported marks the refusal of a PG that the pool can have but the
+// manager's report lacks, as it can for a while after a manager failover.
+var errPGNotReported = errors.New("the report lacks a PG of the pool")
+
+// pgScrubReport reads the deep-scrub stamp and the state of pgid. It refuses
+// a PG without a pool, one beyond the pool's PG count, and, marked with
+// errPGNotReported, one that is not reported. The caller holds c.mu. The PG's
+// pool is resolved by its native ID each time.
 func (c *Container) pgScrubReport(ctx context.Context, pgid PGID) (time.Time, string, error) {
 	if err := c.poolPolicyReady(); err != nil {
 		return time.Time{}, "", err
 	}
-	poolID, _, _, err := parsePGID(string(pgid))
+	poolID, seed, _, err := parsePGID(string(pgid))
 	if err != nil {
 		return time.Time{}, "", err
 	}
@@ -172,10 +181,10 @@ func (c *Container) pgScrubReport(ctx context.Context, pgid PGID) (time.Time, st
 	if err != nil {
 		return time.Time{}, "", err
 	}
-	name := ""
+	name, count := "", 0
 	for _, pool := range pools {
 		if pool.ID == poolID {
-			name = pool.Name
+			name, count = pool.Name, pool.PGNum
 		}
 	}
 	if name == "" {
@@ -200,7 +209,11 @@ func (c *Container) pgScrubReport(ctx context.Context, pgid PGID) (time.Time, st
 		}
 		return stamp, pg.State, nil
 	}
-	return time.Time{}, "", invalid(fmt.Errorf("PG %s is not reported", pgid))
+	missing := invalid(fmt.Errorf("PG %s is not reported", pgid))
+	if int64(seed) < int64(count) {
+		missing = errors.Join(missing, errPGNotReported)
+	}
+	return time.Time{}, "", missing
 }
 
 func decodeInconsistentObjects(data []byte) ([]InconsistentObject, error) {

@@ -135,16 +135,16 @@ func monitorEndpoint(ctx context.Context, id, network string, use func(networkLi
 	}
 	docker, err := newMonitorAddressDocker(ctx)
 	if err != nil {
-		return nil, err
+		return nil, classifyDocker(ctx, err)
 	}
 	inspection, err := docker.ContainerInspect(ctx, id, mobycl.ContainerInspectOptions{})
 	if err != nil {
-		return nil, errors.Join(classifyDocker(ctx, err), docker.Close())
+		return nil, errors.Join(classifyDocker(ctx, err), classifyDocker(ctx, docker.Close()))
 	}
 	var endpoint *dockernetwork.EndpointSettings
 	if inspection.Container.NetworkSettings != nil {
 		endpoint = inspection.Container.NetworkSettings.Networks[network]
 	}
 	running := inspection.Container.State != nil && inspection.Container.State.Running
-	return endpoint, errors.Join(use(docker, running, endpoint), docker.Close())
+	return endpoint, errors.Join(use(docker, running, endpoint), classifyDocker(ctx, docker.Close()))
 }

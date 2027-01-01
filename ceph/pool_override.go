@@ -226,10 +226,12 @@ type replicationReset struct{ size, minimum int }
 //
 //purpose:condition
 func (p *Pool) OverrideReplication(ctx context.Context, size, minSize int) (*PoolPolicyOverrideHandle, error) {
-	if size < 1 || size > 10 || minSize < 1 || minSize > size {
-		return nil, invalidRequest("invalid pool replication")
-	}
-	a, err := p.lockOperation(ctx, poolAdmission{op: "Pool.OverrideReplication", state: true})
+	a, err := p.lockOperation(ctx, poolAdmission{op: "Pool.OverrideReplication", state: true, check: func(*Container) error {
+		if size < 1 || size > 10 || minSize < 1 || minSize > size {
+			return invalidRequest("invalid pool replication")
+		}
+		return nil
+	}})
 	if err != nil {
 		return nil, err
 	}
@@ -310,10 +312,8 @@ func (p *Pool) OverrideReplication(ctx context.Context, size, minSize int) (*Poo
 //
 //purpose:condition
 func (p *Pool) OverridePGCount(ctx context.Context, count int) (*PoolPolicyOverrideHandle, error) {
-	if err := validatePoolPGCount(count); err != nil {
-		return nil, err
-	}
-	a, err := p.lockOperation(ctx, poolAdmission{op: "Pool.OverridePGCount", state: true})
+	a, err := p.lockOperation(ctx, poolAdmission{op: "Pool.OverridePGCount", state: true,
+		check: func(*Container) error { return validatePoolPGCount(count) }})
 	if err != nil {
 		return nil, err
 	}
@@ -345,15 +345,16 @@ func (p *Pool) OverridePGCount(ctx context.Context, count int) (*PoolPolicyOverr
 //
 //purpose:condition
 func (p *Pool) OverridePlacement(ctx context.Context, placement PoolPlacement) (*PoolPolicyOverrideHandle, error) {
-	a, err := p.lockOperation(ctx, poolAdmission{op: "Pool.OverridePlacement", state: true})
+	var desired PoolPlacement
+	a, err := p.lockOperation(ctx, poolAdmission{op: "Pool.OverridePlacement", state: true,
+		check: func(c *Container) (err error) {
+			desired, err = normalizePoolPlacement(placement, clusterCRUSHRoot(c.settings))
+			return err
+		}})
 	if err != nil {
 		return nil, err
 	}
 	defer a.release()
-	desired, err := normalizePoolPlacement(placement, clusterCRUSHRoot(a.c.settings))
-	if err != nil {
-		return nil, err
-	}
 	pc := poolCatalog{a.c.conn()}
 	rules, err := pc.crushRules(a.ctx)
 	if err != nil {

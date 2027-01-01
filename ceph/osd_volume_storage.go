@@ -53,9 +53,9 @@ func (s *osdVolumeStorage) validate(v volume.Volume) error {
 func (s *osdVolumeStorage) create(ctx context.Context) (err error) {
 	docker, err := s.client(ctx)
 	if err != nil {
-		return err
+		return classifyDocker(ctx, err)
 	}
-	defer func() { err = errors.Join(err, docker.Close()) }()
+	defer func() { err = errors.Join(err, classifyDocker(ctx, docker.Close())) }()
 	labels := testcontainers.GenericLabels()
 	labels[osdVolumeOwnerLabel] = s.owner
 	result, err := docker.VolumeCreate(ctx, mobycl.VolumeCreateOptions{Name: s.name, Driver: "local", Labels: labels})
@@ -72,9 +72,9 @@ func (s *osdVolumeStorage) create(ctx context.Context) (err error) {
 func (s *osdVolumeStorage) inspect(ctx context.Context) (err error) {
 	docker, err := s.client(ctx)
 	if err != nil {
-		return err
+		return classifyDocker(ctx, err)
 	}
-	defer func() { err = errors.Join(err, docker.Close()) }()
+	defer func() { err = errors.Join(err, classifyDocker(ctx, docker.Close())) }()
 	result, err := docker.VolumeInspect(ctx, s.name, mobycl.VolumeInspectOptions{})
 	if err != nil {
 		return fmt.Errorf("inspect OSD volume: %w", classifyDocker(ctx, err))

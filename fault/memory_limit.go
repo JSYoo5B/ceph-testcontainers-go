@@ -19,7 +19,8 @@ import (
 // MemoryLimit selects positive byte limits for memory.high (reclaim and
 // throttling) and memory.max (a hard ceiling that can invoke cgroup OOM).
 // Zero leaves that control unchanged; at least one must be positive. Each
-// selected limit must be a multiple of 4096 bytes and below its current baseline.
+// selected limit must be below its current baseline and a multiple of the
+// engine kernel's page size (usually 4096).
 // Limits apply to all processes in the container, with no fixed failure time.
 type MemoryLimit struct {
 	HighBytes, MaxBytes uint64
@@ -58,8 +59,10 @@ type MemoryLimitStatus struct {
 }
 
 // MemoryLimitLease owns selected memory controls and its privileged helper. A
-// non-nil lease returned with an error must be restored, even if only
-// helper startup succeeded. The cluster also retains it for teardown.
+// non-nil lease returned with an error must be restored: the limit may be
+// set, a helper command may still run, or the helper could not be removed. A
+// limit refused before its change was sent returns no lease. The cluster also
+// retains a returned lease for teardown.
 type MemoryLimitLease struct {
 	cgroup   cgroupHelper
 	engine   memoryLimitEngine
@@ -99,6 +102,7 @@ func applyMemoryLimitInCluster(ctx context.Context, c *ceph.Container, ctr testc
 	if len(limit.values()) == 0 {
 		return nil, nshelper.InvalidRequest("a memory limit needs at least one positive limit")
 	}
+	// Every kernel page size is a multiple of 4096. The helper reports the real one.
 	if limit.HighBytes%4096 != 0 || limit.MaxBytes%4096 != 0 {
 		return nil, nshelper.InvalidRequest("memory limits must be multiples of 4096 bytes")
 	}
@@ -171,15 +175,26 @@ func applyMemoryLimit(ctx context.Context, target testcontainers.Container, limi
 		return nil, err
 	}
 	lease.request = memorylimit.Request{PID: lease.cgroup.generation.PID, Container: id}
-	if err := lease.cgroup.begin(ctx, before.Container.Config.Image); err != nil {
-		if lease.cgroup.helper == nil {
+	if err := lease.apply(ctx, before.Container.Config.Image, limit); err != nil {
+		gone, err := lease.cgroup.abandon(ctx, err)
+		if gone {
 			return nil, err
 		}
 		return lease, err
 	}
+	return lease, nil
+}
+
+// apply starts the helper, admits limit against the baseline and the kernel's
+// page size, and sends it.
+func (lease *MemoryLimitLease) apply(ctx context.Context, image string, limit MemoryLimit) error {
+	err := lease.cgroup.begin(ctx, image)
+	if err != nil {
+		return err
+	}
 	lease.baseline, err = lease.run(ctx, lease.request)
 	if err != nil {
-		return lease, err
+		return err
 	}
 	lease.request.Identity = &lease.baseline.Identity
 	lease.request.Swap = lease.baseline.Swap
@@ -188,16 +203,19 @@ func applyMemoryLimit(ctx context.Context, target testcontainers.Container, limi
 	lease.request.Applied = limit.values()
 	for key, value := range lease.request.Applied {
 		next, _ := strconv.ParseUint(value, 10, 64)
+		if page := lease.baseline.PageSize; next%page != 0 {
+			return nshelper.InvalidRequest("memory limit %s must be a multiple of the engine kernel's page size of %d bytes", key, page)
+		}
 		baseline := lease.baseline.Limits[key]
 		if baseline == "max" {
 			continue
 		}
 		old, parseErr := strconv.ParseUint(baseline, 10, 64)
 		if parseErr != nil || next >= old {
-			return lease, nshelper.InvalidRequest("memory limit %s must be below its finite baseline", key)
+			return nshelper.InvalidRequest("memory limit %s must be below its finite baseline", key)
 		}
 	}
-	return lease, lease.cgroup.send(ctx, func(ctx context.Context) error {
+	return lease.cgroup.send(ctx, func(ctx context.Context) error {
 		change := lease.request
 		change.Change = maps.Clone(change.Applied)
 		_, err := lease.run(ctx, change)

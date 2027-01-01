@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -13,6 +12,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/internal/gwbase"
 	"github.com/testcontainers/testcontainers-go"
 )
 
@@ -89,8 +89,6 @@ func (p TimingProfile) markers() map[string]string {
 	return markers
 }
 
-var timingVersionPattern = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z._-]+)?$`)
-
 // gatewayOptions injects the profile before caller customizers, and checks it
 // afterwards without executing any customizer twice. The startup script is
 // the sole consumer of the internal marker; ordinary callers cannot silently
@@ -109,7 +107,7 @@ func (p TimingProfile) gatewayOptions(base, opts []testcontainers.ContainerCusto
 	return append(all, testcontainers.CustomizeRequestOption(func(req *testcontainers.GenericContainerRequest) error {
 		for name, want := range p.markers() {
 			if req.Env[name] != want {
-				return errors.New("RGW timing profile startup marker must not be replaced by a customizer")
+				return servicehook.Invalid(errors.New("RGW timing profile startup marker must not be replaced by a customizer"))
 			}
 		}
 		return nil
@@ -130,18 +128,16 @@ func (p TimingProfile) verifyGateway(ctx context.Context, gateway *rgw.Gateway) 
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	if p.IncrementalSync {
-		version, err := servicehook.Command(ctx, gateway.Container, "radosgw", "--version")
+		release, err := gwbase.GatewayRelease(ctx, gwbase.Of(gateway).Cluster(), gateway.Container)
 		if err != nil {
 			return fmt.Errorf("read RGW timing binary version: %w", err)
 		}
-		words := strings.Fields(string(version))
-		if len(words) < 3 || words[0] != "ceph" || words[1] != "version" || !timingVersionPattern.MatchString(words[2]) {
+		if release == "" {
 			return errors.New("could not identify the RGW timing binary version")
 		}
-		if err := incrementalTimingRelease("rgw."+gateway.DaemonName, words[2]); err != nil {
+		if err := incrementalTimingRelease("rgw."+gateway.DaemonName, string(release)); err != nil {
 			return err
 		}
-
 	}
 	data, err := servicehook.Command(ctx, gateway.Container, "cat", "/proc/1/cmdline")
 	if err != nil {

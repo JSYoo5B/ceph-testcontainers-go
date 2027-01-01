@@ -520,6 +520,10 @@ type osdLifecycleDaemon struct {
 	afterStop             func()
 }
 
+func (daemon *osdLifecycleDaemon) Logs(context.Context) (io.ReadCloser, error) {
+	return io.NopCloser(strings.NewReader("")), nil
+}
+
 func (daemon *osdLifecycleDaemon) GetContainerID() string {
 	return fmt.Sprintf("osd-lifecycle-%d", daemon.id)
 }

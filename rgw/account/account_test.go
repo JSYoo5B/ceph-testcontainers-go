@@ -246,14 +246,21 @@ func TestAccountTextRulesKeepTheirVerdicts(t *testing.T) {
 	}
 }
 
-func TestCreateRefusesPreSquidBeforeAdminCommands(t *testing.T) {
+func TestCreateFollowsTheReleaseOfItsGateway(t *testing.T) {
 	for _, version := range []string{"17.2.8", "18.2.8"} {
 		g, f := newAccountTestGateway()
-		testhelper.TestSetCephVersion(g.Cluster, version)
+		g.Release = version
+		testhelper.TestSetCephVersion(g.Cluster, "19.2.8")
 		a, err := create(t.Context(), g.Core, Config{Name: "fixture"})
 		var refusal *ceph.OperationError
-		if a != nil || !errors.Is(err, ceph.ErrUnsupported) || !errors.As(err, &refusal) || refusal.Version != version || refusal.Target != "cluster" || refusal.Capability != "RGW accounts" || len(f.Calls) != 0 {
+		if a != nil || !errors.Is(err, ceph.ErrUnsupported) || !errors.As(err, &refusal) || refusal.Version != version || refusal.Target != "gateway default" || refusal.Capability != "RGW accounts" || len(f.Calls) != 0 {
 			t.Fatalf("Ceph %s: account=%v error=%v commands=%v", version, a, err, f.Calls)
 		}
+	}
+	g, _ := newAccountTestGateway()
+	g.Release = "19.2.8"
+	testhelper.TestSetCephVersion(g.Cluster, "18.2.8")
+	if _, err := create(t.Context(), g.Core, Config{Name: "fixture"}); err != nil || g.ReleaseReads != 1 {
+		t.Fatalf("a Squid gateway of a Reef cluster: %v after %d release reads", err, g.ReleaseReads)
 	}
 }

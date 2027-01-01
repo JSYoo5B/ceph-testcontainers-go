@@ -134,7 +134,7 @@ func TestOwnerStatesAreNamedOnlyByTheirConstructors(t *testing.T) {
 // featureClientBound is the state that Container.featureClient binds by
 // address. Each keeps its own field guard, which also holds for the feature
 // client's methods because they reach the state under the same field names.
-var featureClientBound = []string{"native", "runDir", "startup", "toolkit"}
+var featureClientBound = []string{"native", "toolkit"}
 
 // TestFeatureClientBindsEachStateOnce guards the feature client's
 // construction: Container.featureClient binds each state in

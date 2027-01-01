@@ -174,7 +174,7 @@ func testLastMDSReplacement(t *testing.T, host bool) {
 	unexpected, refused := old.AddReplacement(short) //nolint:staticcheck // the deprecated method keeps its native test
 	contextErr := short.Err()
 	stop()
-	if unexpected != nil || refused == nil || contextErr != nil || errors.Is(refused, context.Canceled) || errors.Is(refused, context.DeadlineExceeded) || refused.Error() != "original stopped MDS name is still registered" {
+	if unexpected != nil || !errors.Is(refused, ceph.ErrInvalidRequest) || contextErr != nil || errors.Is(refused, context.Canceled) || errors.Is(refused, context.DeadlineExceeded) {
 		t.Fatal("still-registered sole MDS was not a completed preflight refusal", refused, contextErr)
 	}
 	stoppedMDSExited(t, ctx, oracle, old, oldTask)

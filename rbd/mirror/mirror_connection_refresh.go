@@ -17,7 +17,11 @@ import (
 // daemon, including stopped daemons but excluding terminated ones. Only the global mon_host entry changes.
 // It preserves their private configuration, credentials, identities and process
 // state. It never starts or restarts them.
-// Original pool and default/selected namespace policies must still match.
+// Original pool and default/selected namespace policies must still match. A
+// changed pool, policy or site is refused before any file is copied, with an
+// error that matches ceph.ErrInvalidRequest and IsObservationGuard. The same
+// check runs again after the copies, so a change during the refresh returns
+// that error although files were updated.
 //
 // This changes local files only. After refreshing the files, call RebootstrapPeer
 // explicitly to refresh the destination peer's remote source mon_host/key
@@ -115,10 +119,10 @@ func (p *rbdMirrorPair) checkMonitorRefreshIdentities(ctx context.Context) error
 			return fmt.Errorf("inspect RBD mirror cluster toolkit handle: %w", err)
 		}
 		if control == nil {
-			return errors.New("RBD mirror cluster toolkit container is unavailable")
+			return servicehook.Invalid(errors.New("RBD mirror cluster toolkit container is unavailable"))
 		}
 		sites[i].client, sites[i].legacy = control, p.legacyCluster(cluster)
 	}
-	_, err := rbdObservedRead.checkSites(ctx, p.config.Pool, sites, "RBD mirror UUID, scope, remote mapping or site identity changed; refusing monitor refresh")
+	_, err := rbdRefreshRead.checkSites(ctx, p.config.Pool, sites, "RBD mirror UUID, scope, remote mapping or site identity changed; refusing monitor refresh")
 	return err
 }

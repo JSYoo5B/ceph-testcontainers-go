@@ -369,24 +369,13 @@ func (mirror *Container) waitForDaemonRegistrations(ctx context.Context, count i
 				err = fmt.Errorf("native registered daemons=%d want=%d", registered, count)
 			}
 		}
-		lastErr = retainCephFSWaitObservation(waitCtx, lastErr, err)
+		lastErr = multicluster.RetainWaitQueryCause(waitCtx, lastErr, err)
 		select {
 		case <-waitCtx.Done():
-			return fmt.Errorf("wait for initial CephFS mirror daemon registrations (last observation: %v): %w", lastErr, waitCtx.Err())
+			return fmt.Errorf("wait for initial CephFS mirror daemon registrations (last observation: %w): %w", multicluster.EndedCause{Ended: waitCtx.Err(), Err: lastErr}, waitCtx.Err())
 		case <-time.After(500 * time.Millisecond):
 		}
 	}
-}
-
-// retainCephFSWaitObservation returns what a wait reports as its last
-// observation after an attempt failed with current. An attempt during which
-// ctx ended can fail only because its query was interrupted, so the failure
-// of the attempt before it is kept in front.
-func retainCephFSWaitObservation(ctx context.Context, previous, current error) error {
-	if ctx.Err() == nil || previous == nil {
-		return current
-	}
-	return fmt.Errorf("%w; then %w", previous, current)
 }
 
 func cephFSMirrorOwnedInstanceIDs(data []byte, sourceID string) (map[string]bool, error) {
@@ -817,11 +806,11 @@ func waitForCephFSManagerCandidates(ctx context.Context, interval time.Duration,
 	lastErr := errors.New("manager map has not been observed")
 	for {
 		if err := ctx.Err(); err != nil {
-			return nil, fmt.Errorf("wait for a running owned active source Ceph manager (last observation: %v): %w", lastErr, err)
+			return nil, fmt.Errorf("wait for a running owned active source Ceph manager (last observation: %w): %w", multicluster.EndedCause{Ended: err, Err: lastErr}, err)
 		}
 		status, managers, err := observe(ctx)
 		if err != nil {
-			lastErr = retainCephFSWaitObservation(ctx, lastErr, fmt.Errorf("inspect source Ceph manager map: %w", err))
+			lastErr = multicluster.RetainWaitQueryCause(ctx, lastErr, fmt.Errorf("inspect source Ceph manager map: %w", err))
 		} else {
 			ids, err := selectCephFSManagerCandidates(status, managers)
 			if err == nil {
@@ -834,7 +823,7 @@ func waitForCephFSManagerCandidates(ctx context.Context, interval time.Duration,
 		}
 		select {
 		case <-ctx.Done():
-			return nil, fmt.Errorf("wait for a running owned active source Ceph manager (last observation: %v): %w", lastErr, ctx.Err())
+			return nil, fmt.Errorf("wait for a running owned active source Ceph manager (last observation: %w): %w", multicluster.EndedCause{Ended: ctx.Err(), Err: lastErr}, ctx.Err())
 		case <-ticker.C:
 		}
 	}

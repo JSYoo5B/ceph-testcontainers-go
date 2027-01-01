@@ -98,7 +98,7 @@ func (s *startupIdentity) removeLabeledContainers(ctx context.Context, retainedA
 			continue
 		}
 		if _, err := docker.ContainerRemove(ctx, ctr.ID, mobycl.ContainerRemoveOptions{Force: true, RemoveVolumes: true}); !onlyMissingHostResource(err) {
-			errs = append(errs, fmt.Errorf("remove container %.12s of the cluster: %w", ctr.ID, err))
+			errs = append(errs, fmt.Errorf("remove container %.12s of the cluster: %w", ctr.ID, classifyDispatched(ctx, err)))
 		}
 	}
 	return errors.Join(errs...)

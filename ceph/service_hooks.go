@@ -49,6 +49,9 @@ func (serviceHooks) BoundedClientCommand(ctx context.Context, c *Container, limi
 	if err != nil {
 		return nil, err
 	}
+	if err := admitControl(ctx, target); err != nil {
+		return nil, err
+	}
 	label := args[0]
 	report, err := c.invokeNative(ctx, target, "", label, nil, func(runCtx context.Context) (supervised.Report, error) {
 		return supervised.Run(runCtx, target, label, c.settings.startupTimeout, limit, limit, args...)

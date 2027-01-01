@@ -26,7 +26,7 @@ func (pc poolCatalog) reportedPGs(ctx context.Context, pool PoolState) (int, err
 	if err != nil {
 		return 0, err
 	}
-	_, pgs, err := decodePoolPGReports(data, pool.ID)
+	_, pgs, err := readPGReports(data, pool.ID, nil)
 	if err != nil {
 		return 0, errors.New("decode native pool PG reports")
 	}

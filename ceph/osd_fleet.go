@@ -174,18 +174,24 @@ func (c *Container) AddOSD(ctx context.Context, configs ...OSDOptions) (*OSDCont
 	if err != nil {
 		return launch.osd, err
 	}
-	return launch.osd, c.osdFleet().bringUpOSD(ctx, launch)
+	return launch.osd, c.osdFleet().bringUpOSD(ctx, launch, nil)
 }
 
 // bringUpOSD starts a registered OSD, waits until the OSDMap shows it up and
-// in, and assigns its device class. The OSD stays owned when a step fails.
+// in, and assigns its device class. A nonnil confirm checks the OSD that is up
+// before anything changes it. The OSD stays owned when a step fails.
 // The caller holds c.mu.
-func (f osdFleet) bringUpOSD(ctx context.Context, launch osdLaunch) error {
+func (f osdFleet) bringUpOSD(ctx context.Context, launch osdLaunch, confirm func(context.Context) error) error {
 	if err := f.startOSD(ctx, launch); err != nil {
 		return err
 	}
 	if pending, err := (osdMap{f.conn}).waitUpPending(ctx, []int{launch.osd.ID}); err != nil {
 		return withStartupContext(ctx, "readiness", err, osdStartupTargets([]osdLaunch{launch}, pending)...)
+	}
+	if confirm != nil {
+		if err := confirm(ctx); err != nil {
+			return err
+		}
 	}
 	if err := (osdMap{f.conn}).assignDeviceClass(ctx, launch.osd); err != nil {
 		return err
@@ -383,7 +389,9 @@ func (f osdFleet) startOSD(ctx context.Context, launch osdLaunch) error {
 		launch.osd.Container = ctr
 	}
 	if err != nil {
-		return withStartupContext(ctx, "", fmt.Errorf("run ceph osd.%d: %w", launch.osd.ID, err), startupTarget{fmt.Sprintf("osd.%d", launch.osd.ID), ctr})
+		name := fmt.Sprintf("osd.%d", launch.osd.ID)
+		_, err = withBootstrapRefusal(ctx, name, ctr, err)
+		return withStartupContext(ctx, "", fmt.Errorf("run ceph %s: %w", name, err), startupTarget{name, ctr})
 	}
 	return nil
 }
@@ -637,17 +645,10 @@ func (f osdFleet) waitOSDRemoval(ctx context.Context, id int, drain bool) error 
 	}
 }
 
-// waitUp waits until every OSD of ids is up and in. A failed osd dump is
-// retried; a dump that the policy decoder refuses ends the wait at once. Its
-// error names the OSDs that were not up and in.
-func (om osdMap) waitUp(ctx context.Context, ids []int) error {
-	_, err := om.waitUpPending(ctx, ids)
-	return err
-}
-
-// waitUpPending is waitUp that also returns, with an error, the OSDs of ids
-// that the last dump did not show up and in: all of them when no dump was
-// read.
+// waitUpPending waits until every OSD of ids is up and in. A failed osd dump
+// is retried; a dump that the policy decoder refuses ends the wait at once.
+// With an error, which names them, it returns the OSDs of ids that the last
+// dump did not show up and in: all of them when no dump was read.
 func (om osdMap) waitUpPending(ctx context.Context, ids []int) ([]int, error) {
 	pending := slices.Clone(ids)
 	pollCtx, stop := context.WithCancel(ctx)

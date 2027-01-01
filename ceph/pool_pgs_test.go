@@ -642,6 +642,14 @@ func TestPoolPGsRejectsMalformedPoolPolicySnapshotsWithoutLeakingValues(t *testi
 	}
 }
 
+func TestPoolPGsNamesItsReportLimit(t *testing.T) {
+	cluster, ctr := newPoolPGFixture()
+	ctr.outputs[2] = `{"future":"` + strings.Repeat("x", 4<<20) + `","pg_ready":true,"pg_stats":[]}`
+	if err := assertPoolPGFailure(t, cluster, t.Context()); !strings.Contains(err.Error(), "4 MiB") {
+		t.Fatalf("the refusal does not name its limit: %v", err)
+	}
+}
+
 func TestPoolPGsBoundsNativeJSONSizeAndNesting(t *testing.T) {
 	tooLarge := `{"future":"` + strings.Repeat("x", 4<<20) + `","pg_ready":true,"pg_stats":[]}`
 	tooDeep := `{"future":` + strings.Repeat("[", 257) + `0` + strings.Repeat("]", 257) + `,"pg_ready":true,"pg_stats":[]}`

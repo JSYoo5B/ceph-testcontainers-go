@@ -413,10 +413,10 @@ func TestRBDImageWatchConfigAndUnstartedRefusals(t *testing.T) {
 	}
 	var nilMirror *Container
 	var nilView *Namespace
-	if w, err := nilMirror.WatchImage(t.Context(), ceph.WatchConfig{}, "volume"); w != nil || err == nil {
+	if w, err := nilMirror.WatchImage(t.Context(), ceph.WatchConfig{}, "volume"); w != nil || !errors.Is(err, ceph.ErrInvalidRequest) {
 		t.Fatal("a nil mirror is not refused")
 	}
-	if w, err := nilView.WatchImage(t.Context(), ceph.WatchConfig{}, "volume"); w != nil || err == nil {
+	if w, err := nilView.WatchImage(t.Context(), ceph.WatchConfig{}, "volume"); w != nil || !errors.Is(err, ceph.ErrInvalidRequest) {
 		t.Fatal("a nil namespace is not refused")
 	}
 	var zero *ImageWatch

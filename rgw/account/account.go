@@ -136,8 +136,8 @@ func normalizeConfig(config Config) (Config, error) {
 // operation deadline, with at least ten seconds for readback. Inspect uncertain
 // results through Gateway.Admin or terminate the disposable cluster; do not migrate
 // users into them or blindly delete an identity whose creation was not
-// confirmed. Before Ceph 19, Create returns ceph.ErrUnsupported before
-// running any native command.
+// confirmed. Through a gateway before Ceph 19, Create returns
+// ceph.ErrUnsupported, with the gateway and its release, and creates nothing.
 //
 //purpose:construction,handoff
 func Create(ctx context.Context, g *rgw.Gateway, config Config) (*Account, error) {
@@ -163,12 +163,12 @@ func create(ctx context.Context, g *gwbase.Core, config Config) (*gwbase.Account
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if servicehook.CephBefore(g.Cluster(), 19) {
-		facts, err := ceph.FactsOf(g.Cluster())
-		if err != nil {
-			return nil, err
-		}
-		return nil, &ceph.OperationError{Kind: ceph.ErrUnsupported, Target: "cluster", Version: facts.CephVersion, Capability: "RGW accounts", Err: errors.New("RGW accounts require Ceph 19 or later")}
+	release, err := g.Release(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if release.Before(19) {
+		return nil, g.Lacks(ceph.ErrUnsupported, release, "RGW accounts", errors.New("RGW accounts require Ceph 19 or later"))
 	}
 	scope, err := g.RuntimeScope(ctx)
 	if err != nil {

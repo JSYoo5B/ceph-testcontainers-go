@@ -427,7 +427,7 @@ func (c *Container) startMonitorStore(ctx context.Context, name, image string, g
 			if err != nil {
 				return nil, false, err
 			}
-			store.ClassifyConfirmation = classifyDispatched
+			store.ClassifyRead, store.ClassifyDispatched = classifyDocker, classifyDispatched
 			if err := store.Create(ctx); err != nil {
 				return nil, false, err
 			}

@@ -156,3 +156,12 @@ func TestNilFilesystemAndMDSMethodsAreInvalidRequests(t *testing.T) {
 		t.Fatalf("RemoveStopped of a zero MDS: %v", err)
 	}
 }
+
+// A stopped MDS that the native map still names is refused in its current
+// state, before its container is removed.
+func TestRemoveStoppedOnARegisteredMDSIsAnInvalidRequest(t *testing.T) {
+	err := cephfs.StoppedMDSForTest(t).RemoveStopped(t.Context())
+	if !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "still registered") {
+		t.Fatalf("RemoveStopped on a registered MDS: %v", err)
+	}
+}

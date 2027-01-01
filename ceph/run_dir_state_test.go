@@ -78,11 +78,9 @@ var runDirMethods = map[string][]string{
 var runDirCallers = map[string]stateCaller{
 	"newCluster":             {"init", []string{"create"}},
 	"firstMonitorOptions":    {"free", []string{"mounts"}},
-	"startedContainer":       {"free", []string{"mounts"}},
-	"startAdminCLI":          {"free", []string{"mounts"}},
-	"ensureControlPlane":     {"free", []string{"mounts"}},
+	"adminCLIOptions":        {"free", []string{"mounts"}},
 	"monitorJoinOptions":     {"free", []string{"mounts"}},
-	"startManager":           {"free", []string{"mounts"}},
+	"managerOptions":         {"free", []string{"mounts"}},
 	"clearAdminSocket":       {"free", []string{"published"}},
 	"clearStaleOSDSocket":    {"free", []string{"published"}},
 	"newOSDLaunchRecipe":     {"free", []string{"volumeName"}},

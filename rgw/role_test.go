@@ -2,6 +2,7 @@ package rgw
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -47,6 +48,9 @@ type roleTestContainer struct {
 	hidden bool
 	ids    int
 	mutate func(string, *testRole)
+	// release is the gateway's own release, 20.2.6 when empty.
+	release      string
+	releaseReads int
 }
 
 func (ctr *roleTestContainer) GetContainerID() string { return "gateway" }
@@ -82,6 +86,10 @@ func (ctr *roleTestContainer) document(role *testRole) []byte {
 func (ctr *roleTestContainer) Exec(_ context.Context, args []string, _ ...tcexec.ProcessOption) (int, io.Reader, error) {
 	if gwtest.IsCancel(args) {
 		return 0, nil, nil
+	}
+	if slices.Equal(args, []string{"radosgw", "--version"}) {
+		ctr.releaseReads++
+		return 0, gwtest.VersionReply(cmp.Or(ctr.release, "20.2.6")), nil
 	}
 	original, args := args, gwtest.Argv(args)
 	ctr.calls = append(ctr.calls, slices.Clone(args))
@@ -255,12 +263,13 @@ func TestRoleCreationBindsTheNativeRoleAndRemovesOnlyIt(t *testing.T) {
 	}
 }
 
-// On Quincy before 17.2.6 role get never reports permission policies; the
-// fixture reads them with role-policy list and get.
+// A Quincy gateway before 17.2.6 never reports permission policies in role
+// get, in a cluster of any release; the fixture reads them with role-policy
+// list and get.
 func TestRolePoliciesThatRoleGetOmits(t *testing.T) {
 	gateway, ctr := newRoleTestGateway()
-	testhelper.TestSetCephVersion(gateway.base().Cluster(), "17.2.5")
-	ctr.hidden = true
+	testhelper.TestSetCephVersion(gateway.base().Cluster(), "18.2.8")
+	ctr.release, ctr.hidden = "17.2.5", true
 	role, err := gateway.CreateRole(t.Context(), testRoleConfig())
 	if err != nil {
 		t.Fatal(err)
@@ -280,6 +289,20 @@ func TestRolePoliciesThatRoleGetOmits(t *testing.T) {
 	}
 	if err := role.Remove(t.Context()); err != nil || len(ctr.roles) != 0 || ctr.count("role-policy delete") != 2 {
 		t.Fatalf("Remove: %v after %d policy deletions", err, ctr.count("role-policy delete"))
+	}
+}
+
+// From Reef on a role without the member has no permission policies.
+func TestRoleWithoutPoliciesOnAReefGatewayOfAQuincyCluster(t *testing.T) {
+	gateway, ctr := newRoleTestGateway()
+	testhelper.TestSetCephVersion(gateway.base().Cluster(), "17.2.5")
+	ctr.release = "18.2.8"
+	role, err := gateway.CreateRole(t.Context(), RoleConfig{Name: "reader", TrustPolicy: testTrust})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := role.Remove(t.Context()); err != nil || ctr.count("role-policy list") != 0 || ctr.releaseReads != 1 {
+		t.Fatalf("Remove: %v after %d policy listings and %d release reads", err, ctr.count("role-policy list"), ctr.releaseReads)
 	}
 }
 

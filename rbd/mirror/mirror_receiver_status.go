@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/rbdobservation"
 	"github.com/moby/moby/api/types/container"
 	"github.com/testcontainers/testcontainers-go"
@@ -109,7 +110,10 @@ func (m *Container) ReceiverStatus(ctx context.Context, expectedDaemons ...strin
 // on its first admitted observation; same-name replacement is never adopted.
 // Same-container Stop/Start may produce a new native instance. Polls release
 // the fixture lock. Cancellation returns the last useful report, with Ready
-// cleared, and only canonical context causes in the secret-safe error chain.
+// cleared. The error's text names the operation and the site of the last failed
+// read; its secret-safe chain keeps only the context causes and the error
+// category. A read that only the end of ctx cut does not replace an earlier
+// failure.
 //
 // With zero daemons it waits until ctx ends.
 //
@@ -125,6 +129,17 @@ func (m *Container) WaitReceiverReady(ctx context.Context, expectedDaemons ...st
 	})
 }
 
+// rbdReceiverWaitEnded reports a wait that ended, its context's error, with the
+// last failed reads. Their causes keep only their classification, and the only
+// context error is the one that ended the wait.
+func rbdReceiverWaitEnded(ctx context.Context, ended, lastErr error) error {
+	err := rbdReceiverQuery(ctx, "wait RBD receiver readiness", multicluster.JoinEnded(ended, lastErr)).(*rbdReceiverObservationError)
+	if reads := failedRBDReads(lastErr); reads != "" {
+		err.message += "; last failed read: " + reads
+	}
+	return err
+}
+
 func waitRBDReceiverReady(ctx context.Context, interval time.Duration, observe func(context.Context, *rbdReceiverWitness) (ReceiverStatus, *rbdReceiverWitness, error)) (ReceiverStatus, error) {
 	var last ReceiverStatus
 	var witness *rbdReceiverWitness
@@ -132,7 +147,7 @@ func waitRBDReceiverReady(ctx context.Context, interval time.Duration, observe f
 	for {
 		if err := ctx.Err(); err != nil {
 			last.Ready = false
-			return last, rbdReceiverQuery(ctx, "wait RBD receiver readiness", errors.Join(err, lastErr))
+			return last, rbdReceiverWaitEnded(ctx, err, lastErr)
 		}
 		current, captured, err := observe(ctx, witness)
 		if witness == nil && captured != nil {
@@ -144,10 +159,10 @@ func waitRBDReceiverReady(ctx context.Context, interval time.Duration, observe f
 		if err != nil {
 			last.Ready = false
 		}
-		lastErr = err
+		lastErr = multicluster.RetainWaitQueryCause(ctx, lastErr, err)
 		if err := ctx.Err(); err != nil {
 			last.Ready = false
-			return last, rbdReceiverQuery(ctx, "wait RBD receiver readiness", errors.Join(err, lastErr))
+			return last, rbdReceiverWaitEnded(ctx, err, lastErr)
 		}
 		if rbdReceiverPermanent(err) {
 			return last, err
@@ -158,7 +173,7 @@ func waitRBDReceiverReady(ctx context.Context, interval time.Duration, observe f
 		select {
 		case <-ctx.Done():
 			last.Ready = false
-			return last, rbdReceiverQuery(ctx, "wait RBD receiver readiness", errors.Join(ctx.Err(), lastErr))
+			return last, rbdReceiverWaitEnded(ctx, ctx.Err(), lastErr)
 		case <-time.After(interval):
 		}
 	}
@@ -275,7 +290,7 @@ func (m *Container) receiverStatus(ctx context.Context, names []string, previous
 func (m *Container) receiverStatusForScope(ctx context.Context, scope *rbdReceiverScope, names []string, previous *rbdReceiverWitness) (_ ReceiverStatus, _ *rbdReceiverWitness, observationErr error) {
 	var result ReceiverStatus
 	if m == nil {
-		return result, previous, rbdReceiverGuard("RBD receiver fixture is unavailable")
+		return result, previous, rbdReceiverRefusal("RBD receiver fixture is unavailable")
 	}
 	observation := rbdobservation.Begin(ctx, "receiver")
 	var cancel context.CancelFunc = func() {}
@@ -324,7 +339,7 @@ func (m *Container) receiverStatusForScope(ctx context.Context, scope *rbdReceiv
 				result.DaemonProblems[name] = observation.problem
 			}
 			if err != nil {
-				failures = append(failures, err)
+				failures = append(failures, atRBDSite("daemon "+name, err))
 				var classified *rbdReceiverObservationError
 				if errors.As(err, &classified) && classified.permanent {
 					return result, w, errors.Join(failures...)

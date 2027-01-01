@@ -168,6 +168,13 @@ gateway container when the test depends on it. The integration tests run a
 20.2.6 realm with a 21.2.2 secondary gateway in bridge mode; other mixed pairs
 are not covered.
 
+The module follows the release of the program that does the work. The release
+of a zone's gateway decides whether `CreatePipe` accepts `DestinationOwner` or
+an account root user, and a refusal reports it as `Version`. The release of the
+administration client decides the forms of `radosgw-admin` commands and their
+output. Each release is read once per container, when an operation first needs
+it, so the gateways that such a pipe needs must be running.
+
 ## Replacing a gateway
 
 `ReplaceGateway` replaces the gateway of one zone and keeps the realm as it is,
@@ -366,7 +373,7 @@ period. `IncrementalSync` and `SyncLeasePeriod` are independent.
   reliable effect, and S3 `PutBucketReplication` rejects account-owned requests
   with `NotImplemented`. IAM non-root principals and cross-account or
   cross-tenant principal translation are refused by the helpers.
-  When a selected destination runs Ceph before 19, `CreatePipe` refuses
+  When the gateway of a selected destination runs Ceph before 19, `CreatePipe` refuses
   `DestinationOwner` with `ceph.ErrUnsupported` before creating the pipe.
   Those gateways change the replica owner but retain the source ACL grants.
   Omitting `DestinationOwner` preserves the source ACL and owner.
@@ -375,7 +382,7 @@ period. `IncrementalSync` and `SyncLeasePeriod` are independent.
   For official 19.2.6 images, select [`ceph_bug_79803`](bug-compatibility.md#ceph_bug_79803) to start a secondary zone and [`ceph_bug_74579`](bug-compatibility.md#ceph_bug_74579) to forward bucket creates.
   Squid checks ACL grants by user ID only. Grants to the account ID leave
   each source fetch failing with EPERM, so `CreatePipe` refuses a user-mode
-  pipe for an account root user with `ceph.ErrUnsupported`.
+  pipe for an account root user with `ceph.ErrUnsupported` while the gateway of any zone runs Squid.
 - On Quincy and Reef builds that hold a shard mutex across a yield during FIFO initialization,
   select [`ceph_bug_63373`](bug-compatibility.md#ceph_bug_63373) to keep concurrent data log reads from blocking every Beast worker.
 - Out of scope: automatic failover, request routing between zones, recovery

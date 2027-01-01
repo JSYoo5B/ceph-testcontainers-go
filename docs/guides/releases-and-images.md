@@ -170,6 +170,10 @@ patched and stripped images are classified by their capabilities.
 - The CephFS snapshot path reader selects its source from the active
   MGR's command list. A client image without Python 3 cannot run the
   fallback (`ceph.ErrImageCapability`).
+- The CephFS packages follow a MON or MGR that was replaced with another
+  release. The command list and the snapshot schedule letters are those of the
+  MGR that is active at the call, and `cephfs.Start` uses the release of the
+  oldest MON in quorum. `CephVersion` keeps the release of the startup.
 
 Inspect `Target`, `Version` and `Capability` on `*ceph.OperationError`.
 Assert the expected refusal instead of skipping on the version string. See
@@ -221,9 +225,9 @@ lists every known difference and what you can observe.
 | RBD namespace mapping | `Config.SourceNamespace` and `DestinationNamespace` may differ. | Squid lacks remote namespace mapping in `rbd-mirror`, `cls_rbd` and `librbd`, and its `rbd` has no `--remote-namespace`, so only namespaces with the same name can be mirrored. | `rbdmirror.Run` returns `ceph.ErrUnsupported`, naming the side whose `rbd` lacks the option, before changing anything when the names differ. |
 | RBD mirror UUID | `rbd mirror pool info` prints `mirror_uuid` and `remote_namespace`. | Neither field is printed. The fixture reads the UUID from the pool's `rbd_mirroring` object and uses the same namespace name as the remote namespace. | None for the typed API. Your own parsing of `rbd mirror pool info` must tolerate the missing fields. |
 | RBD receiver status | The rbd-mirror admin socket's `rbd mirror status` reports `namespace_replayers` with local and remote namespace names. | The default namespace's `image_replayers` sit in the pool entry and named namespaces appear by name only under `namespaces`. | None. `rbdmirror.Container.ReceiverStatus` and `WaitReceiverReady` normalize both forms. |
-| RGW sync pipe records | A system-mode pipe has no `user` in its `params`. | Squid records `"user": ""`. | None. Pipe readback accepts the empty value on Squid. |
-| RGW account root as user-mode pipe principal | Objects replicate between buckets owned by the same account. | Squid checks ACL grants by user ID only. Grants to the account ID leave each source fetch failing with EPERM. Ordinary-user user-mode pipes work. | `multisite.SyncGroup.CreatePipe` returns `ceph.ErrUnsupported`, naming the Squid zone, before changing anything when any zone runs Ceph 19. |
-| RGW user-scope rate limit | A user's policy throttles every request that the user's S3 keys sign. | The gateway stores and reports the policy but never applies it to a request signed with the user's S3 key: the authenticated request user carries no stored user attributes, where the policy lives. A bucket's policy is applied. | `rgw.User.OverrideRateLimit` with `rgw.RateLimitScope{}` returns `ceph.ErrUnsupported`, naming the release, before changing anything when the cluster runs Ceph 19. The bucket scope works on both. |
+| RGW sync pipe records | A system-mode pipe has no `user` in its `params`. | The Squid `radosgw-admin` of the administration client records `"user": ""`. | None. Pipe readback accepts the empty value on Squid. |
+| RGW account root as user-mode pipe principal | Objects replicate between buckets owned by the same account. | Squid checks ACL grants by user ID only. Grants to the account ID leave each source fetch failing with EPERM. Ordinary-user user-mode pipes work. | `multisite.SyncGroup.CreatePipe` returns `ceph.ErrUnsupported`, naming the Squid zone, before changing anything when the gateway of any zone runs Ceph 19. |
+| RGW user-scope rate limit | A user's policy throttles every request that the user's S3 keys sign. | The gateway stores and reports the policy but never applies it to a request signed with the user's S3 key: the authenticated request user carries no stored user attributes, where the policy lives. A bucket's policy is applied. | `rgw.User.OverrideRateLimit` with `rgw.RateLimitScope{}` returns `ceph.ErrUnsupported`, naming the gateway and its release, before changing anything when the gateway runs Ceph 19, whatever the cluster runs. The bucket scope works on both. |
 | RGW bucket sync status | `radosgw-admin bucket sync status --format json` prints JSON. | Squid ignores `--format json` and prints text. | None for `BucketSyncStatus` and `WaitBucketSyncReady`, which parse the text into the same structure and fail on unknown lines. Your own calls get text. |
 
 ### Differences you may hit in your own native checks
@@ -606,8 +610,10 @@ The daemon upgrade leaves the control CLI and toolkit on Squid until
 `AdoptAdminKeyring` replaces them with the supplied images.
 `ClusterFacts.CephVersion` and default images still describe the source
 release even after adoption. Operations that select command forms from
-startup facts continue to use Squid forms. The test covers only this
-release pair in the forward direction.
+startup facts continue to use Squid forms. RGW operations use the release of
+the gateway or administration client that runs them, and the
+[CephFS packages](#detecting-the-release-at-run-time) ask the running MONs and
+MGR. The test covers only this release pair in the forward direction.
 
 ### Other release pairs
 

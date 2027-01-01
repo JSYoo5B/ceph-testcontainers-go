@@ -73,14 +73,15 @@ func TestCephFSOriginalFilesystemIdentityDiagnostics(t *testing.T) {
 		dest      string
 		destErr   error
 		want      string // "" means the check accepts
+		refused   bool   // a complete report of another identity
 		query     bool
 		reads     []string
 	}{
 		{name: "match", source: good["source"], dest: good["destination"], reads: []string{"source", "destination"}},
-		{name: "source id", source: `{"id":3,"mdsmap":{"metadata_pool":7}}`, dest: good["destination"], want: "mismatch", reads: []string{"source"}},
-		{name: "source pool", source: `{"id":1,"mdsmap":{"metadata_pool":8}}`, dest: good["destination"], want: "mismatch", reads: []string{"source"}},
-		{name: "destination id", source: good["source"], dest: `{"id":1,"mdsmap":{"metadata_pool":9}}`, want: "mismatch", reads: []string{"source", "destination"}},
-		{name: "destination pool", source: good["source"], dest: `{"id":2,"mdsmap":{"metadata_pool":7}}`, want: "mismatch", reads: []string{"source", "destination"}},
+		{name: "source id", source: `{"id":3,"mdsmap":{"metadata_pool":7}}`, dest: good["destination"], want: "mismatch", refused: true, reads: []string{"source"}},
+		{name: "source pool", source: `{"id":1,"mdsmap":{"metadata_pool":8}}`, dest: good["destination"], want: "mismatch", refused: true, reads: []string{"source"}},
+		{name: "destination id", source: good["source"], dest: `{"id":1,"mdsmap":{"metadata_pool":9}}`, want: "mismatch", refused: true, reads: []string{"source", "destination"}},
+		{name: "destination pool", source: good["source"], dest: `{"id":2,"mdsmap":{"metadata_pool":7}}`, want: "mismatch", refused: true, reads: []string{"source", "destination"}},
 		{name: "source empty object", source: `{}`, dest: good["destination"], want: "mismatch", reads: []string{"source"}},
 		{name: "source missing mdsmap", source: `{"id":1}`, dest: good["destination"], want: "mismatch", reads: []string{"source"}},
 		{name: "source null mdsmap", source: `{"id":1,"mdsmap":null}`, dest: good["destination"], want: "mismatch", reads: []string{"source"}},
@@ -113,8 +114,8 @@ func TestCephFSOriginalFilesystemIdentityDiagnostics(t *testing.T) {
 						t.Fatalf("matching identities rejected: %v", err)
 					}
 				case "mismatch":
-					if err == nil || err.Error() != check.mismatch || !errors.Is(err, errCephFSObservationGuard) || errors.Unwrap(err) != nil {
-						t.Fatalf("identity mismatch = %v, want permanent guard %q", err, check.mismatch)
+					if err == nil || err.Error() != check.mismatch || !errors.Is(err, errCephFSObservationGuard) || errors.Is(err, ceph.ErrInvalidRequest) != tc.refused {
+						t.Fatalf("identity mismatch = %v, want permanent guard %q, refused %t", err, check.mismatch, tc.refused)
 					}
 				case "query":
 					if err == nil || err.Error() != check.readText || errors.Is(err, errCephFSObservationGuard) || !errors.Is(err, transport) {

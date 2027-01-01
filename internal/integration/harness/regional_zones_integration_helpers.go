@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/moby/moby/api/types/container"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
@@ -48,7 +50,7 @@ func RegionalClient(t *testing.T, ctx context.Context, cluster *ceph.Container, 
 	t.Helper()
 	image, _ := IntegrationImages(t)
 	client, err := testcontainers.Run(ctx, NativeClientImage(t, image), cluster.WithClient(opts...), cluster.WithZone(zone), ceph.WithIdleEntrypoint(),
-		testcontainers.WithWaitStrategy(wait.ForExec([]string{"ceph", "--connect-timeout", "5", "status"})))
+		clusterutil.WaitReady(servicehook.StartupTimeout(cluster), wait.ForExec([]string{"ceph", "--connect-timeout", "5", "status"})))
 	if client != nil {
 		testcontainers.CleanupContainer(t, client)
 	}

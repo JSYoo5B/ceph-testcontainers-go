@@ -252,7 +252,8 @@ func TestCephFSSnapshotAndCloneDecodeRejectInvalidState(t *testing.T) {
 
 func TestCephFSSnapshotPathWithoutGetpath(t *testing.T) {
 	fs, ctr, volume, _ := snapshotFixture(t)
-	testhelper.TestSetCephVersion(fs.Core.Cluster(), "19.2.3")
+	testhelper.TestSetCephVersion(fs.Core.Cluster(), "19.2.8")
+	ctr.Output["tell mgr version"] = `{"version":"19.2.3","release":"squid","release_type":"stable"}`
 	defer mgrcommand.Hide(fs.Core.Cluster(), snapshotPathCommand...)()
 	const key = "fixture /volumes/group/volume checkpoint"
 	const id = "10000000-0000-4000-8000-000000000001"
@@ -269,7 +270,7 @@ func TestCephFSSnapshotPathWithoutGetpath(t *testing.T) {
 		ctr.Output[key] = reply
 		m, err := lookup()
 		var op *ceph.OperationError
-		if m != nil || !errors.As(err, &op) || op.Kind != ceph.ErrNotImplemented || op.Version != "19.2.3" || op.Target != "cluster" {
+		if m != nil || !errors.As(err, &op) || op.Kind != ceph.ErrNotImplemented || op.Version != "19.2.3" || op.Target != "active MGR" {
 			t.Fatalf("reply %s: %+v, %v", reply, m, err)
 		}
 	}

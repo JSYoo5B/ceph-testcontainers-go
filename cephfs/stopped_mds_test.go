@@ -381,6 +381,8 @@ func TestStoppedMDSOwnerGuardsCannotRedirectRemoval(t *testing.T) {
 			}
 			if err := (&copy).RemoveStopped(t.Context()); err == nil || old.removes != 0 || target.identity.removalAttempted || len(native.calls) != 0 {
 				t.Fatalf("bad owner reached read/mutation: %s %v", fault, err)
+			} else if !errors.Is(err, ceph.ErrInvalidRequest) {
+				t.Fatalf("bad owner is not an invalid request: %s %v", fault, err)
 			}
 		})
 	}
@@ -480,8 +482,9 @@ func TestStoppedMDSNativeNameAndHealthySurvivorGuards(t *testing.T) {
 			if err == nil || old.removes != 0 || target.identity.removalAttempted || strings.Contains(err.Error(), "never-log") {
 				t.Fatalf("bad global/survivor proof reached removal: %s %v", fault, err)
 			}
-			if slices.Contains([]string{"registered-target", "global-standby-target", "sibling-target"}, fault) && err.Error() != "original stopped MDS name is still registered" {
-				t.Fatal("registered target lost its fixed preflight classification", err)
+			// The rest is a complete reply, or a fixture state, that forbids the step.
+			if plain := slices.Contains([]string{"sibling-up-without-info", "sibling-bad-up-key", "target-up-without-info", "null-laggy"}, fault); errors.Is(err, ceph.ErrInvalidRequest) == plain {
+				t.Fatalf("%s: category of %v", fault, err)
 			}
 			native.readsOnly(t)
 		})
@@ -562,6 +565,10 @@ func TestStoppedMDSOriginalClusterAndPoolsCannotBeAdopted(t *testing.T) {
 			err := target.RemoveStopped(t.Context())
 			if err == nil || old.removes != 0 || target.identity.removalAttempted || strings.Contains(err.Error(), "never-log") {
 				t.Fatalf("replacement native authority adopted/leaked: %s %v", fault, err)
+			}
+			// The rest is a complete reply, or a fixture state, that forbids the step.
+			if plain := slices.Contains([]string{"quorum-missing", "native-error"}, fault); errors.Is(err, ceph.ErrInvalidRequest) == plain {
+				t.Fatalf("%s: category of %v", fault, err)
 			}
 		})
 	}

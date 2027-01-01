@@ -42,14 +42,21 @@ func daemonName(index int) string {
 	return fmt.Sprintf("node-%d", index)
 }
 
+// adminCLIOptions is the container recipe of an idle container that runs the
+// CLI with the admin identity: the control container, the feature client and
+// their replacements. It is ready when it reaches the cluster.
+func (c *Container) adminCLIOptions(member string) []testcontainers.ContainerCustomizer {
+	return append([]testcontainers.ContainerCustomizer{
+		c.adminClient(), c.quorumMember(member), c.startup.ownedLabel(), WithIdleEntrypoint(),
+		clusterutil.WaitReady(c.settings.startupTimeout, wait.ForExec([]string{"ceph", "--connect-timeout", "5", "status"})),
+	}, c.runDir.mounts()...)
+}
+
 // ensureControlPlane is called while topology holds c.mu. Separating CLI from
 // MON a keeps topology operations available when that quorum member is stopped.
 func (c *Container) ensureControlPlane(ctx context.Context) error {
 	return c.controlPlane.ensure(ctx, func() (testcontainers.Container, error) {
-		ctr, err := testcontainers.Run(ctx, c.settings.essentialImage, append([]testcontainers.ContainerCustomizer{c.adminClient(), c.quorumMember("control"), c.startup.ownedLabel(),
-			WithIdleEntrypoint(),
-			testcontainers.WithWaitStrategy(wait.ForExec([]string{"ceph", "--connect-timeout", "5", "status"}))},
-			c.runDir.mounts()...)...)
+		ctr, err := testcontainers.Run(ctx, c.settings.essentialImage, c.adminCLIOptions("control")...)
 		if ctr == nil {
 			return nil, withStartupContext(ctx, "", err, startupTarget{name: "control"})
 		}
@@ -270,7 +277,7 @@ func (c *Container) startJoiningMonitor(ctx context.Context, mon *MonitorContain
 // unchanged.
 func joinRefusal(ctx context.Context, name string, ctr testcontainers.Container, err error) error {
 	if err != nil {
-		_, err = withBootstrapRefusal(ctx, name, ctr, err)
+		_, err = withBootstrapRefusal(ctx, "mon."+name, ctr, err)
 	}
 	return err
 }
@@ -294,12 +301,12 @@ func (c *Container) monitorJoinOptions(join monitorJoin, ports []int) []testcont
 		// The admin socket appears before the store opens. Wait for bind
 		// here so a conflict still fails Start while the store is fresh.
 		ready := []string{"python3", "-I", "-c", monstore.ListenersReadyScript, strconv.Itoa(len(ports))}
-		opts = append(opts, testcontainers.WithWaitStrategyAndDeadline(c.settings.startupTimeout, wait.ForExec(ready).WithStartupTimeout(c.settings.startupTimeout)))
+		opts = append(opts, clusterutil.WaitReady(c.settings.startupTimeout, wait.ForExec(ready)))
 		portEnv := c.settings.monitorPortEnvironment(ports)
 		portEnv["CEPH_PUBLIC_ADDRESS"] = c.staticFacts().PublicAddress
 		opts = append(opts, testcontainers.WithNoStart(), testcontainers.WithEnv(portEnv))
 	} else {
-		opts = append(opts, testcontainers.WithWaitStrategy(wait.ForExec(monitorSocketReady(join.name)).WithStartupTimeout(c.settings.startupTimeout)))
+		opts = append(opts, clusterutil.WaitReady(c.settings.startupTimeout, wait.ForExec(monitorSocketReady(join.name))))
 		opts = append(opts, c.nets.keepMonitorAddress(c.staticFacts().NetworkName, join.name))
 		if join.endpoint != nil {
 			opts = append(opts, join.endpoint)

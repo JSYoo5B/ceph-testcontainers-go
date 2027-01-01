@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"strings"
 	"time"
@@ -78,15 +79,12 @@ type CheckpointStatus struct {
 //
 //purpose:observation
 func (mirror *Container) CaptureSourceSnapshot(ctx context.Context, directory, name string) (*SourceCheckpoint, error) {
-	directory, err := normalizeMirrorDirectory(directory)
+	directory, err := mirror.observedDirectory(directory)
 	if err != nil {
 		return nil, err
 	}
 	if !validSnapshotName(name) {
-		return nil, cephFSRefusal("CephFS source checkpoint requires a valid snapshot name")
-	}
-	if mirror == nil {
-		return nil, cephFSRefusal("CephFS mirror fixture is unavailable")
+		return nil, cephFSRefusal(fmt.Sprintf("CephFS source checkpoint requires a valid snapshot name: %q", name))
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
