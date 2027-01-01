@@ -34,6 +34,7 @@ type monReplacementCluster interface {
 	QuorumStatus(context.Context) (ceph.QuorumStatus, error)
 	AdminSocket(context.Context, string, ...string) ([]byte, error)
 	CollectDiagnostics(context.Context, diagnostics.Config) (*diagnostics.Report, error)
+	RedactSecrets(context.Context, []byte, ...string) ([]byte, error)
 	Monitors(context.Context) ([]*ceph.MonitorContainer, error)
 	Managers(context.Context) ([]*ceph.ManagerContainer, error)
 	OSDs(context.Context) ([]*ceph.OSDContainer, error)
@@ -167,25 +168,40 @@ type monStatusPayload struct {
 
 const monStatusRetainBytes = 16 << 10
 
-// The secret patterns of the cluster's own diagnostics redaction.
-var (
-	monReplacementSecretPattern     = regexp.MustCompile(`(?i)((?:secret_key|access_key|password|private_key|authorization|credential|signature|token|secret|key)\s*["']?\s*[:=]\s*["']?)([^"'\s,;}\]]+)`)
-	monReplacementBearerPattern     = regexp.MustCompile(`(?i)(bearer\s+)[A-Za-z0-9._~+/=-]+`)
-	monReplacementPrivateKeyPattern = regexp.MustCompile(`(?s)-----BEGIN (?:[A-Z ]+)?PRIVATE KEY-----.*?-----END (?:[A-Z ]+)?PRIVATE KEY-----`)
-)
+// monReplacementRedactor masks the secrets of a complete text. An error means
+// that the text must be left out of the record.
+type monReplacementRedactor func([]byte) (string, error)
 
-func monReplacementRedact(data string) string {
-	data = monReplacementPrivateKeyPattern.ReplaceAllString(data, "[REDACTED PRIVATE KEY]")
-	data = monReplacementBearerPattern.ReplaceAllString(data, "${1}[REDACTED]")
-	return monReplacementSecretPattern.ReplaceAllString(data, "${1}[REDACTED]")
+// redact masks the cluster's secrets in the complete text, within the query
+// bound. The cluster's redaction masks only closed private-key blocks, so a
+// text with half of one is refused.
+func (r *monReplacementRecorder) redact(parent context.Context, text []byte) (string, error) {
+	ctx, cancel := context.WithTimeout(parent, r.bounds.Query)
+	defer cancel()
+	redacted, err := r.cluster.RedactSecrets(ctx, text)
+	if err == nil {
+		err = ctx.Err()
+	}
+	if err == nil && bytes.Contains(redacted, []byte("PRIVATE KEY-----")) {
+		err = errors.New("the text holds an incomplete private key block")
+	}
+	if err != nil {
+		return "", fmt.Errorf("left out, not redacted: %w", err)
+	}
+	return string(redacted), nil
 }
 
-// retainMonStatus keeps raw redacted and bounded.
-func retainMonStatus(raw []byte) *monStatusPayload {
+// retainMonStatus keeps raw redacted and bounded, or only its size and the
+// reason when it cannot be redacted.
+func retainMonStatus(raw []byte, redact monReplacementRedactor) *monStatusPayload {
 	if len(raw) == 0 {
 		return &monStatusPayload{}
 	}
-	data := monReplacementRedact(strings.ToValidUTF8(string(raw), "�"))
+	data, err := redact(raw)
+	if err != nil {
+		return &monStatusPayload{Bytes: len(raw), Incomplete: []string{err.Error()}}
+	}
+	data = strings.ToValidUTF8(data, "�")
 	sum := sha256.Sum256([]byte(data))
 	payload := &monStatusPayload{Bytes: len(raw), Digest: hex.EncodeToString(sum[:])}
 	if len(data) > monStatusRetainBytes {
@@ -206,9 +222,9 @@ func retainMonStatus(raw []byte) *monStatusPayload {
 // response as unattributed evidence: the summary keeps rank -1 and no state.
 // A joining MON's rank -1, a monmap without it and an empty quorum are valid
 // observations, not mismatches.
-func attributeMonStatus(requested, expectedFSID string, raw []byte) monLocalStatus {
+func attributeMonStatus(requested, expectedFSID string, raw []byte, redact monReplacementRedactor) monLocalStatus {
 	identity := &monStatusIdentity{Requested: requested, ExpectedFSID: expectedFSID, Attribution: monStatusUnknown}
-	local := monLocalStatus{Name: requested, Rank: -1, Identity: identity, Payload: retainMonStatus(raw)}
+	local := monLocalStatus{Name: requested, Rank: -1, Identity: identity, Payload: retainMonStatus(raw, redact)}
 	var reported struct {
 		Name   *string `json:"name"`
 		MonMap *struct {
@@ -326,8 +342,10 @@ type monReplacementDebug struct {
 }
 
 // monReplacementTrace is the tail of one container's log lines about its MON
-// client: hunting, authentication, beacons and mounts. Matched counts every
-// matching line; Lines keeps the newest of them.
+// client: hunting, authentication, beacons and mounts. The lines are selected
+// from the redacted log, in which a private-key block is part of one line.
+// Matched counts every matching line; Lines keeps the newest of them. A log
+// that cannot be redacted leaves no line, and Error says why.
 type monReplacementTrace struct {
 	Daemon           string                     `json:"daemon"`
 	Matched          int                        `json:"matched"`
@@ -860,17 +878,21 @@ func (r *monReplacementRecorder) monStatus(ctx context.Context, mon *ceph.Monito
 	raw, err := r.query(ctx, daemon, "mon_status")
 	ended := time.Now()
 	after, afterErr := generation()
+	redact := func(text []byte) (string, error) { return r.redact(ctx, text) }
 	var local monLocalStatus
 	if err != nil {
-		local = monLocalStatus{Name: mon.DaemonName, Rank: -1, Error: err.Error(), Payload: retainMonStatus(raw),
+		local = monLocalStatus{Name: mon.DaemonName, Rank: -1, Error: err.Error(), Payload: retainMonStatus(raw, redact),
 			Identity: &monStatusIdentity{Requested: mon.DaemonName, ExpectedFSID: expectedFSID, Attribution: monStatusUnknown, Reason: "no complete response"}}
 		local.Payload.Incomplete = append(local.Payload.Incomplete, "query: "+err.Error())
 		problems = append(problems, fmt.Sprintf("%s mon_status: %v", daemon, err))
 	} else {
-		local = attributeMonStatus(mon.DaemonName, expectedFSID, raw)
+		local = attributeMonStatus(mon.DaemonName, expectedFSID, raw, redact)
 		if local.Error != "" {
 			problems = append(problems, fmt.Sprintf("%s mon_status: %s", daemon, local.Error))
 		}
+	}
+	if len(raw) > 0 && local.Payload.Digest == "" {
+		problems = append(problems, fmt.Sprintf("%s mon_status response: %s", daemon, local.Payload.Incomplete[0]))
 	}
 	local.Payload.QueryStarted, local.Payload.QueryEnded = started, ended
 	identity := local.Identity
@@ -990,7 +1012,7 @@ func (r *monReplacementRecorder) traces(ctx context.Context) []monReplacementTra
 		trace := monReplacementTrace{Daemon: target.name}
 		if target.ctr == nil {
 			trace.Error = "no container"
-		} else if err := readMonReplacementTrace(ctx, target.ctr, r.bounds.Query, &trace); err != nil {
+		} else if err := readMonReplacementTrace(ctx, target.ctr, r.bounds.Query, r.redact, &trace); err != nil {
 			trace.Error = err.Error()
 		}
 		result = append(result, trace)
@@ -998,7 +1020,7 @@ func (r *monReplacementRecorder) traces(ctx context.Context) []monReplacementTra
 	return result
 }
 
-func readMonReplacementTrace(parent context.Context, ctr testcontainers.Container, bound time.Duration, trace *monReplacementTrace) error {
+func readMonReplacementTrace(parent context.Context, ctr testcontainers.Container, bound time.Duration, redact func(context.Context, []byte) (string, error), trace *monReplacementTrace) error {
 	ctx, cancel := context.WithTimeout(parent, bound)
 	defer cancel()
 	logs, err := ctr.Logs(ctx)
@@ -1007,7 +1029,21 @@ func readMonReplacementTrace(parent context.Context, ctr testcontainers.Containe
 		return fmt.Errorf("logs: %w", err)
 	}
 	defer func() { _ = logs.Close() }()
-	return scanMonReplacementTrace(ctx, logs, trace)
+	text, readErr := readMonReplacementLog(ctx, logs)
+	if readErr != nil {
+		trace.StreamAborted, trace.Truncated = true, true
+		readErr = fmt.Errorf("logs: %w", readErr)
+	} else {
+		trace.StreamComplete = true
+	}
+	// The read may have used up its bound; the redaction has its own.
+	redacted, err := redact(parent, text)
+	if err != nil {
+		trace.Truncated = true
+		return errors.Join(readErr, fmt.Errorf("log text: %w", err))
+	}
+	selectMonReplacementTrace(redacted, trace)
+	return readErr
 }
 
 // offers reports whether daemon lists command in its own help, read once per
