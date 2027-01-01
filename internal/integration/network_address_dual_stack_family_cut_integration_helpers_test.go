@@ -31,7 +31,8 @@ import (
 // operation started earlier. The actor waits up to "wait" seconds and writes
 // to /tmp/<tag>.<n>.json whether the operation is done, its errno, the
 // SHA-256 of what it read, its duration, the client's instance ID and the
-// process's own established TCP connections. Operation timeouts are 120
+// process's own TCP connections. It keeps a librados log of its MON client and
+// messages in /tmp/<tag>.log. Operation timeouts are 120
 // seconds, so an operation on a cut path stays pending instead of failing.
 var dualStackActor = dualStackSockets + dualStackActorBody
 
@@ -76,12 +77,29 @@ type actorResult struct {
 	SHA      string  `json:"sha"`
 	MS       float64 `json:"ms"`
 	Instance uint64  `json:"instance"`
-	session  *dualStackSession
+	// Connections are the process's own TCP connections in every state.
+	Connections []actorConnection `json:"connections"`
+	session     *dualStackSession
+}
+
+// actorConnection is one TCP connection of the actor's process. Unacked
+// bytes with retransmits mean that the peer does not answer on it.
+type actorConnection struct {
+	Endpoints   [4]any `json:"endpoints"`
+	State       string `json:"state"`
+	Unacked     int    `json:"unacked"`
+	Retransmits int    `json:"retransmits"`
+}
+
+func (c actorConnection) String() string {
+	local, _ := pythonEndpoint(c.Endpoints[0], c.Endpoints[1])
+	remote, _ := pythonEndpoint(c.Endpoints[2], c.Endpoints[3])
+	return fmt.Sprintf("%s->%s/%s/unacked=%d/retransmits=%d", local, remote, c.State, c.Unacked, c.Retransmits)
 }
 
 func (r actorResult) String() string {
 	if !r.Done {
-		return r.ID + ":pending"
+		return fmt.Sprintf("%s:pending/connections=%v", r.ID, r.Connections)
 	}
 	return fmt.Sprintf("%s:errno=%d/%.0fms", r.ID, r.Errno, r.MS)
 }
@@ -122,6 +140,9 @@ func (started actorRequests) Check(request map[string]any, result actorResult, d
 	}
 	return fmt.Sprintf("%s:sha256(%s)=%s", id, name, result.SHA), nil
 }
+
+// actorLogLines is how much of an actor's librados log a failure prints.
+const actorLogLines = "200"
 
 // familyActor is a running dualStackActor process.
 type familyActor struct {
@@ -190,6 +211,20 @@ func (a *familyActor) call(t *testing.T, ctx context.Context, request map[string
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
+}
+
+// log returns the end of the actor's librados log, which records why a MON
+// session was lost and which address it reconnects to.
+func (a *familyActor) log(ctx context.Context) string {
+	code, reader, err := a.ctr.Exec(ctx, []string{"tail", "-n", actorLogLines, "/tmp/" + a.tag + ".log"}, tcexec.Multiplexed())
+	if err != nil {
+		return err.Error()
+	}
+	output, err := io.ReadAll(reader)
+	if err != nil || code != 0 {
+		return fmt.Sprintf("exit %d: %s %v", code, output, err)
+	}
+	return string(output)
 }
 
 func (a *familyActor) release(t *testing.T, ctx context.Context) {
@@ -327,6 +362,15 @@ func testDualStackFamilyCut(t *testing.T) {
 		sum := sha256.Sum256(payload[name])
 		want[name] = hex.EncodeToString(sum[:])
 	}
+	// held is the cut in effect, whose counters a failure reports.
+	var held *fault.NetworkProfileLease
+	cutCounters := func() string {
+		if held == nil {
+			return "no cut"
+		}
+		status, err := held.Status(ctx)
+		return fmt.Sprintf("cut applied=%v dropped=%d sent=%d filters=%+v, %v", status.Applied, status.Drops, status.Packets, status.Filters, err)
+	}
 	// lastHash is the SHA-256 that the last expect compared for a read.
 	var lastHash string
 	expect := func(actor *familyActor, request map[string]any, done bool) actorResult {
@@ -334,7 +378,7 @@ func testDualStackFamilyCut(t *testing.T) {
 		result := actor.call(t, ctx, request)
 		hash, err := actor.started.Check(request, result, done, want)
 		if err != nil {
-			t.Fatalf("%s: %v", actor.tag, err)
+			t.Fatalf("%s: %v\n%s\n%s librados log:\n%s", actor.tag, err, cutCounters(), actor.tag, actor.log(ctx))
 		}
 		lastHash = hash
 		return result
@@ -381,6 +425,7 @@ func testDualStackFamilyCut(t *testing.T) {
 		if status, err := lease.Status(ctx); err != nil || !status.Applied || status.Loss != 100 {
 			t.Fatalf("status of the cut to %s: %+v, %v", peer, status, err)
 		}
+		held = lease
 		return lease
 	}
 	restore := func(lease *fault.NetworkProfileLease, peer netip.AddrPort) string {
@@ -393,6 +438,7 @@ func testDualStackFamilyCut(t *testing.T) {
 		if err := lease.Restore(ctx); err != nil {
 			t.Fatal(err)
 		}
+		held = nil
 		if root := rootQdisc(t, ctx, netem, client, lease.Interface); root != "noqueue 0:" {
 			t.Fatalf("root qdisc after Restore: %s", root)
 		}

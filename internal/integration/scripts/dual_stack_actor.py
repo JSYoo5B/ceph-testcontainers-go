@@ -1,8 +1,11 @@
 import hashlib,sys,threading,rados
 tag,mon_host,pool=sys.argv[1:4]
+STATES={'01':'ESTABLISHED','02':'SYN_SENT','04':'FIN_WAIT1','05':'FIN_WAIT2','07':'CLOSE','08':'CLOSE_WAIT','09':'LAST_ACK','0B':'CLOSING'}
 # Both actors share the client container's network namespace, so keep only
 # the connections whose socket inode is one of this process's descriptors.
-def own_sockets():
+# Listeners are left out. Each connection has its state, the bytes that the
+# peer has not acknowledged and the retransmits of the oldest of them.
+def own_connections():
     inodes=set()
     for fd in os.listdir('/proc/self/fd'):
         try:
@@ -23,10 +26,12 @@ def own_sockets():
     for path,v6 in (('/proc/net/tcp',False),('/proc/net/tcp6',True)):
         for line in open(path).read().splitlines()[1:]:
             f=line.split()
-            if f[3]=='01' and f[9] in inodes:
-                found.append(endpoint(f[1],v6)+endpoint(f[2],v6))
+            if f[3]!='0A' and f[9] in inodes:
+                found.append({'endpoints':endpoint(f[1],v6)+endpoint(f[2],v6),'state':STATES.get(f[3],f[3]),
+                    'unacked':int(f[4].split(':')[0],16),'retransmits':int(f[6],16)})
     return found
-c=rados.Rados(conffile='/etc/ceph/ceph.conf',conf={'mon_host':mon_host,'mon_host_override':mon_host,'rados_mon_op_timeout':'120','rados_osd_op_timeout':'120','client_mount_timeout':'30'})
+c=rados.Rados(conffile='/etc/ceph/ceph.conf',conf={'mon_host':mon_host,'mon_host_override':mon_host,'rados_mon_op_timeout':'120','rados_osd_op_timeout':'120','client_mount_timeout':'30',
+    'log_file':'/tmp/'+tag+'.log','log_to_file':'true','debug_monc':'10','debug_ms':'1'})
 c.connect()
 results={}
 def run(key,req):
@@ -67,7 +72,8 @@ try:
                 threads[req['id']].start()
             th=threads[req['id']]
             th.join(req['wait'])
-            out={'id':req['id'],'done':not th.is_alive(),'instance':c.get_instance_id(),'sockets':own_sockets()}
+            out={'id':req['id'],'done':not th.is_alive(),'instance':c.get_instance_id(),'connections':own_connections()}
+            out['sockets']=[s['endpoints'] for s in out['connections'] if s['state']=='ESTABLISHED']
             if out['done']:
                 out.update(results[req['id']])
             path='/tmp/%s.%d.json'%(tag,n)
