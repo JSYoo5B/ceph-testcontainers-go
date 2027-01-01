@@ -126,12 +126,14 @@ func TestRGWPlacementWithoutInlineDataSetting(t *testing.T) {
 		}
 		t.Run(fmt.Sprintf("disabled, empty zone %t", emptyZone), func(t *testing.T) {
 			g, f := fixture()
+			g.Release = "17.2.5"
 			before := gwtest.Clone(f.Group)
 			config := testConfig()
 			config.InlineData = new(false)
 			p, err := create(t.Context(), g.Core, config)
 			var refusal *ceph.OperationError
-			if p != nil || !errors.Is(err, ceph.ErrUnsupported) || !errors.As(err, &refusal) || refusal.Capability != "RGW placement inline data" {
+			if p != nil || !errors.Is(err, ceph.ErrUnsupported) || !errors.As(err, &refusal) || refusal.Capability != "RGW placement inline data" ||
+				refusal.Target != "gateway default" || refusal.Version != "17.2.5" {
 				t.Fatalf("placement = %v, error = %v", p, err)
 			}
 			if !reflect.DeepEqual(gwtest.Clone(f.Group), before) {

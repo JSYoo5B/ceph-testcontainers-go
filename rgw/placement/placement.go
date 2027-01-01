@@ -14,7 +14,6 @@ import (
 	"strings"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/naming"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
@@ -292,7 +291,7 @@ func admitCreation(ctx context.Context, g *gwbase.Core, config Config) (gwbase.N
 	}
 	inlineOption := bytes.Contains(usage, []byte("--placement-inline-data"))
 	if !inlineOption && !*config.InlineData {
-		return gwbase.NativeScope{}, nil, false, inlineDataUnsupported(g.Cluster())
+		return gwbase.NativeScope{}, nil, false, inlineDataUnsupported(ctx, g)
 	}
 	return scope, group, inlineOption, nil
 }
@@ -310,14 +309,13 @@ func lacksInlineData(zone map[string]any) bool {
 	})
 }
 
-func inlineDataUnsupported(cluster *ceph.Container) error {
-	facts, err := ceph.FactsOf(cluster)
+func inlineDataUnsupported(ctx context.Context, g *gwbase.Core) error {
+	release, err := g.Release(ctx)
 	if err != nil {
 		return err
 	}
-	return &ceph.OperationError{Kind: ceph.ErrUnsupported, Target: "cluster", Version: facts.CephVersion,
-		Capability: "RGW placement inline data",
-		Err:        errors.New("this Ceph release has no inline data setting (radosgw-admin lacks --placement-inline-data) and always inlines object data")}
+	return g.Lacks(ceph.ErrUnsupported, release, "RGW placement inline data",
+		errors.New("this Ceph release has no inline data setting (radosgw-admin lacks --placement-inline-data) and always inlines object data"))
 }
 
 // placementPoolIDs records the native ID of every pool the policy names, so a
@@ -491,8 +489,14 @@ type periodWriters map[string]*ceph.NativeCommandUnstoppedError
 
 func (w periodWriters) run(ctx context.Context, g *gwbase.Core, scope gwbase.NativeScope, operation string) ([]byte, error) {
 	// Quincy resolves every listed zonegroup to the pinned ID during update.
-	if operation == "update" && multicluster.CephBefore(g.Cluster(), 18) {
-		scope.GroupID = ""
+	if operation == "update" {
+		release, err := g.Release(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if release.Before(18) {
+			scope.GroupID = ""
+		}
 	}
 	args := []string{"period", operation}
 	if operation == "commit" && scope.Realm != "" {

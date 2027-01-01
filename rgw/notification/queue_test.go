@@ -390,10 +390,10 @@ func TestQueueSamplesTheFirstEntriesOfAPagedDump(t *testing.T) {
 func TestQueueRefusesSampleWithoutTopicDump(t *testing.T) {
 	for _, version := range []string{"17.2.8", "18.2.0", "18.2.4"} {
 		g, f := newFixture(persistentReplies(""))
-		testhelper.TestSetCephVersion(g.Cluster, version)
+		g.Release = version
 		var failure *ceph.OperationError
 		if _, err := queue(t.Context(), g.Core, Topic{Name: "tc-persistent"}, Sample{MaxEntries: 1}); errors.Is(err, ceph.ErrUnsupported) || !errors.Is(err, ceph.ErrNotImplemented) || !errors.As(err, &failure) ||
-			failure.Kind != ceph.ErrNotImplemented || failure.Target != "cluster" || failure.Capability != "persistent topic pending entries before Reef 18.2.5" || failure.Version != version || len(f.calls) != 0 {
+			failure.Kind != ceph.ErrNotImplemented || failure.Target != "gateway default" || failure.Capability != "persistent topic pending entries before Reef 18.2.5" || failure.Version != version || len(f.calls) != 0 {
 			t.Fatalf("%s sample: %v after %d commands", version, err, len(f.calls))
 		}
 	}
@@ -543,7 +543,7 @@ func TestQueueReadsLegacyStatistics(t *testing.T) {
 			want = append(want, "dump")
 		}
 		g, f := newFixture(r)
-		testhelper.TestSetCephVersion(g.Cluster, version)
+		g.Release = version
 		snapshot, err := queue(t.Context(), g.Core, Topic{Name: "tc-persistent"}, sample)
 		if err != nil || snapshot.Stats != (Stats{1, 2, 2048}) || !slices.Equal(subcommands(f.calls), append(want, "get")) || snapshot.Sampled != (sample.MaxEntries > 0) {
 			t.Fatalf("%s: %+v %v %v", version, snapshot, err, subcommands(f.calls))
@@ -560,7 +560,7 @@ func TestQueueNamesAUserWithTheTenantOnQuincy(t *testing.T) {
 	for version, want := range map[string]bool{"17.2.0": true, "17.2.7": true, "18.2.0": false, "20.2.6": false} {
 		for _, tenant := range []string{"", "tc_other"} {
 			g, f := newFixture(map[string][]reply{"get": {{2, "ERROR: could not get topic: (2) No such file or directory"}}})
-			testhelper.TestSetCephVersion(g.Cluster, version)
+			g.Release = version
 			if _, err := queue(t.Context(), g.Core, Topic{Tenant: tenant, Name: "tc-persistent"}, Sample{}); !errors.Is(err, fs.ErrNotExist) || len(f.calls) != 1 {
 				t.Fatalf("%s missing topic: %v after %d commands", version, err, len(f.calls))
 			}
@@ -585,11 +585,69 @@ func TestLegacyQueueReadErrors(t *testing.T) {
 		r := legacyReplies(legacyTopic)
 		r[tc.step] = []reply{tc.result}
 		g, _ := newFixture(r)
-		testhelper.TestSetCephVersion(g.Cluster, "18.2.8")
+		g.Release = "18.2.8"
 		snapshot, err := queue(t.Context(), g.Core, Topic{Name: "tc-persistent"}, Sample{})
 		if err == nil || !reflectZero(snapshot) || (tc.want != nil && !errors.Is(err, tc.want)) {
 			t.Fatalf("%s: %+v %v", tc.step, snapshot, err)
 		}
 		assertNoPrivate(t, snapshot, err)
+	}
+}
+
+// The gateway answers the reads, so its release decides in a cluster of
+// another one. It is read once for each gateway container.
+func TestQueueFollowsTheReleaseOfItsGateway(t *testing.T) {
+	legacy, modern := legacyReplies(legacyTopic), persistentReplies("")
+	for _, tc := range []struct {
+		gateway, cluster string
+		replies          map[string][]reply
+		want             []string
+	}{
+		{"18.2.8", "19.2.8", legacy, []string{"get", "zone", "python3", "get"}},
+		{"19.2.8", "18.2.8", modern, []string{"get", "stats", "get"}},
+	} {
+		g, f := newFixture(tc.replies)
+		g.Release = tc.gateway
+		testhelper.TestSetCephVersion(g.Cluster, tc.cluster)
+		if _, err := queue(t.Context(), g.Core, Topic{Name: "tc-persistent"}, Sample{}); err != nil || !slices.Equal(subcommands(f.calls), tc.want) {
+			t.Fatalf("a %s gateway of a %s cluster: %v, %v", tc.gateway, tc.cluster, err, subcommands(f.calls))
+		}
+	}
+}
+
+// secondGateway is a gateway container with another ID.
+type secondGateway struct{ *topicContainer }
+
+func (secondGateway) GetContainerID() string { return "second" }
+
+func TestQueueReadsTheReleaseOncePerGatewayContainer(t *testing.T) {
+	g, f := newFixture(nil)
+	read := func(release string, replies map[string][]reply, want []string) {
+		t.Helper()
+		f.replies, f.calls = replies, nil
+		if _, err := queue(t.Context(), g.Core, Topic{Name: "tc-persistent"}, Sample{}); err != nil || !slices.Equal(subcommands(f.calls), want) {
+			t.Fatalf("a %s gateway: %v, %v", release, err, subcommands(f.calls))
+		}
+	}
+	legacy, modern := []string{"get", "zone", "python3", "get"}, []string{"get", "stats", "get"}
+	g.Release = "18.2.8"
+	read("18.2.8", legacyReplies(legacyTopic), legacy)
+	read("18.2.8", legacyReplies(legacyTopic), legacy)
+	if g.ReleaseReads != 1 {
+		t.Fatalf("%d release reads of one gateway", g.ReleaseReads)
+	}
+	g.Release = "19.2.8"
+	g.Replace(secondGateway{f})
+	read("19.2.8", persistentReplies(""), modern)
+	if g.ReleaseReads != 2 {
+		t.Fatalf("%d release reads after the replacement", g.ReleaseReads)
+	}
+}
+
+func TestQueueReportsAnUnreadableRelease(t *testing.T) {
+	g, f := newFixture(persistentReplies(""))
+	g.Release = ""
+	if _, err := queue(t.Context(), g.Core, Topic{Name: "tc-persistent"}, Sample{}); !errors.Is(err, ceph.ErrNativeFailure) || len(f.calls) != 0 {
+		t.Fatalf("an unreadable release: %v after %d commands", err, len(f.calls))
 	}
 }

@@ -128,8 +128,9 @@ type rateLimitTarget struct {
 // Outcomes, as the handle it returns and the error:
 //   - Applied and read back: real handle; nil.
 //   - Invalid limit or bucket name: not applied handle; ceph.ErrInvalidRequest.
-//   - User scope on a Ceph 19 cluster: not applied handle; ceph.ErrUnsupported,
-//     a *ceph.OperationError that names the release.
+//   - User scope through a Ceph 19 gateway: not applied handle;
+//     ceph.ErrUnsupported, a *ceph.OperationError that names the gateway and
+//     its release. The cluster's own release does not matter.
 //   - Bucket owner, tenant or reported zonegroup mismatch: not applied
 //     handle; ceph.ErrInvalidRequest.
 //   - Bucket statistics command failed, including a missing bucket: not
@@ -174,8 +175,14 @@ func (u *User) overrideRateLimit(ctx context.Context, scope RateLimitScope, limi
 	var handle *RateLimitOverrideHandle
 	var applyErr error
 	err := u.withGateway(ctx, func(ctx context.Context, g *gwbase.Core, user *gwbase.User, native *gwbase.NativeUser) error {
-		if scope.Bucket == "" && !servicehook.CephBefore(g.Cluster(), 19) && servicehook.CephBefore(g.Cluster(), 20) {
-			return userRateLimitUnsupported(g.Cluster())
+		if scope.Bucket == "" {
+			release, err := g.Release(ctx)
+			if err != nil {
+				return err
+			}
+			if !release.Before(19) && release.Before(20) {
+				return userRateLimitUnsupported(g, release)
+			}
 		}
 		user, err := resolveRateLimitUser(ctx, g, user, scope.Bucket)
 		if err != nil {
@@ -309,20 +316,15 @@ func (change *RateLimitOverrideHandle) Restore(ctx context.Context) error {
 	})
 }
 
-// userRateLimitUnsupported refuses a user-scope override on cluster, which
+// userRateLimitUnsupported refuses a user-scope override on gateway g, which
 // runs Ceph 19. That is a documented limit of the release that no tool
 // reveals: its gateway authenticates a request signed with an S3 key into a
 // request user that carries the user's information but not the user's stored
 // attributes, where the policy lives, so the limiter sees no user policy
 // while the bucket's policy, read with the bucket, is applied.
-func userRateLimitUnsupported(cluster *ceph.Container) error {
-	facts, err := ceph.FactsOf(cluster)
-	if err != nil {
-		return err
-	}
-	return &ceph.OperationError{Kind: ceph.ErrUnsupported, Target: "cluster", Version: facts.CephVersion,
-		Capability: "RGW user-scope rate limits",
-		Err:        errors.New("RGW user-scope rate limits are ineffective on Squid (Ceph 19): the gateway does not apply a user's policy to requests its S3 keys sign")}
+func userRateLimitUnsupported(g *gwbase.Core, release gwbase.Release) error {
+	return g.Lacks(ceph.ErrUnsupported, release, "RGW user-scope rate limits",
+		errors.New("RGW user-scope rate limits are ineffective on Squid (Ceph 19): the gateway does not apply a user's policy to requests its S3 keys sign"))
 }
 
 // owns reports whether policy is one that this override can have left.

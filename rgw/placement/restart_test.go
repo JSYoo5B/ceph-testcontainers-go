@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/internal/gwbase"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/internal/gwtest"
 )
@@ -229,6 +230,21 @@ func TestRestartFollowsConfiguredRealmDefaults(t *testing.T) {
 		g.Registered = []*gwbase.Core{g.Core}
 		if err := reload(t.Context(), g.Core, p); !errors.Is(err, ceph.ErrInvalidRequest) || f.StopCount != 1 {
 			t.Fatalf("Reload without a configured scope = %v, stops=%d", err, f.StopCount)
+		}
+	}
+}
+
+// The gateway container runs period update, so its release decides in a
+// cluster of another one.
+func TestPeriodUpdatePinsTheZonegroupExceptOnAQuincyGateway(t *testing.T) {
+	for _, tc := range []struct{ gateway, cluster, want string }{{"17.2.8", "18.2.8", ""}, {"18.2.8", "17.2.8", "group-id"}} {
+		g, f := newRGWPlacementFixture()
+		f.CurrentPeriod = map[string]any{"id": "period-id", "period_map": map[string]any{"zonegroups": []any{gwtest.Clone(f.Group)}}}
+		g.Release = tc.gateway
+		testhelper.TestSetCephVersion(g.Cluster, tc.cluster)
+		_, _ = make(periodWriters).run(t.Context(), g.Core, gwtest.Scope(), "update")
+		if len(f.Calls) == 0 || gwtest.Flag(f.Calls[0])("--zonegroup-id") != tc.want {
+			t.Errorf("a %s gateway of a %s cluster ran %q", tc.gateway, tc.cluster, f.Calls[:1])
 		}
 	}
 }

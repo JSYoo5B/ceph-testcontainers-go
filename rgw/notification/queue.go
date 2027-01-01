@@ -120,7 +120,8 @@ var topicNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,256}$`)
 // native reads, not one atomic view; the queue is the one of the gateway's
 // zone.
 //
-// Ceph 19 and later provide topic stats. Earlier gateways use python3-rados
+// The gateway's own release decides how the queue is read, whatever release
+// the cluster runs. Ceph 19 and later provide topic stats. Earlier gateways use python3-rados
 // to count committed entries across pages with unchanged queue markers and
 // compute SizeBytes from the head. Reservations are read separately.
 // Equal topic names in different tenants share that legacy queue. Retry and
@@ -137,8 +138,9 @@ var topicNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,256}$`)
 // reads, is ceph.ErrInvalidRequest after the command; a
 // missing topic matches fs.ErrNotExist and a refused read fs.ErrPermission
 // (ceph.ErrNativeFailure either way); a topic without a persistent queue is
-// ErrNotPersistent. Before Reef 18.2.5, which has no topic dump, a nonzero
-// MaxEntries returns ceph.ErrNotImplemented before any command. Other
+// ErrNotPersistent. Through a gateway before Reef 18.2.5, which has no topic
+// dump, a nonzero MaxEntries returns ceph.ErrNotImplemented, with the gateway
+// and its release, before any topic is read. Other
 // unexpected native replies are unclassified errors. Errors never contain native output. Queue never
 // creates, changes, purges or removes a topic, its policy or its queue, and
 // the result is plain data, not a handle: observing a SUT-created topic does
@@ -191,23 +193,26 @@ func readQueue(ctx context.Context, g *gwbase.Core, topic Topic, sample Sample, 
 	if err != nil {
 		return QueueSnapshot{}, err
 	}
-	cluster := g.Cluster()
 	admission, err := gwbase.AdmitCreation(ctx, g)
 	if err != nil {
 		return QueueSnapshot{}, err
 	}
 	defer admission.Done()
 	ctx, target := admission.Ctx, g.Container()
-	legacy := servicehook.CephBefore(cluster, 19)
+	release, err := g.Release(ctx)
+	if err != nil {
+		return QueueSnapshot{}, err
+	}
+	legacy := release.Before(19)
 	if sample.MaxEntries > 0 {
-		if err := pendingReaderGap(cluster); err != nil {
+		if err := pendingReaderGap(g, release); err != nil {
 			return QueueSnapshot{}, err
 		}
 	}
 	selector := []string{"--topic", topic.Name}
 	if topic.Tenant != "" {
 		selector = append(selector, "--tenant", topic.Tenant)
-		if servicehook.CephBefore(cluster, 18) {
+		if release.Before(18) {
 			// Before Quincy 17.2.8 radosgw-admin refuses --tenant without
 			// --uid for topic get, with EINVAL. The user need not exist: the
 			// command only takes the tenant from it.
@@ -280,20 +285,15 @@ func readQueue(ctx context.Context, g *gwbase.Core, topic Topic, sample Sample, 
 
 // reefWithoutTopicDump matches the Reef patches whose radosgw-admin has no
 // topic dump.
-var reefWithoutTopicDump = regexp.MustCompile(`^18\.2\.[0-4]$`)
+var reefWithoutTopicDump = regexp.MustCompile(`^18\.2\.[0-4](?:\D|$)`)
 
-// pendingReaderGap refuses a sample on a release without topic dump.
-func pendingReaderGap(cluster *ceph.Container) error {
-	facts, err := ceph.FactsOf(cluster)
-	if err != nil {
-		return err
-	}
-	if !servicehook.CephBefore(cluster, 18) && !reefWithoutTopicDump.MatchString(facts.CephVersion) {
+// pendingReaderGap refuses a sample through a gateway without topic dump.
+func pendingReaderGap(g *gwbase.Core, release gwbase.Release) error {
+	if !release.Before(18) && !reefWithoutTopicDump.MatchString(string(release)) {
 		return nil
 	}
-	return &ceph.OperationError{Kind: ceph.ErrNotImplemented, Target: "cluster", Version: facts.CephVersion,
-		Capability: "persistent topic pending entries before Reef 18.2.5",
-		Err:        errors.New("fixture lacks a pending entry reader without topic dump")}
+	return g.Lacks(ceph.ErrNotImplemented, release, "persistent topic pending entries before Reef 18.2.5",
+		errors.New("fixture lacks a pending entry reader without topic dump"))
 }
 
 var errMalformedTopic = errors.New("decode RGW topic metadata; native output is redacted")
