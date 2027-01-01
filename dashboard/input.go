@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"context"
+	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
@@ -27,4 +28,28 @@ func runInputCommand(ctx context.Context, c *ceph.Container, command ceph.Native
 	}()
 	result, err = c.RunNativeCommand(ctx, servicehook.CLI(c), command)
 	return result, servicehook.NativeInputClaimed(input), err
+}
+
+// inputCommand runs a native Ceph command with a secret on standard input.
+//
+//testdouble:dependency-port
+type inputCommand func(context.Context, *ceph.Container, string, []byte, ...string) error
+
+// runWithInput runs a ceph CLI command in the control container with input as
+// its standard input, so that secrets stay out of its arguments. The command
+// runs once: unlike ceph.Container.Ceph, a native command is not run again
+// when no MON answered within --connect-timeout, so it gets twice the 5
+// seconds that the ceph package's own commands allow for each connection.
+func runWithInput(ctx context.Context, c *ceph.Container, label string, input []byte, args ...string) error {
+	result, _, err := runInputCommand(ctx, c, ceph.NativeCommand{
+		Argv: append([]string{"ceph", "--connect-timeout", "10"}, args...), Timeout: time.Minute,
+		MaxStdout: 64 << 10, MaxStderr: 64 << 10, Label: label,
+	}, input)
+	if err != nil {
+		return err
+	}
+	if result.ExitCode != 0 {
+		return servicehook.NativeFailure("ceph", result.ExitCode, nil, result.Stderr)
+	}
+	return nil
 }
