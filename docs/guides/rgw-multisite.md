@@ -280,8 +280,8 @@ On gateways of a [measured patch](daemon-timing.md#rechecking-a-profile), opt in
 
 ```go
 multisite.WithConfig(multisite.Config{
-    Source: source, Destination: destination,
-    Timing: multisite.TimingProfile{IncrementalSync: true},
+	Source: source, Destination: destination,
+	Timing: multisite.TimingProfile{IncrementalSync: true},
 })
 ```
 
@@ -318,8 +318,8 @@ Include TCP retransmission after the cut, which can take as long as the cut itse
 
 ```go
 multisite.WithTopologyConfig(multisite.TopologyConfig{
-    Zones:  zones,
-    Timing: multisite.TimingProfile{SyncLeasePeriod: 5 * time.Minute},
+	Zones:  zones,
+	Timing: multisite.TimingProfile{SyncLeasePeriod: 5 * time.Minute},
 })
 ```
 

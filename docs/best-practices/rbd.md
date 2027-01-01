@@ -193,7 +193,7 @@ import (
 )
 
 conn, _ := rados.NewConnWithUser("tenant-a-ro")
-_ = conn.ReadDefaultConfigFile() // /etc/ceph/ceph.conf written by ClientConfig.WithIdentity
+_ = conn.ReadDefaultConfigFile()                                                 // /etc/ceph/ceph.conf written by ClientConfig.WithIdentity
 _ = conn.SetConfigOption("keyring", "/etc/ceph/ceph.client.tenant-a-ro.keyring") // reader.KeyringPath()
 _ = conn.Connect()
 ioctx, _ := conn.OpenIOContext("volumes")

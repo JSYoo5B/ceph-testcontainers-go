@@ -79,13 +79,13 @@ doc, err := config.Decode([]byte(`{"Version":1,"OSDs":{"Count":3},
   "OSDStorage":{"InMemory":3221225472,"BlockSize":805306368,"StartupBenchmark":"skip"},
   "RBD":[{"Name":"data","PGNum":16}]}`))
 if err != nil {
-    return err
+	return err
 }
 opts := []testcontainers.ContainerCustomizer{
-    ceph.WithImageOptions(ceph.ImageOptions{}.WithImageSet(images)), doc,
+	ceph.WithImageOptions(ceph.ImageOptions{}.WithImageSet(images)), doc,
 }
 input := preflight.StartupPlan{
-    Package: "rbd", Architecture: "amd64", ShortWorkload: true,
+	Package: "rbd", Architecture: "amd64", ShortWorkload: true,
 }
 report := preflight.EstimateStartup(input, b, "", opts...)
 // Inspect report.Unsupported, both Unknown fields and margins first.
@@ -253,8 +253,8 @@ engine probe leaves that engine check unknown.
 
 ```go
 report, err := preflight.ObserveImages(ctx,
-    preflight.ImageRequest{Image: blockio.HelperImage, Contract: preflight.ImageContractBlockIO},
-    preflight.ImageRequest{Image: clientImage, Contract: preflight.ImageContractImmutableObjectCache},
+	preflight.ImageRequest{Image: blockio.HelperImage, Contract: preflight.ImageContractBlockIO},
+	preflight.ImageRequest{Image: clientImage, Contract: preflight.ImageContractImmutableObjectCache},
 )
 ```
 
@@ -296,8 +296,8 @@ probe; separate entries identify the observed MON and MGR containers.
 
 ```go
 report, err := preflight.ObserveImages(ctx, preflight.ImageRequest{
-    Image: managerImage, Contract: preflight.ImageContractDashboard,
-    BootstrapImage: essentialImage,
+	Image: managerImage, Contract: preflight.ImageContractDashboard,
+	BootstrapImage: essentialImage,
 })
 ```
 
@@ -464,7 +464,7 @@ After decoding JSON into a new `preflight.Report`, ask whether it covers the ope
 ```go
 capture := report.Coverage(preflight.Operation{Capability: preflight.CapabilityPacketCapture})
 for _, gap := range capture.Gaps {
-    fmt.Println(capture.Capability, gap.Key, gap.Reason)
+	fmt.Println(capture.Capability, gap.Key, gap.Reason)
 }
 ```
 
@@ -486,8 +486,8 @@ Specify the kernel RBD probe explicitly when comparing a mapping.
 
 ```go
 clone := report.Coverage(preflight.Operation{
-    Capability: preflight.CapabilityKernelRBD,
-    RBD: preflight.RBDProbe{Mode: "clone", Filesystem: "btrfs"},
+	Capability: preflight.CapabilityKernelRBD,
+	RBD:        preflight.RBDProbe{Mode: "clone", Filesystem: "btrfs"},
 })
 ```
 

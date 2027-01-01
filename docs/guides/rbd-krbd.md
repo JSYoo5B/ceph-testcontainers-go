@@ -475,11 +475,11 @@ observed, err := mapping.Observe(ctx) // observed.SizeBytes, same ClientID and d
 
   ```go
   sut, err := testcontainers.Run(ctx, "debian:bookworm-slim", volume.WithMount("/data"),
-    testcontainers.WithHostConfigModifier(func(h *container.HostConfig) {
-        h.Devices = append(h.Devices, container.DeviceMapping{
-            PathOnHost: volume.Device.Path, PathInContainer: volume.Device.Path, CgroupPermissions: "rw"})
-        h.CapAdd = append(h.CapAdd, "SYS_RESOURCE")
-    }))
+  	testcontainers.WithHostConfigModifier(func(h *container.HostConfig) {
+  		h.Devices = append(h.Devices, container.DeviceMapping{
+  			PathOnHost: volume.Device.Path, PathInContainer: volume.Device.Path, CgroupPermissions: "rw"})
+  		h.CapAdd = append(h.CapAdd, "SYS_RESOURCE")
+  	}))
   // the SUT runs: resize2fs /dev/rbdN
   ```
 

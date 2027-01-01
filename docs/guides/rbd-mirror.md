@@ -123,9 +123,9 @@ On a journal receiver of a [measured patch](daemon-timing.md#rechecking-a-profil
 
 ```go
 rbdmirror.WithConfig(rbdmirror.Config{
-    Source: source, Destination: destination, Pool: "volumes",
-    Mode: rbdmirror.ModeJournal,
-    Timing: rbdmirror.TimingProfile{JournalPolling: true},
+	Source: source, Destination: destination, Pool: "volumes",
+	Mode:   rbdmirror.ModeJournal,
+	Timing: rbdmirror.TimingProfile{JournalPolling: true},
 })
 ```
 

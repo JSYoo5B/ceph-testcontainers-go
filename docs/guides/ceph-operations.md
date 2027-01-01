@@ -83,11 +83,11 @@ reweight or purge commands. In contrast, `Remove` performs the drain and purge;
 // original is an OSD returned by cluster.AddOSD or cluster.OSDs.
 // The application has drained, stopped and purged original's native registration.
 if err := original.Release(ctx); err != nil {
-    return err // retry with a fresh context, or terminate the fixture
+	return err // retry with a fresh context, or terminate the fixture
 }
 replacement, err := cluster.AddOSD(ctx) // fresh store and UUID
 if err != nil {
-    return err
+	return err
 }
 _ = replacement
 ```
@@ -352,7 +352,7 @@ none, so rotating a MON key does not compile.
 4. `ceph auth commit-pending` makes it the entity's only key.
 
 ```go
-err := osd.RotateKey(ctx) // osd is the *ceph.OSDContainer of osd.0
+err := osd.RotateKey(ctx)                                 // osd is the *ceph.OSDContainer of osd.0
 key, err := cluster.Ceph(ctx, "auth", "get-key", "osd.0") // the new key
 ```
 

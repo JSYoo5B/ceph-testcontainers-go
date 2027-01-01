@@ -635,7 +635,7 @@ func selfSigned(t *testing.T) (dashboard.TLSConfig, *x509.CertPool) {
 	template := &x509.Certificate{
 		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: dashboardName}, DNSNames: []string{dashboardName},
 		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(24 * time.Hour),
-		KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment | x509.KeyUsageCertSign,
+		KeyUsage:    x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment | x509.KeyUsageCertSign,
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, BasicConstraintsValid: true, IsCA: true,
 	}
 	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
@@ -675,7 +675,7 @@ if d != nil {
 if err != nil {
 	t.Fatal(err)
 }
-endpoint, err := d.Endpoint(ctx)         // for a SUT container on the cluster network
+endpoint, err := d.Endpoint(ctx)        // for a SUT container on the cluster network
 hostURL, hostErr := d.HostEndpoint(ctx) // for a SUT on the Docker host
 if err != nil || hostErr != nil {
 	t.Fatal(err, hostErr)

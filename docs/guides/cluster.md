@@ -136,28 +136,28 @@ In a Go test with context ctx and caller image img, load volumes.fixture.yaml li
 ```go
 data, err := os.ReadFile("volumes.fixture.yaml")
 if err != nil {
-    t.Fatal(err)
+	t.Fatal(err)
 }
 opt, err := config.Decode(data)
 if err != nil {
-    t.Fatal(err)
+	t.Fatal(err)
 }
 cluster, err := ceph.Run(ctx, img, opt)
 if cluster != nil {
-    testcontainers.CleanupContainer(t, cluster)
+	testcontainers.CleanupContainer(t, cluster)
 }
 if err != nil {
-    t.Fatal(err)
+	t.Fatal(err)
 }
 observer, err := ceph.Observe(cluster)
 if err != nil {
-    t.Fatal(err)
+	t.Fatal(err)
 }
 if err := observer.WaitForClean(ctx); err != nil {
-    t.Fatal(err)
+	t.Fatal(err)
 }
 if _, err := rbd.ListNamespaces(ctx, cluster, "volumes"); err != nil {
-    t.Fatal(err)
+	t.Fatal(err)
 }
 ```
 
@@ -189,30 +189,30 @@ This example creates two zonegroups, each with its own master, and makes us the 
 ```go
 data, err := os.ReadFile("realm.fixture.yaml")
 if err != nil {
-    t.Fatal(err)
+	t.Fatal(err)
 }
 opt, err := config.DecodeMultisite(data, config.MultisiteBindings{Clusters: map[string]*ceph.Container{
-    "america": america,
-    "europe": europe,
+	"america": america,
+	"europe":  europe,
 }})
 if err != nil {
-    t.Fatal(err)
+	t.Fatal(err)
 }
 fixture, err := multisite.Run(ctx, gatewayImage, opt)
 if fixture != nil {
-    t.Cleanup(func() {
-        cleanup, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-        defer cancel()
-        if err := fixture.Terminate(cleanup); err != nil {
-            t.Error(err)
-        }
-    })
+	t.Cleanup(func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		defer cancel()
+		if err := fixture.Terminate(cleanup); err != nil {
+			t.Error(err)
+		}
+	})
 }
 if err != nil {
-    t.Fatal(err)
+	t.Fatal(err)
 }
 if len(fixture.Zones()) != 2 {
-    t.Fatal("expected two zones")
+	t.Fatal("expected two zones")
 }
 ```
 

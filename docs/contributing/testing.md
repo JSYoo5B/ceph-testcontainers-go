@@ -573,8 +573,8 @@ cluster per network mode for the pool-level RADOS cases.
 
   ```go
   if !harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityRGWAccountUserModePipe) {
-      harness.RequireCapabilityRefused(t, err, cluster, harness.CapabilityRGWAccountUserModePipe, detail)
-      return
+  	harness.RequireCapabilityRefused(t, err, cluster, harness.CapabilityRGWAccountUserModePipe, detail)
+  	return
   }
   ```
 

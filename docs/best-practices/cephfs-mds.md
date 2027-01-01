@@ -58,8 +58,8 @@ for deadline := time.Now().Add(2 * time.Minute); ; time.Sleep(time.Second) {
 }
 // Clients can mount again. WaitReady would fail now: standby capacity is missing.
 
-// Option 1: restart the old daemon; it rejoins as a standby with a new GID.
-//     err = stopped.Start(ctx)
+// Option 1: restart the old daemon with stopped.Start(ctx); it rejoins as a
+// standby with a new GID.
 // Option 2: retire it and let ScaleMDS start a daemon with a new name.
 if err := stopped.RemoveStopped(ctx); err != nil {
 	t.Fatal(err)

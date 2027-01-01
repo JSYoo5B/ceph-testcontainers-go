@@ -165,17 +165,17 @@ A successful override of an already true entry gives you no ownership of the pau
 
    ```go
    hold, err := override.SetConfig(ctx, cluster, ceph.ConfigSetting{
-       Section: "mgr", Name: "mgr/volumes/pause_purging", Value: "true",
+   	Section: "mgr", Name: "mgr/volumes/pause_purging", Value: "true",
    })
    t.Cleanup(func() {
-       cleanup, cancel := context.WithTimeout(context.Background(), cleanupBudget)
-       defer cancel()
-       if err := hold.Restore(cleanup); err != nil {
-           t.Errorf("restore purge setting: %v", err)
-       }
+   	cleanup, cancel := context.WithTimeout(context.Background(), cleanupBudget)
+   	defer cancel()
+   	if err := hold.Restore(cleanup); err != nil {
+   		t.Errorf("restore purge setting: %v", err)
+   	}
    })
    if err != nil {
-       t.Fatal(err)
+   	t.Fatal(err)
    }
    ```
 

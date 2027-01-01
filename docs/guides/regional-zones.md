@@ -145,31 +145,31 @@ failover moves an identity. Only OSD placement changes CRUSH.
 
 ```go
 zones := ceph.ZoneConfig{}.WithZones("a", "b", "c").WithQuorumZone("a").
-    WithHelperImage(fault.NetemHelperImage).
-    WithMonitorZones(ceph.DaemonZone{Name: "b", Zone: "b"}, ceph.DaemonZone{Name: "c", Zone: "c"}).
-    WithManagerZones(ceph.DaemonZone{Name: "b", Zone: "b"})
+	WithHelperImage(fault.NetemHelperImage).
+	WithMonitorZones(ceph.DaemonZone{Name: "b", Zone: "b"}, ceph.DaemonZone{Name: "c", Zone: "c"}).
+	WithManagerZones(ceph.DaemonZone{Name: "b", Zone: "b"})
 layout := ceph.ClusterConfig{}.WithMonitorCount(3).WithManagerCount(2).
-    WithInitialOSDs(ceph.OSDConfig{Zone: "a", Host: "host-a"},
-        ceph.OSDConfig{Zone: "b", Host: "host-b"}, ceph.OSDConfig{Zone: "c", Host: "host-c"}).
-    WithPoolDefaults(3, 2)
+	WithInitialOSDs(ceph.OSDConfig{Zone: "a", Host: "host-a"},
+		ceph.OSDConfig{Zone: "b", Host: "host-b"}, ceph.OSDConfig{Zone: "c", Host: "host-c"}).
+	WithPoolDefaults(3, 2)
 cluster, err := ceph.Run(ctx, "quay.io/ceph/ceph:v20.2.6", ceph.WithZoneConfig(zones),
-    ceph.WithClusterConfig(layout), ceph.WithNetworkConfig(ceph.NetworkConfig{}.WithSeparateClusterNetwork()))
+	ceph.WithClusterConfig(layout), ceph.WithNetworkConfig(ceph.NetworkConfig{}.WithSeparateClusterNetwork()))
 testcontainers.CleanupContainer(t, cluster)
 if err != nil {
-    t.Fatal(err)
+	t.Fatal(err)
 }
 lease, err := fault.IsolateZone(ctx, cluster, "a")
 if lease != nil {
-    t.Cleanup(func() {
-        cleanup, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-        defer cancel()
-        if err := lease.Restore(cleanup); err != nil {
-            t.Error(err)
-        }
-    })
+	t.Cleanup(func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		if err := lease.Restore(cleanup); err != nil {
+			t.Error(err)
+		}
+	})
 }
 if err != nil {
-    t.Fatal(err)
+	t.Fatal(err)
 }
 // Exercise the SUT from b or c before cleanup.
 ```
@@ -218,13 +218,13 @@ Use the same zone group with the initial filesystem and gateway options.
 
 ```go
 zones := ceph.ZoneConfig{}.WithZones("a", "b").WithQuorumZone("a").
-    WithHelperImage(fault.NetemHelperImage).
-    WithMDSZones(ceph.DaemonZone{Name: "tc-cephfs-1", Zone: "b"}).
-    WithGatewayZones(ceph.DaemonZone{Name: "edge", Zone: "b"})
+	WithHelperImage(fault.NetemHelperImage).
+	WithMDSZones(ceph.DaemonZone{Name: "tc-cephfs-1", Zone: "b"}).
+	WithGatewayZones(ceph.DaemonZone{Name: "edge", Zone: "b"})
 cluster, err := ceph.Run(ctx, image, ceph.WithZoneConfig(zones),
-    ceph.WithClusterConfig(ceph.ClusterConfig{}.WithInitialOSDs(ceph.OSDConfig{Zone: "a"}).WithPoolDefaults(1, 1)),
-    cephfs.WithFilesystems(cephfs.Config{StandbyMDS: 1, StandbyReplay: true}),
-    rgw.WithGateways(rgw.Config{}, rgw.Config{Name: "edge"}))
+	ceph.WithClusterConfig(ceph.ClusterConfig{}.WithInitialOSDs(ceph.OSDConfig{Zone: "a"}).WithPoolDefaults(1, 1)),
+	cephfs.WithFilesystems(cephfs.Config{StandbyMDS: 1, StandbyReplay: true}),
+	rgw.WithGateways(rgw.Config{}, rgw.Config{Name: "edge"}))
 ```
 
 The first MDS of tc-cephfs is `a`. Other IDs use the filesystem name,
@@ -262,14 +262,14 @@ cluster. Select only the remote paths.
 ```go
 local := fault.Site{primary, nearby}
 link := fault.SiteLink{
-    From: local, To: fault.Site{backup},
-    Paths: []fault.ReplicationPath{
-        {Home: backup, Peer: primary, Daemon: receiver},
-        {Home: primary, Peer: backup, Daemon: fsDaemon},
-    },
+	From: local, To: fault.Site{backup},
+	Paths: []fault.ReplicationPath{
+		{Home: backup, Peer: primary, Daemon: receiver},
+		{Home: primary, Peer: backup, Daemon: fsDaemon},
+	},
 }
 cut, err := fault.ApplySiteLinkProfile(ctx, link, fault.NetworkProfile{
-    HelperImage: fault.NetemHelperImage, Direction: fault.BothDirections, Loss: 100,
+	HelperImage: fault.NetemHelperImage, Direction: fault.BothDirections, Loss: 100,
 })
 ```
 
@@ -340,17 +340,17 @@ zone so that either data site can go away.
 
 ```go
 zones := ceph.ZoneConfig{}.WithZones("a", "b", "c").WithQuorumZone("c").
-    WithHelperImage(fault.NetemHelperImage).
-    WithMonitorZones(ceph.DaemonZone{Name: "a", Zone: "a"}, ceph.DaemonZone{Name: "b", Zone: "b"}).
-    WithStretchMode("c")
+	WithHelperImage(fault.NetemHelperImage).
+	WithMonitorZones(ceph.DaemonZone{Name: "a", Zone: "a"}, ceph.DaemonZone{Name: "b", Zone: "b"}).
+	WithStretchMode("c")
 layout := ceph.ClusterConfig{}.WithMonitorCount(3).WithManagerCount(2).WithInitialOSDs(
-    ceph.OSDConfig{Zone: "a", Host: "a-0"}, ceph.OSDConfig{Zone: "a", Host: "a-1"},
-    ceph.OSDConfig{Zone: "b", Host: "b-0"}, ceph.OSDConfig{Zone: "b", Host: "b-1"},
+	ceph.OSDConfig{Zone: "a", Host: "a-0"}, ceph.OSDConfig{Zone: "a", Host: "a-1"},
+	ceph.OSDConfig{Zone: "b", Host: "b-0"}, ceph.OSDConfig{Zone: "b", Host: "b-1"},
 )
 cluster, err := ceph.Run(ctx, image, ceph.WithZoneConfig(zones), ceph.WithClusterConfig(layout))
 testcontainers.CleanupContainer(t, cluster)
 if err != nil {
-    t.Fatal(err)
+	t.Fatal(err)
 }
 ```
 

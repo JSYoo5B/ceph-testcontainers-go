@@ -265,14 +265,18 @@ missing optional feature image is an error.
 
 ```go
 cluster, err := ceph.Run(ctx, "", ceph.WithImageOptions(ceph.ImageOptions{}.WithImageSet(ceph.ImageSet{
-    Essential: essentialRef,
-    Client: clientRef,
-    CephFS: cephFSRef,
-    RGW: rgwRef,
+	Essential: essentialRef,
+	Client:    clientRef,
+	CephFS:    cephFSRef,
+	RGW:       rgwRef,
 })), cephfs.WithFilesystems(cephfs.Config{Name: "shared"}),
-   rgw.WithGateways(rgw.Config{Name: "s3"}))
-if cluster != nil { testcontainers.CleanupContainer(t, cluster) }
-if err != nil { t.Fatal(err) }
+	rgw.WithGateways(rgw.Config{Name: "s3"}))
+if cluster != nil {
+	testcontainers.CleanupContainer(t, cluster)
+}
+if err != nil {
+	t.Fatal(err)
+}
 ```
 
 Use matching Ceph releases. The published role images are the
@@ -666,8 +670,8 @@ Do not log the output. Before issuing any further fixture commands, call
 
 ```go
 err := cluster.AdoptAdminKeyring(ctx, entry, ceph.ImageSet{
-    Essential: tentacleEssential,
-    Client:    tentacleClient,
+	Essential: tentacleEssential,
+	Client:    tentacleClient,
 })
 ```
 

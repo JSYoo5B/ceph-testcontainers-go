@@ -290,7 +290,7 @@ For a new process, call `client.CurrentConnectionConfig(ctx)` after any MON or i
 ```go
 files, err := client.CurrentConnectionConfig(ctx)
 if err != nil {
-    return err
+	return err
 }
 // Install files.Conf and files.Keyring together before starting the client.
 ```

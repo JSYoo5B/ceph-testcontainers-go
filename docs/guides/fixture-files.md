@@ -60,11 +60,11 @@ Cluster:
 
 ```go
 opt, err := config.Decode(data, config.Bindings{
-    ConfigFiles: map[string]string{"site": configPath},
-    TLS:         map[string]rgw.TLSConfig{"listener": tlsConfig},
-    Customizers: map[string]testcontainers.ContainerCustomizer{
-        "labels": testcontainers.WithLabels(map[string]string{"suite": "objects"}),
-    },
+	ConfigFiles: map[string]string{"site": configPath},
+	TLS:         map[string]rgw.TLSConfig{"listener": tlsConfig},
+	Customizers: map[string]testcontainers.ContainerCustomizer{
+		"labels": testcontainers.WithLabels(map[string]string{"suite": "objects"}),
+	},
 })
 ```
 
@@ -89,23 +89,23 @@ For [rbd-mirror.fixture.yaml](../../config/examples/rbd-mirror.fixture.yaml), bi
 
 ```go
 opt, err := config.DecodeRBDMirror(data, config.MirrorBindings{
-    Clusters: map[string]*ceph.Container{"east": east, "west": west},
+	Clusters: map[string]*ceph.Container{"east": east, "west": west},
 })
 if err != nil {
-    t.Fatal(err)
+	t.Fatal(err)
 }
 link, err := rbdmirror.Run(ctx, mirrorImage, opt)
 if link != nil {
-    t.Cleanup(func() {
-        cleanup, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-        defer cancel()
-        if err := link.Terminate(cleanup); err != nil {
-            t.Error(err)
-        }
-    })
+	t.Cleanup(func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		if err := link.Terminate(cleanup); err != nil {
+			t.Error(err)
+		}
+	})
 }
 if err != nil {
-    t.Fatal(err)
+	t.Fatal(err)
 }
 ```
 
@@ -124,16 +124,16 @@ Omit the field to run without the observer, or bind the function.
 
 ```go
 opt, err := config.DecodeCephFSMirror(data, config.MirrorBindings{
-    Clusters: map[string]*ceph.Container{"east": east, "west": west},
-    OriginalProcessClientFactories: map[string]func(context.Context) (*mobycl.Client, error){
-        "observer": func(ctx context.Context) (*mobycl.Client, error) {
-            docker, err := testcontainers.NewDockerClientWithOpts(ctx)
-            if err != nil {
-                return nil, err
-            }
-            return docker.Client, nil
-        },
-    },
+	Clusters: map[string]*ceph.Container{"east": east, "west": west},
+	OriginalProcessClientFactories: map[string]func(context.Context) (*mobycl.Client, error){
+		"observer": func(ctx context.Context) (*mobycl.Client, error) {
+			docker, err := testcontainers.NewDockerClientWithOpts(ctx)
+			if err != nil {
+				return nil, err
+			}
+			return docker.Client, nil
+		},
+	},
 })
 ```
 
