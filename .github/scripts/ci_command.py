@@ -245,7 +245,7 @@ def plan(commands, required, states):
         for item in items:
             if verb != "run" or item not in wanted:
                 wanted[item] = (RUN if verb == "run" else REQUIRE) + item
-    groups, published, placed = [], None, set()
+    groups, published, fixed = [], None, {}
     found = tests.find_tests() if wanted else {}
     for item in wanted:
         word, release = item.split(" on ")
@@ -253,33 +253,22 @@ def plan(commands, required, states):
             published = published or tests.published_releases()
             if release not in published:
                 raise ValueError("no image is published for Ceph " + release)
-        chosen = list(tests.select([word], found))
-        fixed = {name: tests.FIXED[name][0] for name in chosen if name in tests.FIXED}
-        if len(fixed) == len(chosen):
-            if set(fixed.values()) != {release}:
-                raise ValueError("%s always runs Ceph %s, so write `on %s`" % (
-                    ", ".join(sorted(fixed)), *[" ".join(sorted(set(fixed.values())))] * 2))
-        else:  # once in the whole comment, in the first selection that has it
-            chosen = [name for name in chosen if name not in placed]
-            placed |= set(fixed)
-        groups.append((item, planned(chosen, found, release)))
-    jobs = tests.matrix(groups)
-    statuses = {status: [] for status in wanted.values()}
-    for job in jobs:
-        item = job["title"].split(" / ", 1)[0]
-        statuses[wanted[item]].append(job["title"])
+        chosen = tests.select([word], found)
+        fixed[item] = {name for name in chosen if name in tests.FIXED}
+        own = [name for name in chosen if name not in tests.FIXED]
+        homes = {tests.FIXED[name][0] for name in fixed[item]}
+        if not own and homes != {release}:
+            raise ValueError("%s always runs Ceph %s, so write `on %s`" % (
+                ", ".join(sorted(fixed[item])), *[" ".join(sorted(homes))] * 2))
+        groups.append((item, tests.split(own, found, release)))
+    # Tests with a fixed image run once for the whole comment, in a group of their
+    # own. Every item that selected one waits for it.
+    jobs = tests.matrix(groups + tests.plan(sorted(set().union(*fixed.values())), found, []))
+    statuses = {}
+    for item, status in wanted.items():
+        statuses[status] = [job["title"] for job in jobs if job["title"].split(" / ", 1)[0] == item
+                            or fixed[item] & set(job["tests"].split())]
     return statuses, jobs
-
-
-def planned(chosen, found, release):
-    """The jobs of one item. One that runs another image says so in its name."""
-    jobs = []
-    for (own, source), names in tests.homes(chosen, [release]).items():
-        for job in tests.split(names, found, own, source=source):
-            if (own, source) != (release, "pruned"):
-                job["name"] += " on " + tests.release_name(own, source)
-            jobs.append(job)
-    return jobs
 
 
 def accept(event, head_directory):
