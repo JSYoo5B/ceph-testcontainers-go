@@ -52,6 +52,17 @@ var errSyncBucketRecreated = errors.New("RGW checkpoint bucket was recreated; re
 // from the one the fixture confirmed.
 var errSyncPolicyChanged = errors.New("RGW owned checkpoint policy was externally changed")
 
+// errSyncScopeRecreated reports that the bucket which holds a bucket-scoped
+// group now has another native instance.
+var errSyncScopeRecreated = errors.New("RGW bucket name was recreated; refusing sync policy operation")
+
+// syncCheckpointChanged reports whether err shows that a checkpoint's bucket
+// was recreated or its group changed. The checkpoint pins both, so no later
+// read of the same checkpoint can succeed.
+func syncCheckpointChanged(err error) bool {
+	return errors.Is(err, errSyncBucketRecreated) || errors.Is(err, errSyncScopeRecreated) || errors.Is(err, errSyncPolicyChanged)
+}
+
 type rgwSyncBucketCheckpoint struct {
 	group                    *SyncGroup
 	source, destination      *rgwZoneState
@@ -92,7 +103,10 @@ func (g *SyncGroup) BucketSyncStatus(ctx context.Context, pipeID, sourceZone, de
 // and native per-source errors never satisfy readiness even when CLI exit is 0.
 // It changes no sync state, leases, permissions or object data. When the wait
 // ends without readiness, the returned status is the last one that was read,
-// so its lag survives a later attempt that failed or was canceled.
+// so its lag survives a later attempt that failed or was canceled, and the
+// error wraps the last failed read. The wait ends at once with
+// ceph.ErrInvalidRequest when a bucket of the checkpoint was recreated under
+// the same name or when the group changed, in Ceph or through the fixture.
 //
 //purpose:observation
 func (g *SyncGroup) WaitBucketSyncReady(ctx context.Context, pipeID, sourceZone, destinationZone string) (BucketSyncStatus, error) {
@@ -117,10 +131,15 @@ func (g *SyncGroup) WaitBucketSyncReady(ctx context.Context, pipeID, sourceZone,
 	}
 	// last is the most recent status that was read; an attempt that fails
 	// afterwards, a canceled one included, does not replace it, so the
-	// result of an ended wait reports the lag that was last observed.
+	// result of an ended wait reports the lag that was last observed. lastErr
+	// is the latest attempt's error, except that an attempt that only the end
+	// of ctx cut short does not hide the failure before it.
 	var last BucketSyncStatus
 	var lastErr error
 	observed := false
+	expired := func() (BucketSyncStatus, error) {
+		return last, fmt.Errorf("wait RGW bucket sync checkpoint: %w; state=%s; behind_shards=%d; last_error=%w", ctx.Err(), last.State, last.BehindShards, endedCause{ctx.Err(), lastErr})
+	}
 	for {
 		attempt, stop := context.WithTimeout(ctx, 30*time.Second)
 		if err := clusterutil.LockMutex(attempt, &f.topologyMu); err != nil {
@@ -128,7 +147,7 @@ func (g *SyncGroup) WaitBucketSyncReady(ctx context.Context, pipeID, sourceZone,
 			if ctx.Err() == nil {
 				continue
 			}
-			return last, fmt.Errorf("wait RGW bucket sync checkpoint: %w", err)
+			return expired()
 		}
 		if err := f.checkBucketWaitOwnership(g, checkpoint, policy); err != nil {
 			f.topologyMu.Unlock()
@@ -138,17 +157,20 @@ func (g *SyncGroup) WaitBucketSyncReady(ctx context.Context, pipeID, sourceZone,
 		status, err := f.syncBucketStatus(attempt, checkpoint)
 		f.topologyMu.Unlock()
 		stop()
-		lastErr = err
+		lastErr = multicluster.RetainWaitQueryCause(ctx, lastErr, err)
 		if err == nil || !observed {
 			last = status
 			observed = observed || err == nil
+		}
+		if syncCheckpointChanged(err) {
+			return last, fmt.Errorf("wait RGW bucket sync checkpoint: %w", err)
 		}
 		if lastErr == nil && last.CaughtUp && ctx.Err() == nil {
 			return last, nil
 		}
 		select {
 		case <-ctx.Done():
-			return last, fmt.Errorf("wait RGW bucket sync checkpoint: %w; state=%s; behind_shards=%d; last_error=%v", ctx.Err(), last.State, last.BehindShards, lastErr)
+			return expired()
 		case <-time.After(time.Second):
 		}
 	}
@@ -302,7 +324,7 @@ func (f *Fixture) syncBucketStatus(ctx context.Context, checkpoint *rgwSyncBucke
 		return result, err
 	}
 	if !reflect.DeepEqual(syncNativeGroup(policy, g.ID()), g.state.group) {
-		return result, errSyncPolicyChanged
+		return result, servicehook.Invalid(errSyncPolicyChanged)
 	}
 	for _, side := range []struct {
 		zone   *rgwZoneState

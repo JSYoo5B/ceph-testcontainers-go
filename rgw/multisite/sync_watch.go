@@ -10,6 +10,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/watch"
 )
@@ -409,7 +410,7 @@ func (p *bucketSyncWatchPins) read(ctx context.Context, f *Fixture, pipeID, sour
 		}
 	}
 	status, err := f.syncBucketStatus(ctx, p.checkpoint)
-	if errors.Is(err, errSyncBucketRecreated) || errors.Is(err, errSyncPolicyChanged) {
+	if syncCheckpointChanged(err) {
 		return status, fatal(err)
 	}
 	// The read fills the committed period before its later steps, which a
@@ -581,19 +582,26 @@ func (g *SyncGroup) policyImportWatchBaseline(ctx context.Context, destinationZo
 	if err != nil {
 		return nil, status, err
 	}
+	var lastErr error
 	for {
 		status, fatal, err := target.lockedSample(ctx)
 		if err == nil {
 			return target, status, nil
 		}
-		if fatal || ctx.Err() != nil {
+		if fatal {
 			return nil, status, err
 		}
-		select {
-		case <-ctx.Done():
-			return nil, status, fmt.Errorf("%s: no successful first read: %w; last read: %v", bucketPolicyWatchOperation, ctx.Err(), err)
-		case <-time.After(time.Second):
+		if lastErr == nil || !errors.Is(err, errSampleLock) {
+			lastErr = multicluster.RetainWaitQueryCause(ctx, lastErr, err)
 		}
+		if ctx.Err() == nil {
+			select {
+			case <-ctx.Done():
+			case <-time.After(time.Second):
+				continue
+			}
+		}
+		return nil, status, fmt.Errorf("%s: no successful first read: %w; last read: %w", bucketPolicyWatchOperation, ctx.Err(), endedCause{ctx.Err(), lastErr})
 	}
 }
 

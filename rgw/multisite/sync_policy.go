@@ -798,7 +798,7 @@ func (g *SyncGroup) policyDocument(ctx context.Context, master *rgwZoneState) (m
 		return nil, nil, err
 	}
 	if id != g.bucketID {
-		return nil, nil, servicehook.Invalid(errors.New("RGW bucket name was recreated; refusing sync policy operation"))
+		return nil, nil, servicehook.Invalid(errSyncScopeRecreated)
 	}
 	key := syncScopedBucketName(g.scope) + ":" + g.bucketID
 	data, err = f.syncPolicyAdmin(ctx, master, g.scope.Zonegroup, "metadata", "get", "bucket.instance:"+key)

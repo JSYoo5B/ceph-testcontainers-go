@@ -84,7 +84,7 @@ func (g *SyncGroup) WaitBucketPolicyReady(ctx context.Context, destinationZone s
 			if ctx.Err() == nil {
 				continue
 			}
-			return status, fmt.Errorf("wait RGW bucket policy import: %w", errors.Join(readErr, lastErr))
+			return status, fmt.Errorf("wait RGW bucket policy import: %w", endedCause{ctx.Err(), errors.Join(readErr, lastErr)})
 		}
 		if readErr == nil || fatal {
 			status = last
@@ -105,18 +105,6 @@ func (g *SyncGroup) WaitBucketPolicyReady(ctx context.Context, destinationZone s
 		case <-time.After(time.Second):
 		}
 	}
-}
-
-// endedBy is the error of a wait that ended with its context: ended, together
-// with cause, the last read failure, unless cause carries ended already.
-func endedBy(ended, cause error) error {
-	if cause == nil {
-		return ended
-	}
-	if errors.Is(cause, ended) {
-		return cause
-	}
-	return errors.Join(ended, cause)
 }
 
 // policyImportTarget is what one observation of a policy import keeps from

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/strictjson"
 
@@ -87,9 +88,9 @@ func (f *Fixture) SyncStatus(ctx context.Context, zoneName string) (SyncStatus, 
 // Use SyncStatus to inspect all data streams.
 // When the wait ends unready it
 // returns the latest complete observation, and its error reports that
-// observation and the latest attempt's error. Metadata-only timeouts also
-// identify the last complete attempt and summarize each comparison without
-// exposing the markers. Native sync leases survive abrupt
+// observation and wraps the last failed attempt's error. Metadata-only
+// timeouts also count the attempts, identify the last complete one and
+// summarize it and the latest five comparisons without exposing the markers. Native sync leases survive abrupt
 // gateway restarts until expiration, so this method does not change lease TTLs,
 // unlock objects or restart daemons to shorten normal recovery.
 //
@@ -126,18 +127,14 @@ func (f *Fixture) WaitSyncReady(ctx context.Context, zoneName string, sourceZone
 	}
 	f.topologyMu.Unlock()
 	// last is the latest complete observation; an attempt that failed, or
-	// that the deadline cut short, does not replace it, and its error is
-	// reported with it.
+	// that the deadline cut short, does not replace it. lastErr is the latest
+	// attempt's error, except that an attempt that only the end of ctx cut
+	// short does not hide the failure before it.
 	var last SyncStatus
 	var lastErr error
-	var attempts strings.Builder
-	var number, lastComplete int
-	expired := func(err error) (SyncStatus, error) {
-		detail := ""
-		if attempts.Len() != 0 {
-			detail = fmt.Sprintf("; last_complete=%d; attempts=%s", lastComplete, attempts.String())
-		}
-		return last, fmt.Errorf("wait RGW zone %s sync readiness: %w; metadata_ready=%t; data=%+v; last_error=%v%s", zoneName, err, last.Metadata.CaughtUp, last.DataSources, lastErr, detail)
+	var attempts metadataAttempts
+	expired := func() (SyncStatus, error) {
+		return last, fmt.Errorf("wait RGW zone %s sync readiness: %w; metadata_ready=%t; data=%+v; last_error=%w%s", zoneName, ctx.Err(), last.Metadata.CaughtUp, last.DataSources, endedCause{ctx.Err(), lastErr}, attempts.detail())
 	}
 	for {
 		left := syncTimeLeft(ctx)
@@ -147,7 +144,7 @@ func (f *Fixture) WaitSyncReady(ctx context.Context, zoneName string, sourceZone
 			if ctx.Err() == nil {
 				continue
 			}
-			return expired(err)
+			return expired()
 		}
 		if err := f.checkSyncWaitPins(pins); err != nil {
 			f.topologyMu.Unlock()
@@ -159,22 +156,20 @@ func (f *Fixture) WaitSyncReady(ctx context.Context, zoneName string, sourceZone
 		f.topologyMu.Unlock()
 		attemptCancel()
 		if len(sourceZones) == 0 {
-			number++
-			fmt.Fprintf(&attempts, " %d(remaining=%s %s)", number, left, comparison.summary(status.Metadata, err))
+			attempts.add(fmt.Sprintf("remaining=%s %s", left, comparison.summary(status.Metadata, err)), err == nil)
 		}
-		if lastErr = err; err == nil {
-			lastComplete = number
+		if lastErr = multicluster.RetainWaitQueryCause(ctx, lastErr, err); err == nil {
 			last = status
 		}
-		if err := ctx.Err(); err != nil {
-			return expired(err)
+		if ctx.Err() != nil {
+			return expired()
 		}
 		if lastErr == nil && syncStatusReady(last, sourceZones) {
 			return last, nil
 		}
 		select {
 		case <-ctx.Done():
-			return expired(ctx.Err())
+			return expired()
 		case <-time.After(time.Second):
 		}
 	}
