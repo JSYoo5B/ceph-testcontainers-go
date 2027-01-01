@@ -6,11 +6,12 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/preflight"
+	"github.com/JSYoo5B/ceph-testcontainers-go/fault"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd"
 	"github.com/testcontainers/testcontainers-go"
 )
 
-const receiverImage = "ghcr.io/jsyoo5b/ceph-testcontainers-rbd-aux:official-20.2.5"
+const receiverImage = "ghcr.io/jsyoo5b/ceph-testcontainers-rbd-aux:official-20.2.6"
 
 func regionalOptions(count int) []testcontainers.ContainerCustomizer {
 	osds := []ceph.OSDConfig{{Zone: "a"}, {Zone: "b"}}
@@ -19,7 +20,7 @@ func regionalOptions(count int) []testcontainers.ContainerCustomizer {
 	}
 	return []testcontainers.ContainerCustomizer{
 		sizingImages(), ceph.WithOSDStorage(ceph.OSDStorage{}.WithStartupBenchmark(ceph.OSDBenchmarkSkip)),
-		ceph.WithZoneConfig(ceph.ZoneConfig{}.WithZones("a", "b").WithQuorumZone("a").WithHelperImage("ghcr.io/jsyoo5b/ceph-testcontainers-netem:v1")),
+		ceph.WithZoneConfig(ceph.ZoneConfig{}.WithZones("a", "b").WithQuorumZone("a").WithHelperImage(fault.NetemHelperImage)),
 		ceph.WithClusterConfig(ceph.ClusterConfig{}.WithInitialOSDs(osds...)),
 	}
 }
@@ -55,7 +56,7 @@ func TestRBDResourceProfiles(t *testing.T) {
 	} {
 		p := preflight.RBDPlan{Source: tc.source, Destination: tc.destination, MirrorImage: tc.mirror, Architecture: "amd64", Idle: true}
 		r := preflight.EstimateRBDResources(p, preflight.ResourceBudget{})
-		if r.Unsupported != "" || r.Resident.DemandMiB != tc.resident || r.Peak.DemandMiB != tc.peak || r.Disk.DemandMiB != tc.disk || r.Peak.MarginMiB != nil || r.Peak.PartsMiB["reaper"] != 16 {
+		if r.Unsupported != "" || r.MeasuredRelease != "20.2.5" || r.Resident.DemandMiB != tc.resident || r.Peak.DemandMiB != tc.peak || r.Disk.DemandMiB != tc.disk || r.Peak.MarginMiB != nil || r.Peak.PartsMiB["reaper"] != 16 {
 			t.Fatal(r)
 		}
 	}
@@ -70,7 +71,8 @@ func TestRBDResourceProfiles(t *testing.T) {
 		{Source: plain, Architecture: "amd64", Idle: true, Destination: destination, MirrorImage: receiverImage},
 		{Source: append(regionalOptions(2), rbd.WithPools()), Architecture: "amd64", Idle: true},
 		{Source: append(regionalOptions(2), ceph.WithNetworkConfig(ceph.NetworkConfig{}.WithSeparateClusterNetwork())), Architecture: "amd64", Idle: true},
-		{Source: []testcontainers.ContainerCustomizer{ceph.WithImageOptions(ceph.ImageOptions{}.WithImageSet(ceph.ImageSet{Essential: "ghcr.io/jsyoo5b/ceph-testcontainers-essential:official-19.2.7", Client: "ghcr.io/jsyoo5b/ceph-testcontainers-client:official-19.2.7"})), plain[1]}, Architecture: "amd64", Idle: true},
+		{Source: []testcontainers.ContainerCustomizer{sizingRelease("19.2.8"), plain[1]}, Architecture: "amd64", Idle: true},
+		{Source: source, Architecture: "amd64", Idle: true, Destination: append([]testcontainers.ContainerCustomizer{sizingRelease("20.2.5")}, destination[1:]...), MirrorImage: receiverImage},
 	} {
 		if r := preflight.EstimateRBDResources(p, preflight.ResourceBudget{}); r.Unsupported == "" || r.Peak.DemandMiB != 0 {
 			t.Fatal(r)

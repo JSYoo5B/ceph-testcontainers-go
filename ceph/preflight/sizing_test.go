@@ -7,11 +7,12 @@ import (
 	"testing"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/qualified"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 )
 
 func sharedPlan() FixturePlan {
-	return FixturePlan{Release: "20.2.5", Architecture: "amd64", Clusters: 1, Monitors: 1, Managers: 1, OSDs: 3, TotalPGs: 9,
+	return FixturePlan{Release: "20.2.6", Architecture: "amd64", Clusters: 1, Monitors: 1, Managers: 1, OSDs: 3, TotalPGs: 9,
 		Store: ceph.OSDBlueStore, Benchmark: ceph.OSDBenchmarkNative, BlockMiB: 1024, SharedTmpfsMiB: 3072, ShortWorkload: true}
 }
 
@@ -33,10 +34,18 @@ func TestSizingMeasurements(t *testing.T) {
 		{shared, 4800, 5056, 640}, {services, 3072, 3584, 3200}, {pair, 9536, 10048, 1280},
 		{volume, 1856, 2368, 2944}, {limited, 6432, 6688, 512}, {mem, 1984, 2240, 784},
 	} {
-		for release, want := range map[string]int64{"19.2.7": tc.squid, "20.2.5": tc.tentacle} {
+		for _, release := range qualified.Sized() {
+			sizing, _ := qualified.SizingOf(release)
+			want := tc.tentacle
+			if sizing.ManagerMiB != 0 {
+				want = tc.squid
+			}
 			p := tc.p
 			p.Release = release
 			r := EstimateResources(p, ResourceBudget{})
+			if r.MeasuredRelease != sizing.Measured {
+				t.Fatalf("Ceph %s: measured release %q, want %q", release, r.MeasuredRelease, sizing.Measured)
+			}
 			if r.Memory.DemandMiB != want || r.Disk.DemandMiB != tc.disk || r.Memory.MarginMiB != nil || r.Disk.MarginMiB != nil {
 				t.Fatalf("%+v", r)
 			}
@@ -56,7 +65,7 @@ func TestSizingMeasurements(t *testing.T) {
 	if EstimateResources(shared, ResourceBudget{}).Memory.DemandMiB != 4800 {
 		t.Fatal("Desktop example")
 	}
-	shared.Release = "19.2.7"
+	shared.Release = "19.2.8"
 	pair.Clusters = 3
 	limited.OSDVolume = true
 	services.TotalPGs = 17
@@ -124,6 +133,22 @@ func TestSizingDefaultsAndRefusal(t *testing.T) {
 	p.TotalPGs = 12
 	if r := EstimateResources(p, ResourceBudget{}); !strings.Contains(r.Unsupported, "TotalPGs") {
 		t.Fatal(r)
+	}
+}
+
+func TestSizingNamesTheUnmeasuredRelease(t *testing.T) {
+	for release, reason := range map[string]string{"21.2.2": qualified.Unsized["21.2.2"], "18.2.8": ""} {
+		p := sharedPlan()
+		p.Release = release
+		r := EstimateResources(p, ResourceBudget{})
+		if r.MeasuredRelease != "" || r.Memory.DemandMiB != 0 || !strings.Contains(r.Unsupported, "Ceph "+release) || !strings.Contains(r.Unsupported, reason) {
+			t.Errorf("Ceph %s: %+v", release, r)
+		}
+		for _, sized := range qualified.Sized() {
+			if !strings.Contains(r.Unsupported, sized) {
+				t.Errorf("Ceph %s: %q does not name %s", release, r.Unsupported, sized)
+			}
+		}
 	}
 }
 

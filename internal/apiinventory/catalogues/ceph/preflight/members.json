@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming-members/v2",
   "scope": "Declared exported struct fields and interface methods, nested anonymous records and explicit embeddings in the public types of one package; dependency and promoted method sets are not expanded",
   "package": "ceph/preflight",
-  "count": 122,
+  "count": 124,
   "types": {
     "ceph/preflight.Check": [
       "Check.Capabilities field []Capability `json:\"capabilities\"`",
@@ -117,6 +117,7 @@
     ],
     "ceph/preflight.RBDSizingReport": [
       "RBDSizingReport.Disk field ResourceEstimate",
+      "RBDSizingReport.MeasuredRelease field string",
       "RBDSizingReport.Peak field ResourceEstimate",
       "RBDSizingReport.Resident field ResourceEstimate",
       "RBDSizingReport.Unsupported field string"
@@ -157,6 +158,7 @@
     "ceph/preflight.SizingReport": [
       "SizingReport.Budget field ResourceBudget",
       "SizingReport.Disk field ResourceEstimate",
+      "SizingReport.MeasuredRelease field string",
       "SizingReport.Memory field ResourceEstimate",
       "SizingReport.Plan field FixturePlan",
       "SizingReport.Unsupported field string"

@@ -149,6 +149,10 @@ costs and include headroom for variation.
   about 60 MiB of free space each. Check missing layers and unpack space
   separately before a cold pull.
 
+The numbers on this page are a history of what was measured and keep the
+patch they were measured on. The [estimators](ceph-preflight.md#estimate-memory-and-disk)
+say which patches use them.
+
 The [measurement record](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1542)
 also covers Linux amd64 with Squid 19.2.7 and Tentacle 20.2.5. On Squid,
 the active MGR alone reached 259 MiB of anonymous memory in a two-OSD

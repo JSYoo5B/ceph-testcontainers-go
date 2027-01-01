@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/qualified"
 )
 
 // FixturePlan describes identical resident clusters. Zero Clusters selects one.
@@ -52,11 +53,15 @@ type ResourceEstimate struct {
 
 // SizingReport separates advisory demand from supply. Unsupported explains
 // why both demands are unknown. Budget contains the inputs used for comparison.
+// MeasuredRelease is the Ceph patch whose measurements gave the demand. It
+// differs from Plan.Release when a patch uses the numbers of an earlier patch
+// of its release line, and is empty without a demand.
 type SizingReport struct {
-	Plan         FixturePlan
-	Budget       ResourceBudget
-	Unsupported  string
-	Memory, Disk ResourceEstimate
+	Plan            FixturePlan
+	Budget          ResourceBudget
+	Unsupported     string
+	MeasuredRelease string
+	Memory, Disk    ResourceEstimate
 }
 
 // EstimateResources compares a proposed fixture to a supplied budget without
@@ -73,14 +78,13 @@ func EstimateResources(p FixturePlan, b ResourceBudget) SizingReport {
 	if r.Unsupported != "" {
 		return r
 	}
+	sizing, _ := qualified.SizingOf(p.Release)
+	r.MeasuredRelease = sizing.Measured
 	mon, mgr, osd := 128, 160, 256
 	if p.OSDs > 3 || p.TotalPGs > 17 {
 		mon, mgr, osd = 160, 192, 288
 	}
-	managers := mgr + 128*(p.Managers-1)
-	if p.Release == "19.2.7" {
-		managers += 256 * p.Managers
-	}
+	managers := mgr + 128*(p.Managers-1) + sizing.ManagerMiB*p.Managers
 	m := map[string]int64{"cache and kernel": 512, "toolkit": 64, "MON": int64(mon * p.Monitors), "MGR": int64(managers), "OSD": int64(osd * p.OSDs)}
 	d := map[string]int64{"layers, scratch and logs": 512}
 	if p.Monitors > 1 {
@@ -149,10 +153,11 @@ func compareResources(parts map[string]int64, count int, shared int64, free, lim
 
 // Match joint samples, not the Cartesian product of individual maxima.
 func (p FixturePlan) unsupported() string {
-	if p.Release != "20.2.5" && p.Release != "19.2.7" {
-		return "unmeasured release"
+	sizing, ok := qualified.SizingOf(p.Release)
+	if !ok {
+		return unsizedRelease(p.Release)
 	}
-	desktop := p.Architecture == "arm64" && p.Release == "20.2.5"
+	desktop := p.Architecture == "arm64" && sizing.Desktop
 	if !desktop && p.Architecture != "amd64" {
 		return "unmeasured architecture or release pairing"
 	}
@@ -183,6 +188,15 @@ func (p FixturePlan) unsupported() string {
 		}
 	}
 	return "unmeasured fixture; check " + strings.Join(closest, ", ")
+}
+
+// unsizedRelease names the release that was found and those that work.
+func unsizedRelease(release string) string {
+	reason := "no demand was measured for Ceph " + release
+	if why := qualified.Unsized[release]; why != "" {
+		reason += " (" + why + ")"
+	}
+	return reason + "; estimates exist for " + qualified.SizedText(func(qualified.Sizing) bool { return true })
 }
 
 type fixtureSample struct {
