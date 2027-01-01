@@ -16,6 +16,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/krbd"
+	"github.com/moby/moby/api/types/container"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 )
@@ -250,10 +251,14 @@ func testKRBDFixture(t *testing.T, opts ...testcontainers.ContainerCustomizer) {
 	}
 
 	// A consumer that holds the device open keeps the mapping. Its PID 1
-	// holds descriptor 3 and exits on the stop signal. The wait confirms the
-	// open device before the other consumer goes and the unmap is tried.
+	// holds descriptor 3 and exits on the stop signal; init stays off even
+	// where the daemon enables it by default, so that PID 1 is the shell. The
+	// wait confirms the open device before the other consumer goes and the
+	// unmap is tried.
+	noInit := false
 	holder, err := testcontainers.Run(ctx, krbdConsumerImage,
 		testcontainers.WithEntrypoint("sh", "-c", "trap 'exit 0' TERM; exec 3</dev/xvdb && { sleep infinity & wait; }"), subject.WithDevice("/dev/xvdb"),
+		testcontainers.WithHostConfigModifier(func(h *container.HostConfig) { h.Init = &noInit }),
 		testcontainers.WithWaitStrategy(wait.ForExec([]string{"sh", "-c", "[ /proc/1/fd/3 -ef /dev/xvdb ]"}).WithStartupTimeout(30*time.Second)))
 	testcontainers.CleanupContainer(t, holder)
 	if err != nil {
