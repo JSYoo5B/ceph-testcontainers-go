@@ -3,6 +3,7 @@ package harness
 import (
 	"context"
 	"net"
+	"net/url"
 	"os"
 	"runtime"
 	"slices"
@@ -30,7 +31,11 @@ func HostNetworkReport(t *testing.T, ctx context.Context) (report func(format st
 	if err != nil {
 		t.Fatal(err)
 	}
-	hidden := hostNetworkHidden(runtime.GOOS, info.Info, docker.DaemonHost(), os.Getenv("TESTCONTAINERS_HOST_OVERRIDE"))
+	hostname, err := os.Hostname()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hidden := hostNetworkHidden(runtime.GOOS, hostname, info.Info, docker.DaemonHost(), os.Getenv("TESTCONTAINERS_HOST_OVERRIDE"))
 	return func(format string, args ...any) {
 		t.Helper()
 		if hidden == "" {
@@ -41,15 +46,16 @@ func HostNetworkReport(t *testing.T, ctx context.Context) (report func(format st
 }
 
 // hostNetworkHidden returns why the test process cannot be expected to see the
-// engine's host network, or "" when it must.
-func hostNetworkHidden(goos string, engine system.Info, daemonHost, hostOverride string) string {
+// engine's host network, or "" when it must. A TCP address of this machine can
+// be a tunnel to another engine, so such an engine must also report hostname.
+func hostNetworkHidden(goos, hostname string, engine system.Info, daemonHost, hostOverride string) string {
 	override := strings.Trim(hostOverride, "[]")
 	switch {
 	case strings.Contains(engine.OperatingSystem, "Docker Desktop"):
 		return "Docker Desktop runs host-network containers in its VM"
 	case goos != "linux":
 		return "the test process does not run on Linux"
-	case !strings.HasPrefix(daemonHost, "unix://"):
+	case !strings.HasPrefix(daemonHost, "unix://") && !(loopbackTCP(daemonHost) && engine.Name == hostname):
 		return "the engine is remote"
 	case override != "" && !strings.EqualFold(override, "localhost") && !net.ParseIP(override).IsLoopback():
 		return "TESTCONTAINERS_HOST_OVERRIDE names another host"
@@ -57,4 +63,12 @@ func hostNetworkHidden(goos string, engine system.Info, daemonHost, hostOverride
 		return "a rootless engine has a network namespace of its own"
 	}
 	return ""
+}
+
+func loopbackTCP(daemonHost string) bool {
+	address, err := url.Parse(daemonHost)
+	if err != nil || !slices.Contains([]string{"tcp", "http", "https"}, address.Scheme) {
+		return false
+	}
+	return strings.EqualFold(address.Hostname(), "localhost") || net.ParseIP(address.Hostname()).IsLoopback()
 }
