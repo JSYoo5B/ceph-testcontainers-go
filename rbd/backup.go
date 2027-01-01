@@ -97,8 +97,9 @@ func RestoreBackup(ctx context.Context, client testcontainers.Container, image s
 // data, so that snapshot is missing unless all data was applied. The baseline
 // snapshot is not changed. RestoreIncremental neither rolls back nor deletes
 // the image. After an error, first stop a command that is reported as a
-// *ceph.NativeCommandUnstoppedError. Then inspect the image, and roll it back
-// to the baseline snapshot before applying the diff again. Or restore the full
+// *ceph.NativeCommandUnstoppedError. Then inspect the image. If the end
+// snapshot exists, the diff is complete. Otherwise roll the image back to the
+// baseline snapshot before applying the diff again, or restore the full
 // archive under a new name, or under the same one after removing the image.
 //
 //purpose:construction,native
