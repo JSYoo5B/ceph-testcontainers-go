@@ -94,13 +94,18 @@ func RestoreBackup(ctx context.Context, client testcontainers.Container, image s
 // import-diff writes into the existing image and undoes nothing when it fails
 // or is killed: the size and any part of the data can already be those of the
 // diff. It creates the diff's end snapshot, if the diff has one, after the
-// data, so that snapshot is missing unless all data was applied. The baseline
-// snapshot is not changed. RestoreIncremental neither rolls back nor deletes
-// the image. After an error, first stop a command that is reported as a
-// *ceph.NativeCommandUnstoppedError. Then inspect the image. If the end
-// snapshot exists, the diff is complete. Otherwise roll the image back to the
-// baseline snapshot before applying the diff again, or restore the full
-// archive under a new name, or under the same one after removing the image.
+// data. That snapshot proves a complete diff only if this import created it:
+// the image may already have had one of the same name, and a call that failed
+// before the import started changed nothing. The baseline snapshot is not
+// changed. RestoreIncremental neither rolls back nor deletes the image.
+//
+// After an error, first stop a command that is reported as a
+// *ceph.NativeCommandUnstoppedError. Then inspect the image. The diff is
+// complete if the end snapshot exists and the image had no snapshot of that
+// name before the call. If that is not known, verify the content. Otherwise
+// roll the image back to the baseline snapshot before applying the diff again,
+// or restore the full archive under a new name, or under the same one after
+// removing the image.
 //
 //purpose:construction,native
 func RestoreIncremental(ctx context.Context, client testcontainers.Container, image string, archive io.Reader) error {
