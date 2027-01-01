@@ -205,11 +205,7 @@ func TestMonStoreVolumeFieldsAreAssignedOnlyByTheirTransitions(t *testing.T) {
 	}
 	var problems []string
 	files := parseProductionFiles(t)
-	assigned := fieldAssignments(files, func(field *ast.SelectorExpr) bool {
-		// StartGeneration fills the Endpoint of the launch, another type.
-		owner, ok := field.X.(*ast.Ident)
-		return allowed[field.Sel.Name] != nil && !(ok && owner.Name == "launch")
-	})
+	assigned := recordAssignments(files, allowed)
 	called := map[string]map[string]bool{}
 	for _, parsed := range files {
 		inspectFunctions(parsed, func(where string, n ast.Node) {
@@ -244,6 +240,31 @@ func TestMonStoreVolumeFieldsAreAssignedOnlyByTheirTransitions(t *testing.T) {
 	}
 }
 
+// recordAssignments returns the assignments in files, which are this package's,
+// to a field of fields. StartGeneration also fills the Endpoint of its launch,
+// which is another type.
+func recordAssignments(files map[string]*ast.File, fields map[string][]string) map[string]map[string]bool {
+	return fieldAssignments(files, func(where string, field *ast.SelectorExpr) bool {
+		owner, ok := field.X.(*ast.Ident)
+		launch := where == "Volume.StartGeneration" && ok && owner.Name == "launch" && field.Sel.Name == "Endpoint"
+		return fields[field.Sel.Name] != nil && !launch
+	})
+}
+
+func TestMonStoreFieldGuardExemptsOnlyTheEndpointOfTheLaunch(t *testing.T) {
+	parsed, err := parser.ParseFile(token.NewFileSet(), "synthetic.go", `package monstore
+func (s *Volume) StartGeneration() { launch.Endpoint = nil; launch.Phase = Bound }
+func bypass(launch *Volume) { launch.Phase = Bound; launch.Endpoint = nil }
+`, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := recordAssignments(map[string]*ast.File{"synthetic.go": parsed}, map[string][]string{"Phase": {}, "Endpoint": {}})
+	if len(found["Phase"]) != 2 || len(found["Endpoint"]) != 1 || !found["Endpoint"][".bypass"] {
+		t.Fatalf("assignments %v", found)
+	}
+}
+
 // cephOwnFields are the assignments in package ceph to a field of another type
 // that has the name of an exported record field.
 var cephOwnFields = map[string][]string{
@@ -253,7 +274,9 @@ var cephOwnFields = map[string][]string{
 // foreignAssignments reports the assignments in files, which are package
 // ceph's, to an exported field of fields.
 func foreignAssignments(files map[string]*ast.File, fields map[string][]string) (problems []string) {
-	found := fieldAssignments(files, func(field *ast.SelectorExpr) bool { return field.Sel.IsExported() && fields[field.Sel.Name] != nil })
+	found := fieldAssignments(files, func(_ string, field *ast.SelectorExpr) bool {
+		return field.Sel.IsExported() && fields[field.Sel.Name] != nil
+	})
 	for field, functions := range found {
 		for where := range functions {
 			if !slices.Contains(cephOwnFields[field], where) {
@@ -285,7 +308,7 @@ func (c *Container) bypass(store *monstore.Volume) {
 
 // fieldAssignments returns the functions of files that assign a selected
 // field, as "Receiver.function", by field name.
-func fieldAssignments(files map[string]*ast.File, selected func(*ast.SelectorExpr) bool) map[string]map[string]bool {
+func fieldAssignments(files map[string]*ast.File, selected func(where string, field *ast.SelectorExpr) bool) map[string]map[string]bool {
 	found := map[string]map[string]bool{}
 	for _, parsed := range files {
 		inspectFunctions(parsed, func(where string, n ast.Node) {
@@ -297,7 +320,7 @@ func fieldAssignments(files map[string]*ast.File, selected func(*ast.SelectorExp
 				targets = []ast.Expr{x.X}
 			}
 			for _, target := range targets {
-				if sel, ok := target.(*ast.SelectorExpr); ok && selected(sel) {
+				if sel, ok := target.(*ast.SelectorExpr); ok && selected(where, sel) {
 					record(found, sel.Sel.Name, where)
 				}
 			}
