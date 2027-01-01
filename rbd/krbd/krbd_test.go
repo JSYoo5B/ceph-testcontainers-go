@@ -85,13 +85,17 @@ func TestPrepareImageStopsOnFailedExt4Probe(t *testing.T) {
 		for output, stdout := range map[string]string{"partial": "\text4\n", "empty": ""} {
 			t.Run(mode+"/"+output, func(t *testing.T) {
 				helper := &probeHelper{probe: supervised.Result{ExitCode: 1, Stdout: []byte(stdout), Stderr: []byte("read failed")}}
-				c := &Container{Container: helper, RecordID: "record", config: Config{Pool: "pool", Image: "dest", Filesystem: fs},
+				plan, err := filesystemOf(fs)
+				if err != nil {
+					t.Fatal(err)
+				}
+				c := &Container{Container: helper, RecordID: "record", config: Config{Pool: "pool", Image: "dest", Filesystem: fs}, plan: plan,
 					runRBD: func(args []string) (supervised.Result, error) {
 						helper.calls = append(helper.calls, strings.Join(args, " "))
 						return supervised.Result{}, errors.New("unexpected RBD command")
 					},
 				}
-				err := c.prepareImage(t.Context())
+				err = c.prepareImage(t.Context())
 				var failure *ceph.NativeFailure
 				if !errors.As(err, &failure) || failure.Program != "cat" || failure.ExitCode != 1 || failure.Reason != "read failed" {
 					t.Errorf("missing probe failure: %v", err)
@@ -113,7 +117,7 @@ func TestPrepareImageStopsOnFailedExt4Probe(t *testing.T) {
 func TestValidate(t *testing.T) {
 	cluster, client := &ceph.Container{}, &ceph.ClientConfig{}
 	base := Config{Cluster: cluster, Client: client, Pool: "krbd", Image: "subject"}
-	config, err := validate("img", base)
+	config, _, err := validate("img", base)
 	if err != nil || config.Timeout != defaultTimeout {
 		t.Fatalf("valid config: %+v, %v", config, err)
 	}
@@ -129,16 +133,16 @@ func TestValidate(t *testing.T) {
 	} {
 		c := base
 		mutate(&c)
-		if _, err := validate("img", c); !errors.Is(err, ceph.ErrInvalidRequest) {
+		if _, _, err := validate("img", c); !errors.Is(err, ceph.ErrInvalidRequest) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if _, err := validate("", base); !errors.Is(err, ceph.ErrInvalidRequest) {
+	if _, _, err := validate("", base); !errors.Is(err, ceph.ErrInvalidRequest) {
 		t.Errorf("no image: %v", err)
 	}
 	snapshot := base
 	snapshot.Snapshot, snapshot.ReadOnly = "s", true
-	if _, err := validate("img", snapshot); err != nil {
+	if _, _, err := validate("img", snapshot); err != nil {
 		t.Errorf("read-only snapshot: %v", err)
 	}
 }
@@ -240,7 +244,7 @@ func TestValidateFilesystem(t *testing.T) {
 	for name, f := range map[string]*Ext4{"fresh": fresh(), "clone": clone()} {
 		c := base
 		c.Filesystem = f
-		if _, err := validate("img", c); err != nil {
+		if _, _, err := validate("img", c); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -262,7 +266,7 @@ func TestValidateFilesystem(t *testing.T) {
 	} {
 		c := base
 		mutate(&c)
-		if _, err := validate("img", c); !errors.Is(err, ceph.ErrInvalidRequest) {
+		if _, _, err := validate("img", c); !errors.Is(err, ceph.ErrInvalidRequest) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -482,7 +486,7 @@ func TestTerminateMissingFilesystemScope(t *testing.T) {
 func TestFilesystemCarrier(t *testing.T) {
 	type wrapped struct{ Filesystem }
 	for _, value := range []Filesystem{(*Ext4)(nil), wrapped{Ext4{SizeMiB: 64, FormatImage: "formatter"}}} {
-		if err := validateFilesystem(WithConfig(Config{Filesystem: value}).config); err == nil {
+		if _, err := validateFilesystem(WithConfig(Config{Filesystem: value}).config); err == nil {
 			t.Fatalf("accepted %T", value)
 		}
 	}
@@ -521,7 +525,7 @@ dd if=volume of=/dev/xvdb bs=1M conv=sparse,fsync` {
 		t.Fatalf("formatter %+v: %v", plan, err)
 	}
 	for _, fs := range []Filesystem{(*XFS)(nil), XFS{}, XFS{Source: &src, Mode: 0755}, XFS{Source: &src, FormatImage: "formatter"}, XFS{Source: &src, SizeMiB: 512}} {
-		if validateFilesystem(Config{Filesystem: fs}) == nil {
+		if _, err := validateFilesystem(Config{Filesystem: fs}); err == nil {
 			t.Fatalf("accepted %+v", fs)
 		}
 	}
@@ -580,7 +584,7 @@ func TestBtrfsPlan(t *testing.T) {
 		t.Fatalf("formatter %+v: %v", plan, err)
 	}
 	for _, fs := range []Filesystem{(*Btrfs)(nil), Btrfs{}, Btrfs{Source: &src, Mode: 0755}, Btrfs{Source: &src, FormatImage: "formatter"}, Btrfs{Source: &src, SizeMiB: 512}} {
-		if validateFilesystem(Config{Filesystem: fs}) == nil {
+		if _, err := validateFilesystem(Config{Filesystem: fs}); err == nil {
 			t.Fatalf("accepted %+v", fs)
 		}
 	}

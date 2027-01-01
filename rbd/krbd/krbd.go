@@ -133,7 +133,9 @@ type Container struct {
 	// filesystem mode. Its fields are a description.
 	Mount kernelclient.RBDMount
 
-	config    Config
+	config Config
+	// plan is the decoded Config.Filesystem, and zero for a raw mapping.
+	plan      filesystemPlan
 	mu        sync.Mutex
 	confirmed bool
 	released  bool
@@ -200,7 +202,7 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 	if err != nil {
 		return nil, err
 	}
-	config, err := validate(img, carrier.config)
+	config, plan, err := validate(img, carrier.config)
 	if err != nil {
 		return nil, err
 	}
@@ -219,7 +221,7 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 	}
 	// Until lease acquisition succeeds no map or mount can have been
 	// requested. Terminate only needs to remove the helper on early failure.
-	c := &Container{Container: helper, released: true, RecordID: record, config: config}
+	c := &Container{Container: helper, released: true, RecordID: record, config: config, plan: plan}
 	if err != nil {
 		return c, kernelowner.StartError(ctx, operation, "kernel RBD helper", err)
 	}
@@ -302,41 +304,44 @@ func helperNetworkScope(config Config) error {
 	return nil
 }
 
-func validate(img string, config Config) (Config, error) {
+// validate checks and completes config, and decodes its filesystem.
+func validate(img string, config Config) (Config, filesystemPlan, error) {
+	var plan filesystemPlan
 	invalid := func(format string, args ...any) error {
 		return invalidRequest(operation, format, args...)
 	}
 	switch {
 	case img == "":
-		return config, invalid("the helper image is required")
+		return config, plan, invalid("the helper image is required")
 	case config.Cluster == nil:
-		return config, invalid("Config.Cluster is required")
+		return config, plan, invalid("Config.Cluster is required")
 	case config.Client == nil:
-		return config, invalid("Config.Client is required")
+		return config, plan, invalid("Config.Client is required")
 	case !naming.ExistingPool.MatchString(config.Pool):
-		return config, invalid("invalid pool name %q", config.Pool)
+		return config, plan, invalid("invalid pool name %q", config.Pool)
 	case config.Namespace != "" && !naming.PoolResource.MatchString(config.Namespace):
-		return config, invalid("invalid namespace name %q", config.Namespace)
+		return config, plan, invalid("invalid namespace name %q", config.Namespace)
 	case !naming.PoolResource.MatchString(config.Image):
-		return config, invalid("invalid image name %q", config.Image)
+		return config, plan, invalid("invalid image name %q", config.Image)
 	case config.Snapshot != "" && !naming.PoolResource.MatchString(config.Snapshot):
-		return config, invalid("invalid snapshot name %q", config.Snapshot)
+		return config, plan, invalid("invalid snapshot name %q", config.Snapshot)
 	case config.Snapshot != "" && !config.ReadOnly:
-		return config, invalid("a snapshot is mapped read-only; set ReadOnly")
+		return config, plan, invalid("a snapshot is mapped read-only; set ReadOnly")
 	case config.Exclusive && config.ReadOnly:
-		return config, invalid("the exclusive option needs a writable mapping")
+		return config, plan, invalid("the exclusive option needs a writable mapping")
 	case config.Timeout < 0:
-		return config, invalid("Timeout must not be negative")
+		return config, plan, invalid("Timeout must not be negative")
 	}
 	if config.Timeout == 0 {
 		config.Timeout = defaultTimeout
 	}
 	if config.Filesystem != nil {
-		if err := validateFilesystem(config); err != nil {
-			return config, invalid("%w", err)
+		var err error
+		if plan, err = validateFilesystem(config); err != nil {
+			return config, plan, invalid("%w", err)
 		}
 	}
-	return config, nil
+	return config, plan, nil
 }
 
 // imageIdentity reads the ID of the image, and checks the snapshot, with the
@@ -359,15 +364,8 @@ func (c *Container) imageIdentity(ctx context.Context, config Config) (string, e
 	return image.ID, nil
 }
 
-const (
-	// enxio is Linux's ENXIO.
-	enxio = 6
-	// enotsupp is the kernel-internal ENOTSUPP. rbd device map prints it in
-	// full and exits with its low byte.
-	enotsupp = 524
-	// keyTypeAES is the key type of a Cephx key in its first two bytes.
-	keyTypeAES = 1
-)
+// keyTypeAES is the key type of a Cephx key in its first two bytes.
+const keyTypeAES = 1
 
 // mapErrno matches the last line of a failed rbd device map,
 // "rbd: map failed: (N) ...", which carries the errno in full.

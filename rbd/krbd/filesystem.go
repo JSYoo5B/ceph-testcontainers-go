@@ -129,11 +129,22 @@ const (
 	// makes the name the fixture's own, so an image under it is the
 	// fixture's even when the reply of its creation was lost.
 	reservedPrefix = "ctg-fs-"
-	// enoent and eexist are the exit codes of rbd for a missing image and
-	// a taken name.
+)
+
+// The errno values that rbd reports, as its exit code unless noted.
+const (
+	// enoent is a missing image, pool or namespace.
 	enoent = 2
+	// enxio is an image with features that the kernel client does not
+	// support.
+	enxio = 6
+	// ebusy is an image that is still in use, such as by a watcher.
+	ebusy = 16
+	// eexist is a taken name.
 	eexist = 17
-	ebusy  = 16
+	// enotsupp is the kernel-internal ENOTSUPP. rbd device map prints it in
+	// full and exits with its low byte.
+	enotsupp = 524
 )
 
 // ownedImage is the state of the image that Run creates.
@@ -232,15 +243,19 @@ func init() {
 	}
 }
 
-func validateFilesystem(config Config) error {
+// validateFilesystem decodes and checks the filesystem of config.
+func validateFilesystem(config Config) (filesystemPlan, error) {
 	switch {
 	case config.Snapshot != "":
-		return errors.New("Filesystem excludes Snapshot; a snapshot is cloned through Source")
+		return filesystemPlan{}, errors.New("Filesystem excludes Snapshot; a snapshot is cloned through Source")
 	case config.ReadOnly:
-		return errors.New("Filesystem excludes ReadOnly")
+		return filesystemPlan{}, errors.New("Filesystem excludes ReadOnly")
 	}
-	_, _, _, err := krbdconfig.Requirements(config.Filesystem)
-	return err
+	plan, err := filesystemOf(config.Filesystem)
+	if err != nil {
+		return filesystemPlan{}, err
+	}
+	return plan, plan.validate()
 }
 
 func (f filesystemPlan) validate() error {
@@ -390,11 +405,7 @@ func (c *Container) findImage(ctx context.Context, op, pool, namespace, name, id
 // to Config.Image.
 func (c *Container) prepareImage(ctx context.Context) error {
 	const op = "create the filesystem image"
-	config := c.config
-	f, err := filesystemOf(config.Filesystem)
-	if err != nil {
-		return err
-	}
+	config, f := c.config, c.plan
 	if err := c.checkRegistration(ctx, f.kind, f.Source != nil); err != nil {
 		return err
 	}
@@ -535,11 +546,7 @@ func createFailure(op, verb string, result supervised.Result) error {
 // checks them against the caller's pins.
 func (c *Container) sourceIdentity(ctx context.Context) (*SnapshotSource, error) {
 	const op = "read the source snapshot"
-	f, err := filesystemOf(c.config.Filesystem)
-	if err != nil {
-		return nil, err
-	}
-	s := *f.Source
+	s := *c.plan.Source
 	spec := imageSpec(s.Pool, s.Namespace, s.Image)
 	image, err := c.findImage(ctx, op, s.Pool, s.Namespace, s.Image, "")
 	if err != nil {
@@ -745,10 +752,7 @@ func (c *Container) formatterCapability(ctx context.Context, kind, img string) (
 
 // prepareFilesystem formats a fresh image and mounts the filesystem.
 func (c *Container) prepareFilesystem(ctx context.Context) error {
-	f, err := filesystemOf(c.config.Filesystem)
-	if err != nil {
-		return err
-	}
+	f := c.plan
 	spec := map[string]any{}
 	if f.Source == nil {
 		id := uuid.NewString()
@@ -816,10 +820,7 @@ func (c *Container) format(ctx context.Context, f filesystemPlan, id string) (er
 // confirms it in the engine daemon's mount namespace.
 func (c *Container) mount(ctx context.Context, spec map[string]any) error {
 	const op = "mount the filesystem"
-	f, err := filesystemOf(c.config.Filesystem)
-	if err != nil {
-		return err
-	}
+	f := c.plan
 	spec["fstype"] = f.kind
 	if f.kind == "xfs" && f.Source != nil {
 		spec["clone"] = true
