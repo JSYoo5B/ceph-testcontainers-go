@@ -224,7 +224,7 @@ func blocklisted(t *testing.T, ctx context.Context, cluster *ceph.Container) map
 // answer it did not read whole and a probe whose removal is not confirmed
 // are errors, never an absent device.
 func engineRBDClient(ctx context.Context, id string) (client string, err error) {
-	probe, err := testcontainers.Run(ctx, krbdConsumerImage, testcontainers.WithEntrypoint("sleep", "infinity"),
+	probe, err := testcontainers.Run(ctx, krbdConsumerImage, ceph.WithIdleEntrypoint(),
 		testcontainers.WithHostConfigModifier(func(h *container.HostConfig) { h.Privileged = true }))
 	if probe != nil {
 		defer func() {

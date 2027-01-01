@@ -16,7 +16,9 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/krbd"
+	"github.com/moby/moby/api/types/container"
 	"github.com/testcontainers/testcontainers-go"
+	"github.com/testcontainers/testcontainers-go/wait"
 )
 
 // krbdConsumerImage is the ordinary consumer: it has no Ceph tool,
@@ -120,7 +122,7 @@ func startKRBD(t *testing.T, ctx context.Context, cluster *ceph.Container, confi
 // /dev/xvdb and registers its Terminate, which runs before the mapping's.
 func startKRBDConsumer(t *testing.T, ctx context.Context, mapping *krbd.Container) testcontainers.Container {
 	t.Helper()
-	consumer, err := testcontainers.Run(ctx, krbdConsumerImage, testcontainers.WithEntrypoint("sleep", "infinity"), mapping.WithDevice("/dev/xvdb"))
+	consumer, err := testcontainers.Run(ctx, krbdConsumerImage, ceph.WithIdleEntrypoint(), mapping.WithDevice("/dev/xvdb"))
 	testcontainers.CleanupContainer(t, consumer)
 	if err != nil {
 		t.Fatal(err)
@@ -248,8 +250,16 @@ func testKRBDFixture(t *testing.T, opts ...testcontainers.ContainerCustomizer) {
 		t.Fatal(err)
 	}
 
-	// A consumer that holds the device open keeps the mapping.
-	holder, err := testcontainers.Run(ctx, krbdConsumerImage, testcontainers.WithEntrypoint("sh", "-c", "exec 3</dev/xvdb; sleep infinity"), subject.WithDevice("/dev/xvdb"))
+	// A consumer that holds the device open keeps the mapping. Its PID 1
+	// holds descriptor 3 and exits on the stop signal; init stays off even
+	// where the daemon enables it by default, so that PID 1 is the shell. The
+	// wait confirms the open device before the other consumer goes and the
+	// unmap is tried.
+	noInit := false
+	holder, err := testcontainers.Run(ctx, krbdConsumerImage,
+		testcontainers.WithEntrypoint("sh", "-c", "trap 'exit 0' TERM; exec 3</dev/xvdb && { sleep infinity & wait; }"), subject.WithDevice("/dev/xvdb"),
+		testcontainers.WithHostConfigModifier(func(h *container.HostConfig) { h.Init = &noInit }),
+		testcontainers.WithWaitStrategy(wait.ForExec([]string{"sh", "-c", "[ /proc/1/fd/3 -ef /dev/xvdb ]"}).WithStartupTimeout(30*time.Second)))
 	testcontainers.CleanupContainer(t, holder)
 	if err != nil {
 		t.Fatal(err)
