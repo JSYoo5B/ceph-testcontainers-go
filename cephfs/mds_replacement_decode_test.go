@@ -2,9 +2,11 @@ package cephfs
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/mdsmap"
 )
 
@@ -115,159 +117,161 @@ func TestMDSReplacementDecodeKeepsEveryGuardAndItsClassification(t *testing.T) {
 		worker bool
 		edit   replacementDecodeEdit
 		want   string
+		// refused is a complete map or container state that forbids the step.
+		refused bool
 	}{
-		{"raw-null", false, rawEdit("null"), malformed},
-		{"raw-filesystems-null", false, rawEdit(`{"filesystems":null,"standbys":[]}`), malformed},
-		{"raw-standbys-missing", false, rawEdit(`{"filesystems":[]}`), malformed},
-		{"raw-trailing", false, func(n *replacementMDSControl, _ map[string]any) { n.raw = coldMDSTestJSON(n.native) + ` {}` }, malformed},
-		{"raw-duplicate-key", false, rawEdit(`{"standbys":[],"standbys":[],"filesystems":[]}`), malformed},
-		{"standbys-null", false, func(n *replacementMDSControl, _ map[string]any) { n.native["standbys"] = nil }, malformed},
+		{"raw-null", false, rawEdit("null"), malformed, false},
+		{"raw-filesystems-null", false, rawEdit(`{"filesystems":null,"standbys":[]}`), malformed, false},
+		{"raw-standbys-missing", false, rawEdit(`{"filesystems":[]}`), malformed, false},
+		{"raw-trailing", false, func(n *replacementMDSControl, _ map[string]any) { n.raw = coldMDSTestJSON(n.native) + ` {}` }, malformed, false},
+		{"raw-duplicate-key", false, rawEdit(`{"standbys":[],"standbys":[],"filesystems":[]}`), malformed, false},
+		{"standbys-null", false, func(n *replacementMDSControl, _ map[string]any) { n.native["standbys"] = nil }, malformed, false},
 
-		{"standby-old-name", false, replacementDecodeStandby(func(r map[string]any) { r["name"] = "target-0" }), registered},
-		{"standby-name-missing", false, replacementDecodeStandby(func(r map[string]any) { delete(r, "name") }), contradict},
-		{"standby-name-invalid", false, replacementDecodeStandby(func(r map[string]any) { r["name"] = "bad name" }), contradict},
-		{"standby-gid-missing", false, replacementDecodeStandby(func(r map[string]any) { delete(r, "gid") }), contradict},
-		{"standby-gid-zero", false, replacementDecodeStandby(func(r map[string]any) { r["gid"] = 0 }), contradict},
-		{"standby-rank-missing", false, replacementDecodeStandby(func(r map[string]any) { delete(r, "rank") }), contradict},
-		{"standby-join-missing", false, replacementDecodeStandby(func(r map[string]any) { delete(r, "join_fscid") }), contradict},
-		{"standby-join-below-minus-one", false, replacementDecodeStandby(func(r map[string]any) { r["join_fscid"] = -2 }), contradict},
-		{"standby-state-missing", false, replacementDecodeStandby(func(r map[string]any) { delete(r, "state") }), contradict},
-		{"standby-state-oneshot-replay", false, replacementDecodeStandby(func(r map[string]any) { r["state"] = "up:oneshot-replay" }), contradict},
-		{"standby-state-down", false, replacementDecodeStandby(func(r map[string]any) { r["state"] = "down:stopped" }), contradict},
-		{"standby-state-unknown-name", false, replacementDecodeStandby(func(r map[string]any) { r["state"] = "???" }), contradict},
-		{"standby-state-empty", false, replacementDecodeStandby(func(r map[string]any) { r["state"] = "" }), contradict},
+		{"standby-old-name", false, replacementDecodeStandby(func(r map[string]any) { r["name"] = "target-0" }), registered, true},
+		{"standby-name-missing", false, replacementDecodeStandby(func(r map[string]any) { delete(r, "name") }), contradict, false},
+		{"standby-name-invalid", false, replacementDecodeStandby(func(r map[string]any) { r["name"] = "bad name" }), contradict, false},
+		{"standby-gid-missing", false, replacementDecodeStandby(func(r map[string]any) { delete(r, "gid") }), contradict, false},
+		{"standby-gid-zero", false, replacementDecodeStandby(func(r map[string]any) { r["gid"] = 0 }), contradict, false},
+		{"standby-rank-missing", false, replacementDecodeStandby(func(r map[string]any) { delete(r, "rank") }), contradict, false},
+		{"standby-join-missing", false, replacementDecodeStandby(func(r map[string]any) { delete(r, "join_fscid") }), contradict, false},
+		{"standby-join-below-minus-one", false, replacementDecodeStandby(func(r map[string]any) { r["join_fscid"] = -2 }), contradict, false},
+		{"standby-state-missing", false, replacementDecodeStandby(func(r map[string]any) { delete(r, "state") }), contradict, false},
+		{"standby-state-oneshot-replay", false, replacementDecodeStandby(func(r map[string]any) { r["state"] = "up:oneshot-replay" }), contradict, false},
+		{"standby-state-down", false, replacementDecodeStandby(func(r map[string]any) { r["state"] = "down:stopped" }), contradict, false},
+		{"standby-state-unknown-name", false, replacementDecodeStandby(func(r map[string]any) { r["state"] = "???" }), contradict, false},
+		{"standby-state-empty", false, replacementDecodeStandby(func(r map[string]any) { r["state"] = "" }), contradict, false},
 		{"standby-duplicate-name", false, func(n *replacementMDSControl, m map[string]any) {
 			replacementDecodeSibling(map[string]any{}, map[string]any{})(n, m)
 			n.native["standbys"] = []any{coldMDSTestRow("foreign", "up:standby", 5, -1, 8), coldMDSTestRow("foreign", "up:standby", 6, -1, 8)}
-		}, contradict},
+		}, contradict, false},
 		{"standby-duplicate-gid", false, func(n *replacementMDSControl, m map[string]any) {
 			replacementDecodeSibling(map[string]any{}, map[string]any{})(n, m)
 			n.native["standbys"] = []any{coldMDSTestRow("foreign", "up:standby", 5, -1, 8), coldMDSTestRow("other", "up:standby", 5, -1, 8)}
-		}, contradict},
+		}, contradict, false},
 
 		{"filesystem-negative-id", false, func(n *replacementMDSControl, _ map[string]any) {
 			n.native["filesystems"] = append(n.native["filesystems"].([]any), map[string]any{"id": -1, "mdsmap": coldMDSTestMap("sibling", 5, 6)})
-		}, fsIncomp},
+		}, fsIncomp, false},
 		{"filesystem-id-missing-field", false, func(n *replacementMDSControl, _ map[string]any) {
 			n.native["filesystems"] = append(n.native["filesystems"].([]any), map[string]any{"mdsmap": coldMDSTestMap("sibling", 5, 6)})
-		}, fsIncomp},
+		}, fsIncomp, false},
 		{"filesystem-duplicate-id", false, func(n *replacementMDSControl, _ map[string]any) {
 			n.native["filesystems"] = append(n.native["filesystems"].([]any), map[string]any{"id": 7, "mdsmap": coldMDSTestMap("sibling", 5, 6)})
-		}, fsIncomp},
+		}, fsIncomp, false},
 		{"filesystem-mdsmap-null", false, func(n *replacementMDSControl, _ map[string]any) {
 			n.native["filesystems"] = append(n.native["filesystems"].([]any), map[string]any{"id": 8, "mdsmap": nil})
-		}, fsIncomp},
+		}, fsIncomp, false},
 		{"filesystem-name-empty", false, func(n *replacementMDSControl, _ map[string]any) {
 			n.native["filesystems"] = append(n.native["filesystems"].([]any), map[string]any{"id": 8, "mdsmap": coldMDSTestMap("", 5, 6)})
-		}, fsIncomp},
+		}, fsIncomp, false},
 		{"filesystem-duplicate-name", false, func(n *replacementMDSControl, _ map[string]any) {
 			n.native["filesystems"] = append(n.native["filesystems"].([]any), map[string]any{"id": 8, "mdsmap": coldMDSTestMap("target", 5, 6)})
-		}, fsIncomp},
+		}, fsIncomp, false},
 		{"filesystem-info-null", false, func(n *replacementMDSControl, _ map[string]any) {
 			sibling := coldMDSTestMap("sibling", 5, 6)
 			sibling["info"] = nil
 			n.native["filesystems"] = append(n.native["filesystems"].([]any), map[string]any{"id": 8, "mdsmap": sibling})
-		}, fsIncomp},
+		}, fsIncomp, false},
 		{"filesystem-up-null", false, func(n *replacementMDSControl, _ map[string]any) {
 			sibling := coldMDSTestMap("sibling", 5, 6)
 			sibling["up"] = nil
 			n.native["filesystems"] = append(n.native["filesystems"].([]any), map[string]any{"id": 8, "mdsmap": sibling})
-		}, fsIncomp},
+		}, fsIncomp, false},
 
-		{"sibling-row-old-name", false, replacementDecodeSibling(sibInfo(sibRow("target-0", "up:active", 44, 0)), sibUp), registered},
-		{"sibling-row-state-oneshot-replay", false, replacementDecodeSibling(sibInfo(sibRow("sibling-0", "up:oneshot-replay", 44, 0)), sibUp), contradict},
-		{"sibling-row-state-down", false, replacementDecodeSibling(sibInfo(sibRow("sibling-0", "down:stopped", 44, 0)), sibUp), contradict},
+		{"sibling-row-old-name", false, replacementDecodeSibling(sibInfo(sibRow("target-0", "up:active", 44, 0)), sibUp), registered, true},
+		{"sibling-row-state-oneshot-replay", false, replacementDecodeSibling(sibInfo(sibRow("sibling-0", "up:oneshot-replay", 44, 0)), sibUp), contradict, false},
+		{"sibling-row-state-down", false, replacementDecodeSibling(sibInfo(sibRow("sibling-0", "down:stopped", 44, 0)), sibUp), contradict, false},
 		{"sibling-row-duplicate-gid-across-filesystems", false, func(n *replacementMDSControl, _ map[string]any) {
 			n.native["standbys"] = []any{coldMDSTestRow("foreign", "up:standby", 44, -1, 8)}
 			replacementDecodeSibling(sibInfo(sibRow("sibling-0", "up:active", 44, 0)), sibUp)(n, nil)
-		}, contradict},
-		{"sibling-row-key-mismatch", false, replacementDecodeSibling(map[string]any{"gid_45": sibRow("sibling-0", "up:active", 44, 0)}, sibUp), rankMember},
-		{"sibling-row-negative-rank", false, replacementDecodeSibling(sibInfo(sibRow("sibling-0", "up:active", 44, -1)), sibUp), rankMember},
-		{"sibling-row-state-boot", false, replacementDecodeSibling(sibInfo(sibRow("sibling-0", "up:boot", 44, 0)), sibUp), rankMember},
-		{"sibling-row-state-standby", false, replacementDecodeSibling(sibInfo(sibRow("sibling-0", "up:standby", 44, 0)), sibUp), rankMember},
-		{"sibling-row-assigned-without-up", false, replacementDecodeSibling(sibInfo(sibRow("sibling-0", "up:active", 44, 0)), map[string]any{}), rankMember},
-		{"sibling-row-reserved-name", false, replacementDecodeSibling(sibInfo(sibRow("target-1", "up:active", 44, 0)), sibUp), reservedFS},
-		{"sibling-up-without-info", false, replacementDecodeSibling(map[string]any{}, sibUp), upMap},
-		{"sibling-up-gid-zero", false, replacementDecodeSibling(map[string]any{}, map[string]any{"mds_0": uint64(0)}), upMap},
-		{"sibling-up-key-mismatch", false, replacementDecodeSibling(sibInfo(sibRow("sibling-0", "up:standby-replay", 44, 0)), map[string]any{"mds_1": uint64(44)}), upMap},
-		{"sibling-up-standby-replay", false, replacementDecodeSibling(sibInfo(sibRow("sibling-0", "up:standby-replay", 44, 0)), sibUp), upMap},
+		}, contradict, false},
+		{"sibling-row-key-mismatch", false, replacementDecodeSibling(map[string]any{"gid_45": sibRow("sibling-0", "up:active", 44, 0)}, sibUp), rankMember, false},
+		{"sibling-row-negative-rank", false, replacementDecodeSibling(sibInfo(sibRow("sibling-0", "up:active", 44, -1)), sibUp), rankMember, false},
+		{"sibling-row-state-boot", false, replacementDecodeSibling(sibInfo(sibRow("sibling-0", "up:boot", 44, 0)), sibUp), rankMember, false},
+		{"sibling-row-state-standby", false, replacementDecodeSibling(sibInfo(sibRow("sibling-0", "up:standby", 44, 0)), sibUp), rankMember, false},
+		{"sibling-row-assigned-without-up", false, replacementDecodeSibling(sibInfo(sibRow("sibling-0", "up:active", 44, 0)), map[string]any{}), rankMember, false},
+		{"sibling-row-reserved-name", false, replacementDecodeSibling(sibInfo(sibRow("target-1", "up:active", 44, 0)), sibUp), reservedFS, true},
+		{"sibling-up-without-info", false, replacementDecodeSibling(map[string]any{}, sibUp), upMap, false},
+		{"sibling-up-gid-zero", false, replacementDecodeSibling(map[string]any{}, map[string]any{"mds_0": uint64(0)}), upMap, false},
+		{"sibling-up-key-mismatch", false, replacementDecodeSibling(sibInfo(sibRow("sibling-0", "up:standby-replay", 44, 0)), map[string]any{"mds_1": uint64(44)}), upMap, false},
+		{"sibling-up-standby-replay", false, replacementDecodeSibling(sibInfo(sibRow("sibling-0", "up:standby-replay", 44, 0)), sibUp), upMap, false},
 
-		{"policy-filesystem-id", false, fsEdit(func(e map[string]any) { e["id"] = 99 }), policy},
-		{"policy-metadata-pool", false, replacementDecodeMap("metadata_pool", 2), policy},
-		{"policy-metadata-pool-null", false, replacementDecodeMap("metadata_pool", nil), policy},
-		{"policy-data-pools", false, replacementDecodeMap("data_pools", []int64{2}), policy},
-		{"policy-data-pools-null", false, replacementDecodeMap("data_pools", nil), policy},
-		{"policy-max-mds", false, replacementDecodeMap("max_mds", 2), policy},
-		{"policy-max-mds-null", false, replacementDecodeMap("max_mds", nil), policy},
-		{"policy-standby-count", false, replacementDecodeMap("standby_count_wanted", 1), policy},
-		{"policy-standby-count-null", false, replacementDecodeMap("standby_count_wanted", nil), policy},
-		{"policy-flags-null", false, replacementDecodeMap("flags_state", nil), policy},
-		{"policy-not-joinable", false, replacementDecodeFlag("joinable", false), policy},
-		{"policy-joinable-null", false, replacementDecodeFlag("joinable", nil), policy},
-		{"policy-standby-replay", false, replacementDecodeFlag("allow_standby_replay", true), policy},
-		{"policy-standby-replay-null", false, replacementDecodeFlag("allow_standby_replay", nil), policy},
-		{"policy-not-protected", false, replacementDecodeFlag("refuse_standby_for_another_fs", false), policy},
-		{"policy-protected-null", false, replacementDecodeFlag("refuse_standby_for_another_fs", nil), policy},
-		{"policy-in-empty", false, replacementDecodeMap("in", []int{}), policy},
-		{"policy-in-other-rank", false, replacementDecodeMap("in", []int{1}), policy},
-		{"policy-in-null", false, replacementDecodeMap("in", nil), policy},
-		{"policy-failed-null", false, replacementDecodeMap("failed", nil), policy},
-		{"policy-damaged-null", false, replacementDecodeMap("damaged", nil), policy},
-		{"policy-stopped-null", false, replacementDecodeMap("stopped", nil), policy},
-		{"policy-damaged-rank", false, replacementDecodeMap("damaged", []int{0}), policy},
-		{"policy-stopped-rank", false, replacementDecodeMap("stopped", []int{0}), policy},
-		{"policy-stopped-rank-negative", false, replacementDecodeMap("stopped", []int{-1}), policy},
-		{"policy-stopped-rank-beside-a-retired-one", false, replacementDecodeMap("stopped", []int{1, 0}), policy},
-		{"policy-stopped-rank-duplicate", false, replacementDecodeMap("stopped", []int{1, 1}), policy},
+		{"policy-filesystem-id", false, fsEdit(func(e map[string]any) { e["id"] = 99 }), policy, true},
+		{"policy-metadata-pool", false, replacementDecodeMap("metadata_pool", 2), policy, true},
+		{"policy-metadata-pool-null", false, replacementDecodeMap("metadata_pool", nil), policy, false},
+		{"policy-data-pools", false, replacementDecodeMap("data_pools", []int64{2}), policy, true},
+		{"policy-data-pools-null", false, replacementDecodeMap("data_pools", nil), policy, false},
+		{"policy-max-mds", false, replacementDecodeMap("max_mds", 2), policy, true},
+		{"policy-max-mds-null", false, replacementDecodeMap("max_mds", nil), policy, false},
+		{"policy-standby-count", false, replacementDecodeMap("standby_count_wanted", 1), policy, true},
+		{"policy-standby-count-null", false, replacementDecodeMap("standby_count_wanted", nil), policy, false},
+		{"policy-flags-null", false, replacementDecodeMap("flags_state", nil), policy, false},
+		{"policy-not-joinable", false, replacementDecodeFlag("joinable", false), policy, true},
+		{"policy-joinable-null", false, replacementDecodeFlag("joinable", nil), policy, false},
+		{"policy-standby-replay", false, replacementDecodeFlag("allow_standby_replay", true), policy, true},
+		{"policy-standby-replay-null", false, replacementDecodeFlag("allow_standby_replay", nil), policy, false},
+		{"policy-not-protected", false, replacementDecodeFlag("refuse_standby_for_another_fs", false), policy, true},
+		{"policy-protected-null", false, replacementDecodeFlag("refuse_standby_for_another_fs", nil), policy, false},
+		{"policy-in-empty", false, replacementDecodeMap("in", []int{}), policy, true},
+		{"policy-in-other-rank", false, replacementDecodeMap("in", []int{1}), policy, true},
+		{"policy-in-null", false, replacementDecodeMap("in", nil), policy, false},
+		{"policy-failed-null", false, replacementDecodeMap("failed", nil), policy, false},
+		{"policy-damaged-null", false, replacementDecodeMap("damaged", nil), policy, false},
+		{"policy-stopped-null", false, replacementDecodeMap("stopped", nil), policy, false},
+		{"policy-damaged-rank", false, replacementDecodeMap("damaged", []int{0}), policy, true},
+		{"policy-stopped-rank", false, replacementDecodeMap("stopped", []int{0}), policy, true},
+		{"policy-stopped-rank-negative", false, replacementDecodeMap("stopped", []int{-1}), policy, true},
+		{"policy-stopped-rank-beside-a-retired-one", false, replacementDecodeMap("stopped", []int{1, 0}), policy, true},
+		{"policy-stopped-rank-duplicate", false, replacementDecodeMap("stopped", []int{1, 1}), policy, true},
 
-		{"no-worker-failed-empty", false, replacementDecodeMap("failed", []int{}), noWorker},
-		{"no-worker-failed-other-rank", false, replacementDecodeMap("failed", []int{1}), noWorker},
-		{"no-worker-failed-extra-rank", false, replacementDecodeMap("failed", []int{0, 1}), noWorker},
-		{"no-worker-registered-new-name", false, replacementDecodeWorker("up:active", nil), noWorker},
+		{"no-worker-failed-empty", false, replacementDecodeMap("failed", []int{}), noWorker, true},
+		{"no-worker-failed-other-rank", false, replacementDecodeMap("failed", []int{1}), noWorker, true},
+		{"no-worker-failed-extra-rank", false, replacementDecodeMap("failed", []int{0, 1}), noWorker, true},
+		{"no-worker-registered-new-name", false, replacementDecodeWorker("up:active", nil), noWorker, true},
 
-		{"worker-failed-extra-rank", true, replacementDecodeMap("failed", []int{0, 1}), exact},
+		{"worker-failed-extra-rank", true, replacementDecodeMap("failed", []int{0, 1}), exact, true},
 		{"worker-failed-with-member", true, func(n *replacementMDSControl, m map[string]any) {
 			replacementDecodeWorker("up:active", nil)(n, m)
 			m["failed"] = []int{0}
-		}, exact},
+		}, exact, true},
 		{"worker-two-members", true, func(n *replacementMDSControl, m map[string]any) {
 			replacementDecodeWorker("up:active", nil)(n, m)
 			m["info"].(map[string]any)["gid_34"] = coldMDSTestRow("target-2", "up:standby-replay", 34, 0, 7)
-		}, exact},
-		{"worker-wrong-name", true, replacementDecodeWorker("up:active", func(r map[string]any) { r["name"] = "target-2" }), identity},
-		{"worker-wrong-join", true, replacementDecodeWorker("up:active", func(r map[string]any) { r["join_fscid"] = 8 }), identity},
-		{"worker-laggy", true, replacementDecodeWorker("up:active", func(r map[string]any) { r["laggy_since"] = "2026-10-08T01:00:00Z" }), identity},
-		{"worker-laggy-null", true, replacementDecodeWorker("up:active", func(r map[string]any) { r["laggy_since"] = nil }), identity},
-		{"worker-state-oneshot-replay", true, replacementDecodeWorker("up:oneshot-replay", nil), contradict},
-		{"worker-state-creating", true, replacementDecodeWorker("up:creating", nil), identity},
-		{"worker-state-starting", true, replacementDecodeWorker("up:starting", nil), identity},
-		{"worker-state-stopping", true, replacementDecodeWorker("up:stopping", nil), identity},
-		{"worker-state-standby", true, replacementDecodeWorker("up:standby", nil), rankMember},
-		{"worker-state-boot", true, replacementDecodeWorker("up:boot", nil), rankMember},
-		{"worker-state-standby-replay", true, replacementDecodeWorker("up:standby-replay", nil), upMap},
+		}, exact, true},
+		{"worker-wrong-name", true, replacementDecodeWorker("up:active", func(r map[string]any) { r["name"] = "target-2" }), identity, true},
+		{"worker-wrong-join", true, replacementDecodeWorker("up:active", func(r map[string]any) { r["join_fscid"] = 8 }), identity, true},
+		{"worker-laggy", true, replacementDecodeWorker("up:active", func(r map[string]any) { r["laggy_since"] = "2026-10-08T01:00:00Z" }), identity, true},
+		{"worker-laggy-null", true, replacementDecodeWorker("up:active", func(r map[string]any) { r["laggy_since"] = nil }), identity, false},
+		{"worker-state-oneshot-replay", true, replacementDecodeWorker("up:oneshot-replay", nil), contradict, false},
+		{"worker-state-creating", true, replacementDecodeWorker("up:creating", nil), identity, true},
+		{"worker-state-starting", true, replacementDecodeWorker("up:starting", nil), identity, true},
+		{"worker-state-stopping", true, replacementDecodeWorker("up:stopping", nil), identity, true},
+		{"worker-state-standby", true, replacementDecodeWorker("up:standby", nil), rankMember, false},
+		{"worker-state-boot", true, replacementDecodeWorker("up:boot", nil), rankMember, false},
+		{"worker-state-standby-replay", true, replacementDecodeWorker("up:standby-replay", nil), upMap, false},
 
-		{"filesystem-absent", false, func(n *replacementMDSControl, _ map[string]any) { n.native["filesystems"] = []any{} }, absent},
+		{"filesystem-absent", false, func(n *replacementMDSControl, _ map[string]any) { n.native["filesystems"] = []any{} }, absent, true},
 		{"only-a-sibling-present", false, func(n *replacementMDSControl, _ map[string]any) {
 			n.native["filesystems"] = []any{map[string]any{"id": 8, "mdsmap": coldMDSTestMap("sibling", 5, 6)}}
-		}, absent},
+		}, absent, true},
 
-		{"global-standby-assigned-rank", false, replacementDecodeStandby(func(r map[string]any) { r["rank"] = 0 }), standbyBad},
-		{"global-standby-state-active", false, replacementDecodeStandby(func(r map[string]any) { r["state"] = "up:active" }), standbyBad},
-		{"global-standby-state-standby-replay", false, replacementDecodeStandby(func(r map[string]any) { r["state"] = "up:standby-replay" }), standbyBad},
-		{"reserved-standby-without-worker", false, replacementDecodeStandby(func(r map[string]any) { r["name"], r["join_fscid"] = "target-1", 7 }), reservedSb},
-		{"reserved-standby-foreign-join", true, replacementDecodeStandby(func(r map[string]any) { r["name"], r["join_fscid"] = "target-1", 8 }), reservedSb},
+		{"global-standby-assigned-rank", false, replacementDecodeStandby(func(r map[string]any) { r["rank"] = 0 }), standbyBad, false},
+		{"global-standby-state-active", false, replacementDecodeStandby(func(r map[string]any) { r["state"] = "up:active" }), standbyBad, false},
+		{"global-standby-state-standby-replay", false, replacementDecodeStandby(func(r map[string]any) { r["state"] = "up:standby-replay" }), standbyBad, false},
+		{"reserved-standby-without-worker", false, replacementDecodeStandby(func(r map[string]any) { r["name"], r["join_fscid"] = "target-1", 7 }), reservedSb, true},
+		{"reserved-standby-foreign-join", true, replacementDecodeStandby(func(r map[string]any) { r["name"], r["join_fscid"] = "target-1", 8 }), reservedSb, true},
 		{"reserved-standby-laggy", true, replacementDecodeStandby(func(r map[string]any) {
 			r["name"], r["join_fscid"], r["laggy_since"] = "target-1", 7, "2026-10-08T01:00:00Z"
-		}), reservedSb},
-		{"foreign-standby-unqualified", false, replacementDecodeStandby(func(r map[string]any) { r["join_fscid"] = -1 }), foreignSb},
-		{"foreign-standby-for-target", false, replacementDecodeStandby(func(r map[string]any) { r["join_fscid"] = 7 }), foreignSb},
-		{"foreign-standby-for-unknown", false, replacementDecodeStandby(func(r map[string]any) { r["join_fscid"] = 99 }), foreignSb},
+		}), reservedSb, true},
+		{"foreign-standby-unqualified", false, replacementDecodeStandby(func(r map[string]any) { r["join_fscid"] = -1 }), foreignSb, true},
+		{"foreign-standby-for-target", false, replacementDecodeStandby(func(r map[string]any) { r["join_fscid"] = 7 }), foreignSb, true},
+		{"foreign-standby-for-unknown", false, replacementDecodeStandby(func(r map[string]any) { r["join_fscid"] = 99 }), foreignSb, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			scope, ready, err := replacementDecode(t, tc.worker, tc.edit)
-			if err == nil || err.Error() != tc.want || scope != nil || ready {
-				t.Fatalf("decoder guard changed: want %q, got %+v %v %v", tc.want, scope, ready, err)
+			if err == nil || err.Error() != tc.want || scope != nil || ready || errors.Is(err, ceph.ErrInvalidRequest) != tc.refused {
+				t.Fatalf("decoder guard changed: want %q refused=%t, got %+v %v %v", tc.want, tc.refused, scope, ready, err)
 			}
 		})
 	}

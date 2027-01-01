@@ -739,7 +739,7 @@ func (f mdsFleet) admitMDSStart(ctx context.Context, admit func(context.Context,
 	if cold {
 		if f.core.Native() != f.mds.coldMDS.identity || *f.first != nil || f.mds.roster.count() != 0 || f.mds.roster.issued() != 0 {
 			servicehook.Unlock(c)
-			return nil, errors.New("original cold MDS ownership changed before startup")
+			return nil, servicehook.Invalid(errors.New("original cold MDS ownership changed before startup"))
 		}
 		var err error
 		control, err = c.ControlContainer(ctx)

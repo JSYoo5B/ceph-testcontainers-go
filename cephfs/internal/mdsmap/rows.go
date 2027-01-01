@@ -178,26 +178,36 @@ func admitRanks(s seen, m *mapFields, forbidden string) fault {
 	return faultNone
 }
 
-// checkPolicy reports whether the owned filesystem entry keeps the identity
-// captured at creation, the attached data pools and the given max_mds,
-// standby_count_wanted and standby-replay policy, with the filesystem
-// joinable and protected by either the MON flag or a verified sole FS.
+// policyComplete reports whether the owned filesystem entry has every field
+// that checkPolicy compares. A MON without the isolation flag omits it.
+func policyComplete(m *mapFields, native *Native) bool {
+	return m.Metadata != nil && m.Data != nil && m.Max != nil && m.Wanted != nil && m.Flags != nil &&
+		m.Flags.Joinable != nil && m.Flags.Replay != nil &&
+		(native.SingleFSOnly && m.Flags.Refuse == nil || slices.Contains([]string{"true", "false"}, string(m.Flags.Refuse)))
+}
+
+// checkPolicy reports whether the owned filesystem entry, which must be
+// policyComplete, keeps the identity captured at creation, the attached data
+// pools and the given max_mds, standby_count_wanted and standby-replay policy,
+// with the filesystem joinable and protected by either the MON flag or a
+// verified sole FS.
 func checkPolicy(id int64, m *mapFields, native *Native, dataPools []int64, active, standby int, replay bool) bool {
-	return id == native.ID && m.Metadata != nil && *m.Metadata == native.MetadataPool && m.Data != nil && slices.Equal(*m.Data, dataPools) &&
-		m.Max != nil && *m.Max == active && m.Wanted != nil && *m.Wanted == standby && m.Flags != nil &&
-		m.Flags.Joinable != nil && *m.Flags.Joinable && m.Flags.Replay != nil && *m.Flags.Replay == replay &&
-		((native.SingleFSOnly && m.Flags.Refuse == nil) || (!native.SingleFSOnly && string(m.Flags.Refuse) == "true"))
+	return id == native.ID && *m.Metadata == native.MetadataPool && slices.Equal(*m.Data, dataPools) &&
+		*m.Max == active && *m.Wanted == standby && *m.Flags.Joinable && *m.Flags.Replay == replay &&
+		(native.SingleFSOnly && m.Flags.Refuse == nil || !native.SingleFSOnly && string(m.Flags.Refuse) == "true")
+}
+
+// ranksListed reports whether the entry lists every rank set.
+func ranksListed(m *mapFields) bool {
+	return m.Up != nil && m.In != nil && m.Failed != nil && m.Damaged != nil && m.Stopped != nil
 }
 
 // retiredRanksOnly reports whether every rank that a filesystem with a policy
-// checked by checkPolicy lists as stopped was retired by a reduction of
+// checked by checkPolicy and ranksListed lists as stopped was retired by a reduction of
 // max_mds. The MON keeps such a rank in the list for good: it is at or above
 // max_mds, in neither the in set nor the up map, and listed once. A stopped
 // rank below max_mds is one that the filesystem should run.
 func retiredRanksOnly(m *mapFields) bool {
-	if m.Stopped == nil || m.In == nil || m.Up == nil {
-		return false
-	}
 	for i, rank := range *m.Stopped {
 		_, up := (*m.Up)["mds_"+strconv.Itoa(rank)]
 		if rank < *m.Max || up || slices.Contains(*m.In, rank) || slices.Contains((*m.Stopped)[:i], rank) {

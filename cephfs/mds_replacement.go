@@ -171,7 +171,7 @@ func (f mdsFleet) addMDSReplacement(parent context.Context, stopped *MDS, option
 func (f mdsFleet) admitMDSReplacement(ctx context.Context, stopped *MDS, r *cephFSMDSReplacement, name string) (testcontainers.Container, error) {
 	i := stopped.identity
 	if name != r.name || i.replacement != nil {
-		return nil, errors.New("original MDS replacement reservation changed")
+		return nil, servicehook.Invalid(errors.New("original MDS replacement reservation changed"))
 	}
 	if err := f.checkMDSReplacementOwner(stopped, i, nil); err != nil {
 		return nil, err
@@ -188,7 +188,7 @@ func (f mdsFleet) admitMDSReplacement(ctx context.Context, stopped *MDS, r *ceph
 	}
 	scope, _, err := f.readMDSReplacementScope(ctx, i, r)
 	if err != nil || !reflect.DeepEqual(scope, r.scope) {
-		return nil, clusterutil.OperationError(ctx, "MDS replacement scope changed before startup", err)
+		return nil, scopeChanged(ctx, "MDS replacement scope changed before startup", err)
 	}
 	if err := f.checkMDSReplacementAuth(ctx, selected, name); err != nil {
 		return nil, err
@@ -280,20 +280,20 @@ func (f mdsFleet) checkMDSReplacementOwner(stopped *MDS, i *cephFSMDSIdentity, r
 		return nil
 	}
 	if i.replacement != r {
-		return errors.New("original MDS replacement receipt changed")
+		return servicehook.Invalid(errors.New("original MDS replacement receipt changed"))
 	}
 	if r.daemon == nil {
 		return nil // useful nil partial retained only for cleanup-only error
 	}
 	if r.identity == nil || r.daemon.identity != r.identity || r.identity.createdByReplacement != r || r.daemon.ID != r.name || r.identity.name != r.name || r.identity.fsid != i.fsid || r.identity.native != i.native || r.identity.removed || f.checkOwnedMDS(r.daemon, r.identity) != nil {
-		return errors.New("original new MDS replacement ownership changed")
+		return servicehook.Invalid(errors.New("original new MDS replacement ownership changed"))
 	}
 	wanted := 2
 	if i.removed {
 		wanted = 1
 	}
 	if f.mds.roster.count() != wanted {
-		return errors.New("MDS replacement owned cohort changed")
+		return servicehook.Invalid(errors.New("MDS replacement owned cohort changed"))
 	}
 	return nil
 }
@@ -302,13 +302,13 @@ func (f mdsFleet) checkMDSReplacementOwner(stopped *MDS, i *cephFSMDSIdentity, r
 func (f mdsFleet) checkMDSReplacementPartial(old *cephFSMDSIdentity, r *cephFSMDSReplacement) error {
 	if r.daemon == nil {
 		if f.mds.roster.count() != 1 || f.mds.roster.at(0) != old.descriptor {
-			return errors.New("cleanup-only MDS replacement cohort changed")
+			return servicehook.Invalid(errors.New("cleanup-only MDS replacement cohort changed"))
 		}
 		return nil
 	}
 	i := r.identity
 	if i == nil || r.daemon.identity != i || i.createdByReplacement != r || i.descriptor != r.daemon || i.fleet.core != f.core || i.native != old.native || i.name != r.name || !i.handleUnedited(r.daemon, f) || !i.containerIntact() || servicehook.Service(f.core.Cluster(), "mds."+r.name) != i.container || f.mds.roster.count() != 2 || f.mds.roster.at(0) != old.descriptor || f.mds.roster.at(1) != r.daemon {
-		return errors.New("cleanup-only original MDS replacement handle changed")
+		return servicehook.Invalid(errors.New("cleanup-only original MDS replacement handle changed"))
 	}
 	return nil
 }
@@ -332,7 +332,7 @@ func (f mdsFleet) observeMDSReplacement(ctx context.Context, stopped *MDS, r *ce
 		return false, err
 	}
 	if r.daemon == nil || r.identity == nil || !r.identity.confirmed {
-		return false, errors.New("replacement service creation is unconfirmed")
+		return false, servicehook.Invalid(errors.New("replacement service creation is unconfirmed"))
 	}
 	if err := checkStoppedMDSCluster(ctx, f.core.Volumes(), i); err != nil {
 		return false, err
@@ -346,14 +346,14 @@ func (f mdsFleet) observeMDSReplacement(ctx context.Context, stopped *MDS, r *ce
 		return false, clusterutil.OperationError(ctx, "inspect original new MDS replacement", err)
 	}
 	if r.identity.container.GetContainerID() != r.identity.cid || !containerRunning(info, r.identity.cid) {
-		return false, errors.New("original new MDS replacement is not running normally")
+		return false, servicehook.Invalid(errors.New("original new MDS replacement is not running normally"))
 	}
 	scope, ready, err := f.readMDSReplacementScope(ctx, i, r)
 	if err != nil || !reflect.DeepEqual(scope, r.scope) {
-		return false, clusterutil.OperationError(ctx, "original MDS replacement scope changed", err)
+		return false, scopeChanged(ctx, "original MDS replacement scope changed", err)
 	}
 	if i.removed && !reflect.DeepEqual(i.scope, r.scope) {
-		return false, errors.New("completed original MDS removal scope differs from replacement")
+		return false, servicehook.Invalid(errors.New("completed original MDS removal scope differs from replacement"))
 	}
 	if err := checkStoppedMDSCluster(ctx, f.core.Volumes(), i); err != nil {
 		return false, err

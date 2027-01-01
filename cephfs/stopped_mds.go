@@ -143,7 +143,7 @@ func (f mdsFleet) admitStoppedMDSRemoval(ctx context.Context, daemon *MDS) (*mds
 		return nil, err
 	}
 	if i.removalAttempted && !i.removed && !reflect.DeepEqual(i.scope, scope) {
-		return nil, errors.New("admitted stopped MDS policy or attachments changed")
+		return nil, servicehook.Invalid(errors.New("admitted stopped MDS policy or attachments changed"))
 	}
 	return scope, nil
 }
@@ -158,7 +158,7 @@ func (f mdsFleet) reattestStoppedMDS(ctx context.Context, daemon *MDS, scope *md
 	}
 	after, err := f.readStoppedMDSScope(ctx, i)
 	if err != nil || !reflect.DeepEqual(scope, after) {
-		return false, clusterutil.OperationError(ctx, "stopped MDS scope changed before removal", err)
+		return false, scopeChanged(ctx, "stopped MDS scope changed before removal", err)
 	}
 	if err := f.checkOwnedMDS(daemon, i); err != nil {
 		return false, err
@@ -185,7 +185,7 @@ func (f mdsFleet) confirmStoppedMDSRemoved(ctx context.Context, daemon *MDS, sco
 	}
 	after, err := f.readStoppedMDSScope(ctx, i)
 	if err != nil || !reflect.DeepEqual(scope, after) {
-		return clusterutil.OperationError(ctx, "stopped MDS scope changed after removal", err)
+		return scopeChanged(ctx, "stopped MDS scope changed after removal", err)
 	}
 	if err := f.checkOwnedMDS(daemon, i); err != nil {
 		return err
@@ -292,15 +292,19 @@ func checkStoppedMDSCluster(ctx context.Context, v fsbase.VolumeCommands, i *cep
 		return err
 	}
 	if !confirmed || fsid != i.fsid {
-		return errors.New("original stopped MDS cluster bootstrap changed")
+		return servicehook.Invalid(errors.New("original stopped MDS cluster bootstrap changed"))
 	}
 	data, err := c.Ceph(ctx, "quorum_status", "--format", "json")
 	if err != nil {
 		return clusterutil.OperationError(ctx, "read stopped MDS cluster quorum", err)
 	}
 	var quorum ceph.QuorumStatus
-	if mdsmap.DecodeJSON(data, &quorum) != nil || quorum.MonMap.FSID != i.fsid {
-		return errors.New("native stopped MDS cluster identity changed")
+	changed := errors.New("native stopped MDS cluster identity changed")
+	if mdsmap.DecodeJSON(data, &quorum) != nil || quorum.MonMap.FSID == "" {
+		return changed
+	}
+	if quorum.MonMap.FSID != i.fsid {
+		return servicehook.Invalid(changed)
 	}
 	if _, err := servicehook.MonitorAddresses(quorum); err != nil {
 		return errors.New("stopped MDS cluster has no valid majority quorum")
@@ -313,7 +317,7 @@ func inspectStoppedMDS(ctx context.Context, i *cephFSMDSIdentity, requireMissing
 		return false, err
 	}
 	if i.container.GetContainerID() != i.cid {
-		return false, errors.New("original MDS container CID changed")
+		return false, servicehook.Invalid(errors.New("original MDS container CID changed"))
 	}
 	info, err := i.container.Inspect(ctx)
 	if err != nil {
@@ -352,10 +356,23 @@ func (f mdsFleet) decodeStoppedMDSScope(ctx context.Context, target *cephFSMDSId
 		StandbyMDS:    f.config.StandbyMDS,
 		StandbyReplay: f.config.StandbyReplay,
 	})
+	if mdsmap.IsRefusal(err) {
+		return nil, servicehook.Invalid(err)
+	}
 	if err != nil {
 		return nil, err
 	}
 	return f.verifyStoppedMDSSurvivors(ctx, target, state)
+}
+
+// scopeChanged is the error of a scope read that failed with err or, when err
+// is nil, returned another scope than an earlier read. The second is
+// ceph.ErrInvalidRequest: the filesystem was changed outside the fixture.
+func scopeChanged(ctx context.Context, operation string, err error) error {
+	if err == nil && ctx.Err() == nil {
+		return servicehook.Invalid(errors.New(operation))
+	}
+	return clusterutil.OperationError(ctx, operation, err)
 }
 
 // verifyStoppedMDSSurvivors checks that every other owned daemon is a
@@ -382,13 +399,13 @@ func (f mdsFleet) verifyStoppedMDSSurvivors(ctx context.Context, target *cephFSM
 			return nil, clusterutil.OperationError(ctx, "inspect original MDS survivor", err)
 		}
 		if i.container.GetContainerID() != i.cid || !containerRunning(info, i.cid) {
-			return nil, errors.New("original MDS survivor is not running normally")
+			return nil, servicehook.Invalid(errors.New("original MDS survivor is not running normally"))
 		}
 		seenNames[i.name], seenCIDs[i.cid] = true, true
 		remaining++
 	}
 	if remaining == 0 || remaining != len(registered) {
-		return nil, errors.New("stopped MDS target includes unowned or missing survivors")
+		return nil, servicehook.Invalid(errors.New("stopped MDS target includes unowned or missing survivors"))
 	}
 	return scope, ctx.Err()
 }

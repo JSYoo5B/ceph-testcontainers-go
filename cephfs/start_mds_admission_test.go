@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/fsbase"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/testcontainers/testcontainers-go"
@@ -63,7 +64,7 @@ func TestStartMDSAdmissionKeepsEachModesRefusalsAndOwnership(t *testing.T) {
 		fs.base().ReplaceNative(&fsbase.NativeIdentity{})
 		before := len(n.calls)
 		_, err := fs.fleet().startMDSWithAdmission(t.Context(), startMDSNever(t), MDSOptions{}, nil, nil)
-		if err == nil || err.Error() != "original cold MDS ownership changed before startup" || fs.mds.coldMDS.attempted || fs.mds.roster.nextIndex != 0 || len(n.calls) != before {
+		if !errors.Is(err, ceph.ErrInvalidRequest) || err.Error() != "original cold MDS ownership changed before startup" || fs.mds.coldMDS.attempted || fs.mds.roster.nextIndex != 0 || len(n.calls) != before {
 			t.Fatalf("cold ownership refusal changed: %v", err)
 		}
 		startMDSTopologyFree(t, fs)
@@ -73,7 +74,7 @@ func TestStartMDSAdmissionKeepsEachModesRefusalsAndOwnership(t *testing.T) {
 		fs.Container = &mdsScaleFixtureContainer{id: "foreign"}
 		before := len(n.calls)
 		_, err := fs.fleet().startMDSWithAdmission(t.Context(), startMDSNever(t), MDSOptions{}, nil, nil)
-		if err == nil || err.Error() != "original cold MDS ownership changed before startup" || fs.mds.coldMDS.attempted || len(n.calls) != before {
+		if !errors.Is(err, ceph.ErrInvalidRequest) || err.Error() != "original cold MDS ownership changed before startup" || fs.mds.coldMDS.attempted || len(n.calls) != before {
 			t.Fatalf("cold ownership refusal changed: %v", err)
 		}
 		startMDSTopologyFree(t, fs)
@@ -83,7 +84,7 @@ func TestStartMDSAdmissionKeepsEachModesRefusalsAndOwnership(t *testing.T) {
 		n.fsid = "b011602b-37aa-496b-a8b5-b3e7a5d13ff3"
 		before := n.mutationCount()
 		_, err := fs.fleet().startMDSWithAdmission(t.Context(), startMDSNever(t), MDSOptions{}, nil, nil)
-		if err == nil || err.Error() != "original cluster identity is invalid or changed" || fs.mds.coldMDS.attempted || fs.mds.roster.nextIndex != 0 || n.mutationCount() != before {
+		if !errors.Is(err, ceph.ErrInvalidRequest) || !strings.HasPrefix(err.Error(), "original cluster identity is invalid or changed") || fs.mds.coldMDS.attempted || fs.mds.roster.nextIndex != 0 || n.mutationCount() != before {
 			t.Fatalf("selected control refusal changed: %v", err)
 		}
 		startMDSTopologyFree(t, fs)

@@ -339,6 +339,10 @@ func TestNoInitialMDSColdScopeGuardsAndForeignStandby(t *testing.T) {
 			if err == nil || n.mutationCount() != before || fs.mds.coldMDS.attempted || fs.Container != nil || strings.Contains(err.Error(), "never-log") {
 				t.Fatalf("scope guard mutated/consumed/leaked or accepted drift: %v", err)
 			}
+			// The rest is a complete reply, or a fixture state, that forbids the step.
+			if plain := slices.Contains([]string{"joinable-missing", "joinable-null", "malformed-state", "auth-null", "auth-entity-null", "auth-entity-empty", "auth-duplicate", "auth-trailing"}, fault); errors.Is(err, ceph.ErrInvalidRequest) == plain {
+				t.Fatalf("%s: category of %v", fault, err)
+			}
 		})
 	}
 	// An explicitly affiliated sibling is protected by the target refusal flag.
@@ -714,5 +718,25 @@ func TestNoInitialMDSOrdinaryStarterKeepsLegacyPartialError(t *testing.T) {
 	err := fs.fleet().startMDSWithService(t.Context(), coldMDSTestService(t, fs, n, worker, cause, false))
 	if !errors.Is(err, cause) || fs.mds.roster.nextIndex != 1 || fs.Container != worker || len(fs.MDSs()) != 1 || servicehook.Service(fs.base().Cluster(), "mds.cold-target-0") != worker {
 		t.Fatalf("ordinary start contract changed under private service seam: %v", err)
+	}
+}
+
+func TestClusterFSIDSeparatesAMalformedReplyFromAnotherCluster(t *testing.T) {
+	const other = "b011602b-37aa-496b-a8b5-b3e7a5d13ff3"
+	for reply, refused := range map[string]bool{other: true, "": false, "not-a-uuid": false, strings.ToUpper(coldMDSFixtureFSID): false, "00000000-0000-0000-0000-000000000000": false} {
+		if _, err := checkClusterFSID(t.Context(), []byte(reply+"\n"), coldMDSFixtureFSID); err == nil || errors.Is(err, ceph.ErrInvalidRequest) != refused {
+			t.Errorf("fsid %q: %v, want refused=%t", reply, err, refused)
+		}
+	}
+	if fsid, err := checkClusterFSID(t.Context(), []byte(other), ""); err != nil || fsid != other {
+		t.Errorf("first read = %q, %v", fsid, err)
+	}
+}
+
+func TestPoolPlacementWithoutAControlContainerIsAnInvalidRequest(t *testing.T) {
+	c, _ := newColdMDSFixture()
+	c.Container = nil
+	if _, err := startFilesystem(t.Context(), c, Config{}); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("start without a control container: %v", err)
 	}
 }

@@ -59,7 +59,7 @@ func DecodeReplacement(data []byte, want ReplacementExpectation) (*ReplacementSt
 		}
 	}
 	if scope == nil {
-		return nil, errors.New("original MDS replacement filesystem is absent")
+		return nil, errReplacementAbsent
 	}
 	reservedStandby, err := checkReplacementMDSStandbys(s, *native.Standbys, want)
 	if err != nil {
@@ -96,7 +96,7 @@ func checkReplacementMDSMembership(s seen, entry filesystemEntry, want Replaceme
 	if *m.Name != want.Filesystem {
 		for _, row := range *m.Info {
 			if *row.Name == want.ReservedName {
-				return errors.New("reserved MDS replacement name belongs to another filesystem")
+				return errReplacementReserved
 			}
 		}
 	}
@@ -107,8 +107,11 @@ func checkReplacementMDSMembership(s seen, entry filesystemEntry, want Replaceme
 // pools it was created with and returns the removal scope it implies. Ranks
 // that an earlier reduction of max_mds retired stay listed as stopped.
 func replacementMDSScope(id int64, m *mapFields, want ReplacementExpectation) (*Scope, error) {
-	if !checkPolicy(id, m, want.Native, want.Pools.DataPools, 1, 0, false) || m.In == nil || !slices.Equal(*m.In, []int{0}) || m.Failed == nil || m.Damaged == nil || len(*m.Damaged) != 0 || !retiredRanksOnly(m) {
-		return nil, errors.New("original MDS replacement filesystem policy changed")
+	if !policyComplete(m, want.Native) || !ranksListed(m) {
+		return nil, incomplete(errReplacementPolicy)
+	}
+	if !checkPolicy(id, m, want.Native, want.Pools.DataPools, 1, 0, false) || !slices.Equal(*m.In, []int{0}) || len(*m.Damaged) != 0 || !retiredRanksOnly(m) {
+		return nil, errReplacementPolicy
 	}
 	scope := &Scope{Active: 1, Standby: 0, Joinable: true, Protected: !want.Native.SingleFSOnly, DataPools: slices.Clone(want.Pools.DataPools)}
 	names, f := scopePoolNames(want.Pools.DataPools, want.Pools.Names)
@@ -139,12 +142,15 @@ func replacementMDSRankReady(m *mapFields, want ReplacementExpectation) (bool, e
 		return false, nil
 	}
 	if len(*m.Info) != 1 || len(*m.Up) != 1 || len(*m.Failed) != 0 {
-		return false, errors.New("MDS replacement rank is not the exact new member")
+		return false, errReplacementMember
 	}
 	ready := false
 	for _, row := range *m.Info {
+		if string(row.Laggy) == "null" {
+			return false, incomplete(errReplacementState)
+		}
 		if *row.Name != want.ReservedName || *row.Rank != 0 || *row.Join != want.Native.ID || len(row.Laggy) != 0 || !slices.Contains([]string{"up:replay", "up:resolve", "up:reconnect", "up:rejoin", "up:clientreplay", "up:active"}, *row.State) {
-			return false, errors.New("MDS replacement native rank identity or recovery state changed")
+			return false, errReplacementState
 		}
 		ready = *row.State == "up:active"
 	}
@@ -165,6 +171,9 @@ func checkReplacementMDSStandbys(s seen, standbys []Row, want ReplacementExpecta
 			return false, errors.New("MDS replacement global standby map is malformed")
 		}
 		if *row.Name == want.ReservedName {
+			if string(row.Laggy) == "null" {
+				return false, incomplete(errReservedName)
+			}
 			if !want.WorkerExists || *row.Join != want.Native.ID || len(row.Laggy) != 0 {
 				return false, errReservedName
 			}
@@ -177,7 +186,12 @@ func checkReplacementMDSStandbys(s seen, standbys []Row, want ReplacementExpecta
 }
 
 var (
-	errReplacementRank    = errors.New("original MDS replacement requires failed rank zero without a worker")
-	errReservedName       = errors.New("reserved MDS replacement name is already registered")
-	errReplacementStandby = errors.New("foreign standby can replace the failed original MDS rank")
+	errReplacementAbsent   = errors.New("original MDS replacement filesystem is absent")
+	errReplacementReserved = errors.New("reserved MDS replacement name belongs to another filesystem")
+	errReplacementPolicy   = errors.New("original MDS replacement filesystem policy changed")
+	errReplacementRank     = errors.New("original MDS replacement requires failed rank zero without a worker")
+	errReplacementMember   = errors.New("MDS replacement rank is not the exact new member")
+	errReplacementState    = errors.New("MDS replacement native rank identity or recovery state changed")
+	errReservedName        = errors.New("reserved MDS replacement name is already registered")
+	errReplacementStandby  = errors.New("foreign standby can replace the failed original MDS rank")
 )
