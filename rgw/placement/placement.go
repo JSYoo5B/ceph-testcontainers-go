@@ -713,26 +713,70 @@ func committedTarget(period map[string]any, p *Placement) error {
 		return difference(realm != "", "RGW committed placement period belongs to another realm")
 	}
 	periodMap, _ := period["period_map"].(map[string]any)
-	groups, listed := periodMap["zonegroups"].([]any)
-	for _, value := range groups {
-		group, ok := value.(map[string]any)
-		if !ok || group["id"] != p.scope.GroupID || group["realm_id"] != p.scope.RealmID {
+	groups, readable := namedMembers(periodMap["zonegroups"], "id", "realm_id")
+	for _, group := range groups {
+		if group["id"] != p.scope.GroupID || group["realm_id"] != p.scope.RealmID {
 			continue
 		}
-		if !reflect.DeepEqual(groupTarget(group, p.config.Name), groupTarget(p.group, p.config.Name)) {
-			_, complete := group["placement_targets"].([]any)
-			return difference(complete, "RGW placement target is not published in the local committed period")
+		if target := groupTarget(group, p.config.Name); !reflect.DeepEqual(target, groupTarget(p.group, p.config.Name)) {
+			_, readable := namedMembers(group["placement_targets"], "name")
+			return difference(readable && (target == nil || readableTarget(target)), "RGW placement target is not published in the local committed period")
 		}
-		zones, listed := group["zones"].([]any)
-		for _, value := range zones {
-			zone, ok := value.(map[string]any)
-			if ok && zone["id"] == p.scope.ZoneID {
+		zones, readable := namedMembers(group["zones"], "id")
+		for _, zone := range zones {
+			if zone["id"] == p.scope.ZoneID {
 				return nil
 			}
 		}
-		return difference(listed, "RGW owned placement zone is absent from the local committed period")
+		return difference(readable, "RGW owned placement zone is absent from the local committed period")
 	}
-	return difference(listed, "RGW owned placement zonegroup is absent from the local committed period")
+	return difference(readable, "RGW owned placement zonegroup is absent from the local committed period")
+}
+
+// namedMembers returns the objects of a native list. It reports whether value
+// is a list in which every member is an object with a nonempty text in each of
+// keys: only such a list shows that a member is absent.
+func namedMembers(value any, keys ...string) ([]map[string]any, bool) {
+	values, readable := value.([]any)
+	var members []map[string]any
+	for _, value := range values {
+		member, ok := value.(map[string]any)
+		if !ok {
+			readable = false
+			continue
+		}
+		for _, key := range keys {
+			if text, _ := member[key].(string); text == "" {
+				readable = false
+			}
+		}
+		members = append(members, member)
+	}
+	return members, readable
+}
+
+// readableTarget reports whether a zonegroup target has the tags and storage
+// classes that a comparison needs.
+func readableTarget(target map[string]any) bool {
+	_, err := nativeTags(target["tags"])
+	_, ok := textMembers(target["storage_classes"])
+	return err == nil && ok
+}
+
+// textMembers returns a native list of nonempty texts, or false for anything
+// else.
+func textMembers(value any) ([]string, bool) {
+	values, ok := value.([]any)
+	if !ok {
+		return nil, false
+	}
+	texts := make([]string, len(values))
+	for i, value := range values {
+		if texts[i], _ = value.(string); texts[i] == "" {
+			return nil, false
+		}
+	}
+	return texts, true
 }
 
 // errStartupScope refuses a restart that would load another scope than the one
@@ -939,7 +983,7 @@ func snapshot(p *Placement, group, zone map[string]any) (State, error) {
 	if !ok {
 		return State{}, errors.New("RGW placement storage classes are missing")
 	}
-	listed, ok := target["storage_classes"].([]any)
+	listed, ok := textMembers(target["storage_classes"])
 	if !ok || len(listed) != len(p.config.StorageClasses) || len(classes) != len(p.config.StorageClasses) {
 		return State{}, difference(ok, "RGW placement storage class set differs from its creation policy")
 	}
@@ -965,7 +1009,7 @@ func snapshot(p *Placement, group, zone map[string]any) (State, error) {
 		native, present := classes[class.Name]
 		info, _ := native.(map[string]any)
 		pool, complete := info["data_pool"].(string)
-		if pool != class.DataPool || !slices.Contains(listed, any(class.Name)) {
+		if pool != class.DataPool || !slices.Contains(listed, class.Name) {
 			return State{}, difference(complete || !present, "RGW placement data pool or storage class changed")
 		}
 	}

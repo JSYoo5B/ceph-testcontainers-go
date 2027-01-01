@@ -389,6 +389,32 @@ func TestRGWPlacementReloadRequiresPublishedTargetAndExactLocalResources(t *test
 		{name: "published secondary zone"},
 		{name: "no period identity", wantFail: true, incomplete: true, edit: func(p *Placement, f *gwtest.PlacementContainer) { delete(f.CurrentPeriod, "id") }},
 		{name: "no zonegroup list", wantFail: true, incomplete: true, edit: func(p *Placement, f *gwtest.PlacementContainer) { delete(f.CurrentPeriod, "period_map") }},
+		{name: "unreadable zonegroup", wantFail: true, incomplete: true, edit: func(p *Placement, f *gwtest.PlacementContainer) {
+			f.CurrentPeriod["period_map"].(map[string]any)["zonegroups"] = []any{nil}
+		}},
+		{name: "zonegroup without an ID", wantFail: true, incomplete: true, edit: func(p *Placement, f *gwtest.PlacementContainer) {
+			f.CurrentPeriod["period_map"].(map[string]any)["zonegroups"] = []any{map[string]any{"realm_id": "realm-id"}}
+		}},
+		{name: "zonegroup without a realm", wantFail: true, incomplete: true, edit: func(p *Placement, f *gwtest.PlacementContainer) {
+			delete(f.CurrentPeriod["period_map"].(map[string]any)["zonegroups"].([]any)[0].(map[string]any), "realm_id")
+		}},
+		{name: "unreadable zone", wantFail: true, incomplete: true, edit: func(p *Placement, f *gwtest.PlacementContainer) {
+			f.CurrentPeriod["period_map"].(map[string]any)["zonegroups"].([]any)[0].(map[string]any)["zones"] = []any{nil}
+		}},
+		{name: "unreadable target", wantFail: true, incomplete: true, edit: func(p *Placement, f *gwtest.PlacementContainer) {
+			f.CurrentPeriod["period_map"].(map[string]any)["zonegroups"].([]any)[0].(map[string]any)["placement_targets"] = []any{nil}
+		}},
+		{name: "target without storage classes", wantFail: true, incomplete: true, edit: func(p *Placement, f *gwtest.PlacementContainer) {
+			targets := f.CurrentPeriod["period_map"].(map[string]any)["zonegroups"].([]any)[0].(map[string]any)["placement_targets"].([]any)
+			for _, target := range targets {
+				if target := target.(map[string]any); target["name"] == p.config.Name {
+					delete(target, "storage_classes")
+				}
+			}
+		}},
+		{name: "unreadable storage class", wantFail: true, incomplete: true, edit: func(p *Placement, f *gwtest.PlacementContainer) {
+			groupTarget(f.Group, p.config.Name)["storage_classes"] = []any{nil}
+		}},
 		{name: "another realm", wantFail: true, edit: func(p *Placement, f *gwtest.PlacementContainer) { f.CurrentPeriod["realm_id"] = "foreign" }},
 		{name: "missing zonegroup", wantFail: true, edit: func(p *Placement, f *gwtest.PlacementContainer) {
 			f.CurrentPeriod["period_map"].(map[string]any)["zonegroups"] = []any{}
