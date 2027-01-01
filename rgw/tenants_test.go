@@ -60,8 +60,8 @@ func TestRGWTenantUsersPreserveCanonicalIDForEveryOperation(t *testing.T) {
 		}
 		users = append(users, user)
 	}
-	if _, err := g.CreateUser(t.Context(), UserConfig{ID: "same", Tenant: "team_a"}); err == nil {
-		t.Fatal("existing tenanted user accepted")
+	if _, err := g.CreateUser(t.Context(), UserConfig{ID: "same", Tenant: "team_a"}); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("existing tenanted user: %v", err)
 	}
 	f.Calls = nil
 	for i, user := range users {
@@ -324,14 +324,14 @@ func TestRGWAccountRootUnconfirmedCreationCannotAdoptLaterKeys(t *testing.T) {
 func TestRGWTenantAndAccountRootValidation(t *testing.T) {
 	for _, tenant := range []string{"bad$tenant", "bad:tenant", "bad-tenant", "RGW12345678901234567"} {
 		g, f := newRGWAccountTestGateway()
-		if _, err := g.CreateUser(t.Context(), UserConfig{ID: "same", Tenant: tenant}); err == nil || len(f.Calls) != 0 {
-			t.Fatal("invalid tenant reached native command")
+		if _, err := g.CreateUser(t.Context(), UserConfig{ID: "same", Tenant: tenant}); !errors.Is(err, ceph.ErrInvalidRequest) || len(f.Calls) != 0 {
+			t.Fatalf("invalid tenant %q: %v after %d commands", tenant, err, len(f.Calls))
 		}
 	}
 	g, f := newRGWAccountTestGateway()
 	account, _ := testRootAccount(g, f, "RGW12345678901234567", "team")
-	if _, err := g.CreateUser(t.Context(), UserConfig{ID: "root", Tenant: "other", Account: account}); err == nil {
-		t.Fatal("cross-tenant account membership accepted")
+	if _, err := g.CreateUser(t.Context(), UserConfig{ID: "root", Tenant: "other", Account: account}); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("cross-tenant account membership: %v", err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()

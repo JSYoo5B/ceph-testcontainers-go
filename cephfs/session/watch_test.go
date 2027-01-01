@@ -411,10 +411,10 @@ func TestSessionWatchRefusesInvalidRequests(t *testing.T) {
 	if _, err := Watch(t.Context(), fs, ceph.WatchConfig{}); !errors.Is(err, ceph.ErrInvalidRequest) {
 		t.Fatalf("watch with unconstructed filesystem: %v", err)
 	}
-	if _, err := Watch(t.Context(), fs, ceph.WatchConfig{Interval: time.Millisecond}); !errors.Is(err, ceph.ErrInvalidRequest) {
+	if _, err := Watch(t.Context(), fs, ceph.WatchConfig{Interval: time.Millisecond}); !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "nterval") {
 		t.Fatalf("short interval: %v", err)
 	}
-	if _, err := Watch(t.Context(), fs, ceph.WatchConfig{}, 4, 0); !errors.Is(err, ceph.ErrInvalidRequest) {
+	if _, err := Watch(t.Context(), fs, ceph.WatchConfig{}, 4, 0); !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "client ID 0 selects no session") {
 		t.Fatalf("client 0: %v", err)
 	}
 	var unstarted *Watcher

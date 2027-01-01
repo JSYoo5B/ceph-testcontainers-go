@@ -12,6 +12,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
 	cephfsmirror "github.com/JSYoo5B/ceph-testcontainers-go/cephfs/mirror"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/containerd/errdefs"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
@@ -117,8 +118,11 @@ func runMultiClusterCephFSSnapshotMirrorAndBackup(t *testing.T, opts ...testcont
 	if err := mirror.Stop(ctx, &stopTimeout); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := daemon.PeerCounters(ctx, expected.PeerID); err == nil {
-		t.Fatal("stopped mirror returned peer counters")
+	_, err = daemon.PeerCounters(ctx, expected.PeerID)
+	// The library does not classify a command that the stopped container cut
+	// off, so the engine's conflict is what tells this from a lost connection.
+	if !errdefs.IsConflict(err) || !strings.Contains(err.Error(), "read CephFS mirror counter session failed") {
+		t.Fatalf("peer counters of a stopped mirror: %v, want Docker's conflict", err)
 	}
 	stoppedContainerID := mirror.GetContainerID()
 	stoppedState, err := mirror.State(ctx)
@@ -236,9 +240,8 @@ func runMultiClusterCephFSSnapshotMirrorAndBackup(t *testing.T, opts ...testcont
 	cephFSWaitForRemoteSnapshot(t, ctx, destinationClient, destinationFS.FilesystemName, "backup-4", true)
 	fsCommand(destinationClient, destinationFS.FilesystemName, harness.CephFSVerifyMirror(t, ctx, source, "backup-4", "/tmp/cephfs-backup-4.json")...)
 	fsCommand(destinationClient, destinationFS.FilesystemName, harness.CephFSVerifyMirror(t, ctx, source, "backup-3", "/tmp/cephfs-backup-3.json")...)
-	if _, err := daemon.PeerCounters(ctx, removedPeer); err == nil {
-		t.Fatal("rebootstrap accepted stale peer UUID")
-	}
+	_, err = daemon.PeerCounters(ctx, removedPeer)
+	requireInvalidRequest(t, err, "does not own this active peer")
 	rebound := readCounters()
 	if countersKept && (rebound.PeerGeneration == restarted.PeerGeneration || rebound.SnapshotsSynced == 0) {
 		t.Fatalf("missing replay for new peer: %+v", rebound)

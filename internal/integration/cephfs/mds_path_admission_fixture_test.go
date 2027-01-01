@@ -69,25 +69,37 @@ func TestCephFSMDSPathAdmitsOnlyThePendingMkdir(t *testing.T) {
 	if request, err := admitPendingMkdir(pending(lookupPendingJSON)); err == nil || !strings.Contains(err.Error(), "lookup") {
 		t.Fatalf("a pending lookup was admitted as the mkdir: %+v, %v", request, err)
 	}
-	for name, body := range map[string]string{
-		"nothing pending":        `{}`,
-		"two requests":           `{"requests":[{"tid":4,"op":"lookup"},{"tid":5,"op":"mkdir"}]}`,
-		"unrelated operation":    `{"requests":[{"tid":4,"op":"create"}]}`,
-		"missing operation":      `{"requests":[{"tid":4}]}`,
-		"empty operation":        `{"requests":[{"tid":4,"op":""}]}`,
-		"missing tid":            `{"requests":[{"op":"mkdir"}]}`,
-		"zero tid":               `{"requests":[{"tid":0,"op":"mkdir"}]}`,
-		"operation case differs": `{"requests":[{"tid":4,"op":"MKDIR"}]}`,
+	// parser says that parseClientMDSRequests refuses the body; the other
+	// bodies parse and admitPendingMkdir refuses their requests.
+	for name, test := range map[string]struct {
+		body, want string
+		parser     bool
+	}{
+		"nothing pending":        {body: `{}`, want: "lists 0 pending requests"},
+		"two requests":           {body: `{"requests":[{"tid":4,"op":"lookup"},{"tid":5,"op":"mkdir"}]}`, want: "lists 2 pending requests"},
+		"unrelated operation":    {body: `{"requests":[{"tid":4,"op":"create"}]}`, want: "is a create, not the mkdir"},
+		"missing operation":      {body: `{"requests":[{"tid":4}]}`, want: "has no operation or tid"},
+		"empty operation":        {body: `{"requests":[{"tid":4,"op":""}]}`, want: "has no operation or tid"},
+		"missing tid":            {body: `{"requests":[{"op":"mkdir"}]}`, want: "without a nonzero tid", parser: true},
+		"zero tid":               {body: `{"requests":[{"tid":0,"op":"mkdir"}]}`, want: "without a nonzero tid", parser: true},
+		"operation case differs": {body: `{"requests":[{"tid":4,"op":"MKDIR"}]}`, want: "is a MKDIR, not the mkdir"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			requests, parseErr := parseClientMDSRequests([]byte(body))
-			if parseErr != nil {
-				return
+			requests, err := parseClientMDSRequests([]byte(test.body))
+			if (err != nil) != test.parser {
+				t.Fatalf("parser returned %+v, %v", requests, err)
 			}
-			if request, err := admitPendingMkdir(requests); err == nil {
-				t.Fatalf("admitted %+v", request)
+			if !test.parser {
+				_, err = admitPendingMkdir(requests)
+			}
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("refused with %v, want %q", err, test.want)
 			}
 		})
+	}
+	// The parser lets no zero tid through, so this rule needs a direct call.
+	if request, err := admitPendingMkdir([]clientMDSRequest{{Op: "mkdir"}}); err == nil || !strings.Contains(err.Error(), "has no operation or tid") {
+		t.Fatalf("a mkdir without a tid was admitted: %+v, %v", request, err)
 	}
 }
 

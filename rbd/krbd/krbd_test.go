@@ -148,11 +148,11 @@ func TestValidate(t *testing.T) {
 }
 
 func TestRunNeedsOneConfig(t *testing.T) {
-	if _, err := Run(t.Context(), "img"); err == nil {
-		t.Fatal("Run without WithConfig succeeded")
+	if _, err := Run(t.Context(), "img"); !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "requires WithConfig") {
+		t.Fatalf("Run without WithConfig: %v", err)
 	}
-	if _, err := Run(t.Context(), "img", WithConfig(Config{}), WithConfig(Config{})); err == nil {
-		t.Fatal("Run with two WithConfig succeeded")
+	if _, err := Run(t.Context(), "img", WithConfig(Config{}), WithConfig(Config{})); !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "more than one WithConfig") {
+		t.Fatalf("Run with two WithConfig: %v", err)
 	}
 }
 
@@ -303,8 +303,14 @@ func TestValidateFilesystem(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
+	// ReadOnly admits the snapshot of a plain mapping, so only the filesystem
+	// rule can refuse this one.
+	snapshot := base
+	snapshot.Filesystem, snapshot.Snapshot, snapshot.ReadOnly = fresh(), "s", true
+	if _, _, err := validate("img", snapshot); !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "excludes Snapshot") {
+		t.Errorf("snapshot: %v", err)
+	}
 	for name, mutate := range map[string]func(*Config){
-		"snapshot":              func(c *Config) { c.Filesystem = fresh(); c.Snapshot = "s" },
 		"read-only":             func(c *Config) { c.Filesystem = fresh(); c.ReadOnly = true },
 		"no size":               func(c *Config) { c.Filesystem = fresh(); c.Filesystem.(*Ext4).SizeMiB = 0 },
 		"no formatter":          func(c *Config) { c.Filesystem = fresh(); c.Filesystem.(*Ext4).FormatImage = "" },

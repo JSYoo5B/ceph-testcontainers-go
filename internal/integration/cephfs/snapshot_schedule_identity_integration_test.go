@@ -105,13 +105,12 @@ func TestCephFSScheduleCreationTimestampResolution(t *testing.T) {
 	if _, err := lease.Status(ctx); !errors.Is(err, ceph.ErrInvalidRequest) {
 		t.Fatalf("different creation timestamp accepted (want invalid request, got %v)", err)
 	}
-	if w, err := lease.Watch(ctx, ceph.WatchConfig{}); err == nil {
+	w, err := lease.Watch(ctx, ceph.WatchConfig{})
+	if err == nil {
 		_ = w.Stop()
-		t.Fatal("watch accepted a different creation timestamp")
 	}
-	if err := lease.Restore(ctx); err == nil {
-		t.Fatal("different creation timestamp restored")
-	}
+	requireInvalidRequest(t, err, "is not the lease's")
+	requireInvalidRequest(t, lease.Restore(ctx), "is not the lease's")
 	if stamp() != after {
 		t.Fatal("refused Restore changed the replacement")
 	}

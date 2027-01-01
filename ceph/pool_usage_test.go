@@ -143,20 +143,29 @@ func TestPoolUsageRejectsUnreportedOrAmbiguousStatistics(t *testing.T) {
 }
 
 func TestPoolUsageRejectsIdentityDriftAndMalformedPoolLists(t *testing.T) {
-	for name, data := range map[string]string{
-		"absent":         `[]`,
-		"null":           `null`,
-		"missing id":     `[{"pool_name":"fixture"}]`,
-		"null id":        `[{"pool_id":null,"pool_name":"fixture"}]`,
-		"negative id":    `[{"pool_id":-1,"pool_name":"fixture"}]`,
-		"duplicate id":   `[{"pool_id":7,"pool_name":"fixture"},{"pool_id":7,"pool_name":"other"}]`,
-		"duplicate name": `[{"pool_id":7,"pool_name":"fixture"},{"pool_id":8,"pool_name":"fixture"}]`,
-		"duplicate key":  `[{"pool_id":9,"pool_id":7,"pool_name":"fixture"}]`,
+	// Each edited row makes one change to a complete listing, so that no other
+	// missing field refuses it.
+	edit := func(old, replacement string) string {
+		if !strings.Contains(poolUsageFixturePolicies, old) {
+			t.Fatalf("the complete listing has no %s", old)
+		}
+		return strings.Replace(poolUsageFixturePolicies, old, replacement, 1)
+	}
+	const undecodable, incomplete = "decode native pool policies", "incomplete native pool policy"
+	for name, test := range map[string]struct{ data, want string }{
+		"absent":         {`[]`, `pool "fixture" does not exist`},
+		"null":           {`null`, undecodable},
+		"missing id":     {edit(`"pool_id":7,`, ""), incomplete},
+		"null id":        {edit(`"pool_id":7`, `"pool_id":null`), undecodable},
+		"negative id":    {edit(`"pool_id":7`, `"pool_id":-1`), incomplete},
+		"duplicate id":   {edit(`"pool_id":8`, `"pool_id":7`), incomplete},
+		"duplicate name": {edit(`"pool_name":"other"`, `"pool_name":"fixture"`), incomplete},
+		"duplicate key":  {edit(`"pool_id":7`, `"pool_id":9,"pool_id":7`), undecodable},
 	} {
 		t.Run(name, func(t *testing.T) {
 			cluster, ctr := newPoolUsageFixture()
-			ctr.Output["osd pool ls detail --format json"] = data
-			_ = assertPoolUsageFailure(t, cluster, t.Context(), "")
+			ctr.Output["osd pool ls detail --format json"] = test.data
+			_ = assertPoolUsageFailure(t, cluster, t.Context(), test.want)
 			if len(ctr.Calls) != 2 {
 				t.Fatalf("ambiguous pool reached statistics command: %v", ctr.Calls)
 			}

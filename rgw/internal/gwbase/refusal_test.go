@@ -35,7 +35,12 @@ func (c *countingGateway) Exec(context.Context, []string, ...tcexec.ProcessOptio
 func TestInactiveIdentitiesAreRefusedBeforeNativeCommands(t *testing.T) {
 	ctr := &countingGateway{}
 	g := gwtest.NewGateway(ctr, nil)
-	removed := &gwbase.User{Origin: g.Core, ID: "user", State: &gwbase.UserState{Created: true, Removed: true}}
+	removed := &gwbase.User{Origin: g.Core, ID: "user", State: &gwbase.UserState{Created: true, Identity: &gwbase.CreationIdentity{}},
+		Creation: &gwbase.Key{AccessKey: "ACCESS", SecretKey: "secret", Status: gwbase.KeyActive}}
+	if !removed.Active() {
+		t.Fatal("the user is not active before its removal")
+	}
+	removed.State.Removed = true
 	unconfirmed := &gwbase.User{Origin: g.Core, ID: "user", State: &gwbase.UserState{}}
 	account := gwtest.ConfirmedAccount(g.Core, gwbase.NativeScope{}, "RGW12345678901234567", "", "tag")
 	account.State.Removed = true

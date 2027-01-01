@@ -312,6 +312,12 @@ func siteReplication(t *testing.T, zoned bool) {
 		}
 		before, err := source.Container.State(ctx)
 		siteCheck(t, err)
+		status := []string{"timeout", "5", "ceph", "status"}
+		code, output, err := harness.SessionExec(ctx, sourceClient, status...)
+		siteCheck(t, err)
+		if code != 0 {
+			t.Fatalf("ceph status before the outage exited %d: %s", code, output)
+		}
 		lease, err := inject(ctx, link.From)
 		if lease != nil {
 			siteCleanup(t, lease.Restore)
@@ -331,10 +337,12 @@ func siteReplication(t *testing.T, zoned bool) {
 				t.Fatal("affected external endpoint")
 			}
 		}
-		code, _, err := sourceClient.Exec(ctx, []string{"timeout", "5", "ceph", "status"})
+		code, output, err = harness.SessionExec(ctx, sourceClient, status...)
 		siteCheck(t, err)
-		if code == 0 {
-			t.Fatal("site still reachable")
+		// timeout exits 124 when it ends the command; other codes do not show
+		// that the site is unreachable.
+		if code != 124 && (code == 0 || !strings.Contains(output, "RADOS timed out")) {
+			t.Fatalf("ceph status during the outage exited %d, want a timeout: %s", code, output)
 		}
 		harness.VerifyRBDBytes(t, ctx, destinationClient, "remote/checkpoint", next)
 		cancelled, stop := context.WithCancel(ctx)

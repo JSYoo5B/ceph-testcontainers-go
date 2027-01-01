@@ -270,7 +270,7 @@ func TestMemoryLimitAdmissionAndQueuedCancellationSendNothing(t *testing.T) {
 		e := newMemoryTestEngine()
 		e.state = state
 		lease, err := applyMemoryLimit(t.Context(), &e.helper, MemoryLimit{MaxBytes: 33554432}, e.backend())
-		if err == nil || lease != nil || len(e.requests) != 0 {
+		if !errors.Is(err, ceph.ErrInvalidRequest) || lease != nil || len(e.requests) != 0 {
 			t.Fatalf("unprovable target admitted: %+v %v", state, err)
 		}
 	}

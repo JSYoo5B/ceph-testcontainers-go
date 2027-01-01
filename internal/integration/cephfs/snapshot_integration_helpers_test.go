@@ -78,13 +78,13 @@ func testCephFSSubvolumeSnapshotsAndClones(t *testing.T, host bool) {
 	if err != nil || snapshotInfo.HasPendingClones || snapshotInfo.Path != snapshot.Path || snapshotInfo.DataPool != fs.DataPool {
 		t.Fatalf("unexpected initial snapshot: %+v error=%v", snapshotInfo, err)
 	}
-	if duplicate, err := source.CreateSnapshot(ctx, snapshot.Name); err == nil || duplicate != nil {
+	duplicate, err := source.CreateSnapshot(ctx, snapshot.Name)
+	requireInvalidRequest(t, err, "already exists")
+	if duplicate != nil {
 		t.Fatal("duplicate snapshot accepted")
 	}
 	cephFSSnapshotIO(t, ctx, client, filesystem, source.Path, snapshot.Path, "update-source", sourceInfo.DataPool, sourceInfo.PoolNamespace, 8<<20)
-	if err := source.Remove(ctx); err == nil {
-		t.Fatal("source subvolume removed while snapshot exists")
-	}
+	requireNativeErrno(t, source.Remove(ctx), "ENOTEMPTY")
 
 	// Delay the native worker so even a small clone exposes source protection
 	// and caller timeout behavior. The first job captures this delay before
@@ -107,12 +107,9 @@ func testCephFSSubvolumeSnapshotsAndClones(t *testing.T, host bool) {
 		t.Logf("latest clone status after missing source protection: %+v error=%v", latest, statusErr)
 		t.Fatalf("source snapshot did not track pending clone: %+v error=%v", snapshotInfo, err)
 	}
-	if err := snapshot.Remove(ctx); err == nil {
-		t.Fatal("owned snapshot removal accepted pending clone")
-	}
-	if _, err := cluster.Ceph(ctx, "fs", "subvolume", "snapshot", "rm", filesystem, source.Name, snapshot.Name); err == nil {
-		t.Fatal("native snapshot removal accepted pending clone")
-	}
+	requireInvalidRequest(t, snapshot.Remove(ctx), "pending or orphan clones")
+	_, err = cluster.Ceph(ctx, "fs", "subvolume", "snapshot", "rm", filesystem, source.Name, snapshot.Name)
+	requireNativeErrno(t, err, "EAGAIN")
 	waitCtx, waitCancel := context.WithTimeout(ctx, 150*time.Millisecond)
 	if target, err := clone.Wait(waitCtx); !errors.Is(err, context.DeadlineExceeded) || target != nil {
 		waitCancel()
@@ -190,9 +187,8 @@ func testCephFSSubvolumeSnapshotsAndClones(t *testing.T, host bool) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := clone.Wait(ctx); err == nil {
-		t.Fatal("removed completed target was adopted again")
-	}
+	_, err = clone.Wait(ctx)
+	requireInvalidRequest(t, err, "completed clone subvolume has been removed")
 	span.Ok()
 	if err := harness.ObserveCluster(cluster).WaitForClean(ctx); err != nil {
 		t.Fatal(err)

@@ -391,17 +391,19 @@ func TestCPULimitConfiguredOnlyRestoreIsRetried(t *testing.T) {
 }
 
 func TestCPULimitRestoreRefusesForeignState(t *testing.T) {
+	engineFailure := errors.New("engine unavailable")
 	for name, tc := range map[string]struct {
 		change   func(*fakeCPUDocker)
 		complete bool
 		kind     error
+		want     string
 	}{
-		"outside settings":  {change: func(d *fakeCPUDocker) { d.settings.CPUQuota = 10_000; d.kernel = fakeKernelOf(d.settings) }},
-		"outside kernel":    {change: func(d *fakeCPUDocker) { d.kernel = cpuMax{Quota: 1_000, Period: 100_000} }},
-		"restarted":         {change: func(d *fakeCPUDocker) { d.state.StartedAt = "2026-11-04T00:01:00Z"; d.state.Pid = 43 }},
-		"restart count":     {change: func(d *fakeCPUDocker) { d.restarts = 1 }},
-		"paused":            {change: func(d *fakeCPUDocker) { d.state.Paused = true }, kind: ceph.ErrInvalidRequest},
-		"inspect fails":     {change: func(d *fakeCPUDocker) { d.inspectErr = errors.New("engine unavailable") }},
+		"outside settings":  {change: func(d *fakeCPUDocker) { d.settings.CPUQuota = 10_000; d.kernel = fakeKernelOf(d.settings) }, kind: ceph.ErrInvalidRequest, want: "changed outside the lease"},
+		"outside kernel":    {change: func(d *fakeCPUDocker) { d.kernel = cpuMax{Quota: 1_000, Period: 100_000} }, kind: ceph.ErrInvalidRequest, want: "changed outside the lease"},
+		"restarted":         {change: func(d *fakeCPUDocker) { d.state.StartedAt = "2026-11-04T00:01:00Z"; d.state.Pid = 43 }, kind: ceph.ErrInvalidRequest, want: "was restarted"},
+		"restart count":     {change: func(d *fakeCPUDocker) { d.restarts = 1 }, kind: ceph.ErrInvalidRequest, want: "was restarted"},
+		"paused":            {change: func(d *fakeCPUDocker) { d.state.Paused = true }, kind: ceph.ErrInvalidRequest, want: "resume the paused container"},
+		"inspect fails":     {change: func(d *fakeCPUDocker) { d.inspectErr = engineFailure }, kind: engineFailure, want: "inspect the CPU limited container"},
 		"removed":           {change: func(d *fakeCPUDocker) { d.inspectErr = errdefs.ErrNotFound }, complete: true},
 		"restored outside":  {change: func(d *fakeCPUDocker) { d.settings = cpuSettings{CPUQuota: -1}; d.kernel = fakeKernelOf(d.settings) }, complete: true},
 		"stopped unchanged": {change: func(d *fakeCPUDocker) { d.state.Running, d.state.Pid = false, 0 }, complete: true},
@@ -420,8 +422,8 @@ func TestCPULimitRestoreRefusesForeignState(t *testing.T) {
 			}
 			continue
 		}
-		if err == nil || lease.complete || (tc.kind != nil && !errors.Is(err, tc.kind)) {
-			t.Fatalf("%s: restore %v complete %t", name, err, lease.complete)
+		if !errors.Is(err, tc.kind) || !strings.Contains(err.Error(), tc.want) || lease.complete {
+			t.Fatalf("%s: restore %v complete %t, want %q", name, err, lease.complete, tc.want)
 		}
 		if len(d.updates) != 1 {
 			t.Fatalf("%s: foreign state was overwritten: %v", name, d.updates)

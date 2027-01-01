@@ -569,16 +569,29 @@ func TestImmutableObjectCacheInspectAndFlagOutput(t *testing.T) {
 		got != (immutableObjectCacheInspection{plugin: true, path: "none", flock: true, rename: true, claim: "/tmp/tc-ioc-path-" + strings.Repeat("a", 64)}) {
 		t.Fatalf("inspection %+v, %v", got, err)
 	}
-	for name, lines := range map[string][]string{
-		"missing claim":  {"binary=1", "plugin=1", "socket=0", "path=none", "flock=1", "rename=1"},
-		"unsafe claim":   {"binary=1", "plugin=1", "socket=0", "path=none", "flock=1", "rename=1", "claim=/tmp/unrelated"},
-		"missing plugin": {"binary=1", "socket=0", "path=none"},
-		"unknown path":   {"binary=1", "plugin=1", "socket=0", "path=dir"},
-		"malformed flag": {"binary=true", "plugin=1", "socket=0", "path=none"},
+	// Each row changes one field of a complete report.
+	complete := []string{"binary=1", "plugin=1", "socket=0", "path=none", "flock=1", "rename=1", "claim=/tmp/tc-ioc-path-" + strings.Repeat("a", 64)}
+	if _, err := parseImmutableObjectCacheInspection(cacheOutput("inspect", complete...)); err != nil {
+		t.Fatalf("complete inspection: %v", err)
+	}
+	for name, test := range map[string]struct{ field, line, want string }{
+		"missing claim":  {"claim", "", "claim: the field is missing"},
+		"unsafe claim":   {"claim", "claim=/tmp/unrelated", "claim: expected a cache claim digest"},
+		"missing plugin": {"plugin", "", "plugin: the field is missing"},
+		"unknown path":   {"path", "path=dir", `path: `},
+		"malformed flag": {"binary", "binary=true", `binary: `},
 	} {
+		var lines []string
+		for _, line := range complete {
+			if !strings.HasPrefix(line, test.field+"=") {
+				lines = append(lines, line)
+			} else if test.line != "" {
+				lines = append(lines, test.line)
+			}
+		}
 		if _, err := parseImmutableObjectCacheInspection(cacheOutput("inspect", lines...)); err == nil ||
-			!strings.Contains(err.Error(), "parse the immutable object cache inspect output") {
-			t.Fatalf("inspection %s: %v", name, err)
+			!strings.Contains(err.Error(), "parse the immutable object cache inspect output: "+test.want) {
+			t.Fatalf("inspection %s: %v, want %q", name, err, test.want)
 		}
 	}
 	if stopped, err := parseImmutableObjectCacheFlag(cacheOutput("stop", "stopped=0"), "stopped"); err != nil || stopped {

@@ -274,7 +274,7 @@ func testCephFSMetadataRecipe(t *testing.T) {
 		root, strconv.Itoa(entries), hex.EncodeToString(data), hex.EncodeToString(source), hex.EncodeToString(victim), hex.EncodeToString(value))
 	created := actor.Receipt(t, ctx, 1)
 	setup := cephFSRecipeRows(t, created)
-	for _, label := range []string{"mkdir", "mkdir-many"} {
+	for _, label := range []string{"mkdir", "mkdir-many", "stat-many"} {
 		setup.get(t, label, 0)
 	}
 	if populated := setup.get(t, "populate", 0); populated.Count != entries {
@@ -464,7 +464,7 @@ func checkMDSReassignment(t *testing.T, ctx context.Context, m *cephFSSingleMDS,
 func checkCephFSRecipe(t *testing.T, recipe cephFSRecipeTable, data, source, victim, value []byte, mkdirErrno int) cephFSRecipeOp {
 	t.Helper()
 	for _, label := range []string{"open-create", "fsync", "close", "open-read", "close-read", "chmod", "chown", "truncate", "utime",
-		"link", "create-victim", "close-create-victim", "create-source", "close-create-source", "rename-over", "symlink",
+		"link", "create-victim", "write-create-victim", "close-create-victim", "create-source", "write-create-source", "close-create-source", "rename-over", "symlink",
 		"setxattr", "setxattr-temp", "removexattr", "flock-exclusive", "flock-unlock", "flock-after-unlock", "flock-unlock-second"} {
 		recipe.get(t, label, 0)
 	}

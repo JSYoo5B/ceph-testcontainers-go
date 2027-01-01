@@ -70,15 +70,10 @@ func testCephFSCloneCancellationAndPartialCleanup(t *testing.T, host bool) {
 	if err != nil || !snapshotProtectsClone(t, ctx, cluster, snapshotInfo, clone) {
 		t.Fatalf("source snapshot did not protect pending target: %+v error=%v", snapshotInfo, err)
 	}
-	if err := clone.RemovePartial(ctx); err == nil {
-		t.Fatal("fixture removed an active clone")
-	}
-	if _, err := cluster.Ceph(ctx, groupArgs("--group_name", clone.GroupName, "fs", "subvolume", "rm", filesystem, clone.Name, "--force")...); err == nil {
-		t.Fatal("native force removal accepted pending clone")
-	}
-	if err := snapshot.Remove(ctx); err == nil {
-		t.Fatal("source snapshot removed while pending clone protected it")
-	}
+	requireInvalidRequest(t, clone.RemovePartial(ctx), "only failed or canceled targets")
+	_, err = cluster.Ceph(ctx, groupArgs("--group_name", clone.GroupName, "fs", "subvolume", "rm", filesystem, clone.Name, "--force")...)
+	requireNativeErrno(t, err, "EAGAIN")
+	requireInvalidRequest(t, snapshot.Remove(ctx), "pending or orphan clones")
 	span.Ok()
 	span = timeline.Begin(partialID, harness.CloneTimelineCancelSetup, "cancel through a copied descriptor with foreign names")
 	copy := *clone
@@ -148,9 +143,7 @@ func testCephFSCloneCancellationAndPartialCleanup(t *testing.T, host bool) {
 	cephFSSnapshotIO(t, ctx, client, filesystem, restored.Path, source.Path, "verify-clone", restoredInfo.DataPool, restoredInfo.PoolNamespace, 8<<20)
 	cephFSSnapshotIO(t, ctx, client, filesystem, restored.Path, source.Path, "update-clone", restoredInfo.DataPool, restoredInfo.PoolNamespace, 8<<20)
 	cephFSSnapshotIO(t, ctx, client, filesystem, source.Path, restored.Path, "verify-source", sourceInfo.DataPool, sourceInfo.PoolNamespace, 8<<20)
-	if err := replacement.RemovePartial(ctx); err == nil {
-		t.Fatal("explicit partial cleanup accepted a completed clone")
-	}
+	requireInvalidRequest(t, replacement.RemovePartial(ctx), "only failed or canceled targets")
 	span.Ok()
 	// Inject a fault only into a new target's contents. The native copy_file
 	// opens regular source "data" with O_CREAT|O_TRUNC|O_WRONLY at destination;

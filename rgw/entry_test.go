@@ -26,10 +26,10 @@ func TestGatewayOptionsRejectInvalidCompositionBeforeRuntime(t *testing.T) {
 		opts       []testcontainers.ContainerCustomizer
 	}{
 		{"duplicate initial gateways", "duplicated", []testcontainers.ContainerCustomizer{WithGateways(Config{Name: "a"}, Config{Name: "a"})}},
-		{"invalid initial gateway", "", []testcontainers.ContainerCustomizer{WithGateways(Config{Name: "invalid/name"})}},
+		{"invalid initial gateway", "RGW name must use", []testcontainers.ContainerCustomizer{WithGateways(Config{Name: "invalid/name"})}},
 		{"blank image", "image", []testcontainers.ContainerCustomizer{ceph.WithImageOptions(ceph.ImageOptions{}.WithRGWImage(" \t"))}},
-		{"no initial OSDs/zero-last", "", []testcontainers.ContainerCustomizer{WithGateways(), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithNoInitialOSDs())}},
-		{"no initial OSDs/zero-first", "", []testcontainers.ContainerCustomizer{ceph.WithClusterConfig(ceph.ClusterConfig{}.WithNoInitialOSDs()), WithGateways()}},
+		{"no initial OSDs/zero-last", "WithNoInitialOSDs requires no initial user pools", []testcontainers.ContainerCustomizer{WithGateways(), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithNoInitialOSDs())}},
+		{"no initial OSDs/zero-first", "WithNoInitialOSDs requires no initial user pools", []testcontainers.ContainerCustomizer{ceph.WithClusterConfig(ceph.ClusterConfig{}.WithNoInitialOSDs()), WithGateways()}},
 		{"no initial managers/zero-last", "no initial", []testcontainers.ContainerCustomizer{WithGateways(), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithNoInitialManagers())}},
 		{"no initial managers/zero-first", "no initial", []testcontainers.ContainerCustomizer{ceph.WithClusterConfig(ceph.ClusterConfig{}.WithNoInitialManagers()), WithGateways()}},
 	} {
@@ -41,7 +41,7 @@ func TestGatewayOptionsRejectInvalidCompositionBeforeRuntime(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()
 			cluster, err := ceph.Run(ctx, testImage, opts...)
-			if cluster != nil || err == nil || errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), test.want) || customizers.Load() != 0 {
+			if cluster != nil || !errors.Is(err, ceph.ErrInvalidRequest) || errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), test.want) || customizers.Load() != 0 {
 				t.Fatalf("invalid gateway composition reached runtime: cluster=%v err=%v customizers=%d", cluster, err, customizers.Load())
 			}
 		})

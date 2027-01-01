@@ -2,8 +2,12 @@ package cephfs_test
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"testing"
 	"time"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 )
 
 func TestCephFSRemovalDispatchRequiresFreshCompleteIdlePolicy(t *testing.T) {
@@ -50,5 +54,56 @@ func TestCephFSShortWindowRejectsTheOrdinaryReconnectTimeout(t *testing.T) {
 		if cephFSShortReconnectWindow(tc.held, 10*time.Second, 45*time.Second) != tc.match {
 			t.Fatal(tc)
 		}
+	}
+}
+
+// refusalFailure reports a failed requirement as a requirementFailed panic,
+// so that a control can tell it from a crash of the requirement.
+type refusalFailure struct{ testing.TB }
+
+type requirementFailed string
+
+func (refusalFailure) Helper() {}
+func (refusalFailure) Fatalf(format string, args ...any) {
+	panic(requirementFailed(fmt.Sprintf(format, args...)))
+}
+
+func TestRefusalRequirementsRejectOtherErrors(t *testing.T) {
+	refused := func(text string) error {
+		return &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Err: errors.New(text)}
+	}
+	native := func(errno string) error {
+		return fmt.Errorf("remove: %w", &ceph.NativeFailure{Program: "ceph", ExitCode: 1, Errno: errno})
+	}
+	invalid := func(t testing.TB, err error) { requireInvalidRequest(t, err, "restore the pin") }
+	errno := func(t testing.TB, err error) { requireNativeErrno(t, err, "EAGAIN") }
+	invalid(t, refused("restore the pin first"))
+	errno(t, native("EAGAIN"))
+	for name, test := range map[string]struct {
+		require func(testing.TB, error)
+		err     error
+	}{
+		"request accepted":         {invalid, nil},
+		"request canceled":         {invalid, fmt.Errorf("restore the pin: %w", context.Canceled)},
+		"request deadline":         {invalid, fmt.Errorf("restore the pin: %w", context.DeadlineExceeded)},
+		"request by another rule":  {invalid, refused("the subvolume was removed")},
+		"request failed natively":  {invalid, native("EAGAIN")},
+		"command accepted":         {errno, nil},
+		"command deadline":         {errno, context.DeadlineExceeded},
+		"command with other errno": {errno, native("ETIMEDOUT")},
+		"command without errno":    {errno, native("")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			defer func() {
+				switch failure := recover().(type) {
+				case requirementFailed:
+				case nil:
+					t.Fatalf("accepted %v", test.err)
+				default:
+					panic(failure)
+				}
+			}()
+			test.require(refusalFailure{}, test.err)
+		})
 	}
 }

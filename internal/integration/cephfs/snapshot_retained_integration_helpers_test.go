@@ -140,10 +140,10 @@ func testCephFSRetainedSnapshotAndMetadataRecipe(t *testing.T, host bool) {
 			t.Fatalf("retained native state unexpectedly allowed snapshot metadata access (want native failure, got %v)", err)
 		}
 	}
-	if err := source.Resize(ctx, 16<<20); err == nil {
-		t.Fatal("typed old handle resized a retained incarnation")
-	}
-	if clone, err := snapshot.Clone(ctx, subvolume.CloneConfig{Name: "unsafe-adoption", GroupName: groupName}); err == nil || clone != nil {
+	requireInvalidRequest(t, source.Resize(ctx, 16<<20), "was replaced outside this fixture")
+	clone, err := snapshot.Clone(ctx, subvolume.CloneConfig{Name: "unsafe-adoption", GroupName: groupName})
+	requireInvalidRequest(t, err, "was replaced outside this fixture")
+	if clone != nil {
 		t.Fatal("typed old snapshot handle adopted raw retained state")
 	}
 	retainedSnapshotPath := frozenPath()
@@ -221,9 +221,7 @@ func testCephFSRetainedSnapshotAndMetadataRecipe(t *testing.T, host bool) {
 		func() error { return source.Remove(ctx) },
 		func() error { return snapshot.Remove(ctx) },
 	} {
-		if err := mutate(); err == nil {
-			t.Fatal("old typed descriptor changed a raw recreated incarnation")
-		}
+		requireInvalidRequest(t, mutate(), "was replaced outside this fixture")
 	}
 	command(grouped("fs", "subvolume", "snapshot", "rm", filesystem, source.Name, snapshot.Name)...)
 	if customMetadata {

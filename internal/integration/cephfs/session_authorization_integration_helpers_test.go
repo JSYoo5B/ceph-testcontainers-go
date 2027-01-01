@@ -68,7 +68,9 @@ finally:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if duplicate, err := source.Authorize(ctx, subvolume.AuthorizationConfig{ClientID: writer.AuthID, Access: "r"}); err == nil || duplicate != nil {
+	duplicate, err := source.Authorize(ctx, subvolume.AuthorizationConfig{ClientID: writer.AuthID, Access: "r"})
+	requireInvalidRequest(t, err, "already exists")
+	if duplicate != nil {
 		t.Fatal("existing principal was adopted or modified")
 	}
 	listing, err := subvolume.AuthorizedClients(ctx, fs, source.Name, source.GroupName)
@@ -77,9 +79,7 @@ finally:
 	}) {
 		t.Fatalf("native authorization list=%+v error=%v", listing, err)
 	}
-	if err := source.Remove(ctx); err == nil {
-		t.Fatal("authorized subvolume was removed before revocation")
-	}
+	requireInvalidRequest(t, source.Remove(ctx), "has an owned or partial authorization")
 	newClient := func(identity *ceph.ClientConfig) testcontainers.Container {
 		t.Helper()
 		client, err := testcontainers.Run(ctx, harness.NativeClientImage(t, image), identity.WithIdentity(),

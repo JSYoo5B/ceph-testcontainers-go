@@ -468,11 +468,11 @@ func TestRGWDetachZoneDoesNotRepeatALostRemoval(t *testing.T) {
 }
 
 func TestRGWRunRequiresExactlyOneRealmOption(t *testing.T) {
-	if _, err := Run(t.Context(), "image"); err == nil {
-		t.Fatal("Run without WithConfig or WithTopology was accepted")
+	if _, err := Run(t.Context(), "image"); !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "requires WithConfig or") {
+		t.Fatalf("Run without WithConfig or WithTopology: %v", err)
 	}
-	if _, err := Run(t.Context(), "image", WithConfig(Config{}), WithTopology(TopologyConfig{})); err == nil {
-		t.Fatal("Run with two realm options was accepted")
+	if _, err := Run(t.Context(), "image", WithConfig(Config{}), WithTopology(TopologyConfig{})); !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "more than one WithConfig or") {
+		t.Fatalf("Run with two realm options: %v", err)
 	}
 	if _, err := Run(t.Context(), "image", Option{}); err == nil || !errors.Is(err, ceph.ErrInvalidRequest) {
 		t.Fatalf("an empty Option was accepted: %v", err)

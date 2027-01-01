@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -50,22 +51,23 @@ func TestCephFSLiveQuotaReceipt(t *testing.T) {
 			}
 		})
 	}
-	for name, data := range map[string]string{
-		"no observations":    `{}`,
-		"missing errno":      `{"limit":2,"files":1,"directories":1,"entries":2,"samples":1}`,
-		"null limit":         `{"limit":null,"files":1,"directories":1,"entries":2,"samples":1,"create_errno":122}`,
-		"not yet enforced":   `{"limit":0,"files":1,"directories":1,"entries":2,"samples":1,"create_errno":122}`,
-		"not at file limit":  `{"limit":2,"files":0,"samples":1,"create_errno":122}`,
-		"no actual sample":   `{"limit":2,"files":1,"directories":1,"entries":2,"samples":0,"create_errno":122}`,
-		"wrong errno ENOSPC": `{"limit":2,"files":1,"directories":1,"entries":2,"samples":1,"create_errno":28}`,
-		"create succeeded":   `{"limit":2,"files":1,"directories":1,"entries":2,"samples":1,"create_errno":0}`,
-		"denied but created": `{"limit":2,"files":1,"directories":1,"entries":2,"samples":1,"create_errno":122,"created_inode":68}`,
+	const incomplete = "quota gate/create result is incomplete or unexpected"
+	for name, test := range map[string]struct{ data, want string }{
+		"no observations":    {`{}`, incomplete},
+		"missing errno":      {`{"limit":2,"files":1,"directories":1,"entries":2,"samples":1}`, incomplete},
+		"null limit":         {`{"limit":null,"files":1,"directories":1,"entries":2,"samples":1,"create_errno":122}`, incomplete},
+		"not yet enforced":   {`{"limit":0,"files":1,"directories":1,"entries":2,"samples":1,"create_errno":122}`, incomplete},
+		"not at file limit":  {`{"limit":2,"files":0,"directories":1,"entries":1,"samples":1,"create_errno":122}`, incomplete},
+		"no actual sample":   {`{"limit":2,"files":1,"directories":1,"entries":2,"samples":0,"create_errno":122}`, incomplete},
+		"wrong errno ENOSPC": {`{"limit":2,"files":1,"directories":1,"entries":2,"samples":1,"create_errno":28}`, incomplete},
+		"create succeeded":   {`{"limit":2,"files":1,"directories":1,"entries":2,"samples":1,"create_errno":0}`, incomplete},
+		"denied but created": {`{"limit":2,"files":1,"directories":1,"entries":2,"samples":1,"create_errno":122,"created_inode":68}`, "denied create nevertheless reported a created object"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := current
-			r.Ops = json.RawMessage(data)
-			if _, err := validateLiveQuotaStep(first, r, 2, base, nil, 122); err == nil {
-				t.Fatal("incomplete or contradictory quota evidence accepted")
+			r.Ops = json.RawMessage(test.data)
+			if _, err := validateLiveQuotaStep(first, r, 2, base, nil, 122); err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("refused with %v, want %q", err, test.want)
 			}
 		})
 	}
@@ -85,7 +87,7 @@ func TestCephFSLiveQuotaReceipt(t *testing.T) {
 		}
 	})
 	for _, elapsed := range []int64{90_000, 90_500} {
-		t.Run("expired receipt", func(t *testing.T) {
+		t.Run(fmt.Sprintf("expired receipt at %dms", elapsed), func(t *testing.T) {
 			r := current
 			r.Ops = json.RawMessage(strings.Replace(limited, `"elapsed_ms":400`, `"elapsed_ms":`+strconv.FormatInt(elapsed, 10), 1))
 			if _, err := validateLiveQuotaStep(first, r, 2, base, nil, 122); err == nil {

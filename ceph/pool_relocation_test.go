@@ -2,6 +2,7 @@ package ceph
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -45,9 +46,9 @@ func TestPoolPGCountValidatesBeforeNativeCommands(t *testing.T) {
 		}
 	}
 	ctr := relocationFixture()
-	ctr.Output["osd pool ls detail --format json"] = strings.Replace(ctr.Output["osd pool ls detail --format json"], `"pg_num":8`, `"pg_num":8,"pg_autoscale_mode":"on"`, 1)
-	if err := poolHandle(t, t.Context(), poolFixtureCluster(ctr, 3), "fixture").SetPGCount(t.Context(), 16); err == nil || len(relocationMutations(ctr)) != 0 {
-		t.Fatal("autoscaled pool accepted a fixed PG target")
+	ctr.Output["osd pool ls detail --format json"] = strings.Replace(ctr.Output["osd pool ls detail --format json"], `"pg_autoscale_mode":"off"`, `"pg_autoscale_mode":"on"`, 1)
+	if err := poolHandle(t, t.Context(), poolFixtureCluster(ctr, 3), "fixture").SetPGCount(t.Context(), 16); !errors.Is(err, ErrInvalidRequest) || !strings.Contains(err.Error(), "has PG autoscaling on") || len(relocationMutations(ctr)) != 0 {
+		t.Fatalf("fixed PG target of an autoscaled pool: %v", err)
 	}
 }
 
