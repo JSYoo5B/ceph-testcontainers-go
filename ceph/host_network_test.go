@@ -220,6 +220,16 @@ func (p *allocatorProcess) lease(t *testing.T, count int) []int {
 	return ports
 }
 
+// stop ends the script as the removal of its container does. A script that
+// ended on its own after it reported its ports fails the test.
+func (p *allocatorProcess) stop(t *testing.T) {
+	t.Helper()
+	if err := p.cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	p.exitedCleanly(t)
+}
+
 func (p *allocatorProcess) exitedCleanly(t *testing.T) {
 	t.Helper()
 	if err := p.cmd.Wait(); err != nil {
@@ -257,10 +267,7 @@ func testHostPortAllocator(t *testing.T, banner string) {
 			t.Fatalf("held port %s failed for an unrelated reason: %v", address, err)
 		}
 	}
-	if err := allocator.cmd.Process.Signal(syscall.SIGTERM); err != nil {
-		t.Fatal(err)
-	}
-	allocator.exitedCleanly(t)
+	allocator.stop(t)
 	for _, port := range ports {
 		listener, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
 		if err != nil {
@@ -600,12 +607,14 @@ func TestHostNetworkHintEndedContextUsesUnknownEngineFallback(t *testing.T) {
 }
 
 func TestHostPortAllocatorTakesExactPortsOrFails(t *testing.T) {
-	free := startAllocator(t, hostPortAllocatorScript, "127.0.0.1", "2").lease(t, 2)
+	holder := startAllocator(t, hostPortAllocatorScript, "127.0.0.1", "2")
+	free := holder.lease(t, 2)
 	// The first allocator still holds them: an exact request must fail.
 	held := startAllocator(t, hostPortAllocatorScript, "127.0.0.1", "["+strconv.Itoa(free[0])+"]")
 	if held.ready != "" || !strings.Contains(held.diagnostics.String(), "Address already in use") {
 		t.Fatalf("a held port was taken again: %q %s", held.ready, held.diagnostics.String())
 	}
+	holder.stop(t)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -623,9 +632,11 @@ func TestHostPortAllocatorTakesExactPortsOrFails(t *testing.T) {
 		_ = conn.Close()
 	}
 	_ = listener.Close()
-	if ports := startAllocator(t, hostPortAllocatorScript, "127.0.0.1", "["+strconv.Itoa(port)+"]").lease(t, 1); !slices.Equal(ports, []int{port}) {
+	exact := startAllocator(t, hostPortAllocatorScript, "127.0.0.1", "["+strconv.Itoa(port)+"]")
+	if ports := exact.lease(t, 1); !slices.Equal(ports, []int{port}) {
 		t.Fatalf("a released port was not taken exactly: %v", ports)
 	}
+	exact.stop(t)
 }
 
 func TestExactHostPortValidationBeforeAllocation(t *testing.T) {
