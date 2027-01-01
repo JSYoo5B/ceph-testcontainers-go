@@ -90,7 +90,7 @@ func (m *Container) ImageStatus(ctx context.Context, imageName string) (ImageSta
 	// Do not allow a hand-constructed or partially bootstrapped public handle
 	// to claim readiness without a confirmed pool/policy identity.
 	if m.pair.poolIdentities == nil || m.pair.policyIdentities == nil {
-		observationErr = rbdImageGuardError("RBD mirror pool and policies are not confirmed")
+		observationErr = rbdImageRefusal("RBD mirror pool and policies are not confirmed")
 		return result, observationErr
 	}
 	result, observationErr = m.observeRBDMirrorImageLocked(ctx, imageName, nil, nil, observation)

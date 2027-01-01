@@ -216,12 +216,14 @@ type nativeRBDMirrorPolicy struct {
 }
 
 // rbdNativeRead classifies the failures of the package's native readbacks for
-// one caller: query wraps a command that failed, guard reports output that is
-// malformed or shows identity drift. Setup, image observation and receiver
-// observation keep their own classifications; the parsing is shared.
+// one caller: query wraps a command that failed, guard reports malformed
+// output, and changed reports valid output that shows another pool, policy or
+// site than the recorded one. Setup, image observation, receiver observation
+// and monitor refresh keep their own classifications; the parsing is shared.
 type rbdNativeRead struct {
-	query func(ctx context.Context, operation string, err error) error
-	guard func(message string) error
+	query   func(ctx context.Context, operation string, err error) error
+	guard   func(message string) error
+	changed func(message string) error
 }
 
 var (
@@ -230,16 +232,21 @@ var (
 		query: func(_ context.Context, operation string, err error) error {
 			return fmt.Errorf("%s: %w", operation, err)
 		},
-		guard: func(message string) error { return errors.New(message) },
+		guard:   func(message string) error { return errors.New(message) },
+		changed: func(message string) error { return errors.New(message) },
 	}
 	// rbdObservedRead classifies the reads of an image status observation.
 	rbdObservedRead = rbdNativeRead{
-		query: func(_ context.Context, operation string, err error) error { return rbdImageQueryError(operation, err) },
-		guard: rbdImageGuardError,
+		query:   func(_ context.Context, operation string, err error) error { return rbdImageQueryError(operation, err) },
+		guard:   rbdImageGuardError,
+		changed: rbdImageGuardError,
 	}
+	// rbdRefreshRead classifies the identity checks of a monitor refresh,
+	// which refuses a changed link as an invalid request.
+	rbdRefreshRead = rbdNativeRead{query: rbdObservedRead.query, guard: rbdImageGuardError, changed: rbdImageRefusal}
 	// rbdReceiverRead classifies the reads of a receiver observation, which
 	// never retain native output.
-	rbdReceiverRead = rbdNativeRead{query: rbdReceiverQuery, guard: rbdReceiverGuard}
+	rbdReceiverRead = rbdNativeRead{query: rbdReceiverQuery, guard: rbdReceiverGuard, changed: rbdReceiverGuard}
 )
 
 // exec runs args in client. A call whose ctx ended while the command ran
@@ -363,13 +370,13 @@ func (r rbdNativeRead) pool(ctx context.Context, client testcontainers.Container
 		seenIDs[*pool.ID], seenNames[*pool.Name] = true, true
 		if *pool.Name == name {
 			if *pool.ID != expected || *pool.Type != 1 {
-				return r.guard("RBD mirror pool identity or type changed during observation")
+				return r.changed("RBD mirror pool identity or type changed during observation")
 			}
 			found = true
 		}
 	}
 	if !found {
-		return r.guard("RBD mirror pool no longer exists")
+		return r.changed("RBD mirror pool no longer exists")
 	}
 	return nil
 }
@@ -433,7 +440,7 @@ func (r rbdNativeRead) checkSites(ctx context.Context, pool string, sites [2]rbd
 			return err
 		}
 		if !sameRBDMirrorPolicy(current.base, site.identity.base) || !sameRBDMirrorPolicy(current.selected, site.identity.selected) {
-			return r.guard(changed)
+			return r.changed(changed)
 		}
 		peers[i] = sitePeers
 		return r.pool(ctx, site.client, pool, site.poolID)

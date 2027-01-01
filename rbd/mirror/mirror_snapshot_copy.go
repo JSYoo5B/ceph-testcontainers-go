@@ -156,7 +156,7 @@ func (m *Container) observeSnapshots(ctx context.Context, imageName string, pinn
 		return rbdImageRefusal("RBD mirror fixture is unavailable or terminated")
 	}
 	if m.pair.poolIdentities == nil || m.pair.policyIdentities == nil {
-		return rbdImageGuardError("RBD mirror pool and policies are not confirmed")
+		return rbdImageRefusal("RBD mirror pool and policies are not confirmed")
 	}
 	if mode, err := normalizeRBDMirrorMode(m.pair.config.Mode); err != nil || mode != ModeSnapshot {
 		return rbdImageRefusal("RBD mirror snapshots need a link in snapshot mode")

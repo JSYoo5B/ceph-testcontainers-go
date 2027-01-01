@@ -275,7 +275,7 @@ func (m *Container) receiverStatus(ctx context.Context, names []string, previous
 func (m *Container) receiverStatusForScope(ctx context.Context, scope *rbdReceiverScope, names []string, previous *rbdReceiverWitness) (_ ReceiverStatus, _ *rbdReceiverWitness, observationErr error) {
 	var result ReceiverStatus
 	if m == nil {
-		return result, previous, rbdReceiverGuard("RBD receiver fixture is unavailable")
+		return result, previous, rbdReceiverRefusal("RBD receiver fixture is unavailable")
 	}
 	observation := rbdobservation.Begin(ctx, "receiver")
 	var cancel context.CancelFunc = func() {}
