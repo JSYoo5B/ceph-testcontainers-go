@@ -4,7 +4,6 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -410,10 +409,7 @@ func btrfsImage() []byte {
 // Exercise the disk reader independently of the mount descriptor, which
 // the fake engine cannot supply.
 func TestBtrfsSuperblock(t *testing.T) {
-	python, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("python3 is not available")
-	}
+	e := newEngine(t)
 	for _, tc := range []struct {
 		name   string
 		offset int
@@ -430,14 +426,13 @@ func TestBtrfsSuperblock(t *testing.T) {
 			sb[tc.offset] ^= tc.mask
 			path := filepath.Join(t.TempDir(), "device")
 			write(t, path, string(block))
-			out, err := exec.Command(python, "-I", "-c", `import runpy, sys
-print(runpy.run_path("owner.py")["btrfs_uuid"](sys.argv[1]))`, path).CombinedOutput()
+			out := e.exercise(t, `print(btrfs_uuid(sys.argv[1]))`, path)
 			want := ""
 			if tc.name == "valid" {
 				want = fsUUID
 			}
-			if err != nil || string(out) != want+"\n" {
-				t.Fatalf("btrfs_uuid returned %q (%v), want %q", out, err, want)
+			if out != want+"\n" {
+				t.Fatalf("btrfs_uuid returned %q, want %q", out, want)
 			}
 		})
 	}

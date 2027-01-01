@@ -85,13 +85,17 @@ func TestPrepareImageStopsOnFailedExt4Probe(t *testing.T) {
 		for output, stdout := range map[string]string{"partial": "\text4\n", "empty": ""} {
 			t.Run(mode+"/"+output, func(t *testing.T) {
 				helper := &probeHelper{probe: supervised.Result{ExitCode: 1, Stdout: []byte(stdout), Stderr: []byte("read failed")}}
-				c := &Container{Container: helper, RecordID: "record", config: Config{Pool: "pool", Image: "dest", Filesystem: fs},
+				plan, err := filesystemOf(fs)
+				if err != nil {
+					t.Fatal(err)
+				}
+				c := &Container{Container: helper, RecordID: "record", config: Config{Pool: "pool", Image: "dest", Filesystem: fs}, plan: plan,
 					runRBD: func(args []string) (supervised.Result, error) {
 						helper.calls = append(helper.calls, strings.Join(args, " "))
 						return supervised.Result{}, errors.New("unexpected RBD command")
 					},
 				}
-				err := c.prepareImage(t.Context())
+				err = c.prepareImage(t.Context())
 				var failure *ceph.NativeFailure
 				if !errors.As(err, &failure) || failure.Program != "cat" || failure.ExitCode != 1 || failure.Reason != "read failed" {
 					t.Errorf("missing probe failure: %v", err)
@@ -113,7 +117,7 @@ func TestPrepareImageStopsOnFailedExt4Probe(t *testing.T) {
 func TestValidate(t *testing.T) {
 	cluster, client := &ceph.Container{}, &ceph.ClientConfig{}
 	base := Config{Cluster: cluster, Client: client, Pool: "krbd", Image: "subject"}
-	config, err := validate("img", base)
+	config, _, err := validate("img", base)
 	if err != nil || config.Timeout != defaultTimeout {
 		t.Fatalf("valid config: %+v, %v", config, err)
 	}
@@ -129,16 +133,16 @@ func TestValidate(t *testing.T) {
 	} {
 		c := base
 		mutate(&c)
-		if _, err := validate("img", c); !errors.Is(err, ceph.ErrInvalidRequest) {
+		if _, _, err := validate("img", c); !errors.Is(err, ceph.ErrInvalidRequest) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if _, err := validate("", base); !errors.Is(err, ceph.ErrInvalidRequest) {
+	if _, _, err := validate("", base); !errors.Is(err, ceph.ErrInvalidRequest) {
 		t.Errorf("no image: %v", err)
 	}
 	snapshot := base
 	snapshot.Snapshot, snapshot.ReadOnly = "s", true
-	if _, err := validate("img", snapshot); err != nil {
+	if _, _, err := validate("img", snapshot); err != nil {
 		t.Errorf("read-only snapshot: %v", err)
 	}
 }
@@ -183,6 +187,99 @@ func TestMapFailure(t *testing.T) {
 	}
 }
 
+// TestMissingSourceOfPlainMapping refuses a plain mapping of an image or a
+// snapshot that does not exist: rbd's own failure for the image, and a
+// request that names the image and the snapshot for the snapshot.
+func TestMissingSourceOfPlainMapping(t *testing.T) {
+	const noImage = "rbd: error opening image subject: (2) No such file or directory"
+	for name, tc := range map[string]struct {
+		info     supervised.Result
+		snapshot string
+		kind     error
+		text     []string
+	}{
+		"image":    {supervised.Result{ExitCode: 2, Stderr: []byte(noImage)}, "", ceph.ErrNativeFailure, []string{"info krbd/ns/subject", noImage}},
+		"snapshot": {supervised.Result{Stdout: []byte(`{"name":"subject","id":"c1"}`)}, "gone", ceph.ErrInvalidRequest, []string{`image krbd/ns/subject has no snapshot "gone"`}},
+		"neither":  {supervised.Result{Stdout: []byte(`{"name":"subject","id":"c1"}`)}, "kept", nil, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := &Container{runRBD: func(args []string) (supervised.Result, error) {
+				switch strings.Join(args, " ") {
+				case "info --format json krbd/ns/subject":
+					return tc.info, nil
+				case "snap ls --format json krbd/ns/subject":
+					return supervised.Result{Stdout: []byte(`[{"id":4,"name":"kept"}]`)}, nil
+				}
+				return supervised.Result{}, errors.New("unexpected RBD command")
+			}}
+			id, err := c.imageIdentity(t.Context(), Config{Pool: "krbd", Namespace: "ns", Image: "subject", Snapshot: tc.snapshot, ReadOnly: true})
+			if !errors.Is(err, tc.kind) || (tc.kind == nil) != (id == "c1") {
+				t.Fatalf("image ID %q, error %v, want %v", id, err, tc.kind)
+			}
+			for _, want := range tc.text {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("%v does not name %q", err, want)
+				}
+			}
+		})
+	}
+}
+
+// rbdHelper answers rbd info and rbd snap ls with supervisor replies, so
+// that an error also shows the name the supervisor was given.
+type rbdHelper struct {
+	testcontainers.Container
+	info, list []byte
+}
+
+func (h *rbdHelper) Exec(_ context.Context, args []string, _ ...tcexec.ProcessOption) (int, io.Reader, error) {
+	if slices.Contains(args, "info") {
+		return 0, bytes.NewReader(h.info), nil
+	}
+	return 0, bytes.NewReader(h.list), nil
+}
+
+// TestReaderErrorTexts keeps the errors of the image readers, which name the
+// commands differently for a plain mapping and for the filesystem mode.
+func TestReaderErrorTexts(t *testing.T) {
+	reply := func(stdout, stderr string, code int) []byte {
+		return clustertest.QuorumEnvelope([]byte(stdout), []byte(stderr), code, false, false)
+	}
+	const noKeyring = "unable to find a keyring: (2) No such file or directory"
+	found := reply(`{"name":"i","id":"c1"}`, "", 0)
+	timedOut := clustertest.QuorumEnvelope(nil, nil, 124, true, false)
+	clipped := clustertest.QuorumEnvelope(nil, nil, 0, false, true)
+	for name, tc := range map[string]struct {
+		info, list        []byte
+		plain, filesystem string
+	}{
+		"info failure": {reply("", noKeyring, 2), nil,
+			"info p/i: rbd exited 2 (ENOENT): " + noKeyring, "info: rbd exited 2 (ENOENT): " + noKeyring},
+		"info timeout": {timedOut, nil, "rbd info process timed out", "rbd info process timed out"},
+		"list failure": {found, reply("", "rbd: listing failed", 5),
+			"snap ls p/i: rbd exited 5: rbd: listing failed", "snap ls: rbd exited 5: rbd: listing failed"},
+		"list output":    {found, reply("!", "", 0), "decode rbd snap ls p/i: invalid", "decode rbd snap ls: invalid"},
+		"list timeout":   {found, timedOut, "rbd snap ls process timed out", "rbd snap process timed out"},
+		"list truncated": {found, clipped, "rbd snap ls process output was truncated", "rbd snap process output was truncated"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := &Container{Container: &rbdHelper{info: tc.info, list: tc.list}, config: Config{Client: &ceph.ClientConfig{}},
+				plan: filesystemPlan{Source: &SnapshotSource{Pool: "p", Image: "i", Snapshot: "s"}}}
+			_, plain := c.imageIdentity(t.Context(), Config{Pool: "p", Image: "i", Snapshot: "s", ReadOnly: true})
+			_, filesystem := c.sourceIdentity(t.Context())
+			for _, got := range []struct {
+				mode string
+				err  error
+				want string
+			}{{"plain mapping", plain, tc.plain}, {"filesystem", filesystem, tc.filesystem}} {
+				if got.err == nil || !strings.Contains(got.err.Error(), got.want) {
+					t.Errorf("%s: %v, want %q", got.mode, got.err, got.want)
+				}
+			}
+		})
+	}
+}
+
 func TestTerminateNil(t *testing.T) {
 	var c *Container
 	if err := c.Terminate(t.Context()); err != nil {
@@ -202,7 +299,7 @@ func TestValidateFilesystem(t *testing.T) {
 	for name, f := range map[string]*Ext4{"fresh": fresh(), "clone": clone()} {
 		c := base
 		c.Filesystem = f
-		if _, err := validate("img", c); err != nil {
+		if _, _, err := validate("img", c); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -224,7 +321,7 @@ func TestValidateFilesystem(t *testing.T) {
 	} {
 		c := base
 		mutate(&c)
-		if _, err := validate("img", c); !errors.Is(err, ceph.ErrInvalidRequest) {
+		if _, _, err := validate("img", c); !errors.Is(err, ceph.ErrInvalidRequest) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -444,7 +541,7 @@ func TestTerminateMissingFilesystemScope(t *testing.T) {
 func TestFilesystemCarrier(t *testing.T) {
 	type wrapped struct{ Filesystem }
 	for _, value := range []Filesystem{(*Ext4)(nil), wrapped{Ext4{SizeMiB: 64, FormatImage: "formatter"}}} {
-		if err := validateFilesystem(WithConfig(Config{Filesystem: value}).config); err == nil {
+		if _, err := validateFilesystem(WithConfig(Config{Filesystem: value}).config); err == nil {
 			t.Fatalf("accepted %T", value)
 		}
 	}
@@ -483,7 +580,7 @@ dd if=volume of=/dev/xvdb bs=1M conv=sparse,fsync` {
 		t.Fatalf("formatter %+v: %v", plan, err)
 	}
 	for _, fs := range []Filesystem{(*XFS)(nil), XFS{}, XFS{Source: &src, Mode: 0755}, XFS{Source: &src, FormatImage: "formatter"}, XFS{Source: &src, SizeMiB: 512}} {
-		if validateFilesystem(Config{Filesystem: fs}) == nil {
+		if _, err := validateFilesystem(Config{Filesystem: fs}); err == nil {
 			t.Fatalf("accepted %+v", fs)
 		}
 	}
@@ -542,7 +639,7 @@ func TestBtrfsPlan(t *testing.T) {
 		t.Fatalf("formatter %+v: %v", plan, err)
 	}
 	for _, fs := range []Filesystem{(*Btrfs)(nil), Btrfs{}, Btrfs{Source: &src, Mode: 0755}, Btrfs{Source: &src, FormatImage: "formatter"}, Btrfs{Source: &src, SizeMiB: 512}} {
-		if validateFilesystem(Config{Filesystem: fs}) == nil {
+		if _, err := validateFilesystem(Config{Filesystem: fs}); err == nil {
 			t.Fatalf("accepted %+v", fs)
 		}
 	}
