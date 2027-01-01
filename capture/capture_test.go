@@ -132,17 +132,17 @@ func (f *fakeBackend) target(_ context.Context, id, network string) (nshelper.Ta
 	return f.inspected, nil
 }
 
-func (f *fakeBackend) probe(_ context.Context, image, networkMode string, argv []string) (probeResult, string, error) {
+func (f *fakeBackend) probe(_ context.Context, image, networkMode string, argv []string) (captureprobe.Result, string, error) {
 	f.probeArgv, f.networkModes = argv, append(f.networkModes, networkMode)
 	if f.probeErr != nil {
-		return probeResult{}, probeID, f.probeErr
+		return captureprobe.Result{}, probeID, f.probeErr
 	}
 	stdout := f.probeStdout
 	if stdout == "" && f.probeReport != nil {
 		data, _ := json.Marshal(f.probeReport)
 		stdout = string(data) + "\n"
 	}
-	return probeResult{ImageID: imageID, Stdout: []byte(stdout), Stderr: []byte(f.probeStderr)}, probeID, nil
+	return captureprobe.Result{ImageID: imageID, Stdout: []byte(stdout), Stderr: []byte(f.probeStderr)}, probeID, nil
 }
 
 func (f *fakeBackend) platform(context.Context, string) (string, error) { return "linux/amd64", nil }
@@ -451,7 +451,7 @@ func TestProbeArgumentsAndCaptureCommand(t *testing.T) {
 
 func TestHelperOptions(t *testing.T) {
 	req := testcontainers.GenericContainerRequest{}
-	for _, option := range helperOptions("container:"+targetID, []string{"tcpdump", "-i", "eth0"}) {
+	for _, option := range captureprobe.HelperOptions("container:"+targetID, []string{"tcpdump", "-i", "eth0"}) {
 		if err := option.Customize(&req); err != nil {
 			t.Fatal(err)
 		}

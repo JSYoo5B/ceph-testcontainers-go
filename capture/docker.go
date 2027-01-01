@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/captureprobe"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/nshelper"
 	"github.com/containerd/errdefs"
@@ -41,7 +42,7 @@ type backend interface {
 	// probe runs argv in a helper from image in networkMode until it exits.
 	// It returns the probe container's ID, also with an error, and does not
 	// remove it: a non-empty ID must be removed.
-	probe(ctx context.Context, image, networkMode string, argv []string) (probeResult, string, error)
+	probe(ctx context.Context, image, networkMode string, argv []string) (captureprobe.Result, string, error)
 	platform(ctx context.Context, imageID string) (string, error)
 	// run starts argv as a helper's process from image in networkMode. A
 	// non-empty ID returned with an error must be removed.
@@ -60,10 +61,19 @@ type backend interface {
 
 func classifyDocker(ctx context.Context, err error) error { return faulthook.ClassifyDocker(ctx, err) }
 
+// probeExitTimeout bounds the wait for a started probe container to exit and
+// the reading of its output.
+const probeExitTimeout = 2 * time.Minute
+
+// probeLogLimit bounds the bytes kept of each output stream of a probe.
+const probeLogLimit = 1 << 20
+
 // dockerBackend runs the Docker operations of one capture session through
 // one Docker client, which the first operation opens and close releases.
 // The capture's ready and stop waits poll the helper every pollInterval, so
-// the client lives as long as the session, not as one call.
+// the client lives as long as the session, not as one call. Only run, which
+// starts the probe and the helper, does not use it: testcontainers.Run opens
+// a client of its own.
 type dockerBackend struct {
 	mu     sync.Mutex
 	client *testcontainers.DockerClient
@@ -118,30 +128,30 @@ func (b *dockerBackend) target(ctx context.Context, id, network string) (nshelpe
 }
 
 func (b *dockerBackend) run(ctx context.Context, image, networkMode string, argv []string) (string, error) {
-	helper, err := testcontainers.Run(ctx, image, helperOptions(networkMode, argv)...)
+	helper, err := testcontainers.Run(ctx, image, captureprobe.HelperOptions(networkMode, argv)...)
 	if helper == nil {
 		return "", err
 	}
 	return helper.GetContainerID(), err
 }
 
-func (b *dockerBackend) probe(ctx context.Context, image, networkMode string, argv []string) (probeResult, string, error) {
+func (b *dockerBackend) probe(ctx context.Context, image, networkMode string, argv []string) (captureprobe.Result, string, error) {
 	id, err := b.run(ctx, image, networkMode, argv)
 	if err != nil {
-		return probeResult{}, id, err
+		return captureprobe.Result{}, id, err
 	}
-	result, err := func() (probeResult, error) {
-		probeCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	result, err := func() (captureprobe.Result, error) {
+		probeCtx, cancel := context.WithTimeout(ctx, probeExitTimeout)
 		defer cancel()
 		for {
 			state, err := b.state(probeCtx, id)
 			if err != nil {
-				return probeResult{}, err
+				return captureprobe.Result{}, err
 			}
 			if !state.running {
-				var result probeResult
+				var result captureprobe.Result
 				result.ExitCode = state.exitCode
-				result.Stdout, result.Stderr, err = b.logs(probeCtx, id, 1<<20)
+				result.Stdout, result.Stderr, err = b.logs(probeCtx, id, probeLogLimit)
 				if err != nil {
 					return result, err
 				}
@@ -153,7 +163,7 @@ func (b *dockerBackend) probe(ctx context.Context, image, networkMode string, ar
 			}
 			select {
 			case <-probeCtx.Done():
-				return probeResult{}, fmt.Errorf("the capture probe did not exit: %w", probeCtx.Err())
+				return captureprobe.Result{}, fmt.Errorf("the capture probe did not exit: %w", probeCtx.Err())
 			case <-time.After(pollInterval):
 			}
 		}
@@ -244,16 +254,10 @@ func (b *dockerBackend) signal(ctx context.Context, id, signal string) error {
 // tarFile is the single regular file of a copied archive.
 type tarFile struct {
 	io.Reader
-	closers []io.Closer
+	closer io.Closer
 }
 
-func (f tarFile) Close() error {
-	var errs []error
-	for _, closer := range f.closers {
-		errs = append(errs, closer.Close())
-	}
-	return errors.Join(errs...)
-}
+func (f tarFile) Close() error { return f.closer.Close() }
 
 // errCaptureNotRegular identifies an observed artifact-contract failure,
 // independently of Docker transport errors returned by copy.
@@ -276,7 +280,7 @@ func (b *dockerBackend) copy(ctx context.Context, id, path string) (io.ReadClose
 	if err != nil {
 		return nil, errors.Join(err, result.Content.Close())
 	}
-	return tarFile{Reader: archive, closers: []io.Closer{result.Content}}, nil
+	return tarFile{Reader: archive, closer: result.Content}, nil
 }
 
 func (b *dockerBackend) remove(ctx context.Context, id string) error {

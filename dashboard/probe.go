@@ -94,9 +94,11 @@ func runProbe(ctx context.Context, c *ceph.Container, url, want, username, passw
 	if err != nil {
 		return probeReport{}, err
 	}
+	// The script sends the summary request without a token, the login and one
+	// request for each path. The 10 seconds cover starting it.
 	command := ceph.NativeCommand{
 		Argv:    []string{"python3", "-I", "-c", probeScript},
-		Timeout: time.Duration(len(paths)+3)*probeTimeout + 10*time.Second, MaxStdout: 1 << 20, MaxStderr: 64 << 10,
+		Timeout: time.Duration(len(paths)+2)*probeTimeout + 10*time.Second, MaxStdout: 1 << 20, MaxStderr: 64 << 10,
 		Label: "dashboard readiness probe",
 	}
 	if err := ctx.Err(); err != nil {
@@ -137,8 +139,10 @@ type summary struct {
 }
 
 // checkReadiness judges one probe of the account against the active manager:
-// every connection was presented the installed certificate, an unauthenticated summary request
-// is refused, the right one logs in, and /api/summary is answered by active.
+// every connection was presented the installed certificate, the summary
+// request without a token is refused, the login with the account's password
+// succeeds, and the summary request with the session token is answered by
+// active. The results of the other paths are left to the caller.
 func checkReadiness(report probeReport, active string) error {
 	switch {
 	case report.Mismatch != "":
