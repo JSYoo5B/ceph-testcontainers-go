@@ -171,3 +171,51 @@ func TestStatusReadsTheReleaseOnlyForSwappedLetters(t *testing.T) {
 		t.Fatalf("%d release reads, want the one of Add: %v", fake.releaseReads, err)
 	}
 }
+
+// A failover during the checks of Add reaches the letter that is sent.
+func TestAddFollowsAFailoverDuringItsChecks(t *testing.T) {
+	for _, at := range []string{"mgr module ls", "config get mgr", "fs snap-schedule status"} {
+		for _, tc := range []struct{ before, after, sent string }{{"18.2.2", "18.2.8", "1m"}, {"18.2.8", "18.2.2", "1M"}} {
+			t.Run(at+"/"+tc.after, func(t *testing.T) {
+				fake := newFakeSnapSchedule()
+				fake.mgrRelease, fake.nextRelease, fake.failoverAt = tc.before, tc.after, at
+				lease, err := add(t.Context(), snapScheduleFilesystem(fake), Config{Path: "/", Repeat: "1m"})
+				if err != nil || fake.failoverAt != "" || fake.schedules[0].repeat != tc.sent {
+					t.Fatalf("stored %v, want %s: %v", fake.schedules, tc.sent, err)
+				}
+				if err := lease.Restore(t.Context()); err != nil || fake.state() != "" {
+					t.Fatalf("after Restore: %q, %v", fake.state(), err)
+				}
+			})
+		}
+	}
+	// A repeat that the new MGR lacks is refused and reserves nothing.
+	fake := newFakeSnapSchedule()
+	fake.nextRelease, fake.failoverAt = "18.2.2", "mgr module ls"
+	fs := snapScheduleFilesystem(fake)
+	if lease, err := add(t.Context(), fs, Config{Path: "/", Repeat: "1M"}); lease != nil || !errors.Is(err, ceph.ErrUnsupported) || fake.state() != "" {
+		t.Fatalf("lease %v, state %q, %v", lease, fake.state(), err)
+	}
+	if _, err := add(t.Context(), fs, Config{Path: "/", Repeat: "1h"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Nothing can rule out a failover between the last read and the command. The
+// schedule that the new MGR then stores has another unit, and Restore does not
+// report it gone.
+func TestRestoreRefusesAScheduleOfAFailoverAtTheAdd(t *testing.T) {
+	fake := newFakeSnapSchedule()
+	fake.mgrRelease, fake.nextRelease, fake.failoverAt = "18.2.2", "18.2.8", "tell mgr version"
+	lease, err := add(t.Context(), snapScheduleFilesystem(fake), Config{Path: "/", Repeat: "1m"})
+	if lease == nil || !errors.Is(err, ceph.ErrInvalidRequest) || fake.schedules[0].repeat != "1M" {
+		t.Fatalf("lease %v, schedules %v, %v", lease, fake.schedules, err)
+	}
+	if err := lease.Restore(t.Context()); !errors.Is(err, ceph.ErrInvalidRequest) || len(fake.schedules) != 1 {
+		t.Fatalf("Restore = %v with %v", err, fake.schedules)
+	}
+	fake.schedules = nil
+	if err := lease.Restore(t.Context()); err != nil {
+		t.Fatalf("Restore after the removal: %v", err)
+	}
+}

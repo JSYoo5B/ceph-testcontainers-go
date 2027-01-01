@@ -28,7 +28,7 @@ import (
 var invalidCallSites = map[string]int{
 	"rbd": 43, "cephfs": 101, "rgw": 76,
 	"cephfs/subvolume": 79, "cephfs/quiesce": 10, "cephfs/internal/fsbase": 13,
-	"cephfs/session": 10, "cephfs/snapschedule": 15,
+	"cephfs/session": 10, "cephfs/snapschedule": 16,
 	"rgw/account": 10, "rgw/placement": 35, "rgw/notification": 7, "rgw/internal/gwbase": 31,
 	"rbd/mirror": 49, "cephfs/mirror": 23,
 }

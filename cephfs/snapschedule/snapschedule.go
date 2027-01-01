@@ -240,13 +240,6 @@ func add(ctx context.Context, fs *fsbase.Core, schedule Config) (*Lease, error) 
 		return nil, err
 	}
 	defer done()
-	native, err := unitsOf(ctx, fs.Cluster())
-	if err != nil {
-		return nil, err
-	}
-	if err := native.refuseRepeat(schedule.Repeat); err != nil {
-		return nil, err
-	}
 	observer, err := ceph.Observe(fs.Cluster())
 	if err != nil {
 		return nil, err
@@ -284,6 +277,14 @@ func add(ctx context.Context, fs *fsbase.Core, schedule Config) (*Lease, error) 
 	existing, err := statuses(ctx, fs.Volumes(), schedule.Path)
 	if err == nil && len(existing) > 0 {
 		err = servicehook.Invalid(fmt.Errorf("directory %s already has %d snapshot schedules", schedule.Path, len(existing)))
+	}
+	// Read the release last: the active MGR can change during the checks above.
+	var native units
+	if err == nil {
+		native, err = unitsOf(ctx, fs.Cluster())
+	}
+	if err == nil {
+		err = native.refuseRepeat(schedule.Repeat)
 	}
 	if err != nil {
 		lease.release()
@@ -526,10 +527,19 @@ func (l *Lease) find(ctx context.Context) (*Status, error) {
 // match returns the lease's schedule among the directory's, as find does. It
 // inspects every listed schedule with the lease's repeat before it accepts
 // one, so the order of the module's list never decides the outcome.
+//
+// An unconfirmed add may have reached an MGR that reads the letter of the
+// repeat as the other unit. A schedule that this would explain is refused, so
+// that Restore does not report it gone.
 func (l *Lease) match(statuses []Status) (*Status, error) {
 	var candidates []Status
 	for _, status := range statuses {
 		if status.Schedule != l.owned.repeat {
+			if l.added == "" && ambiguous(status.Schedule) && (units{swapped: true}).translate(status.Schedule) == l.owned.repeat &&
+				(l.owned.requestedStart.IsZero() || status.Start.Equal(l.owned.requestedStart.Truncate(time.Second))) {
+				return nil, servicehook.Invalid(fmt.Errorf("the snapshot schedule %s of %s starting %s may be the lease's %s, added while the active MGR changed: remove it first",
+					status.Schedule, l.owned.path, status.start, l.owned.repeat))
+			}
 			continue
 		}
 		var mine bool
