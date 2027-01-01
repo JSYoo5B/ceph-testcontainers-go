@@ -410,7 +410,7 @@ class FixedImage(Case):
         self.assertEqual(json.loads(self.outputs["statuses"]), {ci.RUN + item: [self.jobs()[0]["title"]]})
 
     def test_wider_selections_run_it_once_and_all_wait_for_it(self):
-        self.assertEqual(len(self.say("/ci run cluster on 20.2.6 19.2.8 " + self.release)), 3)
+        self.assertEqual(len(self.say("/ci run cluster on %s %s %s" % (*ci.tests.RELEASES[:2], self.release))), 3)
         titles = [job["title"] for job in self.jobs()]
         self.assertEqual(len(titles), len(set(titles)))
         shared = [job["title"] for job in self.jobs() if set(job["tests"].split()) & set(ci.tests.FIXED)]
@@ -418,12 +418,12 @@ class FixedImage(Case):
         self.assertTrue(all(title.startswith("%s %s / " % ci.tests.FIXED[self.name]) for title in shared))
         for planned in json.loads(self.outputs["statuses"]).values():
             self.assertLessEqual(set(shared), set(planned))
-        self.say("/ci run rgw on 20.2.6")
+        self.say("/ci run rgw on " + ci.tests.RELEASES[0])
         self.assertFalse([job for job in self.jobs() if set(job["tests"].split()) & set(ci.tests.FIXED)])
 
     def test_a_failed_control_closes_the_gate_in_either_order(self):
-        for lines in (("run cluster on 19.2.8", "require cluster on 20.2.6"),
-                      ("require cluster on 20.2.6", "run cluster on 19.2.8")):
+        run, require = "run cluster on " + ci.tests.RELEASES[1], "require cluster on " + ci.tests.RELEASES[0]
+        for lines in ((run, require), (require, run)):
             for conclusion, want in (("failure", "failure"), ("success", "success")):
                 with self.subTest(lines=lines, conclusion=conclusion):
                     statuses = self.say("\n".join("/ci " + line for line in lines))

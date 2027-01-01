@@ -128,7 +128,8 @@ class Defaults(unittest.TestCase):
 
     def test_another_supported_release_is_checked_where_it_is_listed(self):
         moved = (*tests.RELEASES[:-1], line_of(tests.RELEASES[-1]) + ".99")
-        self.assertEqual({problem.split(":")[0] for problem in all_stale(moved)}, {SUPPORTED_TABLE})
+        found = set(all_stale(moved)) - set(all_stale(tests.RELEASES))
+        self.assertEqual({problem.split(":")[0] for problem in found}, {SUPPORTED_TABLE})
 
 
 class Rule(unittest.TestCase):

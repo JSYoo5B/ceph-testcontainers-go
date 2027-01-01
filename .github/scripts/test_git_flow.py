@@ -151,7 +151,7 @@ class Evidence(unittest.TestCase):
         self.refused("Release tests: cancelled")
 
     def test_a_release_or_topic_that_did_not_run_is_refused(self):
-        for title in ("19.2.8 / rgw sync", "20.2.6 / osd storage"):
+        for title in (git_flow.tests.RELEASES[-1] + " / rgw sync", git_flow.tests.RELEASES[0] + " / osd storage"):
             with self.subTest(title):
                 conclusion = self.tests["jobs"].pop(title)
                 self.refused(title + ": missing")

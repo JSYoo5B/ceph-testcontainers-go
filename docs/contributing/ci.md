@@ -192,6 +192,7 @@ To move to a new patch, follow this list in order, in one pull request.
    Keep the older patches. Another patch of the same line is no evidence.
 5. Preflight resource tables: measure or decide first.
    In `internal/qualified/sizing.go`, add the patch to `measured` after a [measurement](../guides/ceph-preflight.md#measurement-limits), to `reused` with the decision to use the numbers of a measured patch of its line, or to `Unsized` with a reason.
+   The default release needs an estimate, because the compiled example uses it.
    Name it in the [introduction of the estimators](../guides/ceph-preflight.md#estimate-memory-and-disk).
    The same `go test` checks both.
 6. Release pairs of the mixed-release tests: change them, then run the tests that use them.
