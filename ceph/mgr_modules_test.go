@@ -39,20 +39,19 @@ func TestMGRModulesReportMembershipAndNativeDependencies(t *testing.T) {
 	}
 }
 
-func TestMGRModulesRefuseMalformedAndInconsistentNativeState(t *testing.T) {
-	for _, raw := range []string{"null", `{}`, `{"enabled_modules":[],"always_on_modules":[],"disabled_modules":[{"name":"bad name"}]}`, `{"enabled_modules":["mirroring"],"always_on_modules":["mirroring"],"disabled_modules":[]}`} {
-		ctr := newMGRModuleFixture()
-		ctr.rawListing = raw
-		if _, err := readMGRModules(t.Context(), mgrModuleCluster(ctr).conn().ceph); err == nil {
-			t.Fatal("invalid listing accepted", raw)
-		}
+// A force-disabled module stays always on and is not enabled.
+func TestMGRModulesReportForceDisabledModules(t *testing.T) {
+	ctr := newMGRModuleFixture()
+	ctr.forceDisabled["rbd_support"] = true
+	modules, err := readMGRModules(t.Context(), mgrModuleCluster(ctr).conn().ceph)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, raw := range []string{"null", `{"available":true,"modules":[],"available_modules":[{"name":"mirroring"}]}`, `{"available":true,"modules":[],"available_modules":[{"name":"mirroring","can_run":true},{"name":"mirroring","can_run":true}]}`, `{"available":true,"modules":["other"],"available_modules":[]}`} {
-		ctr := newMGRModuleFixture()
-		ctr.rawDump = raw
-		if _, err := readMGRModules(t.Context(), mgrModuleCluster(ctr).conn().ceph); err == nil {
-			t.Fatal("invalid dump accepted", raw)
-		}
+	if rbd, ok := findMGRModule(modules, "rbd_support"); !ok || rbd.Enabled || !rbd.AlwaysOn || !rbd.ForceDisabled {
+		t.Fatalf("force-disabled module: %+v", rbd)
+	}
+	if volumes, ok := findMGRModule(modules, "volumes"); !ok || !volumes.Enabled || !volumes.AlwaysOn || volumes.ForceDisabled {
+		t.Fatalf("another always-on module: %+v", volumes)
 	}
 }
 
@@ -90,7 +89,7 @@ type mgrModuleFixture struct {
 	enabled, always, forceDisabled map[string]bool
 	canRun                         map[string]bool
 	calls                          [][]string
-	rawListing, rawDump            string
+	rawDump                        string
 	probes                         int
 }
 
@@ -123,9 +122,6 @@ func (ctr *mgrModuleFixture) Exec(ctx context.Context, args []string, _ ...tcexe
 			}
 		}
 		result = map[string]any{"enabled_modules": enabled, "always_on_modules": always, "force_disabled_modules": force, "disabled_modules": disabled}
-		if ctr.rawListing != "" {
-			result = json.RawMessage(ctr.rawListing)
-		}
 	} else if slices.Equal(args, []string{"mgr", "dump", "--format", "json"}) {
 		enabled := []string{}
 		metadata := []map[string]any{}
@@ -214,25 +210,45 @@ func TestReadMGRModulesFailureAttribution(t *testing.T) {
 }
 
 func TestReadMGRModulesRejectsIncompleteEvidence(t *testing.T) {
-	cases := map[string][2]string{
-		"ls missing enabled":             {`{"always_on_modules":[],"disabled_modules":[]}`, mgrDumpBody},
-		"ls missing always_on":           {`{"enabled_modules":[],"disabled_modules":[]}`, mgrDumpBody},
-		"ls missing disabled":            {`{"enabled_modules":[],"always_on_modules":[]}`, mgrDumpBody},
-		"ls null enabled":                {`{"enabled_modules":null,"always_on_modules":[],"disabled_modules":[]}`, mgrDumpBody},
-		"ls malformed":                   {`{`, mgrDumpBody},
-		"ls bad module name":             {`{"enabled_modules":["Bad Name"],"always_on_modules":[],"disabled_modules":[]}`, mgrDumpBody},
-		"dump missing available":         {mgrModuleLsBody, `{"modules":[],"available_modules":[]}`},
-		"dump missing modules":           {mgrModuleLsBody, `{"available":true,"available_modules":[]}`},
-		"dump missing available_modules": {mgrModuleLsBody, `{"available":true,"modules":[]}`},
-		"dump unavailable":               {mgrModuleLsBody, `{"available":false,"modules":[],"available_modules":[]}`},
-		"dump missing can_run":           {mgrModuleLsBody, `{"available":true,"modules":["dashboard"],"available_modules":[{"name":"dashboard"}]}`},
-		"dump unknown module":            {mgrModuleLsBody, `{"available":true,"modules":["dashboard"],"available_modules":[{"name":"other","can_run":true}]}`},
-		"dump enabled not loaded":        {mgrModuleLsBody, `{"available":true,"modules":[],"available_modules":[]}`},
-	}
-	for name, c := range cases {
-		cli := &fakeCLI{replies: map[string][]byte{mgrModuleLsCmd: []byte(c[0]), mgrDumpCmd: []byte(c[1])}}
-		if got, err := readMGRModules(context.Background(), cli.run); got != nil || err == nil {
-			t.Errorf("%s: got %+v, %v", name, got, err)
-		}
+	const (
+		listing    = "decode MGR module membership"
+		badName    = "invalid native MGR module name"
+		repeated   = "duplicate native MGR module membership"
+		badForce   = "invalid force-disabled MGR module membership"
+		dump       = "decode active MGR module metadata"
+		metadata   = "invalid or duplicate advertised MGR module metadata"
+		unexpected = "differs from configured membership"
+		changed    = "membership changed while reading"
+	)
+	for name, c := range map[string]struct{ want, ls, dump string }{
+		"ls null":                         {listing, `null`, mgrDumpBody},
+		"ls empty":                        {listing, `{}`, mgrDumpBody},
+		"ls missing enabled":              {listing, `{"always_on_modules":[],"disabled_modules":[]}`, mgrDumpBody},
+		"ls missing always_on":            {listing, `{"enabled_modules":[],"disabled_modules":[]}`, mgrDumpBody},
+		"ls missing disabled":             {listing, `{"enabled_modules":[],"always_on_modules":[]}`, mgrDumpBody},
+		"ls null enabled":                 {listing, `{"enabled_modules":null,"always_on_modules":[],"disabled_modules":[]}`, mgrDumpBody},
+		"ls malformed":                    {listing, `{`, mgrDumpBody},
+		"ls bad enabled name":             {badName, `{"enabled_modules":["Bad Name"],"always_on_modules":[],"disabled_modules":[]}`, mgrDumpBody},
+		"ls bad disabled name":            {badName, `{"enabled_modules":[],"always_on_modules":[],"disabled_modules":[{"name":"bad name"}]}`, mgrDumpBody},
+		"ls enabled and always on":        {repeated, `{"enabled_modules":["balancer"],"always_on_modules":["balancer"],"disabled_modules":[]}`, mgrDumpBody},
+		"ls force-disabled not always on": {badForce, `{"enabled_modules":["dashboard"],"always_on_modules":["balancer"],"force_disabled_modules":["dashboard"],"disabled_modules":[]}`, mgrDumpBody},
+		"ls force-disabled twice":         {badForce, `{"enabled_modules":["dashboard"],"always_on_modules":["balancer"],"force_disabled_modules":["balancer","balancer"],"disabled_modules":[]}`, mgrDumpBody},
+		"dump null":                       {dump, mgrModuleLsBody, `null`},
+		"dump missing available":          {dump, mgrModuleLsBody, `{"modules":[],"available_modules":[]}`},
+		"dump missing modules":            {dump, mgrModuleLsBody, `{"available":true,"available_modules":[]}`},
+		"dump missing available_modules":  {dump, mgrModuleLsBody, `{"available":true,"modules":[]}`},
+		"dump unavailable":                {"active MGR is not available", mgrModuleLsBody, `{"available":false,"modules":[],"available_modules":[]}`},
+		"dump missing can_run":            {metadata, mgrModuleLsBody, `{"available":true,"modules":["dashboard"],"available_modules":[{"name":"dashboard"}]}`},
+		"dump module advertised twice":    {metadata, mgrModuleLsBody, `{"available":true,"modules":["dashboard"],"available_modules":[{"name":"dashboard","can_run":true},{"name":"dashboard","can_run":true}]}`},
+		"dump unknown module":             {unexpected, mgrModuleLsBody, `{"available":true,"modules":["dashboard"],"available_modules":[{"name":"other","can_run":true}]}`},
+		"dump unknown loaded module":      {changed, mgrModuleLsBody, `{"available":true,"modules":["dashboard","other"],"available_modules":[]}`},
+		"dump enabled not loaded":         {changed, mgrModuleLsBody, `{"available":true,"modules":[],"available_modules":[]}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cli := &fakeCLI{replies: map[string][]byte{mgrModuleLsCmd: []byte(c.ls), mgrDumpCmd: []byte(c.dump)}}
+			if got, err := readMGRModules(t.Context(), cli.run); got != nil || err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("got %+v, %v; want an error with %q", got, err, c.want)
+			}
+		})
 	}
 }
