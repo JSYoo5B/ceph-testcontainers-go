@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/moby/moby/api/types/mount"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/network"
@@ -85,7 +86,7 @@ func (r *osdLaunchRecipe) Customize(req *testcontainers.GenericContainerRequest)
 			"CEPH_OSD_STARTUP_BENCHMARK": string(r.benchmark),
 		}),
 		testcontainers.WithFiles(scriptFile("osd"), textFile("/etc/ceph/osd.keyring", []byte(r.osdKeyring), 0o600)),
-		testcontainers.WithWaitStrategy(wait.ForExec([]string{"test", "-S", adminSocketPath(fmt.Sprintf("osd.%d", r.id))}).WithStartupTimeout(r.timeout)),
+		clusterutil.WaitReady(r.timeout, wait.ForExec([]string{"test", "-S", adminSocketPath(fmt.Sprintf("osd.%d", r.id))})),
 	}
 	if r.quincyCandidate && r.blockDevice.Load() == nil {
 		opts = append(opts, testcontainers.WithEnv(map[string]string{"CEPH_OSD_QUINCY_ANNEX": quincyAnnex}))

@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/containerd/errdefs"
 	"github.com/google/uuid"
 	"github.com/moby/moby/api/types/container"
@@ -197,6 +198,21 @@ func reserveExactHostPorts(ctx context.Context, image, address string, ports []i
 	return reserveHostPortSpec(ctx, image, address, string(spec), "", len(ports), ports, timeout, opts...)
 }
 
+// hostPortAllocatorOptions is the container recipe of the allocator that
+// reserveHostPortSpec starts.
+func hostPortAllocatorOptions(address, spec, banner string, timeout time.Duration) []testcontainers.ContainerCustomizer {
+	argv := []string{"-u", "-c", hostPortAllocatorScript, address, spec}
+	if banner != "" {
+		argv = append(argv, banner)
+	}
+	return []testcontainers.ContainerCustomizer{
+		hostContainerCustomizer(address),
+		testcontainers.WithEntrypoint("python3"),
+		testcontainers.WithCmd(argv...),
+		clusterutil.WaitReady(timeout, wait.ForLog(hostPortLeasePrefix)),
+	}
+}
+
 // reserveHostPortSpec takes the ports of spec on address. A non-empty
 // banner makes the first port answer each connection with it.
 func reserveHostPortSpec(ctx context.Context, image, address, spec, banner string, count int, exact []int, timeout time.Duration, opts ...testcontainers.ContainerCustomizer) (*hostPortLease, error) {
@@ -208,16 +224,7 @@ func reserveHostPortSpec(ctx context.Context, image, address, spec, banner strin
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	argv := []string{"-u", "-c", hostPortAllocatorScript, address, spec}
-	if banner != "" {
-		argv = append(argv, banner)
-	}
-	ctr, err := testcontainers.Run(ctx, image, append([]testcontainers.ContainerCustomizer{
-		hostContainerCustomizer(address),
-		testcontainers.WithEntrypoint("python3"),
-		testcontainers.WithCmd(argv...),
-		testcontainers.WithWaitStrategy(wait.ForLog(hostPortLeasePrefix).WithStartupTimeout(timeout)),
-	}, opts...)...)
+	ctr, err := testcontainers.Run(ctx, image, append(hostPortAllocatorOptions(address, spec, banner, timeout), opts...)...)
 	lease := &hostPortLease{ctr: ctr}
 	if err != nil {
 		var started testcontainers.Container

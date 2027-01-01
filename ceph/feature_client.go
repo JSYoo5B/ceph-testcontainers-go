@@ -5,7 +5,6 @@ import (
 	"fmt"
 
 	"github.com/testcontainers/testcontainers-go"
-	"github.com/testcontainers/testcontainers-go/wait"
 )
 
 // featureClient starts and returns the cluster's feature client: the
@@ -17,17 +16,15 @@ import (
 // customizer and the cluster facts. Its startup lock is taken after
 // Container.mu where a caller holds both; see featureClientState.
 type featureClient struct {
-	toolkit     *featureClientState
-	native      *nativeCommands
-	runDir      *runDirState
-	settings    options
-	startup     *startupIdentity
-	conn        cephConn
-	adminClient func(...ClientContainerOptions) testcontainers.CustomizeRequestOption
-	// quorumMember places the client in the quorum zone of a cluster with
-	// zones.
-	quorumMember func(name string) testcontainers.CustomizeRequestOption
-	facts        func() ClusterFacts
+	toolkit  *featureClientState
+	native   *nativeCommands
+	runDir   *runDirState
+	settings options
+	startup  *startupIdentity
+	conn     cephConn
+	// adminCLIOptions is the recipe of a container that runs the admin CLI.
+	adminCLIOptions func(member string) []testcontainers.ContainerCustomizer
+	facts           func() ClusterFacts
 }
 
 // featureClient returns the feature client of the cluster. A nil cluster
@@ -38,7 +35,7 @@ func (c *Container) featureClient() featureClient {
 	}
 	return featureClient{
 		toolkit: &c.toolkit, native: &c.native, runDir: &c.runDir, settings: c.settings, startup: &c.startup,
-		conn: c.conn(), adminClient: c.adminClient, quorumMember: c.quorumMember, facts: c.staticFacts,
+		conn: c.conn(), adminCLIOptions: c.adminCLIOptions, facts: c.staticFacts,
 	}
 }
 
@@ -80,10 +77,7 @@ func (f featureClient) startedContainer(ctx context.Context) (testcontainers.Con
 		}
 	}
 	f.toolkit.markAttempted()
-	ctr, err := runContainer(ctx, images.Client, append([]testcontainers.ContainerCustomizer{
-		f.adminClient(), f.quorumMember("client"), f.startup.ownedLabel(), WithIdleEntrypoint(),
-		testcontainers.WithWaitStrategy(wait.ForExec([]string{"ceph", "--connect-timeout", "5", "status"})),
-	}, f.runDir.mounts()...)...)
+	ctr, err := runContainer(ctx, images.Client, f.adminCLIOptions("client")...)
 	f.toolkit.publish(ctr)
 	if err == nil && ctr != nil {
 		output, versionErr := command(ctx, ctr, "ceph", "--version")

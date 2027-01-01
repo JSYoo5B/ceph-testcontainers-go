@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/google/uuid"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
@@ -126,7 +127,7 @@ func (c *Container) firstMonitorOptions(fsid string, ports []int, opts []testcon
 		testcontainers.WithCmd(),
 		testcontainers.WithEnv(c.monitorEnvironment(fsid)),
 		testcontainers.WithFiles(scriptFile("mon")),
-		testcontainers.WithWaitStrategy(wait.ForExec(firstMonitorReady).WithStartupTimeout(c.settings.startupTimeout)),
+		clusterutil.WaitReady(c.settings.startupTimeout, wait.ForExec(firstMonitorReady)),
 	}
 	moduleOpts = append(moduleOpts, c.boundedStores.mount("mon.a", "/var/lib/ceph/mon/ceph-a")...)
 	moduleOpts = append(moduleOpts, c.runDir.mounts()...)

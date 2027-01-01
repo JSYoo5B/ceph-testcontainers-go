@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/moby/moby/api/types/container"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
@@ -60,11 +61,7 @@ func (s *capacityStores) prepare(ctx context.Context, target string, maxBytes in
 	if err != nil {
 		return err
 	}
-	helper, err := testcontainers.Run(ctx, image, WithIdleEntrypoint(), owner,
-		testcontainers.WithHostConfigModifier(func(h *container.HostConfig) { h.NetworkMode = "none" }),
-		testcontainers.WithLabels(map[string]string{osdMemoryOwnerLabel: st.owner}), st.mount(capacityPath),
-		testcontainers.WithFiles(textFile("/tc/capacity.py", program, 0o600)),
-		testcontainers.WithWaitStrategy(wait.ForExec([]string{"python3", "/tc/capacity.py", "probe", capacityPath, "probe", "0", "1", fmt.Sprint(maxBytes)}).WithStartupTimeout(timeout)))
+	helper, err := testcontainers.Run(ctx, image, st.boundedKeeperOptions(program, timeout, owner)...)
 	st.keeper = helper
 	if err != nil {
 		return fmt.Errorf("prepare bounded %s store: %w", target, err)
@@ -78,6 +75,18 @@ func (s *capacityStores) prepare(ctx context.Context, target string, maxBytes in
 	}
 	st.keeperStarted, st.ready = state.StartedAt, true
 	return st.checkKeeper(ctx)
+}
+
+// boundedKeeperOptions is the container recipe of the keeper of a bounded
+// store: an idle container that holds the store's tmpfs and runs program.
+func (s *osdMemoryStorage) boundedKeeperOptions(program []byte, timeout time.Duration, owner testcontainers.ContainerCustomizer) []testcontainers.ContainerCustomizer {
+	return []testcontainers.ContainerCustomizer{
+		WithIdleEntrypoint(), owner,
+		testcontainers.WithHostConfigModifier(func(h *container.HostConfig) { h.NetworkMode = "none" }),
+		testcontainers.WithLabels(map[string]string{osdMemoryOwnerLabel: s.owner}), s.mount(capacityPath),
+		testcontainers.WithFiles(textFile("/tc/capacity.py", program, 0o600)),
+		clusterutil.WaitReady(timeout, wait.ForExec([]string{"python3", "/tc/capacity.py", "probe", capacityPath, "probe", "0", "1", fmt.Sprint(s.size)})),
+	}
 }
 
 // prepareOSDCapacity runs before the OSD launch. The caller holds Container.mu.

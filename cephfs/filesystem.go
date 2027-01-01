@@ -674,7 +674,6 @@ type mdsStartAdmission struct {
 // The service start between the last two is unlocked. The caller holds setupMu
 // for all of it (see filesystemRegistry.setupMu).
 func (f mdsFleet) startMDSWithAdmission(ctx context.Context, start mdsStarter, options MDSOptions, admit func(context.Context, string) (testcontainers.Container, error), published func(*MDS)) (*MDS, error) {
-	c := f.core.Cluster()
 	a, err := f.admitMDSStart(ctx, admit)
 	if err != nil {
 		return nil, err
@@ -684,12 +683,7 @@ func (f mdsFleet) startMDSWithAdmission(ctx context.Context, start mdsStarter, o
 	if err != nil {
 		return nil, err
 	}
-	moduleOpts := []testcontainers.ContainerCustomizer{
-		testcontainers.WithEnv(map[string]string{"CEPH_MDS_ID": id, "CEPH_FILESYSTEM": f.core.Name()}),
-		testcontainers.WithEntrypoint("/bin/sh", "/tc/mds.sh"), testcontainers.WithCmd(),
-		testcontainers.WithFiles(servicehook.ScriptFile("mds"), clusterutil.TextFile("/etc/ceph/mds.keyring", keyring, 0o600)),
-		testcontainers.WithWaitStrategy(wait.ForExec([]string{"test", "-S", "/var/run/ceph/ceph-mds." + id + ".asok"}).WithStartupTimeout(servicehook.StartupTimeout(c))),
-	}
+	moduleOpts := f.daemonOptions(id, keyring)
 	moduleOpts = append(moduleOpts, a.opts...)
 	image := options.imageOr(f.clusterImage())
 	moduleOpts = append(moduleOpts, options.settleImage(&image))
@@ -705,6 +699,16 @@ func (f mdsFleet) startMDSWithAdmission(ctx context.Context, start mdsStarter, o
 		return daemon, clusterutil.OperationError(ctx, "start replacement MDS service", err)
 	}
 	return daemon, err
+}
+
+// daemonOptions is the container recipe of the MDS id with its keyring.
+func (f mdsFleet) daemonOptions(id string, keyring []byte) []testcontainers.ContainerCustomizer {
+	return []testcontainers.ContainerCustomizer{
+		testcontainers.WithEnv(map[string]string{"CEPH_MDS_ID": id, "CEPH_FILESYSTEM": f.core.Name()}),
+		testcontainers.WithEntrypoint("/bin/sh", "/tc/mds.sh"), testcontainers.WithCmd(),
+		testcontainers.WithFiles(servicehook.ScriptFile("mds"), clusterutil.TextFile("/etc/ceph/mds.keyring", keyring, 0o600)),
+		clusterutil.WaitReady(servicehook.StartupTimeout(f.core.Cluster()), wait.ForExec([]string{"test", "-S", "/var/run/ceph/ceph-mds." + id + ".asok"})),
+	}
 }
 
 // admitMDSStart is the admission phase: it takes the topology mutex, checks that

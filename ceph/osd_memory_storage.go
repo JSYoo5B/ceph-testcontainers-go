@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/google/uuid"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/volume"
@@ -89,6 +91,21 @@ func (s *osdMemoryStorage) mount(target string) testcontainers.CustomizeRequestO
 	return osdLaunchVolume(s.name, target, true)
 }
 
+// keeperOptions is the container recipe of the keeper: an idle container that
+// holds the cluster's OSD tmpfs while OSD containers come and go.
+func (s *osdMemoryStorage) keeperOptions(timeout time.Duration, owner testcontainers.ContainerCustomizer) []testcontainers.ContainerCustomizer {
+	return []testcontainers.ContainerCustomizer{
+		WithIdleEntrypoint(),
+		testcontainers.WithHostConfigModifier(func(host *container.HostConfig) { host.NetworkMode = "none" }),
+		testcontainers.WithLabels(map[string]string{osdMemoryOwnerLabel: s.owner}),
+		owner,
+		s.mount(osdMemoryKeeperPath),
+		clusterutil.WaitReady(timeout, wait.ForExec([]string{"sh", "-c",
+			`awk '$5 == "/tc/osd-memory" && / - tmpfs / {found=1} END {exit !found}' /proc/self/mountinfo`,
+		})),
+	}
+}
+
 // ensureOSDMemory publishes the cluster's OSD memory storage on first use.
 // The caller holds Container.mu.
 func (f osdFleet) ensureOSDMemory(ctx context.Context) error {
@@ -104,16 +121,7 @@ func (f osdFleet) ensureOSDMemory(ctx context.Context) error {
 	if err := s.createVolume(ctx); err != nil {
 		return err
 	}
-	keeper, err := testcontainers.Run(ctx, f.settings.essentialImage,
-		WithIdleEntrypoint(),
-		testcontainers.WithHostConfigModifier(func(host *container.HostConfig) { host.NetworkMode = "none" }),
-		testcontainers.WithLabels(map[string]string{osdMemoryOwnerLabel: s.owner}),
-		f.startup.ownedLabel(),
-		s.mount(osdMemoryKeeperPath),
-		testcontainers.WithWaitStrategy(wait.ForExec([]string{"sh", "-c",
-			`awk '$5 == "/tc/osd-memory" && / - tmpfs / {found=1} END {exit !found}' /proc/self/mountinfo`,
-		}).WithStartupTimeout(f.settings.startupTimeout)),
-	)
+	keeper, err := testcontainers.Run(ctx, f.settings.essentialImage, s.keeperOptions(f.settings.startupTimeout, f.startup.ownedLabel())...)
 	if keeper != nil {
 		s.keeper = keeper
 	}

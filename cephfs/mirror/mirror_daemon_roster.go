@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/naming"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	mobycl "github.com/moby/moby/client"
@@ -73,7 +74,7 @@ func (r *cephFSDaemonRoster) customizers(source *ceph.Container, peerNetwork str
 		}),
 		testcontainers.WithEntrypoint("python3", "-c", mirrorLaunch),
 		testcontainers.WithCmd(append([]string{"-c", "/var/run/ceph/ceph.conf", "--id", r.sourceID, "-f", "--cephfs-mirror-directory-scan-interval", "1"}, daemonArgs...)...),
-		testcontainers.WithWaitStrategy(wait.ForExec([]string{"test", "-S", cephFSMirrorAdminSocket}).WithStartupTimeout(2 * time.Minute)),
+		clusterutil.WaitReady(2*time.Minute, wait.ForExec([]string{"test", "-S", cephFSMirrorAdminSocket})),
 	}
 	if peerNetwork != "" {
 		all = append(all, network.WithNetworkName(nil, peerNetwork))
