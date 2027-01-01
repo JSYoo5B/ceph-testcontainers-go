@@ -38,9 +38,8 @@ func TestMessengerModeValidationSelectionAndSnapshot(t *testing.T) {
 		if err := WithNetworkConfig(NetworkConfig{}.WithMessengerMode(unknown))(&selected); err == nil || selected.networkSet != before || selected.messengerMode != MessengerV2Secure {
 			t.Fatal("unknown Messenger mode was accepted or replaced the selected policy")
 		}
-		if cluster, err := Run(t.Context(), "not-a-runnable-image", WithNetworkConfig(NetworkConfig{}.WithMessengerMode(unknown))); err == nil || cluster != nil {
-			t.Fatal("unknown Messenger mode reached Docker allocation")
-		}
+		_, err := admit(t, testImage, WithNetworkConfig(NetworkConfig{}.WithMessengerMode(unknown)))
+		wantRefusedFor(t, err, "unsupported Messenger mode")
 	}
 	// A second carrier cannot replace the selection, not even with the default.
 	if err := WithNetworkConfig(NetworkConfig{}.WithMessengerMode(MessengerDefault))(&selected); err == nil || selected.messengerMode != MessengerV2Secure {

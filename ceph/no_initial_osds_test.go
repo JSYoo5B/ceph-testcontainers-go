@@ -94,11 +94,10 @@ func TestNoInitialOSDsCanceledRunDoesNotAllocateOrCustomize(t *testing.T) {
 	} {
 		var customizers atomic.Int32
 		opts = append(opts, testcontainers.CustomizeRequestOption(func(*testcontainers.GenericContainerRequest) error { customizers.Add(1); return nil }))
-		ctx, cancel := context.WithCancel(t.Context())
-		cancel()
-		cluster, err := Run(ctx, testImage, opts...)
-		if cluster != nil || !errors.Is(err, context.Canceled) || customizers.Load() != 0 {
-			t.Fatalf("canceled zero-storage constructor allocated/customized: cluster=%v err=%v calls=%d", cluster, err, customizers.Load())
+		_, err := admit(t, testImage, opts...)
+		wantAdmitted(t, err)
+		if customizers.Load() != 0 {
+			t.Fatalf("a canceled Run reached %d customizers", customizers.Load())
 		}
 	}
 }

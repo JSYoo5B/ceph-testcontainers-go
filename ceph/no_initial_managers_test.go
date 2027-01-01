@@ -37,13 +37,10 @@ func TestNoInitialManagersRejectsContradictionsBeforeRuntime(t *testing.T) {
 			t.Run(test.name+"/"+order, func(t *testing.T) {
 				var customizers atomic.Int32
 				opts = append(opts, testcontainers.CustomizeRequestOption(func(*testcontainers.GenericContainerRequest) error { customizers.Add(1); return nil }))
-				// Even a validation regression cannot allocate Docker resources:
-				// the canonical canceled fallback is distinguishable from rejection.
-				ctx, cancel := context.WithCancel(t.Context())
-				cancel()
-				cluster, err := Run(ctx, testImage, opts...)
-				if cluster != nil || err == nil || !strings.Contains(err.Error(), test.want) || errors.Is(err, context.Canceled) || customizers.Load() != 0 {
-					t.Fatalf("configuration reached runtime or lost validation: cluster=%v err=%v customizers=%d", cluster, err, customizers.Load())
+				_, err := admit(t, testImage, opts...)
+				wantRefusedFor(t, err, test.want)
+				if customizers.Load() != 0 {
+					t.Fatalf("a refused configuration reached %d customizers", customizers.Load())
 				}
 			})
 		}
@@ -103,12 +100,8 @@ func TestNoInitialManagersPreservesPlacementNetworkAndCombinedStorageGuards(t *t
 		{WithClusterConfig(ClusterConfig{}.WithNoInitialManagers().WithNoInitialOSDs().WithPools(PoolConfig{Name: "data"}))},
 		{WithClusterConfig(ClusterConfig{}.WithPools(PoolConfig{Name: "data"}).WithNoInitialOSDs().WithNoInitialManagers())},
 	} {
-		ctx, cancel := context.WithCancel(t.Context())
-		cancel()
-		cluster, err := Run(ctx, testImage, opts...)
-		if cluster != nil || err == nil || errors.Is(err, context.Canceled) {
-			t.Fatalf("zero manager bypassed existing pre-allocation guard: %v", err)
-		}
+		_, err := admit(t, testImage, opts...)
+		wantRefused(t, err)
 	}
 }
 
@@ -121,11 +114,10 @@ func TestNoInitialManagersCanceledRunDoesNotAllocateOrCustomize(t *testing.T) {
 	} {
 		var customizers atomic.Int32
 		opts = append(opts, testcontainers.CustomizeRequestOption(func(*testcontainers.GenericContainerRequest) error { customizers.Add(1); return nil }))
-		ctx, cancel := context.WithCancel(t.Context())
-		cancel()
-		cluster, err := Run(ctx, testImage, opts...)
-		if cluster != nil || !errors.Is(err, context.Canceled) || customizers.Load() != 0 {
-			t.Fatalf("canceled cold constructor reached runtime: cluster=%v err=%v customizers=%d", cluster, err, customizers.Load())
+		_, err := admit(t, testImage, opts...)
+		wantAdmitted(t, err)
+		if customizers.Load() != 0 {
+			t.Fatalf("a canceled Run reached %d customizers", customizers.Load())
 		}
 	}
 }

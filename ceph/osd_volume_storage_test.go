@@ -33,14 +33,12 @@ func osdVolumeFixture() (*osdVolumeStorage, *osdVolumeDockerFake, *osdVolumeHelp
 }
 
 func TestOSDVolumeStorageAdmissionBeforeAllocation(t *testing.T) {
-	for _, opts := range [][]testcontainers.ContainerCustomizer{
-		{WithOSDStorage(OSDStorage{}.WithVolume().WithInMemory(1))}, {WithOSDStorage(OSDStorage{}.WithInMemory(1).WithVolume())},
-		{WithOSDStorage(OSDStorage{}.WithVolume().WithObjectStore(OSDMemStore))}, {WithOSDStorage(OSDStorage{}.WithObjectStore(OSDMemStore).WithVolume())},
+	for _, storage := range []OSDStorage{
+		OSDStorage{}.WithVolume().WithInMemory(1), OSDStorage{}.WithInMemory(1).WithVolume(),
+		OSDStorage{}.WithVolume().WithObjectStore(OSDMemStore), OSDStorage{}.WithObjectStore(OSDMemStore).WithVolume(),
 	} {
-		c, err := Run(t.Context(), testImage, opts...)
-		if c != nil || !errors.Is(err, ErrInvalidRequest) {
-			t.Fatalf("incompatible storage allocated resources: %v", err)
-		}
+		_, err := admit(t, testImage, WithOSDStorage(storage))
+		wantRefusedFor(t, err, "WithVolume")
 	}
 	o := options{blockSize: 123, osds: 2}
 	if err := WithOSDStorage(OSDStorage{}.WithVolume())(&o); err != nil || !o.osdVolumeStorage || o.blockSize != 123 || o.osds != 2 {

@@ -50,7 +50,7 @@ func TestRunRetainsClockHelperOwner(t *testing.T) {
 		label = owner
 		return nil, nil, errClockHelperRemoval
 	}
-	c, err := Run(t.Context(), testImage, WithClockConfig(ClockConfig{}.WithHelperImage("helper:v1")))
+	c, err := Run(t.Context(), testImage, WithClockConfig(ClockConfig{}.WithHelperImage("helper:v1")), expiredStartup())
 	if !errors.Is(err, errClockHelperRemoval) || c == nil || label == "" || c.startup.owner != label {
 		t.Fatalf("lost helper owner: %v", err)
 	}

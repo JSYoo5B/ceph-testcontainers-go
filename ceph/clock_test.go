@@ -230,7 +230,7 @@ func TestClockHelperIsAdmittedBeforeAnythingStarts(t *testing.T) {
 	clockHelperFiles = func(context.Context, string, string) ([]byte, []byte, error) {
 		return clockTestManifest(t, good, func(m map[string]any) { m["interposer"].(map[string]any)["intercept_syscall"] = true }), good, nil
 	}
-	c, err := Run(t.Context(), testImage, WithClockConfig(ClockConfig{}.WithHelperImage("helper:v1").WithMonitors("a")))
+	c, err := Run(t.Context(), testImage, WithClockConfig(ClockConfig{}.WithHelperImage("helper:v1").WithMonitors("a")), expiredStartup())
 	if c != nil || !errors.Is(err, ErrImageCapability) || !strings.Contains(err.Error(), "default build") {
 		t.Fatalf("an intercept-syscall helper reached the cluster: %v, %v", c, err)
 	}
