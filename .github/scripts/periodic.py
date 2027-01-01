@@ -6,13 +6,14 @@ A cell is one Ceph patch from one image source: "18.2.4 pruned" or
 "18.2.4 upstream". The ledger, periodic.json on the scenario-history branch,
 counts how often each cell has run each test:
 
-  {"18.2.4 pruned": {"TestRGWS3": {"runs": 2, "last": "2026-12-29", "run": 7,
+  {"18.2.4 pruned": {"TestRGWS3": {"runs": 2, "last": "2026-12-29", "counted": [5, 7],
                                    "result": "fail", "seconds": 95,
                                    "since": "2026-12-27", "before": "2026-12-27"}}}
 
-run is the workflow run that was counted last. Only a failure has since, the day
-it was first seen. before is what since was before that run, so a failure
-without it is new. Entries of older ledgers have none of the three.
+counted holds the workflow runs that were counted, and the newest of them gave
+the result. Only a failure has since, the day it was first seen. before is what
+since was before that run, so a failure without it is new. Entries of older
+ledgers have none of the three.
 
 plan fills the jobs of one day in this order:
 
@@ -48,6 +49,7 @@ MINUTES = 20          # test time of one job
 UNKNOWN_SECONDS = 120  # a test that has not run yet
 SOURCES = ("pruned", "upstream")
 FAILED = ("fail", "missing")
+REMEMBERED = 40       # runs of an entry. GitHub runs jobs again for 30 days, and a day has one run
 
 
 def cell_name(release, source):
@@ -137,7 +139,8 @@ def record(ledger, results, today, run):
     counts as run, so that it cannot hold back the rest of its cell every day.
 
     Running jobs again repeats this with the results of the same run. They replace
-    the earlier ones and count once."""
+    the earlier ones and count once. If a later run has been recorded meanwhile,
+    its result stays, and the older run only counts if it had not counted yet."""
     for cell, rows in ledger.items():
         for name in [name for name in rows if not belongs(name, cell)]:
             del rows[name]
@@ -145,9 +148,15 @@ def record(ledger, results, today, run):
         cell = ledger.setdefault(cell_name(job["release"], job["source"]), {})
         for name, result in job["results"].items():
             old = cell.get(name, {"runs": 0, "seconds": 0, "result": None, "last": today})
-            again = old.get("run") == run
+            counted = old.get("counted", [])
+            again = run in counted
+            if counted and run < counted[-1]:
+                forgotten = len(counted) == REMEMBERED and run < counted[0]
+                if not again and not forgotten:
+                    cell[name] = {**old, "runs": old["runs"] + 1, "counted": sorted([*counted, run])[-REMEMBERED:]}
+                continue
             before = old.get("before") if again else since(old) if old["result"] in FAILED else None
-            row = {"runs": old["runs"] + (not again), "last": today, "run": run, "result": result["result"],
+            row = {"runs": old["runs"] + (not again), "last": today, "counted": sorted({*counted, run})[-REMEMBERED:], "result": result["result"],
                    "seconds": result["seconds"] or old["seconds"]}
             if before:
                 row["before"] = before
@@ -157,12 +166,14 @@ def record(ledger, results, today, run):
     return ledger
 
 
-def table(ledger, names, releases, run=None):
-    """The ledger for people: what fails, and how evenly each cell is covered."""
+def table(ledger, names, releases):
+    """The ledger for people: what fails, new in the newest run or before, and how
+    evenly each cell is covered."""
+    newest = max((row["counted"][-1] for cell in ledger.values() for row in cell.values() if "counted" in row), default=None)
     new, known = [], []
     for cell, name in failures(ledger, names, releases):
         row = ledger[cell][name]
-        fresh = run is not None and row.get("run") == run and "before" not in row
+        fresh = "counted" in row and row["counted"][-1] == newest and "before" not in row
         (new if fresh else known).append((since(row), cell, name, row))
     lines = ["# Periodic coverage", "", "Written by `.github/scripts/periodic.py`. Runs are per test."]
     for title, rows in (("New failures", new), ("Failed before", known)):
@@ -218,7 +229,7 @@ def main(argv=None):
     results = [json.loads(path.read_text(encoding="utf-8")) for path in args.results]
     record(ledger, results, today, args.run)
     args.ledger.write_text(json.dumps(ledger, indent=1, sort_keys=True) + "\n", encoding="utf-8")
-    args.table.write_text(table(ledger, names, releases, args.run), encoding="utf-8")
+    args.table.write_text(table(ledger, names, releases), encoding="utf-8")
     return 0
 
 

@@ -155,7 +155,7 @@ class Record(unittest.TestCase):
         ledger = {"20.2.6 pruned": {"TestA": {"runs": 1, "last": "a", "result": "pass", "seconds": 90}}}
         periodic.record(ledger, [self.job("missing")], "b", 7)
         self.assertEqual(ledger["20.2.6 pruned"]["TestA"],
-                         {"runs": 2, "last": "b", "run": 7, "result": "missing", "seconds": 90, "since": "b"})
+                         {"runs": 2, "last": "b", "counted": [7], "result": "missing", "seconds": 90, "since": "b"})
 
     def test_the_same_run_counts_once_and_its_last_attempt_decides(self):
         ledger = {}
@@ -164,9 +164,32 @@ class Record(unittest.TestCase):
         periodic.record(ledger, [self.job("fail", seconds=5)], "a", 7)
         self.assertEqual(ledger, first)
         periodic.record(ledger, [self.job("pass", 2, seconds=9), self.job("fail", seconds=5)], "b", 7)
-        self.assertEqual(ledger["20.2.6 pruned"]["TestA"], {"runs": 1, "last": "b", "run": 7, "result": "pass", "seconds": 9})
+        self.assertEqual(ledger["20.2.6 pruned"]["TestA"], {"runs": 1, "last": "b", "counted": [7], "result": "pass", "seconds": 9})
         periodic.record(ledger, [self.job("pass", seconds=9)], "c", 8)
         self.assertEqual(ledger["20.2.6 pruned"]["TestA"]["runs"], 2)
+
+    def test_a_retry_of_an_older_run_changes_neither_count_nor_outcome(self):
+        ledger = {}
+        periodic.record(ledger, [self.job("fail", seconds=5)], "day 1", 7)
+        periodic.record(ledger, [self.job("pass", seconds=9)], "day 2", 8)
+        newer = copy.deepcopy(ledger)
+        periodic.record(ledger, [self.job("fail", 2, seconds=5)], "day 3", 7)
+        self.assertEqual(ledger, newer)
+        # Run 6 had not reached this test before: it counts once, and run 8 still decides.
+        for _ in range(2):
+            periodic.record(ledger, [self.job("fail", 2, seconds=5)], "day 3", 6)
+        row = ledger["20.2.6 pruned"]["TestA"]
+        self.assertEqual((row["runs"], row["result"], row["last"], row["counted"]), (3, "pass", "day 2", [6, 7, 8]))
+
+    def test_the_memory_of_runs_is_bounded_and_forgets_no_recent_one(self):
+        ledger = {}
+        for run in range(periodic.REMEMBERED + 5):
+            periodic.record(ledger, [self.job("pass")], "a", run)
+        row = ledger["20.2.6 pruned"]["TestA"]
+        self.assertEqual(len(row["counted"]), periodic.REMEMBERED)
+        for run in (0, periodic.REMEMBERED):  # a forgotten run has been counted too
+            periodic.record(ledger, [self.job("fail")], "b", run)
+        self.assertEqual((row["runs"], ledger["20.2.6 pruned"]["TestA"]), (periodic.REMEMBERED + 5, row))
 
     def test_a_failure_keeps_its_first_day_through_runs_and_attempts(self):
         ledger = {}
@@ -188,7 +211,7 @@ class Record(unittest.TestCase):
         ledger = {"20.2.6 pruned": {"TestOld": {"runs": 1, "last": "day 1", "result": "fail", "seconds": 3}}}  # an older ledger
         periodic.record(ledger, [self.job("fail", name="TestOld"), self.job("missing", name="TestNew"),
                                  self.job("pass", name="TestGood")], "day 2", 7)
-        text = periodic.table(ledger, ["TestOld", "TestNew", "TestGood"], ["20.2.6"], 7)
+        text = periodic.table(ledger, ["TestOld", "TestNew", "TestGood"], ["20.2.6"])
         new, rest = text.split("## New failures\n", 1)[1].split("## Failed before\n")
         before, coverage = rest.split("## Coverage\n")
         self.assertEqual([line for line in new.splitlines() if "Test" in line][1:],
@@ -197,8 +220,12 @@ class Record(unittest.TestCase):
                          ["| day 1 | day 2 | 20.2.6 pruned | TestOld | fail |"])
         self.assertIn("| 20.2.6 pruned | 3 of 3 | 1 | 2 | day 2 | 2 |", coverage)
         self.assertIn("| 20.2.6 upstream | 0 of 3 | 0 | 0 | never | 0 |", coverage)
-        # The next run did not repeat them, so neither is new any more.
-        self.assertIn("## New failures\n\nNone.\n", periodic.table(ledger, ["TestOld", "TestNew"], ["20.2.6"], 8))
+        # A retry of an older run leaves the page as it is. The next run ends what is new.
+        names = ["TestOld", "TestNew", "TestGood"]
+        periodic.record(ledger, [self.job("pass", 2, name="TestNew")], "day 3", 6)
+        self.assertIn("| day 2 | day 2 | 20.2.6 pruned | TestNew | missing |", periodic.table(ledger, names, ["20.2.6"]).split("## Failed before")[0])
+        periodic.record(ledger, [self.job("pass", name="TestGood")], "day 3", 8)
+        self.assertIn("## New failures\n\nNone.\n", periodic.table(ledger, names, ["20.2.6"]))
 
     def test_the_commands_read_and_write_the_ledger(self):
         releases = RELEASES + SUPPORTED
