@@ -7,6 +7,8 @@ import (
 	"slices"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clockimage"
+	"github.com/testcontainers/testcontainers-go"
 )
 
 // ImageContract selects the operation whose image prerequisites are checked.
@@ -139,25 +141,47 @@ type ImageReport struct {
 	Helpers       []HelperRun   `json:"helpers,omitempty"`
 }
 
-// imageContracts lists requirements by operation, independent of role tags.
-// Offline checks share the native supervisor. Keep their executable lists
-// in sync with offline tool callers and validateRecoveryStore in ceph/mon_recovery.go.
-var imageContracts = map[ImageContract][]CheckKey{
-	ImageContractObjectstoreTool:      {CheckKeyImagePython, CheckKeyImageObjectstoreTool},
-	ImageContractBluestoreTool:        {CheckKeyImagePython, CheckKeyImageBluestoreTool},
-	ImageContractKVStoreTool:          {CheckKeyImagePython, CheckKeyImageKVStoreTool},
-	ImageContractMonstoreTool:         {CheckKeyImagePython, CheckKeyImageMonstoreTool},
-	ImageContractMonitorValidation:    {CheckKeyImagePython, CheckKeyImageKVStoreTool, CheckKeyImageMonstoreTool, CheckKeyImageShell, CheckKeyImageCat},
-	ImageContractBlockIO:              {CheckKeyBlockIOImageTools},
-	ImageContractNetem:                {CheckKeyImageNetemTools},
-	ImageContractZoneBoundary:         {CheckKeyImageZoneTools},
-	ImageContractCapture:              {CheckKeyImageCapture},
-	ImageContractClock:                {CheckKeyImageClock},
-	ImageContractNativeCommand:        {CheckKeyImagePython},
-	ImageContractBootstrap:            {CheckKeyImageBootstrapTools},
-	ImageContractRGWMetadata:          {CheckKeyImageCurl},
-	ImageContractImmutableObjectCache: {CheckKeyImagePython, CheckKeyImageCacheRename, CheckKeyImageCacheFlock, CheckKeyImageCacheBinary, CheckKeyImageCachePlugin},
-	ImageContractDashboard:            {CheckKeyImageDashboard},
+// imageContract is everything that one ImageContract adds to the shared
+// image check: the checks it plans, the container it runs and its probe.
+type imageContract struct {
+	checks []CheckKey
+	// options run the contract's container as the operation does.
+	options func() []testcontainers.ContainerCustomizer
+	// probe checks the image in that container and sets every one of checks.
+	probe imageProbe
+	// created leaves the container unstarted; its probe reads files only.
+	created bool
+	// observe replaces options and probe for a contract that one container
+	// cannot check. It starts, records and removes its own resources.
+	observe imageObservation
+}
+
+type (
+	imageProbe       func(ctx context.Context, c checker, request ImageRequest, helper probeContainer, result *ImageResult) error
+	imageObservation func(ctx context.Context, c checker, request ImageRequest, result *ImageResult, report *ImageReport) []error
+)
+
+// imageContracts defines each contract once, by operation and independent of
+// role tags. Offline checks share the native supervisor. Keep their executable
+// lists in sync with offline tool callers and validateRecoveryStore in
+// ceph/mon_recovery.go. .github/scripts/check_image_requirements.py reads the
+// checks from this literal: keep them first, and name the functions.
+var imageContracts = map[ImageContract]imageContract{
+	ImageContractObjectstoreTool:      {checks: []CheckKey{CheckKeyImagePython, CheckKeyImageObjectstoreTool}, options: idleImageOptions, probe: probeOfflineImage},
+	ImageContractBluestoreTool:        {checks: []CheckKey{CheckKeyImagePython, CheckKeyImageBluestoreTool}, options: idleImageOptions, probe: probeOfflineImage},
+	ImageContractKVStoreTool:          {checks: []CheckKey{CheckKeyImagePython, CheckKeyImageKVStoreTool}, options: idleImageOptions, probe: probeOfflineImage},
+	ImageContractMonstoreTool:         {checks: []CheckKey{CheckKeyImagePython, CheckKeyImageMonstoreTool}, options: idleImageOptions, probe: probeOfflineImage},
+	ImageContractMonitorValidation:    {checks: []CheckKey{CheckKeyImagePython, CheckKeyImageKVStoreTool, CheckKeyImageMonstoreTool, CheckKeyImageShell, CheckKeyImageCat}, options: idleImageOptions, probe: probeOfflineImage},
+	ImageContractBlockIO:              {checks: []CheckKey{CheckKeyBlockIOImageTools}, options: blockIOHelperOptions, probe: probeBlockIOImage},
+	ImageContractNetem:                {checks: []CheckKey{CheckKeyImageNetemTools}, options: netemImageOptions, probe: probeNetemImage},
+	ImageContractZoneBoundary:         {checks: []CheckKey{CheckKeyImageZoneTools}, observe: observeZoneImage},
+	ImageContractCapture:              {checks: []CheckKey{CheckKeyImageCapture}, options: captureImageOptions, probe: probeCaptureImage},
+	ImageContractClock:                {checks: []CheckKey{CheckKeyImageClock}, options: clockimage.Options, probe: probeClockImage, created: true},
+	ImageContractNativeCommand:        {checks: []CheckKey{CheckKeyImagePython}, options: idleImageOptions, probe: probeNativeCommandImage},
+	ImageContractBootstrap:            {checks: []CheckKey{CheckKeyImageBootstrapTools}, options: bootstrapImageOptions, probe: probeBootstrapImage},
+	ImageContractRGWMetadata:          {checks: []CheckKey{CheckKeyImageCurl}, options: idleImageOptions, probe: probeCurlImage},
+	ImageContractImmutableObjectCache: {checks: []CheckKey{CheckKeyImagePython, CheckKeyImageCacheRename, CheckKeyImageCacheFlock, CheckKeyImageCacheBinary, CheckKeyImageCachePlugin}, options: idleImageOptions, probe: probeCacheImage},
+	ImageContractDashboard:            {checks: []CheckKey{CheckKeyImageDashboard}, observe: observeDashboardImage},
 }
 
 // ObserveImages checks the given image contracts on the engine selected by
@@ -191,17 +215,15 @@ func (c checker) checkImages(ctx context.Context, requests []ImageRequest) (*Ima
 	var errs []error
 	for _, request := range requests {
 		result := ImageResult{Image: request.Image, Contract: request.Contract}
-		for _, key := range imageContracts[request.Contract] {
+		contract := imageContracts[request.Contract]
+		for _, key := range contract.checks {
 			result.Checks = append(result.Checks, Check{Key: key, State: StateUnknown})
 		}
 		bounded, cancel := context.WithTimeout(ctx, operationTimeout)
-		switch request.Contract {
-		case ImageContractDashboard:
-			errs = append(errs, observeDashboardImage(bounded, request, &result, report)...)
-		case ImageContractZoneBoundary:
-			errs = append(errs, c.observeZoneImage(bounded, request, &result, report)...)
-		default:
-			errs = append(errs, c.observeImage(bounded, request, &result, report)...)
+		if contract.observe != nil {
+			errs = append(errs, contract.observe(bounded, c, request, &result, report)...)
+		} else {
+			errs = append(errs, c.observeImage(bounded, contract, request, &result, report)...)
 		}
 		cancel()
 		report.Images = append(report.Images, result)

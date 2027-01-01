@@ -48,13 +48,15 @@ def library_contracts(root: Path) -> set[tuple[str, str]]:
     contracts = _constant_values(sources, "ImageContract")
     keys = _constant_values(sources, "CheckKey")
     matches = re.findall(
-        r'var\s+imageContracts\s*=\s*map\[ImageContract\]\[\]CheckKey\s*\{'
-        r'((?:[^{}]|\{[^{}]*\})*)\}', sources, re.DOTALL
+        r'var\s+imageContracts\s*=\s*map\[ImageContract\]imageContract\s*\{'
+        r'((?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*)\}', sources, re.DOTALL
     )
     if len(matches) != 1 or not contracts:
         raise ContractError("expected one literal imageContracts registry")
     body = matches[0]
-    entries = list(re.finditer(r'(\w+)\s*:\s*\{([^{}]*)\}\s*,?', body))
+    entries = list(re.finditer(
+        r'(\w+)\s*:\s*\{\s*checks:\s*\[\]CheckKey\{([^{}]*)\}[^{}]*\}\s*,?', body
+    ))
     remainder = body
     for entry in reversed(entries):
         remainder = remainder[:entry.start()] + remainder[entry.end():]
