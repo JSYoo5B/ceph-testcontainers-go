@@ -20,7 +20,7 @@ func TestEveryPatternKindIsClassified(t *testing.T) {
 			t.Errorf("no sample line for the pattern kind %s", kind.event)
 			continue
 		}
-		if got, _, _, _ := classifyVerificationLine(sample); got != kind.event {
+		if got, _ := classifyVerificationLine(sample); got != kind.event {
 			t.Errorf("%s sample classified as %q", kind.event, got)
 		}
 	}

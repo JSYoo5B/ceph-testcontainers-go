@@ -299,7 +299,7 @@ func setQuota(ctx context.Context, a *gwbase.Account, scope string, quota gwbase
 		}
 		return gwbase.QuotaSnapshot{Limits: q, Policy: gwbase.QuotaPolicy(n.Document, field)}
 	}
-	return gwbase.TransitionQuota(snapshot(before), gwbase.Quota(quota), scope, []string{"--account-id", a.ID}, func(_, _ gwbase.Quota, args ...string) error {
+	return gwbase.TransitionQuota(snapshot(before), quota, scope, []string{"--account-id", a.ID}, func(_, _ gwbase.Quota, args ...string) error {
 		_, err := g.Command(ctx, a.Scope, args...)
 		return err
 	}, func() (gwbase.QuotaSnapshot, error) {

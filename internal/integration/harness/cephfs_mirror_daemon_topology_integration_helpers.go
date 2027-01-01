@@ -509,7 +509,6 @@ func CephFSWaitForMirrorDaemonAssignments(t *testing.T, ctx context.Context, sou
 	t.Helper()
 	waitCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
-	last := ""
 	for {
 		owners, detail, err := cephFSObserveMirrorDaemonAssignments(waitCtx, source, filesystem, peerID, directories, daemonCount)
 		for _, owner := range owners {
@@ -517,15 +516,13 @@ func CephFSWaitForMirrorDaemonAssignments(t *testing.T, ctx context.Context, sou
 				err = fmt.Errorf("native map still reports retired instance %s", owner)
 			}
 		}
-		last = detail
 		if err == nil {
 			t.Logf("native CephFS mirror assignments (%d instances): %s", daemonCount, detail)
 			return owners
 		}
-		last += " error=" + err.Error()
 		select {
 		case <-waitCtx.Done():
-			t.Fatalf("native CephFS mirror assignments did not converge: %s", last)
+			t.Fatalf("native CephFS mirror assignments did not converge: %s error=%v", detail, err)
 		case <-time.After(time.Second):
 		}
 	}
