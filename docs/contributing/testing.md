@@ -424,7 +424,8 @@ them and never builds or pulls them. Both use the default release. For another
 one, add for example `RELEASE=19.2.8`, which also selects the role images of the
 clusters. Set `CEPH_TEST_GOCEPH_CLIENT_IMAGE` and `CEPH_TEST_GOCEPH_RUNNER_IMAGE`
 to use images of your own, and the [image variables](#choosing-images) to
-choose those of the clusters.
+choose those of the clusters. A role that you do not name keeps the image of the
+release; `CEPH_TEST_IMAGE` alone replaces all of them.
 
 No CI job runs this check; the job go-ceph programs only compiles the probe
 (`make goceph-vet`). Run it after every go-ceph update, after a change of the probe

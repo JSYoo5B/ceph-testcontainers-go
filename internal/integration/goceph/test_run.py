@@ -82,7 +82,12 @@ class SuppliedImagesTests(unittest.TestCase):
 
     def test_the_clusters_run_the_release_unless_the_caller_names_images(self):
         roles = runner.tests.image_environment("19.2.8")
-        for given, want in (({}, roles), ({"CEPH_TEST_IMAGE": "mine"}, {"CEPH_TEST_IMAGE": "mine"})):
+        aggregate = {"CEPH_TEST_IMAGE": "mine"}
+        for given, want in (({}, roles), (aggregate, aggregate),
+                            # One role never drops the release of the others.
+                            *(({name: "mine"}, {**roles, name: "mine"}) for name in roles),
+                            ({**aggregate, "CEPH_TEST_ESSENTIAL_IMAGE": "core"},
+                             {**roles, **aggregate, "CEPH_TEST_ESSENTIAL_IMAGE": "core"})):
             process = mock.Mock()
             process.stdout = io.StringIO("")
             process.wait.return_value = 1

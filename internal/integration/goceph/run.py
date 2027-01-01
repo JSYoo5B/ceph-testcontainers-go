@@ -100,6 +100,19 @@ def parse_arguments(argv=None):
     return args
 
 
+def cluster_images(release, environment):
+    """The image variables of the clusters: the role images of the release, each
+    unless the caller names another one. CEPH_TEST_IMAGE alone selects an
+    aggregate image for every role, as roleLayout in internal/integration/harness
+    does. Without an essential image that harness would use its own default release."""
+    roles = tests.image_environment(release)
+    chosen = {name: environment[name] for name in ("SCENARIO_IMAGE_LAYOUT", "CEPH_TEST_IMAGE", *roles) if environment.get(name)}
+    layout = "CEPH_TEST_ESSENTIAL_IMAGE" in chosen or chosen.get("SCENARIO_IMAGE_LAYOUT") == "roles"
+    if "CEPH_TEST_IMAGE" in chosen and not layout:
+        return chosen
+    return {**roles, **chosen}
+
+
 def execution_evidence(text, selection):
     """Require the selected scenario and every started mode to finish."""
     top = "TestGoCephLinux"
@@ -181,10 +194,7 @@ def main(argv=None):
                "TESTCONTAINERS_HOST_OVERRIDE": "127.0.0.1",
                "TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE": "/var/run/docker.sock",
                "CEPH_TEST_GOCEPH_CLIENT_IMAGE": images["client"], "CEPH_TEST_GOCEPH_VERSION": go_ceph}
-        # The clusters use the role images of the release, unless the caller names images.
-        roles = tests.image_environment(args.release)
-        chosen = {name: os.environ[name] for name in ("SCENARIO_IMAGE_LAYOUT", "CEPH_TEST_IMAGE", *roles) if os.environ.get(name)}
-        env.update(chosen or roles)
+        env.update(cluster_images(args.release, os.environ))
         cidfile = output / "runner.cid"
         arguments = ["run", "--pull=never", "--rm", "--network=host", "--cidfile", str(cidfile),
                      "--mount", "type=bind,src=/var/run/docker.sock,dst=/var/run/docker.sock"]
