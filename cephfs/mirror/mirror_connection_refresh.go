@@ -27,6 +27,11 @@ import (
 // on partial failure; retry with a fresh context. External file writers must
 // not race this operation. The operation has a two-minute limit.
 //
+// A changed filesystem, metadata pool or peer identity matches both
+// ceph.ErrInvalidRequest and IsObservationGuard. Such a change found before the
+// first copy leaves every file as it was; one found by the check after the
+// copies is returned although the files were updated.
+//
 //purpose:condition
 func (mirror *Container) RefreshMonitorConfig(ctx context.Context) error {
 	return mirror.refreshMonitorConfig(ctx, func(ctx context.Context, client testcontainers.Container) error {
@@ -55,7 +60,7 @@ func (mirror *Container) refreshMonitorConfig(ctx context.Context, refresh func(
 			break
 		}
 		if daemon == nil {
-			errs = append(errs, cephFSObserveGuard("owned CephFS mirror daemon is unavailable"))
+			errs = append(errs, cephFSRefusal("owned CephFS mirror daemon is unavailable"))
 			continue
 		}
 		if err := clusterutil.LockMutex(ctx, &daemon.mu); err != nil {
@@ -64,7 +69,7 @@ func (mirror *Container) refreshMonitorConfig(ctx context.Context, refresh func(
 		}
 		if !daemon.removed {
 			if daemon.Container == nil || daemon.GetContainerID() == "" {
-				errs = append(errs, cephFSObserveGuard("owned CephFS mirror container identity is unavailable"))
+				errs = append(errs, cephFSRefusal("owned CephFS mirror container identity is unavailable"))
 			} else if id := daemon.GetContainerID(); !seen[id] {
 				seen[id] = true
 				if err := refresh(ctx, daemon); err != nil {
@@ -88,6 +93,10 @@ func (mirror *Container) refreshMonitorConfig(ctx context.Context, refresh func(
 // A failed write can have applied: successful changes remain and retries skip
 // a config-key already holding the current addresses. External config-key writers
 // must not race this operation. The operation has a two-minute limit.
+//
+// A changed filesystem, metadata pool, peer or destination cluster identity
+// matches both ceph.ErrInvalidRequest and IsObservationGuard. Such a change
+// found before the write copies no file and writes no config-key.
 //
 //purpose:condition
 func (mirror *Container) RefreshPeerMonitorConfig(ctx context.Context) error {
@@ -148,7 +157,12 @@ func (mirror *Container) refreshPeerMonitorConfig(ctx context.Context, addresses
 			return errors.Join(writeErr, err)
 		}
 		if !cephFSBootstrapFieldsEqual(fields, confirmed) {
-			return errors.Join(writeErr, cephFSObserveGuard("CephFS peer bootstrap configuration changed during refresh"))
+			if writeErr != nil {
+				// The write may not have applied, so the difference does not
+				// show another writer.
+				return errors.Join(writeErr, cephFSObserveGuard("CephFS peer bootstrap configuration changed during refresh"))
+			}
+			return cephFSRefusal("CephFS peer bootstrap configuration changed during refresh")
 		}
 	}
 	if err := mirror.checkCephFSObservedIdentities(ctx); err != nil {
@@ -159,7 +173,7 @@ func (mirror *Container) refreshPeerMonitorConfig(ctx context.Context, addresses
 		return errors.Join(writeErr, err)
 	}
 	if after != identity {
-		return errors.Join(writeErr, cephFSObserveGuard("CephFS destination monitor identity changed during refresh"))
+		return errors.Join(writeErr, cephFSRefusal("CephFS destination monitor identity changed during refresh"))
 	}
 	return errors.Join(writeErr, ctx.Err())
 }
@@ -172,7 +186,7 @@ func writeCephFSOwnedPeerConfig(ctx context.Context, source *ceph.Container, key
 		return cephFSObserveQuery("select CephFS source control handle", err)
 	}
 	if control == nil {
-		return cephFSObserveGuard("CephFS source control container is unavailable")
+		return cephFSRefusal("CephFS source control container is unavailable")
 	}
 	file := "/tmp/tc-cephfs-peer-refresh-" + uuid.NewString() + ".json"
 	defer func() {
@@ -193,10 +207,10 @@ func writeCephFSOwnedPeerConfig(ctx context.Context, source *ceph.Container, key
 
 func (mirror *Container) confirmCephFSRefreshHandle(requirePeer bool) error {
 	if mirror.pair.source == nil || mirror.pair.destination == nil || mirror.pair.sourceFilesystemID <= 0 || mirror.pair.destinationFilesystemID <= 0 {
-		return cephFSObserveGuard("CephFS mirror original filesystem identities are unavailable")
+		return cephFSRefusal("CephFS mirror original filesystem identities are unavailable")
 	}
 	if requirePeer && (mirror.peer.id == "" || mirror.peer.pendingImport != nil) {
-		return cephFSObserveGuard("CephFS mirror owned peer identity is unavailable")
+		return cephFSRefusal("CephFS mirror owned peer identity is unavailable")
 	}
 	return nil
 }
@@ -274,8 +288,11 @@ func decodeCephFSBootstrapFields(data []byte, expectedFSID string, token bool) (
 	}
 	var fsid string
 	_ = json.Unmarshal(fields["fsid"], &fsid)
-	if !naming.ValidUUID(fsid, naming.CanonicalOrNilUUID) || fsid != expectedFSID {
+	if !naming.ValidUUID(fsid, naming.CanonicalOrNilUUID) {
 		return nil, cephFSObserveGuard("CephFS peer bootstrap cluster identity differs")
+	}
+	if fsid != expectedFSID {
+		return nil, cephFSRefusal("CephFS peer bootstrap cluster identity differs")
 	}
 	return fields, nil
 }

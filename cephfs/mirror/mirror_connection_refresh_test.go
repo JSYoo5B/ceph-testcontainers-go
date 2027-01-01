@@ -173,7 +173,7 @@ func TestCephFSRefreshLocalIdentityAndContextGuards(t *testing.T) {
 			}
 			calls := 0
 			err := mirror.refreshMonitorConfig(t.Context(), func(context.Context, testcontainers.Container) error { calls++; return nil })
-			if err == nil || calls != 0 {
+			if !IsObservationGuard(err) || errors.Is(err, ceph.ErrInvalidRequest) != (fault != "peer-schema") || calls != 0 {
 				t.Fatalf("foreign/partial identity refreshed files: %s calls=%d err=%v", fault, calls, err)
 			}
 		})
@@ -208,8 +208,8 @@ func TestCephFSRefreshLocalIdentityAndContextGuards(t *testing.T) {
 		source.peer = strings.Replace(source.peer, cephFSObserverDraftPeer, "12117353-8cd1-44db-976b-eb20609aa160", 1)
 		return nil
 	})
-	if !errors.Is(err, errCephFSObservationGuard) {
-		t.Fatal("post-copy peer drift was not rejected")
+	if !IsObservationGuard(err) || !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("post-copy peer drift was not rejected: %v", err)
 	}
 	var nilMirror *Container
 	if err := nilMirror.RefreshMonitorConfig(t.Context()); err == nil {
@@ -294,8 +294,12 @@ func TestCephFSRefreshPeerLostWriteReadbackAndIdentityDrift(t *testing.T) {
 			if err == nil || source.writes != 1 || mirror.peer.id != cephFSObserverDraftPeer || strings.Contains(err.Error(), "fixture-private-key") || strings.Contains(err.Error(), queryErr.Error()) {
 				t.Fatalf("unconfirmed refresh accepted/leaked or replaced peer: %v", err)
 			}
-			if fault == "readback-error" && !errors.Is(err, queryErr) {
-				t.Fatal("readback error lost from chain")
+			if fault == "readback-error" {
+				if !errors.Is(err, queryErr) {
+					t.Fatal("readback error lost from chain")
+				}
+			} else if !IsObservationGuard(err) || !errors.Is(err, ceph.ErrInvalidRequest) {
+				t.Fatalf("a changed identity or configuration is not refused: %v", err)
 			}
 		})
 	}
@@ -336,8 +340,13 @@ func TestCephFSRefreshPeerRefusesMalformedBootstrapBeforeWrites(t *testing.T) {
 				raw, _ := json.Marshal(fields)
 				source.config = string(raw)
 			}
-			if err := mirror.refreshPeerMonitorConfig(t.Context(), addresses); err == nil || source.writes != 0 || strings.Contains(err.Error(), "fixture-private-key") || strings.Contains(err.Error(), "private quorum output") {
+			err := mirror.refreshPeerMonitorConfig(t.Context(), addresses)
+			if err == nil || source.writes != 0 || len(source.fileModes) != 0 || strings.Contains(err.Error(), "fixture-private-key") || strings.Contains(err.Error(), "private quorum output") {
 				t.Fatalf("malformed bootstrap reached writes or leaked: %v", err)
+			}
+			changed := fault == "foreign-fsid" || fault == "original-filesystem"
+			if errors.Is(err, ceph.ErrInvalidRequest) != changed || IsObservationGuard(err) != (fault != "addresses-query") {
+				t.Fatalf("%s: category of %v", fault, err)
 			}
 		})
 	}

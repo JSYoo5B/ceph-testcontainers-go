@@ -56,17 +56,31 @@ type DirectoryStatus struct {
 // a partial error and DaemonProblems even if this directory's owner is ready.
 // This method accepts only currently owned directory policies; removal-drain and
 // peer-removal observation require a separate retained policy handle.
+// A path that is not absolute and a changed filesystem or peer match both
+// ceph.ErrInvalidRequest and IsObservationGuard.
 //
 //purpose:observation
 func (mirror *Container) DirectoryStatus(ctx context.Context, directory string) (DirectoryStatus, error) {
-	var result DirectoryStatus
-	directory, err := normalizeMirrorDirectory(directory)
+	directory, err := mirror.observedDirectory(directory)
 	if err != nil {
-		return result, cephFSObserveGuard("CephFS mirror directory must be an absolute path")
+		return DirectoryStatus{}, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	return mirror.directoryStatus(ctx, directory, nil)
+}
+
+// observedDirectory normalizes the directory of an observation. It refuses a
+// nil fixture first, then a path that is not absolute or has a NUL byte.
+func (mirror *Container) observedDirectory(directory string) (string, error) {
+	if mirror == nil {
+		return "", cephFSRefusal("CephFS mirror fixture is unavailable")
+	}
+	normalized, err := normalizeMirrorDirectory(directory)
+	if err != nil {
+		return "", cephFSRefusal(fmt.Sprintf("CephFS mirror directory must be an absolute path: %q", directory))
+	}
+	return normalized, nil
 }
 
 // directoryStatus is one DirectoryStatus observation of a normalized
@@ -323,8 +337,11 @@ func (mirror *Container) WaitDirectoryReady(ctx context.Context, directory strin
 //
 //purpose:observation
 func (mirror *Container) WaitSnapshotSynced(ctx context.Context, directory string, checkpoint Snapshot) (DirectoryStatus, error) {
+	if mirror == nil {
+		return DirectoryStatus{}, cephFSRefusal("CephFS mirror fixture is unavailable")
+	}
 	if checkpoint.ID == 0 || checkpoint.ID > cephFSObservationMaxSnapshotID || !validSnapshotName(checkpoint.Name) {
-		return DirectoryStatus{}, cephFSObserveGuard("CephFS mirror checkpoint requires a source snapshot ID and valid name")
+		return DirectoryStatus{}, cephFSRefusal(fmt.Sprintf("CephFS mirror checkpoint requires a source snapshot ID and valid name: ID %d, name %q", checkpoint.ID, checkpoint.Name))
 	}
 	return mirror.waitDirectory(ctx, directory, func(status DirectoryStatus) bool {
 		return status.Ready && status.LastSyncedSnapshot != nil && *status.LastSyncedSnapshot == checkpoint
@@ -332,12 +349,9 @@ func (mirror *Container) WaitSnapshotSynced(ctx context.Context, directory strin
 }
 
 func (mirror *Container) waitDirectory(ctx context.Context, directory string, ready func(DirectoryStatus) bool) (DirectoryStatus, error) {
-	directory, err := normalizeMirrorDirectory(directory)
+	directory, err := mirror.observedDirectory(directory)
 	if err != nil {
-		return DirectoryStatus{}, cephFSObserveGuard("CephFS mirror directory must be an absolute path")
-	}
-	if mirror == nil {
-		return DirectoryStatus{}, cephFSRefusal("CephFS mirror fixture is unavailable")
+		return DirectoryStatus{}, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()
@@ -444,10 +458,10 @@ func (mirror *Container) checkCephFSObservedIdentities(ctx context.Context) erro
 		return err
 	}
 	if len(peers) != 1 {
-		return cephFSObserveGuard("CephFS owned peer policy changed")
+		return cephFSRefusal("CephFS owned peer policy changed")
 	}
 	if peer, exists := peers[mirror.peer.id]; !exists || peer != mirror.pair.peerIdentity() {
-		return cephFSObserveGuard("CephFS owned peer policy destination differs")
+		return cephFSRefusal("CephFS owned peer policy destination differs")
 	}
 	return nil
 }
@@ -525,12 +539,13 @@ func decodeCephFSObservedReplay(data []byte, directory string) (cephFSObservedRe
 // destination filesystem and requires the recorded filesystem ID and metadata
 // pool ID of each. A failed read is a transient query error named by
 // readOperation and wraps the cause. A missing, null, mistyped or different
-// identity is a permanent guard error with the exact mismatch text. Callers
+// identity is a permanent guard error with the exact mismatch text, and a
+// different one is ceph.ErrInvalidRequest too. Callers
 // own both texts so each caller's diagnostics stay its own; the source is
 // always checked first and a failure stops before the destination is read.
 func (mirror *Container) checkCephFSOriginalFilesystemIdentities(ctx context.Context, readOperation, mismatch string) error {
 	if !mirror.originalDirectoryFilesystemNames() {
-		return cephFSObserveGuard(mismatch)
+		return cephFSRefusal(mismatch)
 	}
 	for _, site := range []struct {
 		cluster *ceph.Container
@@ -545,8 +560,11 @@ func (mirror *Container) checkCephFSOriginalFilesystemIdentities(ctx context.Con
 		if err != nil && !errors.Is(err, errCephFSObservationGuard) {
 			return err
 		}
-		if err != nil || identity.id != site.id || identity.metadataPool != site.poolID {
+		if err != nil {
 			return cephFSObserveGuard(mismatch)
+		}
+		if identity.id != site.id || identity.metadataPool != site.poolID {
+			return cephFSRefusal(mismatch)
 		}
 	}
 	return nil
