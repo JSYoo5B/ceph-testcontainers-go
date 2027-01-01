@@ -153,11 +153,15 @@ func (h *cgroupHelper) settle(ctx context.Context) error {
 
 // remove removes the helper, if there is one.
 func (h *cgroupHelper) remove(ctx context.Context) error {
+	return servicehook.ClassifyExec(ctx, h.terminate(ctx))
+}
+
+func (h *cgroupHelper) terminate(ctx context.Context) error {
 	if h.helper == nil {
 		return nil
 	}
 	if err := h.helper.Terminate(ctx, testcontainers.StopTimeout(0)); err != nil && !errdefs.IsNotFound(err) {
-		return servicehook.ClassifyExec(ctx, err)
+		return err
 	}
 	h.helper = nil
 	return nil
@@ -184,10 +188,10 @@ func (h *cgroupHelper) abandon(ctx context.Context, cause error) (bool, error) {
 	if h.sent || h.pending != "" || h.spent {
 		return false, cause
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), abandonTimeout)
+	removal, cancel := context.WithTimeout(context.WithoutCancel(ctx), abandonTimeout)
 	defer cancel()
-	if err := h.remove(ctx); err != nil {
-		return false, errors.Join(cause, fmt.Errorf("remove the %s limit helper: %w", h.name, err))
+	if err := h.terminate(removal); err != nil {
+		return false, errors.Join(cause, fmt.Errorf("remove the %s limit helper: %w", h.name, servicehook.ClassifyExec(ctx, err)))
 	}
 	return true, cause
 }
