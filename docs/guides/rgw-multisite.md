@@ -276,7 +276,7 @@ shows these calls in a test.
 
 ## Incremental sync timing
 
-On qualified Ceph 19.2.7, 20.2.4, 20.2.5 and 21.2.1 gateways, opt in before the realm starts:
+On gateways of a [measured patch](daemon-timing.md#rechecking-a-profile), opt in before the realm starts:
 
 ```golang
 multisite.WithConfig(multisite.Config{
@@ -377,8 +377,7 @@ period. `IncrementalSync` and `SyncLeasePeriod` are independent.
   `DestinationOwner` with `ceph.ErrUnsupported` before creating the pipe.
   Those gateways change the replica owner but retain the source ACL grants.
   Omitting `DestinationOwner` preserves the source ACL and owner.
-- Tentacle 20.2.6 is the default.
-  On Squid use 19.2.8.
+- Use a [supported release](releases-and-images.md#supported-releases).
   For official 19.2.6 images, select [`ceph_bug_79803`](bug-compatibility.md#ceph_bug_79803) to start a secondary zone and [`ceph_bug_74579`](bug-compatibility.md#ceph_bug_74579) to forward bucket creates.
   Squid checks ACL grants by user ID only. Grants to the account ID leave
   each source fetch failing with EPERM, so `CreatePipe` refuses a user-mode

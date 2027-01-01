@@ -69,11 +69,9 @@ cluster, err := ceph.Run(ctx, image)
 | Umbrella 21.2.x | Periodic CI on 21.2.2. Repository tests default to Tentacle | Published official role images, the `ceph-testcontainers-<role>:official-21.2.2` tags; official amd64 requires x86-64-v3 |
 | Squid 19.2.x | Supported on 19.2.8, with the [differences](#behaviour-that-differs-on-squid) listed below | Published official role images, the `ceph-testcontainers-<role>:official-19.2.8` tags; the upstream image is `quay.io/ceph/ceph:v19.2.8` |
 
-The [sizing models](ceph-preflight.md) and [daemon timing profiles](daemon-timing.md)
-require separate measurements for each patch. None of 19.2.8, 20.2.6 or
-21.2.2 qualifies for sizing, CephFS directory pins, RBD journal polling or
-RGW incremental sync timing. Use the releases listed in those guides for
-these options.
+The [sizing models](ceph-preflight.md#estimate-memory-and-disk) and
+[daemon timing profiles](daemon-timing.md#rechecking-a-profile) depend on
+measurements. Each guide lists the patches it accepts and refuses the others.
 
 [Periodic](../contributing/ci.md#periodic-runs) samples published patches from both image sources.
 Use [Discovery](../contributing/ci.md#discovery) to check one patch with every automatic test.
@@ -118,8 +116,8 @@ Quincy rejects `CreateTopic` over HTTP when the notification endpoint includes c
 It returns `InvalidInput` and logs the transport reason.
 The `rgw_allow_notification_secrets_in_cleartext` option is available from Reef.
 
-Support is established on the patch each row names: the repository's
-continuous integration runs its test suites on 20.2.6, 21.2.2 and 19.2.8 (see
+Support is established on the patch each row names, where the repository's
+continuous integration runs its test suites (see
 [Supported releases](../contributing/ci.md#supported-releases) in the CI
 guide). Another patch of the same release is expected to behave the same, but
 only what has been run on it is known:

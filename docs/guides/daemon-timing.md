@@ -57,8 +57,16 @@ See [Messenger client fixtures](messenger-client-fixtures.md).
 
 ## Rechecking a profile
 
-The incremental sync and journal polling profiles accept daemon releases
-19.2.7, 20.2.4, 20.2.5 and 21.2.1. Directory pins also accept 19.2.5.
+Each profile accepts only the patches that it was measured on, one by one.
+It reads the patch from the daemon's own binary, so a role image counts and
+the cluster's release does not.
+
+| Profile | Accepted patches | Supported releases it refuses |
+| --- | --- | --- |
+| `DirectoryPins` | 19.2.5, 19.2.7, 19.2.8, 20.2.4, 20.2.5, 20.2.6, 21.2.1, 21.2.2 | none |
+| `JournalPolling` | 19.2.7, 19.2.8, 20.2.4, 20.2.5, 20.2.6, 21.2.1, 21.2.2 | none |
+| `IncrementalSync` | 19.2.7, 19.2.8, 20.2.4, 20.2.5, 20.2.6, 21.2.1, 21.2.2 | none |
+
 Other patches return `ceph.ErrNotImplemented`, except that RGW before
 Ceph 18 lacks the poll options and returns `ceph.ErrUnsupported`.
 
@@ -69,7 +77,9 @@ settings or worker consumption receipts, byte-level outcomes and cleanup:
 - `TestCephFSPinTimingQualification`: balanced ABBA baseline/profile order and
   actual native subtree authority with fresh libcephfs reads.
 - `TestRGWIncrementalPollTimingQualification`: bootstrap/new-bucket work separated from
-  caught-up incremental metadata and data sync.
+  caught-up incremental metadata and data sync. It only measures. Native
+  notifications can end a wait at either setting, so it logs the times of its
+  six trials and does not compare them.
 - `TestRBDJournalPollingTiming`: fresh journal replay instances for each selected
   poll age, initial enrollment separated from incremental replay.
 - `TestCephFSCloneTimingQualification`: deliberately injected pending windows,
@@ -78,6 +88,7 @@ settings or worker consumption receipts, byte-level outcomes and cleanup:
 The startup checks `TestRGWStartupPollTimingProfile`,
 `TestRGWTopologyStartupTimingEffectiveValues` and `TestRBDJournalTimingProfile`
 exercise the public profiles separately from the central configuration trials.
+On a patch that a profile refuses, its tests skip as not applicable.
 
 Name the test with `-run` on Linux. These are
 qualification scenarios rather than the default CI workload. A configured value
