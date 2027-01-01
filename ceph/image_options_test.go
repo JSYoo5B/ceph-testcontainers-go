@@ -55,7 +55,7 @@ func wantRefusedFor(t *testing.T, err error, reason string) {
 // expiredStartup ends the startup deadline of Run as it begins. Run's own
 // context stays live, so a test reaches the steps after admission whose
 // dependencies it replaced; a step that it did not replace gets an ended
-// context, with which Docker creates nothing.
+// context and returns before it contacts Docker.
 func expiredStartup() Option {
 	return func(o *options) error { o.startupTimeout = -1; return nil }
 }
