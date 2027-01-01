@@ -2,11 +2,16 @@ package integration_test
 
 import (
 	_ "embed"
+	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	ceph "github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 )
 
 // telegrafReceiverScript receives the telegraf module's line protocol, run
@@ -261,6 +266,77 @@ func checkTelegrafBatch(b telegrafBatch, fsid string) error {
 		if len(b.Select(measurement, nil)) == 0 {
 			return fmt.Errorf("batch %d has no %s", b.Timestamp, measurement)
 		}
+	}
+	return nil
+}
+
+// telegrafHealthHold is two default mgr_stats_period intervals. The active
+// manager reports POOL_APP_NOT_ENABLED from its own copy of the OSDMap, so a
+// report prepared before a pool was tagged can still arrive after it.
+const telegrafHealthHold = 10 * time.Second
+
+// poolApplications maps each pool of the OSDMap to its application metadata.
+type poolApplications map[string]map[string]json.RawMessage
+
+func decodePoolApplications(data []byte) (poolApplications, error) {
+	var pools []struct {
+		Name         string                     `json:"pool_name"`
+		Applications map[string]json.RawMessage `json:"application_metadata"`
+	}
+	if err := json.Unmarshal(data, &pools); err != nil {
+		return nil, fmt.Errorf("decode pool applications: %w", err)
+	}
+	applications := poolApplications{}
+	for _, pool := range pools {
+		if pool.Name == "" || pool.Applications == nil {
+			return nil, fmt.Errorf("pool %q without a name or application metadata in %s", pool.Name, data)
+		}
+		applications[pool.Name] = pool.Applications
+	}
+	return applications, nil
+}
+
+func (a poolApplications) String() string {
+	var pools []string
+	for _, name := range slices.Sorted(maps.Keys(a)) {
+		pools = append(pools, fmt.Sprintf("%s=%v", name, slices.Sorted(maps.Keys(a[name]))))
+	}
+	return strings.Join(pools, " ")
+}
+
+// telegrafHealthBaseline finds the health codes to compare the outage with.
+// Creating a pool and tagging it are separate commands, so a pool can be
+// reported as untagged during the setup and clear later.
+type telegrafHealthBaseline struct {
+	codes []string
+	since time.Time
+}
+
+// observe returns nil once every pool has an application, no application
+// warning remains and the codes have not changed for telegrafHealthHold.
+// Otherwise its error says what is pending.
+func (b *telegrafHealthBaseline) observe(now time.Time, snapshot ceph.HealthSnapshot, pools poolApplications) error {
+	check, warned := snapshot.Checks["POOL_APP_NOT_ENABLED"]
+	untagged := slices.ContainsFunc(slices.Collect(maps.Values(pools)), func(apps map[string]json.RawMessage) bool { return len(apps) == 0 })
+	if warned || untagged || len(pools) == 0 {
+		b.since = time.Time{}
+		return fmt.Errorf("POOL_APP_NOT_ENABLED=%t %q, pool applications: %s", warned, check.Details, pools)
+	}
+	codes := healthCodes(snapshot)
+	if b.since.IsZero() || !slices.Equal(codes, b.codes) {
+		b.codes, b.since = codes, now
+	}
+	if now.Sub(b.since) < telegrafHealthHold {
+		return fmt.Errorf("health codes %v have not held for %v", codes, telegrafHealthHold)
+	}
+	return nil
+}
+
+// unchanged reports any difference between snapshot and the baseline, with
+// the details of the current checks.
+func (b *telegrafHealthBaseline) unchanged(snapshot ceph.HealthSnapshot) error {
+	if codes := healthCodes(snapshot); !slices.Equal(codes, b.codes) {
+		return fmt.Errorf("health codes %v, want the baseline %v; checks: %+v", codes, b.codes, snapshot.Checks)
 	}
 	return nil
 }

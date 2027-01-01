@@ -3,8 +3,6 @@ package integration_test
 import (
 	"context"
 	"fmt"
-	"maps"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -47,14 +45,6 @@ func testManagerTelegrafDelivery(t *testing.T) {
 		managers[manager.DaemonName], addresses[address] = manager, manager.DaemonName
 	}
 	fsid := strings.TrimSpace(string(harness.MustCeph(t, ctx, cluster, "fsid")))
-	healthCodes := func() []string {
-		t.Helper()
-		snapshot, err := observer.HealthDetails(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return slices.Sorted(maps.Keys(snapshot.Checks))
-	}
 	// Every batch must report pools, so one exists before the module starts.
 	const pool, objects = "tg-probe", 7
 	if _, err := cluster.CreatePool(ctx, ceph.PoolConfig{Name: pool, PGNum: 1, Replicas: 1, Application: "rados"}); err != nil {
@@ -64,7 +54,7 @@ func testManagerTelegrafDelivery(t *testing.T) {
 	if err := observer.WaitForClean(ctx); err != nil {
 		t.Fatal(err)
 	}
-	baselineCodes := healthCodes()
+	health := awaitTelegrafHealthBaseline(t, ctx, cluster, observer)
 
 	// Registered first, so it is terminated after the module is restored.
 	const udpPort, tcpPort = "8094", "8095"
@@ -208,8 +198,12 @@ func testManagerTelegrafDelivery(t *testing.T) {
 	if logged == 0 {
 		t.Fatalf("mgr.%s logged no send failure while the receiver was down", active)
 	}
-	if codes := healthCodes(); !slices.Equal(codes, baselineCodes) {
-		t.Fatalf("health during the outage %v, want the baseline %v", codes, baselineCodes)
+	during, err := observer.HealthDetails(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := health.unchanged(during); err != nil {
+		t.Fatalf("during the outage: %v; pool applications: %s", err, readPoolApplications(t, ctx, cluster))
 	}
 	// The receiver reopens as soon as it sees the request, before
 	// SetAvailable reads the new state back, so the outage ends at the
@@ -302,4 +296,48 @@ func testManagerTelegrafDelivery(t *testing.T) {
 			t.Fatalf("%s unit %d arrived after the restoration", record.Proto, record.Unit)
 		}
 	}
+}
+
+func readPoolApplications(t *testing.T, ctx context.Context, cluster *ceph.Container) poolApplications {
+	t.Helper()
+	pools, err := decodePoolApplications(harness.MustCeph(t, ctx, cluster, "osd", "pool", "ls", "detail", "--format", "json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pools
+}
+
+// awaitTelegrafHealthBaseline waits for a stable baseline and logs each
+// pending state, so that a passing run also names a pool it waited for.
+func awaitTelegrafHealthBaseline(t *testing.T, ctx context.Context, cluster *ceph.Container, observer *ceph.Observer) *telegrafHealthBaseline {
+	t.Helper()
+	managerPool := managerPoolEnabled(t, ctx, cluster)
+	baseline := &telegrafHealthBaseline{}
+	started, logged := time.Now(), ""
+	topologyWaitLast(t, ctx, func(probe context.Context) (bool, error) {
+		snapshot, err := observer.HealthDetails(probe)
+		if err != nil {
+			return false, err
+		}
+		data, err := cluster.Ceph(probe, "osd", "pool", "ls", "detail", "--format", "json")
+		if err != nil {
+			return false, err
+		}
+		pools, err := decodePoolApplications(data)
+		if err != nil {
+			return false, err
+		}
+		if _, exists := pools[".mgr"]; managerPool && !exists {
+			err = fmt.Errorf("the manager has not created .mgr; pool applications: %s", pools)
+		} else {
+			err = baseline.observe(time.Now(), snapshot, pools)
+		}
+		if err != nil && err.Error() != logged {
+			logged = err.Error()
+			t.Logf("MGR_TELEGRAF health baseline pending after %v: %v", time.Since(started).Round(time.Millisecond), err)
+		}
+		return err == nil, err
+	})
+	t.Logf("MGR_TELEGRAF health baseline %v after %v", baseline.codes, time.Since(started).Round(time.Millisecond))
+	return baseline
 }
