@@ -16,7 +16,7 @@ func TestRBDMirrorSourceRBDStopsItsCommandWhenTheCallerCancels(t *testing.T) {
 	hang := clustertest.NewHangingCommand(newRBDNamespacePolicyFixture(), func(argv []string) bool {
 		return slices.Equal(argv, []string{"rbd", "info", "images/disk"})
 	})
-	link := &Container{pair: rbdMirrorPair{sourceClient: hang}}
+	link := newTestLink(t, hang, newRBDNamespacePolicyFixture(), Config{Pool: "images"})
 	clustertest.AssertSupervisedStop[*ceph.NativeCommandUnstoppedError](t, hang, func(ctx context.Context) error {
 		_, err := link.SourceRBD(ctx, "info", "images/disk")
 		return err
@@ -30,10 +30,7 @@ func TestRBDMirrorPolicyStepStopsItsCommandWhenTheCallerCancels(t *testing.T) {
 	hang := clustertest.NewHangingCommand(source, func(argv []string) bool {
 		return len(argv) > 4 && slices.Equal(argv[:4], []string{"rbd", "mirror", "pool", "enable"})
 	})
-	link := &Container{pair: rbdMirrorPair{sourceClient: hang, destinationClient: destination, config: Config{
-		Pool: "images", Scope: ScopeImage, SourceNamespace: "ns-a", DestinationNamespace: "ns-b", SourceSite: "source", DestinationSite: "destination",
-		Source: &ceph.Container{Container: hang}, Destination: &ceph.Container{Container: destination},
-	}}}
+	link := newTestLink(t, hang, destination, Config{Pool: "images", SourceNamespace: "ns-a", DestinationNamespace: "ns-b"})
 	clustertest.AssertSupervisedStop[*ceph.NativeCommandUnstoppedError](t, hang, func(ctx context.Context) error {
 		return link.pair.provisionPolicies(ctx)
 	})

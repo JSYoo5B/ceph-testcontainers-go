@@ -1,10 +1,8 @@
 package mirror
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"io"
@@ -14,8 +12,6 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
-	"github.com/moby/moby/api/pkg/stdcopy"
-	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
 
@@ -130,8 +126,10 @@ func TestRBDMirrorModeRejectsAmbiguousValues(t *testing.T) {
 	}
 }
 
+// rbdEnableFixture answers and records the image and daemon commands; the
+// embedded fixture answers the identity reads, which calls leaves out.
 type rbdEnableFixture struct {
-	testcontainers.Container
+	*rbdNamespacePolicyFixture
 	info        string
 	afterEnable string
 	status      string
@@ -142,23 +140,21 @@ func (c *rbdEnableFixture) Exec(ctx context.Context, args []string, opts ...tcex
 	if clustertest.Supervised(args) {
 		return clustertest.Supervise(ctx, args, opts, c.Exec)
 	}
-	c.calls = append(c.calls, slices.Clone(args))
-	var stream bytes.Buffer
 	data := ""
-	if len(args) > 1 && args[1] == "info" {
+	switch {
+	case len(args) > 1 && args[1] == "info":
 		data = c.info
-	} else if len(args) > 3 && slices.Equal(args[:4], []string{"rbd", "mirror", "image", "enable"}) && c.afterEnable != "" {
-		c.info = c.afterEnable
-	} else if len(args) > 1 && args[1] == "--admin-daemon" {
+	case len(args) > 3 && slices.Equal(args[:4], []string{"rbd", "mirror", "image", "enable"}):
+		if c.afterEnable != "" {
+			c.info = c.afterEnable
+		}
+	case len(args) > 1 && args[1] == "--admin-daemon":
 		data = c.status
+	default:
+		return c.rbdNamespacePolicyFixture.Exec(ctx, args, opts...)
 	}
-	if data != "" {
-		header := [8]byte{byte(stdcopy.Stdout)}
-		binary.BigEndian.PutUint32(header[4:], uint32(len(data)))
-		_, _ = stream.Write(header[:])
-		_, _ = stream.WriteString(data)
-	}
-	return 0, bytes.NewReader(stream.Bytes()), nil
+	c.calls = append(c.calls, slices.Clone(args))
+	return 0, rbdImageStatusStream(data), nil
 }
 
 func TestRBDMirrorDaemonStatusUsesNativeElectionFields(t *testing.T) {
@@ -189,7 +185,7 @@ func TestRBDMirrorDaemonStatusUsesNativeElectionFields(t *testing.T) {
 
 func TestEnableRBDJournalImageRequiresExplicitExclusiveLock(t *testing.T) {
 	client := &rbdEnableFixture{info: `{"name":"volume","id":"source","features":["layering"]}`, afterEnable: rbdImageStatusInfo("source", "journal", "global", true)}
-	link := &Container{pair: rbdMirrorPair{sourceClient: client, config: Config{Pool: "rbd", Mode: ModeJournal}}}
+	link := newEnableLink(t, client, Config{Pool: "images", Mode: ModeJournal})
 	if err := link.EnableImage(t.Context(), "volume"); err == nil || !strings.Contains(err.Error(), "exclusive-lock") || len(client.calls) != 1 {
 		t.Fatalf("journal setup changed an image without exclusive-lock: calls=%v error=%v", client.calls, err)
 	}
@@ -198,14 +194,14 @@ func TestEnableRBDJournalImageRequiresExplicitExclusiveLock(t *testing.T) {
 	if err := link.EnableImage(t.Context(), "volume"); err != nil {
 		t.Fatal(err)
 	}
-	if len(client.calls) != 3 || !slices.Equal(client.calls[1], []string{"rbd", "mirror", "image", "enable", "rbd/volume", "journal"}) || !slices.Equal(client.calls[0], client.calls[2]) {
+	if len(client.calls) != 3 || !slices.Equal(client.calls[1], []string{"rbd", "mirror", "image", "enable", "images/volume", "journal"}) || !slices.Equal(client.calls[0], client.calls[2]) {
 		t.Fatalf("journal mode was not applied to only the selected image: %v", client.calls)
 	}
 }
 
 func TestEnableRBDImagePreservesExistingModeAndRejectsAmbiguousSpec(t *testing.T) {
 	client := &rbdEnableFixture{info: rbdImageStatusInfo("source", "journal", "global", true)}
-	link := &Container{pair: rbdMirrorPair{sourceClient: client, config: Config{Pool: "rbd", Mode: ModeJournal}}}
+	link := newEnableLink(t, client, Config{Pool: "images", Mode: ModeJournal})
 	if err := link.EnableImage(t.Context(), "volume"); err != nil || len(client.calls) != 1 {
 		t.Fatalf("already enabled image should remain unchanged: calls=%v error=%v", client.calls, err)
 	}
@@ -244,7 +240,7 @@ func TestEnableRBDImageRequiresSourceAndReadbackEvidence(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			client := &rbdEnableFixture{info: tc.before, afterEnable: tc.after}
-			link := &Container{pair: rbdMirrorPair{sourceClient: client, config: Config{Pool: "images", Mode: ModeSnapshot}}}
+			link := newEnableLink(t, client, Config{Pool: "images", Mode: ModeSnapshot})
 			if err := link.EnableImage(t.Context(), "volume"); err == nil || len(client.calls) != tc.calls {
 				t.Fatalf("EnableImage accepted insufficient evidence or sent unexpected commands: %v, %v", err, client.calls)
 			}
@@ -336,9 +332,22 @@ func TestAddDaemonRefusesDotsAndALeadingHyphen(t *testing.T) {
 // the policy reader refuses: setup must refuse them too.
 func TestSetupPoolInfoReadsAreStrict(t *testing.T) {
 	const fsid = "58a9bc9a-dca0-4737-9844-a3289edfca81"
-	uuid := testMirrorUUID("source")
+	uuid := testMirrorUUID("native-images")
 	peers := `"peers":[{"uuid":"` + testMirrorUUID("peer") + `","direction":"rx-only","site_name":"source"}]`
 	valid := `{"mode":"image","mirror_uuid":"` + uuid + `","remote_namespace":"","site_name":"source",` + peers + `}`
+	// The override stands for later output: provisioning reads valid policies.
+	newPair := func(client *rbdNamespacePolicyFixture) *rbdMirrorPair {
+		info := client.infoOverride
+		client.infoOverride = ""
+		link := newTestLink(t, client, newRBDNamespacePolicyFixture(), Config{Pool: "images"})
+		if err := link.pair.provisionPolicies(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		// One client then answers for both sites.
+		link.pair.destinationClient, link.pair.policyIdentities.destination = client, link.pair.policyIdentities.source
+		client.infoOverride, client.mutations = info, nil
+		return &link.pair
+	}
 	for name, info := range map[string]string{
 		"duplicate key":           `{"mode":"image","mode":"image","mirror_uuid":"` + uuid + `","remote_namespace":"","site_name":"source",` + peers + `}`,
 		"non-canonical UUID":      strings.Replace(valid, uuid, strings.ToUpper(uuid), 1),
@@ -349,7 +358,7 @@ func TestSetupPoolInfoReadsAreStrict(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			client := newRBDNamespacePolicyFixture()
 			client.fsid, client.infoOverride = fsid, info
-			pair := &rbdMirrorPair{sourceClient: client, destinationClient: client, config: Config{Pool: "images", SourceSite: "source"}}
+			pair := newPair(client)
 			if _, _, err := pair.sourceIdentity(t.Context(), rbdBootstrapIdentity{FSID: fsid}); err == nil || !strings.Contains(err.Error(), "read source RBD mirror identity") {
 				t.Errorf("source identity accepted the document or failed elsewhere: %v", err)
 			}
@@ -364,7 +373,7 @@ func TestSetupPoolInfoReadsAreStrict(t *testing.T) {
 	// The same document, well formed, passes both reads.
 	client := newRBDNamespacePolicyFixture()
 	client.fsid, client.infoOverride = fsid, valid
-	pair := &rbdMirrorPair{sourceClient: client, destinationClient: client, config: Config{Pool: "images", SourceSite: "source"}}
+	pair := newPair(client)
 	if _, got, err := pair.sourceIdentity(t.Context(), rbdBootstrapIdentity{FSID: fsid}); err != nil || got != uuid {
 		t.Fatalf("source identity: %q, %v", got, err)
 	}

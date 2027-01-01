@@ -424,6 +424,9 @@ func (m *Container) AddDaemon(ctx context.Context, name string, opts ...testcont
 	if m.roster.named(name) {
 		return nil, servicehook.Invalid(fmt.Errorf("RBD mirror daemon %q already exists", name))
 	}
+	if err := m.receiver.requireClusters(); err != nil {
+		return nil, err
+	}
 	if err := m.pair.checkPolicyIdentities(ctx); err != nil {
 		return nil, err
 	}
@@ -614,37 +617,39 @@ func (m *Container) rebootstrap(ctx context.Context, id *string) (returnErr erro
 	if m.closed || m.pair.sourceClient == nil || m.pair.destinationClient == nil {
 		return unavailableFixture()
 	}
+	if err := m.receiver.requireClusters(); err != nil {
+		return err
+	}
 	if err := m.pair.checkPolicyIdentities(ctx); err != nil {
 		return err
 	}
-	var receiverCandidate *rbdReceiverPeerIdentity
-	if m.receiver.clusters != nil {
-		if err := m.receiver.checkClusterFSIDs(ctx, &m.pair); err != nil {
-			return err
+	if err := m.receiver.checkClusterFSIDs(ctx, &m.pair); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// Invalidate only after owner/preflight/context admission, immediately
+	// before the first owned native bootstrap mutation attempt. A reply lost
+	// later must not leave a previous readiness capability usable.
+	m.receiver.peer = nil
+	m.receiver.generation++
+	var candidate *rbdReceiverPeerIdentity
+	defer func() {
+		// Registered before token cleanup: LIFO cleanup completes first.
+		if returnErr != nil {
+			return
 		}
 		if err := ctx.Err(); err != nil {
-			return err
+			returnErr = rbdReceiverQuery(ctx, "confirm RBD receiving bootstrap", err)
+			return
 		}
-		// Invalidate only after owner/preflight/context admission, immediately
-		// before the first owned native bootstrap mutation attempt. A reply lost
-		// later must not leave a previous readiness capability usable.
-		m.receiver.peer = nil
-		m.receiver.generation++
-		defer func() {
-			// Registered before token cleanup: LIFO cleanup completes first.
-			ctxErr := ctx.Err()
-			if returnErr == nil && ctxErr != nil {
-				returnErr = rbdReceiverQuery(ctx, "confirm RBD receiving bootstrap", ctxErr)
-			}
-			if returnErr == nil && receiverCandidate != nil && ctxErr == nil {
-				receiverCandidate.generation = m.receiver.generation
-				m.receiver.peer = receiverCandidate
-				if id != nil {
-					*id = receiverCandidate.uuid
-				}
-			}
-		}()
-	}
+		candidate.generation = m.receiver.generation
+		m.receiver.peer = candidate
+		if id != nil {
+			*id = candidate.uuid
+		}
+	}()
 	token, bootstrap, err := m.pair.createBootstrapToken(ctx)
 	if err != nil {
 		return err
@@ -667,13 +672,8 @@ func (m *Container) rebootstrap(ctx context.Context, id *string) (returnErr erro
 	if err := m.pair.reconcileImportedPeer(ctx, bootstrap, fsid, sourceMirrorUUID); err != nil {
 		return err
 	}
-	if m.receiver.clusters != nil {
-		receiverCandidate, err = m.receiver.capturePeer(ctx, &m.pair, bootstrap)
-		if err != nil {
-			return err
-		}
-	}
-	return nil
+	candidate, err = m.receiver.capturePeer(ctx, &m.pair, bootstrap)
+	return err
 }
 
 type rbdMirrorPeer struct {
@@ -912,6 +912,9 @@ func (m *Container) EnableImage(ctx context.Context, imageName string) error {
 	}
 	if m.pair.config.Scope == ScopePool {
 		return servicehook.Invalid(errors.New("pool-scope mirroring enrolls journal-enabled images automatically; EnableImage is only for image scope"))
+	}
+	if err := m.receiver.requireClusters(); err != nil {
+		return err
 	}
 	if err := m.pair.checkPolicyIdentities(ctx); err != nil {
 		return err

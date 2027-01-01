@@ -3,6 +3,7 @@ package mirror
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
@@ -70,9 +71,6 @@ func TestObservationsRefuseAnUnusableMirror(t *testing.T) {
 	}
 	for _, state := range []string{"nil", "closed", "unconfirmed"} {
 		for _, call := range calls {
-			if state == "unconfirmed" && call.name == "PolicyStatus" {
-				continue // it reads the native policies of a partial setup too
-			}
 			t.Run(state+"/"+call.name, func(t *testing.T) {
 				h := newReceiverHarness(t, "", "", 1)
 				m := h.m
@@ -90,6 +88,51 @@ func TestObservationsRefuseAnUnusableMirror(t *testing.T) {
 				}
 				if n := len(h.source.calls) + len(h.destination.calls); n != 0 {
 					t.Errorf("a refused call ran %d commands", n)
+				}
+			})
+		}
+	}
+}
+
+// Run captures the identities, so a fixture without one is a defect of Run
+// that must refuse instead of skipping the check. Only PolicyStatus reads a
+// fixture without policy identities: a failed Run leaves one, and its native
+// policies show how far setup came.
+func TestMirrorRefusesAMissingSetupIdentity(t *testing.T) {
+	operations := map[string]func(context.Context, *Container) error{
+		"EnableImage":     func(ctx context.Context, m *Container) error { return m.EnableImage(ctx, "volume") },
+		"AddDaemon":       func(ctx context.Context, m *Container) error { _, err := m.AddDaemon(ctx, "new"); return err },
+		"RebootstrapPeer": func(ctx context.Context, m *Container) error { _, err := m.RebootstrapPeer(ctx); return err },
+		"PolicyStatus":    func(ctx context.Context, m *Container) error { _, err := m.PolicyStatus(ctx); return err },
+	}
+	for _, missing := range []struct {
+		identity, refusal string
+		remove            func(*Container)
+	}{
+		{"pool", "pools were not captured", func(m *Container) { m.pair.poolIdentities = nil }},
+		{"policy", "policies were not confirmed", func(m *Container) { m.pair.policyIdentities = nil }},
+		{"cluster", "clusters were not captured", func(m *Container) { m.receiver.clusters = nil }},
+	} {
+		for name, call := range operations {
+			t.Run(missing.identity+"/"+name, func(t *testing.T) {
+				h := newReceiverHarness(t, "", "", 0)
+				missing.remove(h.m)
+				peer := h.m.receiver.peer
+				err := call(t.Context(), h.m)
+				if missing.identity == "policy" && name == "PolicyStatus" {
+					if err != nil {
+						t.Fatalf("the policies of a partial setup are unreadable: %v", err)
+					}
+				} else if !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), missing.refusal) {
+					t.Fatalf("not refused for the missing identity: %v", err)
+				} else if n := len(h.source.calls) + len(h.destination.calls); n != 0 {
+					t.Fatalf("a refused call ran %d commands", n)
+				}
+				if h.m.receiver.peer != peer || len(h.m.roster.daemons) != 0 {
+					t.Fatal("a refused call changed the fixture")
+				}
+				if err := h.m.Terminate(t.Context()); err != nil {
+					t.Fatalf("the fixture cannot be closed: %v", err)
 				}
 			})
 		}

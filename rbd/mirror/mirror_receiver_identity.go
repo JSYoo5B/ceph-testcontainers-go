@@ -209,6 +209,15 @@ func readRBDReceiverFSID(ctx context.Context, client testcontainers.Container, e
 	return nil
 }
 
+// requireClusters refuses a fixture without the cluster identities that Run
+// captures before it creates one.
+func (r *rbdReceiverPeer) requireClusters() error {
+	if r.clusters == nil {
+		return servicehook.Invalid(errors.New("RBD mirror clusters were not captured during setup"))
+	}
+	return nil
+}
+
 func (r *rbdReceiverPeer) checkClusterFSIDs(ctx context.Context, pair *rbdMirrorPair) error {
 	ids := r.clusters
 	if ids == nil || ids.sourceCluster != pair.config.Source || ids.destinationCluster != pair.config.Destination || !canonicalRBDUUID(ids.source) || !canonicalRBDUUID(ids.destination) || ids.source == ids.destination {

@@ -123,9 +123,9 @@ func TestRBDMirrorNamespacePolicyPlannerPreservesDefaultAndExistingScope(t *test
 
 func TestRBDMirrorNamespaceProvisionUsesExplicitEmptyRemote(t *testing.T) {
 	source, destination := newRBDNamespacePolicyFixture(), newRBDNamespacePolicyFixture()
-	link := &Container{pair: rbdMirrorPair{sourceClient: source, destinationClient: destination, config: Config{
+	link := newTestLink(t, source, destination, Config{
 		Pool: "images", Scope: ScopePool, SourceNamespace: "ns-a", SourceSite: "source", DestinationSite: "destination",
-	}}}
+	})
 	if err := link.pair.provisionPolicies(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -174,10 +174,10 @@ func TestRBDNamespaceMappingRefusalNamesTheSideThatLacksIt(t *testing.T) {
 			destinationCluster := testhelper.TestCluster(fixture("destination"), testhelper.TestConfig{})
 			testhelper.TestSetCephVersion(sourceCluster, tc.source)
 			testhelper.TestSetCephVersion(destinationCluster, tc.destination)
-			link := &Container{pair: rbdMirrorPair{sourceClient: source, destinationClient: destination, config: Config{
+			link := newTestLink(t, source, destination, Config{
 				Pool: "images", Scope: ScopeImage, SourceNamespace: "ns-a", DestinationNamespace: "ns-b", SourceSite: "source", DestinationSite: "destination",
 				Source: sourceCluster, Destination: destinationCluster,
-			}}}
+			})
 			if err := link.pair.detectNamespaceMapping(t.Context()); err != nil {
 				t.Fatal(err)
 			}
@@ -205,9 +205,9 @@ func TestRBDMirrorNamespaceProvisionRejectsBothEndpointsBeforeMutation(t *testin
 	for _, scenario := range []string{"destination scope", "destination mapping", "site on another pool", "outside edit", "bad readback"} {
 		t.Run(scenario, func(t *testing.T) {
 			source, destination := newRBDNamespacePolicyFixture(), newRBDNamespacePolicyFixture()
-			link := &Container{pair: rbdMirrorPair{sourceClient: source, destinationClient: destination, config: Config{
+			link := newTestLink(t, source, destination, Config{
 				Pool: "images", Scope: ScopePool, SourceNamespace: "ns-a", DestinationNamespace: "ns-b", SourceSite: "source", DestinationSite: "destination",
-			}}}
+			})
 			switch scenario {
 			case "destination scope":
 				destination.policies["images/ns-b"] = nativeRBDMirrorPolicy{Mode: "image", MirrorUUID: testMirrorUUID("uuid"), RemoteNamespace: stringPointer("ns-a")}
@@ -241,7 +241,7 @@ func TestRBDMirrorNamespaceProvisionRejectsBothEndpointsBeforeMutation(t *testin
 func TestRBDMirrorNamespacePartialSetupCanBeReadAfterLostReply(t *testing.T) {
 	source, destination := newRBDNamespacePolicyFixture(), newRBDNamespacePolicyFixture()
 	source.lostReply = true
-	link := &Container{pair: rbdMirrorPair{sourceClient: source, destinationClient: destination, config: Config{Pool: "images", Scope: ScopePool, SourceSite: "source", DestinationSite: "destination"}}}
+	link := newTestLink(t, source, destination, Config{Pool: "images", Scope: ScopePool, SourceSite: "source", DestinationSite: "destination"})
 	if err := link.pair.provisionPolicies(t.Context()); err == nil {
 		t.Fatal("lost native reply unexpectedly succeeded")
 	}
@@ -288,7 +288,7 @@ func TestRBDMirrorNamespaceReadRequiresNativeModeUUIDAndRemote(t *testing.T) {
 
 func TestRBDMirrorNamespaceImageEnrollmentAndPoolIdentity(t *testing.T) {
 	client := &rbdEnableFixture{info: `{"name":"volume","id":"source","features":["exclusive-lock"]}`, afterEnable: rbdImageStatusInfo("source", "snapshot", "global", true)}
-	link := &Container{pair: rbdMirrorPair{sourceClient: client, config: Config{Pool: "images", SourceNamespace: "ns-a", Mode: ModeSnapshot}}}
+	link := newEnableLink(t, client, Config{Pool: "images", SourceNamespace: "ns-a", Mode: ModeSnapshot})
 	if err := link.EnableImage(t.Context(), "volume"); err != nil || len(client.calls) != 3 || client.calls[0][2] != "images/ns-a/volume" || client.calls[1][4] != "images/ns-a/volume" || !slices.Equal(client.calls[0], client.calls[2]) {
 		t.Fatalf("enrollment lost source namespace: %v error=%v", client.calls, err)
 	}
@@ -299,7 +299,6 @@ func TestRBDMirrorNamespaceImageEnrollmentAndPoolIdentity(t *testing.T) {
 		t.Fatal("pool enrollment should require journal features, without per-image enable")
 	}
 	link.pair.config.Scope = ScopeImage
-	link.pair.destinationClient = &rbdEnableFixture{}
 	link.closed = true
 	if err := link.EnableImage(t.Context(), "volume"); err == nil || !strings.Contains(err.Error(), "terminated") || len(client.calls) != 0 {
 		t.Fatal("terminated fixture performed enrollment")
@@ -308,7 +307,7 @@ func TestRBDMirrorNamespaceImageEnrollmentAndPoolIdentity(t *testing.T) {
 		t.Fatal("terminated fixture reported policy")
 	}
 	source, destination := newRBDNamespacePolicyFixture(), newRBDNamespacePolicyFixture()
-	link = &Container{pair: rbdMirrorPair{config: Config{Pool: "images", Source: &ceph.Container{Container: source}, Destination: &ceph.Container{Container: destination}}, poolIdentities: &rbdMirrorPoolIdentities{source: 42, destination: 42}}}
+	link = newTestLink(t, source, destination, Config{Pool: "images"})
 	if err := link.pair.checkPools(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -322,10 +321,9 @@ func TestRBDMirrorNativePolicyIdentityGuardsLaterMutations(t *testing.T) {
 	for _, scenario := range []string{"source base UUID", "source namespace UUID", "destination namespace UUID", "namespace scope", "namespace mapping", "default mapping", "site identity"} {
 		t.Run(scenario, func(t *testing.T) {
 			source, destination := newRBDNamespacePolicyFixture(), newRBDNamespacePolicyFixture()
-			link := &Container{pair: rbdMirrorPair{sourceClient: source, destinationClient: destination, config: Config{
+			link := newTestLink(t, source, destination, Config{
 				Pool: "images", Scope: ScopeImage, SourceNamespace: "ns-a", DestinationNamespace: "ns-b", SourceSite: "source", DestinationSite: "destination",
-				Source: &ceph.Container{Container: source}, Destination: &ceph.Container{Container: destination},
-			}}}
+			})
 			if err := link.pair.provisionPolicies(t.Context()); err != nil {
 				t.Fatal(err)
 			}
