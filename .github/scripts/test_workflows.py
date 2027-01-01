@@ -199,9 +199,9 @@ class Rules(unittest.TestCase):
         script = textwrap.dedent(code["changes"].split("id: classify\n", 1)[1].split("run: |\n", 1)[1])
         for paths, compiled in ((["walkthrough/rbd/provision_test.go"], True), (["walkthrough/go.sum"], True),
                                 (["internal/integration/goceph/probe/main_linux.go"], True), (["go.mod"], True),
-                                (["ceph/run.go", "README.md"], True), (["rbd/mirror/mirror.go"], True),
+                                (["ceph/run.go", "README.md"], True), (["internal/netem/netem.go"], True),
                                 ([".github/scripts/tests.py"], True), ([], True),
-                                (["ceph/run_test.go", "internal/apiinventory/x.go", "docs/README.md"], False),
+                                (["ceph/run_test.go", "internal/tools/apinaming/main.go", "internal/integration/harness/images.go", "docs/README.md"], False),
                                 (["scripts/desktop/setup.py", ".github/workflows/tests.yml"], False)):
             with self.subTest(paths=paths), tempfile.TemporaryDirectory() as directory:
                 fake = Path(directory) / "git"  # prints the changed files

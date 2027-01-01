@@ -44,11 +44,11 @@ jobs:
             echo docs_only=true >> "$GITHUB_OUTPUT"
           fi
           # What can break the compilation of the programs with go-ceph: their own
-          # modules, how and for which release they are built, and the public
-          # packages, which are the Go files outside internal/.
+          # modules, how and for which release they are built, and the library,
+          # without its tests and tools.
           built=$(grep -E '^(walkthrough|internal/integration/goceph)/|^go\.(mod|sum)$|^Makefile$|^\.github/(workflows/code\.yml|scripts/tests\.py)$' changed.txt || true)
-          public=$(grep '\.go$' changed.txt | grep -vE '^(internal|scripts)/|_test\.go$' || true)
-          if [ -s changed.txt ] && [ -z "$built$public" ]; then
+          library=$(grep '\.go$' changed.txt | grep -vE '^internal/(integration|tools)/|_test\.go$' || true)
+          if [ -s changed.txt ] && [ -z "$built$library" ]; then
             echo goceph=false >> "$GITHUB_OUTPUT"
           fi
 
