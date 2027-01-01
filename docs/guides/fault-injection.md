@@ -212,7 +212,8 @@ completes the lease. Restore before stopping, restarting or pausing the target.
 reclaim/throttling, `memory.max` (`MaxBytes`) for a hard ceiling, or both.
 Zero leaves a control unchanged; selected values must be positive,
 a multiple of the engine kernel's page size (usually 4096) and below the
-current baseline. The target must be a running container owned by the cluster. Limits cover every process in that container.
+current baseline. The target must be a running container owned by the
+cluster. Limits cover every process in that container.
 
 The helper uses the target image's Python 3 and sleep, runs privileged as
 root with host PID and cgroup namespaces, and has no network or Docker

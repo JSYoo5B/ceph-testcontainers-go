@@ -19,8 +19,8 @@ import (
 // MemoryLimit selects positive byte limits for memory.high (reclaim and
 // throttling) and memory.max (a hard ceiling that can invoke cgroup OOM).
 // Zero leaves that control unchanged; at least one must be positive. Each
-// selected limit must be a multiple of the engine kernel's page size (usually
-// 4096) and below its current baseline.
+// selected limit must be below its current baseline and a multiple of the
+// engine kernel's page size (usually 4096).
 // Limits apply to all processes in the container, with no fixed failure time.
 type MemoryLimit struct {
 	HighBytes, MaxBytes uint64
