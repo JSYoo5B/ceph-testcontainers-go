@@ -23,7 +23,7 @@ import (
 )
 
 // dualStackActor holds one librados session whose MON session
-// mon_host_override pins to argv[2], and runs operations on request. For
+// mon_host_override starts on argv[2], and runs operations on request. For
 // each request n the test writes /tmp/<tag>.go.<n>: {"id", "op", "wait"}
 // starts the operation op (mon: an fsid MON command, mgr: a pg stat MGR
 // command, write: write_full of the hex "data" to "name", read: read "name")
@@ -31,8 +31,9 @@ import (
 // operation started earlier. The actor waits up to "wait" seconds and writes
 // to /tmp/<tag>.<n>.json whether the operation is done, its errno, the
 // SHA-256 of what it read, its duration, the client's instance ID and the
-// process's own established TCP connections. Operation timeouts are 120
-// seconds, so an operation on a cut path stays pending instead of failing.
+// process's own TCP connections. It keeps a librados log of its MON client and
+// messages in /tmp/<tag>.log. Operation timeouts are 120 seconds, so an
+// operation on a cut path stays pending instead of failing.
 var dualStackActor = dualStackSockets + dualStackActorBody
 
 //go:embed scripts/dual_stack_actor.py
@@ -76,12 +77,29 @@ type actorResult struct {
 	SHA      string  `json:"sha"`
 	MS       float64 `json:"ms"`
 	Instance uint64  `json:"instance"`
-	session  *dualStackSession
+	// Connections are the process's own TCP connections in every state.
+	Connections []actorConnection `json:"connections"`
+	session     *dualStackSession
+}
+
+// actorConnection is one TCP connection of the actor's process. Unacked
+// bytes with retransmits mean that the peer does not answer on it.
+type actorConnection struct {
+	Endpoints   [4]any `json:"endpoints"`
+	State       string `json:"state"`
+	Unacked     int    `json:"unacked"`
+	Retransmits int    `json:"retransmits"`
+}
+
+func (c actorConnection) String() string {
+	local, _ := pythonEndpoint(c.Endpoints[0], c.Endpoints[1])
+	remote, _ := pythonEndpoint(c.Endpoints[2], c.Endpoints[3])
+	return fmt.Sprintf("%s->%s/%s/unacked=%d/retransmits=%d", local, remote, c.State, c.Unacked, c.Retransmits)
 }
 
 func (r actorResult) String() string {
 	if !r.Done {
-		return r.ID + ":pending"
+		return fmt.Sprintf("%s:pending/connections=%v", r.ID, r.Connections)
 	}
 	return fmt.Sprintf("%s:errno=%d/%.0fms", r.ID, r.Errno, r.MS)
 }
@@ -122,6 +140,9 @@ func (started actorRequests) Check(request map[string]any, result actorResult, d
 	}
 	return fmt.Sprintf("%s:sha256(%s)=%s", id, name, result.SHA), nil
 }
+
+// actorLogLines is how much of an actor's librados log a failure prints.
+const actorLogLines = "200"
 
 // familyActor is a running dualStackActor process.
 type familyActor struct {
@@ -168,7 +189,7 @@ func (a *familyActor) call(t *testing.T, ctx context.Context, request map[string
 		select {
 		case <-a.actor.done:
 			result := a.actor.result
-			t.Fatalf("%s ended at request %d: exit %d: %s %v", a.tag, n, result.code, result.output, result.err)
+			t.Fatalf("%s ended at request %d: exit %d: %s %v\nlibrados log:\n%s", a.tag, n, result.code, result.output, result.err, a.log(ctx))
 		default:
 		}
 		code, reader, err := a.ctr.Exec(ctx, []string{"cat", fmt.Sprintf("/tmp/%s.%d.json", a.tag, n)}, tcexec.Multiplexed())
@@ -186,10 +207,24 @@ func (a *familyActor) call(t *testing.T, ctx context.Context, request map[string
 			return result
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("%s did not answer request %d", a.tag, n)
+			t.Fatalf("%s did not answer request %d; librados log:\n%s", a.tag, n, a.log(ctx))
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
+}
+
+// log returns the end of the actor's librados log, which records why a MON
+// session was lost and which address it reconnects to.
+func (a *familyActor) log(ctx context.Context) string {
+	code, reader, err := a.ctr.Exec(ctx, []string{"tail", "-n", actorLogLines, "/tmp/" + a.tag + ".log"}, tcexec.Multiplexed())
+	if err != nil {
+		return err.Error()
+	}
+	output, err := io.ReadAll(reader)
+	if err != nil || code != 0 {
+		return fmt.Sprintf("exit %d: %s %v", code, output, err)
+	}
+	return string(output)
 }
 
 func (a *familyActor) release(t *testing.T, ctx context.Context) {
@@ -274,15 +309,21 @@ func v2Endpoint(vector []ceph.EntityAddress, v6 bool) netip.AddrPort {
 
 // testDualStackFamilyCut starts a dual-stack cluster with one MON, one MGR
 // and two OSDs, with osd.1 listing its IPv6 address first. A client container
-// runs two librados actors: v6, whose MON session mon_host_override pins to
-// mon.a's IPv6 address, and v4, pinned to mon.a's IPv4 address. The test then
-// blackholes, with NetworkProfile Peer, PeerPort and Loss 100 on the client
-// container, first its packets to mon.a's IPv6 v2 address and then those to
-// osd.1's IPv6 v2 address. During each cut the operation of the v6 actor on
-// that path stays pending while the same daemon keeps serving over IPv4 and
-// the actor's other paths complete; after Restore the pending operation
-// completes on the same session without the test issuing it again. Last, osd.1's
-// container restarts and the v6 actor reads from the new process.
+// runs the librados actor v6, whose MON session mon_host_override starts on
+// mon.a's IPv6 address. The test then blackholes, with NetworkProfile Peer,
+// PeerPort and Loss 100 on the client container, first its packets to mon.a's
+// IPv6 v2 address and then those to osd.1's IPv6 v2 address. During each cut
+// the operation of the v6 actor on that path stays pending while the same
+// daemon keeps serving over IPv4 and the actor's other paths complete; after
+// Restore the pending operation completes on the same session without the test
+// issuing it again. Last, osd.1's container restarts and the v6 actor reads
+// from the new process.
+//
+// The MON serves a second actor, v4, which opens its session over mon.a's
+// IPv4 address during the cut. mon_host_override selects only the first
+// session: a client that loses it reconnects to the first address in the
+// monmap, which is the IPv6 address that is cut, so a session opened before
+// the cut would have to survive until the command.
 func testDualStackFamilyCut(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
 	defer cancel()
@@ -319,13 +360,21 @@ func testDualStackFamilyCut(t *testing.T) {
 	osd0Ctr, osd1Ctr := osdContainer(t, cluster, 0), osdContainer(t, cluster, 1)
 
 	v6 := startFamilyActor(t, ctx, client, "v6", "[v2:"+mon6.String()+"]", pool)
-	v4 := startFamilyActor(t, ctx, client, "v4", "[v2:"+mon4.String()+"]", pool)
 	payload := map[string][]byte{}
 	want := map[string]string{}
 	for _, name := range []string{objects[0], objects[1]} {
 		payload[name] = []byte(strings.Repeat("family-cut/"+name+"/", 64))
 		sum := sha256.Sum256(payload[name])
 		want[name] = hex.EncodeToString(sum[:])
+	}
+	// held is the cut in effect, whose counters a failure reports.
+	var held *fault.NetworkProfileLease
+	cutCounters := func() string {
+		if held == nil {
+			return "no cut"
+		}
+		status, err := held.Status(ctx)
+		return fmt.Sprintf("cut applied=%v dropped=%d sent=%d filters=%+v, %v", status.Applied, status.Drops, status.Packets, status.Filters, err)
 	}
 	// lastHash is the SHA-256 that the last expect compared for a read.
 	var lastHash string
@@ -334,12 +383,12 @@ func testDualStackFamilyCut(t *testing.T) {
 		result := actor.call(t, ctx, request)
 		hash, err := actor.started.Check(request, result, done, want)
 		if err != nil {
-			t.Fatalf("%s: %v", actor.tag, err)
+			t.Fatalf("%s: %v\n%s\n%s librados log:\n%s", actor.tag, err, cutCounters(), actor.tag, actor.log(ctx))
 		}
 		lastHash = hash
 		return result
 	}
-	var instance6, instance4 uint64
+	var instance6 uint64
 	sameInstance := func(result actorResult, want *uint64) {
 		t.Helper()
 		if *want == 0 {
@@ -359,7 +408,6 @@ func testDualStackFamilyCut(t *testing.T) {
 		checkCompletedSession(t, ctx, before.session, "osd.0", osd0.Public, osd0Ctr),
 		checkCompletedSession(t, ctx, before.session, "osd.1", osd1.Public, osd1Ctr),
 	}
-	sameInstance(expect(v4, map[string]any{"id": "before", "op": "mon", "wait": 30}, true), &instance4)
 	state := readFamilyCutState(t, ctx, cluster)
 
 	cut := func(peer netip.AddrPort) *fault.NetworkProfileLease {
@@ -381,6 +429,7 @@ func testDualStackFamilyCut(t *testing.T) {
 		if status, err := lease.Status(ctx); err != nil || !status.Applied || status.Loss != 100 {
 			t.Fatalf("status of the cut to %s: %+v, %v", peer, status, err)
 		}
+		held = lease
 		return lease
 	}
 	restore := func(lease *fault.NetworkProfileLease, peer netip.AddrPort) string {
@@ -393,6 +442,7 @@ func testDualStackFamilyCut(t *testing.T) {
 		if err := lease.Restore(ctx); err != nil {
 			t.Fatal(err)
 		}
+		held = nil
 		if root := rootQdisc(t, ctx, netem, client, lease.Interface); root != "noqueue 0:" {
 			t.Fatalf("root qdisc after Restore: %s", root)
 		}
@@ -419,13 +469,14 @@ func testDualStackFamilyCut(t *testing.T) {
 	mgrDuring := expect(v6, map[string]any{"id": "mon-cut-mgr2", "op": "mgr", "wait": 30}, true)
 	sameInstance(mgrDuring, &instance6)
 	during = append(during, "v6:"+checkCompletedSession(t, ctx, mgrDuring.session, "mgr."+mgr.Name, mgr.Addrs, mgrCtr))
+	v4 := startFamilyActor(t, ctx, client, "v4", "[v2:"+mon4.String()+"]", pool)
 	monIPv4 := expect(v4, map[string]any{"id": "mon-cut", "op": "mon", "wait": 30}, true)
-	sameInstance(monIPv4, &instance4)
 	during = append(during, "v4:"+monIPv4.String()+":"+checkSessionTo(t, ctx, monIPv4.session, "mon.a", mon4.String(), monCtr))
 	if _, ok := monIPv4.session.to(mon6.String()); ok {
 		t.Fatalf("the v4 actor connected to %s", mon6)
 	}
 	dropped := restore(lease, mon6)
+	v4.release(t, ctx)
 	monAfter := expect(v6, map[string]any{"id": "mon-cut", "op": "join", "wait": 90}, true)
 	sameInstance(monAfter, &instance6)
 	monAgain := expect(v6, map[string]any{"id": "mon-after", "op": "mon", "wait": 30}, true)
@@ -520,9 +571,7 @@ func testDualStackFamilyCut(t *testing.T) {
 	receipts = append(receipts, fmt.Sprintf("restart=osd.1 %s->%s read=%s:%s", vectorString(osd1.Public), vectorString(restarted.Public),
 		restartRead, checkCompletedSession(t, ctx, restartRead.session, "osd.1", restarted.Public, osd1Ctr)))
 
-	sameInstance(expect(v4, map[string]any{"id": "after", "op": "mon", "wait": 30}, true), &instance4)
 	v6.release(t, ctx)
-	v4.release(t, ctx)
 	if after := readFamilyCutState(t, ctx, cluster); !slices.Equal(after.quorum, state.quorum) || !slices.Equal(after.up, state.up) || after.mgrGID != state.mgrGID || after.blocklist != state.blocklist {
 		t.Fatalf("cluster state %s after the cuts, %s before", after, state)
 	}
@@ -541,7 +590,7 @@ func testDualStackFamilyCut(t *testing.T) {
 	}
 	t.Logf("DUAL_STACK_FAMILY_CUT_RECEIPT image=%s ceph=%s netem=%s mon.a=%s osd.0=%s osd.1=%s baseline=%v cuts=%q instances=v6:%d,v4:%d state=%s oracle=%v",
 		harness.StaticFacts(cluster).Images.Essential, harness.StaticFacts(cluster).CephVersion, netem, vectorString(mon.Addrs), vectorString(osd0.Public), vectorString(osd1.Public),
-		baseline, receipts, instance6, instance4, state, oracle)
+		baseline, receipts, instance6, monIPv4.Instance, state, oracle)
 }
 
 // sameConnection checks that the actor reaches endpoint over the same TCP
