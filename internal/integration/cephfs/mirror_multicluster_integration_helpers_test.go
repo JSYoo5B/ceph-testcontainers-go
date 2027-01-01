@@ -12,6 +12,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
 	cephfsmirror "github.com/JSYoo5B/ceph-testcontainers-go/cephfs/mirror"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/containerd/errdefs"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
@@ -118,7 +119,11 @@ func runMultiClusterCephFSSnapshotMirrorAndBackup(t *testing.T, opts ...testcont
 		t.Fatal(err)
 	}
 	_, err = daemon.PeerCounters(ctx, expected.PeerID)
-	requireInvalidRequest(t, err, "read CephFS mirror counter session failed")
+	// The library does not classify a command that the stopped container cut
+	// off, so the engine's conflict is what tells this from a lost connection.
+	if !errdefs.IsConflict(err) || !strings.Contains(err.Error(), "read CephFS mirror counter session failed") {
+		t.Fatalf("peer counters of a stopped mirror: %v, want Docker's conflict", err)
+	}
 	stoppedContainerID := mirror.GetContainerID()
 	stoppedState, err := mirror.State(ctx)
 	if err != nil || stoppedState == nil || stoppedState.Running {
