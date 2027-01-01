@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"os"
@@ -336,12 +337,14 @@ func TestRGWPlacementRealmStorageClasses(t *testing.T) {
 	checkpoint("after destination Reload")
 	for _, option := range []string{"rgw_sync_lease_period", "rgw_meta_sync_poll_interval", "rgw_data_sync_poll_interval"} {
 		value, err := clusters[1].Ceph(ctx, "config", "get", "client.admin", option)
-		if placementPollOptionAbsent(option, err) {
+		if err != nil {
+			if err := placementPollOptionAbsent(option, err, func() ([]byte, error) {
+				return clusters[1].Ceph(ctx, "config", "ls")
+			}); err != nil {
+				t.Fatal(err)
+			}
 			t.Logf("native destination central config %s is unavailable", option)
 			continue
-		}
-		if err != nil {
-			t.Fatal(err)
 		}
 		t.Logf("native destination central config %s=%s (seconds)", option, strings.TrimSpace(string(value)))
 	}
@@ -380,11 +383,38 @@ func TestRGWPlacementRealmStorageClasses(t *testing.T) {
 	t.Log("matching zone-local placement mappings published through metadata-master guarded period commit; secondary publication refused, named bucket STANDARD_IA object replicated across native zones")
 }
 
-// Quincy lacks the poll options. Only the MON's unknown-key response for
-// the requested diagnostic is optional, even among ENOENT failures.
-func placementPollOptionAbsent(option string, err error) bool {
+// placementPollOptionAbsent returns nil only when the MON does not know the
+// poll option, which Quincy lacks. From 17.2.4 the failed config get names the
+// unknown key. Earlier patches answer it with a bare ENOENT, which does not say
+// what is missing, so the option also has to be missing from config ls, in a
+// list that has the lease option of the same daemon. config help is no evidence:
+// its explanation never reaches the reply.
+func placementPollOptionAbsent(option string, getErr error, list func() ([]byte, error)) error {
+	if option != "rgw_meta_sync_poll_interval" && option != "rgw_data_sync_poll_interval" {
+		return getErr
+	}
+	if cephENOENT(getErr, "Error ENOENT: unrecognized key '"+option+"'") {
+		return nil
+	}
+	if !cephENOENT(getErr, "Error ENOENT:") {
+		return getErr
+	}
+	known, err := list()
+	if err != nil {
+		return fmt.Errorf("config get %s: %w; list the known options: %w", option, getErr, err)
+	}
+	names := strings.Fields(string(known))
+	if !slices.Contains(names, "rgw_sync_lease_period") {
+		return fmt.Errorf("config get %s: %w; config ls is incomplete, it has %d options without rgw_sync_lease_period", option, getErr, len(names))
+	}
+	if slices.Contains(names, option) {
+		return fmt.Errorf("config get %s failed although config ls has the option: %w", option, getErr)
+	}
+	return nil
+}
+
+func cephENOENT(err error, reason string) bool {
 	var failure *ceph.NativeFailure
-	return (option == "rgw_meta_sync_poll_interval" || option == "rgw_data_sync_poll_interval") &&
-		errors.As(err, &failure) && failure.Program == "ceph" && failure.ExitCode == 2 && failure.Errno == "ENOENT" &&
-		failure.Reason == "Error ENOENT: unrecognized key '"+option+"'"
+	return errors.As(err, &failure) && failure.Program == "ceph" && failure.ExitCode == 2 &&
+		failure.Errno == "ENOENT" && failure.Reason == reason
 }
