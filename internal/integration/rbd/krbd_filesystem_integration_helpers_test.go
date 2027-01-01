@@ -1424,7 +1424,7 @@ func checkInterruptedFormatter(t *testing.T, ctx context.Context, cluster *ceph.
 				formatter = id
 				return
 			}
-			if short.Err() == nil {
+			if err != nil && short.Err() == nil {
 				unseen = err
 			}
 			time.Sleep(200 * time.Millisecond)
