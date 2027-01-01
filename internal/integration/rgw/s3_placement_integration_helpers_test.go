@@ -236,38 +236,6 @@ func rgwCrashTrace(data []byte) string {
 	return ""
 }
 
-func rgwPlacementWaitCreateBucket(t *testing.T, parent context.Context, client harness.S3HTTPClient, path string, payload []byte) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(parent, time.Minute)
-	defer cancel()
-	var status int
-	var body []byte
-	for {
-		req, err := http.NewRequestWithContext(ctx, http.MethodPut, client.Endpoint+path, bytes.NewReader(payload))
-		if err != nil {
-			t.Fatal(err)
-		}
-		client.Sign(req, payload, time.Now().UTC())
-		response, err := client.HTTP.Do(req)
-		if err == nil {
-			body, err = io.ReadAll(response.Body)
-			_ = response.Body.Close()
-			status = response.StatusCode
-			if err != nil {
-				t.Fatal(err)
-			}
-			if status == http.StatusOK {
-				return
-			}
-		}
-		select {
-		case <-ctx.Done():
-			t.Fatalf("realm gateway did not reload placement: HTTP=%d body=%s err=%v", status, body, ctx.Err())
-		case <-time.After(250 * time.Millisecond):
-		}
-	}
-}
-
 // rgwPlacementRecoverRestart checks both sides of the restart on a real
 // gateway. The peer changes and restores a live field the placement pinned.
 func rgwPlacementRecoverRestart(t *testing.T, ctx context.Context, cluster *ceph.Container, target *placement.Placement, gateway, peer *rgw.Gateway) {

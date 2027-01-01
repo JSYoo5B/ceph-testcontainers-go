@@ -3,7 +3,10 @@ package rgw_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -127,6 +130,10 @@ func TestMultiClusterRGWPlacementAcrossPromotion(t *testing.T) {
 	t.Run("promotion first", func(t *testing.T) { testPlacementPromotion(t, false) })
 }
 
+// testPlacementPromotion publishes a placement before or after zone b becomes
+// the metadata master, and then a change of the sync group from the new
+// master. That publication must carry the group's new status and keep the
+// placement: its storage class, its pools in zone b and a bucket that uses it.
 func testPlacementPromotion(t *testing.T, placementFirst bool) {
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Minute)
 	defer cancel()
@@ -150,7 +157,7 @@ func testPlacementPromotion(t *testing.T, placementFirst bool) {
 	if err := group.Apply(ctx); err != nil {
 		t.Fatal(err)
 	}
-	place := func(cluster *ceph.Container, gateway *rgw.Gateway) {
+	place := func(cluster *ceph.Container, gateway *rgw.Gateway) *placement.Placement {
 		t.Helper()
 		for _, name := range []string{"tc-index", "tc-extra", "tc-data"} {
 			if _, err := cluster.CreatePool(ctx, ceph.PoolConfig{Name: name, PGNum: 1, Application: "rgw"}); err != nil {
@@ -164,15 +171,22 @@ func testPlacementPromotion(t *testing.T, placementFirst bool) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := target.Apply(ctx, gateway); err != nil {
+		return target
+	}
+	var inA, inB *placement.Placement
+	if placementFirst {
+		inA, inB = place(clusters[0], link.Source), place(clusters[1], link.Destination)
+		if err := inA.Apply(ctx, link.Source); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if placementFirst {
-		place(clusters[0], link.Source)
-	}
 	if err := link.PullPeriod(ctx, "b", "a"); err != nil {
 		t.Fatal(err)
+	}
+	if placementFirst {
+		if err := inB.Reload(ctx, link.Destination); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if _, err := link.WaitSyncReady(ctx, "b"); err != nil {
 		t.Fatal(err)
@@ -181,6 +195,10 @@ func testPlacementPromotion(t *testing.T, placementFirst bool) {
 	client := rgwTopologyS3(t, ctx, zones[1])
 	fenceRGWScenarioGateway(t, ctx, link.Source)
 	admin := rgwZoneAdmin(link, "b")
+	var before string
+	if placementFirst {
+		before = rgwPlacementTier(t, ctx, admin, inB.Name)
+	}
 	for _, command := range [][]string{
 		{"zone", "modify", "--master", "--default"},
 		{"zonegroup", "modify", "--master", "--endpoints", zones[1].PeerEndpoint},
@@ -192,12 +210,106 @@ func testPlacementPromotion(t *testing.T, placementFirst bool) {
 	restartRGWScenarioGateway(t, ctx, link.Destination, &client)
 	assertRGWMetadataMaster(t, ctx, admin, link.DestinationZoneID)
 	if !placementFirst {
-		place(clusters[1], link.Destination)
+		inB = place(clusters[1], link.Destination)
+		if err := inB.Apply(ctx, link.Destination); err != nil {
+			t.Fatal(err)
+		}
+		before = rgwPlacementTier(t, ctx, admin, inB.Name)
 	}
 	if err := link.PullPeriod(ctx, "a", "b"); err != nil {
 		t.Fatal(err)
 	}
+	// The published group still has its first status, so an Apply without an
+	// effect cannot pass.
+	if err := group.SetStatus(ctx, multisite.SyncEnabled); err != nil {
+		t.Fatalf("change the sync group after placement and promotion: %v", err)
+	}
+	if status := rgwPeriodSyncGroup(t, ctx, admin, group.ID()); status != string(multisite.SyncAllowed) {
+		t.Fatalf("sync group status %q in the period before Apply, want %q", status, multisite.SyncAllowed)
+	}
 	if err := group.Apply(ctx); err != nil {
 		t.Fatalf("apply after placement and promotion: %v", err)
 	}
+	if status := rgwPeriodSyncGroup(t, ctx, admin, group.ID()); status != string(multisite.SyncEnabled) {
+		t.Fatalf("sync group status %q in the new master's period after Apply, want %q", status, multisite.SyncEnabled)
+	}
+	after := rgwPlacementTier(t, ctx, admin, inB.Name)
+	if after != before {
+		t.Fatalf("placement %s changed across the promotion and the sync policy:\nbefore %s\nafter  %s", inB.Name, before, after)
+	}
+	// Apply can restart the gateway, which gives it another host port.
+	client = rgwTopologyS3(t, ctx, zones[1])
+	const bucket = "/tc-tier-after-promotion"
+	source := rgwBindCreateSource(t, ctx, link.Destination, rgwPlacementReplicaBounds.Inspect, nil)
+	rgwPlacementWaitCreateBucketFrom(t, ctx, client, source, bucket, []byte(`<CreateBucketConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><LocationConstraint>`+inB.LocationConstraint+`</LocationConstraint></CreateBucketConfiguration>`), nil)
+	requireRGWUserBucketPlacement(t, ctx, link.Destination, bucket, inB.Name)
+	t.Logf("RGW_PLACEMENT_PROMOTION placement_first=%t master=%s sync_group=%s/%s placement=%s", placementFirst, zones[1].Name, group.ID(), multisite.SyncEnabled, after)
+}
+
+// rgwPlacementTier returns the placement target of name in the zonegroup and
+// its pools in the zone, as the zone's own commands report them.
+func rgwPlacementTier(t *testing.T, ctx context.Context, admin func(context.Context, ...string) ([]byte, error), name string) string {
+	t.Helper()
+	var group struct {
+		Targets []struct {
+			Name           string   `json:"name"`
+			StorageClasses []string `json:"storage_classes"`
+		} `json:"placement_targets"`
+	}
+	var zone struct {
+		Pools []struct {
+			Key   string          `json:"key"`
+			Value json.RawMessage `json:"val"`
+		} `json:"placement_pools"`
+	}
+	if err := json.Unmarshal(rgwScenarioAdmin(t, ctx, admin, "zonegroup", "get"), &group); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(rgwScenarioAdmin(t, ctx, admin, "zone", "get"), &zone); err != nil {
+		t.Fatal(err)
+	}
+	var classes []string
+	for _, target := range group.Targets {
+		if target.Name == name {
+			classes = target.StorageClasses
+		}
+	}
+	var pools bytes.Buffer
+	for _, pool := range zone.Pools {
+		if pool.Key == name {
+			if err := json.Compact(&pools, pool.Value); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if len(classes) == 0 || !strings.Contains(pools.String(), `"tc-data"`) {
+		t.Fatalf("placement %s: storage classes %q in the zonegroup, pools %q in the zone", name, classes, pools.String())
+	}
+	return fmt.Sprintf("classes=%q pools=%s", classes, pools.String())
+}
+
+// rgwPeriodSyncGroup returns the status of the zonegroup's sync group id in
+// the current committed period, or "" when the period does not have it.
+func rgwPeriodSyncGroup(t *testing.T, ctx context.Context, admin func(context.Context, ...string) ([]byte, error), id string) string {
+	t.Helper()
+	var period struct {
+		Map struct {
+			Zonegroups []struct {
+				Policy struct {
+					Groups []struct{ ID, Status string } `json:"groups"`
+				} `json:"sync_policy"`
+			} `json:"zonegroups"`
+		} `json:"period_map"`
+	}
+	if err := json.Unmarshal(rgwScenarioAdmin(t, ctx, admin, "period", "get", "--format", "json"), &period); err != nil {
+		t.Fatal(err)
+	}
+	for _, zonegroup := range period.Map.Zonegroups {
+		for _, group := range zonegroup.Policy.Groups {
+			if group.ID == id {
+				return group.Status
+			}
+		}
+	}
+	return ""
 }

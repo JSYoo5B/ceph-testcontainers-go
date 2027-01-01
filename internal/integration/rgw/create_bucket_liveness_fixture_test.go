@@ -227,39 +227,61 @@ func TestRGWGatewayTimelineRecordsStatesAndFailedInspections(t *testing.T) {
 	}
 }
 
-type createBucketFailingBody struct{}
+// createBucketFailingBody fails at once, or when the request's context ends.
+type createBucketFailingBody struct{ until context.Context }
 
-func (createBucketFailingBody) Read([]byte) (int, error) {
+func (b createBucketFailingBody) Read([]byte) (int, error) {
+	if b.until != nil {
+		<-b.until.Done()
+		return 0, b.until.Err()
+	}
 	return 0, errors.New("connection reset while reading the body")
 }
 func (createBucketFailingBody) Close() error { return nil }
 
 // A response whose body cannot be read is terminal, as before: an accepted
 // creation (here HTTP 200) must not be replayed, and the read error is not a
-// source crash while the source is still running.
+// source crash while the source is still running. A body that a deadline cut
+// off is the same failure, not a probe without an answer.
 func TestRGWCreateBucketBodyReadFailureIsTerminalNotReplayed(t *testing.T) {
-	source := createBucketSource(t, func(context.Context, int) (*container.State, error) { return liveSourceRunning(), nil })
-	var requests atomic.Int32
-	client := createBucketClient(&requests, func(*http.Request) (*http.Response, error) {
-		if requests.Load() == 1 {
-			return replicaResponse(http.StatusOK, createBucketFailingBody{}), nil
-		}
-		return replicaResponse(http.StatusOK, strings.NewReader("")), nil
-	})
-	bounds := createBucketFixtureBounds
-	bounds.Wait = time.Minute
-	err := rgwCreateBucketConverged(t.Context(), client, source, "/bucket", nil, bounds, nil)
-	if err == nil || requests.Load() != 1 {
-		t.Fatalf("%d PUTs, %v", requests.Load(), err)
-	}
-	for _, want := range []string{"response body read failed", "connection reset while reading the body", "status=running", "HTTP=200"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Fatalf("error lacks %q: %v", want, err)
-		}
-	}
-	for _, bad := range []string{"is not running", "did not reload placement"} {
-		if strings.Contains(err.Error(), bad) {
-			t.Fatalf("read failure relabelled %q: %v", bad, err)
-		}
+	for _, tc := range []struct {
+		name, want string
+		wait, read time.Duration
+		stalls     bool
+	}{
+		{name: "connection reset", want: "connection reset while reading the body", wait: time.Minute, read: time.Minute},
+		{name: "probe deadline", want: context.DeadlineExceeded.Error(), wait: time.Minute, read: 50 * time.Millisecond, stalls: true},
+		{name: "wait deadline", want: context.DeadlineExceeded.Error(), wait: 50 * time.Millisecond, read: time.Minute, stalls: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := createBucketSource(t, func(context.Context, int) (*container.State, error) { return liveSourceRunning(), nil })
+			var requests atomic.Int32
+			client := createBucketClient(&requests, func(r *http.Request) (*http.Response, error) {
+				if requests.Load() == 1 {
+					var body createBucketFailingBody
+					if tc.stalls {
+						body.until = r.Context()
+					}
+					return replicaResponse(http.StatusOK, body), nil
+				}
+				return replicaResponse(http.StatusOK, strings.NewReader("")), nil
+			})
+			bounds := createBucketFixtureBounds
+			bounds.Wait, bounds.Read = tc.wait, tc.read
+			err := rgwCreateBucketConverged(t.Context(), client, source, "/bucket", nil, bounds, nil)
+			if err == nil || requests.Load() != 1 {
+				t.Fatalf("%d PUTs, %v", requests.Load(), err)
+			}
+			for _, want := range []string{"response body read failed", tc.want, "status=running", "HTTP=200"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Fatalf("error lacks %q: %v", want, err)
+				}
+			}
+			for _, bad := range []string{"is not running", "did not reload placement"} {
+				if strings.Contains(err.Error(), bad) {
+					t.Fatalf("read failure relabelled %q: %v", bad, err)
+				}
+			}
+		})
 	}
 }

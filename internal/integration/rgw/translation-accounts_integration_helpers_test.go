@@ -73,6 +73,28 @@ func testRGWAccountRootSync(t *testing.T, opts ...testcontainers.ContainerCustom
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The cross-tenant pipe uses no account, so it also runs on a release that
+	// refuses accounts or account pipes.
+	if !t.Run("account root", func(t *testing.T) {
+		testRGWAccountRootUserSync(t, ctx, link, source, destination, sourceEndpoint, destinationEndpoint)
+	}) || !t.Run("cross-tenant system mode", func(t *testing.T) {
+		testRGWCrossTenantSystemSync(t, ctx, link, sourceEndpoint, destinationEndpoint)
+	}) {
+		return
+	}
+	if err := permission.Remove(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := permission.Apply(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// testRGWAccountRootUserSync replicates between two buckets of one account
+// through a user-mode pipe of its root user. A release without accounts, or
+// without such pipes, must refuse them before any change.
+func testRGWAccountRootUserSync(t *testing.T, ctx context.Context, link *multisite.Fixture, source, destination *ceph.Container, sourceEndpoint, destinationEndpoint string) {
+	t.Helper()
 	owned, err := account.Create(ctx, link.Source, account.Config{Name: "tc-sync-account"})
 	if accountCreationRefused(t, ctx, source, owned, err) {
 		return
@@ -113,6 +135,9 @@ func testRGWAccountRootSync(t *testing.T, opts ...testcontainers.ContainerCustom
 		refusal := harness.RequireCapabilityRefused(t, err, lacking, harness.CapabilityRGWAccountUserModePipe, "EPERM")
 		if !strings.HasPrefix(refusal.Target, "zone ") {
 			t.Fatalf("account user-mode pipe refusal names %q, want a zone", refusal.Target)
+		}
+		if err := selected.Remove(ctx); err != nil {
+			t.Fatal(err)
 		}
 		return
 	}
@@ -166,13 +191,6 @@ func testRGWAccountRootSync(t *testing.T, opts ...testcontainers.ContainerCustom
 		t.Fatal("account-root policy removal changed previous replica bytes")
 	}
 	t.Log("confirmed account-root canonical UID copied same-account buckets; native s3:ReplicateObject Deny blocked exact future key while normal S3 remained healthy, policy removal restored new bytes/checkpoint")
-	testRGWCrossTenantSystemSync(t, ctx, link, sourceEndpoint, destinationEndpoint)
-	if err := permission.Remove(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := permission.Apply(ctx); err != nil {
-		t.Fatal(err)
-	}
 }
 
 func rgwSyncUserClient(t *testing.T, user *rgw.User, endpoint, region string) harness.S3HTTPClient {
