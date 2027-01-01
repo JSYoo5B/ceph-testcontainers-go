@@ -270,7 +270,7 @@ func (s *state) start(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := checkModule(ctx, observer); err != nil {
+	if err := mgrimage.CheckDashboard(ctx, observer); err != nil {
 		return err
 	}
 	facts, err := ceph.FactsOf(s.cluster)
@@ -301,11 +301,6 @@ func (s *state) start(ctx context.Context) error {
 	}
 	_, err = s.endpoint(ctx, false)
 	return err
-}
-
-// checkModule refuses a manager image without a runnable dashboard module.
-func checkModule(ctx context.Context, observer *ceph.Observer) error {
-	return mgrimage.CheckDashboard(ctx, observer)
 }
 
 // hostListeners gives every current manager its own reserved host port on

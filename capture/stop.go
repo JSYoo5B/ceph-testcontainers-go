@@ -93,6 +93,9 @@ func (s *Session) finish(ctx context.Context) error {
 	return errors.Join(problems...)
 }
 
+// killTimeout bounds the wait for the helper's exit after SIGKILL.
+const killTimeout = 30 * time.Second
+
 // endCapture sends SIGTERM, waits for the grace, then kills the helper.
 func (s *Session) endCapture(ctx context.Context) error {
 	// A conflict means tcpdump ended on its own before the signal.
@@ -112,7 +115,7 @@ func (s *Session) endCapture(ctx context.Context) error {
 		return classifyDocker(ctx, fmt.Errorf("kill the capture helper: %w", err))
 	}
 	killed := err == nil
-	state, ok, err := s.waitEnd(ctx, 30*time.Second)
+	state, ok, err := s.waitEnd(ctx, killTimeout)
 	if err != nil {
 		return err
 	}

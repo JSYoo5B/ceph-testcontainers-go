@@ -3,6 +3,7 @@ package capture
 import (
 	"context"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/captureprobe"
 	"github.com/moby/moby/api/types/container"
 	"github.com/testcontainers/testcontainers-go"
 )
@@ -20,7 +21,7 @@ func StartWithoutNetRaw(ctx context.Context, target testcontainers.Container, re
 type withoutNetRaw struct{ *dockerBackend }
 
 func (withoutNetRaw) run(ctx context.Context, image, networkMode string, argv []string) (string, error) {
-	options := append(helperOptions(networkMode, argv), testcontainers.WithHostConfigModifier(func(host *container.HostConfig) {
+	options := append(captureprobe.HelperOptions(networkMode, argv), testcontainers.WithHostConfigModifier(func(host *container.HostConfig) {
 		host.CapAdd = nil
 	}))
 	helper, err := testcontainers.Run(ctx, image, options...)

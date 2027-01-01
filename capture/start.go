@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/captureprobe"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/imageexec"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/nshelper"
 	"github.com/containerd/errdefs"
@@ -154,7 +155,7 @@ func admitTarget(state nshelper.Target, network string) error {
 // The probe is removed with a fresh bounded context; when that fails, the
 // session keeps it for Stop.
 func (s *Session) preflight(ctx context.Context, id string) error {
-	result, probe, err := s.backend.probe(ctx, s.request.HelperImage, "container:"+id, probeArgv(s.request.Interface, s.request.Filter))
+	result, probe, err := s.backend.probe(ctx, s.request.HelperImage, "container:"+id, captureprobe.Argv(s.request.Interface, s.request.Filter, false))
 	s.probe = probe
 	removeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finishTimeout)
 	removeErr := s.removeProbe(removeCtx)
@@ -165,7 +166,7 @@ func (s *Session) preflight(ctx context.Context, id string) error {
 	if removeErr != nil {
 		return removeErr
 	}
-	report, err := parseProbe(result)
+	report, err := captureprobe.Parse(result)
 	if err != nil {
 		return err
 	}
@@ -305,7 +306,7 @@ func (s *Session) removeHelper(ctx context.Context) error {
 // classifyCaptureExit classifies tcpdump ending before readiness.
 func classifyCaptureExit(code int, stderr []byte) error {
 	text := strings.TrimSpace(string(stderr))
-	if permissionDenied(text) {
+	if captureprobe.PermissionDenied(text) {
 		return fmt.Errorf("%w: tcpdump exited with status %d: %s", ErrPermissionDenied, code, text)
 	}
 	return fmt.Errorf("%w: tcpdump exited with status %d before it was ready: %s", ErrFailed, code, text)
@@ -320,7 +321,7 @@ func classifyStartError(ctx context.Context, label string, err error) error {
 		return classifyDocker(ctx, fmt.Errorf("%s: %w", label, err))
 	case imageexec.MissingExecutable(err):
 		return fmt.Errorf("%s: %w: %w", label, ErrImageUnsupported, err)
-	case permissionDenied(text):
+	case captureprobe.PermissionDenied(text):
 		return fmt.Errorf("%s: %w: %w", label, ErrPermissionDenied, err)
 	}
 	return classifyDocker(ctx, fmt.Errorf("%s: %w", label, err))

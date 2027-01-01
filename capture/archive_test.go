@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/captureprobe"
 )
 
 func TestCaptureFileUsesWholeRetrievedIdentityAndPreservesSource(t *testing.T) {
@@ -148,7 +150,7 @@ type interleavedProbe struct {
 	duringProbe func()
 }
 
-func (b interleavedProbe) probe(ctx context.Context, image, network string, argv []string) (probeResult, string, error) {
+func (b interleavedProbe) probe(ctx context.Context, image, network string, argv []string) (captureprobe.Result, string, error) {
 	b.duringProbe()
 	return b.fakeBackend.probe(ctx, image, network, argv)
 }
