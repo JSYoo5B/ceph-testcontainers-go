@@ -57,12 +57,16 @@ func TestCephFSShortWindowRejectsTheOrdinaryReconnectTimeout(t *testing.T) {
 	}
 }
 
-// refusalFailure reports a failed requirement as a panic, so that a control
-// can show that it fails.
+// refusalFailure reports a failed requirement as a requirementFailed panic,
+// so that a control can tell it from a crash of the requirement.
 type refusalFailure struct{ testing.TB }
 
-func (refusalFailure) Helper()                           {}
-func (refusalFailure) Fatalf(format string, args ...any) { panic(fmt.Sprintf(format, args...)) }
+type requirementFailed string
+
+func (refusalFailure) Helper() {}
+func (refusalFailure) Fatalf(format string, args ...any) {
+	panic(requirementFailed(fmt.Sprintf(format, args...)))
+}
 
 func TestRefusalRequirementsRejectOtherErrors(t *testing.T) {
 	refused := func(text string) error {
@@ -91,8 +95,12 @@ func TestRefusalRequirementsRejectOtherErrors(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			defer func() {
-				if recover() == nil {
+				switch failure := recover().(type) {
+				case requirementFailed:
+				case nil:
 					t.Fatalf("accepted %v", test.err)
+				default:
+					panic(failure)
 				}
 			}()
 			test.require(refusalFailure{}, test.err)
