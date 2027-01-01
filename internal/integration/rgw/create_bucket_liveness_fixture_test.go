@@ -285,3 +285,50 @@ func TestRGWCreateBucketBodyReadFailureIsTerminalNotReplayed(t *testing.T) {
 		})
 	}
 }
+
+// The PUT that the end of the wait cut off is reported with its source, and so
+// is the failure before it. An answer that arrives after the wait is no success.
+func TestRGWCreateBucketKeepsTheAttemptThatTheWaitCutOff(t *testing.T) {
+	source := createBucketSource(t, func(context.Context, int) (*container.State, error) { return liveSourceRunning(), nil })
+	for _, tc := range []struct {
+		name   string
+		answer func(n int32, r *http.Request) (*http.Response, error)
+		want   []string
+		puts   int32
+	}{
+		{name: "first PUT", puts: 1, want: []string{"err=", context.DeadlineExceeded.Error(), "status=running"},
+			answer: func(_ int32, r *http.Request) (*http.Response, error) {
+				<-r.Context().Done()
+				return nil, r.Context().Err()
+			}},
+		{name: "after a refused PUT", puts: 2, want: []string{"before it", "connection refused", context.DeadlineExceeded.Error(), "status=running"},
+			answer: func(n int32, r *http.Request) (*http.Response, error) {
+				if n == 1 {
+					return nil, errors.New("connection refused")
+				}
+				<-r.Context().Done()
+				return nil, r.Context().Err()
+			}},
+		{name: "late success", puts: 1, want: []string{"HTTP=200", "status=running"},
+			answer: func(_ int32, r *http.Request) (*http.Response, error) {
+				<-r.Context().Done()
+				return replicaResponse(http.StatusOK, strings.NewReader("")), nil
+			}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var requests atomic.Int32
+			client := createBucketClient(&requests, func(r *http.Request) (*http.Response, error) { return tc.answer(requests.Load(), r) })
+			bounds := createBucketFixtureBounds
+			bounds.Wait, bounds.Read, bounds.Interval = 200*time.Millisecond, time.Minute, time.Millisecond
+			err := rgwCreateBucketConverged(t.Context(), client, source, "/bucket", nil, bounds, nil)
+			if err == nil || requests.Load() != tc.puts {
+				t.Fatalf("%d PUTs, %v", requests.Load(), err)
+			}
+			for _, want := range append(tc.want, "did not reload placement") {
+				if !strings.Contains(err.Error(), want) {
+					t.Fatalf("error lacks %q: %v", want, err)
+				}
+			}
+		})
+	}
+}
