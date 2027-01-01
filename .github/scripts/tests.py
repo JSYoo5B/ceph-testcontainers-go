@@ -192,8 +192,8 @@ def select_changed(paths, tests):
 
 
 def changed_paths(base):
-    return subprocess.run(["git", "diff", "--name-only", "--no-renames", base + "...HEAD"], cwd=ROOT,
-                          check=True, capture_output=True, text=True).stdout.split("\n")[:-1]
+    return subprocess.run(["git", "diff", "-z", "--name-only", "--no-renames", base + "...HEAD"], cwd=ROOT,
+                          check=True, capture_output=True, text=True).stdout.split("\0")[:-1]
 
 
 # --- The jobs --------------------------------------------------------------

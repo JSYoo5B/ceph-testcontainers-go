@@ -78,6 +78,21 @@ class Selection(unittest.TestCase):
         nowhere = tests.INTEGRATION + "/rgw/scripts/nothing_embeds_this.py"
         self.assertLessEqual(self.changed(tests.INTEGRATION + "/rgw/nothing_starts_with_this_helpers_test.go"), self.changed(nowhere))
 
+    def test_a_changed_path_is_the_name_of_the_file(self):
+        name = "rgw/테스트.go"
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(tests, "ROOT", Path(directory)):
+            def git(*arguments):
+                subprocess.run(["git", "-c", "user.name=test", "-c", "user.email=test@example.com", *arguments],
+                               cwd=directory, check=True)
+            git("init", "-q")
+            git("config", "core.quotePath", "true")
+            git("commit", "-q", "--allow-empty", "--no-gpg-sign", "-m", "base")
+            (Path(directory) / name).parent.mkdir()
+            (Path(directory) / name).touch()
+            git("add", ".")
+            git("commit", "-q", "--no-gpg-sign", "-m", "change")
+            self.assertEqual(tests.changed_paths("HEAD^"), [name])
+
     def test_a_library_change_runs_its_area(self):
         for path, area in (("rgw/client.go", "rgw"), ("rbd/image.go", "rbd"), ("ceph/cluster.go", "cluster"),
                            ("go.mod", "cluster"), (tests.INTEGRATION + "/harness/rgw_gateway.go", "rgw"),

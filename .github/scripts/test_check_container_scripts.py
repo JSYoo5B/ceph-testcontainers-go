@@ -47,6 +47,26 @@ class ContainerScripts(unittest.TestCase):
                     lines = [line for line in result.stdout.splitlines() if "/%s: " % name in line]
                     self.assertTrue(any(reason in line for line in lines), textwrap.shorten(str(lines) + result.stderr, 2000))
 
+    def test_the_scan_finds_every_program_of_the_repository(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            script = root / ".github/scripts" / SCRIPT.name
+            programs = ("internal/netem/테스트.py", "internal/netem/two words.py", "ceph/internal/scripts/테스트.sh")
+            for name in programs:
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("#!/bin/sh\nrm $1\n" if path.suffix == ".sh" else "if (n := 1): pass\n", encoding="utf-8")
+            script.parent.mkdir(parents=True)
+            shutil.copy(SCRIPT, script)
+            subprocess.run(["git", "init", "-q", directory], check=True)
+            subprocess.run(["git", "-C", directory, "config", "core.quotePath", "true"], check=True)
+            subprocess.run(["git", "-C", directory, "add", "."], check=True)
+            result = subprocess.run(["pipx", "run", str(script)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        for name in programs:
+            with self.subTest(name):
+                self.assertIn(name, result.stdout)
+
     def test_programs_for_the_oldest_or_the_declared_version_pass(self):
         result = self.check(ACCEPTED)
         self.assertEqual((result.returncode, result.stdout), (0, "2 Python and 1 shell programs pass\n"), result.stderr)

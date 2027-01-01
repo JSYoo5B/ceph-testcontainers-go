@@ -113,9 +113,10 @@ def check_python(paths):
 
 
 def container_programs():
-    listed = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard", "--", "*.py",
+    # With -z, git does not quote a name with other than ASCII characters.
+    listed = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.py",
                              "ceph/internal/scripts/*.sh"], cwd=ROOT, check=True, capture_output=True, text=True).stdout
-    return [ROOT / name for name in listed.splitlines() if not name.startswith(HOST) and (ROOT / name).is_file()]
+    return [ROOT / name for name in listed.split("\0")[:-1] if not name.startswith(HOST) and (ROOT / name).is_file()]
 
 
 def main(arguments):
