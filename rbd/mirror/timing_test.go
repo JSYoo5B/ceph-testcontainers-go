@@ -10,6 +10,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/qualified"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
@@ -73,22 +74,24 @@ func TestTimingProfileModeAndCommandScope(t *testing.T) {
 	}
 }
 func TestTimingProfileRequiresActualQualifiedVersionAndEffectiveReadback(t *testing.T) {
-	for _, test := range []struct {
+	accepted := "ceph version " + qualified.JournalPolling.Accepted[0] + " (abcdef) release (stable)"
+	type testCase struct {
 		name, version, effective string
 		valid, qualified         bool
-	}{
-		{"qualified", "ceph version 20.2.4 (abcdef) tentacle (stable)", `{"rbd_mirror_journal_poll_age":"1"}`, true, true},
-		{"qualified later patch", "ceph version 20.2.5 (abcdef) tentacle (stable)", `{"rbd_mirror_journal_poll_age":"1"}`, true, true},
-		{"19.2.7", "ceph version 19.2.7 (abcdef) tentacle (stable)", `{"rbd_mirror_journal_poll_age":"1"}`, true, true},
-		{"21.2.1", "ceph version 21.2.1 (abcdef) tentacle (stable)", `{"rbd_mirror_journal_poll_age":"1"}`, true, true},
+	}
+	cases := []testCase{
 		{"Quincy", "ceph version 17.2.8 (abcdef) quincy (stable)", `{"rbd_mirror_journal_poll_age":"1"}`, false, false},
 		{"unqualified", "ceph version 19.2.5 (abcdef) squid (stable)", `{"rbd_mirror_journal_poll_age":"1"}`, false, false},
 		{"unqualified earlier patch", "ceph version 20.2.3 (abcdef) tentacle (stable)", `{"rbd_mirror_journal_poll_age":"1"}`, false, false},
 		{"prefix", "ceph version 20.2.40 (abcdef) tentacle (stable)", `{"rbd_mirror_journal_poll_age":"1"}`, false, false},
-		{"suffix", "ceph version 20.2.5-1 (abcdef) tentacle (stable)", `{"rbd_mirror_journal_poll_age":"1"}`, false, false},
-		{"customizer override", "ceph version 20.2.4 (abcdef) tentacle (stable)", `{"rbd_mirror_journal_poll_age":"5"}`, false, true},
-		{"malformed", "ceph version 20.2.4 (abcdef) tentacle (stable)", `{"other":"1"}`, false, true},
-	} {
+		{"suffix", "ceph version " + qualified.JournalPolling.Accepted[0] + "-1 (abcdef) tentacle (stable)", `{"rbd_mirror_journal_poll_age":"1"}`, false, false},
+		{"customizer override", accepted, `{"rbd_mirror_journal_poll_age":"5"}`, false, true},
+		{"malformed", accepted, `{"other":"1"}`, false, true},
+	}
+	for _, release := range qualified.JournalPolling.Accepted {
+		cases = append(cases, testCase{release, "ceph version " + release + " (abcdef) release (stable)", `{"rbd_mirror_journal_poll_age":"1"}`, true, true})
+	}
+	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
 			d := &timingDaemon{version: test.version, effective: test.effective}
 			err := (TimingProfile{JournalPolling: true}).verify(t.Context(), d, "west")

@@ -9,10 +9,9 @@ import (
 )
 
 func ExampleTimingProfile() {
-	// The incremental sync profile is qualified only for Ceph 19.2.7, 20.2.4, 20.2.5 and 21.2.1
-	// gateways and refuses other releases, so this example names the official
-	// 20.2.5 image.
-	const image = "quay.io/ceph/ceph:v20.2.5"
+	// The profile refuses a radosgw patch it was not measured on. The daemon
+	// timing guide lists the accepted ones.
+	const image = "quay.io/ceph/ceph:v20.2.6"
 	ctx := context.Background()
 	source, err := ceph.Run(ctx, image)
 	if source != nil {

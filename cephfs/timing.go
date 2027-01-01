@@ -11,6 +11,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/fsbase"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/qualified"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/override"
 )
@@ -19,8 +20,9 @@ import (
 // nothing. It does not speed up clocks, I/O, failure detection or lease expiry.
 type TimingProfile struct {
 	// DirectoryPins reduces MDS upkeep ticks from five seconds to one for
-	// directory-pin setup on Ceph 19.2.5, 19.2.7, 20.2.4, 20.2.5 and 21.2.1. At least
-	// two healthy, owned active ranks are required. Other MDS upkeep also runs
+	// directory-pin setup. Only MDS patches measured for this profile are
+	// accepted; the daemon timing guide lists them. At least two healthy,
+	// owned active ranks are required. Other MDS upkeep also runs
 	// more often; do not use it to qualify session expiry, reconnect or
 	// failover behavior.
 	DirectoryPins bool
@@ -151,7 +153,7 @@ func checkTimingDaemon(ctx context.Context, cluster *ceph.Container, target stri
 	if err := json.Unmarshal(data, &version); err != nil || version.Version == "" {
 		return fmt.Errorf("could not identify the native version of %s", target)
 	}
-	if !directoryPinTimingRelease(version.Version) {
+	if !qualified.DirectoryPins.Accepts(version.Version) {
 		return &ceph.OperationError{Kind: ceph.ErrNotImplemented, Target: target, Version: version.Version, Op: "qualify directory-pin timing", Capability: "directory-pin timing qualification"}
 	}
 	value, err := readTimingInterval(ctx, cluster, target)
@@ -162,16 +164,6 @@ func checkTimingDaemon(ctx context.Context, cluster *ceph.Container, target stri
 		return servicehook.Invalid(fmt.Errorf("directory-pin timing requires %s's effective mds_tick_interval to be five seconds", target))
 	}
 	return nil
-}
-
-// directoryPinTimingRelease reports whether the directory-pin profile is
-// qualified for an MDS of release.
-func directoryPinTimingRelease(release string) bool {
-	switch release {
-	case "19.2.5", "19.2.7", "20.2.4", "20.2.5", "21.2.1":
-		return true
-	}
-	return false
 }
 
 func readTimingInterval(ctx context.Context, cluster *ceph.Container, target string) (float64, error) {
