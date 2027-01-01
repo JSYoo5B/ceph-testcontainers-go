@@ -1,7 +1,10 @@
 package finalize
 
 import (
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -82,6 +85,59 @@ func TestVerificationLogReadFollowsKeyBlocksOnUnkeptLines(t *testing.T) {
 	want := []string{evidence.PrivateKeyMarker, evidence.PrivateKeyMarker, daemonLogLine("cluster", "ERR", "after the key")}
 	if lines != 7 || !slices.Equal(got, want) {
 		t.Fatalf("%d lines, events %q, want %q", lines, got, want)
+	}
+}
+
+// A log file that cannot be written leaves its error in the manifest, next to
+// the written report, and an incomplete archive.
+func TestFinalizationRecordsAFailedLogLinesWrite(t *testing.T) {
+	fx, vfx := verifyFinalization(t, Config{Archive: true})
+	if _, err := fx.Verify(t.Context(), VerificationConfig{Name: "logs", ArchiveLogs: true}); err != nil {
+		t.Fatal(err)
+	}
+	vfx.line("osd1", 2*time.Minute, daemonLogLine("cluster", "ERR", "osd.1 failed"))
+	const logs = "verification-1-logs-logs.jsonl"
+	write := fx.writeFile
+	fx.writeFile = func(path string, data []byte) error {
+		if filepath.Base(path) == "verification-1-logs.json" {
+			// A directory in the way of the lines that follow the report.
+			if err := os.Mkdir(filepath.Join(filepath.Dir(path), logs), 0o700); err != nil {
+				return err
+			}
+		}
+		return write(path, data)
+	}
+	fx.run()
+	m := readManifest(t, fx.archives(t)[0])
+	last := m.Files[len(m.Files)-1]
+	if last.Name != logs || last.Error == "" || last.Bytes != 0 || m.Files[len(m.Files)-2].Error != "" || m.Archive.Complete {
+		t.Fatalf("files %+v, archive %+v", m.Files, m.Archive)
+	}
+}
+
+// failingWriter takes room bytes and then refuses the rest, as a full disk.
+type failingWriter struct{ room int }
+
+var errDiskFull = errors.New("no space left on device")
+
+func (w *failingWriter) Write(data []byte) (int, error) {
+	n := min(len(data), w.room)
+	w.room -= n
+	if n < len(data) {
+		return n, errDiskFull
+	}
+	return n, nil
+}
+
+// A write that fails between two flushes, or only at the last one, is an
+// error.
+func TestEncodeLogLinesReportsALateWriteFailure(t *testing.T) {
+	line := verificationLogLine{Source: "osd.0", Stream: "stderr", Text: strings.Repeat("y", 1000)}
+	for _, count := range []int{1, 500} {
+		lines := slices.Repeat([]verificationLogLine{line}, count)
+		if _, err := encodeLogLines(&failingWriter{room: 100}, lines); !errors.Is(err, errDiskFull) {
+			t.Errorf("%d lines: err = %v", count, err)
+		}
 	}
 }
 

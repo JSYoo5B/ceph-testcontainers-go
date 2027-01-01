@@ -1,7 +1,7 @@
 package finalize
 
 import (
-	"bytes"
+	"bufio"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -806,24 +806,50 @@ func (f *Finalization) writeReport(directory, name string, report any) finalizat
 // per line, in the order received.
 func (f *Finalization) writeLogLines(directory, name string, lines []verificationLogLine) finalizationFile {
 	file := finalizationFile{Name: name}
-	var data bytes.Buffer
-	encoder := json.NewEncoder(&data)
-	encoder.SetEscapeHTML(false)
-	var err error
-	for _, line := range lines {
-		if err = encoder.Encode(line); err != nil {
-			break
-		}
-	}
-	if err == nil {
-		err = f.writeFile(filepath.Join(directory, name), data.Bytes())
-	}
+	written, err := createLogLines(filepath.Join(directory, name), lines)
 	if err != nil {
 		file.Error = f.redact(err.Error())
 		return file
 	}
-	file.Bytes = data.Len()
+	file.Bytes = written
 	return file
+}
+
+// createLogLines encodes lines straight into the file at path, so that the
+// encoded lines are never in memory together, and returns the file's size.
+func createLogLines(path string, lines []verificationLogLine) (written int, err error) {
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { err = errors.Join(err, file.Close()) }()
+	return encodeLogLines(file, lines)
+}
+
+// encodeLogLines writes lines to w through a small buffer and returns the
+// number of bytes encoded.
+func encodeLogLines(w io.Writer, lines []verificationLogLine) (int, error) {
+	buffered := bufio.NewWriterSize(w, 64<<10)
+	counted := &countingWriter{w: buffered}
+	encoder := json.NewEncoder(counted)
+	encoder.SetEscapeHTML(false)
+	for _, line := range lines {
+		if err := encoder.Encode(line); err != nil {
+			return counted.n, err
+		}
+	}
+	return counted.n, buffered.Flush()
+}
+
+type countingWriter struct {
+	w io.Writer
+	n int
+}
+
+func (c *countingWriter) Write(data []byte) (int, error) {
+	n, err := c.w.Write(data)
+	c.n += n
+	return n, err
 }
 
 // writeManifest replaces manifest.json through a rename, so that a reader
