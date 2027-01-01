@@ -128,10 +128,12 @@ func fsMust(t *testing.T, ctx context.Context, ctr testcontainers.Container, scr
 }
 
 // startContainer starts an idle container of img with opts and registers
-// its Terminate.
+// its Terminate. Its main process runs under Docker's init, so Terminate
+// does not wait for the stop timeout. An option that replaces the
+// entrypoint keeps init and must replace the command as well.
 func startContainer(t *testing.T, ctx context.Context, img string, opts ...testcontainers.ContainerCustomizer) testcontainers.Container {
 	t.Helper()
-	ctr, err := testcontainers.Run(ctx, img, append([]testcontainers.ContainerCustomizer{testcontainers.WithEntrypoint("sleep", "infinity")}, opts...)...)
+	ctr, err := testcontainers.Run(ctx, img, append([]testcontainers.ContainerCustomizer{ceph.WithIdleEntrypoint()}, opts...)...)
 	testcontainers.CleanupContainer(t, ctr)
 	if err != nil {
 		t.Fatal(err)
@@ -378,11 +380,12 @@ mke2fs -q -t ext4 -d /seed -E root_owner=1000:1000 /dev/xvdb </dev/null; sync; s
 // container until the returned function releases it: every map, mount and
 // release then waits for it. The function may be called more than once;
 // defer it, so that a skip or a failure releases the lock before the
-// registered Terminate of the fixture runs.
+// registered Terminate of the fixture runs. Init forwards the stop signal to
+// flock, and the kernel drops the lock with the container's last process.
 func holdEngineLock(t *testing.T, ctx context.Context) func() {
 	t.Helper()
 	holder := startContainer(t, ctx, fsConsumerImage,
-		testcontainers.WithEntrypoint("flock", "/state/lock", "sleep", "infinity"),
+		testcontainers.WithEntrypoint("flock", "/state/lock", "sleep", "infinity"), testcontainers.WithCmd(),
 		testcontainers.WithHostConfigModifier(func(h *container.HostConfig) {
 			h.Privileged = true
 			h.Binds = append(h.Binds, "/run/ctg-kernel-clients/state:/state")
