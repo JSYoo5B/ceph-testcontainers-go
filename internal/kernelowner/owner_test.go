@@ -3,6 +3,7 @@ package kernelowner
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -79,25 +80,62 @@ func (e engine) record(t *testing.T, id, phase, recordBoot string, native map[st
 	write(t, filepath.Join(e.root, "state/records", id+".json"), string(data))
 }
 
-func (e engine) run(t *testing.T, args ...string) map[string]any {
+// python prepares an isolated Python process on the fake engine.
+func (e engine) python(ctx context.Context, t *testing.T, program string, args ...string) *exec.Cmd {
 	t.Helper()
 	python, err := exec.LookPath("python3")
 	if err != nil {
 		t.Skip("python3 is not available")
 	}
-	cmd := exec.Command(python, append([]string{"-I", "-c", script}, args...)...)
+	cmd := exec.CommandContext(ctx, python, append([]string{"-I", "-c", program}, args...)...)
 	cmd.Env = append(os.Environ(), "CTG_KERNEL_ROOT="+e.root, "CTG_KERNEL_PROC="+e.proc, "CTG_KERNEL_SYS="+e.sys, "CTG_KERNEL_DEV="+e.dev)
+	return cmd
+}
+
+// try runs one command of owner.py and returns its reply, or its failure
+// with what it printed.
+func (e engine) try(t *testing.T, args ...string) (map[string]any, error) {
+	t.Helper()
+	cmd := e.python(t.Context(), t, script, args...)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("owner.py %v: %v\n%s%s", args, err, out, stderr.String())
+		return nil, fmt.Errorf("owner.py %v: %w\n%s%s", args, err, out, stderr.String())
 	}
 	var reply map[string]any
 	if err := json.Unmarshal(out, &reply); err != nil {
-		t.Fatalf("owner.py %v: %v\n%s", args, err, out)
+		return nil, fmt.Errorf("owner.py %v: %w\n%s", args, err, out)
+	}
+	return reply, nil
+}
+
+// run is try for a command that must reply.
+func (e engine) run(t *testing.T, args ...string) map[string]any {
+	t.Helper()
+	reply, err := e.try(t, args...)
+	if err != nil {
+		t.Fatal(err)
 	}
 	return reply
+}
+
+// exercise loads owner.py without running its main, runs code in the same
+// namespace with args in sys.argv[1:], and returns what it printed.
+func (e engine) exercise(t *testing.T, code string, args ...string) string {
+	t.Helper()
+	const load = `import sys
+__name__ = "owner"
+exec(sys.argv.pop(1))
+exec(sys.argv.pop(1))
+`
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	out, err := e.python(ctx, t, load, append([]string{script, code}, args...)...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("exercise owner.py: %v\n%s", err, out)
+	}
+	return string(out)
 }
 
 func verdicts(t *testing.T, reply map[string]any) map[string]map[string]any {
@@ -285,15 +323,8 @@ func TestUmountKeepsUnreadableRecord(t *testing.T) {
 // it names a path.
 func TestRefusesInvalidRecordID(t *testing.T) {
 	e := newEngine(t)
-	python, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("python3 is not available")
-	}
-	cmd := exec.Command(python, "-I", "-c", script, "leased", "../../etc")
-	cmd.Env = append(os.Environ(), "CTG_KERNEL_ROOT="+e.root, "CTG_KERNEL_PROC="+e.proc, "CTG_KERNEL_SYS="+e.sys, "CTG_KERNEL_DEV="+e.dev)
-	out, _ := cmd.Output()
-	if !strings.Contains(string(out), `"refused"`) {
-		t.Fatalf("leased with a path as its ID: %s", out)
+	if reply, err := e.try(t, "leased", "../../etc"); err != nil || reply["status"] != "refused" || reply["kind"] != "invalid" {
+		t.Fatalf("leased with a path as its ID: %v, %v", reply, err)
 	}
 }
 
@@ -380,12 +411,7 @@ func TestStalledPointRemovalIsBounded(t *testing.T) {
 func TestPointRemovalDoesNotKeepLock(t *testing.T) {
 	e, _ := unusedPoint(t)
 	stallPointRemoval(t, e)
-	python, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("python3 is not available")
-	}
-	cmd := exec.Command(python, "-I", "-c", script, "recover", "5")
-	cmd.Env = append(os.Environ(), "CTG_KERNEL_ROOT="+e.root, "CTG_KERNEL_PROC="+e.proc, "CTG_KERNEL_SYS="+e.sys, "CTG_KERNEL_DEV="+e.dev)
+	cmd := e.python(t.Context(), t, script, "recover", "5")
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -440,11 +466,6 @@ func TestPointRemovalDoesNotKeepLock(t *testing.T) {
 // Hold a real flock until the first retry, then replace the path just
 // after the next open. The owner must hold the file visible to probes.
 func TestLeaseContendsWithProbeAndReopensReplacedPath(t *testing.T) {
-	e := newEngine(t)
-	python, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("python3 is not available")
-	}
 	const exercise = `
 rid = "11111111-1111-1111-1111-111111111111"
 os.makedirs(LEASES)
@@ -473,13 +494,7 @@ def check():
 signal.pause = check
 lease(rid)
 `
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, python, "-I", "-c", strings.Split(script, "if __name__ ==")[0]+exercise)
-	cmd.Env = append(os.Environ(), "CTG_KERNEL_ROOT="+e.root)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("lease: %v %s", err, out)
-	}
+	newEngine(t).exercise(t, exercise)
 }
 
 func TestReleaseBoundUsesRecordedSeconds(t *testing.T) {
