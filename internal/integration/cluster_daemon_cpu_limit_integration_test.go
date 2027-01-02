@@ -11,6 +11,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/expect"
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/preflight"
 	"github.com/JSYoo5B/ceph-testcontainers-go/fault"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusteraccess"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
@@ -78,6 +79,7 @@ func TestCPULimitRestoresAdmittedBaselines(t *testing.T) {
 		}
 	}
 
+	comparePreflight := harness.ObservePreflight(t, ctx, preflight.Images{Ceph: image}, preflight.CapabilityCPULimit)
 	roundTrip := func(name string, target testcontainers.Container, limit int64, baseline, limited, restored cpuLimitSettings, limitedQuota, baselineQuota time.Duration) {
 		t.Helper()
 		id := target.GetContainerID()
@@ -95,6 +97,7 @@ func TestCPULimitRestoresAdmittedBaselines(t *testing.T) {
 				}
 			})
 		}
+		comparePreflight(err)
 		if err != nil {
 			t.Fatalf("%s: apply: %v", name, err)
 		}

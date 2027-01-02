@@ -140,57 +140,115 @@ func (c *Container) CreatePool(ctx context.Context, config PoolConfig) (*Pool, e
 	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
 	defer cancel()
 	if c.settings.zones.stretch() {
-		status, err := c.stretchModeStatus(ctx)
-		if err != nil {
-			return nil, err
-		}
-		if !status.Enabled || status.Degraded || status.Recovering {
-			return nil, invalidRequest("creating pool %q requires healthy stretch mode", config.Name)
-		}
+		return c.createStretchPool(ctx, config)
 	}
+	return c.createOrdinaryPool(ctx, config)
+}
+
+// createOrdinaryPool creates a pool with its own CRUSH rule, and its own
+// profile when it is erasure-coded. The caller holds c.mu.
+func (c *Container) createOrdinaryPool(ctx context.Context, config PoolConfig) (*Pool, error) {
+	if err := c.checkPoolDomains(config); err != nil {
+		return nil, err
+	}
+	pool := &Pool{PoolConfig: config, CRUSHRule: replicatedPoolRule(config.Name), owner: c, ident: &poolIdentity{}}
+	if config.ErasureCode != nil {
+		pool.CRUSHRule = erasurePoolRule(config.Name)
+		pool.ErasureCodeProfile = pool.CRUSHRule
+	}
+	names := []poolResource{
+		{pool.Name, listPoolNames},
+		{pool.CRUSHRule, []string{"osd", "crush", "rule", "ls", "--format", "json"}},
+	}
+	if pool.ErasureCodeProfile != "" {
+		names = append(names, poolResource{pool.ErasureCodeProfile, []string{"osd", "erasure-code-profile", "ls", "--format", "json"}})
+	}
+	if err := c.checkPoolNamesFree(ctx, names...); err != nil {
+		return nil, err
+	}
+	if err := c.runPoolCommands(ctx, pool, ordinaryPoolCommands(pool)); err != nil {
+		return pool, err
+	}
+	return pool, c.bindCreatedPool(ctx, pool)
+}
+
+// createStretchPool creates a pool on the shared stretch rule while stretch
+// mode is healthy. Ceph sets the size and min_size. The caller holds c.mu.
+func (c *Container) createStretchPool(ctx context.Context, config PoolConfig) (*Pool, error) {
+	status, err := c.stretchModeStatus(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !status.Enabled || status.Degraded || status.Recovering {
+		return nil, invalidRequest("creating pool %q requires healthy stretch mode", config.Name)
+	}
+	if err := c.checkPoolDomains(config); err != nil {
+		return nil, err
+	}
+	pool := &Pool{PoolConfig: config, CRUSHRule: stretchRuleName, owner: c, ident: &poolIdentity{}}
+	if err := c.checkPoolNamesFree(ctx, poolResource{pool.Name, listPoolNames}); err != nil {
+		return nil, err
+	}
+	if err := c.createBoundStretchPool(ctx, pool); err != nil {
+		return pool, err
+	}
+	return pool, c.runPoolCommands(ctx, pool, finalPoolCommands(config))
+}
+
+// checkPoolDomains requires enough owned failure domains for every replica or
+// shard. The caller holds c.mu.
+func (c *Container) checkPoolDomains(config PoolConfig) error {
 	domains := c.fleet.osdHandles.placementDomains(config)
 	needed := config.Replicas
 	if config.ErasureCode != nil {
 		needed = config.ErasureCode.K + config.ErasureCode.M
 	}
 	if domains < needed {
-		return nil, invalid(fmt.Errorf("pool %q needs %d distinct %s domains in root %q with device class %q; cluster owns %d", config.Name, needed, config.FailureDomain, config.CRUSHRoot, config.DeviceClass, domains))
+		return invalid(fmt.Errorf("pool %q needs %d distinct %s domains in root %q with device class %q; cluster owns %d", config.Name, needed, config.FailureDomain, config.CRUSHRoot, config.DeviceClass, domains))
 	}
-	pool := &Pool{PoolConfig: config, CRUSHRule: "tc-" + config.Name + "-replicated", owner: c, ident: &poolIdentity{}}
-	if config.ErasureCode != nil {
-		pool.CRUSHRule = "tc-" + config.Name + "-ec"
-		pool.ErasureCodeProfile = pool.CRUSHRule
-	}
-	checks := []struct {
-		name string
-		args []string
-	}{
-		{pool.Name, []string{"osd", "pool", "ls", "--format", "json"}},
-		{pool.CRUSHRule, []string{"osd", "crush", "rule", "ls", "--format", "json"}},
-	}
-	if c.settings.zones.stretch() {
-		pool.CRUSHRule = stretchRuleName
-		checks = checks[:1]
-	}
-	if pool.ErasureCodeProfile != "" {
-		checks = append(checks, struct {
-			name string
-			args []string
-		}{pool.ErasureCodeProfile, []string{"osd", "erasure-code-profile", "ls", "--format", "json"}})
-	}
-	for _, check := range checks {
-		data, err := c.conn().ceph(ctx, check.args...)
+	return nil
+}
+
+// poolResource is a name that a pool creation takes, with the command that
+// lists the names in use.
+type poolResource struct {
+	name string
+	list []string
+}
+
+var listPoolNames = []string{"osd", "pool", "ls", "--format", "json"}
+
+// checkPoolNamesFree refuses a name that Ceph already uses.
+func (c *Container) checkPoolNamesFree(ctx context.Context, resources ...poolResource) error {
+	for _, resource := range resources {
+		data, err := c.conn().ceph(ctx, resource.list...)
 		if err != nil {
-			return nil, fmt.Errorf("check existing pool resources: %w", err)
+			return fmt.Errorf("check existing pool resources: %w", err)
 		}
 		var names []string
 		if err := json.Unmarshal(data, &names); err != nil {
-			return nil, fmt.Errorf("decode pool resource names: %w", err)
+			return fmt.Errorf("decode pool resource names: %w", err)
 		}
-		if slices.Contains(names, check.name) {
-			return nil, invalid(fmt.Errorf("pool resource %q already exists", check.name))
+		if slices.Contains(names, resource.name) {
+			return invalid(fmt.Errorf("pool resource %q already exists", resource.name))
 		}
 	}
+	return nil
+}
+
+func (c *Container) runPoolCommands(ctx context.Context, pool *Pool, commands [][]string) error {
+	for _, args := range commands {
+		if _, err := c.conn().ceph(ctx, args...); err != nil {
+			return fmt.Errorf("create pool %q: %w", pool.Name, err)
+		}
+	}
+	return nil
+}
+
+// ordinaryPoolCommands lists the commands that create pool outside stretch
+// mode, in order.
+func ordinaryPoolCommands(pool *Pool) [][]string {
+	config := pool.PoolConfig
 	pg := strconv.Itoa(config.PGNum)
 	var commands [][]string
 	if ec := config.ErasureCode; ec != nil {
@@ -208,52 +266,49 @@ func (c *Container) CreatePool(ctx context.Context, config PoolConfig) (*Pool, e
 		if ec.AllowOverwrites {
 			commands = append(commands, []string{"osd", "pool", "set", pool.Name, "allow_ec_overwrites", "true"})
 		}
-	} else if c.settings.zones.stretch() {
-		if err := c.createStretchPool(ctx, pool, pg); err != nil {
-			return pool, err
-		}
 	} else {
-		rule := replicatedCRUSHRuleCommand(config.placement(), pool.CRUSHRule)
-		commands = append(commands,
-			rule,
-			[]string{"osd", "pool", "create", pool.Name, pg, pg, "replicated", pool.CRUSHRule, "--autoscale-mode=off"},
-		)
 		size := []string{"osd", "pool", "set", pool.Name, "size", strconv.Itoa(config.Replicas)}
 		if config.Replicas == 1 {
 			// mon_allow_pool_size_one is enabled only in this disposable fixture.
 			size = append(size, "--yes-i-really-mean-it")
 		}
-		commands = append(commands, size)
+		commands = append(commands,
+			replicatedCRUSHRuleCommand(config.placement(), pool.CRUSHRule),
+			createReplicatedPoolCommand(pool),
+			size,
+		)
 	}
-	if !c.settings.zones.stretch() {
-		commands = append(commands, []string{"osd", "pool", "set", pool.Name, "min_size", strconv.Itoa(config.MinSize)})
-	}
-	if config.NoHashPSPool {
-		commands = append(commands, []string{"osd", "pool", "set", pool.Name, "hashpspool", "false", "--yes-i-really-mean-it"})
-	}
-	if config.Application != "" {
-		commands = append(commands, []string{"osd", "pool", "application", "enable", pool.Name, config.Application})
-	}
-	for _, args := range commands {
-		if _, err := c.conn().ceph(ctx, args...); err != nil {
-			return pool, fmt.Errorf("create pool %q: %w", pool.Name, err)
-		}
-	}
-	if pool.ident.bound {
-		return pool, nil
-	}
-	return pool, c.bindCreatedPool(ctx, pool)
+	commands = append(commands, []string{"osd", "pool", "set", pool.Name, "min_size", strconv.Itoa(config.MinSize)})
+	return append(commands, finalPoolCommands(config)...)
 }
 
-// Share the creation handle's identity before dispatch. A lost reply or a
-// failed ID read can then be settled by the handle's first successful use.
+func createReplicatedPoolCommand(pool *Pool) []string {
+	pg := strconv.Itoa(pool.PGNum)
+	return []string{"osd", "pool", "create", pool.Name, pg, pg, "replicated", pool.CRUSHRule, "--autoscale-mode=off"}
+}
+
+// finalPoolCommands lists the last steps of every pool creation.
+func finalPoolCommands(config PoolConfig) [][]string {
+	var commands [][]string
+	if config.NoHashPSPool {
+		commands = append(commands, []string{"osd", "pool", "set", config.Name, "hashpspool", "false", "--yes-i-really-mean-it"})
+	}
+	if config.Application != "" {
+		commands = append(commands, []string{"osd", "pool", "application", "enable", config.Name, config.Application})
+	}
+	return commands
+}
+
+// createBoundStretchPool creates the native pool and binds pool to its ID. It
+// shares the handle's identity before dispatch: a lost reply or a failed ID read
+// can then be settled by the handle's first successful use.
 // The caller holds c.mu and has checked that the name is free.
-func (c *Container) createStretchPool(ctx context.Context, pool *Pool, pg string) error {
+func (c *Container) createBoundStretchPool(ctx context.Context, pool *Pool) error {
 	if c.stretchPools == nil {
 		c.stretchPools = make(stretchPoolOwners)
 	}
 	c.stretchPools[pool.Name] = pool.ident
-	_, err := c.conn().ceph(ctx, "osd", "pool", "create", pool.Name, pg, pg, "replicated", pool.CRUSHRule, "--autoscale-mode=off")
+	_, err := c.conn().ceph(ctx, createReplicatedPoolCommand(pool)...)
 	if err != nil {
 		var failure *NativeFailure
 		if errors.As(err, &failure) || errors.Is(err, ErrImageCapability) || errors.Is(err, ErrInvalidRequest) {

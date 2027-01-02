@@ -155,16 +155,10 @@ func (c *Container) AddOSD(ctx context.Context, configs ...OSDOptions) (*OSDCont
 	if plan.imageSet {
 		image = plan.image
 	}
-	if err := c.lockTopology(ctx); err != nil {
+	if err := c.lockTopologyStep(ctx); err != nil {
 		return nil, err
 	}
 	defer c.mu.Unlock()
-	if c.closed {
-		return nil, errClusterTerminated
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
 	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
 	defer cancel()
 	if err := c.settings.checkOSDFileCapacity(image, c.staticFacts().CephVersion); err != nil {
@@ -416,25 +410,15 @@ func (om osdMap) assignDeviceClass(ctx context.Context, osd *OSDContainer) error
 
 // removeOSD implements OSDContainer.Remove, which documents the behavior. The caller
 // checks the handle under the topology lock.
-func (c *Container) removeOSD(ctx context.Context, handle *OSDContainer) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if err := c.lockTopology(ctx); err != nil {
+func (c *Container) removeOSD(ctx context.Context, osd *OSDContainer) error {
+	if err := c.lockTopologyStep(ctx); err != nil {
 		return err
 	}
 	defer c.mu.Unlock()
-	if c.closed {
-		return errClusterTerminated
-	}
-	if err := ctx.Err(); err != nil {
+	id := osd.ID
+	if err := c.fleet.osdHandles.current(osd); err != nil {
 		return err
 	}
-	id := handle.ID
-	if err := c.fleet.osdHandles.current(handle); err != nil {
-		return err
-	}
-	osd := handle
 	if osd.releasing {
 		return invalidRequest("osd.%d is being released; retry OSDContainer.Release", id)
 	}
@@ -443,9 +427,6 @@ func (c *Container) removeOSD(ctx context.Context, handle *OSDContainer) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
 	defer cancel()
-	if err := ctx.Err(); err != nil {
-		return err
-	}
 	name := fmt.Sprintf("osd.%d", id)
 	if err := c.osdFleet().checkOSDRemovable(ctx, osd); err != nil {
 		return err
@@ -748,25 +729,4 @@ func (f osdFleet) startOSDs(ctx context.Context, launches []osdLaunch) error {
 		return fmt.Errorf("start ceph osd.%d: %w", skipped.osd.ID, context.Cause(ctx))
 	}
 	return errors.Join(errs...)
-}
-
-// With the fixture annex, native mClock calibration exhausted a 426 MiB
-// file and completed at 427 MiB. The probe used whole MiB. It does not
-// predict capacity under caller tuning or a different OSD binary.
-func (o options) checkOSDFileCapacity(image, version string) error {
-	if version != "17.2.8" || image != o.essentialImage || o.objectStore() != OSDBlueStore || o.osdStorageSet&osdStorageBlockSize == 0 || o.osdBenchmark != OSDBenchmarkNative || o.blockSize > 426<<20 {
-		return nil
-	}
-	// The numeric ID is assigned only after admission. An instance-specific
-	// override can therefore put the OSD outside the measured configuration.
-	for _, section := range o.userConfig {
-		if section.name == "global" || section.name == "osd" || strings.HasPrefix(section.name, "osd.") {
-			for _, entry := range section.entries {
-				if entry.key == "bluestore_rocksdb_options" || entry.key == "bluestore_rocksdb_options_annex" {
-					return nil
-				}
-			}
-		}
-	}
-	return &OperationError{Kind: ErrUnsupported, Op: "prepare OSD", Target: "BlueStore block file", Version: version, Capability: fmt.Sprintf("native mClock startup benchmark on %d bytes (426 MiB failed, 427 MiB started)", o.blockSize)}
 }

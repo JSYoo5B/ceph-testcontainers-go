@@ -119,13 +119,10 @@ func (c *Container) exhaustFilesystem(ctx context.Context, target string, fill F
 	if fill.MaxBytes > limit && fill.MaxBytes-limit > 64<<10 {
 		return nil, invalidRequest("fill budget exceeds filesystem ceiling plus 64 KiB")
 	}
-	if err := c.lockTopology(ctx); err != nil {
+	if err := c.lockTopologyStep(ctx); err != nil {
 		return nil, err
 	}
 	defer c.mu.Unlock()
-	if c.closed {
-		return nil, errClusterTerminated
-	}
 	if expected == nil || !expected.ownedBy(c) {
 		return nil, invalidRequest("daemon handle is stale or unavailable")
 	}

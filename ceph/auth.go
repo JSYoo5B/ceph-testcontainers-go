@@ -169,13 +169,10 @@ func (c *Container) CreateClient(ctx context.Context, name string, caps ClientCa
 	if err != nil {
 		return nil, err
 	}
-	if err := c.lockTopology(ctx); err != nil {
+	if err := c.lockTopologyStep(ctx); err != nil {
 		return nil, err
 	}
 	defer c.mu.Unlock()
-	if c.closed {
-		return nil, errClusterTerminated
-	}
 	control, err := c.conn().controlContainer(ctx)
 	if err != nil {
 		return nil, err

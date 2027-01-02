@@ -469,7 +469,7 @@ func TestOSDDeviceClaimReleaseOrderAgainstContainerRemoval(t *testing.T) {
 				sawRemove = true
 				at := positions(fn)
 				problems = append(problems, check("removeOSD", at, []string{
-					"c.lockTopology(ctx)",
+					"c.lockTopologyStep(ctx)",
 					"c.osdFleet().checkOSDRemovable(ctx, osd)",
 					"c.native.fence(ctx, osd.GetContainerID())",
 					"c.osdFleet().retireOSD(ctx, osd)",

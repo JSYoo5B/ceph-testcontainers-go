@@ -11,6 +11,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/kernelclient"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/krbd"
+	"github.com/testcontainers/testcontainers-go"
 )
 
 // SchemaVersion is the Report.SchemaVersion of this package's reports. It
@@ -563,6 +564,11 @@ type checker struct {
 	//
 	//testdouble:nil-default-hook
 	run func() runChecks
+	// startDashboard replaces the cluster start of the Dashboard image check
+	// in tests; nil uses startDashboardFixture.
+	//
+	//testdouble:nil-default-hook
+	startDashboard func(ctx context.Context, request ImageRequest, hooks testcontainers.ContainerCustomizer) (dashboardFixture, error)
 }
 
 func (c checker) check(ctx context.Context, request Request) (*Report, error) {

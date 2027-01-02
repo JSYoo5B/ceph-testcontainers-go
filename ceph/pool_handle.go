@@ -178,12 +178,8 @@ func (p *Pool) lockOperation(ctx context.Context, rule poolAdmission) (admittedP
 // matchLocked checks, with the cluster's c.mu held, that the handle still
 // identifies the native pool with id. A negative id checks only that the
 // handle did not remove the pool. The first match of a handle without a
-// known ID, which a CreatePool that failed returns, binds it to id. A nil
-// handle matches every pool.
+// known ID, which a CreatePool that failed returns, binds it to id.
 func (p *Pool) matchLocked(name string, id int64) error {
-	if p == nil {
-		return nil
-	}
 	if p.ident.removed {
 		return invalid(fmt.Errorf("%w: pool %q was removed through it", errStalePool, name))
 	}
@@ -262,6 +258,7 @@ func (p *Pool) observeUsage(ctx context.Context, c *Container) (PoolUsageSnapsho
 	if err := validateExistingPoolName(name); err != nil {
 		return PoolUsageSnapshot{}, err
 	}
+	// Not lockTopologyStep: termination ends the observation for good.
 	if err := c.lockTopology(ctx); err != nil {
 		return PoolUsageSnapshot{}, err
 	}
@@ -385,6 +382,7 @@ func (p *Pool) observePlacement(ctx context.Context, c *Container, subject strin
 	if err := validateExistingPoolName(name); err != nil {
 		return placementBracket{}, err
 	}
+	// Not lockTopologyStep: termination ends the observation for good.
 	if err := c.lockTopology(ctx); err != nil {
 		return placementBracket{}, err
 	}
@@ -511,14 +509,10 @@ func (p *Pool) WaitForPGCount(ctx context.Context, pgNum int) error {
 	if err := validatePoolPGCount(pgNum); err != nil {
 		return err
 	}
-	poolID := int64(-1)
 	return c.lockedPoll(ctx, func(ctx context.Context) (bool, error, error) {
 		pool, err := poolCatalog{c.conn()}.handleState(ctx, name, p)
-		if p != nil && err != nil && errors.Is(err, errStalePool) {
+		if errors.Is(err, errStalePool) {
 			return false, nil, err
-		}
-		if err == nil && poolID >= 0 && pool.ID != poolID {
-			return false, nil, invalid(fmt.Errorf("pool %q was replaced while waiting for its PG count", name))
 		}
 		reported := 0
 		if err == nil && poolPGCountReached(pool, pgNum) {
@@ -527,7 +521,6 @@ func (p *Pool) WaitForPGCount(ctx context.Context, pgNum int) error {
 		if err != nil {
 			return false, err, nil
 		}
-		poolID = pool.ID
 		switch {
 		case pool.PGNumTarget == 0 || pool.PGPlacementNumTarget == 0 || pool.PGNumPending == 0:
 			return false, fmt.Errorf("pool %q does not report native PG targets", name), nil
@@ -816,7 +809,7 @@ func (p *Pool) Remove(ctx context.Context) error {
 		return err
 	}
 	defer admitted.release()
-	if err := admitted.c.removePool(admitted.ctx, p.Name, false, p); err != nil {
+	if err := admitted.c.removePool(admitted.ctx, p); err != nil {
 		return err
 	}
 	p.ident.removed = true

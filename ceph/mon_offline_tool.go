@@ -3,7 +3,6 @@ package ceph
 import (
 	"context"
 	"strings"
-	"time"
 )
 
 // MonitorOfflineTool is an exclusive temporary attachment to a detached MON's
@@ -128,7 +127,9 @@ func (t *MonitorOfflineTool) Run(ctx context.Context, command NativeCommand) (Na
 
 // Close removes this tool's container and confirms it no longer mounts or
 // writes the store. It is idempotent after success and retryable after failure,
-// including after cluster teardown. It preserves the MON store itself.
+// including after cluster teardown. ctx bounds one attempt, including the wait
+// for other topology operations. The removal that follows the wait also has a
+// limit of one minute. Close preserves the MON store itself.
 //
 // Close the original handle. A copy cannot remove an attachment.
 //
@@ -138,6 +139,7 @@ func (t *MonitorOfflineTool) Close(ctx context.Context) error {
 		return invalidRequest("MonitorOfflineTool.Close needs an owned tool")
 	}
 	c := t.detached.cluster
+	// Not lockTopologyStep: Close also works on a terminated cluster.
 	if err := c.lockTopology(ctx); err != nil {
 		return err
 	}
@@ -158,7 +160,7 @@ func (t *MonitorOfflineTool) closeWith(ctx context.Context, remove func(context.
 	if t.detached.tool != t {
 		return invalidRequest("offline tool is stale")
 	}
-	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, offlineToolCloseTimeout)
 	defer cancel()
 	if err := remove(ctx); err != nil {
 		return err

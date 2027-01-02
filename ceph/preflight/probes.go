@@ -49,6 +49,8 @@ func (c checker) runChecks() runChecks {
 //
 //testdouble:dependency-port
 type prober interface {
+	// Provide makes image present on the engine, pulling it when needed.
+	Provide(ctx context.Context, image string) error
 	// Start creates and starts a container of image with opts. It returns
 	// the container once the engine created one, also with an error.
 	Start(ctx context.Context, image string, opts ...testcontainers.ContainerCustomizer) (probeContainer, error)
@@ -94,6 +96,8 @@ func (c checker) prober() prober {
 const probeTimeout = 30 * time.Second
 
 type dockerProber struct{}
+
+func (dockerProber) Provide(ctx context.Context, image string) error { return provide(ctx, image) }
 
 // Start separates image provisioning from container creation and startup.
 func (dockerProber) Start(ctx context.Context, image string, opts ...testcontainers.ContainerCustomizer) (probeContainer, error) {

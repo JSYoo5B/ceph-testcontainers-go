@@ -31,13 +31,10 @@ func (c *Container) AdoptAdminKeyring(ctx context.Context, keyring []byte, image
 	if c == nil {
 		return invalidRequest("ceph cluster is unavailable")
 	}
-	if err := c.lockTopology(ctx); err != nil {
+	if err := c.lockTopologyStep(ctx); err != nil {
 		return err
 	}
 	defer c.mu.Unlock()
-	if c.closed {
-		return errClusterTerminated
-	}
 	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
 	defer cancel()
 	images, err := images.normalized()

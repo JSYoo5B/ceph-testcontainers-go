@@ -216,7 +216,7 @@ func (p packetFaultFixture) window(t *testing.T, ctx context.Context, profile pa
 	t.Helper()
 	request := profile.fault
 	request.HelperImage, request.Plane, request.Peer = p.Image, ceph.PublicNetworkPlane, p.peer
-	lease, err := fault.ApplyNetworkProfile(ctx, p.Cluster, p.Limited.Container, request)
+	lease, err := applyAfterPreflight(t, ctx, p.Cluster, p.Limited.Container, request)
 	defer harness.Restore(t, "the network profile", lease)
 	if err != nil {
 		t.Fatal(err)

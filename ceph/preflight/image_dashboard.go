@@ -53,22 +53,56 @@ func (r *dashboardImageRun) update(id string, change func(*HelperRun)) {
 	}
 }
 
+// dashboardFixture is the MON and MGR cluster of the Dashboard image check.
+//
+//testdouble:dependency-port
+type dashboardFixture interface {
+	// CheckDashboard reads the active MGR's module metadata as Dashboard does.
+	CheckDashboard(ctx context.Context) error
+	Managers(ctx context.Context) ([]*ceph.ManagerContainer, error)
+	Terminate(ctx context.Context, opts ...testcontainers.TerminateOption) error
+}
+
+type dashboardCluster struct{ *ceph.Container }
+
+func (d dashboardCluster) CheckDashboard(ctx context.Context) error {
+	observer, err := ceph.Observe(d.Container)
+	if err != nil {
+		return err
+	}
+	return mgrimage.CheckDashboard(ctx, observer)
+}
+
+// startDashboardFixture returns the cluster once Run created one, also with
+// an error.
+func startDashboardFixture(ctx context.Context, request ImageRequest, hooks testcontainers.ContainerCustomizer) (dashboardFixture, error) {
+	cluster, err := ceph.Run(ctx, "",
+		ceph.WithImageOptions(ceph.ImageOptions{}.WithImageSet(ceph.ImageSet{Essential: request.BootstrapImage, MGR: request.Image})),
+		ceph.WithClusterConfig(ceph.ClusterConfig{}.WithNoInitialOSDs().WithManagerCount(1)),
+		ceph.WithStartupTimeout(operationTimeout), ownerLabels(), hooks)
+	if cluster == nil {
+		return nil, err
+	}
+	return dashboardCluster{cluster}, err
+}
+
 // observeDashboardImage uses native module metadata, exactly as Dashboard
 // does. A mgr-modules image need not contain ceph-mon, so the caller supplies
 // the bootstrap image separately. No OSD, client or service is provisioned.
-func observeDashboardImage(ctx context.Context, _ checker, request ImageRequest, result *ImageResult, report *ImageReport) []error {
+func observeDashboardImage(ctx context.Context, c checker, request ImageRequest, result *ImageResult, report *ImageReport) []error {
 	const guidance = "use an MGR image with a runnable dashboard module and a matching essential bootstrap image"
 	for _, image := range []string{request.BootstrapImage, request.Image} {
-		if err := provide(ctx, image); err != nil {
+		if err := c.prober().Provide(ctx, image); err != nil {
 			imageSet(result, CheckKeyImageDashboard, StateUnknown, "", "the engine could not provide the Dashboard probe images", guidance)
 			return []error{imageStartError(ctx, err, "provide the Dashboard probe images")}
 		}
 	}
 	run := &dashboardImageRun{image: request.Image}
-	cluster, startErr := ceph.Run(ctx, "",
-		ceph.WithImageOptions(ceph.ImageOptions{}.WithImageSet(ceph.ImageSet{Essential: request.BootstrapImage, MGR: request.Image})),
-		ceph.WithClusterConfig(ceph.ClusterConfig{}.WithNoInitialOSDs().WithManagerCount(1)),
-		ceph.WithStartupTimeout(operationTimeout), ownerLabels(), run.options())
+	start := c.startDashboard
+	if start == nil {
+		start = startDashboardFixture
+	}
+	cluster, startErr := start(ctx, request, run.options())
 	var errs []error
 	if startErr != nil {
 		// A missing bootstrap tool, version mismatch or startup failure does
@@ -76,11 +110,7 @@ func observeDashboardImage(ctx context.Context, _ checker, request ImageRequest,
 		imageSet(result, CheckKeyImageDashboard, StateUnknown, "", "the native Dashboard probe fixture did not start", guidance)
 		errs = append(errs, cause(ctx, startErr, ceph.ErrNativeFailure, "start the native Dashboard probe fixture"))
 	} else {
-		observer, err := ceph.Observe(cluster)
-		if err == nil {
-			err = mgrimage.CheckDashboard(ctx, observer)
-		}
-		switch {
+		switch err := cluster.CheckDashboard(ctx); {
 		case err == nil:
 			imageSet(result, CheckKeyImageDashboard, StateObserved, "", "", "")
 		case errors.Is(err, ceph.ErrImageCapability):

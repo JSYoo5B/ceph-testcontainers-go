@@ -233,9 +233,10 @@ func (serviceHooks) PoolStates(ctx context.Context, c *Container) ([]PoolState, 
 	return poolCatalog{c.conn()}.states(ctx)
 }
 
-// RemovePool removes the resources of a CreatePool result under the cluster mutex.
+// RemovePool removes the resources of a CreatePool result under the cluster
+// mutex. A pool of the same name that the fixture did not create stays.
 func (serviceHooks) RemovePool(ctx context.Context, c *Container, pool *Pool) error {
-	return c.removePool(ctx, pool.Name, true, pool)
+	return c.removeServicePool(ctx, pool)
 }
 
 // ReserveHostPorts reserves count host ports that the cluster tracks until

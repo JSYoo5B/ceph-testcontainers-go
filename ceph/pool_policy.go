@@ -51,10 +51,8 @@ type PoolState struct {
 	Quota              PoolQuota
 }
 
-var existingPoolNamePattern = naming.ExistingPool
-
 func validateExistingPoolName(name string) error {
-	if !existingPoolNamePattern.MatchString(name) {
+	if !naming.ExistingPool.MatchString(name) {
 		return invalid(errors.New("invalid native pool name"))
 	}
 	return nil

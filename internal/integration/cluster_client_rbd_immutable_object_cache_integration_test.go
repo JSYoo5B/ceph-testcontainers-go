@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/preflight"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/JSYoo5B/ceph-testcontainers-go/override"
@@ -192,8 +193,10 @@ func TestImmutableObjectCache(t *testing.T) {
 		return cached
 	}
 
+	comparePreflight := harness.ObservePreflight(t, ctx, preflight.Images{Ceph: harness.StaticFacts(cluster).Images.RBDAux}, preflight.CapabilityImmutableObjectCache)
 	lease, err := rbd.StartImmutableObjectCache(ctx, client, rbd.ImmutableObjectCache{ID: id})
 	restoreImmutableObjectCacheAtCleanup(t, lease)
+	comparePreflight(err)
 	if err != nil {
 		t.Fatal(err)
 	}
