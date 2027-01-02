@@ -198,7 +198,10 @@ To move to a new patch, follow this list in order, in one pull request.
 2. Change `RELEASES`.
 3. Run `python3 -m unittest discover -s .github/scripts -p test_release_defaults.py`.
    It names every default that is left behind, with its file and line. Change them all.
-4. Timing profiles: admit the patch on the branch, run the tests, then decide before the merge.
+4. Search the notes about older patches: `git grep -nE '(19\.2|20\.2|21\.2)\.[0-9]+' docs`.
+   A note that says "later patches were not checked" stays, unless a test that ran on the new patch shows the behaviour or its absence.
+   A note must not claim the supported releases when its test fails on the new patch.
+5. Timing profiles: admit the patch on the branch, run the tests, then decide before the merge.
    `go test ./internal/qualified` names each profile without a record for the patch and the tests that qualify it.
    First add the patch to `Accepted` in `internal/qualified/timing.go` as a candidate, because a patch without an entry makes these tests skip.
    Run the tests on exactly this patch with `tests.py run <tests> --release <patch>` or `/ci run <tests> on <patch>`, and link the run in the pull request.
@@ -206,20 +209,20 @@ To move to a new patch, follow this list in order, in one pull request.
    Keep the entry only after that. If the profile does not work, move the patch to `Refused` with the measured reason.
    Give the same result in the [table in the guide](../guides/daemon-timing.md#rechecking-a-profile).
    Keep the older patches. Another patch of the same line is no evidence.
-5. Preflight resource tables: measure or decide first.
+6. Preflight resource tables: measure or decide first.
    In `internal/qualified/sizing.go`, add the patch to `measured` after a [measurement](../guides/ceph-preflight.md#measurement-limits), to `reused` with the decision to use the numbers of a measured patch of its line, or to `Unsized` with a reason.
    The default release needs an estimate, because the compiled example uses it.
    Name it in the [introduction of the estimators](../guides/ceph-preflight.md#estimate-memory-and-disk).
    The same `go test` checks both.
-6. [Tests of two releases](#tests-of-two-releases): change nothing in them, because their pairs move with `RELEASES`.
+7. [Tests of two releases](#tests-of-two-releases): change nothing in them, because their pairs move with `RELEASES`.
    Run them on the new pairs, for example with `/ci run all on <older>+<newer>`.
    The patches that stay, such as 20.2.3 and 18.2.8, are listed with their files in `FixedPatches` of `test_release_defaults.py`.
-7. Messenger reference (`internal/integration/testdata/messenger_reference.json`): leave it.
+8. Messenger reference (`internal/integration/testdata/messenger_reference.json`): leave it.
    It describes one Ceph commit, and its evidence tests run on that patch. It moves only when it is [regenerated](testing.md#messenger-coverage-manifest).
-8. Captured command output and logs (`testdata/observations`, constants in `*_fixture_test.go` and unit tests): leave them.
+9. Captured command output and logs (`testdata/observations`, constants in `*_fixture_test.go` and unit tests): leave them.
    They are what that patch printed. Capture new output only when the format changed.
    The patches in unit tests of release differences stay for the same reason.
-9. `go test ./internal/qualified` and `make python` must pass.
+10. `go test ./internal/qualified` and `make python` must pass.
 
 A new major release also needs a row in the [release table](testing.md#release-differences)
 and in the [supported releases](../guides/releases-and-images.md#supported-releases).

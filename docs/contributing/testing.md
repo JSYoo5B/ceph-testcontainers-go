@@ -290,11 +290,18 @@ filesystems before a job that holds a manual test, so
 `TestBlockIO*` in `internal/integration` qualifies
 `fault/blockio` through its public API. It runs `blockio.HelperImage`, pulled
 by tag like any other test image; `CEPH_TEST_BLOCKIO_HELPER_IMAGE` selects
-another contract-1 helper instead. The engine host must already have loop
+another contract-1 helper instead. For separate role images, set both
+`CEPH_TEST_ESSENTIAL_IMAGE` and `CEPH_TEST_CLIENT_IMAGE`, as `tests.py run`
+does; otherwise `CEPH_TEST_IMAGE` selects the aggregate image.
+
+The engine host must already have loop
 devices and device-mapper with the `linear` and `error` targets. A missing
 `delay` target is recorded as not eligible, and fails the test when
-`CEPH_TEST_BLOCKIO_REQUIRE_DELAY=1`, as CI sets it. See the
-[Block I/O faults](../guides/fault-blockio.md).
+`CEPH_TEST_BLOCKIO_REQUIRE_DELAY=1`.
+
+`/ci run 'TestBlockIO*'` runs them on a pull request. The CI runner loads
+`loop` and `dm_delay` and sets `CEPH_TEST_BLOCKIO_REQUIRE_DELAY=1`. See
+[OSD block I/O faults](../guides/fault-blockio.md) for the fixture.
 
 #### Encrypted OSD store
 
@@ -437,9 +444,13 @@ is the authority): `essential` (MON, MGR, OSD, `ceph` CLI),
 control container runs the `ceph` CLI from the essential image; `rados` and
 `rbd` run in the client toolkit and `radosgw-admin` in the rgw role.
 
-- The image has no `tc`, `ip`, `iptables`, `nft` or external `timeout`.
+- The image has no `tc`, `ip`, `iptables` or `nft`.
   Inject network faults with Ceph messenger options or Docker network
   operations (see [Fault injection](../guides/fault-injection.md)).
+- Every role image (`essential`, `client`, `cephfs`, `rbd-aux`, `rgw` and
+  `mgr-modules`) has `timeout`, because its base includes coreutils. The role
+  contract does not promise it. Tests may use it; code outside the tests uses
+  the supervised commands.
 - Server images need no compilers, headers, go-ceph, kernel mount tools or
   Vault. Those go in client or service containers that the test starts.
 - The module supplies FSID, keys, configuration, daemon IDs and entrypoints at

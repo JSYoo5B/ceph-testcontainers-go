@@ -143,7 +143,7 @@ costs and include headroom for variation.
   64 for the toolkit, 32 for the keeper and 64 for the reaper. Add 512 for
   cache and kernel charges. Add the shared store limit of 3072 once. The result
   is 4800 MiB. The 8 GiB profile leaves 3392 MiB for the VM and other use.
-- Keep the [CI image preparation allowance](../contributing/ci.md) of 8 GiB.
+- Keep 8 GiB for pulling and unpacking the images.
   Within the remaining 4 GiB of free disk, allow 128 MiB for the MON store
   and 512 MiB for writable layers, logs and scratch. The two warm runs lost
   about 60 MiB of free space each. Check missing layers and unpack space

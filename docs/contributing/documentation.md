@@ -46,7 +46,9 @@ Repository entry points such as README files, CONTRIBUTING.md and AGENTS.md
 direct readers into `docs/`. Once there, keep the reading path inside
 `docs/`. Name packages, symbols and source paths as needed. Do not send
 readers back to package READMEs, source files or this module on pkg.go.dev
-for an explanation. If the explanation is missing, mark the destination
+for an explanation. The [walkthrough index](../../walkthrough/README.md) is the
+exception: its tests are examples to run, and the documentation and guide
+indexes link to it. If the explanation is missing, mark the destination
 with `TODO` in the draft and review those gaps together.
 
 Link directly to authoritative external references, including the Ceph,

@@ -32,7 +32,10 @@ that breaks them is not allowed.
   structs, each carried by exactly one grouped option function (`WithClusterConfig`,
   `WithConfig`, ...) whose `Customize` does nothing. Do not add one `WithX`
   function per Ceph setting, and do not give one setting two spellings.
-  Customizers that are not options reach the containers the package creates.
+  Raw testcontainers customizers reach only the containers that the Go doc of
+  each `Run` names. `ceph.Run` passes them to the first MON alone (see
+  [Run](configuration-composition.md#run)). `rbd/mirror`, `cephfs/mirror` and
+  `rgw/multisite` pass them to every daemon or gateway.
 - **`Run` returns the partially started value together with its error**, so the
   caller's `testcontainers.CleanupContainer` still terminates it. A module's
   `Container` embeds `testcontainers.Container` (a service package embeds
