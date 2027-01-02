@@ -51,8 +51,10 @@ var ProbeTools = []string{"sh", "sleep", "dmsetup", "losetup", "blockdev"}
 // prerequisites of a helper container: probe_tools(command) checks the image
 // tools and probe_host(command) checks the device-mapper and loop drivers,
 // their control devices and the registered targets. command(*argv) runs a
-// program and raises on a nonzero exit. The keeper's probe and the preflight
-// helper share them, so both read the same prerequisites the same way.
+// program and raises on a nonzero exit; _command is the one of the probe
+// scripts, and its error ends with the program's error text. The keeper's probe
+// and the preflight helper share them, so both read the same prerequisites the
+// same way.
 //
 // Each gate is a dict with key, state, kind (for a gate that is not
 // observed), error and missing; the keys, states, kinds and tools are those
@@ -61,6 +63,11 @@ var ProbeTools = []string{"sh", "sleep", "dmsetup", "losetup", "blockdev"}
 // that a target is absent. The drivers are checked before dmsetup runs, so
 // dmsetup cannot try to load dm_mod.
 var ProbeSource = probeNames() + `
+import json as _json, subprocess as _subprocess
+def _command(*args):
+    p=_subprocess.run(args,stdout=_subprocess.PIPE,stderr=_subprocess.PIPE,universal_newlines=True,timeout=20)
+    if p.returncode: raise RuntimeError("%s exited %d: %s"%(args[0],p.returncode,p.stderr[-400:]))
+    return p.stdout.strip()
 def _gate(key, state, kind="", error="", missing=None):
     return {"key": key, "state": state, "kind": kind, "error": error, "missing": missing or []}
 def probe_tools(command):
@@ -93,11 +100,6 @@ def probe_host(command):
 // ProbeScript runs ProbeSource in a helper container and prints one JSON
 // object: the gates in order and the registered targets.
 var ProbeScript = ProbeSource + `
-import json as _json, subprocess as _subprocess
-def _command(*args):
-    p=_subprocess.run(args,stdout=_subprocess.PIPE,stderr=_subprocess.PIPE,universal_newlines=True,timeout=20)
-    if p.returncode: raise RuntimeError("%s exited %d: %s"%(args[0],p.returncode,p.stderr[-400:]))
-    return p.stdout.strip()
 _gates=probe_tools(_command);_targets=[]
 if _gates[0]["state"]==_OBSERVED:
     _host,_targets=probe_host(_command);_gates+=_host
@@ -182,11 +184,6 @@ func ParseProbe(raw []byte) (Probe, error) {
 // ImageProbeScript runs the keeper's image gate without probing the engine's
 // drivers or devices. It shares probe_tools with ProbeScript and the keeper.
 var ImageProbeScript = ProbeSource + `
-import json as _json, subprocess as _subprocess
-def _command(*args):
-    p=_subprocess.run(args,stdout=_subprocess.PIPE,stderr=_subprocess.PIPE,universal_newlines=True,timeout=20)
-    if p.returncode: raise RuntimeError("%s exited %d"%(args[0],p.returncode))
-    return p.stdout.strip()
 print(_json.dumps(probe_tools(_command)[0]),flush=True)
 `
 

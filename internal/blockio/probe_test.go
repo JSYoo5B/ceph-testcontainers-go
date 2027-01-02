@@ -189,6 +189,21 @@ func TestImageProbeSharesKeeperToolsGate(t *testing.T) {
 	}
 }
 
+func TestProbesReportTheErrorTextOfAnUnusableTool(t *testing.T) {
+	tools := map[string]string{"sh": "exit 0", "sleep": "exit 0", "losetup": "exit 0", "blockdev": "exit 0", "dmsetup": "echo 'no device-mapper library' >&2; exit 1"}
+	gate, err := ParseImageProbe(runBlockScript(t, tools, ImageProbeScript))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "dmsetup exited 1: no device-mapper library\n"
+	if gate.State != GateUnavailable || gate.Kind != GateImage || gate.Error != want {
+		t.Fatalf("image probe: %+v, want the error %q", gate, want)
+	}
+	if native := runProbe(t, tools).Gate(GateTools); native.Error != want {
+		t.Fatalf("keeper probe: %+v, want the error %q", native, want)
+	}
+}
+
 func TestParseImageProbeRejectsInconclusiveReports(t *testing.T) {
 	for _, raw := range []string{`{}`, `{"key":"drivers","state":"observed"}`, `{"key":"tools","state":"unknown"}`, `{"key":"tools","state":"unavailable","kind":"environment"}`, `{"key":"tools","state":"observed","missing":["sh"]}`} {
 		if _, err := ParseImageProbe([]byte(raw)); err == nil {
