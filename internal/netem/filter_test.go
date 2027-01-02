@@ -17,10 +17,10 @@ const (
 
 func TestCheckPeerFilterAgainstNativeDumps(t *testing.T) {
 	v4, v6 := netip.MustParseAddr("172.19.0.3"), netip.MustParseAddr("fd62:93fe:2c9e::3")
-	if err := CheckFilters(json.RawMessage(nativeIPv4PeerFilter), "7e00:", []Peer{{v4, 7000}}, Match{}, true); err != nil {
+	if err := checkFilters(json.RawMessage(nativeIPv4PeerFilter), "7e00:", []Peer{{v4, 7000}}, Match{}, true); err != nil {
 		t.Fatalf("IPv4: %v", err)
 	}
-	if err := CheckFilters(json.RawMessage(nativeIPv6PeerFilter), "7e00:", []Peer{{v6, 7000}}, Match{}, true); err != nil {
+	if err := checkFilters(json.RawMessage(nativeIPv6PeerFilter), "7e00:", []Peer{{v6, 7000}}, Match{}, true); err != nil {
 		t.Fatalf("IPv6: %v", err)
 	}
 	for name, test := range map[string]struct {
@@ -42,7 +42,7 @@ func TestCheckPeerFilterAgainstNativeDumps(t *testing.T) {
 		"a foreign filter":       {strings.Replace(nativeIPv4PeerFilter, `[{"parent":"7e00:","protocol":"ip","pref":10,`, `[{"parent":"7e00:","protocol":"ip","pref":20,`, 1), "7e00:", v4, 7000},
 		"no filter":              {`[]`, "7e00:", v4, 7000},
 	} {
-		if err := CheckFilters(json.RawMessage(test.dump), test.root, []Peer{{test.peer, test.port}}, Match{}, true); err == nil {
+		if err := checkFilters(json.RawMessage(test.dump), test.root, []Peer{{test.peer, test.port}}, Match{}, true); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}
@@ -57,15 +57,15 @@ func TestCheckPeerFiltersOfSeveralPeers(t *testing.T) {
 	first := Peer{Addr: netip.MustParseAddr("172.19.0.3"), Port: 7000}
 	second := Peer{Addr: netip.MustParseAddr("172.19.0.4")}
 	peers := []Peer{first, second}
-	if err := CheckFilters(json.RawMessage(nativeIPv4PeerFilters), "7e00:", peers, Match{}, true); err != nil {
+	if err := checkFilters(json.RawMessage(nativeIPv4PeerFilters), "7e00:", peers, Match{}, true); err != nil {
 		t.Fatal(err)
 	}
 	// Only the first filter, as after an apply that stopped before the
 	// second: owned, but not applied.
-	if err := CheckFilters(json.RawMessage(nativeIPv4PeerFilter), "7e00:", peers, Match{}, false); err != nil {
+	if err := checkFilters(json.RawMessage(nativeIPv4PeerFilter), "7e00:", peers, Match{}, false); err != nil {
 		t.Fatalf("a prefix: %v", err)
 	}
-	if err := CheckFilters(json.RawMessage(nativeIPv4PeerFilter), "7e00:", peers, Match{}, true); err == nil {
+	if err := checkFilters(json.RawMessage(nativeIPv4PeerFilter), "7e00:", peers, Match{}, true); err == nil {
 		t.Fatal("a missing filter was accepted")
 	}
 	for name, dump := range map[string]string{
@@ -78,19 +78,19 @@ func TestCheckPeerFiltersOfSeveralPeers(t *testing.T) {
 		"second with a port":   strings.Replace(nativeIPv4PeerFilters, `"value":"ac130004","mask":"ffffffff","offmask":"","off":16}`, `"value":"ac130004","mask":"ffffffff","offmask":"","off":16},{"value":"1b58","mask":"ffff","offmask":"","off":20}`, 1),
 		"second to another IP": strings.Replace(nativeIPv4PeerFilters, `"ac130004"`, `"ac130005"`, 1),
 	} {
-		if err := CheckFilters(json.RawMessage(dump), "7e00:", peers, Match{}, true); err == nil {
+		if err := checkFilters(json.RawMessage(dump), "7e00:", peers, Match{}, true); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}
 	// The IPv6 filter of a mixed selection is in preference 11 and table
 	// 801:, not in the single-family 10 and 800:.
 	v6 := Peer{Addr: netip.MustParseAddr("fd62:93fe:2c9e::3"), Port: 7000}
-	if err := CheckFilters(json.RawMessage(nativeIPv6PeerFilter), "7e00:", []Peer{first, v6}, Match{}, true); err == nil {
+	if err := checkFilters(json.RawMessage(nativeIPv6PeerFilter), "7e00:", []Peer{first, v6}, Match{}, true); err == nil {
 		t.Fatal("an IPv6 filter in preference 10 was accepted for a mixed selection")
 	}
 	mixed := strings.TrimSuffix(nativeIPv4PeerFilter, "]") + "," + strings.TrimPrefix(
 		strings.NewReplacer(`"pref":10`, `"pref":11`, `"fh":"800::1"`, `"fh":"801::1"`, `"key_ht":"800"`, `"key_ht":"801"`).Replace(nativeIPv6PeerFilter), "[")
-	if err := CheckFilters(json.RawMessage(mixed), "7e00:", []Peer{first, v6}, Match{}, true); err != nil {
+	if err := checkFilters(json.RawMessage(mixed), "7e00:", []Peer{first, v6}, Match{}, true); err != nil {
 		t.Fatalf("mixed: %v", err)
 	}
 }
