@@ -30,9 +30,9 @@ For the timing diagnostic, prefix the same command with
 reconnect or a delayed refresh can strand the held session even when
 fresh commands work. Both modes fail on a lost or replaced session.
 
-The supported releases accepted by `/ci run messenger_tentacle_recovery`
-exclude 20.2.5. On those releases the fixture skips and the runner reports
-`incomplete-skipped-fixture` before testing recovery.
+Name 20.2.5, with `tests.py run TestTentacleHeldSessionRecovery --release 20.2.5`
+or `/ci run TestTentacleHeldSessionRecovery on 20.2.5`. On any other release the
+test skips before it starts a cluster, and the reason names this option.
 
 | Profile input | Values | Fixture options | Proven by |
 | --- | --- | --- | --- |
