@@ -2,6 +2,7 @@ package integration_test
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -78,6 +79,13 @@ var capabilityReleases = map[string]string{
 	string(harness.CapabilityAlertsRecipientList):        fromTentacle,
 }
 
+// capabilityDetected are the capabilities that a probe of the target decides,
+// whatever its release.
+var capabilityDetected = []string{
+	string(harness.CapabilityMessengerDump),
+	string(harness.CapabilityRBDNamespaceMapping),
+}
+
 // patchRanges expands "19.2.0-2 20.2.4" to the patches it names.
 func patchRanges(text string) []string {
 	var patches []string
@@ -96,9 +104,23 @@ func patchRanges(text string) []string {
 }
 
 // TestReleaseCapabilityTable checks the shared expectation table without a
-// cluster: every row is either detected or classified on each published patch
-// as capabilityReleases says.
+// cluster: it has exactly the capabilities of capabilityDetected and
+// capabilityReleases, and classifies the latter on each published patch as
+// listed there.
 func TestReleaseCapabilityTable(t *testing.T) {
+	var rows []string
+	for id := range harness.ReleaseCapabilities {
+		rows = append(rows, string(id))
+	}
+	slices.Sort(rows)
+	expected := slices.Sorted(maps.Keys(capabilityReleases))
+	expected = append(expected, capabilityDetected...)
+	slices.Sort(expected)
+	if !slices.Equal(rows, expected) {
+		missing := slices.DeleteFunc(slices.Clone(expected), func(id string) bool { return slices.Contains(rows, id) })
+		unlisted := slices.DeleteFunc(slices.Clone(rows), func(id string) bool { return slices.Contains(expected, id) })
+		t.Fatalf("ReleaseCapabilities lacks %q and has %q, which neither capabilityReleases nor capabilityDetected lists (an ID in both lists also fails)", missing, unlisted)
+	}
 	for id, row := range harness.ReleaseCapabilities {
 		t.Run(string(id), func(t *testing.T) {
 			if row.ID != id || id == "" {
@@ -107,14 +129,14 @@ func TestReleaseCapabilityTable(t *testing.T) {
 			if (row.Detect == nil) == (row.Releases == nil) {
 				t.Fatal("the capability must be either detected or classified by release")
 			}
-			text, listed := capabilityReleases[string(id)]
-			if listed == (row.Detect != nil) {
-				t.Fatalf("listed in capabilityReleases: %t; list a capability there unless it is detected", listed)
+			detected := slices.Contains(capabilityDetected, string(id))
+			if detected != (row.Detect != nil) {
+				t.Fatalf("listed in capabilityDetected: %t, has a probe: %t", detected, row.Detect != nil)
 			}
-			if !listed {
+			if detected {
 				return
 			}
-			supported := patchRanges(text)
+			supported := patchRanges(capabilityReleases[string(id)])
 			for _, version := range capabilityPatches {
 				if id == harness.CapabilityRGWAccountUserModePipe && strings.HasPrefix(version, "18.") {
 					continue // TestReleaseCapabilityRefusesVersions
