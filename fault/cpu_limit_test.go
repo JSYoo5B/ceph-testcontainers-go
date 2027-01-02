@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 	"github.com/containerd/errdefs"
@@ -479,7 +480,7 @@ func TestCPULimitFailedRestoreStaysRetryableThroughTerminate(t *testing.T) {
 
 func TestCPULimitQueuedHandleDeadlines(t *testing.T) {
 	c := cpuCluster()
-	assertContextLockQueued(t, testhelper.TestState(c).Mutex, func(ctx context.Context) error {
+	clustertest.AssertContextLockQueued(t, testhelper.TestState(c).Mutex, func(ctx context.Context) error {
 		_, err := limitWith(ctx, c, newFakeCPUDocker(cpuSettings{}), 5e8)
 		return err
 	})
@@ -488,8 +489,8 @@ func TestCPULimitQueuedHandleDeadlines(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertContextLockQueued(t, &lease.mu, lease.Restore)
-	assertContextLockQueued(t, &lease.mu, func(ctx context.Context) error { _, err := lease.Status(ctx); return err })
+	clustertest.AssertContextLockQueued(t, &lease.mu, lease.Restore)
+	clustertest.AssertContextLockQueued(t, &lease.mu, func(ctx context.Context) error { _, err := lease.Status(ctx); return err })
 	if len(d.updates) != 1 {
 		t.Fatal("a queued restore reached Docker")
 	}

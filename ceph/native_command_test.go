@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 	"github.com/containerd/errdefs"
 	"github.com/moby/moby/api/pkg/stdcopy"
@@ -629,7 +630,7 @@ func TestNativeCommandAdmitsOnlyClusterAndAttachedContainers(t *testing.T) {
 func TestNativeCommandWaitsForTheTopologyGate(t *testing.T) {
 	target := newNativeTarget(t, "client", "tc-public")
 	cluster := nativeCluster()
-	assertContextLockQueued(t, &cluster.mu, func(ctx context.Context) error {
+	clustertest.AssertContextLockQueued(t, &cluster.mu, func(ctx context.Context) error {
 		_, err := cluster.RunNativeCommand(ctx, target, NativeCommand{Argv: []string{"true"}, Timeout: time.Second, MaxStdout: 1, MaxStderr: 1})
 		return err
 	})

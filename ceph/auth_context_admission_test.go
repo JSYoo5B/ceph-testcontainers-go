@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
 
@@ -47,7 +48,7 @@ func TestClientOwnerAdmissionQueuedDeadline(t *testing.T) {
 				}
 				return err
 			}
-			assertContextLockQueued(t, &cluster.mu, operation)
+			clustertest.AssertContextLockQueued(t, &cluster.mu, operation)
 			if len(control.calls) != before || created != nil || !client.created || !client.ready || client.removed || !bytes.Equal(config, client.config) || !bytes.Equal(keyring, client.keyring) {
 				t.Fatal("queued owner admission changed native auth or the existing credentials")
 			}

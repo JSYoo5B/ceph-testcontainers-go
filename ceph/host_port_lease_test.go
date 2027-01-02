@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
 	"github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
 	"github.com/testcontainers/testcontainers-go"
@@ -30,7 +31,7 @@ func trackedHostPortFixture() *Container {
 func TestTrackedHostPortsRejectBusyOwnerBeforeAllocation(t *testing.T) {
 	cluster := trackedHostPortFixture()
 	var allocations atomic.Int32
-	assertContextLockQueued(t, &cluster.mu, func(ctx context.Context) error {
+	clustertest.AssertContextLockQueued(t, &cluster.mu, func(ctx context.Context) error {
 		lease, err := cluster.reserveTrackedHostPortsWith(ctx, 1, func(context.Context, string, string, int, time.Duration) (*hostPortLease, error) {
 			allocations.Add(1)
 			return nil, errors.New("allocator must not run while owner is busy")

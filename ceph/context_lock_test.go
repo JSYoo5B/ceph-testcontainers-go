@@ -25,7 +25,7 @@ func TestSerializedTopologyMutationQueuedDeadline(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			cluster, control, daemon := newOSDLifecycleFixture()
 			owned := cluster.fleet.osdHandles.get(3)
-			assertContextLockQueued(t, &cluster.mu, func(ctx context.Context) error { return operation(ctx, cluster) })
+			clustertest.AssertContextLockQueued(t, &cluster.mu, func(ctx context.Context) error { return operation(ctx, cluster) })
 			if control.dumps != 0 || len(control.actions) != 0 || daemon.stops != 0 || daemon.terminations != 0 || cluster.closed || cluster.fleet.osdHandles.get(3) != owned || owned.purged || owned.purgeIssued {
 				t.Fatal("queued deadline changed native membership, Docker lifecycle or fixture ownership")
 			}
@@ -60,7 +60,7 @@ func TestSerializedAuxiliaryCleanupQueuedDeadline(t *testing.T) {
 	t.Run("host port lease", func(t *testing.T) {
 		_, _, daemon := newOSDLifecycleFixture()
 		lease := &hostPortLease{ctr: daemon}
-		assertContextLockQueued(t, &lease.mu, lease.Release)
+		clustertest.AssertContextLockQueued(t, &lease.mu, lease.Release)
 		if daemon.terminations != 0 || lease.ctr != daemon {
 			t.Fatal("queued lease release closed reservations or discarded ownership")
 		}
@@ -70,41 +70,15 @@ func TestSerializedAuxiliaryCleanupQueuedDeadline(t *testing.T) {
 	})
 }
 
-func assertContextLockQueued(t *testing.T, mutex *sync.Mutex, operation func(context.Context) error) {
-	t.Helper()
-	mutex.Lock()
-	release := clustertest.GateRelease(t, mutex.Unlock, mutex.TryLock, mutex.Unlock)
-	defer release()
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
-	defer cancel()
-	result := make(chan error, 1)
-	go func() { result <- operation(ctx) }()
-	select {
-	case err := <-result:
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("queued operation returned %v; want caller deadline", err)
-		}
-	case <-time.After(500 * time.Millisecond):
-		// Release before failing so a regression leaves no abandoned worker.
-		release()
-		select {
-		case _ = <-result:
-		case <-time.After(time.Second):
-		}
-		t.Fatal("queued operation did not honor its short caller deadline")
-	}
-	release()
-}
-
 func TestZoneAndReplicationQueuesHonorCancellation(t *testing.T) {
 	b := &zoneBoundary{}
 	home, peer := &Container{}, &Container{boundary: b}
 	r := residents(home)
-	assertContextLockQueued(t, &r.Mutex, func(ctx context.Context) error { return (serviceHooks{}).ManagerPeer(ctx, home, peer, "daemon", true) })
-	assertContextLockQueued(t, &b.mu, func(ctx context.Context) error { _, err := b.layout(ctx); return err })
-	assertContextLockQueued(t, &b.mu, func(ctx context.Context) error { return b.enrollID(ctx, "daemon", false) })
-	assertContextLockQueued(t, &b.mu, func(ctx context.Context) error { _, _, err := b.router(ctx, "zone", ""); return err })
-	assertContextLockQueued(t, &b.mu, func(ctx context.Context) error { errs, _ := b.close(ctx); return errors.Join(errs...) })
+	clustertest.AssertContextLockQueued(t, &r.Mutex, func(ctx context.Context) error { return (serviceHooks{}).ManagerPeer(ctx, home, peer, "daemon", true) })
+	clustertest.AssertContextLockQueued(t, &b.mu, func(ctx context.Context) error { _, err := b.layout(ctx); return err })
+	clustertest.AssertContextLockQueued(t, &b.mu, func(ctx context.Context) error { return b.enrollID(ctx, "daemon", false) })
+	clustertest.AssertContextLockQueued(t, &b.mu, func(ctx context.Context) error { _, _, err := b.router(ctx, "zone", ""); return err })
+	clustertest.AssertContextLockQueued(t, &b.mu, func(ctx context.Context) error { errs, _ := b.close(ctx); return errors.Join(errs...) })
 	if b.closed || len(r.peers) != 0 {
 		t.Fatal("canceled queue changed boundary or peer state")
 	}

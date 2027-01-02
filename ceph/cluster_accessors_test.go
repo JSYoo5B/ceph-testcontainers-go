@@ -18,7 +18,7 @@ func TestTopologySnapshotContextsHonorBusyOwnerDeadline(t *testing.T) {
 	for _, getter := range []string{"config", "managers", "monitors", "osds"} {
 		t.Run(getter, func(t *testing.T) {
 			cluster := &Container{}
-			assertContextLockQueued(t, &cluster.mu, func(ctx context.Context) error {
+			clustertest.AssertContextLockQueued(t, &cluster.mu, func(ctx context.Context) error {
 				var err error
 				switch getter {
 				case "config":
