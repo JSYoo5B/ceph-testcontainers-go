@@ -23,7 +23,7 @@ import (
 func testRGWTenantsAndAccounts(t *testing.T, options ...testcontainers.ContainerCustomizer) {
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Minute)
 	defer cancel()
-	cluster, _ := harness.NewServiceCluster(t, options...)
+	cluster, _ := harness.NewServiceCluster(t, append(options, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)))...)
 	gateway, err := rgw.Start(ctx, cluster, rgw.Config{Name: "identities", SkipUserCreation: true})
 	if err != nil {
 		t.Fatal(err)
