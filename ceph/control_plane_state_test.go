@@ -246,7 +246,7 @@ func TestTestStatePublishesTheControlPlaneLockIdentity(t *testing.T) {
 // lock.
 var controlPlaneMethods = map[string][]string{
 	"current":           {"s.mu.RLock()", "s.mu.RUnlock()"},
-	"currentContext":    {"lockTopologyReadMutex(ctx, &s.mu)", "s.mu.RUnlock()"},
+	"currentContext":    {"clusterutil.RLockMutex(ctx, &s.mu)", "s.mu.RUnlock()"},
 	"owns":              {"s.currentContext(ctx)", "ctr.GetContainerID()"},
 	"diagnosticHandles": {"diagnosticLock(ctx, s.mu.TryRLock)", "s.mu.RUnlock()"},
 	"ensure":            {"s.current()", "s.terminate(ctx, testcontainers.StopTimeout(terminationStopTimeout))", "testcontainers.StopTimeout(terminationStopTimeout)", `fmt.Errorf("remove incomplete control container: %w", err)`, "start()", "s.publish(ctr, err)"},

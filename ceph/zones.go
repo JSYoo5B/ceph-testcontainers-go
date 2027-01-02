@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/testcontainers/testcontainers-go"
 )
 
@@ -241,7 +242,7 @@ func reporterSubtrees(zone, level string, osds []osdZonePlacement) int {
 
 // layout returns the zones, members and routes without the Ceph settings.
 func (b *zoneBoundary) layout(ctx context.Context) (ZoneLayout, error) {
-	if err := lockTopologyMutex(ctx, &b.mu); err != nil {
+	if err := clusterutil.LockMutex(ctx, &b.mu); err != nil {
 		return ZoneLayout{}, err
 	}
 	defer b.mu.Unlock()

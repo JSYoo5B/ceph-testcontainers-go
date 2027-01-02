@@ -73,7 +73,7 @@ func (lease *hostPortLease) Release(ctx context.Context) error {
 	if lease == nil {
 		return nil
 	}
-	if err := lockTopologyMutex(ctx, &lease.mu); err != nil {
+	if err := clusterutil.LockMutex(ctx, &lease.mu); err != nil {
 		return err
 	}
 	defer lease.mu.Unlock()

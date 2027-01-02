@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/dockerbridge"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/hookreg"
 	dockernetwork "github.com/moby/moby/api/types/network"
@@ -281,7 +282,7 @@ func (faultHooks) ZoneTargets(ctx context.Context, c *Container, zone string, si
 	// mirror clients and gateways are never servers for those sessions.
 	if !mirrorTargets {
 		r := residents(c)
-		if err := lockTopologyMutex(ctx, &r.Mutex); err != nil {
+		if err := clusterutil.LockMutex(ctx, &r.Mutex); err != nil {
 			return ZoneLayout{}, "", nil, err
 		}
 		maps.Copy(roster, r.daemons)
@@ -314,7 +315,7 @@ func (faultHooks) EnrollZone(ctx context.Context, c *Container, ctr testcontaine
 		return err
 	}
 	r := residents(c)
-	if err := lockTopologyMutex(ctx, &r.Mutex); err != nil {
+	if err := clusterutil.LockMutex(ctx, &r.Mutex); err != nil {
 		return err
 	}
 	defer r.Unlock()
@@ -351,7 +352,7 @@ func (faultHooks) CheckZoneCrash(ctx context.Context, c *Container, id string) (
 			return nil, nil
 		}
 	} else {
-		if err := lockTopologyMutex(ctx, &b.mu); err != nil {
+		if err := clusterutil.LockMutex(ctx, &b.mu); err != nil {
 			return nil, err
 		}
 		defer b.mu.Unlock()

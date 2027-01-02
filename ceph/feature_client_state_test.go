@@ -153,14 +153,14 @@ var featureClientMethods = map[string]struct {
 	calls  []string
 	needMu bool
 }{
-	"lock":               {calls: []string{"lockTopologyMutex(ctx, &f.mu)"}},
+	"lock":               {calls: []string{"clusterutil.LockMutex(ctx, &f.mu)"}},
 	"unlock":             {calls: []string{"f.mu.Unlock()"}},
 	"startupReady":       {needMu: true},
 	"current":            {needMu: true},
 	"markReady":          {needMu: true},
 	"publish":            {calls: []string{"f.publishMu.Lock()", "f.publishMu.Unlock()"}, needMu: true},
 	"clear":              {calls: []string{"f.publish(nil)"}, needMu: true},
-	"snapshot":           {calls: []string{"lockTopologyReadMutex(ctx, &f.publishMu)", "f.publishMu.RUnlock()"}},
+	"snapshot":           {calls: []string{"clusterutil.RLockMutex(ctx, &f.publishMu)", "f.publishMu.RUnlock()"}},
 	"diagnosticSnapshot": {calls: []string{"diagnosticLock(ctx, f.publishMu.TryRLock)", "f.publishMu.RUnlock()"}},
 }
 

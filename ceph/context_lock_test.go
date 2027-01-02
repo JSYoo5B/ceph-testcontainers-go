@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 )
 
 func TestSerializedTopologyMutationQueuedDeadline(t *testing.T) {
@@ -46,7 +47,7 @@ func TestContextMutexAlreadyCanceledDoesNotAcquireFreeGate(t *testing.T) {
 	var mutex sync.Mutex
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if err := lockTopologyMutex(ctx, &mutex); !errors.Is(err, context.Canceled) {
+	if err := clusterutil.LockMutex(ctx, &mutex); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled free gate returned %v", err)
 	}
 	if !mutex.TryLock() {
