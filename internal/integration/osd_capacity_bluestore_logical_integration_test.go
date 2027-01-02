@@ -81,11 +81,11 @@ print(json.dumps(out))`
 // owned filesystem still has room for them. Growing the file alone does not
 // give BlueFS the space: blueStoreExpand must follow. Arguments: the OSD data
 // directory, extra.
-const logicalGrow = `import json, os, subprocess, sys
+const logicalGrow = `import json, os, sys
 path = os.path.join(sys.argv[1], "block")
 before = os.stat(path).st_size
 os.truncate(path, before + int(sys.argv[2]))
-print(json.dumps({"before": before, "after": os.stat(path).st_size, "rc": 0}))`
+print(json.dumps({"before": before, "after": os.stat(path).st_size}))`
 
 const logicalStatVFS = `import json, os, sys
 v = os.statvfs(sys.argv[1])
@@ -349,11 +349,8 @@ func (e *logicalEnv) recover(t *testing.T, ctx context.Context) map[string]any {
 			extra = 384 << 20
 		}
 		out := attachedDockerExec(t, ctx, e.docker, e.keeper, "python3", "-I", "-c", logicalGrow, dir, strconv.FormatInt(extra, 10))
-		var grow struct {
-			RC            int
-			Before, After int64
-		}
-		if err := json.Unmarshal([]byte(harness.LastJSONLine(string(out))), &grow); err != nil || grow.RC != 0 || grow.Before != int64(256<<20) || grow.After != grow.Before+extra {
+		var grow struct{ Before, After int64 }
+		if err := json.Unmarshal([]byte(harness.LastJSONLine(string(out))), &grow); err != nil || grow.Before != int64(256<<20) || grow.After != grow.Before+extra {
 			t.Fatalf("grow the block: %v: %s", err, out)
 		}
 		record["grow"] = json.RawMessage(harness.LastJSONLine(string(out)))

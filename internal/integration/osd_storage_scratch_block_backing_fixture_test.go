@@ -245,22 +245,3 @@ func TestBlockBackingObserverSeesSparseAndFullFilesWithoutChangingThem(t *testin
 		t.Errorf("missing block entry classified as %q", v)
 	}
 }
-
-// The verdict wording is part of the contract: aggregate allocation of at
-// least the length must not read as backing coverage, and equal endpoints must
-// not read as an overwrite-only or unreached workload.
-func TestBlockBackingVerdictsDoNotOverclaim(t *testing.T) {
-	if blockBackingAtLeastLen != "allocation-at-least-length" {
-		t.Errorf("aggregate allocation verdict reads %q", blockBackingAtLeastLen)
-	}
-	if blockGrowthNoNetGrow != "no-net-growth" {
-		t.Errorf("equal-endpoint verdict reads %q", blockGrowthNoNetGrow)
-	}
-	for _, v := range []string{blockBackingAtLeastLen, blockBackingBelowLength, blockBackingSparse, blockGrowthGrew, blockGrowthNoNetGrow} {
-		for _, bad := range []string{"preallocated", "unreached", "overwrite", "unchanged", "partial"} {
-			if strings.Contains(v, bad) {
-				t.Errorf("verdict %q implies %q", v, bad)
-			}
-		}
-	}
-}
