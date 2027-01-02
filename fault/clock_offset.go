@@ -195,16 +195,16 @@ func applyClockOffset(ctx context.Context, engine clockEngine, ctr testcontainer
 	if err := seen.admitInstrumentation(interposer); err != nil {
 		return nil, err
 	}
-	target := clockOffsetTarget{ID: id, PID: 1, StartTicks: seen.StartTicks}
+	cacheSec, known := seen.cacheSeconds()
 	ledger := clockOffsetLedger{
-		Target:   target,
-		Owned:    clockOwnedFile{Namespace: id, Path: path, Identity: seen.File.Identity, ExpectedText: "+0"},
-		CacheSec: seen.cacheSeconds(),
+		StartTicks: seen.StartTicks,
+		Owned:      clockOwnedFile{Path: path, Identity: seen.File.Identity},
+		WindowNs:   settleWindowNs(cacheSec),
 	}
 	if r := admitClockLiveFileMode(seen.environment(), ledger.Owned, seen.File); r.Verdict != clockProvenanceValid {
 		return nil, nshelper.InvalidRequest("%s does not read its owned timestamp file as a live +0 channel: %s", daemon, r.Reason)
 	}
-	if _, known := settleWindowNs(ledger.CacheSec); !known {
+	if !known {
 		return nil, nshelper.InvalidRequest("%s has no readable FAKETIME_CACHE_DURATION", daemon)
 	}
 	baseline, err := engine.measure(ctx, ctr, daemon)
@@ -212,19 +212,18 @@ func applyClockOffset(ctx context.Context, engine clockEngine, ctr testcontainer
 		return nil, fmt.Errorf("measure %s before the offset: %w", daemon, err)
 	}
 	ledger.Baseline = baseline.Offset
-	if r := admitClockBaseline(target, baseline.Target(id), baseline.Offset); r.Verdict != clockProvenanceValid {
+	if r := admitClockBaseline(ledger.StartTicks, baseline); r.Verdict != clockProvenanceValid {
 		return nil, nshelper.InvalidRequest("%s is not at the reference clock before the offset: measured %s", daemon, baseline.Offset)
 	}
 	lease := &ClockOffsetLease{ContainerID: id, Daemon: daemon, Offset: offset, id: id, daemon: daemon, engine: engine, target: ctr, ledger: ledger}
-	lease.step = clockOffsetStep{IntendedNs: int64(offset), Write: clockWriteFailed}
+	lease.step = clockOffsetStep{IntendedNs: int64(offset)}
 	file, err := engine.write(ctx, ctr, path, text)
 	if err != nil {
 		// The write may have landed: the handle owns its restore.
 		return lease, fmt.Errorf("write the clock offset of %s: %w", daemon, err)
 	}
-	lease.step.Write, lease.step.AckKnown, lease.step.AckedMono, lease.step.File = clockWriteAcked, true, engine.now(), file
-	lease.ledger.Owned.ExpectedText = text
-	state, reason, err := lease.measureStep(ctx, true)
+	lease.step.Acked, lease.step.AckedMono, lease.step.File = true, engine.now(), file
+	state, reason, err := lease.measureStep(ctx)
 	if err != nil {
 		return lease, err
 	}
@@ -234,32 +233,29 @@ func applyClockOffset(ctx context.Context, engine clockEngine, ctr testcontainer
 	return lease, nil
 }
 
-// measureStep measures the daemon after the cache window that follows the
-// acknowledged write and judges the step. A pending verdict is measured
-// once more after the window. When record is set, the measurement becomes
-// the step's evidence.
-func (lease *ClockOffsetLease) measureStep(ctx context.Context, record bool) (clockStepState, string, error) {
-	window, _ := settleWindowNs(lease.ledger.CacheSec)
-	step := lease.step
-	for attempt := 0; ; attempt++ {
-		if wait := time.Duration(step.AckedMono+window-lease.engine.now()) + clockMeasureMargin; wait > 0 {
-			if err := lease.engine.sleep(ctx, wait); err != nil {
-				return "", "", err
-			}
-		}
-		sample, err := lease.engine.measure(ctx, lease.target, lease.daemon)
-		if err != nil {
-			return "", "", fmt.Errorf("measure %s: %w", lease.daemon, err)
-		}
-		step.Target, step.Measured, step.SampleKnown, step.SampleLoMono, step.TargetSampleOK = sample.Target(lease.id), sample.Offset, true, sample.LoMono, true
-		state, reason := judgeClockStep(lease.ledger, step)
-		if record {
-			lease.step = step
-		}
-		if state != clockStepPending || attempt > 0 {
-			return state, reason, nil
+// measureStep measures the lease's acknowledged step and judges it.
+func (lease *ClockOffsetLease) measureStep(ctx context.Context) (clockStepState, string, error) {
+	if err := lease.sampleAfterWindow(ctx, &lease.step); err != nil {
+		return "", "", err
+	}
+	state, reason := judgeClockStep(lease.ledger, lease.step)
+	return state, reason, nil
+}
+
+// sampleAfterWindow waits for the end of the cache window that follows the
+// acknowledged write of step, measures the daemon and fills step's sample.
+func (lease *ClockOffsetLease) sampleAfterWindow(ctx context.Context, step *clockOffsetStep) error {
+	if wait := time.Duration(step.AckedMono+lease.ledger.WindowNs-lease.engine.now()) + clockMeasureMargin; wait > 0 {
+		if err := lease.engine.sleep(ctx, wait); err != nil {
+			return err
 		}
 	}
+	sample, err := lease.engine.measure(ctx, lease.target, lease.daemon)
+	if err != nil {
+		return fmt.Errorf("measure %s: %w", lease.daemon, err)
+	}
+	step.Sample = &sample
+	return nil
 }
 
 // isComplete reports whether the lease no longer needs Restore.
@@ -289,14 +285,14 @@ func (lease *ClockOffsetLease) Status(ctx context.Context) (ClockOffsetStatus, e
 	if lease.complete {
 		return ClockOffsetStatus{}, nshelper.InvalidRequest("the clock offset of %s was restored", lease.daemon)
 	}
-	running, err := lease.engine.state(ctx, lease.id)
+	running, err := lease.engine.status(ctx, lease.id)
 	if err != nil {
 		return ClockOffsetStatus{}, err
 	}
 	if running != clockContainerRunning {
 		return ClockOffsetStatus{}, nshelper.InvalidRequest("the container of %s is %s; only a running daemon can be measured", lease.daemon, running)
 	}
-	if !lease.step.AckKnown {
+	if !lease.step.Acked {
 		return ClockOffsetStatus{}, nshelper.InvalidRequest("the offset write was not acknowledged; restore the lease")
 	}
 	step := lease.step
@@ -304,7 +300,7 @@ func (lease *ClockOffsetLease) Status(ctx context.Context) (ClockOffsetStatus, e
 	if err != nil {
 		return ClockOffsetStatus{}, fmt.Errorf("measure %s: %w", lease.daemon, err)
 	}
-	step.Target, step.Measured, step.SampleKnown, step.SampleLoMono, step.TargetSampleOK = sample.Target(lease.id), sample.Offset, true, sample.LoMono, true
+	step.Sample = &sample
 	file, err := lease.engine.inspect(ctx, lease.target, "", lease.ledger.Owned.Path)
 	if err != nil {
 		return ClockOffsetStatus{}, err
@@ -314,7 +310,7 @@ func (lease *ClockOffsetLease) Status(ctx context.Context) (ClockOffsetStatus, e
 	var status ClockOffsetStatus
 	status.MeasuredMin, status.MeasuredMax = time.Duration(sample.Offset.Lo), time.Duration(sample.Offset.Hi)
 	status.State, status.Reason = clockStatusState(state), reason
-	status.Replaced = !sameInstance(lease.ledger.Target, step.Target)
+	status.Replaced = sample.StartTicks != lease.ledger.StartTicks
 	return status, nil
 }
 
@@ -352,7 +348,7 @@ func (lease *ClockOffsetLease) Restore(ctx context.Context) error {
 	if lease.complete {
 		return nil
 	}
-	state, err := lease.engine.state(ctx, lease.id)
+	state, err := lease.engine.status(ctx, lease.id)
 	if err != nil {
 		return err
 	}
@@ -374,18 +370,10 @@ func (lease *ClockOffsetLease) Restore(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("restore the clock offset of %s: %w", lease.daemon, err)
 	}
-	restore := clockOffsetStep{Write: clockWriteAcked, AckKnown: true, AckedMono: lease.engine.now(), File: file}
-	window, _ := settleWindowNs(lease.ledger.CacheSec)
-	if wait := time.Duration(restore.AckedMono+window-lease.engine.now()) + clockMeasureMargin; wait > 0 {
-		if err := lease.engine.sleep(ctx, wait); err != nil {
-			return err
-		}
+	restore := clockOffsetStep{Acked: true, AckedMono: lease.engine.now(), File: file}
+	if err := lease.sampleAfterWindow(ctx, &restore); err != nil {
+		return fmt.Errorf("restore the clock offset of %s: %w", lease.daemon, err)
 	}
-	sample, err := lease.engine.measure(ctx, lease.target, lease.daemon)
-	if err != nil {
-		return fmt.Errorf("measure restored %s: %w", lease.daemon, err)
-	}
-	restore.Target, restore.Measured, restore.SampleKnown, restore.SampleLoMono, restore.TargetSampleOK = sample.Target(lease.id), sample.Offset, true, sample.LoMono, true
 	verdict, reason := lease.judgeRestore(restore)
 	if verdict != clockRestoreVerified {
 		return fmt.Errorf("%s was not restored to the reference clock: %s", lease.daemon, reason)
@@ -401,20 +389,19 @@ func (lease *ClockOffsetLease) Restore(ctx context.Context) error {
 // file must hold +0 and it must be measured at the reference.
 func (lease *ClockOffsetLease) judgeRestore(restore clockOffsetStep) (clockRestoreState, string) {
 	l := lease.ledger
-	l.Owned.ExpectedText = "+0"
-	intended := clockOffsetInterval{Known: true, Lo: lease.step.IntendedNs, Hi: lease.step.IntendedNs}
-	if !sameInstance(l.Target, restore.Target) && restore.Target.complete() {
-		if r := verifyClockLiveFileMode(l.Owned, restore.File); r.Verdict != clockProvenanceValid {
+	intended := clockOffsetInterval{Lo: lease.step.IntendedNs, Hi: lease.step.IntendedNs}
+	if restore.Sample.StartTicks != l.StartTicks {
+		if r := verifyClockLiveFileMode(l.Owned, "+0", restore.File); r.Verdict != clockProvenanceValid {
 			return clockRestoreNotRestored, "owned file: " + r.Reason
 		}
-		if restore.Measured.overlaps(clockOffsetInterval{Known: true}) && !restore.Measured.overlaps(intended) {
+		if measured := restore.Sample.Offset; measured.overlaps(clockOffsetInterval{}) && !measured.overlaps(intended) {
 			return clockRestoreVerified, "the restarted daemon reads the +0 file and was measured at the reference"
 		}
 		return clockRestoreNotRestored, "the restarted daemon was not measured at the reference"
 	}
 	shift := intended
 	if state, _ := judgeClockStep(l, lease.step); state == clockStepAdmitted {
-		shift = lease.step.Measured
+		shift = lease.step.Sample.Offset
 	}
 	return judgeClockRestore(l, restore, shift)
 }
@@ -464,7 +451,7 @@ func (s clockInspection) admitInstrumentation(interposer string) error {
 }
 
 func (s clockInspection) environment() clockTargetEnvironment {
-	env := clockTargetEnvironment{Known: s.EnvKnown}
+	var env clockTargetEnvironment
 	if v, ok := s.Environ["FAKETIME"]; ok {
 		env.Faketime = &v
 	}
@@ -474,12 +461,11 @@ func (s clockInspection) environment() clockTargetEnvironment {
 	return env
 }
 
-func (s clockInspection) cacheSeconds() *int {
+// cacheSeconds reads the interposer's cache duration; false means that it is
+// absent or not a duration.
+func (s clockInspection) cacheSeconds() (int, bool) {
 	n, err := strconv.Atoi(s.Environ["FAKETIME_CACHE_DURATION"])
-	if err != nil || n < 0 {
-		return nil
-	}
-	return &n
+	return n, err == nil && n >= 0
 }
 
 // clockSample is one bracketed measurement of the daemon's clock.
@@ -492,15 +478,7 @@ type clockSample struct {
 	LoMono int64
 }
 
-// Target is the process instance the sample came from.
-func (s clockSample) Target(id string) clockOffsetTarget {
-	return clockOffsetTarget{ID: id, PID: 1, StartTicks: s.StartTicks}
-}
-
 func (a clockOffsetInterval) String() string {
-	if !a.Known {
-		return "unknown"
-	}
 	return fmt.Sprintf("[%s, %s]", time.Duration(a.Lo), time.Duration(a.Hi))
 }
 
@@ -548,10 +526,6 @@ func sleepContext(ctx context.Context, d time.Duration) error {
 	case <-timer.C:
 		return nil
 	}
-}
-
-func (e clockEngine) state(ctx context.Context, id string) (clockContainerState, error) {
-	return e.status(ctx, id)
 }
 
 // inspect reads the daemon and the owned file. An empty interposer reads the
@@ -610,13 +584,12 @@ type clockRawFile struct {
 
 func (f clockRawFile) observed() (clockObservedFile, error) {
 	if !f.Present {
-		return clockObservedFile{KnownPresence: true}, nil
+		return clockObservedFile{}, nil
 	}
 	if !f.Regular {
 		return clockObservedFile{}, errors.New("the owned timestamp file is not a regular file")
 	}
-	return clockObservedFile{KnownPresence: true, Present: true, Identity: clockFileIdentity{HasIdentity: true, Device: f.Device, Inode: f.Inode},
-		KnownContent: true, Text: f.Text}, nil
+	return clockObservedFile{Present: true, Identity: clockFileIdentity{Device: f.Device, Inode: f.Inode}, Text: f.Text}, nil
 }
 
 // measure brackets the daemon's clock with the reference clock of an
@@ -667,7 +640,7 @@ func (e clockEngine) measureOnce(ctx context.Context, ctr testcontainers.Contain
 		case len(stamps) == 1:
 			stamp := stamps[0]
 			hi := stamp.at + stamp.resolution + int64(clockLogStampLag) - raw.Before
-			return clockSample{Offset: clockOffsetInterval{Known: true, Lo: stamp.at - raw.After, Hi: hi},
+			return clockSample{Offset: clockOffsetInterval{Lo: stamp.at - raw.After, Hi: hi},
 				StartTicks: raw.TicksBefore, LoMono: lo}, false, nil
 		case len(stamps) > 1:
 			return clockSample{}, true, errors.New("more than one mon_status audit line in the measurement window")
