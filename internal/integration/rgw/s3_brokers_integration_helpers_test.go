@@ -36,7 +36,7 @@ func startBroker(t *testing.T, ctx context.Context, c *ceph.Container, host bool
 	if !host {
 		opts = append(opts, network.WithNetworkName([]string{kind}, harness.StaticFacts(c).NetworkName))
 	}
-	image := "apache/kafka:4.4.0"
+	image := harness.KafkaImage
 	if kind == "kafka" {
 		addr := "kafka:9092"
 		if host {
@@ -54,7 +54,7 @@ func startBroker(t *testing.T, ctx context.Context, c *ceph.Container, host bool
 			"KAFKA_INTER_BROKER_LISTENER_NAME": "LOCAL", "KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR": "1", "KAFKA_NUM_PARTITIONS": "1",
 		}), tc.WithWaitStrategy(wait.ForLog("Kafka Server started")))
 	} else {
-		image = "rabbitmq:4.4.2-management-alpine"
+		image = harness.RabbitMQImage
 		addr := "rabbit:5672"
 		if host {
 			local, binding := servicePort(t, "5672")

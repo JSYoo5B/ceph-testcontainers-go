@@ -10,6 +10,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/fault"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/dockerbridge"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	dockernetwork "github.com/moby/moby/api/types/network"
 	mobycl "github.com/moby/moby/client"
@@ -55,7 +56,7 @@ func TestRecoverableBridgePublishedPort(t *testing.T) {
 	public, peer := newBridge(dockerbridge.New), newBridge(dockerbridge.NewInternal)
 	ctr, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
 		ContainerRequest: testcontainers.ContainerRequest{
-			Image:          "busybox:1.37.0",
+			Image:          harness.BusyboxImage,
 			Entrypoint:     []string{"/bin/sh", "-c"},
 			Cmd:            []string{"mkdir -p /www && printf '%s\\n' 'stable-local-http' > /www/index.html && exec httpd -f -p 8080 -h /www"},
 			ExposedPorts:   []string{"8080/tcp"},

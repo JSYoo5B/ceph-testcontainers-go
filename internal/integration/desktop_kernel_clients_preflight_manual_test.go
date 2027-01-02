@@ -20,7 +20,7 @@ import (
 
 // kernelPreflightNoPython is an image without python3, which cannot run the
 // kernel client probe.
-const kernelPreflightNoPython = "busybox:1.37.0"
+const kernelPreflightNoPython = harness.BusyboxImage
 
 // kernelClientState is the engine kernel's registration of the clients, its
 // modules and its RBD mappings, read from an observer container.

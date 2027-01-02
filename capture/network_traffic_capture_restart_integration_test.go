@@ -16,6 +16,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/capture"
 	"github.com/JSYoo5B/ceph-testcontainers-go/capture/expect"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/dockerbridge"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/moby/moby/api/types/container"
 	mobycl "github.com/moby/moby/client"
@@ -49,7 +50,7 @@ func openGate(t *testing.T, ctx context.Context, server testcontainers.Container
 
 func runGatedServer(t *testing.T, ctx context.Context, network string) testcontainers.Container {
 	t.Helper()
-	return runTestContainer(t, ctx, testcontainers.ContainerRequest{Image: "busybox:1.37.0", Cmd: []string{"sh", "-c", gatedServer},
+	return runTestContainer(t, ctx, testcontainers.ContainerRequest{Image: harness.BusyboxImage, Cmd: []string{"sh", "-c", gatedServer},
 		Networks: []string{network}, Tmpfs: map[string]string{"/gate": "rw"}})
 }
 
@@ -58,7 +59,7 @@ func runGatedServer(t *testing.T, ctx context.Context, network string) testconta
 // bridge gateway.
 func runHostClient(t *testing.T, ctx context.Context) testcontainers.Container {
 	t.Helper()
-	return runTestContainer(t, ctx, testcontainers.ContainerRequest{Image: "busybox:1.37.0", Cmd: []string{"sleep", "infinity"},
+	return runTestContainer(t, ctx, testcontainers.ContainerRequest{Image: harness.BusyboxImage, Cmd: []string{"sleep", "infinity"},
 		HostConfigModifier: func(host *container.HostConfig) { host.NetworkMode = "host" }})
 }
 
@@ -188,7 +189,7 @@ func TestCaptureAcrossTargetRestart(t *testing.T) {
 	testgate.Docker(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
 	defer cancel()
-	helper := captureHelper(t)
+	helper := harness.CaptureImage(t)
 	bridge, err := dockerbridge.New(ctx)
 	if bridge != nil {
 		t.Cleanup(func() {

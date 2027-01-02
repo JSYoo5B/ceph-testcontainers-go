@@ -32,15 +32,6 @@ const clockOffsetMonConfig = "[mon]\nmon_timecheck_interval = 30\nmon_timecheck_
 // two timecheck rounds and the health report after them.
 const clockHealthDeadline = 3 * time.Minute
 
-// clockHelperImage is the clock helper under test: fault.ClockHelperImage,
-// or another contract-1 helper from CEPH_TEST_CLOCK_HELPER_IMAGE.
-func clockHelperImage() string {
-	if image := os.Getenv("CEPH_TEST_CLOCK_HELPER_IMAGE"); image != "" {
-		return image
-	}
-	return fault.ClockHelperImage
-}
-
 // clockProcess is what the test reads from a MON container itself: PID 1,
 // the process the script exec'd, and a process executed in the container.
 type clockProcess struct {
@@ -220,7 +211,7 @@ func testClockOffsetMonitors(t *testing.T) {
 	if err := os.WriteFile(config, []byte(clockOffsetMonConfig), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	helper := clockHelperImage()
+	helper := harness.ClockImage(t)
 	opts = append(opts, ceph.WithConfigFile(config),
 		ceph.WithClusterConfig(ceph.ClusterConfig{}.WithMonitorCount(3).WithNoInitialOSDs()),
 		ceph.WithClockConfig(ceph.ClockConfig{}.WithHelperImage(helper).WithMonitors("a", "b", "c")))

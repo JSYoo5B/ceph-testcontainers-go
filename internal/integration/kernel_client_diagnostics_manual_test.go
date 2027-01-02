@@ -33,7 +33,7 @@ import (
 const (
 	kernelDiagPool     = "kdiag"
 	kernelDiagFS       = "kdiag"
-	kernelDiagConsumer = "busybox:1.37.0"
+	kernelDiagConsumer = harness.BusyboxImage
 	kernelDiagTimeout  = time.Minute
 	// The synthetic controls: an application secret that the collection
 	// is told to redact, and a private value in the helpers' environment,
@@ -560,7 +560,7 @@ type kernelDiagFilesystems struct {
 func kernelDiagFiles(t *testing.T, ctx context.Context, cluster *ceph.Container, identity *ceph.ClientConfig) kernelDiagFilesystems {
 	t.Helper()
 	fresh := func(name string) *krbd.Container {
-		return kernelDiagVolume(t, ctx, cluster, identity, name, krbd.Ext4{SizeMiB: 64, FormatImage: "debian:bookworm-slim", Mode: 0o750})
+		return kernelDiagVolume(t, ctx, cluster, identity, name, krbd.Ext4{SizeMiB: 64, FormatImage: harness.DebianImage, Mode: 0o750})
 	}
 	f := kernelDiagFilesystems{held: fresh("held-files"), missing: fresh("missing-files"), lost: fresh("lost-files")}
 	f.reader = kernelDiagStart(t, ctx, "sleep infinity", f.held.WithMount("/private-files"))

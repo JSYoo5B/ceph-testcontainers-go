@@ -395,7 +395,7 @@ func testNativeCommands(t *testing.T, opts ...testcontainers.ContainerCustomizer
 		case !bytes.Contains(result.Stdout, []byte(harness.StaticFacts(cluster).CephVersion)):
 			t.Fatalf("OSD container ceph-osd --version printed %q", result.Stdout)
 		}
-		foreign, err := testcontainers.Run(ctx, "busybox:1.37.0", ceph.WithIdleEntrypoint())
+		foreign, err := testcontainers.Run(ctx, harness.BusyboxImage, ceph.WithIdleEntrypoint())
 		testcontainers.CleanupContainer(t, foreign)
 		if err != nil {
 			t.Fatal(err)
@@ -404,7 +404,7 @@ func testNativeCommands(t *testing.T, opts ...testcontainers.ContainerCustomizer
 		if _, err := cluster.RunNativeCommand(ctx, foreign, quick); !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "neither part of this cluster nor attached") {
 			t.Fatalf("an unattached container was admitted: %v", err)
 		}
-		attached, err := testcontainers.Run(ctx, "busybox:1.37.0", cluster.WithClient(), ceph.WithIdleEntrypoint())
+		attached, err := testcontainers.Run(ctx, harness.BusyboxImage, cluster.WithClient(), ceph.WithIdleEntrypoint())
 		testcontainers.CleanupContainer(t, attached)
 		if err != nil {
 			t.Fatal(err)

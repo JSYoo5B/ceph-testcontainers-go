@@ -14,6 +14,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/capture"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/dockerbridge"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/pcapfile"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/moby/moby/api/types/container"
@@ -21,25 +22,10 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 )
 
-// killedCaptureHelperImage is the published reference helper of packet-capture
-// contract 1, which the test uses without CEPH_TEST_CAPTURE_IMAGE, as the
-// capture package's ordinary scenario does.
-const killedCaptureHelperImage = "ghcr.io/jsyoo5b/ceph-testcontainers-capture:v1"
-
-func killedCaptureImage(t *testing.T) string {
-	t.Helper()
-	image := os.Getenv("CEPH_TEST_CAPTURE_IMAGE")
-	if image == "" {
-		image = killedCaptureHelperImage
-	}
-	t.Logf("capture helper: %s", image)
-	return image
-}
-
 func killedCaptureRun(t *testing.T, ctx context.Context, network string, cmd ...string) testcontainers.Container {
 	t.Helper()
 	ctr, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
-		ContainerRequest: testcontainers.ContainerRequest{Image: "busybox:1.37.0", Cmd: cmd, Networks: []string{network}},
+		ContainerRequest: testcontainers.ContainerRequest{Image: harness.BusyboxImage, Cmd: cmd, Networks: []string{network}},
 		Started:          true,
 	})
 	if ctr != nil {
@@ -125,7 +111,7 @@ func TestCaptureKilledHelperObservation(t *testing.T) {
 	testgate.Docker(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Minute)
 	defer cancel()
-	helper := killedCaptureImage(t)
+	helper := harness.CaptureImage(t)
 	bridge, err := dockerbridge.New(ctx)
 	if bridge != nil {
 		t.Cleanup(func() {

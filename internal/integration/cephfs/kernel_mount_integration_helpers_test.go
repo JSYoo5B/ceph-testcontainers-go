@@ -28,7 +28,7 @@ import (
 
 // kernelMountConsumerImage is the ordinary consumer: it has no Ceph tool,
 // configuration or credential.
-const kernelMountConsumerImage = "busybox:1.37.0"
+const kernelMountConsumerImage = harness.BusyboxImage
 
 // kernelFilesystemCluster starts a single-OSD CephFS cluster with the given
 // auth and one filesystem of config, and waits until it is ready.

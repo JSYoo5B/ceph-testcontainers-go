@@ -19,26 +19,12 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/preflight"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/dockerbridge"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/moby/moby/api/types/container"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 )
-
-// helperImage is the published reference helper of packet-capture contract
-// 1, which the test uses without CEPH_TEST_CAPTURE_IMAGE. The capture package
-// itself selects no helper.
-const helperImage = "ghcr.io/jsyoo5b/ceph-testcontainers-capture:v1"
-
-func captureHelper(t *testing.T) string {
-	t.Helper()
-	image := os.Getenv("CEPH_TEST_CAPTURE_IMAGE")
-	if image == "" {
-		image = helperImage
-	}
-	t.Logf("capture helper: %s", image)
-	return image
-}
 
 type flow struct {
 	srcPort, dstPort uint16
@@ -87,7 +73,7 @@ func flows(t *testing.T, data []byte) []flow {
 func runBusybox(t *testing.T, ctx context.Context, network string, cmd ...string) testcontainers.Container {
 	t.Helper()
 	ctr, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
-		ContainerRequest: testcontainers.ContainerRequest{Image: "busybox:1.37.0", Cmd: cmd, Networks: []string{network}},
+		ContainerRequest: testcontainers.ContainerRequest{Image: harness.BusyboxImage, Cmd: cmd, Networks: []string{network}},
 		Started:          true,
 	})
 	if ctr != nil {
@@ -209,7 +195,7 @@ func TestCaptureTargetTraffic(t *testing.T) {
 	testgate.Docker(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Minute)
 	defer cancel()
-	helper := captureHelper(t)
+	helper := harness.CaptureImage(t)
 	report, err := preflight.Observe(ctx, preflight.Request{
 		Capabilities: []preflight.Capability{preflight.CapabilityPacketCapture},
 		Level:        preflight.LevelHelper, Images: preflight.Images{Capture: helper},

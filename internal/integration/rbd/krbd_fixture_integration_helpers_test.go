@@ -23,7 +23,7 @@ import (
 
 // krbdConsumerImage is the ordinary consumer: it has no Ceph tool,
 // configuration or credential.
-const krbdConsumerImage = "busybox:1.37.0"
+const krbdConsumerImage = harness.BusyboxImage
 
 const (
 	krbdPool      = "krbd"

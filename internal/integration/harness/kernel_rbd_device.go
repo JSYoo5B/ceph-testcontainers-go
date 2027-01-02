@@ -13,7 +13,7 @@ import (
 
 // kernelRBDBusImage writes to the engine kernel's RBD bus from a privileged
 // container; it needs only a shell.
-const kernelRBDBusImage = "busybox:1.37.0"
+const kernelRBDBusImage = BusyboxImage
 
 // RemoveKernelRBDDevice unmaps the kernel RBD device with the bus ID id
 // through the engine kernel's RBD bus, outside every fixture and owner

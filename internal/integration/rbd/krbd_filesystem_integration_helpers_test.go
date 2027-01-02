@@ -30,10 +30,10 @@ const (
 	fsPool = "krbdfs"
 	// fsToolImage is an ordinary image with e2fsprogs: the formatter of the
 	// fixtures, the seed writer and the independent debugfs reader.
-	fsToolImage = "debian:bookworm-slim"
+	fsToolImage = harness.DebianImage
 	// fsConsumerImage is the ordinary SUT: no Ceph or filesystem tool,
 	// configuration, credential or privilege.
-	fsConsumerImage = "busybox:1.37.0"
+	fsConsumerImage = harness.BusyboxImage
 	fsUser          = "1000:1000"
 	fsPayloadBytes  = 4 << 20
 )

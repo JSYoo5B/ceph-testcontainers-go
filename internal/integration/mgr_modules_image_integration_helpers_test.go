@@ -131,9 +131,7 @@ func execOutput(t *testing.T, ctx context.Context, ctr testcontainers.Container,
 func officialMGRImage(t *testing.T, ctx context.Context, docker *mobycl.Client, essential string) string {
 	t.Helper()
 	release := imageRelease(t, ctx, essential)
-	// The unmodified official image of the essential image's release; CI
-	// pulls it before the batch from this reference prefix.
-	official := "quay.io/ceph/ceph:v" + release
+	official := harness.OfficialCephImage(release)
 	if got := imageRelease(t, ctx, official); got != release {
 		t.Fatalf("official image %s reports %s", official, got)
 	}

@@ -13,7 +13,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -427,10 +426,7 @@ type rgwBackendVault struct {
 
 func rgwBackendStartVault(t *testing.T, ctx context.Context, cluster *ceph.Container) *rgwBackendVault {
 	t.Helper()
-	image := os.Getenv("CEPH_TEST_VAULT_IMAGE")
-	if image == "" {
-		image = "hashicorp/vault:1.21.4"
-	}
+	image := harness.VaultImage(t)
 	vault := &rgwBackendVault{rootToken: harness.RGWBackendRandom(t, 24)}
 	// The Vault dev server, configured as the Testcontainers Vault module does.
 	opts := []testcontainers.ContainerCustomizer{
