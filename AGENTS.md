@@ -7,7 +7,7 @@ a fixture. Keep one `Run` entry point per fixture package, preserve its
 signature and pass options through the variadic. Keep partial results
 available for cleanup. Use the container CLIs without adding client library
 or cgo dependencies. Check each public operation against the
-[API purpose rules](docs/guides/api-purpose.md) and declare its purpose tags.
+[API purpose rules](docs/contributing/module-contracts.md#api-purpose) and declare its purpose tags.
 
 ## Image references
 

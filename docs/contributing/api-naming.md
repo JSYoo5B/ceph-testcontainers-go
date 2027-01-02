@@ -80,7 +80,7 @@ catalogue directory without a package fails as well.
 ## Purpose before naming
 
 Naming applies to an API that belongs in the library at all. First give it its
-purpose tags from [API purpose and purpose tags](../guides/api-purpose.md),
+purpose tags from [API purpose](module-contracts.md#api-purpose),
 write them in its `//purpose:` directive, and check that it passes the
 "belongs" test of at least one of them; an API that passes none, such as a
 service-operation or convenience-only API, is refused before its name is
@@ -178,6 +178,11 @@ that `ReplayReady` be false. A false `Receivers.Ready`,
 `ImageClients.OwnerWatches`, `ImageClients.OwnerWatchInstance` or
 `ImageClients.Unwatched` adds no requirement. A false
 `MirrorSnapshot.Complete` requires a copy that is reported incomplete.
+
+## Watch functions
+
+A new watch function takes its configuration directly after the receiver or
+parent, as `WatchImageClients` and `WatchTopicQueue` do.
 
 ## Expectation mismatches
 

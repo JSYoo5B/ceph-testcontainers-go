@@ -5,8 +5,7 @@ snapshot schedule, with its retention, to a directory of an existing
 filesystem through the MGR `snap_schedule` module, so that a test can check
 how its application handles scheduled snapshots appearing and being pruned.
 The filesystem stays in the [cephfs package](cephfs.md); the package starts
-no container. See
-[API purpose and purpose tags](api-purpose.md).
+no container.
 
 ## Order of use
 

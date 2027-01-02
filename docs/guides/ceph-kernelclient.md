@@ -5,8 +5,7 @@ and recover the kernel RBD mappings of [`rbd/krbd`](rbd-krbd.md)
 and the CephFS kernel mounts of
 [`cephfs/kernelmount`](cephfs-kernelmount.md) after the process
 that owned them is gone. The package starts no fixture: `Inspect` and
-`Recover` each run one short helper container and remove it. See
-[API purpose and purpose tags](api-purpose.md).
+`Recover` each run one short helper container and remove it.
 
 A mapping or mount belongs to the engine kernel, not to the container that
 made it. Removing the fixture's helper, its consumers and its cluster, as Ryuk

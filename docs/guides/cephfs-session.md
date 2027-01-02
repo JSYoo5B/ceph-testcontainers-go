@@ -6,8 +6,7 @@ that a test can watch the MDS evict a silent or frozen client within seconds
 instead of minutes, to make the MDS refuse new client sessions while open
 ones keep working, and to require client features, so that only clients that
 lack them are refused or evicted. The filesystem stays in the [cephfs package](cephfs.md);
-the package starts no container. See
-[API purpose and purpose tags](api-purpose.md).
+the package starts no container.
 
 ## Order of use
 

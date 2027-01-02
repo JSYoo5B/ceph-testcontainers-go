@@ -6,8 +6,7 @@ disposable cluster: an HTTPS listener with the test's own certificate, an
 owned account with one role, the endpoint of the active manager after an
 authenticated readiness check, and optionally the Object Gateway pages backed
 by one owned gateway. Dashboard requests belong to the SUT; the package adds
-no Dashboard client and wraps no Dashboard operation. See
-[API purpose and purpose tags](api-purpose.md).
+no Dashboard client and wraps no Dashboard operation.
 
 ## Order of use
 

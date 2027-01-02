@@ -6,8 +6,7 @@ to a filesystem in another with native `cephfs-mirror` daemons, so that a test
 can check how its application behaves with snapshot replication: a checkpoint
 arriving on the other side, directory reassignment when a daemon is lost, peer
 replacement. The clusters, filesystems and data stay in the
-[cephfs package](cephfs.md). See
-[API purpose and purpose tags](api-purpose.md).
+[cephfs package](cephfs.md).
 
 Import it with an alias, because the RBD family also uses the package name
 `mirror`:

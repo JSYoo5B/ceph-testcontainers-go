@@ -10,7 +10,7 @@ log since its latest process started and the MonClient refusals of a MGR's
 latest process, each with how much of its window it covered. Collection never starts, stops,
 reconfigures or adopts a container, except the short-lived inspection helper
 that `KernelClientConfig.InspectionImage` asks for. A cluster needs nothing from this package
-to run. See [API purpose and purpose tags](api-purpose.md) for
+to run. See [fixture responsibilities](../concepts/api-purpose.md) for
 where this fits.
 
 ## Order of use

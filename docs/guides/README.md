@@ -4,7 +4,7 @@ Start with [a disposable cluster](cluster.md) or choose the operation you
 need. For a test that combines several operations, see [best practices](../best-practices/README.md).
 The [walkthroughs](../../walkthrough/README.md) are complete tests that you can run and change.
 
-See [API purpose tags](api-purpose.md) for how to read the purpose of a public operation.
+See [Purpose tags](../concepts/api-purpose.md#purpose-tags) for how to read the purpose of a public operation.
 
 ## Prepare the environment
 

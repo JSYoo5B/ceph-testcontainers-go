@@ -8,8 +8,7 @@ topic on an existing gateway: the topic's native identity and delivery
 limits, the queue statistics and, on request, a bounded sample of the pending
 entries. Topics, notification configurations and receivers belong to the SUT
 and the test, which create them with their own S3/SNS client; the package
-starts no container and adds no client or receiver. See
-[API purpose and purpose tags](api-purpose.md).
+starts no container and adds no client or receiver.
 
 ## Order of use
 

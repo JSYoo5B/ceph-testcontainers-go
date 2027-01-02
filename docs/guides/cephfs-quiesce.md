@@ -5,8 +5,7 @@ I/O of owned subvolumes as one native quiesce set, so that a test can take a
 consistent checkpoint (for example a snapshot of each subvolume) while the
 application under test keeps its clients connected. The subvolumes come from
 [`cephfs/subvolume`](cephfs-subvolume.md); the package starts no container
-and pauses no process. See
-[API purpose and purpose tags](api-purpose.md).
+and pauses no process.
 
 ## Order of use
 

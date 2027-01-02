@@ -3,7 +3,7 @@
 ## Plan a change
 
 - [Module contracts](module-contracts.md) cover fixture entry points, dependencies, images and publication privacy.
-- [API purpose](../guides/api-purpose.md), [naming](api-naming.md) and [configuration composition](configuration-composition.md) guide public API design.
+- [API purpose](module-contracts.md#api-purpose), [naming](api-naming.md) and [configuration composition](configuration-composition.md) guide public API design.
 - [Writing documentation](documentation.md) covers package pages, guides, Go doc and Example tests.
 - [Ceph compatibility](bug-compatibility.md) explains when to introduce or retire a workaround.
 

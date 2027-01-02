@@ -8,8 +8,7 @@ the immutable object cache. Image operations themselves (create, clone,
 snapshot, trash, migration, encryption, locks) belong to the client under test
 and are not wrapped; the filesystem mode of [`rbd/krbd`](rbd-krbd.md)
 creates or clones only the one image that it prepares for a file-based
-system under test. See
-[API purpose and purpose tags](api-purpose.md).
+system under test.
 
 ## Order of use
 

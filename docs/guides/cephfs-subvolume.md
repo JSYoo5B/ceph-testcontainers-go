@@ -6,8 +6,7 @@ needs in an existing filesystem: subvolume groups and subvolumes with quotas,
 data pools and RADOS namespaces, snapshots and clones, a Cephx principal
 restricted to one subvolume, and directory pin policies. The filesystem, its
 MDS topology and its data pools stay in the [cephfs package](cephfs.md); the
-package starts no container. See
-[API purpose and purpose tags](api-purpose.md).
+package starts no container.
 
 ## Order of use
 

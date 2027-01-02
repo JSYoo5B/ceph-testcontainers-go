@@ -6,8 +6,7 @@ integration test needs on an existing gateway: a fresh placement target with
 its index, multipart and per-class data pools, its activation in a standalone
 gateway or a realm period, and a user's default placement and placement tags.
 Gateways, users and pools stay in the [rgw](rgw.md) and
-[ceph](cluster.md) packages; the package starts no container. See
-[API purpose and purpose tags](api-purpose.md).
+[ceph](cluster.md) packages; the package starts no container.
 
 ## Order of use
 

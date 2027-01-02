@@ -7,8 +7,7 @@ zone appearing in another, a zone outage, a planned metadata master failover,
 selective sync with sync policies. Ordinary gateway use (users, tenants,
 quotas) stays in [`rgw`](rgw.md), accounts in
 [`rgw/account`](rgw-account.md) and placement in
-[`rgw/placement`](rgw-placement.md). See
-[API purpose and purpose tags](api-purpose.md).
+[`rgw/placement`](rgw-placement.md).
 
 ## Order of use
 
