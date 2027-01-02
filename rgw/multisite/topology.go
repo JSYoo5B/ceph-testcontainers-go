@@ -584,8 +584,8 @@ func (f *Fixture) recordAddedZoneIdentity(ctx context.Context, state *rgwZoneSta
 	return nil
 }
 
-// committedPeriod reads and decodes the committed period as zone sees it.
-func (r *rgwRealmAccess) committedPeriod(ctx context.Context, zone *rgwZoneState) (*rgwTopologyPeriod, error) {
+// topologyPeriod reads and decodes the committed period as zone sees it.
+func (r *rgwRealmAccess) topologyPeriod(ctx context.Context, zone *rgwZoneState) (*rgwTopologyPeriod, error) {
 	data, err := r.admin(ctx, zone.client, zone.Name, "period", "get", "--format", "json")
 	if err != nil {
 		return nil, err
@@ -767,7 +767,7 @@ func (f *Fixture) zonePeriodsLag(ctx context.Context, master *rgwZoneState, stat
 				return fmt.Errorf("pull active RGW topology into %s: %w", state.Name, err)
 			}
 		}
-		period, err := f.realm.committedPeriod(ctx, state)
+		period, err := f.realm.topologyPeriod(ctx, state)
 		if err == nil {
 			err = f.checkZonePeriod(period, master, states)
 		}
@@ -781,7 +781,7 @@ func (f *Fixture) zonePeriodsLag(ctx context.Context, master *rgwZoneState, stat
 // recordGroupMasters records each zonegroup's master zone from the master's
 // committed period, and that period as the one to load into the gateways.
 func (f *Fixture) recordGroupMasters(ctx context.Context, master *rgwZoneState, states []*rgwZoneState) error {
-	period, err := f.realm.committedPeriod(ctx, master)
+	period, err := f.realm.topologyPeriod(ctx, master)
 	if err != nil {
 		return err
 	}
