@@ -75,13 +75,7 @@ func testRegionalInitialServices(t *testing.T) {
 	remote.Request(t, ctx, "PUT", path, []byte("before"), 200)
 	regionalFile(t, ctx, client, "", "before")
 	lease, err := fault.PauseZone(ctx, c, "b")
-	if lease != nil {
-		defer func() {
-			if err := lease.Restore(ctx); err != nil {
-				t.Error(err)
-			}
-		}()
-	}
+	defer harness.Restore(t, "zone b", lease)
 	if err != nil {
 		t.Fatal(err)
 	}
