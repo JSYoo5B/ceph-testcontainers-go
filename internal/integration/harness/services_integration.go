@@ -68,6 +68,19 @@ func MGRModulesImage(t *testing.T) string {
 	return image
 }
 
+// RGWImage is the image of the rgw role, which a gateway starts from. Call it
+// before the first cluster starts: a role run without CEPH_TEST_RGW_IMAGE fails
+// here instead of starting a gateway from the essential image, which has no
+// radosgw. A local aggregate run uses its aggregate image.
+func RGWImage(t *testing.T) string {
+	t.Helper()
+	image, err := IntegrationImage(os.Getenv, "CEPH_TEST_RGW_IMAGE")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return image
+}
+
 // IntegrationImages selects fixture images and skips mClock startup calibration
 // for functional tests. Explicit storage policy and later config files can
 // override this local default before the first OSD starts.

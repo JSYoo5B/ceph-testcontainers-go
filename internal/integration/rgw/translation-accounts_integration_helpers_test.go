@@ -7,7 +7,6 @@ import (
 	"encoding/xml"
 	"io"
 	"net/http"
-	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -24,12 +23,8 @@ import (
 func testRGWAccountRootSync(t *testing.T, opts ...testcontainers.ContainerCustomizer) {
 	ctx, cancel := context.WithTimeout(t.Context(), 18*time.Minute)
 	defer cancel()
+	rgwImage := harness.RGWImage(t)
 	source, destination, _, _ := harness.NewMultiClusterPair(t, append(opts, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)))...)
-	image, _ := harness.IntegrationImages(t)
-	rgwImage := os.Getenv("CEPH_TEST_RGW_IMAGE")
-	if rgwImage == "" {
-		rgwImage = image
-	}
 	link, err := multisite.Run(ctx, rgwImage, multisite.WithConfig(multisite.Config{Source: source, Destination: destination, Realm: "tc-sync-accounts", SourceZone: "source", DestinationZone: "destination"}))
 	if link != nil {
 		t.Cleanup(func() {

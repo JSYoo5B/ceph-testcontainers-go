@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"net/http"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -22,12 +21,8 @@ func testRGWOwnedSyncPolicy(t *testing.T, opts ...testcontainers.ContainerCustom
 	// A single OSD per independent cluster is sufficient for protocol and
 	// selective-sync fixtures; this scenario does not test storage redundancy.
 	opts = append(opts, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)))
+	image := harness.RGWImage(t)
 	source, destination, _, _ := harness.NewMultiClusterPair(t, opts...)
-	essentialImage, _ := harness.IntegrationImages(t)
-	image := os.Getenv("CEPH_TEST_RGW_IMAGE")
-	if image == "" {
-		image = essentialImage
-	}
 	link, err := multisite.Run(ctx, image, multisite.WithConfig(multisite.Config{Source: source, Destination: destination, Realm: "tc-owned-sync", SourceZone: "source", DestinationZone: "destination"}))
 	if link != nil {
 		t.Cleanup(func() {

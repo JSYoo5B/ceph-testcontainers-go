@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -24,6 +23,7 @@ import (
 
 func rgwTopologyClusters(t *testing.T, ctx context.Context, count int, host bool) (string, string, []*ceph.Container) {
 	t.Helper()
+	rgwGateway := harness.RGWImage(t)
 	control, options := harness.IntegrationImages(t)
 	options = append(options, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)))
 	if host {
@@ -45,10 +45,6 @@ func rgwTopologyClusters(t *testing.T, ctx context.Context, count int, host bool
 			t.Fatalf("independent storage cluster missing: %+v %v", status, err)
 		}
 		identities[status.FSID] = true
-	}
-	rgwGateway := os.Getenv("CEPH_TEST_RGW_IMAGE")
-	if rgwGateway == "" {
-		rgwGateway = control
 	}
 	return control, rgwGateway, clusters
 }
