@@ -52,6 +52,7 @@ type unitHooks interface {
 	UnitApply(opts ...ceph.Option) ([]servicehook.Bootstrap, error)
 	UnitPrepare(osds int, noInitialOSDs bool, pools []ceph.PoolConfig, opts ...ceph.Option) ([]ceph.PoolConfig, []servicehook.Bootstrap, error)
 	UnitFaults(c *ceph.Container, kind string) map[string]any
+	UnitFaultKinds() []string
 	UnitHeld(c *ceph.Container, kind string) map[string]any
 	UnitArmClock(c *ceph.Container, names ...string)
 }
@@ -274,6 +275,18 @@ func TestPrepare(osds int, noInitialOSDs bool, pools []ceph.PoolConfig, opts ...
 //testdouble:unit-seam-client
 func TestFaults(c *ceph.Container, kind faulthook.Kind) map[string]any {
 	return get().UnitFaults(c, string(kind))
+}
+
+// TestFaultKinds returns every kind of the fault registry, as package ceph
+// declares them.
+//
+//testdouble:unit-seam-client
+func TestFaultKinds() []faulthook.Kind {
+	var kinds []faulthook.Kind
+	for _, name := range get().UnitFaultKinds() {
+		kinds = append(kinds, faulthook.Kind(name))
+	}
+	return kinds
 }
 
 // TestHeld snapshots the handles that one override kind holds, for unit tests.

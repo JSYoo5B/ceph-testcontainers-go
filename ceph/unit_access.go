@@ -2,6 +2,8 @@ package ceph
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -233,6 +235,11 @@ func (unitAccess) UnitFaults(c *Container, kind string) map[string]any {
 	}
 	return c.faults.handles(k)
 }
+
+// UnitFaultKinds names every kind that UnitFaults reads.
+//
+//testdouble:unit-seam
+func (unitAccess) UnitFaultKinds() []string { return slices.Sorted(maps.Keys(faultKindNames)) }
 
 // UnitHeld snapshots the handles that one kind holds, for unit tests. The
 // caller holds the mutex, or the cluster is not shared.
