@@ -39,7 +39,7 @@ if err := fence.Restore(ctx); err != nil {
 Bare IPs, ranges, a zero nonce and existing entries are refused, and
 `Restore` removes only its own entry. For RBD exclusive-lock handover, the
 lock owner's address comes from `rbd.ImageClients` (see [RBD](rbd.md)); for a CephFS
-session, from `session.List` (see [CephFS](cephfs.md)).
+session, from `session.List` (see [Evict a frozen client](cephfs-sessions.md#evict-a-frozen-client)).
 
 ## Detect a stuck watcher
 
@@ -146,9 +146,14 @@ described on [Verification and Diagnostics](verification-and-diagnostics.md).
 
 MGR module overrides (`override.SetMGRModule`) and MGR failover are on
 [Manager Modules and Dashboard](manager-modules-and-dashboard.md).
-CephFS-specific conditions (MDS read-only, session refusal, required client
-features, fast eviction of a silent client) are on [CephFS](cephfs.md), and links
-between clusters on [RBD Mirror](rbd-mirror.md), [CephFS Mirror](cephfs-mirror.md) and [RGW Multisite](rgw-multisite.md).
+
+These conditions are specific to CephFS:
+
+- [An MDS that is read-only](cephfs-mds.md#make-the-mds-read-only)
+- [Refused sessions and required client features](cephfs-sessions.md#refuse-new-client-sessions)
+- [Fast eviction of a silent client](cephfs-sessions.md#evict-a-frozen-client)
+
+Links between clusters are on [RBD Mirror](rbd-mirror.md), [CephFS Mirror](cephfs-mirror.md) and [RGW Multisite](rgw-multisite.md).
 The
 [fault injection guide](../guides/fault-injection.md)
 lists every condition and how it is restored.

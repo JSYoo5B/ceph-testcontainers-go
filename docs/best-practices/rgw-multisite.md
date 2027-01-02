@@ -613,8 +613,8 @@ Variations:
 - Storage class: `DestinationStorageClass: "STANDARD_IA"` with
   `DestinationPlacements: map[string]*placement.Placement{"west": westPlacement}`
   and a concrete destination bucket. Create, publish, import and reload the
-  placement in both zones first with `rgw/placement` (see [RGW S3](rgw-s3.md),
-  "Placement targets and storage classes"). Before Ceph 17.2.8 a placement of
+  placement in both zones first with `rgw/placement` (see
+  [Placement targets and storage classes](rgw-storage.md#placement-targets-and-storage-classes)). Before Ceph 17.2.8 a placement of
   the metadata master zone must have the class too. Check the actual class in the S3
   listing and the data in the destination pool, not only the stored policy.
 - User mode: `User: replicator` replicates with that user's permissions, for

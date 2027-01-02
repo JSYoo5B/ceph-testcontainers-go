@@ -5,8 +5,11 @@ These examples use the [common fixture and the helpers](fault-and-condition-repr
 ## Keep an OSD down without data movement
 
 Stop an OSD process while `noout` keeps it in, so the SUT sees degraded PGs
-but no backfill starts. Peers see closed connections at once; the MON marks
-the OSD down after the heartbeat grace.
+but no backfill starts. Peers see closed connections at once. An OSD that ends
+normally reports itself down, so the MON does not wait for the heartbeat grace.
+The grace applies to an OSD that falls silent: a paused one, or one whose network
+is cut. The two-OSD fixture of these pages has only one peer to report such an OSD,
+and the MON needs `mon_osd_min_down_reporters` (2).
 
 ```go
 baseline, err := observer.OSDStates(ctx)
@@ -194,8 +197,9 @@ if err := app.SetPlacement(ctx, ceph.PoolPlacement{DeviceClass: "slow"}); err !=
 // Pool.PGs now reports up/acting on the slow OSD with the PGs degraded in
 // recovery_wait, or in recovering once they hold a recovery reservation. The
 // flags stop the recovery either way. Up to Quincy 17.2.5 every PG can hold
-// one, so check that Stats.ObjectsDegraded stays, not for a wait state. Reads of old objects trigger on-demand
-// recovery and succeed; new writes succeed.
+// one, so check that Stats.ObjectsDegraded stays, not for a wait state.
+// Reads of old objects trigger on-demand recovery and succeed; new writes
+// succeed.
 // Restore both flags, then poll Pool.PGs until every PG is active+clean on the
 // slow OSD (WaitForClean alone can pass before the new mapping is reported).
 ```

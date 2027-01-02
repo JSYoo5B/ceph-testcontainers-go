@@ -230,7 +230,8 @@ which fail with `EPERM`/`EACCES`.
 
 Cephx changes apply to new connections; an existing session can keep tickets
 with the old capabilities. Change capabilities with `ClientConfig.UpdateCaps` and
-revoke identities with `ClientConfig.Remove` (see [`ceph`](../guides/cluster.md)).
+revoke identities with `ClientConfig.Remove`
+(see [Cephx key changes](../guides/ceph-operations.md#cephx-key-changes)).
 
 `rbd.ListNamespaces(ctx, cluster.Container, "volumes")` lists the pool's
 namespaces. To remove the namespace before the cluster ends, delete its images

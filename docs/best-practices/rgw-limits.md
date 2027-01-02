@@ -37,8 +37,11 @@ operator, err := gateway.CreateUser(ctx, rgw.UserConfig{
 if err != nil {
 	t.Fatal(err)
 }
-// producer generates S3 traffic; operator reads its usage below.
-_, _ = producer, operator
+endpoint, err := gateway.S3Endpoint(ctx)
+if err != nil {
+	t.Fatal(err)
+}
+// producer generates S3 traffic at endpoint; operator reads its usage below.
 ```
 
 Admin Ops requests are ordinary SigV4 requests (service name `s3`) signed with
