@@ -274,22 +274,30 @@ func TestRBDImageWatchStopAndCancelDuringQuery(t *testing.T) {
 	}
 }
 
-func TestRBDImageWatchSnapshotsAreIndependent(t *testing.T) {
+// Payload is a pointer: each event must have its own copy, so that an edit
+// reaches neither the watch nor another event, and a later event does not
+// change an earlier one.
+func TestRBDImageWatchPayloadsAreIndependent(t *testing.T) {
 	link, _, destination, _ := newRBDImageStatusFixture(t, ModeSnapshot, "", "")
 	w, reads := startTestImageWatch(t, t.Context(), link, fastRBDWatch(8), nil)
 	baseline := nextImageEvent(t, w)
-	baseline.Status.SourceImageID, baseline.Status.ReplayReady, baseline.Status.State = "outside", false, "outside"
+	*baseline.Payload = ImageStatus{State: "outside"}
+	if baseline.Status.State == "outside" {
+		t.Fatal("an edit of Payload changed Status of the same event")
+	}
 	reads.await(t, 3)
 	if n := len(w.Events()); n != 0 {
 		t.Fatalf("a consumer edit produced %d events", n)
 	}
 	changeMirror(link, func() { destination.imageStatus = rbdWatchImageStatus("123", "tc-owned", "up+syncing", "x") })
 	first := nextImageEvent(t, w)
-	first.Status.State = "edited"
 	changeMirror(link, func() { destination.imageStatus = rbdWatchImageStatus("123", "tc-owned", "up+replaying", "y") })
 	second := nextImageEvent(t, w)
-	if first.Status.SourceImageID != "source-local" || second.Status.State != "up+replaying" || !second.Status.ReplayReady || second.Status.SourceImageID != "source-local" {
-		t.Fatalf("a delivered snapshot is shared: %+v then %+v", first, second)
+	if first.Payload.State != "up+syncing" || first.Payload.SourceImageID != "source-local" {
+		t.Fatalf("a later read changed a delivered payload: %+v", *first.Payload)
+	}
+	if second.Payload.State != "up+replaying" || !second.Payload.ReplayReady || second.Payload.SourceImageID != "source-local" {
+		t.Fatalf("payload after the edit = %+v", *second.Payload)
 	}
 }
 
