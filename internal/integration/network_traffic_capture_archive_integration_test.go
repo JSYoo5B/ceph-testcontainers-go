@@ -1,4 +1,4 @@
-package capturearchive_test
+package integration_test
 
 import (
 	"bytes"
@@ -9,8 +9,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strconv"
-	"strings"
 	"testing"
 	"time"
 
@@ -24,9 +22,28 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 )
 
+// The archive of a failed test holds the report of a packet capture, and its
+// packets only with the consent of the caller. The container that was captured
+// belongs to the caller and keeps running.
+func TestCaptureFailureArchive(t *testing.T) {
+	testgate.Docker(t)
+	harness.ParallelWhenEnabled(t)
+	for _, raw := range []bool{false, true} {
+		t.Run(fmt.Sprintf("raw_%t", raw), func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 7*time.Minute)
+			defer cancel()
+			f := newCaptureArchive(t, ctx)
+			f.failWorkload(t, ctx, raw)
+			f.requireCapture(t, ctx)
+			f.requireDiagnostics(t)
+			f.requirePackets(t, raw)
+			f.requireTargetUntouched(t, ctx)
+		})
+	}
+}
+
 // controlledFailureTB records an intentional workload failure without failing
-// the outer validation test. Real capture, archive and cleanup run unchanged.
-// Its failed flag and recorded errors are part of the negative-control oracle.
+// the test itself. Real capture, archive and cleanup run unchanged.
 type controlledFailureTB struct {
 	testing.TB
 	failed   bool
@@ -50,285 +67,274 @@ func (tb *controlledFailureTB) finish() {
 	tb.cleanups = nil
 }
 
-func TestCaptureFailureArchive(t *testing.T) {
-	testgate.Manual(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
-	defer cancel()
-	helper := harness.CaptureImage(t)
-	for _, raw := range []bool{false, true} {
-		t.Run(fmt.Sprintf("raw_%t", raw), func(t *testing.T) {
-			bridge, err := dockerbridge.New(ctx)
-			if bridge != nil {
-				t.Cleanup(func() {
-					c, done := context.WithTimeout(context.Background(), time.Minute)
-					defer done()
-					if err := bridge.Remove(c); err != nil {
-						t.Error(err)
-					}
-				})
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			runTarget := func(command []string) testcontainers.Container {
-				c, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{ContainerRequest: testcontainers.ContainerRequest{Image: harness.BusyboxImage, Networks: []string{bridge.Name}, Cmd: command}, Started: true})
-				if c != nil {
-					t.Cleanup(func() {
-						cctx, done := context.WithTimeout(context.Background(), time.Minute)
-						defer done()
-						if err := c.Terminate(cctx); err != nil {
-							t.Error(err)
-						}
-					})
-				}
-				if err != nil {
-					t.Fatal(err)
-				}
-				return c
-			}
-			target := runTarget([]string{"sh", "-c", "mkdir -p /www && echo archive-payload > /www/index.html && httpd -p 7000 -h /www && exec sleep infinity"})
-			// Ceph queries share the log limit. Give them the full diagnostic
-			// budget since the upstream mgrmap can exceed the default 64 KiB.
-			// Size the probe to cut inside the secret at that same boundary.
-			const artifactLimit = 1 << 20
-			const secretSuffix = "opaque-suffix-probe"
-			const knownSecret = "diagnostic-front-cut-" + secretSuffix
-			// Replacing two short values expands the masked tail past its byte
-			// limit, even after masking the cut at the front.
-			const shortSecret = "q7x"
-			const trailer = " q7x q7x latest observation\n"
-			const padding = artifactLimit - len(secretSuffix) - len(trailer)
-			client := runTarget([]string{"sh", "-c", `printf '%s%*s%s' "$1" "$2" '' "$3"; exec sleep infinity`, "log-probe", knownSecret, strconv.Itoa(padding), trailer})
-			inspected, err := target.Inspect(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			endpoint := inspected.NetworkSettings.Networks[bridge.Name]
-			if endpoint == nil {
-				t.Fatal("no capture endpoint")
-			}
-			image := harness.EssentialImage(t)
-			cluster, err := ceph.Run(ctx, image, ceph.WithOSDStorage(ceph.OSDStorage{}.WithStartupBenchmark(ceph.OSDBenchmarkSkip)), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1).WithPoolDefaults(1, 1)))
-			if cluster != nil {
-				t.Cleanup(func() {
-					c, done := context.WithTimeout(context.Background(), 3*time.Minute)
-					defer done()
-					if err := cluster.Terminate(c); err != nil {
-						t.Error(err)
-					}
-				})
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			root := filepath.Join(t.ArtifactDir(), "failure-archives")
-			tb := &controlledFailureTB{TB: t}
-			finalization, err := finalize.TerminateOnCleanup(tb, cluster, finalize.Config{
-				Archive: true, ArchiveDirectory: root, Scenario: "capture-raw-copy",
-				Diagnostics: diagnostics.Config{MaxOutputBytes: artifactLimit, RedactValues: []string{knownSecret, shortSecret},
-					AdditionalContainers: []diagnostics.Target{{Role: "client", Name: "tail-probe", Container: client}}},
-			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			output := filepath.Join(t.TempDir(), "traffic.pcap")
-			session, err := capture.Start(ctx, target, capture.Request{HelperImage: helper, Network: bridge.Name, Interface: "eth0", Filter: "tcp port 7000", SnapLen: 512, MaxPackets: 128, Output: output})
-			if session != nil {
-				t.Cleanup(func() {
-					c, done := context.WithTimeout(context.Background(), 3*time.Minute)
-					defer done()
-					_, _ = session.Stop(c)
-				})
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			if raw {
-				finalization.CaptureWithFile("traffic", session, 1<<20)
-			} else {
-				finalization.Capture("traffic", session)
-			}
-			code, body, err := client.Exec(ctx, []string{"wget", "-qO-", "http://" + endpoint.IPAddress.String() + ":7000/"})
-			if err != nil {
-				t.Fatal(err)
-			}
-			response, err := io.ReadAll(body)
-			if err != nil || code != 0 || !bytes.Contains(response, []byte("archive-payload")) {
-				t.Fatalf("workload %d %q %v", code, response, err)
-			}
-			tb.Errorf("controlled original workload failure")
-			tb.finish()
-			if !tb.failed || len(tb.errors) != 1 || tb.errors[0] != "controlled original workload failure" {
-				t.Fatalf("negative-control errors %v", tb.errors)
-			}
-			report, err := session.Stop(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !report.Retrieved || !report.HelperRemoved || report.Target != capture.TargetUnchanged || report.File.Status != capture.FileValid || report.File.Packets == 0 {
-				t.Fatalf("capture report %+v", report)
-			}
-			original, err := os.ReadFile(output)
-			if err != nil {
-				t.Fatal(err)
-			}
-			digest := fmt.Sprintf("%x", sha256.Sum256(original))
-			if report.RetrievedSHA256 != digest || report.RetrievedBytes != int64(len(original)) {
-				t.Fatal("retrieved identity mismatch")
-			}
-			manifests, err := filepath.Glob(filepath.Join(root, "*", "ceph-*", "manifest.json"))
-			if err != nil || len(manifests) != 1 {
-				t.Fatalf("archive discovery %v %v", manifests, err)
-			}
-			data, err := os.ReadFile(manifests[0])
-			if err != nil {
-				t.Fatal(err)
-			}
-			var m struct {
-				Final   bool `json:"final"`
-				Trigger struct {
-					TestFailed bool `json:"test_failed"`
-				} `json:"trigger"`
-				Phase   string `json:"phase"`
-				Archive struct {
-					Retained, Complete bool
-					Error              string
-				} `json:"archive"`
-				Collectors []struct {
-					Name               string
-					Reported, Complete bool
-					Error              string
-				} `json:"collectors"`
-				Files        []struct{ Name, Error string } `json:"files"`
-				CaptureFiles []struct {
-					Copied bool
-					Bytes  int64
-					SHA256 string
-					Error  string
-				} `json:"capture_files"`
-				Captures []struct {
-					Reported bool
-					Error    string
-				} `json:"captures"`
-			}
-			if err := json.Unmarshal(data, &m); err != nil {
-				t.Fatal(err)
-			}
-			if !m.Final || !m.Trigger.TestFailed || !m.Archive.Retained || m.Archive.Error != "" || m.Phase != "before-cleanup" || len(m.Captures) != 1 || !m.Captures[0].Reported || m.Captures[0].Error != "" {
-				t.Fatalf("manifest %s", data)
-			}
+// captureArchive is an HTTP server and a client on one network, a cluster whose
+// termination archives a failure, and what the failure left.
+type captureArchive struct {
+	bridge         string
+	target, client testcontainers.Container
+	address        string
+	startedAt      string
+	tb             *controlledFailureTB
+	finalization   *finalize.Finalization
+	root           string
+	// output is the capture file of the caller, and packets its content.
+	output  string
+	session *capture.Session
+	packets []byte
+	// manifest is the one in directory, and raw its bytes.
+	directory string
+	manifest  captureArchiveManifest
+	raw       []byte
+}
 
-			// A bounded diagnostic log tail may be truncated. Preserve that
-			// incomplete verdict; it is independent of capture copying. Only
-			// this observed condition is admitted, never a collector error,
-			// unsupported command, failed file write or unexplained omission.
-			diagnosticBytes, err := os.ReadFile(filepath.Join(filepath.Dir(manifests[0]), "diagnostics.json"))
-			if err != nil {
-				t.Fatal(err)
+type captureArchiveManifest struct {
+	Final   bool `json:"final"`
+	Trigger struct {
+		TestFailed bool `json:"test_failed"`
+	} `json:"trigger"`
+	Phase   string `json:"phase"`
+	Archive struct {
+		Retained, Complete bool
+		Error              string
+	} `json:"archive"`
+	Collectors []struct {
+		Name               string
+		Reported, Complete bool
+		Error              string
+	} `json:"collectors"`
+	Files        []struct{ Name, Error string } `json:"files"`
+	CaptureFiles []struct {
+		Copied bool
+		Bytes  int64
+		SHA256 string
+		Error  string
+	} `json:"capture_files"`
+	Captures []struct {
+		Reported bool
+		Error    string
+	} `json:"captures"`
+}
+
+func newCaptureArchive(t *testing.T, ctx context.Context) *captureArchive {
+	t.Helper()
+	bridge, err := dockerbridge.New(ctx)
+	if bridge != nil {
+		t.Cleanup(func() {
+			cleanup, done := context.WithTimeout(context.Background(), time.Minute)
+			defer done()
+			if err := bridge.Remove(cleanup); err != nil {
+				t.Error(err)
 			}
-			var diagnostics struct {
-				Complete  bool
-				Artifacts []struct {
-					Kind, Name, Role, Data string
-					Truncated              bool
-					Error                  string
-				}
-			}
-			if err := json.Unmarshal(diagnosticBytes, &diagnostics); err != nil {
-				t.Fatal(err)
-			}
-			if bytes.Contains(diagnosticBytes, []byte(secretSuffix)) {
-				t.Fatal("the archived log tail exposed the known secret at its byte boundary")
-			}
-			foundProbe, foundMgrMap := false, false
-			truncated := []string{}
-			for _, artifact := range diagnostics.Artifacts {
-				if artifact.Kind == "ceph" && artifact.Name == "mgrmap" {
-					foundMgrMap = artifact.Data != ""
-				}
-				if artifact.Kind == "container-logs" && artifact.Name == "tail-probe" {
-					// Replacing the clipped suffix saves nine bytes, then masking the
-					// two short values adds fourteen. The tail drops the first five
-					// bytes of its leading marker and preserves the latest trailer.
-					want := "CTED]" + strings.Repeat(" ", padding) + " [REDACTED] [REDACTED] latest observation\n"
-					foundProbe = artifact.Truncated && len(artifact.Data) == artifactLimit && artifact.Data == want
-				}
-				if artifact.Error != "" {
-					t.Fatalf("diagnostic error %s/%s", artifact.Kind, artifact.Name)
-				}
-				if artifact.Truncated {
-					if artifact.Kind != "container-logs" {
-						t.Fatalf("unexpected truncated artifact %s/%s", artifact.Kind, artifact.Name)
-					}
-					truncated = append(truncated, artifact.Role+"/"+artifact.Name)
-				}
-			}
-			if !foundMgrMap {
-				t.Fatal("missing or empty mgrmap in the archive")
-			}
-			if !foundProbe {
-				t.Fatal("missing redacted log tail or its newest observation in the archive")
-			}
-			if diagnostics.Complete != (len(truncated) == 0) {
-				t.Fatal("unexplained diagnostic completeness")
-			}
-			if len(m.Collectors) != 2 || m.Collectors[0].Name == m.Collectors[1].Name {
-				t.Fatal("expected both diagnostics and crash-metadata collectors")
-			}
-			for _, collector := range m.Collectors {
-				if !collector.Reported || collector.Error != "" {
-					t.Fatalf("collector outcome %+v", collector)
-				}
-				switch collector.Name {
-				case "diagnostics":
-					if collector.Complete != diagnostics.Complete {
-						t.Fatal("diagnostic verdict lost")
-					}
-				case "crash-metadata":
-					if !collector.Complete {
-						t.Fatal("incomplete crash metadata")
-					}
-				default:
-					t.Fatalf("unexpected collector %s", collector.Name)
-				}
-			}
-			for _, file := range m.Files {
-				if file.Error != "" {
-					t.Fatalf("archive write failed %s", file.Name)
-				}
-			}
-			if m.Archive.Complete != diagnostics.Complete {
-				t.Fatal("aggregate archive completeness contradicts its collectors")
-			}
-			rawPath := filepath.Join(filepath.Dir(manifests[0]), "capture-1-traffic.pcap")
-			if raw {
-				kept, err := os.ReadFile(rawPath)
-				if err != nil || !bytes.Equal(kept, original) || len(m.CaptureFiles) != 1 || !m.CaptureFiles[0].Copied || m.CaptureFiles[0].SHA256 != digest || m.CaptureFiles[0].Bytes != int64(len(original)) {
-					t.Fatalf("raw identity %v %+v", err, m.CaptureFiles)
-				}
-			} else {
-				if _, err := os.Stat(rawPath); !os.IsNotExist(err) || len(m.CaptureFiles) != 0 {
-					t.Fatal("raw bytes included without consent")
-				}
-			}
-			metadata, err := os.ReadFile(filepath.Join(filepath.Dir(manifests[0]), "capture-1-traffic.json"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if bytes.Contains(metadata, []byte(filepath.Dir(output))) || bytes.Contains(data, []byte(filepath.Dir(output))) {
-				t.Fatal("source host path leaked")
-			}
-			// Caller-owned capture target survived the Ceph finalization unchanged.
-			after, err := target.Inspect(ctx)
-			if err != nil || after.State == nil || !after.State.Running || after.State.StartedAt != inspected.State.StartedAt {
-				t.Fatal("caller target changed")
-			}
-			receipt := map[string]any{"raw_consent": raw, "source_sha256": digest, "source_bytes": len(original), "capture": report, "manifest": m, "caller_target_preserved": true, "diagnostic_truncated_logs": truncated}
-			// The retained native receipt names only the basename of the caller file.
-			report.Output = filepath.Base(report.Output)
-			receipt["capture"] = report
-			encoded, _ := json.Marshal(receipt)
-			t.Logf("CAPTURE_ARCHIVE_RECEIPT %s", encoded)
 		})
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &captureArchive{bridge: bridge.Name}
+	f.target = f.busybox(t, ctx, "mkdir -p /www && echo archive-payload > /www/index.html && httpd -p 7000 -h /www && exec sleep infinity")
+	f.client = f.busybox(t, ctx, "exec sleep infinity")
+	inspected, err := f.target.Inspect(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	endpoint := inspected.NetworkSettings.Networks[bridge.Name]
+	if endpoint == nil {
+		t.Fatal("no capture endpoint")
+	}
+	f.address, f.startedAt = endpoint.IPAddress.String(), inspected.State.StartedAt
+
+	image, options := harness.NativeIntegrationImages(t)
+	cluster, err := ceph.Run(ctx, image, append(options, ceph.WithOSDStorage(ceph.OSDStorage{}.WithStartupBenchmark(ceph.OSDBenchmarkSkip)),
+		ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1).WithPoolDefaults(1, 1)))...)
+	if cluster != nil {
+		t.Cleanup(func() {
+			cleanup, done := context.WithTimeout(context.Background(), 3*time.Minute)
+			defer done()
+			if err := cluster.Terminate(cleanup); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.root, f.tb = filepath.Join(t.ArtifactDir(), "failure-archives"), &controlledFailureTB{TB: t}
+	f.finalization, err = finalize.TerminateOnCleanup(f.tb, cluster, finalize.Config{
+		Archive: true, ArchiveDirectory: f.root, Scenario: "capture-raw-copy",
+		// The mgrmap of a release can exceed the default limit of 64 KiB.
+		Diagnostics: diagnostics.Config{MaxOutputBytes: 1 << 20},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func (f *captureArchive) busybox(t *testing.T, ctx context.Context, script string) testcontainers.Container {
+	t.Helper()
+	c, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
+		ContainerRequest: testcontainers.ContainerRequest{Image: harness.BusyboxImage, Networks: []string{f.bridge}, Cmd: []string{"sh", "-c", script}}, Started: true})
+	testcontainers.CleanupContainer(t, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// failWorkload captures one HTTP request, fails and runs the cleanup that
+// writes the archive.
+func (f *captureArchive) failWorkload(t *testing.T, ctx context.Context, raw bool) {
+	t.Helper()
+	f.output = filepath.Join(t.TempDir(), "traffic.pcap")
+	session, err := capture.Start(ctx, f.target, capture.Request{HelperImage: harness.CaptureImage(t), Network: f.bridge, Interface: "eth0", Filter: "tcp port 7000", SnapLen: 512, MaxPackets: 128, Output: f.output})
+	if session != nil {
+		t.Cleanup(func() {
+			cleanup, done := context.WithTimeout(context.Background(), 3*time.Minute)
+			defer done()
+			_, _ = session.Stop(cleanup)
+		})
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.session = session
+	if raw {
+		f.finalization.CaptureWithFile("traffic", session, 1<<20)
+	} else {
+		f.finalization.Capture("traffic", session)
+	}
+	code, body, err := f.client.Exec(ctx, []string{"wget", "-qO-", "http://" + f.address + ":7000/"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := io.ReadAll(body)
+	if err != nil || code != 0 || !bytes.Contains(response, []byte("archive-payload")) {
+		t.Fatalf("workload %d %q %v", code, response, err)
+	}
+	const failure = "controlled original workload failure"
+	f.tb.Errorf(failure)
+	f.tb.finish()
+	if len(f.tb.errors) != 1 || f.tb.errors[0] != failure {
+		t.Fatalf("the cleanup reported %v, want only the failure of the workload", f.tb.errors)
+	}
+}
+
+// requireCapture requires a complete capture, and an archive with its report.
+func (f *captureArchive) requireCapture(t *testing.T, ctx context.Context) {
+	t.Helper()
+	report, err := f.session.Stop(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !report.Retrieved || !report.HelperRemoved || report.Target != capture.TargetUnchanged || report.File.Status != capture.FileValid || report.File.Packets == 0 {
+		t.Fatalf("capture report %+v", report)
+	}
+	if f.packets, err = os.ReadFile(f.output); err != nil {
+		t.Fatal(err)
+	}
+	if report.RetrievedSHA256 != f.digest() || report.RetrievedBytes != int64(len(f.packets)) {
+		t.Fatal("retrieved identity mismatch")
+	}
+	manifests, err := filepath.Glob(filepath.Join(f.root, "*", "ceph-*", "manifest.json"))
+	if err != nil || len(manifests) != 1 {
+		t.Fatalf("archive discovery %v %v", manifests, err)
+	}
+	f.directory = filepath.Dir(manifests[0])
+	if f.raw, err = os.ReadFile(manifests[0]); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(f.raw, &f.manifest); err != nil {
+		t.Fatal(err)
+	}
+	m := f.manifest
+	if !m.Final || !m.Trigger.TestFailed || !m.Archive.Retained || m.Archive.Error != "" || m.Phase != "before-cleanup" || len(m.Captures) != 1 || !m.Captures[0].Reported || m.Captures[0].Error != "" {
+		t.Fatalf("manifest %s", f.raw)
+	}
+	for _, file := range m.Files {
+		if file.Error != "" {
+			t.Fatalf("archive write failed %s", file.Name)
+		}
+	}
+}
+
+func (f *captureArchive) digest() string { return fmt.Sprintf("%x", sha256.Sum256(f.packets)) }
+
+// requireDiagnostics requires that the verdict of the archive is that of its
+// collectors. A log that exceeds the limit leaves the diagnostics incomplete,
+// which has nothing to do with the capture. Nothing else may.
+func (f *captureArchive) requireDiagnostics(t *testing.T) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(f.directory, "diagnostics.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found struct {
+		Complete  bool
+		Artifacts []struct {
+			Kind, Name, Data string
+			Truncated        bool
+			Error            string
+		}
+	}
+	if err := json.Unmarshal(data, &found); err != nil {
+		t.Fatal(err)
+	}
+	mgrmap, truncated := false, false
+	for _, artifact := range found.Artifacts {
+		if artifact.Error != "" || artifact.Truncated && artifact.Kind != "container-logs" {
+			t.Fatalf("diagnostic %s/%s: truncated=%t error=%q", artifact.Kind, artifact.Name, artifact.Truncated, artifact.Error)
+		}
+		mgrmap = mgrmap || artifact.Kind == "ceph" && artifact.Name == "mgrmap" && artifact.Data != ""
+		truncated = truncated || artifact.Truncated
+	}
+	if !mgrmap {
+		t.Fatal("missing or empty mgrmap in the archive")
+	}
+	if found.Complete == truncated {
+		t.Fatal("unexplained diagnostic completeness")
+	}
+	want := map[string]bool{"diagnostics": found.Complete, "crash-metadata": true}
+	if len(f.manifest.Collectors) != len(want) {
+		t.Fatalf("collectors %+v", f.manifest.Collectors)
+	}
+	for _, collector := range f.manifest.Collectors {
+		complete, known := want[collector.Name]
+		delete(want, collector.Name)
+		if !known || !collector.Reported || collector.Error != "" || collector.Complete != complete {
+			t.Fatalf("collector outcome %+v", collector)
+		}
+	}
+	if f.manifest.Archive.Complete != found.Complete {
+		t.Fatal("aggregate archive completeness contradicts its collectors")
+	}
+}
+
+// requirePackets requires the packets in the archive with consent, and neither
+// them nor the path of the caller's file without it.
+func (f *captureArchive) requirePackets(t *testing.T, raw bool) {
+	t.Helper()
+	kept, err := os.ReadFile(filepath.Join(f.directory, "capture-1-traffic.pcap"))
+	files := f.manifest.CaptureFiles
+	if raw {
+		if err != nil || !bytes.Equal(kept, f.packets) || len(files) != 1 || !files[0].Copied || files[0].SHA256 != f.digest() || files[0].Bytes != int64(len(f.packets)) {
+			t.Fatalf("raw identity %v %+v", err, files)
+		}
+	} else if !os.IsNotExist(err) || len(files) != 0 {
+		t.Fatal("raw bytes included without consent")
+	}
+	metadata, err := os.ReadFile(filepath.Join(f.directory, "capture-1-traffic.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if directory := []byte(filepath.Dir(f.output)); bytes.Contains(metadata, directory) || bytes.Contains(f.raw, directory) {
+		t.Fatal("source host path leaked")
+	}
+}
+
+func (f *captureArchive) requireTargetUntouched(t *testing.T, ctx context.Context) {
+	t.Helper()
+	after, err := f.target.Inspect(ctx)
+	if err != nil || after.State == nil || !after.State.Running || after.State.StartedAt != f.startedAt {
+		t.Fatal("caller target changed", err)
 	}
 }

@@ -15,8 +15,7 @@ TOOL_FILES = (".golangci.yml", "Makefile", ".gitignore")
 # No library package imports them; test_structural_review.py checks that against
 # `go list -deps`.
 TEST_ONLY_DIRS = ("internal/integration", "internal/clusteraccess", "internal/clustertest",
-                  "internal/testhelper", "internal/consumerevidence",
-                  "internal/capturearchive", "internal/testgate")
+                  "internal/testhelper", "internal/consumerevidence", "internal/testgate")
 
 # Everything else that no automatic integration test reads: other modules, whose
 # programs Code checks compiles, documentation with its data, and examples that
