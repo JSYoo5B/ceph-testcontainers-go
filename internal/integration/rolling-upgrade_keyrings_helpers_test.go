@@ -98,8 +98,11 @@ func checkUpgradeAdmin(t *testing.T, ctx context.Context, c *ceph.Container, mon
 	checkUpgradeAdminFile(t, ctx, control, monKey)
 	checkUpgradeAdminFile(t, ctx, client, monKey)
 	ids := [2]string{control.GetContainerID(), client.GetContainerID()}
-	if ids[0] == ids[1] {
-		t.Fatal("expected split CLI ownership")
+	// Adoption keeps the layout that the cluster started with. The roles of an
+	// upstream run share one image, and then one container serves both.
+	source := harness.StaticFacts(c).Images
+	if split := source.Client != source.Essential; split != (ids[0] != ids[1]) {
+		t.Fatalf("split client image: %v, control and client containers: %q", split, ids)
 	}
 	return ids
 }
