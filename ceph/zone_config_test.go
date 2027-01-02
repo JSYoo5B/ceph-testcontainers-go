@@ -88,6 +88,14 @@ func TestZoneConfigRefusals(t *testing.T) {
 			}
 		})
 	}
+	// Of two invalid placements the monitor is always the one reported.
+	for range 20 {
+		_, err := resolveOptions("img", []testcontainers.ContainerCustomizer{WithClusterConfig(regionalLayout("a", "b")), WithZoneConfig(regionalZones().
+			WithMonitorZones(DaemonZone{Name: "b", Zone: "x"}).WithManagerZones(DaemonZone{Name: "x", Zone: "x"}))})
+		if err == nil || !strings.Contains(err.Error(), `duplicate monitor "b"`) {
+			t.Fatalf("got %v, want the monitor placement", err)
+		}
+	}
 	// Without initial OSDs, every later OSD names its zone.
 	if _, err := resolveOptions("img", []testcontainers.ContainerCustomizer{WithZoneConfig(regionalZones()), WithClusterConfig(ClusterConfig{}.WithNoInitialOSDs())}); err != nil {
 		t.Fatalf("no initial OSDs: %v", err)

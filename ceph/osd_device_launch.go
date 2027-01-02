@@ -55,9 +55,6 @@ func (c *Container) addBlockDeviceOSD(ctx context.Context, device osdBlockDevice
 		return nil, err
 	}
 	defer c.mu.Unlock()
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
 	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
 	defer cancel()
 	launch, err := c.osdFleet().registerBlockDeviceOSD(ctx, config, c.settings.essentialImage, device, lease)

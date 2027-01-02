@@ -239,13 +239,10 @@ func (c *Container) rotateDaemonKey(ctx context.Context, handle daemonHandle) er
 	daemon := kind + "." + id
 	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
 	defer cancel()
-	if err := c.lockTopology(ctx); err != nil {
+	if err := c.lockTopologyStep(ctx); err != nil {
 		return err
 	}
 	defer c.mu.Unlock()
-	if c.closed {
-		return errClusterTerminated
-	}
 	if !handle.ownedBy(c) {
 		return invalid(fmt.Errorf("daemon %s is not owned by this cluster, or this handle is stale", daemon))
 	}

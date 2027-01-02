@@ -70,14 +70,11 @@ func (r *ClientRevocationHandle) Restore(ctx context.Context) error {
 		return invalid(errors.New("client revocation is unavailable"))
 	}
 	c, state := r.owner, r.state
-	if err := c.lockTopology(ctx); err != nil {
+	if err := c.lockTopologyStep(ctx); err != nil {
 		return err
 	}
 	defer c.mu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
 	defer cancel()
-	if c.closed {
-		return errClusterTerminated
-	}
 	return c.authLedger().restoreClient(ctx, state)
 }

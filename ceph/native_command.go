@@ -583,12 +583,8 @@ func nativeCommandResult(label string, report supervised.Report) (NativeCommandR
 // admitNativeTarget accepts a container of this cluster, or one of the caller
 // attached to the cluster's network.
 func (c *Container) admitNativeTarget(ctx context.Context, target testcontainers.Container) error {
-	if err := c.lockTopology(ctx); err != nil {
+	if err := c.lockTopologyStep(ctx); err != nil {
 		return err
-	}
-	if c.closed {
-		c.mu.Unlock()
-		return errClusterTerminated
 	}
 	owned, err := c.monitorTopology().ownsNativeTarget(ctx, target.GetContainerID())
 	if err != nil {

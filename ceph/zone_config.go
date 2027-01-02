@@ -315,9 +315,13 @@ func validateZones(settings options) error {
 	case !settings.noInitialOSDs && settings.osds > 0 && len(settings.initialOSDs) == 0:
 		return fmt.Errorf("zones require ClusterConfig.WithInitialOSDs with OSDConfig.Zone (or WithNoInitialOSDs): every OSD belongs to a zone")
 	}
-	for role, placements := range map[string][]DaemonZone{"monitor": z.monitors, "manager": z.managers} {
+	for _, daemons := range []struct {
+		role       string
+		placements []DaemonZone
+	}{{"monitor", z.monitors}, {"manager", z.managers}} {
+		role := daemons.role
 		seen := map[string]bool{}
-		for _, p := range placements {
+		for _, p := range daemons.placements {
 			if err := validateDaemonName(role, p.Name); err != nil {
 				return err
 			}

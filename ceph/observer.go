@@ -304,9 +304,6 @@ func (o *Observer) HealthDetails(ctx context.Context) (HealthSnapshot, error) {
 // marked with endObservation, which HealthDetails removes and WatchHealth
 // uses to end the watch.
 func (c *Container) healthDetails(ctx context.Context) (HealthSnapshot, error) {
-	if err := ctx.Err(); err != nil {
-		return HealthSnapshot{}, err
-	}
 	if err := c.lockTopology(ctx); err != nil {
 		return HealthSnapshot{}, err
 	}
@@ -352,9 +349,6 @@ func (c *Container) healthDetails(ctx context.Context) (HealthSnapshot, error) {
 func (o *Observer) FullRatios(ctx context.Context) (FullRatioSnapshot, error) {
 	c, err := o.resolve()
 	if err != nil {
-		return FullRatioSnapshot{}, err
-	}
-	if err := ctx.Err(); err != nil {
 		return FullRatioSnapshot{}, err
 	}
 	if err := c.lockTopology(ctx); err != nil {

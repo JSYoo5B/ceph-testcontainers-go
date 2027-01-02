@@ -179,13 +179,10 @@ func (c *Container) runAdminSocketInvocation(ctx context.Context, inv *nativeInv
 // the daemon name. Running the command outside this lock permits concurrent
 // commands and topology queries while a daemon is unresponsive.
 func (c *Container) admitAdminSocket(ctx context.Context, daemon string, target adminSocketTarget, cancelCommand context.CancelCauseFunc) (*nativeInvocation, error) {
-	if err := c.lockTopology(ctx); err != nil {
+	if err := c.lockTopologyStep(ctx); err != nil {
 		return nil, err
 	}
 	defer c.mu.Unlock()
-	if c.closed {
-		return nil, errClusterTerminated
-	}
 	if target.local == nil {
 		return c.admitAdminSocketLocked(ctx, target.handle, daemon, cancelCommand)
 	}

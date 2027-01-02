@@ -51,10 +51,8 @@ type PoolState struct {
 	Quota              PoolQuota
 }
 
-var existingPoolNamePattern = naming.ExistingPool
-
 func validateExistingPoolName(name string) error {
-	if !existingPoolNamePattern.MatchString(name) {
+	if !naming.ExistingPool.MatchString(name) {
 		return invalid(errors.New("invalid native pool name"))
 	}
 	return nil
@@ -274,8 +272,7 @@ func (c *Container) nativePoolDomains(ctx context.Context, placement PoolPlaceme
 		}
 		buckets[node.ID] = node
 		if node.Name == placement.CRUSHRoot && node.Type == "root" {
-			copy := node
-			root = &copy
+			root = &node
 		}
 	}
 	if root == nil {

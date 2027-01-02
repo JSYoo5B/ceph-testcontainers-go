@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 	"github.com/containerd/errdefs"
@@ -18,6 +19,8 @@ import (
 const (
 	offlineToolOwnerLabel = "org.testcontainers.ceph.offline-tool"
 	offlineToolConfig     = "/etc/ceph/ceph.conf"
+	// offlineToolCloseTimeout bounds one removal of a tool container.
+	offlineToolCloseTimeout = time.Minute
 )
 
 // offlineStoreTool is an attachment, including an incomplete creation. Its
@@ -210,4 +213,33 @@ func (t *offlineStoreTool) forgetInvocation() {
 		t.cluster.native.calls.forget(t.invocation)
 		t.invocation = nil
 	}
+}
+
+func (t *offlineStoreTool) releaseWorkspace(ctx context.Context) error {
+	if t == nil || t.cluster == nil || t.workspace.generation == nil {
+		return invalidRequest("missing offline workspace")
+	}
+	c := t.cluster
+	if err := c.lockTopologyStep(ctx); err != nil {
+		return err
+	}
+	defer c.mu.Unlock()
+	w := t.workspace.generation
+	if w.storage.workspaces[w.name] != w {
+		return nil
+	}
+	if len(w.users) != 0 {
+		return invalidRequest("close every workspace attachment first")
+	}
+	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
+	defer cancel()
+	if err := w.storage.check(ctx); err != nil {
+		return err
+	}
+	w.releasing = true
+	if _, err := command(ctx, w.storage.helper, "python3", "-c", workspaceScript, osdVolumeHelperPath, w.dir, w.identity, "release"); err != nil {
+		return fmt.Errorf("release offline workspace: %w", err)
+	}
+	delete(w.storage.workspaces, w.name)
+	return nil
 }

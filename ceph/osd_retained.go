@@ -168,8 +168,8 @@ func (om osdMap) fsid(ctx context.Context) (string, error) {
 
 // detachOSD implements OSDContainer.Detach, which documents the behavior. The caller
 // checks the handle under the topology lock.
-func (c *Container) detachOSD(ctx context.Context, handle *OSDContainer) (*DetachedOSD, error) {
-	id := handle.ID
+func (c *Container) detachOSD(ctx context.Context, osd *OSDContainer) (*DetachedOSD, error) {
+	id := osd.ID
 	if err := c.lockTopologyStep(ctx); err != nil {
 		return nil, err
 	}
@@ -177,10 +177,9 @@ func (c *Container) detachOSD(ctx context.Context, handle *OSDContainer) (*Detac
 	if !c.settings.osdVolumeStorage || !c.fleet.stores.hasVolume() {
 		return nil, invalidRequest("OSDContainer.Detach retains stores only with OSDStorage.WithVolume")
 	}
-	if err := c.fleet.osdHandles.current(handle); err != nil {
+	if err := c.fleet.osdHandles.current(osd); err != nil {
 		return nil, err
 	}
-	osd := handle
 	if osd.removing || osd.purged || osd.purgeIssued {
 		return nil, invalidRequest("osd.%d is being removed; retry OSDContainer.Remove", id)
 	}

@@ -40,13 +40,11 @@ func (o *OSDContainer) Release(ctx context.Context) error {
 }
 
 func (c *Container) releaseOSD(ctx context.Context, osd *OSDContainer) error {
+	// Not lockTopologyStep: a released OSD stays released after termination.
 	if err := c.lockTopology(ctx); err != nil {
 		return err
 	}
 	defer c.mu.Unlock()
-	if err := ctx.Err(); err != nil {
-		return err
-	}
 	if osd.released {
 		return nil
 	}
@@ -72,10 +70,8 @@ func (c *Container) releaseOSD(ctx context.Context, osd *OSDContainer) error {
 		return err
 	}
 	osd.releasing, osd.removing, osd.purged = true, true, true
-	if osd.Container != nil {
-		if err := c.native.fence(ctx, osd.GetContainerID()); err != nil {
-			return fmt.Errorf("stop native commands for osd.%d: %w", osd.ID, err)
-		}
+	if err := c.native.fence(ctx, osd.GetContainerID()); err != nil {
+		return fmt.Errorf("stop native commands for osd.%d: %w", osd.ID, err)
 	}
 	return fleet.finishOSDRelease(ctx, osd)
 }
@@ -102,10 +98,8 @@ func (f osdFleet) finishOSDRelease(ctx context.Context, osd *OSDContainer) error
 	if err := f.checkOSDReleased(ctx, osd); err != nil {
 		return err
 	}
-	if osd.Container != nil {
-		if err := osd.Terminate(ctx); !onlyMissingHostResource(err) {
-			return fmt.Errorf("terminate osd.%d: %w", osd.ID, classifyDispatched(ctx, err))
-		}
+	if err := osd.Terminate(ctx); !onlyMissingHostResource(err) {
+		return fmt.Errorf("terminate osd.%d: %w", osd.ID, classifyDispatched(ctx, err))
 	}
 	if err := f.checkOSDReleased(ctx, osd); err != nil {
 		return err

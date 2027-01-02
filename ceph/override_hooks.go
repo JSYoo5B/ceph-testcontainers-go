@@ -109,15 +109,13 @@ func (overrideHooks) BlocklistEntries(ctx context.Context, c *Container) ([]Bloc
 // BlocklistAdd adds one exact session to the native blocklist for duration.
 // The caller holds the mutex.
 func (overrideHooks) BlocklistAdd(ctx context.Context, c *Container, address string, duration time.Duration) error {
-	err := c.overrideCommand(ctx, "osd", "blocklist", "add", address, strconv.FormatFloat(duration.Seconds(), 'f', 6, 64))
-	return err
+	return c.overrideCommand(ctx, "osd", "blocklist", "add", address, strconv.FormatFloat(duration.Seconds(), 'f', 6, 64))
 }
 
 // BlocklistRemove removes one exact session from the native blocklist. The
 // caller holds the mutex.
 func (overrideHooks) BlocklistRemove(ctx context.Context, c *Container, address string) error {
-	err := c.overrideCommand(ctx, "osd", "blocklist", "rm", address)
-	return err
+	return c.overrideCommand(ctx, "osd", "blocklist", "rm", address)
 }
 
 // OpenDebugTarget checks that daemon is an OSD, MGR or MDS that this cluster
@@ -230,8 +228,7 @@ func (overrideHooks) SetMGRModule(ctx context.Context, c *Container, name string
 	if enabled {
 		op = "enable"
 	}
-	err := c.overrideCommand(ctx, "mgr", "module", op, name)
-	return err
+	return c.overrideCommand(ctx, "mgr", "module", op, name)
 }
 
 // ProtectMGRModule refuses to disable a module that configured or owned
@@ -313,23 +310,20 @@ func (overrideHooks) ConfigEntries(ctx context.Context, c *Container, pendingNam
 
 // ConfigSet stores value for a normalized setting. The caller holds the mutex.
 func (overrideHooks) ConfigSet(ctx context.Context, c *Container, setting ConfigSetting, value string) error {
-	err := c.overrideCommand(ctx, "config", "set", configWho(setting), setting.Name, value)
-	return err
+	return c.overrideCommand(ctx, "config", "set", configWho(setting), setting.Name, value)
 }
 
 // ConfigSetEmpty stores an empty value for a normalized setting without the
 // MON's option validation (config set --force), which an empty value of a
 // typed or enumerated option would fail. The caller holds the mutex.
 func (overrideHooks) ConfigSetEmpty(ctx context.Context, c *Container, setting ConfigSetting) error {
-	err := c.overrideCommand(ctx, "config", "set", configWho(setting), setting.Name, "", "--force")
-	return err
+	return c.overrideCommand(ctx, "config", "set", configWho(setting), setting.Name, "", "--force")
 }
 
 // ConfigRemove removes the entry of a normalized setting. The caller holds the
 // mutex.
 func (overrideHooks) ConfigRemove(ctx context.Context, c *Container, setting ConfigSetting) error {
-	err := c.overrideCommand(ctx, "config", "rm", configWho(setting), setting.Name)
-	return err
+	return c.overrideCommand(ctx, "config", "rm", configWho(setting), setting.Name)
 }
 
 // MessengerPolicySettings returns the central configuration entries of a

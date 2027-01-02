@@ -39,8 +39,5 @@ func (c *Container) serviceContainers(ctx context.Context) ([]testcontainers.Con
 			return nil, errors.New("ceph tracked service container handle is unavailable")
 		}
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
 	return services, nil
 }

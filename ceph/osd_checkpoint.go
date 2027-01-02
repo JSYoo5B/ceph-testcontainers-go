@@ -104,7 +104,7 @@ func (p *OSDCheckpoint) Restore(ctx context.Context) error {
 	// store, so cancellation cannot make the detached handle reopenable.
 	interrupted := p.restoring
 	p.restoring = true
-	if err := p.runCheckpointCommand(ctx, "restore"); err != nil {
+	if err := p.dispatchCheckpointCommand(ctx, "restore"); err != nil {
 		var exit *NativeFailure
 		if errors.As(err, &exit) && exit.ExitCode == checkpointStoreUnchanged {
 			p.restoring = interrupted
@@ -139,6 +139,7 @@ func (p *OSDCheckpoint) Close(ctx context.Context) error {
 		return invalidRequest("OSD checkpoint is required")
 	}
 	c := p.detached.cluster
+	// Not lockTopologyStep: Close also works on a terminated cluster.
 	if err := c.lockTopology(ctx); err != nil {
 		return err
 	}
@@ -265,14 +266,21 @@ func (p *OSDCheckpoint) settleCheckpointCommand(ctx context.Context) error {
 	return nil
 }
 
-// runCheckpointCommand runs a bounded copy protocol. The caller holds Container.mu.
+// runCheckpointCommand settles the previous command and runs the next one under
+// the startup timeout. The caller holds Container.mu.
 func (p *OSDCheckpoint) runCheckpointCommand(ctx context.Context, operation string) error {
 	if err := p.settleCheckpointCommand(ctx); err != nil {
 		return err
 	}
-	c := p.detached.cluster
-	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
+	ctx, cancel := context.WithTimeout(ctx, p.detached.cluster.settings.startupTimeout)
 	defer cancel()
+	return p.dispatchCheckpointCommand(ctx, operation)
+}
+
+// dispatchCheckpointCommand runs one step of the copy protocol. The caller
+// holds Container.mu, has settled the previous command and bounds ctx.
+func (p *OSDCheckpoint) dispatchCheckpointCommand(ctx context.Context, operation string) error {
+	c := p.detached.cluster
 	helper := c.fleet.stores.volumeStorage().helper
 	result, err := supervised.Command(ctx, helper, "OSD checkpoint", c.settings.startupTimeout, 4096, 4096,
 		"python3", "-c", osdCheckpointScript, operation, osdVolumeDirectories.path(p.detached.id), p.path, strconv.FormatInt(p.maxBytes, 10))

@@ -299,15 +299,12 @@ func (t *debugTarget) query(ctx context.Context, args ...string) ([]byte, error)
 	c := t.c
 	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
 	defer cancel()
-	if err := c.lockTopology(ctx); err != nil {
+	if err := c.lockTopologyStep(ctx); err != nil {
 		return nil, err
 	}
-	closed, owned := c.closed, t.ownedLocked()
+	owned := t.ownedLocked()
 	c.mu.Unlock()
-	switch {
-	case closed:
-		return nil, errClusterTerminated
-	case !owned:
+	if !owned {
 		return nil, invalid(fmt.Errorf("daemon %s is not owned by this cluster, or this handle is stale", t.daemon))
 	}
 	return c.adminSocketCommand(ctx, t.mds, t.daemon, args...)

@@ -579,13 +579,10 @@ func (c *Container) startService(ctx context.Context, name, image string, opts .
 // startServiceLocked is startService under the topology lock. created
 // reports that it asked Docker for the container.
 func (c *Container) startServiceLocked(ctx context.Context, name, image string, opts ...testcontainers.ContainerCustomizer) (_ testcontainers.Container, created bool, _ error) {
-	if err := c.lockTopology(ctx); err != nil {
+	if err := c.lockTopologyStep(ctx); err != nil {
 		return nil, false, err
 	}
 	defer c.mu.Unlock()
-	if c.closed {
-		return nil, false, errClusterTerminated
-	}
 	if strings.TrimSpace(image) == "" {
 		return nil, false, invalidRequest("image is required for service %s", name)
 	}
@@ -645,6 +642,7 @@ func (c *Container) terminate(ctx context.Context, opts ...testcontainers.Termin
 	// rgw.Gateway.Admin call holds it while its command runs, and returns
 	// once that command is stopped.
 	c.native.cancelAll()
+	// Not lockTopologyStep: a repeated Terminate retries what is left.
 	if err := c.lockTopology(ctx); err != nil {
 		return err
 	}

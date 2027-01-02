@@ -58,7 +58,7 @@ func (d osdBlockDevice) number() string {
 // script which device number and size to expect. It appends a device entry and
 // does not replace the host-config modifiers or devices of earlier customizers.
 func (d osdBlockDevice) customizer() testcontainers.ContainerCustomizer {
-	return customizerFunc(func(req *testcontainers.GenericContainerRequest) error {
+	return testcontainers.CustomizeRequestOption(func(req *testcontainers.GenericContainerRequest) error {
 		for _, opt := range []testcontainers.ContainerCustomizer{
 			testcontainers.WithEnv(map[string]string{
 				"CEPH_OSD_BLOCK_DEVICE":       osdBlockDeviceContainerPath,
@@ -78,10 +78,6 @@ func (d osdBlockDevice) customizer() testcontainers.ContainerCustomizer {
 		return nil
 	})
 }
-
-type customizerFunc func(*testcontainers.GenericContainerRequest) error
-
-func (f customizerFunc) Customize(req *testcontainers.GenericContainerRequest) error { return f(req) }
 
 // attachBlockDevice records the device the recipe maps into its OSD container.
 // It must run on the goroutine that built the recipe, before the recipe is
@@ -105,7 +101,7 @@ func (r *osdLaunchRecipe) attachBlockDevice(d osdBlockDevice) error {
 		return errors.New("OSD launch already started; its block device cannot change")
 	case r.memstore:
 		return errors.New("a block device needs the BlueStore object store")
-	case r.memoryVolume != "" || r.dataVolume != "" || r.capacityVolume != "":
+	case r.storeVolume != "":
 		return errors.New("a block device cannot be combined with OSD volume storage")
 	}
 	if !r.blockDevice.CompareAndSwap(nil, &d) {
