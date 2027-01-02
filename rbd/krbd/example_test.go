@@ -2,6 +2,7 @@ package krbd_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -79,8 +80,8 @@ func ExampleRun() {
 // separate SUT container that runs as UID 1000 and has neither Ceph nor
 // filesystem tools, credentials or privileges. The SUT writes and flushes a
 // file; after Remount, debugfs reads the same bytes from a read-only mapping
-// of a snapshot, without the kernel's ext4. debian:bookworm-slim is an
-// ordinary image with e2fsprogs. The engine kernel must register the RBD
+// of a snapshot, without the kernel's ext4. The fs helper is an
+// image with e2fsprogs. The engine kernel must register the RBD
 // driver and ext4. This example is compiled, not run.
 func ExampleRun_filesystem() {
 	// A live consumer prevents Remount. Remove it before remounting.
@@ -136,7 +137,7 @@ func ExampleRun_filesystem() {
 
 	volume, err = krbd.Run(ctx, facts.Images.Client, krbd.WithConfig(krbd.Config{
 		Cluster: cluster.Container, Client: identity, Pool: "krbd", Image: "volume",
-		Filesystem: krbd.Ext4{SizeMiB: 64, FormatImage: "debian:bookworm-slim", UID: 1000, GID: 1000, Mode: 0o750},
+		Filesystem: krbd.Ext4{SizeMiB: 64, FormatImage: "ghcr.io/jsyoo5b/ceph-testcontainers-fs:v1", UID: 1000, GID: 1000, Mode: 0o750},
 	}))
 	if err != nil {
 		panic(err)
@@ -165,7 +166,7 @@ func ExampleRun_filesystem() {
 	if err != nil {
 		panic(err)
 	}
-	reader, err = testcontainers.Run(ctx, "debian:bookworm-slim", testcontainers.WithEntrypoint("sleep", "infinity"), snapshot.WithDevice("/dev/xvdb"))
+	reader, err = testcontainers.Run(ctx, "ghcr.io/jsyoo5b/ceph-testcontainers-fs:v1", testcontainers.WithEntrypoint("sleep", "infinity"), snapshot.WithDevice("/dev/xvdb"))
 	if err != nil {
 		panic(err)
 	}
@@ -198,20 +199,20 @@ func removeSnapshot(admin testcontainers.Container) bool {
 // snapshots and protects it, and keeps it until the clones are gone. This
 // example is compiled, not run.
 func ExampleRun_clone() {
-	// Choose ext4, xfs or btrfs with the images in the kernel RBD guide.
+	// Choose ext4, xfs or btrfs ; the fs helper formats all three.
 	const kind = "btrfs"
 	source := &krbd.SnapshotSource{Pool: "krbd", Image: "seed", Snapshot: "base"}
 	var filesystem krbd.Filesystem = krbd.Ext4{Source: source}
-	formatter, size := "debian:bookworm-slim", "64"
+	formatter, size := "ghcr.io/jsyoo5b/ceph-testcontainers-fs:v1", "64"
 	populate := "mke2fs -q -t ext4 -d /seed /dev/xvdb </dev/null"
 	switch kind {
 	case "btrfs":
 		filesystem = krbd.Btrfs{Source: source}
-		formatter, size = "krbd-btrfs", "512"
+		formatter, size = "ghcr.io/jsyoo5b/ceph-testcontainers-fs:v1", "512"
 		populate = "mkfs.btrfs -K -r /seed /dev/xvdb </dev/null"
 	case "xfs":
 		filesystem = krbd.XFS{Source: source}
-		formatter, size = "krbd-xfs", "512"
+		formatter, size = "ghcr.io/jsyoo5b/ceph-testcontainers-fs:v1", "512"
 		populate = `printf '%s\n' ignored '0 0' 'd--755 0 0' 'data ---644 0 0 /seed/data' '$' >/tmp/proto && mkfs.xfs -q -K -p /tmp/proto -d file=1,name=/tmp/xfs-seed,size=512m && dd if=/tmp/xfs-seed of=/dev/xvdb bs=1M conv=sparse,fsync`
 	}
 
@@ -332,15 +333,33 @@ func run(ctx context.Context, ctr testcontainers.Container, script string) strin
 	return strings.Fields(string(data) + " -")[0]
 }
 
-// Build krbd-xfs with xfsprogs as shown in the kernel RBD guide.
 // The file consumer uses the same mount handoff for ext4 and XFS.
 func ExampleXFS() {
-	exampleFilesystem(krbd.XFS{SizeMiB: 512, FormatImage: "krbd-xfs", UID: 1000, GID: 1000, Mode: 0o750})
+	exampleFilesystem(krbd.XFS{SizeMiB: 512, FormatImage: "ghcr.io/jsyoo5b/ceph-testcontainers-fs:v1", UID: 1000, GID: 1000, Mode: 0o750})
 }
 
-// Build krbd-btrfs with btrfs-progs as shown in the kernel RBD guide.
 func ExampleBtrfs() {
-	exampleFilesystem(krbd.Btrfs{SizeMiB: 512, FormatImage: "krbd-btrfs", UID: 1000, GID: 1000, Mode: 0o750})
+	exampleFilesystem(krbd.Btrfs{SizeMiB: 512, FormatImage: "ghcr.io/jsyoo5b/ceph-testcontainers-fs:v1", UID: 1000, GID: 1000, Mode: 0o750})
+}
+
+// ExampleFormatterMode prepares a volume whose format reports a failure after
+// the whole filesystem was written, as a formatter that lost its last reply
+// does. The test can then check how its own recovery treats that device.
+func ExampleFormatterMode() {
+	var cluster *ceph.Container   // a running cluster with the pool krbd
+	var client *ceph.ClientConfig // an identity that may use it
+	ctx, clientImage := context.Background(), "quay.io/ceph/ceph:v20.2.6"
+	volume, err := krbd.Run(ctx, clientImage, krbd.WithConfig(krbd.Config{
+		Cluster: cluster, Client: client, Pool: "krbd", Image: "faulted",
+		Filesystem: krbd.XFS{SizeMiB: 512, FormatImage: "ghcr.io/jsyoo5b/ceph-testcontainers-fs:v1", FormatterMode: krbd.FormatterFailAfter},
+	}))
+	if volume != nil {
+		defer cleanup(volume)
+	}
+	if !errors.Is(err, ceph.ErrNativeFailure) {
+		panic(fmt.Sprintf("want the injected failure, got %v", err))
+	}
+	fmt.Println("formatted but reported as failed:", volume.Device.Path)
 }
 
 func exampleFilesystem(filesystem krbd.Filesystem) {

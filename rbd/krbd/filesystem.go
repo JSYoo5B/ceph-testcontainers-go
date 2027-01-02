@@ -16,8 +16,32 @@ type Filesystem interface{ filesystem() }
 
 func (Ext4) filesystem() {}
 
+// FormatterMode selects how the formatter of a fresh filesystem behaves in one
+// Run. Every mode but FormatterNormal injects a fault and needs a FormatImage
+// with the fs-format command of fs helper contract 1, such as
+// ghcr.io/jsyoo5b/ceph-testcontainers-fs:v1. Run checks this before it creates
+// the image and never formats normally when a fault was requested. After a
+// fault the fixture that Run returns holds the image and its mapping without a
+// mount, for the test to observe until Terminate.
+type FormatterMode string
+
+const (
+	// FormatterNormal is the zero value: the matching mkfs tool formats the image.
+	FormatterNormal FormatterMode = ""
+	// FormatterFailBefore fails before the first write, so the image stays
+	// blank. Run returns an error that matches ceph.ErrNativeFailure.
+	FormatterFailBefore FormatterMode = "fail-before"
+	// FormatterFailAfter writes the whole filesystem and then fails. Run
+	// returns an error that matches ceph.ErrNativeFailure.
+	FormatterFailAfter FormatterMode = "fail-after"
+	// FormatterStall waits before the first write until the context of Run
+	// ends or Config.Timeout passes, and Run returns that error. The image stays
+	// blank. Config.FormatterStalled reports when the wait began.
+	FormatterStall FormatterMode = "stall"
+)
+
 // XFS selects a single-device, whole-image XFS filesystem. SizeMiB,
-// FormatImage, UID, GID and Mode have the same meanings as on Ext4.
+// FormatImage, FormatterMode, UID, GID and Mode have the same meanings as on Ext4.
 // Use a formatter with mkfs.xfs, GNU dd and writable temporary space for
 // a sparse filesystem image. Allow enough space for the default geometry
 // (for example 512 MiB with xfsprogs 6.6). For a clone set only Source.
@@ -30,6 +54,8 @@ type XFS struct {
 	UID, GID    int
 	Mode        fs.FileMode
 	Source      *SnapshotSource
+
+	FormatterMode FormatterMode
 }
 
 func (XFS) filesystem() {}
@@ -45,6 +71,8 @@ type Btrfs struct {
 	UID, GID    int
 	Mode        fs.FileMode
 	Source      *SnapshotSource
+
+	FormatterMode FormatterMode
 }
 
 func (Btrfs) filesystem() {}
@@ -63,6 +91,9 @@ type Ext4 struct {
 	// device only: no privilege, network, credential or other device. The
 	// Ceph role images have no mkfs.ext4; any image with e2fsprogs does.
 	FormatImage string
+	// FormatterMode injects a fault into the format of a fresh image. Zero
+	// formats normally. It excludes Source.
+	FormatterMode FormatterMode
 	// UID and GID own the root directory of a fresh filesystem and Mode is
 	// its permission bits; zero is 0o755. A consumer that runs as UID can
 	// write to the root directory without privilege. They must be zero with
@@ -115,6 +146,7 @@ type filesystemPlan struct {
 	kind          string
 	SizeMiB       int
 	FormatImage   string
+	FormatterMode FormatterMode
 	Mode          fs.FileMode
 	UID, GID      int
 	Source        *SnapshotSource
@@ -129,21 +161,21 @@ func filesystemOf(value any) (filesystemPlan, error) {
 		}
 	case Btrfs:
 		f.Source = copySource(f.Source)
-		return filesystemPlan{value: f, kind: "btrfs", SizeMiB: f.SizeMiB, FormatImage: f.FormatImage, Mode: f.Mode, UID: f.UID, GID: f.GID, Source: f.Source, formatCommand: btrfsCommand}, nil
+		return filesystemPlan{value: f, kind: "btrfs", SizeMiB: f.SizeMiB, FormatImage: f.FormatImage, FormatterMode: f.FormatterMode, Mode: f.Mode, UID: f.UID, GID: f.GID, Source: f.Source, formatCommand: btrfsCommand}, nil
 	case *XFS:
 		if f != nil {
 			return filesystemOf(*f)
 		}
 	case XFS:
 		f.Source = copySource(f.Source)
-		return filesystemPlan{value: f, kind: "xfs", SizeMiB: f.SizeMiB, FormatImage: f.FormatImage, Mode: f.Mode, UID: f.UID, GID: f.GID, Source: f.Source, formatCommand: xfsCommand}, nil
+		return filesystemPlan{value: f, kind: "xfs", SizeMiB: f.SizeMiB, FormatImage: f.FormatImage, FormatterMode: f.FormatterMode, Mode: f.Mode, UID: f.UID, GID: f.GID, Source: f.Source, formatCommand: xfsCommand}, nil
 	case *Ext4:
 		if f != nil {
 			return filesystemOf(*f)
 		}
 	case Ext4:
 		f.Source = copySource(f.Source)
-		return filesystemPlan{value: f, kind: "ext4", SizeMiB: f.SizeMiB, FormatImage: f.FormatImage, Mode: f.Mode, UID: f.UID, GID: f.GID, Source: f.Source, formatCommand: ext4Command}, nil
+		return filesystemPlan{value: f, kind: "ext4", SizeMiB: f.SizeMiB, FormatImage: f.FormatImage, FormatterMode: f.FormatterMode, Mode: f.Mode, UID: f.UID, GID: f.GID, Source: f.Source, formatCommand: ext4Command}, nil
 	}
 	return filesystemPlan{}, fmt.Errorf("unsupported or nil filesystem configuration %T", value)
 }
@@ -157,15 +189,15 @@ func copySource(source *SnapshotSource) *SnapshotSource {
 }
 
 func init() {
-	krbdconfig.Requirements = func(value any) (string, string, bool, error) {
+	krbdconfig.Requirements = func(value any) (string, string, string, bool, error) {
 		if value == nil {
-			return "", "", false, nil
+			return "", "", "", false, nil
 		}
 		f, err := filesystemOf(value)
 		if err != nil {
-			return "", "", false, err
+			return "", "", "", false, err
 		}
-		return f.kind, f.FormatImage, f.Source != nil, f.validate()
+		return f.kind, f.FormatImage, string(f.FormatterMode), f.Source != nil, f.validate()
 	}
 }
 
@@ -181,6 +213,9 @@ func validateFilesystem(config Config) (filesystemPlan, error) {
 	if err != nil {
 		return filesystemPlan{}, err
 	}
+	if config.FormatterStalled != nil && plan.FormatterMode != FormatterStall {
+		return filesystemPlan{}, errors.New("FormatterStalled requires FormatterStall")
+	}
 	return plan, plan.validate()
 }
 
@@ -190,6 +225,11 @@ func (f filesystemPlan) validate() error {
 		return fmt.Errorf("filesystem Mode %v has bits other than permissions", f.Mode)
 	case f.UID < 0 || f.GID < 0:
 		return errors.New("UID and GID must not be negative")
+	}
+	switch f.FormatterMode {
+	case FormatterNormal, FormatterFailBefore, FormatterFailAfter, FormatterStall:
+	default:
+		return fmt.Errorf("unknown FormatterMode %q", f.FormatterMode)
 	}
 	if f.Source == nil {
 		switch {
@@ -204,6 +244,8 @@ func (f filesystemPlan) validate() error {
 	}
 	s := f.Source
 	switch {
+	case f.FormatterMode != FormatterNormal:
+		return errors.New("snapshot Source excludes FormatterMode: a clone is never formatted")
 	case f.SizeMiB != 0 || f.FormatImage != "":
 		return errors.New("snapshot Source excludes SizeMiB and FormatImage: a clone is never formatted")
 	case f.UID != 0 || f.GID != 0 || f.Mode != 0:

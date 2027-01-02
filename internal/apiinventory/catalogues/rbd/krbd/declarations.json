@@ -2,7 +2,7 @@
   "schema": "ceph-api-naming/v2",
   "scope": "Declared exports of one package; excludes struct fields, interface members, promoted/inherited methods and dependency exports",
   "package": "rbd/krbd",
-  "count": 19,
+  "count": 24,
   "entries": [
     {
       "current": "rbd/krbd.Btrfs",
@@ -86,6 +86,36 @@
       "current": "rbd/krbd.Filesystem",
       "kind": "type",
       "proposed": "rbd/krbd.Filesystem",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd/krbd.FormatterFailAfter",
+      "kind": "const",
+      "proposed": "rbd/krbd.FormatterFailAfter",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd/krbd.FormatterFailBefore",
+      "kind": "const",
+      "proposed": "rbd/krbd.FormatterFailBefore",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd/krbd.FormatterMode",
+      "kind": "type",
+      "proposed": "rbd/krbd.FormatterMode",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd/krbd.FormatterNormal",
+      "kind": "const",
+      "proposed": "rbd/krbd.FormatterNormal",
+      "decision": "baseline"
+    },
+    {
+      "current": "rbd/krbd.FormatterStall",
+      "kind": "const",
+      "proposed": "rbd/krbd.FormatterStall",
       "decision": "baseline"
     },
     {

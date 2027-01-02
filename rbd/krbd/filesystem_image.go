@@ -42,7 +42,7 @@ func (c *Container) prepareImage(ctx context.Context) error {
 		return err
 	}
 	if f.Source == nil {
-		if err := c.formatterCapability(ctx, f.kind, f.FormatImage); err != nil {
+		if err := c.formatterCapability(ctx, f.kind, f.FormatImage, string(f.FormatterMode)); err != nil {
 			return err
 		}
 	}

@@ -3,4 +3,4 @@ package krbdconfig
 
 // Requirements is installed once by krbd at initialization. Both callers
 // import krbd, so its closed set of types and validation stay in one place.
-var Requirements func(value any) (kind, formatter string, clone bool, err error)
+var Requirements func(value any) (kind, formatter, mode string, clone bool, err error)

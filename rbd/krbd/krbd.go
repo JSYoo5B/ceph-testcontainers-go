@@ -112,6 +112,11 @@ type Config struct {
 	// maps it and mounts its selected filesystem for WithMount, instead of
 	// mapping an existing image. It excludes Snapshot and ReadOnly.
 	Filesystem Filesystem
+	// FormatterStalled receives one value when the formatter of this Run has
+	// reached the stall of FormatterStall, before its first write, so that the
+	// caller can then end the context. Run drops the value when its context or
+	// Timeout ends first. It requires FormatterStall.
+	FormatterStalled chan<- struct{}
 }
 
 // Container is the mapping fixture. The embedded container is its helper,
@@ -329,6 +334,8 @@ func validate(img string, config Config) (Config, filesystemPlan, error) {
 		return config, plan, invalid("a snapshot is mapped read-only; set ReadOnly")
 	case config.Exclusive && config.ReadOnly:
 		return config, plan, invalid("the exclusive option needs a writable mapping")
+	case config.FormatterStalled != nil && config.Filesystem == nil:
+		return config, plan, invalid("FormatterStalled requires a Filesystem with FormatterStall")
 	case config.Timeout < 0:
 		return config, plan, invalid("Timeout must not be negative")
 	}

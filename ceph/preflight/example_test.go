@@ -81,7 +81,7 @@ func ExampleObserve_kernelClients() {
 	defer cancel()
 	report, err := preflight.Observe(ctx, preflight.Request{
 		Capabilities: []preflight.Capability{preflight.CapabilityKernelRBD, preflight.CapabilityKernelCephFS},
-		Filesystem:   krbd.Ext4{SizeMiB: 64, FormatImage: "debian:bookworm-slim"},
+		Filesystem:   krbd.Ext4{SizeMiB: 64, FormatImage: "ghcr.io/jsyoo5b/ceph-testcontainers-fs:v1"},
 		Level:        preflight.LevelHelper,
 		Images:       preflight.Images{Ceph: "quay.io/ceph/ceph:v20.2.6"},
 	})
