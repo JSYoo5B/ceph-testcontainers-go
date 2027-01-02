@@ -294,8 +294,7 @@ func sameConfigValue(a, b *ceph.ConfigEntry) bool {
 func findConfigEntry(entries []ceph.ConfigEntry, setting ceph.ConfigSetting) *ceph.ConfigEntry {
 	for _, entry := range entries {
 		if entry.Section == setting.Section && entry.Mask == setting.Mask && entry.Name == setting.Name {
-			copy := entry
-			return &copy
+			return &entry
 		}
 	}
 	return nil

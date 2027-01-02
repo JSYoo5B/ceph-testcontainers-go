@@ -594,8 +594,7 @@ func (c *Container) raiseMinCompat(ctx context.Context, have, need string) (*min
 
 // upmapPrimary sets the pg-upmap-primary entry of pg to osd.
 func (c *Container) upmapPrimary(ctx context.Context, pg PGID, osd int) error {
-	err := c.overrideCommand(ctx, "osd", "pg-upmap-primary", string(pg), strconv.Itoa(osd))
-	return err
+	return c.overrideCommand(ctx, "osd", "pg-upmap-primary", string(pg), strconv.Itoa(osd))
 }
 
 // compatRefusal reports the MON's refusal of pg-upmap-primary for a low

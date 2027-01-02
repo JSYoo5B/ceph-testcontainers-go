@@ -114,8 +114,7 @@ func configOverrideKey(setting ConfigSetting) string { return configWho(setting)
 func findConfigEntry(entries []ConfigEntry, setting ConfigSetting) *ConfigEntry {
 	for _, entry := range entries {
 		if entry.Section == setting.Section && entry.Mask == setting.Mask && entry.Name == setting.Name {
-			copy := entry
-			return &copy
+			return &entry
 		}
 	}
 	return nil

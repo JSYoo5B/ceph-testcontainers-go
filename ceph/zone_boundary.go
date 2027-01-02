@@ -674,7 +674,7 @@ func interfaceWithAddress(out string, addr netip.Addr) (string, error) {
 				continue
 			}
 			prefix, err := netip.ParsePrefix(fields[i+1])
-			if err == nil && prefix.Addr() == addr && len(fields) > 1 {
+			if err == nil && prefix.Addr() == addr {
 				name, _, _ := strings.Cut(fields[1], "@")
 				found = append(found, name)
 			}
