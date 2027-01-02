@@ -33,7 +33,7 @@ var Override any
 var Test any
 
 // RGW is set once, during the initialization of package rgw, to the gateway
-// port reservation that internal/rgwhook types for rgw/multisite.
+// port reservation that rgw/internal/rgwhook types for rgw/multisite.
 var RGW any
 
 // Evidence is set once, during the initialization of package ceph, to the
