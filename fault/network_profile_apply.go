@@ -139,36 +139,30 @@ func planInbound(ctx context.Context, backend netemBackend, id, network string, 
 // admitNetworkProfileTarget returns the bridge of plane, after checking that
 // the cluster is open and on bridges and that target is attached to it.
 func admitNetworkProfileTarget(ctx context.Context, c *ceph.Container, target testcontainers.Container, plane ceph.NetworkPlane) (string, error) {
-	var closed, hostNetwork, owned bool
+	var owned bool
 	var name string
 	err := faulthook.WithTopology(ctx, c, func() error {
-		facts, factsErr := ceph.FactsOf(c)
-		if factsErr != nil {
-			return factsErr
+		facts, err := ceph.FactsOf(c)
+		if err != nil {
+			return err
 		}
-		closed, hostNetwork = faulthook.Closed(c), facts.UsesHostNetwork
-		name = facts.NetworkName
-		if plane == ceph.ClusterNetworkPlane {
-			name = facts.ClusterNetworkName
+		if faulthook.Closed(c) {
+			_, terminated := faulthook.Terminated()
+			return terminated
 		}
-		var ownsErr error
-		owned, ownsErr = faulthook.Owns(ctx, c, target.GetContainerID())
-		if ownsErr != nil {
-			return fmt.Errorf("resolve the network profile target's ownership: %w", ownsErr)
+		if facts.UsesHostNetwork {
+			return nshelper.InvalidRequest("network profile requires a bridge cluster: a profile on a host network would shape the host")
+		}
+		if name, err = planeBridge(facts, plane); err != nil {
+			return err
+		}
+		if owned, err = faulthook.Owns(ctx, c, target.GetContainerID()); err != nil {
+			return fmt.Errorf("resolve the network profile target's ownership: %w", err)
 		}
 		return nil
 	})
 	if err != nil {
 		return "", err
-	}
-	_, terminated := faulthook.Terminated()
-	switch {
-	case closed:
-		return "", terminated
-	case hostNetwork:
-		return "", nshelper.InvalidRequest("network profile requires a bridge cluster: a profile on a host network would shape the host")
-	case name == "":
-		return "", nshelper.InvalidRequest("Ceph bridge is not initialized")
 	}
 	if !owned {
 		attached, err := target.Networks(ctx)
