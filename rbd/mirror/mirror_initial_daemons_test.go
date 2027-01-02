@@ -116,7 +116,7 @@ func TestMirrorInitialDaemonCanceledAdmissionHasNoRuntimeEffects(t *testing.T) {
 func TestMirrorInitialZeroRBDObserverDoesNotLaunchDaemons(t *testing.T) {
 	h := newReceiverHarness(t, "", "", 0)
 	config := h.m.pair.config
-	config.NoInitialDaemons = true
+	config.DaemonCount, config.NoInitialDaemons = 0, true
 	var err error
 	h.m.pair.config, err = normalizeRBDMirrorConfig(config)
 	if err != nil || h.m.pair.config.DaemonCount != 0 {

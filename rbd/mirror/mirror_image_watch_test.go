@@ -382,7 +382,7 @@ func TestRBDImageWatchConfigAndUnstartedRefusals(t *testing.T) {
 		if w, err := link.WatchImage(t.Context(), cfg, "volume"); w != nil || !errors.Is(err, ceph.ErrInvalidRequest) {
 			t.Errorf("%s: %v, %v", name, w, err)
 		}
-		view := &Namespace{owner: link, scope: rbdReceiverScope{binding: &rbdNamespaceBindingIdentity{}}}
+		view := &Namespace{owner: link, scope: rbdReceiverScope{binding: &rbdReceiverAuthority{}}}
 		if w, err := view.WatchImage(t.Context(), cfg, "volume"); w != nil || !errors.Is(err, ceph.ErrInvalidRequest) {
 			t.Errorf("namespace %s: %v, %v", name, w, err)
 		}

@@ -65,15 +65,11 @@ type rbdReceiverMemberWitness struct {
 }
 
 type rbdReceiverWitness struct {
-	peer     *rbdReceiverPeerIdentity
-	clusters *rbdReceiverClusterIdentities
-	pools    *rbdMirrorPoolIdentities
-	policies *rbdMirrorPolicyIdentities
+	rbdReceiverAuthority
+	scope    rbdReceiverScope
 	names    []string
 	members  map[string]rbdReceiverMemberWitness
 	allOwned bool
-	scope    [3]string
-	binding  *rbdNamespaceBindingIdentity
 }
 
 // ReceiverStatus reads an exact owned cohort in this link's configured scope.
@@ -207,7 +203,7 @@ func (m *Container) receiverWitness(scope *rbdReceiverScope, names []string, pre
 			return nil, rbdReceiverRefusal("RBD expected receiver names must be distinct owned daemons")
 		}
 	}
-	w := &rbdReceiverWitness{peer: m.receiver.peer, clusters: m.receiver.clusters, pools: m.pair.poolIdentities, policies: scope.policies, names: names, members: make(map[string]rbdReceiverMemberWitness), allOwned: all, scope: scope.selection, binding: scope.binding}
+	w := &rbdReceiverWitness{rbdReceiverAuthority: m.receiverAuthority(), scope: *scope, names: names, members: make(map[string]rbdReceiverMemberWitness), allOwned: all}
 	for _, name := range names {
 		member, ok := owned[name].receiverMember()
 		if !ok {
@@ -216,7 +212,7 @@ func (m *Container) receiverWitness(scope *rbdReceiverScope, names []string, pre
 		w.members[name] = member
 	}
 	if previous != nil {
-		if previous.peer != w.peer || previous.peer.generation != m.receiver.generation || previous.clusters != w.clusters || previous.pools != w.pools || previous.policies != w.policies || previous.binding != w.binding || previous.allOwned != w.allOwned || previous.scope != w.scope || !slices.Equal(previous.names, w.names) {
+		if previous.rbdReceiverAuthority != w.rbdReceiverAuthority || previous.scope != w.scope || previous.allOwned != w.allOwned || !slices.Equal(previous.names, w.names) {
 			return nil, rbdReceiverGuard("RBD original receiver scope or cohort changed while waiting")
 		}
 		for name, current := range w.members {
@@ -331,12 +327,12 @@ func (m *Container) receiverStatusForScope(ctx context.Context, scope *rbdReceiv
 	for pass, observations := range []map[string]rbdReceiverNativeObservation{first, second} {
 		for _, name := range w.names {
 			member := w.members[name]
-			observation, err := m.readRBDReceiver(ctx, scope, member, rbdReceiverRead)
-			observations[name] = observation
-			m.roster.recordReceiverInstance(observation.report.InstanceID)
-			result.Daemons[name] = observation.report
-			if observation.problem != "" {
-				result.DaemonProblems[name] = observation.problem
+			observed, err := m.readRBDReceiver(ctx, scope, member, rbdReceiverRead)
+			observations[name] = observed
+			m.roster.recordReceiverInstance(observed.report.InstanceID)
+			result.Daemons[name] = observed.report
+			if observed.problem != "" {
+				result.DaemonProblems[name] = observed.problem
 			}
 			if err != nil {
 				failures = append(failures, atRBDSite("daemon "+name, err))
@@ -345,7 +341,7 @@ func (m *Container) receiverStatusForScope(ctx context.Context, scope *rbdReceiv
 					return result, w, errors.Join(failures...)
 				}
 			}
-			if pass == 1 && !reflect.DeepEqual(first[name], observation) {
+			if pass == 1 && !reflect.DeepEqual(first[name], observed) {
 				result.DaemonProblems[name] = "receiver-observation-changing"
 			}
 		}
@@ -363,6 +359,8 @@ func (m *Container) receiverStatusForScope(ctx context.Context, scope *rbdReceiv
 		return result, w, rbdReceiverQuery(ctx, "confirm RBD receiver observation", errors.Join(append(failures, err)...))
 	}
 	if len(failures) != 0 {
+		// The identities are confirmed; the recorded stage is the one that
+		// failed, not the last one reached.
 		observation.Stage("read-receiving-processes")
 		return result, w, errors.Join(failures...)
 	}
@@ -402,7 +400,7 @@ func (m *Container) readRBDReceiver(ctx context.Context, scope *rbdReceiverScope
 	}
 	pid, started := before.Pid, before.StartedAt
 	result.report.Running, result.report.StartedAt = true, started
-	data, execErr := read.exec(ctx, member.handle, "read RBD receiving process discovery", "ceph", "--admin-daemon", "/tmp/rbd-mirror.asok", "rbd", "mirror", "status")
+	data, execErr := read.daemonStatusReply(ctx, member.handle, "read RBD receiving process discovery")
 	after, err := member.handle.State(ctx)
 	if err != nil {
 		result.problem = "receiver-state-query-failed"

@@ -272,11 +272,12 @@ func (d *Daemon) Terminate(ctx context.Context, opts ...testcontainers.Terminate
 // Daemon.Status reads one socket without confirming the peer or cohort.
 // Use ReceiverStatus to check the expected receiver cohort and peer.
 // Named namespace setup initializes a disabled default namespace as init-only
-// (in image mode on Ceph 19, which has no init-only), preserving an existing active default policy. Existing target scope, remote
-// namespace mapping and configured site names must match; this method does not
-// silently reconfigure them. Site names are cluster-wide and must agree across
-// links. External pool/namespace/mirror edits must not race setup; native named
-// namespaces have no separate generation. Quiesce existing writers before
+// (in image mode on Ceph 19, which has no init-only), preserving an existing
+// active default policy. Existing target scope, remote namespace mapping and
+// configured site names must match; this method does not silently reconfigure
+// them. Site names are cluster-wide and must agree across links. External
+// pool/namespace/mirror edits must not race setup; native named namespaces
+// have no separate generation. Quiesce existing writers before
 // enabling pool scope. PolicyStatus reports the current native mapping.
 // Successful setup captures default/selected namespace mirror UUIDs, scopes and
 // mappings. Later typed mutations reject replacement or changed policies.
@@ -364,7 +365,7 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 	if err := mirror.pair.provisionPolicies(ctx); err != nil {
 		return mirror, err
 	}
-	if err := mirror.Rebootstrap(ctx); err != nil {
+	if err := mirror.rebootstrap(ctx, nil); err != nil {
 		return mirror, err
 	}
 
@@ -423,6 +424,9 @@ func (m *Container) AddDaemon(ctx context.Context, name string, opts ...testcont
 	if m.roster.named(name) {
 		return nil, servicehook.Invalid(fmt.Errorf("RBD mirror daemon %q already exists", name))
 	}
+	if err := m.receiver.requireClusters(); err != nil {
+		return nil, err
+	}
 	if err := m.pair.checkPolicyIdentities(ctx); err != nil {
 		return nil, err
 	}
@@ -470,15 +474,18 @@ func (m *Container) AddDaemon(ctx context.Context, name string, opts ...testcont
 	return daemon, nil
 }
 
+// adminSocket is the admin socket of a receiver process in its container.
+const adminSocket = "/tmp/rbd-mirror.asok"
+
 // daemonStart sets the command, the environment and the readiness wait of a
 // receiver process.
 func daemonStart(timing TimingProfile, clientName string) []testcontainers.ContainerCustomizer {
 	return []testcontainers.ContainerCustomizer{
 		testcontainers.WithEntrypoint("rbd-mirror"),
 		testcontainers.WithCmd(timing.command("-f", "--name", clientName, "--keyring", "/etc/ceph/rbd-mirror.keyring",
-			"--admin-socket", "/tmp/rbd-mirror.asok", "--log-to-stderr=true", "--log-to-file=false")...),
+			"--admin-socket", adminSocket, "--log-to-stderr=true", "--log-to-file=false")...),
 		testcontainers.WithEnv(daemonEnv),
-		clusterutil.WaitReady(time.Minute, wait.ForExec([]string{"test", "-S", "/tmp/rbd-mirror.asok"})),
+		clusterutil.WaitReady(time.Minute, wait.ForExec([]string{"test", "-S", adminSocket})),
 	}
 }
 
@@ -610,37 +617,39 @@ func (m *Container) rebootstrap(ctx context.Context, id *string) (returnErr erro
 	if m.closed || m.pair.sourceClient == nil || m.pair.destinationClient == nil {
 		return unavailableFixture()
 	}
+	if err := m.receiver.requireClusters(); err != nil {
+		return err
+	}
 	if err := m.pair.checkPolicyIdentities(ctx); err != nil {
 		return err
 	}
-	var receiverCandidate *rbdReceiverPeerIdentity
-	if m.receiver.clusters != nil {
-		if err := m.receiver.checkClusterFSIDs(ctx, &m.pair); err != nil {
-			return err
+	if err := m.receiver.checkClusterFSIDs(ctx, &m.pair); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// Invalidate only after owner/preflight/context admission, immediately
+	// before the first owned native bootstrap mutation attempt. A reply lost
+	// later must not leave a previous readiness capability usable.
+	m.receiver.peer = nil
+	m.receiver.generation++
+	var candidate *rbdReceiverPeerIdentity
+	defer func() {
+		// Registered before token cleanup: LIFO cleanup completes first.
+		if returnErr != nil {
+			return
 		}
 		if err := ctx.Err(); err != nil {
-			return err
+			returnErr = rbdReceiverQuery(ctx, "confirm RBD receiving bootstrap", err)
+			return
 		}
-		// Invalidate only after owner/preflight/context admission, immediately
-		// before the first owned native bootstrap mutation attempt. A reply lost
-		// later must not leave a previous readiness capability usable.
-		m.receiver.peer = nil
-		m.receiver.generation++
-		defer func() {
-			// Registered before token cleanup: LIFO cleanup completes first.
-			ctxErr := ctx.Err()
-			if returnErr == nil && ctxErr != nil {
-				returnErr = rbdReceiverQuery(ctx, "confirm RBD receiving bootstrap", ctxErr)
-			}
-			if returnErr == nil && receiverCandidate != nil && ctxErr == nil {
-				receiverCandidate.generation = m.receiver.generation
-				m.receiver.peer = receiverCandidate
-				if id != nil {
-					*id = receiverCandidate.uuid
-				}
-			}
-		}()
-	}
+		candidate.generation = m.receiver.generation
+		m.receiver.peer = candidate
+		if id != nil {
+			*id = candidate.uuid
+		}
+	}()
 	token, bootstrap, err := m.pair.createBootstrapToken(ctx)
 	if err != nil {
 		return err
@@ -663,13 +672,8 @@ func (m *Container) rebootstrap(ctx context.Context, id *string) (returnErr erro
 	if err := m.pair.reconcileImportedPeer(ctx, bootstrap, fsid, sourceMirrorUUID); err != nil {
 		return err
 	}
-	if m.receiver.clusters != nil {
-		receiverCandidate, err = m.receiver.capturePeer(ctx, &m.pair, bootstrap)
-		if err != nil {
-			return err
-		}
-	}
-	return nil
+	candidate, err = m.receiver.capturePeer(ctx, &m.pair, bootstrap)
+	return err
 }
 
 type rbdMirrorPeer struct {
@@ -909,19 +913,19 @@ func (m *Container) EnableImage(ctx context.Context, imageName string) error {
 	if m.pair.config.Scope == ScopePool {
 		return servicehook.Invalid(errors.New("pool-scope mirroring enrolls journal-enabled images automatically; EnableImage is only for image scope"))
 	}
+	if err := m.receiver.requireClusters(); err != nil {
+		return err
+	}
 	if err := m.pair.checkPolicyIdentities(ctx); err != nil {
 		return err
 	}
-	mode, err := normalizeRBDMirrorMode(m.pair.config.Mode)
+	mode := m.pair.config.Mode
+	image := rbdMirrorImageSpec(m.pair.config.Pool, m.pair.config.SourceNamespace, imageName)
+	data, err := rbdSetupRead.imageInfoReply(ctx, m.pair.sourceClient, "read source RBD image", image)
 	if err != nil {
 		return err
 	}
-	image := rbdMirrorImageSpec(m.pair.config.Pool, m.pair.config.SourceNamespace, imageName)
-	data, err := m.SourceRBD(ctx, "info", image, "--format", "json")
-	if err != nil {
-		return fmt.Errorf("read source RBD image: %w", err)
-	}
-	before, err := decodeRBDMirrorObservedInfo(data, imageName, "")
+	before, features, err := rbdObservedRead.decodeImageInfo(data, imageName, "")
 	if err != nil && !errors.Is(err, errRBDImageMirroringDisabled) {
 		return fmt.Errorf("verify source RBD image: %w", err)
 	}
@@ -935,13 +939,10 @@ func (m *Container) EnableImage(ctx context.Context, imageName string) error {
 		return m.pair.checkPolicyIdentities(ctx)
 	}
 	if mode == ModeJournal {
-		var info struct {
-			Features []string `json:"features"`
-		}
-		if err := json.Unmarshal(data, &info); err != nil {
+		if features.malformed {
 			return rbdImageGuardError("decode source RBD image features")
 		}
-		if !slices.Contains(info.Features, "exclusive-lock") {
+		if !slices.Contains(features.names, "exclusive-lock") {
 			return servicehook.Invalid(errors.New("journal mirroring requires the source image's exclusive-lock feature; enable it explicitly before mirroring"))
 		}
 	}
@@ -951,7 +952,7 @@ func (m *Container) EnableImage(ctx context.Context, imageName string) error {
 	if _, err := m.SourceRBD(ctx, "mirror", "image", "enable", image, string(mode)); err != nil {
 		return fmt.Errorf("enable source %s RBD mirroring: %w", mode, err)
 	}
-	after, err := readRBDMirrorObservedInfo(ctx, m.pair.sourceClient, image, imageName, mode)
+	after, err := rbdObservedRead.imageInfo(ctx, m.pair.sourceClient, image, imageName, mode)
 	if err != nil {
 		return fmt.Errorf("confirm source RBD image mirroring: %w", err)
 	}

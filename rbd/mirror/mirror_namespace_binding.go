@@ -24,16 +24,9 @@ type Namespace struct {
 type rbdReceiverScope struct {
 	selection [3]string // pool, source namespace, destination namespace
 	policies  *rbdMirrorPolicyIdentities
-	binding   *rbdNamespaceBindingIdentity
-}
-
-type rbdNamespaceBindingIdentity struct {
-	owner                           *Container
-	peer                            *rbdReceiverPeerIdentity
-	clusters                        *rbdReceiverClusterIdentities
-	pools                           *rbdMirrorPoolIdentities
-	originalPolicies                *rbdMirrorPolicyIdentities
-	sourceClient, destinationClient testcontainers.Container
+	// binding is the owner's authority when a view was bound, nil for the
+	// owner's original scope.
+	binding *rbdReceiverAuthority
 }
 
 func (p *rbdMirrorPair) originalReceiverScope() *rbdReceiverScope {
@@ -46,10 +39,8 @@ func (scope *rbdReceiverScope) guard(m *Container) error {
 	if scope == nil || scope.selection[0] != m.pair.config.Pool || scope.policies == nil {
 		return rbdReceiverGuard("RBD receiver scope is unavailable or changed")
 	}
-	if b := scope.binding; b != nil {
-		if b.owner != m || b.peer == nil || b.peer != m.receiver.peer || b.peer.generation != m.receiver.generation || b.clusters != m.receiver.clusters || b.pools != m.pair.poolIdentities || b.originalPolicies != m.pair.policyIdentities || !sameRBDReceiverHandle(b.sourceClient, m.pair.sourceClient) || !sameRBDReceiverHandle(b.destinationClient, m.pair.destinationClient) {
-			return rbdReceiverGuard("RBD namespace binding original owner or bootstrap authority changed")
-		}
+	if scope.binding != nil && *scope.binding != m.receiverAuthority() {
+		return rbdReceiverGuard("RBD namespace binding original owner or bootstrap authority changed")
 	}
 	return nil
 }
@@ -91,7 +82,8 @@ func (m *Container) BindNamespace(ctx context.Context, sourceNamespace, destinat
 	if err := m.receiver.checkIdentities(ctx, &m.pair); err != nil {
 		return nil, err
 	}
-	view := &Namespace{owner: m, scope: rbdReceiverScope{selection: [3]string{m.pair.config.Pool, sourceNamespace, destinationNamespace}, binding: &rbdNamespaceBindingIdentity{owner: m, peer: m.receiver.peer, clusters: m.receiver.clusters, pools: m.pair.poolIdentities, originalPolicies: m.pair.policyIdentities, sourceClient: m.pair.sourceClient, destinationClient: m.pair.destinationClient}}}
+	authority := m.receiverAuthority()
+	view := &Namespace{owner: m, scope: rbdReceiverScope{selection: [3]string{m.pair.config.Pool, sourceNamespace, destinationNamespace}, binding: &authority}}
 	policies, err := m.pair.readBindingPolicies(ctx, &view.scope)
 	if err != nil {
 		return nil, err
@@ -215,7 +207,7 @@ func (m *Container) checkRBDReceiverScopeIdentities(ctx context.Context, scope *
 	if err != nil {
 		return err
 	}
-	if !sameRBDMirrorPolicy(current.source.selected, scope.policies.source.selected) || !sameRBDMirrorPolicy(current.destination.selected, scope.policies.destination.selected) {
+	if !current.source.equal(scope.policies.source) || !current.destination.equal(scope.policies.destination) {
 		return rbdReceiverGuard("RBD namespace binding original selected policy changed")
 	}
 	if err := m.receiver.checkIdentities(ctx, &m.pair); err != nil {

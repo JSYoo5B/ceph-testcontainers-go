@@ -7,7 +7,6 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/rbdobservation"
-	"github.com/testcontainers/testcontainers-go"
 )
 
 // ImageStatus observes an already mirrored image in this view's immutable
@@ -142,32 +141,4 @@ func scopedRBDImagePermanent(err error) bool {
 		classified, ok := node.(*rbdImageObservationError)
 		return ok && classified.permanent
 	})
-}
-
-func readRBDMirrorImageInfoForScope(ctx context.Context, client testcontainers.Container, spec, name string, mode Mode, scoped bool) (rbdObservedInfo, error) {
-	if !scoped {
-		return readRBDMirrorObservedInfo(ctx, client, spec, name, mode)
-	}
-	data, err := rbdReceiverRead.exec(ctx, client, "read RBD namespace image info", "rbd", "info", spec, "--format", "json")
-	if err != nil {
-		return rbdObservedInfo{}, err
-	}
-	if err := rbdReceiverRead.json(data); err != nil {
-		return rbdObservedInfo{}, err
-	}
-	return decodeRBDMirrorObservedInfo(data, name, mode)
-}
-
-func readRBDMirrorImageStatusForScope(ctx context.Context, client testcontainers.Container, spec, name, globalID string, scoped bool) (rbdObservedStatus, error) {
-	if !scoped {
-		return readRBDMirrorObservedStatus(ctx, client, spec, name, globalID)
-	}
-	data, err := rbdReceiverRead.exec(ctx, client, "read RBD namespace image status", "rbd", "mirror", "image", "status", spec, "--format", "json")
-	if err != nil {
-		return rbdObservedStatus{}, err
-	}
-	if err := rbdReceiverRead.json(data); err != nil {
-		return rbdObservedStatus{}, err
-	}
-	return decodeRBDMirrorObservedStatus(data, name, globalID)
 }

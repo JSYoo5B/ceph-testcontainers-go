@@ -27,6 +27,30 @@ type rbdReceiverPeerIdentity struct {
 	uuid, site, client, sourceMirrorUUID string
 }
 
+// rbdReceiverAuthority is what a namespace view or a pinned cohort is valid
+// for: the fixture, its setup clients, the identities that setup captured and
+// the peer of one bootstrap generation. All but the generation are compared by
+// identity, so an equal copy is a change too.
+type rbdReceiverAuthority struct {
+	owner                           *Container
+	peer                            *rbdReceiverPeerIdentity
+	generation                      uint64
+	clusters                        *rbdReceiverClusterIdentities
+	pools                           *rbdMirrorPoolIdentities
+	originalPolicies                *rbdMirrorPolicyIdentities
+	sourceClient, destinationClient testcontainers.Container
+}
+
+// receiverAuthority returns the fixture's current authority. Container.mu is
+// held.
+func (m *Container) receiverAuthority() rbdReceiverAuthority {
+	return rbdReceiverAuthority{
+		owner: m, peer: m.receiver.peer, generation: m.receiver.generation, clusters: m.receiver.clusters,
+		pools: m.pair.poolIdentities, originalPolicies: m.pair.policyIdentities,
+		sourceClient: m.pair.sourceClient, destinationClient: m.pair.destinationClient,
+	}
+}
+
 type rbdReceiverObservationError struct {
 	message   string
 	cause     error
@@ -181,6 +205,15 @@ func readRBDReceiverFSID(ctx context.Context, client testcontainers.Container, e
 	actual := strings.TrimSpace(string(data))
 	if !canonicalRBDUUID(actual) || actual != expected {
 		return rbdReceiverGuard("RBD original cluster identity changed")
+	}
+	return nil
+}
+
+// requireClusters refuses a fixture without the cluster identities that Run
+// captures before it creates one.
+func (r *rbdReceiverPeer) requireClusters() error {
+	if r.clusters == nil {
+		return servicehook.Invalid(errors.New("RBD mirror clusters were not captured during setup"))
 	}
 	return nil
 }

@@ -3,11 +3,11 @@ package mirror
 import "testing"
 
 // EnableImageReachesNative reports whether EnableImage admits name: an
-// admitted name reaches the source image read of a link with no policy
-// identities, a refused one sends no command.
+// admitted name reaches the source image read of a
+// provisioned link, a refused one sends no image command.
 func EnableImageReachesNative(t *testing.T, name string) bool {
 	client := &rbdEnableFixture{info: rbdImageStatusInfo("original", "snapshot", "global", true)}
-	link := &Container{pair: rbdMirrorPair{sourceClient: client, config: Config{Pool: "images", Mode: ModeSnapshot}}}
+	link := newEnableLink(t, client, Config{Pool: "images", Mode: ModeSnapshot})
 	_ = link.EnableImage(t.Context(), name)
 	return len(client.calls) != 0
 }

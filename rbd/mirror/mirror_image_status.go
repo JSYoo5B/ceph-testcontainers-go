@@ -100,8 +100,8 @@ func (m *Container) ImageStatus(ctx context.Context, imageName string) (ImageSta
 // scope belongs to a retained view; it never replaces the owner's config.
 func (m *Container) observeRBDMirrorImageLocked(ctx context.Context, imageName string, scope *rbdReceiverScope, witness *rbdReceiverWitness, observation *rbdobservation.Attempt) (ImageStatus, error) {
 	o := m.imageObservation(imageName, scope, witness)
-	source, destination, settled, err := o.readSites(ctx, observation)
-	if err != nil || settled {
+	source, destination, ended, err := o.readSites(ctx, observation)
+	if err != nil || ended {
 		return o.result, err
 	}
 	observation.Stage("read-replay-status")
@@ -122,6 +122,7 @@ func (m *Container) observeRBDMirrorImageLocked(ctx context.Context, imageName s
 // its receiver witness; an unscoped one reads the fixture's original pair.
 type rbdImageObservation struct {
 	policy                 imageReadPolicy
+	read                   rbdNativeRead
 	m                      *Container
 	name                   string
 	pool, sourceNS, destNS string
@@ -136,9 +137,9 @@ func (m *Container) imageObservation(imageName string, scope *rbdReceiverScope, 
 	o := &rbdImageObservation{m: m, name: imageName, scope: scope, witness: witness,
 		pool: m.pair.config.Pool, sourceNS: m.pair.config.SourceNamespace, destNS: m.pair.config.DestinationNamespace,
 		mode: m.pair.config.Mode, checkIdentities: m.pair.checkObservedIdentities}
-	o.policy = originalImagePolicy{}
+	o.policy, o.read = originalImagePolicy{}, rbdObservedRead
 	if scope != nil {
-		o.policy = namespaceImagePolicy{scope, witness}
+		o.policy, o.read = namespaceImagePolicy{scope, witness}, rbdReceiverRead
 		o.pool, o.sourceNS, o.destNS = scope.selection[0], scope.selection[1], scope.selection[2]
 		o.mode = "" // The source image, not the owner's original mode, is authoritative.
 		o.checkIdentities = func(ctx context.Context) error { return m.checkRBDReceiverScopeIdentities(ctx, scope) }
@@ -157,31 +158,29 @@ func (o *rbdImageObservation) destinationSpec() string {
 }
 
 func (o *rbdImageObservation) readInfo(ctx context.Context, site string, client testcontainers.Container, spec string) (rbdObservedInfo, error) {
-	info, err := readRBDMirrorImageInfoForScope(ctx, client, spec, o.name, o.mode, o.policy.bound())
+	info, err := o.read.imageInfo(ctx, client, spec, o.name, o.mode)
 	return info, o.at(site, err)
 }
 
 // at names the site of a failed read for a namespace view, whose error keeps
 // nothing else of it.
 func (o *rbdImageObservation) at(site string, err error) error {
-	if !o.policy.bound() {
+	if o.scope == nil {
 		return err
 	}
 	return atRBDSite(site, err)
 }
 
 // readSites reads both images' mirroring info after the identity check.
-// settled reports a final result without a replay status: an unscoped image
+// ended reports a final result without a replay status: an unscoped image
 // whose mirroring is still being enabled or disabled is valid but never
 // replay-ready, and its identities are kept so a wait can pin them.
-func (o *rbdImageObservation) readSites(ctx context.Context, observation *rbdobservation.Attempt) (source, destination rbdObservedInfo, settled bool, err error) {
+func (o *rbdImageObservation) readSites(ctx context.Context, observation *rbdobservation.Attempt) (source, destination rbdObservedInfo, ended bool, err error) {
 	observation.Stage("validate-original-identities")
 	if err := o.checkIdentities(ctx); err != nil {
 		return source, destination, false, err
 	}
-	if err := o.policy.prepare(o); err != nil {
-		return source, destination, false, err
-	}
+	o.result.Mode = o.mode
 	observation.Stage("read-source-image-info")
 	source, err = o.readInfo(ctx, "source", o.m.pair.sourceClient, o.sourceSpec())
 	if err != nil {
@@ -210,7 +209,7 @@ func (o *rbdImageObservation) readSites(ctx context.Context, observation *rbdobs
 	}
 	// Creating/disabling are valid transitions, never replay-ready. Native status
 	// refuses these states. Preserve identities and let Wait retry.
-	if o.policy.settled(source, destination) {
+	if o.policy.inTransition(source, destination) {
 		observation.Stage("confirm-transition-identities")
 		if err := o.checkIdentities(ctx); err != nil {
 			return source, destination, false, err
@@ -227,7 +226,7 @@ func (o *rbdImageObservation) readReplay(ctx context.Context, source, destinatio
 	var status rbdObservedStatus
 	if source.State == "enabled" && destination.State == "enabled" {
 		var err error
-		status, err = readRBDMirrorImageStatusForScope(ctx, o.m.pair.destinationClient, o.destinationSpec(), o.name, source.GlobalID, o.policy.bound())
+		status, err = o.read.imageStatus(ctx, o.m.pair.destinationClient, o.destinationSpec(), o.name, source.GlobalID)
 		if err != nil {
 			return o.at("destination", err)
 		}
@@ -249,7 +248,7 @@ func (o *rbdImageObservation) attributeScoped(ctx context.Context, service *rbdO
 		if !ownedClient || nativeID == "" || nativeID != service.DaemonID {
 			continue
 		}
-		return atRBDSite("daemon "+name, o.attributeMember(ctx, o.scope, member, name, service.InstanceID, rbdReceiverRead))
+		return atRBDSite("daemon "+name, o.attributeMember(ctx, o.scope, member, name, service.InstanceID))
 	}
 	return nil
 }
@@ -295,14 +294,14 @@ func (o *rbdImageObservation) attributeOwned(ctx context.Context, service *rbdOb
 			return err
 		}
 		o.checkIdentities = confirm
-		return o.attributeMember(ctx, scope, witness.members[name], name, service.InstanceID, rbdObservedRead)
+		return o.attributeMember(ctx, scope, witness.members[name], name, service.InstanceID)
 	}
 	return nil
 }
 
-func (o *rbdImageObservation) attributeMember(ctx context.Context, scope *rbdReceiverScope, member rbdReceiverMemberWitness, name, instance string, read rbdNativeRead) error {
+func (o *rbdImageObservation) attributeMember(ctx context.Context, scope *rbdReceiverScope, member rbdReceiverMemberWitness, name, instance string) error {
 	o.result.DaemonName, o.result.InstanceID = name, instance
-	observed, err := o.m.readRBDReceiver(ctx, scope, member, read)
+	observed, err := o.m.readRBDReceiver(ctx, scope, member, o.read)
 	if err != nil {
 		return err
 	}
@@ -522,64 +521,99 @@ type rbdObservedInfo struct {
 	Mode                Mode
 }
 
-func readRBDMirrorObservedInfo(ctx context.Context, client testcontainers.Container, spec, name string, mode Mode) (rbdObservedInfo, error) {
-	var result rbdObservedInfo
-	data, err := multicluster.Exec(ctx, client, "rbd", "info", spec, "--format", "json")
-	if err != nil {
-		return result, rbdImageQueryError("read RBD mirror image info", err)
-	}
-	return decodeRBDMirrorObservedInfo(data, name, mode)
+// imageInfoReply returns the undecoded rbd info of the image spec.
+func (r rbdNativeRead) imageInfoReply(ctx context.Context, client testcontainers.Container, operation, spec string) ([]byte, error) {
+	return r.exec(ctx, client, operation, "rbd", "info", spec, "--format", "json")
 }
 
-func decodeRBDMirrorObservedInfo(data []byte, name string, mode Mode) (rbdObservedInfo, error) {
-	var result rbdObservedInfo
-	if err := rbdObservedRead.json(data); err != nil {
-		return result, err
+// imageInfo reads the mirroring info of the image spec, which must be called
+// name and, unless mode is empty, use mode.
+func (r rbdNativeRead) imageInfo(ctx context.Context, client testcontainers.Container, spec, name string, mode Mode) (rbdObservedInfo, error) {
+	data, err := r.imageInfoReply(ctx, client, "read "+r.image+" info", spec)
+	if err != nil {
+		return rbdObservedInfo{}, err
 	}
-	var fields map[string]json.RawMessage
-	_ = json.Unmarshal(data, &fields)
+	info, _, err := r.decodeImageInfo(data, name, mode)
+	return info, err
+}
 
+// nativeField is a field of a native reply that tells an omitted field from an
+// explicit null. encoding/json also gives it the keys that differ only in case,
+// one after the other, so a null stays recorded when a value follows it.
+type nativeField[T any] struct {
+	value         *T
+	present, null bool
+}
+
+// UnmarshalJSON implements json.Unmarshaler. encoding/json calls it for null
+// too, and not for an omitted field.
+func (f *nativeField[T]) UnmarshalJSON(data []byte) error {
+	f.present, f.null = true, f.null || string(data) == "null"
+	return json.Unmarshal(data, &f.value)
+}
+
+// nativeFeatures is the feature list of an image. A malformed list matters
+// only to EnableImage, so it does not fail the reply, but it stays recorded
+// when another spelling of the key follows it.
+type nativeFeatures struct {
+	names     []string
+	malformed bool
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (f *nativeFeatures) UnmarshalJSON(data []byte) error {
+	if json.Unmarshal(data, &f.names) != nil {
+		f.malformed = true
+	}
+	return nil
+}
+
+// decodeImageInfo decodes an rbd info reply. It also returns the image's
+// features, which only EnableImage needs.
+func (r rbdNativeRead) decodeImageInfo(data []byte, name string, mode Mode) (rbdObservedInfo, nativeFeatures, error) {
+	var result rbdObservedInfo
+	if err := r.json(data); err != nil {
+		return result, nativeFeatures{}, err
+	}
 	// Explicit native key tags matter: global_id is not Go's GlobalID.
-	var tagged struct {
-		Name      *string `json:"name"`
-		ID        *string `json:"id"`
-		Mirroring *struct {
-			Mode     *string `json:"mode"`
-			State    *string `json:"state"`
-			GlobalID *string `json:"global_id"`
-			Primary  *bool   `json:"primary"`
-		} `json:"mirroring"`
+	var native struct {
+		Name      *string        `json:"name"`
+		ID        *string        `json:"id"`
+		Features  nativeFeatures `json:"features"`
+		Mirroring nativeField[struct {
+			Mode     nativeField[string] `json:"mode"`
+			State    nativeField[string] `json:"state"`
+			GlobalID nativeField[string] `json:"global_id"`
+			Primary  nativeField[bool]   `json:"primary"`
+		}] `json:"mirroring"`
 	}
-	if json.Unmarshal(data, &tagged) != nil || tagged.Name == nil || tagged.ID == nil || *tagged.Name != name || *tagged.ID == "" {
-		return result, rbdImageGuardError("decode RBD mirror image info: missing or differing name/identity")
+	if json.Unmarshal(data, &native) != nil || native.Name == nil || native.ID == nil || *native.Name != name || *native.ID == "" {
+		return result, nativeFeatures{}, rbdImageGuardError("decode RBD mirror image info: missing or differing name/identity")
 	}
-	if raw, present := fields["mirroring"]; present {
-		var mirrorFields map[string]json.RawMessage
-		if string(raw) == "null" || json.Unmarshal(raw, &mirrorFields) != nil {
-			return result, rbdImageGuardError("decode RBD mirror image info: null mirroring")
-		}
-		for _, key := range []string{"mode", "state", "global_id", "primary"} {
-			if value, exists := mirrorFields[key]; exists && string(value) == "null" {
-				return result, rbdImageGuardError("decode RBD mirror image info: null mirroring field")
-			}
-		}
+	if native.Mirroring.null {
+		return result, nativeFeatures{}, rbdImageGuardError("decode RBD mirror image info: null mirroring")
 	}
-	mirror := tagged.Mirroring
+	mirror := native.Mirroring.value
+	if mirror != nil && (mirror.Mode.null || mirror.State.null || mirror.GlobalID.null || mirror.Primary.null) {
+		return result, nativeFeatures{}, rbdImageGuardError("decode RBD mirror image info: null mirroring field")
+	}
 	// rbd info prints mirroring for a disabled image only when it has the
 	// journaling feature, and then only the default mode and the state.
-	if mirror == nil || (mirror.Mode != nil && *mirror.Mode == "journal" && mirror.State != nil && *mirror.State == "disabled" && mirror.GlobalID == nil && mirror.Primary == nil) {
-		result.ID, result.State = *tagged.ID, "disabled"
-		return result, errRBDImageMirroringDisabled
+	if mirror == nil || mirror.Mode.value != nil && *mirror.Mode.value == "journal" && mirror.State.value != nil && *mirror.State.value == "disabled" && !mirror.GlobalID.present && !mirror.Primary.present {
+		result.ID, result.State = *native.ID, "disabled"
+		return result, native.Features, errRBDImageMirroringDisabled
 	}
+	if mirror.Mode.value == nil || mirror.State.value == nil || mirror.GlobalID.value == nil || mirror.Primary.value == nil {
+		return result, nativeFeatures{}, rbdImageGuardError("decode RBD mirror image info: missing or differing mirroring fields")
+	}
+	info := rbdObservedInfo{ID: *native.ID, GlobalID: *mirror.GlobalID.value, State: *mirror.State.value, Primary: *mirror.Primary.value, Mode: Mode(*mirror.Mode.value)}
 	// Squid's rbd before 19.2.3 has no name for the creating state, which
 	// rbd-mirror sets on a new destination image, and prints "unknown". Like
 	// creating, it is a valid state that is never replay-ready.
-	if mirror.Mode == nil || mirror.State == nil || mirror.GlobalID == nil || mirror.Primary == nil || (mode != "" && *mirror.Mode != string(mode) || mode == "" && !slices.Contains([]string{"snapshot", "journal"}, *mirror.Mode)) || !slices.Contains([]string{"creating", "unknown", "enabled", "disabling"}, *mirror.State) || *mirror.GlobalID == "" {
-		return result, rbdImageGuardError("decode RBD mirror image info: missing or differing mirroring fields")
+	if mode != "" && info.Mode != mode || mode == "" && info.Mode != ModeSnapshot && info.Mode != ModeJournal || !slices.Contains([]string{"creating", "unknown", "enabled", "disabling"}, info.State) || info.GlobalID == "" {
+		return result, nativeFeatures{}, rbdImageGuardError("decode RBD mirror image info: missing or differing mirroring fields")
 	}
-	result.ID, result.GlobalID, result.State, result.Primary = *tagged.ID, *mirror.GlobalID, *mirror.State, *mirror.Primary
-	result.Mode = Mode(*mirror.Mode)
-	return result, nil
+	return info, native.Features, nil
 }
 
 type rbdObservedService struct {
@@ -593,56 +627,49 @@ type rbdObservedStatus struct {
 	Service                        *rbdObservedService
 }
 
-func readRBDMirrorObservedStatus(ctx context.Context, client testcontainers.Container, spec, name, globalID string) (rbdObservedStatus, error) {
+// imageStatus reads the replay status of the image spec, which must have name
+// and globalID.
+func (r rbdNativeRead) imageStatus(ctx context.Context, client testcontainers.Container, spec, name, globalID string) (rbdObservedStatus, error) {
 	var result rbdObservedStatus
-	data, err := multicluster.Exec(ctx, client, "rbd", "mirror", "image", "status", spec, "--format", "json")
+	data, err := r.exec(ctx, client, "read "+r.image+" status", "rbd", "mirror", "image", "status", spec, "--format", "json")
 	if err != nil {
-		return result, rbdImageQueryError("read RBD mirror image status", err)
-	}
-	return decodeRBDMirrorObservedStatus(data, name, globalID)
-}
-
-func decodeRBDMirrorObservedStatus(data []byte, name, globalID string) (rbdObservedStatus, error) {
-	var result rbdObservedStatus
-	if err := rbdObservedRead.json(data); err != nil {
 		return result, err
 	}
-	var fields map[string]json.RawMessage
-	_ = json.Unmarshal(data, &fields)
-
+	if err := r.json(data); err != nil {
+		return result, err
+	}
 	var native struct {
-		Name        *string             `json:"name"`
-		GlobalID    *string             `json:"global_id"`
-		State       *string             `json:"state"`
-		Description *string             `json:"description"`
-		LastUpdate  *string             `json:"last_update"`
-		Service     *rbdObservedService `json:"daemon_service"`
+		Name        *string                         `json:"name"`
+		GlobalID    *string                         `json:"global_id"`
+		State       nativeField[string]             `json:"state"`
+		Description nativeField[string]             `json:"description"`
+		LastUpdate  nativeField[string]             `json:"last_update"`
+		Service     nativeField[rbdObservedService] `json:"daemon_service"`
 	}
 	if json.Unmarshal(data, &native) != nil || native.Name == nil || *native.Name != name || native.GlobalID == nil || *native.GlobalID != globalID {
 		return result, rbdImageGuardError("decode RBD mirror image status: missing, malformed or differing identity")
 	}
-	if service, present := fields["daemon_service"]; present && string(service) == "null" {
+	if native.Service.null {
 		return result, rbdImageGuardError("decode RBD mirror image status: null daemon service")
 	}
+	state, description, updated, service := native.State.value, native.Description.value, native.LastUpdate.value, native.Service.value
 	// Ceph omits all local fields when no local site report exists yet.
 	// This supported initial state is non-ready, not a malformed schema.
-	if native.State == nil && native.Description == nil && native.LastUpdate == nil && native.Service == nil {
-		for _, key := range []string{"state", "description", "last_update", "daemon_service"} {
-			if _, exists := fields[key]; exists {
-				return result, rbdImageGuardError("decode RBD mirror image status: null local fields")
-			}
+	if state == nil && description == nil && updated == nil && service == nil {
+		if native.State.null || native.Description.null || native.LastUpdate.null {
+			return result, rbdImageGuardError("decode RBD mirror image status: null local fields")
 		}
 		return result, nil
 	}
-	if native.State == nil || native.Description == nil || native.LastUpdate == nil || !validRBDMirrorObservedState(*native.State) {
+	if state == nil || description == nil || updated == nil || !validRBDMirrorObservedState(*state) {
 		return result, rbdImageGuardError("decode RBD mirror image status: missing, malformed or differing identity/state")
 	}
 	// service is optional in v20.2.4; an incomplete present service cannot be
 	// used as proof of a live owned receiving daemon.
-	if native.Service != nil && (native.Service.ServiceID == "" || native.Service.InstanceID == "" || native.Service.DaemonID == "") {
+	if service != nil && (service.ServiceID == "" || service.InstanceID == "" || service.DaemonID == "") {
 		return result, rbdImageGuardError("decode RBD mirror image status: incomplete daemon service identity")
 	}
-	result.State, result.Description, result.LastUpdate, result.Service = *native.State, *native.Description, *native.LastUpdate, native.Service
+	result.State, result.Description, result.LastUpdate, result.Service = *state, *description, *updated, service
 	return result, nil
 }
 

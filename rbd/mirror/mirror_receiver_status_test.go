@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/cephconf"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
@@ -184,9 +183,12 @@ func newReceiverHarness(t *testing.T, sourceNS, destinationNS string, count int)
 			site.client.policies["images/"+site.ns] = nativeRBDMirrorPolicy{Mode: "image", MirrorUUID: receiverReplacementUUID, RemoteNamespace: stringPointer(site.remote)}
 		}
 	}
-	m := &Container{pair: rbdMirrorPair{sourceClient: h.source, destinationClient: h.destination, config: Config{Pool: "images", SourceSite: "source", DestinationSite: "destination", SourceNamespace: sourceNS, DestinationNamespace: destinationNS, Scope: ScopeImage, Mode: ModeSnapshot, Source: &ceph.Container{Container: h.source}, Destination: &ceph.Container{Container: h.destination}}, poolIdentities: &rbdMirrorPoolIdentities{source: 42, destination: 84}}, receiver: rbdReceiverPeer{setupConfirmed: true, generation: 1}}
-	m.pair.policyIdentities = &rbdMirrorPolicyIdentities{source: rbdMirrorSitePolicyIdentity{base: h.source.policies["images"], selected: h.source.policies[rbdMirrorNamespaceSpec("images", sourceNS)]}, destination: rbdMirrorSitePolicyIdentity{base: h.destination.policies["images"], selected: h.destination.policies[rbdMirrorNamespaceSpec("images", destinationNS)]}}
-	m.receiver.clusters = &rbdReceiverClusterIdentities{source: receiverSourceFSID, destination: receiverDestinationFSID, sourceCluster: m.pair.config.Source, destinationCluster: m.pair.config.Destination}
+	m := newTestLink(t, h.source, h.destination, Config{Pool: "images", SourceNamespace: sourceNS, DestinationNamespace: destinationNS})
+	if err := m.pair.capturePolicyIdentities(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	h.source.calls, h.destination.calls = nil, nil
+	m.receiver.setupConfirmed, m.receiver.generation = true, 1
 	m.receiver.peer = &rbdReceiverPeerIdentity{generation: 1, uuid: receiverPeerUUID, site: "source", client: receiverPeerClient, sourceMirrorUUID: receiverSourceUUID}
 	h.m = m
 	var members []string

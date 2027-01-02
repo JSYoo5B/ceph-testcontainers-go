@@ -65,6 +65,16 @@ func (m *Container) PolicyStatus(ctx context.Context) (Policies, error) {
 	if m.closed || m.pair.sourceClient == nil || m.pair.destinationClient == nil {
 		return status, unavailableFixture()
 	}
+	if err := m.receiver.requireClusters(); err != nil {
+		return status, err
+	}
+	// A failed Run leaves no policy identities, and its native policies show how
+	// far setup came. A successful one always captured them.
+	if m.receiver.setupConfirmed {
+		if err := m.pair.requirePolicies(); err != nil {
+			return status, err
+		}
+	}
 	if err := m.pair.checkPools(ctx); err != nil {
 		return status, err
 	}
@@ -78,9 +88,7 @@ func (m *Container) PolicyStatus(ctx context.Context) (Policies, error) {
 	}
 	status.Source = namespacePolicyState(m.pair.config.Pool, m.pair.config.SourceNamespace, source)
 	status.Destination = namespacePolicyState(m.pair.config.Pool, m.pair.config.DestinationNamespace, destination)
-	if m.pair.poolIdentities != nil {
-		status.Source.PoolID, status.Destination.PoolID = m.pair.poolIdentities.source, m.pair.poolIdentities.destination
-	}
+	status.Source.PoolID, status.Destination.PoolID = m.pair.poolIdentities.source, m.pair.poolIdentities.destination
 	return status, m.pair.checkPools(ctx)
 }
 
@@ -179,24 +187,15 @@ func validateMirrorPool(poolType, pool, namespace string, list func() ([]string,
 
 func (p *rbdMirrorPair) checkPools(ctx context.Context) error {
 	if p.poolIdentities == nil {
-		return nil
-	} // Only internal unit fixtures lack capture.
+		return servicehook.Invalid(errors.New("RBD mirror pools were not captured during setup"))
+	}
 	for _, site := range []struct {
-		cluster *ceph.Container
-		id      int64
-		handle  *ceph.Pool
+		id     int64
+		handle *ceph.Pool
 	}{
-		{p.config.Source, p.poolIdentities.source, p.poolIdentities.sourcePool}, {p.config.Destination, p.poolIdentities.destination, p.poolIdentities.destinationPool},
+		{p.poolIdentities.source, p.poolIdentities.sourcePool}, {p.poolIdentities.destination, p.poolIdentities.destinationPool},
 	} {
-		handle := site.handle
-		if handle == nil {
-			// Only internal unit fixtures lack the captured handle.
-			var err error
-			if handle, err = site.cluster.Pool(ctx, p.config.Pool); err != nil {
-				return err
-			}
-		}
-		pool, err := handle.Status(ctx)
+		pool, err := site.handle.Status(ctx)
 		if err != nil {
 			return err
 		}
@@ -223,6 +222,8 @@ type rbdNativeRead struct {
 	query   func(ctx context.Context, operation string, err error) error
 	guard   func(message string) error
 	changed func(message string) error
+	// image names a mirrored image in the operations of the image reads.
+	image string
 }
 
 var (
@@ -239,13 +240,14 @@ var (
 		query:   func(_ context.Context, operation string, err error) error { return rbdImageQueryError(operation, err) },
 		guard:   rbdImageGuardError,
 		changed: rbdImageGuardError,
+		image:   "RBD mirror image",
 	}
 	// rbdRefreshRead classifies the identity checks of a monitor refresh,
 	// which refuses a changed link as an invalid request.
 	rbdRefreshRead = rbdNativeRead{query: rbdObservedRead.query, guard: rbdImageGuardError, changed: rbdImageRefusal}
-	// rbdReceiverRead classifies the reads of a receiver observation, which
-	// never retain native output.
-	rbdReceiverRead = rbdNativeRead{query: rbdReceiverQuery, guard: rbdReceiverGuard, changed: rbdReceiverGuard}
+	// rbdReceiverRead classifies the reads of a receiver observation and of a
+	// namespace view, which never retain native output.
+	rbdReceiverRead = rbdNativeRead{query: rbdReceiverQuery, guard: rbdReceiverGuard, changed: rbdReceiverGuard, image: "RBD namespace image"}
 )
 
 // exec runs args in client. A call whose ctx ended while the command ran
@@ -380,10 +382,15 @@ func (r rbdNativeRead) pool(ctx context.Context, client testcontainers.Container
 	return nil
 }
 
+// daemonStatusReply returns the undecoded reply of daemonStatus.
+func (r rbdNativeRead) daemonStatusReply(ctx context.Context, daemon testcontainers.Container, operation string) ([]byte, error) {
+	return r.exec(ctx, daemon, operation, "ceph", "--admin-daemon", adminSocket, "rbd", "mirror", "status")
+}
+
 // daemonStatus reads the rbd-mirror status of daemon through its admin
 // socket.
 func (r rbdNativeRead) daemonStatus(ctx context.Context, daemon testcontainers.Container, operation string) (*DaemonStatus, error) {
-	data, err := r.exec(ctx, daemon, operation, "ceph", "--admin-daemon", "/tmp/rbd-mirror.asok", "rbd", "mirror", "status")
+	data, err := r.daemonStatusReply(ctx, daemon, operation)
 	if err != nil {
 		return nil, err
 	}
@@ -438,7 +445,7 @@ func (r rbdNativeRead) checkSites(ctx context.Context, pool string, sites [2]rbd
 		if err != nil {
 			return err
 		}
-		if !sameRBDMirrorPolicy(current.base, site.identity.base) || !sameRBDMirrorPolicy(current.selected, site.identity.selected) {
+		if !current.equal(site.identity) {
 			return r.changed(changed)
 		}
 		peers[i] = sitePeers
@@ -619,11 +626,6 @@ func planRBDMirrorSite(client testcontainers.Container, namespace, remote, site 
 }
 
 func (p *rbdMirrorPair) provisionPolicies(ctx context.Context) error {
-	if p.policyIdentities != nil {
-		if err := p.checkPolicyIdentities(ctx); err != nil {
-			return err
-		}
-	}
 	steps, configuredSites, err := p.planPolicies(ctx)
 	if err != nil {
 		return err
@@ -719,8 +721,7 @@ func (p *rbdMirrorPair) applyPolicyStep(ctx context.Context, step rbdMirrorPolic
 }
 
 // capturePolicyIdentities reads the provisioned policies, requires them to be
-// the configured scope, mapping and site names, and records them on first
-// setup.
+// the configured scope, mapping and site names, and records them.
 func (p *rbdMirrorPair) capturePolicyIdentities(ctx context.Context) error {
 	identities, err := p.readPolicyIdentities(ctx)
 	if err != nil {
@@ -737,14 +738,17 @@ func (p *rbdMirrorPair) capturePolicyIdentities(ctx context.Context) error {
 			return errors.New("RBD mirror policies changed before identity capture")
 		}
 	}
-	if p.policyIdentities == nil {
-		p.policyIdentities = identities
-	}
+	p.policyIdentities = identities
 	return p.checkPolicyIdentities(ctx)
 }
 
 type rbdMirrorSitePolicyIdentity struct {
 	base, selected nativeRBDMirrorPolicy
+}
+
+// equal reports whether both the base and the selected policy are the same.
+func (s rbdMirrorSitePolicyIdentity) equal(other rbdMirrorSitePolicyIdentity) bool {
+	return sameRBDMirrorPolicy(s.base, other.base) && sameRBDMirrorPolicy(s.selected, other.selected)
 }
 
 type rbdMirrorPolicyIdentities struct {
@@ -773,18 +777,23 @@ func (p *rbdMirrorPair) readPolicyIdentities(ctx context.Context) (*rbdMirrorPol
 	return identities, p.checkPools(ctx)
 }
 
-func (p *rbdMirrorPair) checkPolicyIdentities(ctx context.Context) error {
+// requirePolicies refuses a link whose setup did not confirm its policies.
+func (p *rbdMirrorPair) requirePolicies() error {
 	if p.policyIdentities == nil {
-		if p.poolIdentities != nil {
-			return servicehook.Invalid(errors.New("RBD mirror policies were not confirmed during setup"))
-		}
-		return nil // Hand-constructed internal tests have no setup identity.
+		return servicehook.Invalid(errors.New("RBD mirror policies were not confirmed during setup"))
+	}
+	return nil
+}
+
+func (p *rbdMirrorPair) checkPolicyIdentities(ctx context.Context) error {
+	if err := p.requirePolicies(); err != nil {
+		return err
 	}
 	current, err := p.readPolicyIdentities(ctx)
 	if err != nil {
 		return err
 	}
-	if !sameRBDMirrorPolicy(current.source.base, p.policyIdentities.source.base) || !sameRBDMirrorPolicy(current.source.selected, p.policyIdentities.source.selected) || !sameRBDMirrorPolicy(current.destination.base, p.policyIdentities.destination.base) || !sameRBDMirrorPolicy(current.destination.selected, p.policyIdentities.destination.selected) {
+	if !current.source.equal(p.policyIdentities.source) || !current.destination.equal(p.policyIdentities.destination) {
 		return servicehook.Invalid(errors.New("RBD mirror UUID, scope, remote mapping or site identity changed; refusing mutation"))
 	}
 	return nil

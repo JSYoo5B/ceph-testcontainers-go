@@ -47,9 +47,8 @@ func (m *Container) receiverCountersLocked(ctx context.Context, name string, exp
 	if member.daemon.terminated {
 		return ceph.CounterSnapshot{}, rbdReceiverGuard("RBD receiver terminated")
 	}
-	const socket = "/tmp/rbd-mirror.asok"
 	daemon := "rbd-mirror." + name
-	sample, err := perfcounter.Read(ctx, member.handle, daemon, socket, group)
+	sample, err := perfcounter.Read(ctx, member.handle, daemon, adminSocket, group)
 	if image == nil || !errors.Is(err, ceph.ErrNotImplemented) {
 		return sample, err
 	}
@@ -61,7 +60,7 @@ func (m *Container) receiverCountersLocked(ctx context.Context, name string, exp
 		fields = map[string]string{"replay": "entries", "replay_bytes": "replay_bytes", "replay_latency": "replay_latency"}
 	}
 	spec := rbdMirrorImageSpec(image.Pool, image.DestinationNamespace, image.Name)
-	sample, err = perfcounter.ReadCollection(ctx, member.handle, daemon, socket, prefix+spec)
+	sample, err = perfcounter.ReadCollection(ctx, member.handle, daemon, adminSocket, prefix+spec)
 	if err != nil {
 		return ceph.CounterSnapshot{}, err
 	}

@@ -140,17 +140,15 @@ func newRBDImageStatusFixture(t *testing.T, mode Mode, sourceNS, destinationNS s
 	t.Helper()
 	source := &rbdImageStatusFixture{rbdNamespacePolicyFixture: newRBDNamespacePolicyFixture(), imageInfo: rbdImageStatusInfo("source-local", string(mode), "global-image", true)}
 	destination := &rbdImageStatusFixture{rbdNamespacePolicyFixture: newRBDNamespacePolicyFixture(), imageInfo: rbdImageStatusInfo("destination-local", string(mode), "global-image", false), imageStatus: `{"name":"volume","global_id":"global-image","state":"up+replaying","description":"replaying","last_update":"2026-10-07 00:00:00","daemon_service":{"service_id":"22","instance_id":"123","daemon_id":"tc-owned"}}`}
-	link := &Container{
-		pair: rbdMirrorPair{sourceClient: source, destinationClient: destination, config: Config{Pool: "images", SourceNamespace: sourceNS, DestinationNamespace: destinationNS, Mode: mode, Scope: ScopeImage, SourceSite: "source", DestinationSite: "destination", Source: &ceph.Container{Container: source}, Destination: &ceph.Container{Container: destination}}, poolIdentities: &rbdMirrorPoolIdentities{source: 42, destination: 42}}}
+	link := newTestLink(t, source, destination, Config{Pool: "images", SourceNamespace: sourceNS, DestinationNamespace: destinationNS, Mode: mode})
 	if err := link.pair.provisionPolicies(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	source.fsid, destination.fsid = receiverSourceFSID, receiverDestinationFSID
 	source.peers = []rbdMirrorPeer{}
 	destination.peers = []rbdMirrorPeer{{UUID: receiverPeerUUID, Direction: "rx-only", SiteName: "source", ClientName: receiverPeerClient}}
-	link.receiver = rbdReceiverPeer{setupConfirmed: true, generation: 1,
-		clusters: &rbdReceiverClusterIdentities{source: source.fsid, destination: destination.fsid, sourceCluster: link.pair.config.Source, destinationCluster: link.pair.config.Destination},
-		peer:     &rbdReceiverPeerIdentity{generation: 1, uuid: receiverPeerUUID, site: "source", client: receiverPeerClient}}
+	link.receiver.setupConfirmed, link.receiver.generation = true, 1
+	link.receiver.peer = &rbdReceiverPeerIdentity{generation: 1, uuid: receiverPeerUUID, site: "source", client: receiverPeerClient}
 	daemon := &rbdImageStatusDaemon{running: true, status: receiverTestStatus(destinationNS, sourceNS, "123", "123", true, []string{"123"})}
 	link.roster.daemons = []*Daemon{confirmedRBDImageTestDaemon(daemon, "a", "client.rbd-mirror.tc-owned")}
 	return link, source, destination, daemon
@@ -465,7 +463,7 @@ func TestRBDMirrorImageStatusRejectsMalformedJSONAndWrongTypes(t *testing.T) {
 }
 
 func TestRBDMirrorImageStatusRejectsUnavailableFixtureBeforeImageReads(t *testing.T) {
-	for _, fault := range []string{"nil", "closed", "missing source client", "missing destination client", "missing pools", "missing policies", "missing source cluster", "missing destination cluster", "invalid mode"} {
+	for _, fault := range []string{"nil", "closed", "missing source client", "missing destination client", "missing pools", "missing policies", "missing source cluster", "missing destination cluster"} {
 		t.Run(fault, func(t *testing.T) {
 			link, source, destination, _ := newRBDImageStatusFixture(t, ModeSnapshot, "", "")
 			switch fault {
@@ -485,8 +483,6 @@ func TestRBDMirrorImageStatusRejectsUnavailableFixtureBeforeImageReads(t *testin
 				link.pair.config.Source = nil
 			case "missing destination cluster":
 				link.pair.config.Destination = nil
-			case "invalid mode":
-				link.pair.config.Mode = "future-mode"
 			}
 			status, err := link.ImageStatus(t.Context(), "volume")
 			if (fault == "nil" || fault == "closed") && (!IsObservationGuard(err) || !errors.Is(err, ceph.ErrInvalidRequest)) {

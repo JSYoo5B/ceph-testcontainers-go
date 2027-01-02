@@ -34,7 +34,7 @@ func TestImageObserversRejectAmbiguousNativeReports(t *testing.T) {
 		if scoped {
 			name = "namespace"
 		}
-		for _, fault := range []string{"duplicate-name", "duplicate-global", "duplicate-mirroring", "null-mirroring", "null-disabled-id", "null-disabled-primary", "null-service"} {
+		for _, fault := range []string{"duplicate-name", "duplicate-global", "duplicate-mirroring", "null-mirroring", "null-disabled-id", "null-disabled-primary", "null-service", "null-then-mirroring", "null-then-primary", "null-then-service"} {
 			t.Run(name+"/"+fault, func(t *testing.T) {
 				h, observer := contractImageObserver(t, scoped)
 				corrupt := func() {
@@ -52,6 +52,13 @@ func TestImageObserversRejectAmbiguousNativeReports(t *testing.T) {
 						h.destinationInfo[spec] = `{"name":"volume","id":"destination-0","mirroring":{"mode":"journal","state":"disabled","global_id":null}}`
 					case "null-disabled-primary":
 						h.destinationInfo[spec] = `{"name":"volume","id":"destination-0","mirroring":{"mode":"journal","state":"disabled","primary":null}}`
+					// A later spelling of the key must not hide the null.
+					case "null-then-mirroring":
+						h.destinationInfo[spec] = strings.Replace(h.destinationInfo[spec], `"mirroring":`, `"mirroring":null,"MIRRORING":`, 1)
+					case "null-then-primary":
+						h.destinationInfo[spec] = strings.Replace(h.destinationInfo[spec], `"primary":`, `"primary":null,"PRIMARY":`, 1)
+					case "null-then-service":
+						h.statuses[spec] = strings.Replace(h.statuses[spec], `"daemon_service":`, `"daemon_service":null,"DAEMON_SERVICE":`, 1)
 					case "null-service":
 						h.statuses[spec] = namespaceImagePatch(t, h.statuses[spec], func(fields map[string]any) { fields["daemon_service"] = nil })
 					}
@@ -196,6 +203,41 @@ func TestImageObserversPreserveNativeOmittedForms(t *testing.T) {
 				}
 				if err := w.Stop(); err != nil {
 					t.Fatal(err)
+				}
+			})
+		}
+	}
+}
+
+// A reply whose context ended while the command ran is no observation. The
+// error names the view's own operation.
+func TestImageReadersRefuseAReplyWhoseContextEnded(t *testing.T) {
+	for _, view := range []struct {
+		image string
+		read  rbdNativeRead
+	}{{"RBD mirror image", rbdObservedRead}, {"RBD namespace image", rbdReceiverRead}} {
+		for _, command := range []string{"info", "status"} {
+			t.Run(view.image+"/"+command, func(t *testing.T) {
+				read := func(ctx context.Context, client *receiverTestClient) error {
+					if command == "info" {
+						_, err := view.read.imageInfo(ctx, client, "images/volume", "volume", ModeSnapshot)
+						return err
+					}
+					_, err := view.read.imageStatus(ctx, client, "images/volume", "volume", "global")
+					return err
+				}
+				reply := rbdImageStatusInfo("local", "snapshot", "global", true)
+				if command == "status" {
+					reply = `{"name":"volume","global_id":"global"}`
+				}
+				client := &receiverTestClient{output: func([]string) (string, bool) { return reply, true }}
+				if err := read(t.Context(), client); err != nil {
+					t.Fatalf("positive control: %v", err)
+				}
+				ctx, cancel := context.WithCancel(t.Context())
+				client.output = func([]string) (string, bool) { cancel(); return reply, true }
+				if err := read(ctx, client); !errors.Is(err, context.Canceled) || !strings.HasPrefix(err.Error(), "read "+view.image+" "+command+" failed") {
+					t.Fatalf("a reply after the context ended: %v", err)
 				}
 			})
 		}
