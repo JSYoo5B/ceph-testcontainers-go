@@ -70,7 +70,7 @@ func (d *DetachedMonitor) openOfflineTool(ctx context.Context, image, workspace 
 		if err := d.group.checkGroup(c, false); err != nil {
 			return nil, err
 		}
-	} else if err := c.checkDetachedMonitorMembership(ctx, d); err != nil {
+	} else if _, err := c.checkDetachedMonitorMembership(ctx, d); err != nil {
 		return nil, err
 	}
 	if workspace != "" {

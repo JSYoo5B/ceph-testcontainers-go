@@ -105,6 +105,8 @@ func (c *Container) detachMonitor(ctx context.Context, handle *MonitorContainer)
 			return nil, err
 		}
 		store := c.monStores.Store(cur.DaemonName)
+		// An attachment with RemoveRequested set is accepted: Detach repeats
+		// and confirms the removal that an uncertain Replace began.
 		if store == nil || store.Phase != monstore.Bound || store.Endpoint == nil || store.Attachment == nil || cur.Container == nil || store.Attachment.ID != cur.GetContainerID() {
 			return nil, invalidRequest("monitor %s has no ready store attached to this generation", cur.DaemonName)
 		}
@@ -127,10 +129,8 @@ func (c *Container) detachMonitor(ctx context.Context, handle *MonitorContainer)
 			return nil, err
 		}
 		var member quorumMember
-		for _, m := range status.MonMap.Mons {
-			if m.Name == cur.DaemonName {
-				member = m
-			}
+		if i := slices.IndexFunc(status.MonMap.Mons, func(m quorumMember) bool { return m.Name == cur.DaemonName }); i >= 0 {
+			member = status.MonMap.Mons[i]
 		}
 		d = &DetachedMonitor{cluster: c, name: cur.DaemonName, image: cur.image, fsid: fsid, store: store, source: cur, survivors: survivors, member: member}
 		t.recordDetachedMonitor(d)
@@ -266,15 +266,10 @@ func (d *DetachedMonitor) Reopen(ctx context.Context, opts ...DaemonOptions) (*M
 	if _, err := d.store.OfflineVolume(ctx); err != nil {
 		return nil, err
 	}
-	var status QuorumStatus
-	if err := clusterutil.Poll(ctx, func() (bool, error) {
-		var queryErr error
-		status, queryErr = (daemonMaps{c.conn()}).quorum(ctx)
-		return queryErr == nil && status.hasMajority(), queryErr
-	}); err != nil {
-		return nil, fmt.Errorf("wait for surviving MON quorum before reopen: %w", err)
-	}
-	if err := d.checkMonmap(status); err != nil {
+	if quorate, err := c.checkDetachedMonitorMembership(ctx, d); err != nil {
+		if !quorate {
+			err = fmt.Errorf("wait for surviving MON quorum before reopen: %w", err)
+		}
 		return nil, err
 	}
 	key, monmap, err := c.monitorReplacementMaterial(ctx)
@@ -330,16 +325,17 @@ func (d *DetachedMonitor) checkMonmap(status QuorumStatus) error {
 
 // checkDetachedMonitorMembership reads the surviving quorum before native store
 // access. The caller holds c.mu; startupTimeout bounds election/read retries.
-func (c *Container) checkDetachedMonitorMembership(ctx context.Context, d *DetachedMonitor) error {
+// quorate tells a refused membership (true) from a quorum that did not answer.
+func (c *Container) checkDetachedMonitorMembership(ctx context.Context, d *DetachedMonitor) (quorate bool, err error) {
 	var status QuorumStatus
 	if err := clusterutil.Poll(ctx, func() (bool, error) {
 		var err error
 		status, err = (daemonMaps{c.conn()}).quorum(ctx)
 		return err == nil && status.hasMajority(), err
 	}); err != nil {
-		return err
+		return false, err
 	}
-	return d.checkMonmap(status)
+	return true, d.checkMonmap(status)
 }
 
 // startRetained runs while the caller holds c.mu.

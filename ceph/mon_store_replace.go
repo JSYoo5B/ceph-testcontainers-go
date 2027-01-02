@@ -73,6 +73,9 @@ func (c *Container) replaceMonitor(ctx context.Context, handle *MonitorContainer
 	}
 	name := cur.DaemonName
 	store := c.monStores.Store(name)
+	// An attachment with RemoveRequested set is accepted, so that Replace can
+	// retry an unconfirmed removal; retryBeforeCreate is the exception for a
+	// removal that was confirmed before the create failed.
 	retryBeforeCreate := store != nil && store.Phase == monstore.Bound && store.Attachment == nil && cur.Container == nil
 	if store == nil || !retryBeforeCreate && (store.Attachment == nil || cur.Container == nil || store.Attachment.ID != cur.GetContainerID()) {
 		return nil, invalid(fmt.Errorf("monitor %s: its store is not attached to this handle's container", name))

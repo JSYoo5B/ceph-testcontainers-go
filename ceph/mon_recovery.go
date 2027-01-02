@@ -112,6 +112,8 @@ func (c *Container) detachMonitors(ctx context.Context, stores []*DetachedOSD) (
 	for _, m := range mons {
 		name := m.DaemonName
 		store := c.monStores.Store(name)
+		// An attachment with RemoveRequested set is refused: a coordinated
+		// detach needs every MON on a generation that nothing began to remove.
 		i := slices.IndexFunc(status.MonMap.Mons, func(member quorumMember) bool { return member.Name == name })
 		if i < 0 || store == nil || store.Phase != monstore.Bound || store.Endpoint == nil || store.Attachment == nil || store.Attachment.RemoveRequested || m.Container == nil || store.Attachment.ID != m.GetContainerID() {
 			return nil, invalidRequest("monitor %s lacks a current bound store or membership", name)
