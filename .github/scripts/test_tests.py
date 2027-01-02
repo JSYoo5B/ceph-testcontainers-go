@@ -115,7 +115,7 @@ class Selection(unittest.TestCase):
         automatic = sum(1 for test in self.tests.values() if not test.manual)
         seen = 0
         for path in tests.users().files:
-            if not path.startswith("internal/") or path.startswith("internal/tools/") \
+            if "internal" not in Path(path).parts or path.startswith("internal/tools/") \
                     or path.endswith("_test.go") and not path.startswith(tests.INTEGRATION):
                 continue
             using = self.users(path)
@@ -132,6 +132,15 @@ class Selection(unittest.TestCase):
         for path in ("ceph/pool.go", tests.INTEGRATION + "/harness/services_integration.go", "go.mod"):
             with self.subTest(path):
                 self.assertEqual(self.added(path), cluster - self.smoke())
+
+    def test_a_shared_internal_package_runs_the_service_tests_that_use_it(self):
+        for package in ("internal/rbdobservation", "rgw/internal/rgwhook", "internal/perfcounter", "internal/mgrcommand"):
+            files = [path for path in tests.users().files if Path(path).parent.as_posix() == package and not path.endswith("_test.go")]
+            self.assertTrue(files, package)
+            with self.subTest(package):
+                users = set().union(*map(self.users, files))
+                self.assertTrue({self.tests[name].area for name in users} & tests.areas())
+                self.assertLessEqual(users, self.changed(*files))
 
     def test_library_code_runs_its_area_and_its_users_elsewhere(self):
         for path, area in (("rgw/rate_limit.go", "rgw"), ("rbd/immutable_object_cache.go", "rbd"), ("cephfs/expect/mds.go", "cephfs")):

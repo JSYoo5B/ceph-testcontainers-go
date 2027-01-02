@@ -296,8 +296,8 @@ def embedding(path):
 
 
 def is_public(path):
-    """Code that a user of the library can import, or that only such code holds."""
-    return not path.endswith("_test.go") and not path.startswith("internal/")
+    """Whether a user of the library can import the package of this file."""
+    return not path.endswith("_test.go") and "internal" not in Path(path).parts
 
 
 def area_tests(path, tests):

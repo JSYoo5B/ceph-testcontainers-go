@@ -43,7 +43,7 @@ A pull request to `develop` uses the first of the
 | Changed path | Tests |
 | --- | --- |
 | Any code | Smoke: one short test per product |
-| A Go file of `internal/`, such as a test, a helper or the harness | Also every test that uses one of its declarations |
+| A Go file of an internal package, or a test file, such as a helper or the harness | Also every test that uses one of its declarations |
 | A Go file of a public package | Also every test of its area (`rgw`, `rbd`, `cephfs`, or `cluster` for the rest), and the tests elsewhere that use it |
 | A Go file that more than half of all tests use, such as `ceph/pool.go` | Also every test of its area, and no more |
 | A file that a Go file embeds, such as a script or test data | What that Go file runs |
@@ -65,8 +65,8 @@ runs its area otherwise.
 Tests of two clusters are slow, so each has `MultiCluster` in its name, and a
 change of a public package runs them only when its path names replication or the
 faults between two sites. The `cluster` area also leaves out the upgrade tests,
-which are [tests of two releases](#tests-of-two-releases). The rows about
-`internal/` leave out nothing.
+which are [tests of two releases](#tests-of-two-releases). A change of an
+internal package or a test file leaves out nothing.
 
 Manual tests never run in a pull request. `list --changed` and the summary of
 the job Plan name those that use a changed file, with the
@@ -282,7 +282,7 @@ In it the only accepted skip is that of a network mode.
 
 | Run | Pairs |
 | --- | --- |
-| Pull request to `develop` | Every pair of a test that uses a changed file below `internal/`, and of the tests of two releases in a changed area other than `cluster`. Smoke has none |
+| Pull request to `develop` | Every pair of a test that uses a changed internal package or test file, and of the tests of two releases in a changed area other than `cluster`. Smoke has none |
 | Release pull request | Every pair once, in every network mode of the test |
 | Periodic | Each pair and image source is a cell. Its results count for no single release |
 | By hand, `/ci` and `tests.py` | The pairs you name, or all with `all`. `tests.py` and the workflow Tests also run every pair of the chosen tests when you name no release |
