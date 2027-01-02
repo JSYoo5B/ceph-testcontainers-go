@@ -28,49 +28,6 @@ func TestMissingExecutableRequiresRuntimeExecEvidence(t *testing.T) {
 	}
 }
 
-// initContainer supplies recorded container state/logs to check that an
-// init failure is conclusive only with the corresponding stopped exit state.
-//
-//testdouble:unit-substitute
-type initContainer struct {
-	state   *container.State
-	text    string
-	failure error
-}
-
-func (c initContainer) Inspect(context.Context) (*container.InspectResponse, error) {
-	return &container.InspectResponse{State: c.state}, c.failure
-}
-
-func (c initContainer) Logs(context.Context) (io.ReadCloser, error) {
-	return io.NopCloser(strings.NewReader(c.text)), c.failure
-}
-
-func TestContainerFailureRequiresStoppedInitExecEvidence(t *testing.T) {
-	fatal := "[FATAL tini (7)] exec sleep failed: No such file or directory"
-	for _, test := range []struct {
-		state *container.State
-		text  string
-		want  bool
-	}{
-		{&container.State{ExitCode: 127}, fatal, true},
-		{&container.State{Running: true, ExitCode: 127}, fatal, false},
-		{&container.State{ExitCode: 1}, fatal, false},
-		{&container.State{ExitCode: 127}, "No such file or directory", false},
-		{&container.State{ExitCode: 127}, "[FATAL tini (7)] exec sleep failed: Permission denied", false},
-		{nil, fatal, false},
-	} {
-		ctx, cancel := context.WithTimeout(t.Context(), 40*time.Millisecond)
-		defer cancel()
-		if got := ContainerFailure(ctx, initContainer{state: test.state, text: test.text}); got != test.want {
-			t.Fatalf("state=%+v text=%q got=%t", test.state, test.text, got)
-		}
-	}
-	if ContainerFailure(t.Context(), initContainer{state: &container.State{ExitCode: 127}, text: fatal, failure: errors.New("transport unavailable")}) {
-		t.Fatal("transport failure proved missing entrypoint")
-	}
-}
-
 // initTransition replays Docker inspection snapshots and log availability.
 // It substitutes only the race between container start, init exit and log
 // publication; it does not simulate execution or decide the verdict.
@@ -112,19 +69,22 @@ func TestContainerFailureObservesInitTransitionAndLateLogs(t *testing.T) {
 		states []*container.State
 		texts  []string
 	}{
+		{"already-exited", []*container.State{{ExitCode: 127}}, []string{fatal}},
 		{"running-to-exited", []*container.State{{Status: container.StateRunning, Running: true}, {Status: container.StateExited, ExitCode: 127}}, []string{fatal}},
 		{"created-to-exited-with-late-logs", []*container.State{{Status: container.StateCreated}, {Status: container.StateRunning, Running: true}, {Status: container.StateExited, ExitCode: 127}}, []string{"", fatal}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			source := &initTransition{states: test.states, texts: test.texts}
-			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-			defer cancel()
-			if !ContainerFailure(ctx, source) {
-				t.Fatalf("missed explicit init failure after %d inspections and %d log reads", source.inspections, source.logReads)
-			}
-			if source.inspections < len(test.states) || source.logReads < len(test.texts) {
-				t.Fatalf("accepted before complete stopped127/log evidence: %+v", source)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				source := &initTransition{states: test.states, texts: test.texts}
+				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+				defer cancel()
+				if !ContainerFailure(ctx, source) {
+					t.Fatalf("missed explicit init failure after %d inspections and %d log reads", source.inspections, source.logReads)
+				}
+				if source.inspections < len(test.states) || source.logReads < len(test.texts) {
+					t.Fatalf("accepted before complete stopped127/log evidence: %+v", source)
+				}
+			})
 		})
 	}
 }
@@ -137,12 +97,15 @@ func TestContainerFailureKeepsObservationFailuresInconclusive(t *testing.T) {
 		text                   string
 		inspectError, logError error
 	}{
+		{name: "no-state", text: fatal},
+		{name: "running-with-an-exit-code", state: &container.State{Running: true, ExitCode: 127}, text: fatal},
 		{name: "permanently-running", state: &container.State{Status: container.StateRunning, Running: true}, text: fatal},
 		{name: "permanently-created", state: &container.State{Status: container.StateCreated}, text: fatal},
 		{name: "successful-stopped-exit", state: &container.State{Status: container.StateExited}, text: fatal},
 		{name: "unrelated-stopped-exit", state: &container.State{Status: container.StateExited, ExitCode: 1}, text: fatal},
 		{name: "killed", state: &container.State{Status: container.StateExited, ExitCode: 137}, text: fatal},
 		{name: "logs-never-arrive", state: &container.State{ExitCode: 127}},
+		{name: "bare-errno-text", state: &container.State{ExitCode: 127}, text: "No such file or directory"},
 		{name: "arbitrary-logs", state: &container.State{ExitCode: 127}, text: "exec sleep failed: No such file or directory"},
 		{name: "split-log-fragments", state: &container.State{ExitCode: 127}, text: "[FATAL tini (7)]\n)] exec sleep failed: No such file or directory"},
 		{name: "runtime-state-error", state: &container.State{ExitCode: 127, Error: "runtime rejected container"}, text: fatal},
