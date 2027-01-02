@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/finalize"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/testcontainers/testcontainers-go"
 )
@@ -18,10 +19,13 @@ import (
 type pairUpgrade struct {
 	*upgradeRun
 	from, to harness.PairRelease
+	// services is the release of the one daemon of each service role, such as
+	// mds and rgw, that the cluster runs beside the MONs, MGR and OSDs.
+	services map[string]string
 }
 
 // layout is the checkpoint with mon, mgr and osd counts of the source
-// and the destination release, in that order.
+// and the destination release, in that order, and with the services.
 func (u *pairUpgrade) layout(mon, mgr, osd [2]int) upgradeCheckpoint {
 	v := upgradeCheckpoint{}
 	for role, counts := range map[string][2]int{"mon": mon, "mgr": mgr, "osd": osd} {
@@ -33,13 +37,18 @@ func (u *pairUpgrade) layout(mon, mgr, osd [2]int) upgradeCheckpoint {
 			v[role][u.to.Release] = counts[1]
 		}
 	}
+	for role, release := range u.services {
+		v[role] = map[string]int{release: 1}
+	}
 	return v
 }
 
 // startUpgradeCluster runs the source cluster of the upgrade scenarios:
 // three MONs on store volumes, one MGR and three OSDs on store volumes, a
 // pool of three replicas, a toolkit client, and the "source" step. noout is
-// set for the upgrade. A service that starts later runs the destination release.
+// set for the upgrade. A service that starts later runs the destination release,
+// unless extra selects its image. A failed test leaves an archive of the cluster
+// as it was, with the releases mixed.
 func startUpgradeCluster(t *testing.T, ctx context.Context, from, to harness.PairRelease, host bool, retained *upgradeClient, extra ...testcontainers.ContainerCustomizer) *pairUpgrade {
 	t.Helper()
 	opts := []testcontainers.ContainerCustomizer{
@@ -54,13 +63,10 @@ func startUpgradeCluster(t *testing.T, ctx context.Context, from, to harness.Pai
 	}
 	cluster, err := ceph.Run(ctx, from.Images.Essential, opts...)
 	if cluster != nil {
-		t.Cleanup(func() {
-			cleanup, done := context.WithTimeout(context.Background(), 5*time.Minute)
-			defer done()
-			if err := cluster.Terminate(cleanup); err != nil {
-				t.Error("rolling upgrade cluster cleanup", err)
-			}
-		})
+		if _, registerErr := finalize.TerminateOnCleanup(t, cluster, finalize.Config{Archive: true, Scenario: "rolling-upgrade", CleanupTimeout: 5 * time.Minute, Diagnostics: upgradeDiagnostics}); registerErr != nil {
+			harness.TerminateOnCleanup(t, "the cluster", cluster)
+			t.Fatal(registerErr)
+		}
 	}
 	if err != nil {
 		t.Fatal(err)
@@ -93,10 +99,21 @@ func startUpgradeCluster(t *testing.T, ctx context.Context, from, to harness.Pai
 func upgradeDaemons(t *testing.T, ctx context.Context, from, to harness.PairRelease, host bool, retained *upgradeClient, extra ...testcontainers.ContainerCustomizer) *ceph.Container {
 	t.Helper()
 	u := startUpgradeCluster(t, ctx, from, to, host, retained, extra...)
-	cluster := u.cluster
-	defer func() {
-		t.Logf("ROLLING_UPGRADE_RECEIPT %s", mustMarshal(map[string]any{"from": from.Release, "to": to.Release, "host": host, "steps": u.steps}))
-	}()
+	defer u.logReceipt(t, host)
+	u.upgrade(t, ctx)
+	return u.cluster
+}
+
+func (u *pairUpgrade) logReceipt(t *testing.T, host bool) {
+	t.Helper()
+	t.Logf("ROLLING_UPGRADE_RECEIPT %s", mustMarshal(map[string]any{"from": u.from.Release, "to": u.to.Release, "host": host, "steps": u.steps}))
+}
+
+// upgrade moves the MONs, then the MGR, then the OSDs to the destination
+// release and finishes the upgrade. The services keep their release.
+func (u *pairUpgrade) upgrade(t *testing.T, ctx context.Context) {
+	t.Helper()
+	cluster, to := u.cluster, u.to
 	identity := monmapMembers(t, ctx, cluster)
 
 	// MONs: each one moves to a new container on the store and address
@@ -133,7 +150,6 @@ func upgradeDaemons(t *testing.T, ctx context.Context, from, to harness.PairRele
 		u.step(t, ctx, "osd-reopened-"+strconv.Itoa(osd.ID), u.layout([2]int{0, 3}, [2]int{0, 1}, [2]int{2 - i, i + 1}))
 	}
 	u.finishUpgrade(t, ctx, identity)
-	return cluster
 }
 
 // upgradeManager adds a manager of the destination release and removes the old
