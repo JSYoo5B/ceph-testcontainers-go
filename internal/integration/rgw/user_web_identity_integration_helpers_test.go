@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/netip"
@@ -94,6 +95,9 @@ func serviceSetting(t *testing.T, ctx context.Context, c *ceph.Container, name, 
 	t.Cleanup(func() {
 		cleanup, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
+		if change == nil {
+			return
+		}
 		if err := change.Restore(cleanup); err != nil {
 			t.Errorf("restore %s: %s", name, serviceDiagnostic(err.Error(), value))
 		}
@@ -188,12 +192,21 @@ func (r testRealm) token(t *testing.T, ctx context.Context, id string) string {
 }
 
 func formRequest(t *testing.T, ctx context.Context, endpoint string, form url.Values) *http.Request {
+	t.Helper()
+	req, err := newFormRequest(ctx, endpoint, form)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return req
+}
+
+func newFormRequest(ctx context.Context, endpoint string, form url.Values) (*http.Request, error) {
 	req, err := http.NewRequestWithContext(ctx, "POST", endpoint, strings.NewReader(form.Encode()))
 	if err != nil {
-		t.Fatalf("create form request: %v", err)
+		return nil, fmt.Errorf("create form request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	return req
+	return req, nil
 }
 
 func (r testRealm) thumbprint(t *testing.T, ctx context.Context, token string) string {
@@ -239,21 +252,41 @@ func serviceAction(t *testing.T, ctx context.Context, s harness.S3HTTPClient, se
 
 func sessionAction(t *testing.T, ctx context.Context, s harness.S3HTTPClient, session, service, action string, form url.Values, want int) []byte {
 	t.Helper()
+	body, err := sessionRequest(ctx, s, session, service, action, form, want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return body
+}
+
+// sessionRequest is sessionAction for a cleanup, which must not call t.Fatal.
+func sessionRequest(ctx context.Context, s harness.S3HTTPClient, session, service, action string, form url.Values, want int) ([]byte, error) {
 	form.Set("Action", action)
-	req := formRequest(t, ctx, s.Endpoint+"/", form)
+	req, err := newFormRequest(ctx, s.Endpoint+"/", form)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", action, err)
+	}
 	if session != "" {
 		req.Header.Set("X-Amz-Security-Token", session)
 	}
 	harness.S3FeatureSign(req, s, []byte(form.Encode()), time.Now().UTC(), service)
-	resp := harness.RGWBackendDo(t, s.HTTP, req)
-	if resp.Code != want {
+	resp, err := s.HTTP.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", action, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("%s: read the reply: %w", action, err)
+	}
+	if resp.StatusCode != want {
 		var e struct {
 			Code string `xml:"Error>Code"`
 		}
-		_ = xml.Unmarshal(resp.Body, &e)
-		t.Fatalf("%s: HTTP %d %s, want %d", action, resp.Code, e.Code, want)
+		_ = xml.Unmarshal(body, &e)
+		return nil, fmt.Errorf("%s: HTTP %d %s, want %d", action, resp.StatusCode, e.Code, want)
 	}
-	return resp.Body
+	return body, nil
 }
 
 type webService struct {
@@ -370,9 +403,10 @@ func testWebIdentity(t *testing.T, host bool) {
 			t.Fatalf("grant provider capability: %v", err)
 		}
 		defer func() {
-			if _, err := g.Admin(ctx, "caps", "rm", "--uid", "tc-owner", "--caps", "oidc-provider=*"); err != nil {
-				t.Errorf("remove capability: %v", err)
-			}
+			harness.Undo(t, "remove capability", func(ctx context.Context) error {
+				_, err := g.Admin(ctx, "caps", "rm", "--uid", "tc-owner", "--caps", "oidc-provider=*")
+				return err
+			})
 		}()
 	}
 	iam := func(action string, form url.Values, want int) []byte {
@@ -388,7 +422,10 @@ func testWebIdentity(t *testing.T, host bool) {
 	}
 	defer func() {
 		if registered {
-			remove()
+			harness.Undo(t, "remove the provider", func(ctx context.Context) error {
+				_, err := sessionRequest(ctx, s, session, "iam", "DeleteOpenIDConnectProvider", provider, 200)
+				return err
+			})
 		}
 	}()
 	register := func(wantThumb string) {

@@ -8,11 +8,13 @@ import (
 
 func TestRADOSFixtureComparisonRequiresMismatchAndSuccessfulMatch(t *testing.T) {
 	start := strings.Index(radosClientFixtureProbe, "    rejected=False")
-	end := strings.Index(radosClientFixtureProbe[start:], "    with rados.WriteOpCtx() as op:\n        op.execute") + start
-	if start < 0 || end < start {
-		t.Fatal("comparison probe not found")
+	if start < 0 {
+		t.Fatal("the start of the comparison is not in the probe")
 	}
-	comparison := radosClientFixtureProbe[start:end]
+	comparison, _, found := strings.Cut(radosClientFixtureProbe[start:], "    with rados.WriteOpCtx() as op:\n        op.execute")
+	if !found {
+		t.Fatal("the end of the comparison is not in the probe")
+	}
 	for _, outcome := range []string{"mismatch", "permission", "transport", "accepted"} {
 		t.Run(outcome, func(t *testing.T) {
 			preamble := `import types,sys

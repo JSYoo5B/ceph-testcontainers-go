@@ -81,7 +81,7 @@ sync`)
 	}
 	snap, protected := rbdSnapID(t, ctx, admin, seed, "base")
 	if !protected || snap == 0 || id == "" {
-		t.Fatal("missing seed identity")
+		t.Fatalf("the seed has the snapshot ID %d (protected=%t) and filesystem UUID %q", snap, protected, id)
 	}
 	src := krbd.SnapshotSource{Pool: fsPool, Namespace: "trees", Image: "seed", Snapshot: "base", ImageID: imageID(t, ctx, admin, fsPool, seed), SnapshotID: snap}
 	digest := namespaceDigest(t, ctx, admin, seed+"@base")
@@ -118,10 +118,10 @@ sync`)
 		a, b = b, a
 	}
 	if kind == "btrfs" && (a.Mount.RuntimeFSID == b.Mount.RuntimeFSID || a.Mount.Device == b.Mount.Device) {
-		t.Fatal("shared Btrfs runtime identity")
+		t.Fatalf("the Btrfs clones share a runtime FSID or device: %+v and %+v", a.Mount, b.Mount)
 	}
 	if a.Device.Device == b.Device.Device || a.Prepared.ID == b.Prepared.ID || a.Mount.MountPoint == b.Mount.MountPoint {
-		t.Fatal("clones share device, image or mount")
+		t.Fatalf("the clones share a device, image or mount: %+v %+v %+v and %+v %+v %+v", a.Device, a.Prepared, a.Mount, b.Device, b.Prepared, b.Mount)
 	}
 	verify := func(m *krbd.Container, want string) testcontainers.Container {
 		t.Helper()
@@ -144,15 +144,16 @@ sync`)
 			t.Logf("Btrfs clone %s %+v", m.Prepared.ID, mount)
 			verifyBtrfsMember(t, ctx, cluster, m)
 			if mount.RuntimeFSID == "" || !slices.Contains(strings.Split(mount.Options, ","), "subvolid=5") {
-				t.Fatal(mount)
+				t.Fatalf("the Btrfs clone mount is %+v, want a runtime FSID and subvolid=5", mount)
 			}
 		}
 		if mount.UUID != id || mount.Type != kind || member != fmt.Sprintf("%d:%d", m.Device.Major, m.Device.Minor) || (kind == "xfs") != slices.Contains(strings.Split(mount.Options, ","), "nouuid") {
-			t.Fatalf("clone mount %+v: %v", mount, err)
+			t.Fatalf("the clone mount is %+v, want UUID %s, type %s, device %d:%d and nouuid only on XFS", mount, id, kind, m.Device.Major, m.Device.Minor)
 		}
 		sut := startSUT(t, ctx, m, fsUser)
-		if got := sutMountOf(t, ctx, sut); got != (sutMount{Device: mount.Device, Root: "/", Type: kind, Source: m.Device.Path}) {
-			t.Fatal(got)
+		wantMount := sutMount{Device: mount.Device, Root: "/", Type: kind, Source: m.Device.Path}
+		if got := sutMountOf(t, ctx, sut); got != wantMount {
+			t.Fatalf("the consumer's mount is %+v, want %+v", got, wantMount)
 		}
 		rootMode := "1000:1000 750"
 		if kind == "btrfs" {
@@ -161,7 +162,7 @@ sync`)
 			rootMode = "0:0 755"
 		}
 		if got := fsMust(t, ctx, sut, "stat -c '%u:%g %a' /data /data/payload"); got != rootMode+"\n1000:1000 640" {
-			t.Fatal(got)
+			t.Fatalf("the owners and modes of /data and its payload are %q, want %q", got, rootMode+"\n1000:1000 640")
 		}
 		if got := fsMust(t, ctx, sut, digestScript("/data/payload")); got != want {
 			t.Fatalf("read %s, want %s", got, want)
@@ -181,12 +182,12 @@ sync`)
 		return verify(m, got), got
 	}
 	sa, da := change(a, sa)
-	if fsMust(t, ctx, sb, digestScript("/data/payload")) != baseline {
-		t.Fatal("write to a changed b")
+	if got := fsMust(t, ctx, sb, digestScript("/data/payload")); got != baseline {
+		t.Fatalf("after the write to a, b holds %s, want %s", got, baseline)
 	}
 	sb, db := change(b, sb)
-	if da == db || da == baseline || db == baseline || fsMust(t, ctx, sa, digestScript("/data/payload")) != da {
-		t.Fatal("clones did not diverge")
+	if got := fsMust(t, ctx, sa, digestScript("/data/payload")); da == db || da == baseline || db == baseline || got != da {
+		t.Fatalf("the clones did not diverge from %s: a wrote %s and holds %s, b wrote %s", baseline, da, got, db)
 	}
 	stale := src
 	stale.SnapshotID++
@@ -203,8 +204,10 @@ sync`)
 		}
 	}
 	for i, m := range []*krbd.Container{a, b} {
-		if i == 1 && fsMust(t, ctx, sb, digestScript("/data/payload")) != db {
-			t.Fatal("sibling bytes changed after the first release")
+		if i == 1 {
+			if got := fsMust(t, ctx, sb, digestScript("/data/payload")); got != db {
+				t.Fatalf("after a was released, b holds %s, want %s", got, db)
+			}
 		}
 		if err := []testcontainers.Container{sa, sb}[i].Terminate(ctx); err != nil {
 			t.Fatal(err)

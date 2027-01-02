@@ -246,10 +246,7 @@ func TestMonitorJoinExcludesStoppedDetachedAndAllocatedAddresses(t *testing.T) {
 	var status QuorumStatus
 	for _, ip := range []string{"192.0.2.2", "192.0.2.5"} {
 		m := quorumMember{Name: ip}
-		m.PublicAddrs.Addrvec = append(m.PublicAddrs.Addrvec, struct {
-			Type string `json:"type"`
-			Addr string `json:"addr"`
-		}{"v2", ip + ":3300/0"})
+		m.PublicAddrs.Addrvec = append(m.PublicAddrs.Addrvec, quorumAddress{"v2", ip + ":3300/0"})
 		status.MonMap.Mons = append(status.MonMap.Mons, m)
 	}
 	if ipam, err := monitorPins(nil).monitorJoinIPAM(network, status); err != nil || ipam == nil || ipam.IPv4Address.String() != "192.0.2.6" {
@@ -271,10 +268,7 @@ func TestMonitorJoinReservesUnadvertisedRestartAddress(t *testing.T) {
 	pins["b"].Store(&dockernetwork.EndpointIPAMConfig{IPv4Address: netip.MustParseAddr("192.0.2.2"), IPv6Address: netip.MustParseAddr("2001:db8::2")})
 	var status QuorumStatus
 	m := quorumMember{Name: "b"}
-	m.PublicAddrs.Addrvec = append(m.PublicAddrs.Addrvec, struct {
-		Type string `json:"type"`
-		Addr string `json:"addr"`
-	}{"v2", "[2001:db8::2]:3300/0"})
+	m.PublicAddrs.Addrvec = append(m.PublicAddrs.Addrvec, quorumAddress{"v2", "[2001:db8::2]:3300/0"})
 	status.MonMap.Mons = append(status.MonMap.Mons, m)
 	ipam, err := pins.monitorJoinIPAM(network, status)
 	if err != nil || ipam == nil || ipam.IPv4Address.String() != "192.0.2.3" || ipam.IPv6Address.String() != "2001:db8::3" {

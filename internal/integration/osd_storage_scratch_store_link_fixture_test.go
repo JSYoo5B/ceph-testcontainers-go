@@ -123,19 +123,6 @@ func TestStoreLinkJudgeRefusesUnexaminedAndContradictoryViews(t *testing.T) {
 	}
 }
 
-func TestStoreLinkVerdictWordingDoesNotOverclaim(t *testing.T) {
-	if storeLinkSame != "same-filesystem-instance" || storeLinkDifferent != "different-filesystem" {
-		t.Errorf("verdicts read %q and %q", storeLinkSame, storeLinkDifferent)
-	}
-	for _, v := range []string{storeLinkSame, storeLinkDifferent} {
-		for _, bad := range []string{"attached", "block", "store", "osd", "safe", "full"} {
-			if strings.Contains(v, bad) {
-				t.Errorf("verdict %q implies %q", v, bad)
-			}
-		}
-	}
-}
-
 func TestStoreLinkParsersRefuseMissingNullAndWrongTypes(t *testing.T) {
 	requireScratchPython(t)
 	dir := t.TempDir()

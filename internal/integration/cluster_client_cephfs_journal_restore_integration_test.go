@@ -130,9 +130,7 @@ func TestCephFSJournalHeaderRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	tool, err := testcontainers.Run(ctx, facts.Images.CephFS, cluster.WithClient(), ceph.WithIdleEntrypoint())
-	if tool != nil {
-		t.Cleanup(func() { _ = tool.Terminate(context.Background()) })
-	}
+	harness.TerminateOnCleanup(t, "the journal tool", tool)
 	if err != nil {
 		t.Fatal(err)
 	}

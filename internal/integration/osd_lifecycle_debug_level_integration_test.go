@@ -34,7 +34,7 @@ func TestOSDDebugLevel(t *testing.T) {
 		var registerErr error
 		finalization, registerErr = finalize.TerminateOnCleanup(t, cluster, finalize.Config{Archive: true, Scenario: "osd-debug-level"})
 		if registerErr != nil {
-			_ = cluster.Terminate(context.WithoutCancel(ctx))
+			harness.TerminateOnCleanup(t, "the cluster", cluster)
 			t.Fatal(registerErr)
 		}
 	}

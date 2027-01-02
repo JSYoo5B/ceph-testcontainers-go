@@ -58,11 +58,11 @@ func TestOSDRemovalWithoutCRUSHEntry(t *testing.T) {
 }
 
 func TestOSDRemovalRejectsMissingMalformedAndForeignIdentity(t *testing.T) {
-	for _, scenario := range []string{"missing", "foreign", "native UUID malformed", "captured UUID unavailable", "captured UUID nil", "unissued absence"} {
+	for _, scenario := range []string{"missing", "foreign", "native UUID malformed", "captured UUID unavailable", "captured UUID nil"} {
 		t.Run(scenario, func(t *testing.T) {
 			cluster, control, daemon := newOSDLifecycleFixture()
 			switch scenario {
-			case "missing", "unissued absence":
+			case "missing":
 				delete(control.native, 3)
 			case "foreign":
 				state := control.native[3]

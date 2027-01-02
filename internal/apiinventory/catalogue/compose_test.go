@@ -218,8 +218,8 @@ func TestResolveRefusesAPendingProposal(t *testing.T) {
 	f := forkWith(t, addFunc("a.go", "AlphaOne"), addFunc("b.go", "AlphaTwo"), true)
 	f.merge(t)
 	f.cfg.Proposals = map[string]string{"alpha.AlphaOne": "alpha.Renamed"}
-	if _, err := catalogue.Resolve(f.cfg, f.opts(), nil); err == nil {
-		t.Fatal("a rename proposal row is a new decision and must be refused")
+	if _, err := catalogue.Resolve(f.cfg, f.opts(), nil); err == nil || !strings.Contains(err.Error(), "alpha: pending proposal alpha.AlphaOne blocks any approval") {
+		t.Fatalf("err = %v, want the pending proposal named", err)
 	}
 }
 

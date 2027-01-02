@@ -8,11 +8,15 @@ import "slices"
 type quorumMember = struct {
 	Name        string `json:"name"`
 	PublicAddrs struct {
-		Addrvec []struct {
-			Type string `json:"type"`
-			Addr string `json:"addr"`
-		} `json:"addrvec"`
+		Addrvec []quorumAddress `json:"addrvec"`
 	} `json:"public_addrs"`
+}
+
+// quorumAddress is the element type of quorumMember.PublicAddrs.Addrvec, an
+// alias for the same reason.
+type quorumAddress = struct {
+	Type string `json:"type"`
+	Addr string `json:"addr"`
 }
 
 // QuorumStatus contains the actual quorum and advertised monitor addresses

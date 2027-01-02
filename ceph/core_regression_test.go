@@ -109,7 +109,6 @@ func TestFeatureClientRetryRetainsFailedCleanup(t *testing.T) {
 	c := &Container{}
 	c.settings.startupTimeout = time.Second
 	partial := &monitorLifecycleDaemon{terminateErr: errors.New("cleanup failed")}
-	c.toolkit.markAttempted()
 	c.toolkit.publish(partial)
 	f := c.featureClient()
 	f.facts = func() ClusterFacts { return ClusterFacts{Images: ImageSet{Essential: "essential", Client: "client"}} }

@@ -139,25 +139,30 @@ func TestMalformedAndUnsupportedInputsAreDistinguished(t *testing.T) {
 		status Status
 		reason string
 		read   int
+		// cut is set for an input that ended inside a structure. The records
+		// before it are counted.
+		cut Cut
 	}{
-		{"empty", nil, Malformed, "too short for a pcap magic number", 0},
-		{"not pcap", []byte("GET / HTTP/1.1\r\n\r\nmore text"), Malformed, "unknown magic number", 24},
-		{"pcapng", pcapng, Unsupported, "pcapng", len(pcapng)},
-		{"other version", version.bytes(), Unsupported, "pcap version 2.3", fileHeaderBytes},
-		{"cut file header", valid[:20], Malformed, "file header cut off after 20 of 24", 20},
-		{"cut record header", valid[:fileHeaderBytes+recordHeaderBytes+5+9], Malformed, "record 2 header cut off after 9 of 16", fileHeaderBytes + recordHeaderBytes + 5 + 9},
-		{"cut record data", valid[:len(valid)-2], Malformed, "record 2 data cut off after 4 of 6", len(valid) - 2},
-		{"captured over snaplen", overSnap.bytes(), Malformed, "record 1 captured length 5 exceeds snaplen 4", fileHeaderBytes + recordHeaderBytes},
-		{"captured over original", newCapture(binary.LittleEndian, magicMicro).add([]byte("hello"), 4).bytes(), Malformed, "exceeds its original length 4", fileHeaderBytes + recordHeaderBytes},
-		{"timestamp fraction", badFraction.bytes(), Malformed, "timestamp fraction 1000000 is not below 1000000", fileHeaderBytes + recordHeaderBytes},
+		{"empty", nil, Malformed, "too short for a pcap magic number", 0, Cut{CutFileHeader, 0, 0, 24}},
+		{"cut magic number", valid[:3], Malformed, "file has 3 bytes, too short for a pcap magic number", 3, Cut{CutFileHeader, 0, 3, 24}},
+		{"not pcap", []byte("GET / HTTP/1.1\r\n\r\nmore text"), Malformed, "unknown magic number", 24, Cut{}},
+		{"pcapng", pcapng, Unsupported, "pcapng", len(pcapng), Cut{}},
+		{"other version", version.bytes(), Unsupported, "pcap version 2.3", fileHeaderBytes, Cut{}},
+		{"cut file header", valid[:20], Malformed, "file header cut off after 20 of 24", 20, Cut{CutFileHeader, 0, 20, 24}},
+		{"cut record header", valid[:fileHeaderBytes+recordHeaderBytes+5+9], Malformed, "record 2 header cut off after 9 of 16", fileHeaderBytes + recordHeaderBytes + 5 + 9,
+			Cut{CutRecordHeader, 2, 9, 16}},
+		{"cut record data", valid[:len(valid)-2], Malformed, "record 2 data cut off after 4 of 6", len(valid) - 2, Cut{CutRecordData, 2, 4, 6}},
+		{"captured over snaplen", overSnap.bytes(), Malformed, "record 1 captured length 5 exceeds snaplen 4", fileHeaderBytes + recordHeaderBytes, Cut{}},
+		{"captured over original", newCapture(binary.LittleEndian, magicMicro).add([]byte("hello"), 4).bytes(), Malformed, "exceeds its original length 4", fileHeaderBytes + recordHeaderBytes, Cut{}},
+		{"timestamp fraction", badFraction.bytes(), Malformed, "timestamp fraction 1000000 is not below 1000000", fileHeaderBytes + recordHeaderBytes, Cut{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			report := check(t, tc.data, Limits{})
-			if report.Status != tc.status || !strings.Contains(report.Reason, tc.reason) || report.BytesRead != int64(tc.read) {
+			if report.Status != tc.status || !strings.Contains(report.Reason, tc.reason) || report.BytesRead != int64(tc.read) || report.Cut != tc.cut {
 				t.Fatalf("report %+v", report)
 			}
-			if report.Packets != 0 && tc.name != "cut record header" && tc.name != "cut record data" {
-				t.Fatalf("packets counted before the verdict: %+v", report)
+			if want := max(tc.cut.Record-1, 0); report.Packets != want {
+				t.Fatalf("%d packets counted before the verdict, want %d: %+v", report.Packets, want, report)
 			}
 		})
 	}

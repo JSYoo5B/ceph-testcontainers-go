@@ -98,9 +98,7 @@ func TestDesktopRBDOverNBD(t *testing.T) {
 	helper, err := testcontainers.Run(ctx, harness.OfficialCephImage(facts.CephVersion), cluster.WithClient(),
 		testcontainers.WithEntrypoint("sleep", "infinity"),
 		testcontainers.WithHostConfigModifier(func(h *container.HostConfig) { h.Privileged = true }))
-	if helper != nil {
-		t.Cleanup(func() { _ = helper.Terminate(context.Background()) })
-	}
+	harness.TerminateOnCleanup(t, "the helper", helper)
 	if err != nil {
 		t.Fatal(err)
 	}

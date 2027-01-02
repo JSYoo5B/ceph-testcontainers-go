@@ -27,9 +27,6 @@ var (
 	directionPeer   = netip.MustParseAddr("10.88.0.6")
 )
 
-// The source-port and SYN keys are the words that tc printed for
-// "match ip sport 7000 0xffff" and "match u8 0x02 0x02 at 33" (at 53 over
-// IPv6) in the netem helper's selector profiles.
 // TestFakeReadsPeerFilterArgsAsTheirKeys checks the fake kernel of these
 // tests: it reads the tc arguments of every filter shape as the keys that
 // the lease later requires.
@@ -174,7 +171,7 @@ func TestBothDirectionsConnectionSetupDelay(t *testing.T) {
 	if held := cluster.faultsOf(faulthook.NetworkProfile); len(held) != 2 {
 		t.Fatalf("held delays %v", held)
 	}
-	if err := cluster.Terminate(t.Context()); err != nil && !errors.Is(err, nativeTerminated()) {
+	if err := cluster.Terminate(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	for _, id := range []string{"osd-0", "osd-1"} {

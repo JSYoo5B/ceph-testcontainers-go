@@ -36,9 +36,7 @@ func TestFinalizationArchivesKernelClientsBeforeTheirCleanup(t *testing.T) {
 	fx.Cleanup("terminate the mapping", func(context.Context) error { fx.event("unmap"); return nil })
 	fx.tb.failed = true
 	fx.run()
-	events := slices.Clone(fx.events)
-	slices.Sort(events[:3]) // the collectors run concurrently
-	if want := []string{"crash", "diagnostics", "kernel-clients", "unmap", "terminate"}; !slices.Equal(events, want) {
+	if want := []string{"crash", "diagnostics", "kernel-clients", "unmap", "terminate"}; !slices.Equal(fx.orderedEvents(), want) {
 		t.Fatalf("events = %v, want %v", fx.events, want)
 	}
 	if len(got) != 1 || got[0].RecordID != kernelRecord {
@@ -64,21 +62,25 @@ func TestFinalizationArchivesKernelClientsBeforeTheirCleanup(t *testing.T) {
 
 func TestFinalizationKernelClientErrorsDoNotSkipCleanup(t *testing.T) {
 	const secret = "synthetic-kernel-secret"
-	for name, collect := range map[string]func(context.Context, []diagnostics.KernelClientTarget, diagnostics.KernelClientConfig) (*diagnostics.KernelClientReport, error){
-		"partial": func(context.Context, []diagnostics.KernelClientTarget, diagnostics.KernelClientConfig) (*diagnostics.KernelClientReport, error) {
+	for name, tc := range map[string]struct {
+		collect func(context.Context, []diagnostics.KernelClientTarget, diagnostics.KernelClientConfig) (*diagnostics.KernelClientReport, error)
+		// archived is set when the collector returned a report to archive.
+		archived bool
+	}{
+		"partial": {collect: func(context.Context, []diagnostics.KernelClientTarget, diagnostics.KernelClientConfig) (*diagnostics.KernelClientReport, error) {
 			return &diagnostics.KernelClientReport{SchemaVersion: 1, Targets: []diagnostics.KernelClientEvidence{{Name: "volume", State: diagnostics.KernelClientUnknown}}},
 				errors.New("kernel client \"volume\" helper: unavailable: removed; " + secret)
-		},
-		"none": func(context.Context, []diagnostics.KernelClientTarget, diagnostics.KernelClientConfig) (*diagnostics.KernelClientReport, error) {
+		}, archived: true},
+		"none": {collect: func(context.Context, []diagnostics.KernelClientTarget, diagnostics.KernelClientConfig) (*diagnostics.KernelClientReport, error) {
 			return nil, errors.New("Docker is gone")
-		},
-		"panic": func(context.Context, []diagnostics.KernelClientTarget, diagnostics.KernelClientConfig) (*diagnostics.KernelClientReport, error) {
+		}},
+		"panic": {collect: func(context.Context, []diagnostics.KernelClientTarget, diagnostics.KernelClientConfig) (*diagnostics.KernelClientReport, error) {
 			panic("collector bug")
-		},
+		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			fx := newFinalizationFixture(t, Config{Archive: true, KernelClients: diagnostics.KernelClientConfig{RedactValues: []string{secret}}})
-			fx.collectKernelClients = collect
+			fx.collectKernelClients = tc.collect
 			fx.CollectKernelClient(diagnostics.KernelClientTarget{Name: "volume", RecordID: kernelRecord})
 			fx.Cleanup("terminate the mapping", func(context.Context) error { fx.event("unmap"); return nil })
 			fx.tb.failed = true
@@ -92,8 +94,8 @@ func TestFinalizationKernelClientErrorsDoNotSkipCleanup(t *testing.T) {
 				t.Fatalf("receipt = %+v", receipt)
 			}
 			_, statErr := os.Stat(filepath.Join(fx.archives(t)[0], "kernel-clients.json"))
-			if (name == "partial") != (statErr == nil) {
-				t.Fatalf("kernel-clients.json written = %v for %s", statErr == nil, name)
+			if tc.archived != (statErr == nil) {
+				t.Fatalf("kernel-clients.json written = %v, want %v", statErr == nil, tc.archived)
 			}
 			if len(fx.tb.errors) != 0 || len(m.Cleanups) != 1 || m.Cleanups[0].Error != "" {
 				t.Fatalf("errors = %v, cleanups = %+v", fx.tb.errors, m.Cleanups)

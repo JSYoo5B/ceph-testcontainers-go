@@ -123,16 +123,6 @@ func testOSDMinSizeBoundary(t *testing.T) {
 	const ledger, stopFile = "/tmp/tc-min-size.jsonl", "/tmp/tc-min-size.stop"
 	image, opts := harness.IntegrationImages(t)
 	cluster, client := harness.NewServiceClusterWithOptions(t, image, append(opts, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithNoInitialOSDs()))...)
-	restore := func(name string, fn func(context.Context) error) {
-		t.Helper()
-		t.Cleanup(func() {
-			cleanup, stop := context.WithTimeout(context.Background(), time.Minute)
-			defer stop()
-			if err := fn(cleanup); err != nil {
-				t.Errorf("restore %s: %v", name, err)
-			}
-		})
-	}
 	// A short, always-trimmed PG log keeps a spare that has no copy of the PG
 	// from being brought up to date by log recovery: its empty copy then lies
 	// behind the log tail, which needs a backfill.
@@ -142,7 +132,7 @@ func testOSDMinSizeBoundary(t *testing.T) {
 		{Section: "osd", Name: "osd_pg_log_trim_min", Value: "1"},
 	}, recoveryCapacitySettings(t, ctx, cluster)...) {
 		handle, err := override.SetConfig(ctx, cluster, setting)
-		restore(setting.Name, handle.Restore)
+		harness.RestoreOnCleanup(t, setting.Name, handle)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -183,7 +173,7 @@ func testOSDMinSizeBoundary(t *testing.T) {
 
 	stopped := map[int]bool{}
 	for _, osd := range clusteraccess.OSDs(t, cluster) {
-		restore(fmt.Sprintf("osd.%d", osd.ID), func(cleanup context.Context) error {
+		harness.UndoOnCleanup(t, fmt.Sprintf("restore osd.%d", osd.ID), func(cleanup context.Context) error {
 			if stopped[osd.ID] {
 				stopped[osd.ID] = false
 				return osd.Start(cleanup)
@@ -219,16 +209,16 @@ func testOSDMinSizeBoundary(t *testing.T) {
 		t.Logf("OSD_MIN_SIZE_STOP osd=%d requested_from=%+v resulting=%+v", osd.ID, now, after)
 	}
 	noout, err := override.SetOSDFlag(ctx, cluster, ceph.OSDFlagNoOut, true)
-	restore("noout", noout.Restore)
+	harness.RestoreOnCleanup(t, "noout", noout)
 	if err != nil {
 		t.Fatal(err)
 	}
 	hold, err := override.SetOSDFlag(ctx, cluster, ceph.OSDFlagNoBackfill, true)
-	restore("nobackfill", hold.Restore)
+	harness.RestoreOnCleanup(t, "nobackfill", hold)
 	if err != nil {
 		t.Fatal(err)
 	}
-	restore("osd in", func(cleanup context.Context) error { return a.SetIn(cleanup, true) })
+	harness.UndoOnCleanup(t, "restore osd in", func(cleanup context.Context) error { return a.SetIn(cleanup, true) })
 
 	// The live writer keeps one connection and one ledger for the whole run.
 	actor := startLiveWriter(ctx, cluster, client, secondFaultCommand("actor", 20*time.Minute, "actor", "tc-paths", ledger, stopFile, "2", "600"))

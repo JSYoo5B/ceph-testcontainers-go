@@ -132,13 +132,7 @@ func testRBDZoneLocality(t *testing.T) {
 			t.Fatal(err)
 		}
 		handle, err := pool.OverridePGPrimary(ctx, ceph.PGPrimary{PG: pgid, OSD: osdB, RaiseMinCompatClient: true})
-		if handle != nil {
-			t.Cleanup(func() {
-				if err := handle.Restore(context.Background()); err != nil {
-					t.Errorf("restore the PG primary: %v", err)
-				}
-			})
-		}
+		harness.RestoreOnCleanup(t, "PG primary", handle)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -210,11 +204,7 @@ func testRBDZoneLocality(t *testing.T) {
 		lease, err := fault.ApplyZoneProfile(ctx, cluster, zone, fault.NetworkProfile{HelperImage: helper, Plane: ceph.PublicNetworkPlane, Delay: localityOneWay, Peer: peer})
 		if lease != nil {
 			leases = append(leases, lease)
-			t.Cleanup(func() {
-				if err := lease.Restore(context.Background()); err != nil {
-					t.Errorf("restore the zone %s profile: %v", zone, err)
-				}
-			})
+			harness.RestoreOnCleanup(t, fmt.Sprintf("zone %s profile", zone), lease)
 		}
 		if err != nil {
 			t.Fatal(err)
@@ -409,7 +399,7 @@ func localityReadOnce(t *testing.T, ctx context.Context, cluster *ceph.Container
 		// PG state.
 		for _, level := range [][2]string{{"debug_ms", "1/5"}, {"debug_osd", "20/5"}} {
 			handle, err := override.SetDebugLevel(ctx, cluster, override.DebugLevelSetting{Daemon: fmt.Sprintf("osd.%d", osd.ID), Name: level[0], Level: level[1]})
-			restored := false
+			restored := handle == nil
 			restore := func() {
 				if restored {
 					return

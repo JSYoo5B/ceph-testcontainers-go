@@ -160,7 +160,9 @@ func testOSDFullnessLiveClient(t *testing.T) {
 		{Section: "osd", Name: "osd_pg_log_trim_min", Value: "1"},
 	}, recoveryCapacitySettings(t, ctx, cluster)...) {
 		handle, err := override.SetConfig(ctx, cluster, setting)
-		restore(setting.Name, handle.Restore)
+		if handle != nil {
+			restore(setting.Name, handle.Restore)
+		}
 		if err != nil {
 			fail("%v", err)
 		}
@@ -202,7 +204,9 @@ func testOSDFullnessLiveClient(t *testing.T) {
 	})
 	captured := secondFaultInstanceOf(t, ctx, victim)
 	noout, err := override.SetOSDFlag(ctx, cluster, ceph.OSDFlagNoOut, true)
-	restore("noout", noout.Restore)
+	if noout != nil {
+		restore("noout", noout.Restore)
+	}
 	if err != nil {
 		fail("%v", err)
 	}
@@ -259,7 +263,9 @@ func testOSDFullnessLiveClient(t *testing.T) {
 			handle, err := override.SetFullRatios(ctx, cluster, receipt.Ratios)
 			// A failed application may own a partial override: register its
 			// restoration before looking at the error.
-			restore("full ratios "+phase.name, handle.Restore)
+			if handle != nil {
+				restore("full ratios "+phase.name, handle.Restore)
+			}
 			if err != nil {
 				fail("apply full ratios: %v", err)
 			}
@@ -271,7 +277,9 @@ func testOSDFullnessLiveClient(t *testing.T) {
 		haveBase := false
 		if phase.revoke {
 			hold, err = override.SetOSDFlag(ctx, cluster, ceph.OSDFlagNoBackfill, true)
-			restore("nobackfill "+phase.name, hold.Restore)
+			if hold != nil {
+				restore("nobackfill "+phase.name, hold.Restore)
+			}
 			if err != nil {
 				fail("%v", err)
 			}

@@ -224,13 +224,7 @@ func runCephFSOSDInterruption(t *testing.T, opts ...testcontainers.ContainerCust
 	}
 
 	hold, err := override.SetOSDFlag(ctx, m.Cluster, ceph.OSDFlagNoDown, true)
-	t.Cleanup(func() {
-		restoreCtx, stop := context.WithTimeout(context.Background(), time.Minute)
-		defer stop()
-		if err := hold.Restore(restoreCtx); err != nil {
-			t.Errorf("restore nodown: %v", err)
-		}
-	})
+	harness.RestoreOnCleanup(t, "nodown", hold)
 	if err != nil {
 		t.Fatal("hold nodown:", err)
 	}

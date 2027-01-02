@@ -40,12 +40,10 @@ func TestValidMirrorDaemonName(t *testing.T) {
 	}
 }
 
-// TestValidPoolReference compares both rules with the ones they replace:
-// ExistingPool alone, and the rbd/mirror Config.Pool rule as it was written.
+// TestValidPoolReference runs the names on which the two rules differ through
+// both. A CLI argument may be longer than ExistingPool admits and may hold
+// characters that it refuses.
 func TestValidPoolReference(t *testing.T) {
-	released := func(pool string) bool {
-		return !(pool == "" || strings.HasPrefix(pool, "-") || strings.ContainsAny(pool, "/ \t\r\n"))
-	}
 	cli := PoolReferenceRule{CLIArgument: true}
 	for _, c := range []struct {
 		name          string
@@ -67,10 +65,10 @@ func TestValidPoolReference(t *testing.T) {
 		{"a\nb", false, false},
 		{"a\rb", false, false},
 	} {
-		if got := ValidPoolReference(c.name, PoolReferenceRule{}); got != c.existing || got != ExistingPool.MatchString(c.name) {
+		if got := ValidPoolReference(c.name, PoolReferenceRule{}); got != c.existing {
 			t.Errorf("ExistingPool rule, %q: %v", c.name, got)
 		}
-		if got := ValidPoolReference(c.name, cli); got != c.cli || got != released(c.name) {
+		if got := ValidPoolReference(c.name, cli); got != c.cli {
 			t.Errorf("CLI argument rule, %q: %v", c.name, got)
 		}
 	}

@@ -94,13 +94,7 @@ func TestRGWBucketMaintenance(t *testing.T) {
 				t.Fatal("configured bucket observation", sample, err)
 			}
 			handle, err := user.OverrideBucketQuota(ctx, sample.Identity, rgw.Quota{Enabled: true, MaxObjects: 1, MaxSizeBytes: 4 << 20})
-			t.Cleanup(func() {
-				cleanup, done := context.WithTimeout(context.Background(), time.Minute)
-				defer done()
-				if err := handle.Restore(cleanup); err != nil {
-					t.Error(err)
-				}
-			})
+			harness.RestoreOnCleanup(t, "the bucket quota", handle)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -306,13 +300,7 @@ func checkTenantBucketQuota(t *testing.T, ctx context.Context, gateway *rgw.Gate
 	}
 	client.Request(t, ctx, http.MethodDelete, "/"+name+"/kept", nil, http.StatusNoContent)
 	h, err := u.OverrideBucketQuota(ctx, before.Identity, rgw.Quota{Enabled: true, MaxObjects: 2, MaxSizeBytes: -1})
-	t.Cleanup(func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), time.Minute)
-		defer cancel()
-		if err := h.Restore(cleanup); err != nil {
-			t.Error(err)
-		}
-	})
+	harness.RestoreOnCleanup(t, "the bucket quota", h)
 	if err != nil {
 		t.Fatal(err)
 	}

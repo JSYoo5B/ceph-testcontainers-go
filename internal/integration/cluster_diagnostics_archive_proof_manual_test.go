@@ -35,7 +35,7 @@ func TestFailureArchiveProof(t *testing.T) {
 					Diagnostics:    diagnostics.Config{MaxOutputBytes: 128 << 10, LogTail: 100},
 				})
 				if registerErr != nil {
-					_ = cluster.Terminate(context.WithoutCancel(ctx))
+					harness.TerminateOnCleanup(t, "the cluster", cluster)
 					t.Fatal(registerErr)
 				}
 			}
@@ -65,7 +65,9 @@ func TestFailureArchiveProof(t *testing.T) {
 			}
 			window, applyErr := override.SetDebugLevel(ctx, cluster, override.DebugLevelSetting{Daemon: "osd.0", Name: "debug_osd", Level: "1/1"})
 			finalization.TrackDebugLevel(window)
-			finalization.Cleanup("restore controlled debug window", window.Restore)
+			if window != nil {
+				finalization.Cleanup("restore controlled debug window", window.Restore)
+			}
 			if applyErr != nil {
 				t.Fatal(applyErr)
 			}

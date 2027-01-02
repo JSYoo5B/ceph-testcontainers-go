@@ -107,11 +107,7 @@ func testPreflightBlockIOMatchesOperation(t *testing.T) {
 		t.Fatalf("negative control verdicts:\n%s", negative)
 	}
 	refused, err := blockio.Run(ctx, preflightNegativeImage, blockio.WithConfig(blockio.Config{Size: blockio.MinSize}))
-	if refused != nil {
-		if terminateErr := refused.Terminate(context.WithoutCancel(ctx)); terminateErr != nil {
-			t.Errorf("terminate refused backend: %v", terminateErr)
-		}
-	}
+	harness.Terminate(t, "the refused backend", refused)
 	if !errors.Is(err, ceph.ErrImageCapability) {
 		t.Fatalf("blockio.Run accepted the image preflight found lacking: %v", err)
 	}
@@ -128,13 +124,7 @@ func testPreflightBlockIOMatchesOperation(t *testing.T) {
 	requireNoPreflightHelpers(ctx, t, docker)
 	delay, eio := report.Verdict(preflight.CapabilityBlockIODelay), report.Verdict(preflight.CapabilityBlockIOEIO)
 	backend, err := blockio.Run(ctx, helperImage, blockio.WithConfig(blockio.Config{Size: blockio.MinSize}))
-	if backend != nil {
-		defer func() {
-			if err := backend.Terminate(context.WithoutCancel(ctx)); err != nil {
-				t.Errorf("terminate backend: %v", err)
-			}
-		}()
-	}
+	defer harness.Terminate(t, "the backend", backend)
 	if err != nil {
 		if !errors.Is(err, ceph.ErrEnvironmentUnavailable) || delay != preflight.StateUnavailable || eio != preflight.StateUnavailable {
 			t.Fatalf("blockio.Run failed with delay %s and EIO %s: %v", delay, eio, err)

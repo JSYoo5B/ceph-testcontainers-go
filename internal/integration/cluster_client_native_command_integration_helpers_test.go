@@ -573,8 +573,6 @@ func testNativeCommands(t *testing.T, opts ...testcontainers.ContainerCustomizer
 	})
 }
 
-// logNativeRuntime records the platform, the Ceph release and the immutable
-// image IDs that the native checks ran on.
 // nativeSucceeded returns nil for a call that is meant to succeed when it
 // returned no error and its command exited 0. RunNativeCommand returns a
 // nonzero exit as a result, not an error, so output that looks right does
@@ -593,6 +591,8 @@ func nativeSucceeded(stage string, result ceph.NativeCommandResult, err error) e
 	return nil
 }
 
+// logNativeRuntime records the platform, the Ceph release and the immutable
+// image IDs that the native checks ran on.
 func logNativeRuntime(t *testing.T, ctx context.Context, cluster *ceph.Container, containers map[string]testcontainers.Container) {
 	t.Helper()
 	for _, name := range []string{"control", "mgr", "osd", "client"} {

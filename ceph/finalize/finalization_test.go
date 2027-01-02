@@ -86,6 +86,24 @@ func (fx *finalizationFixture) event(name string) {
 	fx.events = append(fx.events, name)
 }
 
+// orderedEvents returns the events with each run of collector events sorted
+// by name. The collectors run at the same time, so their order varies.
+func (fx *finalizationFixture) orderedEvents() []string {
+	fx.mu.Lock()
+	defer fx.mu.Unlock()
+	collectors := []string{"crash", "diagnostics", "kernel-clients"}
+	events := slices.Clone(fx.events)
+	for start := 0; start < len(events); start++ {
+		end := start
+		for end < len(events) && slices.Contains(collectors, events[end]) {
+			end++
+		}
+		slices.Sort(events[start:end])
+		start = end
+	}
+	return events
+}
+
 func newFinalizationFixture(t *testing.T, config Config) *finalizationFixture {
 	t.Helper()
 	fx := &finalizationFixture{tb: &finalizationTB{name: "TestWorkload/case_1"}, root: t.TempDir()}
@@ -178,9 +196,7 @@ func TestFinalizationArchivesAssertionFailureBeforeCleanupAndTermination(t *test
 	fx.terminate = func(context.Context) error { fx.event("terminate"); return errors.New("network still in use") }
 	fx.tb.failed = true // the test body's assertion
 	fx.run()
-	events := slices.Clone(fx.events)
-	slices.Sort(events[1:3]) // the collectors run concurrently
-	if want := []string{"check", "crash", "diagnostics", "cleanup", "terminate"}; !slices.Equal(events, want) {
+	if want := []string{"check", "crash", "diagnostics", "cleanup", "terminate"}; !slices.Equal(fx.orderedEvents(), want) {
 		t.Fatalf("events = %v, want %v", fx.events, want)
 	}
 	archives := fx.archives(t)
@@ -445,7 +461,7 @@ func TestFinalizationSurvivesFatalChecksAndCleanups(t *testing.T) {
 		fx.Check("later", func(context.Context) error { fx.event("later"); return nil })
 		fx.run()
 		// The archive still sees the client, and nothing is skipped.
-		if want := []string{"check", "later", "diagnostics", "crash", "cleanup", "terminate"}; !sameEvents(fx.events, want) {
+		if want := []string{"check", "later", "crash", "diagnostics", "cleanup", "terminate"}; !slices.Equal(fx.orderedEvents(), want) {
 			t.Fatalf("events = %v, want %v", fx.events, want)
 		}
 		m := readManifest(t, fx.archives(t)[0])
@@ -463,7 +479,7 @@ func TestFinalizationSurvivesFatalChecksAndCleanups(t *testing.T) {
 			return nil
 		})
 		fx.run()
-		if want := []string{"fatal", "first-registered", "diagnostics", "crash", "terminate"}; !sameEvents(fx.events, want) {
+		if want := []string{"fatal", "first-registered", "crash", "diagnostics", "terminate"}; !slices.Equal(fx.orderedEvents(), want) {
 			t.Fatalf("events = %v, want %v", fx.events, want)
 		}
 		m := readManifest(t, fx.archives(t)[0])
@@ -472,21 +488,6 @@ func TestFinalizationSurvivesFatalChecksAndCleanups(t *testing.T) {
 			t.Fatalf("manifest = %+v", m)
 		}
 	})
-}
-
-// sameEvents compares events, in which the two collectors may come in
-// either order.
-func sameEvents(got, want []string) bool {
-	normalize := func(events []string) []string {
-		events = slices.Clone(events)
-		for i := 0; i+1 < len(events); i++ {
-			if events[i] == "crash" && events[i+1] == "diagnostics" {
-				events[i], events[i+1] = events[i+1], events[i]
-			}
-		}
-		return events
-	}
-	return slices.Equal(normalize(got), normalize(want))
 }
 
 func TestFinalizationKeepsWorkflowRevisionApartFromSource(t *testing.T) {
@@ -530,10 +531,6 @@ func TestFinalizationArtifactIdentities(t *testing.T) {
 	// Parallel subtests have other names; a colliding ID is replaced.
 	fx := newFinalizationFixture(t, Config{Archive: true, ArchiveDirectory: root})
 	fx.root = root
-	ids = map[string]bool{}
-	for _, directory := range directories {
-		ids[readManifest(t, directory).Execution.ID] = true
-	}
 	taken := readManifest(t, directories[0]).Execution.ID
 	next := []string{taken, "fresh0000000000"}
 	fx.newID = func() string { id := next[0]; next = next[1:]; return id }

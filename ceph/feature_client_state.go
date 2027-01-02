@@ -13,7 +13,7 @@ import (
 //
 //   - mu serializes the startup and the termination of the client. It is held
 //     across the whole startup, which starts a container, and it is the only
-//     lock that guards attempted and ready. A caller that holds mu may also
+//     lock that guards ready. A caller that holds mu may also
 //     read client; a writer holds mu and publishMu.
 //   - publishMu guards the publication of the client pointer for readers that
 //     must not wait for a startup: snapshot (topology and native-command
@@ -35,8 +35,8 @@ type featureClientState struct {
 	// client is the started container. A partial start stays published and
 	// owned until removed before a retry or during teardown.
 	client testcontainers.Container
-	// attempted records that a startup began; ready that it succeeded.
-	attempted, ready bool
+	// ready records that the startup succeeded.
+	ready bool
 }
 
 // lock waits for mu until ctx ends.
@@ -47,17 +47,11 @@ func (f *featureClientState) lock(ctx context.Context) error {
 // unlock releases mu.
 func (f *featureClientState) unlock() { f.mu.Unlock() }
 
-// startupAttempted reports whether a startup began. mu held.
-func (f *featureClientState) startupAttempted() bool { return f.attempted }
-
 // startupReady reports whether the startup succeeded. mu held.
 func (f *featureClientState) startupReady() bool { return f.ready }
 
 // current returns the published client. mu held: every writer holds mu too.
 func (f *featureClientState) current() testcontainers.Container { return f.client }
-
-// markAttempted records that a startup began. mu held.
-func (f *featureClientState) markAttempted() { f.attempted = true }
 
 // publish makes ctr, also a partial start, the client. mu held.
 func (f *featureClientState) publish(ctr testcontainers.Container) {

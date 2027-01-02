@@ -341,20 +341,21 @@ func (h *cephFSAdmission) blocklisted(t *testing.T, ctx context.Context, a *admi
 	return slices.ContainsFunc(entries, func(entry ceph.BlocklistEntry) bool { return entry.Address == address })
 }
 
-// clusterLogContains waits up to 30 s until one of the last cluster log lines
+// requireClusterLog waits up to 30 s until one of the last cluster log lines
 // at warning level contains text; the MDS sends its warnings to the MONs
 // asynchronously.
-func (h *cephFSAdmission) clusterLogContains(t *testing.T, ctx context.Context, text string) bool {
+func (h *cephFSAdmission) requireClusterLog(t *testing.T, ctx context.Context, text string) {
 	t.Helper()
-	_, err := harness.Observe(ctx, 30*time.Second, 15*time.Second, time.Second, func(probeCtx context.Context) (bool, bool, error) {
+	seen, err := harness.Observe(ctx, 30*time.Second, 15*time.Second, time.Second, func(probeCtx context.Context) (string, bool, error) {
 		out, err := h.cluster.Ceph(probeCtx, "log", "last", "200", "warn", "cluster")
 		if err != nil {
-			return false, false, err
+			return "", false, fmt.Errorf("ceph log last: %w", err)
 		}
-		found := strings.Contains(string(out), text)
-		return found, found, nil
+		return string(out), strings.Contains(string(out), text), nil
 	})
-	return err == nil
+	if err != nil {
+		t.Fatalf("the cluster log warning %q: %v; last read:\n%s", text, err, seen.Value)
+	}
 }
 
 // cephFSFeature is one entry of "fs feature ls".
@@ -677,9 +678,10 @@ func testCephFSSessionAdmission(t *testing.T) {
 		// The MDS evicts the mounted session that lacks the feature, and with
 		// the default mds_session_blocklist_on_evict blocklists its address.
 		h.waitSessionGone(t, ctx, lagging)
-		if !h.blocklisted(t, ctx, lagging) || !h.clusterLogContains(t, ctx, "missing required features") {
-			t.Fatalf("client without %s left without a blocklist entry or eviction warning", feature)
+		if !h.blocklisted(t, ctx, lagging) {
+			t.Fatalf("client.%d without %s was evicted without a blocklist entry", lagging.mounted.Client, feature)
 		}
+		h.requireClusterLog(t, ctx, "missing required features")
 		closed := h.Finish(t, ctx, lagging)
 		t.Logf("client.%d advertising %s evicted and blocklisted (unmount errno %d)", lagging.mounted.Client, lagging.session.Metadata.Features.Bits, closed.CloseErrno)
 	}
@@ -691,9 +693,10 @@ func testCephFSSessionAdmission(t *testing.T) {
 	h.Finish(t, ctx, ordinary)
 	if lagging != nil {
 		refused := h.attempt(t, ctx, "lacking", "admin", "-", "/", "-", inject, "")
-		if refused.mounted.Errno != 1 || !h.clusterLogContains(t, ctx, "lacks required features") {
-			t.Fatalf("client without %s while it is required: %+v, want EPERM and a rejection warning", feature, refused.mounted)
+		if refused.mounted.Errno != 1 {
+			t.Fatalf("client without %s while it is required: %+v, want EPERM", feature, refused.mounted)
 		}
+		h.requireClusterLog(t, ctx, "lacks required features")
 	}
 
 	if err := requirement.Restore(ctx); err != nil {

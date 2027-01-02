@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
@@ -63,5 +65,71 @@ func TestCephFSOriginalProcessCaptureMetadataPoolZero(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// dirmapReply answers the one dirmap command with a fixed result.
+type dirmapReply struct {
+	testcontainers.Container
+	code           int
+	stdout, stderr string
+}
+
+func (c dirmapReply) Exec(ctx context.Context, _ []string, _ ...tcexec.ProcessOption) (int, io.Reader, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, nil, err
+	}
+	var stream bytes.Buffer
+	for kind, text := range []string{1: c.stdout, 2: c.stderr} {
+		if text == "" {
+			continue
+		}
+		header := [8]byte{byte(kind)}
+		binary.BigEndian.PutUint32(header[4:], uint32(len(text)))
+		stream.Write(header[:])
+		stream.WriteString(text)
+	}
+	return c.code, &stream, nil
+}
+
+// TestCephFSOriginalProcessDirmap tells a directory that is still tracked
+// from a lookup that failed.
+func TestCephFSOriginalProcessDirmap(t *testing.T) {
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	tracked := dirmapReply{stdout: `{"state":"mapped"}`}
+	absent := dirmapReply{code: 2, stderr: "Error ENOENT: directory /exports is not tracked\n"}
+	denied := dirmapReply{code: 13, stderr: "Error EACCES: access denied\n"}
+	for name, tc := range map[string]struct {
+		ctx     context.Context
+		reply   dirmapReply
+		tracked bool
+		want    string
+		cause   error
+	}{
+		"tracked as wanted":   {ctx: t.Context(), reply: tracked, tracked: true},
+		"untracked as wanted": {ctx: t.Context(), reply: absent},
+		"still tracked":       {ctx: t.Context(), reply: tracked, want: `the original directory /exports is still tracked: {"state":"mapped"}`},
+		"missing":             {ctx: t.Context(), reply: absent, tracked: true, want: "look up the mapping of the directory /exports"},
+		"refused lookup":      {ctx: t.Context(), reply: denied, want: "look up the mapping of the directory /exports"},
+		"canceled lookup":     {ctx: canceled, reply: tracked, want: "look up the mapping of the directory /exports", cause: context.Canceled},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := CephFSOriginalProcessPolicy{Source: &ceph.Container{Container: tc.reply}, SourceFS: &cephfs.Filesystem{FilesystemName: "source"}}
+			p.Directory = "/exports"
+			err := p.checkDirmap(tc.ctx, tc.tracked)
+			if tc.want == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			if err == nil || !strings.HasPrefix(err.Error(), tc.want) || strings.Contains(err.Error(), "%!") {
+				t.Fatalf("got %v, want %q", err, tc.want)
+			}
+			if tc.cause != nil && !errors.Is(err, tc.cause) {
+				t.Fatalf("%v does not wrap %v", err, tc.cause)
+			}
+		})
 	}
 }

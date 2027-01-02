@@ -585,7 +585,7 @@ func zonePartition(t *testing.T, ctx context.Context, b *zoneBoundary, observer 
 	paths []regionalPath, base map[string]zoneRTT, osdB int, zoneOfOSD map[int]string, helperImage string,
 ) regionalObject {
 	t.Helper()
-	requirePartitionStat(t, ctx, clientB, zonePool, "zone-object-1", zoneObjectSize, false)
+	requirePartitionStat(t, ctx, "client-b", clientB, zonePool, "zone-object-1", zoneObjectSize, false)
 	// The router each cross-zone path leaves through, read before the cut:
 	// CheckZoneCut accepts a failed neighbour resolution of that router only.
 	gateways := map[string]netip.Addr{}
@@ -664,7 +664,7 @@ func zonePartition(t *testing.T, ctx context.Context, b *zoneBoundary, observer 
 		return ok, fmt.Sprintf("PG %s state %s acting %v primary osd.%d", served.PGID, served.State, served.Acting, served.ActingPrimary)
 	})
 	second := zoneWriteDuringPartition(t, ctx, pool, clientA)
-	requirePartitionStat(t, ctx, clientB, zonePool, "zone-object-1", zoneObjectSize, true)
+	requirePartitionStat(t, ctx, "client-b", clientB, zonePool, "zone-object-1", zoneObjectSize, true)
 	if err := b.restoreLeases(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -676,7 +676,7 @@ func zonePartition(t *testing.T, ctx context.Context, b *zoneBoundary, observer 
 	if err := observer.WaitForClean(recoverCtx); err != nil {
 		t.Fatalf("recovery after the partition: %v", err)
 	}
-	requirePartitionStat(t, ctx, clientB, zonePool, "zone-object-1", zoneObjectSize, false)
+	requirePartitionStat(t, ctx, "client-b", clientB, zonePool, "zone-object-1", zoneObjectSize, false)
 	pg := regionalSinglePG(t, ctx, pool)
 	zones, err := actingZones(pg.Acting, zoneOfOSD)
 	if err != nil || len(zones["a"]) != 1 || len(zones["b"]) != 1 {

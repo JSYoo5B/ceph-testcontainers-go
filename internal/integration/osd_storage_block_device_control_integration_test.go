@@ -47,13 +47,7 @@ func TestBlockDeviceControlSupervision(t *testing.T) {
 			h.Binds = append(h.Binds, "/dev:/dev")
 			h.Tmpfs = map[string]string{blockKeeperDir: "size=" + strconv.FormatInt(5*dmControlBytes, 10)}
 		}))
-	if keeper != nil {
-		t.Cleanup(func() {
-			if err := keeper.Terminate(context.Background()); err != nil {
-				t.Error("block control keeper cleanup", err)
-			}
-		})
-	}
+	harness.TerminateOnCleanup(t, "the block control keeper", keeper)
 	if err != nil {
 		t.Fatal(err)
 	}

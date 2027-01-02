@@ -18,20 +18,18 @@ func TestFeatureClientStateLifecycle(t *testing.T) {
 	if err := f.lock(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if f.startupAttempted() || f.startupReady() || f.current() != nil {
+	if f.startupReady() || f.current() != nil {
 		t.Fatal("a new state claims a startup")
 	}
 	daemon := &monitorLifecycleDaemon{}
-	f.markAttempted()
 	f.publish(daemon) // A partial start is published before its outcome is known.
 	if got := f.current(); got != daemon || f.startupReady() {
 		t.Fatalf("partial start: current %v, ready %t", got, f.startupReady())
 	}
 	f.markReady(true)
 	f.clear()
-	if f.current() != nil || f.startupReady() || !f.startupAttempted() {
-		t.Fatalf("clear: current %v, ready %t, attempted %t: a cleared state must not allow another startup",
-			f.current(), f.startupReady(), f.startupAttempted())
+	if f.current() != nil || f.startupReady() {
+		t.Fatalf("clear: current %v, ready %t", f.current(), f.startupReady())
 	}
 	f.unlock()
 	if got, err := f.snapshot(t.Context()); got != nil || err != nil {
@@ -102,12 +100,10 @@ func TestFeatureClientStateConcurrentUseIsRaceFree(t *testing.T) {
 				return
 			}
 			defer f.unlock()
-			if !f.startupAttempted() {
-				f.markAttempted()
+			if f.current() == nil {
 				f.publish(&monitorLifecycleDaemon{})
 				f.markReady(true)
 			} else if i%2 == 0 {
-				f.current()
 				f.clear()
 			}
 		}()
@@ -124,7 +120,7 @@ func TestFeatureClientStateConcurrentUseIsRaceFree(t *testing.T) {
 // whose feature client is daemon, started and ready.
 func terminableToolkit(daemon *monitorLifecycleDaemon) *Container {
 	c := terminableFacts()
-	c.toolkit.attempted, c.toolkit.ready, c.toolkit.client = true, true, daemon
+	c.toolkit.ready, c.toolkit.client = true, daemon
 	return c
 }
 
@@ -142,9 +138,9 @@ func TestTerminateRemovesTheFeatureClientAndKeepsItRetryableOnFailure(t *testing
 	if err := c.Terminate(t.Context()); err != nil {
 		t.Fatalf("retry: %v", err)
 	}
-	if got, _ := c.toolkit.snapshot(t.Context()); got != nil || daemon.terminations != 2 || c.toolkit.ready || !c.toolkit.attempted {
-		t.Fatalf("after the retry: client %v, %d terminations, ready %t, attempted %t",
-			got, daemon.terminations, c.toolkit.ready, c.toolkit.attempted)
+	if got, _ := c.toolkit.snapshot(t.Context()); got != nil || daemon.terminations != 2 || c.toolkit.ready {
+		t.Fatalf("after the retry: client %v, %d terminations, ready %t",
+			got, daemon.terminations, c.toolkit.ready)
 	}
 	if got, err := c.ClientContainer(t.Context()); got != nil || !errors.Is(err, errClusterTerminated) {
 		t.Fatalf("a terminated cluster started a client: %v, %v", got, err)
@@ -159,10 +155,8 @@ var featureClientMethods = map[string]struct {
 }{
 	"lock":               {calls: []string{"lockTopologyMutex(ctx, &f.mu)"}},
 	"unlock":             {calls: []string{"f.mu.Unlock()"}},
-	"startupAttempted":   {needMu: true},
 	"startupReady":       {needMu: true},
 	"current":            {needMu: true},
-	"markAttempted":      {needMu: true},
 	"markReady":          {needMu: true},
 	"publish":            {calls: []string{"f.publishMu.Lock()", "f.publishMu.Unlock()"}, needMu: true},
 	"clear":              {calls: []string{"f.publish(nil)"}, needMu: true},

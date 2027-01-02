@@ -23,20 +23,22 @@ func factsFixture() *Container {
 	}
 }
 
+// factsFixtureWant is the snapshot of factsFixture.
+var factsFixtureWant = ClusterFacts{
+	AddressFamily: AddressDualStack,
+	Images:        ImageSet{Essential: "essential:1", Client: "essential:1", CephFS: "mds:1", RBDAux: "essential:1", RGW: "rgw:1", MGR: "essential:1"},
+	MessengerMode: MessengerV2Only, NetworkName: "public-net", ClusterNetworkName: "cluster-net",
+	HasSeparateClusterNetwork: true, CephVersion: "20.2.4",
+}
+
 func TestClusterFactsMatchRecordedSettings(t *testing.T) {
 	c := factsFixture()
 	f, err := FactsOf(c)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := ClusterFacts{
-		AddressFamily: AddressDualStack,
-		Images:        ImageSet{Essential: "essential:1", Client: "essential:1", CephFS: "mds:1", RBDAux: "essential:1", RGW: "rgw:1", MGR: "essential:1"},
-		MessengerMode: MessengerV2Only, NetworkName: "public-net", ClusterNetworkName: "cluster-net",
-		HasSeparateClusterNetwork: true, CephVersion: "20.2.4",
-	}
-	if f != want {
-		t.Fatalf("snapshot %+v differs from the recorded settings %+v", f, want)
+	if f != factsFixtureWant {
+		t.Fatalf("snapshot %+v differs from the recorded settings %+v", f, factsFixtureWant)
 	}
 	if f != c.staticFacts() {
 		t.Fatal("FactsOf and the in-package read differ")
@@ -56,40 +58,50 @@ func TestClusterFactsNilClusterReturnsErrorAndZeroValue(t *testing.T) {
 	}
 }
 
-func TestClusterFactsCaptureAfterTerminationSucceeds(t *testing.T) {
+// TestClusterFactsDoNotDependOnTheClosedFlag checks that a cluster that is
+// closed before teardown completed reports the recorded facts, and that the
+// snapshot carries no cleanup claim.
+func TestClusterFactsDoNotDependOnTheClosedFlag(t *testing.T) {
 	c := factsFixture()
-	before, err := FactsOf(c)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// terminate sets closed first and keeps the recorded settings, version and
-	// network records.
 	c.closed = true
-	after, err := FactsOf(c)
-	if err != nil {
-		t.Fatalf("capture after termination failed: %v", err)
+	if got, err := FactsOf(c); err != nil || got != factsFixtureWant {
+		t.Fatalf("closed cluster: %+v, %v; want %+v", got, err, factsFixtureWant)
 	}
-	if after != before {
-		t.Fatalf("termination changed the recorded facts: %+v != %+v", after, before)
-	}
-}
-
-func TestClusterFactsClosedFlagIsNotEvidence(t *testing.T) {
-	open, closed := factsFixture(), factsFixture()
-	closed.closed = true
-	a, errA := FactsOf(open)
-	b, errB := FactsOf(closed)
-	if errA != nil || errB != nil || a != b {
-		t.Fatalf("closed flag influenced capture: %+v %v / %+v %v", a, errA, b, errB)
-	}
-	// A cluster that is closed before teardown completed must not be reported
-	// differently from one that is not: the snapshot carries no cleanup claim.
 	typ := reflect.TypeOf(ClusterFacts{})
 	for i := 0; i < typ.NumField(); i++ {
 		switch typ.Field(i).Name {
 		case "Closed", "Terminated", "Cleaned", "Removed":
 			t.Fatalf("snapshot field %s implies cleanup state", typ.Field(i).Name)
 		}
+	}
+}
+
+// TestContainerHasNoStaticFactAccessors fails when an exported method of
+// *Container returns again a fact that ClusterFacts carries: the
+// facts are read only through FactsOf.
+func TestContainerHasNoStaticFactAccessors(t *testing.T) {
+	typ := reflect.TypeOf(&Container{})
+	for _, name := range []string{
+		"AddressFamily", "CephVersion", "ClusterNetworkName", "EssentialImage", "HasSeparateClusterNetwork",
+		"Images", "MessengerMode", "NetworkName", "PublicAddress", "UsesHostNetwork",
+	} {
+		if _, ok := typ.MethodByName(name); ok {
+			t.Errorf("%s has the static fact accessor %s; read it through FactsOf", typ, name)
+		}
+	}
+}
+
+// TestStaticFactsEqualsFactsOfForAStartingCluster pins that the in-package read
+// used during startup sees what FactsOf returns for a cluster whose networks
+// and version are not recorded yet.
+func TestStaticFactsEqualsFactsOfForAStartingCluster(t *testing.T) {
+	c := &Container{}
+	facts, err := FactsOf(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if facts != c.staticFacts() {
+		t.Fatalf("FactsOf %+v differs from the in-package read %+v", facts, c.staticFacts())
 	}
 }
 

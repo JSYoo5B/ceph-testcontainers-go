@@ -31,6 +31,16 @@ func TestRegionalZonePoolAndVolumeMonitor(t *testing.T) {
 	testRegionalZonePoolAndVolumeMonitor(t)
 }
 
+func TestRegionalZoneMonitorDetach(t *testing.T) {
+	testgate.Docker(t)
+	testRegionalZoneMonitorDetach(t)
+}
+
+func TestRegionalZoneDaemonExits(t *testing.T) {
+	testgate.Docker(t)
+	testRegionalZoneDaemonExits(t)
+}
+
 func TestRegionalZoneFailover(t *testing.T) {
 	testgate.Docker(t)
 	testRegionalZoneFailover(t)

@@ -139,14 +139,14 @@ func (p CephFSOriginalProcessPolicy) Check(ctx context.Context, kind string) err
 // directory answers with its state, an untracked one with ENOENT.
 func (p CephFSOriginalProcessPolicy) checkDirmap(ctx context.Context, tracked bool) error {
 	data, err := p.Source.Ceph(ctx, "fs", "snapshot", "mirror", "dirmap", p.SourceFS.FilesystemName, p.Directory)
-	if !tracked {
-		if !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("independent original directory is still tracked: %w", err)
-		}
+	if !tracked && errors.Is(err, fs.ErrNotExist) {
 		return ctx.Err()
 	}
 	if err != nil {
-		return err
+		return fmt.Errorf("look up the mapping of the directory %s: %w", p.Directory, err)
+	}
+	if !tracked {
+		return fmt.Errorf("the original directory %s is still tracked: %s", p.Directory, data)
 	}
 	var mapping struct {
 		State *string `json:"state"`

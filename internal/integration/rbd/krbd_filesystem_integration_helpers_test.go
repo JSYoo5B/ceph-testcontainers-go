@@ -899,20 +899,20 @@ func checkFilesystemOwnerLoss(t *testing.T, fresh krbd.Filesystem, opts ...testc
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Minute)
 	defer cancel()
 	cluster, _, identity := fsCluster(t, ctx, opts...)
-	helperImage := harness.StaticFacts(cluster).Images.Client
-	m, err := krbd.Run(ctx, helperImage, krbd.WithConfig(fsConfig(cluster, identity, "orphan", fresh)))
-	if m != nil {
-		// The helper is gone below; this releases it if the test fails
-		// before.
-		t.Cleanup(func() { _ = m.Terminate(context.Background()) })
-	}
-	if harness.KernelGateUnavailable(err, kernelclient.GateRBDDriver) {
-		t.Skip("the engine kernel has no RBD driver registered:", err)
-	}
+	recovered := false
+	m, err := runKRBDWithCleanup(t, ctx, cluster, fsConfig(cluster, identity, "orphan", fresh), func(ctx context.Context, m *krbd.Container) error {
+		// The lost helper cannot run Terminate. Skip it only after
+		// checkOrphanMount confirmed the release.
+		if recovered {
+			return nil
+		}
+		return harness.TerminateKRBD(t, ctx, m)
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	checkOrphanMount(t, ctx, cluster, m)
+	recovered = true
 }
 
 func checkOrphanMount(t *testing.T, ctx context.Context, cluster *ceph.Container, m *krbd.Container) {
@@ -1136,11 +1136,7 @@ func testKRBDFilesystemCloneRefusals(t *testing.T, opts ...testcontainers.Contai
 	}
 	run := func(t *testing.T, ctx context.Context, image string, f krbd.Filesystem) (*krbd.Container, error) {
 		t.Helper()
-		m, err := krbd.Run(ctx, harness.StaticFacts(cluster).Images.Client, krbd.WithConfig(fsConfig(cluster, identity, image, f)))
-		if harness.KernelGateUnavailable(err, kernelclient.GateRBDDriver) {
-			t.Skip("the engine kernel has no RBD driver registered:", err)
-		}
-		return m, err
+		return runKRBD(t, ctx, cluster, fsConfig(cluster, identity, image, f))
 	}
 
 	t.Run("unprotected source", func(t *testing.T) {
@@ -1211,7 +1207,14 @@ func testKRBDFilesystemCloneRefusals(t *testing.T, opts ...testcontainers.Contai
 				}
 			}
 		}()
-		m, err := run(t, short, "child", cloneFilesystem("seed", "base"))
+		retained := false
+		m, err := runKRBDWithCleanup(t, short, cluster, fsConfig(cluster, identity, "child", cloneFilesystem("seed", "base")), func(ctx context.Context, m *krbd.Container) error {
+			// Terminate keeps reporting the retained image, as checked below.
+			if retained {
+				return nil
+			}
+			return harness.TerminateKRBD(t, ctx, m)
+		})
 		stop()
 		var reserved string
 		select {
@@ -1219,9 +1222,6 @@ func testKRBDFilesystemCloneRefusals(t *testing.T, opts ...testcontainers.Contai
 		case <-time.After(time.Minute):
 		}
 		unpause()
-		if m != nil {
-			t.Cleanup(func() { _ = m.Terminate(context.Background()) })
-		}
 		if m == nil || reserved != "ctg-fs-"+m.RecordID || m.Prepared.ID != "" || !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("Run with a paused cluster returned %v; listed %q, prepared %+v", err, reserved, m)
 		}
@@ -1234,6 +1234,7 @@ func testKRBDFilesystemCloneRefusals(t *testing.T, opts ...testcontainers.Contai
 		if !errors.Is(terminated, kernelclient.ErrUnresolved) || !strings.Contains(terminated.Error(), reserved) {
 			t.Fatalf("Terminate after the lost clone reply returned %v", terminated)
 		}
+		retained = true
 		t.Logf("KRBD_FS_CLONE_RETAINED %v", terminated)
 		if again := m.Terminate(ctx); !errors.Is(again, kernelclient.ErrUnresolved) || again.Error() != terminated.Error() {
 			t.Fatalf("a later Terminate returned %v, not the retained report", again)
@@ -1259,7 +1260,6 @@ func testKRBDFilesystemCloneRefusals(t *testing.T, opts ...testcontainers.Contai
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { _ = m.Terminate(context.Background()) })
 		harness.ExecOutput(t, ctx, admin, "rbd", "snap", "rm", fsPool+"/seed@v2")
 		again, err := run(t, ctx, "child-2", cloneFilesystem("seed", "v2"))
 		check(t, "removed source snapshot", "child-2", again, err, ceph.ErrInvalidRequest)
@@ -1451,9 +1451,7 @@ func stallFormatter(t *testing.T, ctx context.Context, cluster *ceph.Container, 
 	t.Cleanup(func() {
 		cancel()
 		<-run.done
-		if run.fixture != nil {
-			_ = run.fixture.Terminate(context.Background())
-		}
+		harness.Terminate(t, "the mapping", run.fixture)
 	})
 	select {
 	case <-stalled:

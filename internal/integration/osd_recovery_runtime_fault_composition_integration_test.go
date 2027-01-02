@@ -41,7 +41,7 @@ func TestOSDRuntimeFaultComposition(t *testing.T) {
 	cluster, err := ceph.Run(ctx, image, append(opts, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1).WithPoolDefaults(1, 1)))...)
 	if cluster != nil {
 		if _, registerErr := finalize.TerminateOnCleanup(t, cluster, finalize.Config{Archive: true, Scenario: "osd-runtime-fault-composition"}); registerErr != nil {
-			_ = cluster.Terminate(context.WithoutCancel(ctx))
+			harness.TerminateOnCleanup(t, "the cluster", cluster)
 			t.Fatal(registerErr)
 		}
 	}

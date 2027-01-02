@@ -203,13 +203,7 @@ func testECRecoveredContribution(t *testing.T) {
 	}
 
 	noout, err := override.SetOSDFlag(ctx, cluster, ceph.OSDFlagNoOut, true)
-	t.Cleanup(func() {
-		cleanup, stop := context.WithTimeout(context.Background(), time.Minute)
-		defer stop()
-		if err := noout.Restore(cleanup); err != nil {
-			t.Errorf("restore noout: %v", err)
-		}
-	})
+	harness.RestoreOnCleanup(t, "noout", noout)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -245,13 +245,7 @@ func TestBlockDeviceFault(t *testing.T) {
 			h.Binds = append(h.Binds, "/dev:/dev")
 			h.Tmpfs = map[string]string{blockKeeperDir: "size=" + strconv.FormatInt(2*blockDeviceBytes+(64<<20), 10)}
 		}))
-	if keeper != nil {
-		t.Cleanup(func() {
-			if err := keeper.Terminate(context.Background()); err != nil {
-				t.Error("block device keeper cleanup", err)
-			}
-		})
-	}
+	harness.TerminateOnCleanup(t, "the block device keeper", keeper)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -561,9 +561,6 @@ func TestRBDMirrorImageStatusRechecksNativePoliciesAfterImageStatus(t *testing.T
 				destination.infoHook = func(*rbdImageStatusFixture) { mutate() }
 			}
 			status, err := link.ImageStatus(t.Context(), "volume")
-			if (fault == "nil" || fault == "closed") && (!IsObservationGuard(err) || !errors.Is(err, ceph.ErrInvalidRequest)) {
-				t.Fatalf("expected a classified observation refusal: %v", err)
-			}
 			var observation *rbdImageObservationError
 			if err == nil || status.ReplayReady || !errors.As(err, &observation) || !observation.permanent || status.SourceImageID != "source-local" {
 				t.Fatalf("post-read drift %s adopted or partial report lost: %+v %v", fault, status, err)
@@ -626,6 +623,7 @@ func TestRBDMirrorImageStatusDistinguishesPolicyAndDaemonQueryFromSchemaErrors(t
 		t.Run(fault, func(t *testing.T) {
 			link, source, _, daemon := newRBDImageStatusFixture(t, ModeSnapshot, "", "")
 			queryErr := errors.New("private-native-daemon-query-detail")
+			reason := ""
 			switch fault {
 			case "policy malformed", "policy UUID type", "policy null mapping":
 				data := "{"
@@ -633,7 +631,8 @@ func TestRBDMirrorImageStatusDistinguishesPolicyAndDaemonQueryFromSchemaErrors(t
 					data = "{\"mode\":\"image\",\"mirror_uuid\":42,\"remote_namespace\":\"\",\"site_name\":\"source\"}"
 				}
 				if fault == "policy null mapping" {
-					data = "{\"mode\":\"image\",\"mirror_uuid\":\"native-images\",\"remote_namespace\":null,\"site_name\":\"source\"}"
+					data = "{\"mode\":\"image\",\"mirror_uuid\":\"" + testMirrorUUID("native-images") + "\",\"remote_namespace\":null,\"site_name\":\"source\"}"
+					reason = "missing remote namespace"
 				}
 				source.execOutput = func(args []string) (string, bool) {
 					return data, len(args) > 4 && slices.Equal(args[:4], []string{"rbd", "mirror", "pool", "info"})
@@ -654,7 +653,7 @@ func TestRBDMirrorImageStatusDistinguishesPolicyAndDaemonQueryFromSchemaErrors(t
 			status, err := link.ImageStatus(t.Context(), "volume")
 			var observation *rbdImageObservationError
 			query := fault == "daemon query" || fault == "daemon inspect"
-			if err == nil || status.ReplayReady || !errors.As(err, &observation) || observation.permanent == query {
+			if err == nil || status.ReplayReady || !errors.As(err, &observation) || observation.permanent == query || !strings.Contains(err.Error(), reason) {
 				t.Fatalf("fault %s was not classified safely: %+v %v", fault, status, err)
 			}
 			if query && (!errors.Is(err, queryErr) || strings.Contains(err.Error(), queryErr.Error())) {

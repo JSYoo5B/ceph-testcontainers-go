@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/cephconf"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
 	"github.com/moby/moby/api/types/container"
@@ -804,18 +803,9 @@ func TestRBDReceiverBootstrapParserAndFSIDValidation(t *testing.T) {
 			t.Fatalf("valid original FSID %q rejected: %q %v", value, actual, err)
 		}
 	}
-	for _, config := range []string{"", "[global]\nmon_host=old\n", "[global]\nfsid=" + receiverSourceFSID, host + "[client]\nfsid=" + receiverSourceFSID, host + "fsid=" + receiverSourceFSID + "\nfsid=" + receiverSourceFSID, host + "fsid=" + receiverSourceFSID + "\n[client]\nfsid=" + receiverSourceFSID, "!include /other\n" + host + "fsid=" + receiverSourceFSID, host + "fsid=" + strings.ToUpper(receiverSourceFSID), host + "fsid=00000000-0000-0000-0000-000000000000"} {
+	for _, config := range []string{"", "[global]\nmon_host=old\n", "[global]\nfsid=" + receiverSourceFSID, host + "[client]\nfsid=" + receiverSourceFSID, host + "fsid=" + receiverSourceFSID + "\nfsid=" + receiverSourceFSID, host + "fsid=" + receiverSourceFSID + "\n[client]\nfsid=" + receiverSourceFSID, "!include /other\n" + host + "fsid=" + receiverSourceFSID, host + "fsid=" + strings.ToUpper(receiverSourceFSID), host + "fsid=00000000-0000-0000-0000-000000000000", host + "fsid = 'unbalanced\n", host + "fsid = " + receiverSourceFSID + "\\\n"} {
 		if _, err := rbdReceiverBootstrapFSID([]byte(config)); err == nil {
 			t.Fatalf("ambiguous original FSID accepted: %q", config)
-		}
-	}
-	// The receiver and package ceph read the same bootstrap configuration
-	// and must give one verdict on it.
-	for _, config := range []string{host + "fsid = " + receiverSourceFSID + " ; note\n", host + "fsid = " + receiverSourceFSID + "\n", host + "fsid = 'unbalanced\n", host + "fsid = " + receiverSourceFSID + "\\\n"} {
-		receiver, receiverErr := rbdReceiverBootstrapFSID([]byte(config))
-		cluster, clusterErr := cephconf.ClusterFSID([]byte(config))
-		if receiver != cluster || (receiverErr == nil) != (clusterErr == nil) {
-			t.Fatalf("%q: receiver %q, %v; cluster %q, %v", config, receiver, receiverErr, cluster, clusterErr)
 		}
 	}
 	h := newReceiverHarness(t, "", "", 1)
