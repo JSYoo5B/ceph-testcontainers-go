@@ -569,7 +569,7 @@ func (c *Container) leaveMinCompatLease(ctx context.Context, fsid string, s *pgP
 // minCompatLease returns the cluster's held compatibility lease, or nil. The
 // caller holds c.mu.
 func (c *Container) minCompatLease() *minCompatLease {
-	lease, _ := c.faults.handles(faultMinCompatClient)[minCompatLeaseKey].(*minCompatLease)
+	lease, _ := c.faults.handle(faultMinCompatClient, minCompatLeaseKey).(*minCompatLease)
 	return lease
 }
 

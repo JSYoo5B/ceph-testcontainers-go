@@ -56,7 +56,7 @@ func TestTerminateLeavesTrackedOverrideKinds(t *testing.T) {
 		t.Fatalf("Terminate undid %v; want the delay alone", log)
 	}
 	for _, tc := range overrideKinds {
-		if len(c.faultsOf(tc.kind)) != 1 {
+		if len(c.faults.handles(tc.kind)) != 1 {
 			t.Errorf("Terminate dropped the %s override", tc.name)
 		}
 	}

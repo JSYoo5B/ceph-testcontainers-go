@@ -83,7 +83,7 @@ func TestOpenDebugTargetRefusesBeforeCommands(t *testing.T) {
 		}
 		// A replacement under the same service name is another descriptor.
 		c.members.roster.setService("mds.fs-a", &debugLevelOSD{id: "mds-container-2"})
-		if gen, err := target.generation(t.Context()); err != nil || gen.Owned {
+		if gen, err := target.Generation(t.Context()); err != nil || gen.Owned {
 			t.Fatalf("generation of a replaced MDS %+v %v", gen, err)
 		}
 	})
@@ -222,12 +222,12 @@ func TestOSDDebugTargetGeneration(t *testing.T) {
 	ctr := &debugLevelOSD{id: "osd-container", state: container.State{Running: true, StartedAt: "start-1"}}
 	c.fleet.osdHandles.register(0, &OSDContainer{ID: 0, Container: ctr})
 	target := &debugTarget{c: c, kind: "osd", name: "0", daemon: "osd.0", osd: c.fleet.osdHandles.get(0)}
-	gen, err := target.generation(t.Context())
+	gen, err := target.Generation(t.Context())
 	if err != nil || gen != (hookreg.DebugGeneration{Owned: true, Identity: "osd-container@start-1", Running: true}) {
 		t.Fatalf("generation %+v %v", gen, err)
 	}
 	ctr.state = container.State{Running: true, Paused: true, StartedAt: "start-1"}
-	if gen, _ := target.generation(t.Context()); !gen.Paused {
+	if gen, _ := target.Generation(t.Context()); !gen.Paused {
 		t.Fatalf("paused generation %+v", gen)
 	}
 	for name, edit := range map[string]func(){
@@ -242,7 +242,7 @@ func TestOSDDebugTargetGeneration(t *testing.T) {
 			original := c.fleet.osdHandles.get(0)
 			defer func() { *original, c.closed = saved, closed; c.fleet.osdHandles.register(0, original) }()
 			edit()
-			if gen, err := target.generation(t.Context()); err != nil || gen.Owned {
+			if gen, err := target.Generation(t.Context()); err != nil || gen.Owned {
 				t.Fatalf("generation %+v %v", gen, err)
 			}
 		})
@@ -272,7 +272,7 @@ func TestOSDDebugTargetSetAdmission(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			c, control, ctr, target := newTarget()
 			test.edit(c, ctr)
-			settle, err := target.set(t.Context(), "osd-container@start-1", "debug_osd", "20")
+			settle, err := target.Set(t.Context(), "osd-container@start-1", "debug_osd", "20")
 			var refusal *debugLevelRefusal
 			if settle != nil || !errors.As(err, &refusal) || refusal.changed != test.changed || len(control.Calls) != 0 {
 				t.Fatalf("settle %v err %v calls %v", settle != nil, err, control.Calls)
@@ -286,7 +286,7 @@ func TestOSDDebugTargetSetAdmission(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 		defer cancel()
 		var refusal *debugLevelRefusal
-		if _, err := target.set(ctx, "osd-container@start-1", "debug_osd", "20"); !errors.As(err, &refusal) || refusal.changed || len(control.Calls) != 0 {
+		if _, err := target.Set(ctx, "osd-container@start-1", "debug_osd", "20"); !errors.As(err, &refusal) || refusal.changed || len(control.Calls) != 0 {
 			t.Fatalf("err %v calls %v", err, control.Calls)
 		}
 	})
@@ -323,7 +323,7 @@ func cephCalls(t *testing.T, log string) string {
 func TestOSDDebugTargetSetRunsInControl(t *testing.T) {
 	requireLinuxGroups(t)
 	c, _, target, log := debugLevelNativeCluster(t)
-	settle, err := target.set(t.Context(), "osd-container@start-1", "debug_osd", "20")
+	settle, err := target.Set(t.Context(), "osd-container@start-1", "debug_osd", "20")
 	if settle != nil || err != nil || registered(c) != 0 {
 		t.Fatalf("settle %v err %v registered %d", settle != nil, err, registered(c))
 	}
@@ -346,7 +346,7 @@ func TestOSDDebugTargetUnconfirmedSetHoldsTheRemovalFence(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		time.AfterFunc(100*time.Millisecond, cancel)
-		settle, err := target.set(ctx, "osd-container@start-1", "debug_osd", "20")
+		settle, err := target.Set(ctx, "osd-container@start-1", "debug_osd", "20")
 		if settle == nil || err == nil || registered(c) != 1 {
 			t.Fatalf("settle %v err %v registered %d", settle != nil, err, registered(c))
 		}
@@ -395,7 +395,7 @@ func TestOSDDebugTargetUnconfirmedSetHoldsTheRemovalFence(t *testing.T) {
 			t.Fatal(err)
 		}
 		var refusal *debugLevelRefusal
-		if _, err := target.set(t.Context(), "osd-container@start-1", "debug_osd", "20"); !errors.As(err, &refusal) || !refusal.changed || cephCalls(t, log) != "" {
+		if _, err := target.Set(t.Context(), "osd-container@start-1", "debug_osd", "20"); !errors.As(err, &refusal) || !refusal.changed || cephCalls(t, log) != "" {
 			t.Fatalf("set on a fenced instance: %v", err)
 		}
 	})
@@ -429,18 +429,18 @@ func TestManagerDebugTargetIncarnation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	gen, err := target.generation(t.Context())
+	gen, err := target.Generation(t.Context())
 	want := "mgr-container@start-1/gid=4100/asok=1234@2026-11-05_10:42:01.123456789_+0000"
 	if err != nil || gen.Identity != want || gen.GID != 4100 || !gen.Owned || !gen.Running {
 		t.Fatalf("generation %+v %v calls %v", gen, err, control.Calls)
 	}
 	control.Output["mgr dump --format json"] = `{"active_name":"b","active_gid":4300}`
-	if _, err := target.generation(t.Context()); err == nil || !strings.Contains(err.Error(), "not in the MgrMap") {
+	if _, err := target.Generation(t.Context()); err == nil || !strings.Contains(err.Error(), "not in the MgrMap") {
 		t.Fatalf("a MGR missing from the MgrMap: %v", err)
 	}
 	calls := len(control.Calls)
 	mgr.state.Paused = true
-	if gen, err := target.generation(t.Context()); err != nil || gen.Identity != "mgr-container@start-1" || gen.GID != 0 || !gen.Paused || len(control.Calls) != calls {
+	if gen, err := target.Generation(t.Context()); err != nil || gen.Identity != "mgr-container@start-1" || gen.GID != 0 || !gen.Paused || len(control.Calls) != calls {
 		t.Fatalf("paused generation %+v %v", gen, err)
 	}
 }
@@ -467,12 +467,12 @@ func TestMDSDebugTargetRunsInItsContainer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	gen, err := target.generation(t.Context())
+	gen, err := target.Generation(t.Context())
 	if err != nil || gen.Identity != "mds-container@start-1/gid=4321" || gen.GID != 4321 {
 		t.Fatalf("generation %+v %v", gen, err)
 	}
 	controlExecs, mdsExecs := control.execCount(), mds.execCount()
-	if settle, err := target.set(t.Context(), gen.Identity, "debug_mds", "10"); settle != nil || err != nil || registered(c) != 0 {
+	if settle, err := target.Set(t.Context(), gen.Identity, "debug_mds", "10"); settle != nil || err != nil || registered(c) != 0 {
 		t.Fatalf("set: %v", err)
 	}
 	if control.execCount() != controlExecs || mds.execCount() == mdsExecs {
@@ -486,7 +486,7 @@ func TestMDSDebugTargetRunsInItsContainer(t *testing.T) {
 		t.Fatal(err)
 	}
 	var refusal *debugLevelRefusal
-	if _, err := target.set(t.Context(), gen.Identity, "debug_mds", "1/5"); !errors.As(err, &refusal) || !refusal.changed || strings.Contains(cephCalls(t, log), "1/5") {
+	if _, err := target.Set(t.Context(), gen.Identity, "debug_mds", "1/5"); !errors.As(err, &refusal) || !refusal.changed || strings.Contains(cephCalls(t, log), "1/5") {
 		t.Fatalf("set into a respawned MDS: %v", err)
 	}
 }

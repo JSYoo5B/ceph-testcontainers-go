@@ -250,6 +250,16 @@ func (r *faultRegistry) handles(kind faultKind) map[string]any {
 	return result
 }
 
+// handle returns the handle of the entry of kind for key, nil for a
+// reservation or when there is none. The caller holds Container.mu, or the
+// cluster is not shared.
+func (r *faultRegistry) handle(kind faultKind, key string) any {
+	if entry := r.entries[faultID{kind: kind, key: key}]; entry != nil {
+		return entry.handle
+	}
+	return nil
+}
+
 // openInstanceFault finds an entry of a kind in instanceFaultNames that
 // targets containerID, alone or after its network name, and is not complete.
 // It returns the kind's name for the refusal, and found false when every

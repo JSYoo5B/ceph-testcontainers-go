@@ -24,6 +24,7 @@ var faultRegistryMethods = map[string][]string{
 	"release":           nil,
 	"tracks":            nil,
 	"handles":           nil,
+	"handle":            nil,
 	"openInstanceFault": {"strings.HasSuffix", "*.complete"},
 	"held":              nil,
 	"undo":              {".held", "*.Unlock", "*.undo", "*.Lock", "*.undo"},
@@ -103,7 +104,7 @@ var faultRegistryCallers = map[string]stateCaller{
 	"PoolPolicyOverrideHandle.Restore": {"takes", []string{"release", "tracks"}},
 	"Pool.applyPGPrimaryLocked":        {"holds", []string{"reserve", "settle"}},
 	"PGPrimaryOverrideHandle.Restore":  {"takes", []string{"release", "tracks"}},
-	"Container.minCompatLease":         {"holds", []string{"handles"}},
+	"Container.minCompatLease":         {"holds", []string{"handle"}},
 	"Container.raiseMinCompat":         {"holds", []string{"reserve", "settle"}},
 	"Container.leaveMinCompatLease":    {"holds", []string{"release"}},
 
