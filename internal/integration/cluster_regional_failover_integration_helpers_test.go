@@ -70,7 +70,7 @@ func testRegionalZoneFailover(t *testing.T) {
 	target := top.zoneOf["mgr."+active]
 	other := top.zoneOf["mgr."+native.StandbyManagers[0]]
 	harness.ExecOutput(t, ctx, majority, "sh", "-ec", "printf regional | rados -p tc-regional put original -")
-	requirePartitionStat(t, ctx, clients[target], regionalPool, "original", 8, false)
+	requirePartitionStat(t, ctx, "client-"+target, clients[target], regionalPool, "original", 8, false)
 	regionalMonitorCommand(t, ctx, clients[target], false)
 	top.startProbes(t, ctx)
 	checkRegionalRoutes(t, ctx, top)
@@ -133,7 +133,7 @@ func testRegionalZoneFailover(t *testing.T) {
 			regionalMonitorCommand(t, ctx, clients[target], true)
 		}
 		harness.ExecOutput(t, ctx, clients[other], "sh", "-ec", "printf regional | rados -p tc-regional put "+mode+" -")
-		requirePartitionStat(t, ctx, majority, regionalPool, mode, 8, false)
+		requirePartitionStat(t, ctx, "client-c", majority, regionalPool, mode, 8, false)
 		for range 2 {
 			if err := lease.Restore(ctx); err != nil {
 				t.Fatal(err)
@@ -162,6 +162,7 @@ func testRegionalZoneFailover(t *testing.T) {
 }
 
 func regionalQuorum(t *testing.T, ctx context.Context, client testcontainers.Container, missing, old string) string {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
 	want := slices.DeleteFunc([]string{"a", "b", "c"}, func(z string) bool { return z == missing })
@@ -194,6 +195,7 @@ func regionalQuorum(t *testing.T, ctx context.Context, client testcontainers.Con
 }
 
 func regionalControlDelay(t *testing.T, ctx context.Context, top *regionalTopology, n ceph.DaemonAddresses, target, other string) {
+	t.Helper()
 	ports := map[string]netip.AddrPort{}
 	for _, d := range append(slices.Clone(n.Monitors), *n.ActiveManager) {
 		addr, err := harness.EntityAddrPort(d.Addrs, "v2")
@@ -248,6 +250,7 @@ func regionalControlDelay(t *testing.T, ctx context.Context, top *regionalTopolo
 }
 
 func regionalPlaneCut(t *testing.T, ctx context.Context, top *regionalTopology, n ceph.DaemonAddresses, target, other string) {
+	t.Helper()
 	osds := map[string]ceph.OSDAddress{}
 	for _, o := range n.OSDs {
 		osds[top.zoneOf[fmt.Sprintf("osd.%d", o.ID)]] = o
@@ -394,6 +397,7 @@ func testRegionalZoneServices(t *testing.T) {
 // A minority MON can still authenticate a fresh session briefly. Ask the
 // monitors for their live quorum rather than inferring it from object I/O.
 func regionalMonitorCommand(t *testing.T, ctx context.Context, client testcontainers.Container, cut bool) {
+	t.Helper()
 	const probe = `import subprocess
 try:
     result = subprocess.run(["ceph", "quorum_status", "-f", "json"], timeout=15, stdout=subprocess.PIPE, stderr=subprocess.PIPE)

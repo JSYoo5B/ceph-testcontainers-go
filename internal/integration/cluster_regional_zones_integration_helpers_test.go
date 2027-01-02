@@ -683,13 +683,13 @@ func checkPartitionStat(code int, output string, execErr error, cut bool, size i
 	return fmt.Errorf("stat with cut=%t returned exit %d: %q", cut, code, output)
 }
 
-func requirePartitionStat(t *testing.T, ctx context.Context, client testcontainers.Container, pool, object string, size int, cut bool) {
+func requirePartitionStat(t *testing.T, ctx context.Context, name string, client testcontainers.Container, pool, object string, size int, cut bool) {
 	t.Helper()
 	code, output, err := regionalExec(ctx, client, "python3", "-c", partitionStatScript, pool, object)
 	if err := checkPartitionStat(code, output, err, cut, size); err != nil {
-		t.Fatalf("client-b stat %s/%s: %v", pool, object, err)
+		t.Fatalf("%s stat %s/%s: %v", name, pool, object, err)
 	}
-	t.Logf("client-b stat %s/%s cut=%t exit=%d: %s", pool, object, cut, code, output)
+	t.Logf("%s stat %s/%s cut=%t exit=%d: %s", name, pool, object, cut, code, output)
 }
 
 // regionalPartition drops every packet that crosses the boundary, in both
@@ -699,7 +699,7 @@ func requirePartitionStat(t *testing.T, ctx context.Context, client testcontaine
 // restores the boundary and waits for recovery.
 func regionalPartition(t *testing.T, ctx context.Context, top *regionalTopology, paths []regionalPath, base map[string]harness.ZoneRTT) regionalObject {
 	t.Helper()
-	requirePartitionStat(t, ctx, top.clientB, regionalPool, "regional-object-1", regionalObjectSize, false)
+	requirePartitionStat(t, ctx, "client-b", top.clientB, regionalPool, "regional-object-1", regionalObjectSize, false)
 	// The router each cross-zone path leaves through, read before the cut:
 	// CheckZoneCut accepts a failed neighbour resolution of that router only.
 	gateways := map[string]netip.Addr{}
@@ -783,7 +783,7 @@ func regionalPartition(t *testing.T, ctx context.Context, top *regionalTopology,
 		t.Fatalf("client-a write during the partition: exit %d %q %v", code, out, err)
 	}
 	t.Logf("client-a wrote %s during the partition in %v: acknowledged", name, time.Since(start).Round(time.Millisecond))
-	requirePartitionStat(t, ctx, top.clientB, regionalPool, "regional-object-1", regionalObjectSize, true)
+	requirePartitionStat(t, ctx, "client-b", top.clientB, regionalPool, "regional-object-1", regionalObjectSize, true)
 	regionalRestore(t, ctx, leases)
 	restoredAt := time.Now()
 	waitFor(fmt.Sprintf("osd.%d up again", top.osdB), 5*time.Minute, osdUp(true))
@@ -792,7 +792,7 @@ func regionalPartition(t *testing.T, ctx context.Context, top *regionalTopology,
 	if err := top.observer.WaitForClean(recoverCtx); err != nil {
 		t.Fatalf("recovery after the partition: %v", err)
 	}
-	requirePartitionStat(t, ctx, top.clientB, regionalPool, "regional-object-1", regionalObjectSize, false)
+	requirePartitionStat(t, ctx, "client-b", top.clientB, regionalPool, "regional-object-1", regionalObjectSize, false)
 	pg := regionalSinglePG(t, ctx, top.pool)
 	if zones := top.actingZones(pg.Acting); len(zones["a"]) != 1 || len(zones["b"]) != 1 {
 		t.Fatalf("after recovery PG %s acting %v does not span the zones", pg.PGID, pg.Acting)
