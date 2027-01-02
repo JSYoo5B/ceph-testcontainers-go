@@ -36,7 +36,7 @@ See [Purpose tags](../concepts/api-purpose.md#purpose-tags) for how to read the 
 ## Observe and verify
 
 - [Watch changes](contexts-and-cleanup.md#watching-state) or [capture packets](capture.md).
-- Compare captured observations with expectations for [the cluster](ceph-expect.md), [RBD](rbd-expect.md), [CephFS](cephfs-expect.md) [RGW](rgw-expect.md) or [a packet capture](capture.md#checking-one-segment).
+- Compare captured observations with expectations for [the cluster](ceph-expect.md), [RBD](rbd-expect.md), [CephFS](cephfs-expect.md), [RGW](rgw-expect.md) or [a packet capture](capture.md#checking-one-segment).
 - [Collect diagnostics](ceph-diagnostics.md) or [verify the cluster at teardown](ceph-finalize.md).
 
 ## Handle failures and cleanup
