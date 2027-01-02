@@ -58,6 +58,44 @@ func TestHostContainerCustomizerRemovesPublishingAndPreservesOtherSettings(t *te
 	}
 }
 
+// The caller's options come before the module's host network settings, so they
+// cannot bring back bridge networking or a published port.
+func TestFirstMonitorKeepsHostNetworkingOverCallerOptions(t *testing.T) {
+	c := monitorLifecycleFixture(&monitorLifecycleControl{})
+	c.settings.publicAddress = "127.0.0.1"
+	published := network.MustParsePort("3300/tcp")
+	req := &testcontainers.GenericContainerRequest{}
+	for _, opt := range c.firstMonitorOptions("fsid", []int{41000, 41001}, []testcontainers.ContainerCustomizer{
+		testcontainers.WithExposedPorts("3300/tcp"),
+		testcontainers.CustomizeRequestOption(func(req *testcontainers.GenericContainerRequest) error {
+			req.Networks, req.NetworkAliases = []string{"caller-bridge"}, map[string][]string{"caller-bridge": {"ceph"}}
+			req.NetworkMode = "bridge"
+			return nil
+		}),
+		testcontainers.WithHostConfigModifier(func(config *container.HostConfig) {
+			config.Resources.Memory = 64 << 20
+			config.NetworkMode = "bridge"
+			config.PublishAllPorts = true
+			config.PortBindings = network.PortMap{published: {{HostPort: "3300"}}}
+		}),
+	}) {
+		if err := opt.Customize(req); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if req.Networks != nil || req.NetworkAliases != nil || req.ExposedPorts != nil || req.NetworkMode != "" || req.Started {
+		t.Fatalf("the caller's options changed the host network request: networks=%v aliases=%v ports=%v mode=%q started=%t",
+			req.Networks, req.NetworkAliases, req.ExposedPorts, req.NetworkMode, req.Started)
+	}
+	config := &container.Config{ExposedPorts: network.PortSet{published: {}}}
+	req.ConfigModifier(config)
+	host := &container.HostConfig{}
+	req.HostConfigModifier(host)
+	if config.ExposedPorts != nil || host.NetworkMode != "host" || host.PortBindings != nil || host.PublishAllPorts || host.Resources.Memory != 64<<20 {
+		t.Fatalf("the container is not in host mode or lost the caller's memory limit: config=%+v host=%+v", config, host)
+	}
+}
+
 func TestPortConflictRequiresExitedDaemonAndActualSocketError(t *testing.T) {
 	for _, test := range []struct {
 		name  string
