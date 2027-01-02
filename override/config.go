@@ -55,7 +55,7 @@ var configProtocol = protocol{kind: overridehook.Config, subject: "configuration
 
 // notAppliedConfig returns the handle of a call that changed nothing.
 func notAppliedConfig(setting ceph.ConfigSetting, cause error) (*ConfigHandle, error) {
-	return &ConfigHandle{setting: setting, state: &configState{lifecycle: lifecycle{refused: cause}}}, cause
+	return &ConfigHandle{setting: setting, state: &configState{lifecycle: lifecycle{protocol: configProtocol, refused: cause}}}, cause
 }
 
 // SetConfig writes one central database entry and records the value read back
@@ -145,12 +145,12 @@ func configApplication(c *ceph.Container, setting ceph.ConfigSetting) applicatio
 		protocol: configProtocol,
 		key:      overridehook.ConfigKey(setting),
 		refuse:   func(err error) (*ConfigHandle, error) { return notAppliedConfig(setting, err) },
-		capture: func(ctx context.Context, token overridehook.Token) (*ConfigHandle, func() error, error) {
+		capture: func(ctx context.Context, made lifecycle) (*ConfigHandle, func() error, error) {
 			entries, err := overridehook.ConfigEntries(ctx, c, setting.Name)
 			if err != nil {
 				return nil, nil, err
 			}
-			change := &ConfigHandle{owner: c, setting: setting, state: &configState{previous: findConfigEntry(entries, setting), lifecycle: lifecycle{token: token}}}
+			change := &ConfigHandle{owner: c, setting: setting, state: &configState{previous: findConfigEntry(entries, setting), lifecycle: made}}
 			return change, func() error {
 				if change.state.previous != nil && change.state.previous.Value == setting.Value {
 					change.state.applied, change.state.known = setting.Value, true
@@ -216,7 +216,7 @@ func (change *ConfigHandle) Restore(ctx context.Context) error {
 	if change.state != nil {
 		l = &change.state.lifecycle
 	}
-	return restoration{configProtocol, change.owner, l}.restore(ctx, change.restorePrior)
+	return configProtocol.bound(l).restore(ctx, change.owner, change.restorePrior)
 }
 
 // restorePrior returns the native state to the one before change.

@@ -48,7 +48,7 @@ var osdFlagProtocol = protocol{kind: overridehook.OSDFlag, subject: "OSD flag"}
 
 // notAppliedOSDFlag returns the handle of a call that changed nothing.
 func notAppliedOSDFlag(flag ceph.OSDFlag, cause error) (*OSDFlagHandle, error) {
-	return &OSDFlagHandle{flag: flag, state: &osdFlagState{lifecycle: lifecycle{refused: cause}}}, cause
+	return &OSDFlagHandle{flag: flag, state: &osdFlagState{lifecycle: lifecycle{protocol: osdFlagProtocol, refused: cause}}}, cause
 }
 
 // SetOSDFlag changes one reversible global flag while remembering its
@@ -112,12 +112,12 @@ func osdFlagApplication(c *ceph.Container, flag ceph.OSDFlag, enabled bool, targ
 		protocol: osdFlagProtocol,
 		key:      key,
 		refuse:   func(err error) (*OSDFlagHandle, error) { return notAppliedOSDFlag(flag, err) },
-		capture: func(ctx context.Context, token overridehook.Token) (*OSDFlagHandle, func() error, error) {
+		capture: func(ctx context.Context, made lifecycle) (*OSDFlagHandle, func() error, error) {
 			current, err := target.read(ctx, c, flag)
 			if err != nil {
 				return nil, nil, err
 			}
-			change := &OSDFlagHandle{owner: c, flag: flag, state: &osdFlagState{target: target, previous: current, applied: enabled, lifecycle: lifecycle{token: token}}}
+			change := &OSDFlagHandle{owner: c, flag: flag, state: &osdFlagState{target: target, previous: current, applied: enabled, lifecycle: made}}
 			return change, func() error {
 				if change.state.previous == enabled {
 					return nil
@@ -162,7 +162,7 @@ func (change *OSDFlagHandle) Restore(ctx context.Context) error {
 	if change.state != nil {
 		l = &change.state.lifecycle
 	}
-	return restoration{osdFlagProtocol, change.owner, l}.restore(ctx, change.restorePrior)
+	return osdFlagProtocol.bound(l).restore(ctx, change.owner, change.restorePrior)
 }
 
 // restorePrior returns the native state to the one before change.

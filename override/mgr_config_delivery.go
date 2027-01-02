@@ -92,7 +92,7 @@ func (change *ConfigHandle) restoreMGRDelivery(ctx context.Context, c *ceph.Cont
 		change.state.mgrProbe = nil
 	}
 	if marker := change.state.mgrDelivery; marker != nil && marker.state.refused == nil {
-		if err := (restoration{configProtocol, c, &marker.state.lifecycle}).restoreLocked(ctx, marker.restorePrior); err != nil {
+		if err := marker.state.restoreLocked(ctx, c, marker.restorePrior); err != nil {
 			return err
 		}
 	}

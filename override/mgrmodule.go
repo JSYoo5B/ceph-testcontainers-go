@@ -46,7 +46,7 @@ var mgrModuleProtocol = protocol{kind: overridehook.MGRModule, subject: "MGR mod
 
 // notAppliedMGRModule returns the handle of a call that changed nothing.
 func notAppliedMGRModule(name string, cause error) (*MGRModuleHandle, error) {
-	return &MGRModuleHandle{name: name, state: &mgrModuleState{lifecycle: lifecycle{refused: cause}}}, cause
+	return &MGRModuleHandle{name: name, state: &mgrModuleState{lifecycle: lifecycle{protocol: mgrModuleProtocol, refused: cause}}}, cause
 }
 
 // SetMGRModule changes configured membership without forcing unavailable
@@ -115,7 +115,7 @@ func mgrModuleApplication(c *ceph.Container, name string, enabled bool) applicat
 		protocol: mgrModuleProtocol,
 		key:      name,
 		refuse:   func(err error) (*MGRModuleHandle, error) { return notAppliedMGRModule(name, err) },
-		capture: func(ctx context.Context, token overridehook.Token) (*MGRModuleHandle, func() error, error) {
+		capture: func(ctx context.Context, made lifecycle) (*MGRModuleHandle, func() error, error) {
 			modules, activeGID, err := overridehook.MGRModulesSnapshot(ctx, c)
 			if err != nil {
 				return nil, nil, err
@@ -136,7 +136,7 @@ func mgrModuleApplication(c *ceph.Container, name string, enabled bool) applicat
 				}
 			}
 			change := &MGRModuleHandle{owner: c, name: name, state: &mgrModuleState{
-				previous: module.Enabled, applied: enabled, alwaysOn: module.AlwaysOn, lifecycle: lifecycle{token: token},
+				previous: module.Enabled, applied: enabled, alwaysOn: module.AlwaysOn, lifecycle: made,
 			}}
 			return change, func() error {
 				if module.Enabled == enabled {
@@ -205,7 +205,7 @@ func (h *MGRModuleHandle) Restore(ctx context.Context) error {
 	if h.state != nil {
 		l = &h.state.lifecycle
 	}
-	return restoration{mgrModuleProtocol, h.owner, l}.restore(ctx, h.restorePrior)
+	return mgrModuleProtocol.bound(l).restore(ctx, h.owner, h.restorePrior)
 }
 
 // restorePrior returns the native state to the one before h.

@@ -49,7 +49,7 @@ var blocklistProtocol = protocol{kind: overridehook.Blocklist, subject: "client 
 
 // notAppliedBlocklist returns the handle of a call that changed nothing.
 func notAppliedBlocklist(address string, cause error) (*BlocklistHandle, error) {
-	return &BlocklistHandle{address: address, state: &blocklistState{lifecycle: lifecycle{refused: cause}}}, cause
+	return &BlocklistHandle{address: address, state: &blocklistState{lifecycle: lifecycle{protocol: blocklistProtocol, refused: cause}}}, cause
 }
 
 // AddBlocklist fences a specific native session for a positive duration
@@ -119,7 +119,7 @@ func blocklistApplication(c *ceph.Container, address string, duration time.Durat
 		protocol: blocklistProtocol,
 		key:      address,
 		refuse:   func(err error) (*BlocklistHandle, error) { return notAppliedBlocklist(address, err) },
-		capture: func(ctx context.Context, token overridehook.Token) (*BlocklistHandle, func() error, error) {
+		capture: func(ctx context.Context, made lifecycle) (*BlocklistHandle, func() error, error) {
 			entries, err := overridehook.BlocklistEntries(ctx, c)
 			if err != nil {
 				return nil, nil, err
@@ -127,7 +127,7 @@ func blocklistApplication(c *ceph.Container, address string, duration time.Durat
 			if findBlocklistEntry(entries, address) != nil {
 				return nil, nil, overridehook.Invalid(errors.New("client session already has a native blocklist entry; refusing to renew or adopt it"))
 			}
-			handle := &BlocklistHandle{owner: c, address: address, state: &blocklistState{lifecycle: lifecycle{token: token}}}
+			handle := &BlocklistHandle{owner: c, address: address, state: &blocklistState{lifecycle: made}}
 			// Tracked before the command: an uncertain add still needs Restore.
 			return handle, func() error {
 				setErr := handle.state.command.Record(overridehook.BlocklistAdd(ctx, c, address, duration))
@@ -174,7 +174,7 @@ func (h *BlocklistHandle) Restore(ctx context.Context) error {
 	if h.state != nil {
 		l = &h.state.lifecycle
 	}
-	return restoration{blocklistProtocol, h.owner, l}.restore(ctx, h.restorePrior)
+	return blocklistProtocol.bound(l).restore(ctx, h.owner, h.restorePrior)
 }
 
 // restorePrior returns the native state to the one before h.

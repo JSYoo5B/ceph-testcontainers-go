@@ -37,7 +37,7 @@ var fullRatiosProtocol = protocol{kind: overridehook.FullRatios, subject: "full 
 
 // notAppliedFullRatios returns the handle of a call that changed nothing.
 func notAppliedFullRatios(cause error) (*FullRatiosHandle, error) {
-	return &FullRatiosHandle{state: &fullRatiosState{lifecycle: lifecycle{refused: cause}}}, cause
+	return &FullRatiosHandle{state: &fullRatiosState{lifecycle: lifecycle{protocol: fullRatiosProtocol, refused: cause}}}, cause
 }
 
 // SetFullRatios applies finite thresholds satisfying
@@ -106,7 +106,7 @@ func fullRatiosApplication(c *ceph.Container, requested ceph.FullRatios) applica
 	return application[FullRatiosHandle]{
 		protocol: fullRatiosProtocol,
 		refuse:   notAppliedFullRatios,
-		capture: func(ctx context.Context, token overridehook.Token) (*FullRatiosHandle, func() error, error) {
+		capture: func(ctx context.Context, made lifecycle) (*FullRatiosHandle, func() error, error) {
 			session, err := overridehook.OpenFullRatios(ctx, c)
 			if err != nil {
 				return nil, nil, err
@@ -119,7 +119,7 @@ func fullRatiosApplication(c *ceph.Container, requested ceph.FullRatios) applica
 				return nil, nil, errors.New("original native full ratios must have positive ascending thresholds")
 			}
 			change := &FullRatiosHandle{owner: c, state: &fullRatiosState{
-				previous: snapshot.Ratios, expected: snapshot.Ratios, fsid: snapshot.FSID, epoch: snapshot.Epoch, lifecycle: lifecycle{token: token},
+				previous: snapshot.Ratios, expected: snapshot.Ratios, fsid: snapshot.FSID, epoch: snapshot.Epoch, lifecycle: made,
 			}}
 			// Tracked before the first native step: an uncertain step still needs Restore.
 			return change, func() error {
@@ -152,7 +152,7 @@ func (change *FullRatiosHandle) Restore(ctx context.Context) error {
 	if change.state != nil {
 		l = &change.state.lifecycle
 	}
-	return restoration{fullRatiosProtocol, change.owner, l}.restore(ctx, change.restorePrior)
+	return fullRatiosProtocol.bound(l).restore(ctx, change.owner, change.restorePrior)
 }
 
 // restorePrior returns the native state to the one before change.

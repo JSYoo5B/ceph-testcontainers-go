@@ -35,9 +35,10 @@ type application[H any] struct {
 	key string
 	// refuse returns the handle of a call that changed nothing.
 	refuse func(error) (*H, error)
-	// capture reads and validates the baseline. Its write callback compares,
-	// records every native step on the handle's fence and verifies readback.
-	capture func(context.Context, overridehook.Token) (*H, func() error, error)
+	// capture reads and validates the baseline and returns the handle that
+	// holds the given lifecycle. Its write callback compares, records every
+	// native step on the handle's fence and verifies readback.
+	capture func(context.Context, lifecycle) (*H, func() error, error)
 }
 
 // apply runs applyLocked with the cluster mutex held.
@@ -64,7 +65,7 @@ func (a application[H]) applyLocked(ctx context.Context, c *ceph.Container) (*H,
 	}
 	ctx, cancel := operationDeadline(ctx, c)
 	defer cancel()
-	h, write, err := a.capture(ctx, token)
+	h, write, err := a.capture(ctx, lifecycle{protocol: a.protocol, token: token})
 	if err != nil {
 		overridehook.Settle(c, token, nil)
 		return a.refuse(err)
@@ -73,9 +74,10 @@ func (a application[H]) applyLocked(ctx context.Context, c *ceph.Container) (*H,
 	return h, write()
 }
 
-// lifecycle belongs to one shared handle state. Only refused is read
-// outside the topology lock, and it is immutable after construction.
+// lifecycle belongs to one shared handle state. Only protocol and refused are
+// read outside the topology lock, and they are immutable after construction.
 type lifecycle struct {
+	protocol
 	token    overridehook.Token
 	refused  error
 	restored bool
@@ -92,56 +94,61 @@ func (l *lifecycle) readback(ctx context.Context, bound time.Duration, writeErr 
 	return errors.Join(writeErr, read(ctx))
 }
 
-// restoration joins a handle's owner and lifecycle with its kind. Both are nil
-// for the zero value of a handle.
-type restoration struct {
-	protocol
-	owner *ceph.Container
-	*lifecycle
+// bound returns l, which keeps the protocol that it was made with. A nil l, or
+// one that no call of this package made, has none and owns nothing. It gets a
+// lifecycle of kind p, so that its refusal names the kind.
+func (p protocol) bound(l *lifecycle) *lifecycle {
+	if l == nil {
+		return &lifecycle{protocol: p}
+	}
+	if l.protocol == (protocol{}) {
+		return &lifecycle{protocol: p, token: l.token}
+	}
+	return l
 }
 
 // restore runs restoreLocked with the cluster mutex held. The handle of a
 // refused call owns nothing and returns nil without the lock.
-func (r restoration) restore(ctx context.Context, reconcile func(context.Context, *ceph.Container) error) error {
-	if r.lifecycle != nil && r.refused != nil {
+func (l *lifecycle) restore(ctx context.Context, c *ceph.Container, reconcile func(context.Context, *ceph.Container) error) error {
+	if l.refused != nil {
 		return nil
 	}
-	if r.ownSession && ctx.Err() != nil {
+	if l.ownSession && ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if r.lifecycle == nil || r.owner == nil {
-		return r.unavailable()
+	if c == nil {
+		return l.unavailable()
 	}
-	return overridehook.WithTopology(ctx, r.owner, func() error { return r.restoreLocked(ctx, reconcile) })
+	return overridehook.WithTopology(ctx, c, func() error { return l.restoreLocked(ctx, c, reconcile) })
 }
 
 // restoreLocked keeps ownership until reconcile confirms the prior state.
 // A kind with its own session settles its last step before checking tracking
 // and session identity.
-func (r restoration) restoreLocked(ctx context.Context, reconcile func(context.Context, *ceph.Container) error) error {
-	if r.restored {
+func (l *lifecycle) restoreLocked(ctx context.Context, c *ceph.Container, reconcile func(context.Context, *ceph.Container) error) error {
+	if l.restored {
 		return nil
 	}
-	if !r.ownSession {
-		if err := overridehook.Ready(r.owner); err != nil {
+	if !l.ownSession {
+		if err := overridehook.Ready(c); err != nil {
 			return err
 		}
-		if !overridehook.Tracks(r.owner, r.token) {
-			return r.untracked()
+		if !overridehook.Tracks(c, l.token) {
+			return l.untracked()
 		}
 	}
-	ctx, cancel := operationDeadline(ctx, r.owner)
+	ctx, cancel := operationDeadline(ctx, c)
 	defer cancel()
-	if err := r.command.Wait(ctx); err != nil {
+	if err := l.command.Wait(ctx); err != nil {
 		return err
 	}
-	if r.ownSession && !overridehook.Tracks(r.owner, r.token) {
-		return r.untracked()
+	if l.ownSession && !overridehook.Tracks(c, l.token) {
+		return l.untracked()
 	}
-	if err := reconcile(ctx, r.owner); err != nil {
+	if err := reconcile(ctx, c); err != nil {
 		return err
 	}
-	r.restored = true
-	overridehook.Release(r.owner, r.token)
+	l.restored = true
+	overridehook.Release(c, l.token)
 	return nil
 }
