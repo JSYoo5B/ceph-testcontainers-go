@@ -30,8 +30,11 @@ func (d *crashTransportDocker) CopyFromContainer(ctx context.Context, id string,
 // not a Docker daemon. The server sends one record, then stalls before the tar
 // terminator. Cancellation must end both the reader and the request handler.
 func TestCrashMetadataTransportBodyCancellation(t *testing.T) {
+	// The HTTP transport needs the real clock; run its waits side by side.
+	t.Parallel()
 	for _, mode := range []string{"parent-cancel", "operation-timeout", "total-timeout"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			archive := crashArchive(t, crashEntry{name: "crash/r/meta", body: `{"crash_id":"r"}`})
 			release, handlerDone := make(chan struct{}), make(chan struct{})
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
