@@ -422,6 +422,36 @@ func TestClientOperationsSettleEarlierChanges(t *testing.T) {
 	}
 }
 
+// The supervisor's errors name the operation of the caller, so a failed change
+// of a client does not read as a key rotation.
+func TestAuthChangeErrorsNameTheirOperation(t *testing.T) {
+	for name, test := range map[string]struct {
+		fault, label, other string
+		change              func(t *testing.T, c *Container, client *ClientConfig) error
+	}{
+		"UpdateCaps": {"barrier", authChangeLabel, keyRotationLabel, func(t *testing.T, _ *Container, client *ClientConfig) error {
+			return client.UpdateCaps(t.Context(), ClientCaps{Mon: "allow r"})
+		}},
+		"ReplaceKey": {"barrier", authChangeLabel, keyRotationLabel, func(t *testing.T, _ *Container, client *ClientConfig) error {
+			_, err := client.ReplaceKey(t.Context())
+			return err
+		}},
+		"RotateKey": {"commit", keyRotationLabel, authChangeLabel, func(t *testing.T, c *Container, _ *ClientConfig) error {
+			return osdHandle(t, t.Context(), c, 0).RotateKey(t.Context())
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w, c, client := clientWorld()
+			w.faults[test.fault] = rotationFault{occurrence: 1, effect: hangsQueued}
+			w.killsSupervisor = true
+			err := test.change(t, c, client)
+			if err == nil || !strings.Contains(err.Error(), test.label) || strings.Contains(err.Error(), test.other) {
+				t.Fatalf("error %v, want one that names %q and not %q", err, test.label, test.other)
+			}
+		})
+	}
+}
+
 func TestReplaceClientKeyNeedsCapabilities(t *testing.T) {
 	w, _, client := clientWorld()
 	w.clients["client.app"] = fakeClient{key: w.clients["client.app"].key, caps: map[string]string{}}

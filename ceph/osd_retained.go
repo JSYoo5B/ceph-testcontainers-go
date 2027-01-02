@@ -37,7 +37,7 @@ type DetachedOSD struct {
 	// reopen settles them before it cleans again or creates a container, so
 	// that a late removal cannot unlink the successor's socket. Guarded by
 	// the cluster's topology lock.
-	staleCleanups []rotationRun
+	staleCleanups []unstoppedCommand
 }
 
 // Promote Format to both values and pointers without copying the handle.
@@ -358,7 +358,7 @@ func (f osdFleet) clearStaleOSDSocket(ctx context.Context, detached *DetachedOSD
 		"rm", "-f", adminSocketPath(daemon))
 	if err != nil {
 		if marker, unconfirmed := supervised.Unconfirmed(err); unconfirmed {
-			detached.staleCleanups = append(detached.staleCleanups, rotationRun{ctr: control, marker: marker})
+			detached.staleCleanups = append(detached.staleCleanups, unstoppedCommand{ctr: control, marker: marker})
 		}
 		return fmt.Errorf("clear admin socket of %s: %w", daemon, err)
 	}

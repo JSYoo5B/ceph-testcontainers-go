@@ -129,7 +129,7 @@ func (g *adminGeneration) install(ctx context.Context, ctr testcontainers.Contai
 	}
 	path := "/etc/ceph/.tc-admin-" + uuid.NewString()
 	defer func() {
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), keyRotationCleanupTimeout)
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 		defer cancel()
 		if err := serviceAdminExec(cleanup, ctr, "rm", "-f", path); err != nil {
 			result = errors.Join(result, fmt.Errorf("remove staged admin file %s: %w", path, err))

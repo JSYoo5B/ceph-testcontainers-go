@@ -27,7 +27,7 @@ type authFence struct {
 	// call settles the MONs for them first.
 	clients []mutationClient
 	// running holds the commands that were not confirmed to have ended.
-	running []rotationRun
+	running []unstoppedCommand
 	// transition is a change of a client's auth entry whose outcome is not
 	// known yet.
 	transition *clientTransition
@@ -137,7 +137,7 @@ func (call *authCall) send(ctx context.Context, command map[string]any, input []
 		defer call.removeInput(ctx, control, path+".in")
 	}
 	call.clients = append(call.clients, mutationClient{containerFile: containerFile{control, path + ".client"}})
-	out, err := rotationCommandIn(ctx, control, argv...)
+	out, err := supervisedCommandIn(ctx, control, call.l.label, argv...)
 	if err != nil {
 		if _, unconfirmed := supervised.Unconfirmed(err); unconfirmed {
 			call.l.authRecords.fenceFor(call.entity).recordUnstopped(control, err)
@@ -151,9 +151,9 @@ func (call *authCall) send(ctx context.Context, command map[string]any, input []
 // removeInput removes an input file in control, which may hold a key, or
 // leaves it to later calls when it cannot.
 func (call *authCall) removeInput(ctx context.Context, control testcontainers.Container, path string) {
-	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), keyRotationCleanupTimeout)
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 	defer cancel()
-	if _, err := rotationCommandIn(cleanupCtx, control, "rm", "-f", path); err != nil {
+	if _, err := supervisedCommandIn(cleanupCtx, control, call.l.label, "rm", "-f", path); err != nil {
 		call.l.authRecords.addStray(control, path, false)
 	}
 }
@@ -167,11 +167,11 @@ func (l authLedger) removeStrayAuthInputs(ctx context.Context) {
 	if len(containers) == 0 {
 		return
 	}
-	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), keyRotationCleanupTimeout)
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 	defer cancel()
 	for _, ctr := range containers {
 		paths := l.authRecords.strayPaths(ctr)
-		if _, err := rotationCommandIn(cleanupCtx, ctr, append([]string{"rm", "-f"}, paths...)...); err == nil {
+		if _, err := supervisedCommandIn(cleanupCtx, ctr, l.label, append([]string{"rm", "-f"}, paths...)...); err == nil {
 			l.authRecords.forgetRemovedStrays(ctr)
 		} else if removed, _ := containerRemoved(cleanupCtx, ctr); removed {
 			l.authRecords.dropStrays(ctr)
@@ -201,10 +201,9 @@ func (call *authCall) settle(ctx context.Context) error {
 	return err
 }
 
-// rotationRun is a command of a rotation that may still run: a supervised
-// invocation in the control container or a Docker exec in the daemon
-// container.
-type rotationRun struct {
+// unstoppedCommand is a command that may still run: a supervised invocation in
+// the control container or a Docker exec in a daemon container.
+type unstoppedCommand struct {
 	ctr testcontainers.Container
 	// marker names a supervised invocation, and execID a Docker exec.
 	marker, execID string
@@ -216,7 +215,7 @@ type rotationRun struct {
 func (fence *authFence) recordUnstopped(ctr testcontainers.Container, err error) bool {
 	marker, unconfirmed := supervised.Unconfirmed(err)
 	if unconfirmed {
-		fence.running = append(fence.running, rotationRun{ctr: ctr, marker: marker})
+		fence.running = append(fence.running, unstoppedCommand{ctr: ctr, marker: marker})
 	}
 	return unconfirmed
 }
@@ -227,7 +226,7 @@ func (l authLedger) stopEarlierAuthCommands(ctx context.Context, entity string) 
 	fence := l.authRecords.fence(entity)
 	for fence != nil && len(fence.running) > 0 {
 		run := fence.running[0]
-		if err := l.stopRotationRun(ctx, run); err != nil {
+		if err := l.stopCommand(ctx, run); err != nil {
 			return fmt.Errorf("a command of an earlier call on %s may still run and cannot be stopped yet: %w", entity, err)
 		}
 		fence.running = fence.running[1:]
@@ -242,7 +241,7 @@ func (l authLedger) settleClients(ctx context.Context, clients []mutationClient)
 		return err
 	}
 	for _, file := range clients {
-		_, _ = rotationCommandIn(ctx, file.ctr, "rm", "-f", file.path)
+		_, _ = supervisedCommandIn(ctx, file.ctr, l.label, "rm", "-f", file.path)
 	}
 	return nil
 }
@@ -260,15 +259,15 @@ func (l authLedger) settleFenceClients(ctx context.Context, entity string, fence
 	return nil
 }
 
-// stopRotationRun returns once run can no longer run.
-func (l authLedger) stopRotationRun(ctx context.Context, run rotationRun) error {
+// stopCommand returns once run can no longer run.
+func (l authLedger) stopCommand(ctx context.Context, run unstoppedCommand) error {
 	if run.execID != "" {
 		return classifyDispatched(ctx, l.daemonExecs.finish(ctx, run.execID))
 	}
 	// The canceler also confirms a command that ended with an earlier
 	// instance of a restarted container. A stopped container confirms
 	// nothing, because Docker may still start an exec that it accepted.
-	err := supervised.Cancel(ctx, run.ctr, "key rotation", run.marker)
+	err := supervised.Cancel(ctx, run.ctr, l.label, run.marker)
 	if err == nil {
 		return nil
 	}
@@ -288,7 +287,7 @@ func keyringEntry(entity, key string) []byte {
 // placeDaemonKeyring replaces the keyring file path in the daemon container.
 // Docker may complete an archive copy after its request failed, so the
 // content goes to a new file first, which only a Docker exec of mv, whose end
-// RotateKey can confirm, renames into place. An exec that may still run
+// the ledger can confirm, renames into place. An exec that may still run
 // is recorded in the daemon's fence.
 func (l authLedger) placeDaemonKeyring(ctx context.Context, ctr testcontainers.Container, daemon, key, path string) (result error) {
 	staged := path + ".tc-" + uuid.NewString()
@@ -299,7 +298,7 @@ func (l authLedger) placeDaemonKeyring(ctx context.Context, ctr testcontainers.C
 			if result == nil {
 				return
 			}
-			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), keyRotationCleanupTimeout)
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 			defer cancel()
 			if err := serviceAdminExec(cleanup, ctr, "rm", "-f", staged); err != nil {
 				result = errors.Join(result, fmt.Errorf("remove staged admin keyring: %w", err))
@@ -326,7 +325,7 @@ func (l authLedger) daemonExec(ctx context.Context, ctr testcontainers.Container
 	code, unended, err := l.daemonExecs.run(ctx, ctr, argv...)
 	if unended != "" {
 		fence := l.authRecords.fenceFor(daemon)
-		fence.running = append(fence.running, rotationRun{ctr: ctr, execID: unended})
+		fence.running = append(fence.running, unstoppedCommand{ctr: ctr, execID: unended})
 	}
 	return code, err
 }

@@ -20,6 +20,9 @@ func (call *authCall) keys(ctx context.Context) (authKeys, error) {
 	return parseAuthKeys(out, "get-or-create-pending", call.entity)
 }
 
+// keyRotationLabel names the supervised commands of RotateKey in errors.
+const keyRotationLabel = "key rotation"
+
 // rotateDaemonKey implements RotateKey, which documents the behavior. It
 // admits the call: the cluster is open, the handle is owned and current, and
 // the topology names the daemon's container and keyring files. The auth
@@ -40,7 +43,9 @@ func (c *Container) rotateDaemonKey(ctx context.Context, handle daemonHandle) er
 	if err != nil {
 		return err
 	}
-	return c.authLedger().rotateDaemon(ctx, daemon, ctr, keyrings)
+	ledger := c.authLedger()
+	ledger.label = keyRotationLabel
+	return ledger.rotateDaemon(ctx, daemon, ctr, keyrings)
 }
 
 // rotateDaemon gives the admitted daemon, whose container is ctr and whose
@@ -69,7 +74,7 @@ func (l authLedger) rotateDaemon(ctx context.Context, daemon string, ctr testcon
 	defer func() {
 		// Whatever the outcome, no MON mutation of this call may apply later
 		// unless the daemon's fence records it.
-		settleCtx, settleCancel := context.WithTimeout(context.WithoutCancel(ctx), keyRotationCleanupTimeout)
+		settleCtx, settleCancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 		defer settleCancel()
 		if settleErr := call.settle(settleCtx); settleErr != nil && err != nil {
 			err = errors.Join(err, settleErr)
@@ -119,7 +124,7 @@ func (l authLedger) checkRotationSupport(ctx context.Context, daemon string) err
 	unsupported := func(target, version, capability string) error {
 		return &OperationError{Kind: ErrUnsupported, Op: "RotateKey", Target: target, Version: version, Capability: capability}
 	}
-	out, err := l.conn.rotationCommand(ctx, "ceph", "--connect-timeout", "5", "versions", "--format", "json")
+	out, err := l.conn.supervisedCommand(ctx, l.label, "ceph", "--connect-timeout", "5", "versions", "--format", "json")
 	if err != nil {
 		return fmt.Errorf("read the releases of the MONs: %w", err)
 	}
@@ -135,7 +140,7 @@ func (l authLedger) checkRotationSupport(ctx context.Context, daemon string) err
 		}
 	}
 	kind, id, _ := strings.Cut(daemon, ".")
-	out, err = l.conn.rotationCommand(ctx, "ceph", "--connect-timeout", "5", kind, "metadata", id, "--format", "json")
+	out, err = l.conn.supervisedCommand(ctx, l.label, "ceph", "--connect-timeout", "5", kind, "metadata", id, "--format", "json")
 	var failure *NativeFailure
 	if errors.As(err, &failure) && failure.Errno == "ENOENT" {
 		return nil
@@ -210,7 +215,7 @@ func (r daemonRotation) pendingKey(ctx context.Context, before authKeys) (curren
 // with it, and the MONs then commit the pending key on their own, which
 // finishes the rotation.
 func (r daemonRotation) abandon(ctx context.Context, next string, cause error) error {
-	readCtx, readCancel := context.WithTimeout(context.WithoutCancel(ctx), keyRotationCleanupTimeout)
+	readCtx, readCancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 	defer readCancel()
 	if keys, err := (authStore{r.l.conn}).keys(readCtx, "get", r.daemon); err == nil && keys.Key == next && keys.PendingKey == "" {
 		if err := r.l.writeDaemonKeyrings(readCtx, r.ctr, r.daemon, next, r.keyrings); err != nil {
@@ -240,10 +245,10 @@ func (r daemonRotation) stageKeyFile(ctx context.Context, next string) (control 
 // daemon's fence that next may still reach the daemon.
 func (r daemonRotation) handOff(ctx context.Context, control testcontainers.Container, keyPath, next string) (removeErr, err error) {
 	l, daemon := r.l, r.daemon
-	_, tellErr := rotationCommandIn(ctx, control, "ceph", "--connect-timeout", "5", "tell", daemon, "rotate-key", "-i", keyPath)
-	cleanupCtx, cleanupCancel := context.WithTimeout(context.WithoutCancel(ctx), keyRotationCleanupTimeout)
+	_, tellErr := supervisedCommandIn(ctx, control, l.label, "ceph", "--connect-timeout", "5", "tell", daemon, "rotate-key", "-i", keyPath)
+	cleanupCtx, cleanupCancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 	defer cleanupCancel()
-	_, removeErr = rotationCommandIn(cleanupCtx, control, "rm", "-f", keyPath)
+	_, removeErr = supervisedCommandIn(cleanupCtx, control, l.label, "rm", "-f", keyPath)
 	if removeErr != nil {
 		l.authRecords.addStray(control, keyPath, false)
 	}
@@ -274,7 +279,7 @@ func (r daemonRotation) handOff(ctx context.Context, control testcontainers.Cont
 func (r daemonRotation) commit(ctx context.Context, current, next string, removeErr error) error {
 	daemon := r.daemon
 	_, commitErr := r.call.mutate(ctx, "commit-pending")
-	cleanupCtx, cleanupCancel := context.WithTimeout(context.WithoutCancel(ctx), keyRotationCleanupTimeout)
+	cleanupCtx, cleanupCancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 	defer cleanupCancel()
 	if commitErr != nil {
 		if settleErr := r.call.settle(cleanupCtx); settleErr != nil {
@@ -329,7 +334,7 @@ func (l authLedger) settleEarlierRotation(ctx context.Context, daemon, identity 
 // keys runs ceph auth <verb> daemon, which must not change anything, and
 // returns its key and pending key.
 func (as authStore) keys(ctx context.Context, verb, daemon string) (authKeys, error) {
-	out, err := as.conn.rotationCommand(ctx, "ceph", "--connect-timeout", "5", "auth", verb, daemon, "--format", "json")
+	out, err := as.conn.supervisedCommand(ctx, keyRotationLabel, "ceph", "--connect-timeout", "5", "auth", verb, daemon, "--format", "json")
 	if err != nil {
 		return authKeys{}, fmt.Errorf("auth %s %s: %w", verb, daemon, err)
 	}

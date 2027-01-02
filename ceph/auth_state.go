@@ -172,6 +172,8 @@ func (a *authState) dropRevocationIf(entity string, state *clientRevocationState
 type authLedger struct {
 	*authLedgerState
 	conn cephConn
+	// label names the supervised commands of the calls in errors.
+	label string
 }
 
 // authLedgerState is the auth state that authLedger owns. Container holds it
@@ -193,8 +195,12 @@ func (c *Container) addAuthStray(ctr testcontainers.Container, path string, copy
 	c.authLedger().authRecords.addStray(ctr, path, copying)
 }
 
+// authChangeLabel names the supervised commands of an auth change in errors.
+// RotateKey replaces it with its own.
+const authChangeLabel = "auth change"
+
 // authLedger returns the ledger of the cluster's auth records. The caller
 // holds c.mu while it uses the ledger.
 func (c *Container) authLedger() authLedger {
-	return authLedger{authLedgerState: &c.ledger, conn: c.conn()}
+	return authLedger{authLedgerState: &c.ledger, conn: c.conn(), label: authChangeLabel}
 }

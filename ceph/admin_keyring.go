@@ -161,7 +161,7 @@ func adminCLIStartError(ctx context.Context, ctr testcontainers.Container, image
 func verifyAdminKey(ctx context.Context, mon testcontainers.Container, entry []byte) (result error) {
 	path := "/tmp/tc-admin-" + uuid.NewString()
 	defer func() {
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), keyRotationCleanupTimeout)
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 		defer cancel()
 		code, _, err := mon.Exec(cleanup, []string{"rm", "-f", path})
 		if err := adminExecError(cleanup, "rm", code, err); err != nil {

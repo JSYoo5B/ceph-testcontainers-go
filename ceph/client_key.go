@@ -42,7 +42,7 @@ type clientTransition struct {
 // readRecord reads the auth entry of entity, which must not change
 // meanwhile. The caller holds c.mu.
 func (as authStore) readRecord(ctx context.Context, entity string) (clientRecord, error) {
-	result, err := as.conn.rotationResult(ctx, 1<<20, 64<<10, "ceph", "--connect-timeout", "5", "auth", "get", entity, "--format", "json")
+	result, err := as.conn.supervisedResult(ctx, authChangeLabel, 1<<20, 64<<10, "ceph", "--connect-timeout", "5", "auth", "get", entity, "--format", "json")
 	if err != nil {
 		return clientRecord{}, clientOperationError(ctx, "read the auth entry of "+entity, err)
 	}
@@ -60,7 +60,7 @@ func (as authStore) readRecord(ctx context.Context, entity string) (clientRecord
 	if json.Unmarshal(result.Stdout, &entries) != nil || len(entries) != 1 || entries[0].Entity != entity || entries[0].Key == "" {
 		return clientRecord{}, fmt.Errorf("read the auth entry of %s: unexpected result (exit %d)", entity, result.ExitCode)
 	}
-	keyring, err := as.conn.rotationCommand(ctx, "ceph", "--connect-timeout", "5", "auth", "get", entity)
+	keyring, err := as.conn.supervisedCommand(ctx, authChangeLabel, "ceph", "--connect-timeout", "5", "auth", "get", entity)
 	if err != nil {
 		return clientRecord{}, clientOperationError(ctx, "read the keyring of "+entity, err)
 	}
@@ -150,7 +150,7 @@ func (l authLedger) changeClient(ctx context.Context, entity string, command map
 		// Native errors of auth commands may hold keys.
 		cause = clientOperationError(ctx, operation+" failed", sendErr)
 	}
-	settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), keyRotationCleanupTimeout)
+	settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 	defer cancel()
 	err := call.settle(settleCtx)
 	var record clientRecord

@@ -86,32 +86,33 @@ func controlCLI(ctx context.Context, control testcontainers.Container, args ...s
 	return command(ctx, control, append([]string{"ceph", "--connect-timeout", "5"}, args...)...)
 }
 
-// rotationCommand runs one native command of a rotation in the control
+// supervisedCommand runs one native command of an auth change in the control
 // container under the supervisor, which stops it inside the container before
-// returning when ctx ends first, or reports a supervised.NotStoppedError. A
-// nonzero exit is a *NativeFailure, which reads only standard error: the
-// standard output of a rotation can hold keys. A ceph CLI that no MON
-// answered connects again, as in command.
-func (n cephConn) rotationCommand(ctx context.Context, argv ...string) ([]byte, error) {
-	return rotationOutput(ctx, argv, func() (supervised.Result, error) {
-		return n.rotationResult(ctx, 1<<20, 64<<10, argv...)
+// returning when ctx ends first, or reports a supervised.NotStoppedError. label
+// names the caller's operation in the supervisor's errors. A nonzero exit is a
+// *NativeFailure, which reads only standard error: the standard output of an
+// auth command can hold keys. A ceph CLI that no MON answered connects again,
+// as in command.
+func (n cephConn) supervisedCommand(ctx context.Context, label string, argv ...string) ([]byte, error) {
+	return supervisedOutput(ctx, argv, func() (supervised.Result, error) {
+		return n.supervisedResult(ctx, label, 1<<20, 64<<10, argv...)
 	})
 }
 
-// rotationCommandIn is rotationCommand in ctr, whichever control container
+// supervisedCommandIn is supervisedCommand in ctr, whichever control container
 // the cluster selects now.
-func rotationCommandIn(ctx context.Context, ctr testcontainers.Container, argv ...string) ([]byte, error) {
-	return rotationOutput(ctx, argv, func() (supervised.Result, error) {
+func supervisedCommandIn(ctx context.Context, ctr testcontainers.Container, label string, argv ...string) ([]byte, error) {
+	return supervisedOutput(ctx, argv, func() (supervised.Result, error) {
 		if err := admitControl(ctx, ctr); err != nil {
 			return supervised.Result{}, err
 		}
-		return supervised.Command(ctx, ctr, "key rotation", keyRotationCommandTimeout, 1<<20, 64<<10, argv...)
+		return supervised.Command(ctx, ctr, label, supervisedCommandTimeout, 1<<20, 64<<10, argv...)
 	})
 }
 
-// rotationOutput returns the standard output of argv, which run executes,
-// and reports a nonzero exit as rotationCommand describes.
-func rotationOutput(ctx context.Context, argv []string, run func() (supervised.Result, error)) ([]byte, error) {
+// supervisedOutput returns the standard output of argv, which run executes,
+// and reports a nonzero exit as supervisedCommand describes.
+func supervisedOutput(ctx context.Context, argv []string, run func() (supervised.Result, error)) ([]byte, error) {
 	return reconnectCeph(ctx, argv, func() ([]byte, error) {
 		result, err := run()
 		if err != nil {
@@ -124,9 +125,9 @@ func rotationOutput(ctx context.Context, argv []string, run func() (supervised.R
 	})
 }
 
-// rotationResult runs argv like rotationCommand and returns the bounded
+// supervisedResult runs argv like supervisedCommand and returns the bounded
 // result, whatever the exit code.
-func (n cephConn) rotationResult(ctx context.Context, stdoutLimit, stderrLimit int, argv ...string) (supervised.Result, error) {
+func (n cephConn) supervisedResult(ctx context.Context, label string, stdoutLimit, stderrLimit int, argv ...string) (supervised.Result, error) {
 	control, err := n.controlContainer(ctx)
 	if err != nil {
 		return supervised.Result{}, fmt.Errorf("select Ceph CLI container: %w", err)
@@ -134,7 +135,7 @@ func (n cephConn) rotationResult(ctx context.Context, stdoutLimit, stderrLimit i
 	if err := admitControl(ctx, control); err != nil {
 		return supervised.Result{}, err
 	}
-	return supervised.Command(ctx, control, "key rotation", keyRotationCommandTimeout, stdoutLimit, stderrLimit, argv...)
+	return supervised.Command(ctx, control, label, supervisedCommandTimeout, stdoutLimit, stderrLimit, argv...)
 }
 
 // supervisedLookup binds a supervised lookup to this transport. Each call
@@ -261,11 +262,13 @@ func cephConnectTimedOut(failure *NativeFailure) bool {
 // could not start.
 const dockerExecFailed = "OCI runtime exec failed"
 
-// keyRotationCommandTimeout bounds each native command of a rotation.
-const keyRotationCommandTimeout = time.Minute
+// supervisedCommandTimeout bounds each native command that supervisedCommand,
+// supervisedCommandIn and supervisedResult run.
+const supervisedCommandTimeout = time.Minute
 
-// keyRotationCleanupTimeout bounds the rollback of a rotation that failed
-// before the daemon received the new key, and each settling, independently of
-// the caller's context, which may be the reason for the failure. Tests shorten
-// it.
-var keyRotationCleanupTimeout = 30 * time.Second
+// cleanupTimeout bounds what a call still does after its work ended or failed:
+// the removal of its files, containers and port leases, the restoration of what
+// it changed for a while, and the settling of an auth change. It does not depend
+// on the caller's context, which may be the reason for the failure. Tests
+// shorten it.
+var cleanupTimeout = 30 * time.Second
