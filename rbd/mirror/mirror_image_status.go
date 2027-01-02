@@ -538,33 +538,48 @@ func (r rbdNativeRead) imageInfo(ctx context.Context, client testcontainers.Cont
 }
 
 // nativeField is a field of a native reply that tells an omitted field from an
-// explicit null: both have no value, but only the null is present.
+// explicit null. encoding/json also gives it the keys that differ only in case,
+// one after the other, so a null stays recorded when a value follows it.
 type nativeField[T any] struct {
-	value   *T
-	present bool
+	value         *T
+	present, null bool
 }
 
 // UnmarshalJSON implements json.Unmarshaler. encoding/json calls it for null
 // too, and not for an omitted field.
 func (f *nativeField[T]) UnmarshalJSON(data []byte) error {
-	f.present = true
+	f.present, f.null = true, f.null || string(data) == "null"
 	return json.Unmarshal(data, &f.value)
 }
 
-func (f nativeField[T]) null() bool { return f.present && f.value == nil }
+// nativeFeatures is the feature list of an image. A malformed list matters
+// only to EnableImage, so it does not fail the reply, but it stays recorded
+// when another spelling of the key follows it.
+type nativeFeatures struct {
+	names     []string
+	malformed bool
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (f *nativeFeatures) UnmarshalJSON(data []byte) error {
+	if json.Unmarshal(data, &f.names) != nil {
+		f.malformed = true
+	}
+	return nil
+}
 
 // decodeImageInfo decodes an rbd info reply. It also returns the image's
-// features, undecoded, which only EnableImage needs.
-func (r rbdNativeRead) decodeImageInfo(data []byte, name string, mode Mode) (rbdObservedInfo, json.RawMessage, error) {
+// features, which only EnableImage needs.
+func (r rbdNativeRead) decodeImageInfo(data []byte, name string, mode Mode) (rbdObservedInfo, nativeFeatures, error) {
 	var result rbdObservedInfo
 	if err := r.json(data); err != nil {
-		return result, nil, err
+		return result, nativeFeatures{}, err
 	}
 	// Explicit native key tags matter: global_id is not Go's GlobalID.
 	var native struct {
-		Name      *string         `json:"name"`
-		ID        *string         `json:"id"`
-		Features  json.RawMessage `json:"features"`
+		Name      *string        `json:"name"`
+		ID        *string        `json:"id"`
+		Features  nativeFeatures `json:"features"`
 		Mirroring nativeField[struct {
 			Mode     nativeField[string] `json:"mode"`
 			State    nativeField[string] `json:"state"`
@@ -573,14 +588,14 @@ func (r rbdNativeRead) decodeImageInfo(data []byte, name string, mode Mode) (rbd
 		}] `json:"mirroring"`
 	}
 	if json.Unmarshal(data, &native) != nil || native.Name == nil || native.ID == nil || *native.Name != name || *native.ID == "" {
-		return result, nil, rbdImageGuardError("decode RBD mirror image info: missing or differing name/identity")
+		return result, nativeFeatures{}, rbdImageGuardError("decode RBD mirror image info: missing or differing name/identity")
 	}
-	if native.Mirroring.null() {
-		return result, nil, rbdImageGuardError("decode RBD mirror image info: null mirroring")
+	if native.Mirroring.null {
+		return result, nativeFeatures{}, rbdImageGuardError("decode RBD mirror image info: null mirroring")
 	}
 	mirror := native.Mirroring.value
-	if mirror != nil && (mirror.Mode.null() || mirror.State.null() || mirror.GlobalID.null() || mirror.Primary.null()) {
-		return result, nil, rbdImageGuardError("decode RBD mirror image info: null mirroring field")
+	if mirror != nil && (mirror.Mode.null || mirror.State.null || mirror.GlobalID.null || mirror.Primary.null) {
+		return result, nativeFeatures{}, rbdImageGuardError("decode RBD mirror image info: null mirroring field")
 	}
 	// rbd info prints mirroring for a disabled image only when it has the
 	// journaling feature, and then only the default mode and the state.
@@ -589,14 +604,14 @@ func (r rbdNativeRead) decodeImageInfo(data []byte, name string, mode Mode) (rbd
 		return result, native.Features, errRBDImageMirroringDisabled
 	}
 	if mirror.Mode.value == nil || mirror.State.value == nil || mirror.GlobalID.value == nil || mirror.Primary.value == nil {
-		return result, nil, rbdImageGuardError("decode RBD mirror image info: missing or differing mirroring fields")
+		return result, nativeFeatures{}, rbdImageGuardError("decode RBD mirror image info: missing or differing mirroring fields")
 	}
 	info := rbdObservedInfo{ID: *native.ID, GlobalID: *mirror.GlobalID.value, State: *mirror.State.value, Primary: *mirror.Primary.value, Mode: Mode(*mirror.Mode.value)}
 	// Squid's rbd before 19.2.3 has no name for the creating state, which
 	// rbd-mirror sets on a new destination image, and prints "unknown". Like
 	// creating, it is a valid state that is never replay-ready.
 	if mode != "" && info.Mode != mode || mode == "" && info.Mode != ModeSnapshot && info.Mode != ModeJournal || !slices.Contains([]string{"creating", "unknown", "enabled", "disabling"}, info.State) || info.GlobalID == "" {
-		return result, nil, rbdImageGuardError("decode RBD mirror image info: missing or differing mirroring fields")
+		return result, nativeFeatures{}, rbdImageGuardError("decode RBD mirror image info: missing or differing mirroring fields")
 	}
 	return info, native.Features, nil
 }
@@ -634,14 +649,14 @@ func (r rbdNativeRead) imageStatus(ctx context.Context, client testcontainers.Co
 	if json.Unmarshal(data, &native) != nil || native.Name == nil || *native.Name != name || native.GlobalID == nil || *native.GlobalID != globalID {
 		return result, rbdImageGuardError("decode RBD mirror image status: missing, malformed or differing identity")
 	}
-	if native.Service.null() {
+	if native.Service.null {
 		return result, rbdImageGuardError("decode RBD mirror image status: null daemon service")
 	}
 	state, description, updated, service := native.State.value, native.Description.value, native.LastUpdate.value, native.Service.value
 	// Ceph omits all local fields when no local site report exists yet.
 	// This supported initial state is non-ready, not a malformed schema.
 	if state == nil && description == nil && updated == nil && service == nil {
-		if native.State.null() || native.Description.null() || native.LastUpdate.null() {
+		if native.State.null || native.Description.null || native.LastUpdate.null {
 			return result, rbdImageGuardError("decode RBD mirror image status: null local fields")
 		}
 		return result, nil

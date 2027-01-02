@@ -34,7 +34,7 @@ func TestImageObserversRejectAmbiguousNativeReports(t *testing.T) {
 		if scoped {
 			name = "namespace"
 		}
-		for _, fault := range []string{"duplicate-name", "duplicate-global", "duplicate-mirroring", "null-mirroring", "null-disabled-id", "null-disabled-primary", "null-service"} {
+		for _, fault := range []string{"duplicate-name", "duplicate-global", "duplicate-mirroring", "null-mirroring", "null-disabled-id", "null-disabled-primary", "null-service", "null-then-mirroring", "null-then-primary", "null-then-service"} {
 			t.Run(name+"/"+fault, func(t *testing.T) {
 				h, observer := contractImageObserver(t, scoped)
 				corrupt := func() {
@@ -52,6 +52,13 @@ func TestImageObserversRejectAmbiguousNativeReports(t *testing.T) {
 						h.destinationInfo[spec] = `{"name":"volume","id":"destination-0","mirroring":{"mode":"journal","state":"disabled","global_id":null}}`
 					case "null-disabled-primary":
 						h.destinationInfo[spec] = `{"name":"volume","id":"destination-0","mirroring":{"mode":"journal","state":"disabled","primary":null}}`
+					// A later spelling of the key must not hide the null.
+					case "null-then-mirroring":
+						h.destinationInfo[spec] = strings.Replace(h.destinationInfo[spec], `"mirroring":`, `"mirroring":null,"MIRRORING":`, 1)
+					case "null-then-primary":
+						h.destinationInfo[spec] = strings.Replace(h.destinationInfo[spec], `"primary":`, `"primary":null,"PRIMARY":`, 1)
+					case "null-then-service":
+						h.statuses[spec] = strings.Replace(h.statuses[spec], `"daemon_service":`, `"daemon_service":null,"DAEMON_SERVICE":`, 1)
 					case "null-service":
 						h.statuses[spec] = namespaceImagePatch(t, h.statuses[spec], func(fields map[string]any) { fields["daemon_service"] = nil })
 					}

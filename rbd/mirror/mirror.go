@@ -925,7 +925,7 @@ func (m *Container) EnableImage(ctx context.Context, imageName string) error {
 	if err != nil {
 		return err
 	}
-	before, nativeFeatures, err := rbdObservedRead.decodeImageInfo(data, imageName, "")
+	before, features, err := rbdObservedRead.decodeImageInfo(data, imageName, "")
 	if err != nil && !errors.Is(err, errRBDImageMirroringDisabled) {
 		return fmt.Errorf("verify source RBD image: %w", err)
 	}
@@ -939,11 +939,10 @@ func (m *Container) EnableImage(ctx context.Context, imageName string) error {
 		return m.pair.checkPolicyIdentities(ctx)
 	}
 	if mode == ModeJournal {
-		var features []string
-		if len(nativeFeatures) != 0 && json.Unmarshal(nativeFeatures, &features) != nil {
+		if features.malformed {
 			return rbdImageGuardError("decode source RBD image features")
 		}
-		if !slices.Contains(features, "exclusive-lock") {
+		if !slices.Contains(features.names, "exclusive-lock") {
 			return servicehook.Invalid(errors.New("journal mirroring requires the source image's exclusive-lock feature; enable it explicitly before mirroring"))
 		}
 	}

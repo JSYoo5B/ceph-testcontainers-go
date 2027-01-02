@@ -189,10 +189,16 @@ func TestEnableRBDJournalImageRequiresExplicitExclusiveLock(t *testing.T) {
 	if err := link.EnableImage(t.Context(), "volume"); err == nil || !strings.Contains(err.Error(), "exclusive-lock") || len(client.calls) != 1 {
 		t.Fatalf("journal setup changed an image without exclusive-lock: calls=%v error=%v", client.calls, err)
 	}
-	client.info = `{"name":"volume","id":"source","features":"exclusive-lock"}`
-	client.calls = nil
-	if err := link.EnableImage(t.Context(), "volume"); !IsObservationGuard(err) || !strings.Contains(err.Error(), "image features") || len(client.calls) != 1 {
-		t.Fatalf("malformed features were accepted: calls=%v error=%v", client.calls, err)
+	for _, features := range []string{
+		`"features":"exclusive-lock"`,
+		// A later spelling of the key must not hide the malformed list.
+		`"features":"bad","FEATURES":["exclusive-lock"]`,
+	} {
+		client.info = `{"name":"volume","id":"source",` + features + `}`
+		client.calls = nil
+		if err := link.EnableImage(t.Context(), "volume"); !IsObservationGuard(err) || !strings.Contains(err.Error(), "image features") || len(client.calls) != 1 {
+			t.Fatalf("malformed features %s were accepted: calls=%v error=%v", features, client.calls, err)
+		}
 	}
 	client.info = `{"name":"volume","id":"source","features":["layering","exclusive-lock"]}`
 	client.calls = nil
