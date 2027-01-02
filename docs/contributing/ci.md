@@ -21,7 +21,7 @@ Tests are found by file name and chosen by topic or test name. One script,
 | Code checks | `code.yml` | Everything that starts no Ceph, for every pull request. Weekly, the vulnerability scan, the newest Go and the go-ceph programs |
 | Tests | `tests.yml` | Integration tests for every pull request, a weekly ARM64 sample, and any selection by hand |
 | CI command | `ci-command.yml` | Tests that a `/ci` comment names |
-| Periodic | `periodic.yml` | A few hours a day: failures again, the supported releases, and the patches that ran least |
+| Periodic | `periodic.yml` | A few hours a day: failures again, the supported releases, the patches that ran least, and manual tests |
 | Structural review | `structural-*.yml` | A report on code structure that blocks nothing |
 
 None of these workflows runs after a merge. The pull request has tested the
@@ -43,18 +43,35 @@ A pull request to `develop` uses the first of the
 | Changed path | Tests |
 | --- | --- |
 | Any code | Smoke: one short test per product |
-| An integration test file or a helper file, such as `cluster_client_auth_integration_test.go` or `cluster_client_auth_integration_helpers_test.go` | Also every test in files beside it that start with `cluster_client_auth`, such as `cluster_client_auth_ciphers_integration_test.go` |
-| Other code of an area (`rgw`, `rbd`, `cephfs`) | Also every test of that area |
-| Any other library code | Also every test of the `cluster` area |
-| Workflows, scripts, internal tools, unit tests | Only smoke |
+| A Go file of `internal/`, such as a test, a helper or the harness | Also every test that uses one of its declarations |
+| A Go file of a public package | Also every test of its area (`rgw`, `rbd`, `cephfs`, or `cluster` for the rest), and the tests elsewhere that use it |
+| A Go file that more than half of all tests use, such as `ceph/pool.go` | Also every test of its area, and no more |
+| A file that a Go file embeds, such as a script or test data | What that Go file runs |
+| A program that a test builds from its directory (`BUILT_BY` in `path_groups.py`), such as the AWS SDK probe | Also the tests that build it |
+| `go.mod`, `go.sum` and any file that no other row names | Also every test of its area |
+| Workflows, scripts, internal tools, the `Makefile`, API catalogues, documentation data, configuration examples and schemas, `walkthrough`, unit tests | Only smoke |
 
-A helper file counts as other code when no test file starts with its name.
-Tests of two clusters are slow, so an area runs its `MultiCluster` tests only
-when a changed path names mirroring or multisite. A change that runs the whole
-`cluster` area leaves out the upgrade tests, which are
-[tests of two releases](#tests-of-two-releases) in that area. Manual tests never run by
-themselves. The rules do not follow imports or calls. If a change can break
-another area, say so with [`/ci run`](#asking-for-more-tests).
+`internal/tools/testusers` finds the users. It type-checks the module with its
+tests, for the ordinary build and for the one with every `ceph_bug_*` tag, and
+follows what each test names. It does not see what is reached only through a
+string, such as a directory given to `go build`, so list such a program in
+`BUILT_BY`. If a changed branch does not compile, the plan follows file names instead,
+says so, and shows the errors: `foo_helpers_test.go` then runs the tests
+beside it that start with `foo`, and other code runs its area.
+
+A deleted Go file adds nothing if another Go file of its package changed, and
+runs its area otherwise.
+
+Tests of two clusters are slow, so each has `MultiCluster` in its name, and a
+change of a public package runs them only when its path names replication or the
+faults between two sites. The `cluster` area also leaves out the upgrade tests,
+which are [tests of two releases](#tests-of-two-releases). The rows about
+`internal/` leave out nothing.
+
+Manual tests never run in a pull request. `list --changed` and the summary of
+the job Plan name those that use a changed file, with the
+[`/ci run`](#asking-for-more-tests) comment that runs them, and the slow tests
+that were left out. If a change can break something else, ask for that too.
 
 Pull requests to `main` and `support/*` run every test in every network mode on
 every supported release (see [Release pull requests](#release-pull-requests)).
@@ -86,7 +103,8 @@ backtick or tilde fences are examples and do not run.
 - A selection is `smoke`, `all`, the first word of a [topic](#reading-a-failing-run)
   such as `rgw` or `osd`, `cluster` for everything outside `rgw`, `rbd` and
   `cephfs`, a test name or a name pattern.
-  Patterns also reach manual tests, such as those that need kernel modules.
+  Patterns also reach manual tests, such as those that need kernel modules,
+  and those that Periodic leaves out.
 - `on` takes any published Ceph patch, several of them, or `all` for the
   supported releases and their pairs. Without it the default release runs.
 - [Tests of two releases](#tests-of-two-releases) run only on a pair such as
@@ -264,7 +282,7 @@ In it the only accepted skip is that of a network mode.
 
 | Run | Pairs |
 | --- | --- |
-| Pull request to `develop` | Every pair of a test whose files changed, and of the tests of two releases in a changed area other than `cluster`. Smoke has none |
+| Pull request to `develop` | Every pair of a test that uses a changed file below `internal/`, and of the tests of two releases in a changed area other than `cluster`. Smoke has none |
 | Release pull request | Every pair once, in every network mode of the test |
 | Periodic | Each pair and image source is a cell. Its results count for no single release |
 | By hand, `/ci` and `tests.py` | The pairs you name, or all with `all`. `tests.py` and the workflow Tests also run every pair of the chosen tests when you name no release |
@@ -347,7 +365,8 @@ that refuses a similar failure with another cause.
 ## Periodic runs
 
 Periodic runs 18 jobs a day, one after another, so it uses one runner at a
-time. It covers every published patch, from both image sources, and every
+time. One of them takes [manual tests](#manual-tests-in-periodic). The others
+cover every published patch, from both image sources, and every
 automatic test. A cell is one patch, or one [pair of releases](#tests-of-two-releases),
 from one image source. A day is far too short
 for all of them, so its jobs are planned in this order:
@@ -356,9 +375,10 @@ for all of them, so its jobs are planned in this order:
 | --- | --- | --- |
 | At most 2 | Those with a test whose last result there is a failure or that did not finish | These tests, the one that waited longest first, until they pass |
 | 11 | The supported releases and their pairs | Those that ran least |
-| The others, 5 to 7 | Every patch | Those that ran least |
+| The others, 4 to 6 | Every patch | Those that ran least |
+| 1 | The supported releases, with the role images | Manual tests only, those that ran least |
 
-In the last two groups the cell whose tests have the fewest runs on average comes
+In the second and third group the cell whose tests have the fewest runs on average comes
 first, so a pair with few tests takes no more than its share. In a cell, the
 tests with the fewest runs there come first, then those with the fewest runs
 anywhere, until 20 minutes of tests are planned. The remaining ties are broken by
@@ -367,7 +387,7 @@ they come first in their group by themselves. A repeated failure that leaves tim
 in its job shares it with other tests of its cell.
 
 With 415 tests of 138 seconds on average, one round of the six supported cells
-takes about four weeks. One round of the other 66 cells takes 15 to 21 months, so
+takes about four weeks. One round of the other 66 cells takes 18 to 26 months, so
 treat their results as samples and use [Discovery](#discovery) to check a whole patch.
 When there are more failures than two jobs can hold, they take turns.
 
@@ -380,6 +400,18 @@ fails for both, so read the list. A new failure needs an issue; Periodic opens n
 Running failed jobs again replaces their results. A test counts once for each
 workflow run, whatever the number of attempts. If a newer run has reached the same
 test meanwhile, the result of the newer run stays.
+
+### Manual tests in Periodic
+
+[Manual tests](testing.md#manual-tests) have a job of their own each day,
+because some of them stress the kernel or the memory of the runner. One round on
+the three supported releases takes at most three weeks. A failure gets no second
+turn before the others, so that one that lasts cannot hold up the rest. The
+section Manual tests of the table shows the last run and the last result of each.
+
+`NOT_PERIODIC` in `tests.py` lists the manual tests that never run here, each
+with its reason: one that fails on purpose, measurements, and those that need
+something that no job prepares. `/ci run` reaches them by name.
 
 ## Release pull requests
 
