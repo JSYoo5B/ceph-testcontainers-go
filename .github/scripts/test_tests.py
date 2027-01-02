@@ -457,6 +457,56 @@ if [ "$1" = run ]; then echo "exec format error" >&2; exit 125; fi
             self.event("pass", "TestA", Elapsed=2), self.event("pass", "TestB", Elapsed=2)])[0]
         self.assertEqual(problems, ["skipped TestA/sub: x_test.go:3: no RBD driver"])
 
+    def skip(self, name, *output):
+        """A test that prints these lines before go test reports its skip."""
+        return [*(self.event("output", name, Output=line) for line in output),
+                self.event("output", name, Output="--- SKIP: %s (0.14s)\n" % name), self.event("skip", name, Elapsed=0.14)]
+
+    def test_cleanup_output_does_not_replace_the_reason_of_a_skip(self):
+        cleanup = ("2027/01/02 03:04:05 Terminating container: abc\n", "2027/01/02 03:04:05 Container terminated: abc\n")
+        reason = "x_test.go:3: not applicable: the profile refuses Ceph 20.2.6"
+        for name in ("TestA", "TestA/sub"):
+            for lines in (["    %s\n" % reason], ["    %s\n" % reason, "        second line\n"],
+                          ["no newline    %s\n" % reason], ["no newline     %s\n" % reason], ["     %s\n" % reason]):
+                with self.subTest(name, lines=lines):
+                    events = self.skip(name, "    x_test.go:2: probe\n", *lines, *cleanup)
+                    events += [self.event("pass", "TestA", Elapsed=1)] if name != "TestA" else []
+                    problems, _, _, summary, _ = self.run_job([*events, self.event("pass", "TestB", Elapsed=2)])
+                    self.assertEqual(problems, [])
+                    self.assertIn("- skipped %s: %s\n" % (name, reason), summary)
+
+    def test_an_earlier_line_does_not_excuse_a_skip(self):
+        earlier = "    x_test.go:2: not applicable: another check\n"
+        cleanup = "2027/01/02 03:04:05 Container terminated: abc\n"
+        unclear = "unclear reason, a source position inside a message or after spaces"
+        for lines, reason in (
+                ([earlier, "    x_test.go:3: no RBD driver\n", cleanup], "x_test.go:3: no RBD driver"),
+                ([earlier, "no newline    x_test.go:3: no RBD driver\n", cleanup], "x_test.go:3: no RBD driver"),
+                ([earlier, "no newline     x_test.go:3: no RBD driver\n", cleanup], "x_test.go:3: no RBD driver"),
+                ([earlier, "     x_test.go:3: no RBD driver\n", cleanup], "x_test.go:3: no RBD driver"),
+                ([earlier, "    x_test.go:3: \n", cleanup], "x_test.go:3:"),
+                ([earlier, "no new", "line    x_test", ".go:3: no RBD driver\n", cleanup], "x_test.go:3: no RBD driver"),
+                ([earlier, "        x_test.go:3: no RBD driver\n", cleanup], unclear),
+                ([earlier, "          x_test.go:3: no RBD driver\n", cleanup], unclear),
+                (["    y.go:2: not applicable: printed    x_test.go:3: no RBD driver\n", cleanup], unclear),
+                (["not applicable: printed by a container\n", cleanup], "no reason")):
+            with self.subTest(lines=lines):
+                problems = self.run_job([*self.skip("TestA", *lines), self.event("pass", "TestB", Elapsed=2)])[0]
+                self.assertEqual(problems, ["skipped TestA: " + reason])
+
+    def test_a_valid_skip_hides_no_other_problem(self):
+        skipped = self.skip("TestA", "    x_test.go:3: not applicable: x\n", "Container terminated: abc\n")
+        passed = self.event("pass", "TestB", Elapsed=2)
+        for events, options, problem in (
+                (skipped, {}, "TestB did not finish"),
+                ([*skipped, passed], {"left": "abc\n"}, "left behind: container abc"),
+                ([*skipped, self.event("fail", "TestB", Elapsed=2)], {"code": 1}, "TestB failed"),
+                ([self.event("output", "TestA", Output="    x_test.go:3: not applicable: x\n"),
+                  self.event("output", "TestA", Output="    testing.go:9: terminate container: error\n"),
+                  self.event("fail", "TestA", Elapsed=1), passed], {"code": 1}, "TestA failed")):
+            with self.subTest(problem):
+                self.assertEqual(self.run_job(events, **options)[0], [problem])
+
     def test_a_test_that_never_reported_is_a_problem(self):
         self.assertEqual(self.run_job([self.event("pass", "TestA", Elapsed=2)])[0], ["TestB did not finish"])
 
