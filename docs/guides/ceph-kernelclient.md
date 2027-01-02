@@ -54,10 +54,26 @@ the same verdicts.
 | `orphaned` | The owner is gone and the recorded mapping or mount is present, with the same identity. | Unmounts or unmaps it, confirms its absence, retires the record. |
 | `released` | The owner is gone and the resource is absent (for a mount: no mount of its superblock is left in any mount namespace), or its device number now maps another image or client instance. | Retires the record. |
 | `retained` | A consumer, or another mount of the superblock in the engine daemon's mount namespace, still holds the mount, or the device is open. | Leaves it and names the holders. |
-| `ambiguous` | The owner died before it confirmed its mapping and a new mapping of the same image exists that neither its own snapshot from before the map nor another record's mapping on the bus now matches in whole identity (device ID, cluster, image, client ID), a mount at the record's mount point is not the intent's (another cluster FSID, client, filesystem or root, or several mounts stacked), the record's point is empty while a mount matching its intent exists in some mount namespace whose superblock no other record's mount in the engine namespace holds now, or the record's confirmed mount is covered by another mount or was moved to another path of the engine daemon's mount namespace. | Leaves it: ownership is not established, unmounting the point would remove the other mount, and a moved mount is not unmounted at a path the record does not name. |
+| `ambiguous` | It is not established which mapping or mount belongs to the record; see the cases below the table. | Leaves it. |
 | `pending` | A kernel command still holds the engine lock, or a release did not exit after it was killed at its deadline. | Fails with `ErrBusy` within its bound while a command holds the lock. |
 | `inaccessible` | The record, or the kernel state it is judged by (boot ID, RBD bus, mount tables), cannot be read. | Leaves it. |
 | `stale` | The record belongs to an earlier boot of the engine kernel. | Retires the record. |
+
+A record is `ambiguous` in these cases:
+
+- The owner died before it confirmed its mapping, and a new mapping of the same
+  image exists. Neither the owner's own snapshot from before the map nor another
+  record's mapping on the bus now matches it in whole identity (device ID,
+  cluster, image, client ID).
+- A mount at the record's mount point is not the one the record intended: it has
+  another cluster FSID, client, filesystem or root, or several mounts are
+  stacked. Unmounting the point would remove the other mount.
+- The record's mount point is empty, while a mount that matches its intent exists
+  in some mount namespace, and no other record's mount in the engine namespace
+  holds that superblock now.
+- The record's confirmed mount is covered by another mount, or was moved to
+  another path of the engine daemon's mount namespace. A moved mount is not
+  unmounted at a path that the record does not name.
 
 `orphaned`, `retained`, `ambiguous`, `pending` and `inaccessible` are
 unresolved (`Outcome.Unresolved`): while one exists, `krbd.Run` and
@@ -130,5 +146,6 @@ that engine then fails with `ErrBusy` until the engine kernel restarts.
 
 - The kernel clients are opt-in. No other fixture maps or mounts through the
   kernel, and nothing here loads a module.
-- The records describe what the fixtures of this package made. They are not a
+- The records describe what the fixtures of `rbd/krbd` and `cephfs/kernelmount`
+  made. They are not a
   host-wide garbage collector, and `Recover` is not a storage controller.

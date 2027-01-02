@@ -96,12 +96,12 @@ The RBD selection replaces the wrapper default. The 16 requested PGs
 plus one for `.mgr` give the 4800/640 MiB example above. An empty RBD
 Pools list suppresses the default pool. An empty Filesystems or Gateways
 list fails decoding.
-Go's zero-argument WithFilesystems and WithGateways select their defaults.
-Use Package "ceph" for no wrapper defaults, "cephfs" for one filesystem,
-or "rgw" for one gateway. Count normalized filesystem pools and the four
+Go's zero-argument `WithFilesystems` and `WithGateways` select their defaults.
+Use `Package: "ceph"` for no wrapper defaults, `"cephfs"` for one filesystem,
+or `"rgw"` for one gateway. Count normalized filesystem pools and the four
 default gateway pools once. The latter assume ordinary user creation.
 
-EstimateStartup uses Run's local option resolution, including file reads,
+`EstimateStartup` uses Run's local option resolution, including file reads,
 service replacement, duplicate checks and pool normalization. Keep files
 and options unchanged through startup. Raw container customizers (including
 bound callbacks), custom tuning, unmatched role tags and unmeasured network
@@ -115,12 +115,12 @@ normal error handling and cleanup even with a positive margin.
 ### Use the selected engine
 
 Call `sample, err := preflight.ObserveResources(ctx, essentialImage, "amd64", b)`
-before any of the three estimators. Use "arm64" for Docker Desktop.
-Handle the error before passing sample as the budget. The probe has a
+before any of the three estimators. Use `"arm64"` for Docker Desktop.
+Handle the error before passing `sample` as the budget. The probe has a
 two-minute deadline. Cancellation matches the context error. A failed pull
-or missing python3 matches ceph.ErrImageCapability.
+or missing `python3` matches `ceph.ErrImageCapability`.
 The call can pull the helper image and starts and removes a temporary
-container. It replaces both free values with Linux MemAvailable and space
+container. It replaces both free values with Linux `MemAvailable` and space
 available on the helper's root filesystem, rounded down to MiB. These are
 point samples with competing use already reflected, including the probe.
 The reaper allowance stays in demand even if a reaper is already running.
@@ -139,8 +139,8 @@ margin stays nil with an explanation in `Unknown`, even when demand is known.
 
 ### Measurement limits
 
-Set `ShortWorkload` only for the combinations below. EstimateResources
-and EstimateStartup use the same rows. Zero clusters means one. The
+Set `ShortWorkload` only for the combinations below. `EstimateResources`
+and `EstimateStartup` use the same rows. Zero clusters means one. The
 ceph, cephfs and rgw defaults fall outside these rows. Use the default
 Messenger mode and policy. Sizes are MiB per OSD for blocks and per
 cluster for shared tmpfs. Both volumes means MON and OSD volumes.
@@ -163,8 +163,8 @@ Linux amd64. The last column lists the Desktop subset.
 
 For plain Tentacle RBD with skipped calibration, the same options can
 yield 1440 MiB for a short workload and 192 MiB resident with a 448 MiB
-setup peak for idle RBD. Choose EstimateStartup for the former, including
-cache, kernel and toolkit allowances. Choose EstimateRBDResources for
+setup peak for idle RBD. Choose `EstimateStartup` for the former, including
+cache, kernel and toolkit allowances. Choose `EstimateRBDResources` for
 the idle joint measurements described below. The peak includes residency.
 
 These used official split role images, default bridge, two replicas,
@@ -208,18 +208,18 @@ the first cluster running throughout setup and adds replication networking
 and the receiver. These are joint samples. Common reaper memory (16 MiB)
 and missing layers count once per engine. Other placements, planes,
 services, releases, active replication and data I/O need separate
-measurements. Keep Idle false when the mirror configuration or workload
-does not match. The estimator cannot inspect a later mirror.Run call.
+measurements. Keep `Idle` false when the mirror configuration or workload
+does not match. The estimator cannot inspect a later `mirror.Run` call.
 
 The example gives 252 MiB resident headroom under a 700 MiB memory budget
 but a 132 MiB setup shortfall. Disk leaves 1500 MiB after 100 MiB of
-image preparation. Check Peak as well as Resident. Neither is a guarantee.
+image preparation. Check `Peak` as well as `Resident`. Neither is a guarantee.
 
 #### Measurement record
 
 Linux amd64, Docker 29.9.1, cgroup v2, warm official Tentacle 20.2.5
 split essential/client and rbd-aux for replication. Sample summed Docker
-scope memory.current every 250 ms on an otherwise empty engine, including
+scope `memory.current` every 250 ms on an otherwise empty engine, including
 the reaper. Record maxima through readiness and for 12 seconds afterwards.
 Values are resident / setup MiB, truncated to whole MiB for observations.
 Separate fresh starts supplied the calibration and repeat columns.

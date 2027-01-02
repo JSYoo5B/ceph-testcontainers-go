@@ -200,10 +200,10 @@ Use the same paths for JSON and YAML. For legacy files with integer Version 1, s
 
 | Decoder | Direct file under schemas/v1 | Legacy file under schemas/v1 |
 | --- | --- | --- |
-| Decode | Cluster.json | legacy-Cluster.json |
-| DecodeMultisite | RGWMultisite.json | legacy-RGWMultisite.json |
-| DecodeRBDMirror | RBDMirror.json | legacy-RBDMirror.json |
-| DecodeCephFSMirror | CephFSMirror.json | legacy-CephFSMirror.json |
+| `Decode` | `Cluster.json` | `legacy-Cluster.json` |
+| `DecodeMultisite` | `RGWMultisite.json` | `legacy-RGWMultisite.json` |
+| `DecodeRBDMirror` | `RBDMirror.json` | `legacy-RBDMirror.json` |
+| `DecodeCephFSMirror` | `CephFSMirror.json` | `legacy-CephFSMirror.json` |
 
 ## Check the association
 
@@ -211,8 +211,8 @@ Invoke basic completion inside `{}` in JSON or on the first line in YAML.
 Expect `cephtestcontainers` with value `v1` and the four kind keys. A direct mapping offers only its own kind.
 Remove the version or the kind to check required-field diagnostics.
 
-- Under Cluster, hover over OSDCount. Choose at most one of OSDCount, NoInitialOSDs and InitialOSDs. Try combining two to see a diagnostic. NetworkConfig.AddressFamily offers ipv4, ipv6, mapped and dual.
-- Under RGWMultisite, use Config with Source and Destination or TopologyConfig with either Zones or Zonegroups. Combining layouts is invalid. The [realm example](../../config/examples/realm.fixture.yaml) needs distinct live clusters named america and europe.
+- Under Cluster, hover over `OSDCount`. Choose at most one of `OSDCount`, `NoInitialOSDs` and `InitialOSDs`. Try combining two to see a diagnostic. `NetworkConfig.AddressFamily` offers `ipv4`, `ipv6`, `mapped` and `dual`.
+- Under RGWMultisite, use `Config` with `Source` and `Destination` or `TopologyConfig` with either `Zones` or `Zonegroups`. Combining layouts is invalid. The [realm example](../../config/examples/realm.fixture.yaml) needs distinct live clusters named america and europe.
 - For either mirror bind east and west. The CephFS example also needs the observer process client factory. See [Decode a mirror document](#decode-a-mirror-document).
 
 ### Editor checks

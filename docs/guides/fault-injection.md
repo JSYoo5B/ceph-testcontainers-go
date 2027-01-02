@@ -327,7 +327,7 @@ raises `MON_CLOCK_SKEW` for that follower; an offset of the leader reads as
 the opposite skew of every follower. The warning appears after the next
 timecheck round, every `mon_timecheck_interval` (300 seconds by default), so
 a test that waits for it sets a shorter interval at bootstrap with
-`WithConfigFile`. On 20.2.4, 19.2.5 and 21.2.0, with
+`WithConfigFile`. On the supported releases, with
 `mon_timecheck_interval = 30` and `mon_timecheck_skew_interval = 10`, an
 offset of two seconds either way of a follower or of the leader raised the
 warning within 25 seconds of `ApplyClockOffset` returning and cleared it
@@ -454,9 +454,8 @@ the kernel's netem (and every requested netem option) in a separate helper
 without a network. Missing support wraps `fault.ErrNetemImageUnsupported`
 (`ceph.ErrImageCapability`), `fault.ErrNetemPermissionDenied` or
 `fault.ErrNetemKernelUnsupported` (`ceph.ErrEnvironmentUnavailable`); there is
-no fallback. The full table is in the
-`fault` reference, and the
-classification in [Classified errors](errors.md#image-capabilities-and-optional-extensions).
+no fallback. The cases and their categories are in
+[Classified errors](errors.md#image-capabilities-and-optional-extensions).
 [Rootful and rootless Podman](remote-docker-and-podman.md#network-fault-injection) lack the bridge sandbox identity required for network faults.
 Other rootless engines and Docker Desktop's Enhanced Container Isolation may
 refuse `NET_ADMIN` or the namespace join.
@@ -938,7 +937,7 @@ the OSD logs `.handle_message blackhole osd_op(` at `debug_ms` 10; a lowered
 `osd_copyfrom_max_chunk` shows as `copy-get max <chunk>` operations in
 `dump_historic_ops` and a byte-identical copy; `osd_debug_inject_copyfrom_error`
 fails `rados cp`.
-The integration test in `osd_recovery_runtime_fault_composition_integration_test.go` verifies both sequences and checks that restoration leaves a restarted OSD alone.
+If the OSD restarts before the restoration, leave its options alone: the new process started with its own settings.
 
 Use `mds.AdminSocket(ctx, "status")` on the owned MDS. Pin its incarnation
 with the returned `id` (GID), which changes when the daemon respawns.
@@ -1072,7 +1071,7 @@ tests observed three different stops:
 
 An OSD that aborted this way often cannot start again in place: BlueFS cannot
 get space at mount, and the daemon aborts, either in `BlueRocksEnv` or in
-BlueFS itself with `bluefs enospc`. Both were observed on Tentacle 20.2.4.
+BlueFS itself with `bluefs enospc`. Both were observed on Tentacle 20.2.4; later patches were not checked.
 The outcome depends on the free space that the first abort left, and a store
 with enough of it mounts and serves its data. Do not use a failed restart as
 the proof of exhaustion. Lengthening the block file does not add space in
@@ -1141,9 +1140,17 @@ identified filler after the writer gives up its lock. A failed status query
 leaves the outcome unknown. Verify daemon identity as well as acknowledged
 data after recovery. Cluster teardown removes the filesystems only after
 confirming that their users are gone.
-See FilesystemFill
-and FilesystemExhaustion
-for the request and cleanup contracts.
+
+The request and the cleanup follow these rules:
+
+- `ceph.FilesystemFill` sets `MaxBytes` and `Timeout`. Both must be positive.
+  Reaching either one means that the filesystem did not get full.
+- A handle owns one filler file on one daemon's filesystem. It comes back with
+  the error of any attempt that was sent, also when the reply was lost.
+- `Release` is explicit. It waits until the writer has closed the file, then
+  removes only that file. Call it again after any error.
+- Terminating the cluster discards the filler with the filesystem.
+- Do not change the filler, its keeper or the volume outside the handle.
 
 ## Damaging a replica
 
@@ -1184,7 +1191,7 @@ If the drain times out because the remaining OSDs cannot hold the data, add
 capacity or adjust pool replication and retry `Remove`. Once a purge has been
 issued, finish cleanup before calling `AddOSD`.
 
-`OSDContainer.SetIn``(ctx, false)`
+`OSDContainer.SetIn(ctx, false)`
 marks an OSD out while it keeps running. During that time wait with
 `WaitForPGClean`; `WaitForClean` cannot pass while an owned OSD is out. For
 an abrupt loss, `Stop` the OSD instead.

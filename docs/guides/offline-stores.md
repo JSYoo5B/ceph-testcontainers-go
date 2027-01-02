@@ -340,7 +340,7 @@ This deliberately interrupts the whole cluster. Keep the cluster's
 
 On Ceph 20.2.5, the test recovered the original auth entries with the
 saved keyrings. Both the client timeout setting and the disposable
-config-key were absent from native dumps. The test restores missing
+config-key were absent from native dumps. Later patches were not checked. The test restores missing
 entries independently, then reads both dumps again.
 
 The test owns those repairs. Rebuilding from OSD maps can lose central

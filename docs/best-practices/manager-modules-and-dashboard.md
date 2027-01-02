@@ -411,6 +411,7 @@ Discard the interval if the active manager is unavailable, its name or `ActiveGI
 1. Read `mgr.AdminSocket(ctx, "perf", "schema")` and check for `mgr_module_volumes`.
    In [native samples](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1359), 19.2.7 and 20.2.5 lacked the group.
    On 21.2.0 the socket exposed it even though the default `ManagerMetrics` scrape omitted it.
+   Later patches were not checked.
 2. Read `mgr.AdminSocket(ctx, "perf", "dump")` at each endpoint.
    For `cmd_avg_usec`, divide the increase in `sum` by the increase in `avgcount` only if the sum did not fall and the count increased.
    The result is microseconds per recorded handler call, even though the sampled schema listed no unit.

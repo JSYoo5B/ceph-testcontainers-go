@@ -93,7 +93,6 @@ of the same bit leaves no ownership evidence.
 
 ## Related guides
 
-Scenarios
-that combine overrides with faults are in
+Scenarios that combine overrides with faults are in
 [Fault injection](fault-injection.md); failure archives in
 [finalize](ceph-finalize.md).

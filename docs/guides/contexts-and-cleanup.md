@@ -52,8 +52,8 @@ caller context controls that wait.
 - `Container.DetachMonitors`, `DetachMonitorsForRecovery`,
   `DetachedMonitors.Reopen`, `OSDOfflineTool.GrowBlock`, `AdoptAdminKeyring`
   and `RefreshServiceAdminKeyring`.
-- `CreateClient`, client `UpdateCaps`, `ReplaceKey`, `Revoke`, `Remove` and
-  `Delete`, and revocation handle `Restore`.
+- `CreateClient`, client `UpdateCaps`, `ReplaceKey`, `Revoke` and
+  `Remove`, and revocation handle `Restore`.
 - `WaitForClean`, `WaitForPGClean`, `WaitForQuorum`, `WaitMGRModuleReady`,
   `WaitForStretchDegraded`, `WaitForStretchHealthy`, `Pool.WaitForPGCount`, `DeepScrubPG` and `RepairPG`.
 - `CreatePool`, `Container.Pool`, pool `Remove`, `SetPGCount`, `SetPlacement`,
@@ -78,7 +78,7 @@ caller context controls that wait.
   `override.SetDebugLevel` and `override.SetMGRModule`. Module readbacks after uncertain writes have
   a further five-second cap.
 - RBD pool and client operations include `rbd.InitPool`, `rbd.CreateNamespace`,
-  `rbd.ListNamespaces`, `Namespace.Remove`, `rbd.RemoveNamespace` and
+  `rbd.ListNamespaces`, `Namespace.Remove` and
   `rbd.ImageClients`, including pool setup for mirroring.
 - Fault injection through `fault.InjectObjectDataError` uses the cluster limit.
 - Dashboard setup, checks and restoration use the cluster limit in `dashboard.Start`, `Dashboard.Restore`, `Dashboard.AddGateway`, `GatewayLink.Check` and `GatewayLink.Remove`.

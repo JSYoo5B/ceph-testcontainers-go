@@ -692,12 +692,41 @@ replaces the control and toolkit containers. Reacquire their handles.
 The same cluster now uses the new key for MON, MGR and OSD admin files,
 connection snapshots and future launches. Existing service containers such
 as RGW and MDS retain the old admin file. Commands that use it, including
-`Gateway.Admin`, can fail after rotation.
-Quiesce service operations, call `RefreshServiceAdminKeyring` for each running RGW and MDS and restart RGW to reload the key.
-Refresh caller-owned copies separately. New services need images that understand
+`Gateway.Admin`, can fail until you
+[refresh those services](#refreshing-running-services-after-an-admin-rotation).
+New services need images that understand
 aes256k. Startup facts and image defaults stay on Squid 19.2.8 in this example, so explicitly
 select Tentacle with `WithImage` for new OSDs and MON replacements.
 Other credentials, service tickets and cipher policy are outside this step.
+
+#### Refreshing running services after an admin rotation
+
+`RefreshServiceAdminKeyring` gives a running MDS or RGW the new admin key.
+
+1. Choose MDS and RGW images that can authenticate with the new key before you
+   start those services. Keep commands and clients quiescent during the rotation.
+2. Finish `AdoptAdminKeyring` and reacquire the control and toolkit handles.
+3. Refresh each registered, running service and check each error:
+
+   ```go
+   err = cluster.RefreshServiceAdminKeyring(ctx, "mds."+mds.DaemonName)
+   err = cluster.RefreshServiceAdminKeyring(ctx, "rgw."+gateway.DaemonName)
+   ```
+
+4. Restart each gateway so that it loads its `client.admin` identity again, and
+   read its `S3Endpoint` again.
+5. Give the clients that you attached yourself the new credentials. The fixture
+   does not update them.
+
+The refresh authenticates a staged file with the Ceph CLI of the service's image
+and then replaces the fixture's admin file. It refuses a removed service, a file
+that was changed outside the fixture and a CLI that cannot use the key.
+After a failed or canceled call, call it again for the same service, also when the
+reply to the replacement was lost. If the error reports a staging path that could
+not be cleaned up, check that path before clients resume. A later
+`AdoptAdminKeyring` selects a new key for the calls after it.
+
+The S3 credentials of users and the separate key of an MDS daemon stay unchanged.
 
 ### Identify the daemon that upgraded
 

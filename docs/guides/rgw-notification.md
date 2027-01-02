@@ -176,10 +176,10 @@ through, not the one of its cluster.
 
 | Field | Quincy 17.2.8 | Reef | Squid and later |
 | --- | --- | --- | --- |
-| Entries, Reservations, SizeBytes | RADOS queue reads | RADOS queue reads | `topic stats` |
-| Pending | Unavailable | From 18.2.5: `topic dump`, empty CreationTime | `topic dump` |
-| Owner, Queue | `user`, `dest.push_endpoint_topic` | `user`, `dest.push_endpoint_topic` | `owner`, `dest.persistent_queue` |
-| TimeToLive, MaxRetries, RetrySleepDuration | Empty | Empty | Native values when reported |
+| `Entries`, `Reservations`, `SizeBytes` | RADOS queue reads | RADOS queue reads | `topic stats` |
+| `Pending` | Unavailable | From 18.2.5: `topic dump`, empty `CreationTime` | `topic dump` |
+| `Owner`, `Queue` | `user`, `dest.push_endpoint_topic` | `user`, `dest.push_endpoint_topic` | `owner`, `dest.persistent_queue` |
+| `TimeToLive`, `MaxRetries`, `RetrySleepDuration` | Empty | Empty | Native values when reported |
 
 Before Squid, the gateway needs Python 3 with the `rados` module.
 Each observation, including each watch poll, looks up `notif_pool` with

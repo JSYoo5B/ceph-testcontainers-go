@@ -232,7 +232,7 @@ To keep the SUT on one HTTPS URL while switching gateways, run a TCP forwarder i
    Open a fresh connection to the unchanged URL and read the object.
    Compare its bytes with the original and verify that B received connections while A's count stayed fixed.
 
-The stable endpoint integration test in `gateway_stable_endpoint_integration_helpers_test.go` checks this sequence with a fresh SDK process for the read.
+Use a fresh SDK process for the read in step 4. A client that stays open can reuse its connection to A.
 
 The forwarder chooses a backend when a
 connection opens and never checks health, retries or replays a request, or

@@ -120,8 +120,8 @@ if !result.Matched {
 `WaitSyncReady(ctx, zone, sources...)` waits up to four minutes for metadata
 and the named sources' data streams to catch up; with no sources it waits for
 metadata only. Wait for metadata in every zone after creating a bucket and
-before writing objects into it: on Tentacle 20.2.4 objects written too early
-can stay missing in the other zone while that zone reports caught up.
+before writing objects into it. Objects written too early can stay missing in the
+other zone while that zone reports caught up.
 
 Both zones accept writes, and deletes replicate too, so a replica is not a
 backup. Users and buckets are realm metadata owned by the metadata master
@@ -137,11 +137,10 @@ particular object: compare the S3 payloads as well.
 To test a zone outage, stop one gateway (`ms.Source.Stop(ctx, &timeout)`),
 keep working through the other one, start it again (`ms.Source.Start(ctx)`),
 resolve `S3Endpoint` again, and wait for catch-up with `WaitSyncReady`. A
-gateway restart in one zone interrupts the other zones' data sync with it. On
-Tentacle 20.2.4 the peer gateway's data sync thread has intermittently crashed
-(exit 139) about one sync backoff after such an outage; the fixture does not
-restart it, so check the peer gateway's state before blaming the restarted
-zone.
+gateway restart in one zone interrupts the other zones' data sync with it. The
+peer gateway itself can [crash after such an outage](../guides/rgw-multisite.md#concepts-and-limits),
+and the fixture does not restart it, so check its state before blaming the
+restarted zone.
 
 ## Planned metadata master failover and failback
 
@@ -149,9 +148,9 @@ zone.
 zone and back. **Condition:** a quiet, planned promotion with native
 commands; the fixture moves periods between clusters.
 
-On Ceph 20.2.4, run `period update` and `period commit` as separate commands:
-the combined `period update --commit` can see an empty sync status on the new
-master and refuse the promotion. Do not use `--yes-i-really-mean-it` to skip
+Run `period update` and `period commit` as separate commands. On Ceph 20.2.4 the
+combined `period update --commit` could see an empty sync status on the new
+master and refuse the promotion; later patches were not checked. Do not use `--yes-i-really-mean-it` to skip
 the check.
 
 ```go
@@ -238,9 +237,9 @@ fixtures are refused.
 
 A gateway renews no sync lease while its reads of a source that does not
 answer wait, so a cut of more than about 15 seconds can cost a zone's sync
-shards their leases with the default 30-second lease period. On Squid 19.2.5,
-Tentacle 20.2.4 and Umbrella 21.2.0 that can leave objects missing while the
-shard stays behind until the gateway restarts. Start the realm with a lease
+shards their leases with the default 30-second lease period. That can leave objects missing while the
+shard stays behind until the gateway restarts (seen on Squid 19.2.5,
+Tentacle 20.2.4 and Umbrella 21.2.0; later patches were not checked). Start the realm with a lease
 period of more than twice the outage, counted until the gateway's
 connections work again (TCP retransmits after a cut can take as long again as
 the cut):
@@ -515,7 +514,8 @@ zones with `ZoneAdmin` while these calls run.
 On Squid 19.2.5 and Tentacle 20.2.4 a gateway asked for a bucket held by
 another zonegroup answers `301` with a `Location` that names the gateway just
 asked, so a client that follows redirects does not reach the owning
-zonegroup; send the request to that zonegroup's gateway instead.
+zonegroup; send the request to that zonegroup's gateway instead. Later patches
+were not checked.
 
 ## Selective sync with a sync policy
 
@@ -624,14 +624,14 @@ Variations:
   an ordinary user or an account root user that owns both concrete buckets.
   On Ceph 20.2.4 an ordinary user does not test source-side denial: RGW
   authorises the replication read on the system path, so objects replicate
-  even when the user is denied `s3:GetObject`. With an account root user, a
+  even when the user is denied `s3:GetObject`. Later patches were not checked. With an account root user, a
   destination bucket policy that denies `s3:ReplicateObject` blocks
   replication while ordinary S3 requests keep working. On Squid a user-mode
   pipe with an account root user replicates nothing, so `CreatePipe` refuses
   it with `ceph.ErrUnsupported`.
 - Priority: on Ceph 20.2.4 `Priority` does not choose between overlapping
   pipes with the same prefix, so do not rely on it to pick a pipe's
-  parameters.
+  parameters. Later patches were not checked.
 - Changing the prefix: `selected.SetPipePrefix(ctx, "published", "reports/")`,
   then `WaitBucketPolicyReady` before writing.
 - Removing: `Remove` for the bucket group (already copied objects stay), then
@@ -686,7 +686,7 @@ if _, err := selected.WaitBucketSyncReady(ctx, "published", "east", "west"); err
   `--source-tenant`.
 - Pass the captured native zone ID with `--source-zone`. On Ceph 20.2.4,
   `--source-zone-id` is a sync-policy option and does not select the source
-  for `bucket sync run`.
+  for `bucket sync run`; later patches were not checked.
 - The replay processes the existing log entries of all matching pipes,
   including deletes, so objects written while the policy was forbidden may
   replicate now.
