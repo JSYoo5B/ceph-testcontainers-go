@@ -12,6 +12,10 @@ import (
 // startup I/O benchmark. The scheduler is unchanged. Separate controls
 // retain the native benchmark. Each case owns a fresh bridge cluster and
 // checks only what it owns, so CEPH_TEST_PARALLEL runs cases side by side.
+//
+// Every size boots on disk and in RAM, and is checked for its logical size and
+// a short write. The size changes nothing else, so only the smallest one and
+// one native benchmark control also restart, backfill and drain OSDs.
 func TestSmallOSDBlockSizeTopology(t *testing.T) {
 	testgate.Docker(t)
 	for _, mib := range []int64{64, 128, 256, 512} {
@@ -22,7 +26,7 @@ func TestSmallOSDBlockSizeTopology(t *testing.T) {
 			}
 			t.Run(fmt.Sprintf("%s-%dMiB-skip-benchmark", name, mib), func(t *testing.T) {
 				harness.ParallelWhenEnabled(t)
-				testSmallOSDBlockSize(t, mib<<20, ram, true)
+				testSmallOSDBlockSize(t, smallOSDCase{size: mib << 20, ram: ram, skipBenchmark: true, recovery: mib == 64})
 			})
 		}
 	}
@@ -33,7 +37,7 @@ func TestSmallOSDBlockSizeTopology(t *testing.T) {
 		}
 		t.Run(name+"-512MiB-native-benchmark", func(t *testing.T) {
 			harness.ParallelWhenEnabled(t)
-			testSmallOSDBlockSize(t, 512<<20, ram, false)
+			testSmallOSDBlockSize(t, smallOSDCase{size: 512 << 20, ram: ram, recovery: !ram})
 		})
 	}
 }

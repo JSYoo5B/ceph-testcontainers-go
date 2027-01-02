@@ -25,7 +25,7 @@ import (
 func testRGWUserPlacementPolicy(t *testing.T, options ...testcontainers.ContainerCustomizer) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
 	defer cancel()
-	cluster, control := harness.NewServiceCluster(t, options...)
+	cluster, control := harness.NewServiceCluster(t, append(options, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)))...)
 	for _, pool := range []string{"tc-user-index", "tc-user-extra", "tc-user-standard", "tc-user-ia"} {
 		if _, err := cluster.CreatePool(ctx, ceph.PoolConfig{Name: pool, Application: "rgw", PGNum: 1}); err != nil {
 			t.Fatal(err)

@@ -25,10 +25,9 @@ import (
 // object readable; new writes are acknowledged after each one. Removing a
 // replaced MON then releases its store, confirmed by volume inspection: MON c
 // added again gets a new volume, and the removed MON a is no longer listed.
-// Before that, replacement on a one-MON cluster is refused without touching
-// the MON, and a
-// cluster without MON volume storage refuses Replace. On the host network the
-// MON address includes its ports, which each replacement must keep.
+// On the host network the MON address includes its ports, which each
+// replacement must keep. TestRefusedMonitorReplacementKeepsTheMonitor in package
+// ceph covers the refusals without a quorum or a MON volume.
 func TestMonitorStoreReplace(t *testing.T) {
 	testgate.Docker(t)
 	for _, mode := range harness.NetworkModes(t, "host", "bridge") {
@@ -47,50 +46,25 @@ func monitorStoreReplace(t *testing.T, host bool) {
 	}
 	t.Cleanup(func() { _ = docker.Close() })
 	image, opts := harness.IntegrationImages(t)
-	run := func(monitors int, volume bool) *ceph.Container {
-		t.Helper()
-		cfg := append(slices.Clone(opts), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithMonitorCount(monitors).WithOSDCount(1).WithPoolDefaults(1, 1)),
-			ceph.WithOSDStorage(ceph.OSDStorage{}.WithStartupBenchmark(ceph.OSDBenchmarkSkip)))
-		if volume {
-			cfg = append(cfg, ceph.WithMonitorStorage(ceph.MonitorStorage{}.WithVolume()))
-		}
-		if host {
-			cfg = append(cfg, ceph.WithHostNetwork())
-		}
-		cluster, err := ceph.Run(ctx, image, cfg...)
-		if cluster != nil {
-			t.Cleanup(func() {
-				cleanup, done := context.WithTimeout(context.Background(), 3*time.Minute)
-				defer done()
-				if err := cluster.Terminate(cleanup); err != nil {
-					t.Error("MON store replace cleanup", err)
-				}
-			})
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		return cluster
+	opts = append(opts, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithMonitorCount(3).WithOSDCount(1).WithPoolDefaults(1, 1)),
+		ceph.WithOSDStorage(ceph.OSDStorage{}.WithStartupBenchmark(ceph.OSDBenchmarkSkip)),
+		ceph.WithMonitorStorage(ceph.MonitorStorage{}.WithVolume()))
+	if host {
+		opts = append(opts, ceph.WithHostNetwork())
 	}
-
-	// A single MON cannot be replaced: no quorum would remain.
-	single := run(1, true)
-	mons, err := single.Monitors(ctx)
-	if err != nil || len(mons) != 1 {
-		t.Fatalf("%d monitors: %v", len(mons), err)
+	cluster, err := ceph.Run(ctx, image, opts...)
+	if cluster != nil {
+		t.Cleanup(func() {
+			cleanup, done := context.WithTimeout(context.Background(), 3*time.Minute)
+			defer done()
+			if err := cluster.Terminate(cleanup); err != nil {
+				t.Error("MON store replace cleanup", err)
+			}
+		})
 	}
-	before := mons[0].GetContainerID()
-	if _, err := mons[0].Replace(ctx); !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "would leave 0 of 1 monitors in quorum") {
-		t.Fatalf("only-MON admission: %v", err)
-	}
-	if state, err := mons[0].State(ctx); err != nil || !state.Running || mons[0].GetContainerID() != before {
-		t.Fatalf("a refused replacement touched the MON: %+v %v", state, err)
-	}
-	if err := single.Terminate(ctx); err != nil {
+	if err != nil {
 		t.Fatal(err)
 	}
-
-	cluster := run(3, true)
 	if _, err := cluster.CreatePool(ctx, ceph.PoolConfig{Name: upgradePool, Application: "rados", Replicas: 1, MinSize: 1, PGNum: 8}); err != nil {
 		t.Fatal(err)
 	}
@@ -188,16 +162,6 @@ func monitorStoreReplace(t *testing.T, host bool) {
 		t.Fatalf("monitors after removing the replaced a: %v %v", monitors, err)
 	}
 	u.step(t, ctx, "removed-and-readded", upgradeCheckpoint{"mon": {release: 2}, "mgr": same["mgr"], "osd": same["osd"]})
-
-	// Keep a quorum available so only storage admission can explain refusal.
-	plain := run(3, false)
-	mons, err = plain.Monitors(ctx)
-	if err != nil || len(mons) != 3 {
-		t.Fatalf("%d monitors: %v", len(mons), err)
-	}
-	if _, err := mons[0].Replace(ctx); !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), "needs MonitorStorage.WithVolume") {
-		t.Fatalf("storage admission: %v", err)
-	}
 }
 
 // Both replacement scenarios leave exactly two MONs. Check their own maps,

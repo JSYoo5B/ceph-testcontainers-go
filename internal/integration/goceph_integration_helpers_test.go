@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -26,45 +25,11 @@ func goCephLinuxClusterPair(t *testing.T, mode, clientImage, goCeph string) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
 	defer cancel()
 	image, imageOpts := harness.IntegrationImages(t)
-	type outcome struct {
-		index   int
-		cluster *ceph.Container
-		err     error
+	imageOpts = append(imageOpts, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(2)), ceph.WithStartupTimeout(5*time.Minute))
+	if mode == "host" {
+		imageOpts = append(imageOpts, ceph.WithHostNetwork())
 	}
-	results := make(chan outcome, 2)
-	for i := range 2 {
-		go func() {
-			opts := append([]testcontainers.ContainerCustomizer(nil), imageOpts...)
-			opts = append(opts, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(2)), ceph.WithStartupTimeout(5*time.Minute))
-			if mode == "host" {
-				opts = append(opts, ceph.WithHostNetwork())
-			}
-			cluster, err := ceph.Run(ctx, image, opts...)
-			results <- outcome{i, cluster, err}
-		}()
-	}
-	clusters := make([]*ceph.Container, 2)
-	var failures []string
-	for range 2 {
-		result := <-results
-		clusters[result.index] = result.cluster
-		if result.cluster != nil {
-			cluster := result.cluster
-			t.Cleanup(func() {
-				cleanupCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-				defer cancel()
-				if err := cluster.Terminate(cleanupCtx); err != nil {
-					t.Errorf("terminate cluster: %v", err)
-				}
-			})
-		}
-		if result.err != nil {
-			failures = append(failures, fmt.Sprintf("cluster %d: %v", result.index, result.err))
-		}
-	}
-	if len(failures) != 0 {
-		t.Fatal(strings.Join(failures, "; "))
-	}
+	clusters := harness.StartClusters(t, ctx, image, 2, imageOpts...)
 	if mode == "bridge" && harness.StaticFacts(clusters[0]).NetworkName == harness.StaticFacts(clusters[1]).NetworkName {
 		t.Fatal("bridge clusters share a network")
 	}
