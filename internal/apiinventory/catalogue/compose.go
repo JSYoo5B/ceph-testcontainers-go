@@ -400,15 +400,15 @@ func Resolve(c Config, opts ResolveOptions, named []string) ([]Resolution, error
 		trio := states[pkg]
 		comp, err := Compose(pkg, trio[0], trio[1], trio[2])
 		if err == nil {
-			err = ProveComposition(pkg, comp, surfaces[pkg])
-		}
-		if err == nil {
 			for _, entry := range surfaces[pkg].Declarations.Entries {
 				if entry.Decision == "proposal" {
 					err = fmt.Errorf("%s: pending proposal %s blocks any approval", pkg, entry.Current)
 					break
 				}
 			}
+		}
+		if err == nil {
+			err = ProveComposition(pkg, comp, surfaces[pkg])
 		}
 		if err != nil {
 			problems = append(problems, err)
