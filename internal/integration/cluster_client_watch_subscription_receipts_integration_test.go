@@ -33,7 +33,7 @@ func TestNativeWatchNotifyAndSubscriptions(t *testing.T) {
 	harness.ParallelWhenEnabled(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
 	defer cancel()
-	cluster, client := harness.NewServiceCluster(t, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)))
+	cluster, client := harness.NewServiceCluster(t, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1).WithManagerCount(2)))
 	const pool = "tc-watch-subs"
 	if _, err := cluster.CreatePool(ctx, ceph.PoolConfig{Name: pool, PGNum: 1, Replicas: 1, MinSize: 1, Application: "rados"}); err != nil {
 		t.Fatal(err)
@@ -127,9 +127,10 @@ func TestNativeWatchNotifyAndSubscriptions(t *testing.T) {
 	// client over its MON session, as the map messages it logged, the MonMap
 	// its MonClient decoded and the MgrMap versions its MgrClient took.
 	type mgrRegistration struct {
-		Epoch uint64   `json:"epoch"`
-		GID   uint64   `json:"gid"`
-		Addrs []string `json:"addrs"`
+		Epoch     uint64   `json:"epoch"`
+		GID       uint64   `json:"gid"`
+		Available bool     `json:"available"`
+		Addrs     []string `json:"addrs"`
 	}
 	var maps struct {
 		Via    string `json:"via"`
@@ -142,22 +143,21 @@ func TestNativeWatchNotifyAndSubscriptions(t *testing.T) {
 			ClientDump    []string `json:"client_dump"`
 		} `json:"monmap"`
 		MgrMap struct {
-			Before    uint64          `json:"before"`
-			Failed    mgrRegistration `json:"failed"`
-			AfterFail struct {
-				Epoch     uint64 `json:"epoch"`
-				ActiveGID uint64 `json:"active_gid"`
-			} `json:"after_fail"`
-			After          mgrRegistration `json:"after"`
-			Messages       [][]any         `json:"mgrmap_messages"`
-			ClientVersions [][]any         `json:"client_versions"`
-			ClientSession  string          `json:"client_session"`
+			Failed         mgrRegistration   `json:"failed"`
+			Observed       []mgrRegistration `json:"observed"`
+			Messages       [][]any           `json:"mgrmap_messages"`
+			ClientVersions [][]any           `json:"client_versions"`
+			ClientSession  string            `json:"client_session"`
 		} `json:"mgrmap"`
 	}
 	if err := json.Unmarshal(subscriptions.Maps, &maps); err != nil {
 		t.Fatalf("map delivery receipt: %v: %s", err, subscriptions.Maps)
 	}
 	mon, mgr := maps.MonMap, maps.MgrMap
+	if len(mgr.Observed) == 0 {
+		t.Fatalf("map delivery receipt without an MGR registration: %s", subscriptions.Maps)
+	}
+	first, after := mgr.Observed[0], mgr.Observed[len(mgr.Observed)-1]
 	// delivered reports whether the client logged an mgrmap message of epoch
 	// from its MON session; taken returns the active MGR that its MgrClient
 	// logged for epoch.
@@ -175,17 +175,17 @@ func TestNativeWatchNotifyAndSubscriptions(t *testing.T) {
 		}
 		return "", false
 	}
-	_, tookFail := taken(mgr.AfterFail.Epoch)
-	active, tookAfter := taken(mgr.After.Epoch)
+	_, tookFirst := taken(first.Epoch)
+	active, tookAfter := taken(after.Epoch)
 	if !strings.HasPrefix(maps.Via, "mon.") || mon.After != mon.Before+1 || len(mon.Messages) == 0 ||
 		!slices.Contains(mon.ClientDecoded, mon.After) || !slices.Contains(mon.ClientDump, fmt.Sprintf("epoch %d", mon.After)) ||
 		!slices.ContainsFunc(mon.ClientDump, func(l string) bool {
 			return strings.HasSuffix(l, "; crush_location {datacenter="+mon.Location+"}")
 		}) ||
-		mgr.AfterFail.Epoch <= mgr.Before || mgr.AfterFail.ActiveGID == mgr.Failed.GID || mgr.After.Epoch < mgr.AfterFail.Epoch ||
-		mgr.After.GID == 0 || mgr.After.GID == mgr.Failed.GID || len(mgr.After.Addrs) == 0 ||
-		!delivered(mgr.AfterFail.Epoch) || !delivered(mgr.After.Epoch) || !tookFail || !tookAfter ||
-		!slices.ContainsFunc(mgr.After.Addrs, func(a string) bool {
+		first.Epoch <= mgr.Failed.Epoch || after.Epoch < first.Epoch ||
+		after.GID == 0 || after.GID == mgr.Failed.GID || !after.Available || len(after.Addrs) == 0 ||
+		!delivered(first.Epoch) || !delivered(after.Epoch) || !tookFirst || !tookAfter ||
+		!slices.ContainsFunc(after.Addrs, func(a string) bool {
 			return strings.Contains(active, a) && strings.Contains(mgr.ClientSession, a)
 		}) ||
 		slices.ContainsFunc(mgr.Failed.Addrs, func(a string) bool { return strings.Contains(active, a) }) {
