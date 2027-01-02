@@ -43,10 +43,12 @@ func addressOfFamily(family ceph.AddressFamily, addr string) bool {
 // joining MONs are covered, and a CephFS MDS. It checks the advertised address
 // of every MON, MGR, OSD and MDS, the sockets that MONs and OSDs listen on, and
 // a client's object I/O.
-func testAddressFamily(t *testing.T, family ceph.AddressFamily, opts ...testcontainers.ContainerCustomizer) {
+func testAddressFamily(t *testing.T, run harness.ClusterRun, family ceph.AddressFamily, opts ...testcontainers.ContainerCustomizer) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
 	defer cancel()
-	cluster, _ := harness.NewServiceCluster(t, append([]testcontainers.ContainerCustomizer{ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1).WithPoolDefaults(1, 1).WithMonitorCount(3)), ceph.WithNetworkConfig(ceph.NetworkConfig{}.WithAddressFamily(family)), cephfs.WithFilesystems(cephfs.Config{Name: "tc-family-fs"})}, opts...)...)
+	image, base := harness.IntegrationImages(t)
+	base = append(base, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1).WithPoolDefaults(1, 1).WithMonitorCount(3)), ceph.WithNetworkConfig(ceph.NetworkConfig{}.WithAddressFamily(family)), cephfs.WithFilesystems(cephfs.Config{Name: "tc-family-fs"}))
+	cluster, _ := harness.NewServiceClusterRun(t, run, image, append(base, opts...)...)
 	if harness.StaticFacts(cluster).AddressFamily != family {
 		t.Fatalf("cluster reports %s", harness.StaticFacts(cluster).AddressFamily)
 	}

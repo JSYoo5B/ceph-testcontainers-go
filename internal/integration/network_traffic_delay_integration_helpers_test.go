@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/preflight"
 	"github.com/JSYoo5B/ceph-testcontainers-go/fault"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusteraccess"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
@@ -212,6 +213,26 @@ func netemHelpers(t *testing.T, ctx context.Context) int {
 	return len(list.Items)
 }
 
+// applyAfterPreflight applies profile to target after the preflight of the
+// capabilities that profile needs, and compares the two.
+func applyAfterPreflight(t *testing.T, ctx context.Context, cluster *ceph.Container, target testcontainers.Container, profile fault.NetworkProfile) (*fault.NetworkProfileLease, error) {
+	t.Helper()
+	capabilities := []preflight.Capability{preflight.CapabilityNetworkNetem}
+	if profile.Rate != 0 {
+		capabilities = append(capabilities, preflight.CapabilityNetworkRate)
+	}
+	if !profile.Reorder.IsZero() || !profile.Duplicate.IsZero() || !profile.Corrupt.IsZero() {
+		capabilities = append(capabilities, preflight.CapabilityNetworkPacketFaults)
+	}
+	if profile.Peer.IsValid() || len(profile.Peers) > 0 {
+		capabilities = append(capabilities, preflight.CapabilityNetworkPeers)
+	}
+	compare := harness.ObservePreflight(t, ctx, preflight.Images{Netem: profile.HelperImage}, capabilities...)
+	lease, err := fault.ApplyNetworkProfile(ctx, cluster, target, profile)
+	compare(err)
+	return lease, err
+}
+
 func runNetworkDelay(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Minute)
 	defer cancel()
@@ -236,7 +257,7 @@ func runNetworkDelay(t *testing.T) {
 		delayExec(t, ctx, client, "sh", "-c", `set -e; rm -f /tmp/delay.stop /tmp/delay.ready; python3 /tmp/delay_held.py "$@" > /tmp/delay.log 2> /tmp/delay.err &`, "sh", delayPool, slow, fast)
 		defer delayExec(t, context.WithoutCancel(ctx), client, "touch", "/tmp/delay.stop")
 		harness.WaitClientFile(t, ctx, client, "/tmp/delay.ready", "/tmp/delay.err")
-		lease, err := fault.ApplyNetworkProfile(ctx, cluster, delayed.Container, request)
+		lease, err := applyAfterPreflight(t, ctx, cluster, delayed.Container, request)
 		defer harness.Restore(t, "the network profile", lease)
 		if err != nil {
 			t.Fatal(err)
@@ -315,7 +336,7 @@ func runNetworkDelay(t *testing.T) {
 		}
 		selective := request
 		selective.Peer = peer
-		lease, err := fault.ApplyNetworkProfile(ctx, cluster, delayed.Container, selective)
+		lease, err := applyAfterPreflight(t, ctx, cluster, delayed.Container, selective)
 		defer harness.Restore(t, "the network profile", lease)
 		if err != nil {
 			t.Fatal(err)

@@ -15,11 +15,12 @@ import (
 
 // testDaemonAddresses checks the advertised names and addresses against the
 // daemon containers and proves them with a client that uses each address.
-func testDaemonAddresses(t *testing.T, opts ...testcontainers.ContainerCustomizer) {
+func testDaemonAddresses(t *testing.T, run harness.ClusterRun, opts ...testcontainers.ContainerCustomizer) {
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Minute)
 	defer cancel()
-	opts = append([]testcontainers.ContainerCustomizer{ceph.WithClusterConfig(ceph.ClusterConfig{}.WithMonitorCount(2).WithManagerCount(2).WithOSDCount(1).WithPoolDefaults(1, 1).WithPools(ceph.PoolConfig{Name: "tc-clean", Application: "rados"}))}, opts...)
-	cluster, client := harness.NewServiceCluster(t, opts...)
+	image, base := harness.IntegrationImages(t)
+	base = append(base, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithMonitorCount(2).WithManagerCount(2).WithOSDCount(1).WithPoolDefaults(1, 1).WithPools(ceph.PoolConfig{Name: "tc-clean", Application: "rados"})))
+	cluster, client := harness.NewServiceClusterRun(t, run, image, append(base, opts...)...)
 	if err := harness.ObserveCluster(cluster).WaitForClean(ctx); err != nil {
 		t.Fatal(err)
 	}

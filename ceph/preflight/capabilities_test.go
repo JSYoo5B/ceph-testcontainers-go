@@ -29,17 +29,23 @@ import (
 // testProbes replays the helper containers and the bridge of one Observe
 // call: each Start takes the next of starts and records its arguments.
 type testProbes struct {
-	starts    []testStart
-	bridge    *testBridge
-	bridgeErr error
-	started   int
-	images    []string
-	options   [][]testcontainers.ContainerCustomizer
+	provideErr error
+	starts     []testStart
+	bridge     *testBridge
+	bridgeErr  error
+	started    int
+	images     []string
+	options    [][]testcontainers.ContainerCustomizer
 }
 
 type testStart struct {
 	ctr *testContainer
 	err error
+}
+
+func (p *testProbes) Provide(_ context.Context, image string) error {
+	p.images = append(p.images, image)
+	return p.provideErr
 }
 
 func (p *testProbes) Start(_ context.Context, image string, opts ...testcontainers.ContainerCustomizer) (probeContainer, error) {
@@ -889,8 +895,8 @@ func TestPullRefusalIsNotAConfigurationRefusal(t *testing.T) {
 			}
 		})
 	}
-	// The block I/O helper keeps its image verdict for an image that is not
-	// found, and leaves a refused pull unknown.
+	// The block I/O check has the same two cases: a refused pull leaves it
+	// unknown, and a refused create makes it unavailable.
 	for name, tc := range map[string]struct {
 		err  error
 		want State
