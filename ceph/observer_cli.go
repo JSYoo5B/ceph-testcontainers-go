@@ -14,6 +14,15 @@ import (
 // selected on each call by cephConn.ceph. The contract is deliberately not
 // given to observations that need the topology lock, a captured control handle
 // with the bootstrap identity, a client container or supervised execution.
+//
+// The reads of the MGR services and the blocklist below, of the configuration
+// in observer_config.go and of the OSD policy in observer_osd.go use the same
+// contract, but their exported methods take the topology lock and the liveness
+// check first; that acquisition stays on the methods. Internal callers that
+// reuse a read (the wait loops and the override families) go through the same
+// functions, so there is one command order for each observation. The reads of
+// the MGR modules, which combine several native replies under their own rule,
+// are in mgr_modules.go.
 
 // cliQuery runs one `ceph` command and returns its standard output. It carries
 // the caller's context for cancellation and returns the original error.
@@ -67,4 +76,20 @@ func readDaemonAddresses(ctx context.Context, run cliQuery) (DaemonAddresses, er
 		return DaemonAddresses{}, err
 	}
 	return result, nil
+}
+
+func readManagerServices(ctx context.Context, run cliQuery) (map[string]string, error) {
+	data, err := run(ctx, "mgr", "services", "--format", "json")
+	if err != nil {
+		return nil, err
+	}
+	return decodeManagerServices(data)
+}
+
+func readBlocklistEntries(ctx context.Context, run cliQuery) ([]BlocklistEntry, error) {
+	data, err := run(ctx, "osd", "blocklist", "ls", "--format", "json")
+	if err != nil {
+		return nil, err
+	}
+	return decodeBlocklistEntries(data)
 }

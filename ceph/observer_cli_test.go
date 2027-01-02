@@ -176,3 +176,81 @@ func TestCLIObservationsRefuseWithoutControlContainer(t *testing.T) {
 		t.Fatalf("DaemonAddresses err = %v", err)
 	}
 }
+
+const (
+	mgrServicesCmd  = "mgr services --format json"
+	blocklistCmd    = "osd blocklist ls --format json"
+	configDumpCmd   = "config dump --format json"
+	osdDumpCmd      = "osd dump --format json"
+	mgrModuleLsCmd  = "mgr module ls --format json"
+	mgrDumpCmd      = "mgr dump --format json"
+	mgrModuleLsBody = `{"enabled_modules":["dashboard"],"always_on_modules":["balancer"],"force_disabled_modules":[],"disabled_modules":[{"name":"zabbix"}]}`
+	mgrDumpBody     = `{"available":true,"modules":["dashboard"],"available_modules":[{"name":"dashboard","can_run":true,"error_string":""},{"name":"balancer","can_run":true,"error_string":""},{"name":"zabbix","can_run":false,"error_string":"missing"}]}`
+)
+
+func TestReadManagerServicesCommandAndDecode(t *testing.T) {
+	cli := &fakeCLI{replies: map[string][]byte{mgrServicesCmd: []byte(`{"prometheus":"http://10.0.0.1:9283/"}`)}}
+	got, err := readManagerServices(context.Background(), cli.run)
+	if err != nil || !reflect.DeepEqual(got, map[string]string{"prometheus": "http://10.0.0.1:9283/"}) {
+		t.Fatalf("services = %v, %v", got, err)
+	}
+	if !reflect.DeepEqual(cli.calls, []string{mgrServicesCmd}) {
+		t.Fatalf("calls = %q", cli.calls)
+	}
+}
+
+func TestReadManagerServicesErrors(t *testing.T) {
+	boom := errors.New("boom")
+	cli := &fakeCLI{errs: map[string]error{mgrServicesCmd: boom}}
+	if got, err := readManagerServices(context.Background(), cli.run); got != nil || err != boom {
+		t.Fatalf("command error = %v, %v", got, err)
+	}
+	for name, reply := range map[string]string{"null": `null`, "malformed": `{`, "empty address": `{"dashboard":""}`, "bad scheme": `{"dashboard":"ftp://h/"}`} {
+		cli := &fakeCLI{replies: map[string][]byte{mgrServicesCmd: []byte(reply)}}
+		if got, err := readManagerServices(context.Background(), cli.run); got != nil || err == nil {
+			t.Fatalf("%s: got %v, %v", name, got, err)
+		}
+	}
+	cli = &fakeCLI{replies: map[string][]byte{mgrServicesCmd: []byte(`{}`)}}
+	if got, err := readManagerServices(context.Background(), cli.run); err != nil || got == nil || len(got) != 0 {
+		t.Fatalf("empty services = %v, %v", got, err)
+	}
+}
+
+func TestReadBlocklistEntriesCommandAndDecode(t *testing.T) {
+	reply := `[{"addr":"10.0.0.2:0/123","until":"2026-01-02T03:04:05.123456+0000"}]
+[{"range":"10.0.1.0/24","until":"2026-01-02T03:04:05.123456+0000"}]`
+	cli := &fakeCLI{replies: map[string][]byte{blocklistCmd: []byte(reply)}}
+	got, err := readBlocklistEntries(context.Background(), cli.run)
+	if err != nil || len(got) != 2 || got[0].Range || !got[1].Range || got[1].Address != "10.0.1.0/24" {
+		t.Fatalf("entries = %+v, %v", got, err)
+	}
+	if !reflect.DeepEqual(cli.calls, []string{blocklistCmd}) {
+		t.Fatalf("calls = %q", cli.calls)
+	}
+}
+
+// Quincy 17.2.0 has no ranges and lists only the array of exact entries.
+func TestReadBlocklistEntriesWithoutRanges(t *testing.T) {
+	reply := `[{"addr":"10.0.0.2:0/123","until":"2026-01-02T03:04:05.123456+0000"}]`
+	cli := &fakeCLI{replies: map[string][]byte{blocklistCmd: []byte(reply)}}
+	got, err := readBlocklistEntries(context.Background(), cli.run)
+	if err != nil || len(got) != 1 || got[0].Range || got[0].Address != "10.0.0.2:0/123" {
+		t.Fatalf("entries = %+v, %v", got, err)
+	}
+}
+
+func TestReadBlocklistEntriesErrors(t *testing.T) {
+	boom := errors.New("boom")
+	cli := &fakeCLI{errs: map[string]error{blocklistCmd: boom}}
+	if got, err := readBlocklistEntries(context.Background(), cli.run); got != nil || err != boom {
+		t.Fatalf("command error = %v, %v", got, err)
+	}
+	// A reply with no array is evidence of nothing.
+	for name, reply := range map[string]string{"empty": ``, "null": `null`, "malformed": `[{`} {
+		cli := &fakeCLI{replies: map[string][]byte{blocklistCmd: []byte(reply)}}
+		if got, err := readBlocklistEntries(context.Background(), cli.run); got != nil || err == nil {
+			t.Fatalf("%s: got %v, %v", name, got, err)
+		}
+	}
+}
