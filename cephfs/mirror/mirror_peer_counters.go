@@ -99,7 +99,7 @@ func (daemon *Daemon) PeerCounters(ctx context.Context, peerID string) (PeerCoun
 		return PeerCounters{}, err
 	}
 	defer daemon.mu.Unlock()
-	if peerID == "" || peerID != m.peer.id || m.peer.pendingImport != nil || !m.pair.identityConfirmed {
+	if peerID == "" || peerID != m.peer.id || m.peer.pendingImport != nil || !m.pair.confirmed() {
 		return PeerCounters{}, cephFSRefusal("CephFS mirror does not own this active peer")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)

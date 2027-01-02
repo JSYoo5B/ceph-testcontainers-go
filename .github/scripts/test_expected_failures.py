@@ -1,7 +1,9 @@
 """The output below is cut from Discovery 53048590792, Squid 19.2.0. Reef 18.2.8
 logged the same lines in Discovery 53069562732, and Quincy 17.2.8 in Discovery
 53107246430. The broker output is cut from Discovery 53125957118,
-Quincy 17.2.3. Quincy 17.2.2 logged the same lines in Discovery 53141809766."""
+Quincy 17.2.3. Quincy 17.2.2 logged the same lines in Discovery 53141809766.
+The gateway crash is cut from Discovery 53107246430, Quincy 17.2.8. Discovery
+52857045401 logged the same lines on that patch."""
 import unittest
 
 import expected_failures as expected
@@ -227,11 +229,106 @@ class KafkaOutageOn1722(KafkaOutage):
     release = "17.2.2"
 
 
+RESTARTED = STARTED.replace("16:02:25", "16:03:01")
+DIRECT = AT % 377 + "kafka-direct: PUT during the outage took 5.386s\n"
+PERSISTENT = AT % 377 + "kafka-persistent: PUT during the outage took 4ms\n"
+PROBE = (AT % 305 + "kafka-persistent: expected 0 queue entries, last count unavailable: probe 1 after 1ms: RGW topic get: "
+         "radosgw-admin may still run in its container: exec radosgw-admin supervisor: the container is not running, or is paused\n")
+CRASH_KAFKA = STARTED + STOPPED + DIRECT + PERSISTENT + RESTARTED + PROBE + STOPPED
+REFUSED_CONNECTION = AT % 318 + 'Post "http://127.0.0.1:32777/": dial tcp 127.0.0.1:32777: connect: connection refused\n'
+CRASH_RABBIT = RABBIT[:RABBIT.index(REFUSAL)] + REFUSED_CONNECTION
+SIGNAL = "             0> 2027-01-01T12:49:23.686+0000 7f509d521640 -1 *** Caught signal (Segmentation fault) **\n"
+THREAD = "         in thread 7f509d521640 thread_name:msgr-worker-1\n"
+FRAMES = ("         1: /lib64/libc.so.6(+0x3e730) [0x7f50a4b5a730]\n"
+          "         2: [0x7f5000000000]\n")
+EXITED = "    services_integration.go:251: container e34d6b9c6967 state: status=exited exit=1 oom=false started=2027-01-01T12:48:30Z\n"
+CRASHED = (EXITED + "    services_integration.go:251: container e34d6b9c6967 log excerpt:\n" + SIGNAL + THREAD + "        \n"
+           "         ceph version 17.2.8 (f817ceb7f187defb1d021d6328fa833eb8e943b3) quincy (stable)\n" + FRAMES
+           + "         NOTE: a copy of the executable, or `objdump -rdS <executable>` is needed to interpret this.\n")
+
+
+def crash_mode(mode="bridge", kafka=CRASH_KAFKA, rabbit=CRASH_RABBIT, rabbit_result="FAIL", cleanup=GATEWAY + CRASHED):
+    return broker_mode(mode, kafka=kafka, rabbit=rabbit, rabbit_result=rabbit_result, cleanup=cleanup)
+
+
+class KafkaRestartCrash(unittest.TestCase):
+    release = "17.2.8"
+    classes = KafkaOutage.classes
+
+    def test_the_crash_is_recognised_on_bridge(self):
+        for network, others in (("bridge", ()), ("", (PASSED["host"],))):
+            with self.subTest(network):
+                self.assertEqual(self.classes(crash_mode(), *others, network=network), {"bridge": "expected failure"})
+                self.assertTrue(expected.explains(self.found))
+                self.assertEqual(self.found[0]["issue"], expected.ISSUES + "2081")
+                self.assertIn("cause is not confirmed", self.found[0]["reason"])
+                for step in ("queue", "direct delivery", "RabbitMQ"):
+                    self.assertIn(step, self.found[0]["unverified"])
+
+    def test_a_pass_is_normal(self):
+        self.assertEqual(self.classes(*PASSED.values(), result="pass"), {})
+        for mode, output in PASSED.items():
+            self.assertEqual(self.classes(output, network=mode, result="pass"), {})
+
+    def test_another_patch_or_network_is_a_failure(self):
+        for release in ("17.2.2", "17.2.7", "17.2.9", "18.2.8"):
+            self.assertEqual(self.classes(crash_mode(), network="bridge", release=release), {})
+        self.assertEqual(self.classes(crash_mode("host"), network="host"), {})
+        self.assertEqual(self.classes(PASSED["bridge"], crash_mode("host")), {})
+
+    def test_the_host_mode_must_pass(self):
+        for host in (crash_mode("host"), broker_mode("host")):
+            self.assertEqual(self.classes(crash_mode(), host), {"bridge": "expected failure", "host": "other failure"})
+            self.assertFalse(expected.explains(self.found))
+        self.assertEqual(self.classes(crash_mode()), {"bridge": "expected failure", "host": "no result"})
+        self.assertFalse(expected.explains(self.found))
+        self.assertEqual(self.classes(PASSED["bridge"], result="pass"), {"host": "no result"})
+
+    def test_another_failure_on_bridge_is_not_waived(self):
+        cleanup = GATEWAY + CRASHED
+        others = {
+            "the outage write timeout": {"kafka": KAFKA, "rabbit": RABBIT, "rabbit_result": "PASS", "cleanup": GATEWAY},
+            "no direct write": {"kafka": CRASH_KAFKA.replace(DIRECT, "")},
+            "no persistent write": {"kafka": CRASH_KAFKA.replace(PERSISTENT, "")},
+            "the broker did not restart": {"kafka": CRASH_KAFKA.replace(RESTARTED, "")},
+            "another container started": {"kafka": CRASH_KAFKA.replace(RESTARTED, RESTARTED.replace("4824", "0000"))},
+            "the queue kept its entry": {"kafka": CRASH_KAFKA.replace("last count unavailable", "last count 1")},
+            "the queue probe timed out": {"kafka": CRASH_KAFKA.replace("the container is not running, or is paused", "context deadline exceeded")},
+            "the event did not arrive": {"kafka": CRASH_KAFKA.replace(PROBE, AT % 288 + "kafka-persistent: missing expected events\n")},
+            "RabbitMQ passed": {"rabbit_result": "PASS"},
+            "RabbitMQ timed out": {"rabbit": CRASH_RABBIT.replace("connect: connection refused", "i/o timeout")},
+            "no RabbitMQ request": {"rabbit": CRASH_RABBIT.replace(REFUSED_CONNECTION, "")},
+            "the gateway kept running": {"cleanup": cleanup.replace("exited exit=1", "running exit=0")},
+            "another exit code": {"cleanup": cleanup.replace("exit=1", "exit=139")},
+            "out of memory": {"cleanup": cleanup.replace("exit=1 oom=false", "exit=1 oom=true")},
+            "no crash in the log": {"cleanup": GATEWAY + EXITED},
+            "an abort": {"cleanup": cleanup.replace("Segmentation fault", "Aborted")},
+            "another thread": {"cleanup": cleanup.replace("msgr-worker-1", "kafka_manager")},
+            "another address": {"cleanup": cleanup.replace("[0x7f5000000000]", "[0x7f5000000010]")},
+            "a longer backtrace": {"cleanup": cleanup.replace(FRAMES, FRAMES + "         3: clone()\n")},
+            "a named frame": {"cleanup": cleanup.replace("2: [", "2: (RGWOp::execute()+0x10) [")},
+            "another container exited before": {"cleanup": EXITED.replace("e34d", "0000") + CRASHED},
+            "another container exited after": {"cleanup": CRASHED + EXITED.replace("e34d", "0000")},
+            "a cleanup error": {"cleanup": cleanup + "    services_integration.go:260: terminate gateway: context deadline exceeded\n"},
+            "a panic": {"cleanup": cleanup + "panic: runtime error\n"},
+        }
+        for what, changes in others.items():
+            with self.subTest(what):
+                changed = crash_mode(**changes)
+                self.assertNotEqual(changed, crash_mode())
+                self.assertEqual(self.classes(changed, network="bridge"), {})
+                self.assertEqual(self.classes(changed, PASSED["host"]), {})
+
+    def test_an_error_outside_the_modes_keeps_the_failure(self):
+        line = "    user_external_services_integration_test.go:20: cleanup: exit 1\n"
+        self.assertEqual(self.classes(crash_mode(), PASSED["host"], after=line), {})
+
+
 class Entries(unittest.TestCase):
     def test_entries_name_tests_that_exist_and_explain_themselves(self):
         found = tests.find_tests()
         for entry in expected.EXPECTED:
-            self.assertEqual(set(entry), {"issue", "releases", "tests", "reason", "unverified", "evidence", "logged"})
+            self.assertEqual(set(entry) - {"intermittent"}, {"issue", "releases", "tests", "reason", "unverified", "evidence", "logged"})
             self.assertLessEqual(set(entry["tests"]), set(found))
             for modes in entry["tests"].values():
                 self.assertLessEqual(set(expected.selected(modes, "")), {"host", "bridge"})

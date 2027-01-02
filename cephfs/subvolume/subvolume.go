@@ -366,13 +366,6 @@ func info(ctx context.Context, fs *fsbase.Core, name, groupName string) (*Metada
 	return (*Metadata)(info), err
 }
 
-func validateVolumeHandle(fs *fsbase.Core, identity *volumeRecord) error {
-	if fs == nil || identity == nil || identity.Core != fs || !identity.Ready {
-		return servicehook.Invalid(errors.New("subvolume or group must be a confirmed resource created by this filesystem"))
-	}
-	return nil
-}
-
 func resizeQuota(size int64) (string, error) {
 	if size < 0 {
 		return "", servicehook.Invalid(errors.New("subvolume quota must not be negative; zero means unlimited"))
@@ -421,8 +414,8 @@ func (group *Group) Resize(ctx context.Context, sizeBytes int64) error {
 // --no_shrink behavior as Group.Resize.
 //
 //purpose:construction,condition
-func (subvolume *Subvolume) Resize(ctx context.Context, sizeBytes int64) error {
-	fs, err := subvolume.filesystem()
+func (volume *Subvolume) Resize(ctx context.Context, sizeBytes int64) error {
+	fs, err := volume.filesystem()
 	if err != nil {
 		return err
 	}
@@ -435,17 +428,17 @@ func (subvolume *Subvolume) Resize(ctx context.Context, sizeBytes int64) error {
 		return err
 	}
 	defer done()
-	if subvolume.identity.Removed {
+	if volume.identity.Removed {
 		return servicehook.Invalid(errors.New("subvolume has been removed"))
 	}
-	info, err := fs.Volumes().SubvolumeInfo(ctx, subvolume.identity.Name, subvolume.identity.Group)
+	info, err := fs.Volumes().SubvolumeInfo(ctx, volume.identity.Name, volume.identity.Group)
 	if err != nil {
 		return err
 	}
-	if err := subvolume.identity.CheckIdentity(fsID, info.Path, info.CreatedAt); err != nil {
+	if err := volume.identity.CheckIdentity(fsID, info.Path, info.CreatedAt); err != nil {
 		return err
 	}
-	args := fsbase.AppendGroup([]string{"fs", "subvolume", "resize", fs.Name(), subvolume.identity.Name, quota}, subvolume.identity.Group)
+	args := fsbase.AppendGroup([]string{"fs", "subvolume", "resize", fs.Name(), volume.identity.Name, quota}, volume.identity.Group)
 	_, err = fs.Cluster().Ceph(ctx, append(args, "--no_shrink")...)
 	return err
 }
@@ -502,8 +495,8 @@ func (group *Group) Remove(ctx context.Context) error {
 // quota overrides first. Its filesystem, groups and pools remain available.
 //
 //purpose:lifetime
-func (subvolume *Subvolume) Remove(ctx context.Context) error {
-	fs, err := subvolume.filesystem()
+func (volume *Subvolume) Remove(ctx context.Context) error {
+	fs, err := volume.filesystem()
 	if err != nil {
 		return err
 	}
@@ -512,7 +505,7 @@ func (subvolume *Subvolume) Remove(ctx context.Context) error {
 		return err
 	}
 	defer done()
-	identity := subvolume.identity
+	identity := volume.identity
 	if identity.retention != nil {
 		return servicehook.Invalid(errors.New("live removal unavailable after snapshot retention attempt"))
 	}

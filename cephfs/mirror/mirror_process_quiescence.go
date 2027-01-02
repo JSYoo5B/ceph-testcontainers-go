@@ -191,8 +191,8 @@ func (b *cephFSBoundOriginalProcess) inspect(ctx context.Context) (cephFSOrigina
 		return result, cephFSObserveGuard("retained original container response is incomplete or substituted")
 	}
 	result.response = i.Container
-	copy := *i.Container.State
-	result.response.State = &copy
+	state := *i.Container.State
+	result.response.State = &state
 	return result, nil
 }
 

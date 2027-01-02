@@ -166,7 +166,7 @@ func RBDDataReadReplies(log []byte, object string, client netip.Addr) ([]RBDRead
 }
 
 // OSDLogBetweenMarkers returns the part of an OSD's debug_ms 1 log between
-// the replies to the first requests for the objects open and close, and the
+// the replies to the first requests for the objects opening and closing, and the
 // address of the client that sent both. A test sends the open marker before
 // and the close marker after the reads it judges. The messenger logs a reply
 // when it queues it for sending, before the client can receive it, and the
@@ -176,13 +176,13 @@ func RBDDataReadReplies(log []byte, object string, client netip.Addr) ([]RBDRead
 // marker before the close marker's reply, whatever PG served it and however
 // late the log reaches its reader. found is false while either reply is
 // missing.
-func OSDLogBetweenMarkers(log []byte, open, close string) (window []byte, client netip.Addr, found bool, err error) {
+func OSDLogBetweenMarkers(log []byte, opening, closing string) (window []byte, client netip.Addr, found bool, err error) {
 	start, end, openClient, closeClient := -1, -1, netip.Addr{}, netip.Addr{}
 	for _, m := range []struct {
 		object string
 		at     *int
 		client *netip.Addr
-	}{{open, &start, &openClient}, {close, &end, &closeClient}} {
+	}{{opening, &start, &openClient}, {closing, &end, &closeClient}} {
 		reply := regexp.MustCompile(` --> (\S+) -- osd_op_reply\(\d+ ` + regexp.QuoteMeta(m.object) + ` \[`)
 		idx := reply.FindSubmatchIndex(log)
 		if idx == nil {
@@ -195,10 +195,10 @@ func OSDLogBetweenMarkers(log []byte, open, close string) (window []byte, client
 		*m.at, *m.client = idx[0], peer.Addr()
 	}
 	if openClient != closeClient {
-		return nil, netip.Addr{}, false, fmt.Errorf("marker %s was sent from %v and marker %s from %v", open, openClient, close, closeClient)
+		return nil, netip.Addr{}, false, fmt.Errorf("marker %s was sent from %v and marker %s from %v", opening, openClient, closing, closeClient)
 	}
 	if end < start {
-		return nil, netip.Addr{}, false, fmt.Errorf("marker %s was answered before marker %s", close, open)
+		return nil, netip.Addr{}, false, fmt.Errorf("marker %s was answered before marker %s", closing, opening)
 	}
 	from := start + bytes.IndexByte(log[start:], '\n') + 1
 	to := bytes.LastIndexByte(log[:end], '\n') + 1

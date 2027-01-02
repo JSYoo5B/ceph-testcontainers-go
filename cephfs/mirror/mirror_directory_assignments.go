@@ -94,7 +94,7 @@ func (mirror *Container) SelectDirectories(ctx context.Context, directories ...s
 		return DirectorySelection{}, err
 	}
 	defer mirror.mu.Unlock()
-	if err := mirror.requireObservedIdentities(); err != nil {
+	if err := mirror.requirePairAndPeer(); err != nil {
 		return DirectorySelection{}, err
 	}
 	for _, path := range paths {
@@ -198,7 +198,7 @@ func (mirror *Container) DirectoryAssignments(ctx context.Context, selection Dir
 		return DirectoryAssignments{}, err
 	}
 	defer mirror.mu.Unlock()
-	if err := mirror.requireObservedIdentities(); err != nil {
+	if err := mirror.requirePairAndPeer(); err != nil {
 		return DirectoryAssignments{}, err
 	}
 	if err := mirror.admitSelection(selection); err != nil {

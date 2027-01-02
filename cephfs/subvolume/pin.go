@@ -8,7 +8,6 @@ import (
 	"math"
 	"path"
 	"strconv"
-	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/fsbase"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/volbase"
@@ -202,7 +201,7 @@ func overridePin(ctx context.Context, fs *fsbase.Core, target pinTarget, setting
 		return change, nil
 	}
 	_, setErr := pinCommand(ctx, fs.Volumes(), target, setting.Type, setting.Value)
-	readCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	readCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), fsbase.ReadbackTimeout)
 	defer stop()
 	current, readErr := readAndCheckPinTarget(readCtx, fs, fsID, target, base, prior.Inode)
 	if readErr == nil && pinValue(current, setting.Type) != change.state.applied {

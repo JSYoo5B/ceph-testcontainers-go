@@ -330,11 +330,12 @@ piece of evidence in the output, and the test may have logged nothing that the
 entry does not know. Every package of the job must also have reported its end.
 A test that runs each network mode as a subtest gets one class for each mode.
 The job passes only if the list explains every mode that failed.
+A failure that occurs only in some runs is marked `intermittent`. Its test may also pass, and Discovery does not report that pass.
 
 | Class | Meaning | Job |
 | --- | --- | --- |
 | `expected failure` (XFAIL) | The documented failure. The summary links the issue and says which later checks of the test did not run. | Passes if nothing else failed |
-| `unexpected pass` (XPASS) | A listed test passed. Review the entry. | Passes, with a warning |
+| `unexpected pass` (XPASS) | A listed test passed, and its failure is not marked `intermittent`. Review the entry. | Passes, with a warning |
 | `other failure`, `no result` | One mode of a listed test failed differently or is missing, while another mode was recognised. | Fails |
 | none | Any other failure, a test that did not finish, a cleanup error or something left behind. | Fails |
 

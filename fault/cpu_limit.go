@@ -466,15 +466,15 @@ func (lease *CPULimitLease) observe(ctx context.Context, docker cpuLimitClient) 
 
 // parseCPUFiles decodes the output of cpuFilesArgv with cpulimit.Parse.
 func parseCPUFiles(data []byte) (cpuMax, CPULimitStatus, error) {
-	max, stat, err := cpulimit.Parse(data)
+	limit, stat, err := cpulimit.Parse(data)
 	if err != nil {
 		return cpuMax{}, CPULimitStatus{}, err
 	}
 	status := CPULimitStatus{
-		Unlimited: max.Unlimited, Quota: time.Duration(max.Quota) * time.Microsecond, Period: time.Duration(max.Period) * time.Microsecond,
+		Unlimited: limit.Unlimited, Quota: time.Duration(limit.Quota) * time.Microsecond, Period: time.Duration(limit.Period) * time.Microsecond,
 		Periods: stat.Periods, ThrottledPeriods: stat.Throttled, ThrottledTime: time.Duration(stat.ThrottledUsec) * time.Microsecond,
 	}
-	return max, status, nil
+	return limit, status, nil
 }
 
 // cpuPlan is what one lease sends and expects to see: the update that

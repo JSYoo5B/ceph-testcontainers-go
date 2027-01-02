@@ -275,8 +275,8 @@ func observeStartupTarget(ctx context.Context, docker startupDocker, unreachable
 		return observed, "create"
 	}
 	if docker == nil {
-		if real, ok := ctr.(*testcontainers.DockerContainer); ok {
-			observed.ContainerID = real.GetContainerID()
+		if created, ok := ctr.(*testcontainers.DockerContainer); ok {
+			observed.ContainerID = created.GetContainerID()
 		}
 		observed.Unavailable = unreachable
 		return observed, ""

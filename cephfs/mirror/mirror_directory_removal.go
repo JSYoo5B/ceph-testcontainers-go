@@ -1,16 +1,13 @@
 package mirror
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/strictjson"
 )
 
 // DirectoryRemoval retains an explicit path removal, its original scope and
@@ -135,7 +132,7 @@ func (mirror *Container) beginDirectoryRemoval(ctx context.Context, directory st
 	if err := mirror.ops.guardAnyPending(); err != nil {
 		return nil, err
 	}
-	if err := mirror.confirmCephFSRefreshHandle(true); err != nil {
+	if err := mirror.requirePairAndPeer(); err != nil {
 		return nil, err
 	}
 	if !mirror.directories.owns(directory) || mirror.directories.generation(directory) == 0 {
@@ -542,10 +539,7 @@ func (r *DirectoryRemoval) releaseCheck() cephFSWitnessCheck {
 			if err != nil {
 				return "unavailable", cephFSObserveQuery("read original CephFS directory release peer stats", err)
 			}
-			if data, err = cephFSPeerStatusDirectories(data, r.scope.peerID); err != nil {
-				return "unavailable", err
-			}
-			present, err := decodeCephFSDirectoryRemovalStats(data, r.directory)
+			present, err := decodeCephFSDirectoryRemovalStats(data, r.scope.peerID, r.directory)
 			if err != nil {
 				return "unavailable", err
 			}
@@ -573,57 +567,29 @@ func (r *DirectoryRemoval) requirePeerCommand(ctx context.Context, daemon *Daemo
 	return "", nil
 }
 
-// Native peer_status is a flat object once cephFSPeerStatusDirectories has
-// read Umbrella's nested shape. Refuse a duplicate key at any depth
-// before map decoding can overwrite one, stream the paths to require each to be
-// canonical, and validate every entry with the existing production replay
-// decoder before treating selected path absence as cycle-unregister evidence.
-// Empty {} requires separate normal peer guards.
-func decodeCephFSDirectoryRemovalStats(data []byte, selected string) (bool, error) {
-	if err := strictjson.Check(data, strictjson.Options{}); errors.Is(err, strictjson.ErrDuplicateKey) {
-		return false, cephFSObserveGuard("CephFS directory release peer stats path identity is ambiguous")
-	} else if errors.Is(err, strictjson.ErrTrailing) {
-		return false, cephFSObserveGuard("decode CephFS directory release peer stats trailing data")
-	} else if err != nil {
+// decodeCephFSDirectoryRemovalStats reports whether one reply of the peer
+// status command still has an entry for the directory selected. An absent entry
+// is the evidence that the daemon unregistered the sync cycle, so the whole
+// reply has to be valid: cephFSPeerStatusDirectories refuses duplicate keys at
+// any depth and trailing data, and here every path must be canonical and every
+// entry must decode. An empty object needs the separate checks of the peer.
+func decodeCephFSDirectoryRemovalStats(data []byte, peerID, selected string) (bool, error) {
+	data, err := cephFSPeerStatusDirectories(data, peerID)
+	if err != nil {
+		return false, err
+	}
+	var entries map[string]json.RawMessage
+	if json.Unmarshal(data, &entries) != nil {
 		return false, cephFSObserveGuard("decode CephFS directory release peer stats object")
 	}
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	token, err := decoder.Token()
-	if err != nil || token != json.Delim('{') {
-		return false, cephFSObserveGuard("decode CephFS directory release peer stats object")
-	}
-	seen := make(map[string]bool)
-	for decoder.More() {
-		token, err := decoder.Token()
-		if err != nil {
-			return false, cephFSObserveGuard("decode CephFS directory release peer stats key")
-		}
-		directory, ok := token.(string)
-		canonical, pathErr := normalizeMirrorDirectory(directory)
-		if !ok || pathErr != nil || canonical != directory || seen[directory] {
+	for directory, entry := range entries {
+		if canonical, err := normalizeMirrorDirectory(directory); err != nil || canonical != directory {
 			return false, cephFSObserveGuard("CephFS directory release peer stats path identity is ambiguous")
 		}
-		seen[directory] = true
-		var value json.RawMessage
-		if decoder.Decode(&value) != nil {
-			return false, cephFSObserveGuard("decode CephFS directory release peer stats value")
-		}
-		entry, err := json.Marshal(map[string]json.RawMessage{directory: value})
-		if err != nil {
-			return false, cephFSObserveGuard("decode CephFS directory release peer stats entry")
-		}
-		_, present, err := decodeCephFSObservedReplay(entry, directory)
-		if err != nil || !present {
+		if _, err := decodeCephFSReplayEntry(entry); err != nil {
 			return false, errors.Join(cephFSObserveGuard("decode CephFS directory release peer stats entry"), err)
 		}
 	}
-	token, err = decoder.Token()
-	if err != nil || token != json.Delim('}') {
-		return false, cephFSObserveGuard("decode CephFS directory release peer stats object end")
-	}
-	var trailing json.RawMessage
-	if decoder.Decode(&trailing) != io.EOF {
-		return false, cephFSObserveGuard("decode CephFS directory release peer stats trailing data")
-	}
-	return seen[selected], nil
+	_, tracked := entries[selected]
+	return tracked, nil
 }
