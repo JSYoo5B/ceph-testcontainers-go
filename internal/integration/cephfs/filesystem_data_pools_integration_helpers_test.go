@@ -164,13 +164,7 @@ func testCephFSDynamicDataPools(t *testing.T, host bool) {
 		t.Fatal("empty candidate pool changed before the owned native replacement", err)
 	}
 	permission, err := override.SetConfig(ctx, cluster, ceph.ConfigSetting{Section: "mon", Name: "mon_allow_pool_delete", Value: "true"})
-	t.Cleanup(func() {
-		cleanup, stop := context.WithTimeout(context.Background(), 20*time.Second)
-		defer stop()
-		if err := permission.Restore(cleanup); err != nil {
-			t.Error(err)
-		}
-	})
+	harness.RestoreOnCleanup(t, "mon_allow_pool_delete", permission)
 	if err != nil {
 		t.Fatal(err)
 	}

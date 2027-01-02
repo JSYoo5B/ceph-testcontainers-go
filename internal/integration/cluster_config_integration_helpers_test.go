@@ -66,7 +66,7 @@ func testConfigurationOverrides(t *testing.T, host bool) {
 		t.Helper()
 		change, err := override.SetConfig(ctx, cluster, setting)
 		if err != nil {
-			_ = change.Restore(context.WithoutCancel(ctx))
+			harness.RestoreOnCleanup(t, setting.Name, change)
 			t.Fatal(err)
 		}
 		return change

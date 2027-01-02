@@ -160,7 +160,7 @@ func heldDelayReads(t *testing.T, ctx context.Context, client testcontainers.Con
 func rootQdisc(t *testing.T, ctx context.Context, image string, target testcontainers.Container, iface string) string {
 	t.Helper()
 	observer := startNetemObserver(t, ctx, image, target, false)
-	defer func() { _ = observer.Terminate(context.WithoutCancel(ctx)) }()
+	defer harness.Terminate(t, "the network observer", observer)
 	var qdiscs []struct {
 		Kind   string `json:"kind"`
 		Handle string `json:"handle"`
@@ -237,9 +237,7 @@ func runNetworkDelay(t *testing.T) {
 		defer delayExec(t, context.WithoutCancel(ctx), client, "touch", "/tmp/delay.stop")
 		harness.WaitClientFile(t, ctx, client, "/tmp/delay.ready", "/tmp/delay.err")
 		lease, err := fault.ApplyNetworkProfile(ctx, cluster, delayed.Container, request)
-		if lease != nil {
-			defer restoreDelayOnExit(t, lease.Restore)
-		}
+		defer harness.Restore(t, "the network profile", lease)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -318,9 +316,7 @@ func runNetworkDelay(t *testing.T) {
 		selective := request
 		selective.Peer = peer
 		lease, err := fault.ApplyNetworkProfile(ctx, cluster, delayed.Container, selective)
-		if lease != nil {
-			defer func() { _ = lease.Restore(context.WithoutCancel(ctx)) }()
-		}
+		defer harness.Restore(t, "the network profile", lease)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -367,9 +363,7 @@ func runNetworkDelay(t *testing.T) {
 		selective := request
 		selective.Peer = netip.MustParseAddr(address)
 		lease, err := fault.ApplyNetworkProfile(ctx, cluster, delayed.Container, selective)
-		if lease != nil {
-			defer func() { _ = lease.Restore(context.WithoutCancel(ctx)) }()
-		}
+		defer harness.Restore(t, "the network profile", lease)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -415,9 +409,7 @@ func runNetworkDelay(t *testing.T) {
 		other := harness.ToolkitContainer(t, cluster)
 		blackhole := fault.NetworkProfile{HelperImage: image, Plane: ceph.PublicNetworkPlane, Peer: netip.MustParseAddr(address), Loss: 100}
 		lease, err := fault.ApplyNetworkProfile(ctx, cluster, delayed.Container, blackhole)
-		if lease != nil {
-			defer func() { _ = lease.Restore(context.WithoutCancel(ctx)) }()
-		}
+		defer harness.Restore(t, "the network profile", lease)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -470,9 +462,7 @@ func runNetworkDelay(t *testing.T) {
 			t.Fatalf("the control container's address %q: %v", address, err)
 		}
 		lease, err := fault.ApplyNetworkProfile(ctx, cluster, delayed.Container, fault.NetworkProfile{HelperImage: image, Plane: ceph.PublicNetworkPlane, Peers: peers, Loss: 100})
-		if lease != nil {
-			defer func() { _ = lease.Restore(context.WithoutCancel(ctx)) }()
-		}
+		defer harness.Restore(t, "the network profile", lease)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -571,9 +561,7 @@ func runNetworkDelay(t *testing.T) {
 		selective.Peer = netip.MustParseAddr(address)
 		for name, delay := range map[string]fault.NetworkProfile{"peer": selective, "interface": request} {
 			lease, err := fault.ApplyNetworkProfile(ctx, cluster, delayed.Container, delay)
-			if lease != nil {
-				defer func() { _ = lease.Restore(context.WithoutCancel(ctx)) }()
-			}
+			defer harness.Restore(t, "the network profile", lease)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -644,9 +632,7 @@ func runNetworkDelay(t *testing.T) {
 	t.Run("external changes", func(t *testing.T) {
 		// A root qdisc that replaced the lease's is refused by Restore.
 		lease, err := fault.ApplyNetworkProfile(ctx, cluster, delayed.Container, request)
-		if lease != nil {
-			defer restoreDelayOnExit(t, lease.Restore)
-		}
+		defer harness.Restore(t, "the network profile", lease)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -673,9 +659,7 @@ func runNetworkDelay(t *testing.T) {
 		}
 		// A removed helper is replaced, and the qdisc it left is removed.
 		lease, err = fault.ApplyNetworkProfile(ctx, cluster, delayed.Container, request)
-		if lease != nil {
-			defer restoreDelayOnExit(t, lease.Restore)
-		}
+		defer harness.Restore(t, "the network profile", lease)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -773,9 +757,7 @@ func runNetworkDelayPeerIPv6(t *testing.T) {
 	peer, control := ipv6(client), ipv6(harness.ToolkitContainer(t, cluster))
 	lease, err := fault.ApplyNetworkProfile(ctx, cluster, delayed.Container, fault.NetworkProfile{HelperImage: image,
 		Plane: ceph.PublicNetworkPlane, Delay: delayAmount, Jitter: delayJitter, Peer: peer})
-	if lease != nil {
-		defer func() { _ = lease.Restore(context.WithoutCancel(ctx)) }()
-	}
+	defer harness.Restore(t, "the network profile", lease)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -857,9 +839,7 @@ func testNetworkDelayMixedPeers(t *testing.T, ctx context.Context, image string,
 	peers := []fault.NetworkPeer{{Addr: client6}, {Addr: control4}}
 	lease, err := fault.ApplyNetworkProfile(ctx, cluster, delayed.Container, fault.NetworkProfile{HelperImage: image,
 		Plane: ceph.PublicNetworkPlane, Delay: delayAmount, Jitter: delayJitter, Peers: peers})
-	if lease != nil {
-		defer func() { _ = lease.Restore(context.WithoutCancel(ctx)) }()
-	}
+	defer harness.Restore(t, "the network profile", lease)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -954,13 +934,4 @@ func timedRead(t *testing.T, ctx context.Context, ctr testcontainers.Container, 
 		t.Fatalf("parse timed read %q: %v", out, err)
 	}
 	return result
-}
-
-func restoreDelayOnExit(t *testing.T, undo func(context.Context) error) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	if err := undo(ctx); err != nil {
-		t.Errorf("cleanup lease: %v", err)
-	}
 }

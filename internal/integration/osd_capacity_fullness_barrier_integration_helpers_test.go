@@ -142,16 +142,6 @@ func testOSDFullnessBarrier(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 22*time.Minute)
 	defer cancel()
 	cluster, client := harness.NewServiceCluster(t)
-	restore := func(name string, fn func(context.Context) error) {
-		t.Helper()
-		t.Cleanup(func() {
-			cleanup, stop := context.WithTimeout(context.Background(), time.Minute)
-			defer stop()
-			if err := fn(cleanup); err != nil {
-				t.Errorf("restore %s: %v", name, err)
-			}
-		})
-	}
 	receipt := &fullnessReceipt{Retry: fullnessRetry, Ratios: ceph.FullRatios{NearFull: .0001, BackfillFull: .0002, Full: .95}}
 	// Registered after the cluster, so that it runs before the cluster is
 	// destroyed and reports a failed run too.
@@ -172,7 +162,7 @@ func testOSDFullnessBarrier(t *testing.T) {
 		{Section: "osd", Name: "osd_pg_log_trim_min", Value: "1"},
 	} {
 		handle, err := override.SetConfig(ctx, cluster, setting)
-		restore(setting.Name, handle.Restore)
+		harness.RestoreOnCleanup(t, setting.Name, handle)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -205,7 +195,7 @@ func testOSDFullnessBarrier(t *testing.T) {
 	t.Logf("OSD_FULLNESS_BARRIER_RUNTIME ceph=%q platform=%q run=%q pg=%s primary=osd.%d replica=osd.%d retry_interval=%s", facts.Release, facts.Platform, facts.Run, pgid, primary, victim.ID, fullnessRetry)
 
 	stopped := false
-	restore("replica", func(cleanup context.Context) error {
+	harness.UndoOnCleanup(t, "restore the replica", func(cleanup context.Context) error {
 		if stopped {
 			stopped = false
 			return victim.Start(cleanup)
@@ -214,7 +204,7 @@ func testOSDFullnessBarrier(t *testing.T) {
 	})
 	captured := secondFaultInstanceOf(t, ctx, victim)
 	noout, err := override.SetOSDFlag(ctx, cluster, ceph.OSDFlagNoOut, true)
-	restore("noout", noout.Restore)
+	harness.RestoreOnCleanup(t, "noout", noout)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -264,7 +254,7 @@ func testOSDFullnessBarrier(t *testing.T) {
 			handle, err := override.SetFullRatios(ctx, cluster, receipt.Ratios)
 			// A failed application may own a partial override: register its
 			// restoration before looking at the error.
-			restore("full ratios "+phase.name, handle.Restore)
+			harness.RestoreOnCleanup(t, "full ratios "+phase.name, handle)
 			if err != nil {
 				t.Fatalf("apply full ratios: %v", err)
 			}
@@ -276,7 +266,7 @@ func testOSDFullnessBarrier(t *testing.T) {
 		haveBase := false
 		if phase.revoke {
 			hold, err = override.SetOSDFlag(ctx, cluster, ceph.OSDFlagNoBackfill, true)
-			restore("nobackfill "+phase.name, hold.Restore)
+			harness.RestoreOnCleanup(t, "nobackfill "+phase.name, hold)
 			if err != nil {
 				t.Fatal(err)
 			}

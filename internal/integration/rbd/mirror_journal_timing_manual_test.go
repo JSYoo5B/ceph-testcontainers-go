@@ -62,6 +62,9 @@ func TestRBDJournalPollingTiming(t *testing.T) {
 			defer func() {
 				cleanup, stop := context.WithTimeout(context.Background(), time.Minute)
 				defer stop()
+				if change == nil {
+					return // The refused change left nothing to restore or to measure.
+				}
 				if err := change.Restore(cleanup); err != nil {
 					t.Error(err)
 				}

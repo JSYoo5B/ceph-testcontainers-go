@@ -72,7 +72,7 @@ func testPostTestDeepScrub(t *testing.T) {
 		var registerErr error
 		final, registerErr = finalize.TerminateOnCleanup(recorder, cluster, finalize.Config{CheckTimeout: 5 * time.Minute})
 		if registerErr != nil {
-			_ = cluster.Terminate(context.WithoutCancel(ctx))
+			harness.TerminateOnCleanup(t, "the cluster", cluster)
 			t.Fatal(registerErr)
 		}
 		t.Cleanup(recorder.finalize)
@@ -112,13 +112,7 @@ func testPostTestDeepScrub(t *testing.T) {
 		pg := snapshot.PGs[0].PGID
 		for _, flag := range []ceph.OSDFlag{ceph.OSDFlagNoScrub, ceph.OSDFlagNoDeepScrub} {
 			handle, err := override.SetOSDFlag(ctx, cluster, flag, true)
-			t.Cleanup(func() {
-				restore, cancel := context.WithTimeout(context.Background(), time.Minute)
-				defer cancel()
-				if err := handle.Restore(restore); err != nil {
-					t.Errorf("restore %s: %v", flag, err)
-				}
-			})
+			harness.RestoreOnCleanup(t, string(flag), handle)
 			if err != nil {
 				t.Fatal(err)
 			}

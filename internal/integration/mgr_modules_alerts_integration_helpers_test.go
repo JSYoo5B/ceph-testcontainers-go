@@ -147,7 +147,9 @@ func testManagerAlertsDelivery(t *testing.T) {
 	set := func(name, value string) *override.ConfigHandle {
 		t.Helper()
 		change, err := override.SetConfig(ctx, cluster, ceph.ConfigSetting{Section: "mgr", Name: "mgr/alerts/" + name, Value: value})
-		restores = append(restores, change.Restore)
+		if change != nil {
+			restores = append(restores, change.Restore)
+		}
 		if err != nil {
 			t.Fatal(name, err)
 		}
@@ -156,7 +158,9 @@ func testManagerAlertsDelivery(t *testing.T) {
 	flag := func() *override.OSDFlagHandle {
 		t.Helper()
 		change, err := override.SetOSDFlag(ctx, cluster, ceph.OSDFlagNoOut, true)
-		restores = append(restores, change.Restore)
+		if change != nil {
+			restores = append(restores, change.Restore)
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -179,7 +183,9 @@ func testManagerAlertsDelivery(t *testing.T) {
 	destinationList := set("smtp_destination", alertList)
 	enabled := time.Now()
 	module, err := override.SetMGRModule(ctx, cluster, "alerts", true)
-	restores = append(restores, module.Restore)
+	if module != nil {
+		restores = append(restores, module.Restore)
+	}
 	if err != nil {
 		t.Fatal("enable alerts", err)
 	}

@@ -417,9 +417,7 @@ func startEncKeeper(t *testing.T, ctx context.Context, keeperImage string) (*enc
 				t.Errorf("block device keeper %s kept: it still holds %+v, unsettled execs %v", keeper.GetContainerID(), e.rec, e.pending)
 				return
 			}
-			if err := keeper.Terminate(context.Background()); err != nil {
-				t.Error("block device keeper cleanup", err)
-			}
+			harness.Terminate(t, "the block device keeper", keeper)
 		})
 	}
 	if err != nil {

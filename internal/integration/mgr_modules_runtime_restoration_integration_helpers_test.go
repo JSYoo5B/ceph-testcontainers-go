@@ -121,13 +121,7 @@ func testMGRRuntimeRestoration(t *testing.T) {
 	apply := func(setting ceph.ConfigSetting) *override.ConfigHandle {
 		t.Helper()
 		change, err := override.SetConfig(ctx, cluster, setting)
-		t.Cleanup(func() {
-			cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), time.Minute)
-			defer cleanupCancel()
-			if err := change.Restore(cleanupCtx); err != nil {
-				t.Errorf("restore %s: %v", setting.Name, err)
-			}
-		})
+		harness.RestoreOnCleanup(t, setting.Name, change)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -210,7 +204,7 @@ func testMGRRuntimeRestoration(t *testing.T) {
 		started := time.Now()
 		module, err := override.SetMGRModule(ctx, cluster, "mirroring", true)
 		if err != nil {
-			_ = module.Restore(context.WithoutCancel(ctx))
+			harness.RestoreOnCleanup(t, "mirroring", module)
 			t.Fatalf("round %d: enable mirroring: %v", round, err)
 		}
 		t.Logf("round %d: enable returned in %v", round, time.Since(started).Round(time.Millisecond))

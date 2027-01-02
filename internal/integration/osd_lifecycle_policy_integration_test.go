@@ -79,11 +79,7 @@ subprocess.run([sys.executable,"-c",sys.argv[1],sys.argv[2]],timeout=30,check=Tr
 				t.Fatal("fresh noout=false state required for the auto-out positive control", err)
 			}
 			interval, err := override.SetConfig(ctx, cluster, ceph.ConfigSetting{Section: "mon", Name: "mon_osd_down_out_interval", Value: "3"})
-			t.Cleanup(func() {
-				if err := interval.Restore(context.Background()); err != nil {
-					t.Errorf("restore down/out interval: %v", err)
-				}
-			})
+			harness.RestoreOnCleanup(t, "down/out interval", interval)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -96,21 +92,13 @@ subprocess.run([sys.executable,"-c",sys.argv[1],sys.argv[2]],timeout=30,check=Tr
 			} {
 				change, err := override.SetConfig(ctx, cluster, setting)
 				controlSettings = append(controlSettings, change)
-				t.Cleanup(func() {
-					if err := change.Restore(context.Background()); err != nil {
-						t.Errorf("restore auto-out control setting: %v", err)
-					}
-				})
+				harness.RestoreOnCleanup(t, "auto-out control setting", change)
 				if err != nil {
 					t.Fatal(err)
 				}
 			}
 			noout, err := override.SetOSDFlag(ctx, cluster, ceph.OSDFlagNoOut, true)
-			t.Cleanup(func() {
-				if err := noout.Restore(context.Background()); err != nil {
-					t.Errorf("restore noout: %v", err)
-				}
-			})
+			harness.RestoreOnCleanup(t, "noout", noout)
 			if err != nil {
 				t.Fatal(err)
 			}

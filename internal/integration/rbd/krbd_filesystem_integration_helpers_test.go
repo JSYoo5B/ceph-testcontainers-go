@@ -902,9 +902,13 @@ func checkFilesystemOwnerLoss(t *testing.T, fresh krbd.Filesystem, opts ...testc
 	helperImage := harness.StaticFacts(cluster).Images.Client
 	m, err := krbd.Run(ctx, helperImage, krbd.WithConfig(fsConfig(cluster, identity, "orphan", fresh)))
 	if m != nil {
-		// The helper is gone below; this releases it if the test fails
-		// before.
-		t.Cleanup(func() { _ = m.Terminate(context.Background()) })
+		t.Cleanup(func() {
+			// checkOrphanMount removes the helper on purpose, and the
+			// fixture can release nothing without it.
+			if m.IsRunning() {
+				harness.Terminate(t, "the mapping", m)
+			}
+		})
 	}
 	if harness.KernelGateUnavailable(err, kernelclient.GateRBDDriver) {
 		t.Skip("the engine kernel has no RBD driver registered:", err)
@@ -1219,9 +1223,13 @@ func testKRBDFilesystemCloneRefusals(t *testing.T, opts ...testcontainers.Contai
 		case <-time.After(time.Minute):
 		}
 		unpause()
-		if m != nil {
-			t.Cleanup(func() { _ = m.Terminate(context.Background()) })
-		}
+		retained := false
+		t.Cleanup(func() {
+			// Terminate keeps reporting the retained image, as checked below.
+			if !retained {
+				harness.Terminate(t, "the mapping", m)
+			}
+		})
 		if m == nil || reserved != "ctg-fs-"+m.RecordID || m.Prepared.ID != "" || !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("Run with a paused cluster returned %v; listed %q, prepared %+v", err, reserved, m)
 		}
@@ -1234,6 +1242,7 @@ func testKRBDFilesystemCloneRefusals(t *testing.T, opts ...testcontainers.Contai
 		if !errors.Is(terminated, kernelclient.ErrUnresolved) || !strings.Contains(terminated.Error(), reserved) {
 			t.Fatalf("Terminate after the lost clone reply returned %v", terminated)
 		}
+		retained = true
 		t.Logf("KRBD_FS_CLONE_RETAINED %v", terminated)
 		if again := m.Terminate(ctx); !errors.Is(again, kernelclient.ErrUnresolved) || again.Error() != terminated.Error() {
 			t.Fatalf("a later Terminate returned %v, not the retained report", again)
@@ -1259,7 +1268,7 @@ func testKRBDFilesystemCloneRefusals(t *testing.T, opts ...testcontainers.Contai
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { _ = m.Terminate(context.Background()) })
+		harness.TerminateOnCleanup(t, "the mapping", m)
 		harness.ExecOutput(t, ctx, admin, "rbd", "snap", "rm", fsPool+"/seed@v2")
 		again, err := run(t, ctx, "child-2", cloneFilesystem("seed", "v2"))
 		check(t, "removed source snapshot", "child-2", again, err, ceph.ErrInvalidRequest)
@@ -1451,9 +1460,7 @@ func stallFormatter(t *testing.T, ctx context.Context, cluster *ceph.Container, 
 	t.Cleanup(func() {
 		cancel()
 		<-run.done
-		if run.fixture != nil {
-			_ = run.fixture.Terminate(context.Background())
-		}
+		harness.Terminate(t, "the mapping", run.fixture)
 	})
 	select {
 	case <-stalled:

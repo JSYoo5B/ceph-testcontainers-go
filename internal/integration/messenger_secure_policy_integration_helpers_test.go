@@ -152,7 +152,7 @@ func testMessengerPolicy(t *testing.T, opts ...testcontainers.ContainerCustomize
 	// Restore brings back the bootstrap policy.
 	overridden, err := override.SetMessengerPolicy(ctx, cluster, ceph.MessengerPolicy{Monitors: modeCRC, OSDs: modeCRC})
 	if err != nil {
-		_ = overridden.Restore(ctx)
+		harness.RestoreOnCleanup(t, "the messenger policy", overridden)
 		t.Fatal(err)
 	}
 	waitEffectiveMode(t, ctx, cluster, "ms_mon_service_mode", "crc", "mon.a")
@@ -176,7 +176,7 @@ func testMessengerPolicy(t *testing.T, opts ...testcontainers.ContainerCustomize
 	// One daemon's own entry takes precedence over its type's policy.
 	single, err := override.SetConfig(ctx, cluster, ceph.ConfigSetting{Section: "osd.0", Name: "ms_service_mode", Value: "crc"})
 	if err != nil {
-		_ = single.Restore(ctx)
+		harness.RestoreOnCleanup(t, "ms_service_mode", single)
 		t.Fatal(err)
 	}
 	waitEffectiveMode(t, ctx, cluster, "ms_service_mode", "crc", "osd.0")
@@ -468,13 +468,7 @@ func testMessengerV2OnlyCRC(t *testing.T) {
 		time.Sleep(200 * time.Millisecond)
 	}
 	overridden, err := override.SetMessengerPolicy(ctx, cluster, ceph.MessengerPolicy{Monitors: modeSecure, Managers: modeSecure})
-	t.Cleanup(func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), time.Minute)
-		defer cancel()
-		if err := overridden.Restore(cleanup); err != nil {
-			t.Error(err)
-		}
-	})
+	harness.RestoreOnCleanup(t, "the messenger policy", overridden)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -495,13 +489,7 @@ func testMessengerV2OnlyCRC(t *testing.T) {
 
 	// MONs that accept CRC with MGRs that accept only secure.
 	mixed, err := override.SetMessengerPolicy(ctx, cluster, ceph.MessengerPolicy{Managers: modeSecure})
-	t.Cleanup(func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), time.Minute)
-		defer cancel()
-		if err := mixed.Restore(cleanup); err != nil {
-			t.Error(err)
-		}
-	})
+	harness.RestoreOnCleanup(t, "the messenger policy", mixed)
 	if err != nil {
 		t.Fatal(err)
 	}

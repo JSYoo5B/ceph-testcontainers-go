@@ -604,7 +604,9 @@ func testOSDBackoffReceipt(t *testing.T) {
 		receipt.Cleanup = append(receipt.Cleanup, what+": "+outcome)
 	}
 	debug, err := override.SetConfig(ctx, cluster, ceph.ConfigSetting{Section: receipt.Target.Primary, Name: "debug_ms", Value: "1"})
-	t.Cleanup(func() { restore("debug_ms of "+receipt.Target.Primary, debug.Restore) })
+	if debug != nil {
+		t.Cleanup(func() { restore("debug_ms of "+receipt.Target.Primary, debug.Restore) })
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -627,7 +629,9 @@ func testOSDBackoffReceipt(t *testing.T) {
 	}
 
 	noout, err := override.SetOSDFlag(ctx, cluster, ceph.OSDFlagNoOut, true)
-	t.Cleanup(func() { restore("noout", noout.Restore) })
+	if noout != nil {
+		t.Cleanup(func() { restore("noout", noout.Restore) })
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -799,7 +803,9 @@ func testOSDObjectBackoffReceipt(t *testing.T) {
 		{Section: receipt.Target.Primary, Name: "osd_backoff_on_degraded", Value: "true"},
 	} {
 		set, err := override.SetConfig(ctx, cluster, setting)
-		t.Cleanup(func() { restore(setting.Name+" of "+receipt.Target.Primary, set.Restore) })
+		if set != nil {
+			t.Cleanup(func() { restore(setting.Name+" of "+receipt.Target.Primary, set.Restore) })
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -969,7 +975,9 @@ func prepareDegradedObject(t *testing.T, ctx context.Context) degradedObject {
 	flags := map[ceph.OSDFlag]*override.OSDFlagHandle{}
 	for _, flag := range []ceph.OSDFlag{ceph.OSDFlagNoOut, ceph.OSDFlagNoRecover, ceph.OSDFlagNoBackfill} {
 		set, err := override.SetOSDFlag(ctx, cluster, flag, true)
-		t.Cleanup(func() { restore(string(flag), set.Restore) })
+		if set != nil {
+			t.Cleanup(func() { restore(string(flag), set.Restore) })
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1036,7 +1044,9 @@ func testOSDUnfoundObject(t *testing.T, outcome string) {
 	a, b := d.replica, d.primary
 	target := backoffTarget{Primary: d.receipt.Replica, PGID: d.receipt.Target.PGID, Object: objectBackoffObject, Op: "read", Scope: "object"}
 	debug, err := override.SetConfig(ctx, cluster, ceph.ConfigSetting{Section: target.Primary, Name: "debug_ms", Value: "1"})
-	t.Cleanup(func() { d.restore("debug_ms", debug.Restore) })
+	if debug != nil {
+		t.Cleanup(func() { d.restore("debug_ms", debug.Restore) })
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

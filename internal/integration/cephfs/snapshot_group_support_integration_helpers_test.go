@@ -119,13 +119,7 @@ func testCephFSGroupSupportAndPendingClone(t *testing.T) {
 	}
 	// The native delay keeps the clone pending.
 	delay, err := override.SetConfig(ctx, cluster, ceph.ConfigSetting{Section: "mgr", Name: "mgr/volumes/snapshot_clone_delay", Value: "20"})
-	t.Cleanup(func() {
-		cleanup, stop := context.WithTimeout(context.Background(), 30*time.Second)
-		defer stop()
-		if err := delay.Restore(cleanup); err != nil {
-			t.Error("restore the clone delay", err)
-		}
-	})
+	harness.RestoreOnCleanup(t, "clone delay", delay)
 	if err != nil {
 		t.Fatal(err)
 	}

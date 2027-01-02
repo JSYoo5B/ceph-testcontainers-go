@@ -78,7 +78,7 @@ func TestOSDOfflineTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = flag.Restore(context.WithoutCancel(ctx)) }()
+	defer harness.Restore(t, "noout", flag)
 
 	if !t.Run("pinned-preflight", func(t *testing.T) {
 		t.Setenv("DOCKER_API_VERSION", "1.44")

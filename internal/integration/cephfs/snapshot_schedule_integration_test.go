@@ -66,13 +66,7 @@ func testSnapshotSchedule(t *testing.T, opts ...testcontainers.ContainerCustomiz
 		t.Fatalf("a minute schedule without allow_m_granularity: %v, %v", lease, err)
 	}
 	granularity, err := override.SetConfig(ctx, cluster, ceph.ConfigSetting{Section: "mgr", Name: "mgr/snap_schedule/allow_m_granularity", Value: "true"})
-	t.Cleanup(func() {
-		cleanup, stop := context.WithTimeout(context.Background(), time.Minute)
-		defer stop()
-		if err := granularity.Restore(cleanup); err != nil {
-			t.Errorf("restore allow_m_granularity: %v", err)
-		}
-	})
+	harness.RestoreOnCleanup(t, "allow_m_granularity", granularity)
 	if err != nil {
 		t.Fatal(err)
 	}

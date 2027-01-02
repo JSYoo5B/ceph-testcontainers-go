@@ -346,13 +346,7 @@ func testOSDRecoveryAndBackfill(t *testing.T, erasure bool) {
 		t.Fatalf("no replica besides primary osd.%d: %+v", primary, clean)
 	}
 	noout, err := override.SetOSDFlag(ctx, cluster, ceph.OSDFlagNoOut, true)
-	t.Cleanup(func() {
-		restoreCtx, stop := context.WithTimeout(context.Background(), time.Minute)
-		defer stop()
-		if err := noout.Restore(restoreCtx); err != nil {
-			t.Errorf("restore noout: %v", err)
-		}
-	})
+	harness.RestoreOnCleanup(t, "noout", noout)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -374,13 +368,7 @@ func testOSDRecoveryAndBackfill(t *testing.T, erasure bool) {
 			// last entry behind the log tail.
 			for name, value := range map[string]string{"osd_min_pg_log_entries": "10", "osd_max_pg_log_entries": "10", "osd_pg_log_trim_min": "1"} {
 				overridden, err := override.SetConfig(ctx, cluster, ceph.ConfigSetting{Section: "osd", Name: name, Value: value})
-				t.Cleanup(func() {
-					restoreCtx, stop := context.WithTimeout(context.Background(), time.Minute)
-					defer stop()
-					if err := overridden.Restore(restoreCtx); err != nil {
-						t.Errorf("restore %s: %v", name, err)
-					}
-				})
+				harness.RestoreOnCleanup(t, name, overridden)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -401,13 +389,7 @@ func testOSDRecoveryAndBackfill(t *testing.T, erasure bool) {
 		recoveryRun(t, ctx, cluster, client, "write", spec)
 		prefixes = append(prefixes, spec)
 		hold, err := override.SetOSDFlag(ctx, cluster, phase.flag, true)
-		t.Cleanup(func() {
-			restoreCtx, stop := context.WithTimeout(context.Background(), time.Minute)
-			defer stop()
-			if err := hold.Restore(restoreCtx); err != nil {
-				t.Errorf("restore %s: %v", phase.flag, err)
-			}
-		})
+		harness.RestoreOnCleanup(t, string(phase.flag), hold)
 		if err != nil {
 			t.Fatal(err)
 		}

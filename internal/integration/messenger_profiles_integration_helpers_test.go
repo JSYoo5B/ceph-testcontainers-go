@@ -771,13 +771,7 @@ func testMessengerClientModeRejection(t *testing.T, monitors, managers []ceph.Me
 	}
 	// Make the MGRs secure, restart both and check that they kept the mode.
 	overridden, err := override.SetMessengerPolicy(ctx, cluster, ceph.MessengerPolicy{Managers: modeSecure})
-	t.Cleanup(func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), time.Minute)
-		defer cancel()
-		if err := overridden.Restore(cleanup); err != nil {
-			t.Error(err)
-		}
-	})
+	harness.RestoreOnCleanup(t, "the messenger policy", overridden)
 	if err != nil {
 		t.Fatal(err)
 	}

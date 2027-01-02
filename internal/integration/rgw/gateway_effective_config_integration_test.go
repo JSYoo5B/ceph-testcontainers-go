@@ -32,13 +32,7 @@ func TestRGWGatewayEffectiveConfig(t *testing.T) {
 			store := func(name, value string) *override.ConfigHandle {
 				t.Helper()
 				change, err := override.SetConfig(ctx, cluster, ceph.ConfigSetting{Section: "client.admin", Name: name, Value: value})
-				t.Cleanup(func() {
-					cleanup, stop := context.WithTimeout(context.Background(), 20*time.Second)
-					defer stop()
-					if err := change.Restore(cleanup); err != nil {
-						t.Error(err)
-					}
-				})
+				harness.RestoreOnCleanup(t, name, change)
 				if err != nil {
 					t.Fatal(err)
 				}

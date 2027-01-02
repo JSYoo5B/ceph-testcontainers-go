@@ -69,13 +69,7 @@ publish(2 + len(chunks), closed=True, **closing)
 func holdOSDFlag(t *testing.T, ctx context.Context, cluster *ceph.Container, flag ceph.OSDFlag) *override.OSDFlagHandle {
 	t.Helper()
 	hold, err := override.SetOSDFlag(ctx, cluster, flag, true)
-	t.Cleanup(func() {
-		restoreCtx, stop := context.WithTimeout(context.Background(), time.Minute)
-		defer stop()
-		if err := hold.Restore(restoreCtx); err != nil {
-			t.Errorf("restore %s: %v", flag, err)
-		}
-	})
+	harness.RestoreOnCleanup(t, string(flag), hold)
 	if err != nil {
 		t.Fatalf("hold %s: %v", flag, err)
 	}

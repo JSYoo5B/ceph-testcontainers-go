@@ -97,9 +97,7 @@ func (r severeRead) complete(t *testing.T, what string, size int, sha256 string)
 func underLimit(f bandwidthFixture, t *testing.T, ctx context.Context, limit fault.NetworkProfile, during func()) (fault.NetworkProfileStatus, fault.NetworkProfileStatus) {
 	t.Helper()
 	lease, err := fault.ApplyNetworkProfile(ctx, f.Cluster, f.Limited.Container, limit)
-	if lease != nil {
-		defer func() { _ = lease.Restore(context.WithoutCancel(ctx)) }()
-	}
+	defer harness.Restore(t, "the network profile", lease)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,9 +225,7 @@ func testNetworkBandwidthSevere(t *testing.T) {
 		loss := fault.NetworkProfile{HelperImage: f.Image, Plane: ceph.PublicNetworkPlane, Loss: configuredLoss,
 			Peers: []fault.NetworkPeer{{Addr: peer}, {Addr: netip.MustParseAddr(control)}}}
 		lease, err := fault.ApplyNetworkProfile(ctx, f.Cluster, f.Limited.Container, loss)
-		if lease != nil {
-			defer func() { _ = lease.Restore(context.WithoutCancel(ctx)) }()
-		}
+		defer harness.Restore(t, "the network profile", lease)
 		if err != nil {
 			t.Fatal(err)
 		}

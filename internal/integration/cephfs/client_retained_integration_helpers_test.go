@@ -1167,13 +1167,7 @@ func runCephFSLateReconnect(t *testing.T) {
 		t.Fatalf("pre-override reconnect control on mds.%s: %s, %v", takeover.Name, ordinary, err)
 	}
 	window, err := override.SetConfig(ctx, cluster, ceph.ConfigSetting{Section: "mds", Name: "mds_reconnect_timeout", Value: "10"})
-	t.Cleanup(func() {
-		restoreCtx, stop := context.WithTimeout(context.Background(), time.Minute)
-		defer stop()
-		if err := window.Restore(restoreCtx); err != nil {
-			t.Errorf("restore mds_reconnect_timeout: %v", err)
-		}
-	})
+	harness.RestoreOnCleanup(t, "mds_reconnect_timeout", window)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2102,13 +2096,7 @@ type cephFSSingleMDS struct {
 func (m *cephFSSingleMDS) pauseJournal(t *testing.T, ctx context.Context) *override.ConfigHandle {
 	t.Helper()
 	pause, err := override.SetConfig(ctx, m.Cluster, ceph.ConfigSetting{Section: "mds", Name: "mds_log_pause", Value: "true"})
-	t.Cleanup(func() {
-		restoreCtx, stop := context.WithTimeout(context.Background(), time.Minute)
-		defer stop()
-		if err := pause.Restore(restoreCtx); err != nil {
-			t.Errorf("restore mds_log_pause: %v", err)
-		}
-	})
+	harness.RestoreOnCleanup(t, "mds_log_pause", pause)
 	if err != nil {
 		t.Fatal(err)
 	}

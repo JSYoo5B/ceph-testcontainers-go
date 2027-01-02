@@ -72,7 +72,7 @@ func testPausedClientOSDMapCatchUp(t *testing.T) {
 			{Section: "osd", Name: "osd_beacon_report_interval", Value: "5"},
 		} {
 			change, err := override.SetConfig(ctx, cluster, setting)
-			t.Cleanup(func() { restorePausedMap(t, setting.Name, change.Restore) })
+			harness.RestoreOnCleanup(t, setting.Name, change)
 			if err != nil {
 				t.Fatal(err)
 			}

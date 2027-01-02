@@ -53,13 +53,7 @@ func enableSnapSchedule(t *testing.T, ctx context.Context, cluster *ceph.Contain
 		return false
 	}
 	module, err := override.SetMGRModule(ctx, cluster, "snap_schedule", true)
-	t.Cleanup(func() {
-		cleanup, stop := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer stop()
-		if err := module.Restore(cleanup); err != nil {
-			t.Errorf("restore snap_schedule: %v", err)
-		}
-	})
+	harness.RestoreOnCleanup(t, "snap_schedule", module)
 	if err != nil {
 		t.Fatal("enable snap_schedule: ", err)
 	}

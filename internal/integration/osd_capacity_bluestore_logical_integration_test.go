@@ -536,12 +536,12 @@ func TestBlueStoreLogicalCapacity(t *testing.T) {
 
 		// Lift the policies; the allocator is the next limit.
 		ratios, err := override.SetFullRatios(ctx, env.cluster, ceph.FullRatios{NearFull: .98, BackfillFull: .99, Full: 1})
-		t.Cleanup(func() { _ = ratios.Restore(context.Background()) })
+		harness.RestoreOnCleanup(t, "full ratios", ratios)
 		if err != nil {
 			t.Fatal(err)
 		}
 		failsafe, err := override.SetConfig(ctx, env.cluster, ceph.ConfigSetting{Section: "osd", Name: "osd_failsafe_full_ratio", Value: "1"})
-		t.Cleanup(func() { _ = failsafe.Restore(context.Background()) })
+		harness.RestoreOnCleanup(t, "osd_failsafe_full_ratio", failsafe)
 		if err != nil {
 			t.Fatal(err)
 		}
