@@ -229,8 +229,12 @@ func TestRoleImageReplacesItsRoleInEitherOrder(t *testing.T) {
 				if images != want {
 					t.Fatalf("effective images = %+v, want %+v", images, want)
 				}
-				if got := (serviceHooks{}).ServiceImage(&Container{settings: *effective}, role); got != "selected-service" {
-					t.Fatalf("ServiceImage(%s) = %q", role, got)
+				c := &Container{settings: *effective}
+				if got := (serviceHooks{}).RGWImage(c); got != want.RGW {
+					t.Fatalf("RGWImage = %q, want %q", got, want.RGW)
+				}
+				if got := (serviceHooks{}).CephFSImage(c); got != want.CephFS {
+					t.Fatalf("CephFSImage = %q, want %q", got, want.CephFS)
 				}
 			})
 		}

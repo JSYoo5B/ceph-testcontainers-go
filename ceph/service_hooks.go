@@ -73,6 +73,9 @@ func (serviceHooks) CLI(c *Container) testcontainers.Container { return c.conn()
 // CephBefore reports whether the recorded Ceph release is older than major.
 func (serviceHooks) CephBefore(c *Container, major int) bool { return c.cephBefore(major) }
 
+// CephFSImage returns the image selected for the cephfs role.
+func (serviceHooks) CephFSImage(c *Container) string { return c.staticFacts().Images.CephFS }
+
 // ClassifyExec classifies a failed Docker exec of a native command.
 func (serviceHooks) ClassifyExec(ctx context.Context, err error) error {
 	return classifyDispatched(ctx, err)
@@ -232,6 +235,9 @@ func (serviceHooks) PoolStates(ctx context.Context, c *Container) ([]PoolState, 
 	return poolCatalog{c.conn()}.states(ctx)
 }
 
+// RGWImage returns the image selected for the rgw role.
+func (serviceHooks) RGWImage(c *Container) string { return c.staticFacts().Images.RGW }
+
 // RemovePool removes the resources of a CreatePool result under the cluster
 // mutex. A pool of the same name that the fixture did not create stays.
 func (serviceHooks) RemovePool(ctx context.Context, c *Container, pool *Pool) error {
@@ -281,24 +287,6 @@ func (serviceHooks) Service(c *Container, name string) testcontainers.Container 
 // ServiceBootstrap returns the Run option that records a service bootstrap.
 func (serviceHooks) ServiceBootstrap(kind string, fallback bool, build func() (serviceBootstrap, error)) Option {
 	return withServiceBootstrap(kind, fallback, build)
-}
-
-// ServiceImage returns the image selected for an image role: client, rbd-aux,
-// essential, rgw or cephfs.
-func (serviceHooks) ServiceImage(c *Container, role string) string {
-	switch role {
-	case "client":
-		return c.staticFacts().Images.Client
-	case "rbd-aux":
-		return c.staticFacts().Images.RBDAux
-	case "essential":
-		return c.staticFacts().Images.Essential
-	case "rgw":
-		return c.staticFacts().Images.RGW
-	case "cephfs":
-		return c.staticFacts().Images.CephFS
-	}
-	return ""
 }
 
 // SettleClient settles the client's identity and refuses a descriptor that is

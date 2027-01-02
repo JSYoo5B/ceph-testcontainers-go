@@ -36,6 +36,7 @@ type hooks interface {
 	BoundedClientCommand(ctx context.Context, c *ceph.Container, limit int, args ...string) ([]byte, error)
 	CLI(c *ceph.Container) testcontainers.Container
 	CephBefore(c *ceph.Container, major int) bool
+	CephFSImage(c *ceph.Container) string
 	ClassifyExec(ctx context.Context, err error) error
 	ClientCommand(ctx context.Context, c *ceph.Container, args ...string) ([]byte, error)
 	ClientConfirmed(client *ceph.ClientConfig, c *ceph.Container) bool
@@ -70,6 +71,7 @@ type hooks interface {
 	PoolPlacementDomains(c *ceph.Container, config ceph.PoolConfig) int
 	PoolPolicyReady(c *ceph.Container) error
 	PoolStates(ctx context.Context, c *ceph.Container) ([]ceph.PoolState, error)
+	RGWImage(c *ceph.Container) string
 	RemovePool(ctx context.Context, c *ceph.Container, pool *ceph.Pool) error
 	Replication(*ceph.Container, *ceph.Container, bool) testcontainers.CustomizeRequestOption
 	ReserveHostPorts(ctx context.Context, c *ceph.Container, count int) ([]int, func(context.Context) error, error)
@@ -78,7 +80,6 @@ type hooks interface {
 	ScriptFile(name string) testcontainers.ContainerFile
 	Service(c *ceph.Container, name string) testcontainers.Container
 	ServiceBootstrap(kind string, fallback bool, build func() (Bootstrap, error)) ceph.Option
-	ServiceImage(c *ceph.Container, role string) string
 	SettleClient(ctx context.Context, c *ceph.Container, client *ceph.ClientConfig) error
 	StartService(ctx context.Context, c *ceph.Container, name, image string, opts ...testcontainers.ContainerCustomizer) (testcontainers.Container, error)
 	StartupContext(ctx context.Context, target string, ctr testcontainers.Container, err error) error
@@ -117,6 +118,9 @@ func CLI(c *ceph.Container) testcontainers.Container { return get().CLI(c) }
 
 // CephBefore reports whether the recorded Ceph release is older than major.
 func CephBefore(c *ceph.Container, major int) bool { return get().CephBefore(c, major) }
+
+// CephFSImage returns the image that the cluster runs its MDS containers from.
+func CephFSImage(c *ceph.Container) string { return get().CephFSImage(c) }
 
 // ClassifyExec classifies a failed Docker exec of a native command as the
 // module's own commands do: matching ctx's error when ctx ended, unclassified
@@ -275,6 +279,9 @@ func PoolStates(ctx context.Context, c *ceph.Container) ([]ceph.PoolState, error
 	return get().PoolStates(ctx, c)
 }
 
+// RGWImage returns the image that the cluster runs its RGW containers from.
+func RGWImage(c *ceph.Container) string { return get().RGWImage(c) }
+
 // RemovePool removes the resources of a CreatePool result under the cluster mutex.
 func RemovePool(ctx context.Context, c *ceph.Container, pool *ceph.Pool) error {
 	return get().RemovePool(ctx, c, pool)
@@ -315,9 +322,6 @@ func ScriptFile(name string) testcontainers.ContainerFile { return get().ScriptF
 // Service returns the named service container the cluster owns, or nil. The
 // caller holds the cluster mutex.
 func Service(c *ceph.Container, name string) testcontainers.Container { return get().Service(c, name) }
-
-// ServiceImage returns the image selected for an image role: rgw or cephfs.
-func ServiceImage(c *ceph.Container, role string) string { return get().ServiceImage(c, role) }
 
 // SettleClient makes sure that no earlier auth command of the module for the
 // client's identity can still change it, and refuses a descriptor whose key
