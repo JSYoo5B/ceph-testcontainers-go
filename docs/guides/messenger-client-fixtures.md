@@ -405,9 +405,9 @@ force, err := override.SetConfig(ctx, cluster, ceph.ConfigSetting{Section: "osd"
 out, err := osd.AdminSocket(ctx, "messenger", "dump", "cluster") // osd is the *ceph.OSDContainer of osd.0
 ```
 
-On Tentacle, `messenger dump <messenger>` names each session's `con_mode`,
-`crypto`, `compression` (`rx`, `tx`) and `rev1`. Squid has no
-`messenger dump`; with `debug_ms = 1` each daemon logs an `s=READY` line with
+`messenger dump <messenger>` names each session's `con_mode`,
+`crypto`, `compression` (`rx`, `tx`) and `rev1`. Squid before 19.2.6 has no such
+command. On every release, with `debug_ms = 1` each daemon logs an `s=READY` line with
 the mode and `crypto` and `comp` handler pointers (`0` means none). The
 accepting side of a lossless session reports the mode as `unknown`; its
 cipher still tells secure from CRC.
@@ -436,9 +436,9 @@ them.
 
 | Recipe | What can be observed |
 | --- | --- |
-| v2-only CephFS cluster | The MDS advertises only v2 in `fs dump` and runs with `ms_bind_msgr1` off. Every READY line of each MON, MGR, OSD and the MDS has `rev1=1`, the MDS's with a MON, a MGR, an OSD and a mounted client among them. On Tentacle every READY connection in `messenger dump` is `rev1` and each listening messenger advertises v2 only. |
-| v2-only RGW cluster | The gateway's container listens on TCP 7480 only (Docker's resolver at 127.0.0.11 aside): radosgw binds no messenger. radosgw's messengers are the ones the MONs' `sessions` report from the gateway's container once `rgw.Run` has returned; the READY lines that the MON, MGR and OSDs logged with those messengers' nonces all have `rev1=1`. Lines of `radosgw-admin`, which creates the S3 user from the same container, are counted apart. On Tentacle radosgw's admin socket reports exactly those nonces, messengers with no listening socket and `rev1` connections to a MON and an OSD. |
-| Client-side socket faults | A libcephfs client sets `ms_inject_socket_failures` to 40 for 2 s while it writes, fsyncs and stats records. The MDS logs reconnects of the one lossless session: the same connection object and cookies, `cs` and `pgs` growing, `in_seq` and `out_seq` never going back. The OSDs log new lossy sessions, each fresh: `cs=0`, `server_cookie=0`, a non-zero `client_cookie`, sequences at 0. The fresh state marks the reset; a lossy session may reuse a `client_cookie` for a new connection to the same peer, so cookie reuse across resets is allowed. On Tentacle the MDS's `messenger dump` shows the same `conn_id` with the last logged `connect_seq`. The MDS session stays `open` and another client reads every acknowledged record. |
+| v2-only CephFS cluster | The MDS advertises only v2 in `fs dump` and runs with `ms_bind_msgr1` off. Every READY line of each MON, MGR, OSD and the MDS has `rev1=1`, the MDS's with a MON, a MGR, an OSD and a mounted client among them. With `messenger dump`, every READY connection is `rev1` and each listening messenger advertises v2 only. |
+| v2-only RGW cluster | The gateway's container listens on TCP 7480 only (Docker's resolver at 127.0.0.11 aside): radosgw binds no messenger. radosgw's messengers are the ones the MONs' `sessions` report from the gateway's container once `rgw.Run` has returned; the READY lines that the MON, MGR and OSDs logged with those messengers' nonces all have `rev1=1`. Lines of `radosgw-admin`, which creates the S3 user from the same container, are counted apart. With `messenger dump`, radosgw's admin socket reports exactly those nonces, messengers with no listening socket and `rev1` connections to a MON and an OSD. |
+| Client-side socket faults | A libcephfs client sets `ms_inject_socket_failures` to 40 for 2 s while it writes, fsyncs and stats records. The MDS logs reconnects of the one lossless session: the same connection object and cookies, `cs` and `pgs` growing, `in_seq` and `out_seq` never going back. The OSDs log new lossy sessions, each fresh: `cs=0`, `server_cookie=0`, a non-zero `client_cookie`, sequences at 0. The fresh state marks the reset; a lossy session may reuse a `client_cookie` for a new connection to the same peer, so cookie reuse across resets is allowed. The MDS's `messenger dump`, where it exists, shows the same `conn_id` with the last logged `connect_seq`. The MDS session stays `open` and another client reads every acknowledged record. |
 
 A consumer reads the lines from the container's own log:
 

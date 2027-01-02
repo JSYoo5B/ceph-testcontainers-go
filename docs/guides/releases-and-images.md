@@ -234,7 +234,7 @@ These affect commands or client libraries you run yourself, not the typed API:
 
 | Topic | Squid behavior |
 | --- | --- |
-| Messenger encryption | There is no `messenger dump` admin command showing per-connection encryption. Check the daemons' `ms_*_mode` settings (for example with `ceph config show`) and, for your own librados or libcephfs clients, the `secure` mode on READY connections in `debug_ms=1` logs. |
+| Messenger encryption | Before 19.2.6 there is no `messenger dump` admin command showing per-connection encryption. On such a patch, check the daemons' `ms_*_mode` settings (for example with `ceph config show`) and, for your own librados or libcephfs clients, the `secure` mode on READY connections in `debug_ms=1` logs. |
 | RGW STS roles | `radosgw-admin role get` for a missing role exits with code 2 and prints one ENOENT line. |
 | Python `rbd` group API | `Group.id()` and `get_snap_info()` do not exist. Read the group ID from the `rbd_group_directory` object and member snapshots from each image's group snapshot namespace. Check that the group exists with `rbd group ls` before calling `list_snaps()`. For a missing group, Squid 19.2.5 returns an empty list, Tentacle 20.2.4 crashes the Python process, and Tentacle 20.2.5 and Umbrella 21.2.0 raise `ObjectNotFound`. |
 | `rbd mirror pool info` | No `mirror_uuid` or `remote_namespace` fields; no `--remote-namespace` option. |

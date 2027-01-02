@@ -343,9 +343,8 @@ a helper applies or restores it.
   A revoked client (`ClientConfig.Revoke`) that authenticated before lost its
   open MON session on Tentacle 20.2.4, while Squid 19.2.5 kept it answering.
   Later patches and Umbrella were not checked.
-- Squid has no `messenger dump` admin command, so encryption of individual
-  connections cannot be inspected there (see
-  `NetworkConfig.WithMessengerMode`).
+- Squid before 19.2.6 has no `messenger dump` admin command, so the encryption of
+  individual connections cannot be inspected there.
 - On official Squid 19.2.6 images, RGW multisite needs [`ceph_bug_79803`](bug-compatibility.md#ceph_bug_79803) to bootstrap a secondary zone and [`ceph_bug_74579`](bug-compatibility.md#ceph_bug_74579) to forward bucket creation.
 - `ClusterFacts.CephVersion` reflects only the first MON's image (essential). Mixing releases across role
   images is not supported.

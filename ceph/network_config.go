@@ -135,8 +135,8 @@ func (n NetworkConfig) WithHostAddress(address string) NetworkConfig {
 // and their ms_mon_ forms to secure, so a CRC-only client is rejected with
 // AUTH_BAD_METHOD rather than timing out. Cephx stays required in every mode.
 // ClusterFacts.MessengerMode reports the selected mode, not live connections;
-// on Tentacle a daemon's messenger dump admin command reports the mode of each
-// connection.
+// a daemon's messenger dump admin command, which Squid has from 19.2.6, reports
+// the mode of each connection.
 //
 //purpose:construction
 func (n NetworkConfig) WithMessengerMode(mode MessengerMode) NetworkConfig {
