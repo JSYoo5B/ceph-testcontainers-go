@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/containerd/errdefs"
+	"github.com/moby/moby/api/types/container"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 )
@@ -112,4 +113,14 @@ func waitDaemonExec(ctx context.Context, docker keyRotationExecClient, execID st
 		case <-time.After(20 * time.Millisecond):
 		}
 	}
+}
+
+// daemonIdentity names the daemon process by its container's ID and start
+// time; the daemon is the container's main process. It is "" when the start
+// time is unknown.
+func daemonIdentity(ctr testcontainers.Container, state *container.State) string {
+	if state == nil || state.StartedAt == "" {
+		return ""
+	}
+	return ctr.GetContainerID() + "@" + state.StartedAt
 }

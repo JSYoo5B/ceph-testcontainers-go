@@ -260,3 +260,12 @@ func cephConnectTimedOut(failure *NativeFailure) bool {
 // dockerExecFailed starts the output of an exec whose program the runtime
 // could not start.
 const dockerExecFailed = "OCI runtime exec failed"
+
+// keyRotationCommandTimeout bounds each native command of a rotation.
+const keyRotationCommandTimeout = time.Minute
+
+// keyRotationCleanupTimeout bounds the rollback of a rotation that failed
+// before the daemon received the new key, and each settling, independently of
+// the caller's context, which may be the reason for the failure. Tests shorten
+// it.
+var keyRotationCleanupTimeout = 30 * time.Second
