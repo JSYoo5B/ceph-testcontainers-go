@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"go/ast"
-	"go/token"
-	"go/types"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -305,29 +303,17 @@ func TestTerminateReleasesDeviceClaimsByContainerEvidence(t *testing.T) {
 	})
 }
 
-// osdDeviceClaimMethods pins the component: the calls each method makes,
-// receiver included, ignoring message construction. None takes a lock or calls
+// osdDeviceClaimMethods pins the component: the functions each
+// method calls. None takes a lock or calls
 // into Container.
 var osdDeviceClaimMethods = map[string][]string{
-	"claim": {"creation.Load()", "device.validate()", "osdDeviceLease.MatchString(lease)", "other.conflict(lease, device)", "device.number()", "s.osds()"},
+	"claim": {"*.MatchString", "*.Load", "*.validate", ".osds", "*.conflict", "*.number"},
 	// exclusionOf is the read-only receipt of the chain-release gate
 	// (osd_device_release_gate.go); its caller table is osdChainReleaseCallers.
-	"exclusionOf": {"s.osds()", "other.conflict(lease, device)"},
-	"osds":        nil,
-	"release":     {"r.creation.CompareAndSwap(false, true)", "delete(s.records, osd)"},
-	"settle":      {"s.osds()", "s.release(id, scanRemoved)"},
-}
-
-// osdDeviceClaimIgnoredCall reports the calls the pin leaves out: error and
-// message construction, the builtins that only measure or grow a local, and the
-// iterator helper of osds.
-func osdDeviceClaimIgnoredCall(call string) bool {
-	for _, prefix := range []string{"errors.", "fmt.", "strings.Join(", "append(", "len(", "slices.Sorted(", "yield("} {
-		if strings.HasPrefix(call, prefix) {
-			return true
-		}
-	}
-	return false
+	"exclusionOf": {".osds", "*.conflict"},
+	"osds":        {"(func value)"},
+	"release":     {"*.CompareAndSwap"},
+	"settle":      {".osds", ".release", "strings.Join"},
 }
 
 // osdDeviceClaimCallers is the production caller table (see stateCaller):
@@ -358,15 +344,9 @@ func isOSDDeviceClaimsReceiver(fn *ast.FuncDecl) bool {
 
 func TestOSDDeviceClaimsMethodsMakeOnlyTheirPinnedCallsAndHaveNoMutex(t *testing.T) {
 	methodAudit{label: "osdDeviceClaims", own: isOSDDeviceClaimsReceiver, methods: osdDeviceClaimMethods,
-		writers: map[string][]string{"records": {"claim", "release"}},
-		render: func(call *ast.CallExpr) string {
-			if text := types.ExprString(call); !osdDeviceClaimIgnoredCall(text) {
-				return text
-			}
-			return ""
-		}}.check(t)
+		writers: map[string][]string{"records": {"claim", "release"}}}.check(t)
 	var problems []string
-	for file, parsed := range parseProductionFiles(t) {
+	for file, parsed := range productionSource(t).files {
 		if file == "osd_device_claims.go" {
 			for _, imp := range parsed.Imports {
 				if imp.Path.Value == `"sync"` {
@@ -418,80 +398,23 @@ func TestOSDDeviceClaimCallersAreTheReleaseHooksAndTheWiringStep(t *testing.T) {
 // drain and purge, the container's termination and the discard of the storage
 // directory, immediately before the handle is forgotten.
 func TestOSDDeviceClaimReleaseOrderAgainstContainerRemoval(t *testing.T) {
-	positions := func(fn *ast.FuncDecl) map[string][]token.Pos {
-		at := map[string][]token.Pos{}
+	requireTerminateOrder(t, "lockTopology", "osdHandles.each", "deviceClaims.release", "osdHandles.forget",
+		"startup.removeLabeledContainers", "deviceClaims.settle", "runDir.release")
+	source := productionSource(t)
+	for key, order := range map[string][]string{
+		"osdFleet.terminateOSDs": {"*.Terminate", ".deviceClaims.release", ".osdHandles.forget"},
+		"Container.removeOSD":    {".lockTopologyStep", "*.checkOSDRemovable", ".native.fence", "*.retireOSD"},
+		"osdFleet.retireOSD":     {".drainAndPurgeOSD", "*.Terminate", ".stores.discard", ".deviceClaims.release", ".osdHandles.forget"},
+	} {
+		file, fn := source.funcDecl(t, key)
+		var calls []string
 		ast.Inspect(fn.Body, func(n ast.Node) bool {
 			if call, ok := n.(*ast.CallExpr); ok {
-				at[types.ExprString(call)] = append(at[types.ExprString(call)], call.Pos())
+				calls = append(calls, source.calledName(file, fn, call))
 			}
 			return true
 		})
-		return at
-	}
-	check := func(label string, at map[string][]token.Pos, order []string) []string {
-		var problems []string
-		for _, name := range order {
-			if len(at[name]) != 1 {
-				problems = append(problems, label+": "+name+" must be called exactly once")
-			}
-		}
-		if len(problems) == 0 {
-			for i := 1; i < len(order); i++ {
-				if at[order[i-1]][0] >= at[order[i]][0] {
-					problems = append(problems, label+": "+order[i-1]+" must come before "+order[i])
-				}
-			}
-		}
-		return problems
-	}
-	var problems []string
-	sawTerminate, sawRemove, sawRetire := false, false, false
-	for _, parsed := range parseProductionFilesWithTerminateSteps(t) {
-		for _, decl := range parsed.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Body == nil {
-				continue
-			}
-			switch {
-			case isContainerTerminate(fn):
-				sawTerminate = true
-				at := positions(fn)
-				problems = append(problems, check("terminate", at, []string{
-					"c.lockTopology(ctx)",
-					"osd.Terminate(ctx, opts...)",
-					"c.fleet.deviceClaims.release(id, osd.Container != nil)",
-					"c.fleet.osdHandles.forget(id)",
-					"c.startup.removeLabeledContainers(ctx, retainedAgents)",
-					"c.fleet.deviceClaims.settle(scanErr == nil && c.startup.ownerID() != \"\")",
-					"c.runDir.release(ctx)",
-				})...)
-			case fn.Name.Name == "removeOSD" && receiverTypeName(fn) == "Container":
-				sawRemove = true
-				at := positions(fn)
-				problems = append(problems, check("removeOSD", at, []string{
-					"c.lockTopologyStep(ctx)",
-					"c.osdFleet().checkOSDRemovable(ctx, osd)",
-					"c.native.fence(ctx, osd.GetContainerID())",
-					"c.osdFleet().retireOSD(ctx, osd)",
-				})...)
-			case fn.Name.Name == "retireOSD" && receiverTypeName(fn) == "osdFleet":
-				sawRetire = true
-				at := positions(fn)
-				problems = append(problems, check("retireOSD", at, []string{
-					"f.drainAndPurgeOSD(ctx, osd)",
-					"osd.Terminate(ctx)",
-					"f.stores.discard(ctx, osd.ID)",
-					"f.deviceClaims.release(osd.ID, osd.Container != nil)",
-					"f.osdHandles.forget(osd.ID)",
-				})...)
-			}
-		}
-	}
-	if !sawTerminate || !sawRemove || !sawRetire {
-		problems = append(problems, "terminate, removeOSD or retireOSD not found")
-	}
-	if len(problems) != 0 {
-		t.Fatalf("device claim release order changed: %v", problems)
+		requireCallOrder(t, key, calls, order...)
 	}
 }
 

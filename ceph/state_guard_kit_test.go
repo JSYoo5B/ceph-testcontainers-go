@@ -3,10 +3,10 @@ package ceph
 import (
 	"fmt"
 	"go/ast"
-	"go/parser"
 	"go/token"
 	"go/types"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -19,8 +19,9 @@ import (
 //	fieldAudit   outside the component's methods, its field is only the
 //	             receiver of one of its methods (or bound by its owner's
 //	             constructor), and the lock-free FactsOf source never reads it
-//	methodAudit  the method set is pinned, each method makes exactly the calls
-//	             listed, and each member is assigned only by its writers
+//	methodAudit  the method set is pinned, each method calls exactly the
+//	             functions listed and operates only on its own lock, and each
+//	             member is assigned only by its writers
 //	callerAudit  every function that uses the component is pinned with the
 //	             methods it calls and how it is guarded by Container.mu
 //	bindingAudit an owner view is built by one literal in its constructor,
@@ -61,7 +62,7 @@ func (a fieldAudit) check(t *testing.T) {
 	t.Helper()
 	var problems []string
 	uses := 0
-	for file, parsed := range parseProductionFiles(t) {
+	for file, parsed := range productionSource(t).files {
 		if a.literalField != "" {
 			ast.Inspect(parsed, func(n ast.Node) bool {
 				lit, ok := n.(*ast.CompositeLit)
@@ -142,11 +143,15 @@ type methodAudit struct {
 	label string
 	// own reports whether fn is one of the component's methods.
 	own func(fn *ast.FuncDecl) bool
-	// methods pins each method's calls, as rendered by render.
+	// methods pins the functions that each method calls, named as
+	// sourcePackage.calledName does. Calls that cannot break a lock rule are
+	// not listed; see harmlessCall.
 	methods map[string][]string
-	// render spells a call, or "" for a call the table ignores; nil spells
-	// its function expression.
-	render func(call *ast.CallExpr) string
+	// lock is the mutex field of the component, the only lock that its methods
+	// may operate on, or "" for a component without one. lockOf replaces it for
+	// single methods; "*" stands for a lock that the method receives.
+	lock   string
+	lockOf map[string]string
 	// writers pins the methods that may assign each member, directly or by
 	// index.
 	writers map[string][]string
@@ -160,13 +165,10 @@ type methodAudit struct {
 
 func (a methodAudit) check(t *testing.T) {
 	t.Helper()
-	render := a.render
-	if render == nil {
-		render = func(call *ast.CallExpr) string { return types.ExprString(call.Fun) }
-	}
+	source := productionSource(t)
 	seen := map[string]bool{}
 	var problems []string
-	for _, parsed := range parseProductionFiles(t) {
+	for _, parsed := range source.files {
 		for _, decl := range parsed.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
 			if !ok || fn.Body == nil || !a.own(fn) {
@@ -179,11 +181,20 @@ func (a methodAudit) check(t *testing.T) {
 				continue
 			}
 			seen[name] = true
+			lock, own := a.lockOf[name]
+			if !own {
+				lock = a.lock
+			}
+			for _, operand := range lockOperands(fn) {
+				if lock == "" || operand != lock {
+					problems = append(problems, name+" operates on the lock "+operand+", its own is "+strconv.Quote(lock))
+				}
+			}
 			var got []string
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
 				switch x := n.(type) {
 				case *ast.CallExpr:
-					if call := render(x); call != "" {
+					if call := source.calledName(parsed, fn, x); !harmlessCall(call) {
 						got = append(got, call)
 					}
 				case *ast.AssignStmt:
@@ -222,6 +233,53 @@ func (a methodAudit) check(t *testing.T) {
 		slices.Sort(problems)
 		t.Fatalf("%s breaks its lock contract: %v", a.label, problems)
 	}
+}
+
+// harmlessCall reports whether a call of the function name cannot break a lock
+// rule, so that the method tables leave it out: builtins, and the packages that
+// only format, join, sort or copy values.
+func harmlessCall(name string) bool {
+	pkg, _, _ := strings.Cut(name, ".")
+	return name == "" || goBuiltins[name] || strings.Contains(name, ".") && slices.Contains([]string{"fmt", "errors", "slices", "maps"}, pkg)
+}
+
+// lockOperands names the lock of every lock operation in fn: a call or a method
+// value of a Lock or Unlock method, and the mutex whose address goes to the
+// contextual lock helpers. A field of the receiver goes by its name, any other
+// lock is "*". A method value of Container's topology lock helpers is "*" too.
+func lockOperands(fn *ast.FuncDecl) []string {
+	operand := func(x ast.Expr) string {
+		if sel, ok := x.(*ast.SelectorExpr); ok {
+			if root, ok := sel.X.(*ast.Ident); ok && root.Name == receiverName(fn) {
+				return sel.Sel.Name
+			}
+		}
+		return "*"
+	}
+	var out []string
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.SelectorExpr:
+			switch x.Sel.Name {
+			case "Lock", "Unlock", "RLock", "RUnlock", "TryLock", "TryRLock":
+				out = append(out, operand(x.X))
+			case "lockTopology", "lockTopologyStep", "lockOperation", "lockedPoll":
+				out = append(out, "*")
+			}
+		case *ast.CallExpr:
+			if name := calleeName(x); name == "LockMutex" || name == "RLockMutex" {
+				for _, arg := range x.Args {
+					if address, ok := arg.(*ast.UnaryExpr); ok && address.Op == token.AND {
+						out = append(out, operand(address.X))
+					} else if id, ok := arg.(*ast.Ident); !ok || id.Name != "ctx" {
+						out = append(out, "*")
+					}
+				}
+			}
+		}
+		return true
+	})
+	return out
 }
 
 // assignedMember is the member an assignment target writes, through a
@@ -302,13 +360,13 @@ func (a callerAudit) check(t *testing.T) {
 	// the same name (methods of different types) are never merged.
 	infos := map[string][]*fnInfo{}
 	var problems []string
-	for _, parsed := range parseProductionFiles(t) {
+	for _, parsed := range productionSource(t).files {
 		for _, decl := range parsed.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
 			if !ok || fn.Body == nil {
 				continue
 			}
-			info := &fnInfo{decl: fn, methods: map[string]bool{}, acquire: osdRegistryAcquirePos(fn), calls: map[string][]token.Pos{}}
+			info := &fnInfo{decl: fn, methods: map[string]bool{}, acquire: topologyAcquirePos(fn), calls: map[string][]token.Pos{}}
 			firstUse := token.NoPos
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
 				call, ok := n.(*ast.CallExpr)
@@ -361,7 +419,7 @@ func (a callerAudit) check(t *testing.T) {
 			}
 		}
 	}
-	docs := guardDocs(t)
+	docs := productionDocs(t)
 	for name, row := range a.callers {
 		decls := infos[name]
 		if len(decls) == 0 {
@@ -421,28 +479,6 @@ func (a callerAudit) check(t *testing.T) {
 	}
 }
 
-// guardDocs maps each production function to its lower-cased,
-// whitespace-normalized doc comment, under its name and, for a method, also
-// under "Type.name". Several declarations of one bare name share its entry.
-func guardDocs(t *testing.T) map[string]string {
-	t.Helper()
-	docs := osdRegistryDocs(t)
-	for file := range parseProductionFiles(t) {
-		parsed, err := parser.ParseFile(token.NewFileSet(), file, nil, parser.ParseComments)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, decl := range parsed.Decls {
-			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Doc != nil {
-				if recv := receiverTypeName(fn); recv != "" {
-					docs[recv+"."+fn.Name.Name] = strings.ToLower(strings.Join(strings.Fields(fn.Doc.Text()), " "))
-				}
-			}
-		}
-	}
-	return docs
-}
-
 // bindingAudit pins how an owner view is built: one literal of typeName, only
 // in its constructor, binding each state in bound exactly once as
 // &c.<field>; with singleReturn the constructor is that one return. When
@@ -463,7 +499,7 @@ func (a bindingAudit) check(t *testing.T) {
 	t.Helper()
 	var problems []string
 	literals := 0
-	for file, parsed := range parseProductionFiles(t) {
+	for file, parsed := range productionSource(t).files {
 		for _, decl := range parsed.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
 			if !ok || fn.Body == nil {

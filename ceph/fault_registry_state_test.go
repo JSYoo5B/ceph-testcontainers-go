@@ -15,20 +15,20 @@ func (r *faultRegistry) holds(kind faultKind, key string) bool {
 	return r.entries[faultID{kind: kind, key: key}] != nil
 }
 
-// faultRegistryMethods pins the faultRegistry component: the calls each
-// method makes. Only undo takes a lock operation, on the sync.Locker it
+// faultRegistryMethods pins the faultRegistry component: the functions
+// each method calls. Only undo takes a lock operation, on the sync.Locker it
 // receives; none reads a Container field or calls into Container.
 var faultRegistryMethods = map[string][]string{
-	"reserve":           {"previous.complete(ctx)", "spec.refuse", "spec.refuse", "spec.refuse", "make"},
-	"settle":            {"delete"},
-	"release":           {"delete"},
+	"reserve":           {"*.refuse", "*.refuse", "*.complete", "*.refuse"},
+	"settle":            nil,
+	"release":           nil,
 	"tracks":            nil,
-	"handles":           {"make"},
-	"openInstanceFault": {"strings.HasSuffix", "entry.complete(ctx)"},
-	"held":              {"append"},
-	"undo":              {"r.held", "mu.Unlock", "entry.undo(ctx)", "mu.Lock", "entry.undo(ctx)", "append", "fmt.Errorf", "make"},
+	"handles":           nil,
+	"openInstanceFault": {"strings.HasSuffix", "*.complete"},
+	"held":              nil,
+	"undo":              {".held", "*.Unlock", "*.undo", "*.Lock", "*.undo"},
 	// The two checks that need only the registry; the caller holds Container.mu.
-	"refuseInstanceFaults": {"r.openInstanceFault", "invalidRequest"},
+	"refuseInstanceFaults": {".openInstanceFault", "invalidRequest"},
 	"poolDeleteOverride":   {"configOverrideKey"},
 }
 
@@ -39,16 +39,6 @@ func faultsUse(sel *ast.SelectorExpr) bool { return sel.Sel.Name == "faults" }
 func faultsUseOf(x ast.Expr) bool {
 	sel, ok := x.(*ast.SelectorExpr)
 	return ok && faultsUse(sel)
-}
-
-// faultCallName renders a call for the pin table; a call whose only argument
-// is ctx is written with it.
-func faultCallName(call *ast.CallExpr) string {
-	name := types.ExprString(call.Fun)
-	if len(call.Args) == 1 && types.ExprString(call.Args[0]) == "ctx" {
-		return name + "(ctx)"
-	}
-	return name
 }
 
 // TestFaultRegistryFieldIsOnlyTouchedByItsMethods guards the ownership
@@ -83,7 +73,7 @@ func TestFaultRegistryFieldIsOnlyTouchedByItsMethods(t *testing.T) {
 // listed, only undo operates on a lock and only through its sync.Locker
 // parameter, and no method names Container, its closed flag or its mutex.
 func TestFaultRegistryMethodsMakeOnlyTheirPinnedCalls(t *testing.T) {
-	methodAudit{label: "faultRegistry", own: isFaultRegistryReceiver, methods: faultRegistryMethods, render: faultCallName,
+	methodAudit{label: "faultRegistry", own: isFaultRegistryReceiver, methods: faultRegistryMethods, lockOf: map[string]string{"undo": "*"},
 		forbidden: []string{"Container"}, forbiddenMembers: []string{"closed", "mu", "controlMu", "configMu"}}.check(t)
 }
 
@@ -133,7 +123,7 @@ func TestFaultRegistryCallersAreAudited(t *testing.T) {
 // handed the address of Container.mu (the one lock it may release around a
 // shaping restore), not some other locker.
 func TestTerminateUndoesFaultsFirstUnderTheClusterMutex(t *testing.T) {
-	for _, parsed := range parseProductionFiles(t) {
+	for _, parsed := range productionSource(t).files {
 		for _, decl := range parsed.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
 			if !ok || fn.Body == nil || !isContainerTerminate(fn) {
@@ -202,7 +192,7 @@ func TestDebugLevelRegistryStaysALeafBehindItsOwnLock(t *testing.T) {
 	var problems []string
 	uses := 0
 	seen := map[string]bool{}
-	for file, parsed := range parseProductionFiles(t) {
+	for file, parsed := range productionSource(t).files {
 		for _, decl := range parsed.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
 			if !ok || fn.Body == nil {

@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"go/ast"
-	"go/token"
-	"go/types"
 	"strings"
 	"testing"
 
@@ -261,27 +259,24 @@ func TestOSDStorageReleaseSemanticsAreIdenticalForMemoryAndVolume(t *testing.T) 
 	}
 }
 
-// osdStorageMethods pins the component: the calls each method makes, receiver
-// included, and whether Container.mu must be held by the caller. No method
+// osdStorageMethods pins the component: the functions each method calls. No method
 // takes a lock or calls into Container, so the component stays below mu.
 var osdStorageMethods = map[string][]string{
-	"memoryStorage": nil,
-	"volumeStorage": nil,
-	"hasVolume":     nil,
-	"beginMemory":   {"newOSDMemoryStorage(size)"},
-	"beginVolume":   {"newOSDVolumeStorage()"},
-	"runOSD":        {"run(ctx, image, opts...)"},
-	"runVolumeHelper": {
-		"run(ctx, image, opts...)",
-	},
-	"launchVolumes": nil,
-	"requireFresh":  {"s.memory.requireFreshOSD(ctx, id)", "s.volume.requireFreshOSD(ctx, id)"},
-	"discard":       {"s.memory.discardOSD(ctx, id)", "s.volume.discardOSD(ctx, id)"},
-	"retainedStore": {"s.volume.retainedStore(ctx, id)"},
-	"releaseMemory": {"s.memory.release(ctx)"},
-	"releaseVolume": {"s.volume.release(ctx)"},
-	"retryMemory":   {"s.releaseMemory(ctx, osdsGone)"},
-	"retryVolume":   {"s.releaseVolume(ctx, osdsGone)"},
+	"memoryStorage":   nil,
+	"volumeStorage":   nil,
+	"hasVolume":       nil,
+	"beginMemory":     {"newOSDMemoryStorage"},
+	"beginVolume":     {"newOSDVolumeStorage"},
+	"runOSD":          {"(func value)"},
+	"runVolumeHelper": {"(func value)"},
+	"launchVolumes":   nil,
+	"requireFresh":    {".memory.requireFreshOSD", ".volume.requireFreshOSD"},
+	"discard":         {".memory.discardOSD", ".volume.discardOSD"},
+	"retainedStore":   {".volume.retainedStore"},
+	"releaseMemory":   {".memory.release"},
+	"releaseVolume":   {".volume.release"},
+	"retryMemory":     {".releaseMemory"},
+	"retryVolume":     {".releaseVolume"},
 }
 
 // osdStorageCallers pins every function outside the component that calls one
@@ -335,7 +330,6 @@ func TestOSDStorageStateFieldsAreOnlyTouchedByItsMethods(t *testing.T) {
 func TestOSDStorageStateMethodsMakeOnlyTheirPinnedCalls(t *testing.T) {
 	writers := []string{"beginMemory", "beginVolume", "releaseMemory", "releaseVolume"}
 	methodAudit{label: "osdStorageState", own: isOSDStorageReceiver, methods: osdStorageMethods,
-		render:  func(call *ast.CallExpr) string { return types.ExprString(call) },
 		writers: map[string][]string{"memory": writers, "volume": writers}}.check(t)
 }
 
@@ -344,7 +338,7 @@ func TestOSDStorageStateMethodsMakeOnlyTheirPinnedCalls(t *testing.T) {
 func TestOSDStorageStateSeamsHaveNoProductionWriter(t *testing.T) {
 	seams := map[string]bool{"runner": true, "volumeDocker": true, "volumeRunner": true}
 	var problems []string
-	for file, parsed := range parseProductionFiles(t) {
+	for file, parsed := range productionSource(t).files {
 		ast.Inspect(parsed, func(n ast.Node) bool {
 			switch x := n.(type) {
 			case *ast.AssignStmt:
@@ -380,53 +374,6 @@ func TestOSDStorageStateCallersHoldTheTopologyLock(t *testing.T) {
 // control container, the labeled-container removal next, and only then the
 // retry of a failed release, memory before volume in both stages.
 func TestTerminateReleasesOSDStorageInItsTwoStagesInOrder(t *testing.T) {
-	order := []string{"lockTopology", "releaseMemory", "releaseVolume", "removeLabeledContainers", "retryMemory", "retryVolume"}
-	for _, parsed := range parseProductionFilesWithTerminateSteps(t) {
-		for _, decl := range parsed.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Body == nil || !isContainerTerminate(fn) {
-				continue
-			}
-			at := map[string][]token.Pos{}
-			var firstManager, controlLock token.Pos
-			ast.Inspect(fn.Body, func(n ast.Node) bool {
-				if call, ok := n.(*ast.CallExpr); ok {
-					if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
-						at[sel.Sel.Name] = append(at[sel.Sel.Name], call.Pos())
-						if firstManager == token.NoPos && types.ExprString(call) == "first.Terminate(ctx, opts...)" {
-							firstManager = call.Pos()
-						}
-						if controlLock == token.NoPos && types.ExprString(call) == "c.Container.Terminate(ctx, opts...)" {
-							controlLock = call.Pos()
-						}
-					}
-				}
-				return true
-			})
-			var problems []string
-			for _, name := range order {
-				if len(at[name]) != 1 {
-					problems = append(problems, name+" must be called exactly once in terminate")
-				}
-			}
-			if len(problems) == 0 {
-				for i := 1; i < len(order); i++ {
-					if at[order[i-1]][0] >= at[order[i]][0] {
-						problems = append(problems, order[i-1]+" must come before "+order[i])
-					}
-				}
-				if firstManager == token.NoPos || at["releaseVolume"][0] >= firstManager || firstManager >= at["removeLabeledContainers"][0] {
-					problems = append(problems, "the first release stage must precede the manager termination, which precedes the labeled-container removal")
-				}
-				if controlLock == token.NoPos || at["releaseVolume"][0] >= controlLock || controlLock >= at["removeLabeledContainers"][0] {
-					problems = append(problems, "the first release stage must precede the monitor termination, which precedes the labeled-container removal")
-				}
-			}
-			if len(problems) != 0 {
-				t.Fatalf("terminate changed the OSD storage release order: %v", problems)
-			}
-			return
-		}
-	}
-	t.Fatal("Container.terminate not found")
+	requireTerminateOrder(t, "lockTopology", "osdHandles.forget", "stores.releaseMemory", "stores.releaseVolume", "roster.clearInitialManager",
+		"first.Terminate", "controlPlane.terminate", "startup.removeLabeledContainers", "stores.retryMemory", "stores.retryVolume")
 }

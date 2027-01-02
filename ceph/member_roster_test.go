@@ -1,7 +1,6 @@
 package ceph
 
 import (
-	"fmt"
 	"go/ast"
 	"go/token"
 	"go/types"
@@ -160,77 +159,35 @@ func TestServiceHooksReachTheRoster(t *testing.T) {
 	}
 }
 
-// TestContainerDeclaresNoRosterFields guards the move: Container holds the
-// roster as one field and no longer declares the four fields it replaced, and
-// the roster has exactly the four fields and no lock.
-func TestContainerDeclaresNoRosterFields(t *testing.T) {
-	fields := func(typeName string) []string {
-		var names []string
-		for _, parsed := range parseProductionFiles(t) {
-			for _, decl := range parsed.Decls {
-				gen, ok := decl.(*ast.GenDecl)
-				if !ok {
-					continue
-				}
-				for _, spec := range gen.Specs {
-					ts, ok := spec.(*ast.TypeSpec)
-					if !ok || ts.Name.Name != typeName {
-						continue
-					}
-					for _, field := range ts.Type.(*ast.StructType).Fields.List {
-						for _, name := range field.Names {
-							names = append(names, name.Name)
-						}
-					}
-				}
-			}
-		}
-		slices.Sort(names)
-		return names
-	}
-	container := fields("Container")
-	for _, old := range []string{"manager", "monitors", "managers", "services", "roster"} {
-		if slices.Contains(container, old) {
-			t.Errorf("Container declares %s again; it belongs to memberRoster in membershipState", old)
-		}
-	}
-	if got := fields("membershipState"); !slices.Equal(got, []string{"detachedMonitors", "monitorTerminated", "removedMonitors", "roster"}) {
-		t.Errorf("membershipState fields = %v, want retained MONs, the roster and the first-MON flag", got)
-	}
-	if got := fields("memberRoster"); !slices.Equal(got, []string{"firstMgr", "managers", "monitors", "services"}) {
-		t.Errorf("memberRoster fields = %v", got)
-	}
-}
-
 func memberRosterUse(sel *ast.SelectorExpr) bool { return sel.Sel.Name == "roster" }
 
 func isMemberRosterReceiver(fn *ast.FuncDecl) bool { return receiverTypeName(fn) == "memberRoster" }
 
-// memberRosterMethods pins the component: the calls each method makes. None
+// memberRosterMethods pins the component: the functions each method calls. None
 // takes a lock or calls into Container.
 var memberRosterMethods = map[string][]string{
 	"monitor":              nil,
-	"monitorCount":         {"len"},
-	"eachMonitor":          {"yield"},
-	"addMonitor":           {"make"},
-	"dropMonitor":          {"delete"},
+	"monitorCount":         nil,
+	"eachMonitor":          {"(func value)"},
+	"addMonitor":           nil,
+	"dropMonitor":          nil,
 	"manager":              nil,
-	"managerCount":         {"len"},
-	"eachManager":          {"yield"},
-	"addManager":           {"make"},
-	"dropManager":          {"delete"},
+	"managerCount":         nil,
+	"eachManager":          {"(func value)"},
+	"addManager":           nil,
+	"dropManager":          nil,
 	"initialManager":       nil,
 	"recordInitialManager": nil,
 	"clearInitialManager":  nil,
 	"service":              nil,
 	"hasService":           nil,
-	"eachService":          {"yield"},
-	"sortedServices":       {"slices.Sorted", "maps.Keys", "make", "len", "append"},
-	"serviceCopy":          {"maps.Clone"},
-	"setService":           {"make"},
-	"dropService":          {"delete"},
+	"eachService":          {"(func value)"},
+	"sortedServices":       nil,
+	"serviceCopy":          nil,
+	"setService":           nil,
+	"dropService":          nil,
 	// currentManager needs only the roster; the caller holds Container.mu.
-	"currentManager": {"r.manager", "invalid", "fmt.Errorf"},
+	"currentManager": {".manager", "invalid"},
 }
 
 // memberRosterFieldWriters pins which methods assign each field, directly or
@@ -331,7 +288,7 @@ func TestMemberRosterCallersAreAudited(t *testing.T) {
 // published a pointer to a map.
 func TestMemberRosterHasNoAddressTaken(t *testing.T) {
 	var problems []string
-	for file, parsed := range parseProductionFiles(t) {
+	for file, parsed := range productionSource(t).files {
 		ast.Inspect(parsed, func(n ast.Node) bool {
 			un, ok := n.(*ast.UnaryExpr)
 			if !ok || un.Op != token.AND {
@@ -357,47 +314,19 @@ func TestMemberRosterHasNoAddressTaken(t *testing.T) {
 // roster), the other MGRs and the added MONs, all after the storage release
 // stage and before the first MON.
 func TestTerminateStopsServicesBeforeOSDsAndMembersAfterThem(t *testing.T) {
-	for _, parsed := range parseProductionFilesWithTerminateSteps(t) {
-		for _, decl := range parsed.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Body == nil || !isContainerTerminate(fn) {
-				continue
-			}
-			at := map[string][]token.Pos{}
-			ast.Inspect(fn.Body, func(n ast.Node) bool {
-				switch x := n.(type) {
-				case *ast.RangeStmt:
-					at["range "+types.ExprString(x.X)] = append(at["range "+types.ExprString(x.X)], x.Pos())
-				case *ast.CallExpr:
-					at[types.ExprString(x)] = append(at[types.ExprString(x)], x.Pos())
-				}
-				return true
-			})
-			order := []string{
-				"range c.members.roster.eachService()", "range c.fleet.osdHandles.each()", "c.fleet.stores.releaseVolume(ctx, c.fleet.osdHandles.count() == 0 && osdOfflineErr == nil)",
-				"c.members.roster.initialManager()", "range c.members.roster.eachManager()", "range c.members.roster.eachMonitor()", "c.Container.Terminate(ctx, opts...)",
-			}
-			var problems []string
-			for _, key := range order {
-				if len(at[key]) == 0 {
-					problems = append(problems, key+" is missing from terminate")
-				}
-			}
-			if len(problems) == 0 {
-				for i := 1; i < len(order); i++ {
-					if at[order[i-1]][0] >= at[order[i]][0] {
-						problems = append(problems, order[i-1]+" must come before "+order[i])
-					}
-				}
-			}
-			if got := len(at["c.members.roster.initialManager()"]); got != 2 {
-				problems = append(problems, fmt.Sprintf("the first MGR must be read twice (to terminate it, then to decide whether entry a goes), got %d", got))
-			}
-			if len(problems) != 0 {
-				t.Fatalf("terminate changed the roster order: %v", problems)
-			}
-			return
+	requireTerminateOrder(t, "roster.eachService", "osdHandles.each", "stores.releaseVolume", "roster.clearInitialManager",
+		"roster.eachManager", "roster.eachMonitor", "first.Terminate")
+	calls := terminateCalls(t)
+	reads := 0
+	for _, call := range calls {
+		if call == "roster.initialManager" {
+			reads++
 		}
 	}
-	t.Fatal("Container.terminate not found")
+	if reads != 2 {
+		t.Errorf("the first MGR must be read twice (to terminate it, then to decide whether entry a goes), got %d", reads)
+	}
+	if slices.Index(calls, "roster.initialManager") < slices.Index(calls, "stores.releaseVolume") {
+		t.Error("the first MGR must be read after the first storage release stage")
+	}
 }

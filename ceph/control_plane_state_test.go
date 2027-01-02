@@ -5,7 +5,6 @@ import (
 	"errors"
 	"go/ast"
 	"go/token"
-	"go/types"
 	"slices"
 	"strings"
 	"sync"
@@ -240,18 +239,18 @@ func TestTestStatePublishesTheControlPlaneLockIdentity(t *testing.T) {
 	}
 }
 
-// controlPlaneMethods pins the component: the calls each method makes. Only
+// controlPlaneMethods pins the component: the functions each method calls. Only
 // its own methods and lock, the startup and removal boundaries and the
 // contextual lock helpers appear. None calls into Container or takes another
 // lock.
 var controlPlaneMethods = map[string][]string{
-	"current":           {"s.mu.RLock()", "s.mu.RUnlock()"},
-	"currentContext":    {"clusterutil.RLockMutex(ctx, &s.mu)", "s.mu.RUnlock()"},
-	"owns":              {"s.currentContext(ctx)", "ctr.GetContainerID()"},
-	"diagnosticHandles": {"diagnosticLock(ctx, s.mu.TryRLock)", "s.mu.RUnlock()"},
-	"ensure":            {"s.current()", "s.terminate(ctx, testcontainers.StopTimeout(terminationStopTimeout))", "testcontainers.StopTimeout(terminationStopTimeout)", `fmt.Errorf("remove incomplete control container: %w", err)`, "start()", "s.publish(ctr, err)"},
-	"publish":           {"s.mu.Lock()", "s.mu.Unlock()"},
-	"terminate":         {"s.mu.Lock()", "s.mu.Unlock()", "ctr.Terminate(ctx, opts...)", "onlyMissingHostResource(err)"},
+	"current":           {".mu.RLock", ".mu.RUnlock"},
+	"currentContext":    {"clusterutil.RLockMutex", ".mu.RUnlock"},
+	"owns":              {".currentContext", "*.GetContainerID"},
+	"diagnosticHandles": {"diagnosticLock", ".mu.RUnlock"},
+	"ensure":            {".current", ".terminate", "testcontainers.StopTimeout", "(func value)", ".publish"},
+	"publish":           {".mu.Lock", ".mu.Unlock"},
+	"terminate":         {".mu.Lock", ".mu.Unlock", "*.Terminate", "onlyMissingHostResource"},
 	"mutex":             nil,
 }
 
@@ -361,7 +360,7 @@ func TestControlPlaneStateFieldIsOnlyTouchedByItsMethods(t *testing.T) {
 // mutex.
 func TestControlPlaneStateMethodsMakeOnlyTheirPinnedCalls(t *testing.T) {
 	methodAudit{label: "controlPlaneState", own: isControlPlaneReceiver, methods: controlPlaneMethods,
-		render:  func(call *ast.CallExpr) string { return types.ExprString(call) },
+		lock:    "mu",
 		writers: map[string][]string{"handle": {"publish", "terminate"}, "pending": {"publish", "terminate"}}, forbidden: []string{"Container", "closed"}}.check(t)
 }
 
@@ -370,10 +369,10 @@ func TestControlPlaneStateMethodsMakeOnlyTheirPinnedCalls(t *testing.T) {
 // UnitSetControlPlane hook (a plain write whose doc names the lock contract).
 func TestControlPlaneStateWritersAreAudited(t *testing.T) {
 	want := map[string]string{"publish": "takes", "terminate": "takes", "UnitSetControlPlane": "hook"}
-	docs := osdRegistryDocs(t)
+	docs := productionDocs(t)
 	got := map[string]bool{}
 	var problems []string
-	for _, parsed := range parseProductionFiles(t) {
+	for _, parsed := range productionSource(t).files {
 		for _, decl := range parsed.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
 			if !ok || fn.Body == nil {
@@ -432,43 +431,5 @@ func TestControlPlaneStateCallersAreAudited(t *testing.T) {
 // topology lock is taken and the first MON is terminated, and before the
 // feature client and the labeled containers.
 func TestTerminateRemovesTheControlPlaneUnderTheTopologyLockBeforeTheFeatureClient(t *testing.T) {
-	for _, parsed := range parseProductionFilesWithTerminateSteps(t) {
-		for _, decl := range parsed.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Body == nil || !isContainerTerminate(fn) {
-				continue
-			}
-			at := map[string][]token.Pos{}
-			ast.Inspect(fn.Body, func(n ast.Node) bool {
-				call, ok := n.(*ast.CallExpr)
-				if !ok {
-					return true
-				}
-				switch s := types.ExprString(call.Fun); s {
-				case "c.lockTopology", "c.controlPlane.terminate", "c.Container.Terminate", "c.toolkit.lock", "c.startup.removeLabeledContainers":
-					at[s] = append(at[s], call.Pos())
-				}
-				return true
-			})
-			order := []string{"c.lockTopology", "c.Container.Terminate", "c.controlPlane.terminate", "c.toolkit.lock", "c.startup.removeLabeledContainers"}
-			var problems []string
-			for _, name := range order {
-				if len(at[name]) != 1 {
-					problems = append(problems, name+" must be called exactly once in terminate")
-				}
-			}
-			if len(problems) == 0 {
-				for i := 1; i < len(order); i++ {
-					if at[order[i-1]][0] >= at[order[i]][0] {
-						problems = append(problems, order[i-1]+" must come before "+order[i])
-					}
-				}
-			}
-			if len(problems) != 0 {
-				t.Fatalf("terminate changed the control-plane removal order: %v", problems)
-			}
-			return
-		}
-	}
-	t.Fatal("Container.terminate not found")
+	requireTerminateOrder(t, "lockTopology", "first.Terminate", "controlPlane.terminate", "toolkit.lock", "startup.removeLabeledContainers")
 }

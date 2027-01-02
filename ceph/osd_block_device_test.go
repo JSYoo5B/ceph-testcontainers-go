@@ -196,7 +196,7 @@ func TestOSDLaunchStartsOneContainerWithTheMappedBlockDevice(t *testing.T) {
 // and the recipe names the type.
 func TestOSDBlockDeviceSeamIsInternalAndLockFree(t *testing.T) {
 	var problems []string
-	for file, parsed := range parseProductionFiles(t) {
+	for file, parsed := range productionSource(t).files {
 		for _, decl := range parsed.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
 			if !ok || fn.Body == nil || fn.Name.Name == "registerBlockDeviceOSD" {
@@ -225,7 +225,7 @@ func TestOSDBlockDeviceSeamIsInternalAndLockFree(t *testing.T) {
 		})
 	}
 	exported := 0
-	for _, decl := range parseProductionFiles(t)["osd_block_device.go"].Decls {
+	for _, decl := range productionSource(t).files["osd_block_device.go"].Decls {
 		if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil && fn.Name.IsExported() {
 			exported++
 		}

@@ -51,7 +51,7 @@ var cephConnMethods = []string{"ceph", "cliContainer", "controlContainer", "supe
 // control plane is still written only by its own methods.
 func TestCephConnReachesTheControlPlaneOnlyThroughItsReaders(t *testing.T) {
 	var methods, problems []string
-	for file, parsed := range parseProductionFiles(t) {
+	for file, parsed := range productionSource(t).files {
 		for _, decl := range parsed.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
 			if !ok || fn.Body == nil || receiverTypeName(fn) != "cephConn" {

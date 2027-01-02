@@ -73,7 +73,7 @@ var strictOwnerStates = map[string]bool{"ledger": true}
 func TestOwnerStatesAreNamedOnlyByTheirConstructors(t *testing.T) {
 	var problems []string
 	named := map[string]int{}
-	for file, parsed := range parseProductionFiles(t) {
+	for file, parsed := range productionSource(t).files {
 		for _, decl := range parsed.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
 			if !ok || fn.Body == nil {

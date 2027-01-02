@@ -454,7 +454,7 @@ func osdChainGateFuncProblems(fn *ast.FuncDecl, judges *int) []string {
 }
 
 func TestOSDChainGateHasOneProductionCallerAndKeepsItsContract(t *testing.T) {
-	if problems := osdChainGateProblems(parseProductionFiles(t)); len(problems) != 0 {
+	if problems := osdChainGateProblems(productionSource(t).files); len(problems) != 0 {
 		t.Fatalf("the OSD chain gate breaks its contract: %v", problems)
 	}
 	if len(osdChainReleaseCallers) != 1 || !osdChainReleaseCallers["judgeDeviceChain"] {

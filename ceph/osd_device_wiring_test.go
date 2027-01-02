@@ -408,7 +408,7 @@ func osdDeviceWiringStepProblems(fn *ast.FuncDecl) []string {
 }
 
 func TestRegisterBlockDeviceOSDHasOneProductionCallerAndKeepsItsContract(t *testing.T) {
-	files := parseProductionFiles(t)
+	files := productionSource(t).files
 	if problems := osdDeviceWiringProblems(files); len(problems) != 0 {
 		t.Fatalf("the OSD device wiring step breaks its contract: %v", problems)
 	}

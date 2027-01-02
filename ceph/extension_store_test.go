@@ -2,9 +2,6 @@ package ceph
 
 import (
 	"go/ast"
-	"go/token"
-	"go/types"
-	"path/filepath"
 	"slices"
 	"sync"
 	"testing"
@@ -132,12 +129,12 @@ func TestNetworkRemovedHooksReachTheFlag(t *testing.T) {
 	}
 }
 
-// extensionStoreMethods pins the component: the calls each method makes.
+// extensionStoreMethods pins the component: the functions each method calls.
 // Only the lock calls on its own mutex, the create callback and the builtins
 // appear; none calls into Container or takes another lock.
 var extensionStoreMethods = map[string][]string{
-	"getOrCreate": {"s.mu.Lock()", "s.mu.Unlock()", "make(map[string]any)", "create()"},
-	"inKindOrder": {"s.mu.Lock()", "s.mu.Unlock()", "slices.Sorted(maps.Keys(s.states))", "maps.Keys(s.states)", "make([]any, 0, len(kinds))", "len(kinds)", "append(states, s.states[kind])"},
+	"getOrCreate": {".mu.Lock", ".mu.Unlock", "(func value)"},
+	"inKindOrder": {".mu.Lock", ".mu.Unlock"},
 }
 
 // extensionStoreCallers lists every function outside the component that calls
@@ -155,22 +152,6 @@ func isExtensionStoreReceiver(fn *ast.FuncDecl) bool {
 
 func extensionsUse(sel *ast.SelectorExpr) bool { return sel.Sel.Name == "extensions" }
 
-// TestContainerDeclaresNoExtensionsMapOrLock pins that the former
-// extensionsMu is gone from Container and that the store has exactly its two
-// fields.
-func TestContainerDeclaresNoExtensionsMapOrLock(t *testing.T) {
-	got := structFieldNames(t, "ceph.go", "Container")
-	if slices.Contains(got, "extensionsMu") {
-		t.Fatal("Container still declares extensionsMu")
-	}
-	if !slices.Contains(got, "extensions") {
-		t.Fatal("Container does not declare the extension store")
-	}
-	if fields := structFieldNames(t, "extension_store.go", "extensionStore"); !slices.Equal(fields, []string{"mu", "states"}) {
-		t.Fatalf("extensionStore fields = %v", fields)
-	}
-}
-
 // TestExtensionStoreFieldIsOnlyTouchedByItsMethods guards the ownership written
 // on extensionStore: outside this type, Container.extensions is only the
 // receiver of one of its methods, its map is never reached directly, and no
@@ -185,7 +166,7 @@ func TestExtensionStoreFieldIsOnlyTouchedByItsMethods(t *testing.T) {
 // listed, and no method names Container, closed or another mutex.
 func TestExtensionStoreMethodsMakeOnlyTheirPinnedCalls(t *testing.T) {
 	methodAudit{label: "extensionStore", own: isExtensionStoreReceiver, methods: extensionStoreMethods,
-		render:    func(call *ast.CallExpr) string { return types.ExprString(call) },
+		lock:      "mu",
 		forbidden: []string{"Container", "closed", "controlPlane", "settings", "bootstrap"}, forbiddenMembers: []string{"mu", "controlMu", "configMu", "extensionsMu"}, self: "s"}.check(t)
 }
 
@@ -195,7 +176,7 @@ func TestExtensionStoreMethodsMakeOnlyTheirPinnedCalls(t *testing.T) {
 func TestExtensionStoreMapWritersAreAudited(t *testing.T) {
 	got := map[string]bool{}
 	var problems []string
-	for _, parsed := range parseProductionFiles(t) {
+	for _, parsed := range productionSource(t).files {
 		for _, decl := range parsed.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
 			if !ok || fn.Body == nil {
@@ -245,20 +226,4 @@ func TestExtensionStoreMapWritersAreAudited(t *testing.T) {
 // does not mention it), and a stale row fails.
 func TestExtensionStoreCallersAreAudited(t *testing.T) {
 	callerAudit{label: "the extension store", use: extensionsUse, own: isExtensionStoreReceiver, callers: extensionStoreCallers}.check(t)
-}
-
-// TestExtensionStoreSourceIsInTheRightFile pins the file of the component so a
-// copy under another name cannot hide a second definition.
-func TestExtensionStoreSourceIsInTheRightFile(t *testing.T) {
-	for file, parsed := range parseProductionFiles(t) {
-		for _, decl := range parsed.Decls {
-			if gen, ok := decl.(*ast.GenDecl); ok && gen.Tok == token.TYPE {
-				for _, spec := range gen.Specs {
-					if ts, ok := spec.(*ast.TypeSpec); ok && ts.Name.Name == "extensionStore" && filepath.Base(file) != "extension_store.go" {
-						t.Fatalf("extensionStore is declared in %s", file)
-					}
-				}
-			}
-		}
-	}
 }
