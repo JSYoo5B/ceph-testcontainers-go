@@ -124,7 +124,9 @@ class Parse(unittest.TestCase):
     def test_words_and_releases_make_items(self):
         self.assertEqual(ci.parse("text\n/ci run rgw TestA* on 18.2.8 19.2.8\n"), [("run", [
             "rgw on 18.2.8", "rgw on 19.2.8", "TestA* on 18.2.8", "TestA* on 19.2.8"])])
-        self.assertEqual(ci.parse("/ci require rgw on all"), [("require", ["rgw on " + r for r in ci.tests.RELEASES])])
+        self.assertEqual(ci.parse("/ci require rgw on all"), [("require", [
+            "rgw on " + r for r in (*ci.tests.RELEASES, *ci.tests.release_pairs())])])
+        self.assertEqual(ci.parse("/ci run TestA on 19.2.8+20.2.6"), [("run", ["TestA on 19.2.8+20.2.6"])])
         self.assertEqual(ci.parse("/ci retry"), [("retry", [])])
 
     def test_other_text_is_no_command(self):
@@ -434,6 +436,58 @@ class FixedImage(Case):
                     ci.finish(7, self.github.sha, json.loads(self.outputs["statuses"]))
                     self.assertEqual({self.github.state(status) for status in statuses}, {want})
                     self.assertEqual(self.github.state(), want)
+
+
+class TwoReleases(Case):
+    """Tests that run an older and a newer release together."""
+
+    name = "TestRGWRateLimitGatewayRelease"
+
+    def jobs(self):
+        return json.loads(self.outputs.get("jobs", "[]"))
+
+    def test_a_pair_runs_its_tests_and_reports_under_its_own_item(self):
+        pair = ci.tests.pairs_of([self.name])[0]
+        item = "%s on %s" % (self.name, pair)
+        self.assertEqual(self.say("/ci require " + item), [ci.REQUIRE + item])
+        self.assertEqual([(job["tests"], job["release"]) for job in self.jobs()], [(self.name, pair)])
+        self.assertEqual(self.github.state(), "pending")
+        self.finish({item: ["success"]})
+        self.assertEqual(self.github.state(), "success")
+
+    def test_a_release_or_pair_without_the_test_is_refused_with_its_pairs(self):
+        pairs = ci.tests.pairs_of([self.name])
+        other = next(pair for pair in ci.tests.release_pairs() if pair not in pairs)
+        for body in ("/ci run " + self.name, "/ci run %s on %s" % (self.name, other)):
+            with self.subTest(body):
+                self.assertEqual(self.say(body), [])
+                self.assertIn("write `on` with one of: " + ", ".join(pairs), self.github.comments[-1]["body"])
+        older, newer = pairs[0].split("+")
+        for pair in ("%s+%s" % (newer, older), "17.2.8+20.2.6", "19.2.8+20", "19.2.8+"):
+            with self.subTest(pair):
+                self.assertEqual(self.say("/ci run %s on %s" % (self.name, pair)), [])
+                self.assertIn("the supported pairs are", self.github.comments[-1]["body"])
+
+    def test_both_releases_need_a_published_image(self):
+        with mock.patch.object(ci.tests, "published_releases", lambda: list(ci.tests.RELEASES)):
+            self.assertEqual(self.say("/ci run %s on 19.2.99+20.2.6" % self.name), [])
+        self.assertIn("no image is published for Ceph 19.2.99", self.github.comments[-1]["body"])
+
+    def test_all_passes_at_once_where_the_word_has_no_test(self):
+        pairs = ci.tests.pairs_of([self.name])
+        statuses = self.say("/ci require %s on all" % self.name)
+        self.assertEqual(statuses, ["%s%s on %s" % (ci.REQUIRE, self.name, pair) for pair in ci.tests.release_pairs() if pair in pairs])
+        for release in ci.tests.RELEASES:
+            self.assertEqual(self.github.state("%s%s on %s" % (ci.REQUIRE, self.name, release)), "success")
+        self.assertEqual(self.github.state(), "pending")
+        self.finish({"%s on %s" % (self.name, pair): ["success"] for pair in pairs})
+        self.assertEqual(self.github.state(), "success")
+        # A new commit has none of these results, and retry gives them all again.
+        self.push()
+        self.assertEqual(self.github.state(), "pending")
+        self.assertEqual(len(self.say("/ci retry")), len(pairs))
+        self.finish({"%s on %s" % (self.name, pair): ["success"] for pair in pairs})
+        self.assertEqual(self.github.state(), "success")
 
 
 class Superseded(Case):

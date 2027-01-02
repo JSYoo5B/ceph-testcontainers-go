@@ -111,7 +111,8 @@ class Rules(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(outputs["max_parallel"], expected)
                 matrix = json.loads(outputs["jobs"])
-                self.assertEqual({name for job in matrix for name in job["tests"].split()}, set(tests.select([selection], found)))
+                self.assertEqual({name for job in matrix for name in job["tests"].split()}, 
+                                 {name for name in tests.select([selection], found) if not found[name].pairs})
                 self.assertEqual({(j["release"], j["source"], j["runner"], j["network"]) for j in matrix
                                   if not set(j["tests"].split()) <= set(tests.FIXED)},
                                  {("18.2.8", "upstream", "ubuntu-24.04-arm", network)})
@@ -131,6 +132,14 @@ class Rules(unittest.TestCase):
                                       TESTS="TestRGWS3", RELEASE=release, NETWORK="", SOURCE="pruned", RUNNER_LABEL="ubuntu-24.04")
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual({job["release"] for job in json.loads(output["jobs"])}, set(planned))
+
+    def test_a_manual_run_can_name_a_pair_of_releases(self):
+        name, pair = "TestRGWRateLimitGatewayRelease", tests.release_pairs()[0]
+        for release, planned in (("", tests.pairs_of([name])), (pair, [pair])):
+            result, output = run_plan(EVENT="workflow_dispatch", BASE="", HEAD_REPO="", DISCOVERY="false", DISCOVERY_LIMIT="10",
+                                      TESTS=name, RELEASE=release, NETWORK="", SOURCE="pruned", RUNNER_LABEL="ubuntu-24.04")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual([job["release"] for job in json.loads(output["jobs"])], planned)
 
     def test_nothing_starts_when_a_pull_request_is_merged(self):
         # The pull request has tested the commit that it merges.

@@ -254,6 +254,14 @@ python3 .github/scripts/tests.py run 'TestMultiClusterRGW*' --release 19.2.8 --n
 python3 .github/scripts/tests.py list --changed origin/develop    # what your pull request runs
 ```
 
+A [test of two releases](#tests-of-two-releases) runs on each of its pairs, or on
+the one you name:
+
+```sh
+python3 .github/scripts/tests.py run TestRollingUpgradeSquidToUmbrella
+python3 .github/scripts/tests.py run TestCephFSStandbyFromAnotherImage --release 19.2.8+20.2.6
+```
+
 `make integration TESTS=rgw RELEASE=19.2.8` runs the same way. A selection is
 `smoke`, `all`, the first word of a [topic](ci.md#reading-a-failing-run) such as
 `rgw` or `osd`, `cluster` or name patterns. The areas `rgw`, `rbd`, `cephfs` and
@@ -550,6 +558,36 @@ test is about, call `harness.NeedsCeph` with the first patch that has it. When
 the release refuses an operation, assert the refusal instead (see
 [Release differences](#release-differences)).
 
+### Tests of two releases
+
+A test that runs an older and a newer release together, such as an upgrade or a
+daemon from another image, names its release lines right after its gate:
+
+```go
+func TestMyMixedFeature(t *testing.T) {
+	testgate.Docker(t)
+	older, newer := harness.ReleasePair(t, "19+20", "20+21")
+	testMyMixedFeature(t, older, newer)
+}
+```
+
+[CI runs it](ci.md#tests-of-two-releases) once for each of these pairs, with the
+supported patch of each line. Write the call on one line in the body of the `Test`
+function, with literal pairs, because `tests.py` reads it from the source.
+
+- Name the pairs of neighbours that the test is about. Add `"19+21"`, the widest
+  pair, only when the distance matters to it, because each pair costs a run.
+- Write a whole patch, as in `"20.2.3+20"`, only when the test is about what that
+  patch has or lacks. Say why in a comment beside it and add it to `FixedPatches` in
+  `test_release_defaults.py`. It does not move with the supported releases.
+- `older` and `newer` hold the release, its name such as `squid`, and its role
+  images. Start a cluster with `harness.NewPairCluster`, and change single images
+  of the set for a role of the other release. `harness.NewServiceCluster` and
+  the other helpers that read the image variables use the older release.
+- Do not call `t.Skip`. In the job of a pair only the skip of a network mode passes.
+
+With plain `go test` the first pair runs on the published role images.
+
 ### Manual tests
 
 A test that needs a prepared host, or that is too long for every day, goes to
@@ -689,13 +727,25 @@ validation layers.
 Where the expected outcome differs between releases, the test selects it from
 `ReleaseCapabilities` in
 `internal/integration/harness/release_capabilities_integration_helpers.go`,
-never from a release prefix of its own. `CapabilitySupported` first requires every
-daemon to run the essential image's release, then answers from a probe or the
-release row. Unsupported cases assert the error with
-`RequireCapabilityRefused` and return. A mixed-release cluster, an unparsable
-version, or a new major release without a row fails the test; an unlisted
-patch uses its major release's row. `TestReleaseCapabilityTable` checks these
-rules without a cluster.
+never from a release prefix of its own. Unsupported cases assert the error with
+`RequireCapabilityRefused` and return.
+
+`Role` of a row names the part of the cluster that decides it, and
+`CapabilitySupported` reads the release that this part runs now:
+
+| `Role` | Choose it when the behaviour is in | Release read from |
+| --- | --- | --- |
+| `roleActiveManager` | A MGR module, such as `fs subvolume` and `fs snap-schedule` commands | The active MGR |
+| `roleGateway` | `radosgw` | The running gateways, which must agree |
+| `roleClient` | A command of the client toolkit, such as an `rbd` option | The `rbd` of the client container |
+| none | Any other daemon, several roles, or a part that nobody has determined | The essential image, and every daemon must run it |
+
+Give a new row a role when the source or a run shows which part decides. Without
+one the row cannot be used in a [test of two releases](#tests-of-two-releases):
+a mixed-release cluster fails it. An unparsable version or a new major release
+without a row also fails the test; an unlisted patch uses its major release's row.
+`TestReleaseCapabilityTable` and `TestCapabilityIsJudgedByItsRole` check these rules
+without a cluster.
 
 Command-form differences that every supported release supports (the cluster's internal
 `cephBefore`, reached through `internal/servicehook`, and

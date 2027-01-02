@@ -98,7 +98,8 @@ class Selection(unittest.TestCase):
                            ("go.mod", "cluster"), (tests.INTEGRATION + "/harness/rgw_gateway.go", "rgw"),
                            (tests.INTEGRATION + "/harness/services.go", "cluster")):
             with self.subTest(path):
-                expected = {name for name in self.area(area) if "MultiCluster" not in name}
+                expected = {name for name in self.area(area) if "MultiCluster" not in name
+                            and not (area == "cluster" and self.tests[name].pairs)}
                 self.assertEqual(self.changed(path), expected | self.smoke())
 
     def test_replication_code_also_runs_tests_of_two_clusters(self):
@@ -161,6 +162,95 @@ class Fixed(unittest.TestCase):
                          [("TestRGWS3", tests.RELEASES[0], "arm"), ("TestRBDLifecycle", "20.2.2", "arm")])
 
 
+class TwoReleases(unittest.TestCase):
+    """Tests that run an older and a newer release together."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tests = tests.find_tests()
+        cls.mixed = {name: test.pairs for name, test in cls.tests.items() if test.pairs}
+
+    def planned(self, *arguments):
+        with mock.patch.object(tests, "write_output") as write:
+            tests.main(["plan", *arguments])
+        return json.loads(write.call_args[0][1])
+
+    def places(self, jobs):
+        found = {}
+        for job in jobs:
+            for name in job["tests"].split():
+                found.setdefault(name, []).append(job["release"])
+        return found
+
+    def test_the_planner_finds_every_call(self):
+        calls = {}
+        for path in (tests.ROOT / tests.INTEGRATION).rglob("*.go"):
+            count = len(re.findall(r"\bharness\.ReleasePair\(", path.read_text(encoding="utf-8")))
+            if count:
+                calls[path.relative_to(tests.ROOT).as_posix()] = count
+        found = {}
+        for name in self.mixed:
+            found[self.tests[name].path] = found.get(self.tests[name].path, 0) + 1
+        self.assertEqual(calls, found, "write harness.ReleasePair(t, \"19+20\") on one line in the body of the Test function")
+
+    def test_every_pair_of_a_test_has_a_supported_patch(self):
+        for name, specs in self.mixed.items():
+            for spec in specs:
+                with self.subTest(name, spec=spec):
+                    self.assertIsNotNone(tests.resolve(spec), "no release in RELEASES for " + spec)
+                    tests.check_pair(tests.resolve(spec))
+
+    def test_the_pairs_come_from_the_supported_releases(self):
+        with mock.patch.object(tests, "RELEASES", ("20.2.6", "21.2.2", "19.2.8", "18.2.8")):
+            self.assertEqual(tests.release_pairs(), ["18.2.8+19.2.8", "18.2.8+20.2.6", "19.2.8+20.2.6", "19.2.8+21.2.2", "20.2.6+21.2.2"])
+
+    def test_a_new_patch_moves_the_pairs_and_keeps_the_tests(self):
+        before = self.places(self.planned("all", "--release", "all"))
+        old = tests.RELEASES[0]
+        new = old.rsplit(".", 1)[0] + ".99"
+        with mock.patch.object(tests, "RELEASES", (new, *tests.RELEASES[1:])):
+            after = self.places(self.planned("all", "--release", "all"))
+        for name in self.mixed:
+            self.assertEqual(after[name], ["+".join(new if each == old else each for each in pair.split("+")) for pair in before[name]])
+
+    def test_a_plan_has_each_of_them_once_on_each_pair(self):
+        for arguments in (["all", "--release", "all"], ["all"], list(self.mixed)):
+            with self.subTest(arguments[:3]):
+                jobs = self.planned(*arguments)
+                places = self.places(jobs)
+                for name in self.mixed:
+                    self.assertEqual(sorted(places[name]), sorted(tests.pairs_of([name])))
+                for job in jobs:
+                    self.assertEqual({name in self.mixed for name in job["tests"].split()}, {"+" in job["release"]})
+
+    def test_an_upgrade_from_a_fixed_patch_is_planned_once(self):
+        places = self.places(self.planned("all", "--release", "all"))
+        self.assertEqual(places["TestRollingUpgradeTentaclePatch"], ["20.2.3+" + tests.resolve("19+20").split("+")[1]])
+        self.assertEqual(places["TestRollingUpgradeRefusesThreeReleases"], ["18.2.8+" + tests.resolve("19+20").split("+")[1]])
+
+    def test_smoke_runs_no_pair(self):
+        self.assertFalse([name for name in tests.select(["smoke"], self.tests) if name in self.mixed])
+
+    def test_a_change_of_their_file_runs_them_on_every_pair(self):
+        for name in self.mixed:
+            with self.subTest(name), mock.patch.object(tests, "changed_paths", return_value=[self.tests[name].path]):
+                self.assertEqual(self.places(self.planned("--changed", "base"))[name], tests.pairs_of([name]))
+
+    def test_one_release_or_a_wrong_pair_is_refused(self):
+        name = "TestRollingUpgradeSquidToUmbrella"
+        for release, message in (("19.2.8", "runs on 19.2.8+21.2.2, not on 19.2.8"), ("21.2.2+19.2.8", "the supported pairs are"),
+                                 ("18.2.8+21.2.2", "the supported pairs are"), ("19+21", "the supported pairs are"),
+                                 ("19.2.8+20.2.6", "runs on 19.2.8+21.2.2, not on 19.2.8+20.2.6")):
+            printed = io.StringIO()
+            with self.subTest(release), contextlib.redirect_stderr(printed), self.assertRaises(SystemExit):
+                tests.main(["plan", name, "--release", release])
+            self.assertIn(message, printed.getvalue())
+
+    def test_another_patch_of_the_same_lines_can_be_named(self):
+        jobs = self.planned("TestRollingUpgradeSquidToTentacle", "--release", "19.2.3+20.2.1")
+        self.assertEqual([job["release"] for job in jobs], ["19.2.3+20.2.1"])
+
+
 class Jobs(unittest.TestCase):
     def setUp(self):
         self.tests = {name: tests.Test(name, "internal/integration/" + path) for name, path in {
@@ -188,7 +278,8 @@ class Jobs(unittest.TestCase):
 
     def test_names_are_short_and_every_release_fits_one_run(self):
         found = tests.find_tests()
-        jobs = [job for release in tests.RELEASES for job in tests.split(tests.select(["all"], found), found, release)]
+        names = tests.select(["all"], found)
+        jobs = tests.matrix(tests.plan(names, found, tests.expand(["all"], names)))
         self.assertLessEqual(len(jobs), tests.MATRIX)
         self.assertFalse([job["name"] for job in jobs if not re.fullmatch(r"[a-z0-9]+( [a-z0-9]+)*", job["name"]) or len(job["name"]) > 32])
 
@@ -237,6 +328,16 @@ class Images(unittest.TestCase):
             for pattern in patterns:
                 with self.subTest(image=image, pattern=pattern):
                     self.assertTrue(tests.select([pattern], self.tests))
+
+    def test_the_job_of_a_pair_has_both_releases(self):
+        for source, older, newer in (("pruned", tests.REGISTRY + "rgw:official-19.2.8", tests.REGISTRY + "rgw:official-20.2.6"),
+                                     ("upstream", "quay.io/ceph/ceph:v19.2.8", "quay.io/ceph/ceph:v20.2.6")):
+            images = tests.image_environment("19.2.8+20.2.6", source)
+            self.assertEqual(len(images), 2 * len(tests.ROLES))
+            self.assertEqual((images["CEPH_TEST_RGW_IMAGE"], images["CEPH_TEST_OTHER_RGW_IMAGE"]), (older, newer))
+        declared = [("quay.io/ceph/ceph:v", "", ["TestA"])]
+        with mock.patch.object(tests, "declared_images", lambda: declared):
+            self.assertEqual(tests.external_images(["TestA"], "19.2.8+20.2.6"), ["quay.io/ceph/ceph:v19.2.8", "quay.io/ceph/ceph:v20.2.6"])
 
     def test_a_variable_replaces_the_declared_image(self):
         for variable, word in (("CEPH_TEST_VAULT_IMAGE", "TestRGWExternalKMS"),
@@ -314,6 +415,17 @@ class BugTags(unittest.TestCase):
             self.assertEqual(tests.bug_tags("20.2.1", machine), want)
             self.assertEqual(tests.bug_tags("20.2.6", machine), "")
 
+    def test_a_pair_gets_the_tags_of_both_releases_without_a_conflict(self):
+        self.assertEqual(tests.bug_tags("18.2.8+19.2.6", "x86_64").split(","),
+                         list(dict.fromkeys(",".join((tests.BUG_TAGS["18.2.8"], tests.BUG_TAGS["19.2.6"])).split(","))))
+        self.assertEqual(tests.bug_tags("18.2.8+20.2.6", "x86_64"), tests.BUG_TAGS["18.2.8"])
+        planned = tests.pairs_of(tests.find_tests())
+        self.assertTrue(planned)
+        for pair in planned:
+            with self.subTest(pair):
+                chosen = set(tests.bug_tags(pair, "aarch64").split(","))
+                self.assertFalse([tags for tags in self.catalogue["conflicts"] if set(tags) <= chosen])
+
     def test_fifo_selection_covers_published_quincy_and_reef_only(self):
         affected = {f"17.2.{patch}" for patch in range(9)} | {f"18.2.{patch}" for patch in range(9) if patch != 3}
         for machine in ("x86_64", "aarch64", "arm64"):
@@ -337,7 +449,7 @@ class Running(unittest.TestCase):
     config = 'const ReaperDefaultImage = "' + ryuk + '"\n'
 
     def run_job(self, events, code=0, left="", version="20.2.6", source="pruned", config=config, fail_pull="",
-                release="20.2.6", discovery=False, classify=None):
+                release="20.2.6", discovery=False, classify=None, newer=""):
         root = self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         (root / "events").write_text("\n".join(json.dumps(event) for event in events) + "\n")
         (root / "left").write_text(left)
@@ -355,16 +467,17 @@ case "$1 $2" in
   "pull --quiet")
     echo "$3" >> "$FAKE_DIR/pulls"
     case "|$FAIL_PULL|" in *"|$3|"*) exit 1 ;; esac ;;
-  "run --rm") echo "ceph version %s (abc) tentacle (stable)" ;;
+  "run --rm") case "$*" in *20.2.6*) echo "ceph version ${NEWER:-%s} (abc) tentacle (stable)" ;;
+      *) echo "ceph version %s (abc) tentacle (stable)" ;; esac ;;
   "container ls") if [ -e "$FAKE_DIR/args" ]; then cat "$FAKE_DIR/left"; fi ;;
-esac""" % version}
+esac""" % (version, version)}
         for name, body in programs.items():
             (root / name).write_text("#!/bin/sh\n" + body + "\n")
             (root / name).chmod(stat.S_IRWXU)
         found = {name: tests.Test(name, "internal/integration/x_integration_test.go") for name in ("TestA", "TestB")}
         printed, output, summary = io.StringIO(), root / "out/results.json", root / "summary.md"
         environment = {"PATH": "%s:%s" % (root, os.environ["PATH"]), "CI": "true", "GITHUB_STEP_SUMMARY": str(summary),
-                       "FAKE_DIR": str(root), "FAIL_PULL": fail_pull}
+                       "FAKE_DIR": str(root), "FAIL_PULL": fail_pull, "NEWER": newer}
         leftovers = tests.leftovers
         with mock.patch.dict(os.environ, environment), contextlib.redirect_stdout(printed), \
                 mock.patch.object(tests.time, "sleep"), \
@@ -652,6 +765,42 @@ if [ "$1" = run ]; then echo "exec format error" >&2; exit 125; fi
     @staticmethod
     def package(action, name="m/internal/integration"):
         return {"Action": action, "Package": name, "Elapsed": 2}
+
+    PAIR = {"release": "19.2.8+20.2.6", "version": "19.2.8", "newer": "20.2.6"}
+
+    def test_the_job_of_a_pair_prepares_and_checks_both_releases(self):
+        for source in ("pruned", "upstream"):
+            with self.subTest(source):
+                problems, _, _, summary, _ = self.run_job(
+                    [self.event("pass", name, Elapsed=1) for name in ("TestA", "TestB")], source=source, **self.PAIR)
+                self.assertEqual(problems, [])
+                self.assertIn("19.2.8+20.2.6", summary)
+                roles = {image for release in ("19.2.8", "20.2.6") for image in tests.image_environment(release, source).values()}
+                self.assertLessEqual(roles, set((self.root / "prepared").read_text().splitlines()))
+        for wrong in ({"newer": "20.2.5"}, {"version": "19.2.7"}):
+            with self.subTest(wrong), self.assertRaisesRegex(SystemExit, "does not hold Ceph"):
+                self.run_job([], **{**self.PAIR, **wrong})
+            self.assertFalse((self.root / "args").exists())
+
+    def test_the_second_release_that_cannot_be_pulled_stops_the_job(self):
+        image = tests.REGISTRY + "rgw:official-20.2.6"
+        with self.assertRaisesRegex(SystemExit, "Image preparation failed.*cannot pull " + image):
+            self.run_job([], fail_pull=image, **self.PAIR)
+        self.assertFalse((self.root / "args").exists())
+
+    def test_the_job_of_a_pair_accepts_only_the_skip_of_a_network_mode(self):
+        passed = self.event("pass", "TestB", Elapsed=2)
+        for reason, accepted in (("not applicable: CEPH_TEST_NETWORK=bridge is not a mode of this test", True),
+                                 ("not applicable: Ceph 20.2.6 lacks x", False),
+                                 ("not applicable: the second release has no image", False)):
+            with self.subTest(reason):
+                problems, _, _, summary, _ = self.run_job([*self.skip("TestA", "    x_test.go:3: %s\n" % reason), passed], **self.PAIR)
+                self.assertEqual(problems, [] if accepted else ["skipped TestA: x_test.go:3: " + reason])
+                self.assertEqual(summary.count(reason), 1)
+
+    def test_a_failure_on_a_pair_says_how_to_run_it_again(self):
+        summary = self.run_job([self.event("fail", "TestA", Elapsed=2), self.event("pass", "TestB", Elapsed=2)], code=1, **self.PAIR)[3]
+        self.assertIn("tests.py run TestA --release 19.2.8+20.2.6 ", summary)
 
     def test_an_image_of_another_release_stops_the_job(self):
         with self.assertRaisesRegex(SystemExit, "does not hold Ceph 20.2.6"):

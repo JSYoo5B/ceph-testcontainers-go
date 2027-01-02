@@ -21,6 +21,7 @@ import unittest
 
 import tests
 
+HARNESS = "internal/integration/harness/"
 ROOT = Path(__file__).resolve().parents[2]
 PATCH = r"(\d+\.\d+\.\d+)(?!\.?\d)"
 # quay.io/ceph/ceph:v20.2.6, registry.example.com/ceph-core:20.2.6, a tag such
@@ -39,6 +40,12 @@ FIXED_PLACES = (
     ("internal/integration/harness/services_integration.go", r"const DefaultImage = \".*:official-" + PATCH),
 )
 SUPPORTED_TABLE = "docs/guides/releases-and-images.md"
+
+
+# Go names every supported patch for a desk run of a test of two releases, and
+# the newest one as the image that refuses an upgrade from Reef.
+SUPPORTED_IN_GO = HARNESS + "release_pair_integration_helpers.go"
+REFUSED_IN_GO = HARNESS + "external_images.go"
 
 
 def line_of(release):
@@ -86,6 +93,15 @@ def stale(path, text, releases):
                 problems.append("%s: nothing matches %s; update FIXED_PLACES" % (path, pattern))
             for match in matches:
                 check(text.count("\n", 0, match.start(1)) + 1, match[1], releases[0])
+    if path == SUPPORTED_IN_GO:
+        listed = re.search(r"supportedReleases = .*?\{(.*?)\}", text, re.DOTALL)
+        found = re.findall(r'"' + PATCH + '"', listed[1]) if listed else []
+        if sorted(found) != sorted(releases):
+            problems.append("%s: supportedReleases has %s, want %s" % (path, found, sorted(releases)))
+    if path == REFUSED_IN_GO:
+        newest = max(releases, key=tests.numbers)
+        for match in re.finditer(r"RefusedUpgradeImage += \".*:official-" + PATCH, text):
+            check(text.count("\n", 0, match.start(1)) + 1, match[1], newest)
     if path == SUPPORTED_TABLE:
         rows = {row[1]: row for row in re.finditer(r"^\| \w+ (\d+\.\d+)\.x \| ([^|]*) \| ([^|]*) \|$", text, re.MULTILINE)}
         if set(rows) != set(current):
@@ -131,7 +147,42 @@ class Defaults(unittest.TestCase):
     def test_another_supported_release_is_checked_where_it_is_listed(self):
         moved = (*tests.RELEASES[:-1], line_of(tests.RELEASES[-1]) + ".99")
         found = set(all_stale(moved)) - set(all_stale(tests.RELEASES))
-        self.assertEqual({problem.split(":")[0] for problem in found}, {SUPPORTED_TABLE})
+        self.assertEqual({problem.split(":")[0] for problem in found}, {SUPPORTED_TABLE, SUPPORTED_IN_GO})
+        newest = max(tests.RELEASES, key=tests.numbers)
+        moved = tuple(line_of(release) + ".99" if release == newest else release for release in tests.RELEASES)
+        self.assertIn(REFUSED_IN_GO, {problem.split(":")[0] for problem in all_stale(moved)})
+
+
+class FixedPatches(unittest.TestCase):
+    """An integration test that names one patch stays on it when RELEASES moves.
+    The reason is a comment beside the patch, and the patch is listed here."""
+
+    KNOWN = {
+        ("cluster_client_auth_ciphers_integration_helpers_test.go", "20.2.3"),  # tests.FIXED plans it
+        ("messenger_tentacle_recovery_manual_test.go", "20.2.5"),
+        ("rolling-upgrade_releases_integration_test.go", "20.2.3"),
+        ("rolling-upgrade_releases_integration_test.go", "18.2.8"),
+        # Names that no image is started from.
+        ("mgr_modules_image_integration_helpers_test.go", "19.2.5"),
+        ("mgr_modules_image_integration_helpers_test.go", "20.2.4"),
+        # These follow RELEASES, which Defaults checks.
+        ("harness/services_integration.go", tests.RELEASES[0]),
+        ("harness/external_images.go", max(tests.RELEASES, key=tests.numbers)),
+        *(("harness/release_pair_integration_helpers.go", release) for release in tests.RELEASES),
+    }
+
+    def test_no_other_integration_test_fixes_a_patch(self):
+        found, package = set(), tests.ROOT / tests.INTEGRATION
+        for path in package.rglob("*.go"):
+            name = path.relative_to(package).as_posix()
+            if name.endswith("_fixture_test.go") or name.startswith("harness/") and name.endswith("_test.go"):
+                continue  # unit tests
+            for line in path.read_text(encoding="utf-8").splitlines():
+                code = re.sub(r"(^|\s)//.*", "", line)
+                if "NeedsCeph(" not in code:  # the first patch with a feature
+                    found |= {(name, patch) for literal in re.findall(r'"([^"\s]*)"', code)
+                              for patch in re.findall(r"(?<![\d.])(?:1[7-9]|2\d)\.2\.\d+(?![\d.])", literal)}
+        self.assertEqual(found, self.KNOWN, "take the release from harness.ReleasePair or the test run, or list the patch with its reason")
 
 
 class Rule(unittest.TestCase):
