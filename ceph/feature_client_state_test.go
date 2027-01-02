@@ -53,8 +53,8 @@ func TestFeatureClientStateLockHonorsContext(t *testing.T) {
 	f.unlock()
 }
 
-// Readers of the published client do not wait for a startup: snapshot and the
-// diagnostics read need only publishMu, not mu.
+// Readers of the published client do not wait for a startup: snapshot needs
+// only publishMu, not mu.
 func TestFeatureClientStateReadersDoNotWaitForStartup(t *testing.T) {
 	var f featureClientState
 	daemon := &monitorLifecycleDaemon{}
@@ -68,21 +68,18 @@ func TestFeatureClientStateReadersDoNotWaitForStartup(t *testing.T) {
 	if got, err := f.snapshot(ctx); got != daemon || err != nil {
 		t.Fatalf("snapshot waited for or lost the startup: %v, %v", got, err)
 	}
-	if got, err := f.diagnosticSnapshot(ctx); got != daemon || err != nil {
-		t.Fatalf("diagnostic snapshot waited for or lost the startup: %v, %v", got, err)
-	}
 }
 
-func TestFeatureClientStateDiagnosticSnapshotBoundsItsWait(t *testing.T) {
+func TestFeatureClientStateSnapshotBoundsItsWait(t *testing.T) {
 	var f featureClientState
 	f.publishMu.Lock()
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
-	if got, err := f.diagnosticSnapshot(ctx); got != nil || !errors.Is(err, context.DeadlineExceeded) {
+	if got, err := f.snapshot(ctx); got != nil || !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("a blocked publication = %v, %v", got, err)
 	}
 	f.publishMu.Unlock()
-	if _, err := f.diagnosticSnapshot(t.Context()); err != nil {
+	if _, err := f.snapshot(t.Context()); err != nil {
 		t.Fatalf("free publication: %v", err)
 	}
 }
@@ -109,7 +106,6 @@ func TestFeatureClientStateConcurrentUseIsRaceFree(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			_, _ = f.snapshot(t.Context())
-			_, _ = f.diagnosticSnapshot(t.Context())
 		}()
 	}
 	wg.Wait()
@@ -152,15 +148,14 @@ var featureClientMethods = map[string]struct {
 	calls  []string
 	needMu bool
 }{
-	"lock":               {calls: []string{"clusterutil.LockMutex"}},
-	"unlock":             {calls: []string{".mu.Unlock"}},
-	"startupReady":       {needMu: true},
-	"current":            {needMu: true},
-	"markReady":          {needMu: true},
-	"publish":            {calls: []string{".publishMu.Lock", ".publishMu.Unlock"}, needMu: true},
-	"clear":              {calls: []string{".publish"}, needMu: true},
-	"snapshot":           {calls: []string{"clusterutil.RLockMutex", ".publishMu.RUnlock"}},
-	"diagnosticSnapshot": {calls: []string{"diagnosticLock", ".publishMu.RUnlock"}},
+	"lock":         {calls: []string{"clusterutil.LockMutex"}},
+	"unlock":       {calls: []string{".mu.Unlock"}},
+	"startupReady": {needMu: true},
+	"current":      {needMu: true},
+	"markReady":    {needMu: true},
+	"publish":      {calls: []string{".publishMu.Lock", ".publishMu.Unlock"}, needMu: true},
+	"clear":        {calls: []string{".publish"}, needMu: true},
+	"snapshot":     {calls: []string{"clusterutil.RLockMutex", ".publishMu.RUnlock"}},
 }
 
 // TestFeatureClientStateFieldsAreOnlyTouchedByItsMethods guards the ownership
@@ -179,7 +174,7 @@ func TestFeatureClientStateFieldsAreOnlyTouchedByItsMethods(t *testing.T) {
 // and mu is taken only by lock.
 func TestFeatureClientStateMethodsMakeOnlyTheirPinnedCalls(t *testing.T) {
 	methodAudit{label: "featureClientState", own: isFeatureClientStateReceiver, methods: featureClientCalls(),
-		lock: "mu", lockOf: map[string]string{"publish": "publishMu", "snapshot": "publishMu", "diagnosticSnapshot": "publishMu"}}.check(t)
+		lock: "mu", lockOf: map[string]string{"publish": "publishMu", "snapshot": "publishMu"}}.check(t)
 }
 
 // featureClientCalls is the call table of featureClientMethods.

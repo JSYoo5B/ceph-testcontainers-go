@@ -76,7 +76,7 @@ func (c *Container) evidenceInventory(ctx context.Context) (evidence.Inventory, 
 	if pendingControl != nil {
 		add("control", "cli-incomplete", pendingControl)
 	}
-	client, err := c.toolkit.diagnosticSnapshot(ctx)
+	client, err := c.toolkit.snapshot(ctx)
 	if err != nil {
 		return inv, err
 	}
@@ -91,7 +91,10 @@ func (c *Container) evidenceInventory(ctx context.Context) (evidence.Inventory, 
 	return inv, nil
 }
 
-// diagnosticLock polls try until it succeeds or ctx ends.
+// diagnosticLock polls try, the TryLock of the cluster mutex, until it succeeds
+// or ctx ends. The inventory does not join the queue of clusterutil.LockMutex,
+// where it would wait behind every operation that is already queued: a failed
+// test has little time left for it, and it holds the mutex only to copy fields.
 func diagnosticLock(ctx context.Context, try func() bool) error {
 	for {
 		if err := ctx.Err(); err != nil {

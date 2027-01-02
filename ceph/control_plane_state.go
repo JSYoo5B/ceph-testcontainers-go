@@ -64,7 +64,7 @@ func (s *controlPlaneState) owns(ctx context.Context, id string) (bool, error) {
 // diagnosticHandles records the CLI and any incomplete startup separately
 // without ever blocking past ctx.
 func (s *controlPlaneState) diagnosticHandles(ctx context.Context) (ready, pending testcontainers.Container, err error) {
-	if err := diagnosticLock(ctx, s.mu.TryRLock); err != nil {
+	if err := clusterutil.RLockMutex(ctx, &s.mu); err != nil {
 		return nil, nil, err
 	}
 	defer s.mu.RUnlock()
