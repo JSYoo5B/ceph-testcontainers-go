@@ -216,7 +216,7 @@ func (faultHooks) JudgeDeviceChain(ctx context.Context, c *Container, hostPath s
 	device := osdBlockDevice{hostPath: hostPath, major: major, minor: minor, sizeBytes: sizeBytes}
 	var owner osdChainLeaseOwner
 	if evidence != nil {
-		owner = osdChainOwnerFunc(func(ctx context.Context, _ string) (osdChainEvidence, error) {
+		owner = func(ctx context.Context, _ string) (osdChainEvidence, error) {
 			l, p, ma, mi, size, facts, openers, err := evidence(ctx)
 			if err != nil {
 				return osdChainEvidence{}, err
@@ -228,7 +228,7 @@ func (faultHooks) JudgeDeviceChain(ctx context.Context, c *Container, hostPath s
 			}
 			return osdChainEvidence{lease: l, device: osdBlockDevice{hostPath: p, major: ma, minor: mi, sizeBytes: size},
 				daemonStopped: osdChainFact(facts[0]), borrowsClosed: osdChainFact(facts[1]), scanComplete: osdChainFact(facts[2]), openers: openers}, nil
-		})
+		}
 	}
 	v := c.judgeDeviceChain(ctx, device, lease, owner)
 	return osdChainOutcomeNames[v.outcome], v.detail

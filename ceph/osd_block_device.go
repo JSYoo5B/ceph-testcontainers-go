@@ -86,12 +86,9 @@ func (d osdBlockDevice) customizer() testcontainers.ContainerCustomizer {
 // A recipe that mounts tmpfs or volume storage, or that creates a MemStore OSD,
 // is refused: the retained-store admission requires a regular block file and a
 // device behind a symbolic link must not widen it. The device is mapped into
-// exactly this recipe; whether another OSD uses the same node is the caller's
-// lease to decide. Its only caller is registerBlockDeviceOSD
-// (osd_device_wiring.go), which holds the topology lock and claims the device in
-// the cluster-wide table (osd_device_claims.go) right after the attach, using
-// the recipe's started one-shot; that step's one production caller is
-// addBlockDeviceOSD (osd_device_launch.go).
+// exactly this recipe; the claim of registerBlockDeviceOSD decides whether
+// another OSD of the cluster uses the same node. osd_device_launch.go describes
+// the lease and the locks.
 func (r *osdLaunchRecipe) attachBlockDevice(d osdBlockDevice) error {
 	if err := d.validate(); err != nil {
 		return err

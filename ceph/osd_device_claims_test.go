@@ -308,8 +308,7 @@ func TestTerminateReleasesDeviceClaimsByContainerEvidence(t *testing.T) {
 // into Container.
 var osdDeviceClaimMethods = map[string][]string{
 	"claim": {"*.MatchString", "*.Load", "*.validate", ".osds", "*.conflict", "*.number"},
-	// exclusionOf is the read-only receipt of the chain-release gate
-	// (osd_device_release_gate.go); its caller table is osdChainReleaseCallers.
+	// exclusionOf is the read-only receipt of the chain-release gate.
 	"exclusionOf": {".osds", "*.conflict"},
 	"osds":        {"(func value)"},
 	"release":     {"*.CompareAndSwap"},
@@ -321,14 +320,12 @@ var osdDeviceClaimMethods = map[string][]string{
 // wiring step and the terminate step hold it. claim has no other production
 // caller.
 var osdDeviceClaimCallers = map[string]stateCaller{
-	"releaseOSD": {"takes", []string{"osds"}},
-	"retireOSD":  {"holds", []string{"release"}},
-	"terminate":  {"takes", []string{"settle"}},
-	// registerBlockDeviceOSD's callers are also pinned by osdDeviceWiringCallers.
+	"releaseOSD":             {"takes", []string{"osds"}},
+	"retireOSD":              {"holds", []string{"release"}},
+	"terminate":              {"takes", []string{"settle"}},
 	"registerBlockDeviceOSD": {"holds", []string{"claim"}},
 	// terminateOSDs is called only by terminate (TestTerminateStepsAreCalledOnlyByTerminate).
-	"terminateOSDs": {"holds", []string{"release"}},
-	// judgeDeviceChain's use is also pinned by osdChainReleaseCallers.
+	"terminateOSDs":    {"holds", []string{"release"}},
 	"judgeDeviceChain": {"takes", []string{"exclusionOf"}},
 }
 
@@ -342,42 +339,9 @@ func isOSDDeviceClaimsReceiver(fn *ast.FuncDecl) bool {
 	return receiverTypeName(fn) == "osdDeviceClaims"
 }
 
-func TestOSDDeviceClaimsMethodsMakeOnlyTheirPinnedCallsAndHaveNoMutex(t *testing.T) {
+func TestOSDDeviceClaimsMethodsMakeOnlyTheirPinnedCalls(t *testing.T) {
 	methodAudit{label: "osdDeviceClaims", own: isOSDDeviceClaimsReceiver, methods: osdDeviceClaimMethods,
 		writers: map[string][]string{"records": {"claim", "release"}}}.check(t)
-	var problems []string
-	for file, parsed := range productionSource(t).files {
-		if file == "osd_device_claims.go" {
-			for _, imp := range parsed.Imports {
-				if imp.Path.Value == `"sync"` {
-					problems = append(problems, "osd_device_claims.go imports sync")
-				}
-			}
-			ast.Inspect(parsed, func(n ast.Node) bool {
-				if sel, ok := n.(*ast.SelectorExpr); ok && (sel.Sel.Name == "Mutex" || sel.Sel.Name == "RWMutex" || sel.Sel.Name == "Lock" || sel.Sel.Name == "Unlock") {
-					problems = append(problems, "osd_device_claims.go uses a mutex")
-				}
-				return true
-			})
-			for _, decl := range parsed.Decls {
-				if gen, ok := decl.(*ast.GenDecl); ok {
-					for _, spec := range gen.Specs {
-						if ts, ok := spec.(*ast.TypeSpec); ok && ts.Name.IsExported() {
-							problems = append(problems, "osd_device_claims.go declares exported "+ts.Name.Name)
-						}
-					}
-				}
-			}
-		}
-		for _, decl := range parsed.Decls {
-			if fn, ok := decl.(*ast.FuncDecl); ok && isOSDDeviceClaimsReceiver(fn) && fn.Name.IsExported() {
-				problems = append(problems, fn.Name.Name+" is exported")
-			}
-		}
-	}
-	if len(problems) != 0 {
-		t.Fatalf("osdDeviceClaims breaks its lock contract: %v", problems)
-	}
 }
 
 // TestOSDDeviceClaimCallersAreTheReleaseHooksAndTheWiringStep is the

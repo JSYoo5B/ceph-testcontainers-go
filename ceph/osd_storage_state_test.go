@@ -259,6 +259,25 @@ func TestOSDStorageReleaseSemanticsAreIdenticalForMemoryAndVolume(t *testing.T) 
 	}
 }
 
+// An offline tool that cannot be removed may still mount the OSD volume, so
+// Terminate keeps the volume for a retry.
+func TestTerminateKeepsTheOSDVolumeWhileAnOfflineToolRemains(t *testing.T) {
+	vol, docker, helper := osdVolumeFixture()
+	c := &Container{}
+	c.fleet.stores.volume = vol
+	d := &DetachedOSD{cluster: c, id: 3}
+	c.fleet.osdHandles.park(3, d)
+	// The tool of another handle is refused before it reaches Docker.
+	d.offlineTool = &OSDOfflineTool{detached: &DetachedOSD{}}
+	if err := c.Terminate(t.Context()); !errors.Is(err, ErrInvalidRequest) || c.fleet.stores.volume != vol || helper.terminations != 0 || docker.removals != 0 {
+		t.Fatalf("Terminate = %v, volume kept %t, helper terminations %d, removals %d", err, c.fleet.stores.volume == vol, helper.terminations, docker.removals)
+	}
+	d.offlineTool = nil
+	if err := c.Terminate(t.Context()); err != nil || c.fleet.stores.volume != nil || docker.removals != 1 {
+		t.Fatalf("retry = %v, volume kept %t, removals %d", err, c.fleet.stores.volume != nil, docker.removals)
+	}
+}
+
 // osdStorageMethods pins the component: the functions each method calls. No method
 // takes a lock or calls into Container, so the component stays below mu.
 var osdStorageMethods = map[string][]string{
