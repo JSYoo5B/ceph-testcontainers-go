@@ -43,7 +43,7 @@ func TestMultiClusterControlAdmissionInspectsLiveDocker(t *testing.T) {
 				t.Fatalf("running independent pair was refused: %v", err)
 			}
 			var owned multicluster.Resources
-			client, err := multicluster.RunClient(ctx, "invalid image reference", destination, "", &owned)
+			client, err := multicluster.RunClient(ctx, "invalid image reference", destination, nil, "", &owned)
 			if err == nil || client != nil || owned.Len() != 0 {
 				t.Fatalf("pre-create client failure published a handle or cleanup action: %v %v %d", client, err, owned.Len())
 			}

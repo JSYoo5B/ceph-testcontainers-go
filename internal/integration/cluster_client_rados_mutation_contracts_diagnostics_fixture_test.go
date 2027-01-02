@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/testcontainers/testcontainers-go"
@@ -356,29 +357,33 @@ func TestRadosMutationCheckpointCaptureBoundaries(t *testing.T) {
 		}
 	})
 	t.Run("blocked HTTP body closes and joins", func(t *testing.T) {
-		stream := &radosCheckpointBlockedStream{closed: make(chan struct{})}
-		ctr := radosCheckpointContainer{copy: func(context.Context, string) (io.ReadCloser, error) { return stream, nil }}
-		ctx, cancel := context.WithTimeout(t.Context(), 25*time.Millisecond)
-		defer cancel()
-		if got, err := captureRadosMutationCheckpoint(ctx, ctr, "late", "owned-pool", "owned-namespace", run.checkpoint.Path, run.checkpoint.Token); err == nil || got != nil {
-			t.Fatalf("blocked stream adopted: %+v %v", got, err)
-		}
-		select {
-		case <-stream.closed:
-		default:
-			t.Fatal("owned stream not closed")
-		}
+		synctest.Test(t, func(t *testing.T) {
+			stream := &radosCheckpointBlockedStream{closed: make(chan struct{})}
+			ctr := radosCheckpointContainer{copy: func(context.Context, string) (io.ReadCloser, error) { return stream, nil }}
+			ctx, cancel := context.WithTimeout(t.Context(), 25*time.Millisecond)
+			defer cancel()
+			if got, err := captureRadosMutationCheckpoint(ctx, ctr, "late", "owned-pool", "owned-namespace", run.checkpoint.Path, run.checkpoint.Token); err == nil || got != nil {
+				t.Fatalf("blocked stream adopted: %+v %v", got, err)
+			}
+			select {
+			case <-stream.closed:
+			default:
+				t.Fatal("owned stream not closed")
+			}
+		})
 	})
 	t.Run("matching body after deadline refused", func(t *testing.T) {
-		ctr := radosCheckpointContainer{copy: func(ctx context.Context, _ string) (io.ReadCloser, error) {
-			<-ctx.Done()
-			return io.NopCloser(strings.NewReader(string(run.raw))), nil
-		}}
-		ctx, cancel := context.WithTimeout(t.Context(), 25*time.Millisecond)
-		defer cancel()
-		if got, err := captureRadosMutationCheckpoint(ctx, ctr, "late", "owned-pool", "owned-namespace", run.checkpoint.Path, run.checkpoint.Token); err == nil || got != nil {
-			t.Fatalf("late matching stream adopted: %+v %v", got, err)
-		}
+		synctest.Test(t, func(t *testing.T) {
+			ctr := radosCheckpointContainer{copy: func(ctx context.Context, _ string) (io.ReadCloser, error) {
+				<-ctx.Done()
+				return io.NopCloser(strings.NewReader(string(run.raw))), nil
+			}}
+			ctx, cancel := context.WithTimeout(t.Context(), 25*time.Millisecond)
+			defer cancel()
+			if got, err := captureRadosMutationCheckpoint(ctx, ctr, "late", "owned-pool", "owned-namespace", run.checkpoint.Path, run.checkpoint.Token); err == nil || got != nil {
+				t.Fatalf("late matching stream adopted: %+v %v", got, err)
+			}
+		})
 	})
 	t.Run("byte cap", func(t *testing.T) {
 		ctr := radosCheckpointContainer{copy: func(context.Context, string) (io.ReadCloser, error) {

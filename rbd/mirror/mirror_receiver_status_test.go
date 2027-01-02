@@ -12,10 +12,11 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/moby/moby/api/types/container"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
@@ -468,20 +469,22 @@ func TestRBDReceiverSubsetKeepsOtherOwnedDaemonsOwned(t *testing.T) {
 // must not run when nothing needs attribution, nor outlast its own bound.
 func TestRBDReceiverSubsetReadsOtherDaemonsOnlyToAttribute(t *testing.T) {
 	t.Parallel()
-	h := newReceiverHarness(t, "", "", 2)
-	h.daemons[0].status = receiverTestStatus("", "", "100", "100", true, []string{"100"})
-	status, err := h.m.ReceiverStatus(t.Context(), "a")
-	if err != nil || !status.Ready || h.daemons[1].stateCalls != 0 {
-		t.Fatalf("survivor readiness read another daemon: calls=%d %+v %v", h.daemons[1].stateCalls, status, err)
-	}
-	h.daemons[0].status = receiverTestStatus("", "", "100", "100", true, []string{"100", "101"})
-	busy := h.m.roster.daemons[1]
-	busy.mu.Lock()
-	defer busy.mu.Unlock()
-	status, err = h.m.ReceiverStatus(t.Context(), "a")
-	if err != nil || status.Ready || !slices.Equal(status.ForeignInstances, []string{"101"}) {
-		t.Fatalf("a busy daemon that was not requested failed the observation: %+v %v", status, err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		h := newReceiverHarness(t, "", "", 2)
+		h.daemons[0].status = receiverTestStatus("", "", "100", "100", true, []string{"100"})
+		status, err := h.m.ReceiverStatus(t.Context(), "a")
+		if err != nil || !status.Ready || h.daemons[1].stateCalls != 0 {
+			t.Fatalf("survivor readiness read another daemon: calls=%d %+v %v", h.daemons[1].stateCalls, status, err)
+		}
+		h.daemons[0].status = receiverTestStatus("", "", "100", "100", true, []string{"100", "101"})
+		busy := h.m.roster.daemons[1]
+		busy.mu.Lock()
+		defer busy.mu.Unlock()
+		status, err = h.m.ReceiverStatus(t.Context(), "a")
+		if err != nil || status.Ready || !slices.Equal(status.ForeignInstances, []string{"101"}) {
+			t.Fatalf("a busy daemon that was not requested failed the observation: %+v %v", status, err)
+		}
+	})
 }
 
 func TestRBDReceiverOriginalScopeDrift(t *testing.T) {
@@ -1134,7 +1137,7 @@ func TestRBDReceiverDiscoveryReadsCeph19Namespaces(t *testing.T) {
 // recorded as 19 still decodes.
 func TestRBDReceiverStatusDecodesTheDaemonReportShape(t *testing.T) {
 	h := newReceiverHarness(t, "ns-a", "ns-a", 1)
-	if multicluster.CephBefore(h.m.pair.config.Destination, 20) {
+	if servicehook.CephBefore(h.m.pair.config.Destination, 20) {
 		t.Fatal("the harness destination must not be recorded as Ceph 19")
 	}
 	row := map[string]any{"pool": "images", "peer": "uuid: " + receiverPeerUUID + " cluster: source client: " + receiverPeerClient, "state": "running",

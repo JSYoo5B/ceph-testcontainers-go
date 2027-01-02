@@ -556,8 +556,12 @@ Read this scope before relying on it:
   uses the cluster's CephFS image, also when it takes the place of an MDS from
   another image. To keep the other image, call `AddMDS` with the option again.
 - An MDS can take over a rank only if it knows every compat feature that the
-  filesystem has recorded. Squid added such features, so an older MDS cannot
-  follow a Squid one. Ceph asks for one active rank while the releases differ.
+  filesystem has recorded. Squid added such features, so an MDS older than Squid
+  cannot follow a Squid one. Squid, Tentacle and Umbrella have the same features,
+  so Ceph does not refuse an older MDS among them (see
+  [Mixed-release runs](#mixed-release-runs)). Ceph asks for one active rank while
+  the releases differ: call `ScaleMDS(ctx, 1, 0)` first. It also asks for
+  standby-replay to be off.
 - An MDS image whose release lacks `aes256k` (before Squid 19.2.6 or Tentacle
   20.2.4) cannot use the keys that newer MONs create by default. Start such a
   cluster with
@@ -738,7 +742,7 @@ filesystem with one active MDS, one gateway and one RBD image, all of 19.2.8.
 The MDS and the gateway keep serving on 19.2.8 until `require-osd-release` is
 `tentacle`. Then they move:
 
-1. The MDS: `Stop`, `ceph mds fail` with its GID, then `MDS.StartReplacement` with the
+1. The MDS: `Stop`, `ceph mds fail` with its name, then `MDS.StartReplacement` with the
    Tentacle image. The new MDS takes rank 0. `MDS.RemoveStopped` removes the old one.
 2. The gateway: no operation replaces a gateway outside multisite. The test
    calls `Gateway.Remove`, then `rgw.Start` with
@@ -748,7 +752,8 @@ The MDS and the gateway keep serving on 19.2.8 until `require-osd-release` is
 
 After every step the running MDS and gateway must report the expected release, and a
 19.2.8 and a 20.2.6 client each open new connections, write, and read everything back.
-A client session that stays open over the MDS change is not covered.
+`TestCephFSOlderClientKeepsSessionOverMDSUpgrade` covers a client session that stays
+open over the MDS change (see [Mixed-release runs](#mixed-release-runs)).
 
 ## Mixed-release runs
 
@@ -765,7 +770,11 @@ The following mixed-release runs establish only the results shown.
 | MGR modules, diagnostics and verification after a MGR change (`TestManagerModulesOnMixedRelease`) | A 19.2.8 cluster with a filesystem whose MGR moved to 20.2.6, and a 20.2.6 cluster whose MGR moved to 21.2.2 | Subvolumes, minute and month snapshot schedules and quiesce sets worked before and after the change, and the new MGR kept the older schedules. Diagnostics were complete. A verification started after the change was clean. One that was active during it reported only the removed and the added MGR as gaps |
 | RGW incremental sync timing profile (`TestRGWTopologyStartupTimingEffectiveValues`, `TestRGWStartupPollTimingProfile`) | 19.2.5 essential and client role images with a 20.2.4 rgw image | `TimingProfile.IncrementalSync` is accepted because the gateway's `radosgw` is 20.2.4, although the cluster reports 19.2.5, and its effective values reach the gateways. In the same run the workload of `TestRGWStartupPollTimingProfile` failed afterwards: a second PUT of an object answered 403 `AccessDenied` on this pair |
 | Legacy replication destination readback | Squid 19.2.5 cluster and writer RGW with a Tentacle reader RGW on the same cluster | The 20.2.2 reader doubled the stored ARN prefix. The 20.2.4 reader returned the original destination. This checked only policy readback and did not exercise inter-zone object transfer. |
-| MDS takeover (`TestCephFSStandbyFromAnotherImage`, `TestCephFSReplacementFromAnotherImage`) | An active MDS of 19.2.8 under MONs, MGR and OSDs of 20.2.6 or 21.2.2, then an MDS of the cluster's release | The newer MDS took rank 0 of the stopped one, as a standby and as a replacement, and the files written before read back |
+| MDS takeover (`TestCephFSStandbyFromAnotherImage`, `TestCephFSReplacementFromAnotherImage`, `TestCephFSPatchReplacementFromAnotherImage`) | An active MDS of 19.2.8 under MONs, MGR and OSDs of 20.2.6 or 21.2.2, one of 20.2.6 under 21.2.2, and one of 20.2.3 under 20.2.6, then an MDS of the cluster's release | The newer MDS took rank 0 of the stopped one, as a standby and as a replacement (20.2.3 only as a replacement), and the files written before read back |
+| MDS upgrade with two ranks or standby-replay (`TestCephFSTwoRankMDSUpgrade`, `TestCephFSStandbyReplayMDSUpgrade`) | MDSs moved from 19.2.8 to 20.2.6 and from 20.2.6 to 21.2.2, under MONs, MGR and OSDs of the newer release | After a reduction to one rank and the move, two ranks of the newer release served the files written under both ranks before. With standby-replay off during the move, a daemon of the newer release followed the journal afterwards |
+| MDS in the wrong order (`TestCephFSOlderMDSAfterNewer`, `TestCephFSNewerMDSUnderOlderMonitors`) | An MDS of 19.2.8 on a cluster of 20.2.6 or 21.2.2, one of 20.2.6 on a cluster of 21.2.2, and one of 20.2.6 on a cluster of 19.2.8, each after an active MDS of the cluster's release | Ceph refused none of them. Each took rank 0, as a standby and as a replacement, and a client read the files back. This is an observation, not a supported order |
+| CephFS client session over an MDS upgrade (`TestCephFSOlderClientKeepsSessionOverMDSUpgrade`) | A 19.2.8 client while the MDS moved from 19.2.8 to 20.2.6, and a 20.2.6 client while it moved to 21.2.2; MONs, MGR and OSDs of the newer release | Before the move, the older MDS and the newer MGR made a subvolume snapshot and a clone with the right bytes. The client kept its session, open file and `flock`. Afterwards clients of both releases read each other's bytes, and the older one read a new snapshot and got `EDQUOT` at a quota. Requests in flight during the move were not covered |
+| Newer CephFS client (`TestCephFSNewerClientOnOlderCluster`) | A 20.2.6 client on a 19.2.8 cluster, and a 21.2.2 client on a 20.2.6 cluster | It exchanged bytes and a `flock` with a client of the cluster's release, read a snapshot and got `EDQUOT` at a quota |
 | CephFS after a MON upgrade (`TestCephFSStartAfterMonitorReleaseChange`) | A 19.2.8 cluster whose MONs moved to 20.2.6 or 21.2.2, with MDSs of that release | Two new filesystems got the settings of the MONs' release |
 | One RGW gateway of another release (`TestRGWRateLimitGatewayRelease`) | A 20.2.6 or 21.2.2 gateway on a 19.2.8 cluster, and a 19.2.8 gateway on a cluster of 20.2.6 or 21.2.2 | The newer gateway applied a user's rate limit. The older one was refused by its own release |
 | Newer gateway in a multisite pair (`TestMultiClusterRGWDestinationGatewayImage`, `TestMultiClusterRGWReplaceGatewayBuild`) | 20.2.6 clusters with a 21.2.2 gateway in the second zone, from the start or as a replacement | Object versions replicated in both directions |

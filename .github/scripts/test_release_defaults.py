@@ -159,6 +159,7 @@ class FixedPatches(unittest.TestCase):
 
     KNOWN = {
         ("cluster_client_auth_ciphers_integration_helpers_test.go", "20.2.3"),  # tests.FIXED plans it
+        ("cephfs/mds_image_integration_test.go", "20.2.3"),
         ("messenger_tentacle_recovery_manual_test.go", "20.2.5"),
         ("rolling-upgrade_releases_integration_test.go", "20.2.3"),
         ("rolling-upgrade_releases_integration_test.go", "18.2.8"),

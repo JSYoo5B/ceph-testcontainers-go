@@ -452,8 +452,10 @@ func TestSetWatchObservesWithoutMutatingAndEndsOnRelease(t *testing.T) {
 	if baseline := nextSetEvent(t, w); baseline.State.State != "QUIESCED" || baseline.State.Version != 12 || baseline.State.ID != q.ID() {
 		t.Fatalf("baseline = %+v", baseline.State)
 	}
-	for start := control.queries(); control.queries() < start+3; {
-		time.Sleep(10 * time.Millisecond)
+	for start, deadline := control.queries(), time.Now().Add(5*time.Second); control.queries() < start+3; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the watch stopped reading the set")
+		}
 	}
 	control.edit(func(c *quiesceTestControl) {
 		if c.mutations != 1 {

@@ -27,8 +27,8 @@ func TestEveryBranchAndAnyNode(t *testing.T) {
 		"refused then wanted": {errors.Join(&flagged{}, fmt.Errorf("b: %w", &flagged{set: true})), false, true},
 		"only refused":        {fmt.Errorf("c: %w", &flagged{}), false, false},
 	} {
-		if got := EveryBranch(tc.err, isCanceled); got != tc.every {
-			t.Errorf("%s: EveryBranch = %t", name, got)
+		if got := everyBranch(tc.err, isCanceled); got != tc.every {
+			t.Errorf("%s: everyBranch = %t", name, got)
 		}
 		if got := AnyNode(tc.err, isSet); got != tc.any {
 			t.Errorf("%s: AnyNode = %t", name, got)

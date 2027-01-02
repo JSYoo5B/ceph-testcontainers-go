@@ -5,8 +5,8 @@ import (
 	"errors"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/internal/zoneimage"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/imageexec"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/zoneimage"
 	"github.com/testcontainers/testcontainers-go"
 )
 

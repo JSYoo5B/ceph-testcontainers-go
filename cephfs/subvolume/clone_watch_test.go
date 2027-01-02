@@ -207,41 +207,43 @@ func TestCloneWatchUnchangedStatusProducesNoEvent(t *testing.T) {
 }
 
 func TestCloneWatchReportsProgressInOrderAndEndsAfterTheTerminalStatus(t *testing.T) {
-	source := newCloneWatchSource()
-	w := startTestCloneWatch(t, t.Context(), fastCloneWatch(8), source)
-	// Unread by the consumer until the end: none may be replaced by a later one.
-	for _, percentage := range []string{"25.00%", "75.00%"} {
-		source.progress(percentage)
-		source.awaitReads(t, 3)
-	}
-	source.update(func(s *cloneWatchSource) {
-		s.status = CloneStatus{State: "complete"}
+	synctest.Test(t, func(t *testing.T) {
+		source := newCloneWatchSource()
+		w := startTestCloneWatch(t, t.Context(), fastCloneWatch(8), source)
+		// Unread by the consumer until the end: none may be replaced by a later one.
+		for _, percentage := range []string{"25.00%", "75.00%"} {
+			source.progress(percentage)
+			source.awaitReads(t, 3)
+		}
+		source.update(func(s *cloneWatchSource) {
+			s.status = CloneStatus{State: "complete"}
+		})
+		awaitCloneWatchDone(t, w)
+		reads := source.readCount()
+		if err := w.Stop(); err != nil {
+			t.Fatalf("a delivered terminal status ended the watch with %v", err)
+		}
+		events := requireCloneWatchClosed(t, w)
+		want := []struct{ state, percentage string }{{"pending", ""}, {"in-progress", "25.00%"}, {"in-progress", "75.00%"}, {"complete", ""}}
+		if len(events) != len(want) {
+			t.Fatalf("events = %+v", events)
+		}
+		for i, event := range events {
+			if event.Sequence != uint64(i+1) || event.Err != nil || event.Status.State != want[i].state || event.Status.Progress["percentage cloned"] != want[i].percentage {
+				t.Fatalf("event %d = %+v", i, event)
+			}
+			if i > 0 && event.Kind != ceph.WatchChanged {
+				t.Fatalf("event %d kind = %s", i, event.Kind)
+			}
+		}
+		if last := events[3].Status; last.SourceSubvolume != "" || last.Progress != nil {
+			t.Fatalf("the complete status gained source or progress: %+v", last)
+		}
+		time.Sleep(20 * time.Millisecond)
+		if source.readCount() != reads {
+			t.Fatal("the watch read again after the terminal status")
+		}
 	})
-	awaitCloneWatchDone(t, w)
-	reads := source.readCount()
-	if err := w.Stop(); err != nil {
-		t.Fatalf("a delivered terminal status ended the watch with %v", err)
-	}
-	events := requireCloneWatchClosed(t, w)
-	want := []struct{ state, percentage string }{{"pending", ""}, {"in-progress", "25.00%"}, {"in-progress", "75.00%"}, {"complete", ""}}
-	if len(events) != len(want) {
-		t.Fatalf("events = %+v", events)
-	}
-	for i, event := range events {
-		if event.Sequence != uint64(i+1) || event.Err != nil || event.Status.State != want[i].state || event.Status.Progress["percentage cloned"] != want[i].percentage {
-			t.Fatalf("event %d = %+v", i, event)
-		}
-		if i > 0 && event.Kind != ceph.WatchChanged {
-			t.Fatalf("event %d kind = %s", i, event.Kind)
-		}
-	}
-	if last := events[3].Status; last.SourceSubvolume != "" || last.Progress != nil {
-		t.Fatalf("the complete status gained source or progress: %+v", last)
-	}
-	time.Sleep(20 * time.Millisecond)
-	if source.readCount() != reads {
-		t.Fatal("the watch read again after the terminal status")
-	}
 }
 
 func TestCloneWatchFailedAndCanceledClonesAreOutcomesNotWatchErrors(t *testing.T) {
@@ -496,61 +498,63 @@ func newCloneWatchFixture(t *testing.T) (*fstest.Filesystem, *lockedCloneControl
 const cloneInProgressStatus = `{"status":{"state":"in-progress","source":{"volume":"fixture","subvolume":"volume","group":"group","snapshot":"checkpoint"},"progress_report":{"percentage cloned":"50.00%","amount cloned":"4M/8M","files cloned":"1/2"}}}`
 
 func TestCloneWatchHoldsNoGateBetweenReadsOrDuringDelivery(t *testing.T) {
-	fs, control, clone := newCloneWatchFixture(t)
-	cluster := fs.Core.Cluster()
-	w, err := clone.Watch(t.Context(), ceph.WatchConfig{Interval: time.Second, QueryTimeout: 100 * time.Millisecond, Buffer: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = w.Stop() })
-	requireUnlocked := func(phase string) {
-		t.Helper()
-		for deadline := time.Now().Add(100 * time.Millisecond); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
-			if !fs.SetupMu.TryLock() {
-				t.Fatalf("the watch kept the subvolume operation gate %s", phase)
-			}
-			fs.SetupMu.Unlock()
-			if mutex := testhelper.TestState(cluster).Mutex; !mutex.TryLock() {
-				t.Fatalf("the watch kept the topology lock %s", phase)
-			} else {
-				mutex.Unlock()
+	synctest.Test(t, func(t *testing.T) {
+		fs, control, clone := newCloneWatchFixture(t)
+		cluster := fs.Core.Cluster()
+		w, err := clone.Watch(t.Context(), ceph.WatchConfig{Interval: time.Second, QueryTimeout: 100 * time.Millisecond, Buffer: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = w.Stop() })
+		requireUnlocked := func(phase string) {
+			t.Helper()
+			for deadline := time.Now().Add(100 * time.Millisecond); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+				if !fs.SetupMu.TryLock() {
+					t.Fatalf("the watch kept the subvolume operation gate %s", phase)
+				}
+				fs.SetupMu.Unlock()
+				if mutex := testhelper.TestState(cluster).Mutex; !mutex.TryLock() {
+					t.Fatalf("the watch kept the topology lock %s", phase)
+				} else {
+					mutex.Unlock()
+				}
 			}
 		}
-	}
-	requireUnlocked("between reads")
-	// The unread baseline fills the buffer, so the in-progress status waits in
-	// delivery: the consumer can still run fixture operations, here a status
-	// read and the native cancellation of the clone it watches.
-	control.edit(func(c *cloneLifecycleFixtureContainer) { c.Output[cloneStatusQuery] = cloneInProgressStatus })
-	control.awaitStatusReads(t, 1)
-	time.Sleep(20 * time.Millisecond)
-	requireUnlocked("during delivery")
-	if status, err := clone.Status(t.Context()); err != nil || status.State != "in-progress" {
-		t.Fatalf("consumer status during the watch = %+v, %v", status, err)
-	}
-	if err := clone.Cancel(t.Context()); err != nil {
-		t.Fatalf("consumer cancellation during the watch = %v", err)
-	}
-	if baseline := nextCloneEvent(t, w); baseline.Kind != ceph.WatchBaseline || baseline.Status.State != "pending" {
-		t.Fatalf("baseline = %+v", baseline)
-	}
-	if changed := nextCloneEvent(t, w); changed.Kind != ceph.WatchChanged || changed.Status.State != "in-progress" || changed.Status.Progress["amount cloned"] != "4M/8M" {
-		t.Fatalf("changed = %+v", changed)
-	}
-	if canceled := nextCloneEvent(t, w); canceled.Kind != ceph.WatchChanged || canceled.Status.State != "canceled" {
-		t.Fatalf("terminal = %+v", canceled)
-	}
-	if rest := requireCloneWatchClosed(t, w); len(rest) != 0 {
-		t.Fatalf("events after the terminal status = %+v", rest)
-	}
-	if err := w.Stop(); err != nil {
-		t.Fatalf("a canceled clone ended the watch with %v", err)
-	}
-	for _, call := range control.calls() {
-		if slices.Contains(call, "module") && slices.Contains(call, "enable") {
-			t.Fatalf("a read changed the volumes module: %v", call)
+		requireUnlocked("between reads")
+		// The unread baseline fills the buffer, so the in-progress status waits in
+		// delivery: the consumer can still run fixture operations, here a status
+		// read and the native cancellation of the clone it watches.
+		control.edit(func(c *cloneLifecycleFixtureContainer) { c.Output[cloneStatusQuery] = cloneInProgressStatus })
+		control.awaitStatusReads(t, 1)
+		synctest.Wait()
+		requireUnlocked("during delivery")
+		if status, err := clone.Status(t.Context()); err != nil || status.State != "in-progress" {
+			t.Fatalf("consumer status during the watch = %+v, %v", status, err)
 		}
-	}
+		if err := clone.Cancel(t.Context()); err != nil {
+			t.Fatalf("consumer cancellation during the watch = %v", err)
+		}
+		if baseline := nextCloneEvent(t, w); baseline.Kind != ceph.WatchBaseline || baseline.Status.State != "pending" {
+			t.Fatalf("baseline = %+v", baseline)
+		}
+		if changed := nextCloneEvent(t, w); changed.Kind != ceph.WatchChanged || changed.Status.State != "in-progress" || changed.Status.Progress["amount cloned"] != "4M/8M" {
+			t.Fatalf("changed = %+v", changed)
+		}
+		if canceled := nextCloneEvent(t, w); canceled.Kind != ceph.WatchChanged || canceled.Status.State != "canceled" {
+			t.Fatalf("terminal = %+v", canceled)
+		}
+		if rest := requireCloneWatchClosed(t, w); len(rest) != 0 {
+			t.Fatalf("events after the terminal status = %+v", rest)
+		}
+		if err := w.Stop(); err != nil {
+			t.Fatalf("a canceled clone ended the watch with %v", err)
+		}
+		for _, call := range control.calls() {
+			if slices.Contains(call, "module") && slices.Contains(call, "enable") {
+				t.Fatalf("a read changed the volumes module: %v", call)
+			}
+		}
+	})
 }
 
 func TestCloneWatchHeldGateIsAGapNotABlockedWatch(t *testing.T) {

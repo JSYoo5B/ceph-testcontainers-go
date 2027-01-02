@@ -72,6 +72,7 @@ func loadRecord(t *testing.T, e engine) map[string]any {
 // ambiguous, and only a mount that is gone lets the mapping decide. A
 // release never unmaps a device whose filesystem it could not unmount.
 func TestFilesystemMountDecidesFirst(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		engineTable, consumerTable string
 		inspect                    string
@@ -159,6 +160,7 @@ func TestUnconfirmedFilesystemMount(t *testing.T) {
 // them for: inspect, observe, recover and unmap leave it alone instead of
 // taking it for the record's mount and unmounting it.
 func TestFilesystemMountNeedsTheMapping(t *testing.T) {
+	t.Parallel()
 	for name, mapped := range map[string]map[string]any{
 		"replaced mapping": mapping("1", "volume", "client4300"),
 		"absent mapping":   nil,
@@ -229,6 +231,7 @@ func ext4Image(size int, uuid string) []byte {
 // superblock or with another filesystem UUID than the expected one, or on
 // an engine without ext4.
 func TestFormatAndMountRefusals(t *testing.T) {
+	t.Parallel()
 	const size = 4 << 20
 	e := newEngine(t)
 	engineMounts := filesystemFixture(t, e, "")
@@ -300,6 +303,7 @@ func TestFormatAndMountRefusals(t *testing.T) {
 }
 
 func TestFilesystemRefusesIncompleteOrConflictingIdentity(t *testing.T) {
+	t.Parallel()
 	for _, phase := range []string{"confirmed", "intent"} {
 		for _, change := range []string{"legacy", "unknown", "uuid", "point", "pool", "fsid", "empty"} {
 			t.Run(phase+"/"+change, func(t *testing.T) {
@@ -351,6 +355,7 @@ func TestFilesystemRefusesIncompleteOrConflictingIdentity(t *testing.T) {
 }
 
 func TestXFSRecoveryIdentity(t *testing.T) {
+	t.Parallel()
 	for _, phase := range []string{"intent", "confirmed"} {
 		for _, change := range []string{"valid", "external log", "realtime", "zero", "wrong uuid", "wrong type"} {
 			t.Run(phase+"/"+change, func(t *testing.T) {

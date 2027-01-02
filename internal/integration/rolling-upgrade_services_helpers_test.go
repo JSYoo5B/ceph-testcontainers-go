@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"net/http"
-	"strconv"
 	"testing"
 	"time"
 
@@ -190,8 +189,9 @@ func (s *upgradeServices) moveMDS(t *testing.T, ctx context.Context) {
 	if err := old.Stop(ctx, &timeout); err != nil {
 		t.Fatal(err)
 	}
-	// Without a standby the MONs keep the stopped daemon in its rank.
-	harness.MustCeph(t, ctx, s.cluster, "mds", "fail", strconv.FormatUint(status.Active[0].GID, 10))
+	// Without a standby the MONs keep the stopped daemon in its rank. An MDS that
+	// gets SIGTERM can respawn under another GID, so its name selects it.
+	harness.MustCeph(t, ctx, s.cluster, "mds", "fail", old.DaemonName)
 	replacement, err := old.StartReplacement(ctx, cephfs.MDSOptions{}.WithImage(s.to.Images.CephFS))
 	if err != nil {
 		t.Fatal("replace the MDS:", err)

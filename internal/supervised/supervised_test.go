@@ -413,7 +413,7 @@ func TestSupervisorReapsItsKilledGroup(t *testing.T) {
 	const tree = `import subprocess,sys,time
 subprocess.Popen([sys.executable,"-c","import os,sys,time\nwith open(sys.argv[1],'w') as f: f.write(str(os.getpid()))\ntime.sleep(30)",sys.argv[1]])
 time.sleep(30)`
-	cmd := exec.Command(python, "-c", Script, "4096", "1024", "1", python, "-c", tree, pidPath)
+	cmd := exec.Command(python, "-c", Script, "4096", "1024", startLimitArg, python, "-c", tree, pidPath)
 	cmd.Env = append(os.Environ(), MarkerVariable+"="+filepath.Join(dir, "markers", "reap"))
 	if output, err := cmd.Output(); err != nil || !strings.Contains(string(output), `"timed_out": true`) {
 		t.Fatalf("supervisor: %v; %q", err, output)
@@ -472,7 +472,9 @@ open(sys.argv[1],"w").write(str(p.pid))`
 	if err != nil || !strings.Contains(string(output), `"exit_code": 0`) {
 		t.Fatalf("supervisor: %v; %q", err, output)
 	}
-	if took > 800*time.Millisecond {
+	// A supervisor that waits for the descendant takes its 30 seconds; the rest
+	// of the time is the start of two Python processes.
+	if took > 10*time.Second {
 		t.Fatalf("the supervisor waited %s for a descendant outside the group", took)
 	}
 }

@@ -6,9 +6,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
 )
 
 // Production native command/parser orchestration, with only existing private
@@ -644,83 +646,31 @@ func TestCephFSDirectoryAdditionReadOnlyStatusHasBoundedDeadline(t *testing.T) {
 }
 
 func TestCephFSDirectoryAdditionFinalProofRetainsFixtureGate(t *testing.T) {
-	m, s, _ := newDirectoryAdditionFixture(t)
-	s.addError = errPeerRemovalTransport
-	r, _ := beginDirectoryAdditionFixture(t, m, "/added")
-	entered, release := make(chan struct{}), make(chan struct{})
-	done := make(chan error, 1)
-	var busyDone chan error
-	released, joined, busyJoined := false, false, false
-	t.Cleanup(func() {
-		if !released {
-			close(release)
-			released = true
-		}
-		if !joined {
-			select {
-			case _ = <-done:
-				joined = true
-			case <-time.After(500 * time.Millisecond):
-				t.Error("final proof failed to join")
-			}
-		}
-		if busyDone != nil && !busyJoined {
-			select {
-			case _ = <-busyDone:
-				busyJoined = true
-			case <-time.After(500 * time.Millisecond):
-				t.Error("overlap admission failed to join after unlock")
-			}
-		}
-	})
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
-	t.Cleanup(cancel)
-	reads := 0
-	s.hook = func(_ *directoryRemovalControlFake, args []string) {
-		if slices.Equal(args, []string{"fs", "snapshot", "mirror", "ls", "source"}) {
-			reads++
-			if reads == 3 {
-				close(entered)
-				select {
-				case <-release:
-				case <-ctx.Done():
+	synctest.Test(t, func(t *testing.T) {
+		m, s, _ := newDirectoryAdditionFixture(t)
+		s.addError = errPeerRemovalTransport
+		r, _ := beginDirectoryAdditionFixture(t, m, "/added")
+		final := newBlockedStep()
+		reads := 0
+		s.hook = func(_ *directoryRemovalControlFake, args []string) {
+			if slices.Equal(args, []string{"fs", "snapshot", "mirror", "ls", "source"}) {
+				if reads++; reads == 3 {
+					final.block()
 				}
 			}
 		}
-	}
-	go func() { _, err := m.beginDirectoryAddition(ctx, "/added", peerRemovalClusterReader); done <- err }()
-	select {
-	case <-entered:
-	case <-time.After(500 * time.Millisecond):
-		t.Fatal("fresh proof did not reach final native read")
-	}
-	busyCtx, busyCancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
-	defer busyCancel()
-	busyDone = make(chan error, 1)
-	go func() { busyDone <- m.AddDirectory(busyCtx, "/unrelated") }()
-	select {
-	case err := <-busyDone:
-		busyJoined = true
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("fixture gate released during final proof: %v", err)
-		}
-	case <-time.After(500 * time.Millisecond):
-		t.Fatal("overlap admission ignored watchdog")
-	}
-	if r.registered || m.directories.owned["/added"] || s.adds != 1 {
-		t.Fatal("publication occurred before final proof returned")
-	}
-	close(release)
-	released = true
-	select {
-	case err := <-done:
-		joined = true
+		err := requireOverlapQueued(t, final, func() error {
+			_, err := m.beginDirectoryAddition(t.Context(), "/added", peerRemovalClusterReader)
+			return err
+		}, func(ctx context.Context) error { return m.AddDirectory(ctx, "/unrelated") }, func() {
+			if r.registered || m.directories.owned["/added"] || s.adds != 1 {
+				t.Fatal("publication occurred before final proof returned")
+			}
+		})
 		if err != nil || !r.registered || !m.directories.owned["/added"] || s.adds != 1 {
 			t.Fatalf("final proof did not publish under retained gate: %v", err)
 		}
-	case <-time.After(500 * time.Millisecond):
-		t.Fatal("final proof did not finish")
-	}
+	})
 }
 
 func TestCephFSDirectoryAdditionNewTypedCycleOwnsExactlyOneFreshGeneration(t *testing.T) {
@@ -828,37 +778,10 @@ func TestCephFSDirectoryAdditionStalePeerRemovalRetryPreservesNewAddition(t *tes
 
 func TestCephFSDirectoryAdditionBusyFixtureGateHasWatchdog(t *testing.T) {
 	m, s, _ := newDirectoryAdditionFixture(t)
-	m.mu.Lock()
-	locked, joined := true, false
-	done := make(chan error, 1)
-	t.Cleanup(func() {
-		if locked {
-			m.mu.Unlock()
-			locked = false
-		}
-		if !joined {
-			select {
-			case _ = <-done:
-				joined = true
-			case <-time.After(500 * time.Millisecond):
-				t.Error("addition failed to join after unlock")
-			}
-		}
+	clustertest.AssertContextLockQueued(t, &m.mu, func(ctx context.Context) error {
+		_, err := m.beginDirectoryAddition(ctx, "/added", peerRemovalClusterReader)
+		return err
 	})
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
-	t.Cleanup(cancel)
-	go func() { _, err := m.beginDirectoryAddition(ctx, "/added", peerRemovalClusterReader); done <- err }()
-	select {
-	case err := <-done:
-		joined = true
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("busy gate ignored context: %v", err)
-		}
-	case <-time.After(500 * time.Millisecond):
-		t.Fatal("busy addition ignored watchdog")
-	}
-	m.mu.Unlock()
-	locked = false
 	if s.adds != 0 || m.ops.directoryAddition != nil {
 		t.Fatal("busy admission dispatched mutation")
 	}

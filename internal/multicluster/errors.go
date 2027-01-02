@@ -5,11 +5,11 @@ import "errors"
 // ErrMirrorGuard marks permanent observation failures in both mirror packages.
 var ErrMirrorGuard = errors.New("permanent mirror observation guard")
 
-// EveryBranch reports whether every branch of err ends in an error that leaf
+// everyBranch reports whether every branch of err ends in an error that leaf
 // accepts. It follows Unwrap() error to the innermost error, and into each
 // non-nil child of a joined error. A nil err, and a join without a non-nil
 // child, have no branch and are not accepted.
-func EveryBranch(err error, leaf func(error) bool) bool {
+func everyBranch(err error, leaf func(error) bool) bool {
 	if err == nil {
 		return false
 	}
@@ -20,14 +20,14 @@ func EveryBranch(err error, leaf func(error) bool) bool {
 				continue
 			}
 			found = true
-			if !EveryBranch(child, leaf) {
+			if !everyBranch(child, leaf) {
 				return false
 			}
 		}
 		return found
 	}
 	if inner := errors.Unwrap(err); inner != nil {
-		return EveryBranch(inner, leaf)
+		return everyBranch(inner, leaf)
 	}
 	return leaf(err)
 }

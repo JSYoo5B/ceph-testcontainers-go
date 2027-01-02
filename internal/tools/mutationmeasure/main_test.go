@@ -18,6 +18,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
 )
 
 const testModule = "example.com/m"
@@ -453,13 +455,12 @@ func TestCheckoutChangeIsIncomplete(t *testing.T) {
 
 func TestDeadlineAndInterruptionTerminateTheEngine(t *testing.T) {
 	for _, c := range []struct {
-		name    string
-		timeout time.Duration
-		cancel  bool
-		reason  string
+		name   string
+		cancel bool
+		reason string
 	}{
-		{name: "deadline", timeout: 3 * time.Second, reason: "the 3s limit ran out during the engine run"},
-		{name: "interruption", timeout: time.Minute, cancel: true, reason: "interrupted during the engine run"},
+		{name: "deadline", reason: "the 1m0s limit ran out during the engine run"},
+		{name: "interruption", cancel: true, reason: "interrupted during the engine run"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -468,16 +469,27 @@ func TestDeadlineAndInterruptionTerminateTheEngine(t *testing.T) {
 			f.set("run.hang", "")
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			if c.cancel {
-				go func() {
-					for f.read("child.pid") == "" {
-						time.Sleep(50 * time.Millisecond)
-					}
-					cancel()
-				}()
+			end := cancel
+			if !c.cancel {
+				deadline := clustertest.NewSignalDeadline(ctx)
+				ctx, end = deadline, deadline.Expire
 			}
+			// The run ends once the engine's child started, however long
+			// the copy, the baseline and the dry run took.
+			returned := make(chan struct{})
+			go func() {
+				for f.read("child.pid") == "" {
+					select {
+					case <-returned:
+						return
+					case <-time.After(50 * time.Millisecond):
+					}
+				}
+				end()
+			}()
 			start := time.Now()
-			rep := f.run(ctx, c.timeout)
+			rep := f.run(ctx, time.Minute)
+			close(returned)
 			if elapsed := time.Since(start); elapsed > 30*time.Second {
 				t.Errorf("the run took %s", elapsed)
 			}

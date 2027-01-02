@@ -9,8 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
 	"github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/system"
@@ -732,35 +732,7 @@ func TestCephFSOriginalProcessBindingBusyLockHonorsContext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b.mu.Lock()
-	locked, joined := true, false
-	done := make(chan error, 1)
-	t.Cleanup(func() {
-		if locked {
-			b.mu.Unlock()
-			locked = false
-		}
-		if !joined {
-			select {
-			case _ = <-done:
-				joined = true
-			case <-time.After(500 * time.Millisecond):
-				t.Error("observer did not join after cleanup unlock")
-			}
-		}
-	})
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
-	t.Cleanup(cancel)
-	go func() { _, err := b.inspect(ctx); done <- err }()
-	select {
-	case err := <-done:
-		joined = true
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatal("retained client lock ignored caller context")
-		}
-	case <-time.After(500 * time.Millisecond):
-		t.Fatal("retained client lock ignored bounded watchdog")
-	}
+	clustertest.AssertContextLockQueued(t, &b.mu, func(ctx context.Context) error { _, err := b.inspect(ctx); return err })
 }
 
 func TestCephFSOriginalProcessBusyFixtureAndMemberLocksHaveWatchdog(t *testing.T) {
@@ -772,42 +744,11 @@ func TestCephFSOriginalProcessBusyFixtureAndMemberLocksHaveWatchdog(t *testing.T
 			if err != nil {
 				t.Fatal(err)
 			}
-			var unlock func()
-			if name == "fixture" {
-				m.mu.Lock()
-				unlock = m.mu.Unlock
-			} else {
-				m.roster.daemons[0].mu.Lock()
-				unlock = m.roster.daemons[0].mu.Unlock
+			gate := &m.mu
+			if name != "fixture" {
+				gate = &m.roster.daemons[0].mu
 			}
-			locked, joined := true, false
-			done := make(chan error, 1)
-			t.Cleanup(func() {
-				if locked {
-					unlock()
-					locked = false
-				}
-				if !joined {
-					select {
-					case _ = <-done:
-						joined = true
-					case <-time.After(500 * time.Millisecond):
-						t.Error("quiescence worker did not join after cleanup unlock")
-					}
-				}
-			})
-			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
-			t.Cleanup(cancel)
-			go func() { _, err := r.ProcessQuiescence(ctx); done <- err }()
-			select {
-			case err := <-done:
-				joined = true
-				if !errors.Is(err, context.DeadlineExceeded) {
-					t.Fatal("process receipt lock ignored caller context")
-				}
-			case <-time.After(500 * time.Millisecond):
-				t.Fatal("process receipt lock exceeded bounded watchdog")
-			}
+			clustertest.AssertContextLockQueued(t, gate, func(ctx context.Context) error { _, err := r.ProcessQuiescence(ctx); return err })
 		})
 	}
 }

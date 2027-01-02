@@ -136,7 +136,7 @@ func (f *FaultMember) UnmarshalJSON(data []byte) error {
 
 // Fault is the member in percentages; name is its probability's key.
 func (f FaultMember) Fault(name string) Fault {
-	return Fault{Percent: Percent(f.numbers[name]), Correlation: Percent(f.numbers["correlation"])}
+	return Fault{Percent: percent(f.numbers[name]), Correlation: percent(f.numbers["correlation"])}
 }
 
 // Check returns an error for a present member that is not netem's fault

@@ -489,7 +489,7 @@ func (p *rbdMirrorPair) legacyCluster(cluster *ceph.Container) bool {
 	if legacy, detected := p.legacyClusters[cluster]; detected {
 		return legacy
 	}
-	return multicluster.CephBefore(cluster, 20)
+	return servicehook.CephBefore(cluster, 20)
 }
 
 // detectNamespaceMapping reads whether each setup client and each cluster's

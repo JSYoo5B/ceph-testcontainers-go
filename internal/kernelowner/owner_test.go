@@ -265,6 +265,7 @@ func TestRecoverRetiresAndPrunes(t *testing.T) {
 // TestLockHolderMakesPending refuses within the bound while another command
 // holds the engine lock.
 func TestLockHolderMakesPending(t *testing.T) {
+	t.Parallel()
 	e := newEngine(t)
 	lock := filepath.Join(e.root, "state/lock")
 	write(t, lock, "")
@@ -406,6 +407,7 @@ func stallPointRemoval(t *testing.T, e engine) {
 // bound of a point removal that does not end, to kill it, and to report
 // it with the released record.
 func TestStalledPointRemovalIsBounded(t *testing.T) {
+	t.Parallel()
 	e, point := unusedPoint(t)
 	stallPointRemoval(t, e)
 	started := time.Now()
@@ -425,6 +427,7 @@ func TestStalledPointRemovalIsBounded(t *testing.T) {
 // child is stalled, as an outer timeout does, and requires the engine lock
 // to be free although the child still runs.
 func TestPointRemovalDoesNotKeepLock(t *testing.T) {
+	t.Parallel()
 	e, _ := unusedPoint(t)
 	stallPointRemoval(t, e)
 	cmd := e.python(t.Context(), t, script, "recover", "5")

@@ -5,10 +5,10 @@ import (
 	"errors"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
-	"time"
+	"testing/synctest"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
 	"github.com/containerd/errdefs"
 )
 
@@ -495,118 +495,49 @@ func TestCephFSProcessQuiescenceAcknowledgmentBusyGatesHaveWatchdog(t *testing.T
 			r, m, s, _, raw := beginPeerAcknowledgmentFixture(t, true)
 			removeAcknowledgmentOriginals(t, m, raw)
 			s.watchers = ""
-			var unlock func()
+			mutex := &m.mu
 			switch gate {
-			case "fixture":
-				m.mu.Lock()
-				unlock = m.mu.Unlock
 			case "member":
-				r.cohort.witnesses[0].daemon.mu.Lock()
-				unlock = r.cohort.witnesses[0].daemon.mu.Unlock
+				mutex = &r.cohort.witnesses[0].daemon.mu
 			case "raw":
-				r.cohort.witnesses[0].originalProcess.mu.Lock()
-				unlock = r.cohort.witnesses[0].originalProcess.mu.Unlock
+				mutex = &r.cohort.witnesses[0].originalProcess.mu
 			}
-			locked, joined := true, false
-			done := make(chan error, 1)
-			t.Cleanup(func() {
-				if locked {
-					unlock()
-					locked = false
-				}
-				if !joined {
-					select {
-					case _ = <-done:
-						joined = true
-					case <-time.After(500 * time.Millisecond):
-						t.Error("acknowledgment did not join after cleanup unlock")
-					}
-				}
-			})
-			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
-			t.Cleanup(cancel)
-			go func() { _, err := r.AcknowledgeProcessQuiescence(ctx); done <- err }()
-			select {
-			case err := <-done:
-				joined = true
-				if !errors.Is(err, context.DeadlineExceeded) || r.processQuiescenceAcknowledged || m.peer.id != r.scope.peerID {
-					t.Fatal("busy gate ignored context or committed after deadline")
-				}
-			case <-time.After(500 * time.Millisecond):
-				t.Fatal("busy acknowledgment ignored watchdog")
+			clustertest.AssertContextLockQueued(t, mutex, func(ctx context.Context) error { _, err := r.AcknowledgeProcessQuiescence(ctx); return err })
+			if r.processQuiescenceAcknowledged || m.peer.id != r.scope.peerID {
+				t.Fatal("busy gate committed after deadline")
 			}
 		})
 	}
 }
 
 func TestCephFSProcessQuiescenceAcknowledgmentFinalProofRetainsFixtureGate(t *testing.T) {
-	r, m, s, _, raw := beginPeerAcknowledgmentFixture(t, true)
-	removeAcknowledgmentOriginals(t, m, raw)
-	s.watchers = ""
-	entered, release := make(chan struct{}), make(chan struct{})
-	var releaseOnce sync.Once
-	queries := 0
-	s.hook = func(_ *peerRemovalControlFake, args []string) {
-		if slices.Contains(args, "peer_list") {
-			queries++
-			if queries == 2 {
-				close(entered)
-				<-release
+	synctest.Test(t, func(t *testing.T) {
+		r, m, s, _, raw := beginPeerAcknowledgmentFixture(t, true)
+		removeAcknowledgmentOriginals(t, m, raw)
+		s.watchers = ""
+		final := newBlockedStep()
+		queries := 0
+		s.hook = func(_ *peerRemovalControlFake, args []string) {
+			if slices.Contains(args, "peer_list") {
+				if queries++; queries == 2 {
+					final.block()
+				}
 			}
 		}
-	}
-	type acknowledgmentResult struct {
-		status ProcessQuiescenceAcknowledgment
-		err    error
-	}
-	done := make(chan acknowledgmentResult, 1)
-	overlapDone := make(chan error, 1)
-	joined, overlapStarted, overlapJoined := false, false, false
-	t.Cleanup(func() {
-		releaseOnce.Do(func() { close(release) })
-		if !joined {
-			select {
-			case <-done:
-			case <-time.After(500 * time.Millisecond):
-				t.Error("blocked final proof did not join")
+		var status ProcessQuiescenceAcknowledgment
+		err := requireOverlapQueued(t, final, func() (err error) {
+			status, err = r.AcknowledgeProcessQuiescence(t.Context())
+			return err
+		}, func(ctx context.Context) error {
+			before := len(s.calls)
+			err := m.AddDirectory(ctx, "/other")
+			if len(s.calls) != before {
+				t.Error("local overlap entered during final proof")
 			}
-		}
-		if overlapStarted && !overlapJoined {
-			select {
-			case _ = <-overlapDone:
-			case <-time.After(500 * time.Millisecond):
-				t.Error("blocked overlap did not join")
-			}
+			return err
+		}, func() {})
+		if err != nil || !status.Acknowledged || !r.processQuiescenceAcknowledged {
+			t.Fatalf("fresh final proof did not commit under gate: %+v %v", status, err)
 		}
 	})
-	go func() { st, err := r.AcknowledgeProcessQuiescence(t.Context()); done <- acknowledgmentResult{st, err} }()
-	select {
-	case <-entered:
-	case <-time.After(500 * time.Millisecond):
-		t.Fatal("acknowledgment did not reach final authority query")
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
-	t.Cleanup(cancel)
-	beforeOverlap := len(s.calls)
-	overlapStarted = true
-	go func() { overlapDone <- m.AddDirectory(ctx, "/other") }()
-	select {
-	case err := <-overlapDone:
-		overlapJoined = true
-		if !errors.Is(err, context.DeadlineExceeded) || len(s.calls) != beforeOverlap {
-			t.Fatal("local overlap entered during final proof")
-		}
-	case <-time.After(500 * time.Millisecond):
-		t.Fatal("local overlap ignored fixture watchdog")
-	}
-	releaseOnce.Do(func() { close(release) })
-	select {
-	case result := <-done:
-		joined = true
-		if result.err != nil || !result.status.Acknowledged || !r.processQuiescenceAcknowledged {
-			t.Fatalf("fresh final proof did not commit under gate: %+v %v", result.status, result.err)
-		}
-	case <-time.After(500 * time.Millisecond):
-		t.Fatal("final proof did not complete after release")
-	}
 }

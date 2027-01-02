@@ -8,7 +8,7 @@ import (
 	"strconv"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/capture"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/pcapfile"
+	"github.com/JSYoo5B/ceph-testcontainers-go/capture/internal/pcapfile"
 )
 
 // captureTailKind names how a retrieved capture file ends, as the existing

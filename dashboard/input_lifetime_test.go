@@ -8,12 +8,11 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"runtime"
-	"strings"
 	"testing"
-	"time"
+	"testing/synctest"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 	"github.com/moby/moby/api/types/container"
@@ -81,103 +80,73 @@ func (in *inputLifetimeStream) CloseWrite() error {
 
 func (in *inputLifetimeStream) Close() error { return in.output.Close() }
 
-// Count only Dashboard NativeInput writers, not unrelated test/runtime workers.
-// The target's first ID lookup waits for the writer to reach Write, removing
-// scheduler timing from the refusal control without a production test seam.
-func dashboardInputWriters() int {
-	data := make([]byte, 64<<10)
-	for {
-		n := runtime.Stack(data, true)
-		if n < len(data) {
-			count := 0
-			for _, stack := range strings.Split(string(data[:n]), "\n\n") {
-				if strings.Contains(stack, "ceph.(*NativeInput).Write(") && strings.Contains(stack, "/dashboard.") {
-					count++
-				}
-			}
-			return count
-		}
-		data = make([]byte, len(data)*2)
-	}
-}
-
-func waitDashboardInputWriters(t *testing.T, want int) {
-	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
-	for dashboardInputWriters() != want {
-		if time.Now().After(deadline) {
-			t.Fatalf("Dashboard input writers = %d, want %d", dashboardInputWriters(), want)
-		}
-		time.Sleep(time.Millisecond)
-	}
-}
-
+// A call owns the goroutine that writes its input, also when the command is
+// refused before it takes the input. The caller's context stays live until the
+// bubble ends, so a writer that waits for it is still blocked then, and
+// synctest fails the test for it.
 func TestDashboardInputLifetime(t *testing.T) {
 	for _, operation := range []string{"mutation", "probe"} {
 		for _, refusal := range []string{"missing-target", "closed-cluster", "stopped", "paused", "inspect-error", "accepted"} {
 			t.Run(operation+"/"+refusal, func(t *testing.T) {
-				ctx, cancel := context.WithCancel(context.Background())
-				t.Cleanup(func() { cancel(); waitDashboardInputWriters(t, 0) })
-				target := &inputLifetimeTarget{id: "dashboard-input-control", state: container.State{Running: true}}
-				switch refusal {
-				case "missing-target":
-					target.id = ""
-				case "stopped":
-					target.state.Running = false
-				case "paused":
-					target.state.Paused = true
-				case "inspect-error":
-					target.inspectErr = errors.New("inspection refused")
-				}
-				cluster := testhelper.TestCluster(target, testhelper.TestConfig{Closed: refusal == "closed-cluster"})
-				const password = "fixture-input-password"
-				expected := []byte(password)
-				if operation == "probe" {
-					var err error
-					expected, err = newProbeRequest("https://dashboard.invalid:8443", "fixture-fingerprint", "fixture-user", password, []string{summaryPath})
-					if err != nil {
-						t.Fatal(err)
+				synctest.Test(t, func(t *testing.T) {
+					ctx := clustertest.NewSignalDeadline(context.Background())
+					target := &inputLifetimeTarget{id: "dashboard-input-control", state: container.State{Running: true}}
+					switch refusal {
+					case "missing-target":
+						target.id = ""
+					case "stopped":
+						target.state.Running = false
+					case "paused":
+						target.state.Paused = true
+					case "inspect-error":
+						target.inspectErr = errors.New("inspection refused")
 					}
-				}
-				// Repeated readiness failures must not accumulate writers until ctx ends.
-				for attempt := range 8 {
-					target.beforeID = func() { waitDashboardInputWriters(t, 1) }
-					var err error
-					if operation == "mutation" {
-						err = runWithInput(ctx, cluster, "input lifetime", []byte(password), "dashboard", "ac-user-set-password", "fixture-user", "-i", "-")
-					} else {
-						_, err = runProbe(ctx, cluster, "https://dashboard.invalid:8443", "fixture-fingerprint", "fixture-user", password, summaryPath)
-					}
-					if refusal == "accepted" {
+					cluster := testhelper.TestCluster(target, testhelper.TestConfig{Closed: refusal == "closed-cluster"})
+					const password = "fixture-input-password"
+					expected := []byte(password)
+					if operation == "probe" {
+						var err error
+						expected, err = newProbeRequest("https://dashboard.invalid:8443", "fixture-fingerprint", "fixture-user", password, []string{summaryPath})
 						if err != nil {
 							t.Fatal(err)
 						}
-						if !target.attached || !bytes.Equal(target.input.Bytes(), expected) {
-							t.Fatal("accepted command did not receive exact input")
+					}
+					for attempt := range 8 {
+						// The writer waits in Write before the command is refused.
+						target.beforeID = synctest.Wait
+						var err error
+						if operation == "mutation" {
+							err = runWithInput(ctx, cluster, "input lifetime", []byte(password), "dashboard", "ac-user-set-password", "fixture-user", "-i", "-")
+						} else {
+							_, err = runProbe(ctx, cluster, "https://dashboard.invalid:8443", "fixture-fingerprint", "fixture-user", password, summaryPath)
 						}
-					} else {
-						if err == nil || target.attached {
-							t.Fatalf("attempt %d: early refusal = %v, attached = %v", attempt, err, target.attached)
-						}
-						switch refusal {
-						case "missing-target", "stopped", "paused":
-							if !errors.Is(err, ceph.ErrInvalidRequest) {
-								t.Fatalf("target refusal classification: %v", err)
+						if refusal == "accepted" {
+							if err != nil {
+								t.Fatal(err)
 							}
-						case "inspect-error":
-							if !errors.Is(err, ceph.ErrEnvironmentUnavailable) {
-								t.Fatalf("inspection refusal classification: %v", err)
+							if !target.attached || !bytes.Equal(target.input.Bytes(), expected) {
+								t.Fatal("accepted command did not receive exact input")
+							}
+						} else {
+							if err == nil || target.attached {
+								t.Fatalf("attempt %d: early refusal = %v, attached = %v", attempt, err, target.attached)
+							}
+							switch refusal {
+							case "missing-target", "stopped", "paused":
+								if !errors.Is(err, ceph.ErrInvalidRequest) {
+									t.Fatalf("target refusal classification: %v", err)
+								}
+							case "inspect-error":
+								if !errors.Is(err, ceph.ErrEnvironmentUnavailable) {
+									t.Fatalf("inspection refusal classification: %v", err)
+								}
 							}
 						}
-
+						if ctx.Err() != nil {
+							t.Fatal("helper canceled its caller")
+						}
 					}
-					if ctx.Err() != nil {
-						t.Fatal("helper canceled its caller")
-					}
-					if count := dashboardInputWriters(); count != 0 {
-						t.Fatalf("attempt %d left %d writers while caller remains alive", attempt, count)
-					}
-				}
+				})
 			})
 		}
 	}
