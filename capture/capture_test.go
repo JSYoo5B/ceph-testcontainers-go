@@ -262,13 +262,19 @@ func (f *fakeBackend) remove(_ context.Context, id string) error {
 	return nil
 }
 
+// request allows a stop that the fake helper obeys far more time than it
+// needs, so a pause of the runner does not turn it into a kill. A test of a
+// helper that ignores SIGTERM sets shortGrace instead.
 func request(t *testing.T) Request {
 	return Request{
 		HelperImage: "example.invalid/capture:dev", Network: "tc-net", Interface: "eth0",
 		Filter: "tcp port 7000 and host 192.0.2.1", SnapLen: 128, MaxPackets: 10,
-		Output: filepath.Join(t.TempDir(), "capture.pcap"), ReadyTimeout: time.Second, StopGrace: 20 * time.Millisecond,
+		Output: filepath.Join(t.TempDir(), "capture.pcap"), ReadyTimeout: 10 * time.Second, StopGrace: 10 * time.Second,
 	}
 }
+
+// shortGrace is the grace of a helper that never stops on SIGTERM.
+const shortGrace = 20 * time.Millisecond
 
 func startFake(t *testing.T, f *fakeBackend, req Request) (*Session, error) {
 	t.Helper()
@@ -474,64 +480,68 @@ func TestHelperOptions(t *testing.T) {
 }
 
 func TestReadiness(t *testing.T) {
-	status := 1
-	cases := map[string]struct {
-		change func(*fakeBackend)
-		want   error
-	}{
-		"socket refused": {func(f *fakeBackend) {
-			f.exitBefore, f.readyLine = &status, "tcpdump: eth0: You don't have permission to capture on that device (socket: Operation not permitted)"
-		}, ErrPermissionDenied},
-		"exec refused": {func(f *fakeBackend) {
-			status255 := 255
-			f.exitBefore, f.readyLine = &status255, "exec /usr/bin/tcpdump: operation not permitted"
-		}, ErrPermissionDenied},
-		"no device": {func(f *fakeBackend) {
-			f.exitBefore, f.readyLine = &status, "tcpdump: eth0: No such device exists"
-		}, ErrFailed},
-		"no line":         {func(f *fakeBackend) { f.readyLine = "" }, ErrFailed},
-		"other interface": {func(f *fakeBackend) { f.readyLine = strings.Replace(f.readyLine, "eth0", "eth1", 1) }, ErrFailed},
-		"no file":         {func(f *fakeBackend) { f.noFile = true }, ErrFailed},
-		"not ethernet":    {func(f *fakeBackend) { f.readyLine = strings.Replace(f.readyLine, "EN10MB (Ethernet)", "RAW", 1) }, ErrFailed},
-		"restarted": {func(f *fakeBackend) {
-			after := f.inspected
-			after.StartedAt = "t2"
-			f.targetAfter = &after
-		}, ErrFailed},
-		"run refused": {func(f *fakeBackend) { f.runErr = errors.New("operation not permitted") }, ErrPermissionDenied},
-	}
-	for name, tc := range cases {
-		f := newFakeBackend()
-		tc.change(f)
-		req := request(t)
-		req.ReadyTimeout = 50 * time.Millisecond
-		session, err := startFake(t, f, req)
-		if session != nil || !errors.Is(err, tc.want) {
-			t.Errorf("%s: session = %v, err = %v, want %v", name, session, err, tc.want)
+	synctest.Test(t, func(t *testing.T) {
+		status := 1
+		cases := map[string]struct {
+			change func(*fakeBackend)
+			want   error
+		}{
+			"socket refused": {func(f *fakeBackend) {
+				f.exitBefore, f.readyLine = &status, "tcpdump: eth0: You don't have permission to capture on that device (socket: Operation not permitted)"
+			}, ErrPermissionDenied},
+			"exec refused": {func(f *fakeBackend) {
+				status255 := 255
+				f.exitBefore, f.readyLine = &status255, "exec /usr/bin/tcpdump: operation not permitted"
+			}, ErrPermissionDenied},
+			"no device": {func(f *fakeBackend) {
+				f.exitBefore, f.readyLine = &status, "tcpdump: eth0: No such device exists"
+			}, ErrFailed},
+			"no line":         {func(f *fakeBackend) { f.readyLine = "" }, ErrFailed},
+			"other interface": {func(f *fakeBackend) { f.readyLine = strings.Replace(f.readyLine, "eth0", "eth1", 1) }, ErrFailed},
+			"no file":         {func(f *fakeBackend) { f.noFile = true }, ErrFailed},
+			"not ethernet":    {func(f *fakeBackend) { f.readyLine = strings.Replace(f.readyLine, "EN10MB (Ethernet)", "RAW", 1) }, ErrFailed},
+			"restarted": {func(f *fakeBackend) {
+				after := f.inspected
+				after.StartedAt = "t2"
+				f.targetAfter = &after
+			}, ErrFailed},
+			"run refused": {func(f *fakeBackend) { f.runErr = errors.New("operation not permitted") }, ErrPermissionDenied},
 		}
-		if f.runErr == nil && !slices.Equal(f.removed, []string{helperID}) {
-			t.Errorf("%s: helper removals = %q", name, f.removed)
+		for name, tc := range cases {
+			f := newFakeBackend()
+			tc.change(f)
+			req := request(t)
+			req.ReadyTimeout = 50 * time.Millisecond
+			session, err := startFake(t, f, req)
+			if session != nil || !errors.Is(err, tc.want) {
+				t.Errorf("%s: session = %v, err = %v, want %v", name, session, err, tc.want)
+			}
+			if f.runErr == nil && !slices.Equal(f.removed, []string{helperID}) {
+				t.Errorf("%s: helper removals = %q", name, f.removed)
+			}
+			if exists(req.Output) {
+				t.Errorf("%s: the output of a capture that never started was kept", name)
+			}
 		}
-		if exists(req.Output) {
-			t.Errorf("%s: the output of a capture that never started was kept", name)
-		}
-	}
+	})
 }
 
 func TestStartKeepsHelperThatCannotBeRemoved(t *testing.T) {
-	f := newFakeBackend()
-	f.noFile = true
-	f.removeErrs = []error{errors.New("engine busy")}
-	req := request(t)
-	req.ReadyTimeout = 20 * time.Millisecond
-	session, err := startFake(t, f, req)
-	if session == nil || !errors.Is(err, ErrFailed) {
-		t.Fatalf("session = %v, err = %v", session, err)
-	}
-	report, err := session.Stop(context.Background())
-	if err != nil || !report.HelperRemoved || report.End != EndFailed || len(f.signals) != 0 {
-		t.Fatalf("retry: report = %+v, err = %v, signals = %q", report, err, f.signals)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		f := newFakeBackend()
+		f.noFile = true
+		f.removeErrs = []error{errors.New("engine busy")}
+		req := request(t)
+		req.ReadyTimeout = 20 * time.Millisecond
+		session, err := startFake(t, f, req)
+		if session == nil || !errors.Is(err, ErrFailed) {
+			t.Fatalf("session = %v, err = %v", session, err)
+		}
+		report, err := session.Stop(context.Background())
+		if err != nil || !report.HelperRemoved || report.End != EndFailed || len(f.signals) != 0 {
+			t.Fatalf("retry: report = %+v, err = %v, signals = %q", report, err, f.signals)
+		}
+	})
 }
 
 func TestStopDeliversValidatedCapture(t *testing.T) {
@@ -623,6 +633,9 @@ func CheckStopOutcomes(t *testing.T, check func(string, Report)) {
 	for name, tc := range cases {
 		f := newFakeBackend()
 		req := request(t)
+		if name == "killed" {
+			req.StopGrace = shortGrace
+		}
 		session, err := startFake(t, f, req)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
@@ -838,7 +851,9 @@ func TestSettleKeepsReportWithError(t *testing.T) {
 	f := newFakeBackend()
 	f.exitBefore = nil
 	f.ignoreTerm = true
-	session, err := startFake(t, f, request(t))
+	req := request(t)
+	req.StopGrace = shortGrace
+	session, err := startFake(t, f, req)
 	if err != nil {
 		t.Fatal(err)
 	}
