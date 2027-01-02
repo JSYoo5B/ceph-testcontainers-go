@@ -67,13 +67,26 @@ func TestCephFSMirrorDocument(t *testing.T) {
 		}
 		return slices.Contains(report.Enabled, "mirroring")
 	}
-	src, dst := mirroringEnabled(source), mirroringEnabled(destination)
-	refused, err := mirror.Run(ctx, imageRef, opt)
-	if refused != nil {
-		if cleanupErr := refused.Terminate(ctx); cleanupErr != nil {
-			t.Error(cleanupErr)
+	// Every result is released with the test, whatever ends it. An explicit
+	// Terminate before that leaves nothing for the cleanup to do.
+	runMirror := func(customizers ...testcontainers.ContainerCustomizer) (*mirror.Container, error) {
+		result, err := mirror.Run(ctx, imageRef, append(customizers, opt)...)
+		if result != nil {
+			t.Cleanup(func() {
+				cleanup, stop := context.WithTimeout(context.Background(), 2*time.Minute)
+				defer stop()
+				if err := result.Terminate(cleanup); err != nil {
+					t.Error(err)
+				}
+				for _, cluster := range []*ceph.Container{source, destination} {
+					harness.CephCommand(t, cleanup, cluster, "status")
+				}
+			})
 		}
+		return result, err
 	}
+	src, dst := mirroringEnabled(source), mirroringEnabled(destination)
+	refused, err := runMirror()
 	if refused != nil || err == nil {
 		t.Fatalf("missing destination prerequisite: partial=%t err=%v", refused != nil, err)
 	}
@@ -86,7 +99,7 @@ func TestCephFSMirrorDocument(t *testing.T) {
 	}
 
 	injected := errors.New("refuse daemon creation")
-	partial, err := mirror.Run(ctx, imageRef, opt, testcontainers.CustomizeRequestOption(func(*testcontainers.GenericContainerRequest) error {
+	partial, err := runMirror(testcontainers.CustomizeRequestOption(func(*testcontainers.GenericContainerRequest) error {
 		return injected
 	}))
 	if partial == nil || !errors.Is(err, injected) {
@@ -108,19 +121,7 @@ func TestCephFSMirrorDocument(t *testing.T) {
 		harness.CephCommand(t, ctx, cluster, "status")
 	}
 
-	link, err := mirror.Run(ctx, imageRef, opt)
-	if link != nil {
-		t.Cleanup(func() {
-			cleanup, stop := context.WithTimeout(context.Background(), 2*time.Minute)
-			defer stop()
-			if err := link.Terminate(cleanup); err != nil {
-				t.Error(err)
-			}
-			for _, cluster := range []*ceph.Container{source, destination} {
-				harness.CephCommand(t, cleanup, cluster, "status")
-			}
-		})
-	}
+	link, err := runMirror()
 	if err != nil {
 		t.Fatal(err)
 	}
