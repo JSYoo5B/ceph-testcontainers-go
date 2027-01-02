@@ -11,49 +11,13 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 )
 
-// restorer is the Restore of one override handle.
-type restorer interface{ Restore(context.Context) error }
-
-// topologyWaitCases applies one override of each kind that waits for the
-// cluster mutex on a fresh fixture cluster.
-func topologyWaitCases(t *testing.T) map[string]func() (*ceph.Container, func(context.Context) (restorer, error)) {
-	return map[string]func() (*ceph.Container, func(context.Context) (restorer, error)){
-		"OSD flag": func() (*ceph.Container, func(context.Context) (restorer, error)) {
-			c, _ := newOSDFlagFixture(t)
-			return c, func(ctx context.Context) (restorer, error) { return SetOSDFlag(ctx, c, ceph.OSDFlagNoOut, true) }
-		},
-		"blocklist": func() (*ceph.Container, func(context.Context) (restorer, error)) {
-			c, _ := newBlocklistFixture(t)
-			return c, func(ctx context.Context) (restorer, error) {
-				return AddBlocklist(ctx, c, blocklistTestAddress, time.Minute)
-			}
-		},
-		"MGR module": func() (*ceph.Container, func(context.Context) (restorer, error)) {
-			c := mgrModuleCluster(newMGRModuleFixture())
-			return c, func(ctx context.Context) (restorer, error) { return SetMGRModule(ctx, c, "mirroring", true) }
-		},
-		"full ratios": func() (*ceph.Container, func(context.Context) (restorer, error)) {
-			c, _ := newFullRatiosFixture(t)
-			return c, func(ctx context.Context) (restorer, error) {
-				return SetFullRatios(ctx, c, ceph.FullRatios{NearFull: 0.8, BackfillFull: 0.85, Full: 0.9})
-			}
-		},
-		"config": func() (*ceph.Container, func(context.Context) (restorer, error)) {
-			c := newConfigFixture(&configFixture{})
-			return c, func(ctx context.Context) (restorer, error) {
-				return SetConfig(ctx, c, ceph.ConfigSetting{Section: "global", Name: "debug_ms", Value: "1"})
-			}
-		},
-	}
-}
-
 // An apply and a Restore wait for the cluster mutex only until the caller's
 // context ends: the apply returns a not-applied handle and the Restore keeps
 // the override for a retry.
 func TestOverridesWaitForTopologyOnlyUntilTheContextEnds(t *testing.T) {
-	for name, setup := range topologyWaitCases(t) {
-		t.Run(name, func(t *testing.T) {
-			c, apply := setup()
+	for _, kind := range overrideKinds {
+		t.Run(kind.name, func(t *testing.T) {
+			c, _, apply := kind.setup(t)
 			servicehook.Lock(c)
 			short, stop := context.WithTimeout(t.Context(), 20*time.Millisecond)
 			handle, err := apply(short)
@@ -95,9 +59,9 @@ func TestOverridesStartTheirCapAfterTheTopologyLock(t *testing.T) {
 		defer release.Stop()
 		return run()
 	}
-	for name, setup := range topologyWaitCases(t) {
-		t.Run(name, func(t *testing.T) {
-			c, apply := setup()
+	for _, kind := range overrideKinds {
+		t.Run(kind.name, func(t *testing.T) {
+			c, _, apply := kind.setup(t)
 			testhelper.TestSetStartupTimeout(c, timeout)
 			var handle restorer
 			if err := holdLonger(c, func() (err error) {

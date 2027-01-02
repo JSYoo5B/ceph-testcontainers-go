@@ -1,9 +1,7 @@
 package override
 
 import (
-	"bytes"
 	"context"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"io"
@@ -14,10 +12,10 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/overridehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
-	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
@@ -61,13 +59,6 @@ func heldFullRatios(c *ceph.Container) map[string]any {
 	return testhelper.TestHeld(c, overridehook.FullRatios)
 }
 
-func fullRatiosStream(output string) io.Reader {
-	var header [8]byte
-	header[0] = byte(stdcopy.Stdout)
-	binary.BigEndian.PutUint32(header[4:], uint32(len(output)))
-	return io.MultiReader(bytes.NewReader(header[:]), strings.NewReader(output))
-}
-
 func (ctr *fullRatiosFixture) Exec(ctx context.Context, command []string, _ ...tcexec.ProcessOption) (int, io.Reader, error) {
 	args := slices.Clone(command)
 	ctr.calls = append(ctr.calls, args)
@@ -86,7 +77,7 @@ func (ctr *fullRatiosFixture) Exec(ctx context.Context, command []string, _ ...t
 		output = ctr.fsid + "\n"
 	case slices.Equal(args, []string{"osd", "dump", "--format", "json"}):
 		if ctr.failDump {
-			return 2, fullRatiosStream("PRIVATE-NATIVE-OUTPUT"), nil
+			return clustertest.Reply(command, 2, []byte("PRIVATE-NATIVE-OUTPUT"))
 		}
 		if ctr.raw != "" {
 			output = ctr.raw
@@ -127,5 +118,5 @@ func (ctr *fullRatiosFixture) Exec(ctx context.Context, command []string, _ ...t
 	default:
 		return 0, nil, errors.New("unexpected full ratios fixture command")
 	}
-	return 0, fullRatiosStream(output), nil
+	return clustertest.Reply(command, 0, []byte(output))
 }

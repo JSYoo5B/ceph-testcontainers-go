@@ -1,9 +1,7 @@
 package override
 
 import (
-	"bytes"
 	"context"
-	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -13,8 +11,8 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
-	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
@@ -80,8 +78,5 @@ func (f *blocklistFixture) Exec(ctx context.Context, argv []string, _ ...tcexec.
 	default:
 		return 0, nil, fmt.Errorf("unexpected blocklist command %v", args)
 	}
-	var header [8]byte
-	header[0] = byte(stdcopy.Stdout)
-	binary.BigEndian.PutUint32(header[4:], uint32(len(output)))
-	return code, bytes.NewReader(append(header[:], []byte(output)...)), nil
+	return clustertest.Reply(argv, code, []byte(output))
 }
