@@ -19,6 +19,8 @@ import (
 // of the central-config qualification probe. A conflicting central value stays
 // unchanged throughout the owned daemon's one-second polling lifetime. Replay latency
 // is recorded as a measurement only; this test has no latency threshold.
+// It is manual because it changes the timing of a daemon that pull requests do
+// not touch. Periodic runs it, and so does a change of the accepted patches.
 func TestRBDJournalTimingProfile(t *testing.T) {
 	testgate.Manual(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Minute)

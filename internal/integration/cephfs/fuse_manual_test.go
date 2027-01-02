@@ -1,6 +1,6 @@
-// The ceph-fuse client containers need /dev/fuse, CAP_SYS_ADMIN and an
-// unconfined AppArmor profile, which no required CI environment is proven
-// to allow, so this is a manual test.
+// The ceph-fuse client containers need /dev/fuse, CAP_SYS_ADMIN and
+// apparmor=unconfined, which a rootful engine whose kernel has FUSE allows.
+// GitHub-hosted runners do, so Periodic runs this manual test.
 
 package cephfs_test
 

@@ -10,7 +10,8 @@ import (
 )
 
 // These tests keep kernel-mounted SUTs across an MDS standby takeover and
-// across the fencing of one kernel client.
+// across the fencing of one kernel client. The engine kernel needs the ceph
+// module loaded.
 
 func TestCephFSKernelMountMDSTakeover(t *testing.T) {
 	testgate.Manual(t)

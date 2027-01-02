@@ -56,6 +56,8 @@ print(json.dumps({"completed":True,"requested_bytes":req,"allocated_bytes":n}),f
 // result is an allocator OOM in the target cgroup and never a daemon OOM. It
 // uses no Ceph daemon and says nothing about a MON or OSD under a memory limit,
 // recovery, other ceilings or other engines.
+//
+// The engine host needs cgroup v2 with the memory controller and spare memory.
 func TestMemoryPressureScratchMechanism(t *testing.T) {
 	testgate.Manual(t)
 	if runtime.GOOS != "linux" {

@@ -47,6 +47,9 @@ const (
 // and reads the acknowledged data back; and releases the boundary, also after
 // a partial setup with a failed route and a failed probe. The zones are labels
 // on one engine: nothing here is physically independent.
+//
+// It is manual because it can take half an hour. The engine kernel needs the
+// netem queueing discipline.
 func TestZoneBoundaryRegionalCluster(t *testing.T) {
 	testgate.Manual(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 32*time.Minute)
@@ -801,6 +804,9 @@ func zonePartialTeardown(t *testing.T, ctx context.Context, docker *testcontaine
 // router's own reachability are asserted as controls. A mode the engine
 // refuses as unknown is recorded as unavailable and its subtest is skipped
 // with no probe executed; any other failure to create a bridge fails.
+//
+// It is manual because its result describes the engine and the host's packet
+// filter, not a fixture.
 func TestZoneBoundaryTwoSubnetRouting(t *testing.T) {
 	testgate.Manual(t)
 	image := harness.NetemImage(t)

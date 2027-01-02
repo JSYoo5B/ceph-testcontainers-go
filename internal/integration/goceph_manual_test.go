@@ -10,6 +10,7 @@ import (
 
 // The orchestrator stays cgo-free. A separately compiled Linux go-ceph probe
 // links the native libraries; its module is excluded from the library's deps.
+// The test needs the two images that make goceph-images builds.
 func TestGoCephLinux(t *testing.T) {
 	testgate.Manual(t)
 	if runtime.GOOS != "linux" {

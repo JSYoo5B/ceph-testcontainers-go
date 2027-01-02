@@ -85,6 +85,7 @@ func pollTimingSameGatewayRelease(t *testing.T, ctx context.Context, gateways ..
 // is reported separately from later overwrite/delete/reverse phases.
 // Already scheduled waits can
 // retain their previous deadline after an effective configuration update.
+// It is manual because it only measures.
 func TestRGWIncrementalPollTimingQualification(t *testing.T) {
 	testgate.Manual(t)
 	for _, mode := range harness.NetworkModes(t, "bridge", "host") {
@@ -314,6 +315,8 @@ print(paths[0])
 
 // TestRGWStartupPollTimingProfile exercises the public startup condition;
 // the qualifier separately reads the running daemons through their admin sockets.
+// Like the next test it is manual because it concerns one timing profile, which
+// changes with the accepted patches. Periodic runs both.
 func TestRGWStartupPollTimingProfile(t *testing.T) {
 	testgate.Manual(t)
 	harness.NeedsTimingProfile(t, t.Context(), qualified.IncrementalSync, "CEPH_TEST_RGW_IMAGE", "radosgw")

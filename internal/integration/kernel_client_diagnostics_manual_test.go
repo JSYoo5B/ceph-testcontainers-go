@@ -46,7 +46,8 @@ const (
 // and a CephFS kernel mount that a consumer holds, beside a removed target, a
 // stopped helper, a replaced device, a record without a handle and an
 // unselected mapping, and then keeps the evidence of the mapping and the
-// mount in a failure archive before their cleanup.
+// mount in a failure archive before their cleanup. The engine kernel needs the
+// rbd and ceph modules loaded.
 func TestKernelClientDiagnostics(t *testing.T) {
 	testgate.Manual(t)
 	testKernelClientDiagnostics(t)

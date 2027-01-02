@@ -10,6 +10,9 @@ import (
 // takeover: the contender's request waits in the active MDS, survives the
 // failover still waiting on the new MDS, and is granted only after the
 // holder unlocks. See testCephFSFcntlSetlkwReplay.
+//
+// The client containers need /dev/fuse, CAP_SYS_ADMIN and apparmor=unconfined,
+// which a rootful engine whose kernel has FUSE allows.
 func TestCephFSFcntlSetlkwReplay(t *testing.T) {
 	testgate.Manual(t)
 	testCephFSFcntlSetlkwReplay(t)

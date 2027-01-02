@@ -74,7 +74,7 @@ var ownerLossModes = []string{"creation", "handoff", "uncertain-krbd", "uncertai
 // owner whose device ID a new mapping of the same image reuses is retired
 // without touching the replacement. Each release is confirmed from the
 // engine kernel independently, and a fresh mapping and mount do bounded I/O
-// afterwards.
+// afterwards. The engine kernel needs the rbd and ceph modules loaded.
 func TestKernelClientOwnerLoss(t *testing.T) {
 	testgate.Manual(t)
 	if mode := os.Getenv(ownerLossVictimEnv); mode != "" {
