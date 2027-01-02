@@ -151,58 +151,62 @@ func TestMonitorRemovalWaitsForAbsentMemberAndWorkingQuorum(t *testing.T) {
 		{"empty monmap", monitorLifecycleRead{members: []string{}}},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
-			control := &monitorLifecycleControl{members: []string{"a", "b", "c", "replacement"}, quorum: []string{"a", "b", "c", "replacement"},
-				afterRemoval: []monitorLifecycleRead{scenario.read}}
-			cluster := monitorLifecycleFixture(control)
-			cluster.Container, cluster.controlPlane.handle = &monitorLifecycleDaemon{}, control
-			if err := monitorHandle(t, t.Context(), cluster, "a").Remove(t.Context()); err != nil {
-				t.Fatal(err)
-			}
-			if control.removals != 1 || control.copies != 1 || strings.Count(string(cluster.bootstrap.config), "[v2:") != 3 {
-				t.Fatal("an incomplete native view was published as the surviving membership")
-			}
-			reads := 0
-			for _, call := range control.calls {
-				if call == "quorum_status --format json" {
-					reads++
+			synctest.Test(t, func(t *testing.T) {
+				control := &monitorLifecycleControl{members: []string{"a", "b", "c", "replacement"}, quorum: []string{"a", "b", "c", "replacement"},
+					afterRemoval: []monitorLifecycleRead{scenario.read}}
+				cluster := monitorLifecycleFixture(control)
+				cluster.Container, cluster.controlPlane.handle = &monitorLifecycleDaemon{}, control
+				if err := monitorHandle(t, t.Context(), cluster, "a").Remove(t.Context()); err != nil {
+					t.Fatal(err)
 				}
-			}
-			if reads != 4 { // preflight, survivor election, incomplete view, converged view
-				t.Fatalf("native membership did not converge before publishing: %v", control.calls)
-			}
+				if control.removals != 1 || control.copies != 1 || strings.Count(string(cluster.bootstrap.config), "[v2:") != 3 {
+					t.Fatal("an incomplete native view was published as the surviving membership")
+				}
+				reads := 0
+				for _, call := range control.calls {
+					if call == "quorum_status --format json" {
+						reads++
+					}
+				}
+				if reads != 4 { // preflight, survivor election, incomplete view, converged view
+					t.Fatalf("native membership did not converge before publishing: %v", control.calls)
+				}
+			})
 		})
 	}
 }
 
 func TestMonitorRemovalReadDeadlineRetainsOwnershipForRetry(t *testing.T) {
-	// The deadline still bounds the preflight read as well. The read after
-	// the removal blocks until the deadline, so once the removal is reached
-	// the deadline expires at that scripted read. 2 s leaves the preflight
-	// read room on a loaded runner, where a 20 ms deadline once expired
-	// "before removal" under the race run's load. It does not guarantee it.
-	control := &monitorLifecycleControl{members: []string{"a", "b", "c", "replacement"}, quorum: []string{"a", "b", "c", "replacement"},
-		afterRemoval: []monitorLifecycleRead{{block: true}}}
-	cluster := monitorLifecycleFixture(control)
-	cluster.settings.startupTimeout = 2 * time.Second
-	daemon := &monitorLifecycleDaemon{}
-	cluster.Container, cluster.controlPlane.handle = daemon, control
-	err := monitorHandle(t, t.Context(), cluster, "a").Remove(t.Context())
-	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "after removing monitor a") {
-		t.Fatalf("removal did not fail at the deadline of the read after it: %v", err)
-	}
-	if cluster.members.monitorTerminated {
-		t.Fatal("a failed refresh released retry ownership of monitor a")
-	}
-	if control.removals != 1 || control.copies != 0 || daemon.terminations != 1 {
-		t.Fatalf("failed refresh made %d removals, %d config copies and %d terminations, want 1, 0 and 1", control.removals, control.copies, daemon.terminations)
-	}
-	cluster.settings.startupTimeout = time.Second
-	if err := monitorHandle(t, t.Context(), cluster, "a").Remove(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if control.removals != 1 || control.copies != 1 || daemon.terminations != 2 || !cluster.members.monitorTerminated {
-		t.Fatal("retry repeated committed membership removal or skipped owned cleanup")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		// The deadline still bounds the preflight read as well. The read after
+		// the removal blocks until the deadline, so once the removal is reached
+		// the deadline expires at that scripted read. 2 s leaves the preflight
+		// read room on a loaded runner, where a 20 ms deadline once expired
+		// "before removal" under the race run's load. It does not guarantee it.
+		control := &monitorLifecycleControl{members: []string{"a", "b", "c", "replacement"}, quorum: []string{"a", "b", "c", "replacement"},
+			afterRemoval: []monitorLifecycleRead{{block: true}}}
+		cluster := monitorLifecycleFixture(control)
+		cluster.settings.startupTimeout = 2 * time.Second
+		daemon := &monitorLifecycleDaemon{}
+		cluster.Container, cluster.controlPlane.handle = daemon, control
+		err := monitorHandle(t, t.Context(), cluster, "a").Remove(t.Context())
+		if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "after removing monitor a") {
+			t.Fatalf("removal did not fail at the deadline of the read after it: %v", err)
+		}
+		if cluster.members.monitorTerminated {
+			t.Fatal("a failed refresh released retry ownership of monitor a")
+		}
+		if control.removals != 1 || control.copies != 0 || daemon.terminations != 1 {
+			t.Fatalf("failed refresh made %d removals, %d config copies and %d terminations, want 1, 0 and 1", control.removals, control.copies, daemon.terminations)
+		}
+		cluster.settings.startupTimeout = time.Second
+		if err := monitorHandle(t, t.Context(), cluster, "a").Remove(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if control.removals != 1 || control.copies != 1 || daemon.terminations != 2 || !cluster.members.monitorTerminated {
+			t.Fatal("retry repeated committed membership removal or skipped owned cleanup")
+		}
+	})
 }
 
 func TestMonitorRemovalConfigCopyFailureRetainsOwnershipForRetry(t *testing.T) {
@@ -257,37 +261,39 @@ func TestAddMonitorRejectsForeignMembershipBeforeCreatingResources(t *testing.T)
 }
 
 func TestMonitorRemovalRetriesBlockedPreflightReadWithinOriginalBudget(t *testing.T) {
-	control := &monitorLifecycleControl{members: []string{"a", "b", "c", "replacement"}, quorum: []string{"a", "b", "c", "replacement"}}
-	cluster := monitorLifecycleFixture(control)
-	cluster.settings.startupTimeout = 7 * time.Second
-	daemon := &monitorLifecycleDaemon{}
-	cluster.members.roster.addMonitor("b", &MonitorContainer{Container: daemon, DaemonName: "b"})
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	started := time.Now()
-	control.quorumHook = func(attempt context.Context, count int) error {
-		if count != 1 {
-			return nil
+	synctest.Test(t, func(t *testing.T) {
+		control := &monitorLifecycleControl{members: []string{"a", "b", "c", "replacement"}, quorum: []string{"a", "b", "c", "replacement"}}
+		cluster := monitorLifecycleFixture(control)
+		cluster.settings.startupTimeout = 7 * time.Second
+		daemon := &monitorLifecycleDaemon{}
+		cluster.members.roster.addMonitor("b", &MonitorContainer{Container: daemon, DaemonName: "b"})
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		started := time.Now()
+		control.quorumHook = func(attempt context.Context, count int) error {
+			if count != 1 {
+				return nil
+			}
+			deadline, ok := attempt.Deadline()
+			if !ok || deadline.After(started.Add(monitorQuorumProcessTimeout+supervised.ExecCushion+100*time.Millisecond)) {
+				t.Fatal("preflight used the entire operation budget for one native read")
+			}
+			<-attempt.Done()
+			if ctx.Err() != nil {
+				t.Fatal("one blocked read consumed the caller's operation budget")
+			}
+			return attempt.Err()
 		}
-		deadline, ok := attempt.Deadline()
-		if !ok || deadline.After(started.Add(monitorQuorumProcessTimeout+supervised.ExecCushion+100*time.Millisecond)) {
-			t.Fatal("preflight used the entire operation budget for one native read")
+		if err := monitorHandle(t, ctx, cluster, "b").Remove(ctx); err != nil {
+			t.Fatal(err)
 		}
-		<-attempt.Done()
-		if ctx.Err() != nil {
-			t.Fatal("one blocked read consumed the caller's operation budget")
+		if control.quorumReads != 4 || control.removals != 1 || control.copies != 1 || daemon.terminations != 1 || daemon.starts != 0 || cluster.members.roster.monitor("b") != nil || time.Since(started) >= cluster.settings.startupTimeout {
+			t.Fatalf("safe read retry repeated mutation, restarted a daemon or exceeded budget: reads=%d removes=%d copies=%d terminations=%d starts=%d elapsed=%s", control.quorumReads, control.removals, control.copies, daemon.terminations, daemon.starts, time.Since(started))
 		}
-		return attempt.Err()
-	}
-	if err := monitorHandle(t, ctx, cluster, "b").Remove(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if control.quorumReads != 4 || control.removals != 1 || control.copies != 1 || daemon.terminations != 1 || daemon.starts != 0 || cluster.members.roster.monitor("b") != nil || time.Since(started) >= cluster.settings.startupTimeout {
-		t.Fatalf("safe read retry repeated mutation, restarted a daemon or exceeded budget: reads=%d removes=%d copies=%d terminations=%d starts=%d elapsed=%s", control.quorumReads, control.removals, control.copies, daemon.terminations, daemon.starts, time.Since(started))
-	}
-	if strings.Count(string(cluster.bootstrap.config), "[v2:") != 3 {
-		t.Fatal("successful retry did not publish the exact surviving native map")
-	}
+		if strings.Count(string(cluster.bootstrap.config), "[v2:") != 3 {
+			t.Fatal("successful retry did not publish the exact surviving native map")
+		}
+	})
 }
 
 func TestMonitorRemovalSustainedPreflightTimeoutHasNoEffects(t *testing.T) {

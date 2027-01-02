@@ -230,34 +230,36 @@ func TestPoolPGWatchBaselineIsBufferedAndSortedBeforeWatchPGsReturns(t *testing.
 }
 
 func TestPoolPGWatchIgnoresEpochsCountersAndRowOrder(t *testing.T) {
-	source := newPGWatchSource()
-	w := startTestPGWatch(t, t.Context(), fastWatch(4), source)
-	nextOf(t, w)
-	source.awaitReads(t, 3)
-	// Freshness metadata and statistics change on every report; reported
-	// row order is irrelevant. None of these is a semantic change.
-	source.update(func(p *PoolPGSnapshot) {
-		for i := range p.PGs {
-			p.PGs[i].ReportedEpoch += 5
-			p.PGs[i].ReportedSequence += 9
-			p.PGs[i].MappingEpoch++
-			p.PGs[i].LastEpochClean++
-			p.PGs[i].StatsInvalid = !p.PGs[i].StatsInvalid
-			p.PGs[i].Stats.Objects += 3
-			p.PGs[i].Stats.ObjectsDegraded++
+	synctest.Test(t, func(t *testing.T) {
+		source := newPGWatchSource()
+		w := startTestPGWatch(t, t.Context(), fastWatch(4), source)
+		nextOf(t, w)
+		source.awaitReads(t, 3)
+		// Freshness metadata and statistics change on every report; reported
+		// row order is irrelevant. None of these is a semantic change.
+		source.update(func(p *PoolPGSnapshot) {
+			for i := range p.PGs {
+				p.PGs[i].ReportedEpoch += 5
+				p.PGs[i].ReportedSequence += 9
+				p.PGs[i].MappingEpoch++
+				p.PGs[i].LastEpochClean++
+				p.PGs[i].StatsInvalid = !p.PGs[i].StatsInvalid
+				p.PGs[i].Stats.Objects += 3
+				p.PGs[i].Stats.ObjectsDegraded++
+			}
+			p.PGs[0], p.PGs[2] = p.PGs[2], p.PGs[0]
+		})
+		source.awaitReads(t, 5)
+		if n := len(w.Events()); n != 0 {
+			t.Fatalf("%d events for an unchanged PG placement", n)
 		}
-		p.PGs[0], p.PGs[2] = p.PGs[2], p.PGs[0]
+		if err := w.Stop(); err != nil {
+			t.Fatal(err)
+		}
+		if rest := closedOf(t, w); len(rest) != 0 {
+			t.Fatalf("events after an unchanged state: %+v", rest)
+		}
 	})
-	source.awaitReads(t, 5)
-	if n := len(w.Events()); n != 0 {
-		t.Fatalf("%d events for an unchanged PG placement", n)
-	}
-	if err := w.Stop(); err != nil {
-		t.Fatal(err)
-	}
-	if rest := closedOf(t, w); len(rest) != 0 {
-		t.Fatalf("events after an unchanged state: %+v", rest)
-	}
 }
 
 func TestPoolPGWatchReportsStatePlacementAndMembershipChanges(t *testing.T) {
@@ -290,25 +292,27 @@ func TestPoolPGWatchReportsStatePlacementAndMembershipChanges(t *testing.T) {
 }
 
 func TestPoolPGWatchReportsChangesInOrderWithoutOverwriting(t *testing.T) {
-	source := newPGWatchSource()
-	w := startTestPGWatch(t, t.Context(), fastWatch(8), source)
-	states := []string{"active+undersized+degraded", "active+recovering+degraded", "active+clean"}
-	for _, state := range states {
-		source.setState("7.a", state)
-		source.awaitReads(t, 3)
-	}
-	if err := w.Stop(); err != nil {
-		t.Fatal(err)
-	}
-	events := closedOf(t, w)
-	if len(events) != 4 {
-		t.Fatalf("events = %+v", events)
-	}
-	for i, event := range events[1:] {
-		if event.Sequence != uint64(i+2) || event.Kind != WatchChanged || watchPGOf(&event.Snapshot, "7.a").State != states[i] {
-			t.Fatalf("event %d = %+v", i+2, event)
+	synctest.Test(t, func(t *testing.T) {
+		source := newPGWatchSource()
+		w := startTestPGWatch(t, t.Context(), fastWatch(8), source)
+		states := []string{"active+undersized+degraded", "active+recovering+degraded", "active+clean"}
+		for _, state := range states {
+			source.setState("7.a", state)
+			source.awaitReads(t, 3)
 		}
-	}
+		if err := w.Stop(); err != nil {
+			t.Fatal(err)
+		}
+		events := closedOf(t, w)
+		if len(events) != 4 {
+			t.Fatalf("events = %+v", events)
+		}
+		for i, event := range events[1:] {
+			if event.Sequence != uint64(i+2) || event.Kind != WatchChanged || watchPGOf(&event.Snapshot, "7.a").State != states[i] {
+				t.Fatalf("event %d = %+v", i+2, event)
+			}
+		}
+	})
 }
 
 func TestPoolPGWatchTransientFailureIsAGapThenResumed(t *testing.T) {
@@ -344,19 +348,21 @@ func TestPoolPGWatchTransientFailureIsAGapThenResumed(t *testing.T) {
 }
 
 func TestPoolPGWatchStalledConsumerOverflows(t *testing.T) {
-	source := newPGWatchSource()
-	w := startTestPGWatch(t, t.Context(), fastWatch(2), source)
-	source.setState("7.a", "peering")
-	source.awaitReads(t, 2)
-	source.setState("7.a", "active+clean")
-	awaitEnded(t, w.stream.Done())
-	err := w.Stop()
-	if !errors.Is(err, ErrWatchOverflow) || !strings.Contains(err.Error(), `watch PGs of pool "fixture": event 3 (changed)`) {
-		t.Fatalf("Stop = %v", err)
-	}
-	if rest := closedOf(t, w); len(rest) != 2 || watchPGOf(&rest[1].Snapshot, "7.a").State != "peering" {
-		t.Fatalf("the buffered events before the overflow = %+v", rest)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		source := newPGWatchSource()
+		w := startTestPGWatch(t, t.Context(), fastWatch(2), source)
+		source.setState("7.a", "peering")
+		source.awaitReads(t, 2)
+		source.setState("7.a", "active+clean")
+		awaitEnded(t, w.stream.Done())
+		err := w.Stop()
+		if !errors.Is(err, ErrWatchOverflow) || !strings.Contains(err.Error(), `watch PGs of pool "fixture": event 3 (changed)`) {
+			t.Fatalf("Stop = %v", err)
+		}
+		if rest := closedOf(t, w); len(rest) != 2 || watchPGOf(&rest[1].Snapshot, "7.a").State != "peering" {
+			t.Fatalf("the buffered events before the overflow = %+v", rest)
+		}
+	})
 }
 
 func TestPoolPGWatchStopAndContextEndJoinTheQuery(t *testing.T) {
@@ -390,29 +396,31 @@ func TestPoolPGWatchStopAndContextEndJoinTheQuery(t *testing.T) {
 }
 
 func TestPoolPGWatchSnapshotsAreIndependent(t *testing.T) {
-	source := newPGWatchSource()
-	w := startTestPGWatch(t, t.Context(), fastWatch(8), source)
-	baseline := nextOf(t, w)
-	// Editing a delivered snapshot, nested placement vectors included,
-	// changes neither the comparison state nor a later event.
-	baseline.Snapshot.PGs[0].State = "edited"
-	baseline.Snapshot.PGs[1].Up[0] = 99
-	baseline.Snapshot.PGs = baseline.Snapshot.PGs[:1]
-	source.awaitReads(t, 3)
-	if n := len(w.Events()); n != 0 {
-		t.Fatalf("a consumer edit produced %d events", n)
-	}
-	source.setState("7.10", "active+clean+scrubbing")
-	first := nextOf(t, w)
-	first.Snapshot.PGs[1].Acting[1] = 42
-	source.setState("7.10", "active+clean")
-	second := nextOf(t, w)
-	if len(first.Snapshot.PGs) != 3 || first.Snapshot.PGs[0].State != "active+clean" || first.Snapshot.PGs[1].Up[0] != 0 {
-		t.Fatalf("first change = %+v", first.Snapshot)
-	}
-	if second.Snapshot.PGs[1].Acting[1] != 1 || watchPGOf(&first.Snapshot, "7.10").State != "active+clean+scrubbing" {
-		t.Fatalf("a later poll or an edit changed a delivered snapshot: %+v then %+v", first.Snapshot, second.Snapshot)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		source := newPGWatchSource()
+		w := startTestPGWatch(t, t.Context(), fastWatch(8), source)
+		baseline := nextOf(t, w)
+		// Editing a delivered snapshot, nested placement vectors included,
+		// changes neither the comparison state nor a later event.
+		baseline.Snapshot.PGs[0].State = "edited"
+		baseline.Snapshot.PGs[1].Up[0] = 99
+		baseline.Snapshot.PGs = baseline.Snapshot.PGs[:1]
+		source.awaitReads(t, 3)
+		if n := len(w.Events()); n != 0 {
+			t.Fatalf("a consumer edit produced %d events", n)
+		}
+		source.setState("7.10", "active+clean+scrubbing")
+		first := nextOf(t, w)
+		first.Snapshot.PGs[1].Acting[1] = 42
+		source.setState("7.10", "active+clean")
+		second := nextOf(t, w)
+		if len(first.Snapshot.PGs) != 3 || first.Snapshot.PGs[0].State != "active+clean" || first.Snapshot.PGs[1].Up[0] != 0 {
+			t.Fatalf("first change = %+v", first.Snapshot)
+		}
+		if second.Snapshot.PGs[1].Acting[1] != 1 || watchPGOf(&first.Snapshot, "7.10").State != "active+clean+scrubbing" {
+			t.Fatalf("a later poll or an edit changed a delivered snapshot: %+v then %+v", first.Snapshot, second.Snapshot)
+		}
+	})
 }
 
 func TestPoolPGWatchEndsWhenAReadIdentifiesAnotherPool(t *testing.T) {

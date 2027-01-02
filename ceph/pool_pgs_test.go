@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/moby/moby/api/pkg/stdcopy"
@@ -734,43 +735,45 @@ func pgProgressListing(id, pgNum, target, pending, pgp, pgpTarget string) string
 }
 
 func TestWaitForPoolPGCountRequiresEveryNativeCounter(t *testing.T) {
-	ctr := &progressingPoolFixture{poolFixtureContainer: relocationFixture(), listings: []string{
-		pgProgressListing("7", "8", "16", "8", "8", "16"),
-		pgProgressListing("7", "16", "16", "16", "12", "16"),
-		pgProgressListing("7", "16", "16", "16", "16", "16"),
-		pgProgressListing("7", "16", "16", "16", "16", "16"),
-	}, reported: []int{8, 8, 8, 16}}
-	cluster := poolFixtureCluster(ctr, 3)
-	cluster.settings.startupTimeout = 10 * time.Second
-	if err := poolHandle(t, t.Context(), cluster, "fixture").WaitForPGCount(t.Context(), 16); err != nil || ctr.reads != 4 {
-		t.Fatalf("PG count wait returned before the map and reports agreed: reads=%d err=%v", ctr.reads, err)
-	}
-	// A merge is incomplete while pg_num_pending is still above the target.
-	ctr = &progressingPoolFixture{poolFixtureContainer: relocationFixture(), listings: []string{
-		pgProgressListing("7", "8", "8", "16", "8", "8"),
-	}, reported: []int{8}}
-	if err := poolHandle(t, t.Context(), poolFixtureCluster(ctr, 3), "fixture").WaitForPGCount(t.Context(), 8); err == nil || !strings.Contains(err.Error(), "pending 16") {
-		t.Fatalf("pending merge satisfied the wait: %v", err)
-	}
-	ctr = &progressingPoolFixture{poolFixtureContainer: relocationFixture(), listings: []string{
-		pgProgressListing("7", "8", "8", "8", "8", "8"),
-	}, reported: []int{16}}
-	if err := poolHandle(t, t.Context(), poolFixtureCluster(ctr, 3), "fixture").WaitForPGCount(t.Context(), 8); err == nil || !strings.Contains(err.Error(), "reports 16 PGs") {
-		t.Fatalf("stale PG reports satisfied the wait: %v", err)
-	}
-	ctr = &progressingPoolFixture{poolFixtureContainer: relocationFixture(), listings: []string{
-		`[{"pool_id":7,"pool_name":"fixture","type":1,"size":2,"min_size":1,"pg_num":8,"crush_rule":3,"pg_autoscale_mode":"off","erasure_code_profile":"","flags_names":"","quota_max_bytes":0,"quota_max_objects":0}]`,
-	}}
-	if err := poolHandle(t, t.Context(), poolFixtureCluster(ctr, 3), "fixture").WaitForPGCount(t.Context(), 8); err == nil || !strings.Contains(err.Error(), "native PG targets") {
-		t.Fatalf("missing native targets satisfied the wait: %v", err)
-	}
-	ctr = &progressingPoolFixture{poolFixtureContainer: relocationFixture(), listings: []string{
-		pgProgressListing("7", "8", "16", "8", "8", "16"),
-		pgProgressListing("9", "16", "16", "16", "16", "16"),
-	}, reported: []int{8, 16}}
-	if err := poolHandle(t, t.Context(), poolFixtureCluster(ctr, 3), "fixture").WaitForPGCount(t.Context(), 16); err == nil || !strings.Contains(err.Error(), "replaced") {
-		t.Fatalf("replacement pool satisfied the wait: %v", err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		ctr := &progressingPoolFixture{poolFixtureContainer: relocationFixture(), listings: []string{
+			pgProgressListing("7", "8", "16", "8", "8", "16"),
+			pgProgressListing("7", "16", "16", "16", "12", "16"),
+			pgProgressListing("7", "16", "16", "16", "16", "16"),
+			pgProgressListing("7", "16", "16", "16", "16", "16"),
+		}, reported: []int{8, 8, 8, 16}}
+		cluster := poolFixtureCluster(ctr, 3)
+		cluster.settings.startupTimeout = 10 * time.Second
+		if err := poolHandle(t, t.Context(), cluster, "fixture").WaitForPGCount(t.Context(), 16); err != nil || ctr.reads != 4 {
+			t.Fatalf("PG count wait returned before the map and reports agreed: reads=%d err=%v", ctr.reads, err)
+		}
+		// A merge is incomplete while pg_num_pending is still above the target.
+		ctr = &progressingPoolFixture{poolFixtureContainer: relocationFixture(), listings: []string{
+			pgProgressListing("7", "8", "8", "16", "8", "8"),
+		}, reported: []int{8}}
+		if err := poolHandle(t, t.Context(), poolFixtureCluster(ctr, 3), "fixture").WaitForPGCount(t.Context(), 8); err == nil || !strings.Contains(err.Error(), "pending 16") {
+			t.Fatalf("pending merge satisfied the wait: %v", err)
+		}
+		ctr = &progressingPoolFixture{poolFixtureContainer: relocationFixture(), listings: []string{
+			pgProgressListing("7", "8", "8", "8", "8", "8"),
+		}, reported: []int{16}}
+		if err := poolHandle(t, t.Context(), poolFixtureCluster(ctr, 3), "fixture").WaitForPGCount(t.Context(), 8); err == nil || !strings.Contains(err.Error(), "reports 16 PGs") {
+			t.Fatalf("stale PG reports satisfied the wait: %v", err)
+		}
+		ctr = &progressingPoolFixture{poolFixtureContainer: relocationFixture(), listings: []string{
+			`[{"pool_id":7,"pool_name":"fixture","type":1,"size":2,"min_size":1,"pg_num":8,"crush_rule":3,"pg_autoscale_mode":"off","erasure_code_profile":"","flags_names":"","quota_max_bytes":0,"quota_max_objects":0}]`,
+		}}
+		if err := poolHandle(t, t.Context(), poolFixtureCluster(ctr, 3), "fixture").WaitForPGCount(t.Context(), 8); err == nil || !strings.Contains(err.Error(), "native PG targets") {
+			t.Fatalf("missing native targets satisfied the wait: %v", err)
+		}
+		ctr = &progressingPoolFixture{poolFixtureContainer: relocationFixture(), listings: []string{
+			pgProgressListing("7", "8", "16", "8", "8", "16"),
+			pgProgressListing("9", "16", "16", "16", "16", "16"),
+		}, reported: []int{8, 16}}
+		if err := poolHandle(t, t.Context(), poolFixtureCluster(ctr, 3), "fixture").WaitForPGCount(t.Context(), 16); err == nil || !strings.Contains(err.Error(), "replaced") {
+			t.Fatalf("replacement pool satisfied the wait: %v", err)
+		}
+	})
 }
 
 // A pool with the largest count that SetPGCount accepts has a report far

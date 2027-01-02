@@ -204,54 +204,58 @@ func TestWatchBaselineIsBufferedBeforeWatchOSDsReturns(t *testing.T) {
 }
 
 func TestOSDWatchUnchangedStateProducesNoEvent(t *testing.T) {
-	source := newWatchSource()
-	w := startTestWatch(t, t.Context(), fastWatch(4), source)
-	nextEvent(t, w)
-	source.awaitReads(t, 5)
-	// An epoch change alone is not a change of the compared fields.
-	source.update(func(*watchSource) {})
-	source.awaitReads(t, 5)
-	if n := len(w.Events()); n != 0 {
-		t.Fatalf("%d events for an unchanged state", n)
-	}
-	if err := w.Stop(); err != nil {
-		t.Fatal(err)
-	}
-	if rest := requireClosed(t, w); len(rest) != 0 {
-		t.Fatalf("events after an unchanged state: %+v", rest)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		source := newWatchSource()
+		w := startTestWatch(t, t.Context(), fastWatch(4), source)
+		nextEvent(t, w)
+		source.awaitReads(t, 5)
+		// An epoch change alone is not a change of the compared fields.
+		source.update(func(*watchSource) {})
+		source.awaitReads(t, 5)
+		if n := len(w.Events()); n != 0 {
+			t.Fatalf("%d events for an unchanged state", n)
+		}
+		if err := w.Stop(); err != nil {
+			t.Fatal(err)
+		}
+		if rest := requireClosed(t, w); len(rest) != 0 {
+			t.Fatalf("events after an unchanged state: %+v", rest)
+		}
+	})
 }
 
 func TestOSDWatchReportsChangesInOrderWithoutOverwriting(t *testing.T) {
-	source := newWatchSource()
-	w := startTestWatch(t, t.Context(), fastWatch(8), source)
-	// healthy -> down -> healthy, each kept for several reads and unread by
-	// the consumer until the end: none may be replaced by a later one.
-	for _, up := range []bool{false, true, false, true} {
-		source.setUp(1, up)
-		source.awaitReads(t, 3)
-	}
-	if err := w.Stop(); err != nil {
-		t.Fatal(err)
-	}
-	events := requireClosed(t, w)
-	if len(events) != 5 {
-		t.Fatalf("events = %+v", events)
-	}
-	for i, event := range events {
-		if event.Sequence != uint64(i+1) {
-			t.Fatalf("event %d has sequence %d", i, event.Sequence)
+	synctest.Test(t, func(t *testing.T) {
+		source := newWatchSource()
+		w := startTestWatch(t, t.Context(), fastWatch(8), source)
+		// healthy -> down -> healthy, each kept for several reads and unread by
+		// the consumer until the end: none may be replaced by a later one.
+		for _, up := range []bool{false, true, false, true} {
+			source.setUp(1, up)
+			source.awaitReads(t, 3)
 		}
-		if i == 0 {
-			continue
+		if err := w.Stop(); err != nil {
+			t.Fatal(err)
 		}
-		if event.Kind != WatchChanged || event.States[1].Up != (i%2 == 0) || !event.States[0].Up {
-			t.Fatalf("event %d = %+v", i, event)
+		events := requireClosed(t, w)
+		if len(events) != 5 {
+			t.Fatalf("events = %+v", events)
 		}
-		if event.Epoch <= events[i-1].Epoch {
-			t.Fatalf("epoch did not advance: %d after %d", event.Epoch, events[i-1].Epoch)
+		for i, event := range events {
+			if event.Sequence != uint64(i+1) {
+				t.Fatalf("event %d has sequence %d", i, event.Sequence)
+			}
+			if i == 0 {
+				continue
+			}
+			if event.Kind != WatchChanged || event.States[1].Up != (i%2 == 0) || !event.States[0].Up {
+				t.Fatalf("event %d = %+v", i, event)
+			}
+			if event.Epoch <= events[i-1].Epoch {
+				t.Fatalf("epoch did not advance: %d after %d", event.Epoch, events[i-1].Epoch)
+			}
 		}
-	}
+	})
 }
 
 func TestOSDWatchAlreadyCanceledContextStartsNothing(t *testing.T) {
@@ -349,23 +353,25 @@ func TestOSDWatchStopDuringBlockedDelivery(t *testing.T) {
 }
 
 func TestOSDWatchStalledConsumerOverflowsWithAnAttributableCause(t *testing.T) {
-	source := newWatchSource()
-	w := startTestWatch(t, t.Context(), fastWatch(2), source)
-	source.setUp(1, false)
-	source.awaitReads(t, 2)
-	source.setUp(1, true)
-	awaitDone(t, w)
-	err := w.Stop()
-	if !errors.Is(err, ErrWatchOverflow) || !strings.Contains(err.Error(), "event 3 (changed)") {
-		t.Fatalf("Stop = %v", err)
-	}
-	if err2 := w.Stop(); err2 != err {
-		t.Fatalf("Stop is not stable: %v then %v", err, err2)
-	}
-	rest := requireClosed(t, w)
-	if len(rest) != 2 || rest[0].Kind != WatchBaseline || rest[1].Sequence != 2 || rest[1].States[1].Up {
-		t.Fatalf("the buffered events before the overflow = %+v", rest)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		source := newWatchSource()
+		w := startTestWatch(t, t.Context(), fastWatch(2), source)
+		source.setUp(1, false)
+		source.awaitReads(t, 2)
+		source.setUp(1, true)
+		awaitDone(t, w)
+		err := w.Stop()
+		if !errors.Is(err, ErrWatchOverflow) || !strings.Contains(err.Error(), "event 3 (changed)") {
+			t.Fatalf("Stop = %v", err)
+		}
+		if err2 := w.Stop(); err2 != err {
+			t.Fatalf("Stop is not stable: %v then %v", err, err2)
+		}
+		rest := requireClosed(t, w)
+		if len(rest) != 2 || rest[0].Kind != WatchBaseline || rest[1].Sequence != 2 || rest[1].States[1].Up {
+			t.Fatalf("the buffered events before the overflow = %+v", rest)
+		}
+	})
 }
 
 func TestOSDWatchTransientFailureIsAGapThenResumed(t *testing.T) {
@@ -430,19 +436,21 @@ func TestOSDWatchIdentityDriftEndsTheWatch(t *testing.T) {
 }
 
 func TestOSDWatchKeepsTheBaselineCohort(t *testing.T) {
-	source := newWatchSource()
-	w := startTestWatch(t, t.Context(), fastWatch(4), source)
-	nextEvent(t, w)
-	source.update(func(s *watchSource) {
-		s.owned[5] = &osdRegistration{nativeUUID: osdUUID2}
-		s.osds[5] = OSDState{ID: 5, UUID: osdUUID2, Up: true, In: true, Weight: 1}
+	synctest.Test(t, func(t *testing.T) {
+		source := newWatchSource()
+		w := startTestWatch(t, t.Context(), fastWatch(4), source)
+		nextEvent(t, w)
+		source.update(func(s *watchSource) {
+			s.owned[5] = &osdRegistration{nativeUUID: osdUUID2}
+			s.osds[5] = OSDState{ID: 5, UUID: osdUUID2, Up: true, In: true, Weight: 1}
+		})
+		source.awaitReads(t, 3)
+		source.setUp(0, false)
+		changed := nextEvent(t, w)
+		if len(changed.States) != 2 || changed.States[0].ID != 0 || changed.States[1].ID != 1 {
+			t.Fatalf("an OSD added after the baseline is watched: %+v", changed)
+		}
 	})
-	source.awaitReads(t, 3)
-	source.setUp(0, false)
-	changed := nextEvent(t, w)
-	if len(changed.States) != 2 || changed.States[0].ID != 0 || changed.States[1].ID != 1 {
-		t.Fatalf("an OSD added after the baseline is watched: %+v", changed)
-	}
 }
 
 func TestOSDWatchTerminationEndsTheWatch(t *testing.T) {
@@ -459,27 +467,29 @@ func TestOSDWatchTerminationEndsTheWatch(t *testing.T) {
 }
 
 func TestOSDWatchSnapshotsAreIndependent(t *testing.T) {
-	source := newWatchSource()
-	w := startTestWatch(t, t.Context(), fastWatch(8), source)
-	baseline := nextEvent(t, w)
-	// A consumer that edits a delivered snapshot changes neither the
-	// comparison state nor a later event.
-	baseline.States[0].Up = false
-	baseline.States[1].UUID = osdUUID2
-	source.awaitReads(t, 3)
-	if n := len(w.Events()); n != 0 {
-		t.Fatalf("a consumer edit produced %d events", n)
-	}
-	source.setUp(1, false)
-	first := nextEvent(t, w)
-	source.setUp(1, true)
-	second := nextEvent(t, w)
-	if !first.States[0].Up || first.States[1].UUID != osdUUID1 || first.States[1].Up {
-		t.Fatalf("first change = %+v", first)
-	}
-	if &first.States[0] == &second.States[0] || !second.States[1].Up || first.States[1].Up {
-		t.Fatalf("a later poll changed a delivered snapshot: %+v then %+v", first, second)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		source := newWatchSource()
+		w := startTestWatch(t, t.Context(), fastWatch(8), source)
+		baseline := nextEvent(t, w)
+		// A consumer that edits a delivered snapshot changes neither the
+		// comparison state nor a later event.
+		baseline.States[0].Up = false
+		baseline.States[1].UUID = osdUUID2
+		source.awaitReads(t, 3)
+		if n := len(w.Events()); n != 0 {
+			t.Fatalf("a consumer edit produced %d events", n)
+		}
+		source.setUp(1, false)
+		first := nextEvent(t, w)
+		source.setUp(1, true)
+		second := nextEvent(t, w)
+		if !first.States[0].Up || first.States[1].UUID != osdUUID1 || first.States[1].Up {
+			t.Fatalf("first change = %+v", first)
+		}
+		if &first.States[0] == &second.States[0] || !second.States[1].Up || first.States[1].Up {
+			t.Fatalf("a later poll changed a delivered snapshot: %+v then %+v", first, second)
+		}
+	})
 }
 
 func TestOSDWatchStopIsSafeConcurrentlyAndOnZeroValue(t *testing.T) {

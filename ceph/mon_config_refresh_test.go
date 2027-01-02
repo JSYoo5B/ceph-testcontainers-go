@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/cephconf"
@@ -178,17 +179,19 @@ func TestRefreshMonitorConfigRejectsUnconfirmedOrForeignIdentityBeforeCopies(t *
 		}},
 	} {
 		t.Run(mutation.name, func(t *testing.T) {
-			cluster, control := newMonitorConfigFixture()
-			daemon := newMonitorConfigArchive("mgr-a", "")
-			cluster.members.roster.addManager("a", &ManagerContainer{Container: daemon, DaemonName: "a"})
-			mutation.apply(cluster, control)
-			before := bytes.Clone(cluster.bootstrap.config)
-			if err := cluster.RefreshMonitorConfig(t.Context()); err == nil {
-				t.Fatal("refresh accepted unconfirmed or foreign identity")
-			}
-			if control.reads != 0 || control.writes != 0 || daemon.reads != 0 || daemon.writes != 0 || !bytes.Equal(cluster.bootstrap.config, before) {
-				t.Fatal("refresh copied configuration or published a template before confirming identity")
-			}
+			synctest.Test(t, func(t *testing.T) {
+				cluster, control := newMonitorConfigFixture()
+				daemon := newMonitorConfigArchive("mgr-a", "")
+				cluster.members.roster.addManager("a", &ManagerContainer{Container: daemon, DaemonName: "a"})
+				mutation.apply(cluster, control)
+				before := bytes.Clone(cluster.bootstrap.config)
+				if err := cluster.RefreshMonitorConfig(t.Context()); err == nil {
+					t.Fatal("refresh accepted unconfirmed or foreign identity")
+				}
+				if control.reads != 0 || control.writes != 0 || daemon.reads != 0 || daemon.writes != 0 || !bytes.Equal(cluster.bootstrap.config, before) {
+					t.Fatal("refresh copied configuration or published a template before confirming identity")
+				}
+			})
 		})
 	}
 }

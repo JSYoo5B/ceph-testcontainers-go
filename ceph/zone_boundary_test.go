@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/zoneimage"
 	"github.com/moby/moby/api/pkg/stdcopy"
@@ -496,23 +497,25 @@ func TestZoneOperationUsesSharedImagePrerequisites(t *testing.T) {
 			{name: "transport", failure: errors.New("transport disconnected"), kind: ErrEnvironmentUnavailable},
 		} {
 			t.Run(string(role)+"-"+tc.name, func(t *testing.T) {
-				ctr := &zoneImageContainer{code: tc.code, output: tc.output, failure: tc.failure}
-				err := (&zoneBoundary{}).checkImage(t.Context(), ctr, role)
-				if !slices.Equal(ctr.argv, zoneimage.Argv(role)) {
-					t.Fatalf("operation did not use shared argv: %q", ctr.argv)
-				}
-				if tc.kind == nil {
-					if err != nil {
-						t.Fatal(err)
+				synctest.Test(t, func(t *testing.T) {
+					ctr := &zoneImageContainer{code: tc.code, output: tc.output, failure: tc.failure}
+					err := (&zoneBoundary{}).checkImage(t.Context(), ctr, role)
+					if !slices.Equal(ctr.argv, zoneimage.Argv(role)) {
+						t.Fatalf("operation did not use shared argv: %q", ctr.argv)
 					}
-					return
-				}
-				if !errors.Is(err, tc.kind) {
-					t.Fatalf("got %v want %v", err, tc.kind)
-				}
-				if tc.kind != ErrImageCapability && errors.Is(err, ErrImageCapability) {
-					t.Fatalf("inconclusive command became image failure: %v", err)
-				}
+					if tc.kind == nil {
+						if err != nil {
+							t.Fatal(err)
+						}
+						return
+					}
+					if !errors.Is(err, tc.kind) {
+						t.Fatalf("got %v want %v", err, tc.kind)
+					}
+					if tc.kind != ErrImageCapability && errors.Is(err, ErrImageCapability) {
+						t.Fatalf("inconclusive command became image failure: %v", err)
+					}
+				})
 			})
 		}
 	}
