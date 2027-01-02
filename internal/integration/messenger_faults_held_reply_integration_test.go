@@ -1,7 +1,9 @@
 package integration_test
 
 import (
+	"context"
 	"testing"
+	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
@@ -14,7 +16,11 @@ import (
 func TestHeldNativeReply(t *testing.T) {
 	testgate.Docker(t)
 	harness.ParallelWhenEnabled(t)
-	testHeldReply(t, false)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
+	defer cancel()
+	h := holdReply(t, ctx, "drain")
+	h.drain(t, ctx)
+	h.verifyFresh(t, ctx)
 }
 
 // The same held reply is abandoned by killing the frozen consumer: the OSD
@@ -23,5 +29,9 @@ func TestHeldNativeReply(t *testing.T) {
 func TestAbandonedHeldNativeReply(t *testing.T) {
 	testgate.Docker(t)
 	harness.ParallelWhenEnabled(t)
-	testHeldReply(t, true)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
+	defer cancel()
+	h := holdReply(t, ctx, "abandon")
+	h.abandon(t, ctx)
+	h.verifyFresh(t, ctx)
 }
