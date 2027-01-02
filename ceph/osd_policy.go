@@ -3,6 +3,7 @@ package ceph
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"slices"
 	"strings"
@@ -116,20 +117,30 @@ func (c *Container) waitForPGClean(ctx context.Context) error {
 	// without holding the cluster lock across the recovery wait.
 	return c.lockedPoll(ctx, func(ctx context.Context) (bool, error, error) {
 		s, err := readStatus(ctx, c.conn().ceph)
-		return err == nil && pgsAreClean(s), err, nil
+		if err == nil {
+			err = pgsNotClean(s)
+		}
+		return err == nil, err, nil
 	})
 }
 
-func pgsAreClean(s Status) bool {
-	if !s.MgrMap.Available || s.PGMap.NumPGs == 0 {
-		return false
+// pgsNotClean returns why s does not show every PG as active+clean, or nil.
+func pgsNotClean(s Status) error {
+	if !s.MgrMap.Available {
+		return errors.New("no manager is available")
+	}
+	if s.PGMap.NumPGs == 0 {
+		return errors.New("the status has no PGs")
 	}
 	clean := 0
 	for _, state := range s.PGMap.PGsByState {
 		if state.StateName != "active+clean" || state.Count <= 0 {
-			return false
+			return fmt.Errorf("the status counts %d PGs as %s", state.Count, state.StateName)
 		}
 		clean += state.Count
 	}
-	return clean == s.PGMap.NumPGs
+	if clean != s.PGMap.NumPGs {
+		return fmt.Errorf("the status counts %d of %d PGs as active+clean", clean, s.PGMap.NumPGs)
+	}
+	return nil
 }

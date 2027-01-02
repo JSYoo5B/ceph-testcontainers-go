@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/moby/moby/api/pkg/stdcopy"
@@ -90,20 +91,12 @@ func TestOSDFlagMalformedDump(t *testing.T) {
 	}
 }
 
-func TestWaitForPGCleanAllowsOutOSDsButRequiresAllPGsClean(t *testing.T) {
+func TestWaitForPGCleanAllowsOutOSDs(t *testing.T) {
 	ctr := &osdPolicyFixture{}
 	c := osdPolicyCluster(ctr)
 	ctr.status = `{"mgrmap":{"available":true},"osdmap":{"num_osds":4,"num_up_osds":4,"num_in_osds":3},"pgmap":{"num_pgs":8,"pgs_by_state":[{"state_name":"active+clean","count":8}]}}`
 	if err := observeWaitCluster(c).WaitForPGClean(t.Context()); err != nil {
 		t.Fatal("out OSD prevented a PG recovery barrier", err)
-	}
-	for _, state := range []string{`{"num_pgs":0}`, `{"num_pgs":8,"pgs_by_state":[{"state_name":"active+clean","count":7}]}`, `{"num_pgs":8,"pgs_by_state":[{"state_name":"active+clean+remapped","count":8}]}`} {
-		ctr.status = `{"mgrmap":{"available":true},"pgmap":` + state + `}`
-		ctx, cancel := context.WithTimeout(t.Context(), time.Millisecond)
-		if err := observeWaitCluster(c).WaitForPGClean(ctx); err == nil {
-			t.Fatal("incomplete/remapped PGs accepted as clean")
-		}
-		cancel()
 	}
 }
 
@@ -196,17 +189,19 @@ func (ctr *osdPolicyFixture) Exec(_ context.Context, args []string, _ ...tcexec.
 
 // TestWaitForCleanAndWaitForPGCleanJudgeOnePGReportAlike runs one status
 // through both waits; with every OSD up and in they differ only in the OSD
-// condition, so each report gets the same verdict from both.
+// condition, so each report gets the same verdict and reason from both. The
+// time is synthetic, so a wait always judges the status before its limit.
 func TestWaitForCleanAndWaitForPGCleanJudgeOnePGReportAlike(t *testing.T) {
 	for _, tc := range []struct {
 		name, pgmap string
-		clean       bool
+		reason      string // empty for a clean report
 	}{
-		{"clean", `{"num_pgs":8,"pgs_by_state":[{"state_name":"active+clean","count":8}]}`, true},
-		{"zero-count row", `{"num_pgs":8,"pgs_by_state":[{"state_name":"active+clean","count":8},{"state_name":"active+clean","count":0}]}`, false},
-		{"negative-count row", `{"num_pgs":8,"pgs_by_state":[{"state_name":"active+clean","count":9},{"state_name":"active+clean","count":-1}]}`, false},
-		{"short count", `{"num_pgs":8,"pgs_by_state":[{"state_name":"active+clean","count":7}]}`, false},
-		{"no PGs", `{"num_pgs":0}`, false},
+		{"clean", `{"num_pgs":8,"pgs_by_state":[{"state_name":"active+clean","count":8}]}`, ""},
+		{"zero-count row", `{"num_pgs":8,"pgs_by_state":[{"state_name":"active+clean","count":8},{"state_name":"active+clean","count":0}]}`, "counts 0 PGs as active+clean"},
+		{"negative-count row", `{"num_pgs":8,"pgs_by_state":[{"state_name":"active+clean","count":9},{"state_name":"active+clean","count":-1}]}`, "counts -1 PGs as active+clean"},
+		{"short count", `{"num_pgs":8,"pgs_by_state":[{"state_name":"active+clean","count":7}]}`, "counts 7 of 8 PGs as active+clean"},
+		{"remapped", `{"num_pgs":8,"pgs_by_state":[{"state_name":"active+clean+remapped","count":8}]}`, "counts 8 PGs as active+clean+remapped"},
+		{"no PGs", `{"num_pgs":0}`, "has no PGs"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctr := &osdPolicyFixture{status: `{"mgrmap":{"available":true},"osdmap":{"num_osds":1,"num_up_osds":1,"num_in_osds":1},"pgmap":` + tc.pgmap + `}`}
@@ -214,12 +209,17 @@ func TestWaitForCleanAndWaitForPGCleanJudgeOnePGReportAlike(t *testing.T) {
 			for name, wait := range map[string]func(context.Context) error{
 				"WaitForClean": observeWaitCluster(c).WaitForClean, "WaitForPGClean": observeWaitCluster(c).WaitForPGClean,
 			} {
-				ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
-				err := wait(ctx)
-				cancel()
-				if (err == nil) != tc.clean {
-					t.Errorf("%s: err = %v, want clean=%t", name, err, tc.clean)
-				}
+				synctest.Test(t, func(t *testing.T) {
+					ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+					defer cancel()
+					err := wait(ctx)
+					if tc.reason == "" && err != nil {
+						t.Errorf("%s of a clean report: %v", name, err)
+					}
+					if tc.reason != "" && (!errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), tc.reason)) {
+						t.Errorf("%s: err = %v, want the deadline and %q", name, err, tc.reason)
+					}
+				})
 			}
 		})
 	}

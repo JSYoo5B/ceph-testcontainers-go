@@ -2,6 +2,7 @@ package ceph
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 )
@@ -44,7 +45,11 @@ func (c *Container) waitForClean(ctx context.Context) error {
 		if err != nil {
 			return false, err
 		}
-		return s.OSDMap.NumOSDs == expected && s.OSDMap.NumUpOSDs == expected && s.OSDMap.NumInOSDs == expected && pgsAreClean(s), nil
+		if osds := s.OSDMap; osds.NumOSDs != expected || osds.NumUpOSDs != expected || osds.NumInOSDs != expected {
+			return false, fmt.Errorf("the status counts %d OSDs, %d up and %d in, want %d", osds.NumOSDs, osds.NumUpOSDs, osds.NumInOSDs, expected)
+		}
+		err = pgsNotClean(s)
+		return err == nil, err
 	})
 }
 
