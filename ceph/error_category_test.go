@@ -192,7 +192,7 @@ func TestMissingControlContainerIsARefusal(t *testing.T) {
 		"rotation":    func(ctx context.Context) error { _, err := conn.rotationCommand(ctx, "ceph", "auth"); return err },
 		"rotation in": func(ctx context.Context) error { _, err := rotationCommandIn(ctx, nil, "ceph", "auth"); return err },
 		"supervised":  func(ctx context.Context) error { _, err := conn.supervisedLookup()(ctx); return err },
-		"quorum":      func(ctx context.Context) error { _, err := monitorQuorumCommand(ctx, nil, time.Second); return err },
+		"quorum":      func(ctx context.Context) error { _, err := monitorQuorumCommand(ctx, nil); return err },
 		"MON status": func(ctx context.Context) error {
 			_, err := c.monitorTopology().localMonitorStatus(ctx, "b", "fsid")
 			return err
