@@ -162,8 +162,9 @@ func (t *OSDOfflineTool) Run(ctx context.Context, command NativeCommand) (Native
 // Close removes this tool attachment and its processes before releasing the
 // store for Reopen or another offline operation. It preserves the retained
 // store, retries incomplete removal, and is idempotent after success. ctx
-// and a limit of one minute bound this attempt; an error retains ownership for
-// retry or Terminate.
+// bounds this attempt, including the wait for other topology operations. The
+// removal that follows the wait also has a limit of one minute. An error
+// retains ownership for retry or Terminate.
 //
 // Close the original handle. A copy cannot remove an attachment.
 //

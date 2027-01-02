@@ -127,8 +127,9 @@ func (t *MonitorOfflineTool) Run(ctx context.Context, command NativeCommand) (Na
 
 // Close removes this tool's container and confirms it no longer mounts or
 // writes the store. It is idempotent after success and retryable after failure,
-// including after cluster teardown. One attempt takes at most one minute. It
-// preserves the MON store itself.
+// including after cluster teardown. ctx bounds one attempt, including the wait
+// for other topology operations. The removal that follows the wait also has a
+// limit of one minute. Close preserves the MON store itself.
 //
 // Close the original handle. A copy cannot remove an attachment.
 //
