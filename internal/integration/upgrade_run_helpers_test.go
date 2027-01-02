@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/diagnostics"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	mobycl "github.com/moby/moby/client"
@@ -19,6 +20,10 @@ import (
 
 // upgradePool is the pool of the MON replacement and upgrade scenarios.
 const upgradePool = "rolling-upgrade"
+
+// upgradeDiagnostics keeps more of the daemon logs than the default, which cuts
+// the log of a MON after a few steps.
+var upgradeDiagnostics = diagnostics.Config{MaxOutputBytes: 1 << 20, LogTail: 10000}
 
 // The rolling-upgrade PoC of issue 64 reads "ceph versions" with
 // parseUpgradeInventory and compares it with an upgradeCheckpoint
@@ -72,6 +77,8 @@ type upgradeRun struct {
 	acked    []attachMutation
 	steps    []map[string]any
 	retained func(*testing.T, context.Context, string, attachMutation) attachMutation
+	// workload uses the services of the cluster after the writes of each step.
+	workload func(t *testing.T, ctx context.Context, step string)
 }
 
 func (u *upgradeRun) readVersions(ctx context.Context) (upgradeInventory, error) {
@@ -155,6 +162,9 @@ func (u *upgradeRun) write(t *testing.T, ctx context.Context, name string, recor
 	}
 	record["writes"], record["max_s"] = len(l.Ledger), slicesMax(l.Seconds)
 	record["readback"] = u.readback(t, ctx, name)
+	if u.workload != nil {
+		u.workload(t, ctx, name)
+	}
 	health, err := harness.ObserveCluster(u.cluster).HealthDetails(ctx)
 	if err == nil {
 		checks := []string{}

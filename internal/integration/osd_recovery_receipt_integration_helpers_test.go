@@ -296,7 +296,25 @@ type recoveryPhase struct {
 	Recovered       int64    `json:"recovered"`
 }
 
-// testOSDRecoveryAndBackfill brings one replica of a one-PG pool up to date
+// testOSDRecoveryAndBackfill runs recoverAndBackfillOSD on a cluster of one
+// release.
+func testOSDRecoveryAndBackfill(t *testing.T, erasure bool) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Minute)
+	defer cancel()
+	var opts []testcontainers.ContainerCustomizer
+	if erasure {
+		opts = append(opts, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(3)))
+	}
+	cluster, client := harness.NewServiceCluster(t, opts...)
+	for _, setting := range recoveryCapacitySettings(t, ctx, cluster) {
+		if _, err := override.SetConfig(ctx, cluster, setting); err != nil {
+			t.Fatal(err)
+		}
+	}
+	recoverAndBackfillOSD(t, ctx, cluster, client, erasure)
+}
+
+// recoverAndBackfillOSD brings one replica of a one-PG pool up to date
 // twice and records which native path the primary took: a two-replica pool,
 // or with erasure a K=2, M=1 pool whose "replica" is the OSD of one shard.
 // The replica stops while writes continue; with recovery held by a flag, the
@@ -307,23 +325,15 @@ type recoveryPhase struct {
 // the replica was down, and an independent client reads every object. At the
 // end the primary stops, and the PG serves every object from the remaining
 // OSDs: the replica alone, or the recovered shard with the third one, which
-// cannot rebuild an object without it.
-func testOSDRecoveryAndBackfill(t *testing.T, erasure bool) {
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Minute)
-	defer cancel()
+// cannot rebuild an object without it. It returns the IDs of the primary and of
+// the replica.
+func recoverAndBackfillOSD(t *testing.T, ctx context.Context, cluster *ceph.Container, client testcontainers.Container, erasure bool) (primary, replica int) {
+	t.Helper()
 	width := 2
 	pool := ceph.PoolConfig{Name: "tc-paths", PGNum: 1, Replicas: 2, MinSize: 1, Application: "rados"}
-	var opts []testcontainers.ContainerCustomizer
 	if erasure {
 		width = 3
 		pool = ceph.PoolConfig{Name: "tc-paths", PGNum: 1, MinSize: 2, Application: "rados", ErasureCode: &ceph.ErasureCodeConfig{K: 2, M: 1}}
-		opts = append(opts, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(3)))
-	}
-	cluster, client := harness.NewServiceCluster(t, opts...)
-	for _, setting := range recoveryCapacitySettings(t, ctx, cluster) {
-		if _, err := override.SetConfig(ctx, cluster, setting); err != nil {
-			t.Fatal(err)
-		}
 	}
 	if _, err := cluster.CreatePool(ctx, pool); err != nil {
 		t.Fatal(err)
@@ -335,7 +345,8 @@ func testOSDRecoveryAndBackfill(t *testing.T, erasure bool) {
 	clean := waitPG(t, ctx, cluster, "clean on every OSD", func(pg ceph.PGState) bool {
 		return pg.State == "active+clean" && len(pg.Acting) == width && !slices.Contains(pg.Acting, 2147483647)
 	})
-	pgid, primary := clean.PGID.String(), clean.ActingPrimary
+	pgid := clean.PGID.String()
+	primary = clean.ActingPrimary
 	var victim *ceph.OSDContainer
 	for _, osd := range clusteraccess.OSDs(t, cluster) {
 		if osd.ID != primary && slices.Contains(clean.Acting, osd.ID) {
@@ -468,4 +479,5 @@ func testOSDRecoveryAndBackfill(t *testing.T, erasure bool) {
 		t.Fatal(err)
 	}
 	t.Logf("OSD_RECOVERY_RECEIPT %s", receipt)
+	return primary, victim.ID
 }
