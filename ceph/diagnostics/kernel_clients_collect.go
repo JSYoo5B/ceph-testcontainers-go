@@ -12,11 +12,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/internal/evidence"
-	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/internal/evidencehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/kernelclient"
-	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/session"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/hookreg"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/kernelowner"
@@ -24,8 +21,6 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/krbd"
-	"github.com/containerd/errdefs"
-	dockerclient "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 )
 
@@ -42,142 +37,6 @@ const (
 	kernelSourceMDSSessions = "mds-sessions"
 	kernelSourceReport      = "report"
 )
-
-// helperState is the Docker state of a fixture's helper container.
-type helperState struct {
-	exists  bool
-	running bool
-	status  string
-	label   string
-}
-
-// kernelSources reads what CollectKernelClients reports. Every method only
-// reads; the native implementation uses the cluster, the Docker engine and
-// the fixtures' helpers, and tests supply a small fake.
-//
-//testdouble:dependency-port
-type kernelSources interface {
-	secrets(ctx context.Context) ([]string, error)
-	engine(ctx context.Context) (KernelEngine, error)
-	clusterFSID(ctx context.Context) (string, error)
-	inspect(ctx context.Context, image string) (*kernelclient.Inventory, error)
-	helper(ctx context.Context, id string) (helperState, error)
-	observe(ctx context.Context, helper testcontainers.Container, record string, lockWait time.Duration) (kernelowner.Reply, error)
-	imageClients(ctx context.Context, pool, namespace, image string) (*rbd.ImageClientStatus, error)
-	// sessions lists the MDS sessions of the cluster's tracked filesystem
-	// name, with the sessions read before a failure.
-	sessions(ctx context.Context, name string) ([]session.Session, error)
-}
-
-// kernelDocker is the part of the Docker client that the native sources use.
-type kernelDocker interface {
-	Info(context.Context, dockerclient.InfoOptions) (dockerclient.SystemInfoResult, error)
-	ContainerInspect(context.Context, string, dockerclient.ContainerInspectOptions) (dockerclient.ContainerInspectResult, error)
-}
-
-type nativeKernelSources struct {
-	cluster   *ceph.Container
-	docker    kernelDocker
-	dockerErr error
-	closer    func() error
-}
-
-func newNativeKernelSources(ctx context.Context, cluster *ceph.Container) *nativeKernelSources {
-	sources := &nativeKernelSources{cluster: cluster}
-	docker, err := testcontainers.NewDockerClientWithOpts(ctx)
-	if err != nil {
-		sources.dockerErr = fmt.Errorf("connect to the Docker engine: %w", err)
-		return sources
-	}
-	sources.docker, sources.closer = docker, docker.Close
-	return sources
-}
-
-func (s *nativeKernelSources) close() {
-	if s.closer != nil {
-		_ = s.closer()
-	}
-}
-
-func (s *nativeKernelSources) secrets(ctx context.Context) ([]string, error) {
-	inv, err := evidencehook.Inventory(ctx, s.cluster)
-	return inv.Secrets, err
-}
-
-func (s *nativeKernelSources) engine(ctx context.Context) (KernelEngine, error) {
-	if s.docker == nil {
-		return KernelEngine{}, s.dockerErr
-	}
-	info, err := s.docker.Info(ctx, dockerclient.InfoOptions{})
-	if err != nil {
-		return KernelEngine{}, err
-	}
-	return KernelEngine{KernelVersion: info.Info.KernelVersion, Architecture: info.Info.Architecture, ServerVersion: info.Info.ServerVersion}, nil
-}
-
-func (s *nativeKernelSources) clusterFSID(ctx context.Context) (string, error) {
-	data, err := s.cluster.Ceph(ctx, "fsid", "--format", "json")
-	if err != nil {
-		return "", err
-	}
-	var out struct {
-		FSID string `json:"fsid"`
-	}
-	if err := json.Unmarshal(data, &out); err != nil || !naming.ValidUUID(out.FSID, naming.CanonicalUUID) {
-		return "", errors.New("invalid ceph fsid output")
-	}
-	return out.FSID, nil
-}
-
-func (s *nativeKernelSources) inspect(ctx context.Context, image string) (*kernelclient.Inventory, error) {
-	return kernelclient.Inspect(ctx, image)
-}
-
-func (s *nativeKernelSources) helper(ctx context.Context, id string) (helperState, error) {
-	if s.docker == nil {
-		return helperState{}, s.dockerErr
-	}
-	inspection, err := s.docker.ContainerInspect(ctx, id, dockerclient.ContainerInspectOptions{})
-	if errdefs.IsNotFound(err) {
-		return helperState{}, nil
-	}
-	if err != nil {
-		return helperState{}, err
-	}
-	state := helperState{exists: true}
-	if c := inspection.Container; c.State != nil {
-		state.running, state.status = c.State.Running && !c.State.Paused, string(c.State.Status)
-	}
-	if c := inspection.Container; c.Config != nil {
-		state.label = c.Config.Labels[kernelowner.HelperLabel]
-	}
-	return state, nil
-}
-
-func (s *nativeKernelSources) observe(ctx context.Context, helper testcontainers.Container, record string, lockWait time.Duration) (kernelowner.Reply, error) {
-	limit := time.Until(deadlineOf(ctx, time.Minute))
-	return kernelowner.Run(ctx, helper, "observe kernel client record", limit, "observe", record, fmt.Sprintf("%.0f", lockWait.Seconds()))
-}
-
-func (s *nativeKernelSources) imageClients(ctx context.Context, pool, namespace, image string) (*rbd.ImageClientStatus, error) {
-	return rbd.ImageClients(ctx, s.cluster, pool, namespace, image)
-}
-
-func (s *nativeKernelSources) sessions(ctx context.Context, name string) ([]session.Session, error) {
-	for _, fs := range cephfs.Filesystems(s.cluster) {
-		if fs.FilesystemName == name {
-			return session.List(ctx, fs)
-		}
-	}
-	return nil, unavailable(fmt.Sprintf("the cluster tracks no filesystem %q", name))
-}
-
-func deadlineOf(ctx context.Context, fallback time.Duration) time.Time {
-	if deadline, ok := ctx.Deadline(); ok {
-		return deadline
-	}
-	return time.Now().Add(fallback)
-}
 
 // unavailableError is a source that is gone or not established.
 type unavailableError struct{ reason string }
@@ -777,98 +636,4 @@ func (run *kernelRun) finish(ctx context.Context, report *KernelClientReport, se
 	}
 	report.FinishedAt = run.now()
 	return report, errors.Join(errs...)
-}
-
-// The enum types of a report, which are reported as they are.
-var kernelEnums = map[reflect.Type]bool{
-	reflect.TypeFor[KernelClientState]():       true,
-	reflect.TypeFor[KernelObservationStatus](): true,
-	reflect.TypeFor[kernelclient.Kind]():       true,
-	reflect.TypeFor[kernelclient.Outcome]():    true,
-}
-
-// The free text fields of a report, by their struct type and field name;
-// every other string is structural.
-var kernelFreeText = map[reflect.Type][]string{
-	reflect.TypeFor[KernelClientEvidence](): {"Name"},
-	reflect.TypeFor[KernelRecordVerdict]():  {"Detail"},
-	reflect.TypeFor[KernelHolder]():         {"Command"},
-}
-
-// textBudget applies the redaction and the text limit to a part of a report
-// and records the fields it cut or omitted.
-type textBudget struct {
-	redact                func(string) string
-	limit                 int
-	cut, large, sensitive []string
-}
-
-func (b *textBudget) walk(v reflect.Value, path string) {
-	switch v.Kind() {
-	case reflect.Pointer:
-		if !v.IsNil() {
-			b.walk(v.Elem(), path)
-		}
-	case reflect.Struct:
-		for i := range v.NumField() {
-			field := v.Type().Field(i)
-			if !field.IsExported() || kernelEnums[field.Type] {
-				continue
-			}
-			name := strings.TrimPrefix(path+"."+field.Name, ".")
-			if field.Type.Kind() == reflect.String && slices.Contains(kernelFreeText[v.Type()], field.Name) {
-				b.text(v.Field(i), name)
-				continue
-			}
-			b.walk(v.Field(i), name)
-		}
-	case reflect.Slice:
-		for i := range v.Len() {
-			b.walk(v.Index(i), fmt.Sprintf("%s[%d]", path, i))
-		}
-	case reflect.String:
-		b.value(v, path)
-	}
-}
-
-// text redacts a free text and cuts it at the limit.
-func (b *textBudget) text(v reflect.Value, path string) {
-	text, clipped := evidence.BoundText(b.redact(v.String()), b.limit)
-	v.SetString(text)
-	if clipped {
-		b.cut = append(b.cut, path)
-	}
-}
-
-// value keeps a structural value whole or omits it.
-func (b *textBudget) value(v reflect.Value, path string) {
-	switch value := v.String(); {
-	case value == "":
-	case b.redact(value) != value:
-		v.SetString("")
-		b.sensitive = append(b.sensitive, path)
-	case len(value) > b.limit || !utf8.ValidString(value):
-		v.SetString("")
-		b.large = append(b.large, path)
-	}
-}
-
-func (b *textBudget) truncated() bool { return len(b.cut)+len(b.large) > 0 }
-
-// note names the cut and omitted fields, empty when there are none.
-func (b *textBudget) note() string {
-	var parts []string
-	for _, part := range []struct {
-		what   string
-		fields []string
-	}{
-		{"cut at MaxOutputBytes", b.cut},
-		{"omitted, longer than MaxOutputBytes", b.large},
-		{"omitted, they hold redacted values", b.sensitive},
-	} {
-		if len(part.fields) > 0 {
-			parts = append(parts, part.what+": "+strings.Join(part.fields, ", "))
-		}
-	}
-	return strings.Join(parts, "; ")
 }

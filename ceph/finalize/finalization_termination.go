@@ -10,14 +10,6 @@ import (
 
 const terminationManifestLimit = 1 << 20
 
-func archiveCollectors(kernel bool) []finalizationCollector {
-	collectors := []finalizationCollector{{Name: "diagnostics", File: "diagnostics.json"}, {Name: "crash-metadata", File: "crash-metadata.json"}}
-	if kernel {
-		collectors = append(collectors, finalizationCollector{Name: "kernel-clients", File: "kernel-clients.json"})
-	}
-	return collectors
-}
-
 // archiveTermination uses only local outcomes. In particular even refreshing
 // redaction secrets would require another cluster inventory after Terminate.
 func (f *Finalization) archiveTermination(run *finalizationRun) {
@@ -32,7 +24,7 @@ func (f *Finalization) archiveTermination(run *finalizationRun) {
 	}
 	m.Archive.ID, m.Archive.Retained = filepath.Base(directory), retained
 	m.Archive.Error = "termination failed first; no snapshot was taken"
-	m.Collectors = archiveCollectors(len(f.kernelClients) > 0)
+	m.Collectors = collectorReceipts(f.archiveCollectors())
 	for i := range m.Collectors {
 		m.Collectors[i].Error = "not attempted after termination"
 	}

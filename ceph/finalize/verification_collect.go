@@ -464,9 +464,9 @@ func readVerificationLogs(ctx context.Context, docker verificationDocker, target
 
 // verificationLogRead is the state of one read of a container's log window,
 // apart from the stream it comes from: the restoring of a MON's split
-// entries, the private key blocks of each stream, the lines of the window
-// held until the end of the read, and the counts of lines outside the window
-// and of lines whose severity was not classified.
+// entries, the private key blocks of each stream, the number of lines of the
+// window, those of them held until the end of the read, and the counts of
+// lines whose severity was not classified.
 type verificationLogRead struct {
 	target     verificationTarget
 	tty        bool
@@ -477,9 +477,11 @@ type verificationLogRead struct {
 
 	restore *verificationDeinterleaver
 	blocks  evidence.KeyBlockFollower
-	// held are the lines of the window, kept until the end of the read.
-	held                                  []verificationHeldLine
-	outside, unrecognized, invalidNumeric int
+	// lines counts the lines of the window; held are those that are an event
+	// or that keep receives.
+	lines                        int
+	held                         []verificationHeldLine
+	unrecognized, invalidNumeric int
 }
 
 func newVerificationLogRead(target verificationTarget, tty bool, start, end time.Time, redact func(string, bool) string, emit func(verificationEvent), keep func(verificationLogLine)) *verificationLogRead {
@@ -517,14 +519,23 @@ func (r *verificationLogRead) follow(line evidence.LogLine) (string, int) {
 	return safe, number
 }
 
-// visit admits a restored line to the window, or counts it outside, and
-// holds its redacted text, if kept, and its event, if any.
+// visit counts a restored line of the window and holds its redacted text, if
+// kept, and its event, if any. A line that is neither is not redacted.
 func (r *verificationLogRead) visit(line evidence.LogLine) {
 	safe, number := r.follow(line)
 	if line.Malformed || line.Time.Before(r.start) || (!r.end.IsZero() && line.Time.After(r.end)) {
-		if !line.Malformed {
-			r.outside++
+		return
+	}
+	r.lines++
+	kind, unclassified := classifyVerificationLine(line.Text)
+	if unclassified {
+		if severityMarker.MatchString(line.Text) {
+			r.unrecognized++
+		} else {
+			r.invalidNumeric++
 		}
+	}
+	if r.keep == nil && kind == "" {
 		return
 	}
 	truncated := line.Cut || line.Ended
@@ -534,14 +545,7 @@ func (r *verificationLogRead) visit(line evidence.LogLine) {
 	if r.keep != nil {
 		h.line = &verificationLogLine{Stream: line.Stream, Time: when, Text: redacted, Truncated: truncated}
 	}
-	kind, unclassified := classifyVerificationLine(line.Text)
-	if unclassified {
-		if severityMarker.MatchString(line.Text) {
-			r.unrecognized++
-		} else {
-			r.invalidNumeric++
-		}
-	} else if kind != "" {
+	if kind != "" {
 		e := verificationEvent{source: r.target.source, containerID: r.target.id, event: string(kind), time: when}
 		// Expectations match the whole redacted line; only the text that
 		// the report keeps is bounded.
@@ -583,10 +587,10 @@ func (r *verificationLogRead) finish(read evidence.LogRead, readErr error, maxLo
 	if read.Cut > 0 {
 		err = errors.Join(err, fmt.Errorf("%d log lines are longer than %d bytes; their rest was not read", read.Cut, evidence.MaxLogLine))
 	}
-	return len(r.held), err
+	return r.lines, err
 }
 
-// verificationHeldLine is one line of the window until the end of the read:
+// verificationHeldLine is one held line of the window until the end of the read:
 // its stream and number in the read, the line to keep, if kept, and its
 // event, if any.
 type verificationHeldLine struct {
