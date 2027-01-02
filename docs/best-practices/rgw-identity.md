@@ -1,6 +1,7 @@
 # Tenants, accounts, credential rotation and STS
 
-Use the [shared setup and helpers](rgw-s3.md) for these examples.
+These examples run with the [setup](rgw-s3.md) of RGW S3 and use its [helpers](rgw-s3.md#helpers)
+`startCluster`, `applyConfig`, `userClient` and `eventually`.
 
 ## Users and tenants
 
@@ -85,7 +86,7 @@ want := expect.UserUsage{
 	Objects: 2, SizeBytes: 2048,
 }
 var last expect.UserUsageEvaluation
-eventually(t, time.Minute, func() bool {
+eventually(t, time.Minute, "account usage", func() bool {
 	usage, err := rootB.Usage(ctx)
 	if err != nil {
 		t.Fatal(err) // a failed query is never a mismatch

@@ -9,8 +9,15 @@ degraded replication link and sync policies are condition steps;
 `WaitSyncReady`, `WatchSync` and [`rgw/expect`](../guides/rgw-expect.md)
 verify the sync state.
 
-Snippets run inside a test function with `ctx := t.Context()`. Fragments
-that do not show their own `Run` use the fixture and clients named in an
+Snippets run inside a test function whose `ctx` has a deadline. A state that never
+arrives then fails the test, and its cleanup still runs:
+
+```go
+ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
+defer cancel()
+```
+
+Fragments that do not show their own `Run` use the fixture and clients named in an
 earlier scenario (`ms`, `east`, `west`, `topology`, `selected`).
 
 Set `cephImage` to the [official image for the release under test](../guides/releases-and-images.md#choosing-an-image).
@@ -19,20 +26,11 @@ Use a package-level constant when a helper also starts containers.
 ## Helpers
 
 Multisite needs fresh clusters without gateways or RGW configuration, all in
-the same network mode; the fixture starts the gateways itself. The scenarios
-use these helpers:
+the same network mode; the fixture starts the gateways itself. This page uses
+`startCluster`, `newS3Client`, `eventually` and `restoreOnCleanup` from
+[RGW S3](rgw-s3.md#helpers), and one helper of its own:
 
 ```go
-func startCluster(t *testing.T, opts ...testcontainers.ContainerCustomizer) *ceph.Container {
-	t.Helper()
-	cluster, err := ceph.Run(t.Context(), cephImage, opts...)
-	testcontainers.CleanupContainer(t, cluster)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return cluster
-}
-
 // terminateFixture terminates the multisite fixture before the clusters,
 // whose cleanups were registered earlier and therefore run later.
 func terminateFixture(t *testing.T, ms *multisite.Fixture) {
@@ -44,27 +42,6 @@ func terminateFixture(t *testing.T, ms *multisite.Fixture) {
 			t.Error(err)
 		}
 	})
-}
-
-func newS3Client(endpoint, region, accessKey, secretKey string) *s3.Client {
-	return s3.New(s3.Options{
-		BaseEndpoint: aws.String(endpoint),
-		Region:       region,
-		Credentials:  credentials.NewStaticCredentialsProvider(accessKey, secretKey, ""),
-		UsePathStyle: true,
-	})
-}
-
-// eventually polls check until it returns true or the timeout expires.
-func eventually(t *testing.T, timeout time.Duration, check func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for !check() {
-		if time.Now().After(deadline) {
-			t.Fatal("condition not met before the deadline")
-		}
-		time.Sleep(time.Second)
-	}
 }
 ```
 
@@ -116,7 +93,7 @@ if _, err := east.PutObject(ctx, &s3.PutObjectInput{
 }); err != nil {
 	t.Fatal(err)
 }
-eventually(t, 4*time.Minute, func() bool {
+eventually(t, 4*time.Minute, "from-east in west", func() bool {
 	_, err := west.HeadObject(ctx, &s3.HeadObjectInput{
 		Bucket: aws.String("shared"), Key: aws.String("from-east"),
 	})
@@ -200,7 +177,7 @@ peers := make(map[string]string)
 for _, zone := range ms.Zones() {
 	peers[zone.Name] = zone.PeerEndpoint
 }
-promote := func(name string) {
+promoteZone := func(name string) {
 	for _, args := range [][]string{
 		{"zone", "modify", "--master", "--default"},
 		{"zonegroup", "modify", "--master", "--endpoints", peers[name]},
@@ -212,7 +189,7 @@ promote := func(name string) {
 		}
 	}
 }
-promote("west")
+promoteZone("west")
 restart(ms.Destination)
 // New users and buckets are now created through west.
 
@@ -231,7 +208,7 @@ if _, err := ms.WaitSyncReady(ctx, "east"); err != nil {
 if err := ms.Destination.Stop(ctx, &timeout); err != nil {
 	t.Fatal(err)
 }
-promote("east")
+promoteZone("east")
 restart(ms.Source)
 if err := ms.PullPeriod(ctx, "west", "east"); err != nil {
 	t.Fatal(err)
@@ -282,10 +259,10 @@ if err != nil {
 }
 
 cut, err := ms.InterruptZoneLink(ctx, "west")
+if cut != nil {
+	restoreOnCleanup(t, "zone link", cut.Restore) // also when err is not nil
+}
 if err != nil {
-	if cut != nil {
-		_ = cut.Restore(context.WithoutCancel(ctx))
-	}
 	t.Fatal(err)
 }
 // Writes in east and west succeed locally but do not replicate.
@@ -336,18 +313,12 @@ if _, err := ms.WaitSyncReady(ctx, "west", "east"); err != nil {
 lease, err := ms.ApplyZoneLinkProfile(ctx, "west", "east", fault.NetworkProfile{
 	HelperImage: fault.NetemHelperImage, Loss: 100,
 })
+if lease != nil {
+	restoreOnCleanup(t, "zone link profile", lease.Restore) // also when err is not nil
+}
 if err != nil {
-	if lease != nil {
-		_ = lease.Restore(context.WithoutCancel(ctx))
-	}
 	t.Fatal(err)
 }
-
-defer func() {
-	if err := lease.Restore(context.WithoutCancel(ctx)); err != nil {
-		t.Error(err)
-	}
-}()
 
 if _, err := east.PutObject(ctx, &s3.PutObjectInput{
 	Bucket: aws.String("shared"), Key: aws.String("during-loss"), Body: strings.NewReader("backlog"),
@@ -600,7 +571,7 @@ if _, err := selected.WaitBucketPolicyReady(ctx, "west"); err != nil {
 // Write app-data/published/report and app-data/private/notes through east.
 
 // 4. Wait for the selected object, then for the bucket checkpoint.
-eventually(t, 4*time.Minute, func() bool {
+eventually(t, 4*time.Minute, "published/report in west", func() bool {
 	_, err := west.HeadObject(ctx, &s3.HeadObjectInput{
 		Bucket: aws.String("app-data"), Key: aws.String("published/report"),
 	})

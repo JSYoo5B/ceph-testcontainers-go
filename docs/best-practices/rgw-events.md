@@ -1,6 +1,7 @@
 # Lifecycle policies and bucket notifications
 
-Use the [shared setup and helpers](rgw-s3.md) for these examples.
+These examples run with the [setup](rgw-s3.md) of RGW S3 and use its [helpers](rgw-s3.md#helpers)
+`startCluster`, `applyConfig`, `newS3Client` and `eventually`.
 
 ## Make lifecycle tests fast
 
@@ -50,7 +51,7 @@ time.Sleep(3 * time.Second) // more than one lifecycle "day"
 if _, err := gateway.Admin(ctx, "lc", "process", "--bucket", "logs"); err != nil {
 	t.Fatal(err)
 }
-eventually(t, 30*time.Second, func() bool {
+eventually(t, 30*time.Second, "tmp/a expired", func() bool {
 	err := readObject("tmp/a")
 	if err == nil {
 		return false // still readable
@@ -209,7 +210,7 @@ pending := func(s notification.QueueSnapshot) bool {
 }
 // After the SUT's write the event becomes pending, but not necessarily
 // before the first read.
-eventually(t, 2*time.Minute, func() bool {
+eventually(t, 2*time.Minute, "orders/42 pending", func() bool {
 	snapshot, err := notification.Queue(ctx, gateway, topic, notification.Sample{MaxEntries: 10})
 	if err != nil {
 		t.Fatal(err) // check the error before reading zero entries as empty

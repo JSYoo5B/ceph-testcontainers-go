@@ -1,6 +1,7 @@
 # Encryption and storage placement
 
-Use the [shared setup and helpers](rgw-s3.md) for these examples.
+These examples run with the [setup](rgw-s3.md) of RGW S3 and use its [helpers](rgw-s3.md#helpers)
+`startCluster`, `applyConfig` and `newS3Client`.
 
 ## Server-side encryption with Vault
 
