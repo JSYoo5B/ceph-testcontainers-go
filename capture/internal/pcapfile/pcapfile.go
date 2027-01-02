@@ -47,9 +47,9 @@ type Limits struct {
 	MaxRecordBytes uint32
 }
 
-// DefaultLimits read up to 1 GiB, with records up to 256 KiB: libpcap's
+// defaultLimits read up to 1 GiB, with records up to 256 KiB: libpcap's
 // largest default snaplen.
-var DefaultLimits = Limits{MaxFileBytes: 1 << 30, MaxRecordBytes: 262144}
+var defaultLimits = Limits{MaxFileBytes: 1 << 30, MaxRecordBytes: 262144}
 
 // CutKind names the structure that the input ended in.
 type CutKind string
@@ -118,10 +118,10 @@ const (
 // input that ends early, are in the report.
 func Validate(r io.Reader, limits Limits) (Report, error) {
 	if limits.MaxFileBytes <= 0 {
-		limits.MaxFileBytes = DefaultLimits.MaxFileBytes
+		limits.MaxFileBytes = defaultLimits.MaxFileBytes
 	}
 	if limits.MaxRecordBytes == 0 {
-		limits.MaxRecordBytes = DefaultLimits.MaxRecordBytes
+		limits.MaxRecordBytes = defaultLimits.MaxRecordBytes
 	}
 	v := &validator{sum: sha256.New(), limit: limits.MaxFileBytes}
 	// One byte past the bound shows that the file is larger; it is read
