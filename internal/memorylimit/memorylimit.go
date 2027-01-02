@@ -55,8 +55,8 @@ func Start(ctx context.Context, image string, opts ...testcontainers.ContainerCu
 	return cgrouplimit.Start(ctx, image, "memory-limit-helper", "memory", opts...)
 }
 
-// Command builds the shared helper command, also used by preflight probes.
-func Command(request Request) ([]string, error) {
+// command builds the helper command of Run.
+func command(request Request) ([]string, error) {
 	return cgrouplimit.Command(controlScript, request)
 }
 
@@ -130,7 +130,7 @@ func Parse(data []byte) (Snapshot, error) {
 // Run sends one bounded command. Its returned error retains any supervisor
 // cleanup handle, which the lease must settle before issuing another write.
 func Run(ctx context.Context, helper testcontainers.Container, request Request) (Snapshot, error) {
-	argv, err := Command(request)
+	argv, err := command(request)
 	if err != nil {
 		return Snapshot{}, err
 	}
