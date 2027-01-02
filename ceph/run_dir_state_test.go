@@ -5,7 +5,6 @@ import (
 	"errors"
 	"go/ast"
 	"go/token"
-	"go/types"
 	"testing"
 
 	"github.com/moby/moby/api/types/volume"
@@ -125,33 +124,25 @@ func TestRunDirStateMethodsMakeOnlyTheirPinnedCalls(t *testing.T) {
 // keeps a lost create reply owned: the record is assigned before the create
 // call, and the create result is returned unchanged.
 func TestRunDirStateCreatePublishesBeforeTheDockerCreate(t *testing.T) {
-	for _, parsed := range productionSource(t).files {
-		for _, decl := range parsed.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Body == nil || !isRunDirReceiver(fn) || fn.Name.Name != "create" {
-				continue
+	source := productionSource(t)
+	file, fn := source.funcDecl(t, "runDirState.create")
+	assignAt, createAt := token.NoPos, token.NoPos
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.AssignStmt:
+			if assignAt == token.NoPos && len(x.Lhs) == 1 && assignedMember(x.Lhs[0]) == "volume" {
+				assignAt = x.Pos()
 			}
-			var assignAt, createAt token.Pos
-			ast.Inspect(fn.Body, func(n ast.Node) bool {
-				switch x := n.(type) {
-				case *ast.AssignStmt:
-					if len(x.Lhs) == 1 && types.ExprString(x.Lhs[0]) == "d.volume" && assignAt == token.NoPos {
-						assignAt = x.Pos()
-					}
-				case *ast.CallExpr:
-					if types.ExprString(x) == "d.volume.create(ctx)" && createAt == token.NoPos {
-						createAt = x.Pos()
-					}
-				}
-				return true
-			})
-			if assignAt == token.NoPos || createAt == token.NoPos || assignAt >= createAt {
-				t.Fatal("runDirState.create must publish the volume record before the Docker create")
+		case *ast.CallExpr:
+			if createAt == token.NoPos && source.calledName(file, fn, x) == ".volume.create" {
+				createAt = x.Pos()
 			}
-			return
 		}
+		return true
+	})
+	if assignAt == token.NoPos || createAt == token.NoPos || assignAt >= createAt {
+		t.Fatal("runDirState.create must publish the volume record before the Docker create")
 	}
-	t.Fatal("runDirState.create not found")
 }
 
 // TestRunDirStateCallersAreAudited guards the callers: the set of functions

@@ -123,54 +123,43 @@ func TestFaultRegistryCallersAreAudited(t *testing.T) {
 // handed the address of Container.mu (the one lock it may release around a
 // shaping restore), not some other locker.
 func TestTerminateUndoesFaultsFirstUnderTheClusterMutex(t *testing.T) {
-	for _, parsed := range productionSource(t).files {
-		for _, decl := range parsed.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Body == nil || !isContainerTerminate(fn) {
-				continue
-			}
-			var undo, stop, release, closedAt []token.Pos
-			ast.Inspect(fn.Body, func(n ast.Node) bool {
-				switch x := n.(type) {
-				case *ast.CallExpr:
-					sel, ok := x.Fun.(*ast.SelectorExpr)
-					if !ok {
-						return true
-					}
-					switch sel.Sel.Name {
-					case "undo":
-						if recv, ok := sel.X.(*ast.SelectorExpr); ok && faultsUse(recv) {
-							undo = append(undo, x.Pos())
-							if len(x.Args) != 2 || types.ExprString(x.Args[1]) != "&c.mu" {
-								t.Fatalf("faults.undo must receive &c.mu, got %v", x.Args)
-							}
-						}
-					case "stopAll":
-						if types.ExprString(sel.X) == "c.native" {
-							stop = append(stop, x.Pos())
-						}
-					case "release":
-						if recv, ok := sel.X.(*ast.SelectorExpr); ok && portLeaseUse(recv) {
-							release = append(release, x.Pos())
-						}
-					}
-				case *ast.AssignStmt:
-					if len(x.Lhs) == 1 && types.ExprString(x.Lhs[0]) == "c.closed" {
-						closedAt = append(closedAt, x.Pos())
-					}
-				}
-				return true
-			})
-			if len(undo) != 1 || len(stop) == 0 || len(release) != 1 || len(closedAt) == 0 {
-				t.Fatalf("terminate must call faults.undo once and set closed: %d %d %d %d", len(undo), len(stop), len(release), len(closedAt))
-			}
-			if !(closedAt[0] < undo[0] && undo[0] < stop[0] && undo[0] < release[0]) {
-				t.Fatal("terminate must undo the faults after closed is set and before the native commands and leases")
-			}
-			return
-		}
+	requireTerminateOrder(t, "lockTopology", "faults.undo", "portLeases.release")
+	calls := terminateCalls(t)
+	if at := slices.Index(calls, "native.stopAll"); at < slices.Index(calls, "faults.undo") {
+		t.Error("terminate must undo the faults before it stops the native commands")
 	}
-	t.Fatal("Container.terminate not found")
+	_, fn := productionSource(t).funcDecl(t, "Container.terminate")
+	member := func(x ast.Expr, name string) bool {
+		sel, ok := x.(*ast.SelectorExpr)
+		if !ok || sel.Sel.Name != name {
+			return false
+		}
+		root, ok := sel.X.(*ast.Ident)
+		return ok && root.Name == receiverName(fn)
+	}
+	closedAt, undoAt := token.NoPos, token.NoPos
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.AssignStmt:
+			if closedAt == token.NoPos && len(x.Lhs) == 1 && member(x.Lhs[0], "closed") {
+				closedAt = x.Pos()
+			}
+		case *ast.CallExpr:
+			if calleeName(x) != "undo" {
+				return true
+			}
+			undoAt = x.Pos()
+			if len(x.Args) != 2 {
+				t.Errorf("faults.undo receives %d arguments, want the context and the mutex", len(x.Args))
+			} else if address, ok := x.Args[1].(*ast.UnaryExpr); !ok || address.Op != token.AND || !member(address.X, "mu") {
+				t.Error("faults.undo must receive the address of Container.mu")
+			}
+		}
+		return true
+	})
+	if closedAt == token.NoPos || closedAt > undoAt {
+		t.Error("terminate must set closed before it undoes the faults")
+	}
 }
 
 // debugLevelRegistryMethods pins the debug-level window registry: each method
