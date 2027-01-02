@@ -100,7 +100,7 @@ func (f bandwidthFixture) read(t *testing.T, ctx context.Context, ctr testcontai
 // the helpers are gone. It returns the read and the counters' difference.
 func (f bandwidthFixture) limitedRead(t *testing.T, ctx context.Context, limit fault.NetworkProfile, during func()) (bandwidthRead, fault.NetworkProfileStatus, fault.NetworkProfileStatus) {
 	t.Helper()
-	lease, err := fault.ApplyNetworkProfile(ctx, f.Cluster, f.Limited.Container, limit)
+	lease, err := applyAfterPreflight(t, ctx, f.Cluster, f.Limited.Container, limit)
 	defer harness.Restore(t, "the network profile", lease)
 	if err != nil {
 		t.Fatal(err)

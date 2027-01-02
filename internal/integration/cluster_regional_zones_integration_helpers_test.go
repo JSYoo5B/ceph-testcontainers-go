@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/preflight"
 	"github.com/JSYoo5B/ceph-testcontainers-go/fault"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/moby/moby/api/types/container"
@@ -73,7 +74,8 @@ func testRegionalZoneTopology(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Minute)
 	defer cancel()
 	helper := harness.NetemImage(t)
-	cluster := harness.NewRegionalCluster(t, ceph.Run,
+	run := harness.RunAfterPreflight(t, ceph.Run, preflight.Images{Zone: helper}, preflight.CapabilityZoneBoundary)
+	cluster := harness.NewRegionalCluster(t, run,
 		ceph.WithZoneConfig(harness.RegionalZoneConfig(t)),
 		ceph.WithNetworkConfig(ceph.NetworkConfig{}.WithSeparateClusterNetwork()),
 		ceph.WithClusterConfig(ceph.ClusterConfig{}.WithInitialOSDs(

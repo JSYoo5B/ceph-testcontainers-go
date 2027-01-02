@@ -15,6 +15,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/kernelclient"
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/preflight"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/kernelmount"
 	cephfssession "github.com/JSYoo5B/ceph-testcontainers-go/cephfs/session"
@@ -53,7 +54,8 @@ func kernelMountCluster(t *testing.T, ctx context.Context, auth ceph.AuthConfig,
 	return cluster, admin, fs, volume, grants[0]
 }
 
-// startKernelMount mounts config and registers its Terminate. It skips the
+// startKernelMount mounts config after the preflight of the kernel client,
+// compares the two and registers the mount's Terminate. It skips the
 // test on an engine whose kernel has no ceph filesystem type registered:
 // nothing was mounted or loaded.
 func startKernelMount(t *testing.T, ctx context.Context, cluster *ceph.Container, config kernelmount.Config) *kernelmount.Container {
@@ -65,7 +67,9 @@ func startKernelMount(t *testing.T, ctx context.Context, cluster *ceph.Container
 
 func startKernelMountWithCleanup(t *testing.T, ctx context.Context, cluster *ceph.Container, config kernelmount.Config, release func(context.Context, *kernelmount.Container) error) *kernelmount.Container {
 	t.Helper()
-	m, err := kernelmount.Run(ctx, harness.StaticFacts(cluster).Images.Client, kernelmount.WithConfig(config))
+	image := harness.StaticFacts(cluster).Images.Client
+	comparePreflight := harness.ObservePreflight(t, ctx, preflight.Images{Ceph: image}, preflight.CapabilityKernelCephFS)
+	m, err := kernelmount.Run(ctx, image, kernelmount.WithConfig(config))
 	if m != nil {
 		t.Cleanup(func() {
 			cleanup, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
@@ -75,6 +79,7 @@ func startKernelMountWithCleanup(t *testing.T, ctx context.Context, cluster *cep
 			}
 		})
 	}
+	comparePreflight(err)
 	if harness.KernelGateUnavailable(err, kernelclient.GateCephFSFilesystem) {
 		t.Skip("the engine kernel has no ceph filesystem type registered; nothing was mounted or loaded:", err)
 	}
