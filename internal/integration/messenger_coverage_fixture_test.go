@@ -27,7 +27,7 @@ import (
 const (
 	coverageManifestPath  = "testdata/messenger_coverage.json"
 	coverageReferencePath = "testdata/messenger_reference.json"
-	coverageGuidePath     = "../../docs/guides/messenger-client-fixtures.md"
+	coverageGuidePath     = "../../docs/contributing/messenger-evidence.md"
 )
 
 type coverageManifest struct {

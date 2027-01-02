@@ -678,12 +678,31 @@ Reproducing an upstream defect or characterizing native Ceph behavior is out of 
 If a passing test only tells you how Ceph behaved or whether a defect is present, it provides no coverage of the fixture API it called.
 Add a test here that checks the API's own contract.
 
+### Held session of Tentacle 20.2.5
+
+`TestTentacleHeldSessionRecovery` is a manual test of one patch. Run it with
+`python3 .github/scripts/tests.py run TestTentacleHeldSessionRecovery --release 20.2.5`
+or `/ci run TestTentacleHeldSessionRecovery on 20.2.5`. On any other release it
+skips before it starts a cluster.
+
+It stops all MONs for 15 s, uses 48 s MON and service tickets
+and keeps one librados handle idle for 98 s before and after the outage.
+The longer lifetime leaves time to reconnect. The held client limits
+`mon_client_hunt_interval_max_multiple` to 3.375 so that a pending hunt
+timer delays the next check by at most 10.125 s at the 3 s base interval.
+
+Prefix the local command with `CEPH_TEST_TENTACLE_RECOVERY=short-tickets` to
+diagnose the timing. That keeps the 15 s outage, and uses
+12 s tickets, 26 s idle intervals and native hunt defaults. A refusal on
+reconnect or a delayed refresh can strand the held session even when
+fresh commands work. Both modes fail on a lost or replaced session.
+
 ### Messenger coverage manifest
 
 `messenger_coverage.json`
 maps the environment requirements of a Messenger client to the tests that
 prove them; the
-[Messenger client fixtures guide](../guides/messenger-client-fixtures.md#coverage-manifest)
+[Messenger evidence page](messenger-evidence.md#coverage-manifest)
 describes its rows and statuses.
 
 `TestMessengerCoverageManifest` checks the manifest without Docker: every

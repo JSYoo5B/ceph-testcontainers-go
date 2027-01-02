@@ -707,7 +707,7 @@ logs, err := osd.Logs(ctx)
   and expirations under `rotating_secrets`. Squid has no such command.
 
 To keep the first rejected authentication without any key, see the
-[authentication first-failure bundle](messenger-client-fixtures.md#authentication-first-failure-bundle).
+[first-failure recipe](messenger-client-fixtures.md#recipes-outside-this-module).
 
 ## RBD mirror setup clients
 

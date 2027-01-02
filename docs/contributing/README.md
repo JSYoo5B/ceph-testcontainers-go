@@ -11,6 +11,7 @@
 
 - [Run local checks](testing.md#local-checks-without-docker) or [add an integration test](testing.md#writing-a-new-integration-test).
 - [Run integration tests the way CI does](testing.md#the-way-ci-runs-it) and [diagnose a failure](ci.md#reading-a-failing-run).
+- Find [the tests behind the Messenger guide](messenger-evidence.md).
 - Review [test doubles](test-double-inventory.md), [structural reports](structural-review.md) and [what CI runs](ci.md).
 
 ## Ship a change

@@ -9,61 +9,44 @@ that pause, stop and fail over. This guide maps those test environments to
 the module's public options and lists what differs when each daemon runs in
 its own container.
 
-The profiles are derived from the ceph-msgr-go integration environment. Each
-row names a test of the integration test packages that starts the profile and checks
-it with native clients and daemon observations. The tests prove fixture
-readiness, not a client's protocol implementation.
+The profiles are derived from the ceph-msgr-go integration environment. Each one
+was checked with native clients and daemon observations. That proves that the
+fixture is ready, not that a client implements the protocol.
+[Messenger evidence](../contributing/messenger-evidence.md) lists the tests of
+this repository for each section.
 
 ## Profiles
 
-Run `TestTentacleHeldSessionRecovery` locally with the 20.2.5 essential,
-client, cephfs and rgw images. See the [local command](../../internal/integration/messenger_tentacle_recovery_manual_test.go).
-The regression stops all MONs for 15 s, uses 48 s MON and service tickets
-and keeps one librados handle idle for 98 s before and after the outage.
-The longer lifetime leaves time to reconnect. The held client limits
-`mon_client_hunt_interval_max_multiple` to 3.375 so that a pending hunt
-timer delays the next check by at most 10.125 s at the 3 s base interval.
-
-For the timing diagnostic, prefix the same command with
-`CEPH_TEST_TENTACLE_RECOVERY=short-tickets`. It keeps the 15 s outage,
-12 s tickets, 26 s idle intervals and native hunt defaults. A refusal on
-reconnect or a delayed refresh can strand the held session even when
-fresh commands work. Both modes fail on a lost or replaced session.
-
-Name 20.2.5, with `tests.py run TestTentacleHeldSessionRecovery --release 20.2.5`
-or `/ci run TestTentacleHeldSessionRecovery on 20.2.5`. On any other release the
-test skips before it starts a cluster, and the reason names this option.
-
-| Profile input | Values | Fixture options | Proven by |
-| --- | --- | --- | --- |
-| Image | Tentacle 20.2.6, 20.2.5 and 20.2.3 | `ceph.Run(ctx, image, ...)` | 20.2.6 by default. The held-session comparison requires 20.2.5. `TestMessengerClientProfileWithoutKeyTypes` runs 20.2.3 |
-| Messenger v1 | never bound or advertised | `NetworkConfig.WithMessengerMode(MessengerV2Only)`, or `MessengerV2Secure` | every profile |
-| Monitors | three | `ClusterConfig.WithMonitorCount(3)` | every profile |
-| Managers | two | `ClusterConfig.WithManagerCount(2)` | every profile but the next |
-| | none at bootstrap, two started later | `ClusterConfig.WithNoInitialManagers`, then `AddManager("a")` and `AddManager("b")` | `TestMessengerClientProfileDelayedManagers` |
-| OSD | none | `ClusterConfig.WithNoInitialOSDs` | `TestMessengerClientProfileSecure` |
-| | one MemStore OSD | `ClusterConfig.WithOSDCount(1).WithPoolDefaults(1, 1)`, `OSDStorage.WithObjectStore(OSDMemStore)` | `TestMessengerClientProfileCRC` |
-| CRUSH and pool | legacy tunables, a straw root, a rule that chooses OSDs; a pool with one PG and size 1; no pool with `hashpspool`, `.mgr` included | compile the map with `crushtool` and install it with `osd setcrushmap`; `osd_pool_default_flag_hashpspool = false` in a `WithConfigFile` `[global]` section; `CreatePool(ceph.PoolConfig{PGNum: 1, Replicas: 1, MinSize: 1, NoHashPSPool: true})` | `TestMessengerClientProfileCRC`, `TestOSDMemStoreLegacyPlacement`, `TestRADOSMutationContracts` |
-| Key type / service cipher | `aes256k`/`aes256k` | `WithAuthConfig(ceph.AuthConfig{KeyType: ceph.CipherAES256K})` | `TestMessengerClientProfileSecure` |
-| | `aes`/`aes` | `AuthConfig{KeyType: ceph.CipherAES}` | `TestMessengerClientProfileModeRejection/managers` |
-| | `aes`/`aes256k` | `AuthConfig{KeyType: ceph.CipherAES, ServiceCipher: ceph.CipherAES256K}` | `TestMessengerClientProfileCRC/bridge` |
-| | `aes256k`/`aes` | `AuthConfig{KeyType: ceph.CipherAES256K, ServiceCipher: ceph.CipherAES}` | `TestAuthCiphersAndTicketLifetimes` |
-| Ticket lifetimes | 12 s MON and service tickets | `AuthConfig{MonTicketTTL: 12 * time.Second, ServiceTicketTTL: 12 * time.Second}` | `TestMessengerClientProfileSecure` (one librados session outlives two lifetimes of each ticket) |
-| | 120 s, with fast MON timing | `MonTicketTTL` and `ServiceTicketTTL` of 120 s, and `mon_subscribe_interval`, `mon_tick_interval`, `mon_session_timeout`, `mon_client_ping_interval` and `mon_client_hunt_interval` in a `WithConfigFile` `[global]` section | `TestMessengerClientProfileIdleTickets` |
-| | 1.5 s MON tickets, 12 s service tickets | `AuthConfig{MonTicketTTL: 1500 * time.Millisecond, ServiceTicketTTL: 12 * time.Second}` and `mon_tick_interval = 1` in `[global]` | `TestMessengerClientProfileShortTickets`, a [manual test](../contributing/testing.md#manual-tests); see [Differences](#differences-from-a-single-container-bootstrap) |
-| `global_id` reclaim | not allowed insecurely | always `auth_allow_insecure_global_id_reclaim = false` | `TestMessengerClientProfileSecure` |
-| Connection modes | every connection secure | `MessengerV2Secure` | `TestMessengerClientProfileSecure`, which reads all six `ms_*_mode` options from each MON and MGR |
-| | MONs, MGRs and OSDs accept only CRC from clients | `MessengerV2Only` with `NetworkConfig.WithMessengerPolicy(ceph.MessengerPolicy{Monitors: crc, Managers: crc, OSDs: crc})` | `TestMessengerClientProfileCRC` |
-| | MONs only CRC, MGRs only secure | `MessengerV2Only` with `MessengerPolicy{Monitors: crc, Managers: secure}` | `TestMessengerClientProfileModeRejection/monitors` |
-| | MONs only secure, MGRs only CRC | `MessengerV2Only` with `MessengerPolicy{Monitors: secure, Managers: crc}` | `TestMessengerClientProfileModeRejection/managers` |
-| Client modes | secure, CRC, or secure then CRC | `ClientContainerOptions.WithMessengerPolicy` on a `WithClient` or `ClientConfig.WithIdentity` container | `TestMessengerClientProfileModeRejection`, `TestMessengerClientProfileCRC` |
-| Address family | IPv4 | the default | every other profile |
-| | IPv6 | `NetworkConfig.WithAddressFamily(ceph.AddressIPv6)` | `TestMessengerClientProfileAddressFamilies/ipv6` |
-| | IPv4-mapped IPv6 | `NetworkConfig.WithAddressFamily(ceph.AddressIPv4MappedIPv6)` | `TestMessengerClientProfileAddressFamilies/ipv4-mapped` |
-| | IPv4 and IPv6 on every daemon | `NetworkConfig.WithAddressFamily(ceph.AddressDualStack)`; MON vectors list IPv6 first, the others IPv4 first (see [Dual-stack clusters](ceph-configuration.md#dual-stack-clusters)) | `TestDualStackAddressFamily`, `TestDualStackSeparateClusterNetwork` |
-| Where the tests run | a container on the cluster network | `WithClient` or `ClientConfig.WithIdentity` | every profile |
-| | a host process | `WithHostNetwork` (see [Host network](host-network.md)); every advertised MON, MGR and OSD address is reachable from the host | `TestMessengerClientProfileCRC/host` |
-| Client identities | full access, read-only, revocable, and one limited to the `fsid` command | `CreateClient` with `ceph.ClientCaps`, for example `{Mon: "allow command \"fsid\"", MGR: "allow r"}`; keys get the cluster's `KeyType` | `TestMessengerClientProfileSecure` |
+| Profile input | Values | Fixture options |
+| --- | --- | --- |
+| Image | a supported release, or an older patch such as 20.2.3 without key type support | `ceph.Run(ctx, image, ...)` |
+| Messenger v1 | never bound or advertised | `NetworkConfig.WithMessengerMode(MessengerV2Only)`, or `MessengerV2Secure` |
+| Monitors | three | `ClusterConfig.WithMonitorCount(3)` |
+| Managers | two | `ClusterConfig.WithManagerCount(2)` |
+| | none at bootstrap, two started later | `ClusterConfig.WithNoInitialManagers`, then `AddManager("a")` and `AddManager("b")` |
+| OSD | none | `ClusterConfig.WithNoInitialOSDs` |
+| | one MemStore OSD | `ClusterConfig.WithOSDCount(1).WithPoolDefaults(1, 1)`, `OSDStorage.WithObjectStore(OSDMemStore)` |
+| CRUSH and pool | legacy tunables, a straw root, a rule that chooses OSDs; a pool with one PG and size 1; no pool with `hashpspool`, `.mgr` included | compile the map with `crushtool` and install it with `osd setcrushmap`; `osd_pool_default_flag_hashpspool = false` in a `WithConfigFile` `[global]` section; `CreatePool(ceph.PoolConfig{PGNum: 1, Replicas: 1, MinSize: 1, NoHashPSPool: true})` |
+| Key type / service cipher | `aes256k`/`aes256k` | `WithAuthConfig(ceph.AuthConfig{KeyType: ceph.CipherAES256K})` |
+| | `aes`/`aes` | `AuthConfig{KeyType: ceph.CipherAES}` |
+| | `aes`/`aes256k` | `AuthConfig{KeyType: ceph.CipherAES, ServiceCipher: ceph.CipherAES256K}` |
+| | `aes256k`/`aes` | `AuthConfig{KeyType: ceph.CipherAES256K, ServiceCipher: ceph.CipherAES}` |
+| Ticket lifetimes | 12 s MON and service tickets | `AuthConfig{MonTicketTTL: 12 * time.Second, ServiceTicketTTL: 12 * time.Second}` |
+| | 120 s, with fast MON timing | `MonTicketTTL` and `ServiceTicketTTL` of 120 s, and `mon_subscribe_interval`, `mon_tick_interval`, `mon_session_timeout`, `mon_client_ping_interval` and `mon_client_hunt_interval` in a `WithConfigFile` `[global]` section |
+| | 1.5 s MON tickets, 12 s service tickets | `AuthConfig{MonTicketTTL: 1500 * time.Millisecond, ServiceTicketTTL: 12 * time.Second}` and `mon_tick_interval = 1` in `[global]`; see [Differences](#differences-from-a-single-container-bootstrap) |
+| `global_id` reclaim | not allowed insecurely | always `auth_allow_insecure_global_id_reclaim = false` |
+| Connection modes | every connection secure | `MessengerV2Secure` |
+| | MONs, MGRs and OSDs accept only CRC from clients | `MessengerV2Only` with `NetworkConfig.WithMessengerPolicy(ceph.MessengerPolicy{Monitors: crc, Managers: crc, OSDs: crc})` |
+| | MONs only CRC, MGRs only secure | `MessengerV2Only` with `MessengerPolicy{Monitors: crc, Managers: secure}` |
+| | MONs only secure, MGRs only CRC | `MessengerV2Only` with `MessengerPolicy{Monitors: secure, Managers: crc}` |
+| Client modes | secure, CRC, or secure then CRC | `ClientContainerOptions.WithMessengerPolicy` on a `WithClient` or `ClientConfig.WithIdentity` container |
+| Address family | IPv4 | the default |
+| | IPv6 | `NetworkConfig.WithAddressFamily(ceph.AddressIPv6)` |
+| | IPv4-mapped IPv6 | `NetworkConfig.WithAddressFamily(ceph.AddressIPv4MappedIPv6)` |
+| | IPv4 and IPv6 on every daemon | `NetworkConfig.WithAddressFamily(ceph.AddressDualStack)`; MON vectors list IPv6 first, the others IPv4 first (see [Dual-stack clusters](ceph-configuration.md#dual-stack-clusters)) |
+| Where the tests run | a container on the cluster network | `WithClient` or `ClientConfig.WithIdentity` |
+| | a host process | `WithHostNetwork` (see [Host network](host-network.md)); every advertised MON, MGR and OSD address is reachable from the host |
+| Client identities | full access, read-only, revocable, and one limited to the `fsid` command | `CreateClient` with `ceph.ClientCaps`, for example `{Mon: "allow command \"fsid\"", MGR: "allow r"}`; keys get the cluster's `KeyType` |
 
 `crc` and `secure` abbreviate `[]ceph.MessengerConnectionMode{ceph.MessengerCRC}`
 and `[]ceph.MessengerConnectionMode{ceph.MessengerSecure}`.
@@ -89,20 +72,20 @@ MON and a standby MGR, poll `QuorumStatus` until it lists all three MONs and
 
 ## Daemon controls
 
-| Control | Fixture and trap | Proven by |
-| --- | --- | --- |
-| Pause a MON or a MGR and resume it | `fault.Pause` and `fault.PauseLease.Resume`. The paused socket still accepts TCP but sends nothing; a paused MON leaves the quorum to the other two. A MON paused longer than the MON ticket lifetime can strand a daemon whose MON session was on it: its reconnect is refused with `EACCES` and its MON client stops authenticating. Check MGR-dependent behavior before such a pause, or restart the stranded daemon. | `TestMessengerClientProfileSecure` |
-| Fail over the active MGR | `cluster.Ceph(ctx, "mgr", "fail", name)`. The failed MGR restarts and registers as a standby again within seconds; wait until `ManagerStatus` lists it before the next control. A daemon that must authenticate again after the MONs rotated away its ticket's secret is refused with `EACCES` and can stay unregistered while its process runs; `Stop` and `Start` on its `Managers(ctx)` handle bring it back. See [MGR MonClients](#mgr-monclients) before treating a refusal as that case. | `TestMessengerClientProfileSecure` |
-| Tell which MON session belongs to a registered MGR | `AdminSocket(ctx, "sessions")` on each `*ceph.MonitorContainer`; see [MGR MonClients](#mgr-monclients) | `TestMessengerClientProfileManagerMonClients` |
-| Stop one MGR and start it again | `Managers(ctx)`, then `Stop` and `Start`. `Start` waits only for the admin socket; see [MGR transition receipt](#mgr-transition-receipt). | `TestMessengerClientProfileSecure`, `TestMessengerClientProfileManagerTransition` |
-| Restart one MON | `Monitors(ctx)`, then `Stop` and `Start` | `TestMessengerClientProfileSecure` |
-| Stop every MON and start them again | Start `b` and `c` before `a`: MON a's container checks `ceph status` when it starts, which needs a quorum. Each MON comes back at its monmap address. | `TestMessengerClientProfileSecure` |
-| Stop MON a for good | `Stop` on its handle. The fixture's CLI runs in a separate control container and keeps working. | `TestMessengerClientProfileSecure` |
-| Start MGRs later | `AddManager` | `TestMessengerClientProfileDelayedManagers` |
-| Add a MON that never answers, then remove it | `cluster.Ceph(ctx, "mon", "add", name, addr)` with an address nothing listens on, later `mon remove`. Each monmap change starts an election that waits for the missing member, so MON commands and new client sessions stall for about 10 s. Wait until `quorum_status` reports the new monmap and the same election epoch twice, and give new native clients longer timeouts. While the member is in the monmap, `RefreshClientMonitorConfig` would write its address into `mon_host`. | `TestMessengerClientProfileUnreachableMonitor` |
-| Make the MGRs accept only secure, then restart them | `override.SetMessengerPolicy(ctx, cluster, ceph.MessengerPolicy{Managers: secure})`, then `Stop` and `Start` each MGR. The mode survives the restart; `Restore` returns them to CRC. | `TestMessengerClientProfileModeRejection/managers` |
-| Revoke a client key and restore it | `ClientConfig.Revoke` and `ClientConfig.ReplaceKey` | `TestClientRevocation`, `TestClientKeyReplacement` |
-| Run native oracles | `python3-rados`, the `ceph` CLI, `crushtool` and an [OSDMap decoder](native-commands.md#oracle-recipe-stat2-read-and-ceph-dencoder) (`ceph-dencoder` when present, otherwise `osdmaptool`) in a `WithClient` container, or `RunNativeCommand` | `TestNativeCommands`, `TestRADOSMutationOutcomes`, `TestMessengerClientProfileCRC`, `TestOSDMemStoreLegacyPlacement` |
+| Control | Fixture and trap |
+| --- | --- |
+| Pause a MON or a MGR and resume it | `fault.Pause` and `fault.PauseLease.Resume`. The paused socket still accepts TCP but sends nothing; a paused MON leaves the quorum to the other two. A MON paused longer than the MON ticket lifetime can strand a daemon whose MON session was on it: its reconnect is refused with `EACCES` and its MON client stops authenticating. Check MGR-dependent behavior before such a pause, or restart the stranded daemon. |
+| Fail over the active MGR | `cluster.Ceph(ctx, "mgr", "fail", name)`. The failed MGR restarts and registers as a standby again within seconds; wait until `ManagerStatus` lists it before the next control. A daemon that must authenticate again after the MONs rotated away its ticket's secret is refused with `EACCES` and can stay unregistered while its process runs; `Stop` and `Start` on its `Managers(ctx)` handle bring it back. See [MGR MonClients](#mgr-monclients) before treating a refusal as that case. |
+| Tell which MON session belongs to a registered MGR | `AdminSocket(ctx, "sessions")` on each `*ceph.MonitorContainer`; see [MGR MonClients](#mgr-monclients) |
+| Stop one MGR and start it again | `Managers(ctx)`, then `Stop` and `Start`. `Start` waits only for the admin socket, so wait until the MGR is in the MgrMap with a new GID; see [Recipes outside this module](#recipes-outside-this-module). |
+| Restart one MON | `Monitors(ctx)`, then `Stop` and `Start` |
+| Stop every MON and start them again | Start `b` and `c` before `a`: MON a's container checks `ceph status` when it starts, which needs a quorum. Each MON comes back at its monmap address. |
+| Stop MON a for good | `Stop` on its handle. The fixture's CLI runs in a separate control container and keeps working. |
+| Start MGRs later | `AddManager` |
+| Add a MON that never answers, then remove it | `cluster.Ceph(ctx, "mon", "add", name, addr)` with an address nothing listens on, later `mon remove`. Each monmap change starts an election that waits for the missing member, so MON commands and new client sessions stall for about 10 s. Wait until `quorum_status` reports the new monmap and the same election epoch twice, and give new native clients longer timeouts. While the member is in the monmap, `RefreshClientMonitorConfig` would write its address into `mon_host`. |
+| Make the MGRs accept only secure, then restart them | `override.SetMessengerPolicy(ctx, cluster, ceph.MessengerPolicy{Managers: secure})`, then `Stop` and `Start` each MGR. The mode survives the restart; `Restore` returns them to CRC. |
+| Revoke a client key and restore it | `ClientConfig.Revoke` and `ClientConfig.ReplaceKey` |
+| Run native oracles | `python3-rados`, the `ceph` CLI, `crushtool` and an [OSDMap decoder](native-commands.md#oracle-recipe-stat2-read-and-ceph-dencoder) (`ceph-dencoder` when present, otherwise `osdmaptool`) in a `WithClient` container, or `RunNativeCommand` |
 
 ### MGR MonClients
 
@@ -138,111 +121,13 @@ read again once the MGR's container has stopped or its new process has
 registered. `diagnostics.Collect` keeps only a bounded log tail, and
 `diagnostics.CollectProcessLog` reads a whole process log of any daemon.
 
-### MGR transition receipt
-
-`testManagerTransitionReceipt` in
-`internal/integration/mgr_lifecycle_transition_integration_helpers_test.go` records
-which daemon took over a MGR failover and which registration belongs to which
-process. It uses repository-only test helpers; for a version to copy that uses
-the public API only, see [Recipes outside this module](#recipes-outside-this-module).
-It runs with three MONs, two MGRs and no OSDs, in three phases:
-
-1. Baseline: one available active and one standby. Freeze the FSID, MON
-   names, both registrations (name and GID) and both containers' IDs and start
-   times.
-2. Promotion: `Stop` on the active's handle. Wait until the captured standby
-   is active with the same GID, container ID and start time, and the stopped
-   MGR has left the MgrMap. This takes over 30 s, so size the deadline for it.
-3. Restoration: `Start` on the same handle. Wait until the old MGR is the only
-   standby, with a new GID, the same container ID and a new start time, while
-   the promoted MGR stays active. The old MGR need not become active again.
-
-Each phase samples until one sample is accepted. A sample reads the MgrMap,
-the `sessions` of every frozen MON, each MGR container's inspection,
-`quorum_status`, `ceph rbd task list` (a MGR module command) and the MgrMap
-again, each within its own bound. `classifyMgrSample` judges it:
-
-- `incomplete`: a query did not complete (`missing`, `timeout`,
-  `parse_failure`, `truncated`, `native_rejection` or `failed`). None of these
-  is an observed absence.
-- `transitional`: the two MgrMaps differ; take another sample.
-- `violated`: the standby's container, start time or GID changed, an unowned
-  MGR is active, the FSID changed, or the old MGR's container was replaced or
-  kept its old GID after restart. The phase fails at once.
-- `pending`: a condition is not met yet.
-- `accepted`: every required registration has its beacon session (type `mgr`,
-  global ID equal to the MgrMap GID) on some MON. Module clients do not count.
-
-The test logs `MGR_TRANSITION_RECEIPT` with each phase's window, sample counts
-by state and the last four samples, trimmed to epoch, availability and
-registrations. The receipt does not show connection modes or follow OSD, MDS
-or RGW daemons.
-
-### Authentication first-failure bundle
-
-When a client's first authentication to a MGR is refused, for example after a
-rotating-key wipe, keep that rejection and collect what the stock images can
-observe. Do not retry, wipe again, restart a daemon or wait for a pass: each
-replaces the first failure with a different run.
-
-`collectAuthFirstFailureBundle` in
-`internal/integration/cluster_client_auth_first_failure_integration_helpers_test.go` is the
-recipe, written with repository-only test helpers; the public-API version is
-in [Recipes outside this module](#recipes-outside-this-module). Right after
-the rejection, freeze the FSID, MON names and the
-target MGR's name, GID, container ID and start time. Pass them with the
-rejection, your provenance, a held session if any, and your installed tickets
-with opaque run-scoped labels and the epochs their issuer connection showed
-(the ticket does not carry them).
-
-| Field | Source | Meaning |
-| --- | --- | --- |
-| `monitors` | `AdminSocket(ctx, "mon_status")` per expected MON | rank, state, election epoch, quorum, MonMap epoch, `auth_epoch` (Tentacle only) and FSID, without a MON session |
-| `quorum_names` | `QuorumStatus` | the quorum as a MON session reports it |
-| `managers`, `managers_after` | `mgr dump`, `Managers`, container start times, MON `sessions` | each MGR's GID and container instance before and after collection, with beacon and module sessions split |
-| `native_controls` | `RunNativeCommand` of `ceph tell mgr.<name> version` for the target and the active MGR | whether a new client authenticates with its own ticket |
-| `queries` | every query above | name, kind, times and status: `complete`, `unsupported`, `timed_out`, `truncated`, `failed` or `unavailable`, with a redacted excerpt of at most 1 KiB |
-| `first_failure`, `held_session`, `consumer_tickets`, `provenance`, `expected_target` | your records | stored as given |
-| `generation_equality` | | always `unavailable/unverified` |
-
-The collection has one total budget and a bound per query, runs from its own
-context, and does not retry or stop on a failed query. Empty or non-JSON
-output, or a status without name, FSID or MonMap epoch, is a failed query; an
-empty session list is an answer. A null list or a row missing its selected
-identity fields is incomplete, not evidence of absence. An unknown command is `unsupported`. Only
-the cleanup of a `RunNativeCommand` that could not be confirmed stopped has a
-separate allowance; its failures go to `cleanup_errors`.
-
-`classifyAuthBundle` reports completeness and its problems; whether the target
-was `registered`, `changed`, `absent` or `unavailable`; which client a MON's
-refusal named (registered MGR, module client or unknown); secret IDs shared
-across runs (a wipe restarts them, so equal IDs are not the same key); and the
-controls and rejection. Target classification covers both collection phases:
-a change of GID or process instance is `changed`; an owned target absent from
-both successfully read maps is `absent`; an unreadable map or missing owned
-handle is `unavailable`. It never reports generation equality: no stock command
-shows which rotating key a MON or MGR used without the keys themselves.
-
-`checkAuthBundleSecrecy` refuses a bundle holding a secret you pass or a field
-beyond the schema. Do not add `debug_auth` output, which prints keys (see
-[Observing Cephx keys from the daemon side](native-commands.md#observing-cephx-keys-from-the-daemon-side)).
-
-`TestAuthFirstFailureBundle` runs the recipe after one
-`auth wipe-rotating-service-keys` (Squid's MONs lack it, so the test collects
-without a wipe), with a native client using a wrong key, plus bundles with an
-exhausted budget and a truncated control. `TestAuthBundleRetainedFailure`
-replays a retained consumer failure, and `TestAuthBundleClassification`
-changes one fact at a time.
-
 ### Recipes outside this module
 
 `internal/consumerevidence` writes the three evidence recipes of a Messenger
 client suite against the public API only, so that a consumer can copy them;
-the module exports no recipe. `TestImportsOnlyPublicPackages` keeps it free
-of internal packages, `internal/integration/harness` included. Its command
+the module exports no recipe. It imports no internal package. Its command
 `ipcfixture` runs them in a fixture process that a test drives over standard
-input and output, and `TestConsumerEvidenceIPCFixture` runs that process
-natively. The schemas, labels and verdicts in it are the example's; a consumer
+input and output. The schemas, labels and verdicts in it are the example's; a consumer
 keeps its own.
 
 | Recipe | Inputs | Public primitives | Not natively observable | The consumer's part |
@@ -258,14 +143,32 @@ global ID that the MGR's registration holds (see [MGR MonClients](#mgr-monclient
 A fixture without a `testing.TB` ends the cluster with
 [one bounded collection before `Terminate`](contexts-and-cleanup.md#a-fixture-without-a-testingtb).
 Independent Docker checks that the containers, volumes and network are gone
-stay the consumer's evidence; `TestConsumerEvidenceIPCFixture` makes them from
-the driving test, not through the fixture.
+stay the consumer's evidence; make them from the driving test, not through the
+fixture.
+
+To follow a MGR failover with these calls:
+
+1. Record the FSID, the names and GIDs of the active and the standby MGR, and the
+   container ID and start time of each.
+2. `Stop` the active MGR. Wait until the recorded standby is active with the same
+   GID, container ID and start time. This takes over 30 s.
+3. `Start` the same handle. Wait until that MGR is the standby with a new GID, the
+   same container ID and a new start time. It need not become active again.
+4. In each step accept a sample only if the MgrMap was the same before and after
+   it, and if some MON has a `mgr` session whose global ID equals the GID.
+
+To keep a first authentication failure, record the rejection and do not retry,
+wipe keys again, restart a daemon or wait for a pass: each replaces the first
+failure with a different run. Then collect the `mon_status` and `sessions` of each
+MON, the MgrMap before and after, and the result of `ceph tell mgr.<name> version`
+as a control. Do not add `debug_auth` output, which prints keys (see
+[Observing Cephx keys from the daemon side](native-commands.md#observing-cephx-keys-from-the-daemon-side)).
 
 ### Authenticating right after a rotating-key wipe
 
 Right after a wipe, a MON can briefly still issue tickets sealed with the
 replaced service keys, and a MGR that holds the new keys refuses them with
--13 (`could not decrypt ticket info`). On Tentacle 20.2.4 the wipe commits new
+-13 (`could not decrypt ticket info`). On Tentacle 20.2.4 (later patches were not checked) the wipe commits new
 rotating keys and a new auth epoch together. A MON applies the commit under
 its main lock and refreshes the MonMap, which already reaches subscribers,
 before the auth state. Authentication of a new connection takes only the auth
@@ -284,33 +187,32 @@ MonMap can land in that window. For a client of your own:
 
 ## Mutation oracles
 
-The module wraps no data APIs. These tests run native recipes with
-`python3-rados` (and `ctypes` for librados calls the binding lacks) in a
-client container, and read every result back with a second client.
+The module wraps no data APIs. Use `python3-rados` (and `ctypes` for librados
+calls the binding lacks) in a client container as the oracle, and read every
+result back with a second client.
 
-| Contract | Native receipt | Proven by |
-| --- | --- | --- |
-| write at an offset, `write_full`, append | the exact bytes | `TestRADOSMutationOutcomes`, `TestRADOSSelfManagedSnapshots` |
-| zero | the range reads as zeros, size unchanged | `TestRADOSMutationContracts` |
-| truncate, remove | the new size; `ENOENT` after a remove | `TestRADOSSelfManagedSnapshots`, `TestRADOSMutationContracts` |
-| create | exclusive create of an existing object fails with `EEXIST` (17), also inside a compound write, which then changes nothing; idempotent create succeeds | `TestRADOSMutationContracts` |
-| version guard | `assert_version` older fails with `ERANGE` (34), newer with `EOVERFLOW` (75); a refused write still takes a PG version | `TestRADOSMutationOutcomes` |
-| compare guards | failed `cmpext` returns `MAX_ERRNO` (4095) plus the first differing offset; failed `omap_cmp` and `cmpxattr` return `ECANCELED` (125); the whole compound op is refused | `TestRADOSMutationContracts`, `TestRADOSPoolCases/<mode>/TestClientFixtures` |
-| acknowledged outcome | a write that returned 0 survives SIGKILL of a BlueStore OSD | `TestRADOSMutationOutcomes` |
-| unknown outcome | the client's timeout ends a delayed append, truncate, remove or guarded compound write with `ETIMEDOUT` (110); the OSD started and applied each exactly once afterwards | `TestRADOSMutationOutcomes`, `TestRADOSMutationContracts` |
-| no automatic re-execution | an unguarded retry of an uncertain append appends again; a retry guarded by the earlier version is refused | `TestRADOSMutationOutcomes` |
-| killed client | the OSD discards an op whose connection closed before it started | `TestRADOSMutationOutcomes` |
-| OSD restart | SIGKILL and restart with BlueStore; clean restart with MemStore | `TestRADOSMutationOutcomes`, `TestOSDMemStoreLegacyPlacement` |
-| xattrs | `getxattrs` lists binary and empty values; `getxattr` of a removed name is `ENODATA` (61); `rmxattr` of an unset name succeeds with a new version; a missing object is `ENOENT` (2) | `TestRADOSPoolCases/<mode>/TestObjectReceipts` |
-| OMAP | keys-only listings carry no values; `max_return` pages continue with `start_after` until an empty page, capped at `osd_max_omap_entries_per_request`; by-keys omits absent keys; clear also empties the header | `TestRADOSPoolCases/<mode>/TestObjectReceipts` |
-| rollback | to a self-managed snapshot restores bytes, xattrs and OMAP at a new version; an object created after the snapshot is deleted | `TestRADOSPoolCases/<mode>/TestObjectReceipts` |
-| hints | `set-alloc-hint` keeps existing bytes and creates a missing object empty; fadvise flags change no result | `TestRADOSPoolCases/<mode>/TestObjectReceipts` |
-| sparse read | the `rbd` CLI exports an image through librbd, which reads each 4 MiB data object with `CEPH_OSD_OP_SPARSE_READ`; `TestRBDSparseReadReceipt` joins each request, the OSD's reply and the client's receipt, a written object returning only its extent and the extent map and an absent one `-ENOENT`. python-rados and the `rados` CLI issue no sparse read | `TestRBDSparseReadReceipt` |
-| statistics | pool statistics and `ceph df` follow known object sizes exactly; cluster statfs matches `ceph df` | `TestRADOSPoolCases/<mode>/TestObjectReceipts` |
+| Contract | Result |
+| --- | --- |
+| write at an offset, `write_full`, append | the exact bytes |
+| zero | the range reads as zeros, size unchanged |
+| truncate, remove | the new size; `ENOENT` after a remove |
+| create | exclusive create of an existing object fails with `EEXIST` (17), also inside a compound write, which then changes nothing; idempotent create succeeds |
+| version guard | `assert_version` older fails with `ERANGE` (34), newer with `EOVERFLOW` (75); a refused write still takes a PG version |
+| compare guards | failed `cmpext` returns `MAX_ERRNO` (4095) plus the first differing offset; failed `omap_cmp` and `cmpxattr` return `ECANCELED` (125); the whole compound op is refused |
+| acknowledged outcome | a write that returned 0 survives SIGKILL of a BlueStore OSD |
+| unknown outcome | the client's timeout ends a delayed append, truncate, remove or guarded compound write with `ETIMEDOUT` (110); the OSD started and applied each exactly once afterwards |
+| no automatic re-execution | an unguarded retry of an uncertain append appends again; a retry guarded by the earlier version is refused |
+| killed client | the OSD discards an op whose connection closed before it started |
+| OSD restart | SIGKILL and restart with BlueStore; clean restart with MemStore |
+| xattrs | `getxattrs` lists binary and empty values; `getxattr` of a removed name is `ENODATA` (61); `rmxattr` of an unset name succeeds with a new version; a missing object is `ENOENT` (2) |
+| OMAP | keys-only listings carry no values; `max_return` pages continue with `start_after` until an empty page, capped at `osd_max_omap_entries_per_request`; by-keys omits absent keys; clear also empties the header |
+| rollback | to a self-managed snapshot restores bytes, xattrs and OMAP at a new version; an object created after the snapshot is deleted |
+| hints | `set-alloc-hint` keeps existing bytes and creates a missing object empty; fadvise flags change no result |
+| sparse read | the `rbd` CLI exports an image through librbd, which reads each 4 MiB data object with `CEPH_OSD_OP_SPARSE_READ`. A written object returns only its extent and the extent map, and an absent one `-ENOENT`. python-rados and the `rados` CLI issue no sparse read |
+| statistics | pool statistics and `ceph df` follow known object sizes exactly; cluster statfs matches `ceph df` |
 
-`TestRADOSMutationContracts` runs on the CRC MemStore profile above. A
-MemStore OSD loses its data when killed, so crash durability needs BlueStore,
-as in `TestRADOSMutationOutcomes`. OSD-side delays are in
+A MemStore OSD loses its data when killed, so crash durability needs BlueStore.
+OSD-side delays are in
 [Fault injection](fault-injection.md).
 
 ## PG enumeration
@@ -318,24 +220,22 @@ as in `TestRADOSMutationOutcomes`. OSD-side delays are in
 A client lists a pool PG by PG with `CEPH_OSD_OP_PGNLS`: each request carries
 a cursor, and the OSD returns at most `osd_max_pgls` entries, a handle to
 continue from, and result 1 when the PG has no more objects.
-`TestRADOSPoolCases/<mode>/TestObjectReceipts` logs `RADOS_ENUMERATION_RECEIPT` for a 4-PG pool
-with `osd_max_pgls` lowered to 3, with namespaces `enum-a` and `enum-b` and an
-xattr `tag=blue` on some objects. It holds:
+To cause continuations, use a pool with 4 PGs, lower `osd_max_pgls` to 3, and
+write objects in two namespaces, `enum-a` and `enum-b`, with an xattr `tag=blue`
+on some of them. The native clients then behave as follows:
 
-- `placement`: the objects of each PG by namespace;
-- `listing`: every PGNLS request of `rados -N enum-a ls` from the CLI log
-  (`debug_ms=1`, `debug_objecter=20`). PGs come in bitwise hash order (`5.0`,
+- `rados -N enum-a ls` with `debug_ms=1` and `debug_objecter=20` logs every PGNLS
+  request. PGs come in bitwise hash order (`5.0`,
   `5.2`, `5.1`, `5.3`) and each cursor is the previous handle. The OSD counts
   objects of other namespaces against the limit but leaves them out of the
   entries, so a continuation can hold fewer entries than the limit. The PG's
   last reply has result 1 and the next PG's start as handle (such as
-  `5:40000000::::head`), `MAX` after the last PG;
-- `per_pg_cli` and `all_namespaces`: `rados --pgid` and `rados --all ls`;
-- `cursor`: `rados_object_list` over each `rados_object_list_slice` range, in
-  calls of at most 2 entries with the filter `plain`, `_tag`, `blue` (the OSD
-  stores user xattr `tag` as `_tag`), with cursor comparisons and the
-  `pgnls-filter` requests on the wire;
-- `filter.unknown`: an unknown filter type, refused with -22 (`EINVAL`).
+  `5:40000000::::head`), `MAX` after the last PG.
+- `rados --pgid` lists one PG, and `rados --all ls` all namespaces.
+- `rados_object_list` reads each `rados_object_list_slice` range, here in calls of
+  at most 2 entries, and sends `pgnls-filter` requests for the filter `plain`,
+  `_tag`, `blue` (the OSD stores the user xattr `tag` as `_tag`).
+- An unknown filter type is refused with -22 (`EINVAL`).
 
 A filter buffer is the type, then its arguments, each a string with a 32-bit
 little-endian length; the client prefixes it with `pg` and `filter`. No image
@@ -343,45 +243,45 @@ tool sends the legacy `CEPH_OSD_OP_PGLS`.
 
 ## MDS sessions
 
-These tests keep a native libcephfs client mounted in a client container under
-`RunNativeCommand`, with a descriptor opened before the event, and publish its
-client ID, PID and inode in run-scoped receipts. `session.List` reports the
+Keep a native libcephfs client mounted in a client container under
+`RunNativeCommand`, with a descriptor opened before the event, and record its
+client ID, PID and inode. `session.List` reports the
 session; `ceph tell mds.<name> session ls` adds counters such as `num_leases`
-and `num_completed_requests`. Every test runs with `MessengerV2Secure`.
+and `num_completed_requests`. The observations below were made with `MessengerV2Secure`.
 
-| Profile | Native receipt | Proven by |
-| --- | --- | --- |
-| The only MDS is killed, its GID failed, its container started again | rank 0 returns with a new GID; the session is `open` again with the same client ID, PID, address and nonce; the old descriptor reads, appends, fsyncs, renames and sets an xattr, and another container sees the result | `TestCephFSRetainedClientAcrossMDSRestart` (bridge and host) |
-| The active MDS is killed and an idle standby or a `StandbyReplay` follower takes the rank | the same, with the standby under its earlier GID; the killed daemon rejoins as standby with a new GID, which `WaitReady` waits for | `TestCephFSRetainedClientAcrossStandbyTakeover/standby` and `/standby-replay` |
-| Two active ranks; the file is in a directory pinned to rank 1 with `ceph.dir.pin`, and rank 1's MDS fails | export and import counters record the move and rank 1 holds the subtree and a session; the standby takes rank 1; rank 0 keeps its session | `TestCephFSRetainedClientAcrossRankOneTakeover` |
-| A second client opens and writes a file that a live client holds with exclusive buffered caps | `dump inode` shows the holder as loner with `Fsxcrwb`; the second client finishes far below `session_timeout` and reads the fsynced bytes; while both hold it, both have `pAsLsXsFrw`; nobody is blocklisted | `TestCephFSCapabilityHandoff` |
-| A client looks up a directory that another client created, then renamed and removed | the MDS answers the lookup with a dentry lease (`num_leases` 1, dentry leased in `dump cache`); the rename and `rmdir` each recall it within milliseconds, the client sees `ENOENT` for the old name. A client mounted after the directory exists holds `Fs` on `/` and gets no lease | `TestCephFSDentryLeaseRecall` |
-| Mount and unmount with `session_timeout` 30 s; a client with `allow rw path=/admitted` mounts `/admitted`, `/` and `/other`; a client without `metric_collect` (`client_debug_inject_features`) while `session.OverrideRequiredFeatures` requires it next to a feature required by an outside command | `fs dump` names rank 0's GID and v2 address; before the mount the client has GlobalID 0 and no session, after it one `open` session matching the client's `mds_sessions`; `cap_renew_seq` advances and `cap_ttl` is `last_cap_renew_request` plus 30 s; after unmount the session is gone, not blocklisted. `/` and `/other` fail with `EPERM` (1). Requiring a feature evicts and blocklists a mounted client lacking it, and refuses new ones with `EPERM`; `Restore` removes only the added bit, as `fs dump` shows, the evicted address stays blocklisted and a client without the feature mounts again; an outside removal of the owned bit refuses `Restore` with `ErrInvalidRequest` | `TestCephFSSessionAdmission` |
-| A client frozen with `fault.Pause` while a standby takes rank 0, `mds_reconnect_timeout` 10 s | the standby passes `up:reconnect`, `up:rejoin`, `up:active` (read from `fs dump`; `MDSStatus` lists only active ranks); the frozen session is gone and blocklisted; after `Resume` the descriptor fails with `ESHUTDOWN` (108) on Tentacle and `EPERM` (1) on Squid | `TestCephFSLateReconnect` |
-| Two active ranks; the client appends fsynced records while another client moves the directory's pin to rank 1 and back | rank 1 becomes the only authority in `get subtrees` of both ranks; export and import counters grow; records keep being acknowledged; the client has sessions on both ranks and reads every record in order | `TestCephFSLiveRankMigration` |
-| A rename while `mds_log_pause` holds the journal | the rename returns with the early reply; `dump_ops_in_flight` holds it after `early_replied` without `journal_committed`, and the client's `mds_requests` holds the TID with `got_unsafe`; after restore it is committed | `TestCephFSUnsafeRequestWindow` |
-| The same held rename, then SIGKILL of the only MDS and a restart without the pause | the client still holds the TID; the new MDS's `dump_historic_ops` shows the same `client.<id>:<tid> rename` flagged `REPLAY`, without `early_replied`; the new name has the original inode | `TestCephFSUnsafeRequestReplay` |
-| The same held rename, then SIGKILL of the client, `session_timeout` 30 s, `session_autoclose` 60 s | after restore the MDS commits the dead client's rename; the session stays `open` until `session_autoclose` and is then blocklisted | `TestCephFSClientKilledDuringUnsafeRequest` |
-| An append and fsync while `mds_log_pause` holds the journal, then SIGKILL of the MDS and a restart | the client holds a flushing `Fw` cap with a flush TID and the full size while the MDS has the base size; after the restart the original fsync returns 0 and the MDS has the full size | `TestCephFSFlushingCapReplay` |
-| Two clients contend for `flock(LOCK_EX)` | non-blocking returns `EWOULDBLOCK` (11); blocking waits in `dump_ops_in_flight` as `setfilelock rule 2, type 2, ... wait 1` at `failed to add lock, waiting` and returns 0 after `LOCK_UN`. `dump inode` does not list flocks | `TestCephFSFlockContention` |
-| The same lock held across a standby takeover | both sessions stay `open`; the contender is still refused with `EWOULDBLOCK` and its blocking lock waits on the new MDS until `LOCK_UN` | `TestCephFSFlockAcrossMDSFailover` |
-| Two `ceph-fuse` mounts (`/dev/fuse`, `CAP_SYS_ADMIN`, `apparmor=unconfined`) contend for an `F_WRLCK` byte range; then the holder's `ceph-fuse` is killed | `F_SETLK` returns `EAGAIN` (11) and `F_GETLK` reports the holder's range; `F_SETLKW` waits as `setfilelock rule 1` (fcntl). After the kill the mount returns `ENOTCONN` (107) and the dead client's lock refuses the contender until its session is evicted. Logs `CEPHFS_FCNTL_LOCK_RECEIPT` | `TestCephFSFuseMount`, a [manual test](../contributing/testing.md#manual-tests) |
-| A contender's `F_SETLKW` queued in the MDS, then a standby takeover | the blocking `F_SETLKW` waits in the active MDS; after the active MDS is killed and the standby takes over, the new MDS replays the same waiting request (same `tid`, still at `failed to add lock, waiting`) and the call has not returned; when the holder unlocks, the new MDS grants it and `F_SETLKW` returns 0. `F_GETLK` reports the remote holder's range but an `l_pid` of 0. Logs `CEPHFS_FCNTL_SETLKW_REPLAY_RECEIPT` | `TestCephFSFcntlSetlkwReplay`, a manual test |
-| A journaled rename, then SIGKILL of the active MDS and a standby takeover | before the crash the rename is committed and replied while the dirfrag object (`<dir ino>.00000000`) still holds only the old name; the standby's `mds_log` shows `replayed` above 0; the new name survives; after `flush journal` the dirfrag holds only the new name | `TestCephFSJournaledRenameAcrossMDSCrash` |
-| `client evict` of a client holding unfsynced data (`client_oc_max_dirty_age` 600 s) | the blocklist entry appears in OSDMap epoch E and the MDS's `osdmap_epoch_barrier` is E; the evicted client reports `blocklisted`, its fsync, write and `stat` return `ESHUTDOWN` (108), a second fsync returns 0 because the dirty data was dropped; another client reads only fsynced bytes and its own barrier becomes E | `TestCephFSBlocklistEpochBarrier` |
-| Full ratios lowered with `override.SetFullRatios`, then `Restore` | once the client holds the full map, writes return `ENOSPC` (28) at once while fsync, `mkdir` and `stat` return 0; after restore the same descriptor writes again | `TestCephFSOSDFullRetainedClient` |
-| Two OSDs, `nodown` held, the acting primary of the file frozen with `fault.Pause` | the client's fsync waits in `objecter_requests`; another client's `mkdir` (no early reply for a new inode) waits at `submit entry: journal_and_reply` while the MDS's journal writes (`200.*`) wait; sessions stay `open`; after `Resume` both return 0 | `TestCephFSOSDInterruption` |
-| `ApplyNetworkProfile` on the MDS's container with `Peer` the OSD's address and `Loss: 100` | data writes and data-only syncs complete and RADOS holds the bytes; the MDS's journal writes wait, so a `mkdir` and a full fsync's cap flush wait; sessions stay `open`; after `Restore` both return 0. Logs `CEPHFS_MDS_OSD_PATH_RECEIPT` | `TestCephFSMDSOSDPathCut`; needs the netem helper |
-| The same against two OSDs with one `Peers` profile | the same, with one u32 filter per OSD (`800::1`, `800::2`) | `TestCephFSMDSOSDsPathCut`; needs the netem helper |
-| Two OSDs, `min_size` 1, `noout`, `norecover`, `nobackfill` held; the file's primary stops, starts, then flags are released | with the OSD down the PG is `active+undersized+degraded` and writes return within milliseconds; back up it stays degraded in `recovery_wait`, `backfill_wait` or `recovering` (the flags stop recovery work, not the reservation, so a PG that holds one reports `recovering`); after release all pools are `active+clean`. A client write to a missing object recovers it even under `norecover`, so do not assert the degraded count before release. Logs `CEPHFS_OSD_RECOVERY_RECEIPT` | `TestCephFSOSDRecovery` |
-| An administrator sets `ceph.quota.max_files` on a live client's directory to its recursive entry count, then one more | the client's own `getxattr` reads each limit; a create returns `EDQUOT` (122) at the limit and succeeds with one more slot; another client reads both files | `TestCephFSLiveQuota` |
-| An administrator sets `ceph.quota.max_bytes` 4 MiB on a live client's directory, then removes it | once the client reads the limit, its 64 KiB write and fsync series ends in `EDQUOT` after every chunk below the limit and within 32 MiB beyond it, because the client enforces against the recursive bytes the MDS last sent; another client reads exactly the acknowledged bytes; after removal the same descriptor writes again | `TestCephFSLiveByteQuota` |
-| Two clients with `client_collect_and_send_global_metrics`, one writing 128 KiB and fsyncing, one idle | `counter dump` of the active MDS has a `mds_client_metrics-<fs>` row per client and rank: both are zero before the write, then the writer's `total_write_ops`/`total_write_size` cover the acknowledged bytes and the idle row stays zero; the totals are cumulative, not message counts. A failed `counter dump` after the write is kept as an unavailable sample and makes the run inconclusive, like a missing row | `TestCephFSClientMetrics` |
-| A client holding a flock is SIGKILLed; fresh handles call `ceph_start_reclaim` with `CEPH_RECLAIM_RESET`, and once with flags 0 | the dead client's session and lock stand until the RESET; RESET of an unused UUID returns `-ENOENT` (-2); the state-preserving request (flags 0) for its UUID returns `-EINVAL` (-22), or `-EOPNOTSUPP` (-95) before 17.2.6, which the client log shows as the MDS's `client_reclaim_reply` with the same code, and leaves its session and lock standing, because the MDS supports RESET only; RESET of its UUID returns 0, its session disappears and its lock frees while an unrelated session and lock stay; the replacement mounts as a new client and reads the bytes. Locks and capabilities are not carried over | `TestCephFSReclaimReset` |
+| Profile | Result |
+| --- | --- |
+| The only MDS is killed, its GID failed, its container started again | rank 0 returns with a new GID; the session is `open` again with the same client ID, PID, address and nonce; the old descriptor reads, appends, fsyncs, renames and sets an xattr, and another container sees the result |
+| The active MDS is killed and an idle standby or a `StandbyReplay` follower takes the rank | the same, with the standby under its earlier GID; the killed daemon rejoins as standby with a new GID, which `WaitReady` waits for |
+| Two active ranks; the file is in a directory pinned to rank 1 with `ceph.dir.pin`, and rank 1's MDS fails | export and import counters record the move and rank 1 holds the subtree and a session; the standby takes rank 1; rank 0 keeps its session |
+| A second client opens and writes a file that a live client holds with exclusive buffered caps | `dump inode` shows the holder as loner with `Fsxcrwb`; the second client finishes far below `session_timeout` and reads the fsynced bytes; while both hold it, both have `pAsLsXsFrw`; nobody is blocklisted |
+| A client looks up a directory that another client created, then renamed and removed | the MDS answers the lookup with a dentry lease (`num_leases` 1, dentry leased in `dump cache`); the rename and `rmdir` each recall it within milliseconds, the client sees `ENOENT` for the old name. A client mounted after the directory exists holds `Fs` on `/` and gets no lease |
+| Mount and unmount with `session_timeout` 30 s; a client with `allow rw path=/admitted` mounts `/admitted`, `/` and `/other`; a client without `metric_collect` (`client_debug_inject_features`) while `session.OverrideRequiredFeatures` requires it next to a feature required by an outside command | `fs dump` names rank 0's GID and v2 address; before the mount the client has GlobalID 0 and no session, after it one `open` session matching the client's `mds_sessions`; `cap_renew_seq` advances and `cap_ttl` is `last_cap_renew_request` plus 30 s; after unmount the session is gone, not blocklisted. `/` and `/other` fail with `EPERM` (1). Requiring a feature evicts and blocklists a mounted client lacking it, and refuses new ones with `EPERM`; `Restore` removes only the added bit, as `fs dump` shows, the evicted address stays blocklisted and a client without the feature mounts again; an outside removal of the owned bit refuses `Restore` with `ErrInvalidRequest` |
+| A client frozen with `fault.Pause` while a standby takes rank 0, `mds_reconnect_timeout` 10 s | the standby passes `up:reconnect`, `up:rejoin`, `up:active` (read from `fs dump`; `MDSStatus` lists only active ranks); the frozen session is gone and blocklisted; after `Resume` the descriptor fails with `ESHUTDOWN` (108) on Tentacle and `EPERM` (1) on Squid |
+| Two active ranks; the client appends fsynced records while another client moves the directory's pin to rank 1 and back | rank 1 becomes the only authority in `get subtrees` of both ranks; export and import counters grow; records keep being acknowledged; the client has sessions on both ranks and reads every record in order |
+| A rename while `mds_log_pause` holds the journal | the rename returns with the early reply; `dump_ops_in_flight` holds it after `early_replied` without `journal_committed`, and the client's `mds_requests` holds the TID with `got_unsafe`; after restore it is committed |
+| The same held rename, then SIGKILL of the only MDS and a restart without the pause | the client still holds the TID; the new MDS's `dump_historic_ops` shows the same `client.<id>:<tid> rename` flagged `REPLAY`, without `early_replied`; the new name has the original inode |
+| The same held rename, then SIGKILL of the client, `session_timeout` 30 s, `session_autoclose` 60 s | after restore the MDS commits the dead client's rename; the session stays `open` until `session_autoclose` and is then blocklisted |
+| An append and fsync while `mds_log_pause` holds the journal, then SIGKILL of the MDS and a restart | the client holds a flushing `Fw` cap with a flush TID and the full size while the MDS has the base size; after the restart the original fsync returns 0 and the MDS has the full size |
+| Two clients contend for `flock(LOCK_EX)` | non-blocking returns `EWOULDBLOCK` (11); blocking waits in `dump_ops_in_flight` as `setfilelock rule 2, type 2, ... wait 1` at `failed to add lock, waiting` and returns 0 after `LOCK_UN`. `dump inode` does not list flocks |
+| The same lock held across a standby takeover | both sessions stay `open`; the contender is still refused with `EWOULDBLOCK` and its blocking lock waits on the new MDS until `LOCK_UN` |
+| Two `ceph-fuse` mounts (`/dev/fuse`, `CAP_SYS_ADMIN`, `apparmor=unconfined`) contend for an `F_WRLCK` byte range; then the holder's `ceph-fuse` is killed | `F_SETLK` returns `EAGAIN` (11) and `F_GETLK` reports the holder's range; `F_SETLKW` waits as `setfilelock rule 1` (fcntl). After the kill the mount returns `ENOTCONN` (107) and the dead client's lock refuses the contender until its session is evicted. |
+| A contender's `F_SETLKW` queued in the MDS, then a standby takeover | the blocking `F_SETLKW` waits in the active MDS; after the active MDS is killed and the standby takes over, the new MDS replays the same waiting request (same `tid`, still at `failed to add lock, waiting`) and the call has not returned; when the holder unlocks, the new MDS grants it and `F_SETLKW` returns 0. `F_GETLK` reports the remote holder's range but an `l_pid` of 0. |
+| A journaled rename, then SIGKILL of the active MDS and a standby takeover | before the crash the rename is committed and replied while the dirfrag object (`<dir ino>.00000000`) still holds only the old name; the standby's `mds_log` shows `replayed` above 0; the new name survives; after `flush journal` the dirfrag holds only the new name |
+| `client evict` of a client holding unfsynced data (`client_oc_max_dirty_age` 600 s) | the blocklist entry appears in OSDMap epoch E and the MDS's `osdmap_epoch_barrier` is E; the evicted client reports `blocklisted`, its fsync, write and `stat` return `ESHUTDOWN` (108), a second fsync returns 0 because the dirty data was dropped; another client reads only fsynced bytes and its own barrier becomes E |
+| Full ratios lowered with `override.SetFullRatios`, then `Restore` | once the client holds the full map, writes return `ENOSPC` (28) at once while fsync, `mkdir` and `stat` return 0; after restore the same descriptor writes again |
+| Two OSDs, `nodown` held, the acting primary of the file frozen with `fault.Pause` | the client's fsync waits in `objecter_requests`; another client's `mkdir` (no early reply for a new inode) waits at `submit entry: journal_and_reply` while the MDS's journal writes (`200.*`) wait; sessions stay `open`; after `Resume` both return 0 |
+| `ApplyNetworkProfile` on the MDS's container with `Peer` the OSD's address and `Loss: 100` | data writes and data-only syncs complete and RADOS holds the bytes; the MDS's journal writes wait, so a `mkdir` and a full fsync's cap flush wait; sessions stay `open`; after `Restore` both return 0. |
+| The same against two OSDs with one `Peers` profile | the same, with one u32 filter per OSD (`800::1`, `800::2`) |
+| Two OSDs, `min_size` 1, `noout`, `norecover`, `nobackfill` held; the file's primary stops, starts, then flags are released | with the OSD down the PG is `active+undersized+degraded` and writes return within milliseconds; back up it stays degraded in `recovery_wait`, `backfill_wait` or `recovering` (the flags stop recovery work, not the reservation, so a PG that holds one reports `recovering`); after release all pools are `active+clean`. A client write to a missing object recovers it even under `norecover`, so do not assert the degraded count before release. |
+| An administrator sets `ceph.quota.max_files` on a live client's directory to its recursive entry count, then one more | the client's own `getxattr` reads each limit; a create returns `EDQUOT` (122) at the limit and succeeds with one more slot; another client reads both files |
+| An administrator sets `ceph.quota.max_bytes` 4 MiB on a live client's directory, then removes it | once the client reads the limit, its 64 KiB write and fsync series ends in `EDQUOT` after every chunk below the limit and within 32 MiB beyond it, because the client enforces against the recursive bytes the MDS last sent; another client reads exactly the acknowledged bytes; after removal the same descriptor writes again |
+| Two clients with `client_collect_and_send_global_metrics`, one writing 128 KiB and fsyncing, one idle | `counter dump` of the active MDS has a `mds_client_metrics-<fs>` row per client and rank: both are zero before the write, then the writer's `total_write_ops`/`total_write_size` cover the acknowledged bytes and the idle row stays zero; the totals are cumulative, not message counts. A failed `counter dump` after the write is kept as an unavailable sample and makes the run inconclusive, like a missing row |
+| A client holding a flock is SIGKILLed; fresh handles call `ceph_start_reclaim` with `CEPH_RECLAIM_RESET`, and once with flags 0 | the dead client's session and lock stand until the RESET; RESET of an unused UUID returns `-ENOENT` (-2); the state-preserving request (flags 0) for its UUID returns `-EINVAL` (-22), or `-EOPNOTSUPP` (-95) before 17.2.6, which the client log shows as the MDS's `client_reclaim_reply` with the same code, and leaves its session and lock standing, because the MDS supports RESET only; RESET of its UUID returns 0, its session disappears and its lock frees while an unrelated session and lock stay; the replacement mounts as a new client and reads the bytes. Locks and capabilities are not carried over |
 
-What a client of your own must do, by receipt:
+What a client of your own must do:
 
-- Restart and takeover receipts reconnect a session whose data was fsynced
+- Restarts and takeovers reconnect a session whose data was fsynced
   before the failure; they do not replay an in-flight request.
 - Unsafe reply: a request that got an early reply is executed. If the MDS
   crashes before journaling it, the client must resend it flagged as a replay
@@ -389,46 +289,43 @@ What a client of your own must do, by receipt:
   the MDS still commits it, so treat the operation as done. A request that
   allocates an inode, such as `mkdir`, gets no early reply. The client lists
   pending requests as a `requests` array on Tentacle and one `request` object
-  each on Squid (`TestRequestSafety` and `TestReplayedRequest` keep native
-  samples).
+  each on Squid.
 - A safe reply is durable across an MDS crash: the standby replays the
   journal, so do not resend.
 - Cap flushes: the new size travels in a cap flush. Keep unacknowledged
   flushes with their TID and resend them on reconnect, or readers see only the
-  base size. `TestParseClientCache` keeps `dump_cache` samples; only the entry
-  with the head snapshot ID is the inode.
+  base size. In `dump_cache`, only the entry with the head snapshot ID is the
+  inode.
 - Locks: the MDS keeps flocks in memory only. Send held locks with each
   inode's caps in the reconnect, or the new MDS grants them to the next
   contender. A waiting `F_SETLKW`, however, is replayed across a standby
-  takeover and granted by the new MDS once the holder unlocks
-  (`TestCephFSFcntlSetlkwReplay`). `cephfs.LibCephFS` cannot take `fcntl`
+  takeover and granted by the new MDS once the holder unlocks.
+  `cephfs.LibCephFS` cannot take `fcntl`
   locks, so those come from `ceph-fuse`.
 - Eviction: the MDS sends its epoch barrier with capability messages. A
   client that gets it waits for that OSDMap before more OSD ops. An evicted
   client must fail its writes and drop unfsynced data, as the native client
   does with `ESHUTDOWN` before anything reaches an OSD.
 - Fullness is decided in the client from the map. An idle client may not
-  fetch the new map, so the test reads uncached data to receive it.
+  fetch the new map, so read uncached data to receive it.
 - OSD stalls: neither client nor MDS times out an OSD op by default. Block the
   call, keep the session, and complete the same descriptor's write when the
   OSD answers. Without `nodown` the frozen OSD is marked down after the
-  heartbeat grace (`TestPausedOSDFaults`). After a network `Restore`, held TCP
+  heartbeat grace. After a network `Restore`, held TCP
   segments go out on the backed-off retransmission timer, so allow tens of
   seconds.
 - A dead client whose caps nobody wants stays `open` until
   `session_autoclose`; one whose caps are wanted is evicted after
-  `session_timeout` (`TestCephFSPausedClientEviction`).
+  `session_timeout`.
 - Recovery is invisible to the client: writes need only `min_size` copies.
   Backfill after a long outage, an OSD returning empty, and PGs below
   `min_size` are not covered.
 
 ### Metadata operations
 
-`TestCephFSMetadataRecipe` runs one libcephfs client (Python `cephfs`) on one
-active MDS and records, per operation, the errno and what the binding
-returned. It logs `CEPHFS_METADATA_RECIPE`.
+One libcephfs client (Python `cephfs`) on one active MDS gets these results:
 
-| Operations | Native receipt |
+| Operations | Result |
 | --- | --- |
 | `mkdir` and 1500 files, `opendir`, `readdir` | with `mds_bal_split_size` 1000 the directory splits into 8 fragments; the listing returns `.`, `..` and every name once, with one readdir request per fragment |
 | `open` with `O_CREAT`, `write` 1000 bytes, `fsync`, `fstat`, `stat`, `lstat`, `read` | one inode, mode `100644`, one link, the written size and bytes |
@@ -440,54 +337,31 @@ returned. It logs `CEPHFS_METADATA_RECIPE`.
 | errors | `EEXIST` (17), `ENOENT` (2), `ENOTEMPTY` (39), `EISDIR` (21), `ENOTDIR` (20) for the usual cases |
 | `flock` with two owners in one client | the second owner gets `EWOULDBLOCK` (11) until the first unlocks |
 
-A client in another container compares every name and attribute. libcephfs
-asks for one fragment per readdir and a reply holds at most about 512 KiB, so
-the test splits the directory to get several requests.
+libcephfs asks for one fragment per readdir and a reply holds at most about
+512 KiB, so split the directory to get several requests. Compare every name and
+attribute from a client in another container.
 
-## Daemon-to-daemon paths
+## Faults between daemons
 
-A client test that follows a request past its first daemon needs to know
-which internal paths a fixture exercises. *Native state* means the daemons
-reported the intermediate condition; *outcome* means only the result was
-checked. Apart from the PG messages in
-[PG creation, peering and scrub messages](#pg-creation-peering-and-scrub-messages),
-no test inspects the messages on these paths.
+`InterruptNetwork` cuts a whole endpoint. `ApplyNetworkProfile` with `Peer` and
+`Loss` 100 cuts one peer in one direction. [Fault injection](fault-injection.md)
+describes both. Cutting the cluster endpoint of an OSD leaves its client traffic
+alone and holds the replication of a write.
 
-| Path | What the test observes | Evidence | Proven by |
-| --- | --- | --- | --- |
-| OSD primary to replica, cluster network | With one OSD's cluster endpoint cut, the primary reports a write `waiting for sub ops` for 10 s while MON commands answer and both OSDs stay up; after restore another client reads the same bytes and version. Logs `HELD_REPLICATION_RECEIPT`. | Native state | `TestSeparateClusterNetworksAndInterruptions`, `TestSeparateIPv6ClusterNetworksAndInterruptions` |
-| OSD primary to replica, one direction | `ApplyNetworkProfile` on the primary's cluster endpoint with `Peer` the replica and `Loss: 100`. The write waits past `osd_heartbeat_grace`; each OSD is `reported failed by` the other, but one reporter is below `mon_osd_min_down_reporters` 2, so both stay up. After `Restore` the write completes and both copies read back. Logs `OSD_PEER_PATH_RECEIPT`. | Native state | `TestOSDReplicationPeerPathCut` |
-| MON to MON | Cutting two of five MONs leaves a quorum of three; restoring them brings back five. | Native state (quorum membership) | `TestFiveMonitorQuorumAndNetworkRecovery` |
-| Map propagation to MONs and OSDs | Each daemon's admin socket reports the new OSDMap epoch after `CreatePool`, and the new MonMap epoch and members after `AddMonitor("d")` and `Remove` on MON d's `MonitorContainer`. Logs `MAP_PROPAGATION_RECEIPT`; times order reads and are not latencies. | Native state | `TestMapPropagationReceipt` |
-| OSD to OSD when a replica missed writes | With `norecover` or `nobackfill`, `pg query` tells log recovery (replica in the acting set, `last_backfill` `MAX`) from backfill (replica only in the up set, `last_backfill` `MIN`); `num_objects_recovered` grows by the objects written meanwhile. Also on a K=2, M=1 EC pool, where an empty acting slot is `2147483647`. Logs `OSD_RECOVERY_RECEIPT`. | Native state | `TestOSDRecoveryAndBackfillReceipts/replicated` and `/erasure` |
-| OSD to OSD after a placement change | With flags held, PGs map to another OSD and keep missing objects in `recovery_wait`, `backfill_wait` or `recovering` (a PG that holds a recovery reservation reports `recovering` although the flags stop the work); after release they are clean there. Client reads recover on demand, so log recovery and backfill are not told apart. | Native state | `TestPoolPGRelocation` |
-| MDS to MDS subtree export | An export pin moves authority, as `get subtrees` reports, and the `exported`/`imported` counters grow. | Native state for pinned directories; outcome for subvolume pins | `TestCephFSRetainedClientAcrossRankOneTakeover`, `TestCephFSLiveRankMigration`, `TestCephFSPins` |
-| MGR to MON, registration and failover | See [MGR transition receipt](#mgr-transition-receipt). | Native state (MgrMap and MON sessions) | `TestMessengerClientProfileManagerTransition` |
-| OSD heartbeats, cluster network | Three OSDs on separate CRUSH hosts; one cluster endpoint is cut. After `osd_heartbeat_grace` the MON marks it down with 2 reporters; the OSD logs `marked osd.N down, but it is still running`, fails `rebind cluster_messenger` and exits; after `Restore` and `Start` it returns with the same UUID. Logs `OSD_HEARTBEAT_RECEIPT`. | Native state | `TestOSDHeartbeatFailure` |
-| RGW to RADOS | A 1031-byte S3 object is one head object `<marker>_<key>` with its key in a `.dir.<id>.<shard>` omap; a 6 MiB object is a 4 MiB head and a tail `<marker>__shadow_.<prefix>_1` with a random prefix. Deleting removes the head and index key; GC lists the tail until `gc process --include-all`. Logs `RGW_RADOS_RECEIPT`. | Native state | `TestRGWRadosReceipt` |
-| Source OSD to the destination's rbd-mirror daemon | The source OSD drops only its packets to the daemon. For 30 s the daemon stays `up+replaying` but does not see the new snapshot; after `Restore` only the changed 1 MiB is copied. Logs `RBD_MIRROR_PATH_RECEIPT`. | Native state | `TestRBDMirrorPeerPathCut` (bridge) |
-| Source OSD to the cephfs-mirror daemon | The source OSD drops only its packets to the daemon. The daemon sees the snapshot through the MDS, but `fs mirror peer status` stays `syncing` it; the MGR's `dirmap` leaves `mapped` and is recorded, not asserted. After `Restore` exactly the new bytes are copied. Logs `CEPHFS_MIRROR_PATH_RECEIPT`. | Native state | `TestCephFSMirrorPeerPathCut` (bridge) |
-| MDS to client after an MDS restart, a takeover or a live export | See [MDS sessions](#mds-sessions). | Native state (session identity) | `TestCephFSRetainedClientAcrossMDSRestart`, `TestCephFSRetainedClientAcrossStandbyTakeover`, `TestCephFSRetainedClientAcrossRankOneTakeover`, `TestCephFSLiveRankMigration` |
-| MDS to OSD, one direction | See [MDS sessions](#mds-sessions). | Native state | `TestCephFSMDSOSDPathCut`, `TestCephFSMDSOSDsPathCut` |
-| Client to MDS and MDS to client, one direction | `ApplyNetworkProfile` with `Loss: 100` in either direction, `session_timeout` 30 s. The client's `mkdir` hangs in `mds_requests` while appends and data-only fsyncs complete. For 50 s both sides keep the session `open` (`mds_defer_session_stale`); `cap_renew_seq` advances but `cap_ttl` stays. With the MDS's packets cut, the MDS has already journaled the `mkdir`. That cut also drops the MDS's TCP acknowledgements, and the client sends `client_metrics` every second, so a request sent after the client's first retransmission timeout stays in its socket and never reaches the MDS; the client is therefore frozen with `fault.Pause` across the cut and sends the `mkdir` the moment it thaws, and the MDS must list it during the cut. After `Restore` the `mkdir` returns within about a minute. Logs `CEPHFS_MDS_PATH_RECEIPT`. | Native state | `TestCephFSClientMDSPathCut/mds-to-client`, `/client-to-mds` |
-
-For the backfill case shorten the PG log with `override.SetConfig` on
-`osd_min_pg_log_entries`, `osd_max_pg_log_entries` and `osd_pg_log_trim_min`;
-with the default trim minimum of 100 a short log is never trimmed. A fault on
-one peer in one direction uses `ApplyNetworkProfile` with `Peer` and `Loss`
-100; `InterruptNetwork` cuts a whole endpoint.
+To make a returning replica use backfill instead of log recovery, shorten the PG log with
+`override.SetConfig` on `osd_min_pg_log_entries`, `osd_max_pg_log_entries` and
+`osd_pg_log_trim_min`. With the default trim minimum of 100 a short log is never trimmed.
 
 ## PG creation, peering and scrub messages
 
-`TestOSDPeeringMessages` follows one PG's messages through its creation,
-peering, lease and deep scrub, and logs `OSD_PEERING_MESSAGES_RECEIPT`. A
-`[mon]` section with `debug_ms = 1` and an `[osd]` section with
+The daemons' logs show one PG's messages through its creation, peering, lease
+and deep scrub. A `[mon]` section with `debug_ms = 1` and an `[osd]` section with
 `debug_ms = 1` and `debug_osd = 10` in `ceph.WithConfigFile` make the MON and
 the OSDs log every message they send (`-->`) and receive (`<==`) and the OSDs
 every peering state they enter (`enter Started/...`, level 5) and scrubber
-state (`scrubber<...>: FSM: -- state -->>`, level 10). The recipe creates a
-one-PG pool with two replicas on two OSDs, writes one object, runs
-`DeepScrubPG` and joins each message's send line in one daemon's log with its
+state (`scrubber<...>: FSM: -- state -->>`, level 10). Create a
+one-PG pool with two replicas on two OSDs, write one object, run
+`DeepScrubPG` and join each message's send line in one daemon's log with its
 receive line in the other's: the receiver is one of the sender's messengers,
 the sender is the receiver's peer entity and address, and the printed
 message is the same.
@@ -504,11 +378,9 @@ message is the same.
 | `MSG_OSD_REP_SCRUBMAP` | `rep_scrubmap` | replica to primary | sent after the replica's scrubber enters `ReplicaBuildingMap`; received after the primary's enters `WaitReplicas` |
 
 The replica has no copy of a new PG when the primary queries it, so it
-answers `pg_notify2` with `DNE` and creates the PG from the `PGlog`. Squid
-19.2.5 and Tentacle 20.2.4 print these messages and states alike. Debug
+answers `pg_notify2` with `DNE` and creates the PG from the `PGlog`. The supported
+releases print these messages and states alike. Debug
 logging at these levels is verbose, so keep such a cluster short-lived.
-`osd_recovery_peering_messages_fixture_test.go` judges saved Squid lines and broken
-variants of them without Docker.
 
 ## Negotiated compression and features
 
@@ -516,8 +388,8 @@ On-wire compression is negotiated per session, after authentication, and only
 between peers whose policy names each other: `ms_osd_compress_mode` covers
 sessions with OSDs, and a secure session is compressed only with
 `ms_compress_secure`. Setting the options is no evidence that a session is
-compressed. `TestMessengerCompressionReceipt` changes the OSD policy with
-`override.SetConfig`, restarts `osd.1` so the sessions renegotiate, and reads
+compressed. Change the OSD policy with
+`override.SetConfig`, restart one OSD so that the sessions renegotiate, and read
 each session back:
 
 | Policy | Sessions between the OSDs | Other sessions |
@@ -540,14 +412,10 @@ the mode and `crypto` and `comp` handler pointers (`0` means none). The
 accepting side of a lossless session reports the mode as `unknown`; its
 cipher still tells secure from CRC.
 
-Without `messenger dump` every READY line of the phase, bound to the OSD's
-container generation and log range, must also print `rev1=1`.
-
-The test also reads `con_features` from `ceph tell mon.a sessions` and checks
+`ceph tell mon.a sessions` has the `con_features` of each session. Check
 names such as `SERVER_SQUID`, `MSG_ADDR2` and `CEPHX_V2` with their
 incarnation, as `HAVE_FEATURE` does: several names share a bit, and an older
-incarnation of a bit means something else. It logs
-`MESSENGER_COMPRESSION_RECEIPT`.
+incarnation of a bit means something else.
 
 ## Session revision and reconnect
 
@@ -560,20 +428,17 @@ the peer address and entity, the policy (`l=1` lossy, `l=0` lossless),
 `cs` (connect_seq), `pgs` (peer global sequence) and `rev1`, and ends with
 the session's `client_cookie`, `server_cookie`, `in_seq` and `out_seq`.
 Squid prints fewer fields inside `conn(...)` than Tentacle; both print these.
-The tests' parser (`session_messenger_shared_integration_helpers_test.go` in
-`internal/integration/cephfs`) reads them and returns
-recognizable session-ready event lines with missing fields or unsupported framing as unusable
-instead of dropping them. A malformed record without an attributable peer
-also makes the selected client window unavailable. This cannot detect records
-that were lost entirely before capture. Other explicit connection events, such
-as `.stop`, can include `s=READY` without being session-ready observations
-and are ignored.
+Treat a session-ready line with missing fields as unusable instead of dropping
+it, because it can be the one you look for. Records that were lost before the
+capture cannot be detected. Other connection events, such
+as `.stop`, can include `s=READY` without being session-ready lines; ignore
+them.
 
-| Recipe | What the test observes | Proven by |
-| --- | --- | --- |
-| v2-only CephFS cluster | The MDS advertises only v2 in `fs dump` and runs with `ms_bind_msgr1` off. Every READY line of each MON, MGR, OSD and the MDS has `rev1=1`, the MDS's with a MON, a MGR, an OSD and a mounted client among them. On Tentacle every READY connection in `messenger dump` is `rev1` and each listening messenger advertises v2 only. Logs `MESSENGER_V2_SESSIONS_RECEIPT`. | `TestCephFSMessengerV2Sessions` |
-| v2-only RGW cluster | The gateway's container listens on TCP 7480 only (Docker's resolver at 127.0.0.11 aside): radosgw binds no messenger. radosgw's messengers are the ones the MONs' `sessions` report from the gateway's container once `rgw.Run` has returned; the READY lines that the MON, MGR and OSDs logged with those messengers' nonces all have `rev1=1`. Lines of `radosgw-admin`, which creates the S3 user from the same container, are counted apart. On Tentacle radosgw's admin socket reports exactly those nonces, messengers with no listening socket and `rev1` connections to a MON and an OSD. Logs `MESSENGER_V2_RGW_RECEIPT`. | `TestRGWMessengerV2Sessions` |
-| Client-side socket faults | A libcephfs client sets `ms_inject_socket_failures` to 40 for 2 s while it writes, fsyncs and stats records. The MDS logs reconnects of the one lossless session: the same connection object and cookies, `cs` and `pgs` growing, `in_seq` and `out_seq` never going back. The OSDs log new lossy sessions, each fresh: `cs=0`, `server_cookie=0`, a non-zero `client_cookie`, sequences at 0. The fresh state marks the reset; a lossy session may reuse a `client_cookie` for a new connection to the same peer, so cookie reuse across resets is allowed. On Tentacle the MDS's `messenger dump` shows the same `conn_id` with the last logged `connect_seq`. The MDS session stays `open` and another client reads every acknowledged record. Logs `MESSENGER_RECONNECT_RECEIPT`. | `TestCephFSMessengerReconnect` |
+| Recipe | What can be observed |
+| --- | --- |
+| v2-only CephFS cluster | The MDS advertises only v2 in `fs dump` and runs with `ms_bind_msgr1` off. Every READY line of each MON, MGR, OSD and the MDS has `rev1=1`, the MDS's with a MON, a MGR, an OSD and a mounted client among them. On Tentacle every READY connection in `messenger dump` is `rev1` and each listening messenger advertises v2 only. |
+| v2-only RGW cluster | The gateway's container listens on TCP 7480 only (Docker's resolver at 127.0.0.11 aside): radosgw binds no messenger. radosgw's messengers are the ones the MONs' `sessions` report from the gateway's container once `rgw.Run` has returned; the READY lines that the MON, MGR and OSDs logged with those messengers' nonces all have `rev1=1`. Lines of `radosgw-admin`, which creates the S3 user from the same container, are counted apart. On Tentacle radosgw's admin socket reports exactly those nonces, messengers with no listening socket and `rev1` connections to a MON and an OSD. |
+| Client-side socket faults | A libcephfs client sets `ms_inject_socket_failures` to 40 for 2 s while it writes, fsyncs and stats records. The MDS logs reconnects of the one lossless session: the same connection object and cookies, `cs` and `pgs` growing, `in_seq` and `out_seq` never going back. The OSDs log new lossy sessions, each fresh: `cs=0`, `server_cookie=0`, a non-zero `client_cookie`, sequences at 0. The fresh state marks the reset; a lossy session may reuse a `client_cookie` for a new connection to the same peer, so cookie reuse across resets is allowed. On Tentacle the MDS's `messenger dump` shows the same `conn_id` with the last logged `connect_seq`. The MDS session stays `open` and another client reads every acknowledged record. |
 
 A consumer reads the lines from the container's own log:
 
@@ -603,10 +468,9 @@ a reconnected session carries show what was acknowledged.
 
 ## Targeted commands
 
-`TestTargetedCommandRecipe` sends commands to one OSD (`ceph tell osd.N`,
+A client can send a command to one OSD (`ceph tell osd.N`,
 `rados_osd_command`), one PG's primary (`ceph pg <pgid> query`,
-`rados_pg_command`) or one MDS (`ceph tell mds.<name>`), and logs
-`TARGETED_COMMAND_RECEIPT`:
+`rados_pg_command`) or one MDS (`ceph tell mds.<name>`):
 
 | Case | What the native client reports |
 | --- | --- |
@@ -626,8 +490,8 @@ or `cephfs.LibCephFS.mds_command`.
 ### Binary input and output buffers
 
 Every command carries its input buffer in the data segment, and every reply
-its output buffer. The same test sends binary buffers through python-rados
-and logs `TARGETED_BINARY_IO_RECEIPT`. It sets `debug_ms = 1` on the client
+its output buffer. To see binary buffers through python-rados, set
+`debug_ms = 1` on the client
 (with `log_to_file = true` and `log_file`, since the image does not log to a
 file by default) and through `ceph tell <daemon> config set` on the daemons.
 The receiver of every message logs one dispatch line:
@@ -640,7 +504,7 @@ The three numbers are the front, middle and data segment lengths. Recognise
 the client by address and nonce: a MON logs it as `client.?`, an OSD as
 `client.<global id>`. A status ending in a newline spans two log lines.
 
-| Channel | What the receipt holds |
+| Channel | Result |
 | --- | --- |
 | `osd_command` (MCommand) | `status` with 1 MiB of every byte value, received as a 1048576-byte data segment and ignored; `config show` returns about 77 KiB |
 | `mon_command` (MMonCommand) | `config-key set` of exactly `mon_config_key_max_entry_size` (65536) bytes round-trips by SHA-256; one byte more is `-27` (EFBIG) |
@@ -666,22 +530,17 @@ Limits of the official image:
 
 ## RBD and CephFS object layout
 
-Two receipts write through the native library and read metadata and every
-data object back with `rados` and a separate librados process.
+Write through the native library, then read the metadata and every data object
+back with `rados` and a separate librados process.
 
-`TestRBDLayoutReceipt` creates, in an `rbd.CreateNamespace` namespace, a
-16 MiB image with order 22 striped in 1 MiB units over two objects
-(`STRIPINGV2`), writes two ranges, snapshots, protects, overwrites 8 KiB, and
-writes 4 KiB to a clone. `RBD_LAYOUT_RECEIPT` holds the `rbd_id.<name>` and
-`rbd_header.<id>` omap fields, the clone's decoded `parent` value, every
-`rbd_data.<id>.<objno as %016x>` object with size and sha256 (the clone has
-only its copied-up object), the snapshot clone from `rados listsnaps` with its
-pre-overwrite bytes, and each object's placement from `ceph osd map`.
-
-`TestCephFSLayoutReceipt` sets the same striping and a namespace through
-`ceph.file.layout.*`, writes the same ranges, snapshots with `mkdir .snap/base`
-and overwrites 8 KiB. `CEPHFS_LAYOUT_RECEIPT` holds the same records for
-`<ino as hex>.<objno as %08x>` objects.
+- **RBD.** The `rbd_id.<name>` object and the omap of `rbd_header.<id>` hold the
+  image, and a clone's header has its `parent`. The data objects are
+  `rbd_data.<id>.<objno as %016x>`; a clone has only the objects that were copied
+  up. `rados listsnaps` shows the bytes from before an overwrite after a snapshot.
+- **CephFS.** The data objects are `<ino as hex>.<objno as %08x>`. Set the striping
+  and the namespace of a file through `ceph.file.layout.*`, and take a snapshot
+  with `mkdir .snap/<name>`.
+- `ceph osd map` has the placement of each object.
 
 Both use one formula: byte `off` is in stripe unit `b = off / su`, stripe
 `s = b / sc`, object `(s / (os / su)) * sc + b % sc` at
@@ -690,14 +549,11 @@ zeros, and an object ends at its last written byte.
 
 ## Watch/notify and MON subscriptions
 
-`TestNativeWatchNotifyAndSubscriptions` runs python-rados clients against one
-OSD and logs three receipts.
-
-`RADOS_WATCH_NOTIFY_RECEIPT`, from a notifier and three watchers:
+With a notifier and several watchers in python-rados, these can be observed:
 
 - each watch's client id and cookie, as `rados listwatchers` lists them;
 - per notify, the notify id, notifier id, cookie and payload each watcher saw,
-  and the acks as `[watcher client id, cookie, payload hex]`;
+  and the ack of each watcher;
 - with a watcher that never acks, a python-rados notify returns only `-110`,
   so `rados notify` lists the acks and `timeout client.<id> cookie <c>`;
 - after `ceph osd blocklist add`, the blocklisted watcher's error callback
@@ -707,8 +563,8 @@ python-rados sends a notify payload as the UTF-8 encoding of a `str`, so keep
 payloads ASCII. A `rados notify` payload arrives length-prefixed
 (`02000000 6e34` for `n4`).
 
-`MON_SUBSCRIPTION_RECEIPT`, from one client with a watch and a cluster-log
-subscription (`debug_ms=1`, `debug_monc=10`, `debug_mgrc=4`,
+The log of one client with a watch and a cluster-log
+subscription shows its MON subscriptions (`debug_ms=1`, `debug_monc=10`, `debug_mgrc=4`,
 `debug_objecter=3`):
 
 - `mon_subscribe` contents as `name: [start(+)]`: `monmap`, `mgrmap`,
@@ -722,8 +578,7 @@ subscription (`debug_ms=1`, `debug_monc=10`, `debug_mgrc=4`,
   `config rm`, with `conf_get` after each;
 - `log` messages and a `ceph log` marker reaching the callback.
 
-`MAP_EPOCH_DELIVERY_RECEIPT` follows MonMap and MgrMap changes to the client
-through its session MON (`via`):
+MonMap and MgrMap changes reach the client through its session MON:
 
 - `monmap`: the epochs around `ceph mon set_location`, the `mon_map` messages
   (which name no epoch), and the decoded map with the new
@@ -736,49 +591,43 @@ through its session MON (`via`):
 
 ## Snapshot realm messages
 
-`TestCephFSSnapMessages` decodes the CEPH_MSG_CLIENT_SNAP a retained client
-receives when its directory is snapshotted, and logs
-`CEPHFS_SNAP_MESSAGES_RECEIPT`. The client mounts at `debug_client 10` with an
-admin socket, holds a directory and an `O_RDWR` fd open, and an independent
-administrator creates the snapshot. The client applies `client_snap`
+A client that stays mounted receives CEPH_MSG_CLIENT_SNAP when its directory is
+snapshotted. Mount it at `debug_client 10` with an
+admin socket, hold a directory and an `O_RDWR` fd open, and create the snapshot
+from an independent administrator. The client applies `client_snap`
 asynchronously, so its own `dump_cache`, polled until its derived SnapContext
 holds the snapshot, is the readiness gate; by then the client has logged the
-`client_snap` that delivered the context. The test then reads the log and
-requires a `handle_snap client_snap(split split=0x<dir-inode> ...)` of the
-directory's own realm, joining that wire message to the SnapContext
-(`dump_cache`) that holds the snapshot's MDS ID. An overwrite and an
-independent read confirm the realm is the live one. The specific
-`my_snaps` trace line is not always logged at this level and is not required;
-`session_snap_messages_fixture_test.go` tests the message parsing without
-Docker. Snapshot removal's realm-context change is covered through
-`dump_cache` by the removal recipe above.
+`client_snap` that delivered the context. Then look in the log for a
+`handle_snap client_snap(split split=0x<dir-inode> ...)` of the
+directory's own realm, and join it to the SnapContext
+(`dump_cache`) that holds the snapshot's MDS ID. Confirm with an overwrite and an
+independent read that the realm is the live one. The
+`my_snaps` trace line is not always logged at this level, so do not require it.
+After the removal of a snapshot, `dump_cache` shows the changed context.
 
 ## Keepalive and acknowledgement frames
 
 A ProtocolV2 session exchanges KEEPALIVE2, KEEPALIVE2_ACK and message ACK
 frames that neither `debug_ms 1` nor `messenger dump` names; they appear only
-at `debug_ms 20`. `TestCephFSMessengerKeepalive` mounts a libcephfs client at
-`debug_ms 20`, writes, fsyncs and idles in cycles, and logs
-`CEPHFS_KEEPALIVE_RECEIPT`. From the client's own log it counts, by substring
-after the connection's `conn(...)` state:
+at `debug_ms 20`. Mount a libcephfs client at that level and let it write, fsync
+and idle in cycles. Its own log has these texts after the connection's
+`conn(...)` state:
 
-- `send_keepalive` — a KEEPALIVE2 frame written;
-- `handle_keepalive2_ack got KEEPALIVE_ACK` — its KEEPALIVE2_ACK received;
-- `handle_message_ack got ack seq` and `write_event try send msg ack` — ACK
-  frames received and sent for the MDS cap messages.
+- `send_keepalive`: a KEEPALIVE2 frame was written;
+- `handle_keepalive2_ack got KEEPALIVE_ACK`: its KEEPALIVE2_ACK was received;
+- `handle_message_ack got ack seq` and `write_event try send msg ack`: ACK
+  frames were received and sent for the MDS cap messages.
 
 Keepalive runs on the client's lossy MON session, so a MON's `debug_ms 20`
 log shows `handle_keepalive2 got KEEPALIVE2` from the client, while the MDS's
 log shows it acking the client's cap messages. The client's lossless MDS and
-OSD sessions are acknowledged but not keepalived. These frames are observed,
-not decoded from the wire; `session_keepalive_fixture_test.go` tests the
-counting without Docker.
+OSD sessions are acknowledged but not keepalived. These lines report the
+frames; they are not decoded from the wire.
 
 ## OSD backoff
 
-`TestOSDBackoffReceipt` makes a primary send a PG-wide backoff
-(`CEPH_MSG_OSD_BACKOFF`) to a client that negotiated
-`CEPH_FEATURE_RADOS_BACKOFF`, and logs `OSD_BACKOFF_RECEIPT`.
+A primary sends a PG-wide backoff (`CEPH_MSG_OSD_BACKOFF`) to a client that
+negotiated `CEPH_FEATURE_RADOS_BACKOFF`.
 `PrimaryLogPG::do_request` backs off a PG that is peered but not active, so no
 debug switch is needed:
 
@@ -797,12 +646,10 @@ debug switch is needed:
 The chain is joined by client address and entity, primary, PG, backoff ID and
 range; IDs count per OSD session, and a reconnect between BLOCK and UNBLOCK
 leaves the chain unjoined. ACK_BLOCK carries the BLOCK's epoch, while UNBLOCK
-may carry a later one. An interval change can also release a backoff, so the
-recipe requires the read's own result. `OSD_BACKOFF_RAW` holds the joined
-log lines.
+may carry a later one. An interval change can also release a backoff, so
+require the read's own result.
 
-`TestOSDObjectBackoffReceipt` makes a primary back off one object, and logs
-`OSD_OBJECT_BACKOFF_RECEIPT`. A primary backs off a write to a degraded object
+A primary can also back off one object. It backs off a write to a degraded object
 only with `osd_backoff_on_degraded`, which is off by default:
 
 1. A one-PG pool on two OSDs, two replicas, `min_size` 1, holds one object.
@@ -819,12 +666,8 @@ only with `osd_backoff_on_degraded`, which is off by default:
    within milliseconds, then the write's reply with result 0. A fresh client
    reads the written bytes back.
 
-Both recipes share the parser and the chain judge; `backoffTarget` names the
-held operation and whether the BLOCK must cover the whole PG or the object
-alone, so a PG-wide BLOCK never stands in for an object backoff.
-`OSD_OBJECT_BACKOFF_RAW` holds the joined lines, and
-`messenger_faults_backoff_fixture_test.go` tests the parsing and both scopes without
-Docker.
+Check whether the BLOCK covers the whole PG or the object alone, so that a
+PG-wide BLOCK never stands in for an object backoff.
 
 ## Read an unfound object
 
@@ -833,7 +676,7 @@ Docker.
 entire OSD lost. The second resolves every unfound object in the PG. Never
 bring a lost OSD back into this test.
 
-`TestOSDUnfoundObjectReceipt` starts with one replicated PG, two replicas
+Start with one replicated PG, two replicas
 and `min_size` 1. Call the replica A and the original primary B.
 
 1. Write version 1 and wait for both copies to be clean. Hold `noout`,
@@ -857,9 +700,9 @@ keep B stopped, use `Container.Ceph` to run
 `ceph pg <pgid> mark_unfound_lost revert` or
 `ceph pg <pgid> mark_unfound_lost delete` once A has the lost mark.
 
-Each `OSD_UNFOUND_OBJECT_RECEIPT` records the fresh read separately from
-the read that was already pending. The payload hashes distinguish the two
-writes even when recovery changes the object's internal version.
+Judge a fresh read separately from
+the read that was already pending. Compare the payloads to distinguish the two
+writes, because recovery can change the object's internal version.
 
 | Resolution | Fresh read | Retained read |
 | --- | --- | --- |
@@ -877,8 +720,7 @@ A backoff holds an operation inside the protocol. A consumer that stops
 reading holds a reply in the transport instead: the OSD has answered, and the
 bytes wait in its socket because the receiver drains nothing. No public option
 is needed. `fault.Pause` freezes both ends, and the OSD's own socket table
-proves the hold. `TestHeldNativeReply` and `TestAbandonedHeldNativeReply` log
-`HELD_REPLY_RECEIPT`:
+proves the hold:
 
 1. A one-OSD cluster holds a 32 MiB object in a one-PG pool. The consumer
    runs in a `WithClient` container of its own. It reads the first byte, which
@@ -899,19 +741,17 @@ proves the hold. `TestHeldNativeReply` and `TestAbandonedHeldNativeReply` log
    the reply. Its send queue on that connection must reach 64 KiB and stay
    there for four samples one second apart. Then `ceph status` and
    `ceph tell osd.N version` must still answer, and the queue must still be
-   held. A reply that fits the buffers and drains early fails as "condition
-   not established"; the recipe never grows the payload to make it pass.
-4. `TestHeldNativeReply` thaws the consumer. Its read returns the whole
+   held. If the reply fits the buffers and drains early, the
+   condition was not established.
+4. Thaw the consumer. Its read returns the whole
    object, and the SHA-256 matches the seeded bytes.
-   `TestAbandonedHeldNativeReply` kills the frozen consumer instead. The reply
-   is never delivered, and the OSD's end of the connection must leave its
+   Or kill the frozen consumer instead. The reply
+   is then never delivered, and the OSD's end of the connection must leave its
    table.
-5. In both tests a fresh client then reads the same object version back,
+5. In both cases a fresh client then reads the same object version back,
    byte for byte. Nothing is rewritten.
 
-The receipt records the connection's endpoints, the idle, delivered and held
-queue samples, the control answers, the drained or closed outcome, the image IDs
-and each restore. The queue is the OSD's unacknowledged send data on the one
+The queue is the OSD's unacknowledged send data on the one
 connection, read from the kernel and not from Ceph. It proves that a reply is
 held in transit. It does not prove that a particular send call blocked, that
 the Messenger's own queues are full or that the receiver advertised a zero
@@ -920,16 +760,14 @@ cancellation through a client API. Exercising cancellation, short reads,
 framing and the CRC or secure mode of a held session belongs to the client's
 own tests, which can freeze or stop reading their own consumer at the same
 point. `/proc/net/tcp` is Linux's, so the containers must run on a Linux
-kernel; Docker Desktop's VM provides one. `messenger_faults_held_reply_fixture_test.go`
-tests the socket table parser, the pairing of both ends and the delivery
-judgement, including a write that has not run yet, without Docker.
+kernel; Docker Desktop's VM provides one.
 
 ## Catch up after OSDMap trimming
 
 Run this on a dedicated cluster. Trimming changes the history available
 to every client. Restoring the settings cannot recover discarded epochs.
-`TestPausedClientOSDMapCatchUp` uses one OSD and a clean one-PG pool.
-It runs the same pause twice, first at the defaults and then with these
+Use one OSD and a clean one-PG pool.
+Run the same pause twice, first at the defaults and then with these
 `override.SetConfig` values.
 
 | Section | Setting | Default | Trim run |
@@ -972,9 +810,9 @@ cleanup a fresh bounded context.
    counters again. A second client in another container must read back
    the new value with `rados get`.
 
-In `PAUSED_OSDMAP_RECEIPT`, `after` must reach at least `last`. The
-`full` and `inc` fields are deltas. The control requires zero full maps
-and one incremental per epoch advanced. After trimming, require at least
+The `map_epoch` after the pause must reach at least the last committed epoch.
+Compare the increases of `map_full` and `map_inc`. The control requires zero full
+maps and one incremental per epoch advanced. After trimming, require at least
 one full map and fewer incrementals than the epoch difference. These
 counters distinguish a full map from successful I/O alone. They do not
 identify which daemon delivered it.
@@ -989,11 +827,8 @@ the session. Keep the process alive across any such reconnect.
 A client sees most refusals as the same `[errno 13] RADOS permission denied`,
 and its MonClient prints release-specific text: for a wrong key Tentacle
 20.2.4 prints `failed to auth with my available methods` and Squid 19.2.5
-`allowed_methods [2] but i only support [2]`. The MON that refused it logs
-the cause at its default levels. `TestAuthFailureCauses` refuses four
-commands and logs `AUTH_FAILURE_CAUSE_RECEIPT`; `TestAuthFirstFailureBundle`
-attaches the same record to its first-failure bundle, whose cause is then
-`wrong-key`.
+`allowed_methods [2] but i only support [2]` (later patches were not checked).
+The MON that refused it logs the cause at its default levels.
 
 | Refusal | MON line (level) | Cause |
 | --- | --- | --- |
@@ -1002,37 +837,13 @@ attaches the same record to its first-failure bundle, whose cause is then
 | `--auth-client-required none` against cephx | none; the client prints `allowed_methods [2] ... support [1]` | `method-mismatch` |
 | A command beyond the entity's caps | `handle_command access denied` (1) | `command-denied` |
 
-The record counts every MON's log lines before the attempt and reads them
-again after it, so a capture belongs to one attempt and to the MON container
-generation it started in. A MON restarting in between fails the recipe. The
-record also carries the attempt's operation identity, its entity and the time
-from the first count to the last read; a bundle takes a cause only from a
-record with its rejection's identity and entity whose window holds the
-rejection, so a control, a retry or another entity's refusal never supplies
-the first failure's cause. Only
-lines naming the attempted entity count, except the command refusal, which
-names none and which the capture bounds. `req.key` and `expected_key` are
-values that cephx derives from the keys, so the record masks them. One cause
-among the lines is that cause; lines of two causes, or a MON line beside
-disjoint client methods, are `conflicting`; a missing or unbound capture
-leaves the cause `unavailable`, as does a command that succeeded.
-`cluster_client_auth_failure_cause_fixture_test.go` tests the classification without Docker.
-
-## Coverage manifest
-
-`internal/integration/testdata/messenger_coverage.json`
-lists the environment requirements of the ceph-msgr-go SPEC at a pinned
-commit, each with its Ceph symbols, its status (`covered`, `partial` or
-`uncovered`), the proving tests and receipt markers, and otherwise the gap and
-any tracking issue. Symbols come from
-`messenger_reference.json`:
-the OSD operations, message types and feature bits of the pinned Ceph headers,
-with feature aliases kept separate.
-
-The manifest records whether a recipe exists, not whether it passed. Its
-validator and how to regenerate the reference are contributor procedures,
-described in
-[Messenger coverage manifest](../contributing/testing.md#messenger-coverage-manifest).
+Count every MON's log lines before the attempt and read them again after it, so
+that a line belongs to one attempt and to the MON container generation it started
+in. If a MON restarts in between, the cause is unknown. Use only
+lines that name the attempted entity, except for the command refusal, which
+names none. `req.key` and `expected_key` are values that cephx derives from the
+keys, so mask them before you keep a line. Lines of two causes do not establish
+either one.
 
 ## Differences from a single-container bootstrap
 
@@ -1057,7 +868,10 @@ described in
   `override.SetConfig` can change them.
 - **Ticket lifetimes.** `AuthConfig.MonTicketTTL` and `ServiceTicketTTL` write
   them into `ceph.conf` at bootstrap, which takes precedence over a central
-  `override.SetConfig` entry; set them with `WithAuthConfig`.
+  `override.SetConfig` entry; set them with `WithAuthConfig`. With 12-second
+  tickets, a held session on 20.2.5 can stay unusable after a MON outage although
+  new commands work; later patches were not checked. Tickets of 48 seconds left
+  it enough time to reconnect after a 15-second outage.
 - **Short MON tickets.** Under ten seconds, a MON client that renews late is
   refused with `EACCES` and does not authenticate again; this is Ceph's MON
   client behavior. A MGR busy loading modules can lose its session this way and
