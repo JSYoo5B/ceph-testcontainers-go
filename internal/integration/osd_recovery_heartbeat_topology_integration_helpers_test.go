@@ -13,6 +13,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/fault"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusteraccess"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
+	"github.com/testcontainers/testcontainers-go"
 )
 
 // osdHeartbeatReceipt is what TestOSDHeartbeatFailure logs.
@@ -33,7 +34,15 @@ type osdHeartbeatReceipt struct {
 	After         osdMapState `json:"after"`
 }
 
-// testOSDHeartbeatFailure cuts one OSD's cluster network in a cluster of
+// testOSDHeartbeatFailure runs failOSDHeartbeat on a cluster of one release.
+func testOSDHeartbeatFailure(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
+	defer cancel()
+	cluster, client := harness.NewServiceCluster(t, ceph.WithNetworkConfig(ceph.NetworkConfig{}.WithSeparateClusterNetwork()), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(3)))
+	failOSDHeartbeat(t, ctx, cluster, client)
+}
+
+// failOSDHeartbeat cuts the last OSD's cluster network in a cluster of
 // three OSDs on separate hosts. Its heartbeats to the other two fail on the
 // back interface, so both report it, and after osd_heartbeat_grace the MON
 // marks it down with two reporters from different hosts; the other OSDs stay
@@ -44,10 +53,8 @@ type osdHeartbeatReceipt struct {
 // later one, and exits. After the endpoint is restored, the same OSD
 // starts again in its container and comes up with the same UUID from a later
 // epoch, and the cluster is clean.
-func testOSDHeartbeatFailure(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
-	defer cancel()
-	cluster, client := harness.NewServiceCluster(t, ceph.WithNetworkConfig(ceph.NetworkConfig{}.WithSeparateClusterNetwork()), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(3)))
+func failOSDHeartbeat(t *testing.T, ctx context.Context, cluster *ceph.Container, client testcontainers.Container) {
+	t.Helper()
 	// Three replicas with min_size 2 keep the pool writable on the two OSDs
 	// that stay up.
 	if _, err := cluster.CreatePool(ctx, ceph.PoolConfig{Name: "tc-topology", PGNum: 8, Replicas: 3, MinSize: 2, Application: "rados"}); err != nil {

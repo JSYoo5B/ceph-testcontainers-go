@@ -396,7 +396,18 @@ func secondFaultReceipt(t *testing.T, ctx context.Context, cluster *ceph.Contain
 	return pg
 }
 
-// testOSDSecondFault interrupts a backfill to a spare OSD with a second OSD
+// testOSDSecondFault runs interruptBackfill on four OSDs of one release.
+func testOSDSecondFault(t *testing.T) { testOSDSecondFaultPool(t, false) }
+
+func testOSDSecondFaultPool(t *testing.T, erasure bool) {
+	ctx, cancel := context.WithTimeout(t.Context(), 22*time.Minute)
+	defer cancel()
+	image, opts := harness.IntegrationImages(t)
+	cluster, client := harness.NewServiceClusterWithOptions(t, image, append(opts, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithNoInitialOSDs()))...)
+	interruptBackfill(t, ctx, cluster, client, erasure, [4]ceph.OSDOptions{})
+}
+
+// interruptBackfill interrupts a backfill to a spare OSD with a second OSD
 // outage. Four OSDs hold one PG of a size 3, min_size 2 pool. An acting replica
 // A stops and is marked out while backfill is held, so that the spare D is the
 // new backfill destination; the primary's own report must show the held
@@ -410,16 +421,13 @@ func secondFaultReceipt(t *testing.T, ctx context.Context, cluster *ceph.Contain
 // The scheduler is set to WPQ with a recovery sleep before any OSD starts, so
 // that backfill has an observable duration: Ceph ignores the sleep under
 // mClock.
-func testOSDSecondFault(t *testing.T) { testOSDSecondFaultPool(t, false) }
-
-// testOSDSecondFaultPool shares the fault, progress and writer ledger protocol.
-// erasure changes only pool construction and shard-shaped placement admission.
-func testOSDSecondFaultPool(t *testing.T, erasure bool) {
-	ctx, cancel := context.WithTimeout(t.Context(), 22*time.Minute)
-	defer cancel()
+//
+// cluster has no OSD yet: the four are added with osds. When their images
+// differ, A is an OSD of another image than D. erasure changes only pool
+// construction and shard-shaped placement admission. It returns A and D.
+func interruptBackfill(t *testing.T, ctx context.Context, cluster *ceph.Container, client testcontainers.Container, erasure bool, osds [4]ceph.OSDOptions) (a, d *ceph.OSDContainer) {
+	t.Helper()
 	const ledger, stopFile = "/tmp/tc-second-fault.jsonl", "/tmp/tc-second-fault.stop"
-	image, opts := harness.IntegrationImages(t)
-	cluster, client := harness.NewServiceClusterWithOptions(t, image, append(opts, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithNoInitialOSDs()))...)
 	options := targetedJSON[[]string](t, ctx, cluster, "config", "ls")
 	settings, err := secondFaultSettings(options)
 	if err != nil {
@@ -446,8 +454,8 @@ func testOSDSecondFaultPool(t *testing.T, erasure bool) {
 			t.Fatal(err)
 		}
 	}
-	for range 4 {
-		if _, err := cluster.AddOSD(ctx); err != nil {
+	for _, config := range osds {
+		if _, err := cluster.AddOSD(ctx, config); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -477,12 +485,13 @@ func testOSDSecondFaultPool(t *testing.T, erasure bool) {
 		return pg.State == "active+clean" && len(pg.Acting) == 3 && !slices.Contains(pg.Acting, 2147483647)
 	})
 	pgid, primary := clean.PGID.String(), clean.ActingPrimary
-	var a, d *ceph.OSDContainer
 	for _, osd := range clusteraccess.OSDs(t, cluster) {
-		switch {
-		case !slices.Contains(clean.Acting, osd.ID):
+		if !slices.Contains(clean.Acting, osd.ID) {
 			d = osd
-		case osd.ID != primary:
+		}
+	}
+	for _, osd := range clusteraccess.OSDs(t, cluster) {
+		if slices.Contains(clean.Acting, osd.ID) && osd.ID != primary && (a == nil || d == nil || a.Image() == d.Image()) {
 			a = osd
 		}
 	}
@@ -766,6 +775,7 @@ func testOSDSecondFaultPool(t *testing.T, erasure bool) {
 	if erasure {
 		t.Logf("EC_RECONSTRUCTION_RECEIPT %s", receipt)
 	}
+	return a, d
 }
 
 // Quincy uses the general recovery sleep even for degraded PGs. Where a
