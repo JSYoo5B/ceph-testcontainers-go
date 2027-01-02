@@ -76,8 +76,8 @@ class Plan(unittest.TestCase):
                   for group, members in ((SUPPORTED, names), (PAIRS, MIXED)) for release in group for name in members]
         ledger, days = {}, 0
         while any(not periodic.runs(ledger, cell, name) for cell, name in wanted):
-            planned = periodic.plan(ledger, [*names, *MIXED], releases, str(days))
-            self.assertEqual(len(planned), periodic.JOBS)
+            planned = periodic.plan(ledger, [*names, *MIXED], releases, str(days), jobs=periodic.JOBS - 1)  # one is for manual tests
+            self.assertEqual(len(planned), periodic.JOBS - 1)
             finish(ledger, planned, "day %03d" % days, days, seconds=lambda name: SECONDS[int(name[-1])])
             days += 1
         self.assertLessEqual(days, 28)
@@ -149,6 +149,62 @@ class Pairs(unittest.TestCase):
         self.assertIn("| %s pruned | 1 of %d | 0 | 1 |" % (PAIRS[0], len(MIXED)), text)
         for release in SUPPORTED:
             self.assertIn("| %s pruned | 0 of %d | 0 |" % (release, len(NAMES)), text)
+
+
+class Manual(unittest.TestCase):
+    """The daily job of the manual tests."""
+
+    DAYS = 21  # at most, until each has run on every supported release
+    # Times on hosted runners. The others take about 100 seconds on average.
+    SECONDS = {"TestKRBDFilesystemXFS": 283, "TestKRBDFilesystemBtrfs": 302, "TestCephFSKernelMountEviction": 389,
+               "TestKernelClientOwnerLoss": 717, "TestZoneBoundaryRegionalCluster": 141}
+
+    @classmethod
+    def setUpClass(cls):
+        found = periodic.tests.find_tests()
+        cls.manual = [name for name, test in found.items() if test.manual and name not in periodic.tests.NOT_PERIODIC]
+
+    def seconds(self, name):
+        return self.SECONDS.get(name, 100)
+
+    def test_every_one_runs_on_each_supported_release_in_three_weeks(self):
+        ledger = {}
+        for day in range(self.DAYS):
+            planned = periodic.plan(ledger, NAMES, RELEASES + SUPPORTED, str(day), manual=self.manual)
+            self.assertEqual([name for _, _, chosen in planned[:-1] for name in chosen if name in self.manual], [])
+            release, source, chosen = planned[-1]
+            self.assertLessEqual(set(chosen), set(self.manual))
+            self.assertEqual((release in SUPPORTED, source), (True, "pruned"))
+            finish(ledger, planned[-1:], "day %03d" % day, day, seconds=self.seconds)
+        self.assertEqual([(release, name) for release in SUPPORTED for name in self.manual
+                          if not periodic.runs(ledger, release + " pruned", name)], [])
+
+    def test_a_lasting_failure_holds_nothing_up(self):
+        cells = {(release + " pruned", name) for release in SUPPORTED for name in self.manual}
+        first = ("%s pruned" % SUPPORTED[0], self.manual[0])
+        ledger = {first[0]: {first[1]: {"runs": 1, "last": "a", "result": "fail", "seconds": 60}}}
+        seen = set()
+        for day in range(self.DAYS + 5):
+            release, source, chosen = periodic.plan(ledger, NAMES, SUPPORTED, str(day), manual=self.manual)[-1]
+            seen |= {(periodic.cell_name(release, source), name) for name in chosen}
+            finish(ledger, [(release, source, chosen)], "day %03d" % day, day, {first}, seconds=self.seconds)
+        self.assertLessEqual(cells - {first}, seen)
+
+    def test_the_day_has_as_many_jobs_as_before(self):
+        with_mixed_tests(self)
+        names, releases = [*("Test%03d" % number for number in range(415)), *MIXED], RELEASES + SUPPORTED + PAIRS
+        planned = periodic.plan({}, names, releases, "seed", manual=self.manual)
+        self.assertEqual(len(planned), periodic.JOBS)
+        first = [release in SUPPORTED + PAIRS for release, _, _ in planned]
+        self.assertEqual(first[:periodic.SUPPORTED] + first[-1:], [True] * (periodic.SUPPORTED + 1))
+
+    def test_the_table_shows_the_last_run_of_each(self):
+        ledger = {}
+        finish(ledger, [("19.2.8", "pruned", ["TestKRBDA"])], "2027-01-02", 7, seconds=lambda _: 9)
+        finish(ledger, [("20.2.6", "pruned", ["TestKRBDA"])], "2027-01-03", 8, {("20.2.6 pruned", "TestKRBDA")}, seconds=lambda _: 9)
+        text = periodic.table(ledger, NAMES, SUPPORTED, ["TestKRBDA", "TestKRBDB"])
+        self.assertIn("| TestKRBDA | 2027-01-03 | 20.2.6 pruned | fail |\n| TestKRBDB | never |  |  |\n", text)
+        self.assertIn("| 20.2.6 pruned | 0 of %d |" % len(NAMES), text)  # they count for no coverage
 
 
 class Repeat(unittest.TestCase):
@@ -279,6 +335,9 @@ class Record(unittest.TestCase):
             jobs = json.loads(write.call_args[0][1])
             self.assertEqual(len(jobs), periodic.JOBS)
             self.assertEqual(len({job["artifact"] for job in jobs}), len(jobs))
+            self.assertEqual([job["manual"] for job in jobs], [False] * (periodic.JOBS - 1) + [True])
+            self.assertRegex(jobs[-1]["title"], r" / \d+ manual tests$")
+            self.assertFalse(set(periodic.tests.NOT_PERIODIC) & {name for job in jobs for name in job["tests"].split()})
             job = jobs[0]
             self.assertEqual(job["title"].split(" / ")[0], "18.2.4")
             self.assertRegex(job["title"], r" / \d+ tests, 1 repeated$")
@@ -290,6 +349,7 @@ class Record(unittest.TestCase):
             row = json.loads(ledger.read_text())["18.2.4 pruned"]["TestRGWS3"]
             self.assertEqual((row["runs"], row["since"]), (2, "2026-12-29"))
             self.assertIn("| 18.2.4 pruned | 1 of ", table.read_text())
+            self.assertIn("| TestKRBDFixture | never |", table.read_text())
             self.assertIn("| 2026-12-29 | %s | 18.2.4 pruned | TestRGWS3 | fail |" % row["last"], table.read_text())
 
 

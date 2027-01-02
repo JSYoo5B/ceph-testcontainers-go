@@ -1420,12 +1420,12 @@
       "evidence": "native-state",
       "cases": [
         {
-          "test": "TestRBDMirrorPeerPathCut",
+          "test": "TestMultiClusterRBDMirrorPeerPathCut",
           "receipt": "RBD_MIRROR_PATH_RECEIPT",
           "asserts": "the daemon does not see the new snapshot while the OSD's packets to it are dropped; only the changed bytes are copied after restore"
         },
         {
-          "test": "TestCephFSMirrorPeerPathCut",
+          "test": "TestMultiClusterCephFSMirrorPeerPathCut",
           "receipt": "CEPHFS_MIRROR_PATH_RECEIPT",
           "asserts": "the daemon's last synced snapshot stays the previous one while it is stuck on the new one; after restore the new snapshot arrives with exactly the new bytes"
         }

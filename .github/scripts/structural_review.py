@@ -20,18 +20,11 @@ import tarfile
 import tempfile
 import time
 
+from path_groups import TEST_ONLY_DIRS, TOOL_DIRS, TOOL_FILES, under
+
 SCHEMA = "ceph-structural-review/v1"
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 GLOBAL_INPUTS = {"go.mod", "go.sum", ".golangci.yml", "internal/tools/lintcalibration/golangci.yml"}
-# Repository-only Go code: integration tests with their harness and fixtures,
-# test helpers, the consumer example that an integration test runs, and
-# development/analysis tools. No library package imports
-# them; test_structural_review.py checks that against `go list -deps`.
-TEST_ONLY_DIRS = ("internal/integration", "internal/clusteraccess", "internal/clustertest",
-                  "internal/testhelper", "internal/consumerevidence",
-                  "internal/capturearchive", "internal/testgate")
-TOOL_DIRS = ("internal/tools", "internal/apiinventory", ".github")
-TOOL_FILES = {".golangci.yml", "Makefile", ".gitignore"}
 # Inputs that change how the library itself builds or which packages exist.
 LIBRARY_FILES = {"go.mod", "go.sum"}
 OUTPUTS = ("base-lint.json", "head-lint.json", "lint-delta.json", "lint-summary.md",
@@ -49,10 +42,6 @@ def git(*args):
 
 def paths(ref):
     return [p.decode("utf-8") for p in git("ls-tree", "-rz", "--name-only", ref).split(b"\0") if p]
-
-
-def under(name, dirs):
-    return any(name == d or name.startswith(d + "/") for d in dirs)
 
 
 def package_dirs(files):

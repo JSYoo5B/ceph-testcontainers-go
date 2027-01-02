@@ -14,7 +14,9 @@ import (
 // request. It checks the bootstrap, the lifetimes the daemons and a client
 // run with, and a MON and a MGR command; Ceph does not keep MGR commands
 // working for long with these lifetimes (see the Messenger client fixtures
-// guide).
+// guide). Run it by name after a change of the ticket lifetimes in
+// ceph.AuthConfig, and read a failure of the MGR in its log before blaming the
+// change.
 func TestMessengerClientProfileShortTickets(t *testing.T) {
 	testgate.Manual(t)
 	harness.ParallelWhenEnabled(t)

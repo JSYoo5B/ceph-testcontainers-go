@@ -57,6 +57,7 @@ jobs:
     name: Plan
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    cache-mode: read
     outputs:
       jobs: ${{ steps.plan.outputs.jobs }}
       max_parallel: ${{ steps.plan.outputs.max_parallel }}
@@ -74,6 +75,9 @@ jobs:
           BASE: ${{ github.base_ref }}
         run: |
           echo "::notice title=Tested tree::$(git rev-parse 'HEAD^{tree}') for #$PULL into $BASE"
+      # The plan of a pull request to develop asks the type checker who uses a file.
+      - if: github.event_name == 'pull_request' && github.base_ref == 'develop'
+        uses: ./.github/actions/setup-go
       - name: Choose the tests
         id: plan
         env:

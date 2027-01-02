@@ -271,11 +271,26 @@ The link and example checks below still apply.
    cases linked to their correction and regression. Unresolved cases need
    a disposition and live owner; classify each as described in
    [Candidate failures](#candidate-failures).
-6. Confirm which [manual tests](testing.md#manual-tests) ran for the release.
-   They are not part of the required checks; document their limits instead of
-   counting them as passes. Run the
-   [go-ceph consumer check](testing.md#go-ceph-consumer-check) on the candidate;
-   no CI job runs it.
+6. The required checks include no [manual test](testing.md#manual-tests). Each
+   selection below must have passed on every supported release. A run of
+   Periodic counts if nothing that the tests use has changed since
+   ([its table](ci.md#periodic-runs) shows the last run of each). Otherwise run
+   the command as a comment on the promotion pull request, or run the workflow
+   Tests by hand with the same names and release `all`.
+
+   | Subject | Command |
+   | --- | --- |
+   | Kernel RBD | `/ci run TestKRBD* TestHostNetworkKRBD* on all` |
+   | Kernel CephFS | `/ci run TestCephFSKernelMount* TestHostNetworkCephFSKernelMount on all` |
+   | Kernel client preflight, diagnostics and recovery | `/ci run TestPreflightKernelClientsMatchRegistration TestKernelClient* TestHostNetworkKernelClientDiagnostics on all` |
+   | FUSE | `/ci run TestCephFSFuseMount TestCephFSFcntl* TestCephFSMixedClientMDSTakeover on all` |
+   | Block devices | `/ci run TestBlockIO* TestPreflightBlockIOMatchesOperation TestEncryptedBlock* on all` |
+   | Zone boundaries | `/ci run TestZoneBoundary* on all` |
+   | Timing profiles | `/ci run TestRBDJournalTimingProfile TestRGWStartupPollTimingProfile TestRGWTopologyStartupTimingEffectiveValues on all` |
+
+   Run the [go-ceph consumer check](testing.md#go-ceph-consumer-check) on the
+   candidate; no CI job runs it. Document the limits of the other manual tests
+   instead of counting them as passes.
 7. If the candidate changes, repeat candidate verification at the new SHA,
    including for a documentation-only change. Change the candidate only for a
    failure that blocks it.

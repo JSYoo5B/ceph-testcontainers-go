@@ -72,12 +72,12 @@ func rbdStaleObjects(t *testing.T, ctx context.Context, client testcontainers.Co
 	return stale
 }
 
-// TestRBDMirrorSnapshotCopy follows one source checkpoint to the destination.
+// TestMultiClusterRBDMirrorSnapshotCopy follows one source checkpoint to the destination.
 // In bridge mode the path to the receiver is slow enough to observe the copy
 // unfinished; the receiver then restarts and must finish the same copy. Host
 // mode has no path shaping and checks a completed copy across a restart, in a
 // named namespace that maps to another one where the release can.
-func TestRBDMirrorSnapshotCopy(t *testing.T) {
+func TestMultiClusterRBDMirrorSnapshotCopy(t *testing.T) {
 	testgate.Docker(t)
 	for _, mode := range harness.NetworkModes(t, "bridge", "host") {
 		t.Run(mode.Name, func(t *testing.T) { testRBDMirrorSnapshotCopy(t, mode.Host) })

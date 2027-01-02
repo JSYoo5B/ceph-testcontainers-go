@@ -16,10 +16,10 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 )
 
-// TestRBDMirrorDocument starts a mirror from the example file. On the same
+// TestMultiClusterRBDMirrorDocument starts a mirror from the example file. On the same
 // pair it first checks that Run refuses a missing destination pool without a
 // change, and that a failed daemon creation returns an owned partial result.
-func TestRBDMirrorDocument(t *testing.T) {
+func TestMultiClusterRBDMirrorDocument(t *testing.T) {
 	testgate.Docker(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Minute)
 	defer cancel()

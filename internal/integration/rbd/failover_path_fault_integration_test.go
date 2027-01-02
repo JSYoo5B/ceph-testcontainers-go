@@ -17,11 +17,11 @@ import (
 	rbdmirror "github.com/JSYoo5B/ceph-testcontainers-go/rbd/mirror"
 )
 
-// TestRBDMirrorPeerPathCut cuts one path of an RBD snapshot mirror: the
+// TestMultiClusterRBDMirrorPeerPathCut cuts one path of an RBD snapshot mirror: the
 // source OSD's packets to the destination's rbd-mirror daemon. The daemon
 // cannot copy a new mirror snapshot while the source client writes and reads
 // through the same OSD; after the cut is restored the snapshot arrives.
-func TestRBDMirrorPeerPathCut(t *testing.T) {
+func TestMultiClusterRBDMirrorPeerPathCut(t *testing.T) {
 	testgate.Docker(t)
 	for _, mode := range harness.NetworkModes(t, "bridge") {
 		t.Run(mode.Name, testRBDMirrorPeerPathCut)

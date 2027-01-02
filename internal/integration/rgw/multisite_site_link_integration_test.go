@@ -7,7 +7,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 )
 
-func TestRegionalRGWMultisite(t *testing.T) {
+func TestMultiClusterRegionalRGWMultisite(t *testing.T) {
 	testgate.Docker(t)
 	rgwImage := harness.RGWImage(t)
 	for _, name := range []string{"regional", "mixed"} {

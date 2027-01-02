@@ -1,40 +1,40 @@
-package mirror
+package mirror_test
 
 import (
 	"bytes"
 	"context"
 	"errors"
 	"io"
-	"os"
-	"os/exec"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd"
-	"github.com/google/uuid"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/mirror"
+	"github.com/containerd/errdefs"
+	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 )
 
 // Synthetic stale bootstrap files isolate local repair from historical MON
 // session failures. The policy reads must use the current constrained toolkit,
 // even while both link setup clients and its daemon are stopped.
-func TestRoleImagesMirrorRefresh(t *testing.T) {
-	testgate.Manual(t)
+func TestMultiClusterRoleImagesMirrorRefresh(t *testing.T) {
+	testgate.Docker(t)
+	harness.ParallelWhenEnabled(t)
+	roles := harness.SeparateRoleImages(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
 	defer cancel()
-	image := func(name string) string {
-		t.Helper()
-		value := os.Getenv(name)
-		if value == "" {
-			t.Fatalf("%s is required", name)
-		}
-		return value
+	docker, err := testcontainers.NewDockerClientWithOpts(ctx)
+	if err != nil {
+		t.Fatal(err)
 	}
-	images := ceph.ImageSet{Essential: image("CEPH_TEST_ESSENTIAL_IMAGE"), Client: image("CEPH_TEST_CLIENT_IMAGE"), RBDAux: image("CEPH_TEST_RBD_AUX_IMAGE")}
+	t.Cleanup(func() { _ = docker.Close() })
+	images := ceph.ImageSet{Essential: roles.Essential, Client: roles.Client, RBDAux: roles.RBDAux}
 	newCluster := func() *ceph.Container {
 		t.Helper()
 		c, err := ceph.Run(ctx, "", ceph.WithOSDStorage(ceph.OSDStorage{}.WithStartupBenchmark(ceph.OSDBenchmarkSkip)), ceph.WithImageOptions(ceph.ImageOptions{}.WithImageSet(images)), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)))
@@ -73,13 +73,14 @@ func TestRoleImagesMirrorRefresh(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := Run(ctx, facts.Images.RBDAux, WithConfig(Config{Source: source, Destination: destination, Pool: "role-refresh", SourceNamespace: "selected", DestinationNamespace: "selected"}))
+	m, err := mirror.Run(ctx, facts.Images.RBDAux, mirror.WithConfig(mirror.Config{Source: source, Destination: destination, Pool: "role-refresh", SourceNamespace: "selected", DestinationNamespace: "selected"}))
 	if m != nil {
+		sourceClient, destinationClient := mirror.LinkClients(m)
 		t.Cleanup(func() {
 			cleanup, stop := context.WithTimeout(context.Background(), 2*time.Minute)
 			defer stop()
 			// Setup clients must run for the existing native policy cleanup.
-			for _, c := range []testcontainers.Container{m.pair.sourceClient, m.pair.destinationClient} {
+			for _, c := range []testcontainers.Container{sourceClient, destinationClient} {
 				if c != nil {
 					if state, err := c.State(cleanup); err == nil && state != nil && !state.Running {
 						_ = c.Start(cleanup)
@@ -115,9 +116,10 @@ func TestRoleImagesMirrorRefresh(t *testing.T) {
 		key       []byte
 		id        string
 	}
+	sourceClient, destinationClient := mirror.LinkClients(m)
 	targets := []target{
-		{container: m.pair.sourceClient, cluster: source, keyPath: "/etc/ceph/ceph.client.admin.keyring"},
-		{container: m.pair.destinationClient, cluster: destination, keyPath: "/etc/ceph/ceph.client.admin.keyring"},
+		{container: sourceClient, cluster: source, keyPath: "/etc/ceph/ceph.client.admin.keyring"},
+		{container: destinationClient, cluster: destination, keyPath: "/etc/ceph/ceph.client.admin.keyring"},
 		{container: m.Container, cluster: destination, keyPath: "/etc/ceph/rbd-mirror.keyring"},
 	}
 	bootstrap := regexp.MustCompile(`(?m)^mon host = .*$`)
@@ -137,12 +139,7 @@ func TestRoleImagesMirrorRefresh(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	identities := m.pair.policyIdentities
-	wrong := *identities
-	wrong.source.selected.MirrorUUID = uuid.NewString()
-	m.pair.policyIdentities = &wrong
-	err = m.RefreshMonitorConfig(ctx)
-	m.pair.policyIdentities = identities
+	err = mirror.RefreshWithAnotherSource(ctx, m)
 	if err == nil || !strings.Contains(err.Error(), "identity changed; refusing monitor refresh") {
 		t.Fatalf("native selected-policy guard was bypassed: %v", err)
 	}
@@ -169,7 +166,7 @@ func TestRoleImagesMirrorRefresh(t *testing.T) {
 			t.Fatal("refresh changed private state/credentials or failed to repair a stopped target", err)
 		}
 	}
-	for _, c := range []testcontainers.Container{m.pair.sourceClient, m.pair.destinationClient} {
+	for _, c := range []testcontainers.Container{sourceClient, destinationClient} {
 		if err := c.Start(ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -178,9 +175,8 @@ func TestRoleImagesMirrorRefresh(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, x := range targets {
-		out, err := exec.CommandContext(ctx, "docker", "container", "inspect", x.id).CombinedOutput()
-		if err == nil || !strings.Contains(strings.ToLower(string(out)), "no such container") {
-			t.Fatal("owned link container survived termination")
+		if _, err := docker.Client.ContainerInspect(ctx, x.id, mobycl.ContainerInspectOptions{}); !errdefs.IsNotFound(err) {
+			t.Fatal("owned link container survived termination", err)
 		}
 	}
 }

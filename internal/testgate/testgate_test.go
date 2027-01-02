@@ -56,3 +56,28 @@ func TestFileNamesMatchGates(t *testing.T) {
 		t.Fatal("found no gated test")
 	}
 }
+
+// A file of integration tests that is named after unit tests holds some. Code
+// that Docker tests call belongs in a _helpers_test.go file, where a reader
+// looks for it.
+func TestFixtureFilesHoldTests(t *testing.T) {
+	holds := regexp.MustCompile(`(?m)^func (Test|Example|Fuzz)`)
+	found := 0
+	err := filepath.WalkDir(filepath.Join("..", "integration"), func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() || !strings.HasSuffix(path, "_fixture_test.go") {
+			return err
+		}
+		found++
+		source, err := os.ReadFile(path)
+		if err == nil && !holds.Match(source) {
+			t.Errorf("%s holds no test; name it _helpers_test.go", path)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if found == 0 {
+		t.Fatal("found no fixture test file")
+	}
+}

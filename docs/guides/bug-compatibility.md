@@ -299,7 +299,7 @@ Both selections require metadata convergence, independent bucket and object read
   signing options on every fixture command, the join's realm pull and period
   commit included. `make compile-check` compiles the module with every tag.
   Natively, `TestMultiClusterRGWMultisite` (bridge) and
-  `TestHostNetworkRGWMultisite` (host) pass on 19.2.6 with the tag and fail
+  `TestHostNetworkMultiClusterRGWMultisite` (host) pass on 19.2.6 with the tag and fail
   without it with the symptom above; `TestMultiClusterRGWMultisite` passes on
   19.2.5 and 19.2.7 with and without the tag, and on 20.2.4 without it.
 - Maintenance: supported. CI selects it for every run on 19.2.6.
@@ -329,7 +329,7 @@ Both selections require metadata convergence, independent bucket and object read
   original hash. One binary cannot select different signing paths per realm.
 - Verification: `make test` exercises the two signers separately and together.
   `TestForwardSigningScope` checks the startup arguments. The host parent
-  `TestHostNetworkRGWZonegroupsAndRemovalTopology` requires successful
+  `TestHostNetworkMultiClusterRGWZonegroupsAndRemovalTopology` requires successful
   forwarding and all data and removal checks. Qualification covers Linux
   amd64, the upstream and pruned 19.2.6 aggregates (build
   `f9fd95b4335bad6a26d7a74468f55d269e8dbef4`) and ordinary upstream 19.2.7

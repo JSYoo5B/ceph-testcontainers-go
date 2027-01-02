@@ -7,7 +7,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 )
 
-func TestHostNetworkCephFSMirrorDaemonRebalanceTopology(t *testing.T) {
+func TestHostNetworkMultiClusterCephFSMirrorDaemonRebalanceTopology(t *testing.T) {
 	testgate.Docker(t)
 	harness.RunCephFSMirrorDaemonTopology(t, true, true)
 }

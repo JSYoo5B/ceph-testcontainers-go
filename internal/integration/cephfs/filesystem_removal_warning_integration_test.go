@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -18,19 +16,21 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusteraccess"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
-	"github.com/containerd/errdefs"
 )
 
-// These are contract controls for the ordinary graceful public removal.
-func TestCephFSRemovalWarningQualification(t *testing.T) {
-	testgate.Manual(t)
+// Remove of one filesystem succeeds while an MDS of the other, of the same or of
+// no filesystem reports a health warning. It removes only what the filesystem
+// owns, and the other filesystem keeps its daemon and its data.
+func TestCephFSRemovalDuringMDSWarning(t *testing.T) {
+	testgate.Docker(t)
+	harness.NeedsCeph(t, "MON isolation of standbys between filesystems", "18.2.4")
+	harness.ParallelWhenEnabled(t)
 	for _, condition := range []string{"unrelated", "target", "none"} {
 		t.Run(condition, func(t *testing.T) { testCephFSRemovalWarning(t, condition) })
 	}
 }
 
 func testCephFSRemovalWarning(t *testing.T, condition string) {
-	const expect = "removed"
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
 	defer cancel()
 	bConfig := cephfs.Config{Name: "warning-b"}
@@ -239,17 +239,8 @@ finally:
 	started := time.Now()
 	removeErr := b.Remove(ctx)
 	ended := time.Now()
-	result := "removed"
 	if removeErr != nil {
-		result = "refused"
-	}
-	failure := ""
-	if removeErr != nil {
-		failure = removeErr.Error()
-	}
-	t.Logf("CEPHFS_REMOVAL_WARNING_ATTEMPT expected=%s observed=%s ordinary_error=%q warning=%s", expect, result, failure, warning)
-	if result != expect {
-		t.Fatalf("ordinary removal result %s, expected %s: %v", result, expect, removeErr)
+		t.Fatalf("removal during the warning %s: %v", warning, removeErr)
 	}
 
 	afterConfig := ""
@@ -279,7 +270,7 @@ finally:
 	if json.Unmarshal(pools, &names) != nil || !slices.Contains(names, a.MetadataPool) || !slices.Contains(names, a.DataPool) {
 		t.Fatalf("survivor pools missing: %s", pools)
 	}
-	if result == "removed" && (slices.Contains(names, b.MetadataPool) || slices.Contains(names, b.DataPool)) {
+	if slices.Contains(names, b.MetadataPool) || slices.Contains(names, b.DataPool) {
 		t.Fatalf("target pools remain: %s", pools)
 	}
 	var nativeFilesystems []struct {
@@ -296,11 +287,10 @@ finally:
 		t.Fatal("target still registered as owned")
 	}
 	for _, daemon := range bDaemons {
-		if _, err := daemon.State(ctx); !errdefs.IsNotFound(err) {
-			t.Fatalf("removed target mds.%s container still exists: %v", daemon.DaemonName, err)
-		}
-		if _, err := cluster.Ceph(ctx, "auth", "get", "mds."+daemon.DaemonName); !errors.Is(err, fs.ErrNotExist) {
-			t.Fatalf("target mds.%s auth key remains or lookup uncertain: %v", daemon.DaemonName, err)
+		_, stateErr := daemon.State(ctx)
+		_, authErr := cluster.Ceph(ctx, "auth", "get", "mds."+daemon.DaemonName)
+		if err := cephFSRemovedMDSEvidence(stateErr, authErr); err != nil {
+			t.Fatalf("removed target mds.%s: %v", daemon.DaemonName, err)
 		}
 	}
 	if condition == "unrelated" && !slices.Contains(names, attached) {
@@ -343,6 +333,6 @@ finally:
 	if aAfter.FilesystemID != aBefore.FilesystemID || len(aAfter.Active) != 1 || aAfter.Active[0].GID != aBefore.Active[0].GID || aAfter.Active[0].Name != aBefore.Active[0].Name {
 		t.Fatalf("A identity changed: %+v -> %+v", aBefore, aAfter)
 	}
-	receipt, _ := json.Marshal(map[string]any{"condition": condition, "expected": expect, "observed": result, "selection": "ordinary/no-tag", "versions": json.RawMessage(versions), "warning": warning, "health_after_restoration": clearHealth, "b_owned_mds_count_removed": len(bDaemons), "later_attached_pool_retained": condition == "unrelated", "a_before": aBefore, "a_after": aAfter, "b_before": bBefore, "filesystem_list": json.RawMessage(fsList), "pool_list": json.RawMessage(pools), "config_prior": prior, "config_applied": applied, "config_after": afterConfig, "config_disposition": disposition, "survivor_read": data, "remove_started": started, "remove_ended": ended, "ordinary_error": failure, "role_images": map[string]string{"essential": os.Getenv("CEPH_TEST_ESSENTIAL_IMAGE"), "client": os.Getenv("CEPH_TEST_CLIENT_IMAGE"), "cephfs": os.Getenv("CEPH_TEST_CEPHFS_IMAGE")}})
+	receipt, _ := json.Marshal(map[string]any{"condition": condition, "versions": json.RawMessage(versions), "warning": warning, "health_after_restoration": clearHealth, "b_owned_mds_count_removed": len(bDaemons), "later_attached_pool_retained": condition == "unrelated", "a_before": aBefore, "a_after": aAfter, "b_before": bBefore, "filesystem_list": json.RawMessage(fsList), "pool_list": json.RawMessage(pools), "config_prior": prior, "config_applied": applied, "config_after": afterConfig, "config_disposition": disposition, "survivor_read": data, "remove_started": started, "remove_ended": ended})
 	t.Logf("CEPHFS_REMOVAL_WARNING_RECEIPT %s", receipt)
 }

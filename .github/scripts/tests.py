@@ -55,6 +55,7 @@ import time
 import urllib.request
 
 import expected_failures
+import path_groups
 
 ROOT = Path(__file__).resolve().parents[2]
 INTEGRATION = "internal/integration"
@@ -90,10 +91,29 @@ ARM64_BUG_TAGS = {"20.2.0": "ceph_bug_76967", "20.2.1": "ceph_bug_76967", "20.2.
 FIXED = dict.fromkeys(("TestAuthCiphersWithoutKeyTypeOption", "TestMessengerClientProfileWithoutKeyTypes"),
                       ("20.2.3", "upstream"))
 
+# Manual tests that Periodic does not run, and why. It runs every other one.
+NOT_PERIODIC = {
+    "TestFailureArchiveProof": "It fails on purpose, to show what a failed job keeps.",
+    "TestMessengerClientProfileShortTickets": "A Ceph MGR can abort with tickets this short.",
+    "TestTentacleHeldSessionRecovery": "Its timing was measured on 20.2.5, which is no supported patch, and it skips on any other.",
+    "TestDesktopRBDOverNBD": "It needs the nbd module, which no job loads.",
+    "TestGoCephLinux": "It needs two images that make goceph-images builds.",
+    **dict.fromkeys(("TestCephFSCloneTimingQualification", "TestCephFSPinTimingQualification", "TestRBDJournalPollingTiming",
+                     "TestRGWIncrementalPollTimingQualification"),
+                    "It measures times for a decision about a setting and checks nothing that an automatic test does not."),
+    **dict.fromkeys(("TestOSDMemoryOOMStep", "TestMemoryPressureScratchMechanism", "TestDaemonMemoryQualification",
+                     "TestDaemonMemoryFiniteRoundtrip"),
+                    "TestMemoryLimitLiveDaemons covers the public operation, and issue 2220 removes this test."),
+}
+
 SMOKE = re.compile(r"Test(ClusterLifecycle|RBDLifecycle|CephFSFilesystem|RGWS3|ManagerLifecycle|MultiCluster"
                    r"(RBDBackup|RBDSnapshotMirror|CephFSSnapshotMirrorAndBackup|RGWMultisite))")
-# Tests of two clusters run in a pull request that touches replication.
-REPLICATION = re.compile(r"mirror|multisite|multicluster")
+# Code of replication and of the faults between two sites. A change of other library
+# code leaves out the tests of two clusters, which have MultiCluster in their name.
+REPLICATION = re.compile(r"mirror|multisite|multicluster|fault/site|cluster_replication_")
+# The functions of the harness that start two clusters. A test of one of them needs that name.
+TWO_CLUSTERS = ("harness.NewMultiClusterPair", "harness.NewMultiClusterPairWithContext", "harness.SiteCluster")
+ANALYSIS_SECONDS = 180    # for the program that finds the users of a file; Plan has five minutes
 
 RUNNER = "ubuntu-24.04"
 MATRIX = 256              # the jobs that GitHub accepts in one matrix
@@ -230,50 +250,170 @@ def is_document(path):
     return path.endswith(".md") or path == "LICENSE"
 
 
+# Who uses a file, from internal/tools/testusers: {file: [tests]} of every Go file
+# that a Linux build holds, and the same for a few declarations. Without them,
+# problem says why.
+Users = collections.namedtuple("Users", "files declarations problem", defaults=({}, {}, ""))
+
+# What a pull request runs, {test: the path that chose it}, and what it only
+# names: manual tests that use a changed file, and tests left out of a plan.
+Changed = collections.namedtuple("Changed", "chosen manual left_out problem")
+
+
+@functools.cache
+def users_in(root):
+    tags = sorted({tag for table in (BUG_TAGS, ARM64_BUG_TAGS) for chosen in table.values() for tag in chosen.split(",")})
+    command = ["go", "run", "./internal/tools/testusers", "-tags", ",".join(tags)]
+    for name in (*TWO_CLUSTERS, *path_groups.BUILT_BY.values()):
+        command += ["-uses", name]
+    try:
+        found = subprocess.run(command, cwd=root, check=True, capture_output=True, text=True, timeout=ANALYSIS_SECONDS)
+        return Users(**json.loads(found.stdout))
+    except subprocess.CalledProcessError as error:
+        return Users(problem=error.stderr.strip() or "testusers exited with %d" % error.returncode)
+    except (OSError, ValueError, TypeError, subprocess.TimeoutExpired) as error:
+        return Users(problem=str(error))
+
+
+def users():
+    return users_in(ROOT)
+
+
 def embedding(path):
-    """The Go files that embed a script, which its change runs the tests of."""
-    directory, _, name = path.rpartition("/scripts/")
-    if not name or not path.startswith(INTEGRATION + "/"):
+    """The Go files that embed this file. A pattern counts only for a file that no
+    directive names, because the evidence of the messenger tests embeds whole
+    directories to hash them."""
+    named, matched = [], []
+    for directory in Path(path).parents:
+        for source in sorted((ROOT / directory).glob("*.go")):
+            for line in re.findall(r"^//go:embed (.+)$", source.read_text(encoding="utf-8"), re.MULTILINE):
+                relative = Path(path).relative_to(directory).as_posix()
+                if relative in line.split():
+                    named.append(source.relative_to(ROOT).as_posix())
+                elif any(relative.count("/") == pattern.count("/") and fnmatch.fnmatchcase(relative, pattern) for pattern in line.split()):
+                    matched.append(source.relative_to(ROOT).as_posix())
+    return list(dict.fromkeys(named or matched))
+
+
+def is_public(path):
+    """Whether a user of the library can import the package of this file."""
+    return not path.endswith("_test.go") and "internal" not in Path(path).parts
+
+
+def area_tests(path, tests):
+    return [test.name for test in tests.values() if test.area == area_of(path) and not test.manual]
+
+
+def too_slow(test, path):
+    """Whether a change of library code leaves this test to release pull requests and
+    Periodic: two clusters are slow, and a test of two releases upgrades a whole one."""
+    return ("MultiCluster" in test.name and not REPLICATION.search(path)) or bool(test.pairs and test.area == "cluster")
+
+
+def tests_by_name(path, tests):
+    """What a change runs by the rules about names, for a branch that does not compile.
+
+    foo_integration_test.go and foo_helpers_test.go run the tests of foo*.go beside
+    them. Any other source, and a helper that no test file starts with, runs the
+    area of its directory."""
+    kind = re.search(r"(_integration|_manual|_integration_helpers|_helpers|_fixture|)_test\.go$", path)
+    if kind and kind[1] in ("_fixture", "_manual", ""):
         return []
-    line = re.compile(r"^//go:embed scripts/%s$" % re.escape(name), re.MULTILINE)
-    return [str(source.relative_to(ROOT)) for source in sorted((ROOT / directory).glob("*.go"))
-            if line.search(source.read_text(encoding="utf-8"))]
+    beside = [test.name for test in tests.values() if kind and test.path.startswith(path.removesuffix(kind[0]))]
+    return [name for name in beside if not tests[name].manual] or (
+        [] if beside else [name for name in area_tests(path, tests) if not too_slow(tests[name], path)])
+
+
+def tests_of(path, tests, paths=()):
+    """(automatic, manual, left out) test names of one changed path. paths are all
+    that the pull request changes.
+
+      a Go file             the tests that reach one of its declarations
+      of a public package   also the area of its directory, without the slow tests
+      that most tests use   only the area of its directory
+      an embedded file      what the Go file that embeds it runs
+      a program of BUILT_BY the tests that use the declaration that builds it
+      anything else         the area of its directory
+
+    A document adds nothing, and neither does a file that no Ceph test can see."""
+    if is_document(path) or path_groups.needs_no_ceph(path):
+        return [], [], []
+    sources = [] if path.endswith(".go") else embedding(path)
+    if sources:
+        found = [tests_of(source, tests, paths) for source in sources]
+        return tuple(list(dict.fromkeys(itertools.chain.from_iterable(part))) for part in zip(*found))
+    builder = next((name for directory, name in path_groups.BUILT_BY.items() if path_groups.under(path, [directory])), None)
+    known = users()
+    if known.problem:
+        return tests_by_name(path, tests), [], []
+    if builder:
+        using = known.declarations[builder]
+    elif path in known.files:
+        using = known.files[path]
+    elif path.endswith(".go") and (ROOT / path).exists():
+        return [], [], []  # no Linux build holds it
+    elif path.endswith("_test.go") and not re.search(r"_(integration|helpers)_test\.go$", path):
+        return [], [], []  # a deleted unit test
+    elif path.endswith(".go") and any(other != path and other in known.files and Path(other).parent == Path(path).parent for other in paths):
+        return [], [], []  # deleted, and what used it changed too
+    else:
+        using = None
+    automatic = [name for name in using or () if name in tests and not tests[name].manual]
+    manual = [name for name in using or () if name in tests and tests[name].manual]
+    if using is not None and 2 * len(automatic) > sum(1 for test in tests.values() if not test.manual):
+        using, automatic, manual = None, [], []
+    if using is not None and not is_public(path):
+        return automatic, manual, []
+    found = dict.fromkeys(area_tests(path, tests) + automatic)
+    slow = [name for name in found if too_slow(tests[name], path)]
+    return [name for name in found if name not in slow], manual, slow
 
 
 def select_changed(paths, tests):
-    """{test name: why} for a pull request that changes these paths.
-
-    foo_integration_test.go and foo_helpers_test.go run the tests of foo*.go
-    beside them. Any other source, and a helper that no test file starts with,
-    runs the area of its directory. A script counts as the files that embed it.
-    The area of the cluster leaves out its tests of two releases: they upgrade
-    whole clusters, and release pull requests and Periodic run them.
-    """
+    """What a pull request that changes these paths runs, and why."""
     if all(is_document(path) for path in paths):
-        return {}
-    chosen = select(["smoke"], tests)
-    for path in [source for path in paths for source in embedding(path) or [path]]:
-        if path.startswith((".", "scripts/", "internal/tools/", "walkthrough/")) or is_document(path):
-            continue  # tooling, text and another module: smoke shows that the tooling still works
-        kind = re.search(r"(_integration|_manual|_integration_helpers|_helpers|_fixture|)_test\.go$", path)
-        if kind and kind[1] in ("_fixture", "_manual", ""):
-            continue  # Code checks run it, or it needs a request by name
-        found = []
-        if kind:
-            stem = path.removesuffix(kind[0])
-            found = [test for test in tests.values() if test.path.startswith(stem) and not test.manual]
-        if not found:
-            found = [test for test in tests.values() if test.area == area_of(path) and not test.manual
-                     and ("MultiCluster" not in test.name or REPLICATION.search(path))
-                     and not (test.pairs and test.area == "cluster")]
-        for test in found:
-            chosen.setdefault(test.name, path)
+        return Changed({}, {}, {}, "")
+    chosen, manual, left_out = select(["smoke"], tests), {}, {}
+    for path in paths:
+        for names, place in zip(tests_of(path, tests, paths), (chosen, manual, left_out)):
+            for name in names:
+                place.setdefault(name, path)
     # Tests of one fixed image share the helper that names it.
     for name in [name for name in chosen if name in FIXED]:
         for other in FIXED:
             if other in tests and FIXED[other] == FIXED[name]:
                 chosen.setdefault(other, chosen[name])
-    return chosen
+    problem = users().problem if any(not is_document(path) and not path_groups.needs_no_ceph(path) for path in paths) else ""
+    return Changed(chosen, manual, {name: path for name, path in left_out.items() if name not in chosen}, problem)
+
+
+def patterns(names, tests):
+    """Few words for /ci that match these tests and no other."""
+    found = []
+    for name in sorted(names):
+        if any(fnmatch.fnmatchcase(name, word) for word in found):
+            continue
+        ends = [match.end() for match in re.finditer(r"[A-Z]+(?![a-z])|[A-Z][a-z]*|[^A-Z]+", name)]
+        for word in [name[:end] + "*" for end in ends[1:-1]] + [name]:
+            matched = [other for other in tests if fnmatch.fnmatchcase(other, word)]
+            if set(matched) <= set(names) and (len(matched) > 1 or word == name):
+                found.append(word)
+                break
+    return found
+
+
+def remarks(change, tests):
+    """What a person should know about the plan of a pull request, in Markdown."""
+    lines = []
+    if change.problem:
+        lines += ["The users of the changed files are not known, so this plan follows the names of the files:", "",
+                  "```", change.problem, "```", ""]
+    if change.manual:
+        lines += ["%d manual tests use a changed file. Comment on the pull request to run them:" % len(change.manual), "", "```text"]
+        lines += ["/ci run " + " ".join(patterns(change.manual, tests)), "```", ""]
+    if change.left_out:
+        lines += ["Left out, because they start two clusters or upgrade one: " + ", ".join(sorted(change.left_out)) + ".", ""]
+    return "\n".join(lines)
 
 
 def changed_paths(base):
@@ -725,10 +865,11 @@ def report(entry, records, problems, output):
 
 # --- Commands --------------------------------------------------------------
 
-def choose(args, tests):
-    if args.changed:
-        return select_changed(changed_paths(args.changed), tests)
-    return select(args.words, tests)
+def summarize(text):
+    """Add to the summary page of the workflow run."""
+    if os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+            summary.write(text + "\n")
 
 
 def write_output(name, value):
@@ -768,7 +909,8 @@ def main(argv=None):
     if args.command == "job":
         return 1 if run(json.loads(args.json), tests, args.output) else 0
     try:
-        chosen = choose(args, tests) if args.command != "run" else select(args.words, tests)
+        change = select_changed(changed_paths(args.changed), tests) if getattr(args, "changed", None) else None
+        chosen = change.chosen if change else select(args.words, tests)
         releases = expand(args.release, chosen)
         places = homes(chosen, releases, args.source)
         groups = [] if args.command != "plan" else plan(chosen, tests, releases, args.network, args.source, args.runner)
@@ -780,6 +922,8 @@ def main(argv=None):
         for name in sorted(chosen, key=lambda name: (tests[name].topic, name)):
             print("%-32s %-60s %s" % (tests[name].topic, name, chosen[name]))
         print("%d tests" % len(chosen))
+        if change and (text := remarks(change, tests)):
+            print("\n" + text)
         return 0
     if args.command == "run":
         if not chosen:
@@ -794,6 +938,8 @@ def main(argv=None):
     if args.discovery:
         entries = [{**entry, "discovery": True} for entry in entries]
     write_output("jobs", json.dumps(entries))
+    if change and (text := remarks(change, tests)):
+        summarize("### About this plan\n\n" + text)
     return 0
 
 

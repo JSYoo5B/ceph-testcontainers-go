@@ -9,7 +9,7 @@ import (
 
 // Host-mode federation reuses the complete bridge-mode native mirror and
 // backup assertions. Each cluster retains its own FSID, credentials and data.
-func TestHostNetworkRBDSnapshotMirror(t *testing.T) {
+func TestHostNetworkMultiClusterRBDSnapshotMirror(t *testing.T) {
 	testgate.Docker(t)
 	runMultiClusterRBDSnapshotMirror(t, ceph.WithHostNetwork())
 }

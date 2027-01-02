@@ -54,6 +54,8 @@ const osdOOMPool = "tc-oom"
 // emitted before the cluster is destroyed on every outcome. This is the OSD
 // step only. It does not cover a MON, memory.high, other ceilings, supported
 // defaults, a public API, other engines or stable behavior across runs.
+//
+// The engine host needs cgroup v2 with the memory controller and spare memory.
 func TestOSDMemoryOOMStep(t *testing.T) {
 	testgate.Manual(t)
 	if runtime.GOOS != "linux" {

@@ -282,8 +282,10 @@ It skips if the kernel has no registered `ceph` filesystem type.
 Once the kernel mount succeeds, a missing FUSE device or refused FUSE admission fails the test.
 
 A CI runner loads the kernel clients, the block-device targets and the
-filesystems before a job that holds a manual test, so
-`/ci run TestKRBD*` works on a pull request.
+filesystems before a job that holds a manual test, and allows FUSE, so
+`/ci run TestKRBD*` works on a pull request. Periodic runs all tests of the
+kernel clients (`TestKRBD*`, `TestCephFSKernelMount*`, `TestKernelClient*` and
+their host-network copies) and of FUSE. In CI a missing `rbd` or `ceph` driver fails them.
 
 #### Block I/O faults
 
@@ -539,9 +541,15 @@ func TestMyFeature(t *testing.T) {
 ```
 
 That is all CI needs. Its helpers go to `<topic>_<subject>_helpers_test.go`
-beside it: a pull request that changes either file runs these tests. Docker-free
-tests of the helpers go to `<topic>_<subject>_fixture_test.go`. Test
+beside it. The name is for the reader: a pull request runs
+[every test that uses a changed file](ci.md#what-a-pull-request-runs), wherever
+it is. Docker-free tests of the helpers go to
+`<topic>_<subject>_fixture_test.go`, which must hold a test. Test
 names are unique in the repository, because CI finds a test by its name.
+
+A test that replicates between two or more clusters has `MultiCluster` in its
+name, after `TestHostNetwork` if it has that too. It is slow, and a pull request
+that does not touch replication leaves it out by this word.
 
 Code that tests of more than one of these packages call lives in
 `internal/integration/harness`. Go lets a test of another package see only
@@ -550,7 +558,7 @@ import (`internal/tools/testsupportcheck` enforces that), and what other
 packages use is exported. Keep a helper in its test package while only that
 package uses it, and move it into the harness when a second package needs it.
 Start a harness file name with the area that uses it, such as `rgw_`, when only
-that area does: a change then runs only that area.
+that area does, so that a reader finds it.
 
 A test must pass on every [supported release](ci.md#supported-releases), and
 Periodic runs it on every published patch. When an older patch lacks what the
@@ -591,10 +599,16 @@ With plain `go test` the first pair runs on the published role images.
 ### Manual tests
 
 A test that needs a prepared host, or that is too long for every day, goes to
-`<topic>_<subject>_manual_test.go` and starts with `testgate.Manual(t)`. It runs only
-when someone names it, so say in its comment what the host needs and check for
-it before starting a cluster. Prefer an automatic test: nobody notices when a
-manual one stops working.
+`<topic>_<subject>_manual_test.go` and starts with `testgate.Manual(t)`. Say in its
+comment what the host needs or why it is manual, and check for it before starting
+a cluster. No pull request runs it, except when someone names it, so prefer an
+automatic test.
+
+[Periodic](ci.md#manual-tests-in-periodic) runs every manual test on the
+supported releases, in a job that loads the kernel modules. If that is no use, add
+the test to `NOT_PERIODIC` in `tests.py` with a reason of one sentence. A test
+that CI runs must not skip for something that the runner should have: CI
+reports such a skip as a failure, and a local run still skips.
 
 ### Suites that share one cluster
 
@@ -713,19 +727,12 @@ covered independently.
 
 #### Native verification
 
-The opt-in benchmark qualifier compares native/skip on fresh disk-backed and
-tmpfs-backed BlueStore fixtures and keeps MemStore as an applicability control.
-It records initial startup, later OSD addition and same-container restart
-separately, with effective scheduler/skip/force/capacity settings, calibration
-receipts, allocated bytes, tmpfs usage and daemon RSS where observable. Client
-writes, recovery and owned cleanup remain assertions in both cohorts.
-
-The startup-policy integration test separately exercises the public typed API,
-contradictory local/central settings, initial/add/restart/retained-reopen paths
-and exact-byte I/O. Native controls retain calibration; unselected policy still
-honors existing central configuration. These tests require Linux.
-Compilation, live settings, observed calibration and full CI are different
-validation layers.
+`TestOSDBenchmarkStartupPolicy` exercises the public typed API against a
+configuration file that says the opposite, at the first start, after a restart
+and after a retained reopen. Native controls retain calibration, and an
+unselected policy still honors the central configuration. It checks the effective
+settings, the command line and the calibration lines of the log, and makes no
+claim about time.
 
 ### Release differences
 

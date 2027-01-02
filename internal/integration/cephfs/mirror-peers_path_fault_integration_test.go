@@ -20,12 +20,12 @@ import (
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
 
-// TestCephFSMirrorPeerPathCut cuts one path of a CephFS snapshot mirror: the
+// TestMultiClusterCephFSMirrorPeerPathCut cuts one path of a CephFS snapshot mirror: the
 // source OSD's packets to the cephfs-mirror daemon. The daemon sees a new
 // snapshot through the MDS but cannot copy it while the source client writes,
 // snapshots and reads through the same OSD and MDS; after the cut is restored
 // the snapshot arrives.
-func TestCephFSMirrorPeerPathCut(t *testing.T) {
+func TestMultiClusterCephFSMirrorPeerPathCut(t *testing.T) {
 	testgate.Docker(t)
 	harness.NeedsCeph(t, "per-peer cephfs-mirror counters", "18.2.4")
 	for _, mode := range harness.NetworkModes(t, "bridge") {

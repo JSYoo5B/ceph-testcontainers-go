@@ -2,6 +2,7 @@ package rgw_test
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -13,7 +14,16 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/multisite"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/placement"
+	"github.com/testcontainers/testcontainers-go"
 )
+
+func testRGWSyncTranslationFiltering(t *testing.T, opts ...testcontainers.ContainerCustomizer) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Minute)
+	defer cancel()
+	f := harness.NewRGWSyncTranslationFixture(t, ctx, opts...)
+	rgwSyncTagOwnerClass(t, f)
+	rgwSyncTenantSystemUserIsolation(t, f)
+}
 
 func rgwSyncTagOwnerClass(t *testing.T, f *harness.RGWSyncTranslationFixture) {
 	ctx := f.Ctx

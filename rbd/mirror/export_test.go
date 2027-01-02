@@ -1,6 +1,28 @@
 package mirror
 
-import "testing"
+import (
+	"context"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/testcontainers/testcontainers-go"
+)
+
+// LinkClients returns the setup clients that the link keeps in each cluster.
+func LinkClients(m *Container) (source, destination testcontainers.Container) {
+	return m.pair.sourceClient, m.pair.destinationClient
+}
+
+// RefreshWithAnotherSource refreshes the monitor addresses of a link that
+// remembers another mirror UUID for its source pool than the pool has.
+func RefreshWithAnotherSource(ctx context.Context, m *Container) error {
+	identities := m.pair.policyIdentities
+	defer func() { m.pair.policyIdentities = identities }()
+	wrong := *identities
+	wrong.source.selected.MirrorUUID = uuid.NewString()
+	m.pair.policyIdentities = &wrong
+	return m.RefreshMonitorConfig(ctx)
+}
 
 // EnableImageReachesNative reports whether EnableImage admits name: an
 // admitted name reaches the source image read of a

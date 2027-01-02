@@ -6,7 +6,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 )
 
-func TestHostNetworkRGWZonegroupsAndRemovalTopology(t *testing.T) {
+func TestHostNetworkMultiClusterRGWZonegroupsAndRemovalTopology(t *testing.T) {
 	testgate.Docker(t)
 	testRGWZonegroupsAndRemovalTopology(t, true)
 }

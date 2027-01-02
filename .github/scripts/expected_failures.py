@@ -44,7 +44,7 @@ def zone(name, text):
 
 # The create of a bucket in the EU zonegroup, which zone c forwards to master zone a.
 FORWARDED_BUCKET = {
-    "tests": {"TestHostNetworkRGWZonegroupsAndRemovalTopology": "host",
+    "tests": {"TestHostNetworkMultiClusterRGWZonegroupsAndRemovalTopology": "host",
               "TestMultiClusterRGWZonegroupsAndRemovalTopology": "bridge"},
     "reason": "the metadata master answers the forwarded create of the EU bucket with HTTP 400, "
               "and the EU gateway returns HTTP 503 ServiceUnavailable",

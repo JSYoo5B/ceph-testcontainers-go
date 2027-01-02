@@ -91,7 +91,8 @@ func requireKernelVerdict(t *testing.T, report *preflight.Report, key preflight.
 // nothing on the engine; the helper level starts only its owned helpers,
 // removes them, and leaves the engine's client modules, RBD bus, ceph
 // filesystem type and RBD mappings as they were. An image without python3 is
-// the image's failure and judges no kernel check.
+// the image's failure and judges no kernel check. It is manual because what it
+// compares depends on the rbd and ceph modules that the engine host has loaded.
 func TestPreflightKernelClientsMatchRegistration(t *testing.T) {
 	testgate.Manual(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Minute)
