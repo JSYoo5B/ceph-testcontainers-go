@@ -25,11 +25,21 @@ func testCephFSKernelMountQuiesce(t *testing.T) {
 	t.Logf("kernel=%s release=%s host=%t", harness.ExecOutput(t, ctx, admin, "uname", "-r"), facts.CephVersion, facts.UsesHostNetwork)
 	const size = 4096
 	var volumes []*subvolume.Subvolume
-	var actors []*kernelActor
-	for _, name := range []string{"first", "second", "outside"} {
+	var tenants []*subvolume.Authorization
+	names := []string{"first", "second", "outside"}
+	for _, name := range names {
 		v, grants := kernelTenant(t, ctx, fs, name, subvolume.AuthorizationConfig{ClientID: name, Access: "rw"})
-		m := startKernelMount(t, ctx, cluster, kernelmount.Config{Filesystem: fs, Client: grants[0].Client, Root: v.Path})
-		session := checkKernelMountIdentity(t, ctx, admin, fs, m, v.Path, grants[0].AuthID)
+		volumes = append(volumes, v)
+		tenants = append(tenants, grants[0])
+	}
+	if cephFSQuiesceRefused(t, ctx, cluster, fs, volumes) {
+		return
+	}
+	var actors []*kernelActor
+	for i, name := range names {
+		v, grant := volumes[i], tenants[i]
+		m := startKernelMount(t, ctx, cluster, kernelmount.Config{Filesystem: fs, Client: grant.Client, Root: v.Path})
+		session := checkKernelMountIdentity(t, ctx, admin, fs, m, v.Path, grant.AuthID)
 		a := startKernelActor(t, ctx, startKernelActorSUT(t, ctx, m), name, "/data/file")
 		requireActorOnMount(t, a, m)
 		t.Logf("%s session=%d rank=%d inode=%d", name, session.ID, session.Rank, a.First.Identity.Inode)
@@ -37,7 +47,6 @@ func testCephFSKernelMountQuiesce(t *testing.T) {
 		if r.Errno != 0 || r.Written != size {
 			t.Fatalf("seed %s: %+v", name, r)
 		}
-		volumes = append(volumes, v)
 		actors = append(actors, a)
 	}
 	selected := volumes[:2]
@@ -130,6 +139,16 @@ func testCephFSKernelMountQuiesce(t *testing.T) {
 		}
 	}
 	expired, err := quiesce.Start(ctx, fs, selected, quiesce.Config{Timeout: 20 * time.Second, Expiration: 8 * time.Second})
+	if expired != nil {
+		t.Cleanup(func() {
+			cleanup, stop := context.WithTimeout(context.Background(), time.Minute)
+			defer stop()
+			// Ceph refuses to release a set that has expired, as the test requires below.
+			if err := expired.Release(cleanup); err != nil && !errors.Is(err, ceph.ErrInvalidRequest) {
+				t.Errorf("release the expiring set: %v", err)
+			}
+		})
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

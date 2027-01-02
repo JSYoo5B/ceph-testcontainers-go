@@ -22,6 +22,30 @@ import (
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
 
+// cephFSQuiesceRefused reports whether the release has no fs quiesce. It then
+// requires that a set of these subvolumes is refused and leaves no snapshot.
+func cephFSQuiesceRefused(t *testing.T, ctx context.Context, cluster *ceph.Container, fs *cephfs.Filesystem, volumes []*subvolume.Subvolume) bool {
+	t.Helper()
+	if harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityCephFSQuiesce) {
+		return false
+	}
+	q, err := quiesce.Start(ctx, fs, volumes, quiesce.Config{Timeout: 20 * time.Second, Expiration: 60 * time.Second})
+	if refusal := harness.RequireCapabilityRefused(t, err, cluster, harness.CapabilityCephFSQuiesce, "fs quiesce"); refusal.Target != "active MGR" {
+		t.Fatal("unexpected refusal target", refusal.Target)
+	}
+	if q != nil {
+		t.Fatal("expected missing fs quiesce", err)
+	}
+	for _, v := range volumes {
+		data, err := cluster.Ceph(ctx, "fs", "subvolume", "snapshot", "ls", fs.FilesystemName, v.Name, "--format", "json")
+		var snapshots []json.RawMessage
+		if err != nil || json.Unmarshal(data, &snapshots) != nil || snapshots == nil || len(snapshots) != 0 {
+			t.Fatal("unexpected checkpoint after refusal", err)
+		}
+	}
+	return true
+}
+
 func testCephFSQuiesceCheckpoints(t *testing.T, host bool) {
 	ctx, cancel := context.WithTimeout(t.Context(), 7*time.Minute)
 	defer cancel()
@@ -43,21 +67,7 @@ func testCephFSQuiesceCheckpoints(t *testing.T, host bool) {
 	if err := harness.ObserveCluster(cluster).WaitForClean(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if !harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityCephFSQuiesce) {
-		q, err := quiesce.Start(ctx, fs, volumes[:2], quiesce.Config{Timeout: 20 * time.Second, Expiration: 60 * time.Second})
-		if refusal := harness.RequireCapabilityRefused(t, err, cluster, harness.CapabilityCephFSQuiesce, "fs quiesce"); refusal.Target != "active MGR" {
-			t.Fatal("unexpected refusal target", refusal.Target)
-		}
-		if q != nil {
-			t.Fatal("expected missing fs quiesce", err)
-		}
-		for _, v := range volumes {
-			data, err := cluster.Ceph(ctx, "fs", "subvolume", "snapshot", "ls", filesystem, v.Name, "--format", "json")
-			var snapshots []json.RawMessage
-			if err != nil || json.Unmarshal(data, &snapshots) != nil || snapshots == nil || len(snapshots) != 0 {
-				t.Fatal("unexpected checkpoint after refusal", err)
-			}
-		}
+	if cephFSQuiesceRefused(t, ctx, cluster, fs, volumes) {
 		return
 	}
 	if err := client.CopyToContainer(ctx, []byte(cephFSQuiesceIOScript), "/tmp/tc-quiesce.py", 0o600); err != nil {
