@@ -354,7 +354,7 @@ test sequential. Any other value fails the test. CI uses `2`.
 `tests.py` sets the published image of every role by its release tag:
 `ghcr.io/jsyoo5b/ceph-testcontainers-<role>:official-<release>`, or
 `quay.io/ceph/ceph:v<release>` for each role with `--source upstream`. It
-pulls the tags first and prints the version that the image reports.
+pulls the tags first, then prints and checks the version that each role image reports.
 For both sources, the same pull step prepares the netem helper, the Ryuk image named by the project's testcontainers-go module and the [external images](#images-other-than-the-ceph-roles) of the chosen tests.
 If the script cannot resolve Ryuk or pull a required image, it stops before `go test`.
 Testcontainers starts Ryuk when a test first needs it.

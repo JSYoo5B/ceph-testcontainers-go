@@ -92,7 +92,7 @@ backtick or tilde fences are examples and do not run.
 - [Tests of two releases](#tests-of-two-releases) run only on a pair such as
   `19.2.8+20.2.6`, the older release first. A selection without a test for the
   named release or pair is refused, and the reply lists the pairs that have one.
-  With `all`, the items without a test pass at once.
+  `all` includes every pair that the chosen tests name, also those with a fixed patch.
 - Tests with a [fixed release](#tests-with-a-fixed-release) run only there. Naming
   them alone on another release is refused, with the right release in the reply. A
   wider selection includes them. They run once for the whole comment, and every
@@ -102,7 +102,11 @@ backtick or tilde fences are examples and do not run.
   release. You can still drop an item after its test has been deleted.
 - Each selection and release has its own commit status that links to its run:
   `ci run: rgw on 20.2.6`, or `ci require: rgw on 20.2.6` if it is required.
-  The first never changes the second.
+  The first never changes the second. `rgw on all` is one selection with one
+  status, which waits for the jobs of every release and pair. Retry and drop it
+  as `rgw on all`.
+- If a later commit leaves a required selection without a test, `/ci retry` is
+  refused and the gate stays closed until you drop that selection.
 - Pull requests from forks get no `/ci` run.
 
 The status `Required requested CI` is part of the branch rules. It passes when
@@ -232,7 +236,7 @@ are the catalogue; this repository keeps none.
 
 CI runs the role images `ceph-testcontainers-<role>:official-<release>`. With
 `--source upstream` it runs `quay.io/ceph/ceph:v<release>` for every role.
-Each job prints and checks the version that the image reports.
+Each job prints and checks the version that each role image reports.
 
 A test whose subject is missing from older patches starts with
 `harness.NeedsCeph`, which names the first patch that has it.
@@ -254,8 +258,8 @@ lists the pairs. A pair is written `19.2.8+20.2.6`, the older release first, and
 join releases that are at most two apart, the widest upgrade Ceph accepts.
 
 Such a test runs in the jobs of its pairs and in no other job, and these jobs run no
-other test. The job pulls and checks the images of both releases, from the source
-it was asked for, and builds with the [tags](#bug-compatibility-selection) of both.
+other test. The job pulls the images of both releases, from the source it was asked
+for, checks the release that each role image reports, and builds with the [tags](#bug-compatibility-selection) of both.
 In it the only accepted skip is that of a network mode.
 
 | Run | Pairs |

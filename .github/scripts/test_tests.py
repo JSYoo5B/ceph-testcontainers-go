@@ -449,7 +449,7 @@ class Running(unittest.TestCase):
     config = 'const ReaperDefaultImage = "' + ryuk + '"\n'
 
     def run_job(self, events, code=0, left="", version="20.2.6", source="pruned", config=config, fail_pull="",
-                release="20.2.6", discovery=False, classify=None, newer=""):
+                release="20.2.6", discovery=False, classify=None, newer="", wrong="none"):
         root = self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         (root / "events").write_text("\n".join(json.dumps(event) for event in events) + "\n")
         (root / "left").write_text(left)
@@ -467,7 +467,8 @@ case "$1 $2" in
   "pull --quiet")
     echo "$3" >> "$FAKE_DIR/pulls"
     case "|$FAIL_PULL|" in *"|$3|"*) exit 1 ;; esac ;;
-  "run --rm") case "$*" in *20.2.6*) echo "ceph version ${NEWER:-%s} (abc) tentacle (stable)" ;;
+  "run --rm") echo "$4 $5" >> "$FAKE_DIR/checks"
+    case "$*" in *"$WRONG"*) echo "ceph version 1.2.3 (abc) tentacle (stable)" ;; *20.2.6*) echo "ceph version ${NEWER:-%s} (abc) tentacle (stable)" ;;
       *) echo "ceph version %s (abc) tentacle (stable)" ;; esac ;;
   "container ls") if [ -e "$FAKE_DIR/args" ]; then cat "$FAKE_DIR/left"; fi ;;
 esac""" % (version, version)}
@@ -477,7 +478,7 @@ esac""" % (version, version)}
         found = {name: tests.Test(name, "internal/integration/x_integration_test.go") for name in ("TestA", "TestB")}
         printed, output, summary = io.StringIO(), root / "out/results.json", root / "summary.md"
         environment = {"PATH": "%s:%s" % (root, os.environ["PATH"]), "CI": "true", "GITHUB_STEP_SUMMARY": str(summary),
-                       "FAKE_DIR": str(root), "FAIL_PULL": fail_pull, "NEWER": newer}
+                       "FAKE_DIR": str(root), "FAIL_PULL": fail_pull, "NEWER": newer, "WRONG": wrong}
         leftovers = tests.leftovers
         with mock.patch.dict(os.environ, environment), contextlib.redirect_stdout(printed), \
                 mock.patch.object(tests.time, "sleep"), \
@@ -781,6 +782,22 @@ if [ "$1" = run ]; then echo "exec format error" >&2; exit 125; fi
             with self.subTest(wrong), self.assertRaisesRegex(SystemExit, "does not hold Ceph"):
                 self.run_job([], **{**self.PAIR, **wrong})
             self.assertFalse((self.root / "args").exists())
+
+    def test_every_role_image_is_checked_with_a_program_it_has(self):
+        for source, checks in (("pruned", 12), ("upstream", 2)):
+            with self.subTest(source):
+                self.run_job([self.event("pass", name, Elapsed=1) for name in ("TestA", "TestB")], source=source, **self.PAIR)
+                checked = (self.root / "checks").read_text().splitlines()
+                self.assertEqual(len(checked), checks)
+                images = {image for release in ("19.2.8", "20.2.6") for image in tests.image_environment(release, source).values()}
+                self.assertEqual({line.split()[1] for line in checked}, images)
+        for role, program in tests.ROLES.items():
+            for release in ("19.2.8", "20.2.6"):
+                image = tests.REGISTRY + role + ":official-" + release
+                with self.subTest(image), self.assertRaisesRegex(SystemExit, "%s does not hold Ceph %s" % (image, release)):
+                    self.run_job([], wrong=image, **self.PAIR)
+                self.assertFalse((self.root / "args").exists())
+                self.assertEqual((self.root / "checks").read_text().splitlines()[-1], program + " " + image)
 
     def test_the_second_release_that_cannot_be_pulled_stops_the_job(self):
         image = tests.REGISTRY + "rgw:official-20.2.6"

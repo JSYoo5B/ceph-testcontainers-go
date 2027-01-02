@@ -63,7 +63,9 @@ EXTERNAL_IMAGES = INTEGRATION + "/harness/external_images.go"
 # Supported releases. Pull requests to develop use the first one. Any other
 # published patch can be named too; published_releases() asks the registry.
 RELEASES = ("20.2.6", "21.2.2", "19.2.8")
-ROLES = ("essential", "client", "cephfs", "rbd-aux", "rgw", "mgr-modules")
+# The role images, each with a program in it that reports its Ceph release.
+ROLES = {"essential": "ceph", "client": "ceph", "cephfs": "ceph-mds", "rbd-aux": "rbd-mirror",
+         "rgw": "radosgw", "mgr-modules": "ceph-mgr"}
 REGISTRY = "ghcr.io/jsyoo5b/ceph-testcontainers-"
 # Releases that need a bug compatibility build (docs/guides/bug-compatibility.md).
 # Only published patches. The Quincy source tag 17.2.9 has no official
@@ -507,13 +509,23 @@ def pull_all(images):
         raise PreparationError("; ".join(dict.fromkeys(problems)))
 
 
-def check_release(image, release):
-    """The image under the tag holds that release."""
-    command = ["docker", "run", "--rm", "--entrypoint", "ceph", image, "--version"]
+def check_releases(release, source):
+    """Every role image of the job holds the release of its tag. One image of
+    several roles is checked once."""
+    programs = {}
+    for each in release.split("+"):
+        for program, image in zip(ROLES.values(), image_environment(each, source).values()):
+            programs.setdefault(image, (program, each))
+    for image, (program, each) in programs.items():
+        check_release(image, program, each)
+
+
+def check_release(image, program, release):
+    command = ["docker", "run", "--rm", "--entrypoint", program, image, "--version"]
     version = preparation_command("Ceph release check", command, check=True, stdout=subprocess.PIPE, text=True).stdout.strip()
     print(image, "is", version, flush=True)
     if version.split()[2:3] != [release]:
-        raise PreparationError("the image does not hold Ceph " + release)
+        raise PreparationError("%s does not hold Ceph %s" % (image, release))
 
 
 def docker_resources():
@@ -610,8 +622,7 @@ def run(entry, tests, output=None):
         print("Preparing Ryuk:", ryuk, flush=True)
         pull_all(list(dict.fromkeys([ryuk, *sorted(set(images.values())), *helper_images(),
                                      *external_images(names, release)])))
-        for variable, each in zip(("CEPH_TEST_ESSENTIAL_IMAGE", "CEPH_TEST_OTHER_ESSENTIAL_IMAGE"), release.split("+")):
-            check_release(images[variable], each)
+        check_releases(release, entry["source"])
     except PreparationError as error:
         reason = str(error)
         problem = "Image preparation failed, go test did not run: " + reason
