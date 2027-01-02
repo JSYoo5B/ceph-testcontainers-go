@@ -7,7 +7,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 )
 
-func TestHostNetworkRBDMirrorDaemonTopology(t *testing.T) {
+func TestHostNetworkMultiClusterRBDMirrorDaemonTopology(t *testing.T) {
 	testgate.Docker(t)
 	testMultiClusterRBDMirrorDaemonTopology(t, ceph.WithHostNetwork())
 }

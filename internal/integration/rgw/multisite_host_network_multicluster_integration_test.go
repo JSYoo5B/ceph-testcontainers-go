@@ -7,7 +7,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 )
 
-func TestHostNetworkRGWMultisite(t *testing.T) {
+func TestHostNetworkMultiClusterRGWMultisite(t *testing.T) {
 	testgate.Docker(t)
 	testMultiClusterRGWMultisite(t, ceph.WithHostNetwork())
 }

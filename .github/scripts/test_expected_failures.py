@@ -9,7 +9,7 @@ import unittest
 import expected_failures as expected
 import tests
 
-HOST, BRIDGE = "TestHostNetworkRGWZonegroupsAndRemovalTopology", "TestMultiClusterRGWZonegroupsAndRemovalTopology"
+HOST, BRIDGE = "TestHostNetworkMultiClusterRGWZonegroupsAndRemovalTopology", "TestMultiClusterRGWZonegroupsAndRemovalTopology"
 STEP = "    zonegroups-removal_integration_test.go:11: "
 CLEANUP = "    zonegroups_topology_integration_helpers_test.go:%d: "
 REFUSED = (STEP + 'S3 PUT /tc-zonegroup-eu returned 503, want 200: <?xml version="1.0" encoding="UTF-8"?><Error><Code>'

@@ -7,7 +7,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 )
 
-func TestHostNetworkCephFSSnapshotMirrorAndBackup(t *testing.T) {
+func TestHostNetworkMultiClusterCephFSSnapshotMirrorAndBackup(t *testing.T) {
 	testgate.Docker(t)
 	runMultiClusterCephFSSnapshotMirrorAndBackup(t, ceph.WithHostNetwork())
 }

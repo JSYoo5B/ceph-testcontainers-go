@@ -96,14 +96,14 @@ func rbdExportSHA256(ctx context.Context, client testcontainers.Container, image
 	return sum, nil
 }
 
-// TestRBDMirrorBandwidthCatchUp limits one path of an RBD snapshot mirror to
+// TestMultiClusterRBDMirrorBandwidthCatchUp limits one path of an RBD snapshot mirror to
 // a low bandwidth: the source OSD's packets to the destination's rbd-mirror
 // daemon. While the source client rewrites the whole image and creates a
 // mirror snapshot through the same OSD at full speed, the daemon's native
 // status shows the snapshot syncing slowly but steadily, and the destination
 // still holds other bytes. After the limit is restored the destination
 // catches up to exactly the source's bytes.
-func TestRBDMirrorBandwidthCatchUp(t *testing.T) {
+func TestMultiClusterRBDMirrorBandwidthCatchUp(t *testing.T) {
 	testgate.Docker(t)
 	for _, mode := range harness.NetworkModes(t, "bridge") {
 		t.Run(mode.Name, testRBDMirrorBandwidthCatchUp)

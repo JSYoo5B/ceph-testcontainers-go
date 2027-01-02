@@ -26,7 +26,7 @@ import (
 // Default permits native negotiation; it is not a CRC-only cluster. These
 // cases verify compatibility with secure-only in both replication directions.
 // Each case owns a fresh pair and runs sequentially within the Docker budget.
-func TestRBDMessengerSecureDefaultMix(t *testing.T) {
+func TestMultiClusterRBDMessengerSecureDefaultMix(t *testing.T) {
 	testgate.Docker(t)
 	for _, secureSource := range []bool{true, false} {
 		t.Run(mixedMessengerDirection(secureSource), func(t *testing.T) {
@@ -106,7 +106,7 @@ func TestRBDMessengerSecureDefaultMix(t *testing.T) {
 	}
 }
 
-func TestCephFSMessengerSecureDefaultMix(t *testing.T) {
+func TestMultiClusterCephFSMessengerSecureDefaultMix(t *testing.T) {
 	testgate.Docker(t)
 	for _, secureSource := range []bool{true, false} {
 		t.Run(mixedMessengerDirection(secureSource), func(t *testing.T) {

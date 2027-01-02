@@ -6,7 +6,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 )
 
-func TestHostNetworkCephFSManagerTopology(t *testing.T) {
+func TestHostNetworkMultiClusterCephFSManagerTopology(t *testing.T) {
 	testgate.Docker(t)
 	testCephFSManagerTopology(t, true)
 }

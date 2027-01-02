@@ -19,7 +19,7 @@ import (
 	"github.com/testcontainers/testcontainers-go/wait"
 )
 
-func TestSiteReplication(t *testing.T) {
+func TestMultiClusterSiteReplication(t *testing.T) {
 	testgate.Docker(t)
 	for _, mode := range harness.NetworkModes(t, "bridge") {
 		t.Run(mode.Name, func(t *testing.T) {
@@ -534,7 +534,7 @@ func TestSiteTermination(t *testing.T) {
 
 // A failed readiness check comes after both bridge enrollments. Removing
 // the partial receiver must leave exactly the setup clients and their routes.
-func TestSitePartialStart(t *testing.T) {
+func TestMultiClusterSitePartialStart(t *testing.T) {
 	testgate.Docker(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Minute)
 	defer cancel()

@@ -20,11 +20,11 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 )
 
-// TestCephFSMirrorDocument starts a mirror from the example file. On the same
+// TestMultiClusterCephFSMirrorDocument starts a mirror from the example file. On the same
 // pair it first checks that Run refuses a missing destination filesystem
 // without a change, and that a failed daemon creation returns an owned partial
 // result.
-func TestCephFSMirrorDocument(t *testing.T) {
+func TestMultiClusterCephFSMirrorDocument(t *testing.T) {
 	testgate.Docker(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Minute)
 	defer cancel()

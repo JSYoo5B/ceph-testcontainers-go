@@ -17,7 +17,7 @@ import (
 
 // This recipe exercises public cluster CLI composition instead of duplicating
 // the client/admin SDK's schedule methods. No manual checkpoint follows writes.
-func TestRBDAutomaticSnapshotSchedule(t *testing.T) {
+func TestMultiClusterRBDAutomaticSnapshotSchedule(t *testing.T) {
 	testgate.Docker(t)
 	for _, mode := range harness.NetworkModes(t, "host", "bridge") {
 		host, name := mode.Host, mode.Name
