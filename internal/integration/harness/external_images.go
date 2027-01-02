@@ -45,7 +45,7 @@ var externalImages = []struct{ image, variable, tests string }{
 	{image: captureImage, variable: "CEPH_TEST_CAPTURE_IMAGE", tests: "TestCapture* TestPreflightHelperImageContracts"},
 	{image: blockio.HelperImage, variable: "CEPH_TEST_BLOCKIO_HELPER_IMAGE", tests: "TestBlockIOMainDeviceRecovery TestBlockIOReleaseAfterFailedAttach TestPreflightBlockIOMatchesOperation TestPreflightHelperImageContracts"},
 	{image: fault.ClockHelperImage, variable: "CEPH_TEST_CLOCK_HELPER_IMAGE", tests: "TestClockOffsetMonitors TestPreflightHelperImageContracts"},
-	{image: BusyboxImage, tests: "TestCapture* TestRecoverableBridge* TestNativeCommands"},
+	{image: BusyboxImage, tests: "TestCapture* TestRecoverableBridge* TestNativeCommands TestRollingUpgradeResumesAfterInterruptions"},
 	{image: BusyboxImage, tests: "TestPreflightBlockIOMatchesOperation TestPreflightKernelClientsMatchRegistration"},
 	{image: BusyboxImage, tests: "TestKernelClientOwnerLoss TestKernelClientDiagnostics TestHostNetworkKernelClientDiagnostics"},
 	{image: BusyboxImage, tests: "TestKRBDFilesystem* TestKRBDFixture TestKRBDDeviceReuse TestKRBDFencedWriterHandover TestKRBDHelperNetwork TestKRBDLiveGrowth TestKRBDNamespace TestHostNetworkKRBD*"},

@@ -15,9 +15,8 @@ import (
 // resumed forward to the end. Two kinds of stop are exercised:
 //
 //   - A step that fails half-done: the next container of a MON, and of an OSD,
-//     is started from an image that has no ceph-mon or ceph-osd (the Tentacle
-//     client role image). The old container is already gone, so the daemon is
-//     down with its store retained. The cluster keeps serving in the mixed
+//     is started from an image that has no ceph-mon or ceph-osd. The old
+//     container is already gone, so the daemon is down with its store retained. The cluster keeps serving in the mixed
 //     state: the MON quorum is the other two, and the OSD's placement groups
 //     have the other two replicas. The step is then resumed from the handle the
 //     failed call returned, on the Tentacle image, and the store must be the
@@ -38,8 +37,9 @@ func TestRollingUpgradeResumesAfterInterruptions(t *testing.T) {
 func interruptedUpgrade(t *testing.T, from, to harness.PairRelease, host bool) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Minute)
 	defer cancel()
-	// The client role image has neither ceph-mon nor ceph-osd.
-	toClient := to.Images.Client
+	// No daemon can start from this image. A role image is no choice here: the
+	// roles of an upstream run share one image, which has every daemon.
+	withoutCeph := harness.BusyboxImage
 	u := startUpgradeCluster(t, ctx, from, to, host, nil)
 	cluster := u.cluster
 	defer func() {
@@ -76,7 +76,7 @@ func interruptedUpgrade(t *testing.T, from, to harness.PairRelease, host bool) {
 	u.step(t, ctx, "mon-c-restarted-on-squid", u.layout([2]int{2, 1}, [2]int{1, 0}, [2]int{3, 0}))
 
 	// The MON phase stops half-done: mon.b's next container cannot run a MON.
-	failed, err := mon["b"].Replace(ctx, ceph.DaemonOptions{}.WithImage(toClient))
+	failed, err := mon["b"].Replace(ctx, ceph.DaemonOptions{}.WithImage(withoutCeph))
 	if err == nil {
 		t.Fatal("mon.b started from an image without ceph-mon")
 	}
@@ -117,7 +117,7 @@ func interruptedUpgrade(t *testing.T, from, to harness.PairRelease, host bool) {
 	if err != nil {
 		t.Fatal("detach osd.1:", err)
 	}
-	broken, err := detached.Reopen(ctx, ceph.OSDOptions{}.WithImage(toClient))
+	broken, err := detached.Reopen(ctx, ceph.OSDOptions{}.WithImage(withoutCeph))
 	if err == nil {
 		t.Fatal("osd.1 started from an image without ceph-osd")
 	}
