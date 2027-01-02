@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"os"
 	"strings"
 	"testing"
 )
@@ -13,12 +12,8 @@ import (
 // and UUIDs are replaced with documentation addresses and fixture IDs.
 func observationReply(t *testing.T, name string) string {
 	t.Helper()
-	data, err := os.ReadFile("testdata/observations/20.2.5/" + name + ".json")
-	if err != nil {
-		t.Fatal(err)
-	}
 	var buf bytes.Buffer
-	if err := json.Compact(&buf, data); err != nil {
+	if err := json.Compact(&buf, capturedReport(t, "20.2.5", name)); err != nil {
 		t.Fatal(err)
 	}
 	return buf.String()

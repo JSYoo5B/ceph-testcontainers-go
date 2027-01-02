@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -18,10 +19,8 @@ func osdDumpFor(entries ...string) string {
 }
 
 func osdEntry(id, uuid string, up, in int) string {
-	return `{"osd":` + id + `,"uuid":"` + uuid + `","up":` + itoa(up) + `,"in":` + itoa(in) + `,"weight":1}`
+	return `{"osd":` + id + `,"uuid":"` + uuid + `","up":` + strconv.Itoa(up) + `,"in":` + strconv.Itoa(in) + `,"weight":1}`
 }
-
-func itoa(v int) string { return string(rune('0' + v)) }
 
 // ownedOSDStatesFrom runs the part of Observer.OSDStates that needs no
 // cluster: the one osd dump that ownedOSDSample reads, with its error

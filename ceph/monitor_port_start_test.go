@@ -27,14 +27,14 @@ func TestStartMonitorRetryingPortsRetriesOnlyALostPortRace(t *testing.T) {
 		ctr          func() *hostNetworkFixtureContainer
 		discardErr   error
 		wantAttempts int
-		wantKept     bool
+		wantDiscards int
 		wantDiscard  error
 	}{
-		"race retried to the limit": {host: true, retry: true, ctr: conflicted, wantAttempts: hostPortAttempts, wantKept: true},
-		"bridge runs once":          {host: false, retry: true, ctr: conflicted, wantAttempts: 1, wantKept: true},
-		"unmarked failure":          {host: true, retry: false, ctr: conflicted, wantAttempts: 1, wantKept: true},
-		"no port conflict":          {host: true, retry: true, ctr: func() *hostNetworkFixtureContainer { return other }, wantAttempts: 1, wantKept: true},
-		"failed discard":            {host: true, retry: true, ctr: conflicted, discardErr: discardErr, wantAttempts: 1, wantKept: true, wantDiscard: discardErr},
+		"race retried to the limit": {host: true, retry: true, ctr: conflicted, wantAttempts: hostPortAttempts, wantDiscards: hostPortAttempts - 1},
+		"bridge runs once":          {host: false, retry: true, ctr: conflicted, wantAttempts: 1},
+		"unmarked failure":          {host: true, retry: false, ctr: conflicted, wantAttempts: 1},
+		"no port conflict":          {host: true, retry: true, ctr: func() *hostNetworkFixtureContainer { return other }, wantAttempts: 1},
+		"failed discard":            {host: true, retry: true, ctr: conflicted, discardErr: discardErr, wantAttempts: 1, wantDiscards: 1, wantDiscard: discardErr},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := &Container{}
@@ -64,10 +64,10 @@ func TestStartMonitorRetryingPortsRetriesOnlyALostPortRace(t *testing.T) {
 			if test.wantDiscard != nil && !errors.Is(err, test.wantDiscard) {
 				t.Fatalf("err = %v, want the discard failure joined", err)
 			}
-			if want := attempts - 1; test.wantDiscard == nil && discards != want {
-				t.Fatalf("discards = %d, want %d", discards, want)
+			if discards != test.wantDiscards {
+				t.Fatalf("discards = %d, want %d", discards, test.wantDiscards)
 			}
-			if test.wantKept && ctr != last {
+			if ctr != last {
 				t.Fatalf("returned %v, want the last attempt's container", ctr)
 			}
 		})
