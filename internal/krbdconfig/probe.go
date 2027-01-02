@@ -53,11 +53,8 @@ func FormatterProbe(kind, mode string) string {
 		checks = append(checks, "command -v "+tool)
 	}
 	if kind == "xfs" {
-		conv := "sparse"
-		if mode != "" {
-			conv = "sparse,notrunc,fsync"
-		}
-		checks = append(checks, "dd if=/dev/null of=/dev/null bs=1M conv="+conv)
+		// GNU dd alone knows sparse. fsync fails on /dev/null, so it stays out.
+		checks = append(checks, "dd if=/dev/null of=/dev/null bs=1M conv=sparse")
 	}
 	if mode != "" {
 		checks = append(checks, "fs-format --help | grep -qw -e '"+mode+"'")
