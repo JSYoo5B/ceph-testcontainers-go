@@ -1,6 +1,9 @@
 package clusterutil
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestParseDaemonVersion(t *testing.T) {
 	for name, test := range map[string]struct {
@@ -42,5 +45,22 @@ func TestParseDaemonVersion(t *testing.T) {
 				t.Fatalf("accepted %q as %q", in, got)
 			}
 		})
+	}
+}
+
+func TestValidateImageReference(t *testing.T) {
+	for _, image := range []string{
+		"quay.io/ceph/ceph:v20.2.4",
+		"localhost:5000/ceph",
+		"ceph@sha256:" + strings.Repeat("a", 64),
+	} {
+		if err := ValidateImageReference(image); err != nil {
+			t.Errorf("%q refused: %v", image, err)
+		}
+	}
+	for _, image := range []string{"", " ", "ceph ceph", " ceph", "ceph\n", "ceph\tceph", "ceph\x00", "ceph\u00a0"} {
+		if err := ValidateImageReference(image); err == nil {
+			t.Errorf("%q accepted", image)
+		}
 	}
 }
