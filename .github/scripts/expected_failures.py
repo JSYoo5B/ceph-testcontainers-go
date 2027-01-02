@@ -15,11 +15,13 @@ A failure matches an entry only if all of this holds:
 
 A test that runs each network mode as a subtest is judged once per mode, on the
 output of that subtest. Its failure is the known one only if that explains every
-mode that failed and the test logged nothing outside these subtests.
+mode that failed and the test logged nothing outside these subtests. A mode that
+the entry does not name has no known failure, so it must pass.
 
 Anything else stays a failure: a test that did not finish, a leftover container
 and a cleanup error included. When an entry no longer applies, its tests pass
-and the job summary says so. Remove the entry then.
+and the job summary says so. Remove the entry then. A pass says nothing about an
+intermittent failure, so the summary does not report it.
 """
 import re
 
@@ -27,6 +29,9 @@ ISSUES = "https://github.com/JSYoo5B/ceph-testcontainers-go/issues/"
 
 # A line of t.Log, t.Error or t.Fatal, of a subtest too.
 LOGGED = re.compile(r"^ {4,}[\w.-]+\.go:\d+: (.*)", re.MULTILINE)
+
+# The network modes of a test that runs each one as a subtest.
+NETWORKS = ("bridge", "host")
 
 # The classes of a mode that keep the test a failure.
 UNEXPLAINED = {"other failure", "no result"}
@@ -91,11 +96,58 @@ KAFKA_OUTAGE = {
     ),
 }
 
+# The gateway crash after the broker restarted and the queued event arrived. Only the gateway may have
+# exited, and its backtrace must have the two frames of the recorded crashes: libc, then an address
+# whose low 32 bits are zero.
+QUEUE_PROBE = (r"kafka-persistent: expected 0 queue entries, last count unavailable: [^\n]*"
+               r"the container is not running, or is paused$")
+GATEWAY_REFUSED = r'Post "http://[^"/]+/": dial tcp \S+: connect: connection refused$'
+KAFKA_RESTART_CRASH = {
+    "tests": {"TestRGWBrokerNotifications": ("bridge",)},
+    "intermittent": True,
+    "reason": "the gateway sometimes exits with a segmentation fault in a messenger thread after Kafka restarts, "
+              "and the cause is not confirmed",
+    "unverified": "the empty queue and the direct delivery after Kafka restarts, and the RabbitMQ transport refusal, "
+                  "which the test checks after this step",
+    "evidence": (
+        r"=== RUN   \S+/kafka\n",
+        # The same container started, stopped and started again around the two writes.
+        r"Container started: ([0-9a-f]+)\n(?:(?!--- ).)*?Container stopped: \1\n"
+        r"(?:(?!--- |Container started: ).)*?_test\.go:\d+: kafka-direct: PUT during the outage took "
+        r"(?:(?!--- |Container started: ).)*?_test\.go:\d+: kafka-persistent: PUT during the outage took "
+        r"(?:(?!--- |Container started: ).)*?Container started: \1\n"
+        r"(?:(?!--- |Container started: ).)*?_test\.go:\d+: " + QUEUE_PROBE,
+        r"^ *--- FAIL: \S+/kafka \(",
+        r"=== RUN   \S+/rabbit\n",
+        r"_test\.go:\d+: " + GATEWAY_REFUSED,
+        r"^ *--- FAIL: \S+/rabbit \((?:(?!state: status=exited).)*"
+        r"container ([0-9a-f]+) state: status=exited exit=1 oom=false [^\n]*\n"
+        r"[^\n]*: container \1 log excerpt:\n(?:(?!state: status=).)*?"
+        r"\*\*\* Caught signal \(Segmentation fault\) \*\*\n"
+        r" *in thread [0-9a-f]+ thread_name:msgr-worker-\d+\n\s*"
+        r"ceph version [^\n]*\n"
+        r" *1: /lib64/libc\.so\.6\(\+0x[0-9a-f]+\) \[0x[0-9a-f]+\]\n"
+        r" *2: \[0x[0-9a-f]+0{8}\]\n *NOTE: "
+        r"(?:(?!state: status=exited).)*\Z",
+    ),
+    "logged": (
+        r"kafka-(direct|persistent): PUT during the outage took ",
+        QUEUE_PROBE,
+        r'capability "[^"]+" supported=false by the release row of Ceph ',
+        GATEWAY_REFUSED,
+        r"container [0-9a-f]+ state: status=running ",
+        r"container [0-9a-f]+ state: status=exited exit=1 oom=false ",
+        r"container [0-9a-f]+ log excerpt:",
+    ),
+}
+
 # The value of a test is its network mode, or a tuple if it runs each mode as a subtest of that name.
+# The tuple names the modes with the known failure.
 EXPECTED = [
     {**FORWARDED_BUCKET, "issue": 1297, "releases": ("19.2.0",)},
     {**FORWARDED_BUCKET, "issue": 1660, "releases": ("17.2.8", "18.2.8")},
     {**KAFKA_OUTAGE, "issue": 2030, "releases": ("17.2.2", "17.2.3")},
+    {**KAFKA_RESTART_CRASH, "issue": 2081, "releases": ("17.2.8",)},
 ]
 
 
@@ -143,19 +195,22 @@ def classify(name, record, release, network):
     entry = entry_for(name, release, network)
     if entry is None or record["result"] not in ("pass", "fail"):
         return []
-    modes, output = selected(entry["tests"][name], network), "".join(record["output"])
+    known, output = selected(entry["tests"][name], network), "".join(record["output"])
     if isinstance(entry["tests"][name], str):
-        parts, outside = {modes[0]: (record["result"], output)}, ""
+        modes, parts, outside = known, {known[0]: (record["result"], output)}, ""
     else:
+        modes = selected(NETWORKS, network)
         parts, outside = split(name, modes, output)
     clean = "panic: " not in outside and not LOGGED.search(outside)
     found = []
     for mode in modes:
         result, text = parts.get(mode, ("missing", ""))
+        if result == "pass" and (mode not in known or entry.get("intermittent")):
+            continue
         if result == "pass":
             kind = "unexpected pass"
         elif result == "fail":
-            kind = "expected failure" if clean and shows(entry, text) else "other failure"
+            kind = "expected failure" if mode in known and clean and shows(entry, text) else "other failure"
         elif result == "missing":
             kind = "no result"
         else:
