@@ -71,17 +71,17 @@ out), and mark it in again.
 A frozen OSD keeps its sockets open, so its peers see silence instead of a closed
 connection. Holding `nodown` keeps it up, so clients keep sending to it.
 
-1. Choose the role of the OSD to freeze. A frozen primary reports nothing itself.
-   A primary that waits for a frozen replica reports `SLOW_OPS`. Read the roles with
-   `ceph osd map` or set the primary with
-   [`Pool.OverridePGPrimary`](#aim-a-fault-at-the-osd-that-serves-a-pg).
-2. Hold `nodown` and pause the OSD as in
+1. Choose the secondary OSD of the PG that serves the SUT's object. The `app` pool has
+   one PG, so this is the OSD of `acting` in `ceph osd map app OBJECT --format json` that
+   is not the `acting_primary`. The primary stays alive, waits for the frozen secondary
+   and reports `SLOW_OPS`.
+2. Hold `nodown` and pause that OSD as in
    [Freezing a container](../guides/fault-injection.md#freezing-a-container). That
    section also explains what happens without `nodown`, and the timeouts of each kind
    of daemon. Register `hold.Restore` and `pause.Resume` with `restoreOnCleanup`.
 3. Let the SUT write to `app` with `rados_osd_op_timeout` set in its client. Check
    that its operations fail with ETIMEDOUT (errno 110) after that time.
-4. Check that the cluster noticed the same condition, then end it:
+4. Check that the primary reports the blocked write, then resume the OSD:
 
 ```go
 // pause is the handle of step 2. osd_op_complaint_time is 30 seconds by default.
@@ -92,6 +92,10 @@ if err := pause.Resume(ctx); err != nil {
 	t.Fatal(err)
 }
 ```
+
+To test a frozen primary, pause the `acting_primary` instead. The client times out in
+the same way. Skip the wait for `SLOW_OPS`, because the frozen OSD cannot report it and
+no other OSD has the write, and call `pause.Resume` after step 3.
 
 ## Slow an OSD without silencing it
 

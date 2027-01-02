@@ -105,7 +105,8 @@ if pause != nil {
 if err != nil {
 	t.Fatal(err)
 }
-// Client operations hit rados_osd_op_timeout; HealthDetails reports SLOW_OPS.
+// Client operations hit rados_osd_op_timeout. HealthDetails reports SLOW_OPS when a
+// live primary waits for osds[1], not when osds[1] is the primary itself.
 ```
 
 The control container and an already paused container are refused, and a
