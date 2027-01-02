@@ -1,6 +1,8 @@
 // Package clusterutil holds small helpers that the cluster implementation and
-// the service packages share: context-bounded locking, polling, operation
-// errors and keyring parsing. It depends on neither of them.
+// the service packages share: context-bounded locks, polling, operation
+// errors without native output, keyring parsing, readiness waits, checks of
+// image references and daemon versions, bounded reads, files to copy into a
+// container and the owner label. It depends on neither of them.
 package clusterutil
 
 import (
@@ -9,6 +11,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/hookreg"
 	"github.com/testcontainers/testcontainers-go"
 )
 
@@ -65,8 +68,15 @@ func OperationError(ctx context.Context, operation string, native error) error {
 }
 
 // Quiet returns visible, keeping the classification of native without its
-// output; package ceph sets it.
-var Quiet = func(visible, native error) error { return visible }
+// output. Package ceph registers the function that does so in
+// internal/hookreg. Without package ceph in the binary it returns visible
+// unchanged, and the error then has no category.
+func Quiet(visible, native error) error {
+	if hookreg.Quiet == nil {
+		return visible
+	}
+	return hookreg.Quiet(visible, native)
+}
 
 // TextFile returns data as a file to copy into a container.
 func TextFile(path string, data []byte, mode int64) testcontainers.ContainerFile {

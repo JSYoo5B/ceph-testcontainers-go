@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/internal/evidence"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/hookreg"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 	"github.com/testcontainers/testcontainers-go"
@@ -21,7 +20,7 @@ type serviceHooks struct{}
 
 func init() {
 	hookreg.Service = serviceHooks{}
-	clusterutil.Quiet = quiet
+	hookreg.Quiet = quiet
 }
 
 // AdminSocket runs in the daemon container selected by target under the cluster lock.
