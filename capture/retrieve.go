@@ -11,8 +11,8 @@ import (
 	"regexp"
 	"strconv"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/capture/internal/pcapfile"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/nshelper"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/pcapfile"
 	"github.com/containerd/errdefs"
 )
 
