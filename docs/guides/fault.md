@@ -73,7 +73,13 @@ slow, err := fault.ApplyNetworkProfile(ctx, cluster, osds[0], fault.NetworkProfi
 	Delay:       200 * time.Millisecond,
 })
 if slow != nil {
-	defer slow.Restore(context.Background())
+	t.Cleanup(func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		if err := slow.Restore(cleanupCtx); err != nil {
+			t.Errorf("restore network profile: %v", err)
+		}
+	})
 }
 if err != nil {
 	t.Fatal(err)

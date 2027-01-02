@@ -36,7 +36,13 @@ mapping, err := krbd.Run(ctx, facts.Images.Client, krbd.WithConfig(krbd.Config{
 	Cluster: cluster, Client: identity, Pool: "krbd", Image: "volume",
 }))
 if mapping != nil {
-	t.Cleanup(func() { _ = mapping.Terminate(context.Background()) })
+	t.Cleanup(func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		if err := mapping.Terminate(cleanupCtx); err != nil {
+			t.Errorf("release the mapping: %v", err)
+		}
+	})
 }
 if err != nil {
 	t.Fatal(err)
@@ -215,7 +221,13 @@ volume, err := krbd.Run(ctx, facts.Images.Client, krbd.WithConfig(krbd.Config{
 	Filesystem: krbd.Ext4{SizeMiB: 256, FormatImage: "ghcr.io/jsyoo5b/ceph-testcontainers-fs:v1", UID: 1000, GID: 1000, Mode: 0o750},
 }))
 if volume != nil {
-	t.Cleanup(func() { _ = volume.Terminate(context.Background()) })
+	t.Cleanup(func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		if err := volume.Terminate(cleanupCtx); err != nil {
+			t.Errorf("release the volume: %v", err)
+		}
+	})
 }
 if err != nil {
 	t.Fatal(err)
@@ -273,7 +285,13 @@ volume, err := krbd.Run(ctx, facts.Images.Client, krbd.WithConfig(krbd.Config{
 	FormatterStalled: stalled,
 }))
 if volume != nil {
-	t.Cleanup(func() { _ = volume.Terminate(context.Background()) })
+	t.Cleanup(func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		if err := volume.Terminate(cleanupCtx); err != nil {
+			t.Errorf("release the volume: %v", err)
+		}
+	})
 }
 if !errors.Is(err, context.Canceled) {
 	t.Fatal(err)
