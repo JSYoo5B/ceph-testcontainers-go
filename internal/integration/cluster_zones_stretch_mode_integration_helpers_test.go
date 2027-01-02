@@ -35,23 +35,66 @@ func newStretchCluster(t *testing.T, network ceph.NetworkConfig) *ceph.Container
 
 func testStretchModeSiteOutage(t *testing.T) {
 	t.Run("selective-split", testStretchSplit)
-	t.Run("whole-site", func(t *testing.T) { testStretchOutages(t, false) })
+	t.Run("whole-site", testStretchWholeSite)
 }
 
-func testStretchModeTopologyChanges(t *testing.T) {
-	testStretchOutages(t, true)
-}
-
-func testStretchOutages(t *testing.T, changes bool) {
+// testStretchWholeSite loses each data site once, by isolation and by crash.
+func testStretchWholeSite(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Minute)
 	defer cancel()
+	cluster, obs := startStretchMode(t, ctx)
+	f := createStretchPool(t, ctx, cluster, obs)
+	isolateA, crashB := stretchSites(t, ctx, cluster)
+	for _, site := range []stretchSite{isolateA, crashB} {
+		t.Run("zone "+site.zone, func(t *testing.T) {
+			lease := f.lose(t, ctx, site)
+			f.restore(t, ctx, site, lease)
+		})
+	}
+}
+
+// testStretchModeTopologyChanges changes the MONs, OSDs and pools of a cluster
+// in stretch mode. Each step starts from the topology that the last one left.
+func testStretchModeTopologyChanges(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Minute)
+	defer cancel()
+	cluster, obs := startStretchMode(t, ctx)
+	changeStretchMonitors(t, ctx, cluster, obs)
+	changeStretchOSDs(t, ctx, cluster, obs)
+	f := createStretchPool(t, ctx, cluster, obs)
+	if harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityMONRankRemoval) {
+		site, _ := stretchSites(t, ctx, cluster)
+		lease := f.lose(t, ctx, site)
+		refuseDegradedStretchPool(t, ctx, cluster)
+		f.restore(t, ctx, site, lease)
+	} else {
+		t.Log("site outage left out: after the removal of mon.a, the MON elections of this release may not end when a site returns")
+	}
+	f.removePool(t, ctx)
+}
+
+func startStretchMode(t *testing.T, ctx context.Context) (*ceph.Container, *ceph.Observer) {
+	t.Helper()
 	cluster := newStretchCluster(t, ceph.NetworkConfig{})
 	obs := harness.ObserveCluster(cluster)
 	checkStretchState(t, ctx, obs, false, false)
-	if changes {
-		changeStretchMonitors(t, ctx, cluster, obs)
-		changeStretchOSDs(t, ctx, cluster, obs)
-	}
+	return cluster, obs
+}
+
+// stretchFixture is a healthy cluster in stretch mode with the pool "objects".
+type stretchFixture struct {
+	cluster *ceph.Container
+	obs     *ceph.Observer
+	pool    *ceph.Pool
+	// pools are all pools, which use the CRUSH rule.
+	pools []*ceph.Pool
+	rule  int
+}
+
+// createStretchPool adds the pool "objects", checks that every pool follows
+// stretch mode and that conflicting pools are refused without a trace.
+func createStretchPool(t *testing.T, ctx context.Context, cluster *ceph.Container, obs *ceph.Observer) *stretchFixture {
+	t.Helper()
 	pool, err := cluster.CreatePool(ctx, ceph.PoolConfig{Name: "objects", Application: "rados"})
 	if err != nil {
 		t.Fatal(err)
@@ -87,85 +130,107 @@ func testStretchOutages(t *testing.T, changes bool) {
 			t.Fatalf("unexpected pool %s", p.Name)
 		}
 	}
+	return &stretchFixture{cluster: cluster, obs: obs, pool: pool, pools: after, rule: rule}
+}
+
+// stretchSite is a data site to lose and the clients of both sites.
+type stretchSite struct {
+	zone               string
+	lose               func(context.Context, *ceph.Container, string) (*fault.ZoneLease, error)
+	survivor, restored testcontainers.Container
+}
+
+// stretchSites returns the isolation of site a and the crash of site b.
+func stretchSites(t *testing.T, ctx context.Context, cluster *ceph.Container) (isolateA, crashB stretchSite) {
+	t.Helper()
 	a, b := harness.RegionalClient(t, ctx, cluster, "a"), harness.RegionalClient(t, ctx, cluster, "b")
-	sites := []struct {
-		zone               string
-		lose               func(context.Context, *ceph.Container, string) (*fault.ZoneLease, error)
-		survivor, restored testcontainers.Container
-	}{{"a", fault.IsolateZone, b, a}, {"b", fault.CrashZone, a, b}}
-	if changes {
-		sites = sites[:1]
-		if !harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityMONRankRemoval) {
-			t.Log("site outage left out: after the removal of mon.a, the MON elections of this release may not end when a site returns")
-			sites = nil
+	return stretchSite{"a", fault.IsolateZone, b, a}, stretchSite{"b", fault.CrashZone, a, b}
+}
+
+// objects are written before and during the outage of the site.
+func (s stretchSite) objects() (before, during string) {
+	return "before-" + s.zone, "during-" + s.zone
+}
+
+func (s stretchSite) put(t *testing.T, ctx context.Context, name string) {
+	t.Helper()
+	harness.ExecOutput(t, ctx, s.survivor, "sh", "-ec", `printf '%s' "$1" | rados -p objects put "$1" -`, "sh", name)
+}
+
+// lose takes the site away and checks that the surviving site keeps serving
+// writes in degraded stretch mode.
+func (f *stretchFixture) lose(t *testing.T, ctx context.Context, site stretchSite) *fault.ZoneLease {
+	t.Helper()
+	before, during := site.objects()
+	site.put(t, ctx, before)
+	lease, err := site.lose(ctx, f.cluster, site.zone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.obs.WaitForStretchDegraded(ctx); err != nil {
+		t.Fatal(err)
+	}
+	checkStretchState(t, ctx, f.obs, true, false)
+	checkStretchPoolState(t, ctx, f.pool, 1)
+	site.put(t, ctx, during)
+	return lease
+}
+
+// restore brings the site back and reads both objects from it.
+func (f *stretchFixture) restore(t *testing.T, ctx context.Context, site stretchSite, lease *fault.ZoneLease) {
+	t.Helper()
+	if err := lease.Restore(ctx); err != nil {
+		t.Fatal(err)
+	}
+	checkStretchState(t, ctx, f.obs, true, true)
+	checkStretchPoolState(t, ctx, f.pool, 1)
+	waitStretchReady(t, ctx, f.obs)
+	checkStretchPoolState(t, ctx, f.pool, 2)
+	before, during := site.objects()
+	for _, name := range []string{before, during} {
+		got := harness.TopologyExecOutput(t, ctx, site.restored, "rados", "-p", f.pool.Name, "get", name, "-")
+		if string(got) != name {
+			t.Fatalf("restored %s read %q for %q", site.zone, got, name)
 		}
 	}
-	for _, site := range sites {
-		before, during := "before-"+site.zone, "during-"+site.zone
-		put := func(name string) {
-			harness.ExecOutput(t, ctx, site.survivor, "sh", "-ec", `printf '%s' "$1" | rados -p objects put "$1" -`, "sh", name)
-		}
-		put(before)
-		lease, err := site.lose(ctx, cluster, site.zone)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := obs.WaitForStretchDegraded(ctx); err != nil {
-			t.Fatal(err)
-		}
-		checkStretchState(t, ctx, obs, true, false)
-		checkStretchPoolState(t, ctx, pool, 1)
-		put(during)
-		if changes {
-			names := stretchInventory(t, ctx, cluster, "osd", "pool", "ls")
-			_, err := cluster.CreatePool(ctx, ceph.PoolConfig{Name: "degraded"})
-			requireStretchRefusal(t, err)
-			if !bytes.Equal(names, stretchInventory(t, ctx, cluster, "osd", "pool", "ls")) {
-				t.Fatal("degraded creation changed pools")
-			}
-		}
-		if err := lease.Restore(ctx); err != nil {
-			t.Fatal(err)
-		}
-		checkStretchState(t, ctx, obs, true, true)
-		checkStretchPoolState(t, ctx, pool, 1)
-		if err := obs.WaitForStretchHealthy(ctx); err != nil {
-			t.Fatal(err)
-		}
-		checkStretchState(t, ctx, obs, false, false)
-		checkStretchPoolState(t, ctx, pool, 2)
-		if err := obs.WaitForClean(ctx); err != nil {
-			t.Fatal(err)
-		}
-		for _, name := range []string{before, during} {
-			got := harness.TopologyExecOutput(t, ctx, site.restored, "rados", "-p", pool.Name, "get", name, "-")
-			if string(got) != name {
-				t.Fatalf("restored %s read %q for %q", site.zone, got, name)
-			}
-		}
-		t.Logf("site %s restored, both objects match", site.zone)
+	t.Logf("site %s restored, both objects match", site.zone)
+}
+
+// refuseDegradedStretchPool checks that a cluster that lost a site refuses a
+// new pool and keeps its pools.
+func refuseDegradedStretchPool(t *testing.T, ctx context.Context, cluster *ceph.Container) {
+	t.Helper()
+	names := stretchInventory(t, ctx, cluster, "osd", "pool", "ls")
+	_, err := cluster.CreatePool(ctx, ceph.PoolConfig{Name: "degraded"})
+	requireStretchRefusal(t, err)
+	if !bytes.Equal(names, stretchInventory(t, ctx, cluster, "osd", "pool", "ls")) {
+		t.Fatal("degraded creation changed pools")
 	}
-	if changes {
-		for _, p := range after {
-			if p.Name == ".mgr" {
-				requireStretchRefusal(t, p.Remove(ctx))
-			}
+}
+
+// removePool removes the pool "objects" and checks that the others and their
+// rule stay. The manager's pool cannot be removed.
+func (f *stretchFixture) removePool(t *testing.T, ctx context.Context) {
+	t.Helper()
+	for _, p := range f.pools {
+		if p.Name == ".mgr" {
+			requireStretchRefusal(t, p.Remove(ctx))
 		}
-		if err := pool.Remove(ctx); err != nil {
-			t.Fatal(err)
-		}
-		waitStretchReady(t, ctx, obs)
-		remaining, err := obs.Pools(ctx)
-		if err != nil || len(remaining) != len(after)-1 {
-			t.Fatalf("remaining pools: %v %v", remaining, err)
-		}
-		for _, p := range remaining {
-			if p.Name == pool.Name || checkStretchPoolState(t, ctx, p, 2) != rule {
-				t.Fatalf("unexpected pool after removal: %s", p.Name)
-			}
-		}
-		stretchInventory(t, ctx, cluster, "osd", "crush", "rule", "dump", "tc-stretch")
 	}
+	if err := f.pool.Remove(ctx); err != nil {
+		t.Fatal(err)
+	}
+	waitStretchReady(t, ctx, f.obs)
+	remaining, err := f.obs.Pools(ctx)
+	if err != nil || len(remaining) != len(f.pools)-1 {
+		t.Fatalf("remaining pools: %v %v", remaining, err)
+	}
+	for _, p := range remaining {
+		if p.Name == f.pool.Name || checkStretchPoolState(t, ctx, p, 2) != f.rule {
+			t.Fatalf("unexpected pool after removal: %s", p.Name)
+		}
+	}
+	stretchInventory(t, ctx, f.cluster, "osd", "crush", "rule", "dump", "tc-stretch")
 }
 
 func waitStretchReady(t *testing.T, ctx context.Context, o *ceph.Observer) {
