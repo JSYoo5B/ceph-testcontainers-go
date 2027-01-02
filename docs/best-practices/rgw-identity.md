@@ -297,23 +297,64 @@ See the Ceph [STS](https://docs.ceph.com/en/tentacle/radosgw/STS/) and
 
 ## Exchange a Keycloak token for an S3 session
 
-[WebIdentity test](../../internal/integration/rgw/user_web_identity_integration_helpers_test.go)
-runs a private Keycloak 26.8.4 realm and a separate AWS SDK process. Use
-development mode and HTTP only on an isolated test network.
+A service can exchange the token of an identity provider for temporary S3
+credentials. Keycloak serves as the provider here. The service runs in its own
+process or container and receives only the token, the role ARN and the S3 endpoint.
+Use Keycloak's development mode and HTTP only on an isolated test network.
 
-1. Set `rgw_sts_key` and `rgw_s3_auth_use_sts=true` with
-   `override.SetConfig` before `rgw.Start`. Keep the STS key private.
-2. Import the realm at startup. Configure a service account and an audience
-   mapper for the registered client. Fix `KC_HOSTNAME` to the origin RGW
-   can reach. On a bridge use the container alias and internal port, even
-   when the test fetches tokens through a mapped port. For host networking
-   use the published loopback address for both. Check the token's `iss`.
-   On Squid 19.2.0 through 19.2.2, publish only the signing key in the realm's JWKS.
+1. Start the cluster, generate an STS key and store `rgw_sts_key` and
+   `rgw_s3_auth_use_sts=true` with `applyConfig`, as in [STS AssumeRole](#sts-assumerole).
+   Then call `rgw.Start`, create a user with `Gateway.CreateUser`, and create a bucket
+   with two objects, `allowed` and `excluded`. Keep the STS key private.
+2. Start Keycloak with a realm that has a service account and an audience mapper for
+   the client that RGW will accept:
+
+```go
+facts, err := ceph.FactsOf(cluster)
+if err != nil {
+	t.Fatal(err)
+}
+secret := rand.Text() // crypto/rand; never log it
+realm := fmt.Sprintf(`{"realm":"test","enabled":true,"clients":[{
+  "clientId":"service","secret":%q,"serviceAccountsEnabled":true,"fullScopeAllowed":false,
+  "protocolMappers":[{"name":"audience","protocol":"openid-connect","protocolMapper":"oidc-audience-mapper",
+    "config":{"included.custom.audience":"service","access.token.claim":"true"}}]}]}`, secret)
+provider, err := testcontainers.Run(ctx, "quay.io/keycloak/keycloak:26.8.4",
+	network.WithNetworkName([]string{"idp"}, facts.NetworkName),
+	testcontainers.WithExposedPorts("8080/tcp"), // for the test, which fetches tokens
+	testcontainers.WithEnv(map[string]string{
+		"KC_HOSTNAME":                 "http://idp:8080", // the origin that RGW reaches
+		"KC_BOOTSTRAP_ADMIN_USERNAME": "admin", "KC_BOOTSTRAP_ADMIN_PASSWORD": secret,
+	}),
+	testcontainers.WithFiles(testcontainers.ContainerFile{
+		Reader: strings.NewReader(realm), FileMode: 0o644,
+		ContainerFilePath: "/opt/keycloak/data/import/test-realm.json",
+	}),
+	testcontainers.WithCmd("start-dev", "--import-realm"),
+	testcontainers.WithWaitStrategy(wait.ForHTTP("/realms/test/.well-known/openid-configuration").
+		WithPort("8080/tcp").WithStartupTimeout(2*time.Minute)),
+)
+testcontainers.CleanupContainer(t, provider)
+if err != nil {
+	t.Fatal(err)
+}
+```
+
+Get a token through the mapped port with a form `POST` to
+`/realms/test/protocol/openid-connect/token`, with `grant_type=client_credentials`,
+`client_id` and `client_secret`. Check that the token's `iss` is
+`http://idp:8080/realms/test`. `KC_HOSTNAME` fixes it, whichever port the test uses.
+For host networking publish the port on the loopback address and use that
+address for both.
+On Squid 19.2.0 through 19.2.2, publish only the signing key in the realm's JWKS. To
+do that, import a `components` entry with one `rsa-generated` key provider whose
+`keyUse` is `SIG`.
+
 3. With the default `rgw_enable_jwks_url_verification=false`, base64 decode the signing key's first `x5c` entry in the JWKS and hash the DER certificate with SHA-1.
    This works over HTTP.
    With verification enabled RGW connects to port 443 and does not split an explicit port from the host name.
    An issuer on another port can yield 403.
-4. Check that `CreateOpenIDConnectProvider` returns 403 for the unprivileged user.
+4. Check that the IAM action `CreateOpenIDConnectProvider` returns 403 for the unprivileged user.
    On Squid 19.2.0 through 19.2.2, RGW checks the broad `roles` capability and granting `oidc-provider=*` alone still gives 403.
    Have the user assume a role limited to `iam:CreateOIDCProvider`, `iam:GetOIDCProvider` and `iam:DeleteOIDCProvider` on the test issuer, then sign provider requests with the session credentials.
    On Reef 18.2.8, Squid from 19.2.3, Tentacle and Umbrella, grant the user `oidc-provider=*` with `Gateway.Admin` (`caps add`) and sign with the user's key.
@@ -324,12 +365,19 @@ development mode and HTTP only on an isolated test network.
    condition. Use the issuer without its scheme followed by `:app_id`
    for the audience or `:sub` for the subject. Grant `s3:GetObject` on
    one object and inspect the trust policy with `role get`.
-6. Pass the token privately to the service. Exchange it with
-   `AssumeRoleWithWebIdentity` and use all three temporary credential
-   fields. Check the object's contents and a refused write. Pair each
-   refusal (wrong subject, unregistered client, damaged signature or
-   expired token) with a successful exchange.
-   Delete the provider before removing the roles and revoking any capability you granted.
+6. Pass the token privately to the service. It exchanges the token with
+   `AssumeRoleWithWebIdentity` and uses all three temporary credential
+   fields. Pair each refusal below with a successful exchange, so that a broken
+   fixture cannot pass for a refusal.
+7. Delete the provider with `DeleteOpenIDConnectProvider` before you remove the roles
+   with `Role.Remove` and revoke any capability that you granted.
+
+| The service presents | Expected result |
+| --- | --- |
+| The token of the registered client | Temporary credentials. They read `allowed`. A read of `excluded` and a write get 403. |
+| A token for a role whose condition names another subject | The exchange gets 403 |
+| A token of a client that the provider registration does not list | The exchange gets 403 |
+| A token with a damaged signature, or an expired one | The exchange gets 403 |
 
 ### Stop the provider and replace its signing key
 
