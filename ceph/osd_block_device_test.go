@@ -121,11 +121,9 @@ func TestOSDLaunchRecipeKeepsHostModeModifierWithABlockDevice(t *testing.T) {
 
 func TestOSDLaunchRecipeRefusesABlockDeviceItCannotUseAndStaysUnchanged(t *testing.T) {
 	for name, setup := range map[string]func(*osdLaunchRecipe){
-		"memstore":        func(r *osdLaunchRecipe) { r.memstore = true },
-		"bounded-storage": func(r *osdLaunchRecipe) { r.storeVolume = "synthetic-bounded" },
-		"memory-storage":  func(r *osdLaunchRecipe) { r.storeVolume = "synthetic-memory" },
-		"volume-storage":  func(r *osdLaunchRecipe) { r.storeVolume = "synthetic-data" },
-		"started":         func(r *osdLaunchRecipe) { r.started.Store(true) },
+		"memstore":     func(r *osdLaunchRecipe) { r.memstore = true },
+		"store volume": func(r *osdLaunchRecipe) { r.storeVolume = "synthetic-store" },
+		"started":      func(r *osdLaunchRecipe) { r.started.Store(true) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := blockDeviceRecipe()
