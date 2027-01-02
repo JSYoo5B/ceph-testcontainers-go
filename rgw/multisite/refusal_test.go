@@ -82,7 +82,7 @@ func TestRGWTopologyRefusalsBeforeChangesAreInvalidRequests(t *testing.T) {
 		}},
 		"RemoveZone name": {"invalid RGW fixture or zone name", func(f *Fixture) error { return f.RemoveZone(t.Context(), "b\n") }},
 	} {
-		f, cli, _, _, _ := rgwRemovalFixture()
+		f, cli, _, _, _ := rgwRemovalFixture(t)
 		f.realm.system = func() (string, string) { return "access", "secret" }
 		err := refuse.run(f)
 		if !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), refuse.want) || len(cli.calls) != 0 {

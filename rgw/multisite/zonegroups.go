@@ -294,12 +294,8 @@ func (f *Fixture) detachZone(ctx context.Context, master, state *rgwZoneState) e
 func (removal *rgwZoneRemoval) removeResources(ctx context.Context) error {
 	state := removal.state
 	if !removal.gatewayRemoved {
-		if state.cluster != nil {
-			if err := state.Gateway.Remove(ctx); err != nil {
-				return fmt.Errorf("remove detached RGW gateway: %w", err)
-			}
-		} else if err := multicluster.IgnoreMissing(state.Gateway.Terminate(ctx)); err != nil {
-			return err
+		if err := state.Gateway.Remove(ctx); err != nil {
+			return fmt.Errorf("remove detached RGW gateway: %w", err)
 		}
 		removal.gatewayRemoved = true
 	}

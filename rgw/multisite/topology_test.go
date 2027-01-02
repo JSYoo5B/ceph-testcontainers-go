@@ -124,7 +124,7 @@ func TestRGWTopologyPeriodRefusesMalformedMembers(t *testing.T) {
 }
 
 func TestRGWZonePreflightAndTerminationRetainOwnership(t *testing.T) {
-	fixture, _, _, _, _ := rgwRemovalFixture()
+	fixture, _, _, _, _ := rgwRemovalFixture(t)
 	fixture.realm.system = func() (string, string) { return "access", "secret" }
 	if zone, err := fixture.AddZone(t.Context(), "image", ZoneConfig{Name: "--invalid"}); err == nil || !strings.Contains(err.Error(), "invalid RGW fixture or zone name") || zone != nil {
 		t.Fatal("unsafe zone name was accepted")

@@ -920,7 +920,8 @@ func TestZoneRemovalRequiresAppliedZonegroupChanges(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f, cli, _, leaving := newRGWSyncTestFixture()
+			f, cli, _, _ := newRGWSyncTestFixture()
+			leaving := registerDestination(t, f)
 			publish := change(t, f, cli)
 			stored, committed := syncJSONClone(cli.group), syncJSONClone(cli.current)
 			stops := leaving.stops
@@ -936,20 +937,30 @@ func TestZoneRemovalRequiresAppliedZonegroupChanges(t *testing.T) {
 				return
 			}
 			publish()
-			f.realm.config.Destination = nil // Without a cluster the gateway is terminated directly.
 			if err := f.RemoveZone(t.Context(), "destination"); err != nil {
 				t.Fatalf("removal after publication: %v", err)
 			}
 			if len(f.Zones()) != 1 {
 				t.Fatalf("zones after removal: %+v", f.Zones())
 			}
+			requireRemovedGateway(t, f, leaving)
 		})
 	}
 }
 
+// requireRemovedGateway checks that Gateway.Remove removed the destination's
+// container once and its registration.
+func requireRemovedGateway(t *testing.T, f *Fixture, leaving *rgwLifecycleContainer) {
+	t.Helper()
+	if leaving.terminates != 1 {
+		t.Fatalf("the leaving gateway was terminated %d times", leaving.terminates)
+	}
+	requireRegistered(t, f.realm.config.Destination)
+}
+
 func TestZoneRemovalRetriesAfterALostReply(t *testing.T) {
 	f, cli, _, _ := newRGWSyncTestFixture()
-	f.realm.config.Destination = nil // Without a cluster the gateway is terminated directly.
+	leaving := registerDestination(t, f)
 	for _, zone := range cli.group["zones"].([]any) {
 		zone.(map[string]any)["log_data"] = true
 	}
@@ -971,14 +982,15 @@ func TestZoneRemovalRetriesAfterALostReply(t *testing.T) {
 	if len(f.Zones()) != 1 {
 		t.Fatalf("zones after removal: %+v", f.Zones())
 	}
+	requireRemovedGateway(t, f, leaving)
 }
 
 // A removal started from an unrecorded committed change could never finish,
 // because recordTopologyCommit refuses the change after the detachment.
 func TestZoneRemovalRequiresRecordedCommittedChanges(t *testing.T) {
-	f, cli, _, leaving := newRGWSyncTestFixture()
+	f, cli, _, _ := newRGWSyncTestFixture()
+	leaving := registerDestination(t, f)
 	applySyncGroup(t, f)
-	f.realm.config.Destination = nil // Without a cluster the gateway is terminated directly.
 	leaving.running = true
 	storePlacement(cli)
 	record := commitStoredZonegroup(f, cli)
@@ -999,6 +1011,7 @@ func TestZoneRemovalRequiresRecordedCommittedChanges(t *testing.T) {
 	if len(f.Zones()) != 1 {
 		t.Fatalf("zones after removal: %+v", f.Zones())
 	}
+	requireRemovedGateway(t, f, leaving)
 }
 
 func TestZoneRemovalWithSyncGroupRetriesAfterALostReply(t *testing.T) {
@@ -1008,10 +1021,10 @@ func TestZoneRemovalWithSyncGroupRetriesAfterALostReply(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, cli, _, _ := newRGWSyncTestFixture()
+			leaving := registerDestination(t, f)
 			shortIDs := []any{map[string]any{"key": "source-id", "val": json.Number("1")}, map[string]any{"key": "dest-id", "val": json.Number("2")}}
 			cli.current["period_map"].(map[string]any)["short_zone_ids"] = shortIDs
 			applySyncGroup(t, f)
-			f.realm.config.Destination = nil // Without a cluster the gateway is terminated directly.
 			base := f.syncBase
 			lose(cli)
 			if err := f.RemoveZone(t.Context(), "destination"); err == nil || len(cli.group["zones"].([]any)) != 1 {
@@ -1047,6 +1060,7 @@ func TestZoneRemovalWithSyncGroupRetriesAfterALostReply(t *testing.T) {
 			if len(f.Zones()) != 1 {
 				t.Fatalf("zones after removal: %+v", f.Zones())
 			}
+			requireRemovedGateway(t, f, leaving)
 		})
 	}
 }

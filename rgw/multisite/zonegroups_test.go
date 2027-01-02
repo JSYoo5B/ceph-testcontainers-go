@@ -62,7 +62,7 @@ const rgwTwoGroups = `{"id":"period","epoch":1,"realm_epoch":1,"realm_id":"realm
 const rgwAfterRemoveB = `{"id":"period","epoch":1,"realm_epoch":1,"realm_id":"realm","master_zone":"a-id","master_zonegroup":"us-id","period_map":{"zonegroups":[{"id":"us-id","name":"us","master_zone":"a-id","endpoints":["http://a:7480"],"zones":[{"id":"a-id","name":"a","endpoints":["http://a:7480"]}]},{"id":"eu-id","name":"eu","master_zone":"c-id","endpoints":["http://c:7480"],"zones":[{"id":"c-id","name":"c","endpoints":["http://c:7480"]}]}]}}`
 
 func TestRGWPeriodAndRemovalGuardEveryLocalMasterAndMembership(t *testing.T) {
-	f, _, _, _, _ := rgwRemovalFixture()
+	f, _, _, _, _ := rgwRemovalFixture(t)
 	period, err := decodeRGWTopologyPeriod([]byte(rgwTwoGroups))
 	if err != nil {
 		t.Fatal(err)
@@ -218,15 +218,15 @@ func (c *rgwLifecycleCLI) Terminate(context.Context, ...testcontainers.Terminate
 	return nil
 }
 
-func rgwRemovalFixture() (*Fixture, *rgwLifecycleCLI, *rgwLifecycleContainer, *rgwLifecycleContainer, *rgwLifecycleContainer) {
+func rgwRemovalFixture(t *testing.T) (*Fixture, *rgwLifecycleCLI, *rgwLifecycleContainer, *rgwLifecycleContainer, *rgwLifecycleContainer) {
 	cli := &rgwLifecycleCLI{}
-	a, b, c := &rgwLifecycleContainer{running: true}, &rgwLifecycleContainer{running: true}, &rgwLifecycleContainer{}
-	f := &Fixture{RealmID: "realm", SourceZoneID: "a-id", DestinationZoneID: "b-id", Source: &rgw.Gateway{Container: a}, Destination: &rgw.Gateway{Container: b}, realm: rgwRealmAccess{config: realmSpec{SourceZone: "a", DestinationZone: "b", Zonegroup: "us", Source: zoneCluster()}, sourceClient: cli, destinationClient: cli, sourceURL: "http://a:7480", destinationURL: "http://b:7480", zoneGroups: map[string]string{"a": "us", "b": "us", "c": "eu"}}, topology: rgwZoneTopology{groupIDs: map[string]string{"us": "us-id", "eu": "eu-id"}, groupMasters: map[string]string{"us": "a", "eu": "c"}, additional: map[string]*rgwZoneState{"c": {Zone: Zone{Name: "c", ID: "c-id", Zonegroup: "eu", PeerEndpoint: "http://c:7480", Gateway: &rgw.Gateway{Container: c}}, client: cli, cluster: zoneCluster()}}}}
-	return f, cli, a, b, c
+	a, c := &rgwLifecycleContainer{running: true}, &rgwLifecycleContainer{}
+	f := &Fixture{RealmID: "realm", SourceZoneID: "a-id", DestinationZoneID: "b-id", Source: &rgw.Gateway{Container: a}, realm: rgwRealmAccess{config: realmSpec{SourceZone: "a", DestinationZone: "b", Zonegroup: "us", Source: zoneCluster(), Destination: zoneCluster()}, sourceClient: cli, destinationClient: cli, sourceURL: "http://a:7480", destinationURL: "http://b:7480", zoneGroups: map[string]string{"a": "us", "b": "us", "c": "eu"}}, topology: rgwZoneTopology{groupIDs: map[string]string{"us": "us-id", "eu": "eu-id"}, groupMasters: map[string]string{"us": "a", "eu": "c"}, additional: map[string]*rgwZoneState{"c": {Zone: Zone{Name: "c", ID: "c-id", Zonegroup: "eu", PeerEndpoint: "http://c:7480", Gateway: &rgw.Gateway{Container: c}}, client: cli, cluster: zoneCluster()}}}}
+	return f, cli, a, registerDestination(t, f), c
 }
 
 func TestRGWRemovalRetriesReloadAndCleanupWithoutDeletingData(t *testing.T) {
-	f, cli, a, b, c := rgwRemovalFixture()
+	f, cli, a, b, c := rgwRemovalFixture(t)
 	a.startError = errors.New("temporary restart failure")
 	b.terminateError = errors.New("temporary gateway removal failure")
 	cli.terminateError = errors.New("temporary CLI removal failure")
@@ -263,7 +263,7 @@ func TestRGWRemovalRetriesReloadAndCleanupWithoutDeletingData(t *testing.T) {
 }
 
 func TestRemovalRequiresLeavingZonePeriod(t *testing.T) {
-	f, master, _, leaving, _ := rgwRemovalFixture()
+	f, master, _, leaving, _ := rgwRemovalFixture(t)
 	unavailable := &rgwLifecycleCLI{unavailable: true}
 	f.realm.destinationClient = unavailable
 	if err := f.RemoveZone(t.Context(), "b"); err == nil || len(unavailable.calls) == 0 {

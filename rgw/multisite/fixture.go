@@ -708,11 +708,10 @@ func rgwSetupImage(override, clusterRGWImage string) (string, error) {
 	return image, nil
 }
 
+// rgwEndpointArgs adds the peer endpoint that a zone or zonegroup is created
+// with.
 func rgwEndpointArgs(args []string, endpoint string) []string {
-	if endpoint != "" {
-		args = append(args, "--endpoints", endpoint)
-	}
-	return args
+	return append(args, "--endpoints", endpoint)
 }
 
 func (r *rgwRealmAccess) admin(ctx context.Context, client testcontainers.Container, zone string, args ...string) ([]byte, error) {
