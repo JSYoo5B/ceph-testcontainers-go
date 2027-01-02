@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -400,14 +401,14 @@ func lastMDSRetainedResources(t *testing.T, parent context.Context, o *harness.N
 	t.Helper()
 	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
-	before, err := o.Client.Info(ctx, mobycl.InfoOptions{})
-	if err != nil || before.Info.ID != o.Engine {
-		t.Fatal("original raw resource engine unavailable")
-	}
+	requireOriginalEngine(t, ctx, o, "before the resource check")
 	expected := map[string]string{}
 	add := func(c testcontainers.Container, role string) {
-		if c == nil || len(c.GetContainerID()) != 64 || expected[c.GetContainerID()] != "" {
-			t.Fatal("missing/shared exact returned container")
+		if c == nil {
+			t.Fatalf("the fixture returned no %s container", role)
+		}
+		if id := c.GetContainerID(); len(id) != 64 || expected[id] != "" {
+			t.Fatalf("the %s container %q has no full ID or is also the %q container", role, id, expected[id])
 		}
 		expected[c.GetContainerID()] = role
 	}
@@ -424,53 +425,46 @@ func lastMDSRetainedResources(t *testing.T, parent context.Context, o *harness.N
 		}
 	}
 	add(client, "client")
-	mon, err := o.Client.ContainerInspect(ctx, cluster.GetContainerID(), mobycl.ContainerInspectOptions{})
-	if err != nil || mon.Container.ID != cluster.GetContainerID() || mon.Container.Config == nil {
-		t.Fatal("original MON/session raw inspection unavailable")
-	}
-	session := mon.Container.Config.Labels["org.testcontainers.sessionId"]
+	session := inspectOriginal(t, ctx, o, "the MON", cluster.GetContainerID()).Config.Labels["org.testcontainers.sessionId"]
 	if session == "" {
-		t.Fatal("original session absent")
+		t.Fatal("the MON container has no session label")
 	}
 	listed, err := o.Client.ContainerList(ctx, mobycl.ContainerListOptions{All: true})
 	if err != nil {
-		t.Fatal("raw complete resource inventory unavailable")
+		t.Fatalf("list the containers: %v", err)
 	}
 	seen, auxiliary := map[string]bool{}, 0
 	for _, item := range listed.Items {
 		if o.Before[item.ID] {
 			continue
 		}
-		raw, err := o.Client.ContainerInspect(ctx, item.ID, mobycl.ContainerInspectOptions{})
-		if err != nil || len(item.ID) != 64 || raw.Container.ID != item.ID || raw.Container.Config == nil || raw.Container.State == nil {
-			t.Fatal("fresh exact resource CID unavailable")
-		}
-		config, state := raw.Container.Config, raw.Container.State
+		raw := inspectOriginal(t, ctx, o, "the new container", item.ID)
+		config, state := raw.Config, raw.State
 		role, owned := expected[item.ID]
 		if config.Labels["org.testcontainers.sessionId"] != session {
-			t.Fatal("unexpected raw retained resource session")
+			t.Fatalf("the new container %s has the session %q, want %q", item.ID, config.Labels["org.testcontainers.sessionId"], session)
 		}
 		if item.ID == old.GetContainerID() {
 			start, startErr := time.Parse(time.RFC3339Nano, state.StartedAt)
 			finish, finishErr := time.Parse(time.RFC3339Nano, state.FinishedAt)
 			if !owned || role != "mds" || state.Status != "exited" || state.Running || state.Paused || state.Restarting || state.Dead || state.Pid != 0 || state.Error != "" || state.ExitCode != 137 || state.StartedAt != task.startedAt || startErr != nil || finishErr != nil || start.IsZero() || !finish.After(start) || !slices.Contains(config.Env, "CEPH_MDS_ID="+old.DaemonName) || !slices.Contains(config.Env, "CEPH_FILESYSTEM="+old.FilesystemName) {
-				t.Fatal("exact original exited task changed in retained inventory")
+				t.Fatalf("the killed MDS %s (owned %t, role %q) is not the exited task started at %s: %+v", item.ID, owned, role, task.startedAt, *state)
 			}
 		} else if state.Status != "running" || !state.Running || state.Paused || state.Restarting || state.Dead || state.Pid <= 0 || state.Error != "" {
-			t.Fatal("unexpected non-original resource task state")
+			t.Fatalf("the %q container %s is not plainly running: %+v", role, item.ID, *state)
 		}
 		if !owned {
 			if config.Labels["org.testcontainers.reaper"] != "true" || config.Labels["org.testcontainers.ryuk"] != "true" {
-				t.Fatal("unexpected new process outside exact returned owned set")
+				t.Fatalf("the new container %s of image %s is neither returned by the fixture nor the session reaper", item.ID, config.Image)
 			}
 			auxiliary++
 			if auxiliary > 1 {
-				t.Fatal("multiple session reapers")
+				t.Fatalf("%s is another session reaper", item.ID)
 			}
 			continue
 		}
 		if err := harness.CheckRoleCommand(role, config); err != nil {
-			t.Fatal("owned container changed: ", err)
+			t.Fatalf("the %s container %s changed: %v", role, item.ID, err)
 		}
 		seen[item.ID] = true
 		if !slices.Contains(o.Owned, item.ID) {
@@ -478,19 +472,16 @@ func lastMDSRetainedResources(t *testing.T, parent context.Context, o *harness.N
 		}
 	}
 	if len(seen) != len(expected) {
-		t.Fatal("raw inventory lost exact original returned resources")
+		t.Fatalf("listed %v of the returned containers %v", slices.Collect(maps.Keys(seen)), expected)
 	}
 	if len(o.Networks) == 0 && !harness.StaticFacts(cluster).UsesHostNetwork {
 		n, err := o.Client.NetworkInspect(ctx, harness.StaticFacts(cluster).NetworkName, mobycl.NetworkInspectOptions{})
 		if err != nil || n.Network.ID == "" {
-			t.Fatal("original bridge unavailable")
+			t.Fatalf("inspect the network %s: ID %q, %v", harness.StaticFacts(cluster).NetworkName, n.Network.ID, err)
 		}
 		o.Networks = append(o.Networks, n.Network.ID)
 	}
-	after, err := o.Client.Info(ctx, mobycl.InfoOptions{})
-	if err != nil || after.Info.ID != o.Engine {
-		t.Fatal("raw resource engine changed")
-	}
+	requireOriginalEngine(t, ctx, o, "after the resource check")
 	t.Logf("LAST_MDS_RESOURCES phase=%s engine=%s owned=%d auxiliary=%d stopped_cid=%s", phase, o.Engine, len(expected), auxiliary, old.GetContainerID())
 }
 
@@ -513,7 +504,7 @@ func lastMDSFailedHealth(t *testing.T, parent context.Context, cluster *ceph.Con
 			Mutes *[]json.RawMessage `json:"mutes"`
 		}
 		if json.Unmarshal(data, &native) != nil || native.Status == nil || native.Checks == nil || native.Mutes == nil || len(*native.Mutes) != 0 {
-			t.Fatal("strict unmuted failed-target health unavailable")
+			t.Fatalf("ceph health detail is incomplete, unknown or muted: %s", data)
 		}
 		maxSeverity := "HEALTH_OK"
 		for code, check := range *native.Checks {
