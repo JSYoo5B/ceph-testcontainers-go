@@ -72,6 +72,20 @@ type osdStoreIdentity struct {
 	whoami, osdUUID, clusterFSID, keyring, block string
 }
 
+// changedFiles names the files of the store whose identity differs in other.
+func (s osdStoreIdentity) changedFiles(other osdStoreIdentity) string {
+	var names []string
+	for _, file := range []struct{ name, was, is string }{
+		{"whoami", s.whoami, other.whoami}, {"fsid", s.osdUUID, other.osdUUID}, {"ceph_fsid", s.clusterFSID, other.clusterFSID},
+		{"keyring", s.keyring, other.keyring}, {"block", s.block, other.block},
+	} {
+		if file.was != file.is {
+			names = append(names, file.name)
+		}
+	}
+	return strings.Join(names, ", ")
+}
+
 // osdRetainedStoreScript checks and reads one store directory in one command,
 // so that all its values come from one short read.
 //
@@ -365,7 +379,7 @@ func (f osdFleet) reopenPreflight(ctx context.Context, detached *DetachedOSD) er
 		return err
 	}
 	if store != detached.store {
-		return invalid(fmt.Errorf("retained osd.%d store changed since it was detached", id))
+		return invalid(fmt.Errorf("retained osd.%d store changed since it was detached: %s", id, detached.store.changedFiles(store)))
 	}
 	return f.checkRetainedRegistration(ctx, detached, store)
 }

@@ -117,8 +117,8 @@ func (p *OSDCheckpoint) Restore(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if !checkpointSameIdentity(p.detached.store, store) {
-		return invalidRequest("restored OSD identity differs from the detached generation")
+	if changed := checkpointChangedFiles(p.detached.store, store); changed != "" {
+		return invalidRequest("restored OSD identity differs from the detached generation: %s", changed)
 	}
 	if err := c.osdFleet().checkRetainedRegistration(ctx, p.detached, store); err != nil {
 		return err
@@ -172,9 +172,11 @@ func (d *DetachedOSD) checkCheckpointTool() error {
 	return nil
 }
 
-// checkpointSameIdentity compares two stores without their block files.
-func checkpointSameIdentity(a, b osdStoreIdentity) bool {
-	return a.whoami == b.whoami && a.osdUUID == b.osdUUID && a.clusterFSID == b.clusterFSID && a.keyring == b.keyring
+// checkpointChangedFiles is changedFiles without the block file, which a
+// restore replaces.
+func checkpointChangedFiles(detached, store osdStoreIdentity) string {
+	store.block = detached.block
+	return detached.changedFiles(store)
 }
 
 // checkpointTarget checks the retained generation and the native registration
@@ -213,8 +215,8 @@ func (d *DetachedOSD) checkpointTarget(ctx context.Context, p *OSDCheckpoint) er
 	if err != nil {
 		return err
 	}
-	if !checkpointSameIdentity(store, d.store) {
-		return invalid(errors.New("retained OSD identity changed since detach"))
+	if changed := checkpointChangedFiles(d.store, store); changed != "" {
+		return invalid(fmt.Errorf("retained OSD identity changed since detach: %s", changed))
 	}
 	return c.osdFleet().checkRetainedRegistration(ctx, d, store)
 }

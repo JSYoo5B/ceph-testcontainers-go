@@ -115,7 +115,7 @@ func (d *DetachedOSD) openOfflineTool(ctx context.Context, image, workspace stri
 			return nil, err
 		}
 		if actual != expected {
-			return nil, invalidRequest("prepared OSD store changed")
+			return nil, invalidRequest("prepared OSD store changed: %s", expected.changedFiles(actual))
 		}
 	}
 	if err := checkOSDToolMount(ctx); err != nil {
@@ -261,7 +261,7 @@ os.close(fd)`
 		return err
 	}
 	if actual != expected {
-		return fmt.Errorf("unexpected osd.%d store identity after growth", d.id)
+		return fmt.Errorf("unexpected osd.%d store identity after growth: %s", d.id, expected.changedFiles(actual))
 	}
 	d.store = actual
 	return nil

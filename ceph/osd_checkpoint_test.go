@@ -72,6 +72,7 @@ func TestOSDCheckpointRefusesWrongGenerationBeforeMutation(t *testing.T) {
 				d.offlineTool = &OSDOfflineTool{}
 			case "identity":
 				f.helper.write("whoami", "4\n")
+				f.helper.write("block", "a block that a restore may replace")
 			case "missing registration":
 				delete(f.control.native, 3)
 			case "replacement registration":
@@ -91,6 +92,8 @@ func TestOSDCheckpointRefusesWrongGenerationBeforeMutation(t *testing.T) {
 			f.helper.commands = nil
 			if err := p.Restore(t.Context()); err == nil {
 				t.Fatal("unsafe checkpoint restore admitted")
+			} else if scenario == "identity" && !strings.HasSuffix(err.Error(), "changed since detach: whoami") {
+				t.Fatalf("the refusal does not name only the changed identity file: %v", err)
 			}
 			if got := f.helperWrites(); len(got) != 0 {
 				t.Fatalf("refusal mutated files: %v", got)

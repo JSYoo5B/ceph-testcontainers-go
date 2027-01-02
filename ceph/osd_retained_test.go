@@ -267,15 +267,20 @@ func TestReopenRefusesChangedStoreOrRegistrationBeforeAnyWrite(t *testing.T) {
 			ctx := t.Context()
 			switch scenario {
 			case "keyring":
+				names = "store changed since it was detached: keyring"
 				replace("keyring", "[osd.3]\n\tkey = AQDother==\n")
 			case "osd uuid":
+				names = "store changed since it was detached: fsid"
 				replace("fsid", osdLifecycleForeignUUID)
 			case "whoami":
+				names = "store changed since it was detached: whoami"
 				replace("whoami", "9")
 			case "cluster fsid":
+				names = "store changed since it was detached: ceph_fsid"
 				replace("ceph_fsid", osdLifecycleForeignUUID)
 			case "block":
 				// The same bytes in another inode.
+				names = "store changed since it was detached: block"
 				replace("block", "synthetic block")
 			case "symlink":
 				restoreStore, names = f.helper.hide("block"), "store lacks a regular block"
@@ -579,7 +584,7 @@ func TestCheckpointRefusesAChangedBlockThatRestoreAccepts(t *testing.T) {
 	}
 	restore := f.helper.hide("block")
 	f.helper.write("block", "synthetic block")
-	if p, err := d.Checkpoint(t.Context(), 1<<30); p != nil || err == nil || !strings.Contains(err.Error(), "store changed") {
+	if p, err := d.Checkpoint(t.Context(), 1<<30); p != nil || err == nil || !strings.Contains(err.Error(), "store changed since it was detached: block") {
 		t.Fatalf("checkpoint of a changed block = %v, %v", p, err)
 	}
 	restore()
