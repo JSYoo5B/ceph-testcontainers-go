@@ -3,6 +3,7 @@ package rgw
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"sync/atomic"
 
@@ -34,8 +35,11 @@ type rolePolicyChange struct {
 //purpose:condition
 func (r *Role) OverridePolicy(ctx context.Context, policy RolePolicy) (*RolePolicyOverrideHandle, error) {
 	h := &RolePolicyOverrideHandle{}
-	if r == nil || r.state == nil || r.state.handoff == "" || !validPolicyDocument(policy.Document) {
-		return h, servicehook.Invalid(errors.New("expected a confirmed RGW role and a single-line policy object"))
+	if r == nil || r.state == nil || r.state.handoff == "" {
+		return h, servicehook.Invalid(errors.New("RGW role creation has not been confirmed"))
+	}
+	if !validPolicyDocument(policy.Document) {
+		return h, servicehook.Invalid(errors.New("RGW role policy document must be a single-line JSON object"))
 	}
 	s := r.state
 	cluster := s.origin.Cluster()
@@ -43,16 +47,16 @@ func (r *Role) OverridePolicy(ctx context.Context, policy RolePolicy) (*RolePoli
 		return h, err
 	}
 	defer servicehook.Unlock(cluster)
-	i := slices.IndexFunc(s.policies, func(p *rolePolicy) bool { return p.name == policy.Name })
-	if s.removed || s.unstopped != nil || s.override != nil || i < 0 || s.policies[i].document == policy.Document {
-		return h, servicehook.Invalid(errors.New("expected an available fixture policy and a distinct replacement"))
+	original, err := s.overridablePolicy(policy)
+	if err != nil {
+		return h, err
 	}
 	a, err := s.origin.AdmitLocked(ctx)
 	if err != nil {
 		return h, err
 	}
 	defer a.Done()
-	c := &rolePolicyChange{role: s, original: s.policies[i], replacement: policy.Document}
+	c := &rolePolicyChange{role: s, original: original, replacement: policy.Document}
 	native, err := readRole(a.Ctx, a.Gateway, s.name)
 	if err != nil {
 		return h, err
@@ -62,6 +66,30 @@ func (r *Role) OverridePolicy(ctx context.Context, policy RolePolicy) (*RolePoli
 	}
 	h.change, s.override = c, c
 	return h, c.put(a.Ctx, a.Gateway, false)
+}
+
+// overridablePolicy returns the fixture's policy that policy replaces, or the
+// reason why it cannot be replaced now. An active override is named before an
+// unfinished command, because its Restore settles both. The caller holds the
+// cluster mutex.
+func (s *roleState) overridablePolicy(policy RolePolicy) (*rolePolicy, error) {
+	if s.removed {
+		return nil, servicehook.Invalid(fmt.Errorf("RGW role %q was removed", s.name))
+	}
+	if s.override != nil {
+		return nil, servicehook.Invalid(fmt.Errorf("RGW role %q has an active policy override; call its Restore first", s.name))
+	}
+	if s.unstopped != nil {
+		return nil, servicehook.Invalid(fmt.Errorf("an earlier command of RGW role %q may still run; call Role.Remove to settle it", s.name))
+	}
+	i := slices.IndexFunc(s.policies, func(p *rolePolicy) bool { return p.name == policy.Name })
+	if i < 0 {
+		return nil, servicehook.Invalid(fmt.Errorf("RGW role %q has no fixture policy named %q", s.name, policy.Name))
+	}
+	if s.policies[i].document == policy.Document {
+		return nil, servicehook.Invalid(fmt.Errorf("RGW role policy %q already has this document", policy.Name))
+	}
+	return s.policies[i], nil
 }
 
 // verify checks the complete fixture policy set, including missing siblings.

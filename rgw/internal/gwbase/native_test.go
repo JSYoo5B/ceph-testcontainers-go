@@ -64,13 +64,13 @@ func TestRuntimeScopeIdentifiesTLSListeners(t *testing.T) {
 				"hostname":"fixture","pid":"1",%s,
 				"zonegroup_id":"group-id","zonegroup_name":"group","zone_id":"zone-id","zone_name":"zone"
 			}}}}}}`, tc.registration))
-			core := NewCore(Params{Port: 7480, TLSPort: 7481, PublicAddress: "127.0.0.1"})
+			core := NewCore(Params{Ports: Ports{HTTP: 7480, TLS: 7481}, PublicAddress: "127.0.0.1"})
 			scope, err := decodeRuntimeScope(data, "fixture", core.frontendConfig(tc.host))
 			if err != nil || scope.ZoneID != "zone-id" {
 				t.Fatalf("TLS listener scope = %+v, %v", scope, err)
 			}
 			for _, ports := range [][2]int{{7480, 0}, {7480, 7482}, {7482, 7481}} {
-				core := NewCore(Params{Port: ports[0], TLSPort: ports[1], PublicAddress: "127.0.0.1"})
+				core := NewCore(Params{Ports: Ports{HTTP: ports[0], TLS: ports[1]}, PublicAddress: "127.0.0.1"})
 				if _, err := decodeRuntimeScope(data, "fixture", core.frontendConfig(tc.host)); !errors.Is(err, errScopePending) {
 					t.Fatalf("other listener ports %v matched: %v", ports, err)
 				}

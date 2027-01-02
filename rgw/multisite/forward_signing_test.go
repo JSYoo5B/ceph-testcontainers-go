@@ -59,15 +59,15 @@ func TestForwardSigningScope(t *testing.T) {
 		return nil, stopped
 	}
 	for _, zone := range []string{"master", "replica", "remote"} {
-		if _, err := f.runGateway(t.Context(), "image", nil, nil, "gateway", zone, start); !errors.Is(err, stopped) {
+		if _, err := f.runGateway(t.Context(), "image", zoneCluster(), nil, "gateway", zone, start); !errors.Is(err, stopped) {
 			t.Fatal(err)
 		}
 		override := testcontainers.WithEnv(map[string]string{"CEPH_RGW_FORWARD_V2": "1"})
-		if _, err := f.runGateway(t.Context(), "image", nil, nil, "gateway", zone, start, override); err == nil || !strings.Contains(err.Error(), "forwarding signer") {
+		if _, err := f.runGateway(t.Context(), "image", zoneCluster(), nil, "gateway", zone, start, override); err == nil || !strings.Contains(err.Error(), "forwarding signer") {
 			t.Fatalf("marker override: %v", err)
 		}
 		override = testcontainers.WithEnv(map[string]string{"CEPH_RGW_SYNC_BEAST": "1"})
-		if _, err := f.runGateway(t.Context(), "image", nil, nil, "gateway", zone, start, override); err == nil || !strings.Contains(err.Error(), "Beast") {
+		if _, err := f.runGateway(t.Context(), "image", zoneCluster(), nil, "gateway", zone, start, override); err == nil || !strings.Contains(err.Error(), "Beast") {
 			t.Fatalf("Beast marker override: %v", err)
 		}
 	}

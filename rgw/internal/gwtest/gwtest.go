@@ -102,7 +102,7 @@ func Cluster(control testcontainers.Container, config testhelper.TestConfig, ser
 }
 
 // Gateway is the foundation core of the synthetic gateway "default" of a
-// synthetic cluster, listening on port 7480, with the registry state that
+// synthetic cluster, listening on gwbase.BridgeHTTPPort, with the registry state that
 // package rgw would inject held in its fields: the gateway container the core
 // reads and the registered gateway cores.
 //
@@ -155,7 +155,7 @@ func VersionReply(release string) io.Reader {
 func NewGateway(ctr, control testcontainers.Container) *Gateway {
 	g := &Gateway{Cluster: Cluster(control, testhelper.TestConfig{StartupTimeout: time.Minute}, nil), Release: "20.2.6"}
 	g.Replace(ctr)
-	g.Core = gwbase.NewCore(gwbase.Params{Cluster: g.Cluster, Name: "default", Port: 7480, Container: &g.Container,
+	g.Core = gwbase.NewCore(gwbase.Params{Cluster: g.Cluster, Name: "default", Ports: gwbase.Ports{HTTP: gwbase.BridgeHTTPPort}, Container: &g.Container,
 		Gateways: func() []*gwbase.Core { return g.Registered }})
 	g.Registered = []*gwbase.Core{g.Core}
 	return g

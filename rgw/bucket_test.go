@@ -128,7 +128,7 @@ func TestRGWBucketScopeRecheck(t *testing.T) {
 			f := &bucketGateway{AccountContainer: gwtest.NewAccountContainer(base), id: "i", policy: `{"enabled":false,"max_objects":2,"max_size":-1}`}
 			f.AllowDefaultUserScope = true
 			owner := testCluster(base, testhelper.TestConfig{StartupTimeout: time.Minute}, map[string]testcontainers.Container{"rgw": f})
-			g := registerTestGateway(newGateway(owner, f, Config{Name: "default"}, 7480, 0, nil, "", ""))
+			g := registerTestGateway(newGateway(gatewayParams{cluster: owner, container: f, config: Config{Name: "default"}, ports: gwbase.Ports{HTTP: 7480}}))
 			user, err := g.CreateUser(t.Context(), UserConfig{ID: "reader", Tenant: "team"})
 			if err != nil {
 				t.Fatal(err)
@@ -166,7 +166,7 @@ func TestRGWBucketQuotaOwnership(t *testing.T) {
 			f := &bucketGateway{AccountContainer: gwtest.NewAccountContainer(base), id: "i", policy: prior}
 			f.AllowDefaultUserScope = true
 			owner := testCluster(base, testhelper.TestConfig{StartupTimeout: time.Minute}, map[string]testcontainers.Container{"rgw": f})
-			g := registerTestGateway(newGateway(owner, f, Config{Name: "default"}, 7480, 0, nil, "", ""))
+			g := registerTestGateway(newGateway(gatewayParams{cluster: owner, container: f, config: Config{Name: "default"}, ports: gwbase.Ports{HTTP: 7480}}))
 			user, err := g.CreateUser(t.Context(), UserConfig{ID: "reader", Tenant: "team"})
 			if err != nil {
 				t.Fatal(err)
@@ -292,7 +292,7 @@ func TestAccountBucketSelectors(t *testing.T) {
 	base := gwtest.NewPlacementContainer()
 	f := &bucketGateway{AccountContainer: gwtest.NewAccountContainer(base), id: "instance", accountID: "RGW12345678901234567", policy: `{"enabled":false,"max_objects":2,"max_size":-1}`}
 	owner := testCluster(base, testhelper.TestConfig{StartupTimeout: time.Minute}, map[string]testcontainers.Container{"rgw": f})
-	g := registerTestGateway(newGateway(owner, f, Config{Name: "default"}, 7480, 0, nil, "", ""))
+	g := registerTestGateway(newGateway(gatewayParams{cluster: owner, container: f, config: Config{Name: "default"}, ports: gwbase.Ports{HTTP: 7480}}))
 	account, _ := testRootAccount(g, f.AccountContainer, f.accountID, "team")
 	user, err := g.CreateUser(t.Context(), UserConfig{ID: "reader", Tenant: "team", Account: account})
 	if err != nil {

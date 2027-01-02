@@ -141,11 +141,7 @@ func normalizeConfig(config Config) (Config, error) {
 //
 //purpose:construction,handoff
 func Create(ctx context.Context, g *rgw.Gateway, config Config) (*Account, error) {
-	var core *gwbase.Core
-	if g != nil {
-		core = gwbase.Of(g)
-	}
-	a, err := create(ctx, core, config)
+	a, err := create(ctx, gwbase.Of(g), config)
 	return newAccount(a), err
 }
 
@@ -154,7 +150,7 @@ func create(ctx context.Context, g *gwbase.Core, config Config) (*gwbase.Account
 	if err != nil {
 		return nil, err
 	}
-	admission, err := gwbase.AdmitCreation(ctx, g)
+	admission, err := gwbase.AdmitGateway(ctx, g)
 	if err != nil {
 		return nil, err
 	}

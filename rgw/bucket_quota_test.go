@@ -7,6 +7,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/internal/gwbase"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/internal/gwtest"
 	"github.com/testcontainers/testcontainers-go"
 )
@@ -30,7 +31,7 @@ func TestRGWBucketQuotaOutsideEditReleasesTheOverride(t *testing.T) {
 		return nil
 	}
 	owner := testCluster(base, testhelper.TestConfig{StartupTimeout: time.Minute}, map[string]testcontainers.Container{"rgw": f})
-	g := registerTestGateway(newGateway(owner, f, Config{Name: "default"}, 7480, 0, nil, "", ""))
+	g := registerTestGateway(newGateway(gatewayParams{cluster: owner, container: f, config: Config{Name: "default"}, ports: gwbase.Ports{HTTP: 7480}}))
 	user, err := g.CreateUser(t.Context(), UserConfig{ID: "reader", Tenant: "team"})
 	if err != nil {
 		t.Fatal(err)

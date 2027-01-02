@@ -18,6 +18,21 @@ import (
 // fields select the native defaults.
 type Scope struct{ Realm, Zonegroup, Zone string }
 
+// The listener ports of a gateway in bridge mode. A host-mode gateway gets
+// free host ports instead.
+const (
+	BridgeHTTPPort = 7480
+	BridgeTLSPort  = 7481
+)
+
+// TLSFile is the combined certificate chain and private key that the native
+// Beast frontend loads when the gateway starts.
+const TLSFile = "/tc/rgw-tls.pem"
+
+// Ports are the ports of a gateway's Beast listeners. TLS is zero for a
+// gateway that serves HTTP only.
+type Ports struct{ HTTP, TLS int }
+
 // Core identifies one gateway to every operation that runs through it: the
 // owning cluster, the gateway name, its configured scope, its listener and
 // its container. It is fixed at construction.
@@ -25,8 +40,7 @@ type Core struct {
 	cluster       *ceph.Container
 	name          string
 	scope         Scope
-	port          int
-	tlsPort       int
+	ports         Ports
 	publicAddress string
 	// container is the address of the gateway's exported Container field,
 	// which callers may replace; operations read it when they run.
@@ -45,9 +59,9 @@ type Params struct {
 	Name string
 	// Scope is the configured realm, zonegroup and zone.
 	Scope Scope
-	// Port and TLSPort (zero for HTTP only) identify the Beast listeners.
-	// PublicAddress is the bind address on a host network.
-	Port, TLSPort int
+	// Ports identifies the Beast listeners. PublicAddress is the bind address
+	// on a host network.
+	Ports         Ports
 	PublicAddress string
 	// Container is the address of the gateway's exported Container field.
 	Container *testcontainers.Container
@@ -58,7 +72,7 @@ type Params struct {
 
 // NewCore returns the Core of one gateway. It does not register it.
 func NewCore(p Params) *Core {
-	return &Core{cluster: p.Cluster, name: p.Name, scope: p.Scope, port: p.Port, tlsPort: p.TLSPort, publicAddress: p.PublicAddress,
+	return &Core{cluster: p.Cluster, name: p.Name, scope: p.Scope, ports: p.Ports, publicAddress: p.PublicAddress,
 		container: p.Container, gateways: p.Gateways}
 }
 
@@ -192,7 +206,7 @@ func (c *Core) ValidateAdmin() error {
 }
 
 // AdminContext bounds a typed admin operation by the cluster's startup
-// timeout: the admin budget, which Admit and AdmitCreation start once the
+// timeout: the admin budget, which Admit and AdmitGateway start once the
 // topology mutex is held. Gateway.Admin has none: its caller's ctx is the
 // native command's budget.
 func AdminContext(ctx context.Context, cluster *ceph.Container) (context.Context, context.CancelFunc) {

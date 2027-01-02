@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,6 +18,56 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/internal/gwbase"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/placement"
 )
+
+// SyncPipeConfig selects owned zone names or a sole "*" on each side.
+// Nil bucket selectors use the current bucket; an empty Prefix selects all keys.
+// Source tags are ORed; when a prefix is also supplied both must match. User
+// mode uses a confirmed ordinary user, or a confirmed account root with concrete
+// source/destination buckets owned by that same account and no DestinationOwner.
+// Principal and selected bucket tenants must match. IAM nonroot, cross-account
+// and cross-tenant principal translation remain unproven and are refused.
+// This helper never creates S3 buckets or grants access.
+//
+// ID is unique in the group and required. In system mode (no User) concrete
+// source and destination buckets may belong to different tenants when no owner
+// or user translation is requested. Without DestinationOwner, RGW preserves
+// source object ACLs, so the destination bucket owner may lack read access.
+//
+// With DestinationOwner, Ceph 19 and later replace the source ACL with the
+// new owner's default ACL. If the gateway of a selected destination runs an
+// earlier release, CreatePipe returns ceph.ErrUnsupported before creating the
+// pipe. The *ceph.OperationError identifies the destination zone and its
+// gateway's version. The gateways must be running when their release is first
+// read, here and for an account root user below.
+//
+// On the default image (Ceph 20.2.4) two stored parameters have no reliable
+// effect, so a stored policy and a caught-up checkpoint are no evidence that
+// they work: Priority does not choose between overlapping pipes with the same
+// prefix (the native rebuild order decides which pipe's parameters, such as the
+// destination storage class, apply), and user mode with an ordinary user does
+// not test source-side denial (RGW authorises the replication GET on the system
+// path, so objects replicate even when the principal is denied s3:GetObject).
+// User mode with an account root user honours a destination bucket policy that
+// denies s3:ReplicateObject. On Ceph 19 a user-mode pipe with an account root
+// user replicates nothing, so CreatePipe refuses it with ceph.ErrUnsupported
+// when the gateway of any zone runs Ceph 19; the *ceph.OperationError names the
+// zone and its gateway's version.
+type SyncPipeConfig struct {
+	ID                              string
+	SourceZones, DestinationZones   []string
+	Prefix                          string
+	SourceBucket, DestinationBucket *SyncBucketSelector
+	Tags                            []SyncObjectTag
+	Priority                        int32
+	DestinationOwner, User          *rgw.User
+	DestinationStorageClass         string
+	// Storage-class translation requires a concrete destination bucket and a
+	// confirmed native placement for each concrete DestinationZones entry.
+	// The caller must publish/import/reload those placements before traffic.
+	// Before Ceph 17.2.8 a placement of the master zone must have the class
+	// too, or radosgw-admin refuses the pipe with exit status 22.
+	DestinationPlacements map[string]*placement.Placement
+}
 
 // SyncBucketSelector identifies a preexisting bucket. Its current native
 // instance ID is captured and stored in the pipe, preventing a recreated name
@@ -32,6 +83,102 @@ type SyncBucketSelector struct{ Name, Tenant string }
 //
 // Key is 1 to 128 characters and Value up to 256.
 type SyncObjectTag struct{ Key, Value string }
+
+// CreatePipe adds a fresh identity-checked pipe. Zonegroup policy
+// forms an upper bound for a bucket policy; a stored pipe alone does not prove
+// effective replication. Verify positive/negative writes through the S3 client.
+//
+//purpose:construction,condition
+func (g *SyncGroup) CreatePipe(ctx context.Context, config SyncPipeConfig) error {
+	return g.change(ctx, func(opCtx context.Context, master *rgwZoneState, before map[string]any) ([]string, func(map[string]any) error, error) {
+		if !validRGWSyncID(config.ID) || strings.IndexFunc(config.Prefix, unicode.IsControl) != -1 {
+			return nil, nil, servicehook.Invalid(errors.New("invalid RGW sync pipe ID or prefix"))
+		}
+		source, err := g.zoneIDs(config.SourceZones, true)
+		if err != nil {
+			return nil, nil, err
+		}
+		dest, err := g.zoneIDs(config.DestinationZones, true)
+		if err != nil {
+			return nil, nil, err
+		}
+		if syncNativePipe(before, config.ID) != nil {
+			return nil, nil, servicehook.Invalid(errors.New("RGW sync pipe ID already exists"))
+		}
+		args, expected, err := g.pipeConfig(opCtx, master, config, source, dest)
+		if err != nil {
+			return nil, nil, err
+		}
+		return args, func(after map[string]any) error {
+			if !syncPipeAdded(before, after, config.ID, expected) {
+				return errors.New("RGW sync pipe readback or unrelated group policy differs")
+			}
+			return nil
+		}, nil
+	})
+}
+
+// SetPipePrefix changes only the selected owned pipe's source prefix.
+// Empty prefix removes the filter. It affects future replication selection;
+// historical backfill and deletion of previously copied objects are not promised.
+// For a bucket-scoped group, wait for WaitBucketPolicyReady at the intended
+// destination before writing objects that depend on the new filter. This method
+// confirms the master's stored policy, not its asynchronous import into peers.
+//
+//purpose:construction,condition
+func (g *SyncGroup) SetPipePrefix(ctx context.Context, id, prefix string) error {
+	if !validRGWSyncID(id) || strings.IndexFunc(prefix, unicode.IsControl) != -1 {
+		return servicehook.Invalid(errors.New("invalid RGW sync pipe ID or prefix"))
+	}
+	return g.change(ctx, func(opCtx context.Context, master *rgwZoneState, before map[string]any) ([]string, func(map[string]any) error, error) {
+		want, err := syncGroupWithPipePrefix(before, id, prefix)
+		if err != nil {
+			return nil, nil, err
+		}
+		selection, err := syncPipeSelection(syncNativePipe(before, id))
+		if err != nil {
+			return nil, nil, err
+		}
+		args := append([]string{"sync", "group", "pipe", "modify", "--group-id", g.ID(), "--pipe-id", id}, selection...)
+		if prefix == "" {
+			// The option needs a value, which radosgw-admin ignores.
+			args = append(args, "--prefix-rm=true")
+		} else {
+			args = append(args, "--prefix", prefix)
+		}
+		return args, func(after map[string]any) error {
+			if !reflect.DeepEqual(want, after) {
+				return errors.New("RGW prefix update changed unrelated pipe policy")
+			}
+			return nil
+		}, nil
+	})
+}
+
+// RemovePipe removes one pipe from an owned group. The pipe must exist in
+// the group's native policy, and the removal must leave the rest of the group
+// unchanged. Objects that were already replicated stay. Like the other policy
+// changes, it confirms the master's stored policy, not its asynchronous
+// import into peers.
+//
+//purpose:condition
+func (g *SyncGroup) RemovePipe(ctx context.Context, id string) error {
+	if !validRGWSyncID(id) {
+		return servicehook.Invalid(errors.New("invalid RGW sync pipe ID"))
+	}
+	return g.change(ctx, func(opCtx context.Context, master *rgwZoneState, before map[string]any) ([]string, func(map[string]any) error, error) {
+		if syncNativePipe(before, id) == nil {
+			return nil, nil, servicehook.Invalid(errors.New("RGW sync pipe is absent from owned group"))
+		}
+		want := syncGroupWithoutPipe(before, id)
+		return []string{"sync", "group", "pipe", "remove", "--group-id", g.ID(), "--pipe-id", id}, func(after map[string]any) error {
+			if !reflect.DeepEqual(want, after) {
+				return errors.New("RGW pipe removal changed unrelated policy")
+			}
+			return nil
+		}, nil
+	})
+}
 
 // pipeConfig builds the native pipe-create command and the pipe document
 // that its readback must equal. Every concrete bucket, principal and storage

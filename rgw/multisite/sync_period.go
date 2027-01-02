@@ -107,10 +107,8 @@ func (f *Fixture) adoptPublication(current map[string]any) {
 	}
 	committed := []map[string]any{current}
 	for _, zone := range f.zoneStates() {
-		if zone.cluster != nil {
-			for _, change := range gwbase.PlacementCommits(zone.cluster) {
-				committed = append(committed, change[0])
-			}
+		for _, change := range gwbase.PlacementCommits(zone.cluster) {
+			committed = append(committed, change[0])
 		}
 	}
 	for _, period := range committed {
@@ -456,9 +454,7 @@ func (f *Fixture) policyBaseline(current map[string]any) map[string]any {
 	}
 	var changes [][2]map[string]any
 	for _, zone := range zones {
-		if zone != nil && zone.cluster != nil {
-			changes = append(changes, gwbase.PlacementCommits(zone.cluster)...)
-		}
+		changes = append(changes, gwbase.PlacementCommits(zone.cluster)...)
 	}
 	slices.SortStableFunc(changes, func(a, b [2]map[string]any) int {
 		_, left, _ := syncCommittedPeriodIdentity(a[0])

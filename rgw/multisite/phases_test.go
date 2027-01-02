@@ -185,16 +185,15 @@ func TestRGWJoinZoneCreatesAGroupOnlyForANewGroup(t *testing.T) {
 		t.Fatalf("existing group join:\n%q\nwant\n%q", cli.ops, want)
 	}
 	cli.ops = nil
-	// Host mode commits no endpoint before the gateway listens.
-	if err := f.realm.joinZone(t.Context(), zoneJoin{client: cli, zone: "c", masterURL: "http://a:7480", newGroup: "eu"}); err != nil {
+	if err := f.realm.joinZone(t.Context(), zoneJoin{client: cli, zone: "c", masterURL: "http://a:7480", endpoint: "http://c:7480", newGroup: "eu"}); err != nil {
 		t.Fatal(err)
 	}
 	want = []string{
 		"realm pull --url http://a:7480 --access-key ACCESS --secret SECRET",
 		"realm default",
 		"realm get",
-		"zonegroup create --api-name eu",
-		"zone create --realm-id pulled-id --access-key ACCESS --secret SECRET --master",
+		"zonegroup create --api-name eu --endpoints http://c:7480",
+		"zone create --realm-id pulled-id --access-key ACCESS --secret SECRET --master --endpoints http://c:7480",
 		"period update --commit",
 	}
 	if !slices.Equal(cli.ops, want) {
@@ -205,7 +204,7 @@ func TestRGWJoinZoneCreatesAGroupOnlyForANewGroup(t *testing.T) {
 func TestRGWZoneCommandsStopAtTheFirstFailure(t *testing.T) {
 	cli := &rgwScriptCLI{fail: map[string]bool{"realm default": true}}
 	f := newPhaseFixture(cli, cli)
-	if err := f.realm.joinZone(t.Context(), zoneJoin{client: cli, zone: "b", masterURL: "http://a:7480"}); err == nil {
+	if err := f.realm.joinZone(t.Context(), zoneJoin{client: cli, zone: "b", masterURL: "http://a:7480", endpoint: "http://b:7480"}); err == nil {
 		t.Fatal("a failed realm default was ignored")
 	}
 	if len(cli.ops) != 2 {
@@ -233,7 +232,7 @@ func TestRGWZoneGatewayStartsOnItsReservedPort(t *testing.T) {
 		started = append(started, config)
 		return gateway, nil
 	}
-	got, err := f.runGateway(t.Context(), "image", nil, nil, "rgw-zone-x", "c", start)
+	got, err := f.runGateway(t.Context(), "image", zoneCluster(), nil, "rgw-zone-x", "c", start)
 	if err != nil || got != gateway || len(started) != 1 || started[0].Zone != "c" || started[0].Name != "rgw-zone-x" || !started[0].SkipUserCreation {
 		t.Fatalf("gateway %v, starts %+v: %v", got, started, err)
 	}
@@ -241,7 +240,7 @@ func TestRGWZoneGatewayStartsOnItsReservedPort(t *testing.T) {
 	failed := func(context.Context, rgw.Config, ...testcontainers.ContainerCustomizer) (*rgw.Gateway, error) {
 		return gateway, errors.New("start RGW on host port 1: port is already allocated")
 	}
-	if got, err := f.runGateway(t.Context(), "image", nil, nil, "rgw-zone-x", "c", failed); got != gateway || err == nil || !strings.Contains(err.Error(), "run RGW zone c") {
+	if got, err := f.runGateway(t.Context(), "image", zoneCluster(), nil, "rgw-zone-x", "c", failed); got != gateway || err == nil || !strings.Contains(err.Error(), "run RGW zone c") {
 		t.Fatalf("failed start: %v %v", got, err)
 	}
 }
@@ -332,7 +331,7 @@ func TestRGWZoneAdditionRefusesBeforeCreatingAnything(t *testing.T) {
 		"essential image": {config: ZoneConfig{Name: "d", Cluster: splitRoleCluster("image")}, want: "not its rgw image"},
 	}
 	for name, tc := range cases {
-		f, cli, _, _, _ := rgwRemovalFixture()
+		f, cli, _, _, _ := rgwRemovalFixture(t)
 		f.realm.system = systemKeys("ACCESS", "SECRET")
 		if tc.change != nil {
 			tc.change(f)
@@ -354,7 +353,7 @@ func splitRoleCluster(essential string) *ceph.Container {
 }
 
 func TestRGWAdditionMasterRefusesANameInTheCommittedPeriod(t *testing.T) {
-	f, _, _, _, _ := rgwRemovalFixture()
+	f, _, _, _, _ := rgwRemovalFixture(t)
 	master, err := f.additionMaster(t.Context(), "d")
 	if err != nil || master.Name != "a" {
 		t.Fatalf("master = %v, %v", master, err)
@@ -372,7 +371,7 @@ func TestRGWAdditionMasterRefusesANameInTheCommittedPeriod(t *testing.T) {
 }
 
 func TestRGWAddedZoneIsOwnedBeforeItsFirstContainer(t *testing.T) {
-	f, _, _, _, _ := rgwRemovalFixture()
+	f, _, _, _, _ := rgwRemovalFixture(t)
 	state := f.registerAddedZone(ZoneConfig{Name: "d", Zonegroup: "eu"})
 	if f.topology.additional["d"] != state || f.realm.zoneGroupName("d") != "eu" {
 		t.Fatal("the added zone was not registered")
@@ -415,7 +414,7 @@ func TestRGWAddedZoneIdentityRecordsANewGroupMaster(t *testing.T) {
 }
 
 func TestRGWZoneRemovalRefusesAZoneThatBecameAMaster(t *testing.T) {
-	f, _, _, _, _ := rgwRemovalFixture()
+	f, _, _, _, _ := rgwRemovalFixture(t)
 	states := f.zoneStates()
 	period, err := decodeRGWTopologyPeriod([]byte(rgwTwoGroups))
 	if err != nil {
@@ -445,7 +444,7 @@ func TestRGWZoneRemovalRefusesAZoneThatBecameAMaster(t *testing.T) {
 }
 
 func TestRGWDetachZoneDoesNotRepeatALostRemoval(t *testing.T) {
-	f, cli, _, b, _ := rgwRemovalFixture()
+	f, cli, _, b, _ := rgwRemovalFixture(t)
 	cli.removed = true // the zone left the group, but the response was lost
 	states := f.zoneStates()
 	if err := f.detachZone(t.Context(), states[0], states[1]); err != nil {
@@ -846,7 +845,7 @@ func TestRGWJoinRequiresPulledRealmIDBeforeCreatingResources(t *testing.T) {
 	for _, fail := range []bool{false, true} {
 		cli := &rgwScriptCLI{fail: map[string]bool{"realm get": fail}, replies: map[string]string{"realm get": "{}"}}
 		f := newPhaseFixture(cli, cli)
-		err := f.realm.joinZone(t.Context(), zoneJoin{client: cli, zone: "b", masterURL: "http://a:7480", newGroup: "eu"})
+		err := f.realm.joinZone(t.Context(), zoneJoin{client: cli, zone: "b", masterURL: "http://a:7480", endpoint: "http://b:7480", newGroup: "eu"})
 		if err == nil || len(cli.ops) != 3 || cli.ops[2] != "realm get" {
 			t.Fatalf("join without realm ID: commands %q, error %v", cli.ops, err)
 		}

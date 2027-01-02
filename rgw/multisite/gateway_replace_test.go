@@ -199,7 +199,7 @@ func TestResumedGatewayIsConfirmedOnItsOwnContainer(t *testing.T) {
 }
 
 func TestPublishedGatewayReachesEveryRecordOfItsZone(t *testing.T) {
-	f, _, _, _, _ := rgwRemovalFixture()
+	f, _, _, _, _ := rgwRemovalFixture(t)
 	added := &f.topology.additional["c"].Zone
 	for _, name := range []string{"a", "b", "c"} {
 		gateway := &rgw.Gateway{DaemonName: name}
@@ -247,7 +247,12 @@ func (c *namedGatewayContainer) Terminate(ctx context.Context, opts ...testconta
 // unexported, so both are written through their addresses.
 func registerGateway(t *testing.T, cluster *ceph.Container, name, id string) *rgw.Gateway {
 	t.Helper()
-	container := &namedGatewayContainer{rgwLifecycleContainer: rgwLifecycleContainer{running: true}, id: id}
+	return registerGatewayContainer(t, cluster, name, &namedGatewayContainer{rgwLifecycleContainer: rgwLifecycleContainer{running: true}, id: id})
+}
+
+// registerGatewayContainer is registerGateway for the gateway container ctr.
+func registerGatewayContainer(t *testing.T, cluster *ceph.Container, name string, container testcontainers.Container) *rgw.Gateway {
+	t.Helper()
 	//nolint:staticcheck // Remove still finds the gateway by GatewayName.
 	gateway := &rgw.Gateway{Container: container, DaemonName: name, GatewayName: name, AccessKey: "ACCESS", SecretKey: "SECRET"}
 	field := func(owner any, name string) unsafe.Pointer {
@@ -263,13 +268,22 @@ func registerGateway(t *testing.T, cluster *ceph.Container, name, id string) *rg
 	return gateway
 }
 
+// registerDestination gives f a destination gateway that its cluster
+// registers, so that it is removed as a started gateway is, and returns the
+// gateway's container.
+func registerDestination(t *testing.T, f *Fixture) *rgwLifecycleContainer {
+	t.Helper()
+	testhelper.TestSetStartupTimeout(f.realm.config.Destination, time.Minute)
+	f.Destination = registerGateway(t, f.realm.config.Destination, "rgw-destination", "original")
+	return &f.Destination.Container.(*namedGatewayContainer).rgwLifecycleContainer
+}
+
 // newRegisteredReplacementFixture is newReplacementFixture with a destination
 // gateway that its cluster registers as rgw-destination.
 func newRegisteredReplacementFixture(t *testing.T) (*Fixture, *rgwSyncCLI, *namedGatewayContainer) {
 	t.Helper()
 	f, cli, _ := newReplacementFixture()
-	testhelper.TestSetStartupTimeout(f.realm.config.Destination, time.Minute)
-	f.Destination = registerGateway(t, f.realm.config.Destination, "rgw-destination", "original")
+	registerDestination(t, f)
 	f.enrolled["destination"] = enrollGateway(f.Destination, "rgw-destination")
 	return f, cli, f.Destination.Container.(*namedGatewayContainer)
 }

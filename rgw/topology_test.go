@@ -11,6 +11,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/internal/gwbase"
 	"github.com/moby/moby/api/types/container"
 	mobynetwork "github.com/moby/moby/api/types/network"
 	"github.com/testcontainers/testcontainers-go"
@@ -74,7 +75,7 @@ func TestNamedRGWOptionsPreserveScopeAndHostListener(t *testing.T) {
 		cluster := testCluster(nil, testhelper.TestConfig{StartupTimeout: time.Second, HostNetwork: host, PublicAddress: "127.0.0.1"}, nil)
 		config := Config{Name: "gateway-b", Realm: "fixture-realm", Zonegroup: "fixture-zonegroup", Zone: "fixture-zone"}
 		var request testcontainers.GenericContainerRequest
-		for _, option := range namedDaemonOptions(cluster, testFacts(t, cluster), port, 0, config, nil) {
+		for _, option := range namedDaemonOptions(cluster, testFacts(t, cluster), gwbase.Ports{HTTP: port}, config, nil) {
 			if err := option.Customize(&request); err != nil {
 				t.Fatal(err)
 			}
@@ -104,7 +105,7 @@ func TestNamedRGWBridgePrefersPublicGatewayWithoutChangingClientOptions(t *testi
 		t.Fatal("ordinary Ceph client configuration acquired an RGW gateway policy")
 	}
 	request := clientRequest
-	for _, option := range namedDaemonOptions(cluster, testFacts(t, cluster), 7480, 0, Config{Name: "gateway"}, nil) {
+	for _, option := range namedDaemonOptions(cluster, testFacts(t, cluster), gwbase.Ports{HTTP: 7480}, Config{Name: "gateway"}, nil) {
 		if err := option.Customize(&request); err != nil {
 			t.Fatal(err)
 		}
@@ -144,7 +145,7 @@ func TestNamedRGWBridgePrefersPublicGatewayWithoutChangingClientOptions(t *testi
 func TestNamedRGWHostDoesNotConfigureBridgeGatewayPriority(t *testing.T) {
 	cluster := testCluster(nil, testhelper.TestConfig{StartupTimeout: time.Second, HostNetwork: true, PublicAddress: "127.0.0.1"}, nil)
 	var request testcontainers.GenericContainerRequest
-	for _, option := range namedDaemonOptions(cluster, testFacts(t, cluster), 42791, 0, Config{Name: "gateway"}, nil) {
+	for _, option := range namedDaemonOptions(cluster, testFacts(t, cluster), gwbase.Ports{HTTP: 42791}, Config{Name: "gateway"}, nil) {
 		if err := option.Customize(&request); err != nil {
 			t.Fatal(err)
 		}
@@ -175,9 +176,9 @@ func TestRGWDaemonEndpointUsesCephNetworkAndAllocatedHostPort(t *testing.T) {
 		gateway Gateway
 		want    string
 	}{
-		{Gateway{Container: ctr, port: 7480, networkName: "ceph-network"}, "http://172.22.0.8:7480"},
-		{Gateway{Container: ctr, port: 42791, publicAddress: "127.0.0.1", networkName: "host"}, "http://127.0.0.1:42791"},
-		{Gateway{Container: ctr, port: 42791, publicAddress: "192.0.2.34", networkName: "host"}, "http://192.0.2.34:42791"},
+		{Gateway{Container: ctr, ports: gwbase.Ports{HTTP: 7480}, networkName: "ceph-network"}, "http://172.22.0.8:7480"},
+		{Gateway{Container: ctr, ports: gwbase.Ports{HTTP: 42791}, publicAddress: "127.0.0.1", networkName: "host"}, "http://127.0.0.1:42791"},
+		{Gateway{Container: ctr, ports: gwbase.Ports{HTTP: 42791}, publicAddress: "192.0.2.34", networkName: "host"}, "http://192.0.2.34:42791"},
 	} {
 		endpoint, err := test.gateway.DaemonEndpoint(t.Context())
 		if err != nil || endpoint != test.want {

@@ -7,6 +7,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/internal/gwbase"
 )
 
 func TestGatewayWaitsForTheWholeStartupTimeout(t *testing.T) {
@@ -21,7 +22,7 @@ func TestGatewayWaitsForTheWholeStartupTimeout(t *testing.T) {
 					config.TLS, waits = testRGWTLSMaterial(t), 2
 					listener = newTLSListener(config.TLS)
 				}
-				clustertest.CheckReadyTimeout(t, timeout, waits, namedDaemonOptions(cluster, testFacts(t, cluster), 41301, 41302, config, listener)...)
+				clustertest.CheckReadyTimeout(t, timeout, waits, namedDaemonOptions(cluster, testFacts(t, cluster), gwbase.Ports{HTTP: 41301, TLS: 41302}, config, listener)...)
 			})
 		}
 	}
