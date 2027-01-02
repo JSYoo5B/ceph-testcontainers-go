@@ -17,7 +17,7 @@ The table identifies where each probe runs and how it classifies results.
 | --- | --- |
 | Block I/O | `internal/blockio` image gate, also used by the keeper |
 | Netem | `internal/netem` image report and `CheckImage` |
-| Zone boundary | `internal/zoneimage` router/route-agent tool probe and shared refusal |
+| Zone boundary | `ceph/internal/zoneimage` router/route-agent tool probe and shared refusal |
 | Packet capture | `internal/captureprobe` image report and `CheckImage` |
 | Clock | `internal/clockimage` file read and manifest/ELF admission |
 | Native commands | `internal/supervised` Python supervisor and missing-interpreter classification |

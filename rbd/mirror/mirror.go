@@ -349,12 +349,12 @@ func Run(ctx context.Context, img string, opts ...testcontainers.ContainerCustom
 		return nil, fmt.Errorf("preflight RBD mirror pools/namespaces: %w", err)
 	}
 	mirror := &Container{pair: rbdMirrorPair{config: config, poolIdentities: identities}, roster: rbdDaemonRoster{image: image, opts: slices.Clone(opts)}, receiver: rbdReceiverPeer{clusters: receiverClusters}}
-	sourceClient, err := multicluster.RunClient(ctx, sourceImage, config.Source, destinationFacts.NetworkName, &mirror.owned, config.Destination)
+	sourceClient, err := multicluster.RunClient(ctx, sourceImage, config.Source, config.Destination, destinationFacts.NetworkName, &mirror.owned)
 	if err != nil {
 		return mirror, fmt.Errorf("run source RBD setup client: %w", err)
 	}
 	mirror.pair.sourceClient = sourceClient
-	destinationClient, err := multicluster.RunClient(ctx, destinationImage, config.Destination, sourceFacts.NetworkName, &mirror.owned, config.Source)
+	destinationClient, err := multicluster.RunClient(ctx, destinationImage, config.Destination, config.Source, sourceFacts.NetworkName, &mirror.owned)
 	if err != nil {
 		return mirror, fmt.Errorf("run destination RBD setup client: %w", err)
 	}

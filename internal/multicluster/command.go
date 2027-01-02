@@ -14,8 +14,8 @@ import (
 )
 
 const (
-	// ExecStdoutLimit bounds the standard output that Exec keeps.
-	ExecStdoutLimit = 16 << 20
+	// execStdoutLimit bounds the standard output that Exec keeps.
+	execStdoutLimit = 16 << 20
 	// DeadlineSignal is the signal that stops a command at the supervisor's
 	// own limit, SIGABRT: Ceph's handler of it writes the fatal signal report
 	// of the thread that took it, the main thread of a Ceph command, whose
@@ -148,13 +148,13 @@ func Limit(ctx context.Context) int {
 }
 
 // Exec runs args in ctr as Run does, keeping at most
-// ExecStdoutLimit bytes of standard output, and returns that output. It
+// execStdoutLimit bytes of standard output, and returns that output. It
 // classifies failures as the module's own commands do: a nonzero exit is a
 // *ceph.NativeFailure, and a command that the supervisor stopped at its limit
 // or that wrote more than the limit is an error that wraps
 // ceph.ErrNativeCommandIncomplete.
 func Exec(ctx context.Context, ctr testcontainers.Container, args ...string) ([]byte, error) {
-	report, err := Run(ctx, Command{Target: ctr, StdoutLimit: ExecStdoutLimit, Argv: args})
+	report, err := Run(ctx, Command{Target: ctr, StdoutLimit: execStdoutLimit, Argv: args})
 	if err != nil {
 		return nil, err
 	}
@@ -164,7 +164,7 @@ func Exec(ctx context.Context, ctr testcontainers.Container, args ...string) ([]
 	case report.ExitCode != 0:
 		return nil, servicehook.NativeFailure(args[0], report.ExitCode, report.Stdout, report.Stderr)
 	case report.StdoutTruncated:
-		return nil, fmt.Errorf("%s wrote more than %d bytes of standard output: %w", args[0], ExecStdoutLimit, ceph.ErrNativeCommandIncomplete)
+		return nil, fmt.Errorf("%s wrote more than %d bytes of standard output: %w", args[0], execStdoutLimit, ceph.ErrNativeCommandIncomplete)
 	}
 	return report.Stdout, nil
 }

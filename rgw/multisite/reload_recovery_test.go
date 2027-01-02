@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
@@ -67,36 +68,38 @@ func pending(zone *rgwZoneState) bool {
 }
 
 func TestZoneReloadWaitsForCanceledStopCompletion(t *testing.T) {
-	release := make(chan struct{})
-	var once sync.Once
-	finish := func() { once.Do(func() { close(release) }) }
-	t.Cleanup(finish)
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	m := &reloadGatewayModel{id: "owned", generation: "initial", running: true, stopCanceled: cancel, stopRelease: release}
-	zone, topology := reloadZone(m)
-	if err := topology.reloadZoneGateways(ctx, []*rgwZoneState{zone}, nil); !errors.Is(err, context.Canceled) {
-		t.Fatalf("caller cancellation: %v", err)
-	}
-	// Stop changed Running=false, but has not completed its request.
-	if m.running {
-		t.Fatal("test Stop did not stop the generation")
-	}
-	retry, end := context.WithTimeout(t.Context(), 10*time.Millisecond)
-	defer end()
-	if err := topology.reloadZoneGateways(retry, []*rgwZoneState{zone}, nil); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("unfinished Stop was inferred complete from stopped state: %v", err)
-	}
-	if m.stops != 1 || m.starts != 0 {
-		t.Fatalf("overlapping reload: stops=%d starts=%d", m.stops, m.starts)
-	}
-	finish()
-	if err := topology.reloadZoneGateways(t.Context(), []*rgwZoneState{zone}, nil); err != nil {
-		t.Fatal(err)
-	}
-	if !m.running || m.stops != 1 || m.starts != 1 || pending(zone) {
-		t.Fatalf("recovery state: %+v", m)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		var once sync.Once
+		finish := func() { once.Do(func() { close(release) }) }
+		t.Cleanup(finish)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		m := &reloadGatewayModel{id: "owned", generation: "initial", running: true, stopCanceled: cancel, stopRelease: release}
+		zone, topology := reloadZone(m)
+		if err := topology.reloadZoneGateways(ctx, []*rgwZoneState{zone}, nil); !errors.Is(err, context.Canceled) {
+			t.Fatalf("caller cancellation: %v", err)
+		}
+		// Stop changed Running=false, but has not completed its request.
+		if m.running {
+			t.Fatal("test Stop did not stop the generation")
+		}
+		retry, end := context.WithTimeout(t.Context(), 10*time.Millisecond)
+		defer end()
+		if err := topology.reloadZoneGateways(retry, []*rgwZoneState{zone}, nil); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("unfinished Stop was inferred complete from stopped state: %v", err)
+		}
+		if m.stops != 1 || m.starts != 0 {
+			t.Fatalf("overlapping reload: stops=%d starts=%d", m.stops, m.starts)
+		}
+		finish()
+		if err := topology.reloadZoneGateways(t.Context(), []*rgwZoneState{zone}, nil); err != nil {
+			t.Fatal(err)
+		}
+		if !m.running || m.stops != 1 || m.starts != 1 || pending(zone) {
+			t.Fatalf("recovery state: %+v", m)
+		}
+	})
 }
 
 // A Stop whose reply was lost is decided by the run state: while the

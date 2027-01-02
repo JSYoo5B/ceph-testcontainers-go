@@ -34,7 +34,7 @@ func (f *Fixture) InterruptZoneLink(ctx context.Context, zoneName string) (*faul
 	}
 	for _, zone := range f.zoneStates() {
 		if zone.Name == zoneName && zone.Gateway != nil {
-			return multicluster.InterruptOwnedPeerLink(ctx, &f.owned, zone.Gateway, f.httpNetwork.Name)
+			return multicluster.InterruptOwnedPeerLink(ctx, &f.owned, zone.Gateway, f.httpNetwork.Name, nil, nil)
 		}
 	}
 	return nil, servicehook.Invalid(fmt.Errorf("RGW zone %s is not owned", zoneName))

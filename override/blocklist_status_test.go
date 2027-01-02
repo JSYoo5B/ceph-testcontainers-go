@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
@@ -127,35 +128,37 @@ func TestBlocklistStatusFailedReadsEstablishNothing(t *testing.T) {
 // A canceled add may still reach the MON: until it settles, the listing
 // proves neither absence nor a match.
 func TestBlocklistStatusWaitsForAnUnsettledAdd(t *testing.T) {
-	c, native := newBlocklistFixture(t)
-	delayed := &delayedMutation{Container: native, match: []string{"osd", "blocklist", "add"}, started: make(chan struct{}), release: make(chan struct{})}
-	testhelper.TestSetStartupTimeout(c, 20*time.Second)
-	testhelper.TestSetControlPlane(c, delayed)
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	go func() { <-delayed.started; cancel() }()
-	type outcome struct {
-		handle *BlocklistHandle
-		err    error
-	}
-	added := make(chan outcome, 1)
-	go func() {
-		handle, err := AddBlocklist(ctx, c, blocklistTestAddress, time.Minute)
-		added <- outcome{handle, err}
-	}()
-	result := <-added
-	if !errors.Is(result.err, context.Canceled) {
-		t.Fatalf("canceled add: %v", result.err)
-	}
-	short, stop := context.WithTimeout(t.Context(), 20*time.Millisecond)
-	defer stop()
-	wantUnknown(t, short, result.handle, context.DeadlineExceeded, "")
-	close(delayed.release)
-	testhelper.TestSetControlPlane(c, native)
-	wantUnknown(t, t.Context(), result.handle, nil, "no original expiration")
-	if held(c)[blocklistTestAddress] != result.handle {
-		t.Fatal("the observation released the reservation")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		c, native := newBlocklistFixture(t)
+		delayed := &delayedMutation{Container: native, match: []string{"osd", "blocklist", "add"}, started: make(chan struct{}), release: make(chan struct{})}
+		testhelper.TestSetStartupTimeout(c, 20*time.Second)
+		testhelper.TestSetControlPlane(c, delayed)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		go func() { <-delayed.started; cancel() }()
+		type outcome struct {
+			handle *BlocklistHandle
+			err    error
+		}
+		added := make(chan outcome, 1)
+		go func() {
+			handle, err := AddBlocklist(ctx, c, blocklistTestAddress, time.Minute)
+			added <- outcome{handle, err}
+		}()
+		result := <-added
+		if !errors.Is(result.err, context.Canceled) {
+			t.Fatalf("canceled add: %v", result.err)
+		}
+		short, stop := context.WithTimeout(t.Context(), 20*time.Millisecond)
+		defer stop()
+		wantUnknown(t, short, result.handle, context.DeadlineExceeded, "")
+		close(delayed.release)
+		testhelper.TestSetControlPlane(c, native)
+		wantUnknown(t, t.Context(), result.handle, nil, "no original expiration")
+		if held(c)[blocklistTestAddress] != result.handle {
+			t.Fatal("the observation released the reservation")
+		}
+	})
 }
 
 func TestBlocklistStatusOfHandlesWithoutAnEntry(t *testing.T) {

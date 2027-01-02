@@ -44,3 +44,11 @@ func KeyringKeys(keyring []byte, entity string) []KeyringKeyLine {
 	}
 	return keys
 }
+
+// KeyringKey returns the first key of entity in a Ceph keyring, or "".
+func KeyringKey(keyring []byte, entity string) string {
+	if keys := KeyringKeys(keyring, entity); len(keys) > 0 {
+		return keys[0].Value
+	}
+	return ""
+}

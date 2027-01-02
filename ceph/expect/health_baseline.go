@@ -7,8 +7,8 @@ import (
 	"strings"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/internal/healthexpiry"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/expectfmt"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/healthexpiry"
 )
 
 // HealthBaseline requires a later health observation of the same cluster to

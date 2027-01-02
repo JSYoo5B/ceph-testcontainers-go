@@ -10,7 +10,7 @@ import (
 )
 
 // Shape is the hierarchy that one lease owns on an interface: its root
-// handle, and with peers the netem child in PeerBand and one filter per
+// handle, and with peers the netem child in peerBand and one filter per
 // peer, read as Match says.
 type Shape struct {
 	Handle, Child string
@@ -34,7 +34,7 @@ func (s Shape) rootKind() string {
 
 // Steps are the tc commands that install netem (Params.Arguments) on device
 // under the shape's root: netem itself as the root, or, with peers, a prio
-// root whose every priority is in band 1, netem on PeerBand and the peer
+// root whose every priority is in band 1, netem on peerBand and the peer
 // filters added last, so nothing is shaped until the filters select the
 // peers' packets.
 func (s Shape) Steps(device string, netem []string) []Step {
@@ -44,9 +44,9 @@ func (s Shape) Steps(device string, netem []string) []Step {
 	priomap := slices.Repeat([]string{"0"}, 16)
 	steps := []Step{
 		{"add the profile's prio root", append([]string{"tc", "qdisc", "add", "dev", device, "root", "handle", s.Handle, "prio", "bands", "3", "priomap"}, priomap...)},
-		{"add the netem profile", append([]string{"tc", "qdisc", "add", "dev", device, "parent", s.Handle + PeerBand, "handle", s.Child}, netem...)},
+		{"add the netem profile", append([]string{"tc", "qdisc", "add", "dev", device, "parent", s.Handle + peerBand, "handle", s.Child}, netem...)},
 	}
-	leaves := PlanLeaves(s.Peers)
+	leaves := planLeaves(s.Peers)
 	for i, leaf := range leaves {
 		label := "add the peer filter"
 		if len(leaves) > 1 {
@@ -101,13 +101,13 @@ func (s Shape) Inspect(report Report) (State, error) {
 		}
 		children := 0
 		for _, qdisc := range qdiscs {
-			if qdisc.Kind == "netem" && qdisc.Handle == s.Child && qdisc.Parent == s.Handle+PeerBand {
+			if qdisc.Kind == "netem" && qdisc.Handle == s.Child && qdisc.Parent == s.Handle+peerBand {
 				netem, children = qdisc, children+1
 			}
 		}
-		state.Mismatch = errors.Join(CheckPriorityMap(root), CheckFilters(report.Filters, s.Handle, s.Peers, s.Match, true))
+		state.Mismatch = errors.Join(checkPriorityMap(root), checkFilters(report.Filters, s.Handle, s.Peers, s.Match, true))
 		if children != 1 {
-			state.Mismatch = errors.Join(state.Mismatch, fmt.Errorf("the prio root has no netem child %s in band %s", s.Child, s.Handle+PeerBand))
+			state.Mismatch = errors.Join(state.Mismatch, fmt.Errorf("the prio root has no netem child %s in band %s", s.Child, s.Handle+peerBand))
 		} else if err := s.OwnedPrefix(report.Qdiscs, report.Filters); state.Mismatch == nil && err != nil {
 			state.Mismatch = err
 		}
@@ -120,8 +120,8 @@ func (s Shape) Inspect(report Report) (State, error) {
 	}
 	if state.Applied {
 		options := netem.Options
-		state.Delay, state.Jitter = Seconds(options.Delay.Delay), Seconds(options.Delay.Jitter)
-		state.Loss = Percent(options.Loss.Loss)
+		state.Delay, state.Jitter = seconds(options.Delay.Delay), seconds(options.Delay.Jitter)
+		state.Loss = percent(options.Loss.Loss)
 		state.Counters = netem.Counters
 		state.Rate, state.Limit = options.Rate.Rate*8, options.Limit
 		state.Reorder, state.Duplicate = options.Reorder.Fault("reorder"), options.Duplicate.Fault("duplicate")
@@ -160,7 +160,7 @@ func (s Shape) OwnedPrefix(qdiscData, filterData json.RawMessage) error {
 		}
 		switch {
 		case qdisc.Root && qdisc.Kind == rootKind && qdisc.Handle == s.Handle:
-		case len(s.Peers) > 0 && !qdisc.Root && qdisc.Kind == "netem" && qdisc.Handle == s.Child && qdisc.Parent == s.Handle+PeerBand:
+		case len(s.Peers) > 0 && !qdisc.Root && qdisc.Kind == "netem" && qdisc.Handle == s.Child && qdisc.Parent == s.Handle+peerBand:
 		case qdisc.Root:
 			return fmt.Errorf("the root is %s %s, not the profile's %s", qdisc.Kind, qdisc.Handle, rootKind)
 		default:
@@ -168,7 +168,7 @@ func (s Shape) OwnedPrefix(qdiscData, filterData json.RawMessage) error {
 		}
 	}
 	if len(s.Peers) > 0 {
-		return CheckFilters(filterData, s.Handle, s.Peers, s.Match, false)
+		return checkFilters(filterData, s.Handle, s.Peers, s.Match, false)
 	}
 	var filters []Filter
 	if err := json.Unmarshal(filterData, &filters); err != nil {

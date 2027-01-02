@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
@@ -210,30 +211,32 @@ func TestListenerPresentsInstalledThenPriorCertificate(t *testing.T) {
 // TestRestoreResumesModuleThatStartLeftDisabled fails the enable command
 // while Start holds a previously enabled module disabled.
 func TestRestoreResumesModuleThatStartLeftDisabled(t *testing.T) {
-	pair := map[string]string{certificateKey: "old-cert", privateKeyKey: "old-key"}
-	f, s := newListenerState(true, pair)
-	testhelper.TestSetStartupTimeout(s.cluster, time.Second)
-	f.failEnable = 1 << 20
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-	defer cancel()
-	prior := priorListener{enabled: true, stored: true}
-	if err := s.claim(ctx, prior); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.serve(ctx, prior, runWithInput); err == nil || f.enabled {
-		t.Fatalf("serve with a failing enable: enabled=%t err=%v", f.enabled, err)
-	}
-	if err := s.restore(t.Context()); err == nil || s.registry.active != s {
-		t.Fatalf("Restore released a module it could not enable: %v", err)
-	}
-	f.failEnable = 0
-	testhelper.TestSetStartupTimeout(s.cluster, 20*time.Second)
-	if err := s.restore(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if !f.enabled || f.served != "old-cert" || !maps.Equal(f.keys, pair) || s.registry.active != nil {
-		t.Fatalf("after Restore enabled=%t, the listener presents %q, active=%t", f.enabled, f.served, s.registry.active != nil)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		pair := map[string]string{certificateKey: "old-cert", privateKeyKey: "old-key"}
+		f, s := newListenerState(true, pair)
+		testhelper.TestSetStartupTimeout(s.cluster, time.Second)
+		f.failEnable = 1 << 20
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		prior := priorListener{enabled: true, stored: true}
+		if err := s.claim(ctx, prior); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.serve(ctx, prior, runWithInput); err == nil || f.enabled {
+			t.Fatalf("serve with a failing enable: enabled=%t err=%v", f.enabled, err)
+		}
+		if err := s.restore(t.Context()); err == nil || s.registry.active != s {
+			t.Fatalf("Restore released a module it could not enable: %v", err)
+		}
+		f.failEnable = 0
+		testhelper.TestSetStartupTimeout(s.cluster, 20*time.Second)
+		if err := s.restore(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if !f.enabled || f.served != "old-cert" || !maps.Equal(f.keys, pair) || s.registry.active != nil {
+			t.Fatalf("after Restore enabled=%t, the listener presents %q, active=%t", f.enabled, f.served, s.registry.active != nil)
+		}
+	})
 }
 
 // TestStartRefusesHeldModuleBeforeChanges holds the module disabled with

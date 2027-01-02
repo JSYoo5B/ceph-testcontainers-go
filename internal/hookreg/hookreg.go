@@ -7,8 +7,8 @@
 // can register its hooks without importing internal/servicehook,
 // internal/faulthook, internal/overridehook, ceph/internal/evidencehook or
 // ceph/preflight, which import ceph and give the hooks their typed form.
-// Each slot is written by one init function of the providing package and
-// read only through a package that imports the provider, so the
+// Each slot is written by one init function of the providing package and,
+// except Quiet, read only through a package that imports the provider, so the
 // registration completes before any reader can run.
 package hookreg
 
@@ -33,7 +33,7 @@ var Override any
 var Test any
 
 // RGW is set once, during the initialization of package rgw, to the gateway
-// port reservation that internal/rgwhook types for rgw/multisite.
+// port reservation that rgw/internal/rgwhook types for rgw/multisite.
 var RGW any
 
 // Evidence is set once, during the initialization of package ceph, to the
@@ -45,6 +45,13 @@ var Evidence any
 // checks of Run that ceph/preflight repeats before a cluster exists, which
 // ceph/preflight types.
 var Preflight any
+
+// Quiet is set once, during the initialization of package ceph, to the
+// function that keeps the classification of a native error without its
+// output. internal/clusterutil reads it. Package ceph imports clusterutil, so
+// unlike the other hooks it is nil when ceph is not linked; the error then has
+// no category.
+var Quiet func(visible, native error) error
 
 // DebugGeneration is one observed incarnation of an OSD, MGR or MDS, as the
 // debug level target of package ceph reports it to internal/overridehook and

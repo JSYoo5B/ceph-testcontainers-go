@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
@@ -526,47 +527,49 @@ func TestCephFSPeerRemovalProductionKnownNativeFailureAndCancellationPreserveLas
 	}
 }
 
-func TestCephFSPeerRemovalProductionContextLocksAndWaitRelease(t *testing.T) {
-	r, m, _, _, a, b := beginPeerRemovalFixture(t)
+func TestCephFSPeerRemovalProductionContextLocks(t *testing.T) {
+	r, m, _, _, _, _ := beginPeerRemovalFixture(t)
 	for _, mutex := range []string{"fixture", "daemon"} {
 		t.Run(mutex, func(t *testing.T) {
-			unlock := m.mu.Unlock
-			if mutex == "fixture" {
-				m.mu.Lock()
-			} else {
-				m.roster.daemons[0].mu.Lock()
-				unlock = m.roster.daemons[0].mu.Unlock
+			gate := &m.mu
+			if mutex == "daemon" {
+				gate = &m.roster.daemons[0].mu
 			}
-			defer unlock()
-			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
-			defer cancel()
-			start := time.Now()
-			st, err := r.Status(ctx)
-			if !errors.Is(err, context.DeadlineExceeded) || st.Drained || time.Since(start) > time.Second {
-				t.Fatalf("caller deadline blocked on %s: %v", mutex, err)
-			}
+			clustertest.AssertContextLockQueued(t, gate, func(ctx context.Context) error {
+				st, err := r.Status(ctx)
+				if st.Drained {
+					t.Error("queued Status reported a drain")
+				}
+				return err
+			})
 		})
 	}
-	// The waiting goroutine polls while a mutation-free same-lock operation can
-	// make the cohort advance; this catches holding mirror.mu across poll/sleep.
-	done := make(chan error, 1)
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-	defer cancel()
-	go func() {
-		st, err := waitCephFSPeerDrain(ctx, time.Millisecond, r.Status)
-		if err == nil && !st.Drained {
-			err = errors.New("missing proof")
+}
+
+func TestCephFSPeerRemovalProductionPollReleasesTheFixture(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r, m, _, _, a, b := beginPeerRemovalFixture(t)
+		// The waiting goroutine polls while a mutation-free same-lock operation can
+		// make the cohort advance; this catches holding mirror.mu across poll/sleep.
+		done := make(chan error, 1)
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		go func() {
+			st, err := waitCephFSPeerDrain(ctx, time.Millisecond, r.Status)
+			if err == nil && !st.Drained {
+				err = errors.New("missing proof")
+			}
+			done <- err
+		}()
+		if err := clusterutil.LockMutex(ctx, &m.mu); err != nil {
+			t.Fatal(err)
 		}
-		done <- err
-	}()
-	if err := clusterutil.LockMutex(ctx, &m.mu); err != nil {
-		t.Fatal(err)
-	}
-	drainPeerRemovalDaemons(a, b)
-	m.mu.Unlock()
-	if err := <-done; err != nil {
-		t.Fatalf("poll held topology lock: %v", err)
-	}
+		drainPeerRemovalDaemons(a, b)
+		m.mu.Unlock()
+		if err := <-done; err != nil {
+			t.Fatalf("poll held topology lock: %v", err)
+		}
+	})
 }
 
 func TestCephFSPeerRemovalProductionCleanupRetainsOriginalCohortWithoutAdoptingNew(t *testing.T) {

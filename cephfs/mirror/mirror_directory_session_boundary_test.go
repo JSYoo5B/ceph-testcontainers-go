@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
@@ -95,39 +96,41 @@ func TestDirectoryWaitsRetryMidReadSessionTransition(t *testing.T) {
 			name = "checkpoint"
 		}
 		t.Run(name, func(t *testing.T) {
-			mirror, source, _, a, b := newCephFSObserverDraft()
-			b.running = false
-			boundary := &directoryBoundaryDaemon{cephFSObserverDraftDaemon: a}
-			mirror.roster.daemons[0].Container = boundary
-			reads := 0
-			boundary.beforeReplay = func() {
-				reads++
-				if reads == 1 {
-					a.session = strings.Replace(a.session, "172.20.0.8:0/1234", "172.20.0.9:0/5678", 1)
-					a.replay = strings.Replace(a.replay, `"snaps_synced":1`, `"snaps_synced":0`, 1)
-				}
-			}
-			mappingReads := 0
-			source.hook = func(_ *cephFSObserverDraftControl, args []string) {
-				if slices.Contains(args, "dirmap") {
-					mappingReads++
-					if mappingReads == 3 {
-						source.mapping = `{"state":"mapped","instance_id":"4266"}`
+			synctest.Test(t, func(t *testing.T) {
+				mirror, source, _, a, b := newCephFSObserverDraft()
+				b.running = false
+				boundary := &directoryBoundaryDaemon{cephFSObserverDraftDaemon: a}
+				mirror.roster.daemons[0].Container = boundary
+				reads := 0
+				boundary.beforeReplay = func() {
+					reads++
+					if reads == 1 {
+						a.session = strings.Replace(a.session, "172.20.0.8:0/1234", "172.20.0.9:0/5678", 1)
+						a.replay = strings.Replace(a.replay, `"snaps_synced":1`, `"snaps_synced":0`, 1)
 					}
 				}
-			}
-			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-			defer cancel()
-			var status DirectoryStatus
-			var err error
-			if checkpoint {
-				status, err = mirror.WaitSnapshotSynced(ctx, "/owned", Snapshot{ID: 120, Name: "checkpoint"})
-			} else {
-				status, err = mirror.WaitDirectoryReady(ctx, "/owned")
-			}
-			if err != nil || !status.Ready || status.InstanceID != "4266" || status.SnapshotsSynced != 0 || reads < 2 {
-				t.Fatalf("wait did not retry mixed evidence and accept the new session: reads=%d status=%+v err=%v", reads, status, err)
-			}
+				mappingReads := 0
+				source.hook = func(_ *cephFSObserverDraftControl, args []string) {
+					if slices.Contains(args, "dirmap") {
+						mappingReads++
+						if mappingReads == 3 {
+							source.mapping = `{"state":"mapped","instance_id":"4266"}`
+						}
+					}
+				}
+				ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+				defer cancel()
+				var status DirectoryStatus
+				var err error
+				if checkpoint {
+					status, err = mirror.WaitSnapshotSynced(ctx, "/owned", Snapshot{ID: 120, Name: "checkpoint"})
+				} else {
+					status, err = mirror.WaitDirectoryReady(ctx, "/owned")
+				}
+				if err != nil || !status.Ready || status.InstanceID != "4266" || status.SnapshotsSynced != 0 || reads < 2 {
+					t.Fatalf("wait did not retry mixed evidence and accept the new session: reads=%d status=%+v err=%v", reads, status, err)
+				}
+			})
 		})
 	}
 }

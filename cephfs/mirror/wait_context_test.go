@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
@@ -92,92 +93,75 @@ func TestMultiClusterWaitRemovalRetainsReportAcrossOwnerAdmissionCancel(t *testi
 				name = kind + "/deadline"
 			}
 			t.Run(name, func(t *testing.T) {
-				first := make(chan struct{})
-				var signal sync.Once
-				var mirror *Container
-				var wait func(context.Context) multiClusterWaitRemovalResult
-				if kind == "peer" {
-					r, m, _, _, a, _ := beginPeerRemovalFixture(t)
-					mirror = m
-					a.queryError = errPeerRemovalTransport
-					a.execHook = func(*peerRemovalDaemonFake, []string) { signal.Do(func() { close(first) }) }
-					wait = func(ctx context.Context) multiClusterWaitRemovalResult {
-						s, err := r.WaitDrained(ctx)
-						return multiClusterWaitRemovalResult{s.Daemons["a"].Problem, s.Daemons["a"].State, s.PolicyRemoved, s.Drained, err}
+				synctest.Test(t, func(t *testing.T) {
+					first := make(chan struct{})
+					var signal sync.Once
+					var mirror *Container
+					var wait func(context.Context) multiClusterWaitRemovalResult
+					if kind == "peer" {
+						r, m, _, _, a, _ := beginPeerRemovalFixture(t)
+						mirror = m
+						a.queryError = errPeerRemovalTransport
+						a.execHook = func(*peerRemovalDaemonFake, []string) { signal.Do(func() { close(first) }) }
+						wait = func(ctx context.Context) multiClusterWaitRemovalResult {
+							s, err := r.WaitDrained(ctx)
+							return multiClusterWaitRemovalResult{s.Daemons["a"].Problem, s.Daemons["a"].State, s.PolicyRemoved, s.Drained, err}
+						}
+					} else {
+						r, m, _, _, a, _ := beginDirectoryRemovalFixture(t)
+						mirror = m
+						a.statsError = errPeerRemovalTransport
+						a.statsHook = func(*directoryRemovalDaemonFake) { signal.Do(func() { close(first) }) }
+						wait = func(ctx context.Context) multiClusterWaitRemovalResult {
+							s, err := r.WaitReleased(ctx)
+							return multiClusterWaitRemovalResult{s.Daemons["a"].Problem, s.Daemons["a"].State, s.PolicyRemoved, s.Released, err}
+						}
 					}
-				} else {
-					r, m, _, _, a, _ := beginDirectoryRemovalFixture(t)
-					mirror = m
-					a.statsError = errPeerRemovalTransport
-					a.statsHook = func(*directoryRemovalDaemonFake) { signal.Do(func() { close(first) }) }
-					wait = func(ctx context.Context) multiClusterWaitRemovalResult {
-						s, err := r.WaitReleased(ctx)
-						return multiClusterWaitRemovalResult{s.Daemons["a"].Problem, s.Daemons["a"].State, s.PolicyRemoved, s.Released, err}
+					// The caller's deadline passes once the next observation is queued
+					// on the held owner, rather than after a wall-clock interval that
+					// a slow (race-instrumented) run can use up before that point.
+					cancelable, cancel := context.WithCancel(t.Context())
+					defer cancel()
+					ctx, end := cancelable, cancel
+					if deadline {
+						expiring := clustertest.NewSignalDeadline(t.Context())
+						ctx, end = expiring, expiring.Expire
 					}
-				}
-				// The caller's deadline passes once the next observation is queued
-				// on the held owner, rather than after a wall-clock interval that
-				// a slow (race-instrumented) run can use up before that point.
-				cancelable, cancel := context.WithCancel(t.Context())
-				defer cancel()
-				ctx, end := cancelable, cancel
-				if deadline {
-					expiring := clustertest.NewSignalDeadline(t.Context())
-					ctx, end = expiring, expiring.Expire
-				}
-				// The test must take the owner before the wait starts its next
-				// attempt; a slow observation that still holds it cannot expire
-				// this gate, only a wait that keeps the owner across its poll.
-				gate := clustertest.NewSignalDeadline(t.Context())
-				var held atomic.Bool
-				probe := &multiClusterWaitAdmissionProbe{Context: ctx, reported: time.Now().Add(time.Minute), held: &held, first: first, missed: gate.Expire, queued: make(chan struct{})}
-				done, exited := make(chan multiClusterWaitRemovalResult, 1), make(chan struct{})
-				unlock := func() {
-					if held.Swap(false) {
-						mirror.mu.Unlock()
+					// The test must take the owner before the wait starts its next
+					// attempt; a slow observation that still holds it cannot expire
+					// this gate, only a wait that keeps the owner across its poll.
+					gate := clustertest.NewSignalDeadline(t.Context())
+					var held atomic.Bool
+					probe := &multiClusterWaitAdmissionProbe{Context: ctx, reported: time.Now().Add(time.Minute), held: &held, first: first, missed: gate.Expire, queued: make(chan struct{})}
+					done, exited := make(chan multiClusterWaitRemovalResult, 1), make(chan struct{})
+					unlock := func() {
+						if held.Swap(false) {
+							mirror.mu.Unlock()
+						}
 					}
-				}
-				join := func() {
-					select {
-					case <-exited:
-					case <-time.After(time.Second):
-						t.Error("wait worker did not join after cancel and gate release")
+					// Install cleanup before launch; only a successfully acquired owner
+					// sets held. Late hooks signal only and never acquire an orphan gate.
+					t.Cleanup(func() { end(); unlock(); <-exited })
+					go func() { defer close(exited); done <- wait(probe) }()
+					<-first
+					if gateErr := clusterutil.LockMutex(gate, &mirror.mu); gateErr != nil {
+						t.Fatal("wait held the owner across polls", gateErr)
 					}
-				}
-				// Install cleanup before launch; only a successfully acquired owner
-				// sets held. Late hooks signal only and never acquire an orphan gate.
-				t.Cleanup(func() { end(); unlock(); join() })
-				go func() { defer close(exited); done <- wait(probe) }()
-				select {
-				case <-first:
-				case <-time.After(500 * time.Millisecond):
-					t.Fatal("wait never reached the original native failure")
-				}
-				if gateErr := clusterutil.LockMutex(gate, &mirror.mu); gateErr != nil {
-					t.Fatal("wait held the owner across polls", gateErr)
-				}
-				held.Store(true)
-				select {
-				case <-probe.queued:
-				case <-time.After(800 * time.Millisecond):
-					t.Fatal("next public observation did not reach owner admission")
-				}
-				want := context.DeadlineExceeded
-				if !deadline {
-					want = context.Canceled
-				}
-				end()
-				var result multiClusterWaitRemovalResult
-				select {
-				case result = <-done:
-				case <-time.After(time.Second):
-					t.Fatal("queued observation ignored caller context")
-				}
-				unlock()
-				join()
-				if result.terminal || !result.policyRemoved || result.state != "unavailable" || result.problem == "" || !errors.Is(result.err, want) || !errors.Is(result.err, errPeerRemovalTransport) {
-					t.Fatalf("unadmitted cancellation erased native report/cause: %+v", result)
-				}
+					held.Store(true)
+					<-probe.queued
+					want := context.DeadlineExceeded
+					if !deadline {
+						want = context.Canceled
+					}
+					end()
+					// The queued observation returns although the owner is still held.
+					result := <-done
+					unlock()
+					<-exited
+					if result.terminal || !result.policyRemoved || result.state != "unavailable" || result.problem == "" || !errors.Is(result.err, want) || !errors.Is(result.err, errPeerRemovalTransport) {
+						t.Fatalf("unadmitted cancellation erased native report/cause: %+v", result)
+					}
+				})
 			})
 		}
 	}
@@ -309,66 +293,74 @@ func TestMultiClusterWaitLegacyUsesLatestIndependentCause(t *testing.T) {
 func TestCephFSWaitsKeepLastObservationWhenDeadlineEndsAQuery(t *testing.T) {
 	for _, query := range []string{"list", "state"} {
 		t.Run("policy/"+query, func(t *testing.T) {
-			ctx := clustertest.NewSignalDeadline(t.Context())
-			lists, states := 0, 0
-			_, err := waitCephFSMirrorPolicyIdle(ctx, func(queryCtx context.Context) ([]string, error) {
-				if lists++; lists == 2 && query == "list" {
-					ctx.Expire()
-					return nil, queryCtx.Err()
+			synctest.Test(t, func(t *testing.T) {
+				ctx := clustertest.NewSignalDeadline(t.Context())
+				lists, states := 0, 0
+				_, err := waitCephFSMirrorPolicyIdle(ctx, func(queryCtx context.Context) ([]string, error) {
+					if lists++; lists == 2 && query == "list" {
+						ctx.Expire()
+						return nil, queryCtx.Err()
+					}
+					return []string{"/owned"}, nil
+				}, func(queryCtx context.Context, _ string) (string, error) {
+					if states++; states == 2 {
+						ctx.Expire()
+						return "", queryCtx.Err()
+					}
+					return "mapping", nil
+				}, time.Millisecond)
+				if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "/owned is mapping") {
+					t.Fatalf("wait lost its last state: %v", err)
 				}
-				return []string{"/owned"}, nil
-			}, func(queryCtx context.Context, _ string) (string, error) {
-				if states++; states == 2 {
-					ctx.Expire()
-					return "", queryCtx.Err()
-				}
-				return "mapping", nil
-			}, time.Millisecond)
-			if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "/owned is mapping") {
-				t.Fatalf("wait lost its last state: %v", err)
-			}
+			})
 		})
 	}
 	t.Run("registrations", func(t *testing.T) {
-		ctx := clustertest.NewSignalDeadline(t.Context())
-		m, s, _, _, _ := newDirectoryRemovalFixture()
-		m.pair.source.Container = &secondQueryExpires{Container: s, expire: ctx.Expire}
-		err := m.waitForDaemonRegistrations(ctx, 3)
-		if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "owned native registered daemons=2 want=3") {
-			t.Fatalf("wait lost its last state: %v", err)
-		}
+		synctest.Test(t, func(t *testing.T) {
+			ctx := clustertest.NewSignalDeadline(t.Context())
+			m, s, _, _, _ := newDirectoryRemovalFixture()
+			m.pair.source.Container = &secondQueryExpires{Container: s, expire: ctx.Expire}
+			err := m.waitForDaemonRegistrations(ctx, 3)
+			if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "owned native registered daemons=2 want=3") {
+				t.Fatalf("wait lost its last state: %v", err)
+			}
+		})
 	})
 	t.Run("managers", func(t *testing.T) {
-		ctx := clustertest.NewSignalDeadline(t.Context())
-		calls := 0
-		_, err := waitForCephFSManagerCandidates(ctx, time.Millisecond, func(queryCtx context.Context) (ceph.ManagerStatus, []*ceph.ManagerContainer, error) {
-			if calls++; calls == 2 {
-				ctx.Expire()
-				return ceph.ManagerStatus{}, nil, queryCtx.Err()
+		synctest.Test(t, func(t *testing.T) {
+			ctx := clustertest.NewSignalDeadline(t.Context())
+			calls := 0
+			_, err := waitForCephFSManagerCandidates(ctx, time.Millisecond, func(queryCtx context.Context) (ceph.ManagerStatus, []*ceph.ManagerContainer, error) {
+				if calls++; calls == 2 {
+					ctx.Expire()
+					return ceph.ManagerStatus{}, nil, queryCtx.Err()
+				}
+				return ceph.ManagerStatus{ActiveName: "b", ActiveGID: 77}, nil, nil
+			})
+			if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), `available=false active="b" gid=77`) {
+				t.Fatalf("wait lost its last state: %v", err)
 			}
-			return ceph.ManagerStatus{ActiveName: "b", ActiveGID: 77}, nil, nil
 		})
-		if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), `available=false active="b" gid=77`) {
-			t.Fatalf("wait lost its last state: %v", err)
-		}
 	})
 	t.Run("directory removal", func(t *testing.T) {
-		ctx := clustertest.NewSignalDeadline(t.Context())
-		m, s, _, _, _ := newDirectoryRemovalFixture()
-		s.directories = append(s.directories, "/other")
-		s.states = map[string]string{"/other": `{"state":"mapping"}`}
-		reads := 0
-		s.hook = func(_ *directoryRemovalControlFake, args []string) {
-			if args[len(args)-1] == "/other" {
-				if reads++; reads == 2 {
-					ctx.Expire()
+		synctest.Test(t, func(t *testing.T) {
+			ctx := clustertest.NewSignalDeadline(t.Context())
+			m, s, _, _, _ := newDirectoryRemovalFixture()
+			s.directories = append(s.directories, "/other")
+			s.states = map[string]string{"/other": `{"state":"mapping"}`}
+			reads := 0
+			s.hook = func(_ *directoryRemovalControlFake, args []string) {
+				if args[len(args)-1] == "/other" {
+					if reads++; reads == 2 {
+						ctx.Expire()
+					}
 				}
 			}
-		}
-		_, err := m.beginDirectoryRemoval(ctx, "/owned", peerRemovalClusterReader)
-		if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "/other is mapping") || s.removals != 0 {
-			t.Fatalf("removal lost the state it waited for: %v", err)
-		}
+			_, err := m.beginDirectoryRemoval(ctx, "/owned", peerRemovalClusterReader)
+			if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "/other is mapping") || s.removals != 0 {
+				t.Fatalf("removal lost the state it waited for: %v", err)
+			}
+		})
 	})
 }
 

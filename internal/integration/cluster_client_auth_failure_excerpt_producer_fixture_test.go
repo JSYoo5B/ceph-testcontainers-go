@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
@@ -173,61 +174,63 @@ func TestAuthFirstExcerptCompletenessIsSeparate(t *testing.T) {
 // text on an error or a late result, treats nil sources as unavailable, and
 // hands back a copy.
 func TestAuthFirstExcerptRedactorAdapter(t *testing.T) {
-	op := producerOperation(excerptMonRefusal, producerFinalLine)
-	source := &producerSource{fn: func(_ context.Context, data []byte) ([]byte, error) {
-		return []byte(strings.ReplaceAll(string(data), "allowed_methods", "allowed_methods <expanded redaction marker>")), nil
-	}}
-	_, record := produceAuthFirstExcerpt(op, newAuthExcerptRedactor(t.Context(), source, time.Second), authFailureExcerptLimit)
-	if source.calls != 1 || record.Status != "complete" || !strings.Contains(record.Text, "<expanded redaction marker>") {
-		t.Fatalf("adapter: %d calls, %+v", source.calls, record)
-	}
-	// Post-redaction expansion past the limit is visible as clipping.
-	_, record = produceAuthFirstExcerpt(op, newAuthExcerptRedactor(t.Context(), source, time.Second), len(excerptMonRefusal)+5)
-	if record.Status != "clipped" {
-		t.Fatalf("expansion: %+v", record)
-	}
-	// The input to the source is the selected lines only, never the whole stderr.
-	var seen string
-	spy := &producerSource{fn: func(_ context.Context, data []byte) ([]byte, error) { seen = string(data); return data, nil }}
-	produceAuthFirstExcerpt(op, newAuthExcerptRedactor(t.Context(), spy, time.Second), authFailureExcerptLimit)
-	if seen != excerptMonRefusal {
-		t.Fatalf("redactor saw %q", seen)
-	}
-	var typedNil *producerSource
-	for name, redactor := range map[string]func(string) (string, error){
-		"nil source": newAuthExcerptRedactor(t.Context(), nil, time.Second),
-		"typed nil":  newAuthExcerptRedactor(t.Context(), typedNil, time.Second),
-		"error": newAuthExcerptRedactor(t.Context(), &producerSource{fn: func(context.Context, []byte) ([]byte, error) {
-			return []byte("raw " + excerptMonRefusal), errors.New("snapshot failed")
-		}}, time.Second),
-		"late": newAuthExcerptRedactor(t.Context(), &producerSource{fn: func(ctx context.Context, data []byte) ([]byte, error) {
-			<-ctx.Done()
-			return data, nil
-		}}, 10*time.Millisecond),
-	} {
-		_, r := produceAuthFirstExcerpt(op, redactor, authFailureExcerptLimit)
-		if r.Status != "redaction-unavailable" || r.Text != "" || r.RetainedBytes != 0 || r.Stage != string(authStageMon) || len(r.Lines) != 1 {
-			t.Fatalf("%s: %+v", name, r)
+	synctest.Test(t, func(t *testing.T) {
+		op := producerOperation(excerptMonRefusal, producerFinalLine)
+		source := &producerSource{fn: func(_ context.Context, data []byte) ([]byte, error) {
+			return []byte(strings.ReplaceAll(string(data), "allowed_methods", "allowed_methods <expanded redaction marker>")), nil
+		}}
+		_, record := produceAuthFirstExcerpt(op, newAuthExcerptRedactor(t.Context(), source, time.Second), authFailureExcerptLimit)
+		if source.calls != 1 || record.Status != "complete" || !strings.Contains(record.Text, "<expanded redaction marker>") {
+			t.Fatalf("adapter: %d calls, %+v", source.calls, record)
 		}
-	}
-	// The parent's cancellation does not cancel the redaction: the failed
-	// test's own context may have ended.
-	parent, cancel := context.WithCancel(t.Context())
-	cancel()
-	if _, r := produceAuthFirstExcerpt(op, newAuthExcerptRedactor(parent, source, time.Second), authFailureExcerptLimit); r.Status != "complete" {
-		t.Fatalf("cancelled parent: %+v", r)
-	}
-	// The returned text is a copy of the source's bytes.
-	shared := []byte(excerptMonRefusal)
-	redact := newAuthExcerptRedactor(t.Context(), &producerSource{fn: func(context.Context, []byte) ([]byte, error) { return shared, nil }}, time.Second)
-	text, err := redact("x")
-	if err != nil {
-		t.Fatal(err)
-	}
-	shared[0] = 'X'
-	if text != excerptMonRefusal {
-		t.Fatalf("redacted text aliases the source's buffer: %q", text)
-	}
+		// Post-redaction expansion past the limit is visible as clipping.
+		_, record = produceAuthFirstExcerpt(op, newAuthExcerptRedactor(t.Context(), source, time.Second), len(excerptMonRefusal)+5)
+		if record.Status != "clipped" {
+			t.Fatalf("expansion: %+v", record)
+		}
+		// The input to the source is the selected lines only, never the whole stderr.
+		var seen string
+		spy := &producerSource{fn: func(_ context.Context, data []byte) ([]byte, error) { seen = string(data); return data, nil }}
+		produceAuthFirstExcerpt(op, newAuthExcerptRedactor(t.Context(), spy, time.Second), authFailureExcerptLimit)
+		if seen != excerptMonRefusal {
+			t.Fatalf("redactor saw %q", seen)
+		}
+		var typedNil *producerSource
+		for name, redactor := range map[string]func(string) (string, error){
+			"nil source": newAuthExcerptRedactor(t.Context(), nil, time.Second),
+			"typed nil":  newAuthExcerptRedactor(t.Context(), typedNil, time.Second),
+			"error": newAuthExcerptRedactor(t.Context(), &producerSource{fn: func(context.Context, []byte) ([]byte, error) {
+				return []byte("raw " + excerptMonRefusal), errors.New("snapshot failed")
+			}}, time.Second),
+			"late": newAuthExcerptRedactor(t.Context(), &producerSource{fn: func(ctx context.Context, data []byte) ([]byte, error) {
+				<-ctx.Done()
+				return data, nil
+			}}, 10*time.Millisecond),
+		} {
+			_, r := produceAuthFirstExcerpt(op, redactor, authFailureExcerptLimit)
+			if r.Status != "redaction-unavailable" || r.Text != "" || r.RetainedBytes != 0 || r.Stage != string(authStageMon) || len(r.Lines) != 1 {
+				t.Fatalf("%s: %+v", name, r)
+			}
+		}
+		// The parent's cancellation does not cancel the redaction: the failed
+		// test's own context may have ended.
+		parent, cancel := context.WithCancel(t.Context())
+		cancel()
+		if _, r := produceAuthFirstExcerpt(op, newAuthExcerptRedactor(parent, source, time.Second), authFailureExcerptLimit); r.Status != "complete" {
+			t.Fatalf("cancelled parent: %+v", r)
+		}
+		// The returned text is a copy of the source's bytes.
+		shared := []byte(excerptMonRefusal)
+		redact := newAuthExcerptRedactor(t.Context(), &producerSource{fn: func(context.Context, []byte) ([]byte, error) { return shared, nil }}, time.Second)
+		text, err := redact("x")
+		if err != nil {
+			t.Fatal(err)
+		}
+		shared[0] = 'X'
+		if text != excerptMonRefusal {
+			t.Fatalf("redacted text aliases the source's buffer: %q", text)
+		}
+	})
 }
 
 // A bundle refuses an excerpt of another attempt, one bound to the MGR it

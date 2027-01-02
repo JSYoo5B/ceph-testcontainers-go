@@ -158,12 +158,12 @@ func FormatRate(rate uint64) string {
 	return strconv.FormatUint(rate, 10) + "bit/s"
 }
 
-// Percent converts one of tc's fractions to a percentage, rounded to the
+// percent converts one of tc's fractions to a percentage, rounded to the
 // micro-percent that the kernel's 32-bit probability can tell apart.
-func Percent(fraction float64) float64 { return math.Round(fraction*100*1e6) / 1e6 }
+func percent(fraction float64) float64 { return math.Round(fraction*100*1e6) / 1e6 }
 
-// Seconds converts tc's seconds to whole microseconds.
-func Seconds(value float64) time.Duration {
+// seconds converts tc's seconds to whole microseconds.
+func seconds(value float64) time.Duration {
 	return time.Duration(math.Round(value*1e6)) * time.Microsecond
 }
 
@@ -172,12 +172,12 @@ func CommandError(label string, result supervised.Report) error {
 	if result.TimedOut {
 		return fmt.Errorf("%s timed out", label)
 	}
-	return Classify(label, result.ExitCode, strings.TrimSpace(string(result.Stderr)))
+	return classify(label, result.ExitCode, strings.TrimSpace(string(result.Stderr)))
 }
 
-// Classify turns tc's exit code and error text into the error kinds of the
+// classify turns tc's exit code and error text into the error kinds of the
 // contract, or a *ceph.NativeFailure of tc.
-func Classify(label string, code int, text string) error {
+func classify(label string, code int, text string) error {
 	switch {
 	case strings.Contains(text, "Operation not permitted"):
 		return fmt.Errorf("%s: %w", label, ErrPermissionDenied)

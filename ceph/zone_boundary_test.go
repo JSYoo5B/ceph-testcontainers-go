@@ -15,7 +15,7 @@ import (
 	"testing"
 	"testing/synctest"
 
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/zoneimage"
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/internal/zoneimage"
 	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/api/types/container"
 	mobycl "github.com/moby/moby/client"

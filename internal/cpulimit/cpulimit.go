@@ -39,18 +39,18 @@ func QuotaRefusal(cfsQuota bool) error {
 	return nil
 }
 
-// FilesArgv prints the cgroup membership of the container's init and of the
+// filesArgv prints the cgroup membership of the container's init and of the
 // reader itself, then the bandwidth setting and statistics of the cgroup at
 // the root of the container's cgroup namespace.
-var FilesArgv = []string{"cat", "/proc/1/cgroup", "/proc/self/cgroup", "/sys/fs/cgroup/cpu.max", "/sys/fs/cgroup/cpu.stat"}
+var filesArgv = []string{"cat", "/proc/1/cgroup", "/proc/self/cgroup", "/sys/fs/cgroup/cpu.max", "/sys/fs/cgroup/cpu.stat"}
 
 // filesLimit bounds the output read from the container.
 const filesLimit = 64 << 10
 
-// Read runs FilesArgv in ctr. Files that cat cannot read are an Environment
+// Read runs filesArgv in ctr. Files that cat cannot read are an Environment
 // error.
 func Read(ctx context.Context, ctr testcontainers.Container) ([]byte, error) {
-	code, reader, err := ctr.Exec(ctx, FilesArgv)
+	code, reader, err := ctr.Exec(ctx, filesArgv)
 	if err != nil {
 		return nil, fmt.Errorf("read the target's CPU cgroup files: %w", err)
 	}
@@ -83,7 +83,7 @@ type Stat struct {
 	Periods, Throttled, ThrottledUsec int64
 }
 
-// Parse decodes the output of FilesArgv. Both cgroup lines must name the
+// Parse decodes the output of filesArgv. Both cgroup lines must name the
 // root of a cgroup v2 namespace: the init process and the reader then share
 // the container's own cgroup, whose files follow. A container outside a
 // namespace of its own and a cpu.stat without the bandwidth statistics are
@@ -97,7 +97,7 @@ func Parse(data []byte) (Max, Stat, error) {
 	if len(lines) < 3 || lines[0] != "0::/" || lines[1] != "0::/" {
 		return Max{}, Stat{}, Environment("the target does not run in a cgroup v2 namespace of its own")
 	}
-	limit, err := ParseMax(lines[2])
+	limit, err := parseMax(lines[2])
 	if err != nil {
 		return Max{}, Stat{}, err
 	}
@@ -118,8 +118,8 @@ func Parse(data []byte) (Max, Stat, error) {
 	return limit, Stat{Periods: stat["nr_periods"], Throttled: stat["nr_throttled"], ThrottledUsec: stat["throttled_usec"]}, nil
 }
 
-// ParseMax decodes "<quota|max> <period>".
-func ParseMax(line string) (Max, error) {
+// parseMax decodes "<quota|max> <period>".
+func parseMax(line string) (Max, error) {
 	fields := strings.Fields(line)
 	if len(fields) != 2 {
 		return Max{}, fmt.Errorf("cpu.max %q is malformed", line)

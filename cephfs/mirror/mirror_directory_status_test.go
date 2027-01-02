@@ -384,13 +384,12 @@ func TestCephFSObserverDraftWaitCheckpointIdentityAndContext(t *testing.T) {
 		t.Fatalf("wait lost observation/cancel/error or leaked output: %+v %v", status, err)
 	}
 	mirror, source, _, a, _ := newCephFSObserverDraft()
-	mirror.mu.Lock()
-	deadline, stop := context.WithTimeout(t.Context(), 15*time.Millisecond)
-	_, err = mirror.WaitDirectoryReady(deadline, "/owned")
-	stop()
-	mirror.mu.Unlock()
-	if !errors.Is(err, context.DeadlineExceeded) || len(source.calls) != 0 {
-		t.Fatal("lock acquisition ignored deadline")
+	clustertest.AssertContextLockQueued(t, &mirror.mu, func(ctx context.Context) error {
+		_, err := mirror.WaitDirectoryReady(ctx, "/owned")
+		return err
+	})
+	if len(source.calls) != 0 {
+		t.Fatal("the queued wait read the source")
 	}
 	a.running = false
 	started := make(chan struct{})

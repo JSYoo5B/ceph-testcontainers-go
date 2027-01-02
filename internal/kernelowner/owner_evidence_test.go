@@ -173,6 +173,7 @@ const otherFSID = "0b75ba8c-fed5-4473-9d33-2f4a4a1b2c3d"
 // ambiguous when the mount at its point has the intent's names but another
 // cluster's FSID, and when two mounts are stacked there.
 func TestCandidateRequiresClusterIdentity(t *testing.T) {
+	t.Parallel()
 	for name, table := range map[string]string{
 		"other cluster": mountLine("60", "0:60", cephfsMounted, otherFSID),
 		"stacked":       mountLine("60", "0:60", cephfsMounted, fsid) + mountLine("61", "0:61", cephfsMounted, fsid),

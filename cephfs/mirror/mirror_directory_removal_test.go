@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
@@ -582,119 +583,86 @@ func TestCephFSDirectoryRemovalProductionSchemaIdentityAndCohortFailClosed(t *te
 }
 
 func TestCephFSDirectoryRemovalProductionTransientQueriesFreshRetryAndCausalCancel(t *testing.T) {
-	r, m, s, _, a, b := beginDirectoryRemovalFixture(t)
-	a.stats, b.stats = `{}`, `{}`
-	a.statsError = errPeerRemovalTransport
-	st, err := r.Status(t.Context())
-	if st.Released || !st.PolicyRemoved || !errors.Is(err, errPeerRemovalTransport) || errors.Is(err, errCephFSObservationGuard) || st.Daemons["a"].Problem == "" {
-		t.Fatalf("query failure treated as release: %+v %v", st, err)
-	}
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	first := make(chan struct{}, 1)
-	// The gate request's deadline passes when Wait reads stats in its next
-	// observation (or returns) without the request having taken the fixture
-	// gate, not after 200 ms that a slow first observation can still spend.
-	gateCtx := clustertest.NewSignalDeadline(t.Context())
-	statsReads := 0 // touched only by the Wait goroutine
-	a.statsHook = func(*directoryRemovalDaemonFake) {
-		if statsReads++; statsReads > 1 {
+	synctest.Test(t, func(t *testing.T) {
+		r, m, s, _, a, b := beginDirectoryRemovalFixture(t)
+		a.stats, b.stats = `{}`, `{}`
+		a.statsError = errPeerRemovalTransport
+		st, err := r.Status(t.Context())
+		if st.Released || !st.PolicyRemoved || !errors.Is(err, errPeerRemovalTransport) || errors.Is(err, errCephFSObservationGuard) || st.Daemons["a"].Problem == "" {
+			t.Fatalf("query failure treated as release: %+v %v", st, err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		first := make(chan struct{}, 1)
+		// The gate request's deadline passes when Wait reads stats in its next
+		// observation (or returns) without the request having taken the fixture
+		// gate, not after 200 ms that a slow first observation can still spend.
+		gateCtx := clustertest.NewSignalDeadline(t.Context())
+		statsReads := 0 // touched only by the Wait goroutine
+		a.statsHook = func(*directoryRemovalDaemonFake) {
+			if statsReads++; statsReads > 1 {
+				gateCtx.Expire()
+			}
+			select {
+			case first <- struct{}{}:
+			default:
+			}
+		}
+		type observed struct {
+			status DirectoryRemovalStatus
+			err    error
+		}
+		done := make(chan observed, 1)
+		go func() {
+			current, err := r.WaitReleased(ctx)
 			gateCtx.Expire()
+			done <- observed{current, err}
+		}()
+		<-first
+		gateErr := clusterutil.LockMutex(gateCtx, &m.mu)
+		if gateErr != nil {
+			cancel()
+			<-done
+			t.Fatal("public Wait held gate after known query failure", gateErr)
 		}
-		select {
-		case first <- struct{}{}:
-		default:
+		cancel()
+		m.mu.Unlock()
+		result := <-done
+		st, err = result.status, result.err
+		if st.Released || st.Directory != "/owned" || st.Daemons["a"].Problem == "" || !errors.Is(err, context.Canceled) || !errors.Is(err, errPeerRemovalTransport) {
+			t.Fatalf("deadline/cause/report lost: %+v %v", st, err)
 		}
-	}
-	type observed struct {
-		status DirectoryRemovalStatus
-		err    error
-	}
-	done := make(chan observed, 1)
-	go func() {
-		current, err := r.WaitReleased(ctx)
-		gateCtx.Expire()
-		done <- observed{current, err}
-	}()
-	select {
-	case <-first:
-	case <-time.After(500 * time.Millisecond):
-		cancel()
-		<-done
-		t.Fatal("public Wait never observed the known native failure")
-	}
-	gateErr := clusterutil.LockMutex(gateCtx, &m.mu)
-	if gateErr != nil {
-		cancel()
-		<-done
-		t.Fatal("public Wait held gate after known query failure", gateErr)
-	}
-	cancel()
-	m.mu.Unlock()
-	result := <-done
-	st, err = result.status, result.err
-	if st.Released || st.Directory != "/owned" || st.Daemons["a"].Problem == "" || !errors.Is(err, context.Canceled) || !errors.Is(err, errPeerRemovalTransport) {
-		t.Fatalf("deadline/cause/report lost: %+v %v", st, err)
-	}
-	a.statsError = nil
-	a.statsHook = nil
-	st, err = r.WaitReleased(t.Context())
-	if err != nil || !st.Released || m.ops.directoryRemoval != r || s.removals != 1 {
-		t.Fatalf("fresh context could not recover same intent: %+v %v", st, err)
-	}
+		a.statsError = nil
+		a.statsHook = nil
+		st, err = r.WaitReleased(t.Context())
+		if err != nil || !st.Released || m.ops.directoryRemoval != r || s.removals != 1 {
+			t.Fatalf("fresh context could not recover same intent: %+v %v", st, err)
+		}
+	})
 }
 
 func TestCephFSDirectoryRemovalProductionBeginQueuedBeforeMutation(t *testing.T) {
 	for _, name := range []string{"fixture", "daemon"} {
 		t.Run(name, func(t *testing.T) {
 			m, s, _, a, _ := newDirectoryRemovalFixture()
-			unlock := m.mu.Unlock
-			if name == "fixture" {
-				m.mu.Lock()
-			} else {
-				m.roster.daemons[0].mu.Lock()
-				unlock = m.roster.daemons[0].mu.Unlock
+			gate := &m.mu
+			if name == "daemon" {
+				gate = &m.roster.daemons[0].mu
 			}
-			locked := true
-			defer func() {
-				if locked {
-					unlock()
-				}
-			}()
 			beforeSelected := len(a.calls)
-			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
-			defer cancel()
-			type result struct {
-				receipt *DirectoryRemoval
-				err     error
-			}
-			done := make(chan result, 1)
-			go func() {
+			clustertest.AssertContextLockQueued(t, gate, func(ctx context.Context) error {
 				r, err := m.beginDirectoryRemoval(ctx, "/owned", peerRemovalClusterReader)
-				done <- result{r, err}
-			}()
-			var got result
-			select {
-			case got = <-done:
-			case <-time.After(500 * time.Millisecond):
-				unlock()
-				locked = false
-				cancel()
-				select {
-				case <-done:
-				case <-time.After(500 * time.Millisecond):
-					t.Fatal("queued Begin did not join after unlock")
+				if r != nil {
+					t.Error("queued preflight returned a receipt")
 				}
-				t.Fatalf("Begin ignored caller deadline on %s", name)
-			}
-			if got.receipt != nil || !errors.Is(got.err, context.DeadlineExceeded) || m.ops.directoryRemoval != nil || s.removals != 0 || len(a.calls) != beforeSelected || !m.directories.owned["/owned"] {
-				t.Fatalf("queued preflight adopted/mutated original fixture: %+v", got)
+				return err
+			})
+			if m.ops.directoryRemoval != nil || s.removals != 0 || len(a.calls) != beforeSelected || !m.directories.owned["/owned"] {
+				t.Fatal("queued preflight adopted/mutated original fixture")
 			}
 			if name == "fixture" && len(s.calls) != 0 {
 				t.Fatal("queued fixture preflight reached native query")
 			}
-			unlock()
-			locked = false
 			r, err := m.beginDirectoryRemoval(t.Context(), "/owned", peerRemovalClusterReader)
 			if err != nil || r == nil || s.removals != 1 || m.ops.directoryRemoval != r {
 				t.Fatalf("fresh-context Begin lost original fixture: %v %v", r, err)
@@ -703,63 +671,50 @@ func TestCephFSDirectoryRemovalProductionBeginQueuedBeforeMutation(t *testing.T)
 	}
 }
 
-func TestCephFSDirectoryRemovalProductionBusyLocksAndPollRelease(t *testing.T) {
-	r, m, s, _, a, b := beginDirectoryRemovalFixture(t)
-	type observation struct {
-		status  DirectoryRemovalStatus
-		receipt *DirectoryRemoval
-		err     error
-	}
+func TestCephFSDirectoryRemovalProductionBusyLocks(t *testing.T) {
+	r, m, s, _, a, _ := beginDirectoryRemovalFixture(t)
 	for _, name := range []string{"fixture", "daemon", "expired-Begin"} {
 		t.Run(name, func(t *testing.T) {
-			unlock := m.mu.Unlock
-			if name == "daemon" {
-				m.roster.daemons[0].mu.Lock()
-				unlock = m.roster.daemons[0].mu.Unlock
-			} else {
-				m.mu.Lock()
-			}
-			locked := true
-			defer func() {
-				if locked {
-					unlock()
-				}
-			}()
 			beforeCommands, beforeSelected, beforeRemovals := len(s.calls), len(a.calls), s.removals
-			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
-			defer cancel()
-			want := context.DeadlineExceeded
+			gate := &m.mu
+			if name == "daemon" {
+				gate = &m.roster.daemons[0].mu
+			}
 			if name == "expired-Begin" {
+				ctx, cancel := context.WithCancel(t.Context())
 				cancel()
-				want = context.Canceled
-			}
-			done := make(chan observation, 1)
-			go func() {
-				if name == "expired-Begin" {
+				type result struct {
+					receipt *DirectoryRemoval
+					err     error
+				}
+				done := make(chan result, 1)
+				gate.Lock()
+				go func() {
 					receipt, err := m.BeginDirectoryRemoval(ctx, "/owned")
-					done <- observation{receipt: receipt, err: err}
-					return
-				}
-				st, err := r.Status(ctx)
-				done <- observation{status: st, err: err}
-			}()
-			var observed observation
-			select {
-			case observed = <-done:
-			case <-time.After(500 * time.Millisecond):
-				// A blocking-lock regression must not hang its own test teardown.
-				unlock()
-				locked = false
-				cancel()
+					done <- result{receipt, err}
+				}()
+				var got result
 				select {
-				case <-done:
-				case <-time.After(500 * time.Millisecond):
-					t.Fatal("queued observer did not join after gate release")
+				case got = <-done:
+					gate.Unlock()
+				case <-time.After(5 * time.Second):
+					gate.Unlock()
+					t.Fatal("canceled Begin waited for the held fixture gate")
 				}
-				t.Fatalf("caller context blocked on held %s gate", name)
+				if got.receipt != nil || !errors.Is(got.err, context.Canceled) {
+					t.Fatalf("canceled Begin: %v %v", got.receipt, got.err)
+				}
+			} else {
+				clustertest.AssertContextLockQueued(t, gate, func(ctx context.Context) error {
+					st, err := r.Status(ctx)
+					if st.Released {
+						t.Error("queued Status reported a release")
+					}
+					return err
+				})
 			}
-			if observed.status.Released || !errors.Is(observed.err, want) || observed.receipt != nil || s.removals != beforeRemovals || m.ops.directoryRemoval != r || r.completed {
-				t.Fatalf("queued gate altered intent/proof: %+v", observed)
+			if s.removals != beforeRemovals || m.ops.directoryRemoval != r || r.completed {
+				t.Fatal("queued gate altered intent/proof")
 			}
 			if name == "daemon" {
 				if len(a.calls) != beforeSelected {
@@ -768,65 +723,62 @@ func TestCephFSDirectoryRemovalProductionBusyLocksAndPollRelease(t *testing.T) {
 			} else if len(s.calls) != beforeCommands || len(a.calls) != beforeSelected {
 				t.Fatal("held fixture reached native observation")
 			}
-			unlock()
-			locked = false
 			st, err := r.Status(t.Context())
 			if err != nil || st.Released || st.Daemons["a"].State != "tracked" || len(a.calls) <= beforeSelected {
 				t.Fatalf("same original fixture failed fresh-context gate retry: %+v %v", st, err)
 			}
 		})
 	}
-	// A selected real stats Exec callback attests that Wait made its first
-	// pending observation before this independent gate request. The gate
-	// deadline passes when Wait reads stats in its next observation (or
-	// returns), not after 200 ms that a slow first observation can still
-	// spend, so carrying the fixture lock through the sleep fails this test.
-	first := make(chan string, 1)
-	gateCtx := clustertest.NewSignalDeadline(t.Context())
-	statsReads := 0 // touched only by the Wait goroutine
-	a.statsHook = func(f *directoryRemovalDaemonFake) {
-		if statsReads++; statsReads > 1 {
+}
+
+func TestCephFSDirectoryRemovalProductionPollReleasesTheFixture(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r, m, _, _, a, b := beginDirectoryRemovalFixture(t)
+		// A selected real stats Exec callback attests that Wait made its first
+		// pending observation before this independent gate request. The gate
+		// deadline passes when Wait reads stats in its next observation (or
+		// returns), not after 200 ms that a slow first observation can still
+		// spend, so carrying the fixture lock through the sleep fails this test.
+		first := make(chan string, 1)
+		gateCtx := clustertest.NewSignalDeadline(t.Context())
+		statsReads := 0 // touched only by the Wait goroutine
+		a.statsHook = func(f *directoryRemovalDaemonFake) {
+			if statsReads++; statsReads > 1 {
+				gateCtx.Expire()
+			}
+			select {
+			case first <- f.stats:
+			default:
+			}
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		defer cancel()
+		done := make(chan error, 1)
+		go func() {
+			st, err := r.WaitReleased(ctx)
 			gateCtx.Expire()
-		}
-		select {
-		case first <- f.stats:
-		default:
-		}
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
-	defer cancel()
-	done := make(chan error, 1)
-	go func() {
-		st, err := r.WaitReleased(ctx)
-		gateCtx.Expire()
-		if err == nil && !st.Released {
-			err = errors.New("missing release proof")
-		}
-		done <- err
-	}()
-	select {
-	case stats := <-first:
-		if stats != directoryRemovalTracked {
+			if err == nil && !st.Released {
+				err = errors.New("missing release proof")
+			}
+			done <- err
+		}()
+		if stats := <-first; stats != directoryRemovalTracked {
 			cancel()
 			_ = <-done
 			t.Fatal("first Wait observation did not positively witness pending path")
 		}
-	case <-time.After(500 * time.Millisecond):
-		cancel()
-		_ = <-done
-		t.Fatal("Wait never observed the original tracked path")
-	}
-	err := clusterutil.LockMutex(gateCtx, &m.mu)
-	if err != nil {
-		cancel()
-		_ = <-done
-		t.Fatalf("Wait held fixture gate between polls: %v", err)
-	}
-	a.stats, b.stats = `{}`, `{}`
-	m.mu.Unlock()
-	if err := <-done; err != nil {
-		t.Fatalf("public Wait did not continue after independent gate release: %v", err)
-	}
+		err := clusterutil.LockMutex(gateCtx, &m.mu)
+		if err != nil {
+			cancel()
+			_ = <-done
+			t.Fatalf("Wait held fixture gate between polls: %v", err)
+		}
+		a.stats, b.stats = `{}`, `{}`
+		m.mu.Unlock()
+		if err := <-done; err != nil {
+			t.Fatalf("public Wait did not continue after independent gate release: %v", err)
+		}
+	})
 }
 
 func TestCephFSDirectoryRemovalProductionJoinedGuardAndCleanupDoNotBecomeCompletion(t *testing.T) {
@@ -862,41 +814,43 @@ func TestCephFSDirectoryRemovalWaitsForIdleNativePolicy(t *testing.T) {
 	for _, path := range []string{"begin", "legacy"} {
 		for _, busy := range []string{"mapping", "unmapping", "shuffling", "resolving", "null"} {
 			t.Run(path+"/"+busy, func(t *testing.T) {
-				m, s, _, _, _ := newDirectoryRemovalFixture()
-				s.directories = []string{"/owned", "/other"}
-				state := `{"state":"` + busy + `","instance_id":"4262"}`
-				if busy == "null" {
-					state = `{"state":null,"instance_id":"4262"}`
-				}
-				s.states = map[string]string{"/other": state}
-				polls := 0
-				s.hook = func(f *directoryRemovalControlFake, args []string) {
-					switch {
-					case len(args) == 6 && args[3] == "dirmap" && args[5] == "/other":
-						if polls++; polls == 2 {
-							if busy == "unmapping" {
-								f.directories = slices.DeleteFunc(f.directories, func(name string) bool { return name == "/other" })
-							} else {
-								f.states["/other"] = `{"state":"mapped","instance_id":"4262"}`
+				synctest.Test(t, func(t *testing.T) {
+					m, s, _, _, _ := newDirectoryRemovalFixture()
+					s.directories = []string{"/owned", "/other"}
+					state := `{"state":"` + busy + `","instance_id":"4262"}`
+					if busy == "null" {
+						state = `{"state":null,"instance_id":"4262"}`
+					}
+					s.states = map[string]string{"/other": state}
+					polls := 0
+					s.hook = func(f *directoryRemovalControlFake, args []string) {
+						switch {
+						case len(args) == 6 && args[3] == "dirmap" && args[5] == "/other":
+							if polls++; polls == 2 {
+								if busy == "unmapping" {
+									f.directories = slices.DeleteFunc(f.directories, func(name string) bool { return name == "/other" })
+								} else {
+									f.states["/other"] = `{"state":"mapped","instance_id":"4262"}`
+								}
 							}
+						case len(args) == 6 && args[3] == "remove" && polls < 2:
+							t.Errorf("native remove sent while /other was %s", busy)
 						}
-					case len(args) == 6 && args[3] == "remove" && polls < 2:
-						t.Errorf("native remove sent while /other was %s", busy)
 					}
-				}
-				var err error
-				if path == "begin" {
-					var r *DirectoryRemoval
-					r, err = m.beginDirectoryRemoval(t.Context(), "/owned", peerRemovalClusterReader)
-					if r == nil {
-						t.Fatal("no receipt")
+					var err error
+					if path == "begin" {
+						var r *DirectoryRemoval
+						r, err = m.beginDirectoryRemoval(t.Context(), "/owned", peerRemovalClusterReader)
+						if r == nil {
+							t.Fatal("no receipt")
+						}
+					} else {
+						err = m.RemoveDirectory(t.Context(), "/owned")
 					}
-				} else {
-					err = m.RemoveDirectory(t.Context(), "/owned")
-				}
-				if err != nil || s.removals != 1 || polls < 2 {
-					t.Fatalf("idle admission: removals=%d polls=%d error=%v", s.removals, polls, err)
-				}
+					if err != nil || s.removals != 1 || polls < 2 {
+						t.Fatalf("idle admission: removals=%d polls=%d error=%v", s.removals, polls, err)
+					}
+				})
 			})
 		}
 	}
@@ -907,24 +861,26 @@ func TestCephFSDirectoryRemovalWaitsForIdleNativePolicy(t *testing.T) {
 func TestCephFSDirectoryRemovalBusyNativePolicySendsNothing(t *testing.T) {
 	for _, path := range []string{"begin", "legacy"} {
 		t.Run(path, func(t *testing.T) {
-			m, s, _, _, _ := newDirectoryRemovalFixture()
-			s.directories = []string{"/owned", "/other"}
-			s.states = map[string]string{"/other": `{"state":"unmapping","instance_id":"4262"}`}
-			ctx, cancel := context.WithTimeout(t.Context(), 1500*time.Millisecond)
-			defer cancel()
-			var err error
-			if path == "begin" {
-				var r *DirectoryRemoval
-				r, err = m.beginDirectoryRemoval(ctx, "/owned", peerRemovalClusterReader)
-				if r == nil || m.ops.directoryRemoval != r || errors.Is(err, errCephFSObservationGuard) {
-					t.Fatalf("busy policy discarded or guarded the receipt: %v %v", r, err)
+			synctest.Test(t, func(t *testing.T) {
+				m, s, _, _, _ := newDirectoryRemovalFixture()
+				s.directories = []string{"/owned", "/other"}
+				s.states = map[string]string{"/other": `{"state":"unmapping","instance_id":"4262"}`}
+				ctx, cancel := context.WithTimeout(t.Context(), 1500*time.Millisecond)
+				defer cancel()
+				var err error
+				if path == "begin" {
+					var r *DirectoryRemoval
+					r, err = m.beginDirectoryRemoval(ctx, "/owned", peerRemovalClusterReader)
+					if r == nil || m.ops.directoryRemoval != r || errors.Is(err, errCephFSObservationGuard) {
+						t.Fatalf("busy policy discarded or guarded the receipt: %v %v", r, err)
+					}
+				} else {
+					err = m.RemoveDirectory(ctx, "/owned")
 				}
-			} else {
-				err = m.RemoveDirectory(ctx, "/owned")
-			}
-			if err == nil || !errors.Is(err, context.DeadlineExceeded) || s.removals != 0 || !m.directories.owned["/owned"] {
-				t.Fatalf("busy policy: removals=%d error=%v", s.removals, err)
-			}
+				if err == nil || !errors.Is(err, context.DeadlineExceeded) || s.removals != 0 || !m.directories.owned["/owned"] {
+					t.Fatalf("busy policy: removals=%d error=%v", s.removals, err)
+				}
+			})
 		})
 	}
 }

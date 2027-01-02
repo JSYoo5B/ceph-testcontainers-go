@@ -13,9 +13,9 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/capture"
+	"github.com/JSYoo5B/ceph-testcontainers-go/capture/internal/pcapfile"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/dockerbridge"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/pcapfile"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	"github.com/moby/moby/api/types/container"
 	mobycl "github.com/moby/moby/client"

@@ -144,27 +144,29 @@ func TestMajorityBaselineRejectsAnUnformedOrUnattributedCluster(t *testing.T) {
 // A loss is reported only after the stable window: rounds that still show a
 // MON in service restart the count.
 func TestMajorityLossWaitsForEveryMonitorToLeaveService(t *testing.T) {
-	s := newMajorityScript()
-	rec, b := majorityBaselineOf(t, s)
-	flip := time.AfterFunc(60*time.Millisecond, s.outage)
-	defer flip.Stop()
-	wait := fastMajorityWait
-	wait.Bound = 3 * time.Second
-	rounds, err := waitMajorityState(t.Context(), rec, s.f, b, nil, wait, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	last := rounds[len(rounds)-1]
-	if len(rounds) < 4 || len(evaluateMajorityRound(b, rounds[0], nil)) == 0 || len(evaluateMajorityRound(b, last, nil)) != 0 {
-		t.Fatalf("%d rounds; first %s; last %s", len(rounds), rounds[0].summary(), last.summary())
-	}
-	streak := 0
-	for i := len(rounds) - 1; i >= 0 && len(evaluateMajorityRound(b, rounds[i], nil)) == 0; i-- {
-		streak++
-	}
-	if streak < 3 || last.At.Sub(rounds[len(rounds)-streak].At) < wait.Window {
-		t.Fatalf("accepted a window of %d rounds spanning %v", streak, last.At.Sub(rounds[len(rounds)-streak].At))
-	}
+	synctest.Test(t, func(t *testing.T) {
+		s := newMajorityScript()
+		rec, b := majorityBaselineOf(t, s)
+		flip := time.AfterFunc(60*time.Millisecond, s.outage)
+		defer flip.Stop()
+		wait := fastMajorityWait
+		wait.Bound = 3 * time.Second
+		rounds, err := waitMajorityState(t.Context(), rec, s.f, b, nil, wait, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		last := rounds[len(rounds)-1]
+		if len(rounds) < 4 || len(evaluateMajorityRound(b, rounds[0], nil)) == 0 || len(evaluateMajorityRound(b, last, nil)) != 0 {
+			t.Fatalf("%d rounds; first %s; last %s", len(rounds), rounds[0].summary(), last.summary())
+		}
+		streak := 0
+		for i := len(rounds) - 1; i >= 0 && len(evaluateMajorityRound(b, rounds[i], nil)) == 0; i-- {
+			streak++
+		}
+		if streak < 3 || last.At.Sub(rounds[len(rounds)-streak].At) < wait.Window {
+			t.Fatalf("accepted a window of %d rounds spanning %v", streak, last.At.Sub(rounds[len(rounds)-streak].At))
+		}
+	})
 }
 
 // Each variant leaves mon.c as something other than an attributed outage. No
@@ -208,24 +210,26 @@ func TestMajorityLossIsNotInferredFromOtherSamples(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			s := newMajorityScript()
-			rec, b := majorityBaselineOf(t, s)
-			s.outage()
-			prepare(s)
-			wait := fastMajorityWait
-			wait.Bound = 250 * time.Millisecond
-			rounds, err := waitMajorityState(t.Context(), rec, s.f, b, nil, wait, nil)
-			if err == nil {
-				t.Fatalf("accepted a loss: %s", rounds[len(rounds)-1].summary())
-			}
-			// The window fails for the variant's own reason, not for another.
-			var reasons []string
-			for _, round := range rounds {
-				reasons = append(reasons, evaluateMajorityRound(b, round, nil)...)
-			}
-			if joined := strings.Join(reasons, "|"); !strings.Contains(joined, "mon.c") && !strings.Contains(joined, "monmap epoch") {
-				t.Fatalf("rejected for another reason: %v; %v", err, reasons)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				s := newMajorityScript()
+				rec, b := majorityBaselineOf(t, s)
+				s.outage()
+				prepare(s)
+				wait := fastMajorityWait
+				wait.Bound = 250 * time.Millisecond
+				rounds, err := waitMajorityState(t.Context(), rec, s.f, b, nil, wait, nil)
+				if err == nil {
+					t.Fatalf("accepted a loss: %s", rounds[len(rounds)-1].summary())
+				}
+				// The window fails for the variant's own reason, not for another.
+				var reasons []string
+				for _, round := range rounds {
+					reasons = append(reasons, evaluateMajorityRound(b, round, nil)...)
+				}
+				if joined := strings.Join(reasons, "|"); !strings.Contains(joined, "mon.c") && !strings.Contains(joined, "monmap epoch") {
+					t.Fatalf("rejected for another reason: %v; %v", err, reasons)
+				}
+			})
 		})
 	}
 }
@@ -260,19 +264,21 @@ func TestMajorityQuorumNamesExactlyTheExpectedMembers(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			s := newMajorityScript()
-			rec, b := majorityBaselineOf(t, s)
-			arrange(s)
-			prepare(s)
-			wait := fastMajorityWait
-			wait.Bound = 250 * time.Millisecond
-			_, err := waitMajorityState(t.Context(), rec, s.f, b, want, wait, nil)
-			if err == nil {
-				t.Fatal("accepted the quorum")
-			}
-			if !strings.Contains(err.Error(), "last round: ") || !(strings.Contains(err.Error(), "mon.") || strings.Contains(err.Error(), "leaders")) {
-				t.Fatalf("rejected for another reason: %v", err)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				s := newMajorityScript()
+				rec, b := majorityBaselineOf(t, s)
+				arrange(s)
+				prepare(s)
+				wait := fastMajorityWait
+				wait.Bound = 250 * time.Millisecond
+				_, err := waitMajorityState(t.Context(), rec, s.f, b, want, wait, nil)
+				if err == nil {
+					t.Fatal("accepted the quorum")
+				}
+				if !strings.Contains(err.Error(), "last round: ") || !(strings.Contains(err.Error(), "mon.") || strings.Contains(err.Error(), "leaders")) {
+					t.Fatalf("rejected for another reason: %v", err)
+				}
+			})
 		})
 	}
 }
@@ -334,31 +340,33 @@ var delayedMajorityBounds = monReplacementBounds{
 func TestMajorityContinuitySurvivesADelayedResponse(t *testing.T) {
 	for name, restart := range map[string]bool{"continuing": false, "restarted": true} {
 		t.Run(name, func(t *testing.T) {
-			s := newMajorityScript()
-			c := delayedStatusCluster{s.f, map[string]time.Duration{}}
-			rec := newMonReplacementRecorder("majority", c, delayedMajorityBounds)
-			b, err := captureMajorityBaseline(t.Context(), rec, c, 5, false)
-			if err != nil {
-				t.Fatal(err)
-			}
-			time.Sleep(50 * time.Millisecond)
-			c.delay["mon.d"] = 3200 * time.Millisecond
-			if restart {
-				s.mu.Lock()
-				s.restarted["d"] = 590000
-				s.mu.Unlock()
-			}
-			round := observeMajorityRound(t.Context(), rec, c, b)
-			if sample := round.Samples[3]; sample.Name != "d" || sample.Verdict == majorityInconclusive {
-				t.Fatalf("delayed sample %+v", sample)
-			}
-			problems, undecided := checkMajorityContinuity(b, round)
-			switch {
-			case restart && (len(problems) != 1 || !strings.Contains(problems[0], "mon.d")):
-				t.Fatalf("restart behind a delay not detected: %v %v", problems, undecided)
-			case !restart && (len(problems) != 0 || len(undecided) != 0):
-				t.Fatalf("delayed continuing process: %v %v", problems, undecided)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				s := newMajorityScript()
+				c := delayedStatusCluster{s.f, map[string]time.Duration{}}
+				rec := newMonReplacementRecorder("majority", c, delayedMajorityBounds)
+				b, err := captureMajorityBaseline(t.Context(), rec, c, 5, false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(50 * time.Millisecond)
+				c.delay["mon.d"] = 3200 * time.Millisecond
+				if restart {
+					s.mu.Lock()
+					s.restarted["d"] = 590000
+					s.mu.Unlock()
+				}
+				round := observeMajorityRound(t.Context(), rec, c, b)
+				if sample := round.Samples[3]; sample.Name != "d" || sample.Verdict == majorityInconclusive {
+					t.Fatalf("delayed sample %+v", sample)
+				}
+				problems, undecided := checkMajorityContinuity(b, round)
+				switch {
+				case restart && (len(problems) != 1 || !strings.Contains(problems[0], "mon.d")):
+					t.Fatalf("restart behind a delay not detected: %v %v", problems, undecided)
+				case !restart && (len(problems) != 0 || len(undecided) != 0):
+					t.Fatalf("delayed continuing process: %v %v", problems, undecided)
+				}
+			})
 		})
 	}
 }

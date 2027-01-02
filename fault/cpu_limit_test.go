@@ -496,25 +496,15 @@ func TestCPULimitQueuedHandleDeadlines(t *testing.T) {
 	}
 }
 
-func TestParseCPUFilesRefusesIncompleteEvidence(t *testing.T) {
-	stat := "nr_periods 1\nnr_throttled 0\nthrottled_usec 0\n"
-	for name, data := range map[string]string{
-		"truncated":    "0::/\n0::/\nmax 100000",
-		"cgroup v1":    "12:cpu,cpuacct:/\n0::/\nmax 100000\n" + stat,
-		"other cgroup": "0::/\n0::/child\nmax 100000\n" + stat,
-		"no period":    "0::/\n0::/\nmax\n" + stat,
-		"zero quota":   "0::/\n0::/\n0 100000\n" + stat,
-		"no stat keys": "0::/\n0::/\nmax 100000\nusage_usec 1\n",
-		"duplicate":    "0::/\n0::/\nmax 100000\n" + stat + "nr_periods 2\n",
-		"negative":     "0::/\n0::/\nmax 100000\nnr_periods -1\nnr_throttled 0\nthrottled_usec 0\n",
-	} {
-		if max, status, err := parseCPUFiles([]byte(data)); err == nil {
-			t.Fatalf("%s accepted: %s %+v", name, max, status)
-		}
-	}
-	max, status, err := parseCPUFiles([]byte("0::/\n0::/\n25000 100000\n" + stat))
-	if err != nil || max != (cpuMax{Quota: 25_000, Period: 100_000}) || status.Quota != 25*time.Millisecond || status.Periods != 1 {
+// The refusals of malformed files are tests of cpulimit.Parse.
+func TestParseCPUFilesConvertsMicroseconds(t *testing.T) {
+	max, status, err := parseCPUFiles([]byte("0::/\n0::/\n25000 100000\nnr_periods 3\nnr_throttled 2\nthrottled_usec 7\n"))
+	want := CPULimitStatus{Quota: 25 * time.Millisecond, Period: 100 * time.Millisecond, Periods: 3, ThrottledPeriods: 2, ThrottledTime: 7 * time.Microsecond}
+	if err != nil || max != (cpuMax{Quota: 25_000, Period: 100_000}) || status != want {
 		t.Fatalf("valid files: %s %+v %v", max, status, err)
+	}
+	if max, status, err := parseCPUFiles([]byte("0::/\n0::/\nmax 100000\n")); err == nil || max != (cpuMax{}) || status != (CPULimitStatus{}) {
+		t.Fatalf("files without statistics: %s %+v %v", max, status, err)
 	}
 }
 

@@ -45,7 +45,7 @@ const extensionKind = "mgrcommand"
 type cache struct {
 	mu       sync.Mutex
 	active   activeMGR
-	commands clusterutil.Commands
+	commands commandList
 	hidden   map[string]int
 }
 
@@ -81,7 +81,7 @@ func Listed(ctx context.Context, cluster *ceph.Container, words ...string) (bool
 		}
 		state.active, state.commands = active, commands
 	}
-	return state.hidden[strings.Join(words, " ")] == 0 && state.commands.Listed(words...), nil
+	return state.hidden[strings.Join(words, " ")] == 0 && state.commands.listed(words...), nil
 }
 
 func readActive(ctx context.Context, cluster *ceph.Container) (activeMGR, error) {
@@ -121,7 +121,7 @@ func Unsupported(ctx context.Context, cluster *ceph.Container, op, command strin
 		Capability: command, Err: errors.New("active MGR does not list " + command)}
 }
 
-func read(ctx context.Context, cluster *ceph.Container) (clusterutil.Commands, error) {
+func read(ctx context.Context, cluster *ceph.Container) (commandList, error) {
 	control, err := cluster.ControlContainer(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("read the MGR commands: %w", err)
@@ -130,7 +130,7 @@ func read(ctx context.Context, cluster *ceph.Container) (clusterutil.Commands, e
 	if err != nil {
 		return nil, fmt.Errorf("read the MGR commands: %w", err)
 	}
-	return clusterutil.ParseCommands(data)
+	return parseCommands(data)
 }
 
 // Hide makes Listed report one command as absent on cluster until restored.

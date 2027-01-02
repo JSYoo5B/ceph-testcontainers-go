@@ -44,7 +44,7 @@ func JoinEnded(ended, err error) error {
 }
 
 func waitContextOnlyError(err error) bool {
-	return EveryBranch(err, func(leaf error) bool {
+	return everyBranch(err, func(leaf error) bool {
 		return leaf == context.Canceled || leaf == context.DeadlineExceeded
 	})
 }

@@ -3,7 +3,7 @@ package ceph
 import (
 	"errors"
 
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/healthexpiry"
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/internal/healthexpiry"
 )
 
 // HealthSnapshot is one MON health observation. Status reflects the worst

@@ -168,7 +168,7 @@ func startNamedDaemon(ctx context.Context, c *ceph.Container, facts ceph.Cluster
 		}
 		opts := append(namedDaemonOptions(c, facts, started.ports, config, listener), customizers...)
 		var err error
-		started.container, err = servicehook.StartService(ctx, c, serviceName, servicehook.ServiceImage(c, "rgw"), opts...)
+		started.container, err = servicehook.StartService(ctx, c, serviceName, servicehook.RGWImage(c), opts...)
 		return started, err
 	}
 	if reserved != nil {
@@ -214,7 +214,7 @@ func startHostAttempt(ctx context.Context, c *ceph.Container, facts ceph.Cluster
 	opts := append(namedDaemonOptions(c, facts, started.ports, config, listener), customizers...)
 	opts = append(opts, testcontainers.WithNoStart())
 	var createErr error
-	started.container, createErr = servicehook.StartService(ctx, c, rgwServiceName(config), servicehook.ServiceImage(c, "rgw"), opts...)
+	started.container, createErr = servicehook.StartService(ctx, c, rgwServiceName(config), servicehook.RGWImage(c), opts...)
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	releaseErr := release(cleanupCtx)
 	cancel()
