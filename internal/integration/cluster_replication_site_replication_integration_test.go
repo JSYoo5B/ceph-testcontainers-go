@@ -23,8 +23,8 @@ func TestSiteReplication(t *testing.T) {
 	testgate.Docker(t)
 	for _, mode := range harness.NetworkModes(t, "bridge") {
 		t.Run(mode.Name, func(t *testing.T) {
-			t.Run("regional", func(t *testing.T) { siteReplication(t, true) })
-			t.Run("mixed", func(t *testing.T) { siteReplication(t, false) })
+			t.Run("regional", testRegionalSites)
+			t.Run("mixed", testMixedSites)
 		})
 	}
 }
@@ -47,13 +47,34 @@ func siteCleanup(t *testing.T, restore func(context.Context) error) {
 	})
 }
 
+// siteImage is the image "checkpoint" of one pool, mirrored from source.
 type siteImage struct {
-	receiver *rbdmirror.Daemon
-	write    func(int) []byte
-	verify   func([]byte)
+	receiver                        *rbdmirror.Daemon
+	name                            string
+	sourceClient, destinationClient testcontainers.Container
 }
 
-func siteMirror(t *testing.T, ctx context.Context, source, destination *ceph.Container, sourceClient, destinationClient testcontainers.Container, pool string) siteImage {
+const siteImageSize = 1 << 20
+
+// write replaces the image at the source, takes a mirror snapshot and returns
+// the payload that the destination must receive.
+func (m siteImage) write(t *testing.T, ctx context.Context, seed int) []byte {
+	t.Helper()
+	payload := harness.RBDMultiClusterPayload(siteImageSize, seed)
+	harness.RBDMultiClusterWriteRange(t, ctx, m.sourceClient, m.name, siteImageSize, 0, payload)
+	harness.ExecCommand(t, ctx, m.sourceClient, "rbd", "mirror", "image", "snapshot", m.name)
+	harness.VerifyRBDBytes(t, ctx, m.sourceClient, m.name, payload)
+	return payload
+}
+
+func (m siteImage) verify(t *testing.T, ctx context.Context, payload []byte) {
+	t.Helper()
+	harness.RBDMultiClusterWaitMirror(t, ctx, m.destinationClient, m.name, payload)
+}
+
+// siteMirror mirrors a new pool and returns its image and the first payload
+// once the destination has it.
+func siteMirror(t *testing.T, ctx context.Context, source, destination *ceph.Container, sourceClient, destinationClient testcontainers.Container, pool string) (siteImage, []byte) {
 	t.Helper()
 	harness.RBDMultiClusterPool(t, ctx, source, sourceClient, pool)
 	harness.RBDMultiClusterPool(t, ctx, destination, destinationClient, pool)
@@ -69,28 +90,42 @@ func siteMirror(t *testing.T, ctx context.Context, source, destination *ceph.Con
 	if !ready.Ready || ready.PeerID == "" {
 		t.Fatal("no native receiver identity")
 	}
-	image := pool + "/checkpoint"
-	before := harness.RBDMultiClusterPayload(1<<20, 17)
-	siteCheck(t, sourceClient.CopyToContainer(ctx, before, "/tmp/site-seed", 0600))
-	harness.ExecCommand(t, ctx, sourceClient, "rbd", "import", "/tmp/site-seed", image, "--object-size", "1M", "--image-feature", "layering,exclusive-lock", "--no-progress")
+	image := siteImage{receiver: d, name: pool + "/checkpoint", sourceClient: sourceClient, destinationClient: destinationClient}
+	payload := harness.RBDMultiClusterPayload(siteImageSize, 17)
+	siteCheck(t, sourceClient.CopyToContainer(ctx, payload, "/tmp/site-seed", 0600))
+	harness.ExecCommand(t, ctx, sourceClient, "rbd", "import", "/tmp/site-seed", image.name, "--object-size", "1M", "--image-feature", "layering,exclusive-lock", "--no-progress")
 	siteCheck(t, m.EnableImage(ctx, "checkpoint"))
-	verify := func(payload []byte) { harness.RBDMultiClusterWaitMirror(t, ctx, destinationClient, image, payload) }
-	verify(before)
-	return siteImage{d, func(seed int) []byte {
-		payload := harness.RBDMultiClusterPayload(len(before), seed)
-		harness.RBDMultiClusterWriteRange(t, ctx, sourceClient, image, uint64(len(before)), 0, payload)
-		harness.ExecCommand(t, ctx, sourceClient, "rbd", "mirror", "image", "snapshot", image)
-		harness.VerifyRBDBytes(t, ctx, sourceClient, image, payload)
-		return payload
-	}, verify}
+	image.verify(t, ctx, payload)
+	return image, payload
 }
 
-func siteReplication(t *testing.T, zoned bool) {
-	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Minute)
-	defer cancel()
+// siteFixture replicates the RBD pool "remote" and the CephFS directory
+// /federation from a zoned source to destination. local receives the RBD pool
+// "local" from the same source and shares its site, so replication to it must
+// survive every fault of the site link.
+type siteFixture struct {
+	source, destination, local                   *ceph.Container
+	sourceClient, destinationClient, localClient testcontainers.Container
+	sourceFS, destinationFS                      *cephfs.Filesystem
+	mirror                                       *cephfsmirror.Container
+	daemon                                       *cephfsmirror.Daemon
+	expected                                     cephfsmirror.DirectoryStatus
+	remote, control                              siteImage
+	// latest is the payload last written to the image of remote.
+	latest []byte
+	link   fault.SiteLink
+	helper string
+}
+
+const siteScript = "/tmp/cephfs-intercluster.py"
+
+// newSiteFixture returns once the first CephFS snapshot and both RBD images
+// have arrived. Only the destination's zoning differs between the tests.
+func newSiteFixture(t *testing.T, ctx context.Context, zonedDestination bool) *siteFixture {
+	t.Helper()
 	source, sourceClient := harness.SiteCluster(t, true)
-	destination, destinationClient := harness.SiteCluster(t, zoned)
-	remote := siteMirror(t, ctx, source, destination, sourceClient, destinationClient, "remote")
+	destination, destinationClient := harness.SiteCluster(t, zonedDestination)
+	remote, payload := siteMirror(t, ctx, source, destination, sourceClient, destinationClient, "remote")
 	sourceFS, err := cephfs.Start(ctx, source, cephfs.Config{})
 	if err != nil {
 		t.Fatal(err)
@@ -105,34 +140,20 @@ func siteReplication(t *testing.T, zoned bool) {
 		}
 	}
 	expected := harness.CephFSObservedFilesystemIdentity(t, ctx, sourceFS, destinationFS)
-	const script = "/tmp/cephfs-intercluster.py"
 	for _, client := range []testcontainers.Container{sourceClient, destinationClient} {
-		if err := client.CopyToContainer(ctx, []byte(harness.CephFSInterClusterScript), script, 0o600); err != nil {
+		if err := client.CopyToContainer(ctx, []byte(harness.CephFSInterClusterScript), siteScript, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	fsCommand := func(client testcontainers.Container, filesystem string, args ...string) {
-		t.Helper()
-		harness.MultiClusterExecOutput(t, ctx, client, append([]string{"python3", script, filesystem}, args...)...)
-	}
-	// archive captures a source snapshot with the source client and hands it
-	// to the destination client, which compares it with the mirrored copy.
-	archive := func(name string) {
-		t.Helper()
-		path := "/tmp/cephfs-path-" + name + ".json"
-		fsCommand(sourceClient, sourceFS.FilesystemName, "archive", "/federation/.snap/"+name, path)
-		if err := destinationClient.CopyToContainer(ctx, harness.MultiClusterReadFile(t, ctx, sourceClient, path), path, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	verify := func(name string) {
-		t.Helper()
-		fsCommand(destinationClient, destinationFS.FilesystemName, harness.CephFSVerifyMirror(t, ctx, source, name, "/tmp/cephfs-path-"+name+".json")...)
+	f := &siteFixture{
+		source: source, sourceClient: sourceClient, sourceFS: sourceFS,
+		destination: destination, destinationClient: destinationClient, destinationFS: destinationFS,
+		expected: expected, remote: remote, latest: payload, helper: harness.NetemImage(t),
 	}
 
-	fsCommand(sourceClient, sourceFS.FilesystemName, "seed")
-	first := harness.CephFSReadSourceSnapshot(t, ctx, sourceClient, sourceFS.FilesystemName, script, "/federation", "backup-1")
-	archive("backup-1")
+	f.sourceCommand(t, ctx, "seed")
+	first := harness.CephFSReadSourceSnapshot(t, ctx, sourceClient, sourceFS.FilesystemName, siteScript, "/federation", "backup-1")
+	f.archive(t, ctx, "backup-1")
 	mirror, err := cephfsmirror.Run(ctx, harness.NativeMirrorImage(t, "cephfs", harness.StaticFacts(source).Images.CephFS), cephfsmirror.WithConfig(cephfsmirror.Config{
 		Source: source, Destination: destination,
 		SourceFilesystem: sourceFS.FilesystemName, DestinationFilesystem: destinationFS.FilesystemName,
@@ -158,12 +179,73 @@ func siteReplication(t *testing.T, zoned bool) {
 	if err != nil || len(peers) != 1 {
 		t.Fatalf("mirror peers: %v, %v; want one", peers, err)
 	}
-	expected.PeerID = peers[0]
-	harness.CephFSWaitObservedSnapshot(t, ctx, mirror, sourceClient, script, expected, "/federation", first)
+	f.mirror, f.daemon, f.expected.PeerID = mirror, mirror.Daemons()[0], peers[0]
+	harness.CephFSWaitObservedSnapshot(t, ctx, mirror, sourceClient, siteScript, f.expected, "/federation", first)
+	f.verify(t, ctx, "backup-1")
 
-	verify("backup-1")
-	daemon := mirror.Daemons()[0]
-	for _, interrupt := range []func(context.Context) (*fault.NetworkInterruption, error){remote.receiver.InterruptPeerLink, daemon.InterruptPeerLink} {
+	f.local, f.localClient = harness.SiteCluster(t, false)
+	f.control, _ = siteMirror(t, ctx, source, f.local, sourceClient, f.localClient, "local")
+	f.link = fault.SiteLink{From: fault.Site{source, f.local}, To: fault.Site{destination}, Paths: []fault.ReplicationPath{
+		{Home: destination, Peer: source, Daemon: remote.receiver},
+		{Home: source, Peer: destination, Daemon: f.daemon},
+	}}
+	return f
+}
+
+func (f *siteFixture) sourceCommand(t *testing.T, ctx context.Context, args ...string) {
+	t.Helper()
+	harness.MultiClusterExecOutput(t, ctx, f.sourceClient, append([]string{"python3", siteScript, f.sourceFS.FilesystemName}, args...)...)
+}
+
+func (f *siteFixture) destinationCommand(t *testing.T, ctx context.Context, args ...string) {
+	t.Helper()
+	harness.MultiClusterExecOutput(t, ctx, f.destinationClient, append([]string{"python3", siteScript, f.destinationFS.FilesystemName}, args...)...)
+}
+
+// archive captures a source snapshot with the source client and hands it to
+// the destination client, which compares it with the mirrored copy in verify.
+func (f *siteFixture) archive(t *testing.T, ctx context.Context, name string) {
+	t.Helper()
+	path := "/tmp/cephfs-path-" + name + ".json"
+	f.sourceCommand(t, ctx, "archive", "/federation/.snap/"+name, path)
+	siteCheck(t, f.destinationClient.CopyToContainer(ctx, harness.MultiClusterReadFile(t, ctx, f.sourceClient, path), path, 0o600))
+}
+
+func (f *siteFixture) verify(t *testing.T, ctx context.Context, name string) {
+	t.Helper()
+	f.destinationCommand(t, ctx, harness.CephFSVerifyMirror(t, ctx, f.source, name, "/tmp/cephfs-path-"+name+".json")...)
+}
+
+// testRegionalSites runs every contract that needs a zoned destination.
+func testRegionalSites(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Minute)
+	defer cancel()
+	f := newSiteFixture(t, ctx, true)
+	testSiteLink(t, ctx, f)
+	t.Run("pause site", func(t *testing.T) { testSiteOutage(t, ctx, f, fault.PauseSite, false) })
+	t.Run("crash site", func(t *testing.T) { testSiteOutage(t, ctx, f, fault.CrashSite, true) })
+	t.Run("manager enrollment", func(t *testing.T) { testSiteManagerEnrollment(t, ctx, f) })
+}
+
+// testMixedSites replicates to a destination without zones.
+func testMixedSites(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Minute)
+	defer cancel()
+	f := newSiteFixture(t, ctx, false)
+	testSiteLink(t, ctx, f)
+	t.Run("site fault over a paused zone", func(t *testing.T) { testSiteFaultOverPausedZone(t, ctx, f) })
+}
+
+// testSiteLink runs the contracts of the link itself, which do not depend on
+// the zoning of the destination.
+func testSiteLink(t *testing.T, ctx context.Context, f *siteFixture) {
+	t.Run("peer links and placement", func(t *testing.T) { testSitePeerLinks(t, ctx, f) })
+	t.Run("one-way profile", func(t *testing.T) { testSiteProfile(t, ctx, f) })
+	t.Run("zone profile under site faults", func(t *testing.T) { testSiteFaultsOverZoneProfile(t, ctx, f) })
+}
+
+func testSitePeerLinks(t *testing.T, ctx context.Context, f *siteFixture) {
+	for _, interrupt := range []func(context.Context) (*fault.NetworkInterruption, error){f.remote.receiver.InterruptPeerLink, f.daemon.InterruptPeerLink} {
 		lease, err := interrupt(ctx)
 		if lease != nil {
 			siteCleanup(t, lease.Restore)
@@ -171,26 +253,24 @@ func siteReplication(t *testing.T, zoned bool) {
 		siteCheck(t, err)
 		siteCheck(t, lease.Restore(ctx))
 	}
-	layout, err := source.Zones(ctx)
+	layout, err := f.source.Zones(ctx)
 	siteCheck(t, err)
-	peer, _ := harness.ZoneMemberByContainer(t, layout, remote.receiver.GetContainerID())
-	home, _ := harness.ZoneMemberByContainer(t, layout, daemon.GetContainerID())
+	peer, _ := harness.ZoneMemberByContainer(t, layout, f.remote.receiver.GetContainerID())
+	home, _ := harness.ZoneMemberByContainer(t, layout, f.daemon.GetContainerID())
 	if len(layout.Unzoned) != 0 || !strings.HasPrefix(peer.Name, "peer.") || strings.HasPrefix(home.Name, "peer.") {
 		t.Fatalf("unexpected placement %+v", layout)
 	}
-	local, localClient := harness.SiteCluster(t, false)
-	control := siteMirror(t, ctx, source, local, sourceClient, localClient, "local")
-	link := fault.SiteLink{From: fault.Site{source, local}, To: fault.Site{destination}, Paths: []fault.ReplicationPath{
-		{Home: destination, Peer: source, Daemon: remote.receiver},
-		{Home: source, Peer: destination, Daemon: daemon},
-	}}
-	helper := harness.NetemImage(t)
-	paced, err := fault.ApplySiteLinkProfile(ctx, link, fault.NetworkProfile{HelperImage: helper, Delay: 15 * time.Millisecond, Rate: 8000000, Loss: 1})
+}
+
+// testSiteProfile shapes only the source's outbound paths and refuses a second
+// owner of the same link.
+func testSiteProfile(t *testing.T, ctx context.Context, f *siteFixture) {
+	paced, err := fault.ApplySiteLinkProfile(ctx, f.link, fault.NetworkProfile{HelperImage: f.helper, Delay: 15 * time.Millisecond, Rate: 8000000, Loss: 1})
 	if paced != nil {
 		siteCleanup(t, paced.Restore)
 	}
 	siteCheck(t, err)
-	checkSiteHelperOwners(t, ctx, source, paced)
+	checkSiteHelperOwners(t, ctx, f.source, paced)
 	for _, profile := range paced.Profiles {
 		state, err := profile.Status(ctx)
 		siteCheck(t, err)
@@ -198,7 +278,7 @@ func siteReplication(t *testing.T, zoned bool) {
 			t.Fatalf("incorrect one-way profile %+v", state)
 		}
 	}
-	conflict, err := fault.ApplySiteLinkProfile(ctx, link, fault.NetworkProfile{HelperImage: helper, Loss: 100})
+	conflict, err := fault.ApplySiteLinkProfile(ctx, f.link, fault.NetworkProfile{HelperImage: f.helper, Loss: 100})
 	if conflict != nil {
 		siteCleanup(t, conflict.Restore)
 	}
@@ -206,48 +286,70 @@ func siteReplication(t *testing.T, zoned bool) {
 		t.Fatal("duplicate site link ownership")
 	}
 	siteCheck(t, paced.Restore(ctx))
-	az, err := fault.ApplyZoneProfile(ctx, source, "b", fault.NetworkProfile{HelperImage: helper, Plane: ceph.PublicNetworkPlane, Delay: 5 * time.Millisecond})
+}
+
+// testSiteFaultsOverZoneProfile keeps a zone profile of the source installed
+// while the site link is delayed and then cut. Both site faults must leave it.
+func testSiteFaultsOverZoneProfile(t *testing.T, ctx context.Context, f *siteFixture) {
+	az, err := fault.ApplyZoneProfile(ctx, f.source, "b", fault.NetworkProfile{HelperImage: f.helper, Plane: ceph.PublicNetworkPlane, Delay: 5 * time.Millisecond})
 	if az != nil {
 		siteCleanup(t, az.Restore)
 	}
 	siteCheck(t, err)
 	// Open fresh TCP connections from the receiver to the native OSD.
 	// Its SYN-ACK traverses the sender's AZ router and the site profile.
-	native, err := harness.ObserveCluster(source).DaemonAddresses(ctx)
+	native, err := harness.ObserveCluster(f.source).DaemonAddresses(ctx)
 	siteCheck(t, err)
 	target, err := harness.EntityAddrPort(native.OSDs[0].Public, "v2")
 	siteCheck(t, err)
-	probe := harness.NewZoneProbe(t, ctx, "receiver", remote.receiver.GetContainerID())
-	measure := func() harness.ZoneRTT {
+	probe := harness.NewZoneProbe(t, ctx, "receiver", f.remote.receiver.GetContainerID())
+	measure := func(t *testing.T) harness.ZoneRTT {
+		t.Helper()
 		sample, err := probe.ConnectRTT(ctx, target, 12, time.Second)
 		siteCheck(t, err)
 		siteCheck(t, harness.ZoneComplete(sample))
 		return sample
 	}
-	azOnly := measure()
-	delayed, err := fault.ApplySiteLinkProfile(ctx, link, fault.NetworkProfile{HelperImage: helper, Delay: 25 * time.Millisecond})
-	if delayed != nil {
-		siteCleanup(t, delayed.Restore)
-	}
+	azOnly := measure(t)
+	t.Run("added delay", func(t *testing.T) {
+		delayed, err := fault.ApplySiteLinkProfile(ctx, f.link, fault.NetworkProfile{HelperImage: f.helper, Delay: 25 * time.Millisecond})
+		if delayed != nil {
+			siteCleanup(t, delayed.Restore)
+		}
+		siteCheck(t, err)
+		combined := measure(t)
+		siteCheck(t, harness.CheckZoneShaped(azOnly, combined, 25*time.Millisecond))
+		siteCheck(t, delayed.Restore(ctx))
+		siteCheck(t, harness.CheckZoneControl(azOnly, measure(t)))
+		t.Logf("receiver to OSD RTT with AZ %.2f ms, AZ plus site %.2f ms", azOnly.Median, combined.Median)
+	})
+	t.Run("cut", func(t *testing.T) { testSiteCut(t, ctx, f) })
+	status, err := az.Status(ctx)
 	siteCheck(t, err)
-	combined := measure()
-	siteCheck(t, harness.CheckZoneShaped(azOnly, combined, 25*time.Millisecond))
-	siteCheck(t, delayed.Restore(ctx))
-	siteCheck(t, harness.CheckZoneControl(azOnly, measure()))
-	t.Logf("receiver to OSD RTT with AZ %.2f ms, AZ plus site %.2f ms", azOnly.Median, combined.Median)
-	cut, err := fault.ApplySiteLinkProfile(ctx, link, fault.NetworkProfile{HelperImage: helper, Loss: 100, Direction: fault.BothDirections})
+	if !status.Applied || status.Delay != 5*time.Millisecond {
+		t.Fatal("lost independent AZ profile")
+	}
+	siteCheck(t, az.Restore(ctx))
+	siteCheck(t, harness.CheckZoneShaped(measure(t), azOnly, 5*time.Millisecond))
+}
+
+// testSiteCut writes to both replicas of the source while the link is cut.
+// Only the local one may advance before the link returns.
+func testSiteCut(t *testing.T, ctx context.Context, f *siteFixture) {
+	cut, err := fault.ApplySiteLinkProfile(ctx, f.link, fault.NetworkProfile{HelperImage: f.helper, Loss: 100, Direction: fault.BothDirections})
 	if cut != nil {
 		siteCleanup(t, cut.Restore)
 	}
 	siteCheck(t, err)
-	next := remote.write(41)
-	fsCommand(sourceClient, sourceFS.FilesystemName, "membership-checkpoint", "site-cut", "backup-2")
-	second := harness.CephFSReadSourceSnapshot(t, ctx, sourceClient, sourceFS.FilesystemName, script, "/federation", "backup-2")
-	archive("backup-2")
-	control.verify(control.write(92))
-	harness.VerifyRBDBytes(t, ctx, destinationClient, "remote/checkpoint", harness.RBDMultiClusterPayload(1<<20, 17))
-	fsCommand(destinationClient, destinationFS.FilesystemName, "snapshot-state", "backup-2", "absent")
-	for _, path := range link.Paths {
+	before := f.latest
+	f.latest = f.remote.write(t, ctx, 41)
+	f.sourceCommand(t, ctx, "membership-checkpoint", "site-cut", "backup-2")
+	second := harness.CephFSReadSourceSnapshot(t, ctx, f.sourceClient, f.sourceFS.FilesystemName, siteScript, "/federation", "backup-2")
+	f.archive(t, ctx, "backup-2")
+	f.control.verify(t, ctx, f.control.write(t, ctx, 92))
+	harness.VerifyRBDBytes(t, ctx, f.destinationClient, "remote/checkpoint", before)
+	f.destinationCommand(t, ctx, "snapshot-state", "backup-2", "absent")
+	for _, path := range f.link.Paths {
 		id := path.Daemon.GetContainerID()
 		network := harness.StaticFacts(path.Peer).NetworkName
 		dropped := false
@@ -264,109 +366,108 @@ func siteReplication(t *testing.T, zoned bool) {
 		}
 	}
 	siteCheck(t, cut.Restore(ctx))
-	status, err := az.Status(ctx)
+	f.remote.verify(t, ctx, f.latest)
+	harness.CephFSWaitObservedSnapshot(t, ctx, f.mirror, f.sourceClient, siteScript, f.expected, "/federation", second)
+	f.verify(t, ctx, "backup-2")
+}
+
+// testSiteFaultOverPausedZone checks that a site fault never takes over the
+// zone fault that already owns the source's OSD.
+func testSiteFaultOverPausedZone(t *testing.T, ctx context.Context, f *siteFixture) {
+	held, err := fault.PauseZone(ctx, f.source, "b")
+	if held != nil {
+		siteCleanup(t, held.Restore)
+	}
 	siteCheck(t, err)
-	if !status.Applied || status.Delay != 5*time.Millisecond {
-		t.Fatal("lost independent AZ profile")
+	refused, err := fault.CrashSite(ctx, fault.Site{f.local, f.source})
+	if refused != nil || err == nil {
+		t.Fatalf("crash reached an earlier cluster before refusal: %v %v", refused, err)
 	}
-	siteCheck(t, az.Restore(ctx))
-	siteCheck(t, harness.CheckZoneShaped(measure(), azOnly, 5*time.Millisecond))
-	remote.verify(next)
-	harness.CephFSWaitObservedSnapshot(t, ctx, mirror, sourceClient, script, expected, "/federation", second)
-	verify("backup-2")
-	if !zoned {
-		held, err := fault.PauseZone(ctx, source, "b")
-		if held != nil {
-			siteCleanup(t, held.Restore)
-		}
-		siteCheck(t, err)
-		refused, err := fault.CrashSite(ctx, fault.Site{local, source})
-		if refused != nil || err == nil {
-			t.Fatalf("crash reached an earlier cluster before refusal: %v %v", refused, err)
-		}
-		state, err := local.Container.State(ctx)
-		siteCheck(t, err)
-		if !state.Running {
-			t.Fatal("refused site crash killed the first cluster's MON")
-		}
-		partial, err := fault.PauseSite(ctx, fault.Site{local, source})
-		if partial != nil {
-			siteCleanup(t, partial.Restore)
-		}
-		if err == nil || partial == nil {
-			t.Fatal("expected partial site pause")
-		}
-		siteCheck(t, partial.Restore(ctx))
-		osd, err := harness.OSDContainers(t, source)[0].State(ctx)
-		siteCheck(t, err)
-		if !osd.Paused {
-			t.Fatal("site recovery resumed the AZ owner's OSD")
-		}
-		siteCheck(t, held.Restore(ctx))
-		return
+	state, err := f.local.Container.State(ctx)
+	siteCheck(t, err)
+	if !state.Running {
+		t.Fatal("refused site crash killed the first cluster's MON")
 	}
-	for _, crash := range []bool{false, true} {
-		inject := fault.PauseSite
-		if crash {
-			inject = fault.CrashSite
-		}
-		before, err := source.Container.State(ctx)
-		siteCheck(t, err)
-		status := []string{"timeout", "5", "ceph", "status"}
-		code, output, err := harness.SessionExec(ctx, sourceClient, status...)
-		siteCheck(t, err)
-		if code != 0 {
-			t.Fatalf("ceph status before the outage exited %d: %s", code, output)
-		}
-		lease, err := inject(ctx, link.From)
-		if lease != nil {
-			siteCleanup(t, lease.Restore)
-		}
-		siteCheck(t, err)
-		for _, ctr := range []testcontainers.Container{source.Container, local.Container, control.receiver, daemon} {
-			state, err := ctr.State(ctx)
-			siteCheck(t, err)
-			if !slices.Contains(lease.ContainerIDs, ctr.GetContainerID()) || state.Running == crash || state.Paused == crash {
-				t.Fatalf("unexpected process state %+v", state)
-			}
-		}
-		for _, ctr := range []testcontainers.Container{sourceClient, localClient, remote.receiver, destination.Container} {
-			state, err := ctr.State(ctx)
-			siteCheck(t, err)
-			if !state.Running || state.Paused || slices.Contains(lease.ContainerIDs, ctr.GetContainerID()) {
-				t.Fatal("affected external endpoint")
-			}
-		}
-		code, output, err = harness.SessionExec(ctx, sourceClient, status...)
-		siteCheck(t, err)
-		// timeout exits 124 when it ends the command; other codes do not show
-		// that the site is unreachable.
-		if code != 124 && (code == 0 || !strings.Contains(output, "RADOS timed out")) {
-			t.Fatalf("ceph status during the outage exited %d, want a timeout: %s", code, output)
-		}
-		harness.VerifyRBDBytes(t, ctx, destinationClient, "remote/checkpoint", next)
-		cancelled, stop := context.WithCancel(ctx)
-		stop()
-		if err := lease.Restore(cancelled); err == nil {
-			t.Fatal("cancelled recovery succeeded")
-		}
-		siteCheck(t, lease.Restore(ctx))
-		after, err := source.Container.State(ctx)
-		siteCheck(t, err)
-		if (after.StartedAt == before.StartedAt) == crash {
-			t.Fatal("unexpected MON restart")
-		}
-		for _, c := range link.From {
-			siteCheck(t, harness.ObserveCluster(c).WaitForClean(ctx))
-		}
-		next = remote.write(int(next[0]) + 5)
-		remote.verify(next)
+	partial, err := fault.PauseSite(ctx, fault.Site{f.local, f.source})
+	if partial != nil {
+		siteCleanup(t, partial.Restore)
 	}
-	mgr := harness.ManagerHandle(t, ctx, source, "a")
+	if err == nil || partial == nil {
+		t.Fatal("expected partial site pause")
+	}
+	siteCheck(t, partial.Restore(ctx))
+	osd, err := harness.OSDContainers(t, f.source)[0].State(ctx)
+	siteCheck(t, err)
+	if !osd.Paused {
+		t.Fatal("site recovery resumed the AZ owner's OSD")
+	}
+	siteCheck(t, held.Restore(ctx))
+}
+
+// testSiteOutage stops every process of the source's site. restarts says
+// whether the fault ends the processes, so that recovery starts them anew.
+func testSiteOutage(t *testing.T, ctx context.Context, f *siteFixture, inject func(context.Context, fault.Site) (*fault.SiteLease, error), restarts bool) {
+	before, err := f.source.Container.State(ctx)
+	siteCheck(t, err)
+	status := []string{"timeout", "5", "ceph", "status"}
+	code, output, err := harness.SessionExec(ctx, f.sourceClient, status...)
+	siteCheck(t, err)
+	if code != 0 {
+		t.Fatalf("ceph status before the outage exited %d: %s", code, output)
+	}
+	lease, err := inject(ctx, f.link.From)
+	if lease != nil {
+		siteCleanup(t, lease.Restore)
+	}
+	siteCheck(t, err)
+	for _, ctr := range []testcontainers.Container{f.source.Container, f.local.Container, f.control.receiver, f.daemon} {
+		state, err := ctr.State(ctx)
+		siteCheck(t, err)
+		if !slices.Contains(lease.ContainerIDs, ctr.GetContainerID()) || state.Running == restarts || state.Paused == restarts {
+			t.Fatalf("unexpected process state %+v", state)
+		}
+	}
+	for _, ctr := range []testcontainers.Container{f.sourceClient, f.localClient, f.remote.receiver, f.destination.Container} {
+		state, err := ctr.State(ctx)
+		siteCheck(t, err)
+		if !state.Running || state.Paused || slices.Contains(lease.ContainerIDs, ctr.GetContainerID()) {
+			t.Fatal("affected external endpoint")
+		}
+	}
+	code, output, err = harness.SessionExec(ctx, f.sourceClient, status...)
+	siteCheck(t, err)
+	// timeout exits 124 when it ends the command; other codes do not show
+	// that the site is unreachable.
+	if code != 124 && (code == 0 || !strings.Contains(output, "RADOS timed out")) {
+		t.Fatalf("ceph status during the outage exited %d, want a timeout: %s", code, output)
+	}
+	harness.VerifyRBDBytes(t, ctx, f.destinationClient, "remote/checkpoint", f.latest)
+	cancelled, stop := context.WithCancel(ctx)
+	stop()
+	if err := lease.Restore(cancelled); err == nil {
+		t.Fatal("cancelled recovery succeeded")
+	}
+	siteCheck(t, lease.Restore(ctx))
+	after, err := f.source.Container.State(ctx)
+	siteCheck(t, err)
+	if (after.StartedAt == before.StartedAt) == restarts {
+		t.Fatal("unexpected MON restart")
+	}
+	for _, c := range f.link.From {
+		siteCheck(t, harness.ObserveCluster(c).WaitForClean(ctx))
+	}
+	f.latest = f.remote.write(t, ctx, int(f.latest[0])+5)
+	f.remote.verify(t, ctx, f.latest)
+}
+
+// testSiteManagerEnrollment follows one manager of the source through stop,
+// start and removal in the zones of the destination.
+func testSiteManagerEnrollment(t *testing.T, ctx context.Context, f *siteFixture) {
+	mgr := harness.ManagerHandle(t, ctx, f.source, "a")
 	id := mgr.GetContainerID()
 	checkPeer := func(want bool) {
 		t.Helper()
-		layout, err := destination.Zones(ctx)
+		layout, err := f.destination.Zones(ctx)
 		siteCheck(t, err)
 		found := false
 		for _, z := range layout.Zones {
@@ -381,10 +482,10 @@ func siteReplication(t *testing.T, zoned bool) {
 	checkPeer(true)
 	siteCheck(t, mgr.Stop(ctx, nil))
 	checkPeer(false)
-	harness.RegionalClient(t, ctx, destination, "b")
+	harness.RegionalClient(t, ctx, f.destination, "b")
 	siteCheck(t, mgr.Start(ctx))
 	checkPeer(true)
-	_, err = source.AddManager(ctx, "replacement")
+	_, err := f.source.AddManager(ctx, "replacement")
 	siteCheck(t, err)
 	siteCheck(t, mgr.Remove(ctx))
 	checkPeer(false)

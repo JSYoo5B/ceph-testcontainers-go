@@ -143,7 +143,7 @@ func TestOSDMemoryOOMStep(t *testing.T) {
 		if err != nil {
 			return cpuEngineState{}, err
 		}
-		return cpuEngineStateFromInspect(c, cpuEngineChecks{})
+		return cpuEngineStateFromInspect(c)
 	}
 	state, err := inspect()
 	if err != nil {
@@ -151,7 +151,7 @@ func TestOSDMemoryOOMStep(t *testing.T) {
 	}
 	gen := containerGeneration{ID: id, StartedAt: state.StartedAt}
 	roots := cpuFSRoots{Proc: "/proc", Cgroup: "/sys/fs/cgroup"}
-	target, err := bindCPUWitnessTarget(roots, gen, state, cpuBindChecks{})
+	target, err := bindCPUWitnessTarget(roots, gen, state)
 	if err != nil {
 		t.Skipf("eligibility incomplete before any mutation: %v", err)
 	}
@@ -220,7 +220,7 @@ func TestOSDMemoryOOMStep(t *testing.T) {
 		var guardErr error
 		if stopped {
 			current, err := rawInspect(ctx)
-			s, serr := cpuEngineStateFromInspect(current, cpuEngineChecks{})
+			s, serr := cpuEngineStateFromInspect(current)
 			switch {
 			case err != nil || serr != nil:
 				guardErr = fmt.Errorf("stale: inspection failed: %v %v", err, serr)
@@ -241,7 +241,7 @@ func TestOSDMemoryOOMStep(t *testing.T) {
 		if err != nil {
 			return osdMemTransition{}, true, err
 		}
-		afterState, err := cpuEngineStateFromInspect(after, cpuEngineChecks{})
+		afterState, err := cpuEngineStateFromInspect(after)
 		if err != nil {
 			return osdMemTransition{}, true, err
 		}
@@ -366,7 +366,7 @@ func TestOSDMemoryOOMStep(t *testing.T) {
 	if err != nil {
 		t.Fatalf("admission: dispatched=%t, record not usable: %v", dispatched, err)
 	}
-	if v, verr := classifyOSDMemTransition(run.Admit, osdMemChecks{}); v != osdMemApplied {
+	if v, verr := classifyOSDMemTransition(run.Admit); v != osdMemApplied {
 		t.Fatalf("admission is %s, not a clean application: %v", v, verr)
 	}
 	mapBefore := observe()
@@ -459,7 +459,7 @@ func TestOSDMemoryOOMStep(t *testing.T) {
 	run.Step.EffectiveAt, run.Step.OtherProcSeen, run.Step.MembershipGapAt = obs.EffectiveAt, obs.OtherProc, obs.MembershipGapAt
 	run.Step.Final = obs.final(run.Step.ExecEnd)
 	run.Step.Exit = exit
-	stepVerdict, stepErr := classifyOSDOOMStep(run.Step, osdOOMStepChecks{})
+	stepVerdict, stepErr := classifyOSDOOMStep(run.Step)
 	t.Logf("OSD_OOM_STEP verdict=%s error=%v reads=%d membership_gap_at=%s teardown_observed=%t final=%+v exit=%+v",
 		stepVerdict, stepErr, len(obs.Reads), obs.MembershipGapAt, obs.TeardownObserved, run.Step.Final, run.Step.Exit)
 	// A daemon that is stopped on the frozen generation still gets the outage,
@@ -529,7 +529,7 @@ func TestOSDMemoryOOMStep(t *testing.T) {
 	run.Recovery.StartedAt = time.Now()
 	run.Recovery.New = containerGeneration{ID: newState.ID, StartedAt: newState.StartedAt}
 	run.Recovery.NewPID = newState.PID
-	if recovered, err := bindCPUWitnessTarget(roots, run.Recovery.New, newState, cpuBindChecks{}); err != nil {
+	if recovered, err := bindCPUWitnessTarget(roots, run.Recovery.New, newState); err != nil {
 		t.Errorf("new generation could not be bound: %v", err)
 	} else {
 		run.Recovery.NewProcess = recovered.ProcessStart
@@ -624,7 +624,7 @@ func guardedEngineUpdate(gen containerGeneration, inspectNow func() (container.I
 	if err != nil {
 		return nil, fmt.Errorf("%w: inspection failed: %v", errEngineUpdateStale, err)
 	}
-	state, err := cpuEngineStateFromInspect(current, cpuEngineChecks{})
+	state, err := cpuEngineStateFromInspect(current)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", errEngineUpdateStale, err)
 	}

@@ -22,13 +22,14 @@ import (
 )
 
 // rgwKeyFaultShim stands in for radosgw-admin, ahead of it on the gateway's
-// PATH. It runs the real command and keeps its output; while
+// PATH. It runs the real command through the tc-real-radosgw-admin link that
+// installRGWKeyFaultShim makes, and keeps its output; while
 // /tmp/tc-key-fault names an operation (create or rm), it then reports exit
 // status 70 for the next key command of that operation, once. The change of
 // that command has already happened, which is the partial failure the
 // fixture must settle without replaying the command.
 const rgwKeyFaultShim = `#!/bin/sh
-REAL
+/usr/local/sbin/tc-real-radosgw-admin "$@"
 status=$?
 fault=$(cat /tmp/tc-key-fault 2>/dev/null)
 if [ "$status" -eq 0 ]; then
@@ -82,8 +83,10 @@ func installRGWKeyFaultShim(t *testing.T, ctx context.Context, gateway *rgw.Gate
 	if code != 0 || !strings.HasPrefix(real, "/") || real == "/usr/local/sbin/radosgw-admin" {
 		t.Fatalf("locate the real radosgw-admin: %q", out)
 	}
-	shim := strings.Replace(rgwKeyFaultShim, "REAL", real+` "$@"`, 1)
-	if err := gateway.CopyToContainer(ctx, []byte(shim), "/usr/local/sbin/radosgw-admin", 0o755); err != nil {
+	if code, out := rgwGatewayExec(t, ctx, gateway, "ln", "-s", real, "/usr/local/sbin/tc-real-radosgw-admin"); code != 0 {
+		t.Fatalf("link the real radosgw-admin: %s", out)
+	}
+	if err := gateway.CopyToContainer(ctx, []byte(rgwKeyFaultShim), "/usr/local/sbin/radosgw-admin", 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if _, out := rgwGatewayExec(t, ctx, gateway, "sh", "-c", "command -v radosgw-admin"); strings.TrimSpace(out) != "/usr/local/sbin/radosgw-admin" {

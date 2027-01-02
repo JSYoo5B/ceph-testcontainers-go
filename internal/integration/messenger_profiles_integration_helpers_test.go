@@ -358,54 +358,130 @@ func profileMonitorAddress(t *testing.T, ctx context.Context, cluster *ceph.Cont
 	return ""
 }
 
-// exerciseProfileControls runs the daemon controls of a suite on a cluster
-// with MONs a, b and c and two MGRs, whose MON tickets live monTTL:
-//   - the active MGR paused, then failed over to the standby;
-//   - one MGR stopped and started again;
-//   - one MON restarted;
-//   - all MONs stopped for 15 seconds, then started;
-//   - a paused MON keeps its TCP port open, leaves the quorum and rejoins on
-//     resume;
-//   - MON a stopped for good, with the quorum and clients carrying on.
-func exerciseProfileControls(t *testing.T, ctx context.Context, cluster *ceph.Container, identities map[string]*ceph.ClientConfig, monTTL time.Duration, probe string) {
-	t.Helper()
-	monitors := map[string]*ceph.MonitorContainer{}
-	for _, mon := range clusteraccess.Monitors(t, cluster) {
-		monitors[mon.DaemonName] = mon
-	}
-	if len(monitors) != 3 || monitors["a"] == nil || monitors["b"] == nil || monitors["c"] == nil {
-		t.Fatalf("want MONs a, b and c: %v", monitors)
-	}
-	client := startProfileClient(t, ctx, cluster, identities["test"])
-	expectMON := func(step string) {
-		t.Helper()
-		if code, out := client.ceph(t, ctx, "mon", "stat"); code != 0 {
-			t.Fatalf("%s: client mon stat: exit %d: %s", step, code, out)
-		}
-	}
-	expectClient := func(step string) {
-		t.Helper()
-		expectMON(step)
-		if code, out := client.ceph(t, ctx, "pg", "stat"); code != 0 {
-			t.Fatalf("%s: client pg stat: exit %d: %s", step, code, out)
-		}
-	}
-	expectClient("before the controls")
+// reconnectProbe is a librados session that outlives the restart of every MON.
+// It publishes each stage it reaches as a file in /tmp with its instance ID.
+type reconnectProbe struct {
+	// before are the stages to reach before the MONs stop and after those to
+	// reach once they are back.
+	before, after []string
+	// log is the file in the client container with the output of the session.
+	log string
+	// launch starts the session in the background.
+	launch func(t *testing.T, ctx context.Context, cluster *ceph.Container, client profileClient, log string)
+}
 
-	// Pause the active MGR, fail it over, then resume it as the standby.
-	before, err := harness.ObserveCluster(cluster).ManagerStatus(ctx)
+// wait waits for the stages in turn and returns the librados instance that
+// reached them, which must be instance unless that is empty.
+func (p reconnectProbe) wait(t *testing.T, ctx context.Context, client profileClient, stages []string, instance string) string {
+	t.Helper()
+	for _, stage := range stages {
+		got := harness.WaitClientFile(t, ctx, client.ctr, "/tmp/"+stage, p.log)
+		if strings.HasPrefix(got, "failed ") {
+			t.Fatal(got)
+		}
+		if got == "" || (instance != "" && instance != got) {
+			t.Fatalf("%s: missing or changed librados instance", stage)
+		}
+		instance = got
+		t.Logf("librados instance %s at %s", instance, stage)
+	}
+	return instance
+}
+
+// profileReconnect runs profileReconnectClient on the releases that keep the
+// session, which is only Quincy. On the others it holds no session and has no
+// stages.
+func profileReconnect(t *testing.T, ctx context.Context, cluster *ceph.Container) reconnectProbe {
+	t.Helper()
+	if !harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityHeldReconnect) {
+		return reconnectProbe{launch: func(*testing.T, context.Context, *ceph.Container, profileClient, string) {}}
+	}
+	return reconnectProbe{
+		before: []string{"before"},
+		after:  []string{"mon", "mgr", "renewed"},
+		log:    "/tmp/reconnect.log",
+		launch: func(t *testing.T, ctx context.Context, _ *ceph.Container, client profileClient, log string) {
+			t.Helper()
+			harness.ExecCommand(t, ctx, client.ctr, "sh", "-c",
+				`timeout 480 python3 -u -c "$1" "$2" > "$3" 2>&1 </dev/null &`,
+				"sh", profileReconnectClient, client.identity.User(), log)
+		},
+	}
+}
+
+// profileControls is a cluster with MONs a, b and c and two MGRs, and a client
+// that must keep working after each daemon control.
+type profileControls struct {
+	cluster  *ceph.Container
+	monitors map[string]*ceph.MonitorContainer
+	client   profileClient
+	// monTTL is the lifetime of the MON tickets.
+	monTTL time.Duration
+}
+
+// profileStopGrace is the time a daemon gets to stop.
+var profileStopGrace = 10 * time.Second
+
+// exerciseProfileControls runs the daemon controls of a suite on a cluster
+// with MONs a, b and c and two MGRs, whose MON tickets live monTTL. probe
+// decides which session must survive the restart of every MON.
+func exerciseProfileControls(t *testing.T, ctx context.Context, cluster *ceph.Container, identities map[string]*ceph.ClientConfig, monTTL time.Duration, probe reconnectProbe) {
+	t.Helper()
+	c := profileControls{cluster: cluster, monitors: map[string]*ceph.MonitorContainer{}, monTTL: monTTL}
+	for _, mon := range clusteraccess.Monitors(t, cluster) {
+		c.monitors[mon.DaemonName] = mon
+	}
+	if len(c.monitors) != 3 || c.monitors["a"] == nil || c.monitors["b"] == nil || c.monitors["c"] == nil {
+		t.Fatalf("want MONs a, b and c: %v", c.monitors)
+	}
+	c.client = startProfileClient(t, ctx, cluster, identities["test"])
+	c.expectClient(t, ctx, "before the controls")
+	c.failOverPausedManager(t, ctx)
+	c.restartStandbyManager(t, ctx)
+	c.restartMonitor(t, ctx)
+	c.restartEveryMonitor(t, ctx, probe)
+	// The remaining controls are followed only by MON checks: a daemon whose
+	// MON session was on the paused MON, once its MON tickets expired, can be
+	// refused with EACCES when it reconnects, and its MON client then stops
+	// authenticating. That happened to the active MGR in two of four runs with
+	// 12-second tickets and a 25-second pause.
+	c.pauseMonitor(t, ctx)
+	c.stopMonitorForGood(t, ctx)
+	t.Log("controls: paused MON and MGR kept their sockets open; MGR failover, standby stop and start, MON restart, all MONs restarted, and MON a stopped for good")
+}
+
+func (c profileControls) expectMON(t *testing.T, ctx context.Context, step string) {
+	t.Helper()
+	if code, out := c.client.ceph(t, ctx, "mon", "stat"); code != 0 {
+		t.Fatalf("%s: client mon stat: exit %d: %s", step, code, out)
+	}
+}
+
+func (c profileControls) expectClient(t *testing.T, ctx context.Context, step string) {
+	t.Helper()
+	c.expectMON(t, ctx, step)
+	if code, out := c.client.ceph(t, ctx, "pg", "stat"); code != 0 {
+		t.Fatalf("%s: client pg stat: exit %d: %s", step, code, out)
+	}
+}
+
+// failOverPausedManager pauses the active MGR, fails it over and resumes it as
+// the standby.
+func (c profileControls) failOverPausedManager(t *testing.T, ctx context.Context) {
+	t.Helper()
+	before, err := harness.ObserveCluster(c.cluster).ManagerStatus(ctx)
 	if err != nil {
 		t.Fatalf("managers before the pause: %v", err)
 	}
 	if result, err := (expect.Managers{Available: true, StandbyCount: 1}).Evaluate(before); err != nil || !result.Matched {
 		t.Fatalf("managers before the pause: %v, %v", result, err)
 	}
-	native, err := harness.ObserveCluster(cluster).DaemonAddresses(ctx)
+	native, err := harness.ObserveCluster(c.cluster).DaemonAddresses(ctx)
 	if err != nil || native.ActiveManager == nil || len(native.ActiveManager.Addrs) == 0 {
 		t.Fatalf("active MGR address: %+v, %v", native, err)
 	}
 	var active *ceph.ManagerContainer
-	for _, mgr := range clusteraccess.Managers(t, cluster) {
+	for _, mgr := range clusteraccess.Managers(t, c.cluster) {
 		if mgr.DaemonName == before.ActiveName {
 			active = mgr
 		}
@@ -413,18 +489,18 @@ func exerciseProfileControls(t *testing.T, ctx context.Context, cluster *ceph.Co
 	if active == nil {
 		t.Fatalf("active MGR %s is not owned", before.ActiveName)
 	}
-	pause, err := fault.Pause(ctx, cluster, active.Container)
+	pause, err := fault.Pause(ctx, c.cluster, active.Container)
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkPausedButOpen(t, ctx, cluster, "mgr."+active.DaemonName, native.ActiveManager.Addrs[0].Addr)
-	if _, err := cluster.Ceph(ctx, "mgr", "fail", before.ActiveName); err != nil {
+	checkPausedButOpen(t, ctx, c.cluster, "mgr."+active.DaemonName, native.ActiveManager.Addrs[0].Addr)
+	if _, err := c.cluster.Ceph(ctx, "mgr", "fail", before.ActiveName); err != nil {
 		t.Fatal(err)
 	}
 	takeover := expect.Managers{Available: true, Active: before.Standbys[0].Name}
 	for deadline := time.Now().Add(2 * time.Minute); ; {
 		var result expect.ManagerEvaluation
-		after, err := harness.ObserveCluster(cluster).ManagerStatus(ctx)
+		after, err := harness.ObserveCluster(c.cluster).ManagerStatus(ctx)
 		if err == nil {
 			result, err = takeover.Evaluate(after)
 		}
@@ -439,16 +515,19 @@ func exerciseProfileControls(t *testing.T, ctx context.Context, cluster *ceph.Co
 	if err := pause.Resume(ctx); err != nil {
 		t.Fatal(err)
 	}
-	waitProfileTopology(t, ctx, cluster, 3, 1)
-	expectClient("MGR failover")
+	waitProfileTopology(t, ctx, c.cluster, 3, 1)
+	c.expectClient(t, ctx, "MGR failover")
+}
 
-	// Stop the standby MGR and start it again.
-	status, err := harness.ObserveCluster(cluster).ManagerStatus(ctx)
+// restartStandbyManager stops the standby MGR and starts it again.
+func (c profileControls) restartStandbyManager(t *testing.T, ctx context.Context) {
+	t.Helper()
+	status, err := harness.ObserveCluster(c.cluster).ManagerStatus(ctx)
 	if err != nil || len(status.Standbys) != 1 {
 		t.Fatalf("managers: %+v, %v", status, err)
 	}
 	var standby *ceph.ManagerContainer
-	for _, mgr := range clusteraccess.Managers(t, cluster) {
+	for _, mgr := range clusteraccess.Managers(t, c.cluster) {
 		if mgr.DaemonName == status.Standbys[0].Name {
 			standby = mgr
 		}
@@ -456,149 +535,108 @@ func exerciseProfileControls(t *testing.T, ctx context.Context, cluster *ceph.Co
 	if standby == nil {
 		t.Fatalf("standby MGR %s is not owned", status.Standbys[0].Name)
 	}
-	stop := 10 * time.Second
-	if err := standby.Stop(ctx, &stop); err != nil {
+	if err := standby.Stop(ctx, &profileStopGrace); err != nil {
 		t.Fatal(err)
 	}
-	waitProfileTopology(t, ctx, cluster, 3, 0)
+	waitProfileTopology(t, ctx, c.cluster, 3, 0)
 	if err := standby.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
-	waitProfileTopology(t, ctx, cluster, 3, 1)
+	waitProfileTopology(t, ctx, c.cluster, 3, 1)
+}
 
-	// Restart MON c.
-	if err := monitors["c"].Stop(ctx, &stop); err != nil {
+// restartMonitor restarts MON c.
+func (c profileControls) restartMonitor(t *testing.T, ctx context.Context) {
+	t.Helper()
+	if err := c.monitors["c"].Stop(ctx, &profileStopGrace); err != nil {
 		t.Fatal(err)
 	}
-	waitQuorumNames(t, ctx, cluster, "a", "b")
-	if err := monitors["c"].Start(ctx); err != nil {
+	waitQuorumNames(t, ctx, c.cluster, "a", "b")
+	if err := c.monitors["c"].Start(ctx); err != nil {
 		t.Fatal(err)
 	}
-	waitQuorumNames(t, ctx, cluster, "a", "b", "c")
-	expectClient("mon.c restarted")
+	waitQuorumNames(t, ctx, c.cluster, "a", "b", "c")
+	c.expectClient(t, ctx, "mon.c restarted")
+}
 
-	// Only Quincy runs the held client by default. The Tentacle comparison
-	// supplies its own probe when explicitly selected.
-	beforeStages := []string{"before"}
-	after := []string{"mon", "mgr", "renewed"}
-	log := "/tmp/reconnect.log"
-	comparison := probe != ""
-	if comparison {
-		// Bound each wait independently. A pair of 60-second commands
-		// plus the idle interval can exceed a single marker deadline.
-		beforeStages = []string{"initial-mon", "initial-mgr", "idle-done", "idle-mon", "before"}
-		after = []string{"mon", "mgr", "recovered-idle-done", "renewed-mon", "renewed"}
-		log = "/tmp/recovery.events"
-	} else if harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityHeldReconnect) {
-		probe = profileReconnectClient
-	}
-	var id string
-	waitStages := func(stages []string) {
-		t.Helper()
-		for _, stage := range stages {
-			got := harness.WaitClientFile(t, ctx, client.ctr, "/tmp/"+stage, log)
-			if strings.HasPrefix(got, "failed ") {
-				t.Fatal(got)
-			}
-			if got == "" || (id != "" && id != got) {
-				t.Fatalf("%s: missing or changed librados instance", stage)
-			}
-			id = got
-			t.Logf("librados instance %s at %s", id, stage)
-		}
-	}
-	if comparison {
-		harness.ExecCommand(t, ctx, client.ctr, "sh", "-c", tentacleLaunch, "sh", probe, client.identity.User(), log, tentacleFilter)
-	} else if probe != "" {
-		harness.ExecCommand(t, ctx, client.ctr, "sh", "-c",
-			`timeout 480 python3 -u -c "$1" "$2" > "$3" 2>&1 </dev/null &`,
-			"sh", probe, client.identity.User(), log)
-	}
-	if probe != "" {
-		waitStages(beforeStages)
-	}
+// restartEveryMonitor stops all MONs for 15 seconds and starts them. The
+// session of probe spans the outage.
+func (c profileControls) restartEveryMonitor(t *testing.T, ctx context.Context, probe reconnectProbe) {
+	t.Helper()
+	probe.launch(t, ctx, c.cluster, c.client, probe.log)
+	instance := probe.wait(t, ctx, c.client, probe.before, "")
 
 	// Keep the outage independent of the ticket lifetime. MON a's container
 	// waits for the quorum when it starts, so b and c start first, and each
 	// MON must come back at the address in the monmap.
 	addresses := map[string]string{}
-	for name := range monitors {
-		addresses[name] = profileMonitorAddress(t, ctx, cluster, name)
+	for name := range c.monitors {
+		addresses[name] = profileMonitorAddress(t, ctx, c.cluster, name)
 	}
 	for _, name := range []string{"a", "b", "c"} {
-		if err := monitors[name].Stop(ctx, &stop); err != nil {
+		if err := c.monitors[name].Stop(ctx, &profileStopGrace); err != nil {
 			t.Fatal(err)
 		}
 	}
 	stopped := time.Now()
 	time.Sleep(15 * time.Second)
-	if comparison {
-		harness.ExecCommand(t, ctx, client.ctr, "touch", "/tmp/restarting")
-	}
+	harness.ExecCommand(t, ctx, c.client.ctr, "touch", "/tmp/restarting")
 	down := time.Since(stopped)
 	for _, name := range []string{"b", "c", "a"} {
-		if err := monitors[name].Start(ctx); err != nil {
+		if err := c.monitors[name].Start(ctx); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if comparison {
-		defer func() {
-			if t.Failed() {
-				reportRecoveryEvents(t, cluster, client.ctr)
-			}
-		}()
-	}
-	waitQuorumNames(t, ctx, cluster, "a", "b", "c")
+	waitQuorumNames(t, ctx, c.cluster, "a", "b", "c")
 	for name, address := range addresses {
 		advertised, err := netip.ParseAddrPort(address)
 		if err != nil {
 			t.Fatal(err)
 		}
-		ip, err := monitors[name].ContainerIP(ctx)
+		ip, err := c.monitors[name].ContainerIP(ctx)
 		if err != nil || ip != advertised.Addr().String() {
 			t.Fatalf("mon.%s came back at %s, not at its monmap address %s: %v", name, ip, address, err)
 		}
 	}
-	waitProfileTopology(t, ctx, cluster, 3, 1)
+	waitProfileTopology(t, ctx, c.cluster, 3, 1)
 	t.Logf("all MONs back in quorum after %s offline, active and standby MGRs present", down)
-	if probe != "" {
-		harness.ExecCommand(t, ctx, client.ctr, "touch", "/tmp/resume")
-		waitStages(after)
-	}
-	expectClient("every MON restarted")
-	t.Logf("every MON was down for %s with a %s MON ticket lifetime; the quorum, both MGRs and the client came back", down.Round(time.Second), monTTL)
+	harness.ExecCommand(t, ctx, c.client.ctr, "touch", "/tmp/resume")
+	probe.wait(t, ctx, c.client, probe.after, instance)
+	c.expectClient(t, ctx, "every MON restarted")
+	t.Logf("every MON was down for %s with a %s MON ticket lifetime; the quorum, both MGRs and the client came back", down.Round(time.Second), c.monTTL)
+}
 
-	// Pause MON b: its socket stays open, and the other two form the quorum.
-	// This runs after the MGR controls and is followed only by MON checks: a
-	// daemon whose MON session was on the paused MON, once its MON tickets
-	// expired, can be refused with EACCES when it reconnects, and its MON
-	// client then stops authenticating. That happened to the active MGR in
-	// two of four runs with 12-second tickets and a 25-second pause.
-	address := profileMonitorAddress(t, ctx, cluster, "b")
-	pause, err = fault.Pause(ctx, cluster, monitors["b"].Container)
+// pauseMonitor pauses MON b: its TCP port stays open, the other two form the
+// quorum, and it rejoins on resume.
+func (c profileControls) pauseMonitor(t *testing.T, ctx context.Context) {
+	t.Helper()
+	address := profileMonitorAddress(t, ctx, c.cluster, "b")
+	pause, err := fault.Pause(ctx, c.cluster, c.monitors["b"].Container)
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkPausedButOpen(t, ctx, cluster, "mon.b", address)
-	waitQuorumNames(t, ctx, cluster, "a", "c")
-	expectMON("mon.b paused")
+	checkPausedButOpen(t, ctx, c.cluster, "mon.b", address)
+	waitQuorumNames(t, ctx, c.cluster, "a", "c")
+	c.expectMON(t, ctx, "mon.b paused")
 	if err := pause.Resume(ctx); err != nil {
 		t.Fatal(err)
 	}
-	waitQuorumNames(t, ctx, cluster, "a", "b", "c")
-	expectMON("mon.b resumed")
+	waitQuorumNames(t, ctx, c.cluster, "a", "b", "c")
+	c.expectMON(t, ctx, "mon.b resumed")
+}
 
-	// Stop MON a for good. The other two keep the quorum, and the fixture CLI
-	// and clients keep working.
-	if err := monitors["a"].Stop(ctx, &stop); err != nil {
+// stopMonitorForGood stops MON a. The other two keep the quorum, and the
+// fixture CLI and clients keep working.
+func (c profileControls) stopMonitorForGood(t *testing.T, ctx context.Context) {
+	t.Helper()
+	if err := c.monitors["a"].Stop(ctx, &profileStopGrace); err != nil {
 		t.Fatal(err)
 	}
-	waitQuorumNames(t, ctx, cluster, "b", "c")
-	if _, err := cluster.Ceph(ctx, "mon", "stat"); err != nil {
+	waitQuorumNames(t, ctx, c.cluster, "b", "c")
+	if _, err := c.cluster.Ceph(ctx, "mon", "stat"); err != nil {
 		t.Fatalf("fixture CLI without mon.a: %v", err)
 	}
-	expectMON("mon.a stopped for good")
-	t.Log("controls: paused MON and MGR kept their sockets open; MGR failover, standby stop and start, MON restart, all MONs restarted, and MON a stopped for good")
+	c.expectMON(t, ctx, "mon.a stopped for good")
 }
 
 // profileReconnectClient records each completed step atomically. Allow the
@@ -680,10 +718,12 @@ func checkProfileRenewal(t *testing.T, ctx context.Context, cluster *ceph.Contai
 // AES256K keys and 12-second tickets. It checks the native result, creates
 // the suite's identities and runs the daemon controls.
 func testMessengerClientSecureProfile(t *testing.T) {
-	runMessengerClientSecureProfile(t, 12*time.Second, "")
+	runMessengerClientSecureProfile(t, 12*time.Second, profileReconnect)
 }
 
-func runMessengerClientSecureProfile(t *testing.T, ttl time.Duration, probe string) {
+// runMessengerClientSecureProfile runs the secure profile with tickets of ttl
+// and the session that selectProbe chooses for the cluster.
+func runMessengerClientSecureProfile(t *testing.T, ttl time.Duration, selectProbe func(*testing.T, context.Context, *ceph.Container) reconnectProbe) {
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Minute)
 	defer cancel()
 	image, roles := harness.IntegrationImages(t)
@@ -706,7 +746,7 @@ func runMessengerClientSecureProfile(t *testing.T, ttl time.Duration, probe stri
 	checkProfileClientModes(t, ctx, cluster, "mon.a", "secure")
 	// One session outlives two lifetimes of each ticket.
 	checkProfileRenewal(t, ctx, cluster, admin, 2*int(ttl/time.Second)+6)
-	exerciseProfileControls(t, ctx, cluster, identities, ttl, probe)
+	exerciseProfileControls(t, ctx, cluster, identities, ttl, selectProbe(t, ctx, cluster))
 }
 
 // testMessengerClientModeRejection starts three MONs and two MGRs on

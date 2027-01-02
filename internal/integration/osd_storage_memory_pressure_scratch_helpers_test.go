@@ -209,10 +209,8 @@ func readMemoryScratchWitness(t *cpuWitnessTarget, state func() (cpuEngineState,
 	if t.betweenFences != nil {
 		t.betweenFences()
 	}
-	if !t.checks.skipPostFence {
-		if err := inspect(); err != nil {
-			return nil, memoryProcs{}, err
-		}
+	if err := inspect(); err != nil {
+		return nil, memoryProcs{}, err
 	}
 	return &w, procs, nil
 }
@@ -290,19 +288,6 @@ type memoryScratchRecord struct {
 	Report *memoryAllocReport
 }
 
-// memoryScratchChecks disables one rule per negative control.
-type memoryScratchChecks struct {
-	skipReport    bool
-	skipExec      bool
-	skipJoin      bool
-	skipComplete  bool
-	skipBound     bool
-	skipProgress  bool
-	skipKillCount bool
-	skipInitAlive bool
-	skipMembers   bool
-}
-
 func memoryScratchRefuse(format string, args ...any) (memoryScratchVerdict, error) {
 	return memoryScratchInconclusive, fmt.Errorf("%w: "+format, append([]any{errMemoryScratch}, args...)...)
 }
@@ -312,11 +297,11 @@ func memoryScratchRefuse(format string, args ...any) (memoryScratchVerdict, erro
 // recorded reading times, finite ceiling on both readings, zero swap, counter
 // monotonicity and consistency, observed init outcome). Missing or unobserved
 // evidence is incomplete and never an empty value that counts as evidence.
-func classifyMemoryScratch(r memoryScratchRecord, checks memoryScratchChecks) (memoryScratchVerdict, error) {
+func classifyMemoryScratch(r memoryScratchRecord) (memoryScratchVerdict, error) {
 	if r.Requested == 0 {
 		return memoryScratchRefuse("declared request is not set")
 	}
-	base, err := classifyMemoryPressure(r.Window, memoryPressureChecks{})
+	base, err := classifyMemoryPressure(r.Window)
 	switch base {
 	case memoryPressureUnsupported:
 		return memoryScratchUnsupported, nil
@@ -326,29 +311,22 @@ func classifyMemoryScratch(r memoryScratchRecord, checks memoryScratchChecks) (m
 	ceiling := r.Window.Expected.Bytes
 	// Before the allocator starts the scratch init must be the only member, so
 	// that a counted kill with a surviving init can only be the allocator.
-	if p := r.Window.ProcsBefore; !checks.skipMembers && (!p.Observed || len(p.PIDs) != 1 || p.PIDs[0] != r.Window.PID) {
+	if p := r.Window.ProcsBefore; !p.Observed || len(p.PIDs) != 1 || p.PIDs[0] != r.Window.PID {
 		return memoryScratchRefuse("the scratch init was not the only cgroup member before the window")
 	}
-	if !checks.skipReport && r.Report == nil {
+	if r.Report == nil {
 		return memoryScratchRefuse("allocator output is unobserved")
 	}
-	if !checks.skipExec && r.ExecExit == nil {
+	if r.ExecExit == nil {
 		return memoryScratchRefuse("allocator exec outcome is unobserved")
-	}
-	if r.Report == nil || r.ExecExit == nil {
-		// Only reachable when a negative control disabled the presence rules.
-		return memoryScratchRefuse("allocator outcome is unobserved")
 	}
 	switch base {
 	case memoryLimitNotReached:
 		f := r.Report.Final
-		if !checks.skipComplete && (f == nil || *r.ExecExit != 0) {
+		if f == nil || *r.ExecExit != 0 {
 			return memoryScratchRefuse("allocator did not complete although no kill was counted")
 		}
-		if f == nil {
-			return memoryScratchRefuse("completion line is missing")
-		}
-		if !checks.skipJoin && (f.Requested != r.Requested || f.Allocated != r.Requested) {
+		if f.Requested != r.Requested || f.Allocated != r.Requested {
 			return memoryScratchRefuse("completion does not match the declared request")
 		}
 		if r.Requested >= ceiling {
@@ -357,19 +335,19 @@ func classifyMemoryScratch(r memoryScratchRecord, checks memoryScratchChecks) (m
 		return memoryScratchWithinCeiling, nil
 	case memoryOtherVictim:
 		b, a := r.Window.Before.Events, r.Window.After.Events
-		if !checks.skipInitAlive && !r.Window.Exit.Running {
+		if !r.Window.Exit.Running {
 			return memoryScratchRefuse("scratch init is not running after the window")
 		}
-		if !checks.skipKillCount && a.OOMKill-b.OOMKill != 1 {
+		if a.OOMKill-b.OOMKill != 1 {
 			return memoryScratchRefuse("the window counted %d kills, not exactly one", a.OOMKill-b.OOMKill)
 		}
-		if !checks.skipBound && r.Requested <= ceiling {
+		if r.Requested <= ceiling {
 			return memoryScratchRefuse("a kill was counted although the request does not exceed the ceiling")
 		}
-		if !checks.skipComplete && (r.Report.Final != nil || *r.ExecExit != 137) {
+		if r.Report.Final != nil || *r.ExecExit != 137 {
 			return memoryScratchRefuse("allocator did not end by SIGKILL without a completion line")
 		}
-		if !checks.skipProgress && r.Report.Progress >= ceiling {
+		if r.Report.Progress >= ceiling {
 			return memoryScratchRefuse("allocator held the whole ceiling before it was killed")
 		}
 		return memoryScratchAllocatorOOM, nil

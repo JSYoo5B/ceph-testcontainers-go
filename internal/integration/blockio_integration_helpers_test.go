@@ -124,9 +124,37 @@ func testBlockIOReleaseAfterFailedAttach(t *testing.T) {
 	t.Logf("BLOCKIO_FAILED_ATTACH osd=%d container=false claim_retained=true released=true", osd.ID)
 }
 
+// blockIODevice is an OSD on an owned block device, with the pool
+// "blockio-proof" and a payload that every read must return.
+type blockIODevice struct {
+	backend  *blockio.Container
+	cluster  *ceph.Container
+	osd      *ceph.OSDContainer
+	observer *ceph.Observer
+	client   testcontainers.Container
+	payload  []byte
+	// linear is the recorded table of the device before any injection.
+	linear string
+	// baseline is the time of an acknowledged put before any injection.
+	baseline time.Duration
+}
+
+// testBlockIOMainDeviceRecovery delays and then fails the main device of an
+// OSD, and brings the OSD back. Each step needs the state that the last left.
 func testBlockIOMainDeviceRecovery(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 18*time.Minute)
 	defer cancel()
+	d := newBlockIODevice(t, ctx)
+	d.checkBaseline(t, ctx)
+	delayEligible := d.delay(t, ctx)
+	d.failWrites(t, ctx)
+	d.recoverOSD(t, ctx)
+	d.release(t, ctx)
+	t.Logf("BLOCKIO_NATIVE eligible=true delay_eligible=%t eio_client_failure=true osd_io_error=true acknowledged_bytes=%d recovery_write=true busy_retained=true released=true", delayEligible, len(d.payload))
+}
+
+func newBlockIODevice(t *testing.T, ctx context.Context) *blockIODevice {
+	t.Helper()
 	backend, err := blockio.Run(ctx, harness.BlockIOImage(t), blockio.WithConfig(blockio.Config{Size: 1 << 30}))
 	if backend != nil {
 		// Register the backend first, so the cluster is cleaned up first.
@@ -157,14 +185,6 @@ func testBlockIOMainDeviceRecovery(t *testing.T) {
 	// The recorded linear table, before any injection.
 	linear := attached.Tables.Live
 	blockIOLive(t, attached, blockio.LiveProfile{Kind: blockio.LiveLinear, Settled: true})
-	restoredLinear := func(phase string) {
-		t.Helper()
-		status := blockIOStatus(t, ctx, backend)
-		blockIOLive(t, status, blockio.LiveProfile{Kind: blockio.LiveLinear, Settled: true})
-		if status.Tables.Live != linear || status.Requested != (blockio.Profile{}) {
-			t.Fatalf("%s: restored table %q, want the recorded %q; requested %+v", phase, status.Tables.Live, linear, status.Requested)
-		}
-	}
 	observer, err := ceph.Observe(cluster)
 	if err != nil {
 		t.Fatal(err)
@@ -186,86 +206,117 @@ func testBlockIOMainDeviceRecovery(t *testing.T) {
 	if err := client.CopyToContainer(ctx, payload, "/tmp/blockio-payload", 0o600); err != nil {
 		t.Fatal(err)
 	}
-	put := func(object string) time.Duration {
-		t.Helper()
-		start := time.Now()
-		result := blockIOCommand(t, ctx, cluster, client, "put", object, "/tmp/blockio-payload")
-		if !result.Complete() || result.ExitCode != 0 {
-			t.Fatalf("acknowledged put failed: object=%s exit=%d timeout=%t stderr=%s", object, result.ExitCode, result.TimedOut, result.Stderr)
-		}
-		return time.Since(start)
+	return &blockIODevice{backend: backend, cluster: cluster, osd: osd, observer: observer, client: client, payload: payload, linear: linear}
+}
+
+// requireLinear checks that the device has the table from before the faults.
+func (d *blockIODevice) requireLinear(t *testing.T, ctx context.Context, phase string) {
+	t.Helper()
+	status := blockIOStatus(t, ctx, d.backend)
+	blockIOLive(t, status, blockio.LiveProfile{Kind: blockio.LiveLinear, Settled: true})
+	if status.Tables.Live != d.linear || status.Requested != (blockio.Profile{}) {
+		t.Fatalf("%s: restored table %q, want the recorded %q; requested %+v", phase, status.Tables.Live, d.linear, status.Requested)
 	}
-	read := func(object, phase string) {
-		t.Helper()
-		result := blockIOCommand(t, ctx, cluster, client, "get", object, "-")
-		if !result.Complete() || result.ExitCode != 0 || !bytes.Equal(result.Stdout, payload) {
-			blockIOReadDiagnostics(t, ctx, cluster, client, osd, object, phase)
-			t.Fatalf("acknowledged read failed: phase=%s object=%s complete=%t exit=%d timeout=%t bytes=%d stderr=%q", phase, object, result.Complete(), result.ExitCode, result.TimedOut, len(result.Stdout), result.Stderr)
-		}
+}
+
+// put writes the payload, which the cluster must acknowledge.
+func (d *blockIODevice) put(t *testing.T, ctx context.Context, object string) time.Duration {
+	t.Helper()
+	start := time.Now()
+	result := blockIOCommand(t, ctx, d.cluster, d.client, "put", object, "/tmp/blockio-payload")
+	if !result.Complete() || result.ExitCode != 0 {
+		t.Fatalf("acknowledged put failed: object=%s exit=%d timeout=%t stderr=%s", object, result.ExitCode, result.TimedOut, result.Stderr)
 	}
-	readAfterRecovery := func(object string) {
-		t.Helper()
-		result, attempt, err := blockIORecoveryRead(ctx, 45*time.Second, 500*time.Millisecond, payload,
-			func(readCtx context.Context) (ceph.NativeCommandResult, error) {
-				return blockIONativeCommand(readCtx, cluster, client, "get", object, "-")
-			},
-			func(readCtx context.Context, attempt int, result ceph.NativeCommandResult) {
-				if attempt == 1 {
-					blockIOReadDiagnostics(t, readCtx, cluster, client, osd, object, "after-recovery-first-timeout")
-				}
-				t.Logf("BLOCKIO_RECOVERY_READ_WAIT attempt=%d stderr=%q", attempt, result.Stderr)
-			})
-		if err != nil {
-			// Final diagnostics have their own short bound after the recovery window.
-			diagnosticCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-			defer cancel()
-			blockIOReadDiagnostics(t, diagnosticCtx, cluster, client, osd, object, "after-recovery")
-			t.Fatalf("acknowledged read failed after recovery: attempt=%d error=%v complete=%t exit=%d timeout=%t bytes=%d stderr=%q",
-				attempt, err, result.Complete(), result.ExitCode, result.TimedOut, len(result.Stdout), result.Stderr)
-		}
-		t.Logf("BLOCKIO_RECOVERY_READ attempts=%d bytes=%d", attempt, len(result.Stdout))
+	return time.Since(start)
+}
+
+func (d *blockIODevice) read(t *testing.T, ctx context.Context, object, phase string) {
+	t.Helper()
+	result := blockIOCommand(t, ctx, d.cluster, d.client, "get", object, "-")
+	if !result.Complete() || result.ExitCode != 0 || !bytes.Equal(result.Stdout, d.payload) {
+		blockIOReadDiagnostics(t, ctx, d.cluster, d.client, d.osd, object, phase)
+		t.Fatalf("acknowledged read failed: phase=%s object=%s complete=%t exit=%d timeout=%t bytes=%d stderr=%q", phase, object, result.Complete(), result.ExitCode, result.TimedOut, len(result.Stdout), result.Stderr)
 	}
-	baseline := put("acknowledged")
-	read("acknowledged", "baseline")
+}
+
+// readAfterRecovery retries timeouts of the read for a bounded time.
+func (d *blockIODevice) readAfterRecovery(t *testing.T, ctx context.Context, object string) {
+	t.Helper()
+	result, attempt, err := blockIORecoveryRead(ctx, 45*time.Second, 500*time.Millisecond, d.payload,
+		func(readCtx context.Context) (ceph.NativeCommandResult, error) {
+			return blockIONativeCommand(readCtx, d.cluster, d.client, "get", object, "-")
+		},
+		func(readCtx context.Context, attempt int, result ceph.NativeCommandResult) {
+			if attempt == 1 {
+				blockIOReadDiagnostics(t, readCtx, d.cluster, d.client, d.osd, object, "after-recovery-first-timeout")
+			}
+			t.Logf("BLOCKIO_RECOVERY_READ_WAIT attempt=%d stderr=%q", attempt, result.Stderr)
+		})
+	if err != nil {
+		// Final diagnostics have their own short bound after the recovery window.
+		diagnosticCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		blockIOReadDiagnostics(t, diagnosticCtx, d.cluster, d.client, d.osd, object, "after-recovery")
+		t.Fatalf("acknowledged read failed after recovery: attempt=%d error=%v complete=%t exit=%d timeout=%t bytes=%d stderr=%q",
+			attempt, err, result.Complete(), result.ExitCode, result.TimedOut, len(result.Stdout), result.Stderr)
+	}
+	t.Logf("BLOCKIO_RECOVERY_READ attempts=%d bytes=%d", attempt, len(result.Stdout))
+}
+
+// checkBaseline writes and reads through the healthy device.
+func (d *blockIODevice) checkBaseline(t *testing.T, ctx context.Context) {
+	t.Helper()
+	d.baseline = d.put(t, ctx, "acknowledged")
+	d.read(t, ctx, "acknowledged", "baseline")
 	// Prove that a native read failure retains its stderr before faulting the OSD.
-	missing := blockIOCommand(t, ctx, cluster, client, "get", "absent-read-control", "-")
+	missing := blockIOCommand(t, ctx, d.cluster, d.client, "get", "absent-read-control", "-")
 	if !missing.Complete() || missing.ExitCode == 0 || len(missing.Stderr) == 0 {
 		t.Fatalf("missing-object read did not provide a complete failure diagnostic: complete=%t exit=%d timeout=%t stderr=%q",
 			missing.Complete(), missing.ExitCode, missing.TimedOut, missing.Stderr)
 	}
 	t.Logf("BLOCKIO_READ_CONTROL missing_object_exit=%d stderr=%q", missing.ExitCode, missing.Stderr)
+}
+
+// delay slows the device down for one put and reports whether the kernel has a
+// delay target. Without one it returns false, unless the run requires it.
+func (d *blockIODevice) delay(t *testing.T, ctx context.Context) bool {
+	t.Helper()
 	const delay = 250 * time.Millisecond
-	delayEligible := true
-	if err := backend.Apply(ctx, blockio.Profile{Delay: delay}); err != nil {
+	if err := d.backend.Apply(ctx, blockio.Profile{Delay: delay}); err != nil {
 		if !errors.Is(err, ceph.ErrEnvironmentUnavailable) {
 			t.Fatal(err)
 		}
-		delayEligible = false
 		if os.Getenv("CEPH_TEST_BLOCKIO_REQUIRE_DELAY") == "1" {
 			t.Fatalf("qualification requires a registered delay target: %v", err)
 		}
 		t.Logf("BLOCKIO_DELAY eligible=false kind=ErrEnvironmentUnavailable native_delay_verified=false error=%v", err)
-	} else {
-		status := blockIOStatus(t, ctx, backend)
-		blockIOLive(t, status, blockio.LiveProfile{Kind: blockio.LiveDelay, Delay: delay, Settled: true})
-		if status.Requested != (blockio.Profile{Delay: delay}) {
-			t.Fatalf("delay request: %+v", status.Requested)
-		}
-		delayed := put("delayed")
-		read("delayed", "delay")
-		if err := backend.Restore(ctx); err != nil {
-			t.Fatal(err)
-		}
-		restoredLinear("after the delay")
-		restored := put("restored")
-		if delayed < baseline+delay/2 || delayed < restored+delay/2 {
-			t.Fatalf("delay lacks observed baseline/delay/restore effect: baseline=%s delayed=%s restored=%s", baseline, delayed, restored)
-		}
-		t.Logf("BLOCKIO_DELAY eligible=true native_delay_verified=true baseline=%s delayed=%s restored=%s", baseline, delayed, restored)
+		return false
 	}
+	status := blockIOStatus(t, ctx, d.backend)
+	blockIOLive(t, status, blockio.LiveProfile{Kind: blockio.LiveDelay, Delay: delay, Settled: true})
+	if status.Requested != (blockio.Profile{Delay: delay}) {
+		t.Fatalf("delay request: %+v", status.Requested)
+	}
+	delayed := d.put(t, ctx, "delayed")
+	d.read(t, ctx, "delayed", "delay")
+	if err := d.backend.Restore(ctx); err != nil {
+		t.Fatal(err)
+	}
+	d.requireLinear(t, ctx, "after the delay")
+	restored := d.put(t, ctx, "restored")
+	if delayed < d.baseline+delay/2 || delayed < restored+delay/2 {
+		t.Fatalf("delay lacks observed baseline/delay/restore effect: baseline=%s delayed=%s restored=%s", d.baseline, delayed, restored)
+	}
+	t.Logf("BLOCKIO_DELAY eligible=true native_delay_verified=true baseline=%s delayed=%s restored=%s", d.baseline, delayed, restored)
+	return true
+}
+
+// failWrites makes the device return EIO for one put.
+func (d *blockIODevice) failWrites(t *testing.T, ctx context.Context) {
+	t.Helper()
 	// Snapshot the exact log prefix immediately before installing EIO. An
 	// earlier failure from setup or the delay phase cannot satisfy this check.
-	logs, err := osd.Logs(ctx)
+	logs, err := d.osd.Logs(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,20 +325,20 @@ func testBlockIOMainDeviceRecovery(t *testing.T) {
 	if err := errors.Join(readErr, logs.Close()); err != nil {
 		t.Fatal(err)
 	}
-	if err := backend.Apply(ctx, blockio.Profile{EIO: true}); err != nil {
+	if err := d.backend.Apply(ctx, blockio.Profile{EIO: true}); err != nil {
 		t.Fatal(err)
 	}
-	status := blockIOStatus(t, ctx, backend)
+	status := blockIOStatus(t, ctx, d.backend)
 	blockIOLive(t, status, blockio.LiveProfile{Kind: blockio.LiveEIO, Settled: true})
 	if status.Requested != (blockio.Profile{EIO: true}) {
 		t.Fatalf("EIO request: %+v", status.Requested)
 	}
-	failed := blockIOCommand(t, ctx, cluster, client, "put", "during-eio", "/tmp/blockio-payload")
+	failed := blockIOCommand(t, ctx, d.cluster, d.client, "put", "during-eio", "/tmp/blockio-payload")
 	if !blockIOExpectedFailure(failed) {
 		t.Fatalf("EIO put failed for an unexpected reason: exit=%d timedOut=%t stderr=%s", failed.ExitCode, failed.TimedOut, failed.Stderr)
 	}
 	// Read through the end of the fault window before restoring the table.
-	logs, err = osd.Logs(ctx)
+	logs, err = d.osd.Logs(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,47 +346,58 @@ func testBlockIOMainDeviceRecovery(t *testing.T) {
 	if err := errors.Join(err, logs.Close()); err != nil {
 		t.Fatal(err)
 	}
-	if err := backend.Restore(ctx); err != nil {
+	if err := d.backend.Restore(ctx); err != nil {
 		t.Fatal(err)
 	}
-	restoredLinear("after the EIO")
+	d.requireLinear(t, ctx, "after the EIO")
+}
+
+// recoverOSD restarts the OSD on the restored device. The object from before
+// the fault must still be there.
+func (d *blockIODevice) recoverOSD(t *testing.T, ctx context.Context) {
+	t.Helper()
 	grace := 3 * time.Second
-	if err := osd.Stop(ctx, &grace); err != nil {
+	if err := d.osd.Stop(ctx, &grace); err != nil {
 		t.Fatal(err)
 	}
-	if err := osd.Start(ctx); err != nil {
+	if err := d.osd.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
-	blockIOClusterObservation(t, ctx, cluster, client, "after-osd-start")
-	if err := observer.WaitForClean(ctx); err != nil {
+	blockIOClusterObservation(t, ctx, d.cluster, d.client, "after-osd-start")
+	if err := d.observer.WaitForClean(ctx); err != nil {
 		t.Fatal(err)
 	}
-	blockIOClusterObservation(t, ctx, cluster, client, "after-clean")
-	readAfterRecovery("acknowledged")
-	put("after-recovery")
-	read("after-recovery", "after-recovery-write")
-	if err := backend.Terminate(ctx); !errors.Is(err, ceph.ErrInvalidRequest) || errors.Is(err, ceph.ErrNativeFailure) {
+	blockIOClusterObservation(t, ctx, d.cluster, d.client, "after-clean")
+	d.readAfterRecovery(t, ctx, "acknowledged")
+	d.put(t, ctx, "after-recovery")
+	d.read(t, ctx, "after-recovery", "after-recovery-write")
+}
+
+// release checks that a live cluster keeps the device and that it is released
+// after the cluster is gone.
+func (d *blockIODevice) release(t *testing.T, ctx context.Context) {
+	t.Helper()
+	if err := d.backend.Terminate(ctx); !errors.Is(err, ceph.ErrInvalidRequest) || errors.Is(err, ceph.ErrNativeFailure) {
 		t.Fatalf("live cluster must retain its backend with ErrInvalidRequest: %v", err)
 	}
-	status = blockIOStatus(t, ctx, backend)
-	state, err := backend.State(ctx)
+	status := blockIOStatus(t, ctx, d.backend)
+	state, err := d.backend.State(ctx)
 	if err != nil || state == nil || !state.Running || status.Released {
 		t.Fatalf("live consumer did not retain its keeper: state=%+v status=%+v err=%v", state, status, err)
 	}
-	if err := cluster.Terminate(ctx); err != nil {
+	if err := d.cluster.Terminate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := backend.Terminate(ctx); err != nil {
+	if err := d.backend.Terminate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := backend.Terminate(ctx); err != nil {
+	if err := d.backend.Terminate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	status, err = backend.Status(ctx)
+	status, err = d.backend.Status(ctx)
 	if err != nil || !status.Released {
 		t.Fatalf("final backend release was not confirmed: status=%+v err=%v", status, err)
 	}
-	t.Logf("BLOCKIO_NATIVE eligible=true delay_eligible=%t eio_client_failure=true osd_io_error=true acknowledged_bytes=%d recovery_write=true busy_retained=true released=true", delayEligible, len(payload))
 }
 
 func blockIOCommand(t *testing.T, ctx context.Context, cluster *ceph.Container, client testcontainers.Container, args ...string) ceph.NativeCommandResult {

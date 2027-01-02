@@ -574,7 +574,7 @@ func coldMDSResources(t *testing.T, parent context.Context, o *harness.NoInitial
 
 func coldMDSBytes(t *testing.T, ctx context.Context, client testcontainers.Container, fsid string, fs *cephfs.Filesystem, nonce, phase, pool string) {
 	t.Helper()
-	data := harness.TopologyExecOutput(t, ctx, client, "python3", "-c", coldMDSBytesScript, fsid, fs.FilesystemName, nonce, phase, pool)
+	data := harness.TopologyExecOutput(t, ctx, client, "python3", "-c", coldMDSBytesScript, fsid, fs.FilesystemName, "/nonce", nonce, phase, pool)
 	var result struct {
 		FSID       string `json:"fsid"`
 		Filesystem string `json:"filesystem"`
@@ -677,8 +677,10 @@ func coldMDSHealth(t *testing.T, parent context.Context, cluster *ceph.Container
 	t.Logf("NO_INITIAL_MDS_MODULES phase=%s active_gid=%d can_run=%s absent_enabled=%v", phase, modules.ActiveGID, encoded, modules.AbsentEnabled)
 }
 
+// coldMDSBytesScript writes (seed) or reads (verify) a payload made of nonce in
+// directory and checks its data pool.
 const coldMDSBytesScript = `import cephfs, hashlib, json, os, rados, sys
-fsid, filesystem, nonce, phase, pool = sys.argv[1:]
+fsid, filesystem, directory, nonce, phase, pool = sys.argv[1:]
 with rados.Rados(conffile='/etc/ceph/ceph.conf', name='client.admin', conf={'rados_mon_op_timeout':'10'}) as cluster:
     assert cluster.get_fsid() == fsid
 fs = cephfs.LibCephFS(conffile='/etc/ceph/ceph.conf', auth_id='admin')
@@ -688,9 +690,9 @@ fs.mount(filesystem_name=filesystem.encode())
 payload = (nonce.encode() * ((128 << 10) // len(nonce) + 1))[:128 << 10]
 try:
     if phase == 'seed':
-        fs.mkdir('/nonce', 0o700)
-        fs.setxattr('/nonce', 'ceph.dir.layout.pool', pool.encode(), 0)
-        fd = fs.open('/nonce/payload', os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600)
+        fs.mkdir(directory, 0o700)
+        fs.setxattr(directory, 'ceph.dir.layout.pool', pool.encode(), 0)
+        fd = fs.open(directory + '/payload', os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600)
         try:
             assert fs.write(fd, payload, 0) == len(payload)
             fs.fsync(fd, False)
@@ -698,13 +700,13 @@ try:
             fs.close(fd)
     else:
         assert phase == 'verify'
-    fd = fs.open('/nonce/payload', os.O_RDONLY)
+    fd = fs.open(directory + '/payload', os.O_RDONLY)
     try:
         actual = fs.read(fd, 0, len(payload) + 1)
         assert actual == payload
     finally:
         fs.close(fd)
-    assert fs.getxattr('/nonce/payload', 'ceph.file.layout.pool_name').decode() == pool
+    assert fs.getxattr(directory + '/payload', 'ceph.file.layout.pool_name').decode() == pool
     fs.sync_fs()
     print(json.dumps({'fsid': fsid, 'filesystem': filesystem, 'phase': phase, 'pool': pool, 'bytes':len(payload), 'sha256':hashlib.sha256(actual).hexdigest()}))
 finally:

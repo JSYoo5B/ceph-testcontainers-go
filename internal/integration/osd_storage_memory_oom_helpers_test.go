@@ -176,37 +176,24 @@ const (
 	osdMemUncertain      osdMemVerdict = "uncertain"
 )
 
-// osdMemChecks disables one rule per negative control.
-type osdMemChecks struct {
-	skipTime       bool
-	skipGeneration bool
-	skipWarnings   bool
-	skipSwap       bool
-	skipRunning    bool
-	skipKernel     bool
-	skipReply      bool
-}
-
 // classifyOSDMemTransition decides what a recorded update established.
-func classifyOSDMemTransition(tr osdMemTransition, checks osdMemChecks) (osdMemVerdict, error) {
+func classifyOSDMemTransition(tr osdMemTransition) (osdMemVerdict, error) {
 	if tr.Requested <= 0 {
 		return osdMemUncertain, fmt.Errorf("%w: request is not a positive finite limit", errOSDOOM)
 	}
-	if !checks.skipTime && tr.At.IsZero() {
+	if tr.At.IsZero() {
 		return osdMemUncertain, fmt.Errorf("%w: the reply time is not recorded", errOSDOOM)
 	}
-	if !checks.skipGeneration {
-		if !tr.Generation.Valid() || tr.AfterState.ID != tr.Generation.ID || tr.AfterState.StartedAt != tr.Generation.StartedAt {
-			return osdMemUncertain, fmt.Errorf("%w: generation changed or incomplete", errOSDOOM)
-		}
-		if tr.Kernel != nil && tr.Kernel.Generation != tr.Generation {
-			return osdMemUncertain, fmt.Errorf("%w: kernel reading belongs to another generation", errOSDOOM)
-		}
+	if !tr.Generation.Valid() || tr.AfterState.ID != tr.Generation.ID || tr.AfterState.StartedAt != tr.Generation.StartedAt {
+		return osdMemUncertain, fmt.Errorf("%w: generation changed or incomplete", errOSDOOM)
 	}
-	if !checks.skipWarnings && len(tr.Warnings) > 0 {
+	if tr.Kernel != nil && tr.Kernel.Generation != tr.Generation {
+		return osdMemUncertain, fmt.Errorf("%w: kernel reading belongs to another generation", errOSDOOM)
+	}
+	if len(tr.Warnings) > 0 {
 		return osdMemUncertain, fmt.Errorf("%w: update returned warnings", errOSDOOM)
 	}
-	if !checks.skipSwap && tr.AfterLimits.Memory == tr.Requested && tr.AfterLimits.Swap != tr.Requested {
+	if tr.AfterLimits.Memory == tr.Requested && tr.AfterLimits.Swap != tr.Requested {
 		return osdMemUncertain, fmt.Errorf("%w: settings allow container swap", errOSDOOM)
 	}
 	s := tr.AfterState
@@ -215,29 +202,27 @@ func classifyOSDMemTransition(tr osdMemTransition, checks osdMemChecks) (osdMemV
 	kernel := tr.Kernel != nil && tr.Kernel.ControllerListed && !tr.Kernel.At.IsZero()
 	kernelMatches := kernel && tr.Kernel.Max == memoryLimit{Bytes: uint64(tr.Requested)} && tr.Kernel.SwapMax == memoryLimit{}
 	if !inspected {
-		if !running && !checks.skipRunning {
+		if !running {
 			return osdMemUncertain, fmt.Errorf("%w: no running task to read an effective limit from", errOSDOOM)
 		}
-		if !kernel && !checks.skipKernel {
+		if !kernel {
 			return osdMemUncertain, fmt.Errorf("%w: inspection lacks the request and no kernel reading is usable", errOSDOOM)
 		}
-		if kernelMatches && !checks.skipKernel {
+		if kernelMatches {
 			return osdMemUncertain, fmt.Errorf("%w: inspection and kernel disagree", errOSDOOM)
 		}
 		return osdMemNotApplied, nil
 	}
-	if !running && !checks.skipRunning {
+	if !running {
 		return osdMemConfiguredOnly, nil
 	}
-	if !checks.skipKernel {
-		if !kernel {
-			return osdMemUncertain, fmt.Errorf("%w: no usable kernel reading to settle a configured value", errOSDOOM)
-		}
-		if !kernelMatches {
-			return osdMemConfiguredOnly, nil
-		}
+	if !kernel {
+		return osdMemUncertain, fmt.Errorf("%w: no usable kernel reading to settle a configured value", errOSDOOM)
 	}
-	if !tr.ReplyReceived && !checks.skipReply {
+	if !kernelMatches {
+		return osdMemConfiguredOnly, nil
+	}
+	if !tr.ReplyReceived {
 		return osdMemAppliedUncertainRply, nil
 	}
 	return osdMemApplied, nil
@@ -312,48 +297,30 @@ const (
 	osdOOMIncomplete       osdOOMVerdict = "incomplete"
 )
 
-// osdOOMStepChecks disables one rule per negative control.
-type osdOOMStepChecks struct {
-	skipProcess    bool
-	skipJoin       bool
-	skipStamp      bool
-	skipBracket    bool
-	skipLimit      bool
-	skipSwap       bool
-	skipHeadroom   bool
-	skipSingleton  bool
-	skipExitJoin   bool
-	skipEffective  bool
-	skipFinalTime  bool
-	skipRollback   bool
-	skipConsist    bool
-	skipDisagree   bool
-	skipExitWindow bool
-	skipOOMFlag    bool
-	skipKillCount  bool
-	skipExitCode   bool
-}
-
 func osdOOMIncompleteStep(format string, args ...any) (osdOOMVerdict, error) {
 	return osdOOMIncomplete, fmt.Errorf("%w: "+format, append([]any{errOSDOOM}, args...)...)
+}
+
+// osdOOMOtherVictim reports a counted kill together with the rule that keeps it
+// from being attributed to the OSD.
+func osdOOMOtherVictim(format string, args ...any) (osdOOMVerdict, error) {
+	return osdOOMOther, fmt.Errorf("%w: "+format, append([]any{errOSDOOM}, args...)...)
 }
 
 // classifyOSDOOMStep judges the pressure step. Missing or unobserved evidence
 // is incomplete or unsupported and never an empty value that counts as
 // evidence.
-func classifyOSDOOMStep(s osdOOMStep, checks osdOOMStepChecks) (osdOOMVerdict, error) {
+func classifyOSDOOMStep(s osdOOMStep) (osdOOMVerdict, error) {
 	if !s.Generation.Valid() || s.PID <= 0 || s.ProcessStart == "" {
 		return osdOOMIncompleteStep("frozen generation or process identity is incomplete")
 	}
-	if !checks.skipProcess {
-		if err := osdOOMProcessIsOSD(s.Process, s.OSD); err != nil {
-			return osdOOMIncompleteStep("the frozen process is not shown to be the selected OSD: %v", err)
-		}
+	if err := osdOOMProcessIsOSD(s.Process, s.OSD); err != nil {
+		return osdOOMIncompleteStep("the frozen process is not shown to be the selected OSD: %v", err)
 	}
 	if s.Before == nil {
 		return osdOOMUnsupported, nil
 	}
-	if !checks.skipJoin && s.Before.Generation != s.Generation {
+	if s.Before.Generation != s.Generation {
 		return osdOOMIncompleteStep("the first reading does not belong to the frozen generation")
 	}
 	if !s.Before.ControllerListed {
@@ -364,58 +331,54 @@ func classifyOSDOOMStep(s osdOOMStep, checks osdOOMStepChecks) (osdOOMVerdict, e
 	}
 	// Every time must exist before any ordering is judged: the zero time
 	// orders before every real one.
-	if !checks.skipStamp && (s.Before.At.IsZero() || s.ExecStart.IsZero() || s.ExecEnd.IsZero()) {
+	if s.Before.At.IsZero() || s.ExecStart.IsZero() || s.ExecEnd.IsZero() {
 		return osdOOMIncompleteStep("a reading or window time is not recorded")
 	}
-	if !checks.skipBracket && (s.Before.At.After(s.ExecStart) || !s.ExecEnd.After(s.ExecStart)) {
+	if s.Before.At.After(s.ExecStart) || !s.ExecEnd.After(s.ExecStart) {
 		return osdOOMIncompleteStep("the first reading was not taken before the step or the window is not ordered")
 	}
-	if !checks.skipLimit {
-		if s.Baseline.Unlimited || s.Baseline.Bytes == 0 || s.Ceiling.Unlimited || s.Ceiling.Bytes == 0 || s.Ceiling.Bytes >= s.Baseline.Bytes {
-			return osdOOMIncompleteStep("baseline and ceiling are not finite with the ceiling below the baseline")
-		}
-		if s.Before.Max != s.Baseline {
-			return osdOOMIncompleteStep("installed memory.max before the step differs from the admitted baseline")
-		}
+	if s.Baseline.Unlimited || s.Baseline.Bytes == 0 || s.Ceiling.Unlimited || s.Ceiling.Bytes == 0 || s.Ceiling.Bytes >= s.Baseline.Bytes {
+		return osdOOMIncompleteStep("baseline and ceiling are not finite with the ceiling below the baseline")
 	}
-	if !checks.skipSwap && s.Before.SwapMax != (memoryLimit{}) {
+	if s.Before.Max != s.Baseline {
+		return osdOOMIncompleteStep("installed memory.max before the step differs from the admitted baseline")
+	}
+	if s.Before.SwapMax != (memoryLimit{}) {
 		return osdOOMIncompleteStep("swap is not bounded to zero before the step")
 	}
-	if !checks.skipHeadroom && (!s.Usage.Observed || s.Usage.Anon < osdOOMHeadroom*s.Ceiling.Bytes) {
+	if !s.Usage.Observed || s.Usage.Anon < osdOOMHeadroom*s.Ceiling.Bytes {
 		return osdOOMIncompleteStep("anonymous usage %d (observed %t) is below %d times the ceiling %d", s.Usage.Anon, s.Usage.Observed, osdOOMHeadroom, s.Ceiling.Bytes)
 	}
 	if s.Exit == nil {
 		return osdOOMIncompleteStep("the daemon outcome is unobserved")
 	}
-	if !checks.skipExitJoin && s.Exit.Generation != s.Generation {
+	if s.Exit.Generation != s.Generation {
 		return osdOOMIncompleteStep("the daemon outcome belongs to another container generation")
 	}
-	if !checks.skipEffective && (s.EffectiveAt.IsZero() || s.EffectiveAt.Before(s.ExecStart) || s.EffectiveAt.After(s.ExecEnd)) {
+	if s.EffectiveAt.IsZero() || s.EffectiveAt.Before(s.ExecStart) || s.EffectiveAt.After(s.ExecEnd) {
 		return osdOOMIncompleteStep("the ceiling was not observed in force inside the window")
 	}
 	f := s.Final
 	if f == nil {
 		return osdOOMIncompleteStep("the final counters are unobserved")
 	}
-	if !checks.skipFinalTime {
-		if f.At.IsZero() {
-			return osdOOMIncompleteStep("the final counter reading has no time")
+	if f.At.IsZero() {
+		return osdOOMIncompleteStep("the final counter reading has no time")
+	}
+	switch f.Source {
+	case osdOOMFinalLastSample:
+		if f.At.Before(s.ExecStart) || f.At.After(s.ExecEnd) {
+			return osdOOMIncompleteStep("the last sample is outside the window")
 		}
-		switch f.Source {
-		case osdOOMFinalLastSample:
-			if f.At.Before(s.ExecStart) || f.At.After(s.ExecEnd) {
-				return osdOOMIncompleteStep("the last sample is outside the window")
-			}
-		case osdOOMFinalPostStop:
-			if f.At.Before(s.ExecEnd) {
-				return osdOOMIncompleteStep("a post-stop reading precedes the end of the window")
-			}
-		default:
-			return osdOOMIncompleteStep("unknown final reading source %q", f.Source)
+	case osdOOMFinalPostStop:
+		if f.At.Before(s.ExecEnd) {
+			return osdOOMIncompleteStep("a post-stop reading precedes the end of the window")
 		}
+	default:
+		return osdOOMIncompleteStep("unknown final reading source %q", f.Source)
 	}
 	b, a := s.Before.Events, f.Events
-	if !checks.skipRollback && (a.Max < b.Max || a.OOM < b.OOM || a.OOMKill < b.OOMKill) {
+	if a.Max < b.Max || a.OOM < b.OOM || a.OOMKill < b.OOMKill {
 		return osdOOMIncompleteStep("a local counter decreased")
 	}
 	dMax, dOOM, dKill := a.Max-b.Max, a.OOM-b.OOM, a.OOMKill-b.OOMKill
@@ -425,11 +388,11 @@ func classifyOSDOOMStep(s osdOOMStep, checks osdOOMStepChecks) (osdOOMVerdict, e
 	// native run) while max, which only the charge path raises, stays 0 and
 	// oom_kill counts the single process killed. Only a kill without any OOM
 	// handling is inconsistent; oom and max are required to be non-decreasing.
-	if !checks.skipConsist && dKill > 0 && dOOM == 0 {
+	if dKill > 0 && dOOM == 0 {
 		return osdOOMIncompleteStep("a kill was counted without any OOM handling")
 	}
 	running := s.Exit.Running
-	if running && s.Exit.OOMKilled && !checks.skipOOMFlag {
+	if running && s.Exit.OOMKilled {
 		return osdOOMIncompleteStep("the engine reports an OOM exit of a running daemon")
 	}
 	if dKill == 0 {
@@ -439,7 +402,7 @@ func classifyOSDOOMStep(s osdOOMStep, checks osdOOMStepChecks) (osdOOMVerdict, e
 		case running && dOOM == 0:
 			return osdOOMHitSurvived, nil
 		}
-		if !running && s.Exit.OOMKilled && !checks.skipDisagree {
+		if !running && s.Exit.OOMKilled {
 			return osdOOMCountersDisagree, fmt.Errorf("%w: the engine reports an OOM exit but oom_kill did not advance (final reading source %s)", errOSDOOM, f.Source)
 		}
 		// A stopped daemon, or OOM handling without a counted kill, is not a
@@ -447,9 +410,9 @@ func classifyOSDOOMStep(s osdOOMStep, checks osdOOMStepChecks) (osdOOMVerdict, e
 		return osdOOMIncompleteStep("the daemon stopped or OOM handling ran without a counted kill")
 	}
 	if running {
-		return osdOOMOther, nil
+		return osdOOMOtherVictim("the daemon is still running")
 	}
-	if !checks.skipExitWindow && (s.Exit.FinishedAt.IsZero() || s.Exit.FinishedAt.Before(s.ExecStart) || s.Exit.FinishedAt.After(s.ExecEnd)) {
+	if s.Exit.FinishedAt.IsZero() || s.Exit.FinishedAt.Before(s.ExecStart) || s.Exit.FinishedAt.After(s.ExecEnd) {
 		return osdOOMIncompleteStep("the daemon exit time is missing or outside the observed window")
 	}
 	if oomMembershipGap(s.MembershipGapAt, s.Exit.FinishedAt) {
@@ -458,20 +421,17 @@ func classifyOSDOOMStep(s osdOOMStep, checks osdOOMStepChecks) (osdOOMVerdict, e
 	if !s.ProcsBefore.Observed {
 		return osdOOMIncompleteStep("cgroup membership before the step is unobserved")
 	}
-	daemon := checks.skipOOMFlag || s.Exit.OOMKilled
-	if !checks.skipSingleton && (len(s.ProcsBefore.PIDs) != 1 || s.ProcsBefore.PIDs[0] != s.PID || s.OtherProcSeen) {
-		daemon = false
+	switch {
+	case !s.Exit.OOMKilled:
+		return osdOOMOtherVictim("the engine does not report an OOM exit")
+	case len(s.ProcsBefore.PIDs) != 1 || s.ProcsBefore.PIDs[0] != s.PID || s.OtherProcSeen:
+		return osdOOMOtherVictim("the daemon was not the only cgroup member")
+	case dKill != 1:
+		return osdOOMOtherVictim("%d kills were counted, not exactly one", dKill)
+	case s.Exit.ExitCode != 137:
+		return osdOOMOtherVictim("exit status %d is not 137", s.Exit.ExitCode)
 	}
-	if !checks.skipKillCount && dKill != 1 {
-		daemon = false
-	}
-	if !checks.skipExitCode && s.Exit.ExitCode != 137 {
-		daemon = false
-	}
-	if daemon {
-		return osdOOMKilled, nil
-	}
-	return osdOOMOther, nil
+	return osdOOMKilled, nil
 }
 
 // osdOOMHoldSample is one engine observation of the stopped container before
@@ -803,7 +763,7 @@ func osdOOMRecoveryReasons(r osdOOMRun) []string {
 // label: osd-oom-killed needs every check, and anything short of it is
 // osd-oom-killed-unfinished with its reasons.
 func classifyOSDOOMRun(r osdOOMRun) (osdOOMRunVerdict, []string) {
-	step, err := classifyOSDOOMStep(r.Step, osdOOMStepChecks{})
+	step, err := classifyOSDOOMStep(r.Step)
 	var reasons []string
 	if err != nil {
 		reasons = append(reasons, err.Error())
@@ -823,7 +783,7 @@ func classifyOSDOOMRun(r osdOOMRun) (osdOOMRunVerdict, []string) {
 		return osdOOMRunInconclusive, reasons
 	}
 	reasons = append(reasons, osdOOMJoin(r)...)
-	if v, err := classifyOSDMemTransition(r.Admit, osdMemChecks{}); v != osdMemApplied {
+	if v, err := classifyOSDMemTransition(r.Admit); v != osdMemApplied {
 		reasons = append(reasons, fmt.Sprintf("admission is %s: %v", v, err))
 	}
 	if err := osdOOMPressureTransition(r.Pressure); err != nil {
@@ -831,7 +791,7 @@ func classifyOSDOOMRun(r osdOOMRun) (osdOOMRunVerdict, []string) {
 	} else if err := osdOOMPressureSettled(r); err != nil {
 		reasons = append(reasons, "pressure update: "+err.Error())
 	}
-	if v, err := classifyOSDMemTransition(r.Restore, osdMemChecks{}); v != osdMemConfiguredOnly {
+	if v, err := classifyOSDMemTransition(r.Restore); v != osdMemConfiguredOnly {
 		reasons = append(reasons, fmt.Sprintf("restoration of the stopped container is %s, not saved configuration: %v", v, err))
 	}
 	reasons = append(reasons, osdOOMEffectReasons(r)...)
@@ -1058,7 +1018,7 @@ func osdOOMReceiptStep(s osdOOMStep) map[string]any {
 }
 
 func osdOOMReceiptTransition(tr osdMemTransition) map[string]any {
-	verdict, err := classifyOSDMemTransition(tr, osdMemChecks{})
+	verdict, err := classifyOSDMemTransition(tr)
 	out := map[string]any{"requested": tr.Requested, "reply_received": tr.ReplyReceived, "warnings": len(tr.Warnings), "verdict": verdict,
 		"inspected_memory": tr.AfterLimits.Memory, "inspected_swap": tr.AfterLimits.Swap, "restart_policy": tr.AfterLimits.RestartPolicy}
 	if err != nil {

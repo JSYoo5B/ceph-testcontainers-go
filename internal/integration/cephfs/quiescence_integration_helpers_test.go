@@ -379,8 +379,8 @@ func prepareOriginalProcess(t *testing.T, ctx context.Context, host bool, kind s
 	}
 	checkpoint := func(name string) cephfsmirror.Snapshot {
 		t.Helper()
-		harness.MultiClusterExecOutput(t, ctx, sourceClient, "python3", script, sourceFS.FilesystemName, "checkpoint", directory, name)
-		return harness.CephFSReadSourceSnapshot(t, ctx, sourceClient, sourceFS.FilesystemName, script, directory, name)
+		harness.MultiClusterExecOutput(t, ctx, sourceClient, "python3", script, sourceFS.FilesystemName, "checkpoint", directory, name, directory)
+		return harness.CephFSReadSourceSnapshot(t, ctx, sourceClient, sourceFS.FilesystemName, script, directory, name, directory)
 	}
 	initial := checkpoint("before-original-process-removal")
 	const site = "original-process-target"
@@ -445,7 +445,7 @@ func prepareOriginalProcess(t *testing.T, ctx context.Context, host bool, kind s
 	}
 	expected.PeerID = peers[0]
 	owners := harness.CephFSWaitForMirrorDaemonAssignments(t, ctx, source, sourceFS.FilesystemName, expected.PeerID, []string{directory}, 1)
-	ready := harness.CephFSWaitObservedSnapshot(t, ctx, mirror, sourceClient, script, expected, directory, initial)
+	ready := harness.CephFSWaitObservedSnapshot(t, ctx, mirror, sourceClient, script, expected, directory, initial, directory)
 	if ready.InstanceID != owners[directory] {
 		t.Fatal("public checkpoint disagrees with independent mapped owner")
 	}
@@ -456,7 +456,7 @@ func prepareOriginalProcess(t *testing.T, ctx context.Context, host bool, kind s
 			filesystem = destinationFS.FilesystemName
 			role = "destination"
 		}
-		harness.CephFSWaitOriginalProcessBytes(t, ctx, client, filesystem, script, directory, initial.Name, role, "initial")
+		harness.CephFSWaitOriginalProcessBytes(t, ctx, client, filesystem, script, directory, initial.Name, role, "initial", directory)
 	}
 	policy := harness.CephFSOriginalProcessPolicy{Source: source, Destination: destination, SourceFS: sourceFS, DestinationFS: destinationFS, Expected: expected, Directory: directory, Client: mirror.DestinationClientEntity, Site: site}
 	if err := policy.Capture(ctx); err != nil {
@@ -490,7 +490,7 @@ func prepareOriginalProcess(t *testing.T, ctx context.Context, host bool, kind s
 	}
 	original, session = cephFSWaitOriginalProcessFreshSession(t, ctx, daemon, oracle.Client, binding, policy, creationStartedAt, creationGID)
 	owners = harness.CephFSWaitForMirrorDaemonAssignments(t, ctx, source, sourceFS.FilesystemName, expected.PeerID, []string{directory}, 1)
-	ready = harness.CephFSWaitObservedSnapshot(t, ctx, mirror, sourceClient, script, expected, directory, initial)
+	ready = harness.CephFSWaitObservedSnapshot(t, ctx, mirror, sourceClient, script, expected, directory, initial, directory)
 	if ready.InstanceID != session.Gid || owners[directory] != session.Gid || daemon.ProcessObserverBindingStatus() != binding || factoryCalls.Load() != 1 || customizerCalls.Load() != 1 {
 		t.Fatal("pre-Begin restart changed creation binding/customizer or retained old assignment")
 	}
@@ -541,13 +541,13 @@ func prepareOriginalProcess(t *testing.T, ctx context.Context, host bool, kind s
 					filesystem = destinationFS.FilesystemName
 					role = "destination"
 				}
-				data := harness.MultiClusterExecOutput(t, ctx, client, "python3", script, filesystem, "verify", directory, initial.Name)
+				data := harness.MultiClusterExecOutput(t, ctx, client, "python3", script, filesystem, "verify", directory, initial.Name, directory)
 				harness.CephFSLogOriginalProcessBytes(t, data, filesystem, directory, initial.Name, role, evidence)
 			}
-			if current := harness.CephFSReadSourceSnapshot(t, ctx, sourceClient, sourceFS.FilesystemName, script, directory, initial.Name); current != initial {
+			if current := harness.CephFSReadSourceSnapshot(t, ctx, sourceClient, sourceFS.FilesystemName, script, directory, initial.Name, directory); current != initial {
 				t.Fatal("original source snapshot identity changed", current, initial)
 			}
-			harness.CephFSAssertOriginalProcessSnapshotAbsent(t, ctx, destinationClient, destinationFS.FilesystemName, script, directory, pending.Name, evidence, 10*time.Second)
+			harness.CephFSAssertOriginalProcessSnapshotAbsent(t, ctx, destinationClient, destinationFS.FilesystemName, script, directory, pending.Name, evidence, 10*time.Second, directory)
 			t.Logf("original process evidence=%s receipt=%s engine=%s CID=%s StartedAt=%s GID=%s; pending gate retained and snapshot bytes frozen", evidence, kind, binding.EngineID, binding.ContainerID, baseline.StartedAt, baseline.InstanceID)
 		}
 		return pending

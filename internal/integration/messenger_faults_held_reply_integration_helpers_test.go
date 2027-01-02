@@ -322,11 +322,24 @@ func heldReplyMark(t *testing.T, ctx context.Context, ctr testcontainers.Contain
 	}
 }
 
-// testHeldReply holds one bounded RADOS reply behind a consumer that stops
-// reading, proves the hold from the OSD's own send queue on that connection,
-// and then either drains it (abandon false) or kills the consumer with the
-// reply still held (abandon true). Either way a fresh client reads the exact
-// bytes back without rewriting them.
+// heldReply is one bounded RADOS reply held behind a consumer that stopped
+// reading.
+type heldReply struct {
+	cluster          *ceph.Container
+	client, consumer testcontainers.Container
+	// osdNet shares the OSD's network namespace, so the OSD's socket table
+	// stays readable while the OSD is frozen.
+	osdNet testcontainers.Container
+	reader *heldReplyRun
+	// A pause is nil once it has ended.
+	osdPause, consumerPause *fault.PauseLease
+	// sum is the SHA-256 of the object.
+	sum     string
+	receipt heldReplyReceipt
+}
+
+// holdReply returns once the OSD's own send queue on the consumer's connection
+// proves the hold. The caller decides how it ends and then calls verifyFresh.
 //
 // The order closes every race. The OSD is frozen first, so its kernel
 // acknowledges the request into the OSD's receive buffer but nothing answers.
@@ -336,9 +349,8 @@ func heldReplyMark(t *testing.T, ctx context.Context, ctr testcontainers.Contain
 // nothing. If the reply does not stay queued, the condition is not
 // established and the test fails rather than passing on a reply that fitted
 // the buffers.
-func testHeldReply(t *testing.T, abandon bool) {
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
-	defer cancel()
+func holdReply(t *testing.T, ctx context.Context, name string) *heldReply {
+	t.Helper()
 	image, _ := harness.IntegrationImages(t)
 	cluster, client := harness.NewServiceCluster(t, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1).WithPoolDefaults(1, 1)))
 	if _, err := cluster.CreatePool(ctx, ceph.PoolConfig{Name: heldReplyPool, PGNum: 1, Application: "rados"}); err != nil {
@@ -348,60 +360,72 @@ func testHeldReply(t *testing.T, abandon bool) {
 		t.Fatal(err)
 	}
 	osd := clusteraccess.OSDs(t, cluster)[0]
-	receipt := heldReplyReceipt{Case: "drain", OSD: fmt.Sprintf("osd.%d", osd.ID)}
-	receipt.ReceiptFacts = harness.ReceiptFactsOf(t, ctx, cluster, client, receipt.OSD)
-	if abandon {
-		receipt.Case = "abandon"
-	}
+	sum := sha256.Sum256(heldReplyPayload())
+	h := &heldReply{cluster: cluster, client: client, sum: hex.EncodeToString(sum[:])}
+	h.receipt = heldReplyReceipt{Case: name, OSD: fmt.Sprintf("osd.%d", osd.ID)}
+	h.receipt.ReceiptFacts = harness.ReceiptFactsOf(t, ctx, cluster, client, h.receipt.OSD)
 	// Registered first, so it runs last and records every restore.
 	t.Cleanup(func() {
-		data, err := json.Marshal(receipt)
+		data, err := json.Marshal(h.receipt)
 		if err != nil {
 			t.Errorf("held reply receipt: %v", err)
 			return
 		}
 		t.Logf("HELD_REPLY_RECEIPT %s", data)
 	})
-	payload := heldReplyPayload()
-	sum := sha256.Sum256(payload)
-	want := hex.EncodeToString(sum[:])
-	seed, err := cluster.RunNativeCommand(ctx, client, ceph.NativeCommand{
+	h.seed(t, ctx)
+	// nodown keeps the frozen OSD in the map, so no peer or client acts on
+	// a failure report while it is frozen.
+	nodown, err := override.SetOSDFlag(ctx, cluster, ceph.OSDFlagNoDown, true)
+	if nodown != nil {
+		t.Cleanup(func() { h.restore(t, ctx, "nodown", nodown.Restore) })
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	h.startConsumer(t, ctx, image, osd)
+	h.connect(t, ctx, image, osd)
+	h.deliver(t, ctx, osd)
+	h.hold(t, ctx)
+	return h
+}
+
+// restore undoes one change within its own time limit, independent of the
+// test's deadline, and records the outcome.
+func (h *heldReply) restore(t *testing.T, ctx context.Context, what string, fn func(context.Context) error) {
+	restoreCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+	defer stop()
+	outcome := "restored"
+	if err := fn(restoreCtx); err != nil {
+		outcome = err.Error()
+		t.Errorf("restore %s: %v", what, err)
+	}
+	h.receipt.Cleanup = append(h.receipt.Cleanup, what+": "+outcome)
+}
+
+// seed writes the object and records its version.
+func (h *heldReply) seed(t *testing.T, ctx context.Context) {
+	t.Helper()
+	seed, err := h.cluster.RunNativeCommand(ctx, h.client, ceph.NativeCommand{
 		Argv: []string{"python3", "-c", heldReplySeeder, heldReplyPool, heldReplyObject}, Timeout: 3 * time.Minute,
 		MaxStdout: 64 << 10, MaxStderr: 64 << 10, Label: "held reply seed",
 	})
 	if err != nil || seed.ExitCode != 0 || !seed.Complete() {
 		t.Fatalf("seed: exit %d: %v: %.2048s", seed.ExitCode, err, seed.Stderr)
 	}
-	receipt.Seeded = heldReadback{Size: len(payload), SHA256: want}
-	if err := json.Unmarshal([]byte(harness.LastJSONLine(string(seed.Stdout))), &receipt.Seeded); err != nil || receipt.Seeded.Version == 0 {
+	h.receipt.Seeded = heldReadback{Size: heldReplySize, SHA256: h.sum}
+	if err := json.Unmarshal([]byte(harness.LastJSONLine(string(seed.Stdout))), &h.receipt.Seeded); err != nil || h.receipt.Seeded.Version == 0 {
 		t.Fatalf("seed output: %v: %.512s", err, seed.Stdout)
 	}
+}
 
-	// Bounded cleanup, independent of the test's own deadline: each restores
-	// what it changed and records the outcome.
-	restore := func(what string, fn func(context.Context) error) {
-		restoreCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
-		defer stop()
-		outcome := "restored"
-		if err := fn(restoreCtx); err != nil {
-			outcome = err.Error()
-			t.Errorf("restore %s: %v", what, err)
-		}
-		receipt.Cleanup = append(receipt.Cleanup, what+": "+outcome)
-	}
-	// nodown keeps the frozen OSD in the map, so no peer or client acts on
-	// a failure report while it is frozen.
-	nodown, err := override.SetOSDFlag(ctx, cluster, ceph.OSDFlagNoDown, true)
-	if nodown != nil {
-		t.Cleanup(func() { restore("nodown", nodown.Restore) })
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-
+// startConsumer starts the reader and waits until it has its session with osd.
+func (h *heldReply) startConsumer(t *testing.T, ctx context.Context, image string, osd *ceph.OSDContainer) {
+	t.Helper()
 	// The consumer has a container of its own, so freezing or killing it
 	// leaves the fixture's client and every other session alone.
-	consumer, err := testcontainers.Run(ctx, harness.NativeClientImage(t, image), cluster.WithClient(),
+	consumer, err := testcontainers.Run(ctx, harness.NativeClientImage(t, image), h.cluster.WithClient(),
 		ceph.WithIdleEntrypoint(),
 		testcontainers.WithWaitStrategy(wait.ForExec([]string{"ceph", "--connect-timeout", "5", "status"})),
 	)
@@ -411,33 +435,36 @@ func testHeldReply(t *testing.T, abandon bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	receipt.Images.OSD, receipt.Images.Client = imageID(t, ctx, osd), imageID(t, ctx, consumer)
+	h.consumer = consumer
+	h.receipt.Images.OSD, h.receipt.Images.Client = imageID(t, ctx, osd), imageID(t, ctx, h.consumer)
 
-	reader := &heldReplyRun{input: ceph.NewNativeInput(), done: make(chan struct{})}
+	h.reader = &heldReplyRun{input: ceph.NewNativeInput(), done: make(chan struct{})}
 	readCtx, stopReader := context.WithCancel(ctx)
 	go func() {
-		defer close(reader.done)
-		reader.result, reader.err = cluster.RunNativeCommand(readCtx, consumer, ceph.NativeCommand{
+		defer close(h.reader.done)
+		h.reader.result, h.reader.err = h.cluster.RunNativeCommand(readCtx, h.consumer, ceph.NativeCommand{
 			Argv: []string{"python3", "-c", heldReplyReader, heldReplyPool, heldReplyObject, heldReplyWorkdir}, Timeout: 8 * time.Minute,
-			MaxStdout: 64 << 10, MaxStderr: 64 << 10, Label: "held reply consumer", Input: reader.input, MaxInput: 64,
+			MaxStdout: 64 << 10, MaxStderr: 64 << 10, Label: "held reply consumer", Input: h.reader.input, MaxInput: 64,
 		})
 	}()
 	t.Cleanup(func() {
 		stopReader()
-		<-reader.done
+		<-h.reader.done
 		var unstopped *ceph.NativeCommandUnstoppedError
-		if errors.As(reader.err, &unstopped) {
-			restore("held reply consumer", unstopped.Stop)
+		if errors.As(h.reader.err, &unstopped) {
+			h.restore(t, ctx, "held reply consumer", unstopped.Stop)
 		}
 	})
-	ready := heldReplyMark(t, ctx, consumer, "ready", reader)
-	receipt.Client, _ = ready["client"].(string)
-	if size, _ := ready["size"].(float64); receipt.Client == "" || int(size) != len(payload) {
+	ready := heldReplyMark(t, ctx, h.consumer, "ready", h.reader)
+	h.receipt.Client, _ = ready["client"].(string)
+	if size, _ := ready["size"].(float64); h.receipt.Client == "" || int(size) != heldReplySize {
 		t.Fatalf("consumer ready mark %v", ready)
 	}
+}
 
-	// The OSD's network namespace is read through a container that joins it,
-	// so its socket table stays readable while the OSD is frozen.
+// connect finds the one connection between the consumer and osd.
+func (h *heldReply) connect(t *testing.T, ctx context.Context, image string, osd *ceph.OSDContainer) {
+	t.Helper()
 	osdNet, err := testcontainers.Run(ctx, harness.NativeClientImage(t, image),
 		testcontainers.WithEntrypoint("sleep", "infinity"),
 		testcontainers.WithHostConfigModifier(func(hc *container.HostConfig) {
@@ -450,39 +477,46 @@ func testHeldReply(t *testing.T, abandon bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	h.osdNet = osdNet
 
 	// The consumer's container runs nothing else, so the one connection both
 	// tables share is its session with the OSD.
-	osdRows := socketTable(t, ctx, osdNet)
-	pairs := pairSockets(osdRows, socketTable(t, ctx, consumer))
+	osdRows := socketTable(t, ctx, h.osdNet)
+	pairs := pairSockets(osdRows, socketTable(t, ctx, h.consumer))
 	if len(pairs) != 1 {
-		t.Fatalf("want one consumer session with %s, got %+v", receipt.OSD, pairs)
+		t.Fatalf("want one consumer session with %s, got %+v", h.receipt.OSD, pairs)
 	}
-	receipt.Connection = pairs[0]
-	idle, _ := receipt.Connection.find(osdRows)
-	receipt.Idle = heldReplySample{Established: true, TX: idle.TX, RX: idle.RX}
+	h.receipt.Connection = pairs[0]
+	idle, _ := h.receipt.Connection.find(osdRows)
+	h.receipt.Idle = heldReplySample{Established: true, TX: idle.TX, RX: idle.RX}
 	if idle.TX != 0 {
 		t.Fatalf("the idle session already queues %d bytes", idle.TX)
 	}
+}
 
-	osdPause, err := fault.Pause(ctx, cluster, osd)
+// deliver freezes osd and submits the read, which then waits unread at the
+// OSD's end.
+func (h *heldReply) deliver(t *testing.T, ctx context.Context, osd *ceph.OSDContainer) {
+	t.Helper()
+	var err error
+	h.osdPause, err = fault.Pause(ctx, h.cluster, osd)
 	t.Cleanup(func() {
-		if osdPause != nil {
-			restore(receipt.OSD+" pause", osdPause.Resume)
+		if h.osdPause != nil {
+			h.restore(t, ctx, h.receipt.OSD+" pause", h.osdPause.Resume)
 		}
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := reader.input.Write(ctx, []byte("read\n")); err != nil {
+	if err := h.reader.input.Write(ctx, []byte("read\n")); err != nil {
 		t.Fatal(err)
 	}
-	heldReplyMark(t, ctx, consumer, "submitted", reader)
+	heldReplyMark(t, ctx, h.consumer, "submitted", h.reader)
 	// The client logs its own entity as unknown.0 before it learns its global
 	// ID, so the request is the read of the whole object, length size+1.
-	request := fmt.Sprintf(":::%s:head [read 0~%d]", heldReplyObject, len(payload)+1)
+	request := fmt.Sprintf(":::%s:head [read 0~%d]", heldReplyObject, heldReplySize+1)
 	for deadline := time.Now().Add(time.Minute); ; {
-		_, log, _ := harness.SessionExec(ctx, consumer, "cat", heldReplyWorkdir+"/client.log")
+		_, log, _ := harness.SessionExec(ctx, h.consumer, "cat", heldReplyWorkdir+"/client.log")
 		sent, ops := false, []string{}
 		for _, line := range strings.Split(log, "\n") {
 			if strings.Contains(line, "osd_op(") {
@@ -492,13 +526,13 @@ func testHeldReply(t *testing.T, abandon bool) {
 				sent = true
 			}
 		}
-		row, ok := receipt.Connection.findClient(socketTable(t, ctx, consumer))
-		end, osdOK := receipt.Connection.find(socketTable(t, ctx, osdNet))
+		row, ok := h.receipt.Connection.findClient(socketTable(t, ctx, h.consumer))
+		end, osdOK := h.receipt.Connection.find(socketTable(t, ctx, h.osdNet))
 		if !ok || !osdOK {
-			t.Fatalf("the consumer's session with %s closed while the OSD was frozen", receipt.OSD)
+			t.Fatalf("the consumer's session with %s closed while the OSD was frozen", h.receipt.OSD)
 		}
-		if requestDelivered(sent, row, end, receipt.Idle) {
-			receipt.Delivered = heldReplySample{Established: true, TX: end.TX, RX: end.RX}
+		if requestDelivered(sent, row, end, h.receipt.Idle) {
+			h.receipt.Delivered = heldReplySample{Established: true, TX: end.TX, RX: end.RX}
 			break
 		}
 		if time.Now().After(deadline) {
@@ -506,106 +540,123 @@ func testHeldReply(t *testing.T, abandon bool) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
+}
 
-	consumerPause, err := fault.Pause(ctx, cluster, consumer)
+// hold freezes the consumer, thaws the OSD and watches the reply stay in the
+// OSD's send queue while the cluster answers everyone else.
+func (h *heldReply) hold(t *testing.T, ctx context.Context) {
+	t.Helper()
+	var err error
+	h.consumerPause, err = fault.Pause(ctx, h.cluster, h.consumer)
 	t.Cleanup(func() {
-		if consumerPause != nil {
-			restore("consumer pause", consumerPause.Resume)
+		if h.consumerPause != nil {
+			h.restore(t, ctx, "consumer pause", h.consumerPause.Resume)
 		}
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := osdPause.Resume(ctx); err != nil {
+	if err := h.osdPause.Resume(ctx); err != nil {
 		t.Fatal(err)
 	}
-	osdPause = nil
+	h.osdPause = nil
 
 	// The OSD's send queue on that connection must fill and stay full while
 	// the consumer reads nothing.
-	for deadline := time.Now().Add(time.Minute); len(receipt.Held) < heldReplySamples; {
-		row, ok := receipt.Connection.find(socketTable(t, ctx, osdNet))
+	for deadline := time.Now().Add(time.Minute); len(h.receipt.Held) < heldReplySamples; {
+		row, ok := h.receipt.Connection.find(socketTable(t, ctx, h.osdNet))
 		sample := heldReplySample{Established: ok, TX: row.TX, RX: row.RX}
 		switch {
 		case !ok:
-			t.Fatalf("condition not established: the held connection closed: %+v", receipt.Held)
+			t.Fatalf("condition not established: the held connection closed: %+v", h.receipt.Held)
 		case sample.TX >= heldReplyQueued:
-			receipt.Held = append(receipt.Held, sample)
-		case len(receipt.Held) > 0:
-			t.Fatalf("condition not established: the send queue drained to %d bytes after %+v", sample.TX, receipt.Held)
+			h.receipt.Held = append(h.receipt.Held, sample)
+		case len(h.receipt.Held) > 0:
+			t.Fatalf("condition not established: the send queue drained to %d bytes after %+v", sample.TX, h.receipt.Held)
 		case time.Now().After(deadline):
 			t.Fatalf("condition not established: the OSD queued %d bytes for the frozen consumer", sample.TX)
 		}
 		time.Sleep(time.Second)
 	}
-	if _, err := cluster.Ceph(ctx, "status", "--format", "json"); err != nil {
+	if _, err := h.cluster.Ceph(ctx, "status", "--format", "json"); err != nil {
 		t.Fatalf("fixture control while the reply is held: %v", err)
 	}
-	receipt.Control = append(receipt.Control, "ceph status: answered")
-	if version := targetedJSON[map[string]string](t, ctx, cluster, "tell", receipt.OSD, "version")["version"]; version != receipt.Release {
-		t.Fatalf("%s answered version %q while the reply is held", receipt.OSD, version)
+	h.receipt.Control = append(h.receipt.Control, "ceph status: answered")
+	if version := targetedJSON[map[string]string](t, ctx, h.cluster, "tell", h.receipt.OSD, "version")["version"]; version != h.receipt.Release {
+		t.Fatalf("%s answered version %q while the reply is held", h.receipt.OSD, version)
 	}
-	receipt.Control = append(receipt.Control, "tell "+receipt.OSD+" version: answered")
-	if row, ok := receipt.Connection.find(socketTable(t, ctx, osdNet)); !ok || row.TX < heldReplyQueued || reader.finished() {
-		t.Fatalf("the hold ended during the control commands: %+v %t, reader done %t", row, ok, reader.finished())
+	h.receipt.Control = append(h.receipt.Control, "tell "+h.receipt.OSD+" version: answered")
+	if row, ok := h.receipt.Connection.find(socketTable(t, ctx, h.osdNet)); !ok || row.TX < heldReplyQueued || h.reader.finished() {
+		t.Fatalf("the hold ended during the control commands: %+v %t, reader done %t", row, ok, h.reader.finished())
 	}
+}
 
-	if abandon {
-		// A killed process never runs again, so the reply stays undelivered
-		// and its kernel resets the connection.
-		if err := consumer.Terminate(ctx, testcontainers.StopTimeout(0)); err != nil {
-			t.Fatal(err)
-		}
-		restore("consumer pause", consumerPause.Resume)
-		consumerPause = nil
-		started := time.Now()
-		for deadline := started.Add(2 * time.Minute); ; {
-			if _, ok := receipt.Connection.find(socketTable(t, ctx, osdNet)); !ok {
-				break
-			}
-			if time.Now().After(deadline) {
-				t.Fatalf("%s kept the abandoned connection", receipt.OSD)
-			}
-			time.Sleep(500 * time.Millisecond)
-		}
-		receipt.Closed = time.Since(started).Round(100 * time.Millisecond).String()
-		<-reader.done
-		if reader.result.ExitCode == 0 && reader.err == nil {
-			t.Fatalf("the killed consumer reported a result: %.512s", reader.result.Stdout)
-		}
-	} else {
-		if err := consumerPause.Resume(ctx); err != nil {
-			t.Fatal(err)
-		}
-		consumerPause = nil
-		<-reader.done
-		if reader.err != nil || reader.result.ExitCode != 0 || !reader.result.Complete() {
-			t.Fatalf("drained read: exit %d: %v: %.2048s", reader.result.ExitCode, reader.err, reader.result.Stderr)
-		}
-		var drained struct {
-			RC int `json:"rc"`
-			heldReadback
-		}
-		if err := json.Unmarshal([]byte(harness.LastJSONLine(string(reader.result.Stdout))), &drained); err != nil {
-			t.Fatalf("drained read output: %v: %.512s", err, reader.result.Stdout)
-		}
-		if drained.RC != len(payload) || drained.Size != len(payload) || drained.SHA256 != want || drained.Version != receipt.Seeded.Version {
-			t.Fatalf("drained read rc %d, %d bytes %s version %d; want %d bytes %s version %d", drained.RC, drained.Size, drained.SHA256, drained.Version, len(payload), want, receipt.Seeded.Version)
-		}
-		receipt.Drained = &drained.heldReadback
+// drain thaws the consumer, which must then receive the exact bytes.
+func (h *heldReply) drain(t *testing.T, ctx context.Context) {
+	t.Helper()
+	if err := h.consumerPause.Resume(ctx); err != nil {
+		t.Fatal(err)
 	}
+	h.consumerPause = nil
+	<-h.reader.done
+	if h.reader.err != nil || h.reader.result.ExitCode != 0 || !h.reader.result.Complete() {
+		t.Fatalf("drained read: exit %d: %v: %.2048s", h.reader.result.ExitCode, h.reader.err, h.reader.result.Stderr)
+	}
+	var drained struct {
+		RC int `json:"rc"`
+		heldReadback
+	}
+	if err := json.Unmarshal([]byte(harness.LastJSONLine(string(h.reader.result.Stdout))), &drained); err != nil {
+		t.Fatalf("drained read output: %v: %.512s", err, h.reader.result.Stdout)
+	}
+	if drained.RC != heldReplySize || drained.Size != heldReplySize || drained.SHA256 != h.sum || drained.Version != h.receipt.Seeded.Version {
+		t.Fatalf("drained read rc %d, %d bytes %s version %d; want %d bytes %s version %d", drained.RC, drained.Size, drained.SHA256, drained.Version, heldReplySize, h.sum, h.receipt.Seeded.Version)
+	}
+	h.receipt.Drained = &drained.heldReadback
+}
 
-	fresh, err := cluster.RunNativeCommand(ctx, client, ceph.NativeCommand{
+// abandon kills the consumer with the reply still held. The OSD must drop the
+// connection.
+func (h *heldReply) abandon(t *testing.T, ctx context.Context) {
+	t.Helper()
+	// A killed process never runs again, so the reply stays undelivered
+	// and its kernel resets the connection.
+	if err := h.consumer.Terminate(ctx, testcontainers.StopTimeout(0)); err != nil {
+		t.Fatal(err)
+	}
+	h.restore(t, ctx, "consumer pause", h.consumerPause.Resume)
+	h.consumerPause = nil
+	started := time.Now()
+	for deadline := started.Add(2 * time.Minute); ; {
+		if _, ok := h.receipt.Connection.find(socketTable(t, ctx, h.osdNet)); !ok {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s kept the abandoned connection", h.receipt.OSD)
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	h.receipt.Closed = time.Since(started).Round(100 * time.Millisecond).String()
+	<-h.reader.done
+	if h.reader.result.ExitCode == 0 && h.reader.err == nil {
+		t.Fatalf("the killed consumer reported a result: %.512s", h.reader.result.Stdout)
+	}
+}
+
+// verifyFresh reads the object with a fresh client, without rewriting it.
+func (h *heldReply) verifyFresh(t *testing.T, ctx context.Context) {
+	t.Helper()
+	fresh, err := h.cluster.RunNativeCommand(ctx, h.client, ceph.NativeCommand{
 		Argv: []string{"python3", "-c", heldReplyVerifier, heldReplyPool, heldReplyObject}, Timeout: 3 * time.Minute,
 		MaxStdout: 64 << 10, MaxStderr: 64 << 10, Label: "held reply verifier",
 	})
 	if err != nil || fresh.ExitCode != 0 || !fresh.Complete() {
 		t.Fatalf("fresh read: exit %d: %v: %.2048s", fresh.ExitCode, err, fresh.Stderr)
 	}
-	if err := json.Unmarshal([]byte(harness.LastJSONLine(string(fresh.Stdout))), &receipt.Fresh); err != nil {
+	if err := json.Unmarshal([]byte(harness.LastJSONLine(string(fresh.Stdout))), &h.receipt.Fresh); err != nil {
 		t.Fatalf("fresh read output: %v: %.512s", err, fresh.Stdout)
 	}
-	if receipt.Fresh.Size != len(payload) || receipt.Fresh.SHA256 != want || receipt.Fresh.Version != receipt.Seeded.Version {
-		t.Fatalf("fresh read %+v, want %+v", receipt.Fresh, receipt.Seeded)
+	if h.receipt.Fresh.Size != heldReplySize || h.receipt.Fresh.SHA256 != h.sum || h.receipt.Fresh.Version != h.receipt.Seeded.Version {
+		t.Fatalf("fresh read %+v, want %+v", h.receipt.Fresh, h.receipt.Seeded)
 	}
 }

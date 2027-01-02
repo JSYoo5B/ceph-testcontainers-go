@@ -118,23 +118,16 @@ func runCephFSDirectoryAdditionIntent(t *testing.T, host bool) {
 	expected := harness.CephFSObservedFilesystemIdentity(t, ctx, sourceFS, destinationFS)
 	const seed, added, foreign, unapplied = "/daemon-a", "/addition-intent", "/foreign-control", "/unapplied-intent"
 	const script = "/tmp/cephfs-directory-addition-probe.py"
-	probe := strings.Replace(harness.CephFSOriginalProcessProbeScript, "assert directory == '/daemon-a'", "assert directory in ('/daemon-a', '/addition-intent', '/foreign-control', '/unapplied-intent')", 1)
-	probe = strings.Replace(probe, "if phase == 'checkpoint':", `if phase == 'prepare':
-        try:
-            fs.mkdir(root, 0o755)
-        except cephfs.ObjectExists:
-            pass
-        fs.sync_fs()
-    elif phase == 'checkpoint':`, 1)
+	accepted := []string{seed, added, foreign, unapplied}
 	for _, client := range []testcontainers.Container{sourceClient, destinationClient} {
-		if err := client.CopyToContainer(ctx, []byte(probe), script, 0o600); err != nil {
+		if err := client.CopyToContainer(ctx, []byte(harness.CephFSOriginalProcessProbeScript), script, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	checkpoint := func(directory, name string) cephfsmirror.Snapshot {
 		t.Helper()
-		harness.MultiClusterExecOutput(t, ctx, sourceClient, "python3", script, sourceFS.FilesystemName, "checkpoint", directory, name)
-		return harness.CephFSReadSourceSnapshot(t, ctx, sourceClient, sourceFS.FilesystemName, script, directory, name)
+		harness.MultiClusterExecOutput(t, ctx, sourceClient, append([]string{"python3", script, sourceFS.FilesystemName, "checkpoint", directory, name}, accepted...)...)
+		return harness.CephFSReadSourceSnapshot(t, ctx, sourceClient, sourceFS.FilesystemName, script, directory, name, accepted...)
 	}
 	verify := func(directory string, snapshot cephfsmirror.Snapshot, stage string) {
 		t.Helper()
@@ -143,9 +136,9 @@ func runCephFSDirectoryAdditionIntent(t *testing.T, host bool) {
 			if role == "destination" {
 				client, filesystem = destinationClient, destinationFS.FilesystemName
 			}
-			harness.CephFSWaitOriginalProcessBytes(t, ctx, client, filesystem, script, directory, snapshot.Name, role, stage)
+			harness.CephFSWaitOriginalProcessBytes(t, ctx, client, filesystem, script, directory, snapshot.Name, role, stage, accepted...)
 		}
-		if got := harness.CephFSReadSourceSnapshot(t, ctx, sourceClient, sourceFS.FilesystemName, script, directory, snapshot.Name); got != snapshot {
+		if got := harness.CephFSReadSourceSnapshot(t, ctx, sourceClient, sourceFS.FilesystemName, script, directory, snapshot.Name, accepted...); got != snapshot {
 			t.Fatalf("independent source checkpoint changed: before=%+v after=%+v", snapshot, got)
 		}
 	}
@@ -184,7 +177,7 @@ func runCephFSDirectoryAdditionIntent(t *testing.T, host bool) {
 	if err := policy.Capture(ctx); err != nil {
 		t.Fatal(err)
 	}
-	harness.CephFSWaitObservedSnapshot(t, ctx, mirror, sourceClient, script, expected, seed, seedCheckpoint)
+	harness.CephFSWaitObservedSnapshot(t, ctx, mirror, sourceClient, script, expected, seed, seedCheckpoint, accepted...)
 	verify(seed, seedCheckpoint, "initial-seed")
 	for _, daemon := range mirror.Daemons() {
 		if err := daemon.Remove(ctx); err != nil {
@@ -223,7 +216,7 @@ func runCephFSDirectoryAdditionIntent(t *testing.T, host bool) {
 
 	// Prepare the source inode for the later checkpoint. Creating it leaves
 	// the path absent from the native mirror policy.
-	harness.MultiClusterExecOutput(t, ctx, sourceClient, "python3", script, sourceFS.FilesystemName, "prepare", added, "prepare-added-directory")
+	harness.MultiClusterExecOutput(t, ctx, sourceClient, append([]string{"python3", script, sourceFS.FilesystemName, "prepare", added, "prepare-added-directory"}, accepted...)...)
 	if err := harness.CephFSDirectoryAdditionCheckScope(ctx, policy, []string{seed, foreign}); err != nil {
 		t.Fatal("prepared source directory changed absent native registration", err)
 	}
@@ -240,7 +233,7 @@ func runCephFSDirectoryAdditionIntent(t *testing.T, host bool) {
 	cephFSDirectoryAdditionLog(t, "applied-visible-unpublished", status, counter, mirror, policy)
 	cephFSDirectoryAdditionAssertPendingGates(t, ctx, mirror, counter, added, expected.PeerID)
 	backlog := checkpoint(added, "backlog-with-no-owned-daemon")
-	harness.CephFSAssertOriginalProcessSnapshotAbsent(t, ctx, destinationClient, destinationFS.FilesystemName, script, added, backlog.Name, "zero-inventory-add-backlog", 5*time.Second)
+	harness.CephFSAssertOriginalProcessSnapshotAbsent(t, ctx, destinationClient, destinationFS.FilesystemName, script, added, backlog.Name, "zero-inventory-add-backlog", 5*time.Second, accepted...)
 	for i := 0; i < 2; i++ {
 		same, err := mirror.BeginDirectoryAddition(ctx, added)
 		if same != applied || err != nil || counter.addedAttempts.Load() != 1 || counter.addedDispatches.Load() != 1 {
@@ -321,13 +314,13 @@ func runCephFSDirectoryAdditionIntent(t *testing.T, host bool) {
 		t.Fatal("registered zero-inventory intent did not permit ordinary new receiver", err)
 	}
 	owners := harness.CephFSWaitForMirrorDaemonAssignments(t, ctx, source, sourceFS.FilesystemName, expected.PeerID, []string{seed, foreign, outside, added}, 1)
-	backlogStatus := harness.CephFSWaitObservedSnapshot(t, ctx, mirror, sourceClient, script, expected, added, backlog)
+	backlogStatus := harness.CephFSWaitObservedSnapshot(t, ctx, mirror, sourceClient, script, expected, added, backlog, accepted...)
 	if backlogStatus.DaemonName != receiver.DaemonName || backlogStatus.InstanceID != owners[added] {
 		t.Fatal("backlog public replay attributed to another receiver")
 	}
 	verify(added, backlog, "recovered-added-backlog")
 	fresh := checkpoint(added, "fresh-after-typed-addition")
-	harness.CephFSWaitObservedSnapshot(t, ctx, mirror, sourceClient, script, expected, added, fresh)
+	harness.CephFSWaitObservedSnapshot(t, ctx, mirror, sourceClient, script, expected, added, fresh, accepted...)
 	verify(added, fresh, "fresh-added-checkpoint")
 	verify(added, backlog, "frozen-added-backlog")
 	verify(seed, seedCheckpoint, "retained-seed")
@@ -356,7 +349,7 @@ func runCephFSDirectoryAdditionIntent(t *testing.T, host bool) {
 	}
 	harness.CephFSDirectoryAdditionWaitScope(t, ctx, policy, []string{seed, foreign, outside})
 	between := checkpoint(added, "backlog-after-cycle-release")
-	harness.CephFSAssertOriginalProcessSnapshotAbsent(t, ctx, destinationClient, destinationFS.FilesystemName, script, added, between.Name, "strict-cycle-released", 5*time.Second)
+	harness.CephFSAssertOriginalProcessSnapshotAbsent(t, ctx, destinationClient, destinationFS.FilesystemName, script, added, between.Name, "strict-cycle-released", 5*time.Second, accepted...)
 	newAddition, err := mirror.BeginDirectoryAddition(ctx, added)
 	if newAddition == nil || newAddition == applied || counter.addedDispatches.Load() != 2 {
 		t.Fatal("new explicit add reused prior cycle or failed to create new ownership", err)
@@ -377,10 +370,10 @@ func runCephFSDirectoryAdditionIntent(t *testing.T, host bool) {
 	if old, err := applied.Status(ctx); err == nil || old.Registered || counter.commands.Load() != beforeCommands {
 		t.Fatal("old addition acquired the new directory generation")
 	}
-	harness.CephFSWaitObservedSnapshot(t, ctx, mirror, sourceClient, script, expected, added, between)
+	harness.CephFSWaitObservedSnapshot(t, ctx, mirror, sourceClient, script, expected, added, between, accepted...)
 	verify(added, between, "new-cycle-backlog")
 	newCheckpoint := checkpoint(added, "new-cycle-fresh-checkpoint")
-	harness.CephFSWaitObservedSnapshot(t, ctx, mirror, sourceClient, script, expected, added, newCheckpoint)
+	harness.CephFSWaitObservedSnapshot(t, ctx, mirror, sourceClient, script, expected, added, newCheckpoint, accepted...)
 	verify(added, newCheckpoint, "new-cycle-fresh")
 	verify(added, backlog, "frozen-first-cycle-backlog")
 	verify(added, fresh, "frozen-first-cycle-fresh")
@@ -412,7 +405,7 @@ func runCephFSDirectoryAdditionIntent(t *testing.T, host bool) {
 		t.Fatal("unapplied Status resent or adopted intent", err)
 	}
 	cephFSDirectoryAdditionLog(t, "unapplied-absent-unpublished", status, counter, mirror, policy)
-	harness.CephFSAssertOriginalProcessSnapshotAbsent(t, ctx, destinationClient, destinationFS.FilesystemName, script, unapplied, unappliedCheckpoint.Name, "unapplied-native-absence", 3*time.Second)
+	harness.CephFSAssertOriginalProcessSnapshotAbsent(t, ctx, destinationClient, destinationFS.FilesystemName, script, unapplied, unappliedCheckpoint.Name, "unapplied-native-absence", 3*time.Second, accepted...)
 	if same, err := mirror.BeginDirectoryAddition(ctx, unapplied); same != uncertain ||
 		!errors.Is(err, errCephFSDirectoryAdditionUnappliedFault) || counter.unappliedAttempts.Load() != 1 || counter.unappliedDispatches.Load() != 0 {
 		t.Fatal("absent policy caused the uncertain request to be replayed or retired", err)
@@ -427,7 +420,7 @@ func runCephFSDirectoryAdditionIntent(t *testing.T, host bool) {
 	if old, err := newAddition.Status(ctx); err == nil || old.Registered || counter.commands.Load() != beforeCommands {
 		t.Fatal("singleton different-path typed intent did not invalidate prior completed receipt")
 	}
-	harness.CephFSAssertOriginalProcessSnapshotAbsent(t, ctx, destinationClient, destinationFS.FilesystemName, script, unapplied, unappliedCheckpoint.Name, "unapplied-after-retry", 3*time.Second)
+	harness.CephFSAssertOriginalProcessSnapshotAbsent(t, ctx, destinationClient, destinationFS.FilesystemName, script, unapplied, unappliedCheckpoint.Name, "unapplied-after-retry", 3*time.Second, accepted...)
 	verify(seed, seedCheckpoint, "final-seed-unchanged")
 	verify(foreign, foreignCheckpoint, "final-foreign-unchanged")
 	if err := harness.CephFSDirectoryAdditionCheckScope(ctx, policy, []string{seed, foreign, outside, added}); err != nil || customizers.Load() != 2 || counter.appliedLosses.Load() != 1 || counter.unappliedFaults.Load() != 1 || counter.removeLosses.Load() != 1 {

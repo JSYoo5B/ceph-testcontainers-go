@@ -14,32 +14,23 @@ import (
 
 var errCPUEngineState = errors.New("cpu engine state is not usable")
 
-// cpuEngineChecks disables one conversion rule per negative control.
-type cpuEngineChecks struct {
-	// lenient turns missing inspection fields into empty values instead of
-	// refusing them.
-	lenient bool
-}
-
 // cpuEngineStateFromInspect copies the fence fields out of an inspection. A
 // missing state block, ID or start time is a refusal: it must not decode into
 // an empty state that could later compare equal to another empty state.
-func cpuEngineStateFromInspect(c container.InspectResponse, checks cpuEngineChecks) (cpuEngineState, error) {
-	if c.State == nil && !checks.lenient {
+func cpuEngineStateFromInspect(c container.InspectResponse) (cpuEngineState, error) {
+	if c.State == nil {
 		return cpuEngineState{}, fmt.Errorf("%w: inspection has no state", errCPUEngineState)
 	}
-	var s cpuEngineState
-	s.ID = c.ID
-	s.RestartCount = c.RestartCount
-	if c.State != nil {
-		s.StartedAt = c.State.StartedAt
-		s.PID = c.State.Pid
-		s.Running = c.State.Running
-		s.Paused = c.State.Paused
-		s.Restarting = c.State.Restarting
-	}
-	if !checks.lenient && (s.ID == "" || s.StartedAt == "") {
+	if c.ID == "" || c.State.StartedAt == "" {
 		return cpuEngineState{}, fmt.Errorf("%w: inspection lacks identity", errCPUEngineState)
 	}
-	return s, nil
+	return cpuEngineState{
+		ID:           c.ID,
+		StartedAt:    c.State.StartedAt,
+		PID:          c.State.Pid,
+		Running:      c.State.Running,
+		Paused:       c.State.Paused,
+		Restarting:   c.State.Restarting,
+		RestartCount: c.RestartCount,
+	}, nil
 }

@@ -19,9 +19,10 @@ import (
 
 // Read the expected checkpoint from the source native client. Destination snap
 // IDs and mirror-reported last_synced_snap cannot supply this independent value.
-func CephFSReadSourceSnapshot(t *testing.T, ctx context.Context, client testcontainers.Container, filesystem, script, directory, name string) cephfsmirror.Snapshot {
+// Only CephFSOriginalProcessProbeScript takes the accepted directories.
+func CephFSReadSourceSnapshot(t *testing.T, ctx context.Context, client testcontainers.Container, filesystem, script, directory, name string, accepted ...string) cephfsmirror.Snapshot {
 	t.Helper()
-	raw := MultiClusterExecOutput(t, ctx, client, "python3", script, filesystem, "snapshot-checkpoint", directory, name)
+	raw := MultiClusterExecOutput(t, ctx, client, append([]string{"python3", script, filesystem, "snapshot-checkpoint", directory, name}, accepted...)...)
 	var checkpoint cephfsmirror.Snapshot
 	if err := json.Unmarshal(raw, &checkpoint); err != nil || checkpoint.ID == 0 || checkpoint.ID > ^uint64(0)-2 || checkpoint.Name != name {
 		t.Fatalf("invalid independent CephFS source snapshot %s/.snap/%s: data=%s error=%v", directory, name, raw, err)
@@ -60,7 +61,9 @@ func CephFSAssertObservedIdentity(t *testing.T, status, expected cephfsmirror.Di
 	}
 }
 
-func CephFSWaitObservedSnapshot(t *testing.T, ctx context.Context, mirror *cephfsmirror.Container, sourceClient testcontainers.Container, script string, expected cephfsmirror.DirectoryStatus, directory string, checkpoint cephfsmirror.Snapshot) cephfsmirror.DirectoryStatus {
+// CephFSWaitObservedSnapshot waits until the mirror reports checkpoint. It
+// passes accepted to CephFSReadSourceSnapshot.
+func CephFSWaitObservedSnapshot(t *testing.T, ctx context.Context, mirror *cephfsmirror.Container, sourceClient testcontainers.Container, script string, expected cephfsmirror.DirectoryStatus, directory string, checkpoint cephfsmirror.Snapshot, accepted ...string) cephfsmirror.DirectoryStatus {
 	t.Helper()
 	waitCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
@@ -74,7 +77,7 @@ func CephFSWaitObservedSnapshot(t *testing.T, ctx context.Context, mirror *cephf
 		t.Fatalf("wait exact source CephFS snapshot %s/.snap/%s id=%d: status=%+v error=%v", directory, checkpoint.Name, checkpoint.ID, status, err)
 	}
 	CephFSAssertObservedIdentity(t, status, expected, directory)
-	current := CephFSReadSourceSnapshot(t, waitCtx, sourceClient, expected.SourceFilesystem, script, directory, checkpoint.Name)
+	current := CephFSReadSourceSnapshot(t, waitCtx, sourceClient, expected.SourceFilesystem, script, directory, checkpoint.Name, accepted...)
 	if current != checkpoint {
 		t.Fatalf("source CephFS snapshot was recreated during observation: before=%+v after=%+v", checkpoint, current)
 	}

@@ -3,6 +3,7 @@ package harness
 import (
 	"context"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -234,14 +235,16 @@ func CephFSDirectoryKeys(ctx context.Context, source *ceph.Container, filesystem
 	return json.Marshal(paths)
 }
 
-func CephFSWaitOriginalProcessBytes(t *testing.T, ctx context.Context, client testcontainers.Container, filesystem, script, directory, snapshot, role, stage string) {
+// CephFSWaitOriginalProcessBytes waits until client reads the expected bytes of
+// the snapshot. It passes accepted to CephFSOriginalProcessProbeScript.
+func CephFSWaitOriginalProcessBytes(t *testing.T, ctx context.Context, client testcontainers.Container, filesystem, script, directory, snapshot, role, stage string, accepted ...string) {
 	t.Helper()
 	waitCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
 	var last error
 	for {
 		var data []byte
-		if data, last = CephFSOriginalProcessExec(waitCtx, client, "python3", script, filesystem, "verify", directory, snapshot); last == nil {
+		if data, last = CephFSOriginalProcessExec(waitCtx, client, append([]string{"python3", script, filesystem, "verify", directory, snapshot}, accepted...)...); last == nil {
 			CephFSLogOriginalProcessBytes(t, data, filesystem, directory, snapshot, role, stage)
 			return
 		}
@@ -287,13 +290,13 @@ func CephFSLogOriginalProcessBytes(t *testing.T, data []byte, filesystem, direct
 	t.Logf("CEPHFS_ORIGINAL_PROCESS_BYTES %s", log)
 }
 
-func CephFSAssertOriginalProcessSnapshotAbsent(t *testing.T, ctx context.Context, client testcontainers.Container, filesystem, script, directory, snapshot, stage string, duration time.Duration) {
+func CephFSAssertOriginalProcessSnapshotAbsent(t *testing.T, ctx context.Context, client testcontainers.Container, filesystem, script, directory, snapshot, stage string, duration time.Duration, accepted ...string) {
 	t.Helper()
 	started := time.Now()
 	deadline := started.Add(duration)
 	checks := 0
 	for {
-		data := MultiClusterExecOutput(t, ctx, client, "python3", script, filesystem, "absent", directory, snapshot)
+		data := MultiClusterExecOutput(t, ctx, client, append([]string{"python3", script, filesystem, "absent", directory, snapshot}, accepted...)...)
 		var proof struct {
 			Snapshot string `json:"snapshot"`
 			Absent   bool   `json:"absent"`
@@ -328,59 +331,14 @@ func CephFSAssertOriginalProcessSnapshotAbsent(t *testing.T, ctx context.Context
 	}
 }
 
-const CephFSOriginalProcessProbeScript = `import cephfs
-import hashlib
-import json
-import os
-import sys
-
-filesystem, phase, directory, snapshot = sys.argv[1:]
-assert directory == '/daemon-a'
-assert snapshot and snapshot not in ('.', '..') and '/' not in snapshot and '\x00' not in snapshot
-fs = cephfs.LibCephFS(conffile='/etc/ceph/ceph.conf', auth_id='admin')
-fs.conf_set('client_mount_timeout', '30')
-fs.mount(filesystem_name=filesystem.encode())
-root = directory.encode()
-path = root + b'/.snap/' + snapshot.encode()
-expected = (snapshot + ':' + directory + ':').encode() * 1024 + bytes(range(256))
-try:
-    if phase == 'checkpoint':
-        try:
-            fs.mkdir(root, 0o755)
-        except cephfs.ObjectExists:
-            pass
-        fd = fs.open(root + b'/payload', os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o640)
-        try:
-            assert fs.write(fd, expected, 0) == len(expected)
-            fs.fsync(fd, False)
-        finally:
-            fs.close(fd)
-        fs.sync_fs()
-        fs.mkdir(path, 0o755)
-    elif phase == 'snapshot-checkpoint':
-        info = fs.snap_info(path)
-        assert type(info['id']) is int and 1 <= info['id'] <= 18446744073709551613
-        print(json.dumps({'id': info['id'], 'name': snapshot}, sort_keys=True))
-    elif phase == 'verify':
-        fd = fs.open(path + b'/payload', os.O_RDONLY)
-        try:
-            actual = fs.read(fd, 0, len(expected) + 1)
-            assert actual == expected, 'original snapshot bytes changed'
-            print(json.dumps({'snapshot': snapshot, 'bytes': len(actual), 'sha256': hashlib.sha256(actual).hexdigest()}, sort_keys=True))
-        finally:
-            fs.close(fd)
-    elif phase == 'absent':
-        try:
-            fs.stat(path)
-        except cephfs.ObjectNotFound:
-            print(json.dumps({'snapshot': snapshot, 'absent': True}, sort_keys=True))
-        else:
-            raise AssertionError('removed authority copied a new snapshot')
-    else:
-        raise AssertionError('unknown phase')
-finally:
-    fs.shutdown()
-`
+// CephFSOriginalProcessProbeScript writes and reads one checkpoint of a
+// mirrored directory. Its arguments are the filesystem, the phase (prepare,
+// checkpoint, snapshot-checkpoint, verify or absent), the directory, the
+// snapshot and then every directory that the calling test may touch. It refuses
+// any other directory.
+//
+//go:embed scripts/cephfs_original_process.py
+var CephFSOriginalProcessProbeScript string
 
 func (p CephFSOriginalProcessPolicy) checkIdentity(ctx context.Context, wantPeer bool) error {
 	var sourcePeers map[string]json.RawMessage

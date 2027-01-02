@@ -61,14 +61,6 @@ func (s cpuEngineState) Check(gen containerGeneration, pid int) error {
 	return nil
 }
 
-// cpuBindChecks disables one fence rule per negative control.
-type cpuBindChecks struct {
-	skipProcessStart bool
-	skipCgroupPath   bool
-	skipIdentity     bool
-	skipPostFence    bool
-}
-
 type cpuWitnessTarget struct {
 	Generation   containerGeneration
 	PID          int
@@ -77,7 +69,6 @@ type cpuWitnessTarget struct {
 	roots    cpuFSRoots
 	group    string // never included in a receipt
 	identity os.FileInfo
-	checks   cpuBindChecks
 
 	// betweenFences runs after the first fence and the reads of a fenced
 	// witness, before the closing fence. Tests use it to change the tree
@@ -126,7 +117,7 @@ func cpuProcessStart(roots cpuFSRoots, pid int) (string, error) {
 }
 
 // bindCPUWitnessTarget freezes the identity of one running generation.
-func bindCPUWitnessTarget(roots cpuFSRoots, gen containerGeneration, state cpuEngineState, checks cpuBindChecks) (*cpuWitnessTarget, error) {
+func bindCPUWitnessTarget(roots cpuFSRoots, gen containerGeneration, state cpuEngineState) (*cpuWitnessTarget, error) {
 	if !gen.Valid() {
 		return nil, fmt.Errorf("%w: %v", errCPUBinding, errCPUWitnessGeneration)
 	}
@@ -145,7 +136,7 @@ func bindCPUWitnessTarget(roots cpuFSRoots, gen containerGeneration, state cpuEn
 	if err != nil || !info.IsDir() {
 		return nil, fmt.Errorf("%w: cgroup directory identity unavailable", errCPUBinding)
 	}
-	return &cpuWitnessTarget{Generation: gen, PID: state.PID, ProcessStart: start, roots: roots, group: group, identity: info, checks: checks}, nil
+	return &cpuWitnessTarget{Generation: gen, PID: state.PID, ProcessStart: start, roots: roots, group: group, identity: info}, nil
 }
 
 // fence compares a fresh engine state and the local tree with the frozen one.
@@ -153,29 +144,23 @@ func (t *cpuWitnessTarget) fence(state cpuEngineState) error {
 	if err := state.Check(t.Generation, t.PID); err != nil {
 		return err
 	}
-	if !t.checks.skipProcessStart {
-		start, err := cpuProcessStart(t.roots, t.PID)
-		if err != nil {
-			return err
-		}
-		if start != t.ProcessStart {
-			return fmt.Errorf("%w: process start changed", errCPUBinding)
-		}
+	start, err := cpuProcessStart(t.roots, t.PID)
+	if err != nil {
+		return err
 	}
-	if !t.checks.skipCgroupPath {
-		group, err := resolveCPUGroup(t.roots, t.PID, t.Generation.ID)
-		if err != nil {
-			return err
-		}
-		if group != t.group {
-			return fmt.Errorf("%w: process moved to another cgroup", errCPUBinding)
-		}
+	if start != t.ProcessStart {
+		return fmt.Errorf("%w: process start changed", errCPUBinding)
 	}
-	if !t.checks.skipIdentity {
-		info, err := os.Stat(t.group)
-		if err != nil || !os.SameFile(t.identity, info) {
-			return fmt.Errorf("%w: cgroup directory replaced or removed", errCPUBinding)
-		}
+	group, err := resolveCPUGroup(t.roots, t.PID, t.Generation.ID)
+	if err != nil {
+		return err
+	}
+	if group != t.group {
+		return fmt.Errorf("%w: process moved to another cgroup", errCPUBinding)
+	}
+	info, err := os.Stat(t.group)
+	if err != nil || !os.SameFile(t.identity, info) {
+		return fmt.Errorf("%w: cgroup directory replaced or removed", errCPUBinding)
 	}
 	return nil
 }

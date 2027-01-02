@@ -2,7 +2,6 @@ package integration_test
 
 import (
 	"bytes"
-	"strings"
 	"testing"
 )
 
@@ -59,7 +58,7 @@ func jbDivergentBackup() ([]byte, jbManifest) {
 
 func TestJournalBackupAdmissionEqualEndIsAdmitted(t *testing.T) {
 	file, m := jbEqualBackup()
-	rec := jbAdmit(file, m, jbIntact)
+	rec := jbAdmit(file, m)
 	if rec.Class != jbAdmitted {
 		t.Fatalf("equal ends: class %s (%s), want %s", rec.Class, rec.Reason, jbAdmitted)
 	}
@@ -74,7 +73,7 @@ func TestJournalBackupAdmissionEqualEndIsAdmitted(t *testing.T) {
 func TestJournalBackupAdmissionDivergentEndIsRefusedWithBothEnds(t *testing.T) {
 	file, m := jbDivergentBackup()
 	before := jbSum(file)
-	rec := jbAdmit(file, m, jbIntact)
+	rec := jbAdmit(file, m)
 	if rec.Class != jbOutsideDivergentEnd {
 		t.Fatalf("divergent ends: class %s (%s), want %s", rec.Class, rec.Reason, jbOutsideDivergentEnd)
 	}
@@ -130,7 +129,7 @@ func TestJournalBackupAdmissionUnreadableFieldsAreInconclusive(t *testing.T) {
 				hdr = append(hdr, 0)
 			}
 			copy(file, hdr)
-			rec := jbAdmit(file, jbRehash(file, jbStart), jbIntact)
+			rec := jbAdmit(file, jbRehash(file, jbStart))
 			if rec.Class != jbInconclusive {
 				t.Fatalf("class %s (%s), want %s", rec.Class, rec.Reason, jbInconclusive)
 			}
@@ -163,7 +162,7 @@ func TestJournalBackupAdmissionShortAndCorruptStayTheirOwnClass(t *testing.T) {
 		"short divergent-end backup": {shortDiv, dm},
 	} {
 		t.Run(name, func(t *testing.T) {
-			rec := jbAdmit(c.file, c.m, jbIntact)
+			rec := jbAdmit(c.file, c.m)
 			if rec.Class != jbShortOrCorrupt {
 				t.Fatalf("class %s (%s), want %s", rec.Class, rec.Reason, jbShortOrCorrupt)
 			}
@@ -174,65 +173,49 @@ func TestJournalBackupAdmissionShortAndCorruptStayTheirOwnClass(t *testing.T) {
 func TestJournalBackupAdmissionStripedLayoutIsOutsideLayout(t *testing.T) {
 	file, _ := jbBackup(jbStart, jbPersisted-jbStart, jbPersisted)
 	copy(file, jbHeader(jbStart, jbPersisted-jbStart, jbPersisted, 4096, 2, jbObjSize))
-	rec := jbAdmit(file, jbRehash(file, jbStart), jbIntact)
+	rec := jbAdmit(file, jbRehash(file, jbStart))
 	if rec.Class != jbOutsideLayout {
 		t.Fatalf("class %s (%s), want %s", rec.Class, rec.Reason, jbOutsideLayout)
 	}
 }
 
-// The negative controls run the same checks against a deliberately broken
-// admission and require that the check then fails.
+// Each case breaks one property of a good backup and must be refused for that
+// property, without a change to the saved backup.
 func TestJournalBackupAdmissionNegativeControls(t *testing.T) {
-	t.Run("relaxed equality admits divergent ends", func(t *testing.T) {
-		file, m := jbDivergentBackup()
-		if rec := jbAdmit(file, m, jbRelaxEquality); rec.Class != jbAdmitted {
-			t.Fatalf("broken rule should have admitted the divergent backup, got %s", rec.Class)
-		}
-	})
-	t.Run("divergent filed as corrupt loses the distinct class", func(t *testing.T) {
-		file, m := jbDivergentBackup()
-		if rec := jbAdmit(file, m, jbDivergentIsCorr); rec.Class == jbOutsideDivergentEnd {
-			t.Fatalf("broken rule should not report the divergent class")
-		}
-	})
-	t.Run("missing field decoded as zero is no longer inconclusive", func(t *testing.T) {
-		file, _ := jbEqualBackup()
-		hdr := bytes.Replace(append([]byte(nil), file[:jbHeaderLen]...), []byte("    write_pos 49152 (0xc000)\n"), nil, 1)
-		hdr = append(hdr, make([]byte, jbHeaderLen-len(hdr))...)
-		copy(file, hdr)
-		m := jbRehash(file, jbStart)
-		if rec := jbAdmit(file, m, jbIntact); rec.Class != jbInconclusive {
-			t.Fatalf("intact rule: class %s, want inconclusive", rec.Class)
-		}
-		if rec := jbAdmit(file, m, jbMissingAsZero); rec.Class == jbInconclusive {
-			t.Fatalf("broken rule should have decoded the missing field into a value")
-		}
-	})
-	t.Run("skipped hash admits an altered payload", func(t *testing.T) {
-		file, m := jbEqualBackup()
-		file[jbStart+9] ^= 0xff
-		if rec := jbAdmit(file, m, jbIntact); rec.Class != jbShortOrCorrupt {
-			t.Fatalf("intact rule: class %s", rec.Class)
-		}
-		if rec := jbAdmit(file, m, jbSkipHash); rec.Class != jbAdmitted {
-			t.Fatalf("broken rule should have admitted the altered payload, got %s", rec.Class)
-		}
-	})
-	t.Run("skipped size check admits a short file", func(t *testing.T) {
-		file, m := jbEqualBackup()
-		short := file[:len(file)-1]
-		if rec := jbAdmit(short, m, jbSkipSizeCheck); strings.Contains(rec.Reason, "manifest") {
-			t.Fatalf("broken rule should not report the size mismatch")
-		}
-	})
-	t.Run("rewriting the saved header is observable", func(t *testing.T) {
-		file, m := jbDivergentBackup()
-		before := jbSum(file)
-		jbAdmit(file, m, jbRewriteHeader)
-		if jbSum(file) == before {
-			t.Fatalf("broken rule should have modified the saved backup, so the immutability control can detect it")
-		}
-	})
+	for _, c := range []struct {
+		name   string
+		backup func() ([]byte, jbManifest)
+		class  jbClass
+		reason string
+	}{
+		{"divergent ends", jbDivergentBackup, jbOutsideDivergentEnd, "persisted write_pos 49152, payload end 57344"},
+		{"missing write_pos", func() ([]byte, jbManifest) {
+			file, _ := jbEqualBackup()
+			header := bytes.Replace(file[:jbHeaderLen], []byte("    write_pos 49152 (0xc000)\n"), nil, 1)
+			clear(file[copy(file, header):jbHeaderLen])
+			return file, jbRehash(file, jbStart)
+		}, jbInconclusive, `field "write_pos" missing or not an integer`},
+		{"altered payload", func() ([]byte, jbManifest) {
+			file, m := jbEqualBackup()
+			file[jbStart+9] ^= 0xff
+			return file, m
+		}, jbShortOrCorrupt, "checksum differs from the manifest"},
+		{"short file", func() ([]byte, jbManifest) {
+			file, m := jbEqualBackup()
+			return file[:len(file)-1], m
+		}, jbShortOrCorrupt, "file size 49151, manifest 49152, start+length 49152"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			file, m := c.backup()
+			before := bytes.Clone(file)
+			if rec := jbAdmit(file, m); rec.Class != c.class || rec.Reason != c.reason {
+				t.Errorf("class %s (%s), want %s (%s)", rec.Class, rec.Reason, c.class, c.reason)
+			}
+			if !bytes.Equal(file, before) {
+				t.Error("admission modified the saved backup")
+			}
+		})
+	}
 }
 
 func TestJournalBackupAdmissionKeepsTruncationNegativeControl(t *testing.T) {
@@ -243,10 +226,10 @@ func TestJournalBackupAdmissionKeepsTruncationNegativeControl(t *testing.T) {
 	file, m := jbDivergentBackup()
 	truncated := append([]byte(nil), file[:jbPersisted]...)
 	copy(truncated, jbHeader(jbStart, jbPersisted-jbStart, jbPersisted, jbObjSize, 1, jbObjSize))
-	if rec := jbAdmit(truncated, m, jbIntact); rec.Class != jbShortOrCorrupt {
+	if rec := jbAdmit(truncated, m); rec.Class != jbShortOrCorrupt {
 		t.Fatalf("a truncated divergent backup must stay short-or-corrupt against its manifest, got %s", rec.Class)
 	}
-	if rec := jbAdmit(truncated, jbRehash(truncated, jbStart), jbIntact); rec.Class != jbAdmitted {
+	if rec := jbAdmit(truncated, jbRehash(truncated, jbStart)); rec.Class != jbAdmitted {
 		t.Fatalf("control: a self-consistent truncated file passes the local rules (%s); only the pre-damage manifest refuses it", rec.Class)
 	}
 }
