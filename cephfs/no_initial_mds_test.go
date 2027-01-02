@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/fsbase"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/fstest"
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/mdsmap"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
@@ -410,6 +411,38 @@ func TestNoInitialMDSFirstScaleCountsPreservePermission(t *testing.T) {
 	before = n.mutationCount()
 	if err := fs.ScaleMDS(t.Context(), 1, 0); err == nil || n.mutationCount() != before || fs.Container != nil {
 		t.Fatalf("uncertain first auth attempt silently retried: %v", err)
+	}
+}
+
+// The first scale of a cold filesystem names the part that changed since its
+// record was made, before it reads anything from the cluster.
+func TestNoInitialMDSScaleNamesTheChangedPart(t *testing.T) {
+	for _, test := range []struct {
+		part, want string
+		change     func(*Filesystem)
+	}{
+		{"attempted", "the first MDS start of this cold filesystem was already attempted", func(fs *Filesystem) { fs.mds.coldMDS.attempted = true }},
+		{"registry", "cold filesystem registry entry changed, or its name was edited", func(fs *Filesystem) { delete(filesystems(fs.base().Cluster()).byName, "cold-target") }},
+		{"name", "cold filesystem registry entry changed, or its name was edited", func(fs *Filesystem) { fs.FilesystemName = "other" }},
+		{"record", "cold filesystem record differs from its native identity", func(fs *Filesystem) { fs.base().ReplaceNative(&fsbase.NativeIdentity{}) }},
+		{"roster", "cold filesystem roster already has an MDS", func(fs *Filesystem) { fs.mds.roster.daemons = []*MDS{{}} }},
+	} {
+		t.Run(test.part, func(t *testing.T) {
+			fs, n := coldMDSTestConstruct(t, false)
+			test.change(fs)
+			before := len(n.calls)
+			if err := fs.ScaleMDS(t.Context(), 1, 0); !errors.Is(err, ceph.ErrInvalidRequest) || err.Error() != test.want || len(n.calls) != before {
+				t.Fatalf("cold filesystem with a changed %s: %v", test.part, err)
+			}
+			assertCephFSContextAdmissionReleased(t, fs.base().Cluster())
+		})
+	}
+	// ScaleMDS takes the cold path only without an embedded container, so the
+	// check that finds one is called directly.
+	fs, _ := coldMDSTestConstruct(t, false)
+	fs.Container = &mdsScaleFixtureContainer{id: "foreign"}
+	if _, err := fs.fleet().unstartedColdMDS(t.Context()); !errors.Is(err, ceph.ErrInvalidRequest) || err.Error() != "cold filesystem already has an embedded MDS container" {
+		t.Fatalf("cold filesystem with a container: %v", err)
 	}
 }
 

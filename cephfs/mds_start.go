@@ -34,8 +34,9 @@ func (f mdsFleet) startMDSWithService(ctx context.Context, start mdsStarter) err
 
 // mdsStartAdmission is what the admission phase of startMDSWithAdmission hands
 // to the later phases: the reserved daemon name, the customizers read under the
-// cluster mutex, whether this start consumed cold permission, and the control
-// container selected for the auth command (cold and replacement starts only).
+// cluster mutex, whether this is the first start of a cold filesystem, and the
+// control container selected for the auth command (cold and replacement starts
+// only).
 type mdsStartAdmission struct {
 	id      string
 	opts    []testcontainers.ContainerCustomizer
@@ -93,16 +94,16 @@ func (f mdsFleet) daemonOptions(id string, keyring []byte) []testcontainers.Cont
 // admitMDSStart is the admission phase: it takes the topology mutex, checks that
 // the cluster is open and this handle is the registered filesystem, reads the
 // next name and the customizers, runs the cold-start ownership and control
-// checks and consumes cold permission, runs the replacement admission hook, and
-// reserves the name index. The mutex is released on every return, before any
-// auth command.
+// checks and records the one attempt of a cold start (see cephFSColdMDS), runs
+// the replacement admission hook, and reserves the name index. The mutex is
+// released on every return, before any auth command.
 func (f mdsFleet) admitMDSStart(ctx context.Context, admit func(context.Context, string) (testcontainers.Container, error)) (*mdsStartAdmission, error) {
 	c := f.core.Cluster()
 	if err := servicehook.LockTopology(ctx, c); err != nil {
 		return nil, err
 	}
+	defer servicehook.Unlock(c)
 	if !f.core.Registered() {
-		servicehook.Unlock(c)
 		return nil, servicehook.Invalid(errors.New("cephfs cluster is terminated or filesystem ownership changed"))
 	}
 	id := f.mds.roster.nextID(f.core.Name())
@@ -111,21 +112,17 @@ func (f mdsFleet) admitMDSStart(ctx context.Context, admit func(context.Context,
 	var control testcontainers.Container
 	if cold {
 		if f.core.Native() != f.mds.coldMDS.identity || *f.first != nil || f.mds.roster.count() != 0 || f.mds.roster.issued() != 0 {
-			servicehook.Unlock(c)
 			return nil, servicehook.Invalid(errors.New("original cold MDS ownership changed before startup"))
 		}
 		var err error
 		control, err = c.ControlContainer(ctx)
 		if err != nil || control == nil {
-			servicehook.Unlock(c)
 			return nil, clusterutil.OperationError(ctx, "select initial MDS auth control", err)
 		}
 		if err := f.checkColdSelectedControl(ctx, control); err != nil {
-			servicehook.Unlock(c)
 			return nil, err
 		}
 		if err := ctx.Err(); err != nil {
-			servicehook.Unlock(c)
 			return nil, err
 		}
 		// All owner/control admission has succeeded. The next call attempts
@@ -136,12 +133,10 @@ func (f mdsFleet) admitMDSStart(ctx context.Context, admit func(context.Context,
 		var err error
 		control, err = admit(ctx, id)
 		if err != nil || control == nil {
-			servicehook.Unlock(c)
 			return nil, clusterutil.OperationError(ctx, "admit replacement MDS startup", err)
 		}
 	}
 	f.mds.roster.reserveIndex()
-	servicehook.Unlock(c)
 	return &mdsStartAdmission{id: id, opts: opts, cold: cold, control: control}, nil
 }
 
