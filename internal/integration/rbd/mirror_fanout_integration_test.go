@@ -11,7 +11,6 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	rbdmirror "github.com/JSYoo5B/ceph-testcontainers-go/rbd/mirror"
-	"github.com/testcontainers/testcontainers-go"
 )
 
 // TestMultiClusterRBDSnapshotFanout composes A -> B and A -> C links. Each
@@ -22,10 +21,9 @@ func TestMultiClusterRBDSnapshotFanout(t *testing.T) {
 	testgate.Docker(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 18*time.Minute)
 	defer cancel()
-	a, b, aClient, bClient := harness.NewMultiClusterPair(t, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)))
-	c, cClient := rbdFanoutThirdCluster(t, ctx, a, b, aClient, bClient)
-	clusters := []*ceph.Container{a, b, c}
-	clients := []testcontainers.Container{aClient, bClient, cClient}
+	clusters, clients := harness.NewIndependentClusters(t, t.Context(), 3, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)))
+	a, b, c := clusters[0], clusters[1], clusters[2]
+	aClient, bClient, cClient := clients[0], clients[1], clients[2]
 	var fsids [3]string
 	const pool = "tc-rbd-fanout"
 	const name = "volume"

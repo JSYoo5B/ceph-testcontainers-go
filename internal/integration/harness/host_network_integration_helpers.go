@@ -5,9 +5,8 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"fmt"
 	"net/http"
-	"strings"
+	"slices"
 	"testing"
 	"time"
 
@@ -17,37 +16,9 @@ import (
 
 func HostNetworkRunPair(t *testing.T, ctx context.Context, image string, imageOpts []testcontainers.ContainerCustomizer) []*ceph.Container {
 	t.Helper()
-	type result struct {
-		index   int
-		cluster *ceph.Container
-		err     error
-	}
-	results := make(chan result, 2)
-	for i := range 2 {
-		go func() {
-			opts := append([]testcontainers.ContainerCustomizer(nil), imageOpts...)
-			opts = append(opts, ceph.WithHostNetwork(), ceph.WithNetworkConfig(ceph.NetworkConfig{}.WithHostAddress("127.0.0.1")),
-				ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(2)), ceph.WithStartupTimeout(5*time.Minute))
-			cluster, err := ceph.Run(ctx, image, opts...)
-			results <- result{index: i, cluster: cluster, err: err}
-		}()
-	}
-	clusters := make([]*ceph.Container, 2)
-	var failures []string
-	for range 2 {
-		r := <-results
-		clusters[r.index] = r.cluster
-		if r.cluster != nil {
-			HostNetworkCleanupCluster(t, r.cluster)
-		}
-		if r.err != nil {
-			failures = append(failures, fmt.Sprintf("cluster %d: %v", r.index, r.err))
-		}
-	}
-	if len(failures) != 0 {
-		t.Fatalf("concurrent host network bootstrap failed: %s", strings.Join(failures, "; "))
-	}
-	return clusters
+	return StartClusters(t, ctx, image, 2, append(slices.Clone(imageOpts), ceph.WithHostNetwork(),
+		ceph.WithNetworkConfig(ceph.NetworkConfig{}.WithHostAddress("127.0.0.1")),
+		ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(2)), ceph.WithStartupTimeout(5*time.Minute))...)
 }
 
 func HostNetworkS3RequestInput(ctx context.Context, gateway S3HTTPClient, method, path string, payload []byte) ([]byte, error) {
