@@ -68,32 +68,23 @@ out), and mark it in again.
 
 ## Freeze an OSD so clients hit their own timeouts
 
-`fault.Pause` freezes every process of a container as `docker pause` does.
-Sockets stay open, so peers see silence instead of a closed connection.
-Holding `nodown` keeps the frozen OSD up, so clients keep sending to it.
+A frozen OSD keeps its sockets open, so its peers see silence instead of a closed
+connection. Holding `nodown` keeps it up, so clients keep sending to it.
+
+1. Choose the role of the OSD to freeze. A frozen primary reports nothing itself.
+   A primary that waits for a frozen replica reports `SLOW_OPS`. Read the roles with
+   `ceph osd map` or set the primary with
+   [`Pool.OverridePGPrimary`](#aim-a-fault-at-the-osd-that-serves-a-pg).
+2. Hold `nodown` and pause the OSD as in
+   [Freezing a container](../guides/fault-injection.md#freezing-a-container). That
+   section also explains what happens without `nodown`, and the timeouts of each kind
+   of daemon. Register `hold.Restore` and `pause.Resume` with `restoreOnCleanup`.
+3. Let the SUT write to `app` with `rados_osd_op_timeout` set in its client. Check
+   that its operations fail with ETIMEDOUT (errno 110) after that time.
+4. Check that the cluster noticed the same condition, then end it:
 
 ```go
-hold, err := override.SetOSDFlag(ctx, cluster, ceph.OSDFlagNoDown, true)
-restoreOnCleanup(t, "nodown", hold.Restore)
-if err != nil {
-	t.Fatal(err)
-}
-osds, err := cluster.OSDs(ctx)
-if err != nil {
-	t.Fatal(err)
-}
-pause, err := fault.Pause(ctx, cluster, osds[1])
-if pause != nil {
-	restoreOnCleanup(t, "paused OSD", pause.Resume) // also when err is not nil
-}
-if err != nil {
-	t.Fatal(err)
-}
-// ... the SUT writes to "app" with rados_osd_op_timeout set in its client.
-// Its operations fail with ETIMEDOUT (errno 110), and a primary that waits for
-// the frozen replica reports SLOW_OPS after osd_op_complaint_time (30 s).
-// A frozen primary reports nothing itself: pick the role of the frozen OSD
-// with "ceph osd map" or Pool.OverridePGPrimary.
+// pause is the handle of step 2. osd_op_complaint_time is 30 seconds by default.
 if err := waitForHealthCheck(ctx, cluster, "SLOW_OPS"); err != nil {
 	t.Fatal(err)
 }
@@ -101,16 +92,6 @@ if err := pause.Resume(ctx); err != nil {
 	t.Fatal(err)
 }
 ```
-
-- Without `nodown`, peers report the frozen OSD down after the heartbeat
-  grace (20 s). The MON needs `mon_osd_min_down_reporters` (2) reporters, so in
-  a two-OSD cluster set it to 1 in section `mon` with `override.SetConfig`.
-- The control container and an already paused container are refused.
-  `Resume` is idempotent and retryable, and `Terminate` resumes what is still
-  paused.
-- A paused MDS stops sending beacons and the MON fails over to a standby; see
-  [Make a daemon drop or delay messages](fault-network.md#make-a-daemon-drop-or-delay-messages)
-  for an MDS that stays active while it ignores clients.
 
 ## Slow an OSD without silencing it
 
