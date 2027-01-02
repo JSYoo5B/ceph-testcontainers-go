@@ -16,6 +16,11 @@ func testCephFSTwoRankMDSUpgrade(t *testing.T, older, newer harness.PairRelease)
 		const token, pinned = "mds-upgrade", "/pinned"
 		cephFSTopologyIO(t, ctx, m.client, m.fs.FilesystemName, token, "seed", 1, "")
 		cephFSWaitForPinnedSubtree(t, ctx, m.cluster, m.fs, pinned, 1)
+		// The seed may create its file before the pin moves the directory. This one
+		// is created while rank 1 is the authority.
+		const rankOneFile = pinned + "/created-under-rank-1"
+		rankOneBytes := []byte("written under rank 1\x00\xff\n")
+		m.peerWrite(t, ctx, m.client, rankOneFile, rankOneBytes)
 
 		if err := m.fs.ScaleMDS(ctx, 1, 0); err != nil {
 			t.Fatal(err)
@@ -44,6 +49,7 @@ func testCephFSTwoRankMDSUpgrade(t *testing.T, older, newer harness.PairRelease)
 			m.checkMDS(t, ctx, daemon, newer)
 		}
 		cephFSWaitForPinnedSubtree(t, ctx, m.cluster, m.fs, pinned, 1)
+		m.peerReads(t, ctx, m.client, rankOneFile, rankOneBytes)
 		cephFSTopologyIO(t, ctx, m.client, m.fs.FilesystemName, token, "after-failure", 1, "")
 		m.clientIO(t, ctx, "after-topology")
 		m.clientIO(t, ctx, "final")
