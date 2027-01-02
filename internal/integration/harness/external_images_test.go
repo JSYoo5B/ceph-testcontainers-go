@@ -39,6 +39,9 @@ func undeclaredImages(t *testing.T, path string, source any) []string {
 	}
 	isImage := map[ast.Expr]bool{}
 	mark := func(name, value ast.Expr) {
+		if field, ok := name.(*ast.SelectorExpr); ok {
+			name = field.Sel
+		}
 		if id, ok := name.(*ast.Ident); ok && strings.Contains(strings.ToLower(id.Name), "image") {
 			isImage[value] = true
 		}
@@ -85,6 +88,13 @@ func undeclaredImages(t *testing.T, path string, source any) []string {
 	return found
 }
 
+// isDeclaration reports whether path, relative to this package, is the
+// declaration or this test, the two files that name images.
+func isDeclaration(path string) bool {
+	path, err := filepath.Rel(filepath.Join("..", "harness"), path)
+	return err == nil && (path == "external_images.go" || path == "external_images_test.go")
+}
+
 func TestExternalImagesAreDeclared(t *testing.T) {
 	t.Parallel()
 	for _, root := range []string{"..", "../../../capture"} {
@@ -92,7 +102,7 @@ func TestExternalImagesAreDeclared(t *testing.T) {
 			if err != nil || entry.IsDir() || !strings.HasSuffix(path, ".go") {
 				return err
 			}
-			if name := entry.Name(); name == "external_images.go" || name == "external_images_test.go" {
+			if isDeclaration(path) {
 				return nil
 			}
 			for _, image := range undeclaredImages(t, path, nil) {
@@ -115,6 +125,8 @@ func TestUndeclaredImagesAreFound(t *testing.T) {
 		`const shell = "debian:trixie"`:                             true,
 		`const toolImage = "ubuntu:noble"`:                          true,
 		`var request = Request{Image: "ubuntu:noble"}`:              true,
+		`func f() { req.Image = "ubuntu:noble" }`:                   true,
+		`func f() { config.request.HelperImage = "ubuntu:noble" }`:  true,
 		`var c, err = testcontainers.Run(ctx, "ubuntu:noble")`:      true,
 		`const helper = "ghcr.io/jsyoo5b/ceph-testcontainers-x:v1"`: true,
 		`const ceph = "quay.io/ceph/ceph:v20.2.6"`:                  false,
@@ -126,6 +138,23 @@ func TestUndeclaredImagesAreFound(t *testing.T) {
 	} {
 		if got := undeclaredImages(t, "x.go", "package x\n"+source); (len(got) == 1) != want {
 			t.Errorf("%s: found %q, want an image: %t", source, got, want)
+		}
+	}
+}
+
+func TestOnlyTheDeclarationNamesImages(t *testing.T) {
+	t.Parallel()
+	for path, want := range map[string]bool{
+		"../harness/external_images.go":               true,
+		"../harness/external_images_test.go":          true,
+		"../external_images.go":                       false,
+		"../rgw/external_images_test.go":              false,
+		"../../../capture/external_images_test.go":    false,
+		"../../../capture/harness/external_images.go": false,
+		"../harness/rgw_kms_integration_helpers.go":   false,
+	} {
+		if got := isDeclaration(filepath.FromSlash(path)); got != want {
+			t.Errorf("%s holds the declaration: %t, want %t", path, got, want)
 		}
 	}
 }
