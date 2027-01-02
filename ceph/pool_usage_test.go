@@ -328,7 +328,8 @@ func TestPoolUsageCancellationAndQueryFailureDoNotPublishPartialSuccess(t *testi
 			}
 		})
 	}
-	for call := 1; call <= 5; call++ {
+	for i, command := range []string{"fsid", "osd pool ls detail", "df detail", "osd pool ls detail", "fsid"} {
+		call := i + 1
 		t.Run("native failure at "+string(rune('0'+call)), func(t *testing.T) {
 			cluster, ctr := newPoolUsageFixture()
 			cause := errors.New("query transport failed")
@@ -339,7 +340,7 @@ func TestPoolUsageCancellationAndQueryFailureDoNotPublishPartialSuccess(t *testi
 				return nil
 			}
 			err := assertPoolUsageFailure(t, cluster, t.Context(), "")
-			if err == nil || err.Error() != "observe pool usage: native query failed" || len(ctr.Calls) != call-1 {
+			if err == nil || err.Error() != "observe pool usage ("+command+"): native query failed" || len(ctr.Calls) != call-1 {
 				t.Fatalf("native output leaked or observation continued: %v calls=%v", err, ctr.Calls)
 			}
 		})

@@ -65,11 +65,13 @@ type DaemonAddresses struct {
 }
 
 type nativeAddressVector struct {
-	Addrvec *[]struct {
-		Type  *string `json:"type"`
-		Addr  *string `json:"addr"`
-		Nonce *uint32 `json:"nonce"`
-	} `json:"addrvec"`
+	Addrvec *[]nativeAddressEntry `json:"addrvec"`
+}
+
+type nativeAddressEntry struct {
+	Type  *string `json:"type"`
+	Addr  *string `json:"addr"`
+	Nonce *uint32 `json:"nonce"`
 }
 
 func (v nativeAddressVector) entities() ([]EntityAddress, error) {

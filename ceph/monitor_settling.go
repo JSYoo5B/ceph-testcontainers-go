@@ -56,10 +56,11 @@ func (m monitorSettling) view(ctx context.Context) (monitorView, error) {
 	if err != nil {
 		return monitorView{}, fmt.Errorf("read the MON quorum: %w", err)
 	}
-	status, report, err := decodeMonitorQuorumSample(ctx, out)
+	report, err := decodeMonitorQuorumReport(ctx, out)
 	if err != nil {
 		return monitorView{}, fmt.Errorf("read the MON quorum: %w", err)
 	}
+	status := report.sample.status
 	if len(status.MonMap.Mons) == 0 {
 		return monitorView{}, errors.New("read the MON quorum: the monmap has no member")
 	}
@@ -67,7 +68,7 @@ func (m monitorSettling) view(ctx context.Context) (monitorView, error) {
 	for _, member := range report.sample.monmap {
 		addrs[member.Name] = member.Addrs
 	}
-	result := monitorView{election: report.sample.electionEpoch, epoch: report.sample.monMapEpoch}
+	result := monitorView{election: status.ElectionEpoch, epoch: status.MonMapEpoch}
 	for _, member := range status.MonMap.Mons {
 		single := status
 		single.QuorumNames = []string{member.Name}

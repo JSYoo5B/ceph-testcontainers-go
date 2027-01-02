@@ -2,7 +2,6 @@ package ceph
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -153,11 +152,9 @@ func (o *Observer) WatchMonitors(ctx context.Context, cfg WatchConfig) (*Monitor
 
 // monitorSample is one successful read of the quorum status.
 type monitorSample struct {
-	status                     QuorumStatus
-	monMapEpoch, electionEpoch uint64
-	leader                     string
-	monmap                     []DaemonAddress
-	quorum                     []string
+	status QuorumStatus
+	monmap []DaemonAddress // the members with complete addresses, sorted by name
+	quorum []string        // sorted
 }
 
 // monitorQuorumReport is one quorum_status read with the FSID its monmap
@@ -185,14 +182,14 @@ func startMonitorWatch(ctx context.Context, settings watch.Settings, original or
 			return report.sample, []string{report.fsid}, err
 		}),
 		Equal: func(a, b monitorSample) bool {
-			return a.leader == b.leader && slices.Equal(a.quorum, b.quorum) && slices.EqualFunc(a.monmap, b.monmap, sameDaemonAddress)
+			return a.status.Leader == b.status.Leader && slices.Equal(a.quorum, b.quorum) && slices.EqualFunc(a.monmap, b.monmap, sameDaemonAddress)
 		},
 		Event: func(m watch.Meta, s monitorSample, err error) MonitorWatchEvent {
 			e := MonitorWatchEvent{Err: err}
 			e.Sequence, e.Kind, e.Started, e.Finished = watchMeta(m)
 			if err == nil {
 				e.Status = cloneQuorumStatus(s.status)
-				e.MonMapEpoch, e.ElectionEpoch, e.Leader = s.monMapEpoch, s.electionEpoch, s.leader
+				e.MonMapEpoch, e.ElectionEpoch, e.Leader = s.status.MonMapEpoch, s.status.ElectionEpoch, s.status.Leader
 				e.Members, e.Quorum = cloneDaemonAddresses(s.monmap), slices.Clone(s.quorum)
 				e.Payload = &e.Status
 			}
@@ -243,64 +240,41 @@ func (c *Container) queryMonitorQuorumReport(ctx context.Context) (monitorQuorum
 	if err != nil {
 		return monitorQuorumReport{}, fmt.Errorf("select monitor quorum control: %w", err)
 	}
-	data, err := monitorQuorumCommand(ctx, control, monitorQuorumProcessTimeout)
+	data, err := monitorQuorumCommand(ctx, control)
 	if err != nil {
 		return monitorQuorumReport{}, err
 	}
-	_, report, err := decodeMonitorQuorumSample(ctx, data)
-	return report, err
+	return decodeMonitorQuorumReport(ctx, data)
 }
 
-// decodeMonitorQuorumSample decodes one quorum_status output through the
-// validating decoder, decodeMonitorQuorum, and then the fields it does not
-// carry. The quorum watch and the MON settling barrier read quorum_status
-// through it.
-func decodeMonitorQuorumSample(ctx context.Context, data []byte) (QuorumStatus, monitorQuorumReport, error) {
-	status, err := decodeMonitorQuorum(ctx, data)
+// decodeMonitorQuorumReport decodes one quorum_status output for the quorum
+// watch and the MON settling barrier. Unlike decodeMonitorQuorum it refuses a
+// reply without the epochs, the leader, the FSID or a complete address vector
+// of every member.
+func decodeMonitorQuorumReport(ctx context.Context, data []byte) (monitorQuorumReport, error) {
+	native, err := decodeNativeQuorumStatus(data)
 	if err != nil {
-		return QuorumStatus{}, monitorQuorumReport{}, err
+		return monitorQuorumReport{}, err
 	}
-	report, err := decodeMonitorQuorumReport(data, status)
-	if err != nil {
-		return QuorumStatus{}, monitorQuorumReport{}, err
+	if err := ctx.Err(); err != nil {
+		return monitorQuorumReport{}, err
 	}
-	return status, report, nil
-}
-
-// decodeMonitorQuorumReport decodes the fields of a validated quorum_status
-// output that QuorumStatus does not carry: the epochs, the leader and the
-// complete address vectors. Every field must be present.
-func decodeMonitorQuorumReport(data []byte, status QuorumStatus) (monitorQuorumReport, error) {
-	var native struct {
-		ElectionEpoch *uint64 `json:"election_epoch"`
-		Leader        *string `json:"quorum_leader_name"`
-		MonMap        struct {
-			Epoch *uint64 `json:"epoch"`
-			Mons  []struct {
-				Name        string              `json:"name"`
-				PublicAddrs nativeAddressVector `json:"public_addrs"`
-			} `json:"mons"`
-		} `json:"monmap"`
-	}
-	if err := json.Unmarshal(data, &native); err != nil || native.ElectionEpoch == nil || native.Leader == nil || native.MonMap.Epoch == nil || status.MonMap.FSID == "" {
+	if native.ElectionEpoch == nil || native.Leader == nil || native.MonMap.Epoch == nil || native.MonMap.FSID == "" {
 		return monitorQuorumReport{}, errors.New("invalid native monitor quorum schema: missing epoch, leader or FSID")
 	}
+	status := native.status()
 	quorum := slices.Sorted(slices.Values(status.QuorumNames))
-	if *native.Leader != "" && !slices.Contains(quorum, *native.Leader) {
+	if status.Leader != "" && !slices.Contains(quorum, status.Leader) {
 		return monitorQuorumReport{}, errors.New("invalid native monitor quorum leader")
 	}
-	monmap := make([]DaemonAddress, 0, len(native.MonMap.Mons))
-	for _, mon := range native.MonMap.Mons {
+	monmap := make([]DaemonAddress, 0, len(status.MonMap.Mons))
+	for _, mon := range *native.MonMap.Mons {
 		addrs, err := mon.PublicAddrs.entities()
 		if err != nil {
-			return monitorQuorumReport{}, fmt.Errorf("decode monmap member %s: %w", mon.Name, err)
+			return monitorQuorumReport{}, fmt.Errorf("decode monmap member %s: %w", *mon.Name, err)
 		}
-		monmap = append(monmap, DaemonAddress{Name: mon.Name, Addrs: addrs})
+		monmap = append(monmap, DaemonAddress{Name: *mon.Name, Addrs: addrs})
 	}
 	slices.SortFunc(monmap, func(a, b DaemonAddress) int { return strings.Compare(a.Name, b.Name) })
-	return monitorQuorumReport{fsid: status.MonMap.FSID, sample: monitorSample{
-		status:      status,
-		monMapEpoch: *native.MonMap.Epoch, electionEpoch: *native.ElectionEpoch, leader: *native.Leader,
-		monmap: monmap, quorum: quorum,
-	}}, nil
+	return monitorQuorumReport{fsid: status.MonMap.FSID, sample: monitorSample{status: status, monmap: monmap, quorum: quorum}}, nil
 }

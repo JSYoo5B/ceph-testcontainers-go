@@ -318,7 +318,7 @@ func (c *Container) healthDetails(ctx context.Context) (HealthSnapshot, error) {
 	if err := session.checkFSID(ctx); err != nil {
 		return HealthSnapshot{}, err
 	}
-	data, err := session.query(ctx, "health", "detail", "--format", "json")
+	data, err := session.query(ctx, "health detail", "--format", "json")
 	if err != nil {
 		return HealthSnapshot{}, err
 	}

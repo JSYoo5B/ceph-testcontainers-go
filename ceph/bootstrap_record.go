@@ -16,7 +16,8 @@ import (
 // group.
 //
 // mu is a leaf below Container.mu:
-// newOSDLaunchRecipe, currentMonitorBootstrapAddresses, refreshMonitorConfigAfterRemoval
+// newOSDLaunchRecipe, currentMonitorBootstrapAddresses, refreshMonitorConfigAfterRemoval,
+// publishMonitorTemplate
 // and the snapshot readers take it while the topology lock is held, and
 // evidenceInventory, the health and pool readers and ClusterIdentity take it
 // without it. No method of the type takes another lock or calls into Container,

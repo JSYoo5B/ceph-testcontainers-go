@@ -51,11 +51,11 @@ func (p *Pool) ObjectPlacement(ctx context.Context, namespace, object string) (O
 	}
 	var result ObjectPlacement
 	bracket, err := p.observePlacement(ctx, c, "object placement", func(session observationSession, pool PoolState) error {
-		args := []string{"osd", "map", pool.Name, object}
+		args := []string{pool.Name, object}
 		if namespace != "" {
 			args = append(args, namespace)
 		}
-		data, err := session.query(ctx, append(args, "--format", "json")...)
+		data, err := session.query(ctx, "osd map", append(args, "--format", "json")...)
 		if err != nil {
 			return err
 		}

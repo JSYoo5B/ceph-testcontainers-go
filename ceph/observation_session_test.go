@@ -3,8 +3,12 @@ package ceph
 import (
 	"context"
 	"errors"
+	"io"
 	"strings"
 	"testing"
+
+	"github.com/testcontainers/testcontainers-go"
+	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
 
 const observationSessionForeignFSID = "1d2e3f40-5a6b-4c7d-8e9f-a0b1c2d3e4f5"
@@ -79,5 +83,81 @@ func TestObservationsOmitNativeOutputFromQueryErrors(t *testing.T) {
 		if err == nil || strings.Contains(err.Error(), secret) || !strings.HasSuffix(err.Error(), ": native query failed") {
 			t.Fatalf("%s query error = %v", name, err)
 		}
+	}
+}
+
+// failingObservationControl answers the identity reads of the pool PG fixture
+// and fails the native command that starts with fail.
+type failingObservationControl struct {
+	testcontainers.Container
+	fail, reason string
+}
+
+func (ctr *failingObservationControl) Exec(_ context.Context, args []string, _ ...tcexec.ProcessOption) (int, io.Reader, error) {
+	command := strings.Join(args[3:], " ")
+	switch {
+	case strings.HasPrefix(command, ctr.fail):
+		return 7, healthDetailsFixtureChannelStream(2, ctr.reason), nil
+	case command == "fsid":
+		return 0, healthDetailsFixtureStream(poolPGFixtureFSID + "\n"), nil
+	case command == "osd dump --format json":
+		return 0, healthDetailsFixtureStream(poolPGFixtureMap(poolPGFixturePool, 20)), nil
+	}
+	return 0, nil, errors.New("unexpected observation command")
+}
+
+// Every subject names its failed command and the exit code, without the
+// arguments or the native reason, and keeps the native error's kind.
+func TestObservationQueryErrorsNameTheCommandAndExitCode(t *testing.T) {
+	const reason = "private-native-reason"
+	for _, tc := range []struct {
+		subject, command string
+		read             func(context.Context, *Container) error
+	}{
+		{"CRUSH hierarchy", "osd crush dump", func(ctx context.Context, c *Container) error {
+			_, err := (&Observer{target: c}).CRUSHHierarchy(ctx)
+			return err
+		}},
+		{"full ratios", "osd dump", func(ctx context.Context, c *Container) error {
+			_, err := (&Observer{target: c}).FullRatios(ctx)
+			return err
+		}},
+		{"object placement", "osd map", func(ctx context.Context, c *Container) error {
+			_, err := poolHandle(t, ctx, c, "fixture").ObjectPlacement(ctx, "private-namespace", "private-object")
+			return err
+		}},
+		{"Ceph health", "health detail", func(ctx context.Context, c *Container) error {
+			_, err := (&Observer{target: c}).HealthDetails(ctx)
+			return err
+		}},
+		{"OSD capacity", "osd dump", func(ctx context.Context, c *Container) error {
+			_, err := osdHandle(t, ctx, c, 0).Capacity(ctx)
+			return err
+		}},
+		{"pool usage", "osd pool ls detail", func(ctx context.Context, c *Container) error {
+			_, err := poolHandle(t, ctx, c, "fixture").Usage(ctx)
+			return err
+		}},
+		{"pool PGs", "pg ls-by-pool", func(ctx context.Context, c *Container) error {
+			_, err := poolHandle(t, ctx, c, "fixture").PGs(ctx)
+			return err
+		}},
+		{"individual noout", "osd dump", func(ctx context.Context, c *Container) error {
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			_, _, _, err := overrideHooks{}.IndividualNoOut(ctx, c, 0)
+			return err
+		}},
+	} {
+		t.Run(tc.subject, func(t *testing.T) {
+			c, _ := newPoolPGFixture()
+			c.Container = &failingObservationControl{fail: tc.command, reason: reason}
+			c.fleet.osdHandles.register(0, &OSDContainer{Container: newMonitorConfigArchive("osd-0", ""), ID: 0})
+			err := tc.read(t.Context(), c)
+			var failure *NativeFailure
+			if err == nil || err.Error() != "observe "+tc.subject+" ("+tc.command+") exit 7: native query failed" || !errors.As(err, &failure) || failure.ExitCode != 7 {
+				t.Fatalf("query error = %v", err)
+			}
+		})
 	}
 }

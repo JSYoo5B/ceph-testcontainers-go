@@ -98,7 +98,7 @@ func monWatchMembers(names ...string) []DaemonAddress {
 
 func newMonWatchSource() *monWatchSource {
 	return &monWatchSource{original: daemonWatchFSID, fsid: daemonWatchFSID, sample: monitorSample{
-		monMapEpoch: 3, electionEpoch: 8, leader: "a", monmap: monWatchMembers("a", "b", "c"), quorum: []string{"a", "b", "c"},
+		status: QuorumStatus{MonMapEpoch: 3, ElectionEpoch: 8, Leader: "a"}, monmap: monWatchMembers("a", "b", "c"), quorum: []string{"a", "b", "c"},
 	}}
 }
 
@@ -145,7 +145,7 @@ func (s *monWatchSource) update(change func(*monWatchSource)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	change(s)
-	s.sample.electionEpoch++
+	s.sample.status.ElectionEpoch++
 }
 
 func (s *monWatchSource) readCount() int {
@@ -197,7 +197,7 @@ func TestMonitorWatchUnchangedStateProducesNoEvent(t *testing.T) {
 	daemonWatchNext(t, w)
 	source.awaitReads(t, 5)
 	// Epochs alone are not compared fields.
-	source.update(func(s *monWatchSource) { s.sample.monMapEpoch++ })
+	source.update(func(s *monWatchSource) { s.sample.status.MonMapEpoch++ })
 	source.awaitReads(t, 5)
 	if n := len(w.Events()); n != 0 {
 		t.Fatalf("%d events for an unchanged quorum", n)
@@ -217,10 +217,10 @@ func TestMonitorWatchReportsQuorumMembershipAndLeaderChangesInOrder(t *testing.T
 		// c stops: it stays a member and leaves the quorum.
 		func(s *monWatchSource) { s.sample.quorum = []string{"a", "b"} },
 		// A new election makes b the leader.
-		func(s *monWatchSource) { s.sample.leader = "b" },
+		func(s *monWatchSource) { s.sample.status.Leader = "b" },
 		// d joins, c is removed.
 		func(s *monWatchSource) {
-			s.sample.monMapEpoch += 2
+			s.sample.status.MonMapEpoch += 2
 			s.sample.monmap = monWatchMembers("a", "b", "d")
 			s.sample.quorum = []string{"a", "b", "d"}
 		},
@@ -524,11 +524,11 @@ func TestDecodeMonitorQuorumReport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	report, err := decodeMonitorQuorumReport(data, status)
+	report, err := decodeMonitorQuorumReport(t.Context(), data)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := monitorSample{monMapEpoch: 4, electionEpoch: 14, leader: "b", quorum: []string{"b", "c"}, monmap: []DaemonAddress{
+	want := monitorSample{status: status, quorum: []string{"b", "c"}, monmap: []DaemonAddress{
 		{Name: "a", Addrs: []EntityAddress{{Type: "v2", Addr: "172.20.0.2:3300"}}},
 		{Name: "b", Addrs: []EntityAddress{{Type: "v2", Addr: "172.20.0.3:3300"}}},
 		{Name: "c", Addrs: []EntityAddress{{Type: "v2", Addr: "172.20.0.4:3300"}, {Type: "v1", Addr: "172.20.0.4:6789"}}},
@@ -536,7 +536,6 @@ func TestDecodeMonitorQuorumReport(t *testing.T) {
 	if status.MonMapEpoch != 4 || status.ElectionEpoch != 14 || status.Leader != "b" {
 		t.Fatalf("status epochs and leader = %d, %d, %q", status.MonMapEpoch, status.ElectionEpoch, status.Leader)
 	}
-	want.status = status
 	if report.fsid != daemonWatchFSID || !reflect.DeepEqual(report.sample, want) {
 		t.Fatalf("report = %+v", report)
 	}
@@ -548,17 +547,20 @@ func TestDecodeMonitorQuorumReport(t *testing.T) {
 		},
 		"no monmap epoch": func(s string) string { return strings.Replace(s, `"epoch":4,`, "", 1) },
 		"no FSID":         func(s string) string { return strings.Replace(s, `"fsid":"`+daemonWatchFSID+`",`, "", 1) },
+		"malformed nonce": func(s string) string {
+			return strings.Replace(s, `"addr":"172.20.0.2:3300","nonce":0`, `"addr":"172.20.0.2:3300","nonce":"x"`, 1)
+		},
 		"address without a nonce": func(s string) string {
 			return strings.Replace(s, `"addr":"172.20.0.2:3300","nonce":0`, `"addr":"172.20.0.2:3300"`, 1)
 		},
 	} {
 		edited := []byte(edit(string(data)))
-		status, err := decodeMonitorQuorum(t.Context(), edited)
-		if err == nil {
-			_, err = decodeMonitorQuorumReport(edited, status)
-		}
-		if err == nil {
+		if _, err := decodeMonitorQuorumReport(t.Context(), edited); err == nil {
 			t.Errorf("%s: decoded", name)
+		}
+		// A QuorumStatus read does not need the field.
+		if got, err := decodeMonitorQuorum(t.Context(), edited); err != nil || len(got.MonMap.Mons) != 3 {
+			t.Errorf("%s: QuorumStatus = %+v, %v", name, got, err)
 		}
 	}
 }

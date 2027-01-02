@@ -59,31 +59,22 @@ func (c *Container) originalFSID(ctx context.Context) (string, error) {
 	return identity.fsid, nil
 }
 
-// query runs one Ceph CLI read in the captured control container.
-func (s observationSession) query(ctx context.Context, args ...string) ([]byte, error) {
+// query runs one Ceph CLI read in the captured control container. The fixed
+// command words, such as "osd dump", are separate from args because an error
+// names the command and its exit code, but neither an argument nor the
+// native reason.
+func (s observationSession) query(ctx context.Context, command string, args ...string) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	data, err := controlCLI(ctx, s.control, args...)
+	data, err := controlCLI(ctx, s.control, append(strings.Fields(command), args...)...)
 	if err != nil || ctx.Err() != nil {
-		subject := s.subject
-		if subject == "pool PGs" && len(args) > 0 {
-			// Use only fixed command names. Neither the pool argument nor
-			// the native reason belongs in an observation error.
-			switch args[0] {
-			case "fsid":
-				subject += " (fsid)"
-			case "osd":
-				subject += " (osd dump)"
-			case "pg":
-				subject += " (pg ls-by-pool)"
-			}
-			var failure *NativeFailure
-			if errors.As(err, &failure) {
-				subject += fmt.Sprintf(" exit %d", failure.ExitCode)
-			}
+		failed := fmt.Sprintf("observe %s (%s)", s.subject, command)
+		var failure *NativeFailure
+		if errors.As(err, &failure) {
+			failed += fmt.Sprintf(" exit %d", failure.ExitCode)
 		}
-		return nil, clientOperationError(ctx, "observe "+subject+": native query failed", err)
+		return nil, clientOperationError(ctx, failed+": native query failed", err)
 	}
 	return data, nil
 }

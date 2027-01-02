@@ -228,6 +228,7 @@ var osdRegistryCallers = map[string]stateCaller{
 	"IndividualNoOut":                  {"hook", []string{"get"}},
 	"Owns":                             {"hook", nil},
 	"refreshMonitorConfigAfterRemoval": {"holds", nil},
+	"distributeMonitorHost":            {"holds", nil},
 	"retireMonitor":                    {"holds", nil},
 	"finishMonitorRejoin":              {"holds", nil},
 	"refreshMonitorConfig":             {"holds", nil},

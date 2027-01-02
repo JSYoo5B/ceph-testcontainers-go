@@ -306,6 +306,8 @@ var memberRosterCallers = map[string]stateCaller{
 	"finishMonitorRejoin":              {"holds", nil},
 	"refreshMonitorConfig":             {"holds", nil},
 	"refreshMonitorConfigAfterRemoval": {"holds", nil},
+	"awaitMonitorBootstrap":            {"holds", nil},
+	"distributeMonitorHost":            {"holds", nil},
 	"ownsNativeTarget":                 {"holds", []string{"eachManager", "eachMonitor", "eachService", "initialManager"}},
 	"CheckZoneCrash":                   {"hook", nil},
 	"ZoneTargets":                      {"hook", nil},

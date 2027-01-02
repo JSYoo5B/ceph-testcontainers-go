@@ -43,7 +43,7 @@ func (session fullRatiosSession) Read(ctx context.Context) (FullRatioSnapshot, e
 	if err := session.checkFSID(ctx); err != nil {
 		return FullRatioSnapshot{}, err
 	}
-	data, err := session.query(ctx, "osd", "dump", "--format", "json")
+	data, err := session.query(ctx, "osd dump", "--format", "json")
 	if err != nil {
 		return FullRatioSnapshot{}, err
 	}

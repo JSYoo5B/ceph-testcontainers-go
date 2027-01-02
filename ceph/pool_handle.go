@@ -277,7 +277,7 @@ func (p *Pool) observeUsage(ctx context.Context, c *Container) (PoolUsageSnapsho
 		return PoolUsageSnapshot{}, err
 	}
 	readID := func() (int64, error) {
-		data, err := session.query(ctx, "osd", "pool", "ls", "detail", "--format", "json")
+		data, err := session.query(ctx, "osd pool ls detail", "--format", "json")
 		if err != nil {
 			return 0, err
 		}
@@ -294,7 +294,7 @@ func (p *Pool) observeUsage(ctx context.Context, c *Container) (PoolUsageSnapsho
 	if err := handle.matchLocked(name, id); err != nil {
 		return PoolUsageSnapshot{}, err
 	}
-	data, err := session.query(ctx, "df", "detail", "--format", "json")
+	data, err := session.query(ctx, "df detail", "--format", "json")
 	if err != nil {
 		return PoolUsageSnapshot{}, err
 	}
@@ -348,7 +348,7 @@ func (p *Pool) observePGs(ctx context.Context, c *Container) (PoolPGSnapshot, er
 	var ready bool
 	var pgs []PGState
 	bracket, err := p.observePlacement(ctx, c, "pool PGs", func(session observationSession, pool PoolState) error {
-		data, err := session.query(ctx, "pg", "ls-by-pool", pool.Name, "--format", "json")
+		data, err := session.query(ctx, "pg ls-by-pool", pool.Name, "--format", "json")
 		if err != nil {
 			return err
 		}
@@ -400,7 +400,7 @@ func (p *Pool) observePlacement(ctx context.Context, c *Container, subject strin
 		return placementBracket{}, err
 	}
 	readPool := func() (PoolState, uint32, error) {
-		data, err := session.query(ctx, "osd", "dump", "--format", "json")
+		data, err := session.query(ctx, "osd dump", "--format", "json")
 		if err != nil {
 			return PoolState{}, 0, err
 		}
