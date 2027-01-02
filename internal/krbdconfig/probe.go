@@ -21,28 +21,48 @@ func Registered(kind string, exit int, stdout []byte) (bool, error) {
 // FormatterMissing distinguishes a negative lookup from a failed exec.
 const FormatterMissing = 42
 
-// FormatterTools describes the executables required for a fresh filesystem.
-func FormatterTools(kind, mode string) string {
-	if mode != "" {
-		return "fs-format with the mode " + mode
+// formatterTools lists the executables that format kind. In a fault mode,
+// fs-format also stages an XFS volume and checks its target and sector size.
+func formatterTools(kind, mode string) []string {
+	switch {
+	case kind == "xfs" && mode != "":
+		return []string{"fs-format", "mkfs.xfs", "xfs_db", "blockdev", "stat", "cmp", "mktemp", "dd"}
+	case kind == "xfs":
+		return []string{"mkfs.xfs", "dd"}
+	case mode != "":
+		return []string{"fs-format", "mkfs." + kind}
 	}
-	if kind == "xfs" {
-		return "mkfs.xfs and GNU dd"
-	}
-	return "mkfs." + kind
+	return []string{"mkfs." + kind}
 }
 
-// FormatterProbe looks up the tool for a package-selected filesystem.
-// It runs in a shell without access to the mapping.
-// A fault mode needs fs-format, whose help lists the modes of its contract.
-func FormatterProbe(kind, mode string) string {
+// FormatterTools describes what a fresh filesystem requires of its formatter.
+func FormatterTools(kind, mode string) string {
+	tools := strings.Replace(strings.Join(formatterTools(kind, mode), ", "), ", dd", " and GNU dd", 1)
 	if mode != "" {
-		return "command -v fs-format && fs-format --help | grep -qw -e '" + mode + "' || exit 42"
+		tools += ", with the fs-format mode " + mode
+	}
+	return tools
+}
+
+// FormatterProbe looks up the tools for a package-selected filesystem, and
+// the fault mode in the help of fs-format, which lists the modes of its
+// contract. It runs in a shell without access to the mapping.
+func FormatterProbe(kind, mode string) string {
+	var checks []string
+	for _, tool := range formatterTools(kind, mode) {
+		checks = append(checks, "command -v "+tool)
 	}
 	if kind == "xfs" {
-		return "command -v mkfs.xfs && command -v dd && dd if=/dev/null of=/dev/null bs=1M conv=sparse || exit 42"
+		conv := "sparse"
+		if mode != "" {
+			conv = "sparse,notrunc,fsync"
+		}
+		checks = append(checks, "dd if=/dev/null of=/dev/null bs=1M conv="+conv)
 	}
-	return "command -v mkfs." + kind + " || exit 42"
+	if mode != "" {
+		checks = append(checks, "fs-format --help | grep -qw -e '"+mode+"'")
+	}
+	return strings.Join(checks, " && ") + " || exit 42"
 }
 
 // RegistrationProbe also checks that the kernel advertises temporary

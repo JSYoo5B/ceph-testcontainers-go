@@ -114,7 +114,7 @@ func TestFilesystemChecks(t *testing.T) {
 						tool = "mkfs.xfs && command -v dd && dd if=/dev/null of=/dev/null bs=1M conv=sparse"
 					}
 					if f, ok := tc.value.(krbd.Ext4); ok && f.FormatterMode != krbd.FormatterNormal {
-						tool = "fs-format && fs-format --help | grep -qw -e '" + string(f.FormatterMode) + "'"
+						tool = "fs-format && command -v mkfs.ext4 && fs-format --help | grep -qw -e '" + string(f.FormatterMode) + "'"
 					}
 					if !slices.Equal(argv, []string{"sh", "-c", "command -v " + tool + " || exit 42"}) {
 						t.Fatalf("unexpected command: %v", argv)
