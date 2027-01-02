@@ -47,7 +47,7 @@ func (change *ConfigHandle) waitMGRDelivery(ctx context.Context, c *ceph.Contain
 			Section: "mgr." + name, Name: mgrConfigDeliveryOption,
 			Value: fmt.Sprintf("%.6f", value),
 		}
-		handle, err := setConfigLocked(ctx, c, marker)
+		handle, err := configApplication(c, marker).applyLocked(ctx, c)
 		change.state.mgrDelivery = handle
 		if err != nil {
 			return err
@@ -92,7 +92,7 @@ func (change *ConfigHandle) restoreMGRDelivery(ctx context.Context, c *ceph.Cont
 		change.state.mgrProbe = nil
 	}
 	if marker := change.state.mgrDelivery; marker != nil && marker.state.refused == nil {
-		if err := marker.restoreLocked(ctx, c); err != nil {
+		if err := (restoration{configProtocol, c, &marker.state.lifecycle}).restoreLocked(ctx, marker.restorePrior); err != nil {
 			return err
 		}
 	}

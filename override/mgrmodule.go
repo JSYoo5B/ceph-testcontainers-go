@@ -42,8 +42,10 @@ type mgrModuleChange struct {
 	replaced uint64
 }
 
-// mgrModuleNotApplied returns the handle of a call that changed nothing.
-func mgrModuleNotApplied(name string, cause error) (*MGRModuleHandle, error) {
+var mgrModuleProtocol = protocol{kind: overridehook.MGRModule, subject: "MGR module"}
+
+// notAppliedMGRModule returns the handle of a call that changed nothing.
+func notAppliedMGRModule(name string, cause error) (*MGRModuleHandle, error) {
 	return &MGRModuleHandle{name: name, state: &mgrModuleState{lifecycle: lifecycle{refused: cause}}}, cause
 }
 
@@ -99,20 +101,21 @@ func mgrModuleNotApplied(name string, cause error) (*MGRModuleHandle, error) {
 func SetMGRModule(ctx context.Context, c *ceph.Container, name string, enabled bool) (*MGRModuleHandle, error) {
 	const op = "override.SetMGRModule"
 	if c == nil {
-		return mgrModuleNotApplied(name, &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: op, Err: errors.New("the cluster is nil")})
+		return notAppliedMGRModule(name, &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: op, Err: errors.New("the cluster is nil")})
 	}
 
 	if !overridehook.ValidMGRModuleName(name) {
-		return mgrModuleNotApplied(name, errors.New("invalid Ceph manager module name"))
+		return notAppliedMGRModule(name, errors.New("invalid Ceph manager module name"))
 	}
-	return applyOverride(ctx, c, func(err error) (*MGRModuleHandle, error) { return mgrModuleNotApplied(name, err) },
-		func() (*MGRModuleHandle, error) { return setMGRModuleLocked(ctx, c, name, enabled) })
+	return mgrModuleApplication(c, name, enabled).apply(ctx, c)
 }
 
-// setMGRModuleLocked runs the apply with the cluster mutex held.
-func setMGRModuleLocked(ctx context.Context, c *ceph.Container, name string, enabled bool) (*MGRModuleHandle, error) {
-	return applyLocked(ctx, c, protocol{kind: overridehook.MGRModule}, name,
-		func(err error) (*MGRModuleHandle, error) { return mgrModuleNotApplied(name, err) }, func(ctx context.Context, token overridehook.Token) (*MGRModuleHandle, func() error, error) {
+func mgrModuleApplication(c *ceph.Container, name string, enabled bool) application[MGRModuleHandle] {
+	return application[MGRModuleHandle]{
+		protocol: mgrModuleProtocol,
+		key:      name,
+		refuse:   func(err error) (*MGRModuleHandle, error) { return notAppliedMGRModule(name, err) },
+		capture: func(ctx context.Context, token overridehook.Token) (*MGRModuleHandle, func() error, error) {
 			modules, activeGID, err := overridehook.MGRModulesSnapshot(ctx, c)
 			if err != nil {
 				return nil, nil, err
@@ -169,7 +172,8 @@ func setMGRModuleLocked(ctx context.Context, c *ceph.Container, name string, ena
 					return readErr
 				})
 			}, nil
-		})
+		},
+	}
 }
 
 // Restore returns only this module to its original membership. Like
@@ -195,63 +199,62 @@ func setMGRModuleLocked(ctx context.Context, c *ceph.Container, name string, ena
 //purpose:construction,condition,lifetime
 func (h *MGRModuleHandle) Restore(ctx context.Context) error {
 	if h == nil {
-		return errors.New("MGR module override is unavailable")
+		return mgrModuleProtocol.unavailable()
 	}
 	var l *lifecycle
 	if h.state != nil {
 		l = &h.state.lifecycle
 	}
-	return l.restore(ctx, h.owner, protocol{kind: overridehook.MGRModule}, "MGR module", h.restoreLocked)
+	return restoration{mgrModuleProtocol, h.owner, l}.restore(ctx, h.restorePrior)
 }
 
-func (h *MGRModuleHandle) restoreLocked(ctx context.Context, c *ceph.Container) error {
-	return h.state.lifecycle.restoreLocked(ctx, c, protocol{kind: overridehook.MGRModule}, "MGR module", func(ctx context.Context) error {
-		module, activeGID, err := h.snapshot(ctx, c)
-		if err != nil {
-			return err
-		}
-		if pending := h.state.pending; pending != nil {
-			if module.Enabled == pending.enabled {
-				// The change landed; the MGR that served this snapshot may be the
-				// one its respawn replaces.
-				if err := overridehook.WaitMGRModuleMembership(ctx, c, h.name, pending.enabled, h.state.alwaysOn, pending.replaced); err != nil {
-					return err
-				}
-				if module, activeGID, err = h.snapshot(ctx, c); err != nil {
-					return err
-				}
+// restorePrior returns the native state to the one before h.
+func (h *MGRModuleHandle) restorePrior(ctx context.Context, c *ceph.Container) error {
+	module, activeGID, err := h.snapshot(ctx, c)
+	if err != nil {
+		return err
+	}
+	if pending := h.state.pending; pending != nil {
+		if module.Enabled == pending.enabled {
+			// The change landed; the MGR that served this snapshot may be the
+			// one its respawn replaces.
+			if err := overridehook.WaitMGRModuleMembership(ctx, c, h.name, pending.enabled, h.state.alwaysOn, pending.replaced); err != nil {
+				return err
 			}
-			h.state.pending = nil
-		}
-		if module.Enabled == h.state.previous {
-			return nil
-		}
-		if module.Enabled != h.state.applied {
-			return overridehook.Invalid(errors.New("MGR module changed outside this override; refusing restoration"))
-		}
-		if h.state.previous {
-			if !module.Available || !module.CanRun {
-				return mgrModuleCannotRun("MGR module cannot be re-enabled with unavailable or cannot-run dependency metadata", module)
-			}
-		} else {
-			if module.AlwaysOn {
-				return errors.New("always-on MGR module cannot be disabled")
-			}
-			if err := overridehook.ProtectMGRModule(ctx, c, h.name); err != nil {
+			if module, activeGID, err = h.snapshot(ctx, c); err != nil {
 				return err
 			}
 		}
-		h.state.pending = &mgrModuleChange{enabled: h.state.previous, replaced: activeGID}
-		if err := h.state.command.Record(overridehook.SetMGRModule(ctx, c, h.name, h.state.previous)); err != nil {
-			return err
-		}
-		if err := overridehook.WaitMGRModuleMembership(ctx, c, h.name, h.state.previous, h.state.alwaysOn, activeGID); err != nil {
-			return err
-		}
 		h.state.pending = nil
-
+	}
+	if module.Enabled == h.state.previous {
 		return nil
-	})
+	}
+	if module.Enabled != h.state.applied {
+		return overridehook.Invalid(errors.New("MGR module changed outside this override; refusing restoration"))
+	}
+	if h.state.previous {
+		if !module.Available || !module.CanRun {
+			return mgrModuleCannotRun("MGR module cannot be re-enabled with unavailable or cannot-run dependency metadata", module)
+		}
+	} else {
+		if module.AlwaysOn {
+			return errors.New("always-on MGR module cannot be disabled")
+		}
+		if err := overridehook.ProtectMGRModule(ctx, c, h.name); err != nil {
+			return err
+		}
+	}
+	h.state.pending = &mgrModuleChange{enabled: h.state.previous, replaced: activeGID}
+	if err := h.state.command.Record(overridehook.SetMGRModule(ctx, c, h.name, h.state.previous)); err != nil {
+		return err
+	}
+	if err := overridehook.WaitMGRModuleMembership(ctx, c, h.name, h.state.previous, h.state.alwaysOn, activeGID); err != nil {
+		return err
+	}
+	h.state.pending = nil
+
+	return nil
 }
 
 // snapshot reads the module and the active MGR gid, refusing a module whose

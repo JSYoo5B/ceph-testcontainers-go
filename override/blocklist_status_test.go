@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/overridehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 )
 
@@ -119,7 +118,7 @@ func TestBlocklistStatusFailedReadsEstablishNothing(t *testing.T) {
 
 	testhelper.TestSetClosed(c, true)
 	commands := native.commands
-	wantUnknown(t, t.Context(), handle, overridehook.Terminated(), "")
+	wantUnknown(t, t.Context(), handle, terminatedError(t, c), "")
 	if native.commands != commands {
 		t.Fatal("a terminated cluster was read")
 	}

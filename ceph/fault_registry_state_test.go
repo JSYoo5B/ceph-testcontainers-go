@@ -273,11 +273,11 @@ func TestDebugLevelRegistryStaysALeafBehindItsOwnLock(t *testing.T) {
 	}
 }
 
-// TestSettleHooksReportTheClusterClosedFlagWhateverTheTokenState pins the
-// behavior that moved out of the registry: both Settle hooks report
+// TestSettleHookReportsTheClusterClosedFlagWhateverTheTokenState pins the
+// behavior that moved out of the registry: the Settle hook of faults reports
 // Container.closed after a live settle, a handle-less settle and a stale
-// token alike, and never error for a token that a cluster issued.
-func TestSettleHooksReportTheClusterClosedFlagWhateverTheTokenState(t *testing.T) {
+// token alike, and never errors for a token that a cluster issued.
+func TestSettleHookReportsTheClusterClosedFlagWhateverTheTokenState(t *testing.T) {
 	for _, closed := range []bool{false, true} {
 		for _, tc := range []struct {
 			name            string
@@ -297,14 +297,6 @@ func TestSettleHooksReportTheClusterClosedFlagWhateverTheTokenState(t *testing.T
 			}
 			if got, err := (faultHooks{}).Settle(c, token, "", handle, nil, nil); err != nil || got != closed {
 				t.Fatalf("faultHooks.Settle %s closed=%v: %v %v", tc.name, closed, got, err)
-			}
-			c = &Container{closed: closed}
-			token, _, _ = c.faults.reserve(context.Background(), faultBlocklist, "k")
-			if tc.stale {
-				c.faults.release(token)
-			}
-			if got, err := (overrideHooks{}).Settle(c, token, handle); err != nil || got != closed {
-				t.Fatalf("overrideHooks.Settle %s closed=%v: %v %v", tc.name, closed, got, err)
 			}
 		}
 	}

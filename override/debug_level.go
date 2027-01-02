@@ -129,22 +129,22 @@ func (h *DebugLevelHandle) Receipt() DebugLevelReceipt {
 func SetDebugLevel(ctx context.Context, c *ceph.Container, setting DebugLevelSetting) (*DebugLevelHandle, error) {
 	const op = "override.SetDebugLevel"
 	if c == nil {
-		return debugNotApplied(setting, &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: op, Err: errors.New("the cluster is nil")})
+		return notAppliedDebugLevel(setting, &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Op: op, Err: errors.New("the cluster is nil")})
 	}
 
 	if err := ctx.Err(); err != nil {
-		return debugNotApplied(setting, err)
+		return notAppliedDebugLevel(setting, err)
 	}
 	setting, owned, err := normalizeDebugLevelSetting(setting)
 	if err != nil {
-		return debugNotApplied(setting, err)
+		return notAppliedDebugLevel(setting, err)
 	}
 	bound := overridehook.StartupTimeout(c)
 	ctx, cancel := context.WithTimeout(ctx, bound)
 	defer cancel()
 	target, err := overridehook.OpenDebugTarget(ctx, c, setting.Daemon)
 	if err != nil {
-		return debugNotApplied(setting, err)
+		return notAppliedDebugLevel(setting, err)
 	}
 	return openDebugLevel(ctx, overridehook.DebugWindowRegistry(c), target, setting, owned, bound, time.Now)
 }
@@ -230,9 +230,9 @@ type debugLevelState struct {
 	terminal error
 }
 
-// debugNotApplied returns the handle of a call that was refused before a window
+// notAppliedDebugLevel returns the handle of a call that was refused before a window
 // was opened. Nothing was applied, so no registry slot is held.
-func debugNotApplied(setting DebugLevelSetting, cause error) (*DebugLevelHandle, error) {
+func notAppliedDebugLevel(setting DebugLevelSetting, cause error) (*DebugLevelHandle, error) {
 	s := &debugLevelState{setting: setting, now: time.Now,
 		receipt: DebugLevelReceipt{SchemaVersion: 1, Daemon: setting.Daemon, Name: setting.Name, Requested: setting.Level, Transitions: []DebugLevelTransition{}}}
 	return s.refuse(cause)

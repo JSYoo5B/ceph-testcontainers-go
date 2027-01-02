@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/overridehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 )
@@ -518,14 +517,14 @@ func TestMGRModuleRestoreAfterTerminateIsRefusedAndKeepsTheModule(t *testing.T) 
 	testhelper.TestSetClosed(c, true)
 	view.Mutex.Unlock()
 	before := len(ctr.calls)
-	if err := change.Restore(t.Context()); err != overridehook.Terminated() {
+	if err := change.Restore(t.Context()); err != terminatedError(t, c) {
 		t.Fatalf("a restore on a terminated cluster returned %v", err)
 	}
 	if len(ctr.calls) != before || change.state.restored || len(heldMGR(c)) != 1 || !ctr.enabled["mirroring"] {
 		t.Fatal("a restore after Terminate ran a command or forgot the module")
 	}
 	later, err := SetMGRModule(t.Context(), c, "volumes", true)
-	if err != overridehook.Terminated() || !refusedMGR(later) || len(ctr.calls) != before {
+	if err != terminatedError(t, c) || !refusedMGR(later) || len(ctr.calls) != before {
 		t.Fatalf("a set on a terminated cluster: %v", err)
 	}
 }

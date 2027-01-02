@@ -35,9 +35,6 @@ func TestRegistryThroughHooks(t *testing.T) {
 	if got := overridehook.StartupTimeout(c); got != 3*time.Second {
 		t.Fatalf("startup timeout %v", got)
 	}
-	if overridehook.Terminated() == nil || !errors.Is(overridehook.Terminated(), ceph.ErrInvalidRequest) {
-		t.Fatal("the terminated error is missing or unclassified")
-	}
 	cause := errors.New("cause")
 	if err := overridehook.Invalid(cause); !errors.Is(err, ceph.ErrInvalidRequest) || !errors.Is(err, cause) || err.Error() != cause.Error() {
 		t.Fatalf("Invalid changed the text or lost the class: %v", err)
@@ -63,18 +60,14 @@ func TestRegistryThroughHooks(t *testing.T) {
 		if _, err := overridehook.Reserve(ctx, c, overridehook.Blocklist, "192.0.2.7:0/1"); err == nil {
 			t.Error("a reserved key was reserved twice")
 		}
-		if closed, err := overridehook.Settle(c, token, held); err != nil || closed {
-			t.Errorf("settle: closed=%v err=%v", closed, err)
-		}
+		overridehook.Settle(c, token, held)
 		if _, err := overridehook.Reserve(ctx, c, overridehook.Blocklist, "192.0.2.7:0/1"); err == nil {
 			t.Error("a held key was reserved twice")
 		}
 		if _, err := overridehook.Reserve(ctx, c, overridehook.Kind("Other"), "x"); !errors.Is(err, ceph.ErrInvalidRequest) {
 			t.Errorf("an unknown kind was reserved: %v", err)
 		}
-		if _, err := overridehook.Settle(c, overridehook.Token{}, held); err == nil {
-			t.Error("a zero token settled")
-		}
+		overridehook.Settle(c, overridehook.Token{}, held)
 		if got := testhelper.TestHeld(c, overridehook.Blocklist); got["192.0.2.7:0/1"] != held || len(got) != 1 {
 			t.Errorf("the held handle is %v", got)
 		}
@@ -87,9 +80,7 @@ func TestRegistryThroughHooks(t *testing.T) {
 		if _, err := overridehook.Reserve(ctx, c, overridehook.OSDFlag, "noout"); err == nil || err.Error() != "restore the existing OSD flag override first" {
 			t.Errorf("a reserved OSD flag was reserved twice: %v", err)
 		}
-		if _, err := overridehook.Settle(c, flagToken, held); err != nil {
-			t.Errorf("settle of an OSD flag: %v", err)
-		}
+		overridehook.Settle(c, flagToken, held)
 		if got := testhelper.TestHeld(c, overridehook.OSDFlag); got["noout"] != held || len(got) != 1 {
 			t.Errorf("the held OSD flag handle is %v", got)
 		}
@@ -113,8 +104,9 @@ func TestRegistryThroughHooks(t *testing.T) {
 		if _, err := overridehook.Reserve(ctx, c, overridehook.MGRModule, "mirroring"); err == nil || err.Error() != "restore the existing MGR module override first" {
 			t.Errorf("a reserved module was reserved twice: %v", err)
 		}
-		if _, err := overridehook.Settle(c, module, nil); err != nil || overridehook.Tracks(c, module) {
-			t.Errorf("a settled reservation without a handle stayed tracked: %v", err)
+		overridehook.Settle(c, module, nil)
+		if overridehook.Tracks(c, module) {
+			t.Error("a settled reservation without a handle stayed tracked")
 		}
 		// Without a control container every native operation fails and none panics.
 		bounded, stop := context.WithTimeout(ctx, 200*time.Millisecond)
@@ -182,7 +174,15 @@ func TestDebugHooks(t *testing.T) {
 		}
 	}
 	closed := testhelper.TestCluster(inertControl{}, testhelper.TestConfig{Closed: true, OSDs: 1})
-	if _, err := overridehook.OpenDebugTarget(ctx, closed, "osd.0"); !errors.Is(err, overridehook.Terminated()) {
+	observer, err := ceph.Observe(closed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, terminated := observer.HealthDetails(ctx)
+	if !errors.Is(terminated, ceph.ErrInvalidRequest) || terminated.Error() != "ceph cluster is terminated" {
+		t.Fatalf("a public call on a terminated cluster: %v", terminated)
+	}
+	if _, err := overridehook.OpenDebugTarget(ctx, closed, "osd.0"); !errors.Is(err, terminated) {
 		t.Errorf("a terminated cluster: %v", err)
 	}
 	// The lock is released again: the cluster mutex can be taken.
@@ -300,15 +300,10 @@ func TestFullRatiosSessionThroughHooks(t *testing.T) {
 		if _, err := overridehook.Reserve(ctx, c, overridehook.FullRatios, ""); err == nil {
 			t.Error("the full ratios kind was reserved twice")
 		}
-		if _, err := overridehook.Settle(c, token, nil); err != nil {
-			return err
-		}
+		overridehook.Settle(c, token, nil)
 		session, err := overridehook.OpenFullRatios(ctx, c)
 		if err != nil {
 			return err
-		}
-		if session.FSID() != sessionFSID {
-			t.Errorf("session identity %q", session.FSID())
 		}
 		if err := session.CheckIdentity(ctx, sessionFSID); err != nil {
 			t.Errorf("the captured identity was refused: %v", err)

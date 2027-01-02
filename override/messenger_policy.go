@@ -90,6 +90,9 @@ func (policy *MessengerPolicyHandle) Restore(ctx context.Context) error {
 	if policy == nil || policy.state == nil {
 		return errors.New("messenger policy override is unavailable")
 	}
+	if policy.state.refused != nil {
+		return nil
+	}
 	var errs []error
 	for _, change := range slices.Backward(policy.state.children) {
 		errs = append(errs, change.Restore(ctx))
