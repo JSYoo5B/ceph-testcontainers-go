@@ -63,13 +63,26 @@ func (t monitorTopology) refreshMonitorConfigAfterRemoval(ctx context.Context, r
 	if err != nil {
 		return err
 	}
+	addresses, err := t.awaitMonitorBootstrap(ctx, removedName, fsid)
+	if err != nil {
+		return err
+	}
+	control, err := t.publishMonitorTemplate(ctx, template, addresses, fsid, t.removedMonitors[removedName] != nil)
+	if err != nil {
+		return err
+	}
+	return t.distributeMonitorHost(ctx, control, addresses, removedName)
+}
+
+// awaitMonitorBootstrap waits for a quorum that confirms the removal of
+// removedName, if one is pending, and returns its bootstrap addresses. The
+// caller holds c.mu. When it fails, no configuration has changed; only the
+// removal's record of the observed monmap epochs can have advanced.
+func (t monitorTopology) awaitMonitorBootstrap(ctx context.Context, removedName, fsid string) (string, error) {
 	var addresses string
 	removal := t.removedMonitors[removedName]
 	last, peers := "unavailable", "unavailable"
-	if err := clusterutil.Poll(ctx, func() (bool, error) {
-		if err := ctx.Err(); err != nil {
-			return false, err
-		}
+	err := clusterutil.Poll(ctx, func() (bool, error) {
 		current, status, err := monitorBootstrapView(ctx, t.conn, fsid)
 		if err != nil {
 			return false, err
@@ -83,44 +96,59 @@ func (t monitorTopology) refreshMonitorConfigAfterRemoval(ctx context.Context, r
 		}
 		addresses = current
 		return true, nil
-	}); err != nil {
-		if removal != nil {
-			return fmt.Errorf("%w (before %s, via %s, CLI %s, refresh %s, survivors %s)", err, removal.before, removal.via, removal.reply, last, peers)
-		}
-		return err
+	})
+	if err != nil && removal != nil {
+		err = fmt.Errorf("%w (before %s, via %s, CLI %s, refresh %s, survivors %s)", err, removal.before, removal.via, removal.reply, last, peers)
 	}
-	template, err = cephconf.ReplaceGlobalMonitorHost(template, addresses)
+	return addresses, err
+}
+
+// publishMonitorTemplate writes addresses into the control container's
+// configuration, reads that file back when readBack is set, and then publishes
+// the template for future clients. It returns the control container. The
+// caller holds c.mu. When it fails, the control container's file can have
+// changed, but the template and every other container are unchanged.
+func (t monitorTopology) publishMonitorTemplate(ctx context.Context, template []byte, addresses, fsid string, readBack bool) (testcontainers.Container, error) {
+	template, err := cephconf.ReplaceGlobalMonitorHost(template, addresses)
 	if err != nil {
-		return fmt.Errorf("refresh future client configuration: %w", err)
+		return nil, fmt.Errorf("refresh future client configuration: %w", err)
 	}
 	control := t.conn.cliContainer()
 	if control == nil {
-		return errControlUnavailable
+		return nil, errControlUnavailable
 	}
 	if err := copyMonitorHost(ctx, control, addresses, ""); err != nil {
-		return fmt.Errorf("refresh control configuration: %w", err)
+		return nil, fmt.Errorf("refresh control configuration: %w", err)
 	}
-	if removal != nil {
+	if readBack {
 		config, err := readMonitorConfig(ctx, control)
 		if err != nil {
-			return fmt.Errorf("read back control configuration: %w", err)
+			return nil, fmt.Errorf("read back control configuration: %w", err)
 		}
 		actual, err := cephconf.Read(config)
 		if err != nil {
-			return fmt.Errorf("check control configuration: %w", err)
+			return nil, fmt.Errorf("check control configuration: %w", err)
 		}
 		if actual.FSIDErr != nil || actual.FSID != fsid || actual.MonitorHost != addresses {
-			return errors.New("control configuration does not list the surviving monitor addresses")
+			return nil, errors.New("control configuration does not list the surviving monitor addresses")
 		}
 	}
 	// Publish after the control's current file confirms the new addresses. A
 	// later daemon copy failure must not keep new clients on removed monitors.
 	t.bootstrap.publishConfig(template)
-	var errs []error
+	return control, nil
+}
+
+// distributeMonitorHost copies addresses into the configuration of every
+// other owned container. The caller holds c.mu. When it fails, the control
+// container and the template already have the new addresses, and any of the
+// other containers can have them too; a retry copies only what is missing.
+func (t monitorTopology) distributeMonitorHost(ctx context.Context, control testcontainers.Container, addresses, removedName string) error {
 	targets, err := t.monitorConfigTargets(ctx, control, removedName)
 	if err != nil {
 		return err
 	}
+	var errs []error
 	for _, target := range targets {
 		if err := ctx.Err(); err != nil {
 			errs = append(errs, err)
