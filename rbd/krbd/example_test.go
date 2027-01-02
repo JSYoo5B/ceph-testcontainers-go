@@ -24,7 +24,8 @@ import (
 func ExampleRun() {
 	const image = "quay.io/ceph/ceph:v20.2.6"
 	ctx := context.Background()
-	cluster, err := rbd.Run(ctx, image, ceph.WithAuthConfig(ceph.AuthConfig{KeyType: ceph.CipherAES}))
+	cluster, err := rbd.Run(ctx, image, rbd.WithPools(ceph.PoolConfig{Name: "krbd"}),
+		ceph.WithAuthConfig(ceph.AuthConfig{KeyType: ceph.CipherAES}))
 	var mapping *krbd.Container
 	var sut testcontainers.Container
 	defer func() {
@@ -39,12 +40,6 @@ func ExampleRun() {
 		}
 	}()
 	if err != nil {
-		panic(err)
-	}
-	if _, err := cluster.CreatePool(ctx, ceph.PoolConfig{Name: "krbd", Application: "rbd"}); err != nil {
-		panic(err)
-	}
-	if err := rbd.InitPool(ctx, cluster.Container, "krbd"); err != nil {
 		panic(err)
 	}
 	admin, err := cluster.ClientContainer(ctx)
@@ -87,7 +82,8 @@ func ExampleRun_filesystem() {
 	// A live consumer prevents Remount. Remove it before remounting.
 	const image = "quay.io/ceph/ceph:v20.2.6"
 	ctx := context.Background()
-	cluster, err := rbd.Run(ctx, image, ceph.WithAuthConfig(ceph.AuthConfig{KeyType: ceph.CipherAES}))
+	cluster, err := rbd.Run(ctx, image, rbd.WithPools(ceph.PoolConfig{Name: "krbd"}),
+		ceph.WithAuthConfig(ceph.AuthConfig{KeyType: ceph.CipherAES}))
 	var volume, snapshot *krbd.Container
 	var sut, reader, admin testcontainers.Container
 	var snapshotAttempted bool
@@ -114,12 +110,6 @@ func ExampleRun_filesystem() {
 		}
 	}()
 	if err != nil {
-		panic(err)
-	}
-	if _, err := cluster.CreatePool(ctx, ceph.PoolConfig{Name: "krbd", Application: "rbd"}); err != nil {
-		panic(err)
-	}
-	if err := rbd.InitPool(ctx, cluster.Container, "krbd"); err != nil {
 		panic(err)
 	}
 	admin, err = cluster.ClientContainer(ctx)
@@ -219,7 +209,8 @@ func ExampleRun_clone() {
 	// Finish seeding and unmap before taking the shared base snapshot.
 	const image = "quay.io/ceph/ceph:v20.2.6"
 	ctx := context.Background()
-	cluster, err := rbd.Run(ctx, image, ceph.WithAuthConfig(ceph.AuthConfig{KeyType: ceph.CipherAES}))
+	cluster, err := rbd.Run(ctx, image, rbd.WithPools(ceph.PoolConfig{Name: "krbd"}),
+		ceph.WithAuthConfig(ceph.AuthConfig{KeyType: ceph.CipherAES}))
 	var retained bool
 	var raw *krbd.Container
 	var writer testcontainers.Container
@@ -235,12 +226,6 @@ func ExampleRun_clone() {
 		}
 	}()
 	if err != nil {
-		panic(err)
-	}
-	if _, err := cluster.CreatePool(ctx, ceph.PoolConfig{Name: "krbd", Application: "rbd"}); err != nil {
-		panic(err)
-	}
-	if err := rbd.InitPool(ctx, cluster.Container, "krbd"); err != nil {
 		panic(err)
 	}
 	admin, err := cluster.ClientContainer(ctx)
@@ -368,7 +353,8 @@ func ExampleFormatterMode() {
 func exampleFilesystem(filesystem krbd.Filesystem) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	cluster, err := rbd.Run(ctx, "quay.io/ceph/ceph:v20.2.6", ceph.WithAuthConfig(ceph.AuthConfig{KeyType: ceph.CipherAES}))
+	cluster, err := rbd.Run(ctx, "quay.io/ceph/ceph:v20.2.6", rbd.WithPools(ceph.PoolConfig{Name: "krbd"}),
+		ceph.WithAuthConfig(ceph.AuthConfig{KeyType: ceph.CipherAES}))
 	var volume *krbd.Container
 	var sut testcontainers.Container
 	defer func() {
@@ -383,12 +369,6 @@ func exampleFilesystem(filesystem krbd.Filesystem) {
 		}
 	}()
 	if err != nil {
-		panic(err)
-	}
-	if _, err := cluster.CreatePool(ctx, ceph.PoolConfig{Name: "krbd", Application: "rbd"}); err != nil {
-		panic(err)
-	}
-	if err := rbd.InitPool(ctx, cluster.Container, "krbd"); err != nil {
 		panic(err)
 	}
 	client, err := cluster.CreateClient(ctx, "kernel-rbd", ceph.ClientCaps{Mon: "profile rbd", OSD: "profile rbd pool=krbd"})

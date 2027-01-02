@@ -375,9 +375,11 @@ after owner loss.
 4. For a fresh filesystem, it starts a container of `FormatImage` whose main
    process holds the owned device open, checks under the engine lock that the
    device it holds is the record's mapping and that its first and last MiB
-   are zero, and runs `mkfs.ext4 -U <uuid> -E nodiscard`,
-   `mkfs.btrfs -K -U <uuid>` or
-   `mkfs.xfs -K -m uuid=<uuid>` without forcing a formatter.
+   are zero, and runs `mkfs.ext4 -U <uuid> -E nodiscard` or
+   `mkfs.btrfs -K -U <uuid>` on the device, without forcing the formatter.
+   For XFS, `mkfs.xfs` formats a sparse temporary file under `/tmp` in that
+   container, and GNU `dd conv=sparse,fsync` copies it to the device.
+   The format image then needs `mkfs.xfs`, GNU `dd` and writable space.
    The open device cannot be unmapped, nor its device numbers reused, until
    the container is removed. That container gets the owned device and
    nothing else: no privilege, network, credential or other device. A
@@ -419,6 +421,7 @@ independent: a write to one changes neither the other nor the snapshot.
   format 2. On the Ceph 20.2.5 test cluster, automatic selection refused
   that clone even with a protected snapshot, so the test sets
   `rbd_default_clone_format = 2` in `[global]` through `ceph.WithConfigFile`.
+  Later patches were not checked, so set it there too.
   The clone inherits the source's image
   features: a feature that the kernel client does not support, such as
   journaling, is refused at the map with `ceph.ErrUnsupported`. Run never

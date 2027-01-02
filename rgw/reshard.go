@@ -14,7 +14,7 @@ import (
 // a reshard. On Ceph 20.2.5, a queued reshard from 11 to 17 shards changed
 // NumShards but preserved ID and marker across processing. Recreating the
 // same name changed ID. These before and after observations do not establish
-// what happens mid-transition or on other releases.
+// what happens mid-transition or on later patches and other releases.
 //
 // Stable requires matching identity
 // and layout and a full set of status rows. If neither flag is true the

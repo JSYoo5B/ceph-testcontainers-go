@@ -122,16 +122,16 @@ check that the newest N snapshots are the ones kept.
   The module keeps the letters that `Add` sent, and stores the interval in seconds beside them. When an MGR from the other side of that change becomes active, `Status.Schedule` can name another unit, but the timer keeps the stored interval: do not derive the interval from `Status` then. A retention rule in `m` or `M` does stand for the other unit, because pruning reads the letter. `Restore` still removes the schedule and its rules.
   `Status.Raw` keeps the module's own letters.
   A `Repeat` in months or years returns `ceph.ErrUnsupported` before any change on these patches, because their module has no such repeat.
-- `Snapshots` runs libcephfs in the client container, which needs the Python
-  `cephfs` binding.
+- Lease identity uses the native repeat, start and creation timestamp. Ceph
+  records creation at one-second resolution. An external remove and re-add
+  with the same repeat and start within that second is indistinguishable to
+  Watch and Restore. Keep external schedule writers off a leased path until
+  Restore finishes, including between observations.
+- `Snapshots` and `SnapshotListing` need the Python `cephfs` binding and a new
+  client session; see
+  [Operations that open a CephFS session](cephfs.md#operations-that-open-a-cephfs-session).
 
 ## Related guides
 
 See also [Contexts and cleanup](contexts-and-cleanup.md) and
 [Errors](errors.md).
-
-Lease identity uses the native repeat, start and creation timestamp. Ceph
-records creation at one-second resolution. An external remove and re-add
-with the same repeat and start within that second is indistinguishable to
-Watch and Restore. Keep external schedule writers off a leased path until
-Restore finishes, including between observations.

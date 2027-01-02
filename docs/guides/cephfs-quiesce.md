@@ -23,6 +23,19 @@ and pauses no process. See
 
 ```go
 set, err := quiesce.Start(ctx, fs, []*subvolume.Subvolume{a, b}, quiesce.Config{Timeout: 20 * time.Second, Expiration: time.Minute})
+released := false
+if set != nil { // also when Start returned an error
+	t.Cleanup(func() {
+		if released {
+			return
+		}
+		releaseCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if err := set.Release(releaseCtx); err != nil {
+			t.Logf("the members stay paused until the set expires: %v", err)
+		}
+	})
+}
 if err != nil {
 	t.Fatal(err)
 }
@@ -34,7 +47,11 @@ for _, volume := range []*subvolume.Subvolume{a, b} {
 if err := set.Release(ctx); err != nil {
 	t.Fatal(err) // the checkpoint may not be consistent
 }
+released = true
 ```
+
+Without the cleanup, a failed step leaves the I/O of the members paused until
+`Expiration`.
 
 ## Watching the set
 

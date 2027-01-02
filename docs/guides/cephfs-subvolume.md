@@ -119,8 +119,10 @@ Watch shares (baseline, gaps, overflow and `Stop`) is in
   finds an outside value on the same directory and inode, it preserves that
   value, releases the field and returns `ceph.ErrInvalidRequest`. The old
   handle keeps that error. Removal can proceed once the other overrides settle.
-- Pin reads and clone identity checks run libcephfs in the client container,
-  so the client image needs the Python `cephfs` binding. A pin policy reports
+- Pins, file quotas, clones and the removal that retains snapshots run libcephfs
+  in the client container; see
+  [Operations that open a CephFS session](cephfs.md#operations-that-open-a-cephfs-session).
+  A pin policy reports
   the local virtual xattrs, not inherited policy or actual MDS authority.
 
 ## Related guides

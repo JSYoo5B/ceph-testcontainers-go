@@ -95,7 +95,7 @@ func (f *Fixture) SyncStatus(ctx context.Context, zoneName string) (SyncStatus, 
 //
 // Wait for metadata in every zone after creating a bucket and before writing
 // objects into it. Otherwise RGW can lose those objects in another zone (seen
-// with Tentacle 20.2.4): that zone's data sync stores the new bucket's metadata
+// with Tentacle 20.2.4, not checked on later patches): that zone's data sync stores the new bucket's metadata
 // itself, a second data sync shard may sync the bucket before its index exists,
 // and RGW takes the failed index updates for deleted objects; the zone then
 // reports caught up while the objects stay missing until they change again.

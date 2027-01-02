@@ -154,6 +154,38 @@ After changing destination MON addresses, use `RefreshPeerMonitorConfig(ctx)` to
 Both refuse a replaced filesystem or peer with an error that matches `ceph.ErrInvalidRequest` and `IsObservationGuard`.
 Neither call restarts daemons. Stop and cold-start them to reload peer bootstrap data.
 
+## Check a peer's work
+
+Choose a handle from `Daemons` and pass the owned UUID from `PeerIDs` to
+`daemon.PeerCounters(ctx, peerID)`. It needs two things from the daemon: the
+`counter schema` command on its admin socket, and the counter group
+`cephfs_mirror_peers`.
+
+| Daemon | `PeerCounters` |
+| --- | --- |
+| Has both: Reef from 18.2.4, Squid, Tentacle, Umbrella | Returns the counters |
+| Has the command without the group: Reef 18.2.0 to 18.2.2 | `ceph.ErrCounterMissing` |
+| Has neither: Quincy | `ceph.ErrUnsupported` |
+
+`daemon.Counters(ctx, "cephfs_mirror_peers")` returns the labeled rows with their
+schema and fails in the same way.
+The labels identify the source filesystem by ID and name and the remote
+site and filesystem by name. The UUID comes from the checked policy and
+daemon session. A missing or ambiguous match is an error.
+
+The fields `SnapshotsSynced`, `SnapshotsDeleted`, `SnapshotsRenamed` and
+`SyncFailures` count events across this daemon's directories for the peer.
+`SyncBytes` counts bytes of files copied, and `AverageSyncTime` supplies a
+sample count and summed seconds when present.
+The replayer uses whole-second timestamps, so even a successful sync can add zero seconds.
+A stalled sync can report zero failures. A rise cannot identify retries of
+one snapshot. Check `WaitSnapshotSynced` and read the destination separately.
+
+Keep a baseline per daemon and peer generation. Discard it on rebootstrap,
+process or session change, replayer recreation or reset. A decrease can
+reveal a reset, but two samples cannot rule out a reset followed by more work.
+Directory reassignment moves future contributions between daemons.
+
 ## Concepts and limits
 
 - The mirror owns only its daemon containers and the network attachments it
@@ -165,7 +197,7 @@ Neither call restarts daemons. Stop and cold-start them to reload peer bootstrap
   do not fan out. Active-active writes and automatic site failover are not
   provided. Both clusters must use the same network mode;
   `Daemon.InterruptPeerLink` needs bridge networking.
-- `AddDaemon` starts a process, but the MGR can leave existing assignments in place, as on Tentacle 20.2.4 and 20.2.5 and Umbrella 21.2.0.
+- `AddDaemon` starts a process, but the MGR can leave existing assignments in place, as seen on Tentacle 20.2.4 and 20.2.5 and Umbrella 21.2.0. Later patches were not checked.
   To redistribute directories, call `RebalanceDirectories` after `AddDaemon` with all members running.
   It re-registers the owned paths, ending their existing directory watches.
   If an explicit removal lost its reply, rebalance skips that path, redistributes the other owned paths when the native policy is idle, and forgets the removed path once its absence is confirmed.

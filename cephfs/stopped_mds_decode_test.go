@@ -60,8 +60,7 @@ func TestStoppedMDSDecodeAcceptsTheSettledBaseline(t *testing.T) {
 // TestStoppedMDSDecodeKeepsEveryGuardAndItsClassification pins, for the
 // stopped-MDS global-map decoder, the exact refusal text of each guard group.
 // It characterizes the decoder: the decode and the survivor verification must
-// keep every guard on the same side of the final scope return, and an
-// unsupported state such as up:oneshot-replay stays refused. The "no complete
+// keep every guard on the same side of the final scope return. The "no complete
 // active survivor set" guard is not listed: the earlier policy and membership
 // guards already refuse every map that could reach it, so no fixture isolates
 // it, and it stays as defense in depth. It is a Docker-free control, not native

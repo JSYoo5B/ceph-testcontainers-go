@@ -30,8 +30,7 @@ func TestColdMDSDecodeAcceptsTheSettledBaseline(t *testing.T) {
 
 // TestColdMDSDecodeKeepsEveryGuardAndItsClassification pins, for the cold-start
 // native-map decoder, the exact refusal text of each guard group. It
-// characterizes the decoder as it is, including that up:oneshot-replay is
-// refused. It is a Docker-free control, not native evidence.
+// characterizes the decoder as it is. It is a Docker-free control, not native evidence.
 func TestColdMDSDecodeKeepsEveryGuardAndItsClassification(t *testing.T) {
 	const (
 		decode     = "decode cold MDS map"

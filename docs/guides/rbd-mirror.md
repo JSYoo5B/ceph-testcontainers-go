@@ -153,6 +153,50 @@ acknowledged write: compare actual destination data. See
 [Fixture daemon timing](daemon-timing.md) for what every
 timing profile shares.
 
+## Check work on a receiving image
+
+Use `Container.ImageCounters` after `WaitReplayReady`. What it can read depends
+on the admin socket of the receiver:
+
+- **With `counter schema`** (Reef and later), the receiver registers one labeled
+  row per image in `rbd_mirror_journal_image` or `rbd_mirror_snapshot_image`.
+  The lookup matches the destination pool, namespace (including the empty
+  default) and image. `Daemon.Counters` returns all rows with their schema.
+- **Without it** (Quincy), `ImageCounters` reads the perf collection named after
+  the image. It rejects pointer-suffixed duplicates and leaves timestamps and
+  last-sync fields nil. `Daemon.Counters` returns `ceph.ErrNotImplemented` for
+  per-image groups.
+
+A missing row fails the read. Nil fields are unavailable, while a pointer to
+zero records a measured zero.
+
+For journal replay, inspect entries, bytes and latency count and sum. For a
+mirror snapshot, take an explicit checkpoint after the write and inspect the
+snapshot count, bytes and sync time count and sum. Times are seconds. Last sync
+bytes and duration refer to one event. Remote and local timestamps are Unix
+seconds. Verify the destination bytes independently.
+
+Compare cumulative totals only for a continuous replay session. Check both
+image IDs and the global ID, daemon, instance, container and process. Start over
+after a reset, reassignment or interruption that could have recreated the
+replayer. The native labels omit the replayer generation, so even rising totals
+cannot exclude a reset.
+
+```go
+before, err := mirror.ImageCounters(ctx, "disk")
+if err != nil {
+	t.Fatal(err)
+}
+// ... write to the source, take a checkpoint and wait for its copy ...
+after, err := mirror.ImageCounters(ctx, "disk")
+if err != nil {
+	t.Fatal(err)
+}
+if after.ContainerID != before.ContainerID || after.StartedAt != before.StartedAt {
+	before = after // another process: the earlier totals say nothing about it
+}
+```
+
 ## Concepts and limits
 
 - The mirror owns its setup clients and daemons, not the clusters. `Terminate`
@@ -161,9 +205,6 @@ timing profile shares.
   namespace or site name is an error. Site names are cluster-wide. Typed
   methods check the policies captured at setup; do not race them with native
   changes from other clients.
-- Without `counter schema`, `ImageCounters` uses the receiver's named
-  perf collection. Generic `Daemon.Counters` still returns
-  `ceph.ErrNotImplemented` for per-image groups.
 - Replication is asynchronous and there is no automatic failover; split-brain
   recovery discards the losing side. Pool scope supports journal mode only.
 - Both clusters must use the same network mode; `InterruptPeerLink` needs

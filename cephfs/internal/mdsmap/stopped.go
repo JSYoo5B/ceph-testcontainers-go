@@ -42,7 +42,7 @@ var (
 // with want. It is a function of its arguments: it takes no lock, reads no
 // filesystem record, roster or container and starts no command, so it can run
 // with the owner lock held or not. Docker verification of the surviving
-// daemons is not part of it. It refuses up:oneshot-replay. The checks run in
+// daemons is not part of it. The checks run in
 // one pass: each filesystem's membership and, for the owned one, its policy and
 // survivors; then the standbys and the attached pools.
 func DecodeStopped(data []byte, want StoppedExpectation) (*StoppedState, error) {
