@@ -119,7 +119,7 @@ func TestMemoryPressureScratchMechanism(t *testing.T) {
 		if err != nil {
 			return cpuEngineState{}, err
 		}
-		return cpuEngineStateFromInspect(c, cpuEngineChecks{})
+		return cpuEngineStateFromInspect(c)
 	}
 	first, err := rawInspect(ctx)
 	if err != nil {
@@ -128,12 +128,12 @@ func TestMemoryPressureScratchMechanism(t *testing.T) {
 	if err := memoryScratchEngineMatches(first, memoryScratchCeilingBytes); err != nil {
 		t.Fatalf("engine configuration: %v", err)
 	}
-	state, err := cpuEngineStateFromInspect(first, cpuEngineChecks{})
+	state, err := cpuEngineStateFromInspect(first)
 	if err != nil {
 		t.Fatalf("engine state before binding: %v", err)
 	}
 	gen := containerGeneration{ID: id, StartedAt: state.StartedAt}
-	target, err := bindCPUWitnessTarget(cpuFSRoots{Proc: "/proc", Cgroup: "/sys/fs/cgroup"}, gen, state, cpuBindChecks{})
+	target, err := bindCPUWitnessTarget(cpuFSRoots{Proc: "/proc", Cgroup: "/sys/fs/cgroup"}, gen, state)
 	if err != nil {
 		t.Skipf("eligibility incomplete before any allocation: %v", err)
 	}
@@ -203,11 +203,11 @@ func TestMemoryPressureScratchMechanism(t *testing.T) {
 	}
 
 	control := window("control", memoryScratchControlBytes)
-	cv, cerr := classifyMemoryScratch(control, memoryScratchChecks{})
+	cv, cerr := classifyMemoryScratch(control)
 	t.Logf("MEMORY_PRESSURE_VERDICT label=control verdict=%s error=%v", cv, cerr)
 
 	pressure := window("kill", memoryScratchKillBytes)
-	pv, perr := classifyMemoryScratch(pressure, memoryScratchChecks{})
+	pv, perr := classifyMemoryScratch(pressure)
 	t.Logf("MEMORY_PRESSURE_VERDICT label=kill verdict=%s error=%v", pv, perr)
 
 	if cv != memoryScratchWithinCeiling {

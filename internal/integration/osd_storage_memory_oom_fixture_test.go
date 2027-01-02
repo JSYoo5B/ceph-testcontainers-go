@@ -136,71 +136,61 @@ func TestOSDOOMStepVerdicts(t *testing.T) {
 	for _, c := range cases {
 		s := goodOOMStep()
 		c.mutate(&s)
-		if got, err := classifyOSDOOMStep(s, osdOOMStepChecks{}); got != c.want {
+		if got, err := classifyOSDOOMStep(s); got != c.want {
 			t.Errorf("%s: %s (%v), want %s", c.name, got, err, c.want)
 		}
 	}
 }
 
-// TestOSDOOMStepRulesEachHaveANegativeControl disables exactly one rule at a
-// time: the mutated record is refused with the rule and accepted as an OSD OOM
-// without it, which shows the rule is what refuses it.
-func TestOSDOOMStepRulesEachHaveANegativeControl(t *testing.T) {
+// TestOSDOOMStepRejectsEachBrokenRule changes one part of a complete record at
+// a time and requires the verdict and the reason of the rule it breaks.
+func TestOSDOOMStepRejectsEachBrokenRule(t *testing.T) {
 	cases := []struct {
 		name   string
 		mutate func(*osdOOMStep)
-		skip   func(*osdOOMStepChecks)
-		want   osdOOMVerdict // verdict with the rule disabled; killed unless set
-		def    osdOOMVerdict // verdict with every rule; incomplete unless set
+		want   osdOOMVerdict // incomplete unless set
+		reason string
 	}{
-		{name: "usage unobserved", mutate: func(s *osdOOMStep) { s.Usage = osdOOMUsage{} }, skip: func(c *osdOOMStepChecks) { c.skipHeadroom = true }},
-		{name: "process is not ceph-osd", mutate: func(s *osdOOMStep) { s.Process.Comm, s.Process.Argv0 = "sh", "sh" }, skip: func(c *osdOOMStepChecks) { c.skipProcess = true }},
-		{name: "process serves another osd", mutate: func(s *osdOOMStep) { s.Process.OSD = 2 }, skip: func(c *osdOOMStepChecks) { c.skipProcess = true }},
-		{name: "process has no osd id", mutate: func(s *osdOOMStep) { s.Process.HasOSD = false }, skip: func(c *osdOOMStepChecks) { c.skipProcess = true }},
-		{name: "readable executable link names another program", mutate: func(s *osdOOMStep) { s.Process.ExeState, s.Process.Exe = osdOOMExeReadable, "sh" }, skip: func(c *osdOOMStepChecks) { c.skipProcess = true }},
-		{name: "executable link unavailable", mutate: func(s *osdOOMStep) { s.Process.ExeState = osdOOMExeUnavailable }, skip: func(c *osdOOMStepChecks) { c.skipProcess = true }},
-		{name: "first reading from another generation", mutate: func(s *osdOOMStep) { s.Before.Generation = oomNew }, skip: func(c *osdOOMStepChecks) { c.skipJoin = true }},
-		{name: "unrecorded reading time", mutate: func(s *osdOOMStep) { s.Before.At = time.Time{} }, skip: func(c *osdOOMStepChecks) { c.skipStamp = true }},
-		{name: "first reading after the dispatch", mutate: func(s *osdOOMStep) { s.Before.At = oomAt(4.5) }, skip: func(c *osdOOMStepChecks) { c.skipBracket = true }},
-		{name: "window not ordered", mutate: func(s *osdOOMStep) { s.ExecEnd = s.ExecStart }, skip: func(c *osdOOMStepChecks) { c.skipBracket = true }, want: osdOOMIncomplete},
-		{name: "baseline differs from the installed limit", mutate: func(s *osdOOMStep) { s.Before.Max = memoryLimit{Bytes: 1 << 30} }, skip: func(c *osdOOMStepChecks) { c.skipLimit = true }},
-		{name: "swap is not zero", mutate: func(s *osdOOMStep) { s.Before.SwapMax = memoryLimit{Unlimited: true} }, skip: func(c *osdOOMStepChecks) { c.skipSwap = true }},
-		{name: "anonymous usage below the headroom", mutate: func(s *osdOOMStep) { s.Usage.Anon = 29 << 20 }, skip: func(c *osdOOMStepChecks) { c.skipHeadroom = true }},
-		{name: "another member before the step", mutate: func(s *osdOOMStep) { s.ProcsBefore.PIDs = []int{oomPID, 9} }, skip: func(c *osdOOMStepChecks) { c.skipSingleton = true }, def: osdOOMOther},
-		{name: "outcome from another generation", mutate: func(s *osdOOMStep) { s.Exit.Generation = oomNew }, skip: func(c *osdOOMStepChecks) { c.skipExitJoin = true }},
-		{name: "ceiling never observed in force", mutate: func(s *osdOOMStep) { s.EffectiveAt = time.Time{} }, skip: func(c *osdOOMStepChecks) { c.skipEffective = true }},
-		{name: "ceiling observed outside the window", mutate: func(s *osdOOMStep) { s.EffectiveAt = oomAt(3.5) }, skip: func(c *osdOOMStepChecks) { c.skipEffective = true }},
-		{name: "last sample after the window", mutate: func(s *osdOOMStep) { s.Final.At = oomAt(6.5) }, skip: func(c *osdOOMStepChecks) { c.skipFinalTime = true }},
-		{name: "post-stop reading before the end", mutate: func(s *osdOOMStep) { s.Final.Source = osdOOMFinalPostStop }, skip: func(c *osdOOMStepChecks) { c.skipFinalTime = true }},
-		{name: "counter decreased", mutate: func(s *osdOOMStep) {
-			s.Before.Events = memoryEvents{Max: 50, OOM: 3, OOMKill: 2}
-		}, skip: func(c *osdOOMStepChecks) { c.skipRollback = true; c.skipKillCount = true; c.skipConsist = true }},
-		{name: "kill counted without OOM handling", mutate: func(s *osdOOMStep) { s.Final.Events = memoryEvents{Max: 44, OOM: 0, OOMKill: 1} }, skip: func(c *osdOOMStepChecks) { c.skipConsist = true }},
-		{name: "engine OOM exit with no counted kill", mutate: func(s *osdOOMStep) { s.Final.Events = memoryEvents{} }, skip: func(c *osdOOMStepChecks) { c.skipDisagree = true }, want: osdOOMIncomplete, def: osdOOMCountersDisagree},
-		{name: "exit before the window", mutate: func(s *osdOOMStep) { s.Exit.FinishedAt = oomAt(3.5) }, skip: func(c *osdOOMStepChecks) { c.skipExitWindow = true }},
-		{name: "exit after the window", mutate: func(s *osdOOMStep) { s.Exit.FinishedAt = oomAt(6.5) }, skip: func(c *osdOOMStepChecks) { c.skipExitWindow = true }},
-		{name: "exit without a time", mutate: func(s *osdOOMStep) { s.Exit.FinishedAt = time.Time{} }, skip: func(c *osdOOMStepChecks) { c.skipExitWindow = true }},
-		{name: "engine reports no OOM exit", mutate: func(s *osdOOMStep) { s.Exit.OOMKilled = false }, skip: func(c *osdOOMStepChecks) { c.skipOOMFlag = true }, def: osdOOMOther},
-		{name: "two kills", mutate: func(s *osdOOMStep) { s.Final.Events = memoryEvents{Max: 44, OOM: 2, OOMKill: 2} }, skip: func(c *osdOOMStepChecks) { c.skipKillCount = true }, def: osdOOMOther},
-		{name: "exit status is not 137", mutate: func(s *osdOOMStep) { s.Exit.ExitCode = 255 }, skip: func(c *osdOOMStepChecks) { c.skipExitCode = true }, def: osdOOMOther},
+		{name: "usage unobserved", mutate: func(s *osdOOMStep) { s.Usage = osdOOMUsage{} }, reason: "anonymous usage 0 (observed false)"},
+		{name: "process is not ceph-osd", mutate: func(s *osdOOMStep) { s.Process.Comm, s.Process.Argv0 = "sh", "sh" }, reason: "process is \"sh\"/\"sh\", not ceph-osd"},
+		{name: "process serves another osd", mutate: func(s *osdOOMStep) { s.Process.OSD = 2 }, reason: "process does not serve osd.1"},
+		{name: "process has no osd id", mutate: func(s *osdOOMStep) { s.Process.HasOSD = false }, reason: "process does not serve osd.1"},
+		{name: "readable executable link names another program", mutate: func(s *osdOOMStep) { s.Process.ExeState, s.Process.Exe = osdOOMExeReadable, "sh" }, reason: "executable link is \"sh\""},
+		{name: "executable link unavailable", mutate: func(s *osdOOMStep) { s.Process.ExeState = osdOOMExeUnavailable }, reason: "executable link state \"unavailable\""},
+		{name: "first reading from another generation", mutate: func(s *osdOOMStep) { s.Before.Generation = oomNew }, reason: "the first reading does not belong to the frozen generation"},
+		{name: "unrecorded reading time", mutate: func(s *osdOOMStep) { s.Before.At = time.Time{} }, reason: "a reading or window time is not recorded"},
+		{name: "first reading after the dispatch", mutate: func(s *osdOOMStep) { s.Before.At = oomAt(4.5) }, reason: "the first reading was not taken before the step"},
+		{name: "window not ordered", mutate: func(s *osdOOMStep) { s.ExecEnd = s.ExecStart }, reason: "the window is not ordered"},
+		{name: "baseline differs from the installed limit", mutate: func(s *osdOOMStep) { s.Before.Max = memoryLimit{Bytes: 1 << 30} }, reason: "differs from the admitted baseline"},
+		{name: "ceiling is not below the baseline", mutate: func(s *osdOOMStep) { s.Ceiling = s.Baseline }, reason: "baseline and ceiling are not finite with the ceiling below the baseline"},
+		{name: "swap is not zero", mutate: func(s *osdOOMStep) { s.Before.SwapMax = memoryLimit{Unlimited: true} }, reason: "swap is not bounded to zero before the step"},
+		{name: "anonymous usage below the headroom", mutate: func(s *osdOOMStep) { s.Usage.Anon = 29 << 20 }, reason: "anonymous usage 30408704 (observed true) is below 2 times the ceiling"},
+		{name: "another member before the step", mutate: func(s *osdOOMStep) { s.ProcsBefore.PIDs = []int{oomPID, 9} }, want: osdOOMOther, reason: "the daemon was not the only cgroup member"},
+		{name: "outcome from another generation", mutate: func(s *osdOOMStep) { s.Exit.Generation = oomNew }, reason: "the daemon outcome belongs to another container generation"},
+		{name: "ceiling never observed in force", mutate: func(s *osdOOMStep) { s.EffectiveAt = time.Time{} }, reason: "the ceiling was not observed in force inside the window"},
+		{name: "ceiling observed outside the window", mutate: func(s *osdOOMStep) { s.EffectiveAt = oomAt(3.5) }, reason: "the ceiling was not observed in force inside the window"},
+		{name: "last sample after the window", mutate: func(s *osdOOMStep) { s.Final.At = oomAt(6.5) }, reason: "the last sample is outside the window"},
+		{name: "post-stop reading before the end", mutate: func(s *osdOOMStep) { s.Final.Source = osdOOMFinalPostStop }, reason: "a post-stop reading precedes the end of the window"},
+		{name: "counter decreased", mutate: func(s *osdOOMStep) { s.Before.Events.OOMKill = 2 }, reason: "a local counter decreased"},
+		{name: "kill counted without OOM handling", mutate: func(s *osdOOMStep) { s.Final.Events.OOM = 0 }, reason: "a kill was counted without any OOM handling"},
+		{name: "running daemon with an OOM exit", mutate: func(s *osdOOMStep) { s.Exit.Running = true }, reason: "the engine reports an OOM exit of a running daemon"},
+		{name: "engine OOM exit with no counted kill", mutate: func(s *osdOOMStep) { s.Final.Events = memoryEvents{} }, want: osdOOMCountersDisagree, reason: "the engine reports an OOM exit but oom_kill did not advance"},
+		{name: "exit before the window", mutate: func(s *osdOOMStep) { s.Exit.FinishedAt = oomAt(3.5) }, reason: "the daemon exit time is missing or outside the observed window"},
+		{name: "exit after the window", mutate: func(s *osdOOMStep) { s.Exit.FinishedAt = oomAt(6.5) }, reason: "the daemon exit time is missing or outside the observed window"},
+		{name: "exit without a time", mutate: func(s *osdOOMStep) { s.Exit.FinishedAt = time.Time{} }, reason: "the daemon exit time is missing or outside the observed window"},
+		{name: "engine reports no OOM exit", mutate: func(s *osdOOMStep) { s.Exit.OOMKilled = false }, want: osdOOMOther, reason: "the engine does not report an OOM exit"},
+		{name: "two kills", mutate: func(s *osdOOMStep) { s.Final.Events.OOMKill = 2 }, want: osdOOMOther, reason: "2 kills were counted, not exactly one"},
+		{name: "exit status is not 137", mutate: func(s *osdOOMStep) { s.Exit.ExitCode = 255 }, want: osdOOMOther, reason: "exit status 255 is not 137"},
 	}
 	for _, c := range cases {
-		want, def := c.want, c.def
+		want := c.want
 		if want == "" {
-			want = osdOOMKilled
-		}
-		if def == "" {
-			def = osdOOMIncomplete
+			want = osdOOMIncomplete
 		}
 		s := goodOOMStep()
 		c.mutate(&s)
-		if got, err := classifyOSDOOMStep(s, osdOOMStepChecks{}); got != def {
-			t.Errorf("%s: with every rule %s (%v), want %s", c.name, got, err, def)
-		}
-		var checks osdOOMStepChecks
-		c.skip(&checks)
-		if got, err := classifyOSDOOMStep(s, checks); got != want {
-			t.Errorf("%s: with the rule disabled %s (%v), want %s", c.name, got, err, want)
+		if got, err := classifyOSDOOMStep(s); got != want || !errors.Is(err, errOSDOOM) || !strings.Contains(err.Error(), c.reason) {
+			t.Errorf("%s: %s (%v), want %s because %q", c.name, got, err, want, c.reason)
 		}
 	}
 }
@@ -256,36 +246,36 @@ func TestOSDMemTransitionVerdicts(t *testing.T) {
 	for _, c := range cases {
 		tr := goodOOMTransition(oomBaseline, 1, true)
 		c.mutate(&tr)
-		if got, err := classifyOSDMemTransition(tr, osdMemChecks{}); got != c.want {
+		if got, err := classifyOSDMemTransition(tr); got != c.want {
 			t.Errorf("%s: %s (%v), want %s", c.name, got, err, c.want)
 		}
 	}
 }
 
-func TestOSDMemTransitionRulesEachHaveANegativeControl(t *testing.T) {
-	cases := []struct {
+// TestOSDMemTransitionRejectsEachBrokenRule changes one part of a clean update
+// at a time. An uncertain result names the rule in its error; the other two
+// verdicts are each the reason themselves and carry no error.
+func TestOSDMemTransitionRejectsEachBrokenRule(t *testing.T) {
+	for _, c := range []struct {
 		name   string
 		mutate func(*osdMemTransition)
-		skip   func(*osdMemChecks)
 		want   osdMemVerdict
+		reason string
 	}{
-		{"reply time", func(tr *osdMemTransition) { tr.At = time.Time{} }, func(c *osdMemChecks) { c.skipTime = true }, osdMemApplied},
-		{"generation", func(tr *osdMemTransition) { tr.AfterState.StartedAt = "other" }, func(c *osdMemChecks) { c.skipGeneration = true }, osdMemApplied},
-		{"warnings", func(tr *osdMemTransition) { tr.Warnings = []string{"x"} }, func(c *osdMemChecks) { c.skipWarnings = true }, osdMemApplied},
-		{"kernel", func(tr *osdMemTransition) { tr.Kernel = nil }, func(c *osdMemChecks) { c.skipKernel = true }, osdMemApplied},
-		{"reply", func(tr *osdMemTransition) { tr.ReplyReceived = false }, func(c *osdMemChecks) { c.skipReply = true }, osdMemApplied},
-		{"running", func(tr *osdMemTransition) { tr.AfterState.Running = false }, func(c *osdMemChecks) { c.skipRunning = true }, osdMemApplied},
-	}
-	for _, c := range cases {
+		{"reply time", func(tr *osdMemTransition) { tr.At = time.Time{} }, osdMemUncertain, "the reply time is not recorded"},
+		{"generation", func(tr *osdMemTransition) { tr.AfterState.StartedAt = "other" }, osdMemUncertain, "generation changed or incomplete"},
+		{"kernel generation", func(tr *osdMemTransition) { tr.Kernel.Generation = oomNew }, osdMemUncertain, "kernel reading belongs to another generation"},
+		{"warnings", func(tr *osdMemTransition) { tr.Warnings = []string{"x"} }, osdMemUncertain, "update returned warnings"},
+		{"container swap", func(tr *osdMemTransition) { tr.AfterLimits.Swap = 4 * tr.Requested }, osdMemUncertain, "settings allow container swap"},
+		{"kernel", func(tr *osdMemTransition) { tr.Kernel = nil }, osdMemUncertain, "no usable kernel reading to settle a configured value"},
+		{"reply", func(tr *osdMemTransition) { tr.ReplyReceived = false }, osdMemAppliedUncertainRply, ""},
+		{"running", func(tr *osdMemTransition) { tr.AfterState.Running = false }, osdMemConfiguredOnly, ""},
+	} {
 		tr := goodOOMTransition(oomBaseline, 1, true)
 		c.mutate(&tr)
-		if got, _ := classifyOSDMemTransition(tr, osdMemChecks{}); got == osdMemApplied {
-			t.Errorf("%s: accepted as a clean application", c.name)
-		}
-		var checks osdMemChecks
-		c.skip(&checks)
-		if got, err := classifyOSDMemTransition(tr, checks); got != c.want {
-			t.Errorf("%s: with the rule disabled %s (%v), want %s", c.name, got, err, c.want)
+		got, err := classifyOSDMemTransition(tr)
+		if got != c.want || (err == nil) != (c.reason == "") || (err != nil && !strings.Contains(err.Error(), c.reason)) {
+			t.Errorf("%s: %s (%v), want %s because %q", c.name, got, err, c.want, c.reason)
 		}
 	}
 }
@@ -673,11 +663,11 @@ func TestOSDOOMProcessIdentityStillRefusesTheWrongDaemon(t *testing.T) {
 func TestOSDOOMDeniedLinkStillNeedsTheOnlyProcess(t *testing.T) {
 	s := goodOOMStep()
 	s.Process = oomProc()
-	if v, err := classifyOSDOOMStep(s, osdOOMStepChecks{}); v != osdOOMKilled {
+	if v, err := classifyOSDOOMStep(s); v != osdOOMKilled {
 		t.Fatalf("denied link with a sole daemon: %s %v", v, err)
 	}
 	s.ProcsBefore.PIDs = []int{oomPID, 9}
-	if v, _ := classifyOSDOOMStep(s, osdOOMStepChecks{}); v != osdOOMOther {
+	if v, _ := classifyOSDOOMStep(s); v != osdOOMOther {
 		t.Fatalf("denied link with a second member: %s", v)
 	}
 }
@@ -815,7 +805,7 @@ func TestOSDOOMRecorderMembershipLossReachesVictimVerdict(t *testing.T) {
 				// Keep the earlier valid ceiling sample and combine the
 				// actual counter and membership reads with the engine exit.
 				step.MembershipGapAt, step.Final = obs.MembershipGapAt, obs.final(step.ExecEnd)
-				if got, err := classifyOSDOOMStep(step, osdOOMStepChecks{}); got != want {
+				if got, err := classifyOSDOOMStep(step); got != want {
 					t.Fatalf("%s: got %s (%v), want %s", test.name, got, err, want)
 				}
 			}
@@ -833,17 +823,6 @@ func TestOSDOOMHandleSurvivesUnlinkedCounters(t *testing.T) {
 	}
 	if e, err := readOSDOOMHandle(handle); err != nil || e != (memoryEvents{Max: 4, OOM: 1, OOMKill: 1}) {
 		t.Fatalf("handle read: %+v %v", e, err)
-	}
-}
-
-func TestOSDMemTransitionContainerSwapRuleHasANegativeControl(t *testing.T) {
-	tr := goodOOMTransition(oomBaseline, 1, true)
-	tr.AfterLimits.Swap = 4 * tr.Requested
-	if _, err := classifyOSDMemTransition(tr, osdMemChecks{}); err == nil || !strings.Contains(err.Error(), "container swap") {
-		t.Fatalf("container swap not refused as such: %v", err)
-	}
-	if _, err := classifyOSDMemTransition(tr, osdMemChecks{skipSwap: true}); err != nil && strings.Contains(err.Error(), "container swap") {
-		t.Fatalf("the swap rule still refuses with the rule disabled: %v", err)
 	}
 }
 

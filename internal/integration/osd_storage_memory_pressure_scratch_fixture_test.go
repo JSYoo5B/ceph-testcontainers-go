@@ -225,10 +225,10 @@ func scratchControl(t *testing.T) memoryScratchRecord {
 }
 
 func TestMemoryScratchOutcomes(t *testing.T) {
-	if v, err := classifyMemoryScratch(scratchControl(t), memoryScratchChecks{}); v != memoryScratchWithinCeiling || err != nil {
+	if v, err := classifyMemoryScratch(scratchControl(t)); v != memoryScratchWithinCeiling || err != nil {
 		t.Fatalf("control window: %v %v", v, err)
 	}
-	if v, err := classifyMemoryScratch(scratchWindow(t, scratchAbove, scratchEventsHit), memoryScratchChecks{}); v != memoryScratchAllocatorOOM || err != nil {
+	if v, err := classifyMemoryScratch(scratchWindow(t, scratchAbove, scratchEventsHit)); v != memoryScratchAllocatorOOM || err != nil {
 		t.Fatalf("kill window: %v %v", v, err)
 	}
 	// An allocator that holds the whole request above the ceiling without any
@@ -236,13 +236,13 @@ func TestMemoryScratchOutcomes(t *testing.T) {
 	r := scratchControl(t)
 	r.Requested = scratchAbove
 	r.Report = &memoryAllocReport{Progress: scratchAbove, Chunks: 24, Final: &memoryAllocFinal{Requested: scratchAbove, Allocated: scratchAbove}}
-	if v, err := classifyMemoryScratch(r, memoryScratchChecks{}); v != memoryScratchCeilingNotEnforced || err != nil {
+	if v, err := classifyMemoryScratch(r); v != memoryScratchCeilingNotEnforced || err != nil {
 		t.Fatalf("unenforced ceiling: %v %v", v, err)
 	}
 	// An unlisted memory controller is unsupported, not a zero.
 	r = scratchControl(t)
 	r.Window.Before = scratchRead(t, scratchGroup(t, "cpu\n", "-", "-", "-", "-", "-"), cpuT0)
-	if v, err := classifyMemoryScratch(r, memoryScratchChecks{}); v != memoryScratchUnsupported || err != nil {
+	if v, err := classifyMemoryScratch(r); v != memoryScratchUnsupported || err != nil {
 		t.Fatalf("no controller: %v %v", v, err)
 	}
 }
@@ -260,104 +260,63 @@ func TestMemoryScratchRefusesIncompleteEvidence(t *testing.T) {
 		return r
 	}
 	nonzero, killed := 1, 137
-	cases := map[string]memoryScratchRecord{
-		"no declared request":         kill(func(r *memoryScratchRecord) { r.Requested = 0 }),
-		"allocator output unobserved": kill(func(r *memoryScratchRecord) { r.Report = nil }),
-		"exec outcome unobserved":     kill(func(r *memoryScratchRecord) { r.ExecExit = nil }),
-		"daemon outcome unobserved":   kill(func(r *memoryScratchRecord) { r.Window.Exit = nil }),
-		"init gone": kill(func(r *memoryScratchRecord) {
+	cases := map[string]struct {
+		record memoryScratchRecord
+		reason string
+	}{
+		"no declared request":         {kill(func(r *memoryScratchRecord) { r.Requested = 0 }), "declared request is not set"},
+		"allocator output unobserved": {kill(func(r *memoryScratchRecord) { r.Report = nil }), "allocator output is unobserved"},
+		"exec outcome unobserved":     {kill(func(r *memoryScratchRecord) { r.ExecExit = nil }), "allocator exec outcome is unobserved"},
+		"daemon outcome unobserved":   {kill(func(r *memoryScratchRecord) { r.Window.Exit = nil }), "daemon outcome is unobserved"},
+		"init gone": {kill(func(r *memoryScratchRecord) {
 			r.Window.Exit = &memoryDaemonExit{Generation: cpuGen, OOMKilled: true, ExitCode: 137, FinishedAt: cpuT0.Add(4 * time.Second)}
-		}),
-		"init of another generation": kill(func(r *memoryScratchRecord) {
+		}), "daemon-oom-victim is not a classified scratch outcome"},
+		"init of another generation": {kill(func(r *memoryScratchRecord) {
 			r.Window.Exit.Generation = containerGeneration{ID: "other", StartedAt: cpuGen.StartedAt}
-		}),
-		"two kills counted": kill(func(r *memoryScratchRecord) {
-			r.Window.After = scratchRead(t, scratchGroup(t, "memory\n", "134217728\n", "0\n", "5\n", scratchEventsTwoKill, "4242\n"), cpuT0.Add(8*time.Second))
-		}),
-		"kill without exceeding request": kill(func(r *memoryScratchRecord) { r.Requested = scratchBelow }),
-		"kill but allocator completed": kill(func(r *memoryScratchRecord) {
-			r.Report.Final = &memoryAllocFinal{Requested: scratchAbove, Allocated: scratchAbove}
-		}),
-		"kill but exit zero":           kill(func(r *memoryScratchRecord) { r.ExecExit = new(int) }),
-		"kill but exit one":            kill(func(r *memoryScratchRecord) { r.ExecExit = &nonzero }),
-		"progress reached the ceiling": kill(func(r *memoryScratchRecord) { r.Report.Progress = scratchCeiling }),
-		"limit hit without a kill": kill(func(r *memoryScratchRecord) {
-			r.Window.After = scratchRead(t, scratchGroup(t, "memory\n", "134217728\n", "0\n", "5\n", scratchEventsMaxOnly, "4242\n"), cpuT0.Add(8*time.Second))
-		}),
-		"control did not complete":    control(func(r *memoryScratchRecord) { r.Report.Final = nil }),
-		"control exit nonzero":        control(func(r *memoryScratchRecord) { r.ExecExit = &killed }),
-		"control completion mismatch": control(func(r *memoryScratchRecord) { r.Report.Final.Allocated = scratchBelow / 2 }),
-		"control requested mismatch":  control(func(r *memoryScratchRecord) { r.Report.Final.Requested = scratchBelow * 2 }),
-		"control counters advanced": control(func(r *memoryScratchRecord) {
-			r.Window.After = scratchRead(t, scratchGroup(t, "memory\n", "134217728\n", "0\n", "5\n", scratchEventsMaxOnly, "4242\n"), cpuT0.Add(8*time.Second))
-		}),
-		"swap not bounded": control(func(r *memoryScratchRecord) {
-			r.Window.After = scratchRead(t, scratchGroup(t, "memory\n", "134217728\n", "max\n", "5\n", scratchEventsOK, "4242\n"), cpuT0.Add(8*time.Second))
-		}),
-		"ceiling changed mid-window": control(func(r *memoryScratchRecord) {
-			r.Window.After = scratchRead(t, scratchGroup(t, "memory\n", "268435456\n", "0\n", "5\n", scratchEventsOK, "4242\n"), cpuT0.Add(8*time.Second))
-		}),
-		"second reading too early": control(func(r *memoryScratchRecord) { r.Window.After.At = cpuT0.Add(2 * time.Second) }),
-		"first reading unstamped":  control(func(r *memoryScratchRecord) { r.Window.Before.At = time.Time{} }),
-		"readings of another cgroup": control(func(r *memoryScratchRecord) {
-			r.Window.After.Generation = containerGeneration{ID: "other", StartedAt: cpuGen.StartedAt}
-		}),
-		"second reading unavailable":  control(func(r *memoryScratchRecord) { r.Window.After = nil }),
-		"members before not a single": kill(func(r *memoryScratchRecord) { r.Window.ProcsBefore.PIDs = []int{scratchInitPID, 9} }),
-		"members before not observed": kill(func(r *memoryScratchRecord) { r.Window.ProcsBefore = memoryProcs{} }),
-	}
-	for name, r := range cases {
-		v, err := classifyMemoryScratch(r, memoryScratchChecks{})
-		if v != memoryScratchInconclusive || err == nil || (!errors.Is(err, errMemoryScratch) && !errors.Is(err, errMemoryPressure)) {
-			t.Errorf("%s: %v %v", name, v, err)
-		}
-	}
-}
-
-func TestMemoryScratchNegativeControlsBreakEachRule(t *testing.T) {
-	var zero, killedExit = 0, 137
-	type tc struct {
-		name   string
-		record func() memoryScratchRecord
-		checks memoryScratchChecks
-		want   memoryScratchVerdict
-	}
-	kill := func(f func(*memoryScratchRecord)) func() memoryScratchRecord {
-		return func() memoryScratchRecord {
-			r := scratchWindow(t, scratchAbove, scratchEventsHit)
-			f(&r)
-			return r
-		}
-	}
-	control := func(f func(*memoryScratchRecord)) func() memoryScratchRecord {
-		return func() memoryScratchRecord {
-			r := scratchControl(t)
-			f(&r)
-			return r
-		}
-	}
-	for _, c := range []tc{
-		{"members before", kill(func(r *memoryScratchRecord) { r.Window.ProcsBefore.PIDs = []int{scratchInitPID, 9} }), memoryScratchChecks{skipMembers: true}, memoryScratchAllocatorOOM},
-		{"output presence", kill(func(r *memoryScratchRecord) { r.Report = nil }), memoryScratchChecks{skipReport: true}, memoryScratchInconclusive},
-		{"exec presence", kill(func(r *memoryScratchRecord) { r.ExecExit = nil }), memoryScratchChecks{skipExec: true}, memoryScratchInconclusive},
-		{"init alive", kill(func(r *memoryScratchRecord) {
-			r.Window.Exit = &memoryDaemonExit{Generation: cpuGen, Running: false, FinishedAt: cpuT0.Add(4 * time.Second)}
+		}), "daemon outcome belongs to another container generation"},
+		"init stopped while a helper was seen": {kill(func(r *memoryScratchRecord) {
+			r.Window.Exit = &memoryDaemonExit{Generation: cpuGen, FinishedAt: cpuT0.Add(4 * time.Second)}
 			r.Window.OtherProcSeen = true
-		}), memoryScratchChecks{skipInitAlive: true}, memoryScratchAllocatorOOM},
-		{"kill count", kill(func(r *memoryScratchRecord) {
+		}), "scratch init is not running after the window"},
+		"two kills counted": {kill(func(r *memoryScratchRecord) {
 			r.Window.After = scratchRead(t, scratchGroup(t, "memory\n", "134217728\n", "0\n", "5\n", scratchEventsTwoKill, "4242\n"), cpuT0.Add(8*time.Second))
-		}), memoryScratchChecks{skipKillCount: true}, memoryScratchAllocatorOOM},
-		{"request bound", kill(func(r *memoryScratchRecord) { r.Requested = scratchBelow }), memoryScratchChecks{skipBound: true}, memoryScratchAllocatorOOM},
-		{"kill completion", kill(func(r *memoryScratchRecord) { r.ExecExit = &zero }), memoryScratchChecks{skipComplete: true}, memoryScratchAllocatorOOM},
-		{"progress below ceiling", kill(func(r *memoryScratchRecord) { r.Report.Progress = scratchCeiling }), memoryScratchChecks{skipProgress: true}, memoryScratchAllocatorOOM},
-		{"control completion", control(func(r *memoryScratchRecord) { r.ExecExit = &killedExit }), memoryScratchChecks{skipComplete: true}, memoryScratchWithinCeiling},
-		{"control join", control(func(r *memoryScratchRecord) { r.Report.Final.Allocated = 1 }), memoryScratchChecks{skipJoin: true}, memoryScratchWithinCeiling},
-	} {
-		if v, err := classifyMemoryScratch(c.record(), memoryScratchChecks{}); v != memoryScratchInconclusive || err == nil {
-			t.Errorf("%s: intact rules accepted the broken record: %v %v", c.name, v, err)
-		}
-		if v, err := classifyMemoryScratch(c.record(), c.checks); v != c.want {
-			t.Errorf("%s: disabling the rule gave %v %v, want %v", c.name, v, err, c.want)
+		}), "the window counted 2 kills, not exactly one"},
+		"kill without exceeding request": {kill(func(r *memoryScratchRecord) { r.Requested = scratchBelow }), "the request does not exceed the ceiling"},
+		"kill but allocator completed": {kill(func(r *memoryScratchRecord) {
+			r.Report.Final = &memoryAllocFinal{Requested: scratchAbove, Allocated: scratchAbove}
+		}), "did not end by SIGKILL without a completion line"},
+		"kill but exit zero":           {kill(func(r *memoryScratchRecord) { r.ExecExit = new(int) }), "did not end by SIGKILL without a completion line"},
+		"kill but exit one":            {kill(func(r *memoryScratchRecord) { r.ExecExit = &nonzero }), "did not end by SIGKILL without a completion line"},
+		"progress reached the ceiling": {kill(func(r *memoryScratchRecord) { r.Report.Progress = scratchCeiling }), "allocator held the whole ceiling before it was killed"},
+		"limit hit without a kill": {kill(func(r *memoryScratchRecord) {
+			r.Window.After = scratchRead(t, scratchGroup(t, "memory\n", "134217728\n", "0\n", "5\n", scratchEventsMaxOnly, "4242\n"), cpuT0.Add(8*time.Second))
+		}), "limit-hit-daemon-survived is not a classified scratch outcome"},
+		"control did not complete":    {control(func(r *memoryScratchRecord) { r.Report.Final = nil }), "allocator did not complete although no kill was counted"},
+		"control exit nonzero":        {control(func(r *memoryScratchRecord) { r.ExecExit = &killed }), "allocator did not complete although no kill was counted"},
+		"control completion mismatch": {control(func(r *memoryScratchRecord) { r.Report.Final.Allocated = scratchBelow / 2 }), "completion does not match the declared request"},
+		"control requested mismatch":  {control(func(r *memoryScratchRecord) { r.Report.Final.Requested = scratchBelow * 2 }), "completion does not match the declared request"},
+		"control counters advanced": {control(func(r *memoryScratchRecord) {
+			r.Window.After = scratchRead(t, scratchGroup(t, "memory\n", "134217728\n", "0\n", "5\n", scratchEventsMaxOnly, "4242\n"), cpuT0.Add(8*time.Second))
+		}), "limit-hit-daemon-survived is not a classified scratch outcome"},
+		"swap not bounded": {control(func(r *memoryScratchRecord) {
+			r.Window.After = scratchRead(t, scratchGroup(t, "memory\n", "134217728\n", "max\n", "5\n", scratchEventsOK, "4242\n"), cpuT0.Add(8*time.Second))
+		}), "swap is not bounded to zero"},
+		"ceiling changed mid-window": {control(func(r *memoryScratchRecord) {
+			r.Window.After = scratchRead(t, scratchGroup(t, "memory\n", "268435456\n", "0\n", "5\n", scratchEventsOK, "4242\n"), cpuT0.Add(8*time.Second))
+		}), "installed memory.max differs"},
+		"second reading too early": {control(func(r *memoryScratchRecord) { r.Window.After.At = cpuT0.Add(2 * time.Second) }), "second reading was taken before the window ended"},
+		"first reading unstamped":  {control(func(r *memoryScratchRecord) { r.Window.Before.At = time.Time{} }), "a witness reading time is not recorded"},
+		"readings of another cgroup": {control(func(r *memoryScratchRecord) {
+			r.Window.After.Generation = containerGeneration{ID: "other", StartedAt: cpuGen.StartedAt}
+		}), "readings do not belong to the declared daemon generation"},
+		"second reading unavailable":  {control(func(r *memoryScratchRecord) { r.Window.After = nil }), "post-window reading is unavailable"},
+		"members before not a single": {kill(func(r *memoryScratchRecord) { r.Window.ProcsBefore.PIDs = []int{scratchInitPID, 9} }), "the scratch init was not the only cgroup member"},
+		"members before not observed": {control(func(r *memoryScratchRecord) { r.Window.ProcsBefore = memoryProcs{} }), "the scratch init was not the only cgroup member"},
+	}
+	for name, c := range cases {
+		v, err := classifyMemoryScratch(c.record)
+		if v != memoryScratchInconclusive || (!errors.Is(err, errMemoryScratch) && !errors.Is(err, errMemoryPressure)) || !strings.Contains(err.Error(), c.reason) {
+			t.Errorf("%s: %v %v, want %q", name, v, err, c.reason)
 		}
 	}
 }
@@ -374,7 +333,7 @@ func TestMemoryScratchWitnessReadIsFencedAndListsMembers(t *testing.T) {
 		}
 	}
 	write(map[string]string{"memory.max": "134217728\n", "memory.swap.max": "0\n", "memory.current": "5\n", "memory.events.local": scratchEventsOK, "cgroup.procs": "4242\n"})
-	target := bound(t, b, cpuBindChecks{})
+	target := bound(t, b)
 	w, procs, err := readMemoryScratchWitness(target, fixedState(goodState()), tick())
 	if err != nil || !w.ControllerListed || w.Max.Bytes != scratchCeiling || !procs.Observed || len(procs.PIDs) != 1 || procs.PIDs[0] != bindPID {
 		t.Fatalf("read: %+v %+v %v", w, procs, err)
@@ -390,22 +349,10 @@ func TestMemoryScratchWitnessReadIsFencedAndListsMembers(t *testing.T) {
 		t.Fatalf("replaced generation read: %v", err)
 	}
 	// A cgroup that disappears between the fences is a refusal, not a zero.
+	// The reads before it succeed, so only the closing fence can refuse it.
 	target.betweenFences = func() { _ = os.RemoveAll(dir) }
-	if _, _, err := readMemoryScratchWitness(target, fixedState(goodState()), tick()); !errors.Is(err, errCPUBinding) {
+	if _, _, err := readMemoryScratchWitness(target, fixedState(goodState()), tick()); !errors.Is(err, errCPUBinding) || !strings.Contains(err.Error(), "cgroup directory replaced or removed") {
 		t.Fatalf("cgroup removed mid-read: %v", err)
-	}
-	// The closing fence is what refuses it: the negative control reads through.
-	b2 := newBindTree(t)
-	dir2 := filepath.Join(b2.roots.Cgroup, b2.rel)
-	for name, data := range map[string]string{"memory.max": "134217728\n", "memory.swap.max": "0\n", "memory.current": "5\n", "memory.events.local": scratchEventsOK, "cgroup.procs": "4242\n"} {
-		if err := os.WriteFile(filepath.Join(dir2, name), []byte(data), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	loose := bound(t, b2, cpuBindChecks{skipPostFence: true})
-	loose.betweenFences = func() { _ = os.RemoveAll(dir2) }
-	if _, _, err := readMemoryScratchWitness(loose, fixedState(goodState()), tick()); err != nil {
-		t.Fatalf("without the closing fence the removed cgroup was refused: %v", err)
 	}
 
 	// Unreadable or malformed membership is unavailable evidence.
@@ -417,7 +364,7 @@ func TestMemoryScratchWitnessReadIsFencedAndListsMembers(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	target3 := bound(t, b3, cpuBindChecks{})
+	target3 := bound(t, b3)
 	if _, _, err := readMemoryScratchWitness(target3, fixedState(goodState()), tick()); !errors.Is(err, errMemoryWitnessUnavail) {
 		t.Fatalf("missing cgroup.procs: %v", err)
 	}

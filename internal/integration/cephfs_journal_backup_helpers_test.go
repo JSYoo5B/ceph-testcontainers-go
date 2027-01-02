@@ -64,20 +64,6 @@ type jbManifest struct {
 	PayloadSHA256 string
 }
 
-// jbBreak deliberately breaks one rule of the admission; the negative
-// controls use it to show that the matching test fails without that rule.
-type jbBreak string
-
-const (
-	jbIntact          jbBreak = ""
-	jbRelaxEquality   jbBreak = "relax-equality"
-	jbMissingAsZero   jbBreak = "missing-as-zero"
-	jbDivergentIsCorr jbBreak = "divergent-as-short-or-corrupt"
-	jbRewriteHeader   jbBreak = "rewrite-saved-header"
-	jbSkipHash        jbBreak = "skip-hash"
-	jbSkipSizeCheck   jbBreak = "skip-size-check"
-)
-
 var jbFieldPatterns = []struct {
 	name   string
 	re     *regexp.Regexp
@@ -115,7 +101,7 @@ func jbSum(b []byte) string {
 // twice, does not match its exact format (for example null or text where an
 // integer is required), whose decimal and hexadecimal spellings disagree, or
 // that exceeds the bound, is an error: it is never decoded as zero.
-func jbParseHeader(hdr []byte, missingAsZero bool) (map[string]uint64, error) {
+func jbParseHeader(hdr []byte) (map[string]uint64, error) {
 	end := bytes.IndexByte(hdr, 4)
 	if end < 0 {
 		return nil, fmt.Errorf("header terminator 0x04 absent")
@@ -128,10 +114,6 @@ func jbParseHeader(hdr []byte, missingAsZero bool) (map[string]uint64, error) {
 		}
 		m := p.re.FindSubmatch(text)
 		if m == nil {
-			if missingAsZero {
-				fields[p.name] = 0
-				continue
-			}
 			return nil, fmt.Errorf("field %q missing or not an integer", p.name)
 		}
 		v, err := strconv.ParseUint(string(m[1]), 10, 64)
@@ -150,10 +132,8 @@ func jbParseHeader(hdr []byte, missingAsZero bool) (map[string]uint64, error) {
 }
 
 // jbAdmit classifies one backup. It never writes to the backup: the saved
-// header and the payload stay byte-for-byte as transferred. When the
-// deliberate breakage rewrites or truncates, it does so on the input slice so
-// that the immutability control can observe it.
-func jbAdmit(file []byte, m jbManifest, brk jbBreak) jbRecord {
+// header and the payload stay byte-for-byte as transferred.
+func jbAdmit(file []byte, m jbManifest) jbRecord {
 	rec := jbRecord{FileSize: uint64(len(file))}
 	if len(file) < jbHeaderLen {
 		rec.Class, rec.Reason = jbShortOrCorrupt, "file shorter than the 4096-byte header"
@@ -163,7 +143,7 @@ func jbAdmit(file []byte, m jbManifest, brk jbBreak) jbRecord {
 		rec.Class, rec.Reason = jbShortOrCorrupt, "header magic absent"
 		return rec
 	}
-	f, err := jbParseHeader(file[:jbHeaderLen], brk == jbMissingAsZero)
+	f, err := jbParseHeader(file[:jbHeaderLen])
 	if err != nil {
 		rec.Class, rec.Reason = jbInconclusive, err.Error()
 		return rec
@@ -171,7 +151,7 @@ func jbAdmit(file []byte, m jbManifest, brk jbBreak) jbRecord {
 	rec.Start, rec.Length, rec.PersistedWritePos = f["start offset"], f["length"], f["write_pos"]
 	rec.StripeUnit, rec.StripeCount, rec.ObjectSize = f["stripe_unit"], f["stripe_count"], f["object_size"]
 	rec.PayloadEnd = rec.Start + rec.Length // both are bounded by 2^50
-	if brk != jbSkipSizeCheck && (rec.FileSize != m.FileSize || rec.FileSize != rec.PayloadEnd) {
+	if rec.FileSize != m.FileSize || rec.FileSize != rec.PayloadEnd {
 		rec.Class, rec.Reason = jbShortOrCorrupt, fmt.Sprintf("file size %d, manifest %d, start+length %d", rec.FileSize, m.FileSize, rec.PayloadEnd)
 		return rec
 	}
@@ -181,7 +161,7 @@ func jbAdmit(file []byte, m jbManifest, brk jbBreak) jbRecord {
 	}
 	rec.PayloadSHA256 = jbSum(file[rec.Start:rec.PayloadEnd])
 	rec.WholeSHA256 = jbSum(file)
-	if brk != jbSkipHash && (rec.PayloadSHA256 != m.PayloadSHA256 || rec.WholeSHA256 != m.WholeSHA256) {
+	if rec.PayloadSHA256 != m.PayloadSHA256 || rec.WholeSHA256 != m.WholeSHA256 {
 		rec.Class, rec.Reason = jbShortOrCorrupt, "checksum differs from the manifest"
 		return rec
 	}
@@ -189,14 +169,8 @@ func jbAdmit(file []byte, m jbManifest, brk jbBreak) jbRecord {
 		rec.Class, rec.Reason = jbOutsideLayout, "not the one-stripe layout"
 		return rec
 	}
-	if rec.PersistedWritePos != rec.PayloadEnd && brk != jbRelaxEquality {
+	if rec.PersistedWritePos != rec.PayloadEnd {
 		rec.Class, rec.Reason = jbOutsideDivergentEnd, fmt.Sprintf("persisted write_pos %d, payload end %d", rec.PersistedWritePos, rec.PayloadEnd)
-		if brk == jbDivergentIsCorr {
-			rec.Class = jbShortOrCorrupt
-		}
-		if brk == jbRewriteHeader {
-			copy(file[:jbHeaderLen], jbHeader(rec.Start, rec.Length, rec.PayloadEnd, rec.StripeUnit, rec.StripeCount, rec.ObjectSize))
-		}
 		return rec
 	}
 	rec.Class = jbAdmitted
@@ -244,10 +218,10 @@ func jeObserve(obs []byte, export []byte) (jeOutcome, string, jbRecord) {
 	// The payload hash is derived from the header-declared start of the same
 	// bytes; the whole-file hash and size are what the capture recorded.
 	manifest := jbManifest{FileSize: size, WholeSHA256: whole}
-	if fields, err := jbParseHeader(export[:min(len(export), jbHeaderLen)], false); err == nil && fields["start offset"] <= uint64(len(export)) {
+	if fields, err := jbParseHeader(export[:min(len(export), jbHeaderLen)]); err == nil && fields["start offset"] <= uint64(len(export)) {
 		manifest.PayloadSHA256 = jbSum(export[fields["start offset"]:])
 	}
-	rec := jbAdmit(append([]byte(nil), export...), manifest, jbIntact)
+	rec := jbAdmit(append([]byte(nil), export...), manifest)
 	if rec.Class == jbInconclusive {
 		return jeObsInconclusive, rec.Reason, rec
 	}

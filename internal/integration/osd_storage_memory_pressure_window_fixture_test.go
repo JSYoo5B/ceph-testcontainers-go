@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -167,7 +168,7 @@ func TestMemoryWitnessReaderRefusesMissingAndHierarchicalEvidence(t *testing.T) 
 
 func TestMemoryPressureOutcomes(t *testing.T) {
 	r := memWindow(t, memEventsKill)
-	if v, err := classifyMemoryPressure(r, memoryPressureChecks{}); v != memoryDaemonVictim || err != nil {
+	if v, err := classifyMemoryPressure(r); v != memoryDaemonVictim || err != nil {
 		t.Fatalf("complete victim window: %v %v", v, err)
 	}
 	running := &memoryDaemonExit{Generation: memGen, Running: true}
@@ -179,137 +180,104 @@ func TestMemoryPressureOutcomes(t *testing.T) {
 	}{
 		{"limit not reached", memEventsZero, running, memoryLimitNotReached},
 		{"limit hit, daemon survived", memEventsHit, running, memoryLimitHitSurvived},
-		{"kill counted, daemon alive", memEventsKill, running, memoryOtherVictim},
-		{"kill counted, exit not an OOM exit", memEventsKill, &memoryDaemonExit{Generation: memGen, ExitCode: 137, FinishedAt: memT0.Add(4 * time.Second)}, memoryOtherVictim},
 	} {
 		w := memWindow(t, c.after)
 		w.Exit = c.exit
-		if v, err := classifyMemoryPressure(w, memoryPressureChecks{}); v != c.want || err != nil {
+		if v, err := classifyMemoryPressure(w); v != c.want || err != nil {
 			t.Errorf("%s: %v %v", c.name, v, err)
 		}
 	}
 	// Several kills, a helper in the cgroup, a helper seen later and a daemon
 	// that was not the only member are all other-or-unknown, never the daemon.
-	for name, mutate := range map[string]func(*memoryPressureRecord){
-		"two kills": func(r *memoryPressureRecord) {
+	for name, c := range map[string]struct {
+		mutate func(*memoryPressureRecord)
+		reason string
+	}{
+		"two kills": {func(r *memoryPressureRecord) {
 			r.After.Events.OOMKill = r.Before.Events.OOMKill + 2
-		},
-		"helper present before": func(r *memoryPressureRecord) { r.ProcsBefore.PIDs = []int{7, 9} },
-		"helper seen later":     func(r *memoryPressureRecord) { r.OtherProcSeen = true },
-		"other pid is the only": func(r *memoryPressureRecord) { r.ProcsBefore.PIDs = []int{9} },
-		"empty membership":      func(r *memoryPressureRecord) { r.ProcsBefore.PIDs = nil },
-		"exit not an OOM exit":  func(r *memoryPressureRecord) { r.Exit.OOMKilled = false },
-		"daemon still running":  func(r *memoryPressureRecord) { r.Exit.Running = true },
+		}, "2 kills were counted, not exactly one"},
+		"helper present before": {func(r *memoryPressureRecord) { r.ProcsBefore.PIDs = []int{7, 9} }, "daemon was not the only cgroup member"},
+		"helper seen later":     {func(r *memoryPressureRecord) { r.OtherProcSeen = true }, "daemon was not the only cgroup member"},
+		"other pid is the only": {func(r *memoryPressureRecord) { r.ProcsBefore.PIDs = []int{9} }, "daemon was not the only cgroup member"},
+		"empty membership":      {func(r *memoryPressureRecord) { r.ProcsBefore.PIDs = nil }, "daemon was not the only cgroup member"},
+		"exit not an OOM exit":  {func(r *memoryPressureRecord) { r.Exit.OOMKilled = false }, "engine does not report an OOM exit"},
+		"daemon still running":  {func(r *memoryPressureRecord) { r.Exit.Running = true }, "daemon is still running"},
 	} {
 		w := memWindow(t, memEventsKill)
-		mutate(&w)
-		if v, err := classifyMemoryPressure(w, memoryPressureChecks{}); v != memoryOtherVictim || err != nil {
-			t.Errorf("%s: %v %v", name, v, err)
+		c.mutate(&w)
+		if v, err := classifyMemoryPressure(w); v != memoryOtherVictim || !errors.Is(err, errMemoryPressure) || !strings.Contains(err.Error(), c.reason) {
+			t.Errorf("%s: %v %v, want %q", name, v, err, c.reason)
 		}
 	}
 }
 
 func TestMemoryPressureRefusesIncompleteEvidence(t *testing.T) {
-	cases := map[string]func(*memoryPressureRecord){
-		"generation incomplete":       func(r *memoryPressureRecord) { r.Generation = containerGeneration{} },
-		"record id differs":           func(r *memoryPressureRecord) { r.Generation.ID = "m2" },
-		"record start differs":        func(r *memoryPressureRecord) { r.Generation.StartedAt = "2026-10-25T00:01:00Z" },
-		"after from another start":    func(r *memoryPressureRecord) { r.After.Generation.StartedAt = "2026-10-25T00:01:00Z" },
-		"before from another id":      func(r *memoryPressureRecord) { r.Before.Generation.ID = "m2" },
-		"post-window reading gone":    func(r *memoryPressureRecord) { r.After = nil },
-		"first reading time missing":  func(r *memoryPressureRecord) { r.Before.At = time.Time{} },
-		"second reading time missing": func(r *memoryPressureRecord) { r.After.At = time.Time{} },
-		"first reading too late":      func(r *memoryPressureRecord) { r.Before.At = r.ExecStart.Add(time.Millisecond) },
-		"second reading too early":    func(r *memoryPressureRecord) { r.After.At = r.ExecEnd.Add(-time.Millisecond) },
-		"window not ordered":          func(r *memoryPressureRecord) { r.ExecEnd = r.ExecStart },
-		"window start missing":        func(r *memoryPressureRecord) { r.ExecStart = time.Time{} },
-		"expected limit unlimited":    func(r *memoryPressureRecord) { r.Expected = memoryLimit{Unlimited: true} },
-		"expected limit zero":         func(r *memoryPressureRecord) { r.Expected = memoryLimit{} },
-		"limit differs from expect":   func(r *memoryPressureRecord) { r.Expected.Bytes *= 2 },
-		"limit removed after":         func(r *memoryPressureRecord) { r.After.Max = memoryLimit{Unlimited: true} },
-		"swap unlimited before":       func(r *memoryPressureRecord) { r.Before.SwapMax = memoryLimit{Unlimited: true} },
-		"swap finite after":           func(r *memoryPressureRecord) { r.After.SwapMax = memoryLimit{Bytes: 4096} },
-		"max counter decreased":       func(r *memoryPressureRecord) { r.After.Events.Max = 1 },
-		"oom counter decreased":       func(r *memoryPressureRecord) { r.After.Events.OOM = 0 },
-		"kill counter decreased":      func(r *memoryPressureRecord) { r.Before.Events.OOMKill = 5 },
-		"kill without oom":            func(r *memoryPressureRecord) { r.After.Events.OOM = r.Before.Events.OOM },
-		"oom without max":             func(r *memoryPressureRecord) { r.After.Events.Max = r.Before.Events.Max },
-		"daemon outcome unobserved":   func(r *memoryPressureRecord) { r.Exit = nil },
-		"exit of another start":       func(r *memoryPressureRecord) { r.Exit.Generation.StartedAt = "2026-10-25T00:01:00Z" },
-		"exit of another id":          func(r *memoryPressureRecord) { r.Exit.Generation.ID = "m2" },
-		"exit before the window":      func(r *memoryPressureRecord) { r.Exit.FinishedAt = r.ExecStart.Add(-time.Millisecond) },
-		"exit after the window":       func(r *memoryPressureRecord) { r.Exit.FinishedAt = r.ExecEnd.Add(time.Millisecond) },
-		"exit time missing":           func(r *memoryPressureRecord) { r.Exit.FinishedAt = time.Time{} },
-		"membership unobserved":       func(r *memoryPressureRecord) { r.ProcsBefore = memoryProcs{} },
-		"pid missing":                 func(r *memoryPressureRecord) { r.PID = 0 },
-		"process start missing":       func(r *memoryPressureRecord) { r.ProcessStart = "" },
-		"stopped without a kill": func(r *memoryPressureRecord) {
+	cases := map[string]struct {
+		mutate func(*memoryPressureRecord)
+		reason string
+	}{
+		"generation incomplete":       {func(r *memoryPressureRecord) { r.Generation = containerGeneration{} }, "frozen generation is incomplete"},
+		"record id differs":           {func(r *memoryPressureRecord) { r.Generation.ID = "m2" }, "readings do not belong to the declared daemon generation"},
+		"record start differs":        {func(r *memoryPressureRecord) { r.Generation.StartedAt = "2026-10-25T00:01:00Z" }, "readings do not belong to the declared daemon generation"},
+		"after from another start":    {func(r *memoryPressureRecord) { r.After.Generation.StartedAt = "2026-10-25T00:01:00Z" }, "readings do not belong to the declared daemon generation"},
+		"before from another id":      {func(r *memoryPressureRecord) { r.Before.Generation.ID = "m2" }, "readings do not belong to the declared daemon generation"},
+		"post-window reading gone":    {func(r *memoryPressureRecord) { r.After = nil }, "post-window reading is unavailable"},
+		"first reading time missing":  {func(r *memoryPressureRecord) { r.Before.At = time.Time{} }, "a witness reading time is not recorded"},
+		"second reading time missing": {func(r *memoryPressureRecord) { r.After.At = time.Time{} }, "a witness reading time is not recorded"},
+		"first reading too late":      {func(r *memoryPressureRecord) { r.Before.At = r.ExecStart.Add(time.Millisecond) }, "first reading was taken after the step was dispatched"},
+		"second reading too early":    {func(r *memoryPressureRecord) { r.After.At = r.ExecEnd.Add(-time.Millisecond) }, "second reading was taken before the window ended"},
+		"window not ordered":          {func(r *memoryPressureRecord) { r.ExecEnd = r.ExecStart }, "window is not ordered"},
+		"window start missing":        {func(r *memoryPressureRecord) { r.ExecStart = time.Time{} }, "window is not ordered"},
+		"expected limit unlimited":    {func(r *memoryPressureRecord) { r.Expected = memoryLimit{Unlimited: true} }, "expected limit is not finite"},
+		"expected limit zero":         {func(r *memoryPressureRecord) { r.Expected = memoryLimit{} }, "expected limit is not finite"},
+		"limit differs from expect":   {func(r *memoryPressureRecord) { r.Expected.Bytes *= 2 }, "installed memory.max differs"},
+		"limit removed after":         {func(r *memoryPressureRecord) { r.After.Max = memoryLimit{Unlimited: true} }, "installed memory.max differs"},
+		"swap unlimited before":       {func(r *memoryPressureRecord) { r.Before.SwapMax = memoryLimit{Unlimited: true} }, "swap is not bounded to zero"},
+		"swap finite after":           {func(r *memoryPressureRecord) { r.After.SwapMax = memoryLimit{Bytes: 4096} }, "swap is not bounded to zero"},
+		"max counter decreased":       {func(r *memoryPressureRecord) { r.After.Events.Max = 1 }, "local counter decreased"},
+		"oom counter decreased":       {func(r *memoryPressureRecord) { r.After.Events.OOM = 0 }, "local counter decreased"},
+		"kill counter decreased":      {func(r *memoryPressureRecord) { r.Before.Events.OOMKill = 5 }, "local counter decreased"},
+		"kill without oom":            {func(r *memoryPressureRecord) { r.After.Events.OOM = r.Before.Events.OOM }, "local counters advanced inconsistently"},
+		"oom without max":             {func(r *memoryPressureRecord) { r.After.Events.Max = r.Before.Events.Max }, "local counters advanced inconsistently"},
+		"daemon outcome unobserved":   {func(r *memoryPressureRecord) { r.Exit = nil }, "daemon outcome is unobserved"},
+		"exit of another start":       {func(r *memoryPressureRecord) { r.Exit.Generation.StartedAt = "2026-10-25T00:01:00Z" }, "daemon outcome belongs to another container generation"},
+		"exit of another id":          {func(r *memoryPressureRecord) { r.Exit.Generation.ID = "m2" }, "daemon outcome belongs to another container generation"},
+		"exit before the window":      {func(r *memoryPressureRecord) { r.Exit.FinishedAt = r.ExecStart.Add(-time.Millisecond) }, "daemon exit time is outside"},
+		"exit after the window":       {func(r *memoryPressureRecord) { r.Exit.FinishedAt = r.ExecEnd.Add(time.Millisecond) }, "daemon exit time is outside"},
+		"exit time missing":           {func(r *memoryPressureRecord) { r.Exit.FinishedAt = time.Time{} }, "daemon exit time is outside"},
+		"membership unobserved":       {func(r *memoryPressureRecord) { r.ProcsBefore = memoryProcs{} }, "daemon process identity or cgroup membership is unobserved"},
+		"pid missing":                 {func(r *memoryPressureRecord) { r.PID = 0 }, "daemon process identity or cgroup membership is unobserved"},
+		"process start missing":       {func(r *memoryPressureRecord) { r.ProcessStart = "" }, "daemon process identity or cgroup membership is unobserved"},
+		"stopped without a kill": {func(r *memoryPressureRecord) {
 			r.After.Events = r.Before.Events
-		},
-		"oom handling without a kill": func(r *memoryPressureRecord) {
+		}, "without a counted kill"},
+		"oom handling without a kill": {func(r *memoryPressureRecord) {
 			r.After.Events = memoryEvents{Max: 9, OOM: 2, OOMKill: r.Before.Events.OOMKill}
-		},
+		}, "without a counted kill"},
 	}
-	for name, mutate := range cases {
+	for name, c := range cases {
 		w := memWindow(t, memEventsKill)
-		mutate(&w)
-		v, err := classifyMemoryPressure(w, memoryPressureChecks{})
-		if v != memoryPressureIncomplete || !errors.Is(err, errMemoryPressure) {
-			t.Errorf("%s: %v %v", name, v, err)
+		c.mutate(&w)
+		v, err := classifyMemoryPressure(w)
+		if v != memoryPressureIncomplete || !errors.Is(err, errMemoryPressure) || !strings.Contains(err.Error(), c.reason) {
+			t.Errorf("%s: %v %v, want %q", name, v, err, c.reason)
 		}
 	}
 
 	// Missing readings or a missing controller are unsupported, never zero.
 	noBefore := memWindow(t, memEventsKill)
 	noBefore.Before = nil
-	if v, _ := classifyMemoryPressure(noBefore, memoryPressureChecks{}); v != memoryPressureUnsupported {
+	if v, _ := classifyMemoryPressure(noBefore); v != memoryPressureUnsupported {
 		t.Errorf("missing first reading: %v", v)
 	}
 	noCtl := memWindow(t, memEventsKill)
 	noCtl.After.ControllerListed = false
-	if v, _ := classifyMemoryPressure(noCtl, memoryPressureChecks{}); v != memoryPressureUnsupported {
+	if v, _ := classifyMemoryPressure(noCtl); v != memoryPressureUnsupported {
 		t.Errorf("controller dropped: %v", v)
 	}
 	hier := memWindow(t, memEventsKill)
 	hier.After.Source = "cgroup-v2-hierarchical:memory"
-	if v, err := classifyMemoryPressure(hier, memoryPressureChecks{}); v != memoryPressureIncomplete || err == nil {
+	if v, err := classifyMemoryPressure(hier); v != memoryPressureIncomplete || err == nil {
 		t.Errorf("foreign source: %v %v", v, err)
-	}
-}
-
-// Each rule is switched off in turn; the matching scenario must then be
-// accepted as a daemon OOM, proving the tests above exercise the rule.
-func TestMemoryPressureNegativeControlsBreakEachRule(t *testing.T) {
-	cases := []struct {
-		name   string
-		mutate func(*memoryPressureRecord)
-		checks memoryPressureChecks
-	}{
-		{"join", func(r *memoryPressureRecord) { r.After.Generation.ID = "m2" }, memoryPressureChecks{skipJoin: true}},
-		{"bracket", func(r *memoryPressureRecord) { r.Before.At = r.ExecStart.Add(time.Second) }, memoryPressureChecks{skipBracket: true}},
-		{"before time missing", func(r *memoryPressureRecord) { r.Before.At = time.Time{} }, memoryPressureChecks{skipStamp: true}},
-		{"after time missing", func(r *memoryPressureRecord) { r.After.At = time.Time{} }, memoryPressureChecks{skipStamp: true, skipBracket: true}},
-		{"limit", func(r *memoryPressureRecord) { r.Expected.Bytes *= 2 }, memoryPressureChecks{skipLimit: true}},
-		{"swap", func(r *memoryPressureRecord) { r.After.SwapMax = memoryLimit{Unlimited: true} }, memoryPressureChecks{skipSwap: true}},
-		{"rollback", func(r *memoryPressureRecord) { r.Before.Events.Max = 20 }, memoryPressureChecks{skipRollback: true}},
-		{"consistency", func(r *memoryPressureRecord) { r.After.Events.OOM = r.Before.Events.OOM }, memoryPressureChecks{skipConsist: true}},
-		{"exit join", func(r *memoryPressureRecord) { r.Exit.Generation.ID = "m2" }, memoryPressureChecks{skipExitJoin: true}},
-		{"exit window", func(r *memoryPressureRecord) { r.Exit.FinishedAt = r.ExecEnd.Add(time.Hour) }, memoryPressureChecks{skipExitWindow: true}},
-		{"singleton", func(r *memoryPressureRecord) { r.ProcsBefore.PIDs = []int{7, 9} }, memoryPressureChecks{skipSingleton: true}},
-		{"later helper", func(r *memoryPressureRecord) { r.OtherProcSeen = true }, memoryPressureChecks{skipSingleton: true}},
-		{"oom flag", func(r *memoryPressureRecord) { r.Exit.OOMKilled = false }, memoryPressureChecks{skipOOMFlag: true}},
-		{"process gone", func(r *memoryPressureRecord) { r.Exit.Running = true }, memoryPressureChecks{skipGone: true}},
-		{"kill count", func(r *memoryPressureRecord) { r.After.Events.OOMKill = r.Before.Events.OOMKill + 2 }, memoryPressureChecks{skipKillCount: true}},
-	}
-	for _, c := range cases {
-		r := memWindow(t, memEventsKill)
-		c.mutate(&r)
-		strict, _ := classifyMemoryPressure(r, memoryPressureChecks{})
-		if strict == memoryDaemonVictim {
-			t.Errorf("%s: strict classifier accepted the broken window", c.name)
-		}
-		if broken, _ := classifyMemoryPressure(r, c.checks); broken != memoryDaemonVictim {
-			t.Errorf("%s: disabled rule still refused (%v); control proves nothing", c.name, broken)
-		}
 	}
 }

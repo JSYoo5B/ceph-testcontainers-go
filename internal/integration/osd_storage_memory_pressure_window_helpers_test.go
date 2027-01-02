@@ -231,37 +231,26 @@ const (
 	memoryPressureIncomplete memoryPressureVerdict = "incomplete"
 )
 
-// memoryPressureChecks disables one rule per negative control.
-type memoryPressureChecks struct {
-	skipJoin       bool
-	skipBracket    bool
-	skipStamp      bool
-	skipLimit      bool
-	skipSwap       bool
-	skipRollback   bool
-	skipConsist    bool
-	skipExitJoin   bool
-	skipExitWindow bool
-	skipSingleton  bool
-	skipOOMFlag    bool
-	skipGone       bool
-	skipKillCount  bool
-}
-
 func memoryIncomplete(format string, args ...any) (memoryPressureVerdict, error) {
 	return memoryPressureIncomplete, fmt.Errorf("%w: "+format, append([]any{errMemoryPressure}, args...)...)
 }
 
+// memoryNotDaemon reports a counted kill together with the rule that keeps it
+// from being attributed to the daemon.
+func memoryNotDaemon(format string, args ...any) (memoryPressureVerdict, error) {
+	return memoryOtherVictim, fmt.Errorf("%w: "+format, append([]any{errMemoryPressure}, args...)...)
+}
+
 // classifyMemoryPressure judges one window. Missing or unobserved evidence is
 // incomplete or unsupported and never an empty value that counts as evidence.
-func classifyMemoryPressure(r memoryPressureRecord, checks memoryPressureChecks) (memoryPressureVerdict, error) {
+func classifyMemoryPressure(r memoryPressureRecord) (memoryPressureVerdict, error) {
 	if !r.Generation.Valid() {
 		return memoryIncomplete("frozen generation is incomplete")
 	}
 	if r.Before == nil {
 		return memoryPressureUnsupported, nil
 	}
-	if !checks.skipJoin && (r.Before.Generation != r.Generation || (r.After != nil && r.After.Generation != r.Generation)) {
+	if r.Before.Generation != r.Generation || (r.After != nil && r.After.Generation != r.Generation) {
 		return memoryIncomplete("readings do not belong to the declared daemon generation")
 	}
 	if !r.Before.ControllerListed || (r.After != nil && !r.After.ControllerListed) {
@@ -277,44 +266,40 @@ func classifyMemoryPressure(r memoryPressureRecord, checks memoryPressureChecks)
 	}
 	// An unrecorded reading time is the zero value, which would order before
 	// any real dispatch time and pass as a pre-step reading.
-	if !checks.skipStamp && (r.Before.At.IsZero() || r.After.At.IsZero()) {
+	if r.Before.At.IsZero() || r.After.At.IsZero() {
 		return memoryIncomplete("a witness reading time is not recorded")
 	}
-	if !checks.skipBracket {
-		switch {
-		case r.ExecStart.IsZero() || !r.ExecEnd.After(r.ExecStart):
-			return memoryIncomplete("window is not ordered")
-		case r.Before.At.After(r.ExecStart):
-			return memoryIncomplete("first reading was taken after the step was dispatched")
-		case r.After.At.Before(r.ExecEnd):
-			return memoryIncomplete("second reading was taken before the window ended")
-		}
+	switch {
+	case r.ExecStart.IsZero() || !r.ExecEnd.After(r.ExecStart):
+		return memoryIncomplete("window is not ordered")
+	case r.Before.At.After(r.ExecStart):
+		return memoryIncomplete("first reading was taken after the step was dispatched")
+	case r.After.At.Before(r.ExecEnd):
+		return memoryIncomplete("second reading was taken before the window ended")
 	}
-	if !checks.skipLimit {
-		if r.Expected.Unlimited || r.Expected.Bytes == 0 {
-			return memoryIncomplete("expected limit is not finite")
-		}
-		if r.Before.Max != r.Expected || r.After.Max != r.Expected {
-			return memoryIncomplete("installed memory.max differs from the expected one")
-		}
+	if r.Expected.Unlimited || r.Expected.Bytes == 0 {
+		return memoryIncomplete("expected limit is not finite")
 	}
-	if !checks.skipSwap && (r.Before.SwapMax != (memoryLimit{}) || r.After.SwapMax != (memoryLimit{})) {
+	if r.Before.Max != r.Expected || r.After.Max != r.Expected {
+		return memoryIncomplete("installed memory.max differs from the expected one")
+	}
+	if r.Before.SwapMax != (memoryLimit{}) || r.After.SwapMax != (memoryLimit{}) {
 		return memoryIncomplete("swap is not bounded to zero on both readings")
 	}
 	b, a := r.Before.Events, r.After.Events
-	if !checks.skipRollback && (a.Max < b.Max || a.OOM < b.OOM || a.OOMKill < b.OOMKill) {
+	if a.Max < b.Max || a.OOM < b.OOM || a.OOMKill < b.OOMKill {
 		return memoryIncomplete("local counter decreased")
 	}
 	dMax, dOOM, dKill := a.Max-b.Max, a.OOM-b.OOM, a.OOMKill-b.OOMKill
 	// The kernel raises "max" when the limit is hit before it enters OOM
 	// handling and counts a kill only inside OOM handling.
-	if !checks.skipConsist && ((dKill > 0 && dOOM == 0) || (dOOM > 0 && dMax == 0)) {
+	if (dKill > 0 && dOOM == 0) || (dOOM > 0 && dMax == 0) {
 		return memoryIncomplete("local counters advanced inconsistently")
 	}
 	if r.Exit == nil {
 		return memoryIncomplete("daemon outcome is unobserved")
 	}
-	if !checks.skipExitJoin && r.Exit.Generation != r.Generation {
+	if r.Exit.Generation != r.Generation {
 		return memoryIncomplete("daemon outcome belongs to another container generation")
 	}
 
@@ -331,24 +316,21 @@ func classifyMemoryPressure(r memoryPressureRecord, checks memoryPressureChecks)
 	}
 
 	// A kill was counted. Attribute it to the daemon only with every rule.
-	if !checks.skipExitWindow && !r.Exit.Running && (r.Exit.FinishedAt.Before(r.ExecStart) || r.Exit.FinishedAt.After(r.ExecEnd)) {
+	if !r.Exit.Running && (r.Exit.FinishedAt.Before(r.ExecStart) || r.Exit.FinishedAt.After(r.ExecEnd)) {
 		return memoryIncomplete("daemon exit time is outside the observed window")
 	}
 	if r.PID <= 0 || r.ProcessStart == "" || !r.ProcsBefore.Observed {
 		return memoryIncomplete("daemon process identity or cgroup membership is unobserved")
 	}
-	daemon := checks.skipGone || !r.Exit.Running
-	if !checks.skipOOMFlag && !r.Exit.OOMKilled {
-		daemon = false
+	switch {
+	case r.Exit.Running:
+		return memoryNotDaemon("daemon is still running")
+	case !r.Exit.OOMKilled:
+		return memoryNotDaemon("engine does not report an OOM exit")
+	case len(r.ProcsBefore.PIDs) != 1 || r.ProcsBefore.PIDs[0] != r.PID || r.OtherProcSeen:
+		return memoryNotDaemon("daemon was not the only cgroup member")
+	case dKill != 1:
+		return memoryNotDaemon("%d kills were counted, not exactly one", dKill)
 	}
-	if !checks.skipSingleton && (len(r.ProcsBefore.PIDs) != 1 || r.ProcsBefore.PIDs[0] != r.PID || r.OtherProcSeen) {
-		daemon = false
-	}
-	if !checks.skipKillCount && dKill != 1 {
-		daemon = false
-	}
-	if daemon {
-		return memoryDaemonVictim, nil
-	}
-	return memoryOtherVictim, nil
+	return memoryDaemonVictim, nil
 }

@@ -81,9 +81,9 @@ func tick() func() time.Time {
 	return func() time.Time { at = at.Add(time.Second); return at }
 }
 
-func bound(t *testing.T, b *bindTree, checks cpuBindChecks) *cpuWitnessTarget {
+func bound(t *testing.T, b *bindTree) *cpuWitnessTarget {
 	t.Helper()
-	target, err := bindCPUWitnessTarget(b.roots, cpuGen, goodState(), checks)
+	target, err := bindCPUWitnessTarget(b.roots, cpuGen, goodState())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +92,7 @@ func bound(t *testing.T, b *bindTree, checks cpuBindChecks) *cpuWitnessTarget {
 
 func TestCPUBindingFreezesTheGeneration(t *testing.T) {
 	b := newBindTree(t)
-	target := bound(t, b, cpuBindChecks{})
+	target := bound(t, b)
 	if target.ProcessStart != "777" || target.PID != bindPID {
 		t.Fatalf("process identity %d %q", target.PID, target.ProcessStart)
 	}
@@ -118,11 +118,11 @@ func TestCPUBindingRefusesUnadmittedEngineState(t *testing.T) {
 	for name, mutate := range cases {
 		s := goodState()
 		mutate(&s)
-		if _, err := bindCPUWitnessTarget(b.roots, cpuGen, s, cpuBindChecks{}); !errors.Is(err, errCPUBinding) {
+		if _, err := bindCPUWitnessTarget(b.roots, cpuGen, s); !errors.Is(err, errCPUBinding) {
 			t.Errorf("%s: want refusal, got %v", name, err)
 		}
 	}
-	if _, err := bindCPUWitnessTarget(b.roots, containerGeneration{ID: "c1"}, goodState(), cpuBindChecks{}); !errors.Is(err, errCPUBinding) {
+	if _, err := bindCPUWitnessTarget(b.roots, containerGeneration{ID: "c1"}, goodState()); !errors.Is(err, errCPUBinding) {
 		t.Errorf("incomplete generation: %v", err)
 	}
 }
@@ -144,13 +144,13 @@ func TestCPUBindingRefusesUnsafeOrAmbiguousCgroupMembership(t *testing.T) {
 	for name, content := range cases {
 		b := newBindTree(t)
 		b.setProc(t, procStat("777"), content)
-		if _, err := bindCPUWitnessTarget(b.roots, cpuGen, goodState(), cpuBindChecks{}); !errors.Is(err, errCPUBinding) {
+		if _, err := bindCPUWitnessTarget(b.roots, cpuGen, goodState()); !errors.Is(err, errCPUBinding) {
 			t.Errorf("%s: want refusal, got %v", name, err)
 		}
 	}
 	b := newBindTree(t)
 	b.setProc(t, "garbage", good)
-	if _, err := bindCPUWitnessTarget(b.roots, cpuGen, goodState(), cpuBindChecks{}); !errors.Is(err, errCPUBinding) {
+	if _, err := bindCPUWitnessTarget(b.roots, cpuGen, goodState()); !errors.Is(err, errCPUBinding) {
 		t.Errorf("malformed process stat: %v", err)
 	}
 	// A regular file where the cgroup directory must be is not a directory.
@@ -160,7 +160,7 @@ func TestCPUBindingRefusesUnsafeOrAmbiguousCgroupMembership(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.setProc(t, procStat("777"), "0::/plain-"+cpuGen.ID+"\n")
-	if _, err := bindCPUWitnessTarget(b.roots, cpuGen, goodState(), cpuBindChecks{}); !errors.Is(err, errCPUBinding) {
+	if _, err := bindCPUWitnessTarget(b.roots, cpuGen, goodState()); !errors.Is(err, errCPUBinding) {
 		t.Errorf("file as cgroup: %v", err)
 	}
 }
@@ -170,7 +170,6 @@ type drift struct {
 	name   string
 	apply  func(t *testing.T, b *bindTree) // changes the local tree
 	state  func(*cpuEngineState)           // changes the engine state
-	skip   func(*cpuBindChecks)            // negative control
 	errHas string
 }
 
@@ -189,15 +188,13 @@ func replaceGroup(t *testing.T, b *bindTree) {
 }
 
 var drifts = []drift{
-	{name: "process start", apply: func(t *testing.T, b *bindTree) { b.setProc(t, procStat("888"), "0::/"+b.rel+"\n") },
-		skip: func(c *cpuBindChecks) { c.skipProcessStart = true }, errHas: "process start"},
+	{name: "process start", apply: func(t *testing.T, b *bindTree) { b.setProc(t, procStat("888"), "0::/"+b.rel+"\n") }, errHas: "process start"},
 	{name: "cgroup moved", apply: func(t *testing.T, b *bindTree) {
 		other := "system.slice/docker-" + cpuGen.ID + "-b.scope"
 		b.writeGroup(t, other, "cpu\n", "25000 100000\n", cpuStatZero)
 		b.setProc(t, procStat("777"), "0::/"+other+"\n")
-	}, skip: func(c *cpuBindChecks) { c.skipCgroupPath = true }, errHas: "another cgroup"},
-	{name: "cgroup replaced", apply: replaceGroup,
-		skip: func(c *cpuBindChecks) { c.skipIdentity = true }, errHas: "replaced"},
+	}, errHas: "another cgroup"},
+	{name: "cgroup replaced", apply: replaceGroup, errHas: "replaced"},
 	{name: "engine restart", state: func(s *cpuEngineState) { s.StartedAt = "2026-10-25T00:00:09Z" }, errHas: "generation"},
 	{name: "engine pid", state: func(s *cpuEngineState) { s.PID = 4243 }, errHas: "PID"},
 	{name: "engine paused", state: func(s *cpuEngineState) { s.Paused = true }, errHas: "not running"},
@@ -206,7 +203,7 @@ var drifts = []drift{
 func TestCPUBindingFenceCatchesDrift(t *testing.T) {
 	for _, d := range drifts {
 		b := newBindTree(t)
-		target := bound(t, b, cpuBindChecks{})
+		target := bound(t, b)
 		state := goodState()
 		if d.apply != nil {
 			d.apply(t, b)
@@ -216,22 +213,6 @@ func TestCPUBindingFenceCatchesDrift(t *testing.T) {
 		}
 		if err := target.fence(state); err == nil || !strings.Contains(err.Error(), d.errHas) {
 			t.Errorf("%s: want %q refusal, got %v", d.name, d.errHas, err)
-		}
-	}
-}
-
-func TestCPUBindingNegativeControlsBreakEachRule(t *testing.T) {
-	for _, d := range drifts {
-		if d.skip == nil {
-			continue
-		}
-		var checks cpuBindChecks
-		d.skip(&checks)
-		b := newBindTree(t)
-		target := bound(t, b, checks)
-		d.apply(t, b)
-		if err := target.fence(goodState()); err != nil {
-			t.Errorf("%s: rule switched off must accept the drift, got %v", d.name, err)
 		}
 	}
 }
