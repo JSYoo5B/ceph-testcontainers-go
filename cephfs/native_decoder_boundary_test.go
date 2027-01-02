@@ -40,7 +40,7 @@ func TestColdAndReplacementReadsHaveOneDecode(t *testing.T) {
 	want := map[string][]string{
 		"DecodeCold":              {"verifyColdMDS"},
 		"DecodeReplacement":       {"readMDSReplacementScope"},
-		"readMDSReplacementScope": {"addMDSReplacement", "admitMDSReplacement", "observeMDSReplacement"},
+		"readMDSReplacementScope": {"admitMDSReplacement", "observeMDSReplacement", "prepareMDSReplacement"},
 	}
 	if !reflect.DeepEqual(callers, want) {
 		t.Errorf("caller table changed: %v, pinned %v", callers, want)

@@ -27,8 +27,9 @@ type MDSCounterSnapshot struct {
 // StartedAt describe the container that the filesystem created for that
 // daemon. A rank without an owned active MDS, or an owned MDS whose exported
 // descriptor was edited, is refused with ceph.ErrInvalidRequest before any
-// counter read. A change of assignment observed across the reads returns
-// ceph.ErrSampleChanged. A handoff and return between FSMap reads may be
+// counter read, and a negative rank before any native command. A change of
+// assignment observed across the reads names the rank and the daemon before
+// and after it and matches ceph.ErrSampleChanged. A handoff and return between FSMap reads may be
 // invisible. Use a new baseline after any handoff.
 //
 // The FSMap reads before and after the sample, the topology lock and the
@@ -36,12 +37,15 @@ type MDSCounterSnapshot struct {
 //
 //purpose:observation
 func (fs *Filesystem) MDSCounters(ctx context.Context, rank int, group string) (MDSCounterSnapshot, error) {
+	if rank < 0 {
+		return MDSCounterSnapshot{}, invalidMDSObservation("negative MDS rank %d", rank)
+	}
 	status, err := fs.MDSStatus(ctx)
 	if err != nil {
 		return MDSCounterSnapshot{}, err
 	}
 	active, ok := activeMDSAtRank(status, rank)
-	if !ok || !active.Owned || rank < 0 {
+	if !ok || !active.Owned {
 		return MDSCounterSnapshot{}, servicehook.Invalid(fmt.Errorf("no owned active MDS at rank %d", rank))
 	}
 	daemon, err := fs.fleet().ownedCounterMDS(ctx, active.Name)
@@ -59,8 +63,8 @@ func (fs *Filesystem) MDSCounters(ctx context.Context, rank int, group string) (
 	if err != nil {
 		return MDSCounterSnapshot{}, err
 	}
-	if !sameCounterRank(status, active, current) {
-		return MDSCounterSnapshot{}, ceph.ErrSampleChanged
+	if err := checkRankUnchanged("counter", status, active, current); err != nil {
+		return MDSCounterSnapshot{}, err
 	}
 	return MDSCounterSnapshot{FilesystemID: status.FilesystemID, FilesystemName: status.FilesystemName, Active: active, CounterSnapshot: snapshot}, nil
 }
@@ -89,9 +93,4 @@ func (f mdsFleet) ownedCounterMDS(ctx context.Context, name string) (testcontain
 		return i.container, nil
 	}
 	return nil, servicehook.Invalid(fmt.Errorf("mds.%s is not an owned MDS of cephfs %q", name, f.core.Name()))
-}
-
-func sameCounterRank(before *FilesystemStatus, active MDSDaemonStatus, after *FilesystemStatus) bool {
-	current, ok := activeMDSAtRank(after, active.Rank)
-	return ok && before.FilesystemID == after.FilesystemID && before.FilesystemName == after.FilesystemName && active == current
 }

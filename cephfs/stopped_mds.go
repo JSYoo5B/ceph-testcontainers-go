@@ -220,7 +220,13 @@ func (f mdsFleet) checkOwnedMDS(handle *MDS, i *cephFSMDSIdentity) error {
 // descriptorIntact reports whether the filesystem is still registered and its
 // exported descriptor names its configured filesystem and pools. Owner held.
 func (f mdsFleet) descriptorIntact() bool {
-	return f.core.Registered() && *f.descriptor.name == f.core.Name() && *f.descriptor.metadataPool == f.config.MetadataPool.Name && *f.descriptor.dataPool == f.config.DataPool.Name
+	return f.nameIntact() && *f.descriptor.metadataPool == f.config.MetadataPool.Name && *f.descriptor.dataPool == f.config.DataPool.Name
+}
+
+// nameIntact reports whether the filesystem is still registered and its
+// exported name is unedited. Owner held.
+func (f mdsFleet) nameIntact() bool {
+	return f.core.Registered() && *f.descriptor.name == f.core.Name()
 }
 
 // consistent reports whether i is a confirmed creation record of f: it was

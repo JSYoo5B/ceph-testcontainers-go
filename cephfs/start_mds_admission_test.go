@@ -358,8 +358,12 @@ func TestStartMDSWithAdmissionHasThreePhasesInOrder(t *testing.T) {
 		return total
 	}
 	admission := funcs["admitMDSStart"]
-	if count(admission, "LockTopology") != 1 || count(admission, "Unlock") != 7 || count(admission, "reserveIndex") != 1 || count(admission, "Lock") != 0 {
-		t.Error("the admission phase must take the topology mutex once, release it on each of its seven returns and reserve the index once")
+	if count(admission, "LockTopology") != 1 || count(admission, "Unlock") != 1 || deferredUnlocks(admission) != 1 || count(admission, "reserveIndex") != 1 || count(admission, "Lock") != 0 {
+		t.Error("the admission phase must take the topology mutex once, release it with one deferred unlock and reserve the index once")
+	}
+	// The caller of prepareMDSReplacement took the mutex for it.
+	if prepare := funcs["prepareMDSReplacement"]; prepare == nil || count(prepare, "Unlock") != 1 || deferredUnlocks(prepare) != 1 || count(prepare, "Lock", "LockTopology") != 0 {
+		t.Error("prepareMDSReplacement must release the topology mutex with one deferred unlock and take no lock")
 	}
 	// Cold permission is consumed only after the last cancellation check of the
 	// admission phase. No fixture isolates that final check (a canceled context
@@ -408,4 +412,15 @@ func TestStartMDSWithAdmissionHasThreePhasesInOrder(t *testing.T) {
 			t.Errorf("%s takes setupMu: the caller holds it (see filesystemRegistry.setupMu)", name)
 		}
 	}
+}
+
+// deferredUnlocks counts the top-level deferred servicehook.Unlock calls of fn.
+func deferredUnlocks(fn *ast.FuncDecl) int {
+	total := 0
+	for _, stmt := range fn.Body.List {
+		if d, ok := stmt.(*ast.DeferStmt); ok && admissionCallee(d.Call) == "Unlock" {
+			total++
+		}
+	}
+	return total
 }

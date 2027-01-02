@@ -32,7 +32,7 @@ type cephFSOriginalScope struct {
 // names the receipt in the refusals. Container.mu is held.
 func (mirror *Container) captureOriginalScope(ctx context.Context, operation, peerID string, readClusters func(context.Context) ([2]string, error)) (*cephFSOriginalScope, error) {
 	pair := mirror.pair
-	if pair.sourceFilesystem == "" || pair.destinationFilesystem == "" || !pair.identityConfirmed || pair.sourceMetadataPoolID < 0 || pair.destinationMetadataPoolID < 0 || pair.sourceClient == "" || pair.metadataPool == "" {
+	if !pair.confirmed() {
 		return nil, cephFSObserveGuard(operation + " original filesystem metadata identity is unavailable")
 	}
 	if readClusters == nil {
@@ -55,9 +55,8 @@ func (s *cephFSOriginalScope) usable() bool {
 }
 
 // sameFixture reports whether the fixture still has the recorded pair and
-// peer independently of writable descriptor copies. A peer
-// removal passes allowClearedPeer, because its own request clears the
-// fixture's peer. Container.mu is held.
+// peer. A peer removal passes allowClearedPeer, because its own request clears
+// the fixture's peer. Container.mu is held.
 func (s *cephFSOriginalScope) sameFixture(allowClearedPeer bool) bool {
 	m := s.mirror
 	peer := m.peer.id == s.peerID || (allowClearedPeer && m.peer.id == "")
@@ -158,29 +157,14 @@ func (s *cephFSOriginalScope) policy(ctx context.Context) (bool, bool, error) {
 	if clusters != s.clusters {
 		return false, false, cephFSObserveGuard("CephFS original cluster identity differs")
 	}
-	var fsPeers map[string]cephFSPeerIdentity
-	for _, site := range []struct {
-		cluster *ceph.Container
-		name    string
-		id      int
-		pool    int64
-		source  bool
-	}{{s.pair.source, s.pair.sourceFilesystem, s.pair.sourceFilesystemID, s.pair.sourceMetadataPoolID, true}, {s.pair.destination, s.pair.destinationFilesystem, s.pair.destinationFilesystemID, s.pair.destinationMetadataPoolID, false}} {
-		identity, err := readFilesystemIdentity(ctx, site.cluster, site.name, "read original CephFS filesystem identity")
-		if err != nil && !errors.Is(err, errCephFSObservationGuard) {
-			return false, false, err
-		}
-		if err != nil || identity.id != site.id || identity.metadataPool != site.pool {
-			return false, false, errors.Join(cephFSObserveGuard("CephFS original filesystem or metadata pool differs"), err)
-		}
-		if site.source {
-			if identity.mirrorPeers == nil {
-				return false, false, cephFSObserveGuard("CephFS source mirroring policy is unavailable")
-			}
-			fsPeers = identity.mirrorPeers
-		}
+	source, _, err := s.pair.checkFilesystems(ctx, "read original CephFS filesystem identity", "CephFS original filesystem or metadata pool differs")
+	if err != nil {
+		return false, false, err
 	}
-	fsPresent, err := checkCephFSOriginalPeer(fsPeers, s.peerID, s.pair.peerIdentity())
+	if source.mirrorPeers == nil {
+		return false, false, cephFSObserveGuard("CephFS source mirroring policy is unavailable")
+	}
+	fsPresent, err := checkCephFSOriginalPeer(source.mirrorPeers, s.peerID, s.pair.peerIdentity())
 	if err != nil {
 		return false, false, err
 	}

@@ -306,7 +306,7 @@ func changeRequired(ctx context.Context, record *fsbase.OverrideRecord, v fsbase
 			return false, sendErr
 		}
 	}
-	readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), readbackTimeout)
+	readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), fsbase.ReadbackTimeout)
 	defer cancel()
 	stored, err := readRequired(readCtx, v, fsID)
 	if err != nil {

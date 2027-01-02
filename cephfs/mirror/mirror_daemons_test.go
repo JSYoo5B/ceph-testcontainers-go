@@ -507,7 +507,7 @@ func TestCephFSMirrorNativeBarrierAndRebalanceUseRealJSONAndPrivateOwnership(t *
 	mirror := &Container{
 		pair: cephFSMirrorPair{
 			source: &ceph.Container{Container: control}, destination: &ceph.Container{Container: &cephFSObserverDraftControl{filesystemID: 2, metadataPool: 9}},
-			sourceFilesystem: "source", destinationFilesystem: "destination",
+			sourceFilesystem: "source", destinationFilesystem: "destination", sourceClient: "client.owned-auth",
 		},
 		peer: cephFSMirrorPeer{id: cephFSObserverDraftPeer}, SourceFilesystem: "source", DestinationFilesystem: "destination",
 		roster:     cephFSDaemonRoster{sourceID: "owned-auth", daemons: []*Daemon{{Container: control, DaemonName: "a"}}},

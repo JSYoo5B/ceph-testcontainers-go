@@ -189,7 +189,7 @@ func TestMDSReplacementOwnerAndPublicAdmissionRejectsWithoutMutation(t *testing.
 	if _, err := (*MDS)(nil).AddReplacement(t.Context()); err == nil {
 		t.Fatal("nil filesystem accepted")
 	}
-	for _, fault := range []string{"nil", "copy-export", "foreign-embed", "edited-original", "active-two", "standby-one", "replay", "partial-original", "closed", "registry", "duplicate", "fs-name", "metadata", "default-pool", "canceled"} {
+	for _, fault := range []string{"nil", "copy-export", "foreign-embed", "edited-original", "active-two", "standby-one", "replay", "partial-original", "closed", "registry", "duplicate", "extra-owned", "fs-name", "metadata", "default-pool", "canceled"} {
 		t.Run(fault, func(t *testing.T) {
 			r := newReplacementMDSFixture(t)
 			target := r.old
@@ -219,6 +219,8 @@ func TestMDSReplacementOwnerAndPublicAdmissionRejectsWithoutMutation(t *testing.
 				servicehook.DeleteService(r.fs.base().Cluster(), "mds.target-0")
 			case "duplicate":
 				r.fs.mds.roster.daemons = append(r.fs.mds.roster.daemons, r.old)
+			case "extra-owned":
+				r.fs.mds.roster.daemons = append(r.fs.mds.roster.daemons, &MDS{})
 			case "fs-name":
 				r.fs.FilesystemName = "other"
 			case "metadata":
@@ -230,8 +232,18 @@ func TestMDSReplacementOwnerAndPublicAdmissionRejectsWithoutMutation(t *testing.
 				cancel()
 				ctx = c
 			}
-			if _, err := r.fs.fleet().addMDSReplacement(ctx, target, MDSOptions{}, r.start); err == nil {
+			_, err := r.fs.fleet().addMDSReplacement(ctx, target, MDSOptions{}, r.start)
+			if err == nil {
 				t.Fatal("invalid owner admitted")
+			}
+			if want := map[string]string{
+				"active-two":  "one active MDS, zero standbys and no standby replay",
+				"standby-one": "one active MDS, zero standbys and no standby replay",
+				"replay":      "one active MDS, zero standbys and no standby replay",
+				"registry":    "registry ownership changed",
+				"extra-owned": "a roster with only the original member",
+			}[fault]; !strings.Contains(err.Error(), want) {
+				t.Fatalf("%v does not name %q", err, want)
 			}
 			if r.starts != 0 || r.n.mutations != 0 || r.old.identity.replacement != nil || r.fs.mds.roster.nextIndex != 1 || len(r.n.calls) != 0 {
 				t.Fatal("owner rejection reached native allocation")
@@ -622,7 +634,7 @@ func TestMDSReplacementRecognizedRecoveryProgressAndPollOwnerRelease(t *testing.
 }
 
 func TestMDSReplacementCompletedRetryReattestsOriginalIdentities(t *testing.T) {
-	for _, fault := range []string{"new-handle", "new-cid", "new-export", "new-registry", "extra-owned", "pool", "native-name", "old-running", "old-arbitrary-missing", "pending-Q-receipt", "removed-without-Q", "same-CID-new-GID"} {
+	for _, fault := range []string{"new-record", "new-unconfirmed", "new-handle", "new-cid", "new-changed-cid", "new-export", "new-registry", "extra-owned", "pool", "native-name", "old-running", "old-arbitrary-missing", "pending-Q-receipt", "removed-without-Q", "same-CID-new-GID"} {
 		t.Run(fault, func(t *testing.T) {
 			r := newReplacementMDSFixture(t)
 			got, err := r.add(t.Context())
@@ -630,6 +642,12 @@ func TestMDSReplacementCompletedRetryReattestsOriginalIdentities(t *testing.T) {
 				t.Fatal(err)
 			}
 			switch fault {
+			case "new-record":
+				got.identity.createdByReplacement = nil
+			case "new-unconfirmed":
+				got.identity.confirmed = false
+			case "new-changed-cid":
+				r.newCID.cid = strings.Repeat("d", 64)
 			case "new-handle":
 				got.Container = r.oldCID
 			case "new-cid":
@@ -666,6 +684,17 @@ func TestMDSReplacementCompletedRetryReattestsOriginalIdentities(t *testing.T) {
 				t.Fatal("completed retry adopted changed original authority")
 			} else if errors.Is(err, ceph.ErrInvalidRequest) == (fault == "old-arbitrary-missing") {
 				t.Fatalf("%s: category of %v", fault, err)
+			} else if want := map[string]string{
+				"new-record":        "MDS replacement record changed",
+				"new-unconfirmed":   "MDS replacement record has no confirmed start",
+				"new-handle":        "MDS replacement handle differs from its record",
+				"new-export":        "MDS replacement handle differs from its record",
+				"new-changed-cid":   "MDS replacement container changed",
+				"new-registry":      "MDS replacement registry entry changed",
+				"extra-owned":       "MDS replacement roster changed",
+				"pending-Q-receipt": "original MDS record has an unfinished removal",
+			}[fault]; !strings.Contains(err.Error(), want) {
+				t.Fatalf("%s: %v does not name %q", fault, err, want)
 			}
 			if r.starts != 1 || r.n.mutations != 1 {
 				t.Fatal("completed retry allocated/authenticated another daemon")
@@ -709,6 +738,51 @@ func TestMDSReplacementLateOriginalOwnerDriftStaysCleanupOnly(t *testing.T) {
 	if again != got || err == nil || r.starts != 1 || r.n.mutations != 1 {
 		t.Fatal("partial receipt owner rejection lost useful cleanup result or launched again", err)
 	}
+}
+
+// A retry of a partial replacement names the part of the retained handle that
+// changed and returns the handle all the same.
+func TestMDSReplacementPartialNamesTheChangedPart(t *testing.T) {
+	for _, test := range []struct {
+		part, want string
+		change     func(*replacementMDSFixture, *MDS)
+	}{
+		{"record", "MDS replacement record changed", func(_ *replacementMDSFixture, got *MDS) { got.identity.name = "foreign" }},
+		{"handle", "MDS replacement handle differs from its record", func(_ *replacementMDSFixture, got *MDS) { got.ID = "foreign" }},
+		{"container", "MDS replacement container changed", func(r *replacementMDSFixture, _ *MDS) { r.newCID.cid = strings.Repeat("d", 64) }},
+		{"roster", "MDS replacement roster changed", func(r *replacementMDSFixture, got *MDS) {
+			r.fs.mds.roster.daemons = append(r.fs.mds.roster.daemons, got)
+		}},
+		{"registry", "MDS replacement registry entry changed", func(r *replacementMDSFixture, _ *MDS) {
+			servicehook.DeleteService(r.fs.base().Cluster(), "mds.target-1")
+		}},
+	} {
+		t.Run(test.part, func(t *testing.T) {
+			r := newReplacementMDSFixture(t)
+			r.startErr = errors.New("starter error")
+			got, err := r.add(t.Context())
+			if got == nil || err == nil {
+				t.Fatal("fixture did not retain real partial")
+			}
+			test.change(r, got)
+			again, err := r.add(t.Context())
+			if again != got || !errors.Is(err, ceph.ErrInvalidRequest) || err.Error() != test.want || r.starts != 1 || r.n.mutations != 1 {
+				t.Fatalf("partial with a changed %s: %v", test.part, err)
+			}
+			assertCephFSContextAdmissionReleased(t, r.fs.base().Cluster())
+		})
+	}
+	t.Run("roster-without-handle", func(t *testing.T) {
+		r := newReplacementMDSFixture(t)
+		r.nilResult = true
+		if got, err := r.add(t.Context()); got != nil || err == nil {
+			t.Fatal("fixture acquired a handle")
+		}
+		r.fs.mds.roster.daemons = append(r.fs.mds.roster.daemons, &MDS{})
+		if got, err := r.add(t.Context()); got != nil || !errors.Is(err, ceph.ErrInvalidRequest) || err.Error() != "MDS replacement roster changed" {
+			t.Fatalf("partial without a handle and another member: %v", err)
+		}
+	})
 }
 
 func TestMDSReplacementIncompleteCreationCannotGainTypedAuthority(t *testing.T) {

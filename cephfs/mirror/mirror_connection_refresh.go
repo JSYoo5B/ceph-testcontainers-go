@@ -45,7 +45,7 @@ func (mirror *Container) refreshMonitorConfig(ctx context.Context, refresh func(
 		return err
 	}
 	defer mirror.mu.Unlock()
-	if err := mirror.confirmCephFSRefreshHandle(true); err != nil {
+	if err := mirror.requirePairAndPeer(); err != nil {
 		return err
 	}
 	if err := mirror.checkCephFSObservedIdentities(ctx); err != nil {
@@ -115,7 +115,7 @@ func (mirror *Container) refreshPeerMonitorConfig(ctx context.Context, addresses
 		return err
 	}
 	defer mirror.mu.Unlock()
-	if err := mirror.confirmCephFSRefreshHandle(true); err != nil {
+	if err := mirror.requirePairAndPeer(); err != nil {
 		return err
 	}
 	if err := mirror.checkCephFSObservedIdentities(ctx); err != nil {
@@ -200,23 +200,6 @@ func writeCephFSOwnedPeerConfig(ctx context.Context, source *ceph.Container, key
 	}
 	if _, err := source.Ceph(ctx, "config-key", "set", key, "-i", file); err != nil {
 		return cephFSObserveQuery("write owned CephFS peer bootstrap configuration", err)
-	}
-	return ctx.Err()
-}
-
-func (mirror *Container) confirmCephFSRefreshHandle(requirePeer bool) error {
-	if mirror.pair.source == nil || mirror.pair.destination == nil || mirror.pair.sourceFilesystemID <= 0 || mirror.pair.destinationFilesystemID <= 0 {
-		return cephFSRefusal("CephFS mirror original filesystem identities are unavailable")
-	}
-	if requirePeer && (mirror.peer.id == "" || mirror.peer.pendingImport != nil) {
-		return cephFSRefusal("CephFS mirror owned peer identity is unavailable")
-	}
-	return nil
-}
-
-func (mirror *Container) checkCephFSRefreshFilesystems(ctx context.Context) error {
-	if err := mirror.checkCephFSOriginalFilesystemIdentities(ctx, "read original CephFS bootstrap filesystem", "CephFS original bootstrap filesystem or metadata pool identity differs"); err != nil {
-		return err
 	}
 	return ctx.Err()
 }

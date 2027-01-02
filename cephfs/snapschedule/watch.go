@@ -138,7 +138,7 @@ func (w *LeaseWatch) Stop() error {
 //purpose:observation
 func (l *Lease) Watch(ctx context.Context, cfg ceph.WatchConfig) (*LeaseWatch, error) {
 	if l == nil || l.filesystem == nil {
-		return nil, servicehook.Invalid(errors.New("watch snapshot schedule: the lease is not from snapschedule.Add"))
+		return nil, servicehook.Invalid(errors.New(leaseWatchOperation + ": the lease is not from snapschedule.Add"))
 	}
 	settings, err := servicehook.WatchSettings(leaseWatchOperation, cfg, leaseWatchDefaultInterval)
 	if err != nil {
@@ -181,7 +181,7 @@ func (l *Lease) watchRead(ctx context.Context) (Status, error) {
 
 // watchName names the lease's watch in its errors.
 func (l *Lease) watchName() string {
-	return fmt.Sprintf("watch snapshot schedule %s of %s", l.owned.repeat, l.owned.path)
+	return fmt.Sprintf("%s %s of %s", leaseWatchOperation, l.owned.repeat, l.owned.path)
 }
 
 // watchEnded is a read refusal that a later read cannot undo: it ends the

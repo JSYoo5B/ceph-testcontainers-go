@@ -361,11 +361,11 @@ func nativeAuthorizationPresent(ctx context.Context, fs *fsbase.Core, identity *
 	return false, nil
 }
 
-func authorizationCapTokens(cap string) []string {
-	if cap == "" {
+func authorizationCapTokens(expression string) []string {
+	if expression == "" {
 		return nil
 	}
-	result := strings.Split(cap, ",")
+	result := strings.Split(expression, ",")
 	for i := range result {
 		result[i] = strings.TrimSpace(result[i])
 	}
@@ -374,13 +374,13 @@ func authorizationCapTokens(cap string) []string {
 }
 
 func equalAuthorizationCaps(a, b map[string]string) bool {
-	for service, cap := range a {
-		if !slices.Equal(authorizationCapTokens(cap), authorizationCapTokens(b[service])) {
+	for service, expression := range a {
+		if !slices.Equal(authorizationCapTokens(expression), authorizationCapTokens(b[service])) {
 			return false
 		}
 	}
-	for service, cap := range b {
-		if !slices.Equal(authorizationCapTokens(cap), authorizationCapTokens(a[service])) {
+	for service, expression := range b {
+		if !slices.Equal(authorizationCapTokens(expression), authorizationCapTokens(a[service])) {
 			return false
 		}
 	}
