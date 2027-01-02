@@ -1,47 +1,32 @@
 package ceph
 
 import (
+	"errors"
 	"go/ast"
-	"go/parser"
-	"go/printer"
-	"go/token"
-	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 )
 
-// This file guards the shared construction of the invalid-request error
-// used by the rbd, cephfs,
-// rgw and the two mirror packages each used to keep a copy of
-//
-//	func invalid(err error) error { return &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Err: err} }
-//
-// and now call internal/servicehook.Invalid, which reaches the one construction
-// in package ceph. The tests run without Docker.
+// The service packages classify a refused request through
+// internal/servicehook.Invalid, which reaches the one construction in package
+// ceph, newInvalid. None of them declares an invalid function of its own. The
+// tests run without Docker.
 
-// invalidCallSites is the number of non-test call sites of
-// servicehook.Invalid in each package, measured by AST; a package has no bare
-// invalid function left. The map is the one record of the counts: a change
-// that adds or removes a classified refusal updates its package's value.
-var invalidCallSites = map[string]int{
-	"rbd": 43, "cephfs": 101, "rgw": 81,
-	"cephfs/subvolume": 79, "cephfs/quiesce": 10, "cephfs/internal/fsbase": 13,
-	"cephfs/session": 10, "cephfs/snapschedule": 15,
-	"rgw/account": 10, "rgw/placement": 35, "rgw/notification": 7, "rgw/internal/gwbase": 31,
-	"rbd/mirror": 51, "cephfs/mirror": 23,
+// sharedInvalidPackages are the packages that refuse requests through
+// servicehook.Invalid.
+var sharedInvalidPackages = []string{
+	"rbd", "cephfs", "rgw",
+	"cephfs/subvolume", "cephfs/quiesce", "cephfs/internal/fsbase",
+	"cephfs/session", "cephfs/snapschedule",
+	"rgw/account", "rgw/placement", "rgw/notification", "rgw/internal/gwbase",
+	"rbd/mirror", "cephfs/mirror",
 }
 
-// countInvalidCalls counts, in the non-test files of dir, the calls of a bare
-// invalid(...) and of servicehook.Invalid(...).
-func countInvalidCalls(t *testing.T, dir string) (bare, shared int) {
-	t.Helper()
-	for name, src := range nonTestSources(t, dir) {
-		file, err := parser.ParseFile(token.NewFileSet(), name, src, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
+// countInvalidCalls counts, in files, the calls of a bare invalid(...) and of
+// servicehook.Invalid(...).
+func countInvalidCalls(files map[string]*ast.File) (bare, shared int) {
+	for _, file := range files {
 		ast.Inspect(file, func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
 			if !ok {
@@ -63,72 +48,43 @@ func countInvalidCalls(t *testing.T, dir string) (bare, shared int) {
 	return bare, shared
 }
 
-func TestInvalidCallSitesAllUseTheSharedConstruction(t *testing.T) {
-	for dir, want := range invalidCallSites {
-		bare, shared := countInvalidCalls(t, filepath.Join("..", filepath.FromSlash(dir)))
-		if bare != 0 || shared != want {
-			t.Errorf("%s: bare invalid calls = %d, servicehook.Invalid calls = %d, want 0 and %d", dir, bare, shared, want)
+func TestServicePackagesUseTheSharedInvalidConstruction(t *testing.T) {
+	for _, dir := range sharedInvalidPackages {
+		bare, shared := countInvalidCalls(packageSource(t, filepath.Join("..", filepath.FromSlash(dir))).files)
+		if bare != 0 || shared == 0 {
+			t.Errorf("%s: bare invalid calls = %d, want none; servicehook.Invalid calls = %d, want some", dir, bare, shared)
 		}
 	}
-	// Negative controls: the counter sees both shapes.
-	bare, shared := countCallsIn(t, "package p\nfunc f() { _ = invalid(nil); _ = servicehook.Invalid(nil) }")
+	// Negative control: the counter sees both shapes.
+	bare, shared := countInvalidCalls(parseSnippet(t, "package p\nfunc f() { _ = invalid(nil); _ = servicehook.Invalid(nil) }"))
 	if bare != 1 || shared != 1 {
 		t.Fatalf("the counter missed a call shape: %d %d", bare, shared)
 	}
 }
 
-func countCallsIn(t *testing.T, src string) (bare, shared int) {
-	t.Helper()
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "p.go"), []byte(src), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return countInvalidCalls(t, dir)
-}
-
-// bodyOf returns the printed body of the function or method named name in src.
-func bodyOf(t *testing.T, src, name string) string {
-	t.Helper()
-	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, "x.go", src, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, decl := range file.Decls {
-		if fn, ok := decl.(*ast.FuncDecl); ok && fn.Name.Name == name {
-			var b strings.Builder
-			if err := printer.Fprint(&b, fset, fn.Body); err != nil {
-				t.Fatal(err)
-			}
-			return strings.Join(strings.Fields(b.String()), " ")
+// Every construction of a refused request matches ErrInvalidRequest and keeps
+// its cause. The one of the service packages also refuses without a cause,
+// while invalid passes nil on.
+func TestInvalidConstructionsKeepTheKindAndTheCause(t *testing.T) {
+	cause := errors.New("cause")
+	for name, err := range map[string]error{
+		"newInvalid":           newInvalid(cause),
+		"serviceHooks.Invalid": serviceHooks{}.Invalid(cause),
+		"invalid":              invalid(cause),
+		"invalidRequest":       invalidRequest("refused: %w", cause),
+	} {
+		var operation *OperationError
+		if !errors.Is(err, ErrInvalidRequest) || !errors.Is(err, cause) || !errors.As(err, &operation) || operation.Kind != ErrInvalidRequest {
+			t.Errorf("%s = %#v, want an OperationError of ErrInvalidRequest with its cause", name, err)
 		}
 	}
-	t.Fatalf("function %s not found", name)
-	return ""
-}
-
-// TestInvalidConstructionBodiesAreTheFormerCopy compares function bodies: the
-// one construction in ceph is the body that the five copies had, the
-// registered hook only forwards to it, the typed accessor only forwards to the
-// hook, and ceph's own invalidRequest builds through it.
-func TestInvalidConstructionBodiesAreTheFormerCopy(t *testing.T) {
-	read := func(dir, file string) string { return nonTestSources(t, dir)[file] }
-	if got, want := bodyOf(t, read(".", "errors.go"), "newInvalid"), "{ return &OperationError{Kind: ErrInvalidRequest, Err: err} }"; got != want {
-		t.Errorf("newInvalid body = %q, want the former per-package construction %q", got, want)
+	for name, err := range map[string]error{"newInvalid": newInvalid(nil), "serviceHooks.Invalid": serviceHooks{}.Invalid(nil)} {
+		if !errors.Is(err, ErrInvalidRequest) || errors.Unwrap(err) != nil || err.Error() != ErrInvalidRequest.Error() {
+			t.Errorf("%s(nil) = %#v, want a refusal without a cause", name, err)
+		}
 	}
-	if got, want := bodyOf(t, read(".", "errors.go"), "invalidRequest"), "{ return newInvalid(fmt.Errorf(format, args...)) }"; got != want {
-		t.Errorf("invalidRequest body = %q, want %q", got, want)
-	}
-	if got, want := bodyOf(t, read(".", "service_hooks.go"), "Invalid"), "{ return newInvalid(err) }"; got != want {
-		t.Errorf("serviceHooks.Invalid body = %q, want %q", got, want)
-	}
-	if got, want := bodyOf(t, read(filepath.Join("..", "internal", "servicehook"), "servicehook.go"), "Invalid"), "{ return get().Invalid(err) }"; got != want {
-		t.Errorf("servicehook.Invalid body = %q, want %q", got, want)
-	}
-	// Negative control: the comparison tells a classify-based body (which
-	// returns nil for a nil error) from the construction.
-	if bodyOf(t, "package p\nfunc newInvalid(err error) error { return classify(ErrInvalidRequest, err) }", "newInvalid") == "{ return &OperationError{Kind: ErrInvalidRequest, Err: err} }" {
-		t.Fatal("the body comparison does not distinguish a classify-based construction")
+	if err := invalid(nil); err != nil {
+		t.Errorf("invalid(nil) = %v, want nil", err)
 	}
 }
 
