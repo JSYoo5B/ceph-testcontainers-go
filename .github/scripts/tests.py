@@ -48,6 +48,7 @@ import expected_failures
 
 ROOT = Path(__file__).resolve().parents[2]
 INTEGRATION = "internal/integration"
+EXTERNAL_IMAGES = INTEGRATION + "/harness/external_images.go"
 
 # Supported releases. Pull requests to develop use the first one. Any other
 # published patch can be named too; published_releases() asks the registry.
@@ -285,6 +286,54 @@ def helper_images():
     return re.findall(r'NetemHelperImage = "([^"]+)"', source)
 
 
+def go_constant(name, source):
+    """The text of a Go string constant that the declaration of external images
+    names: one of its own, or pkg.Name of a package that it imports."""
+    package, _, name = name.rpartition(".")
+    sources = [source]
+    if package:
+        directory = re.search(r'^\t"github\.com/JSYoo5B/ceph-testcontainers-go/((?:[^"]+/)?%s)"$' % package, source, re.MULTILINE)
+        sources = [path.read_text(encoding="utf-8") for path in sorted((ROOT / directory[1]).glob("*.go"))] if directory else []
+    found = [value for text in sources
+             for value in re.findall(r'^(?:const |\t)%s\s*= "([^"]+)"$' % re.escape(name), text, re.MULTILINE)]
+    if len(found) != 1:
+        raise PreparationError("expected one constant %s for %s" % (name, EXTERNAL_IMAGES))
+    return found[0]
+
+
+def declared_images():
+    """(image, environment variable, test name patterns) of each external image."""
+    try:
+        source = (ROOT / EXTERNAL_IMAGES).read_text(encoding="utf-8")
+        entries = re.findall(r'^\t\{image: ([\w.]+)(?:, variable: "(\w+)")?, tests: "([^"]+)"\},$', source, re.MULTILINE)
+        if not entries or len(entries) != len(re.findall(r"^\s*\{image:", source, re.MULTILINE)):
+            raise PreparationError("cannot read every entry of " + EXTERNAL_IMAGES)
+        return [(go_constant(name, source), variable, patterns.split()) for name, variable, patterns in entries]
+    except (OSError, UnicodeError) as error:
+        raise PreparationError("cannot read %s (%s)" % (EXTERNAL_IMAGES, type(error).__name__)) from None
+
+
+def on_engine(image):
+    return subprocess.run(["docker", "image", "inspect", image], stdout=subprocess.DEVNULL,
+                          stderr=subprocess.DEVNULL).returncode == 0
+
+
+def external_images(names, release):
+    """The images that these tests start beside Ceph, without duplicates. An
+    environment variable replaces the declared image, as it does in the test."""
+    images = []
+    for image, variable, patterns in declared_images():
+        if not any(fnmatch.fnmatchcase(name, pattern) for name in names for pattern in patterns):
+            continue
+        replacement = os.environ.get(variable) if variable else None
+        # On a desk the replacement can be a local build that no registry has.
+        if replacement and not os.environ.get("CI") and on_engine(replacement):
+            continue
+        # The official Ceph image is declared without its release.
+        images.append(replacement or (image + release if image.endswith(":v") else image))
+    return list(dict.fromkeys(images))
+
+
 def preparation_command(step, command, **options):
     """Keep stderr in the job log. Only the step and status go into the report."""
     print("+", shlex.join(command), flush=True)
@@ -441,7 +490,8 @@ def run(entry, tests, output=None):
     try:
         ryuk = ryuk_image()
         print("Preparing Ryuk:", ryuk, flush=True)
-        pull_all([ryuk, *sorted(set(images.values())), *helper_images()])
+        pull_all(list(dict.fromkeys([ryuk, *sorted(set(images.values())), *helper_images(),
+                                     *external_images(names, release)])))
         check_release(images["CEPH_TEST_ESSENTIAL_IMAGE"], release)
     except PreparationError as error:
         reason = str(error)
