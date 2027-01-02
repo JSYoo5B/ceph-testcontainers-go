@@ -48,8 +48,8 @@ const (
 // a partial setup with a failed route and a failed probe. The zones are labels
 // on one engine: nothing here is physically independent.
 //
-// It is manual because it can take half an hour. The engine kernel needs the
-// netem queueing discipline.
+// The engine kernel needs the netem queueing discipline. The test takes two to
+// three minutes on a hosted runner; its limit is for a slow engine.
 func TestZoneBoundaryRegionalCluster(t *testing.T) {
 	testgate.Manual(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 32*time.Minute)

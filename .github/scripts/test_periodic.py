@@ -155,10 +155,9 @@ class Manual(unittest.TestCase):
     """The daily job of the manual tests."""
 
     DAYS = 21  # at most, until each has run on every supported release
-    # Times on hosted runners, and for the last one its own limit, because it has
-    # no record there. The others take about 100 seconds on average.
+    # Times on hosted runners. The others take about 100 seconds on average.
     SECONDS = {"TestKRBDFilesystemXFS": 283, "TestKRBDFilesystemBtrfs": 302, "TestCephFSKernelMountEviction": 389,
-               "TestKernelClientOwnerLoss": 717, "TestZoneBoundaryRegionalCluster": 1920}
+               "TestKernelClientOwnerLoss": 717, "TestZoneBoundaryRegionalCluster": 141}
 
     @classmethod
     def setUpClass(cls):
