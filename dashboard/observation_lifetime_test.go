@@ -122,7 +122,7 @@ func TestDashboardObservationsDrainBeforeCleanup(t *testing.T) {
 			installed, want := probeCertificate(t)
 			listener := newProbeListener(t, installed, installed, 1<<30)
 			f := &observationCLI{restoreCLI: &restoreCLI{accountName: "owned-marker", keys: map[string]string{}}, active: "a", gid: 1, available: true, url: listener.server.URL, arrived: make(chan struct{}, 5), release: make(chan struct{})}
-			s := &state{cluster: testhelper.TestCluster(f, testhelper.TestConfig{HostNetwork: true, StartupTimeout: 5 * time.Second}), registry: &registry{}, username: "tester", password: probePassword, leaf: want, accountMarker: "owned-marker", multicluster: &multiclusterState{}}
+			s := &state{cluster: testhelper.TestCluster(f, testhelper.TestConfig{HostNetwork: true, StartupTimeout: 5 * time.Second}), registry: &registry{}, username: "tester", password: probePassword, leaf: want, endpointRetry: endpointRetryInterval, accountMarker: "owned-marker", multicluster: &multiclusterState{}}
 			s.registry.active = s
 			d := &Dashboard{s}
 			link := &GatewayLink{&linkState{dashboard: s}}

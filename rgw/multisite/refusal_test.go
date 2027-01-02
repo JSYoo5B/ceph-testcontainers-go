@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/testcontainers/testcontainers-go"
@@ -211,9 +212,11 @@ func TestRGWMultisiteRefusesChangedResources(t *testing.T) {
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if err := refuse.run(t); !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), refuse.want) {
-				t.Errorf("returned %v", err)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				if err := refuse.run(t); !errors.Is(err, ceph.ErrInvalidRequest) || !strings.Contains(err.Error(), refuse.want) {
+					t.Errorf("returned %v", err)
+				}
+			})
 		})
 	}
 }

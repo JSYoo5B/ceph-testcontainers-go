@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
@@ -37,40 +38,42 @@ func newRGWSyncBucketStatusFixture(t *testing.T) (*Fixture, *rgwSyncCLI, *SyncGr
 }
 
 func TestRGWBucketSyncStatusUsesOwnedPipeInstancesAndRemoteCheckpoint(t *testing.T) {
-	_, cli, g := newRGWSyncBucketStatusFixture(t)
-	status, err := g.WaitBucketSyncReady(t.Context(), "selected", "source", "destination")
-	if err != nil || !status.CaughtUp || status.State != "incremental" || status.Shards != 1 || status.PeriodID != "period-original" || status.SourceBucket.ID != "bucket-original" || status.DestinationBucket.ID != "bucket-original" {
-		t.Fatalf("exact bucket checkpoint rejected: %+v %v", status, err)
-	}
-	var native []string
-	for _, args := range cli.calls {
-		if syncTestCommand(args, "bucket", "sync", "status") {
-			native = args
+	synctest.Test(t, func(t *testing.T) {
+		_, cli, g := newRGWSyncBucketStatusFixture(t)
+		status, err := g.WaitBucketSyncReady(t.Context(), "selected", "source", "destination")
+		if err != nil || !status.CaughtUp || status.State != "incremental" || status.Shards != 1 || status.PeriodID != "period-original" || status.SourceBucket.ID != "bucket-original" || status.DestinationBucket.ID != "bucket-original" {
+			t.Fatalf("exact bucket checkpoint rejected: %+v %v", status, err)
 		}
-	}
-	if syncTestFlag(native, "--bucket-id") != "bucket-original" || syncTestFlag(native, "--source-bucket-id") != "bucket-original" || syncTestFlag(native, "--source-zone") != "source-id" || syncTestFlag(native, "--source-zone-id") != "" || syncTestFlag(native, "--zone-id") != "dest-id" {
-		t.Fatal("checkpoint used a guessed bucket or native zone")
-	}
-	cli.bucketStatusOutput = strings.Replace(rgwReadyBucketStatus, `"behind_shards":[]`, `"behind_shards":[{"shard_id":0,"shard_marker":"secret-marker"}]`, 1)
-	status, err = g.BucketSyncStatus(t.Context(), "selected", "source", "destination")
-	if err != nil || status.CaughtUp || status.BehindShards != 1 || strings.Contains(status.State, "secret-marker") {
-		t.Fatalf("native bucket lag was ignored or exposed: %+v %v", status, err)
-	}
-	// End the wait at its second read, after it read the lagging status
-	// once, not after a fixed time: the checkpoint lookup before the first
-	// read can outlast any short deadline on a loaded machine.
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	reads := 0
-	cli.cancelOnBucketStatus = func() {
-		if reads++; reads == 2 {
-			cancel()
+		var native []string
+		for _, args := range cli.calls {
+			if syncTestCommand(args, "bucket", "sync", "status") {
+				native = args
+			}
 		}
-	}
-	status, err = g.WaitBucketSyncReady(ctx, "selected", "source", "destination")
-	if !errors.Is(err, context.Canceled) || status.CaughtUp || status.BehindShards != 1 || strings.Contains(err.Error(), "secret-marker") {
-		t.Fatalf("bounded waiter accepted lag or exposed markers: %+v %v", status, err)
-	}
+		if syncTestFlag(native, "--bucket-id") != "bucket-original" || syncTestFlag(native, "--source-bucket-id") != "bucket-original" || syncTestFlag(native, "--source-zone") != "source-id" || syncTestFlag(native, "--source-zone-id") != "" || syncTestFlag(native, "--zone-id") != "dest-id" {
+			t.Fatal("checkpoint used a guessed bucket or native zone")
+		}
+		cli.bucketStatusOutput = strings.Replace(rgwReadyBucketStatus, `"behind_shards":[]`, `"behind_shards":[{"shard_id":0,"shard_marker":"secret-marker"}]`, 1)
+		status, err = g.BucketSyncStatus(t.Context(), "selected", "source", "destination")
+		if err != nil || status.CaughtUp || status.BehindShards != 1 || strings.Contains(status.State, "secret-marker") {
+			t.Fatalf("native bucket lag was ignored or exposed: %+v %v", status, err)
+		}
+		// End the wait at its second read, after it read the lagging status
+		// once, not after a fixed time: the checkpoint lookup before the first
+		// read can outlast any short deadline on a loaded machine.
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		reads := 0
+		cli.cancelOnBucketStatus = func() {
+			if reads++; reads == 2 {
+				cancel()
+			}
+		}
+		status, err = g.WaitBucketSyncReady(ctx, "selected", "source", "destination")
+		if !errors.Is(err, context.Canceled) || status.CaughtUp || status.BehindShards != 1 || strings.Contains(err.Error(), "secret-marker") {
+			t.Fatalf("bounded waiter accepted lag or exposed markers: %+v %v", status, err)
+		}
+	})
 }
 
 func TestRGWBucketSyncDecoderRefusesDisabledFullAndExitZeroErrors(t *testing.T) {
@@ -261,30 +264,32 @@ func TestRGWBucketCheckpointCancellationDuringReadyNativeRead(t *testing.T) {
 }
 
 func TestRGWSyncObserversBoundMutexQueueTime(t *testing.T) {
-	f, cli, g := newRGWSyncBucketStatusFixture(t)
-	f.topologyMu.Lock()
-	defer f.topologyMu.Unlock()
-	before := len(cli.calls)
-	for _, observe := range []func(context.Context) error{
-		func(ctx context.Context) error { _, err := f.SyncStatus(ctx, "destination"); return err },
-		func(ctx context.Context) error { _, err := f.WaitSyncReady(ctx, "destination", "source"); return err },
-		func(ctx context.Context) error {
-			_, err := g.BucketSyncStatus(ctx, "selected", "source", "destination")
-			return err
-		},
-		func(ctx context.Context) error {
-			_, err := g.WaitBucketSyncReady(ctx, "selected", "source", "destination")
-			return err
-		},
-	} {
-		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
-		started := time.Now()
-		err := observe(ctx)
-		cancel()
-		if !errors.Is(err, context.DeadlineExceeded) || time.Since(started) > time.Second || len(cli.calls) != before {
-			t.Fatal("observer deadline excluded time queued behind topology lock")
+	synctest.Test(t, func(t *testing.T) {
+		f, cli, g := newRGWSyncBucketStatusFixture(t)
+		f.topologyMu.Lock()
+		defer f.topologyMu.Unlock()
+		before := len(cli.calls)
+		for _, observe := range []func(context.Context) error{
+			func(ctx context.Context) error { _, err := f.SyncStatus(ctx, "destination"); return err },
+			func(ctx context.Context) error { _, err := f.WaitSyncReady(ctx, "destination", "source"); return err },
+			func(ctx context.Context) error {
+				_, err := g.BucketSyncStatus(ctx, "selected", "source", "destination")
+				return err
+			},
+			func(ctx context.Context) error {
+				_, err := g.WaitBucketSyncReady(ctx, "selected", "source", "destination")
+				return err
+			},
+		} {
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+			started := time.Now()
+			err := observe(ctx)
+			cancel()
+			if !errors.Is(err, context.DeadlineExceeded) || time.Since(started) > time.Second || len(cli.calls) != before {
+				t.Fatal("observer deadline excluded time queued behind topology lock")
+			}
 		}
-	}
+	})
 }
 
 func TestRGWBucketCheckpointRechecksCommittedPolicyOnEveryPoll(t *testing.T) {

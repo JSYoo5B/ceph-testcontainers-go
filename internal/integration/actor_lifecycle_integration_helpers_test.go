@@ -92,13 +92,13 @@ func startFixtureProcess(t *testing.T, cmd *exec.Cmd) *integrationActor[error] {
 
 // waitFixtureReady waits for the readiness mark a fixture child creates at
 // path, and fails the test when the child ends without it or the bound passes.
-func waitFixtureReady(t *testing.T, a *integrationActor[error], path string) {
+func waitFixtureReady(t *testing.T, a *integrationActor[error], path string, bound time.Duration) {
 	t.Helper()
 	exists := func() bool {
 		_, err := os.Stat(path)
 		return err == nil
 	}
-	switch fixtureReadiness(a.done, exists, 10*time.Second) {
+	switch fixtureReadiness(a.done, exists, bound) {
 	case fixtureEnded:
 		t.Fatalf("fixture child ended before readiness: %v", a.result)
 	case fixtureSilent:

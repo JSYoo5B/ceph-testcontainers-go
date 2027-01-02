@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
@@ -468,20 +469,22 @@ func TestRBDReceiverSubsetKeepsOtherOwnedDaemonsOwned(t *testing.T) {
 // must not run when nothing needs attribution, nor outlast its own bound.
 func TestRBDReceiverSubsetReadsOtherDaemonsOnlyToAttribute(t *testing.T) {
 	t.Parallel()
-	h := newReceiverHarness(t, "", "", 2)
-	h.daemons[0].status = receiverTestStatus("", "", "100", "100", true, []string{"100"})
-	status, err := h.m.ReceiverStatus(t.Context(), "a")
-	if err != nil || !status.Ready || h.daemons[1].stateCalls != 0 {
-		t.Fatalf("survivor readiness read another daemon: calls=%d %+v %v", h.daemons[1].stateCalls, status, err)
-	}
-	h.daemons[0].status = receiverTestStatus("", "", "100", "100", true, []string{"100", "101"})
-	busy := h.m.roster.daemons[1]
-	busy.mu.Lock()
-	defer busy.mu.Unlock()
-	status, err = h.m.ReceiverStatus(t.Context(), "a")
-	if err != nil || status.Ready || !slices.Equal(status.ForeignInstances, []string{"101"}) {
-		t.Fatalf("a busy daemon that was not requested failed the observation: %+v %v", status, err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		h := newReceiverHarness(t, "", "", 2)
+		h.daemons[0].status = receiverTestStatus("", "", "100", "100", true, []string{"100"})
+		status, err := h.m.ReceiverStatus(t.Context(), "a")
+		if err != nil || !status.Ready || h.daemons[1].stateCalls != 0 {
+			t.Fatalf("survivor readiness read another daemon: calls=%d %+v %v", h.daemons[1].stateCalls, status, err)
+		}
+		h.daemons[0].status = receiverTestStatus("", "", "100", "100", true, []string{"100", "101"})
+		busy := h.m.roster.daemons[1]
+		busy.mu.Lock()
+		defer busy.mu.Unlock()
+		status, err = h.m.ReceiverStatus(t.Context(), "a")
+		if err != nil || status.Ready || !slices.Equal(status.ForeignInstances, []string{"101"}) {
+			t.Fatalf("a busy daemon that was not requested failed the observation: %+v %v", status, err)
+		}
+	})
 }
 
 func TestRBDReceiverOriginalScopeDrift(t *testing.T) {

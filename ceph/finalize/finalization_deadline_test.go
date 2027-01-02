@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/diagnostics"
@@ -87,37 +88,40 @@ func TestBeforeDeadlineArchiveIsSeparateFromTheFailureArchive(t *testing.T) {
 }
 
 func TestFinalizationWaitsForARunningBeforeDeadlineArchive(t *testing.T) {
-	fx, _ := deadlineFixture(t, Config{Archive: true, ArchiveTimeout: time.Minute}, time.Now().Add(time.Hour))
-	entered, release := make(chan struct{}), make(chan struct{})
-	collect := fx.collectDiagnostics
-	fx.collectDiagnostics = func(ctx context.Context, config diagnostics.Config) (*diagnostics.Report, error) {
-		close(entered)
-		<-release
-		return collect(ctx, config)
-	}
-	fx.armDeadline()
-	<-entered
-	finished := make(chan struct{})
-	go func() {
-		defer close(finished)
-		fx.run()
-	}()
-	select {
-	case <-finished:
-		t.Fatal("the finalization did not wait for the before-deadline archive")
-	case <-time.After(100 * time.Millisecond):
-	}
-	fx.mu.Lock()
-	terminated := slices.Contains(fx.events, "terminate")
-	fx.mu.Unlock()
-	if terminated {
-		t.Fatal("the cluster was terminated while the before-deadline archive collected")
-	}
-	close(release)
-	<-finished
-	if len(fx.archives(t)) != 1 || !slices.Contains(fx.events, "terminate") {
-		t.Fatalf("archives=%v events=%v", fx.archives(t), fx.events)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		fx, _ := deadlineFixture(t, Config{Archive: true, ArchiveTimeout: time.Minute}, time.Now().Add(time.Hour))
+		entered, release := make(chan struct{}), make(chan struct{})
+		collect := fx.collectDiagnostics
+		fx.collectDiagnostics = func(ctx context.Context, config diagnostics.Config) (*diagnostics.Report, error) {
+			close(entered)
+			<-release
+			return collect(ctx, config)
+		}
+		fx.armDeadline()
+		<-entered
+		finished := make(chan struct{})
+		go func() {
+			defer close(finished)
+			fx.run()
+		}()
+		synctest.Wait()
+		select {
+		case <-finished:
+			t.Fatal("the finalization did not wait for the before-deadline archive")
+		default:
+		}
+		fx.mu.Lock()
+		terminated := slices.Contains(fx.events, "terminate")
+		fx.mu.Unlock()
+		if terminated {
+			t.Fatal("the cluster was terminated while the before-deadline archive collected")
+		}
+		close(release)
+		<-finished
+		if len(fx.archives(t)) != 1 || !slices.Contains(fx.events, "terminate") {
+			t.Fatalf("archives=%v events=%v", fx.archives(t), fx.events)
+		}
+	})
 }
 
 func TestBeforeDeadlineArchiveIsNotArmedWithoutRoomOrArchive(t *testing.T) {

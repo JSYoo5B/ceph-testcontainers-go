@@ -285,19 +285,21 @@ func TestFinalizationLateCleanupFailureReportsUnavailableSource(t *testing.T) {
 }
 
 func TestArchiveDiscardedCaptureLeavesFullBudgetAvailable(t *testing.T) {
-	fx := newFinalizationFixture(t, Config{Archive: true})
-	discarded := captureFileFixture(fx, make([]byte, captureArchiveBytes))
+	// The discarded capture is as large as the whole budget.
+	const budget = 64
+	fx := newFinalizationFixture(t, Config{})
+	discarded := captureFileFixture(fx, make([]byte, budget))
 	discarded.digest = strings.Repeat("f", 64)
 	kept := captureFileFixture(fx, []byte("valid second capture"))
-	fx.CaptureWithFile("discarded", discarded, captureArchiveBytes)
-	fx.CaptureWithFile("kept", kept, kept.size)
-	fx.tb.Errorf("workload failure")
-	fx.run()
+	dir := t.TempDir()
+	var m finalizationManifest
+	fx.archiveCaptureFiles(t.Context(), dir, []finalizationCaptureReport{
+		{sequence: 1, name: "discarded", source: discarded, fileLimit: budget},
+		{sequence: 2, name: "kept", source: kept, fileLimit: kept.size},
+	}, budget, &m)
 
-	dir := fx.archives(t)[0]
-	m := readManifest(t, dir)
 	first, second := m.CaptureFiles[0], m.CaptureFiles[1]
-	if first.Error != "capture source size or digest changed" || first.Bytes != 0 || first.Copied || first.ExpectedBytes != captureArchiveBytes {
+	if first.Error != "capture source size or digest changed" || first.Bytes != 0 || first.Copied || first.ExpectedBytes != budget {
 		t.Fatalf("discarded capture: %+v", first)
 	}
 	if _, err := os.Stat(filepath.Join(dir, first.Name)); !os.IsNotExist(err) {

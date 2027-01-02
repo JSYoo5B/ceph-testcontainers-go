@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	mobycl "github.com/moby/moby/client"
@@ -58,46 +59,48 @@ func TestCrashMetadataLateCompletion(t *testing.T) {
 			}
 			name += "/" + mode
 			t.Run(name, func(t *testing.T) {
-				ctx, cancel := context.WithCancel(t.Context())
-				defer cancel()
-				if mode == "total-timeout" {
-					var end context.CancelFunc
-					ctx, end = context.WithTimeout(ctx, 100*time.Millisecond)
-					defer end()
-				}
-				config, err := normalizeCrashMetadataConfig(CrashMetadataConfig{})
-				if err != nil {
-					t.Fatal(err)
-				}
-				finish := func(context.Context) { cancel() }
-				wantErr := context.Canceled
-				if mode != "parent-cancel" {
-					if mode == "operation-timeout" {
-						config.OperationTimeout = 100 * time.Millisecond
+				synctest.Test(t, func(t *testing.T) {
+					ctx, cancel := context.WithCancel(t.Context())
+					defer cancel()
+					if mode == "total-timeout" {
+						var end context.CancelFunc
+						ctx, end = context.WithTimeout(ctx, 100*time.Millisecond)
+						defer end()
 					}
-					finish = func(opCtx context.Context) { <-opCtx.Done() }
-					wantErr = context.DeadlineExceeded
-				}
-				docker := &completionCrashDocker{fakeCrashDocker: &fakeCrashDocker{containers: map[string]*fakeCrashContainer{
-					"mgr": {noCrashDir: reinspect, archive: crashArchive(t, crashEntry{name: "crash/r/meta", body: `{"crash_id":"r"}`})},
-				}}, finish: finish, reinspect: reinspect}
-				report, err := collectCrashMetadata(ctx, config, crashSnapshot(crashContainer("mgr", "a", "mgr")), docker, &CrashMetadataReport{})
-				if !errors.Is(err, wantErr) || report.Complete {
-					t.Fatalf("late completion: report=%+v error=%v", report, err)
-				}
-				wantOutcome := CrashArchiveIncomplete
-				if reinspect {
-					wantOutcome = CrashReadFailed
-				}
-				if report.Containers[0].Outcome != wantOutcome {
-					t.Fatalf("outcome=%s", report.Containers[0].Outcome)
-				}
-				if !reinspect && len(report.Containers[0].Records) != 1 {
-					t.Fatal("lost accepted record")
-				}
-				if mode == "operation-timeout" && ctx.Err() != nil {
-					t.Fatal("operation timeout ended parent context")
-				}
+					config, err := normalizeCrashMetadataConfig(CrashMetadataConfig{})
+					if err != nil {
+						t.Fatal(err)
+					}
+					finish := func(context.Context) { cancel() }
+					wantErr := context.Canceled
+					if mode != "parent-cancel" {
+						if mode == "operation-timeout" {
+							config.OperationTimeout = 100 * time.Millisecond
+						}
+						finish = func(opCtx context.Context) { <-opCtx.Done() }
+						wantErr = context.DeadlineExceeded
+					}
+					docker := &completionCrashDocker{fakeCrashDocker: &fakeCrashDocker{containers: map[string]*fakeCrashContainer{
+						"mgr": {noCrashDir: reinspect, archive: crashArchive(t, crashEntry{name: "crash/r/meta", body: `{"crash_id":"r"}`})},
+					}}, finish: finish, reinspect: reinspect}
+					report, err := collectCrashMetadata(ctx, config, crashSnapshot(crashContainer("mgr", "a", "mgr")), docker, &CrashMetadataReport{})
+					if !errors.Is(err, wantErr) || report.Complete {
+						t.Fatalf("late completion: report=%+v error=%v", report, err)
+					}
+					wantOutcome := CrashArchiveIncomplete
+					if reinspect {
+						wantOutcome = CrashReadFailed
+					}
+					if report.Containers[0].Outcome != wantOutcome {
+						t.Fatalf("outcome=%s", report.Containers[0].Outcome)
+					}
+					if !reinspect && len(report.Containers[0].Records) != 1 {
+						t.Fatal("lost accepted record")
+					}
+					if mode == "operation-timeout" && ctx.Err() != nil {
+						t.Fatal("operation timeout ended parent context")
+					}
+				})
 			})
 		}
 	}

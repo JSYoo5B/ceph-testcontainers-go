@@ -202,28 +202,30 @@ func TestRGWSyncStatusRejectsIncompleteAndMisleadingNativeReadiness(t *testing.T
 }
 
 func TestRGWSyncWaitHonorsCancellationAndExplicitSources(t *testing.T) {
-	f, cli, _, _ := newRGWSyncTestFixture()
-	for _, sources := range [][]string{{"destination"}, {"foreign"}, {"source", "source"}} {
-		if _, err := f.WaitSyncReady(t.Context(), "destination", sources...); err == nil || len(cli.calls) != 0 {
-			t.Fatal("invalid data source invoked CLI")
+	synctest.Test(t, func(t *testing.T) {
+		f, cli, _, _ := newRGWSyncTestFixture()
+		for _, sources := range [][]string{{"destination"}, {"foreign"}, {"source", "source"}} {
+			if _, err := f.WaitSyncReady(t.Context(), "destination", sources...); err == nil || len(cli.calls) != 0 {
+				t.Fatal("invalid data source invoked CLI")
+			}
 		}
-	}
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	if _, err := f.WaitSyncReady(ctx, "destination", "source"); !errors.Is(err, context.Canceled) || len(cli.calls) != 0 {
-		t.Fatal("cancelled waiter invoked CLI")
-	}
-	cli.metadataOutput, cli.humanOutput = rgwReadyMetadata, strings.Replace(rgwReadyText, "data is caught up with source", "data is behind on 1 shards", 1)
-	// The deadline passes once the first observation of the destination
-	// ended, rather than after a wall-clock interval that a slow
-	// (race-instrumented) run can end before the observation read its sources.
-	deadline := clustertest.NewSignalDeadline(t.Context())
-	cli.onExec = expireAfterDestinationObservation(deadline)
-	started := time.Now()
-	last, err := f.WaitSyncReady(deadline, "destination", "source")
-	if !errors.Is(err, context.DeadlineExceeded) || time.Since(started) > time.Second || len(last.DataSources) != 1 || last.DataSources[0].CaughtUp {
-		t.Fatalf("bounded wait lost last state: %+v %v", last, err)
-	}
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		if _, err := f.WaitSyncReady(ctx, "destination", "source"); !errors.Is(err, context.Canceled) || len(cli.calls) != 0 {
+			t.Fatal("cancelled waiter invoked CLI")
+		}
+		cli.metadataOutput, cli.humanOutput = rgwReadyMetadata, strings.Replace(rgwReadyText, "data is caught up with source", "data is behind on 1 shards", 1)
+		// The deadline passes once the first observation of the destination
+		// ended, rather than after a wall-clock interval that a slow
+		// (race-instrumented) run can end before the observation read its sources.
+		deadline := clustertest.NewSignalDeadline(t.Context())
+		cli.onExec = expireAfterDestinationObservation(deadline)
+		started := time.Now()
+		last, err := f.WaitSyncReady(deadline, "destination", "source")
+		if !errors.Is(err, context.DeadlineExceeded) || time.Since(started) > time.Second || len(last.DataSources) != 1 || last.DataSources[0].CaughtUp {
+			t.Fatalf("bounded wait lost last state: %+v %v", last, err)
+		}
+	})
 }
 
 // TestRGWSyncReadyKeepsObservationWhenDeadlineCutsAnAttempt covers a wait
@@ -231,55 +233,59 @@ func TestRGWSyncWaitHonorsCancellationAndExplicitSources(t *testing.T) {
 // earlier complete observation and reports both it and the failed attempt,
 // instead of the failed attempt's partial state and the deadline alone.
 func TestRGWSyncReadyKeepsObservationWhenDeadlineCutsAnAttempt(t *testing.T) {
-	f, cli, _, _ := newRGWSyncTestFixture()
-	cli.metadataOutput, cli.humanOutput = rgwReadyMetadata, strings.Replace(rgwReadyText, "data is caught up with source", "data is behind on 1 shards", 1)
-	deadline := clustertest.NewSignalDeadline(t.Context())
-	observations := 0
-	var afterCut [][]string
-	cut := false
-	cli.onExec = func(_ context.Context, args []string) {
-		if cut {
-			afterCut = append(afterCut, slices.Clone(args))
+	synctest.Test(t, func(t *testing.T) {
+		f, cli, _, _ := newRGWSyncTestFixture()
+		cli.metadataOutput, cli.humanOutput = rgwReadyMetadata, strings.Replace(rgwReadyText, "data is caught up with source", "data is behind on 1 shards", 1)
+		deadline := clustertest.NewSignalDeadline(t.Context())
+		observations := 0
+		var afterCut [][]string
+		cut := false
+		cli.onExec = func(_ context.Context, args []string) {
+			if cut {
+				afterCut = append(afterCut, slices.Clone(args))
+			}
+			if syncTestFlag(args, "--zone-id") != "dest-id" || !syncTestCommand(args, "period", "get") {
+				return
+			}
+			// Each sample reads the destination's period while selecting the
+			// current master and again when checking its local import. Cancellation
+			// may stop the second sample before that latter read.
+			if observations++; observations == 3 {
+				cli.stderrOutput = "ERROR: could not find remote sync shard status for shard_id=17; secret-marker\n"
+				cut = true
+				deadline.Expire()
+			}
 		}
-		if syncTestFlag(args, "--zone-id") != "dest-id" || !syncTestCommand(args, "period", "get") {
-			return
+		last, err := f.WaitSyncReady(deadline, "destination", "source")
+		if !errors.Is(err, context.DeadlineExceeded) || observations < 3 || observations > 4 || len(last.DataSources) != 1 || last.DataSources[0].CaughtUp || last.DataSources[0].BehindShards != 1 {
+			t.Fatalf("the cut attempt replaced the last observation: %+v %v (observations %d)", last, err, observations)
 		}
-		// Each sample reads the destination's period while selecting the
-		// current master and again when checking its local import. Cancellation
-		// may stop the second sample before that latter read.
-		if observations++; observations == 3 {
-			cli.stderrOutput = "ERROR: could not find remote sync shard status for shard_id=17; secret-marker\n"
-			cut = true
-			deadline.Expire()
+		for _, args := range afterCut {
+			if !syncTestCommand(args, "period", "get") {
+				t.Fatalf("the deadline-cut attempt continued native sync reads: %v", args)
+			}
 		}
-	}
-	last, err := f.WaitSyncReady(deadline, "destination", "source")
-	if !errors.Is(err, context.DeadlineExceeded) || observations < 3 || observations > 4 || len(last.DataSources) != 1 || last.DataSources[0].CaughtUp || last.DataSources[0].BehindShards != 1 {
-		t.Fatalf("the cut attempt replaced the last observation: %+v %v (observations %d)", last, err, observations)
-	}
-	for _, args := range afterCut {
-		if !syncTestCommand(args, "period", "get") {
-			t.Fatalf("the deadline-cut attempt continued native sync reads: %v", args)
+		if msg := err.Error(); !strings.Contains(msg, "BehindShards:1") || strings.Contains(msg, "last_error=<nil>") || strings.Contains(msg, "secret-marker") {
+			t.Fatalf("error does not report the observation and the failed attempt, or exposes native output: %v", err)
 		}
-	}
-	if msg := err.Error(); !strings.Contains(msg, "BehindShards:1") || strings.Contains(msg, "last_error=<nil>") || strings.Contains(msg, "secret-marker") {
-		t.Fatalf("error does not report the observation and the failed attempt, or exposes native output: %v", err)
-	}
+	})
 }
 
 func TestRGWSyncReadyStdoutDoesNotHideFailedRemoteComparisonOnStderr(t *testing.T) {
-	f, cli, _, _ := newRGWSyncTestFixture()
-	cli.metadataOutput, cli.humanOutput = rgwReadyMetadata, rgwReadyText
-	cli.stderrOutput = "ERROR: could not find remote sync shard status for shard_id=17; secret-marker\n"
-	status, err := f.SyncStatus(t.Context(), "destination")
-	if err == nil || syncStatusReady(status, []string{"source"}) || strings.Contains(err.Error(), "secret-marker") {
-		t.Fatalf("failed remote comparison was accepted or exposed: %+v %v", status, err)
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
-	defer cancel()
-	if _, err := f.WaitSyncReady(ctx, "destination", "source"); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatal("stderr comparison error satisfied readiness")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		f, cli, _, _ := newRGWSyncTestFixture()
+		cli.metadataOutput, cli.humanOutput = rgwReadyMetadata, rgwReadyText
+		cli.stderrOutput = "ERROR: could not find remote sync shard status for shard_id=17; secret-marker\n"
+		status, err := f.SyncStatus(t.Context(), "destination")
+		if err == nil || syncStatusReady(status, []string{"source"}) || strings.Contains(err.Error(), "secret-marker") {
+			t.Fatalf("failed remote comparison was accepted or exposed: %+v %v", status, err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+		defer cancel()
+		if _, err := f.WaitSyncReady(ctx, "destination", "source"); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal("stderr comparison error satisfied readiness")
+		}
+	})
 }
 
 func TestRGWCombinedStatusScopesDataComparisonFailure(t *testing.T) {

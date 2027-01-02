@@ -84,7 +84,9 @@ type finalizationCaptureFile struct {
 	Error          string `json:"error,omitempty"`
 }
 
-func (f *Finalization) archiveCaptureFiles(ctx context.Context, directory string, reports []finalizationCaptureReport, m *finalizationManifest) {
+// archiveCaptureFiles copies the file captures of reports, in order, until
+// the copies used up budget bytes.
+func (f *Finalization) archiveCaptureFiles(ctx context.Context, directory string, reports []finalizationCaptureReport, budget int64, m *finalizationManifest) {
 	var used int64
 	count := 0
 	for _, report := range reports {
@@ -96,10 +98,10 @@ func (f *Finalization) archiveCaptureFiles(ctx context.Context, directory string
 		switch {
 		case count > captureArchiveFiles:
 			outcome.Error = "capture file count limit exceeded"
-		case used >= captureArchiveBytes:
+		case used >= budget:
 			outcome.Error = "capture archive byte limit exhausted"
 		default:
-			outcome = copyCaptureFile(ctx, directory, report.source, outcome, captureArchiveBytes-used)
+			outcome = copyCaptureFile(ctx, directory, report.source, outcome, budget-used)
 			used += outcome.Bytes
 		}
 		m.CaptureFiles = append(m.CaptureFiles, outcome)

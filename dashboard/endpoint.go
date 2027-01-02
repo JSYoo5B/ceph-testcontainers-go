@@ -113,7 +113,7 @@ func (s *state) endpoint(ctx context.Context, host bool) (EndpointStatus, error)
 		return EndpointStatus{}, err
 	}
 	var result EndpointStatus
-	err = retry(ctx, 2*time.Second, func() (bool, error) {
+	err = retry(ctx, s.endpointRetry, func() (bool, error) {
 		listener, _, err := s.probeActive(ctx, observer)
 		if err == nil && host {
 			listener.HostURL, err = s.probeHost(ctx, listener, hostNetwork)
