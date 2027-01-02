@@ -467,7 +467,7 @@ if [ "$1" = run ]; then echo "exec format error" >&2; exit 125; fi
         reason = "x_test.go:3: not applicable: the profile refuses Ceph 20.2.6"
         for name in ("TestA", "TestA/sub"):
             for lines in (["    %s\n" % reason], ["    %s\n" % reason, "        y.go:4: second line\n"],
-                          ["no newline    %s\n" % reason]):
+                          ["no newline    %s\n" % reason], ["no newline     %s\n" % reason], ["     %s\n" % reason]):
                 with self.subTest(name, lines=lines):
                     events = self.skip(name, "    x_test.go:2: probe\n", *lines, *cleanup)
                     events += [self.event("pass", "TestA", Elapsed=1)] if name != "TestA" else []
@@ -481,6 +481,8 @@ if [ "$1" = run ]; then echo "exec format error" >&2; exit 125; fi
         for lines, reason in (
                 ([earlier, "    x_test.go:3: no RBD driver\n", cleanup], "x_test.go:3: no RBD driver"),
                 ([earlier, "no newline    x_test.go:3: no RBD driver\n", cleanup], "x_test.go:3: no RBD driver"),
+                ([earlier, "no newline     x_test.go:3: no RBD driver\n", cleanup], "x_test.go:3: no RBD driver"),
+                ([earlier, "     x_test.go:3: no RBD driver\n", cleanup], "x_test.go:3: no RBD driver"),
                 ([earlier, "    x_test.go:3: \n", cleanup], "x_test.go:3:"),
                 (["not applicable: printed by a container\n", cleanup], "no reason")):
             with self.subTest(lines=lines):

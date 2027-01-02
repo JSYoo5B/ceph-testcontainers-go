@@ -87,9 +87,9 @@ MATRIX = 256              # the jobs that GitHub accepts in one matrix
 GO_TIMEOUT = "100m"       # below the job timeout in the workflows
 NOT_APPLICABLE = "not applicable: "  # the only reason to skip that CI accepts
 # What t.Skip and t.Log print: four spaces, the source position and the message.
-# Output without a final newline can stand before it. Further lines of a message
-# have eight spaces.
-TEST_LOG = re.compile(r"(?<! ) {4}[^\s:]+\.go:\d+: .*")
+# Output without a final newline, even only spaces, can stand before it. A
+# position after eight or more spaces is a further line of a message.
+TEST_LOG = re.compile(r"(?! {8,}[^\s:]+\.go:\d+: ).*? {4}([^\s:]+\.go:\d+: .*)")
 
 
 # --- What exists -----------------------------------------------------------
@@ -406,7 +406,7 @@ def go_test(names, tests, tags, environment, evidence=None):
                 continue
             if event["Action"] == "skip":
                 # Cleanup runs after t.Skip, so containers can print after the reason.
-                logged = [found[0].strip() for line in said.get(event["Test"], []) if (found := TEST_LOG.search(line))]
+                logged = [found[1].strip() for line in said.get(event["Test"], []) if (found := TEST_LOG.match(line))]
                 records[name]["skipped"].append("%s: %s" % (event["Test"], logged[-1] if logged else "no reason"))
             if event["Test"] == name and event["Action"] in ("pass", "fail", "skip"):
                 records[name].update(result=event["Action"], seconds=round(event["Elapsed"]))
