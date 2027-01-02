@@ -157,3 +157,31 @@ func judgeChainRelease(ex osdClusterExclusion, ev osdChainEvidence, evErr error,
 	}
 	return osdChainVerdict{outcome: osdChainClear, detail: "no objection from the cluster receipt or the owner evidence"}
 }
+
+// judgeDeviceChainFacts joins the claim table and the owner's evidence for one
+// lease (judgeDeviceChain). The evidence function returns what the owner
+// observed: the lease and device it saw, and the daemon-stopped,
+// borrows-closed and scan-complete facts as 0 (unknown), 1 (no) or 2 (yes).
+// The result names the outcome; only "clear" raises no objection.
+func (c *Container) judgeDeviceChainFacts(ctx context.Context, hostPath string, major, minor uint32, sizeBytes int64, lease string,
+	evidence func(context.Context) (lease, hostPath string, major, minor uint32, sizeBytes int64, facts [3]uint8, openers int, err error)) (outcome, detail string) {
+	device := osdBlockDevice{hostPath: hostPath, major: major, minor: minor, sizeBytes: sizeBytes}
+	var owner osdChainLeaseOwner
+	if evidence != nil {
+		owner = func(ctx context.Context, _ string) (osdChainEvidence, error) {
+			l, p, ma, mi, size, facts, openers, err := evidence(ctx)
+			if err != nil {
+				return osdChainEvidence{}, err
+			}
+			for _, f := range facts {
+				if f > uint8(osdChainYes) {
+					return osdChainEvidence{}, errors.New("chain fact out of range")
+				}
+			}
+			return osdChainEvidence{lease: l, device: osdBlockDevice{hostPath: p, major: ma, minor: mi, sizeBytes: size},
+				daemonStopped: osdChainFact(facts[0]), borrowsClosed: osdChainFact(facts[1]), scanComplete: osdChainFact(facts[2]), openers: openers}, nil
+		}
+	}
+	v := c.judgeDeviceChain(ctx, device, lease, owner)
+	return osdChainOutcomeNames[v.outcome], v.detail
+}

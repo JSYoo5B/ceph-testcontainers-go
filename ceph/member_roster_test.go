@@ -269,6 +269,8 @@ var memberRosterCallers = map[string]stateCaller{
 	"ownsNativeTarget":                 {"holds", []string{"eachManager", "eachMonitor", "eachService", "initialManager"}},
 	"CheckZoneCrash":                   {"hook", nil},
 	"ZoneTargets":                      {"hook", nil},
+	"prepareZoneCrash":                 {"holds", nil},
+	"zoneFaultTargets":                 {"holds", nil},
 }
 
 // TestMemberRosterCallersAreAudited guards the callers. The set of functions
