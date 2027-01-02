@@ -10,15 +10,54 @@ Start the backend before the cluster and terminate the cluster before the
 backend. Register backend cleanup first so reverse-order cleanup preserves the
 keeper while its OSD consumes the device. Keep a non-nil backend returned with
 an error and retry its cleanup; do not remove its embedded container directly.
-The compiled example (`fault/blockio/example_test.go`) shows the full sequence: attach an OSD,
-apply the delay, check its status and restore the device table before teardown.
+This fragment attaches an OSD, applies a delay, checks the live table and
+restores it:
+
+```go
+backend, err := blockio.Run(ctx, blockio.HelperImage, blockio.WithConfig(blockio.Config{Size: 1 << 30}))
+if backend != nil {
+	t.Cleanup(func() { // runs after the cluster's cleanup
+		if err := backend.Terminate(context.WithoutCancel(ctx)); err != nil {
+			t.Error(err)
+		}
+	})
+}
+if err != nil {
+	t.Fatal(err)
+}
+cluster, err := ceph.Run(ctx, image,
+	ceph.WithClusterConfig(ceph.ClusterConfig{}.WithNoInitialOSDs().WithPoolDefaults(1, 1)),
+	ceph.WithOSDStorage(ceph.OSDStorage{}.WithStartupBenchmark(ceph.OSDBenchmarkSkip)))
+testcontainers.CleanupContainer(t, cluster)
+if err != nil {
+	t.Fatal(err)
+}
+if _, err = backend.AttachOSD(ctx, cluster); err != nil {
+	t.Fatal(err)
+}
+if err = backend.Apply(ctx, blockio.Profile{Delay: 250 * time.Millisecond}); err != nil {
+	t.Fatal(err)
+}
+// Check backend.Status, run the service under test, then restore.
+if err = backend.Restore(ctx); err != nil {
+	t.Fatal(err)
+}
+```
 
 Choose exactly one positive whole-millisecond `Delay` (at most `MaxDelay`) or
 `EIO: true`. A successful `Apply` confirms the installed table; it does not
 prove a client experienced delay or an I/O error. `Status.Requested` is the
 requested profile. `Identity` and `Tables` are separately observed native state;
-`PendingStep` means completion remains unconfirmed. Inspect that state and retry
-`Restore` after an uncertain operation instead of replaying `Apply`.
+A non-empty `PendingStep` names a step whose completion is not confirmed.
+Do not replay `Apply`; the value says which call settles the step:
+
+| `PendingStep` | Not confirmed | Settled by |
+| --- | --- | --- |
+| `create` | The creation of the mapping | `Status` or `Restore`, called again |
+| `load`, `suspend`, `resume`, `clear` | One device-mapper step | `Status` confirms it. `Restore` confirms it and goes on to the linear table |
+| `remove` | The removal of the mapping | `Terminate` |
+| `release` | The mapping is gone; its file and loop device remain | `Terminate` |
+| `keeper-release` | The keeper container remains | `Terminate` |
 
 `Status.Live` names the profile of the live kernel table: the recorded linear
 table, a delay with its observed duration, or EIO. It matches the whole table
@@ -71,36 +110,8 @@ fixtures. Loading is engine-wide and, on a kernel without module unloading,
 removing it requires a restart of the disposable VM after releasing owned
 devices.
 
-The opt-in native recipe uses only public APIs and the native `rados` CLI. It
-checks delay against baseline and restored writes when available, separates a
-missing delay target from successful delay verification, checks EIO against
-client and OSD evidence, then verifies acknowledged bytes and a new write after
-restoration and explicit OSD restart. It also checks busy-consumer retention
-and retryable final release. Select compatible Ceph images in the
-environment:
-
-```sh
-go test -count=1 -v -timeout=30m -run '^TestBlockIO' ./internal/integration
-```
-
-The tests run `blockio.HelperImage`; set `CEPH_TEST_BLOCKIO_HELPER_IMAGE` to
-run another contract-1 helper instead. With a role layout, set both
-`CEPH_TEST_ESSENTIAL_IMAGE` and `CEPH_TEST_CLIENT_IMAGE`; otherwise
-`CEPH_TEST_IMAGE` selects the aggregate image. An environment-unavailable setup
-fails the test with its classified cause; it is not a successful
-native execution. An unavailable delay target is likewise recorded explicitly;
-it is not a delay validation result.
-
 The keeper and its private tmpfs must stay alive while a chain is retained.
 A forced helper removal, helper restart or test-process/engine loss is outside
 the retryable cleanup path; ordinary Docker resource reaping is not a device-
 mapper or loop cleanup guarantee. Preserve the original cleanup error and the
 keeper identity rather than forcing removal of a retained backend.
-
-For disposable GitHub-hosted qualification, manually dispatch **Block I/O
-qualification** (`block-io.yml`). Dispatching admits `loop` and `dm_delay`
-module setup on disposable GitHub-hosted runners. The library never loads modules. The
-job pulls the helper by tag with the other test images, so a failed pull stops
-it before the tests, and requires actual Delay and EIO effects, recovery and
-release on every supported Ceph release.
-An unavailable target fails this qualification instead of counting as a pass.

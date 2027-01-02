@@ -178,6 +178,28 @@ func TestMGRDeliveryFailureKeepsItsMarkerForTheNextRestore(t *testing.T) {
 	}
 }
 
+func TestMGRDeliveryNamesAConflictingOverride(t *testing.T) {
+	f, c, change := deliveryOverride(t)
+	conflict, err := SetConfig(t.Context(), c, ceph.ConfigSetting{Section: "mgr.b", Name: mgrConfigDeliveryOption, Value: "3.5"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = change.Restore(t.Context())
+	if want := "set " + mgrConfigDeliveryOption + " in section mgr.b to confirm delivery: restore the existing configuration override first"; err == nil || err.Error() != want {
+		t.Fatalf("Restore: %v, want %q", err, want)
+	}
+	if got := f.markers()["mgr.b"]; got != conflict.state.applied {
+		t.Fatalf("the caller's override is now %q, want %q", got, conflict.state.applied)
+	}
+	if err := conflict.Restore(t.Context()); err != nil {
+		t.Fatalf("Restore of the conflicting override: %v", err)
+	}
+	if err := change.Restore(t.Context()); err != nil {
+		t.Fatalf("second Restore: %v", err)
+	}
+	requireDelivered(t, f, c, change, nil)
+}
+
 func TestMGRDeliveryKeepsAProbeThatCouldNotBeStopped(t *testing.T) {
 	f, c, change := deliveryOverride(t)
 	f.loseProbe, f.refuseCancel = true, true
