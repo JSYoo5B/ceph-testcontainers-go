@@ -60,36 +60,29 @@ _ = osd
 
 ## Fill the cluster with low full ratios
 
+1. Write a little data, so that the OSDs can cross the lowered thresholds.
+2. Lower the ratios and register `change.Restore` with `restoreOnCleanup`, as in
+   [Making the cluster full](../guides/fault-injection.md#making-the-cluster-full).
+   That section has the rules of the ratios and explains why a test should not fill a
+   device instead.
+3. Wait for the health check before the client acts:
+
 ```go
-change, err := override.SetFullRatios(ctx, cluster, ceph.FullRatios{
-	NearFull: 0.0001, BackfillFull: 0.0002, Full: 0.0003,
-})
-// change is never nil: restore it also after a partial apply.
-restoreOnCleanup(t, "full ratios", change.Restore)
-if err != nil {
-	t.Fatal(err)
-}
+// change is the handle of step 2.
 if err := waitForHealthCheck(ctx, cluster, "OSD_FULL"); err != nil {
 	t.Fatal(err)
 }
-// Ordinary RADOS writes now wait. A librados write with the FULL_TRY
-// operation flag fails with ENOSPC (errno 28) instead; reads still work.
+// Ordinary RADOS writes of the SUT now wait, and its reads still work. A write
+// with the FULL_TRY operation flag fails with ENOSPC (errno 28) instead.
 if err := change.Restore(ctx); err != nil {
 	t.Fatal(err)
 }
+// Waiting writes complete after the OSDs report the new state.
 ```
 
-The cluster needs a little existing data for the OSDs to cross the thresholds,
-and success verifies the map, not the OSD reports, so wait for the health
-check. Ratios are stored as float32: compare against `observer.FullRatios`, not
-your float64 literals. To test only `OSD_NEARFULL` or `OSD_BACKFILLFULL`, lower
-only those ratios (for example `NearFull: 0.0001, BackfillFull: 0.90, Full: 0.95`);
-ordinary writes still succeed in those states. Setting `FULL_TRY` is the
-client's job; the module adds no client SDK.
-
-Test a full cluster with lowered ratios rather than by filling a device: an
-unpaced burst into a small OSD can make BlueStore's allocator abort the OSD
-before the next report raises `OSD_FULL`.
+To test only `OSD_NEARFULL` or `OSD_BACKFILLFULL`, lower only those ratios (for
+example `NearFull: 0.0001, BackfillFull: 0.90, Full: 0.95`) and wait for that check.
+Ordinary writes still succeed in those states.
 
 ## Reproduce a scrub inconsistency and repair it
 
