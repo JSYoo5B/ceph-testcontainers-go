@@ -36,6 +36,8 @@ compares the first statement of every test with its file name.
 A skipped test says why. A reason that starts with `not applicable: ` means
 that the chosen Ceph release, image or network mode has nothing to test. Any
 other reason names something the host lacks, and CI counts it as a failure.
+CI takes the reason from the last message that the test logged. Containers can
+print during cleanup, but a `t.Log` there would replace the reason.
 
 For unit tests of `ceph.Run` admission, use `admit` and `wantRefused` in
 the `ceph` test package. `Run` checks options before it checks cancellation.
