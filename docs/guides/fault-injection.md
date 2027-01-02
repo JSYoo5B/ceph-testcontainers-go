@@ -729,7 +729,7 @@ forwards on one plane. A `Loss` of 100 on every zone and plane partitions the
 zones while paths within a zone keep working. Before it shapes anything,
 `ApplyZoneProfile` checks the bridges of every configured plane, not only the
 shaped one, for containers outside the zones. [Regional zones](regional-zones.md)
-describes the topology, that check, the expected Ceph behaviour and the
+describes the topology, that check, the expected Ceph behavior and the
 limits; start there for a test of a service across zones. Whether the engine
 starts the routers with their forwarding sysctls and grants the route agents
 `NET_ADMIN` can be observed before the cluster starts with
@@ -952,7 +952,7 @@ Check it again before restoring an option so a new process keeps its own setting
   PG statistics) stop.
 - Do not set `ms_blackhole_*` in the `client` section, which the fixture's CLI
   reads. Put client-side options in your own client's configuration.
-- Open a new client connection for each fault phase; the behaviour above holds
+- Open a new client connection for each fault phase; the behavior above holds
   for connections made after the change.
 - Avoid `ms_inject_socket_failures`: its effect on short I/O is either total or
   invisible and varies between runs.

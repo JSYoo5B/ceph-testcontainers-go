@@ -383,7 +383,7 @@ func TestLockHandover(t *testing.T) {
 }
 ```
 
-Behaviour to rely on:
+Behavior to rely on:
 
 - Without the fence, the second writer's first write blocks for roughly the watch timeout, then succeeds. Afterwards the new client owns the lock, the old owner no longer watches the image, and librbd has blocklisted the old owner's address.
 - With the fence, the frozen owner's watch disappears at once and the handover takes about a second.

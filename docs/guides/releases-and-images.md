@@ -67,7 +67,7 @@ cluster, err := ceph.Run(ctx, image)
 | --- | --- | --- |
 | Tentacle 20.2.x | Repository test default on 20.2.6. 20.2.0 to 20.2.3 have no `aes256k` keys | Published `ceph-testcontainers-all:official-20.2.6` aggregate and the `ceph-testcontainers-<role>:official-20.2.6` role tags |
 | Umbrella 21.2.x | Periodic CI on 21.2.2. Repository tests default to Tentacle | Published official role images, the `ceph-testcontainers-<role>:official-21.2.2` tags; official amd64 requires x86-64-v3 |
-| Squid 19.2.x | Supported on 19.2.8, with the [differences](#behaviour-that-differs-on-squid) listed below | Published official role images, the `ceph-testcontainers-<role>:official-19.2.8` tags; the upstream image is `quay.io/ceph/ceph:v19.2.8` |
+| Squid 19.2.x | Supported on 19.2.8, with the [differences](#behavior-that-differs-on-squid) listed below | Published official role images, the `ceph-testcontainers-<role>:official-19.2.8` tags; the upstream image is `quay.io/ceph/ceph:v19.2.8` |
 
 The [sizing models](ceph-preflight.md#estimate-memory-and-disk) and
 [daemon timing profiles](daemon-timing.md#rechecking-a-profile) depend on
@@ -210,7 +210,7 @@ On Quincy file-backed BlueStore uses a 16 MiB RocksDB write buffer unless
 the caller supplies RocksDB options or an annex. On 17.2.8 only, explicit native calibration
 [refuses sizes up to 426 MiB](osd-startup-benchmark.md#quincy-file-size-checks).
 
-## Behaviour that differs on Squid
+## Behavior that differs on Squid
 
 Most differences are handled inside the module and need no action. The table
 lists every known difference and what you can observe.
@@ -232,7 +232,7 @@ lists every known difference and what you can observe.
 
 These affect commands or client libraries you run yourself, not the typed API:
 
-| Topic | Squid behaviour |
+| Topic | Squid behavior |
 | --- | --- |
 | Messenger encryption | There is no `messenger dump` admin command showing per-connection encryption. Check the daemons' `ms_*_mode` settings (for example with `ceph config show`) and, for your own librados or libcephfs clients, the `secure` mode on READY connections in `debug_ms=1` logs. |
 | RGW STS roles | `radosgw-admin role get` for a missing role exits with code 2 and prints one ENOENT line. |

@@ -126,7 +126,7 @@ Each packet is shaped once, by the router of the zone it leaves, so a profile
 per zone covers each direction once. `ApplyZoneProfile` refuses to shape while
 any container on a configured plane belongs to no zone. The
 [regional zones guide](../guides/regional-zones.md)
-describes the topology, membership rules and the expected Ceph behaviour.
+describes the topology, membership rules and the expected Ceph behavior.
 
 ## Make a daemon drop or delay messages
 
