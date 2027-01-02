@@ -342,10 +342,10 @@ func (d NetworkProfile) selection() []NetworkPeer {
 //
 //purpose:condition
 func ApplyNetworkProfile(ctx context.Context, c *ceph.Container, target testcontainers.Container, profile NetworkProfile) (*NetworkProfileLease, error) {
-	return temporaryNetworkProfile(ctx, c, target, profile, nil)
+	return applyNetworkProfile(ctx, c, target, profile, nil)
 }
 
-func temporaryNetworkProfile(ctx context.Context, c *ceph.Container, target testcontainers.Container, profile NetworkProfile, backend netemBackend) (*NetworkProfileLease, error) {
+func applyNetworkProfile(ctx context.Context, c *ceph.Container, target testcontainers.Container, profile NetworkProfile, backend netemBackend) (*NetworkProfileLease, error) {
 	if err := requireCluster(c, "a network profile"); err != nil {
 		return nil, err
 	}
@@ -383,10 +383,10 @@ func temporaryNetworkProfile(ctx context.Context, c *ceph.Container, target test
 //
 //purpose:condition
 func ApplyLinkProfile(ctx context.Context, ctr testcontainers.Container, network string, profile NetworkProfile) (*NetworkProfileLease, error) {
-	return temporaryLinkProfile(ctx, dockerNetemBackend{}, ctr, network, profile)
+	return applyLinkProfile(ctx, dockerNetemBackend{}, ctr, network, profile)
 }
 
-func temporaryLinkProfile(ctx context.Context, backend netemBackend, ctr testcontainers.Container, network string, profile NetworkProfile) (*NetworkProfileLease, error) {
+func applyLinkProfile(ctx context.Context, backend netemBackend, ctr testcontainers.Container, network string, profile NetworkProfile) (*NetworkProfileLease, error) {
 	if err := validateProfile(profile, false); err != nil {
 		return nil, err
 	}

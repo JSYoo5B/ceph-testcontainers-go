@@ -163,13 +163,8 @@ func (dockerNetemBackend) endpoints(ctx context.Context, network string) (map[ne
 	return addresses, nil
 }
 
-// netemHelperOptions are netem.HelperOptions.
-func netemHelperOptions(networkMode container.NetworkMode) []testcontainers.ContainerCustomizer {
-	return netem.HelperOptions(networkMode)
-}
-
 func (b dockerNetemBackend) startHelper(ctx context.Context, image string, networkMode container.NetworkMode) (testcontainers.Container, error) {
-	options := netemHelperOptions(networkMode)
+	options := netem.HelperOptions(networkMode)
 	if b.label != nil {
 		options = append(options, b.label)
 	}

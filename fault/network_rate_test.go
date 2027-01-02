@@ -39,10 +39,10 @@ var rateRequests = map[string]NetworkProfile{
 	}(),
 }
 
-// rateCluster is delayCluster with an IPv6 address on osd-0's endpoint.
-func rateCluster(netem *fakeNetem) (*delayTestCluster, *fakeNetemHelper) {
+// rateCluster is profileCluster with an IPv6 address on osd-0's endpoint.
+func rateCluster(netem *fakeNetem) (*profileTestCluster, *fakeNetemHelper) {
 	netem.targets["osd-0"].address6 = netip.MustParseAddr("fd00::5")
-	return delayCluster(netem)
+	return profileCluster(netem)
 }
 
 // rateQdisc is the netem qdisc that carries the lease's rate in the model.
@@ -75,7 +75,7 @@ func TestNetworkRateValidation(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			netem := newFakeNetem()
-			cluster, osd := delayCluster(netem)
+			cluster, osd := profileCluster(netem)
 			request := testRate
 			test.change(&request)
 			if lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, request); !errors.Is(err, test.kind) || !strings.Contains(err.Error(), test.want) || lease != nil {
@@ -154,7 +154,7 @@ func TestNetworkRateAppliesAndRestores(t *testing.T) {
 func TestNetworkDelayWithoutRateNeedsNoRate(t *testing.T) {
 	netem := newFakeNetem()
 	netem.noRateParse, netem.rateIgnored = true, true
-	cluster, osd := delayCluster(netem)
+	cluster, osd := profileCluster(netem)
 	lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, testDelay)
 	if err != nil {
 		t.Fatal(err)
@@ -244,7 +244,7 @@ func TestNetworkRateKernelMismatchKeepsTheLease(t *testing.T) {
 // the kernel's value, not the requested one.
 func TestNetworkRateStatusReportsTheKernelsRate(t *testing.T) {
 	netem := newFakeNetem()
-	cluster, osd := delayCluster(netem)
+	cluster, osd := profileCluster(netem)
 	lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, testRate)
 	if err != nil {
 		t.Fatal(err)
@@ -306,7 +306,7 @@ func TestNetworkRateUncertainApply(t *testing.T) {
 		apply()
 		return supervised.Report{}, context.Canceled
 	}
-	cluster, osd := delayCluster(netem)
+	cluster, osd := profileCluster(netem)
 	lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, testRate)
 	if !errors.Is(err, context.Canceled) || lease == nil {
 		t.Fatalf("got %v, %v", lease, err)
@@ -326,7 +326,7 @@ func TestNetworkRateUncertainApply(t *testing.T) {
 		return supervised.Report{}, &supervised.NotStoppedError{Marker: "m1", Err: errors.New("cancel failed")}
 	}
 	netem.cancelErr = errors.New("the helper is frozen")
-	cluster, osd = delayCluster(netem)
+	cluster, osd = profileCluster(netem)
 	lease, err = cluster.ApplyNetworkProfile(t.Context(), osd, testRate)
 	if lease == nil || err == nil || lease.pending != "m1" {
 		t.Fatalf("got %+v, %v", lease, err)

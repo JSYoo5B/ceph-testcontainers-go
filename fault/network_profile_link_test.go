@@ -9,16 +9,16 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 )
 
-// A link delay names its bridge instead of a plane, and admits only an
+// A link profile names its bridge instead of a plane, and admits only an
 // endpoint on a bridge network.
-func TestTemporaryLinkDelay(t *testing.T) {
+func TestLinkProfile(t *testing.T) {
 	peer := []NetworkPeer{{Addr: netip.MustParseAddr("10.88.0.7"), Port: 7480}}
 	link := NetworkProfile{HelperImage: "netem-helper:test", Loss: 100, Peers: peer}
 	planed := link
 	planed.Plane = ceph.PublicNetworkPlane
 	osd := &fakeNetemHelper{id: "osd-0"}
 	for name, test := range map[string]struct {
-		delay   NetworkProfile
+		profile NetworkProfile
 		network string
 		target  testcontainers.Container
 	}{
@@ -29,7 +29,7 @@ func TestTemporaryLinkDelay(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			netem := newFakeNetem()
-			lease, err := temporaryLinkProfile(t.Context(), netem, test.target, test.network, test.delay)
+			lease, err := applyLinkProfile(t.Context(), netem, test.target, test.network, test.profile)
 			if !errors.Is(err, ceph.ErrInvalidRequest) || lease != nil || netem.liveHelpers() != 0 || len(tcCommands(netem, "tc ")) != 0 {
 				t.Fatalf("got %v, %v with %d helpers", lease, err, netem.liveHelpers())
 			}
@@ -38,11 +38,11 @@ func TestTemporaryLinkDelay(t *testing.T) {
 	// A network that is not a bridge is refused before any helper starts.
 	netem := newFakeNetem()
 	netem.driver = "macvlan"
-	if lease, err := temporaryLinkProfile(t.Context(), netem, osd, "tc-public", link); !errors.Is(err, ceph.ErrInvalidRequest) || lease != nil || len(netem.helpers) != 0 {
+	if lease, err := applyLinkProfile(t.Context(), netem, osd, "tc-public", link); !errors.Is(err, ceph.ErrInvalidRequest) || lease != nil || len(netem.helpers) != 0 {
 		t.Fatalf("a macvlan network: %v, %v", lease, err)
 	}
 	netem = newFakeNetem()
-	lease, err := temporaryLinkProfile(t.Context(), netem, osd, "tc-public", link)
+	lease, err := applyLinkProfile(t.Context(), netem, osd, "tc-public", link)
 	if err != nil {
 		t.Fatal(err)
 	}

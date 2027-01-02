@@ -11,25 +11,26 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/netem"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 	"github.com/moby/moby/api/types/container"
 	"github.com/testcontainers/testcontainers-go"
 )
 
-// delayCluster is a bridge cluster whose OSD osd-0 is attached to tc-public.
-func delayCluster(netem netemBackend) (*delayTestCluster, *fakeNetemHelper) {
+// profileCluster is a bridge cluster whose OSD osd-0 is attached to tc-public.
+func profileCluster(netem netemBackend) (*profileTestCluster, *fakeNetemHelper) {
 	osd := &fakeNetemHelper{id: "osd-0"}
-	cluster := newDelayTestCluster(netem, osd, false)
+	cluster := newProfileTestCluster(netem, osd, false)
 	return cluster, osd
 }
 
 var testDelay = NetworkProfile{HelperImage: "netem-helper:test", Plane: ceph.PublicNetworkPlane, Delay: 200 * time.Millisecond, Jitter: 20 * time.Millisecond}
 
-func TestNetworkDelayValidation(t *testing.T) {
+func TestNetworkProfileValidation(t *testing.T) {
 	for name, test := range map[string]struct {
-		delay NetworkProfile
-		kind  error
-		want  string
+		profile NetworkProfile
+		kind    error
+		want    string
 	}{
 		"no helper":       {NetworkProfile{Plane: ceph.PublicNetworkPlane, Delay: time.Second}, ceph.ErrImageCapability, "NetworkProfile.HelperImage"},
 		"no plane":        {NetworkProfile{HelperImage: "h", Delay: time.Second}, ceph.ErrInvalidRequest, "network plane"},
@@ -41,20 +42,20 @@ func TestNetworkDelayValidation(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			netem := newFakeNetem()
-			cluster, osd := delayCluster(netem)
-			if lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, test.delay); !errors.Is(err, test.kind) || !strings.Contains(err.Error(), test.want) || lease != nil {
-				t.Fatalf("%+v: %v, want %q", test.delay, err, test.want)
+			cluster, osd := profileCluster(netem)
+			if lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, test.profile); !errors.Is(err, test.kind) || !strings.Contains(err.Error(), test.want) || lease != nil {
+				t.Fatalf("%+v: %v, want %q", test.profile, err, test.want)
 			}
 			if len(netem.helpers) != 0 {
-				t.Fatal("a helper started for an invalid delay")
+				t.Fatal("a helper started for an invalid profile")
 			}
 		})
 	}
 }
 
-func TestNetworkDelayAppliesAndRestores(t *testing.T) {
+func TestNetworkProfileAppliesAndRestores(t *testing.T) {
 	netem := newFakeNetem()
-	cluster, osd := delayCluster(netem)
+	cluster, osd := profileCluster(netem)
 	lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, testDelay)
 	if err != nil {
 		t.Fatal(err)
@@ -75,7 +76,7 @@ func TestNetworkDelayAppliesAndRestores(t *testing.T) {
 		t.Fatalf("status %+v, %v", status, err)
 	}
 	if _, err := cluster.ApplyNetworkProfile(t.Context(), osd, testDelay); err == nil {
-		t.Fatal("a second delay of the same endpoint was accepted")
+		t.Fatal("a second profile of the same endpoint was accepted")
 	}
 	if err := lease.Restore(t.Context()); err != nil {
 		t.Fatal(err)
@@ -87,11 +88,11 @@ func TestNetworkDelayAppliesAndRestores(t *testing.T) {
 		t.Fatalf("a repeated Restore: %v", err)
 	}
 	if _, err := lease.Status(t.Context()); err == nil {
-		t.Fatal("Status of a restored delay")
+		t.Fatal("Status of a restored profile")
 	}
 	again, err := cluster.ApplyNetworkProfile(t.Context(), osd, testDelay)
 	if err != nil {
-		t.Fatalf("a new delay after Restore: %v", err)
+		t.Fatalf("a new profile after Restore: %v", err)
 	}
 	if err := again.Restore(t.Context()); err != nil {
 		t.Fatal(err)
@@ -99,7 +100,7 @@ func TestNetworkDelayAppliesAndRestores(t *testing.T) {
 }
 
 // Each unmet requirement is its own error, found before the target changes.
-func TestNetworkDelayRefusesUnsupportedHelpers(t *testing.T) {
+func TestNetworkProfileRefusesUnsupportedHelpers(t *testing.T) {
 	for name, tc := range map[string]struct {
 		setup      func(*fakeNetem)
 		want, kind error
@@ -112,7 +113,7 @@ func TestNetworkDelayRefusesUnsupportedHelpers(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			netem := newFakeNetem()
 			tc.setup(netem)
-			cluster, osd := delayCluster(netem)
+			cluster, osd := profileCluster(netem)
 			lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, testDelay)
 			if !errors.Is(err, tc.want) || !errors.Is(err, tc.kind) || lease != nil {
 				t.Fatalf("got %v, lease %v; want %v", err, lease, tc.want)
@@ -138,10 +139,10 @@ func TestNetworkDelayRefusesUnsupportedHelpers(t *testing.T) {
 	}
 }
 
-func TestNetworkDelayRequiresSandboxIdentity(t *testing.T) {
+func TestNetworkProfileRequiresSandboxIdentity(t *testing.T) {
 	netem := newFakeNetem()
 	netem.targets["osd-0"].sandbox = 0
-	cluster, osd := delayCluster(netem)
+	cluster, osd := profileCluster(netem)
 	lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, testDelay)
 	if lease != nil || !errors.Is(err, ceph.ErrEnvironmentUnavailable) || errors.Is(err, ceph.ErrInvalidRequest) {
 		t.Fatalf("lease %v, error %v", lease, err)
@@ -151,7 +152,7 @@ func TestNetworkDelayRequiresSandboxIdentity(t *testing.T) {
 	}
 }
 
-func TestNetworkDelayRefusesTargets(t *testing.T) {
+func TestNetworkProfileRefusesTargets(t *testing.T) {
 	for name, setup := range map[string]func(*fakeNetemTarget){
 		"paused":  func(target *fakeNetemTarget) { target.paused = true },
 		"stopped": func(target *fakeNetemTarget) { target.running = false },
@@ -165,7 +166,7 @@ func TestNetworkDelayRefusesTargets(t *testing.T) {
 			netem := newFakeNetem()
 			setup(netem.targets["osd-0"])
 			before := netem.root("osd-0")
-			cluster, osd := delayCluster(netem)
+			cluster, osd := profileCluster(netem)
 			if lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, testDelay); !errors.Is(err, ceph.ErrInvalidRequest) || lease != nil {
 				t.Fatalf("returned %v, lease %v", err, lease)
 			}
@@ -184,7 +185,7 @@ func TestNetworkDelayRefusesTargets(t *testing.T) {
 	}
 	netem := newFakeNetem()
 	osd := &fakeNetemHelper{id: "osd-0"}
-	cluster := newDelayTestCluster(netem, osd, true)
+	cluster := newProfileTestCluster(netem, osd, true)
 	if _, err := cluster.ApplyNetworkProfile(t.Context(), osd, testDelay); !errors.Is(err, ceph.ErrInvalidRequest) || len(netem.helpers) != 0 {
 		t.Fatalf("a host-network cluster: %v", err)
 	}
@@ -192,9 +193,9 @@ func TestNetworkDelayRefusesTargets(t *testing.T) {
 
 // An unselected extension, an image that fails its contract, an engine that
 // denies what it needs, and a tc command that fails otherwise are told apart.
-func TestNetworkDelayClassifiesSelectionAndNativeFailures(t *testing.T) {
+func TestNetworkProfileClassifiesSelectionAndNativeFailures(t *testing.T) {
 	netem := newFakeNetem()
-	cluster, osd := delayCluster(netem)
+	cluster, osd := profileCluster(netem)
 	unselected := testDelay
 	unselected.HelperImage = ""
 	var missing *ceph.OperationError
@@ -230,7 +231,7 @@ func TestNetworkDelayClassifiesSelectionAndNativeFailures(t *testing.T) {
 	// A preflight that runs out of time says nothing about the image.
 	netem = newFakeNetem()
 	netem.slowPreflight = true
-	cluster, osd = delayCluster(netem)
+	cluster, osd = profileCluster(netem)
 	if lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, testDelay); err == nil || classifiedError(err) || !strings.Contains(err.Error(), "timed out") ||
 		lease != nil || netem.liveHelpers() != 0 {
 		t.Fatalf("a slow preflight returned %v, lease %v", err, lease)
@@ -239,13 +240,13 @@ func TestNetworkDelayClassifiesSelectionAndNativeFailures(t *testing.T) {
 
 // A call canceled while tc runs returns its lease: the change may have been
 // applied, and only Restore can tell and undo it.
-func TestNetworkDelayCanceledApplyKeepsALease(t *testing.T) {
+func TestNetworkProfileCanceledApplyKeepsALease(t *testing.T) {
 	netem := newFakeNetem()
 	netem.onAdd = func(apply func() supervised.Report) (supervised.Report, error) {
 		apply()
 		return supervised.Report{}, context.Canceled
 	}
-	cluster, osd := delayCluster(netem)
+	cluster, osd := profileCluster(netem)
 	lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, testDelay)
 	if !errors.Is(err, context.Canceled) || classifiedError(err) || lease == nil {
 		t.Fatalf("got %v, %v", lease, err)
@@ -257,19 +258,19 @@ func TestNetworkDelayCanceledApplyKeepsALease(t *testing.T) {
 		t.Fatal(err)
 	}
 	if netem.root("osd-0") != nil || netem.liveHelpers() != 0 {
-		t.Fatal("Terminate left the delay")
+		t.Fatal("Terminate left the profile")
 	}
 }
 
 // A tc command whose stop is unconfirmed fences the lease: nothing runs in
 // the namespace until the canceler confirms it.
-func TestNetworkDelayUnconfirmedApplyIsFenced(t *testing.T) {
+func TestNetworkProfileUnconfirmedApplyIsFenced(t *testing.T) {
 	netem := newFakeNetem()
 	netem.onAdd = func(apply func() supervised.Report) (supervised.Report, error) {
 		return supervised.Report{}, &supervised.NotStoppedError{Marker: "m1", Err: errors.New("cancel failed")}
 	}
 	netem.cancelErr = errors.New("the helper is frozen")
-	cluster, osd := delayCluster(netem)
+	cluster, osd := profileCluster(netem)
 	lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, testDelay)
 	if lease == nil || err == nil || lease.pending != "m1" {
 		t.Fatalf("got %+v, %v", lease, err)
@@ -285,14 +286,14 @@ func TestNetworkDelayUnconfirmedApplyIsFenced(t *testing.T) {
 		t.Fatal(err)
 	}
 	if netem.root("osd-0") != nil || netem.liveHelpers() != 0 {
-		t.Fatal("Restore left the delay")
+		t.Fatal("Restore left the profile")
 	}
 }
 
 // A root qdisc that someone else installed is refused, not removed.
-func TestNetworkDelayRestoreRefusesAReplacedRoot(t *testing.T) {
+func TestNetworkProfileRestoreRefusesAReplacedRoot(t *testing.T) {
 	netem := newFakeNetem()
-	cluster, osd := delayCluster(netem)
+	cluster, osd := profileCluster(netem)
 	lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, testDelay)
 	if err != nil {
 		t.Fatal(err)
@@ -311,11 +312,11 @@ func TestNetworkDelayRestoreRefusesAReplacedRoot(t *testing.T) {
 	}
 }
 
-// A restart replaces the namespace and ends the delay; Restore must not touch
+// A restart replaces the namespace and ends the profile; Restore must not touch
 // the new namespace.
-func TestNetworkDelayEndsWithARestart(t *testing.T) {
+func TestNetworkProfileEndsWithARestart(t *testing.T) {
 	netem := newFakeNetem()
-	cluster, osd := delayCluster(netem)
+	cluster, osd := profileCluster(netem)
 	lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, testDelay)
 	if err != nil {
 		t.Fatal(err)
@@ -340,11 +341,11 @@ func TestNetworkDelayEndsWithARestart(t *testing.T) {
 	}
 }
 
-// Disconnecting and reconnecting the target replaces its interface: the delay
+// Disconnecting and reconnecting the target replaces its interface: the profile
 // ended with the old one, and a qdisc on the new one is not the lease's.
-func TestNetworkDelayEndsWithAReconnect(t *testing.T) {
+func TestNetworkProfileEndsWithAReconnect(t *testing.T) {
 	netem := newFakeNetem()
-	cluster, osd := delayCluster(netem)
+	cluster, osd := profileCluster(netem)
 	lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, testDelay)
 	if err != nil {
 		t.Fatal(err)
@@ -367,14 +368,14 @@ func TestNetworkDelayEndsWithAReconnect(t *testing.T) {
 
 // A helper that died or was removed is replaced in the same namespace, so
 // that the qdisc it leaves behind is still removed.
-func TestNetworkDelayRestoreReplacesALostHelper(t *testing.T) {
+func TestNetworkProfileRestoreReplacesALostHelper(t *testing.T) {
 	for name, lose := range map[string]func(*fakeNetemHelper){
 		"exited":  func(helper *fakeNetemHelper) { helper.running = false },
 		"removed": func(helper *fakeNetemHelper) { helper.removed = true },
 	} {
 		t.Run(name, func(t *testing.T) {
 			netem := newFakeNetem()
-			cluster, osd := delayCluster(netem)
+			cluster, osd := profileCluster(netem)
 			lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, testDelay)
 			if err != nil {
 				t.Fatal(err)
@@ -392,11 +393,11 @@ func TestNetworkDelayRestoreReplacesALostHelper(t *testing.T) {
 	}
 }
 
-// Terminate restores delays first; one that finishes applying after Terminate
+// Terminate restores profiles first; one that finishes applying after Terminate
 // started is restored by the call itself.
-func TestNetworkDelayTerminate(t *testing.T) {
+func TestNetworkProfileTerminate(t *testing.T) {
 	netem := newFakeNetem()
-	cluster, osd := delayCluster(netem)
+	cluster, osd := profileCluster(netem)
 	if _, err := cluster.ApplyNetworkProfile(t.Context(), osd, testDelay); err != nil {
 		t.Fatal(err)
 	}
@@ -404,11 +405,11 @@ func TestNetworkDelayTerminate(t *testing.T) {
 		t.Fatal(err)
 	}
 	if netem.root("osd-0") != nil || netem.liveHelpers() != 0 || len(cluster.faultsOf(faulthook.NetworkProfile)) != 0 {
-		t.Fatal("Terminate left a delay")
+		t.Fatal("Terminate left a profile")
 	}
 
 	netem = newFakeNetem()
-	cluster, osd = delayCluster(netem)
+	cluster, osd = profileCluster(netem)
 	netem.onAdd = func(apply func() supervised.Report) (supervised.Report, error) {
 		if err := cluster.Terminate(context.Background()); err != nil {
 			t.Error(err)
@@ -420,14 +421,14 @@ func TestNetworkDelayTerminate(t *testing.T) {
 		t.Fatalf("got %v, %v", lease, err)
 	}
 	if netem.root("osd-0") != nil || netem.liveHelpers() != 0 {
-		t.Fatal("a delay applied during Terminate remained")
+		t.Fatal("a profile applied during Terminate remained")
 	}
 }
 
-// Only one call at a time may delay an endpoint.
-func TestNetworkDelayReservesTheEndpoint(t *testing.T) {
+// Only one call at a time may shape an endpoint.
+func TestNetworkProfileReservesTheEndpoint(t *testing.T) {
 	netem := newFakeNetem()
-	cluster, osd := delayCluster(netem)
+	cluster, osd := profileCluster(netem)
 	second := make(chan error, 1)
 	netem.onAdd = func(apply func() supervised.Report) (supervised.Report, error) {
 		_, err := cluster.ApplyNetworkProfile(t.Context(), osd, testDelay)
@@ -439,19 +440,19 @@ func TestNetworkDelayReservesTheEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := <-second; err == nil || !strings.Contains(err.Error(), "being applied") {
-		t.Fatalf("a concurrent delay: %v", err)
+		t.Fatalf("a concurrent profile: %v", err)
 	}
 	if err := lease.Restore(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 }
 
-// A new delay of an endpoint whose lease is being restored is refused at once;
+// A new profile of an endpoint whose lease is being restored is refused at once;
 // it must not wait for the lease while holding the cluster's lock, which
 // Restore takes last.
-func TestNetworkDelayReserveDuringRestore(t *testing.T) {
+func TestNetworkProfileReserveDuringRestore(t *testing.T) {
 	netem := newFakeNetem()
-	cluster, osd := delayCluster(netem)
+	cluster, osd := profileCluster(netem)
 	lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, testDelay)
 	if err != nil {
 		t.Fatal(err)
@@ -473,7 +474,7 @@ func TestNetworkDelayReserveDuringRestore(t *testing.T) {
 	select {
 	case err := <-second:
 		if err == nil || !strings.Contains(err.Error(), "restore the existing") {
-			t.Fatalf("a delay during Restore: %v", err)
+			t.Fatalf("a profile during Restore: %v", err)
 		}
 	case <-time.After(2 * time.Second):
 		close(proceed)
@@ -490,8 +491,8 @@ func TestNetworkDelayReserveDuringRestore(t *testing.T) {
 	}
 }
 
-// The interface stays the delayed one when its address, MAC or name changes.
-func TestNetworkDelayFollowsTheInterfaceIndex(t *testing.T) {
+// The interface stays the shaped one when its address, MAC or name changes.
+func TestNetworkProfileFollowsTheInterfaceIndex(t *testing.T) {
 	for name, change := range map[string]func(*fakeLink){
 		"address": func(link *fakeLink) { link.address = netip.MustParseAddr("10.88.0.99") },
 		"mac":     func(link *fakeLink) { link.mac = "02:42:0a:58:00:99" },
@@ -499,7 +500,7 @@ func TestNetworkDelayFollowsTheInterfaceIndex(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			netem := newFakeNetem()
-			cluster, osd := delayCluster(netem)
+			cluster, osd := profileCluster(netem)
 			lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, testDelay)
 			if err != nil {
 				t.Fatal(err)
@@ -515,16 +516,16 @@ func TestNetworkDelayFollowsTheInterfaceIndex(t *testing.T) {
 				t.Fatal(err)
 			}
 			if netem.root("osd-0") != nil || netem.liveHelpers() != 0 {
-				t.Fatal("Restore left the delay")
+				t.Fatal("Restore left the profile")
 			}
 		})
 	}
 }
 
 // Helpers of a call canceled before it returned a lease are still removed.
-func TestNetworkDelayCanceledPreflightRemovesItsHelper(t *testing.T) {
+func TestNetworkProfileCanceledPreflightRemovesItsHelper(t *testing.T) {
 	netem := newFakeNetem()
-	cluster, osd := delayCluster(netem)
+	cluster, osd := profileCluster(netem)
 	ctx, cancel := context.WithCancel(t.Context())
 	netem.onStart = func(container.NetworkMode) { cancel() }
 	if lease, err := cluster.ApplyNetworkProfile(ctx, osd, testDelay); !errors.Is(err, context.Canceled) || lease != nil {
@@ -537,9 +538,9 @@ func TestNetworkDelayCanceledPreflightRemovesItsHelper(t *testing.T) {
 
 // A replacement helper runs the image that was checked, by its ID, even when
 // the tag now names another image.
-func TestNetworkDelayReplacesTheHelperFromTheCheckedImage(t *testing.T) {
+func TestNetworkProfileReplacesTheHelperFromTheCheckedImage(t *testing.T) {
 	netem := newFakeNetem()
-	cluster, osd := delayCluster(netem)
+	cluster, osd := profileCluster(netem)
 	lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, testDelay)
 	if err != nil {
 		t.Fatal(err)
@@ -552,7 +553,7 @@ func TestNetworkDelayReplacesTheHelperFromTheCheckedImage(t *testing.T) {
 		t.Fatal(err)
 	}
 	if netem.root("osd-0") != nil || netem.liveHelpers() != 0 {
-		t.Fatal("Restore left the delay")
+		t.Fatal("Restore left the profile")
 	}
 	for _, helper := range netem.helpers[2:] {
 		if helper.image != "sha256:helper" {
@@ -562,9 +563,9 @@ func TestNetworkDelayReplacesTheHelperFromTheCheckedImage(t *testing.T) {
 }
 
 // A helper that does not run the checked image is removed and refused.
-func TestNetworkDelayRefusesAHelperOfAnotherImage(t *testing.T) {
+func TestNetworkProfileRefusesAHelperOfAnotherImage(t *testing.T) {
 	netem := newFakeNetem()
-	cluster, osd := delayCluster(netem)
+	cluster, osd := profileCluster(netem)
 	netem.onStart = func(mode container.NetworkMode) {
 		if mode != "none" {
 			netem.tags["sha256:helper"] = "sha256:other"
@@ -580,7 +581,7 @@ func TestNetworkDelayRefusesAHelperOfAnotherImage(t *testing.T) {
 
 func TestNetemHelperOptions(t *testing.T) {
 	var request testcontainers.GenericContainerRequest
-	for _, option := range netemHelperOptions("container:osd-0") {
+	for _, option := range netem.HelperOptions("container:osd-0") {
 		if err := option.Customize(&request); err != nil {
 			t.Fatal(err)
 		}
@@ -600,7 +601,7 @@ func TestNetemHelperOptions(t *testing.T) {
 // A malformed preflight is refused without changing the target. Missing image
 // observations are inconclusive; completed invalid tc observations retain the
 // operation's protocol classification. Both remove the helper and reservation.
-func TestNetworkDelayRefusesMalformedPreflightReports(t *testing.T) {
+func TestNetworkProfileRefusesMalformedPreflightReports(t *testing.T) {
 	for name, edit := range map[string]func(map[string]any){
 		"no delete result":      func(out map[string]any) { delete(out, "delete") },
 		"empty delete result":   func(out map[string]any) { out["delete"] = []any{} },
@@ -617,7 +618,7 @@ func TestNetworkDelayRefusesMalformedPreflightReports(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			netem := newFakeNetem()
 			netem.editPreflight = edit
-			cluster, osd := delayCluster(netem)
+			cluster, osd := profileCluster(netem)
 			lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, testDelay)
 			if err == nil || lease != nil {
 				t.Fatalf("got %v, %v", lease, err)
@@ -649,7 +650,7 @@ func TestNetworkProfileRestoreUsesOriginalEndpointIdentity(t *testing.T) {
 	for _, loseHelper := range []bool{false, true} {
 		t.Run(map[bool]string{false: "live helper", true: "replace helper"}[loseHelper], func(t *testing.T) {
 			netem := newFakeNetem()
-			cluster, osd := delayCluster(netem)
+			cluster, osd := profileCluster(netem)
 			lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, testDelay)
 			if err != nil {
 				t.Fatal(err)

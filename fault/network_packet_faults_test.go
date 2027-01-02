@@ -58,7 +58,7 @@ func TestNetworkPacketFaultValidation(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			netem := newFakeNetem()
-			cluster, osd := delayCluster(netem)
+			cluster, osd := profileCluster(netem)
 			request := base
 			change(&request)
 			if lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, request); !errors.Is(err, ceph.ErrInvalidRequest) || lease != nil {
@@ -139,7 +139,7 @@ func TestNetworkDelayWithoutFaultsNeedsNoFaults(t *testing.T) {
 	netem := newFakeNetem()
 	netem.faultUnparsed = "reorder"
 	netem.faultIgnored = map[string]bool{"reorder": true, "duplicate": true, "corrupt": true, "gap": true}
-	cluster, osd := delayCluster(netem)
+	cluster, osd := profileCluster(netem)
 	lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, testDelay)
 	if err != nil {
 		t.Fatal(err)
@@ -210,7 +210,7 @@ func TestNetworkPacketFaultPreflight(t *testing.T) {
 
 // checkNothingApplied checks that no tc command ran on the target and that
 // no root qdisc, helper or reservation remains.
-func checkNothingApplied(t *testing.T, netem *fakeNetem, cluster *delayTestCluster) {
+func checkNothingApplied(t *testing.T, netem *fakeNetem, cluster *profileTestCluster) {
 	t.Helper()
 	for _, command := range netem.commands {
 		if strings.HasPrefix(command, "tc ") {
@@ -273,7 +273,7 @@ func TestNetworkPacketFaultUnrequestedFaultFailsTheApply(t *testing.T) {
 		root.faults = map[string]NetworkPacketFault{"duplicate": {Percent: 1}}
 		return report, nil
 	}
-	cluster, osd := delayCluster(netem)
+	cluster, osd := profileCluster(netem)
 	lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, testDelay)
 	if err == nil || lease == nil || !strings.Contains(err.Error(), "duplicate 1%") {
 		t.Fatalf("got %v, %v", lease, err)
@@ -287,7 +287,7 @@ func TestNetworkPacketFaultUnrequestedFaultFailsTheApply(t *testing.T) {
 // as the kernel's value, not the requested one.
 func TestNetworkPacketFaultStatusReportsTheKernelsFaults(t *testing.T) {
 	netem := newFakeNetem()
-	cluster, osd := delayCluster(netem)
+	cluster, osd := profileCluster(netem)
 	request := faultRequests["reorder"]
 	lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, request)
 	if err != nil {
@@ -312,7 +312,7 @@ func TestNetworkPacketFaultStatusReportsTheKernelsFaults(t *testing.T) {
 // leaves the status applied, with the lease's own faults.
 func TestNetworkPacketFaultForeignQdiscOutsideTheRoot(t *testing.T) {
 	netem := newFakeNetem()
-	cluster, osd := delayCluster(netem)
+	cluster, osd := profileCluster(netem)
 	lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, faultRequests["duplicate"])
 	if err != nil {
 		t.Fatal(err)
@@ -378,7 +378,7 @@ func TestNetworkPacketFaultUncertainApply(t *testing.T) {
 		apply()
 		return supervised.Report{}, context.Canceled
 	}
-	cluster, osd := delayCluster(netem)
+	cluster, osd := profileCluster(netem)
 	lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, request)
 	if !errors.Is(err, context.Canceled) || lease == nil {
 		t.Fatalf("got %v, %v", lease, err)
@@ -398,7 +398,7 @@ func TestNetworkPacketFaultUncertainApply(t *testing.T) {
 		return supervised.Report{}, &supervised.NotStoppedError{Marker: "m1", Err: errors.New("cancel failed")}
 	}
 	netem.cancelErr = errors.New("the helper is frozen")
-	cluster, osd = delayCluster(netem)
+	cluster, osd = profileCluster(netem)
 	lease, err = cluster.ApplyNetworkProfile(t.Context(), osd, request)
 	if lease == nil || err == nil || lease.pending != "m1" {
 		t.Fatalf("got %+v, %v", lease, err)

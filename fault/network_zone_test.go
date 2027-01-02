@@ -12,7 +12,7 @@ import (
 // direction or no helper image.
 func TestApplyZoneProfileRefusals(t *testing.T) {
 	netem := newFakeNetem()
-	cluster, _ := delayCluster(netem)
+	cluster, _ := profileCluster(netem)
 	inbound := testDelay
 	inbound.Direction = Inbound
 	noHelper := testDelay
