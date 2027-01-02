@@ -1,4 +1,4 @@
-package clusterutil
+package mgrcommand
 
 import (
 	"encoding/json"
@@ -6,20 +6,20 @@ import (
 	"slices"
 )
 
-// Commands is a decoded get_command_descriptions reply: the leading literal
+// commandList is a decoded get_command_descriptions reply: the leading literal
 // words of each command signature.
-type Commands [][]string
+type commandList [][]string
 
-// ParseCommands decodes a get_command_descriptions reply. A reply that is not
+// parseCommands decodes a get_command_descriptions reply. A reply that is not
 // a non-empty command map is an error, never an empty command list.
-func ParseCommands(data []byte) (Commands, error) {
+func parseCommands(data []byte) (commandList, error) {
 	var raw map[string]struct {
 		Signature []json.RawMessage `json:"sig"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil || len(raw) == 0 {
 		return nil, errors.New("decode the command descriptions")
 	}
-	commands := make(Commands, 0, len(raw))
+	commands := make(commandList, 0, len(raw))
 	for _, command := range raw {
 		var words []string
 		for _, element := range command.Signature {
@@ -34,10 +34,10 @@ func ParseCommands(data []byte) (Commands, error) {
 	return commands, nil
 }
 
-// Listed reports whether a command's literal prefix is exactly words: its
+// listed reports whether a command's literal prefix is exactly words: its
 // signature starts with those words and continues, if at all, with an
 // argument rather than another literal word.
-func (c Commands) Listed(words ...string) bool {
+func (c commandList) listed(words ...string) bool {
 	if len(words) == 0 {
 		return false
 	}
