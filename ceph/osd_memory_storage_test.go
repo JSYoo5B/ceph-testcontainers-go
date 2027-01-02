@@ -95,6 +95,11 @@ func (c *osdMemoryContainerFake) Terminate(context.Context, ...testcontainers.Te
 	return c.terminateErr
 }
 
+// freshCheck is the one command that refuses an existing store directory.
+func freshCheck(path string) []string {
+	return []string{"test", "!", "-e", path, "-a", "!", "-L", path}
+}
+
 func (c *osdMemoryContainerFake) Exec(_ context.Context, args []string, _ ...tcexec.ProcessOption) (int, io.Reader, error) {
 	supervisedRun := len(args) > 6 && args[0] == "python3" && args[2] == supervised.Script
 	if supervisedRun {
@@ -109,12 +114,8 @@ func (c *osdMemoryContainerFake) Exec(_ context.Context, args []string, _ ...tce
 	}
 	code := 0
 	switch {
-	case len(args) == 4 && slices.Equal(args[:3], []string{"test", "!", "-e"}):
-		if c.directories[args[3]] {
-			code = 1
-		}
-	case len(args) == 4 && slices.Equal(args[:3], []string{"test", "!", "-L"}):
-		if c.links[args[3]] {
+	case len(args) == 8 && slices.Equal(args, freshCheck(args[3])):
+		if c.directories[args[3]] || c.links[args[3]] {
 			code = 1
 		}
 	case len(args) == 4 && slices.Equal(args[:3], []string{"rm", "-rf", "--"}):
@@ -280,7 +281,8 @@ func TestOSDMemoryDiscardAllowsOnlyThePurgedNumericDirectory(t *testing.T) {
 	if err := s.requireFreshOSD(t.Context(), 4); err != nil {
 		t.Fatal("purged ID could not be reused with a fresh store", err)
 	}
-	if !slices.Equal(keeper.commands[0], []string{"test", "!", "-e", path}) || !slices.Equal(keeper.commands[2], []string{"rm", "-rf", "--", path}) || !slices.Equal(keeper.commands[len(keeper.commands)-1], []string{"test", "!", "-L", path}) {
+	remove := []string{"rm", "-rf", "--", path}
+	if !slices.EqualFunc(keeper.commands, [][]string{freshCheck(path), remove, remove, freshCheck(path)}, slices.Equal) {
 		t.Fatal("owned-directory operation expanded beyond its module-derived path", keeper.commands)
 	}
 }

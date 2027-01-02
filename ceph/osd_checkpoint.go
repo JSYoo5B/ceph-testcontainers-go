@@ -48,13 +48,10 @@ func (d *DetachedOSD) Checkpoint(ctx context.Context, maxBytes int64) (*OSDCheck
 	defer c.mu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
 	defer cancel()
-	if err := d.checkpointTarget(ctx, false); err != nil {
-		return nil, err
-	}
 	if d.checkpoint != nil {
 		return nil, invalidRequest("a checkpoint already owns this detached OSD")
 	}
-	if err := c.osdFleet().reopenPreflight(ctx, d); err != nil {
+	if err := d.checkpointTarget(ctx, nil); err != nil {
 		return nil, err
 	}
 	p := &OSDCheckpoint{detached: d, path: osdVolumeHelperPath + "/.checkpoint-" + uuid.NewString(), maxBytes: maxBytes}
@@ -97,7 +94,7 @@ func (p *OSDCheckpoint) Restore(ctx context.Context) error {
 	if p.closed || p.closing || !p.ready || p.detached.checkpoint != p {
 		return invalidRequest("checkpoint is closed, incomplete or stale")
 	}
-	if err := p.detached.checkpointTarget(ctx, p.restoring); err != nil {
+	if err := p.detached.checkpointTarget(ctx, p); err != nil {
 		return err
 	}
 	if err := p.settleCheckpointCommand(ctx); err != nil {
@@ -114,16 +111,16 @@ func (p *OSDCheckpoint) Restore(ctx context.Context) error {
 		}
 		return err
 	}
+	// The restore command replaced the directory, so the store that
+	// checkpointTarget read is gone.
 	store, err := c.fleet.stores.retainedStore(ctx, p.detached.id)
 	if err != nil {
 		return err
 	}
-	if !checkpointSameIdentity(p.detached.store, store) {
-		return invalidRequest("restored OSD identity differs from the detached generation")
+	if changed := checkpointChangedFiles(p.detached.store, store); changed != "" {
+		return invalidRequest("restored OSD identity differs from the detached generation: %s", changed)
 	}
-	candidate := *p.detached
-	candidate.store = store
-	if err := c.osdFleet().reopenPreflight(ctx, &candidate); err != nil {
+	if err := c.osdFleet().checkRetainedRegistration(ctx, p.detached, store); err != nil {
 		return err
 	}
 	p.detached.store = store
@@ -175,15 +172,23 @@ func (d *DetachedOSD) checkCheckpointTool() error {
 	return nil
 }
 
-func checkpointSameIdentity(a, b osdStoreIdentity) bool {
-	return a.whoami == b.whoami && a.osdUUID == b.osdUUID && a.clusterFSID == b.clusterFSID && a.keyring == b.keyring
+// checkpointChangedFiles is changedFiles without the block file, which a
+// restore replaces.
+func checkpointChangedFiles(detached, store osdStoreIdentity) string {
+	store.block = detached.block
+	return detached.changedFiles(store)
 }
 
-// checkpointTarget checks the retained generation and the native registration.
-// A retry of an interrupted restore cannot demand a complete on-disk store:
-// its checkpoint still supplies that generation's original identity.
+// checkpointTarget checks the retained generation and the native registration
+// before p is restored, or before a checkpoint is created when p is nil. It
+// reads the store at most once.
+//
+// A new checkpoint needs the whole store as it was detached. A restore accepts
+// another block file, because it replaces the one that an offline tool may have
+// changed. A retry of an interrupted restore cannot demand a complete on-disk
+// store: its checkpoint still supplies that generation's original identity.
 // The caller holds Container.mu.
-func (d *DetachedOSD) checkpointTarget(ctx context.Context, restoring bool) error {
+func (d *DetachedOSD) checkpointTarget(ctx context.Context, p *OSDCheckpoint) error {
 	c := d.cluster
 	if d.reopened || c.fleet.osdHandles.detachedOf(d.id) != d || c.fleet.osdHandles.get(d.id) != nil {
 		return invalidRequest("detached OSD generation is stale")
@@ -194,24 +199,26 @@ func (d *DetachedOSD) checkpointTarget(ctx context.Context, restoring bool) erro
 	if !c.fleet.stores.hasVolume() {
 		return invalidRequest("OSD volume storage is unavailable")
 	}
-	if err := c.fleet.stores.volumeStorage().check(ctx); err != nil {
-		return err
-	}
-	if restoring {
+	if p != nil && p.restoring {
+		if err := c.fleet.stores.volumeStorage().check(ctx); err != nil {
+			return err
+		}
 		// Registration checks still precede retry mutation, independently of
 		// the on-disk store that an interrupted swap may have left incomplete.
 		return d.checkpointRegistration(ctx)
 	}
+	if p == nil {
+		return c.osdFleet().reopenPreflight(ctx, d)
+	}
+	// An offline tool may have changed the store since the checkpoint.
 	store, err := c.fleet.stores.retainedStore(ctx, d.id)
 	if err != nil {
 		return err
 	}
-	if !checkpointSameIdentity(store, d.store) {
-		return invalid(errors.New("retained OSD identity changed since detach"))
+	if changed := checkpointChangedFiles(d.store, store); changed != "" {
+		return invalid(fmt.Errorf("retained OSD identity changed since detach: %s", changed))
 	}
-	candidate := *d
-	candidate.store = store
-	return c.osdFleet().reopenPreflight(ctx, &candidate)
+	return c.osdFleet().checkRetainedRegistration(ctx, d, store)
 }
 
 func (d *DetachedOSD) checkpointRegistration(ctx context.Context) error {

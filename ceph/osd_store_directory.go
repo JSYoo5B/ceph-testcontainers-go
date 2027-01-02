@@ -37,10 +37,8 @@ func (d osdStoreDirectories) requireFresh(ctx context.Context, discard *osdStore
 		return err
 	}
 	path := d.path(id)
-	for _, kind := range []string{"-e", "-L"} {
-		if _, err := command(ctx, helper(), "test", "!", kind, path); err != nil {
-			return fmt.Errorf("OSD %s directory for osd.%d is not fresh: %w", d.backend, id, err)
-		}
+	if _, err := command(ctx, helper(), "test", "!", "-e", path, "-a", "!", "-L", path); err != nil {
+		return fmt.Errorf("OSD %s directory for osd.%d is not fresh: %w", d.backend, id, err)
 	}
 	return nil
 }

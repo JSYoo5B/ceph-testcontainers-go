@@ -2,6 +2,8 @@ package ceph
 
 import (
 	"context"
+	_ "embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -70,7 +72,25 @@ type osdStoreIdentity struct {
 	whoami, osdUUID, clusterFSID, keyring, block string
 }
 
-var osdStoreFiles = []string{"ready", "whoami", "fsid", "ceph_fsid", "keyring", "block"}
+// changedFiles names the files of the store whose identity differs in other.
+func (s osdStoreIdentity) changedFiles(other osdStoreIdentity) string {
+	var names []string
+	for _, file := range []struct{ name, was, is string }{
+		{"whoami", s.whoami, other.whoami}, {"fsid", s.osdUUID, other.osdUUID}, {"ceph_fsid", s.clusterFSID, other.clusterFSID},
+		{"keyring", s.keyring, other.keyring}, {"block", s.block, other.block},
+	} {
+		if file.was != file.is {
+			names = append(names, file.name)
+		}
+	}
+	return strings.Join(names, ", ")
+}
+
+// osdRetainedStoreScript checks and reads one store directory in one command,
+// so that all its values come from one short read.
+//
+//go:embed internal/scripts/osd_retained_store.py
+var osdRetainedStoreScript string
 
 // retainedStore reads the identity of osd.id's directory without writing it.
 // Every file must be a regular file, not a symbolic link.
@@ -81,47 +101,24 @@ func (s *osdVolumeStorage) retainedStore(ctx context.Context, id int) (osdStoreI
 	if err := s.check(ctx); err != nil {
 		return osdStoreIdentity{}, err
 	}
-	dir := osdVolumeHelperPath + "/ceph-" + strconv.Itoa(id)
-	for _, args := range [][]string{{"test", "-d", dir}, {"test", "!", "-L", dir}} {
-		if _, err := command(ctx, s.helper, args...); err != nil {
-			return osdStoreIdentity{}, fmt.Errorf("retained osd.%d directory is missing or a symbolic link: %w", id, err)
-		}
-	}
-	for _, name := range osdStoreFiles {
-		path := dir + "/" + name
-		for _, args := range [][]string{{"test", "-f", path}, {"test", "!", "-L", path}} {
-			if _, err := command(ctx, s.helper, args...); err != nil {
-				return osdStoreIdentity{}, fmt.Errorf("retained osd.%d store lacks a regular %s: %w", id, name, err)
-			}
-		}
-	}
-	read := func(name string) (string, error) {
-		data, err := command(ctx, s.helper, "cat", "--", dir+"/"+name)
-		if err != nil {
-			return "", fmt.Errorf("read retained osd.%d %s: %w", id, name, err)
-		}
-		return string(data), nil
-	}
-	var identity osdStoreIdentity
-	var err error
-	if identity.whoami, err = read("whoami"); err != nil {
-		return osdStoreIdentity{}, err
-	}
-	if identity.osdUUID, err = read("fsid"); err != nil {
-		return osdStoreIdentity{}, err
-	}
-	if identity.clusterFSID, err = read("ceph_fsid"); err != nil {
-		return osdStoreIdentity{}, err
-	}
-	if identity.keyring, err = read("keyring"); err != nil {
-		return osdStoreIdentity{}, err
-	}
-	block, err := command(ctx, s.helper, "stat", "-c", "%i:%s", "--", dir+"/block")
+	out, err := command(ctx, s.helper, "python3", "-I", "-c", osdRetainedStoreScript, osdVolumeDirectories.path(id))
 	if err != nil {
-		return osdStoreIdentity{}, fmt.Errorf("inspect retained osd.%d block: %w", id, err)
+		return osdStoreIdentity{}, fmt.Errorf("read retained osd.%d: %w", id, err)
 	}
-	identity.block = strings.TrimSpace(string(block))
-	return identity, nil
+	// The script sends the files in base64, which []byte decodes, because a
+	// JSON string cannot carry bytes that are not UTF-8.
+	var store struct {
+		Whoami      []byte `json:"whoami"`
+		OSDUUID     []byte `json:"fsid"`
+		ClusterFSID []byte `json:"ceph_fsid"`
+		Keyring     []byte `json:"keyring"`
+		Block       string `json:"block"`
+	}
+	if err := json.Unmarshal(out, &store); err != nil {
+		return osdStoreIdentity{}, fmt.Errorf("decode retained osd.%d: %w", id, err)
+	}
+	return osdStoreIdentity{whoami: string(store.Whoami), osdUUID: string(store.OSDUUID), clusterFSID: string(store.ClusterFSID),
+		keyring: string(store.Keyring), block: store.Block}, nil
 }
 
 // matches reports why a store does not hold osd.id of osdUUID in the cluster
@@ -372,7 +369,8 @@ func (f osdFleet) clearStaleOSDSocket(ctx context.Context, detached *DetachedOSD
 	return nil
 }
 
-// reopenPreflight reads, without writing, everything that a reopen relies on.
+// reopenPreflight reads, without writing, everything that a reopen relies on:
+// the store, which must be the detached one, and its registration.
 // The caller holds Container.mu.
 func (f osdFleet) reopenPreflight(ctx context.Context, detached *DetachedOSD) error {
 	id := detached.id
@@ -381,8 +379,16 @@ func (f osdFleet) reopenPreflight(ctx context.Context, detached *DetachedOSD) er
 		return err
 	}
 	if store != detached.store {
-		return invalid(fmt.Errorf("retained osd.%d store changed since it was detached", id))
+		return invalid(fmt.Errorf("retained osd.%d store changed since it was detached: %s", id, detached.store.changedFiles(store)))
 	}
+	return f.checkRetainedRegistration(ctx, detached, store)
+}
+
+// checkRetainedRegistration checks that store, which the caller just read,
+// holds the detached OSD and that the MONs still register it, down and with
+// the key of store. It does not read the store. The caller holds Container.mu.
+func (f osdFleet) checkRetainedRegistration(ctx context.Context, detached *DetachedOSD, store osdStoreIdentity) error {
+	id := detached.id
 	fsid, err := osdMap{f.conn}.fsid(ctx)
 	if err != nil {
 		return err

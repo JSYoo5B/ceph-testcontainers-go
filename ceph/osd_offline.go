@@ -115,7 +115,7 @@ func (d *DetachedOSD) openOfflineTool(ctx context.Context, image, workspace stri
 			return nil, err
 		}
 		if actual != expected {
-			return nil, invalidRequest("prepared OSD store changed")
+			return nil, invalidRequest("prepared OSD store changed: %s", expected.changedFiles(actual))
 		}
 	}
 	if err := checkOSDToolMount(ctx); err != nil {
@@ -225,6 +225,7 @@ func (t *OSDOfflineTool) GrowBlock(ctx context.Context, newSize int64) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
 	defer cancel()
+	// A command of this tool may have changed the store since the last read.
 	if err := c.osdFleet().reopenPreflight(ctx, d); err != nil {
 		return err
 	}
@@ -251,6 +252,8 @@ os.close(fd)`
 		}
 		return fmt.Errorf("grow osd.%d block: %w", d.id, nativeFailure("python3", r.ExitCode, nil, r.Stderr))
 	}
+	// The command above changed the block file. Read the store again, so that
+	// only a store with the requested size becomes the retained identity.
 	expected := d.store
 	expected.block = inode + ":" + target
 	actual, err := c.fleet.stores.volumeStorage().retainedStore(ctx, d.id)
@@ -258,7 +261,7 @@ os.close(fd)`
 		return err
 	}
 	if actual != expected {
-		return fmt.Errorf("unexpected osd.%d store identity after growth", d.id)
+		return fmt.Errorf("unexpected osd.%d store identity after growth: %s", d.id, expected.changedFiles(actual))
 	}
 	d.store = actual
 	return nil
