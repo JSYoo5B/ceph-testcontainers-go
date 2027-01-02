@@ -952,7 +952,7 @@ func TestFinalizationVerificationFailureArchivesBeforeCleanup(t *testing.T) {
 	if !fx.tb.Failed() || len(fx.tb.errors) != 1 || !strings.Contains(fx.tb.errors[0], "check verification post-test: post-test verification post-test: unexpected") {
 		t.Fatalf("errors %v", fx.tb.errors)
 	}
-	if want := []string{"diagnostics", "crash", "client cleanup", "terminate"}; !slices.Equal(sortArchive(fx.events), want) {
+	if want := []string{"crash", "diagnostics", "client cleanup", "terminate"}; !slices.Equal(fx.orderedEvents(), want) {
 		t.Fatalf("events %v, want %v", fx.events, want)
 	}
 	archives := fx.archives(t)
@@ -973,15 +973,6 @@ func TestFinalizationVerificationFailureArchivesBeforeCleanup(t *testing.T) {
 	if err := json.Unmarshal(data, &report); err != nil || report.Outcome != VerificationUnexpected || report.Crashes.Findings[0].Source != "osd.1" {
 		t.Fatalf("archived report %v: %s", err, data)
 	}
-}
-
-// sortArchive puts the two concurrent collectors in a fixed order.
-func sortArchive(events []string) []string {
-	events = slices.Clone(events)
-	if len(events) > 1 && events[0] == "crash" && events[1] == "diagnostics" {
-		events[0], events[1] = events[1], events[0]
-	}
-	return events
 }
 
 // A clean verification passes without an archive; an incomplete one fails

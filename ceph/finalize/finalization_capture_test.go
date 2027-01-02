@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -61,15 +62,6 @@ func (fx *finalizationFixture) settler(name string, report any, err error) *fake
 	return &fakeSettler{fx: fx, name: name, allowance: 90 * time.Second, report: report, err: err}
 }
 
-func indexOf(events []string, name string) int {
-	for i, event := range events {
-		if event == name {
-			return i
-		}
-	}
-	return -1
-}
-
 func TestFinalizationSettlesCaptureBeforeArchiveAndCallerOwnedRemoval(t *testing.T) {
 	fx := newFinalizationFixture(t, Config{Archive: true, CheckTimeout: time.Millisecond})
 	s := fx.settler("traffic", map[string]any{"end": "stopped", "output": "traffic.pcap"}, nil)
@@ -82,7 +74,7 @@ func TestFinalizationSettlesCaptureBeforeArchiveAndCallerOwnedRemoval(t *testing
 	fx.Cleanup("remove target", func(context.Context) error { fx.event("remove-target"); return nil })
 	fx.run()
 	events := fx.events
-	settled, diagnostics, removal := indexOf(events, "settle-end-traffic"), indexOf(events, "diagnostics"), indexOf(events, "remove-target")
+	settled, diagnostics, removal := slices.Index(events, "settle-end-traffic"), slices.Index(events, "diagnostics"), slices.Index(events, "remove-target")
 	if settled < 0 || settled > diagnostics || diagnostics > removal {
 		t.Fatalf("order = %v, want the settlement finished before the archive and the target removal", events)
 	}
@@ -161,7 +153,7 @@ func TestFinalizationPassingRunSettlesCaptureWithoutArchive(t *testing.T) {
 	if s.calls != 1 || len(fx.archives(t)) != 0 || fx.tb.failed {
 		t.Errorf("calls %d, archives %v, failed %v", s.calls, fx.archives(t), fx.tb.failed)
 	}
-	if indexOf(fx.events, "diagnostics") >= 0 {
+	if slices.Index(fx.events, "diagnostics") >= 0 {
 		t.Errorf("events = %v", fx.events)
 	}
 }
@@ -181,8 +173,8 @@ func TestFinalizationWaitsForSlowSettlementAndSettlesTheOthers(t *testing.T) {
 	fx.Cleanup("remove target", func(context.Context) error { fx.event("remove-target"); return nil })
 	synctest.Test(t, func(*testing.T) { fx.run() })
 	e := fx.events
-	if !(indexOf(e, "settle-end-slow") >= 0 && indexOf(e, "settle-end-slow") < indexOf(e, "settle-start-boom") &&
-		indexOf(e, "settle-start-last") > indexOf(e, "settle-start-boom") && indexOf(e, "settle-end-last") < indexOf(e, "remove-target")) {
+	if !(slices.Index(e, "settle-end-slow") >= 0 && slices.Index(e, "settle-end-slow") < slices.Index(e, "settle-start-boom") &&
+		slices.Index(e, "settle-start-last") > slices.Index(e, "settle-start-boom") && slices.Index(e, "settle-end-last") < slices.Index(e, "remove-target")) {
 		t.Fatalf("order = %v", e)
 	}
 	if len(fx.tb.errors) != 2 || !strings.Contains(fx.tb.errors[0], "capture slow: context deadline exceeded") ||
@@ -240,7 +232,7 @@ func TestFinalizationRejectsTypedNilCaptureAndSettlesTheNext(t *testing.T) {
 	fx.Capture("good", good)
 	fx.Cleanup("remove target", func(context.Context) error { fx.event("remove-target"); return nil })
 	fx.run()
-	if good.calls != 1 || indexOf(fx.events, "settle-end-good") > indexOf(fx.events, "remove-target") {
+	if good.calls != 1 || slices.Index(fx.events, "settle-end-good") > slices.Index(fx.events, "remove-target") {
 		t.Errorf("events = %v: a bad registration must not bypass the later capture", fx.events)
 	}
 	archives := fx.archives(t)
@@ -263,7 +255,7 @@ func TestFinalizationAllowancePanicDoesNotSkipLaterCaptures(t *testing.T) {
 	fx.Capture("good", good)
 	fx.Cleanup("remove target", func(context.Context) error { fx.event("remove-target"); return nil })
 	fx.run()
-	if good.calls != 1 || indexOf(fx.events, "settle-end-good") > indexOf(fx.events, "remove-target") {
+	if good.calls != 1 || slices.Index(fx.events, "settle-end-good") > slices.Index(fx.events, "remove-target") {
 		t.Errorf("events = %v", fx.events)
 	}
 	if len(fx.tb.errors) != 1 || !strings.Contains(fx.tb.errors[0], "capture bad: panic: no allowance") {
