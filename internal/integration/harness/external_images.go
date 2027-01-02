@@ -20,9 +20,10 @@ const (
 	captureImage = "ghcr.io/jsyoo5b/ceph-testcontainers-capture:v1"
 	// BusyboxImage has a shell, and no Ceph tool, configuration or credential.
 	BusyboxImage = "busybox:1.37.0"
-	// DebianImage has e2fsprogs.
-	DebianImage = "debian:bookworm-slim"
-	PythonImage = "python:3.13.5-alpine3.22"
+	// FilesystemImage is the published helper of fs helper contract 1. It has
+	// the ext4, XFS and Btrfs tools and the fault modes of krbd.FormatterMode.
+	FilesystemImage = "ghcr.io/jsyoo5b/ceph-testcontainers-fs:v1"
+	PythonImage     = "python:3.13.5-alpine3.22"
 	// officialCephImage is completed by the release of the job.
 	officialCephImage = "quay.io/ceph/ceph:v"
 )
@@ -46,7 +47,7 @@ var externalImages = []struct{ image, variable, tests string }{
 	{image: BusyboxImage, tests: "TestKRBDFilesystem* TestKRBDFixture TestKRBDDeviceReuse TestKRBDFencedWriterHandover TestKRBDHelperNetwork TestKRBDLiveGrowth TestKRBDNamespace TestHostNetworkKRBD*"},
 	{image: BusyboxImage, tests: "TestCephFSKernelMount TestCephFSKernelMountByteQuota TestCephFSKernelMountDisplaced TestCephFSKernelMountEviction TestCephFSKernelMountHelperNetwork"},
 	{image: BusyboxImage, tests: "TestCephFSKernelMountSeededClone TestCephFSKernelMountTenants TestCephFSKernelMountTwoRanks TestHostNetworkCephFSKernelMount"},
-	{image: DebianImage, tests: "TestKRBDFilesystem* TestHostNetworkKRBDFilesystem* TestKernelClientDiagnostics TestHostNetworkKernelClientDiagnostics"},
+	{image: FilesystemImage, tests: "TestKRBDFilesystem* TestHostNetworkKRBDFilesystem* TestKernelClientDiagnostics TestHostNetworkKernelClientDiagnostics"},
 	{image: PythonImage, tests: "TestCephFSKernelMountByteQuota TestCephFSKernelMountEviction TestCephFSKernelMountFileQuota TestCephFSKernelMountMDSTakeover TestCephFSKernelMountQuiesce TestCephFSMixedClientMDSTakeover"},
 	{image: officialCephImage, tests: "TestMGRImage* TestDashboardOwnedHTTPS TestDashboardRGWGateway TestDashboardStoredCertificate TestPreflightRGWMetadataImage"},
 	{image: officialCephImage, tests: "TestCephFSFuseMount TestCephFSFcntl* TestCephFSMixedClientMDSTakeover TestDesktopRBDOverNBD"},

@@ -23,7 +23,7 @@ var (
 )
 
 // undeclaredImages returns the tagged images that a Go file names. A name
-// without a registry, such as debian:bookworm-slim, looks like up:active, so
+// without a registry, such as debian:trixie, looks like up:active, so
 // it counts when its tag is a version, when the declaration has an image of
 // that name, or where the code says that it is an image.
 func undeclaredImages(t *testing.T, path string, source any) []string {
@@ -122,7 +122,7 @@ func TestUndeclaredImagesAreFound(t *testing.T) {
 		`const broker = "apache/kafka:4.4.0"`:                       true,
 		`const broker = "localhost:5000/kafka:dev"`:                 true,
 		`const shell = "busybox:1.37.0"`:                            true,
-		`const shell = "debian:trixie"`:                             true,
+		`const shell = "busybox:stable"`:                            true,
 		`const toolImage = "ubuntu:noble"`:                          true,
 		`var request = Request{Image: "ubuntu:noble"}`:              true,
 		`func f() { req.Image = "ubuntu:noble" }`:                   true,

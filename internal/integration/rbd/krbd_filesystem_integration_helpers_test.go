@@ -1,8 +1,6 @@
 package rbd_test
 
 import (
-	"archive/tar"
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -20,7 +18,6 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/krbd"
 	"github.com/containerd/errdefs"
-	"github.com/google/uuid"
 	"github.com/moby/moby/api/types/container"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
@@ -28,9 +25,9 @@ import (
 
 const (
 	fsPool = "krbdfs"
-	// fsToolImage is an ordinary image with e2fsprogs: the formatter of the
+	// fsToolImage is the published fs helper: the formatter of the
 	// fixtures, the seed writer and the independent debugfs reader.
-	fsToolImage = harness.DebianImage
+	fsToolImage = harness.FilesystemImage
 	// fsConsumerImage is the ordinary SUT: no Ceph or filesystem tool,
 	// configuration, credential or privilege.
 	fsConsumerImage = harness.BusyboxImage
@@ -411,38 +408,6 @@ func holdEngineLock(t *testing.T, ctx context.Context) func() {
 	}
 }
 
-// formatterRunning returns the ID of a running container of the formatter
-// image img whose mkfs has started, or "". Without an ID, an error says why a
-// container could have been missed.
-func formatterRunning(ctx context.Context, img string) (string, error) {
-	docker, err := testcontainers.NewDockerClientWithOpts(ctx)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = docker.Close() }()
-	list, err := docker.ContainerList(ctx, mobycl.ContainerListOptions{Filters: mobycl.Filters{}.Add("ancestor", img)})
-	if err != nil {
-		return "", fmt.Errorf("list the containers of %s: %w", img, err)
-	}
-	var unread []error
-	for _, ctr := range list.Items {
-		top, err := docker.ContainerTop(ctx, ctr.ID, mobycl.ContainerTopOptions{})
-		if errdefs.IsNotFound(err) {
-			continue // Removed since the list.
-		}
-		if err != nil {
-			unread = append(unread, fmt.Errorf("read the processes of %s: %w", ctr.ID, err))
-			continue
-		}
-		for _, process := range top.Processes {
-			if strings.Contains(strings.Join(process, " "), "sleep 600") {
-				return ctr.ID, nil
-			}
-		}
-	}
-	return "", errors.Join(unread...)
-}
-
 // trashIDs maps the IDs of the pool's trash entries to their names.
 func trashIDs(t *testing.T, ctx context.Context, admin testcontainers.Container) map[string]string {
 	t.Helper()
@@ -458,71 +423,6 @@ func trashIDs(t *testing.T, ctx context.Context, admin testcontainers.Container)
 		ids[e.ID] = e.Name
 	}
 	return ids
-}
-
-// buildFormatter builds a formatter image FROM fsToolImage whose
-// mkfs.ext4 is script, and removes it when the test ends.
-func buildFormatter(t *testing.T, ctx context.Context, script string) string {
-	t.Helper()
-	return buildScriptFormatter(t, ctx, "mkfs.ext4", script)
-}
-
-func buildScriptFormatter(t *testing.T, ctx context.Context, tool, script string) string {
-	t.Helper()
-	return buildFilesystemTools(t, ctx, map[string]string{
-		"Dockerfile": fmt.Sprintf("FROM %s\nCOPY %s /usr/local/sbin/%s\nRUN chmod 0755 /usr/local/sbin/%s\n", fsToolImage, tool, tool, tool),
-		tool:         "#!/bin/sh\n" + script + "\n",
-	})
-}
-
-func buildFilesystemTools(t *testing.T, ctx context.Context, files map[string]string) string {
-	t.Helper()
-	var archive bytes.Buffer
-	writer := tar.NewWriter(&archive)
-	names := make([]string, 0, len(files))
-	for name := range files {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-	for _, name := range names {
-		if err := writer.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(files[name])), ModTime: time.Unix(0, 0)}); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := writer.Write([]byte(files[name])); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := writer.Close(); err != nil {
-		t.Fatal(err)
-	}
-	provider, err := testcontainers.NewDockerProvider()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = provider.Close() }()
-	var log bytes.Buffer
-	tag, err := provider.BuildImage(ctx, &testcontainers.ContainerRequest{FromDockerfile: testcontainers.FromDockerfile{
-		ContextArchive: bytes.NewReader(archive.Bytes()), Repo: "ceph-testcontainers-krbd-formatter", Tag: uuid.NewString(), BuildLogWriter: &log,
-	}})
-	if tag != "" {
-		t.Cleanup(func() {
-			cleanup, cancel := context.WithTimeout(context.Background(), time.Minute)
-			defer cancel()
-			docker, err := testcontainers.NewDockerClientWithOpts(cleanup)
-			if err != nil {
-				t.Error(err)
-				return
-			}
-			defer func() { _ = docker.Close() }()
-			if _, err := docker.ImageRemove(cleanup, tag, mobycl.ImageRemoveOptions{PruneChildren: true}); err != nil {
-				t.Errorf("remove the formatter image %s: %v", tag, err)
-			}
-		})
-	}
-	if err != nil {
-		t.Fatalf("build the formatter image: %v\n%s", err, log.String())
-	}
-	return tag
 }
 
 // checkFilesystemPreflight checks the same configuration the scenario
@@ -598,15 +498,8 @@ func checkFreshFilesystem(t *testing.T, kind string, fresh krbd.Filesystem, opts
 		if _, exists := rbdInfo(t, ctx, admin, "missing", ""); exists {
 			t.Fatal("image created before formatter admission")
 		}
-		stalls := buildScriptFormatter(t, ctx, "mkfs.btrfs", "exec sleep 600")
-		b.FormatImage = stalls
-		checkInterruptedFormatter(t, ctx, cluster, admin, identity, stalls, b)
 	}
-	if xfs, ok := fresh.(krbd.XFS); ok {
-		stalls := buildScriptFormatter(t, ctx, "mkfs.xfs", "exec sleep 600")
-		xfs.FormatImage = stalls
-		checkInterruptedFormatter(t, ctx, cluster, admin, identity, stalls, xfs)
-	}
+	checkFormatterFaults(t, ctx, cluster, admin, identity, kind, fresh)
 	checkFilesystemPreflight(t, ctx, cluster, fresh, preflight.StateObserved)
 	fixture, err := runKRBDWithCleanup(t, ctx, cluster, fsConfig(cluster, identity, "volume", fresh), release)
 	if err != nil {
@@ -824,6 +717,9 @@ func testKRBDFilesystemRefusals(t *testing.T, opts ...testcontainers.ContainerCu
 			return c
 		}(), ceph.ErrInvalidRequest},
 		"existing image": {ctx, fsConfig(cluster, identity, "existing", freshFilesystem()), ceph.ErrInvalidRequest},
+		"formatter without fault modes": {ctx, fsConfig(cluster, identity, "fresh", &krbd.Ext4{SizeMiB: 64, FormatImage: fsConsumerImage, FormatterMode: krbd.FormatterFailAfter}),
+			ceph.ErrImageCapability},
+		"unknown formatter mode": {ctx, fsConfig(cluster, identity, "fresh", &krbd.Ext4{SizeMiB: 64, FormatImage: fsToolImage, FormatterMode: "fail"}), ceph.ErrInvalidRequest},
 		"formatter without mkfs": {ctx, fsConfig(cluster, identity, "fresh", &krbd.Ext4{SizeMiB: 64, FormatImage: fsConsumerImage}),
 			ceph.ErrImageCapability},
 		"snapshot": {ctx, func() krbd.Config {
@@ -873,19 +769,15 @@ func testKRBDFilesystemRefusals(t *testing.T, opts ...testcontainers.ContainerCu
 
 // testKRBDFilesystemFailures fails the preparation after each of its steps
 // and requires Terminate to release exactly what the fixture made: a lost
-// create reply, a map refused after the image was created, a formatter that
-// fails before and one that fails after it wrote the filesystem, a
-// cancellation after the map, and a cancelled Terminate after the mount.
+// create reply, a map refused after the image was created, a cancellation
+// beside another formatter, and a refused release after the mount.
+// checkFormatterFaults covers the formatter's own failures.
 func testKRBDFilesystemFailures(t *testing.T, opts ...testcontainers.ContainerCustomizer) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Minute)
 	defer cancel()
 	cluster, admin, identity := fsCluster(t, ctx, opts...)
 	harness.ExecOutput(t, ctx, admin, "rbd", "create", fsPool+"/bystander", "--size", "64")
 	bystanderID, bystanderDigest := imageID(t, ctx, admin, fsPool, "bystander"), exportDigest(t, ctx, admin, "bystander")
-	failsEarly := buildFormatter(t, ctx, "echo refused >&2; exit 1")
-	failsLate := buildFormatter(t, ctx, `/usr/sbin/mkfs.ext4 "$@" || exit; echo formatted, then failed >&2; exit 70`)
-	stalls := buildFormatter(t, ctx, "exec sleep 600")
-
 	terminate := func(t *testing.T, m *krbd.Container) {
 		t.Helper()
 		if m == nil {
@@ -933,26 +825,20 @@ func testKRBDFilesystemFailures(t *testing.T, opts ...testcontainers.ContainerCu
 		terminate(t, m)
 	})
 
-	for name, formatter := range map[string]string{"format refused after mapping": failsEarly, "failure after formatting": failsLate} {
-		t.Run(name, func(t *testing.T) {
-			f := freshFilesystem()
-			f.FormatImage = formatter
-			m, err := runKRBD(t, ctx, cluster, fsConfig(cluster, identity, "formatted", f))
-			if !errors.Is(err, ceph.ErrNativeFailure) || m == nil || m.Device.ClientID == "" {
-				t.Fatalf("Run with a failing formatter returned %v", err)
-			}
-			t.Logf("KRBD_FS_FAILURE %s: %v", name, err)
-			terminate(t, m)
-		})
-	}
-
-	// The formatter holds the device and its mkfs.ext4 has started, so the
-	// cancellation lands after the image was created and mapped and before
-	// anything was formatted or mounted.
-	t.Run("cancellation while formatting", func(t *testing.T) {
-		f := freshFilesystem()
-		f.FormatImage = stalls
-		checkInterruptedFormatter(t, ctx, cluster, admin, identity, stalls, f)
+	// Two formatters of one image stall at once. Cancelling the first must
+	// leave the second stalled on its own device.
+	t.Run("cancellation beside another formatter", func(t *testing.T) {
+		first := stallFormatter(t, ctx, cluster, identity, "first", freshFilesystem())
+		second := stallFormatter(t, ctx, cluster, identity, "second", freshFilesystem())
+		if slices.Equal(first.formatters, second.formatters) || len(second.formatters) != 2 {
+			t.Fatalf("the stalled formatters are %v, then %v, want one and then two", first.formatters, second.formatters)
+		}
+		own := first.formatters[0]
+		first.check(t, ctx, cluster, admin)
+		if left := runningFormatters(t, ctx); len(left) != 1 || left[0] == own {
+			t.Fatalf("after the first cancellation %v run, want only the second formatter of %v", left, second.formatters)
+		}
+		second.check(t, ctx, cluster, admin)
 	})
 
 	// Terminate unmounts and unmaps, moves the image to the trash and then
@@ -1408,51 +1294,172 @@ func testKRBDFilesystemCloneRefusals(t *testing.T, opts ...testcontainers.Contai
 	}
 }
 
-// checkInterruptedFormatter cancels after a formatter has the owned
-// mapping open, and checks the exact resources left for Terminate.
-func checkInterruptedFormatter(t *testing.T, ctx context.Context, cluster *ceph.Container, admin testcontainers.Container, identity *ceph.ClientConfig, stalls string, f krbd.Filesystem) {
+// withFormatterMode returns a copy of f that uses the fs helper in mode.
+func withFormatterMode(t *testing.T, f krbd.Filesystem, mode krbd.FormatterMode) krbd.Filesystem {
 	t.Helper()
-	short, stop := context.WithCancel(ctx)
-	defer stop()
-	// formatter and unseen belong to the goroutine until watched is closed.
-	var formatter string
-	var unseen error
-	watched := make(chan struct{})
-	go func() {
-		defer close(watched)
-		defer stop()
-		for short.Err() == nil {
-			id, err := formatterRunning(short, stalls)
-			if id != "" {
-				formatter = id
-				return
-			}
-			if err != nil && short.Err() == nil {
-				unseen = err
-			}
-			time.Sleep(200 * time.Millisecond)
+	switch f := f.(type) {
+	case *krbd.Ext4:
+		changed := *f
+		changed.FormatterMode = mode
+		return changed
+	case krbd.XFS:
+		f.FormatterMode = mode
+		return f
+	case krbd.Btrfs:
+		f.FormatterMode = mode
+		return f
+	}
+	t.Fatalf("unexpected filesystem %T", f)
+	return nil
+}
+
+// checkFormatterFaults runs every fault mode for one filesystem. It reads the
+// mapped device independently of the fixture before Terminate, because the
+// error alone cannot tell a blank device from a formatted one, and requires
+// Terminate to release what Run left.
+func checkFormatterFaults(t *testing.T, ctx context.Context, cluster *ceph.Container, admin testcontainers.Container, identity *ceph.ClientConfig, kind string, fresh krbd.Filesystem) {
+	t.Helper()
+	for _, mode := range []krbd.FormatterMode{krbd.FormatterFailBefore, krbd.FormatterFailAfter} {
+		faulty := withFormatterMode(t, fresh, mode)
+		checkFilesystemPreflight(t, ctx, cluster, faulty, preflight.StateObserved)
+		m, err := runKRBD(t, ctx, cluster, fsConfig(cluster, identity, "faulted", faulty))
+		if !errors.Is(err, ceph.ErrNativeFailure) || m == nil || m.Device.ClientID == "" {
+			t.Fatalf("Run with the formatter mode %s returned %v", mode, err)
 		}
-	}()
-	m, err := krbd.Run(short, harness.StaticFacts(cluster).Images.Client, krbd.WithConfig(fsConfig(cluster, identity, "mapped", f)))
-	if m != nil {
-		t.Cleanup(func() { _ = m.Terminate(context.Background()) })
+		t.Logf("KRBD_FS_FAULT %s %s: %v", kind, mode, err)
+		requireUnmounted(t, ctx, cluster, admin, m)
+		if mode == krbd.FormatterFailAfter {
+			if got := blkidOf(t, ctx, m.Device.Path); !strings.Contains(got, `TYPE="`+kind+`"`) {
+				t.Fatalf("after %s blkid reads %q, want %s", mode, got, kind)
+			}
+		} else {
+			requireBlank(t, ctx, m.Device.Path)
+		}
+		if err := m.Terminate(ctx); err != nil {
+			t.Fatal(err)
+		}
+		requireReleased(t, ctx, cluster, admin, m)
 	}
-	if rbdBusMissing(err) {
-		t.Skip("the engine kernel has no RBD driver registered; nothing was mapped or loaded:", err)
-	}
-	stop()
-	<-watched
-	if formatter == "" || !errors.Is(err, context.Canceled) || m == nil || m.Prepared.ID == "" || m.Device.ClientID == "" {
-		t.Fatalf("Run cancelled while formatting returned %v (formatter %q, last failure to see it: %v)", err, formatter, unseen)
-	}
-	t.Logf("KRBD_FS_FAILURE cancellation while formatting: %v", err)
+	stallFormatter(t, ctx, cluster, identity, "stalled", fresh).check(t, ctx, cluster, admin)
+}
+
+// requireUnmounted checks that the image of m exists and is mapped, and that
+// nothing mounts it.
+func requireUnmounted(t *testing.T, ctx context.Context, cluster *ceph.Container, admin testcontainers.Container, m *krbd.Container) {
+	t.Helper()
 	state := readEngineKernel(t, ctx, cluster)
 	if _, ok := rbdInfo(t, ctx, admin, "", m.Prepared.ID); !ok || state.Devices[m.Device.Device] != m.Device.ClientID || len(state.Mounts[fmt.Sprintf("%d:%d", m.Device.Major, m.Device.Minor)]) != 0 {
 		t.Fatalf("the partial state is not the created, mapped and unmounted image: %+v", state)
 	}
-	if id, err := formatterRunning(ctx, stalls); id != "" || err != nil {
-		t.Fatalf("the interrupted formatter %q is left running, or that is unknown: %v", id, err)
+}
+
+// requireBlank reads the whole device at path and requires zeros.
+func requireBlank(t *testing.T, ctx context.Context, path string) {
+	t.Helper()
+	reader := startContainer(t, ctx, fsToolImage, testcontainers.WithHostConfigModifier(func(h *container.HostConfig) {
+		h.Devices = append(h.Devices, container.DeviceMapping{PathOnHost: path, PathInContainer: "/dev/xvdc", CgroupPermissions: "r"})
+	}))
+	defer func() { _ = reader.Terminate(ctx) }()
+	fsMust(t, ctx, reader, `size=$(blockdev --getsize64 /dev/xvdc) && test "$size" -gt 0 && cmp -n "$size" /dev/xvdc /dev/zero`)
+}
+
+// runningFormatters returns the running containers of the fs helper whose
+// fs-format has started, by ID.
+func runningFormatters(t *testing.T, ctx context.Context) []string {
+	t.Helper()
+	docker, err := testcontainers.NewDockerClientWithOpts(ctx)
+	if err != nil {
+		t.Fatal(err)
 	}
+	defer func() { _ = docker.Close() }()
+	list, err := docker.ContainerList(ctx, mobycl.ContainerListOptions{Filters: mobycl.Filters{}.Add("ancestor", fsToolImage)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, ctr := range list.Items {
+		top, err := docker.ContainerTop(ctx, ctr.ID, mobycl.ContainerTopOptions{})
+		if errdefs.IsNotFound(err) {
+			continue // Removed since the list.
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, process := range top.Processes {
+			if strings.Contains(strings.Join(process, " "), "fs-format --mode stall") {
+				ids = append(ids, ctr.ID)
+				break
+			}
+		}
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+// stalledRun is a Run whose formatter reported its stall.
+type stalledRun struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+	// fixture and err are set when done is closed.
+	fixture *krbd.Container
+	err     error
+	// formatters run when this one had stalled, its own included.
+	formatters []string
+}
+
+// stallFormatter starts Run with a stalling formatter and returns once that
+// Run itself reported the stall.
+func stallFormatter(t *testing.T, ctx context.Context, cluster *ceph.Container, identity *ceph.ClientConfig, image string, fresh krbd.Filesystem) *stalledRun {
+	t.Helper()
+	short, cancel := context.WithCancel(ctx)
+	run := &stalledRun{cancel: cancel, done: make(chan struct{})}
+	stalled := make(chan struct{})
+	config := fsConfig(cluster, identity, image, withFormatterMode(t, fresh, krbd.FormatterStall))
+	config.FormatterStalled = stalled
+	client := harness.StaticFacts(cluster).Images.Client
+	go func() {
+		defer close(run.done)
+		run.fixture, run.err = krbd.Run(short, client, krbd.WithConfig(config))
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-run.done
+		if run.fixture != nil {
+			_ = run.fixture.Terminate(context.Background())
+		}
+	})
+	select {
+	case <-stalled:
+	case <-run.done:
+		if rbdBusMissing(run.err) {
+			t.Skip("the engine kernel has no RBD driver registered; nothing was mapped or loaded:", run.err)
+		}
+		t.Fatalf("Run ended before its formatter stalled: %v", run.err)
+	}
+	run.formatters = runningFormatters(t, ctx)
+	if len(run.formatters) == 0 {
+		t.Fatal("the formatter reported a stall, but none runs")
+	}
+	return run
+}
+
+// check cancels the stalled Run and requires its formatter to be gone, its
+// device to be blank and Terminate to release the partial fixture.
+func (run *stalledRun) check(t *testing.T, ctx context.Context, cluster *ceph.Container, admin testcontainers.Container) {
+	t.Helper()
+	before := runningFormatters(t, ctx)
+	run.cancel()
+	<-run.done
+	m, err := run.fixture, run.err
+	if !errors.Is(err, context.Canceled) || m == nil || m.Prepared.ID == "" || m.Device.ClientID == "" {
+		t.Fatalf("Run cancelled during the stall returned %v", err)
+	}
+	t.Logf("KRBD_FS_FAULT stall: %v", err)
+	if after := runningFormatters(t, ctx); len(after) != len(before)-1 {
+		t.Fatalf("the formatters %v run after the cancellation, %v before it", after, before)
+	}
+	requireUnmounted(t, ctx, cluster, admin, m)
+	requireBlank(t, ctx, m.Device.Path)
 	if err := m.Terminate(ctx); err != nil {
 		t.Fatal(err)
 	}
