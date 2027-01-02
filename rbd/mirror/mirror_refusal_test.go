@@ -96,8 +96,7 @@ func TestObservationsRefuseAnUnusableMirror(t *testing.T) {
 
 // Run captures the identities, so a fixture without one is a defect of Run
 // that must refuse instead of skipping the check. Only PolicyStatus reads a
-// fixture without policy identities: a failed Run leaves one, and its native
-// policies show how far setup came.
+// fixture without policy identities, and only one whose Run failed.
 func TestMirrorRefusesAMissingSetupIdentity(t *testing.T) {
 	operations := map[string]func(context.Context, *Container) error{
 		"EnableImage":     func(ctx context.Context, m *Container) error { return m.EnableImage(ctx, "volume") },
@@ -111,6 +110,9 @@ func TestMirrorRefusesAMissingSetupIdentity(t *testing.T) {
 	}{
 		{"pool", "pools were not captured", func(m *Container) { m.pair.poolIdentities = nil }},
 		{"policy", "policies were not confirmed", func(m *Container) { m.pair.policyIdentities = nil }},
+		{"policy of a failed setup", "policies were not confirmed", func(m *Container) {
+			m.pair.policyIdentities, m.receiver.setupConfirmed, m.receiver.peer = nil, false, nil
+		}},
 		{"cluster", "clusters were not captured", func(m *Container) { m.receiver.clusters = nil }},
 	} {
 		for name, call := range operations {
@@ -119,7 +121,7 @@ func TestMirrorRefusesAMissingSetupIdentity(t *testing.T) {
 				missing.remove(h.m)
 				peer := h.m.receiver.peer
 				err := call(t.Context(), h.m)
-				if missing.identity == "policy" && name == "PolicyStatus" {
+				if missing.identity == "policy of a failed setup" && name == "PolicyStatus" {
 					if err != nil {
 						t.Fatalf("the policies of a partial setup are unreadable: %v", err)
 					}

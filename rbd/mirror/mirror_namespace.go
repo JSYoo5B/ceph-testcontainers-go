@@ -68,6 +68,13 @@ func (m *Container) PolicyStatus(ctx context.Context) (Policies, error) {
 	if err := m.receiver.requireClusters(); err != nil {
 		return status, err
 	}
+	// A failed Run leaves no policy identities, and its native policies show how
+	// far setup came. A successful one always captured them.
+	if m.receiver.setupConfirmed {
+		if err := m.pair.requirePolicies(); err != nil {
+			return status, err
+		}
+	}
 	if err := m.pair.checkPools(ctx); err != nil {
 		return status, err
 	}
@@ -770,9 +777,17 @@ func (p *rbdMirrorPair) readPolicyIdentities(ctx context.Context) (*rbdMirrorPol
 	return identities, p.checkPools(ctx)
 }
 
-func (p *rbdMirrorPair) checkPolicyIdentities(ctx context.Context) error {
+// requirePolicies refuses a link whose setup did not confirm its policies.
+func (p *rbdMirrorPair) requirePolicies() error {
 	if p.policyIdentities == nil {
 		return servicehook.Invalid(errors.New("RBD mirror policies were not confirmed during setup"))
+	}
+	return nil
+}
+
+func (p *rbdMirrorPair) checkPolicyIdentities(ctx context.Context) error {
+	if err := p.requirePolicies(); err != nil {
+		return err
 	}
 	current, err := p.readPolicyIdentities(ctx)
 	if err != nil {
