@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
@@ -195,39 +196,41 @@ func TestCephFSCloneSubmissionStatusAndCompletionOwnership(t *testing.T) {
 }
 
 func TestCephFSClonePartialSubmissionFailureAndSourceReplacement(t *testing.T) {
-	_, ctr, _, snapshot := snapshotFixture(t)
-	ctr.Fail = "fs subvolume snapshot clone fixture volume checkpoint copy --group_name group"
-	clone, err := snapshot.Clone(t.Context(), CloneConfig{Name: "copy"})
-	if err == nil || clone == nil || clone.identity.submitted {
-		t.Fatal("uncertain clone submission adopted as confirmed")
-	}
-	ctr.Calls = nil
-	if _, err := clone.Status(t.Context()); err == nil || len(ctr.Calls) != 0 {
-		t.Fatal("unconfirmed clone request granted adoption")
-	}
-	ctr.Fail = ""
-	clone, err = snapshot.Clone(t.Context(), CloneConfig{Name: "copy"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctr.Output["fs clone status fixture copy --format json"] = `{"status":{"state":"failed","source":{"volume":"fixture","subvolume":"volume","group":"group","snapshot":"checkpoint"},"failure":{"errno":"122","error_msg":"Disk quota exceeded"}}}`
-	start := time.Now()
-	if _, err := clone.Wait(t.Context()); err == nil || !strings.Contains(err.Error(), "122") || time.Since(start) > time.Second {
-		t.Fatal("failed clone did not stop wait promptly with reason")
-	}
-	for _, call := range ctr.Calls {
-		if slices.Contains(call, "--force") || slices.Contains(call, "rm") {
-			t.Fatal("failed clone auto-deleted partial data")
+	synctest.Test(t, func(t *testing.T) {
+		_, ctr, _, snapshot := snapshotFixture(t)
+		ctr.Fail = "fs subvolume snapshot clone fixture volume checkpoint copy --group_name group"
+		clone, err := snapshot.Clone(t.Context(), CloneConfig{Name: "copy"})
+		if err == nil || clone == nil || clone.identity.submitted {
+			t.Fatal("uncertain clone submission adopted as confirmed")
 		}
-	}
-	ctr.Output["fs clone status fixture copy --format json"] = `{"status":{"state":"pending","source":{"volume":"fixture","subvolume":"foreign","snapshot":"checkpoint"}}}`
-	if _, err := clone.Status(t.Context()); err == nil {
-		t.Fatal("foreign native source accepted")
-	}
-	ctr.Output["fs dump --format json"] = strings.ReplaceAll(ctr.Output["fs dump --format json"], `"id":41`, `"id":42`)
-	if _, err := clone.Status(t.Context()); err == nil {
-		t.Fatal("replaced filesystem accepted clone status")
-	}
+		ctr.Calls = nil
+		if _, err := clone.Status(t.Context()); err == nil || len(ctr.Calls) != 0 {
+			t.Fatal("unconfirmed clone request granted adoption")
+		}
+		ctr.Fail = ""
+		clone, err = snapshot.Clone(t.Context(), CloneConfig{Name: "copy"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctr.Output["fs clone status fixture copy --format json"] = `{"status":{"state":"failed","source":{"volume":"fixture","subvolume":"volume","group":"group","snapshot":"checkpoint"},"failure":{"errno":"122","error_msg":"Disk quota exceeded"}}}`
+		start := time.Now()
+		if _, err := clone.Wait(t.Context()); err == nil || !strings.Contains(err.Error(), "122") || time.Since(start) > time.Second {
+			t.Fatal("failed clone did not stop wait promptly with reason")
+		}
+		for _, call := range ctr.Calls {
+			if slices.Contains(call, "--force") || slices.Contains(call, "rm") {
+				t.Fatal("failed clone auto-deleted partial data")
+			}
+		}
+		ctr.Output["fs clone status fixture copy --format json"] = `{"status":{"state":"pending","source":{"volume":"fixture","subvolume":"foreign","snapshot":"checkpoint"}}}`
+		if _, err := clone.Status(t.Context()); err == nil {
+			t.Fatal("foreign native source accepted")
+		}
+		ctr.Output["fs dump --format json"] = strings.ReplaceAll(ctr.Output["fs dump --format json"], `"id":41`, `"id":42`)
+		if _, err := clone.Status(t.Context()); err == nil {
+			t.Fatal("replaced filesystem accepted clone status")
+		}
+	})
 }
 
 func TestCephFSSnapshotAndCloneDecodeRejectInvalidState(t *testing.T) {
