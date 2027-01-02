@@ -95,7 +95,7 @@ func (mirror *Container) beginDirectoryAddition(ctx context.Context, directory s
 	if err := mirror.ops.guardPendingAddition(); err != nil {
 		return nil, err
 	}
-	if err := mirror.confirmCephFSRefreshHandle(true); err != nil {
+	if err := mirror.requirePairAndPeer(); err != nil {
 		return nil, err
 	}
 	if !naming.ValidUUID(mirror.peer.id, naming.CanonicalUUID) || mirror.ops.peerGeneration == 0 {

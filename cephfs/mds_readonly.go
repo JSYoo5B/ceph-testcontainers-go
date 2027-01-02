@@ -215,8 +215,7 @@ func (f mdsFleet) beginMDSReadOnlyOperation(ctx context.Context) (context.Contex
 	core := f.core
 	var native fsbase.NativeIdentity
 	ctx, done, err := core.Admit(ctx, fsbase.AdmissionSpec{
-		RecheckCanceled: true,
-		Refusal:         "CephFS MDS read-only fault requires an open cluster and the original registered filesystem with its confirmed native identity",
+		Refusal: "CephFS MDS read-only fault requires an open cluster and the original registered filesystem with its confirmed native identity",
 		Check: func(context.Context) (bool, error) {
 			if !core.Registered() || !core.DescriptorIntact() || core.Native() == nil {
 				return false, nil

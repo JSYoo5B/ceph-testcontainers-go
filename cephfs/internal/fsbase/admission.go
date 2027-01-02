@@ -3,18 +3,15 @@ package fsbase
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 )
 
-// AdmissionSpec is what one begin*Operation flow keeps for itself when it
-// shares the admission lifetime: whether it rechecks cancellation after the
-// setup gate, its own ownership predicate and its own refusal text.
+// AdmissionSpec is what an operation that Admit admits keeps for itself: its
+// own ownership predicate and its own refusal text.
 type AdmissionSpec struct {
-	// RecheckCanceled makes Admit test ctx.Err() after setupMu is acquired.
-	// Subvolume and data-pool admission do; session admission does not.
-	RecheckCanceled bool
 	// Refusal is returned, as ceph.ErrInvalidRequest, when Check reports the
 	// handle invalid.
 	Refusal string
@@ -27,19 +24,21 @@ type AdmissionSpec struct {
 	Check func(ctx context.Context) (valid bool, err error)
 }
 
-// Admit owns only the lifetime shared by the begin*Operation family: the
-// canceled and nil-handle prefix, setupMu (context aware), the cluster
-// topology mutex, the startup timeout, and the release. Locks are taken in the
-// order of the package contract: setupMu, then LockTopology. The topology
-// mutex is released before Admit returns; the caller holds setupMu, through
-// the returned done, for the whole operation. This serializes admission across
-// all filesystems of the cluster, including during quiesce --await-for.
+// Admit owns only the lifetime that its callers share: the canceled and
+// nil-handle prefix, setupMu (context aware) with a second cancellation check
+// once it is held, the cluster topology mutex, the startup timeout, and the
+// release. Locks are taken in the order of the package contract: setupMu, then
+// LockTopology. The topology mutex is released before Admit returns; the caller
+// holds setupMu, through the returned done, for the whole operation. This
+// serializes admission across all filesystems of the cluster, including during
+// quiesce --await-for.
 //
 // Every operation keeps its own predicate in spec.Check. Admit has no notion
-// of a valid filesystem: the flows differ on purpose: subvolume and session
-// operations require DescriptorIntact, data-pool operations do not, and
-// MDSStatus takes no admission. Merging them would change which edits of an
-// exported field are refused.
+// of a valid filesystem, because the callers differ on purpose: AdmitOwned,
+// AdmitActive, the MDS timing and the read-only MDS fault require
+// DescriptorIntact, data-pool operations do not, and MDSStatus takes no
+// admission. Merging them would change which edits of an exported field are
+// refused.
 //
 // A nil core and a refused handle are ceph.ErrInvalidRequest. On any error the
 // returned done is a no-op and no lock is held. On success the caller must
@@ -55,11 +54,9 @@ func (c *Core) Admit(ctx context.Context, spec AdmissionSpec) (context.Context, 
 	if err := clusterutil.LockMutex(ctx, c.setupMu); err != nil {
 		return ctx, func() {}, err
 	}
-	if spec.RecheckCanceled {
-		if err := ctx.Err(); err != nil {
-			c.setupMu.Unlock()
-			return ctx, func() {}, err
-		}
+	if err := ctx.Err(); err != nil {
+		c.setupMu.Unlock()
+		return ctx, func() {}, err
 	}
 	if err := servicehook.LockTopology(ctx, cluster); err != nil {
 		c.setupMu.Unlock()
@@ -97,6 +94,10 @@ func (c *Core) WithSetupGate(ctx context.Context, read func()) error {
 	return nil
 }
 
+// ReadbackTimeout bounds the readback after a write, which outlives
+// cancellation of the caller's context.
+const ReadbackTimeout = 5 * time.Second
+
 // ActiveRefusal is the refusal of an operation that needs the active
 // filesystem this cluster created: registered to an open cluster, with an
 // unedited descriptor and a captured native identity.
@@ -111,8 +112,7 @@ const ActiveRefusal = "CephFS filesystem must be an active filesystem created by
 func (c *Core) AdmitOwned(ctx context.Context) (context.Context, int64, func(), error) {
 	var fsID int64
 	ctx, done, err := c.Admit(ctx, AdmissionSpec{
-		RecheckCanceled: true,
-		Refusal:         ActiveRefusal,
+		Refusal: ActiveRefusal,
 		Check: func(context.Context) (bool, error) {
 			if !c.Registered() || !c.DescriptorIntact() || c.Native() == nil {
 				return false, nil
@@ -133,8 +133,7 @@ func (c *Core) AdmitOwned(ctx context.Context) (context.Context, int64, func(), 
 // control container is refused too. Both refusals are ceph.ErrInvalidRequest.
 func (c *Core) AdmitActive(ctx context.Context, control bool) (context.Context, int64, func(), error) {
 	ctx, done, err := c.Admit(ctx, AdmissionSpec{
-		RecheckCanceled: true,
-		Refusal:         ActiveRefusal,
+		Refusal: ActiveRefusal,
 		Check: func(ctx context.Context) (bool, error) {
 			if !c.Registered() {
 				return false, IdentityRefusal(ActiveRefusal)

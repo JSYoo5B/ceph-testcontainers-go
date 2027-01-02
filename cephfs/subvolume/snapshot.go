@@ -119,8 +119,8 @@ func snapshotNames(ctx context.Context, v fsbase.VolumeCommands, identity *volum
 // Subvolume.CreateSnapshot can be removed or cloned through an owned descriptor.
 //
 //purpose:observation
-func (subvolume *Subvolume) Snapshots(ctx context.Context) ([]string, error) {
-	fs, err := subvolume.filesystem()
+func (volume *Subvolume) Snapshots(ctx context.Context) ([]string, error) {
+	fs, err := volume.filesystem()
 	if err != nil {
 		return nil, err
 	}
@@ -129,10 +129,10 @@ func (subvolume *Subvolume) Snapshots(ctx context.Context) ([]string, error) {
 		return nil, err
 	}
 	defer done()
-	if err := checkSnapshotSubvolume(ctx, fs, fsID, subvolume.identity); err != nil {
+	if err := checkSnapshotSubvolume(ctx, fs, fsID, volume.identity); err != nil {
 		return nil, err
 	}
-	return snapshotNames(ctx, fs.Volumes(), subvolume.identity)
+	return snapshotNames(ctx, fs.Volumes(), volume.identity)
 }
 
 // CreateSnapshot creates a fresh snapshot without modifying an existing
@@ -148,8 +148,8 @@ func (subvolume *Subvolume) Snapshots(ctx context.Context) ([]string, error) {
 // This requires Python with libcephfs and a new client session.
 //
 //purpose:construction
-func (subvolume *Subvolume) CreateSnapshot(ctx context.Context, name string) (*Snapshot, error) {
-	fs, err := subvolume.filesystem()
+func (volume *Subvolume) CreateSnapshot(ctx context.Context, name string) (*Snapshot, error) {
+	fs, err := volume.filesystem()
 	if err != nil {
 		return nil, err
 	}
@@ -161,22 +161,22 @@ func (subvolume *Subvolume) CreateSnapshot(ctx context.Context, name string) (*S
 		return nil, err
 	}
 	defer done()
-	if err := checkSnapshotSubvolume(ctx, fs, fsID, subvolume.identity); err != nil {
+	if err := checkSnapshotSubvolume(ctx, fs, fsID, volume.identity); err != nil {
 		return nil, err
 	}
-	if err := prepareSnapshotPath(ctx, fs.Volumes(), subvolume.identity.Name, subvolume.identity.Group); err != nil {
+	if err := prepareSnapshotPath(ctx, fs.Volumes(), volume.identity.Name, volume.identity.Group); err != nil {
 		return nil, err
 	}
-	names, err := snapshotNames(ctx, fs.Volumes(), subvolume.identity)
+	names, err := snapshotNames(ctx, fs.Volumes(), volume.identity)
 	if err != nil {
 		return nil, err
 	}
 	if slices.Contains(names, name) {
 		return nil, servicehook.Invalid(fmt.Errorf("subvolume snapshot %q already exists", name))
 	}
-	identity := &snapshotRecord{subvolume: subvolume.identity, name: name}
-	snapshot := &Snapshot{Name: name, SubvolumeName: subvolume.identity.Name, GroupName: subvolume.identity.Group, FilesystemName: fs.Name(), identity: identity}
-	args := fsbase.AppendGroup([]string{"fs", "subvolume", "snapshot", "create", fs.Name(), subvolume.identity.Name, name}, subvolume.identity.Group)
+	identity := &snapshotRecord{subvolume: volume.identity, name: name}
+	snapshot := &Snapshot{Name: name, SubvolumeName: volume.identity.Name, GroupName: volume.identity.Group, FilesystemName: fs.Name(), identity: identity}
+	args := fsbase.AppendGroup([]string{"fs", "subvolume", "snapshot", "create", fs.Name(), volume.identity.Name, name}, volume.identity.Group)
 	if _, err := fs.Cluster().Ceph(ctx, args...); err != nil {
 		return snapshot, err
 	}
@@ -665,10 +665,10 @@ func (clone *Clone) adoptCompleted(ctx context.Context, fs *fsbase.Core, fsID in
 	if err != nil {
 		return err
 	}
-	if info.Type != "clone" || info.State != "complete" || (identity.dataPool != "" && info.DataPool != identity.dataPool) {
+	if info.Type != "clone" || info.State != "complete" || info.DataPool != identity.dataPool {
 		return errors.New("completed subvolume clone does not match requested native type, state or pool")
 	}
-	if identity.incarnation != nil && info.Path != identity.incarnation.Path {
+	if info.Path != identity.incarnation.Path {
 		return errors.New("completed clone incarnation differs from its submission identity")
 	}
 	identity.subvolume = newSubvolume(&volumeRecord{Volume: volbase.Volume{Core: fs, FilesystemID: fsID, Name: identity.name, Group: identity.group, Path: info.Path, CreatedAt: info.CreatedAt, Ready: true}})

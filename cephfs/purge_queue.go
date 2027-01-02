@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"strconv"
 
-	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 )
 
@@ -64,12 +63,8 @@ func (fs *Filesystem) MDSPurgeQueue(ctx context.Context, rank int) (*MDSPurgeQue
 	if err != nil {
 		return nil, err
 	}
-	after, ok := activeMDSAtRank(current, rank)
-	if !ok {
-		return nil, fmt.Errorf("%w: MDS rank %d changed during purge queue read from %+v to no active daemon", ceph.ErrSampleChanged, rank, before)
-	}
-	if status.FilesystemID != current.FilesystemID || before != after {
-		return nil, fmt.Errorf("%w: MDS rank %d changed during purge queue read from %+v to %+v", ceph.ErrSampleChanged, rank, before, after)
+	if err := checkRankUnchanged("purge queue", status, before, current); err != nil {
+		return nil, err
 	}
 	sample := &MDSPurgeQueue{FilesystemID: status.FilesystemID, Daemon: before}
 	if err := sample.decode(data); err != nil {

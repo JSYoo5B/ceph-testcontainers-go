@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/mdsmap"
@@ -93,54 +94,23 @@ func (f mdsFleet) addMDSReplacement(parent context.Context, stopped *MDS, option
 		return nil, err
 	}
 	defer release()
-	i := stopped.identity
-	if previous := i.replacement; previous != nil && !previous.completed {
-		err := f.checkOwnedMDS(stopped, i)
-		if err == nil {
-			err = f.checkMDSReplacementPartial(i, previous)
-		}
-		servicehook.Unlock(c)
-		if err != nil {
-			return previous.daemon, err
-		}
-		return previous.daemon, servicehook.Invalid(errors.New("attempted MDS replacement is cleanup-only"))
-	}
-	if err := f.checkMDSReplacementOwner(stopped, i, i.replacement); err != nil {
-		servicehook.Unlock(c)
-		return nil, err
-	}
-	if previous := i.replacement; previous != nil {
-		servicehook.Unlock(c)
-		if image := previous.identity.image; options.imageOr(image) != image {
-			return previous.daemon, servicehook.Invalid(errors.New("the MDS was already replaced from another image"))
-		}
-		ready, err := f.observeMDSReplacement(ctx, stopped, previous)
-		if err != nil || !ready {
-			return previous.daemon, clusterutil.OperationError(ctx, "reattest completed MDS replacement", err)
-		}
-		return previous.daemon, nil
-	}
-	control, err := c.ControlContainer(ctx)
-	if err != nil || control == nil {
-		servicehook.Unlock(c)
-		return nil, clusterutil.OperationError(ctx, "select MDS replacement control", err)
-	}
-	if err := checkStoppedMDSCluster(ctx, f.core.Volumes(), i); err != nil {
-		servicehook.Unlock(c)
-		return nil, err
-	}
-	if missing, err := inspectStoppedMDS(ctx, i, false); err != nil || missing {
-		servicehook.Unlock(c)
-		return nil, clusterutil.OperationError(ctx, "inspect original MDS before replacement", err)
-	}
-	r := &cephFSMDSReplacement{name: f.mds.roster.nextID(f.core.Name())}
-	r.scope, _, err = f.readMDSReplacementScope(ctx, i, r)
-	if err == nil {
-		err = f.checkMDSReplacementAuth(ctx, control, r.name)
-	}
-	servicehook.Unlock(c)
+	r, err := f.prepareMDSReplacement(ctx, stopped)
 	if err != nil {
+		if r != nil {
+			return r.daemon, err
+		}
 		return nil, err
+	}
+	i := stopped.identity
+	if r.completed {
+		if image := r.identity.image; options.imageOr(image) != image {
+			return r.daemon, servicehook.Invalid(errors.New("the MDS was already replaced from another image"))
+		}
+		ready, err := f.observeMDSReplacement(ctx, stopped, r)
+		if err != nil || !ready {
+			return r.daemon, clusterutil.OperationError(ctx, "reattest completed MDS replacement", err)
+		}
+		return r.daemon, nil
 	}
 	admit := func(ctx context.Context, name string) (testcontainers.Container, error) {
 		return f.admitMDSReplacement(ctx, stopped, r, name)
@@ -160,6 +130,50 @@ func (f mdsFleet) addMDSReplacement(parent context.Context, stopped *MDS, option
 		return newDaemon, errors.New("MDS replacement service returned no confirmed owned handle")
 	}
 	return newDaemon, f.completeMDSReplacement(ctx, stopped, r)
+}
+
+// prepareMDSReplacement is the part of addMDSReplacement that holds the
+// cluster mutex: the caller took it, and it is released on every return. It
+// returns the completed receipt of an earlier request, or a new receipt with
+// the reserved name and the scope once the stopped original, the control and
+// the native state admit a replacement. An earlier request that did not
+// complete is refused, with its receipt.
+func (f mdsFleet) prepareMDSReplacement(ctx context.Context, stopped *MDS) (*cephFSMDSReplacement, error) {
+	c, i := f.core.Cluster(), stopped.identity
+	defer servicehook.Unlock(c)
+	if previous := i.replacement; previous != nil && !previous.completed {
+		if err := f.checkOwnedMDS(stopped, i); err != nil {
+			return previous, err
+		}
+		if err := f.checkMDSReplacementPartial(i, previous); err != nil {
+			return previous, err
+		}
+		return previous, servicehook.Invalid(errors.New("attempted MDS replacement is cleanup-only"))
+	}
+	if err := f.checkMDSReplacementOwner(stopped, i, i.replacement); err != nil {
+		return nil, err
+	}
+	if i.replacement != nil {
+		return i.replacement, nil
+	}
+	control, err := c.ControlContainer(ctx)
+	if err != nil || control == nil {
+		return nil, clusterutil.OperationError(ctx, "select MDS replacement control", err)
+	}
+	if err := checkStoppedMDSCluster(ctx, f.core.Volumes(), i); err != nil {
+		return nil, err
+	}
+	if missing, err := inspectStoppedMDS(ctx, i, false); err != nil || missing {
+		return nil, clusterutil.OperationError(ctx, "inspect original MDS before replacement", err)
+	}
+	r := &cephFSMDSReplacement{name: f.mds.roster.nextID(f.core.Name())}
+	if r.scope, _, err = f.readMDSReplacementScope(ctx, i, r); err != nil {
+		return nil, err
+	}
+	if err := f.checkMDSReplacementAuth(ctx, control, r.name); err != nil {
+		return nil, err
+	}
+	return r, nil
 }
 
 // admitMDSReplacement is the admission step of the replacement start. Owner
@@ -270,12 +284,18 @@ func (f mdsFleet) checkMDSReplacementOwner(stopped *MDS, i *cephFSMDSIdentity, r
 	if err := f.checkOwnedMDS(stopped, i); err != nil {
 		return err
 	}
-	if f.config.ActiveMDS != 1 || f.config.StandbyMDS != 0 || f.config.StandbyReplay || i.removalAttempted && (!i.removed || r == nil || !r.completed) {
-		return servicehook.Invalid(errors.New("MDS replacement requires one active, zero standby and original stopped ownership"))
+	if f.config.ActiveMDS != 1 || f.config.StandbyMDS != 0 || f.config.StandbyReplay {
+		return servicehook.Invalid(errors.New("MDS replacement requires one active MDS, zero standbys and no standby replay"))
+	}
+	if i.removalAttempted && !i.removed {
+		return servicehook.Invalid(errors.New("original MDS record has an unfinished removal"))
+	}
+	if i.removed && (r == nil || !r.completed) {
+		return servicehook.Invalid(errors.New("original MDS container was already removed"))
 	}
 	if r == nil {
-		if i.removed || f.mds.roster.count() != 1 || f.mds.roster.at(0) != i.descriptor {
-			return servicehook.Invalid(errors.New("MDS replacement requires the sole original member"))
+		if !f.rosterIs(i.descriptor) {
+			return servicehook.Invalid(errors.New("MDS replacement requires a roster with only the original member"))
 		}
 		return nil
 	}
@@ -285,32 +305,62 @@ func (f mdsFleet) checkMDSReplacementOwner(stopped *MDS, i *cephFSMDSIdentity, r
 	if r.daemon == nil {
 		return nil // useful nil partial retained only for cleanup-only error
 	}
-	if r.identity == nil || r.daemon.identity != r.identity || r.identity.createdByReplacement != r || r.daemon.ID != r.name || r.identity.name != r.name || r.identity.fsid != i.fsid || r.identity.native != i.native || r.identity.removed || f.checkOwnedMDS(r.daemon, r.identity) != nil {
-		return servicehook.Invalid(errors.New("original new MDS replacement ownership changed"))
+	if err := f.checkMDSReplacementHandle(i, r); err != nil {
+		return err
 	}
-	wanted := 2
-	if i.removed {
-		wanted = 1
-	}
-	if f.mds.roster.count() != wanted {
-		return servicehook.Invalid(errors.New("MDS replacement owned cohort changed"))
+	if !r.identity.consistent(f) || r.identity.fsid != i.fsid {
+		return servicehook.Invalid(errors.New("MDS replacement record has no confirmed start in the original cluster"))
 	}
 	return nil
 }
 
-// A failed receipt validates retained handles, never startup confirmation.
+// checkMDSReplacementPartial checks the retained handles of a request that did
+// not complete. It never confirms a startup. Owner held.
 func (f mdsFleet) checkMDSReplacementPartial(old *cephFSMDSIdentity, r *cephFSMDSReplacement) error {
-	if r.daemon == nil {
-		if f.mds.roster.count() != 1 || f.mds.roster.at(0) != old.descriptor {
-			return servicehook.Invalid(errors.New("cleanup-only MDS replacement cohort changed"))
-		}
-		return nil
+	if r.daemon != nil {
+		return f.checkMDSReplacementHandle(old, r)
 	}
-	i := r.identity
-	if i == nil || r.daemon.identity != i || i.createdByReplacement != r || i.descriptor != r.daemon || i.fleet.core != f.core || i.native != old.native || i.name != r.name || !i.handleUnedited(r.daemon, f) || !i.containerIntact() || servicehook.Service(f.core.Cluster(), "mds."+r.name) != i.container || f.mds.roster.count() != 2 || f.mds.roster.at(0) != old.descriptor || f.mds.roster.at(1) != r.daemon {
-		return servicehook.Invalid(errors.New("cleanup-only original MDS replacement handle changed"))
+	if !f.rosterIs(old.descriptor) {
+		return servicehook.Invalid(errors.New("MDS replacement roster changed"))
 	}
 	return nil
+}
+
+// checkMDSReplacementHandle refuses a started replacement that no longer
+// matches its receipt r, and names the part that differs: the creation
+// record, the exported handle, the container, the roster or the service
+// registry. It accepts an unconfirmed start. Owner held.
+func (f mdsFleet) checkMDSReplacementHandle(old *cephFSMDSIdentity, r *cephFSMDSReplacement) error {
+	cohort := []*MDS{old.descriptor, r.daemon}
+	if old.removed {
+		cohort = cohort[1:]
+	}
+	switch {
+	case !r.recordIntact(f, old):
+		return servicehook.Invalid(errors.New("MDS replacement record changed"))
+	case !r.identity.handleUnedited(r.daemon, f):
+		return servicehook.Invalid(errors.New("MDS replacement handle differs from its record"))
+	case !r.identity.containerIntact():
+		return servicehook.Invalid(errors.New("MDS replacement container changed"))
+	case !f.rosterIs(cohort...):
+		return servicehook.Invalid(errors.New("MDS replacement roster changed"))
+	case !f.registryHolds(r.identity):
+		return servicehook.Invalid(errors.New("MDS replacement registry entry changed"))
+	}
+	return nil
+}
+
+// recordIntact reports whether the creation record of r's daemon still
+// belongs to r, to f and to the filesystem identity of the stopped MDS old.
+func (r *cephFSMDSReplacement) recordIntact(f mdsFleet, old *cephFSMDSIdentity) bool {
+	i := r.identity
+	return i != nil && r.daemon.identity == i && i.descriptor == r.daemon && i.createdByReplacement == r && i.name == r.name && i.fleet.core == f.core && i.native == old.native
+}
+
+// rosterIs reports whether the roster holds exactly want, in this order.
+// Owner held.
+func (f mdsFleet) rosterIs(want ...*MDS) bool {
+	return slices.Equal(f.mds.roster.members(), want)
 }
 
 func (f mdsFleet) checkMDSReplacementAuth(ctx context.Context, control testcontainers.Container, name string) error {

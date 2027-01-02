@@ -44,8 +44,8 @@ func syncJSON(data []byte) (map[string]any, error) {
 
 func syncJSONClone(value map[string]any) map[string]any {
 	data, _ := json.Marshal(value)
-	copy, _ := syncJSON(data)
-	return copy
+	clone, _ := syncJSON(data)
+	return clone
 }
 
 func syncStrings(values []string) []any {
@@ -85,8 +85,8 @@ func syncNativeGroup(policy map[string]any, id string) map[string]any {
 }
 
 func syncPolicyReplace(policy map[string]any, id string, group map[string]any) map[string]any {
-	copy := syncJSONClone(policy)
-	groups, _ := copy["groups"].([]any)
+	clone := syncJSONClone(policy)
+	groups, _ := clone["groups"].([]any)
 	groups = slices.DeleteFunc(groups, func(v any) bool { g, _ := v.(map[string]any); return g["id"] == id })
 	if group != nil {
 		groups = append(groups, syncJSONClone(group))
@@ -96,8 +96,8 @@ func syncPolicyReplace(policy map[string]any, id string, group map[string]any) m
 		right, _ := b.(map[string]any)
 		return strings.Compare(fmt.Sprint(left["id"]), fmt.Sprint(right["id"]))
 	})
-	copy["groups"] = groups
-	return copy
+	clone["groups"] = groups
+	return clone
 }
 
 func syncGroupEmpty(g map[string]any) bool {
@@ -111,10 +111,10 @@ func syncNativePipe(g map[string]any, id string) map[string]any {
 }
 
 func syncGroupWithoutPipe(g map[string]any, id string) map[string]any {
-	copy := syncJSONClone(g)
-	pipes, _ := copy["pipes"].([]any)
-	copy["pipes"] = slices.DeleteFunc(pipes, func(v any) bool { p, _ := v.(map[string]any); return p["id"] == id })
-	return copy
+	clone := syncJSONClone(g)
+	pipes, _ := clone["pipes"].([]any)
+	clone["pipes"] = slices.DeleteFunc(pipes, func(v any) bool { p, _ := v.(map[string]any); return p["id"] == id })
+	return clone
 }
 
 func syncFlowPresent(g map[string]any, key string, flow map[string]any) bool {
@@ -136,8 +136,8 @@ func syncFlowMatches(g map[string]any, key string, flow map[string]any) bool {
 }
 
 func syncGroupWithoutFlow(g map[string]any, key string, flow map[string]any) map[string]any {
-	copy := syncJSONClone(g)
-	data, _ := copy["data_flow"].(map[string]any)
+	clone := syncJSONClone(g)
+	data, _ := clone["data_flow"].(map[string]any)
 	flows, _ := data[key].([]any)
 	flows = slices.DeleteFunc(flows, func(v any) bool {
 		f, _ := v.(map[string]any)
@@ -151,7 +151,7 @@ func syncGroupWithoutFlow(g map[string]any, key string, flow map[string]any) map
 	} else {
 		data[key] = flows
 	}
-	return copy
+	return clone
 }
 
 // syncPeriodGroups returns the period's zonegroup documents. They are

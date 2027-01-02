@@ -8,9 +8,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 )
 
 // Snapshot identifies a source snapshot reported by the native
@@ -99,7 +97,7 @@ func (mirror *Container) directoryStatus(ctx context.Context, directory string, 
 			return result, err
 		}
 	}
-	if err := mirror.requireObservedIdentities(); err != nil {
+	if err := mirror.requirePairAndPeer(); err != nil {
 		return result, err
 	}
 	if !mirror.directories.owns(directory) {
@@ -152,15 +150,6 @@ func (mirror *Container) directoryStatus(ctx context.Context, directory string, 
 		return result, &cephFSObservationPartialError{problems: observationErrors}
 	}
 	return result, nil
-}
-
-// requireObservedIdentities refuses an observation before the fixture has
-// recorded both filesystems and one settled peer. Container.mu is held.
-func (mirror *Container) requireObservedIdentities() error {
-	if mirror.pair.source == nil || mirror.pair.destination == nil || mirror.peer.pendingImport != nil || mirror.peer.id == "" || mirror.pair.sourceFilesystemID <= 0 || mirror.pair.destinationFilesystemID <= 0 || !mirror.pair.identityConfirmed || mirror.pair.sourceMetadataPoolID < 0 || mirror.pair.destinationMetadataPoolID < 0 {
-		return cephFSObserveGuard("CephFS mirror filesystem and peer identities are not confirmed")
-	}
-	return nil
 }
 
 type cephFSDirectorySession struct {
@@ -408,53 +397,8 @@ func waitCephFSObservedDirectory(ctx context.Context, interval time.Duration, ob
 	}
 }
 
-type cephFSObservationError struct {
-	message   string
-	cause     error
-	permanent bool
-}
-
-var errCephFSObservationGuard = multicluster.ErrMirrorGuard
-
-// Only problems from non-selected owned members can become a successful
-// per-directory wait. Identity/schema/deadline and selected peer errors never
-// use this type. DaemonProblems remains in the successful result.
-type cephFSObservationPartialError struct{ problems []error }
-
-func (e *cephFSObservationPartialError) Error() string {
-	return "some owned CephFS mirror members are unavailable"
-}
-
-func (e *cephFSObservationPartialError) Unwrap() []error { return e.problems }
-
-func (e *cephFSObservationError) Error() string { return e.message }
-func (e *cephFSObservationError) Unwrap() error { return e.cause }
-
-func (e *cephFSObservationError) Is(target error) bool {
-	return e.permanent && target == errCephFSObservationGuard
-}
-
-func cephFSObserveGuard(message string) error {
-	return &cephFSObservationError{message: message, permanent: true}
-}
-
-// cephFSRefusal refuses a request that the fixture can never serve: a nil
-// or terminated mirror, a terminated cluster or a foreign member. It matches
-// ceph.ErrInvalidRequest, and it is a permanent guard, so a wait or a watch
-// ends on it at once.
-func cephFSRefusal(message string) error {
-	return &cephFSObservationError{message: message, cause: servicehook.Invalid(errors.New(message)), permanent: true}
-}
-
-// errCephFSMirrorTerminated refuses every request to a terminated mirror.
-func errCephFSMirrorTerminated() error { return cephFSRefusal("CephFS mirror has been terminated") }
-
-func cephFSObserveQuery(operation string, cause error) error {
-	return &cephFSObservationError{message: operation + " failed", cause: cause}
-}
-
 func (mirror *Container) checkCephFSObservedIdentities(ctx context.Context) error {
-	if err := mirror.checkCephFSOriginalFilesystemIdentities(ctx, "read CephFS filesystem identity", "CephFS original filesystem or metadata pool identity differs"); err != nil {
+	if _, _, err := mirror.pair.checkFilesystems(ctx, "read CephFS filesystem identity", "CephFS original filesystem or metadata pool identity differs"); err != nil {
 		return err
 	}
 	peers, err := readPeerList(ctx, mirror.pair, "read CephFS mirror peer policy")
@@ -486,13 +430,20 @@ func decodeCephFSObservedReplay(data []byte, directory string) (cephFSObservedRe
 	if !present {
 		return result, false, nil
 	}
+	result, err := decodeCephFSReplayEntry(entry)
+	return result, err == nil, err
+}
+
+// decodeCephFSReplayEntry decodes one directory's replay state and counters.
+func decodeCephFSReplayEntry(entry json.RawMessage) (cephFSObservedReplay, error) {
+	var result cephFSObservedReplay
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(entry, &fields) != nil || fields == nil {
-		return result, false, cephFSObserveGuard("decode CephFS directory peer replay entry")
+		return result, cephFSObserveGuard("decode CephFS directory peer replay entry")
 	}
 	for _, key := range []string{"current_syncing_snap", "current_sycning_snap", "last_synced_snap"} {
 		if value, present := fields[key]; present && string(value) == "null" {
-			return result, false, cephFSObserveGuard("decode CephFS mirror source snapshot identity")
+			return result, cephFSObserveGuard("decode CephFS mirror source snapshot identity")
 		}
 	}
 	type snapshot struct {
@@ -512,21 +463,21 @@ func decodeCephFSObservedReplay(data []byte, directory string) (cephFSObservedRe
 		Renamed           *uint64   `json:"snaps_renamed"`
 	}
 	if json.Unmarshal(entry, &native) != nil || native.State == nil || !slices.Contains([]string{"idle", "syncing", "failed"}, *native.State) || native.Synced == nil || native.Deleted == nil || native.Renamed == nil {
-		return result, false, cephFSObserveGuard("decode CephFS directory peer replay state/counters")
+		return result, cephFSObserveGuard("decode CephFS directory peer replay state/counters")
 	}
 	if native.Current == nil {
 		native.Current = native.CurrentMisspelled
 	}
 	for _, value := range []*snapshot{native.Current, native.Last} {
 		if value != nil && (value.ID == nil || value.Name == nil || *value.ID == 0 || *value.ID > cephFSObservationMaxSnapshotID || *value.Name == "") {
-			return result, false, cephFSObserveGuard("decode CephFS mirror source snapshot identity")
+			return result, cephFSObserveGuard("decode CephFS mirror source snapshot identity")
 		}
 	}
 	if *native.State == "syncing" && native.Current == nil {
-		return result, false, cephFSObserveGuard("CephFS syncing directory has no current source snapshot")
+		return result, cephFSObserveGuard("CephFS syncing directory has no current source snapshot")
 	}
 	if *native.State == "idle" && native.Current != nil {
-		return result, false, cephFSObserveGuard("CephFS idle directory reports a current syncing snapshot")
+		return result, cephFSObserveGuard("CephFS idle directory reports a current syncing snapshot")
 	}
 	result.State, result.FailureReason = *native.State, native.FailureReason
 	result.Synced, result.Deleted, result.Renamed = *native.Synced, *native.Deleted, *native.Renamed
@@ -536,48 +487,5 @@ func decodeCephFSObservedReplay(data []byte, directory string) (cephFSObservedRe
 	if native.Last != nil {
 		result.Last = &Snapshot{ID: *native.Last.ID, Name: *native.Last.Name}
 	}
-	return result, true, nil
+	return result, nil
 }
-
-// checkCephFSOriginalFilesystemIdentities reads the source and then the
-// destination filesystem and requires the recorded filesystem ID and metadata
-// pool ID of each. A failed read is a transient query error named by
-// readOperation and wraps the cause. A missing, null, mistyped or different
-// identity is a permanent guard error with the exact mismatch text, and a
-// different one is ceph.ErrInvalidRequest too. Callers
-// own both texts so each caller's diagnostics stay its own; the source is
-// always checked first and a failure stops before the destination is read.
-func (mirror *Container) checkCephFSOriginalFilesystemIdentities(ctx context.Context, readOperation, mismatch string) error {
-	if !mirror.originalDirectoryFilesystemNames() {
-		return cephFSRefusal(mismatch)
-	}
-	for _, site := range []struct {
-		cluster *ceph.Container
-		name    string
-		id      int
-		poolID  int64
-	}{
-		{mirror.pair.source, mirror.pair.sourceFilesystem, mirror.pair.sourceFilesystemID, mirror.pair.sourceMetadataPoolID},
-		{mirror.pair.destination, mirror.pair.destinationFilesystem, mirror.pair.destinationFilesystemID, mirror.pair.destinationMetadataPoolID},
-	} {
-		identity, err := readFilesystemIdentity(ctx, site.cluster, site.name, readOperation)
-		if err != nil && !errors.Is(err, errCephFSObservationGuard) {
-			return err
-		}
-		if err != nil {
-			return cephFSObserveGuard(mismatch)
-		}
-		if identity.id != site.id || identity.metadataPool != site.poolID {
-			return cephFSRefusal(mismatch)
-		}
-	}
-	return nil
-}
-
-// IsObservationGuard reports whether err contains a permanent RBD or CephFS
-// mirror observation failure, including one joined with a query failure.
-// Stop polling on a guard. A query failure alone is retryable while the
-// context permits. Check cancellation and unrelated errors separately.
-//
-//purpose:observation
-func IsObservationGuard(err error) bool { return errors.Is(err, multicluster.ErrMirrorGuard) }

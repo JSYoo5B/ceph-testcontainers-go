@@ -2,11 +2,13 @@ package mirror
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
 	"testing"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
@@ -142,6 +144,71 @@ func TestCephFSMirrorMetadataIdentityRequiresConfirmedFields(t *testing.T) {
 			}
 			if err == nil || source.adds != 0 || source.removals != 0 {
 				t.Fatal("unconfirmed identity dispatched a mutation", err)
+			}
+		})
+	}
+}
+
+// A pair that lacks one value is refused by every operation that selects a
+// native filesystem through it, before any native command.
+func TestCephFSMirrorIncompletePairIsRefusedBeforeNativeCommands(t *testing.T) {
+	for name, clear := range map[string]func(*cephFSMirrorPair){
+		"confirmation":              func(p *cephFSMirrorPair) { p.identityConfirmed = false },
+		"source cluster":            func(p *cephFSMirrorPair) { p.source = nil },
+		"destination cluster":       func(p *cephFSMirrorPair) { p.destination = nil },
+		"source filesystem":         func(p *cephFSMirrorPair) { p.sourceFilesystem = "" },
+		"destination filesystem":    func(p *cephFSMirrorPair) { p.destinationFilesystem = "" },
+		"source filesystem ID":      func(p *cephFSMirrorPair) { p.sourceFilesystemID = 0 },
+		"destination filesystem ID": func(p *cephFSMirrorPair) { p.destinationFilesystemID = 0 },
+		"metadata pool":             func(p *cephFSMirrorPair) { p.metadataPool = "" },
+		"source pool ID":            func(p *cephFSMirrorPair) { p.sourceMetadataPoolID = -1 },
+		"destination pool ID":       func(p *cephFSMirrorPair) { p.destinationMetadataPoolID = -1 },
+		"source client":             func(p *cephFSMirrorPair) { p.sourceClient = "" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			for operation, run := range map[string]func(*Container) error{
+				"RefreshMonitorConfig": func(m *Container) error {
+					return m.refreshMonitorConfig(t.Context(), func(context.Context, testcontainers.Container) error { return nil })
+				},
+				"RebootstrapPeer": func(m *Container) error { _, err := m.RebootstrapPeer(t.Context()); return err },
+				"PeerIDs":         func(m *Container) error { _, err := m.PeerIDs(t.Context()); return err },
+				"AddDirectory":    func(m *Container) error { return m.AddDirectory(t.Context(), "/added") },
+				"DirectoryStatus": func(m *Container) error { _, err := m.DirectoryStatus(t.Context(), "/owned"); return err },
+				"BeginDirectoryRemoval": func(m *Container) error {
+					_, err := m.beginDirectoryRemoval(t.Context(), "/owned", peerRemovalClusterReader)
+					return err
+				},
+			} {
+				m, source, destination := newCephFSRefreshFixture()
+				if !m.pair.confirmed() {
+					t.Fatal("the fixture pair is incomplete")
+				}
+				clear(&m.pair)
+				if err := run(m); !IsObservationGuard(err) || !errors.Is(err, ceph.ErrInvalidRequest) || len(source.calls) != 0 || len(destination.calls) != 0 {
+					t.Errorf("%s: %v, commands %q %q", operation, err, source.calls, destination.calls)
+				}
+			}
+		})
+	}
+}
+
+// A receipt's policy check tells a report that does not decode, whose cause it
+// keeps, from a complete report of another filesystem.
+func TestCephFSOriginalScopePolicyKeepsTheDecodeCause(t *testing.T) {
+	const mismatch = "CephFS original filesystem or metadata pool differs"
+	for name, test := range map[string]struct {
+		filesystem, want string
+		refused          bool
+	}{
+		"malformed": {`{"id":1,"mdsmap":{}}`, mismatch + ": decode CephFS filesystem identity", false},
+		"another":   {`{"id":3,"mdsmap":{"metadata_pool":7}}`, mismatch, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, scope := captureOriginalScopeFixture(t)
+			source, _ := captureMetadataFixture(m, 7)
+			source.filesystem = test.filesystem
+			if _, _, err := scope.policy(t.Context()); !IsObservationGuard(err) || err.Error() != test.want || errors.Is(err, ceph.ErrInvalidRequest) != test.refused {
+				t.Fatalf("policy = %v, want %q, refused %t", err, test.want, test.refused)
 			}
 		})
 	}

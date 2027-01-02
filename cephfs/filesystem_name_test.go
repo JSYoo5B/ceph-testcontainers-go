@@ -95,10 +95,11 @@ func TestScheduleNameReadDoesNotRaceWithConfigReplacement(t *testing.T) {
 // volbase.Begin and session's begin are the only callers of DescriptorIntact
 // in the feature packages.
 func TestFilesystemIdentityIsReadOnlyFromImmutableName(t *testing.T) {
-	// OverrideTiming, beginMaxFileSizeOperation and beginMDSReadOnlyOperation
-	// read the descriptor only through DescriptorIntact to refuse an edited handle before any write.
+	// OverrideTiming and beginMDSReadOnlyOperation read the descriptor only
+	// through DescriptorIntact, and the MDS fleet only through nameIntact and
+	// descriptorIntact, to refuse an edited handle before any write.
 	// Native targets still use immutable owned identities.
-	allowedExported := []string{"OverrideTiming", "beginMDSReadOnlyOperation", "descriptorIntact", "scaleColdMDS"}
+	allowedExported := []string{"OverrideTiming", "beginMDSReadOnlyOperation", "nameIntact"}
 	fset := token.NewFileSet()
 	files, err := filepath.Glob("*.go")
 	if err != nil {

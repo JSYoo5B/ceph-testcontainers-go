@@ -140,7 +140,7 @@ func writeRefusal(ctx context.Context, record *fsbase.OverrideRecord, v fsbase.V
 	if err := record.Write(ctx, v, "fs", "set", v.Name(), "refuse_client_session", fmt.Sprint(refuse)); err != nil {
 		return fmt.Errorf("set CephFS %q refuse_client_session: %w", v.Name(), err)
 	}
-	readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), readbackTimeout)
+	readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), fsbase.ReadbackTimeout)
 	defer cancel()
 	stored, err := readRefusal(readCtx, v, fsID)
 	if err != nil {

@@ -62,8 +62,7 @@ func (fs *Filesystem) OverrideTiming(ctx context.Context, profile TimingProfile)
 	core := fs.base()
 	var daemons []*MDS
 	ctx, done, err := core.Admit(ctx, fsbase.AdmissionSpec{
-		RecheckCanceled: true,
-		Refusal:         "CephFS timing requires the original registered filesystem and confirmed native identity",
+		Refusal: "CephFS timing requires the original registered filesystem and confirmed native identity",
 		Check: func(context.Context) (bool, error) {
 			if !core.Registered() || !core.DescriptorIntact() || core.Native() == nil {
 				return false, nil

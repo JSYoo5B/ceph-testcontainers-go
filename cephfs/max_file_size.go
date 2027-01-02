@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
-	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/cephfs/internal/fsbase"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
@@ -128,7 +127,7 @@ func writeMaxFileSize(ctx context.Context, record *fsbase.OverrideRecord, v fsba
 			return fmt.Errorf("set CephFS %q max_file_size: %w", v.Name(), err)
 		}
 	}
-	readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), fsbase.ReadbackTimeout)
 	defer cancel()
 	stored, err := readMaxFileSize(readCtx, v, fsID)
 	if err != nil {
