@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"slices"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -197,16 +196,16 @@ func runMirrorInitialCephFS(t *testing.T, host bool) {
 		}
 	}
 	const seed, added, script, site = "/daemon-a", "/zero-added", "/tmp/cephfs-zero-initial-probe.py", "zero-initial-target"
-	probe := strings.Replace(harness.CephFSOriginalProcessProbeScript, "assert directory == '/daemon-a'", "assert directory in ('/daemon-a', '/zero-added')", 1)
+	accepted := []string{seed, added}
 	for _, client := range []testcontainers.Container{sourceClient, destinationClient} {
-		if err := client.CopyToContainer(ctx, []byte(probe), script, 0o600); err != nil {
+		if err := client.CopyToContainer(ctx, []byte(harness.CephFSOriginalProcessProbeScript), script, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	checkpoint := func(directory, name string) cephfsmirror.Snapshot {
 		t.Helper()
-		harness.MultiClusterExecOutput(t, ctx, sourceClient, "python3", script, sourceFS.FilesystemName, "checkpoint", directory, name)
-		return harness.CephFSReadSourceSnapshot(t, ctx, sourceClient, sourceFS.FilesystemName, script, directory, name)
+		harness.MultiClusterExecOutput(t, ctx, sourceClient, append([]string{"python3", script, sourceFS.FilesystemName, "checkpoint", directory, name}, accepted...)...)
+		return harness.CephFSReadSourceSnapshot(t, ctx, sourceClient, sourceFS.FilesystemName, script, directory, name, accepted...)
 	}
 	seedBacklog := checkpoint(seed, "seed-policy-only-backlog")
 	expected := harness.CephFSObservedFilesystemIdentity(t, ctx, sourceFS, destinationFS)
@@ -273,7 +272,7 @@ func runMirrorInitialCephFS(t *testing.T, host bool) {
 		t.Logf("MIRROR_INITIAL_ZERO kind=%s engine=%s new_cli_containers=%d owned_daemons=0 ids=%v", kind, oracle.Engine, len(ids), ids)
 	}
 	checkClients("cephfs-seed", seedIDs)
-	harness.CephFSAssertOriginalProcessSnapshotAbsent(t, ctx, destinationClient, destinationFS.FilesystemName, script, seed, seedBacklog.Name, "zero-initial-seed", 5*time.Second)
+	harness.CephFSAssertOriginalProcessSnapshotAbsent(t, ctx, destinationClient, destinationFS.FilesystemName, script, seed, seedBacklog.Name, "zero-initial-seed", 5*time.Second, accepted...)
 	addedBacklog := checkpoint(added, "typed-policy-only-backlog")
 	addition, err := mirror.BeginDirectoryAddition(ctx, added)
 	if addition == nil {
@@ -287,7 +286,7 @@ func runMirrorInitialCephFS(t *testing.T, host bool) {
 	}
 	harness.CephFSDirectoryAdditionWaitScope(t, ctx, policy, []string{seed, added})
 	checkClients("cephfs-typed-addition", oracle.PolicyOnlyCLIIDs(t, ctx))
-	harness.CephFSAssertOriginalProcessSnapshotAbsent(t, ctx, destinationClient, destinationFS.FilesystemName, script, added, addedBacklog.Name, "zero-initial-added", 5*time.Second)
+	harness.CephFSAssertOriginalProcessSnapshotAbsent(t, ctx, destinationClient, destinationFS.FilesystemName, script, added, addedBacklog.Name, "zero-initial-added", 5*time.Second, accepted...)
 	zeroCtx, zeroCancel := context.WithTimeout(ctx, 2*time.Second)
 	zero, err := mirror.WaitSnapshotSynced(zeroCtx, added, addedBacklog)
 	zeroCancel()
@@ -301,15 +300,15 @@ func runMirrorInitialCephFS(t *testing.T, host bool) {
 	}
 	verify := func(directory string, snapshot cephfsmirror.Snapshot, stage string) {
 		t.Helper()
-		harness.CephFSWaitObservedSnapshot(t, ctx, mirror, sourceClient, script, expected, directory, snapshot)
+		harness.CephFSWaitObservedSnapshot(t, ctx, mirror, sourceClient, script, expected, directory, snapshot, accepted...)
 		for _, role := range []string{"source", "destination"} {
 			client, fs := sourceClient, sourceFS.FilesystemName
 			if role == "destination" {
 				client, fs = destinationClient, destinationFS.FilesystemName
 			}
-			harness.CephFSWaitOriginalProcessBytes(t, ctx, client, fs, script, directory, snapshot.Name, role, stage)
+			harness.CephFSWaitOriginalProcessBytes(t, ctx, client, fs, script, directory, snapshot.Name, role, stage, accepted...)
 		}
-		if current := harness.CephFSReadSourceSnapshot(t, ctx, sourceClient, sourceFS.FilesystemName, script, directory, snapshot.Name); current != snapshot {
+		if current := harness.CephFSReadSourceSnapshot(t, ctx, sourceClient, sourceFS.FilesystemName, script, directory, snapshot.Name, accepted...); current != snapshot {
 			t.Fatal("original independent source snapshot changed")
 		}
 	}

@@ -486,8 +486,7 @@ func stoppedMDSBytes(t *testing.T, ctx context.Context, client testcontainers.Co
 	if err != nil || id == uuid.Nil || id.String() != nonce {
 		t.Fatal("native nonce path is not canonical")
 	}
-	script := strings.ReplaceAll(coldMDSBytesScript, "/nonce", "/stopped-"+nonce)
-	data := harness.TopologyExecOutput(t, ctx, client, "python3", "-c", script, fsid, fs.FilesystemName, nonce, phase, pool)
+	data := harness.TopologyExecOutput(t, ctx, client, "python3", "-c", coldMDSBytesScript, fsid, fs.FilesystemName, "/stopped-"+nonce, nonce, phase, pool)
 	var result struct {
 		FSID       string `json:"fsid"`
 		Filesystem string `json:"filesystem"`

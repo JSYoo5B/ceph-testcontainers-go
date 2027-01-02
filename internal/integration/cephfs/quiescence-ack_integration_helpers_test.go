@@ -221,7 +221,7 @@ func testCephFSOriginalProcessQuiescenceRecovery(t *testing.T, host bool, kind s
 	if owners[directory] != newSession.Gid || newSession.Gid == baseline.InstanceID {
 		t.Fatal("recovery did not acquire a fresh native watcher/assignment")
 	}
-	backlogStatus := harness.CephFSWaitObservedSnapshot(t, ctx, mirror, sourceClient, script, expected, directory, backlog)
+	backlogStatus := harness.CephFSWaitObservedSnapshot(t, ctx, mirror, sourceClient, script, expected, directory, backlog, directory)
 	if backlogStatus.DaemonName != newDaemon.DaemonName || backlogStatus.InstanceID != newSession.Gid {
 		t.Fatal("recovery backlog public checkpoint did not belong to new daemon")
 	}
@@ -231,7 +231,7 @@ func testCephFSOriginalProcessQuiescenceRecovery(t *testing.T, host bool, kind s
 		if stage == "recovered-new" {
 			snapshot = checkpoint("after-explicit-process-recovery")
 			fresh = snapshot
-			status := harness.CephFSWaitObservedSnapshot(t, ctx, mirror, sourceClient, script, expected, directory, snapshot)
+			status := harness.CephFSWaitObservedSnapshot(t, ctx, mirror, sourceClient, script, expected, directory, snapshot, directory)
 			if status.DaemonName != newDaemon.DaemonName || status.InstanceID != newSession.Gid {
 				t.Fatal("fresh recovery checkpoint changed replacement owner")
 			}
@@ -244,9 +244,9 @@ func testCephFSOriginalProcessQuiescenceRecovery(t *testing.T, host bool, kind s
 			if role == "destination" {
 				client, filesystem = destinationClient, destinationFS.FilesystemName
 			}
-			harness.CephFSWaitOriginalProcessBytes(t, ctx, client, filesystem, script, directory, snapshot.Name, role, stage)
+			harness.CephFSWaitOriginalProcessBytes(t, ctx, client, filesystem, script, directory, snapshot.Name, role, stage, directory)
 		}
-		if current := harness.CephFSReadSourceSnapshot(t, ctx, sourceClient, sourceFS.FilesystemName, script, directory, snapshot.Name); current != snapshot {
+		if current := harness.CephFSReadSourceSnapshot(t, ctx, sourceClient, sourceFS.FilesystemName, script, directory, snapshot.Name, directory); current != snapshot {
 			t.Fatal("recovery source checkpoint identity changed", current, snapshot)
 		}
 	}
