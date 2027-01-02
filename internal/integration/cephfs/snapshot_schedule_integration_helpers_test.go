@@ -58,16 +58,7 @@ func enableSnapSchedule(t *testing.T, ctx context.Context, cluster *ceph.Contain
 		t.Fatal("enable snap_schedule: ", err)
 	}
 	// SetMGRModule waited for the MGR, not for the module's commands.
-	var last error
-	if _, err := harness.Observe(ctx, 2*time.Minute, 30*time.Second, time.Second, func(probe context.Context) (struct{}, bool, error) {
-		_, err := cluster.Ceph(probe, "fs", "snap-schedule", "list", "/", "--fs", fs.FilesystemName, "--format", "json")
-		if err != nil {
-			last = err
-		}
-		return struct{}{}, err == nil, nil
-	}); err != nil {
-		t.Fatalf("snap_schedule did not answer: %v; last command failure: %v", err, last)
-	}
+	harness.WaitSnapSchedule(t, ctx, cluster, fs.FilesystemName)
 	return true
 }
 
