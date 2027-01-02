@@ -8,7 +8,7 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 )
 
-// rgwHooks gives rgw/multisite, through internal/rgwhook, the host port
+// rgwHooks gives rgw/multisite, through rgw/internal/rgwhook, the host port
 // reservation that is not public API. It needs the gateway start of this
 // package, so it cannot live in rgw/internal/gwbase.
 type rgwHooks struct{}

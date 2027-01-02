@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
@@ -327,39 +328,41 @@ func (h *heldSources) RedactSecrets(ctx context.Context, data []byte, _ ...strin
 // query incomplete: the inventory and the queries wait no longer than the
 // budget, and so does the redaction of their errors.
 func TestAuthCollectionWithinItsBudget(t *testing.T) {
-	retained := modeledRetainedBundle(t)
-	for name, failFast := range map[string]bool{"held queries": false, "held redaction": true} {
-		sources := &heldSources{gate: make(chan struct{}), failFast: failFast}
-		returned := make(chan authFirstFailureBundle, 1)
-		started := time.Now()
-		go func() {
-			returned <- collectAuthFirstFailureBundle(t.Context(), sources, nil, retained.Provenance, retained.Images, retained.Expected,
-				retained.Rejection, retained.Held, retained.Tickets, 20*time.Millisecond, 20*time.Millisecond, 4096)
-		}()
-		var bundle authFirstFailureBundle
-		select {
-		case bundle = <-returned:
-		case <-time.After(3 * time.Second):
+	synctest.Test(t, func(t *testing.T) {
+		retained := modeledRetainedBundle(t)
+		for name, failFast := range map[string]bool{"held queries": false, "held redaction": true} {
+			sources := &heldSources{gate: make(chan struct{}), failFast: failFast}
+			returned := make(chan authFirstFailureBundle, 1)
+			started := time.Now()
+			go func() {
+				returned <- collectAuthFirstFailureBundle(t.Context(), sources, nil, retained.Provenance, retained.Images, retained.Expected,
+					retained.Rejection, retained.Held, retained.Tickets, 20*time.Millisecond, 20*time.Millisecond, 4096)
+			}()
+			var bundle authFirstFailureBundle
+			select {
+			case bundle = <-returned:
+			case <-time.After(3 * time.Second):
+				close(sources.gate)
+				<-returned
+				t.Fatalf("%s: the collection waited for the teardown", name)
+			}
+			took := time.Since(started)
 			close(sources.gate)
-			<-returned
-			t.Fatalf("%s: the collection waited for the teardown", name)
-		}
-		took := time.Since(started)
-		close(sources.gate)
-		sources.mu.Lock()
-		active := sources.active
-		sources.mu.Unlock()
-		verdict := classifyAuthBundle(bundle)
-		if took > time.Second || active != 0 || verdict.Complete || bundle.CollectionComplete || verdict.Result != -13 ||
-			bundle.Rejection.Target != retained.Rejection.Target || len(bundle.Queries) == 0 {
-			t.Fatalf("%s: took %s, %d calls still waiting, verdict %+v", name, took, active, verdict)
-		}
-		for _, query := range bundle.Queries {
-			if query.Status == authQueryComplete || query.Error != authTextWithheld || query.Finished.Before(query.Started) {
-				t.Fatalf("%s: query %+v", name, query)
+			sources.mu.Lock()
+			active := sources.active
+			sources.mu.Unlock()
+			verdict := classifyAuthBundle(bundle)
+			if took > time.Second || active != 0 || verdict.Complete || bundle.CollectionComplete || verdict.Result != -13 ||
+				bundle.Rejection.Target != retained.Rejection.Target || len(bundle.Queries) == 0 {
+				t.Fatalf("%s: took %s, %d calls still waiting, verdict %+v", name, took, active, verdict)
+			}
+			for _, query := range bundle.Queries {
+				if query.Status == authQueryComplete || query.Error != authTextWithheld || query.Finished.Before(query.Started) {
+					t.Fatalf("%s: query %+v", name, query)
+				}
 			}
 		}
-	}
+	})
 }
 
 func TestIncompleteSessionProducerBoundaries(t *testing.T) {

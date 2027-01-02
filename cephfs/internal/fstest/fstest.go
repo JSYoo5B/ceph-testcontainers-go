@@ -119,6 +119,11 @@ func NewFilesystem() *Filesystem {
 	return f
 }
 
+// heldGateLimit ends a check whose operation ignores the deadline of its
+// caller. It stays below the startup timeout of the fixtures, one second or
+// more: an operation that ends at that timeout reports the same error.
+const heldGateLimit = 500 * time.Millisecond
+
 // AssertSnapshotReadLockQueued holds mutex as a writer and checks that
 // operation waits for it, returns the caller's deadline and leaves the gate to
 // the writer.
@@ -138,7 +143,7 @@ func AssertSnapshotReadLockQueued(t testing.TB, mutex *sync.RWMutex, operation f
 		if !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("queued snapshot lost caller deadline: %v", err)
 		}
-	case <-time.After(500 * time.Millisecond):
+	case <-time.After(heldGateLimit):
 		release()
 		select {
 		case _ = <-done:
@@ -305,7 +310,7 @@ func AssertWaitHeldGate(t testing.TB, lock, unlock func(), tryLock func() bool, 
 		if err == nil || !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("held admission lost deadline: %v", err)
 		}
-	case <-time.After(200 * time.Millisecond):
+	case <-time.After(heldGateLimit):
 		cancel()
 		releaseGate()
 		join()

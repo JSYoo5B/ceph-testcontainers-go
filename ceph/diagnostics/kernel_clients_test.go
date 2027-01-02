@@ -426,35 +426,37 @@ func TestCollectKernelClientsKeepsPartialServerObservations(t *testing.T) {
 }
 
 func TestCollectKernelClientsBoundsTimeAndCancellation(t *testing.T) {
-	fake := presentEngine()
-	fake.block = true
-	report, err := collectWith(t, fake, liveTargets(), KernelClientConfig{OperationTimeout: time.Second, InspectionImage: "example.invalid/client"})
-	if err == nil || report == nil || report.Complete {
-		t.Fatalf("a blocked observation: %v", err)
-	}
-	for _, target := range report.Targets {
-		if o := observation(t, target, kernelSourceRecord); o.Status != KernelFailed || !strings.Contains(o.Error, "deadline") {
-			t.Fatalf("record observation = %+v", o)
+	synctest.Test(t, func(t *testing.T) {
+		fake := presentEngine()
+		fake.block = true
+		report, err := collectWith(t, fake, liveTargets(), KernelClientConfig{OperationTimeout: time.Second, InspectionImage: "example.invalid/client"})
+		if err == nil || report == nil || report.Complete {
+			t.Fatalf("a blocked observation: %v", err)
 		}
-		if target.State != KernelClientUnknown {
-			t.Fatalf("a timed-out read concludes nothing: %+v", target)
+		for _, target := range report.Targets {
+			if o := observation(t, target, kernelSourceRecord); o.Status != KernelFailed || !strings.Contains(o.Error, "deadline") {
+				t.Fatalf("record observation = %+v", o)
+			}
+			if target.State != KernelClientUnknown {
+				t.Fatalf("a timed-out read concludes nothing: %+v", target)
+			}
 		}
-	}
-	// A cancelled caller still gets the report with every gap.
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	config, _ := normalizeKernelClientConfig(KernelClientConfig{}, 2)
-	report, err = collectKernelClients(ctx, config, liveTargets(), presentEngine())
-	if !errors.Is(err, context.Canceled) || len(report.Targets) != 2 || report.Targets[0].Observations[0].Status != KernelFailed {
-		t.Fatalf("cancelled: %v %+v", err, report)
-	}
-	// A command that could not be stopped may still run.
-	fake = presentEngine()
-	fake.observeErr[mapRecord] = &supervised.NotStoppedError{Marker: "m", Err: context.DeadlineExceeded}
-	report, _ = collectWith(t, fake, liveTargets(), KernelClientConfig{})
-	if o := observation(t, report.Targets[0], kernelSourceRecord); o.Status != KernelUnsettled {
-		t.Fatalf("unsettled = %+v", o)
-	}
+		// A cancelled caller still gets the report with every gap.
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		config, _ := normalizeKernelClientConfig(KernelClientConfig{}, 2)
+		report, err = collectKernelClients(ctx, config, liveTargets(), presentEngine())
+		if !errors.Is(err, context.Canceled) || len(report.Targets) != 2 || report.Targets[0].Observations[0].Status != KernelFailed {
+			t.Fatalf("cancelled: %v %+v", err, report)
+		}
+		// A command that could not be stopped may still run.
+		fake = presentEngine()
+		fake.observeErr[mapRecord] = &supervised.NotStoppedError{Marker: "m", Err: context.DeadlineExceeded}
+		report, _ = collectWith(t, fake, liveTargets(), KernelClientConfig{})
+		if o := observation(t, report.Targets[0], kernelSourceRecord); o.Status != KernelUnsettled {
+			t.Fatalf("unsettled = %+v", o)
+		}
+	})
 }
 
 func TestCollectKernelClientsTruncates(t *testing.T) {

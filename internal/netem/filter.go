@@ -9,9 +9,9 @@ import (
 	"strconv"
 )
 
-// PeerBand is the prio band of a selective profile's root that leads to its
+// peerBand is the prio band of a selective profile's root that leads to its
 // netem child; the filters send the selected packets there.
-const PeerBand = "3"
+const peerBand = "3"
 
 // Peer is one selected peer, with the fields of fault.NetworkPeer, which
 // converts to it.
@@ -28,7 +28,7 @@ type Match struct {
 }
 
 // Leaf is one u32 filter of a profile with peers: the filter that selects
-// one peer's packets.
+// one peer's packets. Outside this package only tests of fault use it.
 type Leaf struct {
 	Peer Peer
 	// Protocol is tc's protocol of the filter, ip or ipv6.
@@ -38,7 +38,7 @@ type Leaf struct {
 	Pref, Table, Handle string
 }
 
-// PlanLeaves lays out the filters of a profile with peers: one preference
+// planLeaves lays out the filters of a profile with peers: one preference
 // per family, IPv4 first, each with its own u32 table, and one key node per
 // peer in the caller's order. A u32 filter has one protocol, so the families
 // cannot share a preference. The kernel numbers the u32 tables of one qdisc
@@ -47,7 +47,7 @@ type Leaf struct {
 // numbered otherwise refuses the filter or shows it under another preference,
 // and neither is accepted as applied. One peer of one family gives the
 // single filter pref 10, handle 800::1.
-func PlanLeaves(peers []Peer) []Leaf {
+func planLeaves(peers []Peer) []Leaf {
 	var leaves []Leaf
 	group := 0
 	for _, family := range []struct {
@@ -72,7 +72,7 @@ func PlanLeaves(peers []Peer) []Leaf {
 }
 
 // Key is one 32-bit match of a u32 filter, at a byte offset of the IP
-// header, as tc prints it.
+// header, as tc prints it. Outside this package only tests of fault use it.
 type Key struct {
 	Off   int
 	Value uint32
@@ -93,7 +93,8 @@ const (
 // IPv6 next header at offset 4, the destination port is the low half and the
 // source port the high half of the word at offset 20 (IPv4) or 40 (IPv6), and
 // the SYN bit is in the word at offset 32 (52), right after a header without
-// options or extension headers.
+// options or extension headers. Outside this package only tests of fault use
+// it.
 func FilterKeys(peer netip.Addr, port uint16, match Match) []Key {
 	var keys []Key
 	address := peer.AsSlice()
@@ -125,6 +126,7 @@ func FilterKeys(peer netip.Addr, port uint16, match Match) []Key {
 }
 
 // FilterArgs is the tc command that adds one filter of a profile with peers.
+// Outside this package only tests of fault use it.
 func FilterArgs(device, root string, leaf Leaf, match Match) []string {
 	family, bits, tcp := "ip", "/32", 20
 	if leaf.Peer.Addr.Is6() {
@@ -145,7 +147,7 @@ func FilterArgs(device, root string, leaf Leaf, match Match) []string {
 	if match.Setup {
 		argv = append(argv, "match", "u8", fmt.Sprintf("0x%02x", tcpSYN), fmt.Sprintf("0x%02x", tcpSYN), "at", strconv.Itoa(tcp+tcpFlags))
 	}
-	return append(argv, "flowid", root+PeerBand)
+	return append(argv, "flowid", root+peerBand)
 }
 
 // Filter is one entry of tc's filter dump, with the u32 keys that Script
@@ -185,18 +187,18 @@ func (f Filter) Keys() ([]Key, error) {
 	return keys, nil
 }
 
-// CheckFilters reports why the egress filters of an interface are not
+// checkFilters reports why the egress filters of an interface are not
 // exactly the filters of a profile with these peers under root, or nil.
 // Header entries, which tc prints for each preference's chain and its u32
 // table, may accompany the filters; any other filter is foreign state.
 // Unless required, only some of the filters, or none, are also accepted:
 // the state of an apply that stopped before its last filter.
-func CheckFilters(data json.RawMessage, root string, peers []Peer, match Match, required bool) error {
+func checkFilters(data json.RawMessage, root string, peers []Peer, match Match, required bool) error {
 	var filters []Filter
 	if err := json.Unmarshal(data, &filters); err != nil {
 		return fmt.Errorf("parse tc filter output: %w", err)
 	}
-	leaves := PlanLeaves(peers)
+	leaves := planLeaves(peers)
 	seen := map[string]bool{}
 	for _, filter := range filters {
 		pref := strconv.Itoa(filter.Pref)
@@ -222,8 +224,8 @@ func CheckFilters(data json.RawMessage, root string, peers []Peer, match Match, 
 			return fmt.Errorf("the interface has the filter %s twice", leaf.Handle)
 		}
 		seen[leaf.Handle] = true
-		if filter.Options.FlowID != root+PeerBand {
-			return fmt.Errorf("the filter %s leads to %s, not %s", leaf.Handle, filter.Options.FlowID, root+PeerBand)
+		if filter.Options.FlowID != root+peerBand {
+			return fmt.Errorf("the filter %s leads to %s, not %s", leaf.Handle, filter.Options.FlowID, root+peerBand)
 		}
 		got, err := filter.Keys()
 		if err != nil {
@@ -243,10 +245,10 @@ func CheckFilters(data json.RawMessage, root string, peers []Peer, match Match, 
 	return nil
 }
 
-// CheckPriorityMap validates selection semantics independently of
+// checkPriorityMap validates selection semantics independently of
 // ownership. An in-place edit can divert unselected traffic into netem
 // without replacing the root, child or filters that Restore owns.
-func CheckPriorityMap(root Qdisc) error {
+func checkPriorityMap(root Qdisc) error {
 	var bands int
 	var priorities []*int
 	if json.Unmarshal(root.Options.Bands, &bands) != nil || bands != 3 ||

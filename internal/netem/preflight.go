@@ -54,7 +54,7 @@ func (p Preflight) Check(report Report) error {
 		return err
 	}
 	if code != 0 {
-		return Classify("add netem on the helper's loopback", code, text)
+		return classify("add netem on the helper's loopback", code, text)
 	}
 	var shown []Qdisc
 	if err := json.Unmarshal([]byte(report.Shown), &shown); err != nil || len(shown) == 0 || shown[0].Kind != "netem" {
@@ -64,7 +64,7 @@ func (p Preflight) Check(report Report) error {
 		return err
 	}
 	if code != 0 {
-		return Classify("remove netem from the helper's loopback", code, text)
+		return classify("remove netem from the helper's loopback", code, text)
 	}
 	if p.Rate {
 		if err := checkRate(report); err != nil {
@@ -92,7 +92,7 @@ func checkRate(report Report) error {
 		return err
 	}
 	if code != 0 {
-		return Classify("add a netem rate on the helper's loopback", code, text)
+		return classify("add a netem rate on the helper's loopback", code, text)
 	}
 	var shown []Qdisc
 	if err := json.Unmarshal([]byte(report.RateShown), &shown); err != nil {
@@ -110,13 +110,14 @@ func checkRate(report Report) error {
 		return err
 	}
 	if code != 0 {
-		return Classify("remove the netem rate from the helper's loopback", code, text)
+		return classify("remove the netem rate from the helper's loopback", code, text)
 	}
 	return nil
 }
 
 // PreflightFault is the packet fault that the preflight adds for each netem
-// keyword, with a correlation, as Script's arguments say.
+// keyword, with a correlation, as Script's arguments say. Outside this package
+// only tests of fault use it.
 var PreflightFault = map[string]Fault{
 	"reorder":   {Percent: 25, Correlation: 50},
 	"duplicate": {Percent: 3, Correlation: 10},
@@ -132,7 +133,7 @@ func checkFaults(report Report, faults []string) error {
 		return err
 	}
 	if code != 0 {
-		return Classify("add netem's "+strings.Join(faults, ", ")+" on the helper's loopback", code, text)
+		return classify("add netem's "+strings.Join(faults, ", ")+" on the helper's loopback", code, text)
 	}
 	var shown []Qdisc
 	if err := json.Unmarshal([]byte(report.FaultsShown), &shown); err != nil {
@@ -156,7 +157,7 @@ func checkFaults(report Report, faults []string) error {
 		return err
 	}
 	if code != 0 {
-		return Classify("remove the netem packet faults from the helper's loopback", code, text)
+		return classify("remove the netem packet faults from the helper's loopback", code, text)
 	}
 	return nil
 }
@@ -169,13 +170,13 @@ func checkPeers(report Report, match Match) error {
 		return err
 	}
 	if code != 0 {
-		return Classify("add a prio qdisc on the helper's loopback", code, text)
+		return classify("add a prio qdisc on the helper's loopback", code, text)
 	}
 	if code, text, err = result(report.U32, "u32"); err != nil {
 		return err
 	}
 	if code != 0 {
-		return Classify("add a u32 filter on the helper's loopback", code, text)
+		return classify("add a u32 filter on the helper's loopback", code, text)
 	}
 	var shown []Filter
 	if err := json.Unmarshal([]byte(report.U32Shown), &shown); err != nil {
@@ -200,7 +201,7 @@ func checkPeers(report Report, match Match) error {
 		return err
 	}
 	if code != 0 {
-		return Classify("remove the prio qdisc from the helper's loopback", code, text)
+		return classify("remove the prio qdisc from the helper's loopback", code, text)
 	}
 	return nil
 }

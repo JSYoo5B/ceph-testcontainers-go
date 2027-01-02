@@ -250,7 +250,7 @@ esac
 case "$op" in
 inspect)
     path=$1 sock=$2
-` + ImageProbeScript + `    parent_kind=$(parent_state "$path") && socket_parent=$(parent_state "$sock") || exit 1
+` + imageProbeScript + `    parent_kind=$(parent_state "$path") && socket_parent=$(parent_state "$sock") || exit 1
     if test "$socket_parent" = invalid; then echo socket=invalid-parent
     elif exists "$sock"; then echo socket=1
     else echo socket=0; fi

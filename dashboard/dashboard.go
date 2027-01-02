@@ -69,6 +69,9 @@ type Dashboard struct {
 	*state
 }
 
+// endpointRetryInterval is the endpointRetry of a started Dashboard.
+const endpointRetryInterval = 2 * time.Second
+
 // state is the shared state of a Dashboard.
 type state struct {
 	mu       lifetimeLock
@@ -82,6 +85,8 @@ type state struct {
 	cert []byte
 	key  []byte
 
+	// endpointRetry is the pause between two readiness attempts of endpoint.
+	endpointRetry  time.Duration
 	probesMu       sync.Mutex
 	probeCommands  []*ceph.NativeCommandUnstoppedError
 	loginUncertain bool
@@ -203,7 +208,7 @@ func Start(ctx context.Context, c *ceph.Container, cfg Config) (*Dashboard, erro
 		return nil, err
 	}
 	reg := registryOf(c)
-	s := &state{cluster: c, registry: reg, username: cfg.Username, role: cfg.Role, leaf: leaf,
+	s := &state{cluster: c, registry: reg, username: cfg.Username, role: cfg.Role, leaf: leaf, endpointRetry: endpointRetryInterval,
 		cert: slices.Clone(cfg.TLS.CertificatePEM), key: slices.Clone(cfg.TLS.PrivateKeyPEM)}
 	if err := clusterutil.LockMutex(ctx, &reg.mu); err != nil {
 		return nil, err

@@ -115,26 +115,31 @@ func (c *actorLifecycleContainer) Exec(ctx context.Context, args []string, _ ...
 
 func TestIntegrationActorStartFailurePaths(t *testing.T) {
 	if mode := os.Getenv("CTG_ACTOR_FAILURE_CONTROL"); mode != "" {
-		c := &actorLifecycleContainer{mode: mode, release: make(chan struct{}), joined: make(chan struct{})}
-		t.Cleanup(func() {
-			select {
-			case <-c.joined:
-				t.Log("ACTOR_READER_JOINED")
-			default:
-				t.Error("actor reader still running")
+		// The actor that ignores its release outlasts the 15 second join limit,
+		// so the controls run on the fake clock.
+		synctest.Test(t, func(t *testing.T) {
+			c := &actorLifecycleContainer{mode: mode, release: make(chan struct{}), joined: make(chan struct{})}
+			t.Cleanup(func() {
+				select {
+				case <-c.joined:
+					t.Log("ACTOR_READER_JOINED")
+				default:
+					t.Error("actor reader still running")
+				}
+			})
+			switch mode {
+			case "early", "malformed", "ignore", "transport":
+				startDualStackSession(t, t.Context(), c, "script", "control")
+			case "retained":
+				r := startRetainedClient(t, t.Context(), c, "control", "pool", "fs")
+				r.round(t, t.Context(), 1, nil)
+			case "family":
+				a := startFamilyActor(t, t.Context(), c, "control", "mon", "pool")
+				a.call(t, t.Context(), map[string]any{"wait": 0})
 			}
+			t.Fatal("injected intermediate assertion")
 		})
-		switch mode {
-		case "early", "malformed", "ignore", "transport":
-			startDualStackSession(t, t.Context(), c, "script", "control")
-		case "retained":
-			r := startRetainedClient(t, t.Context(), c, "control", "pool", "fs")
-			r.round(t, t.Context(), 1, nil)
-		case "family":
-			a := startFamilyActor(t, t.Context(), c, "control", "mon", "pool")
-			a.call(t, t.Context(), map[string]any{"wait": 0})
-		}
-		t.Fatal("injected intermediate assertion")
+		return
 	}
 	for _, mode := range []string{"early", "malformed", "retained", "family", "ignore", "transport"} {
 		t.Run(mode, func(t *testing.T) {
@@ -165,7 +170,7 @@ func TestFixtureProcessFailureCleanup(t *testing.T) {
 		case "second start":
 			startFixtureProcess(t, exec.Command(filepath.Join(t.TempDir(), "absent-executable")))
 		case "readiness":
-			waitFixtureReady(t, a, filepath.Join(t.TempDir(), "never-ready"))
+			waitFixtureReady(t, a, filepath.Join(t.TempDir(), "never-ready"), 100*time.Millisecond)
 		case "intermediate":
 			t.Fatal("injected wait failure in another actor")
 		}

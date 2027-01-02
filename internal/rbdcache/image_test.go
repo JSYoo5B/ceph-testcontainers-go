@@ -45,7 +45,7 @@ func TestImageProbeAndOperationSharePerRequirementRefusal(t *testing.T) {
 			}
 		})
 	}
-	if !strings.Contains(Script, ImageProbeScript) {
+	if !strings.Contains(Script, imageProbeScript) {
 		t.Fatal("the operation no longer executes the shared image probe")
 	}
 }

@@ -167,7 +167,7 @@ func (f mdsFleet) addMDS(ctx context.Context, options MDSOptions, start mdsStart
 
 // clusterImage is the image of every MDS that selects none.
 func (f mdsFleet) clusterImage() string {
-	return servicehook.ServiceImage(f.core.Cluster(), "cephfs")
+	return servicehook.CephFSImage(f.core.Cluster())
 }
 
 // Image returns the image this MDS container was started from: the

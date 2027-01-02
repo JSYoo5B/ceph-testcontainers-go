@@ -480,10 +480,10 @@ func (f *Fixture) startPairClients(ctx context.Context, setup pairSetup) (*testc
 		peerNetwork = bridge.Name
 	}
 	var err error
-	if f.realm.sourceClient, err = multicluster.RunClient(ctx, setup.sourceClientImage, setup.config.Source, peerNetwork, &f.owned); err != nil {
+	if f.realm.sourceClient, err = multicluster.RunClient(ctx, setup.sourceClientImage, setup.config.Source, nil, peerNetwork, &f.owned); err != nil {
 		return nil, err
 	}
-	if f.realm.destinationClient, err = multicluster.RunClient(ctx, setup.destinationClientImage, setup.config.Destination, peerNetwork, &f.owned); err != nil {
+	if f.realm.destinationClient, err = multicluster.RunClient(ctx, setup.destinationClientImage, setup.config.Destination, nil, peerNetwork, &f.owned); err != nil {
 		return nil, err
 	}
 	return bridge, nil

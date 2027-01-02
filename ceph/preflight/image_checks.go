@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/internal/zoneimage"
 	control "github.com/JSYoo5B/ceph-testcontainers-go/internal/blockio"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/captureprobe"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clockimage"
@@ -15,7 +16,6 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/rbdcache"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/roleprobe"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/zoneimage"
 	"github.com/testcontainers/testcontainers-go"
 )
 

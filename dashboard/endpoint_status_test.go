@@ -21,7 +21,7 @@ func endpointFixture(host bool, url, leaf string) (*Dashboard, *observationCLI) 
 	}
 	close(f.release)
 	cluster := testhelper.TestCluster(f, testhelper.TestConfig{HostNetwork: host, StartupTimeout: 15 * time.Second})
-	return &Dashboard{&state{cluster: cluster, registry: &registry{}, username: "tester", password: probePassword, leaf: leaf}}, f
+	return &Dashboard{&state{cluster: cluster, registry: &registry{}, username: "tester", password: probePassword, leaf: leaf, endpointRetry: endpointRetryInterval}}, f
 }
 
 func TestEndpointStatusRejectsMixedProbe(t *testing.T) {
@@ -86,6 +86,9 @@ func TestHostEndpointStatusRetriesWholeAttempt(t *testing.T) {
 	cert, leaf := probeCertificate(t)
 	server := httptest.NewUnstartedServer(nil)
 	d, f := endpointFixture(true, "https://old.test:8443/", leaf)
+	// The TLS server needs a real socket, so the two pauses between the three
+	// attempts pass in real time.
+	d.endpointRetry = time.Millisecond
 	server.TLS = &tls.Config{GetConfigForClient: func(*tls.ClientHelloInfo) (*tls.Config, error) {
 		f.mu.Lock()
 		f.gid = 9

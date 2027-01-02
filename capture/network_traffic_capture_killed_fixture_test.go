@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/capture"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/pcapfile"
+	"github.com/JSYoo5B/ceph-testcontainers-go/capture/internal/pcapfile"
 )
 
 const killedFixtureSnapLen = 96

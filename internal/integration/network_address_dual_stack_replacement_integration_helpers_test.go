@@ -8,7 +8,6 @@ import (
 	"net/netip"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -614,7 +613,8 @@ func testDualStackReplacement(t *testing.T) {
 		vectorString(oldOSD.Public), vectorString(newOSD.Public), afterMon.addresses.OSDMapEpoch, afterOSD.addresses.OSDMapEpoch))
 	round(2, afterOSD)
 
-	// MDS: stop the only MDS, fail its GID and start a replacement.
+	// MDS: stop the only MDS, fail it and start a replacement. An MDS that gets
+	// SIGTERM can respawn under another GID, so its name selects it.
 	filesystems := cephfs.Filesystems(cluster)
 	if len(filesystems) != 1 || len(filesystems[0].MDSs()) != 1 {
 		t.Fatalf("want one filesystem with one MDS")
@@ -629,7 +629,7 @@ func testDualStackReplacement(t *testing.T) {
 	if err := oldMDS.Stop(ctx, &timeout); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := cluster.Ceph(ctx, "mds", "fail", strconv.FormatUint(before.GID, 10)); err != nil {
+	if _, err := cluster.Ceph(ctx, "mds", "fail", oldMDS.DaemonName); err != nil {
 		t.Fatal(err)
 	}
 	replacement, err := oldMDS.AddReplacement(ctx) //nolint:staticcheck // the deprecated method keeps its native test

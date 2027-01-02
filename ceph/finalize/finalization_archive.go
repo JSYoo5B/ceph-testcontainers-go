@@ -183,7 +183,7 @@ func (f *Finalization) publishArchive(ctx context.Context, directory string, m *
 		}
 		m.Files = append(m.Files, f.writeReport(directory, captureReportFile(report.sequence, report.name), report.report))
 	}
-	f.archiveCaptureFiles(ctx, directory, captureReports, m)
+	f.archiveCaptureFiles(ctx, directory, captureReports, captureArchiveBytes, m)
 }
 
 // concludeArchive reduces the receipts, the file writes and the budget to

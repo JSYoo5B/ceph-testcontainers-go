@@ -2,6 +2,8 @@ package mirror
 
 import (
 	"context"
+	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -60,4 +62,36 @@ func TestSerializedDaemonCleanupNestedGateDeadlinePreservesRetry(t *testing.T) {
 	if err := operation(ctx); err != nil || probe.Terminations.Load() != 1 {
 		t.Fatalf("nested cleanup could not retry with fresh context: %v", err)
 	}
+}
+
+// blockedStep stops one step of an operation, which calls block from a hook
+// of a fake, until the test releases it.
+type blockedStep struct{ entered, released chan struct{} }
+
+func newBlockedStep() *blockedStep {
+	return &blockedStep{entered: make(chan struct{}), released: make(chan struct{})}
+}
+
+func (s *blockedStep) block() { close(s.entered); <-s.released }
+
+// requireOverlapQueued runs operation until it stops in step and requires
+// overlap, which another caller makes then, to return the deadline of its own
+// context: operation still holds the gate that overlap needs. It calls queued
+// before it releases the step, and returns operation's result. It runs in a
+// synctest bubble, where an operation that never reaches step is a deadlock.
+func requireOverlapQueued(t *testing.T, step *blockedStep, operation func() error, overlap func(context.Context) error, queued func()) error {
+	t.Helper()
+	release := sync.OnceFunc(func() { close(step.released) })
+	defer release()
+	done := make(chan error, 1)
+	go func() { done <- operation() }()
+	<-step.entered
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
+	defer cancel()
+	if err := overlap(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("the overlapping caller did not wait for the operation: %v", err)
+	}
+	queued()
+	release()
+	return <-done
 }

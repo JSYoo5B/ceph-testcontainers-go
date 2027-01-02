@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
@@ -36,60 +37,62 @@ func TestImageObserversRejectAmbiguousNativeReports(t *testing.T) {
 		}
 		for _, fault := range []string{"duplicate-name", "duplicate-global", "duplicate-mirroring", "null-mirroring", "null-disabled-id", "null-disabled-primary", "null-service", "null-then-mirroring", "null-then-primary", "null-then-service"} {
 			t.Run(name+"/"+fault, func(t *testing.T) {
-				h, observer := contractImageObserver(t, scoped)
-				corrupt := func() {
-					spec := "images/ns-b/volume"
-					switch fault {
-					case "duplicate-name":
-						h.destinationInfo[spec] = strings.Replace(h.destinationInfo[spec], `"name":"volume"`, `"name":"other","name":"volume"`, 1)
-					case "duplicate-global":
-						h.statuses[spec] = strings.Replace(h.statuses[spec], `"global_id":`, `"global_id":"other","global_id":`, 1)
-					case "duplicate-mirroring":
-						h.destinationInfo[spec] = strings.Replace(h.destinationInfo[spec], `"mirroring":`, `"mirroring":null,"mirroring":`, 1)
-					case "null-mirroring":
-						h.destinationInfo[spec] = `{"name":"volume","id":"destination-0","mirroring":null}`
-					case "null-disabled-id":
-						h.destinationInfo[spec] = `{"name":"volume","id":"destination-0","mirroring":{"mode":"journal","state":"disabled","global_id":null}}`
-					case "null-disabled-primary":
-						h.destinationInfo[spec] = `{"name":"volume","id":"destination-0","mirroring":{"mode":"journal","state":"disabled","primary":null}}`
-					// A later spelling of the key must not hide the null.
-					case "null-then-mirroring":
-						h.destinationInfo[spec] = strings.Replace(h.destinationInfo[spec], `"mirroring":`, `"mirroring":null,"MIRRORING":`, 1)
-					case "null-then-primary":
-						h.destinationInfo[spec] = strings.Replace(h.destinationInfo[spec], `"primary":`, `"primary":null,"PRIMARY":`, 1)
-					case "null-then-service":
-						h.statuses[spec] = strings.Replace(h.statuses[spec], `"daemon_service":`, `"daemon_service":null,"DAEMON_SERVICE":`, 1)
-					case "null-service":
-						h.statuses[spec] = namespaceImagePatch(t, h.statuses[spec], func(fields map[string]any) { fields["daemon_service"] = nil })
+				synctest.Test(t, func(t *testing.T) {
+					h, observer := contractImageObserver(t, scoped)
+					corrupt := func() {
+						spec := "images/ns-b/volume"
+						switch fault {
+						case "duplicate-name":
+							h.destinationInfo[spec] = strings.Replace(h.destinationInfo[spec], `"name":"volume"`, `"name":"other","name":"volume"`, 1)
+						case "duplicate-global":
+							h.statuses[spec] = strings.Replace(h.statuses[spec], `"global_id":`, `"global_id":"other","global_id":`, 1)
+						case "duplicate-mirroring":
+							h.destinationInfo[spec] = strings.Replace(h.destinationInfo[spec], `"mirroring":`, `"mirroring":null,"mirroring":`, 1)
+						case "null-mirroring":
+							h.destinationInfo[spec] = `{"name":"volume","id":"destination-0","mirroring":null}`
+						case "null-disabled-id":
+							h.destinationInfo[spec] = `{"name":"volume","id":"destination-0","mirroring":{"mode":"journal","state":"disabled","global_id":null}}`
+						case "null-disabled-primary":
+							h.destinationInfo[spec] = `{"name":"volume","id":"destination-0","mirroring":{"mode":"journal","state":"disabled","primary":null}}`
+						// A later spelling of the key must not hide the null.
+						case "null-then-mirroring":
+							h.destinationInfo[spec] = strings.Replace(h.destinationInfo[spec], `"mirroring":`, `"mirroring":null,"MIRRORING":`, 1)
+						case "null-then-primary":
+							h.destinationInfo[spec] = strings.Replace(h.destinationInfo[spec], `"primary":`, `"primary":null,"PRIMARY":`, 1)
+						case "null-then-service":
+							h.statuses[spec] = strings.Replace(h.statuses[spec], `"daemon_service":`, `"daemon_service":null,"DAEMON_SERVICE":`, 1)
+						case "null-service":
+							h.statuses[spec] = namespaceImagePatch(t, h.statuses[spec], func(fields map[string]any) { fields["daemon_service"] = nil })
+						}
 					}
-				}
-				// A valid baseline followed by invalid native output must terminate the
-				// public watch, rather than publish an enrollment/non-ready change.
-				w, err := observer.WatchImage(t.Context(), ceph.WatchConfig{Interval: 100 * time.Millisecond, Buffer: 8}, "volume")
-				if err != nil {
-					t.Fatal(err)
-				}
-				t.Cleanup(func() { _ = w.Stop() })
-				if event := nextImageEvent(t, w); event.Kind != ceph.WatchBaseline {
-					t.Fatal(event)
-				}
-				changeMirror(h.m, corrupt)
-				drainImageWatch(t, w)
-				if err := w.Stop(); err == nil {
-					t.Fatal("later malformed report did not terminate watch")
-				}
-				if status, err := observer.ImageStatus(t.Context(), "volume"); err == nil || status.ReplayReady || !scopedRBDImagePermanent(err) {
-					t.Fatalf("malformed observation accepted: %+v %v", status, err)
-				}
-				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-				defer cancel()
-				if _, err := observer.WaitReplayReady(ctx, "volume"); err == nil || errors.Is(err, context.DeadlineExceeded) || !scopedRBDImagePermanent(err) {
-					t.Fatalf("malformed wait was retried: %v", err)
-				}
-				if next, err := observer.WatchImage(t.Context(), ceph.WatchConfig{}, "volume"); err == nil {
-					_ = next.Stop()
-					t.Fatal("malformed baseline accepted")
-				}
+					// A valid baseline followed by invalid native output must terminate the
+					// public watch, rather than publish an enrollment/non-ready change.
+					w, err := observer.WatchImage(t.Context(), ceph.WatchConfig{Interval: 100 * time.Millisecond, Buffer: 8}, "volume")
+					if err != nil {
+						t.Fatal(err)
+					}
+					t.Cleanup(func() { _ = w.Stop() })
+					if event := nextImageEvent(t, w); event.Kind != ceph.WatchBaseline {
+						t.Fatal(event)
+					}
+					changeMirror(h.m, corrupt)
+					drainImageWatch(t, w)
+					if err := w.Stop(); err == nil {
+						t.Fatal("later malformed report did not terminate watch")
+					}
+					if status, err := observer.ImageStatus(t.Context(), "volume"); err == nil || status.ReplayReady || !scopedRBDImagePermanent(err) {
+						t.Fatalf("malformed observation accepted: %+v %v", status, err)
+					}
+					ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+					defer cancel()
+					if _, err := observer.WaitReplayReady(ctx, "volume"); err == nil || errors.Is(err, context.DeadlineExceeded) || !scopedRBDImagePermanent(err) {
+						t.Fatalf("malformed wait was retried: %v", err)
+					}
+					if next, err := observer.WatchImage(t.Context(), ceph.WatchConfig{}, "volume"); err == nil {
+						_ = next.Stop()
+						t.Fatal("malformed baseline accepted")
+					}
+				})
 			})
 		}
 	}
