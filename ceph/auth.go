@@ -124,14 +124,14 @@ func clientEntity(name string) (string, error) {
 
 func clientCapArgs(caps ClientCaps) ([]string, error) {
 	var args []string
-	for _, cap := range []struct{ service, expression string }{
+	for _, grant := range []struct{ service, expression string }{
 		{"mon", caps.Mon}, {"osd", caps.OSD}, {"mgr", caps.MGR}, {"mds", caps.MDS},
 	} {
-		if strings.IndexFunc(cap.expression, unicode.IsControl) != -1 {
-			return nil, invalidRequest("%s capabilities must not contain control characters", cap.service)
+		if strings.IndexFunc(grant.expression, unicode.IsControl) != -1 {
+			return nil, invalidRequest("%s capabilities must not contain control characters", grant.service)
 		}
-		if cap.expression != "" {
-			args = append(args, cap.service, cap.expression)
+		if grant.expression != "" {
+			args = append(args, grant.service, grant.expression)
 		}
 	}
 	return args, nil
