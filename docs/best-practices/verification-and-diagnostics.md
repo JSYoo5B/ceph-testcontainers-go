@@ -11,8 +11,17 @@ state. The fixture splits this work into separate pieces:
 | Collect read-only reports, crash metadata and redacted output by hand | `ceph/diagnostics` |
 | Record packets at one endpoint and check the reported sample | `capture`, `capture/expect` |
 
-None of them is needed to run a cluster. Snippets run inside a test function with `ctx := t.Context()`. Fragments
-that do not show their own `Run` use the fixture named in the scenario
+None of them is needed to run a cluster.
+
+Snippets run inside a test function whose `ctx` has a deadline. A state that never
+arrives then fails the test, and its cleanup still runs:
+
+```go
+ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
+defer cancel()
+```
+
+Fragments that do not show their own `Run` use the fixture named in the scenario
 (`cluster`, `observer`, `final`).
 
 Set `cephImage` to the [official image for the release under test](../guides/releases-and-images.md#choosing-an-image).
@@ -36,7 +45,8 @@ test's context has ended.
 
 ```go
 func TestWithVerification(t *testing.T) {
-	ctx := t.Context()
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
+	defer cancel()
 	cluster, err := ceph.Run(ctx, cephImage,
 		ceph.WithClusterConfig(ceph.ClusterConfig{}.WithPools(
 			ceph.PoolConfig{Name: "app-data", Application: "rados"})),
