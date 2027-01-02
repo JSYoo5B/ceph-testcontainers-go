@@ -92,7 +92,7 @@ func (mirror *Container) beginPeerRemoval(ctx context.Context, id string, readCl
 	if err := mirror.ops.guardAnyPending(); err != nil {
 		return nil, err
 	}
-	if err := mirror.confirmCephFSRefreshHandle(true); err != nil {
+	if err := mirror.requirePairAndPeer(); err != nil {
 		return nil, err
 	}
 	if !naming.ValidUUID(id, naming.CanonicalUUID) || id != mirror.peer.id {

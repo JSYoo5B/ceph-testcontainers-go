@@ -3,6 +3,7 @@ package mirror
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
@@ -60,5 +61,70 @@ func (mirror *Container) loadFilesystemIdentity(ctx context.Context) error {
 	}
 	mirror.pair.destinationFilesystemID, mirror.pair.destinationMetadataPoolID = destination.id, destination.metadataPool
 	mirror.pair.identityConfirmed = true
+	return nil
+}
+
+// confirmed reports whether Run read the identity of both filesystems. It is
+// the only test of a complete pair: every operation that selects a native
+// filesystem, pool or session through the pair requires it first.
+func (p cephFSMirrorPair) confirmed() bool {
+	return p.identityConfirmed && p.source != nil && p.destination != nil &&
+		p.sourceFilesystem != "" && p.destinationFilesystem != "" &&
+		p.sourceFilesystemID > 0 && p.destinationFilesystemID > 0 &&
+		p.metadataPool != "" && p.sourceMetadataPoolID >= 0 && p.destinationMetadataPoolID >= 0 &&
+		p.sourceClient != ""
+}
+
+// checkFilesystems reads the source and then the destination filesystem,
+// requires the recorded filesystem ID and metadata pool ID of each and returns
+// what it read. A failed read is a transient query error named by readOperation
+// and wraps the cause. A report that does not decode is a permanent guard error
+// with the mismatch text and the cause, and another identity is
+// ceph.ErrInvalidRequest too. A failure at the source stops before the
+// destination is read. The pair is confirmed.
+func (p cephFSMirrorPair) checkFilesystems(ctx context.Context, readOperation, mismatch string) (source, destination cephFSFilesystemIdentity, err error) {
+	for _, site := range []struct {
+		cluster *ceph.Container
+		name    string
+		id      int
+		poolID  int64
+		read    *cephFSFilesystemIdentity
+	}{
+		{p.source, p.sourceFilesystem, p.sourceFilesystemID, p.sourceMetadataPoolID, &source},
+		{p.destination, p.destinationFilesystem, p.destinationFilesystemID, p.destinationMetadataPoolID, &destination},
+	} {
+		identity, err := readFilesystemIdentity(ctx, site.cluster, site.name, readOperation)
+		if errors.Is(err, errCephFSObservationGuard) {
+			return source, destination, &cephFSObservationError{message: mismatch + ": " + err.Error(), cause: err, permanent: true}
+		}
+		if err != nil {
+			return source, destination, err
+		}
+		if identity.id != site.id || identity.metadataPool != site.poolID {
+			return source, destination, cephFSRefusal(mismatch)
+		}
+		*site.read = identity
+	}
+	return source, destination, nil
+}
+
+// requirePair refuses a fixture whose pair is not confirmed, which a failed
+// Run leaves. Container.mu is held.
+func (mirror *Container) requirePair() error {
+	if !mirror.pair.confirmed() {
+		return cephFSRefusal("CephFS mirror original filesystem identities are unavailable")
+	}
+	return nil
+}
+
+// requirePairAndPeer also requires one settled peer that the fixture owns.
+// Container.mu is held.
+func (mirror *Container) requirePairAndPeer() error {
+	if err := mirror.requirePair(); err != nil {
+		return err
+	}
+	if mirror.peer.id == "" || mirror.peer.pendingImport != nil {
+		return cephFSRefusal("CephFS mirror owned peer identity is unavailable")
+	}
 	return nil
 }

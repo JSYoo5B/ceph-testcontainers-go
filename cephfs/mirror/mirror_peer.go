@@ -132,10 +132,10 @@ func (mirror *Container) RebootstrapPeer(ctx context.Context) (string, error) {
 	if err := mirror.ops.guardAnyPending(); err != nil {
 		return "", err
 	}
-	if err := mirror.confirmCephFSRefreshHandle(false); err != nil {
+	if err := mirror.requirePair(); err != nil {
 		return "", err
 	}
-	if err := mirror.checkCephFSRefreshFilesystems(ctx); err != nil {
+	if err := mirror.checkBootstrapFilesystems(ctx); err != nil {
 		return "", err
 	}
 	if err := mirror.attachManagers(ctx); err != nil {
@@ -166,7 +166,7 @@ func (mirror *Container) RebootstrapPeer(ctx context.Context) (string, error) {
 	if _, err := mirror.pair.source.Ceph(ctx, "fs", "snapshot", "mirror", "peer_bootstrap", "import", mirror.pair.sourceFilesystem, token); err != nil {
 		return "", cephFSObserveQuery("import destination CephFS peer", err)
 	}
-	if err := mirror.checkCephFSRefreshFilesystems(ctx); err != nil {
+	if err := mirror.checkBootstrapFilesystems(ctx); err != nil {
 		return "", err
 	}
 	peers, err = mirror.peerRecords(ctx)
@@ -174,6 +174,16 @@ func (mirror *Container) RebootstrapPeer(ctx context.Context) (string, error) {
 		return "", err
 	}
 	return mirror.reconcilePendingPeer(peers)
+}
+
+// checkBootstrapFilesystems requires that both clusters still have the recorded
+// filesystems and metadata pools while a peer is bootstrapped. Container.mu is
+// held.
+func (mirror *Container) checkBootstrapFilesystems(ctx context.Context) error {
+	if _, _, err := mirror.pair.checkFilesystems(ctx, "read original CephFS bootstrap filesystem", "CephFS original bootstrap filesystem or metadata pool identity differs"); err != nil {
+		return err
+	}
+	return ctx.Err()
 }
 
 // createPeerBootstrapToken creates a destination peer bootstrap token for
@@ -193,10 +203,7 @@ func (mirror *Container) createPeerBootstrapToken(ctx context.Context, expected 
 	if err := json.Unmarshal(bootstrap, &token); err != nil || token.Token == "" {
 		return "", errors.New("destination did not return a valid CephFS peer bootstrap token")
 	}
-	if err := mirror.confirmCephFSRefreshHandle(false); err != nil {
-		return "", err
-	}
-	if err := mirror.checkCephFSRefreshFilesystems(ctx); err != nil {
+	if err := mirror.checkBootstrapFilesystems(ctx); err != nil {
 		return "", err
 	}
 	observer, err := ceph.Observe(mirror.pair.destination)
@@ -211,7 +218,7 @@ func (mirror *Container) createPeerBootstrapToken(ctx context.Context, expected 
 	if err != nil {
 		return "", err
 	}
-	if err := mirror.checkCephFSRefreshFilesystems(ctx); err != nil {
+	if err := mirror.checkBootstrapFilesystems(ctx); err != nil {
 		return "", err
 	}
 	if err := ctx.Err(); err != nil {

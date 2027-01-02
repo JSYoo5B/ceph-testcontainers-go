@@ -221,19 +221,14 @@ func (mirror *Container) RebalanceDirectories(ctx context.Context) error {
 		}, pending, 500*time.Millisecond)
 }
 
-func (mirror *Container) originalDirectoryFilesystemNames() bool {
-	return mirror.pair.sourceFilesystem != "" && mirror.pair.destinationFilesystem != ""
-}
-
+// confirmDirectoryFilesystems requires that both clusters still have the
+// recorded filesystems and metadata pools. Container.mu is held.
 func (mirror *Container) confirmDirectoryFilesystems(ctx context.Context) error {
-	if !mirror.originalDirectoryFilesystemNames() || !mirror.pair.identityConfirmed || mirror.pair.source == nil || mirror.pair.destination == nil {
-		return cephFSObserveGuard("CephFS mirror original directory filesystem descriptors or identities are unavailable or changed")
-	}
-	if err := mirror.checkCephFSOriginalFilesystemIdentities(ctx, "read original CephFS directory filesystem", "CephFS original directory filesystem or metadata pool identity differs"); err != nil {
+	if err := mirror.requirePair(); err != nil {
 		return err
 	}
-	if !mirror.originalDirectoryFilesystemNames() {
-		return cephFSObserveGuard("CephFS mirror directory filesystem descriptors changed during confirmation")
+	if _, _, err := mirror.pair.checkFilesystems(ctx, "read original CephFS directory filesystem", "CephFS original directory filesystem or metadata pool identity differs"); err != nil {
+		return err
 	}
 	return ctx.Err()
 }

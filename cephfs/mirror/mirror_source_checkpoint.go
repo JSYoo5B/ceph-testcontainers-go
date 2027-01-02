@@ -200,7 +200,7 @@ func (c *SourceCheckpoint) readSource(ctx context.Context, name string) (*Snapsh
 	if err := c.pin.admit(ctx); err != nil {
 		return nil, err
 	}
-	if err := mirror.requireObservedIdentities(); err != nil {
+	if err := mirror.requirePairAndPeer(); err != nil {
 		return nil, err
 	}
 	if err := mirror.checkCephFSObservedIdentities(ctx); err != nil {

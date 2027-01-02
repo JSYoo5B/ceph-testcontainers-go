@@ -61,7 +61,7 @@ func TestCephFSOriginalFilesystemIdentityDiagnostics(t *testing.T) {
 		mismatch string
 	}{
 		{"status", (*Container).checkCephFSObservedIdentities, "read CephFS filesystem identity failed", "CephFS original filesystem or metadata pool identity differs"},
-		{"refresh", (*Container).checkCephFSRefreshFilesystems, "read original CephFS bootstrap filesystem failed", "CephFS original bootstrap filesystem or metadata pool identity differs"},
+		{"bootstrap", (*Container).checkBootstrapFilesystems, "read original CephFS bootstrap filesystem failed", "CephFS original bootstrap filesystem or metadata pool identity differs"},
 	}
 	good := map[string]string{"source": `{"id":1,"mdsmap":{"metadata_pool":7}}`, "destination": `{"id":2,"mdsmap":{"metadata_pool":9}}`}
 	transport := errors.New("native transport")
@@ -113,8 +113,12 @@ func TestCephFSOriginalFilesystemIdentityDiagnostics(t *testing.T) {
 						t.Fatalf("matching identities rejected: %v", err)
 					}
 				case "mismatch":
-					if err == nil || err.Error() != check.mismatch || !errors.Is(err, errCephFSObservationGuard) || errors.Is(err, ceph.ErrInvalidRequest) != tc.refused {
-						t.Fatalf("identity mismatch = %v, want permanent guard %q, refused %t", err, check.mismatch, tc.refused)
+					want := check.mismatch
+					if !tc.refused {
+						want += ": decode CephFS filesystem identity"
+					}
+					if err == nil || err.Error() != want || !errors.Is(err, errCephFSObservationGuard) || errors.Is(err, ceph.ErrInvalidRequest) != tc.refused {
+						t.Fatalf("identity mismatch = %v, want permanent guard %q, refused %t", err, want, tc.refused)
 					}
 				case "query":
 					if err == nil || err.Error() != check.readText || errors.Is(err, errCephFSObservationGuard) || !errors.Is(err, transport) {
@@ -126,9 +130,9 @@ func TestCephFSOriginalFilesystemIdentityDiagnostics(t *testing.T) {
 	}
 }
 
-// TestCephFSRefreshFilesystemsReportsCancellationAfterMatch pins the trailing
-// context check that only the refresh variant has.
-func TestCephFSRefreshFilesystemsReportsCancellationAfterMatch(t *testing.T) {
+// TestCephFSBootstrapFilesystemsReportsCancellationAfterMatch pins the trailing
+// context check that only the bootstrap variant has.
+func TestCephFSBootstrapFilesystemsReportsCancellationAfterMatch(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	good := map[string]string{"source": `{"id":1,"mdsmap":{"metadata_pool":7}}`, "destination": `{"id":2,"mdsmap":{"metadata_pool":9}}`}
 	mirror, _ := newCephFSIdentityFixture(func(name string) (string, error) {
@@ -139,8 +143,8 @@ func TestCephFSRefreshFilesystemsReportsCancellationAfterMatch(t *testing.T) {
 	})
 	// The fake ignores a context canceled while it answers, so the identities
 	// match and only the trailing check can report the cancellation.
-	if err := mirror.checkCephFSRefreshFilesystems(ctx); !errors.Is(err, context.Canceled) {
-		t.Fatalf("refresh check after cancellation = %v", err)
+	if err := mirror.checkBootstrapFilesystems(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("bootstrap check after cancellation = %v", err)
 	}
 }
 
