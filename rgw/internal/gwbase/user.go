@@ -386,10 +386,7 @@ func (g *Core) ValidateCreationIdentity(ctx context.Context, u *User, native *Na
 // generated one S3 key pair and returns that pair.
 func CreatedKeyPair(data []byte) (accessKey, secretKey string, err error) {
 	var reply struct {
-		Keys []struct {
-			AccessKey string `json:"access_key"`
-			SecretKey string `json:"secret_key"`
-		} `json:"keys"`
+		Keys []NativeKey `json:"keys"`
 	}
 	if err := json.Unmarshal(data, &reply); err != nil {
 		return "", "", errors.New("decode RGW S3 credentials")

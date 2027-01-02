@@ -147,14 +147,6 @@ func normalizeConfig(config Config) (Config, error) {
 	return config, nil
 }
 
-// core returns the gateway core of g; nil for a nil g.
-func core(g *rgw.Gateway) *gwbase.Core {
-	if g == nil {
-		return nil
-	}
-	return gwbase.Of(g)
-}
-
 // Create creates a named target and all its storage classes in the actual
 // running zone/zonegroup of gateway g, even if global native defaults changed
 // after it started. Existing targets in either scope are rejected. On the
@@ -168,7 +160,7 @@ func core(g *rgw.Gateway) *gwbase.Core {
 //
 //purpose:construction
 func Create(ctx context.Context, g *rgw.Gateway, config Config) (*Placement, error) {
-	return create(ctx, core(g), config)
+	return create(ctx, gwbase.Of(g), config)
 }
 
 func create(ctx context.Context, g *gwbase.Core, config Config) (*Placement, error) {
@@ -190,11 +182,12 @@ func create(ctx context.Context, g *gwbase.Core, config Config) (*Placement, err
 	if err != nil {
 		return nil, err
 	}
-	p := &Placement{origin: gwbase.NewOrigin(g), Name: config.Name, RealmID: scope.RealmID, ZonegroupID: scope.GroupID, ZoneID: scope.ZoneID,
-		LocationConstraint: fmt.Sprint(group["api_name"]) + ":" + config.Name, scope: scope, config: config, poolIDs: poolIDs, activation: &activationState{}}
-	if apiName, ok := group["api_name"].(string); !ok || apiName == "" {
+	apiName, ok := group["api_name"].(string)
+	if !ok || apiName == "" {
 		return nil, errors.New("RGW zonegroup has no S3 API name")
 	}
+	p := &Placement{origin: gwbase.NewOrigin(g), Name: config.Name, RealmID: scope.RealmID, ZonegroupID: scope.GroupID, ZoneID: scope.ZoneID,
+		LocationConstraint: apiName + ":" + config.Name, scope: scope, config: config, poolIDs: poolIDs, activation: &activationState{}}
 	if scope.RealmID != "" {
 		if p.activation.period, err = currentPeriod(ctx, g, scope); err != nil {
 			return nil, err
@@ -414,7 +407,7 @@ func (p *Placement) Status(ctx context.Context) (State, error) {
 //
 //purpose:construction,condition
 func (p *Placement) Apply(ctx context.Context, g *rgw.Gateway) error {
-	return apply(ctx, core(g), p)
+	return apply(ctx, gwbase.Of(g), p)
 }
 
 func apply(ctx context.Context, g *gwbase.Core, p *Placement) error {
@@ -462,7 +455,7 @@ func apply(ctx context.Context, g *gwbase.Core, p *Placement) error {
 //
 //purpose:construction,condition
 func (p *Placement) Reload(ctx context.Context, g *rgw.Gateway) error {
-	return reload(ctx, core(g), p)
+	return reload(ctx, gwbase.Of(g), p)
 }
 
 func reload(ctx context.Context, g *gwbase.Core, p *Placement) error {

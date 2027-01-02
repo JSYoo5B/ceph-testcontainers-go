@@ -151,11 +151,7 @@ var topicNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,256}$`)
 //
 //purpose:observation,evidence
 func Queue(ctx context.Context, g *rgw.Gateway, topic Topic, sample Sample) (QueueSnapshot, error) {
-	var core *gwbase.Core
-	if g != nil {
-		core = gwbase.Of(g)
-	}
-	return queue(ctx, core, topic, sample)
+	return queue(ctx, gwbase.Of(g), topic, sample)
 }
 
 func normalize(topic Topic, sample Sample) (Sample, error) {

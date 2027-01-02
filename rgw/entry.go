@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
@@ -168,10 +169,13 @@ func (r *gatewayRegistry) ConfigTargets() map[string]testcontainers.Container {
 
 // AdminTarget resolves an intact gateway while the cluster topology is locked.
 func (r *gatewayRegistry) AdminTarget(name string) testcontainers.Container {
-	for id, g := range r.byName {
-		if name == "rgw."+id && g != nil && g.base() != nil && g.base().Name() == id && g.base().ValidateAdmin() == nil {
-			return g.base().Container()
-		}
+	id, ok := strings.CutPrefix(name, "rgw.")
+	if !ok {
+		return nil
 	}
-	return nil
+	core := r.byName[id].base()
+	if core == nil || core.Name() != id || core.ValidateAdmin() != nil {
+		return nil
+	}
+	return core.Container()
 }
