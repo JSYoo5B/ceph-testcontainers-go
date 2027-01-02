@@ -191,8 +191,6 @@ func startMDSWatch(ctx context.Context, settings watch.Settings, name string, re
 			e.Sequence, e.Kind, e.Started, e.Finished = servicehook.WatchMeta(m)
 			if err == nil {
 				e.Epoch, e.MDSMapEpoch, e.Status = s.epoch, s.mdsMapEpoch, cloneFilesystemStatus(s.status)
-			}
-			if err == nil {
 				e.Payload = &e.Status
 			}
 			return e

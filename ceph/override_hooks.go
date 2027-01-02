@@ -54,9 +54,6 @@ func (overrideHooks) Ready(c *Container) error { return c.poolPolicyReady() }
 // StartupTimeout bounds one fixture operation.
 func (overrideHooks) StartupTimeout(c *Container) time.Duration { return c.settings.startupTimeout }
 
-// Terminated returns the error of an operation on a terminated cluster.
-func (overrideHooks) Terminated() error { return errClusterTerminated }
-
 // Invalid classifies err as ErrInvalidRequest, keeping its text.
 func (overrideHooks) Invalid(err error) error { return invalid(err) }
 
@@ -75,15 +72,12 @@ func (overrideHooks) Reserve(ctx context.Context, c *Container, kind, key string
 	return token, nil
 }
 
-// Settle records handle for a reservation, or ends it when handle is nil,
-// and reports whether Terminate has started. The caller holds the mutex.
-func (overrideHooks) Settle(c *Container, token any, handle any) (bool, error) {
-	entry, ok := token.(*faultEntry)
-	if !ok || entry == nil {
-		return false, errFaultToken
+// Settle records handle for a reservation, or ends it when handle is nil. A
+// token that no reservation issued is ignored. The caller holds the mutex.
+func (overrideHooks) Settle(c *Container, token any, handle any) {
+	if entry, _ := token.(*faultEntry); entry != nil {
+		c.faults.settle(entry, "", handle, nil, nil)
 	}
-	c.faults.settle(entry, "", handle, nil, nil)
-	return c.closed, nil
 }
 
 // Release forgets the override of token while its key still maps to it. The
@@ -129,7 +123,7 @@ func (overrideHooks) BlocklistRemove(ctx context.Context, c *Container, address 
 // OpenDebugTarget checks that daemon is an OSD, MGR or MDS that this cluster
 // owns and can run, and returns the target of its admin socket. It waits for the topology
 // lock under ctx and holds no lock when it returns. A terminated cluster
-// returns the error of Terminated.
+// returns the same error as Ready.
 func (overrideHooks) OpenDebugTarget(ctx context.Context, c *Container, daemon string) (any, error) {
 	target, err := c.openDebugTarget(ctx, daemon)
 	if err != nil {

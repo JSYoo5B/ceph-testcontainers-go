@@ -37,9 +37,6 @@ func (c *Container) fullRatiosSession(ctx context.Context) (fullRatiosSession, e
 	return fullRatiosSession{session}, err
 }
 
-// FSID returns the cluster identity that the session captured.
-func (session fullRatiosSession) FSID() string { return session.fsid }
-
 // Read reads the three thresholds and the map epoch, guarded by the captured
 // identity before and after the read.
 func (session fullRatiosSession) Read(ctx context.Context) (FullRatioSnapshot, error) {

@@ -158,7 +158,7 @@ func TestBlocklistRestoreRefusedAfterTerminate(t *testing.T) {
 	view.Mutex.Unlock()
 	before := native.commands
 	err = change.Restore(t.Context())
-	if !errors.Is(err, overridehook.Terminated()) || err != overridehook.Terminated() {
+	if err != terminatedError(t, c) {
 		t.Fatalf("a restore on a terminated cluster returned %v", err)
 	}
 	if native.commands != before || native.removals != 0 || change.state.restored || len(held(c)) != 1 {
@@ -166,7 +166,7 @@ func TestBlocklistRestoreRefusedAfterTerminate(t *testing.T) {
 	}
 	// Admission after Terminate is a refusal with the same error.
 	later, err := AddBlocklist(t.Context(), c, "192.0.2.8:0/1", time.Minute)
-	if err != overridehook.Terminated() || later == nil || later.state.refused == nil || native.additions != 1 {
+	if err != terminatedError(t, c) || later == nil || later.state.refused == nil || native.additions != 1 {
 		t.Fatalf("an add on a terminated cluster: %v", err)
 	}
 }

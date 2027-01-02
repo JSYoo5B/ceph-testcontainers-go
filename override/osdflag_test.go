@@ -220,14 +220,14 @@ func TestOSDFlagRestoreRefusedAfterTerminate(t *testing.T) {
 	testhelper.TestSetClosed(c, true)
 	view.Mutex.Unlock()
 	before := len(native.calls)
-	if err := change.Restore(t.Context()); err != overridehook.Terminated() {
+	if err := change.Restore(t.Context()); err != terminatedError(t, c) {
 		t.Fatalf("a restore on a terminated cluster returned %v", err)
 	}
 	if len(native.calls) != before || change.state.restored || len(heldOSDFlags(c)) != 1 {
 		t.Fatal("a restore after Terminate ran a command or forgot the flag")
 	}
 	later, err := SetOSDFlag(t.Context(), c, ceph.OSDFlagNoScrub, true)
-	if err != overridehook.Terminated() || later == nil || later.state.refused == nil || native.mutations() != 1 {
+	if err != terminatedError(t, c) || later == nil || later.state.refused == nil || native.mutations() != 1 {
 		t.Fatalf("a set on a terminated cluster: %v", err)
 	}
 }

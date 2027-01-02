@@ -33,11 +33,11 @@ type fullRatiosState struct {
 }
 
 // fullRatiosProtocol admits through the session that OpenFullRatios opens.
-var fullRatiosProtocol = protocol{kind: overridehook.FullRatios, ownSession: true}
+var fullRatiosProtocol = protocol{kind: overridehook.FullRatios, subject: "full ratios", ownSession: true}
 
 // notAppliedFullRatios returns the handle of a call that changed nothing.
 func notAppliedFullRatios(cause error) (*FullRatiosHandle, error) {
-	return &FullRatiosHandle{state: &fullRatiosState{lifecycle: lifecycle{refused: cause}}}, cause
+	return &FullRatiosHandle{state: &fullRatiosState{lifecycle: lifecycle{protocol: fullRatiosProtocol, refused: cause}}}, cause
 }
 
 // SetFullRatios applies finite thresholds satisfying
@@ -99,14 +99,14 @@ func SetFullRatios(ctx context.Context, c *ceph.Container, requested ceph.FullRa
 	if err != nil {
 		return notAppliedFullRatios(err)
 	}
-	return applyOverride(ctx, c, func(err error) (*FullRatiosHandle, error) { return notAppliedFullRatios(err) },
-		func() (*FullRatiosHandle, error) { return setFullRatiosLocked(ctx, c, requested) })
+	return fullRatiosApplication(c, requested).apply(ctx, c)
 }
 
-// setFullRatiosLocked runs the apply with the cluster mutex held.
-func setFullRatiosLocked(ctx context.Context, c *ceph.Container, requested ceph.FullRatios) (*FullRatiosHandle, error) {
-	return applyLocked(ctx, c, fullRatiosProtocol, "",
-		func(err error) (*FullRatiosHandle, error) { return notAppliedFullRatios(err) }, func(ctx context.Context, token overridehook.Token) (*FullRatiosHandle, func() error, error) {
+func fullRatiosApplication(c *ceph.Container, requested ceph.FullRatios) application[FullRatiosHandle] {
+	return application[FullRatiosHandle]{
+		protocol: fullRatiosProtocol,
+		refuse:   notAppliedFullRatios,
+		capture: func(ctx context.Context, made lifecycle) (*FullRatiosHandle, func() error, error) {
 			session, err := overridehook.OpenFullRatios(ctx, c)
 			if err != nil {
 				return nil, nil, err
@@ -119,13 +119,14 @@ func setFullRatiosLocked(ctx context.Context, c *ceph.Container, requested ceph.
 				return nil, nil, errors.New("original native full ratios must have positive ascending thresholds")
 			}
 			change := &FullRatiosHandle{owner: c, state: &fullRatiosState{
-				previous: snapshot.Ratios, expected: snapshot.Ratios, fsid: snapshot.FSID, epoch: snapshot.Epoch, lifecycle: lifecycle{token: token},
+				previous: snapshot.Ratios, expected: snapshot.Ratios, fsid: snapshot.FSID, epoch: snapshot.Epoch, lifecycle: made,
 			}}
 			// Tracked before the first native step: an uncertain step still needs Restore.
 			return change, func() error {
 				return change.transition(ctx, session, requested)
 			}, nil
-		})
+		},
+	}
 }
 
 // Restore returns all three thresholds to their captured values. It is
@@ -145,30 +146,29 @@ func setFullRatiosLocked(ctx context.Context, c *ceph.Container, requested ceph.
 //purpose:condition,lifetime
 func (change *FullRatiosHandle) Restore(ctx context.Context) error {
 	if change == nil {
-		return errors.New("full ratios override is unavailable")
+		return fullRatiosProtocol.unavailable()
 	}
 	var l *lifecycle
 	if change.state != nil {
 		l = &change.state.lifecycle
 	}
-	return l.restore(ctx, change.owner, fullRatiosProtocol, "full ratios", change.restoreLocked)
+	return fullRatiosProtocol.bound(l).restore(ctx, change.owner, change.restorePrior)
 }
 
-func (change *FullRatiosHandle) restoreLocked(ctx context.Context, c *ceph.Container) error {
-	return change.state.lifecycle.restoreLocked(ctx, c, fullRatiosProtocol, "full ratios", func(ctx context.Context) error {
-		session, err := overridehook.OpenFullRatios(ctx, c)
-		if err != nil {
-			return err
-		}
-		if err := session.CheckIdentity(ctx, change.state.fsid); err != nil {
-			return err
-		}
-		if err := change.transition(ctx, session, change.state.previous); err != nil {
-			return err
-		}
+// restorePrior returns the native state to the one before change.
+func (change *FullRatiosHandle) restorePrior(ctx context.Context, c *ceph.Container) error {
+	session, err := overridehook.OpenFullRatios(ctx, c)
+	if err != nil {
+		return err
+	}
+	if err := session.CheckIdentity(ctx, change.state.fsid); err != nil {
+		return err
+	}
+	if err := change.transition(ctx, session, change.state.previous); err != nil {
+		return err
+	}
 
-		return nil
-	})
+	return nil
 }
 
 func normalizeFullRatios(ratios ceph.FullRatios) (ceph.FullRatios, error) {

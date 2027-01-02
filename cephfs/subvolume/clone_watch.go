@@ -176,8 +176,6 @@ func startCloneWatch(ctx context.Context, settings watch.Settings, name string, 
 			e.Sequence, e.Kind, e.Started, e.Finished = servicehook.WatchMeta(m)
 			if err == nil {
 				e.Status = copyCloneStatus(s)
-			}
-			if err == nil {
 				e.Payload = e.Status
 			}
 			return e

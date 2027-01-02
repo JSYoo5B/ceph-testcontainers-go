@@ -12,7 +12,7 @@
 // the native operations need the cluster mutex, held through WithTopology,
 // with two exceptions: OpenDebugTarget waits for the mutex itself and holds
 // none when it returns, and a DebugTarget takes it for each of its methods.
-// Terminated, StartupTimeout, CheckConfigAllowed, MessengerPolicySettings,
+// StartupTimeout, CheckConfigAllowed, MessengerPolicySettings,
 // DebugWindowRegistry and the pure checks and normalizations need none. A
 // function passed to WithTopology must not call a public ceph.Container
 // method that takes the cluster mutex and returns before the hook unlocks.
@@ -63,10 +63,9 @@ type hooks interface {
 	WithTopology(ctx context.Context, c *ceph.Container, fn func() error) error
 	Ready(c *ceph.Container) error
 	StartupTimeout(c *ceph.Container) time.Duration
-	Terminated() error
 	Invalid(err error) error
 	Reserve(ctx context.Context, c *ceph.Container, kind, key string) (any, error)
-	Settle(c *ceph.Container, token any, handle any) (bool, error)
+	Settle(c *ceph.Container, token any, handle any)
 	Release(c *ceph.Container, token any) bool
 	Tracks(c *ceph.Container, token any) bool
 	NormalizeBlocklistSession(address string) (string, error)
@@ -101,7 +100,6 @@ type hooks interface {
 
 // fullRatiosSession is what the registered hooks return from OpenFullRatios.
 type fullRatiosSession interface {
-	FSID() string
 	Read(ctx context.Context) (ceph.FullRatioSnapshot, error)
 	SetRatio(ctx context.Context, name string, value float64) error
 	CheckIdentity(ctx context.Context, fsid string) error
@@ -112,9 +110,6 @@ type fullRatiosSession interface {
 // caller holds the cluster mutex, taken through WithTopology, for the whole
 // life of the session and never keeps it afterwards.
 type FullRatiosSession struct{ session fullRatiosSession }
-
-// FSID returns the bootstrap identity that the session captured.
-func (s FullRatiosSession) FSID() string { return s.session.FSID() }
 
 // Read reads the three thresholds and the map epoch, guarded by the captured
 // identity before and after the read.
@@ -146,16 +141,12 @@ func WithTopology(ctx context.Context, c *ceph.Container, fn func() error) error
 	return get().WithTopology(ctx, c, fn)
 }
 
-// Ready refuses a terminated cluster or one without a control container. A
-// terminated cluster returns the error that Terminated returns. The caller
-// holds the mutex.
+// Ready refuses a terminated cluster or one without a control container. The
+// caller holds the mutex.
 func Ready(c *ceph.Container) error { return get().Ready(c) }
 
 // StartupTimeout bounds one fixture operation.
 func StartupTimeout(c *ceph.Container) time.Duration { return get().StartupTimeout(c) }
-
-// Terminated returns the error of an operation on a terminated cluster.
-func Terminated() error { return get().Terminated() }
 
 // Invalid classifies err as ceph.ErrInvalidRequest and keeps its text.
 func Invalid(err error) error { return get().Invalid(err) }
@@ -172,11 +163,9 @@ func Reserve(ctx context.Context, c *ceph.Container, kind Kind, key string) (Tok
 }
 
 // Settle records handle for a reservation, or ends the reservation when
-// handle is nil. It reports whether Terminate has started meanwhile. The
-// caller holds the mutex.
-func Settle(c *ceph.Container, token Token, handle any) (bool, error) {
-	return get().Settle(c, token.entry, handle)
-}
+// handle is nil. A token that no reservation issued is ignored. The caller holds
+// the mutex.
+func Settle(c *ceph.Container, token Token, handle any) { get().Settle(c, token.entry, handle) }
 
 // Release forgets the override of token while its key still maps to it. The
 // caller holds the mutex.
@@ -238,7 +227,7 @@ type DebugWindows interface {
 // OpenDebugTarget checks that daemon is an OSD, MGR or MDS that the cluster
 // owns and can run, and returns the target of its admin socket. It waits for
 // the topology lock under ctx and holds no lock when it returns. A terminated cluster
-// returns the error of Terminated.
+// is refused with the same error as by Ready.
 func OpenDebugTarget(ctx context.Context, c *ceph.Container, daemon string) (DebugTarget, error) {
 	target, err := get().OpenDebugTarget(ctx, c, daemon)
 	if err != nil {

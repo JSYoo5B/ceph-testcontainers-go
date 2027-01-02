@@ -203,8 +203,6 @@ func startLeaseWatch(ctx context.Context, settings watch.Settings, name string, 
 				s.Retention = maps.Clone(s.Retention)
 				s.Raw = bytes.Clone(s.Raw)
 				e.Status = &s
-			}
-			if err == nil {
 				e.Payload = e.Status
 			}
 			return e

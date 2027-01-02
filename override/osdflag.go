@@ -44,9 +44,11 @@ type osdFlagState struct {
 	previous, applied bool
 }
 
+var osdFlagProtocol = protocol{kind: overridehook.OSDFlag, subject: "OSD flag"}
+
 // notAppliedOSDFlag returns the handle of a call that changed nothing.
 func notAppliedOSDFlag(flag ceph.OSDFlag, cause error) (*OSDFlagHandle, error) {
-	return &OSDFlagHandle{flag: flag, state: &osdFlagState{lifecycle: lifecycle{refused: cause}}}, cause
+	return &OSDFlagHandle{flag: flag, state: &osdFlagState{lifecycle: lifecycle{protocol: osdFlagProtocol, refused: cause}}}, cause
 }
 
 // SetOSDFlag changes one reversible global flag while remembering its
@@ -98,23 +100,24 @@ func SetOSDFlag(ctx context.Context, c *ceph.Container, flag ceph.OSDFlag, enabl
 }
 
 func applyFlag(ctx context.Context, c *ceph.Container, flag ceph.OSDFlag, enabled bool, target *individualOSD) (*OSDFlagHandle, error) {
-	return applyOverride(ctx, c, func(err error) (*OSDFlagHandle, error) { return notAppliedOSDFlag(flag, err) },
-		func() (*OSDFlagHandle, error) { return setOSDFlagLocked(ctx, c, flag, enabled, target) })
+	return osdFlagApplication(c, flag, enabled, target).apply(ctx, c)
 }
 
-// setOSDFlagLocked runs the apply with the cluster mutex held.
-func setOSDFlagLocked(ctx context.Context, c *ceph.Container, flag ceph.OSDFlag, enabled bool, target *individualOSD) (*OSDFlagHandle, error) {
+func osdFlagApplication(c *ceph.Container, flag ceph.OSDFlag, enabled bool, target *individualOSD) application[OSDFlagHandle] {
 	key := string(flag)
 	if target != nil {
 		key = "osd." + strconv.Itoa(target.id) + "/" + key
 	}
-	return applyLocked(ctx, c, protocol{kind: overridehook.OSDFlag}, key,
-		func(err error) (*OSDFlagHandle, error) { return notAppliedOSDFlag(flag, err) }, func(ctx context.Context, token overridehook.Token) (*OSDFlagHandle, func() error, error) {
+	return application[OSDFlagHandle]{
+		protocol: osdFlagProtocol,
+		key:      key,
+		refuse:   func(err error) (*OSDFlagHandle, error) { return notAppliedOSDFlag(flag, err) },
+		capture: func(ctx context.Context, made lifecycle) (*OSDFlagHandle, func() error, error) {
 			current, err := target.read(ctx, c, flag)
 			if err != nil {
 				return nil, nil, err
 			}
-			change := &OSDFlagHandle{owner: c, flag: flag, state: &osdFlagState{target: target, previous: current, applied: enabled, lifecycle: lifecycle{token: token}}}
+			change := &OSDFlagHandle{owner: c, flag: flag, state: &osdFlagState{target: target, previous: current, applied: enabled, lifecycle: made}}
 			return change, func() error {
 				if change.state.previous == enabled {
 					return nil
@@ -131,7 +134,8 @@ func setOSDFlagLocked(ctx context.Context, c *ceph.Container, flag ceph.OSDFlag,
 				}
 				return nil
 			}, nil
-		})
+		},
+	}
 }
 
 // Restore returns only this flag to its original state. It is idempotent and
@@ -152,42 +156,41 @@ func setOSDFlagLocked(ctx context.Context, c *ceph.Container, flag ceph.OSDFlag,
 //purpose:condition,lifetime
 func (change *OSDFlagHandle) Restore(ctx context.Context) error {
 	if change == nil {
-		return errors.New("OSD flag override is unavailable")
+		return osdFlagProtocol.unavailable()
 	}
 	var l *lifecycle
 	if change.state != nil {
 		l = &change.state.lifecycle
 	}
-	return l.restore(ctx, change.owner, protocol{kind: overridehook.OSDFlag}, "OSD flag", change.restoreLocked)
+	return osdFlagProtocol.bound(l).restore(ctx, change.owner, change.restorePrior)
 }
 
-func (change *OSDFlagHandle) restoreLocked(ctx context.Context, c *ceph.Container) error {
-	return change.state.lifecycle.restoreLocked(ctx, c, protocol{kind: overridehook.OSDFlag}, "OSD flag", func(ctx context.Context) error {
-		target := change.state.target
-		current, err := target.read(ctx, c, change.flag)
-		if err != nil {
-			return err
-		}
+// restorePrior returns the native state to the one before change.
+func (change *OSDFlagHandle) restorePrior(ctx context.Context, c *ceph.Container) error {
+	target := change.state.target
+	current, err := target.read(ctx, c, change.flag)
+	if err != nil {
+		return err
+	}
 
-		if current == change.state.previous {
-			return nil
-		}
-		if current != change.state.applied {
-			return overridehook.Invalid(errors.New("OSD flag changed outside this override; refusing restoration"))
-		}
-		if err := change.state.command.Record(target.write(ctx, c, change.flag, change.state.previous)); err != nil {
-			return err
-		}
-		current, err = target.read(ctx, c, change.flag)
-		if err != nil {
-			return err
-		}
-		if current != change.state.previous {
-			return errors.New("OSD flag restoration readback differs from original state")
-		}
-
+	if current == change.state.previous {
 		return nil
-	})
+	}
+	if current != change.state.applied {
+		return overridehook.Invalid(errors.New("OSD flag changed outside this override; refusing restoration"))
+	}
+	if err := change.state.command.Record(target.write(ctx, c, change.flag, change.state.previous)); err != nil {
+		return err
+	}
+	current, err = target.read(ctx, c, change.flag)
+	if err != nil {
+		return err
+	}
+	if current != change.state.previous {
+		return errors.New("OSD flag restoration readback differs from original state")
+	}
+
+	return nil
 }
 
 // SetIndividualOSDNoOut sets the explicit noout bit on one owned OSD. An
