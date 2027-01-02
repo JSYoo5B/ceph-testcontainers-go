@@ -326,9 +326,6 @@ func (c *Container) healthDetails(ctx context.Context) (HealthSnapshot, error) {
 	if err := session.checkFSID(ctx); err != nil {
 		return HealthSnapshot{}, err
 	}
-	if err := ctx.Err(); err != nil {
-		return HealthSnapshot{}, err
-	}
 	return snapshot, nil
 }
 

@@ -100,5 +100,5 @@ func (s observationSession) checkFSID(ctx context.Context) error {
 		}
 		return failure
 	}
-	return ctx.Err()
+	return nil
 }

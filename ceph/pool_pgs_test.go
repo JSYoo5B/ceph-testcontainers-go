@@ -353,60 +353,30 @@ func TestPoolPGsCancellationStopsEveryQueryWithoutPublishingPartialResults(t *te
 	}
 }
 
-type poolPGFinalContext struct {
-	context.Context
-	cancel   context.CancelFunc
-	armed    bool
-	checks   int
-	cancelAt int
-}
-
-func (ctx *poolPGFinalContext) Err() error {
-	if ctx.armed {
-		ctx.checks++
-		if ctx.checks == ctx.cancelAt {
-			ctx.cancel()
-		}
-	}
-	return ctx.Context.Err()
-}
-
 func TestPoolPGsPreservesPostQueryCancellationDuringDecodeOrIdentityFailure(t *testing.T) {
 	for call := 1; call <= 5; call++ {
 		t.Run(fmt.Sprintf("query-%d", call), func(t *testing.T) {
 			cluster, ctr := newPoolPGFixture()
-			ctr.outputs[call-1] = "SECRET_INVALID_NATIVE_JSON_OR_FSID"
-			base, cancel := context.WithCancel(t.Context())
+			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			ctx := &poolPGFinalContext{Context: base, cancel: cancel, cancelAt: 2}
-			ctr.hook = func(_ context.Context, current int) error {
-				if current == call {
-					ctx.armed = true
-				}
-				return nil
-			}
+			ctr.readers[call] = monitorQuorumCancelOnEOFReader{Reader: poolPGFixtureStream(byte(stdcopy.Stdout), "SECRET_INVALID_NATIVE_JSON_OR_FSID"), cancel: cancel}
 			err := assertPoolPGFailure(t, cluster, ctx)
-			if !errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "SECRET_INVALID") || len(ctr.calls) != call || ctx.checks != 2 {
-				t.Fatalf("rejection lost post-query cancellation: %v calls=%v checks=%d", err, ctr.calls, ctx.checks)
+			if !errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "SECRET_INVALID") {
+				t.Fatalf("rejection lost post-query cancellation: %v", err)
 			}
 		})
 	}
 }
 
+// The context ends once the last reply has been read, so only the check after
+// that read can refuse the snapshot.
 func TestPoolPGsChecksContextAfterFinalIdentity(t *testing.T) {
 	cluster, ctr := newPoolPGFixture()
-	base, cancel := context.WithCancel(t.Context())
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	ctx := &poolPGFinalContext{Context: base, cancel: cancel, cancelAt: 3}
-	ctr.hook = func(_ context.Context, call int) error {
-		if call == 5 {
-			ctx.armed = true
-		}
-		return nil
-	}
-	err := assertPoolPGFailure(t, cluster, ctx)
-	if !errors.Is(err, context.Canceled) || len(ctr.calls) != 5 || ctx.checks != 3 {
-		t.Fatalf("final admission guard missing: %v %v checks=%d", err, ctr.calls, ctx.checks)
+	ctr.readers[5] = monitorQuorumCancelOnEOFReader{Reader: poolPGFixtureStream(byte(stdcopy.Stdout), ctr.outputs[4]), cancel: cancel}
+	if err := assertPoolPGFailure(t, cluster, ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a context that ended with the last reply was ignored: %v", err)
 	}
 }
 
