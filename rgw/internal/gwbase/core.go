@@ -206,7 +206,7 @@ func (c *Core) ValidateAdmin() error {
 }
 
 // AdminContext bounds a typed admin operation by the cluster's startup
-// timeout: the admin budget, which Admit and AdmitCreation start once the
+// timeout: the admin budget, which Admit and AdmitGateway start once the
 // topology mutex is held. Gateway.Admin has none: its caller's ctx is the
 // native command's budget.
 func AdminContext(ctx context.Context, cluster *ceph.Container) (context.Context, context.CancelFunc) {

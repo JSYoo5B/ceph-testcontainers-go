@@ -189,7 +189,7 @@ func readQueue(ctx context.Context, g *gwbase.Core, topic Topic, sample Sample, 
 	if err != nil {
 		return QueueSnapshot{}, err
 	}
-	admission, err := gwbase.AdmitCreation(ctx, g)
+	admission, err := gwbase.AdmitGateway(ctx, g)
 	if err != nil {
 		return QueueSnapshot{}, err
 	}

@@ -150,7 +150,7 @@ func create(ctx context.Context, g *gwbase.Core, config Config) (*gwbase.Account
 	if err != nil {
 		return nil, err
 	}
-	admission, err := gwbase.AdmitCreation(ctx, g)
+	admission, err := gwbase.AdmitGateway(ctx, g)
 	if err != nil {
 		return nil, err
 	}

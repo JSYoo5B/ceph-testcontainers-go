@@ -168,7 +168,7 @@ func create(ctx context.Context, g *gwbase.Core, config Config) (*Placement, err
 	if err != nil {
 		return nil, err
 	}
-	admission, err := gwbase.AdmitCreation(ctx, g)
+	admission, err := gwbase.AdmitGateway(ctx, g)
 	if err != nil {
 		return nil, err
 	}
@@ -411,7 +411,7 @@ func (p *Placement) Apply(ctx context.Context, g *rgw.Gateway) error {
 }
 
 func apply(ctx context.Context, g *gwbase.Core, p *Placement) error {
-	admission, err := gwbase.AdmitCreation(ctx, g)
+	admission, err := gwbase.AdmitGateway(ctx, g)
 	if err != nil {
 		return err
 	}
@@ -459,7 +459,7 @@ func (p *Placement) Reload(ctx context.Context, g *rgw.Gateway) error {
 }
 
 func reload(ctx context.Context, g *gwbase.Core, p *Placement) error {
-	admission, err := gwbase.AdmitCreation(ctx, g)
+	admission, err := gwbase.AdmitGateway(ctx, g)
 	if err != nil {
 		return err
 	}

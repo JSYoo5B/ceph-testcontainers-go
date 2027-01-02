@@ -167,7 +167,7 @@ func (g *Gateway) CreateRole(ctx context.Context, config RoleConfig) (*Role, err
 		return nil, err
 	}
 	core := g.base()
-	admission, err := gwbase.AdmitCreation(ctx, core)
+	admission, err := gwbase.AdmitGateway(ctx, core)
 	if err != nil {
 		return nil, err
 	}
