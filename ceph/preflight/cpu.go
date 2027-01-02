@@ -52,11 +52,11 @@ func cpuState(data []byte, readErr error) (State, Kind) {
 		}
 		return StateUnknown, ""
 	}
-	max, _, err := cpulimit.Parse(data)
+	limit, _, err := cpulimit.Parse(data)
 	switch {
 	case errors.Is(err, ceph.ErrEnvironmentUnavailable):
 		return StateUnavailable, KindEnvironment
-	case err != nil || max != cpuProbeMax:
+	case err != nil || limit != cpuProbeMax:
 		return StateUnknown, ""
 	}
 	return StateObserved, ""

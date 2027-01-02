@@ -97,7 +97,7 @@ func Parse(data []byte) (Max, Stat, error) {
 	if len(lines) < 3 || lines[0] != "0::/" || lines[1] != "0::/" {
 		return Max{}, Stat{}, Environment("the target does not run in a cgroup v2 namespace of its own")
 	}
-	max, err := ParseMax(lines[2])
+	limit, err := ParseMax(lines[2])
 	if err != nil {
 		return Max{}, Stat{}, err
 	}
@@ -115,7 +115,7 @@ func Parse(data []byte) (Max, Stat, error) {
 			return Max{}, Stat{}, Environment("the target's cpu.stat has no %s: CFS bandwidth statistics are unavailable", key)
 		}
 	}
-	return max, Stat{Periods: stat["nr_periods"], Throttled: stat["nr_throttled"], ThrottledUsec: stat["throttled_usec"]}, nil
+	return limit, Stat{Periods: stat["nr_periods"], Throttled: stat["nr_throttled"], ThrottledUsec: stat["throttled_usec"]}, nil
 }
 
 // ParseMax decodes "<quota|max> <period>".

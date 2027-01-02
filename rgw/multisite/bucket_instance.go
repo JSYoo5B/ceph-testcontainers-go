@@ -55,9 +55,9 @@ type rgwObjectVersion struct {
 }
 
 // atLeast reports whether v is a write of the same version line no older than
-// min. Two unset versions never compare.
-func (v rgwObjectVersion) atLeast(min rgwObjectVersion) bool {
-	return v.set && min.set && v.tag == min.tag && v.ver >= min.ver
+// want. Two unset versions never compare.
+func (v rgwObjectVersion) atLeast(want rgwObjectVersion) bool {
+	return v.set && want.set && v.tag == want.tag && v.ver >= want.ver
 }
 
 // decodeObjectVersion reads the "ver" member of a native metadata document.

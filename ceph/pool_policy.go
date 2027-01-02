@@ -274,8 +274,7 @@ func (c *Container) nativePoolDomains(ctx context.Context, placement PoolPlaceme
 		}
 		buckets[node.ID] = node
 		if node.Name == placement.CRUSHRoot && node.Type == "root" {
-			copy := node
-			root = &copy
+			root = &node
 		}
 	}
 	if root == nil {

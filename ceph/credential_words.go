@@ -69,11 +69,11 @@ func shellWordEnd(line string, start int) int {
 		case '\\':
 			i += 2
 		case '\'':
-			close := strings.IndexByte(line[i+1:], '\'')
-			if close < 0 {
+			closing := strings.IndexByte(line[i+1:], '\'')
+			if closing < 0 {
 				return len(line)
 			}
-			i += close + 2
+			i += closing + 2
 		case '"':
 			i++
 			for i < len(line) && line[i] != '"' {
