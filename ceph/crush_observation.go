@@ -78,12 +78,12 @@ func (o *Observer) CRUSHHierarchy(ctx context.Context) (CRUSHHierarchy, error) {
 			return CRUSHHierarchy{}, err
 		}
 		var zero CRUSHHierarchy
-		read := func() ([]byte, error) { return s.query(ctx, "osd", "dump", "--format", "json") }
+		read := func() ([]byte, error) { return s.query(ctx, "osd dump", "--format", "json") }
 		before, err := read()
 		if err != nil {
 			return zero, err
 		}
-		data, err := s.query(ctx, "osd", "crush", "dump", "--format", "json")
+		data, err := s.query(ctx, "osd crush dump", "--format", "json")
 		if err != nil {
 			return zero, err
 		}

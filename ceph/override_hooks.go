@@ -357,7 +357,7 @@ func (overrideHooks) IndividualNoOut(ctx context.Context, c *Container, id int) 
 	if err != nil {
 		return "", "", false, err
 	}
-	data, err := session.query(ctx, "osd", "dump", "--format", "json")
+	data, err := session.query(ctx, "osd dump", "--format", "json")
 	if err != nil {
 		return "", "", false, err
 	}

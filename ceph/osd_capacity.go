@@ -48,7 +48,7 @@ func (o *OSDContainer) Capacity(ctx context.Context) (OSDCapacity, error) {
 		if err := o.checkCapacityIdentity(ctx, s); err != nil {
 			return OSDCapacity{}, err
 		}
-		data, err := s.query(ctx, "osd", "df", "--format", "json")
+		data, err := s.query(ctx, "osd df", "--format", "json")
 		if err != nil {
 			return OSDCapacity{}, err
 		}
@@ -71,7 +71,7 @@ func (o *OSDContainer) Capacity(ctx context.Context) (OSDCapacity, error) {
 // The manager's df row identifies the OSD by number alone. Check that
 // number against the same pinned cluster and registration on both sides.
 func (o *OSDContainer) checkCapacityIdentity(ctx context.Context, s observationSession) error {
-	data, err := s.query(ctx, "osd", "dump", "--format", "json")
+	data, err := s.query(ctx, "osd dump", "--format", "json")
 	if err != nil {
 		return err
 	}
