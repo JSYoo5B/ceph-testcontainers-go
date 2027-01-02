@@ -211,10 +211,6 @@ func (f *Fixture) CreateSyncGroup(ctx context.Context, scope SyncPolicyScope, co
 //
 //purpose:construction,condition
 func (g *SyncGroup) CreateFlow(ctx context.Context, config SyncFlowConfig) error {
-	_, err := g.fixture()
-	if err != nil {
-		return err
-	}
 	return g.change(ctx, func(opCtx context.Context, master *rgwZoneState, before map[string]any) ([]string, func(map[string]any) error, error) {
 		args, flow, key, err := g.flowConfig(config)
 		if err != nil {
@@ -238,10 +234,6 @@ func (g *SyncGroup) CreateFlow(ctx context.Context, config SyncFlowConfig) error
 //
 //purpose:condition
 func (g *SyncGroup) RemoveFlow(ctx context.Context, config SyncFlowConfig) error {
-	_, err := g.fixture()
-	if err != nil {
-		return err
-	}
 	return g.change(ctx, func(opCtx context.Context, master *rgwZoneState, before map[string]any) ([]string, func(map[string]any) error, error) {
 		args, flow, key, err := g.flowConfig(config)
 		if err != nil {
@@ -270,10 +262,6 @@ func (g *SyncGroup) RemoveFlow(ctx context.Context, config SyncFlowConfig) error
 //
 //purpose:construction,condition
 func (g *SyncGroup) SetStatus(ctx context.Context, status SyncGroupStatus) error {
-	_, err := g.fixture()
-	if err != nil {
-		return err
-	}
 	if !validRGWSyncStatus(status) {
 		return servicehook.Invalid(errors.New("invalid RGW sync group status"))
 	}
@@ -378,9 +366,9 @@ func (f *Fixture) validateSyncGroup(g *SyncGroup, allowRemoved bool) error {
 type rgwSyncMutation func(context.Context, *rgwZoneState, map[string]any) ([]string, func(map[string]any) error, error)
 
 func (g *SyncGroup) change(ctx context.Context, change rgwSyncMutation) error {
-	f := g.owner
-	if f == nil {
-		return servicehook.Invalid(errors.New("RGW multisite fixture is required"))
+	f, err := g.fixture()
+	if err != nil {
+		return err
 	}
 	if err := clusterutil.LockMutex(ctx, &f.topologyMu); err != nil {
 		return err

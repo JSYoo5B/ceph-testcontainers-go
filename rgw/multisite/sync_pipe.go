@@ -90,10 +90,6 @@ type SyncObjectTag struct{ Key, Value string }
 //
 //purpose:construction,condition
 func (g *SyncGroup) CreatePipe(ctx context.Context, config SyncPipeConfig) error {
-	_, err := g.fixture()
-	if err != nil {
-		return err
-	}
 	return g.change(ctx, func(opCtx context.Context, master *rgwZoneState, before map[string]any) ([]string, func(map[string]any) error, error) {
 		if !validRGWSyncID(config.ID) || strings.IndexFunc(config.Prefix, unicode.IsControl) != -1 {
 			return nil, nil, servicehook.Invalid(errors.New("invalid RGW sync pipe ID or prefix"))
@@ -131,10 +127,6 @@ func (g *SyncGroup) CreatePipe(ctx context.Context, config SyncPipeConfig) error
 //
 //purpose:construction,condition
 func (g *SyncGroup) SetPipePrefix(ctx context.Context, id, prefix string) error {
-	_, err := g.fixture()
-	if err != nil {
-		return err
-	}
 	if !validRGWSyncID(id) || strings.IndexFunc(prefix, unicode.IsControl) != -1 {
 		return servicehook.Invalid(errors.New("invalid RGW sync pipe ID or prefix"))
 	}
@@ -171,10 +163,6 @@ func (g *SyncGroup) SetPipePrefix(ctx context.Context, id, prefix string) error 
 //
 //purpose:condition
 func (g *SyncGroup) RemovePipe(ctx context.Context, id string) error {
-	_, err := g.fixture()
-	if err != nil {
-		return err
-	}
 	if !validRGWSyncID(id) {
 		return servicehook.Invalid(errors.New("invalid RGW sync pipe ID"))
 	}
