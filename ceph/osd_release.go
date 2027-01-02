@@ -40,13 +40,11 @@ func (o *OSDContainer) Release(ctx context.Context) error {
 }
 
 func (c *Container) releaseOSD(ctx context.Context, osd *OSDContainer) error {
+	// Not lockTopologyStep: a released OSD stays released after termination.
 	if err := c.lockTopology(ctx); err != nil {
 		return err
 	}
 	defer c.mu.Unlock()
-	if err := ctx.Err(); err != nil {
-		return err
-	}
 	if osd.released {
 		return nil
 	}

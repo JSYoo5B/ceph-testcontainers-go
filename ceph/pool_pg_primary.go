@@ -383,6 +383,7 @@ func (h *PGPrimaryOverrideHandle) ready(ctx context.Context) (bool, error) {
 			reported = nil
 		}
 	}
+	// Not lockTopologyStep: termination ends the wait as pgPrimaryFinal.
 	if err := c.lockTopology(ctx); err != nil {
 		return false, err
 	}

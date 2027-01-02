@@ -338,13 +338,10 @@ func (client *ClientConfig) remove(ctx context.Context, op string) error {
 	if err != nil {
 		return err
 	}
-	if err := c.lockTopology(ctx); err != nil {
+	if err := c.lockTopologyStep(ctx); err != nil {
 		return err
 	}
 	defer c.mu.Unlock()
-	if c.closed {
-		return errClusterTerminated
-	}
 	if !client.created {
 		return invalidRequest("cephx client was not created successfully by this cluster")
 	}

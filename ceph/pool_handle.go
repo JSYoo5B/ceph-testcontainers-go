@@ -258,6 +258,7 @@ func (p *Pool) observeUsage(ctx context.Context, c *Container) (PoolUsageSnapsho
 	if err := validateExistingPoolName(name); err != nil {
 		return PoolUsageSnapshot{}, err
 	}
+	// Not lockTopologyStep: termination ends the observation for good.
 	if err := c.lockTopology(ctx); err != nil {
 		return PoolUsageSnapshot{}, err
 	}
@@ -381,6 +382,7 @@ func (p *Pool) observePlacement(ctx context.Context, c *Container, subject strin
 	if err := validateExistingPoolName(name); err != nil {
 		return placementBracket{}, err
 	}
+	// Not lockTopologyStep: termination ends the observation for good.
 	if err := c.lockTopology(ctx); err != nil {
 		return placementBracket{}, err
 	}

@@ -26,13 +26,10 @@ func (c *Container) ConnectionConfig(ctx context.Context) (ConnectionConfig, err
 	if c == nil {
 		return ConnectionConfig{}, invalid(errors.New("ceph cluster is unavailable"))
 	}
-	if err := c.lockTopology(ctx); err != nil {
+	if err := c.lockTopologyStep(ctx); err != nil {
 		return ConnectionConfig{}, err
 	}
 	defer c.mu.Unlock()
-	if c.closed {
-		return ConnectionConfig{}, errClusterTerminated
-	}
 	config, keyring, complete, err := c.bootstrap.connection(ctx)
 	if err != nil {
 		return ConnectionConfig{}, err

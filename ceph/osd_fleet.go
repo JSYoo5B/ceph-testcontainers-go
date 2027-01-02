@@ -155,16 +155,10 @@ func (c *Container) AddOSD(ctx context.Context, configs ...OSDOptions) (*OSDCont
 	if plan.imageSet {
 		image = plan.image
 	}
-	if err := c.lockTopology(ctx); err != nil {
+	if err := c.lockTopologyStep(ctx); err != nil {
 		return nil, err
 	}
 	defer c.mu.Unlock()
-	if c.closed {
-		return nil, errClusterTerminated
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
 	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
 	defer cancel()
 	if err := c.settings.checkOSDFileCapacity(image, c.staticFacts().CephVersion); err != nil {
@@ -416,25 +410,15 @@ func (om osdMap) assignDeviceClass(ctx context.Context, osd *OSDContainer) error
 
 // removeOSD implements OSDContainer.Remove, which documents the behavior. The caller
 // checks the handle under the topology lock.
-func (c *Container) removeOSD(ctx context.Context, handle *OSDContainer) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if err := c.lockTopology(ctx); err != nil {
+func (c *Container) removeOSD(ctx context.Context, osd *OSDContainer) error {
+	if err := c.lockTopologyStep(ctx); err != nil {
 		return err
 	}
 	defer c.mu.Unlock()
-	if c.closed {
-		return errClusterTerminated
-	}
-	if err := ctx.Err(); err != nil {
+	id := osd.ID
+	if err := c.fleet.osdHandles.current(osd); err != nil {
 		return err
 	}
-	id := handle.ID
-	if err := c.fleet.osdHandles.current(handle); err != nil {
-		return err
-	}
-	osd := handle
 	if osd.releasing {
 		return invalidRequest("osd.%d is being released; retry OSDContainer.Release", id)
 	}
@@ -443,9 +427,6 @@ func (c *Container) removeOSD(ctx context.Context, handle *OSDContainer) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
 	defer cancel()
-	if err := ctx.Err(); err != nil {
-		return err
-	}
 	name := fmt.Sprintf("osd.%d", id)
 	if err := c.osdFleet().checkOSDRemovable(ctx, osd); err != nil {
 		return err

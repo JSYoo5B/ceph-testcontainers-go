@@ -65,13 +65,10 @@ func (c *Container) AddManager(ctx context.Context, name string, opts ...DaemonO
 	if err := clockOnlyForMonitors(daemon, "AddManager"); err != nil {
 		return nil, err
 	}
-	if err := c.lockTopology(ctx); err != nil {
+	if err := c.lockTopologyStep(ctx); err != nil {
 		return nil, err
 	}
 	defer c.mu.Unlock()
-	if c.closed {
-		return nil, errClusterTerminated
-	}
 	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
 	defer cancel()
 	mgr, err := c.monitorTopology().startManager(ctx, name, c.managerLaunch(daemon))
@@ -270,13 +267,10 @@ func (c *Container) removeManager(ctx context.Context, handle *ManagerContainer)
 	if err := validateDaemonName("manager", name); err != nil {
 		return err
 	}
-	if err := c.lockTopology(ctx); err != nil {
+	if err := c.lockTopologyStep(ctx); err != nil {
 		return err
 	}
 	defer c.mu.Unlock()
-	if c.closed {
-		return errClusterTerminated
-	}
 	return c.monitorTopology().retireManager(ctx, handle)
 }
 

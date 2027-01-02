@@ -183,13 +183,10 @@ func (c *Container) Zones(ctx context.Context) (ZoneLayout, error) {
 	if c.boundary == nil {
 		return ZoneLayout{}, invalidRequest("the cluster has no zones: use WithZoneConfig")
 	}
-	if err := c.lockTopology(ctx); err != nil {
+	if err := c.lockTopologyStep(ctx); err != nil {
 		return ZoneLayout{}, err
 	}
 	defer c.mu.Unlock()
-	if c.closed {
-		return ZoneLayout{}, errClusterTerminated
-	}
 	var placements []osdZonePlacement
 	for _, osd := range c.fleet.osdHandles.each() {
 		if !osd.purged {

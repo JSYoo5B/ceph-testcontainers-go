@@ -136,13 +136,10 @@ func (c *Container) addMonitor(ctx context.Context, name string, opts ...DaemonO
 	if err != nil {
 		return nil, err
 	}
-	if err := c.lockTopology(ctx); err != nil {
+	if err := c.lockTopologyStep(ctx); err != nil {
 		return nil, err
 	}
 	defer c.mu.Unlock()
-	if c.closed {
-		return nil, errClusterTerminated
-	}
 	if (name == "a" && !c.monitorTopology().firstMonitorTerminated()) || c.members.roster.monitor(name) != nil {
 		return nil, invalidRequest("monitor %s is already owned", name)
 	}
@@ -321,13 +318,10 @@ func (c *Container) monitorJoinOptions(join monitorJoin, ports []int) []testcont
 // removeMonitor implements MonitorContainer.Remove, which documents the behavior. The caller
 // checks the handle under the topology lock.
 func (c *Container) removeMonitor(ctx context.Context, handle *MonitorContainer) error {
-	if err := c.lockTopology(ctx); err != nil {
+	if err := c.lockTopologyStep(ctx); err != nil {
 		return err
 	}
 	defer c.mu.Unlock()
-	if c.closed {
-		return errClusterTerminated
-	}
 	if err := c.monitorTopology().retireMonitor(ctx, handle); err != nil {
 		return err
 	}
@@ -497,9 +491,6 @@ func (c *Container) RefreshMonitorConfig(ctx context.Context) error {
 // 6: the context, then the topology lock, then a terminated cluster. On
 // success the caller owns c.mu.Unlock; on error nothing is held.
 func (c *Container) lockTopologyStep(ctx context.Context) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
 	if err := c.lockTopology(ctx); err != nil {
 		return err
 	}

@@ -20,13 +20,10 @@ func (c *Container) reserveTrackedHostPortsWith(ctx context.Context, count int, 
 	if c == nil {
 		return nil, invalid(errors.New("ceph cluster is unavailable"))
 	}
-	if err := c.lockTopology(ctx); err != nil {
+	if err := c.lockTopologyStep(ctx); err != nil {
 		return nil, err
 	}
 	defer c.mu.Unlock()
-	if c.closed {
-		return nil, errClusterTerminated
-	}
 	// Do not gate the publication on ctx: the native allocator now exists.
 	lease, err := reserveAndTrack(func(lease *hostPortLease) { c.portLeases.track(lease) }, func() (*hostPortLease, error) {
 		return reserve(ctx, c.settings.essentialImage, c.staticFacts().PublicAddress, count, c.settings.startupTimeout)

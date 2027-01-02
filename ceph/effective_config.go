@@ -61,13 +61,10 @@ func (c *Container) runningDaemonProcess(ctx context.Context, h interface {
 	daemonHandle
 	testcontainers.Container
 }) (daemonProcess, error) {
-	if err := c.lockTopology(ctx); err != nil {
+	if err := c.lockTopologyStep(ctx); err != nil {
 		return daemonProcess{}, err
 	}
 	defer c.mu.Unlock()
-	if c.closed {
-		return daemonProcess{}, errClusterTerminated
-	}
 	if !h.ownedBy(c) || h.GetContainerID() == "" {
 		return daemonProcess{}, invalidRequest("stale or unowned daemon")
 	}

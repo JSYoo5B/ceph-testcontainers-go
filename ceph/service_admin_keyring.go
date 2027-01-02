@@ -52,13 +52,10 @@ func (c *Container) RefreshServiceAdminKeyring(ctx context.Context, name string)
 	if c == nil {
 		return invalidRequest("missing cluster")
 	}
-	if err := c.lockTopology(ctx); err != nil {
+	if err := c.lockTopologyStep(ctx); err != nil {
 		return err
 	}
 	defer c.mu.Unlock()
-	if c.closed {
-		return errClusterTerminated
-	}
 	g := c.serviceAdminGeneration()
 	if !g.ready {
 		return invalidRequest("complete AdoptAdminKeyring before refreshing services")
