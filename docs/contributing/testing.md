@@ -678,11 +678,12 @@ describes its rows and statuses.
 `TestMessengerCoverageManifest` checks the manifest without Docker: every
 named test and symbol exists, covered and partial rows have cases, every test
 the daemon-to-daemon table cites is mapped, and a cited `TestName/subtest`
-runs through `t.Run` in the test, a helper or another subtest. The validator
-follows subtest names that are string literals, literal table fields in the
-same function, or `harness.NetworkModes` modes; cite the top-level test otherwise. A
-receipt marker must be in code the cited test reaches. Regenerate the reference from
-a Ceph checkout at the pinned commit:
+runs through `t.Run` in the test, a helper or another subtest. The source
+analysis in `internal/tools/testreach` follows subtest names that are string
+literals, literal table fields in the same function, or `harness.NetworkModes`
+modes; cite the top-level test otherwise. A receipt marker must be in code the
+cited test reaches. Regenerate the reference from a Ceph checkout at the pinned
+commit:
 
 ```sh
 python3 .github/scripts/messenger_reference.py generate --source ~/ceph \

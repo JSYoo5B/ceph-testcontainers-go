@@ -4,18 +4,15 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"maps"
 	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/tools/testreach"
 )
 
 // The Messenger coverage manifest maps each environment requirement of the
@@ -82,24 +79,6 @@ type referenceEntry struct {
 	Symbol string `json:"symbol"`
 }
 
-// coverageSources is what the validator knows about the package's test
-// sources: what each top-level test function runs and reaches.
-type coverageSources struct {
-	tests map[string]*coverageTest
-}
-
-// coverageTest is one top-level test: the subtest paths it runs, relative
-// to it (such as "host" or "host/v2"), and the string literals of the code
-// it reaches, where its receipt markers are.
-type coverageTest struct {
-	subtests map[string]bool
-	literals map[string]bool
-	// suiteCases are the literals of each testify suite method the test
-	// runs, by method name: a citation of that method's subtest is checked
-	// against its own literals, not those of its suite siblings.
-	suiteCases map[string]map[string]bool
-}
-
 var (
 	coverageAreas    = []string{"messenger", "client-mon-mgr", "client-osd", "client-mds", "rbd", "targeted-command", "daemon-path", "service-path"}
 	coverageEvidence = []string{"native-state", "outcome", "none"}
@@ -128,523 +107,6 @@ func readCoverageJSON(t *testing.T, path string, value any, strict bool) {
 	}
 }
 
-// scanCoverageSources parses every Go file of the integration test packages
-// under dir, whatever its build tags: dir itself, the test packages beside
-// it and the harness they share. The manifest cites tests of any of them,
-// and their code reaches the harness.
-func scanCoverageSources(t *testing.T, dir string) coverageSources {
-	t.Helper()
-	paths, err := filepath.Glob(filepath.Join(dir, "*.go"))
-	if err != nil || len(paths) == 0 {
-		t.Fatalf("test sources in %s: %v %v", dir, paths, err)
-	}
-	nested, err := filepath.Glob(filepath.Join(dir, "*", "*.go"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	paths = append(paths, nested...)
-	files := map[string]string{}
-	for _, path := range paths {
-		data, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		files[path] = string(data)
-	}
-	sources, err := parseCoverageSources(files)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return sources
-}
-
-// parseCoverageSources analyses the given files of one package, keyed by
-// name. For each top-level test function it records the subtest paths the
-// test runs and the string literals of the code it reaches.
-//
-// The analysis is static and best effort. A test reaches the functions and
-// methods of the package it calls or passes as values, transitively. A
-// subtest is a Run call on a value that is no imported package, with a
-// function literal or a function as its second argument; the call adds its
-// names, and the paths its function runs below them, to the scope it appears
-// in, whether that is the test, a helper the test calls or another subtest.
-// A name is followed when it is a string literal, or a variable or field
-// whose values are string literals in the same file: a table in a composite
-// literal ranged over directly or through a variable, keyed fields of its
-// elements, and the arguments of the harness.NetworkModes constructor. The
-// packages are analysed as one: a harness.Name selector names the
-// package-level declaration Name. A Run whose
-// name is not followed adds no path, so a citation below it fails instead of
-// matching a literal that some other test uses.
-func parseCoverageSources(files map[string]string) (coverageSources, error) {
-	a := &coverageAnalyzer{
-		funcs:    map[string][]*ast.FuncDecl{},
-		methods:  map[string][]*ast.FuncDecl{},
-		globals:  map[string][]*ast.ValueSpec{},
-		subtests: map[*ast.FuncDecl]map[string]bool{},
-		visiting: map[*ast.FuncDecl]bool{},
-		receiver: map[string][]*ast.FuncDecl{},
-	}
-	fset := token.NewFileSet()
-	var tests []*ast.FuncDecl
-	for _, name := range slices.Sorted(maps.Keys(files)) {
-		// Object resolution binds each local identifier to its declaration
-		// within the file, which is what following a subtest name needs.
-		file, err := parser.ParseFile(fset, name, files[name], 0)
-		if err != nil {
-			return coverageSources{}, err
-		}
-		for _, decl := range file.Decls {
-			switch decl := decl.(type) {
-			case *ast.FuncDecl:
-				if decl.Body == nil {
-					continue
-				}
-				if decl.Recv != nil {
-					a.methods[decl.Name.Name] = append(a.methods[decl.Name.Name], decl)
-					if len(decl.Recv.List) == 1 {
-						if kind := receiverTypeName(decl.Recv.List[0].Type); kind != "" {
-							a.receiver[kind] = append(a.receiver[kind], decl)
-						}
-					}
-					continue
-				}
-				a.funcs[decl.Name.Name] = append(a.funcs[decl.Name.Name], decl)
-				if strings.HasPrefix(decl.Name.Name, "Test") {
-					tests = append(tests, decl)
-				}
-			case *ast.GenDecl:
-				for _, spec := range decl.Specs {
-					if spec, ok := spec.(*ast.ValueSpec); ok {
-						for _, ident := range spec.Names {
-							a.globals[ident.Name] = append(a.globals[ident.Name], spec)
-						}
-					}
-				}
-			}
-		}
-	}
-	sources := coverageSources{tests: map[string]*coverageTest{}}
-	for _, decl := range tests {
-		test := &coverageTest{subtests: a.funcSubtests(decl), literals: a.literals(decl), suiteCases: map[string]map[string]bool{}}
-		walk(decl.Body, func(n ast.Node) bool {
-			if call, ok := n.(*ast.CallExpr); ok {
-				for _, method := range a.suiteCases(call) {
-					test.suiteCases[method.Name.Name] = a.literals(method)
-				}
-			}
-			return true
-		})
-		sources.tests[decl.Name.Name] = test
-	}
-	return sources, nil
-}
-
-// receiverTypeName is the type name of a method receiver: T or *T.
-func receiverTypeName(expr ast.Expr) string {
-	if star, ok := expr.(*ast.StarExpr); ok {
-		expr = star.X
-	}
-	if ident, ok := expr.(*ast.Ident); ok {
-		return ident.Name
-	}
-	return ""
-}
-
-// suiteRun returns the methods of the type a suite.Run call runs: every
-// method of the type passed as &T{...} or new(T), and its Test* cases.
-// suite.Run reaches them by reflection, so nothing else follows them.
-func (a *coverageAnalyzer) suiteRun(call *ast.CallExpr) (all, cases []*ast.FuncDecl) {
-	sel, ok := call.Fun.(*ast.SelectorExpr)
-	if !ok || sel.Sel.Name != "Run" || len(call.Args) != 2 {
-		return nil, nil
-	}
-	if x, ok := sel.X.(*ast.Ident); !ok || x.Name != "suite" || !a.isImport(x) {
-		return nil, nil
-	}
-	var kind string
-	switch arg := call.Args[1].(type) {
-	case *ast.UnaryExpr:
-		if lit, ok := arg.X.(*ast.CompositeLit); ok && arg.Op == token.AND {
-			if ident, ok := lit.Type.(*ast.Ident); ok {
-				kind = ident.Name
-			}
-		}
-	case *ast.CallExpr:
-		if fun, ok := arg.Fun.(*ast.Ident); ok && fun.Name == "new" && len(arg.Args) == 1 {
-			if ident, ok := arg.Args[0].(*ast.Ident); ok {
-				kind = ident.Name
-			}
-		}
-	}
-	for _, method := range a.receiver[kind] {
-		all = append(all, method)
-		name := method.Name.Name
-		if strings.HasPrefix(name, "Test") && (method.Type.Params == nil || len(method.Type.Params.List) == 0) {
-			cases = append(cases, method)
-		}
-	}
-	return all, cases
-}
-
-func (a *coverageAnalyzer) suiteCases(call *ast.CallExpr) []*ast.FuncDecl {
-	_, cases := a.suiteRun(call)
-	return cases
-}
-
-// coverageAnalyzer holds the package-level declarations of the analysed
-// sources.
-type coverageAnalyzer struct {
-	funcs    map[string][]*ast.FuncDecl
-	methods  map[string][]*ast.FuncDecl
-	globals  map[string][]*ast.ValueSpec
-	subtests map[*ast.FuncDecl]map[string]bool
-	visiting map[*ast.FuncDecl]bool
-	// receiver is the methods of each named type, for suite.Run.
-	receiver map[string][]*ast.FuncDecl
-}
-
-// subtestNameConstructors are package helpers whose string arguments name
-// the values they return, so ranging over a call to one names the subtests
-// by its literal arguments.
-var subtestNameConstructors = map[string]bool{"NetworkModes": true}
-
-// harnessName returns Name for a harness.Name selector.
-func harnessName(expr ast.Expr) (string, bool) {
-	sel, ok := expr.(*ast.SelectorExpr)
-	if !ok {
-		return "", false
-	}
-	pkg, ok := sel.X.(*ast.Ident)
-	if !ok || pkg.Name != "harness" || pkg.Obj != nil {
-		return "", false
-	}
-	return sel.Sel.Name, true
-}
-
-// isImport reports whether ident is an unresolved name that no package-level
-// declaration owns, which in these sources is an imported package.
-func (a *coverageAnalyzer) isImport(ident *ast.Ident) bool {
-	return ident.Obj == nil && a.funcs[ident.Name] == nil && a.globals[ident.Name] == nil
-}
-
-// referenced returns the package-level functions and values that node
-// names. A selector names every method of that name, whatever its receiver.
-func (a *coverageAnalyzer) referenced(node ast.Node) ([]*ast.FuncDecl, []*ast.ValueSpec) {
-	switch n := node.(type) {
-	case *ast.Ident:
-		if n.Obj == nil {
-			return a.funcs[n.Name], a.globals[n.Name]
-		}
-		switch decl := n.Obj.Decl.(type) {
-		case *ast.FuncDecl:
-			if decl.Recv == nil {
-				return []*ast.FuncDecl{decl}, nil
-			}
-		case *ast.ValueSpec:
-			if slices.Contains(a.globals[n.Name], decl) {
-				return nil, []*ast.ValueSpec{decl}
-			}
-		}
-	case *ast.SelectorExpr:
-		if name, ok := harnessName(n); ok {
-			return a.funcs[name], a.globals[name]
-		}
-		if x, ok := n.X.(*ast.Ident); ok && a.isImport(x) {
-			return nil, nil
-		}
-		return a.methods[n.Sel.Name], nil
-	}
-	return nil, nil
-}
-
-// walk visits node like ast.Inspect but skips the identifiers that only
-// name a field or a selected member, so they are not taken for references to
-// package-level declarations of the same name.
-func walk(node ast.Node, visit func(ast.Node) bool) {
-	ast.Inspect(node, func(n ast.Node) bool {
-		if n == nil || !visit(n) {
-			return false
-		}
-		switch n := n.(type) {
-		case *ast.SelectorExpr:
-			walk(n.X, visit)
-			return false
-		case *ast.KeyValueExpr:
-			if _, ok := n.Key.(*ast.Ident); !ok {
-				walk(n.Key, visit)
-			}
-			walk(n.Value, visit)
-			return false
-		}
-		return true
-	})
-}
-
-// literals returns the string literals of decl and of every function,
-// method and package-level value it reaches.
-func (a *coverageAnalyzer) literals(decl *ast.FuncDecl) map[string]bool {
-	literals := map[string]bool{}
-	seen := map[ast.Node]bool{}
-	var visit func(ast.Node)
-	visit = func(root ast.Node) {
-		if seen[root] {
-			return
-		}
-		seen[root] = true
-		walk(root, func(n ast.Node) bool {
-			if lit, ok := n.(*ast.BasicLit); ok && lit.Kind == token.STRING {
-				if value, err := strconv.Unquote(lit.Value); err == nil {
-					literals[value] = true
-				}
-			}
-			funcs, specs := a.referenced(n)
-			for _, fn := range funcs {
-				visit(fn)
-			}
-			for _, spec := range specs {
-				visit(spec)
-			}
-			if call, ok := n.(*ast.CallExpr); ok {
-				all, _ := a.suiteRun(call)
-				for _, method := range all {
-					visit(method)
-				}
-			}
-			return true
-		})
-	}
-	visit(decl)
-	return literals
-}
-
-// funcSubtests returns the subtest paths that decl runs, relative to the
-// scope it is called in.
-func (a *coverageAnalyzer) funcSubtests(decl *ast.FuncDecl) map[string]bool {
-	if paths, ok := a.subtests[decl]; ok {
-		return paths
-	}
-	if a.visiting[decl] {
-		return nil
-	}
-	a.visiting[decl] = true
-	paths := a.nodeSubtests(decl.Body)
-	delete(a.visiting, decl)
-	a.subtests[decl] = paths
-	return paths
-}
-
-// nodeSubtests returns the subtest paths that the code of node runs.
-func (a *coverageAnalyzer) nodeSubtests(node ast.Node) map[string]bool {
-	paths := map[string]bool{}
-	walk(node, func(n ast.Node) bool {
-		if call, ok := n.(*ast.CallExpr); ok {
-			if _, cases := a.suiteRun(call); cases != nil {
-				for _, method := range cases {
-					paths[method.Name.Name] = true
-					for path := range a.funcSubtests(method) {
-						paths[method.Name.Name+"/"+path] = true
-					}
-				}
-				return false
-			}
-			if names, bodies, ok := a.subtestCall(call); ok {
-				inner := map[string]bool{}
-				for _, body := range bodies {
-					switch body := body.(type) {
-					case *ast.FuncDecl:
-						maps.Copy(inner, a.funcSubtests(body))
-					default:
-						maps.Copy(inner, a.nodeSubtests(body))
-					}
-				}
-				for _, name := range names {
-					paths[name] = true
-					for path := range inner {
-						paths[name+"/"+path] = true
-					}
-				}
-				return false
-			}
-		}
-		funcs, _ := a.referenced(n)
-		for _, fn := range funcs {
-			maps.Copy(paths, a.funcSubtests(fn))
-		}
-		return true
-	})
-	return paths
-}
-
-// subtestCall reports whether call runs a subtest, and returns the names it
-// can be followed to, as go test spells them, and the functions it runs.
-func (a *coverageAnalyzer) subtestCall(call *ast.CallExpr) ([]string, []ast.Node, bool) {
-	sel, ok := call.Fun.(*ast.SelectorExpr)
-	if !ok || sel.Sel.Name != "Run" || len(call.Args) != 2 {
-		return nil, nil, false
-	}
-	if x, ok := sel.X.(*ast.Ident); ok && a.isImport(x) {
-		return nil, nil, false
-	}
-	var bodies []ast.Node
-	if ident, ok := call.Args[1].(*ast.Ident); ok && (ident.Obj == nil || ident.Obj.Kind == ast.Fun) {
-		for _, fn := range a.funcs[ident.Name] {
-			bodies = append(bodies, fn)
-		}
-	} else if values, ok := a.values(call.Args[1], 0); ok {
-		for _, value := range values {
-			if lit, ok := value.(*ast.FuncLit); ok {
-				bodies = append(bodies, lit.Body)
-			}
-		}
-	}
-	if len(bodies) == 0 {
-		return nil, nil, false
-	}
-	values, ok := a.values(call.Args[0], 0)
-	if !ok {
-		return nil, bodies, true
-	}
-	var names []string
-	for _, value := range values {
-		lit, ok := value.(*ast.BasicLit)
-		if !ok || lit.Kind != token.STRING {
-			return nil, bodies, true
-		}
-		name, err := strconv.Unquote(lit.Value)
-		if err != nil {
-			return nil, bodies, true
-		}
-		names = append(names, strings.ReplaceAll(name, " ", "_"))
-	}
-	return names, bodies, true
-}
-
-// values returns the expressions that expr can be followed to: literals as
-// they are, local variables to what they are assigned or ranged over, and
-// fields to the keyed values of the composite literals that own them.
-func (a *coverageAnalyzer) values(expr ast.Expr, depth int) ([]ast.Expr, bool) {
-	if depth > 8 {
-		return nil, false
-	}
-	switch e := expr.(type) {
-	case *ast.ParenExpr:
-		return a.values(e.X, depth+1)
-	case *ast.UnaryExpr:
-		if e.Op == token.AND {
-			return a.values(e.X, depth+1)
-		}
-	case *ast.BasicLit, *ast.CompositeLit, *ast.FuncLit:
-		return []ast.Expr{e}, true
-	case *ast.Ident:
-		if e.Obj == nil || e.Obj.Kind != ast.Var {
-			return nil, false
-		}
-		switch decl := e.Obj.Decl.(type) {
-		case *ast.AssignStmt:
-			index := slices.IndexFunc(decl.Lhs, func(lhs ast.Expr) bool {
-				ident, ok := lhs.(*ast.Ident)
-				return ok && ident.Obj == e.Obj
-			})
-			if index < 0 {
-				return nil, false
-			}
-			if r, ok := decl.Rhs[0].(*ast.UnaryExpr); ok && len(decl.Rhs) == 1 && r.Op == token.RANGE {
-				return a.rangeValues(r.X, index == 0, depth+1)
-			}
-			if len(decl.Rhs) == len(decl.Lhs) {
-				return a.values(decl.Rhs[index], depth+1)
-			}
-		case *ast.ValueSpec:
-			index := slices.IndexFunc(decl.Names, func(name *ast.Ident) bool { return name.Obj == e.Obj })
-			if index >= 0 && len(decl.Values) == len(decl.Names) {
-				return a.values(decl.Values[index], depth+1)
-			}
-		}
-	case *ast.SelectorExpr:
-		owners, ok := a.values(e.X, depth+1)
-		if !ok {
-			return nil, false
-		}
-		var result []ast.Expr
-		for _, owner := range owners {
-			switch owner := owner.(type) {
-			case *ast.BasicLit:
-				// An element of a subtestNameConstructors call: every
-				// field of it is named by its literal argument.
-				result = append(result, owner)
-			case *ast.CompositeLit:
-				index := slices.IndexFunc(owner.Elts, func(elt ast.Expr) bool {
-					kv, ok := elt.(*ast.KeyValueExpr)
-					if !ok {
-						return false
-					}
-					key, ok := kv.Key.(*ast.Ident)
-					return ok && key.Name == e.Sel.Name
-				})
-				if index < 0 {
-					return nil, false
-				}
-				values, ok := a.values(owner.Elts[index].(*ast.KeyValueExpr).Value, depth+1)
-				if !ok {
-					return nil, false
-				}
-				result = append(result, values...)
-			default:
-				return nil, false
-			}
-		}
-		return result, true
-	}
-	return nil, false
-}
-
-// rangeValues returns the keys or the elements that ranging over x yields.
-func (a *coverageAnalyzer) rangeValues(x ast.Expr, keys bool, depth int) ([]ast.Expr, bool) {
-	if call, ok := x.(*ast.CallExpr); ok {
-		name, ok := harnessName(call.Fun)
-		if !ok || keys || !subtestNameConstructors[name] {
-			return nil, false
-		}
-		var result []ast.Expr
-		for _, arg := range call.Args {
-			if lit, ok := arg.(*ast.BasicLit); ok && lit.Kind == token.STRING {
-				result = append(result, lit)
-			}
-		}
-		return result, len(result) > 0
-	}
-	collections, ok := a.values(x, depth+1)
-	if !ok {
-		return nil, false
-	}
-	var result []ast.Expr
-	for _, collection := range collections {
-		lit, ok := collection.(*ast.CompositeLit)
-		if !ok {
-			return nil, false
-		}
-		_, isMap := lit.Type.(*ast.MapType)
-		if keys && !isMap {
-			return nil, false
-		}
-		for _, elt := range lit.Elts {
-			kv, isKV := elt.(*ast.KeyValueExpr)
-			switch {
-			case keys && !isKV:
-				return nil, false
-			case keys:
-				result = append(result, kv.Key)
-			case isKV:
-				result = append(result, kv.Value)
-			default:
-				result = append(result, elt)
-			}
-		}
-	}
-	return result, true
-}
-
 // hasMarker reports whether some reachable string literal contains marker
 // as a whole word, such as "HELD_REPLICATION_RECEIPT %s".
 func hasMarker(literals map[string]bool, marker string) bool {
@@ -666,7 +128,7 @@ func hasMarker(literals map[string]bool, marker string) bool {
 }
 
 // validateCoverage returns one problem per violated rule.
-func validateCoverage(manifest coverageManifest, reference coverageReference, sources coverageSources) []string {
+func validateCoverage(manifest coverageManifest, reference coverageReference, sources map[string]*testreach.Test) []string {
 	var problems []string
 	add := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
 	if manifest.Spec.Repository == "" || !hexCommit.MatchString(manifest.Spec.Commit) {
@@ -753,20 +215,20 @@ func validateCoverage(manifest coverageManifest, reference coverageReference, so
 				add("%s: malformed receipt marker %q", where, c.Receipt)
 			}
 			parent, path, _ := strings.Cut(c.Test, "/")
-			test := sources.tests[parent]
+			test := sources[parent]
 			if test == nil {
 				add("%s: test %s does not exist", where, parent)
 				continue
 			}
-			if path != "" && !test.subtests[path] {
+			if path != "" && !test.Subtests[path] {
 				add("%s: subtest %q is not one that %s runs as far as its sources can be followed; cite %s", where, path, parent, parent)
 			}
 			// A suite case's receipt must come from that method, not from a
 			// sibling of the same suite.
-			reach, owner := test.literals, parent
+			reach, owner := test.Literals, parent
 			if path != "" {
 				method := path[strings.LastIndex(path, "/")+1:]
-				if literals, ok := test.suiteCases[method]; ok {
+				if literals, ok := test.SuiteCases[method]; ok {
 					reach, owner = literals, parent+"/"+path
 				}
 			}
@@ -804,12 +266,7 @@ func guideDaemonPathTests(guide string) ([]string, error) {
 	if rows == 0 || len(names) == 0 {
 		return nil, fmt.Errorf("the daemon-to-daemon path table names no tests")
 	}
-	result := make([]string, 0, len(names))
-	for name := range names {
-		result = append(result, name)
-	}
-	sort.Strings(result)
-	return result, nil
+	return slices.Sorted(maps.Keys(names)), nil
 }
 
 func TestMessengerCoverageManifest(t *testing.T) {
@@ -817,7 +274,12 @@ func TestMessengerCoverageManifest(t *testing.T) {
 	var reference coverageReference
 	readCoverageJSON(t, coverageManifestPath, &manifest, true)
 	readCoverageJSON(t, coverageReferencePath, &reference, false)
-	sources := scanCoverageSources(t, ".")
+	// The test packages beside this one and the harness they share, too: the
+	// manifest cites tests of any of them.
+	sources, err := testreach.ParseDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, problem := range validateCoverage(manifest, reference, sources) {
 		t.Error(problem)
 	}
@@ -870,13 +332,7 @@ func TestMessengerCoverageManifest(t *testing.T) {
 			unmapped[entry.Kind] = append(unmapped[entry.Kind], entry.Symbol)
 		}
 	}
-	for _, kind := range slices.Sorted(func(yield func(string) bool) {
-		for kind := range reference.Counts {
-			if !yield(kind) {
-				return
-			}
-		}
-	}) {
+	for _, kind := range slices.Sorted(maps.Keys(reference.Counts)) {
 		t.Logf("MESSENGER_COVERAGE unmapped %s %d of %d: %s", kind, len(unmapped[kind]), reference.Counts[kind],
 			strings.Join(unmapped[kind], " "))
 	}
@@ -889,20 +345,23 @@ func TestMessengerCoverageValidator(t *testing.T) {
 	reference := coverageReference{CephCommit: commit, Entries: []referenceEntry{
 		{Kind: "osd_op", Symbol: "CEPH_OSD_OP_WRITE"}, {Kind: "message", Symbol: "CEPH_MSG_OSD_OP"},
 	}}
-	sources, err := parseCoverageSources(map[string]string{"writes_test.go": coverageValidatorSource})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, want := range map[string][]string{
-		"TestWrites":     {"bridge", "host", "nested", "nested/crc", "nested/v1", "nested/v2"},
-		"TestNoSubtests": nil,
-		"TestOther":      {"foreign"},
-		"TestComputed":   nil,
-		"TestPools":      {"bridge", "bridge/TestCreate", "bridge/TestRemove", "host", "host/TestCreate", "host/TestRemove"},
-	} {
-		if got := slices.Sorted(maps.Keys(sources.tests[name].subtests)); !slices.Equal(got, want) {
-			t.Errorf("%s runs subtests %q, want %q", name, got, want)
+	set := func(names ...string) map[string]bool {
+		result := map[string]bool{}
+		for _, name := range names {
+			result[name] = true
 		}
+		return result
+	}
+	sources := map[string]*testreach.Test{
+		"TestWrites":     {Subtests: set("bridge", "host", "nested", "nested/crc", "nested/v1", "nested/v2"), Literals: set("WRITE_RECEIPT host=%t")},
+		"TestNoSubtests": {},
+		"TestOther":      {Subtests: set("foreign"), Literals: set("OTHER_RECEIPT")},
+		"TestComputed":   {Literals: set("n%d", "inner")},
+		"TestPools": {
+			Subtests:   set("bridge", "bridge/TestCreate", "bridge/TestRemove", "host", "host/TestCreate", "host/TestRemove"),
+			Literals:   set("CREATE_RECEIPT", "REMOVE_RECEIPT"),
+			SuiteCases: map[string]map[string]bool{"TestCreate": set("CREATE_RECEIPT"), "TestRemove": set("REMOVE_RECEIPT")},
+		},
 	}
 	valid := func() coverageManifest {
 		return coverageManifest{
@@ -989,65 +448,3 @@ func TestMessengerCoverageValidator(t *testing.T) {
 		t.Fatal("a guide without the section was accepted")
 	}
 }
-
-// coverageValidatorSource is the test package TestMessengerCoverageValidator
-// checks citations against. TestOther runs a subtest whose name no other
-// test runs, and the subtests of TestComputed are below a computed name.
-const coverageValidatorSource = `package fake
-
-import (
-	"fmt"
-	"testing"
-
-	"github.com/stretchr/testify/suite"
-)
-
-func TestWrites(t *testing.T) {
-	for _, mode := range harness.NetworkModes(t, "host", "bridge") {
-		host, name := mode.Host, mode.Name
-		t.Run(name, func(t *testing.T) { writeAndReport(t, host) })
-	}
-	t.Run("nested", nestedCases)
-}
-
-func writeAndReport(t *testing.T, host bool) { t.Logf("WRITE_RECEIPT host=%t", host) }
-
-func nestedCases(t *testing.T) {
-	cases := []struct{ name string }{{name: "v1"}, {name: "v2"}}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {})
-	}
-	for name := range map[string]bool{"crc": true} {
-		check := func(t *testing.T) {}
-		t.Run(name, check)
-	}
-}
-
-func TestNoSubtests(t *testing.T) {}
-
-func TestOther(t *testing.T) {
-	t.Run("foreign", func(t *testing.T) { t.Log("OTHER_RECEIPT") })
-}
-
-func TestComputed(t *testing.T) {
-	t.Run(fmt.Sprintf("n%d", 1), func(t *testing.T) { t.Run("inner", func(t *testing.T) {}) })
-}
-
-type poolSuite struct{ suite.Suite }
-
-func (s *poolSuite) SetupSuite() {}
-func (s *poolSuite) TestCreate() { createAndReport(s.T()) }
-func (s *poolSuite) TestRemove() { s.T().Log("REMOVE_RECEIPT") }
-
-func createAndReport(t *testing.T) { t.Log("CREATE_RECEIPT") }
-
-type unrunSuite struct{ suite.Suite }
-
-func (s *unrunSuite) TestUnrun() {}
-
-func TestPools(t *testing.T) {
-	for _, mode := range harness.NetworkModes(t, "host", "bridge") {
-		t.Run(mode.Name, func(t *testing.T) { suite.Run(t, &poolSuite{}) })
-	}
-}
-`
