@@ -115,67 +115,77 @@ var (
 	errCRUSHOwnedOSD = errors.New("native OSD identity differs from the owned OSD registration in the CRUSH hierarchy read")
 )
 
+// errCRUSHInconsistent is the error of a native document of a CRUSH hierarchy
+// read that does not decode or contradicts itself.
+var errCRUSHInconsistent = errors.New("inconsistent native CRUSH hierarchy")
+
+// decodeHierarchyMap decodes one of the two OSDMap reads of a CRUSH hierarchy,
+// which must belong to the cluster fsid and list its pools.
+func decodeHierarchyMap(data []byte, fsid string) (nativeOSDMap, osdPolicySnapshot, error) {
+	m, err := decodeOSDMap(data)
+	if err != nil {
+		return m, osdPolicySnapshot{}, errCRUSHInconsistent
+	}
+	dump, err := m.policy()
+	if err != nil || dump.epoch == 0 || m.FSID == nil || *m.FSID != fsid || m.Pools == nil {
+		return m, osdPolicySnapshot{}, errCRUSHInconsistent
+	}
+	return m, dump, nil
+}
+
 // joinHierarchy checks map and OSD identity. A native document that does not
 // decode or contradicts itself returns another error than errCRUSHChanged
 // and errCRUSHOwnedOSD. The caller holds Container.mu.
 func joinHierarchy(before, data, after []byte, rules []crushRule, fsid string, cluster *Container) (CRUSHHierarchy, error) {
 	var zero CRUSHHierarchy
-	invalid := errors.New("inconsistent native CRUSH hierarchy")
-	var result CRUSHHierarchy
-	var first osdPolicySnapshot
-	for i, b := range [][]byte{before, after} {
-		m, err := decodeOSDMap(b)
-		if err != nil {
-			return zero, invalid
+	_, first, err := decodeHierarchyMap(before, fsid)
+	if err != nil {
+		return zero, err
+	}
+	m, last, err := decodeHierarchyMap(after, fsid)
+	if err != nil {
+		return zero, err
+	}
+	if first.epoch != last.epoch || len(first.osds) != len(last.osds) {
+		return zero, errCRUSHChanged
+	}
+	for id, osd := range last.osds {
+		if osd.UUID == "" {
+			return zero, errCRUSHInconsistent
 		}
-		dump, err := m.policy()
-		if err != nil || dump.epoch == 0 || m.FSID == nil || *m.FSID != fsid || m.Pools == nil {
-			return zero, invalid
-		}
-		if i == 0 {
-			first = dump
-			continue
-		}
-		if first.epoch != dump.epoch || len(first.osds) != len(dump.osds) {
+		if first.osds[id] != osd {
 			return zero, errCRUSHChanged
 		}
-		for id, osd := range dump.osds {
-			if osd.UUID == "" {
-				return zero, invalid
-			}
-			if first.osds[id] != osd {
-				return zero, errCRUSHChanged
-			}
-			if cluster.fleet.osdHandles.get(id) != nil {
-				if _, err := cluster.fleet.osdHandles.ownedState(dump, id); errors.Is(err, errUnreadableOSDUUID) {
-					return zero, invalid
-				} else if err != nil {
-					return zero, errCRUSHOwnedOSD
-				}
+		if cluster.fleet.osdHandles.get(id) != nil {
+			if _, err := cluster.fleet.osdHandles.ownedState(last, id); errors.Is(err, errUnreadableOSDUUID) {
+				return zero, errCRUSHInconsistent
+			} else if err != nil {
+				return zero, errCRUSHOwnedOSD
 			}
 		}
-		// The tree belongs to these OSDs only once both maps agree: one that
-		// was read after a change can name an OSD that the first map lacks.
-		if err := result.decodeTree(data, dump); err != nil {
-			return zero, err
+	}
+	// The tree belongs to these OSDs only once both maps agree: one that
+	// was read after a change can name an OSD that the first map lacks.
+	var result CRUSHHierarchy
+	if err := result.decodeTree(data, last); err != nil {
+		return zero, err
+	}
+	result.FSID, result.Epoch = fsid, uint32(last.epoch)
+	seen := map[int64]bool{}
+	for _, p := range *m.Pools {
+		if p.ID == nil || *p.ID < 0 || seen[*p.ID] || p.Name == nil || *p.Name == "" || p.CRUSHRule == nil {
+			return zero, errCRUSHInconsistent
 		}
-		result.FSID, result.Epoch = fsid, uint32(dump.epoch)
-		seen := map[int64]bool{}
-		for _, p := range *m.Pools {
-			if p.ID == nil || *p.ID < 0 || seen[*p.ID] || p.Name == nil || *p.Name == "" || p.CRUSHRule == nil {
-				return zero, invalid
-			}
-			seen[*p.ID] = true
-			rule, ok := crushRuleByID(rules, int(*p.CRUSHRule))
-			if !ok {
-				return zero, invalid
-			}
-			pool := CRUSHPool{ID: *p.ID, Name: *p.Name, RuleID: rule.id, RuleName: rule.name}
-			if placement, err := rule.placement(); err == nil && result.hasRoot(rule.steps[0].itemName) {
-				pool.Placement = &placement
-			}
-			result.Pools = append(result.Pools, pool)
+		seen[*p.ID] = true
+		rule, ok := crushRuleByID(rules, int(*p.CRUSHRule))
+		if !ok {
+			return zero, errCRUSHInconsistent
 		}
+		pool := CRUSHPool{ID: *p.ID, Name: *p.Name, RuleID: rule.id, RuleName: rule.name}
+		if placement, err := rule.placement(); err == nil && result.hasRoot(rule.steps[0].itemName) {
+			pool.Placement = &placement
+		}
+		result.Pools = append(result.Pools, pool)
 	}
 	return result, nil
 }
@@ -207,15 +217,15 @@ func (h *CRUSHHierarchy) decodeTree(data []byte, dump osdPolicySnapshot) error {
 			} `json:"items"`
 		} `json:"buckets"`
 	}
-	invalid := errors.New("invalid CRUSH bucket or device")
+	malformed := errors.New("invalid CRUSH bucket or device")
 	if decodeNativeReport(data, &tree) != nil || tree.Devices == nil || tree.Buckets == nil {
-		return invalid
+		return malformed
 	}
 	known, child := map[int]bool{}, map[int]bool{}
 	seenDevices := map[int]bool{}
 	for _, d := range tree.Devices {
 		if d.ID == nil || *d.ID < 0 || seenDevices[*d.ID] || d.Name == "" {
-			return invalid
+			return malformed
 		}
 		seenDevices[*d.ID] = true
 		osd, ok := dump.osds[*d.ID]
@@ -225,7 +235,7 @@ func (h *CRUSHHierarchy) decodeTree(data []byte, dump osdPolicySnapshot) error {
 			continue
 		}
 		if !ok {
-			return invalid
+			return malformed
 		}
 		known[*d.ID] = true
 		h.Devices = append(h.Devices, CRUSHDevice{ID: *d.ID, Name: d.Name, Class: d.Class, UUID: osd.UUID, Reweight: osd.Weight})
@@ -233,14 +243,14 @@ func (h *CRUSHHierarchy) decodeTree(data []byte, dump osdPolicySnapshot) error {
 	graph := map[int][]CRUSHChild{}
 	for _, b := range tree.Buckets {
 		if b.ID == nil || *b.ID >= 0 || known[*b.ID] || b.Name == "" || b.Type == "" || b.Weight == nil || b.Items == nil {
-			return invalid
+			return malformed
 		}
 		known[*b.ID] = true
 		_, class, _ := strings.Cut(b.Name, "~")
 		bucket := CRUSHBucket{ID: *b.ID, Name: b.Name, Type: b.Type, Class: class, Weight: float64(*b.Weight) / 65536}
 		for _, item := range b.Items {
 			if item.ID == nil || item.Weight == nil {
-				return invalid
+				return malformed
 			}
 			child[*item.ID] = true
 			bucket.Children = append(bucket.Children, CRUSHChild{ID: *item.ID, Weight: float64(*item.Weight) / 65536})
@@ -250,7 +260,7 @@ func (h *CRUSHHierarchy) decodeTree(data []byte, dump osdPolicySnapshot) error {
 	}
 	for id := range child {
 		if !known[id] {
-			return invalid
+			return malformed
 		}
 	}
 	visiting, done := map[int]bool{}, map[int]bool{}
@@ -274,7 +284,7 @@ func (h *CRUSHHierarchy) decodeTree(data []byte, dump osdPolicySnapshot) error {
 	}
 	for id := range graph {
 		if !visit(id) {
-			return invalid
+			return malformed
 		}
 	}
 	return nil
