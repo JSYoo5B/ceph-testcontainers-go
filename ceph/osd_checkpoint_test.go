@@ -151,19 +151,7 @@ func TestOSDCheckpointScript(t *testing.T) {
 			t.Fatal(err)
 		}
 		run(t, "restore", store, saved, 65<<20, true)
-		restored, err := os.Open(filepath.Join(store, "block"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		payload := make([]byte, len("checkpoint payload"))
-		_, err = restored.ReadAt(payload, 32<<20)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_ = restored.Close()
-		if string(payload) != "checkpoint payload" {
-			t.Fatal("checkpoint data was not restored")
-		}
+		requireCheckpointBlock(t, store)
 		run(t, "restore", store, saved, 65<<20, true)
 		// Model a lost reply after moving the original directory but before
 		// installing the staged copy. Retry must recover from the saved copy.
@@ -177,9 +165,12 @@ func TestOSDCheckpointScript(t *testing.T) {
 			t.Fatal(err)
 		}
 		run(t, "restore", store, saved, 65<<20, true)
+		requireCheckpointBlock(t, store)
 		run(t, "close", store, saved, 65<<20, true)
-		if _, err := os.Stat(saved); !os.IsNotExist(err) {
-			t.Fatal("checkpoint remains", err)
+		for _, path := range []string{saved, saved + ".stage", saved + ".old"} {
+			if _, err := os.Stat(path); !os.IsNotExist(err) {
+				t.Fatalf("%s remains after close: %v", filepath.Base(path), err)
+			}
 		}
 		if got, err := os.ReadFile(filepath.Join(root, "sibling")); err != nil || string(got) != "untouched" {
 			t.Fatal("sibling modified", err)
@@ -219,6 +210,31 @@ func TestOSDCheckpointScript(t *testing.T) {
 			t.Fatal("foreign target modified", err)
 		}
 	})
+}
+
+// requireCheckpointBlock fails unless the block file of store has the size and
+// the payload that the sparse round trip saved.
+func requireCheckpointBlock(t *testing.T, store string) {
+	t.Helper()
+	block, err := os.Open(filepath.Join(store, "block"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = block.Close() }()
+	info, err := block.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Size() != 64<<20 {
+		t.Fatalf("restored block has %d bytes, want %d", info.Size(), 64<<20)
+	}
+	payload := make([]byte, len("checkpoint payload"))
+	if _, err := block.ReadAt(payload, 32<<20); err != nil {
+		t.Fatal(err)
+	}
+	if string(payload) != "checkpoint payload" {
+		t.Fatalf("restored payload is %q", payload)
+	}
 }
 
 // checkpointHelper is the volume helper of a retained store whose restore
