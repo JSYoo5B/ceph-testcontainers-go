@@ -6,12 +6,14 @@ import (
 	"io"
 	"maps"
 	"testing"
+	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/cgrouplimit"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/iolimit"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 	"github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
 	mobycl "github.com/moby/moby/client"
@@ -179,15 +181,72 @@ func TestIOLimitSettlesPendingCommandBeforeRestoration(t *testing.T) {
 	}
 }
 
-// applyIOLimitInCluster applies and registers a limit as ApplyIOLimit does, but
-// with the scripted engine and without a real OSD.
-func applyIOLimitInCluster(t *testing.T, c *ceph.Container, limit IOLimit, engine ioLimitEngine) (lease *IOLimitLease, err error) {
+// ioCluster is a cluster with one owned BlueStore OSD, whose container is osd.
+func ioCluster(t *testing.T) (*ceph.Container, *ceph.OSDContainer) {
 	t.Helper()
-	err = faulthook.WithTopology(t.Context(), c, func() (err error) {
-		lease, err = registerIOLimit(t.Context(), c, pauseTestContainer{id: "osd"}, "store", limit, engine)
-		return err
-	})
-	return lease, err
+	c := testhelper.TestCluster(pauseTestContainer{id: "osd"}, testhelper.TestConfig{StartupTimeout: time.Second, OSDs: 1})
+	osds, err := c.OSDs(t.Context())
+	if err != nil || len(osds) != 1 {
+		t.Fatalf("the cluster's OSDs: %v %v", osds, err)
+	}
+	return c, osds[0]
+}
+
+func TestIOLimitRefusesATerminatedClusterBeforeTheHelper(t *testing.T) {
+	c, osd := ioCluster(t)
+	testhelper.TestSetClosed(c, true)
+	_, terminated := faulthook.Terminated()
+	// The empty engine fails the test with a panic if anything reaches Docker.
+	if lease, err := applyIOLimitInCluster(t.Context(), c, osd, IOLimit{ReadIOPS: 10}, ioLimitEngine{}); lease != nil || !errors.Is(err, terminated) || !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Fatalf("lease %v on a terminated cluster: %v", lease, err)
+	}
+}
+
+func TestIOLimitRefusesRequestsBeforeTheHelper(t *testing.T) {
+	c, osd := ioCluster(t)
+	_, foreign := ioCluster(t)
+	for name, request := range map[string]struct {
+		osd   *ceph.OSDContainer
+		limit IOLimit
+	}{
+		"no limit":                  {osd, IOLimit{}},
+		"no OSD":                    {nil, IOLimit{ReadIOPS: 10}},
+		"an OSD of another cluster": {foreign, IOLimit{ReadIOPS: 10}},
+	} {
+		if lease, err := applyIOLimitInCluster(t.Context(), c, request.osd, request.limit, ioLimitEngine{}); lease != nil || !errors.Is(err, ceph.ErrInvalidRequest) {
+			t.Errorf("%s: lease %v, %v", name, lease, err)
+		}
+	}
+	requireNoRegistryEntry(t, c)
+}
+
+func TestIOLimitOverlapAndTerminateUseTheRegisteredLease(t *testing.T) {
+	c, osd := ioCluster(t)
+	e := newIOTestEngine()
+	lease, err := applyIOLimitInCluster(t.Context(), c, osd, IOLimit{WriteIOPS: 10}, e.backend())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if held := testhelper.TestFaults(c, faulthook.IOLimit); len(held) != 1 || held["osd"] != lease {
+		t.Fatalf("registered %v, want the lease", held)
+	}
+	sent := len(e.requests)
+	again, err := applyIOLimitInCluster(t.Context(), c, osd, IOLimit{WriteIOPS: 5}, e.backend())
+	if again != lease || !errors.Is(err, ErrPreviousFault) || !errors.Is(err, ceph.ErrInvalidRequest) || len(e.requests) != sent {
+		t.Fatalf("overlap returned %v after %d new requests: %v", again, len(e.requests)-sent, err)
+	}
+	e.helper.err = errors.New("removal unavailable")
+	if err := c.Terminate(t.Context()); !errors.Is(err, e.helper.err) || lease.cgroup.complete {
+		t.Fatalf("a failed restore ended the lease: %v", err)
+	}
+	e.helper.err = nil
+	if err := c.Terminate(t.Context()); err != nil || !lease.cgroup.complete {
+		t.Fatalf("Terminate did not restore the limit: %v", err)
+	}
+	last := e.requests[len(e.requests)-1]
+	if !last.Restore || !maps.Equal(last.Change, map[string]string{"wiops": "100"}) {
+		t.Fatalf("Terminate sent %+v, want the baseline of wiops", last)
+	}
 }
 
 // A Terminate that cannot confirm the pending write still removes the helper and
@@ -196,7 +255,8 @@ func applyIOLimitInCluster(t *testing.T, c *ceph.Container, limit IOLimit, engin
 func TestIOLimitFinishesAfterItsHelperWasRemovedWithAPendingCommand(t *testing.T) {
 	for _, retry := range []string{"Restore", "Terminate"} {
 		t.Run(retry, func(t *testing.T) {
-			c, e := cpuCluster(), newIOTestEngine()
+			c, osd := ioCluster(t)
+			e := newIOTestEngine()
 			e.run = func(r iolimit.Request) (iolimit.Snapshot, error) {
 				if len(r.Change) > 0 {
 					return iolimit.Snapshot{}, &supervised.NotStoppedError{Marker: "owned", Err: context.Canceled}
@@ -212,7 +272,7 @@ func TestIOLimitFinishesAfterItsHelperWasRemovedWithAPendingCommand(t *testing.T
 				}
 				return inspect(ctx, target)
 			}
-			lease, err := applyIOLimitInCluster(t, c, IOLimit{ReadIOPS: 10}, backend)
+			lease, err := applyIOLimitInCluster(t.Context(), c, osd, IOLimit{ReadIOPS: 10}, backend)
 			if lease == nil || !errors.Is(err, context.Canceled) {
 				t.Fatal("missing partial lease", err)
 			}
@@ -289,6 +349,33 @@ func TestIOStatusReadsOnlyItsCounters(t *testing.T) {
 		}
 		if got := (counters{status.ReadBytes, status.WriteBytes, status.ReadOperations, status.WriteOperations}); err == nil && got != tc.want {
 			t.Errorf("%s: read %+v, want %+v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestIOStatusReadsTheLimits(t *testing.T) {
+	stat := "7:0 rbytes=9 wbytes=9 rios=9 wios=9\n8:0 rbytes=1 wbytes=2 rios=3 wios=4\n8:16 rbytes=8 wbytes=8 rios=8 wios=8\n"
+	for _, tc := range []struct {
+		name   string
+		limits map[string]string
+		want   IOLimit
+		ok     bool
+	}{
+		{"all unlimited", map[string]string{"rbps": "max", "wbps": "max", "riops": "max", "wiops": "max"}, IOLimit{}, true},
+		{"each its own field", map[string]string{"rbps": "1", "wbps": "2", "riops": "3", "wiops": "4"}, IOLimit{1, 2, 3, 4}, true},
+		{"mixed", map[string]string{"rbps": "max", "wbps": "8192", "riops": "max", "wiops": "100"}, IOLimit{WriteBytesPerSecond: 8192, WriteIOPS: 100}, true},
+		{"not a number", map[string]string{"rbps": "max", "wbps": "many", "riops": "max", "wiops": "max"}, IOLimit{}, false},
+		{"negative", map[string]string{"rbps": "-1", "wbps": "max", "riops": "max", "wiops": "max"}, IOLimit{}, false},
+		{"missing field", map[string]string{"rbps": "max", "wbps": "max", "riops": "max"}, IOLimit{}, false},
+	} {
+		status, err := ioStatus(iolimit.Snapshot{Device: "8:0", Limits: tc.limits, Stat: stat, Pressure: "some avg10=0.00"})
+		if (err == nil) != tc.ok {
+			t.Errorf("%s: %v", tc.name, err)
+			continue
+		}
+		want := IOLimitStatus{Device: "8:0", Limits: tc.want, ReadBytes: 1, WriteBytes: 2, ReadOperations: 3, WriteOperations: 4, Pressure: "some avg10=0.00"}
+		if err == nil && status != want {
+			t.Errorf("%s: read %+v, want %+v", tc.name, status, want)
 		}
 	}
 }

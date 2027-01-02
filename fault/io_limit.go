@@ -80,7 +80,11 @@ type IOLimitLease struct {
 // error matching ErrPreviousFault. Only the original owner should undo it.
 //
 //purpose:condition
-func ApplyIOLimit(ctx context.Context, c *ceph.Container, osd *ceph.OSDContainer, limit IOLimit) (lease *IOLimitLease, err error) {
+func ApplyIOLimit(ctx context.Context, c *ceph.Container, osd *ceph.OSDContainer, limit IOLimit) (*IOLimitLease, error) {
+	return applyIOLimitInCluster(ctx, c, osd, limit, nativeIOLimitEngine(c))
+}
+
+func applyIOLimitInCluster(ctx context.Context, c *ceph.Container, osd *ceph.OSDContainer, limit IOLimit, engine ioLimitEngine) (lease *IOLimitLease, err error) {
 	if err := requireCluster(c, "an I/O limit"); err != nil {
 		return nil, err
 	}
@@ -96,27 +100,20 @@ func ApplyIOLimit(ctx context.Context, c *ceph.Container, osd *ceph.OSDContainer
 		if err != nil {
 			return err
 		}
-		lease, err = registerIOLimit(ctx, c, osd.Container, path, limit, nativeIOLimitEngine(c))
-		return err
+		token, previous, err := faulthook.Reserve(ctx, c, faulthook.IOLimit, osd.GetContainerID())
+		if err != nil {
+			lease, _ = previous.(*IOLimitLease)
+			return overlapError(previous, err)
+		}
+		lease, err = applyIOLimit(ctx, osd.Container, path, limit, engine)
+		held := faulthook.Held{}
+		if lease != nil {
+			held = faulthook.Held{Handle: lease, Undo: lease.Restore, Complete: lease.cgroup.isComplete}
+		}
+		_, settleErr := faulthook.Settle(c, token, held)
+		return errors.Join(err, settleErr)
 	})
 	return lease, err
-}
-
-// registerIOLimit applies a limit to an admitted target and registers its
-// lease. The caller holds the cluster mutex.
-func registerIOLimit(ctx context.Context, c *ceph.Container, target testcontainers.Container, path string, limit IOLimit, engine ioLimitEngine) (*IOLimitLease, error) {
-	token, previous, err := faulthook.Reserve(ctx, c, faulthook.IOLimit, target.GetContainerID())
-	if err != nil {
-		lease, _ := previous.(*IOLimitLease)
-		return lease, overlapError(previous, err)
-	}
-	lease, err := applyIOLimit(ctx, target, path, limit, engine)
-	held := faulthook.Held{}
-	if lease != nil {
-		held = faulthook.Held{Handle: lease, Undo: lease.Restore, Complete: lease.cgroup.isComplete}
-	}
-	_, settleErr := faulthook.Settle(c, token, held)
-	return lease, errors.Join(err, settleErr)
 }
 
 // ioLimitEngine substitutes only Docker and native commands in lifecycle tests.

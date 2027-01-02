@@ -179,6 +179,22 @@ func TestClockOffsetAppliesReportsAndRestores(t *testing.T) {
 	}
 }
 
+func TestClockOffsetOverlapReturnsTheLiveLease(t *testing.T) {
+	c, mon := clockCluster(t, "a")
+	d := newFakeClockDaemon()
+	lease, err := applyClockOffsetInCluster(t.Context(), c, mon, 2*time.Second, d.engine())
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := applyClockOffsetInCluster(t.Context(), c, mon, 3*time.Second, d.engine())
+	if again != lease || !errors.Is(err, ErrPreviousFault) || !errors.Is(err, ceph.ErrInvalidRequest) || len(d.writes) != 1 {
+		t.Fatalf("overlap returned %v after writes %q: %v", again, d.writes, err)
+	}
+	if err := lease.Restore(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestClockOffsetRefusesUnarmedAndForeignTargets(t *testing.T) {
 	c, mon := clockCluster(t)
 	d := newFakeClockDaemon()
