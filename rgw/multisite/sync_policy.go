@@ -2,25 +2,17 @@ package multisite
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"reflect"
-	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/mutation"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
-	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/internal/gwbase"
-	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/placement"
 	"github.com/google/uuid"
-	"github.com/testcontainers/testcontainers-go"
 )
 
 // SyncPolicyScope selects an owned zonegroup, or an existing bucket within
@@ -63,56 +55,6 @@ type SyncFlowConfig struct {
 	ID                          string
 	Zones                       []string
 	SourceZone, DestinationZone string
-}
-
-// SyncPipeConfig selects owned zone names or a sole "*" on each side.
-// Nil bucket selectors use the current bucket; an empty Prefix selects all keys.
-// Source tags are ORed; when a prefix is also supplied both must match. User
-// mode uses a confirmed ordinary user, or a confirmed account root with concrete
-// source/destination buckets owned by that same account and no DestinationOwner.
-// Principal and selected bucket tenants must match. IAM nonroot, cross-account
-// and cross-tenant principal translation remain unproven and are refused.
-// This helper never creates S3 buckets or grants access.
-//
-// ID is unique in the group and required. In system mode (no User) concrete
-// source and destination buckets may belong to different tenants when no owner
-// or user translation is requested. Without DestinationOwner, RGW preserves
-// source object ACLs, so the destination bucket owner may lack read access.
-//
-// With DestinationOwner, Ceph 19 and later replace the source ACL with the
-// new owner's default ACL. If the gateway of a selected destination runs an
-// earlier release, CreatePipe returns ceph.ErrUnsupported before creating the
-// pipe. The *ceph.OperationError identifies the destination zone and its
-// gateway's version. The gateways must be running when their release is first
-// read, here and for an account root user below.
-//
-// On the default image (Ceph 20.2.4) two stored parameters have no reliable
-// effect, so a stored policy and a caught-up checkpoint are no evidence that
-// they work: Priority does not choose between overlapping pipes with the same
-// prefix (the native rebuild order decides which pipe's parameters, such as the
-// destination storage class, apply), and user mode with an ordinary user does
-// not test source-side denial (RGW authorises the replication GET on the system
-// path, so objects replicate even when the principal is denied s3:GetObject).
-// User mode with an account root user honours a destination bucket policy that
-// denies s3:ReplicateObject. On Ceph 19 a user-mode pipe with an account root
-// user replicates nothing, so CreatePipe refuses it with ceph.ErrUnsupported
-// when the gateway of any zone runs Ceph 19; the *ceph.OperationError names the
-// zone and its gateway's version.
-type SyncPipeConfig struct {
-	ID                              string
-	SourceZones, DestinationZones   []string
-	Prefix                          string
-	SourceBucket, DestinationBucket *SyncBucketSelector
-	Tags                            []SyncObjectTag
-	Priority                        int32
-	DestinationOwner, User          *rgw.User
-	DestinationStorageClass         string
-	// Storage-class translation requires a concrete destination bucket and a
-	// confirmed native placement for each concrete DestinationZones entry.
-	// The caller must publish/import/reload those placements before traffic.
-	// Before Ceph 17.2.8 a placement of the master zone must have the class
-	// too, or radosgw-admin refuses the pipe with exit status 22.
-	DestinationPlacements map[string]*placement.Placement
 }
 
 // SyncGroup is a fresh group created by this fixture. Copies share native
@@ -315,114 +257,6 @@ func (g *SyncGroup) RemoveFlow(ctx context.Context, config SyncFlowConfig) error
 		return append([]string{"sync", "group", "flow", "remove", "--group-id", g.ID()}, args...), func(after map[string]any) error {
 			if !reflect.DeepEqual(want, after) {
 				return errors.New("RGW sync flow removal changed unrelated group policy")
-			}
-			return nil
-		}, nil
-	})
-}
-
-// CreatePipe adds a fresh identity-checked pipe. Zonegroup policy
-// forms an upper bound for a bucket policy; a stored pipe alone does not prove
-// effective replication. Verify positive/negative writes through the S3 client.
-//
-//purpose:construction,condition
-func (g *SyncGroup) CreatePipe(ctx context.Context, config SyncPipeConfig) error {
-	_, err := g.fixture()
-	if err != nil {
-		return err
-	}
-	return g.change(ctx, func(opCtx context.Context, master *rgwZoneState, before map[string]any) ([]string, func(map[string]any) error, error) {
-		if !validRGWSyncID(config.ID) || strings.IndexFunc(config.Prefix, unicode.IsControl) != -1 {
-			return nil, nil, servicehook.Invalid(errors.New("invalid RGW sync pipe ID or prefix"))
-		}
-		source, err := g.zoneIDs(config.SourceZones, true)
-		if err != nil {
-			return nil, nil, err
-		}
-		dest, err := g.zoneIDs(config.DestinationZones, true)
-		if err != nil {
-			return nil, nil, err
-		}
-		if syncNativePipe(before, config.ID) != nil {
-			return nil, nil, servicehook.Invalid(errors.New("RGW sync pipe ID already exists"))
-		}
-		args, expected, err := g.pipeConfig(opCtx, master, config, source, dest)
-		if err != nil {
-			return nil, nil, err
-		}
-		return args, func(after map[string]any) error {
-			if !syncPipeAdded(before, after, config.ID, expected) {
-				return errors.New("RGW sync pipe readback or unrelated group policy differs")
-			}
-			return nil
-		}, nil
-	})
-}
-
-// SetPipePrefix changes only the selected owned pipe's source prefix.
-// Empty prefix removes the filter. It affects future replication selection;
-// historical backfill and deletion of previously copied objects are not promised.
-// For a bucket-scoped group, wait for WaitBucketPolicyReady at the intended
-// destination before writing objects that depend on the new filter. This method
-// confirms the master's stored policy, not its asynchronous import into peers.
-//
-//purpose:construction,condition
-func (g *SyncGroup) SetPipePrefix(ctx context.Context, id, prefix string) error {
-	_, err := g.fixture()
-	if err != nil {
-		return err
-	}
-	if !validRGWSyncID(id) || strings.IndexFunc(prefix, unicode.IsControl) != -1 {
-		return servicehook.Invalid(errors.New("invalid RGW sync pipe ID or prefix"))
-	}
-	return g.change(ctx, func(opCtx context.Context, master *rgwZoneState, before map[string]any) ([]string, func(map[string]any) error, error) {
-		want, err := syncGroupWithPipePrefix(before, id, prefix)
-		if err != nil {
-			return nil, nil, err
-		}
-		selection, err := syncPipeSelection(syncNativePipe(before, id))
-		if err != nil {
-			return nil, nil, err
-		}
-		args := append([]string{"sync", "group", "pipe", "modify", "--group-id", g.ID(), "--pipe-id", id}, selection...)
-		if prefix == "" {
-			// The option needs a value, which radosgw-admin ignores.
-			args = append(args, "--prefix-rm=true")
-		} else {
-			args = append(args, "--prefix", prefix)
-		}
-		return args, func(after map[string]any) error {
-			if !reflect.DeepEqual(want, after) {
-				return errors.New("RGW prefix update changed unrelated pipe policy")
-			}
-			return nil
-		}, nil
-	})
-}
-
-// RemovePipe removes one pipe from an owned group. The pipe must exist in
-// the group's native policy, and the removal must leave the rest of the group
-// unchanged. Objects that were already replicated stay. Like the other policy
-// changes, it confirms the master's stored policy, not its asynchronous
-// import into peers.
-//
-//purpose:condition
-func (g *SyncGroup) RemovePipe(ctx context.Context, id string) error {
-	_, err := g.fixture()
-	if err != nil {
-		return err
-	}
-	if !validRGWSyncID(id) {
-		return servicehook.Invalid(errors.New("invalid RGW sync pipe ID"))
-	}
-	return g.change(ctx, func(opCtx context.Context, master *rgwZoneState, before map[string]any) ([]string, func(map[string]any) error, error) {
-		if syncNativePipe(before, id) == nil {
-			return nil, nil, servicehook.Invalid(errors.New("RGW sync pipe is absent from owned group"))
-		}
-		want := syncGroupWithoutPipe(before, id)
-		return []string{"sync", "group", "pipe", "remove", "--group-id", g.ID(), "--pipe-id", id}, func(after map[string]any) error {
-			if !reflect.DeepEqual(want, after) {
-				return errors.New("RGW pipe removal changed unrelated policy")
 			}
 			return nil
 		}, nil
@@ -658,120 +492,12 @@ func (g *SyncGroup) finishPending(ctx context.Context, master *rgwZoneState) err
 	return err
 }
 
-func (f *Fixture) syncPolicyAdmin(ctx context.Context, zone *rgwZoneState, group string, args ...string) ([]byte, error) {
-	if err := f.settleSyncWrite(ctx); err != nil {
-		return nil, err
-	}
-	status := (len(args) >= 2 && args[0] == "sync" && args[1] == "status") || (len(args) >= 3 && args[0] == "bucket" && args[1] == "sync" && args[2] == "status")
-	data, err := syncNativeExecMode(ctx, zone.client, status, adminArgv(gwbase.CommandArgs(f.zoneScope(zone, group), args...)))
-	if err != nil {
-		return nil, fmt.Errorf("RGW native command (%s): %w", nativeCommandName(args), err)
-	}
-	return data, nil
-}
-
-// nativeCommandName names the radosgw-admin command of args by its leading
-// command words, such as "bucket sync status", so that a failure says which
-// of a method's several commands failed. Options and their values, bucket
-// names and metadata keys are left out.
-func nativeCommandName(args []string) string {
-	var words []string
-	for _, arg := range args {
-		if arg == "" || strings.IndexFunc(arg, func(r rune) bool { return (r < 'a' || r > 'z') && r != '-' }) >= 0 || arg[0] == '-' {
-			break
-		}
-		words = append(words, arg)
-	}
-	return strings.Join(words, " ")
-}
-
-// rgwNoSuchBucket is the whole stderr of radosgw-admin for a bucket the zone
-// does not know: RGW's ERR_NO_SUCH_BUCKET (2002), which libc does not name,
-// with no stdout. Quincy 17.2.8 exits with the low byte of 2002 (210).
-// Reef through Umbrella return 2 for the same bucket stats diagnostic.
-var rgwNoSuchBucket = regexp.MustCompile(`\Afailure: \(2002\) Unknown error 2002: ?\n?\z`)
-
-// rgwNoSuchBucketAnswer reports whether a failed command's exit status and
-// output are that answer. Any other failure, including exit 2 with another
-// diagnostic such as a missing keyring or configuration, is not.
-func rgwNoSuchBucketAnswer(code int, stdout, stderr []byte) bool {
-	return (code == 2 || code == 210) && len(stdout) == 0 && rgwNoSuchBucket.Match(stderr)
-}
-
-// noSuchBucketError is the redacted failure of a command that answered
-// ERR_NO_SUCH_BUCKET. It carries only that decision, never the output, so no
-// formatting of the error chain can recover what the command printed.
-type noSuchBucketError struct{ error }
-
-func (e noSuchBucketError) Unwrap() error { return e.error }
-
-// syncNativeExecMode runs the scoped radosgw-admin command line argv in ctr,
-// a zone's CLI client, as gwbase.RunAdmin does, and returns its standard
-// output. A nonzero exit is reported as gwbase.AdminReportStderrFailure
-// reports it: its *ceph.NativeFailure, whose errno comes from standard error
-// alone, and, for a command that died of a signal, the signal, thread and
-// frames, never its output. A status comparison that
-// reported an error on standard error fails.
-func syncNativeExecMode(ctx context.Context, ctr testcontainers.Container, status bool, argv []string) ([]byte, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if ctr == nil {
-		return nil, servicehook.Invalid(errors.New("RGW native CLI container is unavailable"))
-	}
-	report, limit, err := gwbase.RunAdmin(ctx, nil, ctr, 0, argv)
-	if err != nil {
-		return nil, err
-	}
-	if report.TimedOut {
-		return nil, gwbase.AdminReportStderrFailure(report, limit)
-	}
-	if code := report.ExitCode; code != 0 {
-		err := gwbase.AdminReportStderrFailure(report, limit)
-		if rgwNoSuchBucketAnswer(code, report.Stdout, report.Stderr) {
-			return nil, noSuchBucketError{err}
-		}
-		return nil, err
-	}
-	if status {
-		warnings := strings.ToLower(string(report.Stderr))
-		if strings.Contains(warnings, "error") || strings.Contains(warnings, "failed") {
-			return nil, errors.New("RGW native sync comparison reported an error; output is redacted")
-		}
-	}
-	return report.Stdout, nil
-}
-
 func (g *SyncGroup) command(ctx context.Context, master *rgwZoneState, args ...string) ([]byte, error) {
 	f := g.owner
 	if g.scope.Bucket != "" {
 		args = append(args, "--bucket", syncScopedBucketName(g.scope), "--bucket-id", g.bucketID)
 	}
 	return f.syncPolicyWrite(ctx, master, g.scope.Zonegroup, args...)
-}
-
-func (g *SyncGroup) bucketInstanceID(ctx context.Context, master *rgwZoneState) (string, error) {
-	f := g.owner
-	args := []string{"bucket", "stats", "--bucket", syncScopedBucketName(g.scope)}
-	data, err := f.syncPolicyAdmin(ctx, master, g.scope.Zonegroup, args...)
-	if err != nil {
-		return "", err
-	}
-	bucket, err := gwbase.DecodeBucketIdentity(data)
-	if err != nil || bucket.Bucket != g.scope.Bucket || bucket.Tenant != g.scope.Tenant || bucket.Zonegroup != g.groupID {
-		return "", errors.New("RGW bucket native instance or zonegroup identity differs")
-	}
-	return bucket.ID, nil
-}
-
-// The native bucket CLI accepts tenant/name. Its global --tenant option requires
-// a user ID, which bucket statistics and system-mode sync mutations do not need.
-// Decoded native metadata is still checked against the separate private fields.
-func syncScopedBucketName(scope SyncPolicyScope) string {
-	if scope.Tenant != "" {
-		return scope.Tenant + "/" + scope.Bucket
-	}
-	return scope.Bucket
 }
 
 // policyDocument reads the sync policy of g's zonegroup or, for a
@@ -813,72 +539,6 @@ func (g *SyncGroup) policyDocument(ctx context.Context, master *rgwZoneState) (m
 		return nil, nil, errors.New("RGW bucket metadata instance identity differs")
 	}
 	return instance.policy, instance, nil
-}
-
-// rgwBucketInstance is a native `metadata get bucket.instance:<key>`
-// document whose identity matched. Owner and PlacementRule are read from its
-// bucket_info; policy is that bucket_info's sync policy, kept untyped because
-// it is compared with, and written back as, the exact native document.
-type rgwBucketInstance struct {
-	Owner, PlacementRule nativeString
-	policy               map[string]any
-	// version is the document's object version, the "ver" member that every
-	// write of the instance advances and metadata sync copies from the master.
-	version rgwObjectVersion
-}
-
-// rgwObjectVersion is a native RADOS object version: tag names the object's
-// version line and ver counts its writes. set is false unless the document
-// carried a string tag and an unsigned integer ver.
-type rgwObjectVersion struct {
-	tag string
-	ver uint64
-	set bool
-}
-
-// atLeast reports whether v is a write of the same version line no older than
-// min. Two unset versions never compare.
-func (v rgwObjectVersion) atLeast(min rgwObjectVersion) bool {
-	return v.set && min.set && v.tag == min.tag && v.ver >= min.ver
-}
-
-// decodeObjectVersion reads the "ver" member of a native metadata document.
-func decodeObjectVersion(metadata nativeDoc) rgwObjectVersion {
-	ver := metadata.object("ver")
-	tag := ver.member("tag")
-	number, ok := ver["ver"].(json.Number)
-	if !tag.set || tag.value == "" || !ok {
-		return rgwObjectVersion{}
-	}
-	count, err := strconv.ParseUint(number.String(), 10, 64)
-	if err != nil {
-		return rgwObjectVersion{}
-	}
-	return rgwObjectVersion{tag: tag.value, ver: count, set: true}
-}
-
-// decodeBucketInstance decodes the instance document of key. matched is false
-// unless the document is that key's, of g's bucket name, tenant and instance
-// ID, in g's zonegroup.
-func decodeBucketInstance(data []byte, key string, g *SyncGroup) (*rgwBucketInstance, bool, error) {
-	metadata, err := syncJSON(data)
-	if err != nil {
-		return nil, false, err
-	}
-	// Identity members are read from the decoded document by their exact
-	// native key: a typed decode would match keys case-insensitively and keep
-	// an earlier value of a repeated key.
-	info := nativeDoc(metadata).object("data").object("bucket_info")
-	bucket := info.object("bucket")
-	if info == nil || !nativeDoc(metadata).member("key").is("bucket.instance:"+key) || !bucket.member("name").is(g.scope.Bucket) ||
-		!bucket.member("tenant").is(g.scope.Tenant) || !bucket.member("bucket_id").is(g.bucketID) || !info.member("zonegroup").is(g.groupID) {
-		return nil, false, nil
-	}
-	policy, err := syncPolicyFromDocument(info)
-	if err != nil {
-		return nil, true, err
-	}
-	return &rgwBucketInstance{Owner: info.member("owner"), PlacementRule: info.member("placement_rule"), policy: policy, version: decodeObjectVersion(metadata)}, true, nil
 }
 
 // zoneIDs resolves names, unique attached owned zones of the group's
