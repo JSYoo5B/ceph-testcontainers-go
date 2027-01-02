@@ -2,12 +2,9 @@ package ceph
 
 import (
 	"go/ast"
-	"go/parser"
 	"go/token"
 	"go/types"
-	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 )
 
@@ -118,32 +115,32 @@ func TestOSDRegistryReplaceSwapsTheOwnedDescriptorsOnly(t *testing.T) {
 	}
 }
 
-// osdRegistryMethods pins the component: the calls each method makes. None
+// osdRegistryMethods pins the component: the functions each method calls. None
 // takes a lock or calls into Container.
 var osdRegistryMethods = map[string][]string{
 	"get":          nil,
-	"count":        {"len"},
-	"each":         {"yield"},
-	"sorted":       {"make", "len", "append", "slices.SortFunc"},
-	"register":     {"make"},
-	"forget":       {"delete"},
+	"count":        nil,
+	"each":         {"(func value)"},
+	"sorted":       nil,
+	"register":     nil,
+	"forget":       nil,
 	"detachedOf":   nil,
-	"eachDetached": {"yield"},
-	"park":         {"make", "delete"},
-	"unpark":       {"delete", "r.register"},
+	"eachDetached": {"(func value)"},
+	"park":         nil,
+	"unpark":       {".register"},
 	"replace":      nil,
-	"placements":   {"make", "len", "len", "append", "append"},
+	"placements":   nil,
 	// The lookups that need only the registry: the caller holds Container.mu,
 	// as for every other method.
-	"current":          {"r.get", "r.detachedOf", "invalid", "invalid", "invalid", "fmt.Errorf", "fmt.Errorf", "fmt.Errorf"},
-	"ownedState":       {"resolveOwnedOSDState", "registrationOf", "r.get"},
-	"placementDomains": {"make", "r.each", "osd.Placement", "crushBucket", "len"},
+	"current":          {".get", "invalid", ".detachedOf", "invalid", "invalid"},
+	"ownedState":       {"resolveOwnedOSDState", "registrationOf", ".get"},
+	"placementDomains": {".each", "*.Placement", "crushBucket"},
 }
 
-// osdRegistryFieldWriters pins which methods assign each field.
+// osdRegistryFieldWriters pins which methods change each field.
 var osdRegistryFieldWriters = map[string][]string{
-	"owned":    {"register", "replace"},
-	"detached": {"park"},
+	"owned":    {"forget", "park", "register", "replace"},
+	"detached": {"park", "unpark"},
 }
 
 func osdRegistryUse(sel *ast.SelectorExpr) bool { return sel.Sel.Name == "osdHandles" }
@@ -216,7 +213,7 @@ var osdRegistryCallers = map[string]stateCaller{
 	"monitorConfigTargets":             {"holds", []string{"each"}},
 	"ownedOSDSample":                   {"takes", []string{"count", "each"}},
 	"waitForClean":                     {"takes", []string{"count"}},
-	"AdoptAdminKeyring":                {"takes", []string{"sorted"}},
+	"refreshCoreDaemons":               {"holds", []string{"sorted"}},
 	"OSDs":                             {"takes", []string{"sorted"}},
 	"createOrdinaryPool":               {"holds", nil},
 	"createStretchPool":                {"holds", nil},
@@ -240,10 +237,10 @@ var osdRegistryCallers = map[string]stateCaller{
 	"removalOSDState":                  {"holds", []string{"ownedState"}},
 }
 
-// osdRegistryAcquirePos returns where fn first takes Container.mu: a
+// topologyAcquirePos returns where fn first takes Container.mu: a
 // lockTopology call, a mu.Lock or mu.TryLock call, or a mu.TryLock method
 // value handed to a helper.
-func osdRegistryAcquirePos(fn *ast.FuncDecl) token.Pos {
+func topologyAcquirePos(fn *ast.FuncDecl) token.Pos {
 	at := token.NoPos
 	note := func(p token.Pos) {
 		if at == token.NoPos || p < at {
@@ -264,33 +261,6 @@ func osdRegistryAcquirePos(fn *ast.FuncDecl) token.Pos {
 		return true
 	})
 	return at
-}
-
-// osdRegistryDocs maps each production function name to its lower-cased,
-// whitespace-normalized doc comment. parseProductionFiles drops comments, so
-// the files are parsed again with them.
-func osdRegistryDocs(t *testing.T) map[string]string {
-	t.Helper()
-	files, err := filepath.Glob("*.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	docs := map[string]string{}
-	for _, file := range files {
-		if strings.HasSuffix(file, "_test.go") {
-			continue
-		}
-		parsed, err := parser.ParseFile(token.NewFileSet(), file, nil, parser.ParseComments)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, decl := range parsed.Decls {
-			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Doc != nil {
-				docs[fn.Name.Name] += " " + strings.ToLower(strings.Join(strings.Fields(fn.Doc.Text()), " "))
-			}
-		}
-	}
-	return docs
 }
 
 // calleeName is the name a call goes by, for a plain or selector call.
@@ -323,7 +293,7 @@ func TestOSDRegistryCallersAreAudited(t *testing.T) {
 // test state view has no member that points at OSD descriptors.
 func TestOSDRegistryHasNoAddressTakenAndTestHooksExposeNoMap(t *testing.T) {
 	var problems []string
-	for file, parsed := range parseProductionFiles(t) {
+	for file, parsed := range productionSource(t).files {
 		ast.Inspect(parsed, func(n ast.Node) bool {
 			un, ok := n.(*ast.UnaryExpr)
 			if !ok || un.Op != token.AND {
@@ -351,7 +321,7 @@ func TestOSDRegistryHasNoAddressTakenAndTestHooksExposeNoMap(t *testing.T) {
 // through the unit-test hook.
 func TestOSDRegistryReplaceHasTheSingleCallerTheTestHook(t *testing.T) {
 	var callers []string
-	for _, parsed := range parseProductionFiles(t) {
+	for _, parsed := range productionSource(t).files {
 		for _, decl := range parsed.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
 			if !ok || fn.Body == nil || isOSDRegistryReceiver(fn) {
@@ -380,39 +350,14 @@ func TestOSDRegistryReplaceHasTheSingleCallerTheTestHook(t *testing.T) {
 // whether the registry is empty, and the second stage reads the count again
 // after the labeled containers are gone.
 func TestTerminateDropsTheOSDsBeforeTheStorageReleaseDecidesOnTheirCount(t *testing.T) {
-	for _, parsed := range parseProductionFilesWithTerminateSteps(t) {
-		for _, decl := range parsed.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Body == nil || !isContainerTerminate(fn) {
-				continue
-			}
-			var forgetAt, releaseAt, labeledAt, retryAt token.Pos
-			counts := 0
-			ast.Inspect(fn.Body, func(n ast.Node) bool {
-				call, ok := n.(*ast.CallExpr)
-				if !ok {
-					return true
-				}
-				switch calleeName(call) {
-				case "forget":
-					forgetAt = call.Pos()
-				case "releaseMemory":
-					releaseAt = call.Pos()
-				case "removeLabeledContainers":
-					labeledAt = call.Pos()
-				case "retryMemory":
-					retryAt = call.Pos()
-				case "count":
-					counts++
-				}
-				return true
-			})
-			if forgetAt == token.NoPos || releaseAt == token.NoPos || labeledAt == token.NoPos || retryAt == token.NoPos ||
-				!(forgetAt < releaseAt && releaseAt < labeledAt && labeledAt < retryAt) || counts != 4 {
-				t.Fatalf("terminate must forget each OSD, release the storage (count read for both release calls), remove labeled containers, then retry (count read for both retry calls): forget=%v release=%v labeled=%v retry=%v counts=%d", forgetAt, releaseAt, labeledAt, retryAt, counts)
-			}
-			return
+	requireTerminateOrder(t, "osdHandles.forget", "stores.releaseMemory", "startup.removeLabeledContainers", "stores.retryMemory")
+	counts := 0
+	for _, call := range terminateCalls(t) {
+		if call == "osdHandles.count" {
+			counts++
 		}
 	}
-	t.Fatal("Container.terminate not found")
+	if counts != 4 {
+		t.Errorf("terminate must read the OSD count for both release calls and again for both retry calls, got %d reads", counts)
+	}
 }

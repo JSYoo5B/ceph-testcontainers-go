@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/internal/zoneimage"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/imageexec"
 	"github.com/moby/moby/api/types/container"
 	mobycl "github.com/moby/moby/client"
@@ -340,7 +341,7 @@ func (b *zoneBoundary) enrollID(ctx context.Context, id string, peer bool) error
 	if b == nil {
 		return nil
 	}
-	if err := lockTopologyMutex(ctx, &b.mu); err != nil {
+	if err := clusterutil.LockMutex(ctx, &b.mu); err != nil {
 		return err
 	}
 	defer b.mu.Unlock()
@@ -526,7 +527,7 @@ func (b *zoneBoundary) withdraw(ctx context.Context, ctr testcontainers.Containe
 	if b == nil {
 		return
 	}
-	if err := lockTopologyMutex(ctx, &b.mu); err != nil {
+	if err := clusterutil.LockMutex(ctx, &b.mu); err != nil {
 		return
 	}
 	defer b.mu.Unlock()
@@ -744,7 +745,7 @@ func (b *zoneBoundary) router(ctx context.Context, zone string, plane NetworkPla
 	if b == nil {
 		return nil, "", invalidRequest("the cluster has no zones: use WithZoneConfig")
 	}
-	if err := lockTopologyMutex(ctx, &b.mu); err != nil {
+	if err := clusterutil.LockMutex(ctx, &b.mu); err != nil {
 		return nil, "", err
 	}
 	defer b.mu.Unlock()
@@ -836,7 +837,7 @@ func (b *zoneBoundary) close(ctx context.Context) ([]error, map[string]bool) {
 	if b == nil {
 		return nil, nil
 	}
-	if err := lockTopologyMutex(ctx, &b.mu); err != nil {
+	if err := clusterutil.LockMutex(ctx, &b.mu); err != nil {
 		return []error{err}, nil
 	}
 	defer b.mu.Unlock()

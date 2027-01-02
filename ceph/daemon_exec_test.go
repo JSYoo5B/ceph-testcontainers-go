@@ -13,7 +13,7 @@ import (
 func TestDockerExecGoesThroughDaemonExecutor(t *testing.T) {
 	owners := map[string]bool{"daemonExecutor.run": true, "daemonExecutor.finish": true, "waitDaemonExec": true}
 	found := map[string]bool{}
-	for file, parsed := range parseProductionFiles(t) {
+	for file, parsed := range productionSource(t).files {
 		for _, decl := range parsed.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
 			if !ok || fn.Body == nil {

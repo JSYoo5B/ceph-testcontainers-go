@@ -5,7 +5,6 @@ import (
 	"errors"
 	"go/ast"
 	"go/token"
-	"go/types"
 	"testing"
 
 	"github.com/moby/moby/api/types/volume"
@@ -57,15 +56,15 @@ func TestRunDirStateReleaseMarksRemovedOnlyAfterSuccess(t *testing.T) {
 	}
 }
 
-// runDirMethods pins the component: the calls each method makes. None takes a
+// runDirMethods pins the component: the functions each method calls. None takes a
 // lock or calls into Container.
 var runDirMethods = map[string][]string{
-	"create":     {"newRunVolume()", "d.volume.create(ctx)"},
+	"create":     {"newRunVolume", ".volume.create"},
 	"published":  nil,
 	"volumeName": nil,
-	"mounts":     {"d.volume.mount()"},
+	"mounts":     {".volume.mount"},
 	"shared":     nil,
-	"release":    {"d.volume.remove(ctx)"},
+	"release":    {".volume.remove"},
 }
 
 // runDirCallers lists every function outside the component that calls one of
@@ -118,7 +117,6 @@ func TestRunDirStateFieldIsOnlyTouchedByItsMethods(t *testing.T) {
 // assigned only by create, which is what makes the lock-free readers safe.
 func TestRunDirStateMethodsMakeOnlyTheirPinnedCalls(t *testing.T) {
 	methodAudit{label: "runDirState", own: isRunDirReceiver, methods: runDirMethods,
-		render:  func(call *ast.CallExpr) string { return types.ExprString(call) },
 		writers: map[string][]string{"volume": {"create"}}}.check(t)
 }
 
@@ -126,33 +124,25 @@ func TestRunDirStateMethodsMakeOnlyTheirPinnedCalls(t *testing.T) {
 // keeps a lost create reply owned: the record is assigned before the create
 // call, and the create result is returned unchanged.
 func TestRunDirStateCreatePublishesBeforeTheDockerCreate(t *testing.T) {
-	for _, parsed := range parseProductionFiles(t) {
-		for _, decl := range parsed.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Body == nil || !isRunDirReceiver(fn) || fn.Name.Name != "create" {
-				continue
+	source := productionSource(t)
+	file, fn := source.funcDecl(t, "runDirState.create")
+	assignAt, createAt := token.NoPos, token.NoPos
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.AssignStmt:
+			if assignAt == token.NoPos && len(x.Lhs) == 1 && assignedMember(x.Lhs[0]) == "volume" {
+				assignAt = x.Pos()
 			}
-			var assignAt, createAt token.Pos
-			ast.Inspect(fn.Body, func(n ast.Node) bool {
-				switch x := n.(type) {
-				case *ast.AssignStmt:
-					if len(x.Lhs) == 1 && types.ExprString(x.Lhs[0]) == "d.volume" && assignAt == token.NoPos {
-						assignAt = x.Pos()
-					}
-				case *ast.CallExpr:
-					if types.ExprString(x) == "d.volume.create(ctx)" && createAt == token.NoPos {
-						createAt = x.Pos()
-					}
-				}
-				return true
-			})
-			if assignAt == token.NoPos || createAt == token.NoPos || assignAt >= createAt {
-				t.Fatal("runDirState.create must publish the volume record before the Docker create")
+		case *ast.CallExpr:
+			if createAt == token.NoPos && source.calledName(file, fn, x) == ".volume.create" {
+				createAt = x.Pos()
 			}
-			return
 		}
+		return true
+	})
+	if assignAt == token.NoPos || createAt == token.NoPos || assignAt >= createAt {
+		t.Fatal("runDirState.create must publish the volume record before the Docker create")
 	}
-	t.Fatal("runDirState.create not found")
 }
 
 // TestRunDirStateCallersAreAudited guards the callers: the set of functions
@@ -170,46 +160,5 @@ func TestRunDirStateCallersAreAudited(t *testing.T) {
 // labeled containers (and with them every container that mounts it) are gone
 // and the storage retry ran, and before the bridges.
 func TestTerminateReleasesTheRunDirectoryAfterTheStorageRetryAndBeforeTheBridges(t *testing.T) {
-	order := []string{"lockTopology", "removeLabeledContainers", "retryVolume", "release", "removeBridges"}
-	for _, parsed := range parseProductionFiles(t) {
-		for _, decl := range parsed.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Body == nil || !isContainerTerminate(fn) {
-				continue
-			}
-			at := map[string][]token.Pos{}
-			ast.Inspect(fn.Body, func(n ast.Node) bool {
-				if call, ok := n.(*ast.CallExpr); ok {
-					if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
-						key := sel.Sel.Name
-						if key == "release" {
-							if recv, ok := sel.X.(*ast.SelectorExpr); !ok || !runDirUse(recv) {
-								return true
-							}
-						}
-						at[key] = append(at[key], call.Pos())
-					}
-				}
-				return true
-			})
-			var problems []string
-			for _, name := range order {
-				if len(at[name]) != 1 {
-					problems = append(problems, name+" must be called exactly once in terminate")
-				}
-			}
-			if len(problems) == 0 {
-				for i := 1; i < len(order); i++ {
-					if at[order[i-1]][0] >= at[order[i]][0] {
-						problems = append(problems, order[i-1]+" must come before "+order[i])
-					}
-				}
-			}
-			if len(problems) != 0 {
-				t.Fatalf("terminate changed the run directory release order: %v", problems)
-			}
-			return
-		}
-	}
-	t.Fatal("Container.terminate not found")
+	requireTerminateOrder(t, "lockTopology", "startup.removeLabeledContainers", "stores.retryVolume", "runDir.release", "nets.removeBridges")
 }

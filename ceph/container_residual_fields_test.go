@@ -319,7 +319,7 @@ func summarizeLifecycle(accesses []lifecycleAccess) (writers, readers []string) 
 // monitorTerminated and who reads monitorTerminated. closed has 44 reader uses
 // in 27 files by design (it is the admission flag) and is not enumerated.
 func TestLifecycleFlagsHaveAuditedWritersAndReaders(t *testing.T) {
-	accesses, literals := lifecycleAccesses(parseProductionFiles(t))
+	accesses, literals := lifecycleAccesses(productionSource(t).files)
 	writers, readers := summarizeLifecycle(accesses)
 	if !slices.Equal(writers, lifecycleWriters) {
 		t.Errorf("flag writers = %v, audited %v", writers, lifecycleWriters)

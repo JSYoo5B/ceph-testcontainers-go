@@ -125,7 +125,7 @@ type rotationWorld struct {
 	onControlCopy, afterExecStart, onHang func()
 	// onDaemonCopy runs before the daemon container stores a file.
 	onDaemonCopy func()
-	// cleanupTimeout, when set, replaces keyRotationCleanupTimeout during the
+	// cleanupTimeout, when set, replaces the package cleanupTimeout during the
 	// test.
 	cleanupTimeout time.Duration
 	// clients holds the auth entries of client identities.
@@ -1034,7 +1034,7 @@ func rotationCluster(w *rotationWorld) *Container {
 		Container: &rotationControl{w: w},
 		settings:  options{startupTimeout: time.Minute},
 		fleet:     osdFleetState{osdHandles: osdRegistry{owned: map[int]*OSDContainer{0: {ID: 0, Container: &rotationDaemon{w: w}}}}},
-		ledger:    authLedgerState{daemonExecs: daemonExecutor{docker: func(context.Context) (keyRotationExecClient, error) { return rotationDocker{w}, nil }}},
+		ledger:    authLedgerState{daemonExecs: daemonExecutor{docker: func(context.Context) (daemonExecClient, error) { return rotationDocker{w}, nil }}},
 	}
 }
 
@@ -1495,9 +1495,9 @@ func TestRotateDaemonKeyWaitsForKeyringWrites(t *testing.T) {
 			w := newRotationWorld()
 			setup(w)
 			if w.cleanupTimeout != 0 {
-				previous := keyRotationCleanupTimeout
-				keyRotationCleanupTimeout = w.cleanupTimeout
-				t.Cleanup(func() { keyRotationCleanupTimeout = previous })
+				previous := cleanupTimeout
+				cleanupTimeout = w.cleanupTimeout
+				t.Cleanup(func() { cleanupTimeout = previous })
 			}
 			c := rotationCluster(w)
 			if err := osdHandle(t, t.Context(), c, 0).RotateKey(t.Context()); err == nil {

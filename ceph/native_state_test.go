@@ -2,9 +2,7 @@ package ceph
 
 import (
 	"go/ast"
-	"go/parser"
-	"go/token"
-	"go/types"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -128,27 +126,6 @@ var nativeStateMethods = map[string]bool{
 	"close": true, "fence": true, "beginClientStartup": true, "endClientStartup": true,
 }
 
-// parseProductionFiles parses the non-test files of this package.
-func parseProductionFiles(t *testing.T) map[string]*ast.File {
-	t.Helper()
-	files, err := filepath.Glob("*.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	out := map[string]*ast.File{}
-	for _, file := range files {
-		if strings.HasSuffix(file, "_test.go") {
-			continue
-		}
-		parsed, err := parser.ParseFile(token.NewFileSet(), file, nil, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		out[file] = parsed
-	}
-	return out
-}
-
 // receiverTypeName returns the type name of a method receiver, or "".
 func receiverTypeName(fn *ast.FuncDecl) string {
 	if fn.Recv == nil || len(fn.Recv.List) != 1 {
@@ -197,7 +174,7 @@ func isNativeCallsOwner(x ast.Expr) bool {
 func TestNativeStateMethodsHoldOnlyTheLeafLock(t *testing.T) {
 	var methods int
 	var problems []string
-	for _, parsed := range parseProductionFiles(t) {
+	for _, parsed := range productionSource(t).files {
 		for _, decl := range parsed.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
 			if !ok || fn.Body == nil || receiverTypeName(fn) != "nativeState" {
@@ -249,74 +226,159 @@ func TestNativeStateMethodsHoldOnlyTheLeafLock(t *testing.T) {
 	}
 }
 
-// nativeStateMutexOwners is every mutex that Container and its state
-// components declare, by owning type and field. The native split moved
-// nativeMu into nativeState, the feature-client split moved clientMu and
-// clientPublishMu into featureClientState, and the control-plane split moved
-// controlMu into controlPlaneState and the bootstrap-record split moved
-// configMu into bootstrapRecord, and the extensions split moved extensionsMu into
-// extensionStore (the same locks, renamed `mu` in their owners). The auth-records, OSD storage,
-// run-directory, OSD registry, port-lease, fault-registry, member-roster and
-// startup-identity splits and the MON store state added no locks. debugLevelRegistry has always had its own leaf lock (the registry
-// type predates the split); earlier versions of this test did not scan it,
-// so the count of seven understated the real eight by that one. A new
+// containerMutexes is every mutex that a value reachable from Container's
+// fields declares, by type and field, with its place in the lock order. A new
 // entry needs its own lock-order review.
-var nativeStateMutexOwners = []string{
-	"Container.mu", "extensionStore.mu",
-	"controlPlaneState.mu", "bootstrapRecord.mu",
-	"nativeState.mu",
-	"featureClientState.mu", "featureClientState.publishMu",
-	"debugLevelRegistry.mu",
+var containerMutexes = map[string]string{
+	"Container.mu": "the topology lock, taken before every other lock here",
+	// Held while the client container starts.
+	"featureClientState.mu": "after Container.mu; before featureClientState.publishMu, nativeState.mu and controlPlaneState.mu",
+	// Leaf locks: a holder takes no other lock of this list. Each may be taken
+	// with or without Container.mu.
+	"bootstrapRecord.mu":           "leaf",
+	"controlPlaneState.mu":         "leaf; held across the removal of the control container",
+	"debugLevelRegistry.mu":        "leaf",
+	"extensionStore.mu":            "leaf; held across the callback that creates a state",
+	"featureClientState.publishMu": "leaf",
+	"hostPortLease.mu":             "leaf; held across the removal of the allocator container",
+	"nativeInvocation.mu":          "leaf; held across the cancellation of the command",
+	"nativeState.mu":               "leaf",
+	// The boundary installs and removes routes under its lock and never takes
+	// Container.mu.
+	"zoneBoundary.mu": "leaf; held across Docker calls",
 }
 
-// nativeStateComponents are the types scanned for mutexes: Container and the
-// state components that were moved out of it, plus the registries it holds.
-var nativeStateComponents = []string{
-	"Container", "nativeState", "networkState", "featureClientState", "authState", "osdStorageState",
-	"runDirState", "osdRegistry", "portLeaseState", "faultRegistry", "debugLevelRegistry",
-	"controlPlaneState", "bootstrapRecord", "extensionStore", "memberRoster", "startupIdentity",
+// stateFields pins the fields of the state types whose contract counts them.
+var stateFields = map[string][]string{
+	"authState":       {"fences", "keys", "revocations", "secrets", "strays"},
+	"bootstrapRecord": {"cephVersion", "config", "keyring", "mu"},
+	"extensionStore":  {"mu", "states"},
+	"memberRoster":    {"firstMgr", "managers", "monitors", "services"},
+	"membershipState": {"detachedMonitors", "monitorTerminated", "removedMonitors", "roster"},
+	"startupIdentity": {"firstMonitorImageID", "keyTypeOption", "ownedContainerDocker", "owner"},
 }
 
-// TestNativeStateAddsNoMutex compares the mutexes of Container and its state
-// components with nativeStateMutexOwners: exactly eight, each named by owner.
-func TestNativeStateAddsNoMutex(t *testing.T) {
-	var got []string
-	for _, parsed := range parseProductionFiles(t) {
-		for _, decl := range parsed.Decls {
-			gen, ok := decl.(*ast.GenDecl)
-			if !ok {
-				continue
-			}
-			for _, spec := range gen.Specs {
-				ts, ok := spec.(*ast.TypeSpec)
-				if !ok || !slices.Contains(nativeStateComponents, ts.Name.Name) {
-					continue
-				}
-				st, ok := ts.Type.(*ast.StructType)
+// reachedTypes returns the struct types that a value of the type name of this
+// package reaches through the types of its fields, by name and, for a type of
+// another package of this module, by "pkg.Name". Function and interface types
+// end the walk.
+func reachedTypes(t *testing.T, name string) map[string]*ast.StructType {
+	t.Helper()
+	out := map[string]*ast.StructType{}
+	seen := map[string]bool{}
+	var visitType func(dir string, file *ast.File, expr ast.Expr)
+	visitNamed := func(dir, name string) {
+		label := name
+		if dir != "." {
+			label = filepath.Base(dir) + "." + name
+		}
+		if seen[label] {
+			return
+		}
+		seen[label] = true
+		for _, file := range packageSource(t, dir).files {
+			for _, decl := range file.Decls {
+				gen, ok := decl.(*ast.GenDecl)
 				if !ok {
 					continue
 				}
-				for _, field := range st.Fields.List {
-					sel, ok := field.Type.(*ast.SelectorExpr)
-					if !ok {
-						continue
-					}
-					if pkg, ok := sel.X.(*ast.Ident); ok && pkg.Name == "sync" && (sel.Sel.Name == "Mutex" || sel.Sel.Name == "RWMutex") {
-						if len(field.Names) == 0 {
-							got = append(got, ts.Name.Name+".(embedded "+sel.Sel.Name+")")
+				for _, spec := range gen.Specs {
+					if ts, ok := spec.(*ast.TypeSpec); ok && ts.Name.Name == name {
+						if st, ok := ts.Type.(*ast.StructType); ok {
+							out[label] = st
 						}
-						for _, name := range field.Names {
-							got = append(got, ts.Name.Name+"."+name.Name)
-						}
+						visitType(dir, file, ts.Type)
 					}
 				}
 			}
 		}
 	}
+	visitType = func(dir string, file *ast.File, expr ast.Expr) {
+		ast.Inspect(expr, func(n ast.Node) bool {
+			switch x := n.(type) {
+			case *ast.FuncType, *ast.InterfaceType:
+				return false
+			case *ast.Field:
+				visitType(dir, file, x.Type)
+				return false
+			case *ast.SelectorExpr:
+				pkg, ok := x.X.(*ast.Ident)
+				if !ok {
+					return false
+				}
+				for _, spec := range file.Imports {
+					path, inModule := strings.CutPrefix(strings.Trim(spec.Path.Value, `"`), modulePath+"/")
+					if inModule && importName(spec) == pkg.Name {
+						visitNamed(filepath.Join("..", filepath.FromSlash(path)), x.Sel.Name)
+					}
+				}
+				return false
+			case *ast.Ident:
+				visitNamed(dir, x.Name)
+			}
+			return true
+		})
+	}
+	visitNamed(".", name)
+	return out
+}
+
+// declaredMutexes names each sync mutex that the struct type st declares,
+// directly or behind a pointer, as "label.field".
+func declaredMutexes(label string, st *ast.StructType) []string {
+	var out []string
+	for _, field := range st.Fields.List {
+		typ := field.Type
+		if star, ok := typ.(*ast.StarExpr); ok {
+			typ = star.X
+		}
+		sel, ok := typ.(*ast.SelectorExpr)
+		if !ok || (sel.Sel.Name != "Mutex" && sel.Sel.Name != "RWMutex") {
+			continue
+		}
+		if pkg, ok := sel.X.(*ast.Ident); !ok || pkg.Name != "sync" {
+			continue
+		}
+		if len(field.Names) == 0 {
+			out = append(out, label+"."+sel.Sel.Name)
+		}
+		for _, name := range field.Names {
+			out = append(out, label+"."+name.Name)
+		}
+	}
+	return out
+}
+
+// TestNativeStateAddsNoMutex compares the mutexes of every type that Container
+// reaches with the reviewed list, and the fields of the pinned state types with
+// theirs. The types come from the source, so a mutex in a new component fails
+// here without a change of this test.
+func TestNativeStateAddsNoMutex(t *testing.T) {
+	reached := reachedTypes(t, "Container")
+	var got []string
+	for label, st := range reached {
+		got = append(got, declaredMutexes(label, st)...)
+	}
 	slices.Sort(got)
-	want := slices.Sorted(slices.Values(nativeStateMutexOwners))
-	if !slices.Equal(got, want) {
-		t.Fatalf("Container and its state components declare mutexes %v, want %v", got, want)
+	if want := slices.Sorted(maps.Keys(containerMutexes)); !slices.Equal(got, want) {
+		t.Errorf("the types that Container reaches declare the mutexes %v, reviewed are %v", got, want)
+	}
+	for name, want := range stateFields {
+		st := reached[name]
+		if st == nil {
+			t.Errorf("Container no longer reaches %s", name)
+			continue
+		}
+		var fields []string
+		for _, field := range st.Fields.List {
+			for _, ident := range field.Names {
+				fields = append(fields, ident.Name)
+			}
+		}
+		slices.Sort(fields)
+		if !slices.Equal(fields, want) {
+			t.Errorf("%s declares the fields %v, pinned are %v", name, fields, want)
+		}
 	}
 }
 
@@ -324,35 +386,5 @@ func TestNativeStateAddsNoMutex(t *testing.T) {
 // that lets Terminate run while a caller holds Container.mu inside a native
 // command: the leaf lock is taken and the commands are canceled first.
 func TestTerminateCancelsNativeInvocationsBeforeTheTopologyLock(t *testing.T) {
-	for _, parsed := range parseProductionFiles(t) {
-		for _, decl := range parsed.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Body == nil || !isContainerTerminate(fn) {
-				continue
-			}
-			cancelAt, lockAt := token.NoPos, token.NoPos
-			ast.Inspect(fn.Body, func(n ast.Node) bool {
-				if call, ok := n.(*ast.CallExpr); ok {
-					if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
-						switch sel.Sel.Name {
-						case "cancelAll":
-							if cancelAt == token.NoPos && types.ExprString(sel.X) == "c.native" {
-								cancelAt = call.Pos()
-							}
-						case "lockTopology":
-							if lockAt == token.NoPos {
-								lockAt = call.Pos()
-							}
-						}
-					}
-				}
-				return true
-			})
-			if cancelAt == token.NoPos || lockAt == token.NoPos || cancelAt > lockAt {
-				t.Fatal("terminate must call c.native.cancelAll before lockTopology")
-			}
-			return
-		}
-	}
-	t.Fatal("Container.terminate not found")
+	requireTerminateOrder(t, "native.cancelAll", "lockTopology")
 }

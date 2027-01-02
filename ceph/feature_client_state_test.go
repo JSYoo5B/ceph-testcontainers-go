@@ -5,7 +5,6 @@ import (
 	"errors"
 	"go/ast"
 	"go/token"
-	"go/types"
 	"maps"
 	"slices"
 	"sync"
@@ -147,21 +146,21 @@ func TestTerminateRemovesTheFeatureClientAndKeepsItRetryableOnFailure(t *testing
 	}
 }
 
-// featureClientMethods are the methods of featureClientState with the exact
-// calls each one makes, receiver included, and whether the caller holds mu.
+// featureClientMethods are the methods of featureClientState with the
+// functions each one calls, and whether the caller holds mu.
 var featureClientMethods = map[string]struct {
 	calls  []string
 	needMu bool
 }{
-	"lock":               {calls: []string{"lockTopologyMutex(ctx, &f.mu)"}},
-	"unlock":             {calls: []string{"f.mu.Unlock()"}},
+	"lock":               {calls: []string{"clusterutil.LockMutex"}},
+	"unlock":             {calls: []string{".mu.Unlock"}},
 	"startupReady":       {needMu: true},
 	"current":            {needMu: true},
 	"markReady":          {needMu: true},
-	"publish":            {calls: []string{"f.publishMu.Lock()", "f.publishMu.Unlock()"}, needMu: true},
-	"clear":              {calls: []string{"f.publish(nil)"}, needMu: true},
-	"snapshot":           {calls: []string{"lockTopologyReadMutex(ctx, &f.publishMu)", "f.publishMu.RUnlock()"}},
-	"diagnosticSnapshot": {calls: []string{"diagnosticLock(ctx, f.publishMu.TryRLock)", "f.publishMu.RUnlock()"}},
+	"publish":            {calls: []string{".publishMu.Lock", ".publishMu.Unlock"}, needMu: true},
+	"clear":              {calls: []string{".publish"}, needMu: true},
+	"snapshot":           {calls: []string{"clusterutil.RLockMutex", ".publishMu.RUnlock"}},
+	"diagnosticSnapshot": {calls: []string{"diagnosticLock", ".publishMu.RUnlock"}},
 }
 
 // TestFeatureClientStateFieldsAreOnlyTouchedByItsMethods guards the ownership
@@ -180,7 +179,7 @@ func TestFeatureClientStateFieldsAreOnlyTouchedByItsMethods(t *testing.T) {
 // and mu is taken only by lock.
 func TestFeatureClientStateMethodsMakeOnlyTheirPinnedCalls(t *testing.T) {
 	methodAudit{label: "featureClientState", own: isFeatureClientStateReceiver, methods: featureClientCalls(),
-		render: func(call *ast.CallExpr) string { return types.ExprString(call) }}.check(t)
+		lock: "mu", lockOf: map[string]string{"publish": "publishMu", "snapshot": "publishMu", "diagnosticSnapshot": "publishMu"}}.check(t)
 }
 
 // featureClientCalls is the call table of featureClientMethods.
@@ -239,11 +238,14 @@ func isTopologyAcquire(call *ast.CallExpr) bool {
 // releases it after, never takes Container.mu once it holds it, and Terminate
 // takes the topology lock before the startup lock. Only terminate, AdoptAdminKeyring,
 // featureClient.startedContainer and the unit seam's UnitSwapFeatureClient
-// may hold it.
+// may hold it. replaceAdminCLIs, a step of AdoptAdminKeyring, uses the methods
+// under its caller's locks.
 func TestFeatureClientStateCallersHoldTheStartupLockInOrder(t *testing.T) {
+	const step = "replaceAdminCLIs"
 	holders := map[string]bool{}
+	stepCalls := 0
 	var problems []string
-	for _, parsed := range parseProductionFiles(t) {
+	for _, parsed := range productionSource(t).files {
 		for _, decl := range parsed.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
 			if !ok || fn.Body == nil || receiverTypeName(fn) == "featureClientState" {
@@ -266,6 +268,10 @@ func TestFeatureClientStateCallersHoldTheStartupLockInOrder(t *testing.T) {
 				if !ok {
 					return true
 				}
+				if method.Sel.Name == step {
+					stepCalls++
+					needs = append(needs, call.Pos())
+				}
 				recv, ok := method.X.(*ast.SelectorExpr)
 				if !ok || recv.Sel.Name != "toolkit" {
 					return true
@@ -282,7 +288,7 @@ func TestFeatureClientStateCallersHoldTheStartupLockInOrder(t *testing.T) {
 				}
 				return true
 			})
-			if lockAt == token.NoPos && len(needs) == 0 {
+			if lockAt == token.NoPos && (len(needs) == 0 || fn.Name.Name == step) {
 				continue
 			}
 			holders[fn.Name.Name] = true
@@ -307,6 +313,9 @@ func TestFeatureClientStateCallersHoldTheStartupLockInOrder(t *testing.T) {
 				problems = append(problems, fn.Name.Name+" must hold the topology lock before it takes toolkit.lock")
 			}
 		}
+	}
+	if stepCalls == 0 {
+		problems = append(problems, step+" is never called")
 	}
 	if len(holders) != 4 || !holders["AdoptAdminKeyring"] || !holders["terminate"] || !holders["startedContainer"] || !holders["UnitSwapFeatureClient"] {
 		problems = append(problems, "the holders of the startup lock changed: "+join(slices.Sorted(maps.Keys(holders))))

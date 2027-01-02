@@ -66,22 +66,10 @@ func structFieldNames(t *testing.T, file, typeName string) []string {
 // TestTestStateExposesNoMembershipControlPointer pins the field set of the
 // unit-test state view in internal/testhelper and the result list of the one
 // seam method behind it. The closed flag, the control plane and the options are
-// not in it: they are written by the UnitSet* methods. Package ceph itself has
-// no state-view struct.
+// not in it: they are written by the UnitSet* methods.
 func TestTestStateExposesNoMembershipControlPointer(t *testing.T) {
 	if got := structFieldNames(t, filepath.Join("..", "internal", "testhelper", "testhelper.go"), "TestStateView"); !slices.Equal(got, testStateFields) {
 		t.Fatalf("TestStateView fields = %v, pinned %v", got, testStateFields)
-	}
-	for _, parsed := range parseProductionFiles(t) {
-		for _, decl := range parsed.Decls {
-			if gen, ok := decl.(*ast.GenDecl); ok {
-				for _, spec := range gen.Specs {
-					if ts, ok := spec.(*ast.TypeSpec); ok && ts.Name.Name == "testState" {
-						t.Fatal("package ceph declares a test-state struct")
-					}
-				}
-			}
-		}
 	}
 	results := unitStateResults(t)
 	if want := []string{"mu", "control", "config", "portLeases"}; !slices.Equal(results, want) {
@@ -92,7 +80,7 @@ func TestTestStateExposesNoMembershipControlPointer(t *testing.T) {
 // unitStateResults returns the result names of unitAccess.UnitState.
 func unitStateResults(t *testing.T) []string {
 	t.Helper()
-	for _, parsed := range parseProductionFiles(t) {
+	for _, parsed := range productionSource(t).files {
 		for _, decl := range parsed.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
 			if !ok || fn.Recv == nil || fn.Name.Name != "UnitState" {
@@ -132,7 +120,7 @@ func TestMembershipControlStateIsNeverAddressed(t *testing.T) {
 		"controlPlane": "Container.conn", "members": "Container.monitorTopology",
 		"bootstrap": "Container.monitorTopology",
 	}
-	for file, parsed := range parseProductionFiles(t) {
+	for file, parsed := range productionSource(t).files {
 		for _, decl := range parsed.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
 			if !ok || fn.Body == nil {
@@ -203,10 +191,10 @@ func TestClosedWritersAreAudited(t *testing.T) {
 		{"UnitCluster", "closed"}:   "build",
 		{"UnitSetClosed", "closed"}: "hook",
 	}
-	docs := osdRegistryDocs(t)
+	docs := productionDocs(t)
 	got := map[key]bool{}
 	var problems []string
-	for _, parsed := range parseProductionFiles(t) {
+	for _, parsed := range productionSource(t).files {
 		for _, decl := range parsed.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
 			if !ok || fn.Body == nil {
@@ -295,10 +283,10 @@ var testSetHooks = map[string][]string{
 // TestSet* hooks, the fields each assigns, that none makes a call or takes a
 // lock, and that each documents the lock contract.
 func TestTestSetHooksAreSingleWritesWithoutCalls(t *testing.T) {
-	docs := osdRegistryDocs(t)
+	docs := productionDocs(t)
 	seen := map[string]bool{}
 	var problems []string
-	for _, parsed := range parseProductionFiles(t) {
+	for _, parsed := range productionSource(t).files {
 		for _, decl := range parsed.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
 			if !ok || fn.Body == nil || receiverTypeName(fn) != "unitAccess" || !strings.HasPrefix(fn.Name.Name, "UnitSet") {

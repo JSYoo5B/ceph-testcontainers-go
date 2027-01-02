@@ -13,8 +13,18 @@ account and optionally its Object Gateway pages. No helper wraps a module's
 own protocol: scrapers, mail receivers and Dashboard clients belong to the
 test or the SUT.
 
-Snippets run inside a test function with `ctx := t.Context()`. Fragments
-that do not show their own `Run` use the fixture named in the scenario
+Snippets run inside a test function whose `ctx` has a deadline. A state that never
+arrives then fails the test, and its cleanup still runs. The test binary needs a
+longer [`-timeout`](README.md#give-the-test-binary-enough-time) for that:
+
+```go
+// Run with go test -timeout=30m. The default, 10 minutes for the whole package,
+// ends the process first, without the error of the wait and without cleanup.
+ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
+defer cancel()
+```
+
+Fragments that do not show their own `Run` use the fixture named in the scenario
 (`cluster`, `observer`, `d`).
 
 ## Managers that ship the module
@@ -24,7 +34,7 @@ prometheus, alerts and telegraf modules and the Dashboard are not baseline
 modules, so the managers of these tests run another image through
 `ceph.ImageSet.MGR`, while the other daemons keep their role images:
 
-- the `mgr-modules` role image of the release 
+- the `mgr-modules` role image of the release
   (`ghcr.io/jsyoo5b/ceph-testcontainers-mgr-modules:official-<release>`), which ships
   prometheus, alerts and telegraf;
 - the official image of the same release, which also ships the Dashboard;
@@ -41,7 +51,7 @@ and the images repository's
 
 ## Helpers
 
-The examples share these helpers. `startCluster` runs a cluster whose
+The examples share these helpers. `startManagerCluster` runs a cluster whose
 managers use `mgrImage`. `restoreOnCleanup` restores a handle when the test
 ends, with its own context because the test's context is already cancelled
 then. `setOption` holds one `override.SetConfig` handle per module option and
@@ -76,7 +86,7 @@ const (
 	officialRef   = "quay.io/ceph/ceph:v20.2.6"
 )
 
-func startCluster(t *testing.T, ctx context.Context, mgrImage string, config ceph.ClusterConfig, opts ...testcontainers.ContainerCustomizer) *ceph.Container {
+func startManagerCluster(t *testing.T, ctx context.Context, mgrImage string, config ceph.ClusterConfig, opts ...testcontainers.ContainerCustomizer) *ceph.Container {
 	t.Helper()
 	images := ceph.ImageSet{Essential: essentialRef, Client: clientRef, RGW: rgwRef, MGR: mgrImage}
 	opts = append([]testcontainers.ContainerCustomizer{
@@ -92,6 +102,7 @@ func startCluster(t *testing.T, ctx context.Context, mgrImage string, config cep
 }
 
 func restoreOnCleanup(t *testing.T, what string, restore func(context.Context) error) {
+	t.Helper()
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
@@ -149,7 +160,7 @@ func run(ctx context.Context, ctr testcontainers.Container, cmd ...string) (int,
 	return code, string(out), err
 }
 
-func poll(ctx context.Context, t *testing.T, what string, done func() bool) {
+func poll(t *testing.T, ctx context.Context, what string, done func() bool) {
 	t.Helper()
 	for !done() {
 		select {
@@ -177,7 +188,7 @@ is advertised with `CanRun` false and its native `ErrorString`, and
 `SetMGRModule` refuses to enable it with an error that carries that string.
 
 ```go
-cluster := startCluster(t, ctx, mgrModulesRef, ceph.ClusterConfig{})
+cluster := startManagerCluster(t, ctx, mgrModulesRef, ceph.ClusterConfig{})
 observer, err := ceph.Observe(cluster)
 if err != nil {
 	t.Fatal(err)
@@ -257,7 +268,7 @@ the module is enabled: a changed `mgr/prometheus/` option restarts the
 listener while the old URL stays advertised.
 
 ```go
-cluster := startCluster(t, ctx, mgrModulesRef, ceph.ClusterConfig{}.WithManagerCount(2))
+cluster := startManagerCluster(t, ctx, mgrModulesRef, ceph.ClusterConfig{}.WithManagerCount(2))
 observer, err := ceph.Observe(cluster)
 if err != nil {
 	t.Fatal(err)
@@ -266,7 +277,7 @@ setOption(t, ctx, cluster, "prometheus", "scrape_interval", "5")
 enableModule(t, ctx, cluster, "prometheus")
 
 var endpoint string
-poll(ctx, t, "prometheus advertised", func() bool {
+poll(t, ctx, "prometheus advertised", func() bool {
 	services, err := observer.ManagerServices(ctx)
 	endpoint = services["prometheus"]
 	return err == nil && endpoint != ""
@@ -299,7 +310,7 @@ writes := func() (float64, bool) {
 	return value, err == nil
 }
 var before float64
-poll(ctx, t, "pool in the metrics", func() bool {
+poll(t, ctx, "pool in the metrics", func() bool {
 	var ok bool
 	before, ok = writes()
 	return ok
@@ -313,7 +324,7 @@ if code, out, err := run(ctx, client, "rados", "-p", "metrics", "put", "object",
 	t.Fatalf("write: %d %s %v", code, out, err)
 }
 var after float64
-poll(ctx, t, "write counted", func() bool {
+poll(t, ctx, "write counted", func() bool {
 	value, ok := writes()
 	after = value
 	return ok && value > before
@@ -351,7 +362,7 @@ if promoted.Sequence == 0 {
 }
 // Hand promoted.Services["prometheus"] to the SUT, or let it find the new
 // active manager itself, and wait until the counter is back.
-poll(ctx, t, "counter after failover", func() bool {
+poll(t, ctx, "counter after failover", func() bool {
 	value, ok := writes()
 	return ok && value >= after
 })
@@ -363,7 +374,8 @@ Behavior to rely on:
   container at the URL that `ManagerServices` advertises, and parses the text
   format into `Types`, `Help` and `Samples`; `Select` and `Value` pick
   samples by name and labels. It never enables the module, and a module that
-  serves no endpoint is `ceph.ErrInvalidRequest`.
+  serves no endpoint is `ceph.ErrInvalidRequest`. A standby's empty page is an
+  error.
 - A standby answers `/metrics` with HTTP 200 and an empty body under either
   `standby_behaviour`, and an unchanged body is also a 200. A SUT that
   scrapes on its own must check content, not the status code.
@@ -378,9 +390,12 @@ Behavior to rely on:
   `mgr/prometheus/exclude_perf_counters` set to false, or a separate
   ceph-exporter, which the fixture does not run. Each daemon's own counters
   are in its `AdminSocket` perf dump.
-- `ManagerServices` URLs are not mapped to Docker host ports. In host mode
+- `ManagerServices` lists a module only after it has started its listener. The URL
+  carries the address that the module bound, which `WithClient` containers reach in
+  bridge mode. It is not mapped to a Docker host port. In host mode
   the module first needs its own address and port per manager
-  (`mgr/prometheus/server_addr` and `mgr/prometheus/<daemon>/server_port`).
+  (`mgr/prometheus/server_addr` and `mgr/prometheus/<daemon>/server_port`); see
+  [Host network](../guides/host-network.md).
 - A watch event shows two map reads, not every transition between them.
 
 Cleanup: stop the watch before the fixture's cleanup, then the module is
@@ -446,7 +461,7 @@ false.
 // listening on port 2525 and recording what it receives.
 const smtpImage = "registry.example/smtp-receiver:latest"
 
-cluster := startCluster(t, ctx, mgrModulesRef, ceph.ClusterConfig{}.WithManagerCount(2))
+cluster := startManagerCluster(t, ctx, mgrModulesRef, ceph.ClusterConfig{}.WithManagerCount(2))
 observer, err := ceph.Observe(cluster)
 if err != nil {
 	t.Fatal(err)
@@ -490,7 +505,6 @@ Check a single destination separately to verify delivery to the intended address
 
 Have the receiver expose a test helper `received(section, code string) bool` that checks messages recorded since this test began.
 Match the code in the named section of the parsed body so that a detail line cannot satisfy the check.
-Bound `ctx` with a deadline for the polls.
 
 ```go
 noout, err := override.SetOSDFlag(ctx, cluster, ceph.OSDFlagNoOut, true)
@@ -498,14 +512,14 @@ restoreOnCleanup(t, "noout", noout.Restore)
 if err != nil {
 	t.Fatal(err)
 }
-poll(ctx, t, "new flag mail", func() bool {
+poll(t, ctx, "new flag mail", func() bool {
 	return received("New", "OSDMAP_FLAGS")
 })
 if err := noout.Restore(ctx); err != nil {
 	t.Fatal(err)
 }
 
-poll(ctx, t, "cleared flag mail", func() bool {
+poll(t, ctx, "cleared flag mail", func() bool {
 	return received("Cleared", "OSDMAP_FLAGS")
 })
 
@@ -518,7 +532,7 @@ restoreOnCleanup(t, "outage noout", outage.Restore)
 if err != nil {
 	t.Fatal(err)
 }
-poll(ctx, t, "ALERTS_SMTP_ERROR", func() bool {
+poll(t, ctx, "ALERTS_SMTP_ERROR", func() bool {
 	health, err := observer.HealthDetails(ctx)
 	_, failing := health.Checks["ALERTS_SMTP_ERROR"]
 	return err == nil && failing
@@ -556,7 +570,7 @@ once when it starts, so set them before enabling it.
 // lineImage is the test's line-protocol receiver, listening on UDP 8094.
 const lineImage = "registry.example/line-receiver:latest"
 
-cluster := startCluster(t, ctx, mgrModulesRef, ceph.ClusterConfig{}.WithManagerCount(2))
+cluster := startManagerCluster(t, ctx, mgrModulesRef, ceph.ClusterConfig{}.WithManagerCount(2))
 lines := receiver(t, ctx, cluster, lineImage, "telegraf-sink")
 fsid, err := cluster.Ceph(ctx, "fsid")
 if err != nil {
@@ -666,7 +680,7 @@ option; without it only containers on the cluster network reach the
 Dashboard.
 
 ```go
-cluster := startCluster(t, ctx, officialRef, ceph.ClusterConfig{}.WithManagerCount(2), ceph.WithManagerPorts(8443))
+cluster := startManagerCluster(t, ctx, officialRef, ceph.ClusterConfig{}.WithManagerCount(2), ceph.WithManagerPorts(8443))
 material, trusted := selfSigned(t)
 d, err := dashboard.Start(ctx, cluster, dashboard.Config{TLS: material, Role: "read-only"})
 if d != nil {
@@ -816,7 +830,7 @@ the Dashboard itself stays ready.
 if err := link.User().Suspend(ctx, true); err != nil {
 	t.Fatal(err)
 }
-poll(ctx, t, "gateway refuses the dashboard", func() bool {
+poll(t, ctx, "gateway refuses the dashboard", func() bool {
 	return errors.Is(link.Check(ctx), dashboard.ErrGatewayRefused)
 })
 if _, err := d.Endpoint(ctx); err != nil {
@@ -825,7 +839,7 @@ if _, err := d.Endpoint(ctx); err != nil {
 if err := link.User().Suspend(ctx, false); err != nil {
 	t.Fatal(err)
 }
-poll(ctx, t, "gateway accepts the dashboard", func() bool { return link.Check(ctx) == nil })
+poll(t, ctx, "gateway accepts the dashboard", func() bool { return link.Check(ctx) == nil })
 ```
 
 Behavior to rely on:
@@ -858,7 +872,7 @@ Fixture: at least two managers, so a standby can take over. Read the active
 manager's registration first; `ceph.ManagerStatus` names it and its GID.
 
 ```go
-cluster := startCluster(t, ctx, mgrModulesRef, ceph.ClusterConfig{}.WithManagerCount(2))
+cluster := startManagerCluster(t, ctx, mgrModulesRef, ceph.ClusterConfig{}.WithManagerCount(2))
 observer, err := ceph.Observe(cluster)
 if err != nil {
 	t.Fatal(err)
@@ -872,7 +886,7 @@ if _, err := cluster.Ceph(ctx, "mgr", "fail", before.ActiveName); err != nil {
 	t.Fatal(err)
 }
 // Verification: another registration is active.
-poll(ctx, t, "failover", func() bool {
+poll(t, ctx, "failover", func() bool {
 	status, err := observer.ManagerStatus(ctx)
 	if err != nil {
 		return false

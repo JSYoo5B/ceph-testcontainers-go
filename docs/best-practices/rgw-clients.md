@@ -1,6 +1,7 @@
 # S3 and Swift clients, gateway endpoints and TLS
 
-Use the [shared setup and helpers](rgw-s3.md) for these examples.
+These examples run with the [setup](rgw-s3.md) of RGW S3 and use its [helpers](rgw-s3.md#helpers)
+`startCluster`, `applyConfig`, `newS3Client` and `userClient`.
 
 ## Test an S3 client with the AWS SDK for Go
 

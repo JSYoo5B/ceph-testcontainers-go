@@ -1,6 +1,7 @@
 # Lifecycle policies and bucket notifications
 
-Use the [shared setup and helpers](rgw-s3.md) for these examples.
+These examples run with the [setup](rgw-s3.md) of RGW S3 and use its [helpers](rgw-s3.md#helpers)
+`startCluster`, `applyConfig`, `newS3Client` and `eventually`.
 
 ## Make lifecycle tests fast
 
@@ -50,7 +51,7 @@ time.Sleep(3 * time.Second) // more than one lifecycle "day"
 if _, err := gateway.Admin(ctx, "lc", "process", "--bucket", "logs"); err != nil {
 	t.Fatal(err)
 }
-eventually(t, 30*time.Second, func() bool {
+eventually(t, 30*time.Second, "tmp/a expired", func() bool {
 	err := readObject("tmp/a")
 	if err == nil {
 		return false // still readable
@@ -209,7 +210,7 @@ pending := func(s notification.QueueSnapshot) bool {
 }
 // After the SUT's write the event becomes pending, but not necessarily
 // before the first read.
-eventually(t, 2*time.Minute, func() bool {
+eventually(t, 2*time.Minute, "orders/42 pending", func() bool {
 	snapshot, err := notification.Queue(ctx, gateway, topic, notification.Sample{MaxEntries: 10})
 	if err != nil {
 		t.Fatal(err) // check the error before reading zero entries as empty
@@ -241,54 +242,140 @@ eventually(t, 2*time.Minute, func() bool {
 
 ## Deliver notifications to a broker
 
-[Broker notification test](../../internal/integration/rgw/s3_brokers_integration_helpers_test.go)
-runs a single Kafka broker and RabbitMQ on isolated test networks. For
-each broker create a direct topic (`persistent=false`) and a persistent
-one (`persistent=true`, `retry_sleep_duration=1`). Register one bucket
-rule per topic for creates and deletes under `in/`. Put `in/a`, put
-`out/b`, then delete `in/a`. Read the broker independently and match
-the bucket, key and event names. Use the delete as a later matching
-event before concluding that the filter excluded `out/b`. For a
-persistent topic also check that `notification.Queue` drains.
+A service can also receive the events through Kafka or RabbitMQ. Both use the same
+steps. Only the container, the push endpoint and the way to read a message differ.
+
+1. Start the cluster, the gateway and a user as for the HTTP endpoint above. Keep the
+   SNS client `topics` and the S3 client `client` of that example.
+2. Start the broker with `testcontainers.Run` on the cluster's network, as shown below
+   for each broker. With `ceph.WithHostNetwork` the gateway cannot use a network
+   alias. Publish the broker's port on the loopback address instead, and use that
+   address in the endpoint.
+3. Prepare the destination of each topic in the broker.
+4. Create a direct and a persistent topic with `topics.CreateTopic` and these
+   attributes:
+
+   | Attribute | Direct topic | Persistent topic |
+   | --- | --- | --- |
+   | `push-endpoint` | the broker's endpoint | the broker's endpoint |
+   | `persistent` | `false` | `true` |
+   | `retry_sleep_duration` | not set | `1` |
+   | `amqp-exchange` (RabbitMQ only) | `amq.direct` | `amq.direct` |
+
+5. Create one bucket per topic. Register a rule for creates and deletes under `in/`
+   with `client.PutBucketNotificationConfiguration`.
+6. Put `in/a`, put `out/b`, then delete `in/a` in each bucket.
+7. Read the messages from the broker, without asking RGW, until the expected ones
+   arrive or a deadline of about two minutes ends. Each message is a JSON document with
+   `Records`. Compare `eventName`, `s3.bucket.name` and the URL-decoded
+   `s3.object.key`.
+
+| Topic | Expected in the broker | Expected in RGW |
+| --- | --- | --- |
+| Direct | `ObjectCreated:Put` of `in/a`, then `ObjectRemoved:Delete` of `in/a`. Nothing for `out/b`. | No queue |
+| Persistent | The same events, possibly more than once | `notification.Queue` reports zero `Stats.Entries` after the delivery |
+
+The delete is the later matching event. Once it has arrived, the filter has excluded
+`out/b`. Before that, the event could still be on its way.
 
 ### Kafka
 
-Start `apache/kafka:4.4.0` with one partition per topic. Set
-`KAFKA_ADVERTISED_LISTENERS` to advertise the address RGW can use,
-such as `PLAINTEXT://kafka:9092` on the bridge or the published
-loopback port for host RGW. Give the in-container console consumer
-a separate local listener. Create a Kafka topic with exactly the RGW
-topic name. Set `push-endpoint` to `kafka://` followed by the gateway's
-broker address. Read partition zero from the earliest offset.
+```go
+facts, err := ceph.FactsOf(cluster)
+if err != nil {
+	t.Fatal(err)
+}
+broker, err := testcontainers.Run(ctx, "apache/kafka:4.4.0",
+	network.WithNetworkName([]string{"kafka"}, facts.NetworkName),
+	testcontainers.WithEnv(map[string]string{
+		"KAFKA_NODE_ID":       "1",
+		"KAFKA_PROCESS_ROLES": "broker,controller",
+		// RGW connects to PLAINTEXT. The tools in the container use LOCAL.
+		"KAFKA_LISTENERS":                        "PLAINTEXT://:9092,CONTROLLER://:9093,LOCAL://:9094",
+		"KAFKA_ADVERTISED_LISTENERS":             "PLAINTEXT://kafka:9092,LOCAL://localhost:9094",
+		"KAFKA_LISTENER_SECURITY_PROTOCOL_MAP":   "PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT,LOCAL:PLAINTEXT",
+		"KAFKA_CONTROLLER_LISTENER_NAMES":        "CONTROLLER",
+		"KAFKA_CONTROLLER_QUORUM_VOTERS":         "1@localhost:9093",
+		"KAFKA_INTER_BROKER_LISTENER_NAME":       "LOCAL",
+		"KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR": "1",
+	}),
+	testcontainers.WithWaitStrategy(wait.ForLog("Kafka Server started")),
+)
+testcontainers.CleanupContainer(t, broker)
+if err != nil {
+	t.Fatal(err)
+}
+```
 
-Even a nonexistent broker can yield HTTP 200 from `CreateTopic`. Check
-actual delivery. The first direct publish can take a few seconds,
-while later ones can take milliseconds.
+- The push endpoint is `kafka://kafka:9092`. The advertised listener must be an
+  address that RGW can use, because Kafka sends it to every client.
+- Create a Kafka topic with exactly the name of the RGW topic and one partition. Run
+  `/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9094 --topic NAME
+  --create --partitions 1 --replication-factor 1` with `broker.Exec`.
+- Read partition zero from the start with `/opt/kafka/bin/kafka-console-consumer.sh
+  --bootstrap-server localhost:9094 --topic NAME --partition 0 --offset earliest
+  --timeout-ms 3000`.
+- Even a nonexistent broker can yield HTTP 200 from `CreateTopic`. Check
+  actual delivery. The first direct publish can take a few seconds,
+  while later ones can take milliseconds.
 
 ### RabbitMQ
 
-Start `rabbitmq:4.4.2-management-alpine` with a dedicated random password.
-RabbitMQ normally limits `guest` to local connections. Use an AMQP URL
-with the test user's credentials and keep it out of logs. Omit the URL
-path for the default vhost. A trailing slash selects an empty vhost
-and causes login to fail. Set
-`amqp-exchange` to an existing exchange such as `amq.direct`. Before
-publishing, bind a durable queue to that exchange with the RGW topic
-name as the routing key. Read the queue through the management API.
+```go
+facts, err := ceph.FactsOf(cluster)
+if err != nil {
+	t.Fatal(err)
+}
+password := rand.Text() // crypto/rand; never log it
+broker, err := testcontainers.Run(ctx, "rabbitmq:4.4.2-management-alpine",
+	network.WithNetworkName([]string{"rabbit"}, facts.NetworkName),
+	testcontainers.WithExposedPorts("15672/tcp"), // the management API, for the test
+	testcontainers.WithEnv(map[string]string{
+		"RABBITMQ_DEFAULT_USER": "tester", "RABBITMQ_DEFAULT_PASS": password,
+	}),
+	testcontainers.WithWaitStrategy(wait.ForHTTP("/api/overview").
+		WithPort("15672/tcp").WithBasicAuth("tester", password)),
+)
+testcontainers.CleanupContainer(t, broker)
+if err != nil {
+	t.Fatal(err)
+}
+```
+
+- RabbitMQ normally limits its `guest` user to local connections, so the example
+  creates another one.
+- The push endpoint is `amqp://tester:PASSWORD@rabbit:5672`. Keep it out of logs. Omit
+  the URL path for the default vhost. A trailing slash selects an empty vhost
+  and causes login to fail.
+- Before the first event, create a durable queue and bind it to `amq.direct` with the
+  name of the RGW topic as the routing key. The management API does this with
+  `PUT /api/queues/%2F/NAME` and `POST /api/bindings/%2F/e/amq.direct/q/NAME`.
+- Read the queue with `POST /api/queues/%2F/NAME/get` and the body
+  `{"count":100,"ackmode":"ack_requeue_false","encoding":"auto"}`. This removes the
+  messages, so collect them over several reads.
 
 By default RGW refuses credentials in a topic submitted over plain HTTP
-with HTTP 400. Use a gateway with `Config.TLS` for a secure request.
-The isolated test first checks the refusal, then sets
-`rgw_allow_notification_secrets_in_cleartext=true` with
-`override.SetConfig` and restarts the gateway before repeating the
-request. Keep that exception confined to the test.
+with HTTP 400. Use a gateway with `Config.TLS` and its `S3SecureEndpoint` for a
+secure request. On an isolated test network you can allow plain HTTP instead. Set
+`rgw_allow_notification_secrets_in_cleartext` to `true` with `applyConfig` before
+`rgw.Start`. Quincy does not have this option. Keep that exception confined to the
+test.
 
 ### Stop and recover the broker
 
-Stop the broker after checking normal delivery.
-Write one matching object per topic and require both PUTs to succeed.
-Read both objects back and look for one pending entry on the persistent topic.
-Allow generous request deadlines, especially for direct delivery.
+1. Check normal delivery as above, then stop the broker with `broker.Stop(ctx, nil)`.
+2. Write `in/outage` to both buckets. Both PUTs succeed, and both objects can be read
+   back. Allow generous request deadlines, especially for direct delivery.
+3. Read `notification.Queue` of the persistent topic until it holds one pending entry.
+4. Start the same container with `broker.Start(ctx)`, which keeps its data. Docker can
+   publish its ports on other host ports, so resolve them again.
+5. Read the persistent event in the broker and check that the pending count returns
+   to zero. Accept duplicates because delivery is at least once.
+6. Write `in/recovered` to the bucket of the direct topic, without a restart of RGW.
+   Read until that event arrives and check that the event of `in/outage` never appeared.
+
+Only the consumer's own record establishes end-to-end delivery. An empty RGW queue
+alone cannot establish it.
 
 On `quay.io/ceph/ceph:v17.2.0`, a direct PUT can stall while Kafka is down.
 With the default broker acknowledgement, RGW can stop polling the producer while the request still waits for its delivery report.
@@ -300,11 +387,3 @@ connection, and RGW sets no timeout on that attempt. Give the client of a
 direct write a deadline of at least three minutes with the default Linux TCP
 settings, or test a shorter client timeout as its own case.
 Persistent topics do not make the S3 write wait for the broker.
-
-Start the same broker with its data intact. Read the persistent event
-and check that the pending count returns to zero. Accept duplicates
-because delivery is at least once. Publish another matching object on
-the direct topic without restarting RGW. Read through that new event
-and check that the outage event never appeared. Only the consumer's
-own record establishes end-to-end delivery. An empty RGW queue alone
-cannot establish it.

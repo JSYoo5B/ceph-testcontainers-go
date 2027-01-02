@@ -42,7 +42,7 @@ type clientTransition struct {
 // readRecord reads the auth entry of entity, which must not change
 // meanwhile. The caller holds c.mu.
 func (as authStore) readRecord(ctx context.Context, entity string) (clientRecord, error) {
-	result, err := as.conn.rotationResult(ctx, 1<<20, 64<<10, "ceph", "--connect-timeout", "5", "auth", "get", entity, "--format", "json")
+	result, err := as.conn.supervisedResult(ctx, authChangeLabel, 1<<20, 64<<10, "ceph", "--connect-timeout", "5", "auth", "get", entity, "--format", "json")
 	if err != nil {
 		return clientRecord{}, clientOperationError(ctx, "read the auth entry of "+entity, err)
 	}
@@ -60,7 +60,7 @@ func (as authStore) readRecord(ctx context.Context, entity string) (clientRecord
 	if json.Unmarshal(result.Stdout, &entries) != nil || len(entries) != 1 || entries[0].Entity != entity || entries[0].Key == "" {
 		return clientRecord{}, fmt.Errorf("read the auth entry of %s: unexpected result (exit %d)", entity, result.ExitCode)
 	}
-	keyring, err := as.conn.rotationCommand(ctx, "ceph", "--connect-timeout", "5", "auth", "get", entity)
+	keyring, err := as.conn.supervisedCommand(ctx, authChangeLabel, "ceph", "--connect-timeout", "5", "auth", "get", entity)
 	if err != nil {
 		return clientRecord{}, clientOperationError(ctx, "read the keyring of "+entity, err)
 	}
@@ -150,7 +150,7 @@ func (l authLedger) changeClient(ctx context.Context, entity string, command map
 		// Native errors of auth commands may hold keys.
 		cause = clientOperationError(ctx, operation+" failed", sendErr)
 	}
-	settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), keyRotationCleanupTimeout)
+	settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 	defer cancel()
 	err := call.settle(settleCtx)
 	var record clientRecord
@@ -305,8 +305,7 @@ func (l authLedger) restoreClient(ctx context.Context, state *clientRevocationSt
 	// auth add with the original keyring creates exactly the original entry,
 	// which auth import refuses without capabilities, and fails rather than
 	// changing an entry that another call created meanwhile.
-	err = l.changeClient(ctx, state.client.name, map[string]any{"prefix": "auth add", "entity": state.client.name}, state.original.keyring, current, state.original, finish)
-	return err
+	return l.changeClient(ctx, state.client.name, map[string]any{"prefix": "auth add", "entity": state.client.name}, state.original.keyring, current, state.original, finish)
 }
 
 // deleteClient removes client's identity for good, also when it is revoked
@@ -344,8 +343,7 @@ func (l authLedger) deleteClient(ctx context.Context, client *ClientConfig) erro
 		case !current.equal(revocation.original):
 			return invalid(fmt.Errorf("cephx identity %s was created again with another key or other capabilities; refusing removal", client.name))
 		}
-		err = l.changeClient(ctx, client.name, map[string]any{"prefix": "auth rm", "entity": client.name}, nil, current, clientRecord{}, deleted)
-		return err
+		return l.changeClient(ctx, client.name, map[string]any{"prefix": "auth rm", "entity": client.name}, nil, current, clientRecord{}, deleted)
 	}
 	// A creation that failed after auth add applied can be removed as well.
 	if err := l.checkCurrentClient(client); err != nil {
@@ -358,10 +356,9 @@ func (l authLedger) deleteClient(ctx context.Context, client *ClientConfig) erro
 	if !current.exists || current.key != clientKey(client.keyring, client.name) {
 		return invalid(fmt.Errorf("cephx identity %s has a different key; refusing removal", client.name))
 	}
-	err = l.changeClient(ctx, client.name, map[string]any{"prefix": "auth rm", "entity": client.name}, nil, current, clientRecord{}, func() {
+	return l.changeClient(ctx, client.name, map[string]any{"prefix": "auth rm", "entity": client.name}, nil, current, clientRecord{}, func() {
 		l.clientDeleted(client)
 	})
-	return err
 }
 
 // clientDeleted records that client's identity is gone: the descriptor is

@@ -7,6 +7,7 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
@@ -211,5 +212,32 @@ func TestAdminKeyringStateRefusalsKeepDiagnosticsHidden(t *testing.T) {
 		if !errors.Is(err, ErrInvalidRequest) || errors.Is(err, ErrEnvironmentUnavailable) || errors.Is(err, cause) || strings.Contains(err.Error(), "private") {
 			t.Fatalf("unsafe refusal: %v", err)
 		}
+	}
+}
+
+// A wrong argument is refused while another operation holds the topology lock.
+func TestAdoptAdminKeyringRefusalHappensBeforeLock(t *testing.T) {
+	valid := keyringEntry("client.admin", "bmV3")
+	all := ImageSet{All: "example.invalid/ceph:test"}
+	for name, tc := range map[string]struct {
+		keyring []byte
+		images  ImageSet
+	}{
+		"no key":              {nil, all},
+		"undecodable key":     {[]byte("[client.admin]\nkey = private!"), all},
+		"no images":           {valid, ImageSet{}},
+		"no client for split": {valid, ImageSet{Essential: "example.invalid/essential:new"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			split := ImageSet{Essential: "example.invalid/essential:test", Client: "example.invalid/client:test"}
+			c := &Container{settings: options{imageSet: &split, startupTimeout: time.Second}}
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			if err := c.AdoptAdminKeyring(ctx, tc.keyring, tc.images); !errors.Is(err, ErrInvalidRequest) || ctx.Err() != nil {
+				t.Fatalf("err %v, context %v", err, ctx.Err())
+			}
+		})
 	}
 }

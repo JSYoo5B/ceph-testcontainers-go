@@ -304,7 +304,7 @@ func (c *Container) deletePool(ctx context.Context, pool PoolState) (err error) 
 		permission := &poolDeletePermission{previous: previous}
 		c.faults.settle(token, "", permission, nil, nil)
 		defer func() {
-			restoreCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			restoreCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 			defer cancel()
 			if restoreErr := c.restorePoolDeletePermission(restoreCtx); restoreErr != nil {
 				err = errors.Join(err, restoreErr)

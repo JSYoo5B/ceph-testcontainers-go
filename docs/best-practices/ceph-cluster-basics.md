@@ -5,8 +5,18 @@ registers it for cleanup before checking the error, prepares the state it needs,
 and hands connection details to the SUT. The service packages (`rbd`, `cephfs`,
 `rgw` and the mirror and multisite packages) build on such a cluster.
 
-Snippets run inside a test function with `ctx := t.Context()`. Fragments
-that do not show their own `Run` use the `cluster` of the basic test, and the
+Snippets run inside a test function whose `ctx` has a deadline. A state that never
+arrives then fails the test, and its cleanup still runs. The test binary needs a
+longer [`-timeout`](README.md#give-the-test-binary-enough-time) for that:
+
+```go
+// Run with go test -timeout=30m. The default, 10 minutes for the whole package,
+// ends the process first, without the error of the wait and without cleanup.
+ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
+defer cancel()
+```
+
+Fragments that do not show their own `Run` use the `cluster` of the basic test, and the
 monitor replacement uses a `client` container attached with `cluster.WithClient()`.
 
 Set `cephImage` to the [official image for the release under test](../guides/releases-and-images.md#choosing-an-image).
@@ -16,7 +26,10 @@ Use a package-level constant when a helper also starts containers.
 
 ```go
 func TestService(t *testing.T) {
-	ctx := t.Context()
+	// Run with go test -timeout=30m. The default, 10 minutes for the whole package,
+	// ends the process first, without the error of the wait and without cleanup.
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
+	defer cancel()
 	cluster, err := ceph.Run(ctx, cephImage,
 		ceph.WithClusterConfig(ceph.ClusterConfig{}.WithPools(
 			ceph.PoolConfig{Name: "app-data", Application: "rados"})),

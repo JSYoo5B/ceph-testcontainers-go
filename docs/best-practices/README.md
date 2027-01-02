@@ -13,6 +13,23 @@ const cephImage = "quay.io/ceph/ceph:v20.2.6"
 Keep release-specific observations tied to the version stated in the scenario.
 The [user guides](../guides/README.md) explain the individual operations.
 
+## Give the test binary enough time
+
+The recipes bound their own work, usually to 15 minutes. `go test` has a limit too: 10
+minutes by default, for all tests of a package together. When that limit passes first,
+the process panics. The test then does not report what it waited for, no cleanup runs
+and the containers stay behind until the Testcontainers reaper removes them.
+
+Pass a longer limit to every run of a test that uses a recipe, also in CI:
+
+```sh
+go test -run '^TestService$' -timeout=30m .
+```
+
+The 30 minutes cover one test: the 15 minutes of `ctx`, one helper call that started
+shortly before they ended and has a limit of its own, and the cleanup. Tests of one
+package that run one after another need the sum of their limits.
+
 ## Establish a baseline
 
 - [Cluster basics](ceph-cluster-basics.md) — restrict client access, choose placement and replace daemons.

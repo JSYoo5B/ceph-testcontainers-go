@@ -22,7 +22,7 @@ help establish the order of changes, but a gap may hide a transition.
 An expectation evaluates the evidence supplied to it. The test decides
 whether to wait, retry or fail.
 
-Read about [asynchronous behavior](../guides/ceph-configuration.md#asynchronous-ceph-behaviour)
+Read about [asynchronous behavior](../guides/ceph-configuration.md#asynchronous-ceph-behavior)
 and [watching state](../guides/contexts-and-cleanup.md#watching-state).
 
 ## Who owns cleanup?

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
@@ -293,7 +294,7 @@ func TestWaitContextPendingObservationReleasesGateBeforeDelay(t *testing.T) {
 			case <-time.After(time.Second):
 				t.Fatal("pending observation did not execute")
 			}
-			err := lockTopologyMutex(admission, gate)
+			err := clusterutil.LockMutex(admission, gate)
 			if err != nil {
 				t.Fatalf("wait held owner/setup during poll delay: %v", err)
 			}

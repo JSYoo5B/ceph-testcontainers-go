@@ -1,6 +1,6 @@
 # Device faults, full ratios and scrub repair
 
-Use the [shared setup and helpers](fault-and-condition-reproduction.md) for these examples.
+These examples use the [common fixture and the helpers](fault-and-condition-reproduction.md#common-fixture) `restoreOnCleanup` and `waitForHealthCheck`.
 
 ## Slow or fail an OSD's device
 
@@ -15,10 +15,8 @@ backend, err := blockio.Run(ctx, blockio.HelperImage,
 	blockio.WithConfig(blockio.Config{Size: 1 << 30}))
 if backend != nil {
 	// Registered first, so it runs after the cluster's cleanup.
-	t.Cleanup(func() {
-		if err := backend.Terminate(context.Background()); err != nil {
-			t.Errorf("release block device: %v", err)
-		}
+	restoreOnCleanup(t, "block device", func(ctx context.Context) error {
+		return backend.Terminate(ctx)
 	})
 }
 if err != nil {
@@ -62,36 +60,28 @@ _ = osd
 
 ## Fill the cluster with low full ratios
 
+1. Write a little data, so that the OSDs can cross the lowered thresholds.
+2. Lower the ratios and register `change.Restore` with `restoreOnCleanup`, as in
+   [Making the cluster full](../guides/fault-injection.md#making-the-cluster-full).
+   That section has the rules of the ratios and explains why a test should not fill a
+   device instead.
+3. Wait for the health check before the client acts:
+
 ```go
-change, err := override.SetFullRatios(ctx, cluster, ceph.FullRatios{
-	NearFull: 0.0001, BackfillFull: 0.0002, Full: 0.0003,
-})
-// change is never nil: restore it also after a partial apply.
-defer change.Restore(context.Background())
-if err != nil {
-	t.Fatal(err)
-}
+// change is the handle of step 2.
 if err := waitForHealthCheck(ctx, cluster, "OSD_FULL"); err != nil {
 	t.Fatal(err)
 }
-// Ordinary RADOS writes now wait. A librados write with the FULL_TRY
-// operation flag fails with ENOSPC (errno 28) instead; reads still work.
+// Ordinary RADOS writes of the SUT now wait, and its reads still work. A write
+// with the FULL_TRY operation flag fails with ENOSPC (errno 28) instead.
 if err := change.Restore(ctx); err != nil {
 	t.Fatal(err)
 }
 ```
 
-The cluster needs a little existing data for the OSDs to cross the thresholds,
-and success verifies the map, not the OSD reports, so wait for the health
-check. Ratios are stored as float32: compare against `observer.FullRatios`, not
-your float64 literals. To test only `OSD_NEARFULL` or `OSD_BACKFILLFULL`, lower
-only those ratios (for example `NearFull: 0.0001, BackfillFull: 0.90, Full: 0.95`);
-ordinary writes still succeed in those states. Setting `FULL_TRY` is the
-client's job; the module adds no client SDK.
-
-Test a full cluster with lowered ratios rather than by filling a device: an
-unpaced burst into a small OSD can make BlueStore's allocator abort the OSD
-before the next report raises `OSD_FULL`.
+To test only `OSD_NEARFULL` or `OSD_BACKFILLFULL`, lower only those ratios (for
+example `NearFull: 0.0001, BackfillFull: 0.90, Full: 0.95`) and wait for that check.
+Ordinary writes still succeed in those states.
 
 ## Reproduce a scrub inconsistency and repair it
 
@@ -145,13 +135,6 @@ if err := cluster.RepairPG(ctx, mapping.PGID); err != nil {
 ```
 
 After the repair the health checks clear, and a new `DeepScrubPG` reports no
-inconsistency.
-
-- Inject into a replica, not the primary: an error on the primary leaves
-  client reads working and the next deep scrub reports nothing.
-- The pool must be replicated and use BlueStore OSDs.
-- The injection lives in OSD memory until repair or an OSD restart. There is
-  no handle, and `Terminate` does not undo it.
-- `noscrub` and `nodeep-scrub` restrict scheduled scrubs. `DeepScrubPG`
-  still requests a deep scrub with both set. `PGInconsistencies` only reads
-  the last result.
+inconsistency. [Damaging a replica](../guides/fault-injection.md#damaging-a-replica)
+lists the traps of the injection, such as an error on the primary that the scrub
+does not report.

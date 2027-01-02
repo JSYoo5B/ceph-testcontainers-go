@@ -1,6 +1,7 @@
 # Usage accounting, rate limits and quotas
 
-Use the [shared setup and helpers](rgw-s3.md) for these examples.
+These examples run with the [setup](rgw-s3.md) of RGW S3 and use its [helpers](rgw-s3.md#helpers)
+`startCluster`, `applyConfig` and `restoreOnCleanup`.
 
 ## Usage logs and Admin Ops
 
@@ -36,8 +37,11 @@ operator, err := gateway.CreateUser(ctx, rgw.UserConfig{
 if err != nil {
 	t.Fatal(err)
 }
-// producer generates S3 traffic; operator reads its usage below.
-_, _ = producer, operator
+endpoint, err := gateway.S3Endpoint(ctx)
+if err != nil {
+	t.Fatal(err)
+}
+// producer generates S3 traffic at endpoint; operator reads its usage below.
 ```
 
 Admin Ops requests are ordinary SigV4 requests (service name `s3`) signed with
@@ -142,13 +146,7 @@ limit, err := user.OverrideRateLimit(ctx,
 )
 // The handle is never nil; one returned with an error may hold an uncertain
 // change, so register its Restore first.
-t.Cleanup(func() {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	if err := limit.Restore(ctx); err != nil {
-		t.Error(err)
-	}
-})
+restoreOnCleanup(t, "rate limit", limit.Restore)
 if err != nil {
 	t.Fatal(err)
 }
@@ -232,13 +230,7 @@ if err != nil {
 handle, err := user.OverrideBucketQuota(ctx, before.Identity, rgw.Quota{
 	Enabled: true, MaxObjects: 2, MaxSizeBytes: -1,
 })
-t.Cleanup(func() {
-	cleanup, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	if err := handle.Restore(cleanup); err != nil {
-		t.Error(err)
-	}
-})
+restoreOnCleanup(t, "bucket quota", handle.Restore)
 if err != nil {
 	t.Fatal(err)
 }

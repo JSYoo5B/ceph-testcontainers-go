@@ -38,7 +38,13 @@ mounted, err := kernelmount.Run(ctx, facts.Images.Client, kernelmount.WithConfig
 	Filesystem: fs, Client: grant.Client, Root: volume.Path,
 }))
 if mounted != nil {
-	t.Cleanup(func() { _ = mounted.Terminate(context.Background()) })
+	t.Cleanup(func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		if err := mounted.Terminate(cleanupCtx); err != nil {
+			t.Errorf("release the mount: %v", err)
+		}
+	})
 }
 if err != nil {
 	t.Fatal(err)

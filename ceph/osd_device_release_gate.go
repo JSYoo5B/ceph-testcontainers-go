@@ -4,43 +4,22 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"reflect"
 )
 
-// This file types the two separate receipts that must both exist before a
-// device-backed OSD experiment can say its device chain is no longer used, and
-// the verdict that joins them. Its one production caller is judgeDeviceChain
-// (osd_device_launch.go, osdChainReleaseCallers), which the public
-// fault/blockio Container.AttachOSD and Terminate reach through
-// internal/faulthook. It releases, shortens or hands over
-// nothing: the file, loop and device-mapper chain, its identity checks and its
-// release barrier belong to the external lease owner, and no value in this file
-// can be turned into an action on them.
-//
-// The two receipts:
+// This file has the two separate receipts that must both exist before the
+// device chain of a block-device OSD can be called unused, and the verdict that
+// joins them. osd_device_launch.go describes the lease and the locks. No value
+// in this file can be turned into an action on the chain.
 //
 //   - Cluster container exclusion (osdClusterExclusion): read from the claim
-//     table (osd_device_claims.go). It says only that no OSD of this cluster
-//     holds a claim naming the lease, the /dev/mapper node or the major:minor.
-//     A claim is dropped only on container evidence, so absence means no
-//     container of this cluster can hold the device.
-//   - Chain evidence (osdChainEvidence): reported by the lease owner through
-//     osdChainLeaseOwner. The cluster cannot see it: the daemon process ended,
-//     observer borrows closed, and a fresh, complete opener scan found no user.
+//     table. It says only that no OSD of this cluster holds a claim naming the
+//     lease, the /dev/mapper node or the major:minor.
+//   - Chain evidence (osdChainEvidence): reported by the lease owner. The
+//     cluster cannot see it: the daemon process ended, observer borrows closed,
+//     and a fresh, complete opener scan found no user.
 //
 // Neither receipt implies the other. A dropped claim without owner evidence
 // stays retained; owner evidence without a dropped claim stays retained.
-//
-// It carries no capacity, allocation or ENOSPC notion: a finite device size
-// is an identity field here and nothing else.
-//
-// Lock order. exclusionOf reads the claim table, so its caller holds
-// Container.mu taken with lockTopology, as every reader of osdDeviceClaims
-// does. The lease
-// owner call (collectChainEvidence) may block on /proc and the kernel and must
-// therefore run before or after that hold, never inside it. judgeChainRelease
-// is pure and takes no lock. This file adds no mutex, goroutine, defer or
-// import beyond context, errors, fmt and reflect.
 
 // osdChainFact is a tri-state observation. The zero value is unknown, so a
 // missing field never counts as evidence.
@@ -64,30 +43,21 @@ type osdChainEvidence struct {
 	openers       int          // processes found holding the device; meaningful only when scanComplete is yes, never negative
 }
 
-// osdChainLeaseOwner is what the external lease owner provides. It has one
-// read-only method on purpose: the interface carries no release, detach or
-// destroy capability, so a holder of it cannot act on the chain.
-type osdChainLeaseOwner interface {
-	chainEvidence(ctx context.Context, lease string) (osdChainEvidence, error)
-}
+// osdChainLeaseOwner asks the external lease owner for its evidence about lease.
+// A function only reports, so a holder of it cannot act on the chain.
+type osdChainLeaseOwner func(ctx context.Context, lease string) (osdChainEvidence, error)
 
-// collectChainEvidence asks owner for evidence. A nil owner (including a typed
-// nil), an owner error and a result that arrives after ctx ended are errors:
-// none is evidence. It takes no lock.
+// collectChainEvidence asks owner for evidence. A nil owner, an owner error and
+// a result that arrives after ctx ended are errors: none is evidence. The
+// caller does not hold Container.mu, because owner may block.
 func collectChainEvidence(ctx context.Context, owner osdChainLeaseOwner, lease string) (osdChainEvidence, error) {
 	if owner == nil {
 		return osdChainEvidence{}, errors.New("OSD chain evidence needs a lease owner")
 	}
-	switch v := reflect.ValueOf(owner); v.Kind() {
-	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice, reflect.UnsafePointer:
-		if v.IsNil() {
-			return osdChainEvidence{}, errors.New("OSD chain evidence needs a lease owner, got a typed nil")
-		}
-	}
 	if err := ctx.Err(); err != nil {
 		return osdChainEvidence{}, err
 	}
-	ev, err := owner.chainEvidence(ctx, lease)
+	ev, err := owner(ctx, lease)
 	if err != nil {
 		return osdChainEvidence{}, fmt.Errorf("lease owner evidence: %w", err)
 	}

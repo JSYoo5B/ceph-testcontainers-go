@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/testcontainers/testcontainers-go"
 )
 
@@ -35,7 +36,7 @@ func (serviceHooks) Replication(home, peer *Container, daemon bool) testcontaine
 		start := func(ctx context.Context, ctr testcontainers.Container) error {
 			if daemon {
 				r := residents(home)
-				if err := lockTopologyMutex(ctx, &r.Mutex); err != nil {
+				if err := clusterutil.LockMutex(ctx, &r.Mutex); err != nil {
 					return err
 				}
 				r.daemons[ctr.GetContainerID()] = ctr
@@ -53,7 +54,7 @@ func (serviceHooks) Replication(home, peer *Container, daemon bool) testcontaine
 			}
 			if daemon {
 				r := residents(home)
-				if err := lockTopologyMutex(ctx, &r.Mutex); err != nil {
+				if err := clusterutil.LockMutex(ctx, &r.Mutex); err != nil {
 					return err
 				}
 				delete(r.daemons, ctr.GetContainerID())
@@ -74,7 +75,7 @@ func (serviceHooks) ManagerPeer(ctx context.Context, home, peer *Container, id s
 		return nil
 	}
 	r := residents(home)
-	if err := lockTopologyMutex(ctx, &r.Mutex); err != nil {
+	if err := clusterutil.LockMutex(ctx, &r.Mutex); err != nil {
 		return err
 	}
 	defer r.Unlock()
@@ -85,7 +86,7 @@ func (serviceHooks) ManagerPeer(ctx context.Context, home, peer *Container, id s
 		r.peers[id][b] = true
 		return b.enrollID(ctx, id, true)
 	}
-	if err := lockTopologyMutex(ctx, &b.mu); err != nil {
+	if err := clusterutil.LockMutex(ctx, &b.mu); err != nil {
 		return err
 	}
 	defer b.mu.Unlock()
@@ -116,7 +117,7 @@ func (faultHooks) MirrorPeer(home, peer *Container, id string) bool {
 func managerPeerHooks(home *Container) testcontainers.CustomizeRequestOption {
 	r := residents(home)
 	start := func(ctx context.Context, ctr testcontainers.Container) error {
-		if err := lockTopologyMutex(ctx, &r.Mutex); err != nil {
+		if err := clusterutil.LockMutex(ctx, &r.Mutex); err != nil {
 			return err
 		}
 		defer r.Unlock()
@@ -130,7 +131,7 @@ func managerPeerHooks(home *Container) testcontainers.CustomizeRequestOption {
 	}
 	withdraw := func(remove bool) testcontainers.ContainerHook {
 		return func(ctx context.Context, ctr testcontainers.Container) error {
-			if err := lockTopologyMutex(ctx, &r.Mutex); err != nil {
+			if err := clusterutil.LockMutex(ctx, &r.Mutex); err != nil {
 				return err
 			}
 			defer r.Unlock()
