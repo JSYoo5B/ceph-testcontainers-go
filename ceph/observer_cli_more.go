@@ -11,13 +11,13 @@ import (
 // The observations below also run only `ceph` commands, but their exported
 // methods take the topology lock and the liveness check first; that
 // acquisition stays on the methods. This file keeps the command and the
-// decoding of each, against the same cliQuery contract as observation_cli.go,
+// decoding of each, against the same cliQuery contract as observer_cli.go,
 // so a fake query can drive them without a cluster. Internal callers that
 // reuse a helper (the wait loops and the override families) go through the
 // same functions, so there is one command order for each observation. An
 // observation that combines several native reads under its own rule stays
 // with its domain: the MGR modules in mgr_modules.go and the owned OSD states
-// in observation_osd.go.
+// in observer_osd.go.
 
 func readManagerServices(ctx context.Context, run cliQuery) (map[string]string, error) {
 	data, err := run(ctx, "mgr", "services", "--format", "json")

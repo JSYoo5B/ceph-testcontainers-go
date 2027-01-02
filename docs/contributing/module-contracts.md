@@ -47,6 +47,12 @@ that breaks them is not allowed.
 - An existing exception is not a precedent. When code breaks these rules, fix it;
   do not copy its shape or describe it here as allowed.
 
+## File names in package ceph
+
+Package `ceph` keeps its code in one directory, so a reader finds code by file
+name. Name a file after what it holds and give each subject one prefix: `mon_`
+for MON code, `mgr_` for MGR code and `observer_` for the reads behind
+`Observer`. A test file takes the name of the file it tests.
 
 ## API purpose
 
