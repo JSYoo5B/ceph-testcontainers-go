@@ -7,62 +7,42 @@ import (
 	"github.com/google/uuid"
 )
 
-// Each site that reads a UUID names one rule. The table pins, for every
-// rule, the expression its sites wrote out before they shared ParseUUID, so
-// a site keeps its verdict for each spelling.
-func TestUUIDRulesKeepTheVerdictsOfTheirSites(t *testing.T) {
+// TestUUIDRules runs every accepted spelling of a UUID, the nil UUID and
+// values that are no UUID through the three rules.
+func TestUUIDRules(t *testing.T) {
 	const valid = "6f1b2c50-8b39-4c39-a0b1-6d4f55e1a3c2"
-	inputs := []string{
-		valid,
-		strings.ToUpper(valid),
-		"{" + valid + "}",
-		"urn:uuid:" + valid,
-		strings.ReplaceAll(valid, "-", ""),
-		uuid.Nil.String(),
-		"",
-		"not-a-uuid",
-		valid + " ",
-	}
-	for _, site := range []struct {
-		sites string
-		rule  UUIDRule
-		old   func(string) bool
+	for _, c := range []struct {
+		input                                string
+		canonical, canonicalOrNil, anyNonNil bool
 	}{
-		{
-			sites: "ceph.conf FSID, observation session, foreign FSID, MON and MGR watch FSID, cephfs cold FSID, cephfs/mirror peer and scope IDs",
-			rule:  CanonicalUUID,
-			old: func(s string) bool {
-				parsed, err := uuid.Parse(s)
-				return err == nil && parsed != uuid.Nil && parsed.String() == s
-			},
-		},
-		{
-			sites: "cephfs/mirror destination and bootstrap FSID, rbd/mirror Ceph 19 mirror UUID",
-			rule:  CanonicalOrNilUUID,
-			old: func(s string) bool {
-				parsed, err := uuid.Parse(s)
-				return err == nil && parsed.String() == s
-			},
-		},
-		{
-			sites: "ceph/expect native identities, watch original FSID, OSD map FSID, OSD registration and native UUIDs",
-			rule:  AnyNonNilUUID,
-			old: func(s string) bool {
-				parsed, err := uuid.Parse(s)
-				return err == nil && parsed != uuid.Nil
-			},
-		},
+		{valid, true, true, true},
+		{strings.ToUpper(valid), false, false, true},
+		{"{" + valid + "}", false, false, true},
+		{"urn:uuid:" + valid, false, false, true},
+		{strings.ReplaceAll(valid, "-", ""), false, false, true},
+		{uuid.Nil.String(), false, true, false},
+		{"", false, false, false},
+		{"not-a-uuid", false, false, false},
+		{valid + " ", false, false, false},
 	} {
-		for _, input := range inputs {
-			parsed, ok := ParseUUID(input, site.rule)
-			if ok != site.old(input) || ValidUUID(input, site.rule) != ok {
-				t.Errorf("%s: %q admitted = %v, the sites admitted %v", site.sites, input, ok, site.old(input))
+		for _, rule := range []struct {
+			name string
+			rule UUIDRule
+			want bool
+		}{
+			{"CanonicalUUID", CanonicalUUID, c.canonical},
+			{"CanonicalOrNilUUID", CanonicalOrNilUUID, c.canonicalOrNil},
+			{"AnyNonNilUUID", AnyNonNilUUID, c.anyNonNil},
+		} {
+			parsed, ok := ParseUUID(c.input, rule.rule)
+			if ok != rule.want || ValidUUID(c.input, rule.rule) != rule.want {
+				t.Errorf("%s: %q admitted = %v, want %v", rule.name, c.input, ok, rule.want)
 			}
-			if ok && parsed != uuid.MustParse(input) {
-				t.Errorf("%s: %q parsed as %s", site.sites, input, parsed)
+			if ok && parsed != uuid.MustParse(c.input) {
+				t.Errorf("%s: %q parsed as %s", rule.name, c.input, parsed)
 			}
 			if !ok && parsed != uuid.Nil {
-				t.Errorf("%s: a refused %q returned %s", site.sites, input, parsed)
+				t.Errorf("%s: a refused %q returned %s", rule.name, c.input, parsed)
 			}
 		}
 	}
