@@ -27,103 +27,189 @@ func (owners stretchPoolOwners) matches(name string, id int64) bool {
 	return owner != nil && owner.bound && owner.id == id
 }
 
-// removePool is called with c.mu held. With skipForeign, a pool that the
-// fixture did not create is left alone instead of being reported.
-func (c *Container) removePool(ctx context.Context, name string, skipForeign bool, handle *Pool) error {
+// replicatedPoolRule and erasurePoolRule are the CRUSH rules that CreatePool
+// makes for one pool. An erasure-code profile has the name of its rule.
+func replicatedPoolRule(pool string) string { return "tc-" + pool + "-replicated" }
+func erasurePoolRule(pool string) string    { return "tc-" + pool + "-ec" }
+
+// poolRemoval is what the cluster holds of one pool before its removal.
+type poolRemoval struct {
+	name string
+	// pool is nil when no pool has the name, and rule is its CRUSH rule.
+	pool *PoolState
+	rule string
+	// rules and profiles are the existing resources that CreatePool made for
+	// the name. In stretch mode both are empty: the rule is shared.
+	rules, profiles []string
+}
+
+// poolOwnership says whether CreatePool or WithPools made a pool.
+type poolOwnership int
+
+const (
+	poolMissing poolOwnership = iota
+	poolForeign
+	poolOwned
+)
+
+// removePool removes the pool of handle with its rule and profile, and refuses
+// a pool that the fixture did not create. The caller holds c.mu.
+func (c *Container) removePool(ctx context.Context, handle *Pool) error {
+	removal, err := c.findPoolRemoval(ctx, handle.Name, replicatedPoolRule(handle.Name), erasurePoolRule(handle.Name))
+	if err != nil {
+		return err
+	}
+	ownership, err := c.poolOwnership(removal, handle)
+	if err != nil {
+		return err
+	}
+	switch ownership {
+	case poolMissing:
+		return removal.missingError()
+	case poolForeign:
+		if c.settings.zones.stretch() {
+			return invalidRequest("stretch mode removal requires a fixture-created pool on the shared rule, got %q", removal.name)
+		}
+		return invalid(fmt.Errorf("pool %q was not created by CreatePool or WithPools (CRUSH rule %q); refusing removal", removal.name, removal.rule))
+	}
+	return c.deletePoolResources(ctx, removal)
+}
+
+// removeServicePool removes a pool that CreatePool returned to a service. It
+// touches only the kind of rule that the handle records, refuses a pool whose
+// native ID the handle never confirmed, and leaves a foreign pool alone. The
+// caller holds c.mu.
+func (c *Container) removeServicePool(ctx context.Context, handle *Pool) error {
+	rule := replicatedPoolRule(handle.Name)
+	if handle.CRUSHRule == erasurePoolRule(handle.Name) {
+		rule = handle.CRUSHRule
+	}
+	removal, err := c.findPoolRemoval(ctx, handle.Name, rule)
+	if err != nil {
+		return err
+	}
+	if removal.pool != nil && !handle.ident.bound {
+		return invalid(fmt.Errorf("pool %q has an unconfirmed native ID after partial creation; refusing removal", removal.name))
+	}
+	ownership, err := c.poolOwnership(removal, handle)
+	if err != nil {
+		return err
+	}
+	switch ownership {
+	case poolMissing:
+		return removal.missingError()
+	case poolForeign:
+		return nil
+	}
+	return c.deletePoolResources(ctx, removal)
+}
+
+// findPoolRemoval restores a pending mon_allow_pool_delete and reads what
+// exists of the pool called name. rules are the CRUSH rules that may belong to
+// it.
+func (c *Container) findPoolRemoval(ctx context.Context, name string, rules ...string) (poolRemoval, error) {
+	removal := poolRemoval{name: name}
 	if err := c.restorePoolDeletePermission(ctx); err != nil {
-		return err
+		return removal, err
 	}
-	rules, err := poolCatalog{c.conn()}.crushRuleNames(ctx)
+	catalog := poolCatalog{c.conn()}
+	nativeRules, err := catalog.crushRuleNames(ctx)
 	if err != nil {
-		return err
+		return removal, err
 	}
-	pools, err := poolCatalog{c.conn()}.states(ctx)
+	pools, err := catalog.states(ctx)
 	if err != nil {
-		return err
+		return removal, err
 	}
-	index := slices.IndexFunc(pools, func(pool PoolState) bool { return pool.Name == name })
-	replicated, erasure := "tc-"+name+"-replicated", "tc-"+name+"-ec"
-	if skipForeign {
-		if handle.CRUSHRule == erasure {
-			replicated = ""
-		} else {
-			erasure = ""
-		}
+	if index := slices.IndexFunc(pools, func(pool PoolState) bool { return pool.Name == name }); index >= 0 {
+		removal.pool = &pools[index]
+		removal.rule = nativeRules[removal.pool.CRUSHRule]
 	}
-	ruleNames := slices.Collect(maps.Values(rules))
-	var profiles []string
-	stretch := c.settings.zones.stretch()
-	if stretch {
+	if c.settings.zones.stretch() {
 		// No per-pool resources belong to us, even if their names match.
-		if index < 0 {
-			// The delete may have committed before its reply or the
-			// permission restoration failed. Only settle the recorded ID.
-			if handle.ident.bound && c.stretchPools.matches(name, handle.ident.id) {
-				delete(c.stretchPools, name)
-				return nil
-			}
-			if !handle.ident.bound && c.stretchPools[name] == handle.ident {
-				delete(c.stretchPools, name)
-			}
-			return invalid(fmt.Errorf("pool %q: %w", name, errPoolMissing))
+		return removal, nil
+	}
+	profiles, err := catalog.erasureCodeProfiles(ctx)
+	if err != nil {
+		return removal, err
+	}
+	existing := slices.Collect(maps.Values(nativeRules))
+	for _, rule := range rules {
+		if slices.Contains(existing, rule) {
+			removal.rules = append(removal.rules, rule)
 		}
-	} else {
-		profiles, err = poolCatalog{c.conn()}.erasureCodeProfiles(ctx)
-		if err != nil {
-			return err
+		if rule == erasurePoolRule(name) && slices.Contains(profiles, rule) {
+			removal.profiles = append(removal.profiles, rule)
 		}
 	}
-	if index < 0 && !slices.Contains(ruleNames, replicated) && !slices.Contains(ruleNames, erasure) && !slices.Contains(profiles, erasure) {
-		return invalid(fmt.Errorf("pool %q: %w", name, errPoolMissing))
-	}
-	if index >= 0 {
-		pool := pools[index]
-		if skipForeign && !handle.ident.bound {
-			return invalid(fmt.Errorf("pool %q has an unconfirmed native ID after partial creation; refusing removal", name))
-		}
-		if err := handle.matchLocked(name, pool.ID); err != nil {
-			return err
-		}
-		rule := rules[pool.CRUSHRule]
+	return removal, nil
+}
+
+// poolOwnership decides whose pool removal describes, and fails when handle
+// identifies another pool. Without a native pool, leftovers of an earlier
+// removal still count as owned.
+func (c *Container) poolOwnership(removal poolRemoval, handle *Pool) (poolOwnership, error) {
+	stretch := c.settings.zones.stretch()
+	if removal.pool == nil {
 		if stretch {
-			if !c.stretchPools.matches(name, pool.ID) || rule != stretchRuleName {
-				if skipForeign {
-					return nil
-				}
-				return invalidRequest("stretch mode removal requires a fixture-created pool on the shared rule, got %q", name)
-			}
-		} else if rule == "" || (rule != replicated && rule != erasure) {
-			if skipForeign {
-				return nil
-			}
-			return invalid(fmt.Errorf("pool %q was not created by CreatePool or WithPools (CRUSH rule %q); refusing removal", name, rule))
+			return c.missingStretchPool(removal.name, handle), nil
 		}
-		if err := (poolCatalog{c.conn()}).refuseInUse(ctx, name); err != nil {
+		if len(removal.rules) == 0 && len(removal.profiles) == 0 {
+			return poolMissing, nil
+		}
+		return poolOwned, nil
+	}
+	if err := handle.matchLocked(removal.name, removal.pool.ID); err != nil {
+		return poolForeign, err
+	}
+	owned := slices.Contains(removal.rules, removal.rule)
+	if stretch {
+		owned = removal.rule == stretchRuleName && c.stretchPools.matches(removal.name, removal.pool.ID)
+	}
+	if !owned {
+		return poolForeign, nil
+	}
+	return poolOwned, nil
+}
+
+// missingStretchPool settles a stretch pool that no longer exists. The delete
+// may have committed before its reply or the permission restoration failed, so
+// the recorded ID is still owned. A creation that never bound an ID is
+// forgotten and reported missing.
+func (c *Container) missingStretchPool(name string, handle *Pool) poolOwnership {
+	if handle.ident.bound && c.stretchPools.matches(name, handle.ident.id) {
+		return poolOwned
+	}
+	if !handle.ident.bound && c.stretchPools[name] == handle.ident {
+		delete(c.stretchPools, name)
+	}
+	return poolMissing
+}
+
+func (r poolRemoval) missingError() error {
+	return invalid(fmt.Errorf("pool %q: %w", r.name, errPoolMissing))
+}
+
+// deletePoolResources deletes an owned pool, then its rules and profiles. A
+// retry after the pool deletion finds only the rules and profiles.
+func (c *Container) deletePoolResources(ctx context.Context, removal poolRemoval) error {
+	if removal.pool != nil {
+		if err := (poolCatalog{c.conn()}).refuseInUse(ctx, removal.name); err != nil {
 			return err
 		}
-		if err := c.deletePool(ctx, pool); err != nil {
+		if err := c.deletePool(ctx, *removal.pool); err != nil {
 			return err
 		}
-		if stretch {
-			delete(c.stretchPools, name)
-			return nil
+	}
+	delete(c.stretchPools, removal.name)
+	for _, rule := range removal.rules {
+		if _, err := c.conn().ceph(ctx, "osd", "crush", "rule", "rm", rule); err != nil {
+			return fmt.Errorf("remove CRUSH rule %q of removed pool %q: %w", rule, removal.name, err)
 		}
 	}
-	// Fixture rules and profiles are named after their pool. A retry after
-	// pool deletion finds them without the pool.
-	if slices.Contains(ruleNames, replicated) {
-		if _, err := c.conn().ceph(ctx, "osd", "crush", "rule", "rm", replicated); err != nil {
-			return fmt.Errorf("remove CRUSH rule %q of removed pool %q: %w", replicated, name, err)
-		}
-	}
-	if slices.Contains(ruleNames, erasure) {
-		if _, err := c.conn().ceph(ctx, "osd", "crush", "rule", "rm", erasure); err != nil {
-			return fmt.Errorf("remove CRUSH rule %q of removed pool %q: %w", erasure, name, err)
-		}
-	}
-	if slices.Contains(profiles, erasure) {
-		if _, err := c.conn().ceph(ctx, "osd", "erasure-code-profile", "rm", erasure); err != nil {
-			return fmt.Errorf("remove erasure-code profile %q of removed pool %q: %w", erasure, name, err)
+	for _, profile := range removal.profiles {
+		if _, err := c.conn().ceph(ctx, "osd", "erasure-code-profile", "rm", profile); err != nil {
+			return fmt.Errorf("remove erasure-code profile %q of removed pool %q: %w", profile, removal.name, err)
 		}
 	}
 	return nil
@@ -240,7 +326,7 @@ func (c *Container) deletePool(ctx context.Context, pool PoolState) (err error) 
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return fmt.Errorf("remove pool %q: %w while retrying after: %w", pool.Name, ctx.Err(), err)
 		case <-time.After(500 * time.Millisecond):
 		}
 	}
