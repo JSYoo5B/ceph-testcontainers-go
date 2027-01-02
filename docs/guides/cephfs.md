@@ -10,8 +10,7 @@ principals restricted to one subvolume and directory pins in
 [`cephfs/quiesce`](cephfs-quiesce.md), client sessions and their limits in
 [`cephfs/session`](cephfs-session.md), snapshot schedules in
 [`cephfs/snapschedule`](cephfs-snapschedule.md). File I/O belongs to the client under
-test; the package never mounts CephFS on the test host. See
-[API purpose and purpose tags](api-purpose.md).
+test; the package never mounts CephFS on the test host.
 
 ## Order of use
 
@@ -323,14 +322,7 @@ wait for each daemon's effective configuration to return to its previous value.
 Restoration preserves the original database entry or its absence; it does not
 rewrite higher-precedence local or runtime settings.
 
-See the compiled `ExampleFilesystem_OverrideTiming`. The opt-in native
-`TestCephFSPinTimingQualification` compares baseline/profile runs in a balanced ABBA order
-with the same image, topology, polling and file data. Each handoff verifies actual
-MDS subtree authority, fresh libcephfs I/O and pin restoration; it reports both
-handoff time and scenario time including timing application and restoration.
-It is a [manual test](../contributing/testing.md#manual-tests); name it with `-run` on a Linux Docker host.
-
-The consuming path is [MDS tick scheduling](https://github.com/ceph/ceph/blob/v20.2.4/src/mds/MDSDaemon.cc)
+The option controls this wait because pins are applied in [MDS tick scheduling](https://github.com/ceph/ceph/blob/v20.2.4/src/mds/MDSDaemon.cc)
 through [MDBalancer pin processing](https://github.com/ceph/ceph/blob/v20.2.4/src/mds/MDBalancer.cc),
 which runs before the separate balancer interval check. Changing
 `mds_bal_interval` does not select this wait. Numeric options can be updated at

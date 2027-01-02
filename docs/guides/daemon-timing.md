@@ -70,27 +70,8 @@ the cluster's release does not.
 Other patches return `ceph.ErrNotImplemented`, except that RGW before
 Ceph 18 lacks the poll options and returns `ceph.ErrUnsupported`.
 
-The opt-in native tests keep the image, topology, data, concurrency and success
-polling fixed. They report phase and complete scenario wall time, actual daemon
-settings or worker consumption receipts, byte-level outcomes and cleanup:
-
-- `TestCephFSPinTimingQualification`: balanced ABBA baseline/profile order and
-  actual native subtree authority with fresh libcephfs reads.
-- `TestRGWIncrementalPollTimingQualification`: bootstrap/new-bucket work separated from
-  caught-up incremental metadata and data sync. It only measures. Native
-  notifications can end a wait at either setting, so it logs the times of its
-  six trials and does not compare them.
-- `TestRBDJournalPollingTiming`: fresh journal replay instances for each selected
-  poll age, initial enrollment separated from incremental replay.
-- `TestCephFSCloneTimingQualification`: deliberately injected pending windows,
-  captured worker delay, cancellation, native collision failure and source data.
-
-The startup checks `TestRGWStartupPollTimingProfile`,
-`TestRGWTopologyStartupTimingEffectiveValues` and `TestRBDJournalTimingProfile`
-exercise the public profiles separately from the central configuration trials.
-On a patch that a profile refuses, its tests skip as not applicable.
-
-Name the test with `-run` on Linux. These are
-qualification scenarios rather than the default CI workload. A configured value
-or a successful compile alone is not native timing evidence. A faster success
-poll, weaker assertion or shortened fault window is not daemon-wait removal.
+The profiles were measured on Linux only. A configured value, or an effective one
+that you read back, is no proof that a wait became shorter: measure the wait of
+your own scenario if the test depends on it.
+How to repeat the measurement is in
+[Timing measurements](../contributing/testing.md#timing-measurements).

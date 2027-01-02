@@ -309,8 +309,10 @@ does not lose the `*ceph.NativeCommandUnstoppedError`.
 - The target must be a container of the cluster's Docker engine, since the
   input uses the Docker attach API.
 
-`TestNativeCommandInput` and `TestNativeCommandInputCancellation` show the
-full pattern.
+In short: start `RunNativeCommand` in a goroutine, write one record at a time to
+the input, read the worker's receipt of each record through its own channel, such
+as a file or an object, close the input, and then check `Complete()`, `InputEOF`
+and the receipts.
 
 ### Oracle recipe: stat2, read and ceph-dencoder
 
@@ -371,8 +373,7 @@ The Python binding produces self-managed snapshot write contexts:
 IDs and uses the newest as sequence, so it cannot send a malformed context)
 and `remove_self_managed_snap`. Run the writer and an independent reader as
 two librados clients in one bounded command, on a pool created with
-`CreatePool`. `TestRADOSSelfManagedSnapshots` in `internal/integration` is the
-complete example.
+`CreatePool`.
 
 The supported releases handle the contexts alike:
 
@@ -429,7 +430,6 @@ The guarded retry fails with `ERANGE` (34) when the object changed since that
 read and with `EOVERFLOW` (75) when the version is newer than the object's.
 Object versions come from the PG log, so versions of objects in one PG
 interleave, and a refused write also consumes a version.
-`TestRADOSMutationOutcomes` in `internal/integration` shows each case.
 
 ### Oracle recipe: erasure-coded pools
 
@@ -451,8 +451,7 @@ releases return:
 Assert the refusals instead of skipping them. A pool with `MinSize` equal to K
 stays active (`active+undersized+degraded`, `2147483647` in the missing
 `Acting` slot) and serves reads while one shard's OSD is stopped. Hold `noout`
-with `override.SetOSDFlag` meanwhile. `TestRADOSErasureCodedOutcomes` in
-`internal/integration` runs these cases.
+with `override.SetOSDFlag` meanwhile.
 
 ## Changing configuration
 

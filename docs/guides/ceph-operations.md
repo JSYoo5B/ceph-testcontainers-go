@@ -791,18 +791,8 @@ Limits:
   proof of attribution to the activation generation. A removed or replaced
   container is also reported as a gap, not covered.
 - Clean is evidence for the reported sources and window, not proof that no
-  daemon failed. Native evidence currently includes one Ceph 20.2.4 / Linux
-  amd64 cohort with unchanged generations and a non-rotating `json-file`
-  driver. The coverage rule also excludes `mode=non-blocking`. In that run, early and late warnings stay in the verification window after the
-  early event has left the 24-line diagnostic tail, the selected generation
-  and its configuration are unchanged, no log gap, omitted finding or
-  truncated finding is reported, and cleanup passes. The same run checks that
-  an INF line quoting a warning cannot satisfy a required warning
-  (`TestVerificationJSONFileNativeReceipt`). This does not qualify other
-  releases, daemon roles or log formats, rotating, restarted or removed
-  generations, or continuous collection, and current gaps stay incomplete coverage. Native crash
-  completion timing and measured collection-resource defaults remain
-  unestablished; the configured limits and their loss accounting are separate
-  evidence.
+  daemon failed. It was checked on Linux amd64 with the `json-file` driver
+  without rotation. Logs of rotated, restarted or removed container generations,
+  and a driver in `mode=non-blocking`, are incomplete coverage.
 - Scrub results, fresh scrubs and fault recovery waits are not verified, and
   the bug compatibility selection is not known to the report.

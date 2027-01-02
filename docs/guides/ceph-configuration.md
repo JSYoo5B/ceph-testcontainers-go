@@ -251,11 +251,7 @@ The cut needs the netem helper and `NET_ADMIN`, like every
 other family and the container's other paths keep working. After `Restore`
 the pending operation completes on the same TCP connection.
 
-The native tests `TestDualStackAddressFamily`,
-`TestDualStackSeparateClusterNetwork`, `TestDualStackServices`,
-`TestDualStackReplacement` and `TestDualStackFamilyCut` in
-`internal/integration` check these
-behaviors natively.
+These behaviors were checked on bridge networks, with one and with two networks.
 
 ## Limitations and release differences
 

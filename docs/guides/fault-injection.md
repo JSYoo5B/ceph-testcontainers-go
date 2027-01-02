@@ -602,7 +602,6 @@ message type: msgr2 frames are not at a fixed offset of a packet, and in secure
 mode they are encrypted. To drop or delay messages by peer kind inside a
 daemon, use `ms_blackhole_*` or `ms_inject_delay_*` (see
 [Dropping or delaying messages](#dropping-or-delaying-messages)).
-`TestNetworkDirectionAndPhase` shows both selectors against two OSDs.
 
 ### Bandwidth limits
 
@@ -1436,23 +1435,22 @@ that device. `Status` returns effective settings, device I/O counters and
 raw cgroup I/O pressure. Compare counters around a bounded workload and
 verify the SUT response and restoration. Asynchronous BlueStore AIO can be
 throttled without increasing `io.pressure`; pressure is not a complete
-oracle for it. The native scenario pairs a synchronous direct-I/O witness
-in the same cgroup/device with a real pending client write, then restores
-both and verifies the client's data.
+oracle for it. Pair a synchronous direct-I/O witness
+in the same cgroup and device with a real pending client write, then restore
+both and verify the client's data.
 
-Qualified configurations use Ceph 20.2.4 official essential/client role
-images, bridge networking and named-volume sparse BlueStore files:
+This was checked with bridge networking and OSD stores in named volumes, on these
+engines:
 
-- Linux amd64, Docker 29.9.1, kernel 6.8.0-117-generic, ext4 on LVM.
-- Debian 13 amd64 VM, Docker 26.1.5, kernel
-  6.12.118+deb13-cloud-amd64, ext4 on a virtio disk. Both `loop` and
-  `dm_mod` were absent and blocked from loading throughout the run.
-- Docker Desktop 4.101.0 on macOS arm64, Engine 29.10.1, LinuxKit
-  7.0.14-linuxkit, ext4 on the VM disk. The privileged helper has host PID
-  and cgroup access; restrictive ECI or authorization policies, other
-  Desktop versions/backends and Windows are unqualified.
+- Docker Engine on Linux amd64, with ext4 on LVM and on a virtio disk. The
+  `loop` and `dm_mod` modules are not needed.
+- Docker Desktop on macOS arm64, with ext4 on the VM disk. The privileged helper
+  has host PID and cgroup access.
 
-These runs establish settings, real I/O blocking, client recovery and
+Restrictive Enhanced Container Isolation or authorization policies, other Desktop
+versions or backends and Windows were not checked.
+
+The checks cover settings, real I/O blocking, client recovery and
 cleanup. They do not establish a throughput benchmark or a fixed time at
 which Ceph must report a slow operation. The Linux kernel
 [cgroup I/O interface](https://docs.kernel.org/admin-guide/cgroup-v2.html#io)

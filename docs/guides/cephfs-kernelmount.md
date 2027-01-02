@@ -4,8 +4,7 @@ Import `github.com/JSYoo5B/ceph-testcontainers-go/cephfs/kernelmount` to mount
 a directory of an existing filesystem of a fixture cluster with the engine
 kernel's CephFS client and hand the mounted tree to the system under test in
 a separately started container. The [cephfs package](cephfs.md) itself
-never mounts through the kernel. See
-[API purpose and purpose tags](api-purpose.md).
+never mounts through the kernel.
 
 ## Order of use
 
@@ -187,11 +186,10 @@ a container whose only mount point is `Mount.MountPoint`, and compares the rest
 with the containers it started. A holder that lists other points next to it
 also holds those mounts, so it stays.
 
-For example, `TestCephFSKernelMountTenants` retries for up to 30 seconds
-after a refusal only when the error reports a single retained record for
-that mount and every holder matches the inherited copy pattern above.
-Each attempt asks the fixture to check again. The test requires a successful
-release even if the only holder looks like an inherited copy.
+A test can retry a refused `Terminate` for a bounded time, for example 30 seconds,
+while the error reports a single retained record for that mount and every holder
+matches the inherited copy pattern above. Still require a successful release in
+the end.
 
 Another program on the engine host can displace the mount under its own
 point. While another mount covers it there, `Observe` reports it `covered`
@@ -217,7 +215,7 @@ before checking its error. Remove the SUT before the mount.
 ### Tenants and read-only access
 
 Give each tenant a namespace-isolated subvolume and its own grant, and mount
-each with its own identity (`TestCephFSKernelMountTenants`). A mount of one
+each with its own identity. A mount of one
 tenant's identity at another tenant's root reaches the MDS, which refuses
 it; `Run` returns `ceph.ErrNativeFailure` with errno 13 and leaves nothing
 behind. Two kinds of read-only access differ:
@@ -245,16 +243,16 @@ identity's caps are.
 ### Live quotas
 
 `Subvolume.Resize` changes the byte quota of the subvolume root while a SUT
-keeps its mount, process and descriptor (`TestCephFSKernelMountByteQuota`).
+keeps its mount, process and descriptor.
 The kernel client enforces the quota itself, against the recursive byte
 count that the MDS last sent it:
 
 - It applies a new limit only once the MDS has sent it. A mount whose root is
   the quota root reports the limit as its size (`df`) and as
   `ceph.quota.max_bytes`; wait for it before you write.
-- `EDQUOT` can come after the limit rather than exactly at it. The test
-  accepts up to 32 MiB of acknowledged writes beyond a lowered 8 MiB limit,
-  in 64 KiB chunks with `fsync`; Linux 6.8 refused the first chunk past the
+- `EDQUOT` can come after the limit rather than exactly at it. Allow for
+  acknowledged writes beyond the limit, for example 32 MiB after you lowered it to 8 MiB,
+  written in 64 KiB chunks with `fsync`; Linux 6.8 refused the first chunk past the
   limit.
 - After the limit is raised and the client has it, the same descriptor
   writes again; nothing has to be reopened or remounted.
@@ -271,13 +269,13 @@ err = volume.Resize(ctx, 64<<20)
 
 A file-count quota (`ceph.quota.max_files`) counts recursive entries, including the directory itself (`ceph.dir.rentries`).
 For an owned subvolume root, use `Subvolume.OverrideFileQuota` and keep any returned handle for `Restore`, even on error.
-For a directory below that root, set the xattr from an administrator's client as in `TestCephFSKernelMountFileQuota`.
+For a directory below that root, set the xattr `ceph.quota.max_files` from an administrator's client.
 Once the client sees the current count as the limit, a create anywhere below is refused with `EDQUOT`.
 
 ### Seeded clones
 
 Write a seed through a mount, let the writers flush and close, and snapshot
-and clone the subvolume (`TestCephFSKernelMountSeededClone`). A snapshot is
+and clone the subvolume. A snapshot is
 not an application transaction: what a writer has not flushed when it is
 taken is not in it. Authorize and mount the completed clone for another SUT.
 Changes in the clone leave the source and the snapshot as they were. Release
@@ -306,7 +304,7 @@ A [read-only mount of the parent](https://github.com/JSYoo5B/ceph-testcontainers
 
 Two fixtures mount independent kernel client instances (their own sessions
 and superblocks), so a test can keep one SUT holding a POSIX `fcntl` lock
-while another contends for it (`TestCephFSKernelMountMDSTakeover`). Across
+while another contends for it. Across
 a standby takeover of rank 0 (the active MDS container stopped and its GID
 failed with `mds fail`), both clients reconnect to the successor with their
 session IDs and addresses. The mounts, the SUT processes, their descriptors
@@ -321,7 +319,7 @@ standby.
 `override.AddBlocklist` with the address of a mount's MDS session (from
 `session.List`, by `Mount.SessionID`) fences that client alone: the address
 carries its nonce, so another mount of the same engine, which Ceph sees at
-the same IP, keeps its session and I/O (`TestCephFSKernelMountEviction`).
+the same IP, keeps its session and I/O.
 The MDS removes the fenced session. By default the fixture omits the option and uses the kernel's
 default `recover_session=no`, so the fenced client does not recover: reads,
 writes and lookups through it fail (with `EACCES` on Linux 6.8) until it is
@@ -358,4 +356,4 @@ verify flushed bytes and reacquire locks. The fixture never retries writes.
 - Docker Desktop and Linux engines whose kernel registers the `ceph`
   filesystem type. Validated on Docker Desktop 4.101.0 (Linux
   7.0.14-linuxkit, arm64) with operator-loaded modules; see
-  [Docker Desktop modules](desktop-modules.md#validation-on-the-investigated-target).
+  [Docker Desktop modules](desktop-modules.md#what-was-checked).

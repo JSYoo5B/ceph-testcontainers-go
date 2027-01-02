@@ -164,9 +164,6 @@ Use `v1` throughout v1.x.y and normally `v2` with v2.x.y.
 Draft-07 specifies the schema language independently.
 Compatible additions such as optional fields, enum choices and kinds update the same v1 directory.
 Existing documents retain their meaning and defaults. Older readers may refuse newer settings.
-For example, imagine v1.90.0 without ClockConfig.HelperImage and v1.91.0 with that optional field.
-Both support an empty Cluster object, but only the latter schema offers ClockConfig.HelperImage.
-These are illustrative snapshots, not published versions.
 Field removal, renaming, changed types or semantics, behavior-changing defaults and new mandatory inputs that invalidate earlier documents require a new API version.
 Schedule these changes with the next Go major and document the reason and compatibility impact of any exception.
 The rules apply equally to YAML and JSON.
@@ -217,13 +214,9 @@ Remove the version or the kind to check required-field diagnostics.
 
 ### Editor checks
 
-The checks used local common and direct mappings for JSON and YAML. They exercised the editors' completion, documentation and inspection providers, including nested fields, enum values, missing keys, invalid combinations and the saved [examples](../../config/examples).
-Both editors displayed the OSDCount description. Completion can still suggest a setting that validation will reject.
-
-| Editor | Observed behavior |
-| --- | --- |
-| GoLand 2026.3.1 with bundled JSON and YAML support | With Kubernetes 263.8311.214 enabled and disabled, the same fixture keys appeared. After OSDCount, completion omitted InitialOSDs and NoInitialOSDs. External references between schema files had previously left nested completion empty. |
-| VS Code 1.151.1 with built-in JSON and Red Hat YAML 2.0.0 | Both formats offered InitialOSDs and NoInitialOSDs after OSDCount and diagnosed the conflict once entered. YAML also offered object snippets. |
+The mappings above were checked in GoLand and in VS Code with Red Hat YAML, for JSON and YAML.
+Both offer completion and descriptions and report missing keys and invalid combinations.
+Completion can still suggest a setting that validation will reject, such as `InitialOSDs` beside `OSDCount` in VS Code.
 
 If Kubernetes suggestions appear, check for other associations matching the file and use the direct mapping above. Avoid mapping all YAML files in a project.
 

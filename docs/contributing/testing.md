@@ -270,6 +270,20 @@ twelve.
 
 ### Tests that need a prepared host
 
+These patterns select the tests behind each host feature. `tests.py list '<pattern>'`
+shows what a pattern holds.
+
+| Host feature | Desktop profile | Tests |
+| --- | --- | --- |
+| The kernel RBD client | `kernel-clients` | `TestKRBD*` |
+| The kernel CephFS client | `kernel-clients` | `TestCephFSKernelMount*`, `TestKernelClient*` |
+| FUSE | `cephfs-fuse` | `TestCephFSFuseMount` |
+| The kernel CephFS client and FUSE | `kernel-clients` with `--kernel-feature fuse` | `TestCephFSMixedClientMDSTakeover` |
+| NBD | `rbd-nbd` | `TestDesktopRBDOverNBD` |
+| `loop` and device-mapper with `delay` | `block-fault-delay` | `TestBlockIO*`, `TestBlockDeviceFault` |
+| `loop` and device-mapper with `crypt` | `encrypted-osd` | `TestEncrypted*` |
+| netem | `network-faults` | `TestNetwork*`, `TestRegional*`, `TestDualStackFamilyCut` |
+
 #### CephFS mount prerequisites
 
 `TestCephFSFuseMount` needs `/dev/fuse`,
@@ -696,6 +710,22 @@ diagnose the timing. That keeps the 15 s outage, and uses
 12 s tickets, 26 s idle intervals and native hunt defaults. A refusal on
 reconnect or a delayed refresh can strand the held session even when
 fresh commands work. Both modes fail on a lost or replaced session.
+
+### Timing measurements
+
+`TestCephFSPinTimingQualification`, `TestRGWIncrementalPollTimingQualification`,
+`TestRBDJournalPollingTiming` and `TestCephFSCloneTimingQualification` measure the
+waits behind the [timing profiles](../guides/daemon-timing.md) and the clone delay.
+They keep the image, topology, data, concurrency and polling fixed, compare the
+baseline with the profile, and report times, effective daemon settings, results and
+cleanup. `TestRGWStartupPollTimingProfile`,
+`TestRGWTopologyStartupTimingEffectiveValues` and `TestRBDJournalTimingProfile`
+check the public profiles. On a patch that a profile refuses, they skip as not
+applicable. `tests.py list 'Test*Timing*'` shows all of them.
+
+Run them on Linux by name. They only count when the log shows that the test ran on
+the patch in question. A faster success poll, a weaker assertion or a shorter fault
+window is not a shorter wait of the daemon.
 
 ### Messenger coverage manifest
 

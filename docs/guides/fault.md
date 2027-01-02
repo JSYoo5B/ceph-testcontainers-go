@@ -4,8 +4,7 @@ Import `github.com/JSYoo5B/ceph-testcontainers-go/fault` alongside `ceph` to
 put a running cluster into a failure condition that a test wants to observe
 its SUT under: a frozen daemon, a cut or slowed network path, a damaged
 replica. Faults reproduce conditions for integration tests; they are not a
-chaos platform or a performance tool. See
-[API purpose and purpose tags](api-purpose.md).
+chaos platform or a performance tool.
 
 The package has no fixture lifetime of its own: cluster-bound faults that return
 a handle use the cluster created by `ceph.Run` and are restored by its
@@ -195,13 +194,8 @@ generation. Restore before restarting the target. A stopped generation loses
 its runtime cgroup settings; Restore neither restarts it nor reverses lost
 data. The test controls explicit daemon restart and SUT recovery.
 
-The native path is qualified on Linux amd64 with Docker 29.9.1 and on macOS
-arm64 with Docker Desktop 4.101.0 (247714), Engine 29.10.1 and kernel
-7.0.14-linuxkit, using Ceph 20.2.4 essential/client role images and bridge
-networking. The Desktop run used the observed virtualization process and a
-privileged root helper with Seccomp 0 and host namespace access; the GUI's
-backend/ECI selection was not independently read. Restricted configurations,
-other Desktop backends, Windows and other Ceph releases remain unqualified.
-Use preflight on the actual engine and retain native scenario evidence for
-any additional supported configuration. A Desktop setting or kernel policy
+This was checked with a native Docker Engine on Linux amd64 and with Docker Desktop
+on macOS arm64, on bridge networks. Restricted configurations such as Enhanced
+Container Isolation, other Desktop backends and Windows were not checked.
+Use preflight on the actual engine. A Desktop setting or kernel policy
 change is never part of ordinary fixture startup.

@@ -11,8 +11,7 @@ storage classes in [`rgw/placement`](rgw-placement.md), and the persistent
 queues of bucket notification topics in
 [`rgw/notification`](rgw-notification.md); a test that needs one gateway
 and an S3 user reads this package alone. Object operations belong
-to the S3 client under test; the package adds no S3 SDK. See
-[API purpose and purpose tags](api-purpose.md).
+to the S3 client under test; the package adds no S3 SDK.
 
 ## Order of use
 
@@ -293,9 +292,7 @@ if err != nil {
 }
 ```
 
-`TestRGWExternalKMS` in
-`internal/integration/rgw`
-runs the recipe for both modes. What the recipe relies on:
+The recipe works for both modes. It relies on the following:
 
 - There are two TLS connections. `TLSConfig` secures the SUT's connection to
   RGW; `rgw_crypt_vault_verify_ssl` and `rgw_crypt_vault_ssl_cacert` (and
