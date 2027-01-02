@@ -1,9 +1,7 @@
 package override
 
 import (
-	"bytes"
 	"context"
-	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -12,10 +10,10 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/overridehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
-	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
@@ -46,8 +44,8 @@ type configFixture struct {
 	collapseMGR, failPlain     bool
 }
 
-func (ctr *configFixture) Exec(_ context.Context, args []string, _ ...tcexec.ProcessOption) (int, io.Reader, error) {
-	args = slices.Clone(args[3:])
+func (ctr *configFixture) Exec(_ context.Context, argv []string, _ ...tcexec.ProcessOption) (int, io.Reader, error) {
+	args := slices.Clone(argv[3:])
 	ctr.calls = append(ctr.calls, args)
 	output := ""
 	code := 0
@@ -110,11 +108,5 @@ func (ctr *configFixture) Exec(_ context.Context, args []string, _ ...tcexec.Pro
 	} else {
 		return 0, nil, fmt.Errorf("unexpected command %v", args)
 	}
-	var header [8]byte
-	header[0] = byte(stdcopy.Stdout)
-	binary.BigEndian.PutUint32(header[4:], uint32(len(output)))
-	var stream bytes.Buffer
-	stream.Write(header[:])
-	stream.WriteString(output)
-	return code, &stream, nil
+	return clustertest.Reply(argv, code, []byte(output))
 }

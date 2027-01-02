@@ -15,11 +15,11 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/netem"
 )
 
-// directionCluster is delayCluster with a second container, osd-1, on the
+// directionCluster is profileCluster with a second container, osd-1, on the
 // same bridge: the peer whose endpoint an Inbound delay shapes.
-func directionCluster(netem *fakeNetem) (*delayTestCluster, *fakeNetemHelper) {
+func directionCluster(netem *fakeNetem) (*profileTestCluster, *fakeNetemHelper) {
 	netem.targets["osd-1"] = &fakeNetemTarget{running: true, mode: "tc-public", sandbox: 1, namespace: netem.namespace("10.88.0.6", "02:42:0a:58:00:06")}
-	return delayCluster(netem)
+	return profileCluster(netem)
 }
 
 var (
@@ -91,7 +91,7 @@ func TestNetworkDirectionAndPhaseValidation(t *testing.T) {
 // An Inbound delay applies nothing to the target: one lease on the peer's
 // endpoint selects what the peer sends to the target's address from its own
 // port, and the outer lease restores it.
-func TestInboundNetworkDelayShapesThePeersEndpoint(t *testing.T) {
+func TestInboundNetworkProfileShapesThePeersEndpoint(t *testing.T) {
 	netem := newFakeNetem()
 	cluster, osd := directionCluster(netem)
 	delay := testDelay
@@ -183,7 +183,7 @@ func TestBothDirectionsConnectionSetupDelay(t *testing.T) {
 
 // A peer that is not a container on the bridge, or the target itself, is
 // refused before anything starts.
-func TestInboundNetworkDelayRefusesUnresolvedPeers(t *testing.T) {
+func TestInboundNetworkProfileRefusesUnresolvedPeers(t *testing.T) {
 	for name, peer := range map[string]netip.Addr{
 		"unknown address": netip.MustParseAddr("10.88.0.99"),
 		"target itself":   directionTarget,
@@ -210,7 +210,7 @@ func TestInboundNetworkDelayRefusesUnresolvedPeers(t *testing.T) {
 
 // Two peer addresses of one container share one lease on its endpoint, one
 // filter per family.
-func TestInboundNetworkDelayGroupsAContainersAddresses(t *testing.T) {
+func TestInboundNetworkProfileGroupsAContainersAddresses(t *testing.T) {
 	netem := newFakeNetem()
 	cluster, osd := directionCluster(netem)
 	netem.targets["osd-0"].address6 = netip.MustParseAddr("fd62:93fe:2c9e::2")

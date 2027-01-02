@@ -175,6 +175,7 @@ var osdRegistryCallers = map[string]stateCaller{
 	"UnitCluster":     {"init", []string{"register"}},
 	"UnitReplaceOSDs": {"hook", []string{"replace"}},
 	"UnitOSDCount":    {"hook", []string{"count"}},
+	"UnitIdentifyOSD": {"hook", []string{"get"}},
 	"OwnedOSD":        {"hook", []string{"get"}},
 
 	"registerOSD":                      {"holds", []string{"each", "register"}},

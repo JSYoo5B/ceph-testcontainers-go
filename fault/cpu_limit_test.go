@@ -459,7 +459,7 @@ func TestCPULimitFailedRestoreStaysRetryableThroughTerminate(t *testing.T) {
 	}
 	// Overlap returns the live handle without another update.
 	again, err := limitWith(t.Context(), c, d, 25e7)
-	if !errors.Is(err, ceph.ErrInvalidRequest) || again != lease || len(d.updates) != 1 {
+	if !errors.Is(err, ceph.ErrInvalidRequest) || !errors.Is(err, ErrPreviousFault) || again != lease || len(d.updates) != 1 {
 		t.Fatalf("overlap: %v %v", again, err)
 	}
 	lease.ContainerID = "unrelated-container"

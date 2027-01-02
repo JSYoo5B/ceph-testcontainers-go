@@ -246,7 +246,8 @@ func refusedLimits(t *testing.T, check func(*testing.T, refusedLimit)) {
 		}})
 	})
 	t.Run("I/O", func(t *testing.T) {
-		c, e := cpuCluster(), newIOTestEngine()
+		c, osd := ioCluster(t)
+		e := newIOTestEngine()
 		var start, baseline error
 		e.run = func(iolimit.Request) (iolimit.Snapshot, error) { return ioTestSnapshot(), baseline }
 		engine := e.backend()
@@ -256,7 +257,7 @@ func refusedLimits(t *testing.T, check func(*testing.T, refusedLimit)) {
 			if good {
 				limit.WriteIOPS = 10
 			}
-			lease, err := applyIOLimitInCluster(t, c, limit, engine)
+			lease, err := applyIOLimitInCluster(t.Context(), c, osd, limit, engine)
 			if lease == nil {
 				return nil, nil, err
 			}

@@ -89,7 +89,7 @@ func (c failingCopy) CopyToContainer(context.Context, []byte, string, int64) err
 func TestFaultDockerFailuresAreClassified(t *testing.T) {
 	apply := func(call string, nth int) func(context.Context, func() error) error {
 		return func(ctx context.Context, fail func() error) error {
-			cluster, osd := delayCluster(&failingNetem{newFakeNetem(), call, nth, fail})
+			cluster, osd := profileCluster(&failingNetem{newFakeNetem(), call, nth, fail})
 			_, err := cluster.ApplyNetworkProfile(ctx, osd, testDelay)
 			return err
 		}
@@ -97,7 +97,7 @@ func TestFaultDockerFailuresAreClassified(t *testing.T) {
 	status := func(call string, gone bool) func(context.Context, func() error) error {
 		return func(ctx context.Context, fail func() error) error {
 			backend := &failingNetem{fakeNetem: newFakeNetem(), fail: fail}
-			cluster, osd := delayCluster(backend)
+			cluster, osd := profileCluster(backend)
 			lease, err := cluster.ApplyNetworkProfile(context.Background(), osd, testDelay)
 			if err != nil {
 				return err

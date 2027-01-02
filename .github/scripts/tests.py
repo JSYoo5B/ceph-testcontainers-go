@@ -392,9 +392,9 @@ class PreparationError(Exception):
 def helper_images():
     """Images that the tests start beside Ceph and most shares need."""
     try:
-        source = (ROOT / "fault/network_delay.go").read_text(encoding="utf-8")
+        source = (ROOT / "fault/network_profile.go").read_text(encoding="utf-8")
     except (OSError, UnicodeError) as error:
-        raise PreparationError(f"cannot read netem image in fault/network_delay.go ({type(error).__name__})") from None
+        raise PreparationError(f"cannot read netem image in fault/network_profile.go ({type(error).__name__})") from None
     return re.findall(r'NetemHelperImage = "([^"]+)"', source)
 
 

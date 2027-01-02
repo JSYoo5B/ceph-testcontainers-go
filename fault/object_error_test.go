@@ -47,9 +47,13 @@ func tellCommands(ctr *clustertest.CannedCommandContainer) []string {
 
 func requireNoRegistryEntry(t *testing.T, c *ceph.Container) {
 	t.Helper()
-	for _, kind := range []faulthook.Kind{faulthook.BlockIO, faulthook.NetworkProfile, faulthook.NetworkInterruption, faulthook.ContainerPause} {
+	kinds := testhelper.TestFaultKinds()
+	if len(kinds) == 0 {
+		t.Fatal("package ceph declares no fault kind")
+	}
+	for _, kind := range kinds {
 		if faults := testhelper.TestFaults(c, kind); len(faults) != 0 {
-			t.Fatalf("a one-shot injection registered a %s fault: %v", kind, faults)
+			t.Fatalf("the cluster holds a %s fault: %v", kind, faults)
 		}
 	}
 }

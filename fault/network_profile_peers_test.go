@@ -20,10 +20,10 @@ var manyPeers = []NetworkPeer{
 	{Addr: netip.MustParseAddr("10.88.0.8")},
 }
 
-// peersCluster is delayCluster with an IPv6 address on osd-0's endpoint.
-func peersCluster(netem *fakeNetem) (*delayTestCluster, *fakeNetemHelper) {
+// peersCluster is profileCluster with an IPv6 address on osd-0's endpoint.
+func peersCluster(netem *fakeNetem) (*profileTestCluster, *fakeNetemHelper) {
 	netem.targets["osd-0"].address6 = netip.MustParseAddr("fd62:93fe:2c9e::2")
-	return delayCluster(netem)
+	return profileCluster(netem)
 }
 
 func tcCommands(netem *fakeNetem, prefix string) []string {
@@ -40,12 +40,12 @@ func tcCommands(netem *fakeNetem, prefix string) []string {
 
 // One lease holds a filter for each peer: the IPv4 peers in one preference
 // and table, the IPv6 peer in the next, all into the one netem child.
-func TestNetworkDelayPeersApplyOneFilterEach(t *testing.T) {
+func TestNetworkProfilePeersApplyOneFilterEach(t *testing.T) {
 	netem := newFakeNetem()
 	cluster, osd := peersCluster(netem)
-	delay := testDelay
-	delay.Peers = manyPeers
-	lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, delay)
+	profile := testDelay
+	profile.Peers = manyPeers
+	lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, profile)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +67,7 @@ func TestNetworkDelayPeersApplyOneFilterEach(t *testing.T) {
 		t.Fatalf("lease selection %v, Peer %v", lease.Peers, lease.Peer)
 	}
 	status, err := lease.Status(t.Context())
-	if err != nil || !status.Applied || status.RootKind != "prio" || status.Delay != delay.Delay {
+	if err != nil || !status.Applied || status.RootKind != "prio" || status.Delay != profile.Delay {
 		t.Fatalf("status %+v, %v", status, err)
 	}
 	if err := lease.Restore(t.Context()); err != nil {
@@ -78,7 +78,7 @@ func TestNetworkDelayPeersApplyOneFilterEach(t *testing.T) {
 	}
 }
 
-func TestNetworkDelayPeersRequireTheNativePriorityMap(t *testing.T) {
+func TestNetworkProfilePeersRequireTheNativePriorityMap(t *testing.T) {
 	for name, edit := range map[string]func(map[string]any){
 		"missing priomap":   func(o map[string]any) { delete(o, "priomap") },
 		"short priomap":     func(o map[string]any) { o["priomap"] = make([]int, 15) },
@@ -90,9 +90,9 @@ func TestNetworkDelayPeersRequireTheNativePriorityMap(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			netem := newFakeNetem()
 			cluster, osd := peersCluster(netem)
-			delay := testDelay
-			delay.Peers = manyPeers
-			lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, delay)
+			profile := testDelay
+			profile.Peers = manyPeers
+			lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, profile)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -116,7 +116,7 @@ func TestNetworkDelayPeersRequireTheNativePriorityMap(t *testing.T) {
 
 // An apply that stops at any filter returns its lease: the hierarchy so far
 // is the lease's, is not reported applied, and Restore removes it.
-func TestNetworkDelayPeersPartialApplyIsRestored(t *testing.T) {
+func TestNetworkProfilePeersPartialApplyIsRestored(t *testing.T) {
 	for _, refused := range []int{1, 2, 3} {
 		t.Run(strings.Repeat("filter ", refused), func(t *testing.T) {
 			netem := newFakeNetem()
@@ -130,9 +130,9 @@ func TestNetworkDelayPeersPartialApplyIsRestored(t *testing.T) {
 				return supervised.Report{}, false
 			}
 			cluster, osd := peersCluster(netem)
-			delay := testDelay
-			delay.Peers = manyPeers
-			lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, delay)
+			profile := testDelay
+			profile.Peers = manyPeers
+			lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, profile)
 			if err == nil || lease == nil {
 				t.Fatalf("a partial apply returned %v, %v", lease, err)
 			}
@@ -140,8 +140,8 @@ func TestNetworkDelayPeersPartialApplyIsRestored(t *testing.T) {
 			if err != nil || status.Applied || status.RootHandle != lease.shape.Handle {
 				t.Fatalf("status %+v %v", status, err)
 			}
-			if _, err := cluster.ApplyNetworkProfile(t.Context(), osd, delay); !errors.Is(err, ceph.ErrInvalidRequest) {
-				t.Fatalf("a second delay while the partial one is held: %v", err)
+			if _, err := cluster.ApplyNetworkProfile(t.Context(), osd, profile); !errors.Is(err, ceph.ErrInvalidRequest) {
+				t.Fatalf("a second profile while the partial one is held: %v", err)
 			}
 			if err := lease.Restore(t.Context()); err != nil {
 				t.Fatal(err)
@@ -156,13 +156,13 @@ func TestNetworkDelayPeersPartialApplyIsRestored(t *testing.T) {
 // A kernel that numbers the second preference's u32 table otherwise
 // refuses the filter that names 801:; the lease stays, is not applied, and
 // is restored.
-func TestNetworkDelayPeersRefuseAnotherTableNumber(t *testing.T) {
+func TestNetworkProfilePeersRefuseAnotherTableNumber(t *testing.T) {
 	netem := newFakeNetem()
 	netem.tableGap = 1
 	cluster, osd := peersCluster(netem)
-	delay := testDelay
-	delay.Peers = manyPeers
-	lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, delay)
+	profile := testDelay
+	profile.Peers = manyPeers
+	lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, profile)
 	var failure *ceph.NativeFailure
 	if !errors.As(err, &failure) || lease == nil {
 		t.Fatalf("got %v, %v", lease, err)
@@ -176,9 +176,9 @@ func TestNetworkDelayPeersRefuseAnotherTableNumber(t *testing.T) {
 }
 
 // The peers preflight runs in the preflight helper: a kernel without prio or
-// u32 is refused before anything runs on the target, while a delay of the
+// u32 is refused before anything runs on the target, while a profile of the
 // whole interface does not need either.
-func TestNetworkDelayPeersPreflightTheClassifier(t *testing.T) {
+func TestNetworkProfilePeersPreflightTheClassifier(t *testing.T) {
 	for name, setup := range map[string]func(*fakeNetem){
 		"no prio": func(n *fakeNetem) { n.noPrio = true },
 		"no u32":  func(n *fakeNetem) { n.noU32 = true },
@@ -187,9 +187,9 @@ func TestNetworkDelayPeersPreflightTheClassifier(t *testing.T) {
 			netem := newFakeNetem()
 			setup(netem)
 			cluster, osd := peersCluster(netem)
-			delay := testDelay
-			delay.Peers = manyPeers
-			lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, delay)
+			profile := testDelay
+			profile.Peers = manyPeers
+			lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, profile)
 			if !errors.Is(err, ErrNetemKernelUnsupported) || !errors.Is(err, ceph.ErrEnvironmentUnavailable) || errors.Is(err, ceph.ErrImageCapability) || lease != nil {
 				t.Fatalf("got %v, %v", lease, err)
 			}
@@ -198,7 +198,7 @@ func TestNetworkDelayPeersPreflightTheClassifier(t *testing.T) {
 			}
 			whole, err := cluster.ApplyNetworkProfile(t.Context(), osd, testDelay)
 			if err != nil {
-				t.Fatalf("a whole-interface delay: %v", err)
+				t.Fatalf("a whole-interface profile: %v", err)
 			}
 			if err := whole.Restore(t.Context()); err != nil {
 				t.Fatal(err)
@@ -218,9 +218,9 @@ func TestNetworkDelayPeersPreflightTheClassifier(t *testing.T) {
 			netem := newFakeNetem()
 			netem.editPreflight = edit
 			cluster, osd := peersCluster(netem)
-			delay := testDelay
-			delay.Peers = manyPeers
-			if lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, delay); !errors.Is(err, ErrNetemImageUnsupported) || lease != nil {
+			profile := testDelay
+			profile.Peers = manyPeers
+			if lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, profile); !errors.Is(err, ErrNetemImageUnsupported) || lease != nil {
 				t.Fatalf("got %v, %v", lease, err)
 			}
 			if tc := tcCommands(netem, "tc "); len(tc) != 0 {
@@ -230,7 +230,7 @@ func TestNetworkDelayPeersPreflightTheClassifier(t *testing.T) {
 	}
 }
 
-func TestNetworkDelayPeersValidation(t *testing.T) {
+func TestNetworkProfilePeersValidation(t *testing.T) {
 	v4 := netip.MustParseAddr("10.88.0.7")
 	tooMany := make([]NetworkPeer, MaxNetworkPeers+1)
 	for i := range tooMany {
@@ -250,15 +250,15 @@ func TestNetworkDelayPeersValidation(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			netem := newFakeNetem()
-			cluster, osd := delayCluster(netem)
-			delay := testDelay
-			delay.Peers = manyPeers
+			cluster, osd := profileCluster(netem)
+			profile := testDelay
+			profile.Peers = manyPeers
 			if edit != nil {
-				edit(&delay)
+				edit(&profile)
 			}
 			// Without edit, the IPv6 peer of an endpoint without IPv6.
-			if lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, delay); !errors.Is(err, ceph.ErrInvalidRequest) || lease != nil {
-				t.Fatalf("%+v: %v, %v", delay.Peers, lease, err)
+			if lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, profile); !errors.Is(err, ceph.ErrInvalidRequest) || lease != nil {
+				t.Fatalf("%+v: %v, %v", profile.Peers, lease, err)
 			}
 			if len(netem.helpers) != 0 || len(tcCommands(netem, "tc ")) != 0 {
 				t.Fatal("a refused request started a helper or ran tc")

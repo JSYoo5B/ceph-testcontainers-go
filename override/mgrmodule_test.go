@@ -48,7 +48,7 @@ func TestOverrideMGRModuleInitialSnapshotWaitsForNativeConvergence(t *testing.T)
 		t.Run(operation, func(t *testing.T) {
 			ctr := newMGRModuleFixture()
 			c := mgrModuleCluster(ctr)
-			setStartupTimeout(c, 3*time.Second)
+			testhelper.TestSetStartupTimeout(c, 3*time.Second)
 			var change *MGRModuleHandle
 			if operation == "restore" {
 				var err error
@@ -103,7 +103,7 @@ func TestOverrideMGRModuleInitialSnapshotFailurePreservesStateAndOwnership(t *te
 					}
 				}
 				beforeMutations, beforeCalls := ctr.mutations, len(ctr.calls)
-				setStartupTimeout(c, 120*time.Millisecond)
+				testhelper.TestSetStartupTimeout(c, 120*time.Millisecond)
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
 				wantErr := context.DeadlineExceeded
@@ -447,7 +447,7 @@ func TestSetMGRModuleEarlyReturnsLeaveNoReservation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctr := newMGRModuleFixture()
 			c := mgrModuleCluster(ctr)
-			setStartupTimeout(c, 200*time.Millisecond)
+			testhelper.TestSetStartupTimeout(c, 200*time.Millisecond)
 			tc.arrange(ctr)
 			change, err := SetMGRModule(t.Context(), c, tc.module, tc.enabled)
 			if err == nil || !refusedMGR(change) || ctr.mutations != 0 {
@@ -537,7 +537,7 @@ func TestSetMGRModuleWaitsForTheRespawnedActiveMGR(t *testing.T) {
 		t.Run(operation, func(t *testing.T) {
 			ctr := newMGRModuleFixture()
 			c := mgrModuleCluster(ctr)
-			setStartupTimeout(c, 3*time.Second)
+			testhelper.TestSetStartupTimeout(c, 3*time.Second)
 			var change *MGRModuleHandle
 			if operation == "restore" {
 				var err error
@@ -573,7 +573,7 @@ func TestSetMGRModuleWaitsForTheRespawnedActiveMGR(t *testing.T) {
 func TestSetMGRModuleWithoutARespawnedActiveMGRIsUncertainWithinTheStartupTimeout(t *testing.T) {
 	ctr := newMGRModuleFixture()
 	c := mgrModuleCluster(ctr)
-	setStartupTimeout(c, 300*time.Millisecond)
+	testhelper.TestSetStartupTimeout(c, 300*time.Millisecond)
 	ctr.staleDumps = 1 << 20
 	started := time.Now()
 	change, err := SetMGRModule(t.Context(), c, "mirroring", true)
@@ -596,7 +596,7 @@ func TestSetMGRModuleWithoutARespawnedActiveMGRIsUncertainWithinTheStartupTimeou
 func TestSetMGRModuleRespawnWaitEndsWithTheCallersContext(t *testing.T) {
 	ctr := newMGRModuleFixture()
 	c := mgrModuleCluster(ctr)
-	setStartupTimeout(c, time.Minute)
+	testhelper.TestSetStartupTimeout(c, time.Minute)
 	ctr.staleDumps = 1 << 20
 	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
 	defer cancel()
@@ -627,7 +627,7 @@ func TestMGRModuleRestoreWaitsForThePendingChangesRespawn(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		setStartupTimeout(c, 3*time.Second)
+		testhelper.TestSetStartupTimeout(c, 3*time.Second)
 		ctr.failAfter, ctr.staleDumps = "disable", 3
 		if err := change.Restore(t.Context()); err == nil || ctr.enabled["mirroring"] {
 			t.Fatal("the lost restoration reply was hidden")
@@ -648,7 +648,7 @@ func TestMGRModuleRestoreWaitsForThePendingChangesRespawn(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		setStartupTimeout(c, 300*time.Millisecond)
+		testhelper.TestSetStartupTimeout(c, 300*time.Millisecond)
 		ctr.staleDumps = 1 << 20
 		for attempt := 1; attempt <= 2; attempt++ {
 			if err := change.Restore(t.Context()); err == nil || heldMGR(c)["mirroring"] != change {
@@ -666,7 +666,7 @@ func TestMGRModuleRestoreWaitsForThePendingChangesRespawn(t *testing.T) {
 	t.Run("apply respawn not observed in time", func(t *testing.T) {
 		ctr := newMGRModuleFixture()
 		c := mgrModuleCluster(ctr)
-		setStartupTimeout(c, 300*time.Millisecond)
+		testhelper.TestSetStartupTimeout(c, 300*time.Millisecond)
 		ctr.staleDumps = 1 << 20
 		change, err := SetMGRModule(t.Context(), c, "mirroring", true)
 		if err == nil || heldMGR(c)["mirroring"] != change {
@@ -674,7 +674,7 @@ func TestMGRModuleRestoreWaitsForThePendingChangesRespawn(t *testing.T) {
 		}
 		// The apply's respawn shows up two dumps later.
 		ctr.staleDumps, ctr.staleLeft = 0, 2
-		setStartupTimeout(c, 3*time.Second)
+		testhelper.TestSetStartupTimeout(c, 3*time.Second)
 		if err := change.Restore(t.Context()); err != nil || ctr.enabled["mirroring"] || len(heldMGR(c)) != 0 {
 			t.Fatal(err)
 		}
@@ -685,7 +685,7 @@ func TestMGRModuleRestoreWaitsForThePendingChangesRespawn(t *testing.T) {
 	t.Run("apply the MON did not persist", func(t *testing.T) {
 		ctr := newMGRModuleFixture()
 		c := mgrModuleCluster(ctr)
-		setStartupTimeout(c, 300*time.Millisecond)
+		testhelper.TestSetStartupTimeout(c, 300*time.Millisecond)
 		ctr.rejectSet = "enable"
 		change, err := SetMGRModule(t.Context(), c, "mirroring", true)
 		if err == nil || heldMGR(c)["mirroring"] != change || ctr.enabled["mirroring"] {

@@ -26,7 +26,7 @@ func (target closingTarget) Networks(context.Context) ([]string, error) {
 	return []string{facts.NetworkName}, err
 }
 
-func TestNetworkDelayReservationRefusesClusterClosedDuringAdmission(t *testing.T) {
+func TestNetworkProfileReservationRefusesClusterClosedDuringAdmission(t *testing.T) {
 	c := testhelper.TestCluster(nil, testhelper.TestConfig{NetworkName: "public"})
 	_, terminated := faulthook.Terminated()
 	name, err := admitNetworkProfileTarget(t.Context(), c, closingTarget{c: c}, ceph.PublicNetworkPlane)
@@ -35,14 +35,14 @@ func TestNetworkDelayReservationRefusesClusterClosedDuringAdmission(t *testing.T
 		token, err = reserveNetworkProfile(t.Context(), c, name, "osd-0")
 	}
 	if !errors.Is(err, terminated) || token != (faulthook.Token{}) || len(testhelper.TestFaults(c, faulthook.NetworkProfile)) != 0 {
-		t.Fatalf("a delay was reserved on a cluster closed meanwhile: %v", err)
+		t.Fatalf("a profile was reserved on a cluster closed meanwhile: %v", err)
 	}
 }
 
-func TestClosedClusterRefusesNetworkDelayReservation(t *testing.T) {
+func TestClosedClusterRefusesNetworkProfileReservation(t *testing.T) {
 	c := testhelper.TestCluster(nil, testhelper.TestConfig{Closed: true})
 	_, terminated := faulthook.Terminated()
 	if _, err := admitNetworkProfileTarget(t.Context(), c, contextLockClient{}, ceph.PublicNetworkPlane); !errors.Is(err, terminated) {
-		t.Fatalf("closed cluster admitted a delay: %v", err)
+		t.Fatalf("closed cluster admitted a profile: %v", err)
 	}
 }

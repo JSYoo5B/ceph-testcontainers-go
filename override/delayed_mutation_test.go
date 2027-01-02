@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
@@ -34,63 +33,16 @@ func (d *delayedMutation) Exec(ctx context.Context, args []string, opts ...tcexe
 	return d.Container.Exec(ctx, args, opts...)
 }
 
-type restorable interface{ Restore(context.Context) error }
-
 func TestOverridesRetainDelayedMutations(t *testing.T) {
-	for _, name := range []string{"config", "messenger", "blocklist", "flag", "ratios", "module"} {
+	for _, kind := range overrideKinds {
 		for _, restore := range []bool{false, true} {
-			t.Run(name+map[bool]string{false: "/apply", true: "/restore"}[restore], func(t *testing.T) {
-				var c *ceph.Container
-				var ctr testcontainers.Container
-				var apply func(context.Context) (restorable, error)
-				var prefix []string
-				switch name {
-				case "config":
-					f := &configFixture{}
-					ctr = f
-					c = configCluster(f, ceph.MessengerDefault)
-					apply = func(ctx context.Context) (restorable, error) {
-						return SetConfig(ctx, c, ceph.ConfigSetting{Section: "osd", Name: "debug_osd", Value: "2"})
-					}
-					prefix = []string{"config", map[bool]string{false: "set", true: "rm"}[restore]}
-				case "messenger":
-					f := &configFixture{}
-					ctr = f
-					c = configCluster(f, ceph.MessengerDefault)
-					apply = func(ctx context.Context) (restorable, error) {
-						return SetMessengerPolicy(ctx, c, ceph.MessengerPolicy{OSDs: []ceph.MessengerConnectionMode{ceph.MessengerCRC}})
-					}
-					prefix = []string{"config", map[bool]string{false: "set", true: "rm"}[restore]}
-				case "blocklist":
-					var f *blocklistFixture
-					c, f = newBlocklistFixture(t)
-					ctr = f
-					apply = func(ctx context.Context) (restorable, error) {
-						return AddBlocklist(ctx, c, blocklistTestAddress, time.Minute)
-					}
-					prefix = []string{"osd", "blocklist", map[bool]string{false: "add", true: "rm"}[restore]}
-				case "flag":
-					var f *osdFlagFixture
-					c, f = newOSDFlagFixture(t)
-					ctr = f
-					apply = func(ctx context.Context) (restorable, error) { return SetOSDFlag(ctx, c, "norecover", true) }
-					prefix = []string{"osd", map[bool]string{false: "set", true: "unset"}[restore]}
-				case "ratios":
-					var f *fullRatiosFixture
-					c, f = newFullRatiosFixture(t)
-					ctr = f
-					apply = func(ctx context.Context) (restorable, error) {
-						return SetFullRatios(ctx, c, ceph.FullRatios{NearFull: .1, BackfillFull: .2, Full: .3})
-					}
-					prefix = []string{"osd", map[bool]string{false: "set-nearfull-ratio", true: "set-full-ratio"}[restore]}
-				case "module":
-					f := newMGRModuleFixture()
-					ctr = f
-					c = mgrModuleCluster(f)
-					apply = func(ctx context.Context) (restorable, error) { return SetMGRModule(ctx, c, "mirroring", true) }
-					prefix = []string{"mgr", "module", map[bool]string{false: "enable", true: "disable"}[restore]}
+			t.Run(kind.name+map[bool]string{false: "/apply", true: "/restore"}[restore], func(t *testing.T) {
+				c, ctr, apply := kind.setup(t)
+				prefix := kind.applies
+				if restore {
+					prefix = kind.restores
 				}
-				var handle restorable
+				var handle restorer
 				if restore {
 					var err error
 					handle, err = apply(t.Context())
@@ -133,8 +85,7 @@ func TestOverridesRetainDelayedMutations(t *testing.T) {
 				// Config and blocklist can have lost their initial readback. Preserve
 				// their existing refusal of unconfirmed normalization/expiry ownership.
 				err := handle.Restore(t.Context())
-				if name == "blocklist" && !restore {
-					f := ctr.(*blocklistFixture)
+				if f, ok := ctr.(*blocklistFixture); ok && !restore {
 					delete(f.entries, blocklistTestAddress)
 					err = handle.Restore(t.Context())
 				}

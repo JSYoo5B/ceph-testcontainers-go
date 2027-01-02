@@ -35,7 +35,7 @@ func (n *fakeNetem) report(members map[string]any) {
 
 func countersLease(t *testing.T, netem *fakeNetem, profile NetworkProfile) *NetworkProfileLease {
 	t.Helper()
-	cluster, osd := delayCluster(netem)
+	cluster, osd := profileCluster(netem)
 	lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, profile)
 	if err != nil {
 		t.Fatal(err)
@@ -157,7 +157,7 @@ func rootPackets(t *testing.T, read NetworkCounterSample) uint64 {
 
 func TestNetworkCountersBindTheLeaseAndOrder(t *testing.T) {
 	netem := newFakeNetem()
-	cluster, osd := delayCluster(netem)
+	cluster, osd := profileCluster(netem)
 	netem.report(map[string]any{"packets": 90})
 	first, err := cluster.ApplyNetworkProfile(t.Context(), osd, testDelay)
 	if err != nil {

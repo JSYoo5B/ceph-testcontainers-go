@@ -13,9 +13,9 @@ import (
 )
 
 var peerDelay = func() NetworkProfile {
-	delay := testDelay
-	delay.Peer, delay.PeerPort = netip.MustParseAddr("10.88.0.7"), 6800
-	return delay
+	profile := testDelay
+	profile.Peer, profile.PeerPort = netip.MustParseAddr("10.88.0.7"), 6800
+	return profile
 }()
 
 // eth0 returns the eth0 endpoint of container id in the model.
@@ -25,9 +25,9 @@ func (n *fakeNetem) eth0(id string) *fakeLink {
 	return n.targets[id].namespace.links[1]
 }
 
-func TestPeerNetworkDelayAppliesTheHierarchyAndRestores(t *testing.T) {
+func TestPeerNetworkProfileAppliesTheHierarchyAndRestores(t *testing.T) {
 	netem := newFakeNetem()
-	cluster, osd := delayCluster(netem)
+	cluster, osd := profileCluster(netem)
 	lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, peerDelay)
 	if err != nil {
 		t.Fatal(err)
@@ -66,19 +66,19 @@ func TestPeerNetworkDelayAppliesTheHierarchyAndRestores(t *testing.T) {
 	}
 }
 
-func TestPeerNetworkDelayIPv6NeedsAnIPv6Endpoint(t *testing.T) {
-	delay := testDelay
-	delay.Peer = netip.MustParseAddr("fd62:93fe:2c9e::3")
+func TestPeerNetworkProfileIPv6NeedsAnIPv6Endpoint(t *testing.T) {
+	profile := testDelay
+	profile.Peer = netip.MustParseAddr("fd62:93fe:2c9e::3")
 	netem := newFakeNetem()
-	cluster, osd := delayCluster(netem)
-	if _, err := cluster.ApplyNetworkProfile(t.Context(), osd, delay); !errors.Is(err, ceph.ErrInvalidRequest) {
+	cluster, osd := profileCluster(netem)
+	if _, err := cluster.ApplyNetworkProfile(t.Context(), osd, profile); !errors.Is(err, ceph.ErrInvalidRequest) {
 		t.Fatalf("IPv6 peer of an IPv4-only endpoint: %v", err)
 	}
 	if netem.liveHelpers() != 0 || netem.eth0("osd-0").root != nil {
-		t.Fatal("a refused delay changed something")
+		t.Fatal("a refused profile changed something")
 	}
 	netem.targets["osd-0"].address6 = netip.MustParseAddr("fd62:93fe:2c9e::2")
-	lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, delay)
+	lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, profile)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +99,7 @@ func TestPeerNetworkDelayIPv6NeedsAnIPv6Endpoint(t *testing.T) {
 	}
 }
 
-func TestPeerNetworkDelayPartialApplyIsRestored(t *testing.T) {
+func TestPeerNetworkProfilePartialApplyIsRestored(t *testing.T) {
 	for _, step := range []string{"parent", "filter"} {
 		t.Run(step, func(t *testing.T) {
 			netem := newFakeNetem()
@@ -109,7 +109,7 @@ func TestPeerNetworkDelayPartialApplyIsRestored(t *testing.T) {
 				}
 				return supervised.Report{}, false
 			}
-			cluster, osd := delayCluster(netem)
+			cluster, osd := profileCluster(netem)
 			lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, peerDelay)
 			if err == nil || lease == nil {
 				t.Fatalf("a partial apply returned %v, %v", lease, err)
@@ -129,16 +129,16 @@ func TestPeerNetworkDelayPartialApplyIsRestored(t *testing.T) {
 	}
 }
 
-func TestPeerNetworkDelayValidation(t *testing.T) {
+func TestPeerNetworkProfileValidation(t *testing.T) {
 	for name, edit := range map[string]func(*NetworkProfile){
 		"port without peer": func(d *NetworkProfile) { d.Peer = netip.Addr{} },
 		"mapped peer":       func(d *NetworkProfile) { d.Peer = netip.MustParseAddr("::ffff:10.88.0.7") },
 		"zoned peer":        func(d *NetworkProfile) { d.Peer = netip.MustParseAddr("fe80::1%eth0") },
 		"unspecified peer":  func(d *NetworkProfile) { d.Peer = netip.IPv4Unspecified() },
 	} {
-		delay := peerDelay
-		edit(&delay)
-		if err := validateNetworkProfile(delay); !errors.Is(err, ceph.ErrInvalidRequest) {
+		profile := peerDelay
+		edit(&profile)
+		if err := validateNetworkProfile(profile); !errors.Is(err, ceph.ErrInvalidRequest) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -171,10 +171,10 @@ func TestPeerAndPeersShareOneValidation(t *testing.T) {
 // A filter or qdisc that someone else attached under the lease's root is not
 // the lease's: Restore refuses rather than remove it with the root, keeps the
 // lease, and succeeds once the owner removed it.
-func TestPeerNetworkDelayRestoreKeepsForeignState(t *testing.T) {
+func TestPeerNetworkProfileRestoreKeepsForeignState(t *testing.T) {
 	for name, tc := range map[string]struct {
-		delay  NetworkProfile
-		attach func(link *fakeLink, root string) func()
+		profile NetworkProfile
+		attach  func(link *fakeLink, root string) func()
 	}{
 		"filter": {peerDelay, func(link *fakeLink, root string) func() {
 			foreign := map[string]any{"parent": root, "protocol": "ip", "pref": 20, "kind": "u32", "chain": 0,
@@ -187,7 +187,7 @@ func TestPeerNetworkDelayRestoreKeepsForeignState(t *testing.T) {
 			link.child, link.parent = &fakeQdisc{kind: "tbf", handle: "9999:"}, root+"1"
 			return func() { link.child, link.parent = saved, root+"3" }
 		}},
-		// The delay's own child and filter stay intact: the hierarchy is
+		// The profile's own child and filter stay intact: the hierarchy is
 		// complete, and still not all the lease's.
 		"added qdisc": {peerDelay, func(link *fakeLink, root string) func() {
 			link.extra = append(link.extra, fakeExtraQdisc{kind: "tbf", handle: "9999:", parent: root + "1"})
@@ -204,8 +204,8 @@ func TestPeerNetworkDelayRestoreKeepsForeignState(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			netem := newFakeNetem()
-			cluster, osd := delayCluster(netem)
-			lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, tc.delay)
+			cluster, osd := profileCluster(netem)
+			lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, tc.profile)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -224,7 +224,7 @@ func TestPeerNetworkDelayRestoreKeepsForeignState(t *testing.T) {
 				t.Fatalf("Restore removed the root %+v or the helper (%d)", link.root, netem.liveHelpers())
 			}
 			if link.child == nil && child != nil || len(link.extra) == 0 && strings.HasPrefix(name, "added") {
-				t.Fatalf("Restore removed the delay's child %+v or the foreign qdisc %v", link.child, link.extra)
+				t.Fatalf("Restore removed the profile's child %+v or the foreign qdisc %v", link.child, link.extra)
 			}
 			if _, err := lease.Status(t.Context()); err != nil {
 				t.Fatalf("the refused lease is not retryable: %v", err)
@@ -245,14 +245,14 @@ func TestPeerNetworkDelayRestoreKeepsForeignState(t *testing.T) {
 	}
 }
 
-// TestNetworkDelayRestoreIgnoresQdiscsOutsideTheRoot keeps the ownership
+// TestNetworkProfileRestoreIgnoresQdiscsOutsideTheRoot keeps the ownership
 // check to what removing the root removes: an ingress qdisc is not under it.
-func TestNetworkDelayRestoreIgnoresQdiscsOutsideTheRoot(t *testing.T) {
-	for name, delay := range map[string]NetworkProfile{"peer": peerDelay, "interface": testDelay} {
+func TestNetworkProfileRestoreIgnoresQdiscsOutsideTheRoot(t *testing.T) {
+	for name, profile := range map[string]NetworkProfile{"peer": peerDelay, "interface": testDelay} {
 		t.Run(name, func(t *testing.T) {
 			netem := newFakeNetem()
-			cluster, osd := delayCluster(netem)
-			lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, delay)
+			cluster, osd := profileCluster(netem)
+			lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, profile)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -273,10 +273,10 @@ func TestNetworkDelayRestoreIgnoresQdiscsOutsideTheRoot(t *testing.T) {
 	}
 }
 
-func TestNetworkDelayLossValidation(t *testing.T) {
+func TestNetworkProfileLossValidation(t *testing.T) {
 	for name, test := range map[string]struct {
-		delay NetworkProfile
-		ok    bool
+		profile NetworkProfile
+		ok      bool
 	}{
 		"loss alone":           {NetworkProfile{HelperImage: "h", Plane: ceph.PublicNetworkPlane, Loss: 100}, true},
 		"loss with a delay":    {NetworkProfile{HelperImage: "h", Plane: ceph.PublicNetworkPlane, Delay: time.Millisecond, Loss: 12.5}, true},
@@ -287,15 +287,15 @@ func TestNetworkDelayLossValidation(t *testing.T) {
 		"jitter without delay": {NetworkProfile{HelperImage: "h", Plane: ceph.PublicNetworkPlane, Jitter: time.Millisecond, Loss: 50}, false},
 		"a delay below 1ms":    {NetworkProfile{HelperImage: "h", Plane: ceph.PublicNetworkPlane, Delay: time.Microsecond, Loss: 50}, false},
 	} {
-		if err := validateNetworkProfile(test.delay); (err == nil) != test.ok {
+		if err := validateNetworkProfile(test.profile); (err == nil) != test.ok {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
 }
 
-func TestPeerNetworkDelayBlackhole(t *testing.T) {
+func TestPeerNetworkProfileBlackhole(t *testing.T) {
 	netem := newFakeNetem()
-	cluster, osd := delayCluster(netem)
+	cluster, osd := profileCluster(netem)
 	blackhole := NetworkProfile{HelperImage: "netem-helper:test", Plane: ceph.PublicNetworkPlane, Peer: peerDelay.Peer, Loss: 100}
 	lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, blackhole)
 	if err != nil {
@@ -333,7 +333,7 @@ func TestPeerNetworkDelayBlackhole(t *testing.T) {
 
 // A loss without a delay keeps every selection check: an invalid Peer or a
 // PeerPort without one is refused before any helper or tc command.
-func TestNetworkDelayLossKeepsSelectionChecks(t *testing.T) {
+func TestNetworkProfileLossKeepsSelectionChecks(t *testing.T) {
 	loss := NetworkProfile{HelperImage: "netem-helper:test", Plane: ceph.PublicNetworkPlane, Loss: 100}
 	for name, edit := range map[string]func(*NetworkProfile){
 		"port without peer": func(d *NetworkProfile) { d.PeerPort = 6800 },
@@ -342,13 +342,13 @@ func TestNetworkDelayLossKeepsSelectionChecks(t *testing.T) {
 		"unspecified peer":  func(d *NetworkProfile) { d.Peer = netip.IPv4Unspecified() },
 	} {
 		t.Run(name, func(t *testing.T) {
-			delay := loss
-			edit(&delay)
+			profile := loss
+			edit(&profile)
 			netem := newFakeNetem()
-			cluster, osd := delayCluster(netem)
-			lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, delay)
+			cluster, osd := profileCluster(netem)
+			lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, profile)
 			if !errors.Is(err, ceph.ErrInvalidRequest) || lease != nil {
-				t.Fatalf("%+v: %v, %v", delay, lease, err)
+				t.Fatalf("%+v: %v, %v", profile, lease, err)
 			}
 			if len(netem.commands) != 0 || len(netem.helpers) != 0 {
 				t.Fatalf("a refused request ran %v with %d helpers", netem.commands, len(netem.helpers))
@@ -356,15 +356,15 @@ func TestNetworkDelayLossKeepsSelectionChecks(t *testing.T) {
 		})
 	}
 	// The valid loss-only requests still apply, whole-interface and to a peer.
-	for _, delay := range []NetworkProfile{loss, {HelperImage: "netem-helper:test", Plane: ceph.PublicNetworkPlane, Loss: 100, Peer: peerDelay.Peer, PeerPort: 6800}} {
+	for _, profile := range []NetworkProfile{loss, {HelperImage: "netem-helper:test", Plane: ceph.PublicNetworkPlane, Loss: 100, Peer: peerDelay.Peer, PeerPort: 6800}} {
 		netem := newFakeNetem()
-		cluster, osd := delayCluster(netem)
-		lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, delay)
+		cluster, osd := profileCluster(netem)
+		lease, err := cluster.ApplyNetworkProfile(t.Context(), osd, profile)
 		if err != nil {
-			t.Fatalf("%+v: %v", delay, err)
+			t.Fatalf("%+v: %v", profile, err)
 		}
 		if status, err := lease.Status(t.Context()); err != nil || !status.Applied || status.Loss != 100 {
-			t.Fatalf("%+v: status %+v %v", delay, status, err)
+			t.Fatalf("%+v: status %+v %v", profile, status, err)
 		}
 		if err := lease.Restore(t.Context()); err != nil {
 			t.Fatal(err)

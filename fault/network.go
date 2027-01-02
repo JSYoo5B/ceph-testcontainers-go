@@ -96,17 +96,9 @@ func interruptNetwork(ctx context.Context, c *ceph.Container, ctr testcontainers
 		if facts.UsesHostNetwork || ctr == nil || ctr.GetContainerID() == "" {
 			return nshelper.InvalidRequest("network interruption requires a live bridge cluster and an attached container")
 		}
-		var name string
-		switch plane {
-		case ceph.PublicNetworkPlane:
-			name = facts.NetworkName
-		case ceph.ClusterNetworkPlane:
-			name = facts.ClusterNetworkName
-		default:
-			return nshelper.InvalidRequest("invalid Ceph network plane")
-		}
-		if name == "" {
-			return nshelper.InvalidRequest("Ceph bridge is not initialized")
+		name, err := planeBridge(facts, plane)
+		if err != nil {
+			return err
 		}
 		token, previous, reserveErr := faulthook.Reserve(ctx, c, faulthook.NetworkInterruption, name+"/"+ctr.GetContainerID())
 		if reserveErr != nil {
@@ -123,6 +115,24 @@ func interruptNetwork(ctx context.Context, c *ceph.Container, ctr testcontainers
 		return errors.Join(applyErr, settleErr)
 	})
 	return link, err
+}
+
+// planeBridge is the name of the bridge that carries plane. Both planes of a
+// cluster with a single bridge are on that bridge.
+func planeBridge(facts ceph.ClusterFacts, plane ceph.NetworkPlane) (string, error) {
+	var name string
+	switch plane {
+	case ceph.PublicNetworkPlane:
+		name = facts.NetworkName
+	case ceph.ClusterNetworkPlane:
+		name = facts.ClusterNetworkName
+	default:
+		return "", nshelper.InvalidRequest("invalid Ceph network plane")
+	}
+	if name == "" {
+		return "", nshelper.InvalidRequest("Ceph bridge is not initialized")
+	}
+	return name, nil
 }
 
 // InterruptLink disconnects one existing bridge endpoint. The caller owns

@@ -49,7 +49,7 @@ func TestInterruptNetworkRetainsAnUncertainDisconnect(t *testing.T) {
 				t.Fatalf("uncertain disconnect returned %v, %v; want its handle, an error and the cluster retaining it", link, err)
 			}
 			retained, err := interruptWithFake(t.Context(), cluster, d)
-			if err == nil || retained != link || d.disconnects != 1 {
+			if !errors.Is(err, ErrPreviousFault) || retained != link || d.disconnects != 1 {
 				t.Fatalf("second call returned %v, %v after %d disconnects; want the retained handle with a refusal", retained, err, d.disconnects)
 			}
 			if err := retained.Restore(t.Context()); err != nil || d.connects != 1 || d.endpoint == nil || d.endpoint.IPAddress != link.OriginalAddress || !link.complete {
@@ -71,7 +71,7 @@ func TestInterruptNetworkRetainsARefusedDisconnect(t *testing.T) {
 		t.Fatalf("refused disconnect returned %v, %v; want its handle and an error", link, err)
 	}
 	retained, err := interruptWithFake(t.Context(), cluster, d)
-	if err == nil || retained != link {
+	if !errors.Is(err, ErrPreviousFault) || retained != link {
 		t.Fatalf("second call returned %v, %v; want the retained handle with a refusal", retained, err)
 	}
 	if err := retained.Restore(t.Context()); err != nil || d.connects != 0 || !link.complete {

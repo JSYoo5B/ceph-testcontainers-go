@@ -13,23 +13,23 @@ import (
 
 // Only the Docker netem backend is fake; the cluster registry, admission,
 // topology lock and Terminate are the production implementations.
-type delayTestCluster struct {
+type profileTestCluster struct {
 	*ceph.Container
 	backend netemBackend
 }
 
-func newDelayTestCluster(backend netemBackend, osd testcontainers.Container, host bool) *delayTestCluster {
+func newProfileTestCluster(backend netemBackend, osd testcontainers.Container, host bool) *profileTestCluster {
 	c := testhelper.TestCluster(nil, testhelper.TestConfig{NetworkName: "tc-public", HostNetwork: host, StartupTimeout: time.Second})
 	testhelper.TestReplaceOSDs(c, map[int]*ceph.OSDContainer{0: {Container: osd}})
 	testhelper.TestSetNetworkRemoved(c, true) // synthetic bridge; no Docker removal
-	return &delayTestCluster{Container: c, backend: backend}
+	return &profileTestCluster{Container: c, backend: backend}
 }
 
-func (c *delayTestCluster) ApplyNetworkProfile(ctx context.Context, target testcontainers.Container, delay NetworkProfile) (*NetworkProfileLease, error) {
-	return temporaryNetworkProfile(ctx, c.Container, target, delay, c.backend)
+func (c *profileTestCluster) ApplyNetworkProfile(ctx context.Context, target testcontainers.Container, profile NetworkProfile) (*NetworkProfileLease, error) {
+	return applyNetworkProfile(ctx, c.Container, target, profile, c.backend)
 }
 
-func (c *delayTestCluster) faultsOf(kind faulthook.Kind) (result map[string]any) {
+func (c *profileTestCluster) faultsOf(kind faulthook.Kind) (result map[string]any) {
 	faulthook.WithTopologyNoContext(c.Container, func() { result = testhelper.TestFaults(c.Container, kind) })
 	return result
 }

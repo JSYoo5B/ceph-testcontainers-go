@@ -209,6 +209,25 @@ func TestInterruptNetworkClassifiesRefusalsBeforeDocker(t *testing.T) {
 	}
 }
 
+// InterruptNetwork and ApplyNetworkProfile select their bridge here. A profile
+// with an unknown plane is refused earlier, with its other fields.
+func TestPlaneBridge(t *testing.T) {
+	facts := ceph.ClusterFacts{NetworkName: "tc-public", ClusterNetworkName: "tc-cluster"}
+	for plane, want := range map[ceph.NetworkPlane]string{ceph.PublicNetworkPlane: "tc-public", ceph.ClusterNetworkPlane: "tc-cluster"} {
+		if name, err := planeBridge(facts, plane); err != nil || name != want {
+			t.Errorf("plane %q is on %q, want %q: %v", plane, name, want, err)
+		}
+	}
+	for _, plane := range []ceph.NetworkPlane{"", "storage"} {
+		if name, err := planeBridge(facts, plane); !errors.Is(err, ceph.ErrInvalidRequest) || name != "" {
+			t.Errorf("unknown plane %q is on %q: %v", plane, name, err)
+		}
+	}
+	if name, err := planeBridge(ceph.ClusterFacts{}, ceph.PublicNetworkPlane); !errors.Is(err, ceph.ErrInvalidRequest) || name != "" {
+		t.Errorf("a missing bridge is %q: %v", name, err)
+	}
+}
+
 func TestInterruptedEndpointRestoresOriginalTarget(t *testing.T) {
 	for _, tc := range []struct {
 		name             string

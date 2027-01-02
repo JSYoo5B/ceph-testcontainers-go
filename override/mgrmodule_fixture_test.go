@@ -1,9 +1,7 @@
 package override
 
 import (
-	"bytes"
 	"context"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,10 +10,10 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/overridehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
-	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
@@ -23,11 +21,6 @@ import (
 // mgrModuleCluster is a cluster whose control container is the fake native.
 func mgrModuleCluster(ctr testcontainers.Container) *ceph.Container {
 	return testhelper.TestCluster(ctr, testhelper.TestConfig{StartupTimeout: time.Second})
-}
-
-// setStartupTimeout changes the bound of one fixture operation.
-func setStartupTimeout(c *ceph.Container, d time.Duration) {
-	testhelper.TestSetStartupTimeout(c, d)
 }
 
 // heldMGR returns the MGR module handles that the cluster's registry holds.
@@ -39,13 +32,13 @@ func heldMGR(c *ceph.Container) map[string]any {
 
 type mgrModuleFixture struct {
 	testcontainers.Container
-	enabled, always, forceDisabled                                                 map[string]bool
-	canRun                                                                         map[string]bool
-	calls                                                                          [][]string
-	dumpResponses                                                                  []string
-	failAfter, rawListing, rawDump                                                 string
-	dumps, failDumpAt, failDumpFrom, mutations, probes, filesystems, canceledReads int
-	mirrored                                                                       bool
+	enabled, always, forceDisabled                                         map[string]bool
+	canRun                                                                 map[string]bool
+	calls                                                                  [][]string
+	dumpResponses                                                          []string
+	failAfter, rawListing, rawDump                                         string
+	dumps, failDumpAt, failDumpFrom, mutations, filesystems, canceledReads int
+	mirrored                                                               bool
 	// activeGID is the gid of the active MGR in mgr dump. A membership
 	// mutation respawns the MGR, which the fake models as a new gid at once
 	// unless staleDumps keeps the old one in that many dumps after it.
@@ -66,15 +59,14 @@ func newMGRModuleFixture() *mgrModuleFixture {
 	return &mgrModuleFixture{enabled: map[string]bool{"mirroring": false, "rbd_support": true, "volumes": true}, always: map[string]bool{"rbd_support": true, "volumes": true}, forceDisabled: map[string]bool{}, canRun: map[string]bool{"mirroring": true, "rbd_support": true, "volumes": true}, activeGID: 4100}
 }
 
-func (ctr *mgrModuleFixture) Exec(ctx context.Context, args []string, _ ...tcexec.ProcessOption) (int, io.Reader, error) {
+func (ctr *mgrModuleFixture) Exec(ctx context.Context, argv []string, _ ...tcexec.ProcessOption) (int, io.Reader, error) {
 	if err := ctx.Err(); err != nil {
 		ctr.canceledReads++
 		return 0, nil, err
 	}
-	args = slices.Clone(args[3:])
+	args := slices.Clone(argv[3:])
 	ctr.calls = append(ctr.calls, args)
 	var result any
-	code := 0
 	if slices.Equal(args, []string{"mgr", "module", "ls", "--format", "json"}) {
 		enabled, always, force := []string{}, []string{}, []string{}
 		disabled := []map[string]any{}
@@ -132,7 +124,7 @@ func (ctr *mgrModuleFixture) Exec(ctx context.Context, args []string, _ ...tcexe
 		}
 	} else if len(args) == 4 && slices.Equal(args[:2], []string{"mgr", "module"}) && slices.Contains([]string{"enable", "disable"}, args[2]) {
 		if args[2] == ctr.rejectSet {
-			return 1, fullRatiosStream("Error EINVAL: injected rejected module mutation"), nil
+			return clustertest.Reply(argv, 1, []byte("Error EINVAL: injected rejected module mutation"))
 		}
 		ctr.mutations++
 		ctr.staleAtMutation = append(ctr.staleAtMutation, ctr.staleLeft)
@@ -142,10 +134,10 @@ func (ctr *mgrModuleFixture) Exec(ctx context.Context, args []string, _ ...tcexe
 		if ctr.cancelOnSet != nil {
 			ctr.cancelOnSet()
 			ctr.cancelOnSet = nil
-			return 0, fullRatiosStream(""), nil
+			return clustertest.Reply(argv, 0, []byte(""))
 		}
 		if args[2] == ctr.failAfter {
-			return 1, fullRatiosStream("Error EINVAL: injected native failure"), nil
+			return clustertest.Reply(argv, 1, []byte("Error EINVAL: injected native failure"))
 		}
 		result = map[string]any{}
 	} else if slices.Equal(args, []string{"fs", "dump", "--format", "json"}) {
@@ -157,12 +149,6 @@ func (ctr *mgrModuleFixture) Exec(ctx context.Context, args []string, _ ...tcexe
 			filesystems = append(filesystems, map[string]any{"mirror_info": map[string]any{"peers": map[string]any{}}})
 		}
 		result = map[string]any{"filesystems": filesystems}
-	} else if slices.Equal(args, []string{"rbd", "task", "list", "--format", "json"}) || slices.Equal(args, []string{"fs", "volume", "ls", "--format", "json"}) {
-		ctr.probes++
-		result = []any{}
-	} else if slices.Equal(args, []string{"rbd", "mirror", "snapshot", "schedule", "list", "--format", "json"}) {
-		ctr.probes++
-		result = map[string]any{}
 	} else {
 		return 0, nil, fmt.Errorf("unexpected MGR fixture command: %v", args)
 	}
@@ -170,11 +156,5 @@ func (ctr *mgrModuleFixture) Exec(ctx context.Context, args []string, _ ...tcexe
 	if err != nil {
 		return 0, nil, err
 	}
-	var header [8]byte
-	header[0] = byte(stdcopy.Stdout)
-	binary.BigEndian.PutUint32(header[4:], uint32(len(output)))
-	var stream bytes.Buffer
-	stream.Write(header[:])
-	stream.Write(output)
-	return code, &stream, nil
+	return clustertest.Reply(argv, 0, output)
 }

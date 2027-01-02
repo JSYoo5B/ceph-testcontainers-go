@@ -115,7 +115,7 @@ func TestIOLimitLiveOSD(t *testing.T) {
 	if before.Limits.WriteBytesPerSecond != 4096 {
 		t.Fatalf("not applied: %+v", before)
 	}
-	if previous, err := fault.ApplyIOLimit(ctx, cluster, osd, fault.IOLimit{WriteIOPS: 1}); !errors.Is(err, ceph.ErrInvalidRequest) || previous != lease {
+	if previous, err := fault.ApplyIOLimit(ctx, cluster, osd, fault.IOLimit{WriteIOPS: 1}); !errors.Is(err, fault.ErrPreviousFault) || !errors.Is(err, ceph.ErrInvalidRequest) || previous != lease {
 		t.Fatalf("overlap lost ownership: %p %v", previous, err)
 	}
 	done := make(chan error, 1)
