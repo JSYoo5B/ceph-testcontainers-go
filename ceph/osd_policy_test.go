@@ -224,3 +224,29 @@ func TestWaitForCleanAndWaitForPGCleanJudgeOnePGReportAlike(t *testing.T) {
 		})
 	}
 }
+
+func TestOSDFlagsReportsFlagsOutsideTheConstantSet(t *testing.T) {
+	ctr := &osdPolicyFixture{flags: []string{"sortbitwise", "noout", "purged_snapdirs", "pglog_hardlimit"}}
+	c := osdPolicyCluster(ctr)
+	flags, err := (&Observer{target: c}).OSDFlags(t.Context())
+	want := []OSDFlag{"noout", "pglog_hardlimit", "purged_snapdirs", "sortbitwise"}
+	if err != nil || !slices.Equal(flags, want) {
+		t.Fatalf("flags %q, want %q: %v", flags, want, err)
+	}
+	if !slices.Contains(flags, OSDFlagNoOut) {
+		t.Fatal("a reported flag does not compare equal to its constant")
+	}
+	flags[0] = "changed"
+	again, err := (&Observer{target: c}).OSDFlags(t.Context())
+	if err != nil || !slices.Equal(again, want) {
+		t.Fatalf("returned flags alias cluster state: %q %v", again, err)
+	}
+	empty := osdPolicyCluster(&osdPolicyFixture{})
+	if flags, err := (&Observer{target: empty}).OSDFlags(t.Context()); err != nil || len(flags) != 0 {
+		t.Fatalf("no flags: %q %v", flags, err)
+	}
+	failing := osdPolicyCluster(&osdPolicyFixture{raw: `null`})
+	if flags, err := (&Observer{target: failing}).OSDFlags(t.Context()); err == nil || flags != nil {
+		t.Fatalf("malformed dump returned flags %q with err %v", flags, err)
+	}
+}

@@ -19,38 +19,6 @@ type PoolPlacement struct {
 	DeviceClass   string
 }
 
-// The OSDMap can reach a count before the manager reports the new PGs. Until
-// the reported set matches too, WaitForClean could still pass on the old set.
-func (pc poolCatalog) reportedPGs(ctx context.Context, pool PoolState) (int, error) {
-	data, err := pc.conn.ceph(ctx, "pg", "ls-by-pool", pool.Name, "--format", "json")
-	if err != nil {
-		return 0, err
-	}
-	_, pgs, err := readPGReports(data, pool.ID, nil)
-	if err != nil {
-		return 0, errors.New("decode native pool PG reports")
-	}
-	return len(pgs), nil
-}
-
-func poolPGCountReached(pool PoolState, pgNum int) bool {
-	for _, value := range []int{pool.PGNum, pool.PGNumTarget, pool.PGNumPending, pool.PGPlacementNum, pool.PGPlacementNumTarget} {
-		if value != pgNum {
-			return false
-		}
-	}
-	return true
-}
-
-// The native default mon_max_pool_pg_num is 65536; larger values need a
-// configuration change this fixture does not make implicitly.
-func validatePoolPGCount(pgNum int) error {
-	if pgNum < 1 || pgNum > 65536 {
-		return invalid(errors.New("pool PG count must be between 1 and 65536"))
-	}
-	return nil
-}
-
 func (config PoolConfig) placement() PoolPlacement {
 	return PoolPlacement{FailureDomain: config.FailureDomain, CRUSHRoot: config.CRUSHRoot, DeviceClass: config.DeviceClass}
 }

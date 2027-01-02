@@ -182,3 +182,22 @@ func TestScrubWaitRetriesAnIncompleteReport(t *testing.T) {
 		t.Fatalf("a PG missing before the request: %v", err)
 	}
 }
+
+func TestScrubOperationsRefuseAnInvalidTypedPGIDWithoutANativeCall(t *testing.T) {
+	for _, pgid := range []PGID{"", "7", "7.0; rm", "7.G", "PG"} {
+		ctr := scrubFixture()
+		c := poolFixtureCluster(ctr, 2)
+		if err := c.DeepScrubPG(t.Context(), pgid); err == nil || !errors.Is(err, ErrInvalidRequest) {
+			t.Fatalf("DeepScrubPG(%q): %v", pgid, err)
+		}
+		if err := c.RepairPG(t.Context(), pgid); err == nil || !errors.Is(err, ErrInvalidRequest) {
+			t.Fatalf("RepairPG(%q): %v", pgid, err)
+		}
+		if objects, err := (&Observer{target: c}).PGInconsistencies(t.Context(), pgid); err == nil || objects != nil || !errors.Is(err, ErrInvalidRequest) {
+			t.Fatalf("PGInconsistencies(%q): %v %v", pgid, objects, err)
+		}
+		if len(ctr.Calls) != 0 {
+			t.Fatalf("invalid PG %q reached native CLI: %v", pgid, ctr.Calls)
+		}
+	}
+}
