@@ -125,6 +125,8 @@ func TestPoolPGReportedBoundaries(t *testing.T) {
 	if observed.PoolBefore.ID != identities[replicated] {
 		t.Fatal("replicated pool identity changed")
 	}
+	replicatedDeadline, stop := context.WithTimeout(ctx, 90*time.Second)
+	defer stop()
 	for {
 		active := len(observed.PGs) == 8
 		for _, p := range observed.PGs {
@@ -135,11 +137,11 @@ func TestPoolPGReportedBoundaries(t *testing.T) {
 			break
 		}
 		select {
-		case <-deadline.Done():
-			t.Fatal("one-OSD replicated active/undersized report unavailable", deadline.Err())
+		case <-replicatedDeadline.Done():
+			t.Fatal("one-OSD replicated active/undersized report unavailable", replicatedDeadline.Err())
 		case <-time.After(200 * time.Millisecond):
 		}
-		observed = integrationPoolPGs(t, deadline, cluster, fsid, replicated, "await-replicated-active")
+		observed = integrationPoolPGs(t, replicatedDeadline, cluster, fsid, replicated, "await-replicated-active")
 		if observed.PoolBefore.ID != identities[replicated] {
 			t.Fatal("replicated pool identity changed")
 		}

@@ -50,7 +50,9 @@ A pull request to `develop` uses the first of the
 
 A helper file counts as other code when no test file starts with its name.
 Tests of two clusters are slow, so an area runs its `MultiCluster` tests only
-when a changed path names mirroring or multisite. Manual tests never run by
+when a changed path names mirroring or multisite. A change that runs the whole
+`cluster` area leaves out the upgrade tests, which are
+[tests of two releases](#tests-of-two-releases) in that area. Manual tests never run by
 themselves. The rules do not follow imports or calls. If a change can break
 another area, say so with [`/ci run`](#asking-for-more-tests).
 
@@ -78,6 +80,7 @@ backtick or tilde fences are examples and do not run.
 /ci retry rgw                     run it again on the newest commit
 /ci retry                         run every required one that has not passed
 /ci drop rgw                      stop requiring it
+/ci run TestCephFSStandbyFromAnotherImage on 19.2.8+20.2.6
 ```
 
 - A selection is `smoke`, `all`, the first word of a [topic](#reading-a-failing-run)
@@ -85,7 +88,11 @@ backtick or tilde fences are examples and do not run.
   `cephfs`, a test name or a name pattern.
   Patterns also reach manual tests, such as those that need kernel modules.
 - `on` takes any published Ceph patch, several of them, or `all` for the
-  supported releases. Without it the default release runs.
+  supported releases and their pairs. Without it the default release runs.
+- [Tests of two releases](#tests-of-two-releases) run only on a pair such as
+  `19.2.8+20.2.6`, the older release first. A selection without a test for the
+  named release or pair is refused, and the reply lists the pairs that have one.
+  `all` includes every pair that the chosen tests name, also those with a fixed patch.
 - Tests with a [fixed release](#tests-with-a-fixed-release) run only there. Naming
   them alone on another release is refused, with the right release in the reply. A
   wider selection includes them. They run once for the whole comment, and every
@@ -95,7 +102,11 @@ backtick or tilde fences are examples and do not run.
   release. You can still drop an item after its test has been deleted.
 - Each selection and release has its own commit status that links to its run:
   `ci run: rgw on 20.2.6`, or `ci require: rgw on 20.2.6` if it is required.
-  The first never changes the second.
+  The first never changes the second. `rgw on all` is one selection with one
+  status, which waits for the jobs of every release and pair. Retry and drop it
+  as `rgw on all`.
+- If a later commit leaves a required selection without a test, `/ci retry` is
+  refused and the gate stays closed until you drop that selection.
 - Pull requests from forks get no `/ci` run.
 
 The status `Required requested CI` is part of the branch rules. It passes when
@@ -200,10 +211,9 @@ To move to a new patch, follow this list in order, in one pull request.
    The default release needs an estimate, because the compiled example uses it.
    Name it in the [introduction of the estimators](../guides/ceph-preflight.md#estimate-memory-and-disk).
    The same `go test` checks both.
-6. Release pairs of the mixed-release tests: change them, then run the tests that use them.
-   `git grep -nE 'official-<old patch>|= "<old patch>"' -- internal/integration` finds them.
-   Move an end that stands for a supported release and update the [table of pairs](../guides/releases-and-images.md#other-release-pairs).
-   Leave an end that was chosen for what that patch lacks or for its age, such as 20.2.3 and 18.2.8.
+6. [Tests of two releases](#tests-of-two-releases): change nothing in them, because their pairs move with `RELEASES`.
+   Run them on the new pairs, for example with `/ci run all on <older>+<newer>`.
+   The patches that stay, such as 20.2.3 and 18.2.8, are listed with their files in `FixedPatches` of `test_release_defaults.py`.
 7. Messenger reference (`internal/integration/testdata/messenger_reference.json`): leave it.
    It describes one Ceph commit, and its evidence tests run on that patch. It moves only when it is [regenerated](testing.md#messenger-coverage-manifest).
 8. Captured command output and logs (`testdata/observations`, constants in `*_fixture_test.go` and unit tests): leave them.
@@ -226,7 +236,7 @@ are the catalogue; this repository keeps none.
 
 CI runs the role images `ceph-testcontainers-<role>:official-<release>`. With
 `--source upstream` it runs `quay.io/ceph/ceph:v<release>` for every role.
-Each job prints and checks the version that the image reports.
+Each job prints and checks the version that each role image reports.
 
 A test whose subject is missing from older patches starts with
 `harness.NeedsCeph`, which names the first patch that has it.
@@ -238,6 +248,26 @@ says, with its release and source. They are controls for a Ceph without some
 feature, now the key type option that 20.2.3 lacks. Every plan runs each of them
 once, in a group of its own such as `20.2.3 upstream`, however many releases it
 covers, and Periodic counts them in that cell only.
+
+### Tests of two releases
+
+A test that runs an older and a newer release together, such as an upgrade, names
+its release lines in the source ([how to write one](testing.md#tests-of-two-releases)).
+`tests.py` reads them there and takes the patches from `RELEASES`, so nothing else
+lists the pairs. A pair is written `19.2.8+20.2.6`, the older release first, and can
+join releases that are at most two apart, the widest upgrade Ceph accepts.
+
+Such a test runs in the jobs of its pairs and in no other job, and these jobs run no
+other test. The job pulls the images of both releases, from the source it was asked
+for, checks the release that each role image reports, and builds with the [tags](#bug-compatibility-selection) of both.
+In it the only accepted skip is that of a network mode.
+
+| Run | Pairs |
+| --- | --- |
+| Pull request to `develop` | Every pair of a test whose files changed, and of the tests of two releases in a changed area other than `cluster`. Smoke has none |
+| Release pull request | Every pair once, in every network mode of the test |
+| Periodic | Each pair and image source is a cell. Its results count for no single release |
+| By hand, `/ci` and `tests.py` | The pairs you name, or all with `all`. `tests.py` and the workflow Tests also run every pair of the chosen tests when you name no release |
 
 ### Network modes
 
@@ -317,16 +347,18 @@ that refuses a similar failure with another cause.
 
 Periodic runs 18 jobs a day, one after another, so it uses one runner at a
 time. It covers every published patch, from both image sources, and every
-automatic test. A cell is one patch from one image source. A day is far too short
+automatic test. A cell is one patch, or one [pair of releases](#tests-of-two-releases),
+from one image source. A day is far too short
 for all of them, so its jobs are planned in this order:
 
 | Jobs a day | Cells | Tests |
 | --- | --- | --- |
 | At most 2 | Those with a test whose last result there is a failure or that did not finish | These tests, the one that waited longest first, until they pass |
-| 11 | The supported releases | Those that ran least |
+| 11 | The supported releases and their pairs | Those that ran least |
 | The others, 5 to 7 | Every patch | Those that ran least |
 
-In the last two groups the cell with the fewest runs comes first. In a cell, the
+In the last two groups the cell whose tests have the fewest runs on average comes
+first, so a pair with few tests takes no more than its share. In a cell, the
 tests with the fewest runs there come first, then those with the fewest runs
 anywhere, until 20 minutes of tests are planned. The remaining ties are broken by
 a shuffle that depends on the date. New patches and tests have run zero times, so
@@ -355,7 +387,8 @@ branch or repository fails Plan and therefore `Release tests`. Patch branches
 can still target `support/*`.
 
 A promotion or patch pull request runs every automatic test on every
-supported release in every network mode, about 190 jobs. The tests with a
+supported release in every network mode, about 205 jobs. About 15 of them run the
+[tests of two releases](#tests-of-two-releases). The tests with a
 [fixed release](#tests-with-a-fixed-release) run once. Its required check is
 `Release tests` instead of `Integration tests`, so the smaller run of a pull
 request to `develop` with the same commit cannot satisfy it.
@@ -365,7 +398,7 @@ request tested the tree of the merge, with every job of every release (see
 [Publish the checked commit](git-flow.md#publish-the-checked-commit)).
 
 To rehearse, run the workflow Tests by hand with `all`, release `all` and every
-network mode.
+network mode. `all` includes the pairs.
 
 ## Code checks
 

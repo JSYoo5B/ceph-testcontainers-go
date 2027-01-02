@@ -572,11 +572,11 @@ Read this scope before relying on it:
 
 ## Rolling upgrade from Squid to Tentacle
 
-`TestRollingUpgradeSquidToTentacle` (optional batch `rolling_upgrade`) moves a
-running 19.2.5 cluster to 20.2.4 one daemon at a time, in the upstream order,
-with the published official role images of both releases (the
-`ceph-testcontainers-<role>` tags `official-19.2.5` and `official-20.2.4`), on the host network and
-on a bridge:
+`TestRollingUpgradeSquidToTentacle` moves a running 19.2.8 cluster to 20.2.6 one
+daemon at a time, in the upstream order, with the published official role images
+of both releases (the `ceph-testcontainers-<role>` tags `official-19.2.8` and
+`official-20.2.6`). It runs on the host network, or on a bridge when
+`CEPH_TEST_NETWORK=bridge` asks for it:
 
 1. `osd set noout`.
 2. Each of three MONs: `MonitorContainer.Replace` with the Tentacle image, on
@@ -590,9 +590,10 @@ on a bridge:
 
 After every step `ceph versions` must show exactly the expected per-role
 layout, every acknowledged write reads back with its digest, and a new batch of
-writes is acknowledged. Tentacle MONs report the `AUTH_INSECURE_*` health
-checks for the keys Squid created, so the cluster is in `HEALTH_ERR` from the
-first Tentacle MON on; the fixture rotates no key.
+writes is acknowledged. Squid 19.2.8 creates `aes256k` keys, so the upgraded
+cluster ends in `HEALTH_OK`. A cluster with `aes` keys, the only type before
+19.2.6, reports the `AUTH_INSECURE_*` health checks and `HEALTH_ERR` from the
+first Tentacle MON on. The fixture rotates no key.
 
 Before the first MON replacement, a Python worker in the Squid toolkit opens
 one librados client and one I/O context. At the source, after each MON
@@ -619,29 +620,33 @@ MGR. The test covers only this release pair in the forward direction.
 
 ### Other release pairs
 
-The same batch upgrades two more pairs in the order above, with the same
-checks after every step, and attempts one that Ceph refuses. These run on a
+Three more tests upgrade other pairs in the order above, with the same
+checks after every step, and one attempts a pair that Ceph refuses. These run on a
 bridge network only, without the retained librados client, interruptions or
 key rotation.
 
 | Test | Pair | What it establishes |
 | --- | --- | --- |
 | `TestRollingUpgradeSquidToUmbrella` | 19.2.8 to 21.2.2 | An upgrade across two releases, the widest gap Ceph accepts, without running Tentacle in between. `min_mon_release` and `require_osd_release` end at `umbrella` |
+| `TestRollingUpgradeTentacleToUmbrella` | 20.2.6 to 21.2.2 | An upgrade between the two newest releases. `min_mon_release` and `require_osd_release` end at `umbrella` |
 | `TestRollingUpgradeTentaclePatch` | 20.2.3 to 20.2.6 | An upgrade within one release line, across 20.2.4, the first Tentacle patch with `aes256k` keys. Both release names stay `tentacle`, so the evidence is the patch version each daemon reports |
 | `TestRollingUpgradeRefusesThreeReleases` | One MON of three from 18.2.8 to 21.2.2 | `Replace` returns an error and a handle, and the new MON exits with status 1 and logs `you can only upgrade 2 releases at a time`. The other two MONs keep quorum on the unchanged monmap and writes are acknowledged. `Replace` on the returned handle with 20.2.6 rejoins the MON on the same store volume and address |
 
 Reef appears only as the source of the refused upgrade; it is not a supported
-release.
+release. The supported patches in these tests move with the
+[supported releases](../contributing/ci.md#supported-releases). 20.2.3 and 18.2.8 stay.
 
 ### Migrate Cephx keys after the upgrade
 
+A cluster that began with `aes` keys keeps them through the upgrade.
 `TestRollingUpgradeAdminKeyring` continues from the last checkpoint on
-19.2.5 → 20.2.4. Leave both ciphers allowed during the migration. Quiesce
+19.2.8 → 20.2.6, from a cluster started with
+`AuthConfig{KeyType: CipherAES, AllowedCiphers: []CephxCipher{CipherAES, CipherAES256K}}`.
+Leave both ciphers allowed during the migration. Quiesce
 clients and other fixture operations and keep the core daemons running.
 
-On this pair, both `ManagerContainer.RotateKey(ctx)` and
-`OSDContainer.RotateKey(ctx)` produce **aes** with the upgraded cluster's
-defaults. To select **aes256k**, finish any pending rotation first. In each
+On such a cluster, both `ManagerContainer.RotateKey(ctx)` and
+`OSDContainer.RotateKey(ctx)` produce **aes**, its preferred cipher. To select **aes256k**, finish any pending rotation first. In each
 upgraded daemon container, run the following with `entity` and `keyring`
 set for that daemon. Keep shell tracing off and the rotation output private.
 
@@ -682,7 +687,7 @@ a failed call can leave a new connection snapshot, partially replaced
 CLIs or a mix of old and new daemon files. Keep clients quiescent until
 the retry succeeds, or terminate the cluster without retrying.
 
-The 19.2.5 CLI cannot read this key, so adoption
+A CLI before 19.2.6 cannot read this key. Adoption always
 replaces the control and toolkit containers. Reacquire their handles.
 The same cluster now uses the new key for MON, MGR and OSD admin files,
 connection snapshots and future launches. Existing service containers such
@@ -690,7 +695,7 @@ as RGW and MDS retain the old admin file. Commands that use it, including
 `Gateway.Admin`, can fail after rotation.
 Quiesce service operations, call `RefreshServiceAdminKeyring` for each running RGW and MDS and restart RGW to reload the key.
 Refresh caller-owned copies separately. New services need images that understand
-aes256k. Startup facts and image defaults stay on Squid 19.2.5 in this example, so explicitly
+aes256k. Startup facts and image defaults stay on Squid 19.2.8 in this example, so explicitly
 select Tentacle with `WithImage` for new OSDs and MON replacements.
 Other credentials, service tickets and cipher policy are outside this step.
 
@@ -710,8 +715,8 @@ None supplies a version for that daemon.
 
 ### An interrupted upgrade, resumed
 
-`TestRollingUpgradeResumesAfterInterruptions` (same batch, both network modes)
-stops the same upgrade part-way in each daemon phase and resumes it forward:
+`TestRollingUpgradeResumesAfterInterruptions` (host network unless a
+bridge is asked for) stops the same upgrade part-way in each daemon phase and resumes it forward:
 
 | Phase | Interruption | State while stopped | Resume |
 | --- | --- | --- | --- |
@@ -733,11 +738,15 @@ The following mixed-release runs establish only the results shown.
 
 | Run | Roles and releases | What it established |
 | --- | --- | --- |
-| [Rolling upgrade from Squid to Tentacle](#rolling-upgrade-from-squid-to-tentacle) (`TestRollingUpgradeSquidToTentacle`, `TestRollingUpgradeResumesAfterInterruptions`) | MONs, MGR and OSDs moved one at a time from 19.2.5 to 20.2.4; the fixture's CLI and client toolkit stay on 19.2.5 | Acknowledged writes read back and new writes are acknowledged after every step, and an interrupted upgrade resumes forward |
-| [Other release pairs](#other-release-pairs) (`TestRollingUpgradeSquidToUmbrella`, `TestRollingUpgradeTentaclePatch`, `TestRollingUpgradeRefusesThreeReleases`) | MONs, MGR and OSDs moved one at a time from 19.2.8 to 21.2.2 and from 20.2.3 to 20.2.6; one MON of an 18.2.8 cluster refused on 21.2.2 and moved to 20.2.6 | The checks of the previous row for the two completed upgrades, and recovery of a MON after a refused version gap |
+| [Rolling upgrade from Squid to Tentacle](#rolling-upgrade-from-squid-to-tentacle) (`TestRollingUpgradeSquidToTentacle`, `TestRollingUpgradeResumesAfterInterruptions`) | MONs, MGR and OSDs moved one at a time from 19.2.8 to 20.2.6; the fixture's CLI and client toolkit stay on 19.2.8 | Acknowledged writes read back and new writes are acknowledged after every step, and an interrupted upgrade resumes forward |
+| [Other release pairs](#other-release-pairs) (`TestRollingUpgradeSquidToUmbrella`, `TestRollingUpgradeTentacleToUmbrella`, `TestRollingUpgradeTentaclePatch`, `TestRollingUpgradeRefusesThreeReleases`) | MONs, MGR and OSDs moved one at a time from 19.2.8 to 21.2.2, from 20.2.6 to 21.2.2 and from 20.2.3 to 20.2.6; one MON of an 18.2.8 cluster refused on 21.2.2 and moved to 20.2.6 | The checks of the previous row for the three completed upgrades, and recovery of a MON after a refused version gap |
 | RGW incremental sync timing profile (`TestRGWTopologyStartupTimingEffectiveValues`, `TestRGWStartupPollTimingProfile`) | 19.2.5 essential and client role images with a 20.2.4 rgw image | `TimingProfile.IncrementalSync` is accepted because the gateway's `radosgw` is 20.2.4, although the cluster reports 19.2.5, and its effective values reach the gateways. In the same run the workload of `TestRGWStartupPollTimingProfile` failed afterwards: a second PUT of an object answered 403 `AccessDenied` on this pair |
 | Legacy replication destination readback | Squid 19.2.5 cluster and writer RGW with a Tentacle reader RGW on the same cluster | The 20.2.2 reader doubled the stored ARN prefix. The 20.2.4 reader returned the original destination. This checked only policy readback and did not exercise inter-zone object transfer. |
-| MDS takeover (`TestCephFSStandbyFromAnotherImage`, `TestCephFSReplacementFromAnotherImage`) | An active MDS of 19.2.8 under MONs, MGR and OSDs of 21.2.2, then an MDS of 21.2.2 | The newer MDS took rank 0 of the stopped one, as a standby and as a replacement, and the files written before read back |
+| MDS takeover (`TestCephFSStandbyFromAnotherImage`, `TestCephFSReplacementFromAnotherImage`) | An active MDS of 19.2.8 under MONs, MGR and OSDs of 20.2.6 or 21.2.2, then an MDS of the cluster's release | The newer MDS took rank 0 of the stopped one, as a standby and as a replacement, and the files written before read back |
+| CephFS after a MON upgrade (`TestCephFSStartAfterMonitorReleaseChange`) | A 19.2.8 cluster whose MONs moved to 20.2.6 or 21.2.2, with MDSs of that release | Two new filesystems got the settings of the MONs' release |
+| One RGW gateway of another release (`TestRGWRateLimitGatewayRelease`) | A 20.2.6 or 21.2.2 gateway on a 19.2.8 cluster, and a 19.2.8 gateway on a cluster of 20.2.6 or 21.2.2 | The newer gateway applied a user's rate limit. The older one was refused by its own release |
+| Newer gateway in a multisite pair (`TestMultiClusterRGWDestinationGatewayImage`, `TestMultiClusterRGWReplaceGatewayBuild`) | 20.2.6 clusters with a 21.2.2 gateway in the second zone, from the start or as a replacement | Object versions replicated in both directions |
+| The same multisite pair with 19.2.8 clusters and a 20.2.6 gateway | Not in the tests | PUT through the 20.2.6 gateway answered 403 `AccessDenied`, and its log says `failed writing data log`. The 19.2.8 OSD image has no `sem_set` object class, which the 20.2.6 image adds. Upgrade the OSDs of a zone before its gateway |
 
 The reverse pairing, a 20.2.4 cluster with a 19.2.5 rgw image, does not
 start: `multisite.Run` fails before any gateway starts, because the 19.2.5

@@ -33,7 +33,7 @@ on:
         description: smoke, all, the first word of a topic (rgw, osd) or test name patterns
         default: smoke
       release:
-        description: Ceph release, or all supported ones; empty runs the default release
+        description: Ceph release, a pair such as 19.2.8+20.2.6, or all supported ones and their pairs; empty runs the default release and the pairs of the tests
       network:
         description: Network mode; all runs each mode of a test
         type: choice

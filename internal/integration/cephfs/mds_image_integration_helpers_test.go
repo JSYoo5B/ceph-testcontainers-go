@@ -1,7 +1,6 @@
 package cephfs_test
 
 import (
-	"cmp"
 	"context"
 	"strconv"
 	"testing"
@@ -14,55 +13,44 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 )
 
-// The MDS build that a newer one takes over from.
-const (
-	olderMDSRelease = "19.2.8"
-	olderMDSImage   = "ghcr.io/jsyoo5b/ceph-testcontainers-cephfs:official-19.2.8"
-)
-
-// mixedMDSCluster runs the release of the test run, except that the cluster's
-// CephFS image, and so its only MDS, is olderMDSImage.
+// mixedMDSCluster runs the newer release of a pair, except that the cluster's
+// CephFS image, and so its only MDS, has the older one.
 type mixedMDSCluster struct {
-	cluster *ceph.Container
-	client  testcontainers.Container
-	fs      *cephfs.Filesystem
-	old     *cephfs.MDS
-	// newer is the run's CephFS image and release the run's Ceph release.
-	newer, release string
+	cluster      *ceph.Container
+	client       testcontainers.Container
+	fs           *cephfs.Filesystem
+	old          *cephfs.MDS
+	older, newer harness.PairRelease
 }
 
-func startMixedMDSCluster(t *testing.T, ctx context.Context, host bool) *mixedMDSCluster {
+func startMixedMDSCluster(t *testing.T, ctx context.Context, older, newer harness.PairRelease, host bool) *mixedMDSCluster {
 	t.Helper()
-	images := harness.IntegrationImageSet(t)
-	m := &mixedMDSCluster{newer: cmp.Or(images.CephFS, images.All)}
-	essential := cmp.Or(images.Essential, images.All)
+	m := &mixedMDSCluster{older: older, newer: newer}
+	images := newer.Images
+	images.CephFS = older.Images.CephFS
 	opts := []testcontainers.ContainerCustomizer{
-		ceph.WithImageOptions(ceph.ImageOptions{}.WithImageSet(ceph.ImageSet{
-			Essential: essential, Client: cmp.Or(images.Client, images.All), CephFS: olderMDSImage})),
 		ceph.WithOSDStorage(ceph.OSDStorage{}.WithBlockSize(1 << 30).WithStartupBenchmark(ceph.OSDBenchmarkSkip)),
-		harness.FunctionalOSDConfig(t),
 	}
 	if host {
 		opts = append(opts, ceph.WithHostNetwork())
 	}
-	m.cluster, m.client = harness.NewServiceClusterRun(t, harness.CEPHFSRun, essential, opts...)
-	facts, err := ceph.FactsOf(m.cluster)
-	if err != nil {
-		t.Fatal(err)
+	m.cluster, m.client = harness.NewPairCluster(t, harness.CEPHFSRun, images, opts...)
+	if facts, err := ceph.FactsOf(m.cluster); err != nil || facts.CephVersion != newer.Release {
+		t.Fatalf("the cluster runs %q, want %s: %v", facts.CephVersion, newer.Release, err)
 	}
-	m.release = facts.CephVersion
 	m.fs = cephfs.Filesystems(m.cluster)[0]
 	if err := m.fs.WaitReady(ctx); err != nil {
 		t.Fatal(err)
 	}
 	m.old = m.fs.MDSs()[0]
-	m.checkMDS(t, ctx, m.old, olderMDSImage, olderMDSRelease)
+	m.checkMDS(t, ctx, m.old, older)
 	harness.ExecCommand(t, ctx, m.client, "python3", "-c", cephFSClientScript, m.fs.FilesystemName, "seed")
 	return m
 }
 
-func (m *mixedMDSCluster) checkMDS(t *testing.T, ctx context.Context, daemon *cephfs.MDS, image, release string) {
+func (m *mixedMDSCluster) checkMDS(t *testing.T, ctx context.Context, daemon *cephfs.MDS, want harness.PairRelease) {
 	t.Helper()
+	image, release := want.Images.CephFS, want.Release
 	version, err := daemon.Version(ctx)
 	if err != nil || version != release || daemon.Image() != image {
 		t.Fatalf("mds.%s runs %q from %q, want %s from %s: %v", daemon.DaemonName, version, daemon.Image(), release, image, err)
@@ -113,27 +101,27 @@ func (m *mixedMDSCluster) awaitRank(t *testing.T, ctx context.Context, daemon *c
 }
 
 // eachMixedMDSCluster runs check on a new cluster in each network mode.
-func eachMixedMDSCluster(t *testing.T, check func(*testing.T, context.Context, *mixedMDSCluster)) {
-	harness.NeedsCeph(t, "a release newer than the older MDS", "20.2.0")
+func eachMixedMDSCluster(t *testing.T, older, newer harness.PairRelease, check func(*testing.T, context.Context, *mixedMDSCluster)) {
+	t.Helper()
 	for _, mode := range harness.NetworkModes(t, "host", "bridge") {
 		t.Run(mode.Name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 12*time.Minute)
 			defer cancel()
-			check(t, ctx, startMixedMDSCluster(t, ctx, mode.Host))
+			check(t, ctx, startMixedMDSCluster(t, ctx, older, newer, mode.Host))
 		})
 	}
 }
 
-func testCephFSStandbyFromAnotherImage(t *testing.T) {
-	eachMixedMDSCluster(t, func(t *testing.T, ctx context.Context, m *mixedMDSCluster) {
+func testCephFSStandbyFromAnotherImage(t *testing.T, older, newer harness.PairRelease) {
+	eachMixedMDSCluster(t, older, newer, func(t *testing.T, ctx context.Context, m *mixedMDSCluster) {
 		oldCID := m.old.GetContainerID()
-		standby, err := m.fs.AddMDS(ctx, cephfs.MDSOptions{}.WithImage(m.newer))
+		standby, err := m.fs.AddMDS(ctx, cephfs.MDSOptions{}.WithImage(m.newer.Images.CephFS))
 		if err != nil {
 			t.Fatal(err)
 		}
-		m.checkMDS(t, ctx, standby, m.newer, m.release)
-		m.checkMDS(t, ctx, m.old, olderMDSImage, olderMDSRelease)
-		if facts, err := ceph.FactsOf(m.cluster); err != nil || facts.Images.CephFS != olderMDSImage || m.old.GetContainerID() != oldCID {
+		m.checkMDS(t, ctx, standby, m.newer)
+		m.checkMDS(t, ctx, m.old, m.older)
+		if facts, err := ceph.FactsOf(m.cluster); err != nil || facts.Images.CephFS != m.older.Images.CephFS || m.old.GetContainerID() != oldCID {
 			t.Fatalf("the standby changed the cluster's image or the active MDS: %+v, %v", facts.Images, err)
 		}
 
@@ -149,25 +137,25 @@ func testCephFSStandbyFromAnotherImage(t *testing.T) {
 			t.Fatal(err)
 		}
 		m.awaitRank(t, ctx, standby, gid)
-		m.checkMDS(t, ctx, standby, m.newer, m.release)
+		m.checkMDS(t, ctx, standby, m.newer)
 		if standby.GetContainerID() != cid {
 			t.Fatal("the restart changed the container")
 		}
 		harness.ExecCommand(t, ctx, m.client, "python3", "-c", cephFSClientScript, m.fs.FilesystemName, "final")
-		t.Logf("mds.%s of %s took rank 0 from mds.%s of %s under MONs of %s", standby.DaemonName, m.release, m.old.DaemonName, olderMDSRelease, m.release)
+		t.Logf("mds.%s of %s took rank 0 from mds.%s of %s under MONs of %s", standby.DaemonName, newer.Release, m.old.DaemonName, older.Release, newer.Release)
 	})
 }
 
-func testCephFSReplacementFromAnotherImage(t *testing.T) {
-	eachMixedMDSCluster(t, func(t *testing.T, ctx context.Context, m *mixedMDSCluster) {
+func testCephFSReplacementFromAnotherImage(t *testing.T, older, newer harness.PairRelease) {
+	eachMixedMDSCluster(t, older, newer, func(t *testing.T, ctx context.Context, m *mixedMDSCluster) {
 		gid := m.stopRank(t, ctx, m.old)
-		replacement, err := m.old.StartReplacement(ctx, cephfs.MDSOptions{}.WithImage(m.newer))
+		replacement, err := m.old.StartReplacement(ctx, cephfs.MDSOptions{}.WithImage(m.newer.Images.CephFS))
 		if err != nil {
 			t.Fatal(err)
 		}
 		m.awaitRank(t, ctx, replacement, gid)
-		m.checkMDS(t, ctx, replacement, m.newer, m.release)
-		if m.old.Image() != olderMDSImage {
+		m.checkMDS(t, ctx, replacement, m.newer)
+		if m.old.Image() != m.older.Images.CephFS {
 			t.Fatalf("the stopped MDS reports image %q", m.old.Image())
 		}
 		harness.ExecCommand(t, ctx, m.client, "python3", "-c", cephFSClientScript, m.fs.FilesystemName, "after-topology")

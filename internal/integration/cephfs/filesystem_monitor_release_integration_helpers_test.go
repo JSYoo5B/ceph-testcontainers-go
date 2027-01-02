@@ -1,7 +1,6 @@
 package cephfs_test
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"slices"
@@ -15,22 +14,13 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 )
 
-// The release that the MONs are replaced from.
-const (
-	olderMonitorRelease   = "19.2.8"
-	olderMonitorEssential = "ghcr.io/jsyoo5b/ceph-testcontainers-essential:official-19.2.8"
-	olderMonitorClient    = "ghcr.io/jsyoo5b/ceph-testcontainers-client:official-19.2.8"
-)
-
-func testCephFSStartAfterMonitorReleaseChange(t *testing.T) {
-	// From Tentacle on, fs new takes the rank counts itself.
-	harness.NeedsCeph(t, "filesystem settings in fs new", "20.2.0")
+func testCephFSStartAfterMonitorReleaseChange(t *testing.T, older, newer harness.PairRelease) {
 	for _, mode := range harness.NetworkModes(t, "host", "bridge") {
 		t.Run(mode.Name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 12*time.Minute)
 			defer cancel()
-			cluster := startOlderMonitors(t, mode.Host)
-			replaceEveryMonitor(t, ctx, cluster)
+			cluster := startOlderMonitors(t, older, newer, mode.Host)
+			replaceEveryMonitor(t, ctx, cluster, older, newer)
 
 			client := harness.ToolkitContainer(t, cluster)
 			names := []string{"release-first", "release-second"}
@@ -50,44 +40,41 @@ func testCephFSStartAfterMonitorReleaseChange(t *testing.T) {
 	}
 }
 
-// startOlderMonitors starts a cluster of olderMonitorRelease without a
-// filesystem. Only its CephFS image is the run's, which the later MDSs need.
-func startOlderMonitors(t *testing.T, host bool) *ceph.Container {
+// startOlderMonitors starts a cluster of the older release without a
+// filesystem. Only its CephFS image is the newer one, which the later MDSs need.
+func startOlderMonitors(t *testing.T, older, newer harness.PairRelease, host bool) *ceph.Container {
 	t.Helper()
-	images := harness.IntegrationImageSet(t)
+	images := older.Images
+	images.CephFS = newer.Images.CephFS
 	opts := []testcontainers.ContainerCustomizer{
-		ceph.WithImageOptions(ceph.ImageOptions{}.WithImageSet(ceph.ImageSet{
-			Essential: olderMonitorEssential, Client: olderMonitorClient, CephFS: cmp.Or(images.CephFS, images.All)})),
 		ceph.WithClusterConfig(ceph.ClusterConfig{}.WithMonitorCount(3).WithManagerCount(1).WithOSDCount(2)),
 		ceph.WithMonitorStorage(ceph.MonitorStorage{}.WithVolume()),
-		harness.FunctionalOSDConfig(t),
 	}
 	if host {
 		opts = append(opts, ceph.WithHostNetwork())
 	}
-	cluster, _ := harness.NewServiceClusterWithOptions(t, olderMonitorEssential, opts...)
+	cluster, _ := harness.NewPairCluster(t, ceph.Run, images, opts...)
 	return cluster
 }
 
-// replaceEveryMonitor moves the MONs to the run's release one at a time.
-func replaceEveryMonitor(t *testing.T, ctx context.Context, cluster *ceph.Container) {
+// replaceEveryMonitor moves the MONs to the newer release one at a time.
+func replaceEveryMonitor(t *testing.T, ctx context.Context, cluster *ceph.Container, older, newer harness.PairRelease) {
 	t.Helper()
-	images := harness.IntegrationImageSet(t)
 	monitors, err := cluster.Monitors(ctx)
 	if err != nil || len(monitors) != 3 {
 		t.Fatalf("%d MONs: %v", len(monitors), err)
 	}
 	for _, old := range monitors {
-		replaced, err := old.Replace(ctx, ceph.DaemonOptions{}.WithImage(cmp.Or(images.Essential, images.All)))
+		replaced, err := old.Replace(ctx, ceph.DaemonOptions{}.WithImage(newer.Images.Essential))
 		if err != nil {
 			t.Fatalf("replace mon.%s: %v", old.DaemonName, err)
 		}
-		if release, err := replaced.Version(ctx); err != nil || strings.HasPrefix(release, "19.") {
+		if release, err := replaced.Version(ctx); err != nil || release != newer.Release {
 			t.Fatalf("mon.%s runs %q after its replacement: %v", old.DaemonName, release, err)
 		}
 	}
-	if facts, err := ceph.FactsOf(cluster); err != nil || facts.CephVersion != olderMonitorRelease {
-		t.Fatalf("recorded release %q, want %s: %v", facts.CephVersion, olderMonitorRelease, err)
+	if facts, err := ceph.FactsOf(cluster); err != nil || facts.CephVersion != older.Release {
+		t.Fatalf("recorded release %q, want %s: %v", facts.CephVersion, older.Release, err)
 	}
 }
 

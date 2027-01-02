@@ -26,6 +26,10 @@ const (
 	PythonImage     = "python:3.13.5-alpine3.22"
 	// officialCephImage is completed by the release of the job.
 	officialCephImage = "quay.io/ceph/ceph:v"
+	// RefusedUpgradeImage is the newest supported release, which Ceph refuses
+	// to upgrade to from Reef, three releases before. test_release_defaults.py
+	// compares it with RELEASES.
+	RefusedUpgradeImage = "ghcr.io/jsyoo5b/ceph-testcontainers-essential:official-21.2.2"
 )
 
 // externalImages lists, for each image, the tests that start it, as test names
@@ -41,7 +45,7 @@ var externalImages = []struct{ image, variable, tests string }{
 	{image: captureImage, variable: "CEPH_TEST_CAPTURE_IMAGE", tests: "TestCapture* TestPreflightHelperImageContracts"},
 	{image: blockio.HelperImage, variable: "CEPH_TEST_BLOCKIO_HELPER_IMAGE", tests: "TestBlockIOMainDeviceRecovery TestBlockIOReleaseAfterFailedAttach TestPreflightBlockIOMatchesOperation TestPreflightHelperImageContracts"},
 	{image: fault.ClockHelperImage, variable: "CEPH_TEST_CLOCK_HELPER_IMAGE", tests: "TestClockOffsetMonitors TestPreflightHelperImageContracts"},
-	{image: BusyboxImage, tests: "TestCapture* TestRecoverableBridge* TestNativeCommands"},
+	{image: BusyboxImage, tests: "TestCapture* TestRecoverableBridge* TestNativeCommands TestRollingUpgradeResumesAfterInterruptions"},
 	{image: BusyboxImage, tests: "TestPreflightBlockIOMatchesOperation TestPreflightKernelClientsMatchRegistration"},
 	{image: BusyboxImage, tests: "TestKernelClientOwnerLoss TestKernelClientDiagnostics TestHostNetworkKernelClientDiagnostics"},
 	{image: BusyboxImage, tests: "TestKRBDFilesystem* TestKRBDFixture TestKRBDDeviceReuse TestKRBDFencedWriterHandover TestKRBDHelperNetwork TestKRBDLiveGrowth TestKRBDNamespace TestHostNetworkKRBD*"},
@@ -49,6 +53,7 @@ var externalImages = []struct{ image, variable, tests string }{
 	{image: BusyboxImage, tests: "TestCephFSKernelMountSeededClone TestCephFSKernelMountTenants TestCephFSKernelMountTwoRanks TestHostNetworkCephFSKernelMount"},
 	{image: FilesystemImage, tests: "TestKRBDFilesystem* TestHostNetworkKRBDFilesystem* TestKernelClientDiagnostics TestHostNetworkKernelClientDiagnostics"},
 	{image: PythonImage, tests: "TestCephFSKernelMountByteQuota TestCephFSKernelMountEviction TestCephFSKernelMountFileQuota TestCephFSKernelMountMDSTakeover TestCephFSKernelMountQuiesce TestCephFSMixedClientMDSTakeover"},
+	{image: RefusedUpgradeImage, tests: "TestRollingUpgradeRefusesThreeReleases"},
 	{image: officialCephImage, tests: "TestMGRImage* TestDashboardOwnedHTTPS TestDashboardRGWGateway TestDashboardStoredCertificate TestPreflightRGWMetadataImage"},
 	{image: officialCephImage, tests: "TestCephFSFuseMount TestCephFSFcntl* TestCephFSMixedClientMDSTakeover TestDesktopRBDOverNBD"},
 }

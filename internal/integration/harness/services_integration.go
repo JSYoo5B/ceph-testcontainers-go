@@ -128,6 +128,22 @@ func IntegrationImageSet(t *testing.T) ceph.ImageSet {
 	return images
 }
 
+// PairImages selects the role images of one release of a pair, with the
+// functional-test default of IntegrationImages. A test that gives one role the
+// other release changes images first.
+func PairImages(t *testing.T, images ceph.ImageSet) (string, []testcontainers.ContainerCustomizer) {
+	t.Helper()
+	return images.Essential, []testcontainers.ContainerCustomizer{ceph.WithImageOptions(ceph.ImageOptions{}.WithImageSet(images)), FunctionalOSDConfig(t)}
+}
+
+// NewPairCluster starts a cluster from images with run and attaches a client of
+// their client image.
+func NewPairCluster(t *testing.T, run ClusterRun, images ceph.ImageSet, customizers ...testcontainers.ContainerCustomizer) (*ceph.Container, testcontainers.Container) {
+	t.Helper()
+	image, opts := PairImages(t, images)
+	return newServiceCluster(t, run, image, images.Client, append(opts, customizers...)...)
+}
+
 // Service tests run sequentially to fit the local Docker VM's 4 GiB budget.
 func NewServiceCluster(t *testing.T, customizers ...testcontainers.ContainerCustomizer) (*ceph.Container, testcontainers.Container) {
 	t.Helper()
@@ -167,7 +183,11 @@ var (
 // roles batch the client runs the batch's client role image.
 func NewServiceClusterRun(t *testing.T, run ClusterRun, image string, opts ...testcontainers.ContainerCustomizer) (*ceph.Container, testcontainers.Container) {
 	t.Helper()
-	clientImage := NativeClientImage(t, image)
+	return newServiceCluster(t, run, image, NativeClientImage(t, image), opts...)
+}
+
+func newServiceCluster(t *testing.T, run ClusterRun, image, clientImage string, opts ...testcontainers.ContainerCustomizer) (*ceph.Container, testcontainers.Container) {
+	t.Helper()
 	cluster, err := run(t.Context(), image, opts...)
 	cleanupCluster(t, cluster, 2*time.Minute)
 	if err != nil {

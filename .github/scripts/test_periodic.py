@@ -17,6 +17,17 @@ ITS_CELL = periodic.cell_name(*periodic.tests.FIXED[A_CONTROL])
 SECONDS = (30, 45, 60, 80, 100, 120, 150, 180, 245, 370)
 
 
+PAIRS = periodic.tests.release_pairs()
+MIXED = {"TestPair%d" % number: ("19+20", "20+21", "19+21") for number in range(8)}
+
+
+def with_mixed_tests(case):
+    """The names in MIXED are tests of two releases while this test case runs."""
+    patched = mock.patch.object(periodic.tests, "mixed", lambda: MIXED)
+    patched.start()
+    case.addCleanup(patched.stop)
+
+
 def finish(ledger, planned, day, run, failing=(), seconds=lambda name: 60 + 10 * int(name[-1])):
     """Record a day on which the (cell, test) pairs in failing failed."""
     periodic.record(ledger, [{"release": release, "source": source, "results": {
@@ -59,11 +70,13 @@ class Plan(unittest.TestCase):
     def test_one_round_of_the_supported_cells_takes_four_weeks_at_most(self):
         # 415 tests and 36 patches, as at the end of 2026.
         names = ["Test%03d" % number for number in range(415)]
-        releases = ["17.2.%d" % patch for patch in range(33)] + SUPPORTED
-        wanted = [periodic.cell_name(release, source) for release in SUPPORTED for source in periodic.SOURCES]
+        with_mixed_tests(self)
+        releases = ["17.2.%d" % patch for patch in range(33)] + SUPPORTED + PAIRS
+        wanted = [(periodic.cell_name(release, source), name) for source in periodic.SOURCES
+                  for group, members in ((SUPPORTED, names), (PAIRS, MIXED)) for release in group for name in members]
         ledger, days = {}, 0
-        while any(not periodic.runs(ledger, cell, name) for cell in wanted for name in names):
-            planned = periodic.plan(ledger, names, releases, str(days))
+        while any(not periodic.runs(ledger, cell, name) for cell, name in wanted):
+            planned = periodic.plan(ledger, [*names, *MIXED], releases, str(days))
             self.assertEqual(len(planned), periodic.JOBS)
             finish(ledger, planned, "day %03d" % days, days, seconds=lambda name: SECONDS[int(name[-1])])
             days += 1
@@ -110,6 +123,32 @@ class Plan(unittest.TestCase):
         ledger = {"18.2.4 pruned": {A_CONTROL: {"runs": 1, "last": "a", "result": "fail", "seconds": 9}}}
         planned = periodic.plan(ledger, [A_CONTROL, "Test00"], releases, "seed", jobs=99)
         self.assertEqual([cell for cell, (_, _, chosen) in zip(cells(planned), planned) if A_CONTROL in chosen], [ITS_CELL])
+
+
+class Pairs(unittest.TestCase):
+    def setUp(self):
+        with_mixed_tests(self)
+
+    def test_a_cell_has_either_the_tests_of_a_pair_or_the_others(self):
+        for release, _, chosen in periodic.plan({}, [*NAMES, *MIXED], SUPPORTED + PAIRS, "seed", jobs=99, supported=99):
+            self.assertEqual({name in MIXED for name in chosen}, {"+" in release})
+
+    def test_a_pair_takes_its_turn_and_no_more(self):
+        ledger = simulate(60, names=[*NAMES, *MIXED], releases=SUPPORTED + PAIRS, jobs=6, supported=6)
+
+        def average(releases, members):
+            return sum(periodic.runs(ledger, periodic.cell_name(release, source), name) for release in releases
+                       for source in periodic.SOURCES for name in members) / len(releases) / len(periodic.SOURCES) / len(members)
+        self.assertAlmostEqual(average(PAIRS, MIXED), average(SUPPORTED, NAMES), delta=1.5)
+
+    def test_a_result_of_a_pair_counts_for_no_single_release(self):
+        ledger, name = {}, next(iter(MIXED))
+        finish(ledger, [(PAIRS[0], "pruned", [name])], "day 1", 7, seconds=lambda _: 300)
+        self.assertEqual(list(ledger), [PAIRS[0] + " pruned"])
+        text = periodic.table(ledger, [*NAMES, *MIXED], SUPPORTED + PAIRS)
+        self.assertIn("| %s pruned | 1 of %d | 0 | 1 |" % (PAIRS[0], len(MIXED)), text)
+        for release in SUPPORTED:
+            self.assertIn("| %s pruned | 0 of %d | 0 |" % (release, len(NAMES)), text)
 
 
 class Repeat(unittest.TestCase):

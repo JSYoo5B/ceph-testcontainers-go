@@ -322,24 +322,25 @@ func testRGWRateLimitOverride(t *testing.T, opts ...testcontainers.ContainerCust
 	t.Logf("native rate limit: 503 SlowDown on the selected bucket scope, %s, unlimited dimension and control scopes admitted, overlap/outside edit/replaced bucket refused, exact prior policies restored, access after Restore", userResult)
 }
 
-// testRGWRateLimitGatewayRelease runs the gateway on another supported release
-// than the cluster: a Tentacle gateway on a Squid cluster applies a user's
-// policy, and a Squid gateway on a newer cluster is named by the refusal.
-func testRGWRateLimitGatewayRelease(t *testing.T) {
-	harness.NeedsCeph(t, "a supported release pair", "19.2.0")
-	gatewayRelease := "19.2.8"
-	if image, _ := harness.IntegrationImages(t); strings.Contains(image, "19.2.") {
-		gatewayRelease = "20.2.6"
-	}
+// testRGWRateLimitGatewayRelease runs the gateway on another release than the
+// cluster, in both directions: a newer gateway on a Squid cluster applies a
+// user's policy, and a Squid gateway on a newer cluster is named by the refusal.
+func testRGWRateLimitGatewayRelease(t *testing.T, older, newer harness.PairRelease) {
+	t.Run("newer-gateway", func(t *testing.T) { testRGWRateLimitMixedGateway(t, older, newer) })
+	t.Run("older-gateway", func(t *testing.T) { testRGWRateLimitMixedGateway(t, newer, older) })
+}
+
+func testRGWRateLimitMixedGateway(t *testing.T, clusterRelease, gatewayRelease harness.PairRelease) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
 	defer cancel()
-	cluster, _ := harness.NewServiceCluster(t, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)),
-		ceph.WithImageOptions(ceph.ImageOptions{}.WithRGWImage("ghcr.io/jsyoo5b/ceph-testcontainers-rgw:official-"+gatewayRelease)))
+	images := clusterRelease.Images
+	images.RGW = gatewayRelease.Images.RGW
+	cluster, _ := harness.NewPairCluster(t, ceph.Run, images, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)))
 	gateway, err := rgw.Start(ctx, cluster, rgw.Config{SkipUserCreation: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	requireGatewayBuild(t, ctx, gateway, gatewayRelease)
+	requireGatewayBuild(t, ctx, gateway, gatewayRelease.Release)
 	endpoint, err := gateway.S3Endpoint(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -364,10 +365,9 @@ func testRGWRateLimitGatewayRelease(t *testing.T) {
 
 	change, err := user.OverrideRateLimit(ctx, rgw.RateLimitScope{}, rgw.RateLimit{Enabled: true, MaxWriteOps: 1})
 	harness.RestoreOnCleanup(t, "the rate limit", change)
-	if strings.HasPrefix(gatewayRelease, "19.") {
-		var refusal *ceph.OperationError
-		if !errors.Is(err, ceph.ErrUnsupported) || !errors.As(err, &refusal) || refusal.Target != "gateway default" || refusal.Version != gatewayRelease {
-			t.Fatalf("user scope through a Ceph %s gateway: %v", gatewayRelease, err)
+	if !harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityRGWUserRateLimit) {
+		if refusal := harness.RequireCapabilityRefused(t, err, cluster, harness.CapabilityRGWUserRateLimit, "user-scope rate limit"); refusal.Target != "gateway default" {
+			t.Fatalf("unexpected refusal target %q", refusal.Target)
 		}
 		for range 3 {
 			harness.RGWBackendRequire(t, put(ctx), http.StatusOK)
