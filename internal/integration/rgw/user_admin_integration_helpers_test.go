@@ -24,7 +24,7 @@ import (
 func testRGWUserAdministration(t *testing.T, customizers ...testcontainers.ContainerCustomizer) {
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Minute)
 	defer cancel()
-	cluster, _ := harness.NewServiceCluster(t, customizers...)
+	cluster, _ := harness.NewServiceCluster(t, append(customizers, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)))...)
 	gateway, err := rgw.Start(ctx, cluster, rgw.Config{Name: "fixture", SkipUserCreation: true})
 	if err != nil {
 		t.Fatal(err)

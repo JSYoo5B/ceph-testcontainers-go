@@ -28,7 +28,7 @@ GLOBAL_INPUTS = {"go.mod", "go.sum", ".golangci.yml", "internal/tools/lintcalibr
 # development/analysis tools. No library package imports
 # them; test_structural_review.py checks that against `go list -deps`.
 TEST_ONLY_DIRS = ("internal/integration", "internal/clusteraccess", "internal/clustertest",
-                  "internal/testhelper", "internal/debugoverhead", "internal/consumerevidence",
+                  "internal/testhelper", "internal/consumerevidence",
                   "internal/capturearchive", "internal/testgate")
 TOOL_DIRS = ("internal/tools", "internal/apiinventory", ".github")
 TOOL_FILES = {".golangci.yml", "Makefile", ".gitignore"}

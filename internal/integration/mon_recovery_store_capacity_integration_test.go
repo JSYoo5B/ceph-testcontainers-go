@@ -77,7 +77,7 @@ func TestMonStoreCapacity(t *testing.T) {
 	}
 	for _, step := range []struct{ name, code string }{{"mon_data_avail_warn", "MON_DISK_LOW"}, {"mon_data_avail_crit", "MON_DISK_CRIT"}} {
 		handle, err := override.SetConfig(ctx, cluster, ceph.ConfigSetting{Section: "mon", Name: step.name, Value: "99"})
-		t.Cleanup(func() { _ = handle.Restore(context.Background()) })
+		harness.RestoreOnCleanup(t, step.name, handle)
 		if err != nil {
 			t.Fatal(step.name, err)
 		}

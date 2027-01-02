@@ -115,15 +115,16 @@ func TestLostKeyCreationReplyIsCleanedUp(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			var fs *Filesystem
 			var err error
+			var calls *[]string
 			name := "cold-target-0"
 			if mode == "replacement" {
 				r := newReplacementMDSFixture(t)
-				fs, name = r.fs, "target-1"
+				fs, name, calls = r.fs, "target-1", &r.n.calls
 				r.n.fail = "auth get-or-create mds.target-1" + startMDSCaps
 				_, err = r.add(t.Context())
 			} else {
 				cold, n := coldMDSTestConstruct(t, false)
-				fs = cold
+				fs, calls = cold, &n.calls
 				if mode == "ordinary" {
 					fs.mds.coldMDS = nil
 				}
@@ -132,6 +133,12 @@ func TestLostKeyCreationReplyIsCleanedUp(t *testing.T) {
 			}
 			if err == nil || !fs.mds.credentials[name] {
 				t.Fatalf("lost reply dropped the key of mds.%s: error=%v keys=%v", name, err, fs.mds.credentials)
+			}
+			if err := fs.fleet().removeAll(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Contains(*calls, "auth del mds."+name) {
+				t.Fatalf("the removal left the key of mds.%s: %q", name, *calls)
 			}
 		})
 	}

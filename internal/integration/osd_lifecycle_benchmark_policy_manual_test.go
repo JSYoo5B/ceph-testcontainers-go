@@ -147,13 +147,7 @@ func TestOSDBenchmarkStartupPolicy(t *testing.T) {
 			// replica that could supply the original bytes.
 			policyOSDBytes(t, ctx, cluster, pool.Name, 3, false)
 			change, err := override.SetConfig(ctx, cluster, ceph.ConfigSetting{Section: "osd", Name: "osd_mclock_skip_benchmark", Value: opposite})
-			t.Cleanup(func() {
-				cleanup, stop := context.WithTimeout(context.Background(), time.Minute)
-				defer stop()
-				if err := change.Restore(cleanup); err != nil {
-					t.Error(err)
-				}
-			})
+			harness.RestoreOnCleanup(t, "osd_mclock_skip_benchmark", change)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -203,13 +197,7 @@ func TestOSDBenchmarkStartupPolicy(t *testing.T) {
 			t.Fatal(err)
 		}
 		change, err := override.SetConfig(ctx, cluster, ceph.ConfigSetting{Section: "osd", Name: "osd_mclock_skip_benchmark", Value: "true"})
-		t.Cleanup(func() {
-			cleanup, stop := context.WithTimeout(context.Background(), time.Minute)
-			defer stop()
-			if err := change.Restore(cleanup); err != nil {
-				t.Error(err)
-			}
-		})
+		harness.RestoreOnCleanup(t, "osd_mclock_skip_benchmark", change)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -247,13 +247,7 @@ func testCephFSMetadataRecipe(t *testing.T) {
 	// and its fragments stay above mds_bal_merge_size.
 	const entries, splitSize = 1500, "1000"
 	split, err := override.SetConfig(ctx, cluster, ceph.ConfigSetting{Section: "mds", Name: "mds_bal_split_size", Value: splitSize})
-	t.Cleanup(func() {
-		restoreCtx, stop := context.WithTimeout(context.Background(), time.Minute)
-		defer stop()
-		if err := split.Restore(restoreCtx); err != nil {
-			t.Errorf("restore mds_bal_split_size: %v", err)
-		}
-	})
+	harness.RestoreOnCleanup(t, "mds_bal_split_size", split)
 	if err != nil {
 		t.Fatal(err)
 	}

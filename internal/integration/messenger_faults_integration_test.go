@@ -127,13 +127,7 @@ func TestMessengerFaultInjection(t *testing.T) {
 					debug, err := override.SetDebugLevel(ctx, cluster, override.DebugLevelSetting{
 						Daemon: fmt.Sprintf("osd.%d", osd.ID), Name: "debug_ms", Level: "1",
 					})
-					t.Cleanup(func() {
-						cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
-						defer cancel()
-						if err := debug.Restore(cleanup); err != nil {
-							t.Errorf("restore osd.%d messenger debug level: %v", osd.ID, err)
-						}
-					})
+					harness.RestoreOnCleanup(t, fmt.Sprintf("osd.%d messenger debug level", osd.ID), debug)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -281,7 +275,9 @@ func messengerFaultConfig(t *testing.T, ctx context.Context, cluster *ceph.Conta
 	t.Cleanup(restore)
 	for _, setting := range settings {
 		overridden, err := override.SetConfig(ctx, cluster, setting)
-		overrides = append(overrides, overridden)
+		if overridden != nil {
+			overrides = append(overrides, overridden)
+		}
 		if err != nil {
 			t.Fatal("apply", setting.Section, setting.Name, err)
 		}

@@ -224,11 +224,7 @@ func testRGWZoneIngress(t *testing.T) {
 		lease, err := fault.ApplyZoneProfile(ctx, cluster, zone, fault.NetworkProfile{HelperImage: helper, Plane: ceph.PublicNetworkPlane, Delay: ingressOneWay, Peer: peer})
 		if lease != nil {
 			delays = append(delays, lease)
-			t.Cleanup(func() {
-				if err := lease.Restore(context.Background()); err != nil {
-					t.Errorf("restore the zone %s delay: %v", zone, err)
-				}
-			})
+			harness.RestoreOnCleanup(t, fmt.Sprintf("zone %s delay", zone), lease)
 		}
 		if err != nil {
 			t.Fatal(err)
@@ -247,13 +243,7 @@ func testRGWZoneIngress(t *testing.T) {
 	// The local gateway path is cut; the remote gateway and the storage
 	// stay healthy, and the policy falls back within its bound.
 	cut, err := fault.ApplyNetworkProfile(ctx, cluster, clientA, fault.NetworkProfile{HelperImage: helper, Plane: ceph.PublicNetworkPlane, Loss: 100, Peer: all[0].Addr.Addr(), PeerPort: all[0].Addr.Port()})
-	if cut != nil {
-		t.Cleanup(func() {
-			if err := cut.Restore(context.Background()); err != nil {
-				t.Errorf("restore the local path: %v", err)
-			}
-		})
-	}
+	harness.RestoreOnCleanup(t, "local path", cut)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -133,13 +133,10 @@ func osdV2Address(t *testing.T, ctx context.Context, cluster *ceph.Container, os
 func directionApply(t *testing.T, ctx context.Context, cluster *ceph.Container, target testcontainers.Container, profile fault.NetworkProfile) *fault.NetworkProfileLease {
 	t.Helper()
 	lease, err := fault.ApplyNetworkProfile(ctx, cluster, target, profile)
+	harness.RestoreOnCleanup(t, "the network profile", lease)
 	if err != nil {
-		if lease != nil {
-			_ = lease.Restore(context.WithoutCancel(ctx))
-		}
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = lease.Restore(context.Background()) })
 	return lease
 }
 

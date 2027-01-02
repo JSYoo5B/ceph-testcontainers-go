@@ -134,7 +134,9 @@ func testManagerTelegrafDelivery(t *testing.T) {
 	set := func(name, value string) *override.ConfigHandle {
 		t.Helper()
 		change, err := override.SetConfig(ctx, cluster, ceph.ConfigSetting{Section: "mgr", Name: "mgr/telegraf/" + name, Value: value})
-		restores = append(restores, change.Restore)
+		if change != nil {
+			restores = append(restores, change.Restore)
+		}
 		if err != nil {
 			t.Fatal(name, err)
 		}
@@ -144,7 +146,9 @@ func testManagerTelegrafDelivery(t *testing.T) {
 		t.Helper()
 		started := time.Now()
 		module, err := override.SetMGRModule(ctx, cluster, "telegraf", true)
-		restores = append(restores, module.Restore)
+		if module != nil {
+			restores = append(restores, module.Restore)
+		}
 		if err != nil {
 			t.Fatal("enable telegraf", err)
 		}

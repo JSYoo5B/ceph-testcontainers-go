@@ -43,15 +43,11 @@ func testCrashMetadata(t *testing.T, opts ...testcontainers.ContainerCustomizer)
 	image, imageOpts := harness.IntegrationImages(t)
 	partial, err := ceph.Run(ctx, image, append(imageOpts, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)), ceph.WithStartupTimeout(3*time.Second))...)
 	if partial == nil || err == nil {
-		if partial != nil {
-			_ = partial.Terminate(context.WithoutCancel(ctx))
-		}
+		harness.TerminateOnCleanup(t, "the partial cluster", partial)
 		t.Fatalf("a three second bootstrap returned %v, %v", partial, err)
 	}
 	partialReport, partialErr := diagnostics.CollectCrashMetadata(ctx, partial, diagnostics.CrashMetadataConfig{})
-	if terminateErr := partial.Terminate(context.WithoutCancel(ctx)); terminateErr != nil {
-		t.Fatal(terminateErr)
-	}
+	harness.Terminate(t, "the partial cluster", partial)
 	if partialErr != nil || len(partialReport.Containers) == 0 {
 		t.Fatalf("partial cluster: %v; %+v", partialErr, partialReport)
 	}

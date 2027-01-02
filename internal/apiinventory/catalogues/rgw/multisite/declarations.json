@@ -117,7 +117,7 @@
     {
       "current": "rgw/multisite.Fixture.ApplyZoneLinkProfile",
       "kind": "method",
-      "signature": "func(ctx context.Context, zoneName, peerZone string, delay fault.NetworkProfile) (*fault.NetworkProfileLease, error)",
+      "signature": "func(ctx context.Context, zoneName, peerZone string, profile fault.NetworkProfile) (*fault.NetworkProfileLease, error)",
       "receiver": "*Fixture",
       "proposed": "rgw/multisite.Fixture.ApplyZoneLinkProfile",
       "decision": "baseline"

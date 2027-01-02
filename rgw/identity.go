@@ -24,16 +24,29 @@ type accountOwner = gwbase.AccountOwner
 // it.
 type RootAccount interface{ accountOwner }
 
-// newGateway returns the descriptor of a gateway container of c, bound to its
+// gatewayParams are the construction arguments of a Gateway: its cluster and
+// container, its normalized configuration, its listeners and the addresses its
+// endpoints are built from. listener is nil for a gateway without TLS.
+type gatewayParams struct {
+	cluster                    *ceph.Container
+	container                  testcontainers.Container
+	config                     Config
+	ports                      gwbase.Ports
+	listener                   *tlsListener
+	publicAddress, networkName string
+}
+
+// newGateway returns the descriptor of the gateway container in p, bound to its
 // foundation core. The core reads the descriptor's Container field when an
 // operation runs and the cluster's registered gateways through the registry.
-func newGateway(c *ceph.Container, ctr testcontainers.Container, config Config, port, tlsPort int, listener *tlsListener, publicAddress, networkName string) *Gateway {
-	g := &Gateway{Container: ctr, DaemonName: config.Name, GatewayName: config.Name, Region: config.Region, port: port, tlsPort: tlsPort, tls: listener,
-		publicAddress: publicAddress, networkName: networkName, config: config}
+func newGateway(p gatewayParams) *Gateway {
+	config := p.config
+	g := &Gateway{Container: p.container, DaemonName: config.Name, GatewayName: config.Name, Region: config.Region, ports: p.ports, tls: p.listener,
+		publicAddress: p.publicAddress, networkName: p.networkName, config: config}
 	g.gatewayHandle = gwbase.NewHandle(gwbase.NewCore(gwbase.Params{
-		Cluster: c, Name: config.Name, Scope: gwbase.Scope{Realm: config.Realm, Zonegroup: config.Zonegroup, Zone: config.Zone},
-		Port: port, TLSPort: tlsPort, PublicAddress: publicAddress, Container: &g.Container,
-		Gateways: func() []*gwbase.Core { return gateways(c).cores() },
+		Cluster: p.cluster, Name: config.Name, Scope: gwbase.Scope{Realm: config.Realm, Zonegroup: config.Zonegroup, Zone: config.Zone},
+		Ports: p.ports, PublicAddress: p.publicAddress, Container: &g.Container,
+		Gateways: func() []*gwbase.Core { return gateways(p.cluster).cores() },
 	}))
 	return g
 }

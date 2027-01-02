@@ -51,12 +51,36 @@ type Limits struct {
 // largest default snaplen.
 var DefaultLimits = Limits{MaxFileBytes: 1 << 30, MaxRecordBytes: 262144}
 
+// CutKind names the structure that the input ended in.
+type CutKind string
+
+const (
+	// CutFileHeader means that the input ended inside the file header.
+	CutFileHeader CutKind = "file_header"
+	// CutRecordHeader means that the input ended inside a record header.
+	CutRecordHeader CutKind = "record_header"
+	// CutRecordData means that the input ended inside a record's data.
+	CutRecordData CutKind = "record_data"
+)
+
+// Cut locates the end of an input that stopped inside a structure.
+type Cut struct {
+	Kind CutKind `json:"kind"`
+	// Record is the 1-based number of the cut record, or 0 for the file header.
+	Record int `json:"record,omitempty"`
+	// Read is how many of the structure's Size bytes the input held.
+	Read int64 `json:"read"`
+	Size int64 `json:"size"`
+}
+
 // Report is what one check found. Counts cover the records that were read
 // completely before the verdict.
 type Report struct {
 	Status Status `json:"status"`
 	// Reason explains any status other than Valid.
 	Reason string `json:"reason,omitempty"`
+	// Cut is set when the input is Malformed because it ended too early.
+	Cut Cut `json:"cut,omitzero"`
 	// ByteOrder is "little" or "big"; TimestampUnit is "microsecond" or
 	// "nanosecond". Both are empty when the header is not classic pcap.
 	ByteOrder     string `json:"byte_order,omitempty"`
@@ -219,6 +243,7 @@ func (v *validator) run(limits Limits) (Report, error) {
 	}
 	if errors.Is(err, errShort) {
 		if n < 4 {
+			report.Cut = Cut{Kind: CutFileHeader, Read: int64(n), Size: fileHeaderBytes}
 			return verdict(report, Malformed, fmt.Sprintf("file has %d bytes, too short for a pcap magic number", n)), nil
 		}
 	}
@@ -236,6 +261,7 @@ func (v *validator) run(limits Limits) (Report, error) {
 		return verdict(report, Malformed, fmt.Sprintf("unknown magic number %#08x", binary.BigEndian.Uint32(header))), nil
 	}
 	if errors.Is(err, errShort) {
+		report.Cut = Cut{Kind: CutFileHeader, Read: int64(n), Size: fileHeaderBytes}
 		return verdict(report, Malformed, fmt.Sprintf("file header cut off after %d of %d bytes", n, fileHeaderBytes)), nil
 	}
 	report.VersionMajor, report.VersionMinor = order.Uint16(header[4:]), order.Uint16(header[6:])
@@ -262,6 +288,7 @@ func (v *validator) run(limits Limits) (Report, error) {
 			if n == 0 {
 				return verdict(report, Valid, ""), nil
 			}
+			report.Cut = Cut{Kind: CutRecordHeader, Record: report.Packets + 1, Read: int64(n), Size: recordHeaderBytes}
 			return verdict(report, Malformed, fmt.Sprintf("record %d header cut off after %d of %d bytes", report.Packets+1, n, recordHeaderBytes)), nil
 		}
 		index := report.Packets + 1
@@ -281,6 +308,7 @@ func (v *validator) run(limits Limits) (Report, error) {
 			if v.capped() {
 				return report, nil
 			}
+			report.Cut = Cut{Kind: CutRecordData, Record: index, Read: copied, Size: int64(captured)}
 			return verdict(report, Malformed, fmt.Sprintf("record %d data cut off after %d of %d bytes", index, copied, captured)), nil
 		}
 		if err != nil {

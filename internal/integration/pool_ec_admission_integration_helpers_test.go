@@ -156,13 +156,7 @@ func testECAdmission(t *testing.T, minSize int, primaryLost bool) {
 		t.Fatal(err)
 	}
 	noout, err := override.SetOSDFlag(ctx, cluster, ceph.OSDFlagNoOut, true)
-	t.Cleanup(func() {
-		cleanup, done := context.WithTimeout(context.Background(), time.Minute)
-		defer done()
-		if err := noout.Restore(cleanup); err != nil {
-			t.Error(err)
-		}
-	})
+	harness.RestoreOnCleanup(t, "noout", noout)
 	if err != nil {
 		t.Fatal(err)
 	}

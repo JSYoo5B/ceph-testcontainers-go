@@ -24,14 +24,21 @@ func terminableFacts() *Container {
 	return c
 }
 
+// terminableFactsWant is the snapshot of terminableFacts.
+func terminableFactsWant() ClusterFacts {
+	want := factsFixtureWant
+	want.Images = ImageSet{Essential: "e", Client: "c", CephFS: "f", RBDAux: "r", RGW: "g", All: "a"}
+	return want
+}
+
 // TestClusterFactsTerminateKeepsRecordedFacts proves that the real Terminate
 // leaves every recorded source of the snapshot as it was, and that a snapshot
-// taken after it equals one taken before.
+// taken before it and one taken after it have the recorded values.
 func TestClusterFactsTerminateKeepsRecordedFacts(t *testing.T) {
 	c := terminableFacts()
-	before, err := FactsOf(c)
-	if err != nil {
-		t.Fatal(err)
+	want := terminableFactsWant()
+	if before, err := FactsOf(c); err != nil || before != want {
+		t.Fatalf("capture before termination: %+v, %v; want %+v", before, err, want)
 	}
 	settings, public, cluster, version := c.settings, *c.nets.public, *c.nets.cluster, c.bootstrap.cephVersion
 	imageSet := *c.settings.imageSet
@@ -46,8 +53,8 @@ func TestClusterFactsTerminateKeepsRecordedFacts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("capture after termination: %v", err)
 	}
-	if after != before {
-		t.Fatalf("termination changed the snapshot: %+v != %+v", after, before)
+	if after != want {
+		t.Fatalf("termination changed the snapshot: %+v != %+v", after, want)
 	}
 	if !reflect.DeepEqual(c.settings, settings) || *c.nets.public != public || *c.nets.cluster != cluster ||
 		c.bootstrap.cephVersion != version || *c.settings.imageSet != imageSet {
@@ -55,27 +62,13 @@ func TestClusterFactsTerminateKeepsRecordedFacts(t *testing.T) {
 	}
 }
 
-// TestClusterFactsSnapshotSurvivesTermination checks that a snapshot obtained
-// before termination is unchanged after it and does not follow later changes.
-func TestClusterFactsSnapshotSurvivesTermination(t *testing.T) {
-	c := terminableFacts()
-	held, _ := FactsOf(c)
-	want := held
-	if err := c.Terminate(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if held != want {
-		t.Fatalf("held snapshot changed by termination: %+v", held)
-	}
-}
-
 // TestClusterFactsConcurrentTerminateRace captures snapshots while Terminate
 // runs. Under -race it fails if any recorded source is written during
-// teardown; every snapshot must equal the pre-termination one.
+// teardown; every snapshot must have the recorded values.
 func TestClusterFactsConcurrentTerminateRace(t *testing.T) {
 	for range 20 {
 		c := terminableFacts()
-		want, _ := FactsOf(c)
+		want := terminableFactsWant()
 		var wg sync.WaitGroup
 		var bad atomic.Int32
 		start := make(chan struct{})

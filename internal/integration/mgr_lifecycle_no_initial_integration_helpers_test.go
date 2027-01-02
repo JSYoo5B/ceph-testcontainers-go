@@ -273,7 +273,7 @@ func noInitialManagerHealthMutes(t *testing.T, ctx context.Context, cluster *cep
 	defer baselineDone()
 	baseline := integrationHealthDetails(t, baselineCtx, cluster, fsid, "before-noout")
 	flag, err := override.SetOSDFlag(ctx, cluster, ceph.OSDFlagNoOut, true)
-	flagActive := true
+	flagActive := flag != nil
 	restoreCondition := func() {
 		if !flagActive {
 			return

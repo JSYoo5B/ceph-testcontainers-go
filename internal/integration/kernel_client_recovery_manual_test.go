@@ -208,11 +208,7 @@ a=$(sha256sum /tmp/p | cut -d' ' -f1); b=$(dd if=/dev/xvdb bs=1048576 count=1 2>
 		}
 		harness.RemoveKernelRBDDevice(t, ctx, victim.Device.Device)
 		replacement := ownerLossMap(t, ctx, cluster, client, "subject", false)
-		defer func() {
-			if err := replacement.Terminate(context.WithoutCancel(ctx)); err != nil {
-				t.Errorf("terminate the replacement: %v", err)
-			}
-		}()
+		defer harness.Terminate(t, "the replacement", replacement)
 		reused, old := replacement.Device, victim.Device
 		if reused.Device != old.Device || reused.Path != old.Path || reused.Major != old.Major || reused.Minor != old.Minor || reused.ClientID == old.ClientID {
 			t.Fatalf("the replacement %+v does not reuse the gone owner's device %+v with another client", reused, old)
@@ -326,9 +322,7 @@ func ownerLossMap(t *testing.T, ctx context.Context, cluster *ceph.Container, cl
 	m, err := krbd.Run(ctx, harness.StaticFacts(cluster).Images.Client, krbd.WithConfig(krbd.Config{Cluster: cluster, Client: client,
 		Pool: ownerLossPool, Image: image, Exclusive: exclusive, Timeout: ownerLossTimeout}))
 	if err != nil {
-		if m != nil {
-			_ = m.Terminate(context.WithoutCancel(ctx))
-		}
+		harness.TerminateOnCleanup(t, "the mapping", m)
 		if harness.KernelGateUnavailable(err, kernelclient.GateRBDDriver) {
 			t.Skip("the engine kernel has no RBD driver registered:", err)
 		}
@@ -342,9 +336,7 @@ func ownerLossMount(t *testing.T, ctx context.Context, cluster *ceph.Container, 
 	m, err := kernelmount.Run(ctx, harness.StaticFacts(cluster).Images.Client, kernelmount.WithConfig(kernelmount.Config{Filesystem: fs,
 		Client: client, Timeout: ownerLossTimeout}))
 	if err != nil {
-		if m != nil {
-			_ = m.Terminate(context.WithoutCancel(ctx))
-		}
+		harness.TerminateOnCleanup(t, "the mount", m)
 		if harness.KernelGateUnavailable(err, kernelclient.GateCephFSFilesystem) {
 			t.Skip("the engine kernel has no ceph filesystem type registered:", err)
 		}

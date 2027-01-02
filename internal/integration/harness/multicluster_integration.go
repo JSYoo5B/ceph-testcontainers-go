@@ -1,10 +1,13 @@
 package harness
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -28,58 +31,101 @@ func NewMultiClusterPair(t *testing.T, customizers ...testcontainers.ContainerCu
 
 func NewMultiClusterPairWithContext(t *testing.T, ctx context.Context, customizers ...testcontainers.ContainerCustomizer) (*ceph.Container, *ceph.Container, testcontainers.Container, testcontainers.Container) {
 	t.Helper()
+	clusters, clients := NewIndependentClusters(t, ctx, 2, customizers...)
+	return clusters[0], clusters[1], clients[0], clients[1]
+}
+
+// NewIndependentClusters starts count clusters with the same options at the
+// same time, then one client of each, and checks that no two of them share an
+// FSID, an isolated network or admin credentials.
+func NewIndependentClusters(t *testing.T, ctx context.Context, count int, customizers ...testcontainers.ContainerCustomizer) ([]*ceph.Container, []testcontainers.Container) {
+	t.Helper()
 	image, opts := IntegrationImages(t)
 	opts = append(opts, customizers...)
-	clusters := make([]*ceph.Container, 2)
-	for i := range clusters {
-		cluster, err := ceph.Run(ctx, image, opts...)
-		cleanupCluster(t, cluster, 3*time.Minute)
+	clusters := StartClusters(t, ctx, image, count, opts...)
+	fsids := make([]string, count)
+	networks := make(map[string]bool)
+	for i, cluster := range clusters {
+		status, err := ObserveCluster(cluster).Status(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
-		clusters[i] = cluster
+		facts := StaticFacts(cluster)
+		if status.FSID == "" || slices.Contains(fsids, status.FSID) || !facts.UsesHostNetwork && networks[facts.NetworkName] {
+			t.Fatalf("cluster %d is not an independent Ceph cluster: FSID=%q network=%q", i, status.FSID, facts.NetworkName)
+		}
+		fsids[i] = status.FSID
+		networks[facts.NetworkName] = true
+		t.Logf("independent cluster %d: FSID=%s OSDs=%d", i, status.FSID, status.OSDMap.NumOSDs)
 	}
-	source, destination := clusters[0], clusters[1]
-	a, err := ObserveCluster(source).Status(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, err := ObserveCluster(destination).Status(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sharedIsolatedNetwork := StaticFacts(source).NetworkName == StaticFacts(destination).NetworkName && !(StaticFacts(source).UsesHostNetwork && StaticFacts(destination).UsesHostNetwork)
-	if a.FSID == "" || b.FSID == "" || a.FSID == b.FSID || sharedIsolatedNetwork {
-		t.Fatal("source and destination are not independent Ceph clusters")
-	}
-	t.Logf("independent clusters: source FSID=%s OSDs=%d; destination FSID=%s OSDs=%d", a.FSID, a.OSDMap.NumOSDs, b.FSID, b.OSDMap.NumOSDs)
-	clients := make([]testcontainers.Container, 2)
-	for i, cluster := range clusters {
-		client, err := testcontainers.Run(ctx, NativeClientImage(t, image), cluster.WithClient(),
+	clientImage := NativeClientImage(t, image)
+	started, err := startTogether(count, func(i int) (*testcontainers.DockerContainer, error) {
+		return testcontainers.Run(ctx, clientImage, clusters[i].WithClient(),
 			ceph.WithIdleEntrypoint(),
-			clusterutil.WaitReady(servicehook.StartupTimeout(cluster), wait.ForExec([]string{"ceph", "--connect-timeout", "5", "status"})),
+			clusterutil.WaitReady(servicehook.StartupTimeout(clusters[i]), wait.ForExec([]string{"ceph", "--connect-timeout", "5", "status"})),
 		)
+	}, func(client *testcontainers.DockerContainer) {
 		if client != nil {
 			CleanupMultiClusterContainer(t, client)
 		}
-		if err != nil {
-			t.Fatal(err)
-		}
+	})
+	if err != nil {
+		t.Fatalf("start the cluster clients: %v", err)
+	}
+	clients := make([]testcontainers.Container, count)
+	keyrings := make(map[string]bool)
+	for i, client := range started {
 		clients[i] = client
 		var status ceph.Status
 		if err := json.Unmarshal(MultiClusterExecOutput(t, ctx, client, "ceph", "status", "--format", "json"), &status); err != nil {
 			t.Fatal(err)
 		}
-		expected := []string{a.FSID, b.FSID}[i]
-		if status.FSID != expected {
-			t.Fatalf("client %d connected to FSID %s instead of %s", i, status.FSID, expected)
+		if status.FSID != fsids[i] {
+			t.Fatalf("client %d connected to FSID %s instead of %s", i, status.FSID, fsids[i])
 		}
+		keyring := string(MultiClusterReadFile(t, ctx, client, "/etc/ceph/ceph.client.admin.keyring"))
+		if keyrings[keyring] {
+			t.Fatal("independent clusters unexpectedly share admin credentials")
+		}
+		keyrings[keyring] = true
 	}
-	if bytes.Equal(MultiClusterReadFile(t, ctx, clients[0], "/etc/ceph/ceph.client.admin.keyring"),
-		MultiClusterReadFile(t, ctx, clients[1], "/etc/ceph/ceph.client.admin.keyring")) {
-		t.Fatal("independent clusters unexpectedly share admin credentials")
+	return clusters, clients
+}
+
+// StartClusters starts count clusters with the same options at the same time.
+// Every cluster that Run returned, a partial one included, is terminated with
+// the test, also when another one failed to start.
+func StartClusters(t *testing.T, ctx context.Context, image string, count int, opts ...testcontainers.ContainerCustomizer) []*ceph.Container {
+	t.Helper()
+	began := time.Now()
+	clusters, err := startTogether(count, func(int) (*ceph.Container, error) {
+		return ceph.Run(ctx, image, slices.Clone(opts)...)
+	}, func(cluster *ceph.Container) { cleanupCluster(t, cluster, 3*time.Minute) })
+	if err != nil {
+		t.Fatalf("start %d clusters: %v", count, err)
 	}
-	return source, destination, clients[0], clients[1]
+	t.Logf("started %d clusters in %s", count, time.Since(began).Round(time.Second))
+	return clusters
+}
+
+// startTogether calls start for each index at the same time and waits for all
+// of them. It then passes every result to own on the calling goroutine, which
+// registers the cleanup, and only after that reports the errors.
+func startTogether[T any](count int, start func(int) (T, error), own func(T)) ([]T, error) {
+	results, errs := make([]T, count), make([]error, count)
+	var wg sync.WaitGroup
+	for i := range count {
+		wg.Go(func() {
+			if results[i], errs[i] = start(i); errs[i] != nil {
+				errs[i] = fmt.Errorf("number %d: %w", i, errs[i])
+			}
+		})
+	}
+	wg.Wait()
+	for _, result := range results {
+		own(result)
+	}
+	return results, errors.Join(errs...)
 }
 
 func CleanupMultiClusterContainer(t *testing.T, ctr testcontainers.Container) {

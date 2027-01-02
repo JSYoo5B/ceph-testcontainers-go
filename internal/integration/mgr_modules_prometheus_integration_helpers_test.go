@@ -78,7 +78,9 @@ func testManagerPrometheusExporter(t *testing.T, host bool) {
 	})
 	for _, setting := range settings {
 		change, err := override.SetConfig(ctx, cluster, setting)
-		restores = append(restores, change.Restore)
+		if change != nil {
+			restores = append(restores, change.Restore)
+		}
 		if err != nil {
 			t.Fatal(setting.Name, err)
 		}
@@ -92,7 +94,9 @@ func testManagerPrometheusExporter(t *testing.T, host bool) {
 		}
 	}
 	module, err := override.SetMGRModule(ctx, cluster, "prometheus", true)
-	restores = append(restores, module.Restore)
+	if module != nil {
+		restores = append(restores, module.Restore)
+	}
 	if err != nil {
 		t.Fatal("enable prometheus", err)
 	}
@@ -204,13 +208,7 @@ func testManagerMetrics(t *testing.T) {
 		}
 	}
 	module, err := override.SetMGRModule(ctx, cluster, "prometheus", true)
-	t.Cleanup(func() {
-		cleanup, stop := context.WithTimeout(context.Background(), time.Minute)
-		defer stop()
-		if err := module.Restore(cleanup); err != nil {
-			t.Errorf("restore prometheus: %v", err)
-		}
-	})
+	harness.RestoreOnCleanup(t, "prometheus", module)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -385,7 +383,9 @@ func testManagerPrometheusScraper(t *testing.T) {
 	set := func(name, value string) {
 		t.Helper()
 		change, err := override.SetConfig(ctx, cluster, ceph.ConfigSetting{Section: "mgr", Name: "mgr/prometheus/" + name, Value: value})
-		restores = append(restores, change.Restore)
+		if change != nil {
+			restores = append(restores, change.Restore)
+		}
 		if err != nil {
 			t.Fatal(name, err)
 		}
@@ -395,7 +395,9 @@ func testManagerPrometheusScraper(t *testing.T) {
 	set("server_port", port)
 	set("scrape_interval", "5")
 	module, err := override.SetMGRModule(ctx, cluster, "prometheus", true)
-	restores = append(restores, module.Restore)
+	if module != nil {
+		restores = append(restores, module.Restore)
+	}
 	if err != nil {
 		t.Fatal("enable prometheus", err)
 	}

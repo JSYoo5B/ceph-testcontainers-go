@@ -320,9 +320,7 @@ func testClockOffsetMonitors(t *testing.T) {
 			lease, err := fault.ApplyClockOffset(ctx, cluster, mons[step.target], fault.ClockOffset{Offset: offset})
 			if err != nil {
 				trace.report(t, mons) // Capture the failure before Restore waits for the clock cache.
-				if lease != nil {
-					_ = lease.Restore(context.WithoutCancel(ctx))
-				}
+				harness.RestoreOnCleanup(t, "the clock offset", lease)
 				t.Fatalf("%s: apply: %v", name, err)
 			}
 			status, err := lease.Status(ctx)

@@ -8,6 +8,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/internal/gwbase"
 )
 
 // A reservation serves one gateway: the start that takes it, or a release.
@@ -56,9 +57,23 @@ func TestRGWReservedPortStartRefusesBeforeCreatingAnything(t *testing.T) {
 		{"used", host, Config{Name: "z"}, true},
 	} {
 		reserved := &hostPortReservation{ports: []int{40003}, release: noRelease, used: tc.used}
-		ctr, _, _, err := startNamedDaemon(t.Context(), tc.cluster, testFacts(t, tc.cluster), tc.config, nil, reserved)
-		if ctr != nil || !errors.Is(err, ceph.ErrInvalidRequest) {
-			t.Errorf("%s: %v %v", tc.name, ctr, err)
+		started, err := startNamedDaemon(t.Context(), tc.cluster, testFacts(t, tc.cluster), tc.config, nil, reserved)
+		if started.container != nil || !errors.Is(err, ceph.ErrInvalidRequest) {
+			t.Errorf("%s: %v %v", tc.name, started.container, err)
 		}
+	}
+}
+
+// A failed host-port attempt keeps the ports it was made on, for the partial
+// gateway that the caller returns, and frees their reservation.
+func TestRGWHostAttemptKeepsItsPortsOnFailure(t *testing.T) {
+	// Without an rgw image the service is refused before Docker is reached.
+	cluster := testCluster(nil, testhelper.TestConfig{StartupTimeout: time.Second, HostNetwork: true, PublicAddress: "127.0.0.1"}, nil)
+	releases := 0
+	release := func(context.Context) error { releases++; return nil }
+	material := &TLSConfig{}
+	started, err := startHostAttempt(t.Context(), cluster, testFacts(t, cluster), Config{Name: "z", TLS: material}, newTLSListener(material), []int{40004, 40005}, release)
+	if err == nil || started.conflict || started.container != nil || started.ports != (gwbase.Ports{HTTP: 40004, TLS: 40005}) || releases != 1 {
+		t.Fatalf("failed attempt: %+v, %d releases, %v", started, releases, err)
 	}
 }

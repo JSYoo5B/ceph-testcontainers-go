@@ -213,7 +213,7 @@ func testVerificationJSONFileNativeReceipt(t *testing.T) {
 		var registerErr error
 		finalization, registerErr = finalize.TerminateOnCleanup(recorder, cluster, finalize.Config{Scenario: "verification-json-file-receipt"})
 		if registerErr != nil {
-			_ = cluster.Terminate(context.WithoutCancel(ctx))
+			harness.TerminateOnCleanup(t, "the cluster", cluster)
 			t.Fatal(registerErr)
 		}
 		// Whatever ends the test body, the recorded finalization runs.

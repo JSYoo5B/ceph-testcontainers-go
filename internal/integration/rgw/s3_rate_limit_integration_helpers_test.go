@@ -188,11 +188,7 @@ func testRGWRateLimitOverride(t *testing.T, opts ...testcontainers.ContainerCust
 	t.Log("bucket scope: reads of one SUT bucket throttled")
 	read := rgw.RateLimit{Enabled: true, MaxReadOps: 1}
 	change, err := users[0].OverrideRateLimit(ctx, rgw.RateLimitScope{Bucket: limited}, read)
-	t.Cleanup(func() {
-		cleanup, stop := context.WithTimeout(context.Background(), time.Minute)
-		defer stop()
-		_ = change.Restore(cleanup)
-	})
+	harness.RestoreOnCleanup(t, "the rate limit", change)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -242,11 +238,7 @@ func testRGWRateLimitOverride(t *testing.T, opts ...testcontainers.ContainerCust
 	write := rgw.RateLimit{Enabled: true, MaxWriteOps: 1}
 	userSupported := harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityRGWUserRateLimit)
 	userChange, err := users[0].OverrideRateLimit(ctx, rgw.RateLimitScope{}, write)
-	t.Cleanup(func() {
-		cleanup, stop := context.WithTimeout(context.Background(), time.Minute)
-		defer stop()
-		_ = userChange.Restore(cleanup)
-	})
+	harness.RestoreOnCleanup(t, "the rate limit", userChange)
 	if !userSupported {
 		// A Ceph 19 gateway stores a user policy and never applies it to
 		// requests the user's S3 keys sign: the override is refused before
@@ -295,10 +287,12 @@ func testRGWRateLimitOverride(t *testing.T, opts ...testcontainers.ContainerCust
 
 	t.Log("bucket scope: a bucket the SUT replaces is refused")
 	replaced, err := users[0].OverrideRateLimit(ctx, rgw.RateLimitScope{Bucket: limited}, read)
+	refused := false
 	t.Cleanup(func() {
-		cleanup, stop := context.WithTimeout(context.Background(), time.Minute)
-		defer stop()
-		_ = replaced.Restore(cleanup)
+		// Restore never accepts the replaced bucket, as checked below.
+		if !refused {
+			harness.Restore(t, "the rate limit", replaced)
+		}
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -313,6 +307,7 @@ func testRGWRateLimitOverride(t *testing.T, opts ...testcontainers.ContainerCust
 	if err := replaced.Restore(ctx); !errors.Is(err, ceph.ErrInvalidRequest) {
 		t.Fatalf("Restore of a replaced bucket: %v, want ceph.ErrInvalidRequest", err)
 	}
+	refused = true
 	if policy := readPolicy(bucketScope(limited)...); !equalPolicy(policy, fresh) || policy["enabled"] != false {
 		t.Fatalf("a refused Restore changed the new bucket's policy: %v", policy)
 	}
@@ -369,11 +364,7 @@ func testRGWRateLimitMixedGateway(t *testing.T, clusterRelease, gatewayRelease h
 	}
 
 	change, err := user.OverrideRateLimit(ctx, rgw.RateLimitScope{}, rgw.RateLimit{Enabled: true, MaxWriteOps: 1})
-	t.Cleanup(func() {
-		cleanup, stop := context.WithTimeout(context.Background(), time.Minute)
-		defer stop()
-		_ = change.Restore(cleanup)
-	})
+	harness.RestoreOnCleanup(t, "the rate limit", change)
 	if !harness.CapabilitySupported(t, ctx, cluster, harness.CapabilityRGWUserRateLimit) {
 		if refusal := harness.RequireCapabilityRefused(t, err, cluster, harness.CapabilityRGWUserRateLimit, "user-scope rate limit"); refusal.Target != "gateway default" {
 			t.Fatalf("unexpected refusal target %q", refusal.Target)

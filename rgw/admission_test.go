@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/internal/gwbase"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/internal/gwtest"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
@@ -41,7 +42,7 @@ func TestTypedOperationsStartTheirAdminBudgetAfterTheLock(t *testing.T) {
 		f := gwtest.NewAccountContainer(base)
 		f.AllowDefaultUserScope = true
 		owner := testCluster(base, testhelper.TestConfig{StartupTimeout: budget}, map[string]testcontainers.Container{"rgw": f})
-		g := registerTestGateway(newGateway(owner, f, Config{Name: "default"}, 7480, 0, nil, "", ""))
+		g := registerTestGateway(newGateway(gatewayParams{cluster: owner, container: f, config: Config{Name: "default"}, ports: gwbase.Ports{HTTP: 7480}}))
 		user, err := g.CreateUser(t.Context(), UserConfig{ID: "budget"})
 		if err != nil {
 			t.Fatal(err)

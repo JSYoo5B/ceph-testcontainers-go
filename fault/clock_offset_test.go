@@ -46,6 +46,8 @@ type fakeClockDaemon struct {
 	copies     []string
 	runErr     error
 	extraAudit int
+	// reply is how long a mon_status request takes.
+	reply time.Duration
 }
 
 func newFakeClockDaemon() *fakeClockDaemon {
@@ -54,7 +56,7 @@ func newFakeClockDaemon() *fakeClockDaemon {
 		epoch: time.Date(2026, 11, 28, 1, 0, 0, 0, time.UTC).UnixNano(), mono: int64(time.Hour),
 		env: map[string]string{"LD_PRELOAD": interposer, "FAKETIME_TIMESTAMP_FILE": path,
 			"FAKETIME_CACHE_DURATION": "1", "FAKETIME_DONT_FAKE_MONOTONIC": "1"},
-		mapped: true, ticks: 4711, shown: "+0", pickUp: true, state: clockContainerRunning,
+		mapped: true, ticks: 4711, shown: "+0", pickUp: true, state: clockContainerRunning, reply: 3 * time.Millisecond,
 		file: clockRawFile{Present: true, Regular: true, Device: 50, Inode: 77, Text: "+0\n"},
 	}
 }
@@ -97,7 +99,7 @@ func (d *fakeClockDaemon) engine() clockEngine {
 					d.audit = append(d.audit, stamp.Format("2006-01-02T15:04:05.000-0700")+
 						" 7f6b2a 0 log_channel(audit) log [DBG] : from='admin socket' entity='admin socket' cmd='mon_status' args=[]: dispatch")
 				}
-				d.mono += int64(3 * time.Millisecond)
+				d.mono += int64(d.reply)
 				out = map[string]any{"before": before, "after": d.real(), "ticks_before": d.ticks, "ticks_after": d.ticks}
 			default:
 				return nil, fmt.Errorf("unknown operation %s", args[0])
@@ -225,6 +227,72 @@ func TestClockOffsetAdmission(t *testing.T) {
 				t.Fatal("a refused admission stayed registered")
 			}
 		})
+	}
+}
+
+func TestClockOffsetRefusesAnUnreadableEnvironment(t *testing.T) {
+	for name, mutate := range map[string]func(*fakeClockDaemon){
+		"environment not read":    func(d *fakeClockDaemon) { d.env = nil },
+		"negative cache duration": func(d *fakeClockDaemon) { d.env["FAKETIME_CACHE_DURATION"] = "-1" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, mon := clockCluster(t, "a")
+			d := newFakeClockDaemon()
+			mutate(d)
+			if lease, err := applyClockOffsetInCluster(t.Context(), c, mon, 2*time.Second, d.engine()); !errors.Is(err, ceph.ErrInvalidRequest) || lease != nil || len(d.writes) != 0 {
+				t.Fatalf("admitted: lease=%v err=%v writes=%q", lease, err, d.writes)
+			}
+		})
+	}
+}
+
+func TestClockOffsetCanceledWaitIsPendingInsideTheWindow(t *testing.T) {
+	c, mon := clockCluster(t, "a")
+	d := newFakeClockDaemon()
+	engine := d.engine()
+	sleep := engine.sleep
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	engine.sleep = func(ctx context.Context, wait time.Duration) error {
+		if len(d.writes) == 1 {
+			cancel()
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return sleep(ctx, wait)
+	}
+	lease, err := applyClockOffsetInCluster(ctx, c, mon, 2*time.Second, engine)
+	if !errors.Is(err, context.Canceled) || lease == nil || len(d.writes) != 1 {
+		t.Fatalf("canceled wait: lease=%v err=%v writes=%q", lease, err, d.writes)
+	}
+	if testhelper.TestFaults(c, faulthook.ClockOffset)["mon-a"] != lease {
+		t.Fatal("the lease of a canceled apply is not held for Terminate")
+	}
+	status, err := lease.Status(t.Context())
+	if err != nil || status.State != ClockOffsetPending || status.MeasuredMax >= 2*time.Second {
+		t.Fatalf("status inside the cache window = %+v, %v", status, err)
+	}
+	d.mono += int64(2 * time.Second)
+	if status, err := lease.Status(t.Context()); err != nil || status.State != ClockOffsetApplied {
+		t.Fatalf("status after the cache window = %+v, %v", status, err)
+	}
+	if err := lease.Restore(t.Context()); err != nil || d.shown != "+0" {
+		t.Fatalf("restore after a canceled apply: %v, shows %s", err, d.shown)
+	}
+}
+
+func TestClockOffsetSlowReplyIsInconclusive(t *testing.T) {
+	c, mon := clockCluster(t, "a")
+	d := newFakeClockDaemon()
+	lease, err := applyClockOffsetInCluster(t.Context(), c, mon, 2*time.Second, d.engine())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The bracket is wider than the offset, so it holds both zero and the offset.
+	d.reply = 3 * time.Second
+	if status, err := lease.Status(t.Context()); err != nil || status.State != ClockOffsetInconclusive || status.MeasuredMin > 0 || status.MeasuredMax < 2*time.Second {
+		t.Fatalf("status = %+v, %v", status, err)
 	}
 }
 
@@ -358,7 +426,7 @@ func TestClockMeasurementRepeatsAnAmbiguousWindow(t *testing.T) {
 	}
 	d.extraAudit = 0
 	sample, err := engine.measure(t.Context(), clockFakeContainer{id: "mon-a"}, "mon.a")
-	if err != nil || !sample.Offset.overlaps(clockOffsetInterval{Known: true}) {
+	if err != nil || !sample.Offset.overlaps(clockOffsetInterval{}) {
 		t.Fatalf("measure = %+v, %v", sample, err)
 	}
 	if sample.Offset.Hi-sample.Offset.Lo > int64(5*time.Millisecond+clockLogStampLag) {

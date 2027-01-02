@@ -36,10 +36,11 @@ func (c *delayTestCluster) faultsOf(kind faulthook.Kind) (result map[string]any)
 
 func nativeTerminated() error { native, _ := faulthook.Terminated(); return native }
 
-var categories = []error{ceph.ErrInvalidRequest, ceph.ErrUnsupported, ceph.ErrImageCapability, ceph.ErrEnvironmentUnavailable, ceph.ErrNativeFailure}
+// categories are the error categories of package ceph.
+var categories = []error{ceph.ErrInvalidRequest, ceph.ErrUnsupported, ceph.ErrImageCapability, ceph.ErrEnvironmentUnavailable, ceph.ErrNativeFailure, ceph.ErrNotImplemented}
 
 func classifiedError(err error) bool {
-	for _, kind := range []error{ceph.ErrInvalidRequest, ceph.ErrUnsupported, ceph.ErrImageCapability, ceph.ErrEnvironmentUnavailable, ceph.ErrNativeFailure} {
+	for _, kind := range categories {
 		if errors.Is(err, kind) {
 			return true
 		}

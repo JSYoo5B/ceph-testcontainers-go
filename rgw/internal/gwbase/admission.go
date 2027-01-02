@@ -10,7 +10,7 @@ import (
 
 // LockCluster takes the topology mutex of cluster unless ctx ends first. It
 // is how every RGW operation except Gateway.Admin takes the mutex, either
-// directly or through Admit and AdmitCreation; Gateway.Admin holds it for its
+// directly or through Admit and AdmitGateway; Gateway.Admin holds it for its
 // admission only. Release it with servicehook.Unlock.
 func LockCluster(ctx context.Context, cluster *ceph.Container) error {
 	return servicehook.LockTopology(ctx, cluster)
@@ -36,19 +36,20 @@ func (a *Admission) Done() {
 	}
 }
 
-// Admit admits a typed operation on a handle that origin created: it takes
-// the topology mutex of origin's cluster, selects the gateway that serves
-// origin's scope (ScopeGateway) and starts the admin budget. On an error it
-// holds nothing.
+// Admit admits a typed operation on a handle that origin created. Any running
+// gateway of origin's scope can run it: Admit takes the topology mutex of
+// origin's cluster, selects that gateway (ScopeGateway), which need not be
+// origin, and starts the admin budget. On an error it holds nothing.
 func Admit(ctx context.Context, origin *Core) (*Admission, error) {
 	return lockAndAdmit(ctx, origin, origin.AdmitLocked)
 }
 
-// AdmitCreation admits a typed operation that creates a resource through the
-// gateway of c: it takes the topology mutex of c's cluster, validates c
-// (ValidateAdmin) and starts the admin budget. On an error it holds nothing.
-func AdmitCreation(ctx context.Context, c *Core) (*Admission, error) {
-	return lockAndAdmit(ctx, c, c.AdmitCreationLocked)
+// AdmitGateway admits a typed operation that names its gateway. It runs in
+// exactly c, never in another gateway of c's scope: AdmitGateway takes the
+// topology mutex of c's cluster, validates c (ValidateAdmin) and starts the
+// admin budget. On an error it holds nothing.
+func AdmitGateway(ctx context.Context, c *Core) (*Admission, error) {
+	return lockAndAdmit(ctx, c, c.AdmitGatewayLocked)
 }
 
 func lockAndAdmit(ctx context.Context, c *Core, admit func(context.Context) (*Admission, error)) (*Admission, error) {
@@ -79,9 +80,9 @@ func (c *Core) AdmitLocked(ctx context.Context) (*Admission, error) {
 	return &Admission{Gateway: g, Ctx: ctx, cancel: cancel}, nil
 }
 
-// AdmitCreationLocked is AdmitCreation for a caller that already holds the
+// AdmitGatewayLocked is AdmitGateway for a caller that already holds the
 // topology mutex. Done does not release the mutex.
-func (c *Core) AdmitCreationLocked(ctx context.Context) (*Admission, error) {
+func (c *Core) AdmitGatewayLocked(ctx context.Context) (*Admission, error) {
 	if err := c.ValidateAdmin(); err != nil {
 		return nil, err
 	}

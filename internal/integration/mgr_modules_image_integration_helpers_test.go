@@ -106,7 +106,7 @@ func imageRelease(t *testing.T, ctx context.Context, image string) string {
 	if match == nil {
 		t.Fatalf("unrecognized ceph --version output of %s: %q", image, output)
 	}
-	if err := helper.Terminate(context.WithoutCancel(ctx)); err != nil {
+	if err := helper.Terminate(ctx); err != nil {
 		t.Fatal(err)
 	}
 	return match[1]
@@ -471,7 +471,7 @@ func testMGRImageWithoutEssentialManager(t *testing.T) {
 	}
 	owner := clusterOwner(t, ctx, docker, cluster)
 	t.Logf("without a MGR slot Run failed as expected: %v", err)
-	if err := cluster.Terminate(context.WithoutCancel(ctx)); err != nil {
+	if err := cluster.Terminate(ctx); err != nil {
 		t.Fatal(err)
 	}
 	assertClusterContainersGone(t, ctx, docker, owner)
@@ -670,7 +670,7 @@ func testMGRImageOtherReleaseNeverStarts(t *testing.T) {
 	}
 	t.Logf("Run refused the initial MGR: %v", err)
 	assertNoManagerEntered(t, ctx, docker, cluster, clusterOwner(t, ctx, docker, cluster), mismatched)
-	if err := cluster.Terminate(context.WithoutCancel(ctx)); err != nil {
+	if err := cluster.Terminate(ctx); err != nil {
 		t.Fatal(err)
 	}
 
@@ -692,7 +692,7 @@ func testMGRImageOtherReleaseNeverStarts(t *testing.T) {
 		t.Fatalf("an explicit per-daemon image was release-checked: %v", err)
 	}
 	waitManagers(t, ctx, cluster, []string{"b"}, "b")
-	if err := cluster.Terminate(context.WithoutCancel(ctx)); err != nil {
+	if err := cluster.Terminate(ctx); err != nil {
 		t.Fatal(err)
 	}
 	assertClusterContainersGone(t, ctx, docker, owner)

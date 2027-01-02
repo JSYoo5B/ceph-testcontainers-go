@@ -3,6 +3,7 @@ package ceph
 import (
 	"context"
 	"errors"
+	"maps"
 	"reflect"
 	"testing"
 	"time"
@@ -106,11 +107,8 @@ func TestLockedQueriesWaitForTheTopologyLockUnderTheCallersContext(t *testing.T)
 	observer, _ := Observe(cluster)
 	pool := cluster.poolOf(PoolState{Name: "rbd", ID: 1, Type: "replicated", Size: 1, MinSize: 1})
 	queries := lockedQueries(observer)
+	maps.Copy(queries, radosQueries(observer))
 	queries["Pools"] = func(ctx context.Context) error { _, err := observer.Pools(ctx); return err }
-	queries["ObjectWatchers"] = func(ctx context.Context) error {
-		_, err := observer.ObjectWatchers(ctx, "rbd", "", "object")
-		return err
-	}
 	queries["Container.Pool"] = func(ctx context.Context) error { _, err := cluster.Pool(ctx, "rbd"); return err }
 	queries["Pool.Status"] = func(ctx context.Context) error { _, err := pool.Status(ctx); return err }
 	queries["Pool.SetQuota"] = func(ctx context.Context) error { return pool.SetQuota(ctx, PoolQuota{}) }

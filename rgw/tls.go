@@ -53,17 +53,6 @@ func (c TLSConfig) GoString() string { return c.String() }
 // walks the fields.
 func (c TLSConfig) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, c.String()) }
 
-// String names the gateway without its S3 credentials or TLS key.
-func (g Gateway) String() string { return "RGW gateway " + g.config.Name }
-
-// GoString formats the gateway like String, so %#v does not print its
-// credentials.
-func (g Gateway) GoString() string { return g.String() }
-
-// Format prints String for every verb and flag, so no verb, such as %d or %t,
-// walks the fields.
-func (g Gateway) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, g.String()) }
-
 func normalizeRGWTLSConfig(config *TLSConfig) (*TLSConfig, error) {
 	if config == nil {
 		return nil, nil
@@ -74,11 +63,7 @@ func normalizeRGWTLSConfig(config *TLSConfig) (*TLSConfig, error) {
 	return &TLSConfig{CertificatePEM: slices.Clone(config.CertificatePEM), PrivateKeyPEM: slices.Clone(config.PrivateKeyPEM)}, nil
 }
 
-// rgwTLSFile is the combined certificate chain and private key that the
-// native Beast frontend loads when the gateway starts.
-const rgwTLSFile = "/tc/rgw-tls.pem"
-
-// rgwTLSFileContent is the content of rgwTLSFile for config.
+// rgwTLSFileContent is the content of gwbase.TLSFile for config.
 func rgwTLSFileContent(config *TLSConfig) []byte {
 	pem := append(slices.Clone(config.CertificatePEM), '\n')
 	return append(pem, config.PrivateKeyPEM...)
@@ -87,7 +72,7 @@ func rgwTLSFileContent(config *TLSConfig) []byte {
 func rgwTLSOptions(port int, config *TLSConfig) []testcontainers.ContainerCustomizer {
 	return []testcontainers.ContainerCustomizer{
 		testcontainers.WithEnv(map[string]string{"CEPH_RGW_TLS_PORT": strconv.Itoa(port)}),
-		testcontainers.WithFiles(testcontainers.ContainerFile{Reader: bytes.NewReader(rgwTLSFileContent(config)), ContainerFilePath: rgwTLSFile, FileMode: 0o600}),
+		testcontainers.WithFiles(testcontainers.ContainerFile{Reader: bytes.NewReader(rgwTLSFileContent(config)), ContainerFilePath: gwbase.TLSFile, FileMode: 0o600}),
 	}
 }
 
@@ -125,7 +110,7 @@ func (l *tlsListener) reconcile(ctx context.Context) error {
 	if err != nil || exit < 0 || exit > 255 {
 		return errors.New("RGW TLS installation completion record is incomplete")
 	}
-	data, err := servicehook.Command(ctx, p.container, "cat", rgwTLSFile)
+	data, err := servicehook.Command(ctx, p.container, "cat", gwbase.TLSFile)
 	if err != nil {
 		return fmt.Errorf("read installed RGW TLS material: %w", err)
 	}
@@ -380,7 +365,7 @@ func replaceTLS(ctx context.Context, cluster *ceph.Container, ctr testcontainers
 // finished before readback establishes which material later starts expect.
 // No signal is sent to a command whose completion is unknown.
 func installTLSFile(ctx context.Context, ctr testcontainers.Container, listener *tlsListener, config *TLSConfig) error {
-	staged := rgwTLSFile + "." + uuid.NewString()
+	staged := gwbase.TLSFile + "." + uuid.NewString()
 	if err := ctr.CopyToContainer(ctx, rgwTLSFileContent(config), staged, 0o600); err != nil {
 		return fmt.Errorf("copy the RGW TLS certificate: %w", servicehook.ClassifyExec(ctx, err))
 	}
@@ -388,7 +373,7 @@ func installTLSFile(ctx context.Context, ctr testcontainers.Container, listener 
 	listener.mu.Lock()
 	listener.pending = pending
 	listener.mu.Unlock()
-	_, err := servicehook.Command(ctx, ctr, "sh", "-c", rgwTLSInstall, "rgw-tls-install", staged, rgwTLSFile, pending.receipt)
+	_, err := servicehook.Command(ctx, ctr, "sh", "-c", rgwTLSInstall, "rgw-tls-install", staged, gwbase.TLSFile, pending.receipt)
 	if err == nil {
 		listener.mu.Lock()
 		listener.config, listener.pending = config, nil
@@ -406,13 +391,13 @@ func installTLSFile(ctx context.Context, ctr testcontainers.Container, listener 
 //
 //purpose:handoff
 func (g *Gateway) S3SecureEndpoint(ctx context.Context) (string, error) {
-	if g == nil || g.Container == nil || g.tlsPort == 0 {
+	if g == nil || g.Container == nil || g.ports.TLS == 0 {
 		return "", servicehook.Invalid(errors.New("RGW native TLS listener is not configured"))
 	}
 	if g.publicAddress != "" && g.publicAddress != "127.0.0.1" {
-		return "https://" + net.JoinHostPort(g.publicAddress, strconv.Itoa(g.tlsPort)), nil
+		return "https://" + net.JoinHostPort(g.publicAddress, strconv.Itoa(g.ports.TLS)), nil
 	}
-	endpoint, err := g.PortEndpoint(ctx, strconv.Itoa(g.tlsPort)+"/tcp", "https")
+	endpoint, err := g.PortEndpoint(ctx, strconv.Itoa(g.ports.TLS)+"/tcp", "https")
 	return endpoint, faulthook.ClassifyDocker(ctx, err)
 }
 

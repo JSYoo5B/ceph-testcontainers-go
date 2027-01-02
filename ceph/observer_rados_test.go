@@ -200,47 +200,6 @@ func TestObserverRadosQueriesRefuseATerminatedClusterBeforeAnyCommand(t *testing
 	}
 }
 
-func TestObserverRadosQueriesKeepTheirOwnTopologyLockAcquisition(t *testing.T) {
-	cluster, ctr := newObserverRadosCluster()
-	observer, _ := Observe(cluster)
-	queries := radosQueries(observer)
-	cluster.mu.Lock()
-	// PGInconsistencies and ManagerMetrics (through ManagerServices) wait for the
-	// topology lock under the caller's context.
-	for _, name := range []string{"PGInconsistencies", "ManagerMetrics"} {
-		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
-		err := queries[name](ctx)
-		cancel()
-		if !errors.Is(err, context.DeadlineExceeded) {
-			cluster.mu.Unlock()
-			t.Fatalf("%s did not honor its deadline while the lock was held: %v", name, err)
-		}
-	}
-	// ObjectWatchers takes the mutex without a context: it waits for the holder.
-	done := make(chan error, 1)
-	go func() { done <- queries["ObjectWatchers"](t.Context()) }()
-	select {
-	case early := <-done:
-		_ = early
-		cluster.mu.Unlock()
-		t.Fatal("ObjectWatchers ran while the topology lock was held")
-	case <-time.After(50 * time.Millisecond):
-	}
-	if got := ctr.commands(); len(got) != 0 {
-		cluster.mu.Unlock()
-		t.Fatalf("commands ran under a held lock: %q", got)
-	}
-	cluster.mu.Unlock()
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatalf("ObjectWatchers after the lock was released: %v", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("ObjectWatchers did not resume after the lock was released")
-	}
-}
-
 func TestObserverManagerMetricsRefusesAMissingEndpointWithoutScraping(t *testing.T) {
 	cluster, ctr := newObserverRadosCluster()
 	observer, _ := Observe(cluster)

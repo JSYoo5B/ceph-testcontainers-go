@@ -136,17 +136,24 @@ func (o *NoInitialOSDOracle) AssertOnlyControl(t *testing.T, ctx context.Context
 func (o *NoInitialOSDOracle) AssertRemoved(t *testing.T, ctx context.Context) {
 	t.Helper()
 	info, err := o.Client.Info(ctx, mobycl.InfoOptions{})
-	if err != nil || info.Info.ID != o.Engine {
-		t.Fatal("cleanup engine changed", err)
+	if err != nil {
+		t.Fatalf("read the Docker engine after cleanup: %v", err)
+	}
+	if info.Info.ID != o.Engine {
+		t.Fatalf("the Docker engine after cleanup is %s, want %s", info.Info.ID, o.Engine)
 	}
 	for _, id := range o.Owned {
-		if _, err := o.Client.ContainerInspect(ctx, id, mobycl.ContainerInspectOptions{}); !errdefs.IsNotFound(err) {
-			t.Fatal("owned original container still present after cleanup", err)
+		if _, err := o.Client.ContainerInspect(ctx, id, mobycl.ContainerInspectOptions{}); err == nil {
+			t.Fatalf("the container %s is still present after cleanup", id)
+		} else if !errdefs.IsNotFound(err) {
+			t.Fatalf("look for the container %s after cleanup: %v", id, err)
 		}
 	}
 	for _, id := range o.Networks {
-		if _, err := o.Client.NetworkInspect(ctx, id, mobycl.NetworkInspectOptions{}); !errdefs.IsNotFound(err) {
-			t.Fatal("owned original network still present after cleanup", err)
+		if _, err := o.Client.NetworkInspect(ctx, id, mobycl.NetworkInspectOptions{}); err == nil {
+			t.Fatalf("the network %s is still present after cleanup", id)
+		} else if !errdefs.IsNotFound(err) {
+			t.Fatalf("look for the network %s after cleanup: %v", id, err)
 		}
 	}
 	t.Logf("NO_INITIAL_OSD_CLEANUP engine=%s owned_containers=%d owned_networks=%d remaining=0", o.Engine, len(o.Owned), len(o.Networks))

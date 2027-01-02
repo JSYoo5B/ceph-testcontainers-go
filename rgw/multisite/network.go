@@ -48,22 +48,22 @@ func (f *Fixture) InterruptZoneLink(ctx context.Context, zoneName string) (*faul
 // zoneName answer from zoneName's own port and stay unselected, so peerZone
 // keeps syncing from zoneName; the zones' local endpoints and other links
 // are untouched. It is fault.ApplyLinkProfile with the opt-in netem helper:
-// delay names the helper and shaping fields, and leaves Plane,
+// profile names the helper and shaping fields, and leaves Plane,
 // Peer, PeerPort and Peers empty, which the fixture fills in. The fixture
 // accepts only Direction Outbound; applying Inbound or BothDirections would
 // shape the peer endpoint instead of the named zone's outbound requests. The
 // fixture restores the lease when it terminates; restore it earlier to end the fault.
 //
 //purpose:condition
-func (f *Fixture) ApplyZoneLinkProfile(ctx context.Context, zoneName, peerZone string, delay fault.NetworkProfile) (*fault.NetworkProfileLease, error) {
+func (f *Fixture) ApplyZoneLinkProfile(ctx context.Context, zoneName, peerZone string, profile fault.NetworkProfile) (*fault.NetworkProfileLease, error) {
 	if f == nil {
 		return nil, servicehook.Invalid(errors.New("RGW multisite is unavailable"))
 	}
-	if delay.Direction != fault.Outbound {
+	if profile.Direction != fault.Outbound {
 		return nil, servicehook.Invalid(errors.New("RGW zone link profiles shape only the named zone's outbound traffic; Direction must be Outbound"))
 	}
-	if delay.Plane != "" || delay.Peer.IsValid() || delay.PeerPort != 0 || delay.Peers != nil {
-		return nil, servicehook.Invalid(errors.New("a zone link delay selects its own network and peer; leave Plane, Peer, PeerPort and Peers empty"))
+	if profile.Plane != "" || profile.Peer.IsValid() || profile.PeerPort != 0 || profile.Peers != nil {
+		return nil, servicehook.Invalid(errors.New("a zone link profile selects its own network and peer; leave Plane, Peer, PeerPort and Peers empty"))
 	}
 	if zoneName == peerZone {
 		return nil, servicehook.Invalid(fmt.Errorf("RGW zone %s has no link to itself", zoneName))
@@ -73,7 +73,7 @@ func (f *Fixture) ApplyZoneLinkProfile(ctx context.Context, zoneName, peerZone s
 	}
 	defer f.topologyMu.Unlock()
 	if f.closed || f.httpNetwork == nil {
-		return nil, servicehook.Invalid(errors.New("a zone link delay requires a live bridge RGW topology"))
+		return nil, servicehook.Invalid(errors.New("a zone link profile requires a live bridge RGW topology"))
 	}
 	var zone, peer *rgwZoneState
 	for _, state := range f.zoneStates() {
@@ -109,10 +109,10 @@ func (f *Fixture) ApplyZoneLinkProfile(ctx context.Context, zoneName, peerZone s
 	if !address.IsValid() {
 		return nil, fmt.Errorf("the gateway of RGW zone %s has no address on the multisite bridge %s", peerZone, f.httpNetwork.Name)
 	}
-	delay.Peers = []fault.NetworkPeer{{Addr: address, Port: uint16(port)}}
-	lease, err := fault.ApplyLinkProfile(ctx, zone.Gateway, f.httpNetwork.Name, delay)
+	profile.Peers = []fault.NetworkPeer{{Addr: address, Port: uint16(port)}}
+	lease, err := fault.ApplyLinkProfile(ctx, zone.Gateway, f.httpNetwork.Name, profile)
 	if lease != nil {
-		f.owned.AddCleanup("restore RGW zone link delay", lease.Restore)
+		f.owned.AddCleanup("restore RGW zone link profile", lease.Restore)
 	}
 	return lease, err
 }

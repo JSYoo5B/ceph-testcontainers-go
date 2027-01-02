@@ -256,7 +256,9 @@ func abruptDispatchDelay(t *testing.T, ctx context.Context, cluster *ceph.Contai
 		{Section: osd, Name: "osd_debug_inject_dispatch_delay_probability", Value: "1"},
 	} {
 		handle, err := override.SetConfig(ctx, cluster, setting)
-		handles = append(handles, handle)
+		if handle != nil {
+			handles = append(handles, handle)
+		}
 		if err != nil {
 			t.Fatal(err)
 		}

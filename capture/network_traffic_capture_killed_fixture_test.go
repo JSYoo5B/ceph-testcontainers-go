@@ -82,15 +82,15 @@ func TestCaptureTailClassification(t *testing.T) {
 // A cut verdict counts only at the record after the whole records the parser
 // counted, and only for a malformed verdict.
 func TestCaptureTailKindRefusesCutAtAnotherRecord(t *testing.T) {
-	cut := pcapfile.Report{Status: pcapfile.Malformed, Reason: "record 3 data cut off after 5 of 40 bytes", Packets: 2}
+	cut := pcapfile.Report{Status: pcapfile.Malformed, Cut: pcapfile.Cut{Kind: pcapfile.CutRecordData, Record: 3, Read: 5, Size: 40}, Packets: 2}
 	if kind := captureTailKindOf(500, cut); kind != captureTailRecordDataCut {
 		t.Fatalf("matching record: %s", kind)
 	}
 	for name, report := range map[string]pcapfile.Report{
-		"another record": {Status: pcapfile.Malformed, Reason: cut.Reason, Packets: 5},
-		"valid verdict":  {Status: pcapfile.Valid, Reason: cut.Reason, Packets: 2},
-		"unsupported":    {Status: pcapfile.Unsupported, Reason: cut.Reason, Packets: 2},
-		"limit":          {Status: pcapfile.LimitExceeded, Reason: cut.Reason, Packets: 2},
+		"another record": {Status: pcapfile.Malformed, Cut: cut.Cut, Packets: 5},
+		"valid verdict":  {Status: pcapfile.Valid, Cut: cut.Cut, Packets: 2},
+		"unsupported":    {Status: pcapfile.Unsupported, Cut: cut.Cut, Packets: 2},
+		"limit":          {Status: pcapfile.LimitExceeded, Cut: cut.Cut, Packets: 2},
 		"incomplete":     {Status: pcapfile.Valid, Packets: 2},
 	} {
 		if kind := captureTailKindOf(500, report); kind != captureTailOther {
@@ -117,7 +117,7 @@ func killedFixtureInput(final []byte) captureKillInput {
 	snapshot := final[:24+16+60]
 	return captureKillInput{
 		Report: killedFixtureReport(final), Retrieved: final, Snapshot: snapshot,
-		HelperRunningBeforeKill: true, HelperRunningAfterKill: false, HelperExitCode: 137,
+		HelperRunningBeforeKill: true, HelperExitCode: 137,
 		RequestsAtStop: 10, RequestsLater: 13, TargetUnchanged: true, Limits: killedFixtureLimits,
 	}
 }
@@ -181,7 +181,6 @@ func TestObserveCaptureKillNamesEveryBrokenInvariant(t *testing.T) {
 		want   string
 	}{
 		{"helper not running at the kill", func(in *captureKillInput) { in.HelperRunningBeforeKill = false }, "not running when the kill"},
-		{"helper still running", func(in *captureKillInput) { in.HelperRunningAfterKill = true }, "still ran after the kill"},
 		{"exit status zero", func(in *captureKillInput) { in.HelperExitCode = 0; in.Report.ExitCode = 0 }, "exit status 0"},
 		{"no traffic after the helper stopped", func(in *captureKillInput) { in.RequestsLater = in.RequestsAtStop }, "no request after the helper stopped"},
 		{"unavailable baseline", func(in *captureKillInput) { in.RequestsAtStop = -1 }, "counter was unavailable"},

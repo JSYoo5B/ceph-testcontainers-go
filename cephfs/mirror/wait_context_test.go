@@ -230,83 +230,77 @@ func TestMultiClusterWaitAdmittedReportReplacesOlderPartial(t *testing.T) {
 }
 
 func TestMultiClusterWaitLegacyRetainsNativeCauseAcrossContextOnlyAttempt(t *testing.T) {
-	for _, kind := range []string{"directory"} {
-		t.Run(kind, func(t *testing.T) {
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			native := errors.New("private-native-query-marker")
-			calls := 0
-			var err error
-			previous := DirectoryStatus{SourceFilesystemID: 1, DestinationFilesystemID: 2, PeerID: cephFSObserverDraftPeer, Directory: "/owned", State: "syncing"}
-			var status DirectoryStatus
-			status, err = waitCephFSObservedDirectory(ctx, time.Millisecond, func(context.Context) (DirectoryStatus, error) {
-				calls++
-				if calls == 1 {
-					return previous, cephFSObserveQuery("read directory", native)
-				}
-				cancel()
-				return DirectoryStatus{}, context.Canceled
-			}, func(s DirectoryStatus) bool { return s.Ready })
-			if status.SourceFilesystemID != previous.SourceFilesystemID || status.State != previous.State || status.Ready {
-				t.Fatalf("directory report changed: %+v", status)
-			}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	native := errors.New("private-native-query-marker")
+	calls := 0
+	var err error
+	previous := DirectoryStatus{SourceFilesystemID: 1, DestinationFilesystemID: 2, PeerID: cephFSObserverDraftPeer, Directory: "/owned", State: "syncing"}
+	var status DirectoryStatus
+	status, err = waitCephFSObservedDirectory(ctx, time.Millisecond, func(context.Context) (DirectoryStatus, error) {
+		calls++
+		if calls == 1 {
+			return previous, cephFSObserveQuery("read directory", native)
+		}
+		cancel()
+		return DirectoryStatus{}, context.Canceled
+	}, func(s DirectoryStatus) bool { return s.Ready })
+	if status.SourceFilesystemID != previous.SourceFilesystemID || status.State != previous.State || status.Ready {
+		t.Fatalf("directory report changed: %+v", status)
+	}
 
-			if calls != 2 || !errors.Is(err, context.Canceled) || !errors.Is(err, native) || strings.Contains(err.Error(), native.Error()) {
-				t.Fatalf("context-only attempt erased/exposed native cause: calls=%d err=%v", calls, err)
-			}
-		})
+	if calls != 2 || !errors.Is(err, context.Canceled) || !errors.Is(err, native) || strings.Contains(err.Error(), native.Error()) {
+		t.Fatalf("context-only attempt erased/exposed native cause: calls=%d err=%v", calls, err)
 	}
 }
 
 func TestMultiClusterWaitLegacyUsesLatestIndependentCause(t *testing.T) {
-	for _, kind := range []string{"directory"} {
-		for _, inner := range []bool{false, true} {
-			name := kind + "/mixed-native-context"
-			if inner {
-				name = kind + "/inner-deadline"
-			}
-			t.Run(name, func(t *testing.T) {
-				ctx, cancel := context.WithCancel(t.Context())
-				defer cancel()
-				first, latest := errors.New("old-native-marker"), errors.New("latest-native-marker")
-				calls := 0
-				observe := func() (bool, error) {
-					calls++
-					if calls == 1 {
-						return true, first
-					}
-					if inner && calls == 2 {
-						if ctx.Err() != nil {
-							t.Error("outer caller expired before inner attempt timeout")
-						}
-						return true, context.DeadlineExceeded
-					}
-					cancel()
-					if inner {
-						return false, context.Canceled
-					}
-					return true, errors.Join(latest, context.Canceled)
-				}
-				var err error
-				_, err = waitCephFSObservedDirectory(ctx, time.Millisecond, func(context.Context) (DirectoryStatus, error) {
-					present, cause := observe()
-					status := DirectoryStatus{}
-					if present {
-						status.SourceFilesystemID, status.DestinationFilesystemID, status.PeerID, status.Directory = 1, 2, "original", "/owned"
-					}
-					return status, cephFSObserveQuery("native directory query", cause)
-				}, func(s DirectoryStatus) bool { return s.Ready })
-
-				wantCalls := 2
-				want := latest
-				if inner {
-					wantCalls, want = 3, context.DeadlineExceeded
-				}
-				if calls != wantCalls || !errors.Is(err, context.Canceled) || !errors.Is(err, want) || errors.Is(err, first) || strings.Contains(err.Error(), "native-marker") {
-					t.Fatalf("inner/mixed error was mistaken for caller-only failure: calls=%d err=%v", calls, err)
-				}
-			})
+	for _, inner := range []bool{false, true} {
+		name := "mixed-native-context"
+		if inner {
+			name = "inner-deadline"
 		}
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			first, latest := errors.New("old-native-marker"), errors.New("latest-native-marker")
+			calls := 0
+			observe := func() (bool, error) {
+				calls++
+				if calls == 1 {
+					return true, first
+				}
+				if inner && calls == 2 {
+					if ctx.Err() != nil {
+						t.Error("outer caller expired before inner attempt timeout")
+					}
+					return true, context.DeadlineExceeded
+				}
+				cancel()
+				if inner {
+					return false, context.Canceled
+				}
+				return true, errors.Join(latest, context.Canceled)
+			}
+			var err error
+			_, err = waitCephFSObservedDirectory(ctx, time.Millisecond, func(context.Context) (DirectoryStatus, error) {
+				present, cause := observe()
+				status := DirectoryStatus{}
+				if present {
+					status.SourceFilesystemID, status.DestinationFilesystemID, status.PeerID, status.Directory = 1, 2, "original", "/owned"
+				}
+				return status, cephFSObserveQuery("native directory query", cause)
+			}, func(s DirectoryStatus) bool { return s.Ready })
+
+			wantCalls := 2
+			want := latest
+			if inner {
+				wantCalls, want = 3, context.DeadlineExceeded
+			}
+			if calls != wantCalls || !errors.Is(err, context.Canceled) || !errors.Is(err, want) || errors.Is(err, first) || strings.Contains(err.Error(), "native-marker") {
+				t.Fatalf("inner/mixed error was mistaken for caller-only failure: calls=%d err=%v", calls, err)
+			}
+		})
 	}
 }
 

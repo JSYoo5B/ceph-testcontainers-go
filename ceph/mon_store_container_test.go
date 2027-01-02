@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/internal/monstore"
@@ -182,7 +183,7 @@ func TestMonitorGenerationTellsAFailureBeforeTheCreateRequest(t *testing.T) {
 func TestReplaceMonitorRefusesBeforeTouchingAnything(t *testing.T) {
 	c := &Container{}
 	mon := &MonitorContainer{DaemonName: "b", owner: c}
-	if _, err := mon.Replace(t.Context()); !errors.Is(err, ErrInvalidRequest) {
+	if _, err := mon.Replace(t.Context()); !errors.Is(err, ErrInvalidRequest) || !strings.Contains(err.Error(), "needs MonitorStorage.WithVolume") {
 		t.Fatalf("without MON volume storage: %v", err)
 	}
 	c.settings.monitorVolume = true
@@ -202,6 +203,53 @@ func TestReplaceMonitorRefusesBeforeTouchingAnything(t *testing.T) {
 	}
 	if _, err := (*MonitorContainer)(nil).Replace(t.Context()); !errors.Is(err, ErrInvalidRequest) {
 		t.Fatalf("nil handle: %v", err)
+	}
+}
+
+// A refused replacement leaves the running MON alone: nothing but the quorum
+// query reaches the cluster, and the MON keeps its container and its store.
+func TestRefusedMonitorReplacementKeepsTheMonitor(t *testing.T) {
+	for name, tc := range map[string]struct {
+		members []string
+		volume  bool
+		refusal string
+		calls   []string
+	}{
+		"only monitor":      {[]string{"a"}, true, "replacing monitor a would leave 0 of 1 monitors in quorum; add a monitor first", []string{"quorum_status --format json"}},
+		"no monitor volume": {[]string{"a", "b", "c"}, false, "MonitorContainer.Replace needs MonitorStorage.WithVolume", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			control := &monitorLifecycleControl{members: tc.members, quorum: tc.members}
+			cluster := monitorLifecycleFixture(control)
+			cluster.settings.monitorVolume = tc.volume
+			// An unexpected stop or removal is counted, a start is refused.
+			daemon := &monitorLifecycleDaemon{}
+			mon := &MonitorContainer{Container: daemon, DaemonName: "a", owner: cluster}
+			cluster.members.roster.addMonitor("a", mon)
+			cluster.daemonRunner = func(context.Context, string, ...testcontainers.ContainerCustomizer) (testcontainers.Container, error) {
+				t.Error("a refused replacement created a container")
+				return nil, errors.New("unexpected create")
+			}
+			store, err := cluster.monStores.Begin("a")
+			if err != nil {
+				t.Fatal(err)
+			}
+			attachment := monstore.Attachment{ID: daemon.GetContainerID()}
+			store.Phase, store.Attachment = monstore.Bound, &attachment
+			next, err := mon.Replace(t.Context())
+			if next != nil || !errors.Is(err, ErrInvalidRequest) || !strings.Contains(err.Error(), tc.refusal) {
+				t.Fatalf("replacement: %v, %v", next, err)
+			}
+			if !slices.Equal(control.calls, tc.calls) {
+				t.Errorf("commands %q, want %q", control.calls, tc.calls)
+			}
+			if daemon.kills != 0 || daemon.terminations != 0 || daemon.starts != 0 {
+				t.Errorf("the MON was touched: %+v", daemon)
+			}
+			if cluster.members.roster.monitor("a") != mon || store.Attachment != &attachment || attachment.RemoveRequested || store.Phase != monstore.Bound {
+				t.Errorf("the handle or the store changed: %+v", store)
+			}
+		})
 	}
 }
 

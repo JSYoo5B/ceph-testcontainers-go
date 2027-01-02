@@ -98,7 +98,9 @@ func testGenerationRestart(t *testing.T, host bool) {
 	// Keep the OSD registered during the restart so verification can isolate
 	// the evidence gap caused by the container generation change.
 	nodown, err := override.SetOSDFlag(ctx, cluster, ceph.OSDFlagNoDown, true)
-	finalization.Cleanup("restore nodown", nodown.Restore)
+	if nodown != nil {
+		finalization.Cleanup("restore nodown", nodown.Restore)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

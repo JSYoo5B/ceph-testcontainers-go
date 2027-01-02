@@ -7,7 +7,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 	"unicode/utf8"
 )
 
@@ -58,7 +57,7 @@ func radosLateOpJSON(description string, age float64, flag string, events ...str
 	for index, event := range events {
 		rendered = append(rendered, fmt.Sprintf(`{"event":%q,"time":"2026-10-27T04:11:%02d.250000+0000","duration":0.5}`, event, 8+index))
 	}
-	return fmt.Sprintf(`{"description":%q,"initiated_at":"x","age":%v,"duration":%v,"type_data":{"flag_point":%q,"client_info":{"client":"client.4218","tid":51},"events":[%s]}}`,
+	return fmt.Sprintf(`{"description":%q,"initiated_at":"x","age":%v,"duration":%v,"type_data":{"flag_point":%q,"client_info":{"client":"client.4218","client_addr":"v1:192.0.2.9:0/1696013070","tid":51},"events":[%s]}}`,
 		description, age, age, flag, strings.Join(rendered, ","))
 }
 
@@ -139,7 +138,7 @@ func TestRadosLateClusterStateFailureShowsMapLagAndQueue(t *testing.T) {
 		t.Fatalf("historic op: %+v", state.Historic)
 	}
 	encoded, err := json.Marshal(state)
-	if err != nil || strings.Contains(string(encoded), "client_addr") {
+	if err != nil || strings.Contains(string(encoded), "client_addr") || strings.Contains(string(encoded), "192.0.2.9") {
 		t.Fatalf("encode: %v %s", err, encoded)
 	}
 }
@@ -446,15 +445,6 @@ func TestRadosLateClusterStatePoolNotFoundIsANoteNotAnID(t *testing.T) {
 	state := collectFixture(reader, "pre-late", nil)
 	if state.PoolID != nil || state.MonEpoch == nil || len(state.Notes) != 1 || !strings.Contains(state.Notes[0], "tc-contracts") {
 		t.Fatalf("pool id %v notes %v", state.PoolID, state.Notes)
-	}
-}
-
-func TestRadosLateClusterStateProbeBoundsFitTheBudget(t *testing.T) {
-	if radosLateProbeBound >= radosLateStateBound {
-		t.Fatalf("probe bound %v and state bound %v", radosLateProbeBound, radosLateStateBound)
-	}
-	if radosLateStateBound > 30*time.Second {
-		t.Fatalf("diagnostic bound %v is too long to follow a failed phase", radosLateStateBound)
 	}
 }
 

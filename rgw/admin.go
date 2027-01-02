@@ -279,7 +279,7 @@ func (g *Gateway) CreateUser(ctx context.Context, config UserConfig) (*User, err
 		return nil, err
 	}
 	core := g.base()
-	admission, err := gwbase.AdmitCreation(ctx, core)
+	admission, err := gwbase.AdmitGateway(ctx, core)
 	if err != nil {
 		return nil, err
 	}

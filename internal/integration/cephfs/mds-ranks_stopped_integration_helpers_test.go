@@ -301,24 +301,19 @@ func stoppedMDSGrace(t *testing.T, parent context.Context, o *harness.NoInitialO
 	t.Helper()
 	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
-	before, err := o.Client.Info(ctx, mobycl.InfoOptions{})
-	if err != nil || before.Info.ID != o.Engine {
-		t.Fatal("original MON engine unavailable")
-	}
+	requireOriginalEngine(t, ctx, o, "before the beacon grace check")
 	cid := cluster.GetContainerID()
-	raw, err := o.Client.ContainerInspect(ctx, cid, mobycl.ContainerInspectOptions{})
-	if err != nil || len(cid) != 64 || raw.Container.ID != cid || raw.Container.Config == nil || raw.Container.State == nil || !raw.Container.State.Running || !slices.Contains(raw.Container.Config.Env, "CEPH_ARGS=--mds-beacon-grace=3600") {
-		t.Fatal("original MON startup grace environment unavailable")
+	raw := inspectOriginal(t, ctx, o, "the MON", cid)
+	args := slices.DeleteFunc(slices.Clone(raw.Config.Env), func(entry string) bool { return !strings.HasPrefix(entry, "CEPH_ARGS=") })
+	if !raw.State.Running || !slices.Contains(args, "CEPH_ARGS=--mds-beacon-grace=3600") {
+		t.Fatalf("the MON runs=%t with %q, want it running with a beacon grace of 3600 seconds", raw.State.Running, args)
 	}
 	data := harness.TopologyExecOutput(t, ctx, clusteraccess.ControlContainer(t, cluster), "ceph", "--connect-timeout", "5", "config", "show", "mon.a", "mds_beacon_grace")
 	value, err := strconv.ParseFloat(strings.TrimSpace(string(data)), 64)
 	if err != nil || value != 3600 {
-		t.Fatalf("MON effective beacon grace not positively 3600; fixture configuration failed: %q", data)
+		t.Fatalf("the MON uses the beacon grace %q (%v), want 3600", data, err)
 	}
-	after, err := o.Client.Info(ctx, mobycl.InfoOptions{})
-	if err != nil || after.Info.ID != o.Engine {
-		t.Fatal("original MON engine changed")
-	}
+	requireOriginalEngine(t, ctx, o, "after the beacon grace check")
 	t.Logf("STOPPED_MDS_GRACE mon_cid=%s engine=%s seconds=3600", cid, o.Engine)
 }
 
@@ -327,37 +322,31 @@ func stoppedMDSExited(t *testing.T, parent context.Context, o *harness.NoInitial
 	ctx, cancel := context.WithTimeout(parent, 20*time.Second)
 	defer cancel()
 	for {
-		before, err := o.Client.Info(ctx, mobycl.InfoOptions{})
-		if err != nil || before.Info.ID != o.Engine {
-			t.Fatal("original stopped-CID engine unavailable")
-		}
+		requireOriginalEngine(t, ctx, o, "before the stopped MDS check")
 		cid := mds.GetContainerID()
-		raw, err := o.Client.ContainerInspect(ctx, cid, mobycl.ContainerInspectOptions{})
-		if err != nil || len(cid) != 64 || raw.Container.ID != cid || raw.Container.State == nil || raw.Container.Config == nil {
-			t.Fatal("original stopped CID not positively inspectable")
-		}
-		s := raw.Container.State
+		raw := inspectOriginal(t, ctx, o, "the killed MDS", cid)
+		s := raw.State
 		if s.Running {
 			select {
 			case <-ctx.Done():
-				t.Fatal("killed original CID remained running", ctx.Err())
+				t.Fatalf("the killed MDS %s still runs: %v", cid, ctx.Err())
 			case <-time.After(100 * time.Millisecond):
 				continue
 			}
 		}
 		finish, err := time.Parse(time.RFC3339Nano, s.FinishedAt)
 		begin, beginErr := time.Parse(time.RFC3339Nano, s.StartedAt)
-		if err != nil || beginErr != nil || finish.IsZero() || !finish.After(begin) || s.StartedAt != original.startedAt || s.Status != "exited" || s.Paused || s.Restarting || s.Dead || s.Pid != 0 || s.Error != "" || s.ExitCode != 137 || !slices.Equal(raw.Container.Config.Entrypoint, []string{"/bin/sh", "/tc/mds.sh"}) || !slices.Contains(raw.Container.Config.Env, "CEPH_MDS_ID="+mds.DaemonName) || !slices.Contains(raw.Container.Config.Env, "CEPH_FILESYSTEM="+mds.FilesystemName) {
-			t.Fatal("original killed CID has incoherent stopped task/configuration")
+		if err != nil || beginErr != nil || finish.IsZero() || !finish.After(begin) || s.StartedAt != original.startedAt || s.Status != "exited" || s.Paused || s.Restarting || s.Dead || s.Pid != 0 || s.Error != "" || s.ExitCode != 137 || !slices.Equal(raw.Config.Entrypoint, []string{"/bin/sh", "/tc/mds.sh"}) || !slices.Contains(raw.Config.Env, "CEPH_MDS_ID="+mds.DaemonName) || !slices.Contains(raw.Config.Env, "CEPH_FILESYSTEM="+mds.FilesystemName) {
+			t.Fatalf("the killed MDS %s is not the exited task started at %s (start time error %v, finish time error %v): %+v, entrypoint %q", cid, original.startedAt, beginErr, err, *s, raw.Config.Entrypoint)
 		}
 		actual, err := mds.State(ctx)
-		if err != nil || actual == nil || actual.StartedAt != s.StartedAt || actual.FinishedAt != s.FinishedAt || actual.Running || actual.Status != s.Status || actual.Pid != s.Pid || actual.ExitCode != s.ExitCode {
-			t.Fatal("returned stopped handle differs from exact original raw CID")
+		if err != nil || actual == nil {
+			t.Fatalf("State of the killed MDS %s: %+v, %v", mds.DaemonName, actual, err)
 		}
-		after, err := o.Client.Info(ctx, mobycl.InfoOptions{})
-		if err != nil || after.Info.ID != o.Engine {
-			t.Fatal("original stopped-CID engine changed")
+		if actual.StartedAt != s.StartedAt || actual.FinishedAt != s.FinishedAt || actual.Running || actual.Status != s.Status || actual.Pid != s.Pid || actual.ExitCode != s.ExitCode {
+			t.Fatalf("State of the killed MDS %s is %+v, the inspection shows %+v", mds.DaemonName, *actual, *s)
 		}
+		requireOriginalEngine(t, ctx, o, "after the stopped MDS check")
 		t.Logf("STOPPED_MDS_EXITED engine=%s cid=%s name=%s started_at=%s finished_at=%s exit_code=%d", o.Engine, cid, mds.DaemonName, s.StartedAt, s.FinishedAt, s.ExitCode)
 		return
 	}
@@ -367,17 +356,13 @@ func stoppedMDSRemoved(t *testing.T, parent context.Context, o *harness.NoInitia
 	t.Helper()
 	ctx, cancel := context.WithTimeout(parent, 20*time.Second)
 	defer cancel()
-	before, err := o.Client.Info(ctx, mobycl.InfoOptions{})
-	if err != nil || before.Info.ID != o.Engine {
-		t.Fatal("original retirement engine unavailable")
+	requireOriginalEngine(t, ctx, o, "before the removal check")
+	if _, err := o.Client.ContainerInspect(ctx, cid, mobycl.ContainerInspectOptions{}); err == nil {
+		t.Fatalf("the retired MDS %s is still present", cid)
+	} else if !errdefs.IsNotFound(err) {
+		t.Fatalf("look for the retired MDS %s: %v", cid, err)
 	}
-	if _, err := o.Client.ContainerInspect(ctx, cid, mobycl.ContainerInspectOptions{}); !errdefs.IsNotFound(err) {
-		t.Fatal("exact original CID remains present or removal is uncertain", err)
-	}
-	after, err := o.Client.Info(ctx, mobycl.InfoOptions{})
-	if err != nil || after.Info.ID != o.Engine {
-		t.Fatal("original retirement engine changed")
-	}
+	requireOriginalEngine(t, ctx, o, "after the removal check")
 	t.Logf("STOPPED_MDS_REMOVED engine=%s cid=%s absent=true", o.Engine, cid)
 }
 
@@ -397,7 +382,7 @@ func stoppedMDSMap(t *testing.T, parent context.Context, cluster *ceph.Container
 	defer cancel()
 	data, err := cluster.Ceph(ctx, "fs", "dump", "--format", "json")
 	if err != nil {
-		t.Fatal("strict original FSMap unavailable", ctx.Err())
+		t.Fatalf("ceph fs dump: %v", err)
 	}
 	var native struct {
 		Standbys    *[]coldMDSInfo `json:"standbys"`

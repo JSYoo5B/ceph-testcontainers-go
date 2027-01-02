@@ -76,7 +76,6 @@ print(json.dumps({"intact": intact}))`
 // with every write acknowledged, the OSD up and every omap value read back.
 func TestBlueFSDBCapacity(t *testing.T) {
 	testgate.Docker(t)
-	const db, wal = dbDeviceSize, walDeviceSize
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Minute)
 	defer cancel()
 	image, opts := harness.IntegrationImages(t)
@@ -99,10 +98,10 @@ func TestBlueFSDBCapacity(t *testing.T) {
 	// links those names to the configured paths.
 	for _, s := range []ceph.ConfigSetting{
 		{Section: "osd", Name: "bluestore_block_db_path", Value: "/var/lib/ceph/osd/ceph-$id/db.file"},
-		{Section: "osd", Name: "bluestore_block_db_size", Value: strconv.FormatInt(db, 10)},
+		{Section: "osd", Name: "bluestore_block_db_size", Value: strconv.FormatInt(dbDeviceSize, 10)},
 		{Section: "osd", Name: "bluestore_block_db_create", Value: "true"},
 		{Section: "osd", Name: "bluestore_block_wal_path", Value: "/var/lib/ceph/osd/ceph-$id/wal.file"},
-		{Section: "osd", Name: "bluestore_block_wal_size", Value: strconv.FormatInt(wal, 10)},
+		{Section: "osd", Name: "bluestore_block_wal_size", Value: strconv.FormatInt(walDeviceSize, 10)},
 		{Section: "osd", Name: "bluestore_block_wal_create", Value: "true"},
 		{Section: "osd", Name: "bluestore_volume_selection_policy", Value: "fit_to_fast"},
 	} {
@@ -146,7 +145,7 @@ print(json.dumps([f.st_size for f in files]))`, strconv.Itoa(osd.ID))
 		if err := json.Unmarshal([]byte(out), &sizes); err != nil || len(sizes) != 3 || sizes[0] != 512<<20 {
 			t.Fatalf("block layout %v: %v", sizes, err)
 		}
-		expectedDB, expectedWAL, err = dbPerfTotals(version, sizes[1], sizes[2], db, wal)
+		expectedDB, expectedWAL, err = dbPerfTotals(version, sizes[1], sizes[2], dbDeviceSize, walDeviceSize)
 		if err != nil {
 			t.Fatal(err)
 		}

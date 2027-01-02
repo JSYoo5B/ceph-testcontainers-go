@@ -61,8 +61,7 @@ func TestInjectObjectDataErrorValidatesTargetBeforeNativeCommands(t *testing.T) 
 		"object NUL": func(c *ceph.Container) error {
 			return InjectObjectDataError(t.Context(), c, "fixture", "vic\x00tim", 0)
 		},
-		"object slash": func(c *ceph.Container) error { return InjectObjectDataError(t.Context(), c, "fixture", "ns/victim", 0) },
-		"unowned OSD":  func(c *ceph.Container) error { return InjectObjectDataError(t.Context(), c, "fixture", "victim", 9) },
+		"unowned OSD": func(c *ceph.Container) error { return InjectObjectDataError(t.Context(), c, "fixture", "victim", 9) },
 	} {
 		ctr := injectFixture()
 		if err := call(injectCluster(ctr, testhelper.TestConfig{})); !errors.Is(err, ceph.ErrInvalidRequest) || len(ctr.Calls) != 0 {
@@ -83,6 +82,17 @@ func TestInjectObjectDataErrorValidatesTargetBeforeNativeCommands(t *testing.T) 
 	ctr.Output[mapCommand] = strings.Replace(ctr.Output[mapCommand], `"pool_id":7`, `"pool_id":8`, 1)
 	if err := InjectObjectDataError(t.Context(), injectCluster(ctr, testhelper.TestConfig{}), "fixture", "victim", 0); err == nil || len(tellCommands(ctr)) != 0 {
 		t.Fatal("mapping of another pool was accepted")
+	}
+}
+
+func TestInjectObjectDataErrorRefusesSlashNamesBeforeAnyNativeCommand(t *testing.T) {
+	for _, name := range []string{"ns/victim", "/victim", "dir/sub/victim", "victim/", "ns/", "/", "//", "a//b", "a/b/"} {
+		ctr := injectFixture()
+		ctr.Output["osd map fixture "+name+" --format json"] = ctr.Output[mapCommand]
+		err := InjectObjectDataError(t.Context(), injectCluster(ctr, testhelper.TestConfig{}), "fixture", name, 0)
+		if !errors.Is(err, ceph.ErrInvalidRequest) || len(ctr.Calls) != 0 {
+			t.Errorf("%q: slash name reached the native CLI: %v %v", name, err, ctr.Calls)
+		}
 	}
 }
 

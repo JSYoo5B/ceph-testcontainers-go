@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,6 +21,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusteraccess"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/google/uuid"
+	"github.com/moby/moby/api/types/container"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
@@ -329,7 +331,7 @@ func coldMDSMap(t *testing.T, parent context.Context, cluster *ceph.Container, n
 	defer cancel()
 	data, err := cluster.Ceph(ctx, "fs", "dump", "--format", "json")
 	if err != nil {
-		t.Fatal("native FSMap read unavailable", ctx.Err())
+		t.Fatalf("ceph fs dump: %v", err)
 	}
 	var native struct {
 		Standbys    *[]coldMDSInfo `json:"standbys"`
@@ -440,35 +442,54 @@ type coldMDSTask struct {
 	pid       int
 }
 
+// requireOriginalEngine fails unless the Docker engine of o still answers.
+func requireOriginalEngine(t *testing.T, ctx context.Context, o *harness.NoInitialOSDOracle, when string) {
+	t.Helper()
+	info, err := o.Client.Info(ctx, mobycl.InfoOptions{})
+	if err != nil {
+		t.Fatalf("read the Docker engine %s: %v", when, err)
+	}
+	if info.Info.ID != o.Engine {
+		t.Fatalf("the Docker engine %s is %s, want %s", when, info.Info.ID, o.Engine)
+	}
+}
+
+// inspectOriginal inspects the container with the full ID cid, which has a
+// configuration and a state.
+func inspectOriginal(t *testing.T, ctx context.Context, o *harness.NoInitialOSDOracle, what, cid string) container.InspectResponse {
+	t.Helper()
+	if len(cid) != 64 || strings.Trim(cid, "0123456789abcdef") != "" {
+		t.Fatalf("%s has the container ID %q, want 64 hexadecimal digits", what, cid)
+	}
+	raw, err := o.Client.ContainerInspect(ctx, cid, mobycl.ContainerInspectOptions{})
+	if err != nil {
+		t.Fatalf("inspect %s %s: %v", what, cid, err)
+	}
+	if raw.Container.ID != cid || raw.Container.Config == nil || raw.Container.State == nil {
+		t.Fatalf("the inspection of %s %s is of %q, with configuration %t and state %t", what, cid, raw.Container.ID, raw.Container.Config != nil, raw.Container.State != nil)
+	}
+	return raw.Container
+}
+
 func coldMDSProcess(t *testing.T, parent context.Context, o *harness.NoInitialOSDOracle, mds *cephfs.MDS) coldMDSTask {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
-	before, err := o.Client.Info(ctx, mobycl.InfoOptions{})
-	if err != nil || before.Info.ID != o.Engine {
-		t.Fatal("original raw engine unavailable")
-	}
-	cid := mds.GetContainerID()
-	if len(cid) != 64 || strings.Trim(cid, "0123456789abcdef") != "" {
-		t.Fatal("original MDS full CID unavailable")
-	}
-	raw, err := o.Client.ContainerInspect(ctx, cid, mobycl.ContainerInspectOptions{})
-	if err != nil || raw.Container.ID != cid || raw.Container.Config == nil || raw.Container.State == nil {
-		t.Fatal("original MDS exact raw inspection unavailable")
-	}
-	s := raw.Container.State
+	requireOriginalEngine(t, ctx, o, "before the process check")
+	raw := inspectOriginal(t, ctx, o, "the MDS "+mds.DaemonName, mds.GetContainerID())
+	s := raw.State
 	start, err := time.Parse(time.RFC3339Nano, s.StartedAt)
-	if err != nil || start.IsZero() || !s.Running || s.Paused || s.Restarting || s.Dead || s.Status != "running" || s.Pid <= 0 || s.Error != "" || !slices.Equal(raw.Container.Config.Entrypoint, []string{"/bin/sh", "/tc/mds.sh"}) || !slices.Contains(raw.Container.Config.Env, "CEPH_MDS_ID="+mds.DaemonName) || !slices.Contains(raw.Container.Config.Env, "CEPH_FILESYSTEM="+mds.FilesystemName) {
-		t.Fatal("original MDS task/configuration incoherent")
+	if err != nil || start.IsZero() || !s.Running || s.Paused || s.Restarting || s.Dead || s.Status != "running" || s.Pid <= 0 || s.Error != "" || !slices.Equal(raw.Config.Entrypoint, []string{"/bin/sh", "/tc/mds.sh"}) || !slices.Contains(raw.Config.Env, "CEPH_MDS_ID="+mds.DaemonName) || !slices.Contains(raw.Config.Env, "CEPH_FILESYSTEM="+mds.FilesystemName) {
+		t.Fatalf("the MDS %s does not run as it was started (start time error %v): state %+v, entrypoint %q", mds.DaemonName, err, *s, raw.Config.Entrypoint)
 	}
 	actual, err := mds.State(ctx)
-	if err != nil || actual == nil || actual.StartedAt != s.StartedAt || actual.Pid != s.Pid || !actual.Running {
-		t.Fatal("original returned MDS handle differs from raw process")
+	if err != nil || actual == nil {
+		t.Fatalf("State of the MDS %s: %+v, %v", mds.DaemonName, actual, err)
 	}
-	after, err := o.Client.Info(ctx, mobycl.InfoOptions{})
-	if err != nil || after.Info.ID != o.Engine {
-		t.Fatal("original engine changed during process proof")
+	if actual.StartedAt != s.StartedAt || actual.Pid != s.Pid || !actual.Running {
+		t.Fatalf("State of the MDS %s is %+v, the inspection shows %+v", mds.DaemonName, *actual, *s)
 	}
+	requireOriginalEngine(t, ctx, o, "after the process check")
 	return coldMDSTask{s.StartedAt, s.Pid}
 }
 
@@ -476,14 +497,14 @@ func coldMDSResources(t *testing.T, parent context.Context, o *harness.NoInitial
 	t.Helper()
 	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
-	before, err := o.Client.Info(ctx, mobycl.InfoOptions{})
-	if err != nil || before.Info.ID != o.Engine {
-		t.Fatal("original raw resource engine unavailable")
-	}
+	requireOriginalEngine(t, ctx, o, "before the resource check")
 	expected := map[string]string{}
 	add := func(c testcontainers.Container, role string) {
-		if c == nil || len(c.GetContainerID()) != 64 || expected[c.GetContainerID()] != "" {
-			t.Fatal("missing/shared exact returned container")
+		if c == nil {
+			t.Fatalf("the fixture returned no %s container", role)
+		}
+		if id := c.GetContainerID(); len(id) != 64 || expected[id] != "" {
+			t.Fatalf("the %s container %q has no full ID or is also the %q container", role, id, expected[id])
 		}
 		expected[c.GetContainerID()] = role
 	}
@@ -500,44 +521,37 @@ func coldMDSResources(t *testing.T, parent context.Context, o *harness.NoInitial
 		}
 	}
 	add(client, "client")
-	mon, err := o.Client.ContainerInspect(ctx, cluster.GetContainerID(), mobycl.ContainerInspectOptions{})
-	if err != nil || mon.Container.ID != cluster.GetContainerID() || mon.Container.Config == nil {
-		t.Fatal("original MON/session raw inspection unavailable")
-	}
-	session := mon.Container.Config.Labels["org.testcontainers.sessionId"]
+	session := inspectOriginal(t, ctx, o, "the MON", cluster.GetContainerID()).Config.Labels["org.testcontainers.sessionId"]
 	if session == "" {
-		t.Fatal("original session absent")
+		t.Fatal("the MON container has no session label")
 	}
 	listed, err := o.Client.ContainerList(ctx, mobycl.ContainerListOptions{All: true})
 	if err != nil {
-		t.Fatal("raw complete resource inventory unavailable")
+		t.Fatalf("list the containers: %v", err)
 	}
 	seen, auxiliary := map[string]bool{}, 0
 	for _, item := range listed.Items {
 		if o.Before[item.ID] {
 			continue
 		}
-		raw, err := o.Client.ContainerInspect(ctx, item.ID, mobycl.ContainerInspectOptions{})
-		if err != nil || len(item.ID) != 64 || raw.Container.ID != item.ID || raw.Container.Config == nil || raw.Container.State == nil {
-			t.Fatal("fresh exact resource CID unavailable")
-		}
-		config, state := raw.Container.Config, raw.Container.State
+		raw := inspectOriginal(t, ctx, o, "the new container", item.ID)
+		config, state := raw.Config, raw.State
 		if state.Status != "running" || !state.Running || state.Paused || state.Restarting || state.Dead || state.Pid <= 0 || state.Error != "" || config.Labels["org.testcontainers.sessionId"] != session {
-			t.Fatal("unexpected raw resource task/session")
+			t.Fatalf("the new container %s of session %q is not a plain running container of session %q: %+v", item.ID, config.Labels["org.testcontainers.sessionId"], session, *state)
 		}
 		role, owned := expected[item.ID]
 		if !owned {
 			if config.Labels["org.testcontainers.reaper"] != "true" || config.Labels["org.testcontainers.ryuk"] != "true" {
-				t.Fatal("unexpected new process outside exact returned owned set")
+				t.Fatalf("the new container %s of image %s is neither returned by the fixture nor the session reaper", item.ID, config.Image)
 			}
 			auxiliary++
 			if auxiliary > 1 {
-				t.Fatal("multiple session reapers")
+				t.Fatalf("%s is another session reaper", item.ID)
 			}
 			continue
 		}
 		if err := harness.CheckRoleCommand(role, config); err != nil {
-			t.Fatal("owned container changed: ", err)
+			t.Fatalf("the %s container %s changed: %v", role, item.ID, err)
 		}
 		seen[item.ID] = true
 		if !slices.Contains(o.Owned, item.ID) {
@@ -545,19 +559,16 @@ func coldMDSResources(t *testing.T, parent context.Context, o *harness.NoInitial
 		}
 	}
 	if len(seen) != len(expected) {
-		t.Fatal("raw inventory lost exact original returned resources")
+		t.Fatalf("listed %v of the returned containers %v", slices.Collect(maps.Keys(seen)), expected)
 	}
 	if len(o.Networks) == 0 && !harness.StaticFacts(cluster).UsesHostNetwork {
 		n, err := o.Client.NetworkInspect(ctx, harness.StaticFacts(cluster).NetworkName, mobycl.NetworkInspectOptions{})
 		if err != nil || n.Network.ID == "" {
-			t.Fatal("original bridge unavailable")
+			t.Fatalf("inspect the network %s: ID %q, %v", harness.StaticFacts(cluster).NetworkName, n.Network.ID, err)
 		}
 		o.Networks = append(o.Networks, n.Network.ID)
 	}
-	after, err := o.Client.Info(ctx, mobycl.InfoOptions{})
-	if err != nil || after.Info.ID != o.Engine {
-		t.Fatal("raw resource engine changed")
-	}
+	requireOriginalEngine(t, ctx, o, "after the resource check")
 	t.Logf("NO_INITIAL_MDS_RESOURCES phase=%s engine=%s owned=%d auxiliary=%d", phase, o.Engine, len(expected), auxiliary)
 }
 
@@ -618,7 +629,7 @@ func coldMDSHealth(t *testing.T, parent context.Context, cluster *ceph.Container
 			Mutes *[]json.RawMessage `json:"mutes"`
 		}
 		if json.Unmarshal(data, &health) != nil || health.Status == nil || health.Checks == nil || health.Mutes == nil || len(*health.Mutes) != 0 || !slices.Contains([]string{"HEALTH_OK", "HEALTH_WARN", "HEALTH_ERR"}, *health.Status) {
-			t.Fatal("strict unmuted native health unavailable")
+			t.Fatalf("ceph health detail is incomplete, unknown or muted: %s", data)
 		}
 		t.Logf("NO_INITIAL_MDS_HEALTH phase=%s detail=%s", phase, data)
 		maxSeverity := "HEALTH_OK"

@@ -108,7 +108,6 @@ func collectRadosLateEpochTimeline(overall context.Context, reader radosLateRead
 			return
 		}
 		var scratch radosLateClusterState
-		scratch.Probes = nil
 		want := epoch
 		radosLateRun(overall, state, "osd_dump_e"+strconv.Itoa(epoch), func(ctx context.Context) ([]byte, error) {
 			return reader.Ceph(ctx, "osd", "dump", strconv.Itoa(want), "--format", "json")

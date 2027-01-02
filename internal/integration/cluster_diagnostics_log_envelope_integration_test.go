@@ -39,7 +39,7 @@ func TestPostTestVerificationLogEnvelope(t *testing.T) {
 		var registerErr error
 		finalization, registerErr = finalize.TerminateOnCleanup(recorder, cluster, finalize.Config{Archive: true, ArchiveDirectory: t.TempDir(), Scenario: "post-test-log-envelope"})
 		if registerErr != nil {
-			_ = cluster.Terminate(context.WithoutCancel(ctx))
+			harness.TerminateOnCleanup(t, "the cluster", cluster)
 			t.Fatal(registerErr)
 		}
 		t.Cleanup(recorder.finalize)
@@ -71,11 +71,7 @@ func TestPostTestVerificationLogEnvelope(t *testing.T) {
 	t.Logf("quote command accepted: %s", harness.ExecOutput(t, ctx, cluster.Container, "python3", "-c", envelopeMonCommand, quoteCommand))
 	// The real WRN entry: a set noout flag fails the OSDMAP_FLAGS check.
 	noout, err := override.SetOSDFlag(ctx, cluster, ceph.OSDFlagNoOut, true)
-	t.Cleanup(func() {
-		if err := noout.Restore(context.WithoutCancel(ctx)); err != nil {
-			t.Error("restore noout:", err)
-		}
-	})
+	harness.RestoreOnCleanup(t, "noout", noout)
 	if err != nil {
 		t.Fatal(err)
 	}

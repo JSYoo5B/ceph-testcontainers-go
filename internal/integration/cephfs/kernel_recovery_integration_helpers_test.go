@@ -456,6 +456,7 @@ func compareEviction(t *testing.T, policy string, opts ...testcontainers.Contain
 		staleSession.Address, stale.Mount.SuperblockDevice, replacementSession.ID, bystanderSession.ID, actor.First.Identity)
 }
 
-// fencedErrno reports whether errno is a result of an operation of a fenced
-// kernel client with recover_session=no.
+// fencedErrno reports whether errno is a result of an operation that a kernel
+// client refuses because it was fenced. With recover_session=no every
+// operation fails so; with clean only those on a file opened before the fence.
 func fencedErrno(errno int) bool { return errno == int(syscall.EACCES) || errno == int(syscall.EIO) }

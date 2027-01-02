@@ -31,118 +31,105 @@ func fileOption(t *testing.T, name string) testcontainers.ContainerCustomizer {
 	return opt
 }
 
+// TestExampleSettings in package config compares each example file with the Go
+// options it stands for, so only the file starts a cluster here.
 func testFixtureConfig(t *testing.T) {
-	hosts := ceph.ClusterConfig{}.WithMonitorCount(3).WithInitialOSDs(ceph.OSDConfig{Host: "h1"}, ceph.OSDConfig{Host: "h2"}, ceph.OSDConfig{Host: "h3"}).WithPoolDefaults(3, 2).WithPools(ceph.PoolConfig{Name: "app-data", Application: "rados", FailureDomain: "host"})
-	for _, tc := range []struct {
-		name     string
-		goOption ceph.Option
-	}{
-		{"minimal", ceph.WithClusterConfig(ceph.ClusterConfig{})},
-		{"quorum", ceph.WithClusterConfig(ceph.ClusterConfig{}.WithNoInitialManagers().WithNoInitialOSDs())},
-		{"hosts", ceph.WithClusterConfig(hosts)},
-		{"volumes", rbd.WithPools(ceph.PoolConfig{Name: "volumes"})},
-	} {
-		for _, source := range []string{"file", "go"} {
-			t.Run(tc.name+"/"+source, func(t *testing.T) {
-				ctx, cancel := context.WithTimeout(t.Context(), 6*time.Minute)
-				defer cancel()
-				image, opts := harness.IntegrationImages(t)
-				var opt testcontainers.ContainerCustomizer = tc.goOption
-				if source == "file" {
-					opt = fileOption(t, tc.name+".json")
-				}
-				opts = append(opts, opt)
-				if tc.name == "hosts" {
-					path := t.TempDir() + "/ceph.conf"
-					if err := os.WriteFile(path, []byte("[osd]\nosd_max_pg_per_osd_hard_ratio = 7\n"), 0600); err != nil {
-						t.Fatal(err)
-					}
-					opts = append(opts, ceph.WithConfigFile(path))
-				}
-				host := tc.name == "volumes"
-				if host {
-					opts = append(opts, ceph.WithHostNetwork())
-				}
-				c, err := ceph.Run(ctx, image, opts...)
-				if c != nil {
-					testcontainers.CleanupContainer(t, c)
-				}
-				if err != nil {
+	for _, name := range []string{"minimal", "quorum", "hosts", "volumes"} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 6*time.Minute)
+			defer cancel()
+			image, opts := harness.IntegrationImages(t)
+			opts = append(opts, fileOption(t, name+".json"))
+			if name == "hosts" {
+				path := t.TempDir() + "/ceph.conf"
+				if err := os.WriteFile(path, []byte("[osd]\nosd_max_pg_per_osd_hard_ratio = 7\n"), 0600); err != nil {
 					t.Fatal(err)
 				}
-				facts := harness.StaticFacts(c)
-				if facts.Images.Essential != image || facts.UsesHostNetwork != host {
-					t.Fatal("image or network mismatch")
+				opts = append(opts, ceph.WithConfigFile(path))
+			}
+			host := name == "volumes"
+			if host {
+				opts = append(opts, ceph.WithHostNetwork())
+			}
+			c, err := ceph.Run(ctx, image, opts...)
+			if c != nil {
+				testcontainers.CleanupContainer(t, c)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			facts := harness.StaticFacts(c)
+			if facts.Images.Essential != image || facts.UsesHostNetwork != host {
+				t.Fatal("image or network mismatch")
+			}
+			t.Logf("Ceph %s host=%t", facts.CephVersion, host)
+			ob := harness.ObserveCluster(c)
+			if err := ob.WaitForQuorum(ctx); err != nil {
+				t.Fatal(err)
+			}
+			q, err := ob.QuorumStatus(ctx)
+			mons, osds := 1, 2
+			if name == "hosts" {
+				mons, osds = 3, 3
+			}
+			if name == "quorum" {
+				osds = 0
+			}
+			if err != nil || len(q.QuorumNames) != mons || q.MonMap.FSID == "" || q.MonMap.FSID != strings.TrimSpace(string(harness.MustCeph(t, ctx, c, "fsid"))) {
+				t.Fatalf("quorum mismatch: %v", err)
+			}
+			mgrs := clusteraccess.Managers(t, c)
+			if osds == 0 {
+				if len(mgrs) != 0 || len(clusteraccess.OSDs(t, c)) != 0 {
+					t.Fatal("expected only monitors")
 				}
-				t.Logf("Ceph %s host=%t", facts.CephVersion, host)
-				ob := harness.ObserveCluster(c)
-				if err := ob.WaitForQuorum(ctx); err != nil {
+				return
+			}
+			if name == "minimal" {
+				// The document declares no pool, and WaitForClean needs a PG.
+				if _, err := c.CreatePool(ctx, ceph.PoolConfig{Name: "tc-clean", Application: "rados"}); err != nil {
 					t.Fatal(err)
 				}
-				q, err := ob.QuorumStatus(ctx)
-				mons, osds := 1, 2
-				if tc.name == "hosts" {
-					mons, osds = 3, 3
+			}
+			if err := ob.WaitForClean(ctx); err != nil {
+				t.Fatal(err)
+			}
+			mgr, err := ob.ManagerStatus(ctx)
+			if err != nil || len(mgrs) != 1 || !mgr.Available || mgr.ActiveName != mgrs[0].DaemonName || len(mgr.Standbys) != 0 {
+				t.Fatalf("unexpected manager %+v: %v", mgr, err)
+			}
+			states, err := ob.OSDStates(ctx)
+			if err != nil || len(states) != osds {
+				t.Fatalf("unexpected OSDs %+v: %v", states, err)
+			}
+			for _, s := range states {
+				if !s.Up || !s.In {
+					t.Fatal(s)
 				}
-				if tc.name == "quorum" {
-					osds = 0
+			}
+			if name == "hosts" {
+				value := strings.TrimSpace(string(harness.MustCeph(t, ctx, c, "config", "show", "osd.0", "osd_max_pg_per_osd_hard_ratio")))
+				if value != "7" && value != "7.000000" {
+					t.Fatalf("ceph.conf setting = %q", value)
 				}
-				if err != nil || len(q.QuorumNames) != mons || q.MonMap.FSID == "" || q.MonMap.FSID != strings.TrimSpace(string(harness.MustCeph(t, ctx, c, "fsid"))) {
-					t.Fatalf("quorum mismatch: %v", err)
+				p, err := c.Pool(ctx, "app-data")
+				if err != nil || p.Replicas != 3 || p.MinSize != 2 {
+					t.Fatalf("pool %+v: %v", p, err)
 				}
-				mgrs := clusteraccess.Managers(t, c)
-				if osds == 0 {
-					if len(mgrs) != 0 || len(clusteraccess.OSDs(t, c)) != 0 {
-						t.Fatal("expected only monitors")
+				for i, o := range clusteraccess.OSDs(t, c) {
+					var find struct {
+						Location struct{ Host string } `json:"crush_location"`
 					}
-					return
-				}
-				if tc.name == "minimal" {
-					// The document declares no pool, and WaitForClean needs a PG.
-					if _, err := c.CreatePool(ctx, ceph.PoolConfig{Name: "tc-clean", Application: "rados"}); err != nil {
-						t.Fatal(err)
-					}
-				}
-				if err := ob.WaitForClean(ctx); err != nil {
-					t.Fatal(err)
-				}
-				mgr, err := ob.ManagerStatus(ctx)
-				if err != nil || len(mgrs) != 1 || !mgr.Available || mgr.ActiveName != mgrs[0].DaemonName || len(mgr.Standbys) != 0 {
-					t.Fatalf("unexpected manager %+v: %v", mgr, err)
-				}
-				states, err := ob.OSDStates(ctx)
-				if err != nil || len(states) != osds {
-					t.Fatalf("unexpected OSDs %+v: %v", states, err)
-				}
-				for _, s := range states {
-					if !s.Up || !s.In {
-						t.Fatal(s)
+					data := harness.MustCeph(t, ctx, c, "osd", "find", strconv.Itoa(o.ID), "--format", "json")
+					if json.Unmarshal(data, &find) != nil || find.Location.Host != fmt.Sprintf("h%d", i+1) {
+						t.Fatalf("OSD %d host %s", o.ID, find.Location.Host)
 					}
 				}
-				if tc.name == "hosts" {
-					value := strings.TrimSpace(string(harness.MustCeph(t, ctx, c, "config", "show", "osd.0", "osd_max_pg_per_osd_hard_ratio")))
-					if value != "7" && value != "7.000000" {
-						t.Fatalf("ceph.conf setting = %q", value)
-					}
-					p, err := c.Pool(ctx, "app-data")
-					if err != nil || p.Replicas != 3 || p.MinSize != 2 {
-						t.Fatalf("pool %+v: %v", p, err)
-					}
-					for i, o := range clusteraccess.OSDs(t, c) {
-						var find struct {
-							Location struct{ Host string } `json:"crush_location"`
-						}
-						data := harness.MustCeph(t, ctx, c, "osd", "find", strconv.Itoa(o.ID), "--format", "json")
-						if json.Unmarshal(data, &find) != nil || find.Location.Host != fmt.Sprintf("h%d", i+1) {
-							t.Fatalf("OSD %d host %s", o.ID, find.Location.Host)
-						}
-					}
-				}
-				if host {
-					checkVolumeClient(t, ctx, c, image)
-				}
-			})
-		}
+			}
+			if host {
+				checkVolumeClient(t, ctx, c, image)
+			}
+		})
 	}
 }
 
@@ -191,16 +178,12 @@ func testFixtureConfigPartialFile(t *testing.T, suffix string) {
 	checkPartialCleanup(t, ctx, c, false)
 }
 
+// TestEquivalentDocuments in package config compares the three formats of the
+// regions example, so only one of them starts a cluster here.
 func testDocumentRegions(t *testing.T) {
-	for _, suffix := range []string{".json", ".fixture.json", ".fixture.yaml"} {
-		t.Run(suffix, func(t *testing.T) { testDocumentRegionsFile(t, suffix) })
-	}
-}
-
-func testDocumentRegionsFile(t *testing.T, suffix string) {
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Minute)
 	defer cancel()
-	c := harness.NewRegionalCluster(t, ceph.Run, fileOption(t, "regions"+suffix))
+	c := harness.NewRegionalCluster(t, ceph.Run, fileOption(t, "regions.fixture.yaml"))
 	if err := harness.ObserveCluster(c).WaitForClean(ctx); err != nil {
 		t.Fatal(err)
 	}

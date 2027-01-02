@@ -62,7 +62,7 @@ func TestVerificationLogArchive(t *testing.T) {
 		var registerErr error
 		finalization, registerErr = finalize.TerminateOnCleanup(recorder, cluster, finalize.Config{Archive: true, ArchiveDirectory: archives, Scenario: "verification-log-archive"})
 		if registerErr != nil {
-			_ = cluster.Terminate(context.WithoutCancel(ctx))
+			harness.TerminateOnCleanup(t, "the cluster", cluster)
 			t.Fatal(registerErr)
 		}
 		t.Cleanup(recorder.finalize)

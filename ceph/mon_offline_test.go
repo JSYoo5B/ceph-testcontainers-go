@@ -78,10 +78,7 @@ func TestMonOfflineRefusesChangedNativeMembership(t *testing.T) {
 		t.Fatalf("removed member: %v", err)
 	}
 	status.MonMap.Mons = append(status.MonMap.Mons, d.member)
-	status.MonMap.Mons[0].PublicAddrs.Addrvec = append(status.MonMap.Mons[0].PublicAddrs.Addrvec, struct {
-		Type string `json:"type"`
-		Addr string `json:"addr"`
-	}{Type: "v2", Addr: "192.0.2.10:3300/0"})
+	status.MonMap.Mons[0].PublicAddrs.Addrvec = append(status.MonMap.Mons[0].PublicAddrs.Addrvec, quorumAddress{Type: "v2", Addr: "192.0.2.10:3300/0"})
 	if err := d.checkMonmap(status); !errors.Is(err, ErrInvalidRequest) {
 		t.Fatalf("changed address: %v", err)
 	}

@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/diagnostics"
 	"github.com/JSYoo5B/ceph-testcontainers-go/override"
@@ -28,41 +27,26 @@ func restoreStep(fx *finalizationFixture, w *fakeDebugWindow, name string) {
 	fx.Cleanup(name, w.restore)
 }
 
-// debugWindowProblems is the oracle of the controls: it lists every rule
-// that the manifest's debug windows break, given the wanted registrations.
-type wantedDebugWindow struct {
-	archiveState, finalState override.DebugLevelState
-	absent                   bool
-}
-
-func debugWindowProblems(m finalizationManifest, want []wantedDebugWindow) []string {
-	var problems []string
-	if len(m.DebugWindows) != len(want) {
-		return []string{fmt.Sprintf("%d windows, want %d", len(m.DebugWindows), len(want))}
-	}
-	for i, w := range want {
-		got := m.DebugWindows[i]
-		if got.Sequence != i+1 {
-			problems = append(problems, fmt.Sprintf("window %d has sequence %d", i+1, got.Sequence))
+// debugWindowStates describes each window of m as "<sequence>: <archive
+// state>, <final state>". A copy of a missing handle is "absent", and a copy
+// that was not taken is "none".
+func debugWindowStates(m finalizationManifest) []string {
+	state := func(snap *finalizationDebugSnapshot) string {
+		switch {
+		case snap == nil:
+			return "none"
+		case !snap.Present && snap.Receipt == nil:
+			return "absent"
+		case !snap.Present || snap.Receipt == nil:
+			return fmt.Sprintf("contradictory %+v", *snap)
 		}
-		for _, c := range []struct {
-			kind  string
-			snap  *finalizationDebugSnapshot
-			state override.DebugLevelState
-		}{{"archive", got.Archive, w.archiveState}, {"final", got.Final, w.finalState}} {
-			switch {
-			case c.snap == nil:
-				if c.state != "" {
-					problems = append(problems, fmt.Sprintf("window %d has no %s copy", i+1, c.kind))
-				}
-			case w.absent && (c.snap.Present || c.snap.Receipt != nil):
-				problems = append(problems, fmt.Sprintf("window %d %s copy of a missing handle is present", i+1, c.kind))
-			case !w.absent && (!c.snap.Present || c.snap.Receipt == nil || c.snap.Receipt.State != c.state):
-				problems = append(problems, fmt.Sprintf("window %d %s copy is not %s: %+v", i+1, c.kind, c.state, c.snap))
-			}
-		}
+		return string(snap.Receipt.State)
 	}
-	return problems
+	var windows []string
+	for _, w := range m.DebugWindows {
+		windows = append(windows, fmt.Sprintf("%d: %s, %s", w.Sequence, state(w.Archive), state(w.Final)))
+	}
+	return windows
 }
 
 func TestFinalizationSnapshotsDebugWindowsAroundCleanup(t *testing.T) {
@@ -73,8 +57,9 @@ func TestFinalizationSnapshotsDebugWindowsAroundCleanup(t *testing.T) {
 		fx.tb.Errorf("workload failed")
 		fx.run()
 		manifest := readManifest(t, fx.archives(t)[0])
-		if problems := debugWindowProblems(manifest, []wantedDebugWindow{{override.DebugLevelApplied, override.DebugLevelRestored, false}}); len(problems) != 0 {
-			t.Fatalf("%v", problems)
+		want := []string{"1: applied-verified, restored-verified"}
+		if got := debugWindowStates(manifest); !slices.Equal(got, want) {
+			t.Fatalf("windows %q, want %q", got, want)
 		}
 		w := manifest.DebugWindows[0]
 		if w.Archive.Phase != "before-cleanup" || w.Final.Phase != "after-cleanup" || manifest.Phase != "before-cleanup" {
@@ -100,8 +85,9 @@ func TestFinalizationSnapshotsDebugWindowsAroundCleanup(t *testing.T) {
 		h.paused = true
 		fx.run()
 		manifest := readManifest(t, fx.archives(t)[0])
-		if problems := debugWindowProblems(manifest, []wantedDebugWindow{{override.DebugLevelUnconfirmed, override.DebugLevelUnconfirmed, false}}); len(problems) != 0 {
-			t.Fatalf("%v", problems)
+		want := []string{"1: unconfirmed, unconfirmed"}
+		if got := debugWindowStates(manifest); !slices.Equal(got, want) {
+			t.Fatalf("windows %q, want %q", got, want)
 		}
 		w := manifest.DebugWindows[0]
 		if manifest.Phase != "after-cleanup" || w.Archive.Phase != "after-cleanup" || w.Final.Receipt.Restored != "" || h.Receipt().Restored != "" {
@@ -119,16 +105,13 @@ func TestFinalizationSnapshotsDebugWindowsAroundCleanup(t *testing.T) {
 		fx.tb.Errorf("workload failed")
 		fx.run()
 		manifest := readManifest(t, fx.archives(t)[0])
-		want := []wantedDebugWindow{{override.DebugLevelRestored, override.DebugLevelRestored, false}, {override.DebugLevelApplied, override.DebugLevelRestored, false}}
-		if problems := debugWindowProblems(manifest, want); len(problems) != 0 {
-			t.Fatalf("%v", problems)
+		want := []string{"1: restored-verified, restored-verified", "2: applied-verified, restored-verified"}
+		if got := debugWindowStates(manifest); !slices.Equal(got, want) {
+			t.Fatalf("windows %q, want %q", got, want)
 		}
 		a, b := manifest.DebugWindows[0].Final.Receipt, manifest.DebugWindows[1].Final.Receipt
 		if a.Daemon != b.Daemon || a.Name != b.Name || a.Generation != b.Generation || a.State != b.State || !a.Transitions[0].At.Equal(b.Transitions[0].At) {
 			t.Fatalf("the windows are not the same target and state: %+v %+v", a, b)
-		}
-		if manifest.DebugWindows[0].Sequence == manifest.DebugWindows[1].Sequence {
-			t.Fatal("sequential windows share an identity")
 		}
 	})
 	t.Run("missing and apply-error handles", func(t *testing.T) {
@@ -140,11 +123,9 @@ func TestFinalizationSnapshotsDebugWindowsAroundCleanup(t *testing.T) {
 		fx.tb.Errorf("workload failed")
 		fx.run()
 		manifest := readManifest(t, fx.archives(t)[0])
-		want := []wantedDebugWindow{{absent: true}, {absent: true}, {override.DebugLevelApplyUncertain, override.DebugLevelApplyUncertain, false}}
-		want[0].archiveState, want[0].finalState = "-", "-"
-		want[1].archiveState, want[1].finalState = "-", "-"
-		if problems := debugWindowProblems(manifest, want); len(problems) != 0 {
-			t.Fatalf("%v", problems)
+		want := []string{"1: absent, absent", "2: absent, absent", "3: apply-uncertain, apply-uncertain"}
+		if got := debugWindowStates(manifest); !slices.Equal(got, want) {
+			t.Fatalf("windows %q, want %q", got, want)
 		}
 		if got := manifest.DebugWindows[2].Final.Receipt.Transitions[2].Error; !strings.Contains(got, "reply lost") {
 			t.Fatalf("apply error %q", got)
@@ -226,87 +207,6 @@ func TestFinalizationDebugWindowBoundsAndRedaction(t *testing.T) {
 	})
 }
 
-// TestFinalizationDebugWindowNegativeControls feeds the oracle manifests
-// that break one rule each, and rebuilds the broken designs the issue warns
-// about from the same inputs.
-func TestFinalizationDebugWindowNegativeControls(t *testing.T) {
-	fx := newFinalizationFixture(t, Config{Archive: true})
-	first := trackedDebugWindow(fx, "20")
-	restoreStep(fx, first, "restore first")
-	fx.TrackDebugLevel(nil)
-	fx.tb.Errorf("workload failed")
-	fx.run()
-	good := readManifest(t, fx.archives(t)[0])
-	want := []wantedDebugWindow{{override.DebugLevelApplied, override.DebugLevelRestored, false}, {absent: true, archiveState: "-", finalState: "-"}}
-	if problems := debugWindowProblems(good, want); len(problems) != 0 {
-		t.Fatalf("the good manifest breaks a rule: %v", problems)
-	}
-	clone := func() finalizationManifest {
-		m := good
-		m.DebugWindows = slices.Clone(good.DebugWindows)
-		for i := range m.DebugWindows {
-			w := m.DebugWindows[i]
-			if w.Archive != nil {
-				c := *w.Archive
-				w.Archive = &c
-			}
-			if w.Final != nil {
-				c := *w.Final
-				w.Final = &c
-			}
-			m.DebugWindows[i] = w
-		}
-		return m
-	}
-	mutations := map[string]func(*finalizationManifest){
-		"aliased: the archive copy follows the final state": func(m *finalizationManifest) { m.DebugWindows[0].Archive = m.DebugWindows[0].Final },
-		"the final copy is dropped":                         func(m *finalizationManifest) { m.DebugWindows[0].Final = nil },
-		"the archive copy is dropped":                       func(m *finalizationManifest) { m.DebugWindows[0].Archive = nil },
-		"a missing handle is recorded as restored": func(m *finalizationManifest) {
-			r := *m.DebugWindows[0].Final.Receipt
-			m.DebugWindows[1].Final = &finalizationDebugSnapshot{Phase: "after-cleanup", Present: true, Receipt: &r}
-		},
-		"success is inferred from a cleanup success": func(m *finalizationManifest) {
-			m.DebugWindows[0].Archive.Receipt.State = override.DebugLevelRestored
-		},
-		"sequential windows are merged by target": func(m *finalizationManifest) { m.DebugWindows = m.DebugWindows[:1] },
-		"the sequence is not the registration order": func(m *finalizationManifest) {
-			m.DebugWindows[1].Sequence = 1
-		},
-	}
-	for name, mutate := range mutations {
-		t.Run(name, func(t *testing.T) {
-			m := clone()
-			mutate(&m)
-			if problems := debugWindowProblems(m, want); len(problems) == 0 {
-				t.Fatal("the oracle accepted the broken manifest")
-			}
-		})
-	}
-	t.Run("a map keyed by target and time keeps one of two sequential windows", func(t *testing.T) {
-		fx2 := newFinalizationFixture(t, Config{})
-		a := trackedDebugWindow(fx2, "20")
-		if err := a.restore(t.Context()); err != nil {
-			t.Fatal(err)
-		}
-		b := trackedDebugWindow(fx2, "20")
-		if err := b.restore(t.Context()); err != nil {
-			t.Fatal(err)
-		}
-		byTarget := map[string]override.DebugLevelReceipt{}
-		for _, h := range []*fakeDebugWindow{a, b} {
-			r := h.Receipt()
-			byTarget[r.Daemon+"/"+r.Name+"/"+r.Generation+"/"+r.Transitions[0].At.Format(time.RFC3339Nano)] = r
-		}
-		if len(byTarget) != 1 {
-			t.Fatalf("the fixed clock should collapse the broken key, got %d", len(byTarget))
-		}
-		if len(fx2.debugWindows) != 2 {
-			t.Fatalf("the registration list has %d entries", len(fx2.debugWindows))
-		}
-	})
-}
-
 // TestFinalizationRestoreOrder pins the order in which Finalization runs a
 // window's restore among the other cleanups and the failure archive.
 func TestFinalizationRestoreOrder(t *testing.T) {
@@ -320,8 +220,8 @@ func TestFinalizationRestoreOrder(t *testing.T) {
 		})
 		fx.tb.Errorf("workload failed")
 		fx.run()
-		want := []string{"diagnostics", "crash", "restore at 20/20", "remove client", "terminate"}
-		if events := debugLevelFinalizationEvents(fx); !slices.Equal(events, want) {
+		want := []string{"crash", "diagnostics", "restore at 20/20", "remove client", "terminate"}
+		if events := fx.orderedEvents(); !slices.Equal(events, want) {
 			t.Fatalf("events %v, want %v", events, want)
 		}
 		manifest := readManifest(t, fx.archives(t)[0])
@@ -339,8 +239,8 @@ func TestFinalizationRestoreOrder(t *testing.T) {
 		})
 		w.paused = true
 		fx.run()
-		want := []string{"restore", "remove client", "diagnostics", "crash", "terminate"}
-		if events := debugLevelFinalizationEvents(fx); !slices.Equal(events, want) {
+		want := []string{"restore", "remove client", "crash", "diagnostics", "terminate"}
+		if events := fx.orderedEvents(); !slices.Equal(events, want) {
 			t.Fatalf("events %v, want %v", events, want)
 		}
 		manifest := readManifest(t, fx.archives(t)[0])
@@ -349,18 +249,4 @@ func TestFinalizationRestoreOrder(t *testing.T) {
 			t.Fatalf("manifest %+v", manifest)
 		}
 	})
-}
-
-// debugLevelFinalizationEvents merges the two collectors' events, which run
-// concurrently, into a fixed order.
-func debugLevelFinalizationEvents(fx *finalizationFixture) []string {
-	fx.mu.Lock()
-	defer fx.mu.Unlock()
-	events := slices.Clone(fx.events)
-	for i := 0; i+1 < len(events); i++ {
-		if events[i] == "crash" && events[i+1] == "diagnostics" {
-			events[i], events[i+1] = events[i+1], events[i]
-		}
-	}
-	return events
 }

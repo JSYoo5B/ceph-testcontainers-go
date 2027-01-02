@@ -392,7 +392,9 @@ func testHeldReply(t *testing.T, abandon bool) {
 	// nodown keeps the frozen OSD in the map, so no peer or client acts on
 	// a failure report while it is frozen.
 	nodown, err := override.SetOSDFlag(ctx, cluster, ceph.OSDFlagNoDown, true)
-	t.Cleanup(func() { restore("nodown", nodown.Restore) })
+	if nodown != nil {
+		t.Cleanup(func() { restore("nodown", nodown.Restore) })
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

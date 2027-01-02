@@ -158,7 +158,6 @@ func TestAdoptAdminKeyringInterruptedRemoval(t *testing.T) {
 	toolkit := &controlStateFake{id: "toolkit", terminateErr: failure}
 	control := &controlStateFake{id: "control", terminateErr: failure}
 	c.controlPlane.publish(control, nil)
-	c.toolkit.markAttempted()
 	c.toolkit.publish(toolkit)
 	c.toolkit.markReady(true)
 	for i, phase := range []string{"toolkit", "control"} {

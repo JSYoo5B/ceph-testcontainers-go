@@ -460,7 +460,7 @@ func testCanceledDiagnostics(t *testing.T) {
 	cluster, _ := harness.NewServiceCluster(t, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1).WithPoolDefaults(1, 1)))
 	pause, err := fault.Pause(ctx, cluster, clusteraccess.InitialManager(t, cluster))
 	if pause != nil {
-		defer func() { _ = pause.Resume(context.Background()) }()
+		defer harness.Undo(t, "resume the MGR", pause.Resume)
 	}
 	if err != nil {
 		t.Fatal(err)

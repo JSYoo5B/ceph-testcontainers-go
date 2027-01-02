@@ -78,7 +78,7 @@ func TestIOLimitLiveOSD(t *testing.T) {
 		result, err := cluster.RunNativeCommand(ctx, client, ceph.NativeCommand{Argv: []string{"python3", "-c", ioLimitWrite, name}, Timeout: 2 * time.Minute, MaxStdout: 4096, MaxStderr: 4096, Label: "I/O limit write " + name})
 		t.Logf("IO_LIMIT_WRITE phase=%s elapsed=%s exit=%d complete=%t", name, time.Since(started), result.ExitCode, result.Complete())
 		if err != nil || result.ExitCode != 0 || !result.Complete() || !strings.Contains(string(result.Stdout), "verified") {
-			return fmt.Errorf("write %s: %w exit=%d stderr=%.1024s", name, err, result.ExitCode, result.Stderr)
+			return ioLimitFailure("write "+name, result, err)
 		}
 		return nil
 	}
@@ -88,7 +88,7 @@ func TestIOLimitLiveOSD(t *testing.T) {
 	direct := func() error {
 		result, err := cluster.RunNativeCommand(ctx, osd, ceph.NativeCommand{Argv: []string{"dd", "if=/dev/zero", fmt.Sprintf("of=/var/lib/ceph/osd/ceph-%d/io-witness", osd.ID), "bs=1M", "count=4", "oflag=direct"}, Timeout: 2 * time.Minute, MaxStdout: 4096, MaxStderr: 4096, Label: "I/O direct witness"})
 		if err != nil || result.ExitCode != 0 || !result.Complete() {
-			return fmt.Errorf("direct witness: %w exit=%d stderr=%.1024s", err, result.ExitCode, result.Stderr)
+			return ioLimitFailure("direct witness", result, err)
 		}
 		return nil
 	}
@@ -382,6 +382,16 @@ func TestIOLimitRestoreAfterSupervisorDeath(t *testing.T) {
 			return lease.Restore, func(ctx context.Context) error { _, err := lease.Status(ctx); return err }, err
 		},
 	})
+}
+
+// ioLimitFailure describes a command that failed by its error or only by its
+// result.
+func ioLimitFailure(what string, result ceph.NativeCommandResult, err error) error {
+	outcome := fmt.Sprintf("exit=%d complete=%t stdout=%.1024s stderr=%.1024s", result.ExitCode, result.Complete(), result.Stdout, result.Stderr)
+	if err != nil {
+		return fmt.Errorf("%s: %w (%s)", what, err, outcome)
+	}
+	return fmt.Errorf("%s: %s", what, outcome)
 }
 
 func TestPreflightIOLimit(t *testing.T) {

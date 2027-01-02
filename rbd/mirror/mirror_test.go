@@ -47,16 +47,6 @@ func TestRBDMirrorDaemonConfigurationRejectsInvalidTopologyBeforeAllocation(t *t
 	if err != nil || config.DaemonCount != 3 {
 		t.Fatalf("explicit daemon count was not preserved: %+v error=%v", config, err)
 	}
-	for _, name := range []string{"", "--flag", "has space", "path/name", "name\x00", strings.Repeat("a", 64)} {
-		if _, err := (&Container{}).AddDaemon(t.Context(), name); err == nil || strings.Contains(err.Error(), "unavailable") {
-			t.Fatalf("invalid daemon name %q was not rejected before allocation: %v", name, err)
-		}
-	}
-	for _, name := range []string{"a", "standby-1", "receiver_B", "node-27"} {
-		if err := validateRBDMirrorDaemonName(name); err != nil {
-			t.Fatalf("valid daemon name %q rejected: %v", name, err)
-		}
-	}
 }
 
 func TestRBDMirrorDaemonRemovalOwnsMembershipAndRetriesFailedCleanup(t *testing.T) {
@@ -322,12 +312,15 @@ func TestDecodeRBDBootstrapIdentityRejectsInvalidIdentityWithoutExposingToken(t 
 	}
 }
 
-// TestAddDaemonRefusesDotsAndALeadingHyphen runs dotted, leading-hyphen and
-// plain names through AddDaemon: valid names reach the fixture check, which
-// an empty fixture refuses, while dotted and leading-hyphen names are
-// refused by the name admission.
-func TestAddDaemonRefusesDotsAndALeadingHyphen(t *testing.T) {
-	for name, admitted := range map[string]bool{"standby": true, "node-27": true, "a.b": false, ".a": false, "-a": false, "": false} {
+// TestAddDaemonRefusesInvalidNames runs names through AddDaemon: valid names
+// reach the fixture check, which an empty fixture refuses, while the others
+// are refused by the name admission.
+func TestAddDaemonRefusesInvalidNames(t *testing.T) {
+	for name, admitted := range map[string]bool{
+		"a": true, "standby": true, "standby-1": true, "node-27": true, "receiver_B": true, strings.Repeat("a", 63): true,
+		"a.b": false, ".a": false, "-a": false, "--flag": false, "": false,
+		"has space": false, "path/name": false, "name\x00": false, strings.Repeat("a", 64): false,
+	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := (&Container{}).AddDaemon(t.Context(), name)
 			refused := err != nil && strings.Contains(err.Error(), "daemon name")

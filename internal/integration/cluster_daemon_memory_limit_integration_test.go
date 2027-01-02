@@ -17,19 +17,6 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 )
 
-func memoryLeaseCleanup(t *testing.T, lease *fault.MemoryLimitLease) {
-	t.Helper()
-	if lease != nil {
-		t.Cleanup(func() {
-			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-			defer cancel()
-			if err := lease.Restore(ctx); err != nil {
-				t.Error(err)
-			}
-		})
-	}
-}
-
 // TestMemoryLimitLiveDaemons uses the same API and independent native evidence
 // on OSD and MON targets. A bounded allocator produces local reclaim events;
 // a separate hard ceiling kills the daemon, then explicit restart recovers it.
@@ -60,10 +47,11 @@ func TestMemoryLimitLiveDaemons(t *testing.T) {
 	}
 	write()
 	helper, err := memorylimit.Start(ctx, image)
+	// A failed start can still return the privileged helper.
+	testcontainers.CleanupContainer(t, helper)
 	if err != nil {
 		t.Fatal(err)
 	}
-	testcontainers.CleanupContainer(t, helper)
 	inspected, err := osd.Inspect(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -82,7 +70,7 @@ func TestMemoryLimitLiveDaemons(t *testing.T) {
 		t.Fatal(err)
 	}
 	finite, err := fault.ApplyMemoryLimit(ctx, cluster, osd, fault.MemoryLimit{HighBytes: 32 << 20, MaxBytes: 64 << 20})
-	memoryLeaseCleanup(t, finite)
+	harness.RestoreOnCleanup(t, "the memory limit", finite)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +101,7 @@ func TestMemoryLimitLiveDaemons(t *testing.T) {
 				t.Fatalf("pressure baseline: %+v error=%v", baseline, err)
 			}
 			lease, err := fault.ApplyMemoryLimit(ctx, cluster, target.ctr, fault.MemoryLimit{HighBytes: 16 << 20})
-			memoryLeaseCleanup(t, lease)
+			harness.RestoreOnCleanup(t, "the memory limit", lease)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -174,7 +162,7 @@ func TestMemoryLimitLiveDaemons(t *testing.T) {
 			// Deliberately below daemon anonymous usage, but confined to this one
 			// owned cgroup. Exit 137 alone is not evidence of an OOM kill.
 			hard, applyErr := fault.ApplyMemoryLimit(ctx, cluster, target.ctr, fault.MemoryLimit{MaxBytes: 1 << 20})
-			memoryLeaseCleanup(t, hard)
+			harness.RestoreOnCleanup(t, "the memory limit", hard)
 			if hard == nil {
 				t.Fatalf("hard limit lost ownership: %v", applyErr)
 			}

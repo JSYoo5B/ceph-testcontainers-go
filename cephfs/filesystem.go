@@ -1258,6 +1258,8 @@ func normalizeCephFSConfig(config Config) (Config, error) {
 	if config.Name == "" {
 		config.Name = "tc-cephfs"
 	}
+	// A generated pool name adds up to 9 characters ("-metadata") and may have
+	// at most 128, so a name of 110 characters leaves room for every suffix.
 	if (config.Name[0] >= '0' && config.Name[0] <= '9') || len(config.Name) > 110 || !naming.PoolResource.MatchString(config.Name) {
 		return config, servicehook.Invalid(errors.New("filesystem name must use letters, digits, underscores, dots or dashes, start with a letter or underscore, and fit generated pool names"))
 	}

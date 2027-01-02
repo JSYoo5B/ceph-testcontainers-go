@@ -228,8 +228,8 @@ func cephFSWrapHandles(ctx context.Context, control, client testcontainers.Conta
 	counters := cephFSHandleCounters{control: &cephFSMutationCounter{Container: control}}
 	if client != control {
 		counters.client = &cephFSMutationCounter{Container: client}
-		if swapped, err := swapClient(ctx, client, counters.client); err != nil || !swapped {
-			return cephFSHandleCounters{}, nil, fmt.Errorf("install the client container counter (swapped=%t): %w", swapped, err)
+		if err := cephFSSwapClient(ctx, swapClient, client, counters.client); err != nil {
+			return cephFSHandleCounters{}, nil, fmt.Errorf("install the client container counter: %w", err)
 		}
 	}
 	setControl(counters.control)
@@ -239,14 +239,22 @@ func cephFSWrapHandles(ctx context.Context, control, client testcontainers.Conta
 		once.Do(func() {
 			setControl(control)
 			if counters.client != nil {
-				if swapped, err := swapClient(ctx, counters.client, client); err != nil || !swapped {
-					restoreErr = fmt.Errorf("restore the original client container (swapped=%t): %w", swapped, err)
+				if err := cephFSSwapClient(ctx, swapClient, counters.client, client); err != nil {
+					restoreErr = fmt.Errorf("restore the original client container: %w", err)
 				}
 			}
 		})
 		return restoreErr
 	}
 	return counters, restore, nil
+}
+
+func cephFSSwapClient(ctx context.Context, swap func(ctx context.Context, current, next testcontainers.Container) (bool, error), current, next testcontainers.Container) error {
+	swapped, err := swap(ctx, current, next)
+	if err == nil && !swapped {
+		return errors.New("another container is the client")
+	}
+	return err
 }
 
 // cephFSInstallMutationCounters puts counters in front of cluster's command

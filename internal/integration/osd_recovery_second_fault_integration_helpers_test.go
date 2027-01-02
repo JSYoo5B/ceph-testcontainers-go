@@ -420,16 +420,6 @@ func testOSDSecondFaultPool(t *testing.T, erasure bool) {
 	const ledger, stopFile = "/tmp/tc-second-fault.jsonl", "/tmp/tc-second-fault.stop"
 	image, opts := harness.IntegrationImages(t)
 	cluster, client := harness.NewServiceClusterWithOptions(t, image, append(opts, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithNoInitialOSDs()))...)
-	restore := func(name string, fn func(context.Context) error) {
-		t.Helper()
-		t.Cleanup(func() {
-			cleanup, stop := context.WithTimeout(context.Background(), time.Minute)
-			defer stop()
-			if err := fn(cleanup); err != nil {
-				t.Errorf("restore %s: %v", name, err)
-			}
-		})
-	}
 	options := targetedJSON[[]string](t, ctx, cluster, "config", "ls")
 	settings, err := secondFaultSettings(options)
 	if err != nil {
@@ -438,7 +428,7 @@ func testOSDSecondFaultPool(t *testing.T, erasure bool) {
 	var sleeps []*override.ConfigHandle
 	for _, setting := range settings {
 		handle, err := override.SetConfig(ctx, cluster, setting)
-		restore(setting.Name, handle.Restore)
+		harness.RestoreOnCleanup(t, setting.Name, handle)
 		if setting.Name != "osd_op_queue" {
 			sleeps = append(sleeps, handle)
 		}
@@ -451,7 +441,7 @@ func testOSDSecondFaultPool(t *testing.T, erasure bool) {
 	// behind the log tail, which needs a backfill.
 	for name, value := range map[string]string{"osd_min_pg_log_entries": "10", "osd_max_pg_log_entries": "10", "osd_pg_log_trim_min": "1"} {
 		handle, err := override.SetConfig(ctx, cluster, ceph.ConfigSetting{Section: "osd", Name: name, Value: value})
-		restore(name, handle.Restore)
+		harness.RestoreOnCleanup(t, name, handle)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -504,7 +494,7 @@ func testOSDSecondFaultPool(t *testing.T, erasure bool) {
 
 	stopped := map[int]bool{}
 	for _, osd := range clusteraccess.OSDs(t, cluster) {
-		restore(fmt.Sprintf("osd.%d", osd.ID), func(cleanup context.Context) error {
+		harness.UndoOnCleanup(t, fmt.Sprintf("restore osd.%d", osd.ID), func(cleanup context.Context) error {
 			if stopped[osd.ID] {
 				stopped[osd.ID] = false
 				return osd.Start(cleanup)
@@ -593,16 +583,16 @@ func testOSDSecondFaultPool(t *testing.T, erasure bool) {
 		t.Logf("OSD_SECOND_FAULT_STOP osd=%d requested_from=%+v resulting=%+v", osd.ID, now, after)
 	}
 	noout, err := override.SetOSDFlag(ctx, cluster, ceph.OSDFlagNoOut, true)
-	restore("noout", noout.Restore)
+	harness.RestoreOnCleanup(t, "noout", noout)
 	if err != nil {
 		t.Fatal(err)
 	}
 	hold, err := override.SetOSDFlag(ctx, cluster, ceph.OSDFlagNoBackfill, true)
-	restore("nobackfill", hold.Restore)
+	harness.RestoreOnCleanup(t, "nobackfill", hold)
 	if err != nil {
 		t.Fatal(err)
 	}
-	restore("osd in", func(cleanup context.Context) error { return a.SetIn(cleanup, true) })
+	harness.UndoOnCleanup(t, "restore osd in", func(cleanup context.Context) error { return a.SetIn(cleanup, true) })
 
 	// The live writer keeps one connection and one ledger for the whole run.
 	actor := startLiveWriter(ctx, cluster, client, secondFaultCommand("actor", 20*time.Minute, "actor", "tc-paths", ledger, stopFile, "2", "600"))

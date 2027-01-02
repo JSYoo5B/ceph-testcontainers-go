@@ -17,6 +17,7 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/qualified"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
@@ -149,11 +150,13 @@ func TestTimingProfileVerifiesNativeVersionAndOwnedProcessInputs(t *testing.T) {
 func TestTimingProfilePartialGatewayRemainsOwnedAfterVerificationFailure(t *testing.T) {
 	f := &Fixture{realm: rgwRealmAccess{config: realmSpec{Timing: TimingProfile{IncrementalSync: true}}}}
 	ctr := &timingGateway{version: "ceph version 19.2.5 (build) squid (stable)"}
-	gateway := &rgw.Gateway{Container: ctr}
+	cluster := zoneCluster()
+	testhelper.TestSetStartupTimeout(cluster, time.Minute)
+	gateway := registerGatewayContainer(t, cluster, "gateway", ctr)
 	start := func(context.Context, rgw.Config, ...testcontainers.ContainerCustomizer) (*rgw.Gateway, error) {
 		return gateway, nil
 	}
-	got, err := f.runGateway(t.Context(), "image", nil, nil, "gateway", "zone", start)
+	got, err := f.runGateway(t.Context(), "image", cluster, nil, "gateway", "zone", start)
 	if got != gateway || err == nil || !errors.Is(err, ceph.ErrNotImplemented) || f.owned.Len() != 1 {
 		t.Fatalf("partial gateway lost: %v %v", got, err)
 	}
