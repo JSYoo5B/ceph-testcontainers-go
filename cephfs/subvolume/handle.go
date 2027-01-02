@@ -15,28 +15,44 @@ import (
 // stale, removed or replaced identity. The clone lookup refuses only an
 // unowned handle, because RemovePartial accepts partial ones.
 
-func (volume *Subvolume) filesystem() (*fsbase.Core, error) {
-	if volume == nil || volume.identity == nil || volume.identity.Core == nil || !volume.identity.Ready {
-		return nil, servicehook.Invalid(errors.New("subvolume or group must be a confirmed resource created by this filesystem"))
+var errUnconfirmedVolume = servicehook.Invalid(errors.New("subvolume or group must be a confirmed resource created by this filesystem"))
+
+// confirmedCore returns the core of the filesystem that created the recorded
+// subvolume or group, and refuses a nil, foreign or unconfirmed record.
+func (identity *volumeRecord) confirmedCore() (*fsbase.Core, error) {
+	if identity == nil || identity.Core == nil || !identity.Ready {
+		return nil, errUnconfirmedVolume
 	}
-	return volume.identity.Core, nil
+	return identity.Core, nil
+}
+
+// validateVolumeHandle refuses a record that is not a confirmed resource of fs.
+func validateVolumeHandle(fs *fsbase.Core, identity *volumeRecord) error {
+	if core, err := identity.confirmedCore(); err != nil || core != fs {
+		return errUnconfirmedVolume
+	}
+	return nil
+}
+
+func (volume *Subvolume) filesystem() (*fsbase.Core, error) {
+	if volume == nil {
+		return nil, errUnconfirmedVolume
+	}
+	return volume.identity.confirmedCore()
 }
 
 func (group *Group) filesystem() (*fsbase.Core, error) {
-	if group == nil || group.identity == nil || group.identity.Core == nil || !group.identity.Ready {
-		return nil, servicehook.Invalid(errors.New("subvolume or group must be a confirmed resource created by this filesystem"))
+	if group == nil {
+		return nil, errUnconfirmedVolume
 	}
-	return group.identity.Core, nil
+	return group.identity.confirmedCore()
 }
 
 func (snapshot *Snapshot) filesystem() (*fsbase.Core, error) {
 	if snapshot == nil || snapshot.identity == nil || !snapshot.identity.ready {
 		return nil, servicehook.Invalid(errors.New("snapshot must be a confirmed resource created by this filesystem"))
 	}
-	if volume := snapshot.identity.subvolume; volume == nil || volume.Core == nil || !volume.Ready {
-		return nil, servicehook.Invalid(errors.New("subvolume or group must be a confirmed resource created by this filesystem"))
-	}
-	return snapshot.identity.subvolume.Core, nil
+	return snapshot.identity.subvolume.confirmedCore()
 }
 
 func (clone *Clone) filesystem() (*fsbase.Core, error) {

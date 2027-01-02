@@ -154,7 +154,7 @@ func start(ctx context.Context, fs *fsbase.Core, volumes []*volbase.Volume, conf
 		"--await-for", quiesceSeconds(config.Timeout)}
 	args = append(args, names...)
 	_, setErr := fs.Cluster().Ceph(ctx, args...)
-	readCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	readCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), fsbase.ReadbackTimeout)
 	defer stop()
 	state, readErr := q.read(readCtx)
 	if readErr == nil {
@@ -268,7 +268,7 @@ func (q *Set) Release(ctx context.Context) error {
 	q.state.releaseAttempted = true
 	_, setErr := fs.Cluster().Ceph(ctx, "fs", "quiesce", fs.Name(), "--set-id", q.state.id,
 		"--release", "--if-version", strconv.FormatUint(q.state.version, 10), "--await-for", quiesceSeconds(q.state.await))
-	readCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	readCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), fsbase.ReadbackTimeout)
 	defer stop()
 	current, readErr := q.read(readCtx)
 	if readErr == nil {

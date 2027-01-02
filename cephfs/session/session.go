@@ -17,10 +17,6 @@ import (
 // minTimeout is the MDSMonitor's lower bound for both values.
 const minTimeout = 30 * time.Second
 
-// readbackTimeout bounds the readback after a write, which outlives
-// cancellation of the caller's context.
-const readbackTimeout = 5 * time.Second
-
 // Limits are the filesystem's MDSMap client session limits, session_timeout
 // and session_autoclose.
 // A silent client whose capabilities nobody wants stays open until Autoclose.
@@ -334,7 +330,7 @@ func writeLimits(ctx context.Context, record *fsbase.OverrideRecord, v fsbase.Vo
 			return fmt.Errorf("set CephFS %q %s: %w", v.Name(), field.name, err)
 		}
 	}
-	readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), readbackTimeout)
+	readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), fsbase.ReadbackTimeout)
 	defer cancel()
 	stored, err := readLimits(readCtx, v, fsID)
 	if err != nil {
