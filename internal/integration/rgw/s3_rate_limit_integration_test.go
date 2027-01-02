@@ -20,5 +20,6 @@ func TestRGWRateLimitOverride(t *testing.T) {
 func TestRGWRateLimitGatewayRelease(t *testing.T) {
 	testgate.Docker(t)
 	harness.ParallelWhenEnabled(t)
-	testRGWRateLimitGatewayRelease(t)
+	older, newer := harness.ReleasePair(t, "19+20", "19+21")
+	testRGWRateLimitGatewayRelease(t, older, newer)
 }

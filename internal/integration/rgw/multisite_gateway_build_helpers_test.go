@@ -20,24 +20,7 @@ import (
 	"github.com/testcontainers/testcontainers-go/wait"
 )
 
-// The gateway builds of the mixed pair. Clusters and administration clients
-// stay on the older one.
-const (
-	gatewayBuildFrom = "20.2.6"
-	gatewayBuildTo   = "21.2.2"
-	newerGateway     = "ghcr.io/jsyoo5b/ceph-testcontainers-rgw:official-21.2.2"
-
-	gatewayBucket = "/tc-gateway-build"
-)
-
-// needsGatewayBuildPair skips a run whose images are not the older build of
-// the mixed pair.
-func needsGatewayBuildPair(t *testing.T) {
-	t.Helper()
-	if image, _ := harness.IntegrationImages(t); !strings.HasSuffix(image, gatewayBuildFrom) {
-		t.Skipf("not applicable: the mixed gateway pair starts from Ceph %s", gatewayBuildFrom)
-	}
-}
+const gatewayBucket = "/tc-gateway-build"
 
 // gatewayPair is a pair with one S3 client and one version history per zone.
 type gatewayPair struct {
@@ -48,9 +31,23 @@ type gatewayPair struct {
 	west     harness.S3HTTPClient
 }
 
-func newGatewayPair(t *testing.T, ctx context.Context, destinationImage string) *gatewayPair {
+// newGatewayPair starts both zones on the images of the test run.
+func newGatewayPair(t *testing.T, ctx context.Context) *gatewayPair {
 	t.Helper()
 	_, image, clusters := rgwTopologyClusters(t, ctx, 2, false)
+	return startGatewayPair(t, ctx, clusters, image, "")
+}
+
+// newMixedGatewayPair starts both zones on one release, except for the
+// destination's gateway if destinationImage is not empty.
+func newMixedGatewayPair(t *testing.T, ctx context.Context, release harness.PairRelease, destinationImage string) *gatewayPair {
+	t.Helper()
+	control, options := harness.PairImages(t, release.Images)
+	return startGatewayPair(t, ctx, startTopologyClusters(t, ctx, control, options, 2, false), release.Images.RGW, destinationImage)
+}
+
+func startGatewayPair(t *testing.T, ctx context.Context, clusters []*ceph.Container, image, destinationImage string) *gatewayPair {
+	t.Helper()
 	fixture, err := multisite.Run(ctx, image, multisite.WithConfig(multisite.Config{
 		Source: clusters[0], Destination: clusters[1], SourceZone: "east", DestinationZone: "west", DestinationGatewayImage: destinationImage,
 	}))
@@ -191,13 +188,12 @@ func (p *gatewayPair) terminate(t *testing.T, ctx context.Context) {
 	}
 }
 
-func testDestinationGatewayImage(t *testing.T) {
-	needsGatewayBuildPair(t)
+func testDestinationGatewayImage(t *testing.T, older, newer harness.PairRelease) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
 	defer cancel()
-	pair := newGatewayPair(t, ctx, newerGateway)
-	requireGatewayBuild(t, ctx, pair.fixture.Source, gatewayBuildFrom)
-	requireGatewayBuild(t, ctx, pair.fixture.Destination, gatewayBuildTo)
+	pair := newMixedGatewayPair(t, ctx, older, newer.Images.RGW)
+	requireGatewayBuild(t, ctx, pair.fixture.Source, older.Release)
+	requireGatewayBuild(t, ctx, pair.fixture.Destination, newer.Release)
 	pair.createBucket(t, ctx)
 	pair.replicate(t, ctx, "mixed pair")
 	pair.terminate(t, ctx)
@@ -299,18 +295,23 @@ func (p *gatewayPair) requireReplacementRefused(t *testing.T, ctx context.Contex
 	}
 }
 
-func testReplaceGateway(t *testing.T, changedBuild bool) {
-	if changedBuild {
-		needsGatewayBuildPair(t)
-	}
+// testReplaceGateway replaces the destination's gateway on the same build, or,
+// if newer is set, the gateway of a pair of release older by one of newer.
+func testReplaceGateway(t *testing.T, older, newer *harness.PairRelease) {
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Minute)
 	defer cancel()
-	pair := newGatewayPair(t, ctx, "")
-	fixture := pair.fixture
-	image, build := pair.image, harness.NativeBinaryRelease(t, ctx, fixture.Destination.Container, "/proc/1/exe")
+	changedBuild := newer != nil
+	var pair *gatewayPair
+	var image, build string
 	if changedBuild {
-		image, build = newerGateway, gatewayBuildTo
+		pair = newMixedGatewayPair(t, ctx, *older, "")
+		image, build = newer.Images.RGW, newer.Release
+		requireGatewayBuild(t, ctx, pair.fixture.Destination, older.Release)
+	} else {
+		pair = newGatewayPair(t, ctx)
+		image, build = pair.image, harness.NativeBinaryRelease(t, ctx, pair.fixture.Destination.Container, "/proc/1/exe")
 	}
+	fixture := pair.fixture
 	pair.createBucket(t, ctx)
 	written := pair.replicate(t, ctx, "before")
 	pair.requireReplacementRefused(t, ctx)
@@ -404,7 +405,7 @@ func (p *gatewayPair) requirePaths(t *testing.T, ctx context.Context, stale faul
 func testReplaceGatewayTermination(t *testing.T, started bool) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
 	defer cancel()
-	pair := newGatewayPair(t, ctx, "")
+	pair := newGatewayPair(t, ctx)
 	pair.stopOldGateway(t, ctx, pair.image)
 	partial := pair.fixture.Destination
 	if started {

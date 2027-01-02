@@ -25,6 +25,11 @@ func rgwTopologyClusters(t *testing.T, ctx context.Context, count int, host bool
 	t.Helper()
 	rgwGateway := harness.RGWImage(t)
 	control, options := harness.IntegrationImages(t)
+	return control, rgwGateway, startTopologyClusters(t, ctx, control, options, count, host)
+}
+
+func startTopologyClusters(t *testing.T, ctx context.Context, control string, options []testcontainers.ContainerCustomizer, count int, host bool) []*ceph.Container {
+	t.Helper()
 	options = append(options, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)))
 	if host {
 		options = append(options, ceph.WithHostNetwork())
@@ -46,7 +51,7 @@ func rgwTopologyClusters(t *testing.T, ctx context.Context, count int, host bool
 		}
 		identities[status.FSID] = true
 	}
-	return control, rgwGateway, clusters
+	return clusters
 }
 
 func rgwTopologyCleanup(t *testing.T, fixture *multisite.Fixture) {
