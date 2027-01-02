@@ -21,7 +21,7 @@ import (
 
 // kernelActorImage is the ordinary SUT that runs the file actors: Python
 // with no Ceph tool, configuration or credential.
-const kernelActorImage = "python:3.13.5-alpine3.22"
+const kernelActorImage = harness.PythonImage
 
 // kernelActorScript is a file worker in the SUT. It opens one file of the
 // handed-off tree once, keeps that descriptor and its process for its whole

@@ -166,7 +166,7 @@ func startRealm(t *testing.T, ctx context.Context, c *ceph.Container, host bool)
 	}
 	realm := `{"realm":"test","enabled":true,` + components + `"clients":[` + strings.Join(clients, ",") + `]}`
 	opts = append(opts, tc.WithEnv(map[string]string{"KC_HOSTNAME": base, "KC_BOOTSTRAP_ADMIN_USERNAME": "admin", "KC_BOOTSTRAP_ADMIN_PASSWORD": r.secret}), tc.WithFiles(tc.ContainerFile{Reader: strings.NewReader(realm), ContainerFilePath: "/opt/keycloak/data/import/test-realm.json", FileMode: 0o644}), tc.WithCmd("start-dev", "--import-realm"), tc.WithWaitStrategy(wait.ForHTTP("/realms/test/.well-known/openid-configuration").WithPort("8080/tcp").WithStartupTimeout(2*time.Minute)))
-	ctr, err := tc.Run(ctx, "quay.io/keycloak/keycloak:26.8.4", opts...)
+	ctr, err := tc.Run(ctx, harness.KeycloakImage, opts...)
 	r.Container = ctr
 	cleanupService(t, ctr, r.secret)
 	if err != nil {

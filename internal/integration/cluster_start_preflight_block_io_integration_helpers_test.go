@@ -11,13 +11,14 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/preflight"
 	"github.com/JSYoo5B/ceph-testcontainers-go/fault/blockio"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 )
 
 // preflightNegativeImage has sh, sleep, losetup and blockdev but neither
 // dmsetup nor python3: a helper image that misses the contract.
-const preflightNegativeImage = "busybox:1.37.0"
+const preflightNegativeImage = harness.BusyboxImage
 
 const preflightOwnerLabel = "org.testcontainers.ceph.preflight-owner"
 
@@ -75,7 +76,7 @@ func testPreflightBlockIOMatchesOperation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = docker.Close() }()
-	helperImage := blockIOHelperImage(t)
+	helperImage := harness.BlockIOImage(t)
 
 	// Inspect starts, pulls and removes nothing.
 	beforeContainers, beforeImages := engineInventory(ctx, t, docker)

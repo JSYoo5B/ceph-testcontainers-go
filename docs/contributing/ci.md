@@ -12,7 +12,9 @@ Tests are found by file name and chosen by topic or test name. One script,
 1. A workflow decides which tests to run, on which Ceph release.
 2. `tests.py plan` makes one job of each topic, such as `rgw sync`.
 3. Each job runs `tests.py job`, which pulls the images, runs `go test` and
-   reports what failed.
+   reports what failed. It pulls the Ceph role images, Ryuk, the netem helper
+   and the [external images](testing.md#images-other-than-the-ceph-roles) that
+   the tests of the job declare, each with up to four attempts.
 
 | Workflow | File | Runs |
 | --- | --- | --- |

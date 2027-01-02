@@ -12,7 +12,6 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -254,10 +253,7 @@ func (k *RGWExternalKMS) Close(t *testing.T) {
 
 func StartRGWKMSVault(t *testing.T, ctx context.Context, cluster *ceph.Container) *RGWKMSVault {
 	t.Helper()
-	image := os.Getenv("CEPH_TEST_VAULT_IMAGE")
-	if image == "" {
-		image = "hashicorp/vault:1.21.4"
-	}
+	image := VaultImage(t)
 	vault := &RGWKMSVault{rootToken: RGWBackendRandom(t, 24)}
 	opts := []testcontainers.ContainerCustomizer{
 		network.WithNetworkName([]string{RGWKMSVaultHost}, StaticFacts(cluster).NetworkName),

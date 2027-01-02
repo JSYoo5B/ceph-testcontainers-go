@@ -19,7 +19,7 @@ import (
 // mount ext4, XFS or Btrfs in the engine daemon's mount namespace. They load no module:
 // an engine without the rbd driver is reported and skipped, and one without
 // ext4 fails. Missing XFS or Btrfs fails on hosted runners and skips locally. Formatters use
-// debian:bookworm-slim with e2fsprogs or a test build with xfsprogs or btrfs-progs.
+// the published fs helper.
 
 func TestKRBDFilesystem(t *testing.T) {
 	testgate.Manual(t)
@@ -83,10 +83,9 @@ func TestKRBDFilesystemXFS(t *testing.T) {
 		}
 		t.Skip("the engine does not register XFS")
 	}
-	tools := buildFilesystemTools(t, ctx, map[string]string{"Dockerfile": "FROM " + fsToolImage + "\nRUN apt-get update && apt-get install -y --no-install-recommends xfsprogs && rm -rf /var/lib/apt/lists/*\n"})
-	version := startContainer(t, ctx, tools)
+	version := startContainer(t, ctx, fsToolImage)
 	t.Logf("KRBD_FS_XFS_VERSION %s", fsMust(t, ctx, version, "uname -r && mkfs.xfs -V && xfs_growfs -V"))
-	fresh := krbd.XFS{SizeMiB: 512, FormatImage: tools, UID: 1000, GID: 1000, Mode: 0o750}
+	fresh := krbd.XFS{SizeMiB: 512, FormatImage: fsToolImage, UID: 1000, GID: 1000, Mode: 0o750}
 	for _, mode := range harness.NetworkModes(t, "bridge", "host") {
 		t.Run(mode.Name, func(t *testing.T) {
 			var opts []testcontainers.ContainerCustomizer
@@ -94,7 +93,7 @@ func TestKRBDFilesystemXFS(t *testing.T) {
 				opts = append(opts, ceph.WithHostNetwork())
 			}
 			t.Run("fresh", func(t *testing.T) { checkFreshFilesystem(t, "xfs", fresh, opts...) })
-			t.Run("clones", func(t *testing.T) { checkTreeClones(t, tools, "xfs", false, opts...) })
+			t.Run("clones", func(t *testing.T) { checkTreeClones(t, fsToolImage, "xfs", false, opts...) })
 			t.Run("growth", func(t *testing.T) { checkTreeGrowth(t, fresh, fresh.FormatImage, fresh.SizeMiB, opts...) })
 			t.Run("owner-loss", func(t *testing.T) { checkFilesystemOwnerLoss(t, fresh, opts...) })
 		})
@@ -113,10 +112,9 @@ func TestKRBDFilesystemBtrfs(t *testing.T) {
 		}
 		t.Skip("the engine does not register Btrfs")
 	}
-	tools := buildFilesystemTools(t, ctx, map[string]string{"Dockerfile": "FROM " + fsToolImage + "\nRUN apt-get update && apt-get install -y --no-install-recommends btrfs-progs && rm -rf /var/lib/apt/lists/*\n"})
-	version := startContainer(t, ctx, tools)
+	version := startContainer(t, ctx, fsToolImage)
 	t.Logf("KRBD_FS_BTRFS_VERSION %s", fsMust(t, ctx, version, "uname -r && mkfs.btrfs -V && btrfs version"))
-	fresh := krbd.Btrfs{SizeMiB: 512, FormatImage: tools, UID: 1000, GID: 1000, Mode: 0o750}
+	fresh := krbd.Btrfs{SizeMiB: 512, FormatImage: fsToolImage, UID: 1000, GID: 1000, Mode: 0o750}
 	for _, mode := range harness.NetworkModes(t, "bridge", "host") {
 		t.Run(mode.Name, func(t *testing.T) {
 			var opts []testcontainers.ContainerCustomizer
@@ -124,8 +122,8 @@ func TestKRBDFilesystemBtrfs(t *testing.T) {
 				opts = append(opts, ceph.WithHostNetwork())
 			}
 			t.Run("fresh", func(t *testing.T) { checkFreshFilesystem(t, "btrfs", fresh, opts...) })
-			t.Run("clones", func(t *testing.T) { checkTreeClones(t, tools, "btrfs", mode.Host, opts...) })
-			t.Run("growth", func(t *testing.T) { checkTreeGrowth(t, fresh, tools, fresh.SizeMiB, opts...) })
+			t.Run("clones", func(t *testing.T) { checkTreeClones(t, fsToolImage, "btrfs", mode.Host, opts...) })
+			t.Run("growth", func(t *testing.T) { checkTreeGrowth(t, fresh, fsToolImage, fresh.SizeMiB, opts...) })
 			t.Run("owner-loss", func(t *testing.T) { checkFilesystemOwnerLoss(t, fresh, opts...) })
 		})
 	}

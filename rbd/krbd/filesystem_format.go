@@ -39,6 +39,68 @@ func ext4Command(id string, _ int) string {
 	return "mkfs.ext4 -q -U " + id + " -E nodiscard " + formatDevice + " </dev/null 2>&1"
 }
 
+const (
+	// formatterInjected is the exit code of an injected failure, and
+	// formatterStalled the line that the stall prints.
+	formatterInjected = 70
+	formatterStalled  = "fs-format: stalled before write"
+	stallOutput       = "/tmp/krbd-format"
+)
+
+// faultCommand runs fs-format of fs helper contract 1. The output of a stall
+// goes to a file of this formatter container, where waitStall reads it.
+func (f filesystemPlan) faultCommand(id string) string {
+	options := map[string]string{"ext4": "-q -U " + id + " -E nodiscard", "btrfs": "-q -K -U " + id, "xfs": "-q -K -m uuid=" + id}[f.kind]
+	command := "fs-format --mode " + string(f.FormatterMode) + " " + f.kind + " " + formatDevice + " " + options + " </dev/null"
+	if f.FormatterMode == FormatterStall {
+		return command + " >" + stallOutput + " 2>&1; code=$?; cat " + stallOutput + "; exit $code"
+	}
+	return command + " 2>&1"
+}
+
+// waitStall sends to FormatterStalled once the fs-format of ctr, which is the
+// formatter of this Run alone, reports the stall.
+func (c *Container) waitStall(ctx context.Context, ctr testcontainers.Container) {
+	code, _, err := execFormatter(ctx, ctr, "until grep -qx '"+formatterStalled+"' "+stallOutput+" 2>/dev/null; do sleep 0.1; done", c.config.Timeout)
+	if err != nil || code != 0 {
+		return
+	}
+	select {
+	case c.config.FormatterStalled <- struct{}{}:
+	case <-ctx.Done():
+	}
+}
+
+// injectFault runs the formatter in a fault mode. It always returns an error:
+// an fs-format that ends without the requested fault is one too.
+func (c *Container) injectFault(ctx context.Context, ctr testcontainers.Container, f filesystemPlan, id string) error {
+	const op = "format the filesystem image"
+	if c.config.FormatterStalled != nil {
+		watch, stop := context.WithCancel(ctx)
+		watched := make(chan struct{})
+		go func() {
+			defer close(watched)
+			c.waitStall(watch, ctr)
+		}()
+		defer func() {
+			stop()
+			<-watched
+		}()
+	}
+	code, out, err := execFormatter(ctx, ctr, f.faultCommand(id), c.config.Timeout)
+	if err != nil {
+		return errors.Join(kernelowner.Classify(ctx, op, err), fmt.Errorf("the formatter mode %s was interrupted; Terminate releases the owned image", f.FormatterMode))
+	}
+	if code == 0 || f.FormatterMode == FormatterStall {
+		return fmt.Errorf("%s: the formatter ended with exit code %d without the requested fault %s: %s", op, code, f.FormatterMode, out)
+	}
+	failure := servicehook.NativeFailure("fs-format", code, nil, []byte(out))
+	if code != formatterInjected {
+		return fmt.Errorf("%s: fs-format failed before the requested fault %s: %w", op, f.FormatterMode, failure)
+	}
+	return fmt.Errorf("%s: injected fault %s: %w", op, f.FormatterMode, failure)
+}
+
 // formatterOptions run a formatter container: no network and an idle main
 // process for the execs. With a device, the device is at formatDevice and
 // the main process holds it open on descriptor 3 for the container's whole
@@ -126,13 +188,13 @@ func execFormatter(ctx context.Context, ctr testcontainers.Container, script str
 }
 
 // formatterCapability checks the selected mkfs tool before image creation.
-func (c *Container) formatterCapability(ctx context.Context, kind, img string) (err error) {
+func (c *Container) formatterCapability(ctx context.Context, kind, img, mode string) (err error) {
 	ctr, err := c.startFormatter(ctx, img, "")
 	defer func() { err = errors.Join(err, c.dropFormatters(ctx)) }()
 	if err != nil {
 		return err
 	}
-	code, out, err := execFormatter(ctx, ctr, krbdconfig.FormatterProbe(kind), time.Minute)
+	code, out, err := execFormatter(ctx, ctr, krbdconfig.FormatterProbe(kind, mode), time.Minute)
 	if err != nil {
 		return kernelowner.Classify(ctx, "format the filesystem image", err)
 	}
@@ -140,8 +202,8 @@ func (c *Container) formatterCapability(ctx context.Context, kind, img string) (
 		return fmt.Errorf("formatter lookup: %w", servicehook.NativeFailure("sh", code, nil, []byte(out)))
 	}
 	if code != 0 {
-		return &ceph.OperationError{Kind: ceph.ErrImageCapability, Op: "format the filesystem image", Capability: krbdconfig.FormatterTools(kind),
-			Err: fmt.Errorf("the formatter image %s lacks %s (exit %d: %s); nothing was created", img, krbdconfig.FormatterTools(kind), code, out)}
+		return &ceph.OperationError{Kind: ceph.ErrImageCapability, Op: "format the filesystem image", Capability: krbdconfig.FormatterTools(kind, mode),
+			Err: fmt.Errorf("the formatter image %s lacks %s (exit %d: %s); nothing was created", img, krbdconfig.FormatterTools(kind, mode), code, out)}
 	}
 	return nil
 }
@@ -201,6 +263,9 @@ func (c *Container) format(ctx context.Context, f filesystemPlan, id string) (er
 	}
 	if reply.Status != kernelowner.StatusOK {
 		return kernelowner.Refusal(op, reply)
+	}
+	if f.FormatterMode != FormatterNormal {
+		return c.injectFault(ctx, ctr, f, id)
 	}
 	code, out, err := execFormatter(ctx, ctr, f.formatCommand(id, f.SizeMiB), c.config.Timeout)
 	if err != nil {

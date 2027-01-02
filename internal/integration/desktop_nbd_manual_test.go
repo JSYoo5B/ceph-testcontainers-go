@@ -95,7 +95,7 @@ func TestDesktopRBDOverNBD(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The role images ship no rbd-nbd; the official image does.
-	helper, err := testcontainers.Run(ctx, "quay.io/ceph/ceph:v"+facts.CephVersion, cluster.WithClient(),
+	helper, err := testcontainers.Run(ctx, harness.OfficialCephImage(facts.CephVersion), cluster.WithClient(),
 		testcontainers.WithEntrypoint("sleep", "infinity"),
 		testcontainers.WithHostConfigModifier(func(h *container.HostConfig) { h.Privileged = true }))
 	if helper != nil {

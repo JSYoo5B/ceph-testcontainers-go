@@ -347,7 +347,7 @@ test sequential. Any other value fails the test. CI uses `2`.
 `ghcr.io/jsyoo5b/ceph-testcontainers-<role>:official-<release>`, or
 `quay.io/ceph/ceph:v<release>` for each role with `--source upstream`. It
 pulls the tags first and prints the version that the image reports.
-For both sources, the same pull step prepares the netem helper and the Ryuk image named by the project's testcontainers-go module.
+For both sources, the same pull step prepares the netem helper, the Ryuk image named by the project's testcontainers-go module and the [external images](#images-other-than-the-ceph-roles) of the chosen tests.
 If the script cannot resolve Ryuk or pull a required image, it stops before `go test`.
 Testcontainers starts Ryuk when a test first needs it.
 
@@ -389,6 +389,34 @@ automatically. With plain `go test`, pass the corresponding tags.
 
 Whether an image satisfies the role contract is checked by
 ceph-testcontainers-images, not by this suite.
+
+### Images other than the Ceph roles
+
+A test that starts an image besides the Ceph role images, such as a broker, an
+identity provider, a fault helper or a plain `busybox`, takes it from
+`internal/integration/harness/external_images.go`. To add one, declare a
+constant there and an entry in `externalImages` with the names of the tests
+that start it. `tests.py` reads the entries and pulls the image before
+`go test` when one of these tests is chosen. A new test that uses a declared
+image needs its name in the entry too. The same file declares the official
+Ceph image, which some tests start beside the role images.
+
+A unit test fails when a Go file below `internal/integration` or `capture`
+names another tagged image. Ceph images and names that no registry serves,
+such as `ceph-offline-missing.invalid`, are exempt.
+
+These variables replace a declared image, in a plain `go test` and in
+`tests.py`:
+
+| Variable | Image |
+| --- | --- |
+| `CEPH_TEST_VAULT_IMAGE` | Vault server |
+| `CEPH_TEST_CAPTURE_IMAGE` | Packet-capture helper |
+| `CEPH_TEST_BLOCKIO_HELPER_IMAGE` | Block I/O helper |
+| `CEPH_TEST_CLOCK_HELPER_IMAGE` | Clock helper |
+
+`tests.py` pulls the replacement instead of the declared image. Outside CI it
+uses a replacement that the engine already has, so a local build works.
 
 ### What features may rely on in images
 

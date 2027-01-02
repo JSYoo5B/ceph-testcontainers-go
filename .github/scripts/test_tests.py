@@ -194,6 +194,10 @@ class Jobs(unittest.TestCase):
 
 
 class Images(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tests = tests.find_tests()
+
     def test_each_role_has_an_image(self):
         images = tests.image_environment("18.2.4")
         self.assertEqual(images["CEPH_TEST_RBD_AUX_IMAGE"], tests.REGISTRY + "rbd-aux:official-18.2.4")
@@ -202,6 +206,49 @@ class Images(unittest.TestCase):
 
     def test_the_helper_image_is_still_declared(self):
         self.assertEqual(len(tests.helper_images()), 1)
+
+    def planned(self, word, release="20.2.6", **environment):
+        """The external images of the jobs that a selection plans."""
+        with mock.patch.dict(os.environ, {"CI": "true", **environment}):
+            for variable in {variable for _, variable, _ in tests.declared_images()} - {"", *environment}:
+                os.environ.pop(variable, None)
+            return {image for _, jobs in tests.plan(tests.select([word], self.tests), self.tests, [release])
+                    for job in jobs for image in tests.external_images(job["tests"].split(), release)}
+
+    def test_a_plan_contains_the_external_images_of_its_tests(self):
+        helper = tests.REGISTRY + "%s:v1"
+        for word, images in (
+            ("TestRGWBrokerNotifications", {"apache/kafka:4.4.0", "rabbitmq:4.4.2-management-alpine"}),
+            ("TestRGWWebIdentity", {"quay.io/keycloak/keycloak:26.8.4"}),
+            ("TestRGWExternalKMS", {"hashicorp/vault:1.21.4"}),
+            ("TestCaptureTargetTraffic", {helper % "capture", "busybox:1.37.0"}),
+            ("TestClockOffsetMonitors", {helper % "clock"}),
+            ("TestBlockIOMainDeviceRecovery", {helper % "blockio"}),
+            ("TestRGWS3", set()),
+        ):
+            with self.subTest(word=word):
+                self.assertEqual(self.planned(word), images)
+
+    def test_the_official_image_has_the_release_of_the_job(self):
+        self.assertEqual(self.planned("TestMGRImageOfficialSlot", "19.2.8"), {"quay.io/ceph/ceph:v19.2.8"})
+
+    def test_every_declared_pattern_names_a_test(self):
+        for image, _, patterns in tests.declared_images():
+            for pattern in patterns:
+                with self.subTest(image=image, pattern=pattern):
+                    self.assertTrue(tests.select([pattern], self.tests))
+
+    def test_a_variable_replaces_the_declared_image(self):
+        for variable, word in (("CEPH_TEST_VAULT_IMAGE", "TestRGWExternalKMS"),
+                               ("CEPH_TEST_BLOCKIO_HELPER_IMAGE", "TestBlockIOMainDeviceRecovery")):
+            with self.subTest(variable=variable):
+                self.assertEqual(self.planned(word, **{variable: "example.invalid/mine:1"}), {"example.invalid/mine:1"})
+
+    def test_only_a_desk_uses_a_replacement_that_the_engine_has(self):
+        with mock.patch.object(tests, "on_engine", return_value=True):
+            for ci, images in (("", set()), ("true", {"mine:dev"})):
+                with self.subTest(ci=ci):
+                    self.assertEqual(self.planned("TestRGWExternalKMS", CI=ci, CEPH_TEST_VAULT_IMAGE="mine:dev"), images)
 
 
 class BugTags(unittest.TestCase):
@@ -408,6 +455,19 @@ if [ "$1" = run ]; then echo "exec format error" >&2; exit 125; fi
         self.assertEqual(artifact["results"], {})
         self.assertIn("cannot pull " + self.ryuk, artifact["preparation_error"])
         self.assertIn("go test did not run", (self.root / "summary.md").read_text())
+
+    def test_an_external_image_that_cannot_be_pulled_stops_the_job(self):
+        declared = [("example.invalid/broker:1", "", ["TestA"]), ("example.invalid/other:1", "", ["TestOther"])]
+        with mock.patch.object(tests, "declared_images", lambda: declared):
+            with self.assertRaisesRegex(SystemExit, "Image preparation failed.*cannot pull example.invalid/broker:1"):
+                self.run_job([], fail_pull="example.invalid/broker:1")
+        self.assertFalse((self.root / "args").exists())
+        pulls = (self.root / "pulls").read_text().splitlines()
+        self.assertEqual(pulls.count("example.invalid/broker:1"), 4)
+        self.assertNotIn("example.invalid/other:1", pulls)
+        artifact = json.loads((self.root / "out/results.json").read_text())
+        self.assertEqual(artifact["preparation_error"], "cannot pull example.invalid/broker:1")
+        self.assertEqual(artifact["results"], {})
 
     def test_every_image_that_cannot_be_pulled_is_named(self):
         with self.assertRaisesRegex(SystemExit, "cannot pull ghcr.io/.*cephfs:official-20.2.6; cannot pull ghcr.io/.*rgw:official-20.2.6"):

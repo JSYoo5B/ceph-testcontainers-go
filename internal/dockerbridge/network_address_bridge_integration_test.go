@@ -10,6 +10,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/fault"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/dockerbridge"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 	dockernetwork "github.com/moby/moby/api/types/network"
 	mobycl "github.com/moby/moby/client"
@@ -79,7 +80,7 @@ func TestRecoverableBridgeEndpointIdentity(t *testing.T) {
 	const priority = 7
 	ctr, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
 		ContainerRequest: testcontainers.ContainerRequest{
-			Image:          "busybox:1.37.0",
+			Image:          harness.BusyboxImage,
 			Entrypoint:     []string{"/bin/sh", "-c"},
 			Cmd:            []string{"exec sleep 300"},
 			Networks:       []string{first.Name},

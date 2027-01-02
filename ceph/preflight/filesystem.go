@@ -21,8 +21,8 @@ type RBDProbe struct {
 }
 
 type filesystemChecks struct {
-	kind, formatter string
-	clone           bool
+	kind, formatter, mode string
+	clone                 bool
 }
 
 func filesystemRequirements(request Request) (filesystemChecks, error) {
@@ -32,11 +32,11 @@ func filesystemRequirements(request Request) (filesystemChecks, error) {
 	if !slices.Contains(request.Capabilities, CapabilityKernelRBD) {
 		return filesystemChecks{}, failure(ceph.ErrInvalidRequest, "Filesystem requires %s", CapabilityKernelRBD)
 	}
-	kind, formatter, clone, err := krbdconfig.Requirements(request.Filesystem)
+	kind, formatter, mode, clone, err := krbdconfig.Requirements(request.Filesystem)
 	if err != nil {
 		return filesystemChecks{}, failure(ceph.ErrInvalidRequest, "invalid Filesystem: %w", err)
 	}
-	return filesystemChecks{kind, formatter, clone}, nil
+	return filesystemChecks{kind, formatter, mode, clone}, nil
 }
 
 func (fs filesystemChecks) plan(report *Report) {
@@ -84,19 +84,19 @@ func (fs filesystemChecks) registration(ctx context.Context, helper probeContain
 
 func (fs filesystemChecks) lookup(ctx context.Context, probes prober, r *resources) error {
 	const key = CheckKeyKernelRBDFormatter
-	guidance := "use a formatter image with sh, sleep and " + krbdconfig.FormatterTools(fs.kind)
+	guidance := "use a formatter image with sh, sleep and " + krbdconfig.FormatterTools(fs.kind, fs.mode)
 	helper, err := r.container(ctx, probes, "kernel.rbd.formatter", fs.formatter,
 		testcontainers.WithEntrypoint("sleep", "infinity"), testcontainers.WithCmd(),
 		testcontainers.WithHostConfigModifier(func(h *container.HostConfig) { h.NetworkMode = "none" }))
 	if err != nil {
 		return startFailed(ctx, err, r.report, key, refused, "allow the isolated formatter container", guidance)
 	}
-	result, err := helper.Exec(ctx, "sh", "-c", krbdconfig.FormatterProbe(fs.kind))
+	result, err := helper.Exec(ctx, "sh", "-c", krbdconfig.FormatterProbe(fs.kind, fs.mode))
 	switch {
 	case err != nil || ctx.Err() != nil || commandFailed(result):
 		return probeFailed(ctx, errors.Join(err, errors.New("incomplete tool lookup")), r.report, key, guidance)
 	case result.ExitCode == krbdconfig.FormatterMissing:
-		r.report.set(key, StateUnavailable, KindImage, SourceHelperProbe, "the formatter lacks "+krbdconfig.FormatterTools(fs.kind), guidance)
+		r.report.set(key, StateUnavailable, KindImage, SourceHelperProbe, "the formatter lacks "+krbdconfig.FormatterTools(fs.kind, fs.mode), guidance)
 	case result.ExitCode != 0:
 		return probeFailed(ctx, errors.New("formatter lookup failed"), r.report, key, guidance)
 	default:

@@ -375,7 +375,7 @@ A test that applies a network profile with a `Rate` requests `CapabilityNetworkR
 
 Pass the same `krbd.Config.Filesystem` value to `Request.Filesystem` with
 `CapabilityKernelRBD`. A nil interface selects a raw mapping. For a fresh
-volume, use e.g. `krbd.Ext4{SizeMiB: 64, FormatImage: "debian:bookworm-slim"}`.
+volume, use e.g. `krbd.Ext4{SizeMiB: 64, FormatImage: "ghcr.io/jsyoo5b/ceph-testcontainers-fs:v1"}`.
 For a clone, set only `Source` on the chosen type (`krbd.Ext4`, `krbd.XFS` or `krbd.Btrfs`).
 A typed nil, unsupported configuration or conflicting preparation inputs fail before helper startup.
 
@@ -383,6 +383,7 @@ Both modes check kernel registration for the selected filesystem in addition to 
 Btrfs clones also need temporary FSIDs. An incomplete probe leaves registration unknown.
 Only a fresh volume starts a second helper from `FormatImage`, without devices or network access.
 It checks for `mkfs.ext4`, `mkfs.xfs` with GNU `dd`, or `mkfs.btrfs` as appropriate.
+With a `FormatterMode` it also checks for `fs-format`, that mode and the tools that `fs-format` runs.
 
 [krbd.Run](rbd-krbd.md) repeats admission. Preflight never creates an
 image or checks the actual size, on-disk features, source identity or

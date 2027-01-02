@@ -175,7 +175,7 @@ func fuseClientImage(t *testing.T, ctx context.Context, m *cephFSSingleMDS) (str
 	if !regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`).MatchString(version) {
 		t.Fatalf("%v, and Ceph version %q names no official image", refused, version)
 	}
-	return "quay.io/ceph/ceph:v" + version, refused
+	return harness.OfficialCephImage(version), refused
 }
 
 // startFuseClient starts an idle client container of identity with

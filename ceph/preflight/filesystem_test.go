@@ -80,6 +80,7 @@ func TestFilesystemChecks(t *testing.T) {
 		"unregistered":         {value: fresh, registration: "ext4dev", fs: StateUnavailable, tool: StateObserved, verdict: StateUnavailable},
 		"failed with match":    {value: fresh, registration: "ext4", readExit: 1, fs: StateUnknown, tool: StateObserved, verdict: StateUnknown, failure: ceph.ErrNativeFailure},
 		"failed without match": {value: fresh, readExit: 1, fs: StateUnknown, tool: StateObserved, verdict: StateUnknown, failure: ceph.ErrNativeFailure},
+		"incompatible helper":  {value: krbd.Ext4{SizeMiB: 64, FormatImage: fresh.FormatImage, FormatterMode: krbd.FormatterFailAfter}, registration: "ext4", toolExit: krbdconfig.FormatterMissing, fs: StateObserved, tool: StateUnavailable, verdict: StateUnavailable},
 		"missing tool":         {value: fresh, registration: "ext4", toolExit: krbdconfig.FormatterMissing, fs: StateObserved, tool: StateUnavailable, verdict: StateUnavailable},
 		"lookup failed":        {value: fresh, registration: "ext4", toolExit: 127, fs: StateObserved, tool: StateUnknown, verdict: StateUnknown, failure: ceph.ErrNativeFailure},
 		"lookup cancelled":     {value: fresh, registration: "ext4", cancel: true, fs: StateObserved, tool: StateUnknown, verdict: StateUnknown, failure: context.Canceled},
@@ -111,6 +112,9 @@ func TestFilesystemChecks(t *testing.T) {
 					}
 					if _, ok := tc.value.(krbd.XFS); ok {
 						tool = "mkfs.xfs && command -v dd && dd if=/dev/null of=/dev/null bs=1M conv=sparse"
+					}
+					if f, ok := tc.value.(krbd.Ext4); ok && f.FormatterMode != krbd.FormatterNormal {
+						tool = "fs-format && command -v mkfs.ext4 && fs-format --help | grep -qw -e '" + string(f.FormatterMode) + "'"
 					}
 					if !slices.Equal(argv, []string{"sh", "-c", "command -v " + tool + " || exit 42"}) {
 						t.Fatalf("unexpected command: %v", argv)

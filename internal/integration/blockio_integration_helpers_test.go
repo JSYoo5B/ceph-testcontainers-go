@@ -22,18 +22,6 @@ import (
 
 var errBlockIORecoveryRead = errors.New("recovery read did not return acknowledged bytes")
 
-// blockIOHelperImage is the published helper, or the contract-1 helper that
-// CEPH_TEST_BLOCKIO_HELPER_IMAGE selects instead.
-func blockIOHelperImage(t *testing.T) string {
-	t.Helper()
-	image := os.Getenv("CEPH_TEST_BLOCKIO_HELPER_IMAGE")
-	if image == "" {
-		image = blockio.HelperImage
-	}
-	t.Logf("blockio helper: %s", image)
-	return image
-}
-
 // blockIOClusterOptions selects the Ceph images and a cluster without initial
 // OSDs for an OSD on a blockio backend.
 func blockIOClusterOptions(t *testing.T) (image string, opts []testcontainers.ContainerCustomizer) {
@@ -50,8 +38,8 @@ func blockIOClusterOptions(t *testing.T) (image string, opts []testcontainers.Co
 		image = essential
 		opts = append(opts, ceph.WithImageOptions(ceph.ImageOptions{}.WithImageSet(ceph.ImageSet{Essential: essential, Client: clientImage})))
 	} else if selected, err := harness.IntegrationImage(os.Getenv, "CEPH_TEST_IMAGE"); err != nil {
-		// CEPH_TEST_IMAGE or the default aggregate image; prepared role
-		// images replace that fallback in CI's image preparation.
+		// CEPH_TEST_IMAGE or the default aggregate image. CI never gets here:
+		// tests.py pulls the role images and sets their variables.
 		t.Fatal(err)
 	} else {
 		image = selected
@@ -88,7 +76,7 @@ func (c *attachInterrupter) Exec(ctx context.Context, argv []string, opts ...tce
 func testBlockIOReleaseAfterFailedAttach(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Minute)
 	defer cancel()
-	backend, err := blockio.Run(ctx, blockIOHelperImage(t), blockio.WithConfig(blockio.Config{Size: 1 << 30}))
+	backend, err := blockio.Run(ctx, harness.BlockIOImage(t), blockio.WithConfig(blockio.Config{Size: 1 << 30}))
 	if backend != nil {
 		testcontainers.CleanupContainer(t, backend)
 	}
@@ -139,7 +127,7 @@ func testBlockIOReleaseAfterFailedAttach(t *testing.T) {
 func testBlockIOMainDeviceRecovery(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 18*time.Minute)
 	defer cancel()
-	backend, err := blockio.Run(ctx, blockIOHelperImage(t), blockio.WithConfig(blockio.Config{Size: 1 << 30}))
+	backend, err := blockio.Run(ctx, harness.BlockIOImage(t), blockio.WithConfig(blockio.Config{Size: 1 << 30}))
 	if backend != nil {
 		// Register the backend first, so the cluster is cleaned up first.
 		testcontainers.CleanupContainer(t, backend)

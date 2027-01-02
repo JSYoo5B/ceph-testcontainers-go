@@ -23,7 +23,7 @@ func TestPreflightRGWMetadataImage(t *testing.T) {
 	testgate.Docker(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Minute)
 	defer cancel()
-	metadataImage := "quay.io/ceph/ceph:v" + imageRelease(t, ctx, harness.EssentialImage(t))
+	metadataImage := harness.OfficialCephImage(imageRelease(t, ctx, harness.EssentialImage(t)))
 	docker := mgrImageDocker(t, ctx)
 	prepareMetadataControl(t, ctx, docker, metadataImage)
 	assertMetadataImage(t, ctx, docker, metadataImage, "", preflight.StateObserved)

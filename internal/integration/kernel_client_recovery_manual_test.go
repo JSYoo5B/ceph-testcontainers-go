@@ -35,10 +35,10 @@ const (
 	ownerLossDirEnv    = "CTG_KERNEL_OWNER_LOSS_DIR"
 	ownerLossPool      = "krbd"
 	ownerLossFS        = "kmount"
-	ownerLossConsumer  = "busybox:1.37.0"
+	ownerLossConsumer  = harness.BusyboxImage
 	// The probe reads the engine's kernel state from the host PID
 	// namespace; it changes nothing.
-	ownerLossProbeImage = "busybox:1.37.0"
+	ownerLossProbeImage = harness.BusyboxImage
 	// ownerLossTimeout is the fixtures' Timeout: after the cluster is gone,
 	// the kernel client gives up on it after this long, which bounds every
 	// release.

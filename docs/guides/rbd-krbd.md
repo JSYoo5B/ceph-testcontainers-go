@@ -205,13 +205,14 @@ filesystem.
 | --- | --- | --- |
 | `SizeMiB` | size of the new image | must be zero |
 | `FormatImage` | image of the formatter, with `sh`, `sleep` and the matching `mkfs.ext4`, `mkfs.btrfs` or `mkfs.xfs` | must be empty |
+| `FormatterMode` | fault to inject into the format (see [Formatter faults](#formatter-faults)); zero formats normally | must be zero |
 | `UID`, `GID`, `Mode` | owner and permissions of the root directory (mode zero is `0755`) | must be zero |
 | `Source` | nil | the existing snapshot, with optional `ImageID` and `SnapshotID` pins |
 
 ```go
 volume, err := krbd.Run(ctx, facts.Images.Client, krbd.WithConfig(krbd.Config{
 	Cluster: cluster, Client: identity, Pool: "krbd", Image: "volume",
-	Filesystem: krbd.Ext4{SizeMiB: 256, FormatImage: "debian:bookworm-slim", UID: 1000, GID: 1000, Mode: 0o750},
+	Filesystem: krbd.Ext4{SizeMiB: 256, FormatImage: "ghcr.io/jsyoo5b/ceph-testcontainers-fs:v1", UID: 1000, GID: 1000, Mode: 0o750},
 }))
 if volume != nil {
 	t.Cleanup(func() { _ = volume.Terminate(context.Background()) })
@@ -224,17 +225,67 @@ sut, err := testcontainers.Run(ctx, sutImage, volume.WithMount("/data"),
 testcontainers.CleanupContainer(t, sut)
 ```
 
+`ghcr.io/jsyoo5b/ceph-testcontainers-fs:v1` has the tools of all three
+filesystems. Any other image with the matching tool works for a normal format.
+
+### Formatter faults
+
+`FormatterMode` on `krbd.Ext4`, `krbd.Btrfs` or `krbd.XFS` makes the formatter
+of one Run fail at a chosen point. It needs the `fs-format` command of fs helper
+contract 1, which `ghcr.io/jsyoo5b/ceph-testcontainers-fs:v1` has.
+
+| Mode | What Run returns | What the image holds |
+| --- | --- | --- |
+| `FormatterNormal` (zero) | the mounted volume | the filesystem |
+| `FormatterFailBefore` | a `*ceph.NativeFailure` of `fs-format` with `ExitCode` 70 | zeros |
+| `FormatterFailAfter` | a `*ceph.NativeFailure` of `fs-format` with `ExitCode` 70 | the whole filesystem, never mounted |
+| `FormatterStall` | the error of the ended context, or of `Timeout` | zeros |
+
+Run refuses an unknown mode or a mode with `Source` (`ceph.ErrInvalidRequest`)
+and a helper without the mode or a tool that it needs (`ceph.ErrImageCapability`)
+before it creates the image. It never formats normally instead.
+
+Check the exit code with `errors.As`. Any other code also matches
+`ceph.ErrNativeFailure`, but means that the formatter failed on its own. Exit code
+70 cannot tell the two injected failures apart, so read the image or
+`volume.Device` before `Terminate`.
+
+After a fault Run also returns the partial fixture, with the image in `Prepared`
+and the mapping in `Device`, but without a mount. `Terminate` releases both.
+
+To cancel during the stall, pass a channel. It receives one value when the
+formatter of this Run waits, also when other formatters use the same image:
+
+```go
+ctx, cancel := context.WithCancel(ctx)
+defer cancel()
+stalled := make(chan struct{})
+go func() {
+	select {
+	case <-stalled:
+		cancel()
+	case <-ctx.Done():
+	}
+}()
+volume, err := krbd.Run(ctx, facts.Images.Client, krbd.WithConfig(krbd.Config{
+	Cluster: cluster, Client: identity, Pool: "krbd", Image: "stalled",
+	Filesystem: krbd.Ext4{SizeMiB: 64, FormatImage: "ghcr.io/jsyoo5b/ceph-testcontainers-fs:v1", FormatterMode: krbd.FormatterStall},
+	FormatterStalled: stalled,
+}))
+if volume != nil {
+	t.Cleanup(func() { _ = volume.Terminate(context.Background()) })
+}
+if !errors.Is(err, context.Canceled) {
+	t.Fatal(err)
+}
+```
+
+The mode controls only the formatter that the fixture starts, not an `mkfs` in a
+service container.
+
 ### Btrfs volumes
 
-Use a Linux engine with Btrfs already registered. Build the formatter for
-`ExampleBtrfs` and `ExampleRun_clone` with the following command.
-
-```sh
-docker build -t krbd-btrfs - <<'EOF'
-FROM debian:bookworm-slim
-RUN apt-get update && apt-get install -y --no-install-recommends btrfs-progs
-EOF
-```
+Use a Linux engine with Btrfs already registered.
 
 Allow 512 MiB for a fresh volume with btrfs-progs 6.2. Run rejects sizes
 below 128 MiB. Only a single whole-device member and the top-level tree
@@ -254,14 +305,7 @@ Recover retain uncertain mounts and mounts with live consumers.
 
 ### XFS volumes
 
-Use a kernel that already lists `xfs` in `/proc/filesystems`. Build the
-formatter for the compiled `ExampleXFS`
-with `docker build -t krbd-xfs .` from this Dockerfile.
-
-```dockerfile
-FROM debian:bookworm-slim
-RUN apt-get update && apt-get install -y --no-install-recommends xfsprogs
-```
+Use a kernel that already lists `xfs` in `/proc/filesystems`.
 
 Use GNU `dd` and writable space in the formatter for a sparse file the size
 of the new image. Direct `mkfs.xfs` can require permission to change the

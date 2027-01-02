@@ -24,21 +24,6 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 )
 
-// helperImage is the published reference helper of packet-capture contract
-// 1, which the test uses without CEPH_TEST_CAPTURE_IMAGE; the SDK chooses no
-// default image.
-const helperImage = "ghcr.io/jsyoo5b/ceph-testcontainers-capture:v1"
-
-func captureHelper(t *testing.T) string {
-	t.Helper()
-	image := os.Getenv("CEPH_TEST_CAPTURE_IMAGE")
-	if image == "" {
-		image = helperImage
-	}
-	t.Logf("capture helper: %s", image)
-	return image
-}
-
 // controlledFailureTB records an intentional workload failure without failing
 // the outer validation test. Real capture, archive and cleanup run unchanged.
 // Its failed flag and recorded errors are part of the negative-control oracle.
@@ -69,7 +54,7 @@ func TestCaptureFailureArchive(t *testing.T) {
 	testgate.Manual(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
 	defer cancel()
-	helper := captureHelper(t)
+	helper := harness.CaptureImage(t)
 	for _, raw := range []bool{false, true} {
 		t.Run(fmt.Sprintf("raw_%t", raw), func(t *testing.T) {
 			bridge, err := dockerbridge.New(ctx)
@@ -86,7 +71,7 @@ func TestCaptureFailureArchive(t *testing.T) {
 				t.Fatal(err)
 			}
 			runTarget := func(command []string) testcontainers.Container {
-				c, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{ContainerRequest: testcontainers.ContainerRequest{Image: "busybox:1.37.0", Networks: []string{bridge.Name}, Cmd: command}, Started: true})
+				c, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{ContainerRequest: testcontainers.ContainerRequest{Image: harness.BusyboxImage, Networks: []string{bridge.Name}, Cmd: command}, Started: true})
 				if c != nil {
 					t.Cleanup(func() {
 						cctx, done := context.WithTimeout(context.Background(), time.Minute)

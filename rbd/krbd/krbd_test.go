@@ -567,6 +567,51 @@ func TestFilesystemCarrier(t *testing.T) {
 	}
 }
 
+func TestFormatterMode(t *testing.T) {
+	source := &SnapshotSource{Pool: "pool", Image: "seed", Snapshot: "base"}
+	stalled := make(chan<- struct{})
+	for name, tc := range map[string]struct {
+		config Config
+		valid  bool
+	}{
+		"normal":                  {Config{Filesystem: Ext4{SizeMiB: 64, FormatImage: "fs"}}, true},
+		"ext4 fault":              {Config{Filesystem: Ext4{SizeMiB: 64, FormatImage: "fs", FormatterMode: FormatterFailBefore}}, true},
+		"xfs fault":               {Config{Filesystem: XFS{SizeMiB: 512, FormatImage: "fs", FormatterMode: FormatterFailAfter}}, true},
+		"btrfs stall":             {Config{Filesystem: Btrfs{SizeMiB: 512, FormatImage: "fs", FormatterMode: FormatterStall}, FormatterStalled: stalled}, true},
+		"unknown mode":            {Config{Filesystem: Ext4{SizeMiB: 64, FormatImage: "fs", FormatterMode: "fail"}}, false},
+		"ext4 clone with a fault": {Config{Filesystem: Ext4{Source: source, FormatterMode: FormatterFailAfter}}, false},
+		"xfs clone with a fault":  {Config{Filesystem: XFS{Source: source, FormatterMode: FormatterFailAfter}}, false},
+		"signal without a stall":  {Config{Filesystem: Ext4{SizeMiB: 64, FormatImage: "fs", FormatterMode: FormatterFailAfter}, FormatterStalled: stalled}, false},
+	} {
+		if _, err := validateFilesystem(tc.config); (err == nil) != tc.valid {
+			t.Errorf("%s: valid=%t, got %v", name, tc.valid, err)
+		}
+	}
+}
+
+// formatterExec answers the execs of a formatter with one exit code.
+type formatterExec struct {
+	testcontainers.Container
+	code int
+}
+
+func (f formatterExec) Exec(context.Context, []string, ...tcexec.ProcessOption) (int, io.Reader, error) {
+	return f.code, strings.NewReader(""), nil
+}
+
+func TestInjectedFaultNeverSucceeds(t *testing.T) {
+	c := &Container{config: Config{Timeout: time.Minute}}
+	for _, mode := range []FormatterMode{FormatterFailBefore, FormatterFailAfter, FormatterStall} {
+		for _, code := range []int{0, 1, formatterInjected} {
+			err := c.injectFault(t.Context(), formatterExec{code: code}, filesystemPlan{kind: "ext4", FormatterMode: mode}, "id")
+			injected := err != nil && strings.Contains(err.Error(), "injected fault")
+			if want := code == formatterInjected && mode != FormatterStall; err == nil || injected != want || want && !errors.Is(err, ceph.ErrNativeFailure) {
+				t.Errorf("%s exited %d: %v", mode, code, err)
+			}
+		}
+	}
+}
+
 func TestXFSPlan(t *testing.T) {
 	src := SnapshotSource{Pool: "pool", Image: "seed", Snapshot: "base"}
 	option := WithConfig(Config{Filesystem: &XFS{Source: &src}})
