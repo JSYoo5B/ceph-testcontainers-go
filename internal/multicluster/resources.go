@@ -180,16 +180,14 @@ func inspectControlRunning(ctx context.Context, name string, control testcontain
 // invalid marks a refused request.
 func invalid(err error) error { return &ceph.OperationError{Kind: ceph.ErrInvalidRequest, Err: err} }
 
-// RunClient starts an idle CLI client attached to cluster and, on bridge
-// networks, to peerNetwork. owned records it for cleanup.
-func RunClient(ctx context.Context, image string, cluster *ceph.Container, peerNetwork string, owned *Resources, peers ...*ceph.Container) (testcontainers.Container, error) {
+// RunClient starts an idle CLI client attached to cluster, which owns it, and,
+// on bridge networks, to peerNetwork. peer is the other cluster that the client
+// reaches; a nil peer means that the client is not enrolled in the zone
+// boundary of another cluster. owned records the client for cleanup.
+func RunClient(ctx context.Context, image string, cluster, peer *ceph.Container, peerNetwork string, owned *Resources) (testcontainers.Container, error) {
 	facts, err := ceph.FactsOf(cluster)
 	if err != nil {
 		return nil, err
-	}
-	var peer *ceph.Container
-	if len(peers) > 0 {
-		peer = peers[0]
 	}
 	opts := []testcontainers.ContainerCustomizer{cluster.WithClient(), servicehook.Replication(cluster, peer, false), ceph.WithIdleEntrypoint()}
 	if peerNetwork != "" && !facts.UsesHostNetwork {
@@ -208,10 +206,4 @@ func RunClient(ctx context.Context, image string, cluster *ceph.Container, peerN
 		return ctr, fmt.Errorf("run multicluster CLI client: %w", err)
 	}
 	return ctr, nil
-}
-
-// CephBefore reports whether cluster's recorded release is older than major.
-// An unknown version keeps the default image's command forms.
-func CephBefore(cluster *ceph.Container, major int) bool {
-	return cluster != nil && servicehook.CephBefore(cluster, major)
 }

@@ -93,18 +93,6 @@ func Gateways(tb testing.TB, c *ceph.Container) []*rgw.Gateway {
 	return gateways
 }
 
-// RGWGateways returns the RGW gateways of the cluster started by rgw.Run.
-//
-//testdouble:shared-assertion
-func RGWGateways(tb testing.TB, c *rgw.Container) []*rgw.Gateway {
-	tb.Helper()
-	gateways, err := rgw.Gateways(ctx(tb), c.Container)
-	if err != nil {
-		tb.Fatalf("list gateways: %v", err)
-	}
-	return gateways
-}
-
 // ServiceContainers returns tracked optional-service handles, including those
 // still recorded after termination. Its bounded detached context also works
 // during cleanup, without turning inventory failure into an empty result.

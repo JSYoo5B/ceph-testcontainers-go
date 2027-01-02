@@ -23,7 +23,7 @@ import (
 const (
 	InterposerPath = "/opt/ceph-testcontainers/clock/libfaketime.so.1"
 	ManifestPath   = "/opt/ceph-testcontainers/clock/build.json"
-	FileLimit      = 16 << 20
+	fileLimit      = 16 << 20
 )
 
 // ErrCapability means that the image's files do not meet the clock contract.
@@ -189,10 +189,10 @@ func ReadFiles(ctx context.Context, ctr FileSource) (manifest, interposer []byte
 			return nil, err
 		}
 		defer func() { _ = r.Close() }()
-		data, err := clusterutil.ReadLimited(r, FileLimit)
+		data, err := clusterutil.ReadLimited(r, fileLimit)
 		var tooLarge *clusterutil.LimitError
 		if errors.As(err, &tooLarge) {
-			return nil, fmt.Errorf("%w: %s is larger than %d bytes", ErrCapability, path, FileLimit)
+			return nil, fmt.Errorf("%w: %s is larger than %d bytes", ErrCapability, path, fileLimit)
 		}
 		return data, err
 	}

@@ -238,10 +238,10 @@ func (f file) render() []byte {
 	return []byte(out.String())
 }
 
-// Scan is what the strict scan reports about a configuration that has one
+// scanResult is what the strict scan reports about a configuration that has one
 // global section with one mon_host entry: that entry's value and the cluster
 // FSID, or the reason the FSID is unusable.
-type Scan struct {
+type scanResult struct {
 	MonitorHost string
 	FSID        string
 	FSIDErr     error
@@ -250,16 +250,16 @@ type Scan struct {
 // Read scans config and reports its global mon_host and fsid. It refuses
 // what ReplaceGlobalMonitorHost refuses; an unusable FSID is reported in
 // FSIDErr, not as the error.
-func Read(config []byte) (Scan, error) {
+func Read(config []byte) (scanResult, error) {
 	f, err := scan(config)
 	if err != nil {
-		return Scan{}, err
+		return scanResult{}, err
 	}
 	host, err := f.monitorHost()
 	if err != nil {
-		return Scan{}, err
+		return scanResult{}, err
 	}
-	result := Scan{MonitorHost: strings.TrimSpace(f.lines[host].content[strings.IndexByte(f.lines[host].content, '=')+1:])}
+	result := scanResult{MonitorHost: strings.TrimSpace(f.lines[host].content[strings.IndexByte(f.lines[host].content, '=')+1:])}
 	result.FSID, result.FSIDErr = f.fsid()
 	return result, nil
 }

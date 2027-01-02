@@ -753,9 +753,8 @@ without a row also fails the test; an unlisted patch uses its major release's ro
 without a cluster.
 
 Command-form differences that every supported release supports (the cluster's internal
-`cephBefore`, reached through `internal/servicehook`, and
-`multicluster.CephBefore`) belong to the fixtures and their own tests, not to
-this table.
+`cephBefore`, which other packages reach through `servicehook.CephBefore`)
+belong to the fixtures and their own tests, not to this table.
 
 ## Debugging a failing local run
 

@@ -115,7 +115,7 @@ type cpuLimitClient interface {
 //testdouble:dependency-port
 type cpuLimitEngine struct {
 	connect func(context.Context) (cpuLimitClient, error)
-	// read returns the output of cpuFilesArgv run inside the container.
+	// read returns the files that cpulimit.Read reads in the container.
 	read func(context.Context, testcontainers.Container) ([]byte, error)
 }
 
@@ -464,7 +464,7 @@ func (lease *CPULimitLease) observe(ctx context.Context, docker cpuLimitClient) 
 	return now, nil
 }
 
-// parseCPUFiles decodes the output of cpuFilesArgv with cpulimit.Parse.
+// parseCPUFiles decodes the output of cpulimit.Read with cpulimit.Parse.
 func parseCPUFiles(data []byte) (cpuMax, CPULimitStatus, error) {
 	limit, stat, err := cpulimit.Parse(data)
 	if err != nil {

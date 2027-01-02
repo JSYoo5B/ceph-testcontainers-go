@@ -37,7 +37,7 @@ func TestRGWMinimalS3Recipe(t *testing.T) {
 
 	// Four containers: the MON, which also runs the Ceph CLIs, the MGR, the
 	// OSD and the gateway.
-	gateways := clusteraccess.RGWGateways(t, cluster)
+	gateways := clusteraccess.Gateways(t, cluster.Container)
 	if len(clusteraccess.Monitors(t, cluster.Container)) != 1 || len(clusteraccess.Managers(t, cluster.Container)) != 1 || len(clusteraccess.OSDs(t, cluster.Container)) != 1 || len(gateways) != 1 {
 		t.Fatalf("Run started %d MONs, %d MGRs, %d OSDs and %d gateways, want one of each",
 			len(clusteraccess.Monitors(t, cluster.Container)), len(clusteraccess.Managers(t, cluster.Container)), len(clusteraccess.OSDs(t, cluster.Container)), len(gateways))

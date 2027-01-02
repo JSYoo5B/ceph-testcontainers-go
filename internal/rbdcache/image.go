@@ -8,9 +8,9 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 )
 
-// ImageProbeScript is the image-only part of Script's inspect operation. It
+// imageProbeScript is the image-only part of Script's inspect operation. It
 // writes one boolean per requirement and changes no cache or socket path.
-const ImageProbeScript = `    if python3 -c 'import ctypes; ctypes.CDLL(None).renameat2' 2>/dev/null; then echo rename=1
+const imageProbeScript = `    if python3 -c 'import ctypes; ctypes.CDLL(None).renameat2' 2>/dev/null; then echo rename=1
     else echo rename=0; fi
     if command -v flock >/dev/null 2>&1; then echo flock=1; else echo flock=0; fi
     if command -v ceph-immutable-object-cache >/dev/null 2>&1; then echo binary=1; else echo binary=0; fi
@@ -19,12 +19,12 @@ const ImageProbeScript = `    if python3 -c 'import ctypes; ctypes.CDLL(None).re
 `
 
 // ImageProbeArgv runs the same image lookup as StartImmutableObjectCache.
-func ImageProbeArgv() []string { return []string{"sh", "-c", ImageProbeScript} }
+func ImageProbeArgv() []string { return []string{"sh", "-c", imageProbeScript} }
 
 // ImageProbe records the image prerequisites of StartImmutableObjectCache.
 type ImageProbe struct{ Rename, Flock, Binary, Plugin bool }
 
-// ParseImageProbe accepts exactly the four booleans of ImageProbeScript.
+// ParseImageProbe accepts exactly the four booleans of imageProbeScript.
 func ParseImageProbe(raw []byte) (ImageProbe, error) {
 	values := map[string]bool{}
 	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {

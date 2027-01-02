@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clustertest"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/multicluster"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/moby/moby/api/types/container"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
@@ -1137,7 +1137,7 @@ func TestRBDReceiverDiscoveryReadsCeph19Namespaces(t *testing.T) {
 // recorded as 19 still decodes.
 func TestRBDReceiverStatusDecodesTheDaemonReportShape(t *testing.T) {
 	h := newReceiverHarness(t, "ns-a", "ns-a", 1)
-	if multicluster.CephBefore(h.m.pair.config.Destination, 20) {
+	if servicehook.CephBefore(h.m.pair.config.Destination, 20) {
 		t.Fatal("the harness destination must not be recorded as Ceph 19")
 	}
 	row := map[string]any{"pool": "images", "peer": "uuid: " + receiverPeerUUID + " cluster: source client: " + receiverPeerClient, "state": "running",

@@ -6,8 +6,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/internal/zoneimage"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
-	"github.com/JSYoo5B/ceph-testcontainers-go/internal/zoneimage"
 )
 
 func TestZoneImageRequiresBothOperationRoles(t *testing.T) {

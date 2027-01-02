@@ -393,7 +393,7 @@ func (f *Fixture) addZone(ctx context.Context, image string, config ZoneConfig, 
 	if f.httpNetwork != nil {
 		peerNetwork = f.httpNetwork.Name
 	}
-	state.client, err = multicluster.RunClient(ctx, addition.clientImage, config.Cluster, peerNetwork, &f.owned)
+	state.client, err = multicluster.RunClient(ctx, addition.clientImage, config.Cluster, nil, peerNetwork, &f.owned)
 	if err != nil {
 		return &state.Zone, err
 	}
