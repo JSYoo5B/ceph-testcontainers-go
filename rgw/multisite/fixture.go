@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -505,7 +507,7 @@ func (f *Fixture) bootstrapSourceZone(ctx context.Context, image string, setup p
 		return err
 	}
 	defer source.releaseUnused(ctx)
-	f.realm.sourceURL, f.realm.destinationURL = source.endpoint, "http://"+destinationAlias+":7480"
+	f.realm.sourceURL, f.realm.destinationURL = source.endpoint, bridgeEndpoint(destinationAlias)
 	f.realm.system = systemKeys(strings.ReplaceAll(uuid.NewString(), "-", ""), uuid.NewString()+uuid.NewString())
 	if err := f.realm.runZoneCommands(ctx, f.realm.sourceClient, f.realm.config.SourceZone, [][]string{
 		{"realm", "create", "--default"},
@@ -553,9 +555,15 @@ type zoneEndpoint struct {
 	release  func(context.Context) error
 }
 
+// bridgeEndpoint is the peer endpoint of the gateway with alias in the HTTP
+// bridge.
+func bridgeEndpoint(alias string) string {
+	return "http://" + net.JoinHostPort(alias, strconv.Itoa(gwbase.BridgeHTTPPort))
+}
+
 func reserveZoneEndpoint(ctx context.Context, cluster *ceph.Container, hostNetwork bool, alias string) (zoneEndpoint, error) {
 	if !hostNetwork {
-		return zoneEndpoint{endpoint: "http://" + alias + ":7480"}, nil
+		return zoneEndpoint{endpoint: bridgeEndpoint(alias)}, nil
 	}
 	endpoint, start, release, err := rgwhook.ReserveGatewayPort(ctx, cluster)
 	if err != nil {

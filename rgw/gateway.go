@@ -45,8 +45,7 @@ type Gateway struct {
 	// us-east-1, or for a multisite gateway its zonegroup name. RGW itself
 	// is not configured with it.
 	Region        string
-	port          int
-	tlsPort       int
+	ports         gwbase.Ports
 	tls           *tlsListener
 	publicAddress string
 	networkName   string
@@ -143,9 +142,9 @@ func rgwServiceName(config Config) string { return gwbase.ServiceName(config.Nam
 //
 //purpose:handoff
 func (c *Gateway) DaemonEndpoint(ctx context.Context) (string, error) {
-	port := c.port
+	port := c.ports.HTTP
 	if port == 0 {
-		port = 7480
+		port = gwbase.BridgeHTTPPort
 	}
 	address := c.publicAddress
 	if address == "" {
@@ -186,10 +185,10 @@ func (c *Gateway) DaemonEndpoint(ctx context.Context) (string, error) {
 //
 //purpose:handoff
 func (c *Gateway) S3Endpoint(ctx context.Context) (string, error) {
-	port := c.port
+	port := c.ports.HTTP
 	if port == 0 {
 		// A Gateway that the caller built itself has no listener port.
-		port = 7480
+		port = gwbase.BridgeHTTPPort
 	}
 	if c.publicAddress != "" && c.publicAddress != "127.0.0.1" {
 		return "http://" + net.JoinHostPort(c.publicAddress, strconv.Itoa(port)), nil

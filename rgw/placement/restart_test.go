@@ -208,7 +208,7 @@ func TestRestartFollowsConfiguredRealmDefaults(t *testing.T) {
 		// Another realm is the native default, so an unscoped zone get or
 		// zonegroup get answers with a zone of that realm.
 		f.ForeignDefault = true
-		realmGateway := gwbase.NewCore(gwbase.Params{Cluster: g.Cluster, Name: "default", Port: 7480, Container: &g.Container, Scope: scope,
+		realmGateway := gwbase.NewCore(gwbase.Params{Cluster: g.Cluster, Name: "default", Ports: gwbase.Ports{HTTP: 7480}, Container: &g.Container, Scope: scope,
 			Gateways: func() []*gwbase.Core { return g.Registered }})
 		g.Registered = []*gwbase.Core{realmGateway}
 		p, err := create(t.Context(), realmGateway, testConfig())

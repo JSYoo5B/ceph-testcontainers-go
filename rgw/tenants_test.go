@@ -26,7 +26,7 @@ func newRGWAccountTestGateway() (*Gateway, *gwtest.AccountContainer) {
 	f := gwtest.NewAccountContainer(base)
 	f.AllowDefaultUserScope = true
 	owner := testCluster(base, testhelper.TestConfig{StartupTimeout: time.Minute}, map[string]testcontainers.Container{"rgw": f})
-	return registerTestGateway(newGateway(owner, f, Config{Name: "default"}, 7480, 0, nil, "", "")), f
+	return registerTestGateway(newGateway(gatewayParams{cluster: owner, container: f, config: Config{Name: "default"}, ports: gwbase.Ports{HTTP: 7480}})), f
 }
 
 // testRootAccount records the native account id with tenant in f and returns

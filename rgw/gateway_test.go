@@ -10,6 +10,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/servicehook"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/internal/gwbase"
 	"github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
 	"github.com/testcontainers/testcontainers-go"
@@ -58,7 +59,7 @@ func TestRGWEndpointUsesSelectedHostPortAndBridgeDefault(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			ctr := &rgwTestContainer{}
-			gateway := &Gateway{Container: ctr, port: test.port, publicAddress: test.publicAddress}
+			gateway := &Gateway{Container: ctr, ports: gwbase.Ports{HTTP: test.port}, publicAddress: test.publicAddress}
 			endpoint, err := gateway.S3Endpoint(t.Context())
 			if err != nil || endpoint != test.want || ctr.port != test.providerPort || (test.providerPort != "" && ctr.protocol != "http") {
 				t.Fatalf("endpoint ignored selected port or Docker host: endpoint=%q port=%q protocol=%q error=%v", endpoint, ctr.port, ctr.protocol, err)

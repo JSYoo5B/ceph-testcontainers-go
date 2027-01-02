@@ -13,6 +13,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/internal/gwbase"
 	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/internal/gwtest"
 	"github.com/moby/moby/api/types/container"
 	"github.com/testcontainers/testcontainers-go"
@@ -102,7 +103,7 @@ func (c *rgwTLSGatewayContainer) Start(ctx context.Context) error {
 		if err := c.listener.reconcile(ctx); err != nil {
 			return err
 		}
-		if !bytes.Equal(c.copied[rgwTLSFile], rgwTLSFileContent(c.listener.material())) {
+		if !bytes.Equal(c.copied[gwbase.TLSFile], rgwTLSFileContent(c.listener.material())) {
 			return errors.New("start expected a different certificate")
 		}
 	}
@@ -118,9 +119,9 @@ func tlsReplacementGateway(t *testing.T, ctr testcontainers.Container, material 
 	if err != nil {
 		t.Fatal(err)
 	}
-	gateway := registerTestGateway(newGateway(cluster, ctr, config, 7480, 7481, newTLSListener(config.TLS), "", ""))
+	gateway := registerTestGateway(newGateway(gatewayParams{cluster: cluster, container: ctr, config: config, ports: gwbase.Ports{HTTP: 7480, TLS: 7481}, listener: newTLSListener(config.TLS)}))
 	if model, ok := ctr.(*rgwTLSGatewayContainer); ok {
-		model.copied = map[string][]byte{rgwTLSFile: rgwTLSFileContent(material)}
+		model.copied = map[string][]byte{gwbase.TLSFile: rgwTLSFileContent(material)}
 		model.listener = gateway.tls
 		model.state.StartedAt = "first"
 	}
@@ -140,7 +141,7 @@ func TestRGWReplaceTLSInstallsMaterialAndRestarts(t *testing.T) {
 		!strings.Contains(ctr.steps[1], "rgw-tls-install /tc/rgw-tls.pem.") || ctr.steps[2] != "stop" || ctr.steps[3] != "start" {
 		t.Fatalf("replacement steps %q", ctr.steps)
 	}
-	if !bytes.Equal(ctr.copied[rgwTLSFile], rgwTLSFileContent(second)) {
+	if !bytes.Equal(ctr.copied[gwbase.TLSFile], rgwTLSFileContent(second)) {
 		t.Fatal("the gateway file does not hold the new material")
 	}
 	if after := gateway.tls.fingerprint(); after == before || after != newTLSListener(second).fingerprint() {
@@ -159,7 +160,7 @@ func TestRGWReplaceTLSRetainsInstalledMaterialWhenStopIsUnconfirmed(t *testing.T
 	if err := gateway.ReplaceTLS(t.Context(), *second); err == nil || !strings.Contains(err.Error(), "stop refused") {
 		t.Fatalf("a failed stop was not reported: %v", err)
 	}
-	if !bytes.Equal(ctr.copied[rgwTLSFile], rgwTLSFileContent(second)) || gateway.tls.fingerprint() != newTLSListener(second).fingerprint() {
+	if !bytes.Equal(ctr.copied[gwbase.TLSFile], rgwTLSFileContent(second)) || gateway.tls.fingerprint() != newTLSListener(second).fingerprint() {
 		t.Fatal("installed material and expected certificate disagree")
 	}
 	if err := gateway.ReplaceTLS(t.Context(), *second); err == nil || !strings.Contains(err.Error(), "unconfirmed") {
@@ -196,11 +197,11 @@ func TestRGWReplaceTLSRefusesBeforeTouchingTheGateway(t *testing.T) {
 			TLSConfig{CertificatePEM: material.CertificatePEM, PrivateKeyPEM: other.PrivateKeyPEM}},
 		"plain HTTP gateway": {func(ctr *rgwTLSGatewayContainer) *Gateway {
 			cluster := testCluster(&rgwTestContainer{}, testhelper.TestConfig{StartupTimeout: time.Second}, nil)
-			return registerTestGateway(newGateway(cluster, ctr, Config{Name: "plain"}, 7480, 0, nil, "", ""))
+			return registerTestGateway(newGateway(gatewayParams{cluster: cluster, container: ctr, config: Config{Name: "plain"}, ports: gwbase.Ports{HTTP: 7480}}))
 		}, *other},
 		"stale descriptor": {func(ctr *rgwTLSGatewayContainer) *Gateway {
 			registered := tlsReplacementGateway(t, ctr, material)
-			stale := newGateway(registered.base().Cluster(), ctr, Config{Name: "tls"}, 7480, 7481, newTLSListener(material), "", "")
+			stale := newGateway(gatewayParams{cluster: registered.base().Cluster(), container: ctr, config: Config{Name: "tls"}, ports: gwbase.Ports{HTTP: 7480, TLS: 7481}, listener: newTLSListener(material)})
 			return stale
 		}, *other},
 		"stopped gateway": {func(ctr *rgwTLSGatewayContainer) *Gateway {
@@ -318,7 +319,7 @@ func TestRGWTLSUnfinishedInstallerKeepsReadinessUnconfirmed(t *testing.T) {
 	// The original delayed command finishes after both refusals. A later
 	// startup now has completion evidence before it reads the live PEM.
 	pending := gateway.tls.pending
-	ctr.copied[rgwTLSFile] = rgwTLSFileContent(second)
+	ctr.copied[gwbase.TLSFile] = rgwTLSFileContent(second)
 	ctr.copied[pending.receipt] = []byte("0\n")
 	if err := ctr.Start(t.Context()); err != nil {
 		t.Fatal(err)
@@ -340,7 +341,7 @@ func TestTLSOverrideRestoresAfterMaterialReplacement(t *testing.T) {
 	if err := h.Restore(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(ctr.copied[rgwTLSFile], rgwTLSFileContent(first)) {
+	if !bytes.Equal(ctr.copied[gwbase.TLSFile], rgwTLSFileContent(first)) {
 		t.Fatal("original TLS material was not restored")
 	}
 	// A settled override needs neither the gateway nor the cluster.
@@ -370,21 +371,21 @@ func TestTLSOverrideOutsideReplacementReleasesTheOverride(t *testing.T) {
 		t.Fatal(err)
 	}
 	refusal := h.Restore(t.Context())
-	if !errors.Is(refusal, ceph.ErrInvalidRequest) || !bytes.Equal(ctr.copied[rgwTLSFile], rgwTLSFileContent(other)) {
+	if !errors.Is(refusal, ceph.ErrInvalidRequest) || !bytes.Equal(ctr.copied[gwbase.TLSFile], rgwTLSFileContent(other)) {
 		t.Fatalf("outside replacement: %v", refusal)
 	}
 	if err := g.ReplaceTLS(t.Context(), *second); err != nil {
 		t.Fatal(err)
 	}
 	copied := *h
-	if err := copied.Restore(t.Context()); err != refusal || !bytes.Equal(ctr.copied[rgwTLSFile], rgwTLSFileContent(second)) {
+	if err := copied.Restore(t.Context()); err != refusal || !bytes.Equal(ctr.copied[gwbase.TLSFile], rgwTLSFileContent(second)) {
 		t.Fatalf("copy after displacement: %v", err)
 	}
 	next, err := g.OverrideTLS(t.Context(), *first)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := next.Restore(t.Context()); err != nil || !bytes.Equal(ctr.copied[rgwTLSFile], rgwTLSFileContent(second)) {
+	if err := next.Restore(t.Context()); err != nil || !bytes.Equal(ctr.copied[gwbase.TLSFile], rgwTLSFileContent(second)) {
 		t.Fatalf("override after displacement: %v", err)
 	}
 }

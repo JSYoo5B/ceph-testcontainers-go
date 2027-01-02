@@ -21,6 +21,7 @@ import (
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testhelper"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rgw/internal/gwbase"
 	"github.com/testcontainers/testcontainers-go"
 )
 
@@ -85,7 +86,7 @@ func TestRGWTLSOptionsKeepHTTPAndNativeListenerPorts(t *testing.T) {
 			port, secure = 41301, 41302
 		}
 		var req testcontainers.GenericContainerRequest
-		for _, customizer := range namedDaemonOptions(cluster, testFacts(t, cluster), port, secure, Config{Name: "tls", TLS: material}, newTLSListener(material)) {
+		for _, customizer := range namedDaemonOptions(cluster, testFacts(t, cluster), gwbase.Ports{HTTP: port, TLS: secure}, Config{Name: "tls", TLS: material}, newTLSListener(material)) {
 			if err := customizer.Customize(&req); err != nil {
 				t.Fatal(err)
 			}

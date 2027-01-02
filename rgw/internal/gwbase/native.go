@@ -78,12 +78,12 @@ func (c *Core) frontendConfig(hostNetwork bool) string {
 		}
 		return "port=" + strconv.Itoa(port)
 	}
-	frontend := "beast " + listener(c.port)
-	if c.tlsPort != 0 {
+	frontend := "beast " + listener(c.ports.HTTP)
+	if c.ports.TLS != 0 {
 		if !hostNetwork {
 			frontend += ",beast"
 		}
-		frontend += " ssl_" + listener(c.tlsPort) + " ssl_certificate=/tc/rgw-tls.pem"
+		frontend += " ssl_" + listener(c.ports.TLS) + " ssl_certificate=" + TLSFile
 	}
 	return frontend
 }
