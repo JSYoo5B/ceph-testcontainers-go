@@ -749,24 +749,3 @@ func (f osdFleet) startOSDs(ctx context.Context, launches []osdLaunch) error {
 	}
 	return errors.Join(errs...)
 }
-
-// With the fixture annex, native mClock calibration exhausted a 426 MiB
-// file and completed at 427 MiB. The probe used whole MiB. It does not
-// predict capacity under caller tuning or a different OSD binary.
-func (o options) checkOSDFileCapacity(image, version string) error {
-	if version != "17.2.8" || image != o.essentialImage || o.objectStore() != OSDBlueStore || o.osdStorageSet&osdStorageBlockSize == 0 || o.osdBenchmark != OSDBenchmarkNative || o.blockSize > 426<<20 {
-		return nil
-	}
-	// The numeric ID is assigned only after admission. An instance-specific
-	// override can therefore put the OSD outside the measured configuration.
-	for _, section := range o.userConfig {
-		if section.name == "global" || section.name == "osd" || strings.HasPrefix(section.name, "osd.") {
-			for _, entry := range section.entries {
-				if entry.key == "bluestore_rocksdb_options" || entry.key == "bluestore_rocksdb_options_annex" {
-					return nil
-				}
-			}
-		}
-	}
-	return &OperationError{Kind: ErrUnsupported, Op: "prepare OSD", Target: "BlueStore block file", Version: version, Capability: fmt.Sprintf("native mClock startup benchmark on %d bytes (426 MiB failed, 427 MiB started)", o.blockSize)}
-}
