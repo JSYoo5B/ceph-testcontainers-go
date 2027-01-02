@@ -165,12 +165,9 @@ func runSelectionChild(t *testing.T, extra ...string) (Report, string, string) {
 }
 
 // The engine that testcontainers selects through DOCKER_HOST is the
-// substitute engine. The report must come from it, and an LevelInspect level call
+// substitute engine. The report must come from it, and a LevelInspect call
 // must send nothing but reads.
 func TestInspectUsesTheSelectedEngine(t *testing.T) {
-	if os.Getenv(selectionChildEnv) != "" {
-		t.Skip("parent test")
-	}
 	engine := startFakeEngine(t, http.StatusOK)
 	report, category, _ := runSelectionChild(t, "DOCKER_HOST=unix://"+engine.socket)
 	if category != "none" {
@@ -204,9 +201,6 @@ func TestInspectUsesTheSelectedEngine(t *testing.T) {
 // with a collection error, and an endpoint that nothing listens on is an
 // unreachable engine without one.
 func TestEngineSelectionKeepsAnsweredFailureUnknown(t *testing.T) {
-	if os.Getenv(selectionChildEnv) != "" {
-		t.Skip("parent test")
-	}
 	failing := startFakeEngine(t, http.StatusInternalServerError)
 	missing := filepath.Join(filepath.Dir(failing.socket), "missing.sock")
 	for _, tc := range []struct {

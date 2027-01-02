@@ -895,8 +895,8 @@ func TestPullRefusalIsNotAConfigurationRefusal(t *testing.T) {
 			}
 		})
 	}
-	// The block I/O helper keeps its image verdict for an image that is not
-	// found, and leaves a refused pull unknown.
+	// The block I/O check has the same two cases: a refused pull leaves it
+	// unknown, and a refused create makes it unavailable.
 	for name, tc := range map[string]struct {
 		err  error
 		want State
