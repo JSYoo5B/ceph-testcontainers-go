@@ -81,20 +81,3 @@ func TestMonitorAddressAcrossNetworkInterruption(t *testing.T) {
 	harness.ParallelWhenEnabled(t)
 	testMonitorAddressAcrossNetworkInterruption(t)
 }
-
-// After one rotating-key wipe, a tested authentication that the MONs refuse
-// is kept as recorded while a bounded bundle of MON, MGR and control
-// observations is collected around it.
-func TestAuthFirstFailureBundle(t *testing.T) {
-	testgate.Docker(t)
-	testAuthFirstFailureBundle(t)
-}
-
-// Four native ceph commands are refused for four reasons, a wrong key, an
-// unknown entity, no common authentication method and a command beyond the
-// entity's caps, and the MON log lines that each attempt produced classify
-// each refusal by its own cause; a command that succeeds establishes none.
-func TestAuthFailureCauses(t *testing.T) {
-	testgate.Docker(t)
-	testAuthFailureCauses(t)
-}

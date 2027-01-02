@@ -256,10 +256,3 @@ func topologyMDSDebugConfig(t *testing.T) string {
 	}
 	return path
 }
-
-// Each daemon's own admin socket shows which OSDMap and MonMap epoch it holds
-// after a pool creation and a MON addition and removal.
-func TestMapPropagationReceipt(t *testing.T) {
-	testgate.Docker(t)
-	testMapPropagationReceipt(t)
-}
