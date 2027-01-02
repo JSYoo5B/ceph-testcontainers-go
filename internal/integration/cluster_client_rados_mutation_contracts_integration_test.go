@@ -2,7 +2,6 @@ package integration_test
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -38,77 +37,13 @@ func TestRADOSMutationContracts(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkMemStoreLegacyPool(t, ctx, cluster, pool)
-	// preLate is the cluster as it stood just before the dispatch delay was
-	// held; the late phase's failure record is compared with it.
-	var preLate *radosLateClusterState
-	var restore func()
-	phase := func(out any, args ...string) {
+	phase := func(out any, name string) {
 		t.Helper()
-		path, token := "", ""
-		if args[0] == "late" {
-			var allocationErr error
-			path, token, allocationErr = allocateRadosMutationCheckpoint()
-			if allocationErr != nil {
-				t.Fatal(allocationErr)
-			}
-			args = append(slices.Clone(args), path, token)
-		}
-		command := ceph.NativeCommand{
-			Argv: append([]string{"python3", "-c", radosMutationContractScript}, args...), Timeout: 3 * time.Minute,
-			MaxStdout: 1 << 20, MaxStderr: 64 << 10, Label: "mutation contract " + args[0],
-		}
-		var result ceph.NativeCommandResult
-		var err error
-		if args[0] == "late" {
-			// Keep the writer connected, but stop delaying the reader once
-			// all three calls have returned. The checkpoint is atomically
-			// replaced and bound to this invocation by path and token.
-			done := make(chan struct{})
-			go func() {
-				defer close(done)
-				result, err = cluster.RunNativeCommand(ctx, client, command)
-			}()
-			tick := time.NewTicker(250 * time.Millisecond)
-			defer tick.Stop()
-		waitForObserver:
-			for {
-				select {
-				case <-done:
-					break waitForObserver
-				case <-tick.C:
-					probe, cancelProbe := context.WithTimeout(ctx, 2*time.Second)
-					trace, probeErr := captureRadosMutationCheckpoint(probe, client, "late", pool, namespace, path, token)
-					cancelProbe()
-					if probeErr == nil && trace.Stage == "observing" && len(trace.Mutations) == 3 {
-						restore()
-						<-done
-						break waitForObserver
-					}
-				}
-			}
-		} else {
-			result, err = cluster.RunNativeCommand(ctx, client, command)
-		}
-		if err != nil || result.ExitCode != 0 || !result.Complete() || json.Unmarshal(result.Stdout, out) != nil {
-			t.Logf("RADOS_MUTATION_PHASE phase=%s exit=%d complete=%t timed_out=%t stdout_truncated=%t stderr_truncated=%t", args[0], result.ExitCode, result.Complete(), result.TimedOut, result.StdoutTruncated, result.StderrTruncated)
-			if args[0] == "late" {
-				captureRadosMutationFailure(t, ctx, client, pool, namespace, path, token)
-				// Capture the queue and OSDMap even if observation has already begun.
-				logRadosLateClusterState(t, collectRadosLateClusterState(context.WithoutCancel(ctx), radosLateCluster{cluster}, "failure", pool, 0, preLate))
-			}
-			t.Fatalf("%s: %v, exit %d: %s %s", args[0], err, result.ExitCode, result.Stdout, result.Stderr)
-		}
-		if args[0] == "late" {
-			captureCtx, cancelCapture := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-			checkpoint, captureErr := captureRadosMutationCheckpoint(captureCtx, client, "late", pool, namespace, path, token)
-			cancelCapture()
-			logRadosMutationCheckpoint(t, checkpoint, captureErr)
-			if captureErr == nil {
-				captureErr = completeRadosMutationCheckpoint(checkpoint)
-			}
-			if captureErr != nil {
-				t.Fatalf("late native result succeeded but diagnostic checkpoint is incomplete: %v", captureErr)
-			}
+		command := mutationContractCommand(name, pool, namespace)
+		result, err := cluster.RunNativeCommand(ctx, client, command)
+		if !decodeMutationContract(result, err, out) {
+			logMutationContractFailure(t, name, result)
+			t.Fatalf("%s: %v, exit %d: %s %s", name, err, result.ExitCode, result.Stdout, result.Stderr)
 		}
 	}
 
@@ -131,7 +66,7 @@ func TestRADOSMutationContracts(t *testing.T) {
 		AfterCmpxattrMatch   contractObject `json:"after_cmpxattr_match"`
 		MaxErrno             int            `json:"max_errno"`
 	}
-	phase(&contracts, "contracts", pool, namespace)
+	phase(&contracts, "contracts")
 	// zero keeps the size and clears only the range.
 	if contracts.Zero != 0 || contracts.Zeroed.Size != 8192 || contracts.Zeroed.Data != contracts.ZeroedExpected {
 		t.Fatalf("zero: result %d, %+v", contracts.Zero, contracts.Zeroed)
@@ -161,10 +96,10 @@ func TestRADOSMutationContracts(t *testing.T) {
 	// The client gives up on a truncate, a remove and a guarded compound write
 	// while the OSD delays them; the OSD then applies each exactly once.
 	var before, after map[string]contractObject
-	phase(&before, "prepare", pool, namespace)
-	preLate = collectRadosLateClusterState(ctx, radosLateCluster{cluster}, "pre-late", pool, 0, nil)
+	phase(&before, "prepare")
+	preLate := collectRadosLateClusterState(ctx, radosLateCluster{cluster}, "pre-late", pool, 0, nil)
 	logRadosLateClusterState(t, preLate)
-	restore = holdDispatchDelay(t, ctx, cluster, "osd.0", 2*time.Second)
+	restore := holdDispatchDelay(t, ctx, cluster, "osd.0", 2*time.Second)
 	var late struct {
 		Client    string    `json:"client"`
 		Completed []float64 `json:"completed"`
@@ -172,7 +107,7 @@ func TestRADOSMutationContracts(t *testing.T) {
 		Remove    int       `json:"remove"`
 		Compound  int       `json:"compound"`
 	}
-	phase(&late, "late", pool, namespace, "2", "90")
+	runLateMutations(t, ctx, cluster, client, pool, namespace, &late, preLate, restore)
 	restore()
 	if late.Truncate != 110 || late.Remove != 110 || late.Compound != 110 || len(late.Completed) != 3 {
 		t.Fatalf("the client's timeout did not end each operation with ETIMEDOUT: %+v", late)
@@ -211,7 +146,7 @@ func TestRADOSMutationContracts(t *testing.T) {
 			t.Fatalf("osd.0 did not start and commit operation %d of %s after the client gave up at %v: %+v", i+1, late.Client, gaveUp, record)
 		}
 	}
-	phase(&after, "state", pool, namespace)
+	phase(&after, "state")
 	// The pool has one PG, whose version every applied write advances by one,
 	// and the compound object was the last one prepared. The three late
 	// operations therefore take the next three versions, in order, if each
