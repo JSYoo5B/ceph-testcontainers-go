@@ -8,8 +8,18 @@ lock owners for the verification step, and the optional
 [`rbd/expect`](../guides/rbd-expect.md)
 package evaluates such an observation against a stated expectation.
 
-Snippets run inside a test function with `ctx := t.Context()`. Fragments
-that do not show their own `Run` use the fixture named in the scenario
+Snippets run inside a test function whose `ctx` has a deadline. A state that never
+arrives then fails the test, and its cleanup still runs. The test binary needs a
+longer [`-timeout`](README.md#give-the-test-binary-enough-time) for that:
+
+```go
+// Run with go test -timeout=30m. The default, 10 minutes for the whole package,
+// ends the process first, without the error of the wait and without cleanup.
+ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
+defer cancel()
+```
+
+Fragments that do not show their own `Run` use the fixture named in the scenario
 (`cluster`, `source`, `destination`).
 
 `rbd.Run` returns an `*rbd.Container`, which embeds `*ceph.Container`: call
@@ -25,8 +35,9 @@ Use a package-level constant when a helper also starts containers.
 
 The examples share these helpers. `run` executes a command in any container and
 returns its exit code and combined output. `poll` repeats a check every two
-seconds until it holds or the context ends. Mirroring examples are on
-[RBD Mirror](rbd-mirror.md), which has its own helpers; see the guide to
+seconds until it holds or the context ends, and then names the condition it
+waited for. `restoreOnCleanup` registers the undo step of a condition for the end
+of the test. [RBD Mirror](rbd-mirror.md) uses `poll` too; see also the guide to
 [`rbd/mirror`](../guides/rbd-mirror.md).
 
 ```go
@@ -55,7 +66,7 @@ func run(ctx context.Context, ctr testcontainers.Container, cmd ...string) (int,
 	return code, string(out), err
 }
 
-func poll(ctx context.Context, t *testing.T, what string, done func() bool) {
+func poll(t *testing.T, ctx context.Context, what string, done func() bool) {
 	t.Helper()
 	for !done() {
 		select {
@@ -64,6 +75,19 @@ func poll(ctx context.Context, t *testing.T, what string, done func() bool) {
 		case <-time.After(2 * time.Second):
 		}
 	}
+}
+
+// restoreOnCleanup calls restore when the test ends. The test's own context has
+// ended by then, so the call gets a fresh one with its own limit.
+func restoreOnCleanup(t *testing.T, what string, restore func(context.Context) error) {
+	t.Helper()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		if err := restore(ctx); err != nil {
+			t.Errorf("restore %s: %v", what, err)
+		}
+	})
 }
 ```
 
@@ -82,7 +106,10 @@ that can create and write images in the namespace, and one that can only read.
 
 ```go
 func TestTenantNamespace(t *testing.T) {
-	ctx := t.Context()
+	// Run with go test -timeout=30m. The default, 10 minutes for the whole package,
+	// ends the process first, without the error of the wait and without cleanup.
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
+	defer cancel()
 	cluster, err := rbd.Run(ctx, cephImage,
 		rbd.WithPools(ceph.PoolConfig{Name: "volumes"}),
 	)
@@ -208,7 +235,8 @@ which fail with `EPERM`/`EACCES`.
 
 Cephx changes apply to new connections; an existing session can keep tickets
 with the old capabilities. Change capabilities with `ClientConfig.UpdateCaps` and
-revoke identities with `ClientConfig.Remove` (see [`ceph`](../guides/cluster.md)).
+revoke identities with `ClientConfig.Remove`
+(see [Cephx key changes](../guides/ceph-operations.md#cephx-key-changes)).
 
 `rbd.ListNamespaces(ctx, cluster.Container, "volumes")` lists the pool's
 namespaces. To remove the namespace before the cluster ends, delete its images
@@ -258,7 +286,7 @@ address no longer does.
 // startWriter runs a librbd writer on volumes/disk in its own client
 // container. Replace it with your application container, attached with
 // cluster.WithClient().
-func startWriter(ctx context.Context, t *testing.T, cluster *rbd.Container) testcontainers.Container {
+func startWriter(t *testing.T, ctx context.Context, cluster *rbd.Container) testcontainers.Container {
 	t.Helper()
 	ctr, err := testcontainers.Run(ctx, cephImage,
 		cluster.WithClient(),
@@ -277,6 +305,8 @@ func startWriter(ctx context.Context, t *testing.T, cluster *rbd.Container) test
 }
 
 func TestLockHandover(t *testing.T) {
+	// Run with go test -timeout=30m. The default, 10 minutes for the whole package,
+	// ends the process first, without the error of the wait and without cleanup.
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
 	defer cancel()
 	cluster, err := rbd.Run(ctx, cephImage,
@@ -310,7 +340,7 @@ func TestLockHandover(t *testing.T) {
 		}
 		var owner *rbd.ImageLock
 		var last expect.ImageClientsEvaluation
-		poll(ctx, t, "exclusive lock owner", func() bool {
+		poll(t, ctx, "exclusive lock owner", func() bool {
 			status, err := rbd.ImageClients(ctx, cluster.Container, "volumes", "", "disk")
 			if err != nil {
 				t.Fatal(err) // a failed query is never a mismatch
@@ -329,13 +359,13 @@ func TestLockHandover(t *testing.T) {
 		return owner
 	}
 
-	first := startWriter(ctx, t, cluster)
+	first := startWriter(t, ctx, cluster)
 	owner := waitOwner()
 
 	pause, err := fault.Pause(ctx, cluster.Container, first)
 	if pause != nil {
 		// Registered after the container's cleanup, so it runs first.
-		t.Cleanup(func() { _ = pause.Resume(context.Background()) })
+		restoreOnCleanup(t, "paused lock owner", pause.Resume)
 	}
 	if err != nil {
 		t.Fatal(err)
@@ -346,7 +376,7 @@ func TestLockHandover(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	startWriter(ctx, t, cluster) // the second writer
+	startWriter(t, ctx, cluster) // the second writer
 	waitOwner(owner.Address)     // takes over within seconds
 
 	if err := pause.Resume(ctx); err != nil {
@@ -360,7 +390,7 @@ func TestLockHandover(t *testing.T) {
 }
 ```
 
-Behaviour to rely on:
+Behavior to rely on:
 
 - Without the fence, the second writer's first write blocks for roughly the watch timeout, then succeeds. Afterwards the new client owns the lock, the old owner no longer watches the image, and librbd has blocklisted the old owner's address.
 - With the fence, the frozen owner's watch disappears at once and the handover takes about a second.
@@ -391,6 +421,8 @@ to use it. Other clients keep reading the parents from RADOS.
 
 ```go
 func TestCloneParentCache(t *testing.T) {
+	// Run with go test -timeout=30m. The default, 10 minutes for the whole package,
+	// ends the process first, without the error of the wait and without cleanup.
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
 	defer cancel()
 	cluster, err := rbd.Run(ctx, cephImage,
@@ -446,13 +478,7 @@ func TestCloneParentCache(t *testing.T) {
 	lease, err := rbd.StartImmutableObjectCache(ctx, app, rbd.ImmutableObjectCache{ID: identity.User()})
 	if lease != nil {
 		// Registered after the container's cleanup, so it runs first.
-		t.Cleanup(func() {
-			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-			defer cancel()
-			if err := lease.Restore(ctx); err != nil {
-				t.Error(err)
-			}
-		})
+		restoreOnCleanup(t, "object cache", lease.Restore)
 	}
 	if err != nil {
 		t.Fatal(err)
@@ -467,7 +493,7 @@ func TestCloneParentCache(t *testing.T) {
 	// The daemon writes each object into its cache after the client's read
 	// returned, so the last files can appear a moment later.
 	var first rbd.ImmutableObjectCacheStatus
-	poll(ctx, t, "parent objects cached", func() bool {
+	poll(t, ctx, "parent objects cached", func() bool {
 		first, err = lease.Status(ctx)
 		if err != nil {
 			t.Fatal(err)

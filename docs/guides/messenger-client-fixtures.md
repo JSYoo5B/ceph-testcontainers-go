@@ -91,7 +91,7 @@ MON and a standby MGR, poll `QuorumStatus` until it lists all three MONs and
 
 | Control | Fixture and trap | Proven by |
 | --- | --- | --- |
-| Pause a MON or a MGR and resume it | `fault.Pause` and `fault.PauseLease.Resume`. The paused socket still accepts TCP but sends nothing; a paused MON leaves the quorum to the other two. A MON paused longer than the MON ticket lifetime can strand a daemon whose MON session was on it: its reconnect is refused with `EACCES` and its MON client stops authenticating. Check MGR-dependent behaviour before such a pause, or restart the stranded daemon. | `TestMessengerClientProfileSecure` |
+| Pause a MON or a MGR and resume it | `fault.Pause` and `fault.PauseLease.Resume`. The paused socket still accepts TCP but sends nothing; a paused MON leaves the quorum to the other two. A MON paused longer than the MON ticket lifetime can strand a daemon whose MON session was on it: its reconnect is refused with `EACCES` and its MON client stops authenticating. Check MGR-dependent behavior before such a pause, or restart the stranded daemon. | `TestMessengerClientProfileSecure` |
 | Fail over the active MGR | `cluster.Ceph(ctx, "mgr", "fail", name)`. The failed MGR restarts and registers as a standby again within seconds; wait until `ManagerStatus` lists it before the next control. A daemon that must authenticate again after the MONs rotated away its ticket's secret is refused with `EACCES` and can stay unregistered while its process runs; `Stop` and `Start` on its `Managers(ctx)` handle bring it back. See [MGR MonClients](#mgr-monclients) before treating a refusal as that case. | `TestMessengerClientProfileSecure` |
 | Tell which MON session belongs to a registered MGR | `AdminSocket(ctx, "sessions")` on each `*ceph.MonitorContainer`; see [MGR MonClients](#mgr-monclients) | `TestMessengerClientProfileManagerMonClients` |
 | Stop one MGR and start it again | `Managers(ctx)`, then `Stop` and `Start`. `Start` waits only for the admin socket; see [MGR transition receipt](#mgr-transition-receipt). | `TestMessengerClientProfileSecure`, `TestMessengerClientProfileManagerTransition` |
@@ -1061,7 +1061,7 @@ described in
 - **Short MON tickets.** Under ten seconds, a MON client that renews late is
   refused with `EACCES` and does not authenticate again (see
   WithAuthConfig); this is Ceph's MON client
-  behaviour. A MGR busy loading modules can lose its session this way and
+  behavior. A MGR busy loading modules can lose its session this way and
   abort, which is why the 1.5 s profile is optional. With 1.5 s MON tickets on
   Tentacle with AES256K keys, native librados sessions and MGR commands stop
   working within 30 s, so keep native checks in that profile short and early.

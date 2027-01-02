@@ -291,7 +291,7 @@ second attempt passed. The kind of failure decides whether it blocks the candida
 | Execution environment | A registry or runner error before any Ceph assertion ran | Not blocked. Re-run the failed jobs once the run completes. |
 | A test's intermittent failure that a second attempt passed | An oracle or timing defect of the test, or an undiagnosed single failure | Not blocked. Fix it on `develop`; it reaches the next patch release. |
 | A test that failed again | The same test failed in the second attempt of its job | Blocked until it is diagnosed. |
-| A defect of the library's behaviour | A public function returns a wrong result or leaks a resource | Blocked, unless the release notes name it as a known issue with its limit. |
+| A defect of the library's behavior | A public function returns a wrong result or leaks a resource | Blocked, unless the release notes name it as a known issue with its limit. |
 
 A nonblocking test or CI fix waits until after publication so the candidate
 stays frozen. A blocking correction lands on develop through review. The

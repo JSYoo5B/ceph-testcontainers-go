@@ -1,6 +1,7 @@
 # Encryption and storage placement
 
-Use the [shared setup and helpers](rgw-s3.md) for these examples.
+These examples run with the [setup](rgw-s3.md) of RGW S3 and use its [helpers](rgw-s3.md#helpers)
+`startCluster`, `applyConfig` and `newS3Client`.
 
 ## Server-side encryption with Vault
 
@@ -270,38 +271,85 @@ pulls a period. See [RGW Multisite](rgw-multisite.md) for the fixture and Ceph's
 
 ## Follow an S3 version through placement and deletion
 
-Run the two independent scenarios from the repository root on a
-[Linux Docker engine with the integration images](../contributing/testing.md#choosing-images):
+A service that overwrites, copies or deletes object versions can leave data behind or
+remove data that another version still needs. This recipe ties each version to its
+RADOS objects and then checks which of them a deletion removes. Use a small cluster of
+its own with the default placement, because pool and queue listings have no bound on
+a shared one. `radosgw-admin object manifest` needs Ceph 19 or later.
 
-```sh
-go test ./internal/integration/rgw -run '^TestRGW(VersionReceipt|RadosReceipt)$' -count=1 -v -timeout=25m
+```go
+cluster := startCluster(t, ceph.WithClusterConfig(ceph.ClusterConfig{}.WithOSDCount(1)))
+gateway, err := rgw.Start(ctx, cluster, rgw.Config{})
+if err != nil {
+	t.Fatal(err)
+}
+
+// rawObject is one RADOS object that holds a part of a version.
+type rawObject struct {
+	Pool string `json:"pool"`
+	OID  string `json:"oid"`
+	Loc  string `json:"loc"`
+}
+// manifest lists the RADOS objects of one version, the head first. bucketID is the
+// id of "bucket stats", so a bucket created again under the name does not match.
+manifest := func(bucket, bucketID, key, version string) []rawObject {
+	t.Helper()
+	out, err := gateway.Admin(ctx, "object", "manifest", "--bucket", bucket, "--bucket-id", bucketID,
+		"--object", key, "--object-version", version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var native struct {
+		Objects []struct {
+			Raw rawObject `json:"raw_obj"`
+		} `json:"objects"`
+	}
+	if err := json.Unmarshal(out, &native); err != nil || len(native.Objects) == 0 {
+		t.Fatalf("manifest of %s: %v", key, err)
+	}
+	var raw []rawObject
+	for _, object := range native.Objects {
+		raw = append(raw, object.Raw)
+	}
+	return raw
+}
 ```
 
-`TestRGWRadosReceipt` checks an unversioned bucket and explicitly processes
-its garbage collection queue. `TestRGWVersionReceipt` lets the background
-worker run in a separate disposable cluster. It checks the following evidence.
+1. Create a bucket with the S3 client and enable versioning with
+   `PutBucketVersioning`. Read its `id`, `marker` and `num_shards` with
+   `gateway.Admin(ctx, "bucket", "stats", "--bucket", NAME)`. Read them again at the
+   end: a change means that another bucket instance or index layout answered.
+2. Put an object of 6 MiB, so that it has a head and a tail, and save the `VersionId`
+   of the reply. Overwrite the key and save the second ID. Call `manifest` for both
+   versions. They share no RADOS object, and a GET with the first `VersionId` still
+   returns the first bytes.
+3. Put another striped object, `unrelated`, as a control.
+4. Upload `source` with a multipart upload of 11 MiB, and copy that version to the new
+   key `copy` with `CopyObject`. If the reply omits the version of the copy, a
+   `HeadObject` gives it, as long as nothing else writes that key. Compare the two
+   manifests: the heads differ, and all other entries are the same.
+5. Delete the versions of `source` and `unrelated` with `DeleteObject` and their
+   `VersionId`. A GET of each version now returns 404. This says nothing about the
+   data yet.
+6. Read `gateway.Admin(ctx, "gc", "list", "--include-all")`. The queue names the tails
+   of `unrelated` and the stripes that `source` shared with `copy`. The same queued
+   stripe can match both versions, so a queue entry does not say that the data will
+   disappear.
+7. Run `gateway.Admin(ctx, "gc", "process", "--include-all")`, then list the data pool
+   with `rados -p POOL ls` in the container of `cluster.ClientContainer(ctx)`. `POOL` is
+   the `Pool` of the manifest entries.
 
-1. Save the version ID from each write. Read each version back, including
-   the previous version of an overwritten key. Match the exact binary
-   key and version in the bucket index. Use `Gateway.Admin` with
-   `object manifest --bucket NAME --bucket-id ID --object KEY --object-version VERSION`
-   to record each raw pool, object ID, locator, offset and size. Check the
-   bucket instance, marker and shard count around the reads. A shared shard
-   or a similar object name cannot establish which version owns a reference.
-2. Copy an 11 MiB multipart upload to a fresh key. If the copy response
-   omits its version, HEAD works here only because no other writer uses
-   that key. Verify the bytes and check that the two manifests share the
-   same data stripes and have separate heads.
-3. Delete the upload and an unrelated striped PUT by version. Check DELETE
-   and GET separately. Compare `gc list --include-all` with the saved raw
-   references and an independent data pool listing. The same queued stripe
-   can match both the upload and its copy. An empty queue cannot prove
-   removal. Wait for the unrelated objects to disappear, then verify that
-   the shared stripes remain and the copy still reads correctly.
+| RADOS objects | Expected after the garbage collection |
+| --- | --- |
+| The tails of `unrelated` | Gone from the data pool |
+| The stripes that `source` shared with `copy` | Still in the data pool, and a GET of `copy` returns the 11 MiB unchanged |
+| The queue | Empty |
 
-The fixture sets a 45-second minimum wait and a 10-second processor period
-before gateway startup and restores both on cleanup. It polls for up to
-three minutes. These samples are non-atomic and do not measure freed space.
-Use this recipe only for a small, isolated default placement with empty
-locators and a stable sharded index. Pool and queue listings can grow
-without bound on a shared deployment.
+- Match the pool, object ID and locator exactly. A similar object name or a shared
+  index shard does not show which version owns an object.
+- An empty queue alone does not prove removal. Check the pool listing as well.
+- The listings are taken one after the other, not as one atomic state, and they do
+  not measure freed space.
+- To test the gateway's own collection instead of `gc process`, set
+  `rgw_gc_obj_min_wait` and `rgw_gc_processor_period` with `applyConfig` before
+  `rgw.Start`. Choose the wait long enough to read the queue before it is processed.

@@ -11,8 +11,20 @@ state. The fixture splits this work into separate pieces:
 | Collect read-only reports, crash metadata and redacted output by hand | `ceph/diagnostics` |
 | Record packets at one endpoint and check the reported sample | `capture`, `capture/expect` |
 
-None of them is needed to run a cluster. Snippets run inside a test function with `ctx := t.Context()`. Fragments
-that do not show their own `Run` use the fixture named in the scenario
+None of them is needed to run a cluster.
+
+Snippets run inside a test function whose `ctx` has a deadline. A state that never
+arrives then fails the test, and its cleanup still runs. The test binary needs a
+longer [`-timeout`](README.md#give-the-test-binary-enough-time) for that:
+
+```go
+// Run with go test -timeout=30m. The default, 10 minutes for the whole package,
+// ends the process first, without the error of the wait and without cleanup.
+ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
+defer cancel()
+```
+
+Fragments that do not show their own `Run` use the fixture named in the scenario
 (`cluster`, `observer`, `final`).
 
 Set `cephImage` to the [official image for the release under test](../guides/releases-and-images.md#choosing-an-image).
@@ -36,7 +48,10 @@ test's context has ended.
 
 ```go
 func TestWithVerification(t *testing.T) {
-	ctx := t.Context()
+	// Run with go test -timeout=30m. The default, 10 minutes for the whole package,
+	// ends the process first, without the error of the wait and without cleanup.
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
+	defer cancel()
 	cluster, err := ceph.Run(ctx, cephImage,
 		ceph.WithClusterConfig(ceph.ClusterConfig{}.WithPools(
 			ceph.PoolConfig{Name: "app-data", Application: "rados"})),
@@ -593,54 +608,11 @@ for a sequence of sessions around a deliberate restart.
 
 ## Scrape the MGR Prometheus exporter
 
-Goal: give a SUT that consumes Ceph metrics a working exporter, and read the
-same metrics in the test.
-
-`Observer.ManagerMetrics` scrapes the active manager's `prometheus` module
-once and parses the text format. It never enables the module, and the module
-is not in the essential role image: run the managers from the mgr-modules role
-image of the release or the official image. This fragment uses `cluster` and
-`observer` from the scenarios above.
-
-```go
-module, err := override.SetMGRModule(ctx, cluster, "prometheus", true)
-// module is never nil: after a refusal its Restore does nothing.
-defer module.Restore(context.Background())
-if err != nil {
-	t.Fatal(err)
-}
-var url string
-for url == "" {
-	services, err := observer.ManagerServices(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	url = services["prometheus"] // hand this URL to a WithClient SUT
-	if url == "" {
-		time.Sleep(time.Second) // bound this loop with ctx in real tests
-	}
-}
-metrics, err := observer.ManagerMetrics(ctx)
-if err != nil {
-	t.Fatal(err)
-}
-health, err := metrics.Value("ceph_health_status", nil)
-if err != nil {
-	t.Fatal(err)
-}
-t.Logf("ceph_health_status %v from %s", health, metrics.URL)
-```
-
-`ManagerServices` lists a module only after it has started its listener, and
-after a failover it returns the new active manager's URL. The URL carries the
-address the module bound: a container address reachable from `WithClient`
-containers in bridge mode, not a Docker host port. A standby's empty page is
-an error. The module reports cluster-level metrics, such as pool counters,
-OSD state and health; pool counters come from the MGR's PG statistics, so
-poll until an expected value appears. In host mode every manager first needs
-its own address and port; see
-[Host network](../guides/host-network.md). Counter behavior across a manager
-failover and the other MGR modules are on [Manager Modules and Dashboard](manager-modules-and-dashboard.md).
+`Observer.ManagerMetrics` reads the metrics of the active manager's `prometheus`
+module in the test, and `Observer.ManagerServices` returns the URL to hand to a SUT
+that scrapes them itself. Both need managers from an image that ships the module.
+[Scrape the prometheus module](manager-modules-and-dashboard.md#scrape-the-prometheus-module-from-the-sut-and-across-a-failover)
+enables it, waits for an expected counter and follows a failover.
 
 ## Tell failures apart by their error kind
 

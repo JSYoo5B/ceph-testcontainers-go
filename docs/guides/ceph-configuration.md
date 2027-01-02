@@ -255,7 +255,7 @@ The native tests `TestDualStackAddressFamily`,
 `TestDualStackSeparateClusterNetwork`, `TestDualStackServices`,
 `TestDualStackReplacement` and `TestDualStackFamilyCut` in
 `internal/integration` check these
-behaviours natively.
+behaviors natively.
 
 ## Limitations and release differences
 
@@ -305,7 +305,7 @@ behaviours natively.
   and cannot be combined with a separate cluster network or Docker network
   interruption.
 
-### Asynchronous Ceph behaviour
+### Asynchronous Ceph behavior
 
 - PG states, pool usage, quotas and health checks are updated asynchronously.
   Poll observations with a deadline rather than asserting immediately.
@@ -338,7 +338,7 @@ a helper applies or restores it.
 - Umbrella and Squid are [supported](releases-and-images.md#supported-releases) too.
   A pull request for a release runs every test on all three. Ordinary development checks use Tentacle (see
   [Supported releases](../contributing/ci.md#supported-releases)).
-- Most release-specific behaviour is in the [rbd](rbd.md),
+- Most release-specific behavior is in the [rbd](rbd.md),
   [cephfs](cephfs.md) and [rgw](rgw.md) packages,
   but two `ceph` operations differ too.
   `WithAuthConfig` accepts `aes256k` from Squid 19.2.6 and Tentacle 20.2.4.

@@ -737,7 +737,7 @@ never from a release prefix of its own. Unsupported cases assert the error with
 `Role` of a row names the part of the cluster that decides it, and
 `CapabilitySupported` reads the release that this part runs now:
 
-| `Role` | Choose it when the behaviour is in | Release read from |
+| `Role` | Choose it when the behavior is in | Release read from |
 | --- | --- | --- |
 | `roleActiveManager` | A MGR module, such as `fs subvolume` and `fs snap-schedule` commands | The active MGR |
 | `roleGateway` | `radosgw` | The running gateways, which must agree |
@@ -814,10 +814,10 @@ boundary rules are in [Test-only code](#test-only-code). Write tests so that
 the reader sees what is substituted and what is proved.
 
 1. Prefer the real implementation, or a real cluster in `internal/integration`.
-2. Otherwise prefer a small fake whose behaviour and state are visible in the
+2. Otherwise prefer a small fake whose behavior and state are visible in the
    test or one short declaration next to it.
 3. Use a mock (configured expected calls and canned replies) only when the
-   substituted dependency, its configured behaviour and the purpose of the
+   substituted dependency, its configured behavior and the purpose of the
    check are short and explicit at the reading site, and easier to review than
    a real implementation or a small fake.
 
@@ -829,7 +829,7 @@ scenario, call-order or call-count assertions on implementation details, and
 expectations hidden in distant helpers.
 
 A fake or mock passing is unit evidence only. Do not word a result, pull
-request or document as if it showed native Ceph, Docker or client behaviour;
+request or document as if it showed native Ceph, Docker or client behavior;
 only a real-cluster run shows that.
 
 Name a double for its role (fake, recorder, counter), not like the real thing.

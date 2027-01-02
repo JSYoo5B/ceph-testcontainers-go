@@ -50,7 +50,9 @@ if err != nil {
 d, err := dashboard.Start(ctx, cluster, dashboard.Config{TLS: dashboard.TLSConfig{CertificatePEM: cert, PrivateKeyPEM: key}})
 if d != nil {
 	t.Cleanup(func() {
-		if err := d.Restore(context.Background()); err != nil {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		if err := d.Restore(cleanupCtx); err != nil {
 			t.Errorf("restore dashboard: %v", err)
 		}
 	})

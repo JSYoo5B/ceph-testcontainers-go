@@ -1,12 +1,15 @@
 # OSD availability, relocation and placement
 
-Use the [shared setup and helpers](fault-and-condition-reproduction.md) for these examples.
+These examples use the [common fixture and the helpers](fault-and-condition-reproduction.md#common-fixture) `restoreOnCleanup` and `waitForHealthCheck`.
 
 ## Keep an OSD down without data movement
 
 Stop an OSD process while `noout` keeps it in, so the SUT sees degraded PGs
-but no backfill starts. Peers see closed connections at once; the MON marks
-the OSD down after the heartbeat grace.
+but no backfill starts. Peers see closed connections at once. An OSD that ends
+normally reports itself down, so the MON does not wait for the heartbeat grace.
+The grace applies to an OSD that falls silent: a paused one, or one whose network
+is cut. The two-OSD fixture of these pages has only one peer to report such an OSD,
+and the MON needs `mon_osd_min_down_reporters` (2).
 
 ```go
 baseline, err := observer.OSDStates(ctx)
@@ -15,7 +18,7 @@ if err != nil {
 }
 hold, err := override.SetOSDFlag(ctx, cluster, ceph.OSDFlagNoOut, true)
 // hold is never nil: after a refusal its Restore does nothing.
-defer hold.Restore(context.Background())
+restoreOnCleanup(t, "noout", hold.Restore)
 if err != nil {
 	t.Fatal(err)
 }
@@ -65,32 +68,23 @@ out), and mark it in again.
 
 ## Freeze an OSD so clients hit their own timeouts
 
-`fault.Pause` freezes every process of a container as `docker pause` does.
-Sockets stay open, so peers see silence instead of a closed connection.
-Holding `nodown` keeps the frozen OSD up, so clients keep sending to it.
+A frozen OSD keeps its sockets open, so its peers see silence instead of a closed
+connection. Holding `nodown` keeps it up, so clients keep sending to it.
+
+1. Choose the secondary OSD of the PG that serves the SUT's object. The `app` pool has
+   one PG, so this is the OSD of `acting` in `ceph osd map app OBJECT --format json` that
+   is not the `acting_primary`. The primary stays alive, waits for the frozen secondary
+   and reports `SLOW_OPS`.
+2. Hold `nodown` and pause that OSD as in
+   [Freezing a container](../guides/fault-injection.md#freezing-a-container). That
+   section also explains what happens without `nodown`, and the timeouts of each kind
+   of daemon. Register `hold.Restore` and `pause.Resume` with `restoreOnCleanup`.
+3. Let the SUT write to `app` with `rados_osd_op_timeout` set in its client. Check
+   that its operations fail with ETIMEDOUT (errno 110) after that time.
+4. Check that the primary reports the blocked write, then resume the OSD:
 
 ```go
-hold, err := override.SetOSDFlag(ctx, cluster, ceph.OSDFlagNoDown, true)
-defer hold.Restore(context.Background())
-if err != nil {
-	t.Fatal(err)
-}
-osds, err := cluster.OSDs(ctx)
-if err != nil {
-	t.Fatal(err)
-}
-pause, err := fault.Pause(ctx, cluster, osds[1])
-if pause != nil {
-	defer pause.Resume(context.Background()) // also when err is not nil
-}
-if err != nil {
-	t.Fatal(err)
-}
-// ... the SUT writes to "app" with rados_osd_op_timeout set in its client.
-// Its operations fail with ETIMEDOUT (errno 110), and a primary that waits for
-// the frozen replica reports SLOW_OPS after osd_op_complaint_time (30 s).
-// A frozen primary reports nothing itself: pick the role of the frozen OSD
-// with "ceph osd map" or Pool.OverridePGPrimary.
+// pause is the handle of step 2. osd_op_complaint_time is 30 seconds by default.
 if err := waitForHealthCheck(ctx, cluster, "SLOW_OPS"); err != nil {
 	t.Fatal(err)
 }
@@ -99,15 +93,9 @@ if err := pause.Resume(ctx); err != nil {
 }
 ```
 
-- Without `nodown`, peers report the frozen OSD down after the heartbeat
-  grace (20 s). The MON needs `mon_osd_min_down_reporters` (2) reporters, so in
-  a two-OSD cluster set it to 1 in section `mon` with `override.SetConfig`.
-- The control container and an already paused container are refused.
-  `Resume` is idempotent and retryable, and `Terminate` resumes what is still
-  paused.
-- A paused MDS stops sending beacons and the MON fails over to a standby; see
-  [Make a daemon drop or delay messages](fault-network.md#make-a-daemon-drop-or-delay-messages)
-  for an MDS that stays active while it ignores clients.
+To test a frozen primary, pause the `acting_primary` instead. The client times out in
+the same way. Skip the wait for `SLOW_OPS`, because the frozen OSD cannot report it and
+no other OSD has the write, and call `pause.Resume` after step 3.
 
 ## Slow an OSD without silencing it
 
@@ -122,7 +110,7 @@ if err != nil {
 }
 limit, err := fault.ApplyCPULimit(ctx, cluster, osds[0], fault.CPULimit{NanoCPUs: 250_000_000})
 if limit != nil {
-	defer limit.Restore(context.Background()) // also when err is not nil
+	restoreOnCleanup(t, "CPU limit", limit.Restore) // also when err is not nil
 }
 if err != nil {
 	t.Fatal(err)
@@ -183,7 +171,7 @@ if err := observer.WaitForClean(ctx); err != nil {
 // ... write objects with the client
 for _, flag := range []ceph.OSDFlag{ceph.OSDFlagNoBackfill, ceph.OSDFlagNoRecover} {
 	hold, err := override.SetOSDFlag(ctx, cluster, flag, true)
-	defer hold.Restore(context.Background())
+	restoreOnCleanup(t, string(flag), hold.Restore)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,8 +182,9 @@ if err := app.SetPlacement(ctx, ceph.PoolPlacement{DeviceClass: "slow"}); err !=
 // Pool.PGs now reports up/acting on the slow OSD with the PGs degraded in
 // recovery_wait, or in recovering once they hold a recovery reservation. The
 // flags stop the recovery either way. Up to Quincy 17.2.5 every PG can hold
-// one, so check that Stats.ObjectsDegraded stays, not for a wait state. Reads of old objects trigger on-demand
-// recovery and succeed; new writes succeed.
+// one, so check that Stats.ObjectsDegraded stays, not for a wait state.
+// Reads of old objects trigger on-demand recovery and succeed; new writes
+// succeed.
 // Restore both flags, then poll Pool.PGs until every PG is active+clean on the
 // slow OSD (WaitForClean alone can pass before the new mapping is reported).
 ```
@@ -244,7 +233,7 @@ primary, err := pool.OverridePGPrimary(ctx, ceph.PGPrimary{
 	PG: pg.PGID, OSD: target, RaiseMinCompatClient: true,
 })
 if primary != nil {
-	defer primary.Restore(context.Background())
+	restoreOnCleanup(t, "PG primary", primary.Restore)
 }
 if err != nil {
 	t.Fatal(err)

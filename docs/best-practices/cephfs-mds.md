@@ -1,6 +1,7 @@
 # MDS failover, read-only operation and file size limits
 
-Use the [shared setup and helpers](cephfs.md) for these examples.
+These examples run with the [setup](cephfs.md) of CephFS and use its [helpers](cephfs.md#helpers)
+`mustExec`, `startClient` and `restoreOnCleanup`.
 
 ## Fail over an MDS and replace a stopped MDS
 
@@ -255,11 +256,7 @@ finally:
 // fs and client as in "Mount a filesystem with libcephfs in a client container".
 limit, err := fs.OverrideMaxFileSize(ctx, cephfs.MinMaxFileSize) // 64 KiB, the native minimum
 if limit != nil {
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-		defer cancel()
-		_ = limit.Restore(ctx)
-	})
+	restoreOnCleanup(t, "max_file_size", limit.Restore)
 }
 if err != nil {
 	t.Fatal(err)
