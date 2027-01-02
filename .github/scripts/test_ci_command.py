@@ -124,8 +124,7 @@ class Parse(unittest.TestCase):
     def test_words_and_releases_make_items(self):
         self.assertEqual(ci.parse("text\n/ci run rgw TestA* on 18.2.8 19.2.8\n"), [("run", [
             "rgw on 18.2.8", "rgw on 19.2.8", "TestA* on 18.2.8", "TestA* on 19.2.8"])])
-        self.assertEqual(ci.parse("/ci require rgw on all"), [("require", [
-            "rgw on " + r for r in (*ci.tests.RELEASES, *ci.tests.release_pairs())])])
+        self.assertEqual(ci.parse("/ci require rgw on all"), [("require", ["rgw on all"])])
         self.assertEqual(ci.parse("/ci run TestA on 19.2.8+20.2.6"), [("run", ["TestA on 19.2.8+20.2.6"])])
         self.assertEqual(ci.parse("/ci retry"), [("retry", [])])
 
@@ -473,21 +472,78 @@ class TwoReleases(Case):
             self.assertEqual(self.say("/ci run %s on 19.2.99+20.2.6" % self.name), [])
         self.assertIn("no image is published for Ceph 19.2.99", self.github.comments[-1]["body"])
 
-    def test_all_passes_at_once_where_the_word_has_no_test(self):
+    def finish_jobs(self, failed=""):
+        """End the last run. The jobs whose title has the word fail."""
+        self.github.jobs[self.run_id] = [
+            {"name": job["title"], "conclusion": "failure" if failed and failed in job["title"] else "success"} for job in self.jobs()]
+        ci.finish(7, self.github.sha, json.loads(self.outputs["statuses"]))
+
+    def test_all_is_one_item_that_waits_for_every_pair(self):
         pairs = ci.tests.pairs_of([self.name])
-        statuses = self.say("/ci require %s on all" % self.name)
-        self.assertEqual(statuses, ["%s%s on %s" % (ci.REQUIRE, self.name, pair) for pair in ci.tests.release_pairs() if pair in pairs])
-        for release in ci.tests.RELEASES:
-            self.assertEqual(self.github.state("%s%s on %s" % (ci.REQUIRE, self.name, release)), "success")
-        self.assertEqual(self.github.state(), "pending")
-        self.finish({"%s on %s" % (self.name, pair): ["success"] for pair in pairs})
-        self.assertEqual(self.github.state(), "success")
+        item = self.name + " on all"
+        self.assertEqual(self.say("/ci require " + item), [ci.REQUIRE + item])
+        self.assertEqual([job["release"] for job in self.jobs()], pairs)
+        self.finish_jobs(failed=pairs[-1])
+        self.assertEqual(self.github.state(), "failure")
         # A new commit has none of these results, and retry gives them all again.
         self.push()
         self.assertEqual(self.github.state(), "pending")
-        self.assertEqual(len(self.say("/ci retry")), len(pairs))
-        self.finish({"%s on %s" % (self.name, pair): ["success"] for pair in pairs})
+        self.assertEqual(self.say("/ci retry"), [ci.REQUIRE + item])
+        self.assertEqual([job["release"] for job in self.jobs()], pairs)
+        self.finish_jobs()
         self.assertEqual(self.github.state(), "success")
+        self.push("c" * 40)
+        self.say("/ci drop " + item)
+        self.assertEqual(self.github.state(), "success")
+
+    def test_all_plans_what_a_release_plans(self):
+        """The pairs with a fixed patch too, each once."""
+        tests = ci.tests.find_tests()
+        for word in ("TestRollingUpgrade*", "TestRollingUpgradeTentaclePatch", "TestRollingUpgradeRefusesThreeReleases", "cephfs", "all"):
+            with self.subTest(word):
+                chosen = ci.tests.select([word], tests)
+                planned = ci.tests.matrix(ci.tests.plan(chosen, tests, ci.tests.expand(["all"], chosen)))
+                self.say("/ci require %s on all" % word)
+                self.assertCountEqual([(job["tests"], job["release"], job["source"]) for job in self.jobs()],
+                                      [(job["tests"], job["release"], job["source"]) for job in planned])
+                self.assertEqual(json.loads(self.outputs["statuses"]),
+                                 {ci.REQUIRE + word + " on all": [job["title"] for job in self.jobs()]})
+                self.finish_jobs()
+                self.say("/ci drop %s on all" % word)
+
+    def test_all_shares_the_jobs_of_a_release_named_beside_it(self):
+        pair = ci.tests.pairs_of([self.name])[0]
+        self.assertEqual(len(self.say("/ci run %s on all\n/ci require %s on %s" % (self.name, self.name, pair))), 2)
+        titles = [job["title"] for job in self.jobs()]
+        self.assertEqual(len(titles), len(set(titles)))
+        self.finish_jobs(failed=pair)
+        self.assertEqual(self.github.state(), "failure")
+
+    def test_a_named_pair_without_the_test_is_refused_beside_a_right_one(self):
+        pairs = ci.tests.pairs_of([self.name])
+        other = next(pair for pair in ci.tests.release_pairs() if pair not in pairs)
+        for right in (pairs[0], "all"):
+            with self.subTest(right):
+                self.assertEqual(self.say("/ci require %s on %s\n/ci run %s on %s" % (self.name, other, self.name, right)), [])
+                self.assertEqual(self.jobs(), [])
+                self.assertIn("has no test for " + other, self.github.comments[-1]["body"])
+
+    def test_a_required_pair_that_a_push_removes_keeps_the_gate_closed(self):
+        gone, kept = ci.tests.pairs_of([self.name])
+        item = "%s on %s" % (self.name, gone)
+        self.say("/ci require " + item)
+        self.finish_jobs()
+        self.assertEqual(self.github.state(), "success")
+        self.push()
+        spec = next(spec for spec in ci.tests.mixed()[self.name] if ci.tests.fits(kept, spec))
+        with mock.patch.object(ci.tests, "mixed", lambda: {self.name: (spec,)}):
+            for body in ("/ci retry", "/ci retry\n/ci run %s on %s" % (self.name, kept)):
+                with self.subTest(body):
+                    self.assertEqual(self.say(body), [])
+                    self.assertIn("has no test for " + gone, self.github.comments[-1]["body"])
+                    self.assertEqual(self.github.state(), "pending")
+            self.say("/ci drop " + item)
+            self.assertEqual(self.github.state(), "success")
 
 
 class Superseded(Case):

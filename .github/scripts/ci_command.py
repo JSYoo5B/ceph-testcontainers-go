@@ -10,11 +10,11 @@
 
 The words are those of tests.py. "on" takes releases, pairs of releases or all;
 without it the default release runs. A test of two releases runs only on a pair,
-the older release first. all means every supported release and every pair of
-them, and the items that have no test of the word pass at once. Every word on
-every release is one item, such as "rgw on 20.2.6". It reports in the commit
-status "ci run: rgw on 20.2.6" or, if it is required, "ci require: rgw on
-20.2.6". Only the second one counts.
+the older release first. all means every supported release and every pair of the
+tests. Every word on every release is one item, such as "rgw on 20.2.6", and
+"rgw on all" is one item too. It reports in the commit status "ci run: rgw on
+20.2.6" or, if it is required, "ci require: rgw on 20.2.6". Only the second one
+counts. An item without a test is refused, so none can pass without a job.
 
 There is no ledger. What a pull request requires is read from its comments,
 oldest first: require adds items and drop removes them. What passed is read from
@@ -84,7 +84,7 @@ def parse(body):
         if "on" in rest:
             split = rest.index("on")
             rest, named = rest[:split], rest[split + 1:]
-            releases = [r for word in named for r in ((*tests.RELEASES, *tests.release_pairs()) if word == "all" else (word,))]
+            releases = named
         if not releases or not rest and verb != "retry" or not rest and "on" in words:
             raise ValueError("write /ci %s <tests> [on <releases>]" % verb)
         commands.append((verb, ["%s on %s" % (word, release) for word in dict.fromkeys(rest)
@@ -234,7 +234,7 @@ def pull_url(number):
 
 def plan(commands, required, states):
     """Validate in comment order, before publishing any part of the request."""
-    wanted, asked = {}, set()
+    wanted = {}
     for verb, items in commands:
         if verb in ("drop", "retry"):
             unknown = [item for item in items if item not in required]
@@ -246,43 +246,39 @@ def plan(commands, required, states):
             items = items or [item for item in required if states.get(item) != "success"]
         if verb == "require":
             required = list(dict.fromkeys(required + items))
-        if verb != "retry":
-            asked.update(items)
         for item in items:
             if verb != "run" or item not in wanted:
                 wanted[item] = (RUN if verb == "run" else REQUIRE) + item
-    groups, published, fixed, nowhere = [], None, {}, {}
+    groups, parts, fixed, published = {}, {}, {}, None
     found = tests.find_tests() if wanted else {}
     for item in wanted:
         word, release = item.split(" on ")
         tests.check_pair(release)
         for each in release.split("+"):
-            if each not in tests.RELEASES:
+            if each != "all" and each not in tests.RELEASES:
                 published = published or tests.published_releases()
                 if each not in published:
                     raise ValueError("no image is published for Ceph " + each)
         chosen = tests.select([word], found)
         fixed[item] = {name for name in chosen if name in tests.FIXED}
-        own = [name for name in chosen if name not in tests.FIXED and tests.belongs(name, release, "pruned")]
-        if not own and not fixed[item]:
-            nowhere[item] = (word, chosen)
+        own = [name for name in chosen if name not in tests.FIXED]
+        places = tests.homes(own, tests.expand([release], own))
+        if not places and not fixed[item]:
+            raise ValueError("%s has no test for %s, write `on` with one of: %s" % (word, release, tests.where(chosen)))
         homes = {tests.FIXED[name][0] for name in fixed[item]}
-        if not own and homes and homes != {release}:
+        if not places and release != "all" and homes != {release}:
             raise ValueError("%s always runs Ceph %s, so write `on %s`" % (
                 ", ".join(sorted(fixed[item])), *[" ".join(sorted(homes))] * 2))
-        groups.append((item, tests.split(own, found, release)))
-    # "on all" names the releases and the pairs before anyone knows which of them a
-    # word has tests for. Elsewhere an item without a test is a mistake.
-    for item, (word, chosen) in nowhere.items():
-        if item in asked and not any(other.split(" on ")[0] == word and other not in nowhere for other in wanted):
-            raise ValueError("%s has no test for %s, write `on` with one of: %s" % (word, item.split(" on ")[1], tests.where(chosen)))
+        # "rgw on all" and "rgw on 20.2.6" share the jobs of that release.
+        parts[item] = {"%s on %s" % (word, each): tests.split(members, found, each)
+                       for (each, _), members in places.items()}
+        groups.update(parts[item])
     # Tests with a fixed image run once for the whole comment, in a group of their
     # own. Every item that selected one waits for it.
-    jobs = tests.matrix(groups + tests.plan(sorted(set().union(*fixed.values())), found, []))
-    statuses = {}
-    for item, status in wanted.items():
-        statuses[status] = [job["title"] for job in jobs if job["title"].split(" / ", 1)[0] == item
-                            or fixed[item] & set(job["tests"].split())]
+    jobs = tests.matrix([*groups.items(), *tests.plan(sorted(set().union(*fixed.values())), found, [])])
+    statuses = {status: [job["title"] for job in jobs if job["title"].split(" / ", 1)[0] in parts[item]
+                         or fixed[item] & set(job["tests"].split())]
+                for item, status in wanted.items()}
     return statuses, jobs
 
 
@@ -313,9 +309,6 @@ def accept(event, head_directory):
             print("refused:", error)
         else:
             api("issues/comments/%d/reactions" % comment["id"], "POST", content="eyes")
-            for status in [status for status, titles in statuses.items() if not titles]:
-                set_status(sha, status, "success", "No test of this selection runs there")
-                del statuses[status]
             for status in statuses:
                 set_status(sha, status, "pending", "Running")
             tests.write_output("sha", sha)
