@@ -176,21 +176,23 @@ func requirePolicyImportReadOnly(t *testing.T, calls [][]string) {
 }
 
 func TestRGWBucketSyncPolicyReadyRequiresIndependentLocalSnapshot(t *testing.T) {
-	_, cli, g := newRGWPolicyImportFixture(t)
-	cli.policyLagReads = 1
-	before := len(cli.calls)
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-	defer cancel()
-	state, err := g.WaitBucketPolicyReady(ctx, "destination")
-	if err != nil || !state.Imported || !state.PeriodImported || !state.PolicyImported || !state.BucketsImported || cli.localReads < 2 || state.PeriodID != "period-original" || state.GroupID != g.ID() || state.ZoneID != "dest-id" || state.Bucket.ID != "bucket-original" || len(state.Buckets) != 1 {
-		t.Fatalf("local metadata was not independently observed: %+v %v", state, err)
-	}
-	requirePolicyImportReadOnly(t, cli.calls[before:])
-	state.Buckets[0].ID = "caller-mutated"
-	state, err = g.WaitBucketPolicyReady(t.Context(), "destination")
-	if err != nil || !state.Imported || state.Buckets[0].ID != "bucket-original" || g.bucketID != "bucket-original" {
-		t.Fatal("returned identity slice could redirect the owned policy observer")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		_, cli, g := newRGWPolicyImportFixture(t)
+		cli.policyLagReads = 1
+		before := len(cli.calls)
+		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+		defer cancel()
+		state, err := g.WaitBucketPolicyReady(ctx, "destination")
+		if err != nil || !state.Imported || !state.PeriodImported || !state.PolicyImported || !state.BucketsImported || cli.localReads < 2 || state.PeriodID != "period-original" || state.GroupID != g.ID() || state.ZoneID != "dest-id" || state.Bucket.ID != "bucket-original" || len(state.Buckets) != 1 {
+			t.Fatalf("local metadata was not independently observed: %+v %v", state, err)
+		}
+		requirePolicyImportReadOnly(t, cli.calls[before:])
+		state.Buckets[0].ID = "caller-mutated"
+		state, err = g.WaitBucketPolicyReady(t.Context(), "destination")
+		if err != nil || !state.Imported || state.Buckets[0].ID != "bucket-original" || g.bucketID != "bucket-original" {
+			t.Fatal("returned identity slice could redirect the owned policy observer")
+		}
+	})
 }
 
 func TestRGWBucketSyncPolicyReadyKeepsTenantAndRequiredSideInstances(t *testing.T) {
@@ -451,67 +453,73 @@ func TestRGWBucketSyncPolicyReadyOrdersTheDestinationAfterTheChange(t *testing.T
 }
 
 func TestRGWBucketSyncPolicyReadyBoundsMutexQueueAndCancellationAfterRead(t *testing.T) {
-	f, cli, g := newRGWPolicyImportFixture(t)
-	f.topologyMu.Lock()
-	before := len(cli.calls)
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
-	started := time.Now()
-	_, err := g.WaitBucketPolicyReady(ctx, "destination")
-	cancel()
-	f.topologyMu.Unlock()
-	if !errors.Is(err, context.DeadlineExceeded) || time.Since(started) > time.Second || len(cli.calls) != before {
-		t.Fatal("policy observer excluded mutex queue time from the caller deadline")
-	}
-	ctx, cancel = context.WithCancel(t.Context())
-	defer cancel()
-	cli.onLocalPolicyRead = cancel
-	state, err := g.WaitBucketPolicyReady(ctx, "destination")
-	if !errors.Is(err, context.Canceled) || state.Imported {
-		t.Fatal("ready local metadata completed after caller cancellation")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		f, cli, g := newRGWPolicyImportFixture(t)
+		f.topologyMu.Lock()
+		before := len(cli.calls)
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+		started := time.Now()
+		_, err := g.WaitBucketPolicyReady(ctx, "destination")
+		cancel()
+		f.topologyMu.Unlock()
+		if !errors.Is(err, context.DeadlineExceeded) || time.Since(started) > time.Second || len(cli.calls) != before {
+			t.Fatal("policy observer excluded mutex queue time from the caller deadline")
+		}
+		ctx, cancel = context.WithCancel(t.Context())
+		defer cancel()
+		cli.onLocalPolicyRead = cancel
+		state, err := g.WaitBucketPolicyReady(ctx, "destination")
+		if !errors.Is(err, context.Canceled) || state.Imported {
+			t.Fatal("ready local metadata completed after caller cancellation")
+		}
+	})
 }
 
 func TestRGWBucketSyncPolicyReadyRevalidatesMasterWhileLocalPolicyLags(t *testing.T) {
 	for _, change := range []string{"policy", "period", "instance"} {
 		t.Run(change, func(t *testing.T) {
-			_, cli, g := newRGWPolicyImportFixture(t)
-			cli.policyLagReads = 1
-			cli.onLocalPolicyRead = func() {
-				cli.onLocalPolicyRead = nil
-				switch change {
-				case "policy":
-					syncNativeGroup(cli.bucketPolicy, g.ID())["status"] = "forbidden"
-				case "period":
-					cli.current["epoch"] = json.Number("2")
-				case "instance":
-					cli.bucketID = "recreated"
+			synctest.Test(t, func(t *testing.T) {
+				_, cli, g := newRGWPolicyImportFixture(t)
+				cli.policyLagReads = 1
+				cli.onLocalPolicyRead = func() {
+					cli.onLocalPolicyRead = nil
+					switch change {
+					case "policy":
+						syncNativeGroup(cli.bucketPolicy, g.ID())["status"] = "forbidden"
+					case "period":
+						cli.current["epoch"] = json.Number("2")
+					case "instance":
+						cli.bucketID = "recreated"
+					}
 				}
-			}
-			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-			defer cancel()
-			state, err := g.WaitBucketPolicyReady(ctx, "destination")
-			if err == nil || errors.Is(err, context.DeadlineExceeded) || state.Imported {
-				t.Fatalf("changed master state became a new import target: %+v %v", state, err)
-			}
+				ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+				defer cancel()
+				state, err := g.WaitBucketPolicyReady(ctx, "destination")
+				if err == nil || errors.Is(err, context.DeadlineExceeded) || state.Imported {
+					t.Fatalf("changed master state became a new import target: %+v %v", state, err)
+				}
+			})
 		})
 	}
 }
 
 func TestRGWBucketSyncPolicyReadyRetriesAFailedMasterRead(t *testing.T) {
-	_, cli, g := newRGWPolicyImportFixture(t)
-	cli.policyLagReads = 1
-	failed := false
-	cli.onLocalPolicyRead = func() {
-		if !failed {
-			failed, cli.remainingReadFailures = true, 1
+	synctest.Test(t, func(t *testing.T) {
+		_, cli, g := newRGWPolicyImportFixture(t)
+		cli.policyLagReads = 1
+		failed := false
+		cli.onLocalPolicyRead = func() {
+			if !failed {
+				failed, cli.remainingReadFailures = true, 1
+			}
 		}
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	state, err := g.WaitBucketPolicyReady(ctx, "destination")
-	if err != nil || !state.Imported || !failed || cli.remainingReadFailures != 0 {
-		t.Fatalf("a failed master read ended the wait: %+v %v", state, err)
-	}
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		state, err := g.WaitBucketPolicyReady(ctx, "destination")
+		if err != nil || !state.Imported || !failed || cli.remainingReadFailures != 0 {
+			t.Fatalf("a failed master read ended the wait: %+v %v", state, err)
+		}
+	})
 }
 
 // Only the native ERR_NO_SUCH_BUCKET answer of bucket stats is an absent
