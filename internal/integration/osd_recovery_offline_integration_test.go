@@ -75,10 +75,10 @@ func TestOSDOfflineTools(t *testing.T) {
 	}
 	osdVolumeData(t, ctx, c, pool.Name, "seed")
 	flag, err := override.SetOSDFlag(ctx, c, ceph.OSDFlagNoOut, true)
+	harness.RestoreOnCleanup(t, "noout", flag)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer harness.Restore(t, "noout", flag)
 
 	if !t.Run("pinned-preflight", func(t *testing.T) {
 		t.Setenv("DOCKER_API_VERSION", "1.44")
@@ -238,6 +238,10 @@ func TestOSDOfflineTools(t *testing.T) {
 	stop()
 	if err == nil {
 		t.Fatal("canceled command passed")
+	}
+	// A terminated cluster cannot restore the flag.
+	if err := flag.Restore(ctx); err != nil {
+		t.Fatal(err)
 	}
 	if err := c.Terminate(ctx); err != nil {
 		t.Fatal(err)
