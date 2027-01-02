@@ -207,9 +207,3 @@ func RunClient(ctx context.Context, image string, cluster, peer *ceph.Container,
 	}
 	return ctr, nil
 }
-
-// CephBefore reports whether cluster's recorded release is older than major.
-// An unknown version keeps the default image's command forms.
-func CephBefore(cluster *ceph.Container, major int) bool {
-	return cluster != nil && servicehook.CephBefore(cluster, major)
-}

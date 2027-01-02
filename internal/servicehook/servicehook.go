@@ -116,8 +116,11 @@ func BoundedClientCommand(ctx context.Context, c *ceph.Container, limit int, arg
 // CLI returns the container that runs Ceph CLI commands, or nil.
 func CLI(c *ceph.Container) testcontainers.Container { return get().CLI(c) }
 
-// CephBefore reports whether the recorded Ceph release is older than major.
-func CephBefore(c *ceph.Container, major int) bool { return get().CephBefore(c, major) }
+// CephBefore reports whether the recorded Ceph release is older than major. A
+// nil c and an unknown version keep the command forms of the default image.
+func CephBefore(c *ceph.Container, major int) bool {
+	return c != nil && get().CephBefore(c, major)
+}
 
 // CephFSImage returns the image that the cluster runs its MDS containers from.
 func CephFSImage(c *ceph.Container) string { return get().CephFSImage(c) }
