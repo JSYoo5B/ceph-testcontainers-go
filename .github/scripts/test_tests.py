@@ -53,6 +53,13 @@ class Selection(unittest.TestCase):
         manual = next(name for name, test in self.tests.items() if test.manual)
         self.assertEqual(list(tests.select([manual], self.tests)), [manual])
 
+    def test_periodic_leaves_out_manual_tests_for_a_reason(self):
+        for name, reason in tests.NOT_PERIODIC.items():
+            with self.subTest(name):
+                self.assertTrue(name in self.tests and self.tests[name].manual, "no such manual test")
+                self.assertRegex(reason, r"^[A-Z].*\.$")
+                self.assertEqual(list(tests.select([name], self.tests)), [name])  # /ci run reaches it
+
     def test_an_unknown_word_is_refused(self):
         with self.assertRaisesRegex(ValueError, "no test matches 'TestNothing"):
             tests.select(["smoke", "TestNothing*"], self.tests)
@@ -757,6 +764,19 @@ if [ "$1" = run ]; then echo "exec format error" >&2; exit 125; fi
             self.event("output", "TestA/sub", Output="    x_test.go:3: no RBD driver\n"), self.event("skip", "TestA/sub", Elapsed=0),
             self.event("pass", "TestA", Elapsed=2), self.event("pass", "TestB", Elapsed=2)])[0]
         self.assertEqual(problems, ["skipped TestA/sub: x_test.go:3: no RBD driver"])
+
+    def test_a_missing_kernel_client_is_a_problem(self):
+        found = {}
+        for path in (tests.ROOT / tests.INTEGRATION).rglob("*.go"):
+            for reason in re.findall(r't\.Skip\("([^"]*the engine kernel has no [^"]*)"', path.read_text(encoding="utf-8")):
+                found[reason] = path.name
+        for driver in ("RBD driver", "ceph filesystem type"):
+            self.assertTrue([reason for reason in found if driver + " registered" in reason], driver)
+        for reason, name in found.items():
+            with self.subTest(name, reason=reason):
+                line = "x_test.go:3: %s stat /sys/bus/rbd: no such file" % reason
+                problems = self.run_job([*self.skip("TestA", "    %s\n" % line), self.event("pass", "TestB", Elapsed=2)])[0]
+                self.assertEqual(problems, ["skipped TestA: " + line])
 
     def skip(self, name, *output):
         """A test that prints these lines before go test reports its skip."""

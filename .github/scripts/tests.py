@@ -91,6 +91,21 @@ ARM64_BUG_TAGS = {"20.2.0": "ceph_bug_76967", "20.2.1": "ceph_bug_76967", "20.2.
 FIXED = dict.fromkeys(("TestAuthCiphersWithoutKeyTypeOption", "TestMessengerClientProfileWithoutKeyTypes"),
                       ("20.2.3", "upstream"))
 
+# Manual tests that Periodic does not run, and why. It runs every other one.
+NOT_PERIODIC = {
+    "TestFailureArchiveProof": "It fails on purpose, to show what a failed job keeps.",
+    "TestMessengerClientProfileShortTickets": "A Ceph MGR can abort with tickets this short.",
+    "TestTentacleHeldSessionRecovery": "Its timing was measured on 20.2.5, which is no supported patch, and it skips on any other.",
+    "TestDesktopRBDOverNBD": "It needs the nbd module, which no job loads.",
+    "TestGoCephLinux": "It needs two images that make goceph-images builds.",
+    **dict.fromkeys(("TestCephFSCloneTimingQualification", "TestCephFSPinTimingQualification", "TestRBDJournalPollingTiming",
+                     "TestRGWIncrementalPollTimingQualification"),
+                    "It measures times for a decision about a setting and checks nothing that an automatic test does not."),
+    **dict.fromkeys(("TestOSDMemoryOOMStep", "TestMemoryPressureScratchMechanism", "TestDaemonMemoryQualification",
+                     "TestDaemonMemoryFiniteRoundtrip"),
+                    "TestMemoryLimitLiveDaemons covers the public operation, and issue 2220 removes this test."),
+}
+
 SMOKE = re.compile(r"Test(ClusterLifecycle|RBDLifecycle|CephFSFilesystem|RGWS3|ManagerLifecycle|MultiCluster"
                    r"(RBDBackup|RBDSnapshotMirror|CephFSSnapshotMirrorAndBackup|RGWMultisite))")
 # Code of replication and of the faults between two sites. A change of other library

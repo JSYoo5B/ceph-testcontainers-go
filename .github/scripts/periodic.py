@@ -17,7 +17,13 @@ the result. Only a failure has since, the day it was first seen. before is what
 since was before that run, so a failure without it is new. Entries of older
 ledgers have none of the three.
 
-plan fills the jobs of one day in this order:
+One job of the day runs manual tests and no other, so that a test that stresses
+the kernel of the runner disturbs no automatic one. It takes the supported
+releases with the pruned images, and what ran least: a failure gets no second
+turn before the others, or one that lasts would hold the only job. The tests in
+tests.NOT_PERIODIC never run here.
+
+plan fills the other jobs in this order:
 
   1. REPEATS jobs at most repeat tests whose last result is a failure, the ones
      that have waited longest first. Time left over goes to the same cell.
@@ -45,7 +51,7 @@ import sys
 
 import tests
 
-JOBS = 18             # a day; periodic.yml runs them one after another
+JOBS = 18             # a day; periodic.yml runs them one after another. One is for manual tests
 REPEATS = 2           # of them at most for failures
 SUPPORTED = 11        # of them for the supported releases and the pairs
 MINUTES = 20          # test time of one job
@@ -84,10 +90,10 @@ def failures(ledger, names, releases):
 class Day:
     """The jobs of one day. What is planned already counts as run."""
 
-    def __init__(self, ledger, names, releases, seed, minutes):
+    def __init__(self, ledger, names, releases, seed, minutes, sources=SOURCES):
         self.order, self.minutes, self.jobs = random.Random(seed), minutes, []
         self.names = {cell_name(release, source): [name for name in sorted(names) if belongs(name, cell_name(release, source))]
-                      for release in releases for source in SOURCES}
+                      for release in releases for source in sources}
         self.seconds, self.planned = {}, collections.defaultdict(set)
         for cell in ledger.values():
             for name, row in cell.items():
@@ -122,8 +128,12 @@ class Day:
         return min(cells, key=lambda cell: sum(self.runs[cell].values()) / len(self.runs[cell]), default=None)
 
 
-def plan(ledger, names, releases, seed, jobs=JOBS, repeats=REPEATS, supported=SUPPORTED, minutes=MINUTES):
-    """[(release, source, [test])] of one day."""
+def plan(ledger, names, releases, seed, jobs=JOBS, repeats=REPEATS, supported=SUPPORTED, minutes=MINUTES, manual=()):
+    """[(release, source, [test])] of one day. The job of the manual tests is the last."""
+    by_hand = Day(ledger, manual, tests.RELEASES, seed, minutes, sources=("pruned",))
+    if manual:
+        by_hand.add(by_hand.least_run(list(by_hand.names)))
+        jobs -= 1
     day = Day(ledger, names, releases, seed, minutes)
     waiting = failures(ledger, names, releases)
     while waiting and len(day.jobs) < repeats:
@@ -135,7 +145,7 @@ def plan(ledger, names, releases, seed, jobs=JOBS, repeats=REPEATS, supported=SU
     for cells, end in ((first, len(day.jobs) + supported), (list(day.names), jobs)):
         while len(day.jobs) < min(end, jobs) and (cell := day.least_run(cells)):
             day.add(cell)
-    return day.jobs
+    return day.jobs + by_hand.jobs
 
 
 def record(ledger, results, today, run):
@@ -170,9 +180,9 @@ def record(ledger, results, today, run):
     return ledger
 
 
-def table(ledger, names, releases):
-    """The ledger for people: what fails, new in the newest run or before, and how
-    evenly each cell is covered."""
+def table(ledger, names, releases, manual=()):
+    """The ledger for people: what fails, new in the newest run or before, the last
+    run of each manual test, and how evenly each cell is covered."""
     newest = max((row["counted"][-1] for cell in ledger.values() for row in cell.values() if "counted" in row), default=None)
     new, known = [], []
     for cell, name in failures(ledger, names, releases):
@@ -186,6 +196,13 @@ def table(ledger, names, releases):
             lines += ["| First failure | Last run | Ceph | Test | Result |", "| --- | --- | --- | --- | --- |"]
         lines += ["| %s | %s | %s | %s | %s |" % (first, row["last"], cell, name, row["result"])
                   for first, cell, name, row in sorted(rows, key=lambda row: row[:3])] or ["None."]
+    if manual:
+        lines += ["", "## Manual tests", "", "| Test | Last run | Ceph | Result |", "| --- | --- | --- | --- |"]
+    for name in sorted(manual):
+        found = [(row["last"], row.get("counted", [0])[-1], cell, row["result"]) for cell, rows in ledger.items()
+                 for other, row in rows.items() if other == name]
+        last, _, cell, result = max(found, default=("never", 0, "", ""))
+        lines.append("| %s | %s | %s | %s |" % (name, last, cell, result))
     lines += ["", "## Coverage", "", "| Ceph | Tests run | Fewest runs | Most runs | Last run | Failing |",
               "| --- | --- | --- | --- | --- | --- |"]
     for release in reversed(releases):
@@ -200,8 +217,10 @@ def table(ledger, names, releases):
     return "\n".join(lines) + "\n"
 
 
-def title(ledger, cell, chosen):
-    """Name of a job, such as "9 tests, 2 repeated"."""
+def title(ledger, cell, chosen, manual=()):
+    """Name of a job, such as "9 tests, 2 repeated" or "4 manual tests"."""
+    if chosen[0] in manual:
+        return "%d manual tests" % len(chosen)
     repeated = sum(1 for name in chosen if ledger.get(cell, {}).get(name, {}).get("result") in FAILED)
     return "%d tests" % len(chosen) + (", %d repeated" % repeated if repeated else "")
 
@@ -218,14 +237,17 @@ def main(argv=None):
     child.add_argument("results", type=Path, nargs="*")
     args = parser.parse_args(argv)
     ledger = json.loads(args.ledger.read_text(encoding="utf-8")) if args.ledger.is_file() else {}
-    names = [name for name, test in tests.find_tests().items() if not test.manual]
+    found = tests.find_tests()
+    names = [name for name, test in found.items() if not test.manual]
+    manual = [name for name, test in found.items() if test.manual and name not in tests.NOT_PERIODIC]
     releases = tests.published_releases() + tests.pairs_of(names)
     today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
     if args.command == "plan":
-        planned = plan(ledger, names, releases, today)
+        planned = plan(ledger, names, releases, today, manual=manual)
         tests.write_output("jobs", json.dumps(tests.matrix(
             (tests.release_name(release, source),
-             [tests.job(chosen, title(ledger, cell_name(release, source), chosen), release, source=source)])
+             [tests.job(chosen, title(ledger, cell_name(release, source), chosen, manual), release, source=source,
+                        manual=chosen[0] in manual)])
             for release, source, chosen in planned)))
         return 0
     if args.run is None:
@@ -233,7 +255,7 @@ def main(argv=None):
     results = [json.loads(path.read_text(encoding="utf-8")) for path in args.results]
     record(ledger, results, today, args.run)
     args.ledger.write_text(json.dumps(ledger, indent=1, sort_keys=True) + "\n", encoding="utf-8")
-    args.table.write_text(table(ledger, names, releases), encoding="utf-8")
+    args.table.write_text(table(ledger, names, releases, manual), encoding="utf-8")
     return 0
 
 
