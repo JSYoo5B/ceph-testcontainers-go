@@ -60,7 +60,7 @@ func TestRGWRadosReceipt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	gateway := clusteraccess.RGWGateways(t, cluster)[0]
+	gateway := clusteraccess.Gateways(t, cluster.Container)[0]
 	endpoint, err := gateway.S3Endpoint(ctx)
 	if err != nil {
 		t.Fatal(err)
