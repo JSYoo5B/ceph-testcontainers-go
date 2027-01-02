@@ -371,7 +371,8 @@ Behavior to rely on:
   container at the URL that `ManagerServices` advertises, and parses the text
   format into `Types`, `Help` and `Samples`; `Select` and `Value` pick
   samples by name and labels. It never enables the module, and a module that
-  serves no endpoint is `ceph.ErrInvalidRequest`.
+  serves no endpoint is `ceph.ErrInvalidRequest`. A standby's empty page is an
+  error.
 - A standby answers `/metrics` with HTTP 200 and an empty body under either
   `standby_behaviour`, and an unchanged body is also a 200. A SUT that
   scrapes on its own must check content, not the status code.
@@ -386,9 +387,12 @@ Behavior to rely on:
   `mgr/prometheus/exclude_perf_counters` set to false, or a separate
   ceph-exporter, which the fixture does not run. Each daemon's own counters
   are in its `AdminSocket` perf dump.
-- `ManagerServices` URLs are not mapped to Docker host ports. In host mode
+- `ManagerServices` lists a module only after it has started its listener. The URL
+  carries the address that the module bound, which `WithClient` containers reach in
+  bridge mode. It is not mapped to a Docker host port. In host mode
   the module first needs its own address and port per manager
-  (`mgr/prometheus/server_addr` and `mgr/prometheus/<daemon>/server_port`).
+  (`mgr/prometheus/server_addr` and `mgr/prometheus/<daemon>/server_port`); see
+  [Host network](../guides/host-network.md).
 - A watch event shows two map reads, not every transition between them.
 
 Cleanup: stop the watch before the fixture's cleanup, then the module is
