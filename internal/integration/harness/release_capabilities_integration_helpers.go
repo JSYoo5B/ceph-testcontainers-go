@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,8 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/mgrcommand"
+	"github.com/JSYoo5B/ceph-testcontainers-go/rgw"
 )
 
 // capabilityID names one behaviour that differs between Ceph releases. It is
@@ -189,11 +192,29 @@ const (
 	CapabilityCephFSMirrorPeerCounters capabilityID = "cephfs-mirror per-peer counters"
 )
 
+// capabilityRole is the part of a cluster that decides whether it has a
+// capability, by the release it runs itself.
+type capabilityRole string
+
+const (
+	// roleActiveManager is the active MGR, whose modules implement the
+	// commands for CephFS volumes, subvolumes and snapshot schedules.
+	roleActiveManager capabilityRole = "active MGR"
+	// roleGateway is the running radosgw of the cluster's gateways.
+	roleGateway capabilityRole = "RGW gateway"
+	// roleClient is the toolkit that runs rbd, rados and ceph.
+	roleClient capabilityRole = "client toolkit"
+)
+
 // releaseCapability is one row of the shared expectation table. A contract
 // selects its expectation for the fixture in front of it from its row, never
 // from a release prefix of its own.
 type releaseCapability struct {
 	ID capabilityID
+	// Role decides the row in a cluster whose roles run several releases.
+	// Empty means that nobody has determined it: such a row needs a cluster
+	// of one release.
+	Role capabilityRole
 	// Detect probes the target that runs the operation. A row with a probe
 	// never looks at the release, so a patched image is classified by what
 	// it actually has.
@@ -343,6 +364,7 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 	},
 	CapabilityFSVolumeInfo: {
 		ID:       CapabilityFSVolumeInfo,
+		Role:     roleActiveManager,
 		Releases: map[int]bool{19: true, 20: true, 21: true},
 		Observed: reefAll().quincyFrom(4),
 		refusal:  "active MGR does not list fs volume info",
@@ -355,6 +377,7 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 	},
 	CapabilityRBDNamespaceMapping: {
 		ID:      CapabilityRBDNamespaceMapping,
+		Role:    roleClient,
 		Detect:  detectRBDNamespaceMapping,
 		refusal: "needs Ceph 20 or later",
 	},
@@ -434,6 +457,7 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 	},
 	CapabilityRGWOwnerTranslation: {
 		ID:       CapabilityRGWOwnerTranslation,
+		Role:     roleGateway,
 		Releases: map[int]bool{19: true, 20: true, 21: true},
 		Observed: reefNone().quincy(false),
 		refusal:  "retain source ACL grants",
@@ -467,6 +491,7 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 	},
 	CapabilityRGWAccountUserModePipe: {
 		ID:       CapabilityRGWAccountUserModePipe,
+		Role:     roleGateway,
 		Observed: observedBuilds{}.quincy(false),
 		// No tool reveals it: the pipe is accepted and replicates nothing.
 		Releases: map[int]bool{19: false, 20: true, 21: true},
@@ -480,6 +505,7 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 	},
 	CapabilityRGWUserRateLimit: {
 		ID:       CapabilityRGWUserRateLimit,
+		Role:     roleGateway,
 		Observed: reefAll().quincy(true),
 		// No tool reveals it: the policy is stored and read back, and
 		// requests the user signs are still admitted.
@@ -500,6 +526,7 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 	},
 	CapabilityCephFSQuiesce: {
 		ID:       CapabilityCephFSQuiesce,
+		Role:     roleActiveManager,
 		Releases: map[int]bool{19: true, 20: true, 21: true},
 		Observed: reefNone().quincy(false),
 		refusal:  "active MGR does not list fs quiesce",
@@ -512,11 +539,13 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 	},
 	CapabilityCephFSCloneNoWait: {
 		ID:       CapabilityCephFSCloneNoWait,
+		Role:     roleActiveManager,
 		Releases: map[int]bool{19: true, 20: true, 21: true},
 		Observed: reefFrom(4).quincy(false),
 	},
 	CapabilityCephFSPausePurging: {
 		ID:       CapabilityCephFSPausePurging,
+		Role:     roleActiveManager,
 		Observed: reefFrom(8).quincy(false),
 		// Only setting the option reveals it. The expectation comes from
 		// the release, so a refusal on a release that has it fails instead
@@ -526,22 +555,26 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 	},
 	CapabilityCephFSGroupInfo: {
 		ID:       CapabilityCephFSGroupInfo,
+		Role:     roleActiveManager,
 		Releases: map[int]bool{19: true, 20: true, 21: true},
 		Observed: reefAll().quincyFrom(4),
 		refusal:  "active MGR does not list fs subvolumegroup info",
 	},
 	CapabilityCephFSCustomMetadata: {
 		ID:       CapabilityCephFSCustomMetadata,
+		Role:     roleActiveManager,
 		Releases: map[int]bool{19: true, 20: true, 21: true},
 		Observed: reefAll().quincyFrom(1),
 	},
 	CapabilityCephFSCloneFailure: {
 		ID:       CapabilityCephFSCloneFailure,
+		Role:     roleActiveManager,
 		Releases: map[int]bool{19: true, 20: true, 21: true},
 		Observed: reefAll().quincyFrom(1),
 	},
 	CapabilityCephFSScheduleMonths: {
 		ID:       CapabilityCephFSScheduleMonths,
+		Role:     roleActiveManager,
 		Releases: map[int]bool{19: true, 20: true, 21: true},
 		Observed: reefFrom(4).quincyFrom(8),
 		refusal:  "the snap_schedule module of this release cannot repeat",
@@ -576,28 +609,77 @@ var ReleaseCapabilities = map[capabilityID]releaseCapability{
 	},
 }
 
-// CapabilitySupported reports whether cluster has capability id, after
-// proving that every daemon runs the release of its essential image. A
-// mixed-release cluster, an unparseable version and a release without a row
-// are explicit failures: none is evidence that a release lacks a feature.
+// CapabilitySupported reports whether cluster has capability id. A row with a
+// role is judged by the release that this role runs now. For any other row,
+// every daemon must run the release of the essential image. A mixed-release
+// cluster is then an explicit failure, as are an unparseable version and a
+// release without a row: none is evidence that a release lacks a feature.
 func CapabilitySupported(t *testing.T, ctx context.Context, cluster *ceph.Container, id capabilityID) bool {
 	t.Helper()
 	row, ok := ReleaseCapabilities[id]
 	if !ok {
 		t.Fatalf("capability %q has no row in releaseCapabilities", id)
 	}
-	requireUniformRelease(t, ctx, cluster, id)
-	if row.Detect != nil {
-		supported := row.Detect(t, ctx, cluster)
-		t.Logf("capability %q detected=%v on Ceph %s (%s)", id, supported, StaticFacts(cluster).CephVersion, StaticFacts(cluster).Images.Essential)
-		return supported
+	if row.Role == "" {
+		requireUniformRelease(t, ctx, cluster, id)
 	}
-	supported, err := ClassifyRelease(row, StaticFacts(cluster).CephVersion)
+	supported, release, err := judgeCapability(row, StaticFacts(cluster).CephVersion,
+		func(role capabilityRole) string { return roleRelease(t, ctx, cluster, role) },
+		func() bool { return row.Detect(t, ctx, cluster) })
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("capability %q supported=%v by the release row of Ceph %s", id, supported, StaticFacts(cluster).CephVersion)
+	t.Logf("capability %q supported=%v on Ceph %s of the %s", id, supported, release, cmp.Or(string(row.Role), "cluster"))
 	return supported
+}
+
+// judgeCapability selects the release that decides row, which is the
+// cluster's own unless the row has a role, and reads the row for it.
+func judgeCapability(row releaseCapability, cluster string, role func(capabilityRole) string, detect func() bool) (supported bool, release string, err error) {
+	release = cluster
+	if row.Role != "" {
+		release = role(row.Role)
+	}
+	if row.Detect != nil {
+		return detect(), release, nil
+	}
+	supported, err = ClassifyRelease(row, release)
+	return supported, release, err
+}
+
+// roleRelease reads the release from the daemon or binary that does the work.
+func roleRelease(t *testing.T, ctx context.Context, cluster *ceph.Container, role capabilityRole) string {
+	t.Helper()
+	switch role {
+	case roleActiveManager:
+		release, err := mgrcommand.ActiveRelease(ctx, cluster)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return release
+	case roleClient:
+		client, err := cluster.ClientContainer(ctx)
+		if err != nil {
+			t.Fatalf("select the client container: %v", err)
+		}
+		return NativeBinaryRelease(t, ctx, client, "rbd")
+	case roleGateway:
+		gateways, err := rgw.Gateways(ctx, cluster)
+		if err != nil || len(gateways) == 0 {
+			t.Fatalf("the cluster runs %d gateways, and one must decide the capability: %v", len(gateways), err)
+		}
+		release := ""
+		for _, gateway := range gateways {
+			found := NativeBinaryRelease(t, ctx, gateway.Container, "/proc/1/exe")
+			if release != "" && found != release {
+				t.Fatalf("the gateways of the cluster run Ceph %s and %s, so none decides the capability", release, found)
+			}
+			release = found
+		}
+		return release
+	}
+	t.Fatalf("no release is known for the role %q", role)
+	return ""
 }
 
 // ClassifyRelease reads a release-limited row for version. A patch release
@@ -652,16 +734,21 @@ func cephMajor(version string) (int, error) {
 func RequireCapabilityRefused(t *testing.T, err error, cluster *ceph.Container, id capabilityID, detail string) *ceph.OperationError {
 	t.Helper()
 	row := ReleaseCapabilities[id]
+	version := StaticFacts(cluster).CephVersion
+	// The refusal of a client's missing rbd option names the cluster.
+	if row.Role != "" && row.Role != roleClient {
+		version = roleRelease(t, t.Context(), cluster, row.Role)
+	}
 	kind := row.refusalKind
 	if kind == nil {
 		kind = ceph.ErrUnsupported
 	}
 	var refusal *ceph.OperationError
 	if !errors.As(err, &refusal) || !errors.Is(err, kind) || refusal.Kind != kind || (kind == ceph.ErrNotImplemented && errors.Is(err, ceph.ErrUnsupported)) ||
-		refusal.Capability != string(id) || refusal.Version != StaticFacts(cluster).CephVersion ||
+		refusal.Capability != string(id) || refusal.Version != version ||
 		!strings.Contains(err.Error(), row.refusal) || !strings.Contains(err.Error(), detail) {
 		t.Fatalf("%s error = %v, want %v %q for capability %q from Ceph %s",
-			detail, err, kind, row.refusal, id, StaticFacts(cluster).CephVersion)
+			detail, err, kind, row.refusal, id, version)
 	}
 	t.Logf("%s (Ceph %s) refused %s before any change", refusal.Target, refusal.Version, detail)
 	return refusal
