@@ -501,11 +501,7 @@ func regionalShape(t *testing.T, ctx context.Context, top *regionalTopology, zon
 			lease, err := fault.ApplyZoneProfile(ctx, top.cluster, zone, p)
 			if lease != nil {
 				leases = append(leases, lease)
-				t.Cleanup(func() {
-					if err := lease.Restore(context.Background()); err != nil {
-						t.Errorf("restore the zone %s %s profile: %v", zone, plane, err)
-					}
-				})
+				harness.RestoreOnCleanup(t, fmt.Sprintf("zone %s %s profile", zone, plane), lease)
 			}
 			if err != nil {
 				t.Fatalf("shape what leaves zone %s on the %s plane: %v", zone, plane, err)
@@ -1377,9 +1373,8 @@ func testRegionalZoneAttachmentDrift(t *testing.T) {
 }
 
 func testRegionalZonePoolAndVolumeMonitor(t *testing.T) {
-	t.Run("detached", testZonedMonitorDetach)
-	t.Run("exits", testZonedDaemonExits)
-	ctx := t.Context()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
+	defer cancel()
 	cluster := harness.NewRegionalCluster(t, ceph.Run,
 		ceph.WithMonitorStorage(ceph.MonitorStorage{}.WithVolume()),
 		ceph.WithZoneConfig(harness.RegionalZoneConfig(t)),
@@ -1412,8 +1407,9 @@ func testRegionalZonePoolAndVolumeMonitor(t *testing.T) {
 	}
 }
 
-func testZonedMonitorDetach(t *testing.T) {
-	ctx := t.Context()
+func testRegionalZoneMonitorDetach(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
+	defer cancel()
 	zones := harness.RegionalZoneConfig(t).WithZones("a", "b", "c").WithMonitorZones(ceph.DaemonZone{Name: "b", Zone: "b"}, ceph.DaemonZone{Name: "c", Zone: "c"})
 	c := harness.NewRegionalCluster(t, ceph.Run, ceph.WithMonitorStorage(ceph.MonitorStorage{}.WithVolume()), ceph.WithZoneConfig(zones), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithMonitorCount(3).WithNoInitialOSDs()))
 	group, err := c.DetachMonitors(ctx)
@@ -1447,8 +1443,9 @@ func testZonedMonitorDetach(t *testing.T) {
 	t.Fatal("missing reopened mon.b")
 }
 
-func testZonedDaemonExits(t *testing.T) {
-	ctx := t.Context()
+func testRegionalZoneDaemonExits(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
+	defer cancel()
 	c := harness.NewRegionalCluster(t, ceph.Run, ceph.WithZoneConfig(harness.RegionalZoneConfig(t)), ceph.WithClusterConfig(ceph.ClusterConfig{}.WithInitialOSDs(ceph.OSDConfig{Zone: "a"}, ceph.OSDConfig{Zone: "b"})))
 	osds, err := c.OSDs(ctx)
 	if err != nil || len(osds) != 2 {
