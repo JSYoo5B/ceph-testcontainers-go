@@ -1,9 +1,11 @@
 package integration_test
 
 import (
+	"context"
 	"os"
 	"testing"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/testgate"
 )
@@ -27,5 +29,5 @@ func TestTentacleHeldSessionRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("Tentacle held-session recovery with %s tickets", ttl)
-	runMessengerClientSecureProfile(t, ttl, probe)
+	runMessengerClientSecureProfile(t, ttl, func(*testing.T, context.Context, *ceph.Container) reconnectProbe { return tentacleReconnect(probe) })
 }

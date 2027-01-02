@@ -65,6 +65,26 @@ for line in iter(lambda:sys.stdin.buffer.readline(8192),b''):
         count+=1
 `
 
+// tentacleReconnect holds the session of script, which tentacleRecoveryProfile
+// returned. It bounds each wait independently: a pair of 60-second commands plus
+// the idle interval can exceed a single marker deadline.
+func tentacleReconnect(script string) reconnectProbe {
+	return reconnectProbe{
+		before: []string{"initial-mon", "initial-mgr", "idle-done", "idle-mon", "before"},
+		after:  []string{"mon", "mgr", "recovered-idle-done", "renewed-mon", "renewed"},
+		log:    "/tmp/recovery.events",
+		launch: func(t *testing.T, ctx context.Context, cluster *ceph.Container, client profileClient, log string) {
+			t.Helper()
+			t.Cleanup(func() {
+				if t.Failed() {
+					reportRecoveryEvents(t, cluster, client.ctr)
+				}
+			})
+			harness.ExecCommand(t, ctx, client.ctr, "sh", "-c", tentacleLaunch, "sh", script, client.identity.User(), log, tentacleFilter)
+		},
+	}
+}
+
 // reportRecoveryEvents reads from restart up to the failure in either mode.
 // Capture the cutoff before the status checks. Never wait for an idle interval
 // that may not have started when the probe failed.
