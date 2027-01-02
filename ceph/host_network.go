@@ -255,7 +255,7 @@ func allocatorFailure(runCtx context.Context, ctr testcontainers.Container, addr
 func cleanupFailedHostPortLease(lease *hostPortLease, cause error) (*hostPortLease, error) {
 	// The reservation context may already be canceled. Cleanup needs its own
 	// bound; return ownership if removal fails so the caller can retry it.
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
 	defer cancel()
 	if err := lease.Release(ctx); err != nil {
 		return lease, errors.Join(cause, err)

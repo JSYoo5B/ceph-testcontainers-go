@@ -305,8 +305,7 @@ func (l authLedger) restoreClient(ctx context.Context, state *clientRevocationSt
 	// auth add with the original keyring creates exactly the original entry,
 	// which auth import refuses without capabilities, and fails rather than
 	// changing an entry that another call created meanwhile.
-	err = l.changeClient(ctx, state.client.name, map[string]any{"prefix": "auth add", "entity": state.client.name}, state.original.keyring, current, state.original, finish)
-	return err
+	return l.changeClient(ctx, state.client.name, map[string]any{"prefix": "auth add", "entity": state.client.name}, state.original.keyring, current, state.original, finish)
 }
 
 // deleteClient removes client's identity for good, also when it is revoked
@@ -344,8 +343,7 @@ func (l authLedger) deleteClient(ctx context.Context, client *ClientConfig) erro
 		case !current.equal(revocation.original):
 			return invalid(fmt.Errorf("cephx identity %s was created again with another key or other capabilities; refusing removal", client.name))
 		}
-		err = l.changeClient(ctx, client.name, map[string]any{"prefix": "auth rm", "entity": client.name}, nil, current, clientRecord{}, deleted)
-		return err
+		return l.changeClient(ctx, client.name, map[string]any{"prefix": "auth rm", "entity": client.name}, nil, current, clientRecord{}, deleted)
 	}
 	// A creation that failed after auth add applied can be removed as well.
 	if err := l.checkCurrentClient(client); err != nil {
@@ -358,10 +356,9 @@ func (l authLedger) deleteClient(ctx context.Context, client *ClientConfig) erro
 	if !current.exists || current.key != clientKey(client.keyring, client.name) {
 		return invalid(fmt.Errorf("cephx identity %s has a different key; refusing removal", client.name))
 	}
-	err = l.changeClient(ctx, client.name, map[string]any{"prefix": "auth rm", "entity": client.name}, nil, current, clientRecord{}, func() {
+	return l.changeClient(ctx, client.name, map[string]any{"prefix": "auth rm", "entity": client.name}, nil, current, clientRecord{}, func() {
 		l.clientDeleted(client)
 	})
-	return err
 }
 
 // clientDeleted records that client's identity is gone: the descriptor is

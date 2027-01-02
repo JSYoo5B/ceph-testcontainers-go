@@ -258,7 +258,7 @@ func (client *ClientConfig) ReplaceKey(ctx context.Context, opts ...ClientOption
 	if err != nil || key == "" {
 		return nil, clientOperationError(ctx, "generate fresh Cephx key: command failed", err)
 	}
-	return c.authLedger().replaceClientKey(ctx, client, current, key)
+	return ledger.replaceClientKey(ctx, client, current, key)
 }
 
 // Revoke removes this client identity, which the cluster
