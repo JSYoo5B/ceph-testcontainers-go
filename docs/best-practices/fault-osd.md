@@ -1,6 +1,6 @@
 # OSD availability, relocation and placement
 
-Use the [shared setup and helpers](fault-and-condition-reproduction.md) for these examples.
+These examples use the [common fixture and the helpers](fault-and-condition-reproduction.md#common-fixture) `restoreOnCleanup` and `waitForHealthCheck`.
 
 ## Keep an OSD down without data movement
 
@@ -15,7 +15,7 @@ if err != nil {
 }
 hold, err := override.SetOSDFlag(ctx, cluster, ceph.OSDFlagNoOut, true)
 // hold is never nil: after a refusal its Restore does nothing.
-defer hold.Restore(context.Background())
+restoreOnCleanup(t, "noout", hold.Restore)
 if err != nil {
 	t.Fatal(err)
 }
@@ -71,7 +71,7 @@ Holding `nodown` keeps the frozen OSD up, so clients keep sending to it.
 
 ```go
 hold, err := override.SetOSDFlag(ctx, cluster, ceph.OSDFlagNoDown, true)
-defer hold.Restore(context.Background())
+restoreOnCleanup(t, "nodown", hold.Restore)
 if err != nil {
 	t.Fatal(err)
 }
@@ -81,7 +81,7 @@ if err != nil {
 }
 pause, err := fault.Pause(ctx, cluster, osds[1])
 if pause != nil {
-	defer pause.Resume(context.Background()) // also when err is not nil
+	restoreOnCleanup(t, "paused OSD", pause.Resume) // also when err is not nil
 }
 if err != nil {
 	t.Fatal(err)
@@ -122,7 +122,7 @@ if err != nil {
 }
 limit, err := fault.ApplyCPULimit(ctx, cluster, osds[0], fault.CPULimit{NanoCPUs: 250_000_000})
 if limit != nil {
-	defer limit.Restore(context.Background()) // also when err is not nil
+	restoreOnCleanup(t, "CPU limit", limit.Restore) // also when err is not nil
 }
 if err != nil {
 	t.Fatal(err)
@@ -183,7 +183,7 @@ if err := observer.WaitForClean(ctx); err != nil {
 // ... write objects with the client
 for _, flag := range []ceph.OSDFlag{ceph.OSDFlagNoBackfill, ceph.OSDFlagNoRecover} {
 	hold, err := override.SetOSDFlag(ctx, cluster, flag, true)
-	defer hold.Restore(context.Background())
+	restoreOnCleanup(t, string(flag), hold.Restore)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -244,7 +244,7 @@ primary, err := pool.OverridePGPrimary(ctx, ceph.PGPrimary{
 	PG: pg.PGID, OSD: target, RaiseMinCompatClient: true,
 })
 if primary != nil {
-	defer primary.Restore(context.Background())
+	restoreOnCleanup(t, "PG primary", primary.Restore)
 }
 if err != nil {
 	t.Fatal(err)

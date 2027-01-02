@@ -1,6 +1,6 @@
 # Packet shaping, partitions and messenger faults
 
-Use the [shared setup and helpers](fault-and-condition-reproduction.md) for these examples.
+These examples use the [common fixture and the helpers](fault-and-condition-reproduction.md#common-fixture) `restoreOnCleanup` and `waitForHealthCheck`.
 
 ## Delay or drop the packets of one OSD
 
@@ -27,7 +27,7 @@ slow, err := fault.ApplyNetworkProfile(ctx, cluster, osds[0], fault.NetworkProfi
 	Jitter:      20 * time.Millisecond,
 })
 if slow != nil {
-	defer slow.Restore(context.Background()) // also when err is not nil
+	restoreOnCleanup(t, "network profile", slow.Restore) // also when err is not nil
 }
 if err != nil {
 	t.Fatal(err)
@@ -92,7 +92,7 @@ if err != nil {
 }
 cut, err := fault.InterruptNetwork(ctx, cluster, osds[0], ceph.ClusterNetworkPlane)
 if cut != nil {
-	defer cut.Restore(context.Background())
+	restoreOnCleanup(t, "network endpoint", cut.Restore)
 }
 if err != nil {
 	t.Fatal(err)
@@ -153,7 +153,7 @@ for _, zone := range []string{"a", "b"} {
 		HelperImage: fault.NetemHelperImage, Plane: ceph.PublicNetworkPlane, Loss: 100,
 	})
 	if lease != nil {
-		defer lease.Restore(context.Background())
+		restoreOnCleanup(t, "zone "+zone, lease.Restore)
 	}
 	if err != nil {
 		t.Fatal(err)
@@ -187,7 +187,7 @@ hold, err := override.SetConfig(ctx, cluster, ceph.ConfigSetting{
 	Name:    "ms_blackhole_client",
 	Value:   "true",
 })
-defer hold.Restore(context.Background())
+restoreOnCleanup(t, "ms_blackhole_client", hold.Restore)
 if err != nil {
 	t.Fatal(err)
 }

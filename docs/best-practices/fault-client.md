@@ -1,6 +1,6 @@
 # Fencing, watcher timeouts, connection policy and debugging
 
-Use the [shared setup and helpers](fault-and-condition-reproduction.md) for these examples.
+These examples use the [common fixture and the helper](fault-and-condition-reproduction.md#common-fixture) `restoreOnCleanup`.
 
 ## Fence one client session
 
@@ -20,7 +20,7 @@ if len(watchers) != 1 {
 }
 fence, err := override.AddBlocklist(ctx, cluster, watchers[0].Address, time.Minute)
 // fence is never nil: after a refusal its Restore does nothing.
-defer fence.Restore(context.Background())
+restoreOnCleanup(t, "fence", fence.Restore)
 if err != nil {
 	t.Fatal(err)
 }
@@ -51,7 +51,7 @@ expires.
 // The process in client watches "notify-object" in the "app" pool.
 pause, err := fault.Pause(ctx, cluster, client)
 if pause != nil {
-	defer pause.Resume(context.Background())
+	restoreOnCleanup(t, "paused client", pause.Resume)
 }
 if err != nil {
 	t.Fatal(err)
@@ -87,7 +87,7 @@ policy, err := override.SetMessengerPolicy(ctx, cluster, ceph.MessengerPolicy{
 	Monitors: secure, OSDs: secure,
 })
 // policy is never nil; after a partial failure it holds what was changed.
-defer policy.Restore(context.Background())
+restoreOnCleanup(t, "connection policy", policy.Restore)
 if err != nil {
 	t.Fatal(err)
 }
@@ -128,7 +128,7 @@ level, err := override.SetDebugLevel(ctx, cluster, override.DebugLevelSetting{
 	Daemon: "osd.0", Name: "debug_ms", Level: "10",
 })
 // level is never nil; an uncertain outcome must be restored as well.
-defer level.Restore(context.Background())
+restoreOnCleanup(t, "debug level", level.Restore)
 if err != nil {
 	t.Fatal(err)
 }

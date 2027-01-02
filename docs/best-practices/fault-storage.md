@@ -1,6 +1,6 @@
 # Device faults, full ratios and scrub repair
 
-Use the [shared setup and helpers](fault-and-condition-reproduction.md) for these examples.
+These examples use the [common fixture and the helpers](fault-and-condition-reproduction.md#common-fixture) `restoreOnCleanup` and `waitForHealthCheck`.
 
 ## Slow or fail an OSD's device
 
@@ -15,10 +15,8 @@ backend, err := blockio.Run(ctx, blockio.HelperImage,
 	blockio.WithConfig(blockio.Config{Size: 1 << 30}))
 if backend != nil {
 	// Registered first, so it runs after the cluster's cleanup.
-	t.Cleanup(func() {
-		if err := backend.Terminate(context.Background()); err != nil {
-			t.Errorf("release block device: %v", err)
-		}
+	restoreOnCleanup(t, "block device", func(ctx context.Context) error {
+		return backend.Terminate(ctx)
 	})
 }
 if err != nil {
@@ -67,7 +65,7 @@ change, err := override.SetFullRatios(ctx, cluster, ceph.FullRatios{
 	NearFull: 0.0001, BackfillFull: 0.0002, Full: 0.0003,
 })
 // change is never nil: restore it also after a partial apply.
-defer change.Restore(context.Background())
+restoreOnCleanup(t, "full ratios", change.Restore)
 if err != nil {
 	t.Fatal(err)
 }
