@@ -215,7 +215,7 @@ func (c *Container) monitorReplacementMaterial(ctx context.Context) (key, monmap
 	// The monmap holds no secret, so a failed removal is not tracked.
 	mapPath := "/tmp/tc-monmap-" + uuid.NewString()
 	defer func() {
-		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), keyRotationCleanupTimeout)
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 		defer cancel()
 		_, _ = command(cleanupCtx, c.conn().cliContainer(), "rm", "-f", mapPath)
 	}()

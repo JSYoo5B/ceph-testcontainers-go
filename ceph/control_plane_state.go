@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sync"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/testcontainers/testcontainers-go"
 )
 
@@ -43,7 +44,7 @@ func (s *controlPlaneState) current() testcontainers.Container {
 // currentContext is current that gives up when ctx ends while waiting for the
 // lock.
 func (s *controlPlaneState) currentContext(ctx context.Context) (testcontainers.Container, error) {
-	if err := lockTopologyReadMutex(ctx, &s.mu); err != nil {
+	if err := clusterutil.RLockMutex(ctx, &s.mu); err != nil {
 		return nil, err
 	}
 	defer s.mu.RUnlock()

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/netip"
 	"slices"
-	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/internal/monstore"
 	"github.com/containerd/errdefs"
@@ -133,7 +132,7 @@ func (g *monitorGenerations) Create(ctx context.Context, launch monstore.Launch,
 			}
 			ports = slices.Clone(lease.Ports)
 			defer func() {
-				release, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+				release, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 				defer cancel()
 				err = errors.Join(err, lease.Release(release))
 			}()
@@ -352,7 +351,7 @@ func (c *Container) startMonitorStore(ctx context.Context, name, image string, g
 // lostMonitorPorts reports whether the MON of ctr exited because a port it was
 // given was already in use.
 func (c *Container) lostMonitorPorts(ctx context.Context, ctr testcontainers.Container) bool {
-	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 	defer cancel()
 	return isPortConflict(cleanup, ctr)
 }

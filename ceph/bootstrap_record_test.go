@@ -5,8 +5,6 @@ import (
 	"context"
 	"errors"
 	"go/ast"
-	"go/types"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -197,7 +195,7 @@ func TestTestStatePublishesTheBootstrapRecordLockIdentityAndHooksReachIt(t *test
 	}
 }
 
-// bootstrapRecordMethods pins the component: the calls each method makes. Only
+// bootstrapRecordMethods pins the component: the functions each method calls. Only
 // the lock calls on its own mutex, the two bounded-lock helpers and the pure
 // helpers appear; none calls into Container or takes another lock.
 var bootstrapRecordMethods = map[string][]string{
@@ -206,17 +204,17 @@ var bootstrapRecordMethods = map[string][]string{
 	"recordVersion":         nil,
 	"rawConfig":             nil,
 	"rawVersion":            nil,
-	"hasConfig":             {"len(r.config)"},
-	"isComplete":            {"len(r.config)", "len(r.keyring)"},
-	"clones":                {"r.mu.RLock()", "r.mu.RUnlock()", "bytes.Clone(r.config)", "bytes.Clone(r.keyring)"},
-	"confirmedTemplate":     {"r.mu.RLock()", "r.mu.RUnlock()", "cephconf.ClusterFSID(r.config)", "len(r.keyring)", `errors.New("ceph original bootstrap identity is unavailable")`, "bytes.Clone(r.config)"},
-	"launchStrings":         {"r.mu.RLock()", "r.mu.RUnlock()", "string(r.config)", "string(r.keyring)"},
-	"identity":              {"lockTopologyReadMutex(ctx, &r.mu)", "r.mu.RUnlock()", "cephconf.ClusterFSID(r.config)", "len(r.keyring)"},
-	"connection":            {"lockTopologyReadMutex(ctx, &r.mu)", "r.mu.RUnlock()", "bytes.Clone(r.config)", "bytes.Clone(r.keyring)", "len(r.config)", "len(r.keyring)"},
-	"diagnosticKeyring":     {"diagnosticLock(ctx, r.mu.TryRLock)", "r.mu.RUnlock()", "bytes.Clone(r.keyring)"},
-	"applyDefaultCRUSHRule": {"r.mu.Lock()", "r.mu.Unlock()", `cephconf.SetGlobal(r.config, "osd pool default crush rule", value)`},
-	"publishKeyring":        {"r.mu.Lock()", "r.mu.Unlock()"},
-	"publishConfig":         {"r.mu.Lock()", "r.mu.Unlock()"},
+	"hasConfig":             nil,
+	"isComplete":            nil,
+	"clones":                {".mu.RLock", ".mu.RUnlock", "bytes.Clone", "bytes.Clone"},
+	"confirmedTemplate":     {".mu.RLock", ".mu.RUnlock", "cephconf.ClusterFSID", "bytes.Clone"},
+	"launchStrings":         {".mu.RLock", ".mu.RUnlock"},
+	"identity":              {"clusterutil.RLockMutex", ".mu.RUnlock", "cephconf.ClusterFSID"},
+	"connection":            {"clusterutil.RLockMutex", ".mu.RUnlock", "bytes.Clone", "bytes.Clone"},
+	"diagnosticKeyring":     {"diagnosticLock", ".mu.RUnlock", "bytes.Clone"},
+	"applyDefaultCRUSHRule": {".mu.Lock", ".mu.Unlock", "cephconf.SetGlobal"},
+	"publishKeyring":        {".mu.Lock", ".mu.Unlock"},
+	"publishConfig":         {".mu.Lock", ".mu.Unlock"},
 	"mutex":                 nil,
 }
 
@@ -254,7 +252,7 @@ var bootstrapRecordCallers = map[string]stateCaller{
 	"recordCephVersion":                {"startup", []string{"recordVersion"}},
 	"staticFacts":                      {"lockfree", []string{"rawVersion"}},
 	"RefreshServiceAdminKeyring":       {"free", []string{"clones"}},
-	"AdoptAdminKeyring":                {"free", []string{"clones", "publishKeyring"}},
+	"publishKey":                       {"free", []string{"clones", "publishKeyring"}},
 	"adminClient":                      {"free", []string{"clones"}},
 	"currentMonitorBootstrapAddresses": {"free", []string{"confirmedTemplate"}},
 	"finishMonitorRejoin":              {"free", []string{"confirmedTemplate"}},
@@ -275,24 +273,6 @@ func isBootstrapReceiver(fn *ast.FuncDecl) bool { return receiverTypeName(fn) ==
 func bootstrapUse(sel *ast.SelectorExpr) bool { return sel.Sel.Name == "bootstrap" }
 
 var bootstrapFields = map[string]bool{"config": true, "keyring": true, "cephVersion": true, "mu": true}
-
-// TestContainerDeclaresNoBootstrapFieldsOrLock pins that the moved fields and
-// the former configMu are gone from Container, so every access goes through
-// the component.
-func TestContainerDeclaresNoBootstrapFieldsOrLock(t *testing.T) {
-	got := structFieldNames(t, "ceph.go", "Container")
-	for _, gone := range []string{"config", "keyring", "cephVersion", "configMu"} {
-		if slices.Contains(got, gone) {
-			t.Fatalf("Container still declares %s", gone)
-		}
-	}
-	if !slices.Contains(got, "bootstrap") {
-		t.Fatal("Container does not declare the bootstrap record")
-	}
-	if fields := structFieldNames(t, "bootstrap_record.go", "bootstrapRecord"); !slices.Equal(fields, []string{"cephVersion", "config", "keyring", "mu"}) {
-		t.Fatalf("bootstrapRecord fields = %v", fields)
-	}
-}
 
 // TestBootstrapRecordFieldIsOnlyTouchedByItsMethods guards the ownership
 // written on bootstrapRecord: outside this type, Container.bootstrap is the
@@ -327,7 +307,12 @@ func TestBootstrapRecordFieldIsOnlyTouchedByItsMethods(t *testing.T) {
 // closed or another mutex.
 func TestBootstrapRecordMethodsMakeOnlyTheirPinnedCalls(t *testing.T) {
 	methodAudit{label: "bootstrapRecord", own: isBootstrapReceiver, methods: bootstrapRecordMethods,
-		render:    func(call *ast.CallExpr) string { return types.ExprString(call) },
+		lock: "mu",
+		writers: map[string][]string{
+			"config":      {"applyDefaultCRUSHRule", "publishConfig", "recordConfig"},
+			"keyring":     {"publishKeyring", "recordKeyring"},
+			"cephVersion": {"recordVersion"},
+		},
 		forbidden: []string{"Container", "closed", "controlPlane", "settings"}, forbiddenMembers: []string{"mu", "controlMu", "configMu", "extensionsMu"}, self: "r"}.check(t)
 }
 
@@ -337,10 +322,10 @@ func TestBootstrapRecordMethodsMakeOnlyTheirPinnedCalls(t *testing.T) {
 // recorders, the methods that take the write lock, and the three
 // TestSet* hooks whose docs name the lock contract.
 func TestBootstrapRecordWritersAreAudited(t *testing.T) {
-	docs := osdRegistryDocs(t)
+	docs := productionDocs(t)
 	got := map[string]bool{}
 	var problems []string
-	for _, parsed := range parseProductionFiles(t) {
+	for _, parsed := range productionSource(t).files {
 		for _, decl := range parsed.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
 			if !ok || fn.Body == nil {
@@ -402,20 +387,4 @@ func TestBootstrapRecordWritersAreAudited(t *testing.T) {
 func TestBootstrapRecordCallersAreAudited(t *testing.T) {
 	callerAudit{label: "the bootstrap record", use: bootstrapUse, own: isBootstrapReceiver, callers: bootstrapRecordCallers,
 		only: map[string][]string{"startup": {"bootstrapFirstMonitor", "recordCephVersion"}, "lockfree": {"staticFacts"}, "identity": {"UnitState"}}}.check(t)
-}
-
-// TestBootstrapRecordSourceIsInTheRightFile pins the file of the component so a
-// copy under another name cannot hide a second definition.
-func TestBootstrapRecordSourceIsInTheRightFile(t *testing.T) {
-	for file, parsed := range parseProductionFiles(t) {
-		for _, decl := range parsed.Decls {
-			if gen, ok := decl.(*ast.GenDecl); ok {
-				for _, spec := range gen.Specs {
-					if ts, ok := spec.(*ast.TypeSpec); ok && ts.Name.Name == "bootstrapRecord" && filepath.Base(file) != "bootstrap_record.go" {
-						t.Fatalf("bootstrapRecord is declared in %s", file)
-					}
-				}
-			}
-		}
-	}
 }

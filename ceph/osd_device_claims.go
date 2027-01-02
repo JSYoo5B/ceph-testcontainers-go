@@ -14,23 +14,10 @@ import (
 var osdDeviceLease = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
 
 // osdDeviceClaims is the cluster-wide claim table of the host block devices
-// that OSDs of one cluster are launched on through the pre-mkfs launch seam
-// (osd_block_device.go). It is a primitive in the shape of osdStorageState and
-// monstore.State. Only the unexported wiring step registerBlockDeviceOSD
-// (osd_device_wiring.go) calls claim, and its one production caller is
-// addBlockDeviceOSD (osd_device_launch.go), which the public
-// fault/blockio.Container.AttachOSD reaches through internal/faulthook. A
-// cluster that never adds a device-backed OSD holds no claim, and the two
-// Terminate stages and the removal hook that use the table return without
-// effect.
-//
-// A claim is exclusion bookkeeping inside the Go cluster and nothing more. It
-// is not the device lease: the caller still owns the file, loop and
-// device-mapper chain, its identity checks, its serialized pre-start recipe and
-// its release barrier. Dropping a claim says only that no container of this
-// cluster can hold the device any more. It never says that the mapping, the
-// loop association or the backing file may be released, and no code here
-// touches them.
+// that OSDs of one cluster are launched on. A claim is exclusion bookkeeping
+// inside the Go cluster, not the device lease; osd_device_launch.go describes
+// both, and the lock that guards the table. A cluster without a device-backed
+// OSD holds no claim, and the methods then have no effect.
 //
 // What is unique: one claim per OSD ID, one per lease token, one per /dev/mapper
 // node and one per major:minor number, each checked against every held claim, so
@@ -38,14 +25,8 @@ var osdDeviceLease = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
 // refused at admission. A refused claim changes nothing. A claim is never
 // replaced or merged; repeating the same request is a conflict with itself.
 //
-// The type has no mutex. Container.mu guards the map, as it guards the OSD
-// registry: claim runs where registerOSD runs, with the topology lock held and
-// before the recipe can start, and release and settle run with it held from
-// removeOSD and terminate. No method takes a lock or calls into Container.
-//
 // The record keeps the recipe's one-shot (osdLaunchRecipe.started) as its
-// witness of whether a container creation was attempted. That atomic is the
-// only state shared with startOSD, which runs without Container.mu. Releasing a
+// witness of whether a container creation was attempted. Releasing a
 // claim whose creation was never attempted first seals the one-shot, so a
 // recipe that outlives its claim can no longer start: startOSD reports the
 // ordinary "do not replay" error and creates nothing. A claim whose creation

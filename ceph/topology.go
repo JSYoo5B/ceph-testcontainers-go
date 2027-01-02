@@ -504,5 +504,5 @@ func (c *Container) lockTopologyStep(ctx context.Context) error {
 // Unlike Mutex.Lock, waiting for serialized topology work must respect the
 // caller's deadline. The caller owns Unlock after this helper succeeds.
 func (c *Container) lockTopology(ctx context.Context) error {
-	return lockTopologyMutex(ctx, &c.mu)
+	return clusterutil.LockMutex(ctx, &c.mu)
 }

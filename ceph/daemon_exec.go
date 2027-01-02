@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/containerd/errdefs"
+	"github.com/moby/moby/api/types/container"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 )
@@ -20,12 +21,12 @@ import (
 type daemonExecutor struct {
 	// docker replaces the Docker client in tests; nil uses the engine.
 	//testdouble:nil-default-hook
-	docker func(context.Context) (keyRotationExecClient, error)
+	docker func(context.Context) (daemonExecClient, error)
 }
 
-// keyRotationExecClient is the part of the Docker client that writes keyring
+// daemonExecClient is the part of the Docker client that writes keyring
 // files in a daemon container.
-type keyRotationExecClient interface {
+type daemonExecClient interface {
 	ExecCreate(context.Context, string, mobycl.ExecCreateOptions) (mobycl.ExecCreateResult, error)
 	ExecStart(context.Context, string, mobycl.ExecStartOptions) (mobycl.ExecStartResult, error)
 	ExecInspect(context.Context, string, mobycl.ExecInspectOptions) (mobycl.ExecInspectResult, error)
@@ -33,7 +34,7 @@ type keyRotationExecClient interface {
 }
 
 // client returns the Docker client of one exec sequence.
-func (e daemonExecutor) client(ctx context.Context) (keyRotationExecClient, error) {
+func (e daemonExecutor) client(ctx context.Context) (daemonExecClient, error) {
 	if e.docker != nil {
 		return e.docker(ctx)
 	}
@@ -65,7 +66,7 @@ func (e daemonExecutor) run(ctx context.Context, ctr testcontainers.Container, a
 		}
 	}
 	// The start request may still reach Docker, or the exec may still run.
-	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), keyRotationCleanupTimeout)
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 	defer cancel()
 	if finishErr := e.finish(cleanupCtx, created.ID); finishErr != nil {
 		return 0, created.ID, errors.Join(err, fmt.Errorf("the exec may still run: %w", finishErr))
@@ -100,7 +101,7 @@ func (e daemonExecutor) finish(ctx context.Context, execID string) error {
 }
 
 // waitDaemonExec returns once the exec has had a process and it ended.
-func waitDaemonExec(ctx context.Context, docker keyRotationExecClient, execID string) (mobycl.ExecInspectResult, error) {
+func waitDaemonExec(ctx context.Context, docker daemonExecClient, execID string) (mobycl.ExecInspectResult, error) {
 	for {
 		inspect, err := docker.ExecInspect(ctx, execID, mobycl.ExecInspectOptions{})
 		if err != nil || (!inspect.Running && inspect.PID != 0) {
@@ -112,4 +113,14 @@ func waitDaemonExec(ctx context.Context, docker keyRotationExecClient, execID st
 		case <-time.After(20 * time.Millisecond):
 		}
 	}
+}
+
+// daemonIdentity names the daemon process by its container's ID and start
+// time; the daemon is the container's main process. It is "" when the start
+// time is unknown.
+func daemonIdentity(ctr testcontainers.Container, state *container.State) string {
+	if state == nil || state.StartedAt == "" {
+		return ""
+	}
+	return ctr.GetContainerID() + "@" + state.StartedAt
 }

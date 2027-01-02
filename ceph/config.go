@@ -30,9 +30,8 @@ type ConfigEntry struct {
 }
 
 // configNamePart is one component of an option name or of an MGR module
-// option path.
+// option path, or the kind of a mask.
 var configNamePart = regexp.MustCompile(`^[a-z][a-z0-9_]{0,127}$`)
-var configMaskKindPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,127}$`)
 var configIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
 
 func normalizeConfigSetting(setting ConfigSetting) (ConfigSetting, error) {
@@ -53,7 +52,7 @@ func normalizeConfigSetting(setting ConfigSetting) (ConfigSetting, error) {
 		var location, class string
 		for _, part := range parts {
 			kind, value, ok := strings.Cut(part, ":")
-			if !ok || !configMaskKindPattern.MatchString(kind) || !crushLocationName.MatchString(value) {
+			if !ok || !configNamePart.MatchString(kind) || !crushLocationName.MatchString(value) {
 				return setting, invalid(errors.New("invalid Ceph configuration mask"))
 			}
 			if kind == "class" {

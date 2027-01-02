@@ -45,17 +45,21 @@ func TestReopenedOSDReportsWhyItDidNotStart(t *testing.T) {
 	})
 	t.Run("wait", func(t *testing.T) {
 		f, d := detach(t)
-		f.cluster.settings.startupTimeout = 100 * time.Millisecond
+		// The wait ends with its context, after the store was read and the
+		// container started, however long that took.
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
 		start := f.cluster.fleet.stores.runner
 		f.cluster.fleet.stores.runner = func(ctx context.Context, image string, opts ...testcontainers.ContainerCustomizer) (testcontainers.Container, error) {
 			ctr, err := start(ctx, image, opts...)
 			state := f.control.native[3]
 			state.Up = false
 			f.control.native[3] = state
+			cancel()
 			return ctr, err
 		}
-		_, err := d.Reopen(t.Context())
-		requireStartupTarget(t, err, "readiness", "osd.3", context.DeadlineExceeded)
+		_, err := d.Reopen(ctx)
+		requireStartupTarget(t, err, "readiness", "osd.3", context.Canceled)
 	})
 }
 

@@ -39,7 +39,7 @@ func TestCephConnSelectsTheControlContainerThenTheFirstMON(t *testing.T) {
 // cephConnMethods is the transport's whole method set. A domain query or a
 // lifetime check added here fails, so the transport cannot grow into a second
 // Container.
-var cephConnMethods = []string{"ceph", "cliContainer", "controlContainer", "rotationCommand", "rotationResult", "supervisedLookup"}
+var cephConnMethods = []string{"ceph", "cliContainer", "controlContainer", "supervisedCommand", "supervisedLookup", "supervisedResult"}
 
 // TestCephConnReachesTheControlPlaneOnlyThroughItsReaders guards the pointer
 // that Container.conn hands out: in cephConn methods the control pointer is only
@@ -51,7 +51,7 @@ var cephConnMethods = []string{"ceph", "cliContainer", "controlContainer", "rota
 // control plane is still written only by its own methods.
 func TestCephConnReachesTheControlPlaneOnlyThroughItsReaders(t *testing.T) {
 	var methods, problems []string
-	for file, parsed := range parseProductionFiles(t) {
+	for file, parsed := range productionSource(t).files {
 		for _, decl := range parsed.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
 			if !ok || fn.Body == nil || receiverTypeName(fn) != "cephConn" {

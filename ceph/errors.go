@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph/internal/evidence"
+	"github.com/containerd/errdefs"
 	"github.com/testcontainers/testcontainers-go"
 )
 
@@ -458,3 +459,34 @@ func admitControl(ctx context.Context, control testcontainers.Container) error {
 
 // invalid marks err as a refused request.
 func invalid(err error) error { return classify(ErrInvalidRequest, err) }
+
+// classifyDispatched classifies a failed Docker call that may have started a
+// native command, such as an exec whose final inspection failed after the
+// command ran. Its effect is unknown, so a container that is gone or stopped
+// is no refused request: that error stays unclassified. A call that ctx
+// ended matches ctx's error, and any other failure is the engine's.
+func classifyDispatched(ctx context.Context, err error) error {
+	if err != nil && ctx.Err() == nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) &&
+		(errdefs.IsNotFound(err) || errdefs.IsConflict(err)) {
+		return err
+	}
+	return classifyDocker(ctx, err)
+}
+
+// classifyDocker classifies a failed Docker call: a call that ctx ended stays
+// unclassified and matches ctx's error, a container that is gone or not
+// running is a refused request, and anything else is the engine's failure.
+func classifyDocker(ctx context.Context, err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case ctx.Err() != nil && !errors.Is(err, ctx.Err()):
+		// A transport that ctx closed may fail without wrapping its error.
+		return fmt.Errorf("%w: %w", err, ctx.Err())
+	case ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded):
+		return err
+	case errdefs.IsNotFound(err) || errdefs.IsConflict(err):
+		return classify(ErrInvalidRequest, err)
+	}
+	return classify(ErrEnvironmentUnavailable, err)
+}

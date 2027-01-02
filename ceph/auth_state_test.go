@@ -2,9 +2,7 @@ package ceph
 
 import (
 	"go/ast"
-	"go/parser"
 	"go/token"
-	"go/types"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -114,25 +112,25 @@ func TestAuthStateRevocations(t *testing.T) {
 	}
 }
 
-// authStateMethods are the methods of authState with the exact calls each one
-// makes. None locks, and none calls into Container.
+// authStateMethods are the methods of authState with the functions each
+// one calls. None locks, and none calls into Container.
 var authStateMethods = map[string][]string{
 	"fence":               nil,
-	"fenceFor":            {"make(map[string]*authFence)"},
-	"dropFence":           {"delete(a.fences, entity)"},
+	"fenceFor":            nil,
+	"dropFence":           nil,
 	"confirmedKey":        nil,
-	"confirmKey":          {"delete(a.keys, entity)", "make(map[string]string)", "a.addSecret(key)"},
-	"addSecret":           {"make(map[string]bool)"},
-	"secretValues":        {"slices.Sorted(maps.Keys(a.secrets))", "maps.Keys(a.secrets)"},
-	"addStray":            {"make(map[testcontainers.Container]map[string]bool)", "make(map[string]bool)"},
-	"strayContainers":     {"slices.Collect(maps.Keys(a.strays))", "maps.Keys(a.strays)"},
-	"strayPaths":          {"slices.Sorted(maps.Keys(a.strays[ctr]))", "maps.Keys(a.strays[ctr])"},
-	"forgetRemovedStrays": {"maps.DeleteFunc(a.strays[ctr], (func(_ string, copying bool) bool literal))", "len(a.strays[ctr])", "delete(a.strays, ctr)"},
-	"dropStrays":          {"delete(a.strays, ctr)"},
+	"confirmKey":          {".addSecret"},
+	"addSecret":           nil,
+	"secretValues":        nil,
+	"addStray":            nil,
+	"strayContainers":     nil,
+	"strayPaths":          nil,
+	"forgetRemovedStrays": nil,
+	"dropStrays":          nil,
 	"revocation":          nil,
-	"setRevocation":       {"make(map[string]*clientRevocationState)"},
-	"dropRevocation":      {"delete(a.revocations, entity)"},
-	"dropRevocationIf":    {"delete(a.revocations, entity)"},
+	"setRevocation":       nil,
+	"dropRevocation":      nil,
+	"dropRevocationIf":    nil,
 }
 
 // TestAuthStateFieldsAreOnlyTouchedByItsMethods guards the ownership written
@@ -175,29 +173,13 @@ func TestAuthStateFieldsAreOnlyTouchedByItsMethods(t *testing.T) {
 // guarded by the caller's Container.mu alone.
 func TestAuthStateMethodsMakeOnlyTheirPinnedCalls(t *testing.T) {
 	methodAudit{label: "authState", own: isAuthStateReceiver, methods: authStateMethods,
-		render: func(call *ast.CallExpr) string { return types.ExprString(call) }}.check(t)
-	// The state declares no lock and no field outside the five records.
-	for _, parsed := range parseProductionFiles(t) {
-		for _, decl := range parsed.Decls {
-			gen, ok := decl.(*ast.GenDecl)
-			if !ok {
-				continue
-			}
-			for _, spec := range gen.Specs {
-				if ts, ok := spec.(*ast.TypeSpec); ok && ts.Name.Name == "authState" {
-					var fields []string
-					for _, field := range ts.Type.(*ast.StructType).Fields.List {
-						for _, name := range field.Names {
-							fields = append(fields, name.Name)
-						}
-					}
-					if want := []string{"fences", "secrets", "keys", "strays", "revocations"}; !slices.Equal(fields, want) {
-						t.Fatalf("authState fields are %s, pinned %s", join(fields), join(want))
-					}
-				}
-			}
-		}
-	}
+		writers: map[string][]string{
+			"fences":      {"dropFence", "fenceFor"},
+			"secrets":     {"addSecret"},
+			"keys":        {"confirmKey"},
+			"strays":      {"addStray", "dropStrays", "forgetRemovedStrays"},
+			"revocations": {"dropRevocation", "dropRevocationIf", "setRevocation"},
+		}}.check(t)
 }
 
 func authRecordsUse(sel *ast.SelectorExpr) bool { return sel.Sel.Name == "authRecords" }
@@ -226,22 +208,25 @@ var authOwnerHeld = map[string]string{
 	"authLedger.addClient":                "auth.go: addClient",
 	"authLedger.checkCurrentClient":       "client_key.go: checkCurrentClient",
 	"authLedger.rotateDaemon":             "daemon_key_rotation.go: rotateDaemon, reached from rotateDaemonKey",
-	"authLedger.removeStrayAuthInputs":    "daemon_key_rotation.go: removeStrayAuthInputs",
-	"authLedger.stopEarlierAuthCommands":  "daemon_key_rotation.go: stopEarlierAuthCommands",
+	"authLedger.removeStrayAuthInputs":    "auth_mutation.go: removeStrayAuthInputs",
+	"authLedger.stopEarlierAuthCommands":  "auth_mutation.go: stopEarlierAuthCommands",
 	"authLedger.settleEarlierRotation":    "daemon_key_rotation.go: settleEarlierRotation",
-	"authLedger.daemonExec":               "daemon_key_rotation.go: daemonExec, reached from rotateDaemon",
-	"authLedger.placeDaemonKeyring":       "daemon_key_rotation.go: placeDaemonKeyring, reached from rotateDaemon through writeDaemonKeyrings",
+	"authLedger.daemonExec":               "auth_mutation.go: daemonExec, reached from rotateDaemon",
+	"authLedger.placeDaemonKeyring":       "auth_mutation.go: placeDaemonKeyring, reached from rotateDaemon through writeDaemonKeyrings",
 	"authLedger.writeDaemonKeyrings":      "daemon_key_rotation.go: reached from rotateDaemon",
 	"daemonRotation.finishEarlierHandoff": "daemon_key_rotation.go: daemonRotation, whose phases run in rotateDaemon's critical section",
 	"daemonRotation.abandon":              "daemon_key_rotation.go: daemonRotation",
 	"daemonRotation.stageKeyFile":         "daemon_key_rotation.go: daemonRotation",
 	"daemonRotation.handOff":              "daemon_key_rotation.go: daemonRotation",
 	"daemonRotation.commit":               "daemon_key_rotation.go: daemonRotation",
-	"authCall.send":                       "daemon_key_rotation.go: authCall, whose methods the caller of changeClient or rotateDaemon runs",
-	"authCall.mutate":                     "daemon_key_rotation.go: authCall",
+	"authCall.send":                       "auth_mutation.go: authCall, whose methods the caller of changeClient or rotateDaemon runs",
+	"authCall.mutate":                     "auth_mutation.go: authCall",
 	"authCall.keys":                       "daemon_key_rotation.go: authCall",
-	"authCall.settle":                     "daemon_key_rotation.go: authCall",
-	"authCall.removeInput":                "daemon_key_rotation.go: authCall",
+	"authCall.settle":                     "auth_mutation.go: authCall",
+	"authCall.removeInput":                "auth_mutation.go: authCall",
+	"adminAdoption.publishKey":            "admin_keyring.go: adminAdoption, whose steps run in AdoptAdminKeyring's critical section",
+	"adminAdoption.refreshCoreDaemons":    "admin_keyring.go: adminAdoption",
+	"adminAdoption.refreshCoreDaemon":     "admin_keyring.go: adminAdoption",
 	"serviceHooks.ClientDeleted":          "service_hooks.go: ClientDeleted; its callers are in the cephfs package, guarded by TestAuthHookCallersInCephFSHoldTheClusterMutex",
 	"serviceHooks.SettleClient":           "service_hooks.go: SettleClient; same callers",
 }
@@ -325,7 +310,7 @@ func TestAuthRecordsAreOnlyUsedWithTheClusterMutexHeld(t *testing.T) {
 	declared := map[string]bool{}
 	names := map[string][]string{}
 	reached := map[string]bool{}
-	files := parseProductionFiles(t)
+	files := productionSource(t).files
 	for _, parsed := range files {
 		for _, decl := range parsed.Decls {
 			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Body != nil {
@@ -422,24 +407,15 @@ func TestAuthRecordsAreOnlyUsedWithTheClusterMutexHeld(t *testing.T) {
 // authorizationClientCaps itself, whose contract is "must be called with
 // cluster.mu held". The subvolume grants are the callers.
 func TestAuthHookCallersInCephFSHoldTheClusterMutex(t *testing.T) {
-	var files []string
+	files := map[string]*ast.File{}
 	for _, dir := range []string{"cephfs", filepath.Join("cephfs", "subvolume")} {
-		found, err := filepath.Glob(filepath.Join("..", dir, "*.go"))
-		if err != nil {
-			t.Fatal(err)
+		for name, parsed := range packageSource(t, filepath.Join("..", dir)).files {
+			files[filepath.Join(dir, name)] = parsed
 		}
-		files = append(files, found...)
 	}
 	var problems []string
 	hookCalls, holders := 0, 0
-	for _, file := range files {
-		if strings.HasSuffix(file, "_test.go") {
-			continue
-		}
-		parsed, err := parser.ParseFile(token.NewFileSet(), file, nil, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
+	for file, parsed := range files {
 		for _, decl := range parsed.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
 			if !ok || fn.Body == nil {

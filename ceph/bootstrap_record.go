@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/cephconf"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 )
 
 // bootstrapRecord is the bootstrap record of one cluster: the first MON's
@@ -112,7 +113,7 @@ type bootstrapIdentity struct {
 // read lock no longer than ctx allows. The returned error is only ctx's; a
 // configuration that cannot be read is in the identity.
 func (r *bootstrapRecord) identity(ctx context.Context) (bootstrapIdentity, error) {
-	if err := lockTopologyReadMutex(ctx, &r.mu); err != nil {
+	if err := clusterutil.RLockMutex(ctx, &r.mu); err != nil {
 		return bootstrapIdentity{}, err
 	}
 	defer r.mu.RUnlock()
@@ -123,7 +124,7 @@ func (r *bootstrapRecord) identity(ctx context.Context) (bootstrapIdentity, erro
 // connection returns copies of the configuration and the keyring, and whether
 // both were recorded, waiting for the read lock no longer than ctx allows.
 func (r *bootstrapRecord) connection(ctx context.Context) (config, keyring []byte, complete bool, err error) {
-	if err := lockTopologyReadMutex(ctx, &r.mu); err != nil {
+	if err := clusterutil.RLockMutex(ctx, &r.mu); err != nil {
 		return nil, nil, false, err
 	}
 	defer r.mu.RUnlock()

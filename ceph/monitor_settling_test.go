@@ -199,7 +199,7 @@ func TestSessionWaitKeepsItsLastObservation(t *testing.T) {
 	// ctx has not ended yet when this error arrives.
 	stopped := func(context.Context) ([]byte, error) {
 		time.Sleep(50 * time.Millisecond)
-		return nil, &supervised.ProcessTimeoutError{Label: "key rotation", ExitCode: -9}
+		return nil, &supervised.ProcessTimeoutError{Label: authChangeLabel, ExitCode: -9}
 	}
 	// The deadline has passed, but the timer of ctx runs only later.
 	early := func(ctx context.Context) ([]byte, error) { return nil, failAtDeadline(ctx) }

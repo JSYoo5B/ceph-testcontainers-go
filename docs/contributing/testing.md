@@ -891,7 +891,7 @@ test, a CI job or gate and a periodic audit of every test are not part of it.
    | Detected | The marker was printed and the selected test failed at the assertion of step 1. |
    | Surviving | The marker was printed and the selected test passed. Run the packages that call the changed code before calling it a gap: a consumer's test may hold the assertion. |
    | Not reached | The marker was not printed. No selected test drives that path; the fake usually lacks the state that leads there. |
-   | Inconclusive | A build failure, a test that was not selected, another assertion, the deadline of the operation or of the whole test, or a guard test that fails on the marker itself (the lock-contract guards list every call of the functions they cover). |
+   | Inconclusive | A build failure, a test that was not selected, another assertion, the deadline of the operation or of the whole test, or a guard test that fails on the marker itself (the lock-contract guards pin the functions that each method they cover calls, except builtins and the `fmt`, `errors`, `slices` and `maps` packages). |
 
 5. For a gap, add the focused test or the fake state, apply the same fault
    again and require the failure of step 1. Then remove the fault:
