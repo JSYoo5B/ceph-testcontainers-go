@@ -177,19 +177,30 @@ func affectZone(ctx context.Context, clusters Site, zone string, crash, site boo
 	})
 	var lease *ZoneLease
 	err := withProcessLocks(ctx, locks, func() error {
-		docker, err := testcontainers.NewDockerClientWithOpts(ctx)
-		if err != nil {
-			return faulthook.ClassifyDocker(ctx, err)
-		}
-		defer func() { _ = docker.Close() }()
-		lease, err = applyProcesses(ctx, docker, clusters, zone, crash, site)
+		var err error
+		lease, err = applyProcesses(ctx, connectProcesses, clusters, zone, crash, site)
 		return err
 	})
 	return lease, err
 }
 
-// applyProcesses holds all selected topology locks through admission and dispatch.
-func applyProcesses(ctx context.Context, docker *testcontainers.DockerClient, clusters Site, zone string, crash, site bool) (*ZoneLease, error) {
+// processConnector opens the Docker client of one apply or restore.
+type processConnector func(context.Context) (*testcontainers.DockerClient, error)
+
+func connectProcesses(ctx context.Context) (*testcontainers.DockerClient, error) {
+	return testcontainers.NewDockerClientWithOpts(ctx)
+}
+
+// applyProcesses holds all selected topology locks through admission and
+// dispatch. Only the Docker engine behind connect is replaceable in unit tests.
+//
+//testdouble:dependency-port
+func applyProcesses(ctx context.Context, connect processConnector, clusters Site, zone string, crash, site bool) (*ZoneLease, error) {
+	docker, err := connect(ctx)
+	if err != nil {
+		return nil, faulthook.ClassifyDocker(ctx, err)
+	}
+	defer func() { _ = docker.Close() }()
 	var pending []processReservation
 	// Cancel only unsent operations, preserving any replaced handle.
 	defer func() {
@@ -219,7 +230,7 @@ func applyProcesses(ctx context.Context, docker *testcontainers.DockerClient, cl
 				}
 				continue
 			}
-			effect := &zoneProcess{cluster: c, ctr: ctr, id: id, start: state.StartedAt, crash: crash}
+			effect := &zoneProcess{connect: connect, cluster: c, ctr: ctr, id: id, start: state.StartedAt, crash: crash}
 			if crash {
 				effect.pin, err = faulthook.CheckZoneCrash(ctx, c, id)
 				if err != nil {
@@ -237,7 +248,6 @@ func applyProcesses(ctx context.Context, docker *testcontainers.DockerClient, cl
 		}
 	}
 	lease := &ZoneLease{}
-	var err error
 	for len(pending) > 0 {
 		r := pending[0]
 		pending = pending[1:]
@@ -265,6 +275,7 @@ func applyProcesses(ctx context.Context, docker *testcontainers.DockerClient, cl
 
 type zoneProcess struct {
 	mu            sync.Mutex
+	connect       processConnector
 	cluster       *ceph.Container
 	ctr           testcontainers.Container
 	id, start     string
@@ -302,7 +313,7 @@ func (p *zoneProcess) restore(ctx context.Context) error {
 	if p.done {
 		return nil
 	}
-	docker, err := testcontainers.NewDockerClientWithOpts(ctx)
+	docker, err := p.connect(ctx)
 	if err != nil {
 		return faulthook.ClassifyDocker(ctx, err)
 	}

@@ -8,8 +8,10 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/faulthook"
@@ -64,6 +66,17 @@ func TestZoneFaultRequiresCluster(t *testing.T) {
 	}
 }
 
+// processEngine connects to server as a Docker engine.
+func processEngine(server *httptest.Server) processConnector {
+	return func(context.Context) (*testcontainers.DockerClient, error) {
+		client, err := mobycl.New(mobycl.WithHost("tcp://"+strings.TrimPrefix(server.URL, "http://")), mobycl.WithAPIVersion("1.51"))
+		if err != nil {
+			return nil, err
+		}
+		return &testcontainers.DockerClient{Client: client}, nil
+	}
+}
+
 func TestZoneRecoveryRetriesOwnStartOnly(t *testing.T) {
 	for _, tc := range []struct {
 		name              string
@@ -95,12 +108,11 @@ func TestZoneRecoveryRetriesOwnStartOnly(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-			client, err := mobycl.New(mobycl.WithHost("tcp://"+strings.TrimPrefix(server.URL, "http://")), mobycl.WithAPIVersion("1.51"))
+			docker, err := processEngine(server)(t.Context())
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer func() { _ = client.Close() }()
-			docker := &testcontainers.DockerClient{Client: client}
+			defer func() { _ = docker.Close() }()
 			failed := errors.New("post-start verification failed")
 			p := &zoneProcess{cluster: pauseCluster(), ctr: pauseTestContainer{id: "osd"}, id: "osd", crash: true, start: "older", pin: func(_ context.Context, verify bool) error {
 				if verify && starts.Load() == 1 {
@@ -154,19 +166,14 @@ func TestCrashAdmissionChecksLastDaemonBeforeKillingFirst(t *testing.T) {
 				_, _ = fmt.Fprintf(w, `{"Id":%q,"State":{"Running":%t,"Paused":%t,"StartedAt":"run"}}`, id, id != "last" || reason != "stopped", id == "last" && reason == "paused")
 			}))
 			defer server.Close()
-			client, err := mobycl.New(mobycl.WithHost("tcp://"+strings.TrimPrefix(server.URL, "http://")), mobycl.WithAPIVersion("1.51"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer func() { _ = client.Close() }()
 			ctx := t.Context()
-			err = faulthook.WithTopology(ctx, c, func() error {
+			err := faulthook.WithTopology(ctx, c, func() error {
 				if reason == "CPU limit" {
 					if _, _, err := faulthook.Reserve(ctx, c, faulthook.CPULimit, "last"); err != nil {
 						return err
 					}
 				}
-				lease, err := applyProcesses(ctx, &testcontainers.DockerClient{Client: client}, Site{c}, "", true, true)
+				lease, err := applyProcesses(ctx, processEngine(server), Site{c}, "", true, true)
 				if lease != nil {
 					t.Fatal("unexpected partial lease")
 				}
@@ -176,5 +183,101 @@ func TestCrashAdmissionChecksLastDaemonBeforeKillingFirst(t *testing.T) {
 				t.Fatalf("admission: %v, inspected %d", err, inspected.Load())
 			}
 		})
+	}
+}
+
+// daemonState is one daemon of the engine in TestPartialProcessFault.
+type daemonState struct {
+	running, paused bool
+	starts          int
+}
+
+// The fault of the second of three daemons is refused, or is made and its reply
+// is lost. The third daemon receives nothing and is free again.
+func TestPartialProcessFaultRestoresEveryEffect(t *testing.T) {
+	for _, crash := range []bool{false, true} {
+		for _, lost := range []bool{false, true} {
+			t.Run(fmt.Sprintf("crash %t, reply lost %t", crash, lost), func(t *testing.T) {
+				var mu sync.Mutex
+				daemons := map[string]*daemonState{"a": {running: true}, "b": {running: true}, "c": {running: true}}
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					mu.Lock()
+					defer mu.Unlock()
+					parts := strings.Split(r.URL.Path, "/")
+					id, action := parts[len(parts)-2], parts[len(parts)-1]
+					daemon := daemons[id]
+					if daemon == nil {
+						t.Errorf("unexpected Docker call %s", r.URL.Path)
+						http.NotFound(w, r)
+						return
+					}
+					faulted := action == "pause" || action == "kill"
+					if faulted && id == "b" && !lost {
+						http.Error(w, `{"message":"cannot signal the container"}`, http.StatusInternalServerError)
+						return
+					}
+					switch action {
+					case "json":
+						w.Header().Set("Content-Type", "application/json")
+						_, _ = fmt.Fprintf(w, `{"Id":%q,"State":{"Running":%t,"Paused":%t,"StartedAt":"run%d"}}`, id, daemon.running, daemon.paused, daemon.starts)
+						return
+					case "pause", "unpause":
+						daemon.paused = action == "pause"
+					case "kill":
+						daemon.running = false
+					case "start":
+						daemon.running = true
+						daemon.starts++
+					default:
+						t.Errorf("unexpected Docker call %s", r.URL.Path)
+					}
+					if faulted && id == "b" {
+						panic(http.ErrAbortHandler)
+					}
+					w.WriteHeader(http.StatusNoContent)
+				}))
+				defer server.Close()
+				state := func(id string) daemonState {
+					mu.Lock()
+					defer mu.Unlock()
+					return *daemons[id]
+				}
+				affected := func(id string) bool { return state(id).paused || !state(id).running }
+
+				// Without a control container: the address check of a MON needs Docker.
+				c := testhelper.TestCluster(nil, testhelper.TestConfig{StartupTimeout: time.Second})
+				testhelper.TestReplaceOSDs(c, map[int]*ceph.OSDContainer{
+					0: {Container: pauseTestContainer{id: "a"}},
+					1: {Container: pauseTestContainer{id: "b"}},
+					2: {Container: pauseTestContainer{id: "c"}},
+				})
+				var lease *ZoneLease
+				err := faulthook.WithTopology(t.Context(), c, func() (err error) {
+					lease, err = applyProcesses(t.Context(), processEngine(server), Site{c}, "", crash, true)
+					return err
+				})
+				if err == nil || lease == nil || len(lease.processes) != 2 || lease.processes[0].id != "a" || lease.processes[1].id != "b" {
+					t.Fatalf("partial lease %+v: %v", lease, err)
+				}
+				if !affected("a") || affected("b") != lost || affected("c") {
+					t.Fatalf("after the failure: a %+v, b %+v, c %+v", state("a"), state("b"), state("c"))
+				}
+				held := testhelper.TestFaults(c, faulthook.ContainerPause)
+				if len(held) != 2 || held["a"] != lease.processes[0] || held["b"] != lease.processes[1] {
+					t.Fatalf("the cluster holds %v, want both effects and not the third daemon", held)
+				}
+				if err := lease.Restore(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				for _, id := range []string{"a", "b", "c"} {
+					if affected(id) {
+						t.Errorf("Restore left %s at %+v", id, state(id))
+					}
+				}
+				if crash && (state("a").starts != 1 || state("c").starts != 0) {
+					t.Errorf("Restore started a %d and c %d times", state("a").starts, state("c").starts)
+				}
+			})
+		}
 	}
 }

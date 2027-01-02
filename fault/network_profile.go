@@ -223,6 +223,18 @@ const (
 func (d NetworkDirection) outbound() bool { return d == Outbound || d == BothDirections }
 func (d NetworkDirection) inbound() bool  { return d == Inbound || d == BothDirections }
 
+// reversed is the same direction seen from the other end of the path.
+func (d NetworkDirection) reversed() NetworkDirection {
+	switch d {
+	case Outbound:
+		return Inbound
+	case Inbound:
+		return Outbound
+	default:
+		return d
+	}
+}
+
 // String names the direction.
 func (d NetworkDirection) String() string {
 	switch d {

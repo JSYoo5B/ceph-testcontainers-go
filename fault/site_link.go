@@ -49,10 +49,16 @@ type siteSender struct {
 	cluster     *ceph.Container
 	id, network string
 }
-type sitePlan map[siteSender][]NetworkPeer
 
-func (s siteSender) inspect(ctx context.Context) (nshelper.Target, error) {
-	state, err := (dockerNetemBackend{}).target(ctx, s.id, s.network)
+// sitePlan collects the peers that each sending endpoint of a link shapes.
+// backend is the netem backend of one cluster's endpoints.
+type sitePlan struct {
+	backend func(*ceph.Container) netemBackend
+	peers   map[siteSender][]NetworkPeer
+}
+
+func (p sitePlan) inspect(ctx context.Context, s siteSender) (nshelper.Target, error) {
+	state, err := p.backend(s.cluster).target(ctx, s.id, s.network)
 	return state, s.check(ctx, state, err)
 }
 
@@ -67,13 +73,13 @@ func (s siteSender) check(ctx context.Context, state nshelper.Target, err error)
 }
 
 func (p sitePlan) add(ctx context.Context, sender, receiver siteSender) error {
-	state, err := receiver.inspect(ctx)
+	state, err := p.inspect(ctx, receiver)
 	if err != nil {
 		return err
 	}
 	peer := NetworkPeer{Addr: state.Address}
-	if !slices.Contains(p[sender], peer) {
-		p[sender] = append(p[sender], peer)
+	if !slices.Contains(p.peers[sender], peer) {
+		p.peers[sender] = append(p.peers[sender], peer)
 	}
 	return nil
 }
@@ -168,21 +174,25 @@ func (p sitePlan) connect(ctx context.Context, a, b siteSender, direction Networ
 //
 //purpose:condition
 func ApplySiteLinkProfile(ctx context.Context, link SiteLink, profile NetworkProfile) (*SiteLinkLease, error) {
+	return applySiteLinkProfile(ctx, link, profile, func(c *ceph.Container) netemBackend {
+		return dockerNetemBackend{label: faulthook.OwnedLabel(c)}
+	})
+}
+
+func applySiteLinkProfile(ctx context.Context, link SiteLink, profile NetworkProfile, backend func(*ceph.Container) netemBackend) (*SiteLinkLease, error) {
 	if err := validateSites(link.From, link.To); err != nil {
 		return nil, err
 	}
 	if len(link.Paths) == 0 || profile.Peer.IsValid() || profile.Peers != nil || profile.PeerPort != 0 || profile.Direction < Outbound || profile.Direction > BothDirections {
 		return nil, nshelper.InvalidRequest("site link requires paths and selects its own peers")
 	}
-	plan := sitePlan{}
+	plan := sitePlan{backend: backend, peers: map[siteSender][]NetworkPeer{}}
 	for _, path := range link.Paths {
 		direction := profile.Direction
 		switch {
 		case slices.Contains(link.From, path.Home) && slices.Contains(link.To, path.Peer):
 		case slices.Contains(link.From, path.Peer) && slices.Contains(link.To, path.Home):
-			if direction != BothDirections {
-				direction = Inbound - direction
-			}
+			direction = direction.reversed()
 		default:
 			return nil, nshelper.InvalidRequest("path must cross the declared sites")
 		}
@@ -191,21 +201,20 @@ func ApplySiteLinkProfile(ctx context.Context, link SiteLink, profile NetworkPro
 		}
 	}
 	profile.Direction = Outbound
-	for s, peers := range plan {
+	for s, peers := range plan.peers {
 		profile.Peers = peers
 		if err := validateProfile(profile, false); err != nil {
 			return nil, err
 		}
-		if _, err := s.inspect(ctx); err != nil {
+		if _, err := plan.inspect(ctx, s); err != nil {
 			return nil, err
 		}
 	}
 	var lease *SiteLinkLease
-	for s, peers := range plan {
+	for s, peers := range plan.peers {
 		profile.Peers = peers
 		part, err := holdEndpoint(ctx, s.cluster, s.network, s.id, func() (*NetworkProfileLease, error) {
-			backend := dockerNetemBackend{label: faulthook.OwnedLabel(s.cluster)}
-			return applyEndpointProfile(ctx, backend, s.id, s.network, profile, false)
+			return applyEndpointProfile(ctx, backend(s.cluster), s.id, s.network, profile, false)
 		})
 		if part != nil {
 			if lease == nil {
