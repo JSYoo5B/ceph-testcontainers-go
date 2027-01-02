@@ -158,8 +158,8 @@ daemons bind the concrete address of each family. The wildcard listener
 accepts connections to the advertised address, so clients are not affected,
 but a test that reads the MGR container's listening sockets sees `[::]`.
 
-`Run`, AddManager and ManagerContainer.Remove then read
-DaemonAddresses and check that every MON, the active MGR
+`Run`, `AddManager` and `ManagerContainer.Remove` then read
+`DaemonAddresses` and check that every MON, the active MGR
 and every up OSD advertise exactly one concrete IPv4 and one concrete IPv6
 address for each protocol. An unspecified, IPv4-mapped or link-local address,
 or a missing family, fails the call with `ErrUnsupported` (see
@@ -177,7 +177,7 @@ reach MGRs, OSDs and MDSs over IPv4.
 
 To reach a daemon over IPv6, make it list its IPv6 address first with
 `ms_bind_prefer_ipv4 = false` in its section of a
-WithConfigFile file. `Run` accepts this key only with
+`WithConfigFile` file. `Run` accepts this key only with
 `AddressDualStack`.
 
 ```ini
@@ -222,7 +222,7 @@ identified by its name in the monmap.
 
 #### Cutting one family of a path
 
-fault.ApplyNetworkProfile with a `Peer`, a `PeerPort`
+`fault.ApplyNetworkProfile` with a `Peer`, a `PeerPort`
 and `Loss: 100` drops every packet that one container sends to one address
 and port. On a dual-stack cluster, a `Peer` that is a daemon's IPv6 address
 cuts only that family of the path: the same daemon stays reachable over IPv4,
@@ -251,11 +251,7 @@ The cut needs the netem helper and `NET_ADMIN`, like every
 other family and the container's other paths keep working. After `Restore`
 the pending operation completes on the same TCP connection.
 
-The native tests `TestDualStackAddressFamily`,
-`TestDualStackSeparateClusterNetwork`, `TestDualStackServices`,
-`TestDualStackReplacement` and `TestDualStackFamilyCut` in
-`internal/integration` check these
-behaviors natively.
+These behaviors were checked on bridge networks, with one and with two networks.
 
 ## Limitations and release differences
 
@@ -317,7 +313,7 @@ behaviors natively.
 - After `Pool.SetPlacement` or `Pool.SetPGCount`, `WaitForClean` can pass before
   the new PG set is reported.
   After `SetPGCount` accepts the targets, call `Pool.WaitForPGCount` before `WaitForClean`.
-  On Squid 19.2.5 and Tentacle 20.2.4, restore any `Pool.OverridePGPrimary` handles before requesting a reduction.
+  Restore any `Pool.OverridePGPrimary` handles before requesting a reduction.
   A primary override that leaves two clean PGs with different primaries can block their merge.
 - After `AddOSD`, `WaitForClean` can pass on the PG states from before the OSD
   joined, while data has yet to move to it. Before a step that needs the moved
@@ -344,14 +340,11 @@ a helper applies or restores it.
   `WithAuthConfig` accepts `aes256k` from Squid 19.2.6 and Tentacle 20.2.4.
   `Run` checks the image's `ceph-authtool --key-type` and `monmaptool` cipher options.
   Earlier patches support only `aes` and return `ErrUnsupported` for `aes256k`.
-  A revoked client
-  (`ClientConfig.Revoke`)
-  that authenticated before loses its open MON session on Tentacle 20.2.4,
-  while Squid 19.2.5 keeps it answering. The open MON session behavior on
-  Umbrella 21.2.0 has not been characterized here.
-- Squid has no `messenger dump` admin command, so encryption of individual
-  connections cannot be inspected there (see
-  NetworkConfig.WithMessengerMode).
+  A revoked client (`ClientConfig.Revoke`) that authenticated before lost its
+  open MON session on Tentacle 20.2.4, while Squid 19.2.5 kept it answering.
+  Later patches and Umbrella were not checked.
+- Squid before 19.2.6 has no `messenger dump` admin command, so the encryption of
+  individual connections cannot be inspected there.
 - On official Squid 19.2.6 images, RGW multisite needs [`ceph_bug_79803`](bug-compatibility.md#ceph_bug_79803) to bootstrap a secondary zone and [`ceph_bug_74579`](bug-compatibility.md#ceph_bug_74579) to forward bucket creation.
 - `ClusterFacts.CephVersion` reflects only the first MON's image (essential). Mixing releases across role
   images is not supported.

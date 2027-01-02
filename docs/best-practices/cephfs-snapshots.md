@@ -108,11 +108,13 @@ On those releases omit the option and check only the queueing case.
 
 [`EAGAIN` also occurred with both requests on the same snapshot](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1362#issuecomment-7694093319) on 20.2.5 and 21.2.0.
 In [two runs across filesystems on 20.2.5](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1362#issuecomment-7695703961), B was refused or queued according to the setting, yet [progress was empty in both runs](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1361#issuecomment-7695703519).
+Later patches were not checked.
 Pending targets can still be in the delay, so neither their count nor an empty progress report tells you how many workers are copying or whether the next request will succeed.
 
 To check recovery after refusal, wait for `Clone.Cancel` on A to succeed, then verify that Ceph accepts B with the same settings.
 Budget for the remaining delay in the cancellation deadline.
 In [tests on 19.2.7, 20.2.5 and 21.2.0](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1361#issuecomment-7743224582), native cancellation blocked through the delay and the first submission after observing `canceled` and source release succeeded.
+Later patches were not checked.
 
 After a submission timeout or lost reply, admission is uncertain.
 Check the target listing, native clone status and source snapshot references before retrying or cleaning up.

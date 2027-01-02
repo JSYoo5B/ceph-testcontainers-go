@@ -11,8 +11,7 @@ storage classes in [`rgw/placement`](rgw-placement.md), and the persistent
 queues of bucket notification topics in
 [`rgw/notification`](rgw-notification.md); a test that needs one gateway
 and an S3 user reads this package alone. Object operations belong
-to the S3 client under test; the package adds no S3 SDK. See
-[API purpose and purpose tags](api-purpose.md).
+to the S3 client under test; the package adds no S3 SDK.
 
 ## Order of use
 
@@ -232,7 +231,7 @@ To keep the SUT on one HTTPS URL while switching gateways, run a TCP forwarder i
    Open a fresh connection to the unchanged URL and read the object.
    Compare its bytes with the original and verify that B received connections while A's count stayed fixed.
 
-The stable endpoint integration test in `gateway_stable_endpoint_integration_helpers_test.go` checks this sequence with a fresh SDK process for the read.
+Use a fresh SDK process for the read in step 4. A client that stays open can reuse its connection to A.
 
 The forwarder chooses a backend when a
 connection opens and never checks health, retries or replays a request, or
@@ -293,9 +292,7 @@ if err != nil {
 }
 ```
 
-`TestRGWExternalKMS` in
-`internal/integration/rgw`
-runs the recipe for both modes. What the recipe relies on:
+The recipe works for both modes. It relies on the following:
 
 - There are two TLS connections. `TLSConfig` secures the SUT's connection to
   RGW; `rgw_crypt_vault_verify_ssl` and `rgw_crypt_vault_ssl_cacert` (and

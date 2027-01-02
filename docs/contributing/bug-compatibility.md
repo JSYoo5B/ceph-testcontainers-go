@@ -9,6 +9,13 @@ which a unit test keeps in agreement with
 
 ## Required record for a supported tag
 
+The tag's section in the guide is for the reader who has an image and asks
+whether to select the tag. It starts with the same three answers in this order:
+**Symptom**, **Affected releases** and **Selecting the tag**. The evidence and
+its limits follow in a few sentences. Build hashes, test names, counts of single
+runs and execution provenance stay in the pull request that registers or changes
+the tag.
+
 | Field | Required content |
 | --- | --- |
 | Identity | Exact tag, bug ID, authoritative tracker link and affected operation. Unassigned-ID, namespace and retirement decisions must be explicit. |
@@ -180,9 +187,9 @@ it lives and which edits change it.
   same `tag` and `tracker`. Its spelling is never deleted or reassigned.
 - Alias history is not stored in the entry. A reviewed alias (for example a
   moved or redirected tracker URL for the same defect) is recorded in that
-  tag's identity record under [Registered tags](../guides/bug-compatibility.md#registered-tags), and the
+  tag's section under [Registered tags](../guides/bug-compatibility.md#registered-tags), and the
   edit history of both files on the maintained branch is the immutable ledger.
-  The prior link is added to the identity record in the same change that
+  The prior link is added to that section in the same change that
   replaces the entry's `tracker`.
 - Published release tags are never edited to record any of this. A correction
   lands on the maintained branch and ships in a new version.

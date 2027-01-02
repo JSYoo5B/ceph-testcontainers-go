@@ -82,7 +82,7 @@ func ExampleMirrorOwners_Evaluate_rebalance() {
 			}
 			select {
 			case <-ctx.Done():
-				return fmt.Errorf("directories not on both daemons: %v, last query error %w", last, queryErr)
+				return fmt.Errorf("directories not on both daemons: %v, last query error %v: %w", last, queryErr, ctx.Err())
 			case <-time.After(time.Second):
 			}
 		}

@@ -64,18 +64,21 @@ func ExampleMDSs_Evaluate_polling() {
 	var queryErr error
 	for {
 		status, err := fs.MDSStatus(ctx)
-		if err == nil {
-			last, err = want.Evaluate(*status)
-		}
-		if err == nil && last.Matched {
-			return
-		}
 		if err != nil {
 			queryErr = err
+		} else {
+			// An invalid expectation does not become valid by waiting.
+			last, err = want.Evaluate(*status)
+			if err != nil {
+				panic(err)
+			}
+			if last.Matched {
+				return
+			}
 		}
 		select {
 		case <-ctx.Done():
-			panic(fmt.Sprintf("rank 0 not taken over: last %v, last error %v", last, queryErr))
+			panic(fmt.Sprintf("rank 0 not taken over: last %v, last query error %v", last, queryErr))
 		case <-time.After(time.Second):
 		}
 	}

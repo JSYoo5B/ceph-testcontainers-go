@@ -12,8 +12,8 @@ var (
 	// daemon row, written out here so that the shared list cannot grow unseen.
 	acceptedMDSRowStates = []string{"up:boot", "up:standby", "up:standby-replay", "up:creating", "up:starting", "up:replay", "up:resolve", "up:reconnect", "up:rejoin", "up:clientreplay", "up:active", "up:stopping"}
 	// refusedMDSRowStates are the other names of ceph_mds_state_name in the
-	// pinned Ceph source, plus the empty string and a near miss. up:oneshot-replay
-	// is refused today; whether that is intended is an open owner question.
+	// pinned Ceph source, plus the empty string and a near miss. mdsmap.StateAccepted
+	// says why up:oneshot-replay is one of them.
 	refusedMDSRowStates = []string{"up:oneshot-replay", "down:dne", "down:stopped", "down:damaged", "null", "???", "", "up:", "up:Active", "up:active "}
 	// assignedMDSRowStates are the accepted names that a foreign filesystem's
 	// assigned rank row can carry in every decoder (boot, standby and

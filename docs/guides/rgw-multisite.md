@@ -7,8 +7,7 @@ zone appearing in another, a zone outage, a planned metadata master failover,
 selective sync with sync policies. Ordinary gateway use (users, tenants,
 quotas) stays in [`rgw`](rgw.md), accounts in
 [`rgw/account`](rgw-account.md) and placement in
-[`rgw/placement`](rgw-placement.md). See
-[API purpose and purpose tags](api-purpose.md).
+[`rgw/placement`](rgw-placement.md).
 
 ## Order of use
 
@@ -345,7 +344,7 @@ period. `IncrementalSync` and `SyncLeasePeriod` are independent.
   stopped zone, interrupts the other zones' data sync with it. On Tentacle
   20.2.4 the peer gateway's data-sync thread has intermittently crashed with
   SIGSEGV (exit 139, not OOM) about one sync backoff after such an outage. This
-  is a crash in RGW itself. The fixture does not restart the crashed gateway or
+  is a crash in RGW itself; later patches were not checked. The fixture does not restart the crashed gateway or
   repeat requests, so writes through it fail; check the gateway's state before
   blaming the restarted zone.
 - The fixture owns its gateways, setup clients and the HTTP bridge between
@@ -368,9 +367,9 @@ period. `IncrementalSync` and `SyncLeasePeriod` are independent.
   A lost transport response leaves completion unconfirmed and blocks policy
   and topology publication, even if readback would match. Dispose of the
   fixture and its Ceph clusters in that case; stopping a CLI does not establish
-  that its server-side write finished. On Ceph 20.2.4 pipe `Priority` between overlapping
-  pipes and source-side denial in user mode with an ordinary user have no
-  reliable effect, and S3 `PutBucketReplication` rejects account-owned requests
+  that its server-side write finished. Pipe `Priority` between overlapping pipes and source-side denial in
+  user mode with an ordinary user can have
+  [no effect](../best-practices/rgw-multisite.md#selective-sync-with-a-sync-policy), and S3 `PutBucketReplication` rejects account-owned requests
   with `NotImplemented`. IAM non-root principals and cross-account or
   cross-tenant principal translation are refused by the helpers.
   When the gateway of a selected destination runs Ceph before 19, `CreatePipe` refuses

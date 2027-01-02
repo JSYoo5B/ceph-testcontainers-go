@@ -7,7 +7,7 @@ with an explanation of each mismatch. An image or a link needs nothing from this
 test that only observes an image or runs, observes or watches a link can
 ignore it. Neither `rbd` nor `rbd/mirror` imports it, so a test that uses only
 them does not depend on it. It imports both for the observation types. See
-[API purpose and purpose tags](api-purpose.md) for where
+[fixture responsibilities](../concepts/api-purpose.md) for where
 this fits.
 
 Every expectation has one `Evaluate` method that reads only its arguments: no

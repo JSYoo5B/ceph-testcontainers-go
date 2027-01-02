@@ -51,11 +51,12 @@ buffers can exhaust a small file even when calibration is skipped.
 
 ## Resource and scheduling semantics
 
-The inspected Squid 19.2.5 and Tentacle 20.2.4 automatic workload prefills one
+In the source of Squid 19.2.5 and Tentacle 20.2.4, the automatic workload prefills one
 hundred 4 MiB objects, then performs 12,288,000 bytes of 4 KiB random writes and
 cleans up. Prefill, cache flush and cleanup are additional to the timed write
 phase. The 400 MiB prefill is object payload, not an exact prediction of block
-allocation, resident memory or elapsed time.
+allocation, resident memory or elapsed time. Later
+patches were not checked.
 
 A sparse file's logical size does not reserve physical space. Writes can
 materialize backing blocks, and object deletion need not immediately release

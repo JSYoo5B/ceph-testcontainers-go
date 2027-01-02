@@ -89,7 +89,7 @@ points that take them: the `Run` groups (`ceph.ClusterConfig`, `ceph.ImageOption
 `Run` is the testcontainers-compatible entry point and its single trailing
 variadic is the only place for configuration.
 When you add an option, also decide how fixture files express it, as
-[Reviewing a new Run option](../../config/README.md#reviewing-a-new-run-option)
+[Reviewing a new Run option](#reviewing-a-new-run-option)
 describes.
 
 - **The grouped-carrier pattern (used by every Ceph configuration group).** A
@@ -332,3 +332,22 @@ takes the topology lock, and refuses a terminated cluster, a descriptor from
 another cluster, an incomplete creation, a revoked identity and a stale key; its
 input is a live `*ClientConfig` handle compared by pointer. They are different
 privilege contracts, not configuration variants, so both names stay.
+
+## Reviewing a new Run option
+
+Identify the Run call that consumes the option and how it composes with other settings.
+For portable startup values, document the field, omission and explicit zero behavior in the [startup inventory](../../config/README.md#startup-inventory).
+Use a named binding for caller-owned inputs such as TLS material and test missing references without exposing values.
+For staged operations, explain the exclusion and where to apply the setting.
+Check that new fixture carriers cannot enter the raw Customizers list as values or pointers.
+
+Review all roots in the v1 contract tests (`config/wire_test.go`) before accepting an additive field.
+If a shared Go type grows a field that v1 should exclude, give the document its own restricted type and map it explicitly.
+Update the affected example and add a valid mapping and an invalid case to the conformance tests.
+Keep existing field meanings stable across additions.
+
+Update the matching Draft-07 schemas (`config/schemas`) for the common and direct mappings together. Keep the standalone legacy schemas aligned with the legacy wire types.
+For a new kind add its direct schema, common branch, wire root, decoder and valid and invalid fixtures in the schema tests (`config/schema_test.go`).
+The standard CI unit suite runs these tests, including the mirror documents.
+It compares properties recursively with the independent wire expectations, compiles the schemas locally and under simulated tag URLs, and compares the examples and rejection corpus with the decoders.
+An omitted field and a stale count bound exercise both failure modes.

@@ -5,8 +5,7 @@ I/O of owned subvolumes as one native quiesce set, so that a test can take a
 consistent checkpoint (for example a snapshot of each subvolume) while the
 application under test keeps its clients connected. The subvolumes come from
 [`cephfs/subvolume`](cephfs-subvolume.md); the package starts no container
-and pauses no process. See
-[API purpose and purpose tags](api-purpose.md).
+and pauses no process.
 
 ## Order of use
 
@@ -23,6 +22,19 @@ and pauses no process. See
 
 ```go
 set, err := quiesce.Start(ctx, fs, []*subvolume.Subvolume{a, b}, quiesce.Config{Timeout: 20 * time.Second, Expiration: time.Minute})
+released := false
+if set != nil { // also when Start returned an error
+	t.Cleanup(func() {
+		if released {
+			return
+		}
+		releaseCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if err := set.Release(releaseCtx); err != nil {
+			t.Logf("the members stay paused until the set expires: %v", err)
+		}
+	})
+}
 if err != nil {
 	t.Fatal(err)
 }
@@ -34,7 +46,11 @@ for _, volume := range []*subvolume.Subvolume{a, b} {
 if err := set.Release(ctx); err != nil {
 	t.Fatal(err) // the checkpoint may not be consistent
 }
+released = true
 ```
+
+Without the cleanup, a failed step leaves the I/O of the members paused until
+`Expiration`.
 
 ## Watching the set
 

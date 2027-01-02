@@ -14,7 +14,7 @@ evaluates:
 A filesystem needs nothing
 from this package to run, and a test that only constructs, queries or
 watches a filesystem can ignore it. See
-[API purpose and purpose tags](api-purpose.md) for where
+[fixture responsibilities](../concepts/api-purpose.md) for where
 this fits, and [`ceph/expect`](ceph-expect.md) for evaluations
 of cluster observations.
 

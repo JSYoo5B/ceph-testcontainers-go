@@ -7,7 +7,7 @@ captured, with an explanation of each mismatch. Gateways need nothing from this
 package to run, and a test that only runs or observes them can ignore it. The
 three packages do not import it, so a test that uses only them does not
 depend on it. It imports them for the observation types.
-See [API purpose and purpose tags](api-purpose.md) for where
+See [fixture responsibilities](../concepts/api-purpose.md) for where
 this fits.
 
 Every expectation has one `Evaluate` method that reads only its arguments: no

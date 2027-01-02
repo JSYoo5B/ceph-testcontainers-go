@@ -89,9 +89,19 @@ type Tables struct {
 }
 
 // Status keeps requested settings separate from independently read kernel
-// tables. Identity and Tables are nil until observed; PendingStep names an
-// operation whose completion has not been confirmed. Released means that the
+// tables. Identity and Tables are nil until observed. Released means that the
 // owned mapping, loop, file and helper have all been released.
+//
+// PendingStep is empty or names a step whose completion is not confirmed:
+//
+//   - create: the creation of the mapping. Status or Restore, called again,
+//     settles it.
+//   - load, suspend, resume, clear: one device-mapper step. Status confirms it,
+//     and Restore confirms it and goes on to the linear table.
+//   - remove: the removal of the mapping. Terminate settles it.
+//   - release: the mapping is gone, and the file and loop device remain.
+//     Terminate releases them.
+//   - keeper-release: the keeper container remains. Terminate removes it.
 //
 // Live is the profile that Tables shows, read in the same observation. Compare
 // it with the profile the test expects: after a failed Apply, Requested can

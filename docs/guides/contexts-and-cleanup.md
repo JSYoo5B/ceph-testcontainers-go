@@ -52,8 +52,8 @@ caller context controls that wait.
 - `Container.DetachMonitors`, `DetachMonitorsForRecovery`,
   `DetachedMonitors.Reopen`, `OSDOfflineTool.GrowBlock`, `AdoptAdminKeyring`
   and `RefreshServiceAdminKeyring`.
-- `CreateClient`, client `UpdateCaps`, `ReplaceKey`, `Revoke`, `Remove` and
-  `Delete`, and revocation handle `Restore`.
+- `CreateClient`, client `UpdateCaps`, `ReplaceKey`, `Revoke` and
+  `Remove`, and revocation handle `Restore`.
 - `WaitForClean`, `WaitForPGClean`, `WaitForQuorum`, `WaitMGRModuleReady`,
   `WaitForStretchDegraded`, `WaitForStretchHealthy`, `Pool.WaitForPGCount`, `DeepScrubPG` and `RepairPG`.
 - `CreatePool`, `Container.Pool`, pool `Remove`, `SetPGCount`, `SetPlacement`,
@@ -78,7 +78,7 @@ caller context controls that wait.
   `override.SetDebugLevel` and `override.SetMGRModule`. Module readbacks after uncertain writes have
   a further five-second cap.
 - RBD pool and client operations include `rbd.InitPool`, `rbd.CreateNamespace`,
-  `rbd.ListNamespaces`, `Namespace.Remove`, `rbd.RemoveNamespace` and
+  `rbd.ListNamespaces`, `Namespace.Remove` and
   `rbd.ImageClients`, including pool setup for mirroring.
 - Fault injection through `fault.InjectObjectDataError` uses the cluster limit.
 - Dashboard setup, checks and restoration use the cluster limit in `dashboard.Start`, `Dashboard.Restore`, `Dashboard.AddGateway`, `GatewayLink.Check` and `GatewayLink.Remove`.
@@ -328,6 +328,10 @@ if err := watch.Stop(); err != nil {
   are not proof that a client reaches the daemon or that particular data
   arrived, so check the SUT's own results as well.
 
+In a watch event, `Payload` is the observed value. A gap has a nil `Payload` and
+an error. Retain the last observation separately if a comparison must span
+a gap.
+
 ## Ownership
 
 ### What the cluster owns
@@ -573,6 +577,15 @@ report or a clean `Terminate` does not turn a failed run into a pass.
 Disable the reaper in that process
 (`TESTCONTAINERS_RYUK_DISABLED=true`) only when the driver checks the cleanup
 itself and removes what is left on failure.
+
+## Handle identity
+
+Keep the returned handle for the lifetime of the resource, and treat its exported
+identity fields, such as `DaemonName`, as read-only. Editing a filesystem or MDS descriptor can fail its identity
+check. A gateway checks the registered pointer after a name lookup. Manager
+operations can select by the edited name. Placement descriptors, fault leases
+and CephFS mirror descriptors keep their private selectors. Obtain a new
+handle from the fixture to select another resource.
 
 ## Handles returned with errors
 

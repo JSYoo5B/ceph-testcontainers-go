@@ -5,8 +5,7 @@ RBD image of a fixture cluster with the engine kernel's RBD client and hand
 the block device to the system under test in a separately started container,
 or to prepare a mounted ext4, Btrfs or XFS filesystem on a new image and hand its tree to a
 file-based system under test (see [Filesystem mode](#filesystem-mode)).
-The [rbd package](rbd.md) itself never maps through the kernel. See
-[API purpose and purpose tags](api-purpose.md).
+The [rbd package](rbd.md) itself never maps through the kernel.
 
 ## Order of use
 
@@ -339,17 +338,12 @@ checks mount compatibility.
 For two writable trees, prepare a consistent XFS seed offline or unmount it
 cleanly before taking the snapshot. Give each fixture a different destination
 image name and the same `krbd.XFS{Source: source}`. Set only `Source`.
-Set `kind` to `"xfs"` in `ExampleRun_clone` to try both children with the same formatter image for the seed.
 Each verified XFS clone mounts with `nouuid`, including after `Remount`.
 This bypasses the kernel's duplicate UUID check without rewriting the UUID.
 Run and Remount check the actual mount options. Fresh XFS volumes use normal
 UUID checks. Use image and parent IDs, the kernel mapping and mount identity
 to distinguish the two copies. Matching UUIDs alone cannot identify a clone
 or authorize recovery.
-
-Run the manual test `TestKRBDFilesystemXFS` to exercise
-fresh volumes, concurrent clones, [live growth](#live-growth) and recovery
-after owner loss.
 
 ### Preparation
 
@@ -375,9 +369,11 @@ after owner loss.
 4. For a fresh filesystem, it starts a container of `FormatImage` whose main
    process holds the owned device open, checks under the engine lock that the
    device it holds is the record's mapping and that its first and last MiB
-   are zero, and runs `mkfs.ext4 -U <uuid> -E nodiscard`,
-   `mkfs.btrfs -K -U <uuid>` or
-   `mkfs.xfs -K -m uuid=<uuid>` without forcing a formatter.
+   are zero, and runs `mkfs.ext4 -U <uuid> -E nodiscard` or
+   `mkfs.btrfs -K -U <uuid>` on the device, without forcing the formatter.
+   For XFS, `mkfs.xfs` formats a sparse temporary file under `/tmp` in that
+   container, and GNU `dd conv=sparse,fsync` copies it to the device.
+   The format image then needs `mkfs.xfs`, GNU `dd` and writable space.
    The open device cannot be unmapped, nor its device numbers reused, until
    the container is removed. That container gets the owned device and
    nothing else: no privilege, network, credential or other device. A
@@ -419,6 +415,7 @@ independent: a write to one changes neither the other nor the snapshot.
   format 2. On the Ceph 20.2.5 test cluster, automatic selection refused
   that clone even with a protected snapshot, so the test sets
   `rbd_default_clone_format = 2` in `[global]` through `ceph.WithConfigFile`.
+  Later patches were not checked, so set it there too.
   The clone inherits the source's image
   features: a feature that the kernel client does not support, such as
   journaling, is refused at the map with `ceph.ErrUnsupported`. Run never
@@ -461,12 +458,10 @@ mount point is `Mount.MountPoint`, and compares the rest with the
 containers it started; a holder that lists other points next to it also
 holds those mounts, so it stays.
 
-After the final consumer exits, `TestKRBDFilesystem` and its host-network
-counterpart record the first refusal and inspect the cluster bridge when
-present. They retry for up to 30 seconds only while the sole retained
-record matches the mapping and every holder fits the inherited copy pattern
-above. Cleanup uses the same rule. The tests still require successful release
-and independently check the mount, mapping, owner record and image.
+After the final consumer exits, a test can retry a refused release for a bounded
+time, for example 30 seconds, while the only retained record is the one of this
+mapping and every holder fits the inherited copy pattern above. Still require a
+successful release in the end.
 
 rbd moves an image to the
 trash only by name: Terminate moves the owned image under the name its ID
@@ -549,8 +544,8 @@ observed, err := mapping.Observe(ctx) // observed.SizeBytes, same ClientID and d
   ext4 may change its superblock options as it grows (such as
   `mb_optimize_scan=0`), so `Mount.Options` can differ; the fixture does not
   take them as the mount's identity. Shrinking is not covered.
-- **Btrfs.** `TestKRBDFilesystemBtrfs` grows the image from 512 MiB to 1 GiB.
-  The manager compares the flushed `dev_item.total_bytes` from `btrfs inspect-internal dump-super` before and after
+- **Btrfs.** Grow the image, for example from 512 MiB to 1 GiB.
+  In the management container, compare the flushed `dev_item.total_bytes` from `btrfs inspect-internal dump-super` before and after
   `btrfs filesystem resize max /data`. At the intermediate checkpoint
   the larger block device still has the old member size. The file-only
   consumer retains an open descriptor and checks the original bytes,
@@ -622,4 +617,4 @@ filesystem read-write through two mappings of one image.
 - Docker Desktop and Linux engines whose kernel registers the RBD driver.
   Validated on Docker Desktop 4.101.0 (Linux 7.0.14-linuxkit, arm64) with
   operator-loaded modules; see
-  [Docker Desktop modules](desktop-modules.md#validation-on-the-investigated-target).
+  [Docker Desktop modules](desktop-modules.md#what-was-checked).

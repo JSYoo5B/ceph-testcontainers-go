@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        The modules are a test tool for services that use Ceph. A feature either builds state a test needs, independently of the service under test, or lets the test check the resulting state afterwards (see docs/guides/api-purpose.md). Service operations and conveniences that only repeat a native command are out of scope.
+        The modules are a test tool for services that use Ceph. A feature either builds state a test needs, independently of the service under test, or lets the test check the resulting state afterwards (see docs/concepts/api-purpose.md). Service operations and conveniences that only repeat a native command are out of scope.
   - type: textarea
     id: goal
     attributes:

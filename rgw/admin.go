@@ -135,50 +135,23 @@ type UserInfo struct {
 // and name variants, --conf/-c, --keyring/-k, --name/-n, --id, --mon-host/-m,
 // --cluster and similar flags.
 //
-// The call is bounded by ctx alone, like Container.Ceph: the cluster's startup
-// timeout bounds bootstrap, readiness and the typed operations, not a native
-// command whose duration the caller chooses, so give ctx the deadline the
-// command needs. No radosgw-admin outlives the call: a supervisor in the
-// gateway container stops the command 15 s before ctx's deadline (at half the
-// remaining time for a short one; ceph.ErrNativeFailure, "radosgw-admin still
-// ran after Ns and was stopped"), when ctx ends first (Admin then stops it
-// under its own budget of about 10 s and returns ctx's error only after the
-// command is gone; a call that ends before Docker started the command makes
-// sure it never starts), or when the cluster's Terminate starts. The stop is
-// SIGTERM, then SIGKILL after 2 s. At the supervisor's own limit the first
-// signal is SIGABRT instead, which makes radosgw-admin report its main
-// thread's backtrace; the error text then also says "when it was stopped,
-// thread radosgw-admin was in" and names the first frames, functions of the
-// binary without arguments or addresses, so that a command that hung says
-// where. It then also says what that thread had asked of RADOS, from the
-// events of the command's RADOS client that Ceph dumps on the signal: how
-// many requests the thread submitted and which have no reply ("through
-// client.N the signalled thread submitted S requests in them, U without a
-// reply: tid T [operations] of OBJECT in LOCATOR to pg PG on osd.M at
-// TIME"), the thread's last events, which give the OSD map epoch of each
-// request, and what the other threads logged for those requests (a reply
-// with its result, a laggy mark) and the OSD maps received since, all
-// bounded in number and length. For that every radosgw-admin of the gateway
-// runs with its RADOS client's events kept in memory at level 20 and with
-// room for 10000 recent events; a command that ends normally writes none of
-// it. The name of an object in an access key or Swift key namespace is left
-// out. Give a command whose normal duration is
-// known a ctx of its own with that bound, not the whole test's. When Admin
-// cannot confirm the stop, for example because the gateway is paused or the
-// engine is unreachable, it returns a *ceph.NativeCommandUnstoppedError whose
-// Stop retries; Terminate retries too. Stopping radosgw-admin does not undo a
-// request it already sent: the outcome of a stopped mutation is unknown and
-// Admin never repeats it.
+// The call is bounded by ctx alone, like Container.Ceph, and not by the
+// cluster's startup timeout. Give a command whose normal duration is known a
+// ctx of its own with that bound, not the whole test's. No radosgw-admin
+// outlives the call: it is stopped shortly before ctx's deadline, when ctx ends
+// first, or when the cluster's Terminate starts. The first case matches
+// ceph.ErrNativeFailure, and its text says where the command waited; the second
+// returns ctx's error once the command is gone. When Admin cannot confirm the
+// stop, for example because the gateway is paused or the engine is unreachable,
+// it returns a *ceph.NativeCommandUnstoppedError whose Stop retries; Terminate
+// retries too. Stopping radosgw-admin does not undo a request it already sent:
+// the outcome of a stopped mutation is unknown and Admin never repeats it.
 //
 // A native exit failure keeps a *ceph.NativeFailure with the exit code and no
 // reason. When native output identifies an errno, Errno records it and
 // errors.Is can match its standard error (for example ENOENT matches
 // fs.ErrNotExist). Exit code 2 alone leaves Errno empty. Run the same command
-// with Exec to see the native text. When radosgw-admin reports a fatal signal, the
-// error text also names the signal, its thread and the first backtrace
-// frames, and says how many bytes of standard output it wrote and whether
-// they are one complete JSON document, never what they say, and ends with
-// the last events of its RADOS client as for a stopped command.
+// with Exec to see the native text.
 //
 //purpose:native
 func (g *Gateway) Admin(ctx context.Context, args ...string) ([]byte, error) {

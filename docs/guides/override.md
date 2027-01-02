@@ -6,8 +6,7 @@ while, and to put it back: fence one client session, hold an OSD flag, enable
 or disable an MGR module, lower the full ratios, raise the debug level of one
 OSD, MGR or MDS, set a central configuration entry or change the messenger
 policy. Overrides
-build test conditions; they are not a cluster administration tool. See
-[API purpose and purpose tags](api-purpose.md).
+build test conditions; they are not a cluster administration tool.
 
 ## Order of use
 
@@ -93,7 +92,6 @@ of the same bit leaves no ownership evidence.
 
 ## Related guides
 
-Scenarios
-that combine overrides with faults are in
+Scenarios that combine overrides with faults are in
 [Fault injection](fault-injection.md); failure archives in
 [finalize](ceph-finalize.md).

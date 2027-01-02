@@ -388,22 +388,29 @@ func (p *Placement) Status(ctx context.Context) (State, error) {
 // Apply activates a confirmed new policy through gateway g. Standalone mode
 // explicitly restarts only g; resolve S3Endpoint again because Docker can
 // assign a new mapped host port. Other gateways in the same zone require their
-// own Apply. After a stop, Start has a bounded context independent of caller
+// own Apply. Apply each target before you create the next one: creating another
+// placement makes the documents of the earlier handles stale, and their Apply
+// is refused. Otherwise call Apply on the handle created last, whose restart
+// loads the earlier targets too.
+//
+// After a stop, Start has a bounded context independent of caller
 // cancellation. A retry starts a stopped gateway only after another admin
 // container verifies its startup scope and policy and the cluster confirms the
-// original pool IDs. If Stop loses
-// its reply and the original generation stays running, retries refuse another
-// restart until the gateway stops or its generation changes. Realm mode requires the current metadata master and commits a new
-// period only when its topology differs solely by this new placement. After
-// a lost commit reply, Apply reads the committed period on a separate budget.
-// A retry recognizes the exact owned change and preserves unrelated edits.
-// Placement publications in one cluster and realm settle earlier placement
-// writers. Serialize multisite period publication with Apply. After an
-// uncertain update or commit, retry Apply on the original handle and confirm
-// success before publishing through the multisite fixture or native commands.
-// Coordinate mappings in other zones before publishing a realm policy, import
-// the committed period into those clusters and call Reload there. It never
-// changes defaults, deletes resources or silently rolls back a partial failure.
+// original pool IDs. If Stop loses its reply and the original generation stays
+// running, retries refuse another restart until the gateway stops or its
+// generation changes.
+//
+// Realm mode requires the current metadata master and commits a new period only
+// when its topology differs solely by this new placement. After a lost commit
+// reply, Apply reads the committed period on a separate budget. A retry
+// recognizes the exact owned change and preserves unrelated edits. Placement
+// publications in one cluster and realm settle earlier placement writers.
+// Serialize multisite period publication with Apply. After an uncertain update
+// or commit, retry Apply on the original handle and confirm success before
+// publishing through the multisite fixture or native commands. Coordinate
+// mappings in other zones before publishing a realm policy, import the
+// committed period into those clusters and call Reload there. It never changes
+// defaults, deletes resources or silently rolls back a partial failure.
 //
 //purpose:construction,condition
 func (p *Placement) Apply(ctx context.Context, g *rgw.Gateway) error {
@@ -448,10 +455,10 @@ func apply(ctx context.Context, g *gwbase.Core, p *Placement) error {
 // pool IDs and another admin container verifies its startup scope, placement
 // mapping and, for a realm, the published target. An unconfirmed stop of the
 // still-running original generation must settle before a retry can restart it.
-// Resolve S3Endpoint again
-// because Docker may assign a new mapped host port. A mapping that changed
-// outside the fixture, or a local committed period without the target or the
-// zone, is ceph.ErrInvalidRequest. An incomplete native reply has no category.
+// Resolve S3Endpoint again because Docker may assign a new mapped host port. A
+// mapping that changed outside the fixture, or a local committed period without
+// the target or the zone, is ceph.ErrInvalidRequest. An incomplete native reply
+// has no category.
 //
 //purpose:construction,condition
 func (p *Placement) Reload(ctx context.Context, g *rgw.Gateway) error {

@@ -23,7 +23,7 @@ type ColdExpectation struct {
 // no standby can join it. Every other filesystem must have a consistent rank
 // membership without the reserved name. It is a function of its arguments: it
 // takes no lock, reads no filesystem record, roster or container and starts no
-// command. It refuses up:oneshot-replay.
+// command.
 func DecodeCold(data []byte, want ColdExpectation) error {
 	native, decodeErr := DecodeGlobal(data)
 	if decodeErr != nil || want.Native == nil || (want.Native.SingleFSOnly && len(*native.Filesystems) != 1) {

@@ -6,8 +6,7 @@ integration test needs on an existing gateway: a fresh placement target with
 its index, multipart and per-class data pools, its activation in a standalone
 gateway or a realm period, and a user's default placement and placement tags.
 Gateways, users and pools stay in the [rgw](rgw.md) and
-[ceph](cluster.md) packages; the package starts no container. See
-[API purpose and purpose tags](api-purpose.md).
+[ceph](cluster.md) packages; the package starts no container.
 
 ## Order of use
 
@@ -17,7 +16,7 @@ Gateways, users and pools stay in the [rgw](rgw.md) and
    the zonegroup target and the zone mapping and returns an owned handle; it
    does not activate them.
 3. **Activate it**: `Placement.Apply(ctx, gateway)` restarts a standalone
-   gateway or publishes a realm period whose only change is this target. In
+   gateway or publishes a realm period whose only change is this target. In a
    multi-cluster realm, first create a separate placement handle in each
    cluster with its own zone-local pools, before publishing the source target.
    Call `sourcePlacement.Apply(ctx, sourceGateway)`, import the resulting
@@ -103,7 +102,11 @@ second, err := placement.Create(ctx, gateway, secondConfig) // only after first.
   leaves none behind.
 - On another cluster of the realm, where a handle is only used with `Reload`,
   several targets can be created before the source publishes any of them.
-- A standalone gateway has no period, and this rule does not apply to it.
+- A standalone gateway has no period, so `Create` refuses nothing there. Still
+  apply each target before you create the next one: another placement makes the
+  documents of the earlier handles stale, and their `Apply` is refused. If you
+  created several, call `Apply` on the handle created last. Its restart loads the
+  earlier targets too.
 
 ## Concepts and limits
 

@@ -7,7 +7,7 @@ events, a failure archive of diagnostics, crash metadata and selected kernel
 client fixtures when the test has failed, caller cleanups, then `Terminate`. Nothing in this package is needed to
 run a cluster: a cluster terminated with `testcontainers.CleanupContainer`
 needs nothing from finalize. See
-[API purpose and purpose tags](api-purpose.md) for where this
+[fixture responsibilities](../concepts/api-purpose.md) for where this
 fits.
 
 ## Order of use

@@ -40,8 +40,8 @@ import (
 // gateway's version. The gateways must be running when their release is first
 // read, here and for an account root user below.
 //
-// On the default image (Ceph 20.2.4) two stored parameters have no reliable
-// effect, so a stored policy and a caught-up checkpoint are no evidence that
+// On Ceph 20.2.4 two stored parameters have no reliable effect (later patches
+// were not checked), so a stored policy and a caught-up checkpoint are no evidence that
 // they work: Priority does not choose between overlapping pipes with the same
 // prefix (the native rebuild order decides which pipe's parameters, such as the
 // destination storage class, apply), and user mode with an ordinary user does

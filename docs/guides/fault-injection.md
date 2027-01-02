@@ -327,7 +327,7 @@ raises `MON_CLOCK_SKEW` for that follower; an offset of the leader reads as
 the opposite skew of every follower. The warning appears after the next
 timecheck round, every `mon_timecheck_interval` (300 seconds by default), so
 a test that waits for it sets a shorter interval at bootstrap with
-`WithConfigFile`. On 20.2.4, 19.2.5 and 21.2.0, with
+`WithConfigFile`. On the supported releases, with
 `mon_timecheck_interval = 30` and `mon_timecheck_skew_interval = 10`, an
 offset of two seconds either way of a follower or of the leader raised the
 warning within 25 seconds of `ApplyClockOffset` returning and cleared it
@@ -454,9 +454,8 @@ the kernel's netem (and every requested netem option) in a separate helper
 without a network. Missing support wraps `fault.ErrNetemImageUnsupported`
 (`ceph.ErrImageCapability`), `fault.ErrNetemPermissionDenied` or
 `fault.ErrNetemKernelUnsupported` (`ceph.ErrEnvironmentUnavailable`); there is
-no fallback. The full table is in the
-`fault` reference, and the
-classification in [Classified errors](errors.md#image-capabilities-and-optional-extensions).
+no fallback. The cases and their categories are in
+[Classified errors](errors.md#image-capabilities-and-optional-extensions).
 [Rootful and rootless Podman](remote-docker-and-podman.md#network-fault-injection) lack the bridge sandbox identity required for network faults.
 Other rootless engines and Docker Desktop's Enhanced Container Isolation may
 refuse `NET_ADMIN` or the namespace join.
@@ -603,7 +602,6 @@ message type: msgr2 frames are not at a fixed offset of a packet, and in secure
 mode they are encrypted. To drop or delay messages by peer kind inside a
 daemon, use `ms_blackhole_*` or `ms_inject_delay_*` (see
 [Dropping or delaying messages](#dropping-or-delaying-messages)).
-`TestNetworkDirectionAndPhase` shows both selectors against two OSDs.
 
 ### Bandwidth limits
 
@@ -938,7 +936,7 @@ the OSD logs `.handle_message blackhole osd_op(` at `debug_ms` 10; a lowered
 `osd_copyfrom_max_chunk` shows as `copy-get max <chunk>` operations in
 `dump_historic_ops` and a byte-identical copy; `osd_debug_inject_copyfrom_error`
 fails `rados cp`.
-The integration test in `osd_recovery_runtime_fault_composition_integration_test.go` verifies both sequences and checks that restoration leaves a restarted OSD alone.
+If the OSD restarts before the restoration, leave its options alone: the new process started with its own settings.
 
 Use `mds.AdminSocket(ctx, "status")` on the owned MDS. Pin its incarnation
 with the returned `id` (GID), which changes when the daemon respawns.
@@ -1072,7 +1070,7 @@ tests observed three different stops:
 
 An OSD that aborted this way often cannot start again in place: BlueFS cannot
 get space at mount, and the daemon aborts, either in `BlueRocksEnv` or in
-BlueFS itself with `bluefs enospc`. Both were observed on Tentacle 20.2.4.
+BlueFS itself with `bluefs enospc`. Both were observed on Tentacle 20.2.4; later patches were not checked.
 The outcome depends on the free space that the first abort left, and a store
 with enough of it mounts and serves its data. Do not use a failed restart as
 the proof of exhaustion. Lengthening the block file does not add space in
@@ -1141,9 +1139,17 @@ identified filler after the writer gives up its lock. A failed status query
 leaves the outcome unknown. Verify daemon identity as well as acknowledged
 data after recovery. Cluster teardown removes the filesystems only after
 confirming that their users are gone.
-See FilesystemFill
-and FilesystemExhaustion
-for the request and cleanup contracts.
+
+The request and the cleanup follow these rules:
+
+- `ceph.FilesystemFill` sets `MaxBytes` and `Timeout`. Both must be positive.
+  Reaching either one means that the filesystem did not get full.
+- A handle owns one filler file on one daemon's filesystem. It comes back with
+  the error of any attempt that was sent, also when the reply was lost.
+- `Release` is explicit. It waits until the writer has closed the file, then
+  removes only that file. Call it again after any error.
+- Terminating the cluster discards the filler with the filesystem.
+- Do not change the filler, its keeper or the volume outside the handle.
 
 ## Damaging a replica
 
@@ -1184,7 +1190,7 @@ If the drain times out because the remaining OSDs cannot hold the data, add
 capacity or adjust pool replication and retry `Remove`. Once a purge has been
 issued, finish cleanup before calling `AddOSD`.
 
-`OSDContainer.SetIn``(ctx, false)`
+`OSDContainer.SetIn(ctx, false)`
 marks an OSD out while it keeps running. During that time wait with
 `WaitForPGClean`; `WaitForClean` cannot pass while an owned OSD is out. For
 an abrupt loss, `Stop` the OSD instead.
@@ -1429,23 +1435,22 @@ that device. `Status` returns effective settings, device I/O counters and
 raw cgroup I/O pressure. Compare counters around a bounded workload and
 verify the SUT response and restoration. Asynchronous BlueStore AIO can be
 throttled without increasing `io.pressure`; pressure is not a complete
-oracle for it. The native scenario pairs a synchronous direct-I/O witness
-in the same cgroup/device with a real pending client write, then restores
-both and verifies the client's data.
+oracle for it. Pair a synchronous direct-I/O witness
+in the same cgroup and device with a real pending client write, then restore
+both and verify the client's data.
 
-Qualified configurations use Ceph 20.2.4 official essential/client role
-images, bridge networking and named-volume sparse BlueStore files:
+This was checked with bridge networking and OSD stores in named volumes, on these
+engines:
 
-- Linux amd64, Docker 29.9.1, kernel 6.8.0-117-generic, ext4 on LVM.
-- Debian 13 amd64 VM, Docker 26.1.5, kernel
-  6.12.118+deb13-cloud-amd64, ext4 on a virtio disk. Both `loop` and
-  `dm_mod` were absent and blocked from loading throughout the run.
-- Docker Desktop 4.101.0 on macOS arm64, Engine 29.10.1, LinuxKit
-  7.0.14-linuxkit, ext4 on the VM disk. The privileged helper has host PID
-  and cgroup access; restrictive ECI or authorization policies, other
-  Desktop versions/backends and Windows are unqualified.
+- Docker Engine on Linux amd64, with ext4 on LVM and on a virtio disk. The
+  `loop` and `dm_mod` modules are not needed.
+- Docker Desktop on macOS arm64, with ext4 on the VM disk. The privileged helper
+  has host PID and cgroup access.
 
-These runs establish settings, real I/O blocking, client recovery and
+Restrictive Enhanced Container Isolation or authorization policies, other Desktop
+versions or backends and Windows were not checked.
+
+The checks cover settings, real I/O blocking, client recovery and
 cleanup. They do not establish a throughput benchmark or a fixed time at
 which Ceph must report a slow operation. The Linux kernel
 [cgroup I/O interface](https://docs.kernel.org/admin-guide/cgroup-v2.html#io)

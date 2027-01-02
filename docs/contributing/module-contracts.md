@@ -32,7 +32,10 @@ that breaks them is not allowed.
   structs, each carried by exactly one grouped option function (`WithClusterConfig`,
   `WithConfig`, ...) whose `Customize` does nothing. Do not add one `WithX`
   function per Ceph setting, and do not give one setting two spellings.
-  Customizers that are not options reach the containers the package creates.
+  Raw testcontainers customizers reach only the containers that the Go doc of
+  each `Run` names. `ceph.Run` passes them to the first MON alone (see
+  [Run](configuration-composition.md#run)). `rbd/mirror`, `cephfs/mirror` and
+  `rgw/multisite` pass them to every daemon or gateway.
 - **`Run` returns the partially started value together with its error**, so the
   caller's `testcontainers.CleanupContainer` still terminates it. A module's
   `Container` embeds `testcontainers.Container` (a service package embeds
@@ -50,21 +53,10 @@ that breaks them is not allowed.
 
 ## API purpose
 
-This is a test tool for services that use Ceph, not a Ceph implementation or
-operations library. A public API either builds the fixture state a test needs,
-independently of the SUT and the test code, or lets the test check the
-resulting state afterwards.
+A public API must serve a test of a service that uses Ceph. The
+[fixture responsibilities](../concepts/api-purpose.md) define that boundary and the
+purpose tags. The rules for adding and tagging an API are below.
 
-- Every new or changed public function or method ends its doc comment with a
-  `//purpose:tag[,tag...]` directive (construction, condition, observation,
-  handoff, native, evidence, lifetime, in that order), names the tags in the
-  pull request, and passes the "belongs" test of at least one of them in
-  [API purpose and purpose tags](../guides/api-purpose.md).
-  `TestExportsDeclarePurposeTags` enforces the directive. Purpose tags are not
-  build tags and choose no tests.
-- Refuse service-operation APIs and conveniences that only repeat what the SUT,
-  the test or a native command already does. Performance measurement, tuning
-  and large-scale experiments are out of scope.
 - The fixture works through the CLIs in its containers. This module, its tests
   included, imports no Ceph or object-storage client library (go-ceph, an S3 or
   Swift SDK) and no cgo. A test that needs a real client to play the SUT goes
@@ -72,6 +64,91 @@ resulting state afterwards.
   [Client dependencies](../concepts/api-purpose.md#client-dependencies);
   `TestModuleRequiresNoClientLibrary` and
   `TestModuleImportsNoClientLibraryOrCgo` enforce it.
+
+### Adding or changing an API
+
+A new or changed public function or method states its purpose tags in its
+`//purpose:` directive and in the pull request. It must pass the "belongs" test
+of at least one of its tags. A proposal that passes none, such as a
+service-operation API or a convenience that only repeats what the SUT, the test
+or a `native` API already does, is refused. An existing API that passes none
+is deprecated and later removed under the
+[compatibility policy](releasing.md#deprecation-and-grace-period),
+unless one of the rules in [Judging borderline APIs](#judging-borderline-apis) applies; the reason then
+goes in that API's doc comment. A released API is never removed without that
+deprecation.
+
+### Judging borderline APIs
+
+These rules decide the cases that the [tag tests](../concepts/api-purpose.md#purpose-tags) alone leave open. The reason a
+particular API is kept belongs in that API's own doc comment, not here.
+
+- A method that only forwards to another public API, or a shortcut that works
+  for one configuration only, is refused; keep the one general form.
+- A check that only another package of this module needs is internal (a hook
+  under `internal/`), not public API.
+- An observation of internal state is acceptable when a test needs it to tell
+  apart two outcomes it must judge.
+- An operation that looks operational (backup and restore, schedules, period
+  pulls) belongs when it seeds a precondition, performs a condition step, or
+  reads back what the SUT wrote, and only with the restrictions a fixture
+  needs.
+- Two near-identical waits or reads may both exist only when their acceptance
+  conditions differ, and each one's doc comment states the difference.
+- A pure evaluation of a captured observation against a condition the test
+  states, with an explanation of each mismatch, goes in the `expect` package
+  of the Ceph service the observation belongs to: `ceph/expect` for
+  `ceph.OSDState`, `cephfs/expect` for `cephfs.FilesystemStatus` and `mirror.DirectoryAssignments`
+  as well as session, snapshot schedule and subtree observations,
+  `rbd/expect` for `mirror.ImageStatus`, `rgw/expect` for
+  `rgw.UserUsage`, `rgw.BucketStats`, `multisite.SyncStatus` and
+  `notification.QueueSnapshot`. A service has one `expect` package,
+  so its extensions (such as `rbd/mirror`) do not get their own; the
+  evaluation names say which extension they read (`MirrorImage`), and an
+  `expect` package exists only once the service has an evaluation. The
+  dependency runs from `<service>/expect` to the service and its extensions,
+  never back, and no central package imports every service. The observation type, its query,
+  its readiness wait and its Watch stay with the service. An evaluation has
+  one `Evaluate` that does no I/O, wait or retry and needs no `testing.T`. An
+  invalid expectation is `ErrInvalidRequest`, and a malformed observation is
+  an error, not a mismatch. A new evaluation needs a repeated condition in
+  real tests that it states exactly; polling, retries and assertion helpers
+  stay with the test.
+- [Packet capture](../guides/capture.md#checking-one-segment) observes one bridge endpoint independently of the Ceph service.
+  `capture` collects and settles the session and owns `capture.Report`.
+  `capture/expect` depends on `capture` and checks selected evidence from one report with `Segment.Evaluate` (`evidence`).
+  It neither reads the file nor interprets packets.
+  The caller controls the workload, accounts for gaps across restarts and judges the service.
+
+### Tagging an API
+
+Each exported function, and each exported method of an exported type, ends its
+doc comment with one directive:
+
+```go
+// AddOSD registers, formats and starts a new OSD ...
+//
+//purpose:construction,condition
+func (c *Container) AddOSD(ctx context.Context, opts ...OSDOptions) (*OSDContainer, error)
+```
+
+- Write `//purpose:` with no space after `//`, then the tags in lowercase,
+  separated by commas without spaces, in the order of the [table of tags](../concepts/api-purpose.md#purpose-tags)
+  (construction, condition, observation, handoff, native, evidence,
+  lifetime).
+- go doc and pkg.go.dev do not show directive lines, and gofmt keeps a
+  directive at the end of the doc comment, so the tag does not change the
+  rendered documentation.
+- Methods whose contract is an interface they implement carry no directive:
+  `String`, `GoString`, `Format`, `Error`, `Unwrap`, `Is`, `As`, and
+  `Customize`, which makes an option carrier a
+  `testcontainers.ContainerCustomizer`.
+
+`TestExportsDeclarePurposeTags` in `internal/apiinventory` enforces this: one
+directive per exported function or method in scope, as the last doc line, with
+known tags, each once, in that order, and no purpose directive anywhere else.
+Because the tag sits with its declaration, two changes to different APIs never
+edit the same line.
 
 ## Image references
 

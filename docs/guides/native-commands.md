@@ -17,11 +17,11 @@ or uses cgo.
 | A daemon's admin socket command | `AdminSocket`, `ceph tell`, or `ceph --admin-daemon` | Control container or daemon container |
 | A read-only snapshot for failure analysis | `diagnostics.Collect(ctx, cluster, config)` | Docker API and the control container |
 
-The API contracts are in [`ceph`](cluster.md),
-RunNativeCommand,
-ControlContainer and
-ClientContainer. This guide adds the
-details and traps that matter when you use them.
+`cluster.ControlContainer(ctx)` returns the container with the `ceph` CLI and the
+admin keyring, and `cluster.ClientContainer(ctx)` starts the client toolkit on its
+first call and returns it afterwards. This guide describes the details and traps
+that matter when you run commands in them; see [`ceph`](cluster.md) for the cluster
+itself.
 
 ## The ceph CLI
 
@@ -121,8 +121,7 @@ These commands do not give usable JSON:
 `RunNativeCommand` runs one command under the supervisor the module uses for
 its own native queries. Use it for oracle and probe commands whose run time
 and output must be bounded and whose process must not outlive a canceled
-call. The fields and error categories are listed in
-RunNativeCommand.
+call.
 
 ```go
 result, err := cluster.RunNativeCommand(ctx, client, ceph.NativeCommand{
@@ -139,6 +138,29 @@ if err != nil || result.ExitCode != 0 {
 	t.Fatalf("rados stat: exit %d, %v", result.ExitCode, err)
 }
 ```
+
+`NativeCommandResult` has these fields:
+
+| Field | Content |
+| --- | --- |
+| `Stdout`, `Stderr` | The output, up to `MaxStdout` and `MaxStderr` |
+| `ExitCode` | The exit code of the command |
+| `TimedOut` | The supervisor killed the command at its deadline |
+| `StdoutTruncated`, `StderrTruncated` | The stream exceeded its limit, and the result has its first bytes |
+| `InputWritten`, `InputDelivered`, `InputEOF` | How much of `NativeCommand.Input` was taken and passed on, and whether the input ended after all of it |
+
+An error is about running the command, not about its exit:
+
+- `ceph.ErrInvalidRequest`: the command is malformed, or the target is foreign,
+  stopped or paused.
+- `ceph.ErrImageCapability`: the target lacks `python3` or the program.
+- `ceph.ErrEnvironmentUnavailable`: Docker failed, or the program could not be
+  started for want of resources or because of a security policy.
+- `ceph.ErrNativeCommandIncomplete`: the command timed out or its output was
+  truncated. The result holds what there is.
+- `*ceph.NativeCommandUnstoppedError`: the command may still run. Call its `Stop`.
+
+[Native failures](errors.md#native-failures) has the full table.
 
 - The target is the control container, a MON, MGR, OSD, RGW or MDS container
   of this cluster, or a container of yours on the cluster's network (the host
@@ -287,8 +309,10 @@ does not lose the `*ceph.NativeCommandUnstoppedError`.
 - The target must be a container of the cluster's Docker engine, since the
   input uses the Docker attach API.
 
-`TestNativeCommandInput` and `TestNativeCommandInputCancellation` show the
-full pattern.
+In short: start `RunNativeCommand` in a goroutine, write one record at a time to
+the input, read the worker's receipt of each record through its own channel, such
+as a file or an object, close the input, and then check `Complete()`, `InputEOF`
+and the receipts.
 
 ### Oracle recipe: stat2, read and ceph-dencoder
 
@@ -349,10 +373,9 @@ The Python binding produces self-managed snapshot write contexts:
 IDs and uses the newest as sequence, so it cannot send a malformed context)
 and `remove_self_managed_snap`. Run the writer and an independent reader as
 two librados clients in one bounded command, on a pool created with
-`CreatePool`. `TestRADOSSelfManagedSnapshots` in `internal/integration` is the
-complete example.
+`CreatePool`.
 
-Ceph 20.2.4 and 19.2.5 handle the contexts alike:
+The supported releases handle the contexts alike:
 
 | Write context | Native result |
 | --- | --- |
@@ -407,15 +430,14 @@ The guarded retry fails with `ERANGE` (34) when the object changed since that
 read and with `EOVERFLOW` (75) when the version is newer than the object's.
 Object versions come from the PG log, so versions of objects in one PG
 interleave, and a refused write also consumes a version.
-`TestRADOSMutationOutcomes` in `internal/integration` shows each case.
 
 ### Oracle recipe: erasure-coded pools
 
 Which writes an erasure-coded pool accepts depends on
 `ceph.ErasureCodeConfig.AllowOverwrites`. In the Python binding,
 `ioctx.alignment()` returns the required alignment without overwrites and
-`None` with them. On k=2, m=1 pools from `CreatePool`, Ceph 20.2.4 and 19.2.5
-return:
+`None` with them. On k=2, m=1 pools from `CreatePool`, the supported
+releases return:
 
 | Operation | Without overwrites | With overwrites |
 | --- | --- | --- |
@@ -429,16 +451,15 @@ return:
 Assert the refusals instead of skipping them. A pool with `MinSize` equal to K
 stays active (`active+undersized+degraded`, `2147483647` in the missing
 `Acting` slot) and serves reads while one shard's OSD is stopped. Hold `noout`
-with `override.SetOSDFlag` meanwhile. `TestRADOSErasureCodedOutcomes` in
-`internal/integration` runs these cases.
+with `override.SetOSDFlag` meanwhile.
 
 ## Changing configuration
 
 | Need | Use |
 | --- | --- |
 | Inspect stored central configuration | `Observer.Configuration(ctx)` |
-| Change a stored central entry for a test and restore it | override.SetConfig |
-| Options that must exist at bootstrap | WithConfigFile |
+| Change a stored central entry for a test and restore it | `override.SetConfig` |
+| Options that must exist at bootstrap | `ceph.WithConfigFile` |
 | A daemon's effective value | `cluster.Ceph(ctx, "config", "show", "osd.0", name)` |
 
 - `override.SetConfig` writes a central entry with a `Section` and optional
@@ -466,10 +487,8 @@ with `override.SetOSDFlag` meanwhile. `TestRADOSErasureCodedOutcomes` in
 
 `WithClient` attaches your container to the cluster network with `ceph.conf`
 and the admin keyring. `ClientConfig.WithIdentity` copies only a restricted
-identity's keyring, at `client.KeyringPath()`. See
-WithClient,
-ClientConfig.WithIdentity and
-CreateClient.
+identity's keyring, at `client.KeyringPath()`. `cluster.CreateClient` creates that identity with the
+capabilities you give it.
 
 ```go
 reader, err := cluster.CreateClient(ctx, "reader", ceph.ClientCaps{
@@ -497,7 +516,7 @@ _, err = exec(ctx, restricted, "rados", "--id", reader.User(), "-p", "volumes", 
 - The client must select its identity: `reader.User()` (`reader`) for
   `--id`, librados and go-ceph; `reader.Name()` is `client.reader`.
 - Established sessions may keep their tickets after
-  `ClientConfig.UpdateCaps` or `Delete`, so check permission changes with a
+  `ClientConfig.UpdateCaps` or `ClientConfig.Remove`, so check permission changes with a
   fresh connection.
 - With split role images the essential image is not a client image; use `facts.Images.Client` from the checked lookup above
   or an image with your own client libraries. Neither option installs software.
@@ -517,7 +536,7 @@ work happened. Take one sample before the operation and one after it.
 Check the client result independently. Background work and other clients
 can contribute to a daemon-wide increase.
 
-On Squid 19.2.7, Tentacle 20.2.5 and Umbrella 21.2.0 the native commands
+On Reef and later the native commands
 are `counter schema` and `counter dump`. They include labeled instances
 that `perf dump` omits. The methods select one group locally and match
 schema and dump by the entire label set. A group can appear only after
@@ -542,32 +561,32 @@ On Quincy, `cephfs-mirror` keeps no mirror counters, in `perf dump` either.
 
 | Handle | Access path | Example group and interpretation |
 | --- | --- | --- |
-| MonitorContainer, ManagerContainer, OSDContainer | Counters via the shared admin socket | `cct.total_workers` is a worker count gauge |
-| Filesystem | MDSCounters via tell to the active GID | `mds_server.req_readdir_latency` counts directory reads and sums seconds |
-| Gateway | Counters via the gateway's private socket | `rgw.req` counts requests at that gateway |
-| CephFS mirror Daemon | Counters via the daemon socket | `cephfs_mirror_peers` has one row per peer binding. PeerCounters checks the session and UUID |
-| RBD mirror Daemon | Counters via the receiver socket | `rbd_mirror_journal_image` or `rbd_mirror_snapshot_image` belongs to an assigned replayer. ImageCounters checks that assignment |
+| `MonitorContainer`, `ManagerContainer`, `OSDContainer` | `Counters` via the shared admin socket | `cct.total_workers` is a worker count gauge |
+| `Filesystem` | `MDSCounters` via tell to the active GID | `mds_server.req_readdir_latency` counts directory reads and sums seconds |
+| `Gateway` | `Counters` via the gateway's private socket | `rgw.req` counts requests at that gateway |
+| CephFS mirror `Daemon` | `Counters` via the daemon socket | `cephfs_mirror_peers` has one row per peer binding. `PeerCounters` checks the session and UUID |
+| RBD mirror `Daemon` | `Counters` via the receiver socket | `rbd_mirror_journal_image` or `rbd_mirror_snapshot_image` belongs to an assigned replayer. `ImageCounters` checks that assignment |
 
 For example, after checking the error from `fs.MDSCounters(ctx, 0, "mds_server")`
 and verifying a single unlabeled row, read
 `sample.Rows[0].Values["req_readdir_latency"].Average`. Check that the
-average exists. Its Count is the native avgcount and Sum retains the
+average exists. Its `Count` is the native `avgcount` and `Sum` retains the
 native decimal number. An observed zero count has no meaningful mean.
-Read the field's Schema for native type, units and description. A nil
+Read the field's `Schema` for native type, units and description. A nil
 metadata pointer means unreported. Native units of "none" can still
 describe a time in seconds or a number of events.
 
-A missing map key is an absent field. Use errors.Is with ErrCounterMissing
-for an absent group, ErrCounterMalformed for invalid data and
-ErrSampleChanged for a detected change during sampling.
+A missing map key is an absent field. Use `errors.Is` with `ceph.ErrCounterMissing`
+for an absent group, `ceph.ErrCounterMalformed` for invalid data and
+`ceph.ErrSampleChanged` for a detected change during sampling.
 A daemon that restarts or stops during the read is such a change.
-A daemon that is not running when the read starts is refused with ErrInvalidRequest and does not match ErrSampleChanged.
-OSDContainer.EffectiveConfig and rgw.Gateway.EffectiveConfig report both cases
+A daemon that is not running when the read starts is refused with `ceph.ErrInvalidRequest` and does not match `ceph.ErrSampleChanged`.
+`OSDContainer.EffectiveConfig` and `rgw.Gateway.EffectiveConfig` report both cases
 with the same errors. Command failures
 propagate as errors. Reads have a 30-second collection budget and respect
 shorter caller deadlines. Each command samples independently.
 
-Compare the daemon, ContainerID, StartedAt, group and labels. For MDS,
+Compare the daemon, `ContainerID`, `StartedAt`, group and labels. For MDS,
 also compare filesystem ID, rank and GID. Start over after a replacement,
 reassignment, reset or decrease in a cumulative value. Native counters
 can reset while the process survives. A reset followed by enough work,
@@ -575,13 +594,13 @@ or a change and return between reads, can go undetected.
 
 ### OSD histograms
 
-On the same releases, `osd.Histograms(ctx, "osd")` pairs
+`osd.Histograms(ctx, "osd")` pairs
 `perf histogram schema` with `perf histogram dump`. Each field's
-Histogram.Values[i][j] counts observations in bucket i of Axes[0] and
-bucket j of Axes[1]. Keep axis order, minimum, quantum, scale and bucket
+`Histogram.Values[i][j]` counts observations in bucket i of `Axes[0]` and
+bucket j of `Axes[1]`. Keep axis order, minimum, quantum, scale and bucket
 count together. Check the axis names for units. The counts are cumulative
 and do not give exact percentiles. A group without distributions returns
-ErrCounterUnsupported. Ordinary MON and MGR worker gauges do not provide
+`ceph.ErrCounterUnsupported`. Ordinary MON and MGR worker gauges do not provide
 these distributions.
 
 ## Daemon admin sockets
@@ -654,7 +673,7 @@ Prefer the typed observers when they cover your case:
 No admin socket command prints a daemon's own key or its rotating service
 secrets.
 
-- **The daemon's key.** After RotateKey of
+- **The daemon's key.** After `RotateKey` of
   `OSDContainer` or `ManagerContainer`, `auth get-key` on the MONs returns the
   new key, and a restart of the daemon proves it authenticates with its
   keyring files.
@@ -669,7 +688,7 @@ _, err := osd.AdminSocket(ctx, "config", "set", "debug_auth", "10/10")
 logs, err := osd.Logs(ctx)
 ```
 
-| Event | Tentacle 20.2.4 | Squid 19.2.5 |
+| Event | Squid from 19.2.6, Tentacle from 20.2.4, Umbrella | Earlier Squid and Tentacle patches |
 | --- | --- | --- |
 | Secrets held, one line each | `RKR(...).dump_rotating  id 3 <secret> expires <time>` | `auth:  id 3 <secret> expires <time>` after `auth: dump_rotating:` |
 | A client ticket accepted | `cephx: cephx_verify_authorizer: decoded service osd secret_id=3`, then `global_id=<client>` | `cephx: verify_authorizer decrypted service osd secret_id=3` |
@@ -681,13 +700,14 @@ logs, err := osd.Logs(ctx)
 - The log contains the secrets. Use it only on disposable clusters and set
   `debug_auth` back to `1/5` afterwards.
 - On Tentacle 20.2.4, a MON at `debug_auth` 10 also logs the session key and
-  service secret of every ticket it builds. Do not raise a MON's `debug_auth`
+  service secret of every ticket it builds; later patches were not checked. Do not raise a MON's `debug_auth`
   in a run whose logs you keep or upload.
-- On Tentacle, `ceph auth dump-keys --format json` lists the same secret IDs
-  and expirations under `rotating_secrets`. Squid has no such command.
+- On Squid from 19.2.6, Tentacle from 20.2.4 and Umbrella, `ceph auth dump-keys --format json`
+  lists the same secret IDs and expirations under `rotating_secrets`. Earlier
+  patches have no such command.
 
 To keep the first rejected authentication without any key, see the
-[authentication first-failure bundle](messenger-client-fixtures.md#authentication-first-failure-bundle).
+[first-failure recipe](messenger-client-fixtures.md#recipes-outside-this-module).
 
 ## RBD mirror setup clients
 
@@ -786,7 +806,7 @@ _, err = cluster.Ceph(ctx, "mds", "fail", strconv.FormatUint(gid, 10)) // GID fr
   Retry that creation on `EAGAIN` while Ceph is still purging.
   Typed handles do not adopt the recreated subvolume.
 - Custom metadata requires native commands.
-  On Ceph 20.2.4 a `snapshot-retained` subvolume has no live path and refuses custom metadata calls.
+  A `snapshot-retained` subvolume has no live path and refuses custom metadata calls.
   Snapshots and clones do not copy a subvolume's custom metadata, and Ceph lower-cases metadata keys.
 
 Raw commands on resources that typed handles own are outside the handles'
@@ -820,12 +840,16 @@ stats, err := gateways[0].Admin(ctx, "bucket", "stats", "--bucket", "photos")
   `ceph.ErrImageCapability` when the command is requested.
 - The call is bounded by `ctx` alone, not by the cluster's startup timeout.
   Give a slow maintenance command, such as `user stats --sync-stats` or
-  `reshard process`, a deadline that fits it. When the deadline is near, the
-  gateway's supervisor stops `radosgw-admin` and Admin reports that it was
-  stopped; the command is never repeated.
+  `reshard process`, a deadline that fits it. The gateway's supervisor stops
+  `radosgw-admin` 15 seconds before the deadline, or at half the remaining time
+  of a short one, and Admin reports that it was stopped. A `ctx` that ends first
+  stops the command too: Admin takes up to about 10 seconds of its own for that
+  and then returns the error of `ctx`. The command is never repeated, and the
+  outcome of a stopped change is unknown.
 - A command that hangs uses its whole deadline, so give each command a
-  context with its own bound instead of the test's. The supervisor stops the
-  command with SIGABRT, and the error then says where it waited: `radosgw-admin
+  context with its own bound instead of the test's. At its own limit the
+  supervisor stops the command with SIGABRT, and with SIGKILL 2 seconds later,
+  and the error then says where it waited: `radosgw-admin
   still ran after 105s and was stopped; when it was stopped, thread
   radosgw-admin was in ...`, followed by the first frames of that thread
   (function names of the binary, without arguments or addresses).
@@ -853,6 +877,10 @@ stats, err := gateways[0].Admin(ctx, "bucket", "stats", "--bucket", "photos")
   stay in the command's memory, and a command that ends normally writes none
   of them. An argument of yours for one of these options comes later and
   wins.
+- When `radosgw-admin` crashes, the error names the signal, its thread and the
+  first frames, and ends with the last events of the RADOS client as above. It
+  says how many bytes of standard output the command wrote and whether they are
+  one complete JSON document, never what they say.
 
 Commands that RGW tests commonly need:
 
@@ -886,9 +914,13 @@ _, err = gateway.Admin(ctx, "role-policy", "put", "--role-name", role.Name(), "-
 - Server-side RGW options go to `override.SetConfig` with section
   `client.admin` before `rgw.Start`, or to `[client]`/`[client.admin]` of a
   `ceph.WithConfigFile` file; many take effect only when the gateway starts, so
-  restart it and resolve `S3Endpoint` again. The Beast frontend, a thread pool of
-  4, a 1-second exit timeout and, for multisite gateways, a 30-second sync lease
-  are on the daemon command line and cannot be changed through configuration.
+  restart it and resolve `S3Endpoint` again.
+- The Beast frontend, a thread pool of 4 and an 8-second exit timeout are on the
+  daemon command line and cannot be changed through configuration.
+  A gateway releases its watches during that time, so stop it with a longer
+  grace; the fixture's own restart uses 10 seconds.
+  Multisite gateways also have a sync lease, 30 seconds by default; see
+  [Sync lease period](rgw-multisite.md#sync-lease-period).
 - On Ceph 19 (Squid), `role get` for a missing role exits with status 2 like on
   Tentacle but also prints one ENOENT log line.
 
@@ -904,10 +936,10 @@ runs.
 
 ## Diagnostics
 
-diagnostics.Collect gathers a
+`diagnostics.Collect` gathers a
 bounded, read-only, JSON-serializable snapshot with a fixed set of Ceph
 queries, also from partially bootstrapped or terminated clusters, and
-diagnostics.CollectCrashMetadata adds the
+`diagnostics.CollectCrashMetadata` adds the
 daemons' crash reports.
 
 - Call it with a fresh context; a canceled test context cannot collect.

@@ -11,8 +11,7 @@ import (
 )
 
 // TestPackageDoesNotImportItsFeaturePackages keeps the dependency one way:
-// packages rgw/account, rgw/placement, rgw/notification and rgw/multisite import rgw, never the
-// reverse. The check covers production and test sources of this package.
+// the subpackages that rgw/README.md lists import rgw, never the reverse. The check covers production and test sources of this package.
 func TestPackageDoesNotImportItsFeaturePackages(t *testing.T) {
 	paths, err := filepath.Glob("*.go")
 	if err != nil || len(paths) == 0 {
@@ -32,7 +31,7 @@ func TestPackageDoesNotImportItsFeaturePackages(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, feature := range []string{"/rgw/account", "/rgw/placement", "/rgw/notification", "/rgw/multisite"} {
+			for _, feature := range []string{"/rgw/account", "/rgw/placement", "/rgw/notification", "/rgw/multisite", "/rgw/expect"} {
 				if strings.HasSuffix(imported, feature) {
 					t.Errorf("%s imports %s; rgw must not import its feature package", path, imported)
 				}

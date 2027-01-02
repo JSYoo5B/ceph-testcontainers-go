@@ -5,7 +5,7 @@ package-scoped API catalogues and the naming convention for public API.
 
 ## Catalogues
 
-The `declarations.json` file of each public package in internal/apiinventory/catalogues/ (`internal/apiinventory/catalogues`)
+The `declarations.json` file of each public package in `internal/apiinventory/catalogues`
 is a source-derived catalogue of package-level exports and declared methods on exported receiver
 types in the public packages. Every row names
 the current identifier, kind, proposed identifier and decision. Functions and
@@ -80,7 +80,7 @@ catalogue directory without a package fails as well.
 ## Purpose before naming
 
 Naming applies to an API that belongs in the library at all. First give it its
-purpose tags from [API purpose and purpose tags](../guides/api-purpose.md),
+purpose tags from [API purpose](module-contracts.md#api-purpose),
 write them in its `//purpose:` directive, and check that it passes the
 "belongs" test of at least one of them; an API that passes none, such as a
 service-operation or convenience-only API, is refused before its name is
@@ -179,11 +179,16 @@ that `ReplayReady` be false. A false `Receivers.Ready`,
 `ImageClients.Unwatched` adds no requirement. A false
 `MirrorSnapshot.Complete` requires a copy that is reported incomplete.
 
+## Watch functions
+
+A new watch function takes its configuration directly after the receiver or
+parent, as `WatchImageClients` and `WatchTopicQueue` do.
+
 ## Expectation mismatches
 
-The `expect` packages (`ceph/expect`, `rbd/expect`, `cephfs/expect`,
-`rgw/expect`) do not share one mismatch shape yet. A new expectation follows
-this one:
+The `expect` packages (`capture/expect`, `ceph/expect`, `cephfs/expect`,
+`rbd/expect`, `rgw/expect`) do not share one mismatch shape yet. A new
+expectation follows this one:
 
 - The mismatch type carries a `Reason`, a field that names the target (an ID,
   a code, a daemon) and `Want, Observed string`, the texts that differ. It
@@ -196,9 +201,19 @@ this one:
 - The evaluation's `String` writes its mismatch list with
   `internal/expectfmt`, so every evaluation bounds and joins the list the
   same way.
+- An observation of another cluster, filesystem, pool or user is reported as
+  that one mismatch, and the evaluation ends there. The remaining fields
+  describe another object, so their differences mean nothing and would fill the
+  bounded list.
 
 Keep these released exceptions in v1. Do not copy them into new APIs.
 
+- In `capture/expect`, the types are named `Mismatch`, `Reason` and
+  `Evaluation`, without the name of the requirement. `Evaluation` holds no copy
+  of the observed report.
+- These evaluations go on after an identity mismatch: `Health`, `Monitors` and
+  `PGs` in `ceph/expect`, `MDSs` in `cephfs/expect` and `UserUsage` in
+  `rgw/expect`.
 - In `ceph/expect`, `ManagerMismatch`, `MonitorMismatch` and `OSDMismatch`
   have typed fields. Some `HealthMismatch` and `PGMismatch` reasons contain
   spaces. The requirement `HealthCheck` shares the observed type's name.

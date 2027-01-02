@@ -32,7 +32,7 @@ type ReplacementState struct {
 // DecodeReplacement strictly decodes one `fs dump` document and compares
 // it with want. It is a function of its arguments: it takes no lock, reads no
 // filesystem record, roster or container and starts no command, so it can run
-// with the topology lock held or not. It refuses up:oneshot-replay. The checks
+// with the topology lock held or not. The checks
 // run in one pass: each filesystem's membership, then the owned filesystem's
 // policy and rank, then the standbys.
 func DecodeReplacement(data []byte, want ReplacementExpectation) (*ReplacementState, error) {

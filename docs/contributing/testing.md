@@ -270,6 +270,20 @@ twelve.
 
 ### Tests that need a prepared host
 
+These patterns select the tests behind each host feature. `tests.py list '<pattern>'`
+shows what a pattern holds.
+
+| Host feature | Desktop profile | Tests |
+| --- | --- | --- |
+| The kernel RBD client | `kernel-clients` | `TestKRBD*` |
+| The kernel CephFS client | `kernel-clients` | `TestCephFSKernelMount*`, `TestKernelClient*` |
+| FUSE | `cephfs-fuse` | `TestCephFSFuseMount` |
+| The kernel CephFS client and FUSE | `kernel-clients` with `--kernel-feature fuse` | `TestCephFSMixedClientMDSTakeover` |
+| NBD | `rbd-nbd` | `TestDesktopRBDOverNBD` |
+| `loop` and device-mapper with `delay` | `block-fault-delay` | `TestBlockIO*`, `TestBlockDeviceFault` |
+| `loop` and device-mapper with `crypt` | `encrypted-osd` | `TestEncrypted*` |
+| netem | `network-faults` | `TestNetwork*`, `TestRegional*`, `TestDualStackFamilyCut` |
+
 #### CephFS mount prerequisites
 
 `TestCephFSFuseMount` needs `/dev/fuse`,
@@ -290,11 +304,18 @@ filesystems before a job that holds a manual test, so
 `TestBlockIO*` in `internal/integration` qualifies
 `fault/blockio` through its public API. It runs `blockio.HelperImage`, pulled
 by tag like any other test image; `CEPH_TEST_BLOCKIO_HELPER_IMAGE` selects
-another contract-1 helper instead. The engine host must already have loop
+another contract-1 helper instead. For separate role images, set both
+`CEPH_TEST_ESSENTIAL_IMAGE` and `CEPH_TEST_CLIENT_IMAGE`, as `tests.py run`
+does; otherwise `CEPH_TEST_IMAGE` selects the aggregate image.
+
+The engine host must already have loop
 devices and device-mapper with the `linear` and `error` targets. A missing
 `delay` target is recorded as not eligible, and fails the test when
-`CEPH_TEST_BLOCKIO_REQUIRE_DELAY=1`, as CI sets it. See the
-[Block I/O faults](../guides/fault-blockio.md).
+`CEPH_TEST_BLOCKIO_REQUIRE_DELAY=1`.
+
+`/ci run 'TestBlockIO*'` runs them on a pull request. The CI runner loads
+`loop` and `dm_delay` and sets `CEPH_TEST_BLOCKIO_REQUIRE_DELAY=1`. See
+[OSD block I/O faults](../guides/fault-blockio.md) for the fixture.
 
 #### Encrypted OSD store
 
@@ -437,9 +458,13 @@ is the authority): `essential` (MON, MGR, OSD, `ceph` CLI),
 control container runs the `ceph` CLI from the essential image; `rados` and
 `rbd` run in the client toolkit and `radosgw-admin` in the rgw role.
 
-- The image has no `tc`, `ip`, `iptables`, `nft` or external `timeout`.
+- The image has no `tc`, `ip`, `iptables` or `nft`.
   Inject network faults with Ceph messenger options or Docker network
   operations (see [Fault injection](../guides/fault-injection.md)).
+- Every role image (`essential`, `client`, `cephfs`, `rbd-aux`, `rgw` and
+  `mgr-modules`) has `timeout`, because its base includes coreutils. The role
+  contract does not promise it. Tests may use it; code outside the tests uses
+  the supervised commands.
 - Server images need no compilers, headers, go-ceph, kernel mount tools or
   Vault. Those go in client or service containers that the test starts.
 - The module supplies FSID, keys, configuration, daemon IDs and entrypoints at
@@ -667,12 +692,47 @@ Reproducing an upstream defect or characterizing native Ceph behavior is out of 
 If a passing test only tells you how Ceph behaved or whether a defect is present, it provides no coverage of the fixture API it called.
 Add a test here that checks the API's own contract.
 
+### Held session of Tentacle 20.2.5
+
+`TestTentacleHeldSessionRecovery` is a manual test of one patch. Run it with
+`python3 .github/scripts/tests.py run TestTentacleHeldSessionRecovery --release 20.2.5`
+or `/ci run TestTentacleHeldSessionRecovery on 20.2.5`. On any other release it
+skips before it starts a cluster.
+
+It stops all MONs for 15 s, uses 48 s MON and service tickets
+and keeps one librados handle idle for 98 s before and after the outage.
+The longer lifetime leaves time to reconnect. The held client limits
+`mon_client_hunt_interval_max_multiple` to 3.375 so that a pending hunt
+timer delays the next check by at most 10.125 s at the 3 s base interval.
+
+Prefix the local command with `CEPH_TEST_TENTACLE_RECOVERY=short-tickets` to
+diagnose the timing. That keeps the 15 s outage, and uses
+12 s tickets, 26 s idle intervals and native hunt defaults. A refusal on
+reconnect or a delayed refresh can strand the held session even when
+fresh commands work. Both modes fail on a lost or replaced session.
+
+### Timing measurements
+
+`TestCephFSPinTimingQualification`, `TestRGWIncrementalPollTimingQualification`,
+`TestRBDJournalPollingTiming` and `TestCephFSCloneTimingQualification` measure the
+waits behind the [timing profiles](../guides/daemon-timing.md) and the clone delay.
+They keep the image, topology, data, concurrency and polling fixed, compare the
+baseline with the profile, and report times, effective daemon settings, results and
+cleanup. `TestRGWStartupPollTimingProfile`,
+`TestRGWTopologyStartupTimingEffectiveValues` and `TestRBDJournalTimingProfile`
+check the public profiles. On a patch that a profile refuses, they skip as not
+applicable. `tests.py list 'Test*Timing*'` shows all of them.
+
+Run them on Linux by name. They only count when the log shows that the test ran on
+the patch in question. A faster success poll, a weaker assertion or a shorter fault
+window is not a shorter wait of the daemon.
+
 ### Messenger coverage manifest
 
 `messenger_coverage.json`
 maps the environment requirements of a Messenger client to the tests that
 prove them; the
-[Messenger client fixtures guide](../guides/messenger-client-fixtures.md#coverage-manifest)
+[Messenger evidence page](messenger-evidence.md#coverage-manifest)
 describes its rows and statuses.
 
 `TestMessengerCoverageManifest` checks the manifest without Docker: every

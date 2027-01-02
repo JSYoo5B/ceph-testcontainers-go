@@ -10,8 +10,7 @@ principals restricted to one subvolume and directory pins in
 [`cephfs/quiesce`](cephfs-quiesce.md), client sessions and their limits in
 [`cephfs/session`](cephfs-session.md), snapshot schedules in
 [`cephfs/snapschedule`](cephfs-snapschedule.md). File I/O belongs to the client under
-test; the package never mounts CephFS on the test host. See
-[API purpose and purpose tags](api-purpose.md).
+test; the package never mounts CephFS on the test host.
 
 ## Order of use
 
@@ -71,15 +70,12 @@ if err != nil {
   mirroring between two clusters is in [`cephfs/mirror`](cephfs-mirror.md).
 - Images by role: the `Run` image runs the MON, MGR and control CLI and needs
   the MGR `volumes` and `mirroring` modules; the client image (the `Run` image
-  only for an aggregate) needs the Python `cephfs` binding, because pin reads,
-  clone identity checks and scheduled snapshot listings run libcephfs in the
-  client container; MDSs use
+  only for an aggregate) needs the Python `cephfs` binding for the
+  [operations that open a CephFS session](#operations-that-open-a-cephfs-session); MDSs use
   `ceph.ImageOptions.WithCephFSImage` or the `Run` image, and
   [one MDS can use another](releases-and-images.md#one-daemon-from-another-image); mirror daemons take
   their own image. The example's image contains every role.
   Keep every role on the same release.
-  On Squid 19.2.0 to 19.2.3 the
-  [snapshot path reader](cephfs-subvolume.md) needs a libcephfs session.
   See
   [Releases and images](releases-and-images.md).
 - Handles are owned by the cluster and bound to the native resource they
@@ -89,7 +85,7 @@ if err != nil {
 - Clients: no kernel or FUSE mount. Clients are userspace libraries in Linux
   containers, or the test process with host networking on a Linux Docker host.
   A kernel mount is the opt-in [`cephfs/kernelmount`](cephfs-kernelmount.md).
-  The fixture's own libcephfs probes appear briefly in `session.List`.
+  The fixture's own [libcephfs operations](#operations-that-open-a-cephfs-session) appear briefly in `session.List`.
 - Encrypted (fscrypt) directories: the SUT sets the policy and holds the key;
   the fixture adds no encryption API. CephX key support depends on the client kernel.
   For kernels without `aes256k` support, select `ceph.WithAuthConfig(ceph.AuthConfig{KeyType: ceph.CipherAES})` when the image defaults to `aes256k`.
@@ -109,6 +105,24 @@ if err != nil {
   Allow up to 30 s more for session close, plus execution overhead.
   Shorten what a test waits for with `session.OverrideTimeouts` and client
   options.
+
+## Operations that open a CephFS session
+
+Some fixture operations read or change state that Ceph's commands do not
+report. They run a short libcephfs program in the client container. The client
+image then needs the Python `cephfs` binding, and the program opens a new client
+session: it appears in `session.List`, and it fails while
+`session.OverrideRefusal` refuses new sessions.
+
+| Operation | What it reads or changes |
+| --- | --- |
+| `Filesystem.SubtreeAuthority` | The inode of the directory |
+| `PinPolicy`, `OverridePin` and its `Restore` of a subvolume or group | The inode and the pin attributes |
+| `Subvolume.OverrideFileQuota` and its `Restore` | The `max_files` quota |
+| `Clone.Status`, `Clone.Wait` and the other operations of a clone | The UUID, inode and birth time of the clone |
+| `Subvolume.RemoveRetainingSnapshots` | The snapshot IDs |
+| `Subvolume.CreateSnapshot` and `SnapshotInfo`, on a release without `fs subvolume snapshot getpath`, such as Squid 19.2.0 to 19.2.3 | The path in the snapshot directory |
+| `Lease.Snapshots` and `Lease.SnapshotListing` of `cephfs/snapschedule` | The names and inodes in `.snap` |
 
 ## Watching MDS ranks
 
@@ -308,14 +322,7 @@ wait for each daemon's effective configuration to return to its previous value.
 Restoration preserves the original database entry or its absence; it does not
 rewrite higher-precedence local or runtime settings.
 
-See the compiled `ExampleFilesystem_OverrideTiming`. The opt-in native
-`TestCephFSPinTimingQualification` compares baseline/profile runs in a balanced ABBA order
-with the same image, topology, polling and file data. Each handoff verifies actual
-MDS subtree authority, fresh libcephfs I/O and pin restoration; it reports both
-handoff time and scenario time including timing application and restoration.
-It is a [manual test](../contributing/testing.md#manual-tests); name it with `-run` on a Linux Docker host.
-
-The consuming path is [MDS tick scheduling](https://github.com/ceph/ceph/blob/v20.2.4/src/mds/MDSDaemon.cc)
+The option controls this wait because pins are applied in [MDS tick scheduling](https://github.com/ceph/ceph/blob/v20.2.4/src/mds/MDSDaemon.cc)
 through [MDBalancer pin processing](https://github.com/ceph/ceph/blob/v20.2.4/src/mds/MDBalancer.cc),
 which runs before the separate balancer interval check. Changing
 `mds_bal_interval` does not select this wait. Numeric options can be updated at

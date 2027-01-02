@@ -50,7 +50,7 @@ func (change *ConfigHandle) waitMGRDelivery(ctx context.Context, c *ceph.Contain
 		handle, err := configApplication(c, marker).applyLocked(ctx, c)
 		change.state.mgrDelivery = handle
 		if err != nil {
-			return err
+			return fmt.Errorf("set %s in section %s to confirm delivery: %w", marker.Name, marker.Section, err)
 		}
 		if applied, err := strconv.ParseFloat(handle.state.applied, 64); err != nil || applied != value {
 			return fmt.Errorf("mgr.%s configuration delivery marker changed during publication", name)

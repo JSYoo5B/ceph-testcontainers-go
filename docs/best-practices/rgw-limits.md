@@ -112,7 +112,7 @@ The CLI rejects `--show-summary=false` with exit 22.
 
 In the [Ceph 20.2.5 native comparison](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/1345#issuecomment-7694350930),
 both readers returned the same entries. Two GETs that returned HTTP 404
-appeared under bucket `-` with `successful_ops=0`. Keep those failures
+appeared under bucket `-` with `successful_ops=0`. Later patches were not checked. Keep those failures
 unattributed. An empty result can mean unavailable history or a pending
 flush. Verify that a known successful control request appears in the expected
 window before interpreting a zero.
@@ -121,7 +121,7 @@ The usage log is dated request accounting. Storage counters (objects and
 bytes a user or account holds) come from `User.Usage` instead; see
 [Accounts and root users](rgw-identity.md#accounts-and-root-users) for evaluating them with
 `rgw/expect`. On Squid 19.2.5 and Tentacle 20.2.4 a browser form upload is
-counted with `bytes_received` 0.
+counted with `bytes_received` 0; later patches were not checked.
 
 See the Ceph [Admin Ops API](https://docs.ceph.com/en/tentacle/radosgw/adminops/).
 

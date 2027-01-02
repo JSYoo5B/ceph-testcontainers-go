@@ -6,4 +6,4 @@ Evaluate captured cluster observations against explicit expectations. A mismatch
 
 ## Related packages
 
-[`ceph`](../README.md) · [`cephfs/expect`](../../cephfs/expect/README.md) · [`rbd/expect`](../../rbd/expect/README.md) · [`rgw/expect`](../../rgw/expect/README.md)
+[`ceph`](../README.md) · [`capture/expect`](../../capture/expect/README.md) · [`cephfs/expect`](../../cephfs/expect/README.md) · [`rbd/expect`](../../rbd/expect/README.md) · [`rgw/expect`](../../rgw/expect/README.md)

@@ -6,7 +6,7 @@ can check afterwards what went over the wire. The package starts an opt-in
 `tcpdump` helper in the target's network namespace, retrieves one classic pcap
 file and checks its structure. It never decodes or judges the packets;
 interpreting Messenger traffic is the test's job. See
-[API purpose and purpose tags](api-purpose.md) for where this
+[fixture responsibilities](../concepts/api-purpose.md) for where this
 fits.
 
 ## Order of use
@@ -131,7 +131,6 @@ the captured peer is a sequence of sessions that the caller composes, one per
 target generation.
 Give each `Start` a distinct output path and send recognizable traffic in each generation.
 Check each segment's retrieval, file validity and completeness, then look for that generation's traffic in the file.
-The host-client case in `network_traffic_capture_restart_integration_test.go` checks these boundaries with the client in the engine host's network namespace.
 
 - Keep the first session running through the restart. It ends with its
   generation, usually as `EndFailed` once tcpdump reports that the interface
@@ -143,7 +142,7 @@ The host-client case in `network_traffic_capture_restart_integration_test.go` ch
   returns is captured. When the handshake after the restart matters, keep it
   from happening earlier: let the target's entrypoint wait at a gate that every
   start re-arms and open it after `Start` returns, or hold the client until then.
-  The integration test creates its gate FIFOs in a tmpfs that starts empty on every restart.
+  Put the gate FIFO on a tmpfs, which is empty after every restart, so that an earlier opening does not count.
   A target whose entrypoint the caller
   does not own, such as a daemon of `ceph.Run`, can only be gated at the
   client. Without a gate the handshake may be in no segment.

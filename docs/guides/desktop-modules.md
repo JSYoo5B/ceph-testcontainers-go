@@ -242,11 +242,7 @@ Both fixtures work from the engine daemon's namespaces: the mapping and the
 mount are made from its network namespace, and the mount point is a
 directory of the VM (`/run/ctg-kernel-clients/mounts`), not of the Mac. A
 consumer receives the device or a bind of that directory, so the
-consumer's network mode does not matter and the consumer needs no privilege. The
-tests `TestKRBD*`, `TestCephFSKernelMount*` and `TestKernelClient*` skip on a
-kernel without the clients. `TestCephFSMixedClientMDSTakeover` also skips
-without kernel CephFS.
-It [requires FUSE](../contributing/testing.md#cephfs-mount-prerequisites) once the kernel mount succeeds.
+consumer's network mode does not matter and the consumer needs no privilege.
 
 ### Cleanup of mappings and mounts
 
@@ -267,74 +263,32 @@ leaves every other mapping and mount alone; see
 the kernel cannot finish is cleared only by a restart of the VM, after which
 the owner records of the earlier boot are `stale`.
 
-## Validation on the investigated target
+## What was checked
 
-On Docker Desktop 4.101.0 (247714), Engine 29.10.1, macOS arm64, Linux
-`7.0.14-linuxkit` (backend reported as `desktop-macos`), with a separately
-built `dm_delay.ko`:
+One Desktop was checked: Docker Desktop 4.101.0 on macOS arm64, with Linux
+`7.0.14-linuxkit`. The modules were built separately for that kernel.
 
-- `check` of `rbd.ko` alone was refused with `missing_dependency`, and of
-  `dm_delay.ko` passed with all prerequisites and `module_unload` `n`, with
-  nothing inserted;
-- `load` inserted `dm_delay` (`inserted`) and the device-mapper `delay` target
-  appeared; a repeated `load` reported `owned_resident` and inserted nothing;
-- `verify-restart` in the same boot reported `restart_not_verified` with
-  `dm_delay` remaining, and `rmmod dm_delay` failed with `Module unloading is
-  not supported`;
-- after `docker desktop restart`, `load` was refused with `state_conflict`,
-  `status` showed a new boot with `dm_delay` absent, and `verify-restart` and
-  `retire` succeeded;
-- every run left no helper, staging container or input volume behind.
+| Modules | What worked |
+| --- | --- |
+| `dm_delay` | `check`, `load`, the device-mapper `delay` target and the verification of a restart. This does not show that a delay fault works |
+| `krb5`, `krb5enc`, `libceph`, `rbd`, `ceph` | `rbd/krbd` and `cephfs/kernelmount` with the `essential`, `client` and `cephfs` role images (`ceph-testcontainers-<role>:official-<release>`) on the default bridge network, and the recovery of mappings and mounts whose owner was gone |
 
-This shows insertion, observation and restart handling only. It does not
-qualify the device-mapper delay fault.
+What to expect on such a kernel:
 
-On the same Desktop, Engine and kernel, with `krb5`, `krb5enc`, `libceph`,
-`rbd` and `ceph` built separately for that kernel, the Tentacle 20.2.4 role
-images (`official-20.2.4-essential`, `-client` and `-cephfs`) and the default
-bridge network:
+- `check` refuses a module whose dependency is missing with
+  `missing_dependency`, and inserts nothing. A repeated `load` reports
+  `owned_resident` and inserts nothing.
+- A `load` that fails halfway ends `partial` with exit code 3, and reports the
+  modules that stay as `restart_required`.
+- The kernel cannot unload a module. After a restart of Docker Desktop none of the
+  modules is present, `load` is refused with `state_conflict` until
+  `verify-restart` and `retire` have run, and the owner records are gone.
+- An unmap of an exclusive-lock image whose cluster was removed, mapped
+  without `osd_request_timeout`, can wait in the kernel in a state that SIGKILL
+  does not end. It keeps the engine lock of the kernel client fixtures, so later
+  maps, mounts and recoveries fail with `ErrBusy` until the VM restarts. The
+  fixtures set the timeout, and the same unmap then ends.
 
-- a `load` whose plan put a module with a failing init after `krb5` and
-  `krb5enc` ended `partial` (exit 3), reported both as resident additions and
-  `restart_required`; a `load` of the client set then reported them
-  `owned_resident`, inserted `libceph`, `rbd` and `ceph` and completed;
-- `TestKRBDFixture` mapped two images through `rbd/krbd`, matched each
-  device's sysfs identity and the image watcher's kernel client ID, had an
-  unprivileged busybox consumer write and flush 4 MiB that librbd read back,
-  mapped a snapshot read-only and saw a write refused, kept a device that a
-  consumer held open as `retained`, and unmapped the subject while the
-  bystander kept its identity, watcher and I/O;
-- `TestCephFSKernelMount` mounted a namespace-isolated subvolume twice through
-  `cephfs/kernelmount` (type `ceph`, the cluster's FSID, filesystem, root and
-  client, one MDS session found by the mount's host name), had a consumer
-  write and flush 1 MiB that RADOS returned from the data object, mounted it
-  read-only and saw a write refused, kept a mount that a consumer's bind held
-  as `retained` and named the consumer, and unmounted the subject while the
-  bystander kept its session and I/O;
-- an unmap of an exclusive-lock image whose cluster had been removed, mapped
-  without `osd_request_timeout`, waited in the kernel for the cluster to
-  release the lock, in a state that SIGKILL did not end; it kept the engine
-  lock of the kernel client fixtures, so the following maps, mounts and
-  recoveries on that VM failed with `ErrBusy` until the VM restarts. Mapped
-  with `mount_timeout` and `osd_request_timeout` of 20 seconds, as the
-  fixtures map, the same unmap ended after 85 seconds;
-- `TestKRBDDeviceReuse` unmapped a device behind its fixture and mapped the
-  same image again: the replacement had the same device ID, `/dev/rbdN` and
-  block numbers with another kernel client ID, and the subject's `Terminate`
-  reported its mapping released and left the replacement;
-  `TestCephFSKernelMountDisplaced` left a tmpfs that took a released mount's
-  point and a tmpfs that covered a mount, reported the covered mount
-  ambiguous and released it after the cover was gone;
-  `TestKernelClientOwnerLoss`, all its subtests, and
-  `TestKRBDFilesystemOwnerLoss` recovered what their gone owners left while
-  the bystanders kept their identity and I/O;
-- `/run/ctg-kernel-clients` of the engine daemon is on a tmpfs, so the owner
-  records go with the boot and none survives into the next one;
-- after `docker desktop restart`, the VM had a new boot without `/sys/bus/rbd`,
-  the `ceph` filesystem type or any of the five modules, `load` was refused with
-  `state_conflict`, `verify-restart` and `retire` succeeded, and the modules
-  could be loaded again.
-
-The kernel clients used AES CephX keys. Other Ceph releases, Messenger modes
-and the host network mode, other Desktop versions or backends, amd64 and
-Windows are not qualified on Desktop.
+The kernel clients used AES CephX keys. Other Messenger modes, the host network
+mode, other Desktop versions or backends, amd64 and Windows were not checked on
+Desktop.

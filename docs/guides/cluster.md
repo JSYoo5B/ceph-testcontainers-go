@@ -120,7 +120,7 @@ Each YAML file below has a JSON equivalent beside it, such as `hosts.fixture.jso
 | File | Expected cluster with ceph.Run |
 | --- | --- |
 | [minimal.fixture.yaml](../../config/examples/minimal.fixture.yaml) | One MON, one MGR, two OSDs and no requested service |
-| [quorum.fixture.yaml](../../config/examples/quorum.fixture.yaml) | One MON only. Use WaitForQuorum because WaitForClean needs a manager. |
+| [quorum.fixture.yaml](../../config/examples/quorum.fixture.yaml) | One MON only. Use `WaitForQuorum` because `WaitForClean` needs a manager. |
 | [hosts.fixture.yaml](../../config/examples/hosts.fixture.yaml) | Three MONs, one MGR and three OSDs on logical CRUSH hosts h1 through h3, with app-data replicated 3/2 across hosts on one Docker engine |
 | [regions.fixture.yaml](../../config/examples/regions.fixture.yaml) | Three MONs, two managers and three OSDs spread across east, west and central with separate public and cluster networks, zone replication 3/2 and a routing helper. Includes tc-cephfs with standby replay and two RGW gateways (default and edge). Supply CephFS and RGW role images alongside essential and client. |
 | [stretch.fixture.yaml](../../config/examples/stretch.fixture.yaml) | Three MONs, two managers and two OSD hosts in each of east and west, with stretch mode enabled and MON c in the witness zone as tiebreaker. The objects pool is replicated 4/2 with two copies per site. |

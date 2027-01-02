@@ -73,7 +73,7 @@ if err != nil {
   on every replica. Until then it answers `EAGAIN` and the client reads from
   the primary, however long the PG stays idle. A test that attributes a
   replica read writes another object of that PG after its data and before
-  the read (`TestRBDZoneLocality`).
+  the read.
 - **Addresses.** The cluster keeps its public bridge, and its replication
   bridge with `NetworkConfig.WithSeparateClusterNetwork`. Every zone shares
   each bridge's subnet, so `public_network` and `cluster_network` are
@@ -204,13 +204,10 @@ from `ceph mgr dump -f json` on an enrolled client on the surviving side.
   fresh context and retry on error. Termination cleans up outstanding faults.
   Wait for quorum, manager registration and pool recovery separately.
 
-On Linux IPv4 bridges with the official 20.2.5 essential, client,
-cephfs and rgw roles and the netem helper, run
-`go test -count=1 -timeout=45m -v ./internal/integration -run '^TestRegional(Zone(Topology|Failover|LeaseOwnership|MonitorAddress|MonitorStartFailure|Services)|InitialServices|PartialServices)$'`.
-The concentrated topology is the control. Failover checks effective routes,
-one- and two-direction RTT changes, majority quorum, manager takeover,
-fresh RADOS sessions and retained data through isolation, pause and crash.
-The services case places MDS and RGW beside an external client in an OSD-free zone.
+This was checked on Linux IPv4 bridges with the role images and the netem helper:
+RTT changes in one and both directions, isolation, pause and crash of a zone, with
+majority quorum, manager takeover and retained data, and MDS and RGW in a zone
+without an OSD.
 
 ## Initial service placement
 

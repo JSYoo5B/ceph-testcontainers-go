@@ -196,8 +196,10 @@ func configApplication(c *ceph.Container, setting ceph.ConfigSetting) applicatio
 // Restore waits for each affected running owned manager to apply a MON
 // snapshot before removing the empty entry. It temporarily uses
 // mon_lease_ack_timeout_factor in the manager's exact section to observe
-// delivery and restores that setting before proceeding. External writes to
-// those entries must stay outside the restoration. A stopped manager will
+// delivery and restores that setting before proceeding. An override of that
+// option in the same manager section must be restored first; otherwise Restore
+// returns an error that names the section and option, and can be retried.
+// External writes to those entries must stay outside the restoration. A stopped manager will
 // load the current configuration when it starts. If delivery is interrupted,
 // retry Restore to settle the temporary setting and confirm delivery.
 // Check the module's own effective value independently when it matters.

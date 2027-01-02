@@ -75,8 +75,7 @@ func replacementDecodeWorker(state string, mod func(row map[string]any)) replace
 
 // TestMDSReplacementDecodeKeepsEveryGuardAndItsClassification pins, for the
 // replacement global-map decoder, the exact refusal text of each guard group.
-// It characterizes the decoder as it is, including that up:oneshot-replay is
-// refused. It is a Docker-free control, not native evidence. The two guards on
+// It characterizes the decoder as it is. It is a Docker-free control, not native evidence. The two guards on
 // the native pool identity read for this decode (an attached pool that is
 // duplicated, negative or absent) are not reachable through this fixture
 // because that identity comes from the same document; they are pinned on the

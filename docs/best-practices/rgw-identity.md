@@ -283,10 +283,11 @@ Notes:
   role to the SUT and check that STS refuses it.
 - If you sign STS requests yourself, sign `Content-Type` and
   `x-amz-content-sha256` when the client sends them. Tentacle 20.2.4 refuses
-  a request that sends them unsigned with 403 `AccessDenied`.
+  a request that sends them unsigned with 403 `AccessDenied`; later patches were
+  not checked.
 - Read a known role with `role get --role-name <name>`; a missing role exits
   with status 2. Do not use `role list` with more than 100 roles: on Tentacle
-  20.2.4 it never ends. On Quincy 17.2.0 to 17.2.5 `role get` omits the
+  20.2.4 it never ends, and later patches were not checked. On Quincy 17.2.0 to 17.2.5 `role get` omits the
   permission policies; read them with `role-policy list` and `role-policy get`.
 - The principal of a tenant user is `arn:aws:iam::<tenant>:user/<id>`.
 - LDAP and Keystone need separate identity

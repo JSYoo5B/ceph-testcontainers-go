@@ -197,6 +197,7 @@ show that a gateway reloaded them.
   On Squid 19.2.5, Tentacle 20.2.4 and 20.2.5 and Umbrella 21.2.0, a
   multipart object in a storage class whose data pool is not the default one
   answers `400 InvalidPart` to part-number reads; read it whole or by range.
+  Later patches were not checked.
 
 ### A user's default placement and placement tags
 

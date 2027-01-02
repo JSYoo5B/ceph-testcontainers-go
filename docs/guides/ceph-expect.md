@@ -5,7 +5,7 @@ when a test wants a precise verdict on an observation it already captured,
 with an explanation of each mismatch. A cluster needs nothing from this
 package to run, and a test that only constructs, queries or watches a
 cluster can ignore it. See
-[API purpose and purpose tags](api-purpose.md) for where
+[fixture responsibilities](../concepts/api-purpose.md) for where
 this fits.
 
 Every expectation has one `Evaluate` method that reads only its arguments: no

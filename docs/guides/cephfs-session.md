@@ -6,8 +6,7 @@ that a test can watch the MDS evict a silent or frozen client within seconds
 instead of minutes, to make the MDS refuse new client sessions while open
 ones keep working, and to require client features, so that only clients that
 lack them are refused or evicted. The filesystem stays in the [cephfs package](cephfs.md);
-the package starts no container. See
-[API purpose and purpose tags](api-purpose.md).
+the package starts no container.
 
 ## Order of use
 
@@ -147,8 +146,7 @@ if err := required.Restore(ctx); err != nil {
   handle. One refusal per filesystem may be active, independent of the
   timeouts override. Its `Restore` accepts a flag that was cleared outside it.
 - While new sessions are refused, every new session fails, including the
-  fixture's own libcephfs probes (pin reads, clone checks, snapshot schedule
-  listings) and a session the MGR `volumes` module opens; restore the flag
+  fixture's own [libcephfs operations](cephfs.md#operations-that-open-a-cephfs-session) and a session the MGR `volumes` module opens; restore the flag
   before those operations.
 - Do not restart, fail or replace an MDS during the refusal unless the test
   wants to lose its clients: an open session that must reconnect is refused

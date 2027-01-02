@@ -198,7 +198,7 @@ Gives an identity created by this cluster a fresh key and keeps its name and
 its exact capabilities. The change is one `ceph auth import` of the identity's
 own keyring with the new key, so the identity never disappears from the MONs.
 The new key has the type of the old one; `ceph.ClientOptions.WithKeyType` selects
-another (see CreateClient). The identity needs at least one
+another (as in `cluster.CreateClient`). The identity needs at least one
 capability, because Ceph refuses to import an entry without any; an identity
 without capabilities is refused before any change.
 
@@ -212,9 +212,9 @@ stale:
 - The old descriptor's `ConnectionConfig` still returns the old credentials,
   so a test can check that they are rejected.
 - These operations require the current descriptor:
-  ClientConfig.CurrentConnectionConfig, ClientConfig.WithIdentity,
-  ClientConfig.Capabilities,
-  ClientConfig.UpdateCaps and ClientConfig.Remove.
+  `ClientConfig.CurrentConnectionConfig`, `ClientConfig.WithIdentity`,
+  `ClientConfig.Capabilities`,
+  `ClientConfig.UpdateCaps` and `ClientConfig.Remove`.
   Use the returned descriptor for them.
 - `ClientConfig.ReplaceKey` with the old descriptor again returns the same new
   descriptor without another change, as long as that descriptor is still the
@@ -222,20 +222,19 @@ stale:
 - Containers attached with the old descriptor keep the old keyring.
 - Copies of the old descriptor follow the same rules. The cluster records the
   current key of each identity it created. `WithIdentity`, `Capabilities` and
-  `UpdateCaps` also refuse a descriptor of a deleted identity; `Delete` with
+  `UpdateCaps` also refuse a descriptor of a deleted identity; `ClientConfig.Remove` with
   it again returns nil without another change.
 
 The old key behaves as follows on the official images:
 
 - A fresh connection with the old key fails at once with `EACCES`.
 - A client that authenticated before keeps its session until it renews its
-  tickets, within `auth_mon_ticket_ttl` (WithAuthConfig
-  `MonTicketTTL`). The MONs then reject the renewal (`_finish_auth -13` in its
+  tickets, within `auth_mon_ticket_ttl` (`AuthConfig.MonTicketTTL`). The MONs then reject the renewal (`_finish_auth -13` in its
   `debug_monc` log).
 - What follows the rejection differs. On Tentacle 20.2.4 the client loses its
   MON session, and librados does not authenticate again on its own. On Squid
   19.2.5 the MON session that is already open keeps answering, and only the
-  renewals keep failing.
+  renewals keep failing. Later patches were not checked.
 - MGR and OSD sessions that the client already holds keep working in both.
 - Fresh MON, MGR and OSD clients with the new key work at once, also when it
   has another key type than the old one.
@@ -259,7 +258,7 @@ an error, or the old one. When settling itself fails, the outcome stays open:
   and replaces the key anew once it turns out not to have.
 - Until then, `ClientConfig.WithIdentity` and `ClientConfig.CurrentConnectionConfig` refuse both descriptors.
 
-ClientConfig.UpdateCaps and ClientConfig.Remove are
+`ClientConfig.UpdateCaps` and `ClientConfig.Remove` are
 fenced the same way, so none of these operations races a command of another
 one that may still apply. The CephFS subvolume grants of the
 [cephfs/subvolume](cephfs-subvolume.md) package settle these
@@ -287,24 +286,23 @@ While the identity is revoked:
 
 - The descriptor's `ConnectionConfig` keeps returning its credentials, which
   work again after `Restore`.
-- ClientConfig.CurrentConnectionConfig, ClientConfig.WithIdentity,
-  ClientConfig.Capabilities,
-  ClientConfig.UpdateCaps, [ClientConfig.ReplaceKey](#clientconfigreplacekey)
+- `ClientConfig.CurrentConnectionConfig`, `ClientConfig.WithIdentity`,
+  `ClientConfig.Capabilities`,
+  `ClientConfig.UpdateCaps`, [`ClientConfig.ReplaceKey`](#clientconfigreplacekey)
   and another `ClientConfig.Revoke` refuse the descriptor.
-- CreateClient refuses the name.
-- ClientConfig.Remove makes the removal permanent, after which
+- `CreateClient` refuses the name.
+- `ClientConfig.Remove` makes the removal permanent, after which
   `Restore` fails.
 
 The client behaves as follows on the official images:
 
 - A fresh connection fails at once with `EACCES`.
 - A client that authenticated before keeps its sessions until it renews its
-  tickets, within `auth_mon_ticket_ttl` (WithAuthConfig
-  `MonTicketTTL`). The MONs then reject the renewal, and the client keeps the
+  tickets, within `auth_mon_ticket_ttl` (`AuthConfig.MonTicketTTL`). The MONs then reject the renewal, and the client keeps the
   MGR and OSD sessions it already holds.
 - On Tentacle 20.2.4 the client also loses its MON session, and librados does
   not authenticate again on its own. On Squid 19.2.5 the open MON session
-  keeps answering.
+  keeps answering. Later patches were not checked.
 - After `Restore`, an open session renews its tickets only while the MONs
   still keep the rotating secret of its last auth ticket. They replace that
   secret every `MonTicketTTL` and keep a few generations. After a longer
@@ -455,6 +453,14 @@ archive budget.
 | `capture-<n>-<name>.pcap` | The raw file of each capture registered with `CaptureWithFile`, at most 16 files and 64 MiB per finalization. |
 | `manifest.json` | Schema version, test, scenario, cluster ID, execution identity, role images, trigger, phase, each check, collector, file write, cleanup, the termination outcome and each tracked debug level window (see below). |
 
+The manifest's `images` are the role images of the cluster. A daemon that was
+started with its own image, such as with `DaemonOptions.WithImage`, is not shown
+there. The image of each container is in the `container-inspect` artifacts of
+`diagnostics.json`, as `image_ref` and `image_id`. Without that file,
+`crash-metadata.json` has the `image_id` of each container it read. An archive
+written after a failed termination has neither file, and its `notes` say so: log
+the image in the test if you need it then.
+
 The manifest's execution identity has the Go version and platform, the VCS
 revision when the test binary carries one, and the repository, workflow
 event revision (`workflow_sha`, from `GITHUB_SHA`), workflow, job, run ID and
@@ -528,7 +534,7 @@ or writing a file are logged and recorded, never retried in a loop, and do
 not stop the later phases. If `ArtifactDir` itself cannot be created, Go
 fails the test, and the cleanups and `Terminate` still run.
 
-`Finalization.TrackDebugLevel` registers an override.SetDebugLevel
+`Finalization.TrackDebugLevel` registers an `override.SetDebugLevel`
 handle, including the non-nil handle that comes with an apply error. Each call
 is one window in registration order (`debug_windows[].sequence`); windows on the
 same daemon, option and generation are never merged or deduplicated. The
@@ -576,7 +582,7 @@ Limits:
 Opt-in post-test verification of a dedicated cluster: log lines in an
 engine-clock interval and crash identities newly visible since activation,
 each against its own expected events. `Verify` activates it on a
-`Finalization` from finalize.TerminateOnCleanup and adds a check
+`Finalization` from `finalize.TerminateOnCleanup` and adds a check
 named `verification <name>`, so it runs before the failure archive and the
 cleanups. A verification that is not clean fails the test, and with
 `Archive` its report is archived with the diagnostics before anything is
@@ -785,18 +791,8 @@ Limits:
   proof of attribution to the activation generation. A removed or replaced
   container is also reported as a gap, not covered.
 - Clean is evidence for the reported sources and window, not proof that no
-  daemon failed. Native evidence currently includes one Ceph 20.2.4 / Linux
-  amd64 cohort with unchanged generations and a non-rotating `json-file`
-  driver. The coverage rule also excludes `mode=non-blocking`. In that run, early and late warnings stay in the verification window after the
-  early event has left the 24-line diagnostic tail, the selected generation
-  and its configuration are unchanged, no log gap, omitted finding or
-  truncated finding is reported, and cleanup passes. The same run checks that
-  an INF line quoting a warning cannot satisfy a required warning
-  (`TestVerificationJSONFileNativeReceipt`). This does not qualify other
-  releases, daemon roles or log formats, rotating, restarted or removed
-  generations, or continuous collection, and current gaps stay incomplete coverage. Native crash
-  completion timing and measured collection-resource defaults remain
-  unestablished; the configured limits and their loss accounting are separate
-  evidence.
+  daemon failed. It was checked on Linux amd64 with the `json-file` driver
+  without rotation. Logs of rotated, restarted or removed container generations,
+  and a driver in `mode=non-blocking`, are incomplete coverage.
 - Scrub results, fresh scrubs and fault recovery waits are not verified, and
   the bug compatibility selection is not known to the report.

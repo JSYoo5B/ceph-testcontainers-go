@@ -5,8 +5,7 @@ application that works with RGW accounts the state its integration test needs
 on an existing gateway: a fresh account with its tenant and limits, its
 account-wide and per-bucket quotas, and root users whose buckets the account
 owns. Gateways, ordinary users and their credentials stay in the
-[rgw package](rgw.md); the package starts no container. See
-[API purpose and purpose tags](api-purpose.md).
+[rgw package](rgw.md); the package starts no container.
 
 RGW accounts require a gateway of Ceph 19 or later. Through an older gateway,
 `account.Create` returns `ceph.ErrUnsupported`, naming the gateway and its

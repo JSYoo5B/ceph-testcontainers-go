@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-// purposeTags are the purpose tags of docs/guides/api-purpose.md, in the
+// purposeTags are the purpose tags of docs/concepts/api-purpose.md, in the
 // canonical order a directive lists them.
 var purposeTags = []string{"construction", "condition", "observation", "handoff", "native", "evidence", "lifetime"}
 

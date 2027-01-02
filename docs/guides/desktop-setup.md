@@ -120,7 +120,7 @@ lists them.
 
 None of the profiles requests swap. We did not run the suite on a Desktop
 VM at the exact profile limits or measure it with fewer than four CPUs.
-See [What was tested](#what-was-tested).
+See [What was checked](#what-was-checked).
 
 #### Sizing the in-memory profile
 
@@ -143,7 +143,7 @@ costs and include headroom for variation.
   64 for the toolkit, 32 for the keeper and 64 for the reaper. Add 512 for
   cache and kernel charges. Add the shared store limit of 3072 once. The result
   is 4800 MiB. The 8 GiB profile leaves 3392 MiB for the VM and other use.
-- Keep the [CI image preparation allowance](../contributing/ci.md) of 8 GiB.
+- Keep 8 GiB for pulling and unpacking the images.
   Within the remaining 4 GiB of free disk, allow 128 MiB for the MON store
   and 512 MiB for writable layers, logs and scratch. The two warm runs lost
   about 60 MiB of free space each. Check missing layers and unpack space
@@ -284,7 +284,7 @@ From inside a WSL distribution it recognizes the backend and prints the manual
 lines, but does not write: the Windows profile that holds the file is not
 established there. The Windows listings below show the output format with
 made-up engine values; this path was not run on a Windows host
-([What was tested](#what-was-tested)).
+([What was checked](#what-was-checked)).
 
 ```text
 > python scripts\desktop\desktop_setup.py --profile in-memory-osds
@@ -401,8 +401,7 @@ engine VM, and that is the part this step prepares.
 
 Only the opt-in [`rbd/krbd`](rbd-krbd.md) and
 [`cephfs/kernelmount`](cephfs-kernelmount.md) fixtures map an
-image or mount CephFS through the kernel, and only their manual tests use
-the kernel clients. The
+image or mount CephFS through the kernel. The
 features exist so that an engine that ships those modules can be prepared for
 them and for your own tests.
 
@@ -411,16 +410,18 @@ The profiles that carry these features, all with the resources of
 
 | Profile | Kernel features | Used by |
 | --- | --- | --- |
-| `network-faults` | `netem`, `prio`, `u32` | `fault.ApplyNetworkProfile` and the network fault tests |
-| `block-fault-delay` | `loop`, `dm`, `dm-delay` | `fault/blockio`, `TestBlockDeviceFault` with its delay window |
-| `encrypted-osd` | `loop`, `dm`, `dm-crypt` | `TestEncryptedBlock*` |
-| `cephfs-fuse` | `fuse` | `TestCephFSFuseMount` |
-| `rbd-nbd` | `nbd` | `TestDesktopRBDOverNBD` |
-| `kernel-clients` | `libceph`, `krbd`, `cephfs-kernel` | `rbd/krbd`, `cephfs/kernelmount`, `TestKRBD*`, `TestCephFSKernelMount*` and `TestKernelClient*` |
-| `ci-parity` | `netem`, `prio`, `u32`, `packet`, `loop`, `dm` | the automatic tests |
+| `network-faults` | `netem`, `prio`, `u32` | `fault.ApplyNetworkProfile` |
+| `block-fault-delay` | `loop`, `dm`, `dm-delay` | `fault/blockio` with a delay |
+| `encrypted-osd` | `loop`, `dm`, `dm-crypt` | An OSD on a LUKS2 store |
+| `cephfs-fuse` | `fuse` | CephFS through `ceph-fuse` |
+| `rbd-nbd` | `nbd` | RBD through `rbd-nbd` |
+| `kernel-clients` | `libceph`, `krbd`, `cephfs-kernel` | `rbd/krbd`, `cephfs/kernelmount` |
+| `ci-parity` | `netem`, `prio`, `u32`, `packet`, `loop`, `dm` | Network faults, packet capture and block faults without a delay |
 
-For `TestCephFSMixedClientMDSTakeover`, use `--profile kernel-clients --kernel-feature fuse` to check both kernel capabilities.
-The FUSE container also needs [device access and mount permissions](../contributing/testing.md#cephfs-mount-prerequisites).
+For kernel and FUSE clients together, use `--profile kernel-clients --kernel-feature fuse`.
+A FUSE container also needs `/dev/fuse`, `CAP_SYS_ADMIN` and `apparmor=unconfined`.
+The tests of this repository that need each profile are in
+[Tests that need a prepared host](../contributing/testing.md#tests-that-need-a-prepared-host).
 
 No shipped profile sets a kernel parameter: nothing in the fixtures, tests or
 documentation of this repository depends on a global sysctl. The routers of
@@ -520,7 +521,7 @@ A feature that is neither built into the engine kernel nor present as a
 module file in the VM is `unavailable`. No profile, VM size, restart or Docker
 Desktop setting adds it, and the script does not build modules, download them
 or boot another kernel. On the Docker Desktop kernel listed in
-[What was tested](#what-was-tested) that is the case for `dm-delay`, `krbd`,
+[What was checked](#what-was-checked) that is the case for `dm-delay`, `krbd`,
 `libceph` and `cephfs-kernel`: that VM ships only Docker's own modules, so
 `apply-kernel` has no module to load there, and every other feature in the
 table above is built in. Preparing that kernel therefore makes no additional
@@ -561,19 +562,13 @@ The script classifies the endpoint by transport, so a forwarded Unix socket can 
 For [remote Docker Engine or Podman](remote-docker-and-podman.md), check the selected socket, client routes and engine-side prerequisites separately.
 In remote [host mode](host-network.md), advertise a reachable engine address instead of `127.0.0.1`.
 
-## What was tested
+## What was checked
 
-| Path | Status |
+| Path | Checked |
 | --- | --- |
-| macOS, Docker Desktop 4.99.0, engine 29.9.3, linux/arm64, kernel 7.0.14-linuxkit | `plan`, `verify` and the probe were run against the real engine: backend detection, CPU and memory comparison, free disk and the refusal of `apply` and `restore`. The manual steps were not clicked through, and no resource value was changed on it. |
-| The kernel step on that engine | Run for real. Inspection found `netem`, `prio`, `u32`, `packet`, `loop`, `dm`, `dm-crypt`, `fuse` and `nbd` built in, `dm-delay`, `libceph`, `krbd` and `cephfs-kernel` not built, an empty `modules.dep`, and a kernel built without module unloading. `apply-kernel` raised `fs.aio-max-nr` from 65536 to 1048576, an independent read in the VM confirmed it, a second run changed nothing, and `restore-kernel` put 65536 back and removed the state volume. No module was loaded, because that VM has none to load; module loading and unloading are covered by unit tests only. |
-| Windows, WSL 2 backend | **Not run on a Windows host.** Backend detection, the `.wslconfig` edit, backup, idempotent second apply, restore, every refusal and the restart-pending report are covered only by unit tests with synthetic engine facts and files in temporary directories. Whether Docker Desktop's WSL 2 engine reports the new limits after `wsl --shutdown`, whether the helper can enter the WSL 2 VM and load its modules, and whether `loadKernelModules` loads them at start were not observed. |
-| Windows Hyper-V backend, Docker Desktop on Linux, Windows containers | Detection and manual steps covered by unit tests only. |
-| Remote, unrecognized and unreachable engines | Selection order and refusal covered by unit tests. An unreachable `tc.host` endpoint was also selected ahead of a local Desktop context, and refused, in a real run. |
-| Example profiles | Not qualified on Docker Desktop at their exact limits; see [Example workloads](#example-workloads). |
-
-The unit tests are `scripts/desktop/test_*.py`:
-
-```sh
-python3 -m unittest discover -s scripts/desktop -p 'test_*.py'
-```
+| macOS, Docker Desktop 4.99.0, linux/arm64 | `plan`, `verify` and the probe, and the refusal of `apply` and `restore`. No resource value was changed and the manual steps were not followed |
+| The kernel step on that engine | Inspection, `apply-kernel` and `restore-kernel` of `fs.aio-max-nr`. That VM ships no module to load, so loading was not checked with this script |
+| Windows with the WSL 2 backend | **Not run on a Windows host.** Only unit tests with synthetic engine facts. Whether the engine reports the new limits after `wsl --shutdown`, and whether the helper can load modules in the WSL 2 VM, is unknown |
+| Windows with Hyper-V, Docker Desktop on Linux, Windows containers | Unit tests only |
+| Remote, unrecognized and unreachable engines | Selection order and refusal by unit tests. An unreachable `tc.host` endpoint was also refused in a real run |
+| Example profiles | Not checked on Docker Desktop at their exact limits; see [Example workloads](#example-workloads) |

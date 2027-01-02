@@ -76,10 +76,9 @@ while the attachment is open. Use `--no-mon-config` with
 ceph-objectstore-tool --data-path /store --no-mon-config --op list-pgs
 ```
 
-[The OSD integration test](../../internal/integration/osd_recovery_offline_integration_test.go)
-uses the same flag for PG export and import. It **deletes an object and
-removes the PG** before importing the saved PG, compares the restored
-payload and checks data after reopening. Use disposable test data.
+PG export and import need the same flag. `--op import` requires that the PG is
+absent, so a test of a restore **removes the PG** before it imports the saved one.
+Use disposable test data, and compare the restored payload after reopening.
 
 Container-local stores disappear with their containers, tmpfs depends on its
 keeper, MemStore lives in the daemon process, and device-backed stores have
@@ -230,9 +229,8 @@ address and volume generation, and returns a `DetachedMonitor`.
 
 Use `detached.OpenOfflineTool(ctx, toolImage)` and its `StorePath`, `Run` and
 `Close` methods as above, with `ceph-kvstore-tool` arguments for the MON's
-RocksDB store. The direct `ceph-kvstore-tool rocksdb` operations on the MON
-store in [the MON integration test](../../internal/integration/mon_recovery_offline_integration_test.go)
-run without `--no-mon-config`. They access the database directly.
+RocksDB store. Direct `ceph-kvstore-tool rocksdb` operations on the MON
+store need no `--no-mon-config`, because they access the database directly.
 Close the attachment before `detached.Reopen(ctx)`. Reopen
 uses the existing store and address and waits for the MON to rejoin; it does
 not bootstrap a new cluster or remove and re-add the member. Its return
@@ -273,15 +271,12 @@ supported.
 
 Older or custom role images may lack these utilities. Select an image that
 actually supplies the requested tools and is compatible with the retained
-store version. Missing capabilities fail explicitly; neither the fixture nor
-the test harness silently substitutes an official image. Repository tests
-reuse their selected essential/aggregate image unless
-`CEPH_TEST_OFFLINE_TOOL_IMAGE` explicitly selects another toolkit.
+store version. Missing capabilities fail explicitly; the fixture does
+not substitute an official image.
 
 ## Rebuild every MON from detached OSDs
 
-[The native rebuild test](../../internal/integration/mon_recovery_integration_test.go)
-uses three volume-backed MONs and three volume-backed BlueStore OSDs.
+Use three volume-backed MONs and three volume-backed BlueStore OSDs.
 This deliberately interrupts the whole cluster. Keep the cluster's
 `Terminate` cleanup registered throughout.
 
@@ -338,12 +333,10 @@ This deliberately interrupts the whole cluster. Keep the cluster's
    write and read, and check that a write outside the permitted namespace
    still fails with a permission error. Only then discard recovery files.
 
-On Ceph 20.2.5, the test recovered the original auth entries with the
-saved keyrings. Both the client timeout setting and the disposable
-config-key were absent from native dumps. The test restores missing
-entries independently, then reads both dumps again.
-
-The test owns those repairs. Rebuilding from OSD maps can lose central
+On Ceph 20.2.5 the original auth entries came back with the saved keyrings, but a
+central configuration value and a config-key entry were absent from the native
+dumps. Later patches were not checked. Restore missing entries yourself, then read
+both dumps again. Rebuilding from OSD maps can lose central
 configuration, config-key entries, MDS maps and other MON-only data.
 Recheck and reapply required settings explicitly. Recorded fixture overrides
 do not prove that the recovered cluster still has those values.
