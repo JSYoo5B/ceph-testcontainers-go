@@ -466,7 +466,7 @@ if [ "$1" = run ]; then echo "exec format error" >&2; exit 125; fi
         cleanup = ("2027/01/02 03:04:05 Terminating container: abc\n", "2027/01/02 03:04:05 Container terminated: abc\n")
         reason = "x_test.go:3: not applicable: the profile refuses Ceph 20.2.6"
         for name in ("TestA", "TestA/sub"):
-            for lines in (["    %s\n" % reason], ["    %s\n" % reason, "        y.go:4: second line\n"],
+            for lines in (["    %s\n" % reason], ["    %s\n" % reason, "        second line\n"],
                           ["no newline    %s\n" % reason], ["no newline     %s\n" % reason], ["     %s\n" % reason]):
                 with self.subTest(name, lines=lines):
                     events = self.skip(name, "    x_test.go:2: probe\n", *lines, *cleanup)
@@ -478,12 +478,17 @@ if [ "$1" = run ]; then echo "exec format error" >&2; exit 125; fi
     def test_an_earlier_line_does_not_excuse_a_skip(self):
         earlier = "    x_test.go:2: not applicable: another check\n"
         cleanup = "2027/01/02 03:04:05 Container terminated: abc\n"
+        unclear = "unclear reason, a source position inside a message or after spaces"
         for lines, reason in (
                 ([earlier, "    x_test.go:3: no RBD driver\n", cleanup], "x_test.go:3: no RBD driver"),
                 ([earlier, "no newline    x_test.go:3: no RBD driver\n", cleanup], "x_test.go:3: no RBD driver"),
                 ([earlier, "no newline     x_test.go:3: no RBD driver\n", cleanup], "x_test.go:3: no RBD driver"),
                 ([earlier, "     x_test.go:3: no RBD driver\n", cleanup], "x_test.go:3: no RBD driver"),
                 ([earlier, "    x_test.go:3: \n", cleanup], "x_test.go:3:"),
+                ([earlier, "no new", "line    x_test", ".go:3: no RBD driver\n", cleanup], "x_test.go:3: no RBD driver"),
+                ([earlier, "        x_test.go:3: no RBD driver\n", cleanup], unclear),
+                ([earlier, "          x_test.go:3: no RBD driver\n", cleanup], unclear),
+                (["    y.go:2: not applicable: printed    x_test.go:3: no RBD driver\n", cleanup], unclear),
                 (["not applicable: printed by a container\n", cleanup], "no reason")):
             with self.subTest(lines=lines):
                 problems = self.run_job([*self.skip("TestA", *lines), self.event("pass", "TestB", Elapsed=2)])[0]

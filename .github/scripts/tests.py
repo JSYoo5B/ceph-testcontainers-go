@@ -86,10 +86,8 @@ RUNNER = "ubuntu-24.04"
 MATRIX = 256              # the jobs that GitHub accepts in one matrix
 GO_TIMEOUT = "100m"       # below the job timeout in the workflows
 NOT_APPLICABLE = "not applicable: "  # the only reason to skip that CI accepts
-# What t.Skip and t.Log print: four spaces, the source position and the message.
-# Output without a final newline, even only spaces, can stand before it. A
-# position after eight or more spaces is a further line of a message.
-TEST_LOG = re.compile(r"(?! {8,}[^\s:]+\.go:\d+: ).*? {4}([^\s:]+\.go:\d+: .*)")
+# What t.Skip and t.Log print before a message: four spaces and the source position.
+TEST_LOG = re.compile(r" {4}(?=[^\s:]+\.go:\d+: )")
 
 
 # --- What exists -----------------------------------------------------------
@@ -373,6 +371,22 @@ def leftovers(before, seconds=60):
     return sorted(left)
 
 
+def skip_reason(output):
+    """The last message that a skipped test logged. Containers can print after it,
+    because cleanup runs after t.Skip, and before it on the same line.
+
+    A source position after eight spaces is a further line of a message, or a new
+    message after output that holds only spaces. Two positions in a line are as
+    unclear. Neither is taken as a reason, so that CI rejects the skip."""
+    logged = [line for line in output.split("\n") if TEST_LOG.search(line)]
+    if not logged:
+        return "no reason"
+    _, *messages = TEST_LOG.split(logged[-1])
+    if len(messages) > 1 or logged[-1].startswith(" " * 8):
+        return "unclear reason, a source position inside a message or after spaces"
+    return messages[0].strip()
+
+
 def go_test(names, tests, tags, environment, evidence=None):
     """Run go test, print its usual output, return {test: record}, the exit code and
     how each package ended.
@@ -405,9 +419,7 @@ def go_test(names, tests, tags, environment, evidence=None):
                 said.setdefault(event["Test"], []).append(event["Output"])
                 continue
             if event["Action"] == "skip":
-                # Cleanup runs after t.Skip, so containers can print after the reason.
-                logged = [found[1].strip() for line in said.get(event["Test"], []) if (found := TEST_LOG.match(line))]
-                records[name]["skipped"].append("%s: %s" % (event["Test"], logged[-1] if logged else "no reason"))
+                records[name]["skipped"].append("%s: %s" % (event["Test"], skip_reason("".join(said.get(event["Test"], [])))))
             if event["Test"] == name and event["Action"] in ("pass", "fail", "skip"):
                 records[name].update(result=event["Action"], seconds=round(event["Elapsed"]))
     return records, process.returncode, ended

@@ -38,6 +38,8 @@ that the chosen Ceph release, image or network mode has nothing to test. Any
 other reason names something the host lacks, and CI counts it as a failure.
 CI takes the reason from the last message that the test logged. Containers can
 print during cleanup, but a `t.Log` there would replace the reason.
+CI rejects a reason that contains a further source position, such as
+`x_test.go:3: `, because it cannot tell where the reason starts.
 
 For unit tests of `ceph.Run` admission, use `admit` and `wantRefused` in
 the `ceph` test package. `Run` checks options before it checks cancellation.
