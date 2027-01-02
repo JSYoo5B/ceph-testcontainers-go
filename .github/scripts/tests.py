@@ -22,17 +22,27 @@ A selection is a list of words. Each is one of
   cluster         the tests outside the directories rgw, rbd and cephfs
   TestRGW*        a test name or a pattern of names, manual tests included
 
+A test that runs two Ceph releases together names them in its first lines, as
+release lines or as fixed patches, the older one first:
+
+  older, newer := harness.ReleasePair(t, "19+20", "20+21")
+
+It runs in the jobs of these pairs and in no other, and such a job runs no other
+test. A line stands for its patch in RELEASES, so the pairs move with that list.
+
 Try it locally:
 
   tests.py list rgw                          what the words mean
   tests.py list --changed origin/develop     what a pull request runs, and why
   tests.py run TestRGWS3 --release 19.2.8    run like CI, with the role images
+  tests.py run TestRollingUpgradeSquidToUmbrella --release 19.2.8+21.2.2
 """
 import argparse
 import collections
 from concurrent.futures import ThreadPoolExecutor
 import fnmatch
 import functools
+import itertools
 import json
 import os
 from pathlib import Path
@@ -89,13 +99,79 @@ GO_TIMEOUT = "100m"       # below the job timeout in the workflows
 NOT_APPLICABLE = "not applicable: "  # the only reason to skip that CI accepts
 # What t.Skip and t.Log print before a message: four spaces and the source position.
 TEST_LOG = re.compile(r" {4}(?=[^\s:]+\.go:\d+: )")
+# What a test of two releases calls, with its pairs.
+PAIR_CALL = re.compile(r'\bharness\.ReleasePair\(t((?:, "[^"]*")*)\)')
+
+
+# --- Two releases together -------------------------------------------------
+
+def numbers(release):
+    return [int(part) for part in release.split(".")]
+
+
+def release_pairs():
+    """The pairs of supported releases that Ceph can upgrade: neighbours, and two
+    releases apart. The older release is always the first."""
+    return ["+".join(pair) for pair in itertools.combinations(sorted(RELEASES, key=numbers), 2)
+            if numbers(pair[1])[0] - numbers(pair[0])[0] <= 2]
+
+
+def check_pair(release):
+    """Refuse a pair in the wrong order, or one that Ceph cannot upgrade."""
+    parts = release.split("+")
+    if len(parts) == 1:
+        return
+    if len(parts) == 2 and all(re.fullmatch(r"\d+\.\d+\.\d+", part) for part in parts):
+        older, newer = map(numbers, parts)
+        if older < newer and newer[0] - older[0] <= 2:
+            return
+    raise ValueError("%s is not an older release and a newer one, at most two releases apart; the supported pairs are %s"
+                     % (release, ", ".join(release_pairs())))
+
+
+def resolve(spec):
+    """The pair that "19+20" or "20.2.3+20" means now, or None without a supported patch."""
+    found = [part if "." in part else next((release for release in RELEASES if release.split(".")[0] == part), None)
+             for part in spec.split("+")]
+    return "+".join(found) if all(found) else None
+
+
+def fits(release, spec):
+    """Whether this pair of patches is what the test asked for."""
+    parts, wanted = release.split("+"), spec.split("+")
+    return len(parts) == len(wanted) and all(part == want or part.startswith(want + ".") and "." not in want
+                                             for part, want in zip(parts, wanted))
+
+
+@functools.cache
+def mixed_in(root):
+    return {name: test.pairs for name, test in find_tests().items() if test.pairs}
+
+
+def mixed():
+    """{test name: its pairs as written} of the tests that run two releases."""
+    return mixed_in(ROOT)
+
+
+def pairs_of(names):
+    """The pairs that these tests run on now, the oldest first."""
+    found = {resolve(spec) for name in names for spec in mixed().get(name, ())} - {None}
+    return sorted(found, key=lambda pair: [numbers(release) for release in pair.split("+")])
+
+
+def belongs(name, release, source):
+    """Whether the jobs of this release, or pair of releases, run the test."""
+    if name in FIXED:
+        return FIXED[name] == (release, source)
+    specs = mixed().get(name)
+    return any(fits(release, spec) for spec in specs) if specs else "+" not in release
 
 
 # --- What exists -----------------------------------------------------------
 
 class Test:
-    def __init__(self, name, path):
-        self.name, self.path = name, path
+    def __init__(self, name, path, pairs=()):
+        self.name, self.path, self.pairs = name, path, pairs
         self.package = "./" + str(Path(path).parent)
         self.manual = path.endswith("_manual_test.go")
         self.area = area_of(path)
@@ -120,8 +196,9 @@ def find_tests():
     tests = {}
     for path in sorted([*ROOT.rglob("*_integration_test.go"), *ROOT.rglob("*_manual_test.go")]):
         source, path = path.read_text(encoding="utf-8"), path.relative_to(ROOT).as_posix()
-        for name in re.findall(r"^func (Test\w+)\(\w+ \*testing\.T\)", source, re.MULTILINE):
-            tests[name] = Test(name, path)
+        for name, body in re.findall(r"^func (Test\w+)\(\w+ \*testing\.T\)(.*?)(?=^func |\Z)", source, re.MULTILINE | re.DOTALL):
+            call = PAIR_CALL.search(body)
+            tests[name] = Test(name, path, tuple(re.findall(r'"([^"]*)"', call[1])) if call else ())
     return tests
 
 
@@ -167,6 +244,8 @@ def select_changed(paths, tests):
     foo_integration_test.go and foo_helpers_test.go run the tests of foo*.go
     beside them. Any other source, and a helper that no test file starts with,
     runs the area of its directory. A script counts as the files that embed it.
+    The area of the cluster leaves out its tests of two releases: they upgrade
+    whole clusters, and release pull requests and Periodic run them.
     """
     if all(is_document(path) for path in paths):
         return {}
@@ -183,7 +262,8 @@ def select_changed(paths, tests):
             found = [test for test in tests.values() if test.path.startswith(stem) and not test.manual]
         if not found:
             found = [test for test in tests.values() if test.area == area_of(path) and not test.manual
-                     and ("MultiCluster" not in test.name or REPLICATION.search(path))]
+                     and ("MultiCluster" not in test.name or REPLICATION.search(path))
+                     and not (test.pairs and test.area == "cluster")]
         for test in found:
             chosen.setdefault(test.name, path)
     # Tests of one fixed image share the helper that names it.
@@ -221,14 +301,40 @@ def release_name(release, source):
     return release + ("" if source == "pruned" else " " + source)
 
 
+def expand(words, names):
+    """The releases that --release words mean for these tests. Nothing means the
+    default release and all means every supported one, each with the pairs of the
+    tests that run two releases."""
+    found = []
+    for word in words or [RELEASES[0]]:
+        check_pair(word)
+        found += RELEASES if word == "all" else (word,)
+    return list(dict.fromkeys(found + (pairs_of(names) if not words or "all" in words else [])))
+
+
 def homes(names, releases, source="pruned"):
-    """{(release, source): [test]}: every test on each of the releases, but a
-    test with a fixed image once, where it belongs."""
-    places = {(release, source): [name for name in names if name not in FIXED] for release in releases}
+    """{(release, source): [test]}: every test on each of the releases, a test of
+    two releases on each of its pairs, and a test with a fixed image once, where
+    it belongs. names can say which word chose each test. A word none of whose
+    tests runs on these releases is an error."""
+    places = {(release, source): [name for name in names if name not in FIXED and belongs(name, release, source)]
+              for release in releases}
     for name in names:
         if name in FIXED:
             places.setdefault(FIXED[name], []).append(name)
+    if isinstance(names, dict):
+        planned = {names[name] for members in places.values() for name in members}
+        for word in dict.fromkeys(names.values()):
+            if word not in planned:
+                raise ValueError("%s runs on %s, not on %s" % (
+                    word, where([name for name in names if names[name] == word]), ", ".join(releases)))
     return {place: members for place, members in places.items() if members}
+
+
+def where(names):
+    """The releases that these tests can be asked for, in words."""
+    single = ["one release"] if any(not mixed().get(name) for name in names) else []
+    return ", ".join(single + pairs_of(names))
 
 
 def plan(names, tests, releases, network="", source="pruned", runner=RUNNER):
@@ -255,10 +361,14 @@ def matrix(groups):
 # --- Running one job -------------------------------------------------------
 
 def image_environment(release, source="pruned"):
-    """The image of each role, by the tag it is published under."""
-    images = {role: "quay.io/ceph/ceph:v" + release if source == "upstream"
-              else REGISTRY + role + ":official-" + release for role in ROLES}
-    return {"CEPH_TEST_" + role.upper().replace("-", "_") + "_IMAGE": image for role, image in images.items()}
+    """The image of each role, by the tag it is published under. A pair has the
+    newer release in a second set, which harness.ReleasePair reads."""
+    images = {}
+    for prefix, each in zip(("CEPH_TEST_", "CEPH_TEST_OTHER_"), release.split("+")):
+        images.update({prefix + role.upper().replace("-", "_") + "_IMAGE":
+                       "quay.io/ceph/ceph:v" + each if source == "upstream" else REGISTRY + role + ":official-" + each
+                       for role in ROLES})
+    return images
 
 
 def published_releases():
@@ -270,7 +380,7 @@ def published_releases():
                                      headers={"Authorization": "Bearer " + token})
     with urllib.request.urlopen(request, timeout=30) as reply:
         found = re.findall(r"^official-(\d+\.\d+\.\d+)$", "\n".join(json.load(reply)["tags"]), re.MULTILINE)
-    return sorted(found, key=lambda release: [int(part) for part in release.split(".")])
+    return sorted(found, key=numbers)
 
 
 class PreparationError(Exception):
@@ -330,7 +440,8 @@ def external_images(names, release):
         if replacement and not os.environ.get("CI") and on_engine(replacement):
             continue
         # The official Ceph image is declared without its release.
-        images.append(replacement or (image + release if image.endswith(":v") else image))
+        official = [image + each for each in release.split("+")] if image.endswith(":v") else [image]
+        images += [replacement] if replacement else official
     return list(dict.fromkeys(images))
 
 
@@ -475,9 +586,16 @@ def go_test(names, tests, tags, environment, evidence=None):
 
 
 def bug_tags(release, machine):
-    """The build tags for one release on this machine, separated by commas."""
-    arm64 = ARM64_BUG_TAGS.get(release) if machine in ("arm64", "aarch64") else None
-    return ",".join(filter(None, (BUG_TAGS.get(release), arm64)))
+    """The build tags for the releases of one job on this machine, separated by commas."""
+    tables = (BUG_TAGS, ARM64_BUG_TAGS) if machine in ("arm64", "aarch64") else (BUG_TAGS,)
+    chosen = [table[each] for each in release.split("+") for table in tables if each in table]
+    return ",".join(dict.fromkeys(tag for tags in chosen for tag in tags.split(",")))
+
+
+def accepted_skip(skip, release):
+    """Whether CI accepts this skip. A test in the job of a pair asked for that
+    pair, so that only the network mode can have nothing to test."""
+    return NOT_APPLICABLE in skip and ("+" not in release or NOT_APPLICABLE + "CEPH_TEST_NETWORK=" in skip)
 
 
 def run(entry, tests, output=None):
@@ -492,7 +610,8 @@ def run(entry, tests, output=None):
         print("Preparing Ryuk:", ryuk, flush=True)
         pull_all(list(dict.fromkeys([ryuk, *sorted(set(images.values())), *helper_images(),
                                      *external_images(names, release)])))
-        check_release(images["CEPH_TEST_ESSENTIAL_IMAGE"], release)
+        for variable, each in zip(("CEPH_TEST_ESSENTIAL_IMAGE", "CEPH_TEST_OTHER_ESSENTIAL_IMAGE"), release.split("+")):
+            check_release(images[variable], each)
     except PreparationError as error:
         reason = str(error)
         problem = "Image preparation failed, go test did not run: " + reason
@@ -528,7 +647,7 @@ def run(entry, tests, output=None):
     # On a desk a missing kernel module is a fact, and other work looks like a leftover.
     if os.environ.get("CI"):
         problems += ["skipped " + skip for record in records.values() for skip in record["skipped"]
-                     if NOT_APPLICABLE not in skip]
+                     if not accepted_skip(skip, release)]
         problems += ["left behind: " + item for item in leftovers(before)]
     report(entry, records, problems, output)
     return problems
@@ -572,7 +691,7 @@ def report(entry, records, problems, output):
             lines.append("- XPASS %s (%s network) passed although a [known issue](%s) says that %s. "
                          "Review its entry in expected_failures.py." % (name, found["network"], found["issue"], found["reason"]))
     lines += ["- " + problem for problem in problems]
-    lines += ["- skipped " + skip for record in records.values() for skip in record["skipped"] if NOT_APPLICABLE in skip]
+    lines += ["- skipped " + skip for record in records.values() for skip in record["skipped"] if accepted_skip(skip, entry["release"])]
     for name, record in sorted(records.items()):
         if record["result"] in ("fail", "missing"):
             again = "python3 .github/scripts/tests.py run %s --release %s" % (name, entry["release"])
@@ -622,7 +741,8 @@ def main(argv=None):
         child.add_argument("words", nargs="*", help="smoke, all, the first word of a topic, or a test name pattern")
         if command != "run":
             child.add_argument("--changed", metavar="BASE", help="what a pull request onto BASE runs")
-        child.add_argument("--release", action="append", help="Ceph release, or all; default " + RELEASES[0])
+        child.add_argument("--release", action="append", help="Ceph release, older+newer for a test of two releases, or all; "
+                           "default " + RELEASES[0] + " and every pair of the chosen tests")
         child.add_argument("--source", choices=("pruned", "upstream"), default="pruned")
         child.add_argument("--network", choices=("default", "host", "bridge"), default="",
                            help="one network mode; without it a test runs in each of its modes")
@@ -638,9 +758,13 @@ def main(argv=None):
         return 1 if run(json.loads(args.json), tests, args.output) else 0
     try:
         chosen = choose(args, tests) if args.command != "run" else select(args.words, tests)
+        releases = expand(args.release, chosen)
+        places = homes(chosen, releases, args.source)
+        groups = [] if args.command != "plan" else plan(chosen, tests, releases, args.network, args.source, args.runner)
+        for word, release in args.also if args.command == "plan" else ():
+            groups += plan(select([word], tests), tests, [release], args.network, args.source, args.runner)
     except ValueError as error:
         parser.error(str(error))
-    releases = [r for value in args.release or RELEASES[:1] for r in (RELEASES if value == "all" else (value,))]
     if args.command == "list":
         for name in sorted(chosen, key=lambda name: (tests[name].topic, name)):
             print("%-32s %-60s %s" % (tests[name].topic, name, chosen[name]))
@@ -649,16 +773,12 @@ def main(argv=None):
     if args.command == "run":
         if not chosen:
             parser.error("name the tests to run")
-        places = homes(chosen, releases, args.source)
         for name in chosen:
             if name in FIXED:
                 print("%s always runs Ceph %s" % (name, release_name(*FIXED[name])), flush=True)
         failed = [run(job(names, "%d tests" % len(names), release, args.network, source), tests)
                   for (release, source), names in places.items()]
         return 1 if any(failed) else 0
-    groups = plan(chosen, tests, releases, args.network, args.source, args.runner)
-    for word, release in args.also:
-        groups += plan(select([word], tests), tests, [release], args.network, args.source, args.runner)
     entries = matrix(groups)
     if args.discovery:
         entries = [{**entry, "discovery": True} for entry in entries]

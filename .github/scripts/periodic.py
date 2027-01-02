@@ -2,9 +2,11 @@
 """Run a few tests every day: failures again, supported releases first, and the
 rest spread evenly over every published Ceph patch.
 
-A cell is one Ceph patch from one image source: "18.2.4 pruned" or
-"18.2.4 upstream". The ledger, periodic.json on the scenario-history branch,
-counts how often each cell has run each test:
+A cell is one Ceph patch from one image source, "18.2.4 pruned" or
+"18.2.4 upstream", or a pair of releases that tests run together, such as
+"19.2.8+20.2.6 pruned". A test of two releases runs in the cells of its pairs
+only, and its results count for no single release. The ledger, periodic.json on
+the scenario-history branch, counts how often each cell has run each test:
 
   {"18.2.4 pruned": {"TestRGWS3": {"runs": 2, "last": "2026-12-29", "counted": [5, 7],
                                    "result": "fail", "seconds": 95,
@@ -19,12 +21,13 @@ plan fills the jobs of one day in this order:
 
   1. REPEATS jobs at most repeat tests whose last result is a failure, the ones
      that have waited longest first. Time left over goes to the same cell.
-  2. SUPPORTED jobs go to the cells of the supported releases.
+  2. SUPPORTED jobs go to the cells of the supported releases and of the pairs.
   3. The others go to any cell.
 
 2 and 3 always take what has run least: first the cell, then its tests, until
-the job is full. New patches and new tests have run zero times, so they come
-first in their group without any list to maintain. A tie goes to the test that
+the job is full. What a cell has run is the average of its tests, because a cell
+of two releases has few of them. New patches and new tests have run zero times,
+so they come first in their group without any list to maintain. A tie goes to the test that
 has run least anywhere, and then to a shuffle seeded with the date. A test with
 a fixed image (tests.FIXED) belongs to one cell only.
 
@@ -44,7 +47,7 @@ import tests
 
 JOBS = 18             # a day; periodic.yml runs them one after another
 REPEATS = 2           # of them at most for failures
-SUPPORTED = 11        # of them for the supported releases
+SUPPORTED = 11        # of them for the supported releases and the pairs
 MINUTES = 20          # test time of one job
 UNKNOWN_SECONDS = 120  # a test that has not run yet
 SOURCES = ("pruned", "upstream")
@@ -58,7 +61,7 @@ def cell_name(release, source):
 
 def belongs(name, cell):
     """Whether this cell runs the test."""
-    return name not in tests.FIXED or cell_name(*tests.FIXED[name]) == cell
+    return tests.belongs(name, *cell.split(" "))
 
 
 def runs(ledger, cell, name):
@@ -113,10 +116,10 @@ class Day:
         self.jobs.append((*cell.split(" "), chosen))
 
     def least_run(self, cells):
-        """The cell with the fewest runs that still has a test to plan, or None."""
+        """The cell whose tests ran least on average and that still has one to plan, or None."""
         cells = [cell for cell in cells if len(self.planned[cell]) < len(self.names[cell])]
         self.order.shuffle(cells)
-        return min(cells, key=lambda cell: sum(self.runs[cell].values()), default=None)
+        return min(cells, key=lambda cell: sum(self.runs[cell].values()) / len(self.runs[cell]), default=None)
 
 
 def plan(ledger, names, releases, seed, jobs=JOBS, repeats=REPEATS, supported=SUPPORTED, minutes=MINUTES):
@@ -127,7 +130,8 @@ def plan(ledger, names, releases, seed, jobs=JOBS, repeats=REPEATS, supported=SU
         cell = waiting[0][0]
         day.add(cell, [name for other, name in waiting if other == cell])
         waiting = [(other, name) for other, name in waiting if name not in day.planned[other]]
-    first = [cell_name(release, source) for release in releases if release in tests.RELEASES for source in SOURCES]
+    first = [cell_name(release, source) for release in releases if "+" in release or release in tests.RELEASES
+             for source in SOURCES]
     for cells, end in ((first, len(day.jobs) + supported), (list(day.names), jobs)):
         while len(day.jobs) < min(end, jobs) and (cell := day.least_run(cells)):
             day.add(cell)
@@ -215,7 +219,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     ledger = json.loads(args.ledger.read_text(encoding="utf-8")) if args.ledger.is_file() else {}
     names = [name for name, test in tests.find_tests().items() if not test.manual]
-    releases = tests.published_releases()
+    releases = tests.published_releases() + tests.pairs_of(names)
     today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
     if args.command == "plan":
         planned = plan(ledger, names, releases, today)
