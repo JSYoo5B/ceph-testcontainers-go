@@ -167,6 +167,7 @@ func TestExtensionStoreFieldIsOnlyTouchedByItsMethods(t *testing.T) {
 func TestExtensionStoreMethodsMakeOnlyTheirPinnedCalls(t *testing.T) {
 	methodAudit{label: "extensionStore", own: isExtensionStoreReceiver, methods: extensionStoreMethods,
 		lock:      "mu",
+		writers:   map[string][]string{"states": {"getOrCreate"}},
 		forbidden: []string{"Container", "closed", "controlPlane", "settings", "bootstrap"}, forbiddenMembers: []string{"mu", "controlMu", "configMu", "extensionsMu"}, self: "s"}.check(t)
 }
 

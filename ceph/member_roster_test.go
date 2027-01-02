@@ -190,13 +190,13 @@ var memberRosterMethods = map[string][]string{
 	"currentManager": {".manager", "invalid"},
 }
 
-// memberRosterFieldWriters pins which methods assign each field, directly or
+// memberRosterFieldWriters pins which methods change each field, directly or
 // by index.
 var memberRosterFieldWriters = map[string][]string{
 	"firstMgr": {"dropManager", "recordInitialManager", "clearInitialManager"},
-	"monitors": {"addMonitor"},
-	"managers": {"addManager"},
-	"services": {"setService"},
+	"monitors": {"addMonitor", "dropMonitor"},
+	"managers": {"addManager", "dropManager"},
+	"services": {"dropService", "setService"},
 }
 
 // TestMemberRosterFieldIsOnlyTouchedByItsMethods guards the ownership written

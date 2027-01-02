@@ -137,10 +137,10 @@ var osdRegistryMethods = map[string][]string{
 	"placementDomains": {".each", "*.Placement", "crushBucket"},
 }
 
-// osdRegistryFieldWriters pins which methods assign each field.
+// osdRegistryFieldWriters pins which methods change each field.
 var osdRegistryFieldWriters = map[string][]string{
-	"owned":    {"register", "replace"},
-	"detached": {"park"},
+	"owned":    {"forget", "park", "register", "replace"},
+	"detached": {"park", "unpark"},
 }
 
 func osdRegistryUse(sel *ast.SelectorExpr) bool { return sel.Sel.Name == "osdHandles" }

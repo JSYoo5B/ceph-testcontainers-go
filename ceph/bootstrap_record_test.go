@@ -307,7 +307,12 @@ func TestBootstrapRecordFieldIsOnlyTouchedByItsMethods(t *testing.T) {
 // closed or another mutex.
 func TestBootstrapRecordMethodsMakeOnlyTheirPinnedCalls(t *testing.T) {
 	methodAudit{label: "bootstrapRecord", own: isBootstrapReceiver, methods: bootstrapRecordMethods,
-		lock:      "mu",
+		lock: "mu",
+		writers: map[string][]string{
+			"config":      {"applyDefaultCRUSHRule", "publishConfig", "recordConfig"},
+			"keyring":     {"publishKeyring", "recordKeyring"},
+			"cephVersion": {"recordVersion"},
+		},
 		forbidden: []string{"Container", "closed", "controlPlane", "settings"}, forbiddenMembers: []string{"mu", "controlMu", "configMu", "extensionsMu"}, self: "r"}.check(t)
 }
 

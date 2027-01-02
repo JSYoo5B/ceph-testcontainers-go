@@ -73,7 +73,8 @@ func TestFaultRegistryFieldIsOnlyTouchedByItsMethods(t *testing.T) {
 // listed, only undo operates on a lock and only through its sync.Locker
 // parameter, and no method names Container, its closed flag or its mutex.
 func TestFaultRegistryMethodsMakeOnlyTheirPinnedCalls(t *testing.T) {
-	methodAudit{label: "faultRegistry", own: isFaultRegistryReceiver, methods: faultRegistryMethods, lockOf: map[string]string{"undo": "*"},
+	methodAudit{label: "faultRegistry", own: isFaultRegistryReceiver, methods: faultRegistryMethods, lockOf: map[string]string{"undo": lockParameter},
+		writers:   map[string][]string{"entries": {"release", "reserve", "settle"}},
 		forbidden: []string{"Container"}, forbiddenMembers: []string{"closed", "mu", "controlMu", "configMu"}}.check(t)
 }
 

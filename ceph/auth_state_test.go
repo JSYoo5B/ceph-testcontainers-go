@@ -172,7 +172,14 @@ func TestAuthStateFieldsAreOnlyTouchedByItsMethods(t *testing.T) {
 // calls, so none takes a lock, none calls into Container and the records stay
 // guarded by the caller's Container.mu alone.
 func TestAuthStateMethodsMakeOnlyTheirPinnedCalls(t *testing.T) {
-	methodAudit{label: "authState", own: isAuthStateReceiver, methods: authStateMethods}.check(t)
+	methodAudit{label: "authState", own: isAuthStateReceiver, methods: authStateMethods,
+		writers: map[string][]string{
+			"fences":      {"dropFence", "fenceFor"},
+			"secrets":     {"addSecret"},
+			"keys":        {"confirmKey"},
+			"strays":      {"addStray", "dropStrays", "forgetRemovedStrays"},
+			"revocations": {"dropRevocation", "dropRevocationIf", "setRevocation"},
+		}}.check(t)
 }
 
 func authRecordsUse(sel *ast.SelectorExpr) bool { return sel.Sel.Name == "authRecords" }
