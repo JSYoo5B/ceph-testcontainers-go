@@ -78,7 +78,7 @@ func (f *restoreCLI) Exec(_ context.Context, args []string, _ ...tcexec.ProcessO
 
 func dashboardRestoreState(f *restoreCLI) *state {
 	s := &state{cluster: testhelper.TestCluster(f, testhelper.TestConfig{StartupTimeout: time.Second}), registry: &registry{},
-		username: "tester", role: "read-only", password: "fixture-password", cert: []byte("new-cert"), key: []byte("new-key")}
+		username: "tester", role: "read-only", password: "fixture-password", cert: []byte("new-cert"), key: []byte("new-key"), endpointRetry: endpointRetryInterval}
 	s.registry.active = s
 	return s
 }
