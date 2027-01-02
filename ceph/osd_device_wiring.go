@@ -8,53 +8,28 @@ import (
 // seal spends the creation one-shot without creating anything, so that no
 // holder of this recipe can start it any more. startOSD then reports the
 // ordinary "do not replay" error. Sealing a recipe that was already started
-// changes nothing; the table's release rules (osd_device_claims.go) cover a
-// claim whose creation was attempted.
+// changes nothing; the release rules of osdDeviceClaims cover a claim whose
+// creation was attempted.
 func (r *osdLaunchRecipe) seal() { r.started.CompareAndSwap(false, true) }
 
-// registerBlockDeviceOSD is the one serialized wiring step of the block-device
-// launch: it registers the next OSD, builds its launch recipe, maps the
-// caller-verified device into that recipe and publishes the claim of the device
-// under the caller's lease token, and hands the launch back for startOSD. It is
-// the only caller of osdLaunchRecipe.attachBlockDevice and of
-// osdDeviceClaims.claim. Its one production caller is addBlockDeviceOSD
-// (osd_device_launch.go, osdDeviceWiringCallers), which the public
-// fault/blockio.Container.AttachOSD reaches through internal/faulthook. The
-// default OSD launch, AddOSD and the initial OSDs do not reach it.
+// registerBlockDeviceOSD registers the next OSD, builds its launch recipe, maps
+// the caller-verified device into that recipe and claims the device under the
+// caller's lease token. It hands the launch back for startOSD. The caller holds
+// Container.mu and keeps it through startOSD; osd_device_launch.go describes the
+// lease and the locks.
 //
-// Lock. The caller holds Container.mu, taken with lockTopologyStep, and keeps
-// it through startOSD, exactly as AddOSD keeps it through registerOSD and
-// startOSD. This function takes no lock, starts no goroutine and adds no
-// mutex, so the order is the existing one: Container.mu, then the leaf locks
-// that registerOSD's collaborators take.
-// Inside the step the order is fixed: validate the inputs (pure), registerOSD
-// (which builds the recipe through newOSDLaunchRecipe), attachBlockDevice,
-// claim. Nothing is published by an input check; the claim table is written
-// last and only after the attach, so the table never holds a claim for a recipe
-// that has no device.
+// The order is fixed: check the inputs, registerOSD, attachBlockDevice, claim.
+// The claim comes last, so the table never holds one for a recipe without a
+// device. The token is opaque and passes through unchanged.
 //
-// Lease token. The token is opaque: the table compares it and never interprets
-// it, and this function passes it through unchanged. The caller owns the
-// external lease (the file, loop and device-mapper chain, its identity checks
-// and its release barrier) and keeps it through uncertain startup and owned
-// cleanup. This function never releases, shortens or hands over that lease, and
-// no result of it, success or failure, authorizes the caller to release the
-// chain. Dropping the claim says only that no container of this cluster can
-// hold the device any more.
-//
-// Failures, each with nothing published. An invalid device or token fails
-// before registerOSD: no OSD is registered and the zero launch is returned. A
-// failure of registerOSD is returned as it is, with no claim. A failure of the
-// attach or of the claim leaves the OSD registered, as every later failure of
-// registerOSD does, and Terminate owns it; the recipe is sealed with seal
-// because its creation was never attempted, so it cannot start, and the
-// returned launch carries the OSD and that sealed recipe. A refused claim
-// changes nothing in the table. On success the claim is held with its creation
-// not attempted; from then on the claim follows the table's own rules: released
-// by osdDeviceClaims.release(osd, false), which seals the recipe, until
-// startOSD attempts the creation, and kept after any attempted or uncertain
-// creation until a confirmed container removal (removeOSD, terminate, settle).
-// The caller must not drop a claim any other way.
+// An invalid device or token fails before registerOSD: no OSD is registered and
+// the zero launch is returned. A failure of registerOSD is returned as it is. A
+// failure of the attach or of the claim leaves the OSD registered for Terminate
+// and no new claim; the recipe is sealed, because its creation was never
+// attempted, and the returned launch carries the OSD and that recipe. On
+// success the claim is held with its creation not attempted, and from then on
+// follows the rules of osdDeviceClaims. The caller must not drop it any other
+// way.
 func (f osdFleet) registerBlockDeviceOSD(ctx context.Context, config OSDConfig, image string, device osdBlockDevice, lease string) (osdLaunch, error) {
 	if err := device.validate(); err != nil {
 		return osdLaunch{}, err

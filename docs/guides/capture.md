@@ -39,7 +39,9 @@ session, err := capture.Start(ctx, monitor, capture.Request{
 })
 if session != nil {
 	t.Cleanup(func() {
-		if _, err := session.Stop(context.Background()); err != nil {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		if _, err := session.Stop(cleanupCtx); err != nil {
 			t.Error("capture cleanup failed at Stop")
 		}
 	})

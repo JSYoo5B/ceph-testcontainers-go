@@ -36,7 +36,13 @@ build test conditions; they are not a cluster administration tool. See
 ```go
 hold, err := override.SetOSDFlag(ctx, cluster, ceph.OSDFlagNoOut, true)
 // hold is never nil: after a refusal its Restore does nothing.
-defer hold.Restore(context.Background())
+t.Cleanup(func() {
+	cleanupCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	if err := hold.Restore(cleanupCtx); err != nil {
+		t.Errorf("restore noout: %v", err)
+	}
+})
 if err != nil {
 	t.Fatal(err)
 }
@@ -56,7 +62,7 @@ of the same bit leaves no ownership evidence.
 
 ## Concepts and limits
 
-- Every function returns a non-nil handle, so it can be deferred before the
+- Every function returns a non-nil handle, so its `Restore` can be registered before the
   error is checked. A refused call returns a handle that owns nothing; an
   uncertain one (the change may have been applied) returns a real handle
   whose `Restore` first waits for its outstanding native write. `Restore` undoes only what the call did, is

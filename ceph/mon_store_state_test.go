@@ -2,8 +2,6 @@ package ceph
 
 import (
 	"go/ast"
-	"go/token"
-	"go/types"
 	"testing"
 )
 
@@ -56,48 +54,6 @@ func TestMonStoreStateCallersHoldTheTopologyLock(t *testing.T) {
 // labeled-container removal and after the OSD retry stages, before the run
 // volume.
 func TestTerminateReleasesMonStoresInTheirTwoStagesInOrder(t *testing.T) {
-	for _, parsed := range parseProductionFilesWithTerminateSteps(t) {
-		for _, decl := range parsed.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Body == nil || !isContainerTerminate(fn) {
-				continue
-			}
-			at := map[string][]token.Pos{}
-			ast.Inspect(fn.Body, func(n ast.Node) bool {
-				if call, ok := n.(*ast.CallExpr); ok {
-					at[types.ExprString(call)] = append(at[types.ExprString(call)], call.Pos())
-				}
-				return true
-			})
-			order := []string{
-				"c.lockTopology(ctx)",
-				"c.fleet.stores.releaseVolume(ctx, c.fleet.osdHandles.count() == 0 && osdOfflineErr == nil)",
-				"c.Container.Terminate(ctx, opts...)",
-				"c.monStores.ReleaseStores(ctx)",
-				"c.controlPlane.terminate(ctx, opts...)",
-				"c.startup.removeLabeledContainers(ctx, retainedAgents)",
-				"c.fleet.stores.retryVolume(ctx, volumeErr, c.fleet.osdHandles.count() == 0 && osdOfflineErr == nil)",
-				"c.monStores.RetryStores(ctx, monStoreErr)",
-				"c.runDir.release(ctx)",
-			}
-			var problems []string
-			for _, name := range order {
-				if len(at[name]) != 1 {
-					problems = append(problems, name+" must be called exactly once in terminate")
-				}
-			}
-			if len(problems) == 0 {
-				for i := 1; i < len(order); i++ {
-					if at[order[i-1]][0] >= at[order[i]][0] {
-						problems = append(problems, order[i-1]+" must come before "+order[i])
-					}
-				}
-			}
-			if len(problems) != 0 {
-				t.Fatalf("terminate changed the MON store release order: %v", problems)
-			}
-			return
-		}
-	}
-	t.Fatal("Container.terminate not found")
+	requireTerminateOrder(t, "lockTopology", "stores.releaseVolume", "first.Terminate", "monStores.ReleaseStores", "controlPlane.terminate",
+		"startup.removeLabeledContainers", "stores.retryVolume", "monStores.RetryStores", "runDir.release")
 }

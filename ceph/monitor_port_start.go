@@ -3,7 +3,6 @@ package ceph
 import (
 	"context"
 	"errors"
-	"time"
 
 	"github.com/testcontainers/testcontainers-go"
 )
@@ -58,7 +57,7 @@ func (c *Container) startOnLeasedPorts(ctx context.Context, probeLease bool, ima
 		return nil, nil, false, err
 	}
 	ctr, err = create(ctx, lease.Ports)
-	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 	releaseErr := lease.Release(cleanupCtx)
 	cancel()
 	if err != nil || releaseErr != nil {
@@ -74,7 +73,7 @@ func (c *Container) startOnLeasedPorts(ctx context.Context, probeLease bool, ima
 // volume that lost its host ports. A container that is already gone is not
 // an error.
 func terminateLostPortsMonitor(ctx context.Context, ctr testcontainers.Container) (testcontainers.Container, error) {
-	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 	defer cancel()
 	if err := ctr.Terminate(cleanupCtx); !onlyMissingHostResource(err) {
 		return ctr, err

@@ -58,12 +58,12 @@ func TestPortLeaseStateReleaseTriesEveryLeaseAndKeepsAFailedOneForRetry(t *testi
 	}
 }
 
-// portLeaseMethods pins the component: the calls each method makes. None takes
+// portLeaseMethods pins the component: the functions each method calls. None takes
 // a lock or calls into Container.
 var portLeaseMethods = map[string][]string{
-	"track":   {"append"},
-	"count":   {"len"},
-	"release": {"lease.Release(ctx)", "append"},
+	"track":   nil,
+	"count":   nil,
+	"release": {"*.Release"},
 }
 
 func portLeaseUse(sel *ast.SelectorExpr) bool { return sel.Sel.Name == "portLeases" }
@@ -98,13 +98,7 @@ func TestPortLeaseStateFieldIsOnlyTouchedByItsMethods(t *testing.T) {
 // listed (none locks or calls into Container), and the slice is assigned only
 // by track.
 func TestPortLeaseStateMethodsMakeOnlyTheirPinnedCalls(t *testing.T) {
-	methodAudit{label: "portLeaseState", own: isPortLeaseReceiver, methods: portLeaseMethods, writers: map[string][]string{"leases": {"track"}},
-		render: func(call *ast.CallExpr) string {
-			if name := types.ExprString(call.Fun); name != "lease.Release" {
-				return name
-			}
-			return "lease.Release(ctx)"
-		}}.check(t)
+	methodAudit{label: "portLeaseState", own: isPortLeaseReceiver, methods: portLeaseMethods, writers: map[string][]string{"leases": {"track"}}}.check(t)
 }
 
 // portLeaseCallers lists every function outside the component that calls one
@@ -145,48 +139,9 @@ func TestPortLeaseStateCallersAreAudited(t *testing.T) {
 // and the native commands are stopped, and before the services, the OSDs and
 // the monitors are terminated, exactly once.
 func TestTerminateReleasesPortLeasesAfterNativeCommandsAndBeforeTheServices(t *testing.T) {
-	for _, parsed := range parseProductionFilesWithTerminateSteps(t) {
-		for _, decl := range parsed.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Body == nil || !isContainerTerminate(fn) {
-				continue
-			}
-			var undo, stop, services []token.Pos
-			var release []token.Pos
-			ast.Inspect(fn.Body, func(n ast.Node) bool {
-				switch x := n.(type) {
-				case *ast.CallExpr:
-					if sel, ok := x.Fun.(*ast.SelectorExpr); ok {
-						switch sel.Sel.Name {
-						case "undo":
-							if recv, ok := sel.X.(*ast.SelectorExpr); ok && faultsUse(recv) {
-								undo = append(undo, x.Pos())
-							}
-						case "stopAll":
-							if types.ExprString(sel.X) == "c.native" {
-								stop = append(stop, x.Pos())
-							}
-						case "release":
-							if recv, ok := sel.X.(*ast.SelectorExpr); ok && portLeaseUse(recv) {
-								release = append(release, x.Pos())
-							}
-						}
-					}
-				case *ast.RangeStmt:
-					if types.ExprString(x.X) == "c.members.roster.eachService()" {
-						services = append(services, x.Pos())
-					}
-				}
-				return true
-			})
-			if len(undo) != 1 || len(stop) == 0 || len(release) != 1 || len(services) != 1 {
-				t.Fatalf("terminate must call faults.undo and portLeases.release once, c.native.stopAll at least once and range over services once: %d %d %d %d", len(undo), len(stop), len(release), len(services))
-			}
-			if !(undo[0] < release[0] && stop[0] < release[0] && release[0] < services[0]) {
-				t.Fatal("terminate must release the port leases after the faults and native commands and before the services")
-			}
-			return
-		}
+	requireTerminateOrder(t, "faults.undo", "portLeases.release", "roster.eachService")
+	calls := terminateCalls(t)
+	if at := slices.Index(calls, "native.stopAll"); at < 0 || at > slices.Index(calls, "portLeases.release") {
+		t.Error("terminate must stop the native commands before it releases the port leases")
 	}
-	t.Fatal("Container.terminate not found")
 }

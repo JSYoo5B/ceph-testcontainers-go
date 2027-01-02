@@ -48,6 +48,8 @@ type rgwRadosReceipt struct {
 // Its key is located in exactly one index shard before DELETE; deleting it
 // removes the head and that key at once and leaves the tails to the garbage
 // collector, which lists them until "gc process" removes them.
+// The bucket is unversioned, and the test runs "gc process" itself, so it sets
+// no garbage collection option and does not wait for the background worker.
 func TestRGWRadosReceipt(t *testing.T) {
 	testgate.Docker(t)
 	harness.ParallelWhenEnabled(t)

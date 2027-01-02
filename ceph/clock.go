@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clockimage"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
@@ -214,7 +213,7 @@ var clockHelperFiles = func(ctx context.Context, image, owner string) (manifest,
 	ctr, err := runContainer(ctx, image, clockHelperRequest(owner)...)
 	if ctr != nil {
 		defer func() {
-			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 			defer cancel()
 			if terminateErr := ctr.Terminate(cleanupCtx); terminateErr != nil {
 				err = errors.Join(err, fmt.Errorf("%w: %w", errClockHelperRemoval, terminateErr))

@@ -10,8 +10,18 @@ survive. The optional
 package evaluates one captured receiver or image replay observation against a
 stated expectation.
 
-Snippets run inside a test function with `ctx := t.Context()`. Fragments
-that do not show their own `Run` use the fixture named in the scenario
+Snippets run inside a test function whose `ctx` has a deadline. A state that never
+arrives then fails the test, and its cleanup still runs. The test binary needs a
+longer [`-timeout`](README.md#give-the-test-binary-enough-time) for that:
+
+```go
+// Run with go test -timeout=30m. The default, 10 minutes for the whole package,
+// ends the process first, without the error of the wait and without cleanup.
+ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
+defer cancel()
+```
+
+Fragments that do not show their own `Run` use the fixture named in the scenario
 (`source`, `destination`, `link`).
 
 `rbdmirror.Run` returns an `*rbdmirror.Container`. It owns the receiver daemon
@@ -27,9 +37,8 @@ Use a package-level constant when a helper also starts containers.
 
 ## Helpers
 
-The examples share these helpers. `run` executes a command in any container and
-returns its exit code and combined output. `poll` repeats a check every two
-seconds until it holds or the context ends. `newCluster` starts a cluster with
+This page uses `poll` from [RBD](rbd.md#helpers), which repeats a check until it
+holds or the context ends, and the helpers below. `newCluster` starts a cluster with
 the initialized pool `volumes`. `writeData` writes test data through librbd.
 `waitReplicated` compares the exported bytes of the source and destination
 images; stop writers and create the checkpoint first. `waitTransmitPeer` waits
@@ -43,7 +52,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"io"
 	"strings"
 	"testing"
 	"time"
@@ -53,32 +61,11 @@ import (
 	"github.com/JSYoo5B/ceph-testcontainers-go/rbd/expect"
 	rbdmirror "github.com/JSYoo5B/ceph-testcontainers-go/rbd/mirror"
 	"github.com/testcontainers/testcontainers-go"
-	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
-
-func run(ctx context.Context, ctr testcontainers.Container, cmd ...string) (int, string, error) {
-	code, reader, err := ctr.Exec(ctx, cmd, tcexec.Multiplexed())
-	if err != nil {
-		return 0, "", err
-	}
-	out, err := io.ReadAll(reader)
-	return code, string(out), err
-}
-
-func poll(ctx context.Context, t *testing.T, what string, done func() bool) {
-	t.Helper()
-	for !done() {
-		select {
-		case <-ctx.Done():
-			t.Fatalf("%s: %v", what, ctx.Err())
-		case <-time.After(2 * time.Second):
-		}
-	}
-}
 
 // newCluster registers the cluster's cleanup before the mirror's, so the
 // mirror is terminated first.
-func newCluster(ctx context.Context, t *testing.T) *ceph.Container {
+func newCluster(t *testing.T, ctx context.Context) *ceph.Container {
 	t.Helper()
 	cluster, err := rbd.Run(ctx, cephImage,
 		rbd.WithPools(ceph.PoolConfig{Name: "volumes"}),
@@ -98,7 +85,7 @@ func newCluster(ctx context.Context, t *testing.T) *ceph.Container {
 }
 
 // rbdCLI is SourceRBD or DestinationRBD of the cluster to act on.
-func writeData(ctx context.Context, t *testing.T, rbdCLI func(context.Context, ...string) ([]byte, error), spec string) {
+func writeData(t *testing.T, ctx context.Context, rbdCLI func(context.Context, ...string) ([]byte, error), spec string) {
 	t.Helper()
 	if _, err := rbdCLI(ctx, "bench", "--io-type", "write",
 		"--io-size", "64K", "--io-total", "2M", "--io-pattern", "rand", spec); err != nil {
@@ -106,21 +93,21 @@ func writeData(ctx context.Context, t *testing.T, rbdCLI func(context.Context, .
 	}
 }
 
-func waitReplicated(ctx context.Context, t *testing.T, link *rbdmirror.Container, sourceSpec, destinationSpec string) {
+func waitReplicated(t *testing.T, ctx context.Context, link *rbdmirror.Container, sourceSpec, destinationSpec string) {
 	t.Helper()
 	want, err := link.SourceRBD(ctx, "export", "--no-progress", sourceSpec, "-")
 	if err != nil {
 		t.Fatal(err)
 	}
-	poll(ctx, t, destinationSpec+" did not match the source", func() bool {
+	poll(t, ctx, destinationSpec+" did not match the source", func() bool {
 		got, err := link.DestinationRBD(ctx, "export", "--no-progress", destinationSpec, "-")
 		return err == nil && bytes.Equal(got, want)
 	})
 }
 
-func waitTransmitPeer(ctx context.Context, t *testing.T, link *rbdmirror.Container, pool, destinationSite string) {
+func waitTransmitPeer(t *testing.T, ctx context.Context, link *rbdmirror.Container, pool, destinationSite string) {
 	t.Helper()
-	poll(ctx, t, "source never listed "+destinationSite+" as a transmit peer", func() bool {
+	poll(t, ctx, "source never listed "+destinationSite+" as a transmit peer", func() bool {
 		out, err := link.SourceRBD(ctx, "mirror", "pool", "info", pool, "--format", "json")
 		if err != nil {
 			return false
@@ -146,15 +133,15 @@ func waitTransmitPeer(ctx context.Context, t *testing.T, link *rbdmirror.Contain
 }
 
 // rbdCLI is SourceRBD or DestinationRBD of the cluster to promote.
-func promote(ctx context.Context, t *testing.T, rbdCLI func(context.Context, ...string) ([]byte, error), spec string) {
+func promote(t *testing.T, ctx context.Context, rbdCLI func(context.Context, ...string) ([]byte, error), spec string) {
 	t.Helper()
-	poll(ctx, t, "promote "+spec, func() bool {
+	poll(t, ctx, "promote "+spec, func() bool {
 		_, err := rbdCLI(ctx, "mirror", "image", "promote", spec)
 		return err == nil
 	})
 }
 
-func destinationPeerUUID(ctx context.Context, t *testing.T, link *rbdmirror.Container, pool string) string {
+func destinationPeerUUID(t *testing.T, ctx context.Context, link *rbdmirror.Container, pool string) string {
 	t.Helper()
 	out, err := link.DestinationRBD(ctx, "mirror", "pool", "info", pool, "--format", "json")
 	if err != nil {
@@ -175,9 +162,11 @@ through librbd like any application writer. Use your own client in a real test.
 
 ```go
 func TestSnapshotMirroring(t *testing.T) {
+	// Run with go test -timeout=30m. The default, 10 minutes for the whole package,
+	// ends the process first, without the error of the wait and without cleanup.
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
 	defer cancel()
-	source, destination := newCluster(ctx, t), newCluster(ctx, t)
+	source, destination := newCluster(t, ctx), newCluster(t, ctx)
 
 	// The receivers run on the destination, so they use its rbd-aux image.
 	destinationFacts, err := ceph.FactsOf(destination)
@@ -194,14 +183,14 @@ func TestSnapshotMirroring(t *testing.T) {
 	if _, err := link.WaitReceiverReady(ctx); err != nil {
 		t.Fatal(err)
 	}
-	waitTransmitPeer(ctx, t, link, "volumes", "destination")
+	waitTransmitPeer(t, ctx, link, "volumes", "destination")
 
 	const spec = "volumes/disk"
 	if _, err := link.SourceRBD(ctx, "create", "--size", "8M",
 		"--image-feature", "layering,exclusive-lock", spec); err != nil {
 		t.Fatal(err)
 	}
-	writeData(ctx, t, link.SourceRBD, spec)
+	writeData(t, ctx, link.SourceRBD, spec)
 
 	// Enabling snapshot mirroring takes the first mirror snapshot.
 	if err := link.EnableImage(ctx, "disk"); err != nil {
@@ -210,14 +199,14 @@ func TestSnapshotMirroring(t *testing.T) {
 	if _, err := link.WaitReplayReady(ctx, "disk"); err != nil {
 		t.Fatal(err)
 	}
-	waitReplicated(ctx, t, link, spec, spec)
+	waitReplicated(t, ctx, link, spec, spec)
 
 	// Later writes travel only with the next mirror snapshot.
-	writeData(ctx, t, link.SourceRBD, spec)
+	writeData(t, ctx, link.SourceRBD, spec)
 	if _, err := link.SourceRBD(ctx, "mirror", "image", "snapshot", spec); err != nil {
 		t.Fatal(err)
 	}
-	waitReplicated(ctx, t, link, spec, spec)
+	waitReplicated(t, ctx, link, spec, spec)
 }
 ```
 
@@ -262,8 +251,8 @@ if err := link.EnableImage(ctx, "disk"); err != nil {
 if _, err := link.WaitReplayReady(ctx, "disk"); err != nil {
 	t.Fatal(err)
 }
-writeData(ctx, t, link.SourceRBD, "volumes/disk") // any librbd writer
-waitReplicated(ctx, t, link, "volumes/disk", "volumes/disk")
+writeData(t, ctx, link.SourceRBD, "volumes/disk") // any librbd writer
+waitReplicated(t, ctx, link, "volumes/disk", "volumes/disk")
 ```
 
 With pool scope, every image that has the `journaling` feature is mirrored
@@ -312,7 +301,7 @@ Planned failover moves the primary image from A to B and back without
 for the other. Give each cluster one site name and keep it in both links.
 
 ```go
-a, b := newCluster(ctx, t), newCluster(ctx, t)
+a, b := newCluster(t, ctx), newCluster(t, ctx)
 
 // The receivers run on each link's destination, so each link uses its
 // destination's image.
@@ -340,8 +329,8 @@ testcontainers.CleanupContainer(t, reverse)
 if err != nil {
 	t.Fatal(err)
 }
-waitTransmitPeer(ctx, t, forward, "volumes", "site-b")
-waitTransmitPeer(ctx, t, reverse, "volumes", "site-a")
+waitTransmitPeer(t, ctx, forward, "volumes", "site-b")
+waitTransmitPeer(t, ctx, reverse, "volumes", "site-a")
 
 // forward.SourceRBD and reverse.DestinationRBD run on A;
 // forward.DestinationRBD and reverse.SourceRBD run on B.
@@ -350,37 +339,37 @@ if _, err := forward.SourceRBD(ctx, "create", "--size", "8M",
 	"--image-feature", "layering,exclusive-lock", spec); err != nil {
 	t.Fatal(err)
 }
-writeData(ctx, t, forward.SourceRBD, spec)
+writeData(t, ctx, forward.SourceRBD, spec)
 if err := forward.EnableImage(ctx, "disk"); err != nil {
 	t.Fatal(err)
 }
-waitReplicated(ctx, t, forward, spec, spec)
+waitReplicated(t, ctx, forward, spec, spec)
 
 // Failover A -> B. Stop A's writers first.
 if _, err := forward.SourceRBD(ctx, "mirror", "image", "demote", spec); err != nil {
 	t.Fatal(err)
 }
-promote(ctx, t, forward.DestinationRBD, spec) // retries until the demotion arrives
+promote(t, ctx, forward.DestinationRBD, spec) // retries until the demotion arrives
 
 // B is primary. Its changes reach A through the reverse link.
-writeData(ctx, t, reverse.SourceRBD, spec)
+writeData(t, ctx, reverse.SourceRBD, spec)
 if _, err := reverse.SourceRBD(ctx, "mirror", "image", "snapshot", spec); err != nil {
 	t.Fatal(err)
 }
-waitReplicated(ctx, t, reverse, spec, spec)
+waitReplicated(t, ctx, reverse, spec, spec)
 
 // Failback B -> A.
 if _, err := reverse.SourceRBD(ctx, "mirror", "image", "demote", spec); err != nil {
 	t.Fatal(err)
 }
-promote(ctx, t, reverse.DestinationRBD, spec)
+promote(t, ctx, reverse.DestinationRBD, spec)
 
 // A replicates to B again.
-writeData(ctx, t, forward.SourceRBD, spec)
+writeData(t, ctx, forward.SourceRBD, spec)
 if _, err := forward.SourceRBD(ctx, "mirror", "image", "snapshot", spec); err != nil {
 	t.Fatal(err)
 }
-waitReplicated(ctx, t, forward, spec, spec)
+waitReplicated(t, ctx, forward, spec, spec)
 ```
 
 User snapshots taken on either side travel with the image and keep their
@@ -412,7 +401,7 @@ if err := link.Stop(ctx, &grace); err != nil { // the initial daemon
 }
 // In snapshot mode B needs a transmit-capable peer to create its own mirror snapshots.
 if _, err := link.DestinationRBD(ctx, "mirror", "pool", "peer", "set", "volumes",
-	destinationPeerUUID(ctx, t, link, "volumes"), "direction", "rx-tx"); err != nil {
+	destinationPeerUUID(t, ctx, link, "volumes"), "direction", "rx-tx"); err != nil {
 	t.Fatal(err)
 }
 if _, err := link.DestinationRBD(ctx, "mirror", "image", "promote", "--force", spec); err != nil {
@@ -427,7 +416,7 @@ if _, err := link.DestinationRBD(ctx, "mirror", "image", "demote", spec); err !=
 if err := link.Start(ctx); err != nil {
 	t.Fatal(err)
 }
-poll(ctx, t, "split-brain report", func() bool {
+poll(t, ctx, "split-brain report", func() bool {
 	out, err := link.DestinationRBD(ctx, "mirror", "image", "status", spec, "--format", "json")
 	var status struct{ State, Description string }
 	return err == nil && json.Unmarshal(out, &status) == nil &&
@@ -437,7 +426,7 @@ poll(ctx, t, "split-brain report", func() bool {
 if _, err := link.DestinationRBD(ctx, "mirror", "image", "resync", spec); err != nil {
 	t.Fatal(err)
 }
-waitReplicated(ctx, t, link, spec, spec)
+waitReplicated(t, ctx, link, spec, spec)
 ```
 
 After the resync, B holds A's data and A's snapshots, B's own snapshots are
@@ -451,7 +440,7 @@ in the module fails over automatically.
 `volumes/disk`.
 
 ```go
-peerUUID := destinationPeerUUID(ctx, t, link, "volumes")
+peerUUID := destinationPeerUUID(t, ctx, link, "volumes")
 
 // Remove the destination's receiving peer while the receiver is stopped.
 grace := 3 * time.Second
@@ -473,7 +462,7 @@ if _, err := link.RebootstrapPeer(ctx); err != nil { // new peer with a new UUID
 if _, err := link.DestinationRBD(ctx, "mirror", "image", "resync", "volumes/disk"); err != nil {
 	t.Fatal(err)
 }
-waitReplicated(ctx, t, link, "volumes/disk", "volumes/disk")
+waitReplicated(t, ctx, link, "volumes/disk", "volumes/disk")
 ```
 
 `RebootstrapPeer` reuses the link's setup clients. It invalidates earlier
@@ -516,14 +505,14 @@ if _, err := link.AddDaemon(ctx, "receiver"); err != nil {
 if _, err := link.WaitReceiverReady(ctx); err != nil {
 	t.Fatal(err)
 }
-waitTransmitPeer(ctx, t, link, "volumes", "destination")
+waitTransmitPeer(t, ctx, link, "volumes", "destination")
 if err := link.EnableImage(ctx, "disk"); err != nil {
 	t.Fatal(err)
 }
 if _, err := link.SourceRBD(ctx, "mirror", "image", "snapshot", "volumes/disk"); err != nil {
 	t.Fatal(err)
 }
-waitReplicated(ctx, t, link, "volumes/disk", "volumes/disk")
+waitReplicated(t, ctx, link, "volumes/disk", "volumes/disk")
 ```
 
 The link still owns its setup containers. `Daemons()` is empty and the
@@ -739,7 +728,7 @@ if _, err := owner.SourceRBD(ctx, "mirror", "image", "enable", "volumes/batch/di
 if _, err := view.WaitReplayReady(ctx, "disk"); err != nil {
 	t.Fatal(err)
 }
-waitReplicated(ctx, t, owner, "volumes/batch/disk", "volumes/batch-replica/disk")
+waitReplicated(t, ctx, owner, "volumes/batch/disk", "volumes/batch-replica/disk")
 ```
 
 The two native commands are your own writes; they can leave partial

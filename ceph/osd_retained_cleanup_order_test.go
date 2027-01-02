@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -287,6 +286,40 @@ func TestReopenRechecksCancellationAfterTheStaleSocketCleanup(t *testing.T) {
 	}
 }
 
+// A command that answers although ctx has ended does not hide the cancellation:
+// Reopen checks ctx once more before the irreversible transition. The cluster
+// has no run volume, so no cleanup command reports the cancellation first.
+func TestReopenChecksCancellationBeforeItConsumesTheHandle(t *testing.T) {
+	cancelled := 0
+	for at := 1; ; at++ {
+		f := newRetainedFixture(t)
+		detached, err := osdHandle(t, t.Context(), f.cluster, 3).Detach(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		commands, consumed := 0, false
+		f.control.served = func(string) {
+			if commands++; commands == at {
+				consumed = detached.reopened
+				cancel()
+			}
+		}
+		osd, err := detached.Reopen(ctx)
+		cancel()
+		if commands < at || consumed {
+			break // Every command before the transition had its turn.
+		}
+		cancelled++
+		if !errors.Is(err, context.Canceled) || osd != nil || detached.reopened || f.runs != 0 {
+			t.Fatalf("canceled during command %d: %v, %v, consumed %t, runs %d", at, osd, err, detached.reopened, f.runs)
+		}
+	}
+	if cancelled == 0 {
+		t.Fatal("Reopen ran no command before the transition")
+	}
+}
+
 // A dispatched creation that returns no container may have lost its reply, so
 // it stays consumed and is never replayed.
 func TestReopenKeepsADispatchedCreationErrorConsumed(t *testing.T) {
@@ -364,55 +397,5 @@ func TestCompetingReopensDispatchOnce(t *testing.T) {
 			}
 			requireNoRegistrationOrStoreWrites(t, f)
 		})
-	}
-}
-
-// reopenOrderOK reports whether the reopenOSD source cleans the stale socket
-// and rechecks the context before it consumes the detached handle, which only
-// osdFleet.reopenDetached does.
-func reopenOrderOK(src string) bool {
-	start := strings.Index(src, "func (c *Container) reopenOSD(")
-	if start < 0 {
-		return false
-	}
-	body := src[start:]
-	if end := strings.Index(body, "\n}\n"); end >= 0 {
-		body = body[:end]
-	}
-	clean := strings.Index(body, "c.osdFleet().clearStaleOSDSocket(")
-	recheck := strings.Index(body[max(clean, 0):], "ctx.Err()")
-	consume := strings.Index(body, "c.osdFleet().reopenDetached(")
-	return clean >= 0 && consume >= 0 && recheck >= 0 && clean+recheck < consume &&
-		!strings.Contains(body, "detached.reopened = true") &&
-		strings.Count(body, "c.osdFleet().clearStaleOSDSocket(") == 1 && !strings.Contains(body, "c.clearAdminSocket(")
-}
-
-// The exact production source keeps the order; the control sources do not.
-func TestReopenSourceCleansBeforeConsuming(t *testing.T) {
-	src, err := os.ReadFile("osd_retained.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !reopenOrderOK(string(src)) {
-		t.Fatal("reopenOSD no longer cleans the stale socket and rechecks the context before consuming the handle")
-	}
-	old := `func (c *Container) reopenOSD(ctx context.Context) {
-	if err := ctx.Err(); err != nil {
-		return
-	}
-	osd, err := c.osdFleet().reopenDetached(ctx, detached, image)
-	if err := c.osdFleet().clearStaleOSDSocket(ctx, detached); err != nil {
-		return
-	}
-}
-`
-	noRecheck := strings.Replace(string(src), "// Last check before the irreversible transition.\n\tif err := ctx.Err(); err != nil {\n\t\treturn nil, err\n\t}\n", "", 1)
-	for name, control := range map[string]string{"old order": old, "no recheck": noRecheck, "missing": "package ceph\n"} {
-		if name == "no recheck" && noRecheck == string(src) {
-			t.Fatal("the no-recheck control did not change the source")
-		}
-		if reopenOrderOK(control) {
-			t.Fatalf("control %q was accepted", name)
-		}
 	}
 }

@@ -1,6 +1,7 @@
 # Snapshot clones, consistency and schedules
 
-Use the [shared setup and helpers](cephfs.md) for these examples.
+These examples run with the [setup](cephfs.md) of CephFS and use its [helpers](cephfs.md#helpers)
+`mustExec` and `restoreOnCleanup`.
 
 ## Restore a subvolume from a snapshot clone
 
@@ -85,8 +86,7 @@ On those releases omit the option and check only the queueing case.
 1. Prepare a source snapshot for a fixture clone A and a valid snapshot for the service to clone to B.
    Check with `subvolume.Names` that each target name is absent in its group.
 2. Apply these settings with `override.SetConfig` and `Section: "mgr"`.
-   Before checking each error, register a `t.Cleanup` callback for any non-nil handle.
-   Have it call `Restore` with a fresh timeout and report any error.
+   Before checking each error, pass the handle's `Restore` to `restoreOnCleanup`.
    This restores settings in reverse order even if setup stops halfway.
    `ceph.Observer.Configuration` shows the stored policy, which can differ from the running MGR's effective settings.
 
@@ -219,13 +219,7 @@ lease, err := snapschedule.Add(ctx, fs, snapschedule.Config{
 	Path: "/", Repeat: "1m", Retention: map[string]int{"n": 3},
 })
 if lease != nil {
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-		defer cancel()
-		if err := lease.Restore(ctx); err != nil {
-			t.Error(err)
-		}
-	})
+	restoreOnCleanup(t, "snapshot schedule", lease.Restore)
 }
 if err != nil {
 	t.Fatal(err)

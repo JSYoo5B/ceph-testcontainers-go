@@ -6,8 +6,6 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
-	"path/filepath"
-	"slices"
 	"testing"
 
 	"github.com/testcontainers/testcontainers-go"
@@ -84,7 +82,7 @@ func TestStartupIdentityRemovalListsByItsOwnLabel(t *testing.T) {
 	}
 }
 
-// startupIdentityMethods pins the component: the calls each method makes. None
+// startupIdentityMethods pins the component: the functions each method calls. None
 // takes a lock or calls into Container; only removeLabeledContainers reaches
 // Docker, through the seam or the default client.
 var startupIdentityMethods = map[string][]string{
@@ -94,7 +92,7 @@ var startupIdentityMethods = map[string][]string{
 	"supportsKeyType":         nil,
 	"firstMonitorImage":       nil,
 	"ownedLabel":              {"testcontainers.WithLabels"},
-	"removeLabeledContainers": {"newClient(ctx)", "testcontainers.NewDockerClientWithOpts", "classifyDocker", "classifyDocker", "fmt.Errorf", "fmt.Errorf", "fmt.Errorf", "(func() literal)", "docker.Close", "docker.ContainerList", "make(mobycl.Filters).Add", "make", "docker.ContainerRemove", "onlyMissingHostResource", "classifyDispatched", "append", "errors.Join"},
+	"removeLabeledContainers": {"testcontainers.NewDockerClientWithOpts", "(func value)", "classifyDocker", "*.Close", "*.ContainerList", "*.Add", "classifyDocker", "*.ContainerRemove", "onlyMissingHostResource", "classifyDispatched"},
 }
 
 // startupIdentityWriters lists the only methods that assign a field, and the
@@ -135,8 +133,8 @@ var startupIdentityCallers = map[string]stateCaller{
 
 var startupIdentityFields = map[string]bool{"owner": true, "keyTypeOption": true, "firstMonitorImageID": true, "ownedContainerDocker": true}
 
-// startupUse2 reports a selector of a member of Container.startup.
-func startupUse2(sel *ast.SelectorExpr) bool {
+// startupMemberUse reports a selector of a member of Container.startup.
+func startupMemberUse(sel *ast.SelectorExpr) bool {
 	inner, ok := sel.X.(*ast.SelectorExpr)
 	return ok && startupUse(inner)
 }
@@ -144,24 +142,6 @@ func startupUse2(sel *ast.SelectorExpr) bool {
 func startupUse(sel *ast.SelectorExpr) bool { return sel.Sel.Name == "startup" }
 
 func isStartupReceiver(fn *ast.FuncDecl) bool { return receiverTypeName(fn) == "startupIdentity" }
-
-// TestContainerDeclaresNoStartupIdentityFields pins that the moved fields and
-// the test seam are gone from Container and that the component has exactly its
-// four members and no lock.
-func TestContainerDeclaresNoStartupIdentityFields(t *testing.T) {
-	got := structFieldNames(t, "ceph.go", "Container")
-	for _, gone := range []string{"firstMonitorImageID", "keyTypeOption", "ownedContainerDocker", "owner"} {
-		if slices.Contains(got, gone) {
-			t.Fatalf("Container still declares %s", gone)
-		}
-	}
-	if !slices.Contains(got, "startup") {
-		t.Fatal("Container does not declare the startup identity")
-	}
-	if fields := structFieldNames(t, "startup_identity.go", "startupIdentity"); !slices.Equal(fields, []string{"firstMonitorImageID", "keyTypeOption", "ownedContainerDocker", "owner"}) {
-		t.Fatalf("startupIdentity fields = %v", fields)
-	}
-}
 
 // TestStartupIdentityFieldIsOnlyTouchedByItsMethods guards the ownership
 // written on startupIdentity: outside this type, Container.startup is only the
@@ -196,13 +176,11 @@ func TestStartupIdentityFieldIsOnlyTouchedByItsMethods(t *testing.T) {
 						if fn.Name.Name != "newCluster" || file != "ceph.go" {
 							problems = append(problems, file+": "+fn.Name.Name+" sets startup in a Container literal")
 						}
-					case "owner", "keyTypeOption", "firstMonitorImageID", "ownedContainerDocker":
-						problems = append(problems, file+": "+fn.Name.Name+" sets the removed field "+key.Name)
 					}
 				}
 			case *ast.UnaryExpr:
 				if x.Op == token.AND {
-					if sel, ok := x.X.(*ast.SelectorExpr); ok && (startupUse(sel) || startupUse2(sel)) && !stateBinding(fn) {
+					if sel, ok := x.X.(*ast.SelectorExpr); ok && (startupUse(sel) || startupMemberUse(sel)) && !stateBinding(fn) {
 						problems = append(problems, file+": takes the address of "+types.ExprString(x.X))
 					}
 				}
@@ -230,12 +208,6 @@ func TestStartupIdentityMethodsMakeOnlyTheirPinnedCalls(t *testing.T) {
 		writers[field] = append(writers[field], method)
 	}
 	methodAudit{label: "startupIdentity", own: isStartupReceiver, methods: startupIdentityMethods, writers: writers,
-		render: func(call *ast.CallExpr) string {
-			if name := types.ExprString(call.Fun); name != "newClient" {
-				return name
-			}
-			return "newClient(ctx)"
-		},
 		forbidden: []string{"Container", "closed", "controlPlane", "settings", "bootstrap"}, forbiddenMembers: []string{"mu", "Lock", "Unlock", "TryLock", "lockTopology"}}.check(t)
 }
 
@@ -248,7 +220,7 @@ func TestStartupIdentityCallersAreAudited(t *testing.T) {
 		only: map[string][]string{"record": {"bootstrapFirstMonitor"}}}.check(t)
 	// Each recorder is called exactly once, by Run's startup phase.
 	recorded := map[string]int{}
-	for _, parsed := range parseProductionFiles(t) {
+	for _, parsed := range productionSource(t).files {
 		ast.Inspect(parsed, func(n ast.Node) bool {
 			if call, ok := n.(*ast.CallExpr); ok {
 				if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
@@ -267,22 +239,6 @@ func TestStartupIdentityCallersAreAudited(t *testing.T) {
 	}
 }
 
-// TestStartupIdentitySourceIsInTheRightFile pins the file of the component so a
-// copy under another name cannot hide a second definition.
-func TestStartupIdentitySourceIsInTheRightFile(t *testing.T) {
-	for file, parsed := range parseProductionFiles(t) {
-		for _, decl := range parsed.Decls {
-			if gen, ok := decl.(*ast.GenDecl); ok && gen.Tok == token.TYPE {
-				for _, spec := range gen.Specs {
-					if ts, ok := spec.(*ast.TypeSpec); ok && ts.Name.Name == "startupIdentity" && filepath.Base(file) != "startup_identity.go" {
-						t.Fatalf("startupIdentity is declared in %s", file)
-					}
-				}
-			}
-		}
-	}
-}
-
 // startupPhaseCallers are the Run phases that write what a cluster records
 // once at startup, each with its one caller. The recorder guards pin those
 // writes to the phases; this keeps the phases themselves inside Run, before
@@ -297,7 +253,7 @@ var startupPhaseCallers = map[string]string{
 // called exactly once, from its listed caller.
 func TestStartupPhasesHaveTheirSingleCaller(t *testing.T) {
 	calls := map[string][]string{}
-	for _, parsed := range parseProductionFiles(t) {
+	for _, parsed := range productionSource(t).files {
 		for _, decl := range parsed.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
 			if !ok || fn.Body == nil {

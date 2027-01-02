@@ -5,6 +5,27 @@ import (
 	"fmt"
 )
 
+// A block-device OSD runs on a host device that the caller lends to the
+// cluster. This comment is the one description of who owns what, and under
+// which lock; the other osd_device files and osd_block_device.go refer to it.
+//
+// Ownership. The caller owns the lease: the backing file, the loop and
+// device-mapper chain on it, its identity checks and its release. It keeps the
+// whole chain until judgeDeviceChain reports clear. The cluster owns only a
+// claim, a record in its claim table that one of its OSDs may hold the device.
+// Nothing in package ceph releases, shortens or hands over the lease, and no
+// result of it, success or failure, tells the caller to release the chain
+// except that clear. A dropped claim says only that no container of this
+// cluster can hold the device any more.
+//
+// Locks. Container.mu guards the claim table, which has no mutex of its own.
+// addBlockDeviceOSD takes the topology lock and keeps it through the
+// registration, the launch and the wait for the OSD, as AddOSD does. The
+// release paths (the removal of an OSD and Terminate) hold it too. The one
+// state shared without it is the creation one-shot of the launch recipe, an
+// atomic. The caller's evidence about its chain may block on /proc and the
+// kernel, so judgeDeviceChain collects it before it takes the lock.
+
 // checkBlockDeviceOSD validates the default placement and storage before
 // either the backend attachment or a native registration is spent.
 func (o options) checkBlockDeviceOSD() error {
@@ -23,19 +44,10 @@ func (o options) checkBlockDeviceOSD() error {
 	return nil
 }
 
-// addBlockDeviceOSD is the one production caller of registerBlockDeviceOSD. It
-// adds an OSD whose BlueStore main device is the caller's device-mapper node,
-// in the cluster's default placement and essential image, and waits for it as
-// AddOSD does. The public fault/blockio.Container.AttachOSD reaches it through
-// internal/faulthook.
-//
-// Lock. It takes the topology lock with lockTopologyStep and keeps it through
-// registerBlockDeviceOSD, startOSD and the up/in wait, exactly as AddOSD does.
-//
-// Lease. The caller owns the file, loop and device-mapper chain behind the
-// device and keeps it until judgeDeviceChain says clear. An error here never
-// releases that chain: an OSD returned with an error is tracked for cleanup,
-// and its claim follows the claim table's rules (osd_device_claims.go).
+// addBlockDeviceOSD adds an OSD whose BlueStore main device is the caller's
+// device-mapper node, in the cluster's default placement and essential image,
+// and waits for it as AddOSD does. An OSD returned with an error is tracked for
+// cleanup, and its claim follows the claim table's rules; see osdDeviceClaims.
 func (c *Container) addBlockDeviceOSD(ctx context.Context, device osdBlockDevice, lease string) (*OSDContainer, error) {
 	if err := c.settings.checkBlockDeviceOSD(); err != nil {
 		return nil, err
@@ -64,11 +76,9 @@ func (c *Container) addBlockDeviceOSD(ctx context.Context, device osdBlockDevice
 	return launch.osd, c.osdFleet().bringUpOSD(ctx, launch, nil)
 }
 
-// judgeDeviceChain is the one production caller of the release gate
-// (osd_device_release_gate.go). It collects the lease owner's evidence first,
-// without the lock, because the owner may block on the kernel; then it reads
-// the claim table under the topology lock and joins the two. It works on a
-// terminated cluster too: Terminate settles the claims and leaves the table
+// judgeDeviceChain collects the lease owner's evidence without the lock, then
+// reads the claim table under the topology lock and joins the two with
+// judgeChainRelease. It works on a terminated cluster too: Terminate settles the claims and leaves the table
 // readable. A lock that cannot be taken before ctx ends retains the chain.
 func (c *Container) judgeDeviceChain(ctx context.Context, device osdBlockDevice, lease string, owner osdChainLeaseOwner) osdChainVerdict {
 	ev, evErr := collectChainEvidence(ctx, owner, lease)
@@ -78,13 +88,6 @@ func (c *Container) judgeDeviceChain(ctx context.Context, device osdBlockDevice,
 	ex := c.fleet.deviceClaims.exclusionOf(lease, device)
 	c.mu.Unlock()
 	return judgeChainRelease(ex, ev, evErr, lease, device)
-}
-
-// osdChainOwnerFunc adapts a function to osdChainLeaseOwner.
-type osdChainOwnerFunc func(ctx context.Context, lease string) (osdChainEvidence, error)
-
-func (f osdChainOwnerFunc) chainEvidence(ctx context.Context, lease string) (osdChainEvidence, error) {
-	return f(ctx, lease)
 }
 
 // osdChainOutcomeNames are the names internal/faulthook reports.

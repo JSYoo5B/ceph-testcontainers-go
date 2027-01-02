@@ -31,32 +31,82 @@ func (c *Container) AdoptAdminKeyring(ctx context.Context, keyring []byte, image
 	if c == nil {
 		return invalidRequest("ceph cluster is unavailable")
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	adoption, err := c.newAdminAdoption(keyring, images)
+	if err != nil {
+		return err
+	}
 	if err := c.lockTopologyStep(ctx); err != nil {
 		return err
 	}
 	defer c.mu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, c.settings.startupTimeout)
 	defer cancel()
+	mons := c.monitorTopology().monitorsLocked()
+	if err := adoption.verifyKey(ctx, mons); err != nil {
+		return err
+	}
+	if err := c.toolkit.lock(ctx); err != nil {
+		return err
+	}
+	defer c.toolkit.unlock()
+	if err := c.authLedger().stopEarlierAuthCommands(ctx, "client.admin"); err != nil {
+		return err
+	}
+	// A failure from here on leaves a partial change, which a retry with the
+	// same keyring and images completes.
+	generation := adoption.publishKey()
+	if err := adoption.replaceAdminCLIs(ctx); err != nil {
+		return err
+	}
+	if err := adoption.refreshCoreDaemons(ctx, mons); err != nil {
+		return err
+	}
+	generation.ready = true
+	return nil
+}
+
+// adminAdoption is one admitted AdoptAdminKeyring call. Its methods are the
+// steps of the call, in order.
+type adminAdoption struct {
+	c      *Container
+	images ImageSet
+	// split means that the cluster has a client container of its own image.
+	split bool
+	// key is the adopted key, entry its keyring, and previous the key that
+	// publishKey replaced.
+	key, previous string
+	entry         []byte
+}
+
+// newAdminAdoption checks the arguments of AdoptAdminKeyring. It reads only
+// facts that never change after the start, so it needs no lock.
+func (c *Container) newAdminAdoption(keyring []byte, images ImageSet) (*adminAdoption, error) {
 	images, err := images.normalized()
 	if err != nil {
-		return invalid(err)
+		return nil, invalid(err)
 	}
 	original := c.staticFacts().Images
 	split := original.Client != "" && original.Client != original.Essential
 	if split && images.Client == "" {
-		return invalidRequest("a replacement client image is required")
+		return nil, invalidRequest("a replacement client image is required")
 	}
 	keys := clusterutil.KeyringKeys(keyring, "client.admin")
 	if len(keys) != 1 || keys[0].Value == "" {
-		return invalidRequest("expected one client.admin key")
+		return nil, invalidRequest("expected one client.admin key")
 	}
 	key := keys[0].Value
 	if _, err := base64.StdEncoding.DecodeString(key); err != nil {
-		return invalidRequest("invalid client.admin key")
+		return nil, invalidRequest("invalid client.admin key")
 	}
-	entry := keyringEntry("client.admin", key)
-	topology := c.monitorTopology()
-	mons := topology.monitorsLocked()
+	return &adminAdoption{c: c, images: images, split: split, key: key, entry: keyringEntry("client.admin", key)}, nil
+}
+
+// verifyKey authenticates with the key on the first of mons, which must run.
+// The caller holds c.mu.
+func (a *adminAdoption) verifyKey(ctx context.Context, mons []*MonitorContainer) error {
 	if len(mons) == 0 || mons[0].Container == nil {
 		return invalidRequest("need a running monitor to verify client.admin")
 	}
@@ -70,71 +120,88 @@ func (c *Container) AdoptAdminKeyring(ctx context.Context, keyring []byte, image
 	if state == nil || !state.Running || state.Paused {
 		return invalidRequest("need a running monitor to verify client.admin")
 	}
-	if err := verifyAdminKey(ctx, mon, entry); err != nil {
-		return safeDispatchedAdminError(ctx, err, key)
+	if err := verifyAdminKey(ctx, mon, a.entry); err != nil {
+		return safeDispatchedAdminError(ctx, err, a.key)
 	}
-	if err := c.toolkit.lock(ctx); err != nil {
-		return err
-	}
-	defer c.toolkit.unlock()
-	ledger := c.authLedger()
-	if err := ledger.stopEarlierAuthCommands(ctx, "client.admin"); err != nil {
-		return err
-	}
-	_, old := c.bootstrap.clones()
-	previous := clientKey(old, "client.admin")
-	ledger.authRecords.addSecret(previous)
-	ledger.authRecords.addSecret(key)
-	generation := c.serviceAdminGeneration()
-	generation.begin(old, entry)
-	c.bootstrap.publishKeyring(entry)
+	return nil
+}
+
+// publishKey makes the key the cluster's admin key for redaction, for service
+// files and for later launches. The returned generation stays not ready until
+// the caller has replaced every working copy. The caller holds c.mu.
+func (a *adminAdoption) publishKey() *adminGeneration {
+	_, old := a.c.bootstrap.clones()
+	a.previous = clientKey(old, "client.admin")
+	ledger := a.c.authLedger()
+	ledger.authRecords.addSecret(a.previous)
+	ledger.authRecords.addSecret(a.key)
+	generation := a.c.serviceAdminGeneration()
+	generation.begin(old, a.entry)
+	a.c.bootstrap.publishKeyring(a.entry)
+	return generation
+}
+
+// replaceAdminCLIs replaces the toolkit and control containers, which hold the
+// previous key, with new ones of the adopted images. The caller holds c.mu and
+// then the toolkit's startup lock.
+func (a *adminAdoption) replaceAdminCLIs(ctx context.Context) error {
+	c := a.c
 	if client := c.toolkit.current(); client != nil {
 		if err := client.Terminate(ctx); !onlyMissingHostResource(err) {
-			return fmt.Errorf("remove previous toolkit: %w", safeAdminError(ctx, classifyDocker(ctx, err), key, previous))
+			return fmt.Errorf("remove previous toolkit: %w", safeAdminError(ctx, classifyDocker(ctx, err), a.key, a.previous))
 		}
 		c.toolkit.clear()
 	}
 	if err := c.controlPlane.terminate(ctx, testcontainers.StopTimeout(terminationStopTimeout)); err != nil {
-		return fmt.Errorf("remove previous control: %w", safeAdminError(ctx, classifyDocker(ctx, err), key, previous))
+		return fmt.Errorf("remove previous control: %w", safeAdminError(ctx, classifyDocker(ctx, err), a.key, a.previous))
 	}
-	if err := c.controlPlane.ensure(ctx, func() (testcontainers.Container, error) { return c.startAdminCLI(ctx, images.Essential, "control") }); err != nil {
-		return safeAdminError(ctx, err, key, previous)
+	if err := c.controlPlane.ensure(ctx, func() (testcontainers.Container, error) { return c.startAdminCLI(ctx, a.images.Essential, "control") }); err != nil {
+		return safeAdminError(ctx, err, a.key, a.previous)
 	}
-	if split {
-		client, err := c.startAdminCLI(ctx, images.Client, "client")
-		c.toolkit.publish(client)
-		c.toolkit.markReady(err == nil)
-		if err != nil {
-			return safeAdminError(ctx, err, key, previous)
-		}
-	}
-	refresh := func(ctr testcontainers.Container, name string) error {
-		if ctr == nil {
-			return fmt.Errorf("missing container for %s", name)
-		}
-		if err := ledger.placeDaemonKeyring(ctx, ctr, "client.admin", key, "/etc/ceph/ceph.client.admin.keyring"); err != nil {
-			return fmt.Errorf("refresh %s: %w", name, safeDispatchedAdminError(ctx, err, key, previous))
-		}
+	if !a.split {
 		return nil
 	}
+	client, err := c.startAdminCLI(ctx, a.images.Client, "client")
+	c.toolkit.publish(client)
+	c.toolkit.markReady(err == nil)
+	if err != nil {
+		return safeAdminError(ctx, err, a.key, a.previous)
+	}
+	return nil
+}
+
+// refreshCoreDaemons replaces the admin keyring file of every MON in mons and
+// of every MGR and OSD. The caller holds c.mu.
+func (a *adminAdoption) refreshCoreDaemons(ctx context.Context, mons []*MonitorContainer) error {
 	for _, mon := range mons {
-		if err := refresh(mon.Container, "mon."+mon.DaemonName); err != nil {
+		if err := a.refreshCoreDaemon(ctx, mon.Container, "mon."+mon.DaemonName); err != nil {
 			return err
 		}
 	}
-	for name, mgr := range topology.roster.eachManager() {
+	for name, mgr := range a.c.monitorTopology().roster.eachManager() {
 		if mgr != nil && !mgr.terminated {
-			if err := refresh(mgr.Container, "mgr."+name); err != nil {
+			if err := a.refreshCoreDaemon(ctx, mgr.Container, "mgr."+name); err != nil {
 				return err
 			}
 		}
 	}
-	for _, osd := range c.fleet.osdHandles.sorted() {
-		if err := refresh(osd.Container, fmt.Sprintf("osd.%d", osd.ID)); err != nil {
+	for _, osd := range a.c.fleet.osdHandles.sorted() {
+		if err := a.refreshCoreDaemon(ctx, osd.Container, fmt.Sprintf("osd.%d", osd.ID)); err != nil {
 			return err
 		}
 	}
-	generation.ready = true
+	return nil
+}
+
+// refreshCoreDaemon replaces the admin keyring file in ctr, the container of
+// the daemon name. The caller holds c.mu.
+func (a *adminAdoption) refreshCoreDaemon(ctx context.Context, ctr testcontainers.Container, name string) error {
+	if ctr == nil {
+		return fmt.Errorf("missing container for %s", name)
+	}
+	if err := a.c.authLedger().placeDaemonKeyring(ctx, ctr, "client.admin", a.key, "/etc/ceph/ceph.client.admin.keyring"); err != nil {
+		return fmt.Errorf("refresh %s: %w", name, safeDispatchedAdminError(ctx, err, a.key, a.previous))
+	}
 	return nil
 }
 
@@ -161,7 +228,7 @@ func adminCLIStartError(ctx context.Context, ctr testcontainers.Container, image
 func verifyAdminKey(ctx context.Context, mon testcontainers.Container, entry []byte) (result error) {
 	path := "/tmp/tc-admin-" + uuid.NewString()
 	defer func() {
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), keyRotationCleanupTimeout)
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 		defer cancel()
 		code, _, err := mon.Exec(cleanup, []string{"rm", "-f", path})
 		if err := adminExecError(cleanup, "rm", code, err); err != nil {

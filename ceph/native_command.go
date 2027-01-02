@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/supervised"
 	"github.com/containerd/errdefs"
 	"github.com/testcontainers/testcontainers-go"
@@ -271,7 +272,7 @@ func (c *Container) finishInvocation(inv *nativeInvocation, marker string, uncon
 // restarted container. Only a removed container is confirmed from outside: an
 // exec that Docker still starts would run in whatever instance runs then.
 func (inv *nativeInvocation) stop(ctx context.Context) error {
-	if err := lockTopologyMutex(ctx, &inv.mu); err != nil {
+	if err := clusterutil.LockMutex(ctx, &inv.mu); err != nil {
 		return fmt.Errorf("stop %s: %w", inv.label, err)
 	}
 	defer inv.mu.Unlock()

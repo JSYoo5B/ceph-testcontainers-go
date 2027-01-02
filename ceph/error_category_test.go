@@ -44,7 +44,7 @@ func (failingRemovalDocker) Close() error { return nil }
 
 // failingExecDocker fails the create or the start of an exec.
 type failingExecDocker struct {
-	keyRotationExecClient
+	daemonExecClient
 	create, start error
 }
 
@@ -88,7 +88,7 @@ func TestDockerFailuresMatchTheEnvironmentCategory(t *testing.T) {
 			return err
 		}
 	}
-	exec := func(dial func(context.Context) (keyRotationExecClient, error)) func(context.Context) error {
+	exec := func(dial func(context.Context) (daemonExecClient, error)) func(context.Context) error {
 		return func(ctx context.Context) error {
 			_, _, err := daemonExecutor{docker: dial}.run(ctx, &startupContainer{id: "osd"}, "mv")
 			return err
@@ -133,12 +133,12 @@ func TestDockerFailuresMatchTheEnvironmentCategory(t *testing.T) {
 		"run volume close":          runVolumeOf(osdMemoryDockerFake{closeErr: errEngine}),
 		"labeled containers client": labeled(func(context.Context) (ownedContainerClient, error) { return nil, errEngine }),
 		"labeled container remove":  labeled(func(context.Context) (ownedContainerClient, error) { return failingRemovalDocker{}, nil }),
-		"daemon exec client":        exec(func(context.Context) (keyRotationExecClient, error) { return nil, errEngine }),
-		"daemon exec create":        exec(func(context.Context) (keyRotationExecClient, error) { return failingExecDocker{create: errEngine}, nil }),
-		"daemon exec start":         exec(func(context.Context) (keyRotationExecClient, error) { return failingExecDocker{start: errEngine}, nil }),
+		"daemon exec client":        exec(func(context.Context) (daemonExecClient, error) { return nil, errEngine }),
+		"daemon exec create":        exec(func(context.Context) (daemonExecClient, error) { return failingExecDocker{create: errEngine}, nil }),
+		"daemon exec start":         exec(func(context.Context) (daemonExecClient, error) { return failingExecDocker{start: errEngine}, nil }),
 		"daemon exec confirmation": func(ctx context.Context) error {
-			executor := daemonExecutor{docker: func(context.Context) (keyRotationExecClient, error) { return nil, errEngine }}
-			return authLedger{authLedgerState: &authLedgerState{daemonExecs: executor}}.stopRotationRun(ctx, rotationRun{execID: "exec"})
+			executor := daemonExecutor{docker: func(context.Context) (daemonExecClient, error) { return nil, errEngine }}
+			return authLedger{authLedgerState: &authLedgerState{daemonExecs: executor}}.stopCommand(ctx, unstoppedCommand{execID: "exec"})
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -189,10 +189,16 @@ func TestMissingControlContainerIsARefusal(t *testing.T) {
 		},
 		"observation": func(ctx context.Context) error { _, err := c.observationSession(ctx, "pool PGs"); return err },
 		"command":     func(ctx context.Context) error { _, err := conn.ceph(ctx, "status"); return err },
-		"rotation":    func(ctx context.Context) error { _, err := conn.rotationCommand(ctx, "ceph", "auth"); return err },
-		"rotation in": func(ctx context.Context) error { _, err := rotationCommandIn(ctx, nil, "ceph", "auth"); return err },
-		"supervised":  func(ctx context.Context) error { _, err := conn.supervisedLookup()(ctx); return err },
-		"quorum":      func(ctx context.Context) error { _, err := monitorQuorumCommand(ctx, nil); return err },
+		"supervised command": func(ctx context.Context) error {
+			_, err := conn.supervisedCommand(ctx, "test", "ceph", "auth")
+			return err
+		},
+		"supervised in": func(ctx context.Context) error {
+			_, err := supervisedCommandIn(ctx, nil, "test", "ceph", "auth")
+			return err
+		},
+		"supervised": func(ctx context.Context) error { _, err := conn.supervisedLookup()(ctx); return err },
+		"quorum":     func(ctx context.Context) error { _, err := monitorQuorumCommand(ctx, nil); return err },
 		"MON status": func(ctx context.Context) error {
 			_, err := c.monitorTopology().localMonitorStatus(ctx, "b", "fsid")
 			return err

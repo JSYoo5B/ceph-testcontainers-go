@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/dockerbridge"
 	dockernetwork "github.com/moby/moby/api/types/network"
 	mobycl "github.com/moby/moby/client"
@@ -56,7 +57,7 @@ func (n *networkState) keepMonitorAddress(network, name string) testcontainers.C
 	var reconnectPending bool
 	return testcontainers.WithLifecycleHooks(testcontainers.ContainerLifecycleHooks{
 		PostReadies: []testcontainers.ContainerHook{func(ctx context.Context, ctr testcontainers.Container) error {
-			if err := lockTopologyMutex(ctx, &mu); err != nil {
+			if err := clusterutil.LockMutex(ctx, &mu); err != nil {
 				return err
 			}
 			defer mu.Unlock()
@@ -77,7 +78,7 @@ func (n *networkState) keepMonitorAddress(network, name string) testcontainers.C
 			return nil
 		}},
 		PreStarts: []testcontainers.ContainerHook{func(ctx context.Context, ctr testcontainers.Container) error {
-			if err := lockTopologyMutex(ctx, &mu); err != nil {
+			if err := clusterutil.LockMutex(ctx, &mu); err != nil {
 				return err
 			}
 			defer mu.Unlock()

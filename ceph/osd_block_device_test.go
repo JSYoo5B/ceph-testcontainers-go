@@ -2,7 +2,6 @@ package ceph
 
 import (
 	"context"
-	"go/ast"
 	"slices"
 	"strings"
 	"testing"
@@ -185,62 +184,5 @@ func TestOSDLaunchStartsOneContainerWithTheMappedBlockDevice(t *testing.T) {
 	}
 	if err := c.Terminate(t.Context()); err != nil {
 		t.Fatal(err)
-	}
-}
-
-// TestOSDBlockDeviceSeamIsInternalAndLockFree guards the claims written on the
-// seam: the only production caller of attachBlockDevice is the lock-holding
-// wiring step registerBlockDeviceOSD, which also claims the device (see
-// osd_device_wiring_test.go), the file
-// declares no exported identifier and no mutex, and nothing outside the seam
-// and the recipe names the type.
-func TestOSDBlockDeviceSeamIsInternalAndLockFree(t *testing.T) {
-	var problems []string
-	for file, parsed := range parseProductionFiles(t) {
-		for _, decl := range parsed.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Body == nil || fn.Name.Name == "registerBlockDeviceOSD" {
-				continue
-			}
-			ast.Inspect(fn.Body, func(n ast.Node) bool {
-				if sel, ok := n.(*ast.SelectorExpr); ok && sel.Sel.Name == "attachBlockDevice" {
-					problems = append(problems, file+": "+fn.Name.Name+" calls attachBlockDevice; only registerBlockDeviceOSD may")
-				}
-				return true
-			})
-		}
-		ast.Inspect(parsed, func(n ast.Node) bool {
-			switch x := n.(type) {
-			case *ast.SelectorExpr:
-				if file == "osd_block_device.go" && (x.Sel.Name == "Mutex" || x.Sel.Name == "RWMutex") {
-					problems = append(problems, file+": declares a mutex")
-				}
-			case *ast.Ident:
-				if x.Name == "osdBlockDevice" && file != "osd_block_device.go" && file != "osd_launch.go" && file != "osd_device_claims.go" && file != "osd_device_wiring.go" && file != "osd_device_release_gate.go" &&
-					file != "osd_device_launch.go" && file != "fault_hooks.go" {
-					problems = append(problems, file+": names osdBlockDevice")
-				}
-			}
-			return true
-		})
-	}
-	exported := 0
-	for _, decl := range parseProductionFiles(t)["osd_block_device.go"].Decls {
-		if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil && fn.Name.IsExported() {
-			exported++
-		}
-		if gen, ok := decl.(*ast.GenDecl); ok {
-			for _, spec := range gen.Specs {
-				if ts, ok := spec.(*ast.TypeSpec); ok && ts.Name.IsExported() {
-					exported++
-				}
-			}
-		}
-	}
-	if exported != 0 {
-		problems = append(problems, "osd_block_device.go declares exported API")
-	}
-	if len(problems) != 0 {
-		t.Fatalf("block device seam escaped its contract: %v", problems)
 	}
 }

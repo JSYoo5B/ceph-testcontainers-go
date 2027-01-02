@@ -1,6 +1,7 @@
 package servicehook
 
 import (
+	"errors"
 	"reflect"
 	"strings"
 	"sync"
@@ -32,6 +33,19 @@ func TestAssertedHooksHaveNoTestAccessMethod(t *testing.T) {
 		if strings.HasPrefix(name, "Test") {
 			t.Errorf("test-only method %s re-entered the asserted production interface", name)
 		}
+	}
+}
+
+// Invalid reaches the construction that package ceph registered: the refusal
+// matches ErrInvalidRequest and keeps its cause, and one without a cause is
+// still a refusal.
+func TestInvalidKeepsTheKindAndTheCause(t *testing.T) {
+	cause := errors.New("cause")
+	if err := Invalid(cause); !errors.Is(err, ceph.ErrInvalidRequest) || !errors.Is(err, cause) {
+		t.Errorf("Invalid(cause) = %#v", err)
+	}
+	if err := Invalid(nil); !errors.Is(err, ceph.ErrInvalidRequest) {
+		t.Errorf("Invalid(nil) = %#v, want a refusal", err)
 	}
 }
 

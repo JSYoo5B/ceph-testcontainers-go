@@ -2,11 +2,8 @@ package ceph
 
 import (
 	"go/ast"
-	"go/parser"
 	"go/token"
-	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/testcontainers/testcontainers-go"
@@ -72,21 +69,9 @@ func TestNetworkStateRemoveBridgesSkipsWithoutDocker(t *testing.T) {
 // terminate took the topology lock. A flag written or a removal started
 // elsewhere would run outside Container.mu.
 func TestNetworkStateRemovalFlagsHaveOneWriter(t *testing.T) {
-	files, err := filepath.Glob("*.go")
-	if err != nil {
-		t.Fatal(err)
-	}
 	allowedWriters := map[string]bool{"removeBridges": true, "UnitSetNetworkRemoved": true /* test hook; its doc names the lock contract */}
 	var problems []string
-	for _, file := range files {
-		if strings.HasSuffix(file, "_test.go") {
-			continue
-		}
-		fset := token.NewFileSet()
-		parsed, err := parser.ParseFile(fset, file, nil, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
+	for _, parsed := range productionSource(t).files {
 		for _, decl := range parsed.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
 			if !ok || fn.Body == nil {

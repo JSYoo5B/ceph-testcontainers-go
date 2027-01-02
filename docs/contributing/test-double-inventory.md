@@ -11,7 +11,7 @@ code are in [Test-only code](testing.md#test-only-code).
 // docker replaces the Docker client in tests; nil uses the engine.
 //
 //testdouble:nil-default-hook
-docker func(context.Context) (keyRotationExecClient, error)
+docker func(context.Context) (daemonExecClient, error)
 ```
 
 go doc hides the directive, and gofmt keeps it after a blank comment line. The

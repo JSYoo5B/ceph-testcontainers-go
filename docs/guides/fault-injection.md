@@ -105,7 +105,8 @@ if pause != nil {
 if err != nil {
 	t.Fatal(err)
 }
-// Client operations hit rados_osd_op_timeout; HealthDetails reports SLOW_OPS.
+// Client operations hit rados_osd_op_timeout. HealthDetails reports SLOW_OPS when a
+// live primary waits for osds[1], not when osds[1] is the primary itself.
 ```
 
 The control container and an already paused container are refused, and a
@@ -729,7 +730,7 @@ forwards on one plane. A `Loss` of 100 on every zone and plane partitions the
 zones while paths within a zone keep working. Before it shapes anything,
 `ApplyZoneProfile` checks the bridges of every configured plane, not only the
 shaped one, for containers outside the zones. [Regional zones](regional-zones.md)
-describes the topology, that check, the expected Ceph behaviour and the
+describes the topology, that check, the expected Ceph behavior and the
 limits; start there for a test of a service across zones. Whether the engine
 starts the routers with their forwarding sysctls and grants the route agents
 `NET_ADMIN` can be observed before the cluster starts with
@@ -952,7 +953,7 @@ Check it again before restoring an option so a new process keeps its own setting
   PG statistics) stop.
 - Do not set `ms_blackhole_*` in the `client` section, which the fixture's CLI
   reads. Put client-side options in your own client's configuration.
-- Open a new client connection for each fault phase; the behaviour above holds
+- Open a new client connection for each fault phase; the behavior above holds
   for connections made after the change.
 - Avoid `ms_inject_socket_failures`: its effect on short I/O is either total or
   invisible and varies between runs.
@@ -1151,41 +1152,15 @@ makes one replica of one object unreadable for scrub and recovery through
 Ceph's `injectdataerr`. No disk is touched and no OSD stops.
 
 ```go
-// Use a clean two-replica pool. Read mapping with
-// "ceph osd map scrub victim --format json" as above.
-if len(mapping.Acting) != 2 || !slices.Contains(mapping.Acting, mapping.ActingPrimary) {
-	t.Fatalf("expected a primary and a secondary for scrub/victim: %+v", mapping)
-}
-replica := mapping.Acting[0]
-if replica == mapping.ActingPrimary {
-	replica = mapping.Acting[1]
-}
-if replica < 0 || replica == mapping.ActingPrimary {
-	t.Fatalf("missing secondary for scrub/victim: %+v", mapping)
-}
+// replica is the ID of a non-primary OSD in the acting set of scrub/victim.
 if err := fault.InjectObjectDataError(ctx, cluster, "scrub", "victim", replica); err != nil {
 	t.Fatal(err)
 }
-if err := cluster.DeepScrubPG(ctx, mapping.PGID); err != nil {
-	t.Fatal(err)
-}
-observer, err := ceph.Observe(cluster)
-if err != nil {
-	t.Fatal(err)
-}
-objects, err := observer.PGInconsistencies(ctx, mapping.PGID)
-if err != nil {
-	t.Fatal(err)
-}
-if !slices.ContainsFunc(objects, func(o ceph.InconsistentObject) bool {
-	return o.Namespace == "" && o.Name == "victim" && slices.Contains(o.UnionShardErrors, "read_error")
-}) {
-	t.Fatal("deep scrub did not report a read error for victim")
-}
-if err := cluster.RepairPG(ctx, mapping.PGID); err != nil {
-	t.Fatal(err)
-}
 ```
+
+A deep scrub then reports the damage, and `RepairPG` removes it.
+[Reproduce a scrub inconsistency and repair it](../best-practices/fault-storage.md#reproduce-a-scrub-inconsistency-and-repair-it)
+has the whole sequence, from choosing the replica to the check after the repair.
 
 Traps:
 

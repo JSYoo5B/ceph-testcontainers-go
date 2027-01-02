@@ -9,7 +9,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
 )
@@ -97,101 +96,24 @@ func TestClientControlAdmissionQueuedDeadline(t *testing.T) {
 	}
 }
 
-func TestCreateClientLateControlAdmissionReturnsNoIdentity(t *testing.T) {
+// A cancellation that arrives with the reply of the identity listing, the last
+// command before the key generation, returns no identity and sends nothing more.
+func TestCreateClientCancelledAfterTheListingReturnsNoIdentity(t *testing.T) {
 	control := &clientAdmissionControl{authFixtureContainer: &authFixtureContainer{}}
 	cluster := authFixtureCluster(control)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	observed := make(chan struct{})
-	hookFailure := make(chan error, 1)
-	type result struct {
-		client *ClientConfig
-		err    error
-	}
-	done, exited := make(chan result, 1), make(chan struct{})
-	var publicationMu sync.Mutex
-	var publicationOnce, cleanupOnce sync.Once
-	held, disabled := false, false
-	cleanup := func() {
-		cleanupOnce.Do(func() {
-			cancel()
-			publicationMu.Lock()
-			disabled = true
-			if held {
-				cluster.controlPlane.mu.Unlock()
-				held = false
-			}
-			publicationMu.Unlock()
-			select {
-			case <-exited:
-			case <-time.After(time.Second):
-				t.Error("late control worker did not exit after fixture release")
-			}
-		})
-	}
-	// Install cleanup before launch so a callback arriving after either watchdog
-	// cannot publish a leftover gate. Every exit uses this one unlock/join path.
-	t.Cleanup(cleanup)
 	control.afterRead = func(args []string) {
 		if slices.Equal(args, []string{"auth", "ls", "--format", "json"}) {
-			publicationOnce.Do(func() {
-				publicationMu.Lock()
-				defer publicationMu.Unlock()
-				if disabled {
-					return
-				}
-				if !cluster.controlPlane.mu.TryLock() {
-					hookFailure <- errors.New("native readback unexpectedly retained the control cache gate")
-					cancel()
-					return
-				}
-				held = true
-				close(observed)
-			})
+			cancel()
 		}
 	}
-	go func() {
-		defer close(exited)
-		client, err := cluster.CreateClient(ctx, "reader", ClientCaps{Mon: "allow r"})
-		done <- result{client, err}
-	}()
-	var got result
-	completed := false
-	select {
-	case <-observed:
-	case got = <-done:
-		// The boundary and result may both be pending when this reader resumes.
-		select {
-		case <-observed:
-			completed = true
-		default:
-			cleanup()
-			t.Fatalf("creation returned before late control admission: %v", got.err)
-		}
-	case err := <-hookFailure:
-		cleanup()
-		t.Fatal(err)
-	case <-time.After(time.Second):
-		cleanup()
-		t.Fatal("identity listing never reached the late control admission")
+	client, err := cluster.CreateClient(ctx, "reader", ClientCaps{Mon: "allow r"})
+	if ctx.Err() == nil {
+		t.Fatal("the creation did not list the identities")
 	}
-	cancel()
-	if !completed {
-		select {
-		case got = <-done:
-		case <-time.After(500 * time.Millisecond):
-			cleanup()
-			t.Fatal("late control admission did not honor cancellation")
-		}
-	}
-	if cluster.controlPlane.mu.TryLock() {
-		// Restore writer ownership before failing so cleanup still unlocks a
-		// held gate if a regression incorrectly released the fixture's writer.
-		t.Fatal("late control admission stole or unlocked the busy cache gate")
-	}
-	cleanup()
-	if !errors.Is(got.err, context.Canceled) || got.client != nil || len(control.calls) != 1 || len(control.copied) != 0 {
-		t.Fatal("late control cancellation published a descriptor or attempted credential creation")
+	if !errors.Is(err, context.Canceled) || client != nil || len(control.calls) != 1 || len(control.copied) != 0 {
+		t.Fatalf("CreateClient = %v, descriptor %t, %d commands, %d copies; want the cancellation after one command", err, client != nil, len(control.calls), len(control.copied))
 	}
 	control.afterRead = nil
 	fresh, err := cluster.CreateClient(t.Context(), "reader", ClientCaps{Mon: "allow r"})

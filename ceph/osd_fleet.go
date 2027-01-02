@@ -214,7 +214,7 @@ const osdRegistrationLookupTimeout = 10 * time.Second
 func (f osdFleet) newOSDIdentity(ctx context.Context, control testcontainers.Container, osdUUID string, keys []byte) (id int, registered bool, err error) {
 	keyPath := "/tmp/osd-" + osdUUID + ".json"
 	defer func() {
-		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), keyRotationCleanupTimeout)
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 		defer cancel()
 		if _, err := command(cleanupCtx, control, "rm", "-f", keyPath); err != nil {
 			f.addStray(control, keyPath, false)

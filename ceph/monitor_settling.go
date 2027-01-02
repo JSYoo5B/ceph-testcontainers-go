@@ -33,9 +33,20 @@ type monitorSettling struct {
 // default of librados.
 const mutationEntity = "client.admin"
 
-// monitorSettling runs the settling protocol through the rotation commands.
+// monitorSettling runs the settling protocol through supervised commands
+// with the ledger's label.
 func (l authLedger) monitorSettling() monitorSettling {
-	return monitorSettling{command: l.conn.rotationCommand, commandResult: l.conn.rotationResult, commandIn: rotationCommandIn}
+	return monitorSettling{
+		command: func(ctx context.Context, argv ...string) ([]byte, error) {
+			return l.conn.supervisedCommand(ctx, l.label, argv...)
+		},
+		commandResult: func(ctx context.Context, stdoutLimit, stderrLimit int, argv ...string) (supervised.Result, error) {
+			return l.conn.supervisedResult(ctx, l.label, stdoutLimit, stderrLimit, argv...)
+		},
+		commandIn: func(ctx context.Context, ctr testcontainers.Container, argv ...string) ([]byte, error) {
+			return supervisedCommandIn(ctx, ctr, l.label, argv...)
+		},
+	}
 }
 
 // monitorView is the quorum and monmap that settling relies on.

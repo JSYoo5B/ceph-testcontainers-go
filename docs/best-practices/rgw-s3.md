@@ -9,8 +9,18 @@ afterwards. Accounts are in `rgw/account`, placement targets in
 verdicts on storage counters in `rgw/expect`. Multisite is on
 [RGW Multisite](rgw-multisite.md).
 
-Snippets run inside a test function with `ctx := t.Context()`. Fragments
-that do not show their own `Run` use the fixture named in the scenario
+Snippets run inside a test function whose `ctx` has a deadline. A state that never
+arrives then fails the test, and its cleanup still runs. The test binary needs a
+longer [`-timeout`](README.md#give-the-test-binary-enough-time) for that:
+
+```go
+// Run with go test -timeout=30m. The default, 10 minutes for the whole package,
+// ends the process first, without the error of the wait and without cleanup.
+ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
+defer cancel()
+```
+
+Fragments that do not show their own `Run` use the fixture named in the scenario
 (`cluster`, `gateway`, `ms`).
 
 Set `cephImage` to the [official image for the release under test](../guides/releases-and-images.md#choosing-an-image).
@@ -26,7 +36,12 @@ Use a package-level constant when a helper also starts containers.
 
 ## Helpers
 
-The scenarios share a few helpers:
+The scenarios of this area and [RGW Multisite](rgw-multisite.md) share these
+helpers. `startCluster` and `applyConfig` bound their own calls. `eventually`
+takes its limit from the caller, and its failure names the condition. A check
+that calls the cluster or the gateway still needs a `ctx` with a deadline, because
+`eventually` cannot interrupt it. `restoreOnCleanup` registers the undo step of a
+condition for the end of the test.
 
 ```go
 import (
@@ -47,12 +62,27 @@ import (
 // applied before a gateway starts.
 func startCluster(t *testing.T, opts ...testcontainers.ContainerCustomizer) *ceph.Container {
 	t.Helper()
-	cluster, err := ceph.Run(t.Context(), cephImage, opts...)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
+	defer cancel()
+	cluster, err := ceph.Run(ctx, cephImage, opts...)
 	testcontainers.CleanupContainer(t, cluster)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return cluster
+}
+
+// restoreOnCleanup calls restore when the test ends. The test's own context has
+// ended by then, so the call gets a fresh one with its own limit.
+func restoreOnCleanup(t *testing.T, what string, restore func(context.Context) error) {
+	t.Helper()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		if err := restore(ctx); err != nil {
+			t.Errorf("restore %s: %v", what, err)
+		}
+	})
 }
 
 // applyConfig stores central configuration and restores it at the end of the
@@ -61,15 +91,11 @@ func startCluster(t *testing.T, opts ...testcontainers.ContainerCustomizer) *cep
 // registered before the error is checked.
 func applyConfig(t *testing.T, cluster *ceph.Container, settings ...ceph.ConfigSetting) {
 	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+	defer cancel()
 	for _, setting := range settings {
-		change, err := override.SetConfig(t.Context(), cluster, setting)
-		t.Cleanup(func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-			if err := change.Restore(ctx); err != nil {
-				t.Error(err)
-			}
-		})
+		change, err := override.SetConfig(ctx, cluster, setting)
+		restoreOnCleanup(t, setting.Name, change.Restore)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -97,12 +123,12 @@ func userClient(t *testing.T, endpoint, region string, user *rgw.User) *s3.Clien
 }
 
 // eventually polls check until it returns true or the timeout expires.
-func eventually(t *testing.T, timeout time.Duration, check func() bool) {
+func eventually(t *testing.T, timeout time.Duration, what string, check func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
 	for !check() {
 		if time.Now().After(deadline) {
-			t.Fatal("condition not met before the deadline")
+			t.Fatalf("%s: not met within %s", what, timeout)
 		}
 		time.Sleep(time.Second)
 	}

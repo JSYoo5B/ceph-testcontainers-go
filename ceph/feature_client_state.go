@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/testcontainers/testcontainers-go"
 )
 
@@ -41,7 +42,7 @@ type featureClientState struct {
 
 // lock waits for mu until ctx ends.
 func (f *featureClientState) lock(ctx context.Context) error {
-	return lockTopologyMutex(ctx, &f.mu)
+	return clusterutil.LockMutex(ctx, &f.mu)
 }
 
 // unlock releases mu.
@@ -73,7 +74,7 @@ func (f *featureClientState) clear() {
 // snapshot returns the published client without waiting for a startup; the wait
 // for the publication ends with ctx.
 func (f *featureClientState) snapshot(ctx context.Context) (testcontainers.Container, error) {
-	if err := lockTopologyReadMutex(ctx, &f.publishMu); err != nil {
+	if err := clusterutil.RLockMutex(ctx, &f.publishMu); err != nil {
 		return nil, err
 	}
 	defer f.publishMu.RUnlock()

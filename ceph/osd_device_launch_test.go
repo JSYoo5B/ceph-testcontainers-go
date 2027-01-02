@@ -13,9 +13,9 @@ import (
 func TestJudgeDeviceChainReadsTheClaimTableAfterTheEvidence(t *testing.T) {
 	device := osdBlockDevice{hostPath: "/dev/mapper/tc-judge", major: 253, minor: 7, sizeBytes: 128 << 20}
 	const lease = "tc-judge"
-	stopped := osdChainOwnerFunc(func(context.Context, string) (osdChainEvidence, error) {
+	stopped := func(context.Context, string) (osdChainEvidence, error) {
 		return osdChainEvidence{lease: lease, device: device, daemonStopped: osdChainYes, borrowsClosed: osdChainYes, scanComplete: osdChainYes}, nil
-	})
+	}
 	c := &Container{}
 	var creation atomic.Bool
 	if err := c.fleet.deviceClaims.claim(3, lease, device, &creation); err != nil {
@@ -26,13 +26,13 @@ func TestJudgeDeviceChainReadsTheClaimTableAfterTheEvidence(t *testing.T) {
 	}
 	// The evidence is collected before the lock: an owner that would block on
 	// the lock is answered.
-	locked := osdChainOwnerFunc(func(ctx context.Context, l string) (osdChainEvidence, error) {
+	locked := func(ctx context.Context, l string) (osdChainEvidence, error) {
 		if !c.mu.TryLock() {
 			return osdChainEvidence{}, errors.New("the judge holds the lock while the owner runs")
 		}
 		c.mu.Unlock()
 		return stopped(ctx, l)
-	})
+	}
 	c.fleet.deviceClaims.release(3, true)
 	if v := c.judgeDeviceChain(t.Context(), device, lease, locked); v.outcome != osdChainClear {
 		t.Fatalf("no claim and complete evidence must be clear: %+v", v)
@@ -40,11 +40,11 @@ func TestJudgeDeviceChainReadsTheClaimTableAfterTheEvidence(t *testing.T) {
 	if v := c.judgeDeviceChain(t.Context(), device, lease, nil); v.outcome != osdChainRetainUnknown {
 		t.Fatalf("no owner must retain: %+v", v)
 	}
-	busy := osdChainOwnerFunc(func(ctx context.Context, l string) (osdChainEvidence, error) {
+	busy := func(ctx context.Context, l string) (osdChainEvidence, error) {
 		ev, err := stopped(ctx, l)
 		ev.openers = 1
 		return ev, err
-	})
+	}
 	if v := c.judgeDeviceChain(t.Context(), device, lease, busy); v.outcome != osdChainRetainBusy {
 		t.Fatalf("an opener must retain: %+v", v)
 	}
