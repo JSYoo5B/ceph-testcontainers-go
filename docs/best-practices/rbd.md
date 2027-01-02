@@ -9,9 +9,12 @@ lock owners for the verification step, and the optional
 package evaluates such an observation against a stated expectation.
 
 Snippets run inside a test function whose `ctx` has a deadline. A state that never
-arrives then fails the test, and its cleanup still runs:
+arrives then fails the test, and its cleanup still runs. The test binary needs a
+longer [`-timeout`](README.md#give-the-test-binary-enough-time) for that:
 
 ```go
+// Run with go test -timeout=30m. The default, 10 minutes for the whole package,
+// ends the process first, without the error of the wait and without cleanup.
 ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
 defer cancel()
 ```
@@ -103,6 +106,8 @@ that can create and write images in the namespace, and one that can only read.
 
 ```go
 func TestTenantNamespace(t *testing.T) {
+	// Run with go test -timeout=30m. The default, 10 minutes for the whole package,
+	// ends the process first, without the error of the wait and without cleanup.
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
 	defer cancel()
 	cluster, err := rbd.Run(ctx, cephImage,
@@ -300,6 +305,8 @@ func startWriter(t *testing.T, ctx context.Context, cluster *rbd.Container) test
 }
 
 func TestLockHandover(t *testing.T) {
+	// Run with go test -timeout=30m. The default, 10 minutes for the whole package,
+	// ends the process first, without the error of the wait and without cleanup.
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
 	defer cancel()
 	cluster, err := rbd.Run(ctx, cephImage,
@@ -414,6 +421,8 @@ to use it. Other clients keep reading the parents from RADOS.
 
 ```go
 func TestCloneParentCache(t *testing.T) {
+	// Run with go test -timeout=30m. The default, 10 minutes for the whole package,
+	// ends the process first, without the error of the wait and without cleanup.
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
 	defer cancel()
 	cluster, err := rbd.Run(ctx, cephImage,

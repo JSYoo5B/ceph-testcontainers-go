@@ -8,9 +8,12 @@ One-shot changes such as injected replica damage need explicit repair. Fault
 injection exists to reproduce conditions, not to stress the cluster.
 
 Snippets run inside a test function whose `ctx` has a deadline. A state that never
-arrives then fails the test, and its cleanup still runs:
+arrives then fails the test, and its cleanup still runs. The test binary needs a
+longer [`-timeout`](README.md#give-the-test-binary-enough-time) for that:
 
 ```go
+// Run with go test -timeout=30m. The default, 10 minutes for the whole package,
+// ends the process first, without the error of the wait and without cleanup.
 ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
 defer cancel()
 ```

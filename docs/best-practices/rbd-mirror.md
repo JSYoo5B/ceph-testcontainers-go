@@ -11,9 +11,12 @@ package evaluates one captured receiver or image replay observation against a
 stated expectation.
 
 Snippets run inside a test function whose `ctx` has a deadline. A state that never
-arrives then fails the test, and its cleanup still runs:
+arrives then fails the test, and its cleanup still runs. The test binary needs a
+longer [`-timeout`](README.md#give-the-test-binary-enough-time) for that:
 
 ```go
+// Run with go test -timeout=30m. The default, 10 minutes for the whole package,
+// ends the process first, without the error of the wait and without cleanup.
 ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
 defer cancel()
 ```
@@ -159,6 +162,8 @@ through librbd like any application writer. Use your own client in a real test.
 
 ```go
 func TestSnapshotMirroring(t *testing.T) {
+	// Run with go test -timeout=30m. The default, 10 minutes for the whole package,
+	// ends the process first, without the error of the wait and without cleanup.
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
 	defer cancel()
 	source, destination := newCluster(t, ctx), newCluster(t, ctx)
