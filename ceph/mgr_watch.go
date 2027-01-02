@@ -180,8 +180,6 @@ func startManagerWatch(ctx context.Context, settings watch.Settings, original or
 			if err == nil {
 				e.Epoch, e.Status, e.Services = s.status.Epoch, s.status, maps.Clone(s.services)
 				e.Status.Standbys = slices.Clone(s.status.Standbys)
-			}
-			if err == nil {
 				e.Payload = &e.Status
 			}
 			return e

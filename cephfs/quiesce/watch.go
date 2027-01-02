@@ -182,8 +182,6 @@ func startSetWatch(ctx context.Context, settings watch.Settings, id string, conf
 				copied := *s
 				copied.Members = slices.Clone(s.Members)
 				e.State = &copied
-			}
-			if err == nil {
 				e.Payload = e.State
 			}
 			return e

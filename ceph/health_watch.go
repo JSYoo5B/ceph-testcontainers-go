@@ -155,8 +155,6 @@ func startHealthWatch(ctx context.Context, settings watch.Settings, read healthR
 			e.Sequence, e.Kind, e.Started, e.Finished = watchMeta(m)
 			if err == nil {
 				e.Health = cloneHealthSnapshot(s)
-			}
-			if err == nil {
 				e.Payload = &e.Health
 			}
 			return e

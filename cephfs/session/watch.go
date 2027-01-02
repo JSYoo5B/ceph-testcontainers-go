@@ -412,8 +412,6 @@ func startWatch(ctx context.Context, settings watch.Settings, name string, read 
 				e.MaxMDS = s.maxMDS
 				e.Sessions, e.Added, e.Removed = append([]Session{}, s.sessions...), slices.Clone(s.added), slices.Clone(s.removed)
 				e.Changed, e.Rebaselined = slices.Clone(s.changed), slices.Clone(s.rebaselined)
-			}
-			if err == nil {
 				e.Payload = &e.Sessions
 			}
 			return e
