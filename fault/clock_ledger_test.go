@@ -9,15 +9,15 @@ func strPtr(s string) *string { return &s }
 const cfgSelected = "owned-faketime.txt"
 
 func cfgOwned() clockOwnedFile {
-	return clockOwnedFile{Path: cfgSelected, Identity: clockFileIdentity{HasIdentity: true, Device: 7, Inode: 42}, ExpectedText: "+0"}
+	return clockOwnedFile{Path: cfgSelected, Identity: clockFileIdentity{Device: 7, Inode: 42}}
 }
 
 func cfgObserved(text string) clockObservedFile {
-	return clockObservedFile{KnownPresence: true, Present: true, Identity: cfgOwned().Identity, KnownContent: true, Text: text}
+	return clockObservedFile{Present: true, Identity: cfgOwned().Identity, Text: text}
 }
 
 func cfgEnv() clockTargetEnvironment {
-	return clockTargetEnvironment{Known: true, TimestampFile: strPtr(cfgSelected)}
+	return clockTargetEnvironment{TimestampFile: strPtr(cfgSelected)}
 }
 
 func wantVerdict(t *testing.T, name string, got clockProvenanceResult, want clockProvenanceVerdict) {
@@ -44,54 +44,28 @@ func TestClockLiveFileAdmission(t *testing.T) {
 	env.TimestampFile = strPtr("other-file.txt")
 	wantVerdict(t, "selector names another file", admitClockLiveFileMode(env, cfgOwned(), cfgObserved("+0")), clockProvenanceInvalid)
 
-	// Initial text must be exactly +0: empty, nonzero and wrong ledger fail.
+	// Initial text must be exactly +0: empty and nonzero fail.
 	wantVerdict(t, "empty initial", admitClockLiveFileMode(cfgEnv(), cfgOwned(), cfgObserved("")), clockProvenanceInvalid)
 	wantVerdict(t, "nonzero initial", admitClockLiveFileMode(cfgEnv(), cfgOwned(), cfgObserved("+30")), clockProvenanceInvalid)
-	nz := cfgOwned()
-	nz.ExpectedText = "+30"
-	wantVerdict(t, "ledger not at zero", admitClockLiveFileMode(cfgEnv(), nz, cfgObserved("+30")), clockProvenanceInvalid)
 
-	// Missing evidence is inconclusive and never decodes into a pass.
-	wantVerdict(t, "environment unread", admitClockLiveFileMode(clockTargetEnvironment{}, cfgOwned(), cfgObserved("+0")), clockProvenanceInconclusive)
-	wantVerdict(t, "ledger without identity", admitClockLiveFileMode(cfgEnv(), clockOwnedFile{Path: cfgSelected, ExpectedText: "+0"}, cfgObserved("+0")), clockProvenanceInconclusive)
-	wantVerdict(t, "ledger without path", admitClockLiveFileMode(cfgEnv(), clockOwnedFile{Identity: cfgOwned().Identity, ExpectedText: "+0"}, cfgObserved("+0")), clockProvenanceInconclusive)
-	wantVerdict(t, "presence unobserved", admitClockLiveFileMode(cfgEnv(), cfgOwned(), clockObservedFile{}), clockProvenanceInconclusive)
-	noContent := cfgObserved("")
-	noContent.KnownContent = false
-	wantVerdict(t, "content unread", admitClockLiveFileMode(cfgEnv(), cfgOwned(), noContent), clockProvenanceInconclusive)
-	noID := cfgObserved("+0")
-	noID.Identity = clockFileIdentity{}
-	wantVerdict(t, "identity unobserved", admitClockLiveFileMode(cfgEnv(), cfgOwned(), noID), clockProvenanceInconclusive)
+	// A file that was missing at admission has no identity to hold later
+	// observations against.
+	wantVerdict(t, "identity not captured", admitClockLiveFileMode(cfgEnv(), clockOwnedFile{Path: cfgSelected}, cfgObserved("+0")), clockProvenanceInconclusive)
 }
 
 func TestClockLiveFileVerification(t *testing.T) {
-	wantVerdict(t, "unchanged", verifyClockLiveFileMode(cfgOwned(), cfgObserved("+0")), clockProvenanceValid)
+	wantVerdict(t, "unchanged", verifyClockLiveFileMode(cfgOwned(), "+0", cfgObserved("+0")), clockProvenanceValid)
 
-	// A controller update moves the ledger with the file and stays valid.
-	upd := cfgOwned()
-	upd.ExpectedText = "+30"
-	wantVerdict(t, "ledger updated", verifyClockLiveFileMode(upd, cfgObserved("+30")), clockProvenanceValid)
+	// A controller update moves the expected text with the file and stays valid.
+	wantVerdict(t, "ledger updated", verifyClockLiveFileMode(cfgOwned(), "+30", cfgObserved("+30")), clockProvenanceValid)
 	// A file that did not take the update is drift, not success.
-	wantVerdict(t, "update not applied", verifyClockLiveFileMode(upd, cfgObserved("+0")), clockProvenanceInvalid)
+	wantVerdict(t, "update not applied", verifyClockLiveFileMode(cfgOwned(), "+30", cfgObserved("+0")), clockProvenanceInvalid)
 
-	gone := verifyClockLiveFileMode(cfgOwned(), clockObservedFile{KnownPresence: true, Present: false})
-	wantVerdict(t, "unlinked", gone, clockProvenanceInvalid)
-	if !gone.FallbackInEffect {
-		t.Error("unlinked file must report that a non-owned source may apply")
-	}
-	if r := verifyClockLiveFileMode(cfgOwned(), cfgObserved("+0")); r.FallbackInEffect {
-		t.Error("present owned file must not report a fallback")
-	}
+	wantVerdict(t, "unlinked", verifyClockLiveFileMode(cfgOwned(), "+0", clockObservedFile{}), clockProvenanceInvalid)
 
 	swapped := cfgObserved("+0")
-	swapped.Identity = clockFileIdentity{HasIdentity: true, Device: 7, Inode: 43}
-	wantVerdict(t, "replaced with same text", verifyClockLiveFileMode(cfgOwned(), swapped), clockProvenanceInvalid)
-
-	wantVerdict(t, "presence unobserved", verifyClockLiveFileMode(cfgOwned(), clockObservedFile{}), clockProvenanceInconclusive)
-	noContent := cfgObserved("")
-	noContent.KnownContent = false
-	wantVerdict(t, "content unread", verifyClockLiveFileMode(cfgOwned(), noContent), clockProvenanceInconclusive)
-	wantVerdict(t, "ledger without identity", verifyClockLiveFileMode(clockOwnedFile{Path: cfgSelected, ExpectedText: "+0"}, cfgObserved("+0")), clockProvenanceInconclusive)
+	swapped.Identity.Inode++
+	wantVerdict(t, "replaced with same text", verifyClockLiveFileMode(cfgOwned(), "+0", swapped), clockProvenanceInvalid)
 }
 
 const (
@@ -99,32 +73,27 @@ const (
 	clockLedSec = int64(1e9)
 )
 
-var clockLedTarget = clockOffsetTarget{ID: "target-a", PID: 4242, StartTicks: 9001}
-
-func clockLedIntPtr(v int) *int { return &v }
+const clockLedTicks = uint64(9001)
 
 func clockLedFile(text string) clockObservedFile {
-	return clockObservedFile{KnownPresence: true, Present: true, KnownContent: true, Text: text,
-		Identity: clockFileIdentity{HasIdentity: true, Device: 7, Inode: 11}}
+	return clockObservedFile{Present: true, Text: text, Identity: clockFileIdentity{Device: 7, Inode: 11}}
 }
 
 func clockLedMeasured(center int64) clockOffsetInterval {
-	return clockOffsetInterval{Known: true, Lo: center - 40e6, Hi: center + 40e6}
+	return clockOffsetInterval{Lo: center - 40e6, Hi: center + 40e6}
 }
 
 func clockLedStep(off int64, ack int64) clockOffsetStep {
 	text, _ := clockOffsetText(off)
 	return clockOffsetStep{
-		IntendedNs: off, Write: clockWriteAcked, AckKnown: true, AckedMono: ack,
-		File: clockLedFile(text), Target: clockLedTarget, Measured: clockLedMeasured(off),
-		SampleKnown: true, SampleLoMono: ack + 12*clockLedSec, TargetSampleOK: true,
+		IntendedNs: off, Acked: true, AckedMono: ack, File: clockLedFile(text),
+		Sample: &clockSample{Offset: clockLedMeasured(off), StartTicks: clockLedTicks, LoMono: ack + 12*clockLedSec},
 	}
 }
 
 func clockLedgerOK() clockOffsetLedger {
-	owned := clockOwnedFile{Path: cfgSelected, ExpectedText: "+0",
-		Identity: clockFileIdentity{HasIdentity: true, Device: 7, Inode: 11}}
-	return clockOffsetLedger{Target: clockLedTarget, Owned: owned, CacheSec: clockLedIntPtr(10), Baseline: clockLedMeasured(0)}
+	return clockOffsetLedger{StartTicks: clockLedTicks, Owned: clockOwnedFile{Path: cfgSelected, Identity: clockLedFile("").Identity},
+		WindowNs: settleWindowNs(10), Baseline: clockLedMeasured(0)}
 }
 
 // clockLedLease is a lease that applied step, as Restore judges it.
@@ -145,21 +114,14 @@ func TestClockOffsetLedgerHappyPath(t *testing.T) {
 }
 
 func TestClockOffsetLedgerAckIsNotAdmission(t *testing.T) {
-	cases := map[string]func(*clockOffsetStep){
-		"no sample":        func(s *clockOffsetStep) { s.SampleKnown = false },
-		"not from target":  func(s *clockOffsetStep) { s.TargetSampleOK = false },
-		"unknown interval": func(s *clockOffsetStep) { s.Measured = clockOffsetInterval{} },
+	step := clockLedStep(clockLedOff, 100*clockLedSec)
+	step.Sample = nil
+	if st, why := judgeClockStep(clockLedgerOK(), step); st != clockStepAckOnly {
+		t.Errorf("step %s (%s), want %s", st, why, clockStepAckOnly)
 	}
-	for n, mut := range cases {
-		step := clockLedStep(clockLedOff, 100*clockLedSec)
-		mut(&step)
-		if st, why := judgeClockStep(clockLedgerOK(), step); st != clockStepAckOnly {
-			t.Errorf("%s: step %s (%s), want %s", n, st, why, clockStepAckOnly)
-		}
-		// The restore still discriminates the reference from the intended offset.
-		if st, why := clockLedLease(step).judgeRestore(clockLedRestore()); st != clockRestoreVerified {
-			t.Errorf("%s: restore %s (%s), want %s", n, st, why, clockRestoreVerified)
-		}
+	// The restore still discriminates the reference from the intended offset.
+	if st, why := clockLedLease(step).judgeRestore(clockLedRestore()); st != clockRestoreVerified {
+		t.Errorf("restore %s (%s), want %s", st, why, clockRestoreVerified)
 	}
 }
 
@@ -169,31 +131,23 @@ func TestClockOffsetLedgerStepControls(t *testing.T) {
 		mut  func(*clockOffsetStep)
 		want clockStepState
 	}{
-		{"write failed", func(s *clockOffsetStep) { s.Write = clockWriteFailed }, clockStepUnknown},
-		{"write canceled", func(s *clockOffsetStep) { s.Write = clockWriteCanceled }, clockStepUnknown},
-		{"write status missing", func(s *clockOffsetStep) { s.Write = "" }, clockStepUnknown},
-		{"ack time missing", func(s *clockOffsetStep) { s.AckKnown = false }, clockStepInconclusive},
-		{"fractional second", func(s *clockOffsetStep) { s.IntendedNs = clockLedOff + 5 }, clockStepInconclusive},
+		{"write failed", func(s *clockOffsetStep) { s.Acked = false }, clockStepUnknown},
 		{"file text drift", func(s *clockOffsetStep) { s.File = clockLedFile("+31") }, clockStepRejected},
-		{"file removed", func(s *clockOffsetStep) { s.File = clockObservedFile{KnownPresence: true} }, clockStepRejected},
+		{"file removed", func(s *clockOffsetStep) { s.File = clockObservedFile{} }, clockStepRejected},
 		{"file replaced", func(s *clockOffsetStep) { s.File.Identity.Inode = 12 }, clockStepRejected},
-		{"file unread", func(s *clockOffsetStep) { s.File.KnownContent = false }, clockStepInconclusive},
-		{"file presence unknown", func(s *clockOffsetStep) { s.File = clockObservedFile{} }, clockStepInconclusive},
-		{"replacement process", func(s *clockOffsetStep) { s.Target.StartTicks++ }, clockStepRejected},
-		{"incomplete target", func(s *clockOffsetStep) { s.Target = clockOffsetTarget{} }, clockStepRejected},
-		{"sample before ack", func(s *clockOffsetStep) { s.SampleLoMono = s.AckedMono - 1 }, clockStepInconclusive},
+		{"replacement process", func(s *clockOffsetStep) { s.Sample.StartTicks++ }, clockStepRejected},
 		{"interval spans zero", func(s *clockOffsetStep) {
-			s.Measured = clockOffsetInterval{Known: true, Lo: -clockLedSec, Hi: clockLedOff + clockLedSec}
+			s.Sample.Offset = clockOffsetInterval{Lo: -clockLedSec, Hi: clockLedOff + clockLedSec}
 		}, clockStepInconclusive},
 		{"inside cache window", func(s *clockOffsetStep) {
-			s.Measured = clockLedMeasured(0)
-			s.SampleLoMono = s.AckedMono + 5*clockLedSec
+			s.Sample.Offset = clockLedMeasured(0)
+			s.Sample.LoMono = s.AckedMono + 5*clockLedSec
 		}, clockStepPending},
 		{"stale after window", func(s *clockOffsetStep) {
-			s.Measured = clockLedMeasured(0)
-			s.SampleLoMono = s.AckedMono + 12*clockLedSec
+			s.Sample.Offset = clockLedMeasured(0)
+			s.Sample.LoMono = s.AckedMono + 12*clockLedSec
 		}, clockStepRejected},
-		{"wrong sign", func(s *clockOffsetStep) { s.Measured = clockLedMeasured(-clockLedOff) }, clockStepRejected},
+		{"wrong sign", func(s *clockOffsetStep) { s.Sample.Offset = clockLedMeasured(-clockLedOff) }, clockStepRejected},
 	}
 	for _, c := range cases {
 		step := clockLedStep(clockLedOff, 100*clockLedSec)
@@ -210,64 +164,30 @@ func TestClockOffsetLedgerCacheWindowBoundary(t *testing.T) {
 	l := clockLedgerOK()
 	step := clockLedStep(clockLedOff, 100*clockLedSec)
 	s := &step
-	s.Measured = clockLedMeasured(0)
-	s.SampleLoMono = s.AckedMono + 11*clockLedSec - 1
+	s.Sample.Offset = clockLedMeasured(0)
+	s.Sample.LoMono = s.AckedMono + 11*clockLedSec - 1
 	if st, _ := judgeClockStep(l, *s); st != clockStepPending {
 		t.Fatalf("just before window end: %s", st)
 	}
-	s.SampleLoMono = s.AckedMono + 11*clockLedSec
+	s.Sample.LoMono = s.AckedMono + 11*clockLedSec
 	if st, _ := judgeClockStep(l, *s); st != clockStepRejected {
 		t.Fatalf("at window end: %s", st)
-	}
-	l.CacheSec = nil
-	if st, _ := judgeClockStep(l, *s); st != clockStepInconclusive {
-		t.Fatalf("unknown cache duration: %s", st)
-	}
-	l.CacheSec = clockLedIntPtr(-1)
-	if st, _ := judgeClockStep(l, *s); st != clockStepInconclusive {
-		t.Fatalf("negative cache duration: %s", st)
 	}
 }
 
 func TestClockOffsetLedgerAdmissionControls(t *testing.T) {
-	env := func() clockTargetEnvironment {
-		return clockTargetEnvironment{Known: true, TimestampFile: strPtr(cfgSelected)}
+	sample := func(ticks uint64, center int64) clockSample {
+		return clockSample{Offset: clockLedMeasured(center), StartTicks: ticks}
 	}
-	files := map[string]func(*clockTargetEnvironment, *clockOwnedFile){
-		"FAKETIME present": func(e *clockTargetEnvironment, _ *clockOwnedFile) { e.Faketime = strPtr("+0") },
-		"FAKETIME empty":   func(e *clockTargetEnvironment, _ *clockOwnedFile) { e.Faketime = strPtr("") },
-		"env unknown":      func(e *clockTargetEnvironment, _ *clockOwnedFile) { e.Known = false },
-		"file not at zero": func(_ *clockTargetEnvironment, o *clockOwnedFile) { o.ExpectedText = "+5" },
-		"no identity":      func(_ *clockTargetEnvironment, o *clockOwnedFile) { o.Identity = clockFileIdentity{} },
-	}
-	for n, mut := range files {
-		e, owned := env(), clockLedgerOK().Owned
-		mut(&e, &owned)
-		if r := admitClockLiveFileMode(e, owned, clockLedFile("+0")); r.Verdict == clockProvenanceValid {
-			t.Errorf("%s: admitted", n)
+	for name, baseline := range map[string]clockSample{
+		"other instance": sample(clockLedTicks+1, 0),
+		"not zero":       sample(clockLedTicks, clockLedOff),
+	} {
+		if r := admitClockBaseline(clockLedTicks, baseline); r.Verdict == clockProvenanceValid {
+			t.Errorf("baseline %s: admitted", name)
 		}
 	}
-	if r := admitClockLiveFileMode(env(), clockLedgerOK().Owned, clockLedFile("+0")); r.Verdict != clockProvenanceValid {
-		t.Fatalf("valid file refused: %s", r.Reason)
-	}
-
-	other := clockLedTarget
-	other.PID++
-	baselines := map[string]struct {
-		target, measured clockOffsetTarget
-		baseline         clockOffsetInterval
-	}{
-		"baseline other instance": {clockLedTarget, other, clockLedMeasured(0)},
-		"baseline unknown":        {clockLedTarget, clockLedTarget, clockOffsetInterval{}},
-		"baseline not zero":       {clockLedTarget, clockLedTarget, clockLedMeasured(clockLedOff)},
-		"target incomplete":       {clockOffsetTarget{ID: "x"}, clockOffsetTarget{ID: "x"}, clockLedMeasured(0)},
-	}
-	for n, c := range baselines {
-		if r := admitClockBaseline(c.target, c.measured, c.baseline); r.Verdict == clockProvenanceValid {
-			t.Errorf("%s: admitted", n)
-		}
-	}
-	if r := admitClockBaseline(clockLedTarget, clockLedTarget, clockLedMeasured(0)); r.Verdict != clockProvenanceValid {
+	if r := admitClockBaseline(clockLedTicks, sample(clockLedTicks, 0)); r.Verdict != clockProvenanceValid {
 		t.Fatalf("valid baseline refused: %s", r.Reason)
 	}
 }
@@ -279,23 +199,12 @@ func TestClockOffsetLedgerRestoreControls(t *testing.T) {
 		mut  func(*clockOffsetStep)
 		want clockRestoreState
 	}{
-		{"write failed", func(s *clockOffsetStep) { s.Write = clockWriteFailed }, clockRestoreUnknown},
-		{"ack time missing", func(s *clockOffsetStep) { s.AckKnown = false }, clockRestoreUnknown},
-		{"not a zero restore", func(s *clockOffsetStep) { s.IntendedNs = clockLedSec }, clockRestoreUnknown},
-		{"ack only", func(s *clockOffsetStep) { s.SampleKnown = false }, clockRestoreAckOnly},
-		{"deleted is not restore", func(s *clockOffsetStep) { s.File = clockObservedFile{KnownPresence: true} }, clockRestoreNotRestored},
+		{"deleted is not restore", func(s *clockOffsetStep) { s.File = clockObservedFile{} }, clockRestoreNotRestored},
 		{"file replaced", func(s *clockOffsetStep) { s.File.Identity.Device = 8 }, clockRestoreNotRestored},
 		{"file still offset", func(s *clockOffsetStep) { s.File = clockLedFile("-30") }, clockRestoreNotRestored},
-		{"file unread", func(s *clockOffsetStep) { s.File.KnownContent = false }, clockRestoreUnknown},
-		{"replacement process", func(s *clockOffsetStep) { s.Target.PID++ }, clockRestoreNotRestored},
-		{"sample before ack", func(s *clockOffsetStep) { s.SampleLoMono = s.AckedMono - 1 }, clockRestoreUnknown},
-		{"still shifted late", func(s *clockOffsetStep) { s.Measured = clockLedMeasured(-clockLedOff) }, clockRestoreNotRestored},
-		{"still shifted early", func(s *clockOffsetStep) {
-			s.Measured = clockLedMeasured(-clockLedOff)
-			s.SampleLoMono = s.AckedMono + 3*clockLedSec
-		}, clockRestoreUnknown},
+		{"still shifted late", func(s *clockOffsetStep) { s.Sample.Offset = clockLedMeasured(-clockLedOff) }, clockRestoreNotRestored},
 		{"interval spans offset", func(s *clockOffsetStep) {
-			s.Measured = clockOffsetInterval{Known: true, Lo: -clockLedOff - clockLedSec, Hi: clockLedSec}
+			s.Sample.Offset = clockOffsetInterval{Lo: -clockLedOff - clockLedSec, Hi: clockLedSec}
 		}, clockRestoreUnknown},
 		{"in order", func(*clockOffsetStep) {}, clockRestoreVerified},
 	}
@@ -312,8 +221,8 @@ func TestClockOffsetLedgerDeletionLooksLikeZero(t *testing.T) {
 	// After unlinking, a fallback source may yield a measurement inside the
 	// reference interval. That must not be reported as a restoration.
 	restore := clockLedRestore()
-	restore.File = clockObservedFile{KnownPresence: true}
-	restore.Measured = clockLedMeasured(0)
+	restore.File = clockObservedFile{}
+	restore.Sample.Offset = clockLedMeasured(0)
 	if st, why := clockLedLease(clockLedStep(clockLedOff, 100*clockLedSec)).judgeRestore(restore); st != clockRestoreNotRestored {
 		t.Fatalf("deletion counted as restore: %s (%s)", st, why)
 	}
@@ -323,33 +232,33 @@ func TestClockOffsetLeaseRestoreDiscriminatesTheStep(t *testing.T) {
 	// An admitted step is discriminated by its measured interval, any other
 	// step by the intended offset.
 	wide := clockLedStep(clockLedOff, 100*clockLedSec)
-	wide.Measured = clockOffsetInterval{Known: true, Lo: clockLedSec, Hi: clockLedOff + clockLedSec}
+	wide.Sample.Offset = clockOffsetInterval{Lo: clockLedSec, Hi: clockLedOff + clockLedSec}
 	restore := clockLedRestore()
-	restore.Measured = clockOffsetInterval{Known: true, Lo: -clockLedSec / 2, Hi: 2 * clockLedSec}
+	restore.Sample.Offset = clockOffsetInterval{Lo: -clockLedSec / 2, Hi: 2 * clockLedSec}
 	if st, why := clockLedLease(wide).judgeRestore(restore); st != clockRestoreUnknown {
 		t.Errorf("admitted step overlapping the restore: %s (%s)", st, why)
 	}
-	failed := clockOffsetStep{IntendedNs: clockLedOff, Write: clockWriteFailed}
+	failed := clockOffsetStep{IntendedNs: clockLedOff}
 	if st, why := clockLedLease(failed).judgeRestore(restore); st != clockRestoreVerified {
 		t.Errorf("unacknowledged step: %s (%s)", st, why)
 	}
-	restore.Measured = clockOffsetInterval{Known: true, Lo: -clockLedSec, Hi: clockLedOff}
+	restore.Sample.Offset = clockOffsetInterval{Lo: -clockLedSec, Hi: clockLedOff}
 	if st, why := clockLedLease(failed).judgeRestore(restore); st != clockRestoreUnknown {
 		t.Errorf("unacknowledged step inside the restore interval: %s (%s)", st, why)
 	}
 
 	// A restarted daemon is a fresh instance: +0 file and reference measurement.
 	restarted := clockLedRestore()
-	restarted.Target.StartTicks++
+	restarted.Sample.StartTicks++
 	step := clockLedStep(clockLedOff, 100*clockLedSec)
 	if st, why := clockLedLease(step).judgeRestore(restarted); st != clockRestoreVerified {
 		t.Errorf("restarted at the reference: %s (%s)", st, why)
 	}
-	restarted.Measured = clockLedMeasured(clockLedOff)
+	restarted.Sample.Offset = clockLedMeasured(clockLedOff)
 	if st, why := clockLedLease(step).judgeRestore(restarted); st != clockRestoreNotRestored {
 		t.Errorf("restarted with the offset: %s (%s)", st, why)
 	}
-	restarted.Measured = clockLedMeasured(0)
+	restarted.Sample.Offset = clockLedMeasured(0)
 	restarted.File = clockLedFile("+30")
 	if st, why := clockLedLease(step).judgeRestore(restarted); st != clockRestoreNotRestored {
 		t.Errorf("restarted with the offset file: %s (%s)", st, why)

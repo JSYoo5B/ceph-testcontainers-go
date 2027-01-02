@@ -285,10 +285,18 @@ type ChainEvidence struct {
 	Openers                                    int
 }
 
-// ChainClear is the one outcome of JudgeDeviceChain that raises no objection.
-// Every other outcome retains the chain: retain-unknown, retain-claim,
-// retain-identity or retain-busy.
-const ChainClear = "clear"
+// Outcomes of JudgeDeviceChain. Package ceph names them in
+// osdChainOutcomeNames; the two that are not listed here, retain-unknown and
+// retain-identity, retain the chain as well.
+const (
+	// ChainClear is the one outcome that raises no objection.
+	ChainClear = "clear"
+	// ChainRetainClaim: the cluster still holds a claim on the device.
+	ChainRetainClaim = "retain-claim"
+	// ChainRetainBusy: the daemon, an observer borrow or an opener still
+	// uses the device.
+	ChainRetainBusy = "retain-busy"
+)
 
 // JudgeDeviceChain joins the cluster's claim table with the owner's evidence
 // for device and lease. It is not authority to release anything; it only
