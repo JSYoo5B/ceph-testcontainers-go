@@ -1,6 +1,7 @@
 # Mounts, quotas and restricted principals
 
-Use the [shared setup and helpers](cephfs.md) for these examples.
+These examples run with the [setup](cephfs.md) of CephFS and use its [helpers](cephfs.md#helpers)
+`mustExec` and `startClient`.
 
 ## Mount a filesystem with libcephfs in a client container
 

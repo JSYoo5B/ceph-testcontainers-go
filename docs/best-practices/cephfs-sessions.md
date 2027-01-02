@@ -1,6 +1,7 @@
 # Eviction, dropped messages and session refusal
 
-Use the [shared setup and helpers](cephfs.md) for these examples.
+These examples run with the [setup](cephfs.md) of CephFS and use its [helpers](cephfs.md#helpers)
+`mustExec`, `startClient` and `restoreOnCleanup`.
 
 ## Evict a frozen client
 
@@ -51,11 +52,7 @@ change, err := session.OverrideTimeouts(ctx, fs, session.Limits{
 	Timeout: 30 * time.Second, Autoclose: time.Minute,
 })
 if change != nil {
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-		defer cancel()
-		_ = change.Restore(ctx)
-	})
+	restoreOnCleanup(t, "session timeouts", change.Restore)
 }
 if err != nil {
 	t.Fatal(err)
@@ -78,7 +75,7 @@ if target == nil {
 
 pause, err := fault.Pause(ctx, cluster.Container, held)
 if pause != nil {
-	t.Cleanup(func() { _ = pause.Resume(context.Background()) })
+	restoreOnCleanup(t, "paused client", pause.Resume)
 }
 if err != nil {
 	t.Fatal(err)
@@ -177,7 +174,7 @@ active := status.Active[0]
 hold, err := override.SetConfig(ctx, cluster.Container, ceph.ConfigSetting{
 	Section: "mds." + active.Name, Name: "ms_blackhole_client", Value: "true",
 })
-t.Cleanup(func() { _ = hold.Restore(context.Background()) })
+restoreOnCleanup(t, "ms_blackhole_client", hold.Restore) // never nil
 if err != nil {
 	t.Fatal(err)
 }
@@ -218,11 +215,7 @@ keep working, `session.OverrideRefusal` sets the filesystem's
 // mountProbe as in "Keep an MDS active while it drops client messages".
 refusal, err := session.OverrideRefusal(ctx, fs)
 if refusal != nil {
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-		defer cancel()
-		_ = refusal.Restore(ctx)
-	})
+	restoreOnCleanup(t, "session refusal", refusal.Restore)
 }
 if err != nil {
 	t.Fatal(err)

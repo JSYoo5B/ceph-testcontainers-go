@@ -6,10 +6,18 @@ source directory; the service under test writes and snapshots on the source
 (or reads the destination), and the test waits for the exact source snapshot
 and verifies the destination state afterwards.
 
-Snippets run inside a test function with `ctx := t.Context()`. Fragments
-that do not show their own `Run` use the fixture named in the scenario.
+Snippets run inside a test function whose `ctx` has a deadline. A state that never
+arrives then fails the test, and its cleanup still runs:
 
-The scenarios use the helpers `mustExec` and `startClient` from [CephFS](cephfs.md).
+```go
+ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
+defer cancel()
+```
+
+Fragments that do not show their own `Run` use the fixture named in the scenario.
+
+The scenarios use the helpers `mustExec`, `startClient` and `restoreOnCleanup` from
+[CephFS](cephfs.md#helpers).
 Import the package with an alias, because the RBD mirror package is also
 named `mirror`.
 
@@ -53,7 +61,8 @@ finally:
 `
 
 func TestCephFSMirror(t *testing.T) {
-	ctx := t.Context()
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
+	defer cancel()
 	sourceCluster, err := cephfs.Run(ctx, cephImage)
 	testcontainers.CleanupContainer(t, sourceCluster)
 	if err != nil {
@@ -147,7 +156,7 @@ import cephfsmirror "github.com/JSYoo5B/ceph-testcontainers-go/cephfs/mirror"
 // The fixture, sourceScript and readFile as in "Mirror a directory and wait for a snapshot".
 link, err := mirror.Daemons()[0].InterruptPeerLink(ctx)
 if link != nil {
-	t.Cleanup(func() { _ = link.Restore(context.Background()) })
+	restoreOnCleanup(t, "peer link", link.Restore)
 }
 if err != nil {
 	t.Fatal(err)
