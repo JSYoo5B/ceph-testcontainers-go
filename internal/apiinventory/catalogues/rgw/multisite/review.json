@@ -1,7 +1,7 @@
 {
   "schema": "ceph-api-naming-review/v2",
   "package": "rgw/multisite",
-  "declarations_sha256": "17b71cc5bdfaa6eff3152db1575f064e17a3380066f75e3b1afc4b2d1e7ff743",
+  "declarations_sha256": "d6f9f51215f457fe6c37a354a4a1cb669d9767e14bea025e717518ceae291579",
   "members_sha256": "b182c70a5e873569629ea030c880c0ddc2fc442af63207bd7d93fe537340f5d6",
   "declarations": 82,
   "members": 140,
