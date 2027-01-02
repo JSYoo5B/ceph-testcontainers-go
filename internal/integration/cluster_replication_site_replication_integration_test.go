@@ -303,23 +303,24 @@ func testSiteFaultsOverZoneProfile(t *testing.T, ctx context.Context, f *siteFix
 	target, err := harness.EntityAddrPort(native.OSDs[0].Public, "v2")
 	siteCheck(t, err)
 	probe := harness.NewZoneProbe(t, ctx, "receiver", f.remote.receiver.GetContainerID())
-	measure := func() harness.ZoneRTT {
+	measure := func(t *testing.T) harness.ZoneRTT {
+		t.Helper()
 		sample, err := probe.ConnectRTT(ctx, target, 12, time.Second)
 		siteCheck(t, err)
 		siteCheck(t, harness.ZoneComplete(sample))
 		return sample
 	}
-	azOnly := measure()
+	azOnly := measure(t)
 	t.Run("added delay", func(t *testing.T) {
 		delayed, err := fault.ApplySiteLinkProfile(ctx, f.link, fault.NetworkProfile{HelperImage: f.helper, Delay: 25 * time.Millisecond})
 		if delayed != nil {
 			siteCleanup(t, delayed.Restore)
 		}
 		siteCheck(t, err)
-		combined := measure()
+		combined := measure(t)
 		siteCheck(t, harness.CheckZoneShaped(azOnly, combined, 25*time.Millisecond))
 		siteCheck(t, delayed.Restore(ctx))
-		siteCheck(t, harness.CheckZoneControl(azOnly, measure()))
+		siteCheck(t, harness.CheckZoneControl(azOnly, measure(t)))
 		t.Logf("receiver to OSD RTT with AZ %.2f ms, AZ plus site %.2f ms", azOnly.Median, combined.Median)
 	})
 	t.Run("cut", func(t *testing.T) { testSiteCut(t, ctx, f) })
@@ -329,7 +330,7 @@ func testSiteFaultsOverZoneProfile(t *testing.T, ctx context.Context, f *siteFix
 		t.Fatal("lost independent AZ profile")
 	}
 	siteCheck(t, az.Restore(ctx))
-	siteCheck(t, harness.CheckZoneShaped(measure(), azOnly, 5*time.Millisecond))
+	siteCheck(t, harness.CheckZoneShaped(measure(t), azOnly, 5*time.Millisecond))
 }
 
 // testSiteCut writes to both replicas of the source while the link is cut.
