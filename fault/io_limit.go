@@ -80,7 +80,7 @@ type IOLimitLease struct {
 // error matching ErrPreviousFault. Only the original owner should undo it.
 //
 //purpose:condition
-func ApplyIOLimit(ctx context.Context, c *ceph.Container, osd *ceph.OSDContainer, limit IOLimit) (*IOLimitLease, error) {
+func ApplyIOLimit(ctx context.Context, c *ceph.Container, osd *ceph.OSDContainer, limit IOLimit) (lease *IOLimitLease, err error) {
 	return applyIOLimitInCluster(ctx, c, osd, limit, nativeIOLimitEngine(c))
 }
 

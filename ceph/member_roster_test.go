@@ -265,6 +265,7 @@ var memberRosterCallers = map[string]stateCaller{
 	"Service":           {"hook", []string{"service"}},
 	"openDebugTarget":   {"takes", []string{"manager", "service"}},
 	"ownedLocked":       {"holds", []string{"service"}},
+	"UnitCluster":       {"init", []string{"addManager"}},
 	"UnitRecordService": {"hook", []string{"setService"}},
 	"DeleteService":     {"hook", []string{"dropService"}},
 	"UnitServices":      {"hook", []string{"serviceCopy"}},

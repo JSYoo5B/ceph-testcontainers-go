@@ -28,7 +28,7 @@ import (
 type unitHooks interface {
 	UnitCluster(control testcontainers.Container, startupTimeout time.Duration, closed, hostNetwork bool,
 		publicAddress, networkName string, osds int, placement ceph.OSDConfig, memStore bool,
-		mode ceph.MessengerMode, images *ceph.ImageSet) *ceph.Container
+		mode ceph.MessengerMode, images *ceph.ImageSet, managers map[string]testcontainers.Container) *ceph.Container
 	UnitState(c *ceph.Container) (mu *sync.Mutex, control, config *sync.RWMutex, portLeases int)
 	UnitNativeCount(c *ceph.Container) int
 	UnitCustomizeDaemon(c *ceph.Container, customize testcontainers.ContainerCustomizer)
@@ -46,6 +46,7 @@ type unitHooks interface {
 	UnitSetCephFSImage(c *ceph.Container, image string)
 	UnitReplaceOSDs(c *ceph.Container, osds map[int]*ceph.OSDContainer)
 	UnitOSDCount(c *ceph.Container) int
+	UnitIdentifyOSD(c *ceph.Container, id int, uuid string)
 	UnitServices(c *ceph.Container) map[string]testcontainers.Container
 	UnitRecordService(c *ceph.Container, name string, ctr testcontainers.Container)
 	UnitClientState(client *ceph.ClientConfig) (owner *ceph.Container, created, ready, removed bool)
@@ -78,6 +79,9 @@ type TestConfig struct {
 	// and whose CRUSH location is OSDPlacement.
 	OSDs         int
 	OSDPlacement ceph.OSDConfig
+	// Managers adds owned MGRs by name. Each container answers State; the
+	// control container runs their admin socket commands.
+	Managers map[string]testcontainers.Container
 	// MemStore selects the OSDMemStore object store instead of BlueStore.
 	MemStore bool
 	// MessengerMode selects the bootstrap messenger mode.
@@ -103,7 +107,7 @@ type TestStateView struct {
 //testdouble:unit-seam-client
 func TestCluster(control testcontainers.Container, c TestConfig) *ceph.Container {
 	return get().UnitCluster(control, c.StartupTimeout, c.Closed, c.HostNetwork, c.PublicAddress, c.NetworkName,
-		c.OSDs, c.OSDPlacement, c.MemStore, c.MessengerMode, c.Images)
+		c.OSDs, c.OSDPlacement, c.MemStore, c.MessengerMode, c.Images, c.Managers)
 }
 
 // TestState exposes a cluster's lock identities to unit tests.
@@ -138,6 +142,13 @@ func TestNativeCount(c *ceph.Container) int { return get().UnitNativeCount(c) }
 func TestReplaceOSDs(c *ceph.Container, osds map[int]*ceph.OSDContainer) {
 	get().UnitReplaceOSDs(c, osds)
 }
+
+// TestIdentifyOSD registers uuid as the native identity of the owned OSD id. It
+// takes no lock: use it on a cluster no other goroutine uses, or while holding
+// the mutex that TestState exposes.
+//
+//testdouble:unit-seam-client
+func TestIdentifyOSD(c *ceph.Container, id int, uuid string) { get().UnitIdentifyOSD(c, id, uuid) }
 
 // TestOSDCount is the number of OSD descriptors the cluster value owns, read
 // without a lock.

@@ -37,8 +37,13 @@ func init() {
 //testdouble:unit-seam
 func (unitAccess) UnitCluster(control testcontainers.Container, startupTimeout time.Duration, closed, hostNetwork bool,
 	publicAddress, networkName string, osds int, placement OSDConfig, memStore bool,
-	mode MessengerMode, images *ImageSet) *Container {
-	c := &Container{Container: control, closed: closed, settings: options{
+	mode MessengerMode, images *ImageSet, managers map[string]testcontainers.Container) *Container {
+	var runDir runDirState
+	if len(managers) != 0 {
+		// The admin sockets of the managers are in the run directory.
+		runDir = runDirState{volume: &runVolume{name: "unit-run"}}
+	}
+	c := &Container{Container: control, closed: closed, runDir: runDir, settings: options{
 		startupTimeout: startupTimeout, hostNetwork: hostNetwork, publicAddress: publicAddress,
 		essentialImage: "unit-all", messengerMode: mode,
 	}}
@@ -55,6 +60,9 @@ func (unitAccess) UnitCluster(control testcontainers.Container, startupTimeout t
 	}
 	for id := range osds {
 		c.fleet.osdHandles.register(id, &OSDContainer{ID: id, owner: c, Container: control, placement: placement, placementReady: true})
+	}
+	for name, manager := range managers {
+		c.members.roster.addManager(name, &ManagerContainer{Container: manager, DaemonName: name, owner: c})
 	}
 	return c
 }
@@ -171,6 +179,15 @@ func (unitAccess) UnitReplaceOSDs(c *Container, osds map[int]*OSDContainer) {
 // caller holds the mutex that UnitState exposes, or owns a cluster no other
 // goroutine uses.
 func (unitAccess) UnitOSDCount(c *Container) int { return c.fleet.osdHandles.count() }
+
+// UnitIdentifyOSD registers uuid as the native identity of the owned OSD id. The
+// caller holds the mutex that UnitState exposes, or owns a cluster no other
+// goroutine uses.
+//
+//testdouble:unit-seam
+func (unitAccess) UnitIdentifyOSD(c *Container, id int, uuid string) {
+	c.fleet.osdHandles.get(id).nativeUUID = uuid
+}
 
 // UnitServices returns a copy of the service containers a cluster value
 // owns. The caller holds the mutex that UnitState exposes, or owns a cluster
