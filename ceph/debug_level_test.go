@@ -345,7 +345,7 @@ func TestOSDDebugTargetUnconfirmedSetHoldsTheRemovalFence(t *testing.T) {
 		t.Cleanup(func() { release.Do(func() { close(gate) }) })
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		time.AfterFunc(100*time.Millisecond, cancel)
+		control.accepted = cancel
 		settle, err := target.Set(ctx, "osd-container@start-1", "debug_osd", "20")
 		if settle == nil || err == nil || registered(c) != 1 {
 			t.Fatalf("settle %v err %v registered %d", settle != nil, err, registered(c))

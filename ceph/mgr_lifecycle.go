@@ -188,7 +188,7 @@ func (o options) managerPoolArgs(name string) []string {
 // start still removes the probe, but it must not hold the topology lock
 // without bound when the Docker engine stalls; Terminate removes a probe that
 // is left behind by the cluster's owner label.
-var managerProbeRemovalTimeout = 30 * time.Second
+const managerProbeRemovalTimeout = 30 * time.Second
 
 // probeManagerRelease requires the ceph-mgr of launch.image to report
 // launch.release and returns the ID of the image that reported it. It runs

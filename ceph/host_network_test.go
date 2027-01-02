@@ -188,27 +188,23 @@ func TestProbeBannerRejectsForeignResponderWithoutWaiting(t *testing.T) {
 }
 
 func TestProbeBannerRetriesUntilEndpointAppears(t *testing.T) {
-	reserved, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Skipf("environment does not allow temporary localhost listeners: %v", err)
-	}
-	endpoint := reserved.Addr().String()
-	_ = reserved.Close()
-	go func() {
-		time.Sleep(3 * hostProbeRetry)
-		listener, err := net.Listen("tcp", endpoint)
-		if err != nil {
-			return
+	synctest.Test(t, func(t *testing.T) {
+		dials := 0
+		dial := func(context.Context) (net.Conn, error) {
+			if dials++; dials <= 3 {
+				return nil, errors.New("connection refused")
+			}
+			server, client := net.Pipe()
+			go func() {
+				_, _ = io.WriteString(server, monitorBanner)
+				_ = server.Close()
+			}()
+			return client, nil
 		}
-		t.Cleanup(func() { _ = listener.Close() })
-		if conn, err := listener.Accept(); err == nil {
-			_, _ = io.WriteString(conn, monitorBanner)
-			_ = conn.Close()
+		if err := probeBannerOver(t.Context(), dial, monitorBanner, 5*time.Second); err != nil || dials != 4 {
+			t.Fatalf("delayed forwarding was not retried: %d dials, %v", dials, err)
 		}
-	}()
-	if err := probeBanner(t.Context(), endpoint, monitorBanner, 5*time.Second); err != nil {
-		t.Fatalf("delayed forwarding was not retried: %v", err)
-	}
+	})
 }
 
 func TestProbeBannerFailsWithinWindow(t *testing.T) {

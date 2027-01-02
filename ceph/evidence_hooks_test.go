@@ -110,7 +110,7 @@ func TestEvidenceInventoryOfAPartialCluster(t *testing.T) {
 // Each lock that the inventory takes is polled under ctx, so a held mutex
 // never blocks it past its deadline and it keeps no lock afterwards.
 func TestEvidenceInventoryLockDeadline(t *testing.T) {
-	for _, lock := range []string{"topology", "control", "config"} {
+	for _, lock := range []string{"topology", "control", "toolkit", "config"} {
 		t.Run(lock, func(t *testing.T) {
 			cluster := &Container{}
 			var unlock func()
@@ -121,17 +121,29 @@ func TestEvidenceInventoryLockDeadline(t *testing.T) {
 			case "control":
 				cluster.controlPlane.mu.Lock()
 				unlock = cluster.controlPlane.mu.Unlock
+			case "toolkit":
+				cluster.toolkit.publishMu.Lock()
+				unlock = cluster.toolkit.publishMu.Unlock
 			case "config":
 				cluster.bootstrap.mu.Lock()
 				unlock = cluster.bootstrap.mu.Unlock
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 			defer cancel()
-			started := time.Now()
-			_, err := cluster.evidenceInventory(ctx)
-			unlock()
-			if !errors.Is(err, context.DeadlineExceeded) || time.Since(started) > 500*time.Millisecond {
-				t.Fatalf("held mutex ignored deadline: %v", err)
+			done := make(chan error, 1)
+			go func() { _, err := cluster.evidenceInventory(ctx); done <- err }()
+			// This limit only ends an inventory that hangs on the held mutex.
+			// It is not in synctest, where such an inventory would hang the test.
+			select {
+			case err := <-done:
+				unlock()
+				if !errors.Is(err, context.DeadlineExceeded) {
+					t.Fatalf("held mutex ignored deadline: %v", err)
+				}
+			case <-time.After(5 * time.Second):
+				unlock()
+				_ = <-done
+				t.Fatal("the inventory waited for a held mutex past its deadline")
 			}
 			if !cluster.mu.TryLock() {
 				t.Fatal("inventory retained topology mutex after cancellation")

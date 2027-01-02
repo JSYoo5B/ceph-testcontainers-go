@@ -247,7 +247,6 @@ func TestHealthWatchStalledConsumerOverflows(t *testing.T) {
 func TestHealthWatchStopAndContextEndJoinTheQuery(t *testing.T) {
 	source := newHealthWatchSource()
 	w := startTestHealthWatch(t, t.Context(), fastWatch(1), source)
-	source.update(func(*HealthSnapshot) {})
 	awaitBlockedRead(t, source.blockReads())
 	stopped := make(chan error, 1)
 	go func() { stopped <- w.Stop() }()
