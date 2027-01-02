@@ -77,7 +77,6 @@ if err := waitForHealthCheck(ctx, cluster, "OSD_FULL"); err != nil {
 if err := change.Restore(ctx); err != nil {
 	t.Fatal(err)
 }
-// Waiting writes complete after the OSDs report the new state.
 ```
 
 To test only `OSD_NEARFULL` or `OSD_BACKFILLFULL`, lower only those ratios (for
@@ -136,13 +135,6 @@ if err := cluster.RepairPG(ctx, mapping.PGID); err != nil {
 ```
 
 After the repair the health checks clear, and a new `DeepScrubPG` reports no
-inconsistency.
-
-- Inject into a replica, not the primary: an error on the primary leaves
-  client reads working and the next deep scrub reports nothing.
-- The pool must be replicated and use BlueStore OSDs.
-- The injection lives in OSD memory until repair or an OSD restart. There is
-  no handle, and `Terminate` does not undo it.
-- `noscrub` and `nodeep-scrub` restrict scheduled scrubs. `DeepScrubPG`
-  still requests a deep scrub with both set. `PGInconsistencies` only reads
-  the last result.
+inconsistency. [Damaging a replica](../guides/fault-injection.md#damaging-a-replica)
+lists the traps of the injection, such as an error on the primary that the scrub
+does not report.

@@ -1151,41 +1151,15 @@ makes one replica of one object unreadable for scrub and recovery through
 Ceph's `injectdataerr`. No disk is touched and no OSD stops.
 
 ```go
-// Use a clean two-replica pool. Read mapping with
-// "ceph osd map scrub victim --format json" as above.
-if len(mapping.Acting) != 2 || !slices.Contains(mapping.Acting, mapping.ActingPrimary) {
-	t.Fatalf("expected a primary and a secondary for scrub/victim: %+v", mapping)
-}
-replica := mapping.Acting[0]
-if replica == mapping.ActingPrimary {
-	replica = mapping.Acting[1]
-}
-if replica < 0 || replica == mapping.ActingPrimary {
-	t.Fatalf("missing secondary for scrub/victim: %+v", mapping)
-}
+// replica is the ID of a non-primary OSD in the acting set of scrub/victim.
 if err := fault.InjectObjectDataError(ctx, cluster, "scrub", "victim", replica); err != nil {
 	t.Fatal(err)
 }
-if err := cluster.DeepScrubPG(ctx, mapping.PGID); err != nil {
-	t.Fatal(err)
-}
-observer, err := ceph.Observe(cluster)
-if err != nil {
-	t.Fatal(err)
-}
-objects, err := observer.PGInconsistencies(ctx, mapping.PGID)
-if err != nil {
-	t.Fatal(err)
-}
-if !slices.ContainsFunc(objects, func(o ceph.InconsistentObject) bool {
-	return o.Namespace == "" && o.Name == "victim" && slices.Contains(o.UnionShardErrors, "read_error")
-}) {
-	t.Fatal("deep scrub did not report a read error for victim")
-}
-if err := cluster.RepairPG(ctx, mapping.PGID); err != nil {
-	t.Fatal(err)
-}
 ```
+
+A deep scrub then reports the damage, and `RepairPG` removes it.
+[Reproduce a scrub inconsistency and repair it](../best-practices/fault-storage.md#reproduce-a-scrub-inconsistency-and-repair-it)
+has the whole sequence, from choosing the replica to the check after the repair.
 
 Traps:
 
