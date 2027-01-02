@@ -24,7 +24,16 @@ class Selection(unittest.TestCase):
         cls.tests = tests.find_tests()
 
     def changed(self, *paths):
-        return set(tests.select_changed(paths, self.tests))
+        return set(tests.select_changed(paths, self.tests).chosen)
+
+    def added(self, path):
+        """What a change of this file runs beside smoke. The file must exist."""
+        self.assertTrue((tests.ROOT / path).is_file(), path)
+        return self.changed(path) - self.smoke()
+
+    def users(self, path):
+        """The automatic tests that use this file, by the analysis."""
+        return {name for name in tests.users().files[path] if not self.tests[name].manual}
 
     def area(self, name):
         return {test.name for test in self.tests.values() if test.area == name and not test.manual}
@@ -51,32 +60,162 @@ class Selection(unittest.TestCase):
     def test_documents_run_nothing(self):
         self.assertEqual(self.changed("README.md", "docs/a/b.md", "LICENSE"), set())
 
-    def test_tooling_and_unit_tests_run_smoke(self):
-        self.assertEqual(self.changed(".github/workflows/x.yml", "scripts/x.py", "internal/tools/x/main.go",
-                                      "rgw/client_test.go", "rgw/x_fixture_test.go", "docs/a.md",
+    def test_what_no_ceph_test_reads_runs_smoke(self):
+        self.assertEqual(self.changed(".github/workflows/x.yml", "scripts/x.py", "internal/tools/x/main.go", "docs/a.md",
                                       "walkthrough/go.mod", "walkthrough/s3/upload_test.go"), self.smoke())
+        for path in ("Makefile", "docs/guides/bug-compatibility-tags.json", "config/examples/minimal.json",
+                     "internal/apiinventory/catalogue/store.go", "internal/integration/goceph/run.py", "rbd/mirror/image_name_rule_test.go",
+                     "internal/integration/shared_cluster_gate_fixture_test.go"):
+            with self.subTest(path):
+                self.assertEqual(self.added(path), set())
+        self.assertEqual(self.changed("rgw/rate_limit.go", "internal/apiinventory/catalogues/rgw/review.json"),
+                         self.changed("rgw/rate_limit.go"))
 
     def test_a_test_file_runs_its_own_tests(self):
-        test = self.tests["TestRGWS3"]
-        own = {other.name for other in self.tests.values() if other.path == test.path}
-        chosen = self.changed(test.path) - self.smoke()
-        self.assertLessEqual(own - self.smoke(), chosen)
-        self.assertLess(len(chosen), len(self.area("rgw")))
+        for name in ("TestRGWS3", "TestRADOSPoolCases", "TestRollingUpgradeTentaclePatch"):
+            with self.subTest(name):
+                path = self.tests[name].path
+                own = {other.name for other in self.tests.values() if other.path == path and not other.manual}
+                self.assertEqual(self.added(path), own - self.smoke())
 
-    def test_shared_helpers_run_the_area_of_their_directory(self):
-        path = tests.INTEGRATION + "/rgw/nothing_starts_with_this_helpers_test.go"
-        expected = {name for name in self.area("rgw") if "MultiCluster" not in name}
-        self.assertEqual(self.changed(path), expected | self.smoke())
+    def test_a_shared_helper_runs_its_users(self):
+        for path, names in {
+            "cluster_daemon_key_rotation_integration_helpers_test.go": {
+                "TestClientKeyReplacement", "TestClientRevocation", "TestDaemonKeyRotation", "TestNetworkDelay",
+                "TestNetworkDirectionAndPhase", "TestRADOSMutationOutcomes"},
+            "cluster_client_rados_client_fixtures_integration_test.go": {"TestRADOSPoolCases"},
+            "cluster_client_rados_object_receipts_integration_test.go": {"TestRADOSPoolCases"},
+            "cluster_client_rados_object_receipts_integration_helpers_test.go": {"TestRADOSPoolCases"},
+            "pool_placement_identity_integration_test.go": {"TestRADOSPoolCases"},
+            "mgr_dashboard_certificate_integration_helpers_test.go": {"TestDashboardStoredCertificate"},
+            "cluster_start_service_packages_oracle_helpers_test.go": {"TestServicePackages"},
+            "rgw/s3_server_policies_integration_helpers_test.go": {"TestRGWS3ClientFeatures"},
+            "cephfs/unsafe_client_kill_integration_helpers_test.go": {"TestCephFSClientKilledDuringUnsafeRequest"},
+            "cephfs/dentry_lease_integration_helpers_test.go": {"TestCephFSDentryLeaseRecall"},
+            "cephfs/grant_cleanup_integration_helpers_test.go": {"TestCephFSSubvolumeClientAuthorization"},
+            "rgw/translation_supported_cases_helpers_test.go": {
+                "TestMultiClusterRGWSyncTranslationFiltering", "TestHostNetworkMultiClusterRGWSyncTranslationFiltering"},
+            "testdata/messenger_coverage.json": {"TestTargetedCommandRecipe"},
+            "testdata/messenger_evidence.json": {"TestTargetedCommandRecipe"},
+            "harness/shell_supervisor.go": {"TestCephFSJournalExportToolAvailability",
+                                            "TestMultiClusterCephFSDirectoryRemovalRelease", "TestMultiClusterCephFSPeerRemovalDrain"},
+            "harness/layout_receipt_integration_helpers.go": {"TestCephFSLayoutReceipt", "TestRBDImageIdentity", "TestRBDLayoutReceipt"},
+        }.items():
+            with self.subTest(path):
+                self.assertEqual(self.added(tests.INTEGRATION + "/" + path), names)
 
-    def test_a_script_runs_the_tests_of_the_files_that_embed_it(self):
-        for script, source in (("rbd/scripts/image_identity.py", "rbd/image_identity_integration_helpers_test.go"),
-                               ("harness/scripts/cephfs_intercluster.py", "harness/cephfs_multicluster_integration_helpers.go"),
-                               ("scripts/mon_loss_fake_rados.py", "mon_recovery_majority_loss_client_fixture_test.go")):
-            with self.subTest(script):
-                self.assertTrue((tests.ROOT / tests.INTEGRATION / script).is_file())
-                self.assertEqual(self.changed(tests.INTEGRATION + "/" + script), self.changed(tests.INTEGRATION + "/" + source))
+    def test_no_user_of_a_file_is_left_out(self):
+        automatic = sum(1 for test in self.tests.values() if not test.manual)
+        seen = 0
+        for path in tests.users().files:
+            if not path.startswith("internal/") or path.startswith("internal/tools/") \
+                    or path.endswith("_test.go") and not path.startswith(tests.INTEGRATION):
+                continue
+            using = self.users(path)
+            if 2 * len(using) > automatic:
+                continue
+            seen += 1
+            chosen, manual, left_out = tests.tests_of(path, self.tests)
+            self.assertLessEqual(using, set(chosen), path)
+            self.assertEqual((set(manual), left_out), (set(tests.users().files[path]) - using, []), path)
+        self.assertGreater(seen, 500)
+
+    def test_a_file_that_most_tests_use_runs_its_area(self):
+        cluster = {name for name in self.area("cluster") if "MultiCluster" not in name and not self.tests[name].pairs}
+        for path in ("ceph/pool.go", tests.INTEGRATION + "/harness/services_integration.go", "go.mod"):
+            with self.subTest(path):
+                self.assertEqual(self.added(path), cluster - self.smoke())
+
+    def test_library_code_runs_its_area_and_its_users_elsewhere(self):
+        for path, area in (("rgw/rate_limit.go", "rgw"), ("rbd/immutable_object_cache.go", "rbd"), ("cephfs/expect/mds.go", "cephfs")):
+            with self.subTest(path):
+                expected = {name for name in self.area(area) | self.users(path) if "MultiCluster" not in name
+                            and not (self.tests[name].pairs and self.tests[name].area == "cluster")}
+                self.assertEqual(self.added(path), expected - self.smoke())
+        self.assertIn("TestImmutableObjectCache", self.changed("rbd/immutable_object_cache.go"))
+
+    def test_only_replication_code_runs_tests_of_two_clusters(self):
+        two = {name for names in map(tests.users().declarations.get, tests.TWO_CLUSTERS) for name in names} \
+            | {name for name in self.tests if "MultiCluster" in name}
+        for path in ("rgw/rate_limit.go", "rbd/pool.go", "cephfs/expect/mds.go", "ceph/pool.go"):
+            with self.subTest(path):
+                change = tests.select_changed([path], self.tests)
+                self.assertEqual((set(change.chosen) - self.smoke()) & two, set())
+                self.assertTrue(set(change.left_out) & two)
+        self.assertLessEqual(self.area("rgw"), self.changed("rgw/multisite/x.go"))
+        for path in ("fault/site_link.go", "rbd/mirror/mirror.go"):
+            self.assertIn("TestMultiClusterSiteReplication", self.added(path))
+        pairs = self.added(tests.INTEGRATION + "/harness/multicluster_integration.go")
+        self.assertEqual({self.tests[name].area for name in pairs}, tests.areas() | {"cluster"})
+
+    def test_a_test_of_two_clusters_says_so_in_its_name(self):
+        for function in tests.TWO_CLUSTERS:
+            names = [name for name in tests.users().declarations[function] if not self.tests[name].manual]
+            self.assertTrue(names)
+            self.assertEqual([name for name in names if "MultiCluster" not in name], [], "these call " + function)
+
+    def test_a_program_runs_the_tests_that_build_it(self):
+        self.assertEqual(self.added(tests.INTEGRATION + "/awssdk/probe/go.mod"), {
+            "TestRGWS3KeyRotation", "TestRGWOwnedRole", "TestRGWWebIdentity", "TestRGWPublicSDKConsumer", "TestRGWStableEndpoint"})
+        self.assertEqual(self.added("internal/consumerevidence/ipcfixture/main.go"), {"TestConsumerEvidenceIPCFixture"})
+
+    def test_an_embedded_file_runs_what_its_go_file_runs(self):
+        for path, source in ((tests.INTEGRATION + "/rbd/scripts/image_identity.py", "rbd/image_identity_integration_helpers_test.go"),
+                             (tests.INTEGRATION + "/harness/scripts/cephfs_intercluster.py", "harness/cephfs_multicluster_integration_helpers.go"),
+                             (tests.INTEGRATION + "/scripts/mon_loss_fake_rados.py", "mon_recovery_majority_loss_client_fixture_test.go"),
+                             ("ceph/internal/scripts/capacity.py", "../../ceph/ceph.go"), ("internal/blockio/control.py", "../blockio/script.go")):
+            with self.subTest(path):
+                source = os.path.normpath(tests.INTEGRATION + "/" + source)
+                self.assertEqual(tests.embedding(path), [source])
+                self.assertEqual(self.added(path), self.added(source))
+        entry = "ceph/internal/scripts/" + next((tests.ROOT / "ceph/internal/scripts").glob("*.sh")).name
+        self.assertEqual(tests.embedding(entry), ["ceph/ceph.go"])  # by a pattern
         nowhere = tests.INTEGRATION + "/rgw/scripts/nothing_embeds_this.py"
-        self.assertLessEqual(self.changed(tests.INTEGRATION + "/rgw/nothing_starts_with_this_helpers_test.go"), self.changed(nowhere))
+        self.assertEqual(self.changed(nowhere) - self.smoke(), {name for name in self.area("rgw") if "MultiCluster" not in name} - self.smoke())
+
+    def test_a_deleted_file_counts_only_if_nothing_else_of_its_package_changed(self):
+        gone = tests.INTEGRATION + "/rgw/gone_integration_helpers_test.go"
+        beside = tests.INTEGRATION + "/rgw/s3_server_policies_integration_helpers_test.go"
+        self.assertEqual(self.changed(gone), {name for name in self.area("rgw") if "MultiCluster" not in name} | self.smoke())
+        self.assertEqual(self.changed(gone, beside), self.changed(beside))
+        self.assertEqual(self.changed("rgw/gone_test.go"), self.smoke())
+
+    def test_a_change_names_the_manual_tests_that_use_it(self):
+        krbd = {name for name in self.tests if re.match("Test(HostNetwork)?KRBD", name)}
+        for path in ("rbd/krbd/krbd.go", "cephfs/kernelmount/kernelmount.go", "ceph/kernelclient/kernelclient.go"):
+            with self.subTest(path):
+                self.assertTrue(tests.select_changed([path], self.tests).manual)
+        change = tests.select_changed(["rbd/krbd/krbd.go"], self.tests)
+        self.assertLessEqual(krbd, set(change.manual))
+        self.assertRegex(tests.remarks(change, self.tests), r"(?m)^/ci run .*\bTestKRBD\*")
+        path = self.tests["TestKRBDFixture"].path
+        change = tests.select_changed([path], self.tests)
+        self.assertEqual(set(change.manual), {name for name in krbd if self.tests[name].path == path})
+        for path in ("desktop_nbd_helpers_test.go", "cluster_daemon_oom_native_helpers_test.go", "rbd/krbd_fixture_integration_helpers_test.go"):
+            with self.subTest(path):
+                self.assertEqual(self.added(tests.INTEGRATION + "/" + path), set())
+                self.assertTrue(tests.select_changed([tests.INTEGRATION + "/" + path], self.tests).manual)
+
+    def test_the_words_for_a_comment_match_these_tests_only(self):
+        some = {name: tests.Test(name, "x_manual_test.go") for name in ("TestKRBDOne", "TestKRBDTwo", "TestKernelA", "TestKernelB", "TestOther")}
+        self.assertEqual(tests.patterns(["TestKRBDOne", "TestKRBDTwo", "TestKernelA"], some), ["TestKRBD*", "TestKernelA"])
+
+    def test_a_branch_that_does_not_compile_is_planned_by_name(self):
+        helper = tests.INTEGRATION + "/cluster_client_auth_integration_helpers_test.go"
+        with tempfile.TemporaryDirectory() as directory:
+            program = Path(directory, "internal/tools/testusers/main.go")
+            program.parent.mkdir(parents=True)
+            Path(directory, "go.mod").write_text("module example.invalid\n\ngo 1.26\n")
+            program.write_text('package main\n\nimport "os"\n\nfunc main() { println("x.go:1:1: syntax error"); os.Exit(1) }\n')
+            broken = tests.users_in(Path(directory))
+        self.assertIn("x.go:1:1: syntax error", broken.problem)
+        with mock.patch.object(tests, "users", return_value=broken):
+            change = tests.select_changed([helper, "rgw/client.go", tests.INTEGRATION + "/rbd/krbd_fixture_integration_helpers_test.go"], self.tests)
+            self.assertIn("TestAuthCiphersAndTicketLifetimes", change.chosen)  # a file beside it that starts with its name
+            self.assertIn("TestRGWS3", change.chosen)
+            self.assertNotIn("TestRBDPools", change.chosen)  # a manual test starts with the name of that helper
+            self.assertIn("syntax error", tests.remarks(change, self.tests))
+            self.assertEqual(tests.select_changed(["Makefile"], self.tests).problem, "")
 
     def test_a_changed_path_is_the_name_of_the_file(self):
         name = "rgw/테스트.go"
@@ -92,18 +231,6 @@ class Selection(unittest.TestCase):
             git("add", ".")
             git("commit", "-q", "--no-gpg-sign", "-m", "change")
             self.assertEqual(tests.changed_paths("HEAD^"), [name])
-
-    def test_a_library_change_runs_its_area(self):
-        for path, area in (("rgw/client.go", "rgw"), ("rbd/image.go", "rbd"), ("ceph/cluster.go", "cluster"),
-                           ("go.mod", "cluster"), (tests.INTEGRATION + "/harness/rgw_gateway.go", "rgw"),
-                           (tests.INTEGRATION + "/harness/services.go", "cluster")):
-            with self.subTest(path):
-                expected = {name for name in self.area(area) if "MultiCluster" not in name
-                            and not (area == "cluster" and self.tests[name].pairs)}
-                self.assertEqual(self.changed(path), expected | self.smoke())
-
-    def test_replication_code_also_runs_tests_of_two_clusters(self):
-        self.assertEqual(self.changed("rgw/multisite/x.go"), self.area("rgw") | self.smoke())
 
 
 class Fixed(unittest.TestCase):
