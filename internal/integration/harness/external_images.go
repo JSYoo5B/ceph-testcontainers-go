@@ -26,6 +26,10 @@ const (
 	PythonImage     = "python:3.13.5-alpine3.22"
 	// officialCephImage is completed by the release of the job.
 	officialCephImage = "quay.io/ceph/ceph:v"
+	// RefusedUpgradeImage is the newest supported release, which Ceph refuses
+	// to upgrade to from Reef, three releases before. test_release_defaults.py
+	// compares it with RELEASES.
+	RefusedUpgradeImage = "ghcr.io/jsyoo5b/ceph-testcontainers-essential:official-21.2.2"
 )
 
 // externalImages lists, for each image, the tests that start it, as test names
@@ -49,6 +53,7 @@ var externalImages = []struct{ image, variable, tests string }{
 	{image: BusyboxImage, tests: "TestCephFSKernelMountSeededClone TestCephFSKernelMountTenants TestCephFSKernelMountTwoRanks TestHostNetworkCephFSKernelMount"},
 	{image: FilesystemImage, tests: "TestKRBDFilesystem* TestHostNetworkKRBDFilesystem* TestKernelClientDiagnostics TestHostNetworkKernelClientDiagnostics"},
 	{image: PythonImage, tests: "TestCephFSKernelMountByteQuota TestCephFSKernelMountEviction TestCephFSKernelMountFileQuota TestCephFSKernelMountMDSTakeover TestCephFSKernelMountQuiesce TestCephFSMixedClientMDSTakeover"},
+	{image: RefusedUpgradeImage, tests: "TestRollingUpgradeRefusesThreeReleases"},
 	{image: officialCephImage, tests: "TestMGRImage* TestDashboardOwnedHTTPS TestDashboardRGWGateway TestDashboardStoredCertificate TestPreflightRGWMetadataImage"},
 	{image: officialCephImage, tests: "TestCephFSFuseMount TestCephFSFcntl* TestCephFSMixedClientMDSTakeover TestDesktopRBDOverNBD"},
 }

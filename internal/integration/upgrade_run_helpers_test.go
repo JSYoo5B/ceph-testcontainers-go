@@ -3,6 +3,7 @@ package integration_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/JSYoo5B/ceph-testcontainers-go/ceph"
+	"github.com/JSYoo5B/ceph-testcontainers-go/internal/clusterutil"
 	"github.com/JSYoo5B/ceph-testcontainers-go/internal/integration/harness"
 	mobycl "github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
@@ -72,17 +74,35 @@ type upgradeRun struct {
 	retained func(*testing.T, context.Context, string, attachMutation) attachMutation
 }
 
-func (u *upgradeRun) versions(t *testing.T, ctx context.Context) upgradeInventory {
-	t.Helper()
+func (u *upgradeRun) readVersions(ctx context.Context) (upgradeInventory, error) {
 	raw, err := u.cluster.Ceph(ctx, "versions", "--format", "json")
 	if err != nil {
-		t.Fatal(err)
+		return nil, err
 	}
-	v, err := parseUpgradeInventory(raw)
+	return parseUpgradeInventory(raw)
+}
+
+// awaitUpgradeRead repeats read until check accepts its value or ctx ends. A
+// failed read is retried: a command can time out while the MONs elect. The
+// error at the end names the last failed read, the last value and what was
+// wrong with it.
+func awaitUpgradeRead[T any](ctx context.Context, read func(context.Context) (T, error), check func(T) error) (T, error) {
+	var last T
+	problem := errors.New("no read succeeded")
+	err := clusterutil.Poll(ctx, func() (bool, error) {
+		probe, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		got, err := read(probe)
+		if err != nil {
+			return false, err
+		}
+		last, problem = got, check(got)
+		return problem == nil, nil
+	})
 	if err != nil {
-		t.Fatal(err)
+		return last, fmt.Errorf("last observed %v (%w): %w", last, problem, err)
 	}
-	return v
+	return last, nil
 }
 
 // step writes a batch, reads every acknowledged write back and checks the
@@ -93,15 +113,12 @@ func (u *upgradeRun) step(t *testing.T, ctx context.Context, name string, want u
 	// A daemon's metadata reaches "ceph versions" after it reported to the
 	// MONs, which can lag its own admin socket; read until the inventory
 	// matches or the bound ends.
-	deadline := time.Now().Add(2 * time.Minute)
-	got := u.versions(t, ctx)
-	for want.Check(got) != nil && time.Now().Before(deadline) {
-		time.Sleep(3 * time.Second)
-		got = u.versions(t, ctx)
-	}
+	bound, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	got, err := awaitUpgradeRead(bound, u.readVersions, want.Check)
 	record := map[string]any{"step": name, "versions": got}
 	u.steps = append(u.steps, record)
-	if err := want.Check(got); err != nil {
+	if err != nil {
 		t.Fatalf("%s: %v", name, err)
 	}
 	u.write(t, ctx, name, record)

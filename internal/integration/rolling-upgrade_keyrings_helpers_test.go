@@ -117,9 +117,9 @@ func checkAdminRemoved(t *testing.T, ctx context.Context, d *mobycl.Client, ids 
 	}
 }
 
-func checkNewAdminClient(t *testing.T, ctx context.Context, c *ceph.Container, key string) {
+func checkNewAdminClient(t *testing.T, ctx context.Context, c *ceph.Container, image, key string) {
 	t.Helper()
-	client, err := testcontainers.Run(ctx, upgradeToClient, c.WithClient(), ceph.WithIdleEntrypoint())
+	client, err := testcontainers.Run(ctx, image, c.WithClient(), ceph.WithIdleEntrypoint())
 	if client != nil {
 		defer func() {
 			if err := client.Terminate(ctx); err != nil {
