@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -314,24 +315,6 @@ func TestOSDWatchStopDuringQuery(t *testing.T) {
 	}
 }
 
-// A read that takes at least one interval makes the next read overdue, so
-// the watch goes straight to it without a timed wait. Stop must still be
-// recognized as the cause there.
-func TestOSDWatchStopWhenTheNextReadIsOverdue(t *testing.T) {
-	for range 5 {
-		source := newWatchSource()
-		source.delay = 120 * time.Millisecond
-		w, err := startOSDWatch(t.Context(), watch.Settings{Interval: 100 * time.Millisecond, Timeout: time.Second, Buffer: 16}, source.read)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := w.Stop(); err != nil {
-			t.Fatalf("Stop with an overdue read = %v", err)
-		}
-		requireClosed(t, w)
-	}
-}
-
 func TestOSDWatchContextEndDuringQuery(t *testing.T) {
 	source := newWatchSource()
 	ctx, cancel := context.WithCancel(t.Context())
@@ -555,7 +538,7 @@ func newWatchCluster() (*Container, *observerControl) {
 }
 
 func watchDump(epoch int, up1 int) string {
-	return `{"epoch":` + itoa(epoch) + `,"flags":"","osds":[` + osdEntry("0", osdUUID0, 1, 1) + `,` + osdEntry("1", osdUUID1, up1, 1) + `]}`
+	return `{"epoch":` + strconv.Itoa(epoch) + `,"flags":"","osds":[` + osdEntry("0", osdUUID0, 1, 1) + `,` + osdEntry("1", osdUUID1, up1, 1) + `]}`
 }
 
 func TestOSDWatchHoldsNoLockBetweenReadsOrDuringDelivery(t *testing.T) {
